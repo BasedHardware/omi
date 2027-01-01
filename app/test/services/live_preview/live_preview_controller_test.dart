@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
@@ -376,6 +377,106 @@ void main() {
       expect(preview.phase, LivePreviewPhase.inactive);
       expect(engine.stops, 1);
       expect(events, isEmpty);
+    });
+  });
+
+  group('in the background', () {
+    void lifecycle(List<AppLifecycleState> states) =>
+        states.forEach(TestWidgetsFlutterBinding.instance.handleAppLifecycleStateChanged);
+    const lock = [AppLifecycleState.inactive, AppLifecycleState.hidden, AppLifecycleState.paused];
+    const unlock = [AppLifecycleState.hidden, AppLifecycleState.inactive, AppLifecycleState.resumed];
+    late DateTime now;
+    late FakeLivePreviewEngine engine;
+    late LivePreviewController preview;
+
+    setUp(() {
+      now = DateTime.utc(2026, 12, 23, 12);
+      engine = FakeLivePreviewEngine();
+      preview = LivePreviewController(
+        engine: engine,
+        telemetry: LivePreviewTelemetry(emit: (_) {}),
+        platform: LivePreviewPlatform.ios,
+        osMajor: 26,
+        now: () => now,
+        feedChunkBytes: 640,
+        decodeOpus: (opus) => Int16List(320),
+      );
+      lifecycle([AppLifecycleState.resumed]);
+      preview.followLifecycle();
+    });
+
+    tearDown(() {
+      preview.dispose();
+      TestWidgetsFlutterBinding.instance.resetInternalState();
+    });
+
+    test('the recogniser stops and gets no audio; the return starts a new run on the current clock', () async {
+      preview.admit(language: 'en');
+      await pumpEventQueue();
+      preview.onCaptureFrame([1, 2, 3], BleAudioCodec.opus);
+      await pumpEventQueue();
+      engine.emit('a0', 'before the lock', true);
+      expect(engine.fed, hasLength(1));
+
+      lifecycle(lock);
+      await pumpEventQueue();
+      expect(engine.stops, 1);
+      expect(preview.admitted, isTrue, reason: 'the grant and its audio routing stay');
+      expect(preview.phase, isNot(LivePreviewPhase.unavailable), reason: 'that would refuse the grant');
+      for (var i = 0; i < 100; i++) {
+        preview.onCaptureFrame([1, 2, 3], BleAudioCodec.opus);
+      }
+      await pumpEventQueue();
+      expect(engine.fed, hasLength(1));
+      expect(preview.queuedPacketsForTesting, 0);
+
+      now = now.add(const Duration(hours: 1));
+      lifecycle(unlock);
+      await pumpEventQueue();
+      expect(engine.startedLanguages, ['en', 'en']);
+      expect(preview.phase, LivePreviewPhase.streaming);
+      expect(preview.lines.single.text, 'before the lock');
+      preview.onCaptureFrame([1, 2, 3], BleAudioCodec.opus);
+      await pumpEventQueue();
+      expect(engine.fedStartedAt.last!.difference(now).inSeconds, 0);
+    });
+
+    test('a grant while locked starts no recogniser until the return', () async {
+      lifecycle(lock);
+      preview.admit(language: 'en');
+      await pumpEventQueue();
+      expect(preview.admitted, isTrue);
+      expect(engine.startedLanguages, isEmpty);
+      lifecycle(unlock);
+      await pumpEventQueue();
+      expect(engine.startedLanguages, ['en']);
+      expect(preview.phase, LivePreviewPhase.streaming);
+    });
+
+    test('a lock while the engine starts stops it; a revoked or engineless preview stays as it is', () async {
+      engine.startGate = Completer<LivePreviewStart>();
+      preview.admit(language: 'en');
+      await pumpEventQueue();
+      lifecycle(lock);
+      engine.startGate!.complete(engine.nextStart);
+      await pumpEventQueue();
+      expect(engine.stops, 1);
+      preview.revoke();
+      lifecycle(unlock);
+      await pumpEventQueue();
+      expect(engine.startedLanguages, ['en']);
+      expect(preview.phase, LivePreviewPhase.inactive);
+
+      engine
+        ..startGate = null
+        ..nextStart = const LivePreviewStart.none(LivePreviewReason.localeAssetMissing);
+      preview.admit(language: 'en');
+      await pumpEventQueue();
+      lifecycle(lock);
+      lifecycle(unlock);
+      await pumpEventQueue();
+      expect(preview.phase, LivePreviewPhase.unavailable);
+      expect(engine.startedLanguages, hasLength(2));
     });
   });
 

@@ -21,7 +21,6 @@ static bool is_connected;
 static bool is_charging;
 static bool charge_known = true;
 static struct battery_critical_guard battery_critical;
-static void *current_connection;
 static uint8_t battery_percentage, bas;
 static uint16_t diagnostic_mv, voltage = 3900;
 static int adc_error, notify_count, shutdowns;
@@ -43,14 +42,11 @@ static int bt_bas_set_battery_level(uint8_t percent)
     bas = percent;
     return 0;
 }
-static int notify_charging_status(void *conn, bool force)
+void battery_publish_charging(void)
 {
-    (void) conn;
-    (void) force;
     notify_count++;
-    return 0;
 }
-static void turnoff_critical(void)
+static void transport_request_critical_power_off(void)
 {
     shutdowns++;
 }
@@ -66,7 +62,6 @@ int main(void)
     broadcast_battery_level(NULL);
     assert(bas == 42 && notify_count == 0 && diagnostic_mv == voltage);
     is_connected = true;
-    current_connection = &bas;
     broadcast_battery_level(NULL);
     assert(notify_count == 1 && bas == 42);
     /* Critical shutdown uses the raw terminal voltage, debounced (3.0.24). */
@@ -88,8 +83,10 @@ int main(void)
     broadcast_battery_level(NULL);
     broadcast_battery_level(NULL);
     adc_error = -1;
+    int before = notify_count;
     broadcast_battery_level(NULL);
     assert(diagnostic_mv == UINT16_MAX && shutdowns == 1);
+    assert(notify_count == before + 1); /* /CHG reporting does not depend on the ADC. */
     adc_error = 0;
     broadcast_battery_level(NULL);
     assert(shutdowns == 2);

@@ -1,0 +1,4 @@
+{
+  "change": "Fixed a restart issue that could block Apple Watch audio transfers, and updated transfer status to show only recordings for your account.",
+  "platforms": ["ios"]
+}

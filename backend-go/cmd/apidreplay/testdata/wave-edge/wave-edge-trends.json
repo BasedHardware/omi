@@ -1,0 +1,76 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-01-02T03:04:05Z",
+    "firestore": {
+      "trends/best": {
+        "fields": {
+          "category": {
+            "stringValue": "ceo"
+          },
+          "id": {
+            "stringValue": "best"
+          },
+          "type": {
+            "stringValue": "best"
+          }
+        }
+      },
+      "trends/best/topics/one": {
+        "fields": {
+          "topic": {
+            "stringValue": "Tim Cook"
+          }
+        }
+      }
+    },
+    "id_seed": 7,
+    "providers": [],
+    "redis": {}
+  },
+  "id": "wave-edge-trends",
+  "normalize": [],
+  "python": {
+    "commit": "ef30904cf3d7e13d5f549d56f9343d8aaa46a9ac",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "wave-edge.trends"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": [
+      {
+        "category": "ceo",
+        "id": "best",
+        "topics": [
+          {
+            "memories_count": 0,
+            "topic": "Tim Cook"
+          }
+        ],
+        "type": "best"
+      }
+    ],
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 2,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 200
+  },
+  "unit": "wave-edge",
+  "when": {
+    "headers": [],
+    "method": "GET",
+    "path": "/v1/trends",
+    "query": []
+  }
+}

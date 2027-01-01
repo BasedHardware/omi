@@ -467,12 +467,12 @@
     },
     "labels": {
       "alert_identity": "omi-device-wal-backlog-over-cap-prom",
-      "audience": "human",
+      "audience": "agent",
       "component": "mobile-capture",
       "impact": "user-experience",
       "owner": "observability",
       "severity": "warning",
-      "tier": "page"
+      "tier": "agent"
     },
     "isPaused": false,
     "notification_settings": {
@@ -482,7 +482,10 @@
       ],
       "group_wait": "5m",
       "group_interval": "1h",
-      "repeat_interval": "24h"
+      "repeat_interval": "24h",
+      "mute_time_intervals": [
+        "omi-tier-silent"
+      ]
     },
     "record": null
   },
@@ -562,12 +565,12 @@
     },
     "labels": {
       "alert_identity": "omi-device-wedge-count-cap-prom",
-      "audience": "human",
+      "audience": "agent",
       "component": "mobile-capture",
       "impact": "user-experience",
       "owner": "observability",
       "severity": "warning",
-      "tier": "page"
+      "tier": "agent"
     },
     "isPaused": false,
     "notification_settings": {
@@ -577,7 +580,10 @@
       ],
       "group_wait": "5m",
       "group_interval": "1h",
-      "repeat_interval": "24h"
+      "repeat_interval": "24h",
+      "mute_time_intervals": [
+        "omi-tier-silent"
+      ]
     },
     "record": null
   },

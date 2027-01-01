@@ -28,6 +28,11 @@ func (objects sessionObjects) Stage(_ context.Context, a queue.Admitting, key se
 	return ref, nil
 }
 
+func (objects sessionObjects) Restage(ctx context.Context, a queue.Admitting, key session.IdempotencyKey, _ session.ObjectRef, pcm []byte) (session.ObjectRef, bool, error) {
+	ref, err := objects.Stage(ctx, a, key, pcm)
+	return ref, false, err
+}
+
 func (objects sessionObjects) Open(_ context.Context, a queue.Admitting, key session.IdempotencyKey, ref session.ObjectRef) ([]byte, error) {
 	if err := a.Err(); err != nil {
 		return nil, err

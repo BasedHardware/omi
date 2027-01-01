@@ -4,6 +4,7 @@ import asyncio
 from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass, replace
 import json
+import time
 from typing import Any, cast
 
 from fastapi import APIRouter, Depends, Request
@@ -12,7 +13,7 @@ import os
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 
 from utils.llm.idempotency_request import NOTES_V2_ROUTE
-from llm_gateway.gateway import idempotency
+from llm_gateway.gateway import conversation_cap, idempotency
 from utils.llm import background_flex, margin_attribution
 from llm_gateway.gateway.accounting import (
     AccountingContext,
@@ -26,27 +27,21 @@ from llm_gateway.gateway.accounting import (
 )
 from llm_gateway.gateway.proactivity_budget import attempt_scope, context_from_request
 from llm_gateway.gateway.accounting_sink import schedule_attempt_trace
+from llm_gateway.gateway.pilot_budget import authorize_pilot, pilot_fields
 from llm_gateway.gateway.dream_usage import with_dream_usage
 from llm_gateway.gateway.dream_lanes import DREAM_LANES
 from llm_gateway.gateway.auth import ServiceAuthDependency
 from llm_gateway.gateway.config_loader import GatewayConfig
-from llm_gateway.gateway.credentials import (
-    CredentialContext,
-    build_byok_credential_context,
-    build_omi_managed_credential_context,
-    parse_forwarded_byok_headers,
-)
+from llm_gateway.gateway.credentials import CredentialContext
 from llm_gateway.gateway.errors import (
     GatewayError,
-    GatewayErrorCode,
     GatewayInvalidRouteConfigError,
     GatewayInvalidRequestError,
 )
-from llm_gateway.gateway.schemas import ProviderRejection
 from llm_gateway.gateway.executor import (
     ProviderRegistry,
     execute_chat_completion,
-    BACKGROUND_FLEX_MAX_BUDGET_MS,
+    background_flex_limit_ms,
     V3_SUMMARY_LANE,
     _map_provider_failure,  # type: ignore[reportPrivateUsage]  # shared gateway failure mapper
     output_budget_for,
@@ -71,17 +66,20 @@ from llm_gateway.gateway.request_context import request_id_for
 from llm_gateway.gateway.vertex_diagnostics import vertex_attempt_scope
 from llm_gateway.gateway.reserved_fallback import can_try_next_provider, record_reserved_rejection_fallback
 from llm_gateway.gateway.resolver import ResolvedRoute, resolve_chat_completion_route
-from llm_gateway.gateway.schemas import FailureClass, RouteArtifact, RouteServingClass
+from llm_gateway.gateway.schemas import RouteArtifact, RouteServingClass
 from llm_gateway.gateway.sse import SSEEvent, SSEEventDecoder
 from llm_gateway.routers.dependencies import get_gateway_config, get_provider_registry
+
+from llm_gateway.routers.openai_common import (
+    accounting_context as _accounting_context,
+    error_response as _error_response,
+    request_json as _request_json,
+    resolve_credentials as _resolve_credentials,
+)
 
 router = APIRouter()
 _image_generation_client: httpx.AsyncClient | None = None
 
-# The provider throttled the caller's own key. These reach the router as a
-# credential failure, but they are not a bad credential: answering 401 tells
-# callers the key is invalid and makes a transient failure look permanent.
-_THROTTLED_FAILURE_CLASSES = frozenset({FailureClass.BYOK_RATE_LIMIT, FailureClass.BYOK_QUOTA})
 # Keep CRLF atomic: without the atomic group, the regex engine can backtrack
 # from ``\r\n`` to ``\r`` + ``\n`` and split a multi-line SSE event at its
 # first line ending.
@@ -96,7 +94,7 @@ def _background_flex_budget(request: Request, service: str, lane: str) -> int | 
     if not (raw.isascii() and raw.isdigit() and 1 <= len(raw) <= 6):
         return None
     budget = int(raw)
-    return budget if 0 < budget <= BACKGROUND_FLEX_MAX_BUDGET_MS else None
+    return budget if 0 < budget <= background_flex_limit_ms(lane) else None
 
 
 @router.post('/v1/chat/completions', response_model=None)
@@ -181,9 +179,20 @@ async def _create_chat_completion(
             payer='byok' if credentials.mode.value == 'byok' else 'omi',
             fallback_feature=resolved_route.lane.lane_id,
         )
+        attribution = pilot_fields(request, caller)
+        if attribution:
+            accounting_context = replace(accounting_context, **attribution)
+            attempt_trace.pilot_context = accounting_context
         if caller.name == 'backend' and resolved_route.lane.lane_id in margin_attribution.LANES and not keyed_request:
             revision, input_size = margin_attribution.parse_header(request.headers.get(margin_attribution.HEADER))
             accounting_context = replace(accounting_context, margin_revision=revision, margin_input_size=input_size)
+            if accounting_context.payer == 'omi':
+                attempt_trace.conversation_budget = conversation_cap.budget_for(
+                    caller.user_uid,
+                    resolved_route.lane.lane_id,
+                    request.headers.get(margin_attribution.CONVERSATION_HEADER),
+                    request_body['messages'],
+                )
         if keyed_request:
             accounting_context = replace(
                 accounting_context,
@@ -191,6 +200,8 @@ async def _create_chat_completion(
                 idempotency_environment=keyed_request.environment,
             )
         proactivity = context_from_request(request, caller, accounting_context)
+        if proactivity is not None and attempt_trace.pilot_context is not None:
+            raise GatewayInvalidRequestError('pilot and proactivity budgets cannot be combined')
         if keyed_request and (
             proactivity is not None
             or selected_serving_route(resolved_route).primary.provider not in idempotency.PROVIDERS
@@ -295,6 +306,14 @@ async def _create_chat_completion(
                 request_id=request_id,
                 api_surface='openai_chat_completions',
             )
+        if (
+            exc.param == 'conversation_cap'
+            and resolved_route is not None
+            and resolved_route.lane.lane_id == 'omi:auto:conversation-v3-outline'
+        ):
+            # Existing builders fall back on empty content. An HTTP error instead
+            # aborts the entire lease, including unrelated conversations in the pass.
+            return _capped_outline(request_id, resolved_route.lane.lane_id, is_streaming)
         response = _error_response(exc)
         if resolved_route is not None:
             content = with_dream_usage(json.loads(bytes(response.body)), resolved_route.lane.lane_id, attempt_trace)
@@ -348,90 +367,24 @@ def _safe_observe(fn: Callable[[], None], *, request_id: str, api_surface: str) 
         report_observation_failure(api_surface=api_surface, request_id=request_id)
 
 
-async def _request_json(request: Request) -> dict[str, Any]:
-    try:
-        body = await request.json()
-    except ValueError as exc:
-        raise GatewayInvalidRequestError(
-            'request body must be valid JSON', rejection_reason='request_body_json'
-        ) from exc
-    if not isinstance(body, dict):
-        raise GatewayInvalidRequestError('request body must be an object', rejection_reason='request_body_object')
-    return cast(dict[str, Any], body)
-
-
-def _resolve_credentials(request: Request, caller: ServiceAuthDependency) -> CredentialContext:
-    forwarded = parse_forwarded_byok_headers(request.headers)
-    if forwarded:
-        return build_byok_credential_context(caller, forwarded)
-    return build_omi_managed_credential_context(caller)
-
-
-def _error_response(exc: GatewayError) -> JSONResponse:
-    error: dict[str, object] = {
-        'message': exc.message,
-        'type': _error_type_for_code(exc.code, exc.failure_class),
-        'param': exc.param,
-        'code': exc.code.value,
+def _capped_outline(request_id: str, lane: str, streaming: bool) -> JSONResponse | StreamingResponse:
+    choice = {
+        'index': 0,
+        'finish_reason': 'conversation_cap',
+        'delta' if streaming else 'message': {'role': 'assistant', 'content': ''},
     }
-    if exc.failure_class is not None:
-        # This is a bounded gateway-owned classifier, never an upstream body.
-        # Backend composition boundaries need it to preserve intentional
-        # credential policy without conflating distinct throttling failures.
-        error['failure_class'] = exc.failure_class.value
-    if exc.provider_rejection is not ProviderRejection.NONE:
-        # Bounded gateway-owned classifier over an allowlisted param set, never
-        # an upstream body. Downstream composition boundaries (file chat) need
-        # it to tell request-shape 400s from unreadable user attachments.
-        error['provider_rejection'] = exc.provider_rejection.value
-    content: dict[str, object] = {'error': error}
-    return JSONResponse(
-        status_code=_status_code_for_error(exc),
-        content=content,
-    )
-
-
-def _error_type_for_code(code: GatewayErrorCode, failure_class: FailureClass | None = None) -> str:
-    """Map an internal error code to an OpenAI API error category.
-
-    OpenAI distinguishes ``type`` (a broad error category) from ``code`` (the
-    specific identifier). Without this distinction clients that categorize
-    errors by ``type`` cannot classify them correctly.
-    """
-    if failure_class in _THROTTLED_FAILURE_CLASSES:
-        return 'rate_limit_error'
-    if code == GatewayErrorCode.CREDENTIAL_FAILURE:
-        return 'authentication_error'
-    if code in {
-        GatewayErrorCode.INVALID_REQUEST,
-        GatewayErrorCode.INVALID_ROUTE_CONFIG,
-        GatewayErrorCode.UNSUPPORTED_MODEL,
-        GatewayErrorCode.CAPABILITY_NOT_SUPPORTED,
-        GatewayErrorCode.PROVIDER_REQUEST_REJECTED,
-    }:
-        return 'invalid_request_error'
-    return 'api_error'
-
-
-def _status_code_for_error(exc: GatewayError) -> int:
-    if exc.failure_class in _THROTTLED_FAILURE_CLASSES:
-        return 429
-    if exc.code == GatewayErrorCode.MODEL_NOT_FOUND:
-        return 404
-    if exc.code in {
-        GatewayErrorCode.INVALID_REQUEST,
-        GatewayErrorCode.UNSUPPORTED_MODEL,
-        GatewayErrorCode.CAPABILITY_NOT_SUPPORTED,
-        GatewayErrorCode.PROVIDER_REQUEST_REJECTED,
-    }:
-        return 400
-    if exc.code == GatewayErrorCode.CREDENTIAL_FAILURE:
-        return 401
-    if exc.code == GatewayErrorCode.INVALID_ROUTE_CONFIG:
-        return 503
-    if exc.code == GatewayErrorCode.PROVIDER_FAILURE:
-        return 502
-    return 500
+    body = {
+        'id': request_id,
+        'created': int(time.time()),
+        'model': lane,
+        'choices': [choice],
+        'object': 'chat.completion.chunk' if streaming else 'chat.completion',
+    }
+    if streaming:
+        return StreamingResponse(
+            iter([f'data: {json.dumps(body)}\n\ndata: [DONE]\n\n']), media_type='text/event-stream'
+        )
+    return JSONResponse(content=body)
 
 
 @router.post('/v1/images/generations')
@@ -618,6 +571,8 @@ async def _prepared_streaming_iterator(
             continue
         provider_request = provider_request_for(resolved_route, provider_ref)
         _request_stream_usage(provider_request, provider_ref.provider)
+        await conversation_cap.admit(attempt_trace.conversation_budget)
+        await authorize_pilot(attempt_trace, provider_ref.provider, provider_ref.model, provider_request)
         stream = stream_chat_completion(
             provider_request,
             provider_ref=provider_ref,
@@ -850,28 +805,6 @@ async def _stream_with_terminal_metrics(
                 error_class='consumer_abandoned_stream',
                 phase='midstream' if saw_output else 'before_output',
             )
-
-
-def _accounting_context(
-    *,
-    request_id: str,
-    caller: ServiceAuthDependency,
-    api_surface: str,
-    payer: str,
-    fallback_feature: str,
-) -> AccountingContext:
-    feature = caller.usage_feature or fallback_feature
-    return AccountingContext.create(
-        request_id=request_id,
-        caller=caller.name,
-        user_uid=caller.user_uid,
-        feature=feature.strip(),
-        api_surface=api_surface,
-        payer=payer,
-        app_platform=caller.app_platform,
-        product_lane=caller.product_lane,
-        client_platform=caller.client_platform,
-    )
 
 
 def _request_stream_usage(request: dict[str, Any], provider: str) -> None:

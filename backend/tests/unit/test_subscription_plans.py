@@ -11,6 +11,7 @@ backend/docs/test_isolation.md and testing/import_isolation.py.
 
 import logging
 import os
+import time
 from pathlib import Path
 from types import ModuleType
 from types import SimpleNamespace
@@ -31,6 +32,9 @@ def subscription_module():
     announcements_stub.compare_versions = lambda a, b: 0
     client_stub = ModuleType("database._client")
     client_stub.get_customer_firestore_client = MagicMock()
+    client_stub.get_data_plane_firestore_client = MagicMock()
+    client_stub.get_firestore_client = MagicMock()
+    client_stub.run_transactional = MagicMock()
 
     fakes = {
         "database.announcements": announcements_stub,
@@ -359,7 +363,12 @@ def test_unlimited_transcription_plan_skips_monthly_usage_scan(monkeypatch, subs
     monthly_usage.assert_not_called()
 
 
-def test_bounded_transcription_plan_reads_monthly_usage_and_enforces_cap(monkeypatch, subscription_module):
+def test_free_never_reads_monthly_usage(monkeypatch, subscription_module):
+    monkeypatch.setenv('CLOUD_ADMISSION_GATE_ENABLED', 'true')
+    from tests.unit.cloud_admission_enrollment import enroll_everyone_named
+
+    enroll_everyone_named(monkeypatch)
+    monkeypatch.setattr(subscription_module.cloud_admission_grace, 'read_funding', lambda *a, **k: (None, None, None))
     monkeypatch.setattr(subscription_module.users_db, 'is_byok_active', lambda uid: False, raising=False)
     monkeypatch.setattr(subscription_module, 'get_byok_key', lambda provider: None)
     monkeypatch.setattr(
@@ -375,7 +384,7 @@ def test_bounded_transcription_plan_reads_monthly_usage_and_enforces_cap(monkeyp
     monkeypatch.setattr(subscription_module, 'get_monthly_usage_for_subscription', monthly_usage)
 
     assert subscription_module.has_transcription_credits('uid') is False
-    monthly_usage.assert_called_once_with('uid')
+    monthly_usage.assert_not_called()
 
 
 def test_zero_transcription_allowance_is_exhausted_not_unlimited(monkeypatch, subscription_module):
@@ -401,6 +410,8 @@ def test_malformed_transcription_allowance_fails_loudly(monkeypatch, subscriptio
 
 
 def _stub_remaining_deps(monkeypatch, subscription_module, plan, used_seconds):
+    monkeypatch.setattr(subscription_module.cloud_admission_grace, 'read_funding', lambda *a, **k: (None, None, None))
+    monkeypatch.setattr(subscription_module.credits, 'read_credit', lambda *a, **k: None)
     monkeypatch.setattr(subscription_module.users_db, 'is_byok_active', lambda uid: False, raising=False)
     monkeypatch.setattr(subscription_module, 'get_byok_key', lambda provider: None)
     monkeypatch.setattr(
@@ -420,14 +431,13 @@ def test_remaining_transcription_seconds_enforces_plus_bounded_cap(monkeypatch, 
     # Plus is a paid plan but carries a bounded 1500-min/month transcription cap. The
     # remaining seconds must be reported (so the freemium on-device switch can fire), not
     # short-circuited to None as if the plan were unlimited.
-    cap = subscription_module.PLUS_TIER_MONTHLY_SECONDS_LIMIT
-    assert cap and cap > 0  # Plus is bounded by construction
+    cap = 90_000
     _stub_remaining_deps(monkeypatch, subscription_module, PlanType.plus, used_seconds=cap - 10000)
     assert subscription_module.get_remaining_transcription_seconds('uid') == 10000
 
 
 def test_remaining_transcription_seconds_zero_at_plus_cap(monkeypatch, subscription_module):
-    cap = subscription_module.PLUS_TIER_MONTHLY_SECONDS_LIMIT
+    cap = 90_000
     _stub_remaining_deps(monkeypatch, subscription_module, PlanType.plus, used_seconds=cap + 5000)
     assert subscription_module.get_remaining_transcription_seconds('uid') == 0
 
@@ -454,8 +464,7 @@ def test_plus_and_unlimited_v2_price_ids_resolve(monkeypatch, subscription_modul
 def test_plus_is_capped_unlimited_v2_is_unlimited(subscription_module):
     plus = subscription_module.get_plan_limits(PlanType.plus)
     max_ = subscription_module.get_plan_limits(PlanType.unlimited_v2)
-    assert plus.transcription_seconds == subscription_module.PLUS_TIER_MONTHLY_SECONDS_LIMIT
-    assert plus.transcription_seconds and plus.transcription_seconds > 0
+    assert plus.transcription_seconds == 90_000
     assert max_.transcription_seconds is None
     assert subscription_module.is_paid_plan(PlanType.plus) is True
     assert subscription_module.is_paid_plan(PlanType.unlimited_v2) is True
@@ -491,24 +500,78 @@ def test_plus_and_unlimited_v2_features_state_transcription_limits(subscription_
     unlim_mobile = m.get_plan_features(PlanType.unlimited_v2, simplified=True)
 
     assert any("minutes of transcription" in f for f in plus_mobile), plus_mobile
-    assert any(f"{m.PLUS_TIER_MINUTES_LIMIT_PER_MONTH:,}" in f for f in plus_mobile), plus_mobile
+    assert any("1,500" in f for f in plus_mobile), plus_mobile
     assert any("Unlimited transcription" in f for f in unlim_mobile), unlim_mobile
     # Must not leak the Free-tier "Unlimited listening time" fallback.
     assert not any("listening" in f for f in plus_mobile), plus_mobile
 
 
-def test_basic_feature_defaults_project_from_plan_limits(monkeypatch, subscription_module):
-    monkeypatch.setattr(
-        subscription_module,
-        'get_plan_limits',
-        lambda plan: SimpleNamespace(transcription_seconds=600, words_transcribed=7, insights_gained=9),
-    )
+def test_basic_features_show_one_listening_allowance(subscription_module):
+    assert subscription_module.get_plan_features(PlanType.basic) == [
+        '300 minutes of listening per month',
+        'Unlimited words transcribed',
+        'Unlimited insights',
+        'Unlimited memories',
+    ]
 
-    features = subscription_module.get_plan_features(PlanType.basic)
 
-    assert '10 minutes of listening per month' in features
-    assert '7 words transcribed per month' in features
-    assert '9 insights per month' in features
+def test_free_plan_features_without_monthly_cloud_minutes_name_phone_transcription(subscription_module):
+    features = subscription_module.get_plan_features(PlanType.basic, monthly_cloud_minutes=False)
+    assert features == [
+        'Unlimited transcription on your phone',
+        'Cloud transcription on paid plans',
+        'Unlimited insights',
+        'Unlimited memories',
+    ]
+    assert not any('per month' in feature for feature in features)
+    # Paid plans never change with the flag.
+    assert subscription_module.get_plan_features(
+        PlanType.unlimited, monthly_cloud_minutes=False
+    ) == subscription_module.get_plan_features(PlanType.unlimited)
+
+
+def _uploads_use_cloud(module, uid, plan, mode='managed', reason='plan_within_allowance', window_ends_at=None):
+    return module.free_plan_uploads_use_cloud(uid, plan, module.TranscriptionAllowance(mode, 0, reason), window_ends_at)
+
+
+def test_a_free_account_something_else_pays_for_still_uploads(subscription_module, monkeypatch):
+    """Panel F3: support credit, grace and BYOK are admitted under the gate, so uploads are not "refused"."""
+    monkeypatch.setattr(subscription_module, 'cloud_admission_upload_scope', lambda uid, phone_first: 'percent')
+    for reason in ('support_credit', 'trial_charge_declined', 'byok'):
+        assert _uploads_use_cloud(subscription_module, 'u', PlanType.basic, reason=reason) is True
+    assert _uploads_use_cloud(subscription_module, 'u', PlanType.basic) is False
+    for reason in ('plan_allowance_exhausted', 'allowance_unavailable'):
+        assert _uploads_use_cloud(subscription_module, 'u', PlanType.basic, 'on_device', reason) is False
+    # A percentage account keeps its monthly minutes, but its first week pays for uploads until it ends.
+    now = int(time.time())
+    assert _uploads_use_cloud(subscription_module, 'u', PlanType.basic, window_ends_at=now + 60) is True
+    assert _uploads_use_cloud(subscription_module, 'u', PlanType.basic, window_ends_at=now - 60) is False
+
+
+@pytest.mark.parametrize('uid,live,uploads', [('named', False, False), ('percent', True, False), ('other', True, True)])
+def test_the_per_account_gate_is_asked_with_the_uid(subscription_module, monkeypatch, uid, live, uploads):
+    """The gate is per account, and a percentage stage refuses uploads while live minutes stay."""
+
+    def enabled(uid: str) -> bool:
+        return uid == 'named'
+
+    def upload_scope(uid: str, phone_first: bool):
+        assert phone_first is True
+        return uid if uid in ('named', 'percent') else None
+
+    monkeypatch.setattr(subscription_module, 'cloud_admission_enabled', enabled)
+    monkeypatch.setattr(subscription_module, 'cloud_admission_upload_scope', upload_scope)
+    assert subscription_module.free_plan_has_monthly_minutes(uid, PlanType.basic) is live
+    assert _uploads_use_cloud(subscription_module, uid, PlanType.basic) is uploads
+    assert _uploads_use_cloud(subscription_module, uid, PlanType.unlimited) is True
+
+
+def test_the_pairing_window_end_is_sent_only_when_known():
+    from models.users import TranscriptionAllowanceSnapshot
+
+    assert 'pairing_cloud_window_ends_at' not in TranscriptionAllowanceSnapshot(mode='managed').model_dump()
+    known = TranscriptionAllowanceSnapshot(mode='managed', pairing_cloud_window_ends_at=1_800_000_000)
+    assert known.model_dump()['pairing_cloud_window_ends_at'] == 1_800_000_000
 
 
 @pytest.mark.parametrize(

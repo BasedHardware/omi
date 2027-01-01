@@ -9,6 +9,8 @@
 #define GPIO_INPUT 1
 #define POWEROFF_RELEASE_WAIT_MS 10
 #define POWEROFF_RELEASE_POLL_MS 1
+#define FUNC_NORETURN
+#define SYS_REBOOT_COLD 0
 typedef int atomic_t;
 static int atomic_get(atomic_t *n)
 {
@@ -32,8 +34,11 @@ static bool atomic_cas(atomic_t *n, int old, int v)
 static struct {
     int port;
 } usr_btn;
-static int button_cb_data, haptics, rail_off, clock_on, off_calls;
+static int button_cb_data, button_work, tap_work, haptics, rail_off, clock_on, off_calls, reboots;
 static bool is_off;
+#define omi_wdog_supervisor_shutdown_bypass(x) ((void) (x))
+#define k_work_cancel_delayable(w) ((void) (w), 0)
+#define sys_reboot(t) ((void) (t), ++reboots)
 #define led_off() ((void) 0)
 #define k_msleep(n) ((void) 0)
 #define play_haptic_milli(n) (++haptics)

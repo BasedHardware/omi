@@ -20,8 +20,11 @@ class DeviceStatsRow extends StatelessWidget {
     required this.onDeviceSeconds,
     this.pipeline = AudioPipelineStatus.calm,
     this.onOpenCatchUp,
+    this.uploadsPausedTitle,
     this.showUnknownBattery = false,
     this.batteryStuck = false,
+    this.awaitingFirstBatteryReading = false,
+    this.onOpenFirstChargeBatteryInfo,
   });
 
   /// Battery percent, or -1 while the reading is unavailable.
@@ -30,6 +33,12 @@ class DeviceStatsRow extends StatelessWidget {
 
   /// The pendant's near-empty reading looks stuck; the tile suggests a restart.
   final bool batteryStuck;
+
+  /// True while a newly paired Omi pendant awaits its first reliable reading.
+  final bool awaitingFirstBatteryReading;
+
+  /// Opens the first-charge battery explanation sheet when the tile is tapped.
+  final VoidCallback? onOpenFirstChargeBatteryInfo;
   final bool isCharging;
   final int heardTodaySeconds;
   final int onDeviceSeconds;
@@ -43,22 +52,39 @@ class DeviceStatsRow extends StatelessWidget {
   /// Opens On the Way. Set only when there is something there to see.
   final VoidCallback? onOpenCatchUp;
 
+  /// The server cooldown's title, as Offline Sync shows it, while uploads are paused. Phone
+  /// audio then reads as paused, not uploading; transfers, failures and offline keep their tiles.
+  final String? uploadsPausedTitle;
+
   @override
   Widget build(BuildContext context) {
     final l10n = context.l10n;
+    // The light secondary label blends into the page at only 3.3:1.
+    final pauseColor =
+        uploadsPausedTitle != null && Theme.of(context).brightness == Brightness.light ? OmiColors.textTertiary : null;
+    final firstChargeHint = batteryLevel < 0 && awaitingFirstBatteryReading;
+    final batteryTile = (batteryLevel >= 0 || showUnknownBattery)
+        ? firstChargeHint
+            ? _StatTile(
+                key: const Key('device_stat_battery'),
+                label: isCharging ? l10n.batteryChargingFirstReading : l10n.batteryAfterFirstCharge,
+                value: '',
+                onTap: onOpenFirstChargeBatteryInfo,
+              )
+            : _StatTile(
+                key: const Key('device_stat_battery'),
+                label: l10n.battery,
+                value: batteryLevel >= 0 ? '$batteryLevel%' : '—',
+                semanticValue: batteryLevel < 0 ? l10n.unknown : null,
+                caption: isCharging
+                    ? l10n.charging
+                    : batteryStuck
+                        ? l10n.batteryRestartToRefresh
+                        : null,
+              )
+        : null;
     final tiles = <Widget>[
-      if (batteryLevel >= 0 || showUnknownBattery)
-        _StatTile(
-          key: const Key('device_stat_battery'),
-          label: l10n.battery,
-          value: batteryLevel >= 0 ? '$batteryLevel%' : '—',
-          semanticValue: batteryLevel < 0 ? l10n.unknown : null,
-          caption: isCharging
-              ? l10n.charging
-              : batteryStuck
-                  ? l10n.batteryRestartToRefresh
-                  : null,
-        ),
+      if (batteryTile != null && !firstChargeHint) batteryTile,
       _StatTile(
         key: const Key('device_stat_heard_today'),
         label: l10n.deviceHeardToday,
@@ -98,8 +124,12 @@ class DeviceStatsRow extends StatelessWidget {
         // Nothing on the pendant: the phone's normal uploads are the figure, not "On Device 0s".
         AudioPipelineState.uploading when onDeviceSeconds <= 0 => _StatTile(
             key: const Key('device_stat_uploading'),
-            label: l10n.onTheWayDayUploading,
+            // Paused, the amount is recordings, not a countdown; the pause reads after it.
+            label: uploadsPausedTitle != null ? l10n.recordings : l10n.onTheWayDayUploading,
             value: OmiDuration.compact(_minutes(pipeline.phoneSeconds), l10n),
+            semanticValue: uploadsPausedTitle != null ? OmiDuration.long(_minutes(pipeline.phoneSeconds), l10n) : null,
+            caption: uploadsPausedTitle,
+            captionColor: pauseColor,
             onTap: onOpenCatchUp,
           ),
         AudioPipelineState.uploading || AudioPipelineState.onDevice || AudioPipelineState.calm => _StatTile(
@@ -107,15 +137,23 @@ class DeviceStatsRow extends StatelessWidget {
             label: l10n.onDevice,
             value: OmiDuration.compact(_minutes(onDeviceSeconds), l10n),
             caption: onDeviceSeconds > 0 ? l10n.deviceToSync : null,
-            secondCaption: pipeline.state == AudioPipelineState.uploading
-                ? l10n.deviceUploadingQueue(OmiDuration.compact(_minutes(pipeline.phoneSeconds), l10n))
+            secondCaption: pipeline.state != AudioPipelineState.uploading
+                ? null
+                : uploadsPausedTitle != null
+                    ? '${l10n.recordings} ${OmiDuration.compact(_minutes(pipeline.phoneSeconds), l10n)} · $uploadsPausedTitle'
+                    : l10n.deviceUploadingQueue(OmiDuration.compact(_minutes(pipeline.phoneSeconds), l10n)),
+            secondCaptionColor: pipeline.state == AudioPipelineState.uploading ? pauseColor : null,
+            secondCaptionSemantics: pipeline.state == AudioPipelineState.uploading && uploadsPausedTitle != null
+                ? '${l10n.recordings}, ${OmiDuration.long(_minutes(pipeline.phoneSeconds), l10n)}, $uploadsPausedTitle'
                 : null,
             onTap: onOpenCatchUp,
           ),
       },
     ];
     // One plain line, battery · on device: no boxes, so the numbers read as text.
-    return Wrap(
+    // When the first-charge battery hint is active it takes its own full line above
+    // the remaining stats so no separator dot is stranded after the chevron.
+    final statWrap = Wrap(
       spacing: OmiSpacing.xs,
       runSpacing: OmiSpacing.xxs,
       crossAxisAlignment: WrapCrossAlignment.center,
@@ -124,6 +162,15 @@ class DeviceStatsRow extends StatelessWidget {
           if (i > 0) Text('·', style: OmiType.subhead.copyWith(color: OmiColors.textTertiary)),
           tiles[i],
         ],
+      ],
+    );
+    if (!firstChargeHint || batteryTile == null) return statWrap;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        batteryTile,
+        statWrap,
       ],
     );
   }
@@ -139,6 +186,9 @@ class _StatTile extends StatelessWidget {
     this.semanticValue,
     this.caption,
     this.secondCaption,
+    this.secondCaptionSemantics,
+    this.captionColor,
+    this.secondCaptionColor,
     this.onTap,
   });
 
@@ -150,21 +200,26 @@ class _StatTile extends StatelessWidget {
   /// A second caption after the first, in the same style.
   final String? secondCaption;
 
+  /// What a screen reader says for [secondCaption] when it holds a compact amount.
+  final String? secondCaptionSemantics;
+  final Color? captionColor;
+  final Color? secondCaptionColor;
+
   /// A tappable tile ends its caption with a chevron; the whole line is the target.
   final VoidCallback? onTap;
 
   @override
   Widget build(BuildContext context) {
-    final captionStyle = OmiType.subhead.copyWith(color: OmiColors.textSecondary);
+    final captionStyle = OmiType.subhead.copyWith(color: captionColor ?? OmiColors.textSecondary);
     // Wraps rather than overflows when a caption is long or the text size is large.
     final content = Wrap(
       crossAxisAlignment: WrapCrossAlignment.center,
       spacing: OmiSpacing.xxs,
       children: [
         Text(label, style: captionStyle),
-        Text(value, style: OmiType.subhead.copyWith(fontWeight: FontWeight.w600)),
+        if (value.isNotEmpty) Text(value, style: OmiType.subhead.copyWith(fontWeight: FontWeight.w600)),
         if (caption != null) Text(caption!, style: captionStyle),
-        if (secondCaption != null) Text(secondCaption!, style: captionStyle),
+        if (secondCaption != null) Text(secondCaption!, style: captionStyle.copyWith(color: secondCaptionColor)),
         if (onTap != null)
           Icon(
             Icons.chevron_right,
@@ -174,8 +229,12 @@ class _StatTile extends StatelessWidget {
       ],
     );
     return Semantics(
-      label: [label, semanticValue ?? value, if (caption != null) caption!, if (secondCaption != null) secondCaption!]
-          .join(', '),
+      label: [
+        label,
+        if ((semanticValue ?? value).isNotEmpty) semanticValue ?? value,
+        if (caption != null) caption!,
+        if (secondCaption != null) secondCaptionSemantics ?? secondCaption!
+      ].join(', '),
       button: onTap != null,
       excludeSemantics: true,
       onTap: onTap,

@@ -45,8 +45,13 @@ def test_mobile_stored_documents_stream_bytes_and_prompt_inputs_match(environmen
     headers = {'X-Omi-Chat-Failure-Protocol': '1'} if typed else {}
     request = SimpleNamespace(headers=headers)
     captures = []
+    origin_ids = []
 
     async def provider(*args, **kwargs):
+        # Only the extracted route binds the stored human message to the turn (backend/docs/plugin-transport.md).
+        origin_ids.append(kwargs.pop('typed_message_id', None))
+        assert kwargs.pop('can_ask_agent', False) is False  # This client did not say that it can.
+        assert kwargs.pop('location', None) is None  # This client did not send location context.
         captures.append((args, {k: v for k, v in kwargs.items() if k != 'callback_data'}))
         if scenario == 'typed_error':
             kwargs['callback_data'].update(error='timeout', answer='Try again')
@@ -61,7 +66,7 @@ def test_mobile_stored_documents_stream_bytes_and_prompt_inputs_match(environmen
     service.execute_chat_stream = provider
     service.datetime = FrozenDatetime
     docs = []
-    service.chat_db.add_message.side_effect = lambda uid, data: docs.append(data.copy()) or data
+    service.chat_db.add_message.side_effect = lambda uid, data, **_: docs.append(data.copy()) or data
     session = {'id': 's', 'created_at': now, 'message_ids': [], 'file_ids': [], 'app_id': None}
     service.chat_db.get_chat_session_by_id.return_value = session
     service.chat_db.get_chat_session.return_value = session
@@ -79,11 +84,15 @@ def test_mobile_stored_documents_stream_bytes_and_prompt_inputs_match(environmen
         return ''.join([chunk async for chunk in response.body_iterator])
 
     outcomes = []
+    origins = []
     for send in (old_send, router.send_message):
         docs.clear()
         captures.clear()
+        origin_ids.clear()
         with patch.object(service.uuid, 'uuid4', side_effect=['human', 'assistant']):
             response = send(data, request, uid='test-uid', chat_session_id='s', x_app_platform='ios')
             wire = asyncio.run(collect(response))
         outcomes.append((wire, list(docs), list(captures)))
+        origins.append(list(origin_ids))
     assert outcomes[0] == outcomes[1]
+    assert origins == [[None] * len(origins[0]), ['human'] * len(origins[0])]

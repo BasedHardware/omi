@@ -21,13 +21,13 @@ func (loops SyncOpenLoops) Empty() bool {
 type openLoopFields struct {
 	What        *string `json:"what"`
 	ByWhen      *string `json:"by_when"`
-	Evidence    string  `json:"evidence"`
+	Evidence    *string `json:"evidence"`
 	WorkRelated *bool   `json:"work_related"`
 }
 
 type openLoop struct {
 	openLoopFields
-	Who string `json:"who"`
+	Who *string `json:"who"`
 }
 
 type openLoopIssue struct {
@@ -47,7 +47,8 @@ func parseSyncOpenLoops(text string) *SyncOpenLoops {
 	payload := &SyncOpenLoops{
 		Version: 1, Delegated: parseOpenLoopList(wire.Delegated), Commitments: parseOpenLoopList(wire.Commitments),
 	}
-	var issue openLoopIssue
+	// Python defaults omitted strings but rejects explicit nulls.
+	issue := openLoopIssue{Evidence: new(string)}
 	if err := json.Unmarshal(wire.Issue, &issue); err == nil &&
 		(issue.Kind == "work_defect" || issue.Kind == "errand_blocker") && issue.normalize() {
 		payload.Issue = &issue
@@ -62,9 +63,9 @@ func parseOpenLoopList(raw json.RawMessage) []openLoop {
 		items = []json.RawMessage{raw}
 	}
 	for _, item := range items {
-		entry := openLoop{Who: "unknown"}
-		if err := json.Unmarshal(item, &entry); err == nil && entry.normalize() {
-			entry.Who = clipOpenLoop(entry.Who)
+		entry := openLoop{Who: new("unknown"), Evidence: new(string)}
+		if err := json.Unmarshal(item, &entry); err == nil && entry.Who != nil && entry.normalize() {
+			*entry.Who = clipOpenLoop(*entry.Who)
 			result = append(result, entry)
 		}
 	}
@@ -72,11 +73,11 @@ func parseOpenLoopList(raw json.RawMessage) []openLoop {
 }
 
 func (fields *openLoopFields) normalize() bool {
-	if fields.What == nil {
+	if fields.What == nil || fields.Evidence == nil {
 		return false
 	}
 	*fields.What = clipOpenLoop(*fields.What)
-	fields.Evidence = clipOpenLoop(fields.Evidence)
+	*fields.Evidence = clipOpenLoop(*fields.Evidence)
 	return true
 }
 

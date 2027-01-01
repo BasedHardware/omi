@@ -28,7 +28,64 @@ class PostHogAnalyticsAdapter
     this.debug = false,
     this.omiFlags,
     this.exposedFlags = const {},
-  });
+    DateTime Function()? clock,
+    MethodChannel? installReferrerChannel,
+  })  : _clock = clock ?? DateTime.now,
+        _installReferrer = installReferrerChannel ??
+            (PlatformService.isAndroid ? const MethodChannel('com.omi/install_referrer') : null);
+
+  MethodChannel? _installReferrer;
+  Map<String, String>? _installFields;
+
+  final DateTime Function() _clock;
+
+  /// The distinct id this process last sent a `$identify` for. A bare identify for the same id adds
+  /// a billed event and changes nothing, so it is skipped (SCA-3665). Cleared on reset and disable.
+  String? _lastIdentifiedUserId;
+
+  /// SCA-3665: per-process cap on debug-named events reaching PostHog, so a retry loop in a new
+  /// build cannot ship thousands of rows per device. Runs after the manager mirrored the event to
+  /// the client collector, which still sees every event. Product events and identify are never capped.
+  static const debugEventHourlyCap = 20;
+  static const debugEventDailyCap = 100;
+  // Same tokens as DEBUG_TOKENS in scripts/check_posthog_config.py.
+  static const _debugTokens = {
+    'failed', 'error', 'health', 'wedge', 'stuck', 'diagnostic', 'retry', //
+    'throttled', '401', 'observation', 'coverage', 'fallback',
+  };
+  static final _tokenSplit = RegExp(r'[^a-z0-9]+');
+  final Map<String, List<int>> _debugCounts = {}; // name -> [utc hour, count, utc day, count]
+
+  static bool isDebugEventName(String eventName) =>
+      eventName.toLowerCase().split(_tokenSplit).any(_debugTokens.contains);
+
+  // Upload retries can swamp the debugging sample. Preserve separate evidence for
+  // each failure class and closed server code, inside the existing absolute caps.
+  final Map<(Object?, Object?), int> _uploadFailures = {};
+  int? _uploadDay;
+
+  bool _debugCapReached(String eventName, Map<String, Object>? properties) {
+    if (!isDebugEventName(eventName)) return false;
+    final hour = _clock().toUtc().millisecondsSinceEpoch ~/ Duration.millisecondsPerHour;
+    final day = hour ~/ 24;
+    final counts = _debugCounts.putIfAbsent(eventName, () => [hour, 0, day, 0]);
+    if (counts[0] != hour) counts.setAll(0, [hour, 0]);
+    if (counts[2] != day) counts.setAll(2, [day, 0]);
+    if (counts[1] >= debugEventHourlyCap || counts[3] >= debugEventDailyCap) return true;
+    if (eventName == 'Recording Upload Failed') {
+      if (_uploadDay != day) {
+        _uploadDay = day;
+        _uploadFailures.clear();
+      }
+      final key = (properties?['failure_class'], properties?['server_code']);
+      final seen = _uploadFailures[key] ?? 0;
+      if (seen >= 5) return true;
+      _uploadFailures[key] = seen + 1;
+    }
+    counts[1]++;
+    counts[3]++;
+    return false;
+  }
 
   /// Omi is the only flag authority. A failed refresh keeps this account's last
   /// answer; a missing key is unknown and each caller applies its own default.
@@ -41,18 +98,26 @@ class PostHogAnalyticsAdapter
   /// A super property adds no event, so it costs nothing at ingestion. Only listed keys are stamped.
   final Set<String> exposedFlags;
 
-  void _stampExposure(Map<String, OmiFlag> flags) {
+  // Compare inside the SDK queue so overlapping refreshes see the last
+  // write. Absent means unknown (including values persisted across launches),
+  // while null means we already removed this key.
+  final _exposures = <String, Object?>{};
+
+  void _stampExposure(Map<String, OmiFlag> flags, {bool clearIdentity = false}) {
     if (!_initialized) return;
     for (final key in exposedFlags) {
       final flag = flags[key];
       final property = '\$feature/$key';
-      if (flag == null) {
-        // Also clears an answer the SDK kept from an earlier launch or account.
-        _background(() => Posthog().unregister(property));
-      } else {
-        final Object value = flag.enabled ? (flag.variant ?? true) : false;
-        _background(() => Posthog().register(property, value));
-      }
+      final value = flag == null ? null : (flag.enabled ? (flag.variant ?? true) : false);
+      _background(() async {
+        if (!clearIdentity && _exposures.containsKey(property) && _exposures[property] == value) return;
+        if (value == null) {
+          await Posthog().unregister(property);
+        } else {
+          await Posthog().register(property, value);
+        }
+        _exposures[property] = value;
+      });
     }
   }
 
@@ -63,11 +128,14 @@ class PostHogAnalyticsAdapter
 
   void _identityChanged(String? identity, {bool reset = false}) {
     if (!reset && identity == _flagIdentity) return;
+    _debugCounts.clear();
+    _uploadFailures.clear();
+    _installFields = null;
     _flagIdentity = identity;
     _identityGeneration++;
     _omi = const {};
     // The next account's answers are not known yet: its events must not carry this account's.
-    _stampExposure(const {});
+    _stampExposure(const {}, clearIdentity: true);
   }
 
   // Pinned by posthog_adapter_flags_test against pubspec.lock on dependency upgrades.
@@ -102,6 +170,9 @@ class PostHogAnalyticsAdapter
     config.host = host;
     final preferences = await SharedPreferences.getInstance();
     config.optOut = !(preferences.getBool('product_analytics_enabled') ?? true);
+    if (config.optOut) _installReferrer = null;
+    // The native background queue runs capture before take, even for a fast sign-in.
+    unawaited(_installReferrer?.invokeMethod<void>('capture').catchError((Object _) {}));
     config.captureApplicationLifecycleEvents = captureLifecycleEvents;
     config.debug = debug;
     config.sendFeatureFlagEvents = false;
@@ -123,17 +194,75 @@ class PostHogAnalyticsAdapter
       });
     }
     await Posthog().setup(config);
+    // The SDK persists super properties across launches. Earlier builds
+    // could save rendered on-screen text in these keys, so start every launch
+    // without them; the next code-defined page name sets `screen` again.
+    for (final key in _interactionContextKeys) {
+      await _serialize(() => Posthog().unregister(key)).catchError((Object _) {});
+    }
+    // Experiment arms from the last launch: a launch that keeps the SDK identity (see
+    // settleIdentity) must start without them, as one that reset it did. Builds predating
+    // this ledger could leave unrecorded `$feature/*` super properties in the SDK, so
+    // force one reset on the first launch after upgrade before activating the skip.
+    if (preferences.containsKey(_featureSuperKeysPref)) {
+      for (final key in preferences.getStringList(_featureSuperKeysPref) ?? const <String>[]) {
+        await _serialize(() => Posthog().unregister(key)).catchError((Object _) {});
+      }
+      await preferences.setStringList(_featureSuperKeysPref, const <String>[]);
+      _needsLegacySuperPropReset = false;
+    } else {
+      _needsLegacySuperPropReset = true;
+    }
     _initialized = true;
+  }
+
+  /// Super properties set only by [setInteractionContext].
+  static const _interactionContextKeys = [r'$screen_name', 'screen', 'target'];
+
+  /// `$feature/<key>` super properties registered this launch, cleared at the next [init].
+  static const _featureSuperKeysPref = 'posthog_feature_super_keys';
+
+  /// True on the first launch after upgrading from a build without [_featureSuperKeysPref],
+  /// ensuring one reset clears any unrecorded legacy `$feature/*` super properties.
+  bool _needsLegacySuperPropReset = false;
+
+  // Run only in the SDK queue. Auth and app startup never await Play.
+  Future<void> _identify(String userId, [Map<String, Object>? properties]) async {
+    final channel = _installReferrer;
+    _installReferrer = null;
+    Map<String, String>? once;
+    if (channel != null) {
+      final generation = _identityGeneration;
+      try {
+        final fields = await channel.invokeMapMethod<String, String>('take').timeout(const Duration(seconds: 2));
+        if (fields != null && fields.isNotEmpty) once = fields;
+      } catch (_) {
+        // Play may be unavailable or the running binary may predate the channel.
+      }
+      if (generation != _identityGeneration || userId != _flagIdentity) return;
+      _installFields = once;
+    }
+    await Posthog().identify(userId: userId, userProperties: properties, userPropertiesSetOnce: once);
+  }
+
+  // Normalize before the manager's per-account cache and for direct SDK adapter callers.
+  static Map<String, Object> personProperties(Map<String, Object> properties) {
+    final email = properties[r'$email'];
+    if (email is! String || email.trim().isEmpty || properties.containsKey('email')) return properties;
+    return {...properties, 'email': email};
   }
 
   @override
   void identify({required String userId, Map<String, Object>? userProperties}) {
     _identityChanged(userId);
     if (!_initialized) return;
-    if (userProperties == null) {
-      _background(() => Posthog().identify(userId: userId));
+    if (userProperties == null || userProperties.isEmpty) {
+      if (userId == _lastIdentifiedUserId) return;
+      _lastIdentifiedUserId = userId;
+      _background(() => _identify(userId));
     } else {
-      _background(() => Posthog().identify(userId: userId, userProperties: userProperties));
+      _lastIdentifiedUserId = userId;
+      _background(() => _identify(userId, personProperties(userProperties)));
     }
   }
 
@@ -145,7 +274,7 @@ class PostHogAnalyticsAdapter
 
   @override
   void track({required String eventName, Map<String, Object>? properties}) {
-    if (!_initialized) return;
+    if (!_initialized || _debugCapReached(eventName, properties)) return;
     final masked = _captureProperties(properties);
     _background(() => Posthog().capture(eventName: eventName, properties: _stampAttribution(eventName, masked)));
   }
@@ -153,6 +282,8 @@ class PostHogAnalyticsAdapter
   @override
   Future<void> deliver({required String eventName, required Map<String, Object> properties}) {
     if (!_initialized) return Future.error(StateError('Analytics SDK not ready'));
+    // A capped debug event is sampled away, not a delivery failure.
+    if (_debugCapReached(eventName, properties)) return Future<void>.value();
     final masked = _captureProperties(properties);
     return _serialize(() => Posthog().capture(eventName: eventName, properties: _stampAttribution(eventName, masked)));
   }
@@ -163,7 +294,7 @@ class PostHogAnalyticsAdapter
   /// attached here — after the manager's privacy masking — rather than inside
   /// the governed typed-emission boundary (C7 pins that payload exactly).
   Map<String, Object> _stampAttribution(String eventName, Map<String, Object> properties) {
-    final stamped = {...properties};
+    final stamped = {...properties, if (eventName == 'Account Created') ...?_installFields};
     stamped['platform'] ??= _platformName;
     final explicit = stamped['trigger'];
     if (explicit is String && explicit.isNotEmpty) return stamped;
@@ -177,6 +308,7 @@ class PostHogAnalyticsAdapter
     'Mobile Telemetry Health': 'background',
     'Mobile Render Observation': 'background',
     'App Startup Timing': 'system',
+    'On Device Capability Observed': 'system',
     'desktop_health_event': 'system',
     'fallback_triggered': 'system',
     'authenticated_request_401': 'system',
@@ -199,6 +331,11 @@ class PostHogAnalyticsAdapter
   }
 
   Map<String, Object> _captureProperties(Map<String, Object>? properties) => {...?properties};
+
+  bool? cachedBoolean(String key) {
+    final flag = _omi[key];
+    return flag?.variant == null ? flag?.enabled : null;
+  }
 
   @override
   bool isBooleanFeatureEnabledCached(String key) {
@@ -266,8 +403,26 @@ class PostHogAnalyticsAdapter
     _identityChanged(identity, reset: reset);
     String? distinctId;
     await _serialize(() async {
-      if (reset) await Posthog().reset();
-      if (identity != null) await Posthog().identify(userId: identity);
+      // SCA-5516: the manager asks for a reset on the first bind of every launch. When the SDK
+      // already holds this account, reset() mints a new anonymous id and the identify after it a
+      // billed `$identify` on every cold start, to arrive back at the same identity. Keep it
+      // once the `$feature/*` super-property ledger has been initialized by a post-upgrade reset.
+      final sameAccount =
+          reset && !_needsLegacySuperPropReset && identity != null && await Posthog().getDistinctId() == identity;
+      if (sameAccount) {
+        _lastIdentifiedUserId = identity;
+      } else if (reset) {
+        await Posthog().reset();
+        _lastIdentifiedUserId = null;
+        if (_needsLegacySuperPropReset) {
+          _needsLegacySuperPropReset = false;
+          await _activateFeatureSuperKeysLedger();
+        }
+      }
+      if (identity != null && identity != _lastIdentifiedUserId) {
+        await _identify(identity);
+        _lastIdentifiedUserId = identity;
+      }
       distinctId = await Posthog().getDistinctId();
     });
     if (distinctId == null || distinctId!.isEmpty) throw StateError('Analytics identity unavailable');
@@ -277,8 +432,42 @@ class PostHogAnalyticsAdapter
   @override
   void registerSuperProperties(Map<String, Object> properties) {
     if (!_initialized) return;
+    final features = properties.keys.where((k) => k.startsWith(r'$feature/')).toList();
+    if (features.isNotEmpty) {
+      // Write-ahead ledger: persist `$feature/*` keys before calling SDK register()
+      // so a crash between registration and persistence can never leave an untracked key.
+      _background(() async {
+        final persisted = await _rememberFeatureSuperKeys(features);
+        for (final entry in properties.entries) {
+          if (!persisted && entry.key.startsWith(r'$feature/')) continue;
+          // An explicit experiment arm can overwrite an exposed Omi flag.
+          await Posthog().register(entry.key, entry.value);
+          if (_exposures.containsKey(entry.key)) _exposures[entry.key] = entry.value;
+        }
+      });
+      return;
+    }
     for (final entry in properties.entries) {
       _background(() => Posthog().register(entry.key, entry.value));
+    }
+  }
+
+  Future<void> _activateFeatureSuperKeysLedger() async {
+    try {
+      final preferences = await SharedPreferences.getInstance();
+      if (!preferences.containsKey(_featureSuperKeysPref)) {
+        await preferences.setStringList(_featureSuperKeysPref, const <String>[]);
+      }
+    } catch (_) {}
+  }
+
+  Future<bool> _rememberFeatureSuperKeys(Iterable<String> keys) async {
+    try {
+      final preferences = await SharedPreferences.getInstance();
+      final saved = {...?preferences.getStringList(_featureSuperKeysPref), ...keys};
+      return await preferences.setStringList(_featureSuperKeysPref, saved.toList());
+    } catch (_) {
+      return false;
     }
   }
 
@@ -308,6 +497,13 @@ class PostHogAnalyticsAdapter
 
   @override
   void disable() {
+    _debugCounts.clear();
+    _uploadFailures.clear();
+    _identityGeneration++;
+    _installFields = null;
+    unawaited(_installReferrer?.invokeMethod<Object?>('take').catchError((Object _) => null));
+    _installReferrer = null;
+    _lastIdentifiedUserId = null;
     if (!_initialized) return;
     _background(() => Posthog().disable());
   }
@@ -315,6 +511,7 @@ class PostHogAnalyticsAdapter
   @override
   void reset() {
     _identityChanged(null, reset: true);
+    _lastIdentifiedUserId = null;
     if (!_initialized) return;
     _targetExpiry?.cancel();
     _targetExpiry = null;

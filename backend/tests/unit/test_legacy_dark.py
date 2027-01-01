@@ -41,43 +41,44 @@ def runtime_mode(monkeypatch):
     return state
 
 
-def test_missing_reader_module_serves_on(monkeypatch):
+def test_missing_reader_module_serves_dark(monkeypatch):
     monkeypatch.setitem(sys.modules, 'utils.rollout', None)
-    assert legacy_dark.current_mode() is ON
+    assert legacy_dark.current_mode() is DARK
 
 
 def test_stale_window_matches_ledger():
     assert legacy_dark.CLAIM_STALE_SECONDS == sync_ledger.CLAIM_STALE_SECONDS
 
 
-def test_unimplemented_stub_serves_on_without_error_log(runtime_mode, caplog):
+def test_unimplemented_stub_serves_dark_without_error_log(runtime_mode, caplog):
     runtime_mode['value'] = NotImplementedError('legacy_sync_mode: lane 6')
     counter = legacy_dark.OMI_LEGACY_SYNC_MODE_READ_TOTAL.labels(source='absent')
     before = counter._value.get()
-    assert legacy_dark.current_mode() is ON
+    assert legacy_dark.current_mode() is DARK
     assert counter._value.get() == before + 1
     assert 'outcome=error' not in caplog.text
-    assert legacy_dark.legacy_admission_allowed()
-    assert legacy_dark.sequencer_registration_allowed()
-    assert legacy_dark.sequencer_dispatch_allowed()
+    assert not legacy_dark.legacy_admission_allowed()
 
 
 @pytest.mark.parametrize('raw', [RuntimeError('firestore'), 'off', None, 'DARK'])
-def test_mode_failures_serve_on(runtime_mode, raw):
+def test_mode_failures_serve_dark(runtime_mode, raw):
     runtime_mode['value'] = raw
-    assert legacy_dark.current_mode() is ON
+    assert legacy_dark.current_mode() is DARK
 
 
 def test_mode_switches(runtime_mode):
     runtime_mode['value'] = 'draining'
     assert legacy_dark.current_mode() is DRAINING
     assert not legacy_dark.legacy_admission_allowed()
-    assert not legacy_dark.sequencer_registration_allowed()
-    assert legacy_dark.sequencer_dispatch_allowed()
     runtime_mode['value'] = 'dark'
-    assert not legacy_dark.sequencer_dispatch_allowed()
+    assert not legacy_dark.legacy_admission_allowed()
+    # Legacy sync transcription is deleted (plan C C11): a stored 'on' serves dark.
     runtime_mode['value'] = 'on'
-    assert legacy_dark.legacy_admission_allowed()
+    counter = legacy_dark.OMI_LEGACY_SYNC_MODE_READ_TOTAL.labels(source='on_retired')
+    before = counter._value.get()
+    assert legacy_dark.current_mode() is DARK
+    assert counter._value.get() == before + 1
+    assert not legacy_dark.legacy_admission_allowed()
 
 
 def test_mode_gauge_marks_one_mode(runtime_mode):
@@ -205,11 +206,9 @@ def test_admission_counter_bounds_labels_and_flags_violations(caplog):
     assert 'invariant_violation' in caplog.text
 
 
-def test_refusal_and_sequencer_responses_are_not_5xx():
+def test_refusal_response_is_not_5xx():
     refused = legacy_dark.admission_refused_response()
     assert refused.status_code == 409 and 'retry-after' in refused.headers
-    swept = legacy_dark.sequencer_dark_response()
-    assert swept.status_code == 200 and json.loads(swept.body)['status'] == 'legacy_dark'
 
 
 def census(at, **overrides):

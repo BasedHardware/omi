@@ -54,11 +54,16 @@ def _write_executable(path: Path, content: str) -> None:
     path.chmod(0o755)
 
 
-@pytest.mark.parametrize('workers', [None, '2'])
-def test_runner_executes_the_same_selected_contract_as_ci(tmp_path, monkeypatch, workers):
+@pytest.mark.parametrize('workers,enforce', [(None, None), ('2', None), (None, '0')])
+def test_runner_executes_the_same_selected_contract_as_ci(tmp_path, monkeypatch, workers, enforce):
     if workers is not None:
         monkeypatch.setenv('BACKEND_PYTEST_WORKERS', workers)
-    guard_env_line = f'test:0.1:1.0:1:not integration and not slow:auto:{workers or "auto"}'
+    # merge_group/main push (BACKEND_UNIT_TIMING_ENFORCE=0) report CPU overruns without failing.
+    monkeypatch.delenv('BACKEND_UNIT_TIMING_ENFORCE', raising=False)
+    if enforce is not None:
+        monkeypatch.setenv('BACKEND_UNIT_TIMING_ENFORCE', enforce)
+    fail_limit = 'inf' if enforce == '0' else '1.0'
+    guard_env_line = f'test:0.1:{fail_limit}:1:not integration and not slow:auto:{workers or "auto"}'
     backend = tmp_path / 'backend'
     scripts = backend / 'scripts'
     scripts.mkdir(parents=True)
@@ -445,7 +450,9 @@ def _copy_timing_fixture(backend):
     (backend / 'tests/unit').mkdir(parents=True)
     (backend / 'testing').mkdir()
     shutil.copy2(source / 'tests/conftest.py', backend / 'tests/conftest.py')
+    shutil.copy2(source / 'testing/fast_collect.py', backend / 'testing/fast_collect.py')
     shutil.copy2(source / 'testing/hermetic_network.py', backend / 'testing/hermetic_network.py')
+    shutil.copy2(source / 'testing/import_isolation.py', backend / 'testing/import_isolation.py')
 
 
 def test_call_cpu_subtracts_the_outermost_cold_import(tmp_path):

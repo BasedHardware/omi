@@ -69,6 +69,9 @@ class AuditCaptureProvider extends ChangeNotifier implements CaptureProvider {
   @override
   String? get activeRecordingId => null;
   @override
+  DateTime? get liveWindowStartedAt => _startedAt;
+  late final DateTime _startedAt = DateTime.now().subtract(const Duration(minutes: 8));
+  @override
   bool get pendantCaptureVerified => true;
 
   /// The no-audio variant: the pendant is connected but its audio stopped arriving and recovery
@@ -105,6 +108,8 @@ class AuditCaptureProvider extends ChangeNotifier implements CaptureProvider {
   BtDevice? get recordingDevice => havingRecordingDevice ? auditPendant : null;
   @override
   bool get isPaused => live == AuditLive.pendantPaused || live == AuditLive.phonePaused;
+  @override
+  bool get pausePending => false;
   @override
   bool get isCallActive => false;
   @override
@@ -173,6 +178,14 @@ class AuditCaptureProvider extends ChangeNotifier implements CaptureProvider {
   List<Wal> get unsyncedSessionWals => const [];
   @override
   int get inFlightAudioSeconds => 0;
+  @override
+  double get bleReceiveRateKbps => 0;
+  @override
+  double get wsSendRateKbps => 0;
+  @override
+  void addMetricsListener() {}
+  @override
+  void removeMetricsListener() {}
   // Capture actions a tap may reach; the audit shows the screen the tap leads to, it does not
   // capture audio.
   @override

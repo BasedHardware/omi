@@ -56,10 +56,12 @@ python backend/scripts/validate-llm-gateway-env.py \
   "backend/charts/backend-listen/${ENVIRONMENT}_omi_backend_listen_values.yaml" \
   "$VALUES_FILE"
 
+CHART_SOURCE_COMMIT="$(git -C "$CHART_DIR" rev-parse --verify HEAD)"
 HELM_ARGS=(
   "$RELEASE_NAME"
   "$CHART_DIR"
   -f "$VALUES_FILE"
+  --set-string "chartSourceCommit=$CHART_SOURCE_COMMIT"
   --set-string "image.tag=${IMAGE_TAG}"
   --set-string "serviceAccount.annotations.iam\\.gke\\.io/gcp-service-account=${LLM_GATEWAY_GSA}"
 )

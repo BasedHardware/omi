@@ -13,6 +13,7 @@ void activate_button_work();
 void register_button_service();
 void turnoff_all(void);
 void turnoff_critical(void);
+void button_mark_critical_shutdown(void);
 FSM_STATE_T get_current_button_state();
 
 void force_button_state(FSM_STATE_T state);

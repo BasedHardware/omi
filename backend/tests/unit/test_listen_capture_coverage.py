@@ -36,8 +36,9 @@ def snapshot():
 @pytest.mark.parametrize('lifecycle_mode', ['shadow', 'serve'])
 @pytest.mark.parametrize('capture_mode', ['shadow', 'serve'])
 @pytest.mark.parametrize('archive_state', ['none', 'pending', 'disabled'])
+@pytest.mark.parametrize('recording', [None, True])
 async def test_ack_only_after_successful_durable_segment_write(
-    monkeypatch, durable, lifecycle_mode, capture_mode, archive_state
+    monkeypatch, durable, lifecycle_mode, capture_mode, archive_state, recording
 ):
     monkeypatch.setenv('LIFECYCLE_V2_MODE', lifecycle_mode)
     monkeypatch.setenv('CAPTURE_COVERAGE_MODE', capture_mode)
@@ -87,14 +88,15 @@ async def test_ack_only_after_successful_durable_segment_write(
     processor = object.__new__(transcripts.TranscriptProcessor)
     processor.host = host
     processor.cache = transcripts.ConversationCache(None)
-    current = SimpleNamespace(id='conversation-test', transcript_segments=[])
+    current = SimpleNamespace(id='conversation-test', transcript_segments=[], recording=recording)
     now = datetime.now(timezone.utc)
     result = await processor._update_live_conversation(current, [segment], [], now, None)
     assert bool(result) is durable
     expected = ['durable', 'ledger'] if durable and archive_state != 'pending' else ['durable']
     if durable and archive_state != 'pending' and capture_mode == 'serve':
         expected.append('event')
-    if durable and lifecycle_mode == 'shadow':
+    # A v3 recording row is never indexed, so its flushes send no Typesense sync (delete storm).
+    if durable and lifecycle_mode == 'shadow' and recording is not True:
         expected.append('legacy_index')
     assert order == expected
     if durable and archive_state == 'pending':

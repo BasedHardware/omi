@@ -45,7 +45,7 @@ func TestFoldedSyncSQLStageSurvivesLostAckWithoutTransferringCustody(t *testing.
 		t.Fatalf("stage retry = %+v, %v", repeated, err)
 	}
 	claim := finalization.Claim{Intent: intent, Epoch: 1, Initializing: true}
-	guard := queue.GuardedForTest(t, req.Ref.Owner, intent.JobID)
+	guard := queuetest.Guarded(t, req.Ref.Owner, intent.JobID)
 	// No bind reached Firestore. A worker cannot acquire custody or create it.
 	if _, _, err := store.BeginSync(t.Context(), guard, claim); !errors.Is(err, finalization.ErrFoldedUnbound) {
 		t.Fatalf("unbound begin = %v", err)
@@ -82,7 +82,7 @@ func TestFoldedSyncExpirySealsPausedProducerBeforeSQLFences(t *testing.T) {
 	kind.Formats = append(kind.Formats, finalization.FoldedSyncFormat)
 	h := queuetest.Open(t, queuetest.Policy(), kind)
 	service := finalization.Service{Queue: h.Store, Lifecycle: store, Folded: store}
-	scope := queue.AdmittingForTest(t, req.Ref.Owner)
+	scope := queuetest.Admitting(t, req.Ref.Owner)
 	intent := firstFoldedIntent(req.Ref)
 	if _, err := service.StageFoldedSync(t.Context(), intent); err != nil {
 		t.Fatal(err)
@@ -113,7 +113,7 @@ func TestFoldedSyncBindWinsExpiryAndRefusesOversize(t *testing.T) {
 	}
 	pending := document{"status": "completed", "data_protection_level": "standard", "sync_content_revision": int64(1),
 		pinAuthorityField: initialPinAuthority(), "finalization_engine": "pending", "finalization_owner_epoch": int64(1)}
-	scope := queue.AdmittingForTest(t, req.Ref.Owner)
+	scope := queuetest.Admitting(t, req.Ref.Owner)
 	pending["large"] = strings.Repeat("s", foldedAdmissionBytes)
 	put(t, bench, conversationPath, pending)
 	if _, err := store.AdmitFoldedSync(t.Context(), scope, req, func(finalization.Intent, bool) error {
@@ -128,7 +128,7 @@ func TestFoldedSyncBindWinsExpiryAndRefusesOversize(t *testing.T) {
 	if err != nil || intent != firstFoldedIntent(req.Ref) {
 		t.Fatalf("admission = %v, %v", intent, err)
 	}
-	guard := queue.GuardedForTest(t, req.Ref.Owner, intent.JobID)
+	guard := queuetest.Guarded(t, req.Ref.Owner, intent.JobID)
 	if expired, err := store.ExpireFoldedSync(t.Context(), guard, intent); expired || err != nil {
 		t.Fatalf("committed bind expired: %v %v", expired, err)
 	}
@@ -169,7 +169,7 @@ func TestFoldedSyncAdmissionRefusesHoldAndDeletionBeforeReservation(t *testing.T
 				put(t, bench, "users/"+req.Ref.Owner+"/deleted_conversations/"+req.Ref.ID, document{"deleted": true})
 			}
 			put(t, bench, conversationPath, source)
-			scope := queue.AdmittingForTest(t, req.Ref.Owner)
+			scope := queuetest.Admitting(t, req.Ref.Owner)
 			intent, err := store.AdmitFoldedSync(t.Context(), scope, req, func(finalization.Intent, bool) error {
 				t.Fatal("refused admission reached SQL")
 				return nil
@@ -259,7 +259,7 @@ func TestFoldedSyncBindDuringExhaustionReactivatesSameSQLJob(t *testing.T) {
 	policy := queuetest.Policy()
 	policy.MaxAttempts = 1
 	h := queuetest.Open(t, policy, kind)
-	scope := queue.AdmittingForTest(t, req.Ref.Owner)
+	scope := queuetest.Admitting(t, req.Ref.Owner)
 	service := &finalization.Service{Queue: h.Store, Lifecycle: store, Folded: bindOnExpiry{Store: store, admit: scope}}
 	intent := firstFoldedIntent(req.Ref)
 	staged, err := service.StageFoldedSync(t.Context(), intent)
@@ -294,7 +294,7 @@ func TestFoldedSyncLeaseRequiresMatchingGenerationAndBothDeletionGuards(t *testi
 		"status": "processing", "finalization_engine": "go", "finalization_owner_epoch": int64(2),
 		"finalization_job_id": intent.JobID, "finalization_revision": int64(1), foldedCustodyField: job,
 	})
-	guard := queue.GuardedForTest(t, req.Ref.Owner, intent.JobID)
+	guard := queuetest.Guarded(t, req.Ref.Owner, intent.JobID)
 	claim := finalization.Claim{Intent: intent, Epoch: 1}
 	wrong := claim
 	wrong.Intent.OwnerEpoch++

@@ -39,9 +39,7 @@ UserSubscriptionResponse _response({
       transcriptionSecondsUsed: 0,
       transcriptionSecondsLimit: 18000,
       wordsTranscribedUsed: 0,
-      wordsTranscribedLimit: 0,
       insightsGainedUsed: 0,
-      insightsGainedLimit: 0,
       showSubscriptionUi: showSubscriptionUi,
     );
 
@@ -352,6 +350,8 @@ void main() {
 
     await SharedPreferencesUtil().btDeviceSet(BtDevice(id: 'AA:BB', name: 'Omi', type: DeviceType.omi, rssi: 0));
     expect(ValueMomentPaywall.ownsOmi(_conversation(source: ConversationSource.phone)), isTrue);
+    await SharedPreferencesUtil().saveStringList('pairedDeviceIds:last-reader', ['AA:BB']);
+    expect(ValueMomentPaywall.pairedOmi(), isFalse, reason: 'only another account connected it');
     await SharedPreferencesUtil().btDeviceSet(BtDevice(id: 'CC:DD', name: 'Bee', type: DeviceType.bee, rssi: 0));
     expect(ValueMomentPaywall.ownsOmi(_conversation(source: ConversationSource.phone)), isFalse);
   });
@@ -525,9 +525,7 @@ void main() {
         transcriptionSecondsUsed: 18000,
         transcriptionSecondsLimit: 18000,
         wordsTranscribedUsed: 0,
-        wordsTranscribedLimit: 0,
         insightsGainedUsed: 0,
-        insightsGainedLimit: 0,
         transcriptionAllowance: const TranscriptionAllowanceSnapshot(
             mode: 'on_device', reason: 'plan_allowance_exhausted', remainingSeconds: 0),
       ));

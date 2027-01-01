@@ -26,6 +26,7 @@ def verifier() -> SimpleNamespace:
 def test_batch_delivery_and_queue_safety_rules_use_the_existing_import_and_live_gate(verifier):
     expected = {
         'omi-batch-unit-unpublished-2h',
+        'omi-go-batch-publication-waiting',
         'omi-batch-timeliness-sample-stale',
         'omi-batch-timeliness-scan-blind',
         'omi-batch-queue-safety-blind',
@@ -537,6 +538,11 @@ def _live_rule(expected: dict[str, Any], **overrides: object) -> dict[str, Any]:
     rule = copy.deepcopy(expected)
     rule.update(overrides)
     return rule
+
+
+def test_pusher_control_export_contains_only_guard_rules(verifier: SimpleNamespace) -> None:
+    rules = json.loads(verifier.RULES.read_text(encoding="utf-8"))
+    assert sorted(rule["uid"] for rule in rules) == sorted(verifier.RULE_UIDS)
 
 
 def test_gate_file_contains_every_pusher_finalization_uid(verifier: SimpleNamespace) -> None:

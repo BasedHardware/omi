@@ -1,0 +1,45 @@
+{
+  "cases": [
+    {
+      "id": "wave-notifications-get-daily-summary-settings",
+      "sha256": "f8388c79890cfa6be939734b4782e49bc4d20a48369e8b9e043ffff173211bf0"
+    },
+    {
+      "id": "wave-notifications-get-mentor-notification-settings",
+      "sha256": "374d916f11b648684b65f0c2dc86b81a955e5906a997cc6b489b9168467dab8c"
+    },
+    {
+      "id": "wave-notifications-get-notification-settings",
+      "sha256": "1fcac5892fbb21adf80208577522332ada774f5c00e323ccf7aaaedef8ccc156"
+    },
+    {
+      "id": "wave-notifications-patch-mentor-notification-settings",
+      "sha256": "d235ab9c57acf8b4ec8cdbe066004ccffe1ff50ef53c6ef20dc0a9db609baeb5"
+    },
+    {
+      "id": "wave-notifications-patch-notification-settings",
+      "sha256": "497d43eee8c119bea2800e6d715f650c5ec1f815aebea6d3467794efedb39e74"
+    },
+    {
+      "id": "wave-notifications-post-fcm-token",
+      "sha256": "faa17e3e889369fa79a243f3349c16eb1493972dd4472214ba86f3df63b04235"
+    },
+    {
+      "id": "wave-notifications-put-time-zone",
+      "sha256": "a3e045fefa553c7ecde5adcfadb247a876164923d0920a1f8dbaf29d66c4be83"
+    }
+  ],
+  "python": {
+    "commit": "a27b176a4c5ddafddbb0b1fad3e4fe752139f668",
+    "recorder": "port-goldens/1"
+  },
+  "python_sources": {
+    "backend/database/notifications.py": "bc1782cbb90e34e5db3bfe1fe5862acc4640961332f05ba5637c3da8e7d2c90d",
+    "backend/database/users.py": "95cab966903b7e264640227aadd7447711b4fb10defdea87ce3553dc948258b4",
+    "backend/models/other.py": "9394c437365abb856382088d781b4f6c5262998a444072ad82e4348de2cb5d96",
+    "backend/routers/notifications.py": "1e5993f6ac91d59ce5d1ee3b4f4126bfa7064a79e77acc36bbe85798f749c9dc",
+    "backend/routers/users.py": "142017b70e77bdd12ac30d890e52535f4baa5259db03f366efab0c2b6101ba7e"
+  },
+  "schema": "parity-manifest/v1",
+  "unit": "wave-notifications"
+}

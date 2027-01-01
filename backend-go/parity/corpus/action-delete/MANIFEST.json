@@ -1,0 +1,20 @@
+{
+  "cases": [
+    {
+      "id": "action-delete-siblings",
+      "sha256": "dcf58c1097cb45ff19853cabaf1eb2c5fec1c47b6a804180070ff38c2a6a3e34"
+    }
+  ],
+  "python": {
+    "commit": "6831053566398f44314d0ab48822759015e7a13a",
+    "recorder": "port-goldens/1"
+  },
+  "python_sources": {
+    "backend/database/action_items.py": "79446ec81a4d6ddb0fcf771926746fb809f670f3ef02b5a6557775ea488abc5e",
+    "backend/database/conversations.py": "048b3e809499d6a9b5a45db601e6bc66bf70e6efc84b3ef49083bbbdc7118af3",
+    "backend/models/structured.py": "4688edd095dbb9a49219476f4a04de63a3dd1251eadfa319a44d597d55b3256a",
+    "backend/routers/conversations.py": "74c4b742e5164d3d5a0fa098507bb960b229a5d1de888fcdf48249bb19246ed9"
+  },
+  "schema": "parity-manifest/v1",
+  "unit": "action-delete"
+}

@@ -11,11 +11,13 @@ from utils.llm.finalization_notes_operation import finalization_notes_operation
 from utils.enrichment.retry_reason import expected_retry_reason
 from fastapi.responses import JSONResponse
 
-from config.conversation_processing_retry import DETERMINISTIC_PROCESSING_FAILURE, PROCESSING_BURST_ATTEMPTS
+from config.conversation_processing_retry import TRANSIENT_PROCESSING_FAILURE, finalization_attempt_is_terminal
 from config.listen_finalization import durable_attempt_cap_enabled as _durable_attempt_cap_enabled
 
 from models.finalization_owner import REFUSAL as FINALIZATION_OWNER_REFUSAL, python_owns_finalization
 from database import conversation_finalization_jobs as jobs_db
+from utils.other.firestore_transient import is_firestore_transient
+from database.batch_pipeline_privacy import BatchPrivacyBlocked
 from database.account_deletion_marker import account_deletion_blocks_user_work
 from database.sync_jobs import release_job_run_lock, try_acquire_job_run_lock
 from services.conversation_finalization import (
@@ -64,6 +66,54 @@ def _parse_task_payload(payload: Any) -> tuple[str, int] | None:
     return job_id, generation
 
 
+def _this_attempt(task_retry_count: int, failed_attempts: int) -> int:
+    # Cloud Tasks resets its retry header when reconciliation issues a new
+    # dispatch generation. The job's failed-processing count survives that
+    # handoff and is the authoritative budget (as on the pusher path).
+    return max(task_retry_count, failed_attempts) + 1
+
+
+def _integration_delivery_is_final(task_retry_count: int, failed_attempts: int) -> bool:
+    """Whether a failed app delivery on this attempt would dead-letter the job.
+
+    A retryable delivery failure classifies as transient, so the same rule
+    `_retry_or_dead_letter` applies tells the fanout to drop it instead.
+    """
+    return finalization_attempt_is_terminal(
+        _this_attempt(task_retry_count, failed_attempts),
+        get_listen_finalization_tasks_max_attempts_for_worker(),
+        TRANSIENT_PROCESSING_FAILURE,
+    )
+
+
+async def _drop_privacy_refusal(
+    error: BatchPrivacyBlocked, job_id: str, dispatch_generation: int, lease_epoch: int, job: dict[str, Any]
+) -> JSONResponse:
+    # Honor the existing decision for this delivery. The policy
+    # check owns its freshness window, so do not retry a refusal.
+    completed = await run_blocking(
+        db_executor,
+        jobs_db.mark_finalization_fenced,
+        job_id,
+        dispatch_generation,
+        lease_epoch,
+        privacy_reason=error.reason,
+    )
+    if not completed:
+        return JSONResponse(status_code=409, content={'status': 'completion_conflict'})
+    logger.warning(
+        'listen finalization dropped job_hash=%s dispatch_generation=%s failure=%s reason=%s',
+        finalization_diagnostic_id(job_id),
+        dispatch_generation,
+        jobs_db.BATCH_PRIVACY_BLOCKED,
+        error.reason.value,
+    )
+    delivered = job.get('fanout_status') == 'completed'
+    record_capture_finalization_terminal('success' if delivered else 'stale', job.get('created_at'))
+    record_conversation_finalization_client_terminal('success' if delivered else 'cancelled', job)
+    return JSONResponse(status_code=200, content={'status': 'dropped', 'reason': jobs_db.BATCH_PRIVACY_BLOCKED})
+
+
 async def _retry_or_dead_letter(
     job_id: str,
     dispatch_generation: int,
@@ -80,13 +130,8 @@ async def _retry_or_dead_letter(
     (this delivery stays retryable).
     """
     max_attempts = get_listen_finalization_tasks_max_attempts_for_worker()
-    # Cloud Tasks resets its retry header when reconciliation issues a new
-    # dispatch generation. The job's failed-processing count survives that
-    # handoff and is the authoritative budget (as on the pusher path).
-    this_attempt = max(task_retry_count, failed_attempts) + 1
-    if this_attempt >= max_attempts or (
-        reason == DETERMINISTIC_PROCESSING_FAILURE and this_attempt >= PROCESSING_BURST_ATTEMPTS
-    ):
+    this_attempt = _this_attempt(task_retry_count, failed_attempts)
+    if finalization_attempt_is_terminal(this_attempt, max_attempts, reason):
         return await run_blocking(
             db_executor,
             final_attempt_failed,
@@ -138,6 +183,8 @@ async def run_listen_finalization_job(
             # Same mapping as routers.enrichment.enrichment_response: an expected retry (for example a
             # first summary whose callback is still pending) answers 409; only an unexpected failure is 500.
             # Never 503 (contract (d)): Cloud Tasks system-throttles the whole queue on it.
+            if is_firestore_transient(error):
+                return retry_response(RetryReason.DEPENDENCY_WARMING)
             reason = expected_retry_reason(error)
             if reason is None:
                 logger.error(
@@ -161,6 +208,8 @@ async def run_listen_finalization_job(
         return JSONResponse(status_code=200, content={'status': status})
     if job_id.startswith('quiet-'):
         status = await run_blocking(db_executor, quiet_finalization.run, job_id, dispatch_generation)
+        if status == 'storage_unavailable':
+            return retry_response(RetryReason.DEPENDENCY_WARMING)
         if status == 'account_pending_deletion':
             return retry_response(RetryReason.PERSISTENCE_FENCED)
         return JSONResponse(status_code=200, content={'status': status})
@@ -293,11 +342,30 @@ async def run_listen_finalization_job(
                     dispatch_generation=dispatch_generation,
                     lease_epoch=claimed_lease_epoch,
                     trigger=trigger,
+                    selfheal_pilot_id=job.get('selfheal_pilot_id'),
                     background_flex_eligible=trigger is ProcessingTrigger.CAPTURE_END,
-                    final_attempt=max(task_retry_count, failed_attempts)
-                    >= get_listen_finalization_tasks_max_attempts_for_worker() - 1,
+                    final_attempt=_integration_delivery_is_final(task_retry_count, failed_attempts),
                 )
+        except ServerBatchArchiveNotClosed:
+            yielded = await run_blocking(
+                db_executor,
+                jobs_db.mark_finalization_retryable,
+                job_id,
+                dispatch_generation,
+                claimed_lease_epoch,
+                jobs_db.LIVE_ARCHIVE_UNCOMMITTED,
+                count_attempt=False,
+            )
+            if yielded:
+                return JSONResponse(status_code=200, content={'status': 'deferred'})
+            return JSONResponse(status_code=409, content={'status': 'completion_conflict'})
+        except BatchPrivacyBlocked as error:
+            return await _drop_privacy_refusal(error, job_id, dispatch_generation, claimed_lease_epoch, job)
         except ConversationFinalizationError as error:
+            if isinstance(error.__cause__, BatchPrivacyBlocked):
+                return await _drop_privacy_refusal(
+                    error.__cause__, job_id, dispatch_generation, claimed_lease_epoch, job
+                )
             if recovery_minimum_terminal_enabled() and isinstance(error.__cause__, RecoveryStructureUnavailableError):
                 # A completed fanout wins even if its worker failed before
                 # acknowledging the job. The lease-fenced transaction also
@@ -392,12 +460,12 @@ async def run_listen_finalization_job(
     except Exception as error:
         logger.warning(
             'listen finalization worker failed stage=handler exception_type=%s job_hash=%s dispatch_generation=%s '
-            'reason=%s',
+            'reason=worker_failed',
             type(error).__name__,
             finalization_diagnostic_id(job_id),
             dispatch_generation,
-            'server_batch_archive_not_closed' if isinstance(error, ServerBatchArchiveNotClosed) else 'worker_failed',
         )
+        transient = is_firestore_transient(error)
         if claimed_lease_epoch is not None:
             try:
                 disposition = await _retry_or_dead_letter(
@@ -419,7 +487,10 @@ async def run_listen_finalization_job(
                     return JSONResponse(status_code=200, content={'status': 'dead_letter'})
                 if disposition == 'requeued':
                     return JSONResponse(status_code=200, content={'status': 'delayed_requeue'})
-                return JSONResponse(status_code=500, content={'status': 'retry'})
+                if not transient:
+                    return JSONResponse(status_code=500, content={'status': 'retry'})
+        if transient:
+            return retry_response(RetryReason.DEPENDENCY_WARMING)
         logger.error('listen finalization handler failed job=%s failure=worker_failed', job_id)
         return JSONResponse(status_code=500, content={'status': 'retry'})
     finally:

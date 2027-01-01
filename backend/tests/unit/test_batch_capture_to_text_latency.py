@@ -123,12 +123,22 @@ def test_it_is_observed_once_after_a_committed_speech_write_only():
     call = 'capture_latency.observe(item, binding.owner_id, self.clock(), job)'
     assert source.count(call) == 1
     at = source.index(call)
-    # Directly after the committed assignment's receipt: not on the empty, replay, hold or quarantine paths.
+    # Inside the committed-part hook, right after the survivors' labels.
     assert source[:at].rstrip().endswith('record_labels(assigned[2])')
-    assert 'receipt = receipt_box[0]' in source[at - 200 : at]
+    hook = 'self._observe_committed_part(item, entry, binding, index, part, assigned, receipt, job, session)'
+    assert source.count(hook) == 1
+    hook_at = source.index(hook)
+    # The hook always runs once the committed assignment has its receipt: same block, nothing in between can
+    # leave it. Not on the empty, replay, hold or quarantine paths.
+    receipt_at = source.rindex('receipt = receipt_box[0]', 0, hook_at)
+    indent = source[source.rindex('\n', 0, hook_at) + 1 : hook_at]
+    between = source[receipt_at:hook_at].splitlines()[1:-1]
+    assert source[source.rindex('\n', 0, receipt_at) + 1 : receipt_at] == indent
+    assert all(line.startswith(indent) for line in between if line.strip())
+    assert not re.search(r'\b(return|continue|break|raise|yield)\b', '\n'.join(between))
 
 
-@pytest.mark.parametrize('profile', ['cloud_run_gmp_sync.yaml', 'cloud_run_gmp_projection_pump.yaml'])
+@pytest.mark.parametrize('profile', ['cloud_run_gmp_sync.yaml'])
 def test_the_series_leave_the_services_that_project(profile):
     config = yaml.safe_load((BACKEND / 'deploy' / profile).read_text())
     rules = config['spec']['endpoints'][0]['metricRelabeling']

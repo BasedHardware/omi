@@ -128,7 +128,15 @@ def _validate_pin(name: str, value: str) -> str:
     raise DispatchError(f"{name} must be X.Y.Z/build, none, or empty (got {value!r})")
 
 
-MODES = ("train", "promote-beta")
+MODES = ("train", "promote-beta", "ios-cycle")
+
+
+def rollout_settings() -> dict[str, str]:
+    # Codemagic drops a variables map containing an empty value.
+    return {key: os.environ[key] for key in (
+        "IOS_PHASED_JUMP_HOURS", "ANDROID_THIN_LIMIT_HOURS", "ANDROID_HOLD_DECISION", "IOS_SUBMIT_IMMEDIATELY",
+        "CRASHLYTICS_BQ_PROJECT", "IOS_SUBMIT_ALLOWED_BUILD", "ANDROID_SUBMIT_ALLOWED_BUILD",
+    ) if os.environ.get(key)}
 
 
 def build_payload(
@@ -149,6 +157,17 @@ def build_payload(
     if mode not in MODES:
         raise DispatchError(f"mode must be one of {MODES} (got {mode!r})")
     variables: dict[str, str] = {"TRAIN_DRY_RUN": "true" if dry_run else "false"}
+    variables.update(rollout_settings())
+    urgent = os.environ.get("TRAIN_IOS_URGENT", "")
+    if urgent:
+        if (urgent not in ("production-incident", "customer-blocking") or mode != "train"
+                or platform != "ios" or not PIN_RE.fullmatch(pin_ios)):
+            raise DispatchError("urgent fix requires train mode, ios scope and exact iOS pin")
+        variables["TRAIN_IOS_URGENT"] = urgent
+    if mode == "ios-cycle":
+        if platform or pin_ios or pin_android or capture_health_override or ios_replacement_reason:
+            raise DispatchError("ios-cycle does not accept scope, pins or overrides")
+        variables.update(TRAIN_MODE=mode, TRAIN_PIN_ANDROID=SKIP_PIN)
     if mode == "promote-beta":
         variables["TRAIN_PROMOTE_BETA"] = "true"
         return {
@@ -157,6 +176,12 @@ def build_payload(
             "branch": branch,
             "environment": {"variables": variables},
         }
+    hold = os.environ.get("IOS_PENDING_RELEASE_HOLD", "").strip()
+    if hold and platform != "android":
+        variables["IOS_PENDING_RELEASE_HOLD"] = hold
+    during_phase = os.environ.get("IOS_SUBMIT_DURING_PHASE", "").strip()
+    if during_phase and platform in ("ios", "both") and PIN_RE.fullmatch(pin_ios):
+        variables["IOS_SUBMIT_DURING_PHASE"] = during_phase
     if platform:
         if platform not in (*PLATFORMS, "both"):
             raise DispatchError("platform must be ios, android, both, or empty")
@@ -181,6 +206,10 @@ def build_payload(
     if capture_health_override.strip():
         # One-shot: lets this run's rollout hops past a health HOLD.
         variables["TRAIN_CAPTURE_HEALTH_OVERRIDE"] = capture_health_override.strip()
+    if mode == "train" and platform != "ios":
+        for key in ("ANDROID_WEEKLY_EXCEPTION", "ANDROID_RELEASE_STARTED"):
+            if os.environ.get(key, "").strip():
+                variables[key] = os.environ[key].strip()
     return {
         "appId": app_id,
         "workflowId": WORKFLOW_ID,
@@ -259,7 +288,7 @@ def main(argv: list[str] | None = None) -> int:
         )
         print(f"mobile-daily-train mode={args.mode} dry_run={args.dry_run} build={build_id}")
         print(f"https://codemagic.io/app/{args.app_id}/build/{build_id}", flush=True)
-        return wait_for_build(build_id, token, step_name=TRAIN_STEP, timeout_minutes=35)
+        return wait_for_build(build_id, token, step_name=TRAIN_STEP, timeout_minutes=120)
     except DispatchError as error:
         print(f"mobile-daily-train failed: {error}", file=sys.stderr)
         return 1

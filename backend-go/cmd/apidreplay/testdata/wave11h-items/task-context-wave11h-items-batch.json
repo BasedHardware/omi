@@ -1,0 +1,148 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-01-02T03:04:05Z",
+    "env": {
+      "OMI_PINECONE_ENABLED": ""
+    },
+    "firestore": {},
+    "id_seed": 7,
+    "providers": [],
+    "redis": {}
+  },
+  "id": "task-context-wave11h-items-batch",
+  "normalize": [],
+  "python": {
+    "commit": "1bae08bc407d91c79b136f54a0956a65d926f863",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "task-context-wave11h-items.batch"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "action_items": [
+        {
+          "apple_reminder_id": null,
+          "completed": false,
+          "completed_at": null,
+          "conversation_id": null,
+          "created_at": "2026-01-02T03:04:05Z",
+          "creation_receipt": null,
+          "description": "Send the agenda",
+          "due": null,
+          "due_at": null,
+          "due_confidence": null,
+          "export_date": null,
+          "export_platform": null,
+          "exported": false,
+          "goal_id": null,
+          "id": "wX0080mZKAVvP9erWoxF",
+          "indent_level": 0,
+          "is_locked": false,
+          "owner": "user",
+          "priority": null,
+          "provenance": [],
+          "recurrence_parent_id": null,
+          "recurrence_rule": null,
+          "reminder_origin": null,
+          "sort_order": 0,
+          "source": "manual",
+          "status": "active",
+          "superseded_by": null,
+          "task_id": "wX0080mZKAVvP9erWoxF",
+          "updated_at": "2026-01-02T03:04:05Z",
+          "workstream_id": null
+        }
+      ],
+      "created_count": 1
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 5,
+      "firestore_writes": 1,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {
+      "users/uid-test-tasks/action_items/wX0080mZKAVvP9erWoxF": {
+        "fields": {
+          "account_generation": {
+            "integerValue": "0"
+          },
+          "completed": {
+            "booleanValue": false
+          },
+          "created_at": {
+            "timestampValue": "2026-01-02T03:04:05Z"
+          },
+          "description": {
+            "stringValue": "Send the agenda"
+          },
+          "exported": {
+            "booleanValue": false
+          },
+          "indent_level": {
+            "integerValue": "0"
+          },
+          "is_locked": {
+            "booleanValue": false
+          },
+          "owner": {
+            "stringValue": "user"
+          },
+          "provenance": {
+            "arrayValue": {}
+          },
+          "sort_order": {
+            "integerValue": "0"
+          },
+          "source": {
+            "stringValue": "manual"
+          },
+          "status": {
+            "stringValue": "active"
+          },
+          "updated_at": {
+            "timestampValue": "2026-01-02T03:04:05Z"
+          }
+        }
+      }
+    },
+    "headers": {
+      "content-type": "application/json"
+    },
+    "redis_changed": {
+      "ail:ver:uid-test-tasks": {
+        "ttl": 604800,
+        "type": "string",
+        "value": "1"
+      },
+      "external-action-items:v1:{95535e05f88c8ad1ac437811e9c8b205ac355047ad61840acc23115568f264ee}": {
+        "ttl": 604800,
+        "type": "string",
+        "value": "aaae1618f9cf4c858b511321a8f43376"
+      }
+    },
+    "status": 200
+  },
+  "unit": "task-context-wave11h-items",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-tasks"
+      ]
+    ],
+    "json": [
+      {
+        "description": "Send the agenda"
+      }
+    ],
+    "method": "POST",
+    "path": "/v1/action-items/batch",
+    "query": []
+  }
+}

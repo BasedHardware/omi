@@ -6,10 +6,12 @@ import (
 	"encoding/json"
 	"errors"
 	"math"
+	"slices"
+	"strings"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 
-	"github.com/BasedHardware/omi/backend-go/internal/platform/pg"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
 	"github.com/BasedHardware/omi/backend-go/internal/session"
 	"github.com/BasedHardware/omi/backend-go/internal/session/rules"
@@ -17,11 +19,11 @@ import (
 
 const chunkColumns = `c.uid,c.chunk_key,COALESCE(c.session_id,''),c.capture_start_s,c.capture_end_s,c.received_at,
 c.state,COALESCE(c.route,''),COALESCE(c.object_uri,''),COALESCE(c.object_generation,0),
-c.metadata,c.result,c.speech_seconds,c.paid`
+c.metadata,c.result,c.speech_seconds,c.paid,c.kind`
 
 func chunkFields(c *session.Chunk) []any {
 	return []any{&c.UID, &c.Key, &c.SessionID, &c.CaptureStart, &c.CaptureEnd, &c.ReceivedAt,
-		&c.State, &c.Route, &c.Object.URI, &c.Object.Generation, &c.Metadata, &c.Result, &c.SpeechSeconds, &c.Paid}
+		&c.State, &c.Route, &c.Object.URI, &c.Object.Generation, &c.Metadata, &c.Result, &c.SpeechSeconds, &c.Paid, &c.Kind}
 }
 
 // ValidKey reports whether a chunk key has the expected digest format.
@@ -50,22 +52,29 @@ func (s *Store) Lookup(ctx context.Context, a queue.Admitting, key session.Idemp
 	return lookup(ctx, s.pool, a.Tenant(), key)
 }
 
-func validChunk(a queue.Admitting, c session.Chunk) bool {
+func validateChunk(a queue.Admitting, c session.Chunk) error {
 	if c.UID != a.Tenant() || !ValidKey(c.Key) || !(c.CaptureEnd >= c.CaptureStart &&
 		c.CaptureEnd-c.CaptureStart <= 7200) || math.IsInf(c.CaptureEnd, 0) || math.IsInf(c.CaptureStart, 0) ||
 		(c.Metadata != nil && !json.Valid(c.Metadata)) {
-		return false
+		return session.ErrStoreChunk
 	}
 	switch c.State {
 	case session.Silent:
-		return c.Object == (session.ObjectRef{}) && c.Route == ""
+		if c.Object != (session.ObjectRef{}) || c.Route != "" {
+			return session.ErrChunkSilent
+		}
+		return nil
 	case session.Pending, session.Reserved, session.Complete, session.Failed:
 		hasObject := c.Object.Generation > 0 && c.Object.URI != ""
-		purgedReceipt := c.State == session.Failed && c.Object == (session.ObjectRef{})
-		return c.CaptureEnd > c.CaptureStart && (hasObject || purgedReceipt) &&
-			(c.Route == session.GPU || c.Route == session.Modulate || c.Route == session.Soniox)
+		// A privacy purge clears the object of a settled chunk but keeps its receipt.
+		purgedReceipt := (c.State == session.Failed || c.State == session.Complete) && c.Object == (session.ObjectRef{})
+		if !(c.CaptureEnd > c.CaptureStart && (hasObject || purgedReceipt) &&
+			(c.Route == session.GPU || c.Route == session.Modulate || c.Route == session.Soniox || c.Route == session.Cohere)) {
+			return session.ErrChunkObject
+		}
+		return nil
 	}
-	return false
+	return session.ErrChunkUnknownState
 }
 
 // Admit admits a single chunk with default upload details.
@@ -77,42 +86,127 @@ func (s *Store) Admit(ctx context.Context, a queue.Admitting, c session.Chunk) (
 	return rows[0], inserted, nil
 }
 
+// The signed BYOK decision and silent receipts do not depend on platform billing.
+func requiresPlan(chunks []session.Chunk) bool {
+	for _, c := range chunks {
+		if c.State != session.Pending {
+			continue
+		}
+		var meta session.Metadata
+		if json.Unmarshal(c.Metadata, &meta) != nil || meta.Funding != session.BYOKFunded {
+			return true
+		}
+	}
+	return false
+}
+
+func validateUpload(a queue.Admitting, handle string, chunks []session.Chunk, details session.UploadDetails) (session.Kind, error) {
+	kind, known := details.Kind.Normalize()
+	if handle == "" || len(chunks) == 0 && len(details.Covered) == 0 || len(chunks) > 128 || details.Files < 1 ||
+		(details.Lane != "fresh" && details.Lane != "backfill") || !known {
+		return "", session.ErrStoreEnvelope
+	}
+	if !details.ValidManifest() {
+		return "", session.ErrStoreManifest
+	}
+	if err := validateRecord(kind, details, chunks); err != nil {
+		return "", err
+	}
+	for _, c := range chunks {
+		if err := validateChunk(a, c); err != nil {
+			return "", err
+		}
+	}
+	return kind, nil
+}
+
+// Reuse the edge's fenced plan when provided.
+func (s *Store) admissionPlan(ctx context.Context, a queue.Admitting, chunks []session.Chunk, details session.UploadDetails) (plan *AudioPlan, err error) {
+	switch p := details.Plan; {
+	case s.Plans == nil:
+	case p != nil:
+		plan = &AudioPlan{Plan: p.Plan, PaidUntil: p.PaidUntil, NewFree: p.NewFree, Now: p.Now}
+	case details.ContentID != "" || requiresPlan(chunks):
+		var observation AudioPlan
+		observation, err = s.Plans.read(ctx, a)
+		plan = &observation
+	}
+	if err != nil {
+		return nil, err
+	}
+	bindClaim(plan, details.Allowance)
+	return plan, nil
+}
+
 // AdmitUpload records the upload and its chunks in one owner-scoped transaction.
 func (s *Store) AdmitUpload(ctx context.Context, a queue.Admitting, handle string, chunks []session.Chunk, details session.UploadDetails) ([]session.Chunk, bool, error) {
 	if err := a.Err(); err != nil {
 		return nil, false, err
 	}
-	if handle == "" || len(chunks) == 0 || len(chunks) > 128 || details.Files < 1 ||
-		(details.Lane != "fresh" && details.Lane != "backfill") {
-		return nil, false, session.ErrInvalid
+	kind, validationErr := validateUpload(a, handle, chunks, details)
+	if validationErr != nil {
+		return nil, false, validationErr
 	}
-	for _, c := range chunks {
-		if !validChunk(a, c) {
-			return nil, false, session.ErrInvalid
-		}
+	details.Kind = kind
+	plan, planErr := s.admissionPlan(ctx, a, chunks, details)
+	if planErr != nil {
+		return nil, false, planErr
 	}
-	var out admittedUpload
 	uid := a.Tenant()
-	err := pg.InTx(ctx, s.pool, func(tx pgx.Tx) error {
-		var err error
-		out, err = s.recordUpload(ctx, tx, uid, handle, chunks, details)
-		return err
-	})
+	out, err := s.commitUpload(ctx, a, handle, chunks, details, plan)
+	if err == nil && out.silent > 0 && kind == session.ExternalUpload && s.ReceiptCandidates != nil {
+		s.ReceiptCandidates(ctx, uid, []string{handle})
+	}
 	if err == nil && out.silent > 0 && s.ObserveCompleted != nil {
 		s.ObserveCompleted("silent", out.silent)
 	}
+	s.observeAdmissions(out, err)
+	if err == nil && out.inserted && plan != nil && plan.metered() {
+		s.releaseSettled(ctx, a, plan.claimPeriod())
+	}
 	return out.chunks, out.inserted && err == nil, err
+}
+
+// acceptBy is the admission's last statement before commit: the database's own
+// clock must still be before the deadline, or the whole admission, including
+// its queued downstream work, rolls back. Only the commit itself follows it.
+// fence refuses an admission past its acceptance deadline. AfterFence runs only
+// for an admission that passed it, still inside the transaction.
+func (s *Store) fence(ctx context.Context, tx pgx.Tx, handle string, deadline time.Time) error {
+	if deadline.IsZero() {
+		return nil
+	}
+	if err := acceptBy(ctx, tx, deadline); err != nil {
+		return err
+	}
+	if s.AfterFence != nil {
+		s.AfterFence(ctx, handle)
+	}
+	return nil
+}
+
+func acceptBy(ctx context.Context, tx pgx.Tx, deadline time.Time) error {
+	var open bool
+	if err := tx.QueryRow(ctx, "SELECT clock_timestamp() < $1", deadline).Scan(&open); err != nil {
+		return err
+	}
+	if !open {
+		return session.ErrExpired
+	}
+	return nil
 }
 
 type admittedUpload struct {
 	chunks   []session.Chunk
 	inserted bool
 	silent   int
+	routes   []session.Route
+	audioSeconds
 }
 
-func (s *Store) recordUpload(ctx context.Context, tx pgx.Tx, uid, handle string, chunks []session.Chunk, details session.UploadDetails) (admittedUpload, error) {
+func (s *Store) recordUpload(ctx context.Context, tx pgx.Tx, uid, handle string, chunks []session.Chunk, details session.UploadDetails, plan *AudioPlan) (admittedUpload, error) {
 	var out admittedUpload
-	if err := s.lockAdmission(ctx, tx, uid); err != nil {
+	if err := s.lockUpload(ctx, tx, uid); err != nil {
 		return out, err
 	}
 	var sealed bool
@@ -121,7 +215,7 @@ func (s *Store) recordUpload(ctx context.Context, tx pgx.Tx, uid, handle string,
 		return out, err
 	}
 	if sealed {
-		return out, queue.ErrState
+		return out, ErrEpochSealed
 	}
 	if details.ContentID != "" {
 		var err error
@@ -130,54 +224,155 @@ func (s *Store) recordUpload(ctx context.Context, tx pgx.Tx, uid, handle string,
 			return out, err
 		}
 	}
+	if unfundedBackfill(plan, details.Lane, chunks) {
+		return out, queue.ErrState
+	}
+	return s.insertUpload(ctx, tx, uid, handle, chunks, details, plan)
+}
+
+func (s *Store) insertUpload(ctx context.Context, tx pgx.Tx, uid, handle string, chunks []session.Chunk, details session.UploadDetails, plan *AudioPlan) (admittedUpload, error) {
+	var out admittedUpload
+	var pending []string
 	out.chunks = make([]session.Chunk, 0, len(chunks))
 	for _, c := range chunks {
-		row, fresh, err := admitChunk(ctx, tx, handle, c, details)
+		row, fresh, err := s.admitChunk(ctx, tx, handle, c, details)
+		if err == nil && !fresh {
+			row, fresh, err = s.reopenExpired(ctx, tx, row, c)
+		}
 		if err != nil {
 			return out, err
 		}
 		out.chunks = append(out.chunks, row)
-		out.inserted = out.inserted || fresh
+		out.inserted = out.add(row, fresh) || out.inserted
+		if fresh && row.State == session.Pending {
+			pending = append(pending, string(row.Key))
+			out.routes = append(out.routes, row.Route)
+		}
 		if fresh && row.State == session.Silent {
 			out.silent++
 		}
 	}
+	// Before the allowance decision, which gives back what failed chunks reserved.
+	if s.SecondTranscriber && details.Kind == session.ExternalUpload {
+		if err := s.reopenFailed(ctx, tx, chunks, &out); err != nil {
+			return out, err
+		}
+	}
+	if err := stampAdmission(ctx, tx, uid, details.Kind, pending, plan); err != nil {
+		return out, err
+	}
+	if details.Kind == session.ExternalUpload {
+		return out, nil
+	}
+	if err := s.applyRecordChunks(ctx, tx, uid, out.chunks, details); err != nil {
+		return out, err
+	}
 	return out, nil
 }
 
-func (s *Store) lockAdmission(ctx context.Context, tx pgx.Tx, uid string) error {
-	// The transaction also holds the erasure barrier on its own connection.
-	// Losing the outer scope's connection cannot resurrect an erased owner.
-	var held bool
-	if err := tx.QueryRow(ctx, "SELECT pg_try_advisory_xact_lock_shared(hashtextextended($1,447119))",
-		uid).Scan(&held); err != nil {
-		return err
+// applyRecordChunks applies record evidence once per session across every bound chunk.
+func (s *Store) applyRecordChunks(ctx context.Context, tx pgx.Tx, uid string, chunks []session.Chunk, details session.UploadDetails) error {
+	var applied []string
+	for _, c := range chunks {
+		if c.SessionID == "" || slices.Contains(applied, c.SessionID) {
+			continue
+		}
+		applied = append(applied, c.SessionID)
+		if err := s.applyRecord(ctx, tx, uid, c.SessionID, details); err != nil {
+			return err
+		}
 	}
-	if !held {
-		return queue.ErrState
-	}
-	if err := s.queue.EnqueueBatchTx(ctx, tx, uid, nil); err != nil {
-		return err
-	}
-	if _, err := tx.Exec(ctx, "INSERT INTO queue_tenants(uid) VALUES ($1) ON CONFLICT DO NOTHING", uid); err != nil {
-		return err
-	}
-	if _, err := tx.Exec(ctx, "SELECT uid FROM queue_tenants WHERE uid=$1 FOR NO KEY UPDATE", uid); err != nil {
-		return err
-	}
-	var refused bool
-	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT FROM session_owner_privacy WHERE uid=$1 AND refused)`, uid).Scan(&refused); err != nil {
-		return err
-	}
-	if refused {
-		return queue.ErrErased
+	if len(applied) == 0 {
+		return session.ErrRecordUnbound
 	}
 	return nil
 }
 
-func admitChunk(ctx context.Context, tx pgx.Tx, handle string, c session.Chunk, details session.UploadDetails) (session.Chunk, bool, error) {
+// applyRecord merges sealed ranges into the session and orders its Finish.
+// A replacement Finish clears the published promotion of the one it replaces.
+func (s *Store) applyRecord(ctx context.Context, tx pgx.Tx, uid, id string, details session.UploadDetails) error {
+	var rawRanges, rawFinish []byte
+	var deleted bool
+	err := tx.QueryRow(ctx, `SELECT record_ranges,finish,deleted_at IS NOT NULL FROM sessions
+		WHERE uid=$1 AND session_id=$2 FOR NO KEY UPDATE`, uid, id).Scan(&rawRanges, &rawFinish, &deleted)
+	if err != nil || deleted {
+		return err
+	}
+	var ranges []session.RecordRange
+	var current *session.Finish
+	if json.Unmarshal(rawRanges, &ranges) != nil || (rawFinish != nil && json.Unmarshal(rawFinish, &current) != nil) {
+		return session.ErrRecordDecode
+	}
+	merged, ok := rules.MergeRanges(ranges, details.RecordRanges)
+	if !ok {
+		return session.ErrRangeMerge
+	}
+	rangesChanged := !slices.Equal(merged, ranges)
+	next, replace := current, false
+	if details.Finish != nil {
+		switch session.AcceptFinish(current, *details.Finish) {
+		case session.FinishReplace:
+			next, replace = details.Finish, true
+		case session.FinishConflict:
+			return session.ErrFinishConflict
+		case session.FinishKeep:
+		}
+	}
+	if next != nil && ((rangesChanged && !replace) ||
+		slices.ContainsFunc(merged, func(r session.RecordRange) bool { return r.Revision > next.UploadRevision })) {
+		next, replace = nil, true
+	}
+	if !rangesChanged && !replace {
+		return nil
+	}
+	encodedRanges, err := json.Marshal(append([]session.RecordRange{}, merged...))
+	if err != nil {
+		return err
+	}
+	var encodedFinish []byte
+	if next != nil {
+		if encodedFinish, err = json.Marshal(next); err != nil {
+			return err
+		}
+	}
+	_, err = tx.Exec(ctx, `UPDATE sessions AS s SET `+keepOriginalClose+` record_ranges=$3::jsonb,finish=$4::jsonb,
+		finished_at=CASE WHEN $5 THEN NULL ELSE finished_at END WHERE uid=$1 AND session_id=$2`,
+		uid, id, string(encodedRanges), nullable(encodedFinish), replace, s.SummaryRevision)
+	return err
+}
+
+func nullable(raw []byte) *string {
+	if raw == nil {
+		return nil
+	}
+	value := string(raw)
+	return &value
+}
+
+func (s *Store) commitUpload(ctx context.Context, a queue.Admitting, handle string, chunks []session.Chunk, details session.UploadDetails, plan *AudioPlan) (out admittedUpload, err error) {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return out, err
+	}
+	defer rollbackSession(ctx, tx, &err)
+	out, err = s.recordUpload(ctx, tx, a.Tenant(), handle, chunks, details, plan)
+	if err == nil && details.Kind == session.NativeRecord {
+		err = s.seedRetention(ctx, tx, a, out.chunks)
+	}
+	if err == nil {
+		err = s.fence(ctx, tx, handle, details.AcceptBy)
+	}
+	if err == nil {
+		err = tx.Commit(ctx)
+	}
+	return out, err
+}
+
+func (s *Store) admitChunk(ctx context.Context, tx pgx.Tx, handle string, c session.Chunk, details session.UploadDetails) (session.Chunk, bool, error) {
 	out, err := lookup(ctx, tx, c.UID, c.Key)
 	switch {
+	case err == nil && out.Kind != details.Kind:
+		return session.Chunk{}, false, session.ErrChunkKind
 	case err == nil:
 		_, writeErr := tx.Exec(ctx, `UPDATE session_chunks SET upload_ids=array_append(upload_ids,$3),
  upload_details=upload_details||jsonb_build_object($3::text,jsonb_build_array($4::int,$5::text))
@@ -187,65 +382,94 @@ func admitChunk(ctx context.Context, tx pgx.Tx, handle string, c session.Chunk, 
 		return session.Chunk{}, false, err
 	}
 	if c.State != session.Pending && c.State != session.Silent {
-		return session.Chunk{}, false, session.ErrInvalid
+		return session.Chunk{}, false, session.ErrChunkState
 	}
 	c.SessionID = ""
 	if c.State == session.Pending {
-		if bindErr := bindSession(ctx, tx, &c); bindErr != nil {
+		if bindErr := s.bindSession(ctx, tx, &c, details.Kind); bindErr != nil {
 			return session.Chunk{}, false, bindErr
 		}
 	}
 	err = tx.QueryRow(ctx, `INSERT INTO session_chunks AS c
-		(uid,chunk_key,session_id,capture_start_s,capture_end_s,state,route,object_uri,object_generation,metadata,upload_ids,upload_details,allowance_deadline)
-		VALUES ($1,$2,NULLIF($3,''),$4,$5,$6,NULLIF($7,''),NULLIF($8,''),NULLIF($9::bigint,0),$10,ARRAY[$11::text],jsonb_build_object($11::text,jsonb_build_array($12::int,$13::text)),
- CASE WHEN $6='pending' AND $7='gpu' AND (SELECT entitlement_check_at IS NOT NULL FROM queue_tenants WHERE uid=$1)
- THEN statement_timestamp()+interval '7 days' END)
+		(uid,chunk_key,session_id,capture_start_s,capture_end_s,state,route,object_uri,object_generation,metadata,upload_ids,upload_details,kind)
+		VALUES ($1,$2,NULLIF($3,''),$4,$5,$6,NULLIF($7,''),NULLIF($8,''),NULLIF($9::bigint,0),
+        CASE WHEN $10::jsonb ? 'journal_generation' THEN $10::jsonb || jsonb_build_object('journal_content',$15::text)
+             ELSE $10::jsonb END,ARRAY[$11::text],jsonb_build_object($11::text,jsonb_build_array($12::int,$13::text)),$14)
 		RETURNING `+chunkColumns, c.UID, c.Key, c.SessionID, c.CaptureStart, c.CaptureEnd,
-		c.State, c.Route, c.Object.URI, c.Object.Generation, c.Metadata, handle, details.Files, details.Lane).Scan(chunkFields(&out)...)
+		c.State, c.Route, c.Object.URI, c.Object.Generation, c.Metadata, handle, details.Files, details.Lane, details.Kind, details.ContentID).Scan(chunkFields(&out)...)
 	return out, err == nil, err
 }
 
-func bindSession(ctx context.Context, tx pgx.Tx, c *session.Chunk) error {
+type sessionCandidate struct {
+	rules.CaptureRange
+	Kind session.Kind
+}
+
+// bindSession picks the chunk's session. Capture-gap binding joins only
+// sessions of the chunk's kind. A native recording must name its recording
+// conversation, and a conversation is owned by sessions of one kind.
+func (s *Store) bindSession(ctx context.Context, tx pgx.Tx, c *session.Chunk, kind session.Kind) error {
 	var meta session.Metadata
 	if len(c.Metadata) > 0 && json.Unmarshal(c.Metadata, &meta) != nil {
-		return session.ErrInvalid
+		return session.ErrBindMetadata
 	}
 	target := meta.ConversationID
 	if meta.UntrustedCapture {
 		target = ""
 	}
+	if kind == session.NativeRecord && target == "" {
+		return session.ErrBindTarget
+	}
 	gap := session.CaptureGap.Seconds()
-	rows, err := tx.Query(ctx, `SELECT session_id,capture_start_s,capture_end_s FROM sessions
-		WHERE uid=$1 AND empty_at IS NULL AND
-        (($4<>'' AND (target_conversation_id=$4 OR conversation_id=$4))
-         OR ($4='' AND target_conversation_id='' AND capture_start_s<=$2 AND capture_end_s>=$3))
-        ORDER BY (conversation_id=$4) DESC NULLS LAST, session_id`,
-		c.UID, c.CaptureEnd+gap, c.CaptureStart-gap, target)
+	rows, err := tx.Query(ctx, sessionCandidatesSQL,
+		c.UID, c.CaptureEnd+gap, c.CaptureStart-gap, target, kind, meta.JournalGeneration,
+		meta.Source, meta.ClientDeviceID, meta.Locked, meta.UntrustedCapture, meta.RecoveryID)
 	if err != nil {
 		return err
 	}
-	candidates, err := pgx.CollectRows(rows, pgx.RowToStructByPos[rules.CaptureRange])
+	found, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (sessionCandidate, error) {
+		var out sessionCandidate
+		return out, row.Scan(&out.ID, &out.Start, &out.End, &out.Kind)
+	})
 	if err != nil {
 		return err
+	}
+	candidates := make([]rules.CaptureRange, len(found))
+	for i, f := range found {
+		candidates[i] = f.CaptureRange
 	}
 	id := rules.SelectSession(c.CaptureStart, c.CaptureEnd, gap, candidates)
-	if target != "" && len(candidates) > 0 {
-		id = candidates[0].ID
+	if target != "" && len(found) > 0 {
+		if found[0].Kind != kind {
+			return session.ErrBindKind
+		}
+		id = found[0].ID
 	}
 	if id == "" {
-		id = "bss_" + string(c.Key)
+		id = c.Key.SessionID()
 	}
 	c.SessionID = id
 	// Keep matching deleted intervals as tombstones. A late upload cannot create
 	// another conversation for this session.
 	var deleted bool
-	err = tx.QueryRow(ctx, `INSERT INTO sessions(uid,session_id,capture_start_s,capture_end_s,target_conversation_id)
-		VALUES ($1,$2,$3,$4,$5)
-		ON CONFLICT (uid,session_id) DO UPDATE SET
-		  capture_start_s=LEAST(sessions.capture_start_s,excluded.capture_start_s),
-		  capture_end_s=GREATEST(sessions.capture_end_s,excluded.capture_end_s),
-		  last_chunk_at=clock_timestamp()
-		RETURNING deleted_at IS NOT NULL`, c.UID, id, c.CaptureStart, c.CaptureEnd, target).Scan(&deleted)
+	// Postgres checks every UPDATE column even on a fresh insert. The apid
+	// upload login can widen a capture range but cannot write cohort evidence.
+	args := []any{c.UID, id, c.CaptureStart, c.CaptureEnd, target, kind, meta.JournalGeneration, c.Key.SessionID(), c.Key.ReplayFence()}
+	var stamp string
+	if s.SummaryRevision != "" {
+		stamp = strings.ReplaceAll(keepOriginalClose, "$6", "$10")
+		args = append(args, s.SummaryRevision)
+	}
+	reopenBoundSessionSQL := strings.ReplaceAll(reopenEmptySQL, "sessions.", "s.")
+	err = tx.QueryRow(ctx, `INSERT INTO sessions AS s(uid,session_id,capture_start_s,capture_end_s,target_conversation_id,kind,journal_generation)
+		VALUES ($1,$2,$3,$4,$5,$6,$7)
+		ON CONFLICT (uid,session_id) DO UPDATE SET `+stamp+`
+		  capture_start_s=LEAST(s.capture_start_s,excluded.capture_start_s),
+		  capture_end_s=GREATEST(s.capture_end_s,excluded.capture_end_s),
+		  last_chunk_at=clock_timestamp(),
+		  `+reopenBoundSessionSQL+`
+		RETURNING deleted_at IS NOT NULL OR ($6='external_upload' AND EXISTS (
+            SELECT FROM session_privacy_purges WHERE uid=$1 AND conversation_id IN ($8,$9)))`, args...).Scan(&deleted)
 	if err == nil && deleted {
 		return session.ErrDeleted
 	}

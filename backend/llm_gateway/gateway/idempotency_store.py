@@ -134,26 +134,31 @@ class Store:
         if account_deletion_blocks_access(status):
             raise IdempotencyError(403, 'idempotency_owner_unavailable')
 
-    def _read(self, transaction: Any, canonical: bytes | None, *, create: bool = False) -> StoredResponse | None:
+    def _create_claim(self, transaction: Any, canonical: bytes) -> None:
+        # Do not read the claim in the create transaction: concurrent fresh
+        # claims would both hold a read lock on the missing document and abort
+        # each other's commit until the retry budget is exhausted.
+        self._fence(transaction)
+        now = datetime.now(timezone.utc)
+        transaction.create(
+            self.claim,
+            {
+                'fingerprint': self.keys.fingerprint(self.keys.active_version, canonical),
+                'key_version': self.keys.active_version,
+                'claim_token': self.claim_token,
+                'state': 'pending',
+                'environment': self.operation.environment,
+                'started_at': now,
+                'expires_at': now + CLAIM_TTL,
+            },
+        )
+
+    def _read(self, transaction: Any, canonical: bytes | None) -> StoredResponse | None:
         self._fence(transaction)
         snapshot = self.claim.get(transaction=transaction, timeout=5)
         now = datetime.now(timezone.utc)
         if not snapshot.exists:
-            if not create or canonical is None:
-                raise IdempotencyError(404, 'idempotency_not_found')
-            transaction.create(
-                self.claim,
-                {
-                    'fingerprint': self.keys.fingerprint(self.keys.active_version, canonical),
-                    'key_version': self.keys.active_version,
-                    'claim_token': self.claim_token,
-                    'state': 'pending',
-                    'environment': self.operation.environment,
-                    'started_at': now,
-                    'expires_at': now + CLAIM_TTL,
-                },
-            )
-            return None
+            raise IdempotencyError(404, 'idempotency_not_found')
 
         claim = snapshot.to_dict() or {}
         if claim.get('environment') != self.operation.environment:
@@ -182,9 +187,11 @@ class Store:
         return StoredResponse(int.from_bytes(plaintext[:2], 'big'), plaintext[2:])
 
     def claim_or_replay(self, canonical: bytes) -> StoredResponse | None:
+        create = firestore.transactional(self._create_claim)
         run = firestore.transactional(self._read)
         try:
-            return run(self.client.transaction(), canonical, create=True)
+            create(self.client.transaction(), canonical)
+            return None
         except AlreadyExists:
             # A concurrently created claim can surface as a failed create precondition.
             return run(self.client.transaction(read_only=True), canonical)

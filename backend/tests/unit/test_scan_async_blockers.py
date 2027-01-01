@@ -80,10 +80,10 @@ def test_lazy_async_redis_constructor_is_distinguished_from_sync_redis_factory(s
         tmp_path,
         """
         from database.redis_connection import create_async_redis_client as make_async_client
-        from database.redis_connection import create_bounded_redis_client
+        from database.redis_connection import create_bounded_redis_client, redis_username_kwargs
 
         async def read_async():
-            return await make_async_client().get('key')
+            return await make_async_client(**redis_username_kwargs()).get('key')
 
         async def read_sync():
             return create_bounded_redis_client(0.1).get('key')
@@ -790,6 +790,29 @@ def test_unproven_or_blocking_with_target_stays_blocking(scanner, tmp_path, data
         ''',
     )
     assert len(results['async_helpers_with_blocking']) == 1
+
+
+def test_real_mcp_auth_budget_is_not_blocking(scanner):
+    results = scanner.scan_dirs([str(BACKEND_DIR / 'utils' / 'mcp_server')])
+    calls = [call['call'] for finding in results['async_helpers_with_blocking'] for call in finding['db_calls']]
+    assert 'mcp_auth_budget' not in calls
+
+
+def test_other_client_calls_stay_blocking(scanner, tmp_path):
+    _, results = _scan_source(
+        scanner,
+        tmp_path,
+        '''
+        from database._client import get_mcp_auth_firestore_client, recycle_mcp_auth_firestore_client
+
+        async def retire(client):
+            recycle_mcp_auth_firestore_client(client)
+
+        async def connect():
+            return get_mcp_auth_firestore_client()
+        ''',
+    )
+    assert [finding['function'] for finding in results['async_helpers_with_blocking']] == ['connect']
 
 
 def test_missing_database_source_is_not_exempt(scanner, tmp_path):

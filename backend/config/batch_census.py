@@ -64,7 +64,7 @@ VENDOR_HOLD_REASONS = (
     'legacy',
 )
 QUARANTINE_REASONS = ('worker_failed', 'legacy')
-DEAD_REASONS = ('held_expired', 'input_expiring', 'record_barrier_aged', 'legacy')
+DEAD_REASONS = ('held_expired', 'input_expiring', 'record_barrier_aged', 'record_admission_refused', 'legacy')
 PRIVACY_REASONS = (
     'account_deleted',
     'account_missing',
@@ -84,7 +84,7 @@ PRIVACY_REASONS = (
 # The spend-gate subset of ``utils.observability.reasons.AdmissionHoldReason``:
 # a refusal that lasts until the owner's plan or budget changes. Fair use, the
 # daily ceiling, privacy and consent holds stay in ``batch:ready_parked``.
-ALLOWANCE_HOLD_REASONS = ('allowance_exhausted', 'allowance_unavailable', 'budget_exhausted')
+ALLOWANCE_HOLD_REASONS = ('allowance_exhausted', 'allowance_unavailable', 'budget_exhausted', 'server_text_off')
 
 # States that represent an unpublished unit in the deep-backlog band. Terminal
 # and delivered states are excluded: an old ``dead`` row is not a backlog.
@@ -395,8 +395,8 @@ JOB_ENTRIES = (
     _job(
         'allowance_held',
         note=(
-            'Policy parked; no late-work alarm; entitlement-generation release. The staged input still ages: '
-            'staged_input age warning at 51d, day-59 input_expiring backstop.'
+            'Policy parked; no late-work alarm; entitlement-generation release. The staged input is kept at any age '
+            '(#27930); staged_input age warning at 51d applies only to age-deleted (session-staging/) holds.'
         ),
     ),
     _job(
@@ -934,12 +934,14 @@ JOB_STATE_MODULES = (
     'database/batch_pipeline_allowance_hold.py',
     'utils/batch_pipeline/scheduler.py',
     'utils/batch_pipeline/live.py',
+    'utils/batch_pipeline/go_native_record.py',
     'utils/batch_pipeline/retry_policy.py',
     'utils/batch_pipeline/provider_stt.py',
     'utils/batch_pipeline/provider_stt_admission.py',
     'utils/batch_pipeline/overflow_pump.py',
     'utils/batch_pipeline/record_seal_nojob.py',
     'utils/batch_pipeline/record_lease_append.py',
+    'utils/batch_pipeline/record_retry_next.py',
     'utils/batch_pipeline/merge.py',
     'database/record_partial.py',
     'database/batch_pipeline_artifact_missing.py',
@@ -984,9 +986,12 @@ NON_JOB_STATE_SITES: dict[str, tuple[tuple[str, str], ...]] = {
 # classified. Collection-scoped result and request-lane documents stay out of
 # the job census entirely.
 NON_JOB_STATE_MODULES = {
+    'utils/batch_pipeline/recording_parts.py': 'pending and stored recording part custody manifests',
+    'utils/batch_pipeline/archive_followup.py': 'archive delivery receipts',
+    'utils/batch_pipeline/record_wal_cleanup.py': 'retirement of an unaccepted original in the intake ledger',
+    'utils/batch_pipeline/record_wal_original.py': 'phone original reservation and acceptance in the intake ledger',
     'utils/batch_pipeline/backlog_heartbeat.py': 'fenced backlog release control gate; never a jobs document',
     'database/batch_pipeline_coalescing.py': 'request-lane intake coalescing, not a pipeline stock',
-    'database/batch_pipeline_shadow.py': 'shadow-lane documents',
     'database/batch_pipeline_projection.py': 'result documents',
     'database/batch_pipeline_projection_privacy.py': 'result documents',
     'database/batch_pipeline_projection_session.py': 'result documents',

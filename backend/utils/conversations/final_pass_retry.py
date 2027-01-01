@@ -4,15 +4,22 @@ import hashlib
 import logging
 import math
 import time
+from collections import Counter as Tally
 
 from config.batch_conversation_speakers import v3_sources_enabled, batch_unit_scope, final_pass_enabled_for
 from database.batch_final_pass_retry import FinalPassRetries
+from database.guarded_scan import GuardedScan, Outcome
 from utils.observability.fallback import record_fallback
 from utils.conversations.final_pass_dependencies import transient_cause
 from utils.conversations.final_pass_errors import error_details
 from utils.conversations.final_pass_split import derived_piece_ids
 
 logger = logging.getLogger(__name__)
+
+# One row whose repair raises never stops the sweep or the rows behind it (SCA-7909): each row is guarded,
+# and while a page was full and fewer than a page of rows left the due range the sweep reads the next page,
+# up to three. The deadline keeps the rest of the two-minute maintenance tick on schedule.
+REPAIR_SCAN = GuardedScan('final_pass_retry', page_size=100, max_pages=3, deadline_seconds=30)
 
 
 def _now():
@@ -300,11 +307,23 @@ def sweep(*, now):
         logger.warning(
             'event=batch_final_pass_retry outcome=counter_refresh_failed exception_type=%s', type(error).__name__
         )
-    count = 0
-    for snapshot in store.due(now=now):
+
+    repaired = Tally()
+
+    def handle(snapshot):
         observed = snapshot.to_dict()
         row = store.repair(snapshot.id, observed['token'], now=now, wake_exists=_exists(snapshot.id, observed))
         if row:
             _try_wake(snapshot.id, row)
-            count += 1
-    return count
+            repaired['repaired'] += 1
+        # Re-armed, or a live lease or queued wake moved repair_after forward, or a stale token means
+        # another writer already moved the row: each leaves the due range. A row that raises stays.
+        return Outcome.PROGRESSED
+
+    REPAIR_SCAN.run(
+        lambda after, size: store.due(now=now, limit=size, after=after),
+        handle,
+        lambda snapshot: ((snapshot.to_dict() or {}).get('repair_after'), snapshot.id),
+        extra=repaired,
+    )
+    return repaired['repaired']

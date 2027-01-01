@@ -167,6 +167,15 @@ image-1 completions cannot clear it. An interrupted/failed upload doesn't
 clear it. A new firmware string also starts a fresh version trial. The next
 bad image can latch again. Network-core uploads are forbidden in SAFE.
 
+A recovered image can crash back into SAFE before reaching GOOD. At the next
+completed application upload, while still latched, the callback cancels any
+deferred resolve and replaces `omi/bootstate` with a TRIAL with an empty
+firmware string. This marker cannot match a running version. The callback
+requires exact readback before sealing a new intent. Duplicate values for the
+key invalidate both the marker check and boot-time recovery. If preparation fails
+the latch stays set. This costs one extra write and read only when recovering
+from SAFE. Ordinary SAFE boots do no extra I/O.
+
 Before writing TRIAL, completion seals a retained `dfu_pending` intent. If reset
 lands after the NVS commit but before clearing the RAM latch, the next boot
 reads only bootstate: TRIAL for this firmware overrides the stale latch and
@@ -277,6 +286,7 @@ They also corrupt each retained byte with magic intact, check ranges independent
 of CRC, reject image-1 and resumed network-slot chunks, ignore unknown/stopped
 completions, and reproduce reset after committing same-version TRIAL while RAM
 still says latched. A later crash loop with that old TRIAL must still latch.
+A reset before the next TRIAL commit must preserve SAFE even on a repeat upload.
 Resolve tests cover transient read failure followed by TRIAL, three-attempt
 exhaustion for read/init errors, watchdog resets inside read/init with a mandatory
 SAFE boot after each hang, successful non-TRIAL cancellation, deferred SAFE

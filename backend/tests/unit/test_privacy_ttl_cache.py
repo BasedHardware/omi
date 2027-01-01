@@ -1034,16 +1034,45 @@ def test_owner_memo_attempt_scope_reuses_across_id_sets_and_survives_it(world, m
     assert reads == [TOKEN, MARKER]
 
 
-def test_owner_memo_lane_check_uses_the_certified_user_sync_default(world, monkeypatch):
+def test_owner_memo_disabled_sync_verifies_only_new_plain_ids(world, monkeypatch):
     db, reads, _, _ = world
     owner_enable(monkeypatch)
-    db.rows[('users', UID)] = {'data_protection_level': 'standard', 'private_cloud_sync_enabled': False}
+    db.rows[('users', UID)]['private_cloud_sync_enabled'] = False
     db.rows[('users', UID, 'conversations', 'plain')] = {}
-    assert check(db, ids=('plain',)) == 7  # cold walk stores the user opt-out
+    assert check(db, ids=('plain',)) == 7
+    db.rows[OTHER] = {'status': 'completed'}
     reads.clear()
-    with pytest.raises(privacy.BatchPrivacyBlocked, match='recording_privacy_changed'):
+    assert check(db, ids=('plain', 'other')) == 7
+    assert reads == [TOKEN, MARKER, ('users', UID, 'deleted_conversations', 'other'), OTHER]
+    reads.clear()
+    assert check(db, ids=('plain', 'other')) == 7
+    assert reads == [TOKEN, MARKER]
+
+
+@pytest.mark.parametrize('setting, reversible', [(False, True), (None, False), (0, False)])
+def test_owner_memo_lane_check_rechecks_disabled_sync_for_a_new_source(world, monkeypatch, setting, reversible):
+    db, reads, _, _ = world
+    owner_enable(monkeypatch)
+    db.rows[('users', UID)]['private_cloud_sync_enabled'] = setting
+    assert check(db, ids=()) == 7
+    reads.clear()
+    with pytest.raises(privacy.BatchPrivacyBlocked, match='recording_privacy_changed') as caught:
         check(db, ids=('source',))
+    assert reads == [TOKEN, MARKER, TOMBSTONE, SOURCE, ('users', UID)]
+    assert caught.value.account_sync_disabled is reversible
+
+
+def test_owner_memo_permanent_lane_refusal_skips_owner_reread(world, monkeypatch):
+    db, reads, _, _ = world
+    owner_enable(monkeypatch)
+    db.rows[('users', UID)]['private_cloud_sync_enabled'] = False
+    db.rows[SOURCE]['uses_custom_stt'] = True
+    assert check(db, ids=()) == 7
+    reads.clear()
+    with pytest.raises(privacy.BatchPrivacyBlocked, match='recording_privacy_changed') as caught:
+        check(db)
     assert reads == [TOKEN, MARKER, TOMBSTONE, SOURCE]
+    assert caught.value.account_sync_disabled is False
 
 
 def test_owner_memo_follows_redirect_chains_when_verifying_new_ids(world, monkeypatch):

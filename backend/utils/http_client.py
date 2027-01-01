@@ -11,17 +11,16 @@ at application shutdown via ``close_all_clients()``.
 """
 
 import asyncio
+import contextlib
 import ipaddress
 import logging
 import socket
 import time
 from collections import defaultdict
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from urllib.parse import urlparse
 
 import httpx
-
-from config.backend_sync_workers import worker_budget
 
 logger = logging.getLogger(__name__)
 
@@ -183,6 +182,7 @@ async def pinned_request(
     *,
     headers: dict | None = None,
     headers_for_attempt: Callable[[], dict] | None = None,
+    before_attempt: Callable[[Exception | None], Awaitable[None]] | None = None,
     **kwargs,
 ) -> httpx.Response:
     """Request a developer-controlled URL (MCP server, chat tool, OAuth endpoint).
@@ -194,6 +194,8 @@ async def pinned_request(
     """
     last_error: Exception | None = None
     for pinned_url, pin in await safe_request_targets_async(url):
+        if before_attempt is not None:
+            await before_attempt(last_error)
         try:
             return await client.request(
                 method,
@@ -205,6 +207,43 @@ async def pinned_request(
             )
         except PINNED_FALLBACK_ERRORS as e:
             last_error = e
+    assert last_error is not None  # safe_request_targets never returns an empty list
+    raise last_error
+
+
+@contextlib.asynccontextmanager
+async def pinned_stream(
+    client: httpx.AsyncClient,
+    url: str,
+    headers: dict[str, str],
+    targets: list[tuple[str, dict]] | None = None,
+    *,
+    before_attempt: Callable[[Exception | None], Awaitable[None]] | None = None,
+):
+    """Open a GET stream to a user-supplied URL through the public-address guard,
+    trying each checked address in order (see `pinned_request`). `targets` are the
+    checked addresses when the caller looked them up itself."""
+    last_error: Exception | None = None
+    for pinned_url, pin in targets or await safe_request_targets_async(url):
+        if before_attempt is not None:
+            await before_attempt(last_error)
+        cm = client.stream(
+            'GET',
+            pinned_url,
+            headers={**headers, **pin['headers']},
+            extensions=pin['extensions'],
+            follow_redirects=False,
+        )
+        try:
+            stream = await cm.__aenter__()
+        except PINNED_FALLBACK_ERRORS as e:
+            last_error = e
+            continue
+        try:
+            yield stream
+        finally:
+            await cm.__aexit__(None, None, None)
+        return
     assert last_error is not None  # safe_request_targets never returns an empty list
     raise last_error
 
@@ -257,13 +296,22 @@ class WebhookCircuitBreaker:
     loops, so both they and the semaphores are keyed by loop ID.
     """
 
-    __slots__ = ('_failures', '_last_failure_time', '_last_access_time', '_state', '_half_open_in_flight', '_url')
+    __slots__ = (
+        '_failures',
+        '_last_failure_time',
+        '_last_access_time',
+        '_last_probe_time',
+        '_state',
+        '_half_open_in_flight',
+        '_url',
+    )
 
     def __init__(self, url: str):
         self._url = url
         self._failures = 0
         self._last_failure_time = 0.0
         self._last_access_time = time.monotonic()
+        self._last_probe_time = 0.0
         self._state = 'closed'
         self._half_open_in_flight = 0
 
@@ -285,11 +333,20 @@ class WebhookCircuitBreaker:
         if s == 'closed':
             return True
         if s == 'half_open':
+            now = time.monotonic()
+            if now - self._last_probe_time >= _CIRCUIT_BREAKER_RECOVERY_TIMEOUT:
+                self._half_open_in_flight = 0  # a probe that never reported back must not block the target for good
             if self._half_open_in_flight < _CIRCUIT_BREAKER_HALF_OPEN_MAX:
                 self._half_open_in_flight += 1
+                self._last_probe_time = now
                 return True
             return False
         return False  # open
+
+    def release_unused_probe(self) -> None:
+        """A local policy check canceled delivery before the endpoint was contacted."""
+        if self._state == 'half_open' and self._half_open_in_flight:
+            self._half_open_in_flight -= 1
 
     def record_success(self):
         self._failures = 0
@@ -404,7 +461,6 @@ def _get_semaphore(name: str, limit: int) -> asyncio.Semaphore:
     Entries from short-lived asyncio.run() loops are pruned when the cache
     grows beyond _SEMAPHORE_CACHE_MAX to prevent unbounded growth.
     """
-    limit = worker_budget(limit)
     try:
         loop = asyncio.get_running_loop()
         key = (id(loop), name)
@@ -541,8 +597,8 @@ def _get_client(name: str, factory: Callable[[], httpx.AsyncClient]) -> httpx.As
 
 def _connection_limits(*, max_connections: int, max_keepalive_connections: int) -> httpx.Limits:
     return httpx.Limits(
-        max_connections=worker_budget(max_connections),
-        max_keepalive_connections=worker_budget(max_keepalive_connections),
+        max_connections=max_connections,
+        max_keepalive_connections=max_keepalive_connections,
     )
 
 
@@ -577,6 +633,19 @@ def get_pinned_delivery_client() -> httpx.AsyncClient:
         lambda: httpx.AsyncClient(
             timeout=httpx.Timeout(30.0, connect=2.0),
             limits=_connection_limits(max_connections=64, max_keepalive_connections=0),
+            trust_env=False,
+        ),
+    )
+
+
+def get_page_reader_client() -> httpx.AsyncClient:
+    """Return the client for pages a person asks the chat to read, always through
+    `pinned_stream`. No keep-alive, for the reason in `get_pinned_delivery_client`."""
+    return _get_client(
+        'page_reader',
+        lambda: httpx.AsyncClient(
+            timeout=httpx.Timeout(15.0, connect=5.0),
+            limits=_connection_limits(max_connections=16, max_keepalive_connections=0),
             trust_env=False,
         ),
     )
@@ -684,10 +753,10 @@ def get_tts_client() -> httpx.AsyncClient:
 
 
 def get_web_fetch_client() -> httpx.AsyncClient:
-    """Return a shared async HTTP client for user-initiated URL fetches.
+    """Return a shared async HTTP client for fixed external sites (GitHub releases).
 
-    Isolated from the webhook pool so slow/stalled external pages don't
-    compete with partner webhook delivery slots.
+    Isolated from the webhook pool so slow external replies don't compete with
+    partner webhook delivery slots. A user-supplied URL goes through `pinned_stream`.
     """
     return _get_client(
         'web_fetch',

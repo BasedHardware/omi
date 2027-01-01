@@ -272,7 +272,7 @@ jobs:
             ),
             "development",
         )
-        for workflow_name in ("gcp_admin.yml", "gcp_app.yml"):
+        for workflow_name in ("gcp_admin.yml", "gcp_app.yml", "gcp_frontend.yml"):
             with self.subTest(workflow=workflow_name):
                 workflow_path = ROOT / ".github" / "workflows" / workflow_name
                 self.assertEqual(
@@ -281,6 +281,18 @@ jobs:
                     ),
                     [],
                 )
+
+    def test_web_deploys_reject_main_pushes_and_unchecked_product_sources(self) -> None:
+        for target in ("app", "frontend"):
+            path = f".github/workflows/gcp_{target}.yml"
+            workflow = (ROOT / path).read_text(encoding="utf-8")
+            for before, after in (
+                ('branches: ["development"]', 'branches: ["main", "development"]'),
+                ('git merge-base --is-ancestor', 'echo'),
+                ('git archive "$source_sha"', 'git archive "$GITHUB_SHA"'),
+            ):
+                with self.subTest(target=target, removed=before):
+                    self.assertTrue(STATIC.validate_manual_environment_dispatch(path, workflow.replace(before, after)))
 
     def test_manual_development_dispatch_rejects_an_unrecognized_environment(self) -> None:
         with self.assertRaisesRegex(ValueError, "must select development or prod"):
@@ -869,6 +881,27 @@ jobs:
 
         self.assertEqual(result, 0)
         self.assertIn("service_exists=false", output.read_text(encoding="utf-8"))
+
+    def test_image_revision_is_unconditional_but_carrier_requires_product_context(self) -> None:
+        deploy = (ROOT / ".github/actions/deploy-public-build/action.yml").read_text(encoding="utf-8")
+        build = deploy.split("id: image-build", 1)[1].split("build-args:", 1)[0]
+        labels = [line.strip() for line in build.split("labels: |", 1)[1].splitlines()]
+        self.assertIn("org.opencontainers.image.revision=${{ steps.candidate.outputs.sha }}", labels)
+        self.assertIn(
+            "${{ inputs.product_context != '' && format('me.omi.carrier-source={0}', github.sha) || '' }}",
+            labels,
+        )
+
+    def test_cloud_run_revision_uses_the_build_sha_before_promotion(self) -> None:
+        deploy = (ROOT / STATIC.DEPLOY_ACTION_PATH).read_text(encoding="utf-8")
+        candidate = deploy.split("uses: google-github-actions/deploy-cloudrun@", 1)[1].split(STATIC.PROMOTION_ACTION, 1)[0]
+        labels, readback = candidate.split("    - name: Verify candidate revision provenance", 1)
+        self.assertIn("skip_default_labels: true", labels)
+        self.assertIn("managed-by=github-actions", labels)
+        self.assertIn("commit-sha=${{ steps.candidate.outputs.sha }}", labels)
+        self.assertIn("REVISION: ${{ steps.candidate.outputs.revision }}", readback)
+        self.assertIn("EXPECTED_SHA: ${{ steps.candidate.outputs.sha }}", readback)
+        self.assertIn('.metadata.labels["commit-sha"]', readback)
 
     def test_shared_action_handles_first_creates_and_fails_closed_for_production(self) -> None:
         deploy = (ROOT / ".github/actions/deploy-public-build/action.yml").read_text(encoding="utf-8")
@@ -2003,9 +2036,8 @@ class RepositoryBetaRoutingConfig(unittest.TestCase):
 
         workflow = (ROOT / ".github/workflows/gcp_app.yml").read_text(encoding="utf-8")
         personas_workflow = (ROOT / ".github/workflows/gcp_personas.yml").read_text(encoding="utf-8")
-        # The app auto-deploys from main/development only, behind the reviewed
-        # path filter; personas remain manual-only deployments.
-        self.assertIn('push:\n    branches: ["main", "development"]', workflow)
+        # Production deploys by dispatch. Development keeps its push path filters.
+        self.assertIn('  push:\n    branches: ["development"]\n', workflow)
         self.assertNotIn("\n  push:", personas_workflow)
         self.assertIn("  workflow_dispatch:\n    inputs:", workflow)
         self.assertIn("  workflow_dispatch:\n    inputs:", personas_workflow)
@@ -2019,7 +2051,7 @@ class RepositoryBetaRoutingConfig(unittest.TestCase):
 
         # Every repository script the shared deploy pipeline executes — plus
         # each helper those scripts import from .github/scripts — must be in
-        # the push path filter, so a helper fix on main redeploys the app.
+        # the push path filter, so a helper fix redeploys the development app.
         executed: set[str] = set()
         for action in (
             ".github/actions/deploy-public-build/action.yml",

@@ -1,6 +1,8 @@
 // The detail player's transport: one row paused, two rows while playing (back/forward 15 s on the
 // heard-audio clock, pause, a tap-to-cycle speed kept across conversations), and the Back to
 // Current pill while audio plays.
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
@@ -168,6 +170,7 @@ Future<ConversationPlaybackController> _pumpDetail(
   required List<ConversationAudioSpan> spans,
   ApiResult<AudioUrlsResponse>? urls,
   required _FakeAudioDevice fake,
+  Future<void> Function()? stopOfflinePlayback,
 }) async {
   _fakeAudioPlatform(tester, fake);
   final controller = ConversationPlaybackController()..updateSegments(conversation.transcriptSegments);
@@ -218,6 +221,7 @@ Future<ConversationPlaybackController> _pumpDetail(
                 conversation: conversation,
                 fetchAudioUrls: (_) async => urls ?? _dense(spans),
                 playbackController: controller,
+                stopOfflinePlayback: stopOfflinePlayback,
               ),
             ],
           ),
@@ -297,6 +301,61 @@ void main() {
       expect(find.bySemanticsLabel('Play'), findsOneWidget);
       await _remove(tester);
     });
+
+    testWidgets('iOS waits for Offline Sync on initial play and loaded resume, and abandons a disposed player',
+        (tester) async {
+      final fake = _FakeAudioDevice();
+      var gate = Completer<void>();
+      var handoffs = 0;
+      await _pumpDetail(tester, _conversation('c1', _lines), spans: _oneSpan, fake: fake, stopOfflinePlayback: () {
+        handoffs++;
+        return gate.future;
+      });
+      for (var attempt = 1; attempt <= 3; attempt++) {
+        await tester.tap(find.bySemanticsLabel('Play'));
+        await _flush(tester);
+        expect(handoffs, attempt);
+        expect(fake.calls.where((call) => call == 'play'), hasLength(attempt - 1));
+        if (attempt == 3) await _remove(tester);
+        gate.complete();
+        await _flush(tester);
+        expect(fake.calls.where((call) => call == 'play'), hasLength(attempt == 3 ? 2 : attempt));
+        if (attempt < 3) {
+          await tester.tap(find.bySemanticsLabel('Pause'));
+          await _flush(tester);
+          await tester.pumpAndSettle();
+          gate = Completer<void>();
+        }
+      }
+    }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
+
+    testWidgets('dismissing a speaker clip during Offline Sync handoff cancels the pending play', (tester) async {
+      final fake = _FakeAudioDevice();
+      final release = Completer<void>();
+      var handoffs = 0;
+      final controller = await _pumpDetail(
+        tester,
+        _conversation('cached', _lines),
+        spans: _oneSpan,
+        fake: fake,
+        stopOfflinePlayback: () => ++handoffs == 1 ? Future<void>.value() : release.future,
+      );
+      await _play(tester, fake);
+      await tester.tap(find.bySemanticsLabel('Pause'));
+      await _flush(tester);
+      fake.calls.clear();
+
+      controller.playClip(10, 18);
+      await _flush(tester);
+      expect(controller.activeClip.value, isNotNull);
+      expect(handoffs, 2);
+      controller.stopClip();
+      release.complete();
+      await _flush(tester);
+      expect(controller.activeClip.value, isNull);
+      expect(fake.calls, isNot(contains('play')));
+      await _remove(tester);
+    }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
 
     testWidgets('the two-row player fits a 360 pt phone at every speed without overflowing', (tester) async {
       tester.view.physicalSize = const Size(360, 780);

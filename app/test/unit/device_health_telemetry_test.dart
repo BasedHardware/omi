@@ -6,11 +6,13 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:omi/backend/preferences.dart';
+import 'package:omi/gen/pigeon_communicator.g.dart' show BleService;
 import 'package:omi/services/capture/capture_stall_ledger.dart';
 import 'package:omi/utils/analytics/analytics_manager.dart';
 import 'package:omi/utils/analytics/adapters/posthog_adapter.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:omi/utils/analytics/device_health_telemetry.dart';
+import 'package:omi/utils/analytics/secure_link_telemetry.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -24,6 +26,292 @@ void main() {
     await DeviceHealthTelemetry.policySettled;
     AnalyticsManager.resetForTesting();
     debugDefaultTargetPlatformOverride = null;
+  });
+
+  group('CV1 charging health', () {
+    final start = DateTime(2026, 11, 16);
+    final device = BtDevice(
+      name: 'Omi',
+      id: 'local-only',
+      modelNumber: 'Omi CV 1',
+      type: DeviceType.omi,
+      rssi: -40,
+      serialNumber: 'private-unit',
+    );
+    const zero = {
+      'charging_soc_drop_count': 0,
+      'rapid_soc_drop_count': 0,
+      'stuck_low_while_charging_count': 0,
+      'disconnect_soon_after_undock_count': 0,
+      'legacy_wifi_char_present': false,
+    };
+    DateTime at(int seconds) => start.add(Duration(seconds: seconds));
+    void charging(int seconds, bool value) => DeviceHealthTelemetry.observeCharging(device, value, at: at(seconds));
+    void battery(int seconds, int level) => DeviceHealthTelemetry.observeBattery(device, level, at: at(seconds));
+    void disconnect(int seconds) => DeviceHealthTelemetry.observeDisconnect(device.id, at: at(seconds));
+    void discover(int seconds, String characteristic) => DeviceHealthTelemetry.observeServices(
+        device.id,
+        [
+          BleService(uuid: 'storage', characteristicUuids: [characteristic]),
+        ],
+        at: at(seconds));
+
+    Future<Map<String, dynamic>?> emit({int day = 0, BtDevice? target}) async {
+      final legacy = <Map<String, dynamic>>[];
+      final charging = <Map<String, dynamic>>[];
+      Future<void> tick() => DeviceHealthTelemetry.maybeEmit(
+            target ?? device,
+            now: DateTime(start.year, start.month, start.day + day + 1),
+            emissionContext: {},
+            loadDiagnostics: (_) async => jsonEncode({
+              'battery_history_v2': [
+                {'ts': at(day * 86400).millisecondsSinceEpoch, 'level': 60},
+              ],
+            }),
+            emit: (name, row) {
+              expect(name, isIn(['Mobile Device Health Daily', 'Mobile CV1 Charging Health Daily']));
+              (name == 'Mobile Device Health Daily' ? legacy : charging).add(row);
+            },
+          );
+      await tick();
+      await tick();
+      expect(legacy.single.keys.toSet().intersection(zero.keys.toSet()), isEmpty);
+      if (charging.isEmpty) return null;
+      expect(charging.single.keys, unorderedEquals(zero.keys));
+      expect(jsonEncode(charging), isNot(contains('local-only')));
+      expect(jsonEncode(charging), isNot(contains('private-unit')));
+      expect(jsonEncode(charging), isNot(contains('30295783')));
+      return charging.single;
+    }
+
+    test('a daily row without live CV1 observations emits no charging event', () async {
+      expect(await emit(), isNull);
+    });
+
+    test('CV1 evidence alone does not create or advance the legacy daily row', () async {
+      battery(1, 42);
+      battery(11, 1);
+      final names = <String>[];
+      await DeviceHealthTelemetry.maybeEmit(
+        device,
+        now: at(86400),
+        emissionContext: {},
+        loadDiagnostics: (_) async => '{}',
+        emit: (name, _) => names.add(name),
+      );
+      expect(names, isEmpty);
+      expect(await emit(), {...zero, 'rapid_soc_drop_count': 1});
+    });
+
+    Future<Map> persisted() async {
+      await DeviceHealthTelemetry.recordOutage(device.id, at: at(60));
+      final prefs = await SharedPreferences.getInstance();
+      final stored = jsonDecode(prefs.getString(DeviceHealthTelemetry.outageKey(device.id))!) as Map;
+      return (stored['cv1_days'] as Map?)?.values.single ?? {};
+    }
+
+    test('equal BAS notifications preserve a charging decline streak', () async {
+      charging(0, true);
+      battery(1, 42);
+      battery(6, 41);
+      battery(11, 41);
+      battery(16, 40);
+      expect((await persisted())['charging_soc_drop_count'] ?? 0, 1);
+      expect(await emit(), {...zero, 'charging_soc_drop_count': 1});
+    });
+
+    test('equal BAS notifications cannot rearm the same collapse', () async {
+      charging(0, true);
+      battery(1, 42);
+      battery(6, 31);
+      battery(11, 22);
+      battery(16, 22);
+      battery(21, 1);
+      final counts = await persisted();
+      expect([counts['charging_soc_drop_count'], counts['rapid_soc_drop_count']], [1, 1]);
+      expect(await emit(), {...zero, 'charging_soc_drop_count': 1, 'rapid_soc_drop_count': 1});
+    });
+
+    test('normal charging, isolated jitter, recovery and ordinary discharge stay quiet', () async {
+      discover(0, '30295782-4301-eabd-2904-2849adfeae43');
+      charging(0, true);
+      battery(1, 3);
+      battery(180, 5);
+      battery(240, 6);
+      battery(300, 11);
+      battery(310, 10);
+      battery(320, 11);
+      charging(330, false);
+      battery(360, 10);
+      disconnect(361);
+      expect(await emit(), zero);
+    });
+
+    test('42 to 1 while charging counts both drops once, even with intermediate samples', () async {
+      charging(0, true);
+      battery(1, 42);
+      battery(4, 31);
+      battery(8, 22);
+      battery(11, 1);
+      battery(12, 1);
+      expect(await emit(), {...zero, 'charging_soc_drop_count': 1, 'rapid_soc_drop_count': 1});
+    });
+
+    test('sharp threshold is inclusive and two smaller consecutive declines count once per run', () async {
+      charging(0, true);
+      battery(0, 93);
+      battery(120, 78);
+      battery(121, 80);
+      battery(242, 65);
+      battery(243, 66);
+      battery(244, 65);
+      battery(245, 64);
+      battery(246, 63);
+      expect(await emit(), {...zero, 'charging_soc_drop_count': 2});
+    });
+
+    test('rapid threshold is independent of charging, invalid readings and stale samples are ignored', () async {
+      battery(0, 90);
+      battery(1, -1);
+      battery(2, 101);
+      battery(60, 70);
+      charging(61, false);
+      battery(121, 50);
+      battery(180, 31);
+      disconnect(181);
+      expect(await emit(), {...zero, 'rapid_soc_drop_count': 1});
+    });
+
+    test('low charge needs five continuous observed minutes and rearms every five minutes', () async {
+      charging(0, true);
+      battery(0, 1);
+      battery(299, 5);
+      battery(300, 6);
+      battery(301, 5);
+      charging(600, false);
+      charging(601, true);
+      battery(602, 1);
+      battery(901, 1);
+      battery(902, 1);
+      battery(903, 1);
+      battery(1202, 1);
+      expect(await emit(), {...zero, 'stuck_low_while_charging_count': 2});
+    });
+
+    test('only a true undock can be consumed, once, through 30 seconds', () async {
+      charging(0, false);
+      disconnect(1);
+      charging(10, true);
+      charging(11, false);
+      charging(12, true);
+      disconnect(13);
+      charging(20, true);
+      charging(21, false);
+      charging(30, false);
+      disconnect(52);
+      charging(60, true);
+      charging(61, false);
+      DeviceHealthTelemetry.observeDisconnect('other', at: at(62));
+      disconnect(91);
+      disconnect(92);
+      expect(await emit(), {...zero, 'disconnect_soon_after_undock_count': 1});
+    });
+
+    test('discovery is sticky only on its day and a cross-midnight disconnect belongs to the later day', () async {
+      discover(0, '30295783-4301-EABD-2904-2849ADFEAE43');
+      discover(5, 'other');
+      charging(6, true);
+      battery(7, 42);
+      battery(17, 1);
+      charging(86399, false);
+      disconnect(86401);
+      expect(await emit(),
+          {...zero, 'legacy_wifi_char_present': true, 'charging_soc_drop_count': 1, 'rapid_soc_drop_count': 1});
+      expect(await emit(day: 1), {...zero, 'disconnect_soon_after_undock_count': 1});
+      expect(await emit(day: 2), isNull);
+    });
+
+    test('disconnect and identity retirement discard session baselines and pending data', () async {
+      charging(0, true);
+      battery(1, 60);
+      disconnect(2);
+      battery(3, 1);
+      charging(4, true);
+      battery(5, 50);
+      battery(6, 10);
+      await DeviceHealthTelemetry.syncPolicy(enabled: false, retire: true);
+      battery(7, 1);
+      expect(await emit(), zero);
+    });
+
+    test('non-CV1 and unidentified devices emit no charging event even with positive discovery', () async {
+      for (final other in [
+        BtDevice(id: 'devkit', type: DeviceType.omi, name: 'Omi', modelNumber: 'Omi DevKit 2', rssi: -45),
+        BtDevice(id: 'unknown', type: DeviceType.omi, name: '', rssi: -45),
+        BtDevice(id: 'glass', type: DeviceType.openglass, name: 'Omi', rssi: -45),
+      ]) {
+        DeviceHealthTelemetry.observeServices(
+            other.id,
+            [
+              BleService(uuid: 'storage', characteristicUuids: ['30295783-4301-eabd-2904-2849adfeae43']),
+            ],
+            at: start);
+        DeviceHealthTelemetry.observeBattery(other, 85, at: at(1));
+        DeviceHealthTelemetry.observeBattery(other, 1, at: at(2));
+        expect(await emit(target: other), isNull);
+      }
+    });
+
+    test('a new connection cannot inherit a low baseline or undock from a previous link', () async {
+      charging(0, true);
+      battery(1, 5);
+      disconnect(2);
+      charging(3, true);
+      battery(302, 5);
+      charging(303, false);
+      discover(304, 'other');
+      disconnect(305);
+      expect(await emit(), zero);
+    });
+
+    test('no synthetic drops across equal timestamps, clock rollback or stale observation gaps', () async {
+      charging(0, true);
+      battery(1, 50);
+      battery(1, 5);
+      battery(0, 5);
+      charging(2, true);
+      battery(3, 1);
+      battery(8000, 1);
+      expect(await emit(), zero);
+    });
+
+    test('retirement clears persisted and pending counts, including positive discovery', () async {
+      AnalyticsManager().bindIdentity('first');
+      await DeviceHealthTelemetry.policySettled;
+      battery(0, 42);
+      battery(10, 1);
+      await DeviceHealthTelemetry.recordOutage(device.id, at: at(11));
+      discover(12, '30295783-4301-eabd-2904-2849adfeae43');
+      AnalyticsManager().bindIdentity('second');
+      await DeviceHealthTelemetry.policySettled;
+      expect(await emit(), isNull);
+    });
+
+    test('only existing outage writes persist aggregates and live deltas are added once', () async {
+      final prefs = await SharedPreferences.getInstance();
+      final keys = prefs.getKeys();
+      battery(1, 42);
+      battery(2, 1);
+      expect(prefs.getKeys(), keys);
+      await DeviceHealthTelemetry.recordOutage(device.id, at: at(3));
+      final key = DeviceHealthTelemetry.outageKey(device.id);
+      expect(prefs.getKeys().difference(keys), {key});
+      final stored = jsonDecode(prefs.getString(key)!) as Map;
+      expect((stored['cv1_days'] as Map).values.single['rapid_soc_drop_count'], 1);
+      battery(4, 42);
+      battery(5, 1);
+      expect(await emit(), {...zero, 'rapid_soc_drop_count': 2});
+    });
   });
 
   test('daily ring read disconnect counts preserve unknowns, day bounds and RSSI threshold', () {
@@ -105,6 +393,7 @@ void main() {
     SharedPreferences.setMockInitialValues({
       CaptureStallLedger.clocksKey: '{}',
       CaptureStallLedger.dayKey(DateTime(2026, 11, 15)): '{}',
+      SecureLinkTelemetry.storageKey('dev-retire'): '{}',
       'unrelated': 'kept',
     });
     await DeviceHealthTelemetry.syncPolicy(enabled: true, retire: true);

@@ -1328,6 +1328,12 @@ sdist = { url = "https://files.pythonhosted.org/packages/82/ed/0301aeeac3e5353ef
 wheels = [{ url = "https://files.pythonhosted.org/packages/0b/d7/1959b9648791274998a9c3526f6d0ec8fd2233e4d4acce81bbae76b44b2a/python_dotenv-1.2.2-py3-none-any.whl", upload-time = 2026-03-01T16:00:25Z, size = 22101, hashes = { sha256 = "1d8214789a24de455a8b8bd8ae6fe3c6b69a5e3d64aa8a8e5d68e694bbcb285a" } }]
 
 [[packages]]
+name = "python-multipart"
+version = "0.0.27"
+sdist = { url = "https://files.pythonhosted.org/packages/69/9b/f23807317a113dc36e74e75eb265a02dd1a4d9082abc3c1064acd22997c4/python_multipart-0.0.27.tar.gz", upload-time = 2026-04-27T10:51:26Z, size = 44043, hashes = { sha256 = "9870a6a8c5a20a5bf4f07c017bd1489006ff8836cff097b6933355ee2b49b602" } }
+wheels = [{ url = "https://files.pythonhosted.org/packages/99/78/4126abcbdbd3c559d43e0db7f7b9173fc6befe45d39a2856cc0b8ec2a5a6/python_multipart-0.0.27-py3-none-any.whl", upload-time = 2026-04-27T10:51:24Z, size = 29254, hashes = { sha256 = "6fccfad17a27334bd0193681b369f476eda3409f17381a2d65aa7df3f7275645" } }]
+
+[[packages]]
 name = "pytorch-lightning"
 version = "2.6.6"
 sdist = { url = "https://files.pythonhosted.org/packages/97/e4/5025cb42311b4f8cc6d1b12cd81399ca433159f8e3831ab229c5a6c5177e/pytorch_lightning-2.6.6.tar.gz", upload-time = 2026-09-10T09:41:16Z, size = 662507, hashes = { sha256 = "52c52b20522dd3d3feb3bb3aae2dbe3f291e8e836d4111a74cfd72e9df018834" } }
@@ -1698,6 +1704,12 @@ name = "uuid-utils"
 version = "0.19.0"
 sdist = { url = "https://files.pythonhosted.org/packages/f1/0f/cd9b3e495e514441e9af3a42c5c63436aee620f61412cafcce67e259228b/uuid_utils-0.19.0.tar.gz", upload-time = 2026-10-26T10:55:23Z, size = 43343, hashes = { sha256 = "4b2996bb9d12da9b62f6f4c64a066b26926fa75dbe47b4f8e309e24e187abf1d" } }
 wheels = [{ url = "https://files.pythonhosted.org/packages/be/45/8238eac588b668e5c500cb187fd74a9f6d984c09f3f3f2fa4161d3c07eb7/uuid_utils-0.19.0-cp310-abi3-manylinux_2_17_x86_64.manylinux2014_x86_64.whl", upload-time = 2026-10-26T10:54:14Z, size = 330342, hashes = { sha256 = "b8060530a8fa27f11947489c79bc36e6ebb465b2d714945364dc397283309417" } }]
+
+[[packages]]
+name = "uvicorn"
+version = "0.40.0"
+sdist = { url = "https://files.pythonhosted.org/packages/c3/d1/8f3c683c9561a4e6689dd3b1d345c815f10f86acd044ee1fb9a4dcd0b8c5/uvicorn-0.40.0.tar.gz", upload-time = 2025-12-21T14:16:22Z, size = 81761, hashes = { sha256 = "839676675e87e73694518b5574fd0f24c9d97b46bea16df7b8c05ea1a51071ea" } }
+wheels = [{ url = "https://files.pythonhosted.org/packages/3d/d8/2083a1daa7439a66f3a48589a57d576aa117726762618f6bb09fe3798796/uvicorn-0.40.0-py3-none-any.whl", upload-time = 2025-12-21T14:16:21Z, size = 68502, hashes = { sha256 = "c6c8f55bc8bf13eb6fa9ff87ad62308bbbc33d0b67f84293151efe87e0d5f2ee" } }]
 
 [[packages]]
 name = "wandb"

@@ -53,7 +53,11 @@ async def get_relevant_memories(uid: str, limit: int = 100) -> List[MemoryRecord
         limit=limit,
         offset=0,
     )
-    return [m.dict() for m in universal_memories if not m.is_locked]
+    from utils.conversations import generation_disclosure
+
+    return await run_blocking(
+        db_executor, generation_disclosure.sourced, uid, [m.dict() for m in universal_memories if not m.is_locked]
+    )
 
 
 async def generate_notification_message(uid: str, name: str, plan_type: str = "basic") -> Tuple[str, str]:
@@ -190,7 +194,7 @@ def generate_silent_user_notification(name: str) -> Tuple[str, str]:
         f"Is this thing on? Tapping my mic here, {name}. Let me know when you're ready to chat!",
         f"Quiet on the set! {name}, are we rolling? Just waiting for your cue.",
         f"The sound of silence... is nice, but I'm here for the words, {name}! What's on your mind?",
-        f"{name}, you've gone quiet! Just a heads up, I'm still here listening and using up your free minutes.",
+        f"{name}, you've gone quiet! Just a heads up, I'm still here listening.",
         f"Psst, {name}... My virtual ears are getting a little lonely. Anything to share?",
         f"Enjoying the quiet time, {name}? Just remember, I'm on the clock, ready to transcribe!",
         f"Hello from the other side... of silence! {name}, ready to talk again?",

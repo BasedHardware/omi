@@ -2,6 +2,7 @@
 
 import copy
 import json
+import re
 from datetime import timedelta
 
 import pytest
@@ -10,6 +11,7 @@ from testing.pipeline_lab import cli
 from testing.pipeline_lab.scenario import stack
 from testing.pipeline_lab.scenario.checks import OUTCOMES, conversation_row, evaluate, outcome
 from testing.pipeline_lab.scenario.spec import (
+    CJK_FILL_WORDS,
     FILL_WORDS,
     ScenarioError,
     admission_offset,
@@ -142,10 +144,16 @@ def test_batch_rows_name_their_capture_origin_and_session():
     assert a['client_device_id'] == b['client_device_id']
 
 
+_CJK_FILL_RE = re.compile(rf'^(?:{"|".join(CJK_FILL_WORDS)})+$')
+
+
 def test_scenario_text_is_synthetic_placeholder_text():
     for path in COMMITTED:
         for rec in load_scenario(path).recordings:
             for line in rec.lines:
+                stripped = line.text.replace('。', '').replace('、', '')
+                if _CJK_FILL_RE.fullmatch(stripped):
+                    continue
                 words = [w.strip('.').lower() for w in line.text.split()]
                 assert set(words) <= set(FILL_WORDS), (path.name, line.text)
 

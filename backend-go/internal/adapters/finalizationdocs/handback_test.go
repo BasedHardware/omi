@@ -101,7 +101,7 @@ func TestInterruptedHandbackRequiresCommittedV2Receipt(t *testing.T) {
 		custody[handbackRevision] != nil {
 		t.Fatalf("unexpected interrupted handback state: %v", row)
 	}
-	guard := queue.GuardedForTest(t, req.Ref.Owner, intent.JobID)
+	guard := queuetest.Guarded(t, req.Ref.Owner, intent.JobID)
 	if _, _, err := store.BeginSync(t.Context(), guard, finalization.Claim{Intent: intent, Epoch: parked.Token}); !errors.Is(err, finalization.ErrStale) {
 		t.Fatalf("old claimant after transfer: %v", err)
 	}
@@ -174,7 +174,7 @@ func TestCompletedHandbackSealsEpochAndKeepsReceipts(t *testing.T) {
 		custody[handbackRevision] != int64(4) || field[map[string]any](custody, "go_sync_reference_operations")["op_fixture"] != "settled" {
 		t.Fatalf("unexpected handback state: %v", row)
 	}
-	guard := queue.GuardedForTest(t, req.Ref.Owner, intent.JobID)
+	guard := queuetest.Guarded(t, req.Ref.Owner, intent.JobID)
 	if _, _, err := store.BeginSync(t.Context(), guard, finalization.Claim{Intent: intent, Epoch: 1}); !errors.Is(err, finalization.ErrStale) {
 		t.Fatalf("old claimant after handback: %v", err)
 	}

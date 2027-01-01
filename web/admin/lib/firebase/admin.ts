@@ -120,6 +120,13 @@ export function getDb() {
   );
 }
 
+export function getAdminStorageBucket() {
+  ensureInitialized();
+  return admin
+    .storage()
+    .bucket(process.env.NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET);
+}
+
 export function getAdminAuth() {
   ensureInitialized();
   return admin.auth();

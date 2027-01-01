@@ -35,6 +35,7 @@ from typing import Any, Dict, Optional, Set, cast
 
 from config.home_processing import ownership_enabled
 from config.sync_telemetry import bounded_correlation_ref, bounded_exception_class, bounded_sync_phase
+from database.redis_claims import claim_key
 from database.redis_db import r
 from utils.observability.fallback import record_fallback
 from utils.sync import stage as sync_stage
@@ -453,6 +454,7 @@ _TERMINAL_RESULT_FIELDS = frozenset(
         'repeat_failure_key',
         'repeat_failure_fingerprint',
         'frame_outcomes_v1',
+        'speech_detected_no_text',
     )
 )
 
@@ -1098,46 +1100,13 @@ def fenced_mark_job_failed(
     return mutation
 
 
-def mark_job_queued_for_retry(job_id: str, attempt: int, error: str) -> Optional[Dict[str, Any]]:
-    """Reset a job to 'queued' before a Cloud Tasks retry.
-
-    Queued jobs are exempt from stale finalization, so app polling during a
-    retry backoff cannot flip a pending Cloud Tasks retry to terminal failed.
-    """
-    return update_sync_job(
-        job_id,
-        {
-            'status': 'queued',
-            'attempt': attempt,
-            'last_error': error,
-        },
-    )
-
-
-def fenced_mark_job_queued_for_retry(
-    job_id: str,
-    run_lock_token: str,
-    attempt: int,
-    error: str,
-    *,
-    now: Optional[float] = None,
-) -> FencedSyncJobMutation:
-    """Return a job to the Cloud Tasks queue only while its owner is current."""
-    return fenced_update_sync_job(
-        job_id,
-        run_lock_token,
-        {
-            'status': 'queued',
-            'attempt': attempt,
-            'last_error': error,
-        },
-        now=now,
-        allowed_current_statuses={'queued', 'processing'},
-    )
-
-
 _ACQUIRE_LOCK_WITH_EPOCH_SCRIPT = """
-if redis.call('get', KEYS[1]) ~= false then
+local held = redis.call('get', KEYS[1])
+if held then
+    -- The reply of this very attempt was lost: it already holds the lock.
+    if string.sub(held, -#ARGV[1] - 1) == ':' .. ARGV[1] then
+        return {1, held}
+    end
     return {0}
 end
 local epoch = redis.call('incr', KEYS[2])
@@ -1175,7 +1144,7 @@ def try_acquire_job_run_lock(job_id: str, lease_seconds: int = RUN_LOCK_TTL_SECO
     durable lease epoch.
     """
     token = str(uuid.uuid4())
-    acquired = r.set(_key(f'{RUN_LOCK_KEY_PREFIX}{job_id}'), token, nx=True, ex=lease_seconds)
+    acquired = claim_key(r, _key(f'{RUN_LOCK_KEY_PREFIX}{job_id}'), lease_seconds, value=token)
     return token if acquired else None
 
 
@@ -1187,7 +1156,7 @@ def try_acquire_sync_job_run_lock(job_id: str) -> Optional[str]:
     a delayed old bind to win a durable ownership race. Existing callers keep
     using the opaque token for renew/release/fenced job mutations.
     """
-    response = r.eval(
+    args = (
         _ACQUIRE_LOCK_WITH_EPOCH_SCRIPT,
         2,
         _key(f'{RUN_LOCK_KEY_PREFIX}{job_id}'),
@@ -1195,6 +1164,13 @@ def try_acquire_sync_job_run_lock(job_id: str) -> Optional[str]:
         str(uuid.uuid4()),
         RUN_LOCK_TTL_SECONDS,
     )
+    try:
+        response = r.eval(*args)
+    except Exception as error:
+        try:
+            response = r.eval(*args)
+        except Exception:
+            raise error from None
     if not isinstance(response, (list, tuple)) or not response:
         raise RuntimeError('sync job run-lock acquisition returned an invalid Redis response')
     acquired = _as_redis_text(response[0])
@@ -1267,19 +1243,6 @@ def release_job_run_lock(job_id: str, token: str) -> None:
         r.eval(_RELEASE_LOCK_SCRIPT, 1, _key(f'{RUN_LOCK_KEY_PREFIX}{job_id}'), token)
     except Exception as e:
         logger.warning('release_job_run_lock failed for %s: %s', job_id, e)
-
-
-def release_job_run_lock_strict(job_id: str, token: str) -> bool:
-    """Confirmed compare-and-delete for callers that must prove the release.
-
-    Unlike :func:`release_job_run_lock` the EVAL's result is returned and
-    Redis errors propagate: ``True`` only when this token's lock key was
-    actually deleted. A caller that hands a redelivery a retry-only
-    obligation must not report success while the lock silently survives to
-    its TTL — every queue retry would then deflect off a 409 the caller
-    believed impossible.
-    """
-    return bool(r.eval(_RELEASE_LOCK_SCRIPT, 1, _key(f'{RUN_LOCK_KEY_PREFIX}{job_id}'), token))
 
 
 def add_processed_segment(job_id: str, segment_path: str) -> None:

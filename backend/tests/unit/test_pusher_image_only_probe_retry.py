@@ -22,7 +22,7 @@ sys.path.insert(0, str(ROOT / ".github" / "scripts"))
 
 import pusher_image_only as helper  # noqa: E402
 
-BASELINE = helper.BASELINE
+BASELINE = "gcr.io/based-hardware/pusher@sha256:" + "b" * 64
 CANDIDATE = "gcr.io/based-hardware/pusher@sha256:" + "a" * 64
 
 

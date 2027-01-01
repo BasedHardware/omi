@@ -24,6 +24,9 @@ abstract interface class CustodyIndexRow {
   int? get liveRingId;
   int? get liveOrdinalStart;
   int? get liveOrdinalEnd;
+  String? get uploadRejectionReason;
+  int get uploadRejectionStatusCode;
+  bool get playbackCopy;
   String get custodyPath;
 }
 
@@ -68,6 +71,12 @@ final class _ProjectedRow implements CustodyIndexRow {
   @override
   final int? liveOrdinalEnd;
   @override
+  final String? uploadRejectionReason;
+  @override
+  final int uploadRejectionStatusCode;
+  @override
+  final bool playbackCopy;
+  @override
   final String custodyPath;
   final String _basename;
 
@@ -88,6 +97,9 @@ final class _ProjectedRow implements CustodyIndexRow {
         liveRingId = wal.liveRingId,
         liveOrdinalStart = wal.liveOrdinalStart,
         liveOrdinalEnd = wal.liveOrdinalEnd,
+        uploadRejectionReason = wal.uploadRejectionReason,
+        uploadRejectionStatusCode = wal.uploadRejectionStatusCode,
+        playbackCopy = wal.playbackCopy,
         custodyPath = wal.custodyPath,
         _basename = _custodyBasename(wal.custodyPath);
 }

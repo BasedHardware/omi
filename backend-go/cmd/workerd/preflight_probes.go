@@ -5,6 +5,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"errors"
+	"io"
 	"io/fs"
 	"net"
 	"slices"
@@ -12,13 +13,13 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgconn"
-	"github.com/jackc/pgx/v5/pgxpool"
 	"google.golang.org/api/cloudtasks/v2"
 	"google.golang.org/api/googleapi"
 	"google.golang.org/api/option"
 	gcs "google.golang.org/api/storage/v1"
 	"google.golang.org/api/transport"
 
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/batchobjects"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionprivacy"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionstore"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
@@ -54,13 +55,32 @@ func classifyTransient(err error) (checkCause, bool) {
 	if network, ok := errors.AsType[net.Error](err); ok && network.Timeout() {
 		return causeTimeout, true
 	}
+	if droppedConnection(err) {
+		return causeUnavailable, true
+	}
 	return causeNone, false
+}
+
+// droppedConnection reports a connection that was reset or closed under the probe. That
+// says nothing about the wiring. A Postgres dial that fails is a ConnectError and a
+// credentials fault keeps its own cause: both are wiring.
+func droppedConnection(err error) bool {
+	if _, connecting := errors.AsType[*pgconn.ConnectError](err); connecting || errors.Is(err, errProbeCredentials) {
+		return false
+	}
+	if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
+		return true
+	}
+	_, network := errors.AsType[*net.OpError](err)
+	return network
 }
 
 func classifyFailure(err error) checkCause {
 	switch {
 	case errors.Is(err, errProbePermission), errors.Is(err, fs.ErrPermission):
 		return causePermissionDenied
+	case errors.Is(err, errProbeNoGrant):
+		return causeNoGrant
 	case errors.Is(err, errProbeMissing), errors.Is(err, fs.ErrNotExist):
 		return causeMissing
 	case errors.Is(err, errProbeInvalid):
@@ -92,8 +112,15 @@ func transientHTTP(code int) bool {
 	return code == 408 || code == 429 || code >= 500
 }
 
+// transientSQLState is a connection exception, too many connections, or a server that is
+// shutting down, restarting or still starting (57P01 admin, 57P02 crash, 57P03 cannot
+// connect now).
 func transientSQLState(code string) bool {
-	return strings.HasPrefix(code, "08") || code == "53300" || code == "57P03"
+	switch code {
+	case "53300", "57P01", "57P02", "57P03":
+		return true
+	}
+	return strings.HasPrefix(code, "08")
 }
 
 func docstoreCause(code string) checkCause {
@@ -145,7 +172,7 @@ func probeQueueSchema(ctx context.Context, cfg config) error {
 }
 
 func probeSessionSchema(ctx context.Context, databaseURL string) error {
-	pool, err := pgxpool.New(ctx, databaseURL)
+	pool, err := openPostgresPool(ctx, databaseURL)
 	if err != nil {
 		return err
 	}
@@ -153,17 +180,22 @@ func probeSessionSchema(ctx context.Context, databaseURL string) error {
 	if err := sessionstore.New(pool, nil).Ready(ctx); err != nil {
 		return sessionSchemaError(err)
 	}
-	if err := sessionprivacy.New(pool).Ready(ctx); err != nil {
+	privacy := sessionprivacy.New(pool)
+	if err := privacy.Ready(ctx); err != nil {
+		return sessionSchemaError(err)
+	}
+	if err := privacy.PurgeReady(ctx); err != nil {
 		return sessionSchemaError(err)
 	}
 	return nil
 }
 
-// sessionSchemaError marks a missing or changed session table as drift. A connection,
-// credential or privilege fault keeps its own cause.
+// sessionSchemaError marks a missing or changed session table as drift. A transient fault
+// (timeout, dropped connection, server restart) and a connection, credential or privilege
+// fault keep their own cause.
 func sessionSchemaError(err error) error {
 	_, connecting := errors.AsType[*pgconn.ConnectError](err)
-	if connecting || errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
+	if _, transient := classifyTransient(err); transient || connecting {
 		return err
 	}
 	if pg, ok := errors.AsType[*pgconn.PgError](err); ok && (pg.Code == "42501" || !strings.HasPrefix(pg.Code, "42")) {
@@ -208,7 +240,7 @@ func readProbeMarker(ctx context.Context, markers deletionMarkerReader) error {
 }
 
 // probeStaging lists at most one staging object name (not returned: only the page token
-// field is requested) and asks the bucket which object permissions this identity holds.
+// field is requested), checks object permissions and verifies abandoned upload cleanup.
 func probeStaging(ctx context.Context, bucket, prefix string, opts ...option.ClientOption) error {
 	service, err := gcs.NewService(ctx, opts...)
 	if err != nil {
@@ -221,7 +253,18 @@ func probeStaging(ctx context.Context, bucket, prefix string, opts ...option.Cli
 	if err != nil {
 		return err
 	}
-	return requireGranted(stagingPermissions, granted.Permissions)
+	if grantErr := requireGranted(stagingPermissions, granted.Permissions); grantErr != nil {
+		return grantErr
+	}
+	client, _, err := transport.NewHTTPClient(ctx, append([]option.ClientOption{option.WithScopes(gcs.DevstorageReadOnlyScope)}, opts...)...)
+	if err != nil {
+		return errors.Join(errProbeCredentials, err)
+	}
+	err = batchobjects.CheckStagingLifecycle(ctx, client, service.BasePath, bucket, strings.TrimSuffix(prefix, "owners/"), time.Now())
+	if errors.Is(err, batchobjects.ErrStagingLifecycle) {
+		return errProbeInvalid
+	}
+	return err
 }
 
 func probeSummaryQueue(ctx context.Context, name string, opts ...option.ClientOption) error {
@@ -233,6 +276,12 @@ func probeSummaryQueue(ctx context.Context, name string, opts ...option.ClientOp
 	granted, err := service.Projects.Locations.Queues.TestIamPermissions(name, request).Context(ctx).Do()
 	if err != nil {
 		return err
+	}
+	if len(granted.Permissions) == 0 {
+		// Cloud Tasks answers testIamPermissions on a queue that does not exist with 200 and
+		// no permissions, never 404. Telling that from a missing grant takes queues.get, which
+		// the enqueue-only identity does not hold, so the cause names both.
+		return errProbeNoGrant
 	}
 	return requireGranted(summaryQueuePermissions, granted.Permissions)
 }

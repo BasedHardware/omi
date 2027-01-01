@@ -35,7 +35,7 @@ from database.batch_final_pass import (
     ReferenceUnavailable,
     receipt_sources,
     source_epoch,
-    source_recording_fence,
+    source_recording_fences,
 )
 from database import recurring_voices
 from utils.observability.recurring_voices import identity_speech
@@ -44,17 +44,19 @@ from utils.product_telemetry import emit_product_event
 from database.batch_pipeline_store import FirestoreStore
 from database.redis_db import create_bounded_redis_client
 from models.conversation import ConversationSpeakers
-from utils.batch_pipeline.contracts import projection_speech_spans
+from utils.batch_pipeline import go_units, leaf_timings
+from utils.batch_pipeline.contracts import WorkItem, projection_speech_spans
 from utils.batch_pipeline.artifact_policy import artifacts_for
 from utils.batch_pipeline.artifact_reads import ArtifactReadBudget, ArtifactReadLimit
 from utils.batch_pipeline.projection_parts import split_result, bounded_projection_words
 from utils.batch_pipeline.projection_segments import projection_segments
-from utils.conversations.final_pass_assignment import assign_words
 from utils.conversations.final_pass_errors import error_details
 from utils.conversations import final_pass_split as splitting
 from utils.conversations.final_pass_dependencies import transient_cause
 from utils.conversations.final_pass_pyannote import run_final_pass, OUTCOMES, OWNER_DELTA
 from utils.conversations.speaker_resolution_inputs import owner_comparison_receipt
+from utils.conversations.unit_fanout import fan_out
+from utils.executors import batch_identity_lookup_executor
 from utils.manual_speaker_assignments import manual_owner_reserved
 from utils.observability.fallback import record_fallback
 from utils.observability.reasons import BatchFinalPassOutcome, ReasonFamily, reason_label
@@ -71,6 +73,11 @@ MAX_AUDIO_SECONDS = 7200
 MAX_UNITS = MAX_AUDIO_SECONDS // 15
 _RECORD_TERMINAL = ContextVar('batch_final_pass_terminal', default=True)
 _IDENTITY_ONLY = ContextVar('batch_final_pass_identity_only', default=False)
+LINE_CHECKS = Counter(
+    'omi_owner_recognition_line_checks_total',
+    'Original lines compared with reconstructed text per decode, including repeated checks.',
+    ['origin', 'split', 'outcome'],
+)
 UNIT_SKIPS = Counter(
     'omi_transcription_final_pass_unit_skips_total', 'Units omitted by whole-pass shared-unit abstention', ['reason']
 )
@@ -204,6 +211,8 @@ class IncompleteCoverage(ValueError):
 class UnitFailureContext:
     # Keep diagnostic ownership separate from third-party exception objects.
     unit: str | None = None
+    candidate_units: int = 0
+    phase: str = 'read_assembly'
 
 
 @dataclass
@@ -286,13 +295,14 @@ class SourceScope:
     fingerprint: str
 
 
-def source_scope(uid, conversation) -> SourceScope | None:
+def source_scope(uid, conversation, *, timeout: float = 10) -> SourceScope | None:
     sources = receipt_sources(conversation)
     if not sources:
         return None
     intervals, evidence = [], []
+    recordings = source_recording_fences(uid, sources, timeout=timeout)
     for rid in sources:
-        recording = source_recording_fence(uid, rid)
+        recording = recordings.get(rid)
         if not recording or recording.get('deleted') or recording.get('is_locked'):
             raise ReferenceUnavailable('skipped_merged')
         claims = [c for c in recording.get('claims') or [] if c.get('conversation_id') == conversation.id]
@@ -349,36 +359,64 @@ def read_unit_references(
     store, uid, conversation, units, read_budget, diagnostics, failure_context: UnitFailureContext
 ):
     references, errors, shared, absent = {}, [], [], []
-    for unit in units:
+
+    def read(unit):
         read_budget.timeout(3)
+        reference = load_reference(
+            store, uid, unit, conversation.id, read_budget=read_budget, source_ids=receipt_sources(conversation)
+        )
+        if reference is None:
+            raise IncompleteCoverage('no_job')
+        return reference
+
+    def dependency_failed(error):
+        return transient_cause(error) is not None or isinstance(error, ArtifactReadLimit)
+
+    def look_up(some):
+        return fan_out(
+            batch_identity_lookup_executor, read, some, stop=lambda lookup: dependency_failed(lookup.exception())
+        )
+
+    # The first read alone fills the privacy memo that the parallel ones reuse.
+    lookups = look_up(units[:1])
+    if lookups and not dependency_failed(lookups[0].exception()):
+        lookups += look_up(units[1:])
+    for unit, lookup in zip(units, lookups):
         try:
-            reference = load_reference(
-                store, uid, unit, conversation.id, read_budget=read_budget, source_ids=receipt_sources(conversation)
-            )
-            if reference is None:
-                raise IncompleteCoverage('no_job')
-            references[unit] = reference
+            references[unit] = lookup.result()
         except Exception as error:
+            if isinstance(error, ReferenceUnavailable) and error.reason == 'no_job':
+                absent.append((unit, error))  # Every Go unit, so not worth a line each.
+                continue
             logger.warning(
                 'event=batch_final_pass outcome=unit_unavailable exception_type=%s reason=%s location=%s',
                 error_details(error)['exception_type'],
                 error_details(error)['reason'],
                 error_details(error)['location'],
             )
-            if transient_cause(error) is not None or isinstance(error, ArtifactReadLimit):
+            if dependency_failed(error):
                 failure_context.unit = unit
                 raise
-            if isinstance(error, ReferenceUnavailable) and error.reason == 'no_job':
-                absent.append((unit, error))
-                for segment in conversation.transcript_segments:
-                    scope = batch_unit_scope(segment)
-                    if scope and scope.removeprefix('final:batch:') == unit:
-                        diagnostics[segment.id] = 'no_job'
-                continue
             errors.append((unit, error))
             if isinstance(error, ReferenceUnavailable) and error.outcome == 'skipped_shared_unit':
                 shared.append((unit, error))
     read_budget.timeout(3)
+    if absent and not errors:
+        found = go_units.load_references(
+            store,
+            uid,
+            [unit for unit, _ in absent],
+            conversation.id,
+            source_ids=receipt_sources(conversation),
+            read_budget=read_budget,
+        )
+        absent = [(unit, error) for unit, error in absent if unit not in found]
+        errors.extend((unit, value) for unit, value in found.items() if isinstance(value, ReferenceUnavailable))
+        references.update((unit, value) for unit, value in found.items() if isinstance(value, tuple))
+    missing = {unit for unit, _ in absent}
+    for segment in conversation.transcript_segments:
+        if (scope := batch_unit_scope(segment)) and scope.removeprefix('final:batch:') in missing:
+            diagnostics[segment.id] = 'no_job'
     if shared:
         UNIT_SKIPS.labels(reason='shared_unit').inc(len(shared))
         UNIT_SKIPS.labels(reason='blocked_by_shared_unit').inc(len(units) - len(shared) - len(absent))
@@ -407,6 +445,7 @@ def _units(
     # Bound candidate lookups, including unproved/no-job scopes, before any IO.
     if len(units) > MAX_UNITS:
         raise OverflowError('unit limit')
+    failure_context.candidate_units = len(units)
     read_budget.timeout(3)
     store = FirestoreStore(f'batch_pipeline_{current_stage()}')
     artifacts = artifacts_for(store)
@@ -435,6 +474,18 @@ def _units(
     )
 
 
+def _line_origin(item):
+    # GoUnit subclasses WorkItem. Only the plain WorkItem is a known Python reference.
+    if isinstance(item, go_units.GoUnit):
+        return 'go'
+    return 'python' if type(item) is WorkItem else 'unknown'
+
+
+def _count_line(origin, *, split, text_matches, placed):
+    outcome = 'text_mismatch' if not text_matches else 'match' if placed else 'timing_or_placement_failure'
+    LINE_CHECKS.labels(origin, 'yes' if split else 'no', outcome).inc()
+
+
 def decode_unit_evidence(
     uid,
     conversation,
@@ -449,13 +500,39 @@ def decode_unit_evidence(
     identity_turns=None,
 ):
     total_bytes = 0
-    owned = source_scope(uid, conversation)
+    owned = source_scope(uid, conversation, timeout=read_budget.timeout(10))
+    go_results = go_units.Results(uid, references, read_budget)
+    go_inline = {'references': {unit: ref for unit, ref in references.items() if isinstance(ref[0], go_units.GoUnit)}}
+
+    def go_unchanged(go_references):
+        check_budget = ArtifactReadBudget(deadline, 0, 0)
+        try:
+            current = source_scope(uid, conversation, timeout=check_budget.timeout(10))
+            return (current.fingerprint if current else None) == (
+                owned.fingerprint if owned else None
+            ) and go_units.unchanged(
+                store,
+                uid,
+                go_references,
+                conversation.id,
+                source_ids=receipt_sources(conversation),
+                read_budget=check_budget,
+            )
+        except Exception:
+            failure_context.unit = next(iter(go_references))
+            raise
+
     for unit, reference in references.items():
         read_budget.timeout(60)
         try:
             item, uri, binding, policy = reference
-            payload = artifacts.load_result(item, uri, read_budget=read_budget)
-            with wave.open(io.BytesIO(artifacts.fetch_audio(item, read_budget=read_budget))) as wav:
+            if isinstance(item, go_units.GoUnit):
+                payload = go_results.take(unit)
+                audio = go_units.fetch_audio(artifacts, item, read_budget)
+            else:
+                payload = artifacts.load_result(item, uri, read_budget=read_budget)
+                audio = artifacts.fetch_audio(item, read_budget=read_budget)
+            with wave.open(io.BytesIO(audio)) as wav:
                 if (wav.getnchannels(), wav.getframerate(), wav.getsampwidth()) != (1, 16000, 2):
                     raise ValueError('unit_pcm_format')
                 pcm = wav.readframes(wav.getnframes())
@@ -474,22 +551,28 @@ def decode_unit_evidence(
             reconstructed = {}
             local, mapped, output = None, None, None
             for part, output in parts:
-                segments = projection_segments(part, binding, output, batch_segment_id=unit, policy=policy)
+                mapped = {}
+                segments = projection_segments(
+                    part,
+                    binding,
+                    output,
+                    batch_segment_id=unit,
+                    policy=policy,
+                    owners=mapped,
+                    go=isinstance(item, go_units.GoUnit),
+                )
                 reconstructed.update((s.id, s) for s in segments)
                 # Projection uses the decoded result clock, which may differ
                 # from admitted metadata by the worker's decode tolerance.
                 local = bounded_projection_words(output['words'], float(output['audio_seconds']))
-                mapped = assign_words(
-                    local, [dict(start=s.start, end=s.end, speaker=s.id) for s in segments if s.end > s.start]
-                )
-                projection_voices = {s.id: s.speaker for s in segments}
-                for word in mapped:
-                    if word['speaker'] is not None and word['timestamp'][1] > word['timestamp'][0]:
+                for index, owner in mapped.items():
+                    word, segment = local[index], segments[owner]
+                    if word['timestamp'][1] > word['timestamp'][0]:
                         words.append(
                             dict(
                                 text=word['word'],
-                                segment_id=word['speaker'],
-                                projection_speaker=(unit, projection_voices[word['speaker']]),
+                                segment_id=segment.id,
+                                projection_speaker=(unit, segment.speaker),
                                 timestamp=[t + (part.capture_at - item.capture_at) for t in word['timestamp']],
                             )
                         )
@@ -504,6 +587,8 @@ def decode_unit_evidence(
             }
             # A segment an earlier pass split is a run of stored pieces (the first keeps the projection id): its
             # words move to the pieces by token position, and the pieces must spell the projection text exactly.
+            # Count here, before revalidation or commit. Neither caller supplies a speaker-check attempt number.
+            origin = _line_origin(item)
             pieces_of = {}
             for sid, source in reconstructed.items():
                 chain = splitting.expand_split(sid, stored)
@@ -511,10 +596,17 @@ def decode_unit_evidence(
                     continue
                 pieces_of.update((piece.id, sid) for piece in chain)
                 mine = [word for word in words if word['segment_id'] == sid]
+                text_matches = ' '.join(p.text for p in chain).split() == source.text.split()
                 owners = (
                     splitting.assign_words_to_pieces(mine, chain)
-                    if source.end > source.start and ' '.join(p.text for p in chain).split() == source.text.split()
+                    if source.end > source.start and text_matches
                     else None
+                )
+                _count_line(
+                    origin,
+                    split=True,
+                    text_matches=text_matches,
+                    placed=owners is not None and set(owners) == {piece.id for piece in chain},
                 )
                 if owners is None:
                     diagnostics.update((piece.id, 'projection_text_mismatch') for piece in chain)
@@ -541,6 +633,14 @@ def decode_unit_evidence(
                         )
                     )
                 )
+                # A missing projection has no text to compare and stays in the separate refusal counter.
+                if source is not None:
+                    _count_line(
+                        origin,
+                        split=False,
+                        text_matches=reason != 'projection_text_mismatch',
+                        placed=reason is None,
+                    )
                 if reason:
                     diagnostics[sid] = reason
             words = [word for word in words if word['segment_id'] not in diagnostics]
@@ -558,13 +658,14 @@ def decode_unit_evidence(
 
             def validate(unit=unit, reference=reference, owned=owned):
                 try:
-                    current = source_scope(uid, conversation)
+                    check_budget = ArtifactReadBudget(deadline, 0, 0)
+                    current = source_scope(uid, conversation, timeout=check_budget.timeout(10))
                     return load_reference(
                         store,
                         uid,
                         unit,
                         conversation.id,
-                        read_budget=ArtifactReadBudget(deadline, 0, 0),
+                        read_budget=check_budget,
                         source_ids=receipt_sources(conversation),
                     ) == reference and (current.fingerprint if current else None) == (
                         owned.fingerprint if owned else None
@@ -573,10 +674,15 @@ def decode_unit_evidence(
                     failure_context.unit = unit
                     raise
 
-            yield item, pcm, words, validate
+            check = (
+                go_units.Check({unit: reference}, go_unchanged, go_inline)
+                if isinstance(item, go_units.GoUnit)
+                else validate
+            )
+            yield item, pcm, words, check
             # Release the suspended generator's references before fetching the
             # next artifact. The assembler has already retained the word objects.
-            del pcm, payload, parts, words, local, mapped, output
+            del pcm, audio, payload, parts, words, local, mapped, output
         except Exception as error:
             failure_context.unit = unit
             details = error_details(error)
@@ -653,7 +759,22 @@ def run_batch_final_pass(uid, conversation, receipt, *, load_prints, apply, requ
         return _defer(uid, conversation, requeue, 'deferred_slot_busy')
     failure_context = UnitFailureContext()
     try:
-        return _run(uid, conversation, receipt, load_prints, apply, failure_context)
+        started = time.monotonic()
+        with leaf_timings.capture_downloads() as downloads:
+            try:
+                return _run(uid, conversation, receipt, load_prints, apply, failure_context)
+            except ArtifactReadLimit as error:
+                if error.args == ('artifact read deadline',):
+                    logger.info(
+                        'event=batch_final_pass_artifact_deadline candidate_units=%d download_ms=%.3f '
+                        'download_metadata_ms=%.3f elapsed_ms=%.3f phase=%s',
+                        failure_context.candidate_units,
+                        downloads['download'] * 1000,
+                        downloads['download_metadata'] * 1000,
+                        (time.monotonic() - started) * 1000,
+                        failure_context.phase,
+                    )
+                raise
     except Exception as error:
         if transient_cause(error) is not None:
             final_pass_availability('dependency_unavailable')
@@ -692,12 +813,13 @@ def _run(uid, conversation, receipt, load_prints, apply, failure_context: UnitFa
     deadline = time.monotonic() + 600
     # Independent byte/time bounds and three artifacts per admitted unit
     # (result, staged audio, retained source). Reference RPCs share the deadline.
-    read_budget = ArtifactReadBudget(min(deadline, time.monotonic() + 180), 320 * 1024 * 1024, 3 * MAX_UNITS)
+    read_budget = ArtifactReadBudget(deadline, 320 * 1024 * 1024, 3 * MAX_UNITS)
     diagnostics = {}
     stream = _units(
         uid, conversation, read_budget, deadline=deadline, diagnostics=diagnostics, failure_context=failure_context
     )
     pcm, words, checks = _assemble(stream)
+    failure_context.phase = 'post_assembly'
     stored = {s.id: s for s in conversation.transcript_segments}
     covered = {s.id for s in conversation.transcript_segments if batch_unit_scope(s) and s.end > s.start}
     words[:] = (w for w in words if w['segment_id'] in covered)
@@ -744,6 +866,12 @@ def _run(uid, conversation, receipt, load_prints, apply, failure_context: UnitFa
     cache = {key: {'embedding': vector} for key, vector in voiceprints.items()}
     owner_voiceprint_available = 'user' in cache
     words.sort(key=lambda w: w['timestamp'])
+    checks = go_units.joined(checks)
+    failure_context.phase = 'revalidate'
+    # Audio deleted while the card's pieces were being read must not reach the diarizer.
+    if not all(check() for check in checks):
+        return record_final_pass_failure('failed_revoked')
+    failure_context.phase = 'post_assembly'
     passed, outcome = run_final_pass(
         pcm,
         words,
@@ -764,8 +892,10 @@ def _run(uid, conversation, receipt, load_prints, apply, failure_context: UnitFa
         )
     if outcome.get('naming_outcome') == 'incompatible_space':
         return record_final_pass_failure('failed_incompatible_space')
+    failure_context.phase = 'revalidate'
     if not all(check() for check in checks) or not final_pass_enabled_for(uid, conversation.transcript_segments):
         return record_final_pass_failure('failed_revoked')
+    failure_context.phase = 'post_assembly'
     labels_by_voice = {s.speaker: s for s in passed if s.speaker is not None}
     by_segment = {}
     for word in outcome['assignments']:

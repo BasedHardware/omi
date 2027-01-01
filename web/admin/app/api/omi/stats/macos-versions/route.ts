@@ -2,7 +2,12 @@ import { NextRequest, NextResponse } from "next/server";
 import admin, { getDb } from "@/lib/firebase/admin";
 import { requireScope } from "@/lib/auth";
 import { posthogResults, POSTHOG_SERVED_MAX_ROWS } from "@/lib/posthog";
-import { getPayload, setPayload, withFreshness } from "@/lib/payload-cache";
+import {
+  getPayload,
+  MAX_PRECOMPUTED_AGE_MS,
+  setPayload,
+  withFreshness,
+} from "@/lib/payload-cache";
 import {
   parsePlatformScope,
   scopeFilterAnd,
@@ -226,7 +231,7 @@ export async function GET(request: NextRequest) {
 
     const cached = await getPayload<
       Awaited<ReturnType<typeof computeMacosVersions>>
-    >(key);
+    >(key, { maxAgeMs: MAX_PRECOMPUTED_AGE_MS });
     if (cached) {
       return authResult.json(
         withFreshness(

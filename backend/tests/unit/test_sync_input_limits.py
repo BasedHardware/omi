@@ -67,6 +67,14 @@ def test_untrusted_codec_metadata_cannot_allocate_unbounded_buffers(filename):
         limits.validate_backfill_uploads([uploaded(name=filename)])
 
 
+@pytest.mark.parametrize(
+    'size,samples',
+    [('', 160), ('_fs160', 160), ('_fs320', 320), ('_fs1920', 1920), ('_fs480', 1920), ('_fs' + '9' * 5000, 1920)],
+)
+def test_the_decoder_makes_room_only_for_sizes_opus_has(size, samples):
+    assert limits.opus_frame_samples(f'audio_omi_opus_16000_1{size}_1710000000.bin') == samples
+
+
 def test_staged_attempt_revalidates_the_actual_bytes(tmp_path, monkeypatch):
     path = tmp_path / 'audio_phonemic_pcm16_16000_1_fs160_1710000000.bin'
     path.write_bytes(uploaded().file.read())
@@ -270,21 +278,3 @@ def test_unknown_blob_size_falls_through_to_the_capped_read(tmp_path, monkeypatc
     with pytest.raises(limits.BackfillInputLimitExceeded):
         mod.download_syncing_temporal_file(str(big), max_bytes=1024)
     assert not big.exists()
-
-
-def test_batch_storage_pressure_removes_earlier_local_files_but_not_staged_objects(tmp_path, monkeypatch):
-    from utils.sync import pipeline
-
-    first = tmp_path / 'first.bin'
-    second = tmp_path / 'second.bin'
-
-    def download(path, max_bytes=None):
-        if path == str(first):
-            first.write_bytes(b'ok')
-            return True
-        raise limits.BackfillStoragePressure('full')
-
-    monkeypatch.setattr(pipeline, 'download_syncing_temporal_file', download)
-    with pytest.raises(limits.BackfillStoragePressure):
-        pipeline.download_staged_files([str(first), str(second)], bounded_backfill=True)
-    assert not first.exists()

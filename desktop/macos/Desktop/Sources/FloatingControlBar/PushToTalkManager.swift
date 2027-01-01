@@ -306,6 +306,9 @@ class PushToTalkManager: ObservableObject {
 
   // Double-tap detection
   private var lastOptionDownTime: TimeInterval = 0
+  private var isHoldKeyDown = false
+  /// Starts the newest press that waits for the usage limit to be read again. Nil when none waits.
+  private var startPressIfLimitLifted: (@MainActor () -> Void)?
   private var lastOptionUpTime: TimeInterval = 0
   /// Uptime of the last modifier-only quick tap that did not start a turn.
   private var lastModifierQuickTapTime: TimeInterval = 0
@@ -327,6 +330,11 @@ class PushToTalkManager: ObservableObject {
   // Mic chunks captured before the relay finishes connecting (raw 16k PCM),
   // flushed once the service exists so the user's first words aren't clipped.
   private var omniPreconnectBuffer: [Data] = []
+  /// Bytes held in `omniPreconnectBuffer`. A locked hold whose relay auth stalls
+  /// would otherwise grow it without bound, so it is capped FIFO drop-oldest at
+  /// `maxOmniPreconnectBufferBytes` (the `RealtimeOmniService` pending-audio cap).
+  private var omniPreconnectBufferBytes = 0
+  static let maxOmniPreconnectBufferBytes = 3_840_000  // 120 s @ 16 kHz s16le
   // True once the omni model returned any transcript this turn — gates the
   // Batch-STT fallback so a benign trailing socket error doesn't trigger it.
   private var audioCaptureService: AudioCaptureService?
@@ -709,6 +717,7 @@ class PushToTalkManager: ObservableObject {
         enterLockedListening()
       } else {
         lastOptionDownTime = now
+        isHoldKeyDown = true
         startListening()
       }
 
@@ -730,6 +739,7 @@ class PushToTalkManager: ObservableObject {
   }
 
   private func handleShortcutUp() {
+    isHoldKeyDown = false
     let now = ProcessInfo.processInfo.systemUptime
 
     switch phase {
@@ -767,7 +777,12 @@ class PushToTalkManager: ObservableObject {
 
     case .idle, .finalizing, .awaitingResponse, .awaitingTools, .awaitingJournal, .playing,
       .terminal, .none:
-      break
+      // A tap that is waiting for the usage limit is still the first half of a double tap.
+      if startPressIfLimitLifted != nil, ShortcutSettings.shared.doubleTapForLock,
+        now - lastOptionDownTime < Self.tapToLockMaxHoldDuration
+      {
+        lastOptionUpTime = now
+      }
     }
   }
 
@@ -778,12 +793,40 @@ class PushToTalkManager: ObservableObject {
   /// must be gated by it too — same as typed chat (ChatProvider / floating bar). Without this,
   /// a free user over 30 questions could keep talking for free. Posts the same usage-limit
   /// popup and returns true so the caller early-returns.
-  private func isBlockedByUsageLimit() -> Bool {
+  ///
+  /// Only a press the cached quota refuses waits here, while that quota is read again: an upgrade
+  /// on another device lifts it. A press made during the wait takes the place of the one before,
+  /// and the wait ends with `startIfLifted` for the newest press, or with the popup.
+  private func isBlockedByUsageLimit(startIfLifted: @escaping @MainActor () -> Void) -> Bool {
     guard isPushToTalkUsageLimitBlocked else { return false }
-    log("PushToTalkManager: PTT blocked — monthly free-tier chat limit reached")
-    NotificationCenter.default.post(
-      name: .showUsageLimitPopup, object: nil, userInfo: ["reason": "ptt"])
+    let isWaiting = startPressIfLimitLifted != nil
+    startPressIfLimitLifted = startIfLifted
+    guard !isWaiting else { return true }
+    let ownerID = RuntimeOwnerIdentity.currentOwnerId()
+    Task { @MainActor in
+      await FloatingBarUsageLimiter.shared.syncQuota(waitingAtMost: .seconds(2))
+      let startNewestPress = startPressIfLimitLifted
+      startPressIfLimitLifted = nil
+      guard RuntimeOwnerIdentity.currentOwnerId() == ownerID else { return }
+      guard isPushToTalkUsageLimitBlocked else {
+        startNewestPress?()
+        return
+      }
+      log("PushToTalkManager: PTT blocked — monthly free-tier chat limit reached")
+      NotificationCenter.default.post(
+        name: .showUsageLimitPopup, object: nil, userInfo: ["reason": "ptt"])
+    }
     return true
+  }
+
+  /// A key released during the wait, or an automation press, must not begin a turn: that would
+  /// open the microphone late, or end an answer that is playing.
+  private func startHoldAfterLimitLifted() {
+    if isHoldKeyDown {
+      startListening()
+    } else if isIdle {
+      OmiToastCenter.shared.notice("Hold longer to record")
+    }
   }
 
   private func startListening() {
@@ -791,7 +834,7 @@ class PushToTalkManager: ObservableObject {
       log("PushToTalkManager: startListening ignored — phase=\(String(describing: phase))")
       return
     }
-    if isBlockedByUsageLimit() { return }
+    if isBlockedByUsageLimit(startIfLifted: { self.startHoldAfterLimitLifted() }) { return }
     _ = voiceTurnCoordinator.begin(intent: .hold)
     RealtimeHubController.shared.prefetchVoiceContextSnapshotIfNeeded()
     warmPTTInputRouting()
@@ -842,7 +885,12 @@ class PushToTalkManager: ObservableObject {
   }
 
   func enterLockedListening() {
-    if isBlockedByUsageLimit() { return }
+    if isBlockedByUsageLimit(startIfLifted: {
+      if !FloatingControlBarManager.shared.isVisible { FloatingControlBarManager.shared.show() }
+      self.enterLockedListening()
+    }) {
+      return
+    }
     RealtimeHubController.shared.prefetchVoiceContextSnapshotIfNeeded()
     warmPTTInputRouting()
     FloatingBarVoicePlaybackService.shared.interruptCurrentResponse()
@@ -2645,7 +2693,7 @@ class PushToTalkManager: ObservableObject {
       if let svc = realtimeOmniService {
         svc.sendAudio(resampleForOmni(audioData))
       } else {
-        omniPreconnectBuffer.append(audioData)
+        bufferOmniPreconnectAudio(audioData)
       }
       appendBatchAudioBounded(audioData, turn: generation)
     } else if batchMode {
@@ -2654,6 +2702,27 @@ class PushToTalkManager: ObservableObject {
       transcriptionService?.sendAudio(audioData)
     }
   }
+
+  private func bufferOmniPreconnectAudio(_ audioData: Data) {
+    RealtimeOmniService.appendBoundedAudio(
+      audioData, to: &omniPreconnectBuffer, bytes: &omniPreconnectBufferBytes,
+      maxBytes: Self.maxOmniPreconnectBufferBytes)
+  }
+
+  #if DEBUG
+    func testingBufferOmniPreconnectAudio(_ audioData: Data) {
+      bufferOmniPreconnectAudio(audioData)
+    }
+
+    var testingOmniPreconnectBufferState: (chunks: [Data], bytes: Int) {
+      (omniPreconnectBuffer, omniPreconnectBufferBytes)
+    }
+
+    func testingClearOmniPreconnectBuffer() {
+      omniPreconnectBuffer.removeAll()
+      omniPreconnectBufferBytes = 0
+    }
+  #endif
 
   private func micAudioLevelHandler(lease: MicCaptureLease) -> AudioCaptureService.AudioLevelHandler {
     { [weak self] level in
@@ -3221,6 +3290,7 @@ class PushToTalkManager: ObservableObject {
     realtimeOmniService = nil
     omniDelegateProxy = nil
     omniPreconnectBuffer.removeAll()
+    omniPreconnectBufferBytes = 0
   }
 
   // MARK: - Voice typing
@@ -3969,11 +4039,13 @@ extension PushToTalkManager {
       let bufferedAudio = batchAudioBuffer
       batchAudioLock.unlock()
       omniPreconnectBuffer = bufferedAudio.isEmpty ? [] : [bufferedAudio]
+      omniPreconnectBufferBytes = bufferedAudio.count
       log(
         "PushToTalkManager: omni STT reusing "
           + "\(String(format: "%.2f", Double(bufferedAudio.count / 2) / 16000.0))s buffered audio")
     } else {
       omniPreconnectBuffer.removeAll()
+      omniPreconnectBufferBytes = 0
       // Keep a copy of the whole turn so we can fall back to Deepgram if the relay
       // is unreachable (e.g. backend not yet on prod) — PTT must never break.
       batchAudioLock.lock()
@@ -4002,6 +4074,7 @@ extension PushToTalkManager {
         // Flush anything captured while we were fetching auth.
         for raw in self.omniPreconnectBuffer { service.sendAudio(self.resampleForOmni(raw)) }
         self.omniPreconnectBuffer.removeAll()
+        self.omniPreconnectBufferBytes = 0
         service.start()
         log("PushToTalkManager: started omni STT (\(provider.displayName)) via backend relay")
       } catch {

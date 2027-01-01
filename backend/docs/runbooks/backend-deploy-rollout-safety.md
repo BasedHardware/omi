@@ -96,6 +96,24 @@ Persistent refusals surface through the caller's existing failure handling. If
 the cutover fails the headroom or error check, leave traffic on the previous
 revision and use the normal rollback procedure.
 
+## Rollback floor: push token cleanup
+
+Once a web app that contains #30765 has been deployed, do not roll Python back to a commit
+without #30743 (`c982ea0fc0d9d897274eed455fd4f6b51af5aa17`). From then on the web app registers
+its push token again once a day, and an older backend deletes a token registered moments ago when
+FCM does not know it yet. That browser then gets no pushes until it registers again, up to a day
+later.
+
+This holds for everything that sends pushes from Python: `backend`, `backend-integration`,
+`backend-sync`, `backend-sync-backfill`, `backend-listen`, `pusher`, `notifications-job`,
+`messaging-maintenance-job`, `x-connector-sync-job` and `omi-support-api`. Before a rollback:
+
+```bash
+git merge-base --is-ancestor c982ea0fc0d9d897274eed455fd4f6b51af5aa17 "$TARGET_SHA" && echo allowed
+```
+
+If an incident leaves no version with #30743 to return to, the release owner decides.
+
 ## Development post-deploy acceptance
 
 After a successful Auto Deploy Backend to Development run, Verify Development
@@ -144,7 +162,7 @@ Interpretation:
 - Output contains key names, counts and value hashes only; literal values and Secret Manager payloads are never printed. Hashes of sensitive-looking keys (UIDs, allowlists, secrets, tokens) print as `redacted`.
 - `Template = serving: no` means `spec.template` (or the Deployment template) differs from what serves traffic. Never conclude a deploy reset or restored a value from the template (10-18 23:50Z).
 - `Value mismatches` are keys whose serving value hash differs from the manifest: operator-owned values set out of band, or a deploy that did not apply. `Missing live` are manifest keys absent from the serving env. Keys bound at deploy time (`env_var`) are compared by name only unless `--rendered-state` is passed.
-- `Allowlisted live-managed keys` (`LIVE_MANAGED_ENV_ALLOWLIST` in `backend/scripts/check_cloud_run_env_drift.py`) covers keys intentionally managed outside `runtime_env.yaml`: per-revision provenance (`OMI_BACKEND_RELEASE_SHA`) and live-managed canary UID allowlists (`BATCH_PIPELINE_UID_ALLOWLIST`, `SYNC_BACKFILL_ORDER_UID_ALLOWLIST`, `FAIR_USE_EXEMPT_UIDS`, `DREAM_AGENT_FULL_CONTEXT_UIDS`). Any feature flag whose allowlist is live-managed must fail safe (deny all at `*_PERCENT=0` when the allowlist key is absent) so a service recreate cannot widen rollout.
+- `Allowlisted live-managed keys` (`LIVE_MANAGED_ENV_ALLOWLIST` in `backend/scripts/check_cloud_run_env_drift.py`) covers keys intentionally managed outside `runtime_env.yaml`: per-revision provenance (`OMI_BACKEND_RELEASE_SHA`) and live-managed canary UID allowlists (`BATCH_PIPELINE_UID_ALLOWLIST`, `SYNC_BACKFILL_ORDER_UID_ALLOWLIST`, `DREAM_AGENT_FULL_CONTEXT_UIDS`). Any feature flag whose allowlist is live-managed must fail safe (deny all at `*_PERCENT=0` when the allowlist key is absent) so a service recreate cannot widen rollout.
 - `Unallowlisted live keys missing from manifest` lists keys surviving on the live service only because Cloud Run deploys merge env vars. Promote active runtime config into `backend/deploy/runtime_env/{_base,dev.overlay,prod.overlay}.yaml` (and regenerate `backend/deploy/runtime_env.yaml` with `python3 backend/deploy/compose_runtime_env.py`), or retire dead keys via `forbidden_env` / `--remove-env-vars`.
 - GKE expected env comes from `helm template` when `helm` is on PATH (`--gke-render auto`, the default), else from the chart values `env` list; `batch-pipeline-worker` builds its env in the template, so values mode reports it as `INVENTORY`.
 - `.github/actions/deploy-backend-stack/action.yml` runs `check_cloud_run_env_drift.py` as a non-blocking report step after post-deploy runtime env validation and appends the table to `$GITHUB_STEP_SUMMARY`; that step runs before the traffic shift, so it reports the pre-promotion serving revisions. Pass `--strict` when running as an enforcing gate after a train: exit 1 on drift, 2 on fetch or render errors.

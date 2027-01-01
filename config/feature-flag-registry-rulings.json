@@ -1,1 +1,32 @@
-[]
+[
+  {
+    "keys": ["DAY3_REENGAGEMENT_EMAIL_ENABLED"],
+    "decision_ref": "David 2026-12-10 (T3): kill EXP-001 now without a confirmatory readout; prod kill switch set, code-path retirement follows (backend/docs/experiments/EXP-001-day3-reengagement.md)",
+    "done_by": "2026-12-24"
+  },
+  {
+    "keys": ["OMI_INDEXED_LIST_READS_ENABLED"],
+    "decision_ref": "David 2026-12-12, reconfirmed 2026-12-16 (SCA-7207 comment 01a28115-12f4-75ce-8ec1-a17568f339a1). Ramp Home slim reads to 100% of eligible accounts with automatic rollback. Pipeline aligns completion with OMI_HOME_LIST_TRANSCRIPT_V1_PERCENT under SCA-4128. Release verifies the switch alone before expanding the owner cohort.",
+    "done_by": "2026-12-30"
+  },
+  {
+    "keys": ["client_telemetry_transport_shadow"],
+    "decision_ref": "SCA-3922 / SCA-3921 (2026-12-15, R-20261128-01): replace the lapsed 2026-11-22 deadline with one 5% macOS beta shadow. Activate by Dec 18 or re-decide. Read out at activation + 8 UTC days, Dec 26 at the latest.",
+    "done_by": "2026-12-26"
+  },
+  {
+    "keys": ["LIVE_PRIVACY_LEASE", "LIVE_PRIVACY_LEASE_SERVE_PERCENT", "LIVE_PRIVACY_LEASE_TOMBSTONES", "mobile-batch-upload-hold", "LISTEN_LIFECYCLE_EPOCH"],
+    "decision_ref": "SCA-9888, Omi Control Owners, 2026-12-19 (comment 01a28d14-af81-7b00-93c6-b8ae5bc05b91). Record rollout decisions now. Complete reader cleanup or classify durable rollback controls separately. Preserve listen shadow/off and the one-worker default. Coordinate mobile reader changes with Battery (SCA-9362). Release owns lease shadow shutdown under SCA-3508.",
+    "done_by": "2026-12-24"
+  },
+  {
+    "keys": ["HELD_CONTENT_ENABLED", "HELD_CONTENT_COHORT"],
+    "decision_ref": "R-20261230-03 exception | rule: feature-flag-registry deadline/reader admission | scope: PR #31738 Go dark parity reads of existing HELD_CONTENT_ENABLED and HELD_CONTENT_COHORT only (no live value, rollout, or retirement change) | ends: 2027-01-02T23:59:59Z | approver: Golang Rewrite lead",
+    "done_by": "2027-01-02"
+  },
+  {
+    "keys": ["locked_uplink_park"],
+    "decision_ref": "David Zhang 2027-01-01 (R-20270101-02 in omi-workspace:rulings/register.md commit 982ad6476bf, SCA-9092): supersede the 2026-12-14 allow-list/5%/25% ramp gate; locked_uplink_park is ramped to 100% live (store v450), defaulted on as ops_kill (fail: open) with direct /v1/flags kill-switch reads, and locked_park_v2_off + legacy periodic-polling fallback code retired.",
+    "done_by": "2027-01-15"
+  }
+]

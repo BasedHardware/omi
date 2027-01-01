@@ -52,9 +52,11 @@ class LimitlessFlashDrainEngine(
     private var deviceAddress: String? = null
     private var messageIndex = 0
     private var requestId = 0L
-    private val fragmentBuffer = mutableMapOf<Int, MutableMap<Int, ByteArray>>()
+    private val fragments = LimitlessFragmentAssembler { seq, numFrags ->
+        Log.w(TAG, "dropped fragment outside its message: seq=$seq numFrags=$numFrags")
+    }
     private var endPage = 0
-    private var maxSeenPageIndex = -1
+    private var nextPageIndex = 0
     private var lastAppendedPageIndex = -1
     private var lastAckedPageIndex = -1
     private var pagesSinceAck = 0
@@ -134,22 +136,7 @@ class LimitlessFlashDrainEngine(
         }
 
         val packet = LimitlessProtocol.parseBlePacket(data) ?: return
-        fragmentBuffer.getOrPut(packet.index) { mutableMapOf() }[packet.seq] = packet.payload
-        val fragments = fragmentBuffer[packet.index] ?: return
-        if (fragments.size != packet.numFrags) return
-
-        var totalSize = 0
-        for (i in 0 until packet.numFrags) {
-            totalSize += fragments[i]?.size ?: 0
-        }
-        val complete = ByteArray(totalSize)
-        var offset = 0
-        for (i in 0 until packet.numFrags) {
-            val fragment = fragments[i] ?: continue
-            fragment.copyInto(complete, offset)
-            offset += fragment.size
-        }
-        fragmentBuffer.remove(packet.index)
+        val complete = fragments.add(packet.index, packet.seq, packet.numFrags, packet.payload) ?: return
 
         if (phase == Phase.DRAINING) {
             for (page in LimitlessProtocol.parsePendantMessage(complete)) {
@@ -170,9 +157,9 @@ class LimitlessFlashDrainEngine(
         }
 
         val address = deviceAddress ?: run { phase = Phase.IDLE; return }
-        fragmentBuffer.clear()
+        fragments.clear()
         endPage = state.newestFlashPage
-        maxSeenPageIndex = -1
+        nextPageIndex = state.oldestFlashPage
         lastAppendedPageIndex = -1
         lastAckedPageIndex = -1
         pagesSinceAck = 0
@@ -192,7 +179,14 @@ class LimitlessFlashDrainEngine(
 
     private fun processFlashPage(page: LimitlessProtocol.FlashPage) {
         lastPageAtMs = System.currentTimeMillis()
-        val index = page.index ?: return
+        if (phase != Phase.DRAINING) return
+        // ACKs are cumulative. Leave the rest on flash for the next drain.
+        val index = page.index
+        if (index == null || index > nextPageIndex) {
+            finishDrain("page_gap")
+            return
+        }
+        if (index < nextPageIndex) return // already appended
 
         if (page.opusFrames.isNotEmpty()) {
             if (!writer.append(page.opusFrames, page.timestampMs)) {
@@ -201,8 +195,7 @@ class LimitlessFlashDrainEngine(
                 return
             }
         }
-        lastAppendedPageIndex = maxOf(lastAppendedPageIndex, index)
-        maxSeenPageIndex = maxOf(maxSeenPageIndex, index)
+        lastAppendedPageIndex = index
         pagesSinceAck++
 
         if (pagesSinceAck >= ACK_EVERY_PAGES) {
@@ -211,8 +204,10 @@ class LimitlessFlashDrainEngine(
                 return
             }
         }
-        if (maxSeenPageIndex >= endPage) {
+        if (index >= endPage) {
             finishDrain("caught_up")
+        } else {
+            nextPageIndex = index + 1
         }
     }
 
@@ -256,7 +251,7 @@ class LimitlessFlashDrainEngine(
         stallCheckTask?.cancel(false)
         statusTimeoutTask = null
         stallCheckTask = null
-        fragmentBuffer.clear()
+        fragments.clear()
         if (phase == Phase.DRAINING) {
             Log.i(TAG, "drain aborted ($reason): acked<=$lastAckedPageIndex")
             setBoolPref("pendantDraining", false)
@@ -326,5 +321,67 @@ class LimitlessFlashDrainEngine(
         prefs.getString(key, null)
     } catch (_: ClassCastException) {
         null
+    }
+}
+
+/**
+ * Reassembles a Limitless BLE message from its fragments (iOS: `LimitlessFragmentAssembler` in
+ * `LimitlessFlashDrainEngine.swift`; Dart: `limitless_fragment_assembler.dart`). A message is emitted
+ * only when every fragment `0 until numFrags` is present, so a lost fragment never splices a hole into
+ * a flash page. A fragment outside its message is dropped, a fragment declaring a different count
+ * restarts its message, and messages more than [WINDOW] indices
+ * from the newest packet are evicted, so packets lost for the rest of a connection never grow the
+ * buffer. Not thread-safe; the drain engine confines it to its executor.
+ */
+internal class LimitlessFragmentAssembler(
+    private val onDropped: (seq: Int, numFrags: Int) -> Unit = { _, _ -> },
+) {
+    companion object {
+        const val WINDOW = 64
+    }
+
+    private val buffer = mutableMapOf<Int, MutableMap<Int, ByteArray>>()
+    private val counts = mutableMapOf<Int, Int>()
+
+    /** Messages waiting for a fragment. */
+    val pending: Int get() = buffer.size
+
+    /** The complete message once [payload] was its last missing fragment, else null. */
+    fun add(index: Int, seq: Int, numFrags: Int, payload: ByteArray): ByteArray? {
+        if (numFrags <= 0 || seq < 0 || seq >= numFrags) {
+            onDropped(seq, numFrags)
+            return null
+        }
+        if (buffer.size > WINDOW) {
+            buffer.keys.removeAll { Math.abs(it.toLong() - index.toLong()) > WINDOW }
+            counts.keys.retainAll(buffer.keys)
+        }
+        // A fragment declaring a different count belongs to another message under the same index:
+        // restart the message, so a stale fragment can never fill a gap in the new one.
+        if (counts[index] != numFrags) {
+            counts[index] = numFrags
+            buffer[index] = mutableMapOf()
+        }
+        val fragments = buffer.getValue(index)
+        fragments[seq] = payload
+        var totalSize = 0
+        for (i in 0 until numFrags) {
+            totalSize += (fragments[i] ?: return null).size
+        }
+        val message = ByteArray(totalSize)
+        var offset = 0
+        for (i in 0 until numFrags) {
+            val part = fragments.getValue(i)
+            part.copyInto(message, offset)
+            offset += part.size
+        }
+        buffer.remove(index)
+        counts.remove(index)
+        return message
+    }
+
+    fun clear() {
+        buffer.clear()
+        counts.clear()
     }
 }

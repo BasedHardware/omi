@@ -6,6 +6,8 @@ import (
 	"maps"
 	"math"
 	"slices"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/finalization"
@@ -93,24 +95,36 @@ func replayAbsorb(target, state, donorState document, donor string) bool {
 }
 
 func absorbPairRow(row document) bool {
-	return absorbVisible(row) && !absorbProtected(row) &&
+	return absorbVisible(row) && !absorbProtected(row) && !separateOriginal(row) &&
+		!field[bool](row, "v3_derived") && !field[bool](row, "recording") &&
 		field[string](row, "sync_merged_into") == "" && field[string](row, "merge_job_id") == "" &&
 		row["speaker_match_scores"] == nil && (row["visibility"] == nil || row["visibility"] == "private")
 }
 
 func absorbProtected(row document) bool {
-	return field[bool](row, "has_transcript_corrections") || field[bool](row, "has_photos") ||
+	external := field[map[string]any](row, "external_data")
+	return cutSpans(row["deleted_spans"]) || cutSpans(row["send_blocked_spans"]) ||
+		field[bool](row, "has_transcript_corrections") || field[bool](row, "has_photos") ||
+		!emptyValue(row["manual_speaker_assignments"]) || !emptyValue(row["capture_group"]) || field[string](external, "duplicate_capture_of") != "" ||
 		!emptyValue(row["photos"]) || !emptyValue(row["audio_files"]) ||
 		field[bool](row, "starred") || field[bool](row, "folder_user_set") || field[bool](row, "sync_relevance_user_kept") ||
 		field[string](row, "user_title") != "" || field[string](row, "user_overview") != ""
 }
 
+// cutSpans treats a missing, null or empty list as no cut. Any other value protects the row.
+func cutSpans(value any) bool {
+	spans, ok := value.([]any)
+	return value != nil && (!ok || len(spans) > 0)
+}
+
 func sameAbsorbPartition(target, donor document) bool {
+	decision := field[map[string]any](target, "relevance_decision")
 	device := field[string](donor, "client_device_id")
 	level := field[string](target, "data_protection_level")
 	donorLevel := field[string](donor, "data_protection_level")
 	compatible := (level == "standard" || level == "enhanced") && (donorLevel == "standard" || donorLevel == "enhanced")
-	return compatible &&
+	return compatible && decision["trigger"] != "client_finalize" &&
+		field[string](target, "sync_clock_run") == field[string](donor, "sync_clock_run") &&
 		field[string](target, "status") == string(rules.Completed) && field[string](donor, "status") == string(rules.Completed) &&
 		field[string](donor, "source") == field[string](target, "source") && device != "" && device == field[string](target, "client_device_id")
 }
@@ -290,35 +304,74 @@ func segmentNumber(value any) float64 {
 
 type donorSpeakers struct {
 	last int64
-	ids  map[int64]int64
+	ids  map[[2]string]int64
 }
 
 func newDonorSpeakers(segments []any) donorSpeakers {
-	allocator := donorSpeakers{ids: make(map[int64]int64)}
+	allocator := donorSpeakers{ids: make(map[[2]string]int64)}
 	for _, raw := range segments {
-		if segment, ok := raw.(map[string]any); ok {
-			allocator.last = max(allocator.last, field[int64](segment, "speaker_id"))
+		segment, ok := raw.(map[string]any)
+		if !ok {
+			continue
+		}
+		id, known := segment["speaker_id"].(int64)
+		if !known {
+			continue
+		}
+		allocator.last = max(allocator.last, id)
+		scope, label := field[string](segment, "speaker_id_scope"), field[string](segment, "speaker")
+		if scope != "" && label != "" {
+			key := [2]string{scope, absorbSpeakerLabel(label)}
+			if _, bound := allocator.ids[key]; !bound {
+				allocator.ids[key] = id
+			}
 		}
 	}
 	return allocator
 }
 
+// Providers can emit both SPEAKER_02 and SPEAKER_2 for one voice.
+func absorbSpeakerLabel(label string) string {
+	if digits, ok := strings.CutPrefix(label, "SPEAKER_"); ok {
+		if n, err := strconv.ParseUint(digits, 10, 64); err == nil {
+			return "SPEAKER_" + strconv.FormatUint(n, 10)
+		}
+	}
+	return label
+}
+
 func (s *donorSpeakers) assign(segment document, donorID string) error {
 	id, known := segment["speaker_id"].(int64)
-	if !known {
+	label := field[string](segment, "speaker")
+	if !known && label == "" {
 		return nil
 	}
-	assigned, exists := s.ids[id]
+	if label == "" {
+		label = fmt.Sprintf("SPEAKER_%d", id)
+	}
+	scope := field[string](segment, "speaker_id_scope")
+	if scope == "" {
+		number := "None"
+		if known {
+			number = strconv.FormatInt(id, 10)
+		}
+		scope = "legacy-conversation:" + donorID + ":" + number
+		segment["speaker_id_scope"] = scope
+	}
+	key := [2]string{scope, absorbSpeakerLabel(label)}
+	assigned, exists := s.ids[key]
 	if !exists {
 		if s.last == math.MaxInt64 {
 			return finalization.ErrInvalid
 		}
 		s.last++
+		if s.last == 99 { // Reserved for Omi onboarding questions.
+			s.last++
+		}
 		assigned = s.last
-		s.ids[id] = assigned
+		s.ids[key] = assigned
 	}
 	segment["speaker_id"] = assigned
-	segment["speaker_id_scope"] = fmt.Sprintf("legacy-conversation:%s:%d", donorID, id)
 	return nil
 }
 

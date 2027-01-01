@@ -57,6 +57,10 @@ with patch.dict(sys.modules, stubs):
 # Account binding is covered by plugins/test_omi_plugin_auth.py; let the page render here.
 main.page_account = lambda request, uid, omi_token=None: uid
 main.start_session = lambda response, uid: response
+# The real state-cookie round trip runs in plugins/test_omi_plugin_auth.py; here each
+# test names the account the browser-bound state resolves to.
+main.clear_oauth = lambda response: response
+main.session_uid = lambda request: None
 
 
 def user_with(lists, team_name="Acme", timezone="UTC"):
@@ -181,58 +185,75 @@ class SettingsPageTests(unittest.TestCase):
                     call()
                 self.assertEqual(ctx.exception.status_code, 401)
 
-    def test_oauth_callback_blocks_cross_workspace_rebind_without_session(self):
-        main.oauth_states["st-hijack"] = "u1"
-        with patch.object(
-            main.SimpleUserStorage,
-            "get_user",
-            return_value={"access_token": "cu-victim", "team_id": "T-VICTIM", "team_name": "Victim"},
+    LINKED = {"access_token": "cu-victim", "team_id": "T-VICTIM", "team_name": "Victim", "clickup_user_id": "1"}
+
+    def _callback(self, team, user_id, *, state_uid="u1", request=None, plugin_session=None, linked=None):
+        with patch.object(main, "finish_oauth", return_value=state_uid) as finish_mock, patch.object(
+            main, "session_uid", return_value=plugin_session
+        ), patch.object(
+            main.SimpleUserStorage, "get_user", return_value=self.LINKED if linked is None else linked
         ), patch.object(main.SimpleUserStorage, "save_user") as save_mock, patch.object(
-            main.clickup_client, "exchange_code_for_token", return_value={"access_token": "cu-attacker"}
+            main.clickup_client, "exchange_code_for_token", return_value={"access_token": "cu-new"}
+        ) as exchange_mock, patch.object(
+            main.clickup_client, "get_authorized_user", return_value={"id": user_id}
         ), patch.object(
-            main.clickup_client, "get_authorized_user", return_value={"id": 9}
-        ), patch.object(
-            main.clickup_client,
-            "get_workspaces",
-            return_value=[{"id": "T-ATTACKER", "name": "Attacker"}],
+            main.clickup_client, "get_workspaces", return_value=[{"id": team, "name": "Team"}]
         ), patch.object(
             main.clickup_client, "get_all_lists", return_value=[]
-        ) as lists_mock:
-            response = asyncio.run(main.auth_callback(self._req(), code="code-atk", state="st-hijack"))
+        ) as lists_mock, patch.object(
+            main.clickup_client, "get_workspace_members", return_value=[]
+        ):
+            req = request or self._req()
+            response = asyncio.run(main.auth_callback(req, code="code", state="st"))
+        finish_mock.assert_called_once_with(req, "st")
+        return response, save_mock, exchange_mock, lists_mock
 
+    def test_oauth_callback_rejects_a_state_not_started_in_this_browser(self):
+        response, save_mock, exchange_mock, _ = self._callback("T-VICTIM", 1, state_uid=None)
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("Invalid State", response.content)
+        exchange_mock.assert_not_called()
+        save_mock.assert_not_called()
+
+    def test_oauth_callback_blocks_cross_workspace_rebind_without_session(self):
+        response, save_mock, _, lists_mock = self._callback("T-ATTACKER", 9)
         self.assertEqual(response.status_code, 403)
         self.assertIn("Already Connected", response.content)
         self.assertNotIn(main.COOKIE_NAME, response.cookies)
         save_mock.assert_not_called()
         lists_mock.assert_not_called()
 
-    def test_oauth_callback_allows_same_workspace_reconnect_and_sets_cookie(self):
-        main.oauth_states["st-recover"] = "u1"
-        with patch.object(
-            main.SimpleUserStorage,
-            "get_user",
-            return_value={"access_token": "cu-victim", "team_id": "T-VICTIM", "team_name": "Victim"},
-        ), patch.object(main.SimpleUserStorage, "save_user") as save_mock, patch.object(
-            main.clickup_client, "exchange_code_for_token", return_value={"access_token": "cu-victim-2"}
-        ), patch.object(
-            main.clickup_client, "get_authorized_user", return_value={"id": 1}
-        ), patch.object(
-            main.clickup_client,
-            "get_workspaces",
-            return_value=[{"id": "T-VICTIM", "name": "Victim"}],
-        ), patch.object(
-            main.clickup_client, "get_all_lists", return_value=[]
-        ), patch.object(
-            main.clickup_client, "get_workspace_members", return_value=[]
-        ):
-            response = asyncio.run(main.auth_callback(self._req(), code="code-rec", state="st-recover"))
+    def test_oauth_callback_same_workspace_alone_cannot_rebind(self):
+        response, save_mock, _, _ = self._callback("T-VICTIM", 9)
+        self.assertEqual(response.status_code, 403)
+        self.assertNotIn(main.COOKIE_NAME, response.cookies)
+        save_mock.assert_not_called()
 
+    def test_oauth_callback_legacy_link_without_stored_user_needs_a_session(self):
+        legacy = {"access_token": "cu-victim", "team_id": "T-VICTIM"}
+        response, save_mock, _, _ = self._callback("T-VICTIM", 1, linked=legacy)
+        self.assertEqual(response.status_code, 403)
+        save_mock.assert_not_called()
+
+    def test_oauth_callback_same_clickup_user_reconnects_and_sets_cookie(self):
+        response, save_mock, _, _ = self._callback("T-OTHER", 1)
         self.assertEqual(response.status_code, 200)
         self.assertIn(main.COOKIE_NAME, response.cookies)
         self.assertTrue(response.cookies[main.COOKIE_NAME]["httponly"])
         self.assertEqual(response.cookies[main.COOKIE_NAME]["samesite"], "lax")
         self.assertTrue(response.cookies[main.COOKIE_NAME]["secure"])
         save_mock.assert_called_once()
+        self.assertEqual(save_mock.call_args.kwargs["clickup_user_id"], "1")
+
+    def test_oauth_callback_rebinds_with_the_plugin_session(self):
+        response, save_mock, _, _ = self._callback("T-ATTACKER", 9, plugin_session="u1")
+        self.assertEqual(response.status_code, 200)
+        save_mock.assert_called_once()
+
+    def test_oauth_callback_plugin_session_for_another_account_cannot_rebind(self):
+        response, save_mock, _, _ = self._callback("T-VICTIM", 9, plugin_session="attacker")
+        self.assertEqual(response.status_code, 403)
+        save_mock.assert_not_called()
 
 
 if __name__ == "__main__":

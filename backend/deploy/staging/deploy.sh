@@ -57,7 +57,7 @@ PY="${REPO_ROOT}/backend/.venv/bin/python"
 DEPLOY_LOG="${OMI_STAGING_DEPLOY_LOG:-$HOME/workspace/omi/data/run-2026-10-19-legacy-retire/lane02/deploys.log}"
 
 # Prod-shaped concurrency, CPU and timeout. Staging owns its replica counts
-# and reads the backend and sync memory limits from the staging ops file.
+# and reads the backend, sync and integration memory limits from the staging ops file.
 shape_flags() {
   local sync_timeout memory
   case "$1" in
@@ -71,7 +71,10 @@ shape_flags() {
       echo "--concurrency=20 --cpu=2 --memory=$memory --timeout=$sync_timeout --ingress=all"
       ;;
     backend-sync-backfill) echo "--concurrency=6 --cpu=2 --memory=2Gi --timeout=1500 --ingress=all" ;;
-    backend-integration) echo "--concurrency=80 --cpu=2 --memory=4Gi --ingress=all" ;;
+    backend-integration)
+      memory="$("$PY" "$REPO_ROOT/backend/scripts/ops_train.py" render-memory --env staging --service "backend-integration-staging")" || return 1
+      echo "--concurrency=80 --cpu=2 --memory=$memory --ingress=all"
+      ;;
     *) return 1 ;;
   esac
 }

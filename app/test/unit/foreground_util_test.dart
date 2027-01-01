@@ -50,17 +50,29 @@ void main() {
     binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, null);
   });
 
-  test('the location switch skips the idle service or restores the original five-minute repeat', () async {
-    expect(await ForegroundUtil.startForegroundTask(), isA<ServiceRequestSuccess>());
-    if (ForegroundUtil.lazyAndroidLocationEnabled) {
-      expect(effects, isEmpty);
-      expect(running, isFalse);
-    } else {
-      expect(effects, ['start']);
-      expect(starts.single['serviceTypes'], [ForegroundServiceTypes.location.rawValue]);
-      expect(starts.single['taskEventAction'], ForegroundTaskEventAction.repeat(300000).toJson());
-      expect(running, isTrue);
-    }
+  test('startup cleanup never starts an idle service', () async {
+    await ForegroundUtil.stopForegroundTask(onlyIfUnowned: true);
+    expect(effects, isEmpty);
+    expect(running, isFalse);
+  });
+
+  test('each microphone repeat sends a recording sync wake to the main isolate', () async {
+    FlutterForegroundTask.initCommunicationPort();
+    addTearDown(FlutterForegroundTask.resetStatic);
+    final wakes = <Object>[];
+    final received = Completer<void>();
+    FlutterForegroundTask.addTaskDataCallback((data) {
+      wakes.add(data);
+      if (wakes.length == 2) received.complete();
+    });
+    final handler = MicrophoneTaskHandler();
+    handler.onRepeatEvent(DateTime.utc(2026, 1, 1, 0, 5));
+    handler.onRepeatEvent(DateTime.utc(2026, 1, 1, 0, 10));
+    await received.future.timeout(const Duration(seconds: 2));
+    expect(wakes, [
+      {'recordingSyncWake': true},
+      {'recordingSyncWake': true},
+    ]);
   });
 
   test('queued stop waits for microphone start and promotion', () async {
@@ -71,7 +83,7 @@ void main() {
       return promoted.future;
     };
 
-    final start = ForegroundUtil.startForegroundTask(microphone: true);
+    final start = ForegroundUtil.startForegroundTask();
     await starting.future;
     var stopped = false;
     final stopping = ForegroundUtil.stopForegroundTask().then((_) => stopped = true);
@@ -90,35 +102,35 @@ void main() {
 
   test('microphone replaces an unowned service and repeated starts preserve the owned task', () async {
     running = true;
-    final first = ForegroundUtil.startForegroundTask(microphone: true);
-    final second = ForegroundUtil.startForegroundTask(microphone: true);
+    final first = ForegroundUtil.startForegroundTask();
+    final second = ForegroundUtil.startForegroundTask();
     expect(await first, isA<ServiceRequestSuccess>());
     expect(await second, isA<ServiceRequestSuccess>());
     expect(effects, ['stop', 'start']);
     expect(starts.single['serviceTypes'], [ForegroundServiceTypes.microphone.rawValue]);
   });
 
-  test('lazy startup retires a surviving legacy service and leaves the new microphone task running', () async {
+  test('startup retires a surviving legacy service and leaves the new microphone task running', () async {
     running = true;
-    final cleanup = ForegroundUtil.startForegroundTask();
-    final microphone = ForegroundUtil.startForegroundTask(microphone: true);
-    expect(await cleanup, isA<ServiceRequestSuccess>());
+    final cleanup = ForegroundUtil.stopForegroundTask(onlyIfUnowned: true);
+    final microphone = ForegroundUtil.startForegroundTask();
+    await cleanup;
     expect(await microphone, isA<ServiceRequestSuccess>());
-    expect(await ForegroundUtil.startForegroundTask(), isA<ServiceRequestSuccess>());
+    await ForegroundUtil.stopForegroundTask(onlyIfUnowned: true);
     expect(effects, ['stop', 'start']);
     expect(running, isTrue);
-  }, skip: !ForegroundUtil.lazyAndroidLocationEnabled);
+  });
 
   test('a failed start does not block a queued stop or a later start', () async {
     promote = () => Future<void>.error(PlatformException(code: 'fixture-start'));
-    final start = ForegroundUtil.startForegroundTask(microphone: true);
+    final start = ForegroundUtil.startForegroundTask();
     final stopping = ForegroundUtil.stopForegroundTask();
     expect(await start, isA<ServiceRequestFailure>());
     await stopping;
     expect(running, isFalse);
 
     promote = null;
-    expect(await ForegroundUtil.startForegroundTask(microphone: true), isA<ServiceRequestSuccess>());
+    expect(await ForegroundUtil.startForegroundTask(), isA<ServiceRequestSuccess>());
     expect(effects, ['start', 'start']);
     expect(running, isTrue);
   });
@@ -126,7 +138,7 @@ void main() {
   test('replacing an unowned service fails closed if the old task cannot stop', () async {
     running = true;
     stop = () => Future<void>.error(PlatformException(code: 'fixture-stop'));
-    expect(await ForegroundUtil.startForegroundTask(microphone: true), isA<ServiceRequestFailure>());
+    expect(await ForegroundUtil.startForegroundTask(), isA<ServiceRequestFailure>());
     expect(effects, ['stop']);
     expect(starts, isEmpty);
     expect(running, isTrue);

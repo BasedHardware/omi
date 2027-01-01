@@ -69,6 +69,29 @@ MCP_AGENTS = frozenset(
     | {"custom", "manual_key", "other_oauth", "unknown"}
 )
 
+# Hosted agents that can neither hold a long-poll open nor take an inbound webhook, so a pendant
+# prompt would wait in their voice inbox unread. The app hides Lead Agent for the same agents
+# (``ComputerAgent.supportsLeadAgent``).
+VOICE_INBOX_UNSUPPORTED_AGENTS = frozenset({"instinct"})
+
+# Hosted agents that take pendant prompts without an MCP API key: ChatGPT through MCP Events, Claude
+# through a routine. The Lead Agent pointer holds ``agent:<label>`` for them, so it survives a reconnect.
+BUTTON_AGENT_NAMES = {"chatgpt": "ChatGPT", "claude": "Claude"}
+_BUTTON_AGENT_PREFIX = "agent:"
+
+
+def button_agent_id(agent: str) -> str:
+    """Lead Agent id of a hosted agent. An API key id never contains a colon."""
+    return f"{_BUTTON_AGENT_PREFIX}{agent}"
+
+
+def button_agent_for_id(lead_agent_id: object) -> Optional[str]:
+    """The hosted agent a Lead Agent id names, or None for an API key id."""
+    if not isinstance(lead_agent_id, str) or not lead_agent_id.startswith(_BUTTON_AGENT_PREFIX):
+        return None
+    agent = lead_agent_id[len(_BUTTON_AGENT_PREFIX) :]
+    return agent if agent in BUTTON_AGENT_NAMES else None
+
 
 def agent_for_key_name(name: object) -> str:
     """Label for an MCP API key from its name."""
@@ -79,6 +102,24 @@ def agent_for_key_name(name: object) -> str:
         return "manual_key"
     base = text[: -len(APP_KEY_SUFFIX)].strip().lower()
     return _KEY_NAME_AGENTS.get(base, "custom")
+
+
+def is_same_app_agent(name: object, other: object) -> bool:
+    """Whether two keys were made in the app for one agent. A key made anywhere else never joins another key's agent.
+
+    The app groups an agent's keys the same way (``KeyAgent`` in ``agent_connections.dart``).
+    """
+    bases = [
+        text.strip()[: -len(APP_KEY_SUFFIX)].strip().lower()
+        for text in (name, other)
+        if isinstance(text, str) and text.strip().endswith(APP_KEY_SUFFIX)
+    ]
+    return len(bases) == 2 and bool(bases[0]) and bases[0] == bases[1]
+
+
+def key_supports_voice_inbox(name: object) -> bool:
+    """Whether the agent holding a key with this name can receive pendant prompts."""
+    return agent_for_key_name(name) not in VOICE_INBOX_UNSUPPORTED_AGENTS
 
 
 def agent_for_oauth_client(client_id: Optional[str]) -> str:

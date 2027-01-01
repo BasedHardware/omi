@@ -7,10 +7,16 @@ type ComputeDeadCause string
 
 // Retained dead-letter causes.
 const (
-	DeadRecordBarrier ComputeDeadCause = "record_barrier_aged"
-	DeadDormantGPU    ComputeDeadCause = "held_expired"
-	DeadStagingInput  ComputeDeadCause = "input_expiring"
+	DeadRecordBarrier          ComputeDeadCause = "record_barrier_aged"
+	DeadRecordAdmissionRefused ComputeDeadCause = "record_admission_refused"
+	DeadDormantGPU             ComputeDeadCause = "held_expired"
+	DeadStagingInput           ComputeDeadCause = "input_expiring"
 )
+
+// IsRecordDeadLetter identifies the causes handled by private requeue-record.
+func (cause ComputeDeadCause) IsRecordDeadLetter() bool {
+	return cause == DeadRecordBarrier || cause == DeadRecordAdmissionRefused
+}
 
 // ComputeInputLeg identifies how a retained staging input is eligible for expiry.
 type ComputeInputLeg string
@@ -43,6 +49,7 @@ type ComputeHeldRow struct {
 	AmbiguousPaid         bool
 	DormantGPU            bool
 	AllowanceStaging      bool
+	AgeDeleted            bool // audio is under session-staging/, the only prefix with an age Delete
 	HeldDeadline          *time.Time
 	StagedAt              time.Time
 	HeldExpiredAt         time.Time
@@ -60,7 +67,8 @@ type ComputeExpiryDecision struct {
 // dormant GPU expiry. Legacy holds without a deadline receive a full window.
 // Invalid stored clocks must be passed as a non-nil zero deadline so they
 // cannot authorize expiry. The caller uses the verified current staging
-// clock or the valid legacy enqueue clock, never object metadata.
+// clock or the valid legacy enqueue clock, never object metadata. A kept input
+// (AgeDeleted false) never expires by age.
 // held_dead_letter.py:53–84; database/batch_pipeline_quarantine_recovery.py:120–130,722–817;
 // input_retention.py:19–38,62–95. Retained custody is unchanged by the decision.
 func DecideHeldExpiry(row ComputeHeldRow, now time.Time, expiryEnabled, stagingEnabled bool) ComputeExpiryDecision {
@@ -68,7 +76,7 @@ func DecideHeldExpiry(row ComputeHeldRow, now time.Time, expiryEnabled, stagingE
 		return ComputeExpiryDecision{}
 	}
 	gpu := row.State == Held && row.DormantGPU
-	if stagingEnabled && !row.StagedAt.IsZero() && !now.Before(row.StagedAt.Add(ComputeInputWindow)) &&
+	if stagingEnabled && row.AgeDeleted && !row.StagedAt.IsZero() && !now.Before(row.StagedAt.Add(ComputeInputWindow)) &&
 		((gpu && row.InputLeg == StagingGPU) || (row.AllowanceStaging && row.InputLeg == StagingAllowance)) {
 		return ComputeExpiryDecision{Cause: DeadStagingInput, MergePending: gpu}
 	}
@@ -136,7 +144,7 @@ func CanRedriveCompute(row ComputeHeldRow, request ComputeRedriveRequest) bool {
 	}
 	switch request.Action {
 	case RedriveRecordBarrier:
-		return row.Cause == DeadRecordBarrier
+		return row.Cause.IsRecordDeadLetter()
 	case RedriveDormantGPU:
 		return row.Cause == DeadDormantGPU && row.DormantGPU
 	case RedriveNightlyGPU:

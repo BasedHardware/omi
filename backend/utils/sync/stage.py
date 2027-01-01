@@ -47,4 +47,6 @@ def require_http_stage() -> None:
         # Successful stage checks and seal rows never need the HTTP framework.
         from fastapi import HTTPException
 
-        raise HTTPException(status_code=503, detail='Sync runtime stage is unavailable') from error
+        raise HTTPException(
+            status_code=503, headers={'Retry-After': '30'}, detail='Sync runtime stage is unavailable'
+        ) from error

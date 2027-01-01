@@ -167,3 +167,69 @@ def test_answer_provenance_and_citation_cap_are_explicit():
     assert "10 shown of 12, citation order" in result
     assert "Showing 10 of 12 web citations" in result
     assert result.count("</untrusted>") == 11
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    'outcomes',
+    [
+        [httpx.Response(200, json={'unexpected': 'private phrase'})],
+        [httpx.Response(400, text='private phrase')],
+        [_ok(_THIN_ANSWER), httpx.Response(500, text='private phrase')],
+        [RuntimeError('private phrase')],
+    ],
+)
+async def test_gateway_errors_omit_content(gateway, outcomes, caplog):
+    gateway(outcomes)
+    await perplexity_tools._perplexity_gateway_search(_QUERY)
+    assert 'perplexity_web_search_tool' in caplog.text
+    assert 'private phrase' not in caplog.text
+
+
+def test_perplexity_response_strips_raw_inline_citation_markers_preserving_markdown_links():
+    result = perplexity_tools._format_perplexity_response(
+        _sonar_result(
+            "It is 72F and sunny in Austin[1][2]. See [NOAA](https://weather.gov) for details[3].",
+            ["https://weather.gov", "https://example.test/austin"],
+        )
+    )
+
+    assert "It is 72F and sunny in Austin." in result
+    assert "[1]" not in result
+    assert "[2]" not in result
+    assert "[3]" not in result
+    assert "[NOAA](https://weather.gov)" in result
+    assert "https://weather.gov" in result
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    'query',
+    [
+        "What is the current weather in Austin, TX (30.2672, -97.7431)?",
+        "Best coffee shops near me 30.2672, -97.7431",
+        "What time is sunset nearby tonight?",
+    ],
+)
+async def test_realtime_local_queries_do_not_trigger_founder_interview_hop2(gateway, query):
+    client = gateway([_ok("I couldn't find live sensor data for that exact block.")])
+
+    result = await perplexity_tools._perplexity_gateway_search(query)
+
+    assert len(client.requests) == 1
+    assert "couldn't find live sensor data" in result
+
+
+@pytest.mark.asyncio
+async def test_historical_query_mentioning_weather_still_runs_hop2(gateway):
+    client = gateway(
+        [
+            _ok(_THIN_ANSWER, citations=['https://weather.com']),
+            _ok('The Weather Channel launched on May 2, 1982.', citations=['https://example.test/history']),
+        ]
+    )
+
+    result = await perplexity_tools._perplexity_gateway_search('When was The Weather Channel launched?')
+
+    assert len(client.requests) == 2
+    assert 'May 2, 1982' in result

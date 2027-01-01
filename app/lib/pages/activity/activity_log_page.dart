@@ -3,7 +3,9 @@
 
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:omi/services/wals/native_withheld_counts.dart';
 
 import 'package:provider/provider.dart';
 
@@ -131,11 +133,14 @@ class _ActivityLogPageState extends State<ActivityLogPage> with WidgetsBindingOb
     WidgetsBinding.instance.addObserver(this);
     _captureMonitor.addListener(_onAttentionChanged);
     _pendingWork.addListener(_onAttentionChanged);
+    if (defaultTargetPlatform == TargetPlatform.android) {
+      NativeWithheldCounts.unlinked.addListener(_onAttentionChanged);
+    }
     _scheduleDayRollover();
     _refresh();
-    // On this phone reads the recordings ledger: make it current for this visit.
+    // Refresh after the first frame so provider updates can notify listeners.
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) unawaited(context.read<LocalRecordingsProvider?>()?.refresh());
+      if (mounted) unawaited(_refreshPhoneAudio());
     });
   }
 
@@ -144,6 +149,7 @@ class _ActivityLogPageState extends State<ActivityLogPage> with WidgetsBindingOb
     if (state == AppLifecycleState.resumed) {
       _scheduleDayRollover();
       _refresh();
+      unawaited(context.read<LocalRecordingsProvider?>()?.refreshExportAvailability());
     }
   }
 
@@ -152,6 +158,9 @@ class _ActivityLogPageState extends State<ActivityLogPage> with WidgetsBindingOb
     WidgetsBinding.instance.removeObserver(this);
     _captureMonitor.removeListener(_onAttentionChanged);
     _pendingWork.removeListener(_onAttentionChanged);
+    if (defaultTargetPlatform == TargetPlatform.android) {
+      NativeWithheldCounts.unlinked.removeListener(_onAttentionChanged);
+    }
     _dayRollover?.cancel();
     super.dispose();
   }
@@ -188,12 +197,18 @@ class _ActivityLogPageState extends State<ActivityLogPage> with WidgetsBindingOb
 
   Future<void> _refreshManually() async {
     final conversations = context.read<ConversationProvider?>();
-    final recordings = context.read<LocalRecordingsProvider?>();
     await Future.wait<void>([
       _refresh(),
       if (conversations != null) conversations.forceRefreshConversations(reconcileHeldRecordings: true),
-      if (recordings != null) recordings.refresh(),
+      _refreshPhoneAudio(),
     ]);
+  }
+
+  Future<void> _refreshPhoneAudio() async {
+    final recordings = context.read<LocalRecordingsProvider?>();
+    if (recordings == null) return;
+    await recordings.refresh();
+    if (mounted) await recordings.refreshExportAvailability();
   }
 
   /// Recent Changes can Undo or Redo in place and returns nothing: reload on return so the rows here
@@ -269,7 +284,9 @@ class _ActivityLogPageState extends State<ActivityLogPage> with WidgetsBindingOb
       attentionIds: _pendingWork.attentionConversationIds,
     );
     final hasWaitingRecordings = context.select<UsageProvider?, bool>(ProcessingBacklogChoiceCard.hasContent);
-    final hasHistory = hasWaitingRecordings ||
+    final unlinked = defaultTargetPlatform == TargetPlatform.android ? NativeWithheldCounts.unlinked.value : 0;
+    final hasHistory = unlinked > 0 ||
+        hasWaitingRecordings ||
         processing.isNotEmpty ||
         NeedsAttentionSection.hasContent(_pendingWork, context.watch<SyncProvider?>(), _captureMonitor, failures) ||
         OnThisPhoneSection.hasContent(context.watch<LocalRecordingsProvider?>());
@@ -336,7 +353,7 @@ class _ActivityLogPageState extends State<ActivityLogPage> with WidgetsBindingOb
               reprocess: widget.reprocessConversation,
             ),
             if (hasWaitingRecordings) const ProcessingBacklogChoiceCard(),
-            const OnThisPhoneSection(),
+            OnThisPhoneSection(unlinked: unlinked),
             PastProcessingSection(conversations: processing),
             const SizedBox(height: OmiSpacing.md),
             Center(child: DreamReportLink(probe: widget.probeDreamReport)),
@@ -345,7 +362,7 @@ class _ActivityLogPageState extends State<ActivityLogPage> with WidgetsBindingOb
       );
     }
     return Scaffold(
-      appBar: AppBar(leading: const OmiBackButton(), title: Text(l.activityLogTitle)),
+      appBar: OmiPageBar(leading: const OmiBackButton(), title: Text(l.activityLogTitle)),
       body: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -462,16 +479,9 @@ class _BatchRow extends StatelessWidget {
                       overflow: TextOverflow.ellipsis,
                     ),
             ),
-            Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    subtitle,
-                    style: OmiType.footnote.copyWith(color: OmiColors.textSecondary),
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                ),
+            OmiActionRow(
+              gap: 0,
+              action: Wrap(children: [
                 OmiButton.tertiary(
                   key: ValueKey('activity_log_review_${batch.key}'),
                   label: l10n.reviewAction,
@@ -486,7 +496,13 @@ class _BatchRow extends StatelessWidget {
                     isLoading: busy,
                     onPressed: busy ? null : onUndo,
                   ),
-              ],
+              ]),
+              child: Text(
+                subtitle,
+                style: OmiType.footnote.copyWith(color: OmiColors.textSecondary),
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+              ),
             ),
           ],
         ),

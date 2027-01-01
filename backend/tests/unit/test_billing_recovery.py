@@ -1,6 +1,6 @@
 """A declined charge the user can still pay is reported; nothing else is.
 
-The webhook projects past_due to Basic on purpose, so the Home row depends on
+The webhook can preserve paid access during grace, so the Home row depends on
 this read: only past_due/unpaid with an open, attempted invoice, never for a
 user who chose to cancel. A trial whose first charge failed is its own kind,
 shown only while the subscription is past_due and Stripe still retries.
@@ -78,6 +78,24 @@ def test_failed_plan_changes_and_nonrenewal_invoices_are_not_payment_issues(bill
         billing_recovery.payment_issue_from_stripe('uid-1', _stripe_sub(), _invoice(billing_reason=billing_reason))
         is None
     )
+
+
+def test_declined_scheduled_switch_is_a_renewal_and_offers_no_monthly_plan():
+    # Shape of a sandbox subscription whose card failed when its scheduled yearly plan started.
+    subscription, invoice = _stripe_sub(schedule='sub_sched_1'), _invoice(billing_reason='subscription_update')
+
+    issue = billing_recovery.payment_issue_from_stripe('uid-1', subscription, invoice)
+
+    assert issue == PaymentIssue(status='past_due', plan=PlanType.unlimited_v2)
+    assert billing_recovery.notification_copy(issue)[0] == 'Payment declined'
+    assert billing_recovery.monthly_switch.refusal(subscription, invoice) == 'scheduled_change'
+
+
+@pytest.mark.parametrize('billing_reason', ['subscription_create', 'manual', None])
+def test_a_schedule_does_not_make_other_invoices_a_renewal(billing_reason):
+    subscription, invoice = _stripe_sub(schedule='sub_sched_1'), _invoice(billing_reason=billing_reason)
+
+    assert billing_recovery.payment_issue_from_stripe('uid-1', subscription, invoice) is None
 
 
 @pytest.mark.parametrize('status', ['active', 'trialing', 'canceled', 'incomplete', 'incomplete_expired', 'paused'])
@@ -193,15 +211,15 @@ def test_each_kind_has_its_own_switch_and_copy():
     assert billing_recovery.notification_copy(renewal)[0] == 'Payment declined'
 
 
-def test_trial_decline_stops_once_stripe_stops_retrying():
-    # Left past_due after the last retry, or marked unpaid: no row.
-    assert billing_recovery.payment_issue_from_stripe('uid-1', _trial_ended(), _invoice()) is None
-    assert (
-        billing_recovery.payment_issue_from_stripe('uid-1', _trial_ended(), _invoice(next_payment_attempt=None)) is None
-    )
-    assert (
-        billing_recovery.payment_issue_from_stripe('uid-1', _trial_ended(status='unpaid'), _retrying_invoice()) is None
-    )
+@pytest.mark.parametrize('status', ['past_due', 'unpaid'])
+@pytest.mark.parametrize('invoice', [_invoice(), _invoice(next_payment_attempt=None)])
+def test_trial_decline_stays_payable_after_stripe_stops_retrying(status, invoice):
+    issue = billing_recovery.payment_issue_from_stripe('uid-1', _trial_ended(status=status), invoice)
+
+    assert issue is not None
+    assert issue.status == status
+    assert issue.kind == 'trial_charge_declined'
+    assert issue.monthly_switch is None
 
 
 @pytest.mark.parametrize(
@@ -275,12 +293,14 @@ def test_without_an_open_attempted_invoice_there_is_nothing_to_pay(invoice):
 
 
 def _recovery_issue(subscription=None, previous=None, invoice=None, uid='uid-1'):
-    return billing_recovery.payment_recovery_notification_issue(
+    invoice = _invoice() if invoice is None else invoice
+    issue = billing_recovery.payment_recovery_issue(
         uid,
         subscription or _stripe_sub(),
         {'status': 'active'} if previous is None else previous,
-        _invoice() if invoice is None else invoice,
+        invoice,
     )
+    return issue if issue and billing_recovery.can_notify(issue, invoice) else None
 
 
 def _recovery_eligible(**kwargs):
@@ -336,6 +356,31 @@ def test_first_trial_charge_is_its_own_notification_kind_and_missing_uid_does_no
         is None
     )
     assert _recovery_issue(uid='') is None
+
+
+def test_trial_decline_push_sees_the_invoice_before_stripe_dates_the_retry():
+    # Real order (Dec 9-10 2026 prod): customer.subscription.updated active->past_due arrives with
+    # the invoice at attempt 1 and no retry date; invoice.updated sets next_payment_attempt 6-13 s later.
+    subscription_updated = _trial_ended(latest_invoice='in_1')
+    invoice_at_webhook = _invoice(attempt_count=1, collection_method='charge_automatically', next_payment_attempt=None)
+    issue = _recovery_issue(subscription=subscription_updated, invoice=invoice_at_webhook)
+    assert issue is not None and issue.kind == 'trial_charge_declined'
+
+    invoice_updated = dict(invoice_at_webhook, next_payment_attempt=NOW + 3 * DAY)
+    assert _recovery_issue(subscription=subscription_updated, invoice=invoice_updated) == issue
+
+
+@pytest.mark.parametrize(
+    'invoice',
+    [
+        {'attempt_count': 2, 'collection_method': 'charge_automatically', 'next_payment_attempt': None},
+        {'attempt_count': 1, 'collection_method': 'send_invoice', 'next_payment_attempt': None},
+        {'attempt_count': 1, 'collection_method': 'charge_automatically', 'status': 'paid'},
+        {'next_payment_attempt': None},
+    ],
+)
+def test_trial_decline_push_needs_a_retry_still_coming(invoice):
+    assert _recovery_issue(subscription=_trial_ended(), invoice=_invoice(**invoice)) is None
 
 
 class _Obj:
@@ -399,12 +444,11 @@ def test_active_subscription_never_reads_an_invoice(monkeypatch):
     'stored',
     [
         None,
-        _stored(plan=PlanType.unlimited_v2),
         _stored(stripe_subscription_id=None),
         _stored(stripe_subscription_id='pi_org_grant'),
     ],
 )
-def test_paid_free_and_org_grants_cost_no_stripe_call(monkeypatch, stored):
+def test_missing_subscription_and_org_grants_cost_no_stripe_call(monkeypatch, stored):
     calls = _stripe(monkeypatch, _stripe_sub(), _invoice())
 
     assert billing_recovery.payment_issue_for('uid-1', stored, _stripe_sub()) is None

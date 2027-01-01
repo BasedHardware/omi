@@ -7,7 +7,7 @@ import XCTest
 /// The fixture intentionally sits above the sampled account graph (about
 /// 1,946 nodes and 2,784 edges), so a passing optimization is not accidentally
 /// tuned only for a small unit-test graph. Work-budget assertions belong here;
-/// wall-clock measurements are diagnostic because runner hardware varies.
+/// wall-clock measurements do not, because runner hardware varies.
 ///
 /// The edge budgets are deliberately larger than the mesh a real account has,
 /// because the whole mesh is now what shows the map's structure and rationing
@@ -393,42 +393,10 @@ final class MemoryAtlasPerformanceHarnessTests: XCTestCase {
     XCTAssertTrue(preview.labelNodeIDs.isEmpty)
   }
 
-  /// Run with:
-  /// `xcrun swift test --package-path Desktop --filter MemoryAtlasPerformanceHarnessTests/testMeasureProductionScaleLayout`
-  ///
-  /// XCTest prints the local baseline without making correctness depend on the
-  /// speed or load of a particular Mac.
-  func testMeasureProductionScaleLayout() {
-    let graph = makeProductionScaleGraph()
-
-    // One iteration, not the default ten. This reports a diagnostic local
-    // baseline without letting a non-asserting benchmark consume the isolated
-    // suite's CI timeout budget under a loaded debug runner.
-    let options = XCTMeasureOptions()
-    options.iterationCount = 1
-
-    measure(metrics: [XCTClockMetric(), XCTCPUMetric(), XCTMemoryMetric()], options: options) {
-      _ = MemoryAtlasLayoutEngine.makeSnapshot(graph: graph, userName: "Atlas Owner")
-    }
-  }
-
-  /// Diagnostic counterpart to the deterministic work-budget tests. A local
-  /// run reports planning latency, CPU, and memory without a machine-specific
-  /// pass/fail threshold.
-  func testMeasureProductionScaleDetailPlanning() {
-    let snapshot = makeProductionScaleSnapshot()
-
-    measure(metrics: [XCTClockMetric(), XCTCPUMetric(), XCTMemoryMetric()]) {
-      _ = makePlan(snapshot: snapshot, zoom: 2.2)
-    }
-  }
-
   /// Routed through the production memo rather than relaying every case's own
   /// relaxation. Thirteen render-plan cases share one fixture, and laying out
   /// 1,946 entities thirteen times cost this suite over a minute in a debug
   /// build while proving nothing about the planner any one of them measures.
-  /// `testMeasureProductionScaleLayout` still calls the engine directly, so the
-  /// layout's own cost stays measured.
   private func makeProductionScaleSnapshot() -> MemoryAtlasSnapshot {
     MemoryAtlasSnapshotCache.shared.snapshot(
       for: makeProductionScaleGraph(),

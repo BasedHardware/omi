@@ -1,0 +1,3 @@
+{
+  "change": "Fixed a recording diagnostics error on older pendants and improved recovery after an interrupted save."
+}

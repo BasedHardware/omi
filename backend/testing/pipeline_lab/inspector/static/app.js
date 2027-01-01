@@ -1,6 +1,7 @@
 /* Pipeline lab inspector UI. Plain JS, no dependencies, no build step.
    Views: #/run/<run>  (day), #/run/<run>/c/<id>  (replay conversation), #/run/<run>/p/<id>  (production only),
-   #/verdicts. All content is inserted as text nodes, never as HTML. */
+   #/verdicts, #/experiments, #/experiments/<name>?baseline=&noise=&arms=a,b. All content is inserted as text
+   nodes, never as HTML. */
 'use strict';
 
 (function () {
@@ -52,12 +53,20 @@
   }
 
   let toastTimer = 0;
-  function toast(msg, isError) {
+  function toast(msg, isError, ms) {
     const el = $('#toast');
     el.textContent = msg;
     el.className = 'show' + (isError ? ' err' : '');
     clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => { el.className = ''; }, isError ? 4000 : 1600);
+    toastTimer = setTimeout(() => { el.className = ''; }, ms || (isError ? 4000 : 1600));
+  }
+  /* Touch screens have no hover: a tap on an element that explains itself only in a tooltip shows the tooltip. */
+  if (window.matchMedia && window.matchMedia('(hover: none)').matches) {
+    document.addEventListener('click', (e) => {
+      const el = e.target.closest && e.target.closest('[title]');
+      if (!el || !el.getAttribute('title') || el.closest('a, button, select, input, textarea, summary, label, audio')) return;
+      toast(el.getAttribute('title'), false, 4000);
+    });
   }
 
   // ---------------------------------------------------------------- time
@@ -220,8 +229,15 @@
     const params = new URLSearchParams(query || '');
     if (params.get('tab') && TABS.some(([k]) => k === params.get('tab'))) state.tab = params.get('tab');
     if (['replay', 'production', 'diff'].includes(params.get('tr'))) state.trMode = params.get('tr');
+    if (params.get('view') === 'home' || params.get('view') === 'summary') state.dayView = params.get('view');
+    if (params.get('diff') === 'split' || params.get('diff') === 'inline') store.set('diffMode', params.get('diff'));
     const parts = path.split('/').filter(Boolean).map((p) => { try { return decodeURIComponent(p); } catch (e) { return p; } });
     if (parts[0] === 'verdicts') return { view: 'verdicts' };
+    if (parts[0] === 'experiments') {
+      if (!parts[1]) return { view: 'experiments' };
+      const pick = (k) => (params.has(k) ? params.get(k) : null);
+      return { view: 'experiment', name: parts[1], baseline: pick('baseline'), noise: pick('noise'), arms: pick('arms') };
+    }
     if (parts[0] === 'run' && parts[1]) {
       if ((parts[2] === 'c' || parts[2] === 'p') && parts[3]) return { view: 'conv', runId: parts[1], kind: parts[2] === 'p' ? 'production' : 'replay', id: parts[3] };
       return { view: 'day', runId: parts[1] };
@@ -250,6 +266,8 @@
         view = emptyStore();
       } else if (route.view === 'day') view = await dayPage(route, token);
       else if (route.view === 'conv') view = await convPage(route, token);
+      else if (route.view === 'experiments') view = await experimentsPage(token);
+      else if (route.view === 'experiment') view = await experimentPage(route, token);
       else view = await verdictsPage(token);
       if (token !== state.renderToken || !view) return;
       app.classList.remove('loading');
@@ -274,12 +292,15 @@
     return runId ? '#/run/' + encodeURIComponent(runId) : '#/';
   }
   function setNav(route) {
-    const day = $('#nav-day'), verdicts = $('#nav-verdicts');
+    const day = $('#nav-day'), verdicts = $('#nav-verdicts'), exps = $('#nav-experiments');
     const onDay = route.view === 'day' || route.view === 'conv';
+    const onExp = route.view === 'experiments' || route.view === 'experiment';
     day.classList.toggle('on', onDay);
     verdicts.classList.toggle('on', route.view === 'verdicts');
+    exps.classList.toggle('on', onExp);
     if (onDay) day.setAttribute('aria-current', 'page'); else day.removeAttribute('aria-current');
     if (route.view === 'verdicts') verdicts.setAttribute('aria-current', 'page'); else verdicts.removeAttribute('aria-current');
+    if (onExp) exps.setAttribute('aria-current', 'page'); else exps.removeAttribute('aria-current');
     day.setAttribute('href', dayHref(route, state.lastRun, state.runs));
   }
   function updateRunSelect(runs, current) {
@@ -339,10 +360,11 @@
     if (token !== state.renderToken) return null;
     TZ = ov.day.timezone || 'UTC';
     if (!ov.groups) return h('p', { class: 'empty error' }, 'This server runs older inspector code than this page. Restart the inspector server to load the new day view.');
-    const panel = h('aside', { class: 'day-panel', 'aria-label': 'Day panel' }, h('div', { class: 'card' }, h('p', { class: 'empty' }, 'Loading day panel…')));
-    const page = h('div', { class: 'page day' + (store.get('panel', true) ? '' : ' panel-closed') });
-    const body = dayBody(ov, route.runId, page);
-    page.append(dayHeader(ov));
+    const panel = h('section', { class: 'day-summary', 'aria-label': 'Daily summary, goals, memories and pushes' }, h('div', { class: 'card' }, h('p', { class: 'empty' }, 'Loading the daily summary…')));
+    const page = h('div', { class: 'page day' });
+    const body = dayBody(ov, route.runId);
+    const home = h('div', { class: 'day-home' });
+    page.append(dayHeader(ov), dayViewTabs(route.runId, home, panel));
     const quality = Object.entries(ov.run.quality || {});
     if (quality.length) {
       const highlights = [
@@ -351,15 +373,41 @@
         ['action_item_duplicate_pairs', 'duplicate task pairs'],
         ['memory_duplicate_pairs', 'duplicate memory pairs'],
       ];
-      page.append(h('details', { class: 'card quality' },
+      home.append(h('details', { class: 'card quality' },
         h('summary', null, 'Replay quality', highlights.filter(([key]) => key in ov.run.quality)
           .map(([key, label]) => h('span', { class: 'chip' }, label + ' ', h('b', { class: 'num' }, ov.run.quality[key])))),
         h('dl', null, quality.map(([key, value]) => h('div', null,
           h('dt', null, key.replace(/_/g, ' ')), h('dd', { class: 'num' }, value))))));
     }
-    page.append(body.digest, h('div', { class: 'day-grid' }, body.list, panel));
-    loadDayPanel(route.runId, panel);
+    home.append(body.digest, body.list);
+    page.append(home, panel);
+    showDayView(page);
+    loadDayPanel(route.runId, panel, page);
     return page;
+  }
+
+  /* The day page shows one thing at a time, full width: the Home list or the daily summary. */
+  const DAY_VIEWS = [['home', 'Home', 'Conversations, production beside replay'], ['summary', 'Daily summary', 'Daily summary, goals, memory delta and pushes']];
+  function dayView() { const v = state.dayView || store.get('dayView', 'home'); return DAY_VIEWS.some(([k]) => k === v) ? v : 'home'; }
+  function dayViewTabs(runId, home, panel) {
+    return h('div', { class: 'tabs day-tabs', role: 'tablist', 'aria-label': 'Day view' }, DAY_VIEWS.map(([key, label, title]) => h('button', {
+      type: 'button', role: 'tab', dataset: { view: key }, title,
+      onclick: () => setDayView(runId, key),
+    }, label, h('span', { class: 'dot', hidden: true, title: 'differs vs production' }))));
+  }
+  function setDayView(runId, key) {
+    state.dayView = key;
+    store.set('dayView', key);
+    const page = $('.page.day');
+    if (page) showDayView(page);
+    try { history.replaceState(null, '', '#/run/' + encodeURIComponent(runId) + (key === 'home' ? '' : '?view=' + key)); } catch (e) { /* sandboxed */ }
+  }
+  function showDayView(page) {
+    const view = dayView();
+    $$('.day-tabs button', page).forEach((b) => { const on = b.dataset.view === view; b.classList.toggle('on', on); b.setAttribute('aria-selected', String(on)); });
+    const home = $('.day-home', page), panel = $('.day-summary', page);
+    if (home) home.hidden = view !== 'home';
+    if (panel) panel.hidden = view !== 'summary';
   }
 
   function flatten(obj, prefix, out) {
@@ -441,7 +489,7 @@
     return out;
   }
 
-  function dayBody(ov, runId, page) {
+  function dayBody(ov, runId) {
     const f = dayFilter();
     const d = ov.digest;
     const save = () => store.set('dayFilter', { view: f.view, sort: f.sort });
@@ -474,8 +522,11 @@
     const search = h('input', { class: 'search', id: 'conv-search', type: 'search', placeholder: 'Filter by title  ( / )', value: state.search, 'aria-label': 'Filter conversations',
       oninput: (e) => { state.search = e.target.value; fill(); },
       onkeydown: (e) => { if (e.key === 'Escape' || e.key === 'Enter') { e.preventDefault(); e.target.blur(); } } });
-    const panelBtn = h('button', { type: 'button', class: 'btn panel-btn', title: 'Show or hide the day panel (daily summary, goals, memories, pushes)',
-      onclick: () => { const open = page.classList.toggle('panel-closed') === false; store.set('panel', open); } }, 'Day panel');
+    // Phone only (hidden by CSS on wider screens): production and replay stacked, or just one of them.
+    const sideSwitch = h('span', { class: 'seg-toggle phone-only pl-side-switch', role: 'group', 'aria-label': 'Sides shown' },
+      [['both', 'Both'], ['prod', 'Production'], ['rep', 'Replay']].map(([v, text]) => h('button', {
+        type: 'button', dataset: { side: v }, onclick: () => { store.set('plSide', v); paintSide(); },
+      }, text)));
     const statEl = h('p', { class: 'statline' });
     const listEl = h('div', { class: 'pl-body', role: 'listbox', 'aria-label': 'Conversations, production beside replay' });
     const head = h('div', { class: 'pl-head' },
@@ -483,6 +534,13 @@
       h('span', { class: 'pl-gut', title: 'Time runs down. Left lane production, right lane replay; a filled block is on Home.' }, 'time'),
       h('span', { class: 'pl-side' }, 'Replay', h('small', null, shortRef(ov.run))));
 
+    const plCard = h('div', { class: 'card pl' }, head, listEl);
+    function paintSide() {
+      const side = store.get('plSide', 'both');
+      for (const v of ['both', 'prod', 'rep']) plCard.classList.toggle('pl-' + v, v === side);
+      $$('button', sideSwitch).forEach((b) => { const on = b.dataset.side === side; b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); });
+    }
+    paintSide();
     function fill() {
       const groups = visibleGroups(ov);
       for (const btn of chipEls) { const on = f.tag === btn.dataset.tag; btn.classList.toggle('on', on); btn.setAttribute('aria-pressed', String(on)); }
@@ -499,7 +557,7 @@
     }
     fill();
     const list = h('section', { class: 'paired', 'aria-label': 'Conversations' },
-      h('div', { class: 'toolbar' }, viewToggle, sortToggle, search, h('span', { class: 'spacer' }), panelBtn), statEl, h('div', { class: 'card pl' }, head, listEl));
+      h('div', { class: 'toolbar' }, viewToggle, sortToggle, sideSwitch, search), statEl, plCard);
     return { digest, list };
   }
 
@@ -619,13 +677,17 @@
     return !!g;
   }
 
-  async function loadDayPanel(runId, panel) {
+  async function loadDayPanel(runId, panel, page) {
     try {
       if (!state.dayPanel.has(runId)) state.dayPanel.set(runId, await getJSON('/api/runs/' + encodeURIComponent(runId) + '/day'));
       const d = state.dayPanel.get(runId);
-      panel.replaceChildren(dailySummaryCard(d, runId), goalsCard(d), memoryDeltaCard(d.memory_delta), pushLogCard(d.notifications));
+      const ds = d.daily_summary || {};
+      const rows = ds.replay && ds.baseline ? dailyRows(ds.baseline, ds.replay) : [];
+      const dot = $('.day-tabs button[data-view="summary"] .dot', page);
+      if (dot) dot.hidden = !rows.some((r) => r.changed);
+      panel.replaceChildren(dailySummaryCard(d, runId), h('div', { class: 'day-cards' }, goalsCard(d), memoryDeltaCard(d.memory_delta), pushLogCard(d.notifications)));
     } catch (err) {
-      panel.replaceChildren(h('div', { class: 'card' }, h('p', { class: 'error' }, 'Day panel: ' + err.message)));
+      panel.replaceChildren(h('div', { class: 'card' }, h('p', { class: 'error' }, 'Daily summary: ' + err.message)));
     }
   }
 
@@ -634,32 +696,99 @@
     return [x.emoji, x.topic].filter(Boolean).join(' ') + (x.summary ? (x.topic ? ' — ' : '') + x.summary : '');
   }
 
-  function summarySide(label, value, other, side, failure) {
+  /* Pair production and replay highlights row by row: the same topic in order first, then what is left
+     between two such anchors by word overlap. Returns [{p, r}] of highlight texts; null = only one side. */
+  function alignHighlights(prod, rep) {
+    prod = prod || []; rep = rep || [];
+    const key = (x) => (x && typeof x === 'object' ? String(x.topic || x.summary || '') : String(x || '')).trim().toLowerCase();
+    const P = prod.map(highlightText), R = rep.map(highlightText);
+    const words = (s) => new Set(String(s).toLowerCase().match(/[\p{L}\p{N}]+/gu) || []);
+    const overlap = (a, b) => {
+      const A = words(a), B = words(b);
+      let n = 0;
+      for (const w of A) if (B.has(w)) n++;
+      return n / Math.max(1, Math.min(A.size, B.size));
+    };
+    const rows = [];
+    let dels = [], inss = [];
+    const flush = () => {
+      const used = new Set();
+      for (const i of dels) {
+        let best = -1, score = 0.35;
+        for (const j of inss) {
+          if (used.has(j)) continue;
+          const s = overlap(P[i], R[j]);
+          if (s >= score) { best = j; score = s; }
+        }
+        if (best >= 0) used.add(best);
+        rows.push({ p: P[i], r: best >= 0 ? R[best] : null });
+      }
+      for (const j of inss) if (!used.has(j)) rows.push({ p: null, r: R[j] });
+      dels = []; inss = [];
+    };
+    for (const op of diffTokens(prod.map(key), rep.map(key))) {
+      if (op.t === 'eq') { flush(); rows.push({ p: P[op.a], r: R[op.b] }); }
+      else if (op.t === 'del') dels.push(op.a);
+      else inss.push(op.b);
+    }
+    flush();
+    return rows;
+  }
+
+  function wordsChanged(a, b) {
+    const ops = diffTokens(tokens(a), tokens(b));
+    const add = ops.filter((o) => o.t === 'ins').length, rem = ops.filter((o) => o.t === 'del').length;
+    return '+' + add + ' −' + rem + ' words';
+  }
+
+  /* Daily summary rows for diffTable: title, overview, then one row per aligned highlight. */
+  function dailyRows(b, r) {
+    const same = (x, y) => String(x || '').trim() === String(y || '').trim();
+    const rows = [];
+    for (const [label, field, td] of [['Title', 'title', ''], ['Overview', 'overview', 'ov']]) {
+      const eq = same(b[field], r[field]);
+      rows.push({ label, prod: b[field] || '', rep: r[field] || '', text: true, changed: !eq, cls: eq ? 'f-same' : 'f-changed', td, note: eq ? 'same' : wordsChanged(b[field], r[field]) });
+    }
+    alignHighlights(b.highlights, r.highlights).forEach((x, i) => {
+      const eq = x.p !== null && x.r !== null && same(x.p, x.r);
+      rows.push({
+        label: i ? '' : 'Highlights', prod: x.p, rep: x.r, text: true, changed: !eq, cls: (eq ? 'f-same' : 'f-changed') + (i ? ' hl' : ' hl first'),
+        note: eq ? 'same' : x.p === null ? 'only in replay' : x.r === null ? 'only in production' : wordsChanged(x.p, x.r),
+      });
+    });
+    return rows;
+  }
+
+  function summarySide(label, value, side, failure) {
     if (!value) {
       if (failure) return h('div', { class: 'side none failed' }, h('span', { class: 'label' }, label), h('span', { class: 'error' }, 'Failed'), h('div', { class: 'sub' }, failure));
       return h('div', { class: 'side none' }, h('span', { class: 'label' }, label), 'none');
     }
-    const o = other || { title: '', overview: '', highlights: [] };
-    const hasOther = !!other;
-    const otherTexts = (o.highlights || []).map(highlightText);
     return h('div', { class: 'side ' + side },
       h('span', { class: 'label' }, label),
-      value.title ? h('div', { class: 't' }, hasOther ? diffSide(side === 'new' ? o.title : value.title, side === 'new' ? value.title : o.title, side) : value.title) : null,
-      value.overview ? h('p', null, hasOther ? diffSide(side === 'new' ? o.overview : value.overview, side === 'new' ? value.overview : o.overview, side) : value.overview) : null,
-      value.highlights && value.highlights.length ? h('ul', { class: 'highlights' }, value.highlights.map((x) => {
-        const text = highlightText(x);
-        const only = hasOther && !otherTexts.includes(text);
-        return h('li', null, only ? h(side === 'new' ? 'ins' : 'del', null, text) : text);
-      })) : null);
+      value.title ? h('div', { class: 't' }, value.title) : null,
+      value.overview ? h('p', { class: 'ov' }, value.overview) : null,
+      value.highlights && value.highlights.length ? h('ul', { class: 'highlights' }, value.highlights.map((x) => h('li', null, highlightText(x)))) : null);
   }
 
   function dailySummaryCard(d, runId) {
     const ds = d.daily_summary || {};
     const target = ds.key ? { kind: 'daily_summary', key: ds.key, conversation_id: null, label: 'Daily summary', runId } : null;
     const v = target ? verdictFor(target, ds.verdicts || []) : null;
-    return h('section', { class: 'card' },
-      h('div', { class: 'section-title' }, 'Daily summary', h('span', { class: 'spacer' }), target ? verdictControls(target, v) : null),
-      h('div', { class: 'pair-cols stacked' }, summarySide('Replay', ds.replay, ds.baseline, 'new', ds.replay_failure), summarySide('Production', ds.baseline, ds.replay, 'old')),
+    const both = !!(ds.replay && ds.baseline);
+    const host = h('div', { class: 'fields-host' });
+    let tally = null;
+    if (both) {
+      const rows = dailyRows(ds.baseline, ds.replay);
+      const fill = () => host.replaceChildren(diffTable(rows));
+      fill();
+      tally = [h('span', { class: 'label' }, rows.filter((x) => x.changed).length + ' of ' + rows.length + ' rows differ'), h('span', { class: 'spacer' }), diffModeToggle(fill)];
+    } else {
+      host.append(h('div', { class: 'pair-cols' }, summarySide('Production', ds.baseline, 'old'), summarySide('Replay', ds.replay, 'new', ds.replay_failure)));
+    }
+    return h('section', { class: 'card daily' },
+      h('div', { class: 'section-title' }, 'Daily summary', tally || h('span', { class: 'spacer' }), target ? verdictControls(target, v) : null),
+      host,
       v && v.note ? h('div', { class: 'item' }, h('div', { class: 'note-line' }, v.note)) : null);
   }
 
@@ -848,7 +977,7 @@
 
   // ---------------------------------------------------------------- conversation page
 
-  const TABS = [['summary', 'Summary'], ['tasks', 'Tasks'], ['memories', 'Memories'], ['pushes', 'Pushes'], ['calls', 'Calls']];
+  const TABS = [['transcript', 'Transcript'], ['summary', 'Summary'], ['tasks', 'Tasks'], ['memories', 'Memories'], ['pushes', 'Pushes'], ['calls', 'Calls']];
 
   async function convPage(route, token) {
     const ovP = loadOverview(route.runId);
@@ -904,8 +1033,7 @@
         v3Meta(conv, detail)));
 
     const ctx = { runId: route.runId, cid, detail };
-    return h('div', { class: 'page conv' }, header, notices,
-      h('div', { class: 'conv-grid' }, leftColumn(ctx), rightColumn(ctx)));
+    return h('div', { class: 'page conv' }, header, notices, convTabs(ctx));
   }
 
   /* Home state of both sides, side by side, at the top of the conversation page. */
@@ -952,25 +1080,25 @@
     return { kind, key, conversation_id: ctx.cid, aliases, runId: ctx.runId, label, preview };
   }
 
-  function leftColumn(ctx) {
-    const d = ctx.detail;
-    const audio = d.audio;
-    const player = h('div', { class: 'card player' });
-    let audioEl = null;
-    if (audio) {
-      audioEl = h('audio', { controls: true, preload: 'metadata', src: audio.url, id: 'player' });
-      audioEl.playbackRate = state.rate;
-      let seeded = false;
-      audioEl.addEventListener('loadedmetadata', () => { if (!seeded) { seeded = true; audioEl.currentTime = Math.max(0, audio.offset || 0); } audioEl.playbackRate = state.rate; });
-      const rateBtns = h('span', { class: 'seg-toggle', role: 'group', 'aria-label': 'Speed' }, [1, 1.5, 2].map((r) => h('button', { type: 'button', class: state.rate === r ? 'on' : '', onclick: (e) => {
-        state.rate = r; store.set('rate', r); audioEl.playbackRate = r; $$('button', e.currentTarget.parentNode).forEach((b) => b.classList.toggle('on', b === e.currentTarget));
-      } }, r + '×')));
-      const follow = h('label', null, h('input', { type: 'checkbox', checked: state.follow, onchange: (e) => { state.follow = e.target.checked; store.set('follow', state.follow); } }), 'Follow');
-      player.append(audioEl, h('div', { class: 'row' }, rateBtns, follow, h('span', { class: 'spacer' }), h('span', { title: 'Clip start' }, 'clip ' + clock(audio.start) + '–' + clock(audio.end))));
-    } else {
-      player.append(h('div', { class: 'row' }, 'No audio for this conversation (unknown or not captured).'));
-    }
+  /* The audio controls live in the sticky tab bar, so they stay in reach on every tab. */
+  function audioBar(ctx) {
+    const audio = ctx.detail.audio;
+    if (!audio) return h('span', { class: 'ab-none', title: 'No audio for this conversation (unknown or not captured)' }, 'no audio');
+    const audioEl = h('audio', { controls: true, preload: 'metadata', src: audio.url, id: 'player' });
+    audioEl.playbackRate = state.rate;
+    let seeded = false;
+    audioEl.addEventListener('loadedmetadata', () => { if (!seeded) { seeded = true; audioEl.currentTime = Math.max(0, audio.offset || 0); } audioEl.playbackRate = state.rate; });
+    const rateBtns = h('span', { class: 'seg-toggle', role: 'group', 'aria-label': 'Speed' }, [1, 1.5, 2].map((r) => h('button', { type: 'button', class: state.rate === r ? 'on' : '', onclick: (e) => {
+      state.rate = r; store.set('rate', r); audioEl.playbackRate = r; $$('button', e.currentTarget.parentNode).forEach((b) => b.classList.toggle('on', b === e.currentTarget));
+    } }, r + '×')));
+    const follow = h('label', { title: 'Scroll the transcript with playback' }, h('input', { type: 'checkbox', checked: state.follow, onchange: (e) => { state.follow = e.target.checked; store.set('follow', state.follow); } }), 'Follow');
+    ctx.audioEl = audioEl;
+    return h('span', { class: 'audiobar' }, audioEl, rateBtns, follow, h('span', { class: 'faint', title: 'Clip start' }, clock(audio.start) + '–' + clock(audio.end)));
+  }
 
+  function transcriptPane(ctx) {
+    const d = ctx.detail;
+    const audio = d.audio, audioEl = ctx.audioEl || null;
     const hasBoth = !!(d.replay && d.baseline);
     state.trMode = d.replay ? (hasBoth ? state.trMode : 'replay') : 'production';
     const body = h('div', { class: 'transcript', id: 'transcript' });
@@ -985,10 +1113,8 @@
       if (!keys[kind]) continue;
       const target = makeTarget(ctx, kind, keys[kind], label);
       const el = h('span', null, label, verdictControls(target, verdictFor(target, d.verdicts)));
-      vg.append(vt(el, target, 'transcript-head'));
+      vg.append(vt(el, target, 'transcript'));
     }
-    const card = h('div', { class: 'card', style: 'margin-top:10px;display:flex;flex-direction:column;min-height:0' },
-      h('div', { class: 'tr-head' }, h('span', { class: 'label' }, 'Transcript'), modes, vg), body);
 
     function setTrMode(m) {
       state.trMode = m;
@@ -1020,11 +1146,11 @@
         last = hit;
         if (hit) {
           hit.classList.add('playing');
-          if (state.follow && !audioEl.paused) hit.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+          if (state.follow && !audioEl.paused && document.contains(hit)) hit.scrollIntoView({ block: 'center', behavior: 'smooth' });
         }
       });
     }
-    return h('div', { class: 'left-col' }, player, card);
+    return h('div', null, h('div', { class: 'tr-head' }, modes, vg), body);
   }
 
   /* Batch diarization abstains with a per-segment BATCH_UNASSIGNED_<segment>[_n] label: not a person. */
@@ -1092,10 +1218,12 @@
     return paras;
   }
 
-  function rightColumn(ctx) {
+  /* One full-width card: transcript, summary, items and calls are tabs, so each gets the whole width. */
+  function convTabs(ctx) {
     const d = ctx.detail;
     const pairs = d.pairs;
     const counts = {
+      transcript: null,
       summary: null,
       tasks: pairs.tasks.filter((p) => p.replay).length,
       memories: pairs.memories.filter((p) => p.replay).length,
@@ -1103,33 +1231,39 @@
       calls: (d.llm_calls || []).length,
     };
     if (!d.replay) { counts.tasks = pairs.tasks.length; counts.memories = pairs.memories.length; counts.pushes = pairs.pushes.length; }
+    const fields = (d.compare && d.compare.fields) || [];
     const differs = {
-      summary: ((d.compare && d.compare.fields) || []).some((f) => f.class === 'substantive' && ['title', 'overview', 'events', 'home', 'boundary'].includes(f.field)),
+      transcript: fields.some((f) => f.field === 'transcript' && f.class !== 'same'),
+      summary: fields.some((f) => f.class === 'substantive' && ['title', 'overview', 'events', 'home', 'boundary'].includes(f.field)),
       tasks: pairs.tasks.some((p) => p.state !== 'same'),
       memories: pairs.memories.some((p) => p.state !== 'same'),
       pushes: pairs.pushes.some((p) => p.state !== 'same'),
       calls: false,
     };
     if (!TABS.some(([k]) => k === state.tab)) state.tab = 'summary';
+    const audio = audioBar(ctx);
     const panes = {};
     const tabBar = h('div', { class: 'tabs', role: 'tablist' }, TABS.map(([key, label]) => h('button', {
       type: 'button', role: 'tab', class: state.tab === key ? 'on' : '', dataset: { tab: key }, 'aria-selected': String(state.tab === key),
       onclick: () => setTab(key),
     }, label, counts[key] !== null ? h('span', { class: 'n' }, counts[key]) : null, differs[key] && d.replay && d.baseline ? h('span', { class: 'dot', title: 'differs vs production' }) : null)));
     const paneHost = h('div', { class: 'tabpane', role: 'tabpanel' });
-    const builders = { summary: summaryPane, tasks: (c) => itemsPane(c, 'tasks'), memories: (c) => itemsPane(c, 'memories'), pushes: (c) => itemsPane(c, 'pushes'), calls: callsPane };
+    const card = h('div', { class: 'card conv-tabs' }, h('div', { class: 'tabbar' }, tabBar, audio), paneHost);
+    const builders = { transcript: transcriptPane, summary: summaryPane, tasks: (c) => itemsPane(c, 'tasks'), memories: (c) => itemsPane(c, 'memories'), pushes: (c) => itemsPane(c, 'pushes'), calls: callsPane };
     function setTab(key) {
       state.tab = key;
       store.set('tab', key);
       $$('button', tabBar).forEach((b) => { b.classList.toggle('on', b.dataset.tab === key); b.setAttribute('aria-selected', String(b.dataset.tab === key)); });
       if (!panes[key]) panes[key] = builders[key](ctx);
       paneHost.replaceChildren(panes[key]);
+      // Scrolled deep into a long tab: start the new one at its top, not mid-page.
+      if (card.getBoundingClientRect().top < 0) card.scrollIntoView({ block: 'start' });
       focusTarget(0, false);
     }
     ctx.setTab = setTab;
     for (const [key] of TABS) panes[key] = builders[key](ctx);
     paneHost.append(panes[state.tab]);
-    return h('div', { class: 'card right-col' }, tabBar, paneHost);
+    return card;
   }
 
   function sideNone(label, text) { return h('div', { class: 'side none' }, h('span', { class: 'label' }, label), text); }
@@ -1156,12 +1290,17 @@
           b ? sectionsView(b.sections) : null,
           b ? h('div', { class: 'kv' }, b.category ? h('span', null, 'category: ' + b.category) : null, (b.participants || []).length ? h('span', null, 'people: ' + b.participants.map((x) => x.name || x).join(', ')) : null) : null))
       : sideNone('Production', 'No production conversation (new in the replay).');
+    const both = !!(d.replay && d.baseline);
+    const table = h('div', { class: 'fields-host' });
+    const fill = () => table.replaceChildren(diffTable(fieldRows(d)));
+    if (both) fill();
     const item = h('div', { class: 'item' },
-      h('div', { class: 'item-top' }, h('span', { class: 'txt' }, h('span', { class: 'label' }, d.replay && d.baseline ? 'Every compared field' : 'Summary'), d.group ? h('span', { class: 'vsprod' }, '  · ' + d.group.change + ' (vs production)') : null), key ? verdictControls(target, verdictFor(target, d.verdicts)) : null),
-      d.replay && d.baseline ? fieldTable(d) : null,
-      h('details', { class: 'sum-more', open: !(d.replay && d.baseline) },
+      h('div', { class: 'item-top' }, h('span', { class: 'txt' }, h('span', { class: 'label' }, both ? 'Every compared field' : 'Summary'), d.group ? h('span', { class: 'vsprod' }, '  · ' + d.group.change + ' (vs production)') : null),
+        both ? diffModeToggle(fill) : null, key ? verdictControls(target, verdictFor(target, d.verdicts)) : null),
+      both ? table : null,
+      h('details', { class: 'sum-more', open: !both },
         h('summary', null, 'Full summaries side by side'),
-        h('div', { class: 'summary-grid', style: 'margin-top:8px' }, replaySide, prodSide)));
+        h('div', { class: 'summary-grid', style: 'margin-top:8px' }, prodSide, replaySide)));
     const cur = verdictFor(target, d.verdicts);
     if (cur && cur.note) item.append(h('div', { class: 'note-line' }, cur.note));
     if (key) vt(item, target, 'summary');
@@ -1186,22 +1325,65 @@
     return v === '' ? '(empty)' : String(v);
   }
   /* Every field the compare looked at, unchanged ones dimmed, so a "changed" is never invisible. */
-  function fieldTable(d) {
+  function fieldRows(d) {
     const rows = (d.compare && d.compare.fields) || [];
     const order = ['home', 'title', 'overview', 'emoji', 'category', 'events', 'tasks', 'memories', 'pushes', 'boundary', 'transcript', 'home_reason', 'discarded'];
     const sorted = rows.slice().sort((a, b) => order.indexOf(a.field) - order.indexOf(b.field));
-    return h('table', { class: 'fields' },
-      h('thead', null, h('tr', null, h('th', null, 'Field'), h('th', null, 'Replay'), h('th', null, 'Production'), h('th', null, ''))),
-      h('tbody', null, sorted.map((f) => {
-        const text = f.field === 'title' || f.field === 'overview';
-        const changed = f.class !== 'same';
-        const r = fieldValue(f.field, f.replay), p = fieldValue(f.field, f.production);
-        return h('tr', { class: 'f-' + f.class },
-          h('th', { scope: 'row' }, FIELD_LABEL[f.field] || f.field),
-          h('td', { class: f.field === 'emoji' ? 'emo' : '' }, text && changed ? diffSide(p, r, 'new') : r),
-          h('td', { class: f.field === 'emoji' ? 'emo' : '' }, text && changed ? diffSide(p, r, 'old') : p),
-          h('td', { class: 'fc' }, f.class === 'same' ? 'same' : f.class === 'cosmetic' ? 'cosmetic' : fieldNote(f)));
-      })));
+    return sorted.map((f) => ({
+      label: FIELD_LABEL[f.field] || f.field,
+      prod: fieldValue(f.field, f.production),
+      rep: fieldValue(f.field, f.replay),
+      text: f.field === 'title' || f.field === 'overview',
+      changed: f.class !== 'same',
+      cls: 'f-' + f.class,
+      td: f.field === 'emoji' ? 'emo' : f.field === 'overview' ? 'ov' : '',
+      note: f.class === 'same' ? 'same' : f.class === 'cosmetic' ? 'cosmetic' : fieldNote(f),
+    }));
+  }
+
+  /* How a production → replay comparison is laid out: two aligned columns, or one inline diff. Shared by
+     the conversation summary and the daily summary, remembered across pages. */
+  function diffMode() {
+    const narrow = window.matchMedia && window.matchMedia('(max-width: 640px)').matches;
+    return store.get('diffMode', narrow ? 'inline' : 'split') === 'inline' ? 'inline' : 'split';
+  }
+  function diffModeToggle(onChange) {
+    const wrap = h('span', { class: 'seg-toggle', role: 'group', 'aria-label': 'Diff layout' });
+    const paint = () => $$('button', wrap).forEach((b) => b.classList.toggle('on', b.dataset.mode === diffMode()));
+    wrap.append(...[['split', 'Side by side', 'Production and replay in aligned columns'], ['inline', 'Inline', 'One column: removed words struck out, added words highlighted']].map(([mode, text, title]) => h('button', {
+      type: 'button', dataset: { mode }, title,
+      onclick: (e) => { e.stopPropagation(); store.set('diffMode', mode); paint(); onChange(); },
+    }, text)));
+    paint();
+    return wrap;
+  }
+
+  /* rows: [{label, prod, rep, text, changed, cls, td, note}]. prod or rep null = only the other side has it.
+     Production sits left of replay, as on the day page. */
+  function diffTable(rows) {
+    const inline = diffMode() === 'inline';
+    const cell = (row, side) => {
+      const v = side === 'old' ? row.prod : row.rep;
+      if (v === null || v === undefined) return '—';
+      if (!row.changed) return v;
+      if (row.prod === null || row.prod === undefined || row.rep === null || row.rep === undefined) return h(side === 'new' ? 'ins' : 'del', null, v);
+      return row.text ? diffSide(row.prod, row.rep, side) : v;
+    };
+    const inlineCell = (row) => {
+      if (row.prod === null || row.prod === undefined) return h('ins', null, row.rep);
+      if (row.rep === null || row.rep === undefined) return h('del', null, row.prod);
+      if (!row.changed) return row.rep;
+      if (row.text) return diffInline(row.prod, row.rep);
+      return [h('del', null, row.prod), ' → ', h('ins', null, row.rep)];
+    };
+    return h('table', { class: 'fields' + (inline ? ' inline' : '') },
+      h('thead', null, h('tr', null, h('th', { class: 'fl' }, 'Field'),
+        inline ? h('th', null, 'Production → replay') : [h('th', null, 'Production'), h('th', null, 'Replay')], h('th', { class: 'fc' }, ''))),
+      h('tbody', null, rows.map((row) => h('tr', { class: row.cls || '' },
+        h('th', { scope: 'row' }, row.label),
+        inline ? h('td', { class: row.td || '' }, inlineCell(row))
+          : [h('td', { class: row.td || '' }, cell(row, 'old')), h('td', { class: row.td || '' }, cell(row, 'new'))],
+        h('td', { class: 'fc' }, row.note || '')))));
   }
   function fieldNote(f) {
     const x = f.detail || {};
@@ -1343,6 +1525,158 @@
     return v.description || v.content || (v.title && v.body ? v.title + ' — ' + v.body : '') || v.title || v.overview || v.text || JSON.stringify(v).slice(0, 160);
   }
 
+  // ---------------------------------------------------------------- experiments
+
+  /* Hill-climb scorecards: the numbers `experiment compare --json` prints, from the server (one scorer).
+     Metric keys are rendered as they come, so a key added to the scorecard shows without a UI change. */
+  function num(v) {
+    if (v === null || v === undefined) return '—';
+    const n = Number(v);
+    return Number.isFinite(n) ? String(Number(n.toPrecision(6))) : String(v);
+  }
+  function signedNum(v) { return (v > 0 ? '+' : v < 0 ? '−' : '±') + num(Math.abs(v)); }
+  function expHref(name, sel) {
+    const q = new URLSearchParams();
+    if (sel) {
+      if (sel.baseline) q.set('baseline', sel.baseline);
+      if (sel.noise) q.set('noise', sel.noise);
+      if (sel.arms) q.set('arms', sel.arms.join(','));
+    }
+    const qs = q.toString();
+    return '#/experiments/' + encodeURIComponent(name) + (qs ? '?' + qs : '');
+  }
+
+  async function experimentsPage(token) {
+    const rows = (await getJSON('/api/experiments')).experiments || [];
+    if (token !== state.renderToken) return null;
+    const head = h('div', { class: 'vpage-head' }, h('h1', null, 'Experiments'), h('span', { class: 'faint' }, rows.length + ' in this store'));
+    if (!rows.length) return h('div', null, head, h('p', { class: 'empty' }, 'No experiments here. ', h('code', null, 'experiment run'), ' writes them to ', h('code', null, '<root>/experiments/'), '.'));
+    return h('div', { class: 'page exps' }, head, h('ul', { class: 'card exp-list' }, rows.map((r) => h('li', null,
+      h('a', { href: expHref(r.name) },
+        h('span', { class: 'exp-name' }, r.name, r.status && r.status !== 'ok' ? h('span', { class: 'chip badge-warn' }, r.status) : null),
+        h('span', { class: 'exp-sub' },
+          r.arms.length + ' arm' + (r.arms.length === 1 ? '' : 's') + ' · ' + r.days.length + ' day' + (r.days.length === 1 ? '' : 's') + ' · ' + r.runs_ok + '/' + r.runs + ' runs ok',
+          r.updated_at ? ' · ' + new Date(r.updated_at).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : null),
+        h('span', { class: 'exp-arms' }, r.arms.map((a) => h('span', { class: 'chip' }, a))))))));
+  }
+
+  async function experimentPage(route, token) {
+    const pref = store.get('expPick', {});
+    const explicit = route.baseline !== null || route.noise !== null || route.arms !== null;
+    const url = (sel) => '/api/experiments/' + encodeURIComponent(route.name) + '?' + new URLSearchParams(Object.entries(sel).filter(([, v]) => v !== null && v !== undefined)).toString();
+    let data = await getJSON(url({ baseline: route.baseline, noise: route.noise, arms: route.arms }));
+    if (token !== state.renderToken) return null;
+    // No choice in the link: reuse the last baseline / noise arm picked, when this experiment has runs for them.
+    if (!explicit) {
+      const usable = (arm) => arm && data.known_arms.includes(arm) && data.days.some((d) => data.coverage[arm] && data.coverage[arm][d]);
+      const sel = { baseline: usable(pref.baseline) ? pref.baseline : null, noise: usable(pref.noise) && pref.noise !== pref.baseline ? pref.noise : null };
+      if (sel.baseline || sel.noise) {
+        data = await getJSON(url(sel));
+        if (token !== state.renderToken) return null;
+      }
+    }
+    const pick = data.selection;
+    const go = (next) => {
+      const sel = Object.assign({ baseline: pick.baseline, noise: pick.noise_arm, arms: pick.arms }, next);
+      if (sel.noise === sel.baseline) sel.noise = null;
+      store.set('expPick', { baseline: sel.baseline, noise: sel.noise });
+      location.hash = expHref(data.name, sel);
+    };
+    const others = data.known_arms.filter((a) => a !== pick.baseline && a !== pick.noise_arm);
+    const covered = (arm) => data.days.filter((d) => data.coverage[arm] && data.coverage[arm][d]).length;
+    const armLabel = (a) => a + (covered(a) < data.days.length ? ' (' + covered(a) + '/' + data.days.length + ' days)' : '');
+    const select = (label, value, options, onchange) => h('label', { class: 'exp-pick' }, h('span', { class: 'label' }, label),
+      h('select', { onchange: (e) => onchange(e.target.value || null) }, options.map(([v, text]) => h('option', { value: v, selected: (value || '') === v }, text))));
+    const controls = h('div', { class: 'exp-controls' },
+      select('Baseline', pick.baseline, data.known_arms.map((a) => [a, armLabel(a)]), (v) => go({ baseline: v })),
+      select('Noise arm', pick.noise_arm, [['', 'none']].concat(data.known_arms.filter((a) => a !== pick.baseline).map((a) => [a, armLabel(a)])), (v) => go({ noise: v })),
+      others.length ? h('div', { class: 'exp-arms-pick', role: 'group', 'aria-label': 'Arms compared' }, h('span', { class: 'label' }, 'Arms'),
+        others.map((a) => {
+          const on = pick.arms.includes(a);
+          return h('button', { type: 'button', class: 'filter' + (on ? ' on' : ''), 'aria-pressed': String(on),
+            onclick: () => go({ arms: on ? pick.arms.filter((x) => x !== a) : pick.arms.concat([a]) }) }, armLabel(a));
+        })) : null);
+    const head = h('div', { class: 'exp-head' },
+      h('a', { class: 'back', href: '#/experiments' }, '← Experiments'),
+      h('h1', null, data.name, data.status && data.status !== 'ok' ? h('span', { class: 'chip badge-warn' }, data.status) : null),
+      h('p', { class: 'meta' }, h('span', null, h('span', { class: 'label' }, 'days '), pick.days.length + ' of ' + data.days.length + ' scored'),
+        h('span', null, h('span', { class: 'label' }, 'arms in manifest '), data.arms.join(', ') || '—')));
+    const notes = [];
+    if (data.error) notes.push(h('div', { class: 'notice' }, data.error));
+    if (data.gaps.length) notes.push(h('details', { class: 'notice info exp-gaps' }, h('summary', null, data.gaps.length + ' gap' + (data.gaps.length === 1 ? '' : 's') + ' in what can be scored'), h('ul', null, data.gaps.map((g) => h('li', null, g)))));
+    const page = h('div', { class: 'page exp' }, head, controls, notes);
+    if (data.card) page.append(scorecard(data.card));
+    append(page, [coverageCard(data)]);
+    return page;
+  }
+
+  function metricRows(card) {
+    const base = card.baseline;
+    const arms = Object.keys(card.totals).filter((a) => a !== base);
+    return card.metrics.map((key) => {
+      const deltas = arms.map((a) => (card.deltas[a] || {})[key]).filter(Boolean);
+      return { key, moved: deltas.some((d) => d.delta !== 0), beyond: deltas.some((d) => d.beyond_noise), arms };
+    });
+  }
+  function noiseText(card, key) {
+    if (!card.noise_arm) return null;
+    return '±' + num(card.noise[key]);
+  }
+  function deltaBits(card, arm, key) {
+    const d = (card.deltas[arm] || {})[key];
+    if (!d) return null;
+    const verdict = d.beyond_noise === true ? h('span', { class: 'nz beyond', title: 'larger than |' + card.noise_arm + ' − ' + card.baseline + '|' }, 'clears noise')
+      : d.beyond_noise === false ? h('span', { class: 'nz within' }, 'within noise') : null;
+    return [h('span', { class: 'dl' + (d.delta ? '' : ' zero') }, signedNum(d.delta), d.pct !== null && d.pct !== undefined ? ' (' + (d.pct > 0 ? '+' : d.pct < 0 ? '−' : '') + Math.abs(d.pct) + '%)' : ''), verdict];
+  }
+
+  function scorecard(card) {
+    const rows = metricRows(card);
+    const moved = rows.filter((r) => r.moved).length;
+    let only = store.get('expMovedOnly', true) && moved > 0;
+    const base = card.baseline;
+    const arms = Object.keys(card.totals);
+    const wrap = h('section', { class: 'card scorecard', 'aria-label': 'Scorecard' });
+    const toggle = h('span', { class: 'seg-toggle', role: 'group', 'aria-label': 'Metrics shown' });
+    const note = card.noise_arm ? 'noise band = |' + card.noise_arm + ' − ' + base + '| per metric' : 'no noise arm: deltas have no band';
+    const head = h('div', { class: 'sc-head' }, h('span', { class: 'label' }, 'Scorecard'), h('span', { class: 'faint' }, card.days.length + ' day' + (card.days.length === 1 ? '' : 's') + ' · vs ' + base + ' · ' + note), toggle);
+    const body = h('div');
+    function fill() {
+      toggle.replaceChildren(...[[true, 'Moved', moved], [false, 'All', rows.length]].map(([v, text, n]) => h('button', {
+        type: 'button', class: only === v ? 'on' : '', 'aria-pressed': String(only === v),
+        onclick: () => { only = v; store.set('expMovedOnly', v); fill(); },
+      }, text, h('span', { class: 'n' }, n))));
+      const shown = rows.filter((r) => !only || r.moved);
+      const table = h('table', { class: 'sc-table' },
+        h('thead', null, h('tr', null, h('th', { scope: 'col' }, 'metric'), arms.map((a) => h('th', { scope: 'col', class: 'num' }, a, a === base ? h('span', { class: 'faint' }, ' base') : a === card.noise_arm ? h('span', { class: 'faint' }, ' noise') : null)),
+          card.noise_arm ? h('th', { scope: 'col', class: 'num' }, 'noise band') : null)),
+        h('tbody', null, shown.map((r) => h('tr', { class: r.beyond ? 'beyond' : '' },
+          h('th', { scope: 'row' }, h('code', null, r.key)),
+          arms.map((a) => h('td', { class: 'num' }, h('span', { class: 'v' }, num(card.totals[a][r.key])), a === base ? null : h('span', { class: 'dbits' }, deltaBits(card, a, r.key)))),
+          card.noise_arm ? h('td', { class: 'num faint' }, noiseText(card, r.key)) : null))));
+      const cards = h('ul', { class: 'sc-cards' }, shown.map((r) => h('li', { class: 'mcard' + (r.beyond ? ' beyond' : '') },
+        h('div', { class: 'mc-key' }, h('code', null, r.key), card.noise_arm ? h('span', { class: 'mc-noise' }, 'noise ' + noiseText(card, r.key)) : null),
+        h('dl', null, arms.map((a) => h('div', { class: 'mc-arm' + (a === base ? ' base' : '') },
+          h('dt', null, a, a === base ? h('span', { class: 'faint' }, ' base') : a === card.noise_arm ? h('span', { class: 'faint' }, ' noise') : null),
+          h('dd', null, h('span', { class: 'v' }, num(card.totals[a][r.key])), a === base ? null : deltaBits(card, a, r.key))))))));
+      body.replaceChildren(...(shown.length ? [table, cards] : [h('p', { class: 'empty' }, 'No metric moved against ' + base + '.')]));
+    }
+    fill();
+    wrap.append(head, body);
+    return wrap;
+  }
+
+  function coverageCard(data) {
+    const arms = data.known_arms.filter((a) => data.days.some((d) => data.coverage[a] && data.coverage[a][d]));
+    if (!arms.length) return null;
+    return h('details', { class: 'card exp-runs' }, h('summary', null, 'Runs per arm and day'),
+      h('ul', null, arms.map((a) => h('li', null, h('span', { class: 'exp-arm' }, a),
+        h('span', { class: 'exp-days' }, data.days.map((d) => {
+          const run = data.coverage[a][d];
+          return run ? h('a', { class: 'chip', href: '#/run/' + encodeURIComponent(run), title: 'Open the day replay' }, d) : h('span', { class: 'chip faint' }, d + ' —');
+        }))))));
+  }
+
   // ---------------------------------------------------------------- keyboard
 
   document.addEventListener('keydown', (e) => {
@@ -1355,10 +1689,19 @@
     if (key === '?') { e.preventDefault(); $('#help-dialog').showModal(); return; }
     if (key === 'v') { location.hash = '#/verdicts'; return; }
     if (route.view === 'day') {
-      if (key === 'j' || key === 'k') { e.preventDefault(); moveSelection(key === 'j' ? 1 : -1); }
+      if (key === 'ArrowRight' || key === 'ArrowLeft' || key === ']' || key === '[') {
+        e.preventDefault();
+        setDayView(route.runId, dayView() === 'home' ? 'summary' : 'home');
+      } else if (key === '/') {
+        e.preventDefault();
+        if (dayView() !== 'home') setDayView(route.runId, 'home');
+        const s = $('#conv-search'); if (s) { s.focus(); s.select(); }
+      } else if (dayView() !== 'home') {
+        return;
+      } else if (key === 'j' || key === 'k') { e.preventDefault(); moveSelection(key === 'j' ? 1 : -1); }
       else if (key === 'Enter' || key === 'o') {
         if (openSelection()) e.preventDefault();
-      } else if (key === '/') { e.preventDefault(); const s = $('#conv-search'); if (s) { s.focus(); s.select(); } }
+      }
       return;
     }
     if (route.view === 'conv') {
@@ -1390,6 +1733,7 @@
         const a = $('#player');
         if (a) { e.preventDefault(); if (a.paused) a.play().catch(() => {}); else a.pause(); }
       } else if (key === 't') {
+        if (state.tab !== 'transcript') { const tab = $('.tabs button[data-tab="transcript"]'); if (tab) tab.click(); return; }
         const btns = $$('.tr-head .seg-toggle button');
         if (btns.length > 1) {
           const i = btns.findIndex((b) => b.classList.contains('on'));

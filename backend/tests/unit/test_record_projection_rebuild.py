@@ -2,16 +2,19 @@
 
 from copy import deepcopy
 from datetime import datetime, timedelta, timezone
+import json
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
-from google.api_core.exceptions import FailedPrecondition
+from google.api_core.exceptions import FailedPrecondition, PermissionDenied
+from google.rpc.error_details_pb2 import ErrorInfo
 
 from database import record_projection_rebuild as jobs
 from database.conversations import AudioFilesChanged
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore, StrictFirestoreDocument
 from utils import record_projection_rebuild as consumer
+from utils.batch_pipeline import record_projection_rebuild as repair
 from utils.batch_pipeline.record_seal_budget import SweepBudget
 
 ROW = ('users', 'u', 'conversations', 'c')
@@ -98,7 +101,55 @@ def consumer_client(monkeypatch, *, depth=1):
     return client
 
 
-@pytest.mark.parametrize('result', [True, False, None, OSError('private path'), ValueError('private path')])
+@pytest.mark.parametrize('method', ['RunAggregationQuery', 'RunQuery'])
+def test_consumer_logs_only_safe_rpc_fields_and_reraises(monkeypatch, caplog, method):
+    client = consumer_client(monkeypatch)
+    client._credentials = SimpleNamespace(service_account_email='projection@worker.iam.gserviceaccount.com')
+    client._database_string = 'projects/customer/databases/projection'
+    error = PermissionDenied(
+        'private query payload',
+        error_info=ErrorInfo(
+            reason='IAM_PERMISSION_DENIED',
+            domain='firestore.googleapis.com',
+            metadata={
+                'permission': 'datastore.entities.list',
+                'policyName': 'organizations/123/policies/custom.firestoreAccess',
+                'resource': 'projects/customer/databases/projection/documents/users/private-uid',
+            },
+        ),
+    )
+    collection = client.collection.return_value
+    if method == 'RunAggregationQuery':
+        collection.limit.return_value.count.return_value.get.side_effect = error
+    else:
+        # Firestore can raise when the stream is consumed.
+        def failed_stream():
+            yield SimpleNamespace(id='private-marker')
+            raise error
+
+        collection.order_by.return_value.limit.return_value.stream.return_value = failed_stream()
+
+    with pytest.raises(PermissionDenied) as raised:
+        consumer.run(budget=SweepBudget(60), firestore_client=client)
+    assert raised.value is error
+    records = [record for record in caplog.records if record.name == consumer.__name__]
+    assert len(records) == 1 and records[0].exc_info is None
+    assert json.loads(records[0].getMessage()) == {
+        'event': 'record_projection_rebuild_rpc_failure',
+        'caller_service_account_email': 'projection@worker.iam.gserviceaccount.com',
+        'database': 'projects/customer/databases/projection',
+        'rpc_method': method,
+        'grpc_status_code': 'PERMISSION_DENIED',
+        'reason': 'IAM_PERMISSION_DENIED',
+        'domain': 'firestore.googleapis.com',
+        'permission': 'datastore.entities.list',
+        'policy': 'organizations/123/policies/custom.firestoreAccess',
+    }
+
+
+@pytest.mark.parametrize(
+    'result', [True, False, None, 'too_large', OSError('private path'), ValueError('private path')]
+)
 def test_consumer_clears_only_observed_marker_and_preserves_request_time(monkeypatch, result, v3_wakes):
     client = consumer_client(monkeypatch)
     ref = MagicMock()
@@ -115,7 +166,7 @@ def test_consumer_clears_only_observed_marker_and_preserves_request_time(monkeyp
     assert client.collection.call_args.args == (jobs.COLLECTION,)
     client.collection.return_value.order_by.assert_called_once_with('requested_at')
     client.collection.return_value.order_by.return_value.limit.assert_called_once_with(consumer.MAX_PER_PASS)
-    if result is True or result is False:
+    if result is True or result is False or result == 'too_large':
         ref.delete.assert_called_once()
         assert client.write_option.call_args.kwargs == {'last_update_time': 'observed'}
     else:
@@ -713,3 +764,33 @@ def test_terminal_sweep_restarts_after_cooldown_and_revisits_earlier_ids(monkeyp
     else:
         cursor.set.assert_not_called()
         jobs.retire_terminal.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    'fence,expected',
+    [
+        ('owner_off', None),
+        ('row_off', False),
+        ('v3_audio_erased', 'unchanged'),
+        # A trimmed recording keeps its repair. Readers cut the removed part.
+        ('v3_audio_purge_pending', True),
+        ('deleted_spans', True),
+    ],
+)
+def test_repair_commit_rechecks_storage_after_discovery(client, monkeypatch, fence, expected):
+    def discover(*args, **kwargs):
+        if fence == 'owner_off':
+            client.rows[('users', 'u')]['private_cloud_sync_enabled'] = False
+        elif fence == 'row_off':
+            client.rows[ROW]['private_cloud_sync_enabled'] = False
+        else:
+            client.rows[ROW][fence] = True
+        return [], [], [SimpleNamespace(model_dump=lambda: {'id': 'new'})], True
+
+    monkeypatch.setattr(jobs, 'get_firestore_client', lambda: client)
+    monkeypatch.setattr(repair, 'projection_owner_gone', lambda *_: False)
+    monkeypatch.setattr(repair, 'discover', discover)
+    assert repair.rebuild('u', 'c') is expected
+    listed = [{'id': 'new'}] if expected is True else []
+    assert client.rows[ROW]['audio_files'] == listed
+    assert bool(client.transactions[-1].updates) is bool(listed)

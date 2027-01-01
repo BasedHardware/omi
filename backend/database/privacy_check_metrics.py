@@ -9,13 +9,14 @@ import inspect
 import logging
 import hashlib
 from dataclasses import dataclass, field
+from datetime import timedelta
 import threading
 import time
 
 from google.api_core import exceptions as google_errors
 from prometheus_client import Counter, Gauge, Histogram
 from config.plan_catalog import PlanType
-from database.batch_privacy_attempt import PrivacyAttempt, token_version
+from database.batch_privacy_attempt import PrivacyAttempt, token_version, transaction_snapshot
 from database.firestore_tier_context import current_tier
 from utils.async_tasks import create_named_task, drain_tasks, wait_for_event
 from utils.batch_pipeline.artifact_reads import ArtifactReadLimit
@@ -45,6 +46,16 @@ CALLS = Counter('privacy_check_calls_total', 'Privacy check calls including inva
 STATUS_SKIP = Counter(
     'omi_batch_pipeline_privacy_status_skips_total',
     'Content-free job-status polls that skip the batch privacy check',
+    ['path'],
+)
+DELETE_COMMITS = Counter(
+    'omi_conversation_delete_commits_total',
+    'Conversation deletes by commit path and outcome; refused lost every retry, recording_full left the cut owed, held changed nothing',
+    ['path', 'outcome'],
+)
+DELETE_CONFLICTS = Counter(
+    'omi_conversation_delete_conflicts_total',
+    'Repeated conversation delete transactions after contention',
     ['path'],
 )
 PURGE_COMPLETED = Counter(
@@ -92,6 +103,24 @@ POST_WINDOW_PENDING_OBSERVED_AT = Gauge(
     'Unix time of the last successful delayed erasure count by phase',
     ['phase'],
 )
+POST_WINDOW_FUTURE_STARTS = Gauge(
+    'omi_batch_pipeline_privacy_post_window_future_starts',
+    'Delayed erasure jobs with a start more than ten minutes in the future',
+)
+POST_WINDOW_FUTURE_STARTS.set(float('nan'))
+POST_WINDOW_FUTURE_STARTS_OBSERVED_AT = Gauge(
+    'omi_batch_pipeline_privacy_post_window_future_starts_observed_at_seconds',
+    'Unix time of the last successful count of delayed erasure jobs with future starts',
+)
+POST_WINDOW_OVERDUE = Gauge(
+    'omi_batch_pipeline_privacy_post_window_overdue_seconds',
+    'How far the oldest delayed conversation erasure is past its planned time, 0 when none is; '
+    'people under a legal hold are left out',
+)
+POST_WINDOW_OVERDUE_OBSERVED_AT = Gauge(
+    'omi_batch_pipeline_privacy_post_window_overdue_observed_at_seconds',
+    'Unix time at which this replica last measured the oldest delayed conversation erasure',
+)
 # Late-sweep readback (SCA-6348). The FSR leader's reconcile tick publishes these
 # with a paired observation time, so a stale replica's values can be excluded.
 POST_WINDOW_OUTCOMES = Counter(
@@ -135,6 +164,186 @@ POST_WINDOW_CENSUS_OBSERVED_AT = Gauge(
 )
 
 
+ORIGINAL_DECISIONS = Counter('omi_sync_original_cleanup_total', 'Archive cleanup decisions', ['outcome'])
+for _outcome in (
+    'opened',
+    'shared',
+    'erased',
+    'lookup_limit',
+    'incomplete',
+    'legacy',
+    'uncertain',
+    'file_retry',
+    'unknown_destination',
+):
+    ORIGINAL_DECISIONS.labels(_outcome)
+UNCERTAIN_FILES = Gauge(
+    'omi_sync_original_uncertain_files', 'Reviewed versions with uncertain lists and all known owners gone', ['state']
+)
+UNCERTAIN_AGE = Gauge('omi_sync_original_uncertain_oldest_seconds', 'Oldest such version in seconds', ['state'])
+ORIGINAL_STOCK = Gauge('omi_sync_original_cleanup_records', 'Archive cleanup records', ['state'])
+# Nearly every upload has found its conversations by then. An older record stays owed and counts as overdue.
+ORIGINAL_OPEN_LIMIT = 15 * 86400
+ORIGINAL_AGE = Gauge('omi_sync_original_cleanup_oldest_seconds', 'Oldest open archive cleanup age')
+# What an owner's delete still owes: ``waiting`` for the links of an original or for the end of the pause, ``held`` by a
+# legal hold, or ``unresolved`` when the owed source has no provable destination.
+ORIGINALS_OWED = Gauge('omi_sync_originals_owed_records', 'Archive obligations by review state', ['why'])
+ORIGINALS_OWED_AGE = Gauge('omi_sync_originals_owed_oldest_seconds', 'Oldest of them', ['why'])
+
+
+SESSION_AUDIO_PURGE_PASSES = Counter(
+    'omi_go_session_audio_purge_passes_total',
+    'Audio dispatcher passes by overdue work, scan failure, incomplete shared review or clear result',
+    ['result'],
+)
+for _result in ('clear', 'overdue', 'error', 'incomplete'):
+    SESSION_AUDIO_PURGE_PASSES.labels(_result)
+
+
+def withdraw_originals() -> None:
+    """Retire samples when another process owns the dispatcher."""
+    UNCERTAIN_FILES.clear()
+    UNCERTAIN_AGE.clear()
+    ORIGINALS_OWED.clear()
+    ORIGINALS_OWED_AGE.clear()
+
+
+def _merge_cleanup_unavailable() -> None:
+    # Publish invalid samples even in multiprocess mode. A failed read cannot clear the queue.
+    for gauge in (ORIGINALS_OWED_AGE, ORIGINALS_OWED):
+        gauge.labels('merge_cleanup').set(float('nan'))
+        gauge.labels('merge_owner_deleted').set(float('nan'))
+        gauge.labels('merge_result_missing').set(float('nan'))
+
+
+def observe_merge_cleanup(client, now) -> None:
+    """Only unfinished source reviews carry this timestamp. Read the initial review time independently of the next check."""
+    from database import conversation_finalization_schema as schema
+
+    def measure(field):
+        pending = client.collection(schema.FINALIZATION_JOBS_COLLECTION).order_by(field)
+        first = next(iter(pending.select([field]).limit(1).stream(timeout=5, retry=None)), None)
+        if first is None:
+            return 0, 0
+        age = max(0, (now - first.get(field)).total_seconds())
+        return age, pending.count().get(timeout=5, retry=None)[0][0].value
+
+    try:
+        all_work = measure(schema.MERGE_CLEANUP_OWED_AT)
+        deleted = measure(schema.MERGE_OWNER_DELETED_AT) if all_work[1] else (0, 0)
+        absent = measure(schema.MERGE_RESULT_MISSING_AT) if all_work[1] else (0, 0)
+        for reason, (age, count) in [
+            ('merge_cleanup', all_work),
+            ('merge_owner_deleted', deleted),
+            ('merge_result_missing', absent),
+        ]:
+            ORIGINALS_OWED_AGE.labels(reason).set(age)
+            ORIGINALS_OWED.labels(reason).set(count)
+    except Exception:
+        _merge_cleanup_unavailable()
+        logger.warning('event=merge_source_review outcome=census_failed')
+
+
+def observe_session_audio_overdue(collection, now) -> None:
+    # Imported here: this module loads with routers that never run the check.
+    from google.cloud.firestore_v1.base_query import FieldFilter
+
+    result = 'error'
+    try:
+        overdue = False
+        for field in ('overdue_at', 'original_overdue_at'):
+            late = collection.where(filter=FieldFilter(field, '<=', now)).limit(1)
+            overdue |= bool(list(late.stream(timeout=5, retry=None)))
+        active = collection.order_by('original_open')
+        oldest = next(iter(active.limit(1).stream(timeout=5, retry=None)), None)
+        age = (now - oldest.get('original_open')).total_seconds() if oldest else 0
+        ORIGINAL_AGE.set(max(0, age))
+        overdue |= age >= ORIGINAL_OPEN_LIMIT
+        shared = collection.where(filter=FieldFilter('last_outcome', '==', 'shared'))
+        for label, query in [('open', active), ('shared', shared)]:
+            ORIGINAL_STOCK.labels(label).set(query.count().get(timeout=5, retry=None)[0][0].value)
+        for why, field in [
+            ('waiting', 'original_open'),
+            ('held', 'original_held'),
+            ('unresolved', 'original_unresolved_at'),
+            ('merged', 'original_review_due_at'),
+        ]:
+            owed = collection.order_by(field)
+            first = next(iter(owed.limit(1).stream(timeout=5, retry=None)), None)
+            ORIGINALS_OWED_AGE.labels(why).set(max(0, (now - first.get(field)).total_seconds()) if first else 0)
+            ORIGINALS_OWED.labels(why).set(owed.count().get(timeout=5, retry=None)[0][0].value)
+        uncertain = collection.order_by('uncertain_oldest').limit(1)
+        first = next(iter(uncertain.stream(timeout=5, retry=None)), None)
+        count = (
+            collection.order_by('uncertain_count').sum('uncertain_count').get(timeout=5, retry=None)[0][0].value
+            if first
+            else 0
+        )
+        UNCERTAIN_FILES.labels('reviewed').set(count)
+        UNCERTAIN_AGE.labels('reviewed').set(
+            max(0, (now - first.get('uncertain_oldest')).total_seconds()) if first else 0
+        )
+        failed = collection.order_by('review_failed').limit(1)
+        if overdue:
+            result = 'overdue'
+        elif next(iter(failed.stream(timeout=5, retry=None)), None) is None:
+            incomplete = collection.order_by('review_incomplete').limit(1)
+            result = 'incomplete' if next(iter(incomplete.stream(timeout=5, retry=None)), None) else 'clear'
+    except Exception as error:  # noqa: BLE001 - a failed count is counted and must not stop the dispatch
+        logger.warning('session audio purge check unavailable error_type=%s', type(error).__name__)
+    SESSION_AUDIO_PURGE_PASSES.labels(result).inc()
+
+
+def observe_session_audio_scan_failure() -> None:
+    """Count a due-job scan that failed before the overdue check could run."""
+    _merge_cleanup_unavailable()
+    SESSION_AUDIO_PURGE_PASSES.labels('error').inc()
+
+
+ERASURE_PASSES = Counter(
+    'omi_sync_conversation_erasure_passes_total',
+    'Overdue erasure jobs by reason, or scans that are clear, held or failed',
+    ['result', 'reason'],
+)
+for _result in ('clear', 'overdue', 'held', 'error'):
+    ERASURE_PASSES.labels(_result, 'other')
+ERASURE_PASSES.labels('overdue', 'held_merge')
+ERASURE_PASSES.labels('overdue', 'hop_limit')
+# A runner starts within 15 minutes of a delete and tries again every 10. After three hours about 16 tries have failed.
+ERASURE_OVERDUE = timedelta(hours=3)
+_ERASURE_SCAN = 200
+
+
+def observe_erasures_overdue(collection, now) -> None:
+    """Count each overdue job by reason, or one scan if none is overdue. Age runs from ``accepted_at``, when the delete first owed the erasure or the cut."""
+    from google.cloud.firestore_v1.base_query import FieldFilter
+
+    result, reason = 'error', 'other'
+    try:
+        old = FieldFilter('accepted_at', '<=', now - ERASURE_OVERDUE)
+        rows = list(
+            collection.where(filter=old).order_by('accepted_at').limit(_ERASURE_SCAN).stream(timeout=5, retry=None)
+        )
+        outcomes = [(row.to_dict() or {}).get('last_outcome') for row in rows]
+        overdue = [outcome for outcome in outcomes if outcome != 'held']
+        if overdue:
+            for outcome in overdue:
+                reason = outcome if outcome in ('held_merge', 'hop_limit') else 'other'
+                ERASURE_PASSES.labels('overdue', reason).inc()
+            return
+        if len(rows) < _ERASURE_SCAN:  # Held ones that fill the scan could hide another.
+            result = 'held' if rows else 'clear'
+    except Exception as error:  # noqa: BLE001 - a failed count is counted and must not stop the dispatch
+        logger.warning('conversation erasure check unavailable error_type=%s', type(error).__name__)
+    ERASURE_PASSES.labels(result, reason).inc()
+
+
+def observe_erasure_scan_failure() -> None:
+    """Count a due-job scan that failed before the overdue check could run."""
+    _merge_cleanup_unavailable()
+    ERASURE_PASSES.labels('error', 'other').inc()
+
+
 def observe_post_window_pending(collection, schedule_field: str, phase: str) -> None:
     try:
         result = collection.order_by(schedule_field).count().get(timeout=5, retry=None)
@@ -146,6 +355,16 @@ def observe_post_window_pending(collection, schedule_field: str, phase: str) -> 
         POST_WINDOW_PENDING_OBSERVED_AT.labels(phase).set(time.time())
     except (google_errors.GoogleAPICallError, TimeoutError, IndexError, TypeError, ValueError, AttributeError) as error:
         logger.warning('delayed privacy backlog count unavailable phase=%s error_type=%s', phase, type(error).__name__)
+
+
+def observe_post_window_future_starts(count: int) -> None:
+    POST_WINDOW_FUTURE_STARTS.set(count)
+    POST_WINDOW_FUTURE_STARTS_OBSERVED_AT.set(time.time())
+
+
+def observe_post_window_overdue(seconds: float) -> None:
+    POST_WINDOW_OVERDUE.set(max(0.0, seconds))
+    POST_WINDOW_OVERDUE_OBSERVED_AT.set(time.time())
 
 
 ACCOUNT_AUTHORITY_WRITES = Counter(
@@ -191,6 +410,13 @@ NEGATIVE_LOOKUPS = Counter(
     'Token-certified NOT_FOUND lookup cache outcomes',
     ['collection', 'mode', 'result'],
 )
+# A clean first scrape must expose both rollback signals. These zeroes
+# establish counter coverage only, never a denominator of completed hits.
+for _collection in ('deleted_conversations', 'conversations'):
+    NEGATIVE_LOOKUPS.labels(_collection, 'shadow', 'mismatch')
+for _family_name in FAMILIES:
+    for _reason_name in ('stale_allow', 'stale_block', 'block_reason'):
+        DECISION_MISMATCH.labels(_family_name, _reason_name)
 TTL_BOUND_SECONDS = 60.0
 MEMO_INELIGIBLE = Counter(
     'privacy_memo_ineligible_total',
@@ -666,7 +892,11 @@ def negative_lookup(collection, mode, result):
             collection if collection in {'account_deletions', 'deleted_conversations', 'conversations'} else 'other'
         )
         mode = 'shadow' if mode == 'shadow' else 'enforce'
-        result = result if result in {'hit', 'miss', 'mismatch'} else 'miss'
+        result = (
+            result
+            if result in {'hit', 'miss', 'mismatch', 'guard_trip', 'guard_unconfirmed', 'guard_fault', 'guard_disabled'}
+            else 'miss'
+        )
         NEGATIVE_LOOKUPS.labels(collection, mode, result).inc()
     except Exception:
         pass
@@ -674,6 +904,14 @@ def negative_lookup(collection, mode, result):
 
 def read_snapshot(family, reference, *, read_budget=None, uid=None, **kwargs):
     """Count issued reads, including failures, without inspecting paths or payloads."""
+    if family == 'batch' and kwargs.get('transaction') is not None and 'field_paths' not in kwargs:
+        return transaction_snapshot(
+            reference, kwargs['transaction'], lambda: _issue_snapshot_read(family, reference, read_budget, uid, kwargs)
+        )
+    return _issue_snapshot_read(family, reference, read_budget, uid, kwargs)
+
+
+def _issue_snapshot_read(family, reference, read_budget, uid, kwargs):
     _count(family, 'reads')
     caller = _READ_CALLERS[_family(family)]
     caller_token = _READ_CALLER.set(caller)

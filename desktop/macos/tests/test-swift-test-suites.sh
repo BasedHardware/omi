@@ -84,6 +84,10 @@ cat >"$TMPDIR/bin/xcrun" <<'SH'
 set -euo pipefail
 
 echo "$*" >>"$FAKE_XCRUN_LOG"
+if [ "$*" = "swift --version" ]; then
+  echo "Apple Swift version ${FAKE_SWIFT_VERSION:-6.3.3} (fixture)"
+  exit 0
+fi
 # The runner batches suites into ONE invocation carrying a repeated `--filter`,
 # so this fixture must behave like SwiftPM: collect every filtered suite, and
 # let any one of them decide the invocation's verdict.
@@ -220,9 +224,18 @@ if [ -n "${FAKE_XCRUN_XCTEST_TIMING:-}" ] && [ "${#suites[@]}" -gt 0 ]; then
   echo "	 Executed 4 tests, with 0 failures (0 unexpected) in 0.400 (0.900) seconds"
 fi
 
+# A filter that matches nothing exits 0 and reports zero tests.
+if [ -n "${FAKE_XCRUN_EMPTY_SUITE:-}" ] && has_suite "$FAKE_XCRUN_EMPTY_SUITE"; then
+  echo "	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.000) seconds"
+  exit 0
+fi
+
 for filtered_suite in ${suites[@]+"${suites[@]}"}; do
   echo "$filtered_suite passed"
 done
+if [ "${#suites[@]}" -gt 0 ]; then
+  echo "	 Executed ${#suites[@]} tests, with 0 failures (0 unexpected) in 0.100 (0.200) seconds"
+fi
 SH
 chmod +x "$TMPDIR/bin/xcrun"
 
@@ -443,11 +456,19 @@ fi
 # A discovery set made entirely of serial suites still executes with one
 # effective worker and must not report the misleading zero-worker summary.
 export OMI_SWIFT_TEST_SERIAL_SUITES="ActionItemsFTSRepairTests AlphaTests APIClientRoutingTests AuthRefreshResilienceTests AuthTokenStorageTests BetaTests ChatDiscoverabilityTests PiMonoWiringTests"
+: >"$FAKE_XCRUN_SCRATCH_LOG"
 if "$RUNNER" >"$TMPDIR/all-serial-runner.out" 2>"$TMPDIR/all-serial-runner.err"; then
   fail "all-serial runner unexpectedly succeeded despite AlphaTests failure"
 fi
 if ! grep -q "Ran 9 Swift suites in isolation with 1 worker(s)," "$TMPDIR/all-serial-runner.out"; then
   fail "all-serial runner did not report one effective worker"
+fi
+if ! awk -F '\t' '
+  NR == 1 { scratch = $2 }
+  $2 != scratch || homes[$4]++ || temps[$5]++ { bad = 1 }
+  END { exit (bad || NR != 9) }
+' "$FAKE_XCRUN_SCRATCH_LOG"; then
+  fail "serial suites must reuse one SwiftPM scratch with separate runtime homes and temporary directories"
 fi
 export OMI_SWIFT_TEST_SERIAL_SUITES="AuthRefreshResilienceTests AuthTokenStorageTests"
 
@@ -565,6 +586,14 @@ fi
 green_invocations="$(grep -c "swift test" "$FAKE_XCRUN_LOG" | tr -d ' ')"
 if [ "$green_invocations" != "4" ]; then
   fail "green run used $green_invocations SwiftPM invocations, expected 1 batch + 3 sequential suites"
+fi
+
+# A green exit that executed no test must fail the suite it was meant to run.
+if FAKE_XCRUN_EMPTY_SUITE=BetaTests "$RUNNER" >"$TMPDIR/empty.out" 2>"$TMPDIR/empty.err"; then
+  fail "runner passed a suite that executed no tests"
+fi
+if ! grep -q "swift test exited 0 but executed no tests for: BetaTests" "$TMPDIR/empty.out" "$TMPDIR/empty.err"; then
+  fail "runner did not name the suite that executed no tests"
 fi
 
 # A batch gets the per-suite budget PLUS an allowance for every additional suite
@@ -1027,5 +1056,40 @@ if grep -q "FAILED slow-suite ratchet" "$TMPDIR/ratchet-exempt-runner.err"; then
 fi
 unset FAKE_XCRUN_SLOW_TIMING_SUITE OMI_SWIFT_TEST_SLOW_RATCHET_SECONDS OMI_SWIFT_TEST_CHANGED_FILES
 unset FAKE_XCRUN_XCTEST_TIMING OMI_SWIFT_TEST_SLOW_SUITES_FILE OMI_SWIFT_TEST_LANE
+
+# --- Swift-version test exclusions and the zero-test guard ---
+#
+# Package.swift leaves SiriIntentServiceTests.swift out of the test target below
+# Swift 6.4, so discovery must not select it there.
+cp -R "$TMPDIR/green-tests" "$TMPDIR/siri-tests"
+export OMI_SWIFT_TEST_DISCOVERY_ROOT="$TMPDIR/siri-tests"
+cat >"$TMPDIR/siri-tests/SiriIntentServiceTests.swift" <<'SWIFT'
+import XCTest
+final class SiriIntentServiceTests: XCTestCase {
+    func testOne() {}
+}
+SWIFT
+for swift_version in 6.3.3 6.4 6.4.4 6.10 7.0; do
+  : >"$FAKE_XCRUN_LOG"
+  if ! FAKE_SWIFT_VERSION="$swift_version" "$RUNNER" >"$TMPDIR/siri-runner.out" 2>"$TMPDIR/siri-runner.err"; then
+    fail "runner failed under Swift $swift_version"
+  fi
+  selected=0
+  grep -q -- "--filter SiriIntentServiceTests/" "$FAKE_XCRUN_LOG" && selected=1
+  expected=1
+  [ "$swift_version" = 6.3.3 ] && expected=0
+  if [ "$selected" != "$expected" ]; then
+    fail "Swift $swift_version: SiriIntentServiceTests selected=$selected, expected $expected"
+  fi
+done
+
+# A selected suite that runs no test still fails the run.
+if FAKE_SWIFT_VERSION=6.4 FAKE_XCRUN_EMPTY_SUITE=SiriIntentServiceTests \
+  OMI_SWIFT_TEST_SUITE_BATCH_SIZE=1 "$RUNNER" >"$TMPDIR/empty-runner.out" 2>"$TMPDIR/empty-runner.err"; then
+  fail "runner passed a selected suite that executed no tests"
+fi
+if ! grep -q "executed no tests for: SiriIntentServiceTests" "$TMPDIR/empty-runner.out"; then
+  fail "zero-test guard did not name the empty suite"
+fi
 
 echo "swift-test-suites tests passed"

@@ -15,7 +15,8 @@ abstract class Env {
     'OMI_FIREBASE_AUTH_EMULATOR_PORT',
     defaultValue: '9099',
   );
-  static late final EnvFields _instance;
+  // Not final: Try Again runs start-up, and so [init], a second time in the same process.
+  static late EnvFields _instance;
   static String? _apiBaseUrlOverride;
   static bool isTestFlight = false;
 
@@ -45,6 +46,18 @@ abstract class Env {
     // A replacement override is a new trust boundary. The hermetic journey
     // boot re-arms only after it has installed the fixture URL.
     _disarmDebugJourneyCredentialTrust();
+  }
+
+  /// The custody journal can send bearer credentials only to this build's
+  /// fixed authority. A local development phone must use its own Auth emulator.
+  static bool journalAuthority(String? base) {
+    if (base == null || hasApiBaseUrlOverride) return false;
+    final uri = Uri.tryParse(base);
+    if (uri == null || uri.userInfo.isNotEmpty || uri.hasQuery || uri.hasFragment || uri.path != '/') return false;
+    if (kLocalDevProfileBuild && F.env != Environment.prod) {
+      return base == _apiBaseUrlFromDefine && uri.host == firebaseAuthEmulatorHost && _isLocalDevelopmentApi(base);
+    }
+    return base == profile.defaultApiBaseUrl && uri.scheme == 'https';
   }
 
   static bool get hasApiBaseUrlOverride => _apiBaseUrlOverride != null;

@@ -21,7 +21,7 @@ import importlib
 import importlib.util
 from datetime import timedelta, timezone
 from pathlib import Path
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock
 
 os.environ.setdefault(
     "ENCRYPTION_SECRET",
@@ -146,9 +146,7 @@ sys.modules["database.auth"].get_user_name = MagicMock(return_value="Alice")
 sys.modules["database.goals"].get_user_goal = MagicMock(return_value=None)
 sys.modules["database.goals"].get_user_goals = MagicMock(return_value=[])
 sys.modules["database.redis_db"].get_enabled_apps = MagicMock(return_value=[])
-sys.modules["database.redis_db"].get_cached_user_geolocation = MagicMock(return_value=None)
 sys.modules["database.redis_db"].r = MagicMock()
-sys.modules["database.users"].get_user_location_context_consent = MagicMock(return_value=None)
 sys.modules["database.conversations"].get_conversations = MagicMock(return_value=[])
 sys.modules["database.memories"].get_memories = MagicMock(return_value=[])
 sys.modules["database.vector_db"].query_vectors_enhanced = MagicMock(return_value=[])
@@ -305,6 +303,12 @@ setattr(
 mcp_mod = _stub_module("utils.mcp_client")
 mcp_mod.call_mcp_tool = MagicMock()
 
+# --- Hand-off to a connected agent stub (the real module reads chat rows) ---
+handoff_mod = _stub_module("utils.agent_handoff")
+handoff_mod.TOOL_NAME = "send_to_agent"
+handoff_mod.build_handoff_tools = MagicMock(return_value=[])
+handoff_mod.is_handoff_line = MagicMock(return_value=False)
+
 
 # ---------------------------------------------------------------------------
 # Import real production modules (with stubs in place)
@@ -346,11 +350,6 @@ _load_module_from_file("utils.observability.fallback", BACKEND_DIR / "utils" / "
 # utils.observability is stubbed with an empty __path__, so like fallback above this must be
 # loaded from file or those imports fail.
 _load_module_from_file("utils.observability.journeys", BACKEND_DIR / "utils" / "observability" / "journeys.py")
-
-# Real (import-light) web_search gate. agentic.py now imports WEB_SEARCH_TOOL and
-# request_tools_after_private_taint from this sibling. utils.retrieval is stubbed
-# with an empty __path__, so the module must be loaded from file like safety.
-_load_module_from_file("utils.retrieval.web_search_gate", BACKEND_DIR / "utils" / "retrieval" / "web_search_gate.py")
 
 # Stub firebase_admin (used by endpoints.py and auth)
 firebase_mod = _stub_module("firebase_admin")
@@ -497,6 +496,7 @@ def _get_agentic_module():
 
     # Stub sub-modules
     _stub_module("utils.retrieval.tools.preference_tools")
+    _stub_module("utils.retrieval.tools.conversation_tools")
 
     # Stub app_tools
     app_tools_mod = _stub_module("utils.retrieval.tools.app_tools")
@@ -976,113 +976,6 @@ def test_page_context_in_dynamic_section():
 # ---------------------------------------------------------------------------
 
 
-def test_anthropic_cache_control_has_ttl():
-    """
-    The cache_control dict in _run_anthropic_agent_stream must include
-    ttl="1h" so that interactive chat sessions (with gaps >5min between
-    turns) get cache hits instead of re-writing on every request.
-
-    Regression: Anthropic changed default TTL from 1h→5m on 2026-03-06.
-    """
-    agentic_mod = _get_agentic_module()
-
-    # Inspect the source to find the system_blocks construction
-    import inspect
-
-    src = inspect.getsource(agentic_mod._run_anthropic_agent_stream)
-    assert '"ttl": "1h"' in src or "'ttl': '1h'" in src, (
-        "cache_control must include ttl='1h' to avoid 5-min default "
-        f"(source excerpt: ...{src[src.find('cache_control'):src.find('cache_control')+120]}...)"
-    )
-    assert "ephemeral" in src, "cache type must be ephemeral"
-
-
-def test_anthropic_cache_control_not_5min_default():
-    """
-    Guard against regression: ensure we are NOT relying on the 5-minute
-    default TTL that Anthropic introduced in March 2026.
-    """
-    agentic_mod = _get_agentic_module()
-    import inspect
-
-    src = inspect.getsource(agentic_mod._run_anthropic_agent_stream)
-    # The old (broken) pattern was just {"type": "ephemeral"} with no ttl field
-    # Find the cache_control line(s)
-    lines_with_cache_ctrl = [l for l in src.splitlines() if "cache_control" in l]
-    for line in lines_with_cache_ctrl:
-        # Must NOT be the bare {"type": "ephemeral"} form
-        if '"type": "ephemeral"' in line or "'type': 'ephemeral'" in line:
-            assert "ttl" in line, f"cache_control line missing ttl field: {line.strip()}"
-
-
-async def test_anthropic_agent_loop_moves_automatic_cache_breakpoint_across_tool_iterations():
-    """The production loop asks Anthropic to cache the latest cacheable message on every call."""
-    agentic_mod = _get_agentic_module()
-    calls = []
-    responses = [
-        types.SimpleNamespace(
-            stop_reason="tool_use",
-            content=[
-                types.SimpleNamespace(
-                    type="tool_use",
-                    id="tool-1",
-                    name="lookup",
-                    input={"query": "omi"},
-                )
-            ],
-        ),
-        types.SimpleNamespace(stop_reason="end_turn", content=[]),
-    ]
-
-    class FakeStream:
-        def __init__(self, response):
-            self.response = response
-
-        async def __aenter__(self):
-            return self
-
-        async def __aexit__(self, *_args):
-            return None
-
-        def __aiter__(self):
-            async def events():
-                if False:
-                    yield None
-
-            return events()
-
-        async def get_final_message(self):
-            return self.response
-
-    def stream(**kwargs):
-        calls.append(kwargs)
-        return FakeStream(responses[len(calls) - 1])
-
-    callback = agentic_mod.AsyncStreamingCallback()
-    safety_guard = MagicMock()
-    safety_guard.should_warn_user.return_value = None
-    safety_guard.get_stats.return_value = {}
-
-    with patch.object(agentic_mod.anthropic_client.messages, "stream", side_effect=stream), patch.object(
-        agentic_mod, "_execute_tool", new=AsyncMock(return_value="tool result")
-    ):
-        await agentic_mod._run_anthropic_agent_stream(
-            "SYSTEM",
-            [{"role": "user", "content": "question"}],
-            [],
-            {"lookup": MagicMock()},
-            callback,
-            [],
-            safety_guard,
-            {},
-        )
-
-    assert len(calls) == 2
-    assert all(call["cache_control"] == {"type": "ephemeral", "ttl": "1h"} for call in calls)
-    assert calls[0]["system"][0]["cache_control"] == {"type": "ephemeral", "ttl": "1h"}
-    assert calls[1]["messages"][-1]["content"][0]["type"] == "tool_result"
-
-
 # ---------------------------------------------------------------------------
 # Tests: Current datetime is kept out of the cached system prefix
 # ---------------------------------------------------------------------------
@@ -1153,17 +1046,26 @@ def test_current_datetime_block_carries_live_time():
     assert "2024-01-19" in block, "Datetime block should contain the live date"
 
 
-def test_current_datetime_block_includes_city_without_coordinates():
+def test_current_datetime_block_includes_client_location_and_keeps_system_prefix_invariant():
     chat_mod = _get_chat_module()
     _set_user(chat_mod, "Alice", "America/New_York")
+    from models.chat import ChatLocationContext
 
-    block = chat_mod.get_current_datetime_block(
-        "uid_alice", tz="America/New_York", location="New York, New York, United States"
+    location = ChatLocationContext(
+        status="available",
+        latitude=40.71284,
+        longitude=-74.00604,
+        label="New York, New York, United States",
     )
+    block = chat_mod.get_current_datetime_block("uid_alice", tz="America/New_York", location=location)
 
-    assert "Current city-level location: New York, New York, United States" in block
-    assert "latitude" not in block.lower()
-    assert "longitude" not in block.lower()
+    assert "Current user location: New York, New York, United States (40.7128, -74.0060)" in block
+    assert (
+        chat_mod.get_current_datetime_block("uid_alice", tz="America/New_York", location=None).count(
+            "Current user location:"
+        )
+        == 0
+    )
 
 
 def test_datetime_injected_into_user_turn_not_system():

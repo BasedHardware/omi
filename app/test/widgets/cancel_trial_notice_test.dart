@@ -40,9 +40,7 @@ UserSubscriptionResponse _response(Subscription sub) => UserSubscriptionResponse
       transcriptionSecondsUsed: 0,
       transcriptionSecondsLimit: 0,
       wordsTranscribedUsed: 0,
-      wordsTranscribedLimit: 0,
       insightsGainedUsed: 0,
-      insightsGainedLimit: 0,
     );
 
 int _at(Duration fromNow) => DateTime.now().add(fromNow).millisecondsSinceEpoch ~/ 1000;
@@ -229,8 +227,10 @@ void main() {
 
     await tester.tap(_button(l10n.cancelSubscription));
     await tester.pumpAndSettle();
-    expect(find.widgetWithText(SnackBarAction, l10n.tryAgain), findsOneWidget);
-    await tester.tap(find.widgetWithText(SnackBarAction, l10n.tryAgain));
+    // The failure is a line above the buttons, never a toast over them: Cancel Subscription is the retry.
+    expect(find.text(l10n.anErrorOccurredTryAgain), findsOneWidget);
+    expect(find.byType(SnackBar), findsNothing);
+    await tester.tap(_button(l10n.cancelSubscription));
     await tester.pumpAndSettle();
 
     expect(await result, isTrue);

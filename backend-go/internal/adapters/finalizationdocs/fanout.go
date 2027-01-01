@@ -152,6 +152,7 @@ func fanoutSnapshot(row document) finalization.Conversation {
 		Status: rules.Completed, JobID: field[string](row, "finalization_job_id"),
 		Revision: field[int64](row, "finalization_revision"), SyncRevision: field[int64](row, "sync_content_revision"),
 		AppPlatform: field[string](row, "client_platform"), RecordingLayer: field[bool](row, "recording") || field[bool](row, "v3_derived"),
+		Historical:       field[string](row, "processing_tier") == "historical",
 		NoDerivedEffects: field[bool](row, "terminal_no_derived_effects") || suppressMinimumEffects(row),
 		UntrustedCapture: field[string](row, "capture_time_trust") == "untrusted",
 		Notes:            finalization.Notes{Title: field[string](structured, "title"), Overview: field[string](structured, "overview")},
@@ -272,7 +273,7 @@ func boundConversation(tx *docstore.Tx, claim finalization.Claim) boundSnapshot 
 	if claim.Intent.FoldedSync() {
 		id = foldedJobID(row, field[map[string]any](row, foldedCustodyField))
 	}
-	if field[bool](row, "deleted") || field[bool](row, "is_deleted") ||
+	if docstore.ConversationDeletionFlag(row) ||
 		(field[bool](row, "discarded") && !ownedDiscard) || field[bool](row, "is_locked") || field[string](row, "data_protection_level") == "private" ||
 		id != claim.Intent.JobID || field[int64](row, "finalization_revision") != claim.Intent.Revision {
 		return boundSnapshot{ref: ref}
@@ -281,7 +282,7 @@ func boundConversation(tx *docstore.Tx, claim finalization.Claim) boundSnapshot 
 }
 
 func conversationTombstoned(tx *docstore.Tx, ref finalization.Ref) (bool, error) {
-	tombstone, err := docstore.Doc("users", ref.Owner, "deleted_conversations", ref.ID)
+	tombstone, err := docstore.Doc("users", ref.Owner, docstore.ConversationTombstones, ref.ID)
 	if err != nil {
 		return false, err
 	}

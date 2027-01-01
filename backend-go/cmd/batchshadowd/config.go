@@ -199,10 +199,10 @@ func (c *config) readLimits(lookup lookupEnv) error {
 		}
 		limit.set(n)
 	}
-	// Each poll reads one deletion marker per owner before any budgeted work.
+	// The startup pass and each subsequent poll read one deletion marker per owner before any budgeted work.
 	// Those fixed reads for a full cohort may use at most half the daily cap,
 	// so the rest of the budget is left for ledger and owner-tail reads.
-	if fixed := maxCohort * int(24*time.Hour/c.poll); 2*fixed > c.readsPerDay {
+	if fixed := maxCohort * (1 + int(24*time.Hour/c.poll)); 2*fixed > c.readsPerDay {
 		return fmt.Errorf("BATCH_SHADOW_POLL_SECONDS=%d needs %d deletion-marker reads/day for %d owners, over half of BATCH_SHADOW_FIRESTORE_READS_PER_DAY=%d",
 			int(c.poll/time.Second), fixed, maxCohort, c.readsPerDay)
 	}

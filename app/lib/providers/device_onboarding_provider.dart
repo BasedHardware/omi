@@ -4,6 +4,7 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 
 import 'package:omi/backend/preferences.dart';
+import 'package:omi/services/capture/pendant_button_mapping.dart';
 
 enum PowerCycleSubState { waitingForOff, deviceOff, waitingForReconnect, reconnected }
 
@@ -39,7 +40,11 @@ class DeviceOnboardingProvider extends ChangeNotifier {
   // Step 2: Power cycle
   PowerCycleSubState powerCycleState = PowerCycleSubState.waitingForOff;
 
-  // Step 3: Double press config
+  // Both screens share step 4 so the existing tutorial funnel stays comparable.
+  String? recordingChoiceDeviceId;
+  bool choosingRecording = false;
+  bool onDemand = false;
+
   int selectedDoubleTapAction = -1; // -1 = none selected
   int doublePressCount = 0;
   bool showSingleTapHint = false;
@@ -68,6 +73,9 @@ class DeviceOnboardingProvider extends ChangeNotifier {
     questionFailed = false;
     selectedVoiceResponseMode = null;
     powerCycleState = PowerCycleSubState.waitingForOff;
+    recordingChoiceDeviceId = null;
+    choosingRecording = false;
+    onDemand = false;
     selectedDoubleTapAction = -1;
     doublePressCount = 0;
     showSingleTapHint = false;
@@ -89,6 +97,7 @@ class DeviceOnboardingProvider extends ChangeNotifier {
     reviewingFromSummary = currentStep == allSetStep;
     _questionAttempt++;
     currentStep = step;
+    if (step == doublePressStep) choosingRecording = recordingChoiceDeviceId != null;
     notifyListeners();
   }
 
@@ -131,7 +140,7 @@ class DeviceOnboardingProvider extends ChangeNotifier {
         // Button events not used for power cycle — we detect disconnect/reconnect instead
         break;
       case doublePressStep:
-        _handleStep3Button(buttonState);
+        if (!choosingRecording) _handleStep3Button(buttonState);
         break;
     }
   }
@@ -244,6 +253,19 @@ class DeviceOnboardingProvider extends ChangeNotifier {
 
   // --- Step 3: Double press config ---
 
+  void recordingChoiceConfirmed({required bool manual}) {
+    onDemand = manual;
+    choosingRecording = false;
+    showSingleTapHint = false;
+    doublePressCount = 0;
+    selectedDoubleTapAction = manual ? 1 : -1;
+    if (manual) {
+      returnToSummary();
+    } else {
+      notifyListeners();
+    }
+  }
+
   void selectDoubleTapAction(int action) {
     selectedDoubleTapAction = action;
     doublePressCount = 0;
@@ -260,8 +282,12 @@ class DeviceOnboardingProvider extends ChangeNotifier {
     if (selectedDoubleTapAction == -1) return; // no option selected yet
     showSingleTapHint = false;
     doublePressCount++;
-    // Save the selected action
-    SharedPreferencesUtil().doubleTapAction = selectedDoubleTapAction;
+    // Save the selected onboarding double-tap action with single-tap Ask Omi.
+    final action = PendantButtonAction.fromCode(
+      selectedDoubleTapAction,
+      fallback: PendantButtonAction.muteUnmute,
+    );
+    unawaited(SharedPreferencesUtil().savePendantButtonMapping(PendantButtonMapping.standard(doubleTap: action)));
     notifyListeners();
   }
 

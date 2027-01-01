@@ -11,6 +11,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/finalization"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
+	"github.com/BasedHardware/omi/backend-go/internal/queue/queuetest"
 )
 
 func TestFoldedBindParksOnlyItsEnrolledWake(t *testing.T) {
@@ -39,7 +40,7 @@ func TestFoldedBindParksOnlyItsEnrolledWake(t *testing.T) {
 			if name != "legacy" {
 				req.OutboxSnapshot = finalization.OutboxSnapshot{UpdateTime: seen.UpdateTime, DueAt: 2000}
 			}
-			scope := queue.AdmittingForTest(t, req.Ref.Owner)
+			scope := queuetest.Admitting(t, req.Ref.Owner)
 			if _, err := store.AdmitFoldedSync(t.Context(), scope, req, func(finalization.Intent, bool) error {
 				return queue.ErrState
 			}); !errors.Is(err, queue.ErrState) {

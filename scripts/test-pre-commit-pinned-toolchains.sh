@@ -212,7 +212,7 @@ expect_refusal() {
     cat "$out" >&2
     exit 1
   fi
-  if ! grep -q "mismatch\|refus\|unresolved" "$out"; then
+  if ! grep -qi "mismatch\|refus\|unresolved" "$out"; then
     echo "FAIL: $label — refusal message is not actionable" >&2
     cat "$out" >&2
     exit 1
@@ -319,6 +319,9 @@ printf 'let resolved = 1\n' >"$REPO/desktop/macos/Desktop/Resolved.swift"
 printf 'void incoming() {  }\n' >"$REPO/app/lib/incoming.dart"
 printf 'void resolved() {  }\n' >"$REPO/app/lib/resolved.dart"
 printf 'const incoming = {x:1}\n' >"$REPO/web/frontend/src/incoming.ts"
+mkdir -p "$REPO/omi/firmware" "$REPO/app/lib/bulk"
+printf 'int  incoming ;\n' >"$REPO/omi/firmware/incoming.c"
+for n in $(seq 1 60); do printf 'void f%s() {  }\n' "$n" >"$REPO/app/lib/bulk/f$n.dart"; done
 git -C "$REPO" add -A
 git -C "$REPO" commit -qm incoming
 git -C "$REPO" checkout -q -
@@ -329,8 +332,24 @@ git -C "$REPO" merge -q --no-commit --no-ff incoming >/dev/null 2>&1
 printf 'void resolved() {   }\n' >"$REPO/app/lib/resolved.dart"
 git -C "$REPO" add app/lib/resolved.dart
 rm -rf "$REPO/web/frontend/node_modules"
-# Unchanged incoming Swift must not require the unavailable macOS toolchain.
+# Unchanged incoming Swift and firmware C must not require their unavailable toolchains.
+printf '#!/bin/sh\necho clang-format version 99.0.0\n' >"$STUBS/clang-format"
+# The hook's git calls must not grow with the number of incoming files: one process
+# per file made merges of main take 15-35 minutes.
+cat >"$STUBS/git" <<STUB
+#!/bin/sh
+echo call >>"$TMPDIR/git-calls"
+exec "$(command -v git)" "\$@"
+STUB
+chmod +x "$STUBS/clang-format" "$STUBS/git"
 run_hook >/dev/null
+rm "$STUBS/git"
+git_calls=$(wc -l <"$TMPDIR/git-calls")
+if [ "$git_calls" -gt 40 ]; then
+  echo "FAIL: pre-commit ran git $git_calls times for a merge of 60+ incoming files" >&2
+  exit 1
+fi
+test "$(cat "$REPO/omi/firmware/incoming.c")" = "int  incoming ;"
 test "$(cat "$REPO/desktop/macos/Desktop/Incoming.swift")" = "let incoming = 1"
 printf 'let resolved = 2\n' >"$REPO/desktop/macos/Desktop/Resolved.swift"
 git -C "$REPO" add desktop/macos/Desktop/Resolved.swift
@@ -348,6 +367,18 @@ test "$(git -C "$REPO" show :desktop/macos/Desktop/Resolved.swift)" = "SWIFT_FOR
 test "$(cat "$REPO/app/lib/incoming.dart")" = "void incoming() {  }"
 test "$(cat "$REPO/web/frontend/src/incoming.ts")" = "const incoming = {x:1}"
 grep -q 'DART_FORMATTED' "$REPO/app/lib/resolved.dart"
+# The branch's own firmware edit in a merge still needs the pinned clang-format.
+printf 'int  mine ;\n' >"$REPO/omi/firmware/mine.c"
+git -C "$REPO" add omi/firmware/mine.c
+expect_refusal "own firmware edit in a merge with the wrong clang-format"
+rm "$STUBS/clang-format"
+git -C "$REPO" rm -q -f omi/firmware/mine.c
+# A leftover marker in any staged file still stops the commit, whatever its name.
+printf 'ok\n' >"$REPO/clean.txt"
+printf 'a\n<<<<<<< HEAD\nb\n>>>>>>> main\n' >"$REPO/app/lib/[id] page.txt"
+git -C "$REPO" add clean.txt "app/lib/[id] page.txt"
+expect_refusal "conflict marker in a staged file"
+git -C "$REPO" rm -q -f clean.txt "app/lib/[id] page.txt"
 git -C "$REPO" merge --abort
 git -C "$REPO" branch -q -D incoming
 

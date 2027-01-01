@@ -35,21 +35,16 @@ from fastapi.testclient import TestClient
 
 PLUGINS = Path(__file__).resolve().parent
 REPO = PLUGINS.parent
-REFERENCE = PLUGINS / "omi-twitter-chat-tools-app" / "omi_plugin_auth.py"
+REFERENCE = PLUGINS / "omi-slack-app" / "omi_plugin_auth.py"
 APP_ID = "synthetic-plugin-app"
 BASE = "https://plugin.example.invalid"
 UID = "user-a"
 OTHER = "user-b"
 
 BOUND_APPS = {
-    "omi-twitter-chat-tools-app",
     "omi-slack-app",
-    "omi-google-calendar-app",
     "omi-notion-app",
     "omi-dropbox-app",
-    "omi-linear-app",
-    "omi-whoop-app",
-    "omi-hive-app",
     "omi-clickup-app",
 }
 
@@ -407,59 +402,32 @@ def test_oauth_state_is_random_and_bound_to_the_starting_browser():
 # (method, path, extra fields) of browser writes that must require the signed-in session.
 # The account and extra fields are sent both as query parameters and as form fields.
 SESSION_ROUTES = {
-    "omi-twitter-chat-tools-app": [("POST", "/disconnect", {})],
-    "omi-google-calendar-app": [
-        ("POST", "/disconnect", {}),
-        ("POST", "/update-calendar", {"calendar_id": "primary"}),
-    ],
-    "omi-hive-app": [
-        ("POST", "/disconnect", {}),
-        ("POST", "/settings/api-key", {"api_key": "synthetic"}),
-        ("POST", "/settings/default-project", {"project_id": "p", "project_name": "P"}),
-    ],
-    "omi-linear-app": [
-        ("POST", "/disconnect", {}),
-        ("POST", "/settings/default-team", {"team_id": "t", "team_name": "T"}),
-    ],
     "omi-dropbox-app": [
         ("POST", "/disconnect", {}),
         ("POST", "/settings", {"folder_name": "Omi"}),
     ],
     "omi-notion-app": [("POST", "/disconnect", {})],
-    "omi-whoop-app": [("POST", "/disconnect", {})],
 }
 # GET pages that render per-account settings or start OAuth.
 PAGE_ROUTES = {
     "omi-slack-app": ["/", "/auth"],
     "omi-clickup-app": ["/", "/auth"],
-    "omi-twitter-chat-tools-app": ["/", "/auth/twitter"],
-    "omi-google-calendar-app": ["/", "/auth/google"],
-    "omi-hive-app": ["/"],
-    "omi-linear-app": ["/", "/auth/linear"],
     "omi-dropbox-app": ["/", "/auth/dropbox"],
     "omi-notion-app": ["/", "/auth/notion"],
-    "omi-whoop-app": ["/", "/auth/whoop"],
 }
 # Setup-status routes (the app's setup_completed_url).
 STATUS_ROUTES = {
-    "omi-twitter-chat-tools-app": "/setup/twitter",
     "omi-slack-app": "/setup-completed",
     "omi-clickup-app": "/setup-completed",
-    "omi-google-calendar-app": "/setup/google",
-    "omi-hive-app": "/setup/hive",
-    "omi-linear-app": "/setup/linear",
     "omi-dropbox-app": "/setup/dropbox",
     "omi-notion-app": "/setup/notion",
-    "omi-whoop-app": "/setup/whoop",
 }
 # OAuth callback paths.
 CALLBACKS = {
-    "omi-twitter-chat-tools-app": "/auth/twitter/callback",
-    "omi-google-calendar-app": "/auth/google/callback",
-    "omi-linear-app": "/auth/linear/callback",
+    "omi-slack-app": "/auth/callback",
+    "omi-clickup-app": "/auth/callback",
     "omi-dropbox-app": "/auth/dropbox/callback",
     "omi-notion-app": "/auth/notion/callback",
-    "omi-whoop-app": "/auth/whoop/callback",
 }
 # Backend webhooks keyed by the uid query value: path -> raw body?
 WEBHOOKS = {
@@ -512,7 +480,7 @@ class _StubFinder:
 # Provider client settings read at import time; values are inert placeholders.
 PROVIDER_ENV = {
     f"{provider}_{suffix}": "synthetic"
-    for provider in ("TWITTER", "GOOGLE", "NOTION", "DROPBOX", "LINEAR", "WHOOP", "SLACK", "CLICKUP")
+    for provider in ("NOTION", "DROPBOX", "SLACK", "CLICKUP")
     for suffix in ("CLIENT_ID", "CLIENT_SECRET", "APP_KEY", "APP_SECRET")
 }
 
@@ -693,3 +661,74 @@ def test_oauth_callback_takes_the_account_from_the_starting_browser(bound_app):
     for state in (UID, f"{UID}:abc", "random-state"):
         response = client.get(path, params={"code": "c", "state": state})
         assert 400 <= response.status_code < 500, (name, state, response.status_code)
+
+
+# ---------------------------------------------------------------------------
+# Full OAuth round trip on apps whose provider client is a module global
+# ---------------------------------------------------------------------------
+
+# app -> (client attribute, provider responses for a successful callback)
+OAUTH_FLOWS = {
+    "omi-slack-app": (
+        "slack_client",
+        {
+            "exchange_code_for_token": {"access_token": "provider-token", "team_id": "T1", "team_name": "Team"},
+            "list_channels": [],
+        },
+    ),
+    "omi-clickup-app": (
+        "clickup_client",
+        {"exchange_code_for_token": {"access_token": "provider-token"}, "get_authorized_user": {"id": 7}, "get_workspaces": []},
+    ),
+}
+
+
+@pytest.fixture(params=sorted(OAUTH_FLOWS))
+def oauth_flow(request, monkeypatch):
+    name = request.param
+    attr, replies = OAUTH_FLOWS[name]
+    module, app_auth = _load_app(name)
+    # Each app's own settings-cookie module is stubbed by the loader; give it inert values.
+    monkeypatch.setattr(module, "COOKIE_NAME", "legacy_settings")
+    monkeypatch.setattr(module, "session_value", lambda uid: "legacy")
+    monkeypatch.setattr(module, "session_matches", lambda request, uid: False)
+    client = getattr(module, attr)
+    monkeypatch.setattr(
+        client, "get_authorization_url", lambda redirect_uri, state: f"https://provider.invalid/authorize?state={state}"
+    )
+    for method, value in replies.items():
+        monkeypatch.setattr(client, method, mock.MagicMock(return_value=value))
+    storage = mock.MagicMock()
+    storage.get_user.return_value = None
+    monkeypatch.setattr(module, "SimpleUserStorage", storage)
+    return name, module, app_auth, client, storage
+
+
+def _start(module, uid=UID):
+    browser = TestClient(module.app, base_url="https://testserver", follow_redirects=False)
+    started = browser.get("/auth", params={"uid": uid, "omi_token": _launch_token("/auth", uid)})
+    assert started.status_code in (302, 303, 307), started.status_code
+    state = parse_qs(urlsplit(started.headers["location"]).query)["state"][0]
+    return browser, state
+
+
+def test_oauth_round_trip_binds_the_starting_browser_account(oauth_flow):
+    name, module, app_auth, client, storage = oauth_flow
+    browser, state = _start(module)
+    assert UID not in state and len(state) >= 32, name
+    finished = browser.get("/auth/callback", params={"code": "c", "state": state})
+    assert finished.status_code == 200, (name, finished.status_code, finished.text)
+    storage.save_user.assert_called_once()
+    assert storage.save_user.call_args.kwargs["uid"] == UID, name
+    assert app_auth.STATE_COOKIE not in browser.cookies, name
+
+
+def test_oauth_callback_in_another_browser_is_rejected(oauth_flow):
+    name, module, app_auth, client, storage = oauth_flow
+    _, victim_state = _start(module, UID)
+    attacker, _ = _start(module, OTHER)
+    for browser in (TestClient(module.app, base_url="https://testserver", follow_redirects=False), attacker):
+        response = browser.get("/auth/callback", params={"code": "c", "state": victim_state})
+        assert response.status_code == 400, (name, response.status_code)
+    client.exchange_code_for_token.assert_not_called()
+    storage.save_user.assert_not_called()

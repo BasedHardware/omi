@@ -5,7 +5,8 @@ from uuid import UUID
 from unittest.mock import Mock
 
 import pytest
-from fastapi import BackgroundTasks
+from fastapi import BackgroundTasks, FastAPI
+from fastapi.testclient import TestClient
 
 from config.plan_catalog import RECOGNIZED_STRIPE_PRICE_PLAN_TYPES
 from database import redis_db, stripe_event_ledger
@@ -370,7 +371,7 @@ def recovery_lane(monkeypatch):
         state.calls.append(('write', uid))
         state.current = Subscription.model_validate(payload)
 
-    def retrieve_invoice(invoice_id):
+    def retrieve_invoice(invoice_id, **options):
         state.calls.append(('invoice', invoice_id))
         if state.invoice_error:
             raise state.invoice_error
@@ -405,6 +406,8 @@ def recovery_lane(monkeypatch):
     monkeypatch.setattr(payment, 'set_credits_invalidation_signal', lambda uid: None)
     monkeypatch.setattr(payment, 'funded_processing_enabled', lambda uid: False)
     monkeypatch.setattr(payment.stripe.Invoice, 'retrieve', retrieve_invoice)
+    state.graces = []
+    monkeypatch.setattr(payment.cloud_admission_grace, 'stamp', lambda *args: state.graces.append(args))
     monkeypatch.setattr(payment, 'claim_payment_recovery_notification', claim)
 
     def add_pending(*args):
@@ -429,10 +432,45 @@ def recovery_lane(monkeypatch):
     return state
 
 
+@pytest.mark.parametrize(
+    'outcome',
+    [
+        'accepted',
+        'deferred',
+        'deleting',
+        'duplicate',
+        'undelivered',
+        'ineligible',
+        'not_owner',
+        'unavailable',
+        'unknown_zone',
+    ],
+)
+def test_monthly_authentication_reserves_or_preserves_decline(recovery_lane, monkeypatch, outcome):
+    recovery_lane.invoice['payment_intent'] = {'status': 'requires_action'}
+    routed = []
+
+    async def recover(invoice_id, explicit, guard):
+        routed.append((invoice_id, explicit, guard))
+        return outcome
+
+    monkeypatch.setattr(payment.payment_action_recovery, 'handle', recover)
+    tasks = BackgroundTasks()
+    asyncio.run(payment._handle_stripe_event(_recovery_event(), tasks))
+    asyncio.run(tasks())
+    assert routed == [('in-recovery', False, payment._deletion_webhook_blocks_entitlement)]
+    if outcome in ('unavailable', 'unknown_zone'):
+        assert recovery_lane.claims == {('user-fixture', 'in-recovery')}
+        assert [row['title'] for row in recovery_lane.notifications] == ['Payment declined']
+    else:
+        assert not recovery_lane.claims and not recovery_lane.notifications
+
+
 def test_payment_recovery_push_defaults_on_and_is_scheduled_after_persistence(recovery_lane):
     async def run():
         tasks = BackgroundTasks()
         await payment._handle_stripe_event(_recovery_event(), tasks)
+        assert recovery_lane.graces == []
         assert recovery_lane.calls == [
             ('write', 'user-fixture'),
             ('invoice', 'in-recovery'),
@@ -451,6 +489,21 @@ def test_payment_recovery_push_defaults_on_and_is_scheduled_after_persistence(re
         ]
 
     asyncio.run(run())
+
+
+@pytest.mark.parametrize('schedule, pushes', [('sched-fixture', 1), (None, 0)])
+def test_declined_scheduled_switch_sends_the_renewal_push(recovery_lane, schedule, pushes):
+    recovery_lane.invoice['billing_reason'] = 'subscription_update'
+    event = _recovery_event()
+    event['data']['object']['schedule'] = schedule
+
+    async def run():
+        tasks = BackgroundTasks()
+        await payment._handle_stripe_event(event, tasks)
+        await tasks()
+
+    asyncio.run(run())
+    assert [push['title'] for push in recovery_lane.notifications] == ['Payment declined'] * pushes
 
 
 def test_payment_recovery_push_off_preserves_persistence_without_invoice_retrieval(recovery_lane, monkeypatch):
@@ -510,6 +563,7 @@ def test_failed_persistence_schedules_no_recovery_push(recovery_lane):
         tasks = BackgroundTasks()
         with pytest.raises(RuntimeError, match='fixture persistence failure'):
             await payment._handle_stripe_event(_recovery_event(), tasks)
+        assert recovery_lane.graces == []
         assert recovery_lane.calls == []
         await tasks()
         assert recovery_lane.notifications == []
@@ -524,6 +578,7 @@ def test_invoice_failure_after_persistence_remains_retryable(recovery_lane):
         tasks = BackgroundTasks()
         with pytest.raises(RuntimeError, match='fixture invoice failure'):
             await payment._handle_stripe_event(_recovery_event(), tasks)
+        assert recovery_lane.graces == []
         assert recovery_lane.calls == [('write', 'user-fixture'), ('invoice', 'in-recovery')]
         await tasks()
         assert recovery_lane.notifications == []
@@ -540,7 +595,8 @@ def test_payment_recovery_claim_uses_atomic_bounded_redis_marker(monkeypatch):
     assert payment.claim_payment_recovery_notification('user-fixture', 'in-recovery') is False
     assert len(client.set.call_args_list) == 2
     for invocation in client.set.call_args_list:
-        assert invocation.args == ('users:user-fixture:payment_recovery_notification:in-recovery', '1')
+        key, _token = invocation.args
+        assert key == 'users:user-fixture:payment_recovery_notification:in-recovery'
         assert invocation.kwargs == {
             'nx': True,
             'ex': redis_db.PAYMENT_RECOVERY_NOTIFICATION_TTL_SECONDS,
@@ -762,20 +818,22 @@ def test_trial_decline_push_is_off_by_default_and_for_unreadable_values(trial_la
     asyncio.run(run())
 
 
-def test_trial_decline_push_off_reads_nothing_when_the_renewal_push_is_off(trial_lane, monkeypatch):
+def test_trial_decline_stamps_grace_even_with_both_pushes_off(trial_lane, monkeypatch):
     monkeypatch.setenv('PAYMENT_RECOVERY_NOTIFICATION_ENABLED', 'off')
 
     async def run():
         tasks = BackgroundTasks()
         await payment._handle_stripe_event(_trial_decline_event(), tasks)
         await tasks()
-        assert trial_lane.calls == [('write', 'user-fixture')]
+        assert trial_lane.calls == [('write', 'user-fixture'), ('invoice', 'in-recovery')]
+        assert trial_lane.graces == [('user-fixture', 'in-recovery', 1758700800)]
         assert trial_lane.notifications == []
 
     asyncio.run(run())
 
 
 def test_trial_decline_dry_run_claims_and_sends_nothing(trial_lane, monkeypatch, caplog):
+    trial_lane.invoice['payment_intent'] = {'status': 'requires_action'}
     monkeypatch.setenv('TRIAL_DECLINE_PUSH_MODE', 'dry_run')
 
     async def run():
@@ -838,6 +896,39 @@ def test_trial_decline_push_with_no_stored_time_zone_is_treated_as_quiet(trial_l
         assert trial_lane.notifications == []
 
     asyncio.run(run())
+
+
+@pytest.mark.parametrize('mode', ['on', 'dry_run'])
+def test_trial_decline_time_zone_read_failure_is_acknowledged(trial_lane, monkeypatch, mode):
+    monkeypatch.setenv('TRIAL_DECLINE_PUSH_MODE', mode)
+    monkeypatch.setenv('BILLING_WEBHOOK_LEDGER_ENABLED', 'false')
+    event = _trial_decline_event()
+    monkeypatch.setattr(payment.stripe_utils, 'parse_event', lambda *args: event)
+    read_zone = Mock(side_effect=TimeoutError('Firestore time-zone read timed out'))
+    monkeypatch.setattr(payment.notification_db, 'get_user_time_zone', read_zone)
+    fallback = Mock()
+    monkeypatch.setattr(payment, 'record_fallback', fallback)
+
+    app = FastAPI()
+    app.include_router(payment.router)
+    with TestClient(app) as client:
+        response = client.post('/v1/stripe/webhook', json={}, headers={'Stripe-Signature': 'fixture-signature'})
+
+    assert response.status_code == 200
+    assert response.json()['status'] == 'success'
+    read_zone.assert_called_once_with('user-fixture')
+    assert ('write', 'user-fixture') in trial_lane.calls
+    assert trial_lane.markers == [('user-fixture', 'in-recovery', event['created'], mode)]
+    assert trial_lane.claims == set()
+    assert trial_lane.notifications == []
+    fallback.assert_called_once_with(
+        component='webhook',
+        from_mode='trial_decline_time_zone',
+        to_mode='quiet_hours',
+        reason='unavailable',
+        outcome='degraded',
+        log=payment.logger,
+    )
 
 
 def test_renewal_push_reads_no_time_zone_and_ignores_quiet_hours(trial_lane, monkeypatch):
@@ -910,13 +1001,40 @@ def test_trial_decline_push_respects_the_account_deletion_block(monkeypatch):
     assert sent == []
 
 
-def test_trial_decline_push_on_sends_nothing_once_stripe_stopped_retrying(trial_lane, monkeypatch):
+@pytest.mark.parametrize('hour, sent', [(14, True), (23, False)])
+def test_trial_decline_push_acts_before_stripe_dates_the_first_retry(trial_lane, monkeypatch, hour, sent):
+    # Real order: the past_due subscription event lands while the invoice is at attempt 1 with no
+    # retry date; Stripe sets next_payment_attempt in a later invoice.updated that re-triggers nothing.
     monkeypatch.setenv('TRIAL_DECLINE_PUSH_MODE', 'on')
-    trial_lane.invoice['next_payment_attempt'] = None
+    trial_lane.invoice.update(attempt_count=1, collection_method='charge_automatically', next_payment_attempt=None)
+    trial_lane.hour = hour
+    pending = []
+    monkeypatch.setattr(payment.trial_decline_store, 'add_pending', lambda *args: pending.append(args[:2]))
 
     async def run():
         tasks = BackgroundTasks()
         await payment._handle_stripe_event(_trial_decline_event(), tasks)
+        await tasks()
+        if sent:
+            assert trial_lane.notifications == [TRIAL_PUSH]
+            assert pending == []
+        else:
+            assert trial_lane.notifications == []
+            assert pending == [('user-fixture', 'in-recovery')]
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize('status, next_attempt', [('past_due', None), ('unpaid', 1758900000)])
+def test_trial_decline_push_requires_past_due_with_a_retry(trial_lane, monkeypatch, status, next_attempt):
+    monkeypatch.setenv('TRIAL_DECLINE_PUSH_MODE', 'on')
+    trial_lane.invoice['next_payment_attempt'] = next_attempt
+    event = _trial_decline_event()
+    event['data']['object']['status'] = status
+
+    async def run():
+        tasks = BackgroundTasks()
+        await payment._handle_stripe_event(event, tasks)
         await tasks()
         assert trial_lane.claims == set()
         assert trial_lane.notifications == []
@@ -1070,6 +1188,25 @@ def test_switch_off_still_records_while_markers_written_before_it_wait(trial_lan
     asyncio.run(run())
     assert [state[2:5] for state in trial_lane.owner_states] == [('past_due', True, None)]
     assert trial_lane.markers == []
+
+
+@pytest.mark.parametrize('rule_active, waiting, recorded', [(True, True, 1), (True, False, 0), (False, True, 0)])
+def test_switch_off_records_while_an_automatic_move_push_waits(trial_lane, monkeypatch, rule_active, waiting, recorded):
+    """Test yearly-decline-step-down: its 10:00 pass checks the same state. No rule, no extra read."""
+    monkeypatch.setenv('TRIAL_DECLINE_PUSH_MODE', 'off')
+    reads = []
+    monkeypatch.setattr(payment.auto_monthly_runner, 'rule_active', lambda: rule_active)
+    monkeypatch.setattr(payment.auto_monthly_store, 'pushes_exist', lambda: reads.append(1) or waiting)
+    event = _recovery_event(status='past_due', previous_status='past_due')
+
+    async def run():
+        tasks = BackgroundTasks()
+        await payment._handle_stripe_event(event, tasks)
+        await tasks()
+
+    asyncio.run(run())
+    assert len(trial_lane.owner_states) == recorded
+    assert len(reads) == (1 if rule_active else 0)
 
 
 def test_switch_off_with_redis_down_does_not_fail_the_webhook(trial_lane, monkeypatch, caplog):

@@ -153,7 +153,7 @@ The default-on
 counts each `suppress_live` decision at STT initialization, including retries and
 reinitializations. `decision` is `suppressed|live`; reasons are
 `suppressed|language_auto|language_unsupported|profile_mismatch|private_sync_off|
-custom_stt|multi_channel|phone_call|onboarding|pusher_unavailable|capture_not_owned|
+custom_stt|multi_channel|phone_call|onboarding|first_run_voice|pusher_unavailable|capture_not_owned|
 platform_unselected|not_enabled` (unknown folds to `unknown`). Both GMP configs
 retain it. Refusal reasons prioritize consent, funding, capture policy and
 transport before cohort/language, then durable ownership. This is a decision
@@ -206,11 +206,6 @@ Routing is unchanged. When the gate says Parakeet but the vendor said an
 unsupported language, the backend logs `event=language_gate_shadow_disagreement`
 with bounded codes and scores only. Call outcomes are counted in
 `omi_stt_language_gate_self_total{surface,outcome}`.
-
-The separately bounded [batch-unit qualification](batch-language-shadow-qualification.md)
-uses `surface=batch_shadow`, canonical decoded units and durable probe budgets;
-it never routes or projects user output. Its sample window must use the current
-candidate threshold, with language/duration coverage reported separately.
 
 The percentage cohort that let the gate replace the Modulate probe
 (`STT_PRERECORDED_LANGUAGE_GATE_PERCENT`) was retired on 2026-12-01 without ever

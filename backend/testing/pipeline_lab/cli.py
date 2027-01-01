@@ -95,6 +95,10 @@ def build_parser() -> argparse.ArgumentParser:
     sequence.add_argument('--out', type=Path, help='also save the numeric summary outside Git')
     _replay_arguments(sequence, sequence=True)
 
+    from testing.pipeline_lab import experiment
+
+    experiment.add_parser(sub, common)
+
     quality = sub.add_parser('quality-report', parents=[common], help='numeric quality comparison for replay artifacts')
     quality.add_argument('run_dirs', nargs='+', type=Path)
     quality.add_argument('--ground-truth', type=Path, help='private day ledger JSONL')
@@ -760,6 +764,10 @@ def main(argv: Optional[Sequence[str]] = None, *, registry: Optional[Registry] =
         return 0
     if args.command == 'scenario':
         return _scenario(args, as_json)
+    if args.command == 'experiment':  # its own lab roots per arm; no run store is opened here
+        from testing.pipeline_lab import experiment
+
+        return experiment.main(args, as_json)
     if args.command == 'view':  # picks the page from the path; no run store is opened here
         from testing.pipeline_lab.inspector import view as viewer
 

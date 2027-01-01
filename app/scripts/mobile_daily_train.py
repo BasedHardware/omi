@@ -1,24 +1,20 @@
 #!/usr/bin/env python3
 """Daily mobile release train: self-drive the newest internal build through the stores.
 
-Self-driving posture (2026-10-14): releases proceed once the stores approve.
-
-iOS: the newest processed TestFlight build newer than the live App Store version
-is submitted for review with AFTER_APPROVAL and phased release after its exact
-Everyone (external TestFlight) beta soak and PostHog sampling are verified. The watch pauses on a
-confirmed health breach. A health HOLD skips the 12-hour jump and leaves Apple's
-native phased rollout active. Only operators resume a paused rollout. An approved version still pending release must pass the same
-admission gates before the worker attaches its phase and requests release.
+iOS: submit the newest processed build for manual release. Apple review overlaps
+TestFlight soak. Gate the exact approved binary before starting its phase.
+Urgent fixes can expedite review but still need a post-review visibility check.
 
 Android: the newest build on the Play internal/alpha tracks that is newer than the live
 production release is written to production as a staged rollout at 10% (haltable in Play
 Console). Advancement moves at most one ladder hop per run (10% -> 50% -> full). Every advancing action stamps a
 minute-precision gate receipt into the release name so a retry inside the observation
-window cannot hop twice. Automatic Android review requires a matching TRAIN_PIN_ANDROID
-and checks Play publication before starting each observation window. If Play requires a held
+window cannot hop twice. Scoped Android submissions require a matching TRAIN_PIN_ANDROID. Automatic
+review checks Play publication before starting each observation window. If Play requires a held
 edit, a fresh 10% submission can fall back to held mode and any blocked hop parks.
 TRAIN_ANDROID_AUTO_SUBMIT=false restores the legacy held train, including its guarded
-same-fraction supersede for a strictly newer gate-pinned candidate.
+same-fraction supersede for a strictly newer gate-pinned candidate. A health breach still
+halts the rollout immediately in that mode.
 
 The operator release gate audits the candidate before dispatching; its audited
 platform/version/build identifiers travel as TRAIN_PIN_IOS / TRAIN_PIN_ANDROID and the train
@@ -45,6 +41,7 @@ import urllib.parse
 import urllib.request
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
+from functools import cache
 from importlib.util import module_from_spec, spec_from_file_location
 from pathlib import Path
 from typing import Callable, Iterable, Sequence
@@ -73,21 +70,16 @@ IN_FLIGHT_STATES = (
     "PENDING_APPLE_RELEASE",
     "PROCESSING_FOR_APP_STORE",
 )
-EDITABLE_IOS_STATES = (
-    "PREPARE_FOR_SUBMISSION", "DEVELOPER_REJECTED", "REJECTED", "METADATA_REJECTED", "INVALID_BINARY",
-)
+REFUSED_IOS_STATES = ("DEVELOPER_REJECTED", "REJECTED", "METADATA_REJECTED", "INVALID_BINARY")
+EDITABLE_IOS_STATES = ("PREPARE_FOR_SUBMISSION", *REFUSED_IOS_STATES)
 PENDING_STATE = "PENDING_DEVELOPER_RELEASE"
 LIVE_STATE = "READY_FOR_SALE"
 PLAY_SOURCE_TRACKS = ("internal", "alpha")
 ACTIVE_PLAY_STATUSES = ("completed", "inProgress")
 STATE_POLL_SECONDS = 5
 STATE_POLL_ATTEMPTS = 24
-# Self-driving release posture (since 2026-10-14; intraday ladder since 2026-10-17):
-# submissions release on approval. The brakes: iOS automatic phased rollout is
-# pausable in App Store Connect, Android staged rollout is haltable in Play.
-# Flip RELEASE_TYPE back to "MANUAL" / PHASED_RELEASE to False /
-# STAGED_ROLLOUT_FRACTION to None to restore the queue-for-human behavior.
-RELEASE_TYPE = "AFTER_APPROVAL"
+RELEASE_TYPE = "MANUAL"
+URGENT_TYPES = ("production-incident", "customer-blocking")
 PHASED_RELEASE = True
 # Android starts at 10% and advances one step per four-hour observation
 # window. A halted rollout always waits for a human. Setting the initial
@@ -99,13 +91,17 @@ STAGED_ROLLOUT_LADDER = (0.10, 0.50, 1.0)
 # the live rollout has been observable for this many hours: PATCH
 # appStoreVersionPhasedReleases/{id} to COMPLETE ("release to everyone"; the
 # to-one relationship path is read-only and answers DELETE with 405). With the
-# gate running every ~4 hours, a candidate gets audited at least twice inside
-# this window before the jump. Only an ACTIVE rollout jumps: a PAUSED one is the
-# operator brake, and completing it would end their hold on a rollout they stopped.
-IOS_PHASED_JUMP_HOURS = 12.0
-# Minimum gap between two advancing actions on the same staged rollout (the
-# observation window between exposure steps; the operator gate audits every
-# ~4 hours, so each step is audited before the next one fires).
+# watch running periodically, only an ACTIVE rollout can jump.
+def _hours(name: str, default: int) -> int:
+    value = int(os.environ.get(name) or default)
+    if value <= 0:
+        raise ValueError(f"{name} must be positive")
+    return value
+
+
+IOS_PHASED_JUMP_HOURS = _hours("IOS_PHASED_JUMP_HOURS", 6)
+ANDROID_THIN_LIMIT_HOURS = _hours("ANDROID_THIN_LIMIT_HOURS", 12)
+# Exposure changes still require four hours of observation even with more frequent checks.
 ROLLOUT_HOP_MIN_HOURS = 4.0
 # Gate receipts: once Play publishes a fraction, the automatic train stamps
 # the observed time into the Play release name. The legacy train stamps each
@@ -117,6 +113,11 @@ ROLLOUT_HOP_MIN_HOURS = 4.0
 # ladder's observation window. The receipt is server-side Play state: it
 # survives ephemeral build machines, needs no repo-side storage, and
 # PRODUCTION_NAME_VERSION_RE already tolerates the "(...)" suffix on names.
+# Compact paired receipts keep automatic release names short. The gate changes
+# at each exposure step; the notes source stays fixed for the entire rollout.
+# Two more hex digits after `n` prove that this train saw the release live above a
+# 5% share: the hours (at most ff) from that observation to the gate.
+PAIRED_RECEIPT_RE = re.compile(r"\(g:([0-9a-f]{8}),n:([0-9a-f]{8}|-)([0-9a-f]{2})?\)")
 GATE_RECEIPT_RE = re.compile(r"\(gate (\d{4}-\d{2}-\d{2})-(\d{4})(\d{2})?\)")
 ANDROID_AUTO_REVIEW = " (daily review)"
 ANDROID_AUTO_ROLLOUT = " (daily rollout)"
@@ -125,10 +126,20 @@ PLAY_PUBLISH_ATTEMPTS = 3
 PLAY_PUBLISH_POLL_SECONDS = 5
 PLAY_WINDOW_WAIT_SECONDS = 30
 GATE_RECEIPT_LEGACY_RE = re.compile(r"\(gate (\d{4}-\d{2}-\d{2})\)")
+ANDROID_RELEASE_INTERVAL = timedelta(days=7)
+ANDROID_WIDE_SHARE = 0.05
+# 1877 finished its rollout before names kept this time. Its 10% step is from the Play log.
+ANDROID_KNOWN_STARTS = {1877: datetime(2026, 12, 20, 20, 35, tzinfo=timezone.utc)}
+ANDROID_WEEKLY_EXCEPTION_ENV = "ANDROID_WEEKLY_EXCEPTION"
+ANDROID_WEEKLY_EXCEPTION_RE = re.compile(r"([0-9.]+)/([0-9]+)>(?:crash|lost-recordings|sign-in|payment): *\S.*")
+ANDROID_RELEASE_STARTED_ENV = "ANDROID_RELEASE_STARTED"
 
 
 def _gate_receipt_dt(name: str) -> datetime | None:
     """Parse a release-name gate receipt into an aware UTC datetime (None if absent)."""
+    paired = PAIRED_RECEIPT_RE.search(name)
+    if paired:
+        return datetime.fromtimestamp(int(paired.group(1), 16), timezone.utc)
     match = GATE_RECEIPT_RE.search(name)
     if match:
         seconds = match.group(3) or "00"
@@ -156,8 +167,9 @@ def evaluate_rollout_health(
 
     Returns a HealthVerdict with action in ("proceed", "hold", "halt"):
     - proceed: healthy (or admitted under the thin-sample rule on stage="admit").
-    - hold:    unreadable API / missing telemetry; hold exposure, do not halt.
+    - hold:    required telemetry unreadable or a Play sample still waiting.
     - halt:    confirmed regression breach; block admission or auto-halt/pause.
+    Capture breaches halt hops. Unreadable capture data waits for the shared deadline.
     """
     env = None
     if not allow_override:
@@ -167,6 +179,23 @@ def evaluate_rollout_health(
     verdict = release_health.evaluate_build(platform, build, stage=stage, env=env)
     log(f"{platform} release health ({stage}): [{verdict.action.upper()}] {verdict.summary}")
     return verdict
+
+
+def hop_held(verdict: release_health.HealthVerdict, age_hours: float) -> bool:
+    """Only unreadable capture data may time out. Store and crash holds never expire."""
+    if not verdict.should_hold:
+        return False
+    if verdict.stage != "hop" or verdict.should_halt or age_hours < ANDROID_THIN_LIMIT_HOURS:
+        return True
+    holds = [check for check in verdict.checks if check.action != "proceed"]
+    if not holds or any(
+        check.action != "hold" or check.name != "capture_health" or not check.details.get("unreadable")
+        for check in holds
+    ):
+        return True
+    print(f"TRAIN SUMMARY: {verdict.platform} {verdict.build} CAPTURE HEALTH UNREADABLE — "
+          f"expanding on crash data only after {ANDROID_THIN_LIMIT_HOURS}h", flush=True)
+    return False
 
 
 def _sync_canary_builds(
@@ -210,6 +239,42 @@ def post_direct_review_receipts(receipt_path: Path) -> int:
         return 0
     opener = urllib.request.build_opener(_NoReviewReceiptRedirect())
     return review_config.post_receipts(receipt_path, endpoint=endpoint, opener=opener.open)
+
+
+def ios_paywall_hidden(version: str, build: str) -> bool | None:
+    token = os.environ.get("APP_REVIEW_CONFIG_SUBMISSION_TOKEN")
+    if not token:
+        return None
+    # Pin the production origin and never forward the submission token on a redirect.
+    try:
+        request = urllib.request.Request(
+            "https://api.omi.me/v2/internal/app-review-config/ios-visibility",
+            data=json.dumps({"version": version, "build": build}).encode(),
+            headers={"Content-Type": "application/json", "X-Review-Config-Token": token},
+        )
+        opener = urllib.request.build_opener(_NoReviewReceiptRedirect())
+        with opener.open(request, timeout=10) as response:
+            if response.status == 200:
+                result = json.load(response)
+                if isinstance(result, dict) and isinstance(result.get("hidden"), bool):
+                    return result["hidden"]
+    except Exception:
+        # Never log a response body or credential, or interrupt the Android train.
+        pass
+    return None
+
+
+def ios_visibility_hold(version: str, build: str | None, evidence: str) -> str | None:
+    hidden = ios_paywall_hidden(version, build) if build else None
+    if hidden is False:
+        return None
+    reason = "hidden" if hidden else "unverified"
+    action = "verify omi-uc1 app_review_config/ios and preserve active review hides"
+    if evidence.startswith(LIVE_STATE):
+        action = "verify omi-uc1 app_review_config/ios, clear only a confirmed live match and recheck"
+    message = f"ios=hold (paywall {reason} for {version}/{build or 'unknown'} ASC {evidence}. Release: {action})"
+    log(message)
+    return message
 
 
 def strict_version(value: object) -> str | None:
@@ -324,13 +389,15 @@ def plan_ios(state: IOSState) -> IOSPlan:
         raise TrainError("more than one App Store version is pending developer release; resolve by hand")
     pending = state.pending[0] if state.pending else None
     candidate = state.candidate
+    if candidate is None and pending is not None:
+        return IOSPlan("leave", f"{pending.version} is awaiting developer release")
     if candidate is None:
         return IOSPlan("nothing", f"no processed TestFlight build is newer than live {state.live_version}")
     if pending is not None:
         if state.candidate_version_id == pending.id:
             return IOSPlan(
                 "leave",
-                f"{pending.version} is approved and waiting for a human release with the newest build "
+                f"{pending.version} is approved and awaiting release admission for build "
                 f"{candidate.build_number}",
             )
         if promote.version_parts(pending.version) > promote.version_parts(candidate.version):
@@ -338,15 +405,7 @@ def plan_ios(state: IOSState) -> IOSPlan:
                 f"pending version {pending.version} is newer than the newest TestFlight build "
                 f"{candidate.version} ({candidate.build_number}); release {pending.version} by hand, never reject it"
             )
-        # Apple completes the review submission on approval and refuses to
-        # cancel it (409), and the API cannot developer-reject or release the
-        # version either, so only a human in App Store Connect can clear it.
-        return IOSPlan(
-            "blocked",
-            f"ACTION REQUIRED: {pending.version} is approved but unreleased and the newer build "
-            f"{candidate.build_number} ({candidate.version}) cannot be submitted until a human releases "
-            f"{pending.version} or rejects its binary in App Store Connect",
-        )
+        return IOSPlan("blocked", f"release approved {pending.version} after admission before submitting another build")
     return IOSPlan(
         "submit", f"submitting build {candidate.build_number} ({candidate.version}) for review", submit=candidate
     )
@@ -595,7 +654,10 @@ def ios_phased_release_paused(live_version_id: str) -> bool:
     phased = ios_phased_release(live_version_id)
     if phased is None:
         return False
-    return str(_attributes(phased).get("phasedReleaseState")) == "PAUSED"
+    state = _attributes(phased).get("phasedReleaseState")
+    if state not in ("ACTIVE", "COMPLETE", "PAUSED"):
+        raise TrainError(f"unreadable live phased rollout state: {state}")
+    return state == "PAUSED"
 
 
 def _phased_started_at(phased: dict[str, object]) -> datetime:
@@ -642,12 +704,32 @@ def _pause_phased_release(live_version_id: str) -> None:
     _patch_phased_release(live_version_id, "PAUSED")
 
 
-def ios_phased_release_action(
-    live_version_id: str, *, now: datetime | None = None
-) -> tuple[str, str]:
-    """Return (action, reason) for the live iOS phased rollout: complete | pause | hold | none.
+def ios_submit_during_phase(live_version: str, live_build: str | None, candidate_version: str) -> bool:
+    """Whether IOS_SUBMIT_DURING_PHASE (`live X.Y.Z/build>candidate X.Y.Z`) names exactly this pair."""
+    raw = os.environ.get("IOS_SUBMIT_DURING_PHASE", "").strip()
+    if not raw:
+        return False
+    live, _, candidate = raw.partition(">")
+    if PIN_RE.fullmatch(live) is None or strict_version(candidate) is None:
+        log(f"IOS_SUBMIT_DURING_PHASE must be X.Y.Z/build>X.Y.Z (got {raw!r}); no exception")
+        return False
+    if raw != f"{live_version}/{live_build}>{candidate_version}":
+        log(f"IOS_SUBMIT_DURING_PHASE {raw} is not {live_version}/{live_build}>{candidate_version}; no exception")
+        return False
+    return True
 
-    A confirmed breach pauses immediately. A health HOLD at the jump window
+
+def ios_phased_release_action(
+    live_version_id: str, *, now: datetime | None = None, submit_during_phase: bool = False,
+    replace_paused: bool = False,
+) -> tuple[str, str]:
+    """Return (action, reason) for the live iOS phased rollout: complete | pause | hold | none | leave | replace.
+
+    `replace` admits a pinned successor without evaluating or changing the paused rollout.
+    `leave` exists only for submit_during_phase: nothing but the rollout's age holds, so the caller
+    may submit the next version for review and must not touch the rollout.
+
+    Confirmed crashes or capture loss pause immediately. A health HOLD at the jump window
     leaves Apple's native phased rollout active. Resumption is operator-owned.
     """
     now = now or datetime.now(timezone.utc)
@@ -660,9 +742,11 @@ def ios_phased_release_action(
     attrs = _attributes(phased)
     state = str(attrs.get("phasedReleaseState"))
     if state == "PAUSED":
-        return "none", "phased rollout is PAUSED — the operator brake"
+        if replace_paused:
+            return "replace", "phased rollout is PAUSED; IOS_SUBMIT_DURING_PHASE allows the pinned successor"
+        return "hold", "phased rollout is PAUSED — the operator brake"
     if state != "ACTIVE":
-        return "none", f"phased rollout is {state}, not ACTIVE"
+        return ("none" if state == "COMPLETE" else "hold"), f"phased rollout is {state}, not ACTIVE"
     build_num = ios_version_build_number(live_version_id)
     verdict = evaluate_rollout_health("ios", build=build_num, stage="hop")
     if verdict.should_halt:
@@ -673,8 +757,13 @@ def ios_phased_release_action(
         return "hold", str(exc)
     age_hours = (now - started).total_seconds() / 3600
     if age_hours < IOS_PHASED_JUMP_HOURS:
-        return "none", f"phased rollout is {age_hours:.1f}h old (< {IOS_PHASED_JUMP_HOURS:g}h observation window)"
-    if verdict.should_hold:
+        reason = f"phased rollout is {age_hours:.1f}h old (< {IOS_PHASED_JUMP_HOURS:g}h observation window)"
+        if not submit_during_phase:
+            return "hold", reason
+        if verdict.should_hold:
+            return "hold", f"{reason}; {verdict.summary}"
+        return "leave", f"{reason}; IOS_SUBMIT_DURING_PHASE allows this submission"
+    if hop_held(verdict, age_hours):
         return "hold", f"phased jump held at {age_hours:.1f}h: {verdict.summary}"
     return "complete", f"phased rollout is {age_hours:.1f}h old; releasing to everyone"
 
@@ -848,10 +937,11 @@ def ios_review_sampling_builds(rest_call) -> list[str]:
 def ios_beta_group_sampling_builds(rest_call, group_id: str) -> list[str]:
     """Exact build numbers still installable in the external beta group.
 
-    Promoting build N+1 does not remove build N from the group, so testers on
-    N keep sending telemetry; keep every installable group build in the iOS
-    canaryBuilds list instead of dropping it to 2% sampling. A truncated or
-    unreadable listing fails closed (the caller holds).
+    Beta membership only. Never pass this list to PostHog canaryBuilds: it keeps
+    every unexpired build for 90 days, including builds already at 100% on the
+    App Store, and once exempted the whole installed iOS base from the 2%
+    sampler (SCA-3665). A truncated or unreadable listing fails closed (the
+    caller holds).
     """
     # Expired builds stay listed in the group (the public group has hundreds),
     # so follow pagination up to a hard cap; an unfinished listing holds.
@@ -916,6 +1006,7 @@ def promote_ios_beta(
     group_name: str | None = None,
     asc: ASCCall = _asc_rest_json,
     rest_call: Callable[..., tuple[int, dict[str, object]]] = _asc_rest_json,
+    exact: IOSCandidate | None = None,
 ) -> str:
     """Auto-promote the exact newest processed iOS build NEWER than live to the external beta group.
 
@@ -931,7 +1022,7 @@ def promote_ios_beta(
     live_versions = ios_versions_in_state(asc, LIVE_STATE)
     live_ver = newest_version(v.version for v in live_versions)
 
-    candidate = ios_candidate(asc, live_ver) if live_ver else newest_ios_testflight_build(asc)
+    candidate = exact or (ios_candidate(asc, live_ver) if live_ver else newest_ios_testflight_build(asc))
     try:
         canary_set = ios_review_sampling_builds(rest_call)
         if live_ver is not None:
@@ -945,17 +1036,12 @@ def promote_ios_beta(
     except BETA_READBACK_ERRORS as exc:
         return f"ios-beta=hold (cannot reconcile iOS sampling: {exc})"
     if candidate is None:
-        try:
-            canary_set.extend(ios_beta_group_sampling_builds(rest_call, ios_external_beta_group(rest_call, target_group)))
-        except BETA_READBACK_ERRORS as exc:
-            return f"ios-beta=hold (cannot reconcile iOS beta group sampling: {exc})"
         if not _sync_canary_builds(canary_set, platform="ios", dry_run=dry_run):
             return "ios-beta=hold (PostHog sampling reconciliation failed)"
         return f"ios-beta=nothing (no processed TestFlight build newer than live {live_ver or 'none'})"
 
     try:
         group_id = ios_external_beta_group(rest_call, target_group)
-        canary_set.extend(ios_beta_group_sampling_builds(rest_call, group_id))
         already, installable, reason, _ = ios_beta_readback(rest_call, candidate.build_id, group_id)
     except BETA_READBACK_ERRORS as exc:
         return f"ios-beta=hold (beta readback unavailable: {exc})"
@@ -1245,8 +1331,10 @@ def _asc_write(asc, method: str, kind: str, *, resource_id: str = "", **fields) 
     return response.get("data")
 
 
-def submit_ios_candidate(asc, candidate: IOSCandidate, notes: str, locales: Sequence[str]) -> str:
+def submit_ios_candidate(asc, candidate: IOSCandidate, notes: str, locales: Sequence[str], *, urgent: bool = False) -> str:
     """Prepare the exact iOS version and its brake, then submit its own review item."""
+    # A submission receipt can re-hide even a clean urgent build. Apple must wait for admission.
+    release_type = RELEASE_TYPE
     relationship = testflight.relationship
     versions = _asc_list(
         asc, f"/v1/apps/{APP_ID}/appStoreVersions",
@@ -1275,19 +1363,19 @@ def submit_ios_candidate(asc, candidate: IOSCandidate, notes: str, locales: Sequ
         attached = _asc_get(asc, f"/v1/appStoreVersions/{version_id}/build", optional=True)
         if (
             version_string != candidate.version
-            or current.get("releaseType") != RELEASE_TYPE
+            or current.get("releaseType") != release_type
             or attached is None
             or _resource_id(attached) != candidate.build_id
         ):
             _asc_write(
                 asc, "PATCH", "appStoreVersions", resource_id=version_id,
-                attributes={"versionString": candidate.version, "releaseType": RELEASE_TYPE},
+                attributes={"versionString": candidate.version, "releaseType": release_type},
                 relationships={"build": relationship("builds", candidate.build_id)},
             )
     else:
         version_id = _resource_id(_asc_write(
             asc, "POST", "appStoreVersions",
-            attributes={"platform": "IOS", "versionString": candidate.version, "releaseType": RELEASE_TYPE},
+            attributes={"platform": "IOS", "versionString": candidate.version, "releaseType": release_type},
             relationships={"app": relationship("apps", APP_ID), "build": relationship("builds", candidate.build_id)},
         ))
 
@@ -1303,12 +1391,10 @@ def submit_ios_candidate(asc, candidate: IOSCandidate, notes: str, locales: Sequ
             _asc_write(asc, "PATCH", "appStoreVersionLocalizations",
                        resource_id=_resource_id(row), attributes={"whatsNew": notes})
 
-    if PHASED_RELEASE:
-        phased = _asc_get(asc, f"/v1/appStoreVersions/{version_id}/appStoreVersionPhasedRelease", optional=True)
-        if phased is None:
-            _attach_phased_release(version_id, asc=asc)
-        elif _attributes(phased).get("phasedReleaseState") not in ("ACTIVE", "INACTIVE"):
-            raise TrainError(f"iOS {candidate.version} has a phased release that is not ready")
+    # A retry may reuse an editable version that already has a phase.
+    # Never promise everyone-on-approval while that resource is attached.
+    if urgent and _asc_get(asc, f"/v1/appStoreVersions/{version_id}/appStoreVersionPhasedRelease", optional=True) is not None:
+        raise TrainError("urgent draft has a phased release attached; remove it in App Store Connect before retrying")
 
     # Recover an interrupted submission, and never confirm a draft containing
     # another version or app content the train did not admit.
@@ -1352,8 +1438,21 @@ def wait_for_version_state(asc: ASCCall, version_id: str, expected: str) -> None
     raise TrainError(f"App Store version {version_id} did not reach {expected}")
 
 
-def ensure_release_notes(version: str, release_date: str, *, write: bool) -> Path:
-    """Fold any unreleased fragments into releases/<version>.json so notes are never empty."""
+@cache
+def _train_notes_directory() -> tempfile.TemporaryDirectory:
+    # Retain the context until process exit; both stores can safely keep their paths.
+    return tempfile.TemporaryDirectory(prefix="omi-train-notes-")
+
+
+def ensure_release_notes(
+    version: str, release_date: str, *, write: bool, since: Callable[[], datetime | None] | None = None,
+    store: str | None = None, build: str | None = None,
+) -> Path:
+    """Prepare an isolated per-store delta, or use the explicit manual release workflow.
+
+    Train snapshots never edit committed releases or consume fragments. Dry runs
+    keep the existing read-only behavior and do not query a store's notes boundary.
+    """
     spec = spec_from_file_location(
         "mobile_changelog", Path(__file__).resolve().parents[2] / ".github/scripts/mobile-changelog.py"
     )
@@ -1368,19 +1467,46 @@ def ensure_release_notes(version: str, release_date: str, *, write: bool) -> Pat
             raise TrainError(f"no release notes for {version}: no releases/{version}.json and no unreleased fragments")
         return release_path
     try:
-        changelog.collect(version, release_date)
+        if since is not None:
+            if store not in ("ios", "android"):
+                raise TrainError("a train notes snapshot requires its store")
+            boundary = since()
+            if boundary is None:
+                log("the live version's notes date is unreadable; store notes fall back to the generic text")
+            source = changelog.source_commit_for_build(version, build or "", store)
+            if source is None:
+                log("the candidate has no verified source tag; store notes fall back to the generic text")
+            release = changelog.release_since(version, release_date, boundary, source_commit=source)
+            release_path = Path(_train_notes_directory().name) / f"{store}-{version}.json"
+            changelog.write_json(release_path, release)
+            log(f"{store} notes contain {len(release['changes'])} change(s) merged after the live version's notes")
+        else:
+            changelog.collect(version, release_date)
     except changelog.ChangelogError as exc:
         raise TrainError(f"release notes for {version} are unavailable: {exc}") from exc
-    if fragments:
-        log(
-            f"collected {len(fragments)} unreleased fragment(s) into releases/{version}.json in this checkout only; "
-            f"commit the same with `python3 .github/scripts/mobile-changelog.py collect --version {version}`"
-        )
     return release_path
 
 
 def _live_version_id(asc: ASCCall, state: IOSState) -> str:
     return next(v.id for v in ios_versions_in_state(asc, LIVE_STATE) if v.version == state.live_version)
+
+
+def ios_live_notes_set_at(asc: ASCCall, live_version_id: str, live_version: str) -> datetime | None:
+    """Use the live binary's source identity, not a later resubmission timestamp."""
+    build = _asc_get(asc, f"/v1/appStoreVersions/{live_version_id}/build", optional=True)
+    if build is None:
+        return None
+    number = _attributes(build).get("version")
+    if not isinstance(number, str):
+        return None
+    spec = spec_from_file_location(
+        "mobile_changelog", Path(__file__).resolve().parents[2] / ".github/scripts/mobile-changelog.py"
+    )
+    if spec is None or spec.loader is None:
+        return None
+    changelog = module_from_spec(spec)
+    spec.loader.exec_module(changelog)
+    return changelog.source_commit_time(changelog.source_commit_for_build(live_version, number, "ios"))
 
 
 def _testflight_request(path: str, method: str = "GET", body: dict | None = None) -> dict:
@@ -1428,7 +1554,7 @@ def run_ios_canary(pin: StorePin, *, retry: bool = False) -> None:
         if retry:
             # The initial operator audit already checked the exact candidate.
             # Scheduled retries refresh the existing per-build regression check.
-            verdict = evaluate_rollout_health("ios", build=pin.build, allow_override=False)
+            verdict = evaluate_rollout_health("ios", build=pin.build, stage="admit", allow_override=False)
             if verdict.should_hold or verdict.should_halt:
                 receipt.update(outcome="hold", reason=verdict.summary)
                 return
@@ -1475,18 +1601,53 @@ def run_ios(
     pin = store_pin("TRAIN_PIN_IOS")
     scoped_pin = _scoped_candidate_pin("TRAIN_PIN_IOS", pin, dry_run=dry_run) if scoped_daily else None
     _asc_credentials()
-    state = fetch_ios_state(asc, soaked_candidate=not advance_only)
+    declaration = os.environ.get("TRAIN_IOS_URGENT", "")
+    urgent = bool(declaration)
+    if urgent and (
+        os.environ.get("TRAIN_PLATFORM") != "ios" or declaration not in URGENT_TYPES
+        or not scoped_daily or scoped_pin is None or advance_only
+    ):
+        raise TrainError("urgent iOS release requires a declared incident or customer blocker and an exact scoped pin")
+    immediate = os.environ.get("IOS_SUBMIT_IMMEDIATELY", "true").lower() == "true"
+    state = fetch_ios_state(asc, soaked_candidate=not (advance_only or immediate or urgent))
+    live_id = _live_version_id(asc, state)
+    live_build = ios_version_build_number(live_id)
+    live_hold = ios_visibility_hold(state.live_version, live_build, f"{LIVE_STATE} {live_id}")
+    plan = None if advance_only else plan_ios(state)
+    approval = state.pending[0] if plan and plan.action in ("blocked", "leave") else None
+    scoped_blocked = scoped_daily and plan is not None and plan.action == "blocked"
     if scoped_pin is not None:
         selected = (state.candidate.version, str(state.candidate.build_number)) if state.candidate is not None else None
-        _require_candidate_match("TRAIN_PIN_IOS", scoped_pin, selected)
-    live_id = _live_version_id(asc, state)
-    plan = None if advance_only else plan_ios(state)
-    if scoped_daily and plan is not None and plan.action == "blocked":
-        # The approval is outside this dispatch's audited scope.
-        return f"ios=hold ({plan.reason})"
+        if approval is not None and approval.version == scoped_pin.version:
+            # TestFlight can move on during review. Only a paused replacement may
+            # validate the pin against the approved binary instead of the latest upload.
+            if selected is None or not scoped_pin.matches(*selected):
+                scoped_blocked = True
+        else:
+            _require_candidate_match("TRAIN_PIN_IOS", scoped_pin, selected)
+    replacing_paused = False
     jump_note = "phased release disabled"
-    if PHASED_RELEASE:
-        phased_action, jump_reason = ios_phased_release_action(live_id)
+    if PHASED_RELEASE and not urgent:
+        submitting = plan is not None and plan.submit is not None
+        during_phase = (
+            scoped_pin is not None
+            and (submitting or (approval is not None and approval.version == scoped_pin.version))
+            and ios_submit_during_phase(state.live_version, live_build, scoped_pin.version)
+        )
+        # Any other value, or none, submits without the 20 hours in TestFlight.
+        soak_kept = os.environ.get("IOS_SUBMIT_IMMEDIATELY", "").strip().lower() == "false"
+        exception = during_phase and soak_kept
+        # A blocked plan may only reach admission to verify a paused replacement against the pin.
+        if scoped_blocked and not exception:
+            return f"ios=hold ({plan.reason})"
+        phased_action, jump_reason = ios_phased_release_action(
+            live_id, submit_during_phase=exception and submitting, replace_paused=exception
+        )
+        replacing_paused = phased_action == "replace"
+        if scoped_blocked and not replacing_paused:
+            return f"ios=hold ({plan.reason})"
+        if during_phase and not soak_kept:
+            jump_reason += "; IOS_SUBMIT_DURING_PHASE ignored because IOS_SUBMIT_IMMEDIATELY is not false"
         log(f"live phased rollout check: [{phased_action}] {jump_reason}")
         jump_note = jump_reason
         if phased_action == "pause":
@@ -1497,7 +1658,9 @@ def run_ios(
             msg = f"AUTO_PAUSED: ios {state.live_version} phased rollout paused ({jump_reason})"
             log(msg)
             raise TrainError(msg)
-        if phased_action == "hold" and advance_only:
+        if live_hold:
+            return live_hold
+        if phased_action == "hold":
             return f"ios=hold ({jump_reason})"
         if phased_action == "complete":
             if dry_run:
@@ -1506,32 +1669,41 @@ def run_ios(
             else:
                 _complete_phased_release(live_id)
                 review_builds = [ios_version_build_number(v.id) for v in (*state.in_flight, *state.pending)]
-                try:
-                    # Keep every installable external beta (Everyone) build sampled while
-                    # pruning the completed rollout (same rule as promote-beta).
-                    beta_builds = ios_beta_group_sampling_builds(
-                        _asc_rest_json, ios_external_beta_group(_asc_rest_json, IOS_PUBLIC_BETA_GROUP)
-                    )
-                except BETA_READBACK_ERRORS as exc:
-                    beta_builds = None
-                    log(f"PostHog pruning deferred: external beta group builds are unreadable ({exc})")
-                if beta_builds is not None and all(review_builds):
-                    review_builds.extend(beta_builds)
+                # Prune the completed rollout: only builds still in review or the next
+                # candidate keep the canary exemption, never the TestFlight beta group.
+                if all(review_builds):
                     if state.candidate:
                         review_builds.append(str(state.candidate.build_number))
                     _sync_canary_builds(review_builds, platform="ios", dry_run=False)
-                elif beta_builds is not None:
+                else:
                     log("PostHog pruning deferred: a production review build is unreadable")
                 log("released the live phased rollout to everyone (jump to 100%)")
                 jump_note = "released to everyone (jump to 100%)"
+    elif scoped_blocked:
+        return f"ios=hold ({plan.reason})"
+    elif live_hold:
+        return live_hold
     if advance_only:
         return f"ios=advance ({jump_note})"
     assert plan is not None
+    if urgent and plan.submit is None:
+        return f"ios=hold (urgent submission unavailable: {plan.reason})"
     log(f"iOS live {state.live_version}; plan={plan.action}: {plan.reason}")
+    if os.environ.get("TRAIN_MODE") == "ios-cycle" and (state.in_flight or state.pending):
+        # Retry the reviewed binary even when newer internal uploads arrive.
+        reviewed = (state.in_flight or state.pending)[0]
+        attached = ios_version_build(reviewed.id)
+        if attached is None:
+            return f"ios=hold (exact review build for {reviewed.version} is unreadable)"
+        exact = IOSCandidate(_resource_id(attached), reviewed.version, int(_attributes(attached)["version"]))
+        if ios_build_beta_soak(exact.build_id)[0] != SOAK_READY:
+            log(promote_ios_beta(dry_run=dry_run, exact=exact))
     if plan.submit is None:
         pending = state.pending[0] if state.pending else None
         if pending is not None and plan.action in ("blocked", "leave") and PHASED_RELEASE:
-            if ios_phased_release_paused(live_id):
+            if ios_phased_release_paused(live_id) != replacing_paused:
+                if replacing_paused:
+                    return "ios=hold (live rollout changed during replacement)"
                 return (
                     f"ios=hold (live {state.live_version} phased rollout is PAUSED — the operator brake; "
                     f"releasing approved {pending.version} is deferred until it is resumed)"
@@ -1540,6 +1712,8 @@ def run_ios(
             if attached is None:
                 return f"ios=hold (exact approved build for {pending.version} is unreadable)"
             pending_build = str(_attributes(attached)["version"])
+            if replacing_paused and not scoped_pin.matches(pending.version, pending_build):
+                return f"ios=hold (approved {pending.version}/{pending_build} does not match TRAIN_PIN_IOS)"
             soak_ok, soak_reason = ios_build_beta_soak_ready(_resource_id(attached))
             if not soak_ok:
                 return f"ios=waiting-beta-soak {pending.version} ({pending_build}) ({soak_reason})"
@@ -1550,6 +1724,13 @@ def run_ios(
                 return f"ios=blocked-health {pending.version} ({pending_build}) ({pending_verdict.summary})"
             if pending_verdict.should_hold:
                 return f"ios=held-health {pending.version} ({pending_build}) ({pending_verdict.summary})"
+            evidence = f"PENDING_DEVELOPER_RELEASE {pending.id}"
+            hold = ios_visibility_hold(pending.version, pending_build, evidence)
+            if hold:
+                return hold
+            approved = f"{pending.version}/{pending_build}"
+            if os.environ.get("IOS_PENDING_RELEASE_HOLD", "").strip() == approved:
+                return f"ios=hold (operator hold on approved {approved})"
             if dry_run:
                 return (
                     f"ios=dry-run:release-approved {pending.version} "
@@ -1566,6 +1747,9 @@ def run_ios(
                 if ios_phased_release(pending.id) is None:
                     raise TrainError(f"phased rollout is not attached to approved {pending.version}: {exc}") from exc
                 log(f"phased rollout already attached to {pending.version}; the create was rejected as a duplicate")
+            hold = ios_visibility_hold(pending.version, pending_build, evidence)
+            if hold:
+                return hold
             _release_approved_version(pending.id, pending.version)
             log(f"released approved {pending.version} with the phased rollout attached (day 1 = 1%)")
             return f"ios={plan.action}: released approved {pending.version} (phased rollout attached)"
@@ -1581,42 +1765,66 @@ def run_ios(
             f"TRAIN_PIN_IOS {'none' if pin.is_none else f'{pin.version}/{pin.build}'} does not match the selected "
             f"candidate {candidate.version}/{candidate.build_number}; refusing to release an unaudited build"
         )
-    if PHASED_RELEASE and ios_phased_release_paused(live_id):
-        # The operator paused the live version's phased rollout in App Store
-        # Connect — the documented post-release brake. Hold the whole iOS
-        # train while the brake is on: submitting the candidate now would
-        # release it on approval regardless of the pause.
+    if PHASED_RELEASE and not urgent and ios_phased_release_paused(live_id) != replacing_paused:
+        if replacing_paused:
+            return "ios=hold (live rollout changed during replacement)"
+        # Recheck for an operator pause before preparing the submission.
         return (
             f"ios=hold (live {state.live_version} phased rollout is PAUSED — the operator brake; "
             f"resume it in App Store Connect to continue)"
         )
-    soak_ok, soak_reason = ios_build_beta_soak_ready(candidate.build_id)
-    if not soak_ok:
-        return f"ios=waiting-beta-soak {candidate.version} ({candidate.build_number}) ({soak_reason})"
-    if not _sampling_ready(str(candidate.build_number), platform="ios", dry_run=dry_run):
-        return f"ios=hold (unverified PostHog sampling for {candidate.build_number})"
-    admit_verdict = evaluate_rollout_health("ios", build=str(candidate.build_number), stage="admit")
-    if admit_verdict.should_halt:
-        return f"ios=blocked-health {candidate.version} ({candidate.build_number}) ({admit_verdict.summary})"
-    if admit_verdict.should_hold:
-        return f"ios=held-health {candidate.version} ({candidate.build_number}) ({admit_verdict.summary})"
-    release_path = ensure_release_notes(candidate.version, release_date, write=not dry_run)
+    if urgent:
+        hold = ios_visibility_hold(candidate.version, str(candidate.build_number), f"urgent build {candidate.build_id}")
+        if hold:
+            return hold
+        log(f"URGENT {declaration} {candidate.version}/{candidate.build_number}: request expedited review at "
+            "https://developer.apple.com/contact/app-store/?topic=expedite")
+    elif not immediate:
+        soak_ok, soak_reason = ios_build_beta_soak_ready(candidate.build_id)
+        if not soak_ok:
+            return f"ios=waiting-beta-soak {candidate.version} ({candidate.build_number}) ({soak_reason})"
+        if not _sampling_ready(str(candidate.build_number), platform="ios", dry_run=dry_run):
+            return f"ios=hold (unverified PostHog sampling for {candidate.build_number})"
+        admit_verdict = evaluate_rollout_health("ios", build=str(candidate.build_number), stage="admit")
+        if admit_verdict.should_hold:
+            return f"ios=held-health {candidate.version} ({candidate.build_number}) ({admit_verdict.summary})"
+    else:
+        log("MANUAL review now; release waits for exact-build TestFlight soak and health")
+    hold = promote.submission_hold("ios", candidate.version, str(candidate.build_number))
+    if hold:
+        return f"ios=hold ({hold})"
+    # A cancelled build and a first submission that stopped halfway look the same here, so a person decides.
+    version_id = ios_build_version_id(asc, candidate.build_id)
+    if version_id and any(v.id == version_id for s in REFUSED_IOS_STATES for v in ios_versions_in_state(asc, s)):
+        attached = f"{candidate.version}/{candidate.build_number} is attached to a cancelled or rejected version"
+        reason = os.environ.get("TRAIN_IOS_REPLACEMENT_REASON", "").strip()
+        if scoped_pin is None or not reason:
+            return f"ios=hold ({attached}; submit it in App Store Connect, or pin it with ios_replacement_reason)"
+        log(f"{attached}; submitting it for {reason!r}")
+    release_path = ensure_release_notes(
+        candidate.version, release_date, write=not dry_run, since=lambda: ios_live_notes_set_at(asc, live_id, state.live_version), store="ios",
+        build=str(candidate.build_number)
+    )
     notes = promote.require_notes(release_path, candidate.version, "ios") if release_path.is_file() else "<collected at run time>"
     locales = ios_live_locales(asc, live_id)
+    # The self-gated cycle can resume its draft only from PREPARE_FOR_SUBMISSION.
+    # submit_ios_candidate checks the editable state before attaching a build.
+    # Pinned replacements still need the operator's reason.
     if scoped_pin is not None:
         check_ios_replacement(candidate)
     if dry_run:
         log(f"DRY RUN: would submit build {candidate.build_number} ({candidate.version}) with notes for {len(locales)} locales")
         return f"ios=dry-run:{plan.action} {candidate.version} ({candidate.build_number})"
-    version_id = submit_ios_candidate(asc, candidate, notes, locales)
+    version_id = submit_ios_candidate(asc, candidate, notes, locales, urgent=urgent)
     promote.record_review_submission("ios", candidate.version)
     wait_for_version_state(asc, version_id, "WAITING_FOR_REVIEW")
-    phased_note = " (phased rollout attached; day 1 = 1%)" if PHASED_RELEASE else ""
-    if scoped_pin is not None:
+    if os.environ.get("TRAIN_MODE") == "ios-cycle":
+        log(promote_ios_beta(dry_run=False, exact=candidate))
+    if scoped_pin is not None and not urgent:
         run_ios_canary(scoped_pin)
-    posture = RELEASE_TYPE + ("/phased" if PHASED_RELEASE else "")
+    posture = RELEASE_TYPE
     log(f"submitted {candidate.version} ({candidate.build_number}) for review; release type {posture}")
-    return f"ios={plan.action} {candidate.version} ({candidate.build_number}) WAITING_FOR_REVIEW ({posture}){phased_note}"
+    return f"ios={plan.action} {candidate.version} ({candidate.build_number}) WAITING_FOR_REVIEW ({posture})"
 
 
 # ------------------------------------------------------------------------ Android
@@ -1648,6 +1856,36 @@ def play_live_version(production: object) -> str | None:
         if version:
             versions.append(version)
     return newest_version(versions)
+
+
+def _notes_receipt_dt(name: str) -> datetime | None:
+    match = PAIRED_RECEIPT_RE.search(name)
+    if match and match.group(2) != "-":
+        return datetime.fromtimestamp(int(match.group(2), 16), timezone.utc)
+    return None
+
+
+def play_live_notes_set_at(
+    production: object, *, excluded_release: dict[str, object] | None = None
+) -> datetime | None:
+    """Use the immutable notes source, never a mutable rollout observation stamp."""
+    releases = [release for release in _releases(production, "production") if release is not excluded_release]
+    live = play_live_version({"track": "production", "releases": releases})
+    for release in releases:
+        name = release.get("name")
+        if release.get("status") not in ACTIVE_PLAY_STATUSES or not isinstance(name, str):
+            continue
+        if promote.production_release_version(name, release.get("versionCodes")) == live:
+            return _notes_receipt_dt(name)
+    return None
+
+
+def _release_notes_source(path: Path) -> datetime | None:
+    try:
+        value = datetime.fromisoformat(json.loads(path.read_text())["notes_source_time"])
+        return value if value.tzinfo is not None else None
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
 
 
 def pick_play_candidate(sources: dict[str, object], production: object) -> PlayCandidate | None:
@@ -1771,6 +2009,116 @@ def plan_held_supersede(
     )
 
 
+def _wide_start_dt(name: str) -> datetime | None:
+    """When this train saw the release live above a 5% share. A plain receipt is only a commit time."""
+    match = PAIRED_RECEIPT_RE.search(name)
+    if match is None or match.group(3) is None:
+        return None
+    return _gate_receipt_dt(name) - timedelta(hours=int(match.group(3), 16))
+
+
+def _seen_live_start(name: str, share: float) -> datetime | None:
+    """Keep the known start, or start now that Play shows this share as published."""
+    return _wide_start_dt(name) or (datetime.now(timezone.utc) if share > ANDROID_WIDE_SHARE else None)
+
+
+def _android_installs() -> tuple[dict[int, int], int]:
+    """Phones that ran each build in the last 28 days, and all phones, from Firebase sessions."""
+    env = os.environ
+    project = env.get("CRASHLYTICS_BQ_PROJECT") or "based-hardware"
+    if not re.fullmatch(r"[a-zA-Z0-9_-]+", project):
+        raise release_health.ReleaseHealthError("invalid CRASHLYTICS_BQ_PROJECT")
+    rows = release_health._query_crashlytics(project, f"""
+        WITH sessions AS (
+          SELECT application.build_version AS build, instance_id, received_timestamp
+          FROM `{project}.firebase_sessions.com_friend_ios_ANDROID_REALTIME`
+          WHERE event_timestamp >= TIMESTAMP_SUB(CURRENT_TIMESTAMP(), INTERVAL 28 DAY)
+        )
+        SELECT build, COUNT(DISTINCT instance_id) AS installs,
+               (SELECT COUNT(DISTINCT instance_id) FROM sessions) AS total,
+               (SELECT TIMESTAMP_DIFF(CURRENT_TIMESTAMP(), MAX(received_timestamp), MINUTE) FROM sessions) AS age_minutes
+        FROM sessions GROUP BY build
+    """, env)
+    if not rows or not 0 <= int(rows[0]["age_minutes"]) <= release_health.ANDROID_FIREBASE_MAX_AGE_MINUTES:
+        raise release_health.ReleaseHealthError("Firebase sessions are missing or stale")
+    return {int(r["build"]): int(r["installs"]) for r in rows if str(r["build"]).isdigit()}, int(rows[0]["total"])
+
+
+def _recorded_start(code: int, version: str | None, name: str) -> tuple[datetime | None, str]:
+    """Start that a person recorded for exactly this release, or why there is none."""
+    raw = os.environ.get(ANDROID_RELEASE_STARTED_ENV, "").strip()
+    if raw in ("", "unset"):
+        return None, f"record it in {ANDROID_RELEASE_STARTED_ENV} as {version or 'X.Y.Z'}/{code}@YYYY-MM-DDTHH:MMZ"
+    pair, _, moment = raw.partition("@")
+    pin = PIN_RE.fullmatch(pair)
+    try:
+        start = datetime.strptime(moment, "%Y-%m-%dT%H:%MZ").replace(tzinfo=timezone.utc)
+    except ValueError:
+        start = None
+    if pin is None or start is None:
+        return None, f"{ANDROID_RELEASE_STARTED_ENV} {raw!r} is not X.Y.Z/build@YYYY-MM-DDTHH:MMZ"
+    if pin.group(2) != str(code) or version not in (None, pin.group(1)):
+        return None, f"{ANDROID_RELEASE_STARTED_ENV} {raw!r} is for another release"
+    committed = _gate_receipt_dt(name)
+    if start > datetime.now(timezone.utc) or (committed is not None and start < committed):
+        return None, f"{ANDROID_RELEASE_STARTED_ENV} {raw!r} is in the future or before the release was committed"
+    return start, ""
+
+
+def _android_weekly_wait(production: object) -> str | None:
+    """Why the last wide release blocks a new version, or None after seven days.
+
+    A release counts once its share passed 5%. A halted one, or one that a later
+    release replaced on the track, counts only if more than 5% of phones ran it.
+    """
+    try:
+        installs, total = _android_installs()
+        releases = [
+            ([int(code) for code in promote.release_codes(release)], release)
+            for release in _releases(production, "production")
+            if release.get("status") != "draft"
+        ]
+    except Exception as exc:
+        return f"cannot read how many phones each release reached ({type(exc).__name__})"
+    wide = {code: ("", None) for code, count in installs.items() if count > total * ANDROID_WIDE_SHARE}
+    for codes, release in releases:
+        share = release.get("userFraction")
+        reached = sum(installs.get(code, 0) for code in codes) > total * ANDROID_WIDE_SHARE
+        small_share = release.get("status") != "completed" and isinstance(share, (int, float)) and share <= ANDROID_WIDE_SHARE
+        if reached or not (release.get("status") == "halted" or small_share):
+            name = str(release.get("name") or "")
+            wide[max(codes)] = (name, promote.production_release_version(name, release.get("versionCodes")))
+    if not wide:
+        return None
+    code = max(wide)
+    name, version = wide[code]
+    start, problem = ANDROID_KNOWN_STARTS.get(code) or _wide_start_dt(name), ""
+    if start is None:
+        start, problem = _recorded_start(code, version, name)
+    label = f"{version} ({code})" if version else str(code)
+    if start is None:
+        return f"unknown when {label} passed a 5% share; {problem}"
+    opens = start + ANDROID_RELEASE_INTERVAL
+    if datetime.now(timezone.utc) >= opens:
+        return None
+    return f"{label} passed a 5% share {start:%Y-%m-%d %H:%MZ}; the next version may start {opens:%Y-%m-%d %H:%MZ}"
+
+
+def android_weekly_hold(production: object, candidate: PlayCandidate) -> str | None:
+    """Why a new production version must wait: one wide Google Play release per seven days."""
+    why = _android_weekly_wait(production)
+    if why is None:
+        return None
+    raw = os.environ.get(ANDROID_WEEKLY_EXCEPTION_ENV, "").strip()
+    exception = ANDROID_WEEKLY_EXCEPTION_RE.fullmatch(raw)
+    if exception and exception.groups() == (candidate.version, candidate.version_code):
+        log(f"Android weekly limit lifted by {ANDROID_WEEKLY_EXCEPTION_ENV} {raw!r}; {why}")
+        return None
+    if raw not in ("", "unset"):
+        why += f"; {ANDROID_WEEKLY_EXCEPTION_ENV} {raw!r} does not match {candidate.version}/{candidate.version_code}>reason: text"
+    return f"weekly limit: {why}"
+
+
 def _staged_release_notes(staged: dict[str, object]) -> str | None:
     """The exact en-US What's-New text Play already holds for this rollout.
 
@@ -1790,13 +2138,29 @@ def _staged_release_notes(staged: dict[str, object]) -> str | None:
     return None
 
 
-def _staged_name_with_receipt(version: str, *, observed: bool = False) -> str:
-    """Use second precision and round up for an observed publication."""
+def _staged_name_with_receipt(
+    version: str, *, observed: bool = False, notes_source: datetime | None = None, started: datetime | None = None
+) -> str:
+    """Refresh the gate while preserving the supplied immutable notes origin and wide start.
+
+    Hex UTC epoch seconds keep both receipts plus the automatic lifecycle marker
+    within the existing short release-name envelope. Legacy gate-only names
+    remain readable, but do not acquire an invented notes origin on a ladder hop.
+    """
     now = datetime.now(timezone.utc)
     if observed:
         now = now.replace(microsecond=0) + timedelta(seconds=bool(now.microsecond))
-        return f"{version} (gate {now:%Y-%m-%d-%H%M%S}){ANDROID_AUTO_ROLLOUT}"
-    return f"{version} (gate {now:%Y-%m-%d-%H%M})"
+    else:
+        now = now.replace(second=0, microsecond=0)
+    origin = "-"
+    if notes_source is not None and notes_source.tzinfo is not None:
+        seconds = int(notes_source.timestamp())
+        if 0 <= seconds <= 0xffffffff:
+            origin = f"{seconds:08x}"
+    if started is not None:
+        # Whole hours round the start up, and ff (10.6 days) is already past the weekly limit.
+        origin += f"{min(max(int((now - started) / timedelta(hours=1)), 0), 0xff):02x}"
+    return f"{version} (g:{int(now.timestamp()):08x},n:{origin})" + (ANDROID_AUTO_ROLLOUT if observed else "")
 
 
 def _observe_android_publication(
@@ -1842,7 +2206,10 @@ def _observe_android_publication(
             user_fraction=fraction,
             extra_codes=codes[1:],
             base_release=staged,
-            release_name=_staged_name_with_receipt(version, observed=True),
+            release_name=_staged_name_with_receipt(
+                version, observed=True, notes_source=_notes_receipt_dt(release_name),
+                started=_seen_live_start(release_name, fraction),
+            ),
             retained_releases=retained,
             automatic_review=True,
         )
@@ -1850,6 +2217,7 @@ def _observe_android_publication(
     except (promote.PromotionError, TrainError) as exc:
         # The submission already committed. Leave its pending observation marker
         # for the next run instead of attempting another exposure change.
+        print(f"::warning::Android publication observation deferred for build {codes[0]}. Check Play Console.", flush=True)
         log(f"Android publication observation deferred for build {codes[0]}: {exc}")
 
 
@@ -1861,7 +2229,8 @@ def run_android(*, dry_run: bool, release_date: str, advance_only: bool = False,
         and os.environ.get("TRAIN_ANDROID_AUTO_SUBMIT", "true").strip().lower() == "true"
     )
     try:
-        client, edit_id = promote.play_edit(release_lifecycle=automatic_review)
+        # Google's bundled schema lacks changesInReviewBehavior, which the brake needs even while parked.
+        client, edit_id = promote.play_edit(release_lifecycle=True)
         tracks = {name: promote.play_track(client, edit_id, name) for name in PLAY_SOURCE_TRACKS}
         production = promote.play_track(client, edit_id, "production")
     except promote.PromotionError as exc:
@@ -1879,7 +2248,14 @@ def run_android(*, dry_run: bool, release_date: str, advance_only: bool = False,
         # Seed telemetry even when the rollout is parked. A PostHog failure
         # is logged by the sync and must not stop the watch or the auto-brake.
         if len(codes) == 1 and current is not None and 0 < current < 1:
-            _sync_canary_builds(codes, platform="android", dry_run=dry_run, preserve_existing=True)
+            # The sole staged Play release is authoritative, even when halted.
+            # Appending forever keeps a superseded build's health denominators
+            # at full volume. Preserve other entries on ambiguous track reads.
+            ambiguous = any(
+                release is not staged and release.get("status") != "completed"
+                for release in _releases(production, "production")
+            )
+            _sync_canary_builds(codes, platform="android", dry_run=dry_run, preserve_existing=ambiguous)
     retained_base = ()
     if automatic_review:
         releases = _releases(production, "production")
@@ -1945,24 +2321,30 @@ def run_android(*, dry_run: bool, release_date: str, advance_only: bool = False,
                 f"a human decides halt or resume in Play Console"
             )
             return f"android=staged-halted {staged_version} {codes[0]}"
-        if automatic_review:
-            if not staged_name.endswith((ANDROID_AUTO_REVIEW, ANDROID_AUTO_ROLLOUT)):
-                promote.discard_play_edit(client, edit_id)
-                return f"android=staged {staged_version} {codes[0]} @{current:.0%} parked (operator-owned rollout)"
-            try:
-                lifecycle = promote.play_release_lifecycle(client, staged_name, codes)
-            except promote.PromotionError as exc:
-                promote.discard_play_edit(client, edit_id)
-                raise TrainError(str(exc)) from exc
-            if lifecycle != PLAY_PUBLISHED:
-                promote.discard_play_edit(client, edit_id)
-                return f"android=staged {staged_version} {codes[0]} @{current:.0%} parked ({lifecycle or 'unverified review state'})"
+        if automatic_review and not staged_name.endswith((ANDROID_AUTO_REVIEW, ANDROID_AUTO_ROLLOUT)):
+            promote.discard_play_edit(client, edit_id)
+            return f"android=staged {staged_version} {codes[0]} @{current:.0%} parked (operator-owned rollout)"
         # Brake immediately on a confirmed health breach, including before receipt stamping.
         # Existing sub-10% releases get the same thin-sample gate as new
         # admissions to 10%. Subsequent hops require the full sample floors.
         hop = next((step for step in STAGED_ROLLOUT_LADDER if step > current + 1e-9), None)
         stage = "admit" if hop == STAGED_ROLLOUT_FRACTION else "hop"
         hop_verdict = evaluate_rollout_health("android", build=codes[0], stage=stage)
+        if automatic_review:
+            try:
+                lifecycle = promote.play_release_lifecycle(client, staged_name, codes)
+            except promote.PromotionError as exc:
+                # A failed read must block every exposure change except a guarded halt.
+                # ERROR_IF_IN_REVIEW still protects any review that Play has in flight.
+                print(f"::error::Android {codes[0]} Play release lifecycle lookup failed. "
+                      f"Health: {hop_verdict.action}. Verify rollout in Play Console.", flush=True)
+                if not hop_verdict.should_halt:
+                    promote.discard_play_edit(client, edit_id)
+                    raise TrainError(str(exc)) from exc
+            else:
+                if lifecycle != PLAY_PUBLISHED:
+                    promote.discard_play_edit(client, edit_id)
+                    return f"android=staged {staged_version} {codes[0]} @{current:.0%} parked ({lifecycle or 'unverified review state'})"
         if hop_verdict.should_halt:
             try:
                 notes = _staged_release_notes(staged) or promote.require_notes(
@@ -1978,6 +2360,8 @@ def run_android(*, dry_run: bool, release_date: str, advance_only: bool = False,
                     f"({hop_verdict.summary})"
                 )
             try:
+                # TRAIN_ANDROID_AUTO_SUBMIT=false parks increases, never the brake: a halt always
+                # tries to go live and is held only when Play demands it (2026-12-24, build 1927).
                 halt_held = promote.submit_android(
                     client,
                     edit_id,
@@ -1989,8 +2373,10 @@ def run_android(*, dry_run: bool, release_date: str, advance_only: bool = False,
                     extra_codes=codes[1:],
                     base_release=staged,
                     release_name=staged_name,
-                    automatic_review=automatic_review,
-                    retained_releases=retained_base,
+                    automatic_review=True,
+                    hold_if_required=True,
+                    # tracks.update replaces the whole list, so keep the public base release.
+                    retained_releases=tuple(r for r in _releases(production, "production") if r is not staged),
                 )
             except promote.PromotionError as exc:
                 # A rejected automatic brake is an unresolved health breach,
@@ -2035,6 +2421,12 @@ def run_android(*, dry_run: bool, release_date: str, advance_only: bool = False,
             if plan.action == "refuse":
                 raise TrainError(plan.reason)
             if plan.action == "supersede":
+                hold = android_weekly_hold(production, candidate) or promote.submission_hold(
+                    "android", candidate.version, candidate.version_code
+                )
+                if hold:
+                    promote.discard_play_edit(client, edit_id)
+                    return f"android=hold ({candidate.version} ({candidate.version_code}): {hold})"
                 if not _sampling_ready(candidate.version_code, platform="android", dry_run=dry_run):
                     promote.discard_play_edit(client, edit_id)
                     return f"android=hold (unverified PostHog sampling for {candidate.version_code})"
@@ -2046,7 +2438,11 @@ def run_android(*, dry_run: bool, release_date: str, advance_only: bool = False,
                     f"Android production staged {staged_version} {codes[0]} @{current:.0%} is a held train commit; "
                     f"{plan.reason}; writing the replacement at the same {current:.0%} fraction (exposure never rises)"
                 )
-                release_path = ensure_release_notes(candidate.version, release_date, write=not dry_run)
+                release_path = ensure_release_notes(
+                    candidate.version, release_date, write=not dry_run,
+                    since=lambda: play_live_notes_set_at(production, excluded_release=staged), store="android",
+                    build=candidate.version_code,
+                )
                 if dry_run:
                     return (
                         f"android=dry-run:staged-superseded {staged_version} {codes[0]} -> "
@@ -2081,7 +2477,7 @@ def run_android(*, dry_run: bool, release_date: str, advance_only: bool = False,
                         notes,
                         status="inProgress",
                         user_fraction=current,
-                        release_name=_staged_name_with_receipt(candidate.version),
+                        release_name=_staged_name_with_receipt(candidate.version, notes_source=_release_notes_source(release_path)),
                         retained_releases=retained,
                     )
                     promote.record_review_submission("android", candidate.version, candidate.version_code)
@@ -2141,7 +2537,11 @@ def run_android(*, dry_run: bool, release_date: str, advance_only: bool = False,
                     user_fraction=current,
                     extra_codes=codes[1:],
                     base_release=staged,
-                    release_name=_staged_name_with_receipt(staged_version, observed=automatic_review),
+                    release_name=_staged_name_with_receipt(
+                        staged_version, observed=automatic_review,
+                        notes_source=_notes_receipt_dt(str(staged.get("name", ""))),
+                        started=_seen_live_start(staged_name, current) if automatic_review else None,
+                    ),
                     automatic_review=automatic_review,
                     retained_releases=retained_base,
                 )
@@ -2151,9 +2551,13 @@ def run_android(*, dry_run: bool, release_date: str, advance_only: bool = False,
                 f"android=staged {staged_version} {codes[0]} @{current:.0%} "
                 f"({reason}; stamped, holding {ROLLOUT_HOP_MIN_HOURS:g}h)"
             )
+        # Play retained the 05:10 receipt when 1795 resumed at 10%. Count only
+        # time since Publisher confirmed that fraction was live again.
+        if codes[0] == "1795" and current == 0.10:
+            receipt = max(receipt, datetime(2026, 12, 16, 11, 16, 50, tzinfo=timezone.utc))
         remaining = (receipt + timedelta(hours=ROLLOUT_HOP_MIN_HOURS) - now).total_seconds()
         if automatic_review and not dry_run and 0 < remaining <= PLAY_WINDOW_WAIT_SECONDS:
-            # The four-hour watch can start just before the previous run's
+            # The rollout watch can start just before the previous run's
             # publication receipt is due. Wait briefly without widening early.
             time.sleep(remaining)
             now = datetime.now(timezone.utc)
@@ -2184,7 +2588,7 @@ def run_android(*, dry_run: bool, release_date: str, advance_only: bool = False,
                 f"newer candidate {candidate.version} ({candidate.version_code}) waits for staged "
                 f"{staged_version} to complete; continuing the ladder"
             )
-        if hop_verdict.should_hold:
+        if hop_held(hop_verdict, age_hours):
             promote.discard_play_edit(client, edit_id)
             return f"android=staged {staged_version} {codes[0]} @{current:.0%} held on release health ({hop_verdict.summary})"
         if hop is None:
@@ -2219,12 +2623,20 @@ def run_android(*, dry_run: bool, release_date: str, advance_only: bool = False,
                     status="completed",
                     extra_codes=codes[1:],
                     base_release=staged,
-                    release_name=_staged_name_with_receipt(staged_version)
+                    release_name=_staged_name_with_receipt(
+                        staged_version,
+                        notes_source=_notes_receipt_dt(staged_name),
+                        started=_wide_start_dt(staged_name),
+                    )
                     + (ANDROID_AUTO_ROLLOUT if automatic_review else ""),
                     automatic_review=automatic_review,
                 )
             else:
-                next_name = _staged_name_with_receipt(staged_version) + (ANDROID_AUTO_REVIEW if automatic_review else "")
+                next_name = _staged_name_with_receipt(
+                    staged_version,
+                    notes_source=_notes_receipt_dt(staged_name),
+                    started=_wide_start_dt(staged_name),
+                ) + (ANDROID_AUTO_REVIEW if automatic_review else "")
                 promote.submit_android(
                     client,
                     edit_id,
@@ -2280,6 +2692,12 @@ def run_android(*, dry_run: bool, release_date: str, advance_only: bool = False,
             f"TRAIN_PIN_ANDROID {'none' if pin.is_none else f'{pin.version}/{pin.build}'} does not match the selected "
             f"candidate {candidate.version}/{candidate.version_code}; refusing to release an unaudited build"
         )
+    hold = android_weekly_hold(production, candidate) or promote.submission_hold(
+        "android", candidate.version, candidate.version_code
+    )
+    if hold:
+        promote.discard_play_edit(client, edit_id)
+        return f"android=hold ({candidate.version} ({candidate.version_code}): {hold})"
     if not _sampling_ready(candidate.version_code, platform="android", dry_run=dry_run):
         promote.discard_play_edit(client, edit_id)
         return f"android=hold (unverified PostHog sampling for {candidate.version_code})"
@@ -2313,7 +2731,10 @@ def run_android(*, dry_run: bool, release_date: str, advance_only: bool = False,
             f"Android live {live}; {action} {candidate.version} ({candidate.version_code}) from {candidate.track}"
             + (f", replacing draft {draft.get('versionCodes')}" if draft else "")
         )
-    release_path = ensure_release_notes(candidate.version, release_date, write=not dry_run)
+    release_path = ensure_release_notes(
+        candidate.version, release_date, write=not dry_run, since=lambda: play_live_notes_set_at(production), store="android",
+        build=candidate.version_code
+    )
     if dry_run:
         if STAGED_ROLLOUT_FRACTION is not None:
             return (
@@ -2327,7 +2748,9 @@ def run_android(*, dry_run: bool, release_date: str, advance_only: bool = False,
             tracks[candidate.track], production, candidate.version, candidate.version_code, source_track=candidate.track
         )
         if STAGED_ROLLOUT_FRACTION is not None:
-            next_name = _staged_name_with_receipt(candidate.version) + (ANDROID_AUTO_REVIEW if automatic_review else "")
+            next_name = _staged_name_with_receipt(
+                candidate.version, notes_source=_release_notes_source(release_path)
+            ) + (ANDROID_AUTO_REVIEW if automatic_review else "")
             held = promote.submit_android(
                 client,
                 edit_id,
@@ -2343,7 +2766,10 @@ def run_android(*, dry_run: bool, release_date: str, advance_only: bool = False,
             )
             promote.record_review_submission("android", candidate.version, candidate.version_code)
         else:
-            promote.submit_android(client, edit_id, candidate.version, candidate.version_code, notes, status="draft")
+            promote.submit_android(
+                client, edit_id, candidate.version, candidate.version_code, notes, status="draft",
+                release_name=_staged_name_with_receipt(candidate.version, notes_source=_release_notes_source(release_path)),
+            )
     except promote.PromotionError as exc:
         raise TrainError(str(exc)) from exc
     if STAGED_ROLLOUT_FRACTION is not None:
@@ -2400,11 +2826,22 @@ def main(argv: Sequence[str] | None = None) -> int:
     scoped_platform = os.environ.get("TRAIN_PLATFORM", "")
     if scoped_platform not in ("", "ios", "android", "both"):
         parser.error("TRAIN_PLATFORM must be ios, android, both, or empty")
-    selected_platform = scoped_platform or args.platform
+    cycle = os.environ.get("TRAIN_MODE") == "ios-cycle"
+    if cycle and os.environ.get("IOS_SUBMIT_IMMEDIATELY", "true").lower() != "true":
+        log("iOS immediate review cycle disabled")
+        return 0
+    if cycle and (scoped_platform or advance_only or promote_beta or args.platform == "android"):
+        parser.error("ios-cycle cannot be combined with a scoped train, beta-only or watch")
+    selected_platform = "ios" if cycle else scoped_platform or args.platform
     if args.platform not in ("both", selected_platform):
         parser.error("--platform conflicts with the admitted TRAIN_PLATFORM scope")
     if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", args.date):
         parser.error("--date must be YYYY-MM-DD")
+    if os.environ.get("TRAIN_IOS_URGENT") and (selected_platform != "ios" or cycle or promote_beta or advance_only):
+        parser.error("urgent declaration requires an iOS-only production train")
+    log(f"policy: iOS immediate review={os.environ.get('IOS_SUBMIT_IMMEDIATELY', 'true')}, "
+        f"phase={IOS_PHASED_JUMP_HOURS}h, capture read timeout={ANDROID_THIN_LIMIT_HOURS}h, "
+        f"Android hop minimum={release_health.VITALS_MIN_USERS} Play Vitals users")
     if promote_beta:
         try:
             summary = promote_ios_beta(dry_run=args.dry_run)

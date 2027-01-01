@@ -458,7 +458,7 @@ def _sealing_controller(process, token=True):
     )
     controller = LiveConversationController(host, clock=lambda: clock['now'])
     controller.process_conversation = process
-    controller._unsealed_rotations['old'] = (0, NOW)
+    controller._unsealed_rotations['old'] = conversation_module._PendingSeal(NOW)
     if token:
         controller._batch_producer_tokens['old'] = 'token'
     return controller, clock
@@ -471,7 +471,7 @@ async def test_a_refused_seal_retries_with_backoff_then_hands_off(monkeypatch):
     for _ in range(conversation_module.ROTATION_SEAL_ATTEMPTS):
         await controller._seal_rotated()
         if 'old' in controller._unsealed_rotations:
-            attempts, due = controller._unsealed_rotations['old']
+            due = controller._unsealed_rotations['old'].due
             waits.append((due - clock['now']).total_seconds())
             await controller._seal_rotated()  # not yet due: no attempt
             clock['now'] = due
@@ -486,7 +486,7 @@ async def test_a_raising_seal_is_retried_and_an_admitted_one_is_dropped(monkeypa
     controller, clock = _sealing_controller(AsyncMock(side_effect=[RuntimeError('firestore'), True]))
     controller._batch_producer_tokens['old'] = 'token'
     await controller._seal_rotated()
-    assert controller._unsealed_rotations['old'][0] == 1
+    assert controller._unsealed_rotations['old'].attempts == 1
     clock['now'] += timedelta(seconds=15)
     await controller._seal_rotated()
     assert controller._unsealed_rotations == {} and 'old' not in controller._batch_producer_tokens
@@ -495,7 +495,7 @@ async def test_a_raising_seal_is_retried_and_an_admitted_one_is_dropped(monkeypa
 @pytest.mark.asyncio
 async def test_teardown_drains_pending_seals_once(monkeypatch):
     controller, clock = _sealing_controller(AsyncMock(return_value=False))
-    controller._unsealed_rotations['old'] = (2, NOW + timedelta(minutes=5))  # not due, still attempted
+    controller._unsealed_rotations['old'] = conversation_module._PendingSeal(NOW + timedelta(minutes=5), attempts=2)
     await controller.drain_rotations()
     controller.process_conversation.assert_awaited_once_with('old')
     assert controller._unsealed_rotations == {}
@@ -546,7 +546,7 @@ async def test_a_failing_redis_restore_never_masks_ownership_loss(monkeypatch, r
 
     controller.create_new_in_progress_conversation = create
     with pytest.raises(WebSocketException):
-        await controller._rotate_v3_recording('current')
+        await controller._rotate_recording('current')
     assert host.recording_session_ids_by_conversation == {'current': 'session-1'}
 
 
@@ -587,3 +587,250 @@ async def test_ownership_loss_skips_the_redis_restore(monkeypatch):
     assert calls == []
     await controller._clear_failed_successor('current', {}, RuntimeError('firestore'))
     assert calls == ['set_in_progress_conversation_id']
+
+
+@pytest.mark.asyncio
+async def test_timeout_seal_waits_for_drain_and_retains_ownership_through_retries():
+    process = AsyncMock(return_value=True)
+    controller, clock = _sealing_controller(process)
+    controller._unsealed_rotations['old'].timeout_rollover = True
+    finish = AsyncMock(side_effect=TimeoutError('pending'))
+    controller.host.receiver.raw_archive = SimpleNamespace(finish_recording=finish)
+    for _ in range(conversation_module.ROTATION_SEAL_ATTEMPTS):
+        await controller._seal_rotated()
+        process.assert_not_awaited()
+        assert controller.batch_producer_token('old') == 'token'
+        clock['now'] = controller._unsealed_rotations['old'].due
+    finish.side_effect = None
+    await controller.drain_rotations()
+    finish.assert_awaited_with('old')
+    process.assert_awaited_once_with('old')
+    controller.host.persistence.call.assert_not_awaited()  # no duration cap on a quiet timeout
+    assert not controller._unsealed_rotations and controller.batch_producer_token('old') is None
+
+
+def _real_process_controller(monkeypatch, rows: dict[str, dict | None], *, deleted_ids: list[str] | None = None):
+    """Controller wired to real process_conversation() for seal_retry disposition tests."""
+    clock = {'now': NOW}
+    reads: list[str] = []
+    outcomes: list[str] = []
+    deleted = deleted_ids if deleted_ids is not None else []
+
+    def get_conv(uid, cid, **kwargs):
+        reads.append(cid)
+        row = rows.get(cid)
+        return dict(row) if isinstance(row, dict) else None
+
+    def delete_empty(uid, cid, recording_session_id, **kwargs):
+        deleted.append(cid)
+        rows.pop(cid, None)
+        return True
+
+    async def call(fn, *args, **kwargs):
+        kwargs.pop('read_site', None)
+        return fn(*args, **kwargs)
+
+    monkeypatch.setattr(conversation_module.conversations_db, 'get_conversation', get_conv)
+    monkeypatch.setattr(conversation_module.lifecycle_service, 'delete_empty_recording_conversation', delete_empty)
+    monkeypatch.setattr(conversation_module, 'record_rotation', outcomes.append)
+
+    host = SimpleNamespace(
+        state=SimpleNamespace(active=True, current_conversation_id='current', first_audio_byte_timestamp=None),
+        request=SimpleNamespace(uid='test-owner', source='omi'),
+        persistence=SimpleNamespace(call=call),
+        receiver=SimpleNamespace(raw_archive=SimpleNamespace(finish_recording=AsyncMock(return_value=None))),
+        recording_session_ids_by_conversation={},
+        is_multi_channel=False,
+    )
+    controller = LiveConversationController(host, clock=lambda: clock['now'])
+    return controller, clock, reads, outcomes, deleted
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    'row',
+    [
+        None,
+        {'id': 'old', 'deleted': True},
+        {'id': 'old', 'discarded': True},
+        {'id': 'old', 'is_locked': True},
+        {'id': 'old', 'deferred': True},
+        {
+            'id': 'old',
+            'record_lane_owner': 'batch_live_v1',
+            'external_data': {'server_batch_only': True},
+            'listen_batch_producer': {'version': 1, 'token': 'other-socket-token', 'phase': 'active'},
+        },
+    ],
+)
+async def test_terminal_and_foreign_token_rotations_pop_without_seal_retry(monkeypatch, row):
+    rows = {} if row is None else {'old': row}
+    controller, clock, reads, outcomes, _ = _real_process_controller(monkeypatch, rows)
+    controller._unsealed_rotations['old'] = conversation_module._PendingSeal(NOW, timeout_rollover=True)
+    controller._batch_producer_tokens['old'] = 'my-token'
+
+    await controller._seal_rotated()
+    assert reads == ['old']
+    assert outcomes == []
+    assert controller._unsealed_rotations == {}
+    assert controller._teardown_empty_rotations == {}
+    assert controller.batch_producer_token('old') is None
+
+    # Subsequent ticks over hours do zero Firestore reads.
+    for _ in range(5):
+        clock['now'] += timedelta(minutes=10)
+        await controller._seal_rotated()
+    assert reads == ['old'] and outcomes == []
+
+
+@pytest.mark.asyncio
+async def test_drained_empty_server_batch_rotation_moves_to_teardown_with_zero_polling_then_cleans_up(monkeypatch):
+    def empty_row(cid, token):
+        return {
+            'id': cid,
+            'status': 'in_progress',
+            'record_lane_owner': 'batch_live_v1',
+            'external_data': {'server_batch_only': True},
+            'listen_batch_producer': {'version': 1, 'token': token, 'phase': 'active'},
+            'transcript_segments': [],
+        }
+
+    # Multi-rollover long socket: 3 quiet empty rollovers.
+    rows = {f'old-{i}': empty_row(f'old-{i}', f'tok-{i}') for i in range(3)}
+    controller, clock, reads, outcomes, deleted = _real_process_controller(monkeypatch, rows)
+    for i in range(3):
+        cid = f'old-{i}'
+        controller._unsealed_rotations[cid] = conversation_module._PendingSeal(NOW, timeout_rollover=True)
+        controller._batch_producer_tokens[cid] = f'tok-{i}'
+
+    await controller._seal_rotated()
+    assert sorted(reads) == ['old-0', 'old-1', 'old-2']
+    assert outcomes == []  # zero seal_retry
+    assert controller._unsealed_rotations == {}
+    assert sorted(controller._teardown_empty_rotations) == ['old-0', 'old-1', 'old-2']
+    assert deleted == []
+
+    # Hours of connected ticks cause zero additional Firestore reads or seal_retry increments.
+    for _ in range(10):
+        clock['now'] += timedelta(minutes=5)
+        await controller._seal_rotated()
+    assert len(reads) == 3 and outcomes == []
+
+    # Disconnect teardown sets active=False, then drain_rotations() cleans up all 3 empty rows once.
+    controller.host.state.active = False
+    await controller.drain_rotations()
+    assert sorted(deleted) == ['old-0', 'old-1', 'old-2']
+    assert controller._unsealed_rotations == {}
+    assert controller._teardown_empty_rotations == {}
+    assert controller._batch_producer_tokens == {}
+    assert outcomes == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('status,should_stop', [('completed', True), ('already_finalizing', True), ('other', False)])
+async def test_schedule_finalization_status_stops_only_terminal_rotations(monkeypatch, status, should_stop):
+    rows = {
+        'old': {
+            'id': 'old',
+            'status': 'in_progress',
+            'record_lane_owner': 'batch_live_v1',
+            'external_data': {'server_batch_only': True},
+            'listen_batch_producer': {'version': 1, 'token': 'tok', 'phase': 'active'},
+            'server_batch_audio_received': True,
+            'has_content': True,
+            'server_batch_audio_start': 100.0,
+            'server_batch_audio_end': 160.0,
+        }
+    }
+    controller, clock, reads, outcomes, _ = _real_process_controller(monkeypatch, rows)
+    controller.host.byok_keys = None
+    controller.host.language = 'en'
+    controller.host.client_kind = 'mobile'
+    controller.host.request_conversation_processing = AsyncMock()
+    controller._unsealed_rotations['old'] = conversation_module._PendingSeal(NOW, timeout_rollover=True)
+    controller._batch_producer_tokens['old'] = 'tok'
+
+    monkeypatch.setattr(
+        conversation_module.lifecycle_service,
+        'request_finalization',
+        lambda *args, **kwargs: {'route': 'none', 'status': status},
+    )
+    await controller._seal_rotated()
+    assert reads == ['old']
+    if should_stop:
+        assert outcomes == []
+        assert controller._unsealed_rotations == {}
+        assert controller.batch_producer_token('old') is None
+    else:
+        assert outcomes == ['seal_retry']
+        assert 'old' in controller._unsealed_rotations
+        assert controller.batch_producer_token('old') == 'tok'
+
+
+@pytest.mark.asyncio
+async def test_uncommitted_server_batch_audio_received_still_retries(monkeypatch):
+    rows = {
+        'old': {
+            'id': 'old',
+            'status': 'in_progress',
+            'record_lane_owner': 'batch_live_v1',
+            'external_data': {'server_batch_only': True},
+            'listen_batch_producer': {'version': 1, 'token': 'tok', 'phase': 'active'},
+            'server_batch_audio_received': True,
+        }
+    }
+    controller, _, reads, outcomes, deleted = _real_process_controller(monkeypatch, rows)
+    controller._unsealed_rotations['old'] = conversation_module._PendingSeal(NOW, timeout_rollover=True)
+    controller._batch_producer_tokens['old'] = 'tok'
+
+    await controller._seal_rotated()
+    assert reads == ['old']
+    assert outcomes == ['seal_retry']
+    assert 'old' in controller._unsealed_rotations
+    assert 'old' not in controller._teardown_empty_rotations
+    assert deleted == []
+
+
+@pytest.mark.asyncio
+async def test_teardown_empty_rotation_with_late_audio_finalizes_on_drain(monkeypatch):
+    rows = {
+        'old': {
+            'id': 'old',
+            'status': 'in_progress',
+            'record_lane_owner': 'batch_live_v1',
+            'external_data': {'server_batch_only': True},
+            'listen_batch_producer': {'version': 1, 'token': 'tok', 'phase': 'active'},
+            'server_batch_audio_received': False,
+        }
+    }
+    controller, clock, reads, outcomes, deleted = _real_process_controller(monkeypatch, rows)
+    scheduled = []
+
+    async def fake_schedule(cid):
+        scheduled.append(cid)
+        return True
+
+    monkeypatch.setattr(controller, 'schedule_finalization', fake_schedule)
+    controller._unsealed_rotations['old'] = conversation_module._PendingSeal(NOW, timeout_rollover=True)
+    controller._batch_producer_tokens['old'] = 'tok'
+
+    await controller._seal_rotated()
+    assert 'old' in controller._teardown_empty_rotations
+    assert deleted == [] and scheduled == [] and outcomes == []
+
+    # Late audio arrives before disconnect; teardown finalizes instead of deleting.
+    rows['old'].update(
+        {
+            'server_batch_audio_received': True,
+            'has_content': True,
+            'server_batch_audio_start': 100.0,
+            'server_batch_audio_end': 160.0,
+        }
+    )
+    controller.host.state.active = False
+    await controller.drain_rotations()
+    assert scheduled == ['old']
+    assert deleted == []
+    assert controller._unsealed_rotations == {}
+    assert controller._teardown_empty_rotations == {}
+    assert controller._batch_producer_tokens == {}

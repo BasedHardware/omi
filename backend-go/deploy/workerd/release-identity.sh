@@ -89,7 +89,8 @@ git -C "$repo" archive --format=tar "$tree:$chart" | tar -x -C "$scratch"
 chart="$scratch"
 # ${values[@]+...} keeps an empty list valid under set -u on bash < 4.4.
 rendered="$(helm template "$release" "$chart" --namespace prod-omi-backend \
-  -f "$chart/values-prod.yaml" ${values[@]+"${values[@]}"} --set-string "image.digest=$digest")"
+  -f "$chart/values-prod.yaml" ${values[@]+"${values[@]}"} --set-string "image.digest=$digest" \
+  --set-string "chartSourceCommit=$commit")"
 rendered_sha256="$(printf '%s' "$rendered" | shasum -a 256 | cut -d' ' -f1)"
 
 printf '{"backend_go_tree":"%s","digest":"%s","helm_version":"%s","rendered_sha256":"%s"}\n' \

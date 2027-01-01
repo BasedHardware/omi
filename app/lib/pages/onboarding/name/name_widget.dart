@@ -53,16 +53,57 @@ class _NameWidgetState extends State<NameWidget> {
 
   bool get _canContinue => nameController.text.trim().isNotEmpty;
 
-  void _submit() {
+  void _submit({bool fromKeyboard = false}) {
     if (!_canContinue) return;
+    if (fromKeyboard) OmiHaptics.medium();
     FocusManager.instance.primaryFocus?.unfocus();
     AuthService.instance.updateGivenName(nameController.text.trim());
-    OmiHaptics.selection();
     widget.goNext();
   }
 
+  Widget _freshPage(BuildContext context) => OmiFreshPage(
+        content: [
+          OmiFreshHead(kicker: context.l10n.aboutYou, title: context.l10n.whatsYourName),
+          const SizedBox(height: 28),
+          OmiFreshCard(
+            selected: true,
+            child: TextField(
+              controller: nameController,
+              focusNode: focusNode,
+              style: OmiFresh.speech,
+              cursorColor: OmiFresh.blue,
+              textCapitalization: TextCapitalization.words,
+              textInputAction: TextInputAction.done,
+              onSubmitted: (_) => _submit(fromKeyboard: true),
+              decoration: InputDecoration(
+                hintText: context.l10n.enterYourName,
+                hintStyle: OmiFresh.speech.copyWith(color: OmiFresh.faint),
+                filled: false,
+                border: InputBorder.none,
+                enabledBorder: InputBorder.none,
+                focusedBorder: InputBorder.none,
+                contentPadding: const EdgeInsets.symmetric(horizontal: 22, vertical: 20),
+              ),
+              onChanged: (_) => setState(() {}),
+            ),
+          ),
+          const SizedBox(height: OmiSpacing.md),
+        ],
+        footer: [
+          OmiButton(
+            key: const Key('onboarding_name_continue'),
+            label: context.l10n.continueButton,
+            expand: true,
+            maxLines: null,
+            haptic: OmiHaptic.medium,
+            onPressed: _canContinue ? _submit : null,
+          ),
+        ],
+      );
+
   @override
   Widget build(BuildContext context) {
+    if (OmiFreshScope.of(context)) return _freshPage(context);
     return OnboardingStep(
       card: OnboardingCard(
         content: [
@@ -84,7 +125,7 @@ class _NameWidgetState extends State<NameWidget> {
               textAlign: TextAlign.center,
               textCapitalization: TextCapitalization.words,
               textInputAction: TextInputAction.done,
-              onSubmitted: (_) => _submit(),
+              onSubmitted: (_) => _submit(fromKeyboard: true),
               decoration: InputDecoration(
                 hintText: context.l10n.enterYourName,
                 hintStyle: OmiType.body.copyWith(color: OmiColors.textTertiary),
@@ -103,6 +144,7 @@ class _NameWidgetState extends State<NameWidget> {
             key: const Key('onboarding_name_continue'),
             label: context.l10n.continueButton,
             expand: true,
+            haptic: OmiHaptic.medium,
             onPressed: _canContinue ? _submit : null,
           ),
         ],

@@ -28,7 +28,9 @@ from __future__ import annotations
 
 import os
 import time
-from typing import Any, Callable, Iterable, List, Optional
+from contextlib import contextmanager
+from contextvars import ContextVar
+from typing import Any, Callable, Iterable, Iterator, List, Optional
 
 try:  # google-api_core ships with google-cloud-firestore
     from google.api_core.exceptions import DeadlineExceeded as _FirestoreDeadlineExceeded  # type: ignore[assignment]
@@ -66,8 +68,17 @@ LIST_READ_DEFAULT_BUDGET_SECONDS = 24.0
 LIST_READ_DEFAULT_MAX_DOCUMENTS = 25_000
 # Do not start an RPC that cannot possibly finish before the deadline.
 LIST_READ_MIN_RPC_SECONDS = 0.05
+# Do not start a list page at all with less than this left: the read could only
+# exhaust mid-RPC, so the route answers its empty truncated page instead.
+LIST_READ_MIN_PAGE_SECONDS = 1.0
+CONVERSATION_SEARCH_READ_BUDGET_SECONDS = 5.75
 
 BudgetExhaustionReason = str  # 'deadline' | 'documents'
+
+# Set by a dispatcher before it queues a request's work on an executor. Every budget built
+# under it ends no later than one list-read allowance after that moment, so queue delay is
+# charged even where a handler starts its own clock. Shorter stage budgets are unchanged.
+dispatched_monotonic: ContextVar[Optional[float]] = ContextVar('omi_dispatched_monotonic', default=None)
 
 
 def indexed_list_reads_enabled() -> bool:
@@ -165,17 +176,72 @@ class ListReadBudget:
         strict_documents: bool = False,
     ) -> None:
         self.route = route
+        dispatched = dispatched_monotonic.get()
+        if dispatched is not None:
+            deadline_monotonic = min(deadline_monotonic, dispatched + resolve_list_read_budget_seconds())
         self._deadline = float(deadline_monotonic)
         self._started = float(started_monotonic if started_monotonic is not None else deadline_monotonic)
         self._remaining_documents = int(max_documents)
         self._max_documents = int(max_documents)
         self._clock = clock
+        self._scan_cap: Optional[int] = None
+        self._scan_rows = 0
+        self._scan_reserve = 0
+        self._scan_cap_reached = False
+        self._scan_truncated = False
         # First exhaustion reason wins; a read that already reported truncation
         # stays truncated.
         self._exhaustion: Optional[BudgetExhaustionReason] = None
         # Aggregate counters (telemetry only — never user-identifying).
         self.docs_scanned = 0
+        # A page reader may consume the exception and return a truncated page.
+        # Keep the underlying SDK deadline distinct from our own clock expiring.
+        self.firestore_deadline_operation: str | None = None
+        self._list_scan: tuple[int, int | None] = (0, None)
+        self._list_markers: tuple[int, int | None] = (0, None)
+        self.visibility_pending = False
+        self.visibility_incomplete = False
+        self.visibility_checked_rows = 0
+        self.large_conversation_page = False
+        self.require_full_conversation_page = False
+        self.standard_conversation_page = False
+        self.used_deadline_queries = False
+        # Sticky across Home branches and replays, even if no row reaches the router.
+        self.home_v1_projection = False
+        self.home_v1_refill_rows = 0
+        self.home_v1_replay = False
         self.strict_documents = strict_documents
+        # Opt in only for routes whose nested SDK queries all have known bounds.
+        self.require_bounded_queries = False
+
+    def begin_list_markers(self, now_ns: int) -> None:
+        self._list_markers = (self._list_markers[0], now_ns)
+
+    def end_list_markers(self, now_ns: int) -> None:
+        self._list_markers = (self.list_markers_at(now_ns), None)
+
+    def list_markers_at(self, now_ns: int) -> int:
+        elapsed, started = self._list_markers
+        return elapsed if started is None else elapsed + now_ns - started
+
+    @property
+    def list_markers_ns(self) -> int:
+        return self.list_markers_at(time.perf_counter_ns())
+
+    def begin_list_scan(self, now_ns: int) -> None:
+        self._list_scan = (self._list_scan[0], now_ns)
+
+    def end_list_scan(self, now_ns: int) -> None:
+        elapsed, started = self._list_scan
+        if started is not None:
+            self._list_scan = (elapsed + now_ns - started, None)
+
+    @property
+    def list_scan_ns(self) -> int:
+        # One reader worker publishes both values together. A deadline can
+        # sample its open interval without waiting for it or committing time twice.
+        elapsed, started = self._list_scan
+        return elapsed if started is None else elapsed + time.perf_counter_ns() - started
 
     @classmethod
     def for_request(
@@ -219,11 +285,56 @@ class ListReadBudget:
     @property
     def truncated(self) -> bool:
         """True once any charge or deadline check exhausted this budget."""
-        return self._exhaustion is not None
+        return self._exhaustion is not None or self._scan_cap_reached or self._scan_truncated
+
+    @property
+    def scan_cap_enabled(self) -> bool:
+        return self._scan_cap is not None
+
+    @property
+    def scan_cap_reached(self) -> bool:
+        return self._scan_cap_reached
+
+    @property
+    def remaining_scan_rows(self) -> Optional[int]:
+        if self._scan_cap is None:
+            return None
+        return max(0, self._scan_cap - self._scan_rows)
+
+    @property
+    def available_scan_rows(self) -> Optional[int]:
+        remaining = self.remaining_scan_rows
+        if remaining is None:
+            return None
+        return max(0, remaining - self._scan_reserve)
+
+    def enable_scan_cap(self, max_scan_rows: int) -> None:
+        """Bound subsequent data reads without counting earlier authorization reads."""
+        bounded = int(max_scan_rows)
+        if bounded < 1:
+            raise ValueError('max_scan_rows must be positive')
+        self._scan_cap = bounded
+
+    def reserve_scan_rows(self, documents: int) -> None:
+        """Keep part of the search allowance for a later read stage."""
+        self._scan_reserve = max(0, int(documents))
+
+    def mark_partial(self) -> None:
+        """A bounded source has more candidates. Other stages can still read."""
+        self._scan_truncated = True
+
+    def mark_scan_truncated(self) -> None:
+        """Record a partial search page when a stage uses its reserved allowance."""
+        if self._scan_cap is not None:
+            self._scan_truncated = True
 
     @property
     def exhaustion_reason(self) -> Optional[BudgetExhaustionReason]:
         return self._exhaustion
+
+    @property
+    def elapsed_seconds(self) -> float:
+        return max(0.0, self._clock() - self._started)
 
     @property
     def remaining_seconds(self) -> float:
@@ -239,10 +350,62 @@ class ListReadBudget:
 
     # -- accounting ---------------------------------------------------------
 
+    @contextmanager
+    def reserve_time(self, seconds: float) -> Iterator[None]:
+        """Stop a scan early enough to verify its rows under the original deadline."""
+        deadline = self._deadline
+        previous = self._exhaustion
+        self._deadline -= max(0.0, min(seconds, self.remaining_seconds / 2))
+        try:
+            yield
+        finally:
+            self._deadline = deadline
+            if previous is None and self._exhaustion == 'deadline' and self.remaining_seconds > 0:
+                # Only the scan ran out of time. Keep truncation sticky while
+                # allowing the verification reads to charge the same budget.
+                self._exhaustion = None
+                self.mark_partial()
+
+    @contextmanager
+    def reserve_documents(self, documents: int) -> Iterator[None]:
+        """Hold back reads for a later check. They stay payable even if this stage overshoots."""
+        previous = self._exhaustion
+        self._remaining_documents -= documents
+        try:
+            yield
+        finally:
+            self._remaining_documents += documents
+            if documents and previous is None and self._exhaustion in (None, 'documents'):
+                self._remaining_documents = max(self._remaining_documents, documents)
+                if self._exhaustion:
+                    self._exhaustion = None
+                    self.mark_partial()
+
+    def set_document_limit(self, limit: int) -> None:
+        """Change the ceiling without resetting charges, deadlines or exhaustion."""
+        self._remaining_documents += limit - self._max_documents
+        self._max_documents = limit
+
     def mark_exhausted(self, reason: BudgetExhaustionReason) -> None:
         """Flag truncation without raising; partial results still ship."""
         if self._exhaustion is None:
             self._exhaustion = reason
+
+    def resume_after_query_deadline(self, *, partial: bool, can_retry: bool) -> bool:
+        """Return whether the caller must replay a scan after an early SDK deadline.
+
+        Keep all charges and the original clock. Only a full replay can discard
+        the failed scan's truncation, never a page with a consumed checkpoint.
+        """
+        if self._exhaustion != 'deadline' or self.firestore_deadline_operation != 'query_stream':
+            return False
+        if self.remaining_seconds <= LIST_READ_MIN_RPC_SECONDS or not (partial or can_retry):
+            raise ListReadBudgetExhausted('deadline')
+        self._exhaustion = None
+        self.firestore_deadline_operation = None
+        if partial:
+            self.mark_partial()
+        return not partial
 
     def check(self) -> None:
         """Raise :class:`ListReadBudgetExhausted` if the budget is spent."""
@@ -251,7 +414,10 @@ class ListReadBudget:
         if self._remaining_documents < 0:
             self._exhaustion = 'documents'
             raise ListReadBudgetExhausted('documents')
-        if self._clock() >= self._deadline:
+        # Once the scan ceiling has been charged, callers still need to filter
+        # and serialize the rows already fetched. The budgeted read helpers
+        # enforce the zero remaining scan allowance before starting another RPC.
+        if not self._scan_cap_reached and self._clock() >= self._deadline:
             self._exhaustion = 'deadline'
             raise ListReadBudgetExhausted('deadline')
 
@@ -262,7 +428,24 @@ class ListReadBudget:
             return
         self.docs_scanned += int(documents)
         self._remaining_documents -= int(documents)
+        if self._scan_cap is not None:
+            self._scan_rows += int(documents)
+            if self._scan_rows >= self._scan_cap:
+                self._scan_cap_reached = True
         self.check()
+
+    def charge_scan_rows(self, documents: int) -> None:
+        """Count billed point reads that returned no document snapshot."""
+        if documents <= 0 or self._scan_cap is None:
+            return
+        self._scan_rows += int(documents)
+        if self._scan_rows >= self._scan_cap:
+            self._scan_cap_reached = True
+
+    def mark_scan_cap_reached(self) -> None:
+        """Record that the search stopped at its configured row ceiling."""
+        if self._scan_cap is not None:
+            self._scan_cap_reached = True
 
     # -- Firestore plumbing --------------------------------------------------
 
@@ -296,7 +479,7 @@ class ListReadBudget:
 
         if not self.route:
             return
-        elapsed = max(0.0, self._clock() - self._started)
+        elapsed = self.elapsed_seconds
         LIST_READ_REQUEST_TOTAL.labels(route=self.route, outcome=outcome).inc()
         LIST_READ_DOCUMENTS_TOTAL.labels(route=self.route).inc(self.docs_scanned)
         LIST_READ_SECONDS.labels(route=self.route).observe(elapsed)
@@ -338,6 +521,23 @@ def _strict_query_window(query: Any, budget: ListReadBudget) -> Any:
     return query.limit(allowed)
 
 
+def _scan_limited_query(query: Any, budget: ListReadBudget) -> Any:
+    """Apply the remaining search row allowance to a Firestore query."""
+    remaining = budget.available_scan_rows
+    if remaining is None:
+        return query
+    if remaining <= 0:
+        if budget.remaining_scan_rows == 0:
+            budget.mark_scan_cap_reached()
+        else:
+            budget.mark_scan_truncated()
+        return None
+    existing = getattr(query, '_limit', None)
+    allowed = min(existing, remaining) if isinstance(existing, int) else remaining
+    limit = getattr(query, 'limit', None)
+    return limit(allowed) if callable(limit) else query
+
+
 def budgeted_stream_list(query: Any, budget: Optional[ListReadBudget]) -> List[Any]:
     """Materialize ``query.stream()`` under the budget.
 
@@ -350,6 +550,9 @@ def budgeted_stream_list(query: Any, budget: Optional[ListReadBudget]) -> List[A
         return list(query.stream())
     timeout = budget.rpc_timeout()
     query = _strict_query_window(query, budget)
+    query = _scan_limited_query(query, budget)
+    if query is None:
+        return []
     try:
         iterator = query.stream(timeout=timeout, retry=FIRESTORE_NO_RETRY)
     except TypeError:
@@ -358,27 +561,43 @@ def budgeted_stream_list(query: Any, budget: Optional[ListReadBudget]) -> List[A
         iterator = query.stream()
     except _FirestoreDeadlineExceeded as exc:
         # A client that starts the RPC eagerly raises here instead of mid-iteration.
+        budget.firestore_deadline_operation = 'query_stream'
         budget.mark_exhausted('deadline')
         raise ListReadBudgetExhausted('deadline') from exc
     docs: List[Any] = []
     exhausted: Optional[_FirestoreDeadlineExceeded] = None
+    scan_capped = budget.scan_cap_enabled
     try:
         try:
             # Accumulate the full bounded page so the charge equals the rows
             # the RPC physically fetched; a streaming loop abandoned at the
             # allowance would under-count them (budget == physical reads).
-            for doc in iterator:
+            stream = iter(iterator)
+            while True:
+                if budget.available_scan_rows == 0:
+                    if budget.remaining_scan_rows == 0:
+                        budget.mark_scan_cap_reached()
+                    else:
+                        budget.mark_scan_truncated()
+                    break
+                try:
+                    doc = next(stream)
+                except StopIteration:
+                    break
                 docs.append(doc)
+                if scan_capped:
+                    budget.charge(1)
         except _FirestoreDeadlineExceeded as exc:
             exhausted = exc
+            budget.firestore_deadline_operation = 'query_stream'
             budget.mark_exhausted('deadline')
         finally:
             close = getattr(iterator, 'close', None)
             if callable(close):
                 close()
-        if docs or _strict_document_budget(budget):
+        if not scan_capped and (docs or _strict_document_budget(budget)):
             budget.charge(max(1, len(docs)) if _strict_document_budget(budget) else len(docs))
-        else:
+        elif not docs and not scan_capped:
             budget.check()
     except ListReadBudgetExhausted as exc:
         setattr(exc, 'partial_snapshots', docs)
@@ -401,6 +620,17 @@ def budgeted_get_all(
     projection = {'field_paths': field_paths} if field_paths else {}
     if budget is None:
         return list(client.get_all(ref_list, **projection))
+    original_ref_count = len(ref_list)
+    remaining_scan_rows = budget.available_scan_rows
+    if remaining_scan_rows is not None:
+        if remaining_scan_rows <= 0:
+            if budget.remaining_scan_rows == 0:
+                budget.mark_scan_cap_reached()
+            else:
+                budget.mark_scan_truncated()
+            return []
+        if len(ref_list) > remaining_scan_rows:
+            ref_list = ref_list[:remaining_scan_rows]
     timeout = budget.rpc_timeout()
     if _strict_document_budget(budget) and len(ref_list) > budget.remaining_documents:
         budget.mark_exhausted('documents')
@@ -410,16 +640,23 @@ def budgeted_get_all(
     except TypeError:
         snapshots = list(client.get_all(ref_list, **projection))
     except _FirestoreDeadlineExceeded as exc:
+        budget.firestore_deadline_operation = 'batch_get'
         budget.mark_exhausted('deadline')
         raise ListReadBudgetExhausted('deadline') from exc
     try:
         budget.charge(len(snapshots))
+        budget.charge_scan_rows(len(ref_list) - len(snapshots))
     except ListReadBudgetExhausted as exc:
         # The documents already crossed the wire. Historical hydration reads
         # them back off the exception so a charge that lands on the last
         # document still ships that prefix instead of dropping the fetch.
         setattr(exc, 'partial_snapshots', snapshots)
         raise
+    if original_ref_count > len(ref_list):
+        if budget.remaining_scan_rows == 0:
+            budget.mark_scan_cap_reached()
+        else:
+            budget.mark_scan_truncated()
     return snapshots
 
 
@@ -437,6 +674,12 @@ def budgeted_document_get(
         read_options['field_paths'] = field_paths
     if budget is None:
         return reference.get(**read_options)
+    if budget.available_scan_rows == 0:
+        if budget.remaining_scan_rows == 0:
+            budget.mark_scan_cap_reached()
+        else:
+            budget.mark_scan_truncated()
+        raise ListReadBudgetExhausted('scan_cap')
     timeout = budget.rpc_timeout()
     if max_timeout is not None:
         timeout = min(timeout, max_timeout)
@@ -445,10 +688,13 @@ def budgeted_document_get(
     except TypeError:
         snapshot = reference.get(**read_options)
     except _FirestoreDeadlineExceeded as exc:
+        budget.firestore_deadline_operation = 'document_get'
         budget.mark_exhausted('deadline')
         raise ListReadBudgetExhausted('deadline') from exc
     if _strict_document_budget(budget) or getattr(snapshot, 'exists', False):
         budget.charge(1)
+    else:
+        budget.charge_scan_rows(1)
     return snapshot
 
 
@@ -479,6 +725,9 @@ def budgeted_stream_iter(
         return
     timeout = budget.rpc_timeout()
     query = _strict_query_window(query, budget)
+    query = _scan_limited_query(query, budget)
+    if query is None:
+        return
     stream_kwargs = {'timeout': timeout, 'retry': FIRESTORE_NO_RETRY, **in_transaction}
     if retry is not _STREAM_RETRY_UNSET:
         stream_kwargs['retry'] = retry
@@ -494,12 +743,19 @@ def budgeted_stream_iter(
             # Test fakes predating the budget seam do not accept a timeout kwarg.
             iterator = query.stream()
     except _FirestoreDeadlineExceeded as exc:
+        budget.firestore_deadline_operation = 'query_stream'
         budget.mark_exhausted('deadline')
         raise ListReadBudgetExhausted('deadline') from exc
     iterator = iter(iterator)
     emitted = False
     try:
         while True:
+            if budget.available_scan_rows == 0:
+                if budget.remaining_scan_rows == 0:
+                    budget.mark_scan_cap_reached()
+                else:
+                    budget.mark_scan_truncated()
+                return
             try:
                 doc = next(iterator)
             except StopIteration:
@@ -507,6 +763,7 @@ def budgeted_stream_iter(
                     budget.charge(1)
                 return
             except _FirestoreDeadlineExceeded as exc:
+                budget.firestore_deadline_operation = 'query_stream'
                 budget.mark_exhausted('deadline')
                 raise ListReadBudgetExhausted('deadline') from exc
             budget.charge(1)

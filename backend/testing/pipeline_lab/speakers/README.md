@@ -21,9 +21,29 @@ python -m testing.pipeline_lab.speakers bench --corpus NAME --arm base \
 | `fixtures/public-libri/` | Committed public corpus: five LibriSpeech dev-clean (CC BY 4.0) conversations with exact truth, enrollment audio for the owner and two people, words and cassettes. `fixtures/make_public_corpus.py` rebuilds it. |
 | `owner_export.py` | Read-only export of the consenting owner's own conversations into a private corpus (guard module injected by path, every write refused). `--v3-recent` picks the newest conversations-v3 rows. |
 | `bench.py` | Runs **arms** over a corpus and scores them. An arm is an engine (`final_pass`: the product's whole-conversation pass) plus an environment overlay and optionally another backend tree, each in a fresh process. Stored-label arms come for free on owner corpora: `production` (what production stored) and `resolver_L` / `final_L` from each `diagnose --label L`. |
-| `score.py` | Scorecards from production's own scorer (`utils/stt/diarization_eval.py`): attribution (Hungarian 1:1 per word), owner precision and recall, named accuracy, wrong-name rate, named coverage, speaker-count error. Pooled by summing counts over the conversations every arm labeled. |
+| `score.py` | Scorecards from production's own scorer (`utils/stt/diarization_eval.py`): attribution (Hungarian 1:1 per word), owner and taught-person precision and recall, stranger false naming, named accuracy, wrong-name rate, named coverage, speaker-count error. Counts sum over all attempts with truth. |
 | `silver.py` | Silver truth for corpora nobody has labeled: words where pyannote community-1 and NVIDIA Streaming Sortformer v2 agree; identity only from a strict voiceprint match (owner also near-field) or the owner's own manual corrections. |
 | `prod_diagnose.py` | Runs today's resolver and staged-unit final pass read-only on the owner's own conversations (production flags from `deploy/runtime_env.yaml`, writes refused, models on the peer) and records why each one abstains plus the labels it would produce. |
+| `tapsim.py` | Naming-tap simulator (`tapsim [--corpus NAME]`): one user tap per unnamed placed voice under `line`, `voice` (the server's `whole_recording` expansion, pinned to `utils/recording_speakers.assign` by test) and `voice_guarded` (whole voice only if every line it would write is unnamed, non-wearer and placed). Counts correct and wrong named words, overwritten labels and residual unnamed lines on synthetic fixtures and, with oracle diarization, a public corpus. Labels only. |
+| `pcm_windows.py` | Prototype (`windows [--corpus NAME]`): cuts embedding windows from the captured PCM and compares them with a simulated STT finalize clock: share too short to embed, share mixing two voices, speech covered. Windows only: no model, no names. |
+
+## Identity gates
+
+```bash
+python -m testing.pipeline_lab.speakers bench --corpus public-libri \
+    --gate 'base.owner_precision>=0.90' --gate 'base.owner_recall>=0.90' \
+    --gate 'base.taught_precision>=0.90' --gate 'base.taught_recall>=0.90'
+```
+
+Each word has one vote. Precision divides exact matches by claims in that class, recall by truth in that
+class. Naming the wrong taught person adds a claim and a miss. A stranger has an explicit null identity.
+`stranger_false_name_rate` counts any name on those words divided by all stranger words. Missing identities
+and `?` count as `unknown_words` for attribution only. Ignored or out-of-scope words count as `excluded_words`.
+
+Each arm reports `attempted`, `missing`, `errors` and conversations without truth (`excluded`, which can overlap
+with failures). Missing or failed predictions keep their truth in `pooled` and count as `failed_words` instead
+of `abstentions`. An incomplete arm fails its gates, as does a requested rate with no denominator. Gates use
+unrounded counts. See `report.json` for per-conversation counts and pooled denominators.
 
 ## Metrics and what they can claim
 

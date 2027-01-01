@@ -13,7 +13,6 @@ from models.structured import Structured
 from utils.llm import notes_short_clip
 from utils.llm.notes_refactor_metrics import RESULTS
 from utils.conversations.minimum_derived import is_server_minimum
-from utils.conversations import demand_processing
 from utils.sync import reprocess
 from tests.unit.test_process_conversation_free_tier_branch import (
     pc,
@@ -29,9 +28,6 @@ START = datetime(2026, 10, 31, 6, 0, tzinfo=timezone.utc)
 def flags(monkeypatch):
     monkeypatch.delenv('EXPLICIT_CALENDAR_REQUEST_KEEP', raising=False)
     monkeypatch.delenv('NOTES_SHORT_CLIP_FLOOR', raising=False)
-    monkeypatch.setenv('NOTES_PACKET_V2_MODE', 'off')
-    monkeypatch.delenv('NOTES_PACKET_V2_MODE_SERVE_PERCENT', raising=False)
-    monkeypatch.delenv('NOTES_PACKET_V2_MODE_SERVE_UID_SHA256S', raising=False)
 
 
 @pytest.fixture(autouse=True)
@@ -52,7 +48,7 @@ def capture(text='A tiny recording', **kwargs):
 
 
 @pytest.mark.parametrize('switch', [None, 'on', 'true', '1', 'yes', 'typo'])
-def test_floor_serves_independently_of_notes_v2_and_counts_only_served_decisions(monkeypatch, switch):
+def test_floor_serves_by_default_and_counts_only_served_decisions(monkeypatch, switch):
     if switch is not None:
         monkeypatch.setenv('NOTES_SHORT_CLIP_FLOOR', switch)
     metric = RESULTS.labels(check='short_clip', outcome='minimum')._value
@@ -63,25 +59,15 @@ def test_floor_serves_independently_of_notes_v2_and_counts_only_served_decisions
     assert metric.get() == before + 1
 
 
-@pytest.mark.parametrize('mode,minimum', [('off', False), ('shadow', False), ('serve', True)])
 @pytest.mark.parametrize('switch', ['off', 'false', '0', 'no'])
-def test_rollback_restores_legacy_admission_and_notes_v2_still_implies_floor(monkeypatch, mode, minimum, switch):
+def test_rollback_restores_legacy_admission(monkeypatch, switch):
     monkeypatch.setenv('NOTES_SHORT_CLIP_FLOOR', switch)
-    monkeypatch.setenv('NOTES_PACKET_V2_MODE', mode)
     metric = RESULTS.labels(check='short_clip', outcome='minimum')._value
     before = metric.get()
-    assert (notes_short_clip.quiet_minimum('synthetic-account', capture()) is not None) is minimum
-    assert metric.get() == before + int(minimum)
+    assert notes_short_clip.quiet_minimum('synthetic-account', capture()) is None
+    assert metric.get() == before
 
 
-def test_existing_notes_v2_shadow_serve_cohort_retains_floor(monkeypatch):
-    monkeypatch.setenv('NOTES_SHORT_CLIP_FLOOR', 'off')
-    monkeypatch.setenv('NOTES_PACKET_V2_MODE', 'shadow')
-    monkeypatch.setenv('NOTES_PACKET_V2_MODE_SERVE_PERCENT', '100')
-    assert notes_short_clip.quiet_minimum('synthetic-account', capture()).title
-
-
-@pytest.mark.parametrize('mode', ['off', 'serve'])
 @pytest.mark.parametrize(
     'text',
     [
@@ -94,8 +80,7 @@ def test_existing_notes_v2_shadow_serve_cohort_retains_floor(monkeypatch):
         'note to self: buy bread',
     ],
 )
-def test_explicit_reminders_bypass_both_floor_measures(monkeypatch, mode, text):
-    monkeypatch.setenv('NOTES_PACKET_V2_MODE', mode)
+def test_explicit_reminders_bypass_both_floor_measures(text):
     assert notes_short_clip.quiet_minimum('synthetic-account', capture(text)) is None
 
 
@@ -247,12 +232,9 @@ def test_summary_app_boundary_honors_explicit_selection_on_minimum_rows(pc, monk
 
 
 @pytest.mark.parametrize('deferred', [False, True])
-@pytest.mark.parametrize('lazy', [False, True])
-def test_minimum_creation_preserves_webhook_and_audio_without_llm_derived_work(pc, monkeypatch, deferred, lazy):
-    assert sys.modules['utils.conversations.demand_processing'] is demand_processing
+def test_minimum_creation_preserves_webhook_and_audio_without_llm_derived_work(pc, monkeypatch, deferred):
     assert sys.modules['utils.sync.reprocess'] is reprocess
 
-    monkeypatch.setattr(demand_processing, 'lazy_enrichment_enabled', lambda _uid: lazy)
     mark_effects = MagicMock(side_effect=AssertionError('minimum queued lazy enrichment'))
     monkeypatch.setattr(reprocess, 'mark_effects', mark_effects)
     structure_boundary = pc._get_structured
@@ -277,13 +259,13 @@ def test_minimum_creation_preserves_webhook_and_audio_without_llm_derived_work(p
     monkeypatch.setattr(pc, 'conversation_created_webhook', webhook)
     submitted = []
 
-    def inline(_executor, fn, *args):
+    def inline(_executor, fn, *args, **kwargs):
         submitted.append(fn.__name__)
         if fn.__name__ in ('_run_webhook', 'update_goal_progress'):
-            fn(*args)
+            fn(*args, **kwargs)
 
     monkeypatch.setattr(pc, 'submit_with_context', inline)
-    pc.conversations_db.create_audio_files_from_chunks.return_value = []
+    pc.conversations_db.rebuild_playback_list.return_value = []
     effects, dispositions = [], []
     pc.process_conversation(
         'synthetic-account',
@@ -300,7 +282,8 @@ def test_minimum_creation_preserves_webhook_and_audio_without_llm_derived_work(p
     assert 'save_structured_vector' not in submitted
     assert dispositions == [pc.DerivedEffectsDisposition.RUN]
     spies['assign_folder'].assert_not_called()
-    pc.conversations_db.create_audio_files_from_chunks.assert_called()
+    pc.conversations_db.rebuild_playback_list.assert_called()
+    assert pc.conversations_db.rebuild_playback_list.call_args.kwargs.get('caller') == 'process_conversation'
     webhook.assert_awaited_once()
     paid.assert_not_called()
     mark_effects.assert_not_called()

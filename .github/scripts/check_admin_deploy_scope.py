@@ -33,6 +33,7 @@ ADMIN_RUNTIME_PREFIXES = ("web/admin/",)
 ADMIN_WORKFLOW_PATHS = (
     ".github/workflows/gcp_admin.yml",
     ".github/scripts/check_admin_deploy_scope.py",
+    ".github/scripts/check_admin_deploy_authorization.py",
 )
 
 PUBLIC_BUILD_DEPLOY_PREFIXES = (

@@ -5,7 +5,6 @@ import 'package:flutter/material.dart';
 import 'package:omi/pages/on_device/on_device_components.dart';
 import 'package:omi/pages/on_device/on_device_model_choice_page.dart';
 import 'package:omi/pages/on_device/on_device_schedule_page.dart';
-import 'package:omi/services/on_device/asr_model_catalog.dart';
 import 'package:omi/services/on_device/on_device_model.dart';
 import 'package:omi/services/on_device/on_device_transcription_controller.dart';
 import 'package:omi/services/on_device/sherpa_on_device_model.dart';
@@ -14,7 +13,7 @@ import 'package:omi/utils/l10n_extensions.dart';
 import 'package:omi/utils/other/temp.dart';
 
 /// Parakeet setup opens only after a positive non-OS-managed engine. A null or failed
-/// detection stays unavailable; Android Whisper is that positive download engine.
+/// detection stays unavailable; Android uses a downloadable speech model.
 bool onDeviceOpensDownloadSetup(OnDeviceModel model) {
   if (!model.engineResolved || model.detectionFailed || !model.status.isSupported || model.isOsManaged) {
     return false;
@@ -32,7 +31,7 @@ bool onDeviceOpensDownloadSetup(OnDeviceModel model) {
 /// timed-out lookup stays unavailable. SpeechAnalyzer and the system speech fallback are
 /// OS-managed. They turn on here, and a speech-asset install is a progress row on the settings
 /// page, not its own screen. Parakeet and Android keep the download setup page.
-Future<void> openOnDeviceSetup(BuildContext context, {OnDeviceTranscriptionController? controller}) async {
+Future<bool> openOnDeviceSetup(BuildContext context, {OnDeviceTranscriptionController? controller}) async {
   final resolved = controller ?? OnDeviceTranscriptionController.instance;
   final model = resolved.model;
   if (!model.engineResolved) await model.refresh();
@@ -41,10 +40,22 @@ Future<void> openOnDeviceSetup(BuildContext context, {OnDeviceTranscriptionContr
       if (!model.status.isInstalled && model.status.phase != OnDeviceModelPhase.downloading) {
         unawaited(model.download(wifiOnly: false));
       }
+      return model.status.isSupported;
     }
-    return;
+    return false;
   }
-  await routeToPage(context, OnDeviceSetupPage(controller: controller));
+  return await routeToPage(context, OnDeviceSetupPage(controller: controller)) == true;
+}
+
+Future<void> setSaveLiveHours(BuildContext context, OnDeviceTranscriptionController controller, bool value) async {
+  if (value) {
+    final model = controller.model;
+    if (!model.engineResolved) await model.refresh();
+    if (!context.mounted || !model.engineResolved || model.detectionFailed || !model.status.isSupported) return;
+    if (!model.status.isInstalled && !await openOnDeviceSetup(context, controller: controller)) return;
+  }
+  final settings = controller.settings;
+  await controller.updateSettings(settings.copyWith(enabled: value || settings.enabled, saveLiveHours: value));
 }
 
 /// Step 1 of 2: get the speech model. Recording never waits on this, so Next is always available
@@ -70,7 +81,7 @@ class _OnDeviceSetupPageState extends State<OnDeviceSetupPage> {
   Widget build(BuildContext context) {
     final l10n = context.l10n;
     return Scaffold(
-      appBar: AppBar(leading: const OmiBackButton(), title: Text(l10n.onDeviceTranscription)),
+      appBar: OmiPageBar(isStep: true, leading: const OmiBackButton(), title: Text(l10n.onDeviceTranscription)),
       body: SafeArea(
         top: false,
         child: ListenableBuilder(
@@ -129,10 +140,6 @@ class _OnDeviceSetupPageState extends State<OnDeviceSetupPage> {
                               ),
                           ],
                         ),
-                      if (sherpa != null && sherpa.choice?.reason == AsrChoiceReason.lowMemory) ...[
-                        const SizedBox(height: OmiSpacing.sm),
-                        OnDeviceFactRow(icon: Icons.memory, text: l10n.onDeviceModelLowMemory),
-                      ],
                     ],
                   ),
                 ),

@@ -13,7 +13,6 @@ from utils.model_text import (
     UNTRUSTED_LEGEND,
     ContextWindow,
     DisplayClock,
-    ToolTimeError,
     count_header,
     format_instant,
     format_span,
@@ -22,10 +21,12 @@ from utils.model_text import (
     untrusted_block,
 )
 from utils.user_clock import clock_for_config
+from utils.retrieval.chat_scope import chat_scope_from_config, conversation_scope_block
 
 from langchain_core.tools import tool  # type: ignore[reportUnknownVariableType]  # langchain @tool decorator partially typed
 from langchain_core.runnables import RunnableConfig
 
+from config.llm_spend import pinecone_enabled
 import database.screen_activity as screen_activity_db
 import database.vector_db as vector_db
 from database._client import db as firestore_db
@@ -106,26 +107,26 @@ def _agent_config() -> Optional[Dict[str, Any]]:
         return None
 
 
-def _chat_context_window(config: Any, clock: DisplayClock) -> ContextWindow:
-    """The chat turn's window: the attached chat timeframe when the client sent one, else the last 24 hours.
-
-    Harness tool rule 1: a time-range tool defaults to the run's context window. Chat shows the
-    model local times labelled with their zone, so naive scope bounds are read in that zone.
-    """
-    cfg: Dict[str, Any] = cast(Optional[Dict[str, Any]], config) or _agent_config() or {}
-    configurable: Any = cfg.get('configurable')
-    scope: Any = cast(Dict[str, Any], configurable).get('chat_scope') if isinstance(configurable, dict) else None
-    if isinstance(scope, dict):
-        bounds = cast(Dict[str, Any], scope)
-        start, end = bounds.get('start_date'), bounds.get('end_date')
+def _screen_dates(
+    config: Any, clock: DisplayClock, start: Optional[str], end: Optional[str], *, summary: bool
+) -> Tuple[Optional[datetime], Optional[datetime]]:
+    """Default the summary window, then intersect both screen tools with any mandatory bounds."""
+    scope = chat_scope_from_config((config or _agent_config() or {}).get('configurable')) or {}
+    lower = parse_tool_time(scope.get('start_date'), field='scope start', naive_tz=clock.tz)
+    upper = parse_tool_time(scope.get('end_date'), field='scope end', naive_tz=clock.tz)
+    if summary:
+        window = ContextWindow.from_bounds(lower, upper)
+        lo, hi = window.resolve(start, end, naive_tz=clock.tz, start_field='start_date', end_field='end_date')
     else:
-        start = end = None
-    if start or end:
-        try:
-            return ContextWindow.from_bounds(start, end, label='chat timeframe', naive_tz=clock.tz)
-        except ToolTimeError:
-            logger.warning('screen activity: unreadable chat_scope dates; using the last 24 hours')
-    return ContextWindow.trailing_day()
+        lo = parse_tool_time(start, field='start_date', naive_tz=clock.tz)
+        hi = parse_tool_time(end, field='end_date', naive_tz=clock.tz)
+    if lower and (not lo or lo < lower):
+        lo = lower
+    if upper and (not hi or hi > upper):
+        hi = upper
+    if lo and hi and lo > hi:
+        raise ValueError('Requested date range is outside the active chat timeframe scope.')
+    return lo, hi
 
 
 def _get_uid(config: RunnableConfig) -> Optional[str]:
@@ -153,6 +154,7 @@ def _get_uid(config: RunnableConfig) -> Optional[str]:
 MAX_APPS_FOR_LLM = 50
 MAX_RESULT_CHARS = 60000
 MAX_CHAT_EVIDENCE_REFERENCES = 24
+KEYWORD_SCAN_LIMIT = 500
 MAX_SCREEN_EVIDENCE_ID_CHARS = 96
 MAX_SCREEN_EVIDENCE_TITLE_CHARS = 160
 MAX_SCREEN_EVIDENCE_SUMMARY_CHARS = 600
@@ -446,13 +448,14 @@ def get_screen_activity_tool(
     uid = _get_uid(config)
     if not uid:
         return "Error: User ID not found in configuration"
+    scope_err = conversation_scope_block(config or _agent_config())
+    if scope_err:
+        return scope_err
     clock = clock_for_config(config or _agent_config(), uid)
 
     try:
-        start_dt, end_dt = _chat_context_window(config, clock).resolve(
-            start_date, end_date, naive_tz=clock.tz, start_field='start_date', end_field='end_date'
-        )
-    except ToolTimeError as error:
+        start_dt, end_dt = _screen_dates(config, clock, start_date, end_date, summary=True)
+    except ValueError as error:
         return f"Error: {error}"
 
     try:
@@ -588,7 +591,7 @@ def _keyword_screen_matches(
         {'start': start_bound, 'end': end_bound},
         field_filter_factory=FieldFilter,
     )
-    snapshots = list(scan.order_by('timestamp', direction='DESCENDING').limit(500).stream())
+    snapshots = list(scan.order_by('timestamp', direction='DESCENDING').limit(KEYWORD_SCAN_LIMIT).stream())
     rows = parse_snapshots(
         dict,
         snapshots,
@@ -705,6 +708,9 @@ def search_screen_activity_tool(
     uid = _get_uid(config)
     if not uid:
         return "Error: User ID not found in configuration"
+    scope_err = conversation_scope_block(config or _agent_config())
+    if scope_err:
+        return scope_err
 
     limit = max(1, min(limit, 20))
 
@@ -712,9 +718,8 @@ def search_screen_activity_tool(
     # silently unfiltered search.
     clock = clock_for_config(config or _agent_config(), uid)
     try:
-        start_dt = parse_tool_time(start_date, field='start_date', naive_tz=clock.tz)
-        end_dt = parse_tool_time(end_date, field='end_date', naive_tz=clock.tz)
-    except ToolTimeError as error:
+        start_dt, end_dt = _screen_dates(config, clock, start_date, end_date, summary=False)
+    except ValueError as error:
         return f"Error: {error}"
     start_ts = int(start_dt.timestamp()) if start_dt else None
     end_ts = int(end_dt.timestamp()) if end_dt else None
@@ -722,7 +727,8 @@ def search_screen_activity_tool(
     fallback_enabled = _env_flag_enabled('SCREEN_ACTIVITY_KEYWORD_FALLBACK_ENABLED', default=True)
     reason = None
     matches = []
-    if _screen_vectors_disabled(uid):
+    # Pinecone Exit: no Gemini query embedding; the keyword scan below answers.
+    if not pinecone_enabled() or _screen_vectors_disabled(uid):
         reason = 'dispatch_disabled'
     else:
         try:
@@ -751,7 +757,20 @@ def search_screen_activity_tool(
         if valid_matches is None:
             return 'Screen search unavailable: keyword search could not read screens in the requested window.'
         if not valid_matches:
-            return f'No matches (keyword search over {scanned} screens in window).'
+            result = f'No matches (keyword search over {scanned} screens in window).'
+            if start_ts is None:
+                result += (
+                    ' Only the last 7 days were searched'
+                    if end_ts is None
+                    else ' Only the 7 days before end_date were searched'
+                )
+                result += '; pass start_date to look further back.'
+            if scanned >= KEYWORD_SCAN_LIMIT:
+                result += (
+                    ' That is the most one search reads, newest first: older screens in the window were not searched, '
+                    'so do not say it was never on screen. Search again with an earlier end_date.'
+                )
+            return result
 
     # Fetch full metadata from Firestore for matched screenshot IDs
     screenshot_ids = [cast(str, _validated_screen_evidence_id(m.get('screenshot_id'))) for m in valid_matches]

@@ -63,7 +63,11 @@ def config(
         horizon_seconds=horizon_seconds,
         gate_poll_seconds=10**9,  # No whole-fleet verdict: the catch-up stock outlasts the run by design.
         legacy_sync='dark',
-        flags={'OMI_RELIABILITY_EXPERIMENTS': EXPERIMENT} if promoted else {},
+        # Compare the original capped experiment on both arms of the rollback policy.
+        flags={
+            'BATCH_PIPELINE_FRESH_GPU_PRIORITY_ENABLED': 'false',
+            'OMI_RELIABILITY_EXPERIMENTS': EXPERIMENT if promoted else '',
+        },
         **extra,
     )
 

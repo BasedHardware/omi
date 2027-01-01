@@ -1,5 +1,6 @@
 'use client';
 
+import { useCheckoutCode } from '@/components/settings/useCheckoutCode';
 import { CHECKOUT_POPUP_BLOCKED, openCheckoutWindow } from '@/lib/checkoutWindow';
 
 import { useState, useEffect, useRef } from 'react';
@@ -38,6 +39,7 @@ import { DEFAULT_PLAN_FEATURES } from '@/lib/planFeatures';
 import { PageHeader } from '@/components/layout/PageHeader';
 import { Toggle } from './SettingsToggle';
 import { Card } from '@/components/settings/SettingsCard';
+import { LoadError } from '@/components/ui/LoadError';
 import { RedeemCodeCard } from './RedeemCodeCard';
 import {
   SECTION_INFO,
@@ -61,18 +63,23 @@ import {
   getCustomVocabulary,
   updateCustomVocabulary,
   getAvailablePlans,
-  createCheckoutSession,
   upgradeSubscription,
   cancelSubscription,
   getCustomerPortal,
 } from '@/lib/api';
 import { SUPPORTED_LANGUAGES } from '@/types/user';
-import { decodePlan, planDisplayName, planGrantsPaidCapability } from '@/types/user';
+import {
+  decodePlan,
+  hasRecurringStripeSubscription,
+  planDisplayName,
+  planGrantsPaidCapability,
+} from '@/types/user';
 import {
   RESUBSCRIBE_FIRST,
   purchaseErrorMessage,
   renewalDateSeconds,
   yourPlanEndsOn,
+  yourPlanWillEnd,
   yourPlanWillRenewOn,
 } from '@/lib/cancelPending';
 import type {
@@ -551,42 +558,108 @@ function ProfileSection({
 // Privacy Section
 // ============================================================================
 
+interface PrivacySetting {
+  /** null: not known, so there is no switch to show or tap. */
+  value: boolean | null;
+  reading: boolean;
+  saving: boolean;
+  /** Read the value unless it is known. Says whether it is known afterwards. */
+  read: () => Promise<boolean>;
+  save: (value: boolean) => Promise<void>;
+}
+
+/** One switch: what the server last said, or what the person chose since. */
+function usePrivacySetting(
+  get: () => Promise<boolean | undefined>,
+  set: (value: boolean) => Promise<void>,
+): PrivacySetting {
+  const [state, setState] = useState<
+    Pick<PrivacySetting, 'value' | 'reading' | 'saving'>
+  >({ value: null, reading: false, saving: false });
+  const latest = useRef(state);
+  const change = (next: Partial<typeof state>) => {
+    latest.current = { ...latest.current, ...next };
+    setState(latest.current);
+  };
+  return {
+    ...state,
+    read: async () => {
+      if (latest.current.value !== null) return true;
+      change({ reading: true });
+      const value = await get().catch(() => undefined);
+      // Another read may have answered first, and the person may have switched it since.
+      if (latest.current.value === null) change({ value: value ?? null });
+      change({ reading: false });
+      return latest.current.value !== null;
+    },
+    save: async (value) => {
+      const previous = latest.current.value;
+      if (previous === null || latest.current.saving) return;
+      change({ value, saving: true });
+      try {
+        await set(value);
+      } catch {
+        change({ value: previous });
+      }
+      change({ saving: false });
+    },
+  };
+}
+
+const readRecording = async () => (await getRecordingPermission()).enabled;
+const readTraining = async () => (await getTrainingDataOptIn()).opted_in;
+
 function PrivacySection({
-  recordingPermission,
-  trainingDataOptIn,
-  onRecordingChange,
-  onTrainingDataChange,
+  recording,
+  training,
 }: {
-  recordingPermission: boolean;
-  trainingDataOptIn: boolean;
-  onRecordingChange: (enabled: boolean) => void;
-  onTrainingDataChange: (enabled: boolean) => void;
+  recording: PrivacySetting;
+  training: PrivacySetting;
 }) {
+  const unread = [recording, training].filter((setting) => setting.value === null);
   return (
     <div className="space-y-6">
       <Card>
-        <SettingRow
-          label="Store Recordings"
-          description="Allow storing audio recordings for improved accuracy"
-        >
-          <Toggle
-            enabled={recordingPermission}
-            onChange={onRecordingChange}
+        {unread.length > 0 && (
+          <LoadError
+            what={
+              unread.length === 2
+                ? 'these settings'
+                : recording.value === null
+                ? 'Store Recordings'
+                : 'Training Data'
+            }
+            onRetry={() => unread.forEach((setting) => void setting.read())}
+            retrying={unread.some((setting) => setting.reading)}
+          />
+        )}
+        {recording.value !== null && (
+          <SettingRow
             label="Store Recordings"
-          />
-        </SettingRow>
+            description="Allow storing audio recordings for improved accuracy"
+          >
+            <Toggle
+              enabled={recording.value}
+              onChange={recording.save}
+              disabled={recording.saving}
+              label="Store Recordings"
+            />
+          </SettingRow>
+        )}
 
-        <SettingRow
-          label="Training Data"
-          description="Help improve Omi by contributing anonymous usage data"
-        >
-          <Toggle
-            enabled={trainingDataOptIn}
-            onChange={onTrainingDataChange}
-            disabled={trainingDataOptIn}
+        {training.value !== null && (
+          <SettingRow
             label="Training Data"
-          />
-        </SettingRow>
+            description="Help improve Omi by contributing anonymous usage data"
+          >
+            <Toggle
+              enabled={training.value}
+              onChange={(optIn) => optIn && void training.save(true)}
+              disabled={training.value || training.saving}
+              label="Training Data"
+            />
+          </SettingRow>
+        )}
       </Card>
 
       <Card className="border-white/25">
@@ -834,6 +907,10 @@ function UsageChart({
 
 type PlanUsageTab = 'plan' | 'usage';
 
+// Reads the plan again. `ending` is what a confirmed cancel (true) or resume (false)
+// already said about it, and stands until that read answers. Says whether it did.
+type SubscriptionUpdate = (ending?: boolean) => Promise<boolean>;
+
 function UnknownPlanCard() {
   return (
     <Card>
@@ -861,7 +938,7 @@ export function UsageSectionContent({
 }: {
   allUsage: AllUsageData | null;
   subscription: UserSubscription | null;
-  onSubscriptionUpdate: (cancellationConfirmed?: boolean) => void;
+  onSubscriptionUpdate: SubscriptionUpdate;
   cachedPlans: PricingOption[] | null;
 }) {
   const [activeTab, setActiveTab] = useState<PlanUsageTab>('plan');
@@ -932,11 +1009,17 @@ export function UsageSectionContent({
     : null;
   // Paid status chooses billing actions, never the size of the listening allowance.
   const isPaid = planIdentity ? planGrantsPaidCapability(planIdentity) : false;
+  const hasStripeSubscription = hasRecurringStripeSubscription(subscription);
+  const checkout = useCheckoutCode(isLoading);
   const isUnknownPlan = planIdentity?.kind === 'unknown';
   const currentPlanName = planIdentity
     ? planDisplayName(planIdentity)
     : 'Plan unavailable';
   const isCancelingSubscription = subscription?.cancel_at_period_end;
+  // An answer that says the plan ends is newer than the resume it was confirmed by.
+  useEffect(() => {
+    if (isCancelingSubscription) setRenewalConfirmation(null);
+  }, [isCancelingSubscription]);
   // `Paywall Opened` is an impression of the plan choices actually being
   // visible. Basic users reach them through "See plans", paid users see the
   // grid on mount; unknown-plan users never see choices here.
@@ -983,18 +1066,19 @@ export function UsageSectionContent({
       const tier = selectedOption?.plan_id ?? 'unknown';
       const interval = selectedOption?.interval ?? selectedOption?.title ?? 'unknown';
       trackUpgradePlanSelected(tier, interval, 'usage_page');
-      if (isPaid && !isCancelingSubscription && !isCurrentPlan) {
+      if (isPaid && hasStripeSubscription && !isCancelingSubscription && !isCurrentPlan) {
         purchaseRoute = 'upgrade';
         const result = await upgradeSubscription(selectedPriceId);
         if (result?.status === 'success' || result?.scheduled_start) {
           trackUpgradeSucceeded(tier, interval);
+          setRenewalConfirmation(null);
           onSubscriptionUpdate();
         } else {
           setError(result?.message || 'Failed to upgrade plan');
         }
       } else {
         purchaseRoute = 'checkout';
-        const result = await createCheckoutSession(selectedPriceId);
+        const result = await checkout.startCheckout(selectedPriceId);
         if (result?.url) {
           if (!openCheckoutWindow(result.url)) {
             setError(CHECKOUT_POPUP_BLOCKED);
@@ -1007,10 +1091,7 @@ export function UsageSectionContent({
           };
           window.addEventListener('focus', handleFocus);
         } else if (result?.status === 'reactivated') {
-          const seconds = renewalDateSeconds(
-            result.next_billing_date,
-            subscription?.current_period_end,
-          );
+          const seconds = renewalDateSeconds(result.next_billing_date);
           setRenewalConfirmation(
             seconds == null
               ? 'Your plan will renew.'
@@ -1018,7 +1099,7 @@ export function UsageSectionContent({
           );
           setError(null);
           trackUpgradeSucceeded(tier, interval);
-          onSubscriptionUpdate();
+          onSubscriptionUpdate(false);
         } else {
           setError('Failed to create checkout session');
         }
@@ -1036,9 +1117,11 @@ export function UsageSectionContent({
       const result = await getCustomerPortal();
       if (result?.url) {
         window.open(result.url, '_blank');
-        const handleFocus = () => {
-          onSubscriptionUpdate();
+        const handleFocus = async () => {
           window.removeEventListener('focus', handleFocus);
+          // The plan can be changed there, so the answer that is read now replaces
+          // what this page confirmed. Until there is one, the confirmation stands.
+          if (await onSubscriptionUpdate()) setRenewalConfirmation(null);
         };
         window.addEventListener('focus', handleFocus);
       } else {
@@ -1053,6 +1136,7 @@ export function UsageSectionContent({
 
   const handleCancelSubscription = async () => {
     setIsCanceling(true);
+    setError(null);
     try {
       const result = await cancelSubscription();
       // The endpoint answers a recorded cancellation with status "ok".
@@ -1254,6 +1338,8 @@ export function UsageSectionContent({
                     </div>
                   )}
 
+                  <div className="mb-4">{checkout.field}</div>
+
                   {/* Error Message */}
                   {error && (
                     <div className="mb-4 flex items-center gap-2 rounded-xl border border-red-500/20 bg-red-500/10 p-3">
@@ -1344,8 +1430,12 @@ export function UsageSectionContent({
                   <h3 className="text-lg font-semibold text-text-primary">
                     {currentPlanName}
                   </h3>
-                  {renewalConfirmation ? (
+                  {renewalConfirmation && !isCancelingSubscription ? (
                     <p className="text-xs text-green-400">{renewalConfirmation}</p>
+                  ) : isCancelingSubscription && !subscription.current_period_end ? (
+                    <p className="text-xs text-text-quaternary">
+                      {yourPlanWillEnd(currentPlanName)}
+                    </p>
                   ) : subscription?.current_period_end ? (
                     <p className="text-xs text-text-quaternary">
                       {isCancelingSubscription
@@ -1353,7 +1443,9 @@ export function UsageSectionContent({
                             currentPlanName,
                             formatDate(subscription.current_period_end),
                           )
-                        : `Renews ${formatDate(subscription.current_period_end)}`}
+                        : hasStripeSubscription
+                        ? `Renews ${formatDate(subscription.current_period_end)}`
+                        : `Active until ${formatDate(subscription.current_period_end)}`}
                     </p>
                   ) : null}
                 </div>
@@ -1443,6 +1535,8 @@ export function UsageSectionContent({
                 </div>
               )}
 
+              {!hasStripeSubscription && !isCancelingSubscription && checkout.field}
+
               {/* Primary Action Button */}
               <button
                 onClick={handleSubscribe}
@@ -1470,35 +1564,39 @@ export function UsageSectionContent({
                 ) : selectedOption?.is_active ||
                   selectedOption?.id === subscription?.current_price_id ? (
                   'Current Plan'
-                ) : (
+                ) : hasStripeSubscription ? (
                   'Change Plan'
+                ) : (
+                  'Continue to Payment'
                 )}
               </button>
 
               {/* Secondary Actions */}
-              <div className="space-y-3 border-t border-bg-tertiary pt-4">
-                <button
-                  onClick={handleManagePayment}
-                  disabled={isLoading}
-                  className="flex w-full items-center justify-center gap-2 py-2.5 text-text-secondary transition-colors hover:text-text-primary"
-                >
-                  <CreditCard className="h-4 w-4" />
-                  <span className="text-sm">Manage Billing &amp; Invoices</span>
-                </button>
-
-                {!isCancelingSubscription && (
+              {hasStripeSubscription && (
+                <div className="space-y-3 border-t border-bg-tertiary pt-4">
                   <button
-                    onClick={() => setShowCancelConfirm(true)}
+                    onClick={handleManagePayment}
                     disabled={isLoading}
-                    className="w-full py-2.5 text-sm text-red-400/70 transition-colors hover:text-red-400"
+                    className="flex w-full items-center justify-center gap-2 py-2.5 text-text-secondary transition-colors hover:text-text-primary"
                   >
-                    Cancel Subscription
+                    <CreditCard className="h-4 w-4" />
+                    <span className="text-sm">Manage Billing &amp; Invoices</span>
                   </button>
-                )}
-              </div>
+
+                  {!isCancelingSubscription && (
+                    <button
+                      onClick={() => setShowCancelConfirm(true)}
+                      disabled={isLoading}
+                      className="w-full py-2.5 text-sm text-red-400/70 transition-colors hover:text-red-400"
+                    >
+                      Cancel Subscription
+                    </button>
+                  )}
+                </div>
+              )}
             </>
           )}
-          {subscription?.stripe_subscription_id && !isCancelingSubscription && (
+          {hasStripeSubscription && !isCancelingSubscription && (
             <RedeemCodeCard onRedeemed={onSubscriptionUpdate} />
           )}
         </div>
@@ -1606,7 +1704,7 @@ function AccountSection({
   allUsage: AllUsageData | null;
   subscription: UserSubscription | null;
   cachedPlans: PricingOption[] | null;
-  onSubscriptionUpdate: (cancellationConfirmed?: boolean) => void;
+  onSubscriptionUpdate: SubscriptionUpdate;
   onSignOut: () => void;
   onDeleteAccount: () => void;
 }) {
@@ -1742,8 +1840,12 @@ export function SettingsPage() {
   // null until the settings are known: the save sends the whole object, so a
   // default must not be written over the user's delivery time.
   const [dailySummary, setDailySummary] = useState<DailySummarySettings | null>(null);
-  const [recordingPermission, setRecordingPermissionState] = useState(false);
-  const [trainingDataOptIn, setTrainingDataOptInState] = useState(false);
+  const recording = usePrivacySetting(readRecording, (value) =>
+    setRecordingPermission(value),
+  );
+  const training = usePrivacySetting(readTraining, (value) =>
+    setTrainingDataOptIn(value),
+  );
   const [allUsage, setAllUsage] = useState<AllUsageData | null>(null);
   const [subscription, setSubscription] = useState<UserSubscription | null>(null);
   const subscriptionRead = useRef(0);
@@ -1770,12 +1872,9 @@ export function SettingsPage() {
       try {
         switch (section) {
           case 'privacy':
-            const [recording, training] = await Promise.all([
-              getRecordingPermission().catch(() => ({ enabled: false })),
-              getTrainingDataOptIn().catch(() => ({ opted_in: false })),
-            ]);
-            setRecordingPermissionState(recording.enabled);
-            setTrainingDataOptInState(training.opted_in);
+            const known = await Promise.all([recording.read(), training.read()]);
+            // Not loaded: read again on the next visit.
+            if (known.includes(false)) return;
             break;
           case 'account': {
             const read = ++subscriptionRead.current;
@@ -1869,31 +1968,19 @@ export function SettingsPage() {
     }
   };
 
-  const handleRecordingPermissionChange = async (enabled: boolean) => {
-    const oldValue = recordingPermission;
-    setRecordingPermissionState(enabled);
-    try {
-      await setRecordingPermission(enabled);
-    } catch {
-      setRecordingPermissionState(oldValue);
-    }
-  };
-
-  const handleTrainingDataChange = async (optIn: boolean) => {
-    if (!optIn) return;
-    const oldValue = trainingDataOptIn;
-    setTrainingDataOptInState(optIn);
-    try {
-      await setTrainingDataOptIn(optIn);
-    } catch {
-      setTrainingDataOptInState(oldValue);
-    }
-  };
-
-  const refreshSubscription = async (cancellationConfirmed = false) => {
+  const refreshSubscription = async (ending?: boolean) => {
     const read = ++subscriptionRead.current;
-    if (cancellationConfirmed) {
-      setSubscription((current) => current && { ...current, cancel_at_period_end: true });
+    if (ending !== undefined) {
+      setSubscription(
+        (current) =>
+          current && {
+            ...current,
+            cancel_at_period_end: ending,
+            // A recorded change does not say when: a prepaid year ends later than the
+            // period shown until now. Only the read below knows the date.
+            current_period_end: undefined,
+          },
+      );
     }
     try {
       const [usageData, sub] = await Promise.all([
@@ -1903,10 +1990,12 @@ export function SettingsPage() {
       if (read === subscriptionRead.current) {
         if (usageData) setAllUsage(usageData);
         if (sub) setSubscription(sub);
+        return sub != null;
       }
     } catch (error) {
       console.error('Failed to refresh subscription:', error);
     }
+    return false;
   };
 
   const handleCopyUserId = () => {
@@ -1943,14 +2032,7 @@ export function SettingsPage() {
 
     switch (activeSection) {
       case 'privacy':
-        return (
-          <PrivacySection
-            recordingPermission={recordingPermission}
-            trainingDataOptIn={trainingDataOptIn}
-            onRecordingChange={handleRecordingPermissionChange}
-            onTrainingDataChange={handleTrainingDataChange}
-          />
-        );
+        return <PrivacySection recording={recording} training={training} />;
       case 'account':
         return (
           <div className="space-y-10">

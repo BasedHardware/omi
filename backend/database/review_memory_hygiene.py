@@ -5,6 +5,7 @@ links that history to an existing newer fact or a new ledger tail. Undo restores
 all prior row fields and graph assertions; a new tail remains closed history.
 """
 
+from database.review_change_sources import require_visible_change
 from copy import deepcopy
 from utils.observability.queue_flow_transaction import track_queue_transaction
 from typing import Any
@@ -13,6 +14,7 @@ from datetime import datetime, timezone
 from google.cloud import firestore
 
 from database import memory_apply_store, memory_review_apply, review_store as store
+from database.firestore_transaction_retry import run_with_transaction_contention_retry
 from database.read_boundary import parse_payload_strict
 from database.legal_holds import DestructiveOperationInProgress, LegalHoldAuthorityUnavailable
 from models.agent_refs import base_ref
@@ -338,6 +340,7 @@ def set_undone(uid, change_id, undone):
     @track_queue_transaction(firestore.transactional)
     def reverse(tx):
         data = store.require_doc(uid, ref.get(transaction=tx).to_dict())
+        require_visible_change(uid, data, tx)
         if data['change']['undone'] == undone:
             return parse_payload_strict(ReviewChange, data['change'], document_path='review_changes')
         journal = data['memory_hygiene']
@@ -409,4 +412,6 @@ def set_undone(uid, change_id, undone):
         tx.set(ref, store.encode_doc(uid, data))
         return parse_payload_strict(ReviewChange, data['change'], document_path='review_changes')
 
-    return reverse(store.client().transaction())
+    return run_with_transaction_contention_retry(
+        store.client().transaction, reverse, operation_name='review_memory_hygiene_reverse'
+    )

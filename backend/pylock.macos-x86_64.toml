@@ -262,9 +262,9 @@ wheels = [{ url = "https://files.pythonhosted.org/packages/12/b3/231ffd4ab1fc9d6
 
 [[packages]]
 name = "dnspython"
-version = "2.9.0"
-sdist = { url = "https://files.pythonhosted.org/packages/ef/4a/50822184bd67cc6493f0fb6a880749158fcd31ab3fa07409acfd91f9fc85/dnspython-2.9.0.tar.gz", upload-time = 2026-10-09T00:07:24Z, size = 423560, hashes = { sha256 = "b44dc6b18f07a8b1c56676a19fbfdb5209415b046a9cece286baafa87ff3f7f1" } }
-wheels = [{ url = "https://files.pythonhosted.org/packages/10/02/cdcc9b7c051786a103c3b09e1003a82fa0c66bcb91ffbdabcfbf7b4163b9/dnspython-2.9.0-py3-none-any.whl", upload-time = 2026-10-09T00:07:22Z, size = 354822, hashes = { sha256 = "9a4aedb833c3c1b49214d04d44d3032ab7a9135f7c1d29a549b4ff78fd82fda9" } }]
+version = "2.9.2"
+sdist = { url = "https://files.pythonhosted.org/packages/76/49/900383b471c645a3c397f47b3211d1fcecb3a540c98f683494cdf86b33de/dnspython-2.9.2.tar.gz", upload-time = 2026-11-03T23:56:53Z, size = 455484, hashes = { sha256 = "8d4d39a513e649d634004ce4d39ade2352efcea472a0247535a5c2d18a9d7ba9" } }
+wheels = [{ url = "https://files.pythonhosted.org/packages/1e/0c/5346358b3a20275d256978c35203ddc2c8617f78c1b23795b79ba22ced6d/dnspython-2.9.2-py3-none-any.whl", upload-time = 2026-11-03T23:56:52Z, size = 360455, hashes = { sha256 = "af15f7d385a6ae2fb35a796fde2138004c8c42c7389090e2addc83e3b3340fd8" } }]
 
 [[packages]]
 name = "docopt"
@@ -309,9 +309,9 @@ wheels = [{ url = "https://files.pythonhosted.org/packages/fd/4d/e6e40f93031adbf
 
 [[packages]]
 name = "fastapi"
-version = "0.121.0"
-sdist = { url = "https://files.pythonhosted.org/packages/8c/e3/77a2df0946703973b9905fd0cde6172c15e0781984320123b4f5079e7113/fastapi-0.121.0.tar.gz", upload-time = 2025-11-03T10:25:54Z, size = 342412, hashes = { sha256 = "06663356a0b1ee93e875bbf05a31fb22314f5bed455afaaad2b2dad7f26e98fa" } }
-wheels = [{ url = "https://files.pythonhosted.org/packages/dd/2c/42277afc1ba1a18f8358561eee40785d27becab8f80a1f945c0a3051c6eb/fastapi-0.121.0-py3-none-any.whl", upload-time = 2025-11-03T10:25:53Z, size = 109183, hashes = { sha256 = "8bdf1b15a55f4e4b0d6201033da9109ea15632cb76cf156e7b8b4019f2172106" } }]
+version = "0.135.4"
+sdist = { url = "https://files.pythonhosted.org/packages/31/1e/957e66314411255bd5c4d2c9f5259c3b3b44d8b50a702d38577c950f9d92/fastapi-0.135.4.tar.gz", upload-time = 2026-04-16T11:39:29Z, size = 396670, hashes = { sha256 = "d87c41b0a7bcaa6f14629d73fe48e360821605c7b6d518caacbc00dcf8fa5e0e" } }
+wheels = [{ url = "https://files.pythonhosted.org/packages/ef/81/32a3db8ed89cd1e616deb31aa0d9c6ec58bb712a20d4c750757d320f8ca8/fastapi-0.135.4-py3-none-any.whl", upload-time = 2026-04-16T11:39:30Z, size = 117403, hashes = { sha256 = "539d3531f8aba9b286ab44658344553f4a4adc218529137501e5d97be071a78b" } }]
 
 [[packages]]
 name = "fastapi-cli"
@@ -1125,9 +1125,9 @@ wheels = [{ url = "https://files.pythonhosted.org/packages/8e/37/efad0257dc6e593
 
 [[packages]]
 name = "pyarrow"
-version = "19.0.1"
-sdist = { url = "https://files.pythonhosted.org/packages/7f/09/a9046344212690f0632b9c709f9bf18506522feb333c894d0de81d62341a/pyarrow-19.0.1.tar.gz", upload-time = 2025-02-18T18:55:57Z, size = 1129437, hashes = { sha256 = "3bf266b485df66a400f282ac0b6d1b500b9d2ae73314a153dbe97d6d5cc8a99e" } }
-wheels = [{ url = "https://files.pythonhosted.org/packages/13/12/428861540bb54c98a140ae858a11f71d041ef9e501e6b7eb965ca7909505/pyarrow-19.0.1-cp311-cp311-macosx_12_0_x86_64.whl", upload-time = 2025-02-18T18:52:25Z, size = 32135613, hashes = { sha256 = "7a544ec12de66769612b2d6988c36adc96fb9767ecc8ee0a4d270b10b1c51e00" } }]
+version = "23.0.1"
+sdist = { url = "https://files.pythonhosted.org/packages/88/22/134986a4cc224d593c1afde5494d18ff629393d74cc2eddb176669f234a4/pyarrow-23.0.1.tar.gz", upload-time = 2026-02-16T10:14:12Z, size = 1167336, hashes = { sha256 = "b8c5873e33440b2bc2f4a79d2b47017a89c5a24116c055625e6f2ee50523f019" } }
+wheels = [{ url = "https://files.pythonhosted.org/packages/bf/4a/1472c00392f521fea03ae93408bf445cc7bfa1ab81683faf9bc188e36629/pyarrow-23.0.1-cp311-cp311-macosx_12_0_x86_64.whl", upload-time = 2026-02-16T10:09:11Z, size = 35850050, hashes = { sha256 = "0ae6e17c828455b6265d590100c295193f93cc5675eb0af59e49dbd00d2de350" } }]
 
 [[packages]]
 name = "pyasn1"
@@ -1368,9 +1368,9 @@ wheels = [{ url = "https://files.pythonhosted.org/packages/10/55/d6096721c0f0d7e
 
 [[packages]]
 name = "semver"
-version = "3.0.2"
-sdist = { url = "https://files.pythonhosted.org/packages/41/6c/a536cc008f38fd83b3c1b98ce19ead13b746b5588c9a0cb9dd9f6ea434bc/semver-3.0.2.tar.gz", upload-time = 2023-10-09T11:58:25Z, size = 214988, hashes = { sha256 = "6253adb39c70f6e51afed2fa7152bcd414c411286088fb4b9effb133885ab4cc" } }
-wheels = [{ url = "https://files.pythonhosted.org/packages/9a/77/0cc7a8a3bc7e53d07e8f47f147b92b0960e902b8254859f4aee5c4d7866b/semver-3.0.2-py3-none-any.whl", upload-time = 2023-10-09T11:58:24Z, size = 17099, hashes = { sha256 = "b1ea4686fe70b981f85359eda33199d60c53964284e0cfb4977d243e37cf4bf4" } }]
+version = "3.1.3"
+sdist = { url = "https://files.pythonhosted.org/packages/15/53/9a5ad827127982b7d8e4a5b9d95fcc50c9eb5dec06a4990a9455c77236c8/semver-3.1.3.tar.gz", upload-time = 2026-11-26T09:59:26Z, size = 294258, hashes = { sha256 = "87c113ec65f76e40fa471cce41041382cecf8516240d97e0d8b29d866a0557d1" } }
+wheels = [{ url = "https://files.pythonhosted.org/packages/6c/9b/62a54478970a9a56b08cef0fb95d8fd1ae22f4859565bcb3fea0395ed92d/semver-3.1.3-py3-none-any.whl", upload-time = 2026-11-26T09:59:24Z, size = 19835, hashes = { sha256 = "3d0612c1d1e7fd52371329f466b0de4a84ffb57fc082b546b9d90657ce77b835" } }]
 
 [[packages]]
 name = "setuptools"
@@ -1452,9 +1452,9 @@ wheels = [{ url = "https://files.pythonhosted.org/packages/f1/7b/ce1eafaf1a76852
 
 [[packages]]
 name = "starlette"
-version = "0.49.3"
-sdist = { url = "https://files.pythonhosted.org/packages/de/1a/608df0b10b53b0beb96a37854ee05864d182ddd4b1156a22f1ad3860425a/starlette-0.49.3.tar.gz", upload-time = 2025-11-01T15:12:26Z, size = 2655031, hashes = { sha256 = "1c14546f299b5901a1ea0e34410575bc33bbd741377a10484a54445588d00284" } }
-wheels = [{ url = "https://files.pythonhosted.org/packages/a3/e0/021c772d6a662f43b63044ab481dc6ac7592447605b5b35a957785363122/starlette-0.49.3-py3-none-any.whl", upload-time = 2025-11-01T15:12:24Z, size = 74340, hashes = { sha256 = "b579b99715fdc2980cf88c8ec96d3bf1ce16f5a8051a7c2b84ef9b1cdecaea2f" } }]
+version = "1.3.1"
+sdist = { url = "https://files.pythonhosted.org/packages/eb/e3/7c1dc7381d9f8ab7d854328ebfa884e62cb3f3d8549ddfd37c7814f42afa/starlette-1.3.1.tar.gz", upload-time = 2026-06-12T09:23:11Z, size = 2703240, hashes = { sha256 = "05d0213193f2fbaae60e2ecb593b4add4262ad4e46536b54abe36f11a71724e0" } }
+wheels = [{ url = "https://files.pythonhosted.org/packages/ec/bb/2799cc2ede3ed41131f8975621e7213dfc7ef4acbbaadfa440f32500c370/starlette-1.3.1-py3-none-any.whl", upload-time = 2026-06-12T09:23:10Z, size = 73632, hashes = { sha256 = "c7372aae11c3c3f26a42df7bd626cec2f47d03483d261d369516a615a53714c6" } }]
 
 [[packages]]
 name = "streamlit"

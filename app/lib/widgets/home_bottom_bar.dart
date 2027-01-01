@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:font_awesome_flutter/font_awesome_flutter.dart';
 
 import 'package:omi/services/experiments/experimental_design.dart';
+import 'package:omi/ui/navigation/omi_panes.dart';
 import 'package:omi/ui/omi_tokens.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 import 'package:omi/widgets/footer_glass.dart';
@@ -40,7 +41,8 @@ double homeBottomClearance(BuildContext context) => homeBottomInset(context) + k
 /// Offset from the bottom of the screen to the bottom edge of Home's chat bar: where the Listening
 /// and conversation pages' bar rests (`detailFloatingBarBottom`), so Ask Omi does not jump between
 /// Home and those pages.
-double homeChatBarOffset(BuildContext context) => math.max(32, homeBottomInset(context));
+double homeChatBarOffset(BuildContext context) =>
+    OmiPanes.besideStrip(context) ? homeBottomInset(context) : math.max(32, homeBottomInset(context));
 
 /// Distance from the bottom of the screen that Home content clears to stay out from under the
 /// floating chat bar, with a little air above it.
@@ -48,8 +50,7 @@ double homeChatBarClearance(BuildContext context) => homeChatBarOffset(context) 
 
 /// Interpolate the light fade through transparent page-coloured pixels. A zero-alpha black stop
 /// darkens intermediate gradient colours and shows up as a grey band against the light page.
-Color get _fadeStart =>
-    OmiColors.active == OmiPalette.light ? OmiColors.surface0.withValues(alpha: 0) : Colors.transparent;
+Color get _fadeStart => OmiColors.isLight ? OmiColors.surface0.withValues(alpha: 0) : Colors.transparent;
 
 /// The backdrop behind Home's floating [Ask Omi | record] row: solid page colour from the screen
 /// edge up through the row, fading out above it, so list content never shows between the chat bar
@@ -86,6 +87,10 @@ class HomeChatBarBackdrop extends StatelessWidget {
   }
 }
 
+/// The footer capsules hold their label up to this scale; past it the label stops growing instead of
+/// clipping, as the system's own tab bars do.
+TextScaler footerLabelScaler(BuildContext context) => MediaQuery.textScalerOf(context).clamp(maxScaleFactor: 1.8);
+
 /// Home's bottom bar: the Listening page's Ask Omi pill at full width, with no Pause or End beside
 /// it (a live recording's controls stay behind its Home row). Opens the chat.
 class HomeAskOmiButton extends StatelessWidget {
@@ -111,7 +116,13 @@ class HomeAskOmiButton extends StatelessWidget {
           height: kHomeChatBarHeight,
           raised: true,
           onTap: onTap,
-          child: Text(label, maxLines: 1, style: OmiType.headline, textAlign: TextAlign.center),
+          child: Text(
+            label,
+            maxLines: 1,
+            style: OmiType.headline,
+            textAlign: TextAlign.center,
+            textScaler: footerLabelScaler(context),
+          ),
         ),
       ),
     );

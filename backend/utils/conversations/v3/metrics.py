@@ -7,6 +7,7 @@ from contextlib import contextmanager
 from datetime import datetime, timezone
 from threading import Lock
 
+from utils.observability import ambient as ambient_metrics
 from prometheus_client import Counter, Histogram, Gauge
 
 from config import reliability_experiments
@@ -46,9 +47,62 @@ def safe_metric(fn: Callable[[], None]) -> None:
 
 
 RECONCILES = Counter('omi_conversations_v3_reconciles_total', 'Builder and processing outcomes', ['outcome'])
-BLOCKED = Counter(
-    'omi_conversations_v3_blocked_total', 'Deterministic reconcile conflicts parked behind owner backoff', ['reason']
+FINAL_REFUSALS = Counter(
+    'omi_conversations_v3_reconcile_final_refusals_total',
+    'Reconcile refusals observed on the configured last delivery, not confirmed Cloud Tasks deletions',
+    ['task_type', 'reason'],
 )
+PARK_DECISIONS = Counter(
+    'omi_conversations_v3_park_decisions_total',
+    'Background park events by set-aside decision and rejected document kind',
+    ['decision', 'rejected_kind'],
+)
+BACKOFF_OWNERS = Counter(
+    'omi_conversations_v3_backoff_owners_total',
+    'Owners parked over two hours with loaded pending speech, sampled at most once per owner per 75 minutes',
+    ['reason'],
+)
+RECENT_SPEECH_BLOCKED = Counter(
+    'omi_conversations_v3_recent_speech_blocked_total',
+    'Confirmed background park events with recent unplaced speech in the loaded recordings',
+    ['reason'],
+)
+BLOCKED = Counter(
+    'omi_conversations_v3_blocked_total',
+    'Deterministic reconcile conflicts parked behind owner backoff. An owner whose builder has committed nothing for '
+    'a day parks about once an hour, so one hour of over_a_day parks is about how many owners stand still',
+    ['reason', 'stopped'],
+)
+RECENT_SPEECH_BLOCKED.labels('account_deletion')
+for _reason in (
+    'document_too_large',
+    'multiple_open_conversations',
+    'recording_decode_unavailable',
+    'request_too_large',
+    'target_deleted',
+    'target_exists',
+    'v3_derived_budget',
+    'v3_multipart_budget',
+    'v3_multipart_writer_disabled',
+    'v3_source_closure_budget',
+):
+    BACKOFF_OWNERS.labels(_reason)
+    RECENT_SPEECH_BLOCKED.labels(_reason)
+    BLOCKED.labels(_reason, 'over_a_day')  # From zero: increase() misses the first count of a new series.
+SET_ASIDE = Counter(
+    'omi_conversations_v3_set_aside_total',
+    'Pending recordings a park set aside from seeding so the rest of the backlog is placed, by blocked reason; '
+    'outcome full is a park whose list had no room. source_deleted counts recordings their owner deleted, and is no park',
+    ['reason', 'outcome'],
+)
+# Export a baseline before the first deletion or unreadable backfill source.
+for _outcome in ('set_aside', 'left'):
+    SET_ASIDE.labels('source_deleted', _outcome)
+# Count confirmed target retries once per committed window, including shared recordings.
+TARGET_DELETED = SET_ASIDE.labels('target_deleted', 'terminal')
+for _stopped in ('under_a_day', 'over_a_day'):
+    BLOCKED.labels('backfill_source_unreadable', _stopped)
+
 END_LOCK_WAIT_SECONDS = Histogram(
     'omi_conversations_v3_end_lock_wait_seconds',
     'Seconds the builder pass of a user End spent getting the account builder lock, by how it ended: free '
@@ -96,6 +150,20 @@ WINDOW_CAP_CUTS = Counter(
     'omi_conversations_v3_window_cap_cuts_total', 'Cap boundaries that created a successor in a live projection'
 )
 ADOPTED = Counter('omi_conversations_v3_adopted_total', 'Existing derived rows adopted as a replanned prior')
+QUARANTINED_PENDING = Counter(
+    'omi_conversations_v3_quarantined_pending_total',
+    'Stale pending recordings set aside at each sweep, including owners with other runnable work',
+)
+SWEEP_OUTSIDE_WINDOW = Gauge(
+    'omi_conversations_v3_sweep_outside_window',
+    'Pending recordings older than the recovery sweep window at the last count',
+)
+SWEEP_STEPS = Counter(
+    'omi_conversations_v3_sweep_steps_total',
+    'Recovery sweep phases: finished when a phase returned, failed per owner, row or phase that raised, '
+    'stopped when consecutive failed wakes ended a phase early, paused when a switch kept the phase from running',
+    ['phase', 'outcome'],
+)
 PENDING_AGE = Histogram(
     'omi_conversations_v3_pending_age_seconds', 'Pending recording age', buckets=(60, 300, 600, 1800, 3600, 86400)
 )
@@ -142,7 +210,7 @@ def observe_projection_rows(rows, existing, now):
             and (prior.get('home_hidden') or prior.get('home_hidden_reason') != 'wearer_recognition_uncertain')
         ):
             safe_metric(lambda: UNCERTAIN_SHOWN.inc())
-        if row['id'] not in existing:
+        if not row.get('home_hidden') and (row['id'] not in existing or prior.get('home_hidden')):
             safe_metric(lambda: VISIBLE_LATENCY.observe(max(0, (now - row['started_at']).total_seconds())))
 
 
@@ -431,6 +499,9 @@ def _end_clock(row):
 def observe_server_to_summary(row, now):
     end, ended_at = _end_clock(row)
     landed_at = row.get(SPEECH_LANDED_FIELD)
+    seconds = ambient_metrics.summary_seconds(row, now.timestamp())
+    if seconds is not None:
+        ambient_metrics.END_TO_SUMMARY.observe(seconds)
     # A source transcript transaction stamps this clock, and the builder carries the latest stamp from
     # the sources used by this window. Pending/admission stamps on the summary row can be written after
     # grouping and would hide that time. Older projections without a landing stamp do not enter this series.
@@ -455,6 +526,14 @@ def observe_summary_wait(until, result):
 # below are written for every account and read by nothing but these series and offline comparisons.
 END_REQUESTED_FIELD = 'v3_end_requested_at'
 FIRST_TITLE_FIELD = 'v3_first_title_at'
+EARLY_NAME_CALLS = Counter('omi_conversations_v3_early_name_calls_total', 'Early name gateway attempts')
+EARLY_NAME_USD = Counter('omi_conversations_v3_early_name_usd_total', 'Luna cost from usage or the request ceiling')
+EARLY_NAME_DELAY = Histogram(
+    'omi_conversations_v3_early_name_delay_seconds',
+    'Seconds after the quiet deadline',
+    buckets=(1, 2, 5, 10, 20, 30, 60, 120, 300),
+)
+EARLY_NAME_TASKS = Counter('omi_conversations_v3_early_name_tasks_total', 'Early name tasks', ['outcome'])
 END_REQUEST_RESULTS = ('matched', 'missing')
 END_REQUEST_TO_SUMMARY = Histogram(
     'omi_conversations_v3_end_request_to_summary_seconds',
@@ -550,9 +629,9 @@ def _stored_title(row):
 def first_title_stamp(prior, write, now):
     """``{FIRST_TITLE_FIELD: now}`` for the write that gives a derived row its first valid title, else ``{}``.
 
-    ``prior`` is the stored row (empty for a new one) and ``write`` what is about to be stored over it. The
-    stamp is set once: a row that already holds the stamp, or already had a valid title, gets nothing, so a
-    row titled before this stamp existed stays without one. Backfilled rows are left alone. Pure.
+    ``prior`` is the stored row (empty for a new one) and ``write`` what is about to be stored over it. An
+    early name counts only when the finished card or an outline title replaces it. Never replace a stamp or backdate
+    an existing finished title. Backfilled rows are left alone.
     """
     if (
         write.get('v3_derived', prior.get('v3_derived')) is not True
@@ -562,7 +641,11 @@ def first_title_stamp(prior, write, now):
         return {}
     if write.get(FIRST_TITLE_FIELD) or prior.get(FIRST_TITLE_FIELD):
         return {}
-    if valid_title(_stored_title(prior)) or not valid_title(_stored_title(write)):
+    early = prior.get(policy.LIVE_TITLE_STATE) == 'published'
+    still_early = write.get(policy.LIVE_TITLE_STATE, 'published') == 'published'
+    if early and still_early and write.get('status', prior.get('status')) == 'in_progress':
+        return {}
+    if (not early and valid_title(_stored_title(prior))) or not valid_title(_stored_title(write)):
         return {}
     return {FIRST_TITLE_FIELD: now}
 
@@ -647,12 +730,63 @@ for method in ('legacy', 'script_aware'):
         WORD_FLOOR_COMPLETIONS.labels(method, floor)
 
 MODEL_CALLS = Counter('omi_conversations_v3_model_calls_total', 'Metered model calls', ['kind'])
+# The first explicit open of a v3 conversation (first_open.py), by its age since it ended.
+FIRST_OPEN_AGES = ('lt1h', '1to24h', '1to7d', 'gt7d')
+FIRST_OPENS = Counter('omi_conversations_v3_first_opens_total', 'v3 conversations opened for the first time', ['age'])
+for age in FIRST_OPEN_AGES:
+    FIRST_OPENS.labels(age)
 # visited: the stored outline was in the list as main writes it. kept: only experiment outline_keep_stored
 # kept it, and the pass would otherwise have asked the model (a call saved). kept_open: kept, on a stretch
 # that is not ready for an outline, where main shows a placeholder instead.
 OUTLINE_REUSE = Counter(
     'omi_conversations_v3_outline_reuse_total', 'Stretches answered from the stored outline list', ['source']
 )
+# Outline model calls by why the pass asked (path) and why no stored outline answered (miss). It counts the same
+# calls as MODEL_CALLS{kind="outline"}, so the two sum to the same total. The labels come from the pass's in-memory
+# state (utils/conversations/v3/outline_calls.py, its PATHS and MISSES): bounded enums, never an account,
+# conversation or content label.
+OUTLINE_CALLS = Counter(
+    'omi_conversations_v3_outline_calls_total',
+    'Outline model calls by path (ready, on_open, retry) and miss reason (new, lines, background, preceding, '
+    'failed, other)',
+    ['path', 'miss'],
+)
+# Initialize each reachable series so a later first occurrence has a zero baseline.
+OUTLINE_CALLS.labels('retry', 'failed')
+for _path in ('ready', 'on_open'):
+    for _miss in ('new', 'lines', 'background', 'preceding', 'other'):
+        OUTLINE_CALLS.labels(_path, _miss)
+
+
+def outline_called(labels):
+    path, miss = labels or ('ready', 'other')
+    safe_metric(lambda: OUTLINE_CALLS.labels(path, miss).inc())
+
+
+# Which tier each builder outline dispatch took, and why Standard when it was not Flex
+# (service._outline_route). Bounded enum, never an account or content label.
+OUTLINE_ROUTES = (
+    'flex',
+    'claim_refused',
+    'not_background',
+    'unfinished',
+    'manual_end',
+    'publication_deadline',
+    'pass_window',
+)
+OUTLINE_ROUTE = Counter(
+    'omi_conversations_v3_outline_route_total',
+    'Builder outline dispatches by route: flex, or the reason the call went to streaming Standard',
+    ['route'],
+)
+for _route in OUTLINE_ROUTES:
+    OUTLINE_ROUTE.labels(_route)
+
+
+def outline_routed(route):
+    safe_metric(lambda: OUTLINE_ROUTE.labels(route).inc())
+
+
 NON_V3 = Gauge(
     'omi_conversations_v3_active_pendant_users_legacy',
     'Daily active pendant users whose latest capture is not a recording',
@@ -691,10 +825,10 @@ def observe_word_floor(legacy_below: bool, script_aware_below: bool) -> None:
 
 AUDIO_PURGES = Counter(
     'omi_conversations_v3_audio_purges_total',
-    'Released-recording audio purge steps: custody invalidated, held, intake purge pending or failed, audio erased',
+    'Released-recording audio purge steps: custody invalidated, held, intakes or Go speech unfinished, audio erased',
     ['outcome'],
 )
-for outcome in ('custody_invalidated', 'held', 'intakes_pending', 'intakes_failed', 'erased'):
+for outcome in ('custody_invalidated', 'held', 'intakes_pending', 'intakes_failed', 'go_waiting', 'blocked', 'erased'):
     AUDIO_PURGES.labels(outcome)
 
 
@@ -755,3 +889,90 @@ def measure_reconcile_writes(caller):
             yield
         finally:
             safe_metric(lambda: RECONCILE_BILLED_WRITES.labels(caller).observe(writes.total))
+
+
+OUTLINE_REPLAY = Counter(
+    'omi_conversations_v3_outline_replay_total', 'Exact lookups after ordinary outline misses', ['result']
+)
+OUTLINE_REPLAY_INPUT = Counter(
+    'omi_conversations_v3_outline_replay_estimated_input_tokens_total',
+    'Estimated prompt text tokens avoided on exact replay (four characters per token)',
+)
+
+
+PURGE_CONTROL = Gauge(
+    'omi_recording_purge_control',
+    'Latest durable recording purge observation. Missing series are unknown.',
+    ('measure',),
+)
+_PURGE_TOTALS = (
+    'scanned',
+    'due',
+    'excluded',
+    'approved',
+    'admitted',
+    'failed',
+    'deferred',
+    'retried',
+    'settled',
+    'quarantined',
+    'unknown',
+    'mismatch',
+    'generations',
+    'bytes',
+) + tuple(
+    'excluded_' + reason
+    for reason in (
+        'private',
+        'owner',
+        'owner_limit',
+        'interval',
+        'not_due',
+        'intake',
+        'intake_limit',
+        'custody',
+        'fanout',
+        'go',
+        'history',
+        'listing',
+        'claim',
+        'prior_claim',
+        'dependency',
+        'delayed',
+        'hold',
+        'coverage',
+        'version',
+        'shared',
+        'storage',
+        'canonical',
+        'empty',
+    )
+)
+
+
+def purge_status(row):
+    if not row.get('heartbeat'):
+        return
+    now = datetime.now(timezone.utc)
+    deadline = row.get('delayed_readback_due')
+    readback_deadline = deadline.timestamp() if deadline else 0
+    if not deadline and row['mode'] == 'pilot' and (not row.get('readback') or row.get('delayed')):
+        # Includes older receipts that counted outstanding checks without a deadline.
+        readback_deadline = row['expires'].timestamp() + 300
+    values = {k: row['totals'].get(k, 0) for k in _PURGE_TOTALS}
+    values.update(
+        remaining=row['remaining'],
+        stopped=int(row['stopped']),
+        heartbeat=row['heartbeat'].timestamp(),
+        armed_at=row['armed_at'].timestamp(),
+        stopped_at=row['stopped_at'].timestamp() if row.get('stopped_at') else 0,
+        safety=int(row['reason'] in ('unknown', 'mismatch', 'fence', 'timeout')),
+        failures=int(row['reason'] in ('failure_rate', 'execution')),
+        lease_until=row['lease']['until'].timestamp() if row['lease'] else 0,
+        readback_deadline=readback_deadline,
+        readback_due=int(0 < readback_deadline <= now.timestamp()),
+        oldest=(now - row['oldest']).total_seconds() if row['oldest'] else float('nan'),
+        growth=row['growth'] if row['growth'] is not None else float('nan'),
+    )
+    for key, value in values.items():
+        PURGE_CONTROL.labels(key).set(value)

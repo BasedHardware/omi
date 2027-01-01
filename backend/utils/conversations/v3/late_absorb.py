@@ -47,7 +47,7 @@ def rewrite_inputs(prior, previous_words, unseen_words):
         'previous_words': previous_words,
         'new_words': unseen_words,
         'ended_at': prior['finished_at'],
-        'rewrites': prior.get('v3_rewrites', 0),
+        'rewrites': int(prior.get('v3_rewrites') or 0),
         'since_words': since,
     }
 

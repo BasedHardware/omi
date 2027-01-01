@@ -94,6 +94,74 @@ class GeneratedAppCapabilityResponse {
   }
 }
 
+class GeneratedPersonaSources {
+  final bool answered;
+  final String id;
+  final String name;
+  final bool private;
+  final String? privateSources;
+  final bool promptLocked;
+  final bool promptLockedIfPublic;
+  final bool rebuilding;
+
+  const GeneratedPersonaSources({
+    required this.answered,
+    required this.id,
+    required this.name,
+    required this.private,
+    this.privateSources,
+    this.promptLocked = false,
+    this.promptLockedIfPublic = false,
+    required this.rebuilding,
+  });
+
+  factory GeneratedPersonaSources.fromJson(Map<String, dynamic> json) {
+    return GeneratedPersonaSources(
+      answered: _required(_readFieldValue<bool>(_readField(json, const ["answered"]), "answered", _readBool, requiredField: true, nullable: false), "answered"),
+      id: _required(_readFieldValue<String>(_readField(json, const ["id"]), "id", _readString, requiredField: true, nullable: false), "id"),
+      name: _required(_readFieldValue<String>(_readField(json, const ["name"]), "name", _readString, requiredField: true, nullable: false), "name"),
+      private: _required(_readFieldValue<bool>(_readField(json, const ["private"]), "private", _readBool, requiredField: true, nullable: false), "private"),
+      privateSources: _readFieldValue<String>(_readField(json, const ["private_sources"]), "private_sources", _readString, requiredField: false, nullable: true),
+      promptLocked: _required(_readFieldValue<bool>(_readField(json, const ["prompt_locked"]), "prompt_locked", _readBool, requiredField: false, nullable: false, defaultValue: false), "prompt_locked"),
+      promptLockedIfPublic: _required(_readFieldValue<bool>(_readField(json, const ["prompt_locked_if_public"]), "prompt_locked_if_public", _readBool, requiredField: false, nullable: false, defaultValue: false), "prompt_locked_if_public"),
+      rebuilding: _required(_readFieldValue<bool>(_readField(json, const ["rebuilding"]), "rebuilding", _readBool, requiredField: true, nullable: false), "rebuilding"),
+    );
+  }
+
+  Map<String, dynamic> toJson() {
+    return {
+      'answered': answered,
+      'id': id,
+      'name': name,
+      'private': private,
+      'private_sources': privateSources,
+      'prompt_locked': promptLocked,
+      'prompt_locked_if_public': promptLockedIfPublic,
+      'rebuilding': rebuilding,
+    };
+  }
+}
+
+class GeneratedPersonaSourcesUpdate {
+  final String privateSources;
+
+  const GeneratedPersonaSourcesUpdate({
+    required this.privateSources,
+  });
+
+  factory GeneratedPersonaSourcesUpdate.fromJson(Map<String, dynamic> json) {
+    return GeneratedPersonaSourcesUpdate(
+      privateSources: _required(_readFieldValue<String>(_readField(json, const ["private_sources"]), "private_sources", _readString, requiredField: true, nullable: false), "private_sources"),
+    );
+  }
+
+  Map<String, dynamic> toJson() {
+    return {
+      'private_sources': privateSources,
+    };
+  }
+}
+
 class GeneratedAppThumbnailUploadResponse {
   final String thumbnailId;
   final String thumbnailUrl;
@@ -496,6 +564,7 @@ class GeneratedExternalIntegration {
   final String? chatToolsManifestUrl;
   final bool isInstructionsUrl;
   final String? mcpServerUrl;
+  final bool mcpSignInRequired;
   final String? setupCompletedUrl;
   final String? setupInstructionsFilePath;
   final String? triggersOn;
@@ -511,6 +580,7 @@ class GeneratedExternalIntegration {
     this.chatToolsManifestUrl,
     this.isInstructionsUrl = true,
     this.mcpServerUrl,
+    this.mcpSignInRequired = false,
     this.setupCompletedUrl,
     this.setupInstructionsFilePath,
     this.triggersOn,
@@ -528,6 +598,7 @@ class GeneratedExternalIntegration {
       chatToolsManifestUrl: _readFieldValue<String>(_readField(json, const ["chat_tools_manifest_url"]), "chat_tools_manifest_url", _readString, requiredField: false, nullable: true),
       isInstructionsUrl: _required(_readFieldValue<bool>(_readField(json, const ["is_instructions_url"]), "is_instructions_url", _readBool, requiredField: false, nullable: false, defaultValue: true), "is_instructions_url"),
       mcpServerUrl: _readFieldValue<String>(_readField(json, const ["mcp_server_url"]), "mcp_server_url", _readString, requiredField: false, nullable: true),
+      mcpSignInRequired: _required(_readFieldValue<bool>(_readField(json, const ["mcp_sign_in_required"]), "mcp_sign_in_required", _readBool, requiredField: false, nullable: false, defaultValue: false), "mcp_sign_in_required"),
       setupCompletedUrl: _readFieldValue<String>(_readField(json, const ["setup_completed_url"]), "setup_completed_url", _readString, requiredField: false, nullable: true),
       setupInstructionsFilePath: _readFieldValue<String>(_readField(json, const ["setup_instructions_file_path"]), "setup_instructions_file_path", _readString, requiredField: false, nullable: true),
       triggersOn: _readFieldValue<String>(_readField(json, const ["triggers_on"]), "triggers_on", _readString, requiredField: false, nullable: true),
@@ -546,6 +617,7 @@ class GeneratedExternalIntegration {
       'chat_tools_manifest_url': chatToolsManifestUrl,
       'is_instructions_url': isInstructionsUrl,
       'mcp_server_url': mcpServerUrl,
+      'mcp_sign_in_required': mcpSignInRequired,
       'setup_completed_url': setupCompletedUrl,
       'setup_instructions_file_path': setupInstructionsFilePath,
       'triggers_on': triggersOn,

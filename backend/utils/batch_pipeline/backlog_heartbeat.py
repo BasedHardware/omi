@@ -1,9 +1,11 @@
 """Strict, transactional heartbeat authority hosted by the existing serving supervisor.
 
 The advisory maintenance lease is deliberately not used: ownership and the gate
-write share a transaction, and any error latches this process off until restart.
+write share a transaction, and any error other than transaction contention latches
+this process off until restart.
 """
 
+import logging
 import time
 import uuid
 from threading import Lock
@@ -13,7 +15,11 @@ from prometheus_client import Gauge
 from config.batch_pipeline import provider_backlog_release_closed, provider_backlog_release_enabled
 from config.policy.kill_switches import kill_switch
 from config.batch_pipeline_backlog_release import WriterConfig
-from utils.batch_pipeline.backlog_release import Gate, TOKENS_USED, WINDOW
+from database.firestore_transaction_retry import is_transaction_retry_failure
+from utils.batch_pipeline.backlog_release import CLOSED_VERSION, OPEN_VERSION
+from utils.batch_pipeline.backlog_release import Gate, HEARTBEAT_SECONDS, TOKENS_USED, WINDOW
+
+logger = logging.getLogger(__name__)
 
 LEASE_KEY = 'backlog_heartbeat'
 LEASE_SECONDS = 120
@@ -34,7 +40,14 @@ class HeartbeatAuthority:
                 return False
             try:
                 return self._tick()
-            except Exception:
+            except Exception as error:
+                if is_transaction_retry_failure(error):
+                    # Every attempt aborted, so nothing was written. The next tick re-reads
+                    # the lease and gate in a new transaction; token commits contend on the
+                    # gate document all the time, so latching here would drop the holder
+                    # every few minutes and stall release for the 180s takeover wait.
+                    logger.warning('event=batch_backlog_heartbeat outcome=contended')
+                    return False
                 # Even an ambiguous acknowledgement stops refresh. A replacement must
                 # wait for the durable lease; the gate expires independently in 180s.
                 self.failed = True
@@ -79,7 +92,8 @@ class HeartbeatAuthority:
                 return None
             # An expired lease cannot introduce a second clock within the old
             # heartbeat's validity. Wait a full gate lifetime on takeover.
-            if lease is not None and lease['holder'] != self.holder and gate and now - gate.updated_at < 180:
+            foreign = lease is not None and lease['holder'] != self.holder
+            if foreign and gate and now - gate.updated_at < HEARTBEAT_SECONDS:
                 return None
             window = gate.window if gate else int(now // 3600)
             used = gate.tokens_used if gate else 0
@@ -95,7 +109,7 @@ class HeartbeatAuthority:
                 window=window,
                 tokens_used=used,
                 updated_at=now,
-                schema_version=2,
+                schema_version=OPEN_VERSION if state == 'open' else CLOSED_VERSION,
                 mode=config.mode,
                 owner_keys=list(config.owner_keys),
             )

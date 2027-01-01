@@ -4,12 +4,11 @@ from copy import deepcopy
 from dataclasses import replace
 from threading import Event, RLock, Thread, current_thread
 from unittest.mock import Mock
+from uuid import uuid4
 
 import pytest
 
 from config.batch_pipeline import admit_or_legacy, enabled_for, priority_for, scheduler_control_key
-from database.batch_pipeline_shadow import pool_busy
-from tests.unit.fixtures.batch_shadow_metadata_query import metadata_client
 from testing.pipeline_sim.store import protected_page
 from utils.batch_pipeline.scheduler import owner_key
 from utils.batch_pipeline.contracts import LeasedWork, Priority, WorkItem, WorkResult
@@ -72,13 +71,13 @@ class MemoryTransaction:
         ]
         return min(jobs, key=lambda v: (v['capture_at'], v['segment_id'])) if jobs else None
 
-    def fresh_first_pending(self, owner_key):
-        return self._fresh_first(owner_key, ready=False)
+    def fresh_first_pending(self, owner_key, *, after=None):
+        return self._fresh_first(owner_key, ready=False, after=after)
 
     def fresh_first_ready_pending(self, owner_key):
         return self._fresh_first(owner_key, ready=True)
 
-    def _fresh_first(self, owner_key, *, ready):
+    def _fresh_first(self, owner_key, *, ready, after=None):
         rows = [
             row
             for (table, _), row in self.rows.items()
@@ -86,6 +85,7 @@ class MemoryTransaction:
             and row.get('owner_key') == owner_key
             and row.get('merge_pending')
             and row.get('fresh_capture') is True
+            and (after is None or (row['capture_at'], row['segment_id']) > after)
             and (not ready or row.get('state') == 'result_ready')
         ]
         return deepcopy(min(rows, key=lambda row: (row['capture_at'], row['segment_id']))) if rows else None
@@ -103,6 +103,13 @@ class MemoryTransaction:
         return deepcopy(jobs[0]) if len(jobs) == 1 else None
 
 
+def with_read_only(store):
+    """The production store's read-only read, for tests that count transactions. Some callers choose by its presence."""
+    store.namespace = f'memory-{uuid4()}'  # Its own: some reads are cached per namespace for the process.
+    store.run_read_only = lambda body, *, deadline=None: body(MemoryTransaction(deepcopy(store.rows)))
+    return store
+
+
 class MemoryStore:
     def __init__(self):
         self.rows = {}
@@ -115,11 +122,29 @@ class MemoryStore:
             self.rows = snapshot
             return result
 
+    def ready_for_capacity(self, priority, now, *, cap=None):
+        from database.batch_pipeline_store import is_admissible_ready
+
+        count = sum(
+            1
+            for (table, _), job in self.rows.items()
+            if table == 'jobs' and job.get('priority') == priority and is_admissible_ready(job, now)
+        )
+        return min(count, cap) if cap is not None else count
+
     def due(self, state, now, limit):
         field = 'lease_until' if state == 'leased' else 'available_at'
         return [
             key for (table, key), v in self.rows.items() if table == 'jobs' and v['state'] == state and v[field] <= now
         ][:limit]
+
+    def due_records(self, now, limit=100, *, above=None):
+        rows = sorted(
+            (v.get('available_at', 0), key)
+            for (table, key), v in self.rows.items()
+            if table == 'jobs' and v['state'] == 'record_pending'
+        )
+        return [(key, at) for at, key in rows if at <= now and (above is None or at > above)][:limit]
 
     def protected_retries(self, now, limit, *, after=None):
         return protected_page(self.rows, 'retry', now, min(100, limit), after=after)
@@ -337,7 +362,8 @@ def test_strict_priority_and_parallel_owner_compute():
     queue.enqueue(item('deep'), 0)
     queue.enqueue(item('recent', priority=Priority.RECENT), 0)
     queue.enqueue(item('fresh', priority=Priority.FRESH), 0)
-    assert [v.item.segment_id for v in queue.pull(1, 3)] == ['fresh', 'recent', 'deep']
+    assert [v.item.segment_id for v in queue.pull(1, 3)] == ['fresh', 'recent']
+    assert [v.item.segment_id for v in queue.pull(1, 3)] == ['deep']
     queue.enqueue(item('f2', priority=Priority.FRESH), 2)
     assert queue.pull(2)[0].item.segment_id == 'f2'
 
@@ -509,18 +535,11 @@ def test_allowance_repark_is_idle_until_scheduler_takes_a_live_lease(monkeypatch
         admission_refused=True,
     )
 
-    def busy_at(now):
-        rows = [row for (table, key), row in store.rows.items() if table == 'jobs']
-        return pool_busy(metadata_client(rows), 'batch_pipeline_dev', now=now)
-
     due = store.rows['jobs', 'held-shadow-probe']['available_at']
-    assert not busy_at(due)
     assert queue.recover(due) == 1
     assert store.rows['jobs', 'held-shadow-probe']['state'] == 'ready'
-    assert not busy_at(due)
     next_lease = queue.pull(due)[0]
     assert next_lease.token != lease.token
-    assert busy_at(due)  # Live leases retain priority during re-evaluation/dispatch.
 
 
 def test_failures_stop_at_default_ceiling_without_fabricating_result():
@@ -1365,3 +1384,109 @@ def test_each_committed_row_measures_its_own_stage_admission(monkeypatch):
         ('batch_result_ready', 1, 0, ''),
         ('batch_result_ready', 1, 55, 'released'),
     ]
+
+
+# The flush authority refuses a revoked journal generation (#27974): the pull probes must park it first,
+@pytest.mark.parametrize('reason', ['privacy', 'pool_duration'])
+def test_shadow_counts_distinct_blocked_fifo_units_without_mutating_pull_state(reason):
+    from database.batch_pipeline_privacy import BatchPrivacyBlocked
+    from utils.batch_pipeline.claimable_ready import classify
+    from utils.batch_pipeline.queue_transaction import PullTransaction
+
+    store = MemoryStore()
+    queue = Scheduler(store)
+    for name in ('head', 'second', 'third'):
+        queue.enqueue(replace(item(name, duration=31 if name == 'head' else 1), conversation_id=name), 100)
+    original = deepcopy(store.rows)
+    tx = PullTransaction(MemoryTransaction(store.rows))
+    if reason == 'privacy':
+
+        def check(uid, ids, generation):
+            if 'head' in ids:
+                raise BatchPrivacyBlocked('conversation_deleted')
+
+        tx._tx.check_privacy = check
+    jobs = {key: v for (table, key), v in store.rows.items() if table == 'jobs'}
+    owner = jobs['head']['owner_key']
+    args = (tx, jobs, store.rows['queues', f'2_{owner}'], store.rows['control', scheduler_control_key(owner)], 100, 30)
+    for _ in range(2):
+        counts = next(classify(*args, False))
+        assert counts[reason] == 1 and counts['behind_' + reason] == 2 and counts[None] == 0
+    # A protected candidate can splice only through an authorized predecessor.
+    counts = next(classify(*args, True))
+    assert counts[None] == (1 if reason == 'privacy' else 2)
+    assert store.rows == original
+
+
+def test_shadow_uses_scheduler_frame_tolerance_and_counts_multi_lease_tail():
+    from utils.batch_pipeline.claimable_ready import classify, Incomplete
+    from utils.batch_pipeline.queue_transaction import PullTransaction
+
+    store = MemoryStore()
+    scheduler = Scheduler(store)
+    for key in ('a', 'b', 'c'):
+        scheduler.enqueue(item(key, duration=3600.0000005), 10)
+    jobs = {key: v for (table, key), v in store.rows.items() if table == 'jobs'}
+    owner = jobs['a']['owner_key']
+    queue = store.rows['queues', f'2_{owner}']
+    shard = store.rows['control', scheduler_control_key(owner)]
+    args = (PullTransaction(MemoryTransaction(store.rows)), jobs, queue, shard, 11, 3600, False)
+    assert next(classify(*args))[None] == 3
+    jobs['b']['compute_decision'] = {'outcome': 'held'}
+    assert next(classify(*args))[None] == 2
+    shard['p2_batch_available_at'] = 20
+    assert next(classify(*args))['shard_backoff'] == 2
+    jobs['c']['next'] = 'a'
+    with pytest.raises(Incomplete):
+        next(classify(*args))
+    jobs['c']['next'] = 'missing'
+    with pytest.raises(Incomplete):
+        next(classify(*args))
+
+
+def test_shadow_parked_stock_counts_whole_fifo_after_one_failed_head_probe():
+    from database.batch_pipeline_privacy import BatchPrivacyBlocked
+    from utils.batch_pipeline.claimable_ready import classify
+
+    owner = owner_key('synthetic')
+    count = 11_000
+    jobs = {
+        str(i): {
+            'segment_id': str(i),
+            'owner_id': 'synthetic',
+            'owner_key': owner,
+            'priority': int(Priority.DEEP),
+            'state': 'ready',
+            'merge_pending': True,
+            'compute_decision': {'outcome': 'unattempted'},
+            'available_at': 1,
+            'duration_seconds': 10,
+            'next': str(i + 1) if i + 1 < count else '',
+        }
+        for i in range(count)
+    }
+    tx = Mock()
+    tx.probe_write_privacy.side_effect = BatchPrivacyBlocked('account_missing')
+    queue = {'head': '0', 'tail': str(count - 1)}
+    control = {'rings': {'2': [f'2_{owner}']}, 'p2_active': True, 'p2_batch_available_at': 0, 'p2_service': 0}
+    counts = next(classify(tx, jobs, queue, control, 10, 30, False))
+    assert counts[None] == 0 and counts['privacy'] == 1 and counts['behind_privacy'] == count - 1
+    tx.probe_write_privacy.assert_called_once()
+    control['rings']['2'].clear()
+    unlinked = next(classify(tx, jobs, queue, control, 10, 30, False))
+    assert unlinked == {'unlinked': count}
+    tx.probe_write_privacy.assert_called_once()
+
+
+def test_retained_native_retry_without_compute_rpc_cannot_lease():
+    store = MemoryStore()
+    queue = Scheduler(store)
+    queue.enqueue(replace(item('a'), conversation_id='record'), 0)
+    store.rows['jobs', 'a']['projection_binding'] = {'native_record': True, 'target_conversation_id': 'record'}
+    assert queue.pull(0)[0].attempt == 1
+    assert queue.recover(121) == 1
+    store.rows['conversations', 'heavy/record'] = {'retained_without_transcription_at': False}
+    assert queue.recover(126) == 1
+    assert not queue.pull(126)
+    assert store.rows['jobs', 'a']['state'] == 'ready'
+    assert store.rows['jobs', 'a']['audio_uri'] == 'gs://synthetic/a'

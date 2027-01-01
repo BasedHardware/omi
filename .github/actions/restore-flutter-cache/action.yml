@@ -1,0 +1,32 @@
+name: Restore Flutter caches
+description: >-
+  Restore the Flutter SDK and pub caches that main wrote, without saving a copy.
+  subosito/flutter-action can only do both, and each pull request's copy was 2.5
+  GB of a 10 GB quota that no other run could read. Run flutter-action after this
+  with `cache: false`: it skips the download when the SDK is already in place.
+
+inputs:
+  flutter-version:
+    description: The version the following flutter-action step installs
+    required: true
+
+runs:
+  using: composite
+  steps:
+    # A dry run resolves the keys and paths flutter-action itself caches under.
+    - id: flutter
+      uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2.24.0
+      with:
+        channel: stable
+        flutter-version: ${{ inputs.flutter-version }}
+        dry-run: true
+    # v5 and these expressions match flutter-action's own two cache steps, because
+    # an entry is only found under the version, path and key it was saved with.
+    - uses: actions/cache/restore@v5
+      with:
+        path: ${{ steps.flutter.outputs.CACHE-PATH }}
+        key: ${{ steps.flutter.outputs.CACHE-KEY }}
+    - uses: actions/cache/restore@v5
+      with:
+        path: ${{ steps.flutter.outputs.PUB-CACHE-PATH }}
+        key: ${{ steps.flutter.outputs.PUB-CACHE-KEY }}-${{ hashFiles('**/pubspec.lock') }}

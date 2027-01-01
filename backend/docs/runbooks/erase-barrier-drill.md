@@ -58,7 +58,7 @@ python -m scripts.erase_barrier_drill preflight --tenant erase-drill-20261209-a
 Expected: `"clean": true` and every check absent — `deletion_marker`, `auth_user`,
 `user_document`, `conversations_documents`, `action_items_documents`,
 `screen_activity_documents`, `stripe_credentials`, `stripe_customer`,
-`stored_subscription`, `app_subscriptions`, `paypal`, `play_purchase`. An unreadable
+`stored_subscription`, `billable_subscriptions`, `paypal`, `play_purchase`. An unreadable
 read, or a missing Stripe key, is a failure, not a pass. Evidence is presence-only:
 the harness never prints a customer id, subscription id, PayPal email or URL.
 `queue_rows` reports `unverified`; attach W1's queue receipt for `tenants`, `jobs` and

@@ -15,6 +15,7 @@ import logging
 import os
 import time
 from dataclasses import replace
+from typing import TypedDict
 
 from prometheus_client import Counter, Histogram
 
@@ -33,6 +34,7 @@ from utils.observability.reasons import (
     reason_label,
 )
 from utils.observability.transcription import bounded_client_platform
+from utils.stt import server_text
 from utils.stt.outcomes import bounded_provider
 from utils.stt.provider_stream_end import begin_stream_close
 from utils.stt.replay_delivery import abort_replay_socket
@@ -60,13 +62,22 @@ ADMITTED = LocalPreviewOutcome.ADMITTED.value
 REASONS = frozenset(outcome.value for outcome in LocalPreviewOutcome) - {LocalPreviewOutcome.UNKNOWN.value}
 
 
+def display_only_live_words_fallback_enabled() -> bool:
+    return os.getenv('DISPLAY_ONLY_LIVE_WORDS_FALLBACK_ENABLED', 'true').strip().lower() not in {
+        'false',
+        '0',
+        'off',
+        'no',
+    }
+
+
 def local_preview_reason(host) -> str:
     """Why this session does or does not run the local-preview lane."""
 
     request = host.request
     if not getattr(request, 'local_preview', False):
         return 'not_requested'
-    if not local_preview_batch_enabled():
+    if not local_preview_batch_enabled() or server_text.refused(request.uid):
         return 'kill_switch'
     if getattr(host, 'use_custom_stt', False):
         return 'custom_stt'
@@ -74,6 +85,11 @@ def local_preview_reason(host) -> str:
         return 'multi_channel'
     if getattr(request, 'onboarding_mode', False):
         return 'onboarding'
+    # Old builds finish the first-run voice step only on a live server word
+    # (config/server_batch.py FIRST_RUN_LIVE_WORDS_BUILDS); a grant here would
+    # move their socket audio into batch custody instead.
+    if getattr(host, 'first_run_live_words', False) is True:
+        return 'first_run_voice'
     if getattr(request, 'source', None) == 'phone_call':
         return 'phone_call'
     # The batch route archives through private cloud sync; without it there is no record.
@@ -99,6 +115,11 @@ def admit_local_preview(host) -> bool:
         logger.warning('Local preview admission failed type=%s', type(error).__name__)
         reason = 'policy_error'
     host.local_preview_batch = reason == ADMITTED
+    host.live_words_fallback = (
+        host.local_preview_batch
+        and not getattr(host, 'server_batch_byok', False)
+        and display_only_live_words_fallback_enabled()
+    )
     host._local_preview_pinned = True
     try:
         platform = getattr(getattr(host, 'client_device_context', None), 'platform', None)
@@ -111,10 +132,26 @@ def admit_local_preview(host) -> bool:
     return host.local_preview_batch
 
 
+class PreviewStatusFields(TypedDict):
+    mobile_standard_batch: bool
+    local_preview: bool | None
+    live_words_fallback: bool | None
+
+
+def preview_status_fields(host, admitted: bool) -> PreviewStatusFields:
+    return {
+        'mobile_standard_batch': admitted,
+        'local_preview': True if admitted else None,
+        'live_words_fallback': True if admitted and getattr(host, 'live_words_fallback', False) else None,
+    }
+
+
 def renew_local_preview(host) -> bool:
     """Lease renewal: the kill switch revokes mid-session; nothing else re-admits."""
 
-    if getattr(host, 'local_preview_batch', False) and not local_preview_batch_enabled():
+    if getattr(host, 'local_preview_batch', False) and (
+        not local_preview_batch_enabled() or server_text.refused(host.request.uid)
+    ):
         revoke_local_preview(host, reason='kill_switch')
     return bool(getattr(host, 'local_preview_batch', False))
 
@@ -136,7 +173,7 @@ def note_deferred_stream_closed(receiver) -> None:
 
 
 def rescind_local_preview(host, payload) -> bool:
-    """Count once per granted socket and revoke one-way, including lease renewal."""
+    """Count once per granted socket and keep the lease for negotiated display-only words."""
     if (
         not getattr(host.request, 'local_preview', False)
         or not getattr(host, 'local_preview_batch', False)
@@ -158,6 +195,8 @@ def rescind_local_preview(host, payload) -> bool:
         ).inc()
     except Exception:
         pass  # Telemetry never interrupts capture.
+    if getattr(host, 'live_words_fallback', False) and payload.get('fallback') == 'live_words':
+        return True
     if os.getenv('LOCAL_PREVIEW_ENGINE_RESCIND_ENABLED', 'true').strip().lower() in {'false', '0', 'off', 'no'}:
         return False
     revoke_local_preview(host, reason='engine_error')
@@ -167,6 +206,7 @@ def rescind_local_preview(host, payload) -> bool:
 def revoke_local_preview(host, *, reason: str) -> None:
     """Share the one-way state transition for engine failure and lease revocation."""
     host.local_preview_batch = False
+    host.live_words_fallback = False
     host._local_preview_pinned = True
     host.request = replace(host.request, local_preview=False)
     host._local_preview_engine_rescinded = True

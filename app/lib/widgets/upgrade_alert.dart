@@ -12,6 +12,7 @@ import 'package:version/version.dart';
 import 'package:omi/env/env.dart';
 import 'package:omi/gen/assets.gen.dart';
 import 'package:omi/services/app_update/app_update_notice.dart';
+import 'package:omi/services/retention_tuning.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 
@@ -40,7 +41,7 @@ class MyUpgrader extends Upgrader {
 
   /// How long the reader can be behind before the toast: the store ships often, and an update a
   /// day old is still rolling out in phases.
-  static const staleAfter = Duration(days: 2);
+  static Duration get staleAfter => Duration(days: RetentionKnob.updateToastAfterDays.value);
 
   /// When this install first saw a newer store version; cleared once it is up to date.
   static const behindSinceKey = 'omiUpdateBehindSince';
@@ -307,7 +308,7 @@ class _OmiAppIcon extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final light = OmiColors.active == OmiPalette.light;
+    final light = OmiColors.isLight;
     return ExcludeSemantics(
       child: Container(
         width: _size,
@@ -352,7 +353,7 @@ class UpdateWhatsNew extends StatelessWidget {
       // A step away from the sheet: the grouped grey in light mode, a raised grey in dark mode
       // (surface0 there is black, a hole in the sheet).
       decoration: BoxDecoration(
-        color: OmiColors.active == OmiPalette.light ? OmiColors.surface0 : OmiColors.surface2,
+        color: OmiColors.isLight ? OmiColors.surface0 : OmiColors.surface2,
         borderRadius: OmiRadius.mdAll,
       ),
       child: Column(

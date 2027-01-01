@@ -6,7 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"strings"
+
 	"sync"
 	"time"
 )
@@ -64,6 +64,7 @@ const (
 	causeSchema             checkCause = "schema"
 	causeConnect            checkCause = "connect"
 	causePermissionDenied   checkCause = "permission_denied"
+	causeNoGrant            checkCause = "permission_or_not_found"
 	causeMissingCredentials checkCause = "missing_credentials"
 	causeNotFound           checkCause = "not_found"
 	causeTimeout            checkCause = "timeout"
@@ -100,6 +101,9 @@ var (
 	errProbeSchema      = errors.New("preflight: schema does not match this binary")
 	errProbePermission  = errors.New("preflight: permission not granted")
 	errProbeCredentials = errors.New("preflight: credentials unavailable")
+	// errProbeNoGrant is a resource that answered with no permission at all, which is how
+	// Cloud Tasks reports both a missing grant and a queue that does not exist.
+	errProbeNoGrant = errors.New("preflight: permission not granted or resource not found")
 )
 
 var (
@@ -137,77 +141,31 @@ func livePreflightProbes() preflightProbes {
 	}
 }
 
-// preflightTarget is what the environment turns on. It holds whether a vendor key is
-// present, never the key.
-type preflightTarget struct {
-	cfg                      config
-	session, emulator        bool
-	bucket, namespace        string
-	summaryQueue             string
-	summarySet, summaryValid bool
-	modulate, soniox         bool
-}
-
-func readPreflightTarget(lookup lookupEnv, cfg config) preflightTarget {
-	edgeKey, _ := lookup("GO_BATCH_SESSION_EDGE_KEY")
-	emulator, _ := lookup("FIRESTORE_EMULATOR_HOST")
-	bucket, _ := lookup("GO_BATCH_SESSION_BUCKET")
-	namespace, _ := lookup("GO_BATCH_SESSION_NAMESPACE")
-	summaryQueue, _ := lookup("GO_BATCH_SESSION_SUMMARY_QUEUE")
-	handler, _ := lookup("GO_BATCH_SESSION_SUMMARY_HANDLER")
-	invoker, _ := lookup("GO_BATCH_SESSION_SUMMARY_INVOKER")
-	modulate, _ := lookup("MODULATE_API_KEY")
-	soniox, _ := lookup("SONIOX_API_KEY")
-	return preflightTarget{
-		cfg: cfg, session: edgeKey != "", emulator: emulator != "",
-		bucket: bucket, namespace: namespace, summaryQueue: summaryQueue,
-		summarySet:   summaryQueue != "" || handler != "" || invoker != "",
-		summaryValid: strings.HasPrefix(summaryQueue, "projects/") && strings.HasPrefix(handler, "https://") && invoker != "",
-		modulate:     modulate != "", soniox: soniox != "",
-	}
-}
-
 type plannedCheck struct {
 	name  checkName
 	probe func(context.Context) error // nil when the surface is off
 }
 
-func (t preflightTarget) plan(p preflightProbes) []plannedCheck {
-	erase, intake := t.cfg.erase.port != 0, t.cfg.intake.port != 0
+func (cfg *config) preflightPlan(p preflightProbes, emulator bool) []plannedCheck {
+	erase, intake := cfg.erase.port != 0, cfg.intake.port != 0
+	s := cfg.session
+	enabled := s.edgeKey != ""
 	return []plannedCheck{
-		{checkQueueSchema, func(ctx context.Context) error { return p.queueSchema(ctx, t.cfg) }},
-		{checkSessionSchema, when(t.session, func(ctx context.Context) error { return p.sessionSchema(ctx, t.cfg.databaseURL) })},
-		{checkGCPCredentials, when(erase || t.session || !t.emulator, p.credentials)},
+		{checkQueueSchema, func(ctx context.Context) error { return p.queueSchema(ctx, *cfg) }},
+		{checkSessionSchema, when(enabled, func(ctx context.Context) error { return p.sessionSchema(ctx, cfg.databaseURL) })},
+		{checkGCPCredentials, when(erase || enabled || !emulator, p.credentials)},
 		{checkEraseMarker, when(erase, func(ctx context.Context) error {
-			return p.marker(ctx, t.cfg.erase.markerProject, t.cfg.erase.markerDatabase)
+			return p.marker(ctx, cfg.erase.markerProject, cfg.erase.markerDatabase)
 		})},
-		{checkSessionMarker, when(t.session, func(ctx context.Context) error {
-			return p.marker(ctx, t.cfg.firestoreProject, t.cfg.firestoreDatabase)
+		{checkSessionMarker, when(enabled, func(ctx context.Context) error { return p.marker(ctx, cfg.firestoreProject, cfg.firestoreDatabase) })},
+		{checkSessionStaging, when(enabled, func(ctx context.Context) error {
+			return p.staging(ctx, s.bucket, "batch-pipeline/"+s.namespace+"/session-staging/owners/")
 		})},
-		{checkSessionStaging, when(t.session, t.stagingProbe(p))},
-		{checkSummaryQueue, when(t.session && t.summarySet, t.summaryProbe(p))},
-		{checkModulateKey, when(t.session, present(t.modulate))},
-		{checkSonioxKey, when(t.session, present(t.soniox))},
-		{checkEraseTLS, when(erase, func(context.Context) error { return p.keyPair(t.cfg.erase.cert, t.cfg.erase.key) })},
-		{checkIntakeTLS, when(intake, func(context.Context) error { return p.keyPair(t.cfg.intake.cert, t.cfg.intake.key) })},
-	}
-}
-
-func (t preflightTarget) stagingProbe(p preflightProbes) func(context.Context) error {
-	return func(ctx context.Context) error {
-		if !batchOpaqueID(t.bucket, 223) || !batchOpaqueID(t.namespace, 64) || !strings.HasPrefix(t.namespace, "batch_pipeline_") {
-			return errProbeInvalid
-		}
-		return p.staging(ctx, t.bucket, "batch-pipeline/"+t.namespace+"/session-staging/owners/")
-	}
-}
-
-func (t preflightTarget) summaryProbe(p preflightProbes) func(context.Context) error {
-	return func(ctx context.Context) error {
-		if !t.summaryValid {
-			return errProbeInvalid
-		}
-		return p.summaryQueue(ctx, t.summaryQueue)
+		{checkSummaryQueue, when(s.summary.Queue != "", func(ctx context.Context) error { return p.summaryQueue(ctx, s.summary.Queue) })},
+		{checkModulateKey, when(enabled, present(s.modulateKey != ""))},
+		{checkSonioxKey, when(enabled, present(s.sonioxKey != ""))},
+		{checkEraseTLS, when(erase, func(context.Context) error { return p.keyPair(cfg.erase.cert, cfg.erase.key) })},
+		{checkIntakeTLS, when(intake, func(context.Context) error { return p.keyPair(cfg.intake.cert, cfg.intake.key) })},
 	}
 }
 
@@ -239,7 +197,8 @@ func runPreflight(ctx context.Context, lookup lookupEnv, out io.Writer, probes p
 	overall, cancel := context.WithTimeout(ctx, probes.overallTimeout)
 	defer cancel()
 	checks := []checkResult{{Check: checkConfig, Status: statusOK}}
-	checks = append(checks, runPreflightChecks(overall, readPreflightTarget(lookup, cfg).plan(probes), probes.probeTimeout)...)
+	emulator, _ := lookup("FIRESTORE_EMULATOR_HOST")
+	checks = append(checks, runPreflightChecks(overall, cfg.preflightPlan(probes, emulator != ""), probes.probeTimeout)...)
 	report := preflightReport{Version: 1, Verdict: preflightVerdictOf(checks), Checks: checks}
 	if writeErr := writePreflightReport(out, report); writeErr != nil {
 		return writeErr

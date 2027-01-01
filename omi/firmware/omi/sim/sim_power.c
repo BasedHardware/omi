@@ -23,6 +23,7 @@
 #include <zephyr/kernel.h>
 #include <zephyr/settings/settings.h>
 #include <zephyr/sys/poweroff.h>
+#include <zephyr/sys/reboot.h>
 
 #include "dock_wake.h"
 #include "lib/core/capture_mute.h"
@@ -244,6 +245,15 @@ FUNC_NORETURN void sys_poweroff(void)
     poweroff_ms = k_uptime_get();
     button_held_at_poweroff = button_pressed;
     end_boot("poweroff", 0);
+}
+
+/* CONFIG_REBOOT=n in the sim: a requested reboot is the same warm SREQ reset
+ * the "fatal" class models (power_model.py). No fatal record is written, so
+ * the next boot starts a fresh trial; the exit is still labelled "fatal". */
+FUNC_NORETURN void sys_reboot(int type)
+{
+    ARG_UNUSED(type);
+    end_boot("fatal", 0);
 }
 
 FUNC_NORETURN void omi_sim_reset_fatal(void)

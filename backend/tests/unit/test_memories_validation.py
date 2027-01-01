@@ -288,7 +288,6 @@ class TestExtractedMemoryValidation:
             prompts = ModuleType('utils.prompts')
             prompts.extract_memories_prompt = object()
             prompts.extract_memories_prompt_guarded = object()
-            prompts.extract_learnings_prompt = object()
             prompts.extract_memories_text_content_prompt = object()
             sys.modules['utils.prompts'] = prompts
 
@@ -302,7 +301,6 @@ class TestExtractedMemoryValidation:
             sys.modules['utils.llms.memory'] = llms_memory
             llms.memory = llms_memory
 
-    @pytest.mark.slow
     def test_unknown_llm_category_defaults_to_interesting(self):
         self._ensure_memory_model_dependencies()
         from models.memories import MemoryCategory

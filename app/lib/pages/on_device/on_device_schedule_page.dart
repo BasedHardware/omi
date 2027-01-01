@@ -20,8 +20,9 @@ String onDeviceScheduleLabel(AppLocalizations l10n, OnDeviceSchedule schedule) {
 }
 
 /// When recordings waiting on the phone get transcribed. Step 2 of 2 in setup ([step] set), or a
-/// plain settings page. A choice applies as soon as it is made; Done turns the feature on and
-/// returns true.
+/// plain settings page. A choice applies as soon as it is made; Done returns true and turns the
+/// overflow opt-in on only while the storefront is active, so a phone-first reader who reaches this
+/// page without the storefront flag never opts in to the held at-cap product by picking a schedule.
 class OnDeviceSchedulePage extends StatelessWidget {
   const OnDeviceSchedulePage({super.key, this.controller, this.step});
 
@@ -33,7 +34,11 @@ class OnDeviceSchedulePage extends StatelessWidget {
     final l10n = context.l10n;
     final controller = this.controller ?? OnDeviceTranscriptionController.instance;
     return Scaffold(
-      appBar: AppBar(leading: const OmiBackButton(), title: Text(l10n.onDeviceScheduleTitle)),
+      appBar: OmiPageBar(
+        isStep: step != null,
+        leading: const OmiBackButton(),
+        title: Text(l10n.onDeviceScheduleTitle),
+      ),
       body: SafeArea(
         top: false,
         child: ListenableBuilder(
@@ -81,7 +86,9 @@ class OnDeviceSchedulePage extends StatelessWidget {
                     label: l10n.done,
                     expand: true,
                     onPressed: () async {
-                      await controller.updateSettings(controller.settings.copyWith(enabled: true));
+                      if (controller.storefrontActive) {
+                        await controller.updateSettings(controller.settings.copyWith(enabled: true));
+                      }
                       if (context.mounted) Navigator.of(context).pop(true);
                     },
                   ),

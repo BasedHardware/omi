@@ -12,6 +12,11 @@ from config.batch_language_recovery import (
     REPAIR_EPOCH,
     REPAIR_PROVIDER,
 )
+from database.batch_pipeline_staging import (
+    result_attach_retirement_enabled,
+    retire_attached_result,
+    run_result_attach,
+)
 from database.batch_pipeline_policy import load_stage_policy, stage_in_transaction, record_policy_observations
 from database.batch_pipeline_terminal_empty import spent_canary
 from database.batch_pipeline_projection_protocol import ProjectionBlocked
@@ -320,6 +325,8 @@ class SpeechRedriveStore:
         measured_held_vad_speech_seconds=None,
         independent_silence=False,
     ):
+        retirement = bool(result_uri) and result_attach_retirement_enabled()
+
         def commit(tx):
             job, binding = self.checked(tx, segment_id)
             existing = tx.get('results', segment_id)
@@ -350,6 +357,7 @@ class SpeechRedriveStore:
                 return False
             job['measured_held_vad_speech_seconds'] = census
             if result_uri:
+                retire_attached_result(tx, job, segment_id, result_uri, enabled=retirement)
                 owner = tx.get('owners', owner_key(job['owner_id']))
                 owner['revision'] = owner.get('revision', 0) + 1
                 marker.update(state='completed', settled_at=now)
@@ -368,4 +376,4 @@ class SpeechRedriveStore:
             tx.put('jobs', segment_id, job)
             return True
 
-        return self.store.run(commit)
+        return run_result_attach(self.store.run, commit, result_uri, enabled=retirement)

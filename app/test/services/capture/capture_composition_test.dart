@@ -23,6 +23,10 @@ import '../../support/capture/virtual_capture_time.dart';
 class _MutePrefs implements SharedPreferencesUtil {
   @override
   bool get deviceMuted => true;
+  // No Finish was left waiting by an earlier run; every other read is still unexpected.
+  @override
+  String getString(String key, {String defaultValue = ''}) =>
+      key == 'pendingFinishConversationId' ? defaultValue : throw StateError('Unexpected preferences read: $key');
   @override
   dynamic noSuchMethod(Invocation i) => throw StateError('Unexpected preferences read: ${i.memberName}');
 }
@@ -202,6 +206,7 @@ void main() {
     final start = source.indexOf('CaptureProvider composeProductionCaptureProvider');
     final body = source.substring(start);
     expect(body, isNot(contains('ConnectivityService')));
+    expect(source, isNot(contains('createNotification')));
     expect(body, isNot(contains('CaptureConnectivityBoundary.production')));
     expect(body, isNot(contains('https://api.omi.me/v1/health')));
     final refuse = body.indexOf("throw UnsupportedError('composeProductionCaptureProvider refuses FLUTTER_TEST')");
@@ -210,10 +215,9 @@ void main() {
     expect(after, contains('sessionOwner:'));
     expect(after, contains('CaptureSessionOwner('));
     expect(after, contains('RecordingTransferCoordinator.instance'));
-    expect(after, contains('ForegroundUtil.lazyAndroidLocationEnabled'));
-    expect(after, contains('ForegroundUtil.startForegroundTask'));
-    expect(after, contains('ForegroundUtil.startMicrophoneTask'));
-    expect(after, contains('ForegroundUtil.stopForegroundTask'));
+    expect(after, contains('ForegroundUtil.stopForegroundTask(onlyIfUnowned: true)'));
+    expect(after, contains('startForeground: ForegroundUtil.startMicrophoneTask'));
+    expect(after, contains('stopForeground: ForegroundUtil.stopForegroundTask'));
     expect(after, contains('Platform.isAndroid'));
   });
 

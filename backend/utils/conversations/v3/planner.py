@@ -1,14 +1,19 @@
 """Boundary and late-speech policy for derived conversations."""
 
+from config import batch_pipeline_ambient as ambient
 from config.conversations_v3 import (
     SPEECH_LANDED_FIELD,
     absorb_late_speech_enabled,
     home_lists_short,
+    live_title_enabled,
+    outline_tail_bleed_guard_enabled,
     quality_guards_enabled,
+    stale_overview_reset_enabled,
     surgical_cohesion_enabled,
     transcript_size_cap_enabled,
     uncertain_background_min_words,
 )
+from database.go_conversation_purge import stored_cloud_sync
 from utils.conversations.v3.finish_stamp import FINALIZATION_JOB_PATH
 from utils.conversations.v3.live import FINISH_RECORDING_FIELD, FINISH_STAMP_FIELD, FINISH_WINDOW_FIELD
 from utils.conversations.v3 import (
@@ -24,12 +29,13 @@ import utils.conversations.v3.section_clip as section_clip
 from utils.conversations.v3.late_absorb import ABSORB_REACH, absorb_unowned
 from utils.conversations.v3.outline import SILENCE, playback_origin, sitdown as is_sitdown
 from utils.conversations.admission import user_curated, home_hide_reason
+from utils.conversations.pre_pairing_quarantine import OPENED_FIELD, settle_quarantine
 from utils.conversations.v3.word_floor import text_word_count
 
 import json
 import logging
 
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from copy import deepcopy
 from datetime import datetime, timedelta, timezone
 from uuid import NAMESPACE_URL, uuid5
@@ -53,6 +59,8 @@ EVIDENCE_SHARE = 0.95
 SIZE_EXTENDED_FIELD = 'v3_size_extended'
 # Transient (``_v3_``): the stretch a window (and the row built from it) was planned in.
 STRETCH_FIELD = '_v3_stretch'
+# Transient: that stretch's outline entries as the outline wrote them, each anchored on its first line.
+TOPICS_FIELD = '_v3_topics'
 logger = logging.getLogger(__name__)
 
 
@@ -170,22 +178,47 @@ class _Evidence:
         return True
 
 
-def present_in(old_segments):
+def _as_heard(segment):
+    """The line with the words it was heard with. A loaded card shows its corrected lines corrected."""
+    heard = segment.get('original_text')
+    return segment if heard is None else {**segment, 'text': heard}
+
+
+def _place(segment):
+    """Id and span. Moving a card's start leaves rounding noise in the times of its stored lines."""
+    times = (segment.get('start'), segment.get('end'))
+    return (segment.get('id'), *(None if at is None else round(at, 6) for at in times))
+
+
+def present_in(old_segments, *, recordings=None):
     """The append dedupe of a retained row: whether a segment (timed from the row's start) is already in it."""
-    keys = {(s.get('id'), s.get('start'), s.get('end')) for s in old_segments}
+    corrected = [s for s in old_segments if s.get('original_text') not in (None, s.get('text'))]
+    # The same speech recognised again can say what was heard before or what the owner corrected it to.
+    as_corrected = [*corrected, *unsplit_lines(old_segments)] if corrected else []
+    old_segments = [_as_heard(s) for s in old_segments]
+    keys = {_place(s) for s in old_segments}
     # A line the batch final pass split is still present: by its id and span, or by its pieces' joined text.
     whole_lines = unsplit_lines(old_segments)
-    keys.update((line['id'], line['start'], line['end']) for line in whole_lines)
-    comparable = old_segments + whole_lines
+    keys.update(_place(line) for line in whole_lines)
+    comparable = old_segments + whole_lines + as_corrected
     # A device-sync line never changes once transcribed, but sync_repeats may show it whole or trimmed (its
     # stored id with other text and span), and the kill switch can flip between the two. A finished copy keeps
     # the variant it stored (sync_repeats.stored_segments may only shrink it); appending another shows it twice.
-    stored_sync_ids = {s.get('id') for s in old_segments if s.get('id') and sync_repeats.is_sync(s)}
+    sync_ids = {
+        s.get('id')
+        for rec in (recordings or {}).values()
+        for s in rec.get('transcript_segments') or ()
+        if isinstance(s, dict) and s.get('id') and sync_repeats.is_sync(s, rec)
+    }
+    stored_sync_ids = {
+        s.get('id') for s in old_segments if s.get('id') and (sync_repeats.is_sync(s) or s.get('id') in sync_ids)
+    }
 
     def already_present(segment, *, compare_text=True, fuzzy=True):
-        if (segment.get('id'), segment.get('start'), segment.get('end')) in keys:
+        segment = _as_heard(segment)
+        if _place(segment) in keys:
             return True
-        if segment.get('id') in stored_sync_ids and sync_repeats.is_sync(segment):
+        if segment.get('id') in stored_sync_ids and (sync_repeats.is_sync(segment) or segment.get('id') in sync_ids):
             return True
         if not compare_text:
             return False
@@ -207,6 +240,24 @@ def present_in(old_segments):
         )
 
     return already_present
+
+
+def append_dedupe(old_segments, lines, recordings):
+    """``present_in`` for a segment and its line: what a rebuild of the retained row appends."""
+    already_present = present_in(old_segments, recordings=recordings)
+    # A corroborated receipt line was already trimmed to its own words; an uncorroborated one is appended
+    # unless it exactly repeats a stored line, so its possible BLE-gap words are never lost to a near match.
+    paired = receipt_copy.paired_sources(recordings.values()) if sync_repeats.enabled() else {}
+    matched = receipt_copy.matched_ids(lines, recordings) if paired else set()
+
+    def on_row(segment, line):
+        return already_present(
+            segment,
+            compare_text=not (segment.get('id') and line['conversation_id'] in matched),
+            fuzzy=line['conversation_id'] not in paired,
+        )
+
+    return on_row
 
 
 def word_count(lines):
@@ -278,10 +329,11 @@ def _capped(lines, sections=(), ownership=None, *, size_cap=False, budget=None, 
                 evidence.add(costs[i])
             size += next_size
             latest = max(latest, lines[i]['end'])
-        if cut is None and len(lines) - offset == 1 and latest <= limit:
-            break  # a source segment is atomic
         if cut is None:
-            raise ValueError('single_transcript_segment_exceeds_two_hours')
+            # A source segment is atomic, even if its own clock spans more than CAP.
+            cut = offset + 1
+            if cut == len(lines):
+                break
         parts.append(lines[offset:cut])
         if size_cap:
             remaining -= sum(sizes[offset:cut])
@@ -518,6 +570,9 @@ def windows(
     result = []
     sitdown = is_sitdown(silence_gap)
     size_cap = transcript_size_cap_enabled() if size_cap is None else size_cap
+    topics = {
+        stretch_key(group): section_clip.anchored(entries, group['lines']) for group, entries in zip(groups, outlines)
+    }
     pairs = (
         _cohesive_groups(groups, outlines, sitdown, ownership, size_cap=size_cap, budgets=budgets, cuts=cuts)
         if cohesion
@@ -545,6 +600,7 @@ def windows(
                 candidate = {
                     **entry,
                     STRETCH_FIELD: stretch_key(group),
+                    TOPICS_FIELD: topics.get(stretch_key(group), ()),
                     'lines': part,
                     'sections': section_clip.anchored(entry.get('sections'), group['lines']),
                     'manual_end': bool(
@@ -645,6 +701,9 @@ def _source_file_current(recordings, piece):
     return not current or piece.get('audio_file_id') in current
 
 
+PIECE_OVERLAP_SECONDS = 0.01  # Less is rounding between two stored times, not sound played twice.
+
+
 def nonoverlapping_pieces(pieces):
     result = []
     occupied = {}
@@ -655,6 +714,26 @@ def nonoverlapping_pieces(pieces):
             result.append({**piece, 'start': start, 'end': end})
             spans.append((start, end))
     return result
+
+
+def _joined_pieces(previous, built):
+    """What a finished card already plays joins the build's pieces, and no file plays the same second twice.
+
+    A stored piece can be narrower than its claim, for example after its file grew. Only a file whose pieces
+    really overlap changes; there the stored pieces stay, so the next build finds the same list.
+    """
+    joined = [*built, *(piece for piece in previous if piece not in built)]
+    ends, doubled = {}, set()
+    for piece in sorted(joined, key=lambda piece: piece['start']):
+        key = piece['recording_id'], piece['audio_file_id']
+        if piece['end'] > piece['start']:
+            if ends.get(key, piece['start']) - piece['start'] > PIECE_OVERLAP_SECONDS:
+                doubled.add(key)
+            ends[key] = max(ends.get(key, piece['end']), piece['end'])
+    in_doubled = lambda piece: (piece['recording_id'], piece['audio_file_id']) in doubled
+    return [piece for piece in joined if not in_doubled(piece)] + nonoverlapping_pieces(
+        [piece for piece in (*previous, *built) if in_doubled(piece)]
+    )
 
 
 def is_unlocked(row):
@@ -704,17 +783,159 @@ def ended_by_owner(row):
     return bool(row and row.get('manual_end') and isinstance(row.get(CUT_FIELD), datetime))
 
 
-def ending_cut(finished_at, cuts, silence_gap):
-    """The owner-level cut that ends a stretch whose last speech is ``finished_at``; None when none does.
+def ending_cut(lines, finished_at, cuts, silence_gap):
+    """The owner-level cut that ends the stretch of ``lines`` whose last speech is ``finished_at``; None when none does.
 
-    The same test ``outline.stretches`` applies: the first cut at or after the last speech, and only
-    while the stretch is still open at that cut (less than ``silence_gap`` after its last speech).
+    The test ``outline.stretches`` applies: the first cut after its last line starts (a line belongs to the side it
+    starts on, even if it crosses the cut), and only less than ``silence_gap`` after the stretch's last speech.
     """
-    cut = next((c for c in sorted(cuts or ()) if c >= finished_at), None)
+    cut = next((c for c in sorted(cuts or ()) if all(line['start'] < c for line in lines)), None)
     return cut if cut is not None and cut - finished_at < silence_gap else None
 
 
-def build(uid, window, recordings, existing=None, *, allocated=None):
+# Notes fields a rebuilt card drops with the notes it no longer matches (``_notes_lost_span``).
+_NOTES_FIELDS = ('overview', 'sections', 'participants', 'gist')
+
+
+def _notes_lost_span(existing, start, end):
+    """Whether a rebuilt card no longer holds most of the speech its notes summarized: its new span covers under
+    half of ``[started_at, summary_covers_through]`` (a split or shrink, or a card that moved off that speech).
+    Its overview and sections then describe another card's talk (``CONVERSATIONS_V3_STALE_OVERVIEW_RESET``)."""
+    began, covers = existing.get('started_at'), existing.get('summary_covers_through')
+    if (
+        not stale_overview_reset_enabled()
+        or not isinstance(began, datetime)
+        or not isinstance(covers, datetime)
+        or existing.get('manual_end')
+        or existing.get('backfilled')
+        or user_curated(existing)
+    ):
+        return False
+    summarized = covers - began
+    if summarized <= timedelta(0):
+        return False
+    return min(end, covers) - max(start, began) < summarized / 2
+
+
+def _apply_capture_time_provenance(
+    row: dict[str, Any],
+    contributing_ids: list[str],
+    recordings: Mapping[str, Mapping[str, Any]],
+    existing: Mapping[str, Any] | None,
+) -> tuple[bool, list[Mapping[str, Any]]]:
+    """Propagate or clear untrusted capture-time provenance across all contributing sources."""
+    sources = [recordings[rid] for rid in contributing_ids if rid in recordings]
+    missing_prior = any(rid not in recordings for rid in (existing or {}).get('v3_recording_ids', []))
+    all_untrusted = (
+        bool(sources)
+        and all(source.get('capture_time_trust') == 'untrusted' for source in sources)
+        and not (missing_prior and (existing or {}).get('capture_time_trust') != 'untrusted')
+    )
+    if all_untrusted:
+        row['capture_time_trust'] = 'untrusted'
+        row['clock'] = 'imported'
+        clock_runs = [
+            source.get('sync_clock_run')
+            for source in sources
+            if isinstance(source.get('sync_clock_run'), str) and source.get('sync_clock_run')
+        ]
+        expected_sources = len(sources)
+        if missing_prior and existing:
+            expected_sources += 1
+            prior_run = existing.get('sync_clock_run')
+            if isinstance(prior_run, str) and prior_run:
+                clock_runs.append(prior_run)
+        if len(clock_runs) == expected_sources and len(set(clock_runs)) == 1:
+            row['sync_clock_run'] = clock_runs[0]
+        else:
+            row.pop('sync_clock_run', None)
+    else:
+        row.pop('capture_time_trust', None)
+        row.pop('sync_clock_run', None)
+        if row.get('clock') == 'imported':
+            row.pop('clock', None)
+    if all_untrusted and missing_prior and existing:
+        # A source that is not at hand speaks through the card it is already on.
+        sources.append({key: existing.get(key) for key in ('capture_time_trust', OPENED_FIELD)})
+    return all_untrusted, sources
+
+
+def held_spans(recording, cid):
+    return sorted({(c['start'], c['end']) for c in recording.get('claims') or [] if c['conversation_id'] == cid})
+
+
+def playback(recordings, claims, existing=None, *, bounds=None, published=None):
+    """Project only the claimed intervals, in the card's recording order.
+
+    A build also clips to the lines it is publishing. A saver has only the stored
+    claims and must never extend them to speech that landed afterwards.
+    """
+    pieces, files = [], []
+    for rid, intervals in claims.items():
+        recording = recordings[rid]
+        spans = [(span['start'], span['end']) for span in intervals]
+        if not spans:
+            continue
+        if bounds is None:
+            left, right = min(a for a, _ in spans), max(b for _, b in spans)
+        else:
+            left, right = bounds[rid]
+        occupied = (published or {}).get(rid, {})
+        for af in recording.get('audio_files') or []:
+            origin = playback_origin(af, recording)
+            duration = float(af.get('duration') or 0)
+            blocked = occupied.get('files', {}).get(af['id'], ())
+            file_pieces = []
+            for start_at, end_at in spans:
+                a = max(0.0, (max(left, start_at) - origin).total_seconds())
+                b = min(duration, (min(right, end_at) - origin).total_seconds())
+                file_pieces.extend(_unowned_spans(a, b, blocked))
+            if file_pieces:
+                pieces.extend(
+                    {'recording_id': rid, 'audio_file_id': af['id'], 'start': a, 'end': b} for a, b in file_pieces
+                )
+                files.append(
+                    {
+                        **af,
+                        'id': str(uuid5(NAMESPACE_URL, rid + ':' + af['id'])),
+                        'recording_id': rid,
+                        'recording_file_id': af['id'],
+                    }
+                )
+    if existing is not None:
+        previous_pieces = [
+            piece for piece in existing.get('recording_pieces') or [] if _source_file_current(recordings, piece)
+        ]
+        if bounds is None or existing.get('v3_refined'):
+            pieces = nonoverlapping_pieces([*previous_pieces, *pieces])
+        else:
+            pieces = _joined_pieces(previous_pieces, pieces)
+        known_files = {af['id'] for af in files}
+        files.extend(
+            af
+            for af in existing.get('audio_files') or []
+            if af['id'] not in known_files
+            and (
+                not af.get('recording_id')
+                or _source_file_current(
+                    recordings,
+                    {'recording_id': af['recording_id'], 'audio_file_id': af.get('recording_file_id') or af['id']},
+                )
+            )
+        )
+    return {'recording_pieces': pieces, 'audio_files': files}
+
+
+def build(
+    uid,
+    window,
+    recordings,
+    existing=None,
+    *,
+    allocated=None,
+    quarantine_anchor: datetime | None = None,
+    quarantine_now: datetime | None = None,
+):
     lines = window['lines']
     start, end = lines[0]['start'], max(line['end'] for line in lines)
     # Experiment end_open_conversation: a conversation its owner ended (``CUT_FIELD``, written only with the
@@ -746,16 +967,14 @@ def build(uid, window, recordings, existing=None, *, allocated=None):
         segment = deepcopy(line['segment'])
         segment.update(start=(line['start'] - start).total_seconds(), end=(line['end'] - start).total_seconds())
         segments.append(segment)
-    pieces, files, claims = [], [], {}
+    bounds, claims = {}, {}
     published = window.get('_published', {})
     for rid in dict.fromkeys(line['conversation_id'] for line in lines):
         recording = recordings[rid]
         owned = [line for line in lines if line['conversation_id'] == rid]
         left, right = min(l['start'] for l in owned), max(l['end'] for l in owned)
         occupied = published.get(rid, {})
-        held = [(c['start'], c['end']) for c in recording.get('claims') or [] if c['conversation_id'] == cid]
-        if (retained or window.get('_held_provisional')) and held:
-            spans = sorted(set(held))
+        if (retained or window.get('_held_provisional')) and (spans := held_spans(recording, cid)):
             if grows:
                 # Absorbed late speech of a recording this card already claims: claim the rest of it too,
                 # never speech another conversation claims.
@@ -768,27 +987,8 @@ def build(uid, window, recordings, existing=None, *, allocated=None):
             if left == right and not any(a <= left < b for a, b in blocked_claims):
                 spans = [(left, right)]
         claims[rid] = [{'start': a, 'end': b} for a, b in spans]
-        for af in recording.get('audio_files') or []:
-            origin = playback_origin(af, recording)
-            duration = float(af.get('duration') or 0)
-            blocked = occupied.get('files', {}).get(af['id'], ())
-            file_pieces = []
-            for start_at, end_at in spans:
-                a = max(0.0, (max(left, start_at) - origin).total_seconds())
-                b = min(duration, (min(right, end_at) - origin).total_seconds())
-                file_pieces.extend(_unowned_spans(a, b, blocked))
-            if file_pieces:
-                pieces.extend(
-                    {'recording_id': rid, 'audio_file_id': af['id'], 'start': a, 'end': b} for a, b in file_pieces
-                )
-                files.append(
-                    {
-                        **af,
-                        'id': str(uuid5(NAMESPACE_URL, rid + ':' + af['id'])),
-                        'recording_id': rid,
-                        'recording_file_id': af['id'],
-                    }
-                )
+        bounds[rid] = left, right
+    sound = playback(recordings, claims, existing if retained else None, bounds=bounds, published=published)
     if existing is not None and retained:
         # Finished copies own user edits and mixed-source merge speech. Append
         # new recorded lines rather than rebuilding away those edits/windows.
@@ -800,43 +1000,27 @@ def build(uid, window, recordings, existing=None, *, allocated=None):
                 old['start'] = float(old.get('start') or 0) + shift
                 if old.get('end') is not None:
                     old['end'] = float(old['end']) + shift
-        already_present = present_in(old_segments)
-        # A corroborated receipt line was already trimmed to its own words; an uncorroborated one is appended
-        # unless it exactly repeats a stored line, so its possible BLE-gap words are never lost to a near match.
-        paired = receipt_copy.paired_sources(recordings.values()) if sync_repeats.enabled() else {}
-        matched = receipt_copy.matched_ids(lines, recordings) if paired else set()
-        segments = old_segments + [
-            segment
-            for segment, line in zip(segments, shown)
-            if not already_present(
-                segment,
-                compare_text=not (segment.get('id') and line['conversation_id'] in matched),
-                fuzzy=line['conversation_id'] not in paired,
-            )
-        ]
+        on_row = append_dedupe(old_segments, lines, recordings)
+        segments = old_segments + [segment for segment, line in zip(segments, shown) if not on_row(segment, line)]
         segments.sort(key=lambda s: s['start'])
-        previous_pieces = [
-            piece for piece in existing.get('recording_pieces') or [] if _source_file_current(recordings, piece)
-        ]
-        if existing.get('v3_refined'):
-            pieces = nonoverlapping_pieces([*previous_pieces, *pieces])
-        else:
-            pieces.extend(piece for piece in previous_pieces if piece not in pieces)
-        known_files = {af['id'] for af in files}
-        files.extend(
-            af
-            for af in existing.get('audio_files') or []
-            if af['id'] not in known_files
-            and (
-                not af.get('recording_id')
-                or _source_file_current(
-                    recordings,
-                    {'recording_id': af['recording_id'], 'audio_file_id': af.get('recording_file_id') or af['id']},
-                )
-            )
-        )
     prior = existing or {}
     structured = prior.get('structured', {})
+    # A rebuilt card that lost the speech its notes describe is written again from its own outline.
+    # The first stored speech replaces any legacy live-only notes, even
+    # when the retained window has exactly the same boundaries.
+    stale_notes = bool(
+        existing
+        and (
+            (policy.awaiting_end_transcript(existing) and segments)
+            or (not retained and _notes_lost_span(existing, start, end))
+        )
+    )
+    if stale_notes:
+        logger.info('event=v3_stale_notes_reset')
+        structured = {k: v for k, v in structured.items() if k not in _NOTES_FIELDS}
+        prior = {**prior, 'structured': structured, 'title_locked': False}
+        for key in ('summary_covers_through', 'v3_notes_written'):
+            prior.pop(key, None)
     preview = bool(window.get('_title_preview') or prior.get('v3_unlocked'))
     title_locked = bool(prior.get('title_locked') and (not preview or prior.get('user_title')))
     title = (prior.get('user_title') if preview else None) or (
@@ -846,6 +1030,15 @@ def build(uid, window, recordings, existing=None, *, allocated=None):
     keep_live_title = prior.get(policy.LIVE_TITLE_STATE) == 'published' and not window['finished'] and not title
     if keep_live_title:
         title = structured.get('title')
+    # An outline-only overview came with its title: a new outline title replaces both, never the title alone.
+    renamed = bool(
+        title
+        and title == window['title'] != structured.get('title')
+        and not prior.get('v3_notes_written')
+        and not prior.get('summary_covers_through')
+        and not user_curated(prior)
+        and outline_tail_bleed_guard_enabled()
+    )
     native_tail = window.get('_native_manual_tail') if window.get('native_manual_end') else None
     native_binding = policy.native_manual_binding(recordings[native_tail['conversation_id']]) if native_tail else None
     legacy_manual_end = (window.get('manual_end') and not window.get('native_manual_end')) or (
@@ -891,6 +1084,9 @@ def build(uid, window, recordings, existing=None, *, allocated=None):
         own_words=own_words,
         uncertain_background_min_words=uncertain_background_min_words(),
         list_short=home_lists_short(),
+        clip_seconds=(
+            None if user_curated(prior) else visibility.unowned_clip_seconds(segments, (end - start).total_seconds())
+        ),
     )
     quality_hide = (
         None
@@ -903,11 +1099,17 @@ def build(uid, window, recordings, existing=None, *, allocated=None):
             manual_end=manual_end or keeps_native_visibility,  # a valid native-Finish receipt counts as manual
             outline_kind=outline_kind,
         )
+        or (
+            None
+            if manual_end or keeps_native_visibility
+            else visibility.unowned_junk(segments, prior.get('language') or first.get('language'))
+        )
     )
     if quality_hide and not user_curated(prior):
         hidden, reason = True, quality_hide
     row: dict[str, Any] = {
         **(existing or {}),
+        **({'summary_covers_through': None, 'v3_notes_written': False} if stale_notes else {}),
         'id': cid,
         'v3_derived': True,
         'manual_end': manual_end,
@@ -955,7 +1157,7 @@ def build(uid, window, recordings, existing=None, *, allocated=None):
             (existing or {}).get('uses_custom_stt')
             or any(recordings[l['conversation_id']].get('uses_custom_stt') for l in lines)
         ),
-        'private_cloud_sync_enabled': bool(first.get('private_cloud_sync_enabled')),
+        **stored_cloud_sync(first),
         'is_locked': (
             existing['is_locked']
             if existing and 'is_locked' in existing
@@ -980,14 +1182,14 @@ def build(uid, window, recordings, existing=None, *, allocated=None):
         'tile_state': 'writing' if window['finished'] and not window.get('_title_preview') else 'live',
         'v3_recording_ids': recording_ids,
         'transcript_segments': segments,
-        'recording_pieces': pieces,
-        'audio_files': files,
+        **sound,
         'structured': {
-            **(existing or {}).get('structured', {}),
+            **structured,
             'title': title or '',
             # A manual Finish publishes its name before notes. The outline's one-line
             # topic is not the summary the user is waiting for.
-            'overview': (
+            'overview': prior.get('user_overview')
+            or (
                 ''
                 if manual_end
                 and not (
@@ -995,7 +1197,7 @@ def build(uid, window, recordings, existing=None, *, allocated=None):
                     or prior.get('summary_covers_through')
                     and prior['summary_covers_through'] >= end
                 )
-                else (window['line'] if preview else structured.get('overview')) or window['line']
+                else (window['line'] if preview or renamed else structured.get('overview')) or window['line']
             ),
             'emoji': structured.get('emoji') if title_locked else window.get('emoji', '💬'),
         },
@@ -1020,11 +1222,12 @@ def build(uid, window, recordings, existing=None, *, allocated=None):
             row[SIZE_EXTENDED_FIELD] = True  # kept across live rewrites: the prior's fields carry into each build
     if prior.get(policy.LIVE_TITLE_STATE) == 'published' and not keep_live_title:
         row[policy.LIVE_TITLE_STATE] = 'attempted'
-    if not (existing or {}).get('summary_covers_through'):
-        row['structured']['sections'] = [
-            {'heading': str(s.get('title') or '')[:120], 'body_markdown': ''}
-            for s in section_clip.own(window.get('sections'), lines)
-        ]
+    # Stored sections have no line anchors. Keep the original metadata only on its own card.
+    reused_outline = window.get('_deferred_outline_owner') == cid
+    if not prior.get('summary_covers_through') and not reused_outline:
+        # The user's own summary stands alone: shared pages show sections first.
+        own = [] if prior.get('user_overview') else section_clip.own(window.get('sections'), lines)
+        row['structured']['sections'] = [{'heading': str(s.get('title') or '')[:120], 'body_markdown': ''} for s in own]
         row['structured']['participants'] = [
             {'name': name, 'source': 'transcript'} for name in window.get('people') or []
         ]
@@ -1038,7 +1241,26 @@ def build(uid, window, recordings, existing=None, *, allocated=None):
     row['v3_recording_ids'] = list(
         dict.fromkeys([*(existing or {}).get('v3_recording_ids', []), *row['v3_recording_ids']])
     )
+    all_untrusted, contributing_sources = _apply_capture_time_provenance(
+        row, row['v3_recording_ids'], recordings, existing
+    )
+    settle_quarantine(
+        row,
+        contributing_sources,
+        quarantine_anchor,
+        untrusted=all_untrusted,
+        existing=existing,
+        manual_end=manual_end,
+        visibility=(hidden, reason),
+        now=quarantine_now or datetime.now(timezone.utc),
+    )
     tail_recording = recordings[lines[-1]['conversation_id']]
+    if metrics.first_summary_store(row):
+        clock = ambient.source_clock(tail_recording)
+        if clock and not manual_end:
+            row[ambient.CLOCK] = clock
+        else:
+            row.pop(ambient.CLOCK, None)
     # The recordings whose Finish cut this row: a recording-scoped cut on its tail, or a cut naming this window.
     finish_sources = [
         *(
@@ -1082,6 +1304,10 @@ def build(uid, window, recordings, existing=None, *, allocated=None):
                     claims[rid] = [{'start': a, 'end': b} for a, b in sorted(held)]
     if window['finished']:
         row.pop(policy.LIVE_SUMMARY_FIELD, None)
+        if policy.EARLY_NAME in row:
+            row[policy.EARLY_NAME] = policy.closed_name(row[policy.EARLY_NAME])
+    elif live_title_enabled() and all(policy.name_allowed(recordings.get(rid, {})) for rid in row['v3_recording_ids']):
+        policy.plan_name(row, recordings)
     row.pop('updated_at', None)
     return row
 
@@ -1284,6 +1510,23 @@ def _absorb_unowned(owners, now=None, lines=None, recordings=None):
     return absorb_unowned(owners, now, lines, recordings, absorbing=_absorbing)
 
 
+def _fragment(window, lines):
+    """``window`` cut down to the unowned ``lines`` around published cards. It keeps the window's name only when that
+    topic starts on its lines; else it takes its own first topic's, or stays unnamed until its notes."""
+    if len(lines) == len(window['lines']) or TOPICS_FIELD not in window or not outline_tail_bleed_guard_enabled():
+        return {**window, 'lines': lines}
+    topics = section_clip.own(window[TOPICS_FIELD], lines)
+    # Titles can repeat across the cut. Keep only the overview and people from this side.
+    named = next((topic for topic in topics if topic.get('title') == window['title']), None)
+    if named:
+        people = list(dict.fromkeys(name for topic in topics for name in topic.get('people') or []))
+        named = {**named, 'people': people}
+    else:
+        named = topics[0] if topics else {}
+    blank = {'title': '', 'line': '', 'people': [], 'emoji': '💬'}
+    return {**window, 'lines': lines, **{key: named.get(key) or value for key, value in blank.items()}}
+
+
 def preserve_finished_windows(
     planned,
     existing,
@@ -1357,9 +1600,8 @@ def preserve_finished_windows(
             nonlocal gaps
             fresh.append(
                 {
-                    **window,
+                    **_fragment(window, gaps),
                     **fresh_metadata,
-                    'lines': gaps,
                     'manual_end': False,
                     'native_manual_end': False,
                     'finished': True,
@@ -1449,9 +1691,8 @@ def preserve_finished_windows(
             reaches_end = gaps[-1] is window['lines'][-1]
             fresh.append(
                 {
-                    **window,
+                    **_fragment(window, gaps),
                     **fresh_metadata,
-                    'lines': gaps,
                     'manual_end': bool(window.get('manual_end') and reaches_end),
                     'native_manual_end': bool(window.get('native_manual_end') and reaches_end),
                     'finished': window['finished'] or not reaches_end,

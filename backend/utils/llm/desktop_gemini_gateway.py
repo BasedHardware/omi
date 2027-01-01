@@ -21,7 +21,7 @@ import httpx
 
 from utils.http_client import get_llm_gateway_client, get_llm_gateway_semaphore
 from utils.byok import get_byok_key
-from utils.llm import vertex_pt_routing as ptr
+from utils.llm import background_flex, vertex_pt_routing as ptr
 from utils.llm.gateway_client import (
     GEMINI_EMBEDDINGS_AUTO_LANE_ID,
     get_llm_gateway_base_url,
@@ -31,6 +31,15 @@ from utils.llm.model_config import LUNA_MODEL
 
 DESKTOP_GATEWAY_FEATURE = 'desktop_proactivity'
 DESKTOP_GATEWAY_TIMEOUT_SECONDS = 75.0
+# Desktop work the client marks async may try Flex. The macOS client drops a non-streaming
+# response after 60s without bytes, so the gateway budget stays under that.
+ASYNC_DESKTOP_WORKLOADS = frozenset({'extraction', 'maintenance'})
+# Must match the gateway's flex-tier desktop lanes (cache_policies.yaml service_tiers). Other lanes
+# would only get a shorter deadline from the header.
+DESKTOP_FLEX_LANES = frozenset(
+    {'omi:auto:desktop-vertex-flash', 'omi:auto:desktop-vertex-flash-38', 'omi:auto:desktop-vertex-flash-lite'}
+)
+DESKTOP_ASYNC_FLEX_BUDGET_MS = 55_000
 # BYOK keeps its historical output ceiling; server-paid clamps lower in the proxy.
 _MAX_OUTPUT_TOKENS = 8192
 _DEFAULT_THINKING_BUDGET = 1024
@@ -529,6 +538,7 @@ async def gateway_desktop_chat(
     request_id: str,
     product_lane: str,
     client_platform: str,
+    workload: str = 'unknown',
 ) -> GatewayChatResult:
     """Run a company-paid desktop generateContent request through the gateway."""
     payload = json.loads(body)
@@ -538,13 +548,18 @@ async def gateway_desktop_chat(
             status_code=400, code='validation_rejected', message=f'Gemini model {model} has no gateway lane'
         )
     request = gemini_body_to_openai_chat(payload, lane_id=lane_id, stream=False)
-    result = await _gateway_post(
-        f'{get_llm_gateway_base_url()}/v1/chat/completions',
-        headers=_desktop_gateway_headers(
-            uid=uid, request_id=request_id, product_lane=product_lane, client_platform=client_platform
-        ),
-        payload=request,
+    headers = _desktop_gateway_headers(
+        uid=uid, request_id=request_id, product_lane=product_lane, client_platform=client_platform
     )
+    if (
+        workload in ASYNC_DESKTOP_WORKLOADS
+        and lane_id in DESKTOP_FLEX_LANES
+        and not request.get('tools')
+        and background_flex.async_job_flex_enabled()
+    ):
+        # The gateway still keeps streaming, tools and BYOK on Standard and falls back on a 429.
+        headers[background_flex.BUDGET_HEADER] = str(DESKTOP_ASYNC_FLEX_BUDGET_MS)
+    result = await _gateway_post(f'{get_llm_gateway_base_url()}/v1/chat/completions', headers=headers, payload=request)
     if result.status_code >= 400:
         raise _gateway_error(result)
     return GatewayChatResult(gemini_payload=openai_completion_to_gemini(result.json(), requested_model=model))
@@ -917,7 +932,15 @@ async def proxy_company_paid_via_gateway(
                 headers=envelope.response_headers(telemetry),
             )
         result = await envelope.cancel_on_disconnect(
-            request, gateway_desktop_chat(body, model=model, action=action, uid=uid, **attribution)
+            request,
+            gateway_desktop_chat(
+                body,
+                model=model,
+                action=action,
+                uid=uid,
+                workload=getattr(telemetry, 'workload_class', 'unknown'),
+                **attribution,
+            ),
         )
         payload = dict(result.gemini_payload)
         telemetry.observe_gemini_response(payload)

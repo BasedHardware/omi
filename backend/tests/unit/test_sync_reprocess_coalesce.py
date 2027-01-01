@@ -141,10 +141,12 @@ def test_explicit_env_is_the_kill_switch(monkeypatch):
 def pipeline():
     from pathlib import Path
     from testing.import_isolation import load_module_fresh, stub_modules
-    from tests.unit.test_sync_geolocation_enrichment import _build_pipeline_fakes
+    from tests.unit._sync_pipeline_fakes import _build_pipeline_fakes
 
     with stub_modules(_build_pipeline_fakes()):
-        yield load_module_fresh('utils.sync.pipeline', Path(__file__).resolve().parents[2] / 'utils/sync/pipeline.py')
+        yield load_module_fresh(
+            'utils.sync.legacy_segment_core', Path(__file__).resolve().parents[2] / 'utils/sync/legacy_segment_core.py'
+        )
 
 
 def test_pipeline_flags_off_eager_and_process_now_bypasses_coalescing(monkeypatch, pipeline):
@@ -351,9 +353,12 @@ def test_ownership_park_releases_only_after_python_decision(state, sweep_query, 
     checkpoint = Mock()
     if effects_only:
         worlds['c'].update(finalization_engine='go', finalization_owner_epoch=1)
+        monkeypatch.setattr(lazy_enrichment, 'conversations_db', conversations)
         monkeypatch.setattr(conversations, 'get_conversation', lambda uid, cid: worlds[cid])
         monkeypatch.setattr(conversations, 'record_demand_enrichment_checkpoint', checkpoint)
-        monkeypatch.setattr(lazy_enrichment, 'deserialize_conversation', lambda row: SimpleNamespace(id='c'))
+        monkeypatch.setattr(
+            lazy_enrichment, 'deserialize_conversation', lambda row: SimpleNamespace(id='c', model_dump=lambda **_: {})
+        )
         monkeypatch.setattr(lazy_enrichment, 'fingerprint', lambda _: 'effects-input')
         monkeypatch.setattr(process_conversation, 'apply_settled_enrichment', apply_effects)
     probe = Mock(side_effect=lambda uid, cid, **_: worlds[cid])
@@ -411,7 +416,8 @@ def test_ownership_park_releases_only_after_python_decision(state, sweep_query, 
         assert worlds['target']['finalization_engine'] == 'go'
         assert [call.args for call in probe.call_args_list] == [('u', 'c')] * 4
         assert deliver(tasks[-1]['task_token'], now + 1) == 'stale'
-        apply_effects.assert_called_once_with('u', SimpleNamespace(id='c'))
+        apply_effects.assert_called_once()
+        assert apply_effects.call_args.args[1].id == 'c'
         checkpoint.assert_called_once_with('u', 'c', 'effects-input')
     else:
         assert calls == ['process', 'process']
@@ -445,6 +451,37 @@ def test_sweep_repairs_each_missing_binding_field(state, sweep_query, field):
     rows[reprocess.key('u', 'c')]['dispatch'][field] = ''
     assert reprocess.sweep(now=600) == {'repaired': 1, 'error': 0}
     assert rows[reprocess.key('u', 'c')]['dispatch'] == reprocess.dispatch_binding()
+
+
+def test_sweep_rebinds_path_queue_once(state, sweep_query, monkeypatch):
+    rows, tasks = state
+    monkeypatch.setenv('SYNC_TASKS_QUEUE', 'enrichment')
+    reprocess.mark('u', 'c', 'en', now=0)
+    key = reprocess.key('u', 'c')
+    old_token = rows[key]['task_token']
+    tasks.clear()
+    rows[key]['dispatch']['queue'] = 'projects/p/locations/l/queues/enrichment'
+    assert not reprocess.valid_dispatch_binding(rows[key]['dispatch'])
+    assert reprocess.sweep(now=600) == {'repaired': 1, 'error': 0}
+    assert rows[key]['dispatch']['queue'] == 'enrichment'
+    assert rows[key]['task_token'] != old_token
+    assert reprocess.sweep(now=601) == {'repaired': 0, 'error': 0}
+    assert tasks == [rows[key]]
+
+
+def test_effects_only_finalization_rejects_path_queue():
+    row = {
+        'effects_only': True,
+        'dispatch': {
+            'queue': 'projects/p/locations/l/queues/enrichment',
+            'handler': 'https://worker.invalid/v1/conversation-finalization-jobs/run',
+            'audience': 'https://worker.invalid',
+            'invoker_sa': 'worker@example.invalid',
+        },
+    }
+    assert not reprocess.valid_effects_binding(row)
+    row['dispatch']['queue'] = 'enrichment'
+    assert reprocess.valid_effects_binding(row)
 
 
 def test_unbound_host_leaves_claimable_obligation_without_error_storm(state, sweep_query, monkeypatch, caplog):
@@ -1140,8 +1177,7 @@ def test_later_summary_keeps_legacy_callback_validation_and_completion(state, mo
 def test_later_revision_retains_settle_and_repeat_work_ceilings(state, monkeypatch, demand, ceiling):
     rows, tasks = state
     monkeypatch.setenv('DEMAND_PROCESSING_ENABLED', str(demand).lower())
-    monkeypatch.setenv('DEMAND_PROCESSING_UID_ALLOWLIST', '')
-    monkeypatch.setenv('DEMAND_PROCESSING_PERCENT', '100')
+    monkeypatch.setenv('DEMAND_PROCESSING_UID_ALLOWLIST', 'u')
     reprocess.mark('u', 'c', 'en', now=0)
     key = reprocess.key('u', 'c')
     output = SimpleNamespace(discarded=False, structured={'overview': 'Completed first summary'})

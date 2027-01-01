@@ -14,7 +14,8 @@ import (
 
 func TestBatchIntakeConfigRequiresTLSAndSeparatePort(t *testing.T) {
 	cfg := config{firestoreProject: prodFirestoreProject, healthPort: 8080, metricsPort: 9090, erase: eraseConfig{port: 9443}}
-	env := map[string]string{"GO_BATCH_SESSION_EDGE_KEY": strings.Repeat("x", 32)}
+	cfg.session.edgeKey = strings.Repeat("x", 32)
+	env := map[string]string{}
 	lookup := func(key string) (string, bool) { value, ok := env[key]; return value, ok }
 	if err := cfg.readIntakeConfig(lookup); err == nil {
 		t.Fatal("production session runtime accepted plaintext")
@@ -29,7 +30,7 @@ func TestBatchIntakeConfigRequiresTLSAndSeparatePort(t *testing.T) {
 	if err := cfg.readIntakeConfig(lookup); err != nil {
 		t.Fatal(err)
 	}
-	delete(env, "GO_BATCH_SESSION_EDGE_KEY")
+	cfg.session.edgeKey = ""
 	if err := cfg.readIntakeConfig(lookup); err == nil {
 		t.Fatal("intake accepted a missing edge key")
 	}

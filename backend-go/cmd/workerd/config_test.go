@@ -201,3 +201,69 @@ func TestConfigSelectsOnlyAListedProductionFirestoreDatabase(t *testing.T) {
 		})
 	}
 }
+
+func TestPostFenceStallCannotBeSetOutsideTheDevProject(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name, project, value string
+		set                  bool
+		want                 time.Duration
+		ok                   bool
+	}{
+		{"unset in production", "based-hardware", "", false, 0, true},
+		{"set in production", "based-hardware", "30s", true, 0, false},
+		{"set empty in production", "based-hardware", "", true, 0, false},
+		{"set in another project", "based-hardware-staging", "30s", true, 0, false},
+		{"set in dev", "based-hardware-dev", "40s", true, 40 * time.Second, true},
+		{"zero in dev", "based-hardware-dev", "0s", true, 0, false},
+		{"over five minutes in dev", "based-hardware-dev", "6m", true, 0, false},
+		{"not a duration in dev", "based-hardware-dev", "soon", true, 0, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			env := fixtureEnv()
+			env["FIRESTORE_PROJECT"] = tc.project
+			if tc.project == "based-hardware" {
+				env["FIRESTORE_DATABASE_ID"] = "omi-uc1"
+			}
+			if tc.set {
+				env["GO_BATCH_FAULT_POST_FENCE_STALL"] = tc.value
+			}
+			cfg, err := readConfig(envLookup(env), false)
+			if !tc.ok {
+				if err == nil || !strings.Contains(err.Error(), "GO_BATCH_FAULT_POST_FENCE_STALL") {
+					t.Fatalf("expected a startup refusal naming the fault, got %v", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if cfg.postFenceStall != tc.want {
+				t.Fatalf("postFenceStall = %v, want %v", cfg.postFenceStall, tc.want)
+			}
+		})
+	}
+}
+
+func TestRecordingKillSwitches(t *testing.T) {
+	for _, tc := range []struct {
+		shadow, coldline, seal        string
+		observe, copyAudio, sealAudio bool
+	}{
+		{"", "", "", true, true, true},
+		{"unknown", "unknown", "unknown", true, true, true},
+		{"false", "on", "on", false, true, true},
+		{"on", "0", "on", true, false, true},
+		{"on", "on", "false", true, true, false},
+	} {
+		env := fixtureEnv()
+		env["GO_RECORD_SEAL"] = tc.seal
+		env["GO_RECORDING_SHADOW"] = tc.shadow
+		env["GO_ALLOWANCE_COLDLINE_COPY_ENABLED"] = tc.coldline
+		cfg, err := readConfig(envLookup(env), false)
+		if err != nil || cfg.recordingShadow != tc.observe || cfg.allowanceColdline != tc.copyAudio || cfg.recordingSeal != tc.sealAudio {
+			t.Fatalf("switches %+v: observe=%t copy=%t seal=%t err=%v", tc, cfg.recordingShadow, cfg.allowanceColdline, cfg.recordingSeal, err)
+		}
+	}
+}

@@ -1,0 +1,260 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-01-02T03:04:05Z",
+    "firestore": {
+      "users/uid-test-left": {
+        "fields": {
+          "meeting_note_screenshots_enabled": {
+            "booleanValue": true
+          },
+          "name": {
+            "stringValue": "left"
+          }
+        }
+      },
+      "users/uid-test-right": {
+        "fields": {
+          "meeting_note_screenshots_enabled": {
+            "booleanValue": true
+          },
+          "name": {
+            "stringValue": "right"
+          }
+        }
+      },
+      "users/uid-test-w1": {
+        "fields": {
+          "name": {
+            "stringValue": "Owner"
+          },
+          "time_zone": {
+            "stringValue": "Europe/Berlin"
+          }
+        }
+      },
+      "users/uid-test-w1/frame_requests/first": {
+        "fields": {
+          "account_generation": {
+            "integerValue": "0"
+          },
+          "attempt_number": {
+            "integerValue": "0"
+          },
+          "created_at": {
+            "timestampValue": "2026-01-02T02:01:00Z"
+          },
+          "dedupe_key": {
+            "stringValue": "key-first"
+          },
+          "device_id": {
+            "stringValue": "desktop"
+          },
+          "expires_at": {
+            "timestampValue": "2026-01-02T04:00:00Z"
+          },
+          "request_id": {
+            "stringValue": "first"
+          },
+          "state": {
+            "stringValue": "requested"
+          },
+          "uid": {
+            "stringValue": "uid-test-w1"
+          }
+        }
+      },
+      "users/uid-test-w1/frame_requests/middle": {
+        "fields": {
+          "account_generation": {
+            "integerValue": "0"
+          },
+          "attempt_number": {
+            "integerValue": "0"
+          },
+          "created_at": {
+            "timestampValue": "2026-01-02T02:02:00Z"
+          },
+          "dedupe_key": {
+            "stringValue": "key-middle"
+          },
+          "device_id": {
+            "stringValue": "desktop"
+          },
+          "expires_at": {
+            "timestampValue": "2026-01-02T04:00:00Z"
+          },
+          "request_id": {
+            "stringValue": "middle"
+          },
+          "state": {
+            "stringValue": "requested"
+          },
+          "uid": {
+            "stringValue": "uid-test-w1"
+          }
+        }
+      },
+      "users/uid-test-w1/frame_requests/third": {
+        "fields": {
+          "account_generation": {
+            "integerValue": "0"
+          },
+          "attempt_number": {
+            "integerValue": "0"
+          },
+          "created_at": {
+            "timestampValue": "2026-01-02T02:03:00Z"
+          },
+          "dedupe_key": {
+            "stringValue": "key-third"
+          },
+          "device_id": {
+            "stringValue": "other"
+          },
+          "expires_at": {
+            "timestampValue": "2026-01-02T04:00:00Z"
+          },
+          "request_id": {
+            "stringValue": "third"
+          },
+          "state": {
+            "stringValue": "requested"
+          },
+          "uid": {
+            "stringValue": "uid-test-w1"
+          }
+        }
+      }
+    },
+    "id_seed": 7,
+    "providers": [],
+    "redis": {}
+  },
+  "id": "wave9-tsp-requests-create",
+  "normalize": [
+    "server-timestamp-in-window"
+  ],
+  "python": {
+    "commit": "afd81b36da690c8f6a088bb74fc28b7182878b37",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "wave9-tsp-requests.create"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "deduplicated": false,
+      "request": {
+        "account_generation": 0,
+        "attached_at": null,
+        "attempt_number": 0,
+        "byte_count": 0,
+        "claimed_at": null,
+        "cleanup_attempts": 0,
+        "cleanup_next_attempt_at": null,
+        "cleanup_state": "not_required",
+        "content_type": null,
+        "conversation_id": null,
+        "created_at": "2026-01-02T03:04:05Z",
+        "dedupe_key": "ca75a81e4ad42976342d938c48a5da0e531a7cb12797cac538d3ede896880d00",
+        "dedupe_window": 29455384,
+        "device_id": "desktop",
+        "expires_at": "2026-01-02T03:09:05Z",
+        "request_id": "frame-10f83f9d8c453c75a519818c7bc1724e1853d6b9d64da4cb1e39b5b21b6a6a21",
+        "screenshot_id": "screen-4",
+        "state": "requested",
+        "storage_id": null,
+        "terminal_reason": null,
+        "uid": "uid-test-w1",
+        "uploaded_at": null
+      }
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 7,
+      "firestore_writes": 1,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {
+      "users/uid-test-w1/frame_requests/frame-10f83f9d8c453c75a519818c7bc1724e1853d6b9d64da4cb1e39b5b21b6a6a21": {
+        "fields": {
+          "account_generation": {
+            "integerValue": "0"
+          },
+          "attempt_number": {
+            "integerValue": "0"
+          },
+          "byte_count": {
+            "integerValue": "0"
+          },
+          "cleanup_attempts": {
+            "integerValue": "0"
+          },
+          "cleanup_state": {
+            "stringValue": "not_required"
+          },
+          "created_at": {
+            "timestampValue": "2026-01-02T03:04:05Z"
+          },
+          "dedupe_key": {
+            "stringValue": "ca75a81e4ad42976342d938c48a5da0e531a7cb12797cac538d3ede896880d00"
+          },
+          "dedupe_window": {
+            "integerValue": "29455384"
+          },
+          "device_id": {
+            "stringValue": "desktop"
+          },
+          "expires_at": {
+            "timestampValue": "2026-01-02T03:09:05Z"
+          },
+          "request_id": {
+            "stringValue": "frame-10f83f9d8c453c75a519818c7bc1724e1853d6b9d64da4cb1e39b5b21b6a6a21"
+          },
+          "screenshot_id": {
+            "stringValue": "screen-4"
+          },
+          "state": {
+            "stringValue": "requested"
+          },
+          "uid": {
+            "stringValue": "uid-test-w1"
+          }
+        }
+      }
+    },
+    "headers": {
+      "content-type": "application/json"
+    },
+    "redis_changed": {
+      "rl:frame_requests:write:uid-test-w1": {
+        "ttl": 3600,
+        "type": "string",
+        "value": "1"
+      }
+    },
+    "status": 200
+  },
+  "unit": "wave9-tsp-requests",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-w1"
+      ]
+    ],
+    "json": {
+      "dedupe_key": "new",
+      "device_id": "desktop",
+      "requested_ttl_seconds": 300,
+      "screenshot_id": "screen-4"
+    },
+    "method": "POST",
+    "path": "/v1/frame-requests",
+    "query": []
+  }
+}

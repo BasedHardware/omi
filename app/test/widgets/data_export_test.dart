@@ -56,12 +56,7 @@ class _Harness {
   Future<int> Function(Set<String> protectedPaths)? sweepImpl;
   Set<String>? protectedPathsSeen;
   final sharedPaths = <String>[];
-  Future<String?> Function(
-    String path, {
-    void Function(int)? onProgress,
-    Future<void>? abortTrigger,
-    AuthSessionSnapshot? authorizationSnapshot,
-  })? downloadImpl;
+  ExportDownload? downloadImpl;
 
   void switchOwnerTo(String? uid) {
     currentOwner = uid;
@@ -109,12 +104,13 @@ Future<void> _run(WidgetTester tester, _Harness harness) {
         if (dir.existsSync()) dir.deleteSync(recursive: true);
       }
     },
-    download: (path, {onProgress, abortTrigger, authorizationSnapshot}) {
+    download: (path, {onProgress, onFailure, abortTrigger, authorizationSnapshot}) {
       harness.lastPath = path;
       harness.downloadCalls++;
       return harness.downloadImpl!(
         path,
         onProgress: onProgress,
+        onFailure: onFailure,
         abortTrigger: abortTrigger,
         authorizationSnapshot: authorizationSnapshot,
       );
@@ -156,6 +152,7 @@ Future<void> _finishRun(WidgetTester tester, Future<void> running) async {
 Future<String?> _successDownload(
   String path, {
   void Function(int)? onProgress,
+  void Function(ExportDownloadFailure)? onFailure,
   Future<void>? abortTrigger,
   AuthSessionSnapshot? authorizationSnapshot,
 }) async {
@@ -209,7 +206,7 @@ void main() {
   testWidgets('repeated taps while exporting do not start a second download', (tester) async {
     await _pumpApp(tester);
     final gate = Completer<String?>();
-    harness.downloadImpl = (path, {onProgress, abortTrigger, authorizationSnapshot}) => gate.future;
+    harness.downloadImpl = (path, {onProgress, onFailure, abortTrigger, authorizationSnapshot}) => gate.future;
 
     final running = _run(tester, harness);
     for (var i = 0; i < 200 && harness.downloadCalls == 0; i++) {
@@ -229,7 +226,7 @@ void main() {
   testWidgets('shows persistent progress with real byte count and no invented total', (tester) async {
     await _pumpApp(tester);
     final l10n = AppLocalizations.of(tester.element(find.byType(Scaffold)));
-    harness.downloadImpl = (path, {onProgress, abortTrigger, authorizationSnapshot}) async {
+    harness.downloadImpl = (path, {onProgress, onFailure, abortTrigger, authorizationSnapshot}) async {
       onProgress?.call(12);
       onProgress?.call(2048);
       await abortTrigger;
@@ -254,10 +251,22 @@ void main() {
     expect(harness.params, isNull);
   });
 
+  testWidgets('missing session reports authentication failure before downloading', (tester) async {
+    await _pumpApp(tester);
+    final l10n = AppLocalizations.of(tester.element(find.byType(Scaffold)));
+    harness.switchOwnerTo(null);
+
+    await _finishRun(tester, _run(tester, harness));
+
+    expect(harness.downloadCalls, 0);
+    expect(harness.params, isNull);
+    expect(find.text(l10n.authenticationFailed), findsOneWidget);
+  });
+
   testWidgets('download failure shows error and try again reuses injected seams', (tester) async {
     await _pumpApp(tester);
     final l10n = AppLocalizations.of(tester.element(find.byType(Scaffold)));
-    harness.downloadImpl = (path, {onProgress, abortTrigger, authorizationSnapshot}) async => null;
+    harness.downloadImpl = (path, {onProgress, onFailure, abortTrigger, authorizationSnapshot}) async => null;
 
     await _finishRun(tester, _run(tester, harness));
 
@@ -288,7 +297,7 @@ void main() {
 
     expect(harness.params, isNotNull);
     expect(harness.exportedCalls, 0);
-    expect(find.text(l10n.exportFailedTryAgain), findsOneWidget);
+    expect(find.text(l10n.wrappedFailedToShare), findsOneWidget);
     expect(find.text(l10n.tryAgain), findsOneWidget);
   });
 
@@ -301,7 +310,7 @@ void main() {
     await _finishRun(tester, _run(tester, harness));
 
     expect(harness.exportedCalls, 0);
-    expect(find.text(l10n.exportFailedTryAgain), findsOneWidget);
+    expect(find.text(l10n.wrappedFailedToShare), findsOneWidget);
     expect(find.text(l10n.tryAgain), findsOneWidget);
   });
 
@@ -323,7 +332,7 @@ void main() {
   testWidgets('cancel aborts the download and never shares even if a path returns', (tester) async {
     await _pumpApp(tester);
     var sawAbort = false;
-    harness.downloadImpl = (path, {onProgress, abortTrigger, authorizationSnapshot}) async {
+    harness.downloadImpl = (path, {onProgress, onFailure, abortTrigger, authorizationSnapshot}) async {
       onProgress?.call(5);
       await abortTrigger;
       sawAbort = true;
@@ -354,7 +363,7 @@ void main() {
     await _pumpApp(tester);
     final gate = Completer<String?>();
     var sawAbort = false;
-    harness.downloadImpl = (path, {onProgress, abortTrigger, authorizationSnapshot}) async {
+    harness.downloadImpl = (path, {onProgress, onFailure, abortTrigger, authorizationSnapshot}) async {
       unawaited(abortTrigger?.then((_) => sawAbort = true));
       return gate.future;
     };
@@ -385,7 +394,7 @@ void main() {
 
     expect(harness.downloadCalls, 0);
     expect(harness.exportedCalls, 0);
-    expect(find.text(l10n.exportFailedTryAgain), findsOneWidget);
+    expect(find.text(l10n.exportSaveFailed), findsOneWidget);
     expect(find.byType(OmiSpinner), findsNothing);
     expect(find.byType(Scaffold), findsOneWidget);
     expect(Navigator.of(tester.element(find.byType(Scaffold))).canPop(), isFalse);
@@ -393,7 +402,7 @@ void main() {
 
   testWidgets('account change during export prevents sharing', (tester) async {
     await _pumpApp(tester);
-    harness.downloadImpl = (path, {onProgress, abortTrigger, authorizationSnapshot}) async {
+    harness.downloadImpl = (path, {onProgress, onFailure, abortTrigger, authorizationSnapshot}) async {
       harness.switchOwnerTo('owner-2');
       return _successDownload(path, onProgress: onProgress, abortTrigger: abortTrigger);
     };
@@ -407,7 +416,7 @@ void main() {
 
   testWidgets('owner swap A-B-A during export still prevents sharing', (tester) async {
     await _pumpApp(tester);
-    harness.downloadImpl = (path, {onProgress, abortTrigger, authorizationSnapshot}) async {
+    harness.downloadImpl = (path, {onProgress, onFailure, abortTrigger, authorizationSnapshot}) async {
       harness.switchOwnerTo('owner-2');
       harness.switchOwnerTo('owner-1');
       return _successDownload(path, onProgress: onProgress, abortTrigger: abortTrigger);
@@ -435,7 +444,7 @@ void main() {
       if (shareCalls == 1) throw StateError('share sheet failed');
       return const ShareResult('test', ShareResultStatus.success);
     };
-    harness.downloadImpl = (path, {onProgress, abortTrigger, authorizationSnapshot}) async {
+    harness.downloadImpl = (path, {onProgress, onFailure, abortTrigger, authorizationSnapshot}) async {
       await File(path).create(recursive: true);
       await File(path).writeAsString('{"ok": true}');
       return path;
@@ -446,7 +455,7 @@ void main() {
     expect(shareCalls, 1);
     expect(harness.downloadCalls, 1);
     expect(harness.deletedDirs, isEmpty);
-    expect(find.text(l10n.exportFailedTryAgain), findsOneWidget);
+    expect(find.text(l10n.wrappedFailedToShare), findsOneWidget);
 
     tester.widget<SnackBarAction>(find.widgetWithText(SnackBarAction, l10n.tryAgain)).onPressed();
     for (var i = 0; i < 200 && shareCalls < 2; i++) {
@@ -477,7 +486,7 @@ void main() {
     harness.downloadImpl = _successDownload;
 
     await _finishRun(tester, _run(tester, harness));
-    expect(find.text(l10n.exportFailedTryAgain), findsOneWidget);
+    expect(find.text(l10n.wrappedFailedToShare), findsOneWidget);
 
     tester.widget<SnackBarAction>(find.widgetWithText(SnackBarAction, l10n.tryAgain)).onPressed();
     for (var i = 0; i < 200 && shareCalls < 2; i++) {
@@ -508,13 +517,13 @@ void main() {
           ? const ShareResult('test', ShareResultStatus.unavailable)
           : const ShareResult('test', ShareResultStatus.dismissed);
     };
-    harness.downloadImpl = (path, {onProgress, abortTrigger, authorizationSnapshot}) async {
+    harness.downloadImpl = (path, {onProgress, onFailure, abortTrigger, authorizationSnapshot}) async {
       await File(path).writeAsString('{"ok": true}');
       return path;
     };
 
     await _finishRun(tester, _run(tester, harness));
-    expect(find.text(l10n.exportFailedTryAgain), findsOneWidget);
+    expect(find.text(l10n.wrappedFailedToShare), findsOneWidget);
     expect(File(sharedPath!).existsSync(), isTrue);
 
     tester.widget<SnackBarAction>(find.widgetWithText(SnackBarAction, l10n.tryAgain)).onPressed();
@@ -545,7 +554,7 @@ void main() {
       return const ShareResult('test', ShareResultStatus.success);
     };
     String? retainedPath;
-    harness.downloadImpl = (path, {onProgress, abortTrigger, authorizationSnapshot}) async {
+    harness.downloadImpl = (path, {onProgress, onFailure, abortTrigger, authorizationSnapshot}) async {
       await File(path).create(recursive: true);
       retainedPath = path;
       return path;
@@ -553,7 +562,7 @@ void main() {
 
     await _finishRun(tester, _run(tester, harness));
     expect(shareCalls, 1);
-    expect(find.text(l10n.exportFailedTryAgain), findsOneWidget);
+    expect(find.text(l10n.wrappedFailedToShare), findsOneWidget);
     expect(File(retainedPath!).existsSync(), isTrue);
 
     harness.switchOwnerTo('owner-2');
@@ -574,35 +583,37 @@ void main() {
     expect(File(retainedPath!).existsSync(), isFalse);
   });
 
-  testWidgets('truncated 200 body shows retry UI and never shares', (tester) async {
-    await _pumpApp(tester);
-    final l10n = AppLocalizations.of(tester.element(find.byType(Scaffold)));
-    harness.exportDirImpl = () async {
-      await harness.exportDir.create(recursive: true);
-      return harness.exportDir;
-    };
-    harness.downloadImpl = (path, {onProgress, abortTrigger, authorizationSnapshot}) {
-      return exportUserDataToFile(
-        path,
-        abortTrigger: abortTrigger,
-        authorizationSnapshot: authorizationSnapshot,
-        authService: harness.authService,
-        request: () async => http.StreamedResponse(
-          Stream.fromIterable([utf8.encode('{"profile": {},')]),
-          200,
-          headers: {'content-type': 'application/json'},
-        ),
-      );
-    };
+  for (final incomplete in [false, true]) {
+    testWidgets('HTTP 200 with ${incomplete ? "explicit incomplete footer" : "truncation"} never shares',
+        (tester) async {
+      await _pumpApp(tester);
+      final l10n = AppLocalizations.of(tester.element(find.byType(Scaffold)));
+      final body = incomplete ? '{"profile": {},\n  "export_complete": false\n}\n' : '{"profile": {},';
+      harness.downloadImpl = (path, {onProgress, onFailure, abortTrigger, authorizationSnapshot}) {
+        return exportUserDataToFile(
+          path,
+          onFailure: onFailure,
+          abortTrigger: abortTrigger,
+          authorizationSnapshot: authorizationSnapshot,
+          authService: harness.authService,
+          request: () async => http.StreamedResponse(
+            Stream.fromIterable([utf8.encode(body)]),
+            200,
+            headers: {'content-type': 'application/json'},
+          ),
+        );
+      };
 
-    await _finishRun(tester, _run(tester, harness));
+      await _finishRun(tester, _run(tester, harness));
 
-    expect(harness.params, isNull);
-    expect(harness.exportedCalls, 0);
-    expect(find.text(l10n.exportFailedTryAgain), findsOneWidget);
-    expect(find.text(l10n.tryAgain), findsOneWidget);
-    expect(File('${harness.exportDir.path}/omi-export.json').existsSync(), isFalse);
-  });
+      expect(harness.params, isNull);
+      expect(harness.exportedCalls, 0);
+      expect(find.text(incomplete ? l10n.exportIncomplete : l10n.onDeviceDownloadFailed), findsOneWidget);
+      expect(find.text(incomplete ? l10n.contactSupportAction : l10n.tryAgain), findsOneWidget);
+      expect(find.text(incomplete ? l10n.tryAgain : l10n.contactSupportAction), findsNothing);
+      expect(harness.exportDir.existsSync(), isFalse);
+    });
+  }
 
   testWidgets('stale captured retry never shares a newer export under another session', (tester) async {
     await _pumpApp(tester);
@@ -618,13 +629,13 @@ void main() {
       }
       throw StateError('share failed');
     };
-    harness.downloadImpl = (path, {onProgress, abortTrigger, authorizationSnapshot}) async {
+    harness.downloadImpl = (path, {onProgress, onFailure, abortTrigger, authorizationSnapshot}) async {
       await File(path).create(recursive: true);
       return path;
     };
 
     await _finishRun(tester, _run(tester, harness));
-    expect(find.text(l10n.exportFailedTryAgain), findsOneWidget);
+    expect(find.text(l10n.wrappedFailedToShare), findsOneWidget);
     final pathA = harness.lastPath!;
     final retryA = tester.widget<SnackBarAction>(find.widgetWithText(SnackBarAction, l10n.tryAgain)).onPressed;
 
@@ -637,7 +648,7 @@ void main() {
     await _finishRun(tester, _run(tester, harness));
     final pathB = harness.lastPath!;
     expect(pathB, isNot(pathA));
-    expect(find.text(l10n.exportFailedTryAgain), findsOneWidget);
+    expect(find.text(l10n.wrappedFailedToShare), findsOneWidget);
     expect(harness.protectedPathsSeen, isNot(contains(dirA.path)));
     expect(harness.deletedDirs, contains(dirA.path));
 
@@ -651,7 +662,7 @@ void main() {
     for (var i = 0; i < 200 && DataExport.exportInProgress.value; i++) {
       await tester.pump(const Duration(milliseconds: 20));
     }
-    await tester.pump(const Duration(milliseconds: 100));
+    await tester.pumpAndSettle();
 
     expect(harness.sharedPaths.where((p) => p.startsWith(dirB.path)).length, sharesB);
     expect(sharesA, 1);
@@ -674,7 +685,7 @@ void main() {
     var runIndex = 0;
     harness.exportDirImpl = () async => dirs[runIndex.clamp(0, 1)];
     harness.shareImpl = (params) async => throw StateError('share failed');
-    harness.downloadImpl = (path, {onProgress, abortTrigger, authorizationSnapshot}) async {
+    harness.downloadImpl = (path, {onProgress, onFailure, abortTrigger, authorizationSnapshot}) async {
       await File(path).create(recursive: true);
       return path;
     };
@@ -789,7 +800,7 @@ void main() {
     };
     final shareGate = Completer<ShareResult>();
     harness.shareImpl = (params) => shareGate.future;
-    harness.downloadImpl = (path, {onProgress, abortTrigger, authorizationSnapshot}) async {
+    harness.downloadImpl = (path, {onProgress, onFailure, abortTrigger, authorizationSnapshot}) async {
       await File(path).create(recursive: true);
       return path;
     };

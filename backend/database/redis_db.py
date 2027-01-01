@@ -5,8 +5,10 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from typing import Any, Callable, Dict, Iterator, List, Optional, TypeVar, Union, cast
 from datetime import datetime, timedelta, timezone
+from uuid import uuid4
 
 import redis
+from database import marketplace_installs as installs
 import logging
 
 from database import api_key_cache
@@ -26,6 +28,7 @@ from database.redis_connection import (
     create_bounded_redis_client as create_bounded_redis_client,
     create_shared_redis_client,
 )
+from database.redis_claims import claim_key, claim_member
 from utils.other.request_deadline import request_deadline_remaining_seconds
 
 r: Any = create_shared_redis_client(**_redis_connection_kwargs())
@@ -160,30 +163,68 @@ def try_catch_decorator(func: Callable[..., T]) -> Callable[..., Optional[T]]:
     return wrapper
 
 
+def _generic_cache_key(path: str) -> str:
+    return 'cache:' + base64.b64encode(path.encode('utf-8')).decode('utf-8')
+
+
 @try_catch_decorator
 def get_generic_cache(path: str) -> Any:
-    key = base64.b64encode(f'{path}'.encode('utf-8'))
-    key = key.decode('utf-8')
-
-    data = request_deadline_redis_client().get(f'cache:{key}')
+    data = request_deadline_redis_client().get(_generic_cache_key(path))
     return json.loads(data) if data else None
 
 
 @try_catch_decorator
 def set_generic_cache(path: str, data: object, ttl: int) -> None:
     """Write a generic cache entry with an explicitly selected TTL."""
-    key = base64.b64encode(f'{path}'.encode('utf-8'))
-    key = key.decode('utf-8')
-
     payload = json.dumps(data, default=str)
-    _cache_set_fail_open(f'cache:{key}', payload, ttl)
+    _cache_set_fail_open(_generic_cache_key(path), payload, ttl)
 
 
 @try_catch_decorator
 def delete_generic_cache(path: str) -> None:
-    key = base64.b64encode(f'{path}'.encode('utf-8'))
-    key = key.decode('utf-8')
-    r.delete(f'cache:{key}')
+    r.delete(_generic_cache_key(path))
+
+
+@try_catch_decorator
+def release_generic_cache(path: str, data: object) -> None:
+    """Delete the entry only while it still holds what the caller wrote."""
+    release_token_lock(_generic_cache_key(path), json.dumps(data, default=str))
+
+
+_PUBLISH_BETA_POINTER_CACHE = r.register_script("""
+local generation, pending = tonumber(ARGV[1]), cjson.decode(ARGV[2]).pending
+local newer = nil
+for _, key in ipairs(KEYS) do
+    local raw = redis.call('GET', key)
+    if raw then
+        local ok, item = pcall(cjson.decode, raw)
+        if ok and type(item) == 'table' and type(item.pointer) == 'table' then
+            local current = tonumber(item.pointer.generation)
+            if current and (current > generation or (current == generation and pending and not item.pending)) then
+                generation = current
+                newer = raw
+            end
+        end
+    end
+end
+if newer then return newer end
+redis.call('SET', KEYS[1], ARGV[2], 'EX', ARGV[3])
+redis.call('SET', KEYS[2], ARGV[2], 'EX', ARGV[4])
+return ARGV[2]
+""")
+
+
+@try_catch_decorator
+def publish_beta_pointer_cache(
+    live: str, lkg: str, release: dict[str, Any], *, live_ttl: int, lkg_ttl: int
+) -> dict[str, Any] | None:
+    """Publish both cache projections, or return the newer cached generation."""
+    result = _PUBLISH_BETA_POINTER_CACHE(
+        keys=[_generic_cache_key(live), _generic_cache_key(lkg)],
+        args=[release['pointer']['generation'], json.dumps(release, default=str), live_ttl, lkg_ttl],
+        client=request_deadline_redis_client(),
+    )
+    return json.loads(result)
 
 
 # ******************************************************
@@ -232,12 +273,29 @@ def get_uid_by_username(username: str) -> Optional[str]:
     return uid.decode() if uid else None
 
 
-def save_username(username: str, uid: str) -> None:
-    """Save username and add to owner's set"""
-    # Save username:uid mapping
-    r.set(f'username:{username}:uid', uid)
-    # Add to owner's set of usernames
-    r.sadd(f'uid:{uid}:usernames', username)
+# username:{name}:uid is a 24h latch in front of the persona docs that own each name: it
+# serializes two accounts claiming one name, and a missing key never means "free".
+USERNAME_LATCH_TTL_SECONDS = 24 * 60 * 60
+
+_CLAIM_USERNAME_LUA = r.register_script("""
+local current = redis.call('GET', KEYS[1])
+if current and current ~= ARGV[1] then
+    return 0
+end
+redis.call('SET', KEYS[1], ARGV[1], 'EX', ARGV[2])
+redis.call('SADD', KEYS[2], ARGV[3])
+return 1
+""")
+
+
+def claim_username_latch(username: str, uid: str) -> bool:
+    """Point the latch at uid unless another uid holds it; record the name in the owner's set."""
+    keys = [f'username:{username}:uid', f'uid:{uid}:usernames']
+    return bool(_CLAIM_USERNAME_LUA(keys=keys, args=[uid, USERNAME_LATCH_TTL_SECONDS, username]))
+
+
+def refill_username_latch(username: str, uid: str) -> None:
+    r.set(f'username:{username}:uid', uid, ex=USERNAME_LATCH_TTL_SECONDS, nx=True)
 
 
 # ******************************************************
@@ -313,27 +371,121 @@ def set_app_money_made_cache(app_id: str, money: Dict[str, Any]) -> None:
 # write as a single atomic script instead, mirroring the rate-limit scripts
 # below. A legacy (pre-JSON) value that cjson can't parse is treated as empty
 # rather than raising, matching the fail-open behavior of the Python reader.
+#
+# The key is a TTL'd copy of plugins_data/{app_id}/reviews. A missing key is
+# never created here: a blob holding only this reviewer would read as the whole
+# set and hide every other review. The caller rebuilds it from Firestore.
+APP_REVIEWS_TTL_SECONDS = 6 * 60 * 60
+
 _SET_APP_REVIEW_CACHE_LUA = r.register_script("""
 local raw = redis.call('GET', KEYS[1])
+if not raw then
+    return 0
+end
 local reviews = {}
-if raw then
-    local ok, decoded = pcall(cjson.decode, raw)
-    if ok and type(decoded) == 'table' then
-        reviews = decoded
-    end
+local ok, decoded = pcall(cjson.decode, raw)
+if ok and type(decoded) == 'table' then
+    reviews = decoded
 end
 reviews[ARGV[1]] = cjson.decode(ARGV[2])
-redis.call('SET', KEYS[1], cjson.encode(reviews))
+redis.call('SET', KEYS[1], cjson.encode(reviews), 'EX', ARGV[3])
+return 1
+""")
+
+# A wipe fences rebuilds of the app's review set for this long: a reader that read Firestore
+# before the wipe deleted a review must not cache that snapshot after it. A rebuild is one
+# read and one SET, so the fence only needs to outlast that.
+APP_REVIEWS_ERASURE_FENCE_SECONDS = 10 * 60
+
+# Account erasure: drop one reviewer and fence rebuilds. A missing key stays missing; an
+# emptied map is deleted.
+_REMOVE_APP_REVIEW_UID_LUA = r.register_script("""
+redis.call('SET', KEYS[2], '1', 'EX', ARGV[3])
+local raw = redis.call('GET', KEYS[1])
+if not raw then
+    return 0
+end
+local ok, reviews = pcall(cjson.decode, raw)
+if not ok or type(reviews) ~= 'table' then
+    redis.call('DEL', KEYS[1])
+    return 1
+end
+reviews[ARGV[1]] = nil
+if next(reviews) == nil then
+    redis.call('DEL', KEYS[1])
+else
+    redis.call('SET', KEYS[1], cjson.encode(reviews), 'EX', ARGV[2])
+end
 return 1
 """)
 
 
-def set_app_review_cache(app_id: str, uid: str, data: Dict[str, Any]) -> None:
-    # Strict by design: this is the read model for app reviews (incremental
-    # GET+merge+SET, no TTL, nothing rebuilds it from Firestore), so a skipped
-    # write would permanently drop a review. Fail-open requires a rebuild path.
-    key = f'plugins:{app_id}:reviews'
-    _SET_APP_REVIEW_CACHE_LUA(keys=[key], args=[uid, _serialize_cache_value(data)])
+# A rebuild stores a Firestore snapshot only while no wipe fence is up and no writer got there first.
+_FILL_APP_REVIEWS_LUA = r.register_script("""
+if redis.call('EXISTS', KEYS[2]) == 1 then
+    return 0
+end
+if redis.call('SET', KEYS[1], ARGV[1], 'EX', ARGV[2], 'NX') then
+    return 1
+end
+return 0
+""")
+
+
+def _app_reviews_key(app_id: str) -> str:
+    return f'plugins:{app_id}:reviews'
+
+
+def _app_reviews_fence_key(app_id: str) -> str:
+    return f'plugins:{app_id}:reviews:erasing'
+
+
+def set_app_review_cache(app_id: str, uid: str, data: Dict[str, Any]) -> int:
+    """Merge one review into the cached set. Returns 0, writing nothing, when the key is missing.
+
+    Strict by design: a skipped merge into a present key would drop a review
+    until the key expires, so errors propagate.
+    """
+    return int(
+        _SET_APP_REVIEW_CACHE_LUA(
+            keys=[_app_reviews_key(app_id)], args=[uid, _serialize_cache_value(data), APP_REVIEWS_TTL_SECONDS]
+        )
+    )
+
+
+def fill_app_reviews_cache(app_id: str, reviews: Dict[str, Any]) -> bool:
+    """Store a full Firestore snapshot unless a writer got there first or a wipe fence is up. True when stored."""
+    keys = [_app_reviews_key(app_id), _app_reviews_fence_key(app_id)]
+    return bool(_FILL_APP_REVIEWS_LUA(keys=keys, args=[_serialize_cache_value(reviews), APP_REVIEWS_TTL_SECONDS]))
+
+
+def remove_app_review_uid(app_id: str, uid: str) -> None:
+    keys = [_app_reviews_key(app_id), _app_reviews_fence_key(app_id)]
+    _REMOVE_APP_REVIEW_UID_LUA(keys=keys, args=[uid, APP_REVIEWS_TTL_SECONDS, APP_REVIEWS_ERASURE_FENCE_SECONDS])
+
+
+def get_app_reviews_or_none(app_id: str) -> Optional[Dict[str, Any]]:
+    """The cached review set, or None when the key is missing (unknown, not empty)."""
+    raw = r.get(_app_reviews_key(app_id))
+    if raw is None:
+        return None
+    loaded = _deserialize_cache_value(raw)
+    return cast(Dict[str, Any], loaded) if isinstance(loaded, dict) else {}
+
+
+def get_apps_reviews_or_none(app_ids: List[str]) -> Dict[str, Optional[Dict[str, Any]]]:
+    """Like get_apps_reviews, but a missing key maps to None."""
+    if not app_ids:
+        return {}
+    values = r.mget([_app_reviews_key(app_id) for app_id in app_ids]) or [None] * len(app_ids)
+    result: Dict[str, Optional[Dict[str, Any]]] = {}
+    for app_id, raw in zip(app_ids, values):
+        if raw is None:
+            result[app_id] = None
+            continue
+        loaded = _deserialize_cache_value(raw)
+        result[app_id] = cast(Dict[str, Any], loaded) if isinstance(loaded, dict) else {}
+    return result
 
 
 def get_specific_user_review(app_id: str, uid: str) -> Dict[str, Any]:
@@ -370,12 +522,32 @@ def get_user_app_subscription_customer_id(app_id: str, uid: str) -> Optional[str
     return val.decode()
 
 
-def enable_app(uid: str, app_id: str) -> bool:
-    return bool(r.sadd(f'users:{uid}:enabled_plugins', app_id))
+def get_app_grants(uid: str, ids: list[str]) -> dict[str, set[str]]:
+    if not ids:
+        return {}
+    values = r.hmget(installs.grants_key(uid), ids)
+    return {key: set(json.loads(raw)) for key, raw in zip(ids, values) if raw is not None}
 
 
-def disable_app(uid: str, app_id: str) -> None:
-    r.srem(f'users:{uid}:enabled_plugins', app_id)
+def enable_app(
+    uid: str, app_id: str, counted: bool = False, access: set[str] | None = None, renew: bool = False
+) -> bool:
+    return bool(
+        r.eval(
+            installs.ENABLE,
+            4,
+            *installs.keys(uid, app_id),
+            app_id,
+            uid,
+            int(counted),
+            'renew' if renew else 'install',
+            json.dumps(sorted(access or set())),
+        )
+    )
+
+
+def disable_app(uid: str, app_id: str) -> bool:
+    return bool(r.eval(installs.DISABLE, 4, *installs.keys(uid, app_id), app_id, uid))
 
 
 def is_app_enabled(uid: str, app_id: str) -> bool:
@@ -417,14 +589,6 @@ def get_apps_reviews(app_ids: List[str]) -> Dict[str, Any]:
 
 def set_app_installs_count(app_id: str, count: int) -> None:
     r.set(f'plugins:{app_id}:installs', count)
-
-
-def increase_app_installs_count(app_id: str) -> None:
-    r.incr(f'plugins:{app_id}:installs')
-
-
-def decrease_app_installs_count(app_id: str) -> None:
-    r.decr(f'plugins:{app_id}:installs')
 
 
 def get_apps_installs_count(app_ids: List[str]) -> Dict[str, int]:
@@ -529,6 +693,18 @@ def delete_cached_signed_url(blob_path: str) -> None:
     r.delete(f'urls:{blob_path}')
 
 
+_GEOLOCATION_TTL_SECONDS = 30 * 60
+
+
+def refresh_user_geolocation_ttl(uid: str) -> None:
+    """Keep the original capture intact, even if renewal fails."""
+    key = f'users:{uid}:geolocation'
+    try:
+        request_deadline_redis_client().expire(key, _GEOLOCATION_TTL_SECONDS)
+    except Exception as exc:
+        _record_cache_write_skipped(key, _cache_write_fail_open_reason(exc) or 'unknown')
+
+
 def cache_user_geolocation(uid: str, geolocation: Dict[str, Any]) -> None:
     # Unset optional fields are dropped rather than serialized as JSON ``null``.
     # This key is written by the API tier and read by pusher, which deploys on its
@@ -543,7 +719,7 @@ def cache_user_geolocation(uid: str, geolocation: Dict[str, Any]) -> None:
     _cache_set_fail_open(
         f'users:{uid}:geolocation',
         _serialize_cache_value(present_fields),
-        60 * 30,
+        _GEOLOCATION_TTL_SECONDS,
     )
 
 
@@ -562,13 +738,6 @@ def delete_cached_user_geolocation(uid: str) -> None:
 # DAILY SUMMARY UID LOOKUP
 def store_daily_summary_to_uid(summary_id: str, uid: str) -> None:
     r.set(f'daily-summary:{summary_id}', uid)
-
-
-def get_daily_summary_uid(summary_id: str) -> str:
-    uid = r.get(f'daily-summary:{summary_id}')
-    if not uid:
-        return ''
-    return uid.decode()
 
 
 def remove_daily_summary_to_uid(summary_id: str) -> None:
@@ -672,6 +841,20 @@ def get_conversation_meeting_id(conversation_id: str) -> Optional[str]:
 
 def set_user_webhook_db(uid: str, wtype: str, url: str) -> None:
     r.set(f'users:{uid}:developer:webhook:{wtype}', url)
+
+
+def set_user_webhook_url_only_db(uid: str, wtype: str, url: str) -> None:
+    # Seed a missing switch before publishing the URL, without overwriting an existing choice.
+    with r.pipeline(transaction=True) as pipe:
+        pipe.set(f'users:{uid}:developer:webhook_status:{wtype}', 'false', nx=True)
+        pipe.set(f'users:{uid}:developer:webhook:{wtype}', url)
+        pipe.execute()
+
+
+def initialize_user_webhook_status_db(uid: str, wtype: str, enabled: bool) -> bool:
+    # A stale legacy initializer must not overwrite a concurrent explicit save or switch.
+    r.set(f'users:{uid}:developer:webhook_status:{wtype}', str(enabled).lower(), nx=True)
+    return user_webhook_status_db(uid, wtype) is True
 
 
 def disable_user_webhook_db(uid: str, wtype: str) -> None:
@@ -820,6 +1003,18 @@ def get_user_data_protection_level(uid: str) -> Optional[str]:
 @try_catch_decorator
 def cache_mcp_api_key(hashed_key: str, user_id: str, ttl: int = 3600) -> None:
     api_key_cache.fill_if_active(r, "mcp", hashed_key, [(f'mcp_api_key:{hashed_key}', user_id)], ttl)
+
+
+@try_catch_decorator
+def mark_app_delivery_settled(delivery_key: str, app_id: str, ttl: int = 7 * 24 * 60 * 60) -> None:
+    """Remember that this app answered this delivery, so a retry owed to another app skips it."""
+    r.set(f'app_delivery_settled:{delivery_key}:{app_id}', '1', ex=ttl)
+
+
+@try_catch_decorator
+def is_app_delivery_settled(delivery_key: str, app_id: str) -> bool:
+    """Whether this app already answered this delivery. A Redis error delivers again rather than never."""
+    return r.exists(f'app_delivery_settled:{delivery_key}:{app_id}') == 1
 
 
 def claim_mcp_key_first_use(key_id: str, ttl: int = 7 * 24 * 60 * 60) -> bool:
@@ -978,9 +1173,9 @@ def set_auth_session(session_id: str, session_data: Dict[str, Any], ttl: int = 6
 
 
 @try_catch_decorator
-def get_auth_session(session_id: str) -> Optional[Dict[str, Any]]:
-    """Retrieve auth session data"""
-    data = r.get(f'auth_session:{session_id}')
+def consume_auth_session(session_id: str) -> Optional[Dict[str, Any]]:
+    """Take an auth session once, even across concurrent callbacks."""
+    data = r.getdel(f'auth_session:{session_id}')
     if not data:
         return None
     loaded: object = json.loads(data.decode('utf-8'))
@@ -994,16 +1189,15 @@ def set_auth_code(auth_code: str, firebase_token: str, ttl: int = 300) -> None:
 
 
 @try_catch_decorator
-def get_auth_code(auth_code: str) -> Optional[str]:
-    """Retrieve Firebase token by auth code"""
-    token = r.get(f'auth_code:{auth_code}')
+def consume_auth_code(auth_code: str) -> Optional[str]:
+    """Consume a single-use auth code, returning its data exactly once.
+
+    Redeeming must be one atomic operation: a separate GET then DELETE lets two
+    concurrent exchanges of the same code each read the value before either
+    delete runs. GETDEL removes it atomically, so a later exchange sees None.
+    """
+    token = r.getdel(f'auth_code:{auth_code}')
     return token.decode('utf-8') if token else None
-
-
-@try_catch_decorator
-def delete_auth_code(auth_code: str) -> None:
-    """Delete used auth code"""
-    r.delete(f'auth_code:{auth_code}')
 
 
 # ******************************************************
@@ -1053,14 +1247,8 @@ def claim_payment_recovery_notification(uid: str, invoice_id: str) -> bool:
     same invoice. Redis errors deliberately propagate so the webhook remains
     retryable and cannot send without a confirmed claim.
     """
-    return bool(
-        r.set(
-            f'users:{uid}:payment_recovery_notification:{invoice_id}',
-            '1',
-            nx=True,
-            ex=PAYMENT_RECOVERY_NOTIFICATION_TTL_SECONDS,
-        )
-    )
+    key = f'users:{uid}:payment_recovery_notification:{invoice_id}'
+    return claim_key(r, key, PAYMENT_RECOVERY_NOTIFICATION_TTL_SECONDS)
 
 
 def payment_recovery_notification_claimed(uid: str, invoice_id: str) -> bool:
@@ -1078,29 +1266,8 @@ def claim_trial_ending_notification(uid: str, subscription_id: str, trial_end: i
     extended trial (new `trial_end`) earns its own reminder. Redis errors propagate so the
     webhook stays retryable and never sends without a confirmed claim.
     """
-    return bool(
-        r.set(
-            f'users:{uid}:trial_ending_notification:{subscription_id}:{trial_end}',
-            '1',
-            nx=True,
-            ex=TRIAL_ENDING_NOTIFICATION_TTL_SECONDS,
-        )
-    )
-
-
-# ******************************************************
-# ******* IMPORTANT CONVERSATION NOTIFICATIONS *********
-# ******************************************************
-
-
-def set_important_conversation_notification_sent(uid: str, conversation_id: str) -> None:
-    """Mark that important conversation notification was sent for this conversation (no expiry - one-time per conversation)"""
-    r.set(f'users:{uid}:important_conv_notif:{conversation_id}', '1')
-
-
-def has_important_conversation_notification_been_sent(uid: str, conversation_id: str) -> bool:
-    """Check if important conversation notification was already sent for this conversation"""
-    return r.exists(f'users:{uid}:important_conv_notif:{conversation_id}')
+    key = f'users:{uid}:trial_ending_notification:{subscription_id}:{trial_end}'
+    return claim_key(r, key, TRIAL_ENDING_NOTIFICATION_TTL_SECONDS)
 
 
 # ******************************************************
@@ -1320,7 +1487,7 @@ def check_tts_rate_limit(
         0  — allow
         1  — burst window exceeded
         2  — daily character limit exceeded
-       -1  — Redis error (fail-open: caller should allow the request)
+       -1  — Redis error (paid TTS must refuse the request)
     """
     try:
         burst_key = f'tts:burst:{uid}'
@@ -1400,8 +1567,10 @@ def try_acquire_user_platform_write_lock(uid: str, platform: str, ttl: int = 600
         return True
 
 
-def set_persona_update_timestamp(uid: str, tz: Optional[Any] = None) -> None:
-    """Mark that user has updated personas (expires at the user's next midnight).
+def set_persona_update_timestamp(uid: str, tz: Optional[Any] = None) -> Optional[str]:
+    """Mark that user has updated personas (expires at the user's next midnight). Returns the mark.
+
+    None: there is one already, for example of a refresh that started at the same moment.
 
     A UTC expiry frees the gate mid-afternoon west of UTC, which hands the user a
     second persona regeneration inside one of their days.
@@ -1412,7 +1581,16 @@ def set_persona_update_timestamp(uid: str, tz: Optional[Any] = None) -> None:
     now = datetime.now(zone)
     tomorrow = datetime.combine(now.date() + timedelta(days=1), _time.min, tzinfo=zone)
     ttl = max(1, int((tomorrow - now).total_seconds()))
-    r.set(f'users:{uid}:persona_updated', '1', ex=ttl)
+    mark = uuid4().hex
+    return mark if r.set(f'users:{uid}:persona_updated', mark, ex=ttl, nx=True) else None
+
+
+def clear_persona_update_timestamp(uid: str, mark: Optional[str] = None) -> None:
+    """Let the next persona refresh run today. With ``mark``, only while no other refresh has set its own."""
+    if mark is None:
+        r.delete(f'users:{uid}:persona_updated')
+    else:
+        release_token_lock(f'users:{uid}:persona_updated', mark)
 
 
 def can_update_persona(uid: str) -> bool:
@@ -1429,6 +1607,11 @@ def can_update_persona(uid: str) -> bool:
 def set_speech_profile_duration(uid: str, duration: float) -> None:
     """Cache speech profile duration (write-ahead on upload)"""
     _cache_set_fail_open(f'users:{uid}:speech_profile_duration', str(duration), None)
+
+
+def delete_speech_profile_duration(uid: str) -> None:
+    """Erase the cached duration; account wipe must retry a failed delete."""
+    r.delete(f'users:{uid}:speech_profile_duration')
 
 
 @try_catch_decorator
@@ -1473,11 +1656,7 @@ def get_task_share(token: str) -> Optional[Dict[str, Any]]:
 @try_catch_decorator
 def try_accept_task_share(token: str, uid: str) -> bool:
     """Atomically mark a task share as accepted. Returns True on first acceptance, False if already accepted."""
-    key = f'task_share:{token}:accepted'
-    if r.sadd(key, uid) == 1:
-        r.expire(key, TASK_SHARE_TTL)
-        return True
-    return False
+    return claim_member(r, f'task_share:{token}:accepted', uid, TASK_SHARE_TTL)
 
 
 def undo_accept_task_share(token: str, uid: str) -> None:
@@ -1507,14 +1686,12 @@ def get_chat_share(token: str) -> Optional[Dict[str, Any]]:
 
 def try_acquire_daily_summary_lock(uid: str, date: str, ttl: int = 60 * 60 * 2) -> bool:
     """Atomically acquire lock BEFORE expensive LLM work. Returns True if acquired, False if another job instance already holds it."""
-    result = r.set(f'users:{uid}:daily_summary_lock:{date}', '1', ex=ttl, nx=True)
-    return result is not None
+    return claim_key(r, f'users:{uid}:daily_summary_lock:{date}', ttl)
 
 
 def try_acquire_ai_profile_refresh_lock(uid: str, ttl: int = 10 * 60) -> bool:
     """Exclusive in-progress AI-profile refresh for one owner; released when the run ends."""
-    result = r.set(f'users:{uid}:ai_profile_refresh_lock', '1', ex=ttl, nx=True)
-    return result is not None
+    return claim_key(r, f'users:{uid}:ai_profile_refresh_lock', ttl)
 
 
 # The cooldown value also records independent demand while a conversation
@@ -1685,8 +1862,7 @@ def try_acquire_goal_extraction_lock(uid: str, ttl: int = 300) -> bool:
 
 def try_acquire_conversation_goal_lock(uid: str, conversation_id: str, ttl: int = 3600) -> bool:
     """Idempotency lock: one goal extraction per conversation. Returns True if acquired."""
-    result = r.set(f'users:{uid}:conv_goal_lock:{conversation_id}', '1', ex=ttl, nx=True)
-    return result is not None
+    return claim_key(r, f'users:{uid}:conv_goal_lock:{conversation_id}', ttl)
 
 
 def release_conversation_goal_lock(uid: str, conversation_id: str) -> None:
@@ -1708,8 +1884,7 @@ def try_consume_screen_frame_jti(jti: str, ttl: int = APPROVAL_JTI_CONSUME_TTL_S
     defense (contract §5: "atomically consume jti (Redis SETNX with TTL)
     before writing") — it must run before any bytes are written to GCS.
     """
-    result = r.set(f'screen_frame:jti:{jti}', '1', ex=ttl, nx=True)
-    return result is not None
+    return claim_key(r, f'screen_frame:jti:{jti}', ttl)
 
 
 def reserve_screen_frame_adjudication_attempt(
@@ -1726,9 +1901,8 @@ def reserve_screen_frame_adjudication_attempt(
     fingerprint — 409).
     """
     key = f'screen_frame:adjudication:{uid}:{purpose}:{attempt_id}'
-    payload = _serialize_cache_value({'fingerprint': fingerprint, 'response': None})
-    claimed = r.set(key, payload, ex=ttl, nx=True)
-    if claimed:
+    payload = _serialize_cache_value({'fingerprint': fingerprint, 'response': None, 'claim': uuid4().hex})
+    if claim_key(r, key, ttl, value=payload):
         return None
     existing = _deserialize_cache_value(r.get(key))
     if not isinstance(existing, dict):

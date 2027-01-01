@@ -21,11 +21,9 @@ KEYS = {
     'batch-pipeline': 'BATCH_PIPELINE_UID_ALLOWLIST',
     'batch-pipeline-recovery': 'BATCH_PIPELINE_RECOVERY_UID_ALLOWLIST',
     'dream-agent': 'DREAM_AGENT_UID_ALLOWLIST',
-    'speaker-grouping-shadow': 'SPEAKER_GROUPING_SHADOW_UID_ALLOWLIST',
     'stt-live-demand': 'STT_LIVE_DEMAND_UID_ALLOWLIST',
     'sync-lineage-resolve': 'SYNC_LINEAGE_RESOLVE_UID_ALLOWLIST',
     'transcription-final-pass': 'TRANSCRIPTION_FINAL_PASS_UID_ALLOWLIST',
-    'transcription-shadow': 'TRANSCRIPTION_SHADOW_UID_ALLOWLIST',
 }
 CLOUD_RUN_HOSTS = ('backend', 'backend-sync', 'backend-sync-backfill', 'backend-integration')
 # A missing key on a participating host is a real empty cohort (lineage is
@@ -35,7 +33,7 @@ HOSTS = {
     'stt-live-demand': {'helm/backend-listen'},
     'sync-lineage-resolve': ALL_HOSTS - {'helm/pusher'},
 }
-MIGRATABLE = frozenset(KEYS) | {'batch-pipeline-shadow', 'messaging-telegram', 'messaging-imessage'}
+MIGRATABLE = frozenset(KEYS) | {'messaging-telegram', 'messaging-imessage'}
 LIMIT = 450  # A single bounded atomic seed; refuse to truncate a larger live cohort.
 
 
@@ -115,9 +113,6 @@ def read_live(environment, kube_context, *, command=_json_command):
 
 def cohort_sources(sources, name):
     """Inspect declared bindings, never combine divergent host lists into a wider cohort."""
-    if name == 'batch-pipeline-shadow':
-        # No env allowlist ever existed: legacy membership is everyone, narrowed only by stored denials.
-        return [Membership(all_users=True)]
     rows = []
     for host, env in sources.items():
         if name.startswith('messaging-'):

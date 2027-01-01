@@ -2,7 +2,16 @@
 
 import os
 
+from config import reliability_experiments
+from config.batch_pipeline_refused_speech import go_account_selected
+from config.refactor_modes import default_on
+
 _OFF = {'false', '0', 'off', 'no'}
+
+
+def park_after_seal_enabled() -> bool:
+    """Disable new park detachments without disabling receipt readers."""
+    return os.getenv('RECORD_WAL_PARK_AFTER_SEAL_ENABLED', 'true').strip().lower() not in _OFF
 
 
 def handoff_enabled():
@@ -27,6 +36,14 @@ def live_receipt_overlap_enabled() -> bool:
     return os.getenv('BATCH_IOS_LIVE_RECEIPT_OVERLAP_ENABLED', '').strip().lower() in {'1', 'true', 'on', 'yes'}
 
 
+def device_shadow_enabled() -> bool:
+    """Count what the server already holds of uploads refused only for a changed device id (SCA-9435). ``ops_kill``.
+
+    Read-only: the 409 and the phone's copy stay either way.
+    """
+    return os.getenv('RECORD_WAL_DEVICE_SHADOW_ENABLED', 'true').strip().lower() not in _OFF
+
+
 def pending_limits():
     """Zero closes admission; malformed limits fail closed before any object write."""
     return {
@@ -35,3 +52,20 @@ def pending_limits():
         'global_bytes': max(0, int(os.getenv('RECORD_WAL_PENDING_GLOBAL_BYTES', '4294967296'))),
         'global_files': max(0, int(os.getenv('RECORD_WAL_PENDING_GLOBAL_FILES', '10000'))),
     }
+
+
+def late_session_may_act(uid: str) -> bool:
+    """Whether the full upload route may do more than refuse this account's late ``session_mismatch`` uploads.
+
+    ``early_session_conflict`` answers those uploads 409 before their files are staged, unless this is True. Any change
+    that accepts, saves or measures them must return True here for its accounts, in the same PR. Examples: #29719
+    (``RECORD_WAL_ROLLOVER_IDENTITY_ENABLED`` inside ``SYNC_RECORD_COVERAGE_RECOVERY_PERCENT``, and
+    ``RECORD_WAL_CLOSED_SETTLE_ENABLED``), or a device save widened to uploads whose device id still matches.
+    Parts custody also needs the staged WAL outside the refused-speech sample. Check off the event loop
+    because the first check of an account may miss its rollout rule.
+    """
+    return (
+        default_on('SYNC_PART_CUSTODY')
+        or go_account_selected(uid)
+        or reliability_experiments.enabled(reliability_experiments.LATE_ROLLOVER_UPLOAD_FLAG_KEY, uid)
+    )

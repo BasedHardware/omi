@@ -134,6 +134,36 @@ order unchanged. 83806b1f925 re-pinned only `purge_user_subtree` without this
 note; the merge had left the pinned fingerprint behind, which kept the inventory
 test red on main.
 
+## Retraction tombstone scope audit 2026-12-10
+
+#27818 (SCA-7631) lets `speaker_auto_enroll.retract_conversation` finish when the
+source conversation is at Firestore's document size limit. Its inner `commit` gains
+a `use_tombstone` mode, used only after the first attempt fails with that limit: it
+reads `deleted_conversations/<id>` in the transaction, returns `False` before any
+write when the tombstone is absent, and skips the final update of the source
+conversation. `commit` now returns a bool and the caller records the fallback.
+Re-audit found the People writes unchanged: each is still `transaction.update(ref,
+change)` followed by `bump_people_generation(transaction, ref)` in the same
+transaction in both modes, and both early returns precede every People write. The
+skipped write is to the conversation, not a People document. The generation
+emulator contract (31 checks) and the speaker auto-enroll Firestore proof pass.
+Only `retract_conversation` and `retract_conversation.commit` are re-pinned; the
+merge had left both fingerprints behind, which kept the inventory test red on main.
+
+## Creator-app holdback scope audit 2026-12-24
+
+`purge_user_subtree` reads both the `account_deletions/{uid}` marker's
+`preserve_plugin_app_ids` list and (when the account owns creator apps) the
+global `account_deletion_plugin_holdbacks` manifest + 16 hash-prefix shards
+fail-closed at entry and again right before deleting creator-owned apps via
+`_creator_owned_apps(uid, client)`. Matching creator-owned `plugins_data`
+documents and their subcollections (including owner reviews on those preserved
+creator apps) remain untouched in Firestore as immutable evidence while their
+volatile Redis serving projections and popular/public catalog caches are
+invalidated. Re-audit confirmed no People documents or generation writes
+changed; the recursive subtree walk and final `generation_ref(user_ref).delete()`
+order are unchanged. Only `purge_user_subtree` is re-pinned.
+
 ## Measure before enabling
 
 `people_scan_dedupe` remains **0**. The closed-label counter

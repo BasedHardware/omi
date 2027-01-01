@@ -1,0 +1,65 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-12-01T12:00:00Z",
+    "firestore": {},
+    "id_seed": 38002,
+    "providers": [],
+    "redis": {}
+  },
+  "id": "task-integrations-context-missing-device",
+  "normalize": [],
+  "python": {
+    "commit": "d757bc0be5b0ccdaa69d4be961b102379375c0ad",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "device-binding"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "detail": "X-App-Platform and X-Device-Id-Hash are required for device-scoped state"
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 4,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 422
+  },
+  "unit": "task-integrations",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-1"
+      ],
+      [
+        "Idempotency-Key",
+        "new-receipt"
+      ],
+      [
+        "X-Account-Generation",
+        "0"
+      ]
+    ],
+    "json": {
+      "device_id": "abcdef12",
+      "expires_at": "2026-12-01T12:20:00Z",
+      "generated_at": "2026-12-01T11:50:00Z",
+      "matches": [],
+      "snapshot_id": "snapshot-1"
+    },
+    "method": "PUT",
+    "path": "/v1/task-intelligence/context-snapshot",
+    "query": []
+  }
+}

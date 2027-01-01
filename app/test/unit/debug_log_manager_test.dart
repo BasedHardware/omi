@@ -273,4 +273,25 @@ void main() {
       );
     });
   }
+
+  test('shareableCopy shares the log as a .txt copy outside the log folder and replaces the last copy', () async {
+    final logs = await Directory.systemTemp.createTemp('omi-log-src-');
+    final temp = await Directory.systemTemp.createTemp('omi-log-share-');
+    addTearDown(() async {
+      await logs.delete(recursive: true);
+      await temp.delete(recursive: true);
+    });
+    final first = File('${logs.path}/omi_debug_20261212.log')..writeAsStringSync('first\n');
+    final second = File('${logs.path}/omi_debug_20261213.log')..writeAsStringSync('second\n');
+
+    final a = await DebugLogManager.shareableCopy(first, temporaryDirectory: temp);
+    expect(a.uri.pathSegments.last, 'omi_debug_20261212.txt');
+    expect(await a.readAsString(), 'first\n');
+
+    final b = await DebugLogManager.shareableCopy(second, temporaryDirectory: temp);
+    expect(b.uri.pathSegments.last, 'omi_debug_20261213.txt');
+    expect(await b.readAsString(), 'second\n');
+    expect(await a.exists(), isFalse, reason: 'one share folder, cleared per share');
+    expect(await first.exists(), isTrue, reason: 'the log itself is left in place');
+  });
 }

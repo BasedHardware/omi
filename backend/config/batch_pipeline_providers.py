@@ -5,6 +5,7 @@ from config.refactor_switches import default_on as rollout_default_on
 
 import os
 import math
+import time
 from dataclasses import dataclass
 
 
@@ -19,17 +20,8 @@ class ProviderConfig:
     window_seconds: float = 30
     context_seconds: float = 2
     reuse_live: bool = False
-    # Left context from the same owner's contiguous predecessor for a unit whose
-    # speech starts at sample 0 (TDT start-state empties). 0 disables; off until
-    # the L4 community-1 replay qualifies it.
-    asr_left_context_seconds: float = 0.0
+    # Bounded predecessor cache for empty-ASR recovery.
     asr_left_context_units: int = 64
-    # Batch pyannote segmentation/embeddings across the items of one locked
-    # flight. Per-forward model batches keep the pinned batch size, so peak
-    # VRAM does not grow; the audio-seconds budget bounds host-side features.
-    # Off until the L4 paired run on the production checkpoint passes
-    # (diarizer/batch_pipeline_flight_qualify.py).
-    flight_batching: bool = False
     flight_batch_seconds: float = 1800
     # Serial chain: one WeSpeaker trunk forward per chunk of one unit, pooled
     # per local speaker, instead of one per (chunk, speaker) pair. Never packs
@@ -44,6 +36,16 @@ class ProviderConfig:
     # CUDA graph TDT label-looping decoding: same greedy algorithm and words as
     # eager; the chosen mode is asserted around every transcription. Kill switch.
     asr_cuda_graphs: bool = True
+    # Dev-L4 Bench A kernel fast path (SCA-5987): reserve the TDT CUDA graph at
+    # 8 rows x 900 steps on first capture, TF32 for the WeSpeaker trunk only, and
+    # the two-anchor single-speaker clustering bypass. 244/244 identical words
+    # and speaker counts on the replay. Kill switch; false restores all three.
+    kernel_fastpath: bool = True
+    # Per-owner Parakeet phrase boosting (NeMo per-stream GPU biasing, alpha 0.8,
+    # 128-tree GPU LRU). Reserves ~145 MiB before the first graph capture; until
+    # callers pass vocabularies every window decodes unboosted. Off restores the
+    # plain decoder. Ramp plan: config/feature-flags.yaml.
+    parakeet_phrase_boosting: bool = False
 
     def __post_init__(self):
         if self.pool_kind != 'dedicated_batch':
@@ -61,12 +63,18 @@ class ProviderConfig:
             raise ValueError('invalid ASR window/context')
         if self.max_padded_seconds < self.window_seconds + 2 * self.context_seconds:
             raise ValueError('padded budget must fit one context window')
-        if not math.isfinite(self.asr_left_context_seconds) or not 0 <= self.asr_left_context_seconds <= 30:
-            raise ValueError('ASR left context must be in [0, 30] seconds')
         if not 0 <= self.asr_left_context_units <= 1024:
             raise ValueError('ASR left context cache must hold [0, 1024] units')
         if not math.isfinite(self.flight_batch_seconds) or not 0 < self.flight_batch_seconds <= 7200:
             raise ValueError('flight batch budget must be in (0, 7200] audio seconds')
+
+
+def phrase_canary_expired() -> bool:
+    """A fixed Release timestamp follows the canary through process and pod restarts."""
+    start = os.getenv('BATCH_PIPELINE_PHRASE_CANARY_STARTED_AT')
+    if start is None:
+        return False
+    return not (len(start) == 10 and start.isascii() and start.isdigit() and 0 <= time.time() - int(start) < 14400)
 
 
 def provider_config() -> ProviderConfig:
@@ -84,14 +92,7 @@ def provider_config() -> ProviderConfig:
             'BATCH_PIPELINE_REUSE_LIVE_ENABLED',
             os.getenv('BATCH_PIPELINE_REUSE_LIVE_ENABLED', 'false').lower() == 'true',
         ),
-        # Off by default; set seconds (e.g. 8) to enable on a qualified pool.
-        asr_left_context_seconds=float(os.getenv('BATCH_PIPELINE_ASR_LEFT_CONTEXT_SECONDS', '0')),
         asr_left_context_units=int(os.getenv('BATCH_PIPELINE_ASR_LEFT_CONTEXT_UNITS', '64')),
-        # Dark until qualified: only an explicit 'true' enables packing.
-        flight_batching=rollout_default_off(
-            'BATCH_PIPELINE_FLIGHT_BATCHING_ENABLED',
-            os.getenv('BATCH_PIPELINE_FLIGHT_BATCHING_ENABLED', 'false').strip().lower() == 'true',
-        ),
         flight_batch_seconds=float(os.getenv('BATCH_PIPELINE_FLIGHT_BATCH_SECONDS', '1800')),
         # Ship-on: only an explicit 'false' restores the per-pair forward.
         shared_embedding_trunk=rollout_default_on(
@@ -112,5 +113,16 @@ def provider_config() -> ProviderConfig:
         asr_cuda_graphs=rollout_default_on(
             'BATCH_PIPELINE_ASR_CUDA_GRAPHS_ENABLED',
             os.getenv('BATCH_PIPELINE_ASR_CUDA_GRAPHS_ENABLED', 'true').strip().lower() != 'false',
+        ),
+        # Ship-on: only an explicit 'false' restores stock decoder capture, FP32 embedding and VBx on every unit.
+        kernel_fastpath=rollout_default_on(
+            'BATCH_PIPELINE_KERNEL_FASTPATH_ENABLED',
+            os.getenv('BATCH_PIPELINE_KERNEL_FASTPATH_ENABLED', 'true').strip().lower() != 'false',
+        ),
+        # Dark until vocabularies flow and a canary qualifies it: only an explicit 'true' enables it.
+        parakeet_phrase_boosting=not phrase_canary_expired()
+        and rollout_default_off(
+            'BATCH_PIPELINE_PARAKEET_PHRASE_BOOSTING_ENABLED',
+            os.getenv('BATCH_PIPELINE_PARAKEET_PHRASE_BOOSTING_ENABLED', 'false').strip().lower() == 'true',
         ),
     )

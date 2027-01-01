@@ -28,6 +28,7 @@ import yaml
 
 REQUIRED_ENV = ("GIT_HTTP_LOW_SPEED_LIMIT", "GIT_HTTP_LOW_SPEED_TIME")
 CHECKOUT = "actions/checkout"
+REMOTE_SELF = "BasedHardware/omi/"
 
 
 def _load(path: Path):
@@ -75,9 +76,14 @@ def _uses_checkout_action(uses: object, checkout_actions: set[str]) -> bool:
 
     Deploy workflows check the action tree out under a prefix and call, for example,
     `./.github/firestore-workflow/.github/actions/firestore-readiness`. That is still
-    the `./.github/actions/firestore-readiness` action, so match on the suffix.
+    the `./.github/actions/firestore-readiness` action, so match on the suffix. A
+    workflow that has no tree yet calls the action from this repository by commit.
     """
-    if not isinstance(uses, str) or not uses.startswith("./"):
+    if not isinstance(uses, str):
+        return False
+    if uses.startswith(REMOTE_SELF):
+        uses = "./" + uses[len(REMOTE_SELF) :].split("@", 1)[0]
+    if not uses.startswith("./"):
         return False
     uses = uses.rstrip("/")
     return any(uses == ref or uses.endswith("/" + ref[2:]) for ref in checkout_actions)

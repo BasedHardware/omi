@@ -22,6 +22,27 @@ final class CanonicalGoalsStoreTests: XCTestCase {
     XCTAssertEqual(api.goalRequestOwnerIDs, ["owner-a"])
   }
 
+  func testOnlyAMissingGoalIsReportedAsGone() async throws {
+    let api = FakeCanonicalGoalsClient()
+    let owner = TestOwner("owner-a")
+    let store = CanonicalGoalsStore(client: api, ownerIDProvider: { owner.value })
+    store.activate(capability: try capability(generation: 7))
+
+    api.detailError = URLError(.timedOut)
+    guard case .failed = await store.loadDetail(goalID: "goal") else { return XCTFail("a timeout can be retried") }
+    XCTAssertEqual(store.detailErrors, ["goal": .failed])
+
+    api.detailError = APIError.httpError(statusCode: 404)
+    guard case .gone = await store.loadDetail(goalID: "goal") else { return XCTFail("a 404 is final") }
+    XCTAssertEqual(store.detailErrors["goal"], .gone)
+
+    // Another goal's outcome says nothing about this one.
+    api.detailError = URLError(.timedOut)
+    guard case .failed = await store.loadDetail(goalID: "other") else { return XCTFail("a timeout can be retried") }
+    XCTAssertEqual(store.detailErrors["goal"], .gone)
+    XCTAssertEqual(store.detailErrors["other"], .failed)
+  }
+
   func testSetFocusUsesSampledGenerationPrimaryReplacementAndReconciles() async throws {
     let api = FakeCanonicalGoalsClient()
     api.goals = [
@@ -223,6 +244,7 @@ private final class FakeCanonicalGoalsClient: CanonicalGoalsClient, @unchecked S
   var focusRequests: [FocusRequest] = []
   var goalRequestOwnerIDs: [String?] = []
   var goalFetchError: FakeError?
+  var detailError: Error?
   var holdGoalFetches = false
   private(set) var isGoalFetchHeld = false
   private var hasFocused = false
@@ -282,6 +304,7 @@ private final class FakeCanonicalGoalsClient: CanonicalGoalsClient, @unchecked S
     expectedOwnerId: String?,
     authorizationSnapshot: RuntimeOwnerAuthorizationSnapshot?
   ) async throws -> OmiAPI.GoalDetailProjection {
+    if let detailError { throw detailError }
     guard let goal = goals.first(where: { $0.goalId == goalID }) else { throw FakeError.missing }
     return OmiAPI.GoalDetailProjection(activeThreads: [], goal: goal, progressEvents: [], tasks: [])
   }

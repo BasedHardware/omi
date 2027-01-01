@@ -79,6 +79,12 @@ async def test_trial_start_grants_newest_25_hours_once(owner):
     assert owner.choice()['token'] == first['token'] and owner.choice()['remaining'] == GRANT
 
 
+async def test_a_new_choice_does_not_inherit_an_old_intake_pause(owner):
+    owner.choice().update(state='waiting_choice', intake_wait={'count': 6, 'until': TRIAL_START + 6 * 3600})
+    await worker.trial_started_async(UID, trialing())
+    assert owner.choice()['state'] == 'processing' and owner.choice()['intake_wait'] == {}
+
+
 async def test_month_rollover_never_starts_a_second_trial_grant(owner):
     await worker.trial_started_async(UID, trialing())
     owner.choice().update(state='waiting_choice')  # the grant finished in November
@@ -282,7 +288,9 @@ def test_a_trial_grant_rolls_into_the_next_month_keeping_its_hours(monkeypatch):
     monkeypatch.setattr(funded, 'period_id', lambda: '2026-12')
     job = {'state': 'processing', 'period': '2026-11', 'automatic': True, 'trial_grant': True}
     assert backlog.rolls(job, 50.0)
-    assert not backlog.rolls({**job, 'trial_grant': False}, None)
+    # An upgrade release without the trial grant rolls only when it spends no finite allowance.
+    assert backlog.rolls({**job, 'trial_grant': False}, None)
+    assert not backlog.rolls({**job, 'trial_grant': False}, 50.0)
 
 
 async def test_kill_switch_stops_a_release_already_running(monkeypatch):

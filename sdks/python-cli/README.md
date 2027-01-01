@@ -370,7 +370,7 @@ looking up an older or missing item may require several API requests.
 0  success
 1  usage error (bad flags, missing args, validation)
 2  auth error (no creds, expired token, insufficient scope)
-3  server error (5xx, connection failure)
+3  server error (5xx, connection failure, or a read the server could not finish)
 4  rate limited (429) — retry recommended
 5  not found (404)
 ```
@@ -429,7 +429,12 @@ POST and PATCH requests are not automatically replayed after an ambiguous
 transport failure or a server error: the server may already have applied the
 write. These failures return exit code `3` with an `outcome unknown` message.
 Check the resource before trying again. Connection-establishment failures and
-rate-limit responses still retry; read retries are unchanged.
+rate-limit responses still retry. A read is sent at most four times; the pages of
+one `list` or `get` share those three retries.
+
+When the server returns only the first part of a list and the rest cannot be read,
+the rows are printed and the command fails, normally with exit code `3`, saying the
+results are incomplete.
 
 ## Allow clearing an action item due date
 
@@ -445,7 +450,9 @@ Conversation and action-item datetime options accept ISO timestamps with `Z`
 `--due-at 2026-09-08T12:30:00Z` or
 `--start-date 2026-09-08T12:30:00.123456+05:30`. Offsets are preserved in API
 requests. Date-only values and timestamps without an offset remain supported;
-the CLI does not assign a timezone to those inputs.
+the CLI does not assign a timezone to those inputs, except for
+`conversation from-segments`, whose API requires an offset: there they are
+sent as UTC, the same reading `conversation create` gets from the API.
 
 ## Development
 

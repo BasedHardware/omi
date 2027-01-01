@@ -69,6 +69,7 @@ synthetic uid `local-dev-user`.
 | `ideal/` | Ideal days: `packet.py` (numbered lines), `schema.py` (validator), `score.py` (structure scoring), `runs.py` (score table and per-card diff across runs, no text), drafting passes. |
 | `speakers/` | Speaker identity: `peer.py` (loopback stand-in for the hosted diarizer, speaker cassettes), `scenario.py` (speakers in scenarios: peer, gallery, staged units, scorecard), `score.py` (scorecards on truth), `corpus.py` + `fixtures/` (committed public corpus, cassettes), `bench.py`, `silver.py`, `owner_export.py`, `compare_metrics.py` (metric `speakers`). |
 | `sample.py` | Minimal synthetic run, used only when the inspector plugin is absent. |
+| `quality_eval.py` | Golden quality evals in one entrypoint, numbers-only receipts: `ci` ($0, seconds: public-libri speaker floors, `evals/memory_accuracy` gold self-check, `evals/stt_wer` scorer self-check) and `ab --suite memory\|wer` (budgeted Luna vs Vertex PT memory A/B; Soniox vs Parakeet WER on public audio). |
 
 ## Store
 
@@ -178,6 +179,33 @@ the verdict. Scenarios use the fake gateway's token estimates and, when configur
 model's per-call latency. Day replays use upstream timing recorded in each LLM cassette. Old
 cassettes remain readable and contribute to call counts, but may have no timing samples.
 Use `run --no-cache` with a warm LLM cassette for live execution without new upstream calls.
+
+### Hill-climb experiments
+
+```bash
+python -m testing.pipeline_lab experiment run --plan PRIVATE_PLAN.json --days D1,D2 --name exp1 \
+    --budget-usd 0.30 --llm-upstream URL --token-file PRIVATE_TOKEN
+python -m testing.pipeline_lab experiment compare --name exp1 --arms S1,S2,bc --baseline S1 --noise-arm S2 \
+    --days D1,D2 [--root-for S2=OTHER_ROOT] [--ground-truth PRIVATE_INTERVALS.jsonl] [--json]
+```
+
+`PRIVATE_PLAN.json` maps each arm to `{"worktree", "env", "v3", "overlay"}`. `run` replays every (arm, day)
+one at a time in the standard replay mode as `<day>-<arm>` (labels lowercased, `_` to `-`, one emulator project
+per run). A run with any non-200 LLM call is rerun once on the same proxy cache (`-r1`); if it still fails, the
+experiment stops. `compare` refuses runs with non-200 calls and prints day totals per arm, deltas against the
+baseline, and `**` where a delta exceeds the `|noise arm − baseline|` floor. Besides the core keys it scores
+`dup_adjacent_title`, `title_lang_mismatch`, `title_lag`, `recording_topic_burial`, per-lane
+`all_lane_cost_*` (uniform rates, cache hits priced), `non_200_calls`, and with `--ground-truth` (`{"start",
+"end"}` rows; labels are never read) `hidden_real_min`. Output is numbers, arm labels and days only.
+The fragmentation rate divides all non-discarded cards by the union of their speech intervals in hours,
+summed across days before division. A recording counts as buried at most once. It needs ten minutes
+inside a locked non-passive card, less than half the card's span, and at least 50 in-card words with no
+topic overlap with the title. The scorecard also shows task, duplicate, loop and junk counts. Daily recall
+reports distinct linked episodes per day and separately counts duration bullets in the overview when
+highlight slots fill. These are coverage proxies. They do not judge the quality of the generated text.
+
+Simulated v3 day runs generate repeatable action-item document IDs per day and creation order.
+Explicit IDs stay intact. This keeps a newly created task from changing later notes cache keys.
 Replay mode records zero incremental upstream spend, while recorded latencies and token counts
 remain available.
 
@@ -509,17 +537,14 @@ base/head for a compare. "On Home" means the server's Home routes returned the c
 own client-side filtering is not modelled.
 
 **CI.** The advisory job "Pipeline Lab Scenarios" (`.github/workflows/backend-hermetic-e2e.yml`) runs every
-committed scenario with `--jobs 4 --repeat 2 --stt replay` on merge-queue, nightly reusable, scheduled and
-manual runs; it skips pull requests and main pushes because it is not part of the merge gate. PR #27100
-separately removes the workflow-level main-push trigger. The job writes the summary to the job page and
+committed scenario with `--jobs 4 --repeat 2 --stt replay` on nightly reusable, scheduled and
+manual runs. It skips pull requests, main pushes and the merge queue. The job writes the summary to the job page and
 uploads the run directory (artifact `pipeline-lab-scenarios`):
 download it and run `view` on it. It fails closed: it skips the scenarios only when the hermetic scope job
 succeeded and answered exactly "no backend change" (the job then says "not run", with a notice); a failed or
 unknown scope runs the full suite with a warning; and a run passes only when `scenario summary DIR
 --require-committed --repeat 2` finds every `scenario/scenarios/*.json` in the verdict, run twice, with its
-checks evaluated (exit 1 otherwise), so a run that executed nothing cannot be green. Measured 2026-11-26 on the lab host with the job's arguments: the 15 committed scenarios ran in 83 s,
-the two speaker scenarios 7 to 9 s each, replay only, no torch (an earlier measurement of the 13 before them:
-about 130 s, on a busier host; the five before those: 35 s); `.github/ci-budget.yaml` budgets the job at a 5-minute p50.
+checks evaluated (exit 1 otherwise), so a run that executed nothing cannot be green. `.github/ci-budget.yaml` budgets an 18-minute median for the job.
 
 **Committed scenarios** (`scenario/scenarios/`), each with a budget from its measured counts:
 

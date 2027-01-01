@@ -39,6 +39,7 @@ from database.batch_account_authority_schema import (
     PRIVACY_COLLECTION,
     USER_POLICY_FIELDS,
 )
+from database.disclosure_redis import invalidate_disclosure_memo
 from database.batch_privacy_masked_writes import masked_writes_enabled
 from database.batch_privacy_cert import (
     end_attempt as end_certificate_attempt,
@@ -50,7 +51,7 @@ from database.batch_privacy_late_intents import late_sweep_writes
 from database.privacy_check_metrics import ACCOUNT_AUTHORITY_WRITES
 from utils.observability.queue_flow import record_queue_rows
 from utils.executors import db_executor, run_blocking
-from database.home_feed_writer import augment_home_writes, affects_home, bulk_erasure_scope
+from database.home_feed_writer import augment_home_writes, affects_home, bulk_erasure_scope, known_dirty_receipts
 from database.batch_privacy_attempt import CONVERSATION_AUTHORITY_FIELDS, TOKEN_FIELD, SCHEMA_FIELD, TOKEN_SCHEMA
 
 # Protobuf builds this class dynamically; the installed module has no typed declaration.
@@ -116,7 +117,10 @@ def _changes_answer(write: Any, fields: frozenset[str]) -> bool:
     if not write.update.name or not _proves_existence(write) or not Write.pb(write).HasField('update_mask'):
         return True
     paths = [*write.update_mask.field_paths, *(t.field_path for t in write.update_transforms)]
-    return any(path.split('.', 1)[0].strip('`') in fields for path in paths)
+    # A quoted literal like `is_locked.note` is distinct from `is_locked`.note.
+    return any(
+        (_authority_path(path)[0] if path.startswith('`') else path.partition('.')[0]) in fields for path in paths
+    )
 
 
 def authority_tokens(writes: Any) -> set[str]:
@@ -267,7 +271,7 @@ def augment_commit(
     # produced by the Home hook. The unchanged path still returns the original.
     writes = [Write(write) for write in request.get('writes') or ()] if isinstance(request, dict) else request.writes
     count = len(writes)
-    home_writes = augment_home_writes(writes)
+    home_writes = augment_home_writes(writes, known_dirty_receipts(request))
     tokens = authority_tokens(writes)
     if invalidations is not None:
         invalidations.update(tokens)
@@ -299,6 +303,13 @@ def _invalidation_failed(error: Exception) -> None:
         logger.warning('batch privacy post-commit invalidation failed error_type=%s', type(error).__name__)
     except Exception:
         pass  # Telemetry also runs after the acknowledged Commit.
+
+
+def _invalidate(paths, commit_time):
+    try:
+        invalidate_tokenless(paths, commit_time)
+    finally:
+        invalidate_disclosure_memo(paths)
 
 
 def _wrap_commit(original: Any) -> Any:
@@ -343,7 +354,7 @@ def _wrap_commit(original: Any) -> Any:
             end_certificate_attempt(attempt)
             if invalidations and getattr(result, "commit_time", None):
                 try:
-                    await run_blocking(db_executor, invalidate_tokenless, invalidations, result.commit_time)
+                    await run_blocking(db_executor, _invalidate, invalidations, result.commit_time)
                 except Exception as error:
                     _invalidation_failed(error)
             if sweeps:
@@ -366,7 +377,7 @@ def _wrap_commit(original: Any) -> Any:
             end_certificate_attempt(attempt)
             if invalidations and getattr(result, "commit_time", None):
                 try:
-                    invalidate_tokenless(invalidations, result.commit_time)
+                    _invalidate(invalidations, result.commit_time)
                 except Exception as error:
                     _invalidation_failed(error)
             if sweeps:

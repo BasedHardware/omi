@@ -1,0 +1,49 @@
+{
+ "expect_go": null,
+ "given": {
+  "clock": "2026-01-02T03:04:05Z",
+  "faults": [],
+  "firestore": {},
+  "id_seed": 7,
+  "objects": {},
+  "providers": [],
+  "redis": {}
+ },
+ "id": "gateway-auth-caller-not-allowed",
+ "normalize": [],
+ "python": null,
+ "rules": [
+  "auth.caller-allow-list"
+ ],
+ "schema": "parity-case/v1",
+ "then": null,
+ "unit": "gateway",
+ "when": {
+  "headers": [
+   [
+    "authorization",
+    "Bearer test-gateway-service-token"
+   ],
+   [
+    "x-omi-service-caller",
+    "intruder"
+   ],
+   [
+    "x-omi-user-uid",
+    "uid-test-1"
+   ]
+  ],
+  "json": {
+   "messages": [
+    {
+     "content": "synthetic prompt",
+     "role": "user"
+    }
+   ],
+   "model": "omi:auto:conv-structure"
+  },
+  "method": "POST",
+  "path": "/v1/chat/completions",
+  "query": []
+ }
+}

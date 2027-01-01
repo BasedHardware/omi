@@ -130,7 +130,7 @@ class AccessoryPairingFlow extends ChangeNotifier {
   bool get listsDevices => _devices != null;
 
   /// Analytics hook: every picker result.
-  final void Function(AccessoryPick pick)? onPick;
+  final void Function(Map<String, Object> properties)? onPick;
   final void Function(ConnectAccessoryListedDeviceOutcome outcome)? onListedConnect;
 
   /// How long a connect runs before [slow] turns on and the screen offers another device.
@@ -174,6 +174,13 @@ class AccessoryPairingFlow extends ChangeNotifier {
   bool get choicesLoaded => _choicesLoaded;
   bool _choicesLoaded = false;
 
+  /// The last closed picker listed nothing (iOS 26.1+, where the app lists the sheet's finds). False
+  /// when it listed a device or the sheet's finds are not observed (below 26.1).
+  bool get nothingFound => _nothingFound;
+  bool _nothingFound = false;
+
+  bool get showConnectionGuide => nothingFound && choices.isEmpty && AccessoryPickerSession.current.emptyAttempts > 1;
+
   /// A picked device did not connect: it can be tried again without the picker.
   bool get canRetrySame => _phase == AccessoryPairingPhase.failed && _device != null;
 
@@ -193,12 +200,15 @@ class AccessoryPairingFlow extends ChangeNotifier {
     final found = await devices();
     if (_disposed || generation != _loadGeneration) return;
     _choicesLoaded = true;
+    final wasListing = _choices.isNotEmpty;
     final previous = {for (final choice in _choices) choice.device.id: choice.rssi};
     _choices = [
       for (final device in found)
         AccessoryChoice(device, saved: _saved.contains(device.id.toUpperCase()), rssi: previous[device.id]),
     ];
     _sortChoices();
+    // The last listed device went (removed in Settings): a sheet closed under the list is old news.
+    if (wasListing) _leaveClosedIfUnlisted();
     final nearby = _nearby;
     _checkingNearby = nearby != null && _choices.isNotEmpty;
     notifyListeners();
@@ -245,10 +255,7 @@ class AccessoryPairingFlow extends ChangeNotifier {
     if (previous != null && _deviceFresh) await _forget(previous);
     if (_disposed || attempt != _attempt) return;
     _device = null;
-    _set(AccessoryPairingPhase.picking);
-    final pick = await pickNew();
-    if (_disposed || attempt != _attempt) return;
-    await _handlePick(pick, attempt);
+    await _runPicker(pickNew, attempt);
   }
 
   /// Removes a set-up device from the app (Apple's Settings → the app → Accessories), so an old
@@ -269,6 +276,7 @@ class AccessoryPairingFlow extends ChangeNotifier {
         _device = null;
         if (_phase == AccessoryPairingPhase.failed) _set(AccessoryPairingPhase.idle);
       }
+      _leaveClosedIfUnlisted();
       notifyListeners();
     }
     unawaited(loadChoices());
@@ -294,18 +302,24 @@ class AccessoryPairingFlow extends ChangeNotifier {
       }
       return pairNew();
     }
-    final attempt = ++_attempt;
-    _set(AccessoryPairingPhase.picking);
-    final pick = await _pick(_skipKnown.toList());
-    if (_disposed || attempt != _attempt) return;
-    await _handlePick(pick, attempt);
+    await _runPicker(() => _pick(_skipKnown.toList()), ++_attempt);
   }
 
-  Future<void> _handlePick(AccessoryPick pick, int attempt) async {
-    onPick?.call(pick);
+  Future<void> _runPicker(Future<AccessoryPick> Function() open, int attempt) async {
+    _set(AccessoryPairingPhase.picking);
+    final timer = Stopwatch()..start();
+    final pick = await open();
+    if (_disposed || attempt != _attempt) return;
+    final properties = AccessoryPickerSession.current.record(pick, timer.elapsed);
+    onPick?.call(properties);
     switch (pick.outcome) {
       case AccessoryPickOutcome.cancelled:
+        _nothingFound = pick.empty;
         _set(AccessoryPairingPhase.cancelled);
+        // Apple's sheet hides every device already set up for this app, so a person looking for one of
+        // those finds nothing there and closes it: check what is set up and nearby again at once, so a
+        // device in hand shows up under "Your devices".
+        unawaited(loadChoices());
         return;
       case AccessoryPickOutcome.unavailable:
         _set(AccessoryPairingPhase.failed, failure: AccessoryPairingFailure.pickerUnavailable);
@@ -447,9 +461,16 @@ class AccessoryPairingFlow extends ChangeNotifier {
     }
   }
 
+  /// A sheet closed while devices were listed belongs to that list: once the list is empty, start
+  /// over (Add Device) instead of showing that close as if it were the first.
+  void _leaveClosedIfUnlisted() {
+    if (_choices.isEmpty && _phase == AccessoryPairingPhase.cancelled) _set(AccessoryPairingPhase.idle);
+  }
+
   void _set(AccessoryPairingPhase phase, {AccessoryPairingFailure? failure}) {
     _phase = phase;
     _failure = failure;
+    if (phase != AccessoryPairingPhase.cancelled) _nothingFound = false;
     if (phase != AccessoryPairingPhase.connecting) _slow = false;
     if (!_disposed) notifyListeners();
   }

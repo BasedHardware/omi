@@ -34,6 +34,7 @@ void main() {
       buildNumber: '1',
       buildSignature: '',
     );
+    SharedPreferences.setMockInitialValues({});
     await PlatformManager.initializeServices();
   });
 

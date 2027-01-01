@@ -26,7 +26,10 @@ from backend.testing.plugin_transport_test_keys import K1, K2, config_for
 from backend.utils.plugin_transport import PluginTransport, opaque_connection_token
 from plugin_transport_wire import nonce_key, nonce_ttl
 
-# Exercise the real Redis accessors with an offline client.
+# Exercise the real Redis accessors with an offline client. Pin the legacy
+# credential path so no test can reach a real Firestore through ambient ADC;
+# plugins/test_db_credential_store.py covers the dual and firestore modes.
+os.environ['PLUGIN_CREDENTIAL_STORE'] = 'redis'
 with patch('redis.Redis'):
     import db as plugin_db
     from zapier import conversation_created, security
@@ -335,6 +338,49 @@ class ConversationPayloadHardeningTests(unittest.TestCase):
             self.assertEqual(mock_client.send_hook_conversation_created.call_count, 2)
 
 
+    def test_a_failed_hook_is_tried_again_alone(self):
+        conv = types.SimpleNamespace(structured=None, transcript_segments=[], started_at=None, finished_at=None)
+        hooks = ["https://hooks.zapier.com/ok", "https://hooks.zapier.com/failing"]
+        delivered = set()
+        sent = []
+
+        def deliver(answer, key="key-1"):
+            def send(url, _data):
+                sent.append(url)
+                return answer if url.endswith("failing") else {"result": "{}"}
+
+            sent.clear()
+            with patch.object(conversation_created, "get_zapier_user_status", return_value="enabled"), \
+                 patch.object(conversation_created, "get_zapier_subscribes", return_value=hooks), \
+                 patch.object(conversation_created, "is_zapier_hook_delivered", side_effect=lambda *a: a in delivered), \
+                 patch.object(conversation_created, "mark_zapier_hook_delivered", side_effect=lambda *a: delivered.add(a)), \
+                 patch.object(conversation_created, "remove_zapier_subscribes") as remove, \
+                 patch.object(conversation_created, "get_zapier") as zapier:
+                zapier.return_value.send_hook_conversation_created.side_effect = send
+                try:
+                    status = 200 if conversation_created.zapier_conversations(conv, "u1", key) == {} else None
+                except HTTPException as error:
+                    status = error.status_code
+            return status, remove
+
+        for error in ({"message": "Timeout"}, {"status": 429, "message": ""}, {"status": 502, "message": ""}):
+            self.assertEqual(deliver({"error": error})[0], 503)
+        self.assertEqual(sent, hooks[1:])  # the healthy hook got it once, on the first delivery
+
+        status, remove = deliver({"error": {"status": 404, "message": ""}}, "key-2")
+        self.assertEqual(status, 200)
+        remove.assert_not_called()
+        deliver({"error": {"status": 404, "message": ""}}, "key-2")
+        self.assertEqual(sent, [])  # a final refusal is not repeated when another hook causes a retry
+
+        status, remove = deliver({"error": {"status": 410, "message": ""}}, "key-3")
+        self.assertEqual(status, 200)
+        remove.assert_called_once_with("u1", hooks[1])
+
+        self.assertEqual(deliver({"result": "{}"})[0], 200)
+        deliver({"result": "{}"})
+        self.assertEqual(sent, [])
+
     def test_subscribe_trigger_validation(self):
         import asyncio
 
@@ -483,8 +529,6 @@ class ZapierTransportTests(unittest.TestCase):
         transaction.mget.side_effect = mock_redis.mget.side_effect
         transaction.mset.side_effect = lambda values: records.update({key: value.encode() for key, value in values.items()})
 
-        self.issuer_used = set()
-
         app = FastAPI()
         app.include_router(conversation_created.router)
         template_dir = _plugins_dir / 'templates'
@@ -583,11 +627,11 @@ class ZapierTransportTests(unittest.TestCase):
         return {'uid': self.uid, 'omi_token': parse_qs(urlsplit(launch).query)['omi_token'][0], 'csrf': csrf}
 
     def redeem(self, setup):
+        """Spend the grant the way the backend does: same key, in the Redis both services share."""
         claims = self.transport.decode(setup, 'setup')
-        key = nonce_key(claims)
-        if key in self.issuer_used or nonce_ttl(claims) <= 0:
+        ttl = nonce_ttl(claims)
+        if ttl <= 0 or not security.r.set(nonce_key(claims), '1', nx=True, ex=ttl):
             raise ValueError('synthetic already-used exchange')
-        self.issuer_used.add(key)
         return opaque_connection_token(claims['sub'])
 
     def connect(self):
@@ -741,6 +785,14 @@ class ZapierTransportTests(unittest.TestCase):
             self.assertEqual(self.http.post('/zapier/connect', data=second).status_code, 200)
             self.http.cookies.set(security.CSRF_COOKIE, cookie)
             self.assertEqual(self.http.post('/zapier/disconnect', data=second).status_code, 401)
+            self.assertEqual(self.http.post('/zapier/connect', data=second).status_code, 503)
+            self.http.cookies.clear()
+            third = self.setup_form()
+            cookie = self.http.cookies.get(security.CSRF_COOKIE)
+            self.assertEqual(self.http.post('/zapier/disconnect', data=third).status_code, 200)
+            self.http.cookies.set(security.CSRF_COOKIE, cookie)
+            self.assertEqual(self.http.post('/zapier/connect', data=third).status_code, 503)
+            self.assertEqual(plugin_db.get_zapier_user_status(self.uid), 'disabled')
 
     def test_disconnect_revokes_locally_even_when_backend_issuer_is_unavailable(self):
         token = self.connect()
@@ -797,7 +849,7 @@ class ZapierTransportTests(unittest.TestCase):
             replay = self.http.post(self.delivery_path, params={'uid': self.uid}, headers=headers, json=self.conversation)
             self.assertEqual(replay.status_code, 401)
             send.assert_called_once()
-            uid, conversation = send.call_args.args
+            uid, conversation, _ = send.call_args.args
             self.assertEqual(uid, self.uid)
             self.assertEqual(conversation.id, self.conversation['id'])
 

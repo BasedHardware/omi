@@ -38,7 +38,10 @@ from models.memory_operations import MemoryOperation, MemoryOperationType
 from models.memory_promotion import PromotionGraphPlan, build_promotion_admission_receipt
 from models.product_memory import MemoryItem, MemoryItemStatus, MemoryLayer, ProcessingState
 from models.product_memory import RESTRICTED_SENSITIVITY_LABELS, undecided_visible
+from utils import memory_receipts
 from utils.observability.fallback import record_fallback
+from config.llm_spend import memory_model_call_reuse_enabled
+from utils.observability import memory_call_reuse
 from utils.log_sanitizer import sanitize_pii
 from utils.memory.memory_system import ensure_canonical_apply_control_state
 from utils.memory.canonical_required_processing import (
@@ -606,8 +609,11 @@ def complete_required_intake(uid, *, db_client, now, run_id, limit=25, job_budge
     return report
 
 
+MAX_OBSERVATIONS = 25
+
+
 class ObservationIntakeBatch(BaseModel):
-    decisions: List[ConsolidationAgentDecision] = Field(max_length=25)
+    decisions: List[ConsolidationAgentDecision] = Field(max_length=MAX_OBSERVATIONS)
 
 
 @dataclass
@@ -630,17 +636,42 @@ def _parse_observation_intake(
         payload, _ = json.JSONDecoder().raw_decode(content, start.start())
     except (ValueError, RecursionError):
         return [], 'json'
+    by_id = {item.memory_id: item for item in items}
     try:
         batch = ObservationIntakeBatch.model_validate(payload)
-        by_id = {item.memory_id: item for item in items}
         returned_ids = {decision.source_memory_id for decision in batch.decisions}
-        if len(batch.decisions) != len(items) or returned_ids != set(by_id):
+        if len(batch.decisions) != len(items) or len(returned_ids) != len(items) or returned_ids != set(by_id):
             return [], 'schema'
         for decision in batch.decisions:
             _validate_observation_decision(by_id[decision.source_memory_id], decision)
     except ValueError:
+        if len(items) > 1 and len(by_id) == len(items) and memory_model_call_reuse_enabled():
+            return _valid_siblings(payload, by_id), 'schema'
         return [], 'schema'
     return batch.decisions, None
+
+
+def _valid_siblings(payload: Any, by_id: dict[str, MemoryItem]) -> list[ConsolidationAgentDecision]:
+    """Keep independently valid rows only when every requested id appears exactly once."""
+    rows = payload.get('decisions') if isinstance(payload, dict) else None
+    if not isinstance(rows, list) or len(rows) > MAX_OBSERVATIONS or len(rows) != len(by_id):
+        return []
+    ids = {
+        row['source_memory_id']
+        for row in rows
+        if isinstance(row, dict) and isinstance(row.get('source_memory_id'), str)
+    }
+    if ids != set(by_id):
+        return []
+    valid = []
+    for row in rows:
+        try:
+            decision = ConsolidationAgentDecision.model_validate(row)
+            _validate_observation_decision(by_id[decision.source_memory_id], decision)
+        except ValueError:
+            continue
+        valid.append(decision)
+    return valid
 
 
 def plan_observation_intake(items: List[MemoryItem], *, llm=None) -> List[ConsolidationAgentDecision]:
@@ -657,6 +688,7 @@ def plan_observation_intake(items: List[MemoryItem], *, llm=None) -> List[Consol
         )
         for item in protected
     ]
+    memory_receipts.plan_no_call_reviews(len(protected))
     items = [item for item in items if item not in protected]
     if not items:
         return decisions
@@ -693,6 +725,8 @@ def plan_observation_intake(items: List[MemoryItem], *, llm=None) -> List[Consol
         ],
         default=str,
     )
+    parsed = []
+    retry_reason = 'capacity'
     if len(payload.encode()) > 64_000:
         log = logging.getLogger(__name__)
         oversized = len(items) == 1
@@ -710,6 +744,7 @@ def plan_observation_intake(items: List[MemoryItem], *, llm=None) -> List[Consol
             len(items),
         )
         if oversized:
+            memory_receipts.plan_no_call_reviews(1)
             return decisions + [
                 ConsolidationAgentDecision(
                     source_memory_id=items[0].memory_id,
@@ -719,6 +754,7 @@ def plan_observation_intake(items: List[MemoryItem], *, llm=None) -> List[Consol
             ]
     else:
         llm = llm if llm is not None else get_llm('memory_l2', request_timeout=60, max_retries=0)
+        memory_receipts.dispatch_intake()
         response = llm.invoke(
             [
                 {'role': 'system', 'content': prompt},
@@ -728,6 +764,7 @@ def plan_observation_intake(items: List[MemoryItem], *, llm=None) -> List[Consol
         parsed, parse_error = _parse_observation_intake(response.content, items)
         if parse_error is None:
             return decisions + parsed
+        retry_reason = parse_error if memory_model_call_reuse_enabled() else 'disabled'
         log = logging.getLogger(__name__)
         singleton = len(items) == 1
         record_fallback(
@@ -753,10 +790,19 @@ def plan_observation_intake(items: List[MemoryItem], *, llm=None) -> List[Consol
                 )
             ]
 
+    # Keep the same split, order and retry budget for each failed half.
+    # An intact sibling costs no second call. Nothing is written until
+    # _settle_observation_intake validates the entire recovered partition.
     middle = len(items) // 2
-    return (
-        decisions + plan_observation_intake(items[:middle], llm=llm) + plan_observation_intake(items[middle:], llm=llm)
-    )
+    by_id = {decision.source_memory_id: decision for decision in parsed}
+    for half in (items[:middle], items[middle:]):
+        if all(item.memory_id in by_id for item in half):
+            memory_call_reuse.record('memory-l2', 'reused')
+            decisions.extend(by_id[item.memory_id] for item in half)
+        else:
+            memory_call_reuse.record('memory-l2', retry_reason)
+            decisions.extend(plan_observation_intake(half, llm=llm))
+    return decisions
 
 
 def _validate_observation_decision(item: MemoryItem, decision: ConsolidationAgentDecision) -> None:
@@ -847,6 +893,7 @@ def _settle_observation_intake(uid, context, decisions, report, *, db_client, no
         if decision.route == 'promote':
             report.promoted_memory_ids.append(source.memory_id)
         report.decided_memory_ids.append(source.memory_id)
+        memory_receipts.settled(decision.route == 'review')
         logging.getLogger(__name__).info('event=memory_observation_intake outcome=committed route=%s', decision.route)
 
 
@@ -880,23 +927,25 @@ def complete_observation_intake(uid, *, memory_ids, db_client, now, run_id, plan
     report = ObservationIntakeCompletion(uid=uid)
     if not observation_intake_enabled():
         return report
-    ids = list(dict.fromkeys(memory_ids))[:25]
+    ids = list(dict.fromkeys(memory_ids))[:MAX_OBSERVATIONS]
     if not ids:
         return report
     try:
         context = _load_observation_intake(uid, ids, db_client=db_client)
         if context[1]:
-            decisions = (planner or plan_observation_intake)(context[1])
-            _settle_observation_intake(
-                uid,
-                context,
-                decisions,
-                report,
-                db_client=db_client,
-                now=now,
-                run_id=run_id,
-                effect_source=effect_source,
-            )
+            with memory_receipts.observe('memory-l2', intake_size=len(context[1])) as receipt:
+                decisions = (planner or plan_observation_intake)(context[1])
+                _settle_observation_intake(
+                    uid,
+                    context,
+                    decisions,
+                    report,
+                    db_client=db_client,
+                    now=now,
+                    run_id=run_id,
+                    effect_source=effect_source,
+                )
+                receipt.quality = 'settled'
     except Exception as exc:
         _observation_intake_failed(report, ids, exc)
     return report
@@ -974,20 +1023,22 @@ async def complete_pending_observation_intake(uid, *, db_client, now, run_id, jo
             if context[1]:
                 if job_budget_guard is not None:
                     job_budget_guard()
-                decisions = await run_blocking(llm_executor, planner or plan_observation_intake, context[1])
-                if job_budget_guard is not None:
-                    job_budget_guard()
-                await run_blocking(
-                    db_executor,
-                    _settle_observation_intake,
-                    uid,
-                    context,
-                    decisions,
-                    report,
-                    db_client=db_client,
-                    now=now,
-                    run_id=run_id,
-                )
+                with memory_receipts.observe('memory-l2', intake_size=len(context[1])) as receipt:
+                    decisions = await run_blocking(llm_executor, planner or plan_observation_intake, context[1])
+                    if job_budget_guard is not None:
+                        job_budget_guard()
+                    await run_blocking(
+                        db_executor,
+                        _settle_observation_intake,
+                        uid,
+                        context,
+                        decisions,
+                        report,
+                        db_client=db_client,
+                        now=now,
+                        run_id=run_id,
+                    )
+                    receipt.quality = 'settled'
     except PromotionFlexDeferred:
         raise
     except Exception as exc:

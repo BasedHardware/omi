@@ -13,6 +13,7 @@ import 'package:omi/pages/conversations/home/home_model.dart';
 import 'package:omi/pages/conversations/home/home_row_shell.dart';
 import 'package:omi/pages/conversations/widgets/conversation_list_item.dart';
 import 'package:omi/pages/conversations/widgets/live_capture_card.dart';
+import 'package:omi/pages/conversations/widgets/live_running_length.dart';
 import 'package:omi/pages/conversations/widgets/quiet_status_marks.dart';
 import 'package:omi/pages/episodes/episode_presentation.dart';
 import 'package:omi/pages/episodes/live_episode_page.dart';
@@ -22,7 +23,9 @@ import 'package:omi/providers/capture_provider.dart';
 import 'package:omi/providers/conversation_provider.dart';
 import 'package:omi/providers/conversations_v3_provider.dart';
 import 'package:omi/providers/phone_call_provider.dart';
+import 'package:omi/services/capture/capture_mute_source.dart';
 import 'package:omi/services/capture/optimistic_processing.dart';
+import 'package:omi/services/experiments/paused_pendant_reminder.dart';
 import 'package:omi/services/live_preview/live_preview_controller.dart';
 import 'package:omi/ui/components/local_stt_recovery_notice.dart';
 import 'package:omi/ui/ui.dart';
@@ -35,27 +38,34 @@ typedef HomeCaptureRowSnapshot = ({
   CaptureDisplayState state,
   String? source,
   bool verified,
+  bool awaitingFirstAudio,
   bool admitted,
   LivePreviewController? preview,
   DeviceType? deviceType,
   bool socketReady,
   bool segmentsEmpty,
   bool photosEmpty,
+  bool resume,
 });
 
 /// Fields the capture row reads. Stable when segments change but stay empty or
 /// stay non-empty, and when only [CaptureProvider.segmentsPhotosVersion] bumps.
-HomeCaptureRowSnapshot homeCaptureRowSnapshot(CaptureProvider capture) => (
-      state: EpisodePresentation.displayState(capture),
-      source: capture.liveCaptureSource,
-      verified: capture.pendantCaptureVerified,
-      admitted: capture.liveWordsShown,
-      preview: capture.livePreview,
-      deviceType: capture.recordingDevice?.type,
-      socketReady: capture.transcriptServiceReady,
-      segmentsEmpty: capture.segments.isEmpty,
-      photosEmpty: capture.photos.isEmpty,
-    );
+HomeCaptureRowSnapshot homeCaptureRowSnapshot(CaptureProvider capture) {
+  final state = EpisodePresentation.displayState(capture);
+  return (
+    state: state,
+    source: capture.liveCaptureSource,
+    verified: capture.pendantCaptureVerified,
+    awaitingFirstAudio: state == CaptureDisplayState.connecting && capture.pendantAwaitingFirstAudio,
+    admitted: capture.liveWordsShown,
+    preview: capture.livePreview,
+    deviceType: capture.recordingDevice?.type,
+    socketReady: capture.transcriptServiceReady,
+    segmentsEmpty: capture.segments.isEmpty,
+    photosEmpty: capture.photos.isEmpty,
+    resume: capture.isPaused && PausedPendantReminder.instance.offersResume,
+  );
+}
 
 /// The one live row, first in Today while anything captures.
 class HomeLiveRowView extends StatelessWidget {
@@ -69,7 +79,7 @@ class HomeLiveRowView extends StatelessWidget {
     final Widget body = switch (row.kind) {
       HomeLiveKind.call => const _CallRow(),
       // The server's conversation in progress is its own row, as every conversation is: its live tile,
-      // "Listening" until it has a title, its length, and no snippet or date.
+      // "Listening" until it has a title, its running length, and the latest words from that window.
       HomeLiveKind.conversation => ConversationListItem(
           key: ValueKey(row.conversation!.id),
           conversation: row.conversation!,
@@ -115,10 +125,31 @@ class _CaptureRow extends StatelessWidget {
     final copy = captureCardCopy(l10n, state, micTaken: micTaken, socketDown: !socketReady);
     final listening = EpisodePresentation.isListening(state);
     final noAudio = state == CaptureDisplayState.noAudio;
+    final resumable = snap.resume && state == CaptureDisplayState.paused && source != 'phone' && !capture.isCallActive;
+    final checking = source == null || state == CaptureDisplayState.connecting;
+    if (checking && snap.awaitingFirstAudio) {
+      // Connected again, and only a sound is missing: nothing is being checked, and it is not a claim
+      // to be listening either.
+      return HomeRowShell(
+        key: const Key('home_live_row'),
+        tile: HomeRowTile(child: Icon(Icons.circle, size: 10, color: OmiColors.textTertiary)),
+        title: l10n.waitingForSound,
+        subtitle: l10n.connected,
+      );
+    }
+    if (checking) {
+      return HomeRowShell(
+        key: const Key('home_live_row'),
+        tile: const HomeRowTile(child: QuietSpinner(size: OmiSpinnerSize.small)),
+        title: l10n.checkingRecording,
+        subtitle: l10n.connected,
+      );
+    }
     final title = copy.status;
+    final titleSaysAll =
+        state == CaptureDisplayState.resumePending || (state == CaptureDisplayState.paused && copy.detail == null);
 
-    final canShowPreview = source != null &&
-        source != 'phone' &&
+    final canShowPreview = source != 'phone' &&
         snap.deviceType == DeviceType.omi &&
         verified &&
         admitted &&
@@ -129,7 +160,7 @@ class _CaptureRow extends StatelessWidget {
     Widget subtitle() {
       if (!listening) {
         return Text(
-          copy.detail ?? l10n.live,
+          copy.detail ?? copy.status,
           key: const Key('home_live_row_subtitle'),
           style: HomeRowShell.subtitleStyle,
           maxLines: 1,
@@ -139,33 +170,47 @@ class _CaptureRow extends StatelessWidget {
       return ListenableBuilder(
         listenable: preview ?? const AlwaysStoppedAnimation<double>(0),
         builder: (context, _) {
-          final latest = canShowPreview && preview?.admitted == true ? preview!.latestLine?.trim() : null;
-          // Only an admitted, verified pendant's preview words; anything else stays status-only.
-          return Text(
-            latest == null || latest.isEmpty ? l10n.live : latest,
-            key: const Key('home_live_row_subtitle'),
-            style: HomeRowShell.subtitleStyle,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-          );
+          final localLine = context.select<CaptureProvider, String?>((c) {
+            if (!listening || (source != 'phone' && !verified) || c.segments.isEmpty) return null;
+            // Ignore account-wide snapshots and lines from a closed capture.
+            final recording = c.activeRecordingId;
+            if (recording == null || c.hasClosedServerRecording(recording)) return null;
+            final last = c.segments.last;
+            return c.locallyReceivedSegmentIds.contains(last.id) ? last.text.trim() : null;
+          });
+          final latest =
+              localLine ?? (canShowPreview && preview?.admitted == true ? preview!.latestLine?.trim() : null);
+          final start = context.select<CaptureProvider, DateTime?>((c) => c.liveWindowStartedAt);
+          return LiveRunningLength(
+              startedAt: start,
+              builder: (context, elapsed) => Text(
+                    [if (elapsed.isNotEmpty) elapsed, latest == null || latest.isEmpty ? l10n.live : latest]
+                        .join(' · '),
+                    key: const Key('home_live_row_subtitle'),
+                    style: HomeRowShell.subtitleStyle,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ));
         },
       );
     }
 
     void open() => routeToPage(context, LiveEpisodePage(topConversationId: capture.topConversationId));
 
-    void reconnect() {
+    void attempt(Future<void> Function() action) {
       OmiHaptics.medium();
-      capture.reconnectRecordingPendant().catchError((Object _) {
-        // Say so where the reader is, with the way forward: try the reconnect again.
+      action().catchError((Object _) {
+        // Say so where the reader is, with the way forward: try it again.
         if (context.mounted) {
-          OmiFeedback.error(context, l10n.somethingWentWrong, actionLabel: l10n.retry, onAction: reconnect);
+          OmiFeedback.error(context, l10n.somethingWentWrong, actionLabel: l10n.retry, onAction: () => attempt(action));
         }
       });
     }
 
     final Widget dot = switch (state) {
       CaptureDisplayState.reconnecting ||
+      CaptureDisplayState.pausePending ||
+      CaptureDisplayState.resumePending ||
       CaptureDisplayState.connecting =>
         const QuietSpinner(size: OmiSpinnerSize.small),
       // Only lost audio is a warning. Offline or not transcribing still records: the live dot.
@@ -182,14 +227,23 @@ class _CaptureRow extends StatelessWidget {
         key: const Key('home_live_row'),
         tile: HomeRowTile(outline: noAudio ? OmiColors.warning : null, child: dot),
         title: title,
-        subtitleWidget: subtitle(),
-        semanticsLabel: [title, copy.detail ?? l10n.live].join(', '),
+        // The title already says all there is to say: no second line repeats it.
+        subtitleWidget: titleSaysAll ? null : subtitle(),
+        semanticsLabel: listening ? null : [title, if (copy.detail != null) copy.detail].join(', '),
         semanticsHint: l10n.liveTranscript,
         // No chevron: no Home row carries one; the row itself is the tap target.
         trailing: noAudio
-            ? HomeRowAction(key: const Key('home_live_reconnect'), label: l10n.reconnect, onPressed: reconnect)
-            : null,
-        actionTrailing: noAudio,
+            ? HomeRowAction(
+                key: const Key('home_live_reconnect'),
+                label: l10n.reconnect,
+                onPressed: () => attempt(capture.reconnectRecordingPendant))
+            : resumable
+                ? HomeRowAction(
+                    key: const Key('home_live_resume'),
+                    label: l10n.resume,
+                    onPressed: () => attempt(() => capture.resumeCapture(source: CaptureMuteSource.homeRow)))
+                : null,
+        actionTrailing: noAudio || resumable,
         onTap: open,
       ),
     );
@@ -220,7 +274,7 @@ class _CallRow extends StatelessWidget {
       title: title,
       subtitle: parts.isEmpty ? null : parts.join(' · '),
       semanticsHint: l10n.openCall,
-      onTap: () => routeToPage(context, const ActiveCallPage()),
+      onTap: () => routeToPage(context, const ActiveCallPage(), fullWindow: true),
     );
   }
 }

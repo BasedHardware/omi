@@ -43,34 +43,6 @@ IdempotencyHeader = Annotated[str, Header(alias='Idempotency-Key', min_length=1,
 AccountGenerationHeader = Annotated[int, Header(alias='X-Account-Generation', ge=0)]
 
 
-@router.get('/v1/goals', tags=['goals'], response_model=Optional[GoalResponse])
-def get_current_goal(uid: str = Depends(auth.get_current_user_uid)) -> Optional[dict]:
-    """Get the current active goal for the user (backward compatibility)."""
-    goal = goals_db.get_user_goal(uid)
-    return normalize_goal_response(goal) if goal else None
-
-
-@router.get('/v1/goals/all', tags=['goals'], response_model=List[GoalResponse])
-def get_all_goals(
-    include_ended: bool = Query(False),
-    uid: str = Depends(auth.get_current_user_uid),
-) -> List[dict]:
-    """Get all active goals; canonical clients opt into ended history."""
-    goals = goals_db.get_all_goals(uid, include_inactive=include_ended)
-
-    return [normalize_goal_response(goal) for goal in goals]
-
-
-@router.get('/v1/goals/canonical/list', tags=['goals'], response_model=List[GoalResponse])
-def get_canonical_goals(
-    include_ended: bool = Query(False),
-    uid: str = Depends(require_canonical_task_user),
-) -> List[dict]:
-    """List goals through the generation-fenced universal task system."""
-    goals = goals_db.get_all_goals(uid, include_inactive=include_ended)
-    return [normalize_goal_response(goal) for goal in goals]
-
-
 @router.post('/v1/goals', tags=['goals'], response_model=GoalResponse)
 def create_goal(goal: GoalCreate, uid: str = Depends(auth.get_current_user_uid)) -> dict:
     """Create a durable goal without changing any other goal's focus or lifecycle."""
@@ -213,15 +185,6 @@ def append_goal_progress_event(
         raise AssertionError('unreachable')
 
 
-@router.get('/v1/goals/{goal_id}/progress-events', tags=['goals'], response_model=list[GoalProgressEvent])
-def list_goal_progress_events(
-    goal_id: str,
-    limit: int = Query(100, ge=1, le=500),
-    uid: str = Depends(require_canonical_task_user),
-) -> list[GoalProgressEvent]:
-    return goals_db.list_goal_progress_events(uid, goal_id, limit=limit)
-
-
 @router.patch('/v1/goals/{goal_id}', tags=['goals'], response_model=GoalResponse)
 def update_goal(goal_id: str, updates: GoalUpdate, uid: str = Depends(auth.get_current_user_uid)) -> dict:
     """Update an existing goal."""
@@ -362,19 +325,3 @@ def extract_and_update_progress(
         }
 
     return {'updated': False, 'reason': result.get('message', 'No progress found in text')}
-
-
-# Declared after the static /v1/goals/* routes (/all, /suggest, /advice, /extract-progress) so
-# those match first and are not captured as a goal_id.
-@router.get('/v1/goals/{goal_id}', tags=['goals'], response_model=GoalResponse)
-def get_goal_by_id(goal_id: str, uid: str = Depends(auth.get_current_user_uid)) -> dict:
-    """Fetch a single goal by id.
-
-    The list routes cap how many goals are returned, and update/delete/progress/history/advice
-    already address a goal by id, so this exposes the matching read for one goal (404 if it does
-    not exist or belongs to another user).
-    """
-    goal = goals_db.get_goal_by_id(uid, goal_id)
-    if not goal:
-        raise HTTPException(status_code=404, detail="Goal not found")
-    return normalize_goal_response(goal)

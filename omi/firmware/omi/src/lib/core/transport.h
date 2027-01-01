@@ -59,6 +59,26 @@ bool transport_audio_streaming(struct bt_conn *conn);
  */
 int transport_bulk_tx_acquire(k_timeout_t timeout);
 void transport_bulk_tx_release(void);
+int transport_bulk_tx_acquire_gen(k_timeout_t timeout, uint32_t *out_gen);
+void transport_bulk_tx_release_gen(uint32_t token_gen);
+
+/**
+ * @brief Queue orderly shutdown on the dedicated power_off_thread (never blocks
+ *        the system workqueue).
+ */
+void transport_request_power_off(void);
+
+/**
+ * @brief Queue critical battery shutdown (skips haptic and cuts IMU rail) on
+ *        the dedicated power_off_thread.
+ */
+void transport_request_critical_power_off(void);
+
+/**
+ * @brief Flush any partial packed storage record before cutting SD power for
+ *        hardware AAD sleep.
+ */
+void transport_flush_storage_pack(void);
 
 #ifdef CONFIG_OMI_ENABLE_OFFLINE_STORAGE
 extern atomic_t omi_live_persist_records_queued;

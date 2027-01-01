@@ -75,6 +75,24 @@ scrape_jobs:
     coverage_status: enforced
     coverage_modes: [down, empty]
 
+  # Cohere batch lane (SCA-11819): the two inputs of its worker HPA. Presence-gated
+  # until the release is installed; without a sample the HPA holds its size.
+  - name: cohere-worker-metrics
+    mechanism: additionalScrapeConfigs
+    auth: null
+    namespace: prod-omi-backend
+    coverage_alert: omi-scrape-cohere-worker-metrics
+    coverage_status: enforced
+    coverage_modes: [down, empty]
+
+  - name: cohere-queue-metrics
+    mechanism: additionalScrapeConfigs
+    auth: null
+    namespace: prod-omi-backend
+    coverage_alert: omi-scrape-cohere-queue-metrics
+    coverage_status: enforced
+    coverage_modes: [down, empty]
+
   # Opt-in record-seal release. Presence-gated: absence is legitimate, the rule
   # alerts only on down/empty while targets exist.
   - name: record-seal-worker-metrics
@@ -112,13 +130,6 @@ scrape_jobs:
     mechanism: additionalScrapeConfigs
     auth: metrics-scrape-token
     coverage_alert: omi-scrape-llm-gateway-metrics
-    coverage_status: enforced
-    coverage_modes: [down, absent, empty]
-
-  - name: dg_engine_metrics
-    mechanism: additionalScrapeConfigs
-    auth: null
-    coverage_alert: omi-scrape-dg_engine_metrics
     coverage_status: enforced
     coverage_modes: [down, absent, empty]
 

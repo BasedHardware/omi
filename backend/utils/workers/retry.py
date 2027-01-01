@@ -17,6 +17,7 @@ from database.firestore_transaction_retry import (
     is_expired_transaction,
     is_transaction_retry_failure,
 )
+from utils.other.firestore_transient import is_firestore_transient
 from utils.observability.reasons import RetryReason
 
 RETRY_STATUS_CODE = 409
@@ -38,7 +39,7 @@ def retry_response(reason: RetryReason) -> JSONResponse:
 
 
 def firestore_retry_reason(error: BaseException) -> RetryReason | None:
-    if is_transaction_retry_failure(error):
+    if is_transaction_retry_failure(error) or is_firestore_transient(error):
         return RetryReason.DEPENDENCY_WARMING
     return None
 

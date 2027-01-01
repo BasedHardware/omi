@@ -10,12 +10,17 @@ import (
 	"encoding/json"
 	"encoding/pem"
 	"errors"
+	"fmt"
+	"io"
 	"log/slog"
 	"math/big"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -46,6 +51,13 @@ func TestClassifyProbeSeparatesTransientFromWiringFaults(t *testing.T) {
 		{"http 429", &googleapi.Error{Code: 429}, statusUnverified, causeUnavailable},
 		{"http 400", &googleapi.Error{Code: 400}, statusFailed, causeRejected},
 		{"too many connections", &pgconn.PgError{Code: "53300"}, statusUnverified, causeUnavailable},
+		{"admin shutdown", &pgconn.PgError{Code: "57P01"}, statusUnverified, causeUnavailable},
+		{"crash shutdown", &pgconn.PgError{Code: "57P02"}, statusUnverified, causeUnavailable},
+		{"connection reset", connectionReset(), statusUnverified, causeUnavailable},
+		{"closed mid-read", io.ErrUnexpectedEOF, statusUnverified, causeUnavailable},
+		{"postgres dial refused", &pgconn.ConnectError{}, statusFailed, causeConnect},
+		{"credentials over a reset", errors.Join(errProbeCredentials, connectionReset()), statusFailed, causeMissingCredentials},
+		{"no grant or no queue", errProbeNoGrant, statusFailed, causeNoGrant},
 		{"undefined table", &pgconn.PgError{Code: "42P01"}, statusFailed, causeSchema},
 		{"insufficient privilege", &pgconn.PgError{Code: "42501"}, statusFailed, causePermissionDenied},
 		{"database missing", &pgconn.PgError{Code: "3D000"}, statusFailed, causeNotFound},
@@ -61,25 +73,38 @@ func TestClassifyProbeSeparatesTransientFromWiringFaults(t *testing.T) {
 	}
 }
 
+// connectionReset is the error a read returns when the server resets an open connection.
+func connectionReset() error {
+	return &net.OpError{Op: "read", Net: "tcp", Err: os.NewSyscallError("read", syscall.ECONNRESET)}
+}
+
 func TestSessionSchemaErrorKeepsConnectionAndPrivilegeCauses(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
-		err   error
-		cause checkCause
+		err    error
+		status checkStatus
+		cause  checkCause
 	}{
-		{errors.New("session schema 0001.sql checksum mismatch"), causeSchema},
-		{&pgconn.PgError{Code: "42P01"}, causeSchema},
-		{&pgconn.PgError{Code: "42501"}, causePermissionDenied},
-		{&pgconn.PgError{Code: "28P01"}, causeMissingCredentials},
+		{errors.New("session schema 0001.sql checksum mismatch"), statusFailed, causeSchema},
+		{&pgconn.PgError{Code: "42P01"}, statusFailed, causeSchema},
+		{&pgconn.PgError{Code: "42501"}, statusFailed, causePermissionDenied},
+		{&pgconn.PgError{Code: "28P01"}, statusFailed, causeMissingCredentials},
+		{fmt.Errorf("session ready: %w", connectionReset()), statusUnverified, causeUnavailable},
+		{fmt.Errorf("session ready: %w", io.EOF), statusUnverified, causeUnavailable},
+		{&pgconn.PgError{Code: "57P01"}, statusUnverified, causeUnavailable},
 	} {
-		if _, cause := classifyProbe(sessionSchemaError(tc.err)); cause != tc.cause {
-			t.Errorf("%v: cause %s, want %s", tc.err, cause, tc.cause)
+		wrapped := sessionSchemaError(tc.err)
+		if errors.Is(wrapped, errProbeSchema) && tc.cause != causeSchema {
+			t.Errorf("%v was marked as schema drift", tc.err)
+		}
+		if status, cause := classifyProbe(wrapped); status != tc.status || cause != tc.cause {
+			t.Errorf("%v: %s/%s, want %s/%s", tc.err, status, cause, tc.status, tc.cause)
 		}
 	}
 }
 
-// fakeGCS serves the two read-only calls the staging probe makes and refuses anything else.
-func fakeGCS(t *testing.T, listStatus int, granted []string) *httptest.Server {
+// fakeGCS serves the read-only calls the staging probe makes and refuses anything else.
+func fakeGCS(t *testing.T, listStatus int, granted []string, lifecycle string) *httptest.Server {
 	t.Helper()
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet {
@@ -89,6 +114,13 @@ func fakeGCS(t *testing.T, listStatus int, granted []string) *httptest.Server {
 		}
 		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.Path {
+		case "/storage/v1/b/staging":
+			if r.URL.Query().Get("fields") != "lifecycle,softDeletePolicy,retentionPolicy,defaultEventBasedHold" {
+				t.Error("expected lifecycle and retention metadata")
+			}
+			if _, err := io.WriteString(w, lifecycle); err != nil {
+				t.Error(err)
+			}
 		case "/storage/v1/b/staging/o":
 			query := r.URL.Query()
 			if query.Get("prefix") != "batch-pipeline/ns/session-staging/owners/" || query.Get("maxResults") != "1" ||
@@ -111,6 +143,56 @@ func fakeGCS(t *testing.T, listStatus int, granted []string) *httptest.Server {
 	return server
 }
 
+const stagingLifecycle = `{"lifecycle":{"rule":[{"action":{"type":"Delete"},"condition":{"age":7,"matchesPrefix":["batch-pipeline/ns/session-staging/"]}}]}}`
+
+func TestStagingRetention(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name, fields string
+		valid        bool
+	}{
+		{"disabled", `"softDeletePolicy":{"retentionDurationSeconds":"0"},"retentionPolicy":{"retentionPeriod":"0","isLocked":false},"defaultEventBasedHold":false`, true},
+		{"soft delete", `"softDeletePolicy":{"retentionDurationSeconds":"604800"}`, false},
+		{"retention", `"retentionPolicy":{"retentionPeriod":"1"}`, false},
+		{"locked", `"retentionPolicy":{"isLocked":true}`, false},
+		{"hold", `"defaultEventBasedHold":true`, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			server := fakeGCS(t, http.StatusOK, stagingPermissions, "{"+tc.fields+","+stagingLifecycle[1:])
+			err := probeStaging(t.Context(), "staging", "batch-pipeline/ns/session-staging/owners/",
+				option.WithEndpoint(server.URL+"/storage/v1/"), option.WithoutAuthentication(), option.WithHTTPClient(server.Client()))
+			if (tc.valid && err != nil) || (!tc.valid && !errors.Is(err, errProbeInvalid)) {
+				t.Fatalf("valid=%v, got %v", tc.valid, err)
+			}
+		})
+	}
+}
+
+func TestStagingRequiresSevenDayDeleteForAllVersions(t *testing.T) {
+	t.Parallel()
+	for name, policy := range map[string]string{
+		"missing":         "{}",
+		"wrong namespace": strings.ReplaceAll(stagingLifecycle, "/ns/", "/other/"),
+		"partial prefix":  strings.ReplaceAll(stagingLifecycle, "staging/", "staging/owners/one/"),
+		"wrong action":    strings.ReplaceAll(stagingLifecycle, "Delete", "SetStorageClass"),
+		"too late":        strings.ReplaceAll(stagingLifecycle, "7", "8"),
+		"too early":       strings.ReplaceAll(stagingLifecycle, "7", "1"),
+		"live only":       strings.ReplaceAll(stagingLifecycle, "7", `7,"isLive":true`),
+		"custom time":     strings.ReplaceAll(stagingLifecycle, "7", `7,"daysSinceCustomTime":0`),
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			server := fakeGCS(t, http.StatusOK, stagingPermissions, policy)
+			err := probeStaging(t.Context(), "staging", "batch-pipeline/ns/session-staging/owners/",
+				option.WithEndpoint(server.URL+"/storage/v1/"), option.WithoutAuthentication(), option.WithHTTPClient(server.Client()))
+			if status, cause := classifyProbe(err); status != statusFailed || cause != causeInvalid {
+				t.Fatalf("unexpected lifecycle result %s/%s (%v)", status, cause, err)
+			}
+		})
+	}
+}
+
 func TestStagingProbeIsReadOnlyAndNeedsObjectPermissions(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -129,7 +211,7 @@ func TestStagingProbeIsReadOnlyAndNeedsObjectPermissions(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			server := fakeGCS(t, tc.listStatus, tc.granted)
+			server := fakeGCS(t, tc.listStatus, tc.granted, stagingLifecycle)
 			err := probeStaging(t.Context(), tc.bucket, "batch-pipeline/ns/session-staging/owners/",
 				option.WithEndpoint(server.URL+"/storage/v1/"), option.WithoutAuthentication(), option.WithHTTPClient(server.Client()))
 			if status, cause := classifyProbe(err); status != tc.status || cause != tc.cause {
@@ -150,9 +232,12 @@ func TestSummaryQueueProbeOnlyTestsPermissions(t *testing.T) {
 		cause  checkCause
 	}{
 		{"granted", http.StatusOK, `{"permissions":["cloudtasks.tasks.create"]}`, statusOK, causeNone},
-		{"not granted", http.StatusOK, `{}`, statusFailed, causePermissionDenied},
+		// Cloud Tasks answers a missing grant and a queue that does not exist the same way:
+		// 200 with no permissions, never 404.
+		{"not granted or queue missing", http.StatusOK, `{}`, statusFailed, causeNoGrant},
+		{"empty permission list", http.StatusOK, `{"permissions":[]}`, statusFailed, causeNoGrant},
+		{"other permission only", http.StatusOK, `{"permissions":["cloudtasks.queues.get"]}`, statusFailed, causePermissionDenied},
 		{"forbidden", http.StatusForbidden, `{}`, statusFailed, causePermissionDenied},
-		{"queue missing", http.StatusNotFound, `{}`, statusFailed, causeNotFound},
 		{"unavailable", http.StatusServiceUnavailable, `{}`, statusUnverified, causeUnavailable},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

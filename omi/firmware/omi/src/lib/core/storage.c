@@ -17,6 +17,20 @@
 #include "sd_card.h"
 #include "transport.h"
 #include "utils.h"
+#ifndef Z_STUB_KERNEL_H
+#include "wdog_supervisor_zephyr.h"
+#else
+static inline void omi_wdog_supervisor_register(int id, uint32_t timeout_ms)
+{
+    ARG_UNUSED(id);
+    ARG_UNUSED(timeout_ms);
+}
+static inline void omi_wdog_supervisor_beat(int id)
+{
+    ARG_UNUSED(id);
+}
+#define OMI_WDOG_SUBSYS_STORAGE 2
+#endif
 
 LOG_MODULE_REGISTER(storage, CONFIG_LOG_DEFAULT_LEVEL);
 
@@ -166,10 +180,11 @@ static uint64_t current_read_seq;
 static uint32_t remaining_packets;
 static uint8_t transfer_end_status;
 
-/* Bytes of audio the phone has confirmed receiving, accumulated in the
- * TX-completion callback. Telemetry only: freeing audio is app-owned via the
- * ADVANCE command, never implied by delivery. */
-static atomic_t sync_confirmed_bytes = ATOMIC_INIT(0);
+/* Bytes of audio queued to the BLE stack for the phone, counted when the
+ * notify is accepted (the completion callback's user_data now carries the
+ * TX permit generation, not a length). Telemetry only: freeing audio is
+ * app-owned via the ADVANCE command, never implied by delivery. */
+static atomic_t sync_queued_bytes = ATOMIC_INIT(0);
 
 static atomic_t storage_status_used_bytes = ATOMIC_INIT(0);
 static atomic_t storage_status_unread_packets = ATOMIC_INIT(0);
@@ -280,46 +295,76 @@ static int storage_notify(struct bt_conn *conn, const void *data, uint16_t len)
     return bt_gatt_notify(conn, &storage_service.attrs[STORAGE_WRITE_NOTIFY_ATTR_IDX], data, len);
 }
 
-/* Completion callback: a bulk DATA notification was sent, free its throttle slot.
- * user_data carries this notification's audio-byte count (set in
- * storage_notify_data); accumulate what the phone has confirmed receiving. */
+static bool storage_bound_epoch_current(uint32_t bound_epoch);
+
+/* Acquire a short-lived bt_conn reference bound to bound_epoch so storage
+ * never holds a connection slot across blocking SD I/O or idle sleeps. */
+static struct bt_conn *storage_get_bound_conn(uint32_t bound_epoch)
+{
+    if (!storage_bound_epoch_current(bound_epoch)) {
+        return NULL;
+    }
+    struct bt_conn *conn = get_current_connection_ref();
+    if (!conn) {
+        return NULL;
+    }
+    if (!storage_bound_epoch_current(bound_epoch)) {
+        bt_conn_unref(conn);
+        return NULL;
+    }
+    return conn;
+}
+
+static void storage_nomem_backoff(void)
+{
+#ifndef Z_STUB_KERNEL_H
+    k_msleep(2);
+#else
+    k_yield();
+#endif
+}
+
+/* Completion callback: a bulk DATA notification was sent, free its
+ * generation-tagged permit. */
 static void storage_data_tx_done(struct bt_conn *conn, void *user_data)
 {
     ARG_UNUSED(conn);
-    atomic_add(&sync_confirmed_bytes, (atomic_val_t) (uintptr_t) user_data);
-    transport_bulk_tx_release();
+    transport_bulk_tx_release_gen((uint32_t) (uintptr_t) user_data);
 }
 
 /* Send a bulk DATA notification through the shared TX throttle so the sync
  * stream never consumes the TX buffers reserved for short control notifications
- * (battery / charging / status). Returns the same codes as storage_notify():
- * 0 on success, -EAGAIN if unsubscribed, -ENOMEM if no throttle slot / no buffer
- * (caller yields and retries). */
+ * (battery / charging / status). Returns 0 on success, -EAGAIN if unsubscribed,
+ * -ECONNRESET if disconnected, -ENOMEM if no throttle slot / no buffer. */
 static int storage_notify_data(struct bt_conn *conn, const void *data, uint16_t len)
 {
     if (!storage_notify_ready(conn)) {
         return -EAGAIN;
     }
 
-    /* Reserve a shared slot; short timeout so a stalled link doesn't hang the
-     * transfer -> falls back to the -ENOMEM yield/retry path. */
-    if (transport_bulk_tx_acquire(K_MSEC(200)) != 0) {
+    uint32_t tx_gen = 0U;
+    int acq = transport_bulk_tx_acquire_gen(K_MSEC(200), &tx_gen);
+    if (acq == -ECONNRESET) {
+        return -ECONNRESET;
+    }
+    if (acq != 0) {
         return -ENOMEM;
     }
 
-    /* len includes the 1-byte NOTIFY_DATA marker; the audio payload is len-1. */
     struct bt_gatt_notify_params params = {
         .attr = &storage_service.attrs[STORAGE_WRITE_NOTIFY_ATTR_IDX],
         .data = data,
         .len = len,
         .func = storage_data_tx_done,
-        .user_data = (void *) (uintptr_t) (len > 0U ? (uint16_t) (len - 1U) : 0U),
+        .user_data = (void *) (uintptr_t) tx_gen,
     };
 
     int err = bt_gatt_notify_cb(conn, &params);
     if (err) {
-        /* Callback will not fire -> release the slot we just took. */
-        transport_bulk_tx_release();
+        /* Callback will not fire -> release the permit we just took. */
+        transport_bulk_tx_release_gen(tx_gen);
+    } else if (len > 0U) {
+        atomic_add(&sync_queued_bytes, (atomic_val_t) (len - 1U));
     }
     return err;
 }
@@ -399,12 +444,18 @@ static int send_done(struct bt_conn *conn, uint8_t status, uint64_t next_seq)
     return storage_notify(conn, control_notify_buf, 10);
 }
 
-static int send_ring_info_response(struct bt_conn *conn)
+static int send_ring_info_response(uint32_t bound_epoch)
 {
     sd_ring_info_t info;
     int ret = sd_ring_get_info(&info);
+    struct bt_conn *conn = storage_get_bound_conn(bound_epoch);
+    if (!conn) {
+        return -EAGAIN;
+    }
     if (ret < 0) {
-        return send_ack(conn, storage_status_from_error(ret, STORAGE_NOT_READY));
+        int ack_err = send_ack(conn, storage_status_from_error(ret, STORAGE_NOT_READY));
+        bt_conn_unref(conn);
+        return ack_err;
     }
 
     storage_status_cache_set(&info);
@@ -418,7 +469,9 @@ static int send_ring_info_response(struct bt_conn *conn)
     control_notify_buf[31] = OMI_CAP_SUPPORTED_MASK;
     control_notify_buf[32] = OMI_CUSTODY_VERSION;
     sys_put_be64(info.ring_id, control_notify_buf + 33);
-    return storage_notify(conn, control_notify_buf, STORAGE_INFO_LEN);
+    int notify_err = storage_notify(conn, control_notify_buf, STORAGE_INFO_LEN);
+    bt_conn_unref(conn);
+    return notify_err;
 }
 
 static void reset_transfer_state(struct bt_conn *conn)
@@ -433,7 +486,7 @@ static void reset_transfer_state(struct bt_conn *conn)
     current_read_seq = 0;
     remaining_packets = 0;
     transfer_end_status = 0;
-    atomic_set(&sync_confirmed_bytes, 0);
+    atomic_set(&sync_queued_bytes, 0);
 }
 
 void storage_connection_changed(void)
@@ -445,6 +498,7 @@ void storage_connection_changed(void)
         next = (uint32_t) atomic_inc(&custody_epoch) + 1U;
     }
     k_spin_unlock(&custody_lock, key);
+    k_sem_give(&storage_wake_sem);
 }
 
 uint32_t storage_live_session(void)
@@ -481,26 +535,47 @@ bool storage_transfer_active(void)
     return transfer_active;
 }
 
-static bool consume_stop_request(struct bt_conn *conn)
+static void stop_transfer_for_epoch(uint32_t bound_epoch)
+{
+    if (!transfer_active) {
+        reset_transfer_state(NULL);
+        return;
+    }
+    struct bt_conn *conn = storage_get_bound_conn(bound_epoch);
+    reset_transfer_state(conn);
+    if (conn) {
+        bt_conn_unref(conn);
+    }
+}
+
+static bool consume_stop_request(uint32_t bound_epoch)
 {
     if (!atomic_cas(&stop_requested, 1, 0)) {
         return false;
     }
 
-    reset_transfer_state(conn);
+    stop_transfer_for_epoch(bound_epoch);
     return true;
 }
 
-static int start_pending_read(struct bt_conn *conn)
+static int start_pending_read(uint32_t bound_epoch)
 {
     sd_ring_info_t info;
     int ret = sd_ring_get_info(&info);
+    struct bt_conn *conn = storage_get_bound_conn(bound_epoch);
+    if (!conn) {
+        return 0;
+    }
     if (ret < 0) {
-        return send_ack(conn, storage_status_from_error(ret, STORAGE_NOT_READY));
+        int ack_err = send_ack(conn, storage_status_from_error(ret, STORAGE_NOT_READY));
+        bt_conn_unref(conn);
+        return ack_err;
     }
 
     if (pending_start_seq < info.read_seq || pending_start_seq > info.write_seq) {
-        return send_ack(conn, SEQ_OUT_OF_RANGE);
+        int ack_err = send_ack(conn, SEQ_OUT_OF_RANGE);
+        bt_conn_unref(conn);
+        return ack_err;
     }
 
     storage_status_cache_set(&info);
@@ -520,16 +595,17 @@ static int start_pending_read(struct bt_conn *conn)
     if (remaining_packets != 0U) {
         transport_set_bulk_sync(conn, true);
     }
+    bt_conn_unref(conn);
     transfer_end_status = 0;
-    atomic_set(&sync_confirmed_bytes, 0);
+    atomic_set(&sync_queued_bytes, 0);
     sync_speed_reset(SYNC_SPEED_MODE_NONE);
 
     return 0;
 }
 
-static void storage_exec_cmd(struct bt_conn *conn, const struct storage_cmd *cmd, uint32_t bound_epoch)
+static void storage_exec_cmd(const struct storage_cmd *cmd, uint32_t bound_epoch)
 {
-    if (!conn || !cmd || cmd->len == 0U) {
+    if (!cmd || cmd->len == 0U) {
         return;
     }
 
@@ -546,7 +622,11 @@ static void storage_exec_cmd(struct bt_conn *conn, const struct storage_cmd *cmd
 
     case CMD_RING_READ:
         if (transfer_active || read_request_pending) {
-            (void) send_ack_retry(conn, STORAGE_NOT_READY);
+            struct bt_conn *conn = storage_get_bound_conn(bound_epoch);
+            if (conn) {
+                (void) send_ack_retry(conn, STORAGE_NOT_READY);
+                bt_conn_unref(conn);
+            }
             break;
         }
         pending_start_seq = sys_get_be64(cmd->data + 1);
@@ -560,7 +640,11 @@ static void storage_exec_cmd(struct bt_conn *conn, const struct storage_cmd *cmd
         if (ret >= 0) {
             storage_status_cache_maybe_refresh(true);
         }
-        (void) send_ack_retry(conn, ret < 0 ? storage_status_from_error(ret, STORAGE_NOT_READY) : 0);
+        struct bt_conn *conn = storage_get_bound_conn(bound_epoch);
+        if (conn) {
+            (void) send_ack_retry(conn, ret < 0 ? storage_status_from_error(ret, STORAGE_NOT_READY) : 0);
+            bt_conn_unref(conn);
+        }
         break;
     }
 
@@ -571,21 +655,33 @@ static void storage_exec_cmd(struct bt_conn *conn, const struct storage_cmd *cmd
         if (ret >= 0) {
             storage_status_cache_maybe_refresh(true);
         }
-        (void) send_ack_retry(conn, ret < 0 ? storage_status_from_error(ret, STORAGE_NOT_READY) : 0);
+        struct bt_conn *conn = storage_get_bound_conn(bound_epoch);
+        if (conn) {
+            (void) send_ack_retry(conn, ret < 0 ? storage_status_from_error(ret, STORAGE_NOT_READY) : 0);
+            bt_conn_unref(conn);
+        }
         break;
     }
 
     case CMD_RING_CLEAR: {
-        reset_transfer_state(conn);
+        stop_transfer_for_epoch(bound_epoch);
         int ret = sd_ring_clear();
         storage_status_cache_maybe_refresh(true);
-        (void) send_ack_retry(conn, ret < 0 ? storage_status_from_error(ret, STORAGE_NOT_READY) : 0);
+        struct bt_conn *conn = storage_get_bound_conn(bound_epoch);
+        if (conn) {
+            (void) send_ack_retry(conn, ret < 0 ? storage_status_from_error(ret, STORAGE_NOT_READY) : 0);
+            bt_conn_unref(conn);
+        }
         break;
     }
 
     case CMD_CUSTODY_ENABLE: {
         if (cmd->len != 3U || cmd->data[1] != OMI_CUSTODY_VERSION) {
-            (void) send_ack_retry(conn, INVALID_COMMAND);
+            struct bt_conn *conn = storage_get_bound_conn(bound_epoch);
+            if (conn) {
+                (void) send_ack_retry(conn, INVALID_COMMAND);
+                bt_conn_unref(conn);
+            }
             break;
         }
         uint8_t granted = cmd->data[2] & OMI_CAP_SUPPORTED_MASK;
@@ -602,18 +698,27 @@ static void storage_exec_cmd(struct bt_conn *conn, const struct storage_cmd *cmd
         if (!still_bound) {
             break;
         }
-        uint8_t ack[3] = {NOTIFY_ACK, 0, granted};
-        (void) storage_notify(conn, ack, sizeof(ack));
+        struct bt_conn *conn = storage_get_bound_conn(bound_epoch);
+        if (conn) {
+            uint8_t ack[3] = {NOTIFY_ACK, 0, granted};
+            (void) storage_notify(conn, ack, sizeof(ack));
+            bt_conn_unref(conn);
+        }
         break;
     }
 
-    default:
-        (void) send_ack_retry(conn, INVALID_COMMAND);
+    default: {
+        struct bt_conn *conn = storage_get_bound_conn(bound_epoch);
+        if (conn) {
+            (void) send_ack_retry(conn, INVALID_COMMAND);
+            bt_conn_unref(conn);
+        }
         break;
+    }
     }
 }
 
-static void storage_drain_commands(struct bt_conn *conn, uint32_t bound_epoch)
+static void storage_drain_commands(uint32_t bound_epoch)
 {
     struct storage_cmd cmd;
 
@@ -624,11 +729,12 @@ static void storage_drain_commands(struct bt_conn *conn, uint32_t bound_epoch)
         if (k_msgq_get(&storage_cmd_msgq, &cmd, K_NO_WAIT) != 0) {
             return;
         }
-        storage_exec_cmd(conn, &cmd, bound_epoch);
+        omi_wdog_supervisor_beat(OMI_WDOG_SUBSYS_STORAGE);
+        storage_exec_cmd(&cmd, bound_epoch);
     }
 }
 
-static void storage_drain_live_marks(struct bt_conn *conn, uint32_t bound_epoch)
+static void storage_drain_live_marks(uint32_t bound_epoch)
 {
     struct live_mark mark;
 
@@ -639,9 +745,6 @@ static void storage_drain_live_marks(struct bt_conn *conn, uint32_t bound_epoch)
         if (k_msgq_get(&live_mark_msgq, &mark, K_NO_WAIT) != 0) {
             return;
         }
-        if (!conn) {
-            continue;
-        }
         if (mark.session == 0U || mark.session != storage_live_session()) {
             continue;
         }
@@ -649,44 +752,57 @@ static void storage_drain_live_marks(struct bt_conn *conn, uint32_t bound_epoch)
             continue;
         }
 
+        struct bt_conn *conn = storage_get_bound_conn(bound_epoch);
+        if (!conn) {
+            continue;
+        }
         control_notify_buf[0] = NOTIFY_LIVE_MARK;
         sys_put_be64(mark.ring_id, control_notify_buf + 1);
         sys_put_be64(mark.ring_seq, control_notify_buf + 9);
         sys_put_be16(mark.live_index, control_notify_buf + 17);
         (void) storage_notify(conn, control_notify_buf, 19);
+        bt_conn_unref(conn);
     }
 }
 
-static void write_to_gatt(struct bt_conn *conn, uint32_t bound_epoch)
+static void write_to_gatt(uint32_t bound_epoch)
 {
     if (!transfer_active || done_pending) {
         return;
     }
 
-    if (consume_stop_request(conn)) {
+    if (consume_stop_request(bound_epoch)) {
         return;
     }
 
     if (!storage_bound_epoch_current(bound_epoch)) {
-        reset_transfer_state(conn);
+        reset_transfer_state(NULL);
         return;
     }
 
     if (!read_begin_sent) {
+        struct bt_conn *conn = storage_get_bound_conn(bound_epoch);
+        if (!conn) {
+            reset_transfer_state(NULL);
+            return;
+        }
         control_notify_buf[0] = NOTIFY_READ_BEGIN;
         sys_put_be64(transfer_start_seq, control_notify_buf + 1);
         sys_put_be32(remaining_packets, control_notify_buf + 9);
 
         int err = storage_notify(conn, control_notify_buf, 13);
         if (err == -ENOMEM) {
-            k_yield();
-            consume_stop_request(conn);
+            bt_conn_unref(conn);
+            storage_nomem_backoff();
+            consume_stop_request(bound_epoch);
             return;
         }
         if (err == -EAGAIN) {
             reset_transfer_state(conn);
+            bt_conn_unref(conn);
             return;
         }
+        bt_conn_unref(conn);
         if (err) {
             transfer_end_status = storage_status_from_error(err, STORAGE_NOT_READY);
             done_pending = true;
@@ -708,8 +824,8 @@ static void write_to_gatt(struct bt_conn *conn, uint32_t bound_epoch)
     }
 #endif
 
-    uint16_t ble_chunk = get_ble_data_chunk_size(conn);
-
+    /* Perform the blocking SD read with NO bt_conn reference held so a
+     * mid-read BLE disconnect can recycle the sole connection slot at once. */
     uint32_t packets_to_read = MIN(remaining_packets, (uint32_t) STORAGE_CHUNK_COUNT);
     uint32_t bytes_read = 0;
     uint32_t packets_read = 0;
@@ -730,33 +846,43 @@ static void write_to_gatt(struct bt_conn *conn, uint32_t bound_epoch)
     uint32_t bytes_sent = 0;
     while (bytes_sent < bytes_read) {
         if (!storage_bound_epoch_current(bound_epoch)) {
-            reset_transfer_state(conn);
+            reset_transfer_state(NULL);
             return;
         }
-        if (consume_stop_request(conn)) {
+        if (consume_stop_request(bound_epoch)) {
             return;
         }
 
+        struct bt_conn *conn = storage_get_bound_conn(bound_epoch);
+        if (!conn) {
+            reset_transfer_state(NULL);
+            return;
+        }
+
+        uint16_t ble_chunk = get_ble_data_chunk_size(conn);
         uint32_t payload = MIN(bytes_read - bytes_sent, (uint32_t) ble_chunk);
         data_notify_buf[0] = NOTIFY_DATA;
         memcpy(data_notify_buf + 1, storage_buffer + bytes_sent, payload);
 
         int err = storage_notify_data(conn, data_notify_buf, payload + 1U);
         if (err == -ENOMEM) {
-            k_yield();
-            if (consume_stop_request(conn)) {
+            bt_conn_unref(conn);
+            storage_nomem_backoff();
+            if (consume_stop_request(bound_epoch)) {
                 return;
             }
-            storage_drain_commands(conn, bound_epoch);
+            storage_drain_commands(bound_epoch);
             if (!transfer_active) {
                 return;
             }
             continue;
         }
-        if (err == -EAGAIN) {
+        if (err == -EAGAIN || err == -ECONNRESET) {
             reset_transfer_state(conn);
+            bt_conn_unref(conn);
             return;
         }
+        bt_conn_unref(conn);
         if (err) {
             transfer_end_status = storage_status_from_error(err, STORAGE_NOT_READY);
             done_pending = true;
@@ -766,6 +892,7 @@ static void write_to_gatt(struct bt_conn *conn, uint32_t bound_epoch)
 
         bytes_sent += payload;
         sync_speed_add_bytes(payload);
+        omi_wdog_supervisor_beat(OMI_WDOG_SUBSYS_STORAGE);
     }
 
     current_read_seq += packets_read;
@@ -883,124 +1010,148 @@ static ssize_t storage_write_handler(struct bt_conn *conn,
 
 static void storage_iteration(void)
 {
-    {
-        uint32_t epoch = (uint32_t) atomic_get(&custody_epoch);
-        struct bt_conn *conn = get_current_connection_ref();
-        if (epoch != (uint32_t) atomic_get(&custody_epoch)) {
-            reset_transfer_state(conn);
-            if (conn) {
-                bt_conn_unref(conn);
-            }
-            k_yield();
-            return;
-        }
+    omi_wdog_supervisor_beat(OMI_WDOG_SUBSYS_STORAGE);
 
-        if (epoch != worker_seen_epoch) {
-            worker_seen_epoch = epoch;
-            reset_transfer_state(conn);
-            atomic_set(&stop_requested, 0);
+    uint32_t epoch = (uint32_t) atomic_get(&custody_epoch);
+    struct bt_conn *probe = get_current_connection_ref();
+    bool has_conn = (probe != NULL);
+    uint16_t probe_mtu = probe ? bt_gatt_get_mtu(probe) : 0U;
+    if (probe) {
+        bt_conn_unref(probe);
+    }
+    if (epoch != (uint32_t) atomic_get(&custody_epoch)) {
+        reset_transfer_state(NULL);
+        k_yield();
+        return;
+    }
+
+    if (epoch != worker_seen_epoch) {
+        worker_seen_epoch = epoch;
+        reset_transfer_state(NULL);
+        atomic_set(&stop_requested, 0);
+        info_requested = 0;
+        read_request_pending = 0;
+        info_deadline = 0;
+        read_deadline = 0;
+        storage_status_cache_maybe_refresh(true);
+    }
+
+    if (consume_stop_request(epoch)) {
+        storage_status_cache_maybe_refresh(true);
+    }
+
+    if (has_conn) {
+        storage_drain_commands(epoch);
+        storage_drain_live_marks(epoch);
+    }
+
+    if (info_requested) {
+        if (!has_conn || epoch != (uint32_t) atomic_get(&custody_epoch)) {
             info_requested = 0;
-            read_request_pending = 0;
             info_deadline = 0;
-            read_deadline = 0;
-            storage_status_cache_maybe_refresh(true);
-        }
-
-        if (consume_stop_request(conn)) {
-            storage_status_cache_maybe_refresh(true);
-        }
-
-        storage_drain_commands(conn, epoch);
-        storage_drain_live_marks(conn, epoch);
-
-        if (info_requested) {
-            if (!conn || epoch != (uint32_t) atomic_get(&custody_epoch)) {
-                info_requested = 0;
-                info_deadline = 0;
-            } else {
-                bool ready = sd_is_ready() && bt_gatt_get_mtu(conn) >= STORAGE_INFO_MIN_ATT_MTU;
-                if (ready) {
-                    int err = send_ring_info_response(conn);
-                    if (err == -ENOMEM) {
-                        k_yield();
-                    } else {
-                        info_requested = 0;
-                        info_deadline = 0;
-                    }
+        } else {
+            bool ready = sd_is_ready() && probe_mtu >= STORAGE_INFO_MIN_ATT_MTU;
+            if (ready) {
+                int err = send_ring_info_response(epoch);
+                if (err == -ENOMEM) {
+                    storage_nomem_backoff();
                 } else {
-                    /* SD still remounting after connect: wait for it, up to timeout. */
-                    if (info_deadline == 0) {
-                        info_deadline = k_uptime_get() + STORAGE_SD_READY_TIMEOUT_MS;
-                    } else if (k_uptime_get() >= info_deadline) {
+                    info_requested = 0;
+                    info_deadline = 0;
+                }
+            } else {
+                /* SD still remounting after connect: wait for it, up to timeout. */
+                if (info_deadline == 0) {
+                    info_deadline = k_uptime_get() + STORAGE_SD_READY_TIMEOUT_MS;
+                } else if (k_uptime_get() >= info_deadline) {
+                    struct bt_conn *conn = storage_get_bound_conn(epoch);
+                    if (conn) {
                         (void) send_ack(conn, STORAGE_NOT_READY);
-                        info_requested = 0;
-                        info_deadline = 0;
+                        bt_conn_unref(conn);
                     }
+                    info_requested = 0;
+                    info_deadline = 0;
                 }
             }
         }
+    }
 
-        if (read_request_pending) {
-            if (!conn) {
-                read_request_pending = 0;
-                read_deadline = 0;
-            } else if (sd_is_ready()) {
-                int ret = start_pending_read(conn);
-                if (ret < 0) {
-                    (void) send_ack(conn, storage_status_from_error(ret, STORAGE_NOT_READY));
-                }
-                read_request_pending = 0;
-                read_deadline = 0;
-            } else {
+    if (read_request_pending) {
+        if (!has_conn || epoch != (uint32_t) atomic_get(&custody_epoch)) {
+            read_request_pending = 0;
+            read_deadline = 0;
+        } else if (sd_is_ready()) {
+            int ret = start_pending_read(epoch);
+            if (ret == -ENOMEM) {
+                /* Keep the pending read until the error ACK succeeds or expires. */
+                storage_nomem_backoff();
                 if (read_deadline == 0) {
                     read_deadline = k_uptime_get() + STORAGE_SD_READY_TIMEOUT_MS;
                 } else if (k_uptime_get() >= read_deadline) {
-                    (void) send_ack(conn, STORAGE_NOT_READY);
                     read_request_pending = 0;
                     read_deadline = 0;
                 }
+            } else {
+                read_request_pending = 0;
+                read_deadline = 0;
+            }
+        } else {
+            if (read_deadline == 0) {
+                read_deadline = k_uptime_get() + STORAGE_SD_READY_TIMEOUT_MS;
+            } else if (k_uptime_get() >= read_deadline) {
+                struct bt_conn *conn = storage_get_bound_conn(epoch);
+                if (conn) {
+                    (void) send_ack(conn, STORAGE_NOT_READY);
+                    bt_conn_unref(conn);
+                }
+                read_request_pending = 0;
+                read_deadline = 0;
             }
         }
+    }
 
-        if (transfer_active) {
-            if (conn == NULL || epoch != (uint32_t) atomic_get(&custody_epoch)) {
-                /* Link dropped mid-sync: stop the transfer; reclaim stays app-owned. */
-                reset_transfer_state(conn);
-            } else if (done_pending) {
+    if (transfer_active) {
+        if (!has_conn || epoch != (uint32_t) atomic_get(&custody_epoch)) {
+            /* Link dropped mid-sync: stop the transfer; reclaim stays app-owned. */
+            reset_transfer_state(NULL);
+        } else if (done_pending) {
+            struct bt_conn *conn = storage_get_bound_conn(epoch);
+            if (!conn) {
+                reset_transfer_state(NULL);
+            } else {
                 int err = send_done(conn, transfer_end_status, current_read_seq);
                 if (err == -ENOMEM) {
-                    k_yield();
-                    storage_drain_commands(conn, epoch);
+                    bt_conn_unref(conn);
+                    storage_nomem_backoff();
+                    storage_drain_commands(epoch);
                 } else {
                     reset_transfer_state(conn);
+                    bt_conn_unref(conn);
                 }
-            } else {
-                write_to_gatt(conn, epoch);
             }
-        }
-
-        if (transfer_active) {
-            k_yield();
         } else {
-            if (conn) {
-                storage_status_cache_maybe_refresh(false);
-            }
-            if (info_requested || read_request_pending) {
-                k_msleep(STORAGE_PENDING_POLL_MS);
-            } else {
-                uint32_t idle_wait_ms = conn ? STORAGE_IDLE_WAIT_MS_CONNECTED : STORAGE_IDLE_WAIT_MS_OFFLINE;
-                (void) k_sem_take(&storage_wake_sem, K_MSEC(idle_wait_ms));
-            }
+            write_to_gatt(epoch);
         }
+    }
 
-        if (conn) {
-            bt_conn_unref(conn);
+    if (transfer_active) {
+        k_yield();
+    } else {
+        if (has_conn) {
+            storage_status_cache_maybe_refresh(false);
+        }
+        if (info_requested || read_request_pending) {
+            k_msleep(STORAGE_PENDING_POLL_MS);
+        } else {
+            uint32_t idle_wait_ms = has_conn ? STORAGE_IDLE_WAIT_MS_CONNECTED : STORAGE_IDLE_WAIT_MS_OFFLINE;
+            (void) k_sem_take(&storage_wake_sem, K_MSEC(idle_wait_ms));
         }
     }
 }
 
 static void storage_write(void)
 {
+    omi_wdog_supervisor_register(OMI_WDOG_SUBSYS_STORAGE, 25000U);
     while (1) {
         storage_iteration();
     }

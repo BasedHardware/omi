@@ -105,8 +105,6 @@ _MANAGED_MODEL_PROFILE: Dict[str, Tuple[str, str]] = {
     'open_loop_card': (LUNA_MODEL, 'openai'),
     # Open-loop daily pass: one structured status/ranking call per user per day.
     'open_loop_daily': (LUNA_MODEL, 'openai'),
-    # The distinct fallback provider is configured on the managed gateway only.
-    'open_loop_daily_fallback': (LUNA_MODEL, 'openai'),
     # Operator minimal sync redrive: one title + short overview per new row.
     'sync_redrive_title': (LUNA_MODEL, 'openai'),
     # Live episodes: one small call per moment over a few-hundred-token state.
@@ -144,6 +142,15 @@ _BYOK_GEMINI_ROUTES: Dict[str, Tuple[str, str]] = {
 
 # The public Luna model also serves requests with an OpenAI user key.
 BYOK_OPENAI_MODEL = LUNA_MODEL
+
+# OpenRouter removes endpoints the account's data policy excludes, and answers a
+# route with no remaining endpoint as a 404 before any model runs (SCA-5512).
+# The BYOK OpenRouter fallback model is a Google model whose only endpoint is
+# Google AI Studio, so an account that enforces ZDR cannot serve it at all.
+# This retry model keeps a ZDR-eligible endpoint that is never the first-party
+# Google surface, so notes still run on the user's own key.
+# https://openrouter.ai/docs/features/zdr
+BYOK_OPENROUTER_ZDR_NOTES_MODEL = 'openai/gpt-5-mini'
 _BYOK_MODEL_PROFILE = {**_MANAGED_MODEL_PROFILE, **_BYOK_GEMINI_ROUTES}
 MODEL_QOS_PROFILES: Dict[str, Dict[str, Tuple[str, str]]] = {
     'premium': dict(_MANAGED_MODEL_PROFILE),
@@ -281,6 +288,48 @@ _FOREGROUND_TIMEOUT_FEATURES = frozenset(
         # (conversation_processing_retryable) — 5 of 8 creates failed in the 24h
         # to 2026-12-08T10:31Z.
         'external_structure',
+    }
+)
+# Every other feature passed to get_llm, deliberately left on the background gateway deadline
+# (feature_request_timeout returns None for them; this set is read only by
+# scripts/check_llm_timeout_classification.py). Six times a user-waiting feature landed on
+# that deadline because nobody decided; a new get_llm feature now has to be put in one of the
+# two sets. Move a name to _FOREGROUND_TIMEOUT_FEATURES when a user waits on its answer.
+_BACKGROUND_TIMEOUT_FEATURES = frozenset(
+    {
+        'app_generator',
+        'app_integration',
+        'chat_agent',
+        'chat_extraction',
+        'chat_graph',
+        'chat_responses',
+        'conv_discard',
+        'conv_folder',
+        'fair_use',
+        'followup',
+        'goals',
+        'goals_advice',
+        'knowledge_graph',
+        'memories',
+        'memory_category',
+        'memory_l2',
+        'notifications',
+        'onboarding',
+        'open_loop_card',
+        'open_loop_daily',
+        'openglass',
+        # persona_chat(_premium) and screen_frame_judge answer while a client waits; they stay on
+        # the background deadline (current behavior) until their owners decide to move them.
+        'persona_chat',
+        'persona_chat_premium',
+        'persona_clone',
+        'screen_frame_judge',
+        'session_titles',
+        'sync_redrive_title',
+        'translation',
+        'wake_word_adjudication',
+        'what_matters_now',
+        'wrapped_analysis',
     }
 )
 

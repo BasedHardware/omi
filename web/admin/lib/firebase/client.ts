@@ -2,7 +2,6 @@ import { initializeApp, getApps, getApp, type FirebaseApp } from "firebase/app";
 import { getAuth, type Auth } from "firebase/auth";
 import { getFirestore, type Firestore } from "firebase/firestore";
 import { getFunctions, type Functions } from "firebase/functions";
-import { getStorage, type FirebaseStorage } from "firebase/storage";
 
 import { firestoreDatabaseId } from "./database-id";
 
@@ -22,7 +21,6 @@ let _app: FirebaseApp | null = null;
 let _auth: Auth | null = null;
 let _db: Firestore | null = null;
 let _functions: Functions | null = null;
-let _storage: FirebaseStorage | null = null;
 
 function getFirebaseApp(): FirebaseApp {
   if (!_app) {
@@ -49,15 +47,4 @@ function getFirebaseFunctions(): Functions {
   return _functions;
 }
 
-function getFirebaseStorage(): FirebaseStorage {
-  if (!_storage) _storage = getStorage(getFirebaseApp());
-  return _storage;
-}
-
-export {
-  getFirebaseApp,
-  getFirebaseAuth,
-  getFirebaseDb,
-  getFirebaseFunctions,
-  getFirebaseStorage,
-};
+export { getFirebaseApp, getFirebaseAuth, getFirebaseDb, getFirebaseFunctions };

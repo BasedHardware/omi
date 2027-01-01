@@ -38,6 +38,8 @@ from copy import deepcopy
 from typing import Any, Callable, Iterator, TypeVar
 
 from database.batch_pipeline_privacy import BatchPrivacyBlocked, assert_batch_write_allowed
+from database.batch_pipeline_policy import unit_privacy_ids
+from database.batch_privacy_write_authority import job_privacy_conversation_ids
 from database import batch_pipeline_projection_outbox as outbox
 from database.batch_pipeline_projection_finish_backfill import BACKFILL_KEY, backfill_marker_complete
 from database.batch_pipeline_projection_followup_backfill import (
@@ -60,6 +62,7 @@ from config import batch_pipeline_protected_share as protected_share
 
 import database.jobstore.codec as codec
 from database.jobstore.connection import Pool, sql
+from utils.batch_pipeline.input_retention import sync_input_age_deleted
 
 # Mirrors the recovery protocol's state names without binding to its enum.
 # Shared queue predicates above already load Firestore types, but create no client.
@@ -162,7 +165,10 @@ class PostgresTransaction:
         if table == 'conversations':
             raise ValueError('conversation admission requires a field patch, never a document set')
         self.store.require_table(table)
-        self.writes[(table, key)] = deepcopy(value)
+        copied = deepcopy(value)
+        if table == 'jobs':
+            sync_input_age_deleted(copied)
+        self.writes[(table, key)] = copied
 
     def patch(self, table: str, key: str, fields: dict) -> None:
         outbox.validate_batch_patch(table, fields)
@@ -188,22 +194,24 @@ class PostgresTransaction:
         row = self.store.first_pending_in(self.conn, owner_key, result_ready=True)
         return self._locked_query_row(*row) if row else None
 
-    def fresh_first_pending(self, owner_key: str) -> dict | None:
-        return self._fresh_first(owner_key, ready=False)
+    def fresh_first_pending(self, owner_key: str, *, after=None) -> dict | None:
+        return self._fresh_first(owner_key, ready=False, after=after)
 
     def fresh_first_ready_pending(self, owner_key: str) -> dict | None:
         return self._fresh_first(owner_key, ready=True)
 
-    def _fresh_first(self, owner_key: str, *, ready: bool) -> dict | None:
+    def _fresh_first(self, owner_key: str, *, ready: bool, after=None) -> dict | None:
         state = "AND state = 'result_ready' " if ready else ''
+        cursor = 'AND (capture_at, key COLLATE "C") > (%s, %s) ' if after is not None else ''
+        params = (self.store.namespace, owner_key, *after) if after is not None else (self.store.namespace, owner_key)
         row = self.conn.execute(
             sql()
             .SQL(
                 "SELECT key, doc FROM jobs WHERE namespace = %s AND owner_key = %s AND merge_pending "
-                "AND doc->'fresh_capture' = 'true'::jsonb {}ORDER BY capture_at, key COLLATE \"C\" LIMIT 1"
+                "AND doc->'fresh_capture' = 'true'::jsonb {}{}ORDER BY capture_at, key COLLATE \"C\" LIMIT 1"
             )
-            .format(sql().SQL(state)),
-            (self.store.namespace, owner_key),
+            .format(sql().SQL(state), sql().SQL(cursor)),
+            params,
         ).fetchone()
         return self._locked_query_row(*row) if row else None
 
@@ -237,14 +245,17 @@ class PostgresTransaction:
             if table not in {'jobs', 'results'}:
                 continue
             job = value if table == 'jobs' else self.get('jobs', key)
-            identity = (job['owner_id'], job.get('conversation_id'), job.get('privacy_generation'))
+            identity = (
+                job['owner_id'],
+                job.get('conversation_id'),
+                job.get('capture_source_conversation_id'),
+                job.get('privacy_generation'),
+            )
             if identity in guarded:
                 continue
             guarded.add(identity)
             generation = self.check_privacy(
-                job['owner_id'],
-                (job['conversation_id'],) if job.get('conversation_id') else (),
-                job.get('privacy_generation'),
+                job['owner_id'], job_privacy_conversation_ids(job), job.get('privacy_generation')
             )
             if table == 'jobs' and value.get('privacy_generation') is None:
                 value['privacy_generation'] = generation
@@ -361,6 +372,44 @@ class PostgresStore:
             ).fetchall()
         return [row[0] for row in rows]
 
+    def due_records(self, now: float, limit: int = 100, *, above: float | None = None) -> list[tuple[str, float]]:
+        with self._read_conn() as conn:
+            rows = conn.execute(
+                'SELECT key, available_at FROM jobs WHERE namespace = %s AND state = %s AND available_at <= %s '
+                'AND available_at > %s ORDER BY available_at, key COLLATE "C" LIMIT %s',
+                (
+                    self.namespace,
+                    'record_pending',
+                    now,
+                    float('-inf') if above is None else above,
+                    max(1, min(limit, 500)),
+                ),
+            ).fetchall()
+        return [(row[0], float(row[1])) for row in rows]
+
+    def due_page(self, state: str, now: float, limit: int = 100, after=None) -> list[tuple[str, Any]]:
+        """``due`` with a cursor: ``(key, due value)`` oldest first, after ``after`` (SCA-7909)."""
+        if state not in _DUE_FIELDS:
+            raise ValueError('only recoverable states may be scanned')
+        bounded = max(1, min(limit, 100))
+        with self._read_conn() as conn:
+            psycopg_sql = sql()
+            column = psycopg_sql.Identifier(_DUE_FIELDS[state])  # a fixed column name, never caller text
+            if after is None:
+                query = psycopg_sql.SQL(
+                    'SELECT key, {} FROM jobs WHERE namespace = %s AND state = %s AND {} <= %s '
+                    'ORDER BY {}, key COLLATE "C" LIMIT %s'
+                ).format(column, column, column)
+                params = (self.namespace, state, now, bounded)
+            else:
+                query = psycopg_sql.SQL(
+                    'SELECT key, {} FROM jobs WHERE namespace = %s AND state = %s AND {} <= %s '
+                    'AND ({}, key COLLATE "C") > (%s, %s COLLATE "C") ORDER BY {}, key COLLATE "C" LIMIT %s'
+                ).format(column, column, column, column)
+                params = (self.namespace, state, now, after[0], after[1], bounded)
+            rows = conn.execute(query, params).fetchall()
+        return [(row[0], row[1]) for row in rows]
+
     def protected_retries(self, now, limit, *, after=None):
         with self._read_conn() as conn:
             return [row[1] for row in self.protected_page_in(conn, 'retry', now, min(100, limit), after=after)]
@@ -409,17 +458,20 @@ class PostgresStore:
                 return enqueued_at
         return float('nan') if len(rows) > OLDEST_POLICY_HOLD_SCAN_LIMIT else None
 
-    def ready_for_capacity(self, priority: int, now: float, *, cap: int | None = None) -> int:
+    def ready_for_capacity(
+        self, priority: int, now: float, *, cap: int | None = None, since: float | None = None
+    ) -> int:
         """Due ready work awaiting a first or re-authorized attempt; held and decisionless rows never count.
 
         ``cap`` counts at most that many rows, as the Firestore limited aggregation does (LIMIT NULL is none).
+        ``since`` counts only rows that came due after it.
         """
         with self._read_conn() as conn:
             row = conn.execute(
                 "SELECT count(*) FROM (SELECT 1 FROM jobs WHERE namespace = %s AND priority = %s AND state = 'ready' "
-                "AND merge_pending AND available_at <= %s "
+                "AND merge_pending AND available_at <= %s AND available_at > COALESCE(%s::float8, '-infinity') "
                 "AND doc->'compute_decision'->>'outcome' IN ('unattempted', 'allowed') LIMIT %s) AS capped",
-                (self.namespace, priority, now, ready_count_cap(cap)),
+                (self.namespace, priority, now, since, ready_count_cap(cap)),
             ).fetchone()
         return int(row[0])
 
@@ -433,15 +485,21 @@ class PostgresStore:
             ).fetchall()
         return next((enqueued_at for enqueued_at, doc in rows if is_admissible_ready(doc, now)), None)
 
-    def aged_ready(self, now: float, limit: int) -> list[dict]:
+    def aged_ready(self, now: float, limit: int, *, after=None) -> list[dict]:
         """Overflow-stamped unattempted ready jobs with ``overflow_due_at`` <= ``now``, oldest first, as on Firestore."""
+        cursor = 'AND ((doc->>\'overflow_due_at\')::float8, key COLLATE "C") > (%s, %s) ' if after is not None else ''
+        params = (self.namespace, now, *after) if after is not None else (self.namespace, now)
         with self._read_conn() as conn:
             rows = conn.execute(
-                "SELECT doc FROM jobs WHERE namespace = %s AND state = 'ready' "
-                "AND doc->'compute_decision'->>'outcome' = 'unattempted' "
-                "AND jsonb_typeof(doc->'overflow_due_at') = 'number' AND (doc->>'overflow_due_at')::float8 <= %s "
-                "ORDER BY (doc->>'overflow_due_at')::float8, key COLLATE \"C\" LIMIT %s",
-                (self.namespace, now, max(1, min(limit, AGED_READY_SCAN_LIMIT))),
+                sql()
+                .SQL(
+                    "SELECT doc FROM jobs WHERE namespace = %s AND state = 'ready' "
+                    "AND doc->'compute_decision'->>'outcome' = 'unattempted' "
+                    "AND jsonb_typeof(doc->'overflow_due_at') = 'number' AND (doc->>'overflow_due_at')::float8 <= %s "
+                    "{}ORDER BY (doc->>'overflow_due_at')::float8, key COLLATE \"C\" LIMIT %s"
+                )
+                .format(sql().SQL(cursor)),
+                (*params, max(1, min(limit, AGED_READY_SCAN_LIMIT))),
             ).fetchall()
         return [row[0] for row in rows]
 
@@ -595,18 +653,17 @@ class PostgresStore:
 
     def quarantine_fenced(self, segment_id: str, now: float) -> bool:
         """Revoke a fenced detached lease/retry; same fence recheck and revoke-only write as Firestore."""
+        from database.batch_pipeline_recovery import awaits_link
 
         def revoke(tx: PostgresTransaction) -> bool:
             job = tx.get('jobs', segment_id)
             if job.get('state') not in {'leased', 'retry', 'allowance_held'} | PROVIDER_STATES:
                 return False
             try:
-                tx.check_privacy(
-                    job['owner_id'],
-                    (job['conversation_id'],) if job.get('conversation_id') else (),
-                    job.get('privacy_generation'),
-                )
-            except BatchPrivacyBlocked:
+                tx.check_privacy(job['owner_id'], unit_privacy_ids(job), job.get('privacy_generation'))
+            except BatchPrivacyBlocked as error:
+                if awaits_link(job, error):
+                    return False
                 # A shallow field update, not a put: flush must not re-run the (failing) fence.
                 revoked = {
                     **job,
@@ -623,9 +680,31 @@ class PostgresStore:
 
         return self.run(revoke)
 
+    def retire_deleted_head(self, segment_id: str, now: float) -> str | None:
+        """Same preconditions, fence recheck and terminal write as Firestore's dead-head retirement."""
+        from database.batch_pipeline_recovery import deleted_head_update, retirable_head_reason
+        from utils.batch_pipeline.queue_transaction import unlink_ready_in_transaction
+
+        def retire(tx: PostgresTransaction) -> str | None:
+            job = tx.get('jobs', segment_id)
+            if job.get('state') != 'ready' or job.get('token'):
+                return None
+            if tx.get('queues', f"{job['priority']}_{job['owner_key']}").get('head') != segment_id:
+                return None
+            # The privacy authority is still Firestore (check_privacy_for).
+            reason = retirable_head_reason(self.customer_client, self.customer_client.transaction(), job)
+            if reason is None:
+                return None
+            unlink_ready_in_transaction(tx, job)
+            # A shallow field update, not a put: flush must not re-run the (failing) fence.
+            tx.store.write_doc(tx.conn, 'jobs', segment_id, {**job, **deleted_head_update(now, reason)})
+            return reason.value
+
+        return self.run(retire)
+
     def cancel_fenced_recovery(self, segment_id: str) -> bool:
         """Revoke a prepared/running recovery when privacy blocks; same fence recheck and revoke-only write as Firestore."""
-        from database.batch_pipeline_privacy import BatchPrivacyBlocked
+        from database.batch_pipeline_privacy import STRUCTURAL_REASONS, BatchPrivacyBlocked
         from database.batch_pipeline_projection_protocol import normalized_binding
 
         def cancel(tx: PostgresTransaction) -> bool:
@@ -633,7 +712,9 @@ class PostgresStore:
             if not job or not job.get('recovery'):
                 return False
             binding = normalized_binding(job['projection_binding'])
-            ids = [value for value in (job.get('conversation_id'), binding.target_conversation_id) if value]
+            ids = list(job_privacy_conversation_ids(job))
+            if binding.target_conversation_id:
+                ids.append(binding.target_conversation_id)
             ids.extend(job.get('conversation_ids') or [])
             try:
                 tx.check_privacy(
@@ -641,7 +722,9 @@ class PostgresStore:
                     conversation_ids=ids,
                     expected_generation=binding.privacy_generation,
                 )
-            except BatchPrivacyBlocked:
+            except BatchPrivacyBlocked as error:
+                if error.reason in STRUCTURAL_REASONS:
+                    return False
                 cancelled = {**job, 'recovery_state': 'cancelled'}
                 tx.store.write_doc(tx.conn, 'jobs', segment_id, cancelled)
                 return True
@@ -658,14 +741,28 @@ class PostgresStore:
             if not job or job.get('state') != 'record_pending' or job.get('available_at', 0) > now:
                 return False
             try:
-                tx.check_privacy(
-                    job['owner_id'],
-                    (job['conversation_id'],) if job.get('conversation_id') else (),
-                    job.get('privacy_generation'),
-                )
+                tx.check_privacy(job['owner_id'], job_privacy_conversation_ids(job), job.get('privacy_generation'))
             except BatchPrivacyBlocked:
                 # A shallow field update, not a put: flush must not re-run the (failing) fence.
                 tx.store.write_doc(tx.conn, 'jobs', segment_id, {**job, **privacy_defer_update(until)})
+                return True
+            return False
+
+        return self.run(defer)
+
+    def defer_privacy_blocked_overflow(self, segment_id: str, until: float, now: float) -> bool:
+        """Same fence recheck and overflow_due_at-only change as the Firestore overflow privacy defer."""
+        from database.batch_pipeline_recovery import overflow_defer_due, overflow_privacy_defer_update
+
+        def defer(tx: PostgresTransaction) -> bool:
+            job = tx.get('jobs', segment_id)
+            if not job or not overflow_defer_due(job, now):
+                return False
+            try:
+                tx.check_privacy(job['owner_id'], job_privacy_conversation_ids(job), job.get('privacy_generation'))
+            except BatchPrivacyBlocked:
+                # A shallow field update, not a put: flush must not re-run the (failing) fence.
+                tx.store.write_doc(tx.conn, 'jobs', segment_id, {**job, **overflow_privacy_defer_update(until)})
                 return True
             return False
 

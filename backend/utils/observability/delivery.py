@@ -5,6 +5,7 @@ from typing import Any, Awaitable, Callable, TypeVar, cast, overload
 
 from prometheus_client import Counter
 from database.firestore_workload import firestore_workload
+from utils.conversations.v3 import Conflict as V3Conflict
 from utils.observability.reasons import DeliveryOutcome, ReasonFamily, reason_label, reason_values
 
 DELIVERY_OUTCOME = Counter(
@@ -107,6 +108,16 @@ def observe_sync_failures(function: SyncFunction) -> SyncFunction:
             # the row. Mixed intake before that read stays unscoped.
             with firestore_workload(None):
                 return function(*args, **kwargs)
+        except V3Conflict as error:
+            if str(error) == 'account_deletion':
+                from utils.conversations.summary_delivery import PROCESS_CONTEXT
+
+                context = PROCESS_CONTEXT.get()
+                if context is not None:
+                    context['blocked_reason'] = 'account_deletion'
+                return sync_result('no_op')
+            record_delivery('sync', 'failed')
+            raise
         except Exception as error:
             outcome = (
                 'deferred'

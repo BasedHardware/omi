@@ -8,8 +8,8 @@ Firestore-shaped documents on every backend).
 A backend whose infrastructure is missing is SKIPPED, because a laptop without a Firestore emulator
 must still run the rest. A skip proves nothing, so ``OMI_REQUIRE_STORE_BACKENDS=emulator,postgres``
 (comma list or ``all``) turns a missing backend into a failure; run it that way when a result is
-claimed. GitHub CI has no Postgres service (it needs a ``.github`` change that has not been named,
-swarm S6), so the ``postgres`` parameter skips there by design and is proven locally and on staging.
+claimed. The emulator workflow supplies isolated local Postgres databases for the two job-store
+deletion proofs. Outside CI these proofs start a disposable cluster on a private socket.
 
 Postgres discovery order, all loopback by construction (a unix socket in a private temp dir):
 1. ``OMI_TEST_POSTGRES_DSN`` for an already-running server. A non-local host additionally needs
@@ -407,6 +407,11 @@ def build_backend(name: str) -> StoreHarness:
 
 @pytest.fixture(params=BACKENDS)
 def store_backend(request) -> Iterator[StoreHarness]:
+    # Guarded-scan cursors are process-local (SCA-7909): a fresh store starts every scan at the head, so
+    # one backend's (due, id) cursor never carries into the next parametrized store.
+    from database import guarded_scan
+
+    guarded_scan.reset_all_cursors()
     harness = build_backend(request.param)
     try:
         yield harness

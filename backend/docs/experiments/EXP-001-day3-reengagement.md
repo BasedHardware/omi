@@ -1,6 +1,7 @@
 # EXP-001 — day-3 re-engagement email
 
-**Status:** pre-registered, not yet started.
+**Status:** killed 2026-12-10 without a confirmatory readout (see
+[Decision (2026-12-10): killed](#decision-2026-12-10-killed)). Ran in prod from 2026-09-25.
 **Registered:** 2026-08-30. **Owner:** growth / churn workstream.
 
 This file is the analysis contract. It is pre-registered in the sense that
@@ -60,8 +61,8 @@ All of:
 Both are contaminated by launch-at-login. `record_user_platform` stamps
 `last_active_at` on *every authenticated request*, so an auto-launching desktop
 app keeps it warm while the user gets nothing; `App Launched` has the same
-defect, which is why the churn study reports a strict 14.1% retention next to
-its 27.4% headline. Keying "did they come back" on either signal would
+defect, which is why the churn study reports a strict retention well below
+its headline. Keying "did they come back" on either signal would
 systematically exclude the disengaged-but-still-running users this email exists
 to reach. Rule 3 uses a **value** signal instead.
 
@@ -114,12 +115,11 @@ Control receives nothing and is never contacted.
 ## Metrics
 
 **Primary — ≥1 active day in days 3–9 after enrollment.**
-Measured baseline for the eligible population: **12.1%** (43/355, PostHog
-project 302298, queried 2026-08-30).
+The measured baseline for the eligible population is private (PostHog project
+302298, queried 2026-08-30).
 
 **Secondary (monitored, not confirmatory) — day 30–44 retention**, canonical
 cohort contract, both definitions (any-explicit-event and strict non-launch).
-Measured day-14–23 proxy baseline ~13.2%.
 
 **Guardrails — stop for harm:** lifecycle unsubscribe rate, spam complaint
 rate, hard bounce rate.
@@ -153,10 +153,10 @@ Two-proportion, two-sided α=0.05, power 0.80, 50/50:
 
 | Metric (baseline) | Effect | n/arm | Total | Intake @100/wk | + maturation | Verdict |
 | --- | --- | --- | --- | --- | --- | --- |
-| Reactivation (12.1%) | +12pp (2×) | 157 | 314 | ~3 wk | +9d | **~1 month — feasible** |
+| Reactivation (private) | +12pp (2×) | 157 | 314 | ~3 wk | +9d | **~1 month — feasible** |
 | Reactivation | +6pp | 554 | 1,108 | ~11 wk | +9d | **~3 months — acceptable ceiling** |
 | Reactivation | +4pp | 1,181 | 2,362 | ~24 wk | +9d | not viable |
-| D30–44 retention (~13%) | +8pp | 345 | 691 | ~7 wk | +44d | timeline fine, but +8pp from one email is not plausible |
+| D30–44 retention (private) | +8pp | 345 | 691 | ~7 wk | +44d | timeline fine, but +8pp from one email is not plausible |
 | D30–44 retention | +5pp | 827 | 1,654 | ~17 wk | +44d | ~6 months |
 | D30–44 retention | +3pp | 2,183 | 4,366 | ~44 wk | +44d | not viable |
 
@@ -192,3 +192,46 @@ randomization does that work. No subgroup analysis in the confirmatory readout.
 `DAY3_REENGAGEMENT_EMAIL_ENABLED` must be explicitly true for the job to do any
 user work. It fails closed on absent, malformed, or unreadable values: a
 deployed job is dark by default.
+
+The prod job also honors `DAY3_REENGAGEMENT_EMAIL_KILL_SWITCH`: when it is
+true, `Day3Authority.may_send` is false and the job exits before candidate
+selection, so it enrolls, assigns and sends nothing.
+
+## Decision (2026-12-10): killed
+
+**Decided by:** David, 2026-12-10. **Outcome:** killed with no confirmatory
+readout. The result is **inconclusive-negative**: the interim pointed against
+the email, but this experiment did not establish harm.
+
+Evidence at the decision (interim reading, 2026-10-08):
+
+- The interim estimate for a deliberate return within 6 days was lower in the emailed arm. The peeking
+  guard's 99% interval still included zero. Counts and rates are in the private evidence record below.
+- Every robustness cut (6 and 9 days, deliberate or any non-ambient event,
+  pre-period stratified) pointed against the email. None was consistent with
+  the +12-point lift the test was powered for. The control arm was already more
+  active before any email was sent, which explains part of the gap.
+- No emailed user unsubscribed. Bounces and complaints were never read.
+- The registered endpoint is ambiguous. "≥1 active day in days 3–9" reads as 6
+  days after assignment. The maturation filter (`assigned_at <= now − 9 days`)
+  implies 9. The definition was never fixed.
+- The confirmatory readout was due about 2026-10-28. It was 43 days overdue
+  when the experiment was killed.
+
+Reason: an interim negative, an ambiguous endpoint and a readout 43 days
+overdue; killed without a confirmatory readout. Evidence record:
+`omi-knowledge-base/projects/macos-churn-analysis/evidence/2026-10-08-exp001-signal-watch-and-interim.md`
+(private workspace).
+
+**How it stops.** Prod sets `DAY3_REENGAGEMENT_EMAIL_KILL_SWITCH: 'true'` on
+`day3-reengagement-email-job` in `backend/deploy/runtime_env/prod.overlay.yaml`.
+From the job's next deploy, each scheduled run exits before candidate
+selection: no new enrollments, assignments, or sends. Existing assignment
+documents and send ledgers stay in place for any later analysis. The enable
+flag stays `'true'` so the rollback is a single value: set the kill switch to
+`'false'`.
+
+Follow-up: retire the code path, job, scheduler entry and env, tracked by the
+ruling record in `config/feature-flag-registry-rulings.json`. Retention on the
+accumulated roster can still be read later, but the experiment's own decision
+is final.

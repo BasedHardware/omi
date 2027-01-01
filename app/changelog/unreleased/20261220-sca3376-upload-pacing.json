@@ -1,0 +1,4 @@
+{
+  "kind": "none",
+  "reason": "Internal upload retry scheduling and local retention after repeated server refusals. No UI or copy changes."
+}

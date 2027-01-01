@@ -66,6 +66,7 @@ describe("viral-metrics platform scoping (query capture)", () => {
       requireScope: vi.fn(async () => testIdentity(undefined, "test")),
     }));
     vi.doMock("@/lib/payload-cache", () => ({
+      MAX_PRECOMPUTED_AGE_MS: 3 * 60 * 60 * 1000,
       getPayload: vi.fn(async () => null),
       setPayload: vi.fn(),
     }));

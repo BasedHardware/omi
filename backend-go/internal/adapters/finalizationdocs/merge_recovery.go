@@ -100,7 +100,9 @@ func finishMergeRollback(tx *docstore.Tx, path docstore.Ref, job document, claim
 		return err
 	}
 	for _, source := range updates {
-		source.row["status"] = string(rules.Completed)
+		if field[string](source.row, "status") == string(rules.Merging) {
+			source.row["status"] = string(rules.Completed)
+		}
 		delete(source.row, "merge_job_id")
 		if writeErr := tx.Set(source.ref, source.row); writeErr != nil {
 			return writeErr
@@ -136,7 +138,7 @@ func rollbackSources(tx *docstore.Tx, job document, claim finalization.MergeJob)
 		if readErr != nil {
 			return nil, readErr
 		}
-		if found && !deleted && !field[bool](row, "deleted") && field[string](row, "status") == string(rules.Merging) &&
+		if found && !deleted && !field[bool](row, "deleted") && !field[bool](row, "is_deleted") &&
 			field[string](row, "merge_job_id") == claim.ID {
 			updates = append(updates, rollbackSource{ref: ref, row: row})
 		}

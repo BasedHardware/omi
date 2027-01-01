@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import copy
+import functools
 from datetime import date, timedelta
 import importlib.util
 import json
@@ -163,6 +164,17 @@ def fast_safe_yaml_for_contract_fixtures(monkeypatch):
     monkeypatch.setattr(yaml, 'safe_load', lambda stream: yaml.load(stream, Loader=yaml.CSafeLoader))
 
 
+@functools.lru_cache(maxsize=1)
+def _parsed_repo_manifest() -> dict:
+    with (ROOT / 'deploy/runtime_env.yaml').open(encoding='utf-8') as handle:
+        return yaml.load(handle, Loader=yaml.CSafeLoader)
+
+
+def _repo_manifest() -> dict:
+    """The committed runtime manifest, parsed once per session (~0.1 s CPU); each caller gets its own copy."""
+    return copy.deepcopy(_parsed_repo_manifest())
+
+
 def load_validator():
     spec = importlib.util.spec_from_file_location('validate_backend_runtime_env', SCRIPT)
     assert spec is not None
@@ -217,6 +229,7 @@ def with_memory_env(payload: str) -> str:
         {"name": "HOME_PROCESSING_MAX_AGE_SECONDS", "value": "21600"},
         {"name": "STT_CAP_DISPATCH_ENFORCEMENT", "value": "false"},
         {"name": "STT_CAP_DISPATCH_COHORT", "value": ""},
+        {"name": "CLOUD_ADMISSION_GATE_ENABLED", "value": "false"},
         {"name": "STT_CAP_DISPATCH_LANES", "value": "live"},
         {"name": "UNLIMITED_V2_BACKFILL_HOURS_CAP_ENABLED", "value": "false"},
         {"name": "UNLIMITED_V2_BACKFILL_HOURS_CAP_HOURS", "value": "24"},
@@ -256,6 +269,7 @@ def with_memory_env(payload: str) -> str:
         {"name": "BATCH_PIPELINE_WORKER_AUDIENCE", "value": ""},
         {"name": "BATCH_PIPELINE_WORKER_SERVICE_ACCOUNT", "value": ""},
         {"name": "BUCKET_BATCH_PIPELINE", "value": ""},
+        {"name": "BUCKET_PRIVATE_CLOUD_SYNC", "value": "omi-private-cloud-sync"},
         {"name": "BATCH_PIPELINE_UNIT_SECONDS", "value": "3600"},
         {"name": "PLAYBACK_ON_DEMAND_ENABLED", "value": "true"},
         {"name": "REPEAT_WORK_LLM_VERSION", "value": "2026-10-16-v1"},
@@ -275,8 +289,6 @@ def with_memory_env(payload: str) -> str:
         {"name": "BUCKET_AUDIO_DERIVED", "value": ""},
         {"name": "REDIS_DB_PORT", "value": "13151"},
         {"name": "CLIENT_SUMMARIES_AT_CAP_ENABLED", "value": "true"},
-        {"name": "DESKTOP_UPDATE_POINTERS_MODE", "value": "primary"},
-        {"name": "DESKTOP_UPDATE_RECONCILE_SAMPLE_RATE", "value": "0.01"},
         {"name": "OMI_ENV_STAGE", "value": "dev"},
         {"name": "HOSTED_PARAKEET_API_URL", "value": "http://parakeet.omiapi.com"},
         {"name": "HOSTED_SPEAKER_EMBEDDING_API_URL", "value": "http://diarizer.omiapi.com:80"},
@@ -293,7 +305,6 @@ def with_memory_env(payload: str) -> str:
         {"name": "GOOGLE_CLIENT_SECRET", "valueFrom": {"secretKeyRef": {"name": "GOOGLE_CLIENT_SECRET", "key": "latest"}}},
         {"name": "POSTHOG_PROJECT_API_KEY", "valueFrom": {"secretKeyRef": {"name": "POSTHOG_PROJECT_API_KEY", "key": "latest"}}},
         {"name": "MEMORY_ENABLED", "value": "on"},
-        {"name": "MEMORY_V3_CURSOR_SECRET_VERSION", "value": "dev-v1"},
 '''
     return payload.replace(
         '        {"name": "GOOGLE_CLOUD_PROJECT", "value": "based-hardware"},',
@@ -344,6 +355,9 @@ def with_conversation_notes_v2_env(payload: str) -> str:
         # backend-sync finalizes conversations, so it reads this environment's frame docs.
         flags + r'\n        {"name": "OMI_VERTEX_RESERVATION_PROJECT", "value": "based-hardware-dev"},'
         r'\n        {"name": "BUCKET_SCREEN_FRAMES", "value": "based-hardware-prod-screen-frames"},'
+        r'\n        {"name": "BUCKET_CHAT_FILES", "value": ""},'
+        r'\n        {"name": "BUCKET_MEMORIES_RECORDINGS", "value": ""},'
+        r'\n        {"name": "BUCKET_OMIGLASS", "value": ""},'
         r'\n        {"name": "TYPESENSE_HOST_PORT", "value": "443"},'
         r'\n        {"name": "TYPESENSE_HOST", "valueFrom": {"secretKeyRef": {"name": "TYPESENSE_HOST", "key": "latest"}}},'
         r'\n        {"name": "TYPESENSE_API_KEY", "valueFrom": {"secretKeyRef": {"name": "TYPESENSE_API_KEY", "key": "latest"}}},',
@@ -440,7 +454,7 @@ FIRESTORE_READ_RUNTIME_ENV_NAMES = (
 
 def with_firestore_read_runtime_env(payload: str) -> str:
     """Add the manifest's new Firestore read settings to hand-authored service snapshots."""
-    manifest = yaml.safe_load((ROOT / 'deploy/runtime_env.yaml').read_text())
+    manifest = _repo_manifest()
     services = manifest['environments']['dev']['cloud_run']['services']
     for service in ('backend', 'backend-sync', 'backend-sync-backfill', 'backend-integration'):
         env = services[service]['env']
@@ -469,11 +483,13 @@ def with_sync_ledger_fence_mode(payload: str) -> str:
 
 
 def with_account_cutover_enforcement(payload: str) -> str:
-    """Keep offline Cloud Run state fixtures aligned with the cutover fence default."""
+    """Keep offline Cloud Run state fixtures aligned with the defaults apid's W1 interlock pins (SCA-9189)."""
     return payload.replace(
         '        {"name": "GOOGLE_CLOUD_PROJECT", "value": "based-hardware"},',
         '        {"name": "GOOGLE_CLOUD_PROJECT", "value": "based-hardware"},\n'
-        '        {"name": "ACCOUNT_CUTOVER_ENFORCEMENT", "value": "off"},',
+        '        {"name": "ACCOUNT_CUTOVER_ENFORCEMENT", "value": "off"},\n'
+        '        {"name": "LOCKED_CONTENT_RESET_RECOVERY_ENABLED", "value": "false"},\n'
+        '        {"name": "DIRECTORY_ROUTING_MODE", "value": "off"},',
     )
 
 
@@ -506,7 +522,7 @@ GOOGLE_OAUTH_SECRETS = '''\
         {"name": "MODULATE_API_KEY", "valueFrom": {"secretKeyRef": {"name": "MODULATE_API_KEY", "key": "latest"}}},
         {"name": "GOOGLE_MAPS_API_KEY", "valueFrom": {"secretKeyRef": {"name": "GOOGLE_MAPS_API_KEY", "key": "latest"}}},'''
 
-# POSTHOG_EVENTS_API_KEY is declared only for backend-integration and backend-projection-pump
+# POSTHOG_EVENTS_API_KEY is declared only for backend-integration
 # in deploy/runtime_env; deployed-state fixtures must scope it the same way.
 INTEGRATION_EVENTS_SECRET = (
     '        {"name": "POSTHOG_EVENTS_API_KEY", "valueFrom": {"secretKeyRef": '
@@ -558,7 +574,7 @@ def with_conversations_v3_env(payload: str) -> str:
 
 def with_object_lake_env(payload: str) -> str:
     """Complete synthetic revisions with the six inert C1 lake bindings."""
-    manifest = yaml.safe_load((ROOT / 'deploy/runtime_env.yaml').read_text())
+    manifest = _repo_manifest()
     services = manifest['environments']['dev']['cloud_run']['services']
     names = (
         'BUCKET_OBJECT_LAKE',
@@ -620,18 +636,6 @@ def with_cloud_run_oauth_secrets(payload: str) -> str:
             count=1,
             flags=re.DOTALL,
         )
-    # Carry the dev finalization worker's explicit dark shadow bindings.
-    payload = re.sub(
-        r'("backend-sync":\s*\{.*?"env":\s*\[\s*\{"name": "GOOGLE_CLOUD_PROJECT", "value": "based-hardware"\},)',
-        r'\1\n        {"name": "TRANSCRIPTION_SHADOW_ENABLED", "value": "false"},'
-        r'\n        {"name": "TRANSCRIPTION_SHADOW_KILL_SWITCH", "value": "false"},'
-        r'\n        {"name": "TRANSCRIPTION_SHADOW_UID_ALLOWLIST", "value": ""},'
-        r'\n        {"name": "TRANSCRIPTION_SHADOW_PERCENT", "value": "0"},'
-        r'\n        {"name": "TRANSCRIPTION_SHADOW_DAILY_AUDIO_HOURS", "value": "0"},',
-        payload,
-        count=1,
-        flags=re.DOTALL,
-    )
     payload = re.sub(
         r'^(\s*\{"name": "OMI_LLM_GATEWAY_SERVICE_TOKEN".*\}\s*\})\s*,?\s*$',
         r'\1,\n' + GOOGLE_OAUTH_SECRETS.rstrip(','),
@@ -663,14 +667,21 @@ def with_cloud_run_oauth_secrets(payload: str) -> str:
         r'\1\n        {"name": "ACTION_ITEM_REFRESH_PRESERVE_ENABLED", "value": "true"},'
         r'\n        {"name": "PROCESSING_ATTENTION_NON_RETRYABLE_EXPIRY_ENABLED", "value": "true"},'
         r'\n        {"name": "BATCH_HELD_DEAD_LETTER_ENABLED", "value": "true"},'
+        r'\n        {"name": "BATCH_GO_USAGE_PUBLISH_ENABLED", "value": "true"},'
         r'\n        {"name": "BATCH_PARKED_JOB_SWEEPER_ENABLED", "value": "true"},'
         r'\n        {"name": "DELETION_MARKER_FOUND_CACHE", "value": "false"},'
         r'\n        {"name": "BATCH_ACCOUNT_PRIVACY_WRITER_ENABLED", "value": "true"},'
+        r'\n        {"name": "GO_RECORDING_STATE_READS", "value": "false"},'
+        r'\n        {"name": "GO_OWNER_RETRY", "value": "false"},'
+        r'\n        {"name": "GO_RECORDING_SHADOW", "value": "false"},'
+        r'\n        {"name": "SYNC_PART_CUSTODY", "value": "false"},'
+        r'\n        {"name": "SYNC_PART_TRANSCRIBE", "value": "false"},'
+        r'\n        {"name": "GO_RECORD_SEAL", "value": "false"},'
         r'\n        {"name": "BPP_FENCE_PRECONDITION_EXEMPT", "value": "true"},'
         r'\n        {"name": "LISTEN_LIFECYCLE_EPOCH", "value": "on"},'
         r'\n        {"name": "PUSHER_CREATOR_FILTER_FIRST", "value": "true"},'
         r'\n        {"name": "BATCH_READY_COUNT_CAP_ENABLED", "value": "true"},'
-        r'\n        {"name": "BPP_CERT_MODE", "value": "shadow"},'
+        r'\n        {"name": "BPP_CERT_MODE", "value": "off"},'
         r'\n        {"name": "CAPTURE_CLOCK_PREFIX_PROBE_ENABLED", "value": "true"},'
         r'\n        {"name": "CONVERSATION_TERMINAL_FAMILY_MODE", "value": "on"},',
         payload,
@@ -682,14 +693,6 @@ def with_cloud_run_oauth_secrets(payload: str) -> str:
         r'\n        {"name": "SYNC_WAL_AUDIO_COVERAGE_ENABLED", "value": "true"},'
         r'\n        {"name": "SYNC_LINEAGE_LIVE_DEDUPE_ENABLED", "value": "true"},'
         r'\n        {"name": "SYNC_SAFETY_WAL_DEDUPE_ENABLED", "value": "true"},',
-        payload,
-        flags=re.DOTALL,
-    )
-    payload = re.sub(
-        r'("backend(?:-sync|-sync-backfill|-integration)?":\s*\{.*?"env":\s*\[)',
-        r'\1\n        {"name": "CAPTURE_GROUP_CONTAINMENT_MODE", "value": "off"},'
-        r'\n        {"name": "NOTES_PACKET_V2_MODE", "value": "off"},'
-        r'\n        {"name": "CALLS_RECAP_MODE", "value": "off"},',
         payload,
         flags=re.DOTALL,
     )
@@ -723,6 +726,14 @@ def with_cloud_run_oauth_secrets(payload: str) -> str:
         payload,
         flags=re.DOTALL,
     )
+    # SCA-7495: the serving-off residual loops switch is pinned on backend-integration only.
+    payload = re.sub(
+        r'("backend-integration":\s*\{.*?"env":\s*\[)',
+        r'\1\n        {"name": "BATCH_PIPELINE_RESIDUAL_LOOPS_WHEN_SERVING_OFF", "value": "true"},',
+        payload,
+        count=1,
+        flags=re.DOTALL,
+    )
     # These gateway/secret fixtures still need the dedicated public v2 binding.
     token_match = re.search(
         r'apiKey = "(phc_[^"]+)"',
@@ -750,13 +761,14 @@ def with_cloud_run_oauth_secrets(payload: str) -> str:
     )
     # These fixtures exercise unrelated gateway/secret failures. Carry explicit
     # Dream and demand defaults from the manifest, including empty allowlists.
-    manifest = yaml.safe_load((ROOT / 'deploy/runtime_env.yaml').read_text())
+    manifest = _repo_manifest()
     services = manifest['environments']['dev']['cloud_run']['services']
     for service in ('backend', 'backend-sync', 'backend-sync-backfill', 'backend-integration'):
         bindings = services[service]['env']
         entries = ',\n'.join(
             '        ' + json.dumps({'name': name, 'value': bindings[name]['value']})
             for name in (
+                *(('STRIPE_DUNNING_GRACE_ENABLED',) if service == 'backend' else ()),
                 'HOSTED_LID_API_URL',
                 'PUSHER_RECORD_CLOSE_NOTIFY_ENABLED',
                 'PUSHER_RECORD_CLOSE_NOTIFY_ENABLED_SERVE_PERCENT',
@@ -770,10 +782,8 @@ def with_cloud_run_oauth_secrets(payload: str) -> str:
                 'DREAM_AGENT_ELIGIBILITY',
                 'DREAM_ON_DEMAND_ENABLED',
                 'DEMAND_PROCESSING_ENABLED',
-                'DEMAND_PROCESSING_LAZY_ENABLED',
                 'DEMAND_PROCESSING_TOOL_ENABLED',
                 'DEMAND_PROCESSING_SURFACE_REPORTING_ENABLED',
-                'DEMAND_PROCESSING_PERCENT',
                 'CONVERSATION_RELEVANCE_JEV_PERCENT',
             )
         )
@@ -797,9 +807,7 @@ def with_cloud_run_oauth_secrets(payload: str) -> str:
     )
     payload = re.sub(
         r'("backend(?:-sync|-sync-backfill|-integration)?":\s*\{.*?"env":\s*\[)',
-        r'\1\n        {"name": "BATCH_PIPELINE_SHADOW_PERCENT", "value": "0"},'
-        r'\n        {"name": "BATCH_PIPELINE_SHADOW_PAID_RECOVERY_PER_HOUR", "value": "200"},'
-        r'\n        {"name": "BATCH_CONTROL_CANDIDATE_FANOUT", "value": "16"},'
+        r'\1\n        {"name": "BATCH_CONTROL_CANDIDATE_FANOUT", "value": "16"},'
         r'\n        {"name": "BATCH_ADMISSION_PARALLEL_CALLS", "value": "true"},'
         r'\n        {"name": "BATCH_PIPELINE_IDLE_POLL_MAX_SECONDS", "value": "10"},',
         payload,
@@ -875,7 +883,7 @@ def test_repo_prod_gke_values_match_manifest():
 @pytest.mark.parametrize('enabled,percent', [('true', '0'), ('false', '1'), ('true', '100')])
 def test_runtime_manifest_lake_writes_allow_dev_but_require_c4_for_prod(tmp_path, stage, enabled, percent):
     validator = load_validator()
-    manifest = yaml.safe_load((ROOT / 'deploy/runtime_env.yaml').read_text())
+    manifest = _repo_manifest()
     bindings = manifest['environments'][stage]['gke']['pusher']['env']
     for name, value in {
         'BUCKET_OBJECT_LAKE': 'bound-lake',
@@ -911,7 +919,7 @@ def test_runtime_manifest_lake_writes_allow_dev_but_require_c4_for_prod(tmp_path
 @pytest.mark.parametrize('missing', ['BUCKET_OBJECT_LAKE', 'OBJECT_LAKE_KMS_KEY'])
 def test_dev_lake_writes_require_real_bindings(tmp_path, missing):
     validator = load_validator()
-    manifest = yaml.safe_load((ROOT / 'deploy/runtime_env.yaml').read_text())
+    manifest = _repo_manifest()
     bindings = manifest['environments']['dev']['gke']['pusher']['env']
     for name, value in {
         'BUCKET_OBJECT_LAKE': 'bound-lake',
@@ -927,7 +935,7 @@ def test_dev_lake_writes_require_real_bindings(tmp_path, missing):
 
 
 def test_translation_cache_ttls_are_set_on_cloud_run_backend_services_in_both_envs():
-    manifest = yaml.safe_load((ROOT / 'deploy' / 'runtime_env.yaml').read_text(encoding='utf-8'))
+    manifest = _repo_manifest()
     for environment in ('dev', 'prod'):
         services = manifest['environments'][environment]['cloud_run']['services']
         for service in ('backend', 'backend-sync', 'backend-sync-backfill', 'backend-integration'):
@@ -1772,18 +1780,14 @@ def test_parakeet_cloud_run_surface_requires_hosted_endpoint():
 
 
 def test_soniox_live_retirement_bindings_keep_recovery_gate_integration_only():
-    manifest = yaml.safe_load((ROOT / 'deploy/runtime_env.yaml').read_text())
+    manifest = _repo_manifest()
     for stage in ('dev', 'prod'):
         services = manifest['environments'][stage]['cloud_run']['services']
         holders = {name for name, service in services.items() if 'SONIOX_API_KEY' in service.get('secrets', {})}
         # Lead 2026-11-02 17:42Z: reuse the existing key and runtime identity for
         # live GPU retirement; the independent recovery gate remains integration-only.
-        # SCA-3120: the prod projection pump derives from integration and runs the same
-        # main.py startup, whose streaming STT validation requires the key.
         assert holders == (
-            {'backend', 'backend-sync', 'backend-sync-backfill', 'backend-integration', 'backend-projection-pump'}
-            if stage == 'prod'
-            else set()
+            {'backend', 'backend-sync', 'backend-sync-backfill', 'backend-integration'} if stage == 'prod' else set()
         )
         assert services['backend-integration']['env']['BATCH_PIPELINE_INDEPENDENT_LANGUAGE_RECOVERY_ENABLED'][
             'value'
@@ -2071,7 +2075,6 @@ _MISSING_GATEWAY_CLOUD_RUN_STATE = '''
         {"name": "CONVERSATION_SMART_MERGE_FLATTEN_ENABLED", "value": "true"},
         {"name": "SYNC_BRIDGE_CONTAINED_DONOR_MERGE_ENABLED", "value": "off"},
         {"name": "OMI_SHAPED_AGENT_MODE", "value": "on"},
-        {"name": "FIREBASE_SIGNER_SERVICE_ACCOUNT", "value": "dev-auth-token-signer@based-hardware.iam.gserviceaccount.com"},
         {"name": "CONVERSATION_REPROCESS_RESULT_CONTRACT_ENABLED", "value": "false"},
         {"name": "PROMETHEUS_SIDECAR_PORT", "value": "9090"},
         {"name": "PUBLIC_SHARED_CONVERSATION_CHAT_MODE", "value": "gateway"},
@@ -2090,6 +2093,7 @@ _MISSING_GATEWAY_CLOUD_RUN_STATE = '''
         {"name": "GOOGLE_CLOUD_PROJECT", "value": "based-hardware"},
         {"name": "OMI_CUSTOMER_DATA_PROJECT", "value": "based-hardware"},
         {"name": "OMI_FIRESTORE_DATA_PLANE_DATABASE_ID", "value": "omi-uc1"},
+        {"name": "STT_GPU_FLEET_OFF", "value": "true"},
         {"name": "TRANSLATION_CACHE_TTL", "value": "86400"},
         {"name": "TRANSLATION_NEGATIVE_CACHE_TTL", "value": "21600"},
         {"name": "VAD_CACHE_TTL_SECONDS", "value": "86400"},
@@ -2111,6 +2115,7 @@ _MISSING_GATEWAY_CLOUD_RUN_STATE = '''
         {"name": "GOOGLE_CLOUD_PROJECT", "value": "based-hardware"},
         {"name": "OMI_CUSTOMER_DATA_PROJECT", "value": "based-hardware"},
         {"name": "OMI_FIRESTORE_DATA_PLANE_DATABASE_ID", "value": "omi-uc1"},
+        {"name": "STT_GPU_FLEET_OFF", "value": "true"},
         {"name": "TRANSLATION_CACHE_TTL", "value": "86400"},
         {"name": "TRANSLATION_NEGATIVE_CACHE_TTL", "value": "21600"},
         {"name": "CONVERSATION_SMART_MERGE_FLATTEN_ENABLED", "value": "true"},
@@ -2401,7 +2406,6 @@ def test_cloud_run_workflow_validation_uses_custom_manifest_for_runtime_env_outp
         {"name": "CONVERSATION_SMART_MERGE_FLATTEN_ENABLED", "value": "true"},
         {"name": "SYNC_BRIDGE_CONTAINED_DONOR_MERGE_ENABLED", "value": "off"},
         {"name": "OMI_SHAPED_AGENT_MODE", "value": "on"},
-        {"name": "FIREBASE_SIGNER_SERVICE_ACCOUNT", "value": "dev-auth-token-signer@based-hardware.iam.gserviceaccount.com"},
         {"name": "CONVERSATION_REPROCESS_RESULT_CONTRACT_ENABLED", "value": "false"},
         {"name": "PROMETHEUS_SIDECAR_PORT", "value": "9090"},
         {"name": "OMI_LLM_GATEWAY_URL", "value": "http://172.16.63.232"},
@@ -2421,6 +2425,7 @@ def test_cloud_run_workflow_validation_uses_custom_manifest_for_runtime_env_outp
         {"name": "GOOGLE_CLOUD_PROJECT", "value": "based-hardware"},
         {"name": "OMI_CUSTOMER_DATA_PROJECT", "value": "based-hardware"},
         {"name": "OMI_FIRESTORE_DATA_PLANE_DATABASE_ID", "value": "omi-uc1"},
+        {"name": "STT_GPU_FLEET_OFF", "value": "true"},
         {"name": "TRANSLATION_CACHE_TTL", "value": "86400"},
         {"name": "TRANSLATION_NEGATIVE_CACHE_TTL", "value": "21600"},
         {"name": "VAD_CACHE_TTL_SECONDS", "value": "86400"},
@@ -2442,6 +2447,7 @@ def test_cloud_run_workflow_validation_uses_custom_manifest_for_runtime_env_outp
         {"name": "GOOGLE_CLOUD_PROJECT", "value": "based-hardware"},
         {"name": "OMI_CUSTOMER_DATA_PROJECT", "value": "based-hardware"},
         {"name": "OMI_FIRESTORE_DATA_PLANE_DATABASE_ID", "value": "omi-uc1"},
+        {"name": "STT_GPU_FLEET_OFF", "value": "true"},
         {"name": "TRANSLATION_CACHE_TTL", "value": "86400"},
         {"name": "TRANSLATION_NEGATIVE_CACHE_TTL", "value": "21600"},
         {"name": "CONVERSATION_SMART_MERGE_FLATTEN_ENABLED", "value": "true"},
@@ -2490,7 +2496,6 @@ def test_cloud_run_state_rejects_old_secret_versions(tmp_path):
         {"name": "CONVERSATION_SMART_MERGE_FLATTEN_ENABLED", "value": "true"},
         {"name": "SYNC_BRIDGE_CONTAINED_DONOR_MERGE_ENABLED", "value": "off"},
         {"name": "OMI_SHAPED_AGENT_MODE", "value": "on"},
-        {"name": "FIREBASE_SIGNER_SERVICE_ACCOUNT", "value": "dev-auth-token-signer@based-hardware.iam.gserviceaccount.com"},
         {"name": "CONVERSATION_REPROCESS_RESULT_CONTRACT_ENABLED", "value": "false"},
         {"name": "PROMETHEUS_SIDECAR_PORT", "value": "9090"},
         {"name": "OMI_LLM_GATEWAY_URL", "value": "http://172.16.63.232"},
@@ -2509,6 +2514,7 @@ def test_cloud_run_state_rejects_old_secret_versions(tmp_path):
         {"name": "GOOGLE_CLOUD_PROJECT", "value": "based-hardware"},
         {"name": "OMI_CUSTOMER_DATA_PROJECT", "value": "based-hardware"},
         {"name": "OMI_FIRESTORE_DATA_PLANE_DATABASE_ID", "value": "omi-uc1"},
+        {"name": "STT_GPU_FLEET_OFF", "value": "true"},
         {"name": "TRANSLATION_CACHE_TTL", "value": "86400"},
         {"name": "TRANSLATION_NEGATIVE_CACHE_TTL", "value": "21600"},
         {"name": "VAD_CACHE_TTL_SECONDS", "value": "86400"},
@@ -2529,6 +2535,7 @@ def test_cloud_run_state_rejects_old_secret_versions(tmp_path):
         {"name": "GOOGLE_CLOUD_PROJECT", "value": "based-hardware"},
         {"name": "OMI_CUSTOMER_DATA_PROJECT", "value": "based-hardware"},
         {"name": "OMI_FIRESTORE_DATA_PLANE_DATABASE_ID", "value": "omi-uc1"},
+        {"name": "STT_GPU_FLEET_OFF", "value": "true"},
         {"name": "TRANSLATION_CACHE_TTL", "value": "86400"},
         {"name": "TRANSLATION_NEGATIVE_CACHE_TTL", "value": "21600"},
         {"name": "CONVERSATION_SMART_MERGE_FLATTEN_ENABLED", "value": "true"},
@@ -2733,7 +2740,7 @@ def test_backend_listen_chart_only_workflow_preserves_runtime_project(tmp_path):
     subprocess.run(
         [
             sys.executable,
-            str(ROOT.parent / '.github/scripts/listen_overlay_evidence.py'),
+            str(ROOT.parent / '.github/scripts/listen_helm_argv.py'),
             'argv',
             '--output',
             str(argv_file),
@@ -3103,7 +3110,7 @@ def test_x_connector_sync_job_workflow_is_listed_and_targets_job():
         'flags: ${{ steps.runtime-env.outputs.cloud_run_flags }} '
         '${{ steps.runtime-env.outputs.x_connector_sync_job_flags }}'
     ) in text
-    manifest = yaml.safe_load((ROOT / 'deploy/runtime_env.yaml').read_text(encoding='utf-8'))
+    manifest = _repo_manifest()
     for env_name in ('dev', 'prod'):
         assert (
             '.github/workflows/gcp_x_connector_sync_job.yml'
@@ -3504,78 +3511,6 @@ def test_batch_pipeline_namespace_is_absent_from_backend_sync_runtime_env(monkey
         assert all(entry['name'] != key for entry in rendered_env), environment
 
 
-def test_transcription_shadow_dev_scope_matches_generated_manifest_and_charts():
-    controls = {
-        'TRANSCRIPTION_SHADOW_ENABLED': 'true',
-        'TRANSCRIPTION_SHADOW_KILL_SWITCH': 'false',
-        'TRANSCRIPTION_SHADOW_PERCENT': '0',
-        'TRANSCRIPTION_SHADOW_DAILY_AUDIO_HOURS': '1',
-    }
-    dark = {
-        **controls,
-        'TRANSCRIPTION_SHADOW_ENABLED': 'false',
-        'TRANSCRIPTION_SHADOW_DAILY_AUDIO_HOURS': '0',
-    }
-    validator = load_validator()
-    manifest = validator._load_yaml(validator.DEFAULT_MANIFEST)
-    dev = validator._get_env_config(manifest, 'dev')
-    overlay = validator._load_yaml(ROOT / 'deploy/runtime_env/dev.overlay.yaml')['overlay']
-
-    for source in (dev, overlay):
-        for scope, expected in (('pusher', controls), ('backend-listen', dark)):
-            env = source['gke'][scope]['env']
-            assert {key: env[key]['value'] for key in controls} == expected
-        sync = source['cloud_run']['services']['backend-sync']['env']
-        assert {key: sync[key]['value'] for key in controls} == dark
-
-    for scope, expected in (('pusher', controls), ('backend-listen', dark)):
-        chart = (
-            ROOT / f'charts/{scope}/dev_omi_backend_listen_values.yaml'
-            if scope == 'backend-listen'
-            else ROOT / 'charts/pusher/dev_omi_pusher_values.yaml'
-        )
-        entries = parse_env_entries(chart.read_text(encoding='utf-8'))
-        assert {key: entries[key].value for key in controls} == expected
-
-
-def test_transcription_shadow_prod_scope_matches_generated_manifest_overlay_and_chart():
-    stages = json.loads((ROOT.parent / 'config/diarization-cohort-stages.json').read_text())
-    controls = stages['A']
-    validator = load_validator()
-    manifest = validator._load_yaml(validator.DEFAULT_MANIFEST)
-    prod = validator._get_env_config(manifest, 'prod')
-    overlay = validator._load_yaml(ROOT / 'deploy/runtime_env/prod.overlay.yaml')['overlay']
-    selected = {}
-    for source in (prod, overlay):
-        pusher = source['gke']['pusher']['env']
-        selected = {key: pusher[key]['value'] for key in controls}
-        assert selected in stages.values()
-        for scope, env in _manifest_env_blocks(source):
-            if scope in (
-                'gke/pusher',
-                'cloud_run/backend',
-                'cloud_run/backend-sync',
-                'cloud_run/backend-sync-backfill',
-            ):
-                expected = {
-                    key: value
-                    for key, value in selected.items()
-                    if not (scope.startswith('cloud_run/') and key.endswith('_UID_ALLOWLIST'))
-                }
-                assert {key: env[key]['value'] for key in expected} == expected, scope
-                if scope.startswith('cloud_run/'):
-                    assert all(key not in env for key in controls if key.endswith('_UID_ALLOWLIST')), scope
-            else:
-                assert all(key not in env for key in controls), scope
-
-    pusher_chart = ROOT / 'charts/pusher/prod_omi_pusher_values.yaml'
-    pusher_entries = parse_env_entries(pusher_chart.read_text(encoding='utf-8'))
-    assert {key: pusher_entries[key].value for key in controls} == selected
-    listen_chart = ROOT / 'charts/backend-listen/prod_omi_backend_listen_values.yaml'
-    listen_entries = parse_env_entries(listen_chart.read_text(encoding='utf-8'))
-    assert all(key not in listen_entries for key in controls)
-
-
 def _manifest_env_blocks(env_config: dict) -> list[tuple[str, dict]]:
     blocks: list[tuple[str, dict]] = []
     for name, service in (env_config.get('gke') or {}).items():
@@ -3741,6 +3676,35 @@ def test_prod_capture_mark_token_is_only_on_cloud_run_backend():
             assert 'POSTHOG_CAPTURE_MARK_TOKEN' not in env, scope
 
 
+def test_prod_experiment_capture_token_is_only_on_backend_and_notifications_job():
+    """Both yearly decline senders need experiment capture. Global product capture stays off."""
+    validator = load_validator()
+    manifest = validator._load_yaml(validator.DEFAULT_MANIFEST)
+    prod = manifest['environments']['prod']
+    job_env = prod['cloud_run']['jobs']['notifications-job']['env']
+    job_secrets = prod['cloud_run']['jobs']['notifications-job'].get('secrets') or {}
+    token = prod['gke']['backend-listen']['env']['POSTHOG_PRODUCT_CAPTURE_TOKEN']['value']
+    assert job_env['POSTHOG_EXPERIMENT_CAPTURE_TOKEN'] == {'value': token, 'category': 'telemetry'}
+    service = prod['cloud_run']['services']['backend']
+    assert service['env']['POSTHOG_EXPERIMENT_CAPTURE_TOKEN'] == job_env['POSTHOG_EXPERIMENT_CAPTURE_TOKEN']
+    for name in ('POSTHOG_PRODUCT_CAPTURE_TOKEN', 'POSTHOG_PROJECT_API_KEY', 'POSTHOG_API_KEY'):
+        assert name not in service['env'] and name not in (service.get('secrets') or {}), name
+    for name in ('POSTHOG_PRODUCT_CAPTURE_TOKEN', 'POSTHOG_PROJECT_API_KEY', 'POSTHOG_API_KEY'):
+        assert name not in job_env and name not in job_secrets, name
+    assert job_env['OMI_FLAGS_FIRESTORE_PROJECT']['value'] == 'based-hardware'
+    assert job_env['OMI_FLAGS_FIRESTORE_DATABASE']['value'] == 'omi-flags'
+    assert job_env['FIRST_WEEK_SILENCE_PUSH_MODE']['value'] == 'on'
+    assert job_env['SKIP_DAY_SILENCE_PUSH_MODE']['value'] == 'on'
+
+    classification = json.loads((ROOT.parent / 'config/deployment-setting-classification.json').read_text())
+    assert 'POSTHOG_EXPERIMENT_CAPTURE_TOKEN' in classification['kinds']['config']
+    assert 'POSTHOG_EXPERIMENT_CAPTURE_TOKEN' not in classification['kinds']['secret']
+
+    for scope, env in _manifest_env_blocks(prod):
+        if scope not in ('cloud_run/jobs/notifications-job', 'cloud_run/backend'):
+            assert 'POSTHOG_EXPERIMENT_CAPTURE_TOKEN' not in env, scope
+
+
 def test_prod_product_capture_token_is_scoped_to_gke_listen_and_pusher():
     validator = load_validator()
     manifest = validator._load_yaml(validator.DEFAULT_MANIFEST)
@@ -3814,15 +3778,74 @@ def test_proactivity_v2_posthog_token_is_required_only_off_the_omi_flag_store():
     assert [error.scope for error in errors] == ['prod/llm_gateway']
 
 
+def _gateway_chart_check(stage, env_config, chart_root=None):
+    from scripts.runtime_env_validation import manifest as manifest_validation
+
+    check = manifest_validation._validate_llm_gateway_chart_env  # pyright: ignore[reportPrivateUsage]
+    return check(stage, env_config) if chart_root is None else check(stage, env_config, chart_root=chart_root)
+
+
+@pytest.mark.parametrize('stage', ['dev', 'prod'])
+def test_every_manifest_gateway_env_key_is_rendered_by_the_gateway_chart(stage):
+    # SCA-6906: the gateway chart is hand-maintained and is all Helm deploys. A key the manifest
+    # declares under llm_gateway.env but the chart omits never reaches the gateway.
+    validator = load_validator()
+    env_config = validator._get_env_config(validator._load_yaml(validator.DEFAULT_MANIFEST), stage)
+    assert env_config['llm_gateway']['env']
+    assert _gateway_chart_check(stage, env_config) == []
+
+
+@pytest.mark.parametrize('stage', ['dev', 'prod'])
+def test_gateway_chart_drift_fails_for_each_missing_manifest_key(stage, tmp_path):
+    validator = load_validator()
+    env_config = validator._get_env_config(validator._load_yaml(validator.DEFAULT_MANIFEST), stage)
+    relative = Path(f'backend/charts/llm-gateway/{stage}_omi_llm_gateway_values.yaml')
+    values = yaml.safe_load((ROOT.parent / relative).read_text())
+    (tmp_path / relative).parent.mkdir(parents=True)
+    for name in env_config['llm_gateway']['env']:
+        drifted = copy.deepcopy(values)
+        drifted['env'] = [entry for entry in drifted['env'] if entry['name'] != name]
+        write_yaml(tmp_path / relative, drifted)
+        errors = _gateway_chart_check(stage, env_config, chart_root=tmp_path)
+        assert [(error.scope, error.message) for error in errors] == [(f'{stage}/llm_gateway', f'missing env {name}')]
+
+
+@pytest.mark.parametrize(
+    'name,entry,message',
+    [
+        ('LLM_GATEWAY_BACKGROUND_OUTLINE_FLEX', {'value': 'off'}, 'value mismatch'),
+        (
+            'PROACTIVITY_REDIS_PASSWORD',
+            {'valueFrom': {'secretKeyRef': {'name': 'other', 'key': 'X'}}},
+            'secret mismatch',
+        ),
+        (
+            'PROACTIVITY_REDIS_HOST',
+            {'valueFrom': {'configMapKeyRef': {'name': 'prod-omi-backend-config', 'key': 'OTHER'}}},
+            'ConfigMap mismatch',
+        ),
+        ('PROACTIVITY_REDIS_HOST', {'value': '10.0.0.1'}, 'ConfigMap mismatch'),
+    ],
+)
+def test_gateway_chart_rejects_a_different_binding_for_a_manifest_key(tmp_path, name, entry, message):
+    validator = load_validator()
+    env_config = validator._get_env_config(validator._load_yaml(validator.DEFAULT_MANIFEST), 'prod')
+    relative = Path('backend/charts/llm-gateway/prod_omi_llm_gateway_values.yaml')
+    values = yaml.safe_load((ROOT.parent / relative).read_text())
+    values['env'] = [{'name': name, **entry} if item['name'] == name else item for item in values['env']]
+    (tmp_path / relative).parent.mkdir(parents=True)
+    write_yaml(tmp_path / relative, values)
+    errors = _gateway_chart_check('prod', env_config, chart_root=tmp_path)
+    assert len(errors) == 1 and errors[0].scope == 'prod/llm_gateway'
+    assert name in errors[0].message and message in errors[0].message
+
+
 def test_guarded_long_recovery_stays_disabled_and_hours_are_inert():
-    manifest = yaml.safe_load((ROOT / 'deploy/runtime_env.yaml').read_text())
+    manifest = _repo_manifest()
     for stage in ('dev', 'prod'):
         services = manifest['environments'][stage]['cloud_run']['services']
         cap = 'BATCH_PIPELINE_GUARDED_LONG_RECOVERY_MAX_SECONDS'
-        # SCA-3120: the prod projection pump derives integration's env (serving is off there).
-        assert {name for name, service in services.items() if cap in service.get('env', {})} == (
-            {'backend-integration', 'backend-projection-pump'} if stage == 'prod' else {'backend-integration'}
-        )
+        assert {name for name, service in services.items() if cap in service.get('env', {})} == {'backend-integration'}
         assert services['backend-integration']['env'][cap] == {
             'value': '0',
             'category': 'ops_kill',
@@ -3852,7 +3875,7 @@ def test_prod_sync_backfill_lookback_is_sixty_days_and_no_release_reach_undercut
     # hold back what admission accepted, on any prod surface (Cloud Run services and
     # jobs, GKE). This covers the env seed only: the effective reach lives on the
     # Firestore gate row, whose code floor is MIN_REACH_SECONDS (30 days).
-    manifest = yaml.safe_load((ROOT / 'deploy/runtime_env.yaml').read_text())
+    manifest = _repo_manifest()
     prod = manifest['environments']['prod']
     services = prod['cloud_run']['services']
     lookback = 60 * 86400
@@ -3870,7 +3893,7 @@ def test_prod_unlimited_backfill_day_cap_is_on_at_24_hours_on_every_declaring_su
     # image's behaviour (44d0a4f runs it 'false', and listen also admits sync backfill uploads, so listen
     # admission stays uncapped as it is today). Turning listen on is its own config
     # change after that roll (Shipping ruling 2026-11-21 13:25Z). Remove this exception then.
-    manifest = yaml.safe_load((ROOT / 'deploy/runtime_env.yaml').read_text())
+    manifest = _repo_manifest()
     listen = manifest['environments']['prod']['gke']['backend-listen']['env']
     assert listen['UNLIMITED_V2_BACKFILL_HOURS_CAP_ENABLED']['value'] == 'false'
     assert listen['UNLIMITED_V2_BACKFILL_HOURS_CAP_HOURS']['value'] == '24'
@@ -3891,7 +3914,7 @@ def test_prod_unlimited_backfill_day_cap_is_on_at_24_hours_on_every_declaring_su
         environment = manifest['environments'][stage]
         enabled = list(_settings_named(environment, 'UNLIMITED_V2_BACKFILL_HOURS_CAP_ENABLED'))
         hours = list(_settings_named(environment, 'UNLIMITED_V2_BACKFILL_HOURS_CAP_HOURS'))
-        assert len(enabled) == len(hours) >= 5
+        assert len(enabled) == len(hours) >= 4  # prod: backend, sync, sync-backfill, integration
         assert {setting['value'] for setting in enabled} == {expected}
         assert {setting['value'] for setting in hours} == {'24'}
     services = manifest['environments']['prod']['cloud_run']['services']
@@ -3905,11 +3928,28 @@ def read_lever_sources():
     return read_lever_manifest.collect_sources()
 
 
-def test_generated_read_lever_manifest_is_current_and_records_unresolved_sources():
-    generated = read_lever_manifest.build_manifest()
+@pytest.fixture(scope='module')
+def committed_evidence_day(read_lever_sources):
+    """Earliest committed lever expiry, so the unit suite never reads the wall clock.
+
+    Every committed entry sits inside the 0..7-day window on this day exactly when the entries span at
+    most 7 days, so the structural check stays. The live window is enforced by
+    `generate_read_lever_manifest.py --check` at renewal, not by every PR on the day the dates lapse.
+    """
+    policy, _, _ = read_lever_sources
+    return min(
+        (
+            date.fromisoformat(entry['expires'])
+            for entries in policy['lever_expiry'].values()
+            for entry in entries.values()
+        ),
+        default=date(2026, 11, 11),
+    )
+
+
+def test_generated_read_lever_manifest_is_current_and_records_unresolved_sources(committed_evidence_day):
+    generated = read_lever_manifest.build_manifest(today=committed_evidence_day)
     assert json.loads(read_lever_manifest.OUTPUT.read_text()) == generated
-    assert read_lever_manifest.DEFAULT_PERCENTAGES['bpp_late_erasure_execute'] == 0
-    assert all(surface['effective']['bpp_late_erasure_execute'] == 0 for surface in generated['surfaces'].values())
     notes = '\n'.join(generated['notes'])
     assert 'RESOLVED: prod chart-vs-CR batch_timeliness_leader is 100' in notes
     assert 'UNRESOLVED: README-vs-base triple' in notes
@@ -3941,7 +3981,9 @@ def test_generated_read_lever_manifest_is_current_and_records_unresolved_sources
 
 @pytest.mark.parametrize('lever', ['memory_list_index_window', 'people_scan_dedupe', 'finjob_candidate_queries', 'all'])
 @pytest.mark.parametrize('source', ['readme', 'base'])
-def test_read_lever_manifest_rejects_silently_resolved_readme_discrepancy(tmp_path, lever, source):
+def test_read_lever_manifest_rejects_silently_resolved_readme_discrepancy(
+    tmp_path, lever, source, committed_evidence_day
+):
     levers = read_lever_manifest.README_TRAIN_LEVERS if lever == 'all' else (lever,)
     kwargs = {}
     if source == 'readme':
@@ -3960,10 +4002,10 @@ def test_read_lever_manifest_rejects_silently_resolved_readme_discrepancy(tmp_pa
     # Real file extraction must detect resolution from either source, including
     # partial resolution of the triple, even though the unchanged note remains.
     with pytest.raises(ValueError, match='README and base now agree.*stale UNRESOLVED'):
-        read_lever_manifest.build_manifest(today=date(2026, 11, 11), **kwargs)
+        read_lever_manifest.build_manifest(today=committed_evidence_day, **kwargs)
 
 
-def test_read_lever_manifest_rejects_missing_note_while_readme_disagrees(monkeypatch):
+def test_read_lever_manifest_rejects_missing_note_while_readme_disagrees(monkeypatch, committed_evidence_day):
     notes = [
         note
         for note in read_lever_manifest.UNRESOLVED_NOTES
@@ -3971,29 +4013,31 @@ def test_read_lever_manifest_rejects_missing_note_while_readme_disagrees(monkeyp
     ]
     monkeypatch.setattr(read_lever_manifest, 'UNRESOLVED_NOTES', notes)
     with pytest.raises(ValueError, match='source disagreement requires its UNRESOLVED note'):
-        read_lever_manifest.build_manifest(today=date(2026, 11, 11))
+        read_lever_manifest.build_manifest(today=committed_evidence_day)
 
 
 @pytest.mark.parametrize('lever', ['memory_list_index_window', 'people_scan_dedupe', 'finjob_candidate_queries'])
 @pytest.mark.parametrize('mutation', ['missing', 'duplicate'])
-def test_read_lever_readme_comparison_rejects_missing_or_ambiguous_claims(tmp_path, lever, mutation):
+def test_read_lever_readme_comparison_rejects_missing_or_ambiguous_claims(
+    tmp_path, lever, mutation, committed_evidence_day
+):
     target = tmp_path / 'README.md'
     text = (ROOT / 'deploy/runtime_env/README.md').read_text()
     claim = f'`{lever}:0`'
     text = text.replace(claim, lever if mutation == 'missing' else f'{claim} {claim}')
     target.write_text(text)
     with pytest.raises(ValueError, match=f'exactly one historical train claim for {lever}'):
-        read_lever_manifest.build_manifest(today=date(2026, 11, 11), readme_path=target)
+        read_lever_manifest.build_manifest(today=committed_evidence_day, readme_path=target)
 
 
-def test_read_lever_evidence_metadata_lives_only_in_generator(read_lever_sources):
+def test_read_lever_evidence_metadata_lives_only_in_generator(read_lever_sources, committed_evidence_day):
     base = read_lever_manifest.composer._load_yaml(read_lever_manifest.composer.DEFAULT_BASE)
     assert set(base[read_lever_manifest.POLICY_KEY]) == {'lever_expiry'}
     policy, _, _ = read_lever_sources
     assert policy['reviewed_inheritance'] == read_lever_manifest.REVIEWED_INHERITANCE
     assert policy['unresolved_notes'] == read_lever_manifest.UNRESOLVED_NOTES
     # This inspects current source metadata; fixed-date expiry boundary cases are separate below.
-    generated = read_lever_manifest.build_manifest()
+    generated = read_lever_manifest.build_manifest(today=committed_evidence_day)
     assert generated['notes'] == [*read_lever_manifest.RESOLVED_NOTES, *read_lever_manifest.UNRESOLVED_NOTES]
     for surface, annotation in read_lever_manifest.REVIEWED_INHERITANCE.items():
         assert generated['surfaces'][surface]['inheritance'] == annotation
@@ -4166,17 +4210,13 @@ def test_read_lever_unknown_declaration_is_rejected_from_actual_source_files(tmp
 
 @pytest.mark.parametrize('environment', ['dev', 'prod'])
 def test_allowance_intake_parking_is_bound_only_to_upload_roles(environment, monkeypatch):
-    config = yaml.safe_load((ROOT / 'deploy/runtime_env.yaml').read_text())['environments'][environment]
+    config = _repo_manifest()['environments'][environment]
     state = render_cloud_run_state(config, monkeypatch)
     rendered = {
         service: [entry['value'] for entry in target['env'] if entry['name'] == 'BATCH_ALLOWANCE_INTAKE_PARK_ENABLED']
         for service, target in state['services'].items()
     }
-    expected = dict(ALLOWANCE_INTAKE_PARK_BY_SERVICE)
-    if environment == 'prod':
-        # SCA-3120: the projection pump derives integration's env; it takes no uploads (internal ingress).
-        expected['backend-projection-pump'] = ALLOWANCE_INTAKE_PARK_BY_SERVICE['backend-integration']
-    assert rendered == {service: [value] for service, value in expected.items()}
+    assert rendered == {service: [value] for service, value in ALLOWANCE_INTAKE_PARK_BY_SERVICE.items()}
 
 
 @pytest.mark.parametrize('environment', ['dev', 'prod'])
@@ -4184,24 +4224,22 @@ def test_legacy_period_billing_is_declared_off_on_every_reader(environment, monk
     """SCA-6157 (#26997) merges dark: the code default is on, so every reading role pins 'off'.
 
     backend-sync serves the GPU admission RPC; backend-integration serves provider STT, recovery,
-    the allowance-hold release and projection; the pump derives integration's env. backend and
-    backend-sync-backfill mount the same routers, so they are pinned too.
+    the allowance-hold release and projection. backend and backend-sync-backfill mount the same
+    routers, so they are pinned too.
     """
-    config = yaml.safe_load((ROOT / 'deploy/runtime_env.yaml').read_text())['environments'][environment]
+    config = _repo_manifest()['environments'][environment]
     state = render_cloud_run_state(config, monkeypatch)
     rendered = {
         service: [entry['value'] for entry in target['env'] if entry['name'] == 'BATCH_ALLOWANCE_LEGACY_PERIOD_ENABLED']
         for service, target in state['services'].items()
     }
     assert set(rendered) >= {'backend', 'backend-sync', 'backend-sync-backfill', 'backend-integration'}
-    if environment == 'prod':
-        assert 'backend-projection-pump' in rendered
     assert rendered == {service: ['off'] for service in rendered}
 
 
 @pytest.mark.parametrize('environment', ['dev', 'prod'])
 def test_post_seal_controls_are_rendered_on_every_cpu_reader(environment):
-    config = yaml.safe_load((ROOT / 'deploy/runtime_env.yaml').read_text())['environments'][environment]
+    config = _repo_manifest()['environments'][environment]
     renderer = runpy.run_path(str(RENDERER_SCRIPT), run_name='record_latency_renderer')
     flags = [
         'RECORD_FRESH_MERGE_ENABLED',
@@ -4210,8 +4248,7 @@ def test_post_seal_controls_are_rendered_on_every_cpu_reader(environment):
         'RECORD_SEAL_WAKE_PRESERVED_ENABLED',
     ]
     hosts = [config['gke']['backend-listen'], *config['cloud_run']['services'].values()]
-    # SCA-3120: prod adds the derived projection pump as a sixth reader.
-    assert len(hosts) == (6 if environment == 'prod' else 5)
+    assert len(hosts) == 5
     for host in hosts:
         for key in flags:
             value = 'false' if key in {'RECORD_FRESH_MERGE_ENABLED', 'RECORD_NOTES_EAGER_ENABLED'} else 'true'
@@ -4221,7 +4258,7 @@ def test_post_seal_controls_are_rendered_on_every_cpu_reader(environment):
 
 @pytest.mark.parametrize('env', ['dev', 'prod'])
 def test_home_transcription_queue_hold_is_pinned_on_every_existing_host(env):
-    manifest = yaml.safe_load((ROOT / 'deploy/runtime_env.yaml').read_text())
+    manifest = _repo_manifest()
     config = manifest['environments'][env]
     targets = [
         config['gke']['backend-listen'],
@@ -4243,7 +4280,7 @@ def test_home_transcription_queue_hold_is_pinned_on_every_existing_host(env):
 
 @pytest.mark.parametrize('environment', ['dev', 'prod'])
 def test_quality_push_switches_are_bound_on_every_owning_backend_host(environment):
-    config = yaml.safe_load((ROOT / 'deploy/runtime_env.yaml').read_text())['environments'][environment]
+    config = _repo_manifest()['environments'][environment]
     expected = {'value': 'true', 'category': 'ops_kill'}
     assert config['gke']['pusher']['env']['PUSHER_RECORD_SEAL_PENDING_RETRY_BOUND_ENABLED'] == expected
     renderer = runpy.run_path(str(RENDERER_SCRIPT), run_name='quality_push_switch_renderer')
@@ -4290,7 +4327,7 @@ def _assert_record_close_listener_bindings(config):
 
 @pytest.mark.parametrize('environment', ['dev', 'prod'])
 def test_record_close_notify_bound_on_all_listener_hosts(environment):
-    config = yaml.safe_load((ROOT / 'deploy/runtime_env.yaml').read_text())['environments'][environment]
+    config = _repo_manifest()['environments'][environment]
     _assert_record_close_listener_bindings(config)
     classification = json.loads((ROOT.parent / 'config/deployment-setting-classification.json').read_text())
     assert 'PUSHER_RECORD_CLOSE_NOTIFY_ENABLED' in classification['kinds']['config']
@@ -4343,10 +4380,9 @@ def test_cloud_run_runtime_rejects_missing_listener_close_binding(
 
 @pytest.mark.parametrize(('environment', 'enabled'), [('dev', 'false'), ('prod', 'true')])
 def test_future_capture_clamp_respects_backend_and_backfill_preservation_pins(environment, enabled):
-    config = yaml.safe_load((ROOT / 'deploy/runtime_env.yaml').read_text())['environments'][environment]
+    config = _repo_manifest()['environments'][environment]
     hosts = {'backend-listen': config['gke']['backend-listen'], **config['cloud_run']['services']}
-    # SCA-3120: prod adds the derived projection pump as a sixth reader.
-    assert len(hosts) == (6 if environment == 'prod' else 5)
+    assert len(hosts) == 5
     renderer = runpy.run_path(str(RENDERER_SCRIPT), run_name='future_capture_staged_renderer')
     for name, host in hosts.items():
         # SCA-3555: backend keeps the live value until its SCA-3501 activation step.
@@ -4427,8 +4463,8 @@ def _listen_drift_manifest(validator, monkeypatch):
     return validator._get_env_config(manifest, 'prod')
 
 
-def test_pump_only_run_skips_listen_drift_but_checks_pump_drift(tmp_path, monkeypatch):
-    """SCA-3318: a pump-only selector scopes drift to the pump; 'all' still checks listen."""
+def test_every_selector_checks_listen_drift(tmp_path, monkeypatch):
+    """A Cloud Run selector never skips the GKE listen drift check."""
     validator = load_validator()
     config = _listen_drift_manifest(validator, monkeypatch)
     state = render_cloud_run_state(config, monkeypatch)
@@ -4438,15 +4474,30 @@ def test_pump_only_run_skips_listen_drift_but_checks_pump_drift(tmp_path, monkey
     def errors(service):
         return validator.validate_runtime_env(env='prod', cloud_run_state_path=path, cloud_run_service=service)
 
-    pump_only = errors('backend-projection-pump')
-    assert pump_only == [], [(e.scope, e.message) for e in pump_only]
     assert any(e.scope == 'gke/backend-listen' for e in errors('all'))
     assert any(e.scope == 'gke/backend-listen' for e in errors('backend-integration'))
 
-    pump_env = state['services']['backend-projection-pump']['env']
-    entry = next(e for e in pump_env if e.get('value') in ('true', 'false'))
-    entry['value'] = 'drifted'
-    path.write_text(json.dumps(state))
-    drifted = errors('backend-projection-pump')
-    assert drifted and all('gke/' not in e.scope for e in drifted), [(e.scope, e.message) for e in drifted]
-    assert any('backend-projection-pump' in e.scope for e in drifted), [(e.scope, e.message) for e in drifted]
+
+def test_dev_backend_and_desktop_backend_forbid_firebase_signer_service_account():
+    """Dev OAuth routes through api.omi.me (prod); dev services must not declare or retain a prod custom-token signer."""
+    validator = load_validator()
+    manifest = validator._load_yaml(validator.DEFAULT_MANIFEST)
+    dev_backend = manifest['environments']['dev']['cloud_run']['services']['backend']
+    prod_backend = manifest['environments']['prod']['cloud_run']['services']['backend']
+
+    assert 'FIREBASE_SIGNER_SERVICE_ACCOUNT' not in (dev_backend.get('env') or {})
+    assert 'FIREBASE_SIGNER_SERVICE_ACCOUNT' in (dev_backend.get('forbidden_env') or [])
+    from scripts.runtime_env_validation.common import _remove_env_extra
+
+    assert ',FIREBASE_SIGNER_SERVICE_ACCOUNT' in _remove_env_extra('backend', dev_backend)
+    assert (
+        prod_backend['env']['FIREBASE_SIGNER_SERVICE_ACCOUNT']['value']
+        == 'backend-runtime@based-hardware.iam.gserviceaccount.com'
+    )
+
+    desktop_dev_workflow = (ROOT.parent / '.github/workflows/desktop_backend_auto_dev.yml').read_text(encoding='utf-8')
+    assert 'FIREBASE_SIGNER_SERVICE_ACCOUNT=dev-auth-token-signer@' not in desktop_dev_workflow
+    assert (
+        'FIREBASE_SIGNER_SERVICE_ACCOUNT,' in desktop_dev_workflow
+        or ',FIREBASE_SIGNER_SERVICE_ACCOUNT' in desktop_dev_workflow
+    )

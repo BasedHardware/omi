@@ -1,0 +1,135 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-01-02T03:04:05Z",
+    "firestore": {
+      "plugins_data/app-uid-test-w1": {
+        "fields": {
+          "approved": {
+            "booleanValue": true
+          },
+          "author": {
+            "stringValue": "Test Author"
+          },
+          "capabilities": {
+            "arrayValue": {
+              "values": [
+                {
+                  "stringValue": "chat"
+                }
+              ]
+            }
+          },
+          "category": {
+            "stringValue": "productivity"
+          },
+          "deleted": {
+            "booleanValue": false
+          },
+          "description": {
+            "stringValue": "Organize notes"
+          },
+          "id": {
+            "stringValue": "app-uid-test-w1"
+          },
+          "image": {
+            "stringValue": "https://example.test/notes.png"
+          },
+          "is_popular": {
+            "booleanValue": true
+          },
+          "name": {
+            "stringValue": "Field Notes"
+          },
+          "private": {
+            "booleanValue": false
+          },
+          "uid": {
+            "stringValue": "uid-test-creator"
+          }
+        }
+      }
+    },
+    "id_seed": 7,
+    "providers": [],
+    "redis": {
+      "cache:public_approved_apps:v3:zlib": "[{\"id\":\"app-uid-test-w1\",\"name\":\"Field Notes\",\"uid\":\"uid-test-creator\",\"private\":false,\"approved\":true,\"deleted\":false,\"is_popular\":true,\"category\":\"productivity\",\"author\":\"Test Author\",\"description\":\"Organize notes\",\"image\":\"https://example.test/notes.png\",\"capabilities\":[\"chat\"]}]"
+    }
+  },
+  "id": "wave9-appscatalog-approved",
+  "normalize": [],
+  "python": {
+    "commit": "483c30ee4c3f919e8d36f4c632aa348c1e11b6ab",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "wave9-appscatalog.approved"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": [
+      {
+        "approved": true,
+        "author": "Test Author",
+        "capabilities": [
+          "chat"
+        ],
+        "category": "productivity",
+        "chat_tools": [],
+        "connected_accounts": [],
+        "created_at": null,
+        "description": "Organize notes",
+        "disabled": false,
+        "disabled_at": null,
+        "disabled_error": null,
+        "disabled_reason": null,
+        "enabled": false,
+        "external_integration": null,
+        "id": "app-uid-test-w1",
+        "image": "https://example.test/notes.png",
+        "installs": 0,
+        "is_influencer": false,
+        "is_paid": false,
+        "is_popular": true,
+        "is_user_paid": false,
+        "name": "Field Notes",
+        "official": false,
+        "payment_link": null,
+        "payment_plan": null,
+        "price": 0.0,
+        "private": false,
+        "proactive_notification": null,
+        "rating_avg": 0.0,
+        "rating_count": 0,
+        "score": null,
+        "source_code_url": null,
+        "status": "approved",
+        "thumbnail_urls": [],
+        "thumbnails": [],
+        "trigger_workflow_memories": true,
+        "uid": "uid-test-creator",
+        "username": null
+      }
+    ],
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 2,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 200
+  },
+  "unit": "wave9-appscatalog",
+  "when": {
+    "headers": [],
+    "method": "GET",
+    "path": "/v1/approved-apps",
+    "query": []
+  }
+}

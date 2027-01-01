@@ -232,10 +232,15 @@ class FinalPassRetries:
             raise ValueError('retry_counter_snapshot_incomplete')
         return counts
 
-    def due(self, *, now, limit=100):
+    def due(self, *, now, limit=100, after=None):
         # A single-field range uses Firestore's automatic index. Reported
         # terminal receipts have no repair_after and cannot pin discovery.
-        return list(self._collection().where('repair_after', '<=', now).order_by('repair_after').limit(limit).stream())
+        # ``after`` is the last row's ``(repair_after, id)``: the page continues behind it (SCA-7909).
+        query = self._collection().where('repair_after', '<=', now).order_by('repair_after')
+        if after is not None:
+            # The implicit order of a single inequality, made explicit for the cursor: no new index.
+            query = query.order_by('__name__').start_after({'repair_after': after[0], '__name__': after[1]})
+        return list(query.limit(limit).stream())
 
     def repair(self, key, token, *, now, wake_exists=False):
         def rearm(old):

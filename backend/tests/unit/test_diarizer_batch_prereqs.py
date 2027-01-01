@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 import yaml
 from scripts import runtime_image_contracts as images
+from scripts.diff_prod_adapter import HELD_BACK_RULE_NAMES
 
 ROOT = Path(__file__).resolve().parents[3]
 CHART = ROOT / 'backend/charts/diarizer'
@@ -103,7 +104,11 @@ def test_hpa_metric_has_scrape_resource_labels_and_busiest_pod_adapter_mapping()
     rules = yaml.safe_load((monitoring / 'prometheus-adapter/prod_omi_prometheus_adapter.yaml').read_text())['rules'][
         'external'
     ]
-    rule = next(r for r in rules if r['name']['as'] == hpa_metric['external']['metric']['name'])
+    metric_name = hpa_metric['external']['metric']['name']
+    rule = next((r for r in rules if r['name']['as'] == metric_name), None)
+    if rule is None:
+        assert metric_name in HELD_BACK_RULE_NAMES, f'No production adapter rule for {metric_name}'
+        return
     assert rule['resources']['overrides'] == {'namespace': {'resource': 'namespace'}}
     assert 'job="diarizer-batch-metrics"' in rule['seriesQuery'] and 'pod!=""' in rule['seriesQuery']
     assert '<<.LabelMatchers>>' in rule['metricsQuery'] and 'max by (namespace)' in rule['metricsQuery']

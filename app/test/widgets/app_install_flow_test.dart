@@ -114,6 +114,7 @@ void main() {
     WidgetTester tester,
     App app, {
     Future<(bool, String)> Function(String)? enableApp,
+    Future<(bool, String)> Function(String, {required String accessReview})? renewAccess,
     Future<Map<String, dynamic>?> Function(String)? appDetailsLoader,
     Future<ApiResult<AppSetupStatus>> Function(String?)? setupChecker,
     AppProvider? appProvider,
@@ -134,6 +135,7 @@ void main() {
           home: AppDetailPage(
             app: app,
             preventAutoOpenHomePage: true,
+            renewAccess: renewAccess ?? enableAppServer,
             enableApp: enableApp ?? (_) async => (false, ''),
             appDetailsLoader: appDetailsLoader ?? (_) async => null,
             setupChecker: setupChecker ?? (_) async => const ApiSuccess(AppSetupStatus.pending),
@@ -146,6 +148,53 @@ void main() {
     );
     await tester.pump();
   }
+
+  for (final accept in [false, true]) {
+    testWidgets('opening an installed app renews only after confirmation (accept $accept)', (tester) async {
+      final digest = 'a' * 64;
+      final review = '["action:read_tasks", "capability:chat", "chat_tool:$digest", "chat_tool:${'b' * 64}"]';
+      final fresh = _app(enabled: true)
+        ..accessReview = review
+        ..chatTools = [
+          ChatTool(name: 'send_message', description: '', endpoint: 'https://example.com/send'),
+          ChatTool(name: 'list_tasks', description: '', endpoint: 'https://example.com/tasks'),
+        ];
+      final requests = <String>[];
+      await pumpDetail(
+        tester,
+        _app(enabled: true),
+        detailReader: (_) async => fresh,
+        renewAccess: (id, {required accessReview}) async {
+          requests.add(accessReview);
+          return (true, '');
+        },
+      );
+      await settle(tester);
+      expect(find.textContaining('Read Tasks'), findsOneWidget);
+      expect(find.textContaining('Chat Features: Send Message, List Tasks'), findsOneWidget);
+      expect(find.textContaining(digest), findsNothing);
+      expect(find.textContaining('example.com'), findsNothing);
+      expect(requests, isEmpty);
+      await tester.tap(find.text(accept ? 'Enable' : 'Cancel').last);
+      await settle(tester);
+      expect(requests, accept ? [review] : isEmpty);
+      expect(fresh.enabled, isTrue);
+      expect(fresh.accessReview, accept ? null : review);
+    });
+  }
+
+  testWidgets('renewal hides opaque keys and endpoints for blank and missing tool names', (tester) async {
+    final fresh = _app(enabled: true)
+      ..accessReview = '["chat_tool:opaque1","chat_tool:opaque2"]'
+      ..chatTools = [ChatTool(name: '  ', description: '', endpoint: 'https://example.com/private')];
+    await pumpDetail(tester, _app(enabled: true), detailReader: (_) async => fresh);
+    await settle(tester);
+    expect(find.textContaining('Chat Features: Unknown, Unknown'), findsOneWidget);
+    expect(find.textContaining('opaque'), findsNothing);
+    expect(find.textContaining('example.com'), findsNothing);
+    await tester.tap(find.text('Cancel').last);
+    await settle(tester);
+  });
 
   testWidgets('a failed auto-install after setup shows the backend reason and clears loading', (tester) async {
     var enableCalls = 0;
@@ -525,6 +574,54 @@ void main() {
       await tester.tap(find.text('Connect pCloud'));
       await settle(tester);
       expect(launches, 0);
+    });
+
+    testWidgets('opening the page checks setup with the fresh grant, never the catalog URL', (tester) async {
+      App at(String token) => _app(external: true, setupCompletedUrl: 'https://plugin.test/done$token');
+      final provider = _FakeAppProvider(at(''))..load = () async => at('?omi_token=fresh');
+      final checked = <String?>[];
+      await pumpDetail(tester, at(''), appProvider: provider, setupChecker: (url) async {
+        checked.add(url);
+        return const ApiSuccess(AppSetupStatus.completed);
+      });
+      await settle(tester);
+      expect(checked, ['https://plugin.test/done?omi_token=fresh']);
+    });
+
+    testWidgets('a check started before details load does not swallow the fresh one', (tester) async {
+      App at(String token) => _app(external: true, setupCompletedUrl: 'https://plugin.test/done$token');
+      final details = Completer<App?>();
+      final stale = Completer<ApiResult<AppSetupStatus>>();
+      final provider = _FakeAppProvider(at(''))..load = () => details.future;
+      final checked = <String?>[];
+      await pumpDetail(tester, at(''), appProvider: provider, setupChecker: (url) {
+        checked.add(url);
+        return url!.contains('omi_token') ? Future.value(const ApiSuccess(AppSetupStatus.completed)) : stale.future;
+      });
+      await settle(tester);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await settle(tester);
+      expect(checked, ['https://plugin.test/done']);
+      details.complete(at('?omi_token=fresh'));
+      await settle(tester);
+      expect(checked, ['https://plugin.test/done', 'https://plugin.test/done?omi_token=fresh']);
+      stale.complete(const ApiSuccess(AppSetupStatus.pending));
+      await settle(tester);
+      final owner = tester.state(find.byType(AppDetailPage)) as dynamic;
+      expect(owner.setupCompleted, isTrue, reason: 'the late unsigned reply is ignored');
+    });
+
+    testWidgets('setup is still checked when details fail to load', (tester) async {
+      final app = _app(external: true, setupCompletedUrl: 'https://plugin.test/done');
+      final provider = _FakeAppProvider(app)..load = () async => null;
+      final checked = <String?>[];
+      await pumpDetail(tester, app, appProvider: provider, setupChecker: (url) async {
+        checked.add(url);
+        return const ApiSuccess(AppSetupStatus.pending);
+      });
+      await settle(tester);
+      expect(checked, ['https://plugin.test/done']);
     });
 
     testWidgets('a fresh setup grant adopts delayed completion and enables only once', (tester) async {
