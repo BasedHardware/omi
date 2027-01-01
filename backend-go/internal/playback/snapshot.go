@@ -209,23 +209,6 @@ func origin(file Doc, first float64) (time.Time, error) {
 	return time.Unix(int64(sec), int64(math.RoundToEven(frac*1e6))*1000).UTC(), nil
 }
 
-func cuts(recording Doc, base time.Time) ([]Interval, error) {
-	spans, err := Rows(recording["deleted_spans"])
-	if err != nil {
-		return nil, err
-	}
-	var out []Interval
-	for _, s := range spans {
-		a, ok := Instant(s["start"])
-		b, valid := Instant(s["end"])
-		if !ok || !valid || !b.After(a) {
-			return nil, ErrInvalid
-		}
-		out = append(out, Interval{a.Sub(base).Seconds(), b.Sub(base).Seconds()})
-	}
-	return out, nil
-}
-
 // Part holds one resolved file. Windows is used only on v3 plans.
 type Part struct {
 	Recording   string
@@ -252,7 +235,7 @@ func window(piece Doc) (float64, float64, error) {
 	return a, b, nil
 }
 
-func (p *Plan) add(piece, source, recording Doc, started time.Time, ordinary [][2]time.Time) (Doc, error) {
+func (p *Plan) add(card string, piece, source, recording Doc, started time.Time, ordinary [][2]time.Time) (Doc, error) {
 	start, end, err := window(piece)
 	if err != nil {
 		return nil, err
@@ -274,9 +257,14 @@ func (p *Plan) add(piece, source, recording Doc, started time.Time, ordinary [][
 	if err != nil {
 		return nil, err
 	}
-	deleted, err := cuts(recording, base)
-	if err != nil {
-		return nil, err
+	cuts, valid := RecordingCuts(recording, card)
+	if !valid {
+		// Python treats a malformed source clock as an absent piece.
+		return entry, nil
+	}
+	deleted := make([]Interval, 0, len(cuts))
+	for _, w := range cuts {
+		deleted = append(deleted, Interval{w[0].Sub(base).Seconds(), w[1].Sub(base).Seconds()})
 	}
 	intervals := SubtractSpans(start, end, deleted)
 	if ordinary != nil {
@@ -338,7 +326,7 @@ func Snapshot(id string, owner Doc, recordings map[string]Doc, ordinary [][2]tim
 		if mixed && piece["recording_id"] == id {
 			grant = ordinary
 		}
-		entry, err := p.add(piece, source, r, started, grant)
+		entry, err := p.add(id, piece, source, r, started, grant)
 		if err != nil {
 			return Plan{}, err
 		}

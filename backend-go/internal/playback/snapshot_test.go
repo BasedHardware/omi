@@ -81,8 +81,8 @@ func TestPrivacy(t *testing.T) {
 	if file, _ := Resolve("other", owner, alias, records); file != nil {
 		t.Fatal("foreign claim")
 	}
-	if _, e := cuts(Doc{"deleted_spans": []any{Doc{}}}, time.Time{}); !errors.Is(e, ErrInvalid) {
-		t.Fatal(e)
+	if _, valid := RecordingCuts(Doc{"deleted_spans": []any{Doc{}}}, "c"); valid {
+		t.Fatal("missing cut bounds accepted")
 	}
 }
 
@@ -153,5 +153,59 @@ func TestMixedTargetWindows(t *testing.T) {
 	}
 	if encode(plan.Scope) != encode(denied.Scope) || encode(plan.Material) == encode(denied.Material) {
 		t.Fatal("clipping must affect the artifact, not readiness")
+	}
+}
+
+func TestPendingRecordingWindows(t *testing.T) {
+	at := time.Unix(1000, 0).UTC()
+	span := func(a, b int) Doc {
+		return Doc{"start": at.Add(time.Duration(a) * time.Second), "end": at.Add(time.Duration(b) * time.Second)}
+	}
+	file := Doc{"id": "voice", "started_at": at, "chunk_timestamps": []any{1000.}}
+	owner := Doc{"started_at": at, "audio_files": []any{Doc{"id": "voice", "recording_id": "rec"}},
+		"recording_pieces": []any{Doc{"recording_id": "rec", "audio_file_id": "voice", "start": 0., "end": 10.}}}
+	for _, tc := range []struct {
+		name    string
+		claim   Doc
+		applied bool
+		want    []Interval
+	}{
+		{"live claim", span(0, 10), false, []Interval{{0, 10}}},
+		{"applied wins", span(0, 10), true, []Interval{{1, 10}}},
+		{"partial protection", span(1, 3), false, []Interval{{1, 3}, {4, 10}}},
+		{"unprotected", span(5, 10), false, []Interval{{4, 10}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tc.claim["conversation_id"] = "card"
+			other := span(0, 10)
+			other["conversation_id"] = "other"
+			rec := Doc{"claims": []any{tc.claim, other}, "audio_files": []any{file}, "send_blocked_spans": []any{span(0, 4)}}
+			if tc.applied {
+				rec["deleted_spans"] = []any{span(0, 1)}
+			}
+			plan, err := Snapshot("card", owner, map[string]Doc{"rec": rec}, nil)
+			if err != nil || len(plan.Parts) != 1 || !slices.Equal(plan.Parts[0].Windows, tc.want) {
+				t.Errorf("parts %v err %v", plan.Parts, err)
+			}
+		})
+	}
+}
+
+func TestRecordingCutBounds(t *testing.T) {
+	at := time.Unix(1000, 0).UTC()
+	point := Doc{"start": at, "end": at}
+	cuts, valid := RecordingCuts(Doc{"send_blocked_spans": []any{point}}, "card")
+	if !valid || !slices.Equal(cuts, [][2]time.Time{{at, at.Add(time.Microsecond)}}) {
+		t.Fatal("point cut", cuts)
+	}
+	for _, row := range []Doc{
+		{"send_blocked_spans": nil},
+		{"send_blocked_spans": []any{Doc{"start": at, "end": at.Add(-time.Second)}}},
+		{"send_blocked_spans": []any{Doc{"start": at}}},
+		{"deleted_spans": []any{point}},
+	} {
+		if _, ok := RecordingCuts(row, "card"); ok {
+			t.Fatal("malformed cuts accepted", row)
+		}
 	}
 }

@@ -77,6 +77,7 @@ func (s *Store) WithMedia(shares ShareIndex, recordings RecordingObjects) *Store
 }
 
 type storedDetail struct {
+	photoAllowed      func(time.Time) bool
 	mixedFields       readmodel.Row
 	recordingIDs      []string
 	mcpRevision       string
@@ -178,7 +179,7 @@ func (s *Store) readDetail(ctx context.Context, call apix.Call, query conversati
 		}
 		row.ownerFields(&detail, wait)
 		if row.readablePhotos() {
-			detail.Photos, err = readPhotos(tx, []string{"conversations", id}, min(500, budget.MaxDocuments-budget.Charged))
+			detail.Photos, err = readPhotos(tx, []string{"conversations", id}, min(500, budget.MaxDocuments-budget.Charged), row.photoAllowed)
 		}
 		if err != nil {
 			return err
@@ -322,7 +323,7 @@ func readOwnerRow(tx docstore.TenantReadTx, owner, id string, fields ...string) 
 	if version.IsZero() || row.ID != id || row.MergedInto != "" || row.Deleted {
 		return storedDetail{}, time.Time{}, ErrMissing
 	}
-	if disclosure.Mixed(rows[0].Fields) {
+	if disclosure.NeedsProjection(rows[0].Fields) {
 		row.mixedFields = rows[0].Fields
 	}
 	row.recordingIDs, err = ownerRecordingIDs(rows[0].Fields["v3_recording_ids"])
@@ -472,6 +473,7 @@ func (s *Store) discloseOwner(tx docstore.TenantReadTx, budget *viewBudget, owne
 		if err != nil {
 			return storedDetail{}, time.Time{}, err
 		}
+		row.photoAllowed = cards.PhotoFilter(row.ID)
 		if at, ok := view["updated_at"].(time.Time); ok {
 			version = at
 		}

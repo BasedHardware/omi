@@ -242,8 +242,8 @@ func (b *build) prepareFile(files []doc) error {
 }
 
 func hasCuts(owner doc) bool {
-	cuts, err := pb.Rows(owner["deleted_spans"])
-	return err != nil || len(cuts) > 0
+	cuts, valid := pb.RecordingCuts(owner, "")
+	return !valid || len(cuts) > 0
 }
 
 func (w *Worker) run(ctx context.Context, c apix.Call, b *build) (int, api.Outcome) {

@@ -81,7 +81,7 @@ func (s *Store) Photos(ctx context.Context, call apix.Call, q conversations.Deta
 	return photos, err
 }
 
-func readPhotos(tx docstore.TenantReadTx, parent []string, limit int) ([]conversations.Photo, error) {
+func readPhotos(tx docstore.TenantReadTx, parent []string, limit int, allowed func(time.Time) bool) ([]conversations.Photo, error) {
 	if limit <= 0 {
 		return nil, readmodel.ErrBudgetExhausted
 	}
@@ -100,6 +100,11 @@ func readPhotos(tx docstore.TenantReadTx, parent []string, limit int) ([]convers
 	}
 	photos := make([]conversations.Photo, 0, len(rows))
 	for _, row := range rows {
+		if allowed != nil {
+			if at, ok := row.Fields["created_at"].(time.Time); !ok || !allowed(at) {
+				continue
+			}
+		}
 		photo, err := decodePhoto(row.Fields)
 		if err != nil {
 			return nil, err
