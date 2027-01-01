@@ -1918,11 +1918,11 @@
    "reader": [
     "omi-workspace:bin/omi-exp-read"
    ],
-   "note": "The approved replay estimate times five runs divided by 14 days falls below the 2,500/day cutoff in measured.private_counts. Use the lower public group average for that daily rate. It is not a per-run count. Existing profiles can incur identified billing even with person processing disabled.",
+   "note": "Existing profiles can incur identified billing even with person processing disabled. The public estimate is the daily group average.",
    "waiver": {
     "by": "David Zhang",
     "date": "2026-12-31",
-    "reason": "Keep 100% of Experiment Assignment Reconciled for manual replays of persisted assignments so missing exposures do not exclude people from experiment results. Limited to five manual runs per experiment. No scheduled runs."
+    "reason": "Keep 100% of Experiment Assignment Reconciled for manual replays of persisted assignments so missing exposures do not exclude people from experiment results. The 2026-12-31 T3 approval for this event covers five manual runs per experiment and no scheduled runs. The volume in that approval divided by the 14-day outcome window is below the 2,500/day cutoff in measured.private_counts."
    }
   },
   "Export Tasks Banner Clicked": {
