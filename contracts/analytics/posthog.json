@@ -1916,9 +1916,9 @@
    "identified": true,
    "purpose": "product",
    "reader": [
-    "omi-workspace/bin/omi-exp-read"
+    "omi-workspace:bin/omi-exp-read"
    ],
-   "note": "Lower public group average based on five manual replays over the 14-day experiment window. Existing profiles can incur identified billing even with person processing disabled.",
+   "note": "The approved replay estimate times five runs divided by 14 days falls below the 2,500/day cutoff in measured.private_counts. Use the lower public group average for that daily rate. It is not a per-run count. Existing profiles can incur identified billing even with person processing disabled.",
    "waiver": {
     "by": "David Zhang",
     "date": "2026-12-31",
