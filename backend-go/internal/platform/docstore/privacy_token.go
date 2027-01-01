@@ -15,27 +15,30 @@ const privacyCollection = "batch_pipeline_privacy"
 
 // Conversation authority fields, sorted for comparison with Python's
 // CONVERSATION_AUTHORITY_FIELDS. Routine claims updates stay outside the fence.
-var privacyConversationFields = []string{
-	"capture_time_trust",
-	"data_protection_level",
-	"deleted",
-	"deleted_spans",
-	"home_hidden_reason",
-	"is_deleted",
-	"is_locked",
-	"owner_uid",
-	"pre_pairing_quarantined",
-	"private_cloud_sync_enabled",
-	"record_lane_owner",
-	"send_blocked_spans",
-	"sync_merged_into",
-	"uses_custom_stt",
-	"v3_audio_erased",
-	"v3_audio_purge_pending",
-	"v3_claims_transferred_to",
-	"v3_owner_deleted",
-	"v3_recording_text_erased",
-	"v3_text_erased",
+func conversationAuthorityFields() []string {
+	privacyConversationFields := []string{
+		"capture_time_trust",
+		"data_protection_level",
+		"deleted",
+		"deleted_spans",
+		"home_hidden_reason",
+		"is_deleted",
+		"is_locked",
+		"owner_uid",
+		"pre_pairing_quarantined",
+		"private_cloud_sync_enabled",
+		"record_lane_owner",
+		"send_blocked_spans",
+		"sync_merged_into",
+		"uses_custom_stt",
+		"v3_audio_erased",
+		"v3_audio_purge_pending",
+		"v3_claims_transferred_to",
+		"v3_owner_deleted",
+		"v3_recording_text_erased",
+		"v3_text_erased",
+	}
+	return privacyConversationFields
 }
 
 func privacyTopLevelField(path string) string {
@@ -69,7 +72,7 @@ func privacyTokenPath(ref Ref, mayChangeExistence bool, fields map[string]any) s
 		}
 	case 4:
 		conversationAuthority := parts[2] == "conversations" &&
-			(mayChangeExistence || touchesPrivacyFields(fields, privacyConversationFields))
+			(mayChangeExistence || touchesPrivacyFields(fields, conversationAuthorityFields()))
 		if parts[0] != "users" || (!conversationAuthority && parts[2] != "deleted_conversations") {
 			return ""
 		}

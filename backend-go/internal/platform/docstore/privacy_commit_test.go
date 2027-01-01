@@ -25,8 +25,8 @@ func TestConversationPrivacyCommits(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		next, _ := snap.Data()["memo_token"].(string)
-		if len(next) != 32 || (next != previous) != rotate {
+		next, ok := snap.Data()["memo_token"].(string)
+		if !ok || len(next) != 32 || (next != previous) != rotate {
 			t.Fatalf("%s: want rotation %t", label, rotate)
 		}
 		previous = next

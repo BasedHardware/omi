@@ -31,8 +31,8 @@ var ConversationAuthorityForTest = []string{
 
 func TestConversationAuthorityMask(t *testing.T) {
 	t.Parallel()
-	if !slices.Equal(privacyConversationFields, ConversationAuthorityForTest) {
-		t.Fatalf("conversation authority fields = %v", privacyConversationFields)
+	if !slices.Equal(conversationAuthorityFields(), ConversationAuthorityForTest) {
+		t.Fatalf("conversation authority fields = %v", conversationAuthorityFields())
 	}
 	ref, err := Doc("users", "owner", "conversations", "conversation")
 	if err != nil {
