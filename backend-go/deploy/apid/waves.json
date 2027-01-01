@@ -779,7 +779,7 @@
       ],
       "iam": [],
       "routes": [
-        {"unit": "synchttp-held-manifest", "method": "GET", "pattern": "/v2/sync-local-files/held-audio", "boostedRateLimit": "sync:held_local_replay"}
+        {"unit": "synchttp-held-manifest", "method": "GET", "pattern": "/v2/sync-local-files/held-audio", "boostedRateLimit": "sync:held_local_replay", "graduated": true}
       ]
     },
     {
