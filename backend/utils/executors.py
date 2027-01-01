@@ -440,7 +440,12 @@ playback_index_executor = MonitoredThreadPoolExecutor(
     wait_on_saturation=True,
     thread_name_prefix="playback-index",
 )
-# Leaf I/O for the two admitted playback index coordinators only. Keep shadow
+# Each admitted card can overlap one read-only sibling. Never run a coordinator
+# in the leaf pool it waits on. A saturated pool falls back to serial reads.
+playback_sibling_executor = MonitoredThreadPoolExecutor(
+    name="playback_sibling", max_workers=2, max_queue_size=0, thread_name_prefix="playback-sibling"
+)
+# Leaf I/O for the admitted playback index coordinators only. Keep shadow
 # traffic out of both the custody pools and the playback media download pool.
 playback_inventory_executor = MonitoredThreadPoolExecutor(
     name="playback_inventory",
@@ -523,6 +528,7 @@ _ALL_EXECUTORS = [
     batch_identity_lookup_executor,
     playback_metadata_executor,
     playback_index_executor,
+    playback_sibling_executor,
     playback_inventory_executor,
     playback_debt_executor,
     speaker_tag_verify_executor,

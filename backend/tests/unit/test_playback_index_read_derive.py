@@ -1,5 +1,6 @@
 """Synthetic playback-index derivation: modes, holds, CAS, cooldown and v3 repair."""
 
+from concurrent.futures import Future
 from threading import Barrier
 import time
 from types import SimpleNamespace
@@ -398,11 +399,173 @@ def test_card_shares_deadline_with_encoded_and_raw_and_separates_child_failure(m
     assert audio_index.check_open('u', 'card', 'shadow', 'detail') == 'partial'
     assert len(deadlines) == 4 and len(set(deadlines)) == 1
     assert start < deadlines[0] <= time.monotonic() + audio_index.LISTING_BUDGET_SECONDS
-    assert checks == [
-        ('no_objects', 'recording', 'none'),
-        ('partial', 'recording', 'validation'),
-        ('partial', 'card', 'child'),
+    assert sorted(checks[:-1]) == [('no_objects', 'recording', 'none'), ('partial', 'recording', 'validation')]
+    assert checks[-1] == ('partial', 'card', 'child')
+
+
+@pytest.mark.parametrize(
+    'change,reason,shape',
+    [
+        ('remove', 'coverage', 'missing_keys'),
+        ('shorten', 'coverage', 'changed_spans'),
+        ('retime', 'coverage', 'retimed_keys'),
+        ('overwrite', 'source_identity', 'same_spans'),
+        ('overwrite_and_add', 'source_identity', 'added_keys'),
+    ],
+)
+def test_stamped_losses_surface_on_direct_open_and_parent_card(monkeypatch, change, reason, shape):
+    def chunk(start):
+        return {
+            'path': f'chunks/u/r/{start}.opus',
+            'timestamp': start,
+            'size': 300,
+            'generation': '1',
+            'span': {'start': start, 'samples': 16000, 'sample_rate': 16000},
+        }
+
+    original = [chunk(10.0), chunk(11.0)]
+    stored = [
+        pack_audio_file(part.model_dump())
+        for part in audio_index.conversations_db.create_audio_files_from_chunks('u', 'r', listed_chunks=original)
     ]
+    assert stored and all(part['source_fingerprint'] for part in stored)
+    current = [chunk(10.0), chunk(11.0)]
+    if change == 'remove':
+        current.pop()
+    elif change == 'shorten':
+        current[1]['span']['samples'] //= 2
+    elif change == 'retime':
+        current[1]['timestamp'] = 11.001
+    else:
+        current[1]['generation'] = '2'
+        if change == 'overwrite_and_add':
+            current.append(chunk(12.0))
+
+    def owner(uid, cid):
+        if cid == 'card':
+            return {'v3_derived': True, 'v3_recording_ids': ['r', 'ok']}, 1
+        return {'recording': True, 'claims': [{'conversation_id': 'card'}], 'audio_files': stored}, 1
+
+    def forbidden(*args, **kwargs):
+        pytest.fail('shadow must not publish, wake or touch markers')
+
+    events = []
+    _patch(
+        monkeypatch,
+        {
+            (jobs, 'index_owner'): owner,
+            (jobs, 'apply_index'): forbidden,
+            (jobs, 'mark_due'): forbidden,
+            (audio_index, 'jobs_wake'): forbidden,
+            (audio_index, 'list_sources'): lambda uid, cid, **kw: current if cid == 'r' else original,
+            (audio_index.ATTEMPTS, 'labels'): lambda *args: SimpleNamespace(inc=lambda: events.append(args[2:])),
+        },
+    )
+    detail = audio_index.MISMATCH.labels('recording', reason, shape)
+    before = detail._value.get()
+    assert audio_index.check_open('u', 'r', 'shadow', 'urls') == 'lost'
+    assert audio_index.check_open('u', 'card', 'shadow', 'urls') == 'partial'
+    assert events[0] == ('lost', 'open', reason)
+    assert sorted(events[1:-1]) == [('lost', 'recording', reason), ('match', 'recording', 'none')]
+    assert events[-1] == ('partial', 'card', 'child_lost')
+    assert detail._value.get() == before + 1
+
+
+def test_shadow_pairs_overlap_but_never_restart_the_card_deadline(monkeypatch):
+    barrier = Barrier(2, timeout=2)
+    seen = []
+
+    def check(uid, rid, mode, caller, **kwargs):
+        seen.append((rid, kwargs['deadline']))
+        barrier.wait()
+        return 'match', []
+
+    monkeypatch.setattr(audio_index, 'refresh', check)
+    deadline = time.monotonic() + 8
+    assert audio_index._check_children('u', 'c', list('abcde'), 'shadow', 'urls', False, deadline) == ('card', 'none')
+    assert sorted(seen) == [(rid, deadline) for rid in 'abcd']
+
+
+def test_serial_fallback_stops_before_next_child_on_deadline(monkeypatch):
+    seen = []
+    clock = SimpleNamespace(monotonic=lambda: 0)
+
+    def full(*args):
+        raise audio_index.ExecutorSaturatedError('busy')
+
+    def check(uid, rid, *args, **kwargs):
+        seen.append(rid)
+        clock.monotonic = lambda: 9
+        return 'match', []
+
+    monkeypatch.setattr(audio_index, 'time', clock)
+    monkeypatch.setattr(audio_index, 'refresh', check)
+    monkeypatch.setattr(audio_index, 'submit_with_context', full)
+    assert audio_index._check_children('u', 'c', ['a', 'b'], 'shadow', 'urls', False, 8) == ('partial', 'deadline')
+    assert seen == ['a']
+
+
+def test_shadow_does_not_wait_past_deadline_for_sibling(monkeypatch):
+    clock = SimpleNamespace(monotonic=lambda: 0)
+    sibling = Future()
+
+    def first(*args, **kwargs):
+        clock.monotonic = lambda: 9
+        return 'match', []
+
+    monkeypatch.setattr(audio_index, 'time', clock)
+    monkeypatch.setattr(audio_index, 'refresh', first)
+    monkeypatch.setattr(audio_index, 'submit_with_context', lambda *args: sibling)
+    assert audio_index._check_children('u', 'c', ['a', 'b'], 'shadow', 'urls', False, 8) == ('partial', 'deadline')
+    assert sibling.cancelled()
+
+
+def test_lost_serve_child_keeps_repair_and_never_writes(monkeypatch):
+    marks = []
+
+    def owner(uid, cid):
+        if cid == 'card':
+            return {'v3_derived': True, 'v3_recording_ids': ['r']}, 1
+        return {'recording': True, 'claims': [{'conversation_id': 'card'}], 'audio_files': [_part()]}, 1
+
+    monkeypatch.setattr(jobs, 'index_owner', owner)
+    monkeypatch.setattr(jobs, 'mark_due', lambda uid, cid: marks.append(cid))
+    monkeypatch.setattr(jobs, 'apply_index', lambda *a: pytest.fail('cannot publish a loss'))
+    monkeypatch.setattr(audio_index, 'list_sources', lambda *a, **kw: [])
+    monkeypatch.setattr(audio_index, 'submit_with_context', lambda *a: pytest.fail('serve must stay serial'))
+    assert audio_index.check_open('u', 'card', 'serve', 'urls') == 'partial'
+    assert marks == ['r']
+
+
+@pytest.mark.parametrize(
+    'message,reason',
+    [
+        ('capture frames overlap', 'frame_overlap'),
+        ('regional raw-live media digest mismatch', 'regional_digest'),
+        ('frame manifest checksum mismatch', 'frame_manifest_checksum_mismatch'),
+        ('gapped capture has no unique custody manifest', 'manifest_not_unique'),
+        ('unexpected raw-live/private/path', 'validation'),
+    ],
+)
+def test_inventory_refusals_are_bounded_and_timed(monkeypatch, message, reason):
+    def invalid(*args, **kwargs):
+        assert kwargs['strict'] and kwargs['fresh']
+        raise ValueError(message)
+
+    monkeypatch.setattr(audio_index.storage, 'list_audio_chunks', lambda *a, **kw: [])
+    monkeypatch.setattr(audio_index.storage, 'get_private_cloud_sync_bucket', lambda: object())
+    monkeypatch.setattr(audio_index.audio_archive, 'admitted', lambda *a: True)
+    monkeypatch.setattr(raw_audio_read, 'list_packs', invalid)
+    metric = audio_index.ATTEMPTS.labels('shadow', 'urls', 'partial', 'open', reason)
+    stage = audio_index.STAGES.labels('raw_inventory', 'validation')
+    before = metric._value.get()
+    count = stage._sum.get()
+    assert audio_index.refresh('u', 'r', 'shadow', 'urls', owner=({'audio_files': [_part()]}, 1)) == (
+        'partial',
+        [_part()],
+    )
+    assert metric._value.get() == before + 1
+    assert stage._sum.get() > count
 
 
 def test_late_raw_result_cannot_publish_even_on_last_recording(monkeypatch):

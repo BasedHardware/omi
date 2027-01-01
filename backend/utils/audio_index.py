@@ -2,6 +2,7 @@
 
 import asyncio
 from collections import Counter as Counts
+from contextlib import contextmanager
 from functools import partial
 from itertools import islice
 import logging
@@ -15,8 +16,16 @@ from database import record_projection_rebuild as jobs
 from config import audio_archive
 from config.playback_index import read_mode
 from database.conversations import AudioFilesChanged
-from utils.executors import playback_inventory_executor, run_blocking
-from utils.other.audio_frame_table import io_timeout
+from config.record_drain import RAW_CAPTURE_NO_MANIFEST
+from utils.executors import (
+    ExecutorSaturatedError,
+    playback_inventory_executor,
+    playback_sibling_executor,
+    run_blocking,
+    submit_with_context,
+)
+from utils.other.audio_frame_table import BROKEN_PACK_REFUSALS, FRAME_TABLE_REFUSALS, io_timeout
+from utils.other.audio_raw_read_metrics import ChecksumMismatch, CoverageMismatch, DecodeError, DecryptError
 from utils.observability.fallback import record_fallback
 from utils.other import storage
 from utils.other.playback_identity import PlaybackSourceChanged, resolve_sources
@@ -43,11 +52,78 @@ LATENCY = Histogram(
     ['caller'],
     buckets=(0.1, 0.25, 0.5, 1, 2, 4, 8, 20, 40),
 )
-RETRY = frozenset({'error', 'partial', 'conflict'})
+STAGES = Histogram(
+    'omi_playback_index_stage_seconds',
+    'Playback discovery wall time per stage, including failed stages',
+    ['stage', 'result'],
+    buckets=(0.05, 0.1, 0.25, 0.5, 1, 2, 4, 8),
+)
+MISMATCH = Counter(
+    'omi_playback_index_mismatch_total',
+    'Shape of a rejected stamped comparison, without identifying sources',
+    ['scope', 'reason', 'shape'],
+)
+RETRY = frozenset({'error', 'partial', 'conflict', 'lost'})
 PUBLISHED = frozenset({'filled', 'grew', 'match', 'unstamped'})
 MAX_CARD_SOURCES = 4
 LISTING_BUDGET_SECONDS = 8.0
 REGIONAL_WINDOW = 12
+
+
+def _validation_reason(error):
+    # Only constant refusal codes leave this function. Exception text can
+    # contain paths, metadata or identifiers.
+    message = str(error)
+    if message in FRAME_TABLE_REFUSALS:
+        return FRAME_TABLE_REFUSALS[message]
+    if message in BROKEN_PACK_REFUSALS:
+        return message.replace(' ', '_')
+    for kind, code in (
+        (CoverageMismatch, 'sample_coverage'),
+        (ChecksumMismatch, 'checksum'),
+        (DecodeError, 'decode'),
+        (DecryptError, 'decrypt'),
+    ):
+        if isinstance(error, kind):
+            return code
+    return {
+        RAW_CAPTURE_NO_MANIFEST: 'manifest_not_unique',
+        'gapped capture has no unique custody manifest': 'manifest_not_unique',
+        'regional raw-live media digest mismatch': 'regional_digest',
+        'regional raw-live inventory scope mismatch': 'regional_scope',
+        'raw-live receipt bucket is outside configured storage': 'receipt_bucket',
+        'recovery source owner mismatch': 'recovery_owner',
+        'recovery source is not positioned custody audio': 'recovery_metadata',
+        'recovery manifest sample rate mismatch': 'recovery_rate',
+        'recovery decoded frame coverage mismatch': 'recovery_coverage',
+        'projection frame identity mismatch': 'projection_identity',
+    }.get(message, 'validation')
+
+
+def _transport_timeout(error):
+    return isinstance(error, (TimeoutError, DeadlineExceeded)) or type(error).__name__ in {
+        'Timeout',
+        'ReadTimeout',
+        'ConnectTimeout',
+    }
+
+
+@contextmanager
+def _stage(name):
+    start = time.monotonic()
+    result = 'ok'
+    try:
+        yield
+    except Exception as error:
+        result = 'timeout' if _transport_timeout(error) else 'validation' if isinstance(error, ValueError) else 'error'
+        raise
+    finally:
+        STAGES.labels(name, result).observe(time.monotonic() - start)
+
+
+def _owner(uid, cid):
+    with _stage('owner'):
+        return jobs.index_owner(uid, cid)
 
 
 def _regional_map(project, reads, *, deadline):
@@ -75,20 +151,27 @@ def list_sources(uid, cid, *, deadline=None):
     regional_map = map if deadline is None else partial(_regional_map, deadline=deadline)
     if deadline is None:
         deadline = time.monotonic() + LISTING_BUDGET_SECONDS
-    encoded = storage.list_audio_chunks(
-        uid,
-        cid,
-        source_identity=True,
-        include_archive=False,
-        timeout=io_timeout(deadline, 3),
-        deadline=deadline,
-        max_count=4096,
-    )
-    io_timeout(deadline)
+    with _stage('encoded'):
+        encoded = storage.list_audio_chunks(
+            uid,
+            cid,
+            source_identity=True,
+            include_archive=False,
+            timeout=io_timeout(deadline, 3),
+            deadline=deadline,
+            max_count=4096,
+        )
+        io_timeout(deadline)
     if not audio_archive.admitted(uid, 'READ'):
         return encoded
     raw = validated_uncovered_packs(
-        storage.get_private_cloud_sync_bucket(), uid, cid, encoded, deadline=deadline, regional_map=regional_map
+        storage.get_private_cloud_sync_bucket(),
+        uid,
+        cid,
+        encoded,
+        deadline=deadline,
+        regional_map=regional_map,
+        stage=_stage,
     )
     sources = sorted([*encoded, *raw], key=lambda chunk: chunk['timestamp'])
     io_timeout(deadline)
@@ -118,7 +201,7 @@ def _coverage(files):
     return timestamps, tuple(sorted(spans, key=lambda item: (item[0] is None, item)))
 
 
-def compare(stored, files, sources):
+def compare(stored, files, sources, *, scope=None):
     """Compare source coverage, not part counts. Legacy unstamped rows are not lost."""
     if not stored:
         return ('filled' if files else 'no_objects'), 'none'
@@ -146,26 +229,29 @@ def compare(stored, files, sources):
 
     if [identity(part) for part in stored_parts] == [identity(part) for part in derived_parts]:
         return 'match', 'none'
-    if previous == current and previous_spans == current_spans:
-        if not stamped:
-            return 'unstamped', 'none'
-        try:
-            for part in stored_parts:
-                resolve_sources(part, sources)
-        except (PlaybackSourceChanged, KeyError, TypeError, ValueError):
-            return 'lost', 'source_identity'
-        return 'match', 'none'
-    if previous and previous < current:
-        if not stamped:
-            return 'grew', 'none'
-        try:
-            for part in stored_parts:
-                resolve_sources(part, sources)
-        except (PlaybackSourceChanged, KeyError, TypeError, ValueError):
-            return 'lost', 'source_identity'
-        return 'grew', 'none'
+    same = previous == current and previous_spans == current_spans
+    growth = bool(previous) and previous < current
     if not stamped:
-        return 'unstamped', 'none'
+        return ('grew' if growth else 'unstamped'), 'none'
+    if same or growth:
+        try:
+            for part in stored_parts:
+                resolve_sources(part, sources)
+        except (PlaybackSourceChanged, KeyError, TypeError, ValueError):
+            if scope:
+                MISMATCH.labels(scope, 'source_identity', 'added_keys' if growth else 'same_spans').inc()
+            return 'lost', 'source_identity'
+        return ('grew' if growth else 'match'), 'none'
+    if scope and files:
+        if previous == current:
+            shape = 'changed_spans'
+        elif previous > current:
+            shape = 'missing_keys'
+        elif previous_spans and previous_spans == current_spans:
+            shape = 'retimed_keys'
+        else:
+            shape = 'replaced_keys'
+        MISMATCH.labels(scope, 'coverage', shape).inc()
     return 'lost', 'coverage' if files else 'empty_derived'
 
 
@@ -180,7 +266,7 @@ def refresh(uid, cid, mode, caller, *, card_id=None, rearm=False, owner=None, de
     outcome, result, reason = 'error', [], 'none'
     try:
         for _ in range(2):
-            row, generation = owner or jobs.index_owner(uid, cid)
+            row, generation = owner or _owner(uid, cid)
             owner = None
             if (
                 jobs.source_publication_held(row)
@@ -200,14 +286,10 @@ def refresh(uid, cid, mode, caller, *, card_id=None, rearm=False, owner=None, de
                 sources = list_sources(uid, cid, deadline=deadline)
             except (ValueError, OSError, DeadlineExceeded) as error:
                 if isinstance(error, ValueError):
-                    reason = 'validation'
+                    reason = _validation_reason(error)
                 elif isinstance(error, TimeoutError):
                     reason = 'inventory_limit' if deadline is not None and time.monotonic() < deadline else 'deadline'
-                elif isinstance(error, DeadlineExceeded) or type(error).__name__ in {
-                    'Timeout',
-                    'ReadTimeout',
-                    'ConnectTimeout',
-                }:
+                elif _transport_timeout(error):
                     # Cloud Storage can surface transport timeouts as OSError.
                     reason = 'deadline'
                 else:
@@ -215,12 +297,13 @@ def refresh(uid, cid, mode, caller, *, card_id=None, rearm=False, owner=None, de
                 outcome = 'partial'
                 result = row.get('audio_files') or []
                 break
-            files = [
-                part.model_dump()
-                for part in conversations_db.create_audio_files_from_chunks(uid, cid, listed_chunks=sources)
-            ]
-            prior = row.get('audio_files') or []
-            comparison, reason = compare(prior, files, sources)
+            with _stage('projection'):
+                files = [
+                    part.model_dump()
+                    for part in conversations_db.create_audio_files_from_chunks(uid, cid, listed_chunks=sources)
+                ]
+                prior = row.get('audio_files') or []
+                comparison, reason = compare(prior, files, sources, scope=scope)
             if mode == 'serve' and comparison in {'filled', 'grew'}:
                 try:
                     result = jobs.apply_index(uid, cid, row, generation, files)
@@ -299,12 +382,48 @@ def check_open(uid, cid, mode, caller, missing_pieces=True):
         return _check_open(uid, cid, mode, caller, missing_pieces)
 
 
+def _check_children(uid, cid, ids, mode, caller, missing_pieces, deadline):
+    def check(rid):
+        return refresh(uid, rid, mode, caller, card_id=cid, rearm=missing_pieces, deadline=deadline)[0]
+
+    # Only overlap read-only comparisons. Serve keeps writes and wakes ordered.
+    pending = iter(ids[:MAX_CARD_SOURCES])
+    outcomes = []
+    for rid in pending:
+        if time.monotonic() >= deadline:
+            return 'partial', 'deadline'
+        sibling = next(pending, None) if mode == 'shadow' else None
+        if sibling is None:
+            outcomes.append(check(rid))
+            continue
+        try:
+            future = submit_with_context(playback_sibling_executor, check, sibling)
+        except ExecutorSaturatedError:
+            outcomes.append(check(rid))
+            if time.monotonic() >= deadline:
+                return 'partial', 'deadline'
+            outcomes.append(check(sibling))
+        else:
+            outcomes.append(check(rid))
+            try:
+                outcomes.append(future.result(timeout=max(0, deadline - time.monotonic())))
+            except TimeoutError:
+                # A running read still has the original deadline and cannot write.
+                future.cancel()
+                return 'partial', 'deadline'
+    if any(item in RETRY for item in outcomes):
+        return 'partial', 'child_lost' if 'lost' in outcomes else 'child'
+    if 'no_objects' in outcomes:
+        return 'no_objects', 'none'
+    return 'card', 'none'
+
+
 def _check_open(uid, cid, mode, caller, missing_pieces):
     """A card owns windows; only its claimed recordings can gain source files."""
     deadline = time.monotonic() + LISTING_BUDGET_SECONDS
     scope = 'open'
     try:
-        row, generation = jobs.index_owner(uid, cid)
+        row, generation = _owner(uid, cid)
         if jobs.is_index_card(row):
             scope = 'card'
             recording_ids = row.get('v3_recording_ids')
@@ -327,21 +446,8 @@ def _check_open(uid, cid, mode, caller, missing_pieces):
             if len(ids) > MAX_CARD_SOURCES:
                 start = int(time.time() // 900) * MAX_CARD_SOURCES % len(ids)
                 ids = ids[start:] + ids[:start]
-            outcomes = []
-            for rid in ids[:MAX_CARD_SOURCES]:
-                if time.monotonic() >= deadline:
-                    ATTEMPTS.labels(mode, caller, 'partial', scope, 'deadline').inc()
-                    return 'partial'
-                outcomes.append(
-                    refresh(uid, rid, mode, caller, card_id=cid, rearm=missing_pieces, deadline=deadline)[0]
-                )
-            if any(item in RETRY for item in outcomes):
-                outcome = 'partial'
-            elif any(item == 'no_objects' for item in outcomes):
-                outcome = 'no_objects'
-            else:
-                outcome = 'card'
-            ATTEMPTS.labels(mode, caller, outcome, scope, 'child' if outcome == 'partial' else 'none').inc()
+            outcome, reason = _check_children(uid, cid, ids, mode, caller, missing_pieces, deadline)
+            ATTEMPTS.labels(mode, caller, outcome, scope, reason).inc()
             return outcome
         return refresh(uid, cid, mode, caller, owner=(row, generation), deadline=deadline)[0]
     except jobs.IndexUnavailable as error:
