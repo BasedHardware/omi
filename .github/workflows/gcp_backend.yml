@@ -1936,6 +1936,8 @@ jobs:
             ($target[0].spec.template.spec.containers[0].image == $image) and
             all((., $target[0]); all(.spec.template.spec.containers[0].env[];
               .name != "GO_BATCH_SAVE_SESSION_AUDIO" or .value != "pull")) and
+            all($target[0].spec.template.spec.containers[0].env[];
+              .name != "GO_RECORD_SEAL" or .value == "false") and
             (claims == ($target[0] | claims))
           ' "$RUNNER_TEMP/live.json" >/dev/null || { echo "::error::Queue claim configuration changed." >&2; exit 1; }
           history="$(helm -n "$NAMESPACE" history "$RELEASE" --max 20 -o json)"
