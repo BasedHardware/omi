@@ -8,7 +8,8 @@ from typing import Any
 from fastapi import HTTPException
 
 from database import conversations as conversations_db
-from utils.conversations.media_disclosure import audio_allowed
+from utils.conversations.media_disclosure import audio_allowed, read_card, CardUnreadable
+from utils.conversations import merge_speech
 from utils.conversations.v3.outline import utc, playback_origin
 from models.playback_spans import InvalidPackedSpans, unpack_audio_file
 from utils.conversations import recording_intervals
@@ -70,6 +71,16 @@ def _resolve(uid, conversation, audio_file, *, trim_source=False):
     return rid, unpack_audio_file(original), recording
 
 
+def _union(windows):
+    result = []
+    for start, end in sorted(windows):
+        if result and start <= result[-1][1]:
+            result[-1] = (result[-1][0], max(end, result[-1][1]))
+        else:
+            result.append((start, end))
+    return result
+
+
 def playback_snapshot(uid, conversation) -> dict[str, Any]:
     """Resolve current owner-scoped pieces, including deletion/source revisions.
 
@@ -79,6 +90,14 @@ def playback_snapshot(uid, conversation) -> dict[str, Any]:
     owner = conversations_db.get_conversation(uid, conversation['id'])
     if not owner or owner.get('is_locked') or not audio_allowed(uid, conversation['id'], owner, pieces=True):
         raise HTTPException(404, 'Conversation not found')
+    ordinary = None
+    if merge_speech.typed(owner) and owner.get('v3_recording_ids'):
+        ordinary = []
+        try:
+            read_card(uid, owner['id'], owner, owner=True, ordinary_audio=ordinary)
+            ordinary = _union(ordinary)
+        except CardUnreadable:
+            ordinary = []
     parts = []
     copies = {}
     for piece in owner.get('recording_pieces') or []:
@@ -115,11 +134,21 @@ def playback_snapshot(uid, conversation) -> dict[str, Any]:
                 deleted = [
                     ((a - origin).total_seconds(), (b - origin).total_seconds()) for a, b in [*own, *matched.values()]
                 ]
+                intervals = subtract_spans(piece['start'], piece['end'], deleted)
+                if ordinary is not None and rid == owner['id']:
+                    # The target owns the copied files. Limit them to verified ordinary time.
+                    windows = [((a - origin).total_seconds(), (b - origin).total_seconds()) for a, b in ordinary]
+                    intervals = [
+                        (max(a, left), min(b, right))
+                        for a, b in intervals
+                        for left, right in windows
+                        if a < right and b > left
+                    ]
                 part.update(
                     recording_id=rid,
                     source=original,
                     origin=origin,
-                    intervals=subtract_spans(piece['start'], piece['end'], deleted),
+                    intervals=intervals,
                 )
             else:
                 part['pending'] = True

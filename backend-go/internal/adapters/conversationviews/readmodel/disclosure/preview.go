@@ -20,20 +20,29 @@ func (c *Cards) PreviewAllowed(row readmodel.Row) bool {
 	}
 	if raw := row["v3_recording_ids"]; raw != nil {
 		list, ok := raw.([]any)
-		if !ok || len(list) > 0 && !c.previewSpan(cid, card, list) {
+		if !ok || len(list) > 0 && !c.previewSpan(cid, card, list, row) {
 			return false
 		}
 	}
 	return c.previewOrigins(cid, row)
 }
 
-func (c *Cards) previewSpan(cid string, card window, list []any) bool {
+func (c *Cards) previewSpan(cid string, card window, list []any, row readmodel.Row) bool {
 	ids := recordingIDs(cid, list)
 	if len(ids) == 0 {
 		return false
 	}
-	claims, err := c.gather(cid, ids, true)
-	return err == nil && !claims.uncertain && len(claims.elsewhere) == 0 &&
+	var claims *claims
+	var err error
+	if Mixed(row) {
+		if c.copyEvidence(row) != nil {
+			return false
+		}
+		claims, err = c.mixedClaims(row, true)
+	} else {
+		claims, err = c.gather(cid, ids, true, nil)
+	}
+	return err == nil && !claims.uncertain && !claims.withheld && (!Mixed(row) || len(claims.others) == 0) && len(claims.elsewhere) == 0 &&
 		!slices.ContainsFunc(claims.removed, card.overlaps) && claims.covers(card, claims.owned(card))
 }
 
@@ -50,8 +59,8 @@ func (c *Cards) previewOrigins(cid string, row readmodel.Row) bool {
 	}
 	if raw, exists := external["merge_metadata"]; exists {
 		merge := as[map[string]any](raw)
-		originals := as[[]any](merge["source_conversation_ids"])
-		if len(originals) == 0 {
+		originals, _, valid := originIDs(merge)
+		if !valid {
 			return false
 		}
 		groups = append(groups, originals, field(merge, "earlier_source_ids", []any{}), field(merge, "joined_source_ids", []any{}))
@@ -62,7 +71,7 @@ func (c *Cards) previewOrigins(cid string, row readmodel.Row) bool {
 	}
 	for _, id := range ids {
 		src, blocked, err := c.recording(id)
-		if err != nil || blocked || src == nil || truthy(src["deleted"]) || truthy(src["deleted_spans"]) ||
+		if err != nil || blocked || src == nil || truthy(src["deleted"]) || truthy(src["deleted_spans"]) || truthy(src["send_blocked_spans"]) ||
 			truthy(src["sync_merged_into"]) || truthy(src["v3_claims_transferred_to"]) {
 			return false
 		}

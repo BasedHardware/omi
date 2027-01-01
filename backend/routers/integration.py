@@ -39,7 +39,7 @@ from utils.conversations.render import redact_conversation_for_integration
 from utils.conversations import history_gate, media_disclosure, transcribing_hold
 from utils.conversations.memories import process_external_integration_memory
 from utils.conversations.process_conversation import process_conversation
-from utils.conversations.search import search_conversations
+from utils.conversations.search import ConversationSearchUnavailableError, search_conversations
 from utils.other.endpoints import check_rate_limit_inline
 from utils.executors import run_blocking, db_executor, postprocess_executor, critical_executor
 import logging
@@ -62,7 +62,7 @@ def _retry_if_unreadable() -> Iterator[None]:
     """An app must not take an unread deletion for the full text or for a shorter list."""
     try:
         yield
-    except ConversationMarkersUnavailable as exc:
+    except (ConversationMarkersUnavailable, ConversationSearchUnavailableError, media_disclosure.CardUnreadable) as exc:
         raise HTTPException(
             status_code=503, detail='Conversations temporarily unavailable', headers={'Retry-After': '2'}
         ) from exc
@@ -508,15 +508,16 @@ def search_conversations_via_integration(
     start_timestamp = history.floor_timestamp(start_timestamp)
 
     # Search conversations
-    search_results = search_conversations(
-        query=search_request.query,
-        page=cast(int, search_request.page),
-        per_page=cast(int, search_request.per_page),
-        uid=uid,
-        include_discarded=cast(bool, search_request.include_discarded),
-        start_date=cast(int, start_timestamp),
-        end_date=cast(int, end_timestamp),
-    )
+    with _retry_if_unreadable():
+        search_results = search_conversations(
+            query=search_request.query,
+            page=cast(int, search_request.page),
+            per_page=cast(int, search_request.per_page),
+            uid=uid,
+            include_discarded=cast(bool, search_request.include_discarded),
+            start_date=cast(int, start_timestamp),
+            end_date=cast(int, end_timestamp),
+        )
 
     # Extract conversation IDs from search results
     conversation_ids = [conv.get('id') for conv in search_results['items']]
@@ -532,7 +533,7 @@ def search_conversations_via_integration(
                 conversation_ids,
                 include_discarded=cast(bool, search_request.include_discarded),
             )
-            full_conversations = media_disclosure.visible_cards(uid, full_conversations)
+            full_conversations = media_disclosure.visible_cards(uid, full_conversations, for_search=True)
 
     # Convert database conversations to integration model
     conversation_items: List[integration_models.ConversationItem] = []

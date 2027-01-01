@@ -14,9 +14,6 @@ and added shuffled 6-worker per-tenant concurrency to `recordingfacts.Drain`; pr
 only after `recording_facts` drained to `0` and `#31678` deployed to `workerd` and producers.
 Production activation enables `GO_RECORDING_STATE_READS`, `GO_OWNER_RETRY`, and `GO_RECORD_SEAL` (with `workerd`'s namespace `pods list` Role) once `029_owner_retry.sql` is installed and the remaining shadow producers pass a one-hour Watch 2 and 500-row replay/parity check; rollback resets all three prod pins to `false`.
 
-From 2026-12-31 prod `backend-listen` alone is pinned `false` while `prod-jobs` is short of memory
-(SCA-10741). Every other producer stays on. Remove the pin once the instance resize has settled.
-
 This image creates no `session-held/` copies. It adds reads, DSAR export and gated
 erasure for that prefix first. Purge works with the shadow off and before migration
 028. A future writer must wait until this image is the rollback fallback. Earlier

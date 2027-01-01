@@ -22,8 +22,15 @@ from database._client import get_firestore_client
 from config import listen_merge_drain
 from config.record_wal_duplicate import MERGE_PLAN_FIELD
 from database.record_wal_merge import plan_retention, RetainedMergeDeferred
-from database import legal_holds, listen_audio_writers as writers, merge_cleanup, raw_live_routes
-from database.conversation_merge_policy import TARGET_JOB, UploadPending, source_has_merge_receipt
+from database import (
+    conversation_tombstones,
+    recording_cuts,
+    legal_holds,
+    listen_audio_writers as writers,
+    merge_cleanup,
+    raw_live_routes,
+)
+from database.conversation_merge_policy import TARGET_JOB, UploadPending, source_has_merge_receipt, unsafe_speech
 from utils.conversations import terminal_settled
 
 COLLECTION = 'conversation_finalization_jobs'
@@ -80,6 +87,48 @@ def merged_away(uid: str, conversation_id: str, *, firestore_client: Any = None)
     return merged and not tombstone.get(timeout=10).exists
 
 
+def recordings_intact(owner, transaction, rows, expected_claims=None):
+    """Bind the backing documents and their markers to the same commit as admission or transfer."""
+    recordings = {}
+    for cid, row in rows.items():
+        ids = row.get('v3_recording_ids') or []
+        if not isinstance(ids, list) or bool(ids) != bool(row.get('v3_derived')):
+            return False
+        for rid in ids:
+            if not isinstance(rid, str) or not rid or '/' in rid or rid in rows:
+                return False
+            if rid not in recordings:
+                ref = owner.collection('conversations').document(rid)
+                recording = ref.get(transaction=transaction).to_dict() or {}
+                if (
+                    recording.get('recording') is not True
+                    or recording.get('id', rid) != rid
+                    or recording.get('owner_uid', owner.id) != owner.id
+                    or any(
+                        recording.get(k)
+                        for k in (
+                            'deleted',
+                            'is_locked',
+                            'v3_pending',
+                            'v3_audio_erased',
+                            'v3_audio_purge_pending',
+                            'v3_claims_transferred_to',
+                        )
+                    )
+                    or recording_cuts.shows_deletion(recording)
+                    or owner.collection('deleted_conversations').document(rid).get(transaction=transaction).exists
+                ):
+                    return False
+                if expected_claims is not None and recording.get('claims') != expected_claims.get(rid):
+                    return False
+                recordings[rid] = recording
+            if not any(
+                isinstance(c, dict) and c.get('conversation_id') == cid for c in recordings[rid].get('claims') or []
+            ):
+                return False
+    return expected_claims is None or recordings.keys() == expected_claims.keys()
+
+
 def admit(uid: str, conversation_ids: list[str], reprocess: bool, *, firestore_client: Any = None) -> dict | None:
     if not 2 <= len(conversation_ids) <= 100 or len(set(conversation_ids)) != len(conversation_ids):
         raise ValueError('merge requires 2 to 100 distinct sources')
@@ -97,12 +146,15 @@ def admit(uid: str, conversation_ids: list[str], reprocess: bool, *, firestore_c
             marker_exists=deleting.exists, raw_status=(deleting.to_dict() or {}).get('wipe_status')
         ) or any(
             not python_owns_finalization(row)
+            or row.get('id', cid) != cid
+            or row.get('owner_uid', uid) != uid
             or row.get('status') != 'completed'
             or row.get('deleted')
             or row.get('is_locked')
             or row.get('merge_job_id')
+            or unsafe_speech(row)
             or source_has_merge_receipt(row)
-            for row in rows
+            for cid, row in zip(conversation_ids, rows)
         ):
             return None
         tombstones = [
@@ -111,7 +163,10 @@ def admit(uid: str, conversation_ids: list[str], reprocess: bool, *, firestore_c
         ]
         if any(doc.exists for doc in tombstones):
             return None
-        retained = plan_retention(dict(zip(conversation_ids, rows)))
+        inputs = dict(zip(conversation_ids, rows))
+        if not recordings_intact(refs[0].parent.parent, transaction, inputs):
+            return None
+        retained = plan_retention(inputs)
         now = _now()
         job: dict[str, Any] = dict(
             kind=KIND,
@@ -226,6 +281,7 @@ def renew(job_id: str, epoch: int, *, phase: str | None = None, firestore_client
                     or data.get('status') != 'merging'
                     or data.get('deleted')
                     or data.get('is_locked')
+                    or unsafe_speech(data)
                     for data in sources
                 )
             ):
@@ -255,6 +311,8 @@ class CleanupClaim:
 
     def check(self, client, tx, uid, cid, source):
         job = client.collection(COLLECTION).document(self.job_id).get(transaction=tx).to_dict() or {}
+        if unsafe_speech(source, transferred_to=self.target):
+            raise conversation_tombstones.CleanupRefused("refused_claims")
         if (
             not owned(job, self.epoch, _now())
             or job.get('phase') != 'source_cleanup'
@@ -503,7 +561,6 @@ def finish_recovery(
     False without the lease, or if the merged ID was deleted and the job doesn't say yet what that means for its
     sources. They then stay claimed, and the next sweep decides with that mark.
     """
-    from database import conversation_tombstones
 
     client = client_for(firestore_client)
     ref = client.collection(COLLECTION).document(job_id)
@@ -645,7 +702,6 @@ def leftovers_named_by(job: dict, *, firestore_client: Any = None) -> str | None
     undone, and it has erased this sound already. The mark stays for good, so a copy that landed after the erasure
     would otherwise be kept for good too. Any other mark may be another recording's.
     """
-    from database import conversation_tombstones
 
     client = client_for(firestore_client)
     uid, target = job['uid'], job['merge_target_id']

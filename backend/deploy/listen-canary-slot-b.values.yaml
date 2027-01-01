@@ -4,7 +4,7 @@ replicaCount: 0
 GO_RECORDING_STATE_READS: "true"
 GO_OWNER_RETRY: "true"
 GO_RECORD_SEAL: "true"
-GO_RECORDING_SHADOW: "false"
+GO_RECORDING_SHADOW: "true"
 SYNC_PART_CUSTODY: "false"
 SYNC_PART_TRANSCRIBE: "false"
 serviceAccount:

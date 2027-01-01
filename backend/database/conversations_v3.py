@@ -24,6 +24,7 @@ from google.cloud.firestore_v1 import FieldFilter
 
 from database import capture_end as capture_end_store, home_visibility_index, recording_facts
 from database.home_feed_fields import sync_hint
+from database.conversation_merge_policy import TARGET_JOB, unsafe_speech
 from database.conversations_v3_projection_budget import (
     encoded_bytes as _encoded_bytes,
     log_largest_write,
@@ -4407,6 +4408,22 @@ def transfer_claims(uid, sources, target, *, resumed=False, firestore_client=Non
             raise Conflict('merge_target_unavailable')
         if any(holds_original(snap.to_dict()) for _, snap in source_rows):
             raise Conflict('merge_original_unavailable')
+        # A durable manual merge must never lift a late deletion block, including on replay.
+        if target_row.get(TARGET_JOB):
+            if any(unsafe_speech(snap.to_dict() or {}, transferred_to=target['id']) for _, snap in source_rows):
+                raise Conflict('merge_source_unavailable')
+            for rid, snapshot in records:
+                row = snapshot.to_dict() or {}
+                if (
+                    row.get('recording') is not True
+                    or any(
+                        row.get(k)
+                        for k in ('deleted', 'is_locked', 'v3_pending', 'v3_audio_erased', 'v3_audio_purge_pending')
+                    )
+                    or recording_cuts.shows_deletion(row)
+                    or markers.document(rid).get(transaction=tx).exists
+                ):
+                    raise Conflict('merge_recording_unavailable')
         held = set()
         for rid, snapshot in records:
             row = snapshot.to_dict() or {}

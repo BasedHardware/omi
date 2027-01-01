@@ -386,11 +386,13 @@ def resume_source_cleanup(job: dict) -> bool:
         or survivor.get('sync_merged_into')
     ):
         raise MergeLeaseLost('merge survivor unavailable; retain remaining sources')
-    # Raw, here and below: an interrupted delete can already have taken a source's transcript.
+    # Inspect the entire set before moving any claims or removing even the first source.
     rows = [
         {**(conversations.get_conversation_raw_snapshot(owner, cid) or {}), 'id': cid}
         for cid in job['conversation_ids']
     ]
+    if any(conversation_merge_policy.unsafe_speech(row, transferred_to=target) for row in rows):
+        raise conversation_tombstones.CleanupRefused('refused_claims')
     cards = [row for row in rows if row.get('v3_derived') and row.get('merge_job_id') == job['job_id']]
     if cards:
         # The lost worker may have stopped before this. A repeat changes nothing.
@@ -408,6 +410,8 @@ def resume_source_cleanup(job: dict) -> bool:
                 donors=merged_sources.erased_with(owner, cid),
             )
             continue
+        if conversation_merge_policy.unsafe_speech(source, transferred_to=target):
+            raise conversation_tombstones.CleanupRefused('refused_claims')
         if source.get('merge_job_id') != job['job_id'] or source.get('transcript_corrections_moved_to') != target:
             raise MergeLeaseLost('merge source binding changed; retain it')
         if source.get('deleted') and source.get('sync_merged_into') == target and 'status' not in source:

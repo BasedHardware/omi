@@ -100,6 +100,9 @@ func (l *mcpList) consume(p *mcpPage, rows []docstore.ScanRow, q mcpoauth.ReadQu
 	if err != nil {
 		return err
 	}
+	if err := prepareWindow(l.cards, rows); err != nil {
+		return err
+	}
 	for i, r := range rows {
 		if !markers[i].Exists && !p.pin(r) && listedMCP(r, q) {
 			// The ingest lookahead needs only the next completed position.
@@ -211,18 +214,7 @@ func (l *mcpList) project(r docstore.ScanRow, id string) (readmodel.Row, error) 
 	} else if err != nil {
 		return nil, err
 	}
-	// Reuse the decoded projection, including when the entire card fits.
-	if lines, loaded := view["transcript_segments"].([]any); loaded {
-		l.speech = &storedDetail{Transcript: openedEnhancedParts(lines), mcpRevision: revision, mcpCorrection: correction}
-		delete(view, "transcript_segments")
-	}
-	// Keep paging and access metadata on an interval view.
-	for _, key := range []string{"arrival_at", "is_locked", "home_hidden"} {
-		if value, ok := r.Fields[key]; ok {
-			view[key] = value
-		}
-	}
-	return view, nil
+	return l.reuseSpeech(r, view, revision, correction)
 }
 
 func (l *mcpList) loadSpeech(id string) (storedDetail, error) {
@@ -291,4 +283,26 @@ func (l *mcpList) listSpeech(q mcpoauth.ReadQuery, r docstore.ScanRow, card mcpD
 	}
 	card["total_segments"], card["transcript_truncated"], card["transcript_next_cursor"] = page["total_segments"], page["truncated"], page["next_cursor"]
 	return nil
+}
+
+func (l *mcpList) reuseSpeech(r docstore.ScanRow, view readmodel.Row, revision, correction string) (readmodel.Row, error) {
+	var err error
+	// Reuse the decoded projection, including when the entire card fits.
+	if lines, loaded := view["transcript_segments"].([]any); loaded {
+		if disclosure.Mixed(r.Fields) && !disclosure.Mixed(view) {
+			revision, err = cutRevision(lines)
+			if err != nil {
+				return nil, err
+			}
+		}
+		l.speech = &storedDetail{Transcript: openedEnhancedParts(lines), mcpRevision: revision, mcpCorrection: correction}
+		delete(view, "transcript_segments")
+	}
+	// Keep paging and access metadata on an interval view.
+	for _, key := range []string{"arrival_at", "is_locked", "home_hidden"} {
+		if value, ok := r.Fields[key]; ok {
+			view[key] = value
+		}
+	}
+	return view, nil
 }

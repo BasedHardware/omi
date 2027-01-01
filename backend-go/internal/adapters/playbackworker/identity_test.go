@@ -56,7 +56,7 @@ func TestPythonFingerprints(t *testing.T) {
 			rec["claims"] = claims
 			delete(files[0], "chunk_timestamps")
 		}
-		p, e := pb.Snapshot("c", s.owner, s.recordings)
+		p, e := pb.Snapshot("c", s.owner, s.recordings, s.ordinary)
 		if e != nil {
 			t.Fatal(e)
 		}
