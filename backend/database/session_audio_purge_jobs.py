@@ -76,6 +76,17 @@ def _delete_ref(client: Any, uid: str, conversation_id: str) -> Any:
     return _ref(client, hashlib.sha256(f'delete\x00{uid}\x00{conversation_id}'.encode()).hexdigest()[:40])
 
 
+def delayed_delete_exists(tx, client, uid, cid):
+    """Controlled claims cannot inherit an older dispatcher's prefix authority."""
+    # Random upload jobs and merged passes can name this root under another key.
+    query = client.collection(SESSION_AUDIO_COLLECTION).where(filter=firestore.FieldFilter('uid', '==', uid))
+    for index, snapshot in enumerate(query.limit(51).stream(transaction=tx)):
+        row = snapshot.to_dict()
+        if index == 50 or (row.get('cut') or {}).get('cid') == cid or cid in row.get('conversation_ids', ()):
+            return True
+    return _delete_ref(client, uid, cid).get(transaction=tx).exists
+
+
 def guard_source_passes(tx, client, uid, owner, sources):
     """Move an existing parent pass onto the source clock in the same commit as its obligation."""
     ref = _delete_ref(client, uid, owner)

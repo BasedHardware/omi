@@ -2,6 +2,7 @@
 
 import asyncio
 import operator
+from collections import Counter
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
@@ -11,6 +12,8 @@ import pytest
 from fastapi import FastAPI
 
 from database import conversations_v3 as store
+from database.recording_purge_proof import Refused
+from utils.conversations.v3 import purge_plan
 from routers import conversations_v3_tasks as route
 from utils.conversations.v3 import backfill, handoff, memory, metrics, recovery_sweep, service
 
@@ -730,3 +733,85 @@ async def test_failed_silence_never_hands_off_or_falls_back(sweep, monkeypatch):
     assert await service._sweep_processing(sweep.scans, NOW, set()) == 1
     handoff_task.assert_not_called()
     assert not sweep.attempts
+
+
+@pytest.mark.asyncio
+async def test_controlled_tick_never_falls_through_to_ordinary_paging(sweep, monkeypatch):
+    monkeypatch.setenv('CONVERSATIONS_V3_AUDIO_PURGE_PAUSED', 'true')
+    monkeypatch.setenv('CONVERSATIONS_V3_AUDIO_PURGE_CONTROLLED_RESUME', 'true')
+    sweep.scans.broken.add('v3_audio_purge_pending')
+    # No readable control in this client. Other phases still make progress.
+    assert (await post_sweep()).status_code == 500
+    assert not sweep.purged
+    sweep.redrive.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_disabled_control_makes_zero_control_reads(sweep, monkeypatch):
+    monkeypatch.setenv('CONVERSATIONS_V3_AUDIO_PURGE_PAUSED', 'true')
+    monkeypatch.delenv('CONVERSATIONS_V3_AUDIO_PURGE_CONTROLLED_RESUME', raising=False)
+    tick = Mock(side_effect=AssertionError)
+    monkeypatch.setattr(service.controlled_purge.control, 'tick', tick)
+    assert (await post_sweep()).status_code == 200
+    tick.assert_not_called()
+
+
+@pytest.mark.parametrize('pages', [7, 20])
+def test_frozen_selection_reaches_past_deferred_pages(monkeypatch, pages):
+    cutoff = datetime.now(timezone.utc)
+
+    def page(client, cursor, size, tx=None):
+        start = cursor.index + 1 if cursor else 0
+        return [
+            SimpleNamespace(
+                index=i,
+                reference=SimpleNamespace(path=f'users/u{i:06}/conversations/root'),
+                to_dict=lambda i=i: {'v3_audio_purge_retry_after': cutoff + timedelta(days=int(i < 1000))},
+            )
+            for i in range(start, min(start + size, pages * 1000))
+        ]
+
+    monkeypatch.setattr(purge_plan.queries, 'pending', page)
+    counts = Counter()
+    due, _ = purge_plan.candidates(None, cutoff, pages * 1000 + 1, set(), counts)
+    assert len(due) == (pages - 1) * 1000 and counts['deferred'] == 1000 and due == sorted(due)
+    with pytest.raises(Refused, match='scan_budget'):
+        purge_plan.candidates(None, cutoff, 1000, set(), Counter())
+    monkeypatch.setattr(purge_plan.queries, 'pending', lambda c, cur, n, tx: page(c, None, n))
+    with pytest.raises(Refused, match='cursor'):
+        purge_plan.candidates(None, cutoff, 2000, set(), Counter())
+
+
+@pytest.mark.asyncio
+async def test_cancelled_controlled_sweep_fences_late_executor(monkeypatch):
+    from threading import Event
+
+    runner = service.controlled_purge
+    started, release, finished = Event(), Event(), Event()
+    late = []
+
+    def delayed(client, row, cancelled):
+        started.set()
+        release.wait(10)
+        late.append(cancelled.is_set())
+        finished.set()
+        return True
+
+    row = dict(epoch=1, stopped=False, lease=None, remaining=1)
+    tick = Mock(return_value=row)
+    stop = Mock()
+    monkeypatch.setattr(runner.control, 'tick', tick)
+    monkeypatch.setattr(runner.control, 'stop', stop)
+    monkeypatch.setattr(runner, 'execute', delayed)
+    task = asyncio.create_task(runner.sweep(None))
+    try:
+        assert await asyncio.to_thread(started.wait, 10)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+    finally:
+        release.set()
+    assert await asyncio.to_thread(finished.wait, 10)
+    assert late == [True]
+    tick.assert_called_once()
+    stop.assert_called_once_with(None, 'timeout', expected=1, failure='unknown')

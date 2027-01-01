@@ -30,7 +30,7 @@ from uuid import NAMESPACE_URL, uuid5
 
 from google.cloud.firestore_v1 import FieldFilter
 
-from utils.conversations.v3 import recovery_sweep, sweep_delivery, unopened
+from utils.conversations.v3 import controlled_purge, recovery_sweep, sweep_delivery, unopened
 from utils.conversations import recording_intervals
 from utils.conversations import end_checkpoint, media_disclosure, pre_pairing_quarantine, speaker_budget
 from config import historical_tier, reliability_experiments
@@ -42,6 +42,7 @@ from config.conversations_v3 import (
     bounded_pending_enabled,
     outline_tail_bleed_guard_enabled,
     outline_policy,
+    controlled_recording_purge,
     released_audio_purge_paused,
     DEFAULT_BOUNDARY_SECONDS,
     HISTORICAL_SITDOWN_TIMING,
@@ -3400,6 +3401,8 @@ async def _sweep_processing(client, now, users, attempted=None):
 
 async def _sweep_audio_purges(client, now):
     """Run due audio purges. A failed one keeps its own durable retry, so it is not a sweep failure."""
+    if released_audio_purge_paused():
+        return await controlled_purge.sweep(client) if controlled_recording_purge() else 0
     cursor = None
     while True:
         query = (
@@ -3465,7 +3468,7 @@ async def sweep():
         ('transcript_parts', partial(recovery_sweep.retire_parts, now)),
         ('memory', partial(memory.redrive_pending, client, now)),
     ):
-        if phase == 'audio_purges' and released_audio_purge_paused():
+        if phase == 'audio_purges' and released_audio_purge_paused() and not controlled_recording_purge():
             recovery_sweep.paused(phase)
             continue
         failures += await recovery_sweep.run_phase(phase, run)

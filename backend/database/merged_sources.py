@@ -140,6 +140,7 @@ def listed_by_a_living(
     charge: Any = None,
     cleanup=None,
     former=(),
+    released_by=None,
     **limits: Any
 ) -> bool:
     """Whether a conversation that lives on names this source. Raises while a merge can still change the answer.
@@ -183,6 +184,12 @@ def listed_by_a_living(
                 row = {'deleted': False, **(snapshot.to_dict() or {})}
                 if snapshot.id in (source, besides, into):
                     continue
+                # Controlled releases must account even for a deleted listing.
+                # A broken redirect cannot establish who owns its words.
+                if released_by is not None and (
+                    snapshot.id not in released_by or row.get('sync_merged_into') or row.get('merge_job_id')
+                ):
+                    return True
                 # A Go redirect repointed directly at the recording supersedes the intermediate
                 # recording's old source list. Other lists and active merges still protect it.
                 if field == 'sync_merged_from' and snapshot.id in former and not row.get('merge_job_id'):

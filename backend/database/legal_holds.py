@@ -591,10 +591,10 @@ def _finish_destructive_operation_transaction(
         raise LegalHoldAuthorityUnavailable("destructive operation gate is already terminal")
     if kind == "account_deletion" and gate.get("remote_inflight"):
         raise LegalHoldAuthorityUnavailable("account deletion remote outcome is unresolved")
-    if kind == AUDIO_GATE_KIND and "audio_recover_at" in gate:
+    if kind == AUDIO_GATE_KIND and (gate.get("remote_unit") or "audio_recover_at" in gate):
         if gate.get("remote_inflight"):
             raise LegalHoldAuthorityUnavailable("audio deletion remote outcome is unresolved")
-        del gate["audio_recover_at"]
+        gate.pop("audio_recover_at", None)
     transaction.set(gate_ref, {**gate, "state": outcome, "finished_at": now})
 
 

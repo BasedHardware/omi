@@ -3065,6 +3065,32 @@
       "scope": "normalized-omi-consumer-source-review"
     },
     {
+      "expression": "max((max(last_over_time(omi_recording_purge_control{measure=\"safety\"}[90m])) > 0) or (time() > max(last_over_time(omi_recording_purge_control{measure=\"readback_due\"}[90m])) > 0)) or vector(0)",
+      "file": "alerts/recording-purge.json",
+      "issues": [],
+      "metrics": [
+        "omi_recording_purge_control"
+      ],
+      "owner_title": "Recording purge safety stop or missing pilot readback",
+      "owner_uid": "omi-recording-purge-safety",
+      "panel": null,
+      "pointer": "/data/0/model/expr",
+      "scope": "normalized-omi-consumer-source-review"
+    },
+    {
+      "expression": "max((max(last_over_time(omi_recording_purge_control{measure=\"failures\"}[90m])) > 0) or ((time() - max(last_over_time(omi_recording_purge_control{measure=\"heartbeat\"}[90m])) > 2700) and (max(last_over_time(omi_recording_purge_control{measure=\"stopped\"}[90m])) == 0)) or (time() > max(last_over_time(omi_recording_purge_control{measure=\"lease_until\"}[90m])) > 0) or (max(last_over_time(omi_recording_purge_control{measure=\"growth\"}[90m])) > 0)) or vector(0)",
+      "file": "alerts/recording-purge.json",
+      "issues": [],
+      "metrics": [
+        "omi_recording_purge_control"
+      ],
+      "owner_title": "Recording purge needs operational review",
+      "owner_uid": "omi-recording-purge-debt",
+      "panel": null,
+      "pointer": "/data/0/model/expr",
+      "scope": "normalized-omi-consumer-source-review"
+    },
+    {
       "expression": "sum(increase(omi_journey_terminal_total{journey=\"chat_response\",outcome=~\"success|failure\"}[30m]))",
       "file": "alerts/resilience.json",
       "issues": [],
@@ -8456,7 +8482,7 @@
   ],
   "counts": {
     "explicit_bridge": 10,
-    "query_consumers": 551
+    "query_consumers": 553
   },
   "schema_version": 1,
   "source": "repository, not live Grafana export"

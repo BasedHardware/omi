@@ -6,6 +6,8 @@ from concurrent.futures import ThreadPoolExecutor
 from unittest.mock import Mock
 
 import pytest
+
+from database import recording_purge_proof as release_proof
 from google.cloud import firestore
 from google.cloud.firestore_v1.base_query import FieldFilter
 
@@ -203,3 +205,11 @@ def test_count_distinct_ancestors_beyond_the_limit(merged):
     before = dropped.get()
     kept_originals.forward(merged.uid, 's', 'm', lambda: [str(i) for i in range(66)] + ['65'])
     assert dropped.get() == before + 2
+
+
+def test_owed_merge_blocks_controlled_proof(merged):
+    client = get_firestore_client()
+    job = client.collection(conversation_merge_jobs.COLLECTION).document()
+    job.set(dict(uid=merged.uid, kind=conversation_merge_jobs.KIND, conversation_ids=['a'], status='owed'))
+    assert release_proof.queries.dependencies(client, None, merged.uid, 'a')
+    assert merged.documents.document('a').get().exists
