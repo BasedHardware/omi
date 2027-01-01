@@ -85,9 +85,42 @@ class WallV2Contract(unittest.TestCase):
         self.assertEqual(rev["options"]["text"], {"titleSize": 12, "valueSize": 22})
 
     def test_checked_in_boards_match_builder(self):
-        from build_wall_dashboard import build_funnel_board, build_wall_board
+        from build_wall_dashboard import build_funnel_board, build_monthly_margin_board, build_wall_board
         self.assertEqual(load("omi-tv-v2"), build_wall_board())
         self.assertEqual(load("omi-tv-funnel"), build_funnel_board())
+        self.assertEqual(load("omi-tv-monthly-margin"), build_monthly_margin_board())
+
+    def test_monthly_margin_board_uses_existing_ledger_frames_and_no_hardcoded_spend(self):
+        import re
+        from build_wall_dashboard import BASE
+        board = load("omi-tv-monthly-margin")
+        self.assertEqual(board["uid"], "omi-tv-monthly-margin")
+        self.assertEqual(board["refresh"], "")
+        self.assertEqual(board["time"], {"from": "now-60d", "to": "now"})
+        self.assertFalse(board["timepicker"]["hidden"])
+        self.assertIn("omi-tv-v2", {link["url"].rsplit("/", 1)[-1] for link in board["links"]})
+
+        selectors = set()
+        for panel in board["panels"]:
+            self.assertLessEqual(panel["gridPos"]["x"] + panel["gridPos"]["w"], 24)
+            # Public repo guard: never embed literal dollar spend figures in descriptions.
+            self.assertIsNone(re.search(r"\$\d", panel.get("description") or ""), panel.get("title"))
+            for t in panel["targets"]:
+                self.assertEqual(t["datasource"]["uid"], "omi-admin-api")
+                self.assertTrue(t["url"].startswith(BASE + "/"))
+                endpoint = t["url"].rsplit("/", 1)[-1]
+                self.assertIn(endpoint, {"headline", "health"})
+                for col in t.get("columns", []):
+                    selectors.add(col["selector"])
+        for required in (
+            "gcpUsage", "gcpFixed", "vertexPaygo", "openai", "anthropic",
+            "soniox", "modulate", "modulateModelled", "pinecone",
+            "stripeSubscription", "prodSaas", "saasInfra", "otherFixed",
+            "otherVariable", "realProdCogs", "trialAdjustedRevenuePerDay",
+            "memoTotal", "ptMemo", "devMemo", "codingPlansMemo",
+            "engineeringTooling", "gcpOneTimeMemo",
+        ):
+            self.assertIn(required, selectors)
 
     def test_wall_columns_plugins_and_utc(self):
         from build_wall_dashboard import BASE, COLUMNS, GEOMETRY, UPTIME_URL

@@ -5650,5 +5650,17 @@
     "batteryFirstChargeFullValue": "Körülbelül 45–60 perc",
     "batteryFirstChargeUnplugTip": "Töltés közben a leolvasás rejtve maradhat, amíg egy pillanatra le nem veszed az Omit a töltőről.",
     "useLocationInChat": "Helyadatok használata a chatben",
-    "useLocationInChatDesc": "Ha megosztod a helyadataidat az Omi chatjével és a webes kereséssel, helyi válaszokat kaphatsz, például az időjárásról és a közeli helyekről."
+    "useLocationInChatDesc": "Ha megosztod a helyadataidat az Omi chatjével és a webes kereséssel, helyi válaszokat kaphatsz, például az időjárásról és a közeli helyekről.",
+    "pairingTurnBluetoothOn": "Bluetooth bekapcsolása",
+    "pairingAndroidBluetoothOff": "A Bluetooth ki van kapcsolva. Kapcsold be az Omi megtalálásához.",
+    "pairingBluetoothWaiting": "Az Omi elkezdi a keresést, amint a Bluetooth készen áll.",
+    "pairingBluetoothUnavailable": "Ellenőrizd a telefon Bluetooth-beállításait, és próbáld újra.",
+    "pairingNearbyDevices": "Közeli eszközök engedélyezése",
+    "pairingNearbyReason": "Az Ominak erre az engedélyre van szüksége, hogy megtalálja a viselhető eszközödet és csatlakozzon hozzá.",
+    "pairingLocationReason": "Az Android ezen verziójának helyhozzáférésre van szüksége az Omi megtalálásához.",
+    "pairingNearbySettings": "A Beállításokban koppints az Engedélyek elemre, és engedélyezd a közeli eszközöket az Omi számára.",
+    "pairingLocationSettings": "A Beállításokban koppints az Engedélyek elemre, és engedélyezd a helyhozzáférést az Omi számára az alkalmazás használata közben.",
+    "pairingBluetoothOffTitle": "Bluetooth bekapcsolása",
+    "pairingBluetoothWaitingTitle": "Várakozás a Bluetoothra",
+    "pairingBluetoothUnavailableTitle": "A Bluetooth nem érhető el"
 }

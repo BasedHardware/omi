@@ -564,7 +564,7 @@ class StrictFirestoreCollection:
             raise UnsupportedFirestoreOperationError(f'StrictFirestore supports only {_SUPPORTED_OPERATIONS}')
         if isinstance(filter, Or):
             return StrictFirestoreIdQuery(self._database, self._path).where_any(filter)
-        if isinstance(filter, FieldFilter) and filter.op_string == 'array_contains':
+        if isinstance(filter, FieldFilter) and filter.op_string in ('array_contains', 'array_contains_any'):
             return StrictSourceQuery(self, filter)
         if filter.field_path == '__name__':
             return StrictFirestoreKeyRangeProbe(self._database, self._path).where(filter=filter)
@@ -608,7 +608,12 @@ class StrictSourceQuery:
             and path[-1] == 'conversations'
             and predicate.field_path in self.fields
         )
-        if not (self.jobs or listing) or not isinstance(predicate.value, str):
+        self.names = predicate.value if predicate.op_string == 'array_contains_any' else [predicate.value]
+        if (
+            not (self.jobs or listing)
+            or not 1 <= len(self.names) <= 30
+            or not all(isinstance(x, str) for x in self.names)
+        ):
             raise UnsupportedFirestoreOperationError('unsupported array query')
 
     def where(self, *, filter):
@@ -669,7 +674,7 @@ class StrictSourceQuery:
             values = data
             for part in self.predicate.field_path.split('.'):
                 values = values.get(part) if isinstance(values, dict) else None
-            if not isinstance(values, list) or self.predicate.value not in values:
+            if not isinstance(values, list) or not any(name in values for name in self.names):
                 continue
             if any(data.get(field) != expected for field, expected in self.guards):
                 continue

@@ -1,0 +1,45 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-01-02T03:04:05Z",
+    "firestore": {},
+    "id_seed": 7,
+    "providers": [],
+    "redis": {}
+  },
+  "id": "wave11n-registry-previews-slug",
+  "normalize": [],
+  "python": {
+    "commit": "7cd8cbbfd132fb773bf517bd97ee5f9ae199f7fb",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "wave11n-registry.previews-slug"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "detail": "Preview not found"
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 1,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 404
+  },
+  "unit": "wave11n-registry",
+  "when": {
+    "headers": [],
+    "method": "GET",
+    "path": "/v2/desktop/previews/demo",
+    "query": []
+  }
+}

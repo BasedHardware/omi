@@ -5557,5 +5557,17 @@
     "batteryFirstChargeFullValue": "Rundt 45–60 minutter",
     "batteryFirstChargeUnplugTip": "Under lading kan avlesningen forbli skjult til du tar Omi kort av laderen.",
     "useLocationInChat": "Bruk posisjon i chatten",
-    "useLocationInChatDesc": "Del posisjonen din med Omi-chatten og nettsøk for å få lokale svar som vær og steder i nærheten."
+    "useLocationInChatDesc": "Del posisjonen din med Omi-chatten og nettsøk for å få lokale svar som vær og steder i nærheten.",
+    "pairingTurnBluetoothOn": "Slå på Bluetooth",
+    "pairingAndroidBluetoothOff": "Bluetooth er av. Slå den på for å finne Omi-en din.",
+    "pairingBluetoothWaiting": "Omi begynner å søke så snart Bluetooth er klar.",
+    "pairingBluetoothUnavailable": "Sjekk telefonens Bluetooth-innstillinger og prøv igjen.",
+    "pairingNearbyDevices": "Tillat enheter i nærheten",
+    "pairingNearbyReason": "Omi trenger denne tillatelsen for å finne og koble til den bærbare enheten din.",
+    "pairingLocationReason": "Denne versjonen av Android trenger tilgang til posisjon for å finne Omi-en din.",
+    "pairingNearbySettings": "I Innstillinger trykker du på Tillatelser og gir Omi tilgang til enheter i nærheten.",
+    "pairingLocationSettings": "I Innstillinger trykker du på Tillatelser og gir Omi tilgang til posisjon mens du bruker appen.",
+    "pairingBluetoothOffTitle": "Slå på Bluetooth",
+    "pairingBluetoothWaitingTitle": "Venter på Bluetooth",
+    "pairingBluetoothUnavailableTitle": "Bluetooth utilgjengelig"
 }

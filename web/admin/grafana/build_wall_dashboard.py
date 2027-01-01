@@ -1131,6 +1131,226 @@ def build_funnel_board():
                   "Device vs organic funnel, weekly activation and platform split. Its own rotation board: it fills the 1920×1080 kiosk.")
 
 
+def _ledger_cost_filter(fields_expr):
+    return (
+        f"($rows := $filter(frames.cost, function($r){{{IS_LEDGER}}}); "
+        f"$count($rows) = 0 ? [] : $rows.{fields_expr})"
+    )
+
+
+def _monthly_ledger_chart(title, description, columns, overrides, *, draw="bars", stack=True, fields_expr=None):
+    selectors = fields_expr or (
+        "{" + ", ".join(f'"{k}": {k}' for k, _, _ in columns) + "}"
+    )
+    t = target("health", "cost", columns, "A")
+    t["root_selector"] = _ledger_cost_filter(selectors)
+    return chart(
+        title,
+        description,
+        [t],
+        unit="currencyUSD",
+        draw=draw,
+        stack=stack,
+        time_from="60d",
+        overrides=overrides,
+    )
+
+
+def build_monthly_margin_board():
+    """Monthly founder margin & cost-driver review over the existing 60-day ledger frames."""
+    health_head = stat(
+        "Profit & gross margin",
+        "Latest settled 7-day trial-adjusted monthly software profit and gross margin from the private Business ledger.",
+        [
+            ("headline", "softwareProfit", "Profit/mo", "currencyUSD", 1),
+            ("headline", "grossMargin", "Margin", "percent", 1),
+        ],
+    )
+    health_strip = delta_strip(
+        "Health",
+        ["softwareProfit", "grossMargin"],
+        "Change vs prior usable settled day from the Business series API.",
+    )
+    revenue_head = stat(
+        "Revenue & trial conversion",
+        "Latest FinOps Stripe MRR and rolling 60-day organic standard-trial conversion from the private Business ledger.",
+        [
+            ("headline", "mrr", "MRR", "currencyUSD", 1),
+            ("headline", "trialConversion", "Trial→paid", "percent", 1),
+        ],
+    )
+    revenue_strip = delta_strip(
+        "Revenue",
+        ["mrr", "trialConversion"],
+        "Change vs prior settled period from the Business series API.",
+    )
+    freshness = data_through()
+    cogs_vs_rev = _monthly_ledger_chart(
+        "Real Prod COGS vs Trial-adj. revenue (60d)",
+        f"Daily settled Real Prod COGS stacked by category against trial-adjusted revenue over the 60-day ledger history (basis {LEDGER_BASIS}, profit basis {PROFIT_BASIS}). Incomplete days stay blank.",
+        [
+            DATE,
+            ("gcp", "GCP", "number"),
+            ("llm", "LLM", "number"),
+            ("stt", "STT", "number"),
+            ("feesPinecone", "Fees & Pinecone", "number"),
+            ("otherVariable", "Other variable", "number"),
+            ("saasInfra", "Non-GCP infra", "number"),
+            ("prodSaas", "Product SaaS & PostHog", "number"),
+            ("otherFixed", "Other fixed", "number"),
+            ("trialAdjustedRevenuePerDay", "Trial-adj. revenue", "number"),
+            ("revenuePerDay", "Cash revenue", "number"),
+            ("realProdCogs", "Real prod COGS", "number"),
+        ],
+        [
+            color("GCP", COST["GCP"]),
+            color("LLM", COST["Vertex LLM"]),
+            *[color(n, h) for n, h in LEDGER_STACK_COLORS],
+            line("Trial-adj. revenue", REVENUE, 3),
+            cost_tooltip_detail("Cash revenue"),
+            hidden("Real prod COGS"),
+        ],
+        fields_expr=(
+            '{"date": date, '
+            '"gcp": $exists(gcpUsage) or $exists(gcpFixed) ? (gcpUsage ? gcpUsage : 0) + (gcpFixed ? gcpFixed : 0) : null, '
+            '"llm": llm, "stt": stt, "feesPinecone": feesPinecone, "otherVariable": otherVariable, '
+            '"saasInfra": saasInfra, "prodSaas": prodSaas, "otherFixed": otherFixed, '
+            '"trialAdjustedRevenuePerDay": trialAdjustedRevenuePerDay, "revenuePerDay": revenuePerDay, '
+            '"realProdCogs": realProdCogs}'
+        ),
+    )
+    gcp_split = _monthly_ledger_chart(
+        "GCP: usage vs fixed baseline (60d)",
+        "Daily net production GCP spend split into variable usage and fixed baseline commitments. Separates traffic-driven growth from standing capacity.",
+        [DATE, ("gcpUsage", "GCP usage", "number"), ("gcpFixed", "GCP fixed", "number")],
+        [color("GCP usage", "#5c6b80"), color("GCP fixed", "#85847f")],
+    )
+    llm_split = _monthly_ledger_chart(
+        "LLM spend by vendor (60d)",
+        "Daily production LLM pay-go spend by supplier (Vertex/Gemini, OpenAI, Anthropic) with total LLM in tooltip to expose any unattributed residual.",
+        [
+            DATE,
+            ("vertexPaygo", "Vertex/Gemini pay-go", "number"),
+            ("openai", "OpenAI", "number"),
+            ("anthropic", "Anthropic", "number"),
+            ("llm", "Total LLM", "number"),
+        ],
+        [
+            color("Vertex/Gemini pay-go", COST["Vertex LLM"]),
+            color("OpenAI", COST["OpenAI"]),
+            color("Anthropic", COST["Anthropic"]),
+            cost_tooltip_detail("Total LLM"),
+        ],
+    )
+    stt_split = _monthly_ledger_chart(
+        "STT spend by vendor & cross-check (60d)",
+        "Daily speech-to-text supplier spend (Soniox, Modulate) alongside the dashed Modulate volume model cross-check (not stacked in COGS).",
+        [
+            DATE,
+            ("soniox", "Soniox", "number"),
+            ("modulate", "Modulate", "number"),
+            ("modulateModelled", "Modulate model (cross-check)", "number"),
+            ("stt", "Total STT", "number"),
+        ],
+        [
+            color("Soniox", "#8494ab"),
+            color("Modulate", "#aab6c6"),
+            dashed("Modulate model (cross-check)", ESTIMATE["Modulate modelled"]),
+            cost_tooltip_detail("Total STT"),
+        ],
+    )
+    fees_saas = _monthly_ledger_chart(
+        "Vector DB, payment fees & SaaS (60d)",
+        "Daily Pinecone, Stripe subscription fees, Product SaaS & PostHog, Non-GCP infra, and remaining fixed/variable lines.",
+        [
+            DATE,
+            ("pinecone", "Pinecone", "number"),
+            ("stripeSubscription", "Stripe fees (subs)", "number"),
+            ("prodSaas", "Product SaaS & PostHog", "number"),
+            ("saasInfra", "Non-GCP infra", "number"),
+            ("otherFixed", "Other fixed", "number"),
+            ("otherVariable", "Other variable", "number"),
+        ],
+        [
+            color("Pinecone", "#5c6b80"),
+            color("Stripe fees (subs)", "#8494ab"),
+            color("Product SaaS & PostHog", "#6e7c8f"),
+            color("Non-GCP infra", "#a8a69e"),
+            color("Other fixed", "#c9c7c0"),
+            color("Other variable", "#e1e6ec"),
+        ],
+    )
+    memo_spend = _monthly_ledger_chart(
+        "Memo spend — excluded from COGS (60d)",
+        "Discretionary, engineering tooling, dev GCP, prepaid Vertex PT and one-time GCP memo lines tracked alongside COGS without entering software margin totals.",
+        [
+            DATE,
+            ("ptMemo", "Vertex PT (memo)", "number"),
+            ("devMemo", "Dev GCP (memo)", "number"),
+            ("codingPlansMemo", "Coding plans (memo)", "number"),
+            ("replicateMemo", "Replicate (memo)", "number"),
+            ("xaiMemo", "xAI (memo)", "number"),
+            ("anthropicSeatsMemo", "Anthropic seats (memo)", "number"),
+            ("engineeringTooling", "Engineering tooling (memo)", "number"),
+            ("gcpOneTimeMemo", "One-time GCP (memo)", "number"),
+            ("memoTotal", "Memo total", "number"),
+        ],
+        [
+            color("Vertex PT (memo)", "#5c6b80"),
+            color("Dev GCP (memo)", "#6e7c8f"),
+            color("Coding plans (memo)", "#8494ab"),
+            color("Replicate (memo)", "#9aa8bc"),
+            color("xAI (memo)", "#aab6c6"),
+            color("Anthropic seats (memo)", "#85847f"),
+            color("Engineering tooling (memo)", "#a8a69e"),
+            color("One-time GCP (memo)", "#c9c7c0"),
+            cost_tooltip_detail("Memo total"),
+        ],
+    )
+    panels = [
+        {**health_head, "gridPos": {"x": 0, "y": 0, "w": 12, "h": STAT_H}},
+        {**health_strip, "gridPos": {"x": 0, "y": STAT_H, "w": 12, "h": STRIP_H}},
+        {**revenue_head, "gridPos": {"x": 12, "y": 0, "w": 12, "h": STAT_H}},
+        {**revenue_strip, "gridPos": {"x": 12, "y": STAT_H, "w": 12, "h": STRIP_H}},
+        {**freshness, "gridPos": {"x": 0, "y": 4, "w": 24, "h": 1}},
+        {**cogs_vs_rev, "gridPos": {"x": 0, "y": 5, "w": 24, "h": 9}},
+        {**gcp_split, "gridPos": {"x": 0, "y": 14, "w": 12, "h": 8}},
+        {**llm_split, "gridPos": {"x": 12, "y": 14, "w": 12, "h": 8}},
+        {**stt_split, "gridPos": {"x": 0, "y": 22, "w": 12, "h": 8}},
+        {**fees_saas, "gridPos": {"x": 12, "y": 22, "w": 12, "h": 8}},
+        {**memo_spend, "gridPos": {"x": 0, "y": 30, "w": 24, "h": 8}},
+    ]
+    board = _board(
+        "omi-tv-monthly-margin",
+        "Omi TV · monthly margin",
+        panels,
+        "Monthly founder review of Real Prod COGS drivers, supplier spend, and memo lines over the 60-day Business ledger. Manual refresh.",
+    )
+    board["refresh"] = ""
+    board["time"] = {"from": "now-60d", "to": "now"}
+    board["timepicker"] = {"hidden": False}
+    board["tags"] = ["omi-tv", "v3", "monthly", "margin"]
+    board["links"] = [
+        {
+            "asDropdown": false_val,
+            "icon": "dashboard",
+            "includeVars": false_val,
+            "keepTime": false_val,
+            "tags": [],
+            "targetBlank": false_val,
+            "title": title,
+            "tooltip": tip,
+            "type": "link",
+            "url": url,
+        }
+        for false_val, title, tip, url in (
+            (False, "Omi TV · v3", "Daily business wall.", "/d/omi-tv-v2"),
+            (False, "Omi TV · funnel", "Activation funnel drill-down.", "/d/omi-tv-funnel"),
+        )
+    ]
+    return board
+
+
 def _board(uid, title, panels, description, variables=()):
     for i, panel in enumerate(panels, 1):
         panel["id"] = i
@@ -1141,7 +1361,11 @@ def _board(uid, title, panels, description, variables=()):
 
 
 def write_wall_board():
-    for uid, board in (("omi-tv-v2", build_wall_board()), ("omi-tv-funnel", build_funnel_board())):
+    for uid, board in (
+        ("omi-tv-v2", build_wall_board()),
+        ("omi-tv-funnel", build_funnel_board()),
+        ("omi-tv-monthly-margin", build_monthly_margin_board()),
+    ):
         (HERE / f"dashboards/{uid}.json").write_text(json.dumps(board, indent=2) + "\n")
 
 

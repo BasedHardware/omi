@@ -237,7 +237,8 @@ def _deleted_recording(plane, monkeypatch):
 
 
 def _the_owed_row(plane):
-    (snapshot,) = plane.client.collection(conversation_batch_purge_jobs.SESSION_AUDIO_COLLECTION).stream()
+    stream = plane.client.collection(conversation_batch_purge_jobs.SESSION_AUDIO_COLLECTION).stream()
+    (snapshot,) = (row for row in stream if not row.to_dict().get('originals'))
     return snapshot.id, snapshot.to_dict()
 
 
@@ -539,7 +540,7 @@ def _merging(plane, bucket, **source):
 
 def _owed_rows(plane):
     rows = plane.client.collection(conversation_batch_purge_jobs.SESSION_AUDIO_COLLECTION).stream()
-    return [row.to_dict() for row in rows]
+    return [row.to_dict() for row in rows if not row.to_dict().get('originals')]
 
 
 def test_a_copy_into_a_merged_source_goes_with_the_first_later_pass(plane, bucket, sent, merge):

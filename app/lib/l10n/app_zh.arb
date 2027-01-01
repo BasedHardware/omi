@@ -5557,5 +5557,17 @@
     "batteryFirstChargeFullValue": "约45–60分钟",
     "batteryFirstChargeUnplugTip": "充电期间，电量读数可能会保持隐藏，直到您将 Omi 短暂取离充电器。",
     "useLocationInChat": "在聊天中使用位置",
-    "useLocationInChatDesc": "将您的位置与 Omi 聊天和网页搜索共享，以获取天气和附近地点等本地回答。"
+    "useLocationInChatDesc": "将您的位置与 Omi 聊天和网页搜索共享，以获取天气和附近地点等本地回答。",
+    "pairingTurnBluetoothOn": "开启蓝牙",
+    "pairingAndroidBluetoothOff": "蓝牙已关闭。请开启蓝牙以查找您的 Omi。",
+    "pairingBluetoothWaiting": "蓝牙就绪后，Omi 将立即开始搜索。",
+    "pairingBluetoothUnavailable": "请检查手机的蓝牙设置，然后重试。",
+    "pairingNearbyDevices": "允许附近的设备",
+    "pairingNearbyReason": "Omi 需要此权限来查找并连接您的可穿戴设备。",
+    "pairingLocationReason": "此 Android 版本需要位置权限才能查找您的 Omi。",
+    "pairingNearbySettings": "在设置中点按“权限”，并允许 Omi 使用附近的设备。",
+    "pairingLocationSettings": "在设置中点按“权限”，并允许 Omi 在使用应用时获取位置信息。",
+    "pairingBluetoothOffTitle": "开启蓝牙",
+    "pairingBluetoothWaitingTitle": "正在等待蓝牙",
+    "pairingBluetoothUnavailableTitle": "蓝牙不可用"
 }

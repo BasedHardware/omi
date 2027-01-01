@@ -491,9 +491,23 @@ def experiment_config(stored_payload: str | None, args: argparse.Namespace, now:
     if args.override:
         config['overrides'] = {**(config.get('overrides') or {}), **_pairs(args.override, '--override')}
     try:
-        flag_experiments.config_from(config)
+        parsed = flag_experiments.config_from(config)
     except flag_experiments.InvalidExperimentConfig as error:
         raise FlagCliError(f'experiment: {error}') from None
+    if args.command == 'experiment-start':
+        weights = [weight for _, weight in parsed.arms]
+        total = sum(weights)
+        if min(weights) < total / 4:
+            # Mean pairwise variance relative to equal allocation, assuming equal arm variances.
+            multiplier = sum(total / weight for weight in weights) / len(weights) ** 2
+            print(
+                f'Warning: smallest arm below 25%. Mean pairwise variance is {multiplier:.2f}x '
+                'that of an equal split at equal arm variances. A/B tests default to 50/50.',
+                file=sys.stderr,
+            )
+    for test, until in parsed.audience.outside_paywall_tests.items():
+        if until <= now:
+            print(f'Warning: --outside-paywall-test for {test} has expired and excludes nobody.', file=sys.stderr)
     return config
 
 

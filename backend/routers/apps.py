@@ -1614,17 +1614,18 @@ def get_app_details(
     http_request: Request = None,  # pyright: ignore[reportArgumentType]  # FastAPI injects Request; direct callers omit it
     response: Response = None,  # pyright: ignore[reportArgumentType]  # injected by FastAPI
 ):
-    app = app_for_viewer(get_available_app_by_id_with_reviews(app_id, uid), uid)
+    record = get_available_app_by_id_with_reviews(app_id, uid)
+    app = app_for_viewer(record, uid)
     if not app:
         raise HTTPException(status_code=404, detail='App not found')
 
-    if response is not None and app.enabled:
-        access = requested_access(app.model_dump(mode='json'))
+    if response is not None and app.enabled and record:
+        # The viewer projection has already blanked the webhook address.
+        access = requested_access(record)
         grant = app_state.get_app_grants(uid, [app_id]).get(app_id)
         if grant is None or access - grant:
             response.headers['X-App-Access-Review'] = json.dumps(sorted(access))
 
-    # is user paid
     app.is_user_paid = get_is_user_paid_app(app.id, uid)
 
     # payment link. A Google Play build never gets one: its Stripe link would be an outside digital purchase.
@@ -1634,7 +1635,6 @@ def get_app_details(
     elif app.payment_link:
         app.payment_link = f'{app.payment_link}?client_reference_id=uid_{uid}'
 
-    # Generate thumbnail URLs if thumbnails exist
     if app.thumbnails:
         app.thumbnail_urls = [get_app_thumbnail_url(thumbnail_id) for thumbnail_id in app.thumbnails]
 

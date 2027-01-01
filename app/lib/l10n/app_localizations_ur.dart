@@ -18685,4 +18685,41 @@ class AppLocalizationsUr extends AppLocalizations {
   @override
   String get useLocationInChatDesc =>
       'موسم اور قریبی جگہوں جیسے مقامی جوابات کے لیے اپنی لوکیشن Omi چیٹ اور ویب سرچ کے ساتھ شیئر کریں۔';
+
+  @override
+  String get pairingTurnBluetoothOn => 'بلوٹوتھ آن کریں';
+
+  @override
+  String get pairingAndroidBluetoothOff => 'بلوٹوتھ بند ہے۔ اپنا Omi تلاش کرنے کے لیے اسے آن کریں۔';
+
+  @override
+  String get pairingBluetoothWaiting => 'بلوٹوتھ تیار ہوتے ہی Omi تلاش شروع کر دے گا۔';
+
+  @override
+  String get pairingBluetoothUnavailable => 'اپنے فون کی بلوٹوتھ ترتیبات چیک کریں اور دوبارہ کوشش کریں۔';
+
+  @override
+  String get pairingNearbyDevices => 'قریبی ڈیوائسز کی اجازت دیں';
+
+  @override
+  String get pairingNearbyReason => 'آپ کے ویئر ایبل کو تلاش کرنے اور اس سے جڑنے کے لیے Omi کو اس اجازت کی ضرورت ہے۔';
+
+  @override
+  String get pairingLocationReason => 'اپنا Omi تلاش کرنے کے لیے Android کے اس ورژن کو لوکیشن تک رسائی کی ضرورت ہے۔';
+
+  @override
+  String get pairingNearbySettings => 'ترتیبات میں اجازتیں پر ٹیپ کریں اور Omi کے لیے قریبی ڈیوائسز کی اجازت دیں۔';
+
+  @override
+  String get pairingLocationSettings =>
+      'ترتیبات میں اجازتیں پر ٹیپ کریں اور ایپ استعمال کرتے وقت Omi کے لیے لوکیشن کی اجازت دیں۔';
+
+  @override
+  String get pairingBluetoothOffTitle => 'بلوٹوتھ آن کریں';
+
+  @override
+  String get pairingBluetoothWaitingTitle => 'بلوٹوتھ کا انتظار';
+
+  @override
+  String get pairingBluetoothUnavailableTitle => 'بلوٹوتھ دستیاب نہیں';
 }

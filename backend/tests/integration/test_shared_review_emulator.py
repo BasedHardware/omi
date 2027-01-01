@@ -205,3 +205,34 @@ def test_read_limit_keeps_progress_through_the_next_page(plane, bucket, sent, mo
     assert _result(sent) == 'incomplete' and count.get() == 4
     follow.revisit_shared(plane.client, now + timedelta(days=3))
     assert _result(sent) == 'clear' and count.get() == 4
+
+
+def test_a_failed_generation_delete_marks_the_review_before_raising(plane, bucket, monkeypatch):
+    jobs.owe_originals(plane.uid, 'c', 'shared')
+    original(plane, bucket)
+    monkeypatch.setattr(audio_purge, '_is_needed_by', lambda *a, **k: False)
+
+    def fail(*args, **kwargs):
+        raise RuntimeError('generation unavailable')
+
+    monkeypatch.setattr(audio_purge, 'delete_generation', fail)
+    rows = jobs.shared_originals(plane.uid)
+    with pytest.raises(RuntimeError, match='generation unavailable'):
+        audio_purge.delete_linked_originals(bucket, plane.uid, None, real_gcs=True, review=rows)
+    assert rows['c'].reference.get().get('review_failed')
+
+
+def test_local_review_resumes_by_object_name_after_deletion(plane, bucket, monkeypatch):
+    monkeypatch.setattr(audio_purge, '_REVIEW_FILES', 1)
+    nested = original(plane, bucket, name='a/z')
+    first = original(plane, bucket, name='a-b')
+    tokens = {}
+    page = audio_purge._original_page(bucket, 'raw-mobile-batch', plane.uid, {}, tokens)
+    assert [item.name for item in page] == [first.name]
+    assert tokens == {'local:raw-mobile-batch': first.name}
+    assert int(tokens.get('raw-mobile-batch', 0)) == 0  # R2 restarts the prefix.
+    first.delete()
+    old = {'raw-mobile-batch': '1'}
+    assert audio_purge._original_page(bucket, 'raw-mobile-batch', plane.uid, old, {})[0].name == nested.name
+    page = audio_purge._original_page(bucket, 'raw-mobile-batch', plane.uid, tokens, {})
+    assert [item.name for item in page] == [nested.name]

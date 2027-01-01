@@ -5557,5 +5557,17 @@
     "batteryFirstChargeFullValue": "約45〜60分",
     "batteryFirstChargeUnplugTip": "充電中は、Omiを一時的に充電器から外すまで、測定値が非表示のままになることがあります。",
     "useLocationInChat": "チャットで位置情報を使用",
-    "useLocationInChatDesc": "Omiチャットやウェブ検索で位置情報を共有し、天気や近くの場所などの現地に合わせた回答を取得します。"
+    "useLocationInChatDesc": "Omiチャットやウェブ検索で位置情報を共有し、天気や近くの場所などの現地に合わせた回答を取得します。",
+    "pairingTurnBluetoothOn": "Bluetoothをオンにする",
+    "pairingAndroidBluetoothOff": "Bluetoothがオフです。オンにしてOmiを探してください。",
+    "pairingBluetoothWaiting": "Bluetoothの準備ができ次第、Omiが検索を開始します。",
+    "pairingBluetoothUnavailable": "スマートフォンのBluetooth設定を確認して、もう一度お試しください。",
+    "pairingNearbyDevices": "近くのデバイスを許可",
+    "pairingNearbyReason": "Omiがウェアラブルを見つけて接続するには、この権限が必要です。",
+    "pairingLocationReason": "このバージョンのAndroidでOmiを探すには、位置情報へのアクセスが必要です。",
+    "pairingNearbySettings": "設定で「権限」をタップし、Omiに対して「近くのデバイス」を許可してください。",
+    "pairingLocationSettings": "設定で「権限」をタップし、Omiに対してアプリの使用中のみ「位置情報」を許可してください。",
+    "pairingBluetoothOffTitle": "Bluetoothをオンにする",
+    "pairingBluetoothWaitingTitle": "Bluetoothを待っています",
+    "pairingBluetoothUnavailableTitle": "Bluetoothを利用できません"
 }

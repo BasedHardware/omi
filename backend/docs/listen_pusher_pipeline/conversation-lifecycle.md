@@ -4,16 +4,15 @@ Part of the [Listen + Pusher pipeline](../listen_pusher_pipeline.mdx).
 
 ## Manual merge and live audio
 
-`MANUAL_CONVERSATION_MERGE_ENABLED` defaults to true. Set it to false on the API to
-reject new authenticated `POST /v1/conversations/merge` requests with HTTP 409 and
-`manual_merge_unavailable` before the merge quota or any source lookup. This is a
-definitive refusal without `Retry-After`. The client can leave both cards in place.
-Already admitted jobs, recovery and automatic merges continue. Restore true
-to reopen admission. The audio purge pause is independent.
+`MANUAL_CONVERSATION_MERGE_ENABLED` defaults to true. False rejects new authenticated
+`POST /v1/conversations/merge` requests before quota or source lookup with HTTP 409
+`manual_merge_unavailable` and no `Retry-After`. Leave both cards in place. True reopens admission.
+Admitted jobs, recovery, automatic merges, privacy deletion and the audio purge pause are independent.
 
-Listen registers writers before intake. Manual merges keep their existing behavior until
+Listen registers writers before intake. Audio checks stay unchanged until
 [Release verifies writer exits and settled uploads](changes/2026-12-23-listen-merge-writers.md).
-Privacy deletion remains independent.
+[Speech checks](changes/2026-12-31-manual-merge-speech.md) run at admission, fetch and correction transfer.
+Mixed cards extend recording claims only with verified ordinary windows.
 
 ## Conditional owner deletion
 
@@ -1100,12 +1099,11 @@ unmarked historical rows or change record-projection completion semantics.
 
 ### Manual merge completion observation
 
-Manual merge admission (`POST /v1/conversations/merge`) returns `job_id` and the preallocated, optional `merged_conversation_id` and always uses the durable lifecycle merge job,
-including when the wider lifecycle mode is off/shadow. A mobile client can observe source 404s and the completed target without a completion
-push; legacy clients ignore the additive field. The merge worker/job owns source cleanup, notification dispatch, audio custody and cleanup
-retries. Previously consumed source receipts are refused rather than merged again. See `app/docs/conversation-merge-recovery.md` for
-restart, cache and
-release verification.
+Manual merge always uses a durable job, even in off/shadow mode. Admission returns `job_id` and
+the optional preallocated `merged_conversation_id`. Mobile can observe source 404s and target
+completion without a push. Legacy clients ignore the extra field. The job owns cleanup, retries,
+notification and audio custody. It refuses consumed receipts. See `app/docs/conversation-merge-recovery.md`
+for restart, cache and release verification.
 
 The owner can poll `GET /v1/conversations/merge/{job_id}` even if the source or target rows disappear.
 The response includes `job_id`, `source_conversation_ids`, `merged_conversation_id`, nullable `failure_code`

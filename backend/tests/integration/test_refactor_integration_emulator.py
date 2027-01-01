@@ -1432,7 +1432,7 @@ def test_sealed_cleanup_failure_recovers_same_target_through_real_coordinator(wo
     monkeypatch.setattr('utils.other.storage.get_private_cloud_sync_bucket', lambda: bucket)
     fail_once = True
 
-    def delete_source(_uid, cid, target_id):
+    def delete_source(_uid, cid, target_id, *, cleanup=None):
         nonlocal fail_once
         assert _uid == owner and target_id == target.id
         if cid == 'b' and fail_once:

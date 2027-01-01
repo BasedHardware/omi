@@ -29,6 +29,13 @@
       "why": "Hidden-paywall alert (2026-12-22): counts a new account whose released app version hides the paywall. Detached so a slow read cannot delay or fail GET /v1/users/me/subscription. Losing it at SIGKILL misses at most one telemetry count per account"
     },
     {
+      "path": "utils/batch_pipeline/record_seal_downloads.py",
+      "function": "SweepDownloads.take",
+      "kind": "submit_with_context",
+      "count": 1,
+      "why": "SCA-11858. The hourly sweeper prefetches version-pinned, read-only GCS objects. read_reference waits for each result in order and close cancels or drains unused reads. SIGKILL during planning loses only in-memory reads. No seal or cursor advance has occurred, so a later sweep can retry."
+    },
+    {
       "path": "utils/batch_pipeline/refused_speech.py",
       "function": "_launch",
       "kind": "submit_with_context",

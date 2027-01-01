@@ -84,7 +84,7 @@ func TestBatchComputeClaimsFreshThenBackfillAndReservesSlots(t *testing.T) {
 		if err := json.Unmarshal(w.Body.Bytes(), &reply); err != nil || w.Code != http.StatusOK {
 			t.Fatalf("pull %d: %s %v", w.Code, w.Body, err)
 		}
-		if want == "" && len(reply.Leases) == 0 {
+		if want == "" && reply.Leases != nil && len(reply.Leases) == 0 {
 			return
 		}
 		if len(reply.Leases) != 1 || reply.Leases[0].Segment != want || reply.Leases[0].Attempt != 1 {
@@ -317,5 +317,35 @@ func TestBatchFailureEvidenceBeforeSettlement(t *testing.T) {
 	got = computeRequest(t, e.routes(), "fail", computeJSON(t, body), "token")
 	if got.Code != http.StatusOK || len(port.reports) != 2 || string(port.reports[1].Evidence.WorkerFailure) != string(body.Failure) {
 		t.Fatal("valid worker failure must reach settlement unchanged")
+	}
+}
+
+type nilPullCompute struct{ sessionGPU }
+
+func (nilPullCompute) Pull(context.Context, batch.PullRequest) ([]batchLeaseWire, error) {
+	return nil, nil
+}
+
+func TestBatchComputeEmptyPullReturnsJSONArray(t *testing.T) {
+	t.Parallel()
+	g, h := packedCompute(t)
+	leases, err := g.Pull(t.Context(), batch.PullRequest{Route: rules.Parakeet, Limit: 1, MaxItemSeconds: 60})
+	if err != nil || leases == nil || len(leases) != 0 {
+		t.Fatalf("empty sessionGPU.Pull = (%#v, %v), want non-nil empty slice", leases, err)
+	}
+	for _, body := range []string{
+		`{"version":1,"limit":1,"backfill_slots":0,"max_item_seconds":60}`,
+		`{"version":1,"limit":1,"backfill_slots":0,"max_item_seconds":60,"route":"cohere"}`,
+		`{"version":1,"limit":1,"backfill_slots":0,"max_item_seconds":60,"wait_ms":10}`,
+	} {
+		w := computeRequest(t, h, "pull", body, "token")
+		if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"leases":[]`) {
+			t.Fatalf("empty pull %s => status=%d body=%s, want 200 with \"leases\":[]", body, w.Code, w.Body.String())
+		}
+	}
+	nilEndpoint := batchComputeEndpoint{compute: nilPullCompute{}, caller: func(context.Context, string) int { return http.StatusOK }}
+	w := computeRequest(t, nilEndpoint.routes(), "pull", `{"version":1,"limit":1,"backfill_slots":0,"max_item_seconds":60}`, "token")
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"leases":[]`) {
+		t.Fatalf("nil Pull slice => status=%d body=%s, want 200 with \"leases\":[]", w.Code, w.Body.String())
 	}
 }

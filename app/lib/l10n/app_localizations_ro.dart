@@ -18754,4 +18754,43 @@ class AppLocalizationsRo extends AppLocalizations {
   @override
   String get useLocationInChatDesc =>
       'Partajează locația ta cu chatul Omi și căutarea pe web pentru răspunsuri locale, precum vremea și locurile din apropiere.';
+
+  @override
+  String get pairingTurnBluetoothOn => 'Activează Bluetooth';
+
+  @override
+  String get pairingAndroidBluetoothOff => 'Bluetooth este dezactivat. Activează-l pentru a-ți găsi Omi.';
+
+  @override
+  String get pairingBluetoothWaiting => 'Omi va începe căutarea imediat ce Bluetooth este gata.';
+
+  @override
+  String get pairingBluetoothUnavailable => 'Verifică setările Bluetooth ale telefonului și încearcă din nou.';
+
+  @override
+  String get pairingNearbyDevices => 'Permite dispozitivele din apropiere';
+
+  @override
+  String get pairingNearbyReason =>
+      'Omi are nevoie de această permisiune pentru a găsi dispozitivul tău purtabil și a se conecta la acesta.';
+
+  @override
+  String get pairingLocationReason => 'Această versiune de Android necesită acces la locație pentru a-ți găsi Omi.';
+
+  @override
+  String get pairingNearbySettings =>
+      'În Setări, apasă pe Permisiuni și permite dispozitivele din apropiere pentru Omi.';
+
+  @override
+  String get pairingLocationSettings =>
+      'În Setări, apasă pe Permisiuni și permite accesul la locație pentru Omi cât timp folosești aplicația.';
+
+  @override
+  String get pairingBluetoothOffTitle => 'Activează Bluetooth';
+
+  @override
+  String get pairingBluetoothWaitingTitle => 'În așteptarea Bluetooth';
+
+  @override
+  String get pairingBluetoothUnavailableTitle => 'Bluetooth indisponibil';
 }

@@ -36,9 +36,13 @@ allowed, once per moment, account and phone, whether or not a paywall then opens
 at 100%. Its copies of `$feature_flag_called` have no `source`. Only a person's first moment compares the
 arms: the paywall it opens in `test` holds back that arm's later moments.
 
-**Audience.** Free plan at assignment. Accounts stored in the onboarding paywall test
-(`users.paywall_tests.hard_position`), and accounts still in onboarding, are not assigned before
-Jan 8 2027 00:00 UTC, because this paywall would spoil that test's paid read.
+**Audience.** Free plan at assignment. Exclude accounts in Test 7
+(`users.paywall_tests.hard_position`) and accounts still in onboarding through the full
+[#31693 paid readout](onboarding-paywall-hard-position.md#2026-12-30-addendum--hard-paywall-after-pairing).
+Before launch, set `--outside-paywall-test hard_position=<UTC-cutoff>` to a time after the last
+enrollee’s D14 window closes.
+If enrolment moves, extend the cutoff before it expires. Keep Pro Moments off if the rule cannot
+cover the full window.
 
 **Who sees it in the test arm.** Only a free, trial-eligible account that finished onboarding. Never a
 paid, trialing or prepaid account, never where subscription screens are hidden, never while something

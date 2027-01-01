@@ -133,6 +133,9 @@ def _visible_cards(
         if isinstance(card, media_disclosure.IntervalView) and card.get('transcript_segments'):
             # A page of the lines that are left does not follow one of all lines.
             card['_mcp_multipart_revision'] = _CUT_REVISION + _lines_digest(card['transcript_segments'])
+        external = card.get('external_data')
+        if isinstance(external, dict) and 'merge_metadata' in external:
+            card['external_data'] = {k: v for k, v in external.items() if k != 'merge_metadata'}
         for key in (*MCP_DELETION_RULE_FIELD_PATHS, *(['transcript_segments'] if listed else [])):
             card.pop(key, None)
     return cards
