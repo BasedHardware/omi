@@ -57,6 +57,9 @@ class Harness:
         )
         monkeypatch.setattr(pc.funded_processing, 'enabled', lambda *_: False)
         monkeypatch.setattr(pc, 'deleted_ids', self.read_marker)
+        monkeypatch.setattr(
+            pc.search_disclosure.conversations, 'get_conversations_by_id_without_photos', self.reload_for_index
+        )
         monkeypatch.setattr(export_marker, 'deleted_ids', self.read_marker)
         monkeypatch.setattr(export_marker.time, 'sleep', self.slept.append)
         for module in (pc, export_marker):
@@ -75,6 +78,10 @@ class Harness:
         monkeypatch.setattr(pc.action_item_refresh_db, 'replace', self.create_tasks)
         monkeypatch.setattr(pc, '_deliver_written_action_items', MagicMock())
         monkeypatch.setattr(pc, 'submit_with_context', lambda _executor, run, *a, **k: run(*a, **k))
+
+    def reload_for_index(self, uid, ids, *, include_discarded, verify_transcript):
+        assert ids == [CID] and include_discarded and verify_transcript
+        return [] if CID in self.deleted else [self.conversation.model_dump()]
 
     def read_marker(self, uid, ids):
         if self.unreadable_after in ('', *self.ran) and self.unreadable_reads > 0:

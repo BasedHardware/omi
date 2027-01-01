@@ -58,8 +58,6 @@ from models.conversation_metadata import ConversationMetadataKeys, metadata_list
 from models.product_memory import MemoryItem
 from models.memory_search_gateway import SearchMode, SearchVectorHit
 from utils.llm.clients import embeddings
-from utils.conversations import search_disclosure
-from utils.conversations.transcript_chunks import build_transcript_chunks
 from utils.observability.fallback import record_fallback
 
 from utils.metrics import OMI_CONVERSATION_SUMMARY_VECTOR_UPSERTS_TOTAL
@@ -222,6 +220,13 @@ def ensure_account_purge_index() -> Any:
     return index
 
 
+def _vector_source(uid: str, conversation_id: str) -> Optional[Dict[str, Any]]:
+    # Memory-only callers do not need the conversation store.
+    from utils.conversations import search_disclosure
+
+    return search_disclosure.vector_source(uid, conversation_id)
+
+
 def _get_data(uid: str, conversation_id: str, vector: List[float]) -> VectorRecordDoc:
     metadata: VectorMetadataDoc = {
         'uid': uid,
@@ -241,7 +246,7 @@ def upsert_vector2(uid: str, conversation_id: str, vector: List[float], metadata
     if index is None:
         OMI_CONVERSATION_SUMMARY_VECTOR_UPSERTS_TOTAL.labels(outcome='error').inc()
         return False
-    if search_disclosure.vector_source(uid, conversation_id) is None:
+    if _vector_source(uid, conversation_id) is None:
         delete_vector(uid, conversation_id)
         return False
     try:
@@ -261,7 +266,7 @@ def upsert_vector2(uid: str, conversation_id: str, vector: List[float], metadata
 def update_vector_metadata(uid: str, conversation_id: str, metadata: Dict[str, Any]) -> Dict[str, Any]:
     if index is None:
         return {}
-    if search_disclosure.vector_source(uid, conversation_id) is None:
+    if _vector_source(uid, conversation_id) is None:
         delete_vector(uid, conversation_id)
         return {}
     metadata['uid'] = uid
@@ -1401,10 +1406,12 @@ def upsert_transcript_chunk_vectors(uid: str, conversation_id: str, chunks: List
     if not requested:
         return 0
 
-    current = search_disclosure.vector_source(uid, conversation_id)
+    current = _vector_source(uid, conversation_id)
     if current is None:
         _delete_chunks(uid, conversation_id)
         return 0
+    from utils.conversations.transcript_chunks import build_transcript_chunks
+
     # A queued repair can predate a transcript replacement. Use only the
     # requested positions and rebuild their text from the verified snapshot.
     fresh = build_transcript_chunks(

@@ -42,8 +42,7 @@ def test_summary_upsert_error_count_preserves_exception(monkeypatch):
     from utils.metrics import OMI_CONVERSATION_SUMMARY_VECTOR_UPSERTS_TOTAL as metric
 
     monkeypatch.setattr(
-        vector_db.search_disclosure.conversations,
-        'get_conversations_by_id_without_photos',
+        'database.conversations.get_conversations_by_id_without_photos',
         lambda uid, ids, **kwargs: [{'id': cid} for cid in ids],
     )
     index = MagicMock()
@@ -62,8 +61,7 @@ def test_summary_upsert_reports_actual_provider_write(monkeypatch):
     from unittest.mock import MagicMock
 
     monkeypatch.setattr(
-        vector_db.search_disclosure.conversations,
-        'get_conversations_by_id_without_photos',
+        'database.conversations.get_conversations_by_id_without_photos',
         lambda uid, ids, **kwargs: [{'id': cid} for cid in ids],
     )
     index = MagicMock()

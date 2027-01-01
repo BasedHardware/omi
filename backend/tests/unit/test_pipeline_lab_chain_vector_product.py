@@ -70,8 +70,7 @@ def test_isolated_summary_embedding_uses_seeded_space_and_honors_deadline(lab_ve
 def test_conversation_summary_vector_round_trip(lab_vectors, monkeypatch):
     vector_db, index, embedder = lab_vectors
     monkeypatch.setattr(
-        vector_db.search_disclosure.conversations,
-        'get_conversations_by_id_without_photos',
+        'database.conversations.get_conversations_by_id_without_photos',
         lambda uid, ids, **kwargs: [{'id': cid} for cid in ids],
     )
     vector = embedder.embed(['compost bin repair'])[0]
