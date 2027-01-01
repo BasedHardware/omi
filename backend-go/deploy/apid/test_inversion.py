@@ -27,6 +27,14 @@ def staged():
     return before
 
 
+def test_websocket_route_stays_on_python_after_inversion():
+    python = PYTHON + [{'method': 'GET', 'path': '/v2/voice-message/transcribe-stream'}]
+    after = wave_plan.go_default(staged(), GO, python)
+    assert urlmap.resolve(canary._matcher(after), 'GET', '/v2/voice-message/transcribe-stream') == {
+        'service': canary.INCUMBENT
+    }
+
+
 def test_order_split_cors_unknown_and_nested_wildcard():
     before = staged()
     saved = deepcopy(before)
