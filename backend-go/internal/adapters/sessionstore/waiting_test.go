@@ -376,6 +376,7 @@ func TestAHeldFileOfAnEarlierMonthIsSeenBeforeAFundedRelease(t *testing.T) {
 // that day's decision.
 func TestAFileWhoseHoldRanOutWaitsUntilItCannotBeReopened(t *testing.T) {
 	f := newCoverFixture(t)
+	f.Plans.Clock = clock.System{}
 	f.DisableRepeatCheck = true
 	admitRecording(t, f.Store, "owner", 1000, 40)
 	f.expire("owner")
