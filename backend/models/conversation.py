@@ -753,6 +753,7 @@ class Conversation(BaseModel):
     capture_group: Optional[CaptureGroup] = None
     # Server-only context. These values are never serialized into API responses or notes writes.
     _speech_evidence: Optional[Dict[str, Any]] = PrivateAttr(default=None)
+    _pending_merge_check: Any = PrivateAttr(default=None)
 
     def bind_speech_snapshot(self, raw) -> None:
         from database.conversation_revisions import SnapshotRow

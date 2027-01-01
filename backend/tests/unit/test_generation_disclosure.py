@@ -173,3 +173,31 @@ def test_revision_change_is_a_sync_fence(monkeypatch):
     )
     with pytest.raises(processing.SyncConversationPersistenceFenced):
         generation_disclosure.current('owner', item, check_marker=False)
+
+
+@pytest.mark.parametrize('kind', ['ordinary', 'v3', 'unknown'])
+def test_generation_requires_recording_evidence_only_for_recorded_parts(kind):
+    from utils.conversations import generation_disclosure
+
+    parts = [
+        dict(id=key, started_at=NOW.isoformat(), finished_at=END.isoformat(), speech=speech)
+        for key, speech in [('left', 'ordinary'), ('right', kind)]
+    ]
+    merged = row(
+        merge_target_job_id='merge',
+        external_data={'merge_metadata': dict(source_conversation_ids=['left', 'right'], source_details=parts)},
+    )
+    assert bool(generation_disclosure.context('owner', [merged])) == (kind == 'ordinary')
+
+
+@pytest.mark.parametrize(
+    'trigger', [processing.ProcessingTrigger.SERVER_RECOVERY, processing.ProcessingTrigger.SILENT_BACKFILL]
+)
+def test_undecodable_recovery_has_no_generation_checkpoint(trigger):
+    item = Conversation(**row(_recovery_transcript_decoded=False))
+    step = Mock(side_effect=AssertionError('model checkpoint reached'))
+    structured, discarded = processing._get_structured(
+        'owner', 'en', item, trigger=trigger, recovery_transcript_decoded=False, revision_checkpoint=step
+    )
+    assert not structured.title and not structured.overview and not discarded
+    step.assert_not_called()

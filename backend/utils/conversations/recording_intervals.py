@@ -177,11 +177,11 @@ def overlaps_any(row, sources):
         return True
 
 
-def probe(uid, field, timeout, *, client=None):
+def probe(uid, field, timeout, *, client=None, limit=65):
     client = client if client is not None else get_firestore_client()
     coll = client.collection('users').document(uid).collection('conversations')
     query = coll.where(filter=FieldFilter(field, '!=', []))
-    return list(query.select(_MASK).limit(65).stream(timeout=timeout, retry=None))
+    return list(query.select(_MASK).limit(limit).stream(timeout=timeout, retry=None))
 
 
 def _filter_markers(client, loaded, near, intersecting):

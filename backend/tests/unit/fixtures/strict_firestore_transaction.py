@@ -203,6 +203,14 @@ _RECORDING_DISCLOSURE = [
     'early_recording_opened',
 ]
 
+_GENERATION_DISCLOSURE = [
+    *_RECORDING_DISCLOSURE,
+    'is_deleted',
+    'v3_owner_deleted',
+    'v3_recording_text_erased',
+    'v3_text_erased',
+]
+
 _VISIBILITY_MASKS = (
     ['pre_pairing_quarantined', 'home_hidden_reason', 'id'],
     ['pre_pairing_quarantined', 'home_hidden_reason', 'conversation_id', 'provenance'],
@@ -292,6 +300,7 @@ class StrictFirestoreDocument:
             if supported_field_paths not in (
                 ['paywall_tests'],
                 [field for field in _RECORDING_DISCLOSURE if field != 'recording'],
+                [field for field in _GENERATION_DISCLOSURE if field != 'recording'],
                 *_VISIBILITY_MASKS,
                 [
                     'deleted',
@@ -1173,6 +1182,7 @@ class StrictFirestore:
             *_VISIBILITY_MASKS,
             [*_VISIBILITY_MASKS[3], 'recording'],
             _RECORDING_DISCLOSURE,
+            _GENERATION_DISCLOSURE,
             _MOBILE_LATE_FIELDS,
             _STT_DISPATCH_FIELDS,
             ['processing_tier'],

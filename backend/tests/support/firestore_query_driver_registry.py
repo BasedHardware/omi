@@ -521,7 +521,7 @@ _add(
     DriverEntry(
         'utils.conversations.recording_intervals.probe',
         base={'uid': UID, 'timeout': 2.0, 'client': CLIENT},
-        domains={'field': ['deleted_spans', 'send_blocked_spans']},
+        domains={'field': ['deleted_spans', 'send_blocked_spans'], 'limit': [1, 65]},
     )
 )
 _add(

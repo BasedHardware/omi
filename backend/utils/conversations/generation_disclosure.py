@@ -47,8 +47,14 @@ def _eligible(row):
         )
     ):
         return False
-    if row.get('v3_claims_transferred_to') or (merge_speech.typed(row) and not row.get('v3_recording_ids')):
+    if row.get('v3_claims_transferred_to'):
         return False
+    if merge_speech.typed(row) and not row.get('v3_recording_ids'):
+        try:
+            if any(kind != 'ordinary' for kind, _, _ in merge_speech.leaves(row)):
+                return False
+        except (KeyError, AttributeError, TypeError, ValueError, OverflowError):
+            return False
     lines = row.get('transcript_segments', [])
     if not isinstance(lines, list) or not all(isinstance(line, dict) for line in lines):
         return False
@@ -176,8 +182,16 @@ def _unchanged(row, evidence):
     return True
 
 
+def _pending_merge(uid, conversation):
+    # Only the local job can supply a verifier. Stored metadata alone never grants access.
+    check = getattr(conversation, '_pending_merge_check', None)
+    return callable(check) and check(uid, conversation.id) is True
+
+
 def current(uid, conversation, *, client=None, check_marker=True):
     """Refresh mutable refusal fields even when the pass already resolved the backing recordings."""
+    if _pending_merge(uid, conversation):
+        return True
     cid = conversation.id
     evidence = getattr(conversation, '_speech_evidence', None) or {}
     if isinstance(evidence, dict) and evidence.get('v3_recording_ids'):
@@ -202,6 +216,10 @@ def conversation_allowed(uid, conversation):
     cache = _admitted.get()
     key = (uid, id(evidence))
     if cache is not None and cache.get(key) is evidence:
+        return True
+    if _pending_merge(uid, conversation):
+        if cache is not None:
+            cache[key] = evidence
         return True
     row = evidence
     lines = row.get('transcript_segments')
@@ -266,8 +284,6 @@ def context(uid, rows, *, budget=None, client=None):
 
 def sourced(uid: str, rows: list[T], *, tasks=False, budget=None, released=False) -> list[T]:
     """Load each referenced conversation once before stripping provenance for prompt rendering."""
-    from utils.action_item_visibility import task_sources
-
     inputs: list[tuple[T, set[str]]] = []
     ids: set[str] = set()
     for row in rows:
@@ -278,7 +294,12 @@ def sourced(uid: str, rows: list[T], *, tasks=False, budget=None, released=False
             if not tasks and data.get('manually_added') is True:
                 inputs.append((row, set()))
                 continue
-            refs = task_sources(data) if tasks else conversation_sources.memory_conversation_ids(row)
+            if tasks:
+                from utils.action_item_visibility import task_sources
+
+                refs = task_sources(data)
+            else:
+                refs = conversation_sources.memory_conversation_ids(row)
             keys = {value for value in refs if value is not None}
             if not all(conversation_markers.valid_marker_id(key) for key in keys):
                 continue

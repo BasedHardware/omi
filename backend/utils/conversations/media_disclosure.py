@@ -488,11 +488,12 @@ def _stamp(view: dict[str, Any], row: dict[str, Any], reads: list[datetime | Non
         view['updated_at'] = max([own, *(at for at in reads if at)])
 
 
-def _load(client: Any, user: Any, ids: list[str], **limits: Any) -> dict[str, _Source]:
+def _load(client: Any, user: Any, ids: list[str], *, generation=False, **limits: Any) -> dict[str, _Source]:
     docs, markers = user.collection('conversations'), user.collection('deleted_conversations')
     pairs = [(docs.document(rid), markers.document(rid)) for rid in dict.fromkeys(ids)]
     refs = [ref for pair in pairs for ref in pair]
-    snapshots = client.get_all(refs, field_paths=_SOURCE_FIELDS, **limits)
+    fields = [*_SOURCE_FIELDS, *_ERASURE_FIELDS] if generation else _SOURCE_FIELDS
+    snapshots = client.get_all(refs, field_paths=fields, **limits)
     rows: dict[str, dict[str, Any] | None] = {
         doc.reference.path: {**(doc.to_dict() or {}), 'updated_at': _revision(doc)} if doc.exists else None
         for doc in snapshots
@@ -501,13 +502,16 @@ def _load(client: Any, user: Any, ids: list[str], **limits: Any) -> dict[str, _S
     return {rid: (row, marker is not None and (marker.get('sync_merged_into') or True)) for rid, row, marker in found}
 
 
+_ERASURE_FIELDS = ('is_deleted', 'v3_owner_deleted', 'v3_recording_text_erased', 'v3_text_erased')
+
+
 def generation_page(uid, cid, row, fields, client):
     """Batch the current card, recordings and markers, then check the live claimants."""
     user = client.collection('users').document(uid)
     ids = row['v3_recording_ids']
     keys = {cid, *ids}
     refs = [user.collection('conversations').document(key) for key in keys]
-    mask = list(dict.fromkeys([*_SOURCE_FIELDS, *fields, 'discarded']))
+    mask = list(dict.fromkeys([*_SOURCE_FIELDS, *fields]))
     docs = client.get_all(refs, field_paths=mask, retry=None, timeout=BATCH_READ_SECONDS)
     found = {doc.id: dict(doc.to_dict() or {}, updated_at=_revision(doc)) for doc in docs if doc.exists}
     claimants = _ids(row.get('claims', []), 'conversation_id')
@@ -519,12 +523,8 @@ def generation_page(uid, cid, row, fields, client):
             source.get(key)
             for key in (
                 'deleted',
-                'discarded',
-                'is_deleted',
-                'v3_owner_deleted',
                 'v3_audio_erased',
-                'v3_recording_text_erased',
-                'v3_text_erased',
+                *_ERASURE_FIELDS,
             )
         ):
             return None, None
@@ -533,7 +533,7 @@ def generation_page(uid, cid, row, fields, client):
         claimants.update(_ids(source.get('claims', []), 'conversation_id'))
     # Resolve all recording and claimant markers together. On an unmarked account
     # one empty probe covers the set, including a card with many recordings.
-    removed = deleted_ids(uid, keys | claimants, client=client, compact=len(keys) > 2)
+    removed = deleted_ids(uid, keys | claimants, client=client, compact=True)
     if removed & keys:
         return None, None
     if found.keys() != keys:
@@ -551,7 +551,9 @@ class SourceBatchReadUnavailable(ConversationMarkersUnavailable):
     operation = 'source_batch_get'
 
 
-def _load_page(client: Any, user: Any, ids: list[str], budget: ListReadBudget | None = None) -> dict[str, _Source]:
+def _load_page(
+    client: Any, user: Any, ids: list[str], budget: ListReadBudget | None = None, *, generation=False
+) -> dict[str, _Source]:
     """A hundred ids at a time. Charge both sources and markers on each attempt."""
     limits = dict(retry=None, timeout=BATCH_READ_SECONDS)
     sources: dict[str, _Source] = {}
@@ -563,7 +565,7 @@ def _load_page(client: Any, user: Any, ids: list[str], budget: ListReadBudget | 
                 limits['timeout'] = min(timeout, budget.rpc_timeout())
                 budget.charge(2 * len(batch))
             try:
-                sources.update(_load(client, user, batch, **limits))
+                sources.update(_load(client, user, batch, generation=generation, **limits))
                 break
             except READ_ERRORS as exc:
                 if attempt:
@@ -1001,7 +1003,13 @@ def _same_lines(view, row):
 
 def mergeable(uid, row, *, firestore_client=None):
     """A destructive writer needs the entire input, including every backing recording."""
-    if unsafe_speech(row) or row.get('deleted') or row.get('is_locked') or row.get('owner_uid', uid) != uid:
+    if (
+        unsafe_speech(row)
+        or any(row.get(k) for k in _ERASURE_FIELDS)
+        or row.get('deleted')
+        or row.get('is_locked')
+        or row.get('owner_uid', uid) != uid
+    ):
         return False
     if (
         bool(row.get('v3_derived')) != bool(row.get('v3_recording_ids'))
@@ -1024,6 +1032,10 @@ def projected_merge_claims(uid, target, stub, inputs):
     """Check the persisted target as it will read after transfer. Return the claims the seal must still see."""
     if (
         not target
+        or target.get('owner_uid', uid) != uid
+        or target.get('sync_merged_into')
+        or any(target.get(k) for k in _ERASURE_FIELDS)
+        or unsafe_speech(target)
         or target.get('deleted')
         or target.get('is_locked')
         or any(
@@ -1035,14 +1047,16 @@ def projected_merge_claims(uid, target, stub, inputs):
     ):
         raise ValueError('Changed merge target')
     cid = target['id']
+    if not target.get('v3_recording_ids'):
+        return {}
     client = get_firestore_client()
     user = client.collection('users').document(uid)
     direct = {row['id'] for row in inputs}
-    recordings = _load_page(client, user, target['v3_recording_ids'])
+    recordings = _load_page(client, user, target['v3_recording_ids'], generation=True)
     expected = {}
     neighbours = set()
     for rid, (source, marker) in recordings.items():
-        if not source or marker:
+        if not source or marker or any(source.get(k) for k in _ERASURE_FIELDS):
             raise ValueError('Missing recording')
         expected[rid] = source.get('claims', [])
         claims = []

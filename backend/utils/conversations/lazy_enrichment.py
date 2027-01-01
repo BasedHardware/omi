@@ -202,7 +202,6 @@ def enrich_settled(
         or is_silent_redrive(row)
         or historical_tier.is_historical(row)
         or deleted_ids(uid, [conversation_id])
-        or not generation_disclosure.whole(uid, row)
     ):
         return
     if not python_owns_finalization(row):
@@ -219,6 +218,8 @@ def enrich_settled(
         # before tasks/memories may consume it (including while budget-paused).
         raise processing_hold.ProcessingDeferred('sync_hold', time.time() + 120)
     conversation = deserialize_conversation(row)
+    if not generation_disclosure.conversation_allowed(uid, conversation):
+        return
     progress = _Progress(uid, conversation_id, conversation, row)
     if eager_revision is not None:
         if row.get('id') != conversation_id or row.get('uid', uid) != uid or not row.get('summary_completed_at'):

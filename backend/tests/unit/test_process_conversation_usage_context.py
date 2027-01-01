@@ -379,6 +379,7 @@ def _load_modules(request):
         )
         conv_stub = fakes["utils.llm.conversation_processing"]
         request.module.usage_tracker = ut
+        patch.setattr(pc.search_disclosure.conversations, 'get_conversation_raw_snapshot', lambda *a, **k: {})
         request.module.process_conversation = pc
         request.module.llm_conv = conv_stub
         yield

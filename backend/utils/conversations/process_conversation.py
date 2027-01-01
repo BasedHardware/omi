@@ -439,6 +439,8 @@ def _get_structured_steps(
 ) -> Steps[Tuple[Structured, bool]]:
     try:
         require_request_budget()
+        if is_recovery_trigger(trigger) and not recovery_transcript_decoded:
+            return Structured(), False
         if not generation_disclosure.conversation_allowed(uid, conversation) or (
             isinstance(conversation, Conversation)
             and (conversation_id == conversation.id or isinstance(conversation._speech_evidence, SnapshotRow))
@@ -447,8 +449,6 @@ def _get_structured_steps(
             raise ConversationEffectSourceChanged('speech unavailable')
         full_v3_notes = v3_policy.full_notes(conversation, trigger)
         user_kept = user_kept or v3_policy.manual_intent(conversation)
-        if is_recovery_trigger(trigger) and not recovery_transcript_decoded:
-            return Structured(), False
 
         @cache
         def occasion_reason():
@@ -1307,6 +1307,8 @@ def extract_memories(
     instead of reading as "extracted, nothing to remember". Its
     ``before_model_call`` runs right before the paid call and may refuse it by raising.
     """
+    if is_pre_pairing_quarantined(conversation):
+        return
     if not generation_disclosure.conversation_allowed(uid, conversation):
         if raise_when_extractor_unavailable:
             raise ConversationEffectSourceChanged('memory speech unavailable')
@@ -2557,6 +2559,8 @@ def _save_action_items(
             count_left_alone(uid, conversation, items)
             return
         if not _proposes_task_candidates(conversation):
+            if trigger is ProcessingTrigger.MERGE and _withhold_effects(uid, conversation):
+                return
             _write_action_items(
                 uid, conversation, trigger, finalization_job_id=finalization_job_id, automatic_retry=automatic_retry
             )
@@ -3323,12 +3327,17 @@ def _process_conversation_steps(
 
     yield
     require_request_budget()
-    if not is_initial_creation and _deleted(uid, conversation):
+    # An unreadable recovery has no model input. Preserve the terminal empty-structure
+    # disposition without attempting speaker resolution or meeting enrichment.
+    decode_failed = is_recovery_trigger(trigger) and not recovery_transcript_decoded
+    if not is_initial_creation and (
+        deleted_ids(uid, [conversation.id]) if decode_failed else _deleted(uid, conversation)
+    ):
         record_persistence_outcome(uid, conversation.id, PersistenceDecline('deleted', None))
         report_persistence(False)
         return cast(Conversation, conversation)
     meeting_context_override = None
-    if not silent_backfill:
+    if not silent_backfill and not decode_failed:
         meeting_context_override = _enrich_meeting_context(uid, conversation)
     # Everything below reads speaker_id as one voice; capture only guarantees that per piece.
     yield
@@ -3336,7 +3345,7 @@ def _process_conversation_steps(
     with identity_pass(None if already_observed else 'first'):
         speaker_receipt_applied = (
             False
-            if silent_backfill
+            if silent_backfill or decode_failed
             else resolve_speakers_for_processing(uid, conversation, on_persist=final_pass_settlements.append)
         )
     if speaker_receipt_observer is not None:

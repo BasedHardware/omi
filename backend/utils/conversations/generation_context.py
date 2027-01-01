@@ -18,7 +18,8 @@ def released(uid, ids, *, tasks, fields, budget=None):
         try:
             blocked = flagged(uid, client=client, tasks=tasks)
             if blocked is not None and not any(
-                recording_intervals.probe(uid, field, 2.0, client=client) for field in recording_intervals.PROBE_FIELDS
+                recording_intervals.probe(uid, field, 2.0, client=client, limit=1)
+                for field in recording_intervals.PROBE_FIELDS
             ):
                 return set(ids) - blocked, []
         except recording_intervals.READ_ERRORS:
