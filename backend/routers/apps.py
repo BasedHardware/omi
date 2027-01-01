@@ -26,7 +26,7 @@ from ulid import ULID
 from fastapi import APIRouter, Body, Depends, Form, UploadFile, File, HTTPException, Header, Query, Request
 from fastapi.responses import HTMLResponse, JSONResponse, Response
 
-from models.app_access import install_access, requested_access, tool_access
+from models.app_access import CHAT_TOOLS_MARKER, install_access, requested_access
 from database import redis_db as app_state
 from config import play_billing as play_billing_config
 from config.refactor_modes import default_off
@@ -1620,7 +1620,7 @@ def get_app_details(
         raise HTTPException(status_code=404, detail='App not found')
 
     if response is not None and app.enabled and record:
-        # The viewer projection has already blanked the webhook address.
+        # The viewer projection has already blanked webhook and tool addresses.
         access = requested_access(record)
         grant = app_state.get_app_grants(uid, [app_id]).get(app_id)
         if grant is None or access - grant:
@@ -3068,7 +3068,7 @@ async def enable_app_endpoint(app_id: str, request: Request, uid: str = Depends(
     review = request.headers.get('X-App-Access-Review')
     if review is not None and review != json.dumps(sorted(access)):
         raise HTTPException(status_code=409, detail='App access changed. Reopen the app and try again.')
-    access.update(tool_access(record))
+    access.add(CHAT_TOOLS_MARKER)
     saved = await run_blocking(db_executor, enable_app, uid, app_id, counted, access, review is not None)
     if review is not None and not saved:
         raise HTTPException(status_code=409, detail='App is no longer installed.')

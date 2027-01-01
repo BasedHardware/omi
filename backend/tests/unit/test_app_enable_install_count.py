@@ -114,15 +114,14 @@ def test_renewal_is_explicit_and_bound_to_current_access(monkeypatch, legacy):
         assert pending() is None
     app['legacy_access'] = ['capability:memories']
     app['chat_tools'] = [{'name': 'read', 'description': 'Read', 'endpoint': 'https://example.test/read'}]
-    if not legacy:
-        assert pending() is None
-    assert service.get_app_for_execution('app-1', 'user')['chat_tools'] == app['chat_tools']
+    assert pending() is not None
+    assert service.get_app_for_execution('app-1', 'user')['chat_tools'] == []
     app['capabilities'].add('chat')
     install()  # ordinary retries cannot widen a grant
     assert set(service.get_app_for_execution('app-1', 'user')['capabilities']) == {'memories'}
     headers = [(b'x-app-access-review', pending().encode())]
-    assert b'chat_tool' not in headers[0][1]
-    app['capabilities'].add('other')
+    assert b'chat_tool:' in headers[0][1] and b'migration:' not in headers[0][1]
+    app['chat_tools'][0]['endpoint'] += '/changed'
     with pytest.raises(apps.HTTPException) as error:
         install(headers)
     assert error.value.status_code == 409
@@ -210,7 +209,9 @@ def test_snapshot_counts_then_marks_legacy_grants_once():
     )
     assert fake.hgetall(key) == before
     assert snapshot(fake, lookup, apply=True)[0]['applied'] == 4
-    tools = apps.tool_access(app)
+    from models.app_access import tool_access
+
+    tools = tool_access(app)
     assert len(tools) == 2
     saved = fake.hgetall(key)
     assert {name.decode(): set(json.loads(value)) for name, value in saved.items()} == {
@@ -247,3 +248,39 @@ def test_snapshot_rereads_changed_grants_and_skips_removed_installs():
         b'changed': b'["migration:chat_tools_v1"]',
         b'renewed': b'["migration:chat_tools_v1","scope:renewed"]',
     }
+
+
+@pytest.mark.parametrize('initial', [True, False])
+def test_migrated_install_keeps_only_unchanged_tools_until_renewal(monkeypatch, initial):
+    from scripts.snapshot_chat_tool_grants import snapshot
+    from utils import apps as service
+
+    fake = fakeredis.FakeRedis()
+    monkeypatch.setattr(redis_db, 'r', fake)
+    fake.sadd('users:user:enabled_plugins', 'app-1')
+    tool = {'name': 'read', 'description': 'Read', 'endpoint': 'https://example.test/read'}
+    app = dict(_public_app(), chat_tools=[tool] if initial else [])
+    monkeypatch.setattr(service, 'get_available_app_by_id', lambda *a, **kw: app.copy())
+    monkeypatch.setattr(apps, 'get_available_app_by_id', lambda *a, **kw: app.copy())
+    monkeypatch.setattr(apps, 'get_available_app_by_id_with_reviews', lambda *a: dict(app, enabled=True))
+    monkeypatch.setattr(apps, 'get_is_user_paid_app', lambda *a: False)
+    monkeypatch.setattr(apps, 'is_tester', lambda uid: False)
+    monkeypatch.setattr(apps, 'record_product_event', lambda *a, **kw: None)
+
+    def pending():
+        response = apps.Response()
+        apps.get_app_details('app-1', uid='user', response=response)
+        return response.headers.get('X-App-Access-Review')
+
+    snapshot(fake, lambda *_: app, apply=True)
+    assert pending() is None
+    assert service.get_app_for_execution('app-1', 'user')['chat_tools'] == app['chat_tools']
+    if initial:
+        tool['description'] = 'Changed'
+    else:
+        app['chat_tools'].append(tool)
+    assert service.get_app_for_execution('app-1', 'user')['chat_tools'] == []
+    request = Request({'type': 'http', 'headers': [(b'x-app-access-review', pending().encode())]})
+    asyncio.run(apps.enable_app_endpoint('app-1', request, uid='user'))
+    assert pending() is None
+    assert service.get_app_for_execution('app-1', 'user')['chat_tools'] == [tool]
