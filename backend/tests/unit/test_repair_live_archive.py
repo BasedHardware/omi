@@ -372,6 +372,8 @@ def test_waits_for_other_recording(setup, failure):
         item.repair(setup.mod, setup.storage, apply)
         assert item.report['card_waits_for_other_recording'] == 1
         assert item.report['cards_getting_words'] == 1 and not item.report['cards_to_release']
+    setup.preflight.assert_not_called()
+    setup.enqueue.assert_not_called()
     assert rows[CARD]['v3_process_failed'] and not rows[CARD].get('v3_process_pending')
     assert heard(tool.segments('secret', rows[CARD]))[0] == word()
     assert setup.item().finish(False, True) == 'settled_without_full_notes'
@@ -789,7 +791,7 @@ def test_reapply_only_with_explicit_undone_pick(setup, cli, purged):
     if purged:
         cli('purge', '--execute', '--approve', cli('purge')['approval'])
     else:
-        rows[LEDGER]['expires_at'] -= timedelta(days=9)
+        rows[LEDGER]['expires_at'] -= tool.RETENTION + timedelta(days=1)
     assert 'approval' not in cli('plan')
     assert 'approval' not in cli('retry-summaries')
     flag = '--reapply-undone'
@@ -835,3 +837,27 @@ def test_plain_with_existing_notes_needs_no_queue(setup):
     assert setup.run() == 'words'
     setup.preflight.assert_not_called()
     setup.enqueue.assert_not_called()
+
+
+def test_new_release_after_staging_requires_checked_resume(setup, monkeypatch):
+    rows = setup.db.rows
+    rows[CARD]['v3_recording_ids'].append('other')
+    other = USER + '/conversations/other'
+    rows[other] = {'status': 'failed'}
+    commit = tool.Recording.commit
+
+    def unblock(self, step, patches):
+        commit(self, step, patches)
+        if step == 'staged':
+            rows[other] = dict(COMMON)
+
+    monkeypatch.setattr(tool.Recording, 'commit', unblock)
+    with pytest.raises(tool.Refused, match='changed'):
+        setup.run()
+    setup.preflight.assert_not_called()
+    setup.enqueue.assert_not_called()
+    assert setup.run(False) == 'resume_staged'
+    assert setup.run() == 'words'
+    setup.preflight.assert_called_once()
+    setup.enqueue.assert_called_once()
+    setup.paid.assert_called_once()

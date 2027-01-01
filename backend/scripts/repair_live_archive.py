@@ -546,6 +546,7 @@ class Recording:
             # Keep the ledger version in the approval and claim transaction. Treat the
             # restored rows as fresh inputs, including deletion and privacy checks.
             self.history = {}
+            self.expiry = None
         written = self.written()
 
         @cache
@@ -751,7 +752,8 @@ class Recording:
         self.report['group'] = 'B' if old else 'A'
         require(not row.get('v3_pending'), 'builder_pending')
         require(MARK in row or row.get('finalization_status') in ('dead_letter', 'completed'), 'other_job')
-        if apply and self.actions:
+        releasing = 'release' in self.actions.values()
+        if apply and releasing:
             self.check_queues()
         if MARK in row and not self.reapply_undone:
             require(
@@ -823,6 +825,9 @@ class Recording:
                     display = projection.stamp(uid, {**row, **patch}, 'conversation')
                     patch.update({key: display[key] for key in (projection.DISPLAY, projection.VERSION)})
             require(shown({**row, **patch}) == shown(row), 'would_add_item')
+        # A shared card may become eligible while recognition runs. Keep the
+        # staged result for a fresh plan if this run did not check the queues.
+        require(releasing or 'release' not in self.actions.values(), 'changed')
         self.commit('write', patches)
         if 'release' in self.actions.values():
             self.summaries(True, token=row[MARK]['token'])

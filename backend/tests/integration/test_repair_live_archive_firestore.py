@@ -39,12 +39,17 @@ def repair(monkeypatch):
     def item():
         return tool.Recording(client, 'job', Counter(), Counter())
 
+    def run(*, reapply=False):
+        recording = item()
+        recording.reapply_undone = reapply
+        return recording.repair(mod, storage, True)
+
     return SimpleNamespace(
         item=item,
         enqueue=enqueue,
         get=lambda path: client.document(path).get().to_dict(),
         put=lambda path, data: client.document(path).set(data),
-        run=lambda: item().repair(mod, storage, True),
+        run=run,
         purge=lambda: tool.Purge(client, 'job', Counter(), Counter()).finish(False, True),
     )
 
@@ -105,7 +110,14 @@ def test_failed_conversation(repair):
     assert repair.run() == 'words'
     assert repair.get(CARD)['v3_process_pending']
     repair.enqueue.assert_called_once_with('secret', repair.get(CARD), source='summary_handoff', user_ended=False)
+    token = repair.get(ROW)[tool.MARK]['token']
+    assert repair.item().summaries(True) == 'summaries_dispatched'
+    assert repair.enqueue.call_count == 2
     assert repair.item().finish(False, True) == 'waiting'
+    assert repair.item().finish(True, True) == 'undone'
+    assert repair.run(reapply=True) == 'words'
+    assert repair.get(ROW)[tool.MARK]['token'] != token
+    assert repair.enqueue.call_count == 3
     assert repair.item().finish(True, True) == 'undone'
     assert {path: content(repair.get(path)) for path in before} == {path: content(row) for path, row in before.items()}
 
