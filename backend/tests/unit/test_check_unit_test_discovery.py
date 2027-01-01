@@ -127,3 +127,9 @@ def test_legacy_ratchet_rejects_stale_allowlist_entries():
 def test_legacy_ratchet_clean_when_baseline_matches_and_files_exist():
     current = set(LEGACY_UNLISTED_BASELINE)
     assert check_legacy_ratchet(current, current | set(MANUAL_ONLY_TESTS)) == []
+
+
+def test_pr_and_nightly_run_the_desktop_contract_tree():
+    for name in ('repo-checks.yml', 'desktop-backend-contracts.yml'):
+        text = (Path(__file__).resolve().parents[3] / '.github/workflows' / name).read_text()
+        assert 'run: python -m pytest backend/testing/contracts -v' in text

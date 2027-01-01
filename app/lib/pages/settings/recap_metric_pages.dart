@@ -33,9 +33,12 @@ Future<List<Memory>?> fetchRecapMemories(DateTime start, DateTime end) async {
 Future<void> _openConversation(BuildContext context, String? id) async {
   if (id == null || id.isEmpty) return;
   final conversation = await conversations_api.getConversationById(id, userInitiated: true);
-  if (conversation != null && context.mounted) {
-    routeToPage(context, ConversationDetailPage(conversation: conversation));
+  if (!context.mounted) return;
+  if (conversation == null) {
+    OmiFeedback.error(context, context.l10n.couldNotLoadPage);
+    return;
   }
+  routeToPage(context, ConversationDetailPage(conversation: conversation));
 }
 
 class _RecapPage extends StatelessWidget {
@@ -51,7 +54,7 @@ class _RecapPage extends StatelessWidget {
     final end = summary.windowEnd;
     return Scaffold(
       backgroundColor: OmiColors.surface0,
-      appBar: AppBar(
+      appBar: OmiPageBar(
         backgroundColor: OmiColors.surface0,
         elevation: 0,
         leading: Center(child: OmiBackButton.circled(fillColor: OmiColors.surface3)),

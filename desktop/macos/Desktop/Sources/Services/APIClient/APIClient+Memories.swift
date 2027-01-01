@@ -1,4 +1,5 @@
 import Foundation
+import OmiSupport
 import OmiWAL
 
 // MARK: - Memory Models
@@ -237,6 +238,8 @@ struct ServerMemory: Decodable, Identifiable {
   let userReview: Bool?
   var visibility: String
   let manuallyAdded: Bool
+  /// The person reworded this memory.
+  var edited = false
   let scoring: String?
   let source: String?
   // New fields for parity with Advice
@@ -288,6 +291,7 @@ struct ServerMemory: Decodable, Identifiable {
     case conversationId = "conversation_id"
     case userReview = "user_review"
     case manuallyAdded = "manually_added"
+    case edited
     case sourceApp = "source_app"
     case appId = "app_id"
     case captureConfidence = "capture_confidence"
@@ -358,13 +362,10 @@ struct ServerMemory: Decodable, Identifiable {
       ?? (try? container.decode(MemoryCategory.self, forKey: .category))
       ?? .system
     capturedAt = try container.decodeIfPresent(Date.self, forKey: .capturedAt)
-    let f = ISO8601DateFormatter()
-    f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-    let std = ISO8601DateFormatter()
     let createdAtString = wire?.createdAt ?? (try? container.decode(String.self, forKey: .createdAt))
-    createdAt = (createdAtString.flatMap { f.date(from: $0) ?? std.date(from: $0) }) ?? capturedAt ?? Date()
+    createdAt = createdAtString.flatMap(OmiISO8601.date(from:)) ?? capturedAt ?? Date()
     let updatedAtString = wire?.updatedAt ?? (try? container.decode(String.self, forKey: .updatedAt))
-    updatedAt = (updatedAtString.flatMap { f.date(from: $0) ?? std.date(from: $0) }) ?? createdAt
+    updatedAt = updatedAtString.flatMap(OmiISO8601.date(from:)) ?? createdAt
     expiresAt = try container.decodeIfPresent(Date.self, forKey: .expiresAt)
     // layer / tier / memory_tier alias resolution. Prefer wire DTO fields
     // (schema-validated); fall back to container decoding when the wire DTO
@@ -408,6 +409,7 @@ struct ServerMemory: Decodable, Identifiable {
     visibility = wire?.visibility ?? (try? container.decode(String.self, forKey: .visibility)) ?? "private"
     manuallyAdded =
       wire?.manuallyAdded ?? (try? container.decode(Bool.self, forKey: .manuallyAdded)) ?? false
+    edited = wire?.edited ?? (try? container.decode(Bool.self, forKey: .edited)) ?? false
     scoring = wire?.scoring ?? (try? container.decode(String.self, forKey: .scoring))
     source = try container.decodeIfPresent(String.self, forKey: .source)
     confidence =
@@ -769,7 +771,7 @@ extension APIClient {
   private static let deviceScopeSupportedHeader = "X-Omi-Memory-Device-Scope-Supported"
   private static let defaultDeleteSupportedHeader = "X-Omi-Memory-Default-Delete-Supported"
   private static let nextCursorHeader = "X-Omi-Memory-Next-Cursor"
-  private static let listTruncatedHeader = "X-Omi-List-Truncated"
+  static let listTruncatedHeader = "X-Omi-List-Truncated"
   struct MemoryListPage {
     let memories: [ServerMemory]
     let nextCursor: String?

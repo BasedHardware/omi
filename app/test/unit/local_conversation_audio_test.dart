@@ -253,4 +253,29 @@ void main() {
     expect(LocalConversationAudio.match(empty, [_wal(0, 90, conversationId: 'conv-1')], ownerUid: _owner).coverage,
         LocalAudioCoverage.partial);
   });
+
+  test('a 6,800-row ledger matches the same as its 20-row slice, in one pass', () {
+    final own = [_wal(0, 90, conversationId: 'conv-1'), _wal(90, 90)];
+    // Other days, other accounts and other conversations: everything a full phone ledger holds.
+    List<Wal> filler(int n) => [
+          for (var i = 0; i < n; i++)
+            i % 3 == 0
+                ? _wal(-86400 - i * 60, 60)
+                : i % 3 == 1
+                    ? _wal(0, 180, owner: 'uid-other')
+                    : _wal(-100, 400, conversationId: 'conv-$i'),
+        ];
+    final small = [...filler(18), ...own];
+    final large = [...filler(6798), ...own];
+    expect(LocalConversationAudio.candidates(_conversation(), large, ownerUid: _owner), own);
+    final expected = LocalConversationAudio.match(_conversation(), small, ownerUid: _owner);
+    final watch = Stopwatch()..start();
+    final audio = LocalConversationAudio.match(_conversation(), large, ownerUid: _owner);
+    watch.stop();
+    expect(audio.coverage, LocalAudioCoverage.full);
+    expect(audio.spans.map((s) => (s.fileId, s.wallOffset, s.len)),
+        expected.spans.map((s) => (s.fileId, s.wallOffset, s.len)));
+    // Generous for loaded CI hosts; a regression to repeated full-ledger copies or scans shows far above it.
+    expect(watch.elapsedMilliseconds, lessThan(100));
+  });
 }

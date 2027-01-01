@@ -3,13 +3,23 @@ import 'package:flutter/semantics.dart';
 
 import 'package:omi/ui/ui.dart';
 
+/// Supplies Today's heading when a prompt is its only row. A prompt that decides to
+/// hide itself never builds a row shell, so an empty day leaves no heading or gap.
+class HomePromptHeading extends InheritedWidget {
+  const HomePromptHeading({super.key, required this.heading, required super.child});
+  final Widget? heading;
+
+  @override
+  bool updateShouldNotify(HomePromptHeading oldWidget) => oldWidget.heading != heading;
+}
+
 /// The one shape every Home row uses: an 8pt gap above, 16pt sides, a `surface1` card with
 /// `OmiRadius.xl`, 14pt padding, a 36pt tile, a one-line title and subtitle, and an optional
 /// trailing control. Conversation rows draw the same geometry themselves ([ConversationListItem]).
 class HomeRowShell extends StatelessWidget {
   const HomeRowShell({
     super.key,
-    required this.tile,
+    this.tile,
     required this.title,
     this.subtitle,
     this.subtitleWidget,
@@ -22,6 +32,7 @@ class HomeRowShell extends StatelessWidget {
     this.actionTrailing = false,
     this.margin = homeMargin,
     this.titleMaxLines = 1,
+    this.alignContentToTop = false,
     this.subtitleMaxLines = 1,
     this.onDismiss,
     this.dismissLabel,
@@ -34,14 +45,14 @@ class HomeRowShell extends StatelessWidget {
   /// Inside a list that already has its sides (Activity): the gap above only.
   static const EdgeInsets listMargin = EdgeInsets.only(top: 8);
 
-  final Widget tile;
+  final Widget? tile;
   final String title;
   final String? subtitle;
 
   /// Replaces [subtitle] when the line is more than text (a chip, a live preview).
   final Widget? subtitleWidget;
 
-  /// A subtitle that names a problem uses `OmiColors.warning` or `OmiColors.danger`.
+  /// A subtitle that names a failure uses `OmiColors.danger`; delayed or pending states stay neutral.
   final Color? subtitleColor;
   final Widget? trailing;
   final VoidCallback? onTap;
@@ -58,11 +69,14 @@ class HomeRowShell extends StatelessWidget {
   /// Space around the card: [homeMargin] on Home, [listMargin] where the list has its own sides.
   final EdgeInsets margin;
 
-  /// A prompt whose title is its whole message may wrap to two lines; list rows keep one.
-  final int titleMaxLines;
+  /// A prompt whose title is its whole message may wrap to two lines; list rows keep one. Null: no cap.
+  final int? titleMaxLines;
+
+  /// Aligns the tile and text at the top so the tile sits beside the first title line.
+  final bool alignContentToTop;
 
   /// A prompt whose subtitle says what to do may wrap to two lines; list rows keep one.
-  final int subtitleMaxLines;
+  final int? subtitleMaxLines;
 
   /// Makes the row dismissible: swiping it toward the start retires it (screen readers get a
   /// Dismiss action). Null for a row that leaves only once it is resolved.
@@ -92,6 +106,7 @@ class HomeRowShell extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final stackAction = trailing is HomeRowAction && MediaQuery.textScalerOf(context).scale(1) > 1.6;
     final line = subtitleWidget ??
         (subtitle == null || subtitle!.isEmpty
             ? null
@@ -101,7 +116,7 @@ class HomeRowShell extends StatelessWidget {
                   color: subtitleColor ?? (inverted ? OmiColors.onAccent.withValues(alpha: 0.65) : null),
                 ),
                 maxLines: subtitleMaxLines,
-                overflow: TextOverflow.ellipsis,
+                overflow: subtitleMaxLines == null ? null : TextOverflow.ellipsis,
               ));
     final onDismiss = this.onDismiss;
     final dismissName = dismissLabel ?? MaterialLocalizations.of(context).modalBarrierDismissLabel;
@@ -126,9 +141,12 @@ class HomeRowShell extends StatelessWidget {
               child: ConstrainedBox(
                 constraints: const BoxConstraints(minHeight: contentExtent),
                 child: Row(
+                  crossAxisAlignment: alignContentToTop ? CrossAxisAlignment.start : CrossAxisAlignment.center,
                   children: [
-                    tile,
-                    const SizedBox(width: 12),
+                    if (tile != null) ...[
+                      tile!,
+                      const SizedBox(width: 12),
+                    ],
                     Expanded(
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
@@ -139,12 +157,13 @@ class HomeRowShell extends StatelessWidget {
                                   ? Theme.of(context).textTheme.titleMedium?.copyWith(color: OmiColors.onAccent)
                                   : Theme.of(context).textTheme.titleMedium,
                               maxLines: titleMaxLines,
-                              overflow: TextOverflow.ellipsis),
+                              overflow: titleMaxLines == null ? null : TextOverflow.ellipsis),
                           if (line != null) ...[const SizedBox(height: 3), line],
+                          if (stackAction) ...[const SizedBox(height: OmiSpacing.sm), trailing!],
                         ],
                       ),
                     ),
-                    if (trailing != null) ...[const SizedBox(width: 8), trailing!],
+                    if (trailing != null && !stackAction) ...[const SizedBox(width: 8), trailing!],
                   ],
                 ),
               ),
@@ -153,7 +172,7 @@ class HomeRowShell extends StatelessWidget {
         ),
       ),
     );
-    return Padding(
+    final row = Padding(
       padding: margin,
       child: onDismiss == null
           ? card
@@ -164,6 +183,8 @@ class HomeRowShell extends StatelessWidget {
               child: card,
             ),
     );
+    final heading = context.dependOnInheritedWidgetOfExactType<HomePromptHeading>()?.heading;
+    return heading == null ? row : Column(children: [heading, row]);
   }
 }
 
@@ -240,7 +261,8 @@ class HomeRowTile extends StatelessWidget {
           borderRadius: OmiRadius.mdAll,
           border: outline == null ? null : Border.all(color: outline!, width: 1.5),
         ),
-        child: child,
+        // The tile is a fixed 36pt: an emoji that grew with the text was cut by its edges.
+        child: MediaQuery.withNoTextScaling(child: child),
       );
 }
 
@@ -253,16 +275,24 @@ class HomeRowAction extends StatelessWidget {
   final bool busy;
 
   @override
-  Widget build(BuildContext context) => SizedBox(
-        height: HomeRowShell.contentExtent,
-        child: OmiButton.secondary(
-          label: label,
-          size: OmiButtonSize.compact,
-          pill: true,
-          isLoading: busy,
-          onPressed: busy ? null : onPressed,
-        ),
+  Widget build(BuildContext context) {
+    final largeText = MediaQuery.textScalerOf(context).scale(1) > 1.6;
+    final button = OmiButton.secondary(
+      label: label,
+      size: OmiButtonSize.compact,
+      pill: true,
+      isLoading: busy,
+      maxLines: largeText ? null : 1,
+      onPressed: busy ? null : onPressed,
+    );
+    if (largeText) {
+      return ConstrainedBox(
+        constraints: const BoxConstraints(minHeight: HomeRowShell.contentExtent),
+        child: button,
       );
+    }
+    return SizedBox(height: HomeRowShell.contentExtent, child: button);
+  }
 }
 
 /// Home's second prompt shape, for a prompt that needs a sentence and a button rather than one tap:

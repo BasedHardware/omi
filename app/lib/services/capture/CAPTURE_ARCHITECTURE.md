@@ -31,7 +31,9 @@ The durable capture policy governs Dart ingress and native writers. A device
 start resolves the effective mute before opening transport. An intentionally
 muted start can commit a paused session without an audio subscription. An
 unmuted start has to reach its device transport or fail closed with
-`capture_unavailable`. If an upload pass fences transport during a start,
+`capture_unavailable`. `Recording Start Failed` carries `failure_step`, the
+closed `RecordingStartStep` value for where the pendant audio start last
+stopped or waited. If an upload pass fences transport during a start,
 the registered reconciliation opens transport after the pass. Native ingress
 health can defer started telemetry until verification. Without a connected device, idle mute and unmute change policy
 without opening a socket or BLE subscription.

@@ -70,21 +70,34 @@ Future<bool> _validateIndexedWal(CustodyWalRef ref, CustodyIndexRow? indexed,
     if (ref.ownerUid != null && (indexed.ownerUid != ref.ownerUid || SharedPreferencesUtil().uid != ref.ownerUid)) {
       return false;
     }
-    if (ref.downloadRingId != null &&
-        (!ringDrainRecoveryEnabled ||
-            ref.ownerUid == null ||
-            ref.ownerUid!.isEmpty ||
-            ref.downloadDeviceId == null ||
-            ref.downloadDeviceId!.isEmpty ||
-            ref.downloadSeqStart == null ||
-            ref.downloadSeqEnd == null ||
-            ref.downloadSeqEnd! <= ref.downloadSeqStart! ||
-            indexed.downloadFileBytes != ref.bytes ||
-            indexed.downloadRingId != ref.downloadRingId ||
-            indexed.downloadSeqStart != ref.downloadSeqStart ||
-            indexed.downloadSeqEnd != ref.downloadSeqEnd ||
-            indexed.device != ref.downloadDeviceId)) {
-      return false;
+    if (ref.downloadRingId != null) {
+      if (!ringDrainRecoveryEnabled ||
+          ref.ownerUid == null ||
+          ref.ownerUid!.isEmpty ||
+          ref.downloadDeviceId == null ||
+          ref.downloadDeviceId!.isEmpty ||
+          ref.downloadSeqStart == null ||
+          ref.downloadSeqEnd == null ||
+          ref.downloadSeqEnd! <= ref.downloadSeqStart! ||
+          indexed.device != ref.downloadDeviceId) {
+        return false;
+      }
+      final exactDownloadMatch = indexed.downloadFileBytes == ref.bytes &&
+          indexed.downloadRingId == ref.downloadRingId &&
+          indexed.downloadSeqStart == ref.downloadSeqStart &&
+          indexed.downloadSeqEnd == ref.downloadSeqEnd;
+      // Skipping duplicate HTTP 400 audio_decode_failed pendant chunks reuses the existing refused
+      // disk WAL (including legacy, SD, live, or previous-ring rows), so byte/hash custody proves
+      // retention without writing a duplicate file; healthy/other WALs require exact ring+seq match.
+      final matchedDecodeRefusal = ref.frames > 0 &&
+          indexed.status == WalStatus.uploadRejected &&
+          indexed.uploadRejectionReason == WalUploadRejection.audioDecodeFailed &&
+          indexed.uploadRejectionStatusCode == 400 &&
+          !indexed.playbackCopy &&
+          (indexed.downloadFileBytes == null || indexed.downloadFileBytes == ref.bytes);
+      if (!exactDownloadMatch && !matchedDecodeRefusal) {
+        return false;
+      }
     }
     if (ref.batchLiveSession != null &&
         (!batchRingProofEnabled ||

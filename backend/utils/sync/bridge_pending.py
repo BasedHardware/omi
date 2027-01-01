@@ -28,8 +28,17 @@ def hidden(row: Mapping[str, Any], *, now: float | None = None) -> bool:
 
 
 def hidden_from_default_detail(row: Mapping[str, Any]) -> bool:
-    """Default detail reads preserve the same bridge/noise visibility as Home."""
-    return hidden(row) or is_completed_rule_discard(row)
+    """Default detail reads preserve the same bridge/noise visibility as Home.
+
+    A client that uploaded its own transcript opens the row by id before it lets go of the
+    recording. A 404 there makes it upload the same recording again, without end (SCA-4146).
+    """
+    return hidden(row) or (is_completed_rule_discard(row) and not _uploaded_transcript(row))
+
+
+def _uploaded_transcript(row: Mapping[str, Any]) -> bool:
+    external = row.get('external_data')
+    return isinstance(external, Mapping) and bool(external.get('from_segments_client_session_id'))
 
 
 def live_finalization_owns(row: Mapping[str, Any]) -> bool:

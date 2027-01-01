@@ -100,12 +100,15 @@ func (r *Run) budget() rules.Budget {
 
 func (r *Run) backoff() time.Duration { return rules.Backoff(r.store.cfg.Backoff, r.job.Attempts) }
 
-// transition applies set to the job only while this claim still holds an unexpired lease.
-// Every write a worker makes goes through here, which is what makes the token a fence.
+// transition applies set to the job only while this claim still holds it: the token was
+// never superseded. The deadline does not fence it. A lapsed lease may still be this
+// holder's if nobody took the job over, and only a takeover can change the token, so the
+// token — not the clock — is what proves the claim. Every write a worker makes goes
+// through here, which is what makes the token the fence.
 func (r *Run) transition(ctx context.Context, set string, args ...any) error {
 	params := append([]any{r.lease.key, r.lease.token}, args...)
 	tag, err := r.store.pool.Exec(ctx, "UPDATE queue_jobs SET "+set+`, updated_at=clock_timestamp()
-WHERE job_key=$1 AND lease_token=$2 AND state='leased' AND lease_until > clock_timestamp()`, params...)
+WHERE job_key=$1 AND lease_token=$2 AND state='leased'`, params...)
 	if err != nil {
 		return fmt.Errorf("transition: %w", err)
 	}
@@ -195,17 +198,19 @@ const (
 	waitDeterministic
 )
 
-func (r *Run) wait(ctx context.Context, c Cause, delay time.Duration, kind waitKind) error {
-	c = r.store.kinds.known(c)
-	// A gated job that stops waits for its secret again, not for a timer.
-	blocked := r.job.Gated && !r.job.Initializing
-	err := r.transition(ctx, `state=CASE WHEN $6 THEN 'blocked' ELSE 'waiting' END,
+const waitSet = `state=CASE WHEN $6 THEN 'blocked' ELSE 'waiting' END,
 reason=$3,lease_until=NULL,
 ready_at=clock_timestamp()+(CASE WHEN $6 THEN $8::bigint ELSE $4::bigint END)*interval '1 microsecond',
 run_at=CASE WHEN $6 THEN greatest(run_at,clock_timestamp()+$4*interval '1 microsecond') ELSE run_at END,
 blocked_since=CASE WHEN $6 THEN clock_timestamp() ELSE blocked_since END,
 attempts=attempts-(CASE WHEN $5 THEN 1 ELSE 0 END),
-deterministic_attempts=deterministic_attempts+(CASE WHEN $7 THEN 1 ELSE 0 END)`,
+deterministic_attempts=deterministic_attempts+(CASE WHEN $7 THEN 1 ELSE 0 END)`
+
+func (r *Run) wait(ctx context.Context, c Cause, delay time.Duration, kind waitKind) error {
+	c = r.store.kinds.known(c)
+	// A gated job that stops waits for its secret again, not for a timer.
+	blocked := r.job.Gated && !r.job.Initializing
+	err := r.transition(ctx, waitSet,
 		c, delay.Microseconds(), kind == waitRefund, blocked, kind == waitDeterministic,
 		r.store.cfg.GateTimeout.Microseconds())
 	if err != nil {
@@ -220,18 +225,29 @@ deterministic_attempts=deterministic_attempts+(CASE WHEN $7 THEN 1 ELSE 0 END)`,
 	return nil
 }
 
-// hold yields the job and keeps every job of its tenant off the schedule for delay.
-//
-// The tenant is paused first. Releasing the job wakes the dispatchers, and one that woke
-// before the pause was recorded could claim another job of the same tenant.
+// Lock the tenant before yielding the job so dispatchers skip its siblings.
+// Only a successful token-fenced yield can extend the tenant pause.
 func (r *Run) hold(ctx context.Context, c Cause, delay time.Duration) error {
-	_, err := r.store.pool.Exec(ctx, `UPDATE queue_tenants
-SET check_after=greatest(check_after,clock_timestamp()+$2*interval '1 microsecond') WHERE uid=$1`,
-		r.lease.tenant, delay.Microseconds())
+	c = r.store.kinds.known(c)
+	tag, err := r.store.pool.Exec(ctx, `WITH held AS (
+ UPDATE queue_jobs SET `+waitSet+`,updated_at=clock_timestamp()
+ WHERE job_key=$1 AND lease_token=$2 AND state='leased'
+ AND uid=(SELECT uid FROM queue_tenants WHERE uid=$9 FOR NO KEY UPDATE)
+ RETURNING uid
+)
+UPDATE queue_tenants AS t
+SET check_after=greatest(t.check_after,clock_timestamp()+$4*interval '1 microsecond')
+FROM held WHERE t.uid=held.uid`, r.lease.key, r.lease.token, c, delay.Microseconds(),
+		true, r.job.Gated && !r.job.Initializing, false, r.store.cfg.GateTimeout.Microseconds(), r.lease.tenant)
 	if err != nil {
 		return fmt.Errorf("hold tenant: %w", err)
 	}
-	return r.wait(ctx, c, delay, waitRefund)
+	if tag.RowsAffected() == 0 {
+		return ErrLease
+	}
+	r.store.observer.Yield(r.job.Kind, c)
+	r.store.signal()
+	return nil
 }
 
 // exhaust records the terminal intent durably before asking the kind to reconcile it, so a
@@ -359,24 +375,55 @@ func (r *Run) afterCrash(ctx context.Context) error {
 	if r.job.intent != nil {
 		return Later(CauseHandlerPanic, 0).resolve(ctx, r)
 	}
+	// A gated job keeps waiting for its secret: the resume that brings it settles the job.
+	if gated := r.job.Gated && !r.job.Initializing; r.FinalAttempt() && !gated {
+		// Let the next claim reconcile. Calling Exhausted inside the recovery
+		// defer would let a second handler panic escape the worker.
+		err := r.transition(ctx, `state='waiting',lease_until=NULL,ready_at=clock_timestamp(),
+intent=$3,intent_transient=true`, CauseHandlerPanic)
+		if err == nil {
+			r.store.signal()
+		}
+		return err
+	}
 	return r.wait(ctx, CauseHandlerPanic, r.backoff(), waitTransient)
 }
 
 func (s *Store) renewUntilDone(ctx context.Context, held lease, cancel context.CancelFunc, report func(error)) {
+	delay := s.cfg.Lease / 3
 	for {
 		select {
 		case <-ctx.Done():
 			return
-		case <-s.clock.After(s.cfg.Lease / 3):
+		case <-s.clock.After(delay):
 		}
-		if err := s.renew(ctx, held); err != nil {
-			if ctx.Err() == nil && !errors.Is(err, ErrLease) {
-				report(err)
-			}
+		err := s.renew(ctx, held)
+		if err == nil {
+			delay = s.cfg.Lease / 3
+			continue
+		}
+		if ctx.Err() != nil {
+			return
+		}
+		// RowsAffected==0 is the only true lease loss. A lock timeout, statement
+		// timeout, or busy pool must not abandon a token that is still live.
+		if errors.Is(err, ErrLease) {
 			cancel()
 			return
 		}
+		report(err)
+		delay = s.renewRetryDelay()
 	}
+}
+
+// renewRetryDelay is short enough that a transport blip is retried before
+// lease_until, including the 600ms lease the worker tests use.
+func (s *Store) renewRetryDelay() time.Duration {
+	delay := min(50*time.Millisecond, s.cfg.Lease/10)
+	if delay < time.Millisecond {
+		return time.Millisecond
+	}
+	return delay
 }
 
 // Reconcile is the claim handed to Handler.Exhausted. It can read the job, save progress

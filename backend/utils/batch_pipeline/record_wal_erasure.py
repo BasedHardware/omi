@@ -43,10 +43,10 @@ def purge_record_wal_owner(uid: str, conversation_id: str | None = None) -> None
     prefix = _prefix(uid, conversation_id)
     client = create_storage_client()
     for name in canonical_archive_buckets():
-        _purge_bucket(client.bucket(name), prefix)
+        purge_wal_prefix(client.bucket(name), prefix)
 
 
-def _purge_bucket(bucket, prefix: str) -> None:
+def purge_wal_prefix(bucket, prefix: str) -> None:
     listing_retry = Retry(deadline=10)
     for blob in bucket.list_blobs(prefix=prefix, versions=True, timeout=10, retry=listing_retry):
         generation = int(blob.generation or 0)

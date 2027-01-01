@@ -95,7 +95,7 @@ class _LocalStoragePageState extends State<LocalStoragePage> {
     Widget? check(bool selected) => selected ? Icon(Icons.check, color: OmiColors.accent) : null;
 
     return Scaffold(
-      appBar: AppBar(leading: const OmiBackButton(), title: Text(l10n.storeAudioOnPhone)),
+      appBar: OmiPageBar(leading: const OmiBackButton(), title: Text(l10n.storeAudioOnPhone)),
       body: ListView(
         padding: const EdgeInsets.all(OmiSpacing.md),
         children: [

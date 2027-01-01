@@ -204,8 +204,8 @@ NLLB_SUPPORTED_SOURCE_LANGUAGES = {
     'vi',
 }
 
-# The NLLB service resolves source and target codes through one BCP47 table
-# (nllb_translation/main.py BCP47_TO_NLLB), so target coverage equals source
+# The NLLB service (removed, SCA-10339) resolved source and target codes through
+# one BCP47 table, so target coverage equals source
 # coverage. Callers check targets against this set before dispatching: an
 # unlisted target (lt, tl, ...) is rejected by the service with a 400 and only
 # burns a round trip and the NLLB error budget.

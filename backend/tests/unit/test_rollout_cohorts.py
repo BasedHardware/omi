@@ -50,6 +50,18 @@ def test_all_flags_share_one_read_and_refresh_at_sixty_seconds(monkeypatch):
     assert len(reads) == 2
 
 
+@pytest.mark.parametrize('name', ['v3-full-cards', 'no-upload-age-limit'])
+def test_a_failed_read_of_a_group_whose_no_is_final_is_unknown_and_not_a_no(monkeypatch, name):
+    def read(uid):
+        raise RuntimeError('synthetic outage')
+
+    cache(monkeypatch, read)
+    with pytest.raises(cohorts.policy.RolloutCohortUnavailable):
+        cohorts.in_rollout_cohort('synthetic-owner', name)
+    cache(monkeypatch, lambda uid: {})
+    assert not cohorts.in_rollout_cohort('synthetic-owner', name)
+
+
 def test_missing_documents_negative_members_and_errors_are_cached(monkeypatch, caplog):
     clock = [0]
     monkeypatch.setattr(cohorts.time, 'monotonic', lambda: clock[0])
@@ -233,7 +245,7 @@ def test_operator_dry_run_or_single_merge_write_without_uid(
     assert operator().main(args, client_factory=factory) == 0
     assert 'synthetic-private-owner' not in capsys.readouterr().out
     if apply:
-        factory.assert_called_once_with(project='based-hardware')
+        factory.assert_called_once_with(project='based-hardware', database='omi-uc1')
         factory.return_value.collection.return_value.document.return_value.set.assert_called_once_with(
             {'cohorts': {environment: {'batch-pipeline': operation == '--add'}}}, merge=True, timeout=3.0, retry=None
         )
@@ -300,6 +312,7 @@ async def test_cache_and_executor_saturation_deny_without_unbounded_work(monkeyp
         lambda: type('Queue', (), {'submit': lambda self, *a: queued.append(a)})(),
     )
     value = cache(monkeypatch, lambda _: {'batch-pipeline': True}, capacity=2)
+    queued.clear()  # Binding the runtime also asks for the no-server-text list.
     for uid in ['one', 'two', 'three', 'three']:
         assert not cohorts.in_rollout_cohort(uid, 'batch-pipeline')
     assert len(queued) == 2 and len(value.entries) == 2
@@ -395,3 +408,33 @@ def test_serving_composition_roots_bind_private_cohort_runtime():
         text = (Path(__file__).parents[2] / relative).read_text()
         assert 'from utils.rollout_cohorts import configure_rollout_runtime' in text
         assert 'configure_rollout_runtime()' in text
+
+
+def test_ramp_with_retired_go_finalization_names_still_parses():
+    # Prod `_ramp` revision 63 carries both retired names. A reader that drops either from
+    # RAMP_NAMES rejects the whole document, including batch-pipeline and legacy-sync (H1).
+    from database import rollout_cohorts as store
+
+    assert {'go-finalization', 'go-finalization-bucket-percent'} <= set(store.RAMP_NAMES)
+    document = store.normalize_ramp_document(
+        {
+            'schema_version': store.RAMP_SCHEMA_VERSION,
+            'revision': 63,
+            'envs': {
+                'prod': {
+                    'percents': {
+                        'batch-pipeline': 100.0,
+                        'batch-vendor-routing': 100.0,
+                        'go-finalization': 100.0,
+                        'go-finalization-bucket-percent': 0,
+                    },
+                    'legacy_sync': 'dark',
+                }
+            },
+        }
+    )
+    percents = document['envs']['prod']['percents']
+    assert percents['go-finalization'] == 100.0
+    assert percents['go-finalization-bucket-percent'] == 0.0
+    assert percents['batch-pipeline'] == 100.0
+    assert document['envs']['prod']['legacy_sync'] == 'dark'

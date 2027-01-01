@@ -90,9 +90,9 @@ class _RaceDocumentRef:
         if self._path not in documents:
             return SimpleNamespace(exists=False, to_dict=lambda: None)
         data = deepcopy(documents[self._path])
-        return SimpleNamespace(exists=True, to_dict=lambda: data)
+        return SimpleNamespace(exists=True, to_dict=lambda: data, update_time=None)
 
-    def update(self, updates: dict):
+    def update(self, updates: dict, option=None):
         documents = self._store.documents
         if self._path in self._store.delete_on_get:
             # The delete commits now: the document vanishes before this write
@@ -124,6 +124,9 @@ class _RaceFirestore:
         self.documents = documents if documents is not None else {}
         self.delete_on_get: set = set()
 
+    def write_option(self, *, last_update_time):
+        return last_update_time
+
     def collection(self, name: str) -> '_CollectionRef':
         return _CollectionRef(self, (name,))
 
@@ -131,6 +134,7 @@ class _RaceFirestore:
 def _fake_store(monkeypatch, **conversation) -> _RaceFirestore:
     store = _RaceFirestore({CONVERSATION_PATH: dict(conversation)})
     monkeypatch.setattr(conversations_db, 'db', store)
+    monkeypatch.setattr(conversations_db, 'get_firestore_client', lambda: store)
     return store
 
 
@@ -170,6 +174,26 @@ def test_update_live_document_still_writes_and_returns_true(monkeypatch):
     assert result is True
     assert store.documents[CONVERSATION_PATH]['language'] == 'fr'
     assert store.documents[CONVERSATION_PATH]['data_protection_level'] == 'standard'
+
+
+def test_identical_prepared_fields_skip_update_with_only_the_existing_read(monkeypatch):
+    _fake_store(monkeypatch, data_protection_level='standard', language='en', record_lane_owner='batch_sync_v1')
+    reads = []
+    read = _RaceDocumentRef.get
+
+    def counted_get(ref):
+        reads.append(ref._path)
+        return read(ref)
+
+    def unexpected_update(*_args, **_kwargs):
+        pytest.fail('identical stored fields should not be written again')
+
+    monkeypatch.setattr(_RaceDocumentRef, 'get', counted_get)
+    monkeypatch.setattr(_RaceDocumentRef, 'update', unexpected_update)
+    owners = {}
+    assert conversations_db.update_conversation(UID, CONVERSATION_ID, {'language': 'en'}, record_owner_out=owners)
+    assert reads == [CONVERSATION_PATH]
+    assert owners == {CONVERSATION_ID: 'batch_sync_v1'}
 
 
 def test_update_uses_the_snapshot_data_protection_level(monkeypatch):
@@ -423,11 +447,16 @@ def test_sync_finalizer_raced_by_delete_is_not_an_error(monkeypatch, caplog):
     the persist a no-op (the conversation is gone, there is nothing to persist
     onto) and the ERROR signature disappears.
     """
-    from utils.sync import pipeline as sync_pipeline
+    from utils.sync import legacy_segment_core as sync_pipeline
 
-    def update_conversation(uid, conversation_id, update_data):
+    def update_conversation(uid, conversation_id, update_data, **kwargs):
         return False  # the race outcome after the fix
 
+    monkeypatch.setattr(
+        sync_pipeline.conversations_db,
+        'get_conversation_raw_snapshot',
+        lambda uid, cid, **kwargs: {'audio_files': []},
+    )
     monkeypatch.setattr(
         sync_pipeline.conversations_db, 'create_audio_files_from_chunks', lambda uid, cid: [_AudioFile()]
     )
@@ -436,7 +465,7 @@ def test_sync_finalizer_raced_by_delete_is_not_an_error(monkeypatch, caplog):
     monkeypatch.setattr(sync_pipeline, 'is_audio_merge_dispatch_enabled', lambda: False)
 
     response = {'new_memories': {CONVERSATION_ID}, 'updated_memories': set()}
-    with caplog.at_level(logging.ERROR, logger='utils.sync.pipeline'):
+    with caplog.at_level(logging.ERROR, logger='utils.sync.legacy_segment_core'):
         sync_pipeline._finalize_sync_audio_files(UID, response)
 
     assert not [r for r in caplog.records if 'sync_audio_finalize' in r.getMessage()]
@@ -444,17 +473,26 @@ def test_sync_finalizer_raced_by_delete_is_not_an_error(monkeypatch, caplog):
 
 def test_sync_finalizer_still_errors_on_a_real_failure(monkeypatch, caplog):
     """Over-broad suppression guard: a genuine finalizer failure still logs."""
-    from utils.sync import pipeline as sync_pipeline
+    from utils.sync import legacy_segment_core as sync_pipeline
+
+    called = []
 
     def boom(uid, cid):
+        called.append((uid, cid))
         raise RuntimeError('storage exploded')
 
+    monkeypatch.setattr(
+        sync_pipeline.conversations_db,
+        'get_conversation_raw_snapshot',
+        lambda uid, cid, **kwargs: {'audio_files': []},
+    )
     monkeypatch.setattr(sync_pipeline.conversations_db, 'create_audio_files_from_chunks', boom)
     monkeypatch.setattr(sync_pipeline, 'precache_conversation_audio', lambda *a, **k: None)
     monkeypatch.setattr(sync_pipeline, 'is_audio_merge_dispatch_enabled', lambda: False)
 
     response = {'new_memories': {CONVERSATION_ID}, 'updated_memories': set()}
-    with caplog.at_level(logging.ERROR, logger='utils.sync.pipeline'):
+    with caplog.at_level(logging.ERROR, logger='utils.sync.legacy_segment_core'):
         sync_pipeline._finalize_sync_audio_files(UID, response)
 
+    assert called == [(UID, CONVERSATION_ID)]
     assert [r for r in caplog.records if 'sync_audio_finalize' in r.getMessage()]

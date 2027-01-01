@@ -5,6 +5,7 @@ import 'package:version/version.dart';
 
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/gen/assets.gen.dart';
+import 'package:omi/utils/firmware_install_verification.dart';
 
 /// Outcome of a firmware lookup that got an answer, as far as the firmware update page may claim it.
 ///
@@ -21,6 +22,12 @@ enum FirmwareUpdateCheck {
   appUpdateRequired,
   currentVersionUnknown,
 }
+
+/// Whether a release's declared minimum lets it install over the pendant's firmware.
+///
+/// [currentUnknown]: the release declares a minimum and the pendant's revision read failed (`''`, `Unknown`).
+/// [floorUnreadable]: the declared minimum does not parse, so it cannot be honoured.
+enum FirmwareFloor { met, belowMinimum, currentUnknown, floorUnreadable }
 
 class DeviceUtils {
   static final _shortIdOmiName = RegExp(r'^Omi [0-9A-F]{4}$');
@@ -74,6 +81,24 @@ class DeviceUtils {
   }
 
   static bool isValidFirmwareVersion(Object? value) => _tryParseVersion(value) != null;
+
+  /// A version as the firmware API accepts it: trimmed, without a leading `v`/`V`.
+  static String normalizeFirmwareVersion(Object? value) {
+    final text = value?.toString().trim() ?? '';
+    return text.startsWith('v') || text.startsWith('V') ? text.substring(1) : text;
+  }
+
+  /// Applies a release's [minVersion] to [currentFirmware]. The stable lookup ignores the minimum by design, so
+  /// rollback applies it here. A custom non-semver build (e.g. `dev`) keeps rollback as its way back.
+  static FirmwareFloor firmwareFloor({required String currentFirmware, Object? minVersion}) {
+    if ((minVersion?.toString().trim() ?? '').isEmpty) return FirmwareFloor.met;
+    final floor = _tryParseVersion(normalizeFirmwareVersion(minVersion));
+    if (floor == null) return FirmwareFloor.floorUnreadable;
+    if (!isKnownFirmwareVersion(currentFirmware)) return FirmwareFloor.currentUnknown;
+    final current = _tryParseVersion(normalizeFirmwareVersion(currentFirmware));
+    if (current == null) return FirmwareFloor.met;
+    return current < floor ? FirmwareFloor.belowMinimum : FirmwareFloor.met;
+  }
 
   static Future<(String, bool, String)> shouldUpdateFirmware({
     required String currentFirmware,
@@ -181,6 +206,16 @@ class DeviceUtils {
     }
 
     return matches(modelNumber) || matches(deviceName);
+  }
+
+  /// CV1 firmware 3.0.18+ stops sending audio after 10 s of silence while the link
+  /// stays up (`CONFIG_OMI_VAD_HOLD_MS`), so a quiet link carries no audio bytes.
+  /// Earlier CV1 firmware streams continuously.
+  static bool pausesAudioInSilence(BtDevice device) {
+    if (device.type != DeviceType.omi) return false;
+    if (!isOmiCv1(modelNumber: device.modelNumber, deviceName: device.name)) return false;
+    final firmware = _tryParseVersion(device.firmwareRevision);
+    return firmware != null && firmware >= Version(3, 0, 18);
   }
 
   /// Whether a [DeviceType.omi] device is the consumer CV1 pendant rather than

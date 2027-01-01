@@ -52,27 +52,39 @@ final class RewindThumbnailLoader {
   /// Roughly 60 decoded cards. A 480 px thumbnail is ~1.2 MB decoded, so this is ~72 MB — enough that
   /// scrolling a page of results and coming back is free, and bounded so a long session cannot grow
   /// without limit. `NSCache` also drops it all under memory pressure, which a dictionary would not.
-  private let cache: NSCache<NSNumber, NSImage> = {
-    let cache = NSCache<NSNumber, NSImage>()
+  ///
+  /// Pictures are keyed by the open account and the screenshot id.
+  private let cache: NSCache<NSString, NSImage> = {
+    let cache = NSCache<NSString, NSImage>()
     cache.countLimit = 60
     return cache
   }()
 
-  private init() {}
+  private init() {
+    // Selector-based, and on the posting thread: the purge is done before the next account is current.
+    NotificationCenter.default.addObserver(
+      self, selector: #selector(purge), name: .runtimeOwnerDidChange, object: nil)
+  }
+
+  @objc private func purge() { cache.removeAllObjects() }
+
+  private static func cacheKey(for screenshot: Screenshot) -> NSString? {
+    screenshot.id.map { "\(RewindDatabase.currentUserId ?? "anonymous") \($0)" as NSString }
+  }
 
   /// What is already decoded, answered synchronously.
   ///
   /// Checked before the card ever shows its placeholder: a cell that scrolls back into view has its
   /// picture on the very first frame, so a fast scroll does not flash grey wells behind it.
   func cached(_ screenshot: Screenshot) -> NSImage? {
-    guard let id = screenshot.id else { return nil }
-    return cache.object(forKey: NSNumber(value: id))
+    Self.cacheKey(for: screenshot).flatMap { cache.object(forKey: $0) }
   }
 
   /// Decode this screenshot's thumbnail, or hand back what was already decoded.
   func thumbnail(for screenshot: Screenshot) async -> NSImage? {
     if let cached = cached(screenshot) { return cached }
     let size = Self.maxPixelSize
+    let key = Self.cacheKey(for: screenshot)
     do {
       let data = try await RewindStorage.shared.loadScreenshotData(for: screenshot)
       // The expensive half, off the main thread. `downsampledImage` touches no actor state.
@@ -83,10 +95,8 @@ final class RewindThumbnailLoader {
       let boxed = await Task.detached(priority: .utility) {
         ThumbnailBox(image: RewindStorage.downsampledImage(from: data, maxPixelSize: size))
       }.value
-      guard let image = boxed.image else { return nil }
-      if let id = screenshot.id {
-        cache.setObject(image, forKey: NSNumber(value: id))
-      }
+      guard let image = boxed.image, key == Self.cacheKey(for: screenshot) else { return nil }
+      if let key { cache.setObject(image, forKey: key) }
       return image
     } catch {
       // A frame whose file retention already removed is a real and common state, not an error worth

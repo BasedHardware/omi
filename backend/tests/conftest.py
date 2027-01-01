@@ -2,6 +2,7 @@
 
 from collections import defaultdict
 from importlib.machinery import PathFinder
+from itertools import repeat
 import os
 import subprocess
 import sys
@@ -10,6 +11,7 @@ from threading import local
 import time
 import pytest
 from types import ModuleType
+from typing import Any
 
 BACKEND_DIR = Path(__file__).resolve().parents[1]
 if str(BACKEND_DIR) not in sys.path:
@@ -22,6 +24,9 @@ os.environ.setdefault(
 # Product tests exercise the normal universal write-enabled deployment. Tests
 # for the global incident fence override this explicitly to ``off``.
 os.environ.setdefault('MEMORY_ENABLED', 'on')
+# Legacy vector-path tests run with Pinecone on; Pinecone Exit tests set
+# OMI_PINECONE_ENABLED=false explicitly (the production default).
+os.environ.setdefault('OMI_PINECONE_ENABLED', 'true')
 
 # Some unit tests exercise canonical-memory LLM call paths. Provide a fake key
 # so client construction remains hermetic when those tests invoke it.
@@ -33,13 +38,39 @@ os.environ.setdefault('OPENROUTER_API_KEY', 'fake-key-for-hermetic-tests')
 # Some unit tests exercise token counting. Stub tiktoken before any test
 # triggers an encoding lookup, avoiding a download in hermetic CI.
 if 'tiktoken' not in sys.modules:
-    _tiktoken_stub = ModuleType('tiktoken')
-    _Encoding = type('Encoding', (), {'encode': lambda self, text: list(text)})
+    _tiktoken_stub: Any = ModuleType('tiktoken')
+    _Encoding: Any = type('Encoding', (), {'encode': lambda self, text: list(text)})
     _Encoding.encode_ordinary = _Encoding.encode  # Match tiktoken's token-counting API without downloads.
     _tiktoken_stub.encoding_for_model = lambda model: _Encoding()
+    _tiktoken_stub.get_encoding = lambda name: _Encoding()
     sys.modules['tiktoken'] = _tiktoken_stub
 
+from testing.fast_collect import pytest_collect_directory as pytest_collect_directory
 from testing.hermetic_network import block_local_redis, block_outbound_network
+from testing.import_isolation import same_module_entries
+
+
+@pytest.fixture(autouse=True)
+def empty_correction_history(request):
+    """These unit stores model deletion jobs and markers, without Review documents or a read meter."""
+    if (
+        request.path.name
+        not in {
+            'test_conversation_delete_accept.py',
+            'test_conversation_delete_gate_wait.py',
+            'test_conversation_delete_wire_contract.py',
+            'test_dev_api_conversation_delete_cascade.py',
+            'test_interrupted_delete.py',
+        }
+        or request.path.parent != BACKEND_DIR / 'tests' / 'unit'
+    ):
+        return
+    from database import _client, review_history
+    from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
+
+    monkeypatch = request.getfixturevalue('monkeypatch')
+    monkeypatch.setattr(_client, '_firestore_client', StrictFirestore())
+    monkeypatch.setattr(review_history, 'clear', lambda *args, **kwargs: 0)
 
 
 @pytest.fixture
@@ -60,6 +91,7 @@ _import_call = local()
 _cpu_time = time.process_time
 _timing_recheck_dir = None
 _timing_result = None
+_file_failed_marker = None
 _rechecked_node = None
 _failed_timing_nodes = set()
 _collected_unit_files = set()
@@ -73,6 +105,8 @@ _FAST_UNIT_ALLOWLIST = BACKEND_DIR / 'tests' / 'fast_unit_duration_allowlist.txt
 _ACCOUNT_DELETION_AUTHORITY_TESTS = {
     'tests/unit/test_account_deletion_auth_fence.py',
     'tests/unit/test_account_deletion_marker_memo.py',
+    'tests/unit/test_api_credentials_account_deletion.py',
+    'tests/unit/test_app_keys_account_deletion.py',
     'tests/unit/test_conversation_quiet_finalization.py',
     'tests/unit/test_firestore_read_site_attribution.py',
     'tests/unit/test_fsr_s4_caches.py',
@@ -107,6 +141,32 @@ def _read_duration_allowlist():
     return entries
 
 
+_namespace_modules = {}
+_plain_namespaces = []
+_other_namespaces = []
+
+
+def _account_deletion_predicates():
+    """Every loaded module's current ``account_deletion_blocks_user_work``.
+
+    The namespaces to read are listed again only when ``sys.modules`` changes. The name
+    is read from each of them for every test, so a rebinding is never missed.
+    """
+    global _namespace_modules, _plain_namespaces, _other_namespaces
+    modules = dict(sys.modules)
+    if not same_module_entries(_namespace_modules, modules):
+        namespaces = [getattr(module, '__dict__', None) for module in modules.values()]
+        _plain_namespaces = [namespace for namespace in namespaces if type(namespace) is dict]
+        # For example a class, whose __dict__ is a mappingproxy.
+        _other_namespaces = [
+            namespace for namespace in namespaces if namespace is not None and type(namespace) is not dict
+        ]
+        _namespace_modules = modules
+    name = 'account_deletion_blocks_user_work'
+    found = [predicate for predicate in map(dict.get, _plain_namespaces, repeat(name)) if predicate is not None]
+    return found + [namespace.get(name) for namespace in _other_namespaces]
+
+
 def _stub_unrelated_account_deletion_reads(item):
     """Keep unrelated unit tests hermetic while worker fences default to active users.
 
@@ -121,11 +181,7 @@ def _stub_unrelated_account_deletion_reads(item):
 
     originals = []
     seen = set()
-    for module in tuple(sys.modules.values()):
-        namespace = getattr(module, '__dict__', None)
-        if namespace is None:
-            continue
-        predicate = namespace.get('account_deletion_blocks_user_work')
+    for predicate in _account_deletion_predicates():
         if getattr(predicate, '__module__', None) != 'database.account_deletion_marker':
             continue
         function_globals = getattr(predicate, '__globals__', None)
@@ -182,19 +238,57 @@ class _ImportTimingFinder:
             and getattr(_import_call, 'entries', None) is not None
             and hasattr(spec.loader, 'exec_module')
         ):
-            spec.loader = _ImportTimingLoader(spec.loader)
+            setattr(spec, 'loader', _ImportTimingLoader(spec.loader))
         return spec
 
 
 _import_timing_finder = _ImportTimingFinder()
 
 
+_clock_canary = None
+
+
+def pytest_addoption(parser):
+    parser.addoption(
+        '--shift-clock',
+        default=os.environ.get('BACKEND_TEST_CLOCK_SHIFT') or None,
+        help='Clock canary: run with the wall clock at +Nd or an ISO instant (needs time-machine); '
+        'see scripts/clock_canary.py. Also BACKEND_TEST_CLOCK_SHIFT.',
+    )
+
+
+@pytest.hookimpl(tryfirst=True)
+def pytest_configure(config):
+    # Opt-in only: an unset option never imports time-machine, so normal runs are unaffected.
+    global _clock_canary
+    spec = config.getoption('--shift-clock')
+    if spec and _clock_canary is None:
+        from scripts.clock_canary import start_clock_shift
+
+        try:
+            _clock_canary = start_clock_shift(spec)
+        except RuntimeError as exc:
+            raise pytest.UsageError(str(exc)) from exc
+
+
+def pytest_unconfigure(config):
+    global _clock_canary
+    if _clock_canary is not None:
+        _clock_canary.stop()
+        _clock_canary = None
+
+
 def pytest_sessionstart(session):
-    global _network_guard, _timing_recheck_dir, _timing_result, _rechecked_node
+    global _network_guard, _timing_recheck_dir, _timing_result, _file_failed_marker, _rechecked_node
     # These files belong to this pytest session. Child test subprocesses must
     # not register unrelated timings with the enclosing CI shard.
     _timing_recheck_dir = os.environ.pop('BACKEND_UNIT_TIMING_RECHECK_DIR', None)
     _timing_result = os.environ.pop('BACKEND_UNIT_TIMING_RESULT', None)
+    # test.sh lets a file killed at the wall pass on merge_group/main push only
+    # if no test in it had failed first; this marker records that failure.
+    _file_failed_marker = os.environ.pop('BACKEND_UNIT_FILE_FAILED_MARKER', None)
+    # The CI event's timing policy is the shard's, never a runner test's child.
+    os.environ.pop('BACKEND_UNIT_TIMING_ENFORCE', None)
     _rechecked_node = None
     _failed_timing_nodes.clear()
     _network_guard = block_outbound_network()
@@ -228,6 +322,8 @@ def pytest_runtest_logreport(report):
     global _rechecked_node
     if report.failed and _timing_recheck_dir:
         _failed_timing_nodes.add(report.nodeid)
+    if report.failed and _file_failed_marker:
+        Path(_file_failed_marker).touch()
     if report.when == 'call' and report.passed and _timing_result:
         _rechecked_node = report.nodeid
     test_file = _backend_relative(report.fspath)
@@ -244,7 +340,7 @@ def pytest_runtest_call(item):
     imports = []
     if measure:
         _import_call.entries = imports
-        started = _cpu_time()
+    started = _cpu_time() if measure else 0.0
     try:
         yield
     finally:
@@ -345,7 +441,7 @@ def _publish_timing_recheck(session, original_status, failures):
 
 
 try:  # pragma: no cover - depends on whether pytest-xdist is installed
-    import xdist  # noqa: F401
+    import xdist as xdist
 except ImportError:  # pytest rejects unknown ``pytest_*`` hook names, so only define it
     pass  # when the plugin that owns the hook is actually present.
 else:
@@ -503,7 +599,7 @@ def isolated_git_env(monkeypatch):
 
 
 @pytest.fixture(scope='module', autouse=True)
-def _warm_backend_unit_selector_graph(request):
+def warm_backend_unit_selector_graph(request):
     """Parse the backend import graph in setup for modules that drive the selector.
 
     The changed-file selector builds a static import graph of ~6,200 modules

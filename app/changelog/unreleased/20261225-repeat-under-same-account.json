@@ -1,0 +1,4 @@
+{
+  "kind": "none",
+  "reason": "A request keeps the account that started it when it is signed and repeated. Nothing changes on screen for a signed-in account."
+}

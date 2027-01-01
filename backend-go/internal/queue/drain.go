@@ -89,8 +89,10 @@ func (w *Workers) Drain(ctx context.Context) error {
 }
 
 // Release only leases which still belong to this replica. A completed job or
-// a newer token is untouched. The row, not the handler's mutable Job, tells us
-// whether the next claim needs a live secret or must reconcile durable intent.
+// a newer token is untouched, so the token already proves the claim; a lease whose
+// deadline lapsed is still this replica's while nobody took it over, and the attempt it
+// spent on work that never finished is returned. The row, not the handler's mutable Job,
+// tells us whether the next claim needs a live secret or must reconcile durable intent.
 func (s *Store) releaseClaims(ctx context.Context, held []lease) (int64, error) {
 	if len(held) == 0 {
 		return 0, nil
@@ -108,7 +110,7 @@ ready_at=clock_timestamp()+CASE WHEN gated AND NOT initializing AND intent IS NU
  THEN $3*interval '1 microsecond' ELSE interval '0' END,
 blocked_since=CASE WHEN gated AND NOT initializing AND intent IS NULL THEN clock_timestamp() ELSE blocked_since END
 FROM unnest($1::text[],$2::bigint[]) AS held(key,token)
-WHERE j.job_key=held.key AND j.lease_token=held.token AND j.state='leased' AND j.lease_until>clock_timestamp()`,
+WHERE j.job_key=held.key AND j.lease_token=held.token AND j.state='leased'`,
 		keys, tokens, s.cfg.GateTimeout.Microseconds())
 	if err != nil {
 		return 0, fmt.Errorf("release claims: %w", err)

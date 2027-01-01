@@ -3116,7 +3116,7 @@ actor AgentRuntimeProcess {
       if let message = RuntimeMessage.parse(line) {
         handleMessage(message)
       } else {
-        log("AgentRuntimeProcess: failed to parse message: \(line.prefix(200))")
+        log("AgentRuntimeProcess: failed to parse message")
       }
     }
   }

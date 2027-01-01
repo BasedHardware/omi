@@ -8,7 +8,9 @@ from typing import Any, Dict, List, Mapping, Optional, Tuple, cast
 import av
 import numpy as np
 
+from models.playback_spans import unpack_audio_file
 from database import conversations as conversations_db
+from database.speaker_profile_authority import publication_fields
 from database import speaker_learning as speaker_learning_db
 from database import users as users_db
 from database import voice_profiles as voice_profiles_db
@@ -19,12 +21,17 @@ from utils.audio_timeline import (
 )
 from utils.conversations.audio_placement import (
     CAPTURE_RETRY_MIN_SHIFT_SECONDS,
+    audio_window_present,
     capture_shift,
     capture_window,
     locate,
     provisional_window,
 )
-from utils.conversations.teaching_placement import OMI_SPEAKER_CAPTURE_RETRY_TOTAL, recover_teaching_clip
+from utils.conversations.teaching_placement import (
+    OMI_SPEAKER_CAPTURE_RETRY_TOTAL,
+    recover_teaching_clip,
+    teaching_source,
+)
 from utils.executors import db_executor, storage_executor, sync_executor, run_blocking
 from utils.metrics import OMI_AUDIO_TIMELINE_COVERAGE_TOTAL, OMI_PERSON_VOICE_LEARNING_TOTAL
 from utils.speaker_learning_policy import (
@@ -44,6 +51,7 @@ from utils.speaker_sample import verify_and_transcribe_sample, delete_sample_fro
 from utils.speaker_audio import legacy_speaker_clip_pcm
 from utils.other.audio_chunks import AudioChunkReadSession
 from utils.speaker_tag_prompts.clips import v2_relevant_timestamps
+from utils.stt import server_text_send
 from utils.stt.speaker_embedding import extract_embedding_from_bytes
 from database import speaker_auto_enroll as auto_enroll_db
 from utils.speakers import auto_enroll
@@ -840,6 +848,8 @@ async def _person_sample_embedding(
 ) -> Tuple[Optional[List[float]], str]:
     try:
         embedding = await run_blocking(sync_executor, extract_embedding_from_bytes, wav_bytes, "sample.wav")
+    except server_text_send.SourceUnavailable:
+        raise
     except Exception:
         return None, 'embedding_failed'
     embedding_list = embedding.flatten().tolist()
@@ -848,6 +858,21 @@ async def _person_sample_embedding(
     if not _audio_enrollment_allows(guard, embedding_list):
         return None, 'rejected_embedding'
     return embedding_list, 'stored'
+
+
+def _teaching_window(conversation, start, end, contributors, timeline_v2, use_capture) -> Optional[Tuple[float, float]]:
+    placement = locate(conversation, start, end, segments=contributors)
+    if placement.reason in ('unplaced', 'invalid_window', 'missing_origin'):
+        return None
+    if timeline_v2:
+        window = placement.window if placement.reason == 'v2' else None
+    else:
+        window = (
+            placement.window
+            or (capture_window(conversation, start, end, segments=contributors) if use_capture else None)
+            or provisional_window(conversation, start, end)
+        )
+    return window if window and audio_window_present(conversation, *window) else None
 
 
 async def extract_speaker_samples(
@@ -895,6 +920,10 @@ async def extract_speaker_samples(
         conversation = await run_blocking(db_executor, conversations_db.get_conversation, uid, conversation_id)
         if not conversation:
             outcome = 'conversation_missing'
+            return outcome
+        conversation, segment_ids, check_source = teaching_source(uid, conversation_id, conversation, segment_ids)
+        if not conversation or check_source is None:
+            outcome = 'stale_assignment'
             return outcome
         source_outcome = _audio_source_outcome(require_owner_exclusion, conversation, person_id)
         if source_outcome:
@@ -1019,21 +1048,10 @@ async def extract_speaker_samples(
                 if clip_start >= end:
                     continue
                 covered_end = end
-                placement = locate(conversation, clip_start, end, segments=contributors)
-                if placement.reason in ('unplaced', 'invalid_window', 'missing_origin'):
+                window = _teaching_window(conversation, clip_start, end, contributors, timeline_v2, use_capture)
+                if window is None:
                     continue
                 if not timeline_v2:
-                    window = (
-                        placement.window
-                        or (
-                            capture_window(conversation, clip_start, end, segments=contributors)
-                            if use_capture
-                            else None
-                        )
-                        or provisional_window(conversation, clip_start, end)
-                    )
-                    if window is None:
-                        continue
                     clip = await run_blocking(
                         sync_executor,
                         legacy_speaker_clip_pcm,
@@ -1056,14 +1074,12 @@ async def extract_speaker_samples(
                     if len(clip) == needed_bytes:
                         fully_decoded.append((clip_start, end, contributors))
                     continue
-                if placement.reason != 'v2' or placement.window is None:
-                    continue
-                abs_start, abs_end = placement.window
+                abs_start, abs_end = window
                 relevant_timestamps = v2_relevant_timestamps(conversation, abs_start, abs_end)
                 span_starts = [
                     bounds[0]
                     for audio_file in audio_files
-                    for span in audio_file.get('chunk_spans') or []
+                    for span in unpack_audio_file(audio_file).get('chunk_spans') or []
                     if (bounds := chunk_span_bounds(span)) is not None and bounds[0] < abs_end and bounds[1] > abs_start
                 ]
                 if not relevant_timestamps or not span_starts:
@@ -1120,9 +1136,11 @@ async def extract_speaker_samples(
 
             wav_bytes = _pcm_to_wav_bytes(sample_audio, sample_rate)
 
-            transcript, is_valid, reason = await verify_and_transcribe_sample(
-                wav_bytes, sample_rate, expected_text, language=sample_language
-            )
+            await run_blocking(db_executor, check_source)
+            with server_text_send.sound_of(uid, check=check_source):
+                transcript, is_valid, reason = await verify_and_transcribe_sample(
+                    wav_bytes, sample_rate, expected_text, language=sample_language
+                )
             if not is_valid or transcript is None:
                 # Bounded text search belongs to the legacy cut and runs before the capture retry.
                 if (
@@ -1150,6 +1168,7 @@ async def extract_speaker_samples(
                             sample_language,
                             sample_rate,
                             session=read_session,
+                            check_source=check_source,
                             anchor_offset=rec_start - float(ordered_rec[0].get('start') or 0.0),
                         )
                         if recovered is not None:
@@ -1166,30 +1185,41 @@ async def extract_speaker_samples(
 
         # Complete embedding work before replacing anything. A failed provider
         # call leaves the prior profile intact and allows a later retry.
-        embedding_list, embedding_outcome = await _person_sample_embedding(wav_bytes, enrollment_guard)
+        await run_blocking(db_executor, check_source)
+        with server_text_send.sound_of(uid, check=check_source):
+            embedding_list, embedding_outcome = await _person_sample_embedding(wav_bytes, enrollment_guard)
         if embedding_list is None:
             outcome = embedding_outcome
             return outcome
-        path = await run_blocking(
-            storage_executor, upload_person_speech_sample_from_bytes, sample_audio, uid, person_id, sample_rate
-        )
-        old_samples = await run_blocking(
-            db_executor,
-            users_db.replace_person_speech_profile,
-            uid,
-            person_id,
-            person.get('updated_at'),
-            path,
-            transcript,
-            embedding_list,
-            conversation_id,
-            contributing_ids,
-            speech_seconds=clean_seconds,
-            expected_receipt_generation=receipt.get('generation', 0),
-            **_audio_enrollment_kwargs(enrollment_guard),
-        )
+        expected_updated_at = person.get('updated_at')
+
+        def publish():
+            # One worker call, so a cancelled job cannot reconcile an upload whose transaction is still running.
+            check_source()
+            path = upload_person_speech_sample_from_bytes(sample_audio, uid, person_id, sample_rate)
+            old_samples = None
+            try:
+                old_samples = users_db.replace_person_speech_profile(
+                    uid,
+                    person_id,
+                    expected_updated_at,
+                    path,
+                    transcript,
+                    embedding_list,
+                    conversation_id,
+                    contributing_ids,
+                    speech_seconds=clean_seconds,
+                    expected_receipt_generation=receipt.get('generation', 0),
+                    **publication_fields(conversation),
+                    **_audio_enrollment_kwargs(enrollment_guard),
+                )
+            finally:
+                if old_samples is None and not users_db.person_references_sample(uid, person_id, path):
+                    delete_sample_from_storage(path)
+            return path, old_samples
+
+        path, old_samples = await run_blocking(storage_executor, publish)
         if old_samples is None:
-            await run_blocking(storage_executor, delete_sample_from_storage, path)
             outcome = 'stale_assignment'
             return outcome
         outcome = 'stored'

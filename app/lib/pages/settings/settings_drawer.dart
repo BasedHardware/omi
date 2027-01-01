@@ -8,11 +8,18 @@ import 'package:omi/pages/settings/settings_destinations.dart';
 import 'package:omi/pages/settings/settings_groups.dart';
 import 'package:omi/providers/usage_provider.dart';
 import 'package:omi/pages/settings/widgets/plans/plan_display_name.dart';
+import 'package:omi/pages/settings/widgets/yearly_switch.dart';
 import 'package:omi/pages/settings/settings_search_index.dart';
 import 'package:omi/providers/device_provider.dart';
+import 'package:omi/services/app_update/app_update_notice.dart';
+import 'package:omi/pages/settings/settings_attention.dart';
+import 'package:omi/pages/capture/widgets/widgets.dart' show isOmiGlassDevice, openFirmwareUpdate;
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/l10n_extensions.dart';
+import 'package:omi/utils/analytics/intercom.dart';
+import 'package:omi/utils/other/temp.dart';
 import 'package:omi/utils/platform/platform_service.dart';
+import 'package:omi/widgets/header_circle_button.dart';
 
 /// The Settings sheet: Account, then eight groups (Device, Recording & Transcription, Voice,
 /// Notifications & Display, Integrations, Privacy & Data, Help & About, Developer Settings), plus
@@ -28,7 +35,12 @@ class SettingsDrawer extends StatefulWidget {
   State<SettingsDrawer> createState() => _SettingsDrawerState();
 
   /// Opens Settings; resolves when the sheet closes (callers compare settings after that).
-  static Future<void> show(BuildContext context) {
+  static Future<void> show(BuildContext context) async {
+    // With two panes Settings is a step like any other: it stands beside Home, and its pages open
+    // beside it. Beside iPhone Duo's strip it is a page too, since a sheet has no side rail.
+    if (OmiPanes.twoPane(context) || OmiPanes.hasSideStrip(context)) {
+      return await routeToPage(context, const _SettingsPage());
+    }
     // Settings is a grouped list: surface1 rows on the page colour, so the sheet itself is surface0
     // (showOmiSheet paints surface1). Same shell otherwise: framework drag handle, own header with
     // a trailing close X. The surface is read on every rebuild, so switching Light/Dark from a page
@@ -41,14 +53,30 @@ class SettingsDrawer extends StatefulWidget {
   }
 }
 
+class _SettingsPage extends StatelessWidget {
+  const _SettingsPage();
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+        backgroundColor: OmiColors.surface0,
+        body: const SafeArea(bottom: false, child: SettingsDrawer()),
+      );
+}
+
 class _SettingsDrawerState extends State<SettingsDrawer> {
   bool _isSearching = false;
   String _searchQuery = '';
   final _searchController = TextEditingController();
   final _searchFocusNode = FocusNode();
+  late final _yearlySwitch = YearlySwitchSettingsOffer(
+    onChanged: () {
+      if (mounted) setState(() {});
+    },
+  );
 
   @override
   void dispose() {
+    _yearlySwitch.dispose();
     _searchController.dispose();
     _searchFocusNode.dispose();
     super.dispose();
@@ -79,6 +107,7 @@ class _SettingsDrawerState extends State<SettingsDrawer> {
         supportLinks: PlatformService.isIntercomSupported,
         android: PlatformService.isAndroid,
         rememberedDevice: context.read<DeviceProvider>().hasRememberedDevice,
+        supportChat: IntercomManager.instance.isIntercomEnabled,
       );
 
   // ---------------------------------------------------------------------------------------------
@@ -127,12 +156,15 @@ class _SettingsDrawerState extends State<SettingsDrawer> {
     final usage = context.watch<UsageProvider>();
     final planValue = _planValue(usage);
     final showUpgrade = _showUpgradeRow(usage);
+    final yearlySwitchRow = _yearlySwitch.row(context, usage);
     final prefs = SharedPreferencesUtil();
     final name = prefs.givenName;
     final email = prefs.email;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        const _UpdateRow(),
+        const _FirmwareRow(),
         OmiSettingsGroup(
           children: [
             _row(
@@ -156,6 +188,8 @@ class _SettingsDrawerState extends State<SettingsDrawer> {
                 title: l10n.upgrade,
                 subtitle: l10n.settingsUpgradeTrialSubtitle(7),
               ),
+            // A monthly payer's way to yearly sits where a free reader's Upgrade does.
+            if (yearlySwitchRow != null) yearlySwitchRow,
             _row(
               SettingsDestination.planAndUsage,
               key: 'settings_row_planAndUsage',
@@ -204,13 +238,13 @@ class _SettingsDrawerState extends State<SettingsDrawer> {
               key: 'settings_group_integrations',
               icon: FontAwesomeIcons.networkWired,
               title: l10n.integrations,
-              tag: SettingsTag(l10n.beta, OmiColors.warning),
+              tag: SettingsTag(l10n.beta, OmiColors.textSecondary),
             ),
             _row(
-              SettingsDestination.connectAgent,
-              key: 'settings_row_connect_agent',
-              icon: FontAwesomeIcons.terminal,
-              title: l10n.connectAnAgent,
+              SettingsDestination.getOmiForMac,
+              key: 'settings_row_get_omi_for_mac',
+              icon: FontAwesomeIcons.laptop,
+              title: l10n.getOmiForMac,
             ),
             _row(
               SettingsDestination.privacyGroup,
@@ -243,6 +277,19 @@ class _SettingsDrawerState extends State<SettingsDrawer> {
               icon: FontAwesomeIcons.users,
               title: l10n.people,
             ),
+            // The Activity page left Home (David, 2026-12-05): its log is one row here. Its orange dot is
+            // what lights Home's gear for a failed summary or recording, or one kept only on this phone.
+            SettingsAttentionBuilder(
+              builder: (context, _, activity) => _row(
+                SettingsDestination.activityLog,
+                key: 'settings_row_activityLog',
+                icon: FontAwesomeIcons.clockRotateLeft,
+                title: l10n.activityLogTitle,
+                tag: activity.failedUnseen || activity.onlyOnPhone
+                    ? HeaderDot(key: const ValueKey('activity_log_attention_dot'), color: OmiColors.warning)
+                    : null,
+              ),
+            ),
           ],
         ),
         const SizedBox(height: OmiSpacing.xl),
@@ -254,12 +301,20 @@ class _SettingsDrawerState extends State<SettingsDrawer> {
               icon: FontAwesomeIcons.circleQuestion,
               title: l10n.helpAndAbout,
             ),
+            // Starts an Intercom support conversation as the signed-in user.
+            if (IntercomManager.instance.isIntercomEnabled)
+              _row(
+                SettingsDestination.contactSupport,
+                key: 'settings_row_contact_support',
+                icon: FontAwesomeIcons.solidComments,
+                title: l10n.contactSupportAction,
+              ),
             if (PlatformService.isIntercomSupported)
               _row(
                 SettingsDestination.feedback,
                 key: 'settings_row_feedback',
-                icon: FontAwesomeIcons.solidEnvelope,
-                title: l10n.feedbackBug,
+                icon: FontAwesomeIcons.solidLightbulb,
+                title: l10n.suggestFeature,
               ),
           ],
         ),
@@ -320,10 +375,20 @@ class _SettingsDrawerState extends State<SettingsDrawer> {
                   onChanged: (value) => setState(() => _searchQuery = value),
                 ),
               ),
-              OmiButton.tertiary(label: l10n.cancel, size: OmiButtonSize.compact, onPressed: _stopSearch),
+              MediaQuery.withClampedTextScaling(
+                maxScaleFactor: 1.8,
+                child: OmiButton.tertiary(label: l10n.cancel, size: OmiButtonSize.compact, onPressed: _stopSearch),
+              ),
             ],
           ),
         ),
+      );
+    }
+    if (OmiSideRail.shownIn(context)) {
+      return OmiPageBar(
+        leading: const OmiBackButton(),
+        title: Text(l10n.settings),
+        actions: [OmiIconButton(icon: const Icon(Icons.search), label: l10n.search, onPressed: _startSearch)],
       );
     }
     return SizedBox(
@@ -337,7 +402,15 @@ class _SettingsDrawerState extends State<SettingsDrawer> {
             Expanded(
               child: Semantics(
                 header: true,
-                child: Text(l10n.settings, textAlign: TextAlign.center, style: OmiType.headline),
+                child: Text(
+                  l10n.settings,
+                  textAlign: TextAlign.center,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: OmiType.headline,
+// The 48pt bar holds the title up to this scale.
+                  textScaler: MediaQuery.textScalerOf(context).clamp(maxScaleFactor: 1.8),
+                ),
               ),
             ),
             const OmiCloseButton(),
@@ -363,6 +436,68 @@ class _SettingsDrawerState extends State<SettingsDrawer> {
           ),
         ),
       ],
+    );
+  }
+}
+
+/// The paired device's firmware update, beside Update Omi while one is out. It left Home's prompt slot
+/// (David, 2026-12-06); the gear's accent dot points here. Nothing at all when there is no update.
+class _FirmwareRow extends StatelessWidget {
+  const _FirmwareRow();
+
+  @override
+  Widget build(BuildContext context) {
+    final ready = context.select<DeviceProvider?, bool>((d) => d?.havingNewFirmware == true);
+    if (!ready) return const SizedBox.shrink();
+    final device = context.read<DeviceProvider>();
+    final l10n = context.l10n;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: OmiSpacing.xl),
+      child: OmiSettingsGroup(
+        children: [
+          OmiSettingsRow(
+            key: const ValueKey('settings_row_firmware'),
+            leading: const Icon(Icons.system_update_alt_rounded),
+            title: isOmiGlassDevice(device.pairedDevice) ? l10n.updateOmiGlassFirmware : l10n.updateOmiFirmware,
+            trailing: const HeaderDot(),
+            showChevron: true,
+            onTap: () => openFirmwareUpdate(context, device),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Update Omi, first in Settings while a newer store version is out ([AppUpdateNotice]); opens the
+/// store listing. Nothing at all when there is no update.
+class _UpdateRow extends StatelessWidget {
+  const _UpdateRow();
+
+  @override
+  Widget build(BuildContext context) {
+    return ListenableBuilder(
+      listenable: AppUpdateNotice.instance,
+      builder: (context, _) {
+        final version = AppUpdateNotice.instance.version;
+        if (version == null) return const SizedBox.shrink();
+        return Padding(
+          padding: const EdgeInsets.only(bottom: OmiSpacing.xl),
+          child: OmiSettingsGroup(
+            children: [
+              OmiSettingsRow(
+                key: const ValueKey('settings_row_update'),
+                leading: const Icon(Icons.system_update_rounded),
+                title: context.l10n.updateOmi,
+                subtitle: context.l10n.updateVersionReady(version),
+                trailing: const HeaderDot(),
+                showChevron: true,
+                onTap: AppUpdateNotice.instance.openStore,
+              ),
+            ],
+          ),
+        );
+      },
     );
   }
 }

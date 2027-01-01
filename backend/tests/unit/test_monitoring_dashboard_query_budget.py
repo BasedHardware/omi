@@ -147,7 +147,8 @@ def test_collapsed_rows_nest_their_panels():
 
 
 PTT_JOURNEY = 'journey="realtime_voice"'
-PTT_SCRAPE_JOB = 'job="cloud-run-application-metrics"'
+# PTT panels read gmp-cloud-run (SCA-3881): the GMP Cloud Run job, not the in-cluster copy-back job.
+PTT_SCRAPE_JOB = 'job="omi-cloud-run-application-metrics"'
 
 
 def _ptt_exprs(doc):
@@ -199,3 +200,42 @@ def test_unmeasured_ptt_stats_never_supply_a_success_fallback():
             stats.append(panel['id'])
             assert panel['fieldConfig']['defaults']['noValue'] == 'not measured', panel['title']
     assert set(stats) == {36, 37, 38}
+
+
+WEEKLY = REPO / "backend/charts/monitoring/dashboards/general/omi-weekly-reliability.json"
+INCIDENT_MANUAL_REFRESH = [
+    REPO / "backend/charts/monitoring/dashboards/omi-services/omi-kubernetes-events.json",
+    REPO / "backend/charts/monitoring/dashboards/gke/diarizer.json",
+    REPO / "backend/charts/monitoring/dashboards/gke/vad.json",
+    REPO / "backend/charts/monitoring/dashboards/general/backend-api-monitoring-v2.json",
+    REPO / "backend/charts/monitoring/dashboards/gke/parakeet-asr-monitoring.json",
+    REPO / "backend/charts/monitoring/dashboards/omi-services/omi-translation.json",
+]
+
+
+def test_weekly_reliability_metadata_and_query_budget():
+    doc = json.loads(WEEKLY.read_text())
+    assert doc["uid"] == "omi-weekly-reliability"
+    assert doc["refresh"] == ""
+    assert doc["time"] == {"from": "now-7d", "to": "now"}
+    assert doc["timezone"] == "utc"
+
+    timeseries = [p for p in _iter_panels(doc["panels"]) if p.get("type") == TIMESERIES]
+    assert len(timeseries) >= 8
+    for panel in timeseries:
+        assert panel.get("interval") == "1h", f"{panel.get('title')!r} must pin 1h interval for 7d budget"
+        for target in panel.get("targets", []):
+            assert target.get("interval") == "1h", f"{panel.get('title')!r} target missing 1h interval"
+            ds = (target.get("datasource") or {}).get("uid")
+            assert ds in {"prometheus", "gmp-cloud-run"}, f"unexpected datasource {ds!r}"
+
+
+def test_core_features_links_to_weekly_reliability():
+    urls = {link.get("url") for link in dashboard().get("links", [])}
+    assert "/d/omi-weekly-reliability" in urls
+
+
+def test_incident_boards_default_to_manual_refresh():
+    for path in INCIDENT_MANUAL_REFRESH:
+        doc = json.loads(path.read_text())
+        assert doc.get("refresh") == "", f"{path.name} should default to manual refresh"

@@ -3,8 +3,11 @@
 import hashlib
 import json
 from datetime import datetime, timedelta, timezone
+from functools import lru_cache
 
-from google.cloud import firestore
+from google.api_core.exceptions import GoogleAPICallError
+from google.auth.exceptions import GoogleAuthError
+from google.cloud import firestore, firestore_admin_v1
 
 from database._client import get_data_plane_firestore_client, run_transactional
 from database.batch_pipeline_store import FirestoreTransaction
@@ -16,12 +19,32 @@ from utils.sync.stage import current_stage
 COLLECTION = 'mobile_chunk_diagnostics'
 
 
+class RetentionUnavailable(Exception):
+    """A report cannot be accepted until the serving database confirms expiry."""
+
+
+@lru_cache(maxsize=1)
+def _schema_client():
+    return firestore_admin_v1.FirestoreAdminClient()
+
+
+def _require_active_ttl(client):
+    path = f'{client._database_string}/collectionGroups/{COLLECTION}/fields/expires_at'
+    try:
+        field = _schema_client().get_field(request={'name': path}, timeout=2, retry=None)
+    except (GoogleAPICallError, GoogleAuthError) as error:
+        raise RetentionUnavailable from error
+    if field.ttl_config.state != firestore_admin_v1.Field.TtlConfig.State.ACTIVE:
+        raise RetentionUnavailable
+
+
 def reports(client, uid):
     return client.collection('users').document(uid).collection(COLLECTION)
 
 
 def save_page(uid, payload):
     client = get_data_plane_firestore_client()
+    _require_active_ttl(client)
     # The row array stays in one unqueried field. Identical retries address the same document.
     encoded = json.dumps(payload, sort_keys=True, separators=(',', ':')).encode()
     digest = hashlib.sha256(encoded).hexdigest()

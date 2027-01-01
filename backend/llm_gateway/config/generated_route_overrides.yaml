@@ -1,6 +1,10 @@
 # Gateway model and reasoning policy. The profile supplies the managed default;
 # these overrides pin gateway dispatch while request-scoped BYOK remains separate.
 generated_route_overrides:
+  - feature: conversation_v3_early_name
+    primary: {provider: openai, model: gpt-6-luna}
+    provider_options: {reasoning_effort: none}
+    request_timeout_ms: 12000
   - feature: conversation_v3_live_title
     primary: {provider: openai, model: gpt-6-luna}
     provider_options: {reasoning_effort: none}
@@ -11,6 +15,7 @@ generated_route_overrides:
   - feature: conversation_v3_summary
     primary: {provider: openai, model: gpt-6-luna}
     provider_options: {reasoning_effort: low}
+    request_timeout_ms: 147000
   - feature: conversation_v3_summary_open
     primary: {provider: openai, model: gpt-6-luna}
     provider_options: {reasoning_effort: low}

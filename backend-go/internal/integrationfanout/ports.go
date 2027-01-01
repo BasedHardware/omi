@@ -25,6 +25,7 @@ const (
 	Accepted Disposition = iota + 1
 	Rejected
 	Transient
+	Suppressed // Conversation deleted before dispatch. No receiver attempt.
 )
 
 // Failure describes why a delivery did not receive a 2xx.
@@ -53,6 +54,8 @@ type Result struct {
 // An empty AppID identifies the developer webhook. Any optional signing headers
 // are supplied by the caller in memory.
 type Delivery struct {
+	ConversationID string
+	Conversations  Conversations
 	AppID          string
 	URL            string
 	Body           []byte
@@ -75,22 +78,40 @@ type Attempt struct {
 	DeadLetter     bool
 }
 
-// Report includes attempts made in this call, including when Deliver returns an
-// error. Previously settled receipts suppress delivery. A settled receipt
-// contributes to Dropped only if it recorded a rejection.
-type Report struct {
-	Dropped  bool
-	Attempts []Attempt
+// Settlement preserves the original attempt until bookkeeping commits. Legacy
+// receipts have a disposition but no pending work.
+type Settlement struct {
+	Disposition Disposition
+	Pending     *Attempt
 }
 
-// Sender sends one external request with the worker's guarded lease.
+// Report includes attempts made in this call, including when Deliver returns an
+// error. Previously settled receipts suppress delivery. A settled receipt
+// contributes to Dropped only if it recorded a rejection. Recovered contains
+// unconsumed terminal attempts from earlier calls.
+type Report struct {
+	Suppressed int // Newly settled destinations without a receiver attempt.
+	Dropped    bool
+	Attempts   []Attempt
+	Recovered  []Attempt
+}
+
+// Conversations reads deletion authority for the current tenant.
+type Conversations interface {
+	ConversationDeleted(ctx context.Context, g queue.Guarded, id string) (bool, error)
+}
+
+// Sender checks Delivery.Conversations after destination preparation and
+// immediately before dispatch under the worker's guarded lease.
 type Sender interface {
 	Send(ctx context.Context, g queue.Guarded, d Delivery) (Result, error)
 }
 
-// Receipts stores terminal dispositions. Read checks the authoritative owner
-// deletion marker, including when ids is empty.
+// Receipts stores terminal dispositions. Read includes all pending receipts for the
+// revision, even with no eligible ids. A zero event checks only the owner fence.
 type Receipts interface {
-	Read(ctx context.Context, g queue.Guarded, ids []Receipt) (map[Receipt]Disposition, error)
-	Record(ctx context.Context, g queue.Guarded, id Receipt, disposition Disposition) error
+	Read(ctx context.Context, g queue.Guarded, event Event, ids []Receipt) (map[Receipt]Settlement, error)
+	Record(ctx context.Context, g queue.Guarded, attempt Attempt) error
+	// Bookkeep consumes one fresh or recovered attempt idempotently.
+	Bookkeep(ctx context.Context, g queue.Guarded, attempt Attempt) error
 }

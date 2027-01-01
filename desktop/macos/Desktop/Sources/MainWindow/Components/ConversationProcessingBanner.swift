@@ -37,7 +37,9 @@ struct ConversationProcessingBanner: View {
 
   var body: some View {
     TimelineView(.periodic(from: .now, by: 15)) { timeline in
-      let phase = ConversationProcessingProgress.phase(for: conversation, now: timeline.date)
+      let phase = ConversationProcessingProgress.phase(
+        for: conversation, restartedAt: AppState.current?.processingWatcher.restartedAt(conversation.id),
+        now: timeline.date)
       let deferred = conversation.deferred
       let offersReprocess = Self.offersReprocess(conversation: conversation, phase: phase)
       HStack(spacing: OmiSpacing.md) {
@@ -87,12 +89,16 @@ struct ConversationProcessingBanner: View {
     isReprocessing = true
     defer { isReprocessing = false }
     AnalyticsManager.shared.conversationReprocessedDefault(conversationId: conversation.id)
+    AppState.current?.processingWatcher.reprocessStarted(conversation.id)
     do {
       let updated = try await APIClient.shared.reprocessConversation(conversationId: conversation.id)
       AppState.current?.replaceConversation(updated)
       onReprocessed(updated)
     } catch {
+      AppState.current?.processingWatcher.reprocessFailed(conversation.id, error: error)
       logError("Failed to reprocess stalled conversation", error: error)
+      OmiToastCenter.shared.notice(
+        "Couldn't redo the summary. Try again.", systemImage: "exclamationmark.triangle")
     }
   }
 }

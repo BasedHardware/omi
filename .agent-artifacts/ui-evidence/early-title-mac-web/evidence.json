@@ -1,0 +1,47 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-desktop-macos-list-named-light.png",
+      "platform": "desktop-macos",
+      "description": "Mac list after a quiet minute: the open recording has a title and one line, light mode",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "002-desktop-macos-list-named-dark.png",
+      "platform": "desktop-macos",
+      "description": "The same in dark mode",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "003-desktop-macos-list-talking-dark.png",
+      "platform": "desktop-macos",
+      "description": "People talk again: the title stays and the second line says Listening",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "004-web-list-named.png",
+      "platform": "web",
+      "description": "Web list after a quiet minute",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "005-web-list-talking.png",
+      "platform": "web",
+      "description": "Web list while people talk again",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "006-web-list-named-phone-width.png",
+      "platform": "web",
+      "description": "Web list at phone width",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    }
+  ]
+}

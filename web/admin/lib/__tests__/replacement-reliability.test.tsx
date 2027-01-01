@@ -511,7 +511,14 @@ describe("fixture parity receipt", () => {
       "omi_finops.unit_cost_reconciliation"
     );
     expect(PLAN_ECONOMICS_QUERY).not.toContain("posthog");
-    expect(billingTable()).toContain("gcp_billing_export");
-    expect(billingTable()).not.toContain("posthog");
+    const previous = process.env.GCP_BILLING_TABLE;
+    process.env.GCP_BILLING_TABLE = "example.gcp_billing_export.export_v1";
+    try {
+      expect(billingTable()).toContain("gcp_billing_export");
+      expect(billingTable()).not.toContain("posthog");
+    } finally {
+      if (previous === undefined) delete process.env.GCP_BILLING_TABLE;
+      else process.env.GCP_BILLING_TABLE = previous;
+    }
   });
 });

@@ -1,0 +1,4 @@
+{
+  "kind": "none",
+  "reason": "Reports completed locked uplink park intervals for the mobile battery experiment without changing capture behavior or UI."
+}

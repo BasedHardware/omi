@@ -1,0 +1,113 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-01-02T03:04:05Z",
+    "env": {
+      "BUCKET_MEMORIES_RECORDINGS": "recordings-test"
+    },
+    "firestore": {
+      "users/uid-test-w1/conversations/sample": {
+        "fields": {
+          "created_at": {
+            "timestampValue": "2026-01-01T08:00:00Z"
+          },
+          "deleted": {
+            "booleanValue": false
+          },
+          "discarded": {
+            "booleanValue": false
+          },
+          "finished_at": {
+            "timestampValue": "2026-01-01T08:00:00Z"
+          },
+          "id": {
+            "stringValue": "sample"
+          },
+          "language": {
+            "stringValue": "en"
+          },
+          "source": {
+            "stringValue": "omi"
+          },
+          "started_at": {
+            "timestampValue": "2026-01-01T08:00:00Z"
+          },
+          "status": {
+            "stringValue": "completed"
+          },
+          "structured": {
+            "mapValue": {
+              "fields": {
+                "category": {
+                  "stringValue": "other"
+                },
+                "emoji": {
+                  "stringValue": "☕"
+                },
+                "overview": {
+                  "stringValue": "Test conversation"
+                },
+                "title": {
+                  "stringValue": "Example"
+                }
+              }
+            }
+          },
+          "transcript_segments": {
+            "arrayValue": {
+              "values": []
+            }
+          }
+        }
+      }
+    },
+    "id_seed": 7,
+    "objects": {
+      "recordings-test/uid-test-w1/sample.wav": {
+        "text": "sample"
+      }
+    },
+    "providers": [],
+    "redis": {}
+  },
+  "id": "wave9-ucc-conversations-recording",
+  "normalize": [],
+  "python": {
+    "commit": "6e2f484dad9b4eb4f868817b277a6d10835eb081",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "wave9-ucc-conversations.recording"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "has_recording": true
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 6,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 200
+  },
+  "unit": "wave9-ucc-conversations",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-w1"
+      ]
+    ],
+    "method": "GET",
+    "path": "/v1/conversations/sample/recording",
+    "query": []
+  }
+}

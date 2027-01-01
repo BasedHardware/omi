@@ -343,6 +343,11 @@ def publish_then_send(
         raise
 
 
+def has_summary(conversation: Dict[str, Any]) -> bool:
+    title = (conversation.get('structured') or {}).get('title')
+    return bool((title or '').strip() or select_primary_summary(conversation).content)
+
+
 def send_summary_email(
     *,
     uid: str,

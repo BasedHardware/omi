@@ -184,6 +184,26 @@ def test_first_billing_period_marks_readers_still_in_their_first_paid_month(over
     assert ys.evaluate(_sub(**over), YEARLY, NOW).first_billing_period is first
 
 
+@pytest.mark.parametrize('rule, reason', [('active', 'auto_monthly'), ('inactive', 'auto_monthly'), (None, None)])
+def test_a_subscription_the_server_moved_to_monthly_gets_no_switch_offer_while_that_test_exists(
+    monkeypatch, rule, reason
+):
+    """yearly-decline-step-down: its moved accounts are never also in yearly-switch-price-test."""
+    from utils import auto_monthly_rule, omi_flags
+
+    rules = {
+        auto_monthly_rule.TEST_FLAG_KEY: omi_flags.FlagRule(
+            key=auto_monthly_rule.TEST_FLAG_KEY, active=rule == 'active'
+        )
+    }
+    monkeypatch.setattr(omi_flags, 'snapshot', lambda: omi_flags.Snapshot(version=1, rules=rules if rule else {}))
+    moved = _sub(metadata={'uid': 'u', auto_monthly_rule.MOVED_KEY: '1'})
+
+    assert ys.refusal(moved, NOW) == reason
+    assert ys.switch_refusal(moved, 'price_uy', NOW) == reason  # the charge guard, too
+    assert ys.refusal(_sub(metadata={'uid': 'u'}), NOW) is None  # a tap or an ordinary monthly payer
+
+
 def test_switch_refusal_uses_the_offer_rules_and_only_the_plans_yearly_price():
     assert ys.switch_refusal(_sub(), 'price_uy', NOW) is None
     assert ys.switch_refusal(_sub(), 'price_py', NOW) == 'not_yearly_of_plan'
@@ -340,13 +360,13 @@ def test_endpoint_returns_the_offer_for_the_readers_subscription(monkeypatch):
     monkeypatch.setattr(router.users_db, 'get_user_subscription', lambda uid: stored)
     seen = {}
 
-    def fake_offer(subscription_id, preview=False):
-        seen['args'] = (subscription_id, preview)
+    def fake_offer(subscription_id, preview=False, first_year=False):
+        seen['args'] = (subscription_id, preview, first_year)
         return ys.evaluate(_sub(), YEARLY, NOW)
 
     monkeypatch.setattr(router.yearly_switch, 'get_offer', fake_offer)
     body = router.get_yearly_switch_endpoint(preview=True, uid='u1')
-    assert seen['args'] == ('sub_1', True)
+    assert seen['args'] == ('sub_1', True, False)
     assert body.eligible and body.savings_amount == 8997 and body.price_id == 'price_uy'
 
 

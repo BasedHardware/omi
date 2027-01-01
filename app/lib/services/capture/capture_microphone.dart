@@ -22,7 +22,7 @@ extension _MicrophoneCapture on CaptureController {
     unawaited(_dispatchLogged(PhoneStopRequested(reason: reason, userStop: true, sessionKey: sessionKey)));
   }
 
-  String _microphoneRestoreKey(String owner) => 'captureMicrophonePriorPolicy:$owner';
+  String _microphoneRestoreKey(String owner) => CapturePolicy.beforePhoneRecordingKey(owner);
 
   Future<void> _writeMicrophoneRestore(bool muted) async {
     final uid = _preferences.uid;
@@ -37,7 +37,8 @@ extension _MicrophoneCapture on CaptureController {
   Future<void> _restoreMicrophonePolicy(bool? muted) async {
     final uid = _capture.state.active?.accountId;
     _recordingTelemetry.complete(reason: _micStopReason);
-    await _abandonTranscriptionSocket(reason: 'microphone stopped', userStop: true);
+    final byUser = _micStopReason == 'user_stopped' || _micStopReason == 'user_discarded';
+    await _abandonTranscriptionSocket(reason: byUser ? 'microphone stopped' : 'microphone interrupted', userStop: true);
     _rollCaptureSession('stopped');
     if (uid == _preferences.uid) {
       if (muted != null && muted != isPaused) await _setCaptureMuted(muted);
@@ -92,9 +93,9 @@ extension _MicrophoneCapture on CaptureController {
         uid != _capture.stagedReadModel.state.active?.accountId) {
       throw StateError('Capture unavailable');
     }
-    await _sessionOwner?.setForegroundRequired(true, microphone: true);
+    await _sessionOwner?.setForegroundRequired(true);
     if (_captureControllerDisposed || intent != _micIntent || uid != _preferences.uid || _omiCallActive) {
-      await _setCaptureForegroundRequired(false);
+      await _sessionOwner?.setForegroundRequired(false);
       throw StateError('Capture superseded');
     }
     _microphone = input;
@@ -103,6 +104,7 @@ extension _MicrophoneCapture on CaptureController {
     await input.start((frame) {
       if (!owned() || _deletingCaptureOwner == uid) return;
       _micLastBytes = _now();
+      if (frame.payload.isNotEmpty) _socket?.observeSourceAudio();
       _recordingTelemetry.observeAudio(frame.payload.length);
       _consumeCaptureFrames(
           deviceId: 'phone-mic',
@@ -136,7 +138,7 @@ extension _MicrophoneCapture on CaptureController {
       await input.stop();
     } finally {
       if (identical(_microphone, input)) _microphone = null;
-      await _setCaptureForegroundRequired(false);
+      await _sessionOwner?.setForegroundRequired(false);
     }
   }
 

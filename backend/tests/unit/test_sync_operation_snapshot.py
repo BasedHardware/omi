@@ -281,6 +281,7 @@ def test_real_detail_route_has_identical_response_and_refreshes_deletion(world, 
     from routers import conversations as routes
 
     _, store, reads, _ = world
+    monkeypatch.setattr(routes.conversation_tombstones, 'db', store)
     app = FastAPI()
     app.include_router(routes.router)
     app.dependency_overrides[routes.auth.get_current_user_uid] = lambda: 'u'

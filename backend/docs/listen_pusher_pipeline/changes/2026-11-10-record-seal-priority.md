@@ -1,6 +1,6 @@
 # Record-seal repair: deadline priority, then newest first
 
-This supersedes the ordering in [the November 9 change](2026-11-09-record-seal-age-order.md)
+This supersedes the ordering in the November 9 change (a pruned note; see git history)
 for Plan v3 L2 (David's newest-first / near-dead-letter-first ruling, reference
 `6db8f2`). The urgency window is the final 24 hours before the **stored**
 `record_dead_letter_deadline_at`; enqueue age never fabricates a deadline.

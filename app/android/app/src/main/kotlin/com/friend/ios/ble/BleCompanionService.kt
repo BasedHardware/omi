@@ -76,19 +76,10 @@ class BleCompanionService : CompanionDeviceService() {
         super.onCreate()
         Log.i(TAG, "onCreate")
 
-        if (!hasBluetoothPermission()) return
-        if (!OmiBleForegroundService.isPersistentModeEnabled(applicationContext)) return
-
-        val prefs = applicationContext.getSharedPreferences("ble_config", Context.MODE_PRIVATE)
-        if (prefs.getBoolean("user_disconnected", false)) return
-
-        val saved = prefs.getString("managed_device", null) ?: return
-        val parts = saved.split("|")
-        if (parts.size != 2) return
-
+        val saved = savedDeviceToRestore(applicationContext) ?: return
         OmiBleForegroundService.startService(
-            applicationContext, parts[0],
-            requiresBond = parts[1].toBoolean(),
+            applicationContext, saved.first,
+            requiresBond = saved.second,
             caller = "CompanionSvc.onCreateFallback"
         )
     }

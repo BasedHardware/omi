@@ -1,5 +1,7 @@
 from utils.daily_summary_read_contract import screen_observation_by_hour, screen_observation_minutes
+from utils.action_item_visibility import TASK_SOURCE_FIELDS
 from utils.conversations.relevance_content import exclude_from_derived
+from utils.conversations.v3 import daily_synthesis
 from utils.mcp_data import action_item_source
 import database.screen_activity as screen_activity_db
 from utils.generated_compute import require_generated_compute
@@ -14,6 +16,7 @@ from pydantic import ValidationError
 from config.daily_summary_depth import normalize_daily_summary_depth
 from config.output_language import episode_output_language_pinned
 import database.action_items as action_items_db
+from database.auth import get_user_name
 import database.daily_summaries as daily_summaries_db
 import database.goals as goals_db
 import database.memories as memories_db
@@ -29,10 +32,11 @@ from utils.conversations.render import conversations_to_string
 from utils.conversations.owner_attribution import speaker_role_projection
 from utils.llm.clients import get_llm, parser
 from utils.llm.usage_tracker import track_usage, Features
-from utils.llm.output_language import normalize_language, resolve_output_language
+from utils.llm.output_language import normalize_language
 from utils.llms.memory import get_prompt_memories
 from utils.log_sanitizer import sanitize, sanitize_validation_error
 from utils.observability.fallback import record_fallback
+from utils.other import recap_window
 import logging
 
 logger = logging.getLogger(__name__)
@@ -287,60 +291,21 @@ def summarize_experience_text(
     return response
 
 
-def get_conversation_summary(uid: str, memories: List[Conversation]) -> str:
-    memories = [c for c in memories if not exclude_from_derived(uid, c, consumer='recap')]
-    if not memories:
-        return ''
-    require_generated_compute(uid, 'daily_summary_simple')
-    user_name, memories_str = get_prompt_memories(uid)
-    language_pin_enabled = episode_output_language_pinned()
-    user_language = (
-        resolve_output_language(uid, None)
-        if language_pin_enabled
-        else normalize_language(users_db.get_user_language_preference(uid))
-    )
-
-    all_person_ids: List[str] = []
-    for m in memories:
-        all_person_ids.extend(m.get_person_ids())
-
-    people: List[Person] = []
-    if all_person_ids:
-        people_data = users_db.get_people_by_ids(uid, list(set(all_person_ids)))
-        people = [Person(**p) for p in people_data]
-
-    conversation_history = conversations_to_string(memories, people=people)
-
-    if language_pin_enabled:
-        language_instruction = (
-            f'Write all output in {user_language}. Keep names and quoted words verbatim; do not switch languages.'
+def _owner_and_background_memories(uid: str) -> tuple[Any, str]:
+    """A refused or failed memory read costs the recap its background facts, never the recap."""
+    try:
+        return get_prompt_memories(uid)
+    except Exception as error:
+        logger.warning('daily summary background memories unavailable error_type=%s', type(error).__name__)
+        record_fallback(
+            component='daily_summary',
+            from_mode='background_memories',
+            to_mode='without_background_memories',
+            reason='other',
+            outcome='degraded',
+            log=logger,
         )
-    else:
-        language_instruction = (
-            f'You MUST respond entirely in {user_language}. Do NOT respond in English.'
-            if user_language and user_language != 'en'
-            else ''
-        )
-
-    prompt = f"""
-    You are an experienced mentor, that helps people achieve their goals and improve their lives.
-    You are advising {user_name} right now, {memories_str}
-
-    The following are a list of {user_name}'s conversations from today, with the transcripts and a slight summary of each, that {user_name} had during his day.
-    {user_name} wants to get a summary of the key action items {user_name} has to take based on today's conversations.
-
-    Remember {user_name} is busy so this has to be very efficient and concise.
-    Respond in at most 50 words.
-    {language_instruction}
-
-    Output your response in plain text, without markdown. No newline character and only use numbers for the action items.
-    ```
-    ${conversation_history}
-    ```
-    """.replace('    ', '').strip()
-    # print(prompt)
-    with track_usage(uid, Features.DAILY_SUMMARY):
-        return _content_str(get_llm('daily_summary_simple').invoke(prompt))
+        return get_user_name(uid), ''
 
 
 def _total_duration_minutes(conversations: List[Any]) -> float:
@@ -403,7 +368,7 @@ def generate_comprehensive_daily_summary(
     except Exception:
         user_tz = pytz.UTC
 
-    user_name, memories_str = get_prompt_memories(uid)
+    user_name, memories_str = _owner_and_background_memories(uid)
 
     # Get user's language preference for generating summary in their language
     language_pin_enabled = episode_output_language_pinned()
@@ -460,10 +425,11 @@ def generate_comprehensive_daily_summary(
     assert stats_start_date_utc is not None and stats_end_date_utc is not None
 
     memories_created = memories_db.count_memories_created(uid, stats_start_date_utc, stats_end_date_utc)
-    created_action_items = action_items_db.get_action_items(
+    created_action_items = recap_window.tasks_as_shown(
         uid,
-        start_date=stats_start_date_utc,
-        end_date=stats_end_date_utc,
+        action_items_db.get_action_items(
+            uid, start_date=stats_start_date_utc, end_date=stats_end_date_utc, extra_fields=TASK_SOURCE_FIELDS
+        ),
     )
     action_items_created = len(created_action_items)
     total_conversations = daily_summaries_db.get_day_recording_count(uid, stats_start_date_utc, stats_end_date_utc)
@@ -561,6 +527,39 @@ def generate_comprehensive_daily_summary(
         f"{stats_end_date_utc.astimezone(user_tz).strftime('%a %b %d %H:%M')} ({user_tz_str})"
     )
 
+    # CONVERSATIONS_DAILY_SYNTHESIS_V2 (default on): one admitted-only synthesis call on the same daily_summary model.
+    # None (off, nothing admitted, unusable reply) falls through to the legacy prompt below. The saved depth holds:
+    # brief and normal pass their overview length; deep keeps the deep-reflection prompt (prior recaps and goals).
+    synthesized = (
+        daily_synthesis.summary_fields(
+            uid,
+            non_discarded,
+            tz=user_tz,
+            start=stats_start_date_utc,
+            end=stats_end_date_utc,
+            language_rule=language_rule,
+            depth_rule=f'DETAIL LEVEL: {depth}. day_narrative: {overview_copy}',
+            owner_name=user_name,
+        )
+        if depth != 'deep'
+        else None
+    )
+    if synthesized is not None:
+        return {
+            "id": str(uuid.uuid4()),
+            "date": date_str,
+            "created_at": datetime.now(timezone.utc).isoformat(),
+            **synthesized,
+            "stats": stats.model_dump(),
+            "action_items": actual_action_items,
+            "memories_learned": learned_refs,
+            "locations": locations,
+            "read_contract_version": 2,
+            "memories_learned_coverage": "bounded_review_selection_max_3_from_600_newest_updated; not all stored memories",
+            "action_items_coverage": "created_in_window",
+            "conversation_refs": conversation_refs,
+        }
+
     # Build conversation ID mapping for the LLM
     convo_id_map = {i + 1: c.id for i, c in enumerate(non_discarded)}
 
@@ -638,11 +637,15 @@ Respond with ONLY valid JSON. Do not include any other text or comments."""
                 response = response[4:]
         response = response.strip()
 
-        # Try to repair common JSON issues from LLM
-        response = re.sub(r':\s*\\"([^"]*)\\"', r': "\1"', response)
-        response = response.replace('\\"', '"')
+        try:
+            payload = json.loads(response)
+        except json.JSONDecodeError:
+            # Try to repair common JSON issues from LLM. Only then: this breaks a correctly escaped quote.
+            response = re.sub(r':\s*\\"([^"]*)\\"', r': "\1"', response)
+            response = response.replace('\\"', '"')
+            payload = json.loads(response)
 
-        summary_data = DailySummaryPayload.model_validate(json.loads(response))
+        summary_data = DailySummaryPayload.model_validate(payload)
 
         # Helper to map conversation number to ID
         def get_convo_id(num: Any):

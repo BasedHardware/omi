@@ -1,7 +1,8 @@
 # Maintenance notice
 
 A scheduled-maintenance notice that released apps already know how to show, switched by one
-Omi flag store rule, `maintenance_notice`. Code: `backend/utils/maintenance_notice.py`.
+Omi flag store rule, `maintenance_notice`. Code: `backend/utils/maintenance_notice.py` (mobile) and
+Go `apid` (`backend-go/internal/api/updates`, the macOS update-policy route).
 Ships dark: no rule (the default) or an inactive rule shows nothing.
 
 | Surface | Channel | Shown when | Dismissal |
@@ -46,7 +47,7 @@ flag audit log:
 # See what would change, then turn it on for everyone (mobile and macOS)
 python scripts/omi_flags.py --project based-hardware --database omi-flags set maintenance_notice --active --rollout 100 --reason "SCA-6184 maintenance notice on" --dry-run
 python scripts/omi_flags.py --project based-hardware --database omi-flags set maintenance_notice --active --rollout 100 --reason "SCA-6184 maintenance notice on" --yes \
-  --accept-not-live "maintenance_notice is read only by backend announcement and update-policy routes; backend serves the change"
+  --accept-not-live "maintenance_notice is read only by the backend announcement and apid update-policy routes, which serve the change"
 
 # Off
 python scripts/omi_flags.py --project based-hardware --database omi-flags set maintenance_notice --inactive --reason "SCA-6184 cutover READBACK done" --yes

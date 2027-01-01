@@ -6,8 +6,7 @@
 # executing nowhere. This lane runs exactly those tests, for the files listed in
 # tests/slow_guardrail_manifest.txt, and nothing else.
 #
-# Deliberately NOT file-isolated: these are static scans that import little, and
-# one session over the whole manifest is what keeps the lane under two minutes.
+# Deliberately NOT file-isolated: these are static scans that import little.
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -40,4 +39,22 @@ if [ "${#files[@]}" -eq 0 ]; then
 fi
 
 echo "Running slow-marked guardrails across ${#files[@]} file(s)."
-exec "$PYTHON_BIN" -m pytest -q -p no:cacheprovider -m "slow and not integration" "${files[@]}"
+# 1,170 seeded sweeps in one file were 370 s of a 466 s single-process lane (merge-group run 51148136636), so
+# that file runs on workers. Its xdist_group marks keep every seed of one rate in one worker, because the module
+# fixture asserts on the sum over seeds. It runs after the other files, never beside them: some of those wait
+# 100 ms for a thread, and failed when the workers took the cores.
+SWEEP=tests/unit/test_live_gate_replay.py
+rest=()
+sweep=()
+for file in "${files[@]}"; do
+  if [ "$file" = "$SWEEP" ]; then sweep+=("$file"); else rest+=("$file"); fi
+done
+if [ "${#sweep[@]}" -ne 1 ] || [ "${#rest[@]}" -eq 0 ]; then
+  echo "FAIL: $MANIFEST must list $SWEEP once, beside other files." >&2
+  exit 1
+fi
+run=("$PYTHON_BIN" -m pytest -q -p no:cacheprovider -m "slow and not integration")
+status=0
+"${run[@]}" "${rest[@]}" || status=$?
+"${run[@]}" -n 3 --dist loadgroup "${sweep[@]}" || status=$?
+exit "$status"

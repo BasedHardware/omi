@@ -13,6 +13,27 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
+// DetectDisconnects is a BeforeConnect hook for workerd's queue and session pools.
+// Session advisory locks may span long vendor calls outside a transaction.
+func DetectDisconnects(_ context.Context, cfg *pgx.ConnConfig) error {
+	params := cfg.RuntimeParams
+	params["tcp_keepalives_idle"] = "10"
+	params["tcp_keepalives_interval"] = "5"
+	params["tcp_keepalives_count"] = "3"
+	params["client_connection_check_interval"] = "5s"
+	return nil
+}
+
+// ApplyMigration bounds each lock wait and statement in a migration file.
+// Use the ledger transaction so a timeout rolls back the DDL and receipt together.
+func ApplyMigration(ctx context.Context, tx pgx.Tx, sql string) error {
+	if _, err := tx.Exec(ctx, "SET LOCAL lock_timeout = '5s'; SET LOCAL statement_timeout = '120s'"); err != nil {
+		return err
+	}
+	_, err := tx.Exec(ctx, sql)
+	return err
+}
+
 // InTx runs fn in a transaction. It commits when fn returns nil and rolls back otherwise,
 // including when fn panics. A rollback failure is joined to fn's error, never dropped.
 func InTx(ctx context.Context, pool *pgxpool.Pool, fn func(pgx.Tx) error) (err error) {

@@ -76,7 +76,8 @@
       "verification": "Run the operator explain read for one affected conversation, then the stage runbook. A missing sample is covered by the sample-stale rule, not a healthy zero.",
       "safe_next_action": "Redrive or settle the row through the stage runbook. This alert authorizes no runtime change.",
       "runbook": "backend/charts/monitoring/batch-projection/pipeline-alerts.md",
-      "threshold": "$A > 0 for 10m"
+      "threshold": "$A > 0 for 10m",
+      "retired": "C2 census never scheduled in prod; add back when a scheduler job runs it (SCA-1763)"
     },
     "labels": {
       "alert_identity": "omi-pipeline-ledger-stuck",
@@ -88,7 +89,7 @@
       "audience": "human",
       "owner": "pipeline-driver"
     },
-    "isPaused": false,
+    "isPaused": true,
     "notification_settings": {
       "receiver": "Omi - Services Alerting (Telegram)",
       "group_by": [
@@ -178,7 +179,8 @@
       "verification": "Check the operator census route and its service-OIDC audience/invoker configuration. Do not read a stale gauge as zero.",
       "safe_next_action": "Restore the census read; the gate fails closed while the sample is stale.",
       "runbook": "backend/charts/monitoring/batch-projection/pipeline-alerts.md",
-      "threshold": "$A >= 900 for 5m"
+      "threshold": "$A >= 900 for 5m",
+      "retired": "C2 census never scheduled in prod; add back when a scheduler job runs it (SCA-1763)"
     },
     "labels": {
       "alert_identity": "omi-pipeline-ledger-sample-stale",
@@ -190,7 +192,7 @@
       "audience": "human",
       "owner": "pipeline-driver"
     },
-    "isPaused": false,
+    "isPaused": true,
     "notification_settings": {
       "receiver": "Omi - Services Alerting (Telegram)",
       "group_by": [

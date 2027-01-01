@@ -19,10 +19,13 @@ import utils.other.notifications as notif
 
 
 @pytest.fixture(autouse=True)
-def _calendar_day_recap_window(monkeypatch):
-    # These cases pin the calendar-day window (the RECAP_WINDOW_MODE kill switch);
-    # test_recap_window and test_recap_window_cron cover the since-last default.
-    monkeypatch.setenv('RECAP_WINDOW_MODE', 'calendar_day')
+def _stubbed_recap_inputs(monkeypatch):
+    # Input selection is covered by test_recap_window; these cases stub the conversation read.
+    def inputs(uid, date_str, start, now):
+        read = notif.conversations_db.get_conversations
+        return start, read(uid, start_date=start, end_date=now, date_field='started_at')
+
+    monkeypatch.setattr(notif.recap_window, 'uncovered_inputs', inputs)
 
 
 class _FakeConvo:

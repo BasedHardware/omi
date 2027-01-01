@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -85,11 +86,27 @@ func discard(ctx context.Context, conn *pgxpool.Conn) error {
 // Subject serializes admissions for one subject of one kind inside a Tenant callback. Call
 // it at most once per scope; the lock is released when the scope ends.
 func (sc *Scope) Subject(ctx context.Context, kind, subject string, fn func() error) error {
-	key := fmt.Sprintf("%d:%s%d:%s%s", len(sc.tenant), sc.tenant, len(kind), kind, subject)
-	if _, err := sc.conn.Exec(ctx, "SELECT pg_advisory_lock("+subjectLock+")", key); err != nil {
+	if _, err := sc.conn.Exec(ctx, "SELECT pg_advisory_lock("+subjectLock+")", sc.subjectKey(kind, subject)); err != nil {
 		return fmt.Errorf("subject lock: %w", err)
 	}
 	return fn()
+}
+
+// TrySubject takes Subject's lock for the rest of the scope, or returns ErrDeferred at once
+// while another scope holds it.
+func (sc *Scope) TrySubject(ctx context.Context, kind, subject string) error {
+	var locked bool
+	if err := sc.conn.QueryRow(ctx, "SELECT pg_try_advisory_lock("+subjectLock+")", sc.subjectKey(kind, subject)).Scan(&locked); err != nil {
+		return fmt.Errorf("subject lock: %w", err)
+	}
+	if !locked {
+		return ErrDeferred
+	}
+	return nil
+}
+
+func (sc *Scope) subjectKey(kind, subject string) string {
+	return fmt.Sprintf("%d:%s%d:%s%s", len(sc.tenant), sc.tenant, len(kind), kind, subject)
 }
 
 // Get returns this tenant's job with the given key.
@@ -135,6 +152,38 @@ func (sc *Scope) Enqueue(ctx context.Context, n NewJob) (Job, bool, error) {
 		sc.store.signal()
 	}
 	return job, inserted, err
+}
+
+// WithEnqueue lends a tenant-scoped enqueue operation to a synchronous
+// admission callback. It revokes the operation before returning so a backend
+// transaction cannot retain access to the pinned queue connection.
+func (sc *Scope) WithEnqueue(ctx context.Context, fn func(Admitting, func(NewJob) (Job, error)) error) error {
+	reservation := &scopedEnqueue{scope: sc}
+	defer reservation.close()
+	return fn(sc.Admitting(), func(n NewJob) (Job, error) {
+		return reservation.enqueue(ctx, n)
+	})
+}
+
+type scopedEnqueue struct {
+	mu    sync.Mutex
+	scope *Scope
+}
+
+func (r *scopedEnqueue) enqueue(ctx context.Context, n NewJob) (Job, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.scope == nil || !r.scope.open.Load() {
+		return Job{}, ErrState
+	}
+	job, _, err := r.scope.Enqueue(ctx, n)
+	return job, err
+}
+
+func (r *scopedEnqueue) close() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.scope = nil
 }
 
 type jobReader interface {
@@ -229,7 +278,7 @@ func (sc *Scope) Activate(ctx context.Context, key string) error {
 state=CASE WHEN gated THEN 'blocked' ELSE 'ready' END,
 ready_at=CASE WHEN gated THEN clock_timestamp()+$3*interval '1 microsecond' ELSE run_at END,
 blocked_since=CASE WHEN gated THEN clock_timestamp() END,updated_at=clock_timestamp()
-WHERE uid=$1 AND job_key=$2 AND initializing AND state IN ('ready','waiting','blocked')`,
+WHERE uid=$1 AND job_key=$2 AND initializing AND intent IS NULL AND state IN ('ready','waiting','blocked')`,
 		sc.tenant, key, sc.store.cfg.GateTimeout.Microseconds())
 	if err != nil {
 		return fmt.Errorf("activate: %w", err)

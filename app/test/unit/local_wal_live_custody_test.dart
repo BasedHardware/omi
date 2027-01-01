@@ -122,6 +122,38 @@ void main() {
 
   Future<void> pump() => Future<void>.delayed(const Duration(milliseconds: 60));
 
+  test('a torn checkpoint grants no advance and incoming frames still reach disk', () async {
+    final checkpoint = File('${custodyDir.path}/custody_dev.json');
+    const torn = '{"version":1,"device_id":"dev","durable_seq":99,';
+    await checkpoint.writeAsString(torn);
+    final quarantine = Directory('${custodyDir.path}.quarantine');
+    addTearDown(() async {
+      if (await quarantine.exists()) await quarantine.delete(recursive: true);
+    });
+    final custody = manager();
+    final conn = _FakeCustodyConn()..info = info(42);
+    final sync = LocalWalSyncImpl(_MockListener(),
+        custody: custody, connectionResolver: (_) async => conn, freeDiskBytes: () async => 1 << 40);
+    sync.setDeviceInfo('dev', 'Omi');
+    sync.start();
+    await sync.walReady;
+    await custody.beginConnection('dev', 1, info(42), effectiveCaps: 0x0F);
+    custody.setLivePersistEnabled('dev', 1, true);
+    for (var i = 0; i < 20; i++) {
+      sync.onFrameCaptured(frame(i));
+    }
+    await sync.stop();
+    await custody.flush();
+    final wal = (await WalFileManager.loadWals()).single;
+    expect(wal.totalFrames, 20);
+    expect(await File((await Wal.getFilePath(wal.filePath))!).length(), greaterThan(0));
+    expect(conn.advances, isEmpty);
+    final recovered = await PendantCustodyStore(directoryProvider: () async => custodyDir).load('dev');
+    expect(recovered?.durableSeq, 0);
+    expect(await (await quarantine.list().single as File).readAsString(), torn);
+    expect(await File('${checkpoint.path}.recovery.tmp').exists(), isFalse);
+  });
+
   for (final nextCodec in [BleAudioCodec.opus, BleAudioCodec.opusFS320]) {
     test('a source switch to $nextCodec binds arriving frames to the new pendant custody', () async {
       final custody = manager();

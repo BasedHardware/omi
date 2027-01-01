@@ -21,7 +21,10 @@ import {
   UNIT_DAYS,
   warmSeries,
   funnelFrames,
+  headlineFrames,
+  revenueFrames,
 } from "../wall-series";
+import type { FinopsHistory } from "../wall-finops";
 import { resetWallCache, wallPayload } from "../wall-cache";
 import {
   LEASE_MS,
@@ -41,7 +44,11 @@ import {
   STT_MONTHLY_USD,
   VARIABLE_MARGIN_TARGET,
 } from "../wall-cost";
-import { HEALTH_COST_DAYS, parseMeterTile } from "../wall-finops";
+import {
+  carryBookGaps,
+  HEALTH_COST_DAYS,
+  parseMeterTile,
+} from "../wall-finops";
 import { WallSourceError } from "../wall-source-error";
 
 const now = new Date("2026-10-15T12:00Z");
@@ -540,6 +547,47 @@ describe("v3 series agree with the v2 snapshot", () => {
     expect(at(f.health.cost, day)?.revenuePerDay).toBeCloseTo(book / 30.4375);
     const point = at(f.revenue.arpmau, day)!;
     expect(point.finopsArpmau).toBeCloseTo(book / (point.mau as number), 1);
+  });
+
+  it("bridges a failed-run book day with the prior book, marked, and keeps the stat on a real snapshot", async () => {
+    const s = sources();
+    const hole = isoDay(shiftDay(end, -6));
+    const before = isoDay(shiftDay(end, -7));
+    const yesterday = isoDay(shiftDay(end, -1));
+    const today = isoDay(end);
+    s.finops = vi.fn(async () =>
+      carryBookGaps({
+        ...finopsHistory,
+        // A failed run yesterday and a book already written today: yesterday is
+        // carried, so the stat must fall back to the real snapshot before it.
+        mrr: {
+          ...Object.fromEntries(
+            Object.entries(finopsMrr).filter(
+              ([day]) => day !== hole && day !== yesterday
+            )
+          ),
+          [today]: finopsMrr[yesterday],
+        },
+      })
+    );
+    const wall = await computeWall(s, now);
+    const f = await all(wall, s);
+    const at = (rows: Row[], day: string) =>
+      rows.find((r) => String(r.date).slice(0, 10) === day);
+    expect(at(f.revenue.mrr, hole)).toMatchObject({
+      unlimited: finopsMrr[before].unlimited,
+      carriedFrom: Date.parse(`${before}T00:00:00Z`),
+    });
+    expect(at(f.revenue.mrr, before)?.carriedFrom).toBeUndefined();
+    expect(at(f.health.cost, hole)?.revenuePerDay).toBeCloseTo(
+      (finopsMrr[before].unlimited + finopsMrr[before].plus) / 30.4375
+    );
+    const twoBack = isoDay(shiftDay(end, -2));
+    // Same dollars as the carried day, but dated and labelled as the real book.
+    expect(value(wall, "revenue.mrr").value).toBe(
+      finopsMrr[twoBack].unlimited + finopsMrr[twoBack].plus
+    );
+    expect(value(wall, "revenue.mrr").dataThrough).toBe(`${twoBack}T00:00:00Z`);
   });
 
   it("shades the maturing span from each cohort line's last point to now", async () => {
@@ -2253,7 +2301,7 @@ describe("funnelFrames", () => {
   );
 
   it("splits the latest cohort by paired and shows Kept from the older one", () => {
-    const { funnel } = funnelFrames({ deviceFunnel }, now);
+    const { funnel, wallFunnel } = funnelFrames({ deviceFunnel }, now);
     expect(funnel[0]).toEqual({
       step: "New users",
       Device: 20,
@@ -2266,6 +2314,25 @@ describe("funnelFrames", () => {
     });
     expect(funnel.at(-1)).toEqual({
       step: "Kept, weeks 2–5",
+      Device: 50,
+      Organic: 3.3,
+    });
+    // Wall funnel drops the synthetic New users split row and uses concise <=10-char step labels.
+    expect(wallFunnel.map((r) => r.step)).toEqual([
+      "Onboarded",
+      "D1 capture",
+      "W1 capture",
+      "Activated",
+      "Kept W2–5",
+    ]);
+    expect(wallFunnel.every((r) => String(r.step).length <= 10)).toBe(true);
+    expect(wallFunnel[3]).toEqual({
+      step: "Activated",
+      Device: 70,
+      Organic: 23.1,
+    });
+    expect(wallFunnel[4]).toEqual({
+      step: "Kept W2–5",
       Device: 50,
       Organic: 3.3,
     });
@@ -2306,6 +2373,7 @@ describe("funnelFrames", () => {
   it("is empty when the leg has not filled", () => {
     expect(funnelFrames({}, now)).toEqual({
       funnel: [],
+      wallFunnel: [],
       funnelPlatforms: [],
       funnelWeekly: [],
     });
@@ -2373,4 +2441,206 @@ it("compares Power users on foreground and MCP days across the sampling cutover"
     "4 weeks earlier": null,
   });
   expect(result.power[6]).toMatchObject({ "4 weeks earlier": 50 });
+});
+
+it("clamps sampled capture steps in funnelFrames to 100%", () => {
+  const rows = Object.assign(
+    [
+      [0, "macos", 1, 20, 18, 50, 50, 12, 0],
+      [0, "macos", 0, 80, 60, 10, 20, 10, 0],
+    ],
+    { sourceRefreshedAt: null }
+  );
+  const { funnel } = funnelFrames(
+    { deviceFunnel: rows },
+    new Date("2026-12-04T12:00Z")
+  );
+  expect(funnel.find((r) => r.step === "Conversation, day 1")).toEqual({
+    step: "Conversation, day 1",
+    Device: 100,
+    Organic: 12.5,
+  });
+  expect(funnel.find((r) => r.step === "Conversation, week 1")).toEqual({
+    step: "Conversation, week 1",
+    Device: 100,
+    Organic: 25,
+  });
+});
+
+it("emits trialConversion series and headline 7d pp delta plus grossMargin headline", () => {
+  const nowDate = new Date("2026-12-30T12:00Z");
+  const finops: FinopsHistory = {
+    mrr: {},
+    paying: {},
+    payingCustomers: {},
+    nonUsdPaying: {},
+    refreshed: {},
+    trialConversion: {
+      "2026-12-21": {
+        organicPct: 55.0,
+        monthlyPct: 58.0,
+        yearlyPct: 48.0,
+        headlinePct: 46.0,
+        standardTrials: 300,
+        longTrials: 50,
+        trialingSubs: 500,
+      },
+      "2026-12-28": {
+        organicPct: 52.0,
+        monthlyPct: 55.5,
+        yearlyPct: 45.0,
+        headlinePct: 44.0,
+        standardTrials: 320,
+        longTrials: 60,
+        trialingSubs: 550,
+      },
+    },
+  };
+  const rev = revenueFrames({ finops }, null, nowDate);
+  expect(rev.trialConversion).toEqual([
+    {
+      date: "2026-12-21T00:00:00Z",
+      organic: 55,
+      monthly: 58,
+      yearly: 48,
+      headline: 46,
+      standardTrials: 300,
+      activeTrials: 500,
+    },
+    {
+      date: "2026-12-28T00:00:00Z",
+      organic: 52,
+      monthly: 55.5,
+      yearly: 45,
+      headline: 44,
+      standardTrials: 320,
+      activeTrials: 550,
+    },
+  ]);
+  const head = headlineFrames({ finops }, null, nowDate);
+  expect(head.trialConversion).toEqual([
+    { date: "2026-12-21T00:00:00Z", value: 55 },
+    { date: "2026-12-28T00:00:00Z", value: 52 },
+  ]);
+  expect(head.strip_revenue[0].trialConversion).toBe(
+    `▼\u00a03.0\u00a0pp${BAD_MARK}`
+  );
+  expect(Object.keys(head.strip_revenue[0])).toEqual([
+    "mrr",
+    "trialConversion",
+    "hardware",
+  ]);
+  expect(Object.keys(head.strip_health[0])).toEqual([
+    "softwareProfit",
+    "grossMargin",
+  ]);
+});
+
+it("emits null trialConversion headline instead of borrowing an older day when newest organic rate is null", () => {
+  const nowDate = new Date("2026-12-30T12:00Z");
+  const finops: FinopsHistory = {
+    mrr: {},
+    paying: {},
+    payingCustomers: {},
+    nonUsdPaying: {},
+    refreshed: {},
+    trialConversion: {
+      "2026-12-27": {
+        organicPct: 54.0,
+        headlinePct: 45.0,
+        standardTrials: 300,
+        longTrials: 50,
+        trialingSubs: 500,
+      },
+      "2026-12-28": {
+        organicPct: null,
+        headlinePct: 40.0,
+        standardTrials: 10,
+        longTrials: 50,
+        trialingSubs: 510,
+      },
+    },
+  };
+  const head = headlineFrames({ finops }, null, nowDate);
+  expect(head.trialConversion).toEqual([
+    { date: "2026-12-29T00:00:00Z", value: null },
+  ]);
+  expect(head.strip_revenue[0].trialConversion).toBe("—");
+});
+
+it("loads the fresh meter headline for /series/headline in legacy rollback mode", async () => {
+  vi.stubEnv("OMI_TV_COST_SOURCE", "legacy");
+  try {
+    resetSeriesCache();
+    const s = sources();
+    const meterAt = new Date(now.getTime() - 30 * 60_000).toISOString();
+    s.meter = async () => ({
+      asOf: meterAt,
+      variableMarginPct: 48.5,
+      allInMarginPct: 30.0,
+      basisVersion: "2026-11-28.1",
+    });
+    const payload = await seriesPayload(
+      "headline",
+      Promise.resolve(null),
+      now,
+      s
+    );
+    expect(payload.frames.grossMargin.at(-1)?.value).toBe(48.5);
+  } finally {
+    vi.unstubAllEnvs();
+    resetSeriesCache();
+  }
+});
+
+it("loads the ledger leg on /series/revenue in ledger mode for trialConversion fallback", async () => {
+  vi.stubEnv("OMI_TV_COST_SOURCE", "ledger");
+  try {
+    resetSeriesCache();
+    const s = sources();
+    s.ledger = async () => ({
+      lines: [],
+      margin: [
+        {
+          day: "2026-10-13",
+          basisVersion: "2026-11-28.1",
+          currentBasis: true,
+          complete: true,
+          variableUsd: 100,
+          allInUsd: 150,
+          memoUsd: 0,
+          mrrUsd: 9000,
+          revenueDayUsd: 300,
+          variableMarginPct: 66.7,
+          allInMarginPct: 50.0,
+          variableUsd7d: 100,
+          allInUsd7d: 150,
+          revenueDayUsd7d: 300,
+          variableMarginPct7d: 66.7,
+          allInMarginPct7d: 50.0,
+          trialConversionRateOrganic: 0.54,
+        },
+      ],
+    });
+    const payload = await seriesPayload(
+      "revenue",
+      Promise.resolve(null),
+      now,
+      s
+    );
+    expect(payload.frames.trialConversion).toEqual([
+      {
+        date: "2026-10-13T00:00:00Z",
+        organic: 54,
+        monthly: null,
+        yearly: null,
+        headline: null,
+        standardTrials: null,
+        activeTrials: null,
+      },
+    ]);
+  } finally {
+    vi.unstubAllEnvs();
+    resetSeriesCache();
+  }
 });

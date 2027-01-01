@@ -21,6 +21,7 @@ still escape this structural scan; production shadow
 from __future__ import annotations
 
 import ast
+import re
 import sys
 from dataclasses import dataclass
 from pathlib import Path
@@ -54,6 +55,8 @@ CONVERSATION_MODULE_MARKERS = (
 WRITE_METHODS = frozenset({'update', 'set', 'create', 'update_conversation'})
 DELETE_METHODS = frozenset({'delete', 'recursive_delete'})
 BUMP_HELPERS = frozenset({'bump_conversation_epoch', 'bump_conversation_epochs'})
+# Text pre-filter: a unit without one of these attribute calls cannot be a candidate.
+WRITE_CALL = re.compile(r'\.\s*(?:' + '|'.join(sorted(WRITE_METHODS | DELETE_METHODS)) + r')\b')
 
 BUMP = 'bump'
 NOT_LIVE = 'not_live'
@@ -81,6 +84,19 @@ def _writer(kind: str, reason: str, bump_owner: str | tuple[str, ...] | None = N
 # not_live: the write targets another document, is fenced on a non-live status, only touches
 # fields the socket does not watch, or is the socket's own lease renewal.
 INVENTORY: dict[str, Writer] = {
+    'backend/scripts/repair_live_archive.py::Recording.repair': _writer(
+        BUMP,
+        'The operator commits words and visibility under the same epoch fence as claim and undo.',
+        'backend/scripts/repair_live_archive.py::Recording.commit',
+    ),
+    'backend/database/action_item_refresh.py::carry_touched': _writer(
+        NOT_LIVE,
+        "Moves tasks between two conversations. 'deleted' is written on task rows only. On a conversation row it touches the task receipt and nothing a socket reads.",
+    ),
+    'backend/database/action_item_refresh_policy.py::carry': _writer(
+        NOT_LIVE,
+        "A pure planner with no I/O. 'deleted' is a field of the task rows that it compares, never of a conversation row.",
+    ),
     'backend/database/action_item_refresh_policy.py::plan': _writer(
         NOT_LIVE,
         "A pure planner with no I/O. It returns receipt, create and patch dicts for action-item task rows, never conversation rows. 'status' is a task field (action_item_refresh_policy.py:103)",
@@ -89,9 +105,9 @@ INVENTORY: dict[str, Writer] = {
         NOT_LIVE,
         "Updates the `apps` collection doc (apps.py:337-339). 'status' is the app approval state",
     ),
-    'backend/database/apps.py::complete_mcp_oauth_authorization': _writer(
+    'backend/database/batch_pipeline_intake.py::admit': _writer(
         NOT_LIVE,
-        'The transaction updates only app_ref in the apps collection. _oauth_completion_status sets app review status.',
+        "Admission patches conversations.record_lane_owner for record-origin uploads (batch_pipeline_intake.py:222-236), but that field is outside the socket's watched epoch fields; intake silence otherwise settles a staged result through batch-pipeline collections into ordered merge",
     ),
     'backend/database/batch_pipeline_coalescing.py::enqueue': _writer(
         NOT_LIVE,
@@ -128,6 +144,10 @@ INVENTORY: dict[str, Writer] = {
     'backend/database/capture_end.py::store': _writer(
         NOT_LIVE,
         'Updates users/{uid}/recording_sessions/{id}.capture_end only (capture_end.py:37-42, 82)',
+    ),
+    'backend/database/cloud_admission_grace.py::stamp': _writer(
+        NOT_LIVE,
+        'Writes only the user grace field and a Go paid release job via go_paid_release.owe.',
     ),
     'backend/database/conversation_finalization_jobs.py::_abandon_byok_finalization_job_txn': _writer(
         NOT_LIVE,
@@ -166,6 +186,10 @@ INVENTORY: dict[str, Writer] = {
         NOT_LIVE,
         'Updates only the job doc (conversation_finalization_jobs.py:1100)',
     ),
+    'backend/database/conversation_finalization_jobs.py::_mark_finalization_fenced_txn': _writer(
+        NOT_LIVE,
+        "The privacy terminal requires status=='processing' and the current job ID and revision before updating the row",
+    ),
     'backend/database/conversation_finalization_jobs.py::_mark_finalization_retryable_txn': _writer(
         NOT_LIVE,
         'Updates only the job doc (conversation_finalization_jobs.py:1709)',
@@ -182,17 +206,17 @@ INVENTORY: dict[str, Writer] = {
         NOT_LIVE,
         'Updates only the job doc (conversation_finalization_jobs.py:929)',
     ),
-    'backend/database/conversation_finalization_jobs.py::_terminalize_exhausted_requeued_job_txn': _writer(
-        NOT_LIVE,
-        "The row update is gated on status=='processing' (conversation_finalization_jobs.py:2075). Write at 2106",
-    ),
     'backend/database/conversation_merge_jobs.py::admit': _writer(
         NOT_LIVE,
         "All sources must have status=='completed' (conversation_merge_jobs.py:58) before setting status='merging'",
     ),
+    'backend/database/conversation_merge_jobs.py::TargetClaim.mark': _writer(
+        NOT_LIVE,
+        'The transaction marks only a processing or completed target owned by this merge, with no listen session.',
+    ),
     'backend/database/conversation_merge_jobs.py::finish_recovery': _writer(
         NOT_LIVE,
-        "Writes only sources with status=='merging' and a matching merge_job_id (conversation_merge_jobs.py:281)",
+        "Sets status only on sources with status=='merging' and a matching merge_job_id. From any other it removes only that claim",
     ),
     'backend/database/conversation_mutations.py::apply_conversation_sync_mutation': _writer(
         NOT_LIVE,
@@ -222,9 +246,13 @@ INVENTORY: dict[str, Writer] = {
         NOT_LIVE,
         'Requires status in {processing, completed} (conversation_terminal_title.py:483)',
     ),
-    'backend/database/conversation_tombstones.py::accept_deletion': _writer(
+    'backend/database/conversation_tombstones.py::hide_row': _writer(
         BUMP,
-        'Sets deleted=True on any row (and status=completed if processing) with no in_progress fence (conversation_tombstones.py:143-148)',
+        'Sets deleted=True (and status=completed if processing) on any row with no in_progress fence, inside the accept_deletion or record_deletion transaction',
+        (
+            'backend/database/conversation_tombstones.py::accept_deletion',
+            'backend/database/conversation_tombstones.py::record_deletion',
+        ),
     ),
     'backend/database/conversations.py::claim_conversation_status': _writer(
         BUMP,
@@ -242,9 +270,14 @@ INVENTORY: dict[str, Writer] = {
         BUMP,
         'Hard-deletes the row with no status check (conversations.py:3689)',
     ),
-    'backend/database/conversations.py::delete_pipeline_ledger_row': _writer(
+    'backend/database/merged_sources.py::_claim_one': _writer(
         NOT_LIVE,
-        'Deletes users/{uid}/pipeline_ledger/{cid}, not the conversation (conversations.py:3667)',
+        "Writes a source's deletion mark and its later erasures, never a conversation row. 'deleted' is a default for a row it reads.",
+    ),
+    'backend/database/go_conversation_purge.py::delete_document': _writer(
+        BUMP,
+        'Commits the hard delete alongside the Go purge notice under the caller’s user-delete epoch.',
+        'backend/database/conversations.py::delete_conversation',
     ),
     'backend/database/conversations.py::get_public_shared_conversation_bounded': _writer(
         NOT_LIVE,
@@ -294,6 +327,10 @@ INVENTORY: dict[str, Writer] = {
         BUMP,
         "Sets 'status':'processing' (:1106, tx.update :1112) or failure_patch status completed (:1096). Txn never checks current status (:1076), so an in_progress row is not excluded",
     ),
+    'backend/database/conversations_v3_processing.py::settle_processing': _writer(
+        NOT_LIVE,
+        "Sets 'status':'completed' only for a skipped pass that names its content, on a discarded row (settle_deleted_text). That row is a card that stands on recordings, never the socket's row",
+    ),
     'backend/database/conversations_v3_processing.py::store_summary': _writer(
         BUMP,
         "Open_lock sets 'status':'completed' (:276) when v3_unlocked (:273,:282). Non-live path allows status in_progress (:287 settled check). Live path writes only LIVE_SUMMARY_FIELD (:261)",
@@ -305,10 +342,6 @@ INVENTORY: dict[str, Writer] = {
     'backend/database/conversations_v3_rederive.py::undo_live_rederive': _writer(
         BUMP,
         'Sets deleted/discarded on created rows (:592) and tx.set restores full prior rows (:601). No status fence, so a row could be in_progress. One txn covers SEVERAL cids (ids)',
-    ),
-    'backend/database/daily_summaries.py::set_daily_summary_generation_status': _writer(
-        NOT_LIVE,
-        '(1) writes users/{uid}/daily_summary_generation/{date} (daily_summaries.py:362)',
     ),
     'backend/database/frame_requests.py::attach_frame_request_to_conversation': _writer(
         NOT_LIVE,
@@ -333,6 +366,18 @@ INVENTORY: dict[str, Writer] = {
     'backend/database/import_jobs.py::cancel_import_job_if_active': _writer(
         NOT_LIVE,
         '(1) import_jobs/{job_id} doc (import_jobs.py:51,59)',
+    ),
+    'backend/database/import_jobs.py::claim_import_job_for_processing': _writer(
+        NOT_LIVE,
+        '(1) import_jobs/{job_id} doc, never conversations (import_jobs.py)',
+    ),
+    'backend/database/import_jobs.py::reap_stale_import_job_if_stale': _writer(
+        NOT_LIVE,
+        '(1) import_jobs/{job_id} doc, never conversations (import_jobs.py)',
+    ),
+    'backend/database/listen_batch_reconnect.py::answer_handover': _writer(
+        BUMP,
+        "Holder answers a connection that asked for its recording: writes listen_batch_producer.handover on its own open row; the token, phase and lease stay",
     ),
     'backend/database/listen_batch_reconnect.py::claim': _writer(
         BUMP,
@@ -412,6 +457,14 @@ INVENTORY: dict[str, Writer] = {
         NOT_LIVE,
         "(2) deleted patch (:88) only applies to merge sources fenced status=='merging' (review_overlay_merge.py:73); without a merge job, expected={} (:44); donors fenced deleted (:80)",
     ),
+    'backend/database/mobile_late_marker.py::mark_pending': _writer(
+        NOT_LIVE,
+        'Updates only recording_sessions/{sid}.mobile_late_upload after an expired lease. No conversation write.',
+    ),
+    'backend/database/recording_sessions.py::_create_or_get_recording_session_txn': _writer(
+        NOT_LIVE,
+        "Marks 'deleted' only on its local copy of the row, for the answer to a reconnect. The transaction writes the session row and external_data, never 'deleted'",
+    ),
     'backend/database/recording_sessions.py::tombstone_and_delete_empty_conversation': _writer(
         BUMP,
         'Deletes an empty in_progress row (fenced status in_progress/processing :313; transaction.delete :375)',
@@ -428,6 +481,26 @@ INVENTORY: dict[str, Writer] = {
         NOT_LIVE,
         '(1) Redis migration_status:{uid} (redis_db.py:915)',
     ),
+    'backend/database/review_queue.py::_advance_legacy_scan_cursor': _writer(
+        NOT_LIVE,
+        'Sets or removes only the legacy review pagination cursor.',
+    ),
+    'backend/database/review_queue.py::expire_review_conflicts': _writer(
+        NOT_LIVE,
+        'Expires memory review queue entries only.',
+    ),
+    'backend/database/review_queue.py::resolve_review_conflict': _writer(
+        NOT_LIVE,
+        'Updates the resolution on the memory review queue document.',
+    ),
+    'backend/database/review_store.py::enqueue_review_proposal': _writer(
+        NOT_LIVE,
+        'Stores the proposal under the review_proposals collection.',
+    ),
+    'backend/database/review_store.py::finish_answer': _writer(
+        NOT_LIVE,
+        'Updates review answers, attention budget and proposal status only.',
+    ),
     'backend/database/review_memory_hygiene.py::record_change': _writer(
         NOT_LIVE,
         '(1) memory_items/review_changes docs (review_memory_hygiene.py:144,274,310,328)',
@@ -435,6 +508,10 @@ INVENTORY: dict[str, Writer] = {
     'backend/database/review_memory_hygiene.py::set_undone': _writer(
         NOT_LIVE,
         '(1) memory_items/review_changes docs (review_memory_hygiene.py:335,361,401,408)',
+    ),
+    'backend/database/server_batch_audio.py::close_missing_window': _writer(
+        BUMP,
+        'Sets the watched closed flag server_batch_audio_closed when finalization stops waiting for the first live window; the producer socket can still hold the row',
     ),
     'backend/database/server_batch_audio.py::close_server_batch_audio': _writer(
         BUMP,
@@ -461,17 +538,17 @@ INVENTORY: dict[str, Writer] = {
         'Status completed and discarded True (stuck_backfill.py:108-113) on a stuck row with no status fence beyond _fences (:47-83); likely in_progress. Txn fn; the only runner is close_noise',
         'backend/database/stuck_backfill.py::close_noise',
     ),
-    'backend/database/sync_dead_letters.py::confirm_dead_letter': _writer(
-        NOT_LIVE,
-        '(1) sync dead-letters doc (sync_dead_letters.py:68,158)',
-    ),
-    'backend/database/sync_dead_letters.py::record_dead_letter_pending': _writer(
-        NOT_LIVE,
-        '(1) sync dead-letters doc (sync_dead_letters.py:68,123)',
-    ),
     'backend/database/sync_jobs.py::create_sync_job': _writer(
         NOT_LIVE,
         '(1) Redis job JSON (sync_jobs.py:253)',
+    ),
+    'backend/database/shopify_prepaid_grants.py::claim_grant': _writer(
+        NOT_LIVE,
+        '(1) writes the shopify_prepaid_grants doc and users/{uid}.subscription_promo',
+    ),
+    'backend/database/shopify_prepaid_grants.py::revoke_grant': _writer(
+        NOT_LIVE,
+        '(1) writes the shopify_prepaid_grants doc and users/{uid}.subscription_promo',
     ),
     'backend/database/users.py::ensure_backend_onboarding_admission': _writer(
         NOT_LIVE,
@@ -481,10 +558,6 @@ INVENTORY: dict[str, Writer] = {
         NOT_LIVE,
         '(1) the users/{uid} doc (users.py:2527-2528)',
     ),
-    'backend/database/vector_db.py::upsert_memory_vector': _writer(
-        NOT_LIVE,
-        "The 'status' key is Pinecone memory-vector metadata (vector_db.py:494), upserted to Pinecone at :505. No Firestore conversation row is written.",
-    ),
     'backend/database/vector_db.py::upsert_memory_vectors_batch': _writer(
         NOT_LIVE,
         "The 'status' key is Pinecone metadata in a batch upsert (vector_db.py:547). No conversation row is written.",
@@ -493,13 +566,13 @@ INVENTORY: dict[str, Writer] = {
         NOT_LIVE,
         'Builds an HTTP response dict (action_items.py:89). Nothing is written.',
     ),
-    'backend/routers/action_items.py::delete_conversation_action_items': _writer(
+    'backend/routers/apps.py::create_app': _writer(
         NOT_LIVE,
-        "Deletes action_items docs (database/action_items.py:1071). 'status'/'deleted' appear only in a read guard (:1012) and the response (:1025).",
+        'Writes the review status through add_app_to_db to plugins_data/{app_id}, never to a conversation.',
     ),
-    'backend/routers/apps.py::refresh_app_manifest': _writer(
+    'backend/routers/conversations.py::_prepare_reprocess': _writer(
         NOT_LIVE,
-        "Writes the app doc (apps.py:1283 update_app_in_db). 'status' is in the response only.",
+        'The admission set is a ContextVar assignment. Processing persists through the lifecycle writer.',
     ),
     'backend/routers/conversations.py::delete_action_item': _writer(
         NOT_LIVE,
@@ -507,9 +580,10 @@ INVENTORY: dict[str, Writer] = {
     ),
     'backend/routers/conversations.py::delete_conversation': _writer(
         BUMP,
-        'Physically deletes the row (via conversations.py:2411 -> merge_conversations.py:1016 -> database/conversations.py:3689). The accept paths set deleted=True (conversation_tombstones.py:148). No status fence.',
+        'Physically deletes the row (via conversations.py:2411 -> merge_conversations.py:1016 -> database/conversations.py:3689). accept_deletion or record_deletion sets deleted=True first. No status fence.',
         (
             'backend/database/conversations.py::delete_conversation',
+            'backend/database/conversation_tombstones.py::record_deletion',
             'backend/database/conversation_tombstones.py::accept_deletion',
         ),
     ),
@@ -519,8 +593,11 @@ INVENTORY: dict[str, Writer] = {
     ),
     'backend/routers/developer.py::delete_conversation_endpoint': _writer(
         BUMP,
-        'Deletes the row through delete_conversation_and_frame_evidence (developer.py:2739 -> database/conversations.py:3689). There is no in_progress fence. record_deletion (:2730) writes only the tombstone.',
-        'backend/database/conversations.py::delete_conversation',
+        'Deletes the row through delete_conversation_and_frame_evidence (developer.py:2739 -> database/conversations.py:3689). There is no in_progress fence. record_deletion hides the row with its tombstone first.',
+        (
+            'backend/database/conversations.py::delete_conversation',
+            'backend/database/conversation_tombstones.py::record_deletion',
+        ),
     ),
     'backend/routers/enrichment.py::_deliver_task': _writer(
         NOT_LIVE,
@@ -534,7 +611,11 @@ INVENTORY: dict[str, Writer] = {
         NOT_LIVE,
         "A stub that only returns {'deleted_count': 0} (imports.py:421). Nothing is written.",
     ),
-    'backend/routers/payment.py::upgrade_subscription_endpoint': _writer(
+    'backend/routers/listen/transcripts.py::_stage_tail_rewrite': _writer(
+        NOT_LIVE,
+        'Deletes only a settled outbox repair marker. The source patch clears a pending timestamp on a completed conversation.',
+    ),
+    'backend/routers/payment.py::_change_plan': _writer(
         NOT_LIVE,
         "The 'status' dicts are Stripe data and responses. Its only conversation write is unlock_all_conversations, which sets is_locked=False (database/conversations.py:5697). It never sets a closed flag or status.",
     ),
@@ -550,9 +631,13 @@ INVENTORY: dict[str, Writer] = {
         NOT_LIVE,
         'The transaction writes only manual_speaker_assignments on the row (database/voice_profiles.py:449) plus the voice-profile state doc.',
     ),
-    'backend/routers/sync.py::run_sync_job': _writer(
+    'backend/utils/batch_pipeline/archive_followup.py::settle': _writer(
         NOT_LIVE,
-        "Writes sync_job docs (sync.py:2807 dispatch_mode) and sequencer leases. 'status' is only in job reads and JSONResponse bodies.",
+        'Writes archive delivery receipts and owner purge jobs only. Conversation and deletion evidence is read only.',
+    ),
+    'backend/utils/batch_pipeline/backlog_release_checks.py::next_piece': _writer(
+        NOT_LIVE,
+        "Writes only the batch pipeline's owner row, never a conversation: FIELD is 'backlog_release' in this module, the release's progress, not the listen producer map.",
     ),
     'backend/utils/batch_pipeline/intake.py::durable_status': _writer(
         NOT_LIVE,
@@ -574,10 +659,25 @@ INVENTORY: dict[str, Writer] = {
         NOT_LIVE,
         'A Redis rate key (demand_processing.py:324) and response dicts.',
     ),
-    'backend/utils/conversations/lifecycle.py::complete_orphan_batch_capture': _writer(
+    'backend/utils/conversations/historical_batch.py::stamp_batch': _writer(
+        NOT_LIVE,
+        'A pure in-memory row mutator with no I/O, applied to batch projection rows. It sets only historical-tier enrichment fields (processing_tier, terminal_no_derived_effects, summary_*, idle_backlog, deferred, structured title), never status, deleted, closed or the producer token',
+    ),
+    'backend/database/record_retry_partial.py::prepare': _writer(
         BUMP,
-        "A transaction helper that sets an in_progress row to status=completed (lifecycle.py:420-447). It requires status=='in_progress' (:421).",
-        'backend/utils/batch_pipeline/record_orphan_repair.py::apply_repair',
+        'Claims a stale active producer before staging the first WAL bundle.',
+    ),
+    'backend/utils/conversations/lifecycle.py::_finish_registered_capture': _writer(
+        BUMP,
+        'Both guarded registration transactions retire an in_progress capture and publish its Home state.',
+        (
+            'backend/utils/batch_pipeline/record_orphan_repair.py::apply_repair',
+            'backend/utils/batch_pipeline/record_retry_partial.py::commit',
+        ),
+    ),
+    'backend/utils/conversations/media_disclosure.py::visible_cards': _writer(
+        NOT_LIVE,
+        "A reader. It performs no Firestore write: 'is_locked' is set on the view that it returns, and the updates are of local sets.",
     ),
     'backend/utils/conversations/paid_lock_recovery.py::PaidLockRecovery.heal': _writer(
         NOT_LIVE,
@@ -593,9 +693,9 @@ INVENTORY: dict[str, Writer] = {
         'A pure builder, but its donor patch sets deleted and discarded to True (smart_merge_policy.py:617-621). Committed in a transaction that has no in_progress fence on the donor. The survivor patch has no watched keys.',
         'backend/database/smart_merge.py::absorb_conversation',
     ),
-    'backend/utils/conversations/typesense_index.py::delete_conversation_index_doc': _writer(
+    'backend/utils/conversations/typesense_index.py::_delete_index_entry': _writer(
         NOT_LIVE,
-        'Deletes a Typesense search doc (typesense_index.py:335).',
+        'Deletes a Typesense search doc, never a Firestore row.',
     ),
     'backend/utils/conversations/typesense_index.py::purge_user_conversation_index': _writer(
         NOT_LIVE,
@@ -657,10 +757,6 @@ INVENTORY: dict[str, Writer] = {
         NOT_LIVE,
         'The memory-item promotion status (legacy_backfill.py:928).',
     ),
-    'backend/utils/memory_ingestion/export_runner.py::run_export': _writer(
-        NOT_LIVE,
-        'Writes local JSON manifest and shard files (export_runner.py:90).',
-    ),
     'backend/utils/observability/owner_recognition_diagnostics.py::observe_resolver': _writer(
         NOT_LIVE,
         "The 'status' key is in an in-memory diagnostics row (owner_recognition_diagnostics.py:281).",
@@ -686,17 +782,58 @@ INVENTORY: dict[str, Writer] = {
         'A transaction body that writes donor redirects with deleted and discarded True (assignment.py:1583-1588, applied :1764-1768). Targets can be in_progress live rows (:475,:1094).',
         'backend/database/conversations.py::assign_sync_conversation',
     ),
+    'backend/utils/sync/assignment_policy.py::apply_idle_contribution': _writer(
+        BUMP,
+        'Sets deferred in the assignment payload. The sync assignment transaction bumps the canonical conversation epoch.',
+        'backend/database/conversations.py::assign_sync_conversation',
+    ),
     'backend/utils/sync/owner_cancel_legacy.py::_fence': _writer(
         NOT_LIVE,
         "Owner cancel of a held legacy sync upload: writes cap holds, the hold summary and the sync_content_ledger doc whose 'status' it sets (owner_cancel_legacy.py:120-146). No conversation row is written.",
     ),
-    'backend/utils/sync/pipeline.py::_reprocess_conversation_after_update': _writer(
+    'backend/utils/sync/processing_hold.py::settlement_patch': _writer(
         NOT_LIVE,
-        "Duplicate of enrich_conversation. 'discarded' goes only into PROCESS_CONTEXT (pipeline.py:1110,1200). Rule-discard requires status=='completed' (:1178). The process_conversation call at :1256 is covered by persist_processing_result_with_lifecycle.",
+        'Builds the hold and custody patch in memory. The held source and its wake are written by the caller.',
     ),
-    'backend/utils/sync/pipeline.py::run_full_pipeline_background_async': _writer(
+    'backend/utils/sync/legacy_segment_core.py::_reprocess_conversation_after_update': _writer(
         NOT_LIVE,
-        "'is_locked' appears only in a capture_partition argument (pipeline.py:2934). Row writes are delegated to process_segment (:3425), which goes through sync assignment.",
+        "Duplicate of enrich_conversation. 'discarded' goes only into PROCESS_CONTEXT. Rule-discard requires status=='completed'. The process_conversation call is covered by persist_processing_result_with_lifecycle.",
+    ),
+    'backend/database/llm_gateway_accounting.py::record_selfheal_pilot_cost': _writer(
+        NOT_LIVE,
+        'Writes cost totals to the selfheal_pilot_runs ledger and its cohort-row documents, never to users/{uid}/conversations.',
+    ),
+    'backend/database/llm_gateway_accounting.py::halt_selfheal_pilot_cost_meter': _writer(
+        NOT_LIVE,
+        'Halts only the selfheal_pilot_runs ledger document; no conversation row is written.',
+    ),
+    'backend/services/selfheal_pilot.py::acquire_scan': _writer(
+        NOT_LIVE,
+        'Writes scan phase and lease state only to selfheal_pilot_runs, not to conversation rows.',
+    ),
+    'backend/services/selfheal_pilot.py::confirm_admission': _writer(
+        NOT_LIVE,
+        'Writes admission status to the selfheal_pilot_runs cohort manifest, not to a conversation row.',
+    ),
+    'backend/services/selfheal_pilot.py::record_result': _writer(
+        NOT_LIVE,
+        'Writes recovery outcome and Home readback to the selfheal_pilot_runs cohort manifest and run document.',
+    ),
+    'backend/services/selfheal_pilot.py::refuse_candidate': _writer(
+        NOT_LIVE,
+        'Writes refusal status and histogram only to the selfheal_pilot_runs cohort manifest and run document.',
+    ),
+    'backend/services/selfheal_pilot.py::settle_admission_refusal': _writer(
+        NOT_LIVE,
+        'Releases pilot budget and writes refusal status only in selfheal_pilot_runs.',
+    ),
+    'backend/services/selfheal_pilot.py::try_reserve_admission': _writer(
+        NOT_LIVE,
+        'Reserves pilot budget in selfheal_pilot_runs and the cohort manifest, not on the conversation row.',
+    ),
+    'backend/services/selfheal_pilot.py::write_prepared_cohort': _writer(
+        NOT_LIVE,
+        'Creates the immutable selfheal_pilot_runs cohort manifest and ready-state record.',
     ),
 }
 
@@ -789,9 +926,18 @@ def _calls_bump(unit: ast.AST) -> bool:
 def candidates(source: str, relative_path: str) -> dict[str, ast.AST]:
     if relative_path == EPOCH_MODULE or not any(marker in source for marker in CONVERSATION_MODULE_MARKERS):
         return {}
-    tree = ast.parse(source, filename=relative_path)
-    helpers = {node.name: node for node in tree.body if isinstance(node, ast.FunctionDef)}
-    return {f'{relative_path}::{name}': unit for name, unit in _units(tree) if _candidate(unit, helpers)}
+    return _tree_candidates(ast.parse(source, filename=relative_path), source, relative_path)
+
+
+def _tree_candidates(tree: ast.Module, source: str, relative_path: str) -> dict[str, ast.AST]:
+    lines = source.splitlines()
+    helpers: dict[str, ast.AST] = {node.name: node for node in tree.body if isinstance(node, ast.FunctionDef)}
+    found = {}
+    for name, unit in _units(tree):
+        start = min([unit.lineno, *(decorator.lineno for decorator in unit.decorator_list)])
+        if WRITE_CALL.search('\n'.join(lines[start - 1 : unit.end_lineno])) and _candidate(unit, helpers):
+            found[f'{relative_path}::{name}'] = unit
+    return found
 
 
 def all_units(paths: list[Path]) -> dict[str, ast.AST]:
@@ -826,18 +972,29 @@ def violations(found: dict[str, ast.AST], units: dict[str, ast.AST], inventory: 
 
 
 def source_files() -> list[Path]:
-    files: list[Path] = []
+    files: list[Path] = [REPO_ROOT / 'backend/scripts/repair_live_archive.py']
     for root in SOURCE_ROOTS:
         files.extend((REPO_ROOT / root).rglob('*.py'))
     return sorted(path for path in files if '__pycache__' not in path.parts)
 
 
 def scan() -> tuple[dict[str, ast.AST], dict[str, ast.AST]]:
-    paths = source_files()
+    """Parse each source file once, and only a file that can hold a candidate (a
+    conversation marker and a write call) or a bump owner (a bump helper's name)."""
     found: dict[str, ast.AST] = {}
-    for path in paths:
-        found.update(candidates(path.read_text(encoding='utf-8'), path.relative_to(REPO_ROOT).as_posix()))
-    return found, all_units(paths)
+    units: dict[str, ast.AST] = {}
+    for path in source_files():
+        relative = path.relative_to(REPO_ROOT).as_posix()
+        source = path.read_text(encoding='utf-8')
+        if not any(marker in source for marker in CONVERSATION_MODULE_MARKERS):
+            continue
+        if not WRITE_CALL.search(source) and not any(helper in source for helper in BUMP_HELPERS):
+            continue
+        tree = ast.parse(source, filename=relative)
+        units.update({f'{relative}::{name}': unit for name, unit in _units(tree)})
+        if relative != EPOCH_MODULE:
+            found.update(_tree_candidates(tree, source, relative))
+    return found, units
 
 
 def main() -> int:

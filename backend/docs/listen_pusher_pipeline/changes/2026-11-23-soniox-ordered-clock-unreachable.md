@@ -35,4 +35,4 @@ each finalize would become unplaceable.
    `omi_soniox_wire_ledger_controls_total` mismatch rate as the metric that must stay clean, an owner and a date.
 
 See [the pipeline contract](../../listen_pusher_pipeline.mdx) (`SONIOX_ORDERED_FINALIZE`),
-[the Soniox v6 note](2026-11-10-soniox-v6.md) and [the generated flag registry](../../feature-flag-registry.md).
+the Soniox v6 change (a pruned note; see git history) and [the generated flag registry](../../feature-flag-registry.md).

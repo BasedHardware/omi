@@ -1,0 +1,71 @@
+{
+  "schema": "parity-case/v1",
+  "unit": "review",
+  "id": "review-changes-deletion-marker",
+  "rules": [
+    "review.changes.deletion_fence"
+  ],
+  "given": {
+    "clock": "2026-12-11T08:00:00Z",
+    "id_seed": 32,
+    "firestore": {
+      "account_deletions/uid-test-review-a2": {
+        "fields": {
+          "wipe_status": {
+            "stringValue": "deleting"
+          }
+        }
+      },
+      "users/uid-test-review-a2/review_changes/20f2d143a361da828e983819bebed8bcb00dcadd008a5f322f0ef53c8026bfb4": {
+        "fields": {
+          "created_at": {
+            "timestampValue": "2026-12-11T07:00:00Z"
+          },
+          "change": {
+            "mapValue": {
+              "fields": {
+                "change_id": {
+                  "stringValue": "draft-fenced"
+                },
+                "created_at": {
+                  "timestampValue": "2026-12-11T07:00:00Z"
+                },
+                "kind": {
+                  "stringValue": "title_conversation"
+                },
+                "title": {
+                  "stringValue": "Synthetic title edit"
+                },
+                "edit_kind": {
+                  "stringValue": "title"
+                },
+                "before": {
+                  "stringValue": "R\u00e9sum\u00e9"
+                },
+                "after": {
+                  "stringValue": "Recap"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "redis": {},
+    "providers": []
+  },
+  "when": {
+    "method": "GET",
+    "path": "/v1/review/changes",
+    "query": [],
+    "headers": [
+      [
+        "authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-review-a2"
+      ]
+    ],
+    "json": null
+  },
+  "normalize": [],
+  "then": null
+}

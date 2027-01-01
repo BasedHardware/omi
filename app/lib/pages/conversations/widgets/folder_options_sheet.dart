@@ -63,8 +63,9 @@ class _FolderContextMenu extends StatelessWidget {
           // Fire and forget - don't wait
           folderProvider.deleteFolder(folder.id, moveToFolderId: moveToFolderId).then((success) {
             if (success) {
-              // Refresh conversations to show updated folder contents
-              conversationProvider.filterByFolder(moveToFolderId);
+              // Reload Home under its own filters. Folders are browsed in Search, so a folder
+              // filter set here would hide the other conversations with no control to clear it.
+              conversationProvider.fetchConversations();
             } else {
               if (navigatorContext.mounted) OmiFeedback.error(navigatorContext, l10n.failedToDeleteFolder);
             }
@@ -90,8 +91,10 @@ class _FolderContextMenu extends StatelessWidget {
               children: [
                 FaIcon(folderIconToFa(folder.icon), size: 18, color: folder.colorValue),
                 const SizedBox(width: 8),
-                Text(folder.name,
-                    style: OmiType.callout.copyWith(color: folder.colorValue, fontWeight: FontWeight.w600)),
+                Flexible(
+                  child: Text(folder.name,
+                      style: OmiType.callout.copyWith(color: folder.colorValue, fontWeight: FontWeight.w600)),
+                ),
               ],
             ),
           ),

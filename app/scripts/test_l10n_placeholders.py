@@ -81,5 +81,61 @@ class CheckCommandTest(unittest.TestCase):
         self.assertEqual(updated["da"]["title"], "Titel")
 
 
+class RemoteCopySeamTest(unittest.TestCase):
+    def _render(self) -> str:
+        english = {
+            "@@locale": "en",
+            "title": "Title",
+            "eta": "ETA: {time}",
+            "@eta": {"placeholders": {"time": {"type": "String"}}},
+            "items": "{count, plural, =1{1 item} other{{count} items}}",
+            "@items": {"placeholders": {"count": {"type": "int"}}},
+            "price": "Costs {amount}",
+            "@price": {"placeholders": {"amount": {"type": "double", "format": "compactCurrency"}}},
+            "since": "Since {day}",
+            "@since": {"placeholders": {"day": {"type": "DateTime"}}},
+        }
+        abstract = (
+            "abstract class AppLocalizations {\n"
+            "  String get title;\n\n"
+            "  String eta(String time);\n\n"
+            "  String items(int count);\n\n"
+            "  String price(double amount);\n\n"
+            "  String since(DateTime day);\n"
+            "}\n\n"
+            "class _AppLocalizationsDelegate {}\n"
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            arb_dir = Path(tmp)
+            (arb_dir / "app_en.arb").write_text(json.dumps(english), encoding="utf-8")
+            (arb_dir / "app_localizations.dart").write_text(abstract, encoding="utf-8")
+            for code, name in (("en", "En"), ("da", "Da")):
+                (arb_dir / f"app_localizations_{code}.dart").write_text(
+                    f"class AppLocalizations{name} extends AppLocalizations {{\n}}\n", encoding="utf-8"
+                )
+            return l10n.render_remote_copy(arb_dir)
+
+    def test_plain_and_placeholder_messages_get_an_override(self) -> None:
+        seam = self._render()
+        self.assertIn("String get title => RemoteCopy.active?.text('title', localeName) ?? super.title;", seam)
+        self.assertIn(
+            "String eta(String time) => RemoteCopy.active?.format('eta', localeName, [time]) ?? super.eta(time);", seam
+        )
+        self.assertIn("plain: {'title'},", seam)
+        self.assertIn("placeholders: {'eta': ['time']},", seam)
+
+    def test_plural_formatted_and_typed_messages_keep_their_built_in_text(self) -> None:
+        seam = self._render()
+        self.assertIn("excluded: {'items', 'price', 'since'},", seam)
+        for key in ("items", "price", "since"):
+            self.assertNotIn(f"super.{key}(", seam)
+
+    def test_every_locale_class_is_wrapped(self) -> None:
+        seam = self._render()
+        self.assertIn("class _Da extends AppLocalizationsDa with RemoteCopyOverrides {}", seam)
+        self.assertIn("'en' => _En(),", seam)
+        self.assertIn("_ => lookupAppLocalizations(locale),", seam)
+
+
 if __name__ == "__main__":
     unittest.main()

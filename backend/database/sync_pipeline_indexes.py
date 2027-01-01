@@ -33,11 +33,9 @@ _BATCH_PIPELINE_INDEXES = tuple(
                 for field in ('owner_key', 'merge_pending', 'fresh_capture', 'state', 'capture_at', 'segment_id')
             ),
         ),
-        ('recovery', (_asc('owner_id'), _asc('recovery_state'))),
         ('lease', (_asc('state'), _asc('lease_until'))),
         ('retry', (_asc('state'), _asc('available_at'))),
         ('predecessor', (_asc('next'), _asc('state'))),
-        ('ready_age', (_asc('priority'), _asc('state'), _asc('enqueued_at'))),
         ('retry_age', (_asc('priority'), _asc('retry_started_at'))),
         ('pending_age', (_asc('priority'), _asc('merge_pending'), _asc('enqueued_at'))),
     )
@@ -78,11 +76,23 @@ _BATCH_CONTROL_INDEXES = tuple(
         ),
     )
     for namespace in ('batch_pipeline_prod', 'batch_pipeline_dev')
-    for priority in (0, 1, 2)
+    for priority in (0, 1, 2, 3)
     for pool in ('batch', 'live')
 )
 
 SYNC_PIPELINE_INDEX_REQUIREMENTS = (
+    FirestoreIndexRequirement(
+        'recording_part_jobs_group_state_review',
+        'recording_part_jobs',
+        'COLLECTION_GROUP',
+        (_asc('state'), _asc('review_at'), _asc('__name__')),
+    ),
+    FirestoreIndexRequirement(
+        'shared_originals_by_owner',
+        'session_audio_purge_jobs',
+        'COLLECTION',
+        (_asc('last_outcome'), _asc('original_owner'), _asc('__name__')),
+    ),
     FirestoreIndexRequirement(
         'sync_backfill_pending_uid_sort',
         'sync_backfill_pending',

@@ -22,6 +22,7 @@ class AgentCardGate {
   static AgentCardGate instance = AgentCardGate();
 
   static String dismissedKey(String uid) => 'agentCard/v1/dismissed/$uid';
+  static String dismissedAtKey(String uid) => 'agentCard/v1/dismissedAt/$uid';
   static String connectedKey(String uid) => 'agentCard/v1/connected/$uid';
   static String shownDayKey(String uid) => 'agentCard/v1/shownDay/$uid';
   static String aiToolsKey(String uid) => 'onboarding/aiTools/v1/$uid';
@@ -37,7 +38,18 @@ class AgentCardGate {
   Future<bool>? _connectionCheck;
   String? _checkedUid;
 
+  /// Days after which a dismissed card may come back, from the card's rule. Null keeps a dismissal final.
+  int? quietDaysAfterDismiss;
+
   String get _uid => SharedPreferencesUtil().uid;
+
+  bool _dismissed(String uid) {
+    final prefs = SharedPreferencesUtil();
+    if (!prefs.getBool(dismissedKey(uid))) return false;
+    final quiet = quietDaysAfterDismiss;
+    final at = prefs.getInt(dismissedAtKey(uid));
+    return quiet == null || at == 0 || _now().millisecondsSinceEpoch - at < Duration(days: quiet).inMilliseconds;
+  }
 
   /// The tools the person picked in onboarding, or null when they never answered.
   Set<AiTool>? get aiTools {
@@ -64,7 +76,7 @@ class AgentCardGate {
     final uid = _uid;
     if (uid.isEmpty) return true;
     final prefs = SharedPreferencesUtil();
-    return prefs.getBool(dismissedKey(uid)) ||
+    return _dismissed(uid) ||
         prefs.getBool(connectedKey(uid)) ||
         prefs.getBool(_legacyPromptDoneKey(uid)) ||
         (aiTools?.contains(AiTool.none) ?? false);
@@ -72,7 +84,9 @@ class AgentCardGate {
 
   void dismiss() {
     final uid = _uid;
-    if (uid.isNotEmpty) SharedPreferencesUtil().saveBool(dismissedKey(uid), true);
+    if (uid.isEmpty) return;
+    SharedPreferencesUtil().saveBool(dismissedKey(uid), true);
+    SharedPreferencesUtil().saveInt(dismissedAtKey(uid), _now().millisecondsSinceEpoch);
   }
 
   void _markConnected() {
@@ -100,6 +114,19 @@ class AgentCardGate {
         return false;
       }
     }();
+  }
+
+  /// A first-run user sees the examples in onboarding before Home can offer the same setup.
+  void deferAfterOnboarding() {
+    final uid = _uid;
+    if (uid.isEmpty) return;
+    SharedPreferencesUtil()
+        .saveInt('agentCard/v1/eligibleAt/$uid', _now().add(const Duration(days: 1)).millisecondsSinceEpoch);
+  }
+
+  Duration get timeUntilEligible {
+    final eligibleAt = SharedPreferencesUtil().getInt('agentCard/v1/eligibleAt/$_uid');
+    return Duration(milliseconds: eligibleAt - _now().millisecondsSinceEpoch);
   }
 
   /// Checks the connection again: after Connect an Agent closes, wherever it was opened from.

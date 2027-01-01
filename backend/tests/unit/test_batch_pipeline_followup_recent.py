@@ -84,8 +84,8 @@ class Rig:
         async def run(segment, *, source='discovered'):
             self.started.append((segment, source))
             await self.release.wait()
-            if source == RECENT:
-                read.settle(segment, self.outcomes.get(segment, 'incomplete'))
+            # As the real attempt wrapper does: every attempt's end reaches the read, whatever queue ran it.
+            read.settle(segment, self.outcomes.get(segment, 'incomplete'))
 
         self.followups.run = run
 
@@ -230,7 +230,7 @@ async def test_a_lap_longer_than_a_pass_resumes_and_then_starts_again(monkeypatc
 
 
 @pytest.mark.asyncio
-async def test_only_a_broken_attempt_is_offered_again_and_at_most_three_times(monkeypatch):
+async def test_only_a_broken_attempt_is_offered_again_and_only_up_to_the_offer_limit(monkeypatch):
     rule(monkeypatch)
     rig = Rig(monkeypatch, rows_aged(500, 400, 200))
     rig.outcomes.update(age00500='retry', age00400='timeout', age00200='blocked')
@@ -248,7 +248,7 @@ async def test_only_a_broken_attempt_is_offered_again_and_at_most_three_times(mo
 @pytest.mark.asyncio
 async def test_a_row_another_process_holds_is_offered_again_once_a_dead_holders_claim_has_expired(monkeypatch):
     """A process killed inside an attempt leaves its claim behind for up to the lease. The read comes
-    back half a lease later and again a whole lease after its first offer, and then stops."""
+    back half a lease later, again a whole lease after its first offer, once more as a spare, and then stops."""
     rule(monkeypatch)
     rig = Rig(monkeypatch, rows_aged(100))
     rig.outcomes['age00100'] = 'claim_busy'
@@ -264,6 +264,59 @@ async def test_a_row_another_process_holds_is_offered_again_once_a_dead_holders_
     assert offered_at[1] - offered_at[0] >= CLAIM_BUSY_REOFFER_SECONDS
     assert offered_at[2] - offered_at[0] >= LEASE_SECONDS  # past any claim that was held at the first offer
     assert offered_at[2] - offered_at[0] < LEASE_SECONDS + 3 * RECENT_READ_SPACING_SECONDS
+    assert RECENT_OFFERS_PER_ROW == 4  # the offer past the lease, and one spare behind it
+
+
+@pytest.mark.asyncio
+async def test_a_row_another_queue_ran_is_offered_again_when_that_attempt_met_a_claim(monkeypatch):
+    """Found by the whole-chain study (leader killed inside an attempt, pushes on): the read met the row
+    while a pushed attempt of this process held it, that attempt met the dead process's claim, and the
+    read, which had marked the row offered, never came back. The attempt wrapper is the real one."""
+    rule(monkeypatch)
+    rig = Rig(monkeypatch, rows_aged(100))
+    del rig.followups.run  # the real attempt wrapper, with the row's own run stubbed below
+    gate, ended = asyncio.Event(), ['claim_busy', 'incomplete']
+
+    async def attempt(segment):
+        await gate.wait()
+        return ended.pop(0)
+
+    rig.followups._run = attempt
+    by_source = lambda outcome, source: counted(projection_followup.OUTCOMES_BY_SOURCE, outcome, source)
+    busy, closed = by_source('claim_busy', 'targeted'), by_source('incomplete', RECENT)
+    queued = counted(recent.ROWS, 'queued')
+    await rig.pass_(['age00100'], discover=False, recent=False)  # a push names the row; its attempt starts
+    await rig.pass_()  # the read meets the row while that attempt holds it
+    assert counted(recent.ROWS, 'queued') == queued + 1 and not rig.followups.recent_pending
+    gate.set()
+    for _ in range(int(CLAIM_BUSY_REOFFER_SECONDS / RECENT_READ_SPACING_SECONDS) + 3):
+        for _ in range(20):
+            await asyncio.sleep(0)
+        if by_source('incomplete', RECENT) > closed:
+            break
+        rig.tick()
+        await rig.pass_()
+    assert by_source('claim_busy', 'targeted') == busy + 1
+    assert by_source('incomplete', RECENT) == closed + 1  # the read came back for it, half a lease later
+    assert rig.mono[0] - 5_000.0 >= CLAIM_BUSY_REOFFER_SECONDS
+
+
+@pytest.mark.asyncio
+async def test_a_row_that_left_the_recent_queue_for_a_wake_is_offered_again_only_if_the_wake_broke(monkeypatch):
+    rule(monkeypatch)
+    rig = Rig(monkeypatch, rows_aged(*range(100, 108)))
+    await rig.pass_()  # four start, four wait in the recent queue
+    busy, fine = list(rig.followups.recent_pending)[:2]
+    rig.outcomes[busy] = 'claim_busy'
+    await rig.pass_([busy, fine], discover=False, recent=False)  # a wake names two of the waiting rows
+    await rig.drain()
+    assert dict(rig.started)[busy] == 'targeted' and dict(rig.started)[fine] == 'targeted'
+    rig.outcomes.clear()
+    for _ in range(int(CLAIM_BUSY_REOFFER_SECONDS / RECENT_READ_SPACING_SECONDS) + 3):
+        rig.tick()
+        await rig.pass_()
+        await rig.drain()
+    assert rig.recent_started().count(busy) == 1 and fine not in rig.recent_started()
 
 
 @pytest.mark.asyncio
@@ -644,3 +697,151 @@ async def test_a_request_pass_on_the_leader_never_asks_for_the_read(monkeypatch)
     await service.reconcile_async(run_held_expiry=False)  # POST /reconcile: the scheduler runs, the read does not
     assert projector.start_followups.await_count == 2
     assert projector.start_followups.await_args.kwargs == {}
+
+
+def test_slow_reconcile_refreshes_recent_lead_at_end_when_lease_still_held(monkeypatch):
+    monkeypatch.delenv('BATCH_PIPELINE_LEADER_LEASE_ENABLED', raising=False)
+    clock = [100.0]
+    held = [True]
+    lease_ = SimpleNamespace(is_current_holder=lambda: held[0], acquire=lambda: held[0])
+    projector = Mock()
+
+    def slow_sweep():
+        # Maintenance + sweep took longer than LEAD_FRESH_SECONDS while sibling loops kept the lease alive.
+        clock[0] += recent.LEAD_FRESH_SECONDS + 100.0
+
+    projector.sweep = Mock(side_effect=slow_sweep)
+    service = Serving(MemoryStore(), projector=projector, leader=lease_, legacy_metrics_leader=lease_)
+    service.recent_lead._monotonic = lambda: clock[0]
+
+    service.reconcile(periodic=True, run_held_expiry=False)
+    assert service.recent_lead.current() is True
+
+    # If the lease lapsed before reconcile finished, the end-of-pass note clears leadership.
+    def lapse_during_sweep():
+        clock[0] += recent.LEAD_FRESH_SECONDS + 10.0
+        held[0] = False
+
+    projector.sweep = Mock(side_effect=lapse_during_sweep)
+    held[0] = True
+    service.reconcile(periodic=True, run_held_expiry=False)
+    assert service.recent_lead.current() is False
+
+
+def test_fresh_guard_and_allowance_hold_ticks_keep_recent_lead_fresh(monkeypatch):
+    monkeypatch.delenv('BATCH_PIPELINE_LEADER_LEASE_ENABLED', raising=False)
+    clock = [50.0]
+    held = [True]
+    lease_ = SimpleNamespace(is_current_holder=lambda: held[0], acquire=lambda: held[0])
+    metrics = SimpleNamespace(fresh_guard=SimpleNamespace(refresh=Mock(), deactivate=Mock()))
+    service = Serving(MemoryStore(), metrics=metrics, projector=Mock(), leader=lease_, legacy_metrics_leader=lease_)
+    service.recent_lead._monotonic = lambda: clock[0]
+
+    assert service.refresh_serving_fresh_guard() is True
+    assert service.recent_lead.current() is True
+
+    clock[0] += recent.LEAD_FRESH_SECONDS + 5.0
+    assert service.recent_lead.current() is False
+    # Next fresh-guard tick refreshes recent_lead without waiting for reconcile().
+    assert service.refresh_serving_fresh_guard() is True
+    assert service.recent_lead.current() is True
+
+    # Losing leadership on fresh-guard tick clears recent_lead immediately.
+    held[0] = False
+    assert service.refresh_serving_fresh_guard() is False
+    assert service.recent_lead.current() is False
+
+    # Allowance-hold tick also updates recent_lead on the same lease.
+    held[0] = True
+    service.allowance_hold_due = float('inf')  # skip Firestore owner batch; test lease refresh only
+    assert service.tick_allowance_holds() == 0
+    assert service.recent_lead.current() is True
+
+
+@pytest.mark.asyncio
+async def test_tick_followup_recent_runs_on_leader_and_counts_follower_without_reconcile(monkeypatch):
+    monkeypatch.delenv('BATCH_PIPELINE_LEADER_LEASE_ENABLED', raising=False)
+    rule(monkeypatch, on=False)
+    rig = Rig(monkeypatch, rows_aged(300), leads=False)
+    rig.followups.projector.followups = rig.followups
+    held = [False]
+    lease_ = SimpleNamespace(is_current_holder=lambda: held[0], acquire=lambda: held[0])
+    service = Serving(MemoryStore(), projector=rig.followups.projector, leader=lease_, legacy_metrics_leader=lease_)
+    service.recent_lead = rig.lead
+    rig.followups.recent.lead = rig.lead
+
+    # Rule off: does nothing, counts neither read nor follower.
+    reads_before = counted(recent.READS, 'read')
+    followers_before = counted(recent.READS, 'follower')
+    await service.tick_followup_recent()
+    assert counted(recent.READS, 'read') == reads_before
+    assert counted(recent.READS, 'follower') == followers_before
+
+    # Rule on, follower: counts follower and makes zero Firestore reads.
+    rule(monkeypatch, on=True)
+    await service.tick_followup_recent()
+    assert counted(recent.READS, 'follower') == followers_before + 1
+    assert counted(recent.READS, 'read') == reads_before
+    assert rig.pages_read() == []
+
+    # Rule on, leader (via held lease even without reconcile running): reads recent window.
+    held[0] = True
+    await service.tick_followup_recent()
+    for _ in range(5):
+        await asyncio.sleep(0)
+    assert counted(recent.READS, 'read') == reads_before + 1
+    assert rig.recent_started() == ['age00300']
+    await rig.drain()
+
+    # Turning the rule back off resets the leader's in-memory recent state.
+    assert rig.followups.recent.led is True
+    rule(monkeypatch, on=False)
+    await service.tick_followup_recent()
+    assert rig.followups.recent.led is False
+
+
+@pytest.mark.asyncio
+async def test_concurrent_offer_recent_calls_do_not_overlap_reads(monkeypatch):
+    rule(monkeypatch, on=True)
+    rig = Rig(monkeypatch, rows_aged(300))
+    entered = asyncio.Event()
+    proceed = asyncio.Event()
+    calls = 0
+
+    async def slow_read(blocking):
+        nonlocal calls
+        calls += 1
+        entered.set()
+        await proceed.wait()
+        return ['age00300']
+
+    rig.followups.recent.read = slow_read
+    # Even if enough time elapsed for due() to return True again, the in-flight guard blocks overlap.
+    rig.followups.recent.due = lambda: True
+    first = asyncio.create_task(rig.followups.offer_recent(True))
+    await entered.wait()
+    await rig.followups.offer_recent(True)
+    assert calls == 1
+    proceed.set()
+    await first
+    assert calls == 1
+    await rig.drain()
+
+
+@pytest.mark.asyncio
+async def test_supervise_followup_recent_ticks_and_stops_cleanly(monkeypatch):
+    from utils.batch_pipeline import serving
+
+    monkeypatch.setenv('OMI_ENV_STAGE', 'dev')
+    stop = asyncio.Event()
+    ticked = asyncio.Event()
+
+    async def tick():
+        ticked.set()
+        stop.set()
+
+    service = SimpleNamespace(tick_followup_recent=tick)
+    monkeypatch.setattr(serving, 'serving_for_stage', lambda _: service)
+    monkeypatch.setattr(serving, 'serving_tick_seconds', lambda: 0.01)
+    await asyncio.wait_for(serving._supervise_followup_recent(stop), timeout=5)
+    assert ticked.is_set()

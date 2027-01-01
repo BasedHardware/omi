@@ -178,7 +178,7 @@ def test_end_schedules_two_early_retry_wakes_only_with_both_experiments(monkeypa
     # End's own experiment alone: the single immediate wake, as before.
     monkeypatch.setenv(reliability_experiments.ENV, 'end_open_conversation')
     assert manual_cuts.request_end('u', now=AT) is True
-    assert enqueue.call_args_list == [call('u', manual_end_id='cut-1')]
+    assert enqueue.call_args_list == [call('u', source='manual_end', manual_end_id='cut-1')]
 
     # This experiment alone records nothing: End's cut belongs to end_open_conversation.
     enqueue.reset_mock()
@@ -190,9 +190,9 @@ def test_end_schedules_two_early_retry_wakes_only_with_both_experiments(monkeypa
     monkeypatch.setenv(reliability_experiments.ENV, f'end_open_conversation,{EXPERIMENT}')
     assert manual_cuts.request_end('u', now=AT) is True
     assert enqueue.call_args_list == [
-        call('u', manual_end_id='cut-1'),
-        call('u', at=AT + timedelta(seconds=15), manual_end_id='cut-1:retry1'),
-        call('u', at=AT + timedelta(seconds=35), manual_end_id='cut-1:retry2'),
+        call('u', source='manual_end', manual_end_id='cut-1'),
+        call('u', source='manual_end_retry', at=AT + timedelta(seconds=15), manual_end_id='cut-1:retry1'),
+        call('u', source='manual_end_retry', at=AT + timedelta(seconds=35), manual_end_id='cut-1:retry2'),
     ]
 
 

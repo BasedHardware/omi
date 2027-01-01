@@ -182,3 +182,8 @@ def manage_subscription_url(environ: Optional[Mapping[str, str]] = None) -> str:
         'https://play.google.com/store/account/subscriptions'
         f'?sku={product_id(environ)}&package={package_name(environ)}'
     )
+
+
+def restore_hint_enabled() -> bool:
+    """Presentation and aggregate collection only. Never changes entitlement decisions."""
+    return os.getenv('ANDROID_PLAY_RESTORE_HINT', '1') == '1'

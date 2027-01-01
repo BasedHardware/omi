@@ -13,7 +13,9 @@ CHART = BACKEND / 'charts/batch-pipeline-worker'
 DEPLOY = BACKEND / 'deploy/record-seal-sweeper'
 
 
-def render(*args, namespace='prod-omi-backend'):
+def render(*args, namespace='prod-omi-backend', stage='prod'):
+    # One values file per stage, as the deploy workflow renders it; layering another
+    # stage over prod keeps prod-only settings such as firestoreDatabaseId.
     result = subprocess.run(
         [
             'helm',
@@ -23,7 +25,7 @@ def render(*args, namespace='prod-omi-backend'):
             '-n',
             namespace,
             '-f',
-            str(CHART / 'prod_omi_batch-pipeline-worker_values.yaml'),
+            str(CHART / f'{stage}_omi_batch-pipeline-worker_values.yaml'),
             '--set-string',
             'image.digest=sha256:' + 'a' * 64,
             *args,
@@ -51,7 +53,10 @@ def test_ship_on_cpu_cron_reuses_worker_identity_and_image():
     assert pod['containers'][0]['command'] == ['python', 'scripts/record_seal_sweep.py']
     assert pod['restartPolicy'] == 'Never' and pod['automountServiceAccountToken'] is True
     assert 'tolerations' not in pod and 'nodeSelector' not in pod
-    assert 'nvidia.com/gpu' not in json.dumps(pod['containers'][0]['resources'])
+    resources = pod['containers'][0]['resources']
+    assert 'nvidia.com/gpu' not in json.dumps(resources)
+    assert resources['requests']['cpu'] == '500m'
+    assert resources['limits']['cpu'] == '1'
     assert pod['securityContext']['runAsNonRoot']
     assert pod['containers'][0]['securityContext']['readOnlyRootFilesystem']
     env = {e['name']: e.get('value') for e in pod['containers'][0]['env']}

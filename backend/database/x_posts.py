@@ -15,8 +15,9 @@ from typing import Any, Dict, List, Optional, cast
 from google.cloud import firestore
 from google.cloud.firestore_v1 import FieldFilter
 
-from ._client import db
+from ._client import db, run_transactional
 from database.account_deletion_marker import account_deletion_blocks_user_work
+from database.conversation_effect_fence import require_account_not_erasing
 
 logger = logging.getLogger(__name__)
 
@@ -33,6 +34,19 @@ KIND_LIKE = 'like'
 
 def _posts_ref(uid: str) -> Any:
     return db.collection(users_collection).document(uid).collection(x_posts_collection)
+
+
+def _merge_posts(uid: str, rows: List[tuple[str, Dict[str, Any]]]) -> None:
+    """Merge every post in one commit, unless the account is being erased."""
+    coll = _posts_ref(uid)
+
+    @firestore.transactional
+    def merge(transaction):
+        require_account_not_erasing(transaction, db, uid)
+        for post_id, fields in rows:
+            transaction.set(coll.document(post_id), fields, merge=True)
+
+    run_transactional(db, merge, transient=True)
 
 
 def save_x_posts(uid: str, posts: List[Dict[str, Any]]) -> int:
@@ -58,7 +72,7 @@ def save_x_posts(uid: str, posts: List[Dict[str, Any]]) -> int:
             existing.add(str(snap.id))
 
     now = datetime.now(timezone.utc)
-    batch = db.batch()
+    rows: List[tuple[str, Dict[str, Any]]] = []
     new_count = 0
     for p in posts:
         pid = str(p.get('id')) if p.get('id') is not None else None
@@ -73,8 +87,8 @@ def save_x_posts(uid: str, posts: List[Dict[str, Any]]) -> int:
             # until every memory write for its extraction batch succeeds.
             doc['memory_extraction_status'] = MEMORY_EXTRACTION_PENDING
             new_count += 1
-        batch.set(coll.document(pid), doc, merge=True)
-    batch.commit()
+        rows.append((pid, doc))
+    _merge_posts(uid, rows)
     logger.info(f'save_x_posts uid={uid} received={len(posts)} new={new_count}')
     return new_count
 
@@ -107,18 +121,12 @@ def mark_memory_extraction_completed(uid: str, post_ids: List[str]) -> None:
     if not post_ids:
         return
     now = datetime.now(timezone.utc)
-    batch = db.batch()
-    for post_id in post_ids:
-        batch.set(
-            _posts_ref(uid).document(str(post_id)),
-            {
-                'memory_extraction_status': MEMORY_EXTRACTION_COMPLETED,
-                'memory_extracted_at': now,
-                'updated_at': now,
-            },
-            merge=True,
-        )
-    batch.commit()
+    done = {
+        'memory_extraction_status': MEMORY_EXTRACTION_COMPLETED,
+        'memory_extracted_at': now,
+        'updated_at': now,
+    }
+    _merge_posts(uid, [(str(post_id), done) for post_id in post_ids])
 
 
 def get_x_posts(uid: str, limit: int = 100, kind: Optional[str] = None) -> List[Dict[str, Any]]:

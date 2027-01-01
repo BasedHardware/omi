@@ -429,6 +429,8 @@ class LiveTranscriptMerge:
     capture_reasons: dict[str, str] = field(default_factory=dict)
     created_ids: set[str] = field(default_factory=set)
     capture_proofs: dict[str, CaptureWindowProof] = field(default_factory=dict)
+    # Inputs left after replay filtering, including words absorbed by a previous turn.
+    fresh_segments: list[dict] = field(default_factory=list)
 
     def with_segments(self, segments: list[dict]) -> 'LiveTranscriptMerge':
         return replace(self, segments=segments)
@@ -561,6 +563,7 @@ def merge_live_segments(
         {str(s.id): s.capture_window_reason for s in combined.joined if s.id},
         {str(s.id) for s in combined.segments if s.id and str(s.id) not in prior_ids},
         _kept_capture_proofs(combined.segments, result, capture_proofs, behind_tail=anchor != len(persisted) - 1),
+        fresh_segments=unique_fresh,
     )
 
 

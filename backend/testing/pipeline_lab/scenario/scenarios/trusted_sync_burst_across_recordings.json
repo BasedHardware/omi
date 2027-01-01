@@ -2,7 +2,8 @@
   "name": "trusted_sync_burst_across_recordings",
   "description": "Three individually published device recordings arrive in a short sync burst behind newer speech. Their recorded pauses are below the outline gap.",
   "env": {
-    "CONVERSATIONS_V3_SETTLE_OLDER_OWNERS": ""
+    "CONVERSATIONS_V3_SETTLE_OLDER_OWNERS": "",
+    "CONVERSATIONS_V3_SETTLE_OLDER_DEFAULT": "off"
   },
   "origins": [
     {

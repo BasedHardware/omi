@@ -4,8 +4,16 @@ from dataclasses import replace
 
 from google.cloud import firestore
 
+from config.batch_pipeline import projection_gone_target_head_enabled
 from config.batch_pipeline_source_reuse import racer_unsettled_ledger_enabled
-from database.batch_pipeline_source_reuse import current, SourceReuseUnavailable, TABLE, receipt_id
+from database.batch_pipeline_source_reuse import (
+    EMPTY_OUTCOMES,
+    CanonicalSourceUnavailable,
+    current,
+    SourceReuseUnavailable,
+    TABLE,
+    receipt_id,
+)
 from database.batch_pipeline_store import FirestoreTransaction
 from database.batch_pipeline_projection_protocol import ProjectionReplay
 from database.batch_pipeline_privacy import BatchPrivacyBlocked
@@ -14,7 +22,27 @@ from utils.observability.fallback import record_fallback
 from utils.batch_pipeline import source_reuse
 
 
-def project_alias(store, item, binding, now, *, policy):
+def racer_canonical(view, item, job, now, *, empty_evidence: bool | None = True):
+    """The canonical a racer (a job that computed its own result) may alias now, else None.
+
+    A racer with no transcript of its own may alias an equally empty canonical (#28140), only
+    with the terminal-empty evidence its own projection would require (``empty_evidence``).
+    """
+    return current(
+        view,
+        item,
+        now,
+        require_artifacts=False,
+        # A racer computed its own result; only its chain position waits on the
+        # canonical output, never on the canonical upload's other units (SCA-6158).
+        settled_ledger=not racer_unsettled_ledger_enabled(),
+        empty_racer=projection_gone_target_head_enabled() and (job.get('result') or {}).get('outcome') in EMPTY_OUTCOMES
+        # Silence projects with no evidence check; no_recoverable_speech needs its terminal evidence.
+        and (empty_evidence or (job.get('result') or {}).get('outcome') == 'silence'),
+    )
+
+
+def project_alias(store, item, binding, now, *, policy, empty_evidence: bool | None = True, record_wait=True):
     @track_queue_transaction(firestore.transactional)
     def commit(transaction):
         view = FirestoreTransaction(store.client, store.store.namespace, transaction)
@@ -30,14 +58,15 @@ def project_alias(store, item, binding, now, *, policy):
         successor = bool(expected and row.get('fallback_from') == expected.get('segment_id'))
         canonical = None
         try:
-            canonical = current(
-                view,
-                replace(item, source_conversation_ids=()) if successor else item,
-                now,
-                require_artifacts=False,
-                # A racer computed its own result; only its chain position waits on the
-                # canonical output, never on the canonical upload's other units (SCA-6158).
-                settled_ledger=bool(expected) or not racer_unsettled_ledger_enabled(),
+            canonical = (
+                current(
+                    view,
+                    replace(item, source_conversation_ids=()) if successor else item,
+                    now,
+                    require_artifacts=False,
+                )
+                if expected
+                else racer_canonical(view, item, job, now, empty_evidence=empty_evidence)
             )
         except BatchPrivacyBlocked:
             if not expected:
@@ -61,10 +90,14 @@ def project_alias(store, item, binding, now, *, policy):
         if not row or row.get('segment_id') == item.segment_id:
             return False, False
         if canonical is None:
-            source_reuse.observe('alias_wait')
-            # A hint for the follow-up push (``utils.batch_pipeline.followup_push``): which row is awaited.
-            source_reuse.note_wait(item.owner_id, row.get('segment_id'))
-            raise SourceReuseUnavailable('canonical source result not ready')
+            if record_wait:  # Off only for a first pass that retries at once (projection_park.project_racer_alias).
+                source_reuse.observe('alias_wait')
+                # A hint for the follow-up push (``utils.batch_pipeline.followup_push``): which row is awaited.
+                source_reuse.note_wait(item.owner_id, row.get('segment_id'))
+            if expected:
+                raise SourceReuseUnavailable('canonical source result not ready')
+            # The head park rechecks this refusal with the same evidence verdict.
+            raise CanonicalSourceUnavailable('canonical source result not ready', empty_evidence=empty_evidence)
         if not expected and not source_reuse.enabled():
             source_reuse.observe('alias_refusal')
             raise SourceReuseUnavailable('new source projection aliases are disabled')
@@ -113,7 +146,10 @@ def project_alias(store, item, binding, now, *, policy):
         transaction.update(session.job_ref, {'source_conversation_ids': ids})
         for ref in refs:
             transaction.update(ref, {'source_conversation_ids': ids, 'conversation_ids': ids})
-        return True, True
+        # An empty canonical (no transcript on either side) is counted apart from text reuse.
+        return True, (
+            'empty' if (canonical['job'].get('result') or {}).get('outcome') == 'no_recoverable_speech' else True
+        )
 
     aliased, changed = store.run(commit, policy=policy)
     if changed == 'fallback':
@@ -126,6 +162,8 @@ def project_alias(store, item, binding, now, *, policy):
             outcome='degraded',
         )
         raise SourceReuseUnavailable('source fallback enqueued')
-    if changed:
+    if changed == 'empty':
+        source_reuse.observe('empty_alias', item.duration_seconds)
+    elif changed:
         source_reuse.observe('reused', item.duration_seconds)
     return aliased

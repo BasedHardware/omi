@@ -1,18 +1,20 @@
-"""Daily MCP activity rollup: one PostHog snapshot per uid/client/UTC day (SCA-3665).
+"""Daily MCP activity rollup: cumulative PostHog snapshots per uid/client/UTC day (SCA-3665).
 
-``MCP Tool Use Succeeded`` sends one PostHog event per successful call
-(about 71k a day, 80% from a few always-on streams). The Omi TV MCP
+The server no longer emits ``MCP Tool Use Succeeded`` (one PostHog event per
+successful call, about 71k a day, 80% from a few always-on streams); historical
+rows remain, and this rollup is the record. The Omi TV MCP
 DAU/WAU/MAU only needs, per uid/client/UTC day, the qualifying call count and
 the cadence statistics ``web/admin/lib/wall-mcp.ts`` uses to exclude
-unattended streams. This module keeps those statistics in Redis and emits a
-cumulative ``MCP Daily Activity`` snapshot at most once per
-``FLUSH_DELAY_SECONDS`` per key, plus a final one after the day ends, so the
-reader stays exact for complete days and at most one flush behind for today.
+unattended streams. This module keeps those statistics in Redis and emits
+cumulative ``MCP Daily Activity`` snapshots. Keep the first and qualifying
+snapshots prompt, then combine repeat updates until the next flush. The
+closing sweep still drains every dirty key regardless of its due time.
 
 Writes per successful call: one atomic Lua call on the key's hash, its TTL and
-the day's dirty set. Kill switch: ``MCP_DAILY_ROLLUP_ENABLED`` (on unless set
-to a false value). Every failure is fail-open; the raw per-call event is
-emitted independently and never depends on Redis.
+the day's dirty set. ``plan_tier`` is passed in by the caller from the plan the
+daily-cap admission already resolved. This module never reads a subscription.
+``MCP_ROLLUP_COALESCE_ENABLED`` controls the repeat delay independently of
+``MCP_DAILY_ROLLUP_ENABLED``. Both default on. Every failure is fail-open.
 """
 
 from __future__ import annotations
@@ -26,7 +28,7 @@ from typing import Any, Callable, Optional
 import database.redis_db as redis_db
 from utils.executors import db_executor, run_blocking
 from utils.observability.fallback import record_fallback
-from utils.product_telemetry import emit_product_event
+from utils.product_telemetry import emit_product_event, get_server_posthog_client
 
 logger = logging.getLogger(__name__)
 
@@ -36,16 +38,21 @@ KEY_PREFIX = "mcp:roll"
 DIRTY_PREFIX = "mcp:roll:dirty"
 KEY_TTL_SECONDS = 3 * 86400
 FLUSH_DELAY_SECONDS = 1800
+REPEAT_DELAY_SECONDS = 7200
+COALESCE_ENV = "MCP_ROLLUP_COALESCE_ENABLED"
 SWEEP_INTERVAL_SECONDS = 60
 SWEEP_BATCH = 500
 QUALIFYING_INITIATORS = frozenset({"user", "unknown"})
 ENABLED_ENV = "MCP_DAILY_ROLLUP_ENABLED"
+# Closed enum for PostHog segmentation; anything else, or no plan, is ``unknown``.
+PLAN_TIERS = frozenset({"basic", "plus", "operator", "architect", "unlimited"})
 
 # KEYS[1] stats hash, KEYS[2] dirty zset. ARGV: tool, eligible (0/1), flush delay, ttl,
 # an optional fixed Redis clock in seconds (tests only; production passes ''),
-# the successful call's timestamp in seconds, and the bounded agent label
-# (config.mcp_agents; '' skips it). Agent counts live in the same hash so the
-# uid/client/day key and its reader stay unchanged. Redis TIME orders cadence; success
+# the successful call's timestamp in seconds, the bounded agent label
+# (config.mcp_agents; '' skips it) and the bounded plan tier ('' or 'unknown' skips it,
+# so an unresolved call never overwrites a known tier), repeat delay and sweep interval.
+# Agent counts share the hash, preserving the key and reader. Redis TIME orders cadence. Success
 # time is retained separately for reader-window attribution.
 # Redis TIME orders calls across instances, so gaps are never negative. Gaps are
 # whole seconds, matching dateDiff('second', ...) on the raw stream. Ineligible
@@ -54,8 +61,18 @@ _RECORD = """
 local now = tonumber(ARGV[5]) or tonumber(redis.call('TIME')[1])
 local success = tonumber(ARGV[6]) or now
 local key = KEYS[1]
+-- NX below sets a deadline only for a new dirty cycle. Before incrementing,
+-- n >= 2 then means a prior claim already covered wall-mcp.ts's daily minimum.
+-- Keep the usual delay near midnight so repeats aren't pushed into tomorrow.
+local delay = tonumber(ARGV[3])
+local repeat_delay = tonumber(ARGV[9])
+if repeat_delay > delay and now % 86400 + repeat_delay + tonumber(ARGV[10]) < 86400
+    and tonumber(redis.call('HGET', key, 'n') or '0') >= 2 then
+  delay = repeat_delay
+end
 redis.call('HINCRBY', key, 'raw', 1)
 if ARGV[7] and ARGV[7] ~= '' then redis.call('HINCRBY', key, 'a:' .. ARGV[7], 1) end
+if ARGV[8] and ARGV[8] ~= '' and ARGV[8] ~= 'unknown' then redis.call('HSET', key, 'plan', ARGV[8]) end
 if ARGV[2] == '1' then
   local last = tonumber(redis.call('HGET', key, 'last') or '-1')
   if last < 0 then
@@ -77,7 +94,7 @@ if ARGV[2] == '1' then
   if t > dom then redis.call('HSET', key, 'dom', t) end
 end
 redis.call('EXPIRE', key, tonumber(ARGV[4]))
-redis.call('ZADD', KEYS[2], 'NX', now + tonumber(ARGV[3]), key)
+redis.call('ZADD', KEYS[2], 'NX', now + delay, key)
 redis.call('EXPIRE', KEYS[2], tonumber(ARGV[4]))
 return now
 """
@@ -104,9 +121,17 @@ def record_rollup_degradation(stage: str, action: str, reason: str) -> None:
     )
 
 
-def enabled() -> bool:
-    raw = os.getenv(ENABLED_ENV)
+def _enabled(name: str) -> bool:
+    raw = os.getenv(name)
     return raw is None or raw.strip().lower() not in {"0", "false", "off", "no"}
+
+
+def enabled() -> bool:
+    return _enabled(ENABLED_ENV)
+
+
+def plan_tier_enum(value: Any) -> str:
+    return value if isinstance(value, str) and value in PLAN_TIERS else "unknown"
 
 
 def _day(now: datetime) -> str:
@@ -131,6 +156,7 @@ def record_success(
     redis: Any = None,
     clock_s: Optional[int] = None,
     agent: str = "",
+    plan_tier: str = "unknown",
 ) -> bool:
     """Accumulate one successful call; returns False when skipped or Redis failed."""
     if not enabled() or not uid:
@@ -155,6 +181,9 @@ def record_success(
             "" if clock_s is None else str(int(clock_s)),
             str(int(success_at.timestamp())),
             agent or "",
+            plan_tier_enum(plan_tier),
+            REPEAT_DELAY_SECONDS if _enabled(COALESCE_ENV) else FLUSH_DELAY_SECONDS,
+            SWEEP_INTERVAL_SECONDS,
         )
     except Exception:  # noqa: BLE001 - telemetry must fail open
         record_rollup_degradation('redis_record', 'skip', 'unavailable')
@@ -191,6 +220,7 @@ def snapshot_properties(day: str, client: str, stats: dict) -> dict:
         "dominant_tool_calls": as_int("dom"),
         "agent": agent,
         "agent_count": len(agent_calls),
+        "plan_tier": plan_tier_enum(fields.get("plan")),
         "last_call_at": datetime.fromtimestamp(last_success, timezone.utc).isoformat() if as_int("n") else None,
         "last_call_s": last_success if as_int("n") else 0,
         "schema_version": ROLLUP_SCHEMA_VERSION,
@@ -245,14 +275,26 @@ def flush_due(
                 continue
             record_rollup_degradation('posthog_capture', 'retry', 'enqueue_failed')
             try:
-                r.zadd(dirty, {key: now.timestamp() + SWEEP_INTERVAL_SECONDS}, nx=True)
+                # A concurrent success may have scheduled a long repeat while
+                # capture was in flight. Retry sooner without delaying an earlier claim.
+                coalesce = _enabled(COALESCE_ENV)
+                r.zadd(dirty, {key: now.timestamp() + SWEEP_INTERVAL_SECONDS}, lt=coalesce, nx=not coalesce)
             except Exception:  # noqa: BLE001
                 record_rollup_degradation('redis_requeue', 'skip', 'unavailable')
     return emitted
 
 
 async def sweep_forever() -> None:
-    """Run each blocking sweep on the DB executor for the serving app's lifetime."""
+    """Run each blocking sweep on the DB executor for the serving app's lifetime.
+
+    A service without the MCP capture key (backend-listen) cannot deliver a snapshot: its
+    sweep only claimed and re-queued the shared dirty set, delaying the services that can,
+    and logged two warnings per entry per sweep (SCA-3664). It stands down instead;
+    setting POSTHOG_EVENTS_API_KEY there turns the sweep back on.
+    """
+    if get_server_posthog_client(MCP_DAILY_ACTIVITY) is None:
+        logger.warning('event=mcp_daily_rollup outcome=sweep_off reason=config_incomplete')
+        return
     while True:
         try:
             await run_blocking(db_executor, flush_due, emit_product_event)

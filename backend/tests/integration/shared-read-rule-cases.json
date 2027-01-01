@@ -1,0 +1,514 @@
+{
+  "base": {
+    "id": "capture",
+    "created_at": "2026-12-01T00:00:00Z",
+    "started_at": "2026-12-01T00:00:00Z",
+    "finished_at": "2026-12-01T00:00:08Z",
+    "source": "omi",
+    "status": "in_progress",
+    "recording": true,
+    "transcript_segments": [
+      {
+        "id": "0",
+        "is_user": true,
+        "start": 0,
+        "end": 2,
+        "text": "Red",
+        "translations": [
+          {
+            "lang": "fr",
+            "text": "Rouge"
+          }
+        ]
+      },
+      {
+        "id": "1",
+        "is_user": true,
+        "start": 2,
+        "end": 4,
+        "text": "Blue",
+        "translations": [
+          {
+            "lang": "fr",
+            "text": "Bleu"
+          }
+        ]
+      },
+      {
+        "id": "2",
+        "is_user": true,
+        "start": 4,
+        "end": 6,
+        "text": "Green",
+        "translations": [
+          {
+            "lang": "fr",
+            "text": "Vert"
+          }
+        ]
+      },
+      {
+        "id": "3",
+        "is_user": true,
+        "start": 6,
+        "end": 8,
+        "text": "Yellow",
+        "translations": [
+          {
+            "lang": "fr",
+            "text": "Jaune"
+          }
+        ]
+      }
+    ],
+    "structured": {
+      "title": "Colors",
+      "overview": "Four colors",
+      "gist": "Color names"
+    },
+    "user_overview": "A palette",
+    "external_data": {
+      "note": "A palette"
+    }
+  },
+  "cases": [
+    {
+      "name": "missing",
+      "patch": {},
+      "expected": {
+        "ids": [
+          "0",
+          "1",
+          "2",
+          "3"
+        ],
+        "translations": [
+          "Rouge",
+          "Bleu",
+          "Vert",
+          "Jaune"
+        ],
+        "title": "Colors",
+        "overview": "Four colors"
+      }
+    },
+    {
+      "name": "empty",
+      "patch": {
+        "deleted_spans": [],
+        "send_blocked_spans": []
+      },
+      "expected": {
+        "ids": [
+          "0",
+          "1",
+          "2",
+          "3"
+        ],
+        "translations": [
+          "Rouge",
+          "Bleu",
+          "Vert",
+          "Jaune"
+        ],
+        "title": "Colors",
+        "overview": "Four colors"
+      }
+    },
+    {
+      "name": "edges",
+      "patch": {
+        "deleted_spans": [
+          {
+            "start": "2026-12-01T00:00:02Z",
+            "end": "2026-12-01T00:00:04Z",
+            "conversation_id": "part"
+          }
+        ]
+      },
+      "expected": {
+        "ids": [
+          "0",
+          "2",
+          "3"
+        ],
+        "translations": [
+          "Rouge",
+          "Vert",
+          "Jaune"
+        ],
+        "title": "",
+        "overview": ""
+      }
+    },
+    {
+      "name": "waiting",
+      "patch": {
+        "send_blocked_spans": [
+          {
+            "start": "2026-12-01T00:00:04Z",
+            "end": "2026-12-01T00:00:06Z",
+            "conversation_id": "part"
+          }
+        ]
+      },
+      "expected": {
+        "ids": [
+          "0",
+          "1",
+          "3"
+        ],
+        "translations": [
+          "Rouge",
+          "Bleu",
+          "Jaune"
+        ],
+        "title": "",
+        "overview": ""
+      }
+    },
+    {
+      "name": "both",
+      "patch": {
+        "deleted_spans": [
+          {
+            "start": "2026-12-01T00:00:02Z",
+            "end": "2026-12-01T00:00:04Z",
+            "conversation_id": "part"
+          }
+        ],
+        "send_blocked_spans": [
+          {
+            "start": "2026-12-01T00:00:04Z",
+            "end": "2026-12-01T00:00:06Z",
+            "conversation_id": "other"
+          }
+        ]
+      },
+      "expected": {
+        "ids": [
+          "0",
+          "3"
+        ],
+        "translations": [
+          "Rouge",
+          "Jaune"
+        ],
+        "title": "",
+        "overview": ""
+      }
+    },
+    {
+      "name": "partial",
+      "patch": {
+        "deleted_spans": [
+          {
+            "start": "2026-12-01T00:00:03Z",
+            "end": "2026-12-01T00:00:05Z",
+            "conversation_id": "part"
+          }
+        ]
+      },
+      "expected": {
+        "ids": [
+          "0",
+          "3"
+        ],
+        "translations": [
+          "Rouge",
+          "Jaune"
+        ],
+        "title": "",
+        "overview": ""
+      }
+    },
+    {
+      "name": "malformed",
+      "patch": {
+        "deleted_spans": [
+          {
+            "start": "2026-12-01T00:00:05Z",
+            "end": "2026-12-01T00:00:03Z",
+            "conversation_id": "part"
+          }
+        ]
+      },
+      "expected": {
+        "ids": [],
+        "translations": [],
+        "title": "",
+        "overview": ""
+      }
+    },
+    {
+      "name": "null",
+      "patch": {
+        "send_blocked_spans": null
+      },
+      "expected": {
+        "ids": [],
+        "translations": [],
+        "title": "",
+        "overview": ""
+      }
+    },
+    {
+      "name": "untimed",
+      "patch": {
+        "deleted_spans": [
+          {
+            "start": "2026-12-01T00:00:02Z",
+            "end": "2026-12-01T00:00:04Z",
+            "conversation_id": "part"
+          }
+        ],
+        "transcript_segments": [
+          {
+            "id": "0",
+            "is_user": true,
+            "start": 0,
+            "end": 2,
+            "text": "Red",
+            "translations": [
+              {
+                "lang": "fr",
+                "text": "Rouge"
+              }
+            ]
+          },
+          {
+            "id": "1",
+            "is_user": true,
+            "start": 2,
+            "end": 4,
+            "text": "Blue",
+            "translations": [
+              {
+                "lang": "fr",
+                "text": "Bleu"
+              }
+            ]
+          },
+          {
+            "id": "2",
+            "is_user": true,
+            "start": 4,
+            "end": 6,
+            "text": "Green",
+            "translations": [
+              {
+                "lang": "fr",
+                "text": "Vert"
+              }
+            ]
+          },
+          {
+            "id": "3",
+            "text": "Yellow",
+            "is_user": true
+          }
+        ]
+      },
+      "expected": {
+        "ids": [
+          "0",
+          "2"
+        ],
+        "translations": [
+          "Rouge",
+          "Vert"
+        ],
+        "title": "",
+        "overview": ""
+      }
+    },
+    {
+      "name": "typed",
+      "patch": {
+        "user_title": "My colors",
+        "deleted_spans": [
+          {
+            "start": "2026-12-01T00:00:02Z",
+            "end": "2026-12-01T00:00:04Z",
+            "conversation_id": "part"
+          }
+        ]
+      },
+      "expected": {
+        "ids": [
+          "0",
+          "2",
+          "3"
+        ],
+        "translations": [
+          "Rouge",
+          "Vert",
+          "Jaune"
+        ],
+        "title": "My colors",
+        "overview": ""
+      }
+    },
+    {
+      "name": "generated",
+      "patch": {
+        "user_title": "   ",
+        "deleted_spans": [
+          {
+            "start": "2026-12-01T00:00:02Z",
+            "end": "2026-12-01T00:00:04Z",
+            "conversation_id": "part"
+          }
+        ]
+      },
+      "expected": {
+        "ids": [
+          "0",
+          "2",
+          "3"
+        ],
+        "translations": [
+          "Rouge",
+          "Vert",
+          "Jaune"
+        ],
+        "title": "",
+        "overview": ""
+      }
+    },
+    {
+      "name": "deleted_spans protected",
+      "patch": {
+        "claims": [
+          {
+            "start": "2026-12-01T00:00:02Z",
+            "end": "2026-12-01T00:00:04Z",
+            "conversation_id": "card"
+          }
+        ],
+        "deleted_spans": [
+          {
+            "start": "2026-12-01T00:00:00Z",
+            "end": "2026-12-01T00:00:04Z",
+            "conversation_id": "part"
+          }
+        ]
+      },
+      "expected": {
+        "ids": [
+          "2",
+          "3"
+        ],
+        "translations": [
+          "Vert",
+          "Jaune"
+        ],
+        "title": "",
+        "overview": ""
+      }
+    },
+    {
+      "name": "send_blocked_spans protected",
+      "patch": {
+        "claims": [
+          {
+            "start": "2026-12-01T00:00:02Z",
+            "end": "2026-12-01T00:00:04Z",
+            "conversation_id": "card"
+          }
+        ],
+        "send_blocked_spans": [
+          {
+            "start": "2026-12-01T00:00:00Z",
+            "end": "2026-12-01T00:00:04Z",
+            "conversation_id": "part"
+          }
+        ]
+      },
+      "expected": {
+        "ids": [
+          "1",
+          "2",
+          "3"
+        ],
+        "translations": [
+          "Bleu",
+          "Vert",
+          "Jaune"
+        ],
+        "title": "",
+        "overview": ""
+      }
+    },
+    {
+      "name": "marked claim",
+      "patch": {
+        "claims": [
+          {
+            "start": "2026-12-01T00:00:02Z",
+            "end": "2026-12-01T00:00:04Z",
+            "conversation_id": "part"
+          }
+        ]
+      },
+      "expected": {
+        "ids": [
+          "0",
+          "2",
+          "3"
+        ],
+        "translations": [
+          "Rouge",
+          "Vert",
+          "Jaune"
+        ],
+        "title": "",
+        "overview": ""
+      },
+      "markers": [
+        "part"
+      ]
+    }
+  ],
+  "mixed_merge": {
+    "clock": "2026-01-01T00:00:00Z",
+    "duration": 10,
+    "ordinary": [0, 2],
+    "recording": [6, 10],
+    "claim": [8, 10],
+    "parent": [0, 3],
+    "lines": [["plain", 0, 1], ["card", 8, 9]],
+    "cases": [
+      {"name":"claim edge rounding","claims":[[6,8],[9,10]],"lines":[["plain",0,1],["card",6,8.000000000000002],["last",9,10]],"expected":["plain","card","last"]},
+      {"name":"two separate claims","claims":[[6,7],[9,10]],"lines":[["plain",0,1],["card",6,7],["last",9,10]],"expected":["plain","card","last"]},
+      {"name":"touching claims","claims":[[6,8],[8,10]],"lines":[["plain",0,1],["card",7,9]],"expected":["plain","card"]},
+      {"name":"ordinary first","expected":["plain","card"]},
+      {"name":"recording first","reverse":true,"expected":["plain","card"]},
+      {"name":"repeated","nested":true,"expected":["plain","card"]},
+      {"name":"deleted origin","deleted":"plain","expected":["card"]},
+      {"name":"deleted intermediate","nested":true,"deleted":"prior","expected":["card"]},
+      {"name":"present origin","origin":{"deleted":false},"expected":["card"]},
+      {"name":"legal hold","hold":true,"expected":["card"]},
+      {"name":"too many leaves","leaves":501,"expected":["card"]},
+      {"name":"too many origins","origins":501,"expected":["card"]},
+      {"name":"before card","ordinary":[-1,2],"expected":["card"]},
+      {"name":"past card","ordinary":[0,11],"expected":["card"]},
+      {"name":"past parent","nested":true,"ordinary":[0,4],"expected":["card"]},
+      {"name":"reversed","ordinary":[2,1],"expected":["card"]},
+      {"name":"empty","ordinary":[0,0],"expected":["card"]},
+      {"name":"invalid recording","recording":[8,7],"expected":["card"]},
+      {"name":"unclaimed overlap","ordinary":[0,7],"expected":["card"]},
+      {"name":"neighbour","neighbour":[1,2],"expected":["card"]},
+      {"name":"origin deleted_spans","origin":{"deleted_spans":[{"start":0,"end":1}]},"expected":["card"]},
+      {"name":"recording deleted_spans","cut":"deleted_spans","expected":["card"]},
+      {"name":"origin send_blocked_spans","origin":{"send_blocked_spans":[{"start":0,"end":1}]},"expected":["card"]},
+      {"name":"recording send_blocked_spans","cut":"send_blocked_spans","expected":["card"]},
+      {"name":"origin recording","origin":{"recording":true},"expected":["card"]},
+      {"name":"origin is_locked","origin":{"is_locked":true},"expected":["card"]},
+      {"name":"origin v3_audio_erased","origin":{"v3_audio_erased":true},"expected":["card"]},
+      {"name":"origin v3_audio_purge_pending","origin":{"v3_audio_purge_pending":true},"expected":["card"]},
+      {"name":"origin claims","origin":{"claims":["other"]},"expected":["card"]},
+      {"name":"origin v3_recording_ids","origin":{"v3_recording_ids":["other"]},"expected":["card"]}
+    ]
+  }
+}

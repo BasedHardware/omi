@@ -430,13 +430,17 @@ docker run --rm -i \
 First-party clients read connector requirements from the authenticated
 `GET /v1/mcp/oauth/grants` response's `connector_access` map. Each connector
 (`chatgpt`, `mcp_api_key`, `claude`) supplies `client_ids`, `required_scopes`, and
-`default_scopes` from the backend registry. ChatGPT requires the standard four
-read scopes; Claude has no implied scope floor.
+`default_scopes` from the backend registry. The read-only default is every
+default `*.read` scope (memories, conversations, action items, goals, chat,
+screen activity and people), and a read scope added later joins it. ChatGPT
+requires that read set, and existing ChatGPT grants gain it on their next token
+refresh; Claude has no implied scope floor.
 
 Before minting an MCP API key, clients read `GET /v1/mcp/keys/scopes` for its
 read-only `default_scopes`. `POST /v1/mcp/keys` also returns this contract as
 `connector_access`. The existing key-list endpoint remains an array, including
 when no keys exist. Older or unavailable backends use the clients' existing
-four-scope offline fallback; explicit scope selections remain explicit. This
+four-scope offline fallback; explicit scope selections remain explicit, so a
+key minted with the older four read scopes keeps them until it is replaced. This
 does not change legacy key repair, OAuth refresh upgrades, or the separate
 colon-form Developer API scope vocabulary.

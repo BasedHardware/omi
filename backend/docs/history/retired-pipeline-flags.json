@@ -1,4 +1,8 @@
 {
+  "BATCH_PIPELINE_SHADOW_PAID_RECOVERY_PER_HOUR": {
+    "on": "2026-12-30",
+    "replaced_by": null
+  },
   "SYNC_BACKFILL_INFLIGHT_LIMIT": {
     "on": "2026-11-08",
     "replaced_by": "PROJECTION_DRAIN_LIVE_TARGET_BACKOFF"

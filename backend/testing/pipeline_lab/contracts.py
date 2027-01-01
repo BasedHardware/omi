@@ -528,6 +528,8 @@ class LlmCall(Record):
     usd: float = 0.0
     cache_hit: bool = False
     ms: float = 0.0
+    upstream_ms: Optional[float] = None
+    ttft_ms: Optional[float] = None
     extra: dict[str, Any] = _extra()
 
 

@@ -1,9 +1,11 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/pages/capture/connect.dart';
-import 'package:omi/utils/analytics/analytics_adapter.dart';
 import 'package:omi/utils/analytics/analytics_manager.dart';
+import 'package:omi/utils/analytics/registry/events.g.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+
+import '../spine/c7_registry_test.dart' show RecordingAdapter;
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -16,55 +18,34 @@ void main() {
 
   tearDown(AnalyticsManager.resetForTesting);
 
-  test('Get Omi action emits purchase intent and opens the store', () async {
-    final analytics = _TestAnalyticsAdapter();
-    AnalyticsManager.configure(analytics);
-    await AnalyticsManager.init();
-    Uri? launchedUrl;
+  for (final (source, click, campaign) in [
+    (GetOmiDeviceClickedSource.connectDevice, 'connect_device', 'omi_connect_device'),
+    (GetOmiDeviceClickedSource.authScreen, 'auth_screen', 'auth_screen'),
+  ]) {
+    test('Get Omi from $click emits one click and opens the attributed store', () async {
+      final analytics = RecordingAdapter();
+      AnalyticsManager.configure(analytics);
+      await AnalyticsManager.init();
+      final launched = <Uri>[];
 
-    await openOmiStore(
-      launcher: (url) async {
-        launchedUrl = url;
-        return true;
-      },
-    );
-    await AnalyticsManager.flushPending(force: true);
+      await openOmiStore(
+        source: source,
+        launcher: (url) async {
+          launched.add(url);
+          return true;
+        },
+      );
+      await AnalyticsManager.flushPending(force: true);
 
-    expect(analytics.events, ['Get Omi Device Clicked']);
-    expect(launchedUrl, Uri.parse('https://www.omi.me/?_ref=omi_connect_device'));
-  });
-}
-
-class _TestAnalyticsAdapter implements AnalyticsAdapter {
-  final List<String> events = [];
-
-  @override
-  bool get isInitialized => true;
-
-  @override
-  Future<void> init() async {}
-
-  @override
-  void track({required String eventName, Map<String, Object>? properties}) => events.add(eventName);
-
-  @override
-  void alias({required String newUserId}) {}
-
-  @override
-  void identify({required String userId, Map<String, Object>? userProperties}) {}
-
-  @override
-  void setInteractionContext({String? screenName, required String target}) {}
-
-  @override
-  void registerSuperProperties(Map<String, Object> properties) {}
-
-  @override
-  void enable() {}
-
-  @override
-  void disable() {}
-
-  @override
-  void reset() {}
+      expect(analytics.events.map((e) => (e.$1, e.$2['source'])), [('Get Omi Device Clicked', click)]);
+      expect(launched.single.origin, 'https://www.omi.me');
+      expect(launched.single.path, '/');
+      expect(launched.single.queryParameters, {
+        '_ref': campaign,
+        'utm_source': 'omi_app',
+        'utm_medium': 'in_app',
+        'utm_campaign': campaign,
+      });
+    });
+  }
 }

@@ -2,6 +2,7 @@
 leaves the drain page through an available_at-only, fence-exempt update."""
 
 import asyncio
+import random
 from types import SimpleNamespace
 from unittest.mock import Mock
 
@@ -80,7 +81,7 @@ def test_an_allowed_row_is_left_to_the_normal_claim(recovery, monkeypatch):
 
 
 def test_any_other_field_in_the_defer_write_is_refused(recovery, monkeypatch):
-    assert recovery.PRIVACY_DEFER_FIELDS == frozenset({'available_at'})
+    assert recovery.PRIVACY_DEFER_FIELDS == frozenset({'available_at', 'overflow_due_at'})
     original = recovery.privacy_defer_update
 
     def widened(until):
@@ -129,7 +130,7 @@ def drain(monkeypatch):
     from utils.batch_pipeline import live
 
     monkeypatch.setenv('RECORD_DRAIN_CONCURRENCY', '1')
-    monkeypatch.setattr(live.random, 'shuffle', lambda segments: segments.sort())
+    monkeypatch.setattr(random, 'shuffle', lambda segments: segments.sort())
     monkeypatch.setattr(live.time, 'time', lambda: 1000)
     admitted = []
 

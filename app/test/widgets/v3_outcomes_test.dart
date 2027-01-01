@@ -4,17 +4,18 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:omi/backend/http/api/conversation_open.dart';
+import 'package:omi/backend/http/api/conversations.dart' show ConversationApi;
 import 'package:omi/backend/http/api_result.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/backend/schema/pending_work.dart';
 import 'package:omi/backend/schema/structured.dart';
 import 'package:omi/l10n/app_localizations.dart';
-import 'package:omi/pages/activity/activity_bell_button.dart';
 import 'package:omi/pages/activity/past_processing_section.dart';
 import 'package:omi/pages/conversation_detail/conversation_live_guard.dart';
 import 'package:omi/pages/conversations/home/home_model.dart' show listedOnHome;
@@ -157,58 +158,6 @@ void main() {
             reason: '$tile in Activity');
       }
     });
-
-    testWidgets('only a failed tile lights the bell, and only until Activity has shown it', (tester) async {
-      for (final (tile, _, activity) in table) {
-        final conversations = ConversationProvider(isSignedIn: () => false)..conversations = [_decoded(tile)];
-        final store = _store();
-        await tester.pumpWidget(_app(
-          Scaffold(body: Center(child: ActivityBellButton(pendingWork: store))),
-          providers: [
-            ChangeNotifierProvider<ConversationProvider>.value(value: conversations),
-            ChangeNotifierProvider<ConversationsV3Provider>.value(value: _v3(true)),
-          ],
-        ));
-        expect(find.byKey(const ValueKey('home_activity_attention_dot')), activity ? findsOneWidget : findsNothing,
-            reason: '$tile dot');
-        store.markFailedConversationsSeen(['c1']);
-        await tester.pump();
-        expect(find.byKey(const ValueKey('home_activity_attention_dot')), findsNothing, reason: '$tile seen');
-        await tester.pumpWidget(const SizedBox());
-        conversations.dispose();
-      }
-    });
-  });
-
-  testWidgets('an unseen server summary failure lights the bell without a conversation row', (tester) async {
-    final store = PendingWorkStore(
-      loadPending: () async => const ApiSuccess(PendingWorkSnapshot.disabled),
-      loadAttention: () async => const ApiSuccess(AttentionItemsPage(
-          enabled: true,
-          items: [
-            AttentionItem(
-                id: 'a1',
-                kind: 'conversation_summary_failed',
-                conversationId: 'c1',
-                retryable: true,
-                seen: false,
-                retryState: AttentionRetryState.none),
-          ],
-          unseenCount: 1)),
-      dismiss: (_) async => const ApiSuccess(null),
-      loadDismissed: (_) => const [],
-      saveDismissed: (_, __) {},
-    );
-    await store.refresh();
-    await tester.pumpWidget(_app(
-      Scaffold(body: Center(child: ActivityBellButton(pendingWork: store))),
-    ));
-    expect(find.byKey(const ValueKey('home_activity_attention_dot')), findsOneWidget);
-    await store.dismiss(store.attention.single);
-    await tester.pump();
-    expect(find.byKey(const ValueKey('home_activity_attention_dot')), findsNothing);
-    await tester.pumpWidget(const SizedBox());
-    store.dispose();
   });
 
   test('X17: a failed pending-work read keeps the last good answer', () async {
@@ -338,8 +287,10 @@ void main() {
         uid: () => 'u1',
         cached: 'u1:1',
         summaryWaitEnabled: () => true,
-        summaryWait: (id, {untilOutline = false}) async =>
-            (result: (item: id == 'made' ? made : other, ok: true, inaccessible: false), settled: true),
+        summaryWait: (id, {untilOutline = false}) async => (
+          result: (item: id == 'made' ? made : other, ok: true, inaccessible: false, transcriptUnavailable: false),
+          settled: true
+        ),
       );
       addTearDown(v3.dispose);
       ServerConversation? opened;
@@ -399,9 +350,23 @@ void main() {
     expect(conversationOpenFrom(const ApiFailure(ApiProblem(ApiProblemKind.notFound))), isA<ConversationOpenGone>());
     expect(conversationOpenFrom(const ApiFailure(ApiProblem(ApiProblemKind.paymentRequired))),
         isA<ConversationOpenLocked>());
+    expect(
+        conversationOpenFrom(
+            const ApiFailure(ApiProblem(ApiProblemKind.paymentRequired, detail: lockedByHistoryDetail))),
+        isA<ConversationOpenOlderThanPlan>());
     expect(conversationOpenFrom(const ApiFailure(ApiProblem(ApiProblemKind.transport))),
         isA<ConversationOpenUnreachable>());
     expect(conversationOpenFrom(ApiSuccess(_decoded('done'))), isA<ConversationOpenFound>());
+  });
+
+  test('a 402 with the history reason is an older note, and one without it needs a plan', () async {
+    Future<ConversationOpen> read(Map<String, String> headers) async => conversationOpenFrom(await ConversationApi(
+          baseUrl: 'https://api.test/',
+          send: (_) async =>
+              http.Response('{"detail":"A paid plan is required to access this conversation."}', 402, headers: headers),
+        ).byId('c1'));
+    expect(await read({'x-omi-lock-reason': 'history'}), isA<ConversationOpenOlderThanPlan>());
+    expect(await read({}), isA<ConversationOpenLocked>());
   });
 
   group('X14: a conversation link says what happened', () {
@@ -409,6 +374,7 @@ void main() {
       (const ConversationOpenUnreachable(), "Can't connect right now."),
       (const ConversationOpenGone(), 'That conversation was deleted.'),
       (const ConversationOpenLocked(), 'Upgrade to open this one.'),
+      (const ConversationOpenOlderThanPlan(), 'Older than 30 days'),
     ]) {
       testWidgets(text, (tester) async {
         late BuildContext home;

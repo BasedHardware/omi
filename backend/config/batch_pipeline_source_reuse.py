@@ -8,7 +8,7 @@ def enabled() -> bool:
 
 
 def racer_unsettled_ledger_enabled() -> bool:
-    """Default on; false makes a racer wait for the canonical upload's settled ledger again."""
+    """Default on; false makes a racer wait for the canonical's follow-up and settled upload ledger again."""
     from config.policy.kill_switches import kill_switch
 
     return kill_switch('BATCH_SOURCE_RACER_UNSETTLED_LEDGER_ENABLED', log=False)

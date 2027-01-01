@@ -17,7 +17,8 @@ final _summary = DailySummary(
   stats: DayStats(totalConversations: 1),
 );
 
-Widget _app(DailyRecapCreator create, Future<void> Function(DailySummary) created, {bool settings = false}) =>
+Widget _app(DailyRecapCreator create, Future<void> Function(DailySummary) created,
+        {bool settings = false, DateTime? now}) =>
     MaterialApp(
       localizationsDelegates: AppLocalizations.localizationsDelegates,
       supportedLocales: AppLocalizations.supportedLocales,
@@ -26,7 +27,7 @@ Widget _app(DailyRecapCreator create, Future<void> Function(DailySummary) create
         create: create,
         onCreated: created,
         settingsRow: settings,
-        now: () => DateTime(2026, 10, 13),
+        now: () => now ?? DateTime(2026, 10, 13),
       )),
     );
 
@@ -39,6 +40,20 @@ Future<void> _pick(WidgetTester tester) async {
 }
 
 void main() {
+  // Mobile CI runs this with TZ=America/New_York to exercise a 23-hour Sunday.
+  testWidgets('accepting the default after spring forward requests Sunday', (tester) async {
+    final dates = <String>[];
+    await tester.pumpWidget(_app((date) async {
+      dates.add(date);
+      return ApiSuccess(_summary);
+    }, (_) async {}, now: DateTime(2026, 3, 9)));
+    await tester.tap(find.byKey(const Key('daily_recap_generate')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('OK'));
+    await tester.pumpAndSettle();
+    expect(dates, ['2026-03-08']);
+  });
+
   testWidgets('reachable settings recovery selects an older date, runs once and publishes the result', (tester) async {
     final pending = Completer<ApiResult<DailySummary>>();
     final dates = <String>[];

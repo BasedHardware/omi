@@ -27,6 +27,23 @@ no-data semantics lives in [`expected-targets.prod.yaml`](./expected-targets.pro
   (Parakeet main/LID and the two Cloud Run exporters), a silently deleted release
   is not detected while another release remains healthy. Whole-job absence takes
   roughly 35m to fire, including Prometheus staleness and the 30m pending period.
+- `omi-scrape-backend-integration` (SCA-8627) covers the opposite gap for Cloud
+  Run: the project-wide `max(up)` canary in
+  [`alerts/datasource-health.json`](./alerts/datasource-health.json) stays green
+  while another service is still scraped, so a total Integration namespace outage
+  in the GMP job `omi-cloud-run-application-metrics` is invisible to it. The rule
+  is scoped to `namespace="backend-integration"` and asks Cloud Monitoring for
+  `run.googleapis.com/container/instance_count{service_name="backend-integration"}`
+  as its expectation, so it fires only while Integration is expected to run. It is
+  deliberately faster than the 30m job rules: a 5m absence window plus a 5m pending
+  period fires about 11m after the last sample, and its rule-specific 1m group wait
+  (instead of the 5m warning default) keeps the first routed notification inside the
+  15-minute budget. No instances (scale to zero, a
+  disabled or deleted service) leave that independent query empty or zero and read
+  as NoData, so the rule stays quiet. See
+  [`alerts/scrape-health.json`](./alerts/scrape-health.json) and its replay in
+  `backend/tests/unit/test_gmp_integration_scrape_absence.py`. Roll back by
+  reverting the one rule in both exports and reprovisioning.
 - Managed GKE control-plane exclusions (`kubeProxy` / `kubeScheduler` /
   `kubeControllerManager`) are documented here and owned by #9138 / PR #11093 —
   do not page `TargetDown` for those endpoints.
@@ -339,7 +356,7 @@ The service chart includes a `ServiceMonitor` CRD that Prometheus auto-discovers
 
 **2. Pod annotations + additionalScrapeConfigs**
 
-Used by: backend-listen, pusher, llm-gateway, deepgram engine, GPU metrics, Stackdriver.
+Used by: backend-listen, pusher, llm-gateway, GPU metrics, Stackdriver.
 
 Pods set annotations (`prometheus.io/scrape: "true"`, `prometheus.io/port`, `prometheus.io/path`) and a matching `additionalScrapeConfigs` entry in `kube-prometheus-stack` values defines the scrape job.
 
@@ -358,7 +375,6 @@ These are the `additionalScrapeConfigs` and ServiceMonitor targets. Built-in kub
 | `backend-listen-metrics` | backend-listen pods `/metrics:8080` | 15s | Bearer token |
 | `pusher-metrics` | pusher pods `/metrics:8080` | 15s | Bearer token |
 | `llm-gateway-metrics` | llm-gateway pods `/metrics:8080` | 15s | Bearer token |
-| `dg_engine_metrics` | DG engine pods in `prod-omi-dg-self-hosted` | 2s | None |
 | `gpu-metrics` | all pods in `gke-managed-system` (includes DCGM exporter) | 1s | None |
 | `prometheus-stackdriver-metrics` | Load-balancer/Firestore Stackdriver exporter in `prod-omi-monitoring` | 60s | None |
 | `cloud-run-application-metrics` | `prometheus.googleapis.com/omi_*` for Cloud Run `backend`, `desktop-backend`, sync services, and `notifications-job` via isolated exporter | 60s | None |
@@ -379,7 +395,7 @@ Pod stdout/stderr → Alloy (kubernetesApi method) → Loki gateway (basic auth)
                                                                     Grafana Explore (LogQL)
 ```
 
-Collector values stay enabled pending the valid teardown review in [LOG_CONSOLIDATION.md](LOG_CONSOLIDATION.md). Held route/error and storm preparations live in [route-errors/](route-errors/README.md). Alloy collects from `{env}-omi-backend` namespace only. Labels kept: `app_kubernetes_io_name`, `container`, `instance`, `job`, `level`, `namespace`, `service_name`, `pod` (structured metadata).
+Collector values stay enabled pending the valid teardown review in [LOG_CONSOLIDATION.md](LOG_CONSOLIDATION.md). Alloy collects from `{env}-omi-backend` namespace only. Labels kept: `app_kubernetes_io_name`, `container`, `instance`, `job`, `level`, `namespace`, `service_name`, `pod` (structured metadata).
 
 Loki runs in distributed mode: 2x ingester, 2x querier, 2x query-frontend, 2x query-scheduler, 2x distributor, 1x compactor, 2x index-gateway, 1x ruler. Storage on GCS (`prod-omi-loki-chunks`). Retention: 15 days (360h).
 
@@ -407,8 +423,9 @@ The adapter translates Prometheus queries into K8s metrics APIs so HPAs can scal
 | `pusher_active_ws_connections_per_pod` | pusher gauge | pusher HPA |
 | `vad_request_latency_p99` | Stackdriver ILB histogram | vad HPA |
 | `diarizer_request_latency_p99` | Stackdriver ILB histogram | diarizer HPA |
+| `omi_diarization_v2_queue_depth_max` | maximum ready batch-pod queue depth | diarizer-batch HPA |
 | `backend_listen_response_code_500` | Stackdriver LB counter | backend-listen HPA |
-| `backend_listen_requests_per_pod` | Stackdriver LB counter / replica count | backend-listen HPA |
+| `backend_listen_requests_per_pod` | Stackdriver LB counter, all response codes / replica count (dev: `response_code="101"` only) | backend-listen HPA |
 | `engine_active_requests_stt_streaming` | DG engine gauge | DG engine HPA |
 | `engine_active_requests_stt_batch` | DG engine gauge | DG engine HPA |
 | `engine_active_requests_tts_batch` | DG engine gauge | DG engine HPA |
@@ -430,20 +447,20 @@ Bridges GCP Cloud Monitoring into Prometheus. Two releases share the existing Wo
 
 - `prod-omi-prometheus-stackdriver-exporter` exposes LB and Firestore metrics sampled by Google every 60 seconds; the production scrape is 60 seconds. HPA rate windows remain five minutes.
 - `prod-omi-cloud-run-metrics-exporter` reads only `prometheus.googleapis.com/omi_*`, filtered to the Cloud Run monitored-resource namespaces `backend`, `desktop-backend`, and `notifications-job`; Prometheus scrapes this release every 60 seconds.
-- `prod-omi-cloud-run-sync-metrics-exporter` (`prometheus-stackdriver-exporter/<env>_sync_omi_cloud_run_metrics_exporter.yaml`) reads only the consumed families from `backend-sync`, `backend-sync-backfill`, and `backend-integration`: `omi_sync_*`, `omi_journey_*`, `omi_client_journey_*`, `omi_capture_finalization_*`, `omi_queue_oldest_ready_*`, `omi_owner_recognition_conversations_total`, `omi_conversation_duration_seconds`, `omi_conversation_relevance_decision_total`, `omi_conversation_summary_vector_upserts_total`, and `omi_firestore_documents_per_operation`. Those services run the full backend codebase, so importing every family from them took a collection from ~52k to ~187k series and OOMKilled the exporter at 2Gi (2026-10-16). It is a separate release because the exporter ANDs every matching filter and Cloud Monitoring rejects `OR` across `resource.labels` (HTTP 400), so one filter cannot select "all families here, some families there". Add a family only together with the alert or dashboard that reads it from those services. Both releases are scraped as `cloud-run-application-metrics`.
+- `prod-omi-cloud-run-sync-metrics-exporter` (`prometheus-stackdriver-exporter/<env>_sync_omi_cloud_run_metrics_exporter.yaml`) reads only the consumed families from `backend-sync`, `backend-sync-backfill`, and `backend-integration`: `omi_sync_*`, `omi_journey_*`, `omi_client_journey_*`, `omi_capture_finalization_*`, `omi_queue_oldest_ready_*`, `omi_owner_recognition_conversations_total`, `omi_conversation_relevance_decision_total`, `omi_conversation_summary_vector_upserts_total`, and `omi_firestore_documents_per_operation`. Those services run the full backend codebase, so importing every family from them took a collection from ~52k to ~187k series and OOMKilled the exporter at 2Gi (2026-10-16). It is a separate release because the exporter ANDs every matching filter and Cloud Monitoring rejects `OR` across `resource.labels` (HTTP 400), so one filter cannot select "all families here, some families there". Add a family only together with the alert or dashboard that reads it from those services. Both releases are scraped as `cloud-run-application-metrics`.
 
 The application exporter is separate to prevent Cloud Monitoring API read cost from multiplying every per-instance application series by the legacy 1-second scrape rate. Stackdriver exporter exposes normalized names such as `stackdriver_prometheus_target_prometheus_googleapis_com_<metric>_<type>`; retain the `service_name` and `instance` labels and aggregate counters across instances in PromQL.
 
 ### Deployment verification: scrape Cloud Run `backend-sync`
 
-The sync exporter release imports `omi_sync_*`, `omi_conversation_duration_seconds`, and `omi_conversation_relevance_decision_total` from the sync services (not `omi_conversation_{speech_seconds,segments}` or `omi_fallback_total`, which no alert or dashboard reads from them). Until the values deploy, sync-service series for `omi_sync_intake_total`, `omi_sync_lane_jobs_total`, `omi_conversation_duration_seconds{source="sync"}`, and `omi_conversation_relevance_decision_total` are absent in Prometheus. The Core Features dashboard keeps its Cloud Logging sync-intake panel and adds a rolling one-hour relevance discard-share table; its service/trigger rows appear after the metrics-egress workflow applies the sync exporter values.
+The sync exporter release imports `omi_sync_*` and `omi_conversation_relevance_decision_total` from the sync services (not `omi_conversation_duration_seconds`, `omi_conversation_{speech_seconds,segments}` or `omi_fallback_total`: their readers query `gmp-cloud-run`, SCA-3881). Until the values deploy, sync-service series for `omi_sync_intake_total`, `omi_sync_lane_jobs_total`, and `omi_conversation_relevance_decision_total` are absent in Prometheus. The Core Features dashboard keeps its Cloud Logging sync-intake panel and adds a rolling one-hour relevance discard-share table; its service/trigger rows appear after the metrics-egress workflow applies the sync exporter values.
 
 Concrete change, cost, verify:
 
 1. **Exporter filter** — `backend/charts/monitoring/prometheus-stackdriver-exporter/{dev,prod}_sync_omi_cloud_run_metrics_exporter.yaml` restricts Cloud Monitoring reads to the listed family prefixes with `resource.labels.namespace=one_of("backend-sync","backend-sync-backfill","backend-integration")`; `{dev,prod}_omi_cloud_run_metrics_exporter.yaml` covers `backend`, `desktop-backend`, and `notifications-job`. Apply those values through the metrics-egress workflow. Keep the `prometheus.googleapis.com/omi_*` prefix. Do **not** fold this into the 1-second load-balancer exporter.
 2. **Sidecar on the service** — `.github/workflows` that deploy `backend-sync` must attach the same GMP sidecar + `PROMETHEUS_SIDECAR_PORT=9090` loopback listener used by `backend` / `desktop-backend` (`backend/docs/runbooks/cloud-run-metrics-ingestion.md`). Without the sidecar there is nothing for Cloud Monitoring to ingest.
 3. **Cost** — GMP samples scale with `series × instances × 30s`. Shape histograms are 342 children per process (6 sources × 3 families); sync only populates `source="sync"` plus the existing `omi_sync_*` families. Sidecar adds 1 vCPU + 512 MiB per active `backend-sync` instance (same as backend). Isolated exporter API reads grow by one namespace, still at 30s.
-4. **Verify** — after deploy, `count({job="cloud-run-application-metrics", __name__=~"omi_.*", service_name="backend-sync"})` must be > 0, and `omi-cloud-run-metric-names-unnormalized` stays at 0. Then `sum(rate(omi_conversation_duration_seconds_count{source="sync"}[5m]))` and `sum(rate(omi_sync_intake_total[5m]))` should match Cloud Logging counts of `omi_conversation_shape source=sync` and `omi_sync_intake` within the 30s exporter offset. Do not enable a Prometheus alert on those series before this proof.
+4. **Verify** — after deploy, `count({job="cloud-run-application-metrics", __name__=~"omi_.*", service_name="backend-sync"})` must be > 0, and `omi-cloud-run-metric-names-unnormalized` stays at 0. Then `sum(rate(omi_conversation_duration_seconds_count{source="sync"}[5m]))` on `gmp-cloud-run` and `sum(rate(omi_sync_intake_total[5m]))` in-cluster should match Cloud Logging counts of `omi_conversation_shape source=sync` and `omi_sync_intake` within the 30s exporter offset. Do not enable a Prometheus alert on those series before this proof.
 
 ## Values Files
 
@@ -464,91 +481,63 @@ Each component has dev and prod values:
 
 ## Current Dashboards
 
-45 dashboards on prod Grafana (`monitor.omi.me`), organized by folder.
+Target layout on `monitor.omi.me` (Monitoring, org 1) after the separate Helm
+upgrade and cleanup dispatch. The upgrade disables the 24 bundled dashboards
+with `grafana.defaultDashboardsEnabled: false`. The cleanup removes only
+Deepgram self-hosted and the community K8s Node Metrics / Multi Clusters import.
+The two Git exports below stay outside the automatic provisioning allowlist.
 
-### General (33) — kube-prometheus-stack defaults + custom
-
-Most are bundled with kube-prometheus-stack and auto-provisioned. Custom dashboards are noted.
-
-| Dashboard | UID | Tags | Notes |
-|-----------|-----|------|-------|
-| Alertmanager / Overview | `alertmanager-overview` | `alertmanager-mixin` | Development bundled |
-| Backend API Monitoring | `57c2a5ea-c310-4401-ac72-54dbc6da4c7e` | `api, backend, monitoring, omi` | **Custom** |
-| Backend API Monitoring | `3e7c5f57-a1be-4175-81e6-1f0c7c28b9dd` | `api, backend, monitoring, omi` | **Custom** (duplicate — consolidate) |
-| CoreDNS | `vkQ0UHxik` | `coredns, dns` | Bundled |
-| etcd | `c2f4e12cdf69feb95caa41a5a1b423d9` | `etcd-mixin` | Bundled |
-| Grafana Overview | `6be0s85Mk` | — | Bundled |
-| K8s Node Metrics / Multi Clusters | `your_custom_uid_X0dfg` | `Prometheus, node_exporter` | **Custom** (community import) |
-| Kubernetes / API server | `09ec8aa1e996d6ffcd6817bbaff4db1b` | `kubernetes-mixin` | Bundled |
-| Kubernetes / Compute Resources / Multi-Cluster | `b59e6c9f2fcbe2e16d77fc492374cc4f` | `kubernetes-mixin` | Bundled |
-| Kubernetes / Compute Resources / Cluster | `efa86fd1d0c121a26444b636a3f509a8` | `kubernetes-mixin` | Bundled |
-| Kubernetes / Compute Resources / Namespace (Pods) | `85a562078cdf77779eaa1add43ccec1e` | `kubernetes-mixin` | Bundled |
-| Kubernetes / Compute Resources / Namespace (Workloads) | `a87fb0d919ec0ea5f6543124e16c42a5` | `kubernetes-mixin` | Bundled |
-| Kubernetes / Compute Resources / Node (Pods) | `200ac8fdbfbb74b39aff88118e4d1c2c` | `kubernetes-mixin` | Bundled |
-| Kubernetes / Compute Resources / Pod | `6581e46e4e5c7ba40a07646395ef7b23` | `kubernetes-mixin` | Bundled |
-| Kubernetes / Compute Resources / Workload | `a164a7f0339f99e89cea5cb47e9be617` | `kubernetes-mixin` | Bundled |
-| Kubernetes / Controller Manager | `72e0e05bef5099e5f049b05fdc429ed4` | `kubernetes-mixin` | Bundled |
-| Kubernetes / Kubelet | `3138fa155d5915769fbded898ac09fd9` | `kubernetes-mixin` | Bundled |
-| Kubernetes / Networking / Cluster | `ff635a025bcfea7bc3dd4f508990a3e9` | `kubernetes-mixin` | Bundled |
-| Kubernetes / Networking / Namespace (Pods) | `8b7a8b326d7a6f1f04244066368c67af` | `kubernetes-mixin` | Bundled |
-| Kubernetes / Networking / Namespace (Workload) | `bbb2a765a623ae38130206c7d94a160f` | `kubernetes-mixin` | Bundled |
-| Kubernetes / Networking / Pod | `7a18067ce943a40ae25454675c19ff5c` | `kubernetes-mixin` | Bundled |
-| Kubernetes / Networking / Workload | `728bf77cc1166d2f3133bf25846876cc` | `kubernetes-mixin` | Bundled |
-| Kubernetes / Persistent Volumes | `919b92a8e8041bd567af9edab12c840c` | `kubernetes-mixin` | Bundled |
-| Kubernetes / Proxy | `632e265de029684c40b21cb76bca4f94` | `kubernetes-mixin` | Bundled |
-| Kubernetes / Scheduler | `2e6b6a3b4bddf1427b3a55aa1311c656` | `kubernetes-mixin` | Bundled |
-| Node Exporter / AIX | `7e0a61e486f727d763fb1d86fdd629c2` | `node-exporter-mixin` | Bundled |
-| Node Exporter / MacOS | `629701ea43bf69291922ea45f4a87d37` | `node-exporter-mixin` | Bundled |
-| Omi Core Features | `omi-core-features` | — | **Custom** — glance board. First screen: eight outcome tiles each with a trend, what is stuck, who stayed; everything else is in collapsed rows. User-outcome view: journeys, subscriptions, LLM gateway, capture pipeline, PTT transport (realtime_voice client journey), conversation shape (length p10/p50/p90 and <2min share by source), rolling one-hour relevance discard share by Cloud Run service and trigger, and conversation search freshness (summary-vector writes and retrieval degradation). Sync-service series appear after the metrics-egress workflow applies the sync exporter values; the collapsed row retains its Cloud Logging `omi_sync_intake` panel. The finalization gauges it reads are one global value republished by every backend-listen replica: aggregate with `max()`, never `sum()`. |
-| Node Exporter / Nodes | `7d57716318ee0dddbac5a7f451fb7753` | `node-exporter-mixin` | Bundled |
-| Node Exporter / USE Method / Cluster | `3e97d1d02672cdd0861f4c97c64f89b2` | `node-exporter-mixin` | Bundled |
-| Node Exporter / USE Method / Node | `fac67cfbe174d3ef53eb473d73d9212f` | `node-exporter-mixin` | Bundled |
-| Parakeet ASR Monitoring | `07e4c65f-ae79-414d-bf05-99468267d199` | `asr, gke, gpu, parakeet` | **Custom** — GPU ASR service metrics |
-| Prometheus / Overview | `9fa0d141-d019-4ad7-8bc5-42196ee308bd` | `prometheus-mixin` | Bundled |
-
-### Cloud Run (4) — per-service dashboards
-
-Folder: `Cloud Run` (folder UID: `aev9if48326f4e`)
+### General
 
 | Dashboard | UID | Notes |
-|-----------|-----|-------|
-| Backend | `0253019b-c68a-4aef-a27d-6bb3408727fb` | Cloud Run backend (main API) |
+|---|---|---|
+| Omi Core Features | `omi-core-features` | glance board. First screen: eight outcome tiles each with a trend, what is stuck, who stayed; everything else is in collapsed rows. User-outcome view: journeys, subscriptions, LLM gateway, capture pipeline, PTT transport (realtime_voice client journey), conversation shape (length p10/p50/p90 and <2min share by source), rolling one-hour relevance discard share by Cloud Run service and trigger, and conversation search freshness (summary-vector writes and retrieval degradation). Sync-service series appear after the metrics-egress workflow applies the sync exporter values; the collapsed row retains its Cloud Logging `omi_sync_intake` panel. The finalization gauges it reads are one global value republished by every backend-listen replica: aggregate with `max()`, never `sum()`. |
+| Weekly Reliability & Hidden Debt | `omi-weekly-reliability` | Weekly reliability and hidden debt |
+
+### Incident / Drill-down
+
+| Dashboard | UID | Notes |
+|---|---|---|
 | Backend-integration | `5be48038-a72b-4938-99ed-7a8747655294` | Cloud Run backend-integration |
 | Backend-sync | `8bf7bd3f-8dbc-4f86-a532-557bfac0d7ac` | Cloud Run backend-sync |
+| Backend | `0253019b-c68a-4aef-a27d-6bb3408727fb` | Cloud Run backend (main API) |
 | Plugins | `e736ab7d-d3e8-444f-a743-369b054def9e` | Cloud Run plugins service |
-
-### GKE (5) — per-service dashboards
-
-Folder: `GKE` (folder UID: `aev9igt5fwgsgc`)
-
-| Dashboard | UID | Notes |
-|-----------|-----|-------|
+| Backend API Monitoring | `3e7c5f57-a1be-4175-81e6-1f0c7c28b9dd` | v2 error logs and API latency |
+| Pipeline queues | `omi-batch-stuck-census` | Pipeline queue census |
 | Backend-listen | `855b2e16-c098-407a-85dc-dc9ce87698a9` | GKE WebSocket listener |
-| Deepgram self-hosted | `fedizdcosu1oga` | Self-hosted STT engine |
 | Diarizer | `303b7396-ce6e-48ee-be24-9c157a710adf` | Speaker diarization GPU service |
+| Parakeet ASR Monitoring | `07e4c65f-ae79-414d-bf05-99468267d199` | GPU ASR service metrics |
 | Pusher | `c758b698-01a0-4b5c-b58c-e81e4ff33ccd` | Audio pusher service |
 | VAD | `72cfe240-ae8c-4076-845e-c58e28f12d87` | Voice activity detection GPU service |
-
-### Omi Services (5) — cross-cutting dashboards
-
-Folder: `Omi Services` (folder UID: `betdycdziadc0e`)
-
-| Dashboard | UID | Notes |
-|-----------|-----|-------|
 | Cloud Armor denied requests | `5feac510-b391-48fc-9c4b-1b8dde4ab32a` | WAF/security denied traffic |
 | Cloud Run Services - Logs | `d2d782ef-f537-46b8-969d-f73561ec7d07` | Aggregated Cloud Run logs view |
+| Fleet telemetry | `omi-fleet-telemetry` | Device health |
 | Global External ALB | `59aa0de7-15c6-413f-acba-b7e99296ad75` | External load balancer metrics |
+| GPU Capacity & Health | `42c46538-7de5-4bd5-a948-9713131330c0` | GPU allocation, utilization and OOMs (Git export) |
 | Omi Kubernetes Events | `3714dbfa-114b-47a0-99ca-1a26354e792a` | K8s event stream (OOM kills, pod evictions) |
+| LLM Gateway — Production | `omi-llm-gateway-prod` | Gateway latency, errors and fallback use (Git export) |
+| Omi Services Overview | `6d3d0897-c5a8-4f7b-b034-a3718c52a63b` | Service health |
+| Omi Translation Pipeline | `omi-translation-pipeline` | Translation service |
 | Resilience / Fallbacks | `omi-resilience-fallbacks` | Fallback rates, sync/pusher SLOs, gateway ticket tier — see `backend/docs/runbooks/resilience-dashboards.md` |
+| Per-Status-Code Latency | `6df1be4c-0ff4-4688-a371-5f64e0aeb9e1` | Cloud Run p99 by response class and timeout counts (live only) |
 
-### Dashboard Summary
+The older Backend API Monitoring v1 (`57c2a5ea-c310-4401-ac72-54dbc6da4c7e`)
+stays in its existing location because v2 has the same title.
 
-| Category | Count | Source | Version-controlled |
-|----------|------:|--------|--------------------|
-| Bundled (kube-prometheus-stack) | 28 | Helm chart sidecar | Yes (via chart defaults) |
-| Custom (Omi-specific) | 18 | Exported from Grafana UI | Yes — `dashboards/` directory |
+### Reviewed dashboard cleanup
 
-All 18 custom dashboards are exported to `dashboards/` as provisioning-ready JSON (`.id` and `.version` stripped). The K8s Node Metrics dashboard (`your_custom_uid_X0dfg`) is a community import bundled with the chart and not separately exported.
+Dispatch `grafana_dashboard_provisioning.yml` on `main` with `environment=prod`,
+`scope=cleanup`, and the default alert inputs. This scope skips all alert and
+Business steps. Personal bookmarks are outside the dashboard and rule scan.
+
+1. Leave `cleanup_operation=plan` to inspect all actions without writes.
+2. After review, select `apply`. CI uploads `grafana-dashboard-backup-prod-<run_id>`
+   before writing and checks for drift after upload. Record the run ID and full
+   head SHA even on partial failure. Repeat plan to verify convergence.
+3. Within 15 days, select `restore` with that apply's `source_run_id` and
+   `source_sha`. This recreates deleted UIDs and restores original folder
+   assignments while preserving later edits to moved boards. It leaves the
+   incident folder in place and does not recover deleted dashboard history.
 
 ## Developer Guide
 
@@ -708,6 +697,17 @@ missing Helm ownership, and verify the deployed Helm rollback manifest retains
 all live rules. The linked prerequisite documents these remaining live HOLDs.
 The prod NLLB external rule is intentionally absent: the live NLLB HPA uses CPU,
 and adding a metric should be a separate reviewed change.
+
+**Agent-runnable path (SCA-8856):** dispatch `Deploy Cloud Run Metrics Egress`
+from `main` with `adapter_only=true`. As `omi-ci-monitoring-prod@` it captures
+the live ConfigMap, Deployment and APIServices plus the deployed Helm revision,
+runs `diff_prod_adapter.py --require-live-config` on that revision's stored
+manifest and `diff_prod_adapter.py` on the chart 4.14.2 render, writes the prior
+revision and rollback command to the run summary, then runs the atomic
+`helm upgrade` and reads back the Listen rule, metric and HPA. Every other job
+skips. Roll back with `adapter_rollback_revision=<revision>` from that summary.
+The gates hold on a missing APIService, unreviewed rule drift or unadopted Helm
+ownership; adoption itself stays a reviewed manual step.
 
 ### Grafana Dashboards
 
@@ -908,7 +908,7 @@ UIDs listed in `live-alert-gate.json`. The monitoring workflow uses `--mode
 import` to upsert, by stable UID (POST when absent, PUT when present), the
 committed live-STT allowlist, the two Redis cache connection rules
 (`omi-redis-cache-conn-warn`/`page` from `resilience.json`), and every UID in
-`live-alert-gate.json`, including the finalization rules in `alerts/resilience.json`.
+`live-alert-gate.json`, including the finalization rules in `alerts/pusher-finalization.json`.
 Production upserts the datasource canaries and reads them back before any
 KeepLast business rule is written. Development writes the same gated UIDs with
 `execErrState` Error and does not install canaries. Grafana-assigned query
@@ -1205,9 +1205,9 @@ helm upgrade prod-omi-prometheus-adapter prometheus-community/prometheus-adapter
   --values prometheus-adapter/prod_omi_prometheus_adapter.yaml \
   --atomic --wait --timeout 10m
 
-# Loki
+# Loki (chart pinned to the serving 6.33.0; an unpinned upgrade moves the chart)
 helm -n prod-omi-monitoring --kube-context "$PROD_CONTEXT" upgrade --install prod-omi-loki \
-  grafana/loki \
+  grafana/loki --version 6.33.0 \
   -f loki/prod_omi_loki_values.yaml
 
 # Alloy (k8s-monitoring) — release name is prod-omi-alloy (not prod-omi-k8s-monitoring)
@@ -1329,19 +1329,20 @@ replica available during voluntary evictions. The existing 100Gi `standard-rwo`
 PVC is zonal to `us-central1-a`; replica 1 gets its own retained claim. Existing
 80GB retention-size and 10-day retention are preserved.
 
-Stage 1 pins the existing Service to replica 0 while the new TSDB warms.
-A separate unpinned self-monitor Service exposes both replicas and both ports.
-When restoring the native query Service, remove both temporary Service entries
-(`prometheusWarmupService` and `prometheusSelfMonitorService`) while preserving
-all other extra manifests. The workflow waits for operator reconciliation and
-checks both Ready pods, node separation and independent Bound PVCs; Helm wait
-alone cannot establish these conditions. Start the warm-up clock only after
-both replicas are ready and their self-scrape targets are healthy.
-Current alert sources include seven-day lookbacks; readiness alone is not
-query parity. After at least seven days and accepted per-replica alert-query
-comparisons, a separate change restores the native Service selector. Full
-10-day dashboard history requires ten days. Only after unpinning does this
-tolerate one pod/node loss. It does not survive loss of zone a. Required zone separation needs an eligible monitoring
+Stage 2 keeps the existing query Service (`prometheusWarmupService`) and
+the separate self-monitor Service in `extraManifests`. Both select ready
+replicas. Only the self-monitor Service has `self-monitor: "true"`, so each
+replica is scraped through one Service. The workflow checks both Ready pods,
+node separation and independent Bound PVCs after operator reconciliation.
+
+On 2026-12-27 Release accepted scrape and rule self-metrics for Stage 2
+(SCA-11346). Direct query comparisons against replica 1 were unavailable.
+Replica 0 held 5.73 days and replica 1 held 8.73 days. The size cap can
+truncate seven-day alert lookbacks and ten-day dashboard ranges differently
+on each replica. To roll back, restore the pod-0 selector on the query Service.
+
+The Service tolerates one pod or node loss. It does not survive loss of zone a.
+Required zone separation needs an eligible monitoring
 node in another zone before changing the preference to a requirement. No PVC
 migration/deletion or pool expansion is included. Recheck node capacity and
 placement before apply; these are dated measurements, not deployment receipts.

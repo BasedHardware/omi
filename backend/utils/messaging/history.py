@@ -4,6 +4,7 @@ import json
 
 from langchain_core.tools import StructuredTool
 from database import chat as chat_db
+from database.conversation_sources import model_messages
 from database.chat_context_reads import get_recent_activity as recent_activity
 
 __all__ = ['recent_activity', 'summarize', 'history_tool', 'search_history']
@@ -50,4 +51,4 @@ def search_history(uid, query):
             matches.append(row)
             if len(matches) == 20:
                 break
-    return list(reversed(matches))
+    return list(reversed(model_messages(uid, matches)))

@@ -1,0 +1,21 @@
+GO_RECORDING_STATE_READS: "false"
+GO_OWNER_RETRY: "false"
+GO_RECORD_SEAL: "false"
+GO_RECORDING_SHADOW: "true"
+SYNC_PART_CUSTODY: "false"
+SYNC_PART_TRANSCRIBE: "false"
+# Explicit Release overlay only, after confirming the reader KSA binding.
+enabled: true
+mode: mirror
+replicas: 1
+service:
+  enabled: true
+sharedSecretName: prod-omi-backend-secrets
+settings: live
+redisSecret: prod-omi-backend-secrets
+firestoreServiceAccount: omi-pushd@based-hardware.iam.gserviceaccount.com
+custody: "off"
+appIntegrations:
+  mode: "off"
+# 13 x 28 MiB + 128 MiB reserve fits the default 512 MiB.
+maxSessions: 13

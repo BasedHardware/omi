@@ -1,0 +1,7 @@
+{
+  "version": "0.12.617",
+  "date": "2026-12-28",
+  "changes": [
+    "Fixed undoing a deleted task so it stays linked to its conversation"
+  ]
+}

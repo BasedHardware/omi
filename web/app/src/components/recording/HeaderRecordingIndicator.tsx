@@ -48,6 +48,7 @@ export function HeaderRecordingIndicator() {
     duration,
     segments,
     isBatchSession,
+    isReconnecting,
     micLevel,
     setAudioMode,
     startRecording,
@@ -299,6 +300,10 @@ export function HeaderRecordingIndicator() {
               )}
               {isPaused && <div className="h-2 w-2 rounded-full bg-yellow-500" />}
 
+              {isReconnecting && (
+                <span className="text-text-secondary">Reconnecting</span>
+              )}
+
               {/* Timer */}
               <span className="font-mono tabular-nums text-text-primary">
                 {formatDuration(duration)}
@@ -342,7 +347,11 @@ export function HeaderRecordingIndicator() {
                         <div className="h-2.5 w-2.5 rounded-full bg-yellow-500" />
                       )}
                       <span className="text-sm font-medium text-text-primary">
-                        {isRecording ? 'Recording' : 'Paused'}
+                        {isReconnecting
+                          ? 'Reconnecting'
+                          : isRecording
+                          ? 'Recording'
+                          : 'Paused'}
                       </span>
                     </div>
                     <span className="font-mono text-lg tabular-nums text-text-primary">

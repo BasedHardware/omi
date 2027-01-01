@@ -28,7 +28,7 @@ def _load_main():
         name: sys.modules.get(name)
         for name in (
             "requests", "dotenv", "fastapi", "fastapi.responses",
-            "db", "models", "dropbox_client", "main",
+            "db", "models", "dropbox_client", "main", "omi_plugin_auth",
         )
     }
 
@@ -54,6 +54,8 @@ def _load_main():
     fastapi.FastAPI = _App
     fastapi.Query = lambda default=None, **k: default
     fastapi.Request = object
+    fastapi.Depends = lambda *a, **k: None
+    fastapi.HTTPException = type("HTTPException", (Exception,), {})
     sys.modules["fastapi"] = fastapi
 
     responses = types.ModuleType("fastapi.responses")
@@ -157,7 +159,7 @@ class OAuthCallbackEscapingTest(unittest.TestCase):
     def test_error_description_is_escaped(self) -> None:
         resp = asyncio.run(
             MAIN.auth_callback(
-                code=None, state=None,
+                None, code=None, state=None,
                 error="access_denied", error_description=BREAKOUT,
             )
         )
@@ -167,7 +169,7 @@ class OAuthCallbackEscapingTest(unittest.TestCase):
     def test_error_param_is_escaped(self) -> None:
         resp = asyncio.run(
             MAIN.auth_callback(
-                code=None, state=None,
+                None, code=None, state=None,
                 error=BREAKOUT, error_description=None,
             )
         )
@@ -179,10 +181,11 @@ class OAuthCallbackEscapingTest(unittest.TestCase):
             text = BREAKOUT
 
         MAIN.requests.post = lambda *a, **k: _Resp()
-        MAIN.get_oauth_state = lambda uid: "u:s"
+        MAIN.get_oauth_state = lambda uid: "s"
         MAIN.delete_oauth_state = lambda uid: None
+        MAIN.finish_oauth = lambda request, state: "u"
         resp = asyncio.run(
-            MAIN.auth_callback(code="c", state="u:s", error=None, error_description=None)
+            MAIN.auth_callback(None, code="c", state="s", error=None, error_description=None)
         )
         self.assertNotIn(BREAKOUT, resp.content)
         self.assertNotIn("<script>alert(1)</script>", resp.content)

@@ -25,7 +25,6 @@ from config.policy.listen import (
     routing_timeout,
     disruption_gate,
     routing_enabled,
-    hintable_allocation,
 )
 from config.policy.guard import violations, stage_policy_reads
 from routers.listen import policy as store
@@ -73,9 +72,7 @@ def test_resolver_equals_unpinned_getters(monkeypatch, mode, percent):
         'STT_NO_TEXT_RESCUE_SECONDS': '100',
         'STT_SERVICE_MODELS': 'parakeet-window,modulate-velma-2,soniox',
         'STT_LEARNED_LANGUAGE_PROFILE': 'true',
-        'STT_NON_EN_MULTI_PREFER_HINTABLE_PERCENT': percent,
         'STT_LIVE_DEMAND_ENABLED': 'true',
-        'STT_LIVE_DEMAND_PERCENT': percent,
         'STT_LIVE_DEMAND_MIN_DWELL_SECONDS': '20',
     }
     for key, value in flags.items():
@@ -120,6 +117,21 @@ def test_invalid_window_keeps_legacy_clamp_and_strict_permission(monkeypatch, ra
         assert window_allocation('owner') == expected
 
 
+@pytest.mark.parametrize('percent,allocated', [(0.0, False), (100.0, True)])
+def test_resume_v1_policy_keeps_original_hash_without_reactivating_provider_preference(percent, allocated):
+    from utils.stt.language_policy import LiveLanguageProfile
+
+    # Rebuild the previous writer's record independently of the current dataclass fields.
+    record = resolve_listen_policy('synthetic', flags={}).to_dict()
+    del record['policy_id']
+    record.update(hintable_percent=percent, hintable_allocated=allocated)
+    record['policy_id'] = hashlib.sha256(json.dumps(record, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
+    resumed = store._decode(json.dumps(record))
+    assert resumed.policy_id == record['policy_id']
+    current_listen_policy.set(resumed)
+    assert LiveLanguageProfile.create('pt', multi=True, uid='synthetic').arm == 'control'
+
+
 def test_roundtrip_immutability_hash_and_secret_exclusion():
     policy = resolve_listen_policy('owner', flags={'STT_ROUTING_MODE': 'on', 'STT_ROUTING_ON_PERCENT': '100'})
     raw = json.loads(json.dumps(policy.to_dict()))
@@ -157,13 +169,11 @@ def test_missing_uid_rejected_before_pinned_cohort(uid):
                 'STT_ROUTING_MODE': 'on',
                 'STT_ROUTING_ON_PERCENT': '100',
                 'PARAKEET_WINDOW_ALLOCATION_PERCENT': '100',
-                'STT_NON_EN_MULTI_PREFER_HINTABLE_PERCENT': '100',
             },
         )
     )
     assert not window_allocation(uid)
     assert not routing_enabled(uid)
-    assert not hintable_allocation(uid)
 
 
 @pytest.mark.parametrize('session_kind', ['multi-channel', 'byok'])
@@ -413,7 +423,7 @@ def test_unused_malformed_knobs_do_not_block_admission(key):
             disruption_gate()
 
 
-@pytest.mark.parametrize('flags', [{'STT_LIVE_DEMAND_PERCENT': 'invalid'}, {'STT_LIVE_DEMAND_MIN_DWELL_SECONDS': '-1'}])
+@pytest.mark.parametrize('flags', [{'STT_LIVE_DEMAND_MIN_DWELL_SECONDS': '-1'}])
 def test_invalid_demand_defaults_keep_restart_content_hash(flags):
     policy = resolve_listen_policy('owner', flags=flags)
     assert ListenSessionPolicy.from_dict(json.loads(json.dumps(policy.to_dict()))) == policy
@@ -481,7 +491,14 @@ def test_kill_switch_log_on_change_keeps_first_transition_and_rollback(monkeypat
         for _ in range(2):
             assert kill_switch(name, policy_id='third', flags={**flags, setting: 'false'})
 
+        monkeypatch.setattr(kill_switches, '_last_logged', OrderedDict())
+        for _ in range(3):
+            assert kill_switch(name, policy_id='unset', flags={name: 'true'})
+
     lines = [record.message for record in caplog.records if 'event=batch_policy_kill_switch' in record.message]
+    unset = [line for line in lines if 'policy_id=unset' in line]
+    assert unset == [f'event=batch_policy_kill_switch policy_id=unset switch={name} enabled=True count=1 changed=false']
+    lines = [line for line in lines if line not in unset]
     assert len(lines) == 6
     assert lines[0].endswith('enabled=True count=1 changed=false')
     assert lines[1].endswith('enabled=False count=1 changed=true')

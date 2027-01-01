@@ -418,8 +418,7 @@ def test_silent_artifact_lost_reply_reconciles_as_silence_without_paid_stt(setup
     assert recovery.recover('bad', binding.owner_id) == 'result_held'
     evidence = deepcopy(row(client)['recovery'])
     assert evidence['no_vendor_call'] == {'version': 1, 'reason': 'strict_vad_silence', 'vad_speech_seconds': 0}
-    artifacts.find_recovery_result.return_value = 'gs://synthetic/silence'
-    artifacts.load_result.return_value = silence_payload(5)
+    artifacts.recover_result.return_value = ('gs://synthetic/silence', silence_payload(5))
     monkeypatch.setenv('BATCH_PIPELINE_EMPTY_ASR_DISPOSITION_ENABLED', 'false')
     assert recovery.recover('bad', binding.owner_id) == 'reconciled'
     assert row(client)['result']['outcome'] == 'silence'
@@ -443,8 +442,7 @@ def test_operator_lost_upload_reply_reconciles_without_touching_paid_intent(setu
         module.apply_silent(store, artifacts, 'bad', binding.owner_id, key, 'plan', server_flags=SERVING_ENV)
     token = row(client)['silence_disposition']['token']
     assert row(client)['recovery'] == old and row(client)['state'] == 'quarantined'
-    artifacts.find_recovery_result.return_value = 'gs://synthetic/silence'
-    artifacts.load_result.return_value = silence_payload(5)
+    artifacts.recover_result.return_value = ('gs://synthetic/silence', silence_payload(5))
     assert (
         module.apply_silent(store, artifacts, 'bad', binding.owner_id, key, 'plan', server_flags=SERVING_ENV)
         == 'applied_silence'

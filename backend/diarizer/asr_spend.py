@@ -9,7 +9,9 @@ from typing import Any
 
 from prometheus_client import Counter
 
-_Dispatch = tuple[str, tuple[str, ...], list[str], float, Any, Any]
+from utils.batch_pipeline.dispatch_receipts import ReceiptRefused
+
+_Dispatch = tuple[str, tuple[str, ...], list[str], float, Any, Any, float]
 _current: ContextVar[list[_Dispatch] | None] = ContextVar('batch_asr_spend', default=None)
 _windows: ContextVar[tuple[str, tuple[str, ...], list[str]] | None] = ContextVar('batch_asr_windows', default=None)
 
@@ -47,6 +49,12 @@ class AsrSpend:
         self.windows = Counter(
             'omi_batch_asr_windows_total', 'Windows submitted to the model', grouping, registry=registry
         )
+        self.audio = Counter(
+            'omi_batch_asr_audio_seconds_total',
+            'Seconds of model input in timed dispatches, including crop and padding',
+            ['stage'],
+            registry=registry,
+        )
         self.gpu = Counter(
             'omi_batch_asr_gpu_seconds_total',
             'CUDA stream elapsed seconds allocated equally across windows in each dispatch',
@@ -70,7 +78,7 @@ class AsrSpend:
             _current.reset(token)
             # The runtime has already synchronized the worker's device. Elapsed
             # reads can fail on a poisoned stream. Keep those windows in coverage.
-            for stage, cohorts, outcomes, wall, start, end in pending:
+            for stage, cohorts, outcomes, wall, start, end, audio_seconds in pending:
                 labels = Counts(zip(cohorts, outcomes if len(outcomes) == len(cohorts) else ['unknown'] * len(cohorts)))
                 try:
                     seconds = start.elapsed_time(end) / 1000 if start and end and end.query() else None
@@ -80,6 +88,8 @@ class AsrSpend:
                     self.dispatches.labels(stage).inc()
                     total = sum(labels.values())
                     timing = 'cuda' if seconds is not None else 'unknown'
+                    if seconds is not None:
+                        self.audio.labels(stage).inc(audio_seconds)
                     for (audio, outcome), count in labels.items():
                         share = count / total
                         self.windows.labels(stage, audio, outcome, timing).inc(count)
@@ -91,7 +101,7 @@ class AsrSpend:
 
 
 @contextmanager
-def measure(torch, model, size):
+def measure(torch, model, size, *, audio_seconds=0.0):
     pending = _current.get()
     if pending is None:
         yield None
@@ -108,14 +118,20 @@ def measure(torch, model, size):
     except Exception:
         start = None
     started = perf_counter()
+    refused = False
     try:
         yield outcomes
+    except ReceiptRefused:
+        # SCA-5987 PR B: the handoff gate refused before the model call; nothing ran.
+        refused = True
+        raise
     finally:
-        wall = perf_counter() - started
-        if start is not None:
-            try:
-                end = torch.cuda.Event(enable_timing=True)
-                end.record(stream)
-            except Exception:
-                end = None
-        pending.append((stage, cohorts, outcomes, wall, start, end))
+        if not refused:
+            wall = perf_counter() - started
+            if start is not None:
+                try:
+                    end = torch.cuda.Event(enable_timing=True)
+                    end.record(stream)
+                except Exception:
+                    end = None
+            pending.append((stage, cohorts, outcomes, wall, start, end, audio_seconds))

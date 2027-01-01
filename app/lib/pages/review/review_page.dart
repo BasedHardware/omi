@@ -85,7 +85,7 @@ class _ReviewPageState extends State<ReviewPage> {
       );
     }
     return Scaffold(
-      appBar: AppBar(
+      appBar: OmiPageBar(
         leading: const OmiBackButton(),
         title: Text(l10n.reviewTitle),
         actions: [

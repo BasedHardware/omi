@@ -1,6 +1,5 @@
 from datetime import datetime, timedelta, timezone
 
-import pytest
 
 from models.memory_evidence import ArtifactPreservationState, MemoryEvidence, SourceState
 from models.product_memory import MemoryItem, MemoryItemStatus, MemoryLayer, ProcessingState
@@ -9,8 +8,6 @@ from utils.memory.device_scope_filter import (
     filter_items_by_device_scope,
     memory_matches_device,
 )
-from utils.client_device import DeviceScopeRequest
-from utils.memory.memory_service import DeviceScopeNotSupportedError, LegacyMemoryBackend
 
 
 def _item(*, primary: str | None = None, devices: list[str] | None = None, evidence_device: str | None = None):
@@ -72,18 +69,3 @@ def test_device_scope_validation_error_messages():
     assert device_scope_validation_error("current", "macos_abc") is None
     assert "X-App-Platform" in device_scope_validation_error("current", None)
     assert "client_device_id" in device_scope_validation_error("explicit", None)
-
-
-def test_legacy_backend_rejects_non_all_device_scope():
-    backend = LegacyMemoryBackend()
-    with pytest.raises(DeviceScopeNotSupportedError):
-        backend.read(
-            "uid-test",
-            device_scope_request=DeviceScopeRequest(device_scope="current", client_device_id="macos_abc"),
-        )
-    with pytest.raises(DeviceScopeNotSupportedError):
-        backend.search(
-            "uid-test",
-            "query",
-            device_scope_request=DeviceScopeRequest(device_scope="explicit", client_device_id="ios_abcd"),
-        )

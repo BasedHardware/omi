@@ -61,12 +61,6 @@ def test_fair_use_changes_select_generated_ladder_properties(source):
     assert 'tests/unit/test_lifecycle_ladder_properties.py' in selected
 
 
-def test_existing_gauntlet_explicitly_collects_property_module():
-    backend = Path(__file__).resolve().parents[2]
-    command = (backend / 'testing/listen_pusher_stack/run.sh').read_text()
-    assert command.count('--extra-test-module ' + EXTRA) == 1
-
-
 def test_late_result_contract_rejects_a_pending_outbox_without_an_increment():
     before = {'version': 7, 'task_token': 'synthetic-wake', 'due_at': 123.0}
     row = {'record_lane_owner': 'batch_live_v1', 'finalization_status': 'completed'}

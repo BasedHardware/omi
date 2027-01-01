@@ -25,7 +25,6 @@ class CaptureMetricsTracker {
   int get lifetimeBleBytesReceived => _lifetimeBleBytesReceived;
   int get lifetimeWsSocketBytesSent => _lifetimeWsSocketBytesSent;
 
-  @visibleForTesting
   bool get isSampling => _timer?.isActive ?? false;
 
   void addMetricsListener() {

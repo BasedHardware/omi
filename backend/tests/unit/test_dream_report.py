@@ -56,6 +56,16 @@ def client(app):
     return TestClient(app)
 
 
+def test_manual_run_requires_json_content_type(client, monkeypatch):
+    run_pass = AsyncMock(return_value={'status': 'idle'})
+    monkeypatch.setattr(dream_agent, 'run_pass', run_pass)
+
+    assert client.post('/v1/dream/runs', content=b'{}').status_code == 422
+    run_pass.assert_not_awaited()
+    assert client.post('/v1/dream/runs', json={}).status_code == 200
+    run_pass.assert_awaited_once()
+
+
 def test_manual_capacity_wait_is_retryable(client, monkeypatch):
     monkeypatch.setattr(
         dream_agent, 'run_pass', AsyncMock(return_value={'status': 'waiting', 'reason': 'reserved_capacity'})
@@ -440,6 +450,7 @@ def test_person_report_labels_do_not_reconcile_the_voice_learning_ledger(client,
 def test_stalled_conversation_privacy_lookup_truncates_report(client, runtime, monkeypatch, level):
     from database import conversations, recurring_voices
 
+    monkeypatch.setattr('database._client.db', runtime)
     monkeypatch.setenv('OMI_LIST_READ_BUDGET_SECONDS', '0.5')
     monkeypatch.setattr(conversations, 'get_firestore_client', lambda: runtime)
     monkeypatch.setattr(recurring_voices, 'get_firestore_client', lambda: runtime)

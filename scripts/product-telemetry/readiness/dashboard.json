@@ -127,7 +127,7 @@
         "x": 0,
         "y": 18
       },
-      "body": "## Choose what “ready” means\n\n[Card and transcript](@@dashboard_url@@?query_variables=%7B%22conversation_readiness%22%3A%22Card%20and%20transcript%22%7D)　•　[Transcript ready](@@dashboard_url@@?query_variables=%7B%22conversation_readiness%22%3A%22Transcript%20ready%22%7D)　•　[Record created](@@dashboard_url@@?query_variables=%7B%22conversation_readiness%22%3A%22Record%20created%22%7D)\n\nSelect a definition here or use **Conversation readiness** in the toolbar. The seven speed charts follow your choice. The two charts above show all three measures separately for fresh and old audio. Conversations without enough information to classify their audio are excluded from both charts. The checkpoint table and deadline breakdown always explain **Card and transcript**.\n\nThe time charts below show fixed percentile lines. Record creation uses Firestore’s creation timestamp.\n\nThe clock starts at the last recorded speech. Firestore can create the record before or after the server stores the transcript. **Card and transcript** requires both. The app displays the card on Home separately.\n\nSpeed data through **@@cutoff_label@@**. The latest day is partial. Firestore snapshots are refreshed manually."
+      "body": "## Choose what “ready” means\n\n[Card and transcript](@@dashboard_url@@?query_variables=%7B%22conversation_readiness%22%3A%22Card%20and%20transcript%22%7D)　•　[Transcript ready](@@dashboard_url@@?query_variables=%7B%22conversation_readiness%22%3A%22Transcript%20ready%22%7D)　•　[Record created](@@dashboard_url@@?query_variables=%7B%22conversation_readiness%22%3A%22Record%20created%22%7D)\n\nSelect a definition here or use **Conversation readiness** in the toolbar. The six speed charts follow your choice. The two charts above show all three measures separately for fresh and old audio. Conversations without enough information to classify their audio are excluded from both charts. The checkpoint table and deadline breakdown always explain **Card and transcript**.\n\nThe time charts below show fixed percentile lines. Record creation uses Firestore’s creation timestamp.\n\nThe clock starts at the last recorded speech. Firestore can create the record before or after the server stores the transcript. **Card and transcript** requires both. The app displays the card on Home separately.\n\nSpeed data through **@@cutoff_label@@**. The latest day is partial. Firestore snapshots are refreshed manually."
     },
     {
       "layout": {
@@ -434,10 +434,170 @@
     },
     {
       "layout": {
+        "h": 6,
+        "w": 4,
+        "x": 0,
+        "y": 82
+      },
+      "name": "Manually ended · time to each batch checkpoint · median",
+      "description": "Median minutes from last recorded speech to each checkpoint, only for conversations a person closed with End. Same calculation and clock as the batch checkpoint chart, which covers conversations that ended by themselves. Each stage counts conversations with matched batch audio and a timestamp for that stage. No upper time limit. Data through @@cutoff_label@@.",
+      "sql": "manual-end-batch-checkpoints",
+      "parameters": {
+        "stat": "p50_seconds"
+      },
+      "visual": "time-to-each-batch-checkpoint-median",
+      "timeline": true
+    },
+    {
+      "layout": {
+        "h": 6,
+        "w": 4,
+        "x": 4,
+        "y": 82
+      },
+      "name": "Manually ended · time to each batch checkpoint · P90",
+      "description": "P90 minutes from last recorded speech to each checkpoint, only for conversations a person closed with End. Same calculation and clock as the batch checkpoint chart, which covers conversations that ended by themselves. Each stage counts conversations with matched batch audio and a timestamp for that stage. No upper time limit. Data through @@cutoff_label@@.",
+      "sql": "manual-end-batch-checkpoints",
+      "parameters": {
+        "stat": "p90_seconds"
+      },
+      "visual": "time-to-each-batch-checkpoint-median",
+      "timeline": true
+    },
+    {
+      "layout": {
+        "h": 6,
+        "w": 4,
+        "x": 8,
+        "y": 82
+      },
+      "name": "Manually ended · time to each batch checkpoint · P99",
+      "description": "P99 minutes from last recorded speech to each checkpoint, only for conversations a person closed with End. Same calculation and clock as the batch checkpoint chart, which covers conversations that ended by themselves. Each stage counts conversations with matched batch audio and a timestamp for that stage. No upper time limit. Data through @@cutoff_label@@.",
+      "sql": "manual-end-batch-checkpoints",
+      "parameters": {
+        "stat": "p99_seconds"
+      },
+      "visual": "time-to-each-batch-checkpoint-median",
+      "timeline": true
+    },
+    {
+      "layout": {
+        "h": 6,
+        "w": 4,
+        "x": 0,
+        "y": 88
+      },
+      "name": "After End · time to each stage · median",
+      "description": "Median minutes from the End request reaching the server to each stage, for conversations a person closed with End. Conversation ready is the later of the card and the stored transcript; post-processing is delivery to apps and integrations. History starts Dec 3, 2026. The latest period lacks its slowest Ends. Data through @@cutoff_label@@.",
+      "sql": "after-end-time-to-each-stage",
+      "parameters": {
+        "stat": "p50_seconds"
+      },
+      "visual": "after-end-time-to-each-stage",
+      "timeline": true
+    },
+    {
+      "layout": {
+        "h": 6,
+        "w": 4,
+        "x": 4,
+        "y": 88
+      },
+      "name": "After End · time to each stage · P90",
+      "description": "P90 minutes from the End request reaching the server to each stage, for conversations a person closed with End. Conversation ready is the later of the card and the stored transcript; post-processing is delivery to apps and integrations. History starts Dec 3, 2026. The latest period lacks its slowest Ends. Data through @@cutoff_label@@.",
+      "sql": "after-end-time-to-each-stage",
+      "parameters": {
+        "stat": "p90_seconds"
+      },
+      "visual": "after-end-time-to-each-stage",
+      "timeline": true
+    },
+    {
+      "layout": {
+        "h": 6,
+        "w": 4,
+        "x": 8,
+        "y": 88
+      },
+      "name": "After End · time to each stage · P99",
+      "description": "P99 minutes from the End request reaching the server to each stage, for conversations a person closed with End. Conversation ready is the later of the card and the stored transcript; post-processing is delivery to apps and integrations. History starts Dec 3, 2026. The latest period lacks its slowest Ends. Data through @@cutoff_label@@.",
+      "sql": "after-end-time-to-each-stage",
+      "parameters": {
+        "stat": "p99_seconds"
+      },
+      "visual": "after-end-time-to-each-stage",
+      "timeline": true
+    },
+    {
+      "layout": {
+        "h": 6,
+        "w": 6,
+        "x": 0,
+        "y": 94
+      },
+      "name": "After End · conversation ready (card and transcript)",
+      "description": "Minutes from the End request reaching the server until the card exists and its transcript is stored, for conversations a person closed with End. Each line is a fixed statistic, log scale; already stored at End counts as zero. Only Ends with a stored End time are timed. The latest period lacks its slowest Ends until a later refresh. Data through @@cutoff_label@@.",
+      "sql": "after-end-stage-times",
+      "parameters": {
+        "stage": "1"
+      },
+      "visual": "after-end-stage-times",
+      "timeline": true
+    },
+    {
+      "layout": {
+        "h": 6,
+        "w": 6,
+        "x": 6,
+        "y": 94
+      },
+      "name": "After End · title",
+      "description": "Minutes from the End request reaching the server until the conversation has its first valid title, for conversations a person closed with End. Each line is a fixed statistic, log scale; already titled at End counts as zero. Only Ends with a stored End time are timed. The latest period lacks its slowest Ends until a later refresh. Data through @@cutoff_label@@.",
+      "sql": "after-end-stage-times",
+      "parameters": {
+        "stage": "2"
+      },
+      "visual": "after-end-stage-times",
+      "timeline": true
+    },
+    {
+      "layout": {
+        "h": 6,
+        "w": 6,
+        "x": 0,
+        "y": 100
+      },
+      "name": "After End · summary",
+      "description": "Minutes from the End request reaching the server until the summary is stored, for conversations a person closed with End. Each line is a fixed statistic, log scale. Only Ends with a stored End time are timed. The latest period lacks its slowest Ends until a later refresh. Data through @@cutoff_label@@.",
+      "sql": "after-end-stage-times",
+      "parameters": {
+        "stage": "3"
+      },
+      "visual": "after-end-stage-times",
+      "timeline": true
+    },
+    {
+      "layout": {
+        "h": 6,
+        "w": 6,
+        "x": 6,
+        "y": 100
+      },
+      "name": "After End · post-processing (apps and integrations)",
+      "description": "Minutes from the End request reaching the server until the finished conversation is delivered to the person's apps and integrations, the last step the row records. Each line is a fixed statistic, log scale. Only Ends with a stored End time are timed. The latest period lacks its slowest Ends until a later refresh. Data through @@cutoff_label@@.",
+      "sql": "after-end-stage-times",
+      "parameters": {
+        "stage": "4"
+      },
+      "visual": "after-end-stage-times",
+      "timeline": true
+    },
+    {
+      "layout": {
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 82
+        "y": 106
       },
       "name": "Where time goes before five-minute readiness",
       "description": "Each rate uses the path and denominator on its row. Unknown timing stays in the denominator. Batch and fallback transcript counts add to metric 2. Record creation and transcript can happen in either order. The final all-paths row equals metric 3. Today and trailing seven days end at the dashboard snapshot cutoff.",
@@ -449,34 +609,16 @@
         "h": 5,
         "w": 12,
         "x": 0,
-        "y": 90
+        "y": 114
       },
       "body": "### Where we still need timing\n\n**Capture and upload.** Link the device’s last speech, file seal and first upload attempt to the server’s existing upload-arrival timestamp. Count eligible capture windows even when they never produce a Home record.\n\n**Batch and live transcription.** Link the first worker lease and result to each audio piece to separate queue wait from processing. For live audio, link the last required frame received, final words returned and transcript written.\n\n**Conversation builder.** Link the first eligible wake and first pass to the existing record-creation timestamp using stable capture, recording and conversation IDs. Track intentional settling separately from queue time.\n\nUse the original event time and deduplicate retries. The Home render is a separate client-side measure."
     },
     {
       "layout": {
         "h": 5,
-        "w": 12,
-        "x": 0,
-        "y": 95
-      },
-      "name": "Readiness by audio age",
-      "description": "The default view shows the latest 48 hours. Fresh audio reached the server within 10 minutes of capture. Record creation covers all audio and has no audio-age split. Snapshot covers @@coverage@@. Boundary periods are partial.",
-      "sql": "readiness-by-hour-and-audio-age",
-      "selector": true,
-      "visual": "readiness-by-hour-and-audio-age",
-      "timeline": true,
-      "filters": {},
-      "parameters": {
-        "default_grain": "hour"
-      }
-    },
-    {
-      "layout": {
-        "h": 5,
         "w": 6,
         "x": 0,
-        "y": 100
+        "y": 119
       },
       "name": "Readiness by rollout group",
       "description": "All audio, in New York time. Compare the reliability-flag rollout group with its matched control. Each line uses the selected definition within its own group. Snapshot covers @@coverage@@. Boundary periods are partial.",
@@ -491,7 +633,7 @@
         "h": 5,
         "w": 6,
         "x": 6,
-        "y": 100
+        "y": 119
       },
       "name": "Readiness at the five-minute deadline",
       "description": "All audio. Transcript mode also shows how long late transcripts took. Record and combined modes split each window into ready and missed.",
@@ -504,7 +646,7 @@
         "h": 6,
         "w": 12,
         "x": 0,
-        "y": 105
+        "y": 124
       },
       "name": "Which deadline did we miss?",
       "description": "Percentage points of the selected metric missed for each reason. Transcript misses use one observed reason per conversation. Combined adds records that arrived late despite an on-time transcript. Record creation only identifies a missed creation deadline.",
@@ -515,7 +657,7 @@
     {
       "layout": {
         "x": 0,
-        "y": 111,
+        "y": 130,
         "w": 12,
         "h": 2
       },
@@ -524,7 +666,7 @@
     {
       "layout": {
         "x": 0,
-        "y": 113,
+        "y": 132,
         "w": 6,
         "h": 5
       },
@@ -542,7 +684,7 @@
     {
       "layout": {
         "x": 6,
-        "y": 113,
+        "y": 132,
         "w": 6,
         "h": 5
       },
@@ -560,7 +702,7 @@
     {
       "layout": {
         "x": 0,
-        "y": 118,
+        "y": 137,
         "w": 6,
         "h": 5
       },
@@ -578,7 +720,7 @@
     {
       "layout": {
         "x": 6,
-        "y": 118,
+        "y": 137,
         "w": 6,
         "h": 5
       },
@@ -596,7 +738,7 @@
     {
       "layout": {
         "x": 0,
-        "y": 123,
+        "y": 142,
         "w": 6,
         "h": 5
       },
@@ -614,7 +756,7 @@
     {
       "layout": {
         "x": 6,
-        "y": 123,
+        "y": 142,
         "w": 6,
         "h": 5
       },
@@ -632,7 +774,7 @@
     {
       "layout": {
         "x": 0,
-        "y": 128,
+        "y": 147,
         "w": 12,
         "h": 8
       },
@@ -640,6 +782,68 @@
       "description": "Pooled durations for eventually listed automatic conversations. Creation uses Firestore createTime. Sampled writes show builder decisions and observed finished publication. Counts include every eligible card and show missing timing.",
       "sql": "automatic-card-builder-week",
       "visual": "automatic-card-builder-week"
+    },
+    {
+      "layout": {
+        "x": 0,
+        "y": 155,
+        "w": 12,
+        "h": 2
+      },
+      "body": "## New accounts: first week\n\nEach point groups accounts by their sign-up day in New York, from 30 days ago through today. Activity counts during the first seven UTC calendar days, including the sign-up day. Recent cohorts are still accumulating activity. Reading means opening a conversation in the mobile or Mac app. MCP retrieval means a successful call from a connected assistant.",
+      "agent_context": "Rebuild these four insights from scripts/product-telemetry/readiness/dashboard.json and its new-accounts queries and visuals. The denominator counts people with Account Created on each New York sign-up date. Each outcome uses the first seven UTC dates. Keep dates without sign-ups blank. Capture Day Marked, Add MCP Server Opened and MCP Active switched to full collection on Dec 6, 2026 at 05:02 UTC."
+    },
+    {
+      "layout": {
+        "x": 0,
+        "y": 157,
+        "w": 3,
+        "h": 5
+      },
+      "name": "New accounts · 2+ reading days in the first week",
+      "description": "Share of new accounts that opened a conversation on at least one or two distinct days in their first 7 UTC calendar days. Grouped by sign-up date in New York. Recent cohorts are still accumulating activity.",
+      "sql": "new-accounts-reading",
+      "visual": "new-accounts-reading",
+      "show_description": false
+    },
+    {
+      "layout": {
+        "x": 3,
+        "y": 157,
+        "w": 3,
+        "h": 5
+      },
+      "name": "New accounts · 3+ capture days in the first week",
+      "description": "Share of new accounts with capture marks on at least one or three of their first 7 UTC calendar days. Dates before Dec 5, 2026 are blank because capture tracking was incomplete. Dec 5–6 may undercount during the switch from sampled to full collection. Recent cohorts are still accumulating activity.",
+      "sql": "new-accounts-capture",
+      "visual": "new-accounts-capture",
+      "show_description": true
+    },
+    {
+      "layout": {
+        "x": 6,
+        "y": 157,
+        "w": 3,
+        "h": 5
+      },
+      "name": "New accounts · aha moments in the first week, by type",
+      "description": "Share of new accounts that reached each value moment in their first 7 UTC calendar days. Grouped by sign-up date in New York. Recent cohorts are still accumulating activity.",
+      "sql": "new-accounts-aha-moments",
+      "visual": "new-accounts-aha-moments",
+      "show_description": false
+    },
+    {
+      "layout": {
+        "x": 9,
+        "y": 157,
+        "w": 3,
+        "h": 5
+      },
+      "name": "New accounts · MCP set-up in the first week",
+      "description": "Share of new accounts that opened MCP set-up, connected a client or retrieved through MCP in their first 7 UTC calendar days. Earlier cohorts may undercount opens and connections because coverage became complete on Dec 6, 2026. Recent cohorts are still accumulating activity.",
+      "sql": "new-accounts-mcp-setup",
+      "visual": "new-accounts-mcp-setup",
+      "show_description": true
     }
   ]
 }

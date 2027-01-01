@@ -20,6 +20,7 @@ import 'package:omi/services/wals/sync_rate_limiter.dart';
 import 'package:omi/services/wals/local_wal_sync.dart';
 import 'package:omi/services/wals/live_wal_receipt.dart';
 import 'package:omi/services/wals/deleted_account_uids.dart';
+import 'package:omi/services/wals/wal_coverage_waits.dart';
 import 'package:omi/services/wals/pendant_ring_custody.dart';
 import 'package:omi/services/capture/local_stt_custody.dart';
 import 'package:omi/services/wals/device_capture_clock.dart';
@@ -152,6 +153,11 @@ void main() {
     () {
       final t0 = DateTime.utc(2026, 11, 21, 5);
       expect(orphanRecoveryDue(now: t0), isTrue, reason: 'never run: due');
+      expect(
+        orphanRecoveryDue(now: t0, lastLiveFrame: t0),
+        isFalse,
+        reason: 'streaming and never scanned: the first wake must not scan',
+      );
       final idleLater = t0.add(const Duration(minutes: 15));
       expect(
         orphanRecoveryDue(now: idleLater, lastRun: t0),
@@ -247,17 +253,19 @@ void main() {
   });
 
   test(
-    'foreign history, unknown rows and foreign capture journal fence ownership',
+    'foreign history and foreign capture journal fence ownership; ownerless rows do not',
     () async {
       await audio(name(now));
       await json('wals_backup.json', {
         'wals': [row('old.bin', 'owner-b')],
       });
       expect((await census()).orphans.single.classification, 'owner_unknown');
-      await json('wals_backup.json', {
-        'wals': [row('old.bin', null)],
-      });
-      expect((await census()).orphans.single.classification, 'owner_unknown');
+      for (final owner in [null, '', 'legacy']) {
+        await json('wals_backup.json', {
+          'wals': [row('old.bin', owner)],
+        });
+        expect((await census()).orphans.single.classification, 'recoverable', reason: 'owner $owner');
+      }
       await File('${dir.path}/wals_backup.json').delete();
       await json('capture_committed_foreign.json', []);
       expect((await census()).orphans.single.classification, 'owner_unknown');
@@ -333,7 +341,7 @@ void main() {
   });
 
   test(
-    'legal ownerless ring refs reserve files and leave phone ownership unproven',
+    'legal ownerless ring refs reserve files and do not block a proven owner',
     () async {
       await audio(name(now));
       await audio(name(now - 1));
@@ -355,7 +363,7 @@ void main() {
       final result = await census();
       expect(result.complete, isTrue);
       expect(result.orphans.length, 1);
-      expect(result.orphans.single.classification, 'owner_unknown');
+      expect(result.orphans.single.classification, 'recoverable');
     },
   );
 
@@ -604,6 +612,102 @@ void main() {
     expect(jsonDecode(utf8.decode(bytes))['census_complete'], true);
     await sync.recoverOrphanAudio();
     expect(await file.readAsBytes(), bytes);
+  });
+
+  test('leaving the foreground cancels an in-flight census and writes no report', () async {
+    // Wave 6A: a census started on resume used to keep walking, decoding and
+    // allocation-probing every file after the phone locked, only for the
+    // foreground fence to discard it.
+    final events = <Map<String, Object?>>[];
+    final sync = await ledger(realCensus: true, reclaimOff: () async => true, events: events);
+    final pass = sync.recoverOrphanAudio();
+    sync.didChangeAppLifecycleState(AppLifecycleState.hidden);
+    expect(await pass, isNull);
+    expect(events.single['result'], 'background');
+    expect(await File('${dir.path}/orphan_reclaim_dry_run.json').exists(), isFalse);
+    expect(await File('${dir.path}/orphan_reclaim_dry_run.incomplete.json').exists(), isFalse);
+
+    // The next foreground pass runs a fresh census to completion.
+    events.clear();
+    expect(await sync.recoverOrphanAudio(), isNotNull);
+    expect(events.single['result'], 'completed');
+  });
+
+  test('background-cancelled scheduled census restores the recovery due clock', () async {
+    final events = <Map<String, Object?>>[];
+    final sync = await ledger(realCensus: true, reclaimOff: () async => true, events: events);
+    expect(sync.orphanRecoveryDueNow, isTrue);
+    sync.didChangeAppLifecycleState(AppLifecycleState.resumed);
+    sync.didChangeAppLifecycleState(AppLifecycleState.hidden);
+    // The cancelled census reports, writes its audit file and only then restores the clock, all
+    // behind real file work. Wait for both, up to 2 s: a fixed 50 ms was too short on a loaded runner.
+    bool settled() => events.any((e) => e['result'] == 'background') && sync.orphanRecoveryDueNow;
+    for (var i = 0; i < 200 && !settled(); i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+    }
+    expect(events.any((e) => e['result'] == 'background'), isTrue);
+    expect(sync.orphanRecoveryDueNow, isTrue, reason: 'cancelled census must not consume the 15-min cooldown');
+  });
+
+  // iOS lag trace (2026-12-16): a scheduled census statted every Documents file (28.5 s of
+  // File::Stat and 25 s of concurrent GC on its worker in a 75 s window) while David scrolled.
+  test('a touch holds the scheduled census start until the screen is left alone', () async {
+    var clock = DateTime.fromMillisecondsSinceEpoch(now * 1000);
+    var scans = 0;
+    final sync = await ledger(
+      clock: () => clock,
+      reclaimOff: () async => true,
+      scan: () {
+        scans++;
+        return census();
+      },
+    );
+    expect(sync.orphanRecoveryDueNow, isTrue);
+    sync.testNoteUserTouch(const PointerMoveEvent());
+    sync.didChangeAppLifecycleState(AppLifecycleState.resumed);
+    await Future<void>.delayed(const Duration(milliseconds: 50));
+    expect(scans, 0, reason: 'no directory walk starts beside a scroll');
+    expect(sync.orphanRecoveryDueNow, isTrue, reason: 'a held start does not spend the 15-minute clock');
+
+    // Hover and other pointer kinds are not a scroll.
+    clock = clock.add(orphanCensusStartQuiet);
+    sync.testNoteUserTouch(const PointerHoverEvent());
+    sync.didChangeAppLifecycleState(AppLifecycleState.resumed);
+    for (var i = 0; i < 200 && scans == 0; i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+    }
+    expect(scans, 1);
+    expect(sync.orphanRecoveryDueNow, isFalse);
+  });
+
+  test('a census worker pauses while held and still stops promptly when cancelled', () async {
+    Future<RecordingOrphanCensus> paced(RecordingCensusCancellation cancellation) => captureRecordingCensus(
+          documents: dir.path,
+          memoryBuckets: {'active': []},
+          phoneSeconds: now,
+          currentOwner: 'owner-a',
+          bounded: true,
+          cancellation: cancellation,
+        );
+
+    final held = RecordingCensusCancellation();
+    held.holdUntil(DateTime.now().add(const Duration(milliseconds: 800)));
+    final watch = Stopwatch()..start();
+    final result = await paced(held);
+    watch.stop();
+    held.dispose();
+    expect(watch.elapsedMilliseconds, greaterThanOrEqualTo(700), reason: 'the worker waited out the hold');
+    expect(result.owner, 'owner-a');
+
+    final cancelled = RecordingCensusCancellation();
+    cancelled.holdUntil(DateTime.now().add(const Duration(minutes: 5)));
+    final stopped = Stopwatch()..start();
+    final pass = paced(cancelled);
+    await Future<void>.delayed(const Duration(milliseconds: 200));
+    cancelled.cancel();
+    await expectLater(pass, throwsA(isA<RecordingCensusCancelled>()));
+    cancelled.dispose();
+    expect(stopped.elapsed, lessThan(const Duration(seconds: 5)), reason: 'a hold never outlives a cancel');
   });
 
   final receiptFrames = List.generate(50, (i) => [i]);
@@ -1933,6 +2037,41 @@ void main() {
     },
   );
 
+  test('startup purges tombstoned coverage files even without matching WAL rows', () async {
+    await saveDeletedAccountUids(['deleted-a', 'deleted-b']);
+    final store = WalCoverageFileStore(
+      () async => dir.path,
+      legacyRead: (_) => '',
+      legacyWrite: (_, __) async => true,
+      legacyRemove: (_) async => true,
+    );
+    final waits = WalCoverageWaits(DateTime.now, store.read, store.write, purgeOwner: store.purgeOwner);
+    final folder = await Directory('${dir.path}/${WalCoverageFileStore.folder}').create();
+    Future<List<File>> seed(String owner) async {
+      final hash = sha256.convert(utf8.encode(jsonEncode(owner)));
+      return [
+        for (final suffix in ['json', 'jsonl'])
+          await File('${folder.path}/walCoverageWaitsV1.$hash.$suffix').writeAsString(owner),
+      ];
+    }
+
+    final deleted = [...await seed('deleted-a'), ...await seed('deleted-b')];
+    final kept = await seed('owner-a');
+    final sync = LocalWalSyncImpl(_Listener(), purgeCoverageWaits: waits.purgeOwner);
+    addTearDown(() async {
+      await sync.stop();
+      (await sync.indexWorkerForTesting)?.close();
+    });
+    sync.start();
+    await sync.walReady;
+    for (final file in deleted) {
+      expect(await file.exists(), isFalse);
+    }
+    for (final file in kept) {
+      expect(await file.readAsString(), 'owner-a');
+    }
+  });
+
   test(
     'empty deleted-owner receipt archives skip the index reference snapshot',
     () async {
@@ -3150,29 +3289,32 @@ void main() {
             'wals': [row('existing.bin')],
           });
           await audio(name(now));
-          late LocalWalSyncImpl sync;
-          sync = await ledger(
+          final history = Wal.fromJson(row('memory-only.bin')..[policy] = true);
+          final events = <Map<String, Object?>>[];
+          late List<Wal> target;
+          final sync = await ledger(
+            events: events,
             scan: () async {
               final result = await census();
-              final history = Wal.fromJson(
-                row('memory-only.bin')..[policy] = true,
-              );
-              switch (bucket) {
-                case 'active':
-                  sync.testWals.add(history);
-                case 'retired':
-                  sync.testRetiredWals.add(history);
-                case 'foreign':
-                  sync.testForeignWals.add(history);
-              }
+              target.add(history);
               return result;
             },
           );
+          // walReady precedes startup native intake. Queue behind its scan so owner
+          // reconciliation cannot move the injected row and invalidate the census.
+          await sync.intakeNativeRecordings();
+          target = switch (bucket) {
+            'active' => sync.testWals,
+            'retired' => sync.testRetiredWals,
+            'foreign' => sync.testForeignWals,
+            _ => throw StateError(bucket),
+          };
           await sync.recoverOrphanAudio();
-          expect(
-            sync.testWals.singleWhere((w) => w.status == WalStatus.miss).holdForUser,
-            isTrue,
-          );
+          expect(target, contains(history));
+          final misses = sync.testWals.where((w) => w.status == WalStatus.miss);
+          expect(misses, hasLength(1), reason: 'Recovery events: $events');
+          expect(misses.single.filePath, name(now));
+          expect(misses.single.holdForUser, isTrue);
         },
       );
     }
@@ -3504,32 +3646,148 @@ void main() {
     },
   );
 
+  // SCA-7373 (David, 2026-12-09): ownerless legacy traces are no ownership
+  // evidence; only a different account's trace blocks automatic adoption.
+  Future<RecordingOrphanCensus> legacyCensus(String source) => captureRecordingCensus(
+        documents: dir.path,
+        memoryBuckets: {'active': []},
+        phoneSeconds: now,
+        currentOwner: 'owner-a',
+        legacyFiles: source == 'pending files' ? ['${dir.path}/${name(now - 1)}'] : [],
+        legacyJobs: source == 'jobs' ? jsonEncode({name(now - 1): 'old-job'}) : '',
+        corruptLegacyJobs: source == 'quarantined jobs' ? jsonEncode({name(now - 1): 'old-job'}) : '',
+      );
+
+  // The same legacy references, seeded where the production census reads them.
+  Future<void> seedLegacy(String source, String file) async {
+    final prefs = await SharedPreferences.getInstance();
+    if (source == 'pending files') {
+      await prefs.setStringList('flash_page_pending_uploads', ['${dir.path}/$file']);
+    } else {
+      await prefs.setString(
+        source == 'jobs' ? 'localRecordingJobs' : 'localRecordingJobsCorrupt',
+        jsonEncode({file: 'old-job'}),
+      );
+    }
+  }
+
   for (final source in ['pending files', 'jobs', 'quarantined jobs']) {
     test(
-      'ownerless legacy $source prevents orphan adoption despite a current-owner row',
+      'ownerless legacy $source does not block adoption beside a current-owner row',
       () async {
         final orphan = await audio(name(now));
         await audio(name(now - 1));
-        final snapshot = await captureRecordingCensus(
-          documents: dir.path,
-          memoryBuckets: {'active': []},
-          phoneSeconds: now,
-          currentOwner: 'owner-a',
-          legacyFiles: source == 'pending files' ? ['${dir.path}/${name(now - 1)}'] : [],
-          legacyJobs: source == 'jobs' ? jsonEncode({name(now - 1): 'old-job'}) : '',
-          corruptLegacyJobs: source == 'quarantined jobs' ? jsonEncode({name(now - 1): 'old-job'}) : '',
-        );
+        final snapshot = await legacyCensus(source);
         expect(snapshot.complete, isTrue);
-        expect(snapshot.orphans.length, 1);
-        expect(snapshot.orphans.single.classification, 'owner_unknown');
+        expect(snapshot.orphans.length, 1, reason: 'the legacy reference still reserves its own file');
+        expect(snapshot.orphans.single.classification, 'recoverable');
+        // The ledger imports pending-file preferences as rows when it starts, so only the
+        // job preferences, which it leaves in place, can be exercised through admission.
+        if (source == 'pending files') return;
         final bytes = await orphan.readAsBytes();
-        final sync = await ledger(scan: () async => snapshot);
+        await seedLegacy(source, name(now - 1));
+        final events = <Map<String, Object?>>[];
+        final sync = await ledger(realCensus: true, events: events);
         await sync.recoverOrphanAudio();
-        expect(sync.testWals.where((w) => w.status == WalStatus.miss), isEmpty);
+        // setUp's current-owner row is on-device-only history, so the adopted row is held.
+        final adopted = sync.testWals.where((w) => w.status == WalStatus.miss).toList();
+        expect(adopted.map((w) => w.filePath?.split('/').last), [name(now)], reason: '$events');
+        expect(adopted.single.holdForUser, isTrue);
         expect(await orphan.readAsBytes(), bytes);
       },
     );
+
+    test('a foreign account trace still blocks adoption beside ownerless legacy $source', () async {
+      await audio(name(now));
+      await audio(name(now - 1));
+      await json('wals_backup.json', {
+        'wals': [row('old.bin', 'owner-b')],
+      });
+      final snapshot = await legacyCensus(source);
+      expect(snapshot.complete, isTrue);
+      expect(snapshot.orphans.single.classification, 'owner_unknown');
+      final sync = await ledger(scan: () async => snapshot);
+      await sync.recoverOrphanAudio();
+      expect(sync.testWals.where((w) => w.status == WalStatus.miss), isEmpty);
+    });
+
+    test('ownerless legacy $source without a current-owner index row proves no owner', () async {
+      await json('wals.json', {
+        'wals': [row('existing.bin', null)],
+      });
+      await audio(name(now));
+      await audio(name(now - 1));
+      final snapshot = await legacyCensus(source);
+      expect(snapshot.complete, isTrue);
+      expect(snapshot.orphans.single.classification, 'owner_unknown');
+    });
+
+    test('an incomplete census still blocks adoption beside ownerless legacy $source', () async {
+      await audio(name(now));
+      await audio(name(now - 1));
+      await File('${dir.path}/wals.json.corrupt-1').writeAsString('{');
+      final snapshot = await legacyCensus(source);
+      expect(snapshot.complete, isFalse);
+      expect(snapshot.orphans.where((f) => f.classification == 'recoverable'), isEmpty);
+      final sync = await ledger(scan: () async => snapshot);
+      await sync.recoverOrphanAudio();
+      expect(sync.testWals.where((w) => w.status == WalStatus.miss), isEmpty);
+    });
   }
+
+  test('ownerless ledger rows pass the adoption commit fence as well as the census', () async {
+    // Pre-upgrade rows without owner_uid (as the legacy pending-file migration writes them) and
+    // signed-out 'legacy' rows sit in the ledger's memory, which the commit fence re-reads.
+    await json('wals.json', {
+      'wals': [
+        row('existing.bin')..['on_device_only'] = true,
+        row('pre-upgrade.bin', null),
+        row('signed-out.bin', 'legacy'),
+      ],
+    });
+    final orphan = await audio(name(now));
+    final bytes = await orphan.readAsBytes();
+    final events = <Map<String, Object?>>[];
+    final sync = await ledger(realCensus: true, events: events);
+    await sync.recoverOrphanAudio();
+    expect(events.single['result'], 'completed', reason: '$events');
+    final adopted = sync.testWals.where((w) => w.status == WalStatus.miss).toList();
+    expect(adopted.map((w) => w.filePath?.split('/').last), [name(now)], reason: '$events');
+    expect(await orphan.readAsBytes(), bytes);
+  });
+
+  test('a foreign ledger row still blocks adoption', () async {
+    await json('wals.json', {
+      'wals': [
+        row('existing.bin')..['on_device_only'] = true,
+        row('other-account.bin', 'owner-b'),
+      ],
+    });
+    await audio(name(now));
+    final sync = await ledger(realCensus: true);
+    await sync.recoverOrphanAudio();
+    expect(sync.testWals.where((w) => w.status == WalStatus.miss), isEmpty);
+  });
+
+  test(
+    'thousands of orphans beside one ownerless legacy preference row become recoverable',
+    () async {
+      const orphans = 2000;
+      await audio(name(now - orphans));
+      for (var i = 0; i < orphans; i++) {
+        await audio(name(now - i));
+      }
+      await seedLegacy('jobs', name(now - orphans));
+      final events = <Map<String, Object?>>[];
+      final sync = await ledger(realCensus: true, events: events);
+      await sync.recoverOrphanAudio();
+      final classes = (events.single['classification'] as Map)['classes'] as Map;
+      expect((classes['recoverable'] as Map)['count'], orphans, reason: '$events');
+      expect((classes['owner_unknown'] as Map)['count'], 0);
+      expect(sync.testWals.where((w) => w.status == WalStatus.miss).length, orphanRecoveryPassCap);
+    },
+    timeout: const Timeout(Duration(minutes: 3)),
+  );
 
   test(
     'adoption is batched, oldest first, capped, durable, idempotent and never changes audio',
@@ -3766,8 +4024,13 @@ void main() {
       addTearDown(view.dispose);
       await view.refresh();
       expect(view.recordings, isEmpty);
+      // The open view reads file sizes before it shows the rows, so wait for it, not for a number of turns.
+      final shown = Completer<void>();
+      view.addListener(() {
+        if (view.recordings.length == 2 && !shown.isCompleted) shown.complete();
+      });
       await sync.recoverOrphanAudio();
-      await pumpEventQueue(times: 100);
+      await shown.future.timeout(const Duration(seconds: 10), onTimeout: () {});
       expect(
         view.recordings.length,
         2,
@@ -3995,6 +4258,89 @@ void main() {
     expect(sync.testWals.length, 720);
   });
 
+  test('uploads the server already holds and terminal rows leave the 720 threshold free', () async {
+    // Dec 2026: a phone with thousands of rows waiting on a server processing
+    // backlog adopted nothing, while its orphans aged past the upload window.
+    await json('wals.json', {
+      'wals': [
+        for (var i = 0; i < 2000; i++) {...row('uploaded$i.bin'), 'status': 'uploaded', 'job_id': 'bp_job$i'},
+        for (final status in ['corrupted', 'outsideRecoveryWindow', 'unsupportedAudio'])
+          for (var i = 0; i < 300; i++) {...row('$status$i.bin'), 'status': status},
+      ],
+    });
+    for (var i = 0; i < 5; i++) {
+      await audio(name(now - i));
+    }
+    final events = <Map<String, Object?>>[];
+    final sync = await ledger(events: events);
+    await sync.recoverOrphanAudio();
+    expect(sync.testWals.where((w) => w.recoveredOrphan && w.status == WalStatus.miss).length, 5);
+    expect((events.single['counts'] as Map)['pressureCap'] ?? 0, 0);
+    expect(sync.testWals.where((w) => w.status == WalStatus.uploaded).length, 2000);
+  });
+
+  test('rows still waiting to upload, including refused retries, keep the 720 threshold', () async {
+    await json('wals.json', {
+      'wals': [
+        for (var i = 0; i < 700; i++) {...row('existing$i.bin'), 'status': 'miss'},
+        for (var i = 0; i < 18; i++) {...row('refused$i.bin'), 'status': 'uploadRejected'},
+        for (var i = 0; i < 500; i++) {...row('uploaded$i.bin'), 'status': 'uploaded', 'job_id': 'bp_job$i'},
+      ],
+    });
+    for (var i = 0; i < 5; i++) {
+      await audio(name(now - i));
+    }
+    final events = <Map<String, Object?>>[];
+    final sync = await ledger(events: events);
+    await sync.recoverOrphanAudio();
+    expect(sync.testWals.where((w) => w.recoveredOrphan).length, 2);
+    expect((events.single['counts'] as Map)['pressureCap'], 3);
+  });
+
+  test('phone-only and held rows never upload on their own, so they leave the 720 threshold free', () async {
+    // Dec 2026: thousands of on-device backups of saved conversations held the count at the cap.
+    Map<String, Object?> phoneOnly(String file, {Object? conversation}) => {
+          ...row(file),
+          'status': 'miss',
+          'on_device_only': true,
+          'captured_on_device_only': true,
+          if (conversation != null) 'conversation_id': conversation,
+        };
+    await json('wals.json', {
+      'wals': [
+        for (var i = 0; i < 1500; i++) phoneOnly('backup$i.bin', conversation: 'saved$i'),
+        for (var i = 0; i < 300; i++) phoneOnly('ondevice$i.bin'),
+        for (var i = 0; i < 300; i++) {...row('held$i.bin'), 'status': 'miss', 'hold_for_user': true},
+      ],
+    });
+    for (var i = 0; i < 5; i++) {
+      await audio(name(now - i));
+    }
+    final events = <Map<String, Object?>>[];
+    final sync = await ledger(events: events);
+    await sync.recoverOrphanAudio();
+    expect(sync.testWals.where((w) => w.recoveredOrphan).length, 5);
+    expect((events.single['counts'] as Map)['pressureCap'] ?? 0, 0);
+  });
+
+  test('cloud-uploadable rows still hit the 720 threshold beside phone-only backups', () async {
+    await json('wals.json', {
+      'wals': [
+        for (var i = 0; i < 1000; i++)
+          {...row('backup$i.bin'), 'status': 'miss', 'on_device_only': true, 'conversation_id': 'saved$i'},
+        for (var i = 0; i < 718; i++) {...row('existing$i.bin'), 'status': 'miss'},
+      ],
+    });
+    for (var i = 0; i < 5; i++) {
+      await audio(name(now - i));
+    }
+    final events = <Map<String, Object?>>[];
+    final sync = await ledger(events: events);
+    await sync.recoverOrphanAudio();
+    expect(sync.testWals.where((w) => w.recoveredOrphan).length, 2);
+    expect((events.single['counts'] as Map)['pressureCap'], 3);
+  });
+
   test('daily cap survives a fresh ledger instance', () async {
     for (var i = 0; i < 450; i++) {
       await audio(name(now - i));
@@ -4015,16 +4361,177 @@ void main() {
     );
   });
 
-  test('a torn daily budget fails closed without publishing rows', () async {
-    await audio(name(now));
-    await File(
-      '${dir.path}/orphan_audio_recovery_budget.json',
-    ).writeAsString('{');
+  Future<List<int>> spentRows() async {
+    final budget = jsonDecode(await File('${dir.path}/orphan_audio_recovery_budget.json').readAsString()) as Map;
+    return [
+      for (final entries in budget.values)
+        for (final entry in entries as List) entry['count'] as int,
+    ];
+  }
+
+  test('a new file during the pass costs nothing from the daily limit', () async {
+    for (var i = 0; i < 450; i++) {
+      await audio(name(now - 100 - i));
+    }
+    var recording = true, saved = 0;
     final events = <Map<String, Object?>>[];
-    final sync = await ledger(events: events);
+    final sync = await ledger(
+      events: events,
+      scan: () async {
+        final result = await census();
+        // The pendant finishes another file between the census and the commit.
+        if (recording) await audio(name(now - saved++));
+        return result;
+      },
+    );
+    for (var i = 0; i < 3; i++) {
+      await sync.recoverOrphanAudio();
+      expect(events.last['result'], 'sources_changed');
+      expect(await spentRows(), isEmpty);
+    }
+    expect(sync.testWals.where((w) => w.recoveredOrphan), isEmpty);
+    recording = false;
     await sync.recoverOrphanAudio();
-    expect(events.single['result'], 'budget_unavailable');
-    expect(sync.testWals.where((w) => w.status == WalStatus.miss), isEmpty);
+    await sync.recoverOrphanAudio();
+    await sync.recoverOrphanAudio();
+    expect(sync.testWals.where((w) => w.recoveredOrphan).length, 400, reason: 'the full daily limit is still there');
+    expect(await spentRows(), [200, 200]);
+  });
+
+  test('the daily limit counts only the files that returned', () async {
+    final files = [for (var i = 0; i < 3; i++) await audio(name(now - i))];
+    final events = <Map<String, Object?>>[];
+    final sync = await ledger(
+      events: events,
+      scan: () async {
+        final result = await census();
+        await files.first.writeAsBytes([1, 0, 0, 0, 8, 9]);
+        return result;
+      },
+    );
+    await sync.recoverOrphanAudio();
+    expect((events.single['counts'] as Map)['changed'], 1);
+    expect(sync.testWals.where((w) => w.recoveredOrphan).length, 2);
+    expect(await spentRows(), [2]);
+  });
+
+  test('leaving the app before the commit costs nothing, a failed save keeps the reservation', () async {
+    await audio(name(now));
+    var foreground = true, reads = 0, fail = false;
+    final events = <Map<String, Object?>>[];
+    final sync = await ledger(
+      events: events,
+      foregroundProbe: () => foreground,
+      off: () async {
+        // The third read follows the durable reservation.
+        if (++reads == 3) foreground = false;
+        return false;
+      },
+      persist: (rows) async {
+        if (fail) throw const FileSystemException('synthetic index failure');
+        await WalFileManager.saveWals(rows);
+      },
+    );
+    await sync.recoverOrphanAudio();
+    expect(events.last['result'], 'background');
+    expect(await spentRows(), isEmpty);
+    foreground = fail = true;
+    await sync.recoverOrphanAudio();
+    expect(events.last['result'], 'failed');
+    expect(await spentRows(), [1], reason: 'the disk may still hold rows from a save that failed');
+    fail = false;
+  });
+
+  final key = sha256.convert(utf8.encode('owner-a')).toString();
+  for (final (kind, damaged) in [
+    ('empty', <int>[]),
+    ('torn', utf8.encode('{"$key":[{"at":${now - 60},"cou')),
+    ('zero-filled', [...utf8.encode('{"$key":[]}'), 0, 0, 0]),
+    ('not text', [0xff, 0xfe]),
+  ]) {
+    test('a budget file left $kind counts as spent today and recovery resumes tomorrow', () async {
+      for (var i = 0; i < 3; i++) {
+        await audio(name(now - i));
+      }
+      final file = File('${dir.path}/orphan_audio_recovery_budget.json');
+      await file.writeAsBytes(damaged);
+      var seconds = now;
+      final events = <Map<String, Object?>>[];
+      final sync = await ledger(events: events, clock: () => DateTime.fromMillisecondsSinceEpoch(seconds * 1000));
+      int returned() => sync.testWals.where((w) => w.recoveredOrphan).length;
+      await sync.recoverOrphanAudio();
+      expect(events.last['result'], 'budget_unavailable');
+      expect(jsonDecode(await file.readAsString()), {
+        '*': [
+          {'at': now, 'count': 400}
+        ]
+      });
+      expect(await File('${file.path}.tmp').exists(), isFalse);
+      seconds += 86399;
+      await sync.recoverOrphanAudio();
+      expect(events.last['result'], 'completed');
+      expect(returned(), 0, reason: 'nothing extra comes back on the day the file was damaged');
+      seconds += 1;
+      await sync.recoverOrphanAudio();
+      expect(returned(), 3);
+    });
+  }
+
+  test('a clock set back neither frees nor rewrites the daily limit', () async {
+    await audio(name(now - 3 * 86400));
+    final file = File('${dir.path}/orphan_audio_recovery_budget.json');
+    final spent = '{"$key":[{"at":$now,"count":400}]}';
+    await file.writeAsString(spent);
+    var seconds = now - 2 * 86400;
+    final events = <Map<String, Object?>>[];
+    final sync = await ledger(events: events, clock: () => DateTime.fromMillisecondsSinceEpoch(seconds * 1000));
+    await sync.recoverOrphanAudio();
+    expect(events.last['result'], 'budget_unavailable');
+    expect(await file.readAsString(), spent);
+    seconds = now + 60;
+    await sync.recoverOrphanAudio();
+    expect(sync.testWals.where((w) => w.recoveredOrphan), isEmpty);
+    seconds = now + 86400;
+    await sync.recoverOrphanAudio();
+    expect(sync.testWals.where((w) => w.recoveredOrphan).length, 1);
+  });
+
+  test('a day lost to a damaged budget counts for every account on the phone', () async {
+    await audio(name(now));
+    await json('wals.json', {
+      'wals': [row('existing.bin', 'owner-b')..['on_device_only'] = true],
+    });
+    await (await SharedPreferences.getInstance()).setString('uid', 'owner-b');
+    // What a pass under another account wrote when it found the damage.
+    await json('orphan_audio_recovery_budget.json', {
+      '*': [
+        {'at': now, 'count': 400}
+      ]
+    });
+    var seconds = now + 60;
+    final events = <Map<String, Object?>>[];
+    final sync = await ledger(
+      events: events,
+      scan: () => census(currentOwner: 'owner-b'),
+      clock: () => DateTime.fromMillisecondsSinceEpoch(seconds * 1000),
+    );
+    await sync.recoverOrphanAudio();
+    expect((events.last['counts'] as Map)['dailyCap'], 1);
+    expect(sync.testWals.where((w) => w.recoveredOrphan), isEmpty);
+    seconds = now + 86400;
+    await sync.recoverOrphanAudio();
+    expect(sync.testWals.where((w) => w.recoveredOrphan).length, 1);
+  });
+
+  test('a missing budget file starts a new day even after a kill while creating it', () async {
+    await audio(name(now));
+    final file = File('${dir.path}/orphan_audio_recovery_budget.json');
+    await File('${file.path}.tmp').writeAsString('{');
+    final sync = await ledger();
+    await sync.recoverOrphanAudio();
+    expect(sync.testWals.where((w) => w.recoveredOrphan).length, 1);
+    expect(await spentRows(), [1]);
+    expect(await File('${file.path}.tmp').exists(), isFalse);
   });
 
   test(
@@ -4382,6 +4889,150 @@ void main() {
     timers[2].fire();
     await done.future;
     expect(scans, 2);
+  });
+
+  test('live audio does not census until two hours, including the first wake', () async {
+    var seconds = now, scans = 0;
+    final timers = <_RecoveryTimer>[];
+    var done = Completer<void>();
+    final sync = await ledger(
+      clock: () => DateTime.fromMillisecondsSinceEpoch(seconds * 1000),
+      periodic: (_, callback) {
+        final timer = _RecoveryTimer(callback);
+        timers.add(timer);
+        return timer;
+      },
+      scan: () {
+        scans++;
+        return census();
+      },
+      onEvent: (_) {
+        if (!done.isCompleted) done.complete();
+      },
+    );
+    sync.onFrameCaptured(WalFrame(payload: const [0xAA], syncKey: FrameSyncKey([1])));
+    sync.didChangeAppLifecycleState(AppLifecycleState.resumed);
+    timers[2].fire();
+    await pumpEventQueue(times: 100);
+    expect(scans, 0, reason: 'streaming and never scanned: no recording_census');
+    expect(sync.orphanRecoveryDueNow, isFalse);
+
+    seconds += 15 * 60;
+    sync.onFrameCaptured(WalFrame(payload: const [0xBB], syncKey: FrameSyncKey([2])));
+    sync.didChangeAppLifecycleState(AppLifecycleState.resumed);
+    timers[2].fire();
+    await pumpEventQueue(times: 100);
+    expect(scans, 0, reason: 'fifteen minutes of live audio is still inside the two-hour interval');
+
+    seconds += orphanRecoveryStreamingInterval.inSeconds;
+    sync.onFrameCaptured(WalFrame(payload: const [0xCC], syncKey: FrameSyncKey([3])));
+    expect(sync.orphanRecoveryDueNow, isTrue);
+    sync.didChangeAppLifecycleState(AppLifecycleState.resumed);
+    await done.future.timeout(const Duration(seconds: 30));
+    expect(scans, 1, reason: 'a two-hour stream still gets one census');
+  });
+
+  test('streaming anchor persists across process restarts so short-lived sessions cannot starve census', () async {
+    var seconds = now, scans = 0;
+    final timers1 = <_RecoveryTimer>[];
+    final sync1 = await ledger(
+      clock: () => DateTime.fromMillisecondsSinceEpoch(seconds * 1000),
+      periodic: (_, callback) {
+        final timer = _RecoveryTimer(callback);
+        timers1.add(timer);
+        return timer;
+      },
+      scan: () {
+        scans++;
+        return census();
+      },
+    );
+    // Process 1 anchors on first streaming wake and dies before two hours.
+    sync1.onFrameCaptured(WalFrame(payload: const [0xAA], syncKey: FrameSyncKey([1])));
+    sync1.didChangeAppLifecycleState(AppLifecycleState.resumed);
+    timers1[2].fire();
+    await pumpEventQueue(times: 50);
+    // A pending timer can finish its drain after the clock jumps and see an idle session.
+    await sync1.stop();
+    expect(scans, 0);
+    // The clock is shared: a tick of process 1 still writing its tail would wake at the later time and scan.
+    await sync1.stop();
+
+    // Process 2 starts 30m later while streaming: keeps the persisted anchor (no reset).
+    seconds += 30 * 60;
+    final timers2 = <_RecoveryTimer>[];
+    final sync2 = await ledger(
+      clock: () => DateTime.fromMillisecondsSinceEpoch(seconds * 1000),
+      periodic: (_, callback) {
+        final timer = _RecoveryTimer(callback);
+        timers2.add(timer);
+        return timer;
+      },
+      scan: () {
+        scans++;
+        return census();
+      },
+    );
+    sync2.onFrameCaptured(WalFrame(payload: const [0xBB], syncKey: FrameSyncKey([2])));
+    sync2.didChangeAppLifecycleState(AppLifecycleState.resumed);
+    timers2[2].fire();
+    await pumpEventQueue(times: 50);
+    await sync2.stop();
+    expect(scans, 0, reason: 'still inside two-hour window from persisted anchor');
+
+    await sync2.stop();
+
+    // Process 3 starts 2h after Process 1's anchor while streaming: census is now due.
+    seconds += 90 * 60;
+    final done = Completer<void>();
+    final sync3 = await ledger(
+      clock: () => DateTime.fromMillisecondsSinceEpoch(seconds * 1000),
+      scan: () {
+        scans++;
+        return census();
+      },
+      onEvent: (_) {
+        if (!done.isCompleted) done.complete();
+      },
+    );
+    sync3.onFrameCaptured(WalFrame(payload: const [0xCC], syncKey: FrameSyncKey([3])));
+    expect(sync3.orphanRecoveryDueNow, isTrue);
+    sync3.didChangeAppLifecycleState(AppLifecycleState.resumed);
+    await done.future.timeout(const Duration(seconds: 30));
+    expect(scans, 1, reason: 'persisted anchor must not reset on restart');
+  });
+
+  test('reclaim does not walk again when the recovery census has nothing to delete', () async {
+    var scans = 0;
+    final sync = await ledger(
+      reclaimOff: () async => false,
+      scan: () {
+        scans++;
+        return census();
+      },
+    );
+    final found = await sync.recoverOrphanAudio();
+    expect(found, isNotNull);
+    await sync.reclaimOrphanAudio(reuseCensus: found);
+    expect(scans, 1);
+  });
+
+  test('reclaim still walks and deletes when the recovery census has an old file', () async {
+    const stamp = now - orphanReclaimAgeSeconds - 86400;
+    final file = await audio(name(stamp));
+    await file.setLastModified(DateTime.fromMillisecondsSinceEpoch(stamp * 1000));
+    var scans = 0;
+    final sync = await ledger(
+      reclaimOff: () async => false,
+      scan: () {
+        scans++;
+        return census();
+      },
+    );
+    final found = await sync.recoverOrphanAudio();
+    await sync.reclaimOrphanAudio(reuseCensus: found);
+    expect(scans, 2, reason: 'a deletable file still gets its own census and commit fences');
+    expect(await file.exists(), isFalse);
   });
 
   test(

@@ -123,7 +123,6 @@ def test_both_index_shapes_are_in_the_generated_registry():
                 *(['fresh_capture'] if fresh else []),
                 'capture_at',
                 'segment_id',
-                'state',
                 '__name__',
             ]
             assert any(

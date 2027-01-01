@@ -329,7 +329,13 @@ def merge_day_for_query(summary: dict[str, Any], shards: dict[str, dict[str, Any
     return merged
 
 
-def seal_day(day: str, *, firestore_client: Any = None, now: datetime | None = None) -> dict[str, Any]:
+def seal_day(
+    day: str,
+    *,
+    firestore_client: Any = None,
+    now: datetime | None = None,
+    minimum_idle: timedelta | None = None,
+) -> dict[str, Any]:
     """Record a rollup health receipt. A recent event alone does not seal a day."""
     moment = now or datetime.now(timezone.utc)
     client = firestore_client if firestore_client is not None else get_firestore_client()
@@ -346,45 +352,22 @@ def seal_day(day: str, *, firestore_client: Any = None, now: datetime | None = N
             "series": {},
             "voice": {},
         }
+        last_accepted = current.get("last_accepted_at")
+        if minimum_idle is not None and isinstance(last_accepted, str):
+            try:
+                accepted_at = datetime.fromisoformat(last_accepted).astimezone(timezone.utc)
+            except ValueError:
+                accepted_at = None
+            if accepted_at is not None and moment - accepted_at < minimum_idle:
+                raise TelemetryContractError(
+                    409, "telemetry_conflict", "day has a recent acceptance; retry after writes settle"
+                )
         current["rollup_sealed"] = True
         current["sealed_at"] = iso_z(moment)
         transaction.set(ref(client, DAYS, day), current)
         return current
 
     return run_telemetry_transaction(client, callback)
-
-
-def query_aggregates(
-    *,
-    days: int,
-    channel: str,
-    firestore_client: Any = None,
-    now: datetime | None = None,
-    channel_by_actor: dict[str, str] | None = None,
-) -> dict[str, Any]:
-    """Read durable daily aggregates. Store errors become telemetry_unavailable."""
-    moment = now or datetime.now(timezone.utc)
-    client = firestore_client if firestore_client is not None else get_firestore_client()
-    try:
-        selected = window_days(moment, days)
-        loaded: dict[str, dict[str, Any] | None] = {}
-        for day in selected:
-            if not aggregate_visible(day, moment):
-                loaded[day] = None
-                continue
-            summary, shards = load_day_merged(client, day)
-            if summary is None:
-                loaded[day] = None
-                continue
-            loaded[day] = merge_day_for_query(summary, shards)
-        projected = project_query(loaded, moment, days, channel, channel_by_actor)
-    except TelemetryContractError:
-        raise
-    except Exception as exc:
-        logger.warning("client telemetry query failed")
-        raise TelemetryContractError(503, "telemetry_unavailable", "aggregate store is unavailable") from exc
-    projected.pop("stale", None)
-    return projected
 
 
 def query_is_stale(
@@ -443,17 +426,3 @@ def purge_expired_aggregates(*, firestore_client: Any = None, now: datetime | No
                 if collection == DAYS:
                     removed.append(day)
     return removed
-
-
-def observation_visible(document: dict[str, Any], now: datetime) -> bool:
-    expires_at = document.get("expires_at")
-    if not isinstance(expires_at, str):
-        return False
-    text = expires_at[:-1] + "+00:00" if expires_at.endswith("Z") else expires_at
-    try:
-        expiry = datetime.fromisoformat(text)
-    except ValueError:
-        return False
-    if expiry.tzinfo is None:
-        return False
-    return expiry.astimezone(timezone.utc) > now

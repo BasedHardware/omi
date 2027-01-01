@@ -1,0 +1,45 @@
+[
+  {
+    "name": "production_missing",
+    "project": "based-hardware",
+    "input": null,
+    "refused": true
+  },
+  {
+    "name": "production_default",
+    "project": "based-hardware",
+    "input": "(default)",
+    "refused": true
+  },
+  {
+    "name": "production_unlisted",
+    "project": "based-hardware",
+    "input": "omi-uc2",
+    "refused": true
+  },
+  {
+    "name": "production_named",
+    "project": "based-hardware",
+    "input": "omi-uc1",
+    "expected": "omi-uc1"
+  },
+  {
+    "name": "development_with_production_name",
+    "project": "based-hardware-dev",
+    "input": "omi-uc1",
+    "refused": true
+  },
+  {
+    "name": "development_default",
+    "project": "based-hardware-dev",
+    "input": "(default)",
+    "expected": ""
+  },
+  {
+    "name": "production_project_on_emulator",
+    "project": "based-hardware",
+    "input": null,
+    "emulator": "127.0.0.1:8081",
+    "expected": ""
+  }
+]

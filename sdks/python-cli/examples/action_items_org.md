@@ -155,9 +155,10 @@ if __name__ == "__main__":
     parser.add_argument("--utc-offset", type=parse_offset, default=None,
                         help="write times at this offset (e.g. +09:00); default: this computer's time zone")
     args = parser.parse_args()
-    zone = args.utc_offset or datetime.now().astimezone().tzinfo
+    # None lets astimezone() apply this computer's offset in force at each
+    # timestamp, so a July deadline is never written with the winter offset.
     try:
-        written, undated = convert(args.source, args.destination, zone)
+        written, undated = convert(args.source, args.destination, args.utc_offset)
     except (OSError, ValueError) as exc:
         sys.exit(f"Org export failed: {exc}")
     print(f"{written} heading(s) written, {undated} without a deadline")
@@ -177,7 +178,7 @@ headings and counted, not dropped. Completed items become `DONE`, with a
 conversation ID and the creation time are kept in each heading's property
 drawer, so you can find an item again with `omi action-item get`. Org
 timestamps have no time zone, so times are written in this computer's local
-time; pass `--utc-offset +09:00` (for example) to choose another offset.
+time at the offset in force at each timestamp (daylight saving included); pass `--utc-offset +09:00` (for example) to choose another offset.
 Descriptions are collapsed to one line, and text that Org would otherwise read
 as a priority, tags or an agenda timestamp is escaped with a zero-width space.
 Loosely typed fields are coerced rather than rejected, the converter refuses to

@@ -81,6 +81,39 @@ function fixture(): EconomicsSnapshot {
 }
 
 describe("plan economics snapshot", () => {
+  it("includes system cost with zero revenue and no subscriber or user units", () => {
+    const snapshot = fixture();
+    const system = snapshot.costs
+      .filter((row) => row.segment_type === "total")
+      .map((row) => {
+        const usd = ["variable_total", "fully_loaded"].includes(row.component)
+          ? 0.45
+          : 0;
+        row.usd += usd;
+        return {
+          ...row,
+          segment_type: "plan" as const,
+          segment: "system",
+          users: 0,
+          usd,
+        };
+      });
+    snapshot.costs.push(...system);
+
+    const result = buildPlanEconomics(snapshot, "2026-09-18");
+    expect(result.partial).toBe(false);
+    expect(result.rows.find((row) => row.plan === "system")).toMatchObject({
+      planName: "System",
+      mrr: 0,
+      subscribers: 0,
+      estimatedCostMonthly: 13.5,
+      activeUsersPerDay: 0,
+      costPerSubscriber: null,
+      costPerActiveDay: null,
+      estimatedMarginPct: null,
+    });
+  });
+
   it("normalizes costs once, keeps free costs, and uses the correct two denominators", () => {
     const result = buildPlanEconomics(fixture(), "2026-09-18");
     expect(result.partial).toBe(false);
@@ -187,6 +220,20 @@ describe("plan economics snapshot", () => {
     ]) {
       expect(PLAN_ECONOMICS_QUERY).toContain(pool);
     }
+  });
+
+  it("accepts a separate same-day capture only with settled inputs", () => {
+    const s = fixture();
+    s.revenue[0].snapshot_date = s.revenue[0].day;
+    s.revenue[0].run_id = "capture";
+    const result = buildPlanEconomics(s, "2026-09-18");
+    expect(result.rows.find((r) => r.plan === "operator")?.mrr).toBe(
+      s.revenue[0].mrr_usd
+    );
+    expect(PLAN_ECONOMICS_QUERY).toContain("trial_credit_usd_day IS NOT NULL");
+    expect(PLAN_ECONOMICS_QUERY).toContain(
+      "prepaid_revenue_usd_day IS NOT NULL"
+    );
   });
 
   it("retains valid cost but never fabricates revenue or margin from a missing/stale revenue book", () => {

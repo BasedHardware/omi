@@ -99,7 +99,11 @@ def test_cohort_registry_and_live_switch_contract():
             if key
             in {
                 'BATCH_ALLOWANCE_PARK_ENABLED',
+                'BATCH_ALLOWANCE_IDLE_BACKLOG_ENABLED',
+                'BATCH_ALLOWANCE_IDLE_PROMOTE_ENABLED',
+                'BATCH_IDLE_BACKLOG_OPEN_EXEMPT',
                 'BATCH_ALLOWANCE_INTAKE_PARK_ENABLED',
+                'BATCH_ALLOWANCE_ROLLOVER_HOLD_ENABLED',
                 'BATCH_ALLOWANCE_LEGACY_PERIOD_ENABLED',
                 'BATCH_PIPELINE_SERVING_PROJECTION_SWEEP',
                 'BATCH_PIPELINE_PROJECTION_STRIPING_ENABLED',
@@ -494,7 +498,6 @@ def test_guard_fails_owned_and_live_setting_reads_outside_policy(tmp_path, key):
     [
         'BATCH_PIPELINE_PUBLISH_CONCURRENCY',
         'BATCH_PIPELINE_FLIGHT_BATCH_SECONDS',
-        'BATCH_PIPELINE_FLIGHT_BATCHING_ENABLED',
         'BATCH_PIPELINE_DIARIZE_SPEECH_ONLY_ENABLED',
         'BATCH_PIPELINE_MODEL_BATCH_SIZE',
         'BATCH_PIPELINE_NEW_UNLISTED_WORKER_KEY',

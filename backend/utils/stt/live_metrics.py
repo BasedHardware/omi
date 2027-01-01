@@ -1,5 +1,6 @@
 """Bounded live-chain and windowed TDT metrics, collected by the listen scrape."""
 
+from contextvars import ContextVar
 import logging
 import threading
 from typing import Any, NamedTuple
@@ -116,11 +117,18 @@ for _shape_arm in ('control', 'canary'):
     SHAPE_INFLIGHT.labels(arm=_shape_arm)
     for _shape_outcome in ('success', 'empty', 'error', 'queue_timeout', 'cancelled'):
         SHAPE_OUTCOME.labels(arm=_shape_arm, outcome=bounded_shape_outcome(_shape_outcome))
+current_listen_edge: ContextVar[bool] = ContextVar('listen_edge', default=False)
+_FIRST_TEXT_BUCKETS = (2, 5, 10, 15, 20, 25, 30, 45, 60)
+EDGE_FIRST_TEXT = Histogram(
+    'omi_listen_edge_first_text_seconds',
+    'LEP1 wall seconds from first VAD speech sent to first nonempty windowed transcript',
+    buckets=_FIRST_TEXT_BUCKETS,
+)
 WINDOW_FIRST_TEXT = Histogram(
     'omi_stt_window_first_text_seconds',
     'Wall seconds from first VAD speech sent to first nonempty windowed transcript',
     ['demand_cohort'],
-    buckets=(2, 5, 10, 15, 20, 25, 30, 45, 60),
+    buckets=_FIRST_TEXT_BUCKETS,
 )
 WINDOW_SESSION_OUTCOME = Counter(
     'omi_stt_window_session_outcome_total', 'Windowed sessions with VAD speech', ['outcome', 'reason']

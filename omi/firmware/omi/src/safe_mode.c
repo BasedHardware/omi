@@ -26,6 +26,7 @@
 #include <zephyr/init.h>
 #include <zephyr/sys/poweroff.h>
 
+#include "dock_wake.h"
 #include "lib/core/led.h"
 #include "lib/core/transport.h"
 #include "wdog_facade.h"
@@ -86,7 +87,7 @@ _Static_assert(sizeof(retained) <= 64, "retained boot record exceeds reservation
 _Static_assert(sizeof(retained) == 64 && offsetof(struct retained_boot, dfu_pending) == 36 &&
                    offsetof(struct retained_boot, crc) == 60,
                "retained boot layout changed");
-_Static_assert(sizeof(FW) <= sizeof(retained.fw), "firmware version too long");
+_Static_assert(sizeof(FW) > 1 && sizeof(FW) <= sizeof(retained.fw), "invalid firmware version length");
 
 struct bootstate {
     uint32_t state;
@@ -173,20 +174,20 @@ volatile void *omi_sim_retained_ram(size_t *size)
 }
 #endif
 
-void safe_mode_early_boot(void)
+static bool early_boot_deferred;
+static uint32_t deferred_early_reason;
+
+static void safe_mode_early_boot_apply(uint32_t reason)
 {
-    uint32_t reason = 0;
-    bool crash = false;
-    reason = nrf_reset_resetreas_get(NRF_RESET);
-    crash = (reason &
-             (NRF_RESET_RESETREAS_DOG0_MASK | NRF_RESET_RESETREAS_DOG1_MASK | NRF_RESET_RESETREAS_LOCKUP_MASK)) != 0;
+    bool crash =
+        (reason & (NRF_RESET_RESETREAS_DOG0_MASK | NRF_RESET_RESETREAS_DOG1_MASK | NRF_RESET_RESETREAS_LOCKUP_MASK)) !=
+        0;
 #ifdef RESET_RESETREAS_SGERR_Msk
     crash |= (reason & RESET_RESETREAS_SGERR_Msk) != 0;
 #endif
 #ifdef RESET_RESETREAS_SDERR_Msk
     crash |= (reason & RESET_RESETREAS_SDERR_Msk) != 0;
 #endif
-    nrf_reset_resetreas_clear(NRF_RESET, reason);
     bool valid = retained_valid();
     uint32_t total_before = valid ? retained.total_boots : 0;
     uint32_t seeded_before = valid ? retained.total_seeded : 0;
@@ -229,6 +230,34 @@ void safe_mode_early_boot(void)
         retained.latch_reason = 1;
     }
     retained_seal();
+}
+
+void safe_mode_early_boot(void)
+{
+    uint32_t reason = nrf_reset_resetreas_get(NRF_RESET);
+    nrf_reset_resetreas_clear(NRF_RESET, reason);
+    early_boot_deferred = false;
+#ifndef OMI_SAFE_MODE_HOST
+    bool valid = retained_valid();
+    bool has_pending =
+        valid && (retained.fatal != 0 || retained.latch_reason != 0 || retained.dfu_pending == DFU_PENDING ||
+                  retained.dfu_pending == DFU_RETRY_TWO || retained.dfu_pending == DFU_RETRY_ONE);
+    if (dock_wake_early_capture(reason, has_pending)) {
+        deferred_early_reason = reason;
+        early_boot_deferred = true;
+        return;
+    }
+#endif
+    safe_mode_early_boot_apply(reason);
+}
+
+void safe_mode_apply_deferred_early_boot(void)
+{
+    if (!early_boot_deferred) {
+        return;
+    }
+    early_boot_deferred = false;
+    safe_mode_early_boot_apply(deferred_early_reason);
 }
 
 int safe_mode_settings_set(const char *name, size_t len, settings_read_cb read_cb, void *arg)
@@ -279,8 +308,8 @@ static int save_state(uint32_t state, uint32_t reason)
 }
 
 /* NVS never restores SAFE (3.0.24): a stored SAFE from 3.0.23 is ignored and
- * replaced by GOOD after the next healthy trial. A pending DFU transaction is
- * the sole reader: NVS decides whether TRIAL committed before reset.
+ * replaced by GOOD after the next healthy trial. When resolving a pending DFU,
+ * only a TRIAL committed for that upload should clear the latch.
  */
 void safe_mode_settings_ready(int status)
 {
@@ -298,12 +327,27 @@ void safe_mode_settings_ready(int status)
 
 static int read_bootstate(const char *name, size_t len, settings_read_cb read_cb, void *cb_arg, void *param)
 {
-    ARG_UNUSED(param);
+    bool *seen = param;
     /* Zephyr passes NULL for an exact subtree match, not an empty string. */
     if (name && *name) {
         return 0;
     }
+    /* NVS may expose two values if a name lookup failed during save.
+     * Zephyr drops callback errors, so invalidate the result explicitly.
+     */
+    if (*seen) {
+        memset(&saved, 0, sizeof(saved));
+        return -EINVAL;
+    }
+    *seen = true;
     return safe_mode_settings_set("bootstate", len, read_cb, cb_arg);
+}
+
+static int load_bootstate(void)
+{
+    bool seen = false;
+    memset(&saved, 0, sizeof(saved));
+    return settings_load_subtree_direct("omi/bootstate", read_bootstate, &seen);
 }
 
 void safe_mode_restore(void)
@@ -324,7 +368,7 @@ void safe_mode_restore(void)
     retained_seal();
     int err = settings_subsys_init();
     if (!err) {
-        err = settings_load_subtree_direct("omi/bootstate", read_bootstate, NULL);
+        err = load_bootstate();
     }
     safe_mode_settings_ready(err);
 }
@@ -347,6 +391,25 @@ void safe_mode_persist(void)
         retained_seal();
     }
     k_mutex_unlock(&bootstate_lock);
+}
+
+/* A recovered image can crash back into SAFE before it reaches GOOD. In
+ * that case its old TRIAL would also satisfy the next upload's intent.
+ * Retire it while the latch is still sealed and before arming that intent.
+ */
+static bool prepare_recovery_trial(void)
+{
+    if (!settings_ready) {
+        return false;
+    }
+    /* Empty firmware cannot match a boot. Zephyr can return success for
+     * a skipped settings read, so require positive readback of this marker.
+     */
+    const struct bootstate marker = {.state = STATE_TRIAL};
+    if (settings_save_one("omi/bootstate", &marker, sizeof(marker))) {
+        return false;
+    }
+    return !load_bootstate() && !memcmp(&saved, &marker, sizeof(marker));
 }
 
 static enum mgmt_cb_return dfu_event(uint32_t event,
@@ -381,12 +444,23 @@ static enum mgmt_cb_return dfu_event(uint32_t event,
         bool completed_app = image0_upload && prev_status == MGMT_CB_OK;
         image0_upload = false;
         if (completed_app) {
-            omi_boot_telemetry_upload_pending();
             k_mutex_lock(&bootstate_lock, K_FOREVER);
+            bool recovering = active && retained.latch_reason;
+            if (recovering && retained.dfu_pending != DFU_IDLE) {
+                /* Supersede any deferred resolve before even telemetry or init can hang. */
+                retained.dfu_pending = DFU_IDLE;
+                retained_seal();
+            }
+            omi_boot_telemetry_upload_pending();
             if (!settings_ready) {
                 settings_ready = settings_subsys_init() == 0;
             }
-            /* Publish intent BEFORE NVS; a reset after its commit but before
+            if (recovering && !prepare_recovery_trial()) {
+                printk("Bootstate preparation failed, keeping SAFE\n");
+                k_mutex_unlock(&bootstate_lock);
+                return MGMT_CB_OK;
+            }
+            /* Publish intent BEFORE TRIAL; a reset after its commit but before
              * new_trial must resolve persisted TRIAL, even for this version.
              */
             retained.dfu_pending = DFU_PENDING;
@@ -618,12 +692,14 @@ void safe_mode_run(void)
                 watchdog_feed();
                 k_msleep(50);
             }
-            if (!gpio_pin_interrupt_configure_dt(&safe_button, GPIO_INT_LEVEL_ACTIVE)) {
-                /* A user power-off always leaves SAFE, even if System OFF
-                 * retains RAM: the wake is a fresh normal trial. */
-                new_trial();
-                printk("Safe mode entering system off\n");
-                sys_poweroff();
+            /* A user power-off always leaves SAFE, even if System OFF
+             * retains RAM: the wake is a fresh normal trial. Preserve the
+             * retained SAFE state if button wake arming fails. */
+            struct retained_boot saved_retained = retained;
+            new_trial();
+            printk("Safe mode entering system off\n");
+            if (dock_wake_enter_system_off(false) < 0) {
+                retained = saved_retained;
             }
         }
     }

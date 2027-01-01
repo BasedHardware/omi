@@ -25,7 +25,7 @@ product's own decisions, under the arm's env, and its words come from the casset
 Inputs are private: ``$OMI_PIPELINE_LAB_STT_ROUTING_INPUTS`` names a JSON file outside Git,
 ``{"user": {...}, "conversations": {"<label>": {...}}, "default_conversation": {...}, "legacy_sync": "on"}``:
 the owner's user document fields routing reads (``language``, ``transcription_preferences``,
-``live_stt_language_sessions``), each recording's conversation fields (``language``) and the owner's legacy
+``live_stt_language_sessions_v2``), each recording's conversation fields (``language``) and the owner's legacy
 sync mode. A committed scenario names a synthetic inputs file under ``scenario/fixtures/stt_routing/`` (path
 relative to ``backend/``). Enable with ``OMI_PIPELINE_LAB_STT_ROUTING=product``
 in the scenario or arm env. ``$OMI_PIPELINE_LAB_STT_ROUTE_CASSETTES`` (JSON) maps each route to the cassette
@@ -213,10 +213,10 @@ def _probe(pcm16: bytes) -> tuple[bytes, float]:
 
 
 def lid_probe_usd(seconds: float) -> float:
-    """List price of one vendor LID probe, from the repo's finops card (``modulate_prices.json``)."""
-    from testing.pipeline_lab.cassette.adapters import _PRICES
+    """List price of one vendor LID probe."""
+    from testing.pipeline_lab.cassette.adapters import _load_modulate_prices
 
-    micro = json.loads(Path(_PRICES).read_text(encoding='utf-8'))['lid']['micro_usd_per_hour']
+    micro = _load_modulate_prices()['lid']['micro_usd_per_hour']
     return micro / 1_000_000 * float(seconds) / 3600
 
 

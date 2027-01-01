@@ -1,122 +1,83 @@
-"""The app chat turn lease is released when a reply stream ends early.
-
-The mobile app's Stop (or a new message that replaces a running reply) disconnects
-the stream. The lease must be freed then, or the next send gets 409 until it goes stale.
-"""
+"""A mobile Stop must interrupt a silent SSE producer through HTTP middleware."""
 
 import asyncio
-import threading
+import socket
 
-from utils.chat_turn import _LeasedReplySink
+import httpx
+import pytest
+import uvicorn
+from fastapi import FastAPI
 
-
-class _Delegate:
-    def response(self, stream, *, media_type):
-        return stream
-
-
-class _Store:
-    def __init__(self):
-        self.released = []
-        self.event = threading.Event()
-
-    def release(self, uid, surface, token):
-        self.released.append((uid, surface, token))
-        self.event.set()
+from utils.closing_streaming_response import ClosingStreamingResponse
+from utils.other.response_gzip import GatedGZipMiddleware
 
 
-async def _frames():
-    yield 'data: one'
-    yield 'data: two'
-    yield 'done: x'
+@pytest.mark.parametrize('http', ['h11', 'httptools'])
+def test_socket_disconnect_closes_idle_chat_producer(http):
+    async def exercise():
+        closed = asyncio.Event()
+        finish = asyncio.Event()
+        app = FastAPI()
+        app.add_middleware(GatedGZipMiddleware)
+
+        @app.middleware('http')
+        async def pass_through(request, call_next):
+            return await call_next(request)
+
+        @app.post('/v2/messages')
+        async def messages():
+            async def frames():
+                try:
+                    yield 'data: first\n\n'
+                    await finish.wait()  # No subsequent write to reveal the closed socket.
+                finally:
+                    closed.set()
+
+            return ClosingStreamingResponse(frames(), media_type='text/event-stream')
+
+        with socket.socket() as listener:
+            listener.bind(('127.0.0.1', 0))
+            host, port = listener.getsockname()
+            server = uvicorn.Server(uvicorn.Config(app, http=http, lifespan='off', ws='none', log_level='error'))
+            task = asyncio.create_task(server.serve(sockets=[listener]))
+            try:
+                async with asyncio.timeout(5):
+                    while not server.started:
+                        if task.done():
+                            await task
+                        await asyncio.sleep(0.01)
+                    async with httpx.AsyncClient(trust_env=False) as client:
+                        async with client.stream('POST', f'http://{host}:{port}/v2/messages') as response:
+                            assert response.status_code == 200
+                            assert 'content-encoding' not in response.headers
+                            assert await anext(response.aiter_lines()) == 'data: first'
+                    await closed.wait()
+            finally:
+                finish.set()
+                server.should_exit = True
+                await asyncio.wait_for(task, timeout=5)
+
+    asyncio.run(exercise())
 
 
-def test_full_stream_releases_the_lease():
-    store = _Store()
-    body = _LeasedReplySink(_Delegate(), store, 'uid-1', 'tok-1').response(_frames(), media_type='text/event-stream')
+def test_failed_body_send_closes_suspended_generator_in_iteration_task():
+    async def exercise():
+        owner = asyncio.current_task()
+        closed = []
 
-    async def consume():
-        return [frame async for frame in body]
+        async def frames():
+            try:
+                yield 'first'
+            finally:
+                closed.append(asyncio.current_task())
 
-    assert asyncio.run(consume()) == ['data: one', 'data: two', 'done: x']
-    assert store.released == [('uid-1', 'app', 'tok-1')]
+        async def send(message):
+            if message['type'] == 'http.response.body':
+                raise OSError('peer closed during send')
 
+        response = ClosingStreamingResponse(frames())
+        with pytest.raises(OSError):
+            await response.stream_response(send)
+        assert closed == [owner]
 
-def test_stream_closed_early_still_releases_the_lease():
-    store = _Store()
-    body = _LeasedReplySink(_Delegate(), store, 'uid-1', 'tok-1').response(_frames(), media_type='text/event-stream')
-
-    async def stop_after_first_frame():
-        assert await body.__anext__() == 'data: one'
-        await body.aclose()  # what Starlette does when the client disconnects
-
-    asyncio.run(stop_after_first_frame())
-    assert store.event.wait(timeout=1.0)
-    assert store.released == [('uid-1', 'app', 'tok-1')]
-
-
-def test_cancelled_stream_releases_the_lease():
-    store = _Store()
-
-    async def slow():
-        yield 'data: one'
-        await asyncio.sleep(30)
-        yield 'never'
-
-    body = _LeasedReplySink(_Delegate(), store, 'uid-1', 'tok-1').response(slow(), media_type='text/event-stream')
-
-    async def cancel_mid_stream():
-        async def drain():
-            async for _ in body:
-                pass
-
-        task = asyncio.create_task(drain())
-        await asyncio.sleep(0)
-        await asyncio.sleep(0)
-        task.cancel()
-        try:
-            await task
-        except asyncio.CancelledError:
-            pass
-
-    asyncio.run(cancel_mid_stream())
-    assert store.event.wait(timeout=1.0)
-    assert store.released == [('uid-1', 'app', 'tok-1')]
-
-
-def test_resend_right_after_stop_waits_briefly_for_the_released_lease(monkeypatch):
-    from fastapi import HTTPException
-
-    from utils import chat_turn
-
-    calls, sleeps = [], []
-
-    def acquire(uid):
-        calls.append(uid)
-        if len(calls) < 3:
-            raise RuntimeError('App surface already has an active turn')
-        return 'store', 'token'
-
-    monkeypatch.setattr(chat_turn.app_awareness, 'acquire', acquire)
-    assert chat_turn._acquire_app_turn('uid-1', sleep=sleeps.append) == ('store', 'token')
-    assert len(calls) == 3 and sleeps == [chat_turn.APP_TURN_ACQUIRE_WAIT_SECONDS] * 2
-
-    def busy(uid):
-        raise RuntimeError('App surface already has an active turn')
-
-    monkeypatch.setattr(chat_turn.app_awareness, 'acquire', busy)
-    try:
-        chat_turn._acquire_app_turn('uid-1', sleep=lambda _: None)
-    except HTTPException as error:
-        assert error.status_code == 409
-    else:
-        raise AssertionError('a turn still running must answer 409')
-
-
-def test_release_after_stop_tolerates_a_lease_already_taken_over():
-    class _TakenOver(_Store):
-        def release(self, uid, surface, token):
-            raise PermissionError('Lost surface lease')
-
-    sink = _LeasedReplySink(_Delegate(), _TakenOver(), 'uid-1', 'tok-old')
-    sink.release_after_interruption()  # must not raise into the executor's error log
+    asyncio.run(exercise())

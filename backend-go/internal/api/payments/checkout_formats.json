@@ -1,0 +1,692 @@
+{
+  "usd": {
+    "prefix": "US$",
+    "digits": 2,
+    "stripe_exponent": 2
+  },
+  "aed": {
+    "prefix": "AED ",
+    "digits": 2,
+    "stripe_exponent": 2
+  },
+  "afn": {
+    "prefix": "AFN ",
+    "digits": 0,
+    "stripe_exponent": 2
+  },
+  "all": {
+    "prefix": "ALL ",
+    "digits": 0,
+    "stripe_exponent": 2
+  },
+  "amd": {
+    "prefix": "AMD ",
+    "digits": 2,
+    "stripe_exponent": 2
+  },
+  "ang": {
+    "prefix": "ANG ",
+    "digits": 2,
+    "stripe_exponent": 2
+  },
+  "aoa": {
+    "prefix": "AOA ",
+    "digits": 2,
+    "stripe_exponent": 2
+  },
+  "ars": {
+    "prefix": "ARS ",
+    "digits": 2,
+    "stripe_exponent": 2
+  },
+  "aud": {
+    "prefix": "A$",
+    "digits": 2,
+    "stripe_exponent": 2
+  },
+  "awg": {
+    "prefix": "AWG ",
+    "digits": 2,
+    "stripe_exponent": 2
+  },
+  "azn": {
+    "prefix": "AZN ",
+    "digits": 2,
+    "stripe_exponent": 2
+  },
+  "bam": {
+    "prefix": "BAM ",
+    "digits": 2,
+    "stripe_exponent": 2
+  },
+  "bbd": {
+    "prefix": "BBD ",
+    "digits": 2,
+    "stripe_exponent": 2
+  },
+  "bdt": {
+    "prefix": "BDT ",
+    "digits": 2,
+    "stripe_exponent": 2
+  },
+  "bgn": {
+    "prefix": "BGN ",
+    "digits": 2,
+    "stripe_exponent": 2
+  },
+  "bhd": {
+    "prefix": "BHD ",
+    "digits": 3,
+    "stripe_exponent": 3
+  },
+  "bif": {
+    "prefix": "BIF ",
+    "digits": 0,
+    "stripe_exponent": 0
+  },
+  "bmd": {
+    "prefix": "BMD ",
+    "digits": 2,
+    "stripe_exponent": 2
+  },
+  "bnd": {
+    "prefix": "BND ",
+    "digits": 2,
+    "stripe_exponent": 2
+  },
+  "bob": {
+    "prefix": "BOB ",
+    "digits": 2,
+    "stripe_exponent": 2
+  },
+  "brl": {
+    "prefix": "R$",
+    "digits": 2,
+    "stripe_exponent": 2
+  },
+  "bsd": {
+    "prefix": "BSD ",
+    "digits": 2,
+    "stripe_exponent": 2
+  },
+  "bwp": {
+    "prefix": "BWP ",
+    "digits": 2,
+    "stripe_exponent": 2
+  },
+  "byn": {
+    "prefix": "BYN ",
+    "digits": 2,
+    "stripe_exponent": 2
+  },
+  "bzd": {
+    "prefix": "BZD ",
+    "digits": 2,
+    "stripe_exponent": 2
+  },
+  "cad": {
+    "prefix": "CA$",
+    "digits": 2,
+    "stripe_exponent": 2
+  },
+  "cdf": {
+    "prefix": "CDF ",
+    "digits": 2,
+    "stripe_exponent": 2
+  },
+  "chf": {
+    "prefix": "CHF ",
+    "digits": 2,
+    "stripe_exponent": 2
+  },
+  "clp": {
+    "prefix": "CLP ",
+    "digits": 0,
+    "stripe_exponent": 0
+  },
+  "cny": {
+    "prefix": "CN¥",
+    "digits": 2,
+    "stripe_exponent": 2
+  },
+  "cop": {
+    "prefix": "COP ",
+    "digits": 2,
+    "stripe_exponent": 2
+  },
+  "crc": {
+    "prefix": "CRC ",
+    "digits": 2,
+    "stripe_exponent": 2
+  },
+  "cve": {
+    "prefix": "CVE ",
+    "digits": 2,
+    "stripe_exponent": 2
+  },
+  "czk": {
+    "prefix": "CZK ",
+    "digits": 2,
+    "stripe_exponent": 2
+  },
+  "djf": {
+    "prefix": "DJF ",
+    "digits": 0,
+    "stripe_exponent": 0
+  },
+  "dkk": {
+    "prefix": "DKK ",
+    "digits": 2,
+    "stripe_exponent": 2
+  },
+  "dop": {
+    "prefix": "DOP ",
+    "digits": 2,
+    "stripe_exponent": 2
+  },
+  "dzd": {
+    "prefix": "DZD ",
+    "digits": 2,
+    "stripe_exponent": 2
+  },
+  "egp": {
+    "prefix": "EGP ",
+    "digits": 2,
+    "stripe_exponent": 2
+  },
+  "etb": {
+    "prefix": "ETB ",
+    "digits": 2,
+    "stripe_exponent": 2
+  },
+  "eur": {
+    "prefix": "€",
+    "digits": 2,
+    "stripe_exponent": 2
+  },
+  "fjd": {
+    "prefix": "FJD ",
+    "digits": 2,
+    "stripe_exponent": 2
+  },
+  "fkp": {
+    "prefix": "FKP ",
+    "digits": 2,
+    "stripe_exponent": 2
+  },
+  "gbp": {
+    "prefix": "£",
+    "digits": 2,
+    "stripe_exponent": 2
+  },
+  "gel": {
+    "prefix": "GEL ",
+    "digits": 2,
+    "stripe_exponent": 2
+  },
+  "gip": {
+    "prefix": "GIP ",
+    "digits": 2,
+    "stripe_exponent": 2
+  },
+  "gmd": {
+    "prefix": "GMD ",
+    "digits": 2,
+    "stripe_exponent": 2
+  },
+  "gnf": {
+    "prefix": "GNF ",
+    "digits": 0,
+    "stripe_exponent": 0
+  },
+  "gtq": {
+    "prefix": "GTQ ",
+    "digits": 2,
+    "stripe_exponent": 2
+  },
+  "gyd": {
+    "prefix": "GYD ",
+    "digits": 2,
+    "stripe_exponent": 2
+  },
+  "hkd": {
+    "prefix": "HK$",
+    "digits": 2,
+    "stripe_exponent": 2
+  },
+  "hnl": {
+    "prefix": "HNL ",
+    "digits": 2,
+    "stripe_exponent": 2
+  },
+  "htg": {
+    "prefix": "HTG ",
+    "digits": 2,
+    "stripe_exponent": 2
+  },
+  "huf": {
+    "prefix": "HUF ",
+    "digits": 2,
+    "stripe_exponent": 2
+  },
+  "idr": {
+    "prefix": "IDR ",
+    "digits": 2,
+    "stripe_exponent": 2
+  },
+  "ils": {
+    "prefix": "₪",
+    "digits": 2,
+    "stripe_exponent": 2
+  },
+  "inr": {
+    "prefix": "₹",
+    "digits": 2,
+    "stripe_exponent": 2
+  },
+  "isk": {
+    "prefix": "ISK ",
+    "digits": 0,
+    "stripe_exponent": 2
+  },
+  "jmd": {
+    "prefix": "JMD ",
+    "digits": 2,
+    "stripe_exponent": 2
+  },
+  "jod": {
+    "prefix": "JOD ",
+    "digits": 3,
+    "stripe_exponent": 3
+  },
+  "jpy": {
+    "prefix": "¥",
+    "digits": 0,
+    "stripe_exponent": 0
+  },
+  "kes": {
+    "prefix": "KES ",
+    "digits": 2,
+    "stripe_exponent": 2
+  },
+  "kgs": {
+    "prefix": "KGS ",
+    "digits": 2,
+    "stripe_exponent": 2
+  },
+  "khr": {
+    "prefix": "KHR ",
+    "digits": 2,
+    "stripe_exponent": 2
+  },
+  "kmf": {
+    "prefix": "KMF ",
+    "digits": 0,
+    "stripe_exponent": 0
+  },
+  "krw": {
+    "prefix": "₩",
+    "digits": 0,
+    "stripe_exponent": 0
+  },
+  "kwd": {
+    "prefix": "KWD ",
+    "digits": 3,
+    "stripe_exponent": 3
+  },
+  "kyd": {
+    "prefix": "KYD ",
+    "digits": 2,
+    "stripe_exponent": 2
+  },
+  "kzt": {
+    "prefix": "KZT ",
+    "digits": 2,
+    "stripe_exponent": 2
+  },
+  "lak": {
+    "prefix": "LAK ",
+    "digits": 0,
+    "stripe_exponent": 2
+  },
+  "lbp": {
+    "prefix": "LBP ",
+    "digits": 0,
+    "stripe_exponent": 2
+  },
+  "lkr": {
+    "prefix": "LKR ",
+    "digits": 2,
+    "stripe_exponent": 2
+  },
+  "lrd": {
+    "prefix": "LRD ",
+    "digits": 2,
+    "stripe_exponent": 2
+  },
+  "lsl": {
+    "prefix": "LSL ",
+    "digits": 2,
+    "stripe_exponent": 2
+  },
+  "mad": {
+    "prefix": "MAD ",
+    "digits": 2,
+    "stripe_exponent": 2
+  },
+  "mdl": {
+    "prefix": "MDL ",
+    "digits": 2,
+    "stripe_exponent": 2
+  },
+  "mga": {
+    "prefix": "MGA ",
+    "digits": 0,
+    "stripe_exponent": 0
+  },
+  "mkd": {
+    "prefix": "MKD ",
+    "digits": 2,
+    "stripe_exponent": 2
+  },
+  "mmk": {
+    "prefix": "MMK ",
+    "digits": 0,
+    "stripe_exponent": 2
+  },
+  "mnt": {
+    "prefix": "MNT ",
+    "digits": 2,
+    "stripe_exponent": 2
+  },
+  "mop": {
+    "prefix": "MOP ",
+    "digits": 2,
+    "stripe_exponent": 2
+  },
+  "mur": {
+    "prefix": "MUR ",
+    "digits": 2,
+    "stripe_exponent": 2
+  },
+  "mvr": {
+    "prefix": "MVR ",
+    "digits": 2,
+    "stripe_exponent": 2
+  },
+  "mwk": {
+    "prefix": "MWK ",
+    "digits": 2,
+    "stripe_exponent": 2
+  },
+  "mxn": {
+    "prefix": "MX$",
+    "digits": 2,
+    "stripe_exponent": 2
+  },
+  "myr": {
+    "prefix": "MYR ",
+    "digits": 2,
+    "stripe_exponent": 2
+  },
+  "mzn": {
+    "prefix": "MZN ",
+    "digits": 2,
+    "stripe_exponent": 2
+  },
+  "nad": {
+    "prefix": "NAD ",
+    "digits": 2,
+    "stripe_exponent": 2
+  },
+  "ngn": {
+    "prefix": "NGN ",
+    "digits": 2,
+    "stripe_exponent": 2
+  },
+  "nio": {
+    "prefix": "NIO ",
+    "digits": 2,
+    "stripe_exponent": 2
+  },
+  "nok": {
+    "prefix": "NOK ",
+    "digits": 2,
+    "stripe_exponent": 2
+  },
+  "npr": {
+    "prefix": "NPR ",
+    "digits": 2,
+    "stripe_exponent": 2
+  },
+  "nzd": {
+    "prefix": "NZ$",
+    "digits": 2,
+    "stripe_exponent": 2
+  },
+  "omr": {
+    "prefix": "OMR ",
+    "digits": 3,
+    "stripe_exponent": 3
+  },
+  "pab": {
+    "prefix": "PAB ",
+    "digits": 2,
+    "stripe_exponent": 2
+  },
+  "pen": {
+    "prefix": "PEN ",
+    "digits": 2,
+    "stripe_exponent": 2
+  },
+  "pgk": {
+    "prefix": "PGK ",
+    "digits": 2,
+    "stripe_exponent": 2
+  },
+  "php": {
+    "prefix": "₱",
+    "digits": 2,
+    "stripe_exponent": 2
+  },
+  "pkr": {
+    "prefix": "PKR ",
+    "digits": 2,
+    "stripe_exponent": 2
+  },
+  "pln": {
+    "prefix": "PLN ",
+    "digits": 2,
+    "stripe_exponent": 2
+  },
+  "pyg": {
+    "prefix": "PYG ",
+    "digits": 0,
+    "stripe_exponent": 0
+  },
+  "qar": {
+    "prefix": "QAR ",
+    "digits": 2,
+    "stripe_exponent": 2
+  },
+  "ron": {
+    "prefix": "RON ",
+    "digits": 2,
+    "stripe_exponent": 2
+  },
+  "rsd": {
+    "prefix": "RSD ",
+    "digits": 0,
+    "stripe_exponent": 2
+  },
+  "rub": {
+    "prefix": "RUB ",
+    "digits": 2,
+    "stripe_exponent": 2
+  },
+  "rwf": {
+    "prefix": "RWF ",
+    "digits": 0,
+    "stripe_exponent": 0
+  },
+  "sar": {
+    "prefix": "SAR ",
+    "digits": 2,
+    "stripe_exponent": 2
+  },
+  "sbd": {
+    "prefix": "SBD ",
+    "digits": 2,
+    "stripe_exponent": 2
+  },
+  "scr": {
+    "prefix": "SCR ",
+    "digits": 2,
+    "stripe_exponent": 2
+  },
+  "sek": {
+    "prefix": "SEK ",
+    "digits": 2,
+    "stripe_exponent": 2
+  },
+  "sgd": {
+    "prefix": "SGD ",
+    "digits": 2,
+    "stripe_exponent": 2
+  },
+  "shp": {
+    "prefix": "SHP ",
+    "digits": 2,
+    "stripe_exponent": 2
+  },
+  "sle": {
+    "prefix": "SLE ",
+    "digits": 2,
+    "stripe_exponent": 2
+  },
+  "sos": {
+    "prefix": "SOS ",
+    "digits": 0,
+    "stripe_exponent": 2
+  },
+  "srd": {
+    "prefix": "SRD ",
+    "digits": 2,
+    "stripe_exponent": 2
+  },
+  "szl": {
+    "prefix": "SZL ",
+    "digits": 2,
+    "stripe_exponent": 2
+  },
+  "thb": {
+    "prefix": "THB ",
+    "digits": 2,
+    "stripe_exponent": 2
+  },
+  "tjs": {
+    "prefix": "TJS ",
+    "digits": 2,
+    "stripe_exponent": 2
+  },
+  "tnd": {
+    "prefix": "TND ",
+    "digits": 3,
+    "stripe_exponent": 3
+  },
+  "top": {
+    "prefix": "TOP ",
+    "digits": 2,
+    "stripe_exponent": 2
+  },
+  "try": {
+    "prefix": "TRY ",
+    "digits": 2,
+    "stripe_exponent": 2
+  },
+  "ttd": {
+    "prefix": "TTD ",
+    "digits": 2,
+    "stripe_exponent": 2
+  },
+  "twd": {
+    "prefix": "NT$",
+    "digits": 2,
+    "stripe_exponent": 2
+  },
+  "tzs": {
+    "prefix": "TZS ",
+    "digits": 2,
+    "stripe_exponent": 2
+  },
+  "uah": {
+    "prefix": "UAH ",
+    "digits": 2,
+    "stripe_exponent": 2
+  },
+  "ugx": {
+    "prefix": "UGX ",
+    "digits": 0,
+    "stripe_exponent": 2
+  },
+  "uyu": {
+    "prefix": "UYU ",
+    "digits": 2,
+    "stripe_exponent": 2
+  },
+  "uzs": {
+    "prefix": "UZS ",
+    "digits": 2,
+    "stripe_exponent": 2
+  },
+  "vnd": {
+    "prefix": "₫",
+    "digits": 0,
+    "stripe_exponent": 0
+  },
+  "vuv": {
+    "prefix": "VUV ",
+    "digits": 0,
+    "stripe_exponent": 0
+  },
+  "wst": {
+    "prefix": "WST ",
+    "digits": 2,
+    "stripe_exponent": 2
+  },
+  "xaf": {
+    "prefix": "FCFA ",
+    "digits": 0,
+    "stripe_exponent": 0
+  },
+  "xcd": {
+    "prefix": "EC$",
+    "digits": 2,
+    "stripe_exponent": 2
+  },
+  "xof": {
+    "prefix": "F CFA ",
+    "digits": 0,
+    "stripe_exponent": 0
+  },
+  "xpf": {
+    "prefix": "CFPF ",
+    "digits": 0,
+    "stripe_exponent": 0
+  },
+  "yer": {
+    "prefix": "YER ",
+    "digits": 0,
+    "stripe_exponent": 2
+  },
+  "zar": {
+    "prefix": "ZAR ",
+    "digits": 2,
+    "stripe_exponent": 2
+  },
+  "zmw": {
+    "prefix": "ZMW ",
+    "digits": 2,
+    "stripe_exponent": 2
+  }
+}

@@ -15,11 +15,15 @@ export function getRedis(): Redis | null {
   const host = process.env.REDIS_HOST;
   const port = parseInt(process.env.REDIS_PORT || "6379", 10);
   const password = process.env.REDIS_PASSWORD;
+  // Named ACL user. Unset or blank keeps the password-only login.
+  const username = process.env.REDIS_USERNAME?.trim();
 
   if (!host) {
     if (!_warnedUnset) {
       _warnedUnset = true;
-      console.warn("REDIS_HOST not set — Redis cache and invalidation disabled");
+      console.warn(
+        "REDIS_HOST not set — Redis cache and invalidation disabled"
+      );
     }
     return null;
   }
@@ -27,6 +31,7 @@ export function getRedis(): Redis | null {
   _redis = new Redis({
     host,
     port,
+    username: username || undefined,
     password: password || undefined,
     lazyConnect: true,
     // Best-effort invalidation must release durable writes during a blackhole.

@@ -93,10 +93,9 @@ python_multipart_stub.__version__ = "0.0.20"
 
 redis_stub = _install_module("database.redis_db")
 redis_stub.set_auth_session = MagicMock()
-redis_stub.get_auth_session = MagicMock()
+redis_stub.consume_auth_session = MagicMock()
 redis_stub.set_auth_code = MagicMock()
-redis_stub.get_auth_code = MagicMock()
-redis_stub.delete_auth_code = MagicMock()
+redis_stub.consume_auth_code = MagicMock()
 
 http_client_stub = _install_module("utils.http_client")
 http_client_stub.get_auth_client = MagicMock()
@@ -145,8 +144,11 @@ from routers.auth import _validate_redirect_uri  # noqa: E402
         "omi-computer-dev://auth/callback",
         # Named test bundle (CLAUDE.md "omi-{anything}" convention)
         "omi-fix-rewind://auth/callback",
-        # Reverse-DNS custom scheme (RFC 8252-recommended)
-        "com.omi.app://auth/callback",
+        # Mobile beta and dev builds (environment_profile.dart)
+        "omi-beta://auth/callback",
+        "omi-dev://auth/callback",
+        # Schemes are case-insensitive
+        "OMI://auth/callback",
         # CLI loopback — IPv4 numeric
         "http://127.0.0.1:8765/callback",
         # CLI loopback — hostname
@@ -192,6 +194,22 @@ def test_validator_accepts_every_known_client_shape(uri: str) -> None:
         "blob:http://localhost/abc",
         "filesystem:http://localhost/abc",
         "about:blank",
+        # Schemes that do not belong to an Omi app
+        "example://auth/callback",
+        "com.example.app://auth/callback",
+        "com.omi.app://auth/callback",
+        "omi2://auth/callback",
+        "omirayban://auth/callback",
+        "x-omi-app://auth/callback",
+        # A browser and urlparse read these differently
+        "http://attacker.example.com\\@localhost/cb",
+        "http://user@localhost:5000/cb",
+        "http://user:pw@127.0.0.1/cb",
+        "http://localhost:99999/cb",
+        "http://localhost:80a/cb",
+        "http://localhost.example.com/cb",
+        "http://localhost/c\tb",
+        "omi://auth/call back",
         # Malformed scheme
         "://x",
         "1omi://auth/callback",  # scheme must start with a letter
@@ -218,6 +236,17 @@ def test_http_remote_host_rejection_message_mentions_loopback() -> None:
     with pytest.raises(HTTPException) as info:
         _validate_redirect_uri("http://attacker.example.com/cb")
     assert "loopback" in info.value.detail.lower()
+
+
+def test_code_is_not_issued_for_a_session_with_another_address() -> None:
+    """The address is checked again where the code is created."""
+    from routers.auth import _auth_code_data_from_session
+
+    session = {'code_challenge': 'a' * 43, 'code_challenge_method': 'S256', 'provider': 'google'}
+    with pytest.raises(HTTPException) as info:
+        _auth_code_data_from_session('{}', 'example://auth/callback', session)
+    assert info.value.status_code == 400
+    assert json.loads(_auth_code_data_from_session('{}', 'omi-beta://auth/callback', session))['provider'] == 'google'
 
 
 def test_default_omi_redirect_unchanged() -> None:
@@ -448,7 +477,7 @@ class TestAuthCodeBinding:
             }
         )
 
-        with patch('routers.auth.get_auth_code', return_value=code_data), patch('routers.auth.delete_auth_code'):
+        with patch('routers.auth.consume_auth_code', return_value=code_data):
             import asyncio
 
             request = MagicMock()
@@ -484,7 +513,7 @@ class TestAuthCodeBinding:
             }
         )
 
-        with patch('routers.auth.get_auth_code', return_value=code_data), patch('routers.auth.delete_auth_code'):
+        with patch('routers.auth.consume_auth_code', return_value=code_data):
             import asyncio
 
             request = MagicMock()
@@ -527,7 +556,7 @@ class TestAuthCodeBinding:
             }
         )
 
-        with patch('routers.auth.get_auth_code', return_value=code_data), patch('routers.auth.delete_auth_code'):
+        with patch('routers.auth.consume_auth_code', return_value=code_data):
             import asyncio
 
             request = MagicMock()
@@ -557,7 +586,7 @@ class TestAuthCodeBinding:
             }
         )
 
-        with patch('routers.auth.get_auth_code', return_value=code_data), patch('routers.auth.delete_auth_code'):
+        with patch('routers.auth.consume_auth_code', return_value=code_data):
             import asyncio
 
             request = MagicMock()
@@ -586,7 +615,7 @@ class TestAuthCodeBinding:
             }
         )
 
-        with patch('routers.auth.get_auth_code', return_value=legacy_data), patch('routers.auth.delete_auth_code'):
+        with patch('routers.auth.consume_auth_code', return_value=legacy_data):
             import asyncio
 
             request = MagicMock()
@@ -614,7 +643,7 @@ class TestAuthCodeBinding:
             }
         )
         request = MagicMock()
-        with patch('routers.auth.get_auth_code', return_value=code_data), patch('routers.auth.delete_auth_code'):
+        with patch('routers.auth.consume_auth_code', return_value=code_data):
             import asyncio
 
             with pytest.raises(HTTPException) as exc_info:
@@ -760,7 +789,7 @@ class TestCallbackEndpoints:
         )
 
         request = MagicMock()
-        with patch('routers.auth.get_auth_session', return_value=session_data), patch(
+        with patch('routers.auth.consume_auth_session', return_value=session_data), patch(
             'routers.auth._exchange_provider_code_for_oauth_credentials',
             new_callable=AsyncMock,
             return_value=fake_creds,
@@ -799,7 +828,7 @@ class TestCallbackEndpoints:
         )
 
         request = MagicMock()
-        with patch('routers.auth.get_auth_session', return_value=session_data), patch(
+        with patch('routers.auth.consume_auth_session', return_value=session_data), patch(
             'routers.auth._exchange_provider_code_for_oauth_credentials',
             new_callable=AsyncMock,
             return_value=fake_creds,
@@ -817,8 +846,25 @@ class TestCallbackEndpoints:
 class TestTokenEdgeCases:
     """Test token endpoint edge cases: malformed data, single-use codes, credentials-as-dict."""
 
-    def test_token_deletes_code_on_use(self):
-        """Auth code is single-use — delete_auth_code must be called."""
+    def test_custom_token_requires_completed_provider_sign_in(self, monkeypatch):
+        import asyncio
+
+        monkeypatch.setenv('FIREBASE_API_KEY', 'test-key')
+        response = MagicMock(status_code=200)
+        response.json.return_value = {'localId': 'fixture-user'}
+        client = MagicMock(post=AsyncMock(return_value=response))
+        with patch.object(auth_module, 'get_auth_client', return_value=client), patch.object(
+            firebase_auth_stub, 'create_custom_token', create=True
+        ) as mint:
+            with pytest.raises(ValueError, match='did not complete'):
+                asyncio.get_event_loop().run_until_complete(
+                    auth_module._generate_custom_token('google', 'fixture-provider-token')
+                )
+
+            mint.assert_not_called()
+
+    def test_token_consumes_code_atomically(self):
+        """Auth code is single-use — one atomic consume, no get/delete pair."""
         import asyncio
 
         code_data = json.dumps(
@@ -826,9 +872,7 @@ class TestTokenEdgeCases:
         )
         request = MagicMock()
 
-        with patch('routers.auth.get_auth_code', return_value=code_data), patch(
-            'routers.auth.delete_auth_code'
-        ) as mock_delete:
+        with patch('routers.auth.consume_auth_code', return_value=code_data) as mock_consume:
             asyncio.get_event_loop().run_until_complete(
                 auth_token(
                     request=request,
@@ -838,14 +882,14 @@ class TestTokenEdgeCases:
                     use_custom_token=False,
                 )
             )
-            mock_delete.assert_called_once_with('the-code')
+            mock_consume.assert_called_once_with('the-code')
 
     def test_token_rejects_expired_code(self):
         """Expired/missing code returns 400."""
         import asyncio
 
         request = MagicMock()
-        with patch('routers.auth.get_auth_code', return_value=None):
+        with patch('routers.auth.consume_auth_code', return_value=None):
             with pytest.raises(HTTPException) as exc_info:
                 asyncio.get_event_loop().run_until_complete(
                     auth_token(
@@ -878,7 +922,7 @@ class TestTokenEdgeCases:
         )
         request = MagicMock()
 
-        with patch('routers.auth.get_auth_code', return_value=code_data), patch('routers.auth.delete_auth_code'):
+        with patch('routers.auth.consume_auth_code', return_value=code_data):
             result = asyncio.get_event_loop().run_until_complete(
                 auth_token(
                     request=request,
@@ -916,7 +960,7 @@ class TestTokenEdgeCases:
         )
         request = MagicMock()
 
-        with patch('routers.auth.get_auth_code', return_value=code_data), patch('routers.auth.delete_auth_code'), patch(
+        with patch('routers.auth.consume_auth_code', return_value=code_data), patch(
             'routers.auth._generate_custom_token', new_callable=AsyncMock, side_effect=RuntimeError("firebase down")
         ):
             with pytest.raises(HTTPException) as exc_info:

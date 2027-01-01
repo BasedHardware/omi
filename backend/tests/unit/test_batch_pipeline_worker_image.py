@@ -106,3 +106,11 @@ def test_unverified_identity_is_unknown(monkeypatch, tmp_path, fault):
         (tmp_path / 'token').write_text('invalid')
     api.getresponse.return_value.__enter__.return_value.read.return_value = json.dumps({'items': [pod]}).encode()
     assert worker_image.producing_image_digest() is None
+
+
+def test_cohere_digest_matches_only_its_running_container():
+    pod = own_pod('cohere', NEW)
+    pod['spec']['containers'][0]['name'] = 'cohere-worker'
+    assert worker_image.running_worker_digest(pod, 'synthetic', 'cohere', 'cohere-uid') is None
+    pod['status']['containerStatuses'][1]['name'] = 'cohere-worker'
+    assert worker_image.running_worker_digest(pod, 'synthetic', 'cohere', 'cohere-uid') == NEW

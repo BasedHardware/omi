@@ -99,8 +99,9 @@ class ChunkDiagnosticsReceipt(BaseModel):
 def _admin_key(
     x_admin_key: str = Header(..., alias='X-Admin-Key'),
     x_admin_user: str | None = Header(None, alias='X-Admin-User'),
+    request: Request = None,  # pyright: ignore[reportArgumentType]  # FastAPI injects Request; direct callers omit it
 ) -> str:
-    if not has_valid_admin_key(x_admin_key):
+    if not has_valid_admin_key(x_admin_key, request):
         raise HTTPException(status_code=403, detail='Invalid admin key')
     key_id = hashlib.sha256(x_admin_key.encode()).hexdigest()[:8]
     return f'admin:{key_id}/{x_admin_user[:64] if x_admin_user else "unattributed"}'
@@ -148,7 +149,10 @@ async def upload_chunk_diagnostics(
     now_ms = time.time() * 1000
     if not now_ms - 30 * 86400000 < report.observed_ms <= now_ms + 300000:
         raise HTTPException(status_code=422, detail='Invalid observation time')
-    await run_blocking(db_executor, chunk_diagnostics.save_page, uid, report.model_dump(exclude_none=True))
+    try:
+        await run_blocking(db_executor, chunk_diagnostics.save_page, uid, report.model_dump(exclude_none=True))
+    except chunk_diagnostics.RetentionUnavailable as error:
+        raise HTTPException(status_code=503, detail='Recording diagnostics retention is unavailable') from error
     return ChunkDiagnosticsReceipt(accepted=True)
 
 

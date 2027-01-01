@@ -3,10 +3,13 @@ package com.friend.ios.ble
 import com.friend.ios.BleDeviceDiagnostics
 import com.friend.ios.BleDisconnectEvent
 import com.friend.ios.BleService
+import com.friend.ios.R
 
 import com.friend.ios.batch.LimitlessBatchAudioWriter
 import com.friend.ios.batch.OmiBackgroundAudioStreamer
-import com.friend.ios.batch.OmiBatchAudioWriter
+import com.friend.ios.batch.SharedPreferencesValues
+import com.friend.ios.batch.UnattendedCapture
+import com.friend.ios.fgs.ForegroundStartContract
 import com.friend.ios.limitless.LimitlessFlashDrainEngine
 
 import android.annotation.SuppressLint
@@ -16,11 +19,15 @@ import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothGatt
 import android.bluetooth.BluetoothGattService
 import android.content.*
+import android.content.pm.ServiceInfo
+import android.net.ConnectivityManager
+import android.net.Network
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.os.PowerManager
 import android.os.Build
+import android.os.SystemClock
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
@@ -43,6 +50,7 @@ class OmiBleForegroundService : Service() {
         private const val TAG = "OmiBle.FgService"
         private const val CHANNEL_ID = "omi_ble_channel"
         private const val NOTIFICATION_ID = 2001
+        private const val NOTIFICATION_TITLE = "Omi"
         private const val MTU_REQUEST_DELAY_MS = 100L
         private const val MTU_SIZE = 512
         private const val STABILITY_TIMER_MS = 60_000L
@@ -53,6 +61,8 @@ class OmiBleForegroundService : Service() {
         private const val PREFS_USER_DISCONNECTED = "user_disconnected"
         private const val DFU_SERVICE_UUID = "00001530-1212-efde-1523-785feabcd123"
         private const val PREFS_DIAGNOSTICS = "ble_diagnostics"
+        private const val SERVER_RETRY_MS = 10 * 60_000L
+        private const val ACTION_RETRY_SERVER = "com.friend.ios.ble.RETRY_SERVER"
         private const val KEY_DISCONNECT_HISTORY = "disconnect_history"
         private const val KEY_RECONNECT_COUNT = "reconnect_count"
         private const val KEY_FAIL_TO_CONNECT_COUNT = "fail_to_connect_count"
@@ -123,8 +133,7 @@ class OmiBleForegroundService : Service() {
                 // re-emits ready (link already up) or forces a fresh attempt so a
                 // stuck autoConnect=true passive scan doesn't silently swallow it.
                 Log.d(TAG, "startService($caller): service running, routing connect request for $deviceAddress")
-                if (caller == "Dart" && OmiBleManager.instance.savedReconnect.isEnabled(deviceAddress)) inst.manageDevice(deviceAddress, requiresBond)
-                else inst.onConnectRequest(deviceAddress, requiresBond, caller)
+                inst.onConnectRequest(deviceAddress, requiresBond, caller)
                 return
             }
 
@@ -161,6 +170,7 @@ class OmiBleForegroundService : Service() {
         var pairingLost: Boolean = false,
         var connectionStartTime: Long? = null,
         var currentGattHash: Int? = null,
+        var currentAttemptDirect: Boolean = false,
         var hasEverConnected: Boolean = false,
         var pendingReconnect: Runnable? = null,
         var stabilityTimerRunnable: Runnable? = null,
@@ -175,6 +185,8 @@ class OmiBleForegroundService : Service() {
 
     private val managedDevices = ConcurrentHashMap<String, ManagedDevice>()
     private val handler = Handler(Looper.getMainLooper())
+    private val notificationGate = ForegroundNotificationGate()
+    private val audioDayStart = LocalDayStart()
     private var isDestroying = false
     private var isBluetoothEnabled = true
     private val syncLock = Any()
@@ -205,7 +217,46 @@ class OmiBleForegroundService : Service() {
 
     private val bleManager get() = OmiBleManager.instance
     private val backgroundAudioStreamer by lazy { OmiBackgroundAudioStreamer(applicationContext) }
-    private val batchAudioWriter by lazy { OmiBatchAudioWriter(applicationContext) }
+    private val batchAudioWriter get() = bleManager.batchAudioWriter
+    private val unattendedCapture by lazy {
+        val prefs = getSharedPreferences("FlutterSharedPreferences", MODE_PRIVATE)
+        val diagnostics = getSharedPreferences(PREFS_DIAGNOSTICS, MODE_PRIVATE)
+        UnattendedCapture(
+            SharedPreferencesValues(prefs),
+            { OmiBleManager.isFlutterAlive },
+            { diagnostics.getString("observed_firmware_${it.uppercase()}", null) },
+        ) { streaming ->
+            prefs.edit().putBoolean("flutter.nativeBleStreamingEnabled", streaming).apply()
+        }
+    }
+    // Main thread, like every read and write of these two.
+    private var online = true
+    private var serverUnreachable = false
+    private val alarms by lazy { getSystemService(AlarmManager::class.java) }
+    private val retryServerAlarm by lazy {
+        PendingIntent.getBroadcast(
+            this, 0, Intent(ACTION_RETRY_SERVER).setPackage(packageName), PendingIntent.FLAG_IMMUTABLE
+        )
+    }
+    private val retryServerReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            // The phone may sleep again when this returns, before the subscription has been written.
+            getSystemService(PowerManager::class.java)
+                ?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "Omi:RetryServer")?.acquire(5_000L)
+            retryServer()
+        }
+    }
+    private val networkCallback = object : ConnectivityManager.NetworkCallback() {
+        override fun onAvailable(available: Network) {
+            online = true
+            retryServer()
+        }
+
+        override fun onLost(lost: Network) {
+            online = false
+            reconcileUnattendedCapture()
+        }
+    }
     private val limitlessBatchWriter by lazy { LimitlessBatchAudioWriter(applicationContext) }
     private val limitlessDrainEngine by lazy { LimitlessFlashDrainEngine(applicationContext, limitlessBatchWriter) }
 
@@ -267,7 +318,7 @@ class OmiBleForegroundService : Service() {
             handleDisconnection(addr, gattHash, status, discoveryBackoffMs)
         }
 
-        override fun onGattServicesDiscovered(address: String, services: List<BleService>) {
+        override fun onGattServicesDiscovered(address: String, gatt: BluetoothGatt, services: List<BleService>) {
             val addr = address.uppercase()
             val managed = managedDevices[addr] ?: return
 
@@ -280,21 +331,18 @@ class OmiBleForegroundService : Service() {
 
             if (managed.requiresBond) {
                 bleManager.requestBond(addr) { result ->
+                    if (bleManager.connectedGatts[addr] !== gatt) return@requestBond
                     val bonded = result.getOrDefault(false)
                     Log.i(TAG, "Bond result for $addr: $bonded")
                     if (bonded) {
                         managed.retryCount = 0
                         managed.requiresBond = false
                     }
-                    requestMtuThenNotifyReady(addr, services, readDiagnostics)
+                    requestMtuThenNotifyReady(addr, gatt, services, readDiagnostics)
                 }
             } else {
-                requestMtuThenNotifyReady(addr, services, readDiagnostics)
+                requestMtuThenNotifyReady(addr, gatt, services, readDiagnostics)
             }
-        }
-
-        override fun onMtuChanged(address: String, mtu: Int, status: Int) {
-            // Handled inline via the MTU flow in requestMtuThenNotifyReady
         }
     }
 
@@ -338,51 +386,34 @@ class OmiBleForegroundService : Service() {
         }
     }
 
-    private fun requestMtuThenNotifyReady(address: String, services: List<BleService>, afterReady: () -> Unit = {}) {
-        val addr = address.uppercase()
-        val gatt = bleManager.connectedGatts[addr] ?: return
-
-        val originalListener = bleManager.connectionListener
-        bleManager.connectionListener = object : OmiBleManager.BleConnectionListener by connectionListener {
-            override fun onMtuChanged(address: String, mtu: Int, status: Int) {
-                bleManager.connectionListener = originalListener
-                Log.i(TAG, "MTU done for $addr (mtu=$mtu, status=$status)")
-                fireDeviceReady(addr, services)
-                afterReady()
-            }
-        }
-
+    private fun requestMtuThenNotifyReady(
+        addr: String,
+        gatt: BluetoothGatt,
+        services: List<BleService>,
+        afterReady: () -> Unit,
+    ) {
         handler.postDelayed({
-            bleManager.enqueueCommand {
-                try {
-                    if (!gatt.requestMtu(MTU_SIZE)) {
-                        Log.e(TAG, "requestMtu failed for $addr")
-                        bleManager.completeCommand()
-                        bleManager.connectionListener = originalListener
-                        fireDeviceReady(addr, services)
-                        afterReady()
-                    }
-                } catch (e: Exception) {
-                    Log.e(TAG, "requestMtu exception for $addr: ${e.message}")
-                    bleManager.completeCommand()
-                    bleManager.connectionListener = originalListener
-                    fireDeviceReady(addr, services)
-                    afterReady()
-                }
+            if (bleManager.connectedGatts[addr] !== gatt) return@postDelayed
+            bleManager.requestMtu(gatt, MTU_SIZE) {
+                if (fireDeviceReady(addr, gatt, services)) afterReady()
             }
         }, MTU_REQUEST_DELAY_MS)
     }
 
-    private fun fireDeviceReady(address: String, services: List<BleService>) {
-        val addr = address.uppercase()
+    private fun fireDeviceReady(addr: String, gatt: BluetoothGatt, services: List<BleService>): Boolean {
+        if (bleManager.connectedGatts[addr] !== gatt || bleManager.connectionListener !== connectionListener) return false
+
         ensureBackgroundAudioSubscription(addr, services)
         reportSavedReconnect(addr, "connected")
         limitlessDrainEngine.onDeviceReady(addr)
         if (OmiBleManager.isFlutterAlive) {
             bleManager.mainHandler.post {
-                bleManager.flutterApi?.onDeviceReady(addr, services) {}
+                if (bleManager.connectedGatts[addr] === gatt) {
+                    bleManager.flutterApi?.onDeviceReady(addr, services) {}
+                }
             }
         }
+        return true
     }
 
     private fun ensureBackgroundAudioSubscription(address: String, services: List<BleService>) {
@@ -390,6 +421,7 @@ class OmiBleForegroundService : Service() {
         // so native keeps receiving audio after the Flutter engine is gone. Never deferred
         // to Dart: enabling notifications is idempotent, and waiting on an engine that is
         // gone left the characteristic subscribed by nobody (issue #10847).
+        unattendedCapture.reconcile(online && !serverUnreachable)
         val target = backgroundAudioStreamer.configuredAudioTargetFor(address)
             ?: batchAudioWriter.configuredAudioTargetFor(address)
             ?: return
@@ -401,6 +433,60 @@ class OmiBleForegroundService : Service() {
 
         Log.i(TAG, "Ensuring BLE audio subscription for background transcription on $address")
         bleManager.subscribeCharacteristic(address, target.first, target.second)
+    }
+
+    private fun watchNetwork() {
+        val connectivity = getSystemService(ConnectivityManager::class.java) ?: return
+        // No callback comes while there is no network to report.
+        online = connectivity.activeNetwork != null
+        try {
+            connectivity.registerDefaultNetworkCallback(networkCallback, handler)
+        } catch (e: RuntimeException) {
+            Log.w(TAG, "Network watch unavailable: ${e.message}")
+            online = true
+        }
+    }
+
+    /** Main thread. Nobody takes the audio: let the pendant keep it and try the server again later. */
+    private fun onServerUnreachable() {
+        serverUnreachable = true
+        if (!reconcileUnattendedCapture()) {
+            serverUnreachable = false
+            return
+        }
+        // Without audio packets the phone sleeps, and a Handler delay would sleep with it.
+        alarms.setAndAllowWhileIdle(
+            AlarmManager.ELAPSED_REALTIME_WAKEUP, SystemClock.elapsedRealtime() + SERVER_RETRY_MS, retryServerAlarm
+        )
+    }
+
+    private fun retryServer(engineEnded: Boolean = false) {
+        if (serverUnreachable) alarms.cancel(retryServerAlarm)
+        serverUnreachable = false
+        reconcileUnattendedCapture(engineEnded)
+    }
+
+    /** Main thread. The Flutter engine is gone, and with it whatever it knew about the server. */
+    fun onFlutterEngineEnded() = retryServer(engineEnded = true)
+
+    /**
+     * Main thread. Call when the network, the server or the Flutter engine changed under a connected
+     * pendant. Returns whether that changed what happens to its audio.
+     */
+    private fun reconcileUnattendedCapture(engineEnded: Boolean = false): Boolean {
+        if (isDestroying) return false
+        val streaming = online && !serverUnreachable
+        val config = unattendedCapture.reconcile(streaming, engineEnded) ?: return false
+        val address = config.deviceId
+        Log.i(TAG, "Background capture without the app: streaming=$streaming online=$online")
+        if (!streaming) backgroundAudioStreamer.stop("undeliverable")
+        if (!bleManager.isPeripheralConnected(address)) return true
+        if (streaming) {
+            bleManager.subscribeCharacteristic(address, config.serviceUuid, config.characteristicUuid)
+        } else {
+            bleManager.unsubscribeCharacteristic(address, config.serviceUuid, config.characteristicUuid)
+        }
+        return true
     }
 
     private fun mapGattServices(services: List<BluetoothGattService>): List<BleService> =
@@ -418,55 +504,41 @@ class OmiBleForegroundService : Service() {
 
         if (!services.isNullOrEmpty()) {
             Log.i(TAG, "notifyReadyForConnectedGatt: re-emitting ready for $addr (${services.size} services)")
-            fireDeviceReady(addr, mapGattServices(services))
-            return true
+            return fireDeviceReady(addr, gatt, mapGattServices(services))
         }
 
         Log.i(TAG, "notifyReadyForConnectedGatt: rediscovering services for already-connected $addr")
-        bleManager.enqueueCommand {
-            if (!gatt.discoverServices()) {
-                Log.e(TAG, "notifyReadyForConnectedGatt: discoverServices returned false for $addr")
-                bleManager.completeCommand()
-            }
-        }
+        bleManager.discoverServices(gatt)
         return true
     }
 
     // ── Managed device lifecycle ──
 
-    fun manageDevice(address: String, requiresBond: Boolean) {
-        val addr = address.uppercase()
-        Log.i(TAG, "manageDevice: $addr (requiresBond=$requiresBond)")
-        if (bleManager.savedReconnect.isBlocked(addr)) return
-
+    private fun prepareManagedDevice(addr: String, requiresBond: Boolean): Boolean {
         getSharedPreferences(PREFS_NAME, MODE_PRIVATE).edit()
             .putString(PREFS_KEY, "$addr|$requiresBond")
             .putBoolean(PREFS_USER_DISCONNECTED, false)
             .apply()
 
-        if (!isBluetoothEnabled) {
-            managedDevices[addr] = ManagedDevice(address = addr, requiresBond = requiresBond)
-            updateNotification("Bluetooth is off")
-            return
-        }
+        if (isBluetoothEnabled) return true
+        val managed = managedDevices.getOrPut(addr) { ManagedDevice(addr, requiresBond) }
+        if (requiresBond) managed.requiresBond = true
+        updateNotification("Bluetooth is off")
+        return false
+    }
+
+    private fun manageDevice(address: String, requiresBond: Boolean) {
+        val addr = address.uppercase()
+        Log.i(TAG, "manageDevice: $addr (requiresBond=$requiresBond)")
+        if (bleManager.savedReconnect.isBlocked(addr)) return
+        if (!prepareManagedDevice(addr, requiresBond)) return
 
         if (bleManager.isPeripheralConnected(addr)) {
             adoptConnectedDevice(addr, requiresBond)
             return
         }
 
-        val existing = managedDevices[addr]
-        if (existing != null) {
-            if (existing.pairingLost && bleManager.savedReconnect.isEnabled(addr)) return
-            if (requiresBond && !existing.requiresBond) existing.requiresBond = true
-            // Don't interfere with pending GATT connection or scheduled retry
-            if (existing.currentGattHash != null || existing.pendingReconnect != null) return
-            triggerReconnection(addr, "re-manage")
-            return
-        }
-
-        managedDevices[addr] = ManagedDevice(address = addr, requiresBond = requiresBond)
-        connectToDevice(addr, "manageDevice")
+        forceReconnect(addr, requiresBond, "manageDevice")
     }
 
     fun unmanageDevice(address: String) {
@@ -504,11 +576,17 @@ class OmiBleForegroundService : Service() {
             if ((managed.pairingLost && bleManager.savedReconnect.isEnabled(addr)) || bleManager.savedReconnect.isBlocked(addr)) return
             if (!isBluetoothEnabled || bleManager.isPeripheralConnected(addr)) return
 
-            if (bleManager.connectedGatts.containsKey(addr)) bleManager.closeGatt(addr)
+            val current = bleManager.connectedGatts[addr]
+            if (current != null) {
+                // A duplicate request must not interrupt Android's pending direct connect.
+                // A passive autoConnect scan, however, can wait indefinitely.
+                if (managed.currentAttemptDirect && !managed.currentAttemptEstablished &&
+                    managed.currentGattHash == current.hashCode()) return
+                bleManager.closeGatt(addr)
+                managed.currentGattHash = null
+            }
 
-            // autoConnect=false for initial connection (device nearby, fast).
-            // autoConnect=true for retries/reconnection (passive scan, survives BT toggle).
-            val autoConnect = source != "manageDevice"
+            val autoConnect = source != "manageDevice" && source != "Dart"
 
             if (source != "manageDevice") reportSavedReconnect(addr, "attempted")
             Log.i(TAG, "connectToDevice($source): $addr (autoConnect=$autoConnect)")
@@ -532,6 +610,7 @@ class OmiBleForegroundService : Service() {
             }
 
             managed.currentGattHash = gatt.hashCode()
+            managed.currentAttemptDirect = !autoConnect
             managed.connectionStartTime = System.currentTimeMillis()
             managed.currentAttemptEstablished = false
             updateNotification("Connecting to Omi...")
@@ -557,6 +636,10 @@ class OmiBleForegroundService : Service() {
      */
     fun onConnectRequest(address: String, requiresBond: Boolean, source: String) {
         val addr = address.uppercase()
+        if (bleManager.savedReconnect.isBlocked(addr)) return
+        if (source == "Dart" && bleManager.savedReconnect.isEnabled(addr)) {
+            if (!prepareManagedDevice(addr, requiresBond)) return
+        }
         if (source != "Dart" && bleManager.cccdReconnectPolicy.isExhausted(addr)) {
             reportCccdRecovery(addr, "restored", exhausted = true)
             return
@@ -572,9 +655,8 @@ class OmiBleForegroundService : Service() {
 
     /**
      * Take ownership of a link that is already up and re-emit device-ready so Dart
-     * adopts it. Deliberately does not touch the managed-device or user-disconnected
-     * prefs — only manageDevice() owns those, so a CompanionDeviceManager appear
-     * event can never resurrect a device the user explicitly disconnected.
+     * adopts it. Leave preferences alone here so a CompanionDeviceManager appear
+     * event cannot resurrect a device the user explicitly disconnected.
      */
     private fun adoptConnectedDevice(address: String, requiresBond: Boolean) {
         val addr = address.uppercase()
@@ -591,32 +673,18 @@ class OmiBleForegroundService : Service() {
     }
 
     /**
-     * The OS has confirmed the device is in range right now, so abandon any stuck
-     * autoConnect=true passive scan and force a fresh connection attempt.
+     * Supersede a scheduled retry. connectToDevice checks the live attempt
+     * under the same lock before replacing a passive GATT.
      */
     private fun forceReconnect(address: String, requiresBond: Boolean, source: String) {
         val addr = address.uppercase()
 
         synchronized(syncLock) {
-            val managed = managedDevices[addr] ?: run {
-                // No managed state yet — fall through to normal manage flow
-                managedDevices[addr] = ManagedDevice(address = addr, requiresBond = requiresBond)
-                null
-            }
-            if (managed != null) {
-                if (requiresBond && !managed.requiresBond) managed.requiresBond = true
-                // Cancel any pending retry so it doesn't race with the fresh attempt
-                managed.pendingReconnect?.let { handler.removeCallbacks(it) }
-                managed.pendingReconnect = null
-                managed.retryCount = 0
-                // Close the stuck GATT so connectToDevice opens a fresh one
-                if (bleManager.connectedGatts.containsKey(addr)) {
-                    bleManager.closeGatt(addr)
-                }
-                managed.currentGattHash = null
-            }
+            val managed = managedDevices.getOrPut(addr) { ManagedDevice(addr, requiresBond) }
+            if (managed.pairingLost && bleManager.savedReconnect.isEnabled(addr)) return
+            if (requiresBond) managed.requiresBond = true
+            triggerReconnection(addr, source)
         }
-        connectToDevice(addr, source)
     }
 
     // ── Disconnect handling + retry ──
@@ -659,6 +727,7 @@ class OmiBleForegroundService : Service() {
         // Finalize the in-progress batch recording so it's saved + ingestable right away
         // (a plain BLE disconnect never delivers another packet to trigger the gap finalize).
         batchAudioWriter.stop("ble_disconnected")
+        backgroundAudioStreamer.seal("ble_disconnected")
         limitlessDrainEngine.onDeviceDisconnected(address)
 
         val addr = address.uppercase()
@@ -882,6 +951,8 @@ class OmiBleForegroundService : Service() {
             RECEIVER_NOT_EXPORTED
         )
         registerReceiver(powerReceiver, IntentFilter(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED), RECEIVER_NOT_EXPORTED)
+        registerReceiver(retryServerReceiver, IntentFilter(ACTION_RETRY_SERVER), RECEIVER_NOT_EXPORTED)
+        watchNetwork()
         bleManager.connectionListener = connectionListener
         bleManager.characteristicValueListener = object : OmiBleManager.CharacteristicValueListener {
             override fun onCharacteristicValue(
@@ -889,16 +960,18 @@ class OmiBleForegroundService : Service() {
                 serviceUuid: String,
                 characteristicUuid: String,
                 value: ByteArray
-            ) {
+            ): Boolean {
                 if (characteristicUuid.equals(AUDIO_CHAR, ignoreCase = true)) recordAudioPacket(address, value)
                 if (characteristicUuid.equals(BATTERY_LEVEL_CHAR, ignoreCase = true) && value.isNotEmpty()) {
                     readFirmwareDiagnosticsIfDue(address)
                 }
                 // Batch mode and background streaming are mutually exclusive (gated by
                 // their respective prefs); calling all sinks is safe — each self-gates.
-                batchAudioWriter.handleCharacteristic(address, serviceUuid, characteristicUuid, value)
+                if (batchAudioWriter.handleCharacteristic(address, serviceUuid, characteristicUuid, value)) return true
                 backgroundAudioStreamer.handleCharacteristic(address, serviceUuid, characteristicUuid, value)
+                if (backgroundAudioStreamer.undeliverable()) handler.post { onServerUnreachable() }
                 limitlessDrainEngine.handleCharacteristic(address, serviceUuid, characteristicUuid, value)
+                return false
             }
         }
         Log.d(TAG, "Service created")
@@ -907,14 +980,36 @@ class OmiBleForegroundService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         // On Android 12+ startForeground() throws ForegroundServiceStartNotAllowedException when the
         // service is (re)started while the app is in the background — e.g. START_STICKY redelivery after
-        // a process kill with the screen locked, or a CompanionDeviceService callback. An uncaught throw
-        // silently kills the whole process ("app just disappears"). Stop cleanly instead of crashing.
-        try {
-            startForeground(NOTIFICATION_ID, buildNotification("Connecting to Omi..."))
-        } catch (e: Exception) {
-            Log.e(TAG, "startForeground failed; stopping service instead of crashing", e)
-            stopSelf()
-            return START_NOT_STICKY
+        // a process kill with the screen locked, or a CompanionDeviceService callback. On Android 14+
+        // the startForegroundService timeout is cleared only when some startForeground returns, so a
+        // refused connectedDevice start is preceded (and, if needed, followed) by shortService.
+        val connectingText = "Connecting to Omi..."
+        val notification by lazy { buildNotification(connectingText) }
+        val start = BleForegroundStart.promote(
+            sdkInt = Build.VERSION.SDK_INT,
+            startForeground = { type ->
+                if (type == null) startForeground(NOTIFICATION_ID, notification)
+                else startForeground(NOTIFICATION_ID, notification, type)
+            },
+            onRejected = { step, e -> Log.e(TAG, "startForeground($step) rejected", e) },
+        )
+        if (start != BleForegroundStart.Result.NOT_FOREGROUND) {
+            notificationGate.shouldPost(NOTIFICATION_TITLE, connectingText)
+        }
+        when (start) {
+            BleForegroundStart.Result.CONNECTED_DEVICE -> Unit
+            BleForegroundStart.Result.STOP_AFTER_FOREGROUND -> {
+                Log.e(TAG, "connectedDevice foreground refused; stopping after a returned startForeground")
+                // startId form: a newer queued startForegroundService keeps its own promotion.
+                stopSelfResult(startId)
+                return START_NOT_STICKY
+            }
+            BleForegroundStart.Result.NOT_FOREGROUND -> {
+                // stopSelf() before any startForeground has returned trips
+                // ForegroundServiceDidNotStartInTimeException on Android 14+.
+                Log.e(TAG, "No startForeground returned; not stopping without a foreground promotion")
+                return START_NOT_STICKY
+            }
         }
 
         val caller = intent?.getStringExtra("caller")
@@ -979,6 +1074,7 @@ class OmiBleForegroundService : Service() {
     override fun onDestroy() {
         Log.d(TAG, "Service destroying")
         isDestroying = true
+        if (serverUnreachable) alarms.cancel(retryServerAlarm)
         backgroundAudioStreamer.stop("service_destroyed")
         batchAudioWriter.stop("service_destroyed")
         limitlessDrainEngine.stop("service_destroyed")
@@ -1002,6 +1098,8 @@ class OmiBleForegroundService : Service() {
         try { unregisterReceiver(bluetoothReceiver) } catch (_: Exception) {}
         try { unregisterReceiver(bondStateReceiver) } catch (_: Exception) {}
         try { unregisterReceiver(powerReceiver) } catch (_: Exception) {}
+        try { unregisterReceiver(retryServerReceiver) } catch (_: Exception) {}
+        try { getSystemService(ConnectivityManager::class.java)?.unregisterNetworkCallback(networkCallback) } catch (_: Exception) {}
 
         super.onDestroy()
     }
@@ -1082,8 +1180,7 @@ class OmiBleForegroundService : Service() {
             val now = System.currentTimeMillis()
             val prefs = getSharedPreferences(PREFS_DIAGNOSTICS, MODE_PRIVATE)
             val days = packetDays.getOrPut(addr) { try { JSONArray(prefs.getString("packet_days_$addr", "[]")) } catch (_: Exception) { JSONArray() } }
-            val calendar = java.util.Calendar.getInstance().apply { timeInMillis = now; set(java.util.Calendar.HOUR_OF_DAY, 0); set(java.util.Calendar.MINUTE, 0); set(java.util.Calendar.SECOND, 0); set(java.util.Calendar.MILLISECOND, 0) }
-            val day = calendar.timeInMillis
+            val day = audioDayStart.at(now)
             var row = (0 until days.length()).mapNotNull { days.optJSONObject(it) }.firstOrNull { it.optLong("ts") == day }
             if (row == null) { row = JSONObject().put("ts", day).put("received", 0L).put("expected", 0L)
                 .put("identity_epoch", DeviceHealthPersistence.epoch(this)).put("app_build", DeviceHealthPersistence.build(this))
@@ -1320,6 +1417,7 @@ class OmiBleForegroundService : Service() {
     // ── Notification ──
 
     private fun updateNotification(text: String) {
+        if (!notificationGate.shouldPost(NOTIFICATION_TITLE, text)) return
         try {
             val nm = getSystemService(NotificationManager::class.java)
             nm.notify(NOTIFICATION_ID, buildNotification(text))
@@ -1347,13 +1445,65 @@ class OmiBleForegroundService : Service() {
         } else null
 
         return NotificationCompat.Builder(this, CHANNEL_ID)
-            .setContentTitle("Omi")
+            .setContentTitle(NOTIFICATION_TITLE)
             .setContentText(contentText)
-            .setSmallIcon(applicationInfo.icon)
+            .setSmallIcon(BleForegroundStart.NOTIFICATION_ICON)
             .setPriority(NotificationCompat.PRIORITY_LOW)
             .setOngoing(true)
             .apply { if (pendingIntent != null) setContentIntent(pendingIntent) }
             .build()
+    }
+}
+
+/**
+ * Foreground start order for [OmiBleForegroundService], per [ForegroundStartContract]:
+ * cold start as shortService (no background-start prerequisite), then promote to
+ * connectedDevice. A refused promotion retries shortService when the cold start did not
+ * return, so the caller only stops after some startForeground has returned.
+ */
+internal object BleForegroundStart {
+    enum class Result {
+        /** Promoted to connectedDevice; keep running. */
+        CONNECTED_DEVICE,
+        /** connectedDevice refused but a startForeground returned; stopSelf is safe. */
+        STOP_AFTER_FOREGROUND,
+        /** No startForeground returned; stopSelf would trip the start timeout. */
+        NOT_FOREGROUND,
+    }
+
+    /** Status-bar icon; never the adaptive launcher icon and never 0. */
+    val NOTIFICATION_ICON: Int
+        get() = ForegroundStartContract.notificationIcon(R.mipmap.ic_stat_launcher)
+
+    /** [startForeground] receives the type, or null for the two-argument call. */
+    @SuppressLint("InlinedApi")
+    fun promote(
+        sdkInt: Int,
+        startForeground: (type: Int?) -> Unit,
+        onRejected: (step: String, error: Exception) -> Unit = { _, _ -> },
+    ): Result {
+        var foreground = false
+        try {
+            startForeground(ForegroundStartContract.coldStartType(sdkInt))
+            foreground = true
+        } catch (e: Exception) {
+            onRejected("cold start", e)
+        }
+        try {
+            startForeground(ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE)
+            return Result.CONNECTED_DEVICE
+        } catch (e: Exception) {
+            onRejected("connectedDevice", e)
+        }
+        if (!foreground && ForegroundStartContract.mustPromoteShortServiceBeforeStop(sdkInt)) {
+            try {
+                startForeground(ServiceInfo.FOREGROUND_SERVICE_TYPE_SHORT_SERVICE)
+                foreground = true
+            } catch (e: Exception) {
+                onRejected("shortService", e)
+            }
+        }
+        return if (foreground) Result.STOP_AFTER_FOREGROUND else Result.NOT_FOREGROUND
     }
 }
 

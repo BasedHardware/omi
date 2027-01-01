@@ -8,7 +8,8 @@ admitted. Each name is one rule in the Omi flag store (``kind: posthog`` rows in
 
     python scripts/omi_flags.py --project <project> set fast_end_feedback --active --allow <uid> --reason "..."
 
-No rule, an inactive rule, an unreadable store or no account id all read as off.
+No rule, an inactive rule, an unreadable store or no account id all read as off. So does an experiment
+whose registry row has reached ``expires_at``: it stops by itself, whatever its rule still says.
 
 ``OMI_RELIABILITY_EXPERIMENTS`` is a development override for a local stack, where there is no flag
 store: a comma list of names (or ``all``) that are on for every account. No deployed environment sets
@@ -24,7 +25,10 @@ calls ``await warm(uid)`` first.
 from __future__ import annotations
 
 import os
+from datetime import date, datetime, timezone
 from typing import Any, Awaitable, Callable
+
+from config.shadow_expiry import EXPERIMENT_EXPIRES
 
 ENV = 'OMI_RELIABILITY_EXPERIMENTS'
 
@@ -37,25 +41,37 @@ END_BUTTON_BY_DEVICE_FLAG_KEY = 'end_button_by_device'
 INSTANT_LIVE_TEXT_FLAG_KEY = 'instant_live_text'
 COMMIT_WAKE_FLAG_KEY = 'commit_wake'
 BATCH_SCAN_PACE_FLAG_KEY = 'batch_scan_pace'
+BATCH_CLEANUP_PACE_FLAG_KEY = 'batch_cleanup_pace'
+BATCH_RESULT_ATTACH_RETIREMENT_FLAG_KEY = 'batch_result_attach_retirement'
+END_LOCK_PRIORITY_FLAG_KEY = 'end_lock_priority'
 BATCH_FOLLOWUP_RECENT_READ_FLAG_KEY = 'batch_followup_recent_read'
 BATCH_FOLLOWUP_PUSH_FLAG_KEY = 'batch_followup_push'
 RECOVERY_FRESH_DISPATCH_FLAG_KEY = 'recovery_fresh_dispatch'
 MANUAL_END_LANDING_WAKE_FLAG_KEY = 'manual_end_landing_wake'
 VENDOR_RECOGNIZER_ON_OPENED_APP_FLAG_KEY = 'vendor_recognizer_on_opened_app'
-TITLE_AT_END_FLAG_KEY = 'title_at_end'
 LIVE_WORDS_CASCADE_FLAG_KEY = 'live_words_cascade'
 STAGE_QUEUES_FLAG_KEY = 'stage_queues'
 FRESH_CLASS_FOR_NEW_AUDIO_FLAG_KEY = 'fresh_class_for_new_audio'
 DECLARED_UNSUPPORTED_LANGUAGE_ROUTE_FLAG_KEY = 'declared_unsupported_language_route'
 OUTLINE_KEEP_STORED_FLAG_KEY = 'outline_keep_stored'
+LATE_ROLLOVER_UPLOAD_FLAG_KEY = 'late_rollover_upload'
 LEAN_BUILDER_PASS_FLAG_KEY = 'lean_builder_pass'
 OUTLINE_CONTEXT_ON_DEMAND_FLAG_KEY = 'outline_context_on_demand'
 TOMBSTONE_CHECK_WRITTEN_ROWS_FLAG_KEY = 'tombstone_check_written_rows'
 PENDING_AUDIO_CARD_FLAG_KEY = 'pending_audio_card'
 SPEECH_FIRST_LID_FLAG_KEY = 'speech_first_lid'
+GPU_PAST_HELD_HEAD_FLAG_KEY = 'gpu_past_held_head'
+HELD_BACKLOG_SUMMARIES_FLAG_KEY = 'held_backlog_summaries'
+ACCOUNT_ANALYTICS_ERASE_FLAG_KEY = 'account_analytics_erase'
+PARAKEET_PHRASE_BOOST_FLAG_KEY = 'batch_parakeet_phrase_boost'
+AUDIO_RESEND_FLAG_KEY = 'audio_resend'
 
 # name -> what turning it on changes. Register here before using a name.
 EXPERIMENTS = {
+    BATCH_RESULT_ATTACH_RETIREMENT_FLAG_KEY: (
+        'Bind staged Python results to their object generation and retire the reservation at attach. '
+        'Off, new attachments leave result reservations to the staging reaper.'
+    ),
     RECEIPT_LONG_POLL_FLAG_KEY: (
         'POST /v2/sync-local-files/receipts/wait exists: a client waits up to 20 s on several upload jobs and '
         'gets the finished ones together. Finished legacy and batch jobs leave a one-hour Redis note before '
@@ -111,7 +127,10 @@ EXPERIMENTS = {
         'Two server parts of showing new speech at once. (1) A speech write whose grouping wake is refused '
         'because this minute\'s task name is already taken (the task ran, is running, or is scheduled later in '
         'the minute) also enqueues one follow-up task at the end of its 15 s slot, so the text is grouped '
-        'within about 15 s instead of at the owner\'s next scheduled wake. (2) The open conversation carries '
+        'within about 15 s instead of at the owner\'s next scheduled wake. Each follow-up counts whether every '
+        'live listen session of the owner reports its transcript hidden (utils/stt/demand_presence.py); with '
+        'CONVERSATIONS_V3_LATE_FOLLOW_UP_PRESENCE_SKIP on (default off) no follow-up is enqueued then. '
+        '(2) The open conversation carries '
         'v3_capture_device_id, as under end_button_by_device, so the app can show its own speech recognition '
         'under a conversation this phone feeds. Off, a refused wake enqueues nothing more. (3) A batch-only '
         'phone session whose audio arrives on the listen socket also streams it to Soniox from the moment the '
@@ -166,6 +185,20 @@ EXPERIMENTS = {
         'without waiting for it, and the per-owner drain starts the follow-ups it owes at once. Nothing '
         'durable changes. Meant to follow commit_wake for every account. Off, the sweep reads everything on '
         'every pass and the follow-up scan follows its setting alone (unset: every pass).'
+    ),
+    END_LOCK_PRIORITY_FLAG_KEY: (
+        'A user\'s End goes first on the account\'s builder lock (utils/conversations/v3/end_priority.py). The '
+        'End\'s builder task (the user lane) that finds the lock held by another pass of the same account waits '
+        'for it, for at most 8 s with a claim attempt every 1 s, instead of answering busy at once and leaving '
+        'the retry to the queue\'s backoff; while it waits it keeps a short-lived Redis key that says an End is '
+        'waiting for this account. A background pass of the same account reads that key before each outline model '
+        'call and, when it is set, stops there the way a pass that lost a race does: it commits nothing, '
+        'schedules the next-minute wake and releases the lock; the outlines it already paid for stay stored, and '
+        'the End\'s pass, which plans the whole account, takes over. At most 4 passes of one account step aside '
+        'per 60-second window starting at its first yield. Later yields do not extend it. A Redis fault means '
+        'nobody is waiting for the background pass, and a wait without the key on the failed step '
+        'for the End. The lock itself, what a pass writes and the busy answer after a wait that ran out are '
+        'unchanged. Off, the End\'s task answers busy at once and no pass reads the key.'
     ),
     BATCH_FOLLOWUP_RECENT_READ_FLAG_KEY: (
         'Batch pipeline, the follow-up scan split by age: one switch for every account, read like '
@@ -225,12 +258,6 @@ EXPERIMENTS = {
         'show the merged live words under a conversation this phone feeds. Off, the endpoint refuses every '
         'connection.'
     ),
-    TITLE_AT_END_FLAG_KEY: (
-        'An open conversation is not named before it ends: the live-title step (one model call once an open '
-        'conversation holds three minutes of speech) is skipped, nothing is claimed or written for it, and the '
-        'conversation gets its title from the outline when it ends. A title already published on an open row is '
-        'left as it is. Off, CONVERSATIONS_V3_LIVE_TITLE alone decides, as on main.'
-    ),
     LIVE_WORDS_CASCADE_FLAG_KEY: (
         'Needs vendor_recognizer_on_opened_app, and end_open_conversation for parts 2 and 3 (the tail is kept '
         'with the End that experiment stores). (1) /v4/live-words accepts a text message {"type":"end"} and '
@@ -280,6 +307,14 @@ EXPERIMENTS = {
         'admission, not after it, and its capture clock is not flagged untrusted; the other units stay '
         'recent. The same pause applies. Off, every such upload is queued as recent, as before.'
     ),
+    BATCH_CLEANUP_PACE_FLAG_KEY: (
+        'Batch pipeline, finished-artifact cleanup (utils/batch_pipeline/cleanup_pace.py, SCA-8001): the rows per '
+        'second the serving maintenance leader may delete, one value for every account. It counts only when the '
+        'rule admits everyone, and the value is the payload: {"rows_per_second": N} with N from 0 to the shipped '
+        'keep-pace value, 0 stopping cleanup within one pass; or {"rows_per_second": N, "until": "<UTC time>"} with '
+        'N up to the ceiling until that time, at most 14 days ahead. Absent, below 100 %, unreadable, malformed, '
+        'expired or out of bounds: the shipped keep-pace value. Nothing durable depends on the value.'
+    ),
     SPEECH_FIRST_LID_FLAG_KEY: (
         'Native-record language proof hears speech, not silence (utils/batch_pipeline/record_language.py). Each 30 s '
         'window with less than 1 s of strict-VAD speech is skipped instead of probed, so a silent stretch can no '
@@ -310,6 +345,11 @@ EXPERIMENTS = {
         'timing preview), newest first, within 128 rows and 256 KiB. The cache key is unchanged, so a stretch '
         'whose lines, prompt or context changed is outlined again as before. Off, a pass that is not partial '
         'writes only the outlines of the stretches it visited, as on main.'
+    ),
+    LATE_ROLLOVER_UPLOAD_FLAG_KEY: (
+        'Accept audio over an hour old that the phone still sends under the first session of a recording that silence '
+        'has split (utils/batch_pipeline/late_rollover.py), for accounts in Go custody. Only what no conversation holds '
+        'is transcribed, into a conversation of its own. Off, the upload is refused as before, with no added read.'
     ),
     LEAN_BUILDER_PASS_FLAG_KEY: (
         'The live builder pass (utils/conversations/v3/service.py reconcile, not on-open, not backfill) reads and '
@@ -356,6 +396,40 @@ EXPERIMENTS = {
         'conversations only when a stretch qualifies. Nothing is stored. Off, nothing is read and Home shows '
         'nothing for that audio until its transcript lands.'
     ),
+    GPU_PAST_HELD_HEAD_FLAG_KEY: (
+        'Batch merge (utils/batch_pipeline/merge.py). When an owner\'s merge head is a ready vendor-route result '
+        'held as provider backlog, a ready GPU result behind it that has been ready for the head wait (60 s) '
+        'commits past it. Every earlier pending row is read again in the commit transaction and must be dead or '
+        'held provider backlog, as for the dead-head bypass. Fresh work keeps its first turn, and the catch-up '
+        'depth hold, record siblings, the engine pin and the privacy fence still decide. The passed rows keep '
+        'their places and append later as late_capture. Off, GPU results wait behind a held head until the head '
+        'itself is released.'
+    ),
+    HELD_BACKLOG_SUMMARIES_FLAG_KEY: (
+        'Give new held legacy conversations of paid owners one bounded, first-party, summary-only summary past '
+        'the 72 h age gate. Each attempt needs a privacy-fenced claim that commits a prepaid charge against the '
+        'held_summary_credits campaign ceiling, at most two per revision. Off stops new charges at once. Never '
+        'unparks history, appends or v3 recordings.'
+    ),
+    ACCOUNT_ANALYTICS_ERASE_FLAG_KEY: (
+        'After an account deletion has finished, ask PostHog to delete the person with the events and recordings '
+        '(services/users/account_analytics_erasure.py). Off, nothing is sent: the finished deletion waits and is '
+        'looked at again every 6 hours.'
+    ),
+    PARAKEET_PHRASE_BOOST_FLAG_KEY: (
+        'Batch GPU Parakeet phrase boosting per owner (SCA-9157; utils/batch_pipeline/admission_vocabulary.py). A worker '
+        'with BATCH_PIPELINE_PARAKEET_PHRASE_BOOSTING_ENABLED armed asks /authorize-compute for vocabularies; an owner '
+        'the rule admits gets up to 100 of their explicit, learned and People spellings (about 3 document reads per '
+        '15 minutes fleet-wide) and that owner\'s windows decode boosted. Off, the owner gets the empty entry with no '
+        'read, so the worker forgets any phrases it held and decodes that owner exactly as before.'
+    ),
+    AUDIO_RESEND_FLAG_KEY: (
+        'GET /v2/sync-local-files/audio-resend lists the stretches of time whose saved sound the server asks this '
+        'account\'s phone for, and POST /v2/sync-local-files/audio-resend/{window_id} takes the phone\'s files for one '
+        'of them (utils/batch_pipeline/resent_audio.py). Sound is stored only where it reproduces the key of a piece '
+        'that was already transcribed, in that piece\'s own conversation. Nothing is transcribed, no conversation is '
+        'created and no allowance is used. Off, both paths return 404 and nothing is read or written.'
+    ),
 }
 
 
@@ -392,13 +466,19 @@ def _check(name: str) -> None:
         raise KeyError(f'unregistered reliability experiment: {name}')
 
 
+def _expired(name: str) -> bool:
+    """True from the UTC date the registry row of a backend experiment ends (config/shadow_expiry.py)."""
+    expires = EXPERIMENT_EXPIRES.get(name)
+    return expires is not None and datetime.now(timezone.utc).date() >= date.fromisoformat(expires)
+
+
 def enabled(name: str, uid: str | None = None) -> bool:
     """True when ``name`` is on for ``uid``: its flag store rule admits the account, or the local override names it."""
     _check(name)
     names = selected()
     if name in names or 'all' in names:
         return True
-    if not uid or _resolver is None:
+    if not uid or _resolver is None or _expired(name):
         return False
     try:
         return _resolver(name, uid) is True
@@ -414,7 +494,7 @@ def enabled_for_everyone(name: str) -> bool:
     names = selected()
     if name in names or 'all' in names:
         return True
-    if _everyone is None:
+    if _everyone is None or _expired(name):
         return False
     try:
         return _everyone(name) is True
@@ -430,7 +510,7 @@ def payload_for_everyone(name: str) -> str | None:
     a rule, so it carries no payload."""
     _check(name)
     names = selected()
-    if name in names or 'all' in names or _everyone_payload is None:
+    if name in names or 'all' in names or _everyone_payload is None or _expired(name):
         return None  # The override's interval is the default, whatever a reachable flag store holds.
     try:
         payload = _everyone_payload(name)
@@ -446,7 +526,7 @@ def running(name: str) -> bool:
     names = selected()
     if name in names or 'all' in names:
         return True
-    if _rule_active is None:
+    if _rule_active is None or _expired(name):
         return False
     try:
         return _rule_active(name) is True
