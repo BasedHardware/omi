@@ -75,6 +75,15 @@ personal read tool must call `register_record_ref` for the records it shows (and
 `register_sources` for records made from conversations), or
 its results are treated as nothing found after a literal miss.
 
+`omi_chat_transcript_search_total{outcome}` counts one page per valid literal
+chat search attempt, including continuations and exact-record reads. Invalid
+inputs and rejected cursors are excluded. A returned excerpt counts as `found`
+even on a partial page. Without an excerpt, a deadline counts as `timeout`,
+a document cap as `document_limit`, and a failed or unreadable page as
+`read_error`. A clean page with more to scan counts as `empty_continuation`.
+Only a clean, exhausted page without a match counts as `not_found`. This says
+nothing about hits on previous pages. The counter has no text or ID labels.
+
 `omi_chat_transcript_recall_miss_total{outcome}` counts the replies as
 `answered_other_evidence`, `honest_not_found`, `unknown_source`, `blanked_line`
 or `fixed_sentence`; it carries no text. Tool continuations still run, so a later page can supply evidence. The
