@@ -323,6 +323,7 @@ class StrictFirestoreDocument:
                     'home_content_invalidated',
                     'v3_audio_erased',
                     'v3_recording_text_erased',
+                    'v3_text_erased',
                     'v3_audio_purge_pending',
                     'deleted_spans',
                     'send_blocked_spans',
