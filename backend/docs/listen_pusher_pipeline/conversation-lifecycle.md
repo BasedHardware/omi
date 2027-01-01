@@ -10,6 +10,8 @@ Part of the [Listen + Pusher pipeline](../listen_pusher_pipeline.mdx).
 Admitted jobs, recovery, automatic merges, privacy deletion and the audio purge pause are independent.
 
 Manual merge [checks bridge audio receipts](changes/2027-01-01-bridge-audio-before-merge.md) at admission and transfer.
+For [a missing bridge destination](changes/2027-01-01-retry-bridge-audio.md), admission may replay a strict copy.
+When sync is off, only a job-scoped empty inventory can substitute. An unresolved donor still returns HTTP 409.
 Listen and Pusher register independent writers before buffering linked originals. Their separate wait starts once
 [Release verifies writer exits and settled uploads](changes/2026-12-23-listen-merge-writers.md).
 [Speech checks](changes/2026-12-31-manual-merge-speech.md) run at admission, fetch and correction transfer.

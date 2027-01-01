@@ -94,6 +94,7 @@ def attempt(recording, monkeypatch):
                 merge_lease_epoch=claimed['lease_epoch'],
                 merge_target_id=target,
                 enforce_audio=coordinator.enforces_audio(claimed),
+                empty_donors=set(claimed.get(jobs.bridge_retry.EMPTY, {})),
             )
         except UploadPending:
             assert not recording.listed

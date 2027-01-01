@@ -1,5 +1,8 @@
 """Revision-fenced completion receipts for retained sync bridge tombstones."""
 
+from contextlib import contextmanager
+from uuid import uuid4
+
 from google.cloud import firestore
 
 from database._client import get_firestore_client, run_transactional
@@ -38,3 +41,28 @@ def mark_sync_bridge_cleaned(uid, source_id, revision, audio_target, *, firestor
     # already persisted. A fresh transaction with bounded backoff re-reads and
     # converges instead.
     return run_transactional(client, mark, transient=True)
+
+
+AUDIO_WRITERS = 'sync_audio_writers'
+UPLOAD_REVISION = 'sync_audio_upload_revision'
+
+
+@contextmanager
+def audio_writer(uid, cid, *, bridge=False, firestore_client=None):
+    """Fence the whole upload, even when the live row becomes a donor mid-write.
+
+    Never recreate a vanished row or expire an uncertain GCS call. Distinct
+    fields let concurrent uploads settle only their own token. Both updates
+    invalidate an earlier Firestore update-time observation.
+    """
+    client = firestore_client if firestore_client is not None else get_firestore_client()
+    ref = client.collection('users').document(uid).collection('conversations').document(cid)
+    key = f'{AUDIO_WRITERS}.w{uuid4().hex}'
+    # A replay writes to the survivor itself. Only independent chunk arrivals
+    # advance its upload revision. Every mutation advances a donor's update time.
+    patch = {key: True}
+    if not bridge:
+        patch[UPLOAD_REVISION] = firestore.Increment(1)
+    ref.update(patch)
+    yield
+    ref.update({key: firestore.DELETE_FIELD})

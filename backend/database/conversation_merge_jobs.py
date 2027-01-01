@@ -27,6 +27,7 @@ from database import (
     recording_cuts,
     legal_holds,
     listen_audio_writers as writers,
+    merge_bridge_retry as bridge_retry,
     merge_cleanup,
     raw_live_routes,
 )
@@ -99,11 +100,12 @@ _COPY_FIELDS = [
     'merge_job_id',
     'transcript_corrections_moved_to',
     'smart_merge.role',
+    *bridge_retry.FIELDS,
 ]
 
 
 def bridge_copy_versions(
-    conversations, transaction, sources, retained, *, handoff=None
+    conversations, transaction, sources, retained, *, handoff=None, missing=None
 ) -> dict[str, dict[str, datetime]] | None:
     """Pin each copy and, at transfer, collect only the redirects this source owns."""
     copies: dict[str, dict[str, datetime]] = {}
@@ -137,11 +139,22 @@ def bridge_copy_versions(
                 and donor['sync_bridge_cleaned_revision'] == revision
                 and donor.get('sync_bridge_audio_target') == cid
             )
+            pending = missing is not None and not (manual or copied) and bridge_retry.candidate(source, donor, cid)
+            if pending:
+                if donor_id in missing or (
+                    handoff is None
+                    and conversations.parent.collection('deleted_conversations')
+                    .document(donor_id)
+                    .get(transaction=transaction)
+                    .exists
+                ):
+                    return None
+                missing[donor_id] = (cid, donor.get('private_cloud_sync_enabled'))
             if (
                 not donor.get('deleted')
                 or type(revision) is not int
                 or revision <= 0
-                or not (manual or copied)
+                or not (manual or copied or pending)
                 or snapshot.update_time is None
             ):
                 return None
@@ -165,6 +178,38 @@ def bridge_copy_versions(
                     return None
                 handoff[donor_id] = donor
     return copies
+
+
+def replay_allowed(client, uid, retry, donor_id):
+    """A previous donor's inventory or copy can take time. Recheck before each replay."""
+    owner = client.collection('users').document(uid)
+    conversations = owner.collection('conversations')
+    action = retry.actions[donor_id]
+    cid = action['survivor']
+
+    @firestore.transactional
+    def check(tx):
+        donor = conversations.document(donor_id).get(transaction=tx, field_paths=_COPY_FIELDS)
+        source = conversations.document(cid).get(transaction=tx).to_dict() or {}
+        if (
+            not donor.exists
+            or donor.update_time != retry.versions[cid][donor_id]
+            or source.get('status') != 'completed'
+            or source.get('deleted')
+            or source.get('is_locked')
+            or source.get('merge_job_id')
+            or donor_id not in (source.get('sync_merged_from') or [])
+            or not bridge_retry.drained(source)
+            or any(
+                owner.collection('deleted_conversations').document(key).get(transaction=tx).exists
+                for key in (cid, donor_id)
+            )
+        ):
+            return False
+        missing = {donor_id: (cid, donor.to_dict().get('private_cloud_sync_enabled'))}
+        return bridge_retry.plan(owner, tx, client, missing, {cid: source}, verified=False) == {donor_id: action}
+
+    return check(client.transaction())
 
 
 def recordings_intact(owner, transaction, rows, expected_claims=None):
@@ -209,7 +254,9 @@ def recordings_intact(owner, transaction, rows, expected_claims=None):
     return expected_claims is None or recordings.keys() == expected_claims.keys()
 
 
-def admit(uid: str, conversation_ids: list[str], reprocess: bool, *, firestore_client: Any = None) -> dict | None:
+def admit(
+    uid: str, conversation_ids: list[str], reprocess: bool, *, firestore_client: Any = None, resolve_bridge=None
+) -> dict | None:
     if not 2 <= len(conversation_ids) <= 100 or len(set(conversation_ids)) != len(conversation_ids):
         raise ValueError('merge requires 2 to 100 distinct sources')
     client = client_for(firestore_client)
@@ -219,7 +266,7 @@ def admit(uid: str, conversation_ids: list[str], reprocess: bool, *, firestore_c
     refs = [_source(client, uid, cid) for cid in conversation_ids]
 
     @track_queue_transaction(firestore.transactional)
-    def commit(transaction: Any) -> dict | None:
+    def commit(transaction: Any, checked=None) -> dict | bridge_retry.Retry | None:
         deleting = client.collection('account_deletions').document(uid).get(transaction=transaction)
         rows = [ref.get(transaction=transaction).to_dict() or {} for ref in refs]
         if account_deletion_marker_blocks_access(
@@ -247,9 +294,30 @@ def admit(uid: str, conversation_ids: list[str], reprocess: bool, *, firestore_c
         if not recordings_intact(refs[0].parent.parent, transaction, inputs):
             return None
         retained = plan_retention(inputs)
-        bridge_copies = bridge_copy_versions(refs[0].parent, transaction, inputs, retained)
+        missing = {} if resolve_bridge is not None else None
+        bridge_copies = bridge_copy_versions(refs[0].parent, transaction, inputs, retained, missing=missing)
         if bridge_copies is None:
             return None
+        actions = {}
+        if missing:
+            actions = bridge_retry.plan(
+                refs[0].parent.parent, transaction, client, missing, inputs, verified=enforce_audio
+            )
+            if not actions:
+                return None
+            if checked is None:
+                return bridge_retry.Retry(bridge_copies, actions)
+        if checked is not None and not checked.matches(bridge_copies, actions):
+            return None
+        # Publishing a copy changes its update_time. Claim in a fresh transaction
+        # to pin the committed versions, including any concurrent invalidation.
+        if any(action['copy'] for action in actions.values()):
+            for donor_id, action in actions.items():
+                if action['copy']:
+                    transaction.update(
+                        refs[0].parent.document(donor_id), {'sync_bridge_audio_target': action['survivor']}
+                    )
+            return checked
         now = _now()
         job: dict[str, Any] = dict(
             kind=KIND,
@@ -272,6 +340,8 @@ def admit(uid: str, conversation_ids: list[str], reprocess: bool, *, firestore_c
             job[writers.REVISIONS] = {ref.id: row.get(writers.REVISION, 0) for ref, row in zip(refs, rows)}
         if retained:
             job[MERGE_PLAN_FIELD] = retained
+        if actions:
+            job[bridge_retry.EMPTY] = actions
         if bridge_copies:
             job[MERGE_COPIES] = bridge_copies
         stage_queue_rows(transaction, 'conversation_finalization', 'in')
@@ -282,6 +352,18 @@ def admit(uid: str, conversation_ids: list[str], reprocess: bool, *, firestore_c
 
     try:
         job = commit(client.transaction())
+        if isinstance(job, bridge_retry.Retry):
+            try:
+                if not resolve_bridge(client, uid, job):
+                    return None
+            except Exception as error:
+                logger.warning('event=conversation_merge outcome=bridge_deferred cause=%s', type(error).__name__)
+                return None
+            job = commit(client.transaction(), job)
+            if isinstance(job, bridge_retry.Retry):
+                # Pin the newly published receipts and require the same versions
+                # for donors which were only inspected.
+                job = commit(client.transaction(), job.after_copy())
     except RetainedMergeDeferred:
         logger.info('event=conversation_merge outcome=deferred reason=wal_retained_lineage')
         return None

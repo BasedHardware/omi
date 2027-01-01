@@ -11,7 +11,7 @@ from uuid import uuid4
 import pytest
 
 from database import conversation_batch_purge_jobs, conversation_merge_jobs, conversation_tombstones, conversations
-from database import go_conversation_purge
+from database import go_conversation_purge, sync_bridges
 from database._client import get_firestore_client
 from tests.unit.test_merge_own_audio import RATE, CaptureSegment, Storage, World
 from utils import cloud_tasks, notification_dispatch
@@ -172,3 +172,41 @@ def test_the_originals_of_a_source_go_with_the_conversation_a_stopped_merge_move
         assert delete('s') == 'erased'
     expected = [('raw-sync', 'both'), ('raw-mobile-batch', 'both')]
     assert [name for name, blob in uploads.items() if blob.exists()] == expected
+
+
+def test_empty_bridge_requires_drained_uploads_and_no_routes(world, monkeypatch):
+    """Exercise Firestore nested tokens, transaction queries, version pins and worker handoff together."""
+    monkeypatch.setattr(conversation_merge_jobs.listen_merge_drain, 'verified', lambda client: True)
+    monkeypatch.setattr(merge, 'copy_sync_bridge_audio', lambda *a: pytest.fail('cloud sync disabled'))
+    world.ordinary('s', (0, 10, 1))
+    world.ordinary('c', (300, 10, 2))
+    world.seed()
+    world.documents.parent.set({'private_cloud_sync_enabled': False})
+    world.documents.document('s').update({'sync_merged_from': ['x'], 'private_cloud_sync_enabled': False})
+    donor = world.documents.document('x')
+    donor.set(
+        dict(
+            deleted=True,
+            sync_merged_into='s',
+            sync_content_revision=2,
+            sync_bridge_cleaned_revision=2,
+            sync_bridge_audio_target=None,
+        )
+    )
+
+    def admit():
+        return coordinator.admit(world.uid, ['s', 'c'], False)
+
+    route = world.documents.parent.collection('raw_live_routes').document('reservation')
+    for field in ('conversation_id', 'pending_for', 'published_for'):
+        route.set({field: 'x'})
+        assert admit() is None
+    route.delete()
+    with sync_bridges.audio_writer(world.uid, 'x'):
+        assert admit() is None
+    assert donor.get().get('sync_audio_upload_revision') == 1
+    job = admit()
+    assert job and donor.get().get('sync_bridge_audio_target') is None
+    assert asyncio.run(coordinator.run(job['job_id'], job['dispatch_generation'])) == 'completed'
+    assert donor.get().get('sync_merged_into') == job['merge_target_id']
+    assert donor.get().get('sync_bridge_audio_target') is None

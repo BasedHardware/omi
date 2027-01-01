@@ -9,7 +9,7 @@ from prometheus_client import Counter
 
 from database import conversation_finalization_jobs
 from database import conversation_merge_jobs as store, conversation_merge_policy, kept_originals, legal_holds
-from database import conversation_tombstones, merge_cleanup, merged_sources, raw_live_routes
+from database import conversation_tombstones, merge_bridge_retry, merge_cleanup, merged_sources, raw_live_routes
 from database.listen_audio_writers import REVISIONS
 from models.finalization_owner import python_owns_finalization
 from utils.conversations import merge_steps
@@ -42,7 +42,25 @@ class MergeLeaseLost(RuntimeError):
 
 
 def admit(uid: str, conversation_ids: list[str], reprocess: bool, *, firestore_client: Any = None) -> dict | None:
-    return store.admit(uid, conversation_ids, reprocess, firestore_client=firestore_client)
+    return store.admit(
+        uid, conversation_ids, reprocess, firestore_client=firestore_client, resolve_bridge=_resolve_bridge
+    )
+
+
+def _resolve_bridge(client, uid, retry):
+    # The lifecycle module owns this coordinator and imports the merge implementation lazily.
+    from utils.conversations.merge_conversations import copy_sync_bridge_audio
+
+    actions = retry.actions
+    empty = {key for key, action in actions.items() if not action['copy']}
+    if empty and not storage.bridge_audio_absent(uid, empty):
+        return False
+    for donor_id, action in actions.items():
+        if action['copy']:
+            if not store.replay_allowed(client, uid, retry, donor_id):
+                return False
+            copy_sync_bridge_audio(uid, donor_id, action['survivor'])
+    return True
 
 
 def get_status(uid: str, job_id: str) -> dict | None:
@@ -170,6 +188,7 @@ async def run(job_id: str, generation: int | None = None) -> str:
                 merge_lease_epoch=epoch,
                 merge_target_id=job['merge_target_id'],
                 enforce_audio=enforces_audio(job),
+                **({'empty_donors': set(job[merge_bridge_retry.EMPTY])} if job.get(merge_bridge_retry.EMPTY) else {}),
             )
         _report_wait(job, 'finished' if completed else 'merge_failed')
         if completed:

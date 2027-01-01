@@ -99,7 +99,7 @@ from utils.other.audio_chunk_replay import (
 from utils.other import temporary_files
 from utils.other.deferred_delete import DeferredDeleter
 from utils.other.local_storage import create_storage_client, iam_signing_kwargs, local_public_url
-from database import archive_links, users as users_db, conversation_tombstones
+from database import archive_links, users as users_db, conversation_tombstones, sync_bridges
 import logging
 
 logger = logging.getLogger(__name__)
@@ -870,6 +870,10 @@ def _download_blob_bounded(blob, file_path: str, max_bytes: int) -> None:
 # ************************************************
 
 
+def sync_audio_writer(uid, cid, bucket, *, bridge=False):
+    return sync_bridges.audio_writer(uid, cid, bridge=bridge) if uses_real_gcs_bucket(bucket) else nullcontext()
+
+
 @sync_phase('gcs')
 def upload_audio_chunk(
     chunk_data: bytes,
@@ -898,7 +902,7 @@ def upload_audio_chunk(
     upload_data = encode_pcm_to_opus(chunk_data)
     plain_sha256 = hashlib.sha256(upload_data).hexdigest()
 
-    with owner_storage_write_gate(uid, bucket):
+    with owner_storage_write_gate(uid, bucket), sync_audio_writer(uid, conversation_id, bucket):
         if protection_level == 'enhanced':
             payload = encryption.encrypt_audio_chunk(upload_data, uid)
             path = f'chunks/{uid}/{conversation_id}/{formatted_timestamp}.opus.enc'
@@ -1380,6 +1384,46 @@ def delete_conversation_audio_files(
         _purge_files(uid, conversation_id, None, keep_shared_originals, owner_delete, source_of)
 
 
+_AUDIO_PREFIXES = ('chunks', 'audio', 'merged', 'playback', 'raw-live', 'audio-outbox')
+_REGIONAL_PREFIXES = ('record-wal', 'raw-live', 'audio-outbox')
+
+
+def bridge_audio_absent(uid: str, donors: set[str]) -> bool:
+    """Probe all generations cleanup could erase, including files no playback reader lists."""
+    if not private_cloud_sync_bucket or os.getenv('BUCKET_CANONICAL_AUDIO'):
+        return False  # The separate canonical pack store has no per-donor prefix proof.
+    client = _get_storage_client()
+    private = client.bucket(private_cloud_sync_bucket)
+    layout = {private_cloud_sync_bucket: (*_AUDIO_PREFIXES, 'record-wal')}
+    if derived := os.getenv('BUCKET_AUDIO_DERIVED', '').strip():
+        layout[derived] = layout[private_cloud_sync_bucket]
+    if regional := canonical_regional_bucket():
+        layout[regional] = _REGIONAL_PREFIXES
+    for name, prefixes in layout.items():
+        bucket = client.bucket(name)
+        for cid in donors:
+            for kind in prefixes:
+                files = bucket.list_blobs(
+                    prefix=f'{kind}/{uid}/{cid}/', versions=True, max_results=1, timeout=3, retry=None
+                )
+                if next(iter(files), None) is not None:
+                    return False
+    # Owner-linked originals can be keyed by a different recording. Bound the
+    # metadata read once per request and decline any incomplete inventory.
+    for kind in ('raw-sync', 'raw-mobile-batch'):
+        files = private.list_blobs(prefix=f'{kind}/{uid}/', versions=True, max_results=1001, timeout=3, retry=None)
+        for index, blob in enumerate(files):
+            names = audio_purge.original_names(blob.metadata or {})
+            if (
+                index >= 1000
+                or not names
+                or donors.intersection(names)
+                or (blob.metadata or {}).get(archive_links.UNCERTAIN)
+            ):
+                return False
+    return True
+
+
 def _purge_files(uid, conversation_id, merged_into, keep_shared_originals, owner_delete, source_of):
     """Purge canonical and derived conversation objects, including old generations."""
     if os.getenv('BUCKET_CANONICAL_AUDIO') and merged_into:
@@ -1393,7 +1437,7 @@ def _purge_files(uid, conversation_id, merged_into, keep_shared_originals, owner
     for bucket_name in filter(None, bucket_names):
         bucket = _get_storage_client().bucket(bucket_name)
         real_gcs = uses_real_gcs_bucket(bucket)
-        for prefix in ('chunks', 'audio', 'merged', 'playback', 'raw-live', 'audio-outbox'):
+        for prefix in _AUDIO_PREFIXES:
             try:
                 _delete_owner_bucket_prefix(bucket, f'{prefix}/{uid}/{conversation_id}/')
             except StoragePrefixPurgeBlocked as error:
@@ -1423,7 +1467,7 @@ def _purge_files(uid, conversation_id, merged_into, keep_shared_originals, owner
     regional = canonical_regional_bucket()
     if regional and regional not in bucket_names:
         bucket = _get_storage_client().bucket(regional)
-        for prefix in ('record-wal', 'raw-live', 'audio-outbox'):
+        for prefix in _REGIONAL_PREFIXES:
             delete_owner_bucket_prefix(
                 bucket,
                 f'{prefix}/{uid}/{conversation_id}/',

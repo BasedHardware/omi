@@ -41,6 +41,7 @@ from google.cloud.firestore_v1.transforms import SERVER_TIMESTAMP, ArrayUnion, I
 from google.cloud.firestore_v1.field_path import FieldPath
 
 from database.firestore_retry import FIRESTORE_NO_RETRY
+from config.record_wal_duplicate import AUDIO_PURGE_CUSTODY_FIELDS
 from models.pre_pairing_quarantine import PAIRING_READ_FIELDS, WITHHELD_FIELDS
 
 
@@ -600,6 +601,19 @@ class StrictFirestoreDocument:
                     'merge_job_id',
                     'transcript_corrections_moved_to',
                     'smart_merge.role',
+                    'private_cloud_sync_enabled',
+                    'listen_audio_revision',
+                    'listen_audio_writers',
+                    'sync_audio_writers',
+                    'sync_audio_upload_revision',
+                    'record_upload_revision',
+                    'record_upload_sessions',
+                    'record_upload_failed',
+                    'record_audio_removal_pending',
+                    'record_wal_handoff_present',
+                    'v3_audio_purge_pending',
+                    'is_locked',
+                    *AUDIO_PURGE_CUSTODY_FIELDS,
                 ],
                 # merged_sources.claim: where a listed merge source now belongs, and which recordings' use it proves.
                 [
