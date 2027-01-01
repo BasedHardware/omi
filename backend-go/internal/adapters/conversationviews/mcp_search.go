@@ -226,6 +226,15 @@ func (s *Store) speechBatch(ctx context.Context, scan *speechScan, q mcpoauth.Re
 // rolls back the whole batch, even when an early row would fill the page.
 func (scan *speechScan) projectBatch(prepared []speechCandidate, now time.Time) error {
 	cards := disclosure.OwnerPage(scan.speechReader, scan.owner)
+	var rows []readmodel.Row
+	for _, candidate := range prepared {
+		if candidate.row != nil {
+			rows = append(rows, candidate.row)
+		}
+	}
+	if err := cards.PrepareMixed(rows); err != nil {
+		return err
+	}
 	for i, candidate := range prepared {
 		if candidate.row == nil {
 			continue

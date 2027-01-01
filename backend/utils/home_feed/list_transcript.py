@@ -62,7 +62,11 @@ def prepare(
     # streaming scopes conservatively when the target metadata is unavailable.
     if conversation_state is None and 'sync_live_target' not in final and not final.get('sync_content_revision'):
         final['sync_live_target'] = True
-    data.update(sync_hint(final, has_sync=any(sync_repeats.is_sync(s, final) for s in data['transcript_segments'])))
+    # Source revisions cannot certify a manual merge's newly composed transcript.
+    merged = bool(final.get('merge_target_job_id'))
+    data.update(
+        sync_hint(final, has_sync=merged or any(sync_repeats.is_sync(s, final) for s in data['transcript_segments']))
+    )
     # Only private rows are inline. Avoid duplicating independently erasable lake content.
     home = data if home_list_context is None else home_list_context
     if home.get('visibility') == 'private' and home.get('status') == 'completed' and not home.get('is_locked'):

@@ -644,6 +644,7 @@ async def test_user_request_uses_latest_words_immediately_during_tail_cap(world,
         monkeypatch.setattr(merge, '_keep_touched_tasks', lambda *_: [])
         monkeypatch.setattr(merge, 'canonical_intake_is_fenced', lambda: False)
         monkeypatch.setattr(merge, '_delete_conversation_and_related_data', lambda *a, **kw: None)
+        monkeypatch.setattr(merge.conversation_tombstones, 'is_deleted', lambda *a, **kw: False)
         monkeypatch.setattr(route.lifecycle_service.merge_jobs, 'regional_pack_paths', lambda *a, **kw: set())
         monkeypatch.setattr(review_overlay_merge, 'transfer', lambda *a, **kw: False)
         monkeypatch.setattr(notification_dispatch, 'dispatch_merge_completed', lambda *_: None)

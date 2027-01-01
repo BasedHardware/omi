@@ -252,7 +252,7 @@ func window(piece Doc) (float64, float64, error) {
 	return a, b, nil
 }
 
-func (p *Plan) add(piece, source, recording Doc, started time.Time) (Doc, error) {
+func (p *Plan) add(piece, source, recording Doc, started time.Time, ordinary [][2]time.Time) (Doc, error) {
 	start, end, err := window(piece)
 	if err != nil {
 		return nil, err
@@ -279,6 +279,9 @@ func (p *Plan) add(piece, source, recording Doc, started time.Time) (Doc, error)
 		return nil, err
 	}
 	intervals := SubtractSpans(start, end, deleted)
+	if ordinary != nil {
+		intervals = clipTarget(intervals, base, ordinary)
+	}
 	pairs := make([]any, 0, len(intervals))
 	for _, v := range intervals {
 		var left, right any = v.Left, v.Right
@@ -300,7 +303,7 @@ func (p *Plan) add(piece, source, recording Doc, started time.Time) (Doc, error)
 
 // Snapshot implements playback_snapshot and playback_piece_scope. A non-nil
 // empty recording_pieces list never falls back to whole-file playback.
-func Snapshot(id string, owner Doc, recordings map[string]Doc) (Plan, error) {
+func Snapshot(id string, owner Doc, recordings map[string]Doc, ordinary [][2]time.Time) (Plan, error) {
 	if !Active(owner) {
 		return Plan{}, ErrDeleted
 	}
@@ -317,15 +320,13 @@ func Snapshot(id string, owner Doc, recordings map[string]Doc) (Plan, error) {
 		return Plan{}, err
 	}
 	p := Plan{Scope: []any{owner["started_at"], owner["recording_pieces"]}}
+	mixed := Mixed(owner)
+	if mixed && ordinary == nil {
+		ordinary = [][2]time.Time{}
+	}
 	parts := make([]any, 0, len(pieces))
 	for _, piece := range pieces {
-		var alias Doc
-		for _, a := range aliases {
-			if cmp.Or(Text(a["recording_id"]), id) == piece["recording_id"] && sourceID(a) == piece["audio_file_id"] {
-				alias = a
-				break
-			}
-		}
+		alias := pieceAlias(aliases, id, piece)
 		source, r := Resolve(id, owner, alias, recordings)
 		_, badAlias := alias["chunk_spans"].(string)
 		_, badSource := source["chunk_spans"].(string)
@@ -333,7 +334,11 @@ func Snapshot(id string, owner Doc, recordings map[string]Doc) (Plan, error) {
 			parts = append(parts, Doc{"piece": piece, "damaged": true})
 			continue
 		}
-		entry, err := p.add(piece, source, r, started)
+		var grant [][2]time.Time
+		if mixed && piece["recording_id"] == id {
+			grant = ordinary
+		}
+		entry, err := p.add(piece, source, r, started, grant)
 		if err != nil {
 			return Plan{}, err
 		}
@@ -344,4 +349,49 @@ func Snapshot(id string, owner Doc, recordings map[string]Doc) (Plan, error) {
 		return cmp.Or(a.Base.Compare(b.Base), cmp.Compare(a.Start, b.Start), cmp.Compare(a.Recording, b.Recording))
 	})
 	return p, nil
+}
+
+// Mixed reports a typed manual merge which must prove every target-file window.
+func Mixed(owner Doc) bool {
+	ids, ok := owner["v3_recording_ids"].([]any)
+	if owner["v3_recording_ids"] == nil || ok && len(ids) == 0 {
+		return false
+	}
+	external, valid := owner["external_data"].(Doc)
+	if !valid {
+		return false
+	}
+	meta, valid := external["merge_metadata"].(Doc)
+	if !valid {
+		return false
+	}
+	details, valid := meta["source_details"].([]any)
+	return valid && slices.ContainsFunc(details, func(raw any) bool {
+		part, isPart := raw.(Doc)
+		_, typed := part["speech"]
+		return isPart && typed
+	})
+}
+
+func clipTarget(intervals []Interval, base time.Time, ordinary [][2]time.Time) []Interval {
+	var clipped []Interval
+	for _, v := range intervals {
+		for _, w := range ordinary {
+			left, right := w[0].Sub(base).Seconds(), w[1].Sub(base).Seconds()
+			if v.Left < right && v.Right > left {
+				clipped = append(clipped, Interval{max(v.Left, left), min(v.Right, right)})
+			}
+		}
+	}
+	return clipped
+}
+
+func pieceAlias(aliases []Doc, id string, piece Doc) Doc {
+
+	for _, a := range aliases {
+		if cmp.Or(Text(a["recording_id"]), id) == piece["recording_id"] && sourceID(a) == piece["audio_file_id"] {
+			return a
+		}
+	}
+	return nil
 }
