@@ -21,7 +21,7 @@ from utils.batch_pipeline.go_session_audio import erase_saved_audio
 from utils.conversations import merge_conversations
 from utils.other import storage
 from utils.other.local_storage import LocalBlob
-from database import archive_links, audio_purge, conversation_merge_jobs
+from database import archive_links, audio_purge, conversation_merge_jobs, merge_cleanup
 from utils.conversations import merge_conversations_job
 
 pytestmark = pytest.mark.integration
@@ -210,6 +210,6 @@ def test_count_distinct_ancestors_beyond_the_limit(merged):
 def test_owed_merge_blocks_controlled_proof(merged):
     client = get_firestore_client()
     job = client.collection(conversation_merge_jobs.COLLECTION).document()
-    job.set(dict(uid=merged.uid, kind=conversation_merge_jobs.KIND, conversation_ids=['a'], status='owed'))
+    job.set(dict(uid=merged.uid, kind=conversation_merge_jobs.KIND, conversation_ids=['a'], status=merge_cleanup.OWED))
     assert release_proof.queries.dependencies(client, None, merged.uid, 'a')
     assert merged.documents.document('a').get().exists

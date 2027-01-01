@@ -139,6 +139,8 @@ def arm(client, plan, approval):
             owners=[digest([plan['epoch'], e['uid']]) for e in entries],
             batch_epoch=plan['epoch'],
             readback=None,
+            delayed=0,
+            delayed_readback_due=None,
             reason='',
             armed_at=at,
             heartbeat=at,

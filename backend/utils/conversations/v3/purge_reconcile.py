@@ -25,7 +25,9 @@ def reconcile(client, *, wiped_owners=()):
     abandoned = []
     quarantined = 0
     settled = 0
-    waiting = 0
+    # A scan begun before a writer window closes cannot certify its end.
+    started = control.now()
+    deadlines = []
     try:
         for index, slot in enumerate(row['slots']):
             hits = queries.receipts(client, slot)
@@ -57,7 +59,9 @@ def reconcile(client, *, wiped_owners=()):
             purge_manifest.check(client, entry, data['removed'])
             if done:
                 settled += 1
-                waiting += int(control.now() < data['settled_at'] + jobs.PASSES[-1])
+                due = data['settled_at'] + jobs.PASSES[-1]
+                if started < due:
+                    deadlines.append(due)
             elif partial:
                 continue
             elif data['state'] == 'reserved':
@@ -100,9 +104,10 @@ def reconcile(client, *, wiped_owners=()):
             abandoned=len(abandoned),
             readback=control.now(),
             confirmed=settled,
-            delayed=waiting,
+            delayed=len(deadlines),
+            delayed_readback_due=min(deadlines, default=None),
         )
-        if not waiting:
+        if not deadlines:
             latest['reconciled'] = row['approval']
         tx.set(client.document(control.CONTROL), latest)
 
@@ -113,7 +118,7 @@ def reconcile(client, *, wiped_owners=()):
         'abandoned': len(abandoned),
         'settled': settled,
         'incomplete': len(row['slots']) - settled,
-        'delayed': waiting,
+        'delayed': len(deadlines),
     }
 
 

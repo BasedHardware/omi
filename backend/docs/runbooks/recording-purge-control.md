@@ -145,7 +145,11 @@ idle ticks, this budgets 1,084,800 reads per day. Budget hold and gate reads,
 pending scans, exclusions and other proof reads separately. Measure retries
 and actual wall time before sizing a daily batch.
 
-On a safety stop, excess deletion, allowance breach or missing pilot readback, page
+While `delayed` is positive, `status` shows the earliest outstanding 24-hour
+check in `delayed_readback_due`. Reconcile again at that time and repeat until
+`delayed` reaches zero. An early readback leaves the deadline active.
+
+On a safety stop, excess deletion, allowance breach or missing readback, page
 Release and privacy. Operations investigates stale observations, stuck reservations,
 failure rate and rising stock. Compare current status with the reviewed limits and
 the last complete snapshot. Missing measurements are unknown. Leave the control stopped

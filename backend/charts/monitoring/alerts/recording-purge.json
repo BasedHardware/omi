@@ -4,7 +4,7 @@
     "orgID": 1,
     "folderUID": "betdycdziadc0e",
     "ruleGroup": "Recording erasure",
-    "title": "Recording purge safety stop or missing pilot readback",
+    "title": "Recording purge safety stop or missing readback",
     "condition": "B",
     "data": [
       {
@@ -19,7 +19,7 @@
             "type": "prometheus",
             "uid": "gmp-cloud-run"
           },
-          "expr": "max((max(last_over_time(omi_recording_purge_control{measure=\"safety\"}[90m])) > 0) or (time() > max(last_over_time(omi_recording_purge_control{measure=\"readback_due\"}[90m])) > 0))",
+          "expr": "max((max(last_over_time(omi_recording_purge_control{measure=\"safety\"}[90m])) > 0) or (time() >= (max(last_over_time(omi_recording_purge_control{measure=\"readback_deadline\"}[90m])) > 0)))",
           "instant": true,
           "refId": "A"
         }
@@ -54,7 +54,7 @@
     "keep_firing_for": "0s",
     "annotations": {
       "dashboard_url": "https://monitor.omi.me/d/omi-batch-stuck-census",
-      "summary": "A proof failed, a mutation is uncertain or the pilot lacks a timely readback.",
+      "summary": "A proof failed, a mutation is uncertain or a required readback is overdue.",
       "user_impact": "Recording erasure may be incomplete or outside the approved scope.",
       "scope": "Controlled recording sweeps only. Missing observations cannot certify settlement.",
       "verification": "Inspect the aggregate control status and compare it with the frozen approval and private receipts.",

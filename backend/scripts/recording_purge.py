@@ -53,6 +53,7 @@ def run(client, args):
                 'growth',
                 'oldest',
                 'delayed',
+                'delayed_readback_due',
                 'confirmed',
                 'quarantined',
                 'proved',

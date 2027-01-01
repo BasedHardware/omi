@@ -99,7 +99,7 @@ def simple_release(row, rid, now):
     return sorted({s['conversation_id'] for s in spans})
 
 
-def _check_history(client, tx, user, uid, cid, exclude):
+def _check_history(client, tx, user, uid, rid, cid, exclude):
     # The deleted interval is independent evidence of a former claimant even
     # when the current claims array is empty. No missing branch proves release.
     ref = user.collection('conversations').document(cid)
@@ -112,7 +112,14 @@ def _check_history(client, tx, user, uid, cid, exclude):
         exclude(uid, [*references(cid, card or {}), *references(cid, mark or {})])
     require(mark and mark.get('recording_claimants') == [] and marks.ERASES_VOICE_SAMPLES in mark, 'history')
     require(
-        not card or (card.get('deleted') is True and not card.get('claims') and not card.get('sync_merged_into')),
+        not current.exists
+        or (
+            card.get('deleted') is True
+            and not card.get('claims')
+            and not card.get('sync_merged_into')
+            and not card.get('sync_merged_from')
+            and all(source == rid for source in card.get('v3_recording_ids') or ())
+        ),
         'history',
     )
     require(
@@ -210,7 +217,7 @@ def inspect(client, tx, uid, rid, *, claimed=False, settled=False, exclude=None)
         require(archive_links.open_paths(uid, firestore_client=client, empty_only=True, tx=tx) == set(), 'intake')
 
     def read_history():
-        return [_check_history(client, tx, user, uid, cid, exclude) for cid in cards]
+        return [_check_history(client, tx, user, uid, rid, cid, exclude) for cid in cards]
 
     with ThreadPoolExecutor(max_workers=8) as pages, ThreadPoolExecutor(max_workers=8) as pool:
         owner = pool.submit(owner_active, client, tx, uid)

@@ -787,6 +787,7 @@ def test_frozen_selection_reaches_past_deferred_pages(monkeypatch, pages):
 async def test_cancelled_controlled_sweep_fences_late_executor(monkeypatch):
     from threading import Event
 
+    monkeypatch.setenv('CONVERSATIONS_V3_AUDIO_PURGE_CONTROLLED_RESUME', 'true')
     runner = service.controlled_purge
     started, release, finished = Event(), Event(), Event()
     late = []

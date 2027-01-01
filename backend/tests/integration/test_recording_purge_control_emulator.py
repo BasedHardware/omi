@@ -14,7 +14,7 @@ from database import batch_pipeline_purge, user_data_deletion
 from database._client import delete_collection_recursive
 from database.recording_purge_proof import Refused
 from tests.integration import test_session_audio_purge_emulator as fixtures
-from utils.conversations.v3 import controlled_purge as runner, purge_plan, purge_reconcile
+from utils.conversations.v3 import controlled_purge as runner, metrics, purge_plan, purge_reconcile
 from utils.other.local_storage import LocalBlob
 
 pytestmark = pytest.mark.integration
@@ -235,13 +235,42 @@ def test_daily_retry_uses_another_slot_and_persists_failure_window(release, monk
 
 def test_readback_never_replays_after_expiry(release, monkeypatch):
     w = release
-    arm(w)
+    batch = arm(w)
     assert run(w) == 0
+    receipt = control.receipt(w.client, batch['slots'][0]).get()
+    deadline = receipt.get('settled_at') + timedelta(hours=24)
+    monkeypatch.setattr(metrics, 'datetime', SimpleNamespace(now=lambda tz: control.now()))
+
+    def observe():
+        metrics.purge_status(control.state(w.client))
+        (gauge,) = metrics.PURGE_CONTROL.collect()
+        values = {sample.labels['measure']: sample.value for sample in gauge.samples}
+        return values['readback_deadline'], values['readback_due']
+
+    initial = observe()
     assert purge_reconcile.reconcile(w.client)['delayed'] == 1
-    late = control.now() + timedelta(days=2)
+    assert control.state(w.client).get('delayed_readback_due') == deadline
+    assert initial == (batch['expires'].timestamp() + 300, 0)
+    assert observe() == (deadline.timestamp(), 0)
+    late = deadline + timedelta(seconds=1)
     monkeypatch.setattr(control, 'now', lambda: late)
+    assert observe() == (deadline.timestamp(), 1)
     assert purge_reconcile.reconcile(w.client)['delayed'] == 0
+    assert control.state(w.client)['delayed_readback_due'] is None
+    assert observe() == (0, 0)
     assert w.other.exists()
+
+
+@pytest.mark.parametrize('fields', [{'sync_merged_from': ['source']}, {'v3_recording_ids': ['root', 'unrelated']}])
+def test_deleted_card_cannot_have_other_sources(release, fields):
+    w = release
+    card = row_for(w, 'card')
+    card.set({'deleted': True, 'v3_recording_ids': ['root']})
+    assert purge_plan.plan(w.client, **w.options)['counts']['approved'] == 1
+    card.update(fields)
+    with pytest.raises(Refused) as error:
+        purge_plan.plan(w.client, **w.options)
+    assert (error.value.counts or {})['excluded_history'] == 1 and w.audio.exists()
 
 
 def test_late_claim_evidence_stops_before_first_object(release, monkeypatch):

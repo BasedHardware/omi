@@ -954,6 +954,11 @@ def purge_status(row):
     if not row.get('heartbeat'):
         return
     now = datetime.now(timezone.utc)
+    deadline = row.get('delayed_readback_due')
+    readback_deadline = deadline.timestamp() if deadline else 0
+    if not deadline and row['mode'] == 'pilot' and (not row.get('readback') or row.get('delayed')):
+        # Includes older receipts that counted outstanding checks without a deadline.
+        readback_deadline = row['expires'].timestamp() + 300
     values = {k: row['totals'].get(k, 0) for k in _PURGE_TOTALS}
     values.update(
         remaining=row['remaining'],
@@ -964,7 +969,8 @@ def purge_status(row):
         safety=int(row['reason'] in ('unknown', 'mismatch', 'fence', 'timeout')),
         failures=int(row['reason'] in ('failure_rate', 'execution')),
         lease_until=row['lease']['until'].timestamp() if row['lease'] else 0,
-        readback_due=row['expires'].timestamp() + 300 if row['mode'] == 'pilot' and not row.get('readback') else 0,
+        readback_deadline=readback_deadline,
+        readback_due=int(0 < readback_deadline <= now.timestamp()),
         oldest=(now - row['oldest']).total_seconds() if row['oldest'] else float('nan'),
         growth=row['growth'] if row['growth'] is not None else float('nan'),
     )

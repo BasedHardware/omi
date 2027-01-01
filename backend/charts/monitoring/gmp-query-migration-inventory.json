@@ -3065,13 +3065,13 @@
       "scope": "normalized-omi-consumer-source-review"
     },
     {
-      "expression": "max((max(last_over_time(omi_recording_purge_control{measure=\"safety\"}[90m])) > 0) or (time() > max(last_over_time(omi_recording_purge_control{measure=\"readback_due\"}[90m])) > 0))",
+      "expression": "max((max(last_over_time(omi_recording_purge_control{measure=\"safety\"}[90m])) > 0) or (time() >= (max(last_over_time(omi_recording_purge_control{measure=\"readback_deadline\"}[90m])) > 0)))",
       "file": "alerts/recording-purge.json",
       "issues": [],
       "metrics": [
         "omi_recording_purge_control"
       ],
-      "owner_title": "Recording purge safety stop or missing pilot readback",
+      "owner_title": "Recording purge safety stop or missing readback",
       "owner_uid": "omi-recording-purge-safety",
       "panel": null,
       "pointer": "/data/0/model/expr",
