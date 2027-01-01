@@ -846,7 +846,7 @@ def update_action_item(
     except action_items_db.TaskRelationshipConflictError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     if not success:
-        raise HTTPException(status_code=500, detail="Failed to update action item")
+        raise HTTPException(status_code=404, detail="Action item not found")
 
     if request.description is not None:
         upsert_action_item_vector(uid, action_item_id, request.description)
@@ -854,7 +854,7 @@ def update_action_item(
     # Return updated action item
     updated_item = action_items_db.get_action_item(uid, action_item_id)
     if updated_item is None:
-        raise HTTPException(status_code=500, detail="Updated action item could not be loaded")
+        raise HTTPException(status_code=404, detail="Action item not found")
 
     if request.owner is not None:
         previous_owner_value = existing_item.get('owner') or 'unknown'
@@ -908,12 +908,12 @@ def toggle_action_item_completion(
     # Update completion status
     success = action_items_db.mark_action_item_completed(uid, action_item_id, completed)
     if not success:
-        raise HTTPException(status_code=500, detail="Failed to update action item")
+        raise HTTPException(status_code=404, detail="Action item not found")
 
     # Return updated action item
     updated_item = action_items_db.get_action_item(uid, action_item_id)
     if updated_item is None:
-        raise HTTPException(status_code=500, detail="Updated action item could not be loaded")
+        raise HTTPException(status_code=404, detail="Action item not found")
 
     # Cancel the scheduled client reminder on completion, or re-schedule it when un-completing an
     # item that still has a future due date (#5085).

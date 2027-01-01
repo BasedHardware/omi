@@ -172,6 +172,8 @@ def test_database_write_projection_defaults_canonical_fields_without_losing_comp
 
 def test_apple_sync_batch_preserves_omitted_canonical_fields(monkeypatch):
     document_ref = MagicMock()
+    document_ref.id = 'task-1'
+    document_ref.get.return_value = MagicMock(id='task-1', exists=True, to_dict=lambda: {'description': 'Existing'})
     action_items = MagicMock()
     action_items.document.return_value = document_ref
     user_ref = MagicMock()
@@ -180,6 +182,32 @@ def test_apple_sync_batch_preserves_omitted_canonical_fields(monkeypatch):
     users.document.return_value = user_ref
     fake_db = MagicMock()
     fake_db.collection.return_value = users
+    fake_db.get_all.side_effect = lambda refs, transaction=None: [ref.get(transaction=transaction) for ref in refs]
+
+    class _FakeTransaction:
+        _read_only, _max_attempts, _id = False, 5, b'tx'
+
+        def __init__(self):
+            self._ops = []
+
+        def _clean_up(self):
+            self._ops.clear()
+
+        def _begin(self, retry_id=None):
+            pass
+
+        def _rollback(self):
+            pass
+
+        def update(self, ref, patch):
+            self._ops.append((ref, patch))
+
+        def _commit(self):
+            for ref, patch in self._ops:
+                ref.update(patch)
+            self._ops.clear()
+
+    fake_db.transaction.side_effect = _FakeTransaction
     monkeypatch.setattr(action_items_db, 'db', fake_db)
 
     result = action_items_db.batch_sync_update_action_items(

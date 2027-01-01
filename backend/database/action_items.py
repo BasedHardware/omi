@@ -32,7 +32,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 import logging
 import os
-from typing import Any, Dict, Iterable, List, Optional, Protocol, Tuple, cast, overload
+from typing import Any, Callable, Dict, Iterable, List, Optional, Protocol, Tuple, cast, overload
 from database import chat_edits
 from database.dream_dirty import after_write
 from google.api_core.exceptions import (
@@ -1569,6 +1569,31 @@ class FirestoreActionItems:
         self._post_commit(lambda: bump_action_items_list_version(uid))
         return created_ids
 
+    def _update_live_document_in_transaction(
+        self,
+        doc_ref: Any,
+        build_payload: Callable[[Dict[str, Any], Any], Optional[Dict[str, Any]]],
+        *,
+        operation_name: str,
+    ) -> Tuple[bool, bool]:
+        """Run a read-check-write in a transaction, refusing missing or hidden tombstones."""
+
+        @firestore.transactional
+        def apply(write_transaction):
+            snapshot = doc_ref.get(transaction=write_transaction)
+            if not snapshot.exists:
+                return (False, False)
+            current = typed_doc(snapshot)
+            if _is_hidden_action_item(current):
+                return (False, False)
+            payload = build_payload(current, write_transaction)
+            if payload is None:
+                return (False, True)
+            self._transaction_write(write_transaction, 'update', doc_ref, payload)
+            return (True, True)
+
+        return self._run_contention(self.client.transaction, apply, operation_name=operation_name)
+
     def update_document(
         self, action_item_id: str, update_data: Dict[str, Any], *, expected_chat_state: Optional[Dict[str, Any]] = None
     ) -> bool:
@@ -1577,15 +1602,38 @@ class FirestoreActionItems:
         update_data = _prepare_action_item_for_write(update_data, partial=True)
         user_ref = self.client.collection('users').document(uid)
         action_item_ref = user_ref.collection(action_items_collection).document(action_item_id)
-        if 'goal_id' in update_data or 'workstream_id' in update_data:
-            now = datetime.now(timezone.utc)
+        has_link_fields = 'goal_id' in update_data or 'workstream_id' in update_data
+        if expected_chat_state is not None and not has_link_fields:
+            existing = self._read(action_item_ref)
+            if not existing.exists:
+                return False
+            existing_data = typed_doc(existing)
+            if _is_hidden_action_item(existing_data):
+                return False
+            if update_data.get('exported') is True:
+                update_data['sync_requested'] = False
+            if update_data.get('completed') is True and existing_data.get('completed') is True:
+                update_data['completed_at'] = existing_data.get('completed_at')
+            update_data['updated_at'] = datetime.now(timezone.utc)
+            expected_chat_state['after'] = chat_edits.apply_update(
+                uid, 'task', action_item_id, expected_chat_state['before'], update_data, firestore_client=self.client
+            )
+            if update_data.get('completed') is True:
+                self._post_commit(lambda: _record_followup_completion(uid, action_item_id))
+            self._post_commit(lambda: bump_action_items_list_version(uid))
+            self._post_commit(
+                lambda: mirror_completion_to_conversation(
+                    uid, action_item_id, update_data.get('completed'), {**existing_data, 'id': action_item_id}
+                )
+            )
+            return True
 
-            @firestore.transactional
-            def update_linked(write_transaction):
-                snapshot = action_item_ref.get(transaction=write_transaction)
-                if not snapshot.exists:
-                    return (False, False)
-                current = typed_doc(snapshot)
+        now = datetime.now(timezone.utc)
+        observed_current: Optional[Dict[str, Any]] = None
+
+        def build_payload(current: Dict[str, Any], write_transaction: Any) -> Optional[Dict[str, Any]]:
+            nonlocal observed_current
+            if has_link_fields:
                 goal_id = update_data.get('goal_id') if 'goal_id' in update_data else current.get('goal_id')
                 workstream_id = (
                     update_data.get('workstream_id') if 'workstream_id' in update_data else current.get('workstream_id')
@@ -1598,56 +1646,35 @@ class FirestoreActionItems:
                     firestore_client=self.client,
                     allow_ended_goal=(goal_id, workstream_id) == (current.get('goal_id'), current.get('workstream_id')),
                 )
-                payload = dict(update_data)
-                if payload.get('exported') is True:
-                    payload['sync_requested'] = False
-                if payload.get('completed') is True and current.get('completed') is True:
-                    payload['completed_at'] = current.get('completed_at')
-                if expected_chat_state is None and _unchanged_action_item_patch(current, payload):
-                    return (False, True)
-                self._transaction_write(write_transaction, 'update', action_item_ref, {**payload, 'updated_at': now})
-                return (True, True)
+            payload = dict(update_data)
+            if payload.get('exported') is True:
+                payload['sync_requested'] = False
+            if payload.get('completed') is True and current.get('completed') is True:
+                payload['completed_at'] = current.get('completed_at')
+            if expected_chat_state is None and _unchanged_action_item_patch(current, payload):
+                return None
+            observed_current = current
+            return {**payload, 'updated_at': now}
 
-            changed, updated = self._run_contention(
-                self.client.transaction, update_linked, operation_name='action_item_linked_update'
-            )
-            if updated:
-                if changed:
-                    self._post_commit(lambda: bump_action_items_list_version(uid))
-                    self._post_commit(
-                        lambda: mirror_completion_to_conversation(uid, action_item_id, update_data.get('completed'))
+        changed, updated = self._update_live_document_in_transaction(
+            action_item_ref,
+            build_payload,
+            operation_name='action_item_linked_update' if has_link_fields else 'action_item_update',
+        )
+        if updated:
+            if changed:
+                self._post_commit(lambda: bump_action_items_list_version(uid))
+                task_for_mirror = (
+                    None if has_link_fields or observed_current is None else {**observed_current, 'id': action_item_id}
+                )
+                self._post_commit(
+                    lambda: mirror_completion_to_conversation(
+                        uid, action_item_id, update_data.get('completed'), task_for_mirror
                     )
-                if update_data.get('completed') is True:
-                    self._post_commit(lambda: _record_followup_completion(uid, action_item_id))
-            return updated
-        existing = self._read(action_item_ref)
-        if not existing.exists:
-            return False
-        existing_data = typed_doc(existing)
-        if update_data.get('exported') is True:
-            update_data['sync_requested'] = False
-        if update_data.get('completed') is True and existing_data.get('completed') is True:
-            update_data['completed_at'] = existing_data.get('completed_at')
-        if expected_chat_state is None and _unchanged_action_item_patch(existing_data, update_data):
+                )
             if update_data.get('completed') is True:
                 self._post_commit(lambda: _record_followup_completion(uid, action_item_id))
-            return True
-        update_data['updated_at'] = datetime.now(timezone.utc)
-        if expected_chat_state is not None:
-            expected_chat_state['after'] = chat_edits.apply_update(
-                uid, 'task', action_item_id, expected_chat_state['before'], update_data, firestore_client=self.client
-            )
-        else:
-            self._document_write(action_item_ref, 'update', update_data)
-        if update_data.get('completed') is True:
-            self._post_commit(lambda: _record_followup_completion(uid, action_item_id))
-        self._post_commit(lambda: bump_action_items_list_version(uid))
-        self._post_commit(
-            lambda: mirror_completion_to_conversation(
-                uid, action_item_id, update_data.get('completed'), {**existing_data, 'id': action_item_id}
-            )
-        )
-        return True
+        return updated
 
     def restore_channel_document(
         self, action_item_id: str, expected: Dict[str, Any], before: Optional[Dict[str, Any]]
@@ -1687,20 +1714,77 @@ class FirestoreActionItems:
                 self._post_commit(lambda: _purge_proactivity_source(uid, action_item_id))
         return changed
 
+    def _update_live_documents_in_transaction(
+        self,
+        entries: List[Tuple[str, Callable[[Dict[str, Any]], Optional[Dict[str, Any]]]]],
+        *,
+        chunk_size: int,
+        operation_name: str,
+    ) -> Tuple[List[Tuple[str, Dict[str, Any]]], List[str]]:
+        """Batch-read and update live documents in chunked transactions, treating missing/hidden docs as missing."""
+        if not entries:
+            return ([], [])
+        if self.transaction is not None:
+            self._check_bulk_transaction_budget(len(entries))
+        action_items_ref = self.client.collection('users').document(self.space_id).collection(action_items_collection)
+        updated: List[Tuple[str, Dict[str, Any]]] = []
+        missing_ids: List[str] = []
+        for start in range(0, len(entries), chunk_size):
+            chunk = entries[start : start + chunk_size]
+            refs_by_id = {
+                doc_id: action_items_ref.document(doc_id) for doc_id in dict.fromkeys(doc_id for doc_id, _ in chunk)
+            }
+            refs = list(refs_by_id.values())
+
+            @firestore.transactional
+            def apply(write_transaction):
+                snapshots = {snap.id: snap for snap in self.client.get_all(refs, transaction=write_transaction)}
+                current_by_id: Dict[str, Dict[str, Any]] = {}
+                staged_writes: Dict[str, Tuple[Any, Dict[str, Any]]] = {}
+                chunk_updated: List[Tuple[str, Dict[str, Any]]] = []
+                chunk_missing: List[str] = []
+                for doc_id, build_payload in chunk:
+                    current = current_by_id.get(doc_id)
+                    if current is None:
+                        snapshot = snapshots.get(doc_id)
+                        if snapshot is None or not snapshot.exists:
+                            chunk_missing.append(doc_id)
+                            continue
+                        current = typed_doc(snapshot)
+                        if _is_hidden_action_item(current):
+                            chunk_missing.append(doc_id)
+                            continue
+                        current_by_id[doc_id] = current
+                    payload = build_payload(current)
+                    if payload is None:
+                        continue
+                    current.update(payload)
+                    if doc_id in staged_writes:
+                        staged_writes[doc_id][1].update(payload)
+                    else:
+                        staged_writes[doc_id] = (refs_by_id[doc_id], dict(payload))
+                    chunk_updated.append((doc_id, payload))
+                for doc_ref, payload in staged_writes.values():
+                    self._transaction_write(write_transaction, 'update', doc_ref, payload)
+                return (chunk_updated, chunk_missing)
+
+            chunk_updated, chunk_missing = self._run_contention(
+                self.client.transaction, apply, operation_name=operation_name
+            )
+            updated.extend(chunk_updated)
+            missing_ids.extend(chunk_missing)
+        return (updated, missing_ids)
+
     def update_documents(self, items: Iterable[_BatchUpdateEntry]) -> BatchMutationResult:
         uid = self.space_id
-        '\n\n        Missing IDs are returned explicitly. Each document update is applied\n        independently so a concurrent delete cannot make Firestore reject an entire\n        mutation after an earlier existence pre-read succeeded.\n        '
+        '\n\n        Missing IDs are returned explicitly. Live documents are read and\n        updated atomically in chunked transactions.\n        '
         result = BatchMutationResult()
-        if not items:
+        entries = list(items)
+        if not entries:
             return result
-        user_ref = self.client.collection('users').document(uid)
-        action_items_ref = user_ref.collection(action_items_collection)
         now = datetime.now(timezone.utc)
-        items = list(items)
-        moved = [item.id for item in items if item.sort_order is not None or item.indent_level is not None]
-        hidden, _ = hidden_action_item_ids(uid, moved, firestore_client=self.client)
-        for item in items:
-            doc_ref = action_items_ref.document(item.id)
+        pending: List[Tuple[str, Callable[[Dict[str, Any]], Optional[Dict[str, Any]]]]] = []
+        for item in entries:
             update_data: Dict[str, Any] = {'updated_at': now}
             if item.sort_order is not None:
                 update_data['sort_order'] = item.sort_order
@@ -1709,15 +1793,12 @@ class FirestoreActionItems:
             if len(update_data) == 1:
                 result.noop_ids.append(item.id)
                 continue
-            if item.id in hidden:
-                result.missing_ids.append(item.id)
-                continue
-            try:
-                self._document_write(doc_ref, 'update', update_data)
-            except NotFound:
-                result.missing_ids.append(item.id)
-                continue
-            result.updated_ids.append(item.id)
+            pending.append((item.id, lambda _current, patch=update_data: patch))
+        updated, missing_ids = self._update_live_documents_in_transaction(
+            pending, chunk_size=500, operation_name='action_item_batch_update'
+        )
+        result.updated_ids = [doc_id for doc_id, _ in updated]
+        result.missing_ids = missing_ids
         if result.updated_ids:
             self._post_commit(lambda: bump_action_items_list_version(uid))
         return result
@@ -1865,37 +1946,35 @@ class FirestoreActionItems:
 
     def sync_update_documents(self, updates: List[Dict[str, Any]]) -> BatchMutationResult:
         uid = self.space_id
-        '\n        Batch update action items during reminders sync.\n\n        Missing IDs are returned explicitly; each document update is applied\n        independently so a concurrent delete cannot fail the whole request after an\n        existence pre-read. Callers should use only updated_ids for downstream\n        vector/cache work.\n        '
+        '\n        Batch update action items during reminders sync.\n\n        Missing IDs are returned explicitly; live documents are read and\n        updated atomically in chunked transactions. Callers should use only\n        updated_ids for downstream vector/cache work.\n        '
         result = BatchMutationResult()
         if not updates:
             return result
-        user_ref = self.client.collection('users').document(uid)
-        action_items_ref = user_ref.collection(action_items_collection)
         now = datetime.now(timezone.utc)
+        pending: List[Tuple[str, Callable[[Dict[str, Any]], Optional[Dict[str, Any]]]]] = []
         for entry in updates:
-            doc_ref = action_items_ref.document(entry['id'])
             update_data = _prepare_action_item_for_write(entry['data'], partial=True)
             update_data['updated_at'] = now
             if update_data.get('exported') is True:
                 update_data['sync_requested'] = False
-            if update_data.get('completed') is True:
-                existing = self._read(doc_ref)
-                if not existing.exists:
-                    result.missing_ids.append(entry['id'])
-                    continue
-                existing_data = typed_doc(existing)
-                if existing_data.get('completed') is True:
-                    update_data['completed_at'] = existing_data.get('completed_at')
-            try:
-                self._document_write(doc_ref, 'update', update_data)
-            except NotFound:
-                result.missing_ids.append(entry['id'])
-                continue
-            result.updated_ids.append(entry['id'])
-            if update_data.get('completed') is True:
-                self._post_commit(lambda item_id=entry['id']: _record_followup_completion(uid, item_id))
+
+            def build_payload(current: Dict[str, Any], base_patch: Dict[str, Any] = update_data) -> Dict[str, Any]:
+                payload = dict(base_patch)
+                if payload.get('completed') is True and current.get('completed') is True:
+                    payload['completed_at'] = current.get('completed_at')
+                return payload
+
+            pending.append((entry['id'], build_payload))
+        updated, missing_ids = self._update_live_documents_in_transaction(
+            pending, chunk_size=100, operation_name='action_item_sync_update'
+        )
+        result.missing_ids = missing_ids
+        for item_id, payload in updated:
+            result.updated_ids.append(item_id)
+            if payload.get('completed') is True:
+                self._post_commit(lambda item_id=item_id: _record_followup_completion(uid, item_id))
             self._post_commit(
-                lambda item_id=entry['id'], done=update_data.get('completed'): mirror_completion_to_conversation(
+                lambda item_id=item_id, done=payload.get('completed'): mirror_completion_to_conversation(
                     uid, item_id, done
                 )
             )
@@ -2048,6 +2127,8 @@ class FirestoreActionItems:
         if not snapshot.exists:
             return False
         current = typed_doc(snapshot)
+        if _is_hidden_action_item(current):
+            return False
         check_port_revision(self.space_id, 'action_items', action_item_id, current, expected_revision)
         payload = _prepare_action_item_for_write(patch, partial=True)
         if 'goal_id' in payload or 'workstream_id' in payload:
