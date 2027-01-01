@@ -76,6 +76,49 @@ def _tool_outcome(result: Any) -> ToolOutcome:
     return ToolOutcome(text)
 
 
+class _NotesSearch(OwnerSearch):
+    # One instance per tool call: retain provenance only until the bounded search returns.
+    def __init__(self, uid):
+        super().__init__(uid)
+        self.candidates = {}
+
+    async def hydrate(self, ref, request, *, checked=()):
+        from utils.conversations import generation_disclosure
+
+        row = await super().hydrate(ref, request, checked=checked)
+        if row is not None:
+            if ref.startswith('conversations/'):
+                if not await run_blocking(db_executor, generation_disclosure.whole, self.uid, row):
+                    return None
+            else:
+                self.candidates[ref] = row
+        return row
+
+    async def read(self, ref):
+        from utils.conversations import generation_disclosure
+
+        row = await super().read(ref)
+        return row if await run_blocking(db_executor, generation_disclosure.whole, self.uid, row) else None
+
+    async def search(self, request, *, byte_budget=64000):
+        from utils.conversations import generation_disclosure
+
+        result = await super().search(request, byte_budget=byte_budget)
+        if self.candidates:
+            hits = result['results']
+            rows = [self.candidates[hit['ref']] for hit in hits]
+            admitted = await run_blocking(
+                db_executor,
+                generation_disclosure.sourced,
+                self.uid,
+                rows,
+                tasks=request.collections[0] == 'action_items',
+            )
+            allowed = {id(row) for row in admitted}
+            result['results'] = [hit for hit, row in zip(hits, rows) if id(row) in allowed]
+        return result
+
+
 @dataclass
 class NotesToolbox:
     """Tools for one owner's one conversation. Construct only from server-side state."""
@@ -99,8 +142,6 @@ class NotesToolbox:
         self.started_at = _as_utc(self.started_at) or datetime.now(timezone.utc)
         self.finished_at = _as_utc(self.finished_at) or self.started_at
         self.window = ContextWindow(self.started_at, self.finished_at, 'conversation')
-        if self._search is None:
-            self._search = OwnerSearch(self.uid)
         self._handlers: dict[str, Callable[..., Awaitable[Any]]] = {
             'get_screen_activity': self.get_screen_activity,
             VIEW_SCREENSHOT: self.view_screenshot,
@@ -225,7 +266,7 @@ class NotesToolbox:
             {'query': str(query or '')[:500], 'collections': [collection], 'mode': mode, 'limit': limit, **extra}
         )
         with newest_rows_only():
-            result = await self._search.search(request, byte_budget=MAX_RESULT_CHARACTERS)
+            result = await (self._search or _NotesSearch(self.uid)).search(request, byte_budget=MAX_RESULT_CHARACTERS)
         return result.get('results') or []
 
     async def search_memories(self, query: str = '', limit: int = 8):
@@ -271,7 +312,7 @@ class NotesToolbox:
     async def get_past_meeting(self, conversation_id: str = ''):
         if conversation_id not in self.seen_conversations or conversation_id == self.conversation_id:
             return {'error': 'unknown conversation id; use one from the packet or search_past_meetings'}
-        record = await self._search.read('conversations/' + conversation_id)
+        record = await (self._search or _NotesSearch(self.uid)).read('conversations/' + conversation_id)
         if not isinstance(record, Mapping):
             return {'error': 'that conversation is unavailable'}
         stored = record.get('structured')
@@ -283,6 +324,11 @@ class NotesToolbox:
             conversation_id=conversation_id,
             completed=False,
             limit=5,
+        )
+        from utils.conversations import generation_disclosure
+
+        open_items = await run_blocking(
+            db_executor, generation_disclosure.sourced, self.uid, open_items or [], tasks=True
         )
         return {
             'conversation_id': conversation_id,

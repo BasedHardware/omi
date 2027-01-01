@@ -18717,4 +18717,41 @@ class AppLocalizationsUk extends AppLocalizations {
   @override
   String get useLocationInChatDesc =>
       'Діліться своїм місцезнаходженням із чатом Omi та веб-пошуком, щоб отримувати локальні відповіді, як-от погоду та місця поруч.';
+
+  @override
+  String get pairingTurnBluetoothOn => 'Увімкнути Bluetooth';
+
+  @override
+  String get pairingAndroidBluetoothOff => 'Bluetooth вимкнено. Увімкніть його, щоб знайти свій Omi.';
+
+  @override
+  String get pairingBluetoothWaiting => 'Omi почне пошук, щойно Bluetooth буде готовий.';
+
+  @override
+  String get pairingBluetoothUnavailable => 'Перевірте налаштування Bluetooth на телефоні та спробуйте ще раз.';
+
+  @override
+  String get pairingNearbyDevices => 'Дозволити пристрої поблизу';
+
+  @override
+  String get pairingNearbyReason => 'Omi потрібен цей дозвіл, щоб знайти й підключити ваш носимий пристрій.';
+
+  @override
+  String get pairingLocationReason => 'Ця версія Android потребує доступу до локації, щоб знайти ваш Omi.';
+
+  @override
+  String get pairingNearbySettings => 'У Налаштуваннях натисніть «Дозволи» та дозвольте пристрої поблизу для Omi.';
+
+  @override
+  String get pairingLocationSettings =>
+      'У Налаштуваннях натисніть «Дозволи» та дозвольте Omi доступ до локації під час використання додатка.';
+
+  @override
+  String get pairingBluetoothOffTitle => 'Увімкнути Bluetooth';
+
+  @override
+  String get pairingBluetoothWaitingTitle => 'Очікування Bluetooth';
+
+  @override
+  String get pairingBluetoothUnavailableTitle => 'Bluetooth недоступний';
 }

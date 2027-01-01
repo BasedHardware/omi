@@ -126,7 +126,8 @@ from utils import external_list_reads as external_lists
 from utils import external_polling_cache as polling_cache
 from utils.developer_item_reads import project_structured_defaults, read_conversation_item, redact_developer_summaries
 from utils.batch_pipeline.realtime_webhooks import dispatch_uploaded_transcript
-from utils.conversations import history_gate, media_disclosure, transcribing_hold
+from utils.conversations import history_gate, media_disclosure, search_disclosure, transcribing_hold
+from utils.conversations.retry_unreadable import retry_if_unreadable
 from utils.conversations.cloud_sync import setting_at_creation
 from utils.conversations.deleted_upload import remove_deleted_upload_or_retry
 from config.conversations_v3 import released_audio_purge_paused
@@ -1523,6 +1524,8 @@ def ask_conversations(
             read_budget=budget,
             **({'start_date': starts_at} if starts_at is not None else {}),
         )
+        if budget.truncated:
+            raise ConversationSearchUnavailableError("Incomplete search results")
     except (ConversationSearchUnavailableError, ListReadBudgetExhausted) as exc:
         error = HTTPException(status_code=503, detail="Search temporarily unavailable")
         fields = {
@@ -1543,10 +1546,15 @@ def ask_conversations(
     # Recheck locks on the Firestore rows because the search index can lag.
     try:
         rows = conversations_db.get_conversations_by_id(uid, conversation_ids)
-        cards = media_disclosure.visible_cards(uid, rows, owner=True, budget=budget, allow_claimed_sources=True)
+        unreadable: set[str] = set()
+        cards = media_disclosure.visible_cards(
+            uid, rows, owner=True, budget=budget, allow_claimed_sources=True, for_search=True, unreadable=unreadable
+        )
+        if unreadable:
+            raise media_disclosure.CardUnreadable
         # The index ranks titles and overviews. A cut card has neither, so nothing of it answers the question.
         raw_conversations = media_disclosure.uncut([c for c in history.rows(cards) if not c.get('is_locked')])
-    except (ConversationMarkersUnavailable, ListReadBudgetExhausted) as exc:
+    except (ConversationMarkersUnavailable, ListReadBudgetExhausted, media_disclosure.CardUnreadable) as exc:
         raise HTTPException(status_code=503, detail="Search temporarily unavailable") from exc
     conversations = deserialize_conversations(raw_conversations)
     if not conversations:
@@ -1719,7 +1727,12 @@ def get_conversations(
             )
             stage = 'disclosure'
             conversations = media_disclosure.visible_cards(
-                uid, conversations[:limit], owner=True, budget=verification_budget, allow_claimed_sources=True
+                uid,
+                conversations[:limit],
+                owner=True,
+                budget=verification_budget,
+                allow_claimed_sources=True,
+                keep_cut_notes=False,
             )
             conversations = history.rows(conversations)
             stage = 'filtered_page'
@@ -1786,7 +1799,12 @@ def get_conversations(
         status = 200
         returned_count = len(valid_conversations)
         return valid_conversations
-    except (ConversationMarkersUnavailable, ListReadBudgetExhausted, DeadlineExceeded) as exc:
+    except (
+        ConversationMarkersUnavailable,
+        ListReadBudgetExhausted,
+        DeadlineExceeded,
+        media_disclosure.CardUnreadable,
+    ) as exc:
         status = 503
         raise HTTPException(
             status,
@@ -3090,10 +3108,12 @@ def update_conversation_endpoint(
 
     def visible_conversation():
         conversation = read_product_conversation(conversations_db.get_conversation, uid, conversation_id)
-        try:
-            cards = media_disclosure.visible_cards(uid, [conversation], owner=True) if conversation else []
-        except ConversationMarkersUnavailable as exc:
-            raise HTTPException(status_code=503, detail='Conversation temporarily unavailable') from exc
+        with retry_if_unreadable('card_sources'):
+            cards = (
+                media_disclosure.visible_cards(uid, [conversation], owner=True, for_search=True) if conversation else []
+            )
+            if cards:
+                search_disclosure.evidence(cards[0])
         if not cards:
             raise HTTPException(status_code=404, detail="Conversation not found")
         if cards[0].get('is_locked'):

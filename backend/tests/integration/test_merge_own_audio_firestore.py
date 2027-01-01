@@ -11,6 +11,7 @@ from uuid import uuid4
 import pytest
 
 from database import conversation_batch_purge_jobs, conversation_merge_jobs, conversation_tombstones, conversations
+from database import go_conversation_purge
 from database._client import get_firestore_client
 from tests.unit.test_merge_own_audio import RATE, CaptureSegment, Storage, World
 from utils import cloud_tasks, notification_dispatch
@@ -120,9 +121,14 @@ def test_the_originals_of_a_source_go_with_the_conversation_a_stopped_merge_move
     world.ordinary('s', (0, 10, 1))
     world.ordinary('c', (300, 10, 2))
     world.seed()
-    joined = {'deleted': True, 'discarded': True, 'sync_merged_into': 's', 'sync_batch_session_id': 'session'}
-    world.documents.document('x').set({'id': 'x', **joined})
-    world.documents.document('s').update({'sync_merged_from': ['x']})
+    # A previous manual merge left a Go recording redirect. Use the real
+    # cleanup projection so the new merge can verify its destination.
+    world.documents.document('s').update({'merge_target_job_id': 'first'})
+    donor = world.documents.document('x')
+    donor.set(
+        {'id': 'x', 'sync_batch_session_id': 'session', 'merge_job_id': 'first', 'transcript_corrections_moved_to': 's'}
+    )
+    go_conversation_purge.delete_document(get_firestore_client(), donor, world.uid, 'x', 's')
     remove = merge._delete_document
 
     def stop(uid, cid, merged_into, merge_claim=None):
@@ -131,12 +137,14 @@ def test_the_originals_of_a_source_go_with_the_conversation_a_stopped_merge_move
         remove(uid, cid, merged_into, merge_claim)
 
     job = conversation_merge_jobs.admit(world.uid, ['s', 'c'], False)
+    assert job is not None
     with monkeypatch.context() as patched:
         patched.setattr(merge, '_delete_document', stop)
         asyncio.run(coordinator.run(job['job_id'], job['dispatch_generation']))
     t = job['merge_target_id']
     assert world.documents.document('x').get().to_dict()['sync_merged_into'] == t
     assert world.documents.document(t).get().to_dict()['sync_merged_from'] == ['x']
+    assert world.documents.document('s').get().to_dict()['sync_merged_from'] == ['x']
 
     uploads = {}
     for path in ('raw-sync', 'raw-mobile-batch'):

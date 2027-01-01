@@ -13031,5 +13031,17 @@
     "batteryFirstChargeFullValue": "Око 45–60 минута",
     "batteryFirstChargeUnplugTip": "Током пуњења очитавање може остати скривено док на кратко не извадите Omi са пуњача.",
     "useLocationInChat": "Користи локацију у ћаскању",
-    "useLocationInChatDesc": "Делите своју локацију са ћаскањем Omi и веб-претрагом за локалне одговоре попут времена и места у близини."
+    "useLocationInChatDesc": "Делите своју локацију са ћаскањем Omi и веб-претрагом за локалне одговоре попут времена и места у близини.",
+    "pairingTurnBluetoothOn": "Укључите Bluetooth",
+    "pairingAndroidBluetoothOff": "Bluetooth је искључен. Укључите га да бисте пронашли свој Omi.",
+    "pairingBluetoothWaiting": "Omi ће почети претрагу чим Bluetooth буде спреман.",
+    "pairingBluetoothUnavailable": "Проверите Bluetooth подешавања на телефону и покушајте поново.",
+    "pairingNearbyDevices": "Дозволите уређаје у близини",
+    "pairingNearbyReason": "Omi треба ову дозволу да пронађе ваш носиви уређај и повеже се са њим.",
+    "pairingLocationReason": "Ова верзија система Android захтева приступ локацији да би пронашла ваш Omi.",
+    "pairingNearbySettings": "У Подешавањима додирните Дозволе и дозволите апликацији Omi приступ уређајима у близини.",
+    "pairingLocationSettings": "У Подешавањима додирните Дозволе и дозволите апликацији Omi приступ локацији током коришћења апликације.",
+    "pairingBluetoothOffTitle": "Укључите Bluetooth",
+    "pairingBluetoothWaitingTitle": "Чекање Bluetooth-а",
+    "pairingBluetoothUnavailableTitle": "Bluetooth није доступан"
 }

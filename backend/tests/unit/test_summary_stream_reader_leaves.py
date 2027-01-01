@@ -16,7 +16,7 @@ NOTES = {'title': 'Plan', 'overview': 'Notes', 'sections': []}
 
 
 @pytest.fixture
-def notes(monkeypatch):
+def notes(monkeypatch, no_deletion_markers):
     now = datetime.now(timezone.utc)
     row = {'id': 'c', 'finished_at': now, 'structured': {}}
     lane = SimpleNamespace(row=row, held=None, stored=[], started=threading.Event(), finish=threading.Event())

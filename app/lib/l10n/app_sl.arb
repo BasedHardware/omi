@@ -13031,5 +13031,17 @@
     "batteryFirstChargeFullValue": "Približno 45–60 minut",
     "batteryFirstChargeUnplugTip": "Med polnjenjem odčitek lahko ostane skrit, dokler Omi na kratko ne odstranite s polnilnika.",
     "useLocationInChat": "Uporabi lokacijo v klepetu",
-    "useLocationInChatDesc": "Delite svojo lokacijo s klepetom Omi in spletnim iskanjem za lokalne odgovore, kot so vreme in bližnji kraji."
+    "useLocationInChatDesc": "Delite svojo lokacijo s klepetom Omi in spletnim iskanjem za lokalne odgovore, kot so vreme in bližnji kraji.",
+    "pairingTurnBluetoothOn": "Vklopite Bluetooth",
+    "pairingAndroidBluetoothOff": "Bluetooth je izklopljen. Vklopite ga, da najdete svoj Omi.",
+    "pairingBluetoothWaiting": "Omi bo začel iskati, takoj ko bo Bluetooth pripravljen.",
+    "pairingBluetoothUnavailable": "Preverite nastavitve Bluetooth v telefonu in poskusite znova.",
+    "pairingNearbyDevices": "Dovolite naprave v bližini",
+    "pairingNearbyReason": "Omi potrebuje to dovoljenje, da poišče vašo nosljivo napravo in se z njo poveže.",
+    "pairingLocationReason": "Ta različica Androida potrebuje dostop do lokacije, da najde vaš Omi.",
+    "pairingNearbySettings": "V Nastavitvah tapnite Dovoljenja in dovolite aplikaciji Omi dostop do naprav v bližini.",
+    "pairingLocationSettings": "V Nastavitvah tapnite Dovoljenja in dovolite aplikaciji Omi dostop do lokacije med uporabo aplikacije.",
+    "pairingBluetoothOffTitle": "Vklopite Bluetooth",
+    "pairingBluetoothWaitingTitle": "Čakanje na Bluetooth",
+    "pairingBluetoothUnavailableTitle": "Bluetooth ni na voljo"
 }

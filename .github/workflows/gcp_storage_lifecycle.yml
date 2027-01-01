@@ -6,15 +6,10 @@ name: Apply Cloud Storage lifecycle (audio buckets)
 # fenced by a describe -> superset validation -> apply -> describe -> assert
 # sequence, and every artifact is uploaded.
 #
-# push  -> development only. prod is dispatch-only, typed-confirmation gated,
-#          and additionally gated by the `prod` GitHub Environment reviewer.
+# Dispatch-only for every environment. Development has no push trigger because
+# its CI account lacks storage.buckets.get on the dev bucket (SCA-11909). prod is
+# also typed-confirmation gated and gated by the `prod` GitHub Environment reviewer.
 on:
-  push:
-    branches: [ "main" ]
-    paths:
-      - 'backend/deploy/storage-lifecycle/**'
-      - 'backend/scripts/validate_storage_lifecycle.py'
-      - '.github/workflows/gcp_storage_lifecycle.yml'
   workflow_dispatch:
     inputs:
       environment:
@@ -59,9 +54,7 @@ env:
 
 jobs:
   apply:
-    if: >-
-      github.ref == 'refs/heads/main' &&
-      (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    if: github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch'
     environment: ${{ github.event_name == 'workflow_dispatch' && startsWith(github.event.inputs.environment, 'prod') && 'prod' || 'development' }}
     permissions:
       contents: read
@@ -87,9 +80,8 @@ jobs:
             echo "Invalid lifecycle_variant: $LIFECYCLE_VARIANT."
             exit 1
           fi
-          # A push never reaches prod: the resolved environment is hardcoded to
-          # development on that trigger. prod requires a dispatch, the typed
-          # confirmation, an exact main SHA, and the prod environment reviewer.
+          # prod requires a dispatch, the typed confirmation, an exact main SHA,
+          # and the prod environment reviewer.
           if [[ "$RESOLVED_ENVIRONMENT" == prod* ]]; then
             if [[ "$EVENT_NAME" != "workflow_dispatch" ]]; then
               echo "prod is dispatch-only."

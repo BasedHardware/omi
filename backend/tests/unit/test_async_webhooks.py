@@ -640,3 +640,47 @@ class TestWebhookFirstTimeSetup:
             webhooks_module.initialize_user_webhook_status_db.assert_called_once_with(
                 "uid-1", WebhookType.memory_created, False
             )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('offline', [False, True])
+async def test_webhook_denial_never_claims_half_open_probe(monkeypatch, offline):
+    from database.conversation_markers import ConversationMarkersUnavailable
+
+    monkeypatch.setattr(webhooks_module, 'run_blocking', AsyncMock(side_effect=[True, 'https://example.invalid']))
+    breaker = MagicMock()
+    journey = MagicMock()
+    monkeypatch.setattr(webhooks_module, 'get_webhook_circuit_breaker', breaker)
+    monkeypatch.setattr(webhooks_module, 'ClientJourneyAttempt', journey)
+    gate = AsyncMock(return_value=False, side_effect=ConversationMarkersUnavailable if offline else None)
+    if offline:
+        with pytest.raises(ConversationMarkersUnavailable):
+            await webhooks_module.realtime_transcript_webhook('owner', [], live_check=gate)
+    else:
+        await webhooks_module.realtime_transcript_webhook('owner', [], live_check=gate)
+    breaker.assert_not_called()
+    journey.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_live_checks_survive_one_sink_cancellation(monkeypatch):
+    from utils import executors
+    from utils.conversations import outgoing
+
+    started, finish = asyncio.Event(), asyncio.Event()
+
+    async def wait_for_source(*args):
+        started.set()
+        await finish.wait()
+        return True
+
+    monkeypatch.setattr(executors, 'run_blocking', wait_for_source)
+    allowed = outgoing.live_batch_check('owner', 'note', [])
+    first = asyncio.create_task(allowed())
+    await started.wait()
+    second = asyncio.create_task(allowed())
+    first.cancel()
+    finish.set()
+    with pytest.raises(asyncio.CancelledError):
+        await first
+    assert await second

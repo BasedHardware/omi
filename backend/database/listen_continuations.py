@@ -116,7 +116,7 @@ def resolve_live_continuation(
     A proposal must already have its conversation and recording binding persisted.
     Contending proposals converge on the first still-resumable generation. The
     lifecycle owner cleans up an unexposed losing proposal through fenced deletion.
-    No transcript is read, decoded, or rewritten here.
+    Legacy rows without a current sync hint require inspecting the inline segments.
     """
     client = firestore_client if firestore_client is not None else get_firestore_client()
     user = client.collection('users').document(uid)
@@ -127,6 +127,10 @@ def resolve_live_continuation(
         cache_updates: list[tuple[Any, Mapping[str, Any]]] = []
 
         def hydrate(ref: Any, row: Mapping[str, Any]) -> Mapping[str, Any]:
+            from utils.conversations import generation_disclosure
+
+            if not generation_disclosure.continuation_safe(uid, row, client, transaction):
+                return {}
             hydrated = calendar_continuity_row(uid, row, firestore_client=client, transaction=transaction)
             if hydrated is not row:
                 cache_updates.append((ref, hydrated['external_data']))
@@ -166,6 +170,8 @@ def resolve_live_continuation(
                 ):
                     retired = {'conversation_id': cid, 'recording_session_id': sid}
             if proposed is None:
+                return None, None
+            if user.collection(TOMBSTONES).document(proposed['conversation_id']).get(transaction=transaction).exists:
                 return None, None
             candidate = (
                 user.collection('conversations')

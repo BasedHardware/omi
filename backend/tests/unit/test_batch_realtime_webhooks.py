@@ -56,7 +56,13 @@ def _inline():
 
 
 @pytest.fixture
-def sinks(monkeypatch):
+def sinks(monkeypatch, source_documents):
+    from database import conversations
+
+    monkeypatch.setattr(
+        conversations, 'get_conversation', lambda uid, cid, **kw: {'id': cid, 'transcript_segments': _segments()}
+    )
+    monkeypatch.setattr('utils.conversations.media_disclosure.deleted_ids', lambda *a, **kw: set())
     webhook, apps = AsyncMock(), AsyncMock()
     monkeypatch.setattr(rw, 'realtime_transcript_webhook', webhook)
     monkeypatch.setattr(rw, 'trigger_realtime_integrations', apps)

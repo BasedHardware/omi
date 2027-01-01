@@ -18750,4 +18750,44 @@ class AppLocalizationsHu extends AppLocalizations {
   @override
   String get useLocationInChatDesc =>
       'Ha megosztod a helyadataidat az Omi chatjével és a webes kereséssel, helyi válaszokat kaphatsz, például az időjárásról és a közeli helyekről.';
+
+  @override
+  String get pairingTurnBluetoothOn => 'Bluetooth bekapcsolása';
+
+  @override
+  String get pairingAndroidBluetoothOff => 'A Bluetooth ki van kapcsolva. Kapcsold be az Omi megtalálásához.';
+
+  @override
+  String get pairingBluetoothWaiting => 'Az Omi elkezdi a keresést, amint a Bluetooth készen áll.';
+
+  @override
+  String get pairingBluetoothUnavailable => 'Ellenőrizd a telefon Bluetooth-beállításait, és próbáld újra.';
+
+  @override
+  String get pairingNearbyDevices => 'Közeli eszközök engedélyezése';
+
+  @override
+  String get pairingNearbyReason =>
+      'Az Ominak erre az engedélyre van szüksége, hogy megtalálja a viselhető eszközödet és csatlakozzon hozzá.';
+
+  @override
+  String get pairingLocationReason =>
+      'Az Android ezen verziójának helyhozzáférésre van szüksége az Omi megtalálásához.';
+
+  @override
+  String get pairingNearbySettings =>
+      'A Beállításokban koppints az Engedélyek elemre, és engedélyezd a közeli eszközöket az Omi számára.';
+
+  @override
+  String get pairingLocationSettings =>
+      'A Beállításokban koppints az Engedélyek elemre, és engedélyezd a helyhozzáférést az Omi számára az alkalmazás használata közben.';
+
+  @override
+  String get pairingBluetoothOffTitle => 'Bluetooth bekapcsolása';
+
+  @override
+  String get pairingBluetoothWaitingTitle => 'Várakozás a Bluetoothra';
+
+  @override
+  String get pairingBluetoothUnavailableTitle => 'A Bluetooth nem érhető el';
 }

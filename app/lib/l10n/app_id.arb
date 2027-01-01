@@ -5592,5 +5592,17 @@
     "batteryFirstChargeFullValue": "Sekitar 45–60 menit",
     "batteryFirstChargeUnplugTip": "Saat mengisi daya, pembacaan mungkin tetap tersembunyi sampai Anda melepas Omi dari pengisi daya sebentar.",
     "useLocationInChat": "Gunakan lokasi di chat",
-    "useLocationInChatDesc": "Bagikan lokasi Anda dengan chat Omi dan penelusuran web untuk jawaban lokal seperti cuaca dan tempat terdekat."
+    "useLocationInChatDesc": "Bagikan lokasi Anda dengan chat Omi dan penelusuran web untuk jawaban lokal seperti cuaca dan tempat terdekat.",
+    "pairingTurnBluetoothOn": "Aktifkan Bluetooth",
+    "pairingAndroidBluetoothOff": "Bluetooth nonaktif. Aktifkan untuk menemukan Omi Anda.",
+    "pairingBluetoothWaiting": "Omi akan mulai mencari begitu Bluetooth siap.",
+    "pairingBluetoothUnavailable": "Periksa pengaturan Bluetooth di ponsel Anda dan coba lagi.",
+    "pairingNearbyDevices": "Izinkan Perangkat Terdekat",
+    "pairingNearbyReason": "Omi memerlukan izin ini untuk menemukan perangkat wearable Anda dan terhubung dengannya.",
+    "pairingLocationReason": "Versi Android ini memerlukan akses Lokasi untuk menemukan Omi Anda.",
+    "pairingNearbySettings": "Di Pengaturan, ketuk Izin dan izinkan Perangkat Terdekat untuk Omi.",
+    "pairingLocationSettings": "Di Pengaturan, ketuk Izin dan izinkan Lokasi untuk Omi saat Anda menggunakan aplikasi.",
+    "pairingBluetoothOffTitle": "Aktifkan Bluetooth",
+    "pairingBluetoothWaitingTitle": "Menunggu Bluetooth",
+    "pairingBluetoothUnavailableTitle": "Bluetooth tidak tersedia"
 }

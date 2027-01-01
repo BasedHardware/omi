@@ -9,15 +9,15 @@ from math import isfinite
 from google.api_core.exceptions import GoogleAPICallError, RetryError
 from google.cloud.firestore_v1 import FieldFilter
 
-from database import conversation_tombstones as tombstones
+from database import conversation_tombstones as tombstones, disclosure_memo
 from database.conversation_merge_policy import source_has_merge_receipt
 from database._client import get_firestore_client
 from database.conversation_disclosure import DECISIONS, cut_windows, own_windows, instant
 from database.recording_cuts import SEND_BLOCKED, recording_ids, shows_deletion
+from utils.conversations.disclosure_probes import PROBE_FIELDS, Probes
 from utils.conversations.v3 import Conflict, sync_offset, sync_repeats
 from utils.other.list_budget import ListReadBudgetExhausted
 
-PROBE_FIELDS = ('deleted_spans', SEND_BLOCKED)
 _MASK = (*PROBE_FIELDS, 'started_at', 'finished_at', 'owner_uid', 'recording', 'claims', 'data_protection_level')
 _TRANSCRIPT = ('transcript_segments', 'transcript_segments_compressed')
 READ_ERRORS = (GoogleAPICallError, RetryError, TimeoutError)
@@ -47,6 +47,7 @@ class Sources(dict):
         self.budget = budget
         self.records = {}
         self.incomplete = False
+        self.unreadable_windows = []
         self.retryable = False
 
     def record(self, cid):
@@ -78,7 +79,7 @@ def has_sync(row):
             and type(row['has_sync_speech_revision']) is type(revision)
             and row['has_sync_speech_revision'] == revision
         )
-    return any(isinstance(s, dict) and sync_repeats.is_sync(s, row) for s in lines)
+    return sync_repeats.has_sync(row)
 
 
 def needs_evidence(row, *, cards=False):
@@ -176,11 +177,37 @@ def overlaps_any(row, sources):
         return True
 
 
-def probe(uid, field, timeout, *, client=None):
+def page_probes(uid, rows, budget, markers):
+    def windows():
+        targets = [row for row in rows if not row.get('is_locked') and needs_evidence(row, cards=True)]
+        return _windows(targets, cards=True)
+
+    return Probes(uid, None, budget, windows, markers=markers)
+
+
+def probe(uid, field, timeout, *, client=None, limit=65, live=False):
     client = client if client is not None else get_firestore_client()
+    probes = None if live or field not in PROBE_FIELDS else Probes(uid, client, None, None)
+    if probes is not None and probes.skipped:
+        return []
     coll = client.collection('users').document(uid).collection('conversations')
     query = coll.where(filter=FieldFilter(field, '!=', []))
-    return list(query.select(_MASK).limit(65).stream(timeout=timeout, retry=None))
+    docs = list(query.select(_MASK).limit(limit).stream(timeout=timeout, retry=None))
+    if probes is not None:
+        probes.finish_presence(bool(docs))
+    return docs
+
+
+def has_cuts(uid, client):
+    probes = Probes(uid, client, None, None)
+    if probes.skipped:
+        return False
+    for field in PROBE_FIELDS:
+        if probe(uid, field, 2.0, client=client, limit=1, live=True):
+            probes.finish_presence(True)
+            return True
+    probes.finish({}, True)
+    return False
 
 
 def _filter_markers(client, loaded, near, intersecting):
@@ -231,9 +258,26 @@ def _interval_state(raw, cuts):
     return state
 
 
-def evidence(uid, rows, *, client=None, budget=None, cards=False, versions=None, transaction=None, prefetched=None):
+def evidence(
+    uid,
+    rows,
+    *,
+    client=None,
+    budget=None,
+    cards=False,
+    versions=None,
+    transaction=None,
+    prefetched=None,
+    search_cards=False,
+    isolate_windows=False,
+):
     """Incomplete sources still prove what they hold. Two separate queries include documents that lack the other field."""
-    targets = [r for r in rows if needs_evidence(r, cards=cards)]
+    # Search summaries can predate sync hints. Only a current negative hint rules out copies without lines.
+    if search_cards:
+        cards = True
+        targets = [r for r in rows if not r.get('is_locked') and has_sync(r)]
+    else:
+        targets = [r for r in rows if needs_evidence(r, cards=cards)]
     if not targets and transaction is None:
         return {}
 
@@ -264,6 +308,24 @@ def evidence(uid, rows, *, client=None, budget=None, cards=False, versions=None,
     try:
         client = client if client is not None else get_firestore_client()
         coll = client.collection('users').document(uid).collection('conversations')
+        memo = None
+        if transaction is None and versions is None:
+            if isinstance(prefetched, Probes):
+                if prefetched.uid != uid:
+                    prefetched = None
+                else:
+                    memo = prefetched
+            elif not prefetched:
+                memo = Probes(uid, client, budget, lambda: _windows(targets, cards=cards))
+            if memo is not None and memo.skipped.intersection(PROBE_FIELDS):
+                if memo.result == 'hit_clean' or (
+                    memo.lookup
+                    and memo.lookup.payload
+                    and disclosure_memo.disjoint(
+                        lambda: _windows(targets, cards=cards), memo.lookup.payload['cut_windows']
+                    )
+                ):
+                    return {}
         loaded = Sources(coll.parent, budget)
         found = {}
         overflow = recheck is not None and recheck['bounded']
@@ -284,6 +346,8 @@ def evidence(uid, rows, *, client=None, budget=None, cards=False, versions=None,
             overflow |= len(docs) == 65
             found.update((doc.id, doc) for doc in docs)
         if not found and versions is None:
+            if memo is not None:
+                memo.finish(found, not unavailable(loaded))
             return loaded
         windows = recheck['windows'] if recheck else _windows(targets, cards=cards and versions is None)
         if recheck and overflow and not recheck['bounded']:
@@ -340,10 +404,24 @@ def evidence(uid, rows, *, client=None, budget=None, cards=False, versions=None,
                 if not hits:
                     continue
             except (ValueError, OverflowError):
+                # A malformed interval cannot release speech, but a reliable recording clock
+                # still bounds the affected cards. Keep transaction evidence conservative.
+                if versions is None and transaction is None and raw.get('recording') is True:
+                    left, right = instant(raw.get('started_at')), instant(raw.get('finished_at'))
+                    if left < right:
+                        if any(left < end and right > start for start, end in windows):
+                            if isolate_windows:
+                                loaded.unreadable_windows.append((left, right))
+                            else:
+                                loaded.incomplete = True
+                        continue
                 loaded.incomplete = True
                 continue
             if raw.get('owner_uid', uid) != uid or raw.get('data_protection_level') == 'private':
-                loaded.incomplete = True
+                if isolate_windows:
+                    loaded.unreadable_windows.extend(cuts)
+                else:
+                    loaded.incomplete = True
                 continue
             if versions is not None:
                 if any(
@@ -423,13 +501,18 @@ def evidence(uid, rows, *, client=None, budget=None, cards=False, versions=None,
                     ValueError,
                     OverflowError,
                 ):
-                    loaded.incomplete = True
+                    if isolate_windows and versions is None and transaction is None:
+                        loaded.unreadable_windows.extend(cut_windows(near[doc.id].to_dict()))
+                    else:
+                        loaded.incomplete = True
                 else:
                     if lines:
                         loaded[doc.id] = source
                 del near[doc.id]
         if transaction is None and near:
             loaded.incomplete = loaded.retryable = True
+        if memo is not None:
+            memo.finish(found, not overflow and not unavailable(loaded))
         return loaded
     except _READ_ERRORS:
         if transaction is not None:
@@ -445,8 +528,28 @@ def evidence(uid, rows, *, client=None, budget=None, cards=False, versions=None,
         return loaded
 
 
+def for_row(sources, row):
+    """Isolate unreadable recordings without repeating the page's probes for every card."""
+    windows = getattr(sources, 'unreadable_windows', ())
+    if not windows:
+        return sources
+    try:
+        start, end = _row_window(row)
+        if any(left < end and right > start for left, right in windows):
+            return sources
+    except (KeyError, TypeError, ValueError, OverflowError):
+        return sources
+    from copy import copy
+
+    subset = copy(sources)
+    subset.unreadable_windows = []
+    return subset
+
+
 def unavailable(sources):
-    return can_retry(sources) or getattr(sources, 'incomplete', False)
+    return (
+        can_retry(sources) or getattr(sources, 'incomplete', False) or bool(getattr(sources, 'unreadable_windows', ()))
+    )
 
 
 def can_retry(sources):
@@ -505,13 +608,25 @@ def matching_lines(row, sources, *, builder=False):
             continue
         sync.append(dict(start=a, end=b, text=s['text'], segment=s, conversation_id=row['id']))
     sync.sort(key=lambda line: line['start'])
+    # A page may span months. Only compare groups that could reach a timed
+    # sync line even after clock alignment. Keep the entire group when it
+    # intersects, since dropping individual lines would change phrase order.
+    reach = sync_repeats.WINDOW + timedelta(seconds=sync_offset.ANCHOR_REACH)
     covers = {}
     for rid, other in sources.items():
         if rid == row['id'] or rid in (row.get('v3_recording_ids') or ()):
             continue
         for cid, a, b, text in _cut_lines(other):
-            covers.setdefault(cid, []).append(sync_repeats.Cover(a, b, text))
-    for cid, candidates in covers.items():
+            covers.setdefault(cid, []).append((a, b, text))
+    if sync and not builder:
+        start, end = sync[0]['start'], max(line['end'] for line in sync)
+        covers = {
+            cid: lines
+            for cid, lines in covers.items()
+            if any(a - end <= reach and start - b <= reach for a, b, _ in lines)
+        }
+    for cid, lines in covers.items():
+        candidates = [sync_repeats.Cover(a, b, text) for a, b, text in lines]
         # An unplaced line has no trustworthy offset. Require identical words on a nearby cut.
         for segment, (a, b) in unplaced:
             tokens = sync_repeats.Cover(a, b, segment['text']).tokens

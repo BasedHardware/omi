@@ -12,7 +12,7 @@ import pytest
 
 from database import conversations, home_feed, review_store
 from database._client import get_firestore_client
-from database.batch_pipeline_privacy import BatchPrivacyBlocked
+from database.batch_pipeline_privacy import BatchPrivacyBlocked, privacy_owner_key
 from database.batch_pipeline_store import FirestoreStore
 from database import conversations_v3 as builder
 from routers import held_local_replay as routes
@@ -128,8 +128,12 @@ def test_rejoin_control_and_lost_response(held, level):
     commit, target, tombstone, job, hold, invalidations = held
     uid = target.parent.parent.id
     job.update({'projection_binding': {'record_origin': True, 'owner_id': uid}, 'conversation_id': target.id})
-    target.update({'data_protection_level': level})
+    target.update({'data_protection_level': level, 'home_hidden_reason': None})
+    token = get_firestore_client().collection('batch_pipeline_privacy').document(privacy_owner_key(uid))
+    before = token.get()
+    assert before.get('memo_token')
     assert commit(explicit=False).outcome == 'committed'
+    assert token.get().update_time == before.update_time
     saved = target.get()
     row = saved.to_dict()
     assert row['home_list_visible'] and not row['recording']

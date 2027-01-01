@@ -22,8 +22,16 @@ from database._client import get_firestore_client
 from config import listen_merge_drain
 from config.record_wal_duplicate import MERGE_PLAN_FIELD
 from database.record_wal_merge import plan_retention, RetainedMergeDeferred
-from database import legal_holds, listen_audio_writers as writers, raw_live_routes
-from database.conversation_merge_policy import TARGET_JOB, UploadPending, source_has_merge_receipt
+from database import (
+    conversation_tombstones,
+    recording_cuts,
+    legal_holds,
+    listen_audio_writers as writers,
+    merge_cleanup,
+    raw_live_routes,
+)
+from database.conversation_merge_policy import TARGET_JOB, UploadPending, source_has_merge_receipt, unsafe_speech
+from database.go_conversation_purge import GO_SESSION_BINDING, follow_merge
 from utils.conversations import terminal_settled
 
 COLLECTION = 'conversation_finalization_jobs'
@@ -80,6 +88,127 @@ def merged_away(uid: str, conversation_id: str, *, firestore_client: Any = None)
     return merged and not tombstone.get(timeout=10).exists
 
 
+MERGE_COPIES = 'sync_bridge_copy_versions'
+_COPY_FIELDS = [
+    'deleted',
+    'sync_merged_into',
+    'sync_content_revision',
+    'sync_bridge_cleaned_revision',
+    'sync_bridge_audio_target',
+    GO_SESSION_BINDING,
+    'merge_job_id',
+    'transcript_corrections_moved_to',
+    'smart_merge.role',
+]
+
+
+def bridge_copy_versions(
+    conversations, transaction, sources, retained, *, handoff=None
+) -> dict[str, dict[str, datetime]] | None:
+    """Pin each copy and, at transfer, collect only the redirects this source owns."""
+    copies: dict[str, dict[str, datetime]] = {}
+    for cid, source in sources.items():
+        if cid in retained:
+            # WAL publication validates and moves this entire lineage instead of erasing it.
+            continue
+        try:
+            donors = conversation_tombstones.source_list(source.get('sync_merged_from'))
+        except conversation_tombstones.ConversationDeleteTargetChanged:
+            return None
+        lineage = {}
+        for donor_id in dict.fromkeys(donors):
+            snapshot = conversations.document(donor_id).get(transaction=transaction, field_paths=_COPY_FIELDS)
+            donor = snapshot.to_dict() or {}
+            revision = donor.get('sync_content_revision')
+            # A manual merge copied this Go recording itself. delete_document keeps
+            # a redirect with the transfer markers but no automatic bridge receipt.
+            manual = (
+                donor.get(GO_SESSION_BINDING)
+                and donor.get('merge_job_id')
+                and donor['merge_job_id'] == source.get(TARGET_JOB)
+                and donor.get('transcript_corrections_moved_to') == cid
+                and donor.get('sync_merged_into') == cid
+                and not donor.get('smart_merge')
+                and 'sync_bridge_cleaned_revision' not in donor
+                and 'sync_bridge_audio_target' not in donor
+            )
+            copied = (
+                type(donor.get('sync_bridge_cleaned_revision')) is int
+                and donor['sync_bridge_cleaned_revision'] == revision
+                and donor.get('sync_bridge_audio_target') == cid
+            )
+            if (
+                not donor.get('deleted')
+                or type(revision) is not int
+                or revision <= 0
+                or not (manual or copied)
+                or snapshot.update_time is None
+            ):
+                return None
+            lineage[donor_id] = donor
+            # A late append can clear and restore the same target at the same content revision.
+            copies.setdefault(cid, {})[donor_id] = snapshot.update_time
+        for donor_id, donor in lineage.items():
+            try:
+                end, _ = follow_merge(donor_id, donor, lambda key: lineage.get(key, {}), stop=cid)
+            except conversation_tombstones.MergeDepthExceeded:
+                return None
+            if end != cid:
+                return None
+            if handoff is not None:
+                if (
+                    conversations.parent.collection('deleted_conversations')
+                    .document(donor_id)
+                    .get(transaction=transaction)
+                    .exists
+                ):
+                    return None
+                handoff[donor_id] = donor
+    return copies
+
+
+def recordings_intact(owner, transaction, rows, expected_claims=None):
+    """Bind the backing documents and their markers to the same commit as admission or transfer."""
+    recordings = {}
+    for cid, row in rows.items():
+        ids = row.get('v3_recording_ids') or []
+        if not isinstance(ids, list) or bool(ids) != bool(row.get('v3_derived')):
+            return False
+        for rid in ids:
+            if not isinstance(rid, str) or not rid or '/' in rid or rid in rows:
+                return False
+            if rid not in recordings:
+                ref = owner.collection('conversations').document(rid)
+                recording = ref.get(transaction=transaction).to_dict() or {}
+                if (
+                    recording.get('recording') is not True
+                    or recording.get('id', rid) != rid
+                    or recording.get('owner_uid', owner.id) != owner.id
+                    or any(
+                        recording.get(k)
+                        for k in (
+                            'deleted',
+                            'is_locked',
+                            'v3_pending',
+                            'v3_audio_erased',
+                            'v3_audio_purge_pending',
+                            'v3_claims_transferred_to',
+                        )
+                    )
+                    or recording_cuts.shows_deletion(recording)
+                    or owner.collection('deleted_conversations').document(rid).get(transaction=transaction).exists
+                ):
+                    return False
+                if expected_claims is not None and recording.get('claims') != expected_claims.get(rid):
+                    return False
+                recordings[rid] = recording
+            if not any(
+                isinstance(c, dict) and c.get('conversation_id') == cid for c in recordings[rid].get('claims') or []
+            ):
+                return False
+    return expected_claims is None or recordings.keys() == expected_claims.keys()
+
+
 def admit(uid: str, conversation_ids: list[str], reprocess: bool, *, firestore_client: Any = None) -> dict | None:
     if not 2 <= len(conversation_ids) <= 100 or len(set(conversation_ids)) != len(conversation_ids):
         raise ValueError('merge requires 2 to 100 distinct sources')
@@ -97,12 +226,15 @@ def admit(uid: str, conversation_ids: list[str], reprocess: bool, *, firestore_c
             marker_exists=deleting.exists, raw_status=(deleting.to_dict() or {}).get('wipe_status')
         ) or any(
             not python_owns_finalization(row)
+            or row.get('id', cid) != cid
+            or row.get('owner_uid', uid) != uid
             or row.get('status') != 'completed'
             or row.get('deleted')
             or row.get('is_locked')
             or row.get('merge_job_id')
+            or unsafe_speech(row)
             or source_has_merge_receipt(row)
-            for row in rows
+            for cid, row in zip(conversation_ids, rows)
         ):
             return None
         tombstones = [
@@ -111,7 +243,13 @@ def admit(uid: str, conversation_ids: list[str], reprocess: bool, *, firestore_c
         ]
         if any(doc.exists for doc in tombstones):
             return None
-        retained = plan_retention(dict(zip(conversation_ids, rows)))
+        inputs = dict(zip(conversation_ids, rows))
+        if not recordings_intact(refs[0].parent.parent, transaction, inputs):
+            return None
+        retained = plan_retention(inputs)
+        bridge_copies = bridge_copy_versions(refs[0].parent, transaction, inputs, retained)
+        if bridge_copies is None:
+            return None
         now = _now()
         job: dict[str, Any] = dict(
             kind=KIND,
@@ -134,6 +272,8 @@ def admit(uid: str, conversation_ids: list[str], reprocess: bool, *, firestore_c
             job[writers.REVISIONS] = {ref.id: row.get(writers.REVISION, 0) for ref, row in zip(refs, rows)}
         if retained:
             job[MERGE_PLAN_FIELD] = retained
+        if bridge_copies:
+            job[MERGE_COPIES] = bridge_copies
         stage_queue_rows(transaction, 'conversation_finalization', 'in')
         transaction.create(job_ref, job)
         for ref in refs:
@@ -226,6 +366,7 @@ def renew(job_id: str, epoch: int, *, phase: str | None = None, firestore_client
                     or data.get('status') != 'merging'
                     or data.get('deleted')
                     or data.get('is_locked')
+                    or unsafe_speech(data)
                     for data in sources
                 )
             ):
@@ -255,6 +396,8 @@ class CleanupClaim:
 
     def check(self, client, tx, uid, cid, source):
         job = client.collection(COLLECTION).document(self.job_id).get(transaction=tx).to_dict() or {}
+        if unsafe_speech(source, transferred_to=self.target):
+            raise conversation_tombstones.CleanupRefused("refused_claims")
         if (
             not owned(job, self.epoch, _now())
             or job.get('phase') != 'source_cleanup'
@@ -318,6 +461,10 @@ def finish(job_id: str, epoch: int, *, firestore_client: Any = None) -> bool:
         row = ref.get(transaction=transaction).to_dict() or {}
         if not owned(row, epoch, _now()):
             return False
+        if row.get('phase') == 'source_cleanup' and row.get('attempt_count', 0) >= 5:
+            state, result = merge_cleanup.destination(client, transaction, row['uid'], row['merge_target_id'])
+            if state != 'live' or result != row['merge_target_id']:
+                return False
         now = _now()
         stage_queue_rows(transaction, 'conversation_finalization', 'done', accepted_at=row.get('created_at'))
         transaction.update(
@@ -334,7 +481,9 @@ def finish(job_id: str, epoch: int, *, firestore_client: Any = None) -> bool:
     return commit(client.transaction())
 
 
-def begin_recovery(job_id: str, *, owner_epoch: int | None = None, firestore_client: Any = None) -> dict | None:
+def begin_recovery(
+    job_id: str, *, owner_epoch: int | None = None, firestore_client: Any = None, reason='error'
+) -> dict | None:
     client = client_for(firestore_client)
     ref = client.collection(COLLECTION).document(job_id)
 
@@ -348,14 +497,23 @@ def begin_recovery(job_id: str, *, owner_epoch: int | None = None, firestore_cli
             ):
                 return row | {'account_pending_deletion': True}
         now = _now()
-        if row.get('kind') != KIND or row.get('status') not in {'queued', 'leased'}:
+        if row.get('kind') != KIND:
             return None
         due = row.get('reconcile_after_at')
         expired = isinstance(due, datetime) and due <= now
+        if row.get('status') == merge_cleanup.OWED and expired and owner_epoch is None:
+            if row.get('phase') == 'source_cleanup' and not row.get(merge_cleanup.DELETED):
+                return merge_cleanup.reserve(client, transaction, ref, row, now, row['cleanup_reason'])
+            return None
+        if row.get('status') not in {'queued', 'leased'}:
+            return None
         if not (expired if owner_epoch is None else owned(row, owner_epoch, now)):
             return None
         if row.get('phase') == 'source_cleanup':
             if int(row.get('attempt_count') or 0) >= 5:
+                # Only claim() consumes an attempt. Never infer a fifth delivery from a queued row.
+                if row.get('status') == 'leased':
+                    return merge_cleanup.reserve(client, transaction, ref, row, now, reason)
                 transaction.update(
                     ref,
                     dict(
@@ -488,7 +646,6 @@ def finish_recovery(
     False without the lease, or if the merged ID was deleted and the job doesn't say yet what that means for its
     sources. They then stay claimed, and the next sweep decides with that mark.
     """
-    from database import conversation_tombstones
 
     client = client_for(firestore_client)
     ref = client.collection(COLLECTION).document(job_id)
@@ -630,7 +787,6 @@ def leftovers_named_by(job: dict, *, firestore_client: Any = None) -> str | None
     undone, and it has erased this sound already. The mark stays for good, so a copy that landed after the erasure
     would otherwise be kept for good too. Any other mark may be another recording's.
     """
-    from database import conversation_tombstones
 
     client = client_for(firestore_client)
     uid, target = job['uid'], job['merge_target_id']

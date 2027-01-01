@@ -5557,5 +5557,17 @@
     "batteryFirstChargeFullValue": "حوالي 45–60 دقيقة",
     "batteryFirstChargeUnplugTip": "أثناء الشحن، قد تبقى القراءة مخفية حتى تفصل Omi عن الشاحن لفترة وجيزة.",
     "useLocationInChat": "استخدام الموقع في الدردشة",
-    "useLocationInChatDesc": "شارك موقعك مع دردشة Omi والبحث على الويب للحصول على إجابات محلية مثل الطقس والأماكن القريبة."
+    "useLocationInChatDesc": "شارك موقعك مع دردشة Omi والبحث على الويب للحصول على إجابات محلية مثل الطقس والأماكن القريبة.",
+    "pairingTurnBluetoothOn": "تشغيل البلوتوث",
+    "pairingAndroidBluetoothOff": "البلوتوث متوقف. شغّله للعثور على جهاز Omi.",
+    "pairingBluetoothWaiting": "سيبدأ Omi البحث بمجرد جاهزية البلوتوث.",
+    "pairingBluetoothUnavailable": "تحقّق من إعدادات البلوتوث في هاتفك وحاول مرة أخرى.",
+    "pairingNearbyDevices": "السماح بالأجهزة القريبة",
+    "pairingNearbyReason": "يحتاج Omi هذا الإذن للعثور على جهازك القابل للارتداء والاتصال به.",
+    "pairingLocationReason": "يحتاج هذا الإصدار من أندرويد الوصول إلى الموقع للعثور على جهاز Omi.",
+    "pairingNearbySettings": "في الإعدادات، انقر على الأذونات واسمح بالأجهزة القريبة لتطبيق Omi.",
+    "pairingLocationSettings": "في الإعدادات، انقر على الأذونات واسمح بالموقع لتطبيق Omi أثناء استخدام التطبيق.",
+    "pairingBluetoothOffTitle": "تشغيل البلوتوث",
+    "pairingBluetoothWaitingTitle": "في انتظار البلوتوث",
+    "pairingBluetoothUnavailableTitle": "البلوتوث غير متوفر"
 }

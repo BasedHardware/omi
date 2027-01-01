@@ -304,6 +304,7 @@ func (s SessionWriter) recordFields(owner string, stored, planned map[string]any
 		fields["home_list_transcript_source_version"] = nil
 	}
 	fields[clientProcessingField] = docstore.DeleteField
+	omitUnchangedAuthority(fields, stored)
 	return fields, nil
 }
 

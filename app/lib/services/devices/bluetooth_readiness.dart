@@ -88,7 +88,9 @@ class BluetoothReadiness extends ChangeNotifier {
         'off' => BluetoothAdapterState.off,
         'unauthorized' => BluetoothAdapterState.unauthorized,
         'unsupported' => BluetoothAdapterState.unsupported,
-        'resetting' => BluetoothAdapterState.resetting,
+        // Android's bridge reports both power transitions as resetting.
+        'turning_on' || 'turning_off' || 'resetting' => BluetoothAdapterState.resetting,
+        'unavailable' => BluetoothAdapterState.unknown,
         _ => BluetoothAdapterState.unknown,
       };
 
@@ -101,13 +103,15 @@ class BluetoothReadiness extends ChangeNotifier {
   /// means "no device authorized yet", which only the accessory picker fixes: it publishes no
   /// "Open Settings" guidance. Bluetooth switched off still does. A central still being created reads
   /// `unknown`: the check waits up to [_accessoryCentralWait] for its first state before giving up.
-  Future<bool> ensureReady(BluetoothUse use) async {
+  Future<bool> ensureReady(BluetoothUse use, {bool showGuidance = true}) async {
+    // Android pairing owns its inline recovery. A global prompt would cover the card.
+    final guidanceUse = showGuidance ? use : null;
     try {
       final accessorySetup = await _accessorySetupActive();
       if (!accessorySetup) {
         final permissionState = await (_permissionState?.call(use) ?? _currentPermissionState(use));
         if (permissionState != null) {
-          _applyState(permissionState, use: use);
+          _applyState(permissionState, use: guidanceUse);
           return false;
         }
       }
@@ -117,12 +121,12 @@ class BluetoothReadiness extends ChangeNotifier {
         _applyState(next);
         return false;
       }
-      _applyState(next, use: use);
+      _applyState(next, use: guidanceUse);
       return _state == BluetoothAdapterState.on;
     } catch (error, stackTrace) {
       Logger.warning('Bluetooth readiness check failed: $error');
       Logger.debug('$stackTrace');
-      _applyState(BluetoothAdapterState.unknown, use: use);
+      _applyState(BluetoothAdapterState.unknown, use: guidanceUse);
       return false;
     }
   }
@@ -158,6 +162,7 @@ class BluetoothReadiness extends ChangeNotifier {
     return connectGranted && scanGranted ? null : BluetoothAdapterState.unauthorized;
   }
 
+  /// An explicit tap may always request again, even after dismissing automatic guidance.
   /// Android opens the platform enable prompt. iOS reports false; its dialog
   /// explains that the user must switch Bluetooth on outside the app.
   Future<bool> requestEnable(BluetoothUse use) async {

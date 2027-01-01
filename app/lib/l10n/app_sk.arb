@@ -5557,5 +5557,17 @@
     "batteryFirstChargeFullValue": "Asi 45–60 minút",
     "batteryFirstChargeUnplugTip": "Počas nabíjania môže odčítanie zostať skryté, kým Omi na chvíľu neodoberiete z nabíjačky.",
     "useLocationInChat": "Používať polohu v chate",
-    "useLocationInChatDesc": "Zdieľajte svoju polohu s chatom Omi a vyhľadávaním na webe, aby ste získavali lokálne odpovede, napríklad počasie a okolité miesta."
+    "useLocationInChatDesc": "Zdieľajte svoju polohu s chatom Omi a vyhľadávaním na webe, aby ste získavali lokálne odpovede, napríklad počasie a okolité miesta.",
+    "pairingTurnBluetoothOn": "Zapnúť Bluetooth",
+    "pairingAndroidBluetoothOff": "Bluetooth je vypnutý. Zapnite ho, aby ste mohli nájsť svoje Omi.",
+    "pairingBluetoothWaiting": "Omi začne vyhľadávať, hneď ako bude Bluetooth pripravený.",
+    "pairingBluetoothUnavailable": "Skontrolujte nastavenia Bluetooth v telefóne a skúste to znova.",
+    "pairingNearbyDevices": "Povoliť zariadenia v okolí",
+    "pairingNearbyReason": "Omi potrebuje toto povolenie na vyhľadanie vášho nositeľného zariadenia a pripojenie k nemu.",
+    "pairingLocationReason": "Táto verzia Androidu vyžaduje prístup k polohe na nájdenie vášho Omi.",
+    "pairingNearbySettings": "V Nastaveniach klepnite na Povolenia a povoľte aplikácii Omi prístup k zariadeniam v okolí.",
+    "pairingLocationSettings": "V Nastaveniach klepnite na Povolenia a povoľte aplikácii Omi prístup k polohe počas používania aplikácie.",
+    "pairingBluetoothOffTitle": "Zapnúť Bluetooth",
+    "pairingBluetoothWaitingTitle": "Čakanie na Bluetooth",
+    "pairingBluetoothUnavailableTitle": "Bluetooth nedostupný"
 }

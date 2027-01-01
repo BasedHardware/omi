@@ -81,6 +81,8 @@ func actionTokens(t *testing.T, id string, v any) any {
 	for path, doc := range asObject(v) {
 		var key string
 		switch {
+		case strings.HasPrefix(path, "batch_pipeline_privacy/"):
+			key = "memo_token"
 		case strings.Contains(path, "/conversations/"):
 			key = "home_source_version"
 		case strings.HasPrefix(path, "conversation_search_index_jobs/"):

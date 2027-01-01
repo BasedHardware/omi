@@ -1738,23 +1738,33 @@ def resolve_transcription_allowance(
             if subscription is None or (not enforce and not subscription):
                 facts = Facts(now, active=False)
             else:
-                renewal = None
-                if enforce and subscription.plan == PlanType.basic:
-                    renewal = _renewing_plan(uid, stored_subscription, now, firestore_client)
-                    if renewal is not None:
-                        subscription = renewal
                 limit = transcription_allowance_seconds(subscription.plan)
-                if not enforce:
+                lookup = usage is _UNRESOLVED
+                if not enforce and limit is not None and lookup:
+                    usage = (
+                        get_monthly_usage_for_subscription(uid, ready_only=True)
+                        if ready_usage_only
+                        else get_monthly_usage_for_subscription(uid)
+                    )
+                renewal = None
+                if subscription.plan == PlanType.basic:
+                    # Batch has no upload header. At Basic exhaustion, check the same
+                    # percentage cohort as pairing, before spending support credit.
+                    used = None if enforce else _usage_seconds(usage)
+                    if enforce or (
+                        used is not None
+                        and limit is not None
+                        and used >= limit
+                        and cloud_admission_upload_scope(uid, phone_first=True) == 'percent'
+                    ):
+                        renewal = _renewing_plan(uid, stored_subscription, now, firestore_client)
+                        if renewal is not None:
+                            subscription = renewal
+                            limit = transcription_allowance_seconds(subscription.plan)
+                if not enforce and renewal is None:
                     if limit is None:
                         result = TranscriptionAllowance('managed', None, 'plan_unlimited', limit_seconds=None)
                     else:
-                        lookup = usage is _UNRESOLVED
-                        if lookup:
-                            usage = (
-                                get_monthly_usage_for_subscription(uid, ready_only=True)
-                                if ready_usage_only
-                                else get_monthly_usage_for_subscription(uid)
-                            )
                         result = (
                             _closed('allowance_unavailable', limit_seconds=limit)
                             if lookup and ready_usage_only and usage is None

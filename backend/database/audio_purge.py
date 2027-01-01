@@ -18,7 +18,7 @@ from prometheus_client import Counter
 from config.conversations_v3 import released_audio_purge_paused
 from database import archive_links, conversation_tombstones, legal_holds as holds, session_audio_purge_jobs as jobs
 from database._client import get_firestore_client
-from database.merged_sources import listed_by_a_living
+from database import merged_sources
 from database.privacy_check_metrics import ORIGINAL_DECISIONS
 
 logger = logging.getLogger(__name__)
@@ -65,7 +65,7 @@ def _shared(metadata, conversation_id, *, finished=False):
     return any(link != conversation_id for link in [*links, owner or conversation_id])
 
 
-def _names(metadata):
+def original_names(metadata):
     """Every conversation an original names: where it was sent and where its words went. None if that cannot be read."""
     raw, owner = metadata.get('conversation_ids'), metadata.get('conversation_id')
     try:
@@ -78,6 +78,9 @@ def _names(metadata):
     if owner in (None, '', 'unknown') or owner == 'multiple' and len(links) > 1:
         return names  # Not a conversation: none was known, or the list has them all.
     return names | {owner}
+
+
+_names = original_names
 
 
 def _uncertain(blob, metadata, names):
@@ -121,12 +124,40 @@ class _ReviewBudget:
             raise _ReviewLimit('shared review limit')
 
 
-def _recording_needed(client, uid, name, mark, charge, multiple, ancestry, *, besides=None):
+def recording_needed(
+    client,
+    uid,
+    name,
+    mark,
+    charge=None,
+    multiple=False,
+    ancestry=frozenset(),
+    *,
+    besides=None,
+    tx=None,
+    current=None,
+    cleanup=None,
+    into=None,
+    check_listings=True,
+):
     ref = client.collection('users').document(uid).collection('conversations').document(name)
-    current = ref.get(field_paths=['recording', 'claims'], **_LOOKUP)
+    limits = _LOOKUP if tx is None else {}
+    if current is None:
+        current = ref.get(field_paths=['recording', 'claims'], transaction=tx, **limits)
     row = current.to_dict() or {}
-    # A current listing also protects a source with an ordinary or older deletion mark.
-    if listed_by_a_living(client, uid, name, besides or name, charge=charge, **_LOOKUP):
+    # Only the released recording itself can disregard a stale card list. Donors and older marks
+    # still require the listing proof. An active merge always fences cleanup.
+    released = (mark or {}).get('recording_purge') and row.get('recording') and name == (besides or name)
+    if check_listings and released and cleanup is None and not row.get('claims'):
+        if charge:
+            charge(3)
+        if merged_sources.recording_in_merge(client, uid, name, tx, **limits):
+            return True
+    elif check_listings and merged_sources.listed_by_a_living(
+        client, uid, name, besides or name, tx, charge=charge, cleanup=cleanup, into=into, **limits
+    ):
+        if cleanup is not None:
+            raise conversation_tombstones.CleanupRefused('refused_listing')
         return True
     if mark is None:
         # A redirect may never have had a deletion mark. Its row must still be there to prove its claims.
@@ -144,13 +175,26 @@ def _recording_needed(client, uid, name, mark, charge, multiple, ancestry, *, be
     if len(claimants) > 64:
         return True
     return any(
-        _is_needed_by(uid, None, cid, charge=charge, multiple=multiple, ancestry=ancestry | {name})
+        _is_needed_by(
+            uid, None, cid, charge=charge, multiple=multiple, ancestry=ancestry | {name}, tx=tx, client=client
+        )
         for cid in claimants - {name}
     )
 
 
 def _is_needed_by(
-    uid, deleting, name, *, charge=None, multiple=False, ancestry=frozenset(), recorded=None, source_of=None
+    uid,
+    deleting,
+    name,
+    *,
+    charge=None,
+    multiple=False,
+    ancestry=frozenset(),
+    recorded=None,
+    step_claimants=None,
+    source_of=None,
+    tx=None,
+    client=None,
 ):
     """Whether the words of this conversation are still somewhere, or nobody can say. A merged one is where they went.
 
@@ -159,17 +203,47 @@ def _is_needed_by(
     before marks said who is trusted only for ``deleting``, the one of this very delete, and after the merges.
 
     A source that no living conversation listed when it was erased with another is needed again once one does."""
-    client = get_firestore_client()
+    client = client or get_firestore_client()
+    lookup = dict(_LOOKUP, transaction=tx)
     marks = client.collection('users').document(uid).collection(conversation_tombstones.COLLECTION)
     source_name = name
     steps, seen = dict(recorded or {}), set()
+    histories = dict(step_claimants or {})
+    incomplete_history = False
+
+    def other_mark_needed(source, mark, following):
+        # Neither destination supersedes the other. A row redirect can also skip this mark.
+        if not mark or 'sync_merged_into' not in mark or conversation_tombstones.ERASED_WITH not in mark:
+            return False
+        if source in ancestry:
+            return True
+        for other in (mark['sync_merged_into'], mark[conversation_tombstones.ERASED_WITH]):
+            if not isinstance(other, str) or not other or '/' in other:
+                return True
+            if other != following and _is_needed_by(
+                uid,
+                None,
+                other,
+                charge=charge,
+                multiple=multiple,
+                ancestry=ancestry | {source},
+                recorded=steps,
+                step_claimants=histories,
+                tx=tx,
+                client=client,
+            ):
+                return True
+        return False
+
     redirects = {}
     try:
         for _ in range(8):
             if charge:
                 charge(14)  # Record, mark, recording and the manual merge query.
             hops = {}
-            name, state = archive_links.resolve(client, uid, name, edges=hops, charge=charge, manual=False, **_LOOKUP)
+            name, state = archive_links.resolve(
+                client, uid, name, tx, edges=hops, charge=charge, manual=False, **_LOOKUP
+            )
             if any(steps.get(source, target) != target for source, target in hops.items()):
                 return True
             if state == 'live' and charge:
@@ -185,19 +259,30 @@ def _is_needed_by(
                 besides = source_of if source == deleting and source_of else source
                 if charge:
                     charge(3)  # Mark, current claims and the skipped record.
-                mark = marks.document(source).get(**_LOOKUP).to_dict()
-                if _recording_needed(client, uid, source, mark, charge, multiple, ancestry, besides=besides):
+                mark = marks.document(source).get(**lookup).to_dict()
+                if recording_needed(client, uid, source, mark, charge, multiple, ancestry, tx=tx, besides=besides):
                     return True
-                skipped = jobs.originals_ref(client, uid, source).get(**_LOOKUP).to_dict() or {}
+                if other_mark_needed(source, mark, target):
+                    return True
+                skipped = jobs.originals_ref(client, uid, source).get(**lookup).to_dict() or {}
                 if skipped.get('original_conflict') or source in ancestry or len(ancestry) >= 8:
                     return True
                 saved = skipped.get('original_steps', {})
                 for other in {skipped.get('original_merged_into'), saved.get(source)} - {None, target}:
                     if _is_needed_by(
-                        uid, None, other, charge=charge, multiple=multiple, ancestry=ancestry | {source}, recorded=saved
+                        uid,
+                        None,
+                        other,
+                        charge=charge,
+                        multiple=multiple,
+                        ancestry=ancestry | {source},
+                        recorded=saved,
+                        step_claimants=skipped.get('original_step_claimants'),
+                        tx=tx,
+                        client=client,
                     ):
                         return True
-            record = jobs.originals_ref(client, uid, name).get(**_LOOKUP).to_dict() or {}
+            record = jobs.originals_ref(client, uid, name).get(**lookup).to_dict() or {}
             seen.add(name)
             if record.get('original_conflict'):
                 return True
@@ -207,35 +292,55 @@ def _is_needed_by(
                     or steps.setdefault(source, destination) != destination
                 ):
                     return True
+                if source in record.get('original_step_claimants', {}):
+                    claims = record['original_step_claimants'][source]
+                    histories[source] = sorted(set(histories.get(source, ())) | set(claims))
             into = record.get('original_merged_into') or steps.get(name)
             if into == name or (name in steps and steps[name] != into):
                 return True
             if state != 'deleted':
-                target = archive_links.manual_target(client, uid, name, None, sure=True, **_LOOKUP)
+                target = archive_links.manual_target(client, uid, name, tx, sure=True, **_LOOKUP)
                 if target and into and target != into:
                     return True
                 if not target and not into:
                     if len(seen) > 1:
                         ORIGINAL_DECISIONS.labels('unknown_destination').inc()
                     return True
+                if charge:
+                    charge(1)
+                # An absent claim history cannot prove that the source was unclaimed.
+                if 'original_claimants' not in record and name not in histories:
+                    ORIGINAL_DECISIONS.labels('missing_claimants').inc()
+                    # Follow the destination for living-owner diagnostics only.
+                    incomplete_history = True
+                claims = set(record.get('original_claimants', ())) | set(histories.get(name, ()))
+                history = {'recording_claimants': sorted(claims)}
+                if recording_needed(client, uid, name, history, charge, multiple, ancestry, tx=tx):
+                    return True
                 name = target or into
                 continue
-            mark = marks.document(name).get(**_LOOKUP).to_dict() or {}
-            if _recording_needed(client, uid, name, mark, charge, multiple, ancestry):
+            mark = marks.document(name).get(**lookup).to_dict() or {}
+            if recording_needed(client, uid, name, mark, charge, multiple, ancestry, tx=tx):
                 return True
             taker = mark.get(conversation_tombstones.ERASED_WITH)
             target = mark.get('sync_merged_into') or taker
+            if other_mark_needed(name, mark, target):
+                return True
             if not target:
                 had_card = not mark.get('kept_by_merge') and (mark.get('created_at') or mark.get('started_at'))
-                if not into and had_card and conversation_tombstones.ERASES_VOICE_SAMPLES in mark:
-                    return False
-                target = archive_links.manual_target(client, uid, name, None, sure=True, **_LOOKUP)
+                if not into and (
+                    mark.get('recording_purge') is True
+                    or had_card
+                    and conversation_tombstones.ERASES_VOICE_SAMPLES in mark
+                ):
+                    return incomplete_history
+                target = archive_links.manual_target(client, uid, name, tx, sure=True, **_LOOKUP)
                 if not target and into:
                     target = into
                 if not target:
                     since = mark.get('deleted_at')
                     older = isinstance(since, datetime) and since <= _MARKS_SAY_WHO
-                    return not (had_card and older and name == deleting)
+                    return incomplete_history or not (had_card and older and name == deleting)
             # A donor went to its taker first. The taker's next step must agree with the recorded merge.
             if into and target != into and (target != taker or steps.setdefault(taker, into) != into):
                 return True
@@ -306,10 +411,19 @@ def _original_page(bucket, prefix, uid, tokens, following):
         prefix=directory, versions=True, page_size=_REVIEW_FILES, page_token=tokens.get(prefix), **_LOOKUP
     )
     if isinstance(files, list):  # Local storage.
-        start = int(tokens.get(prefix, 0))
-        end = start + _REVIEW_FILES
-        following[prefix] = str(end) if len(files) > end else None
-        return files[start:end]
+        # Path-component order differs from object-name order for nested keys.
+        files.sort(key=lambda blob: blob.name)
+        # R2 parses the prefix token as an integer. Use a separate key so either version can
+        # restart this prefix safely on a version change, even after earlier objects disappear.
+        cursor = f'local:{prefix}'
+        after = tokens.get(cursor)
+        if after:
+            files = [blob for blob in files if blob.name > after]
+        if len(files) > _REVIEW_FILES:
+            following[cursor] = files[_REVIEW_FILES - 1].name
+        else:
+            following[prefix] = None
+        return files[:_REVIEW_FILES]
     page = list(next(files.pages, ()))
     following[prefix] = files.next_page_token
     return page
@@ -341,7 +455,7 @@ def delete_linked_originals(
     if review is not None:
         tokens = next(iter(review.values())).to_dict().get('shared_tokens', {})
         review = {cid: row for cid, row in review.items() if row.to_dict().get('shared_tokens', {}) == tokens}
-    follow = review is not None or replay or (owner_delete and archive_links.cleanup_enabled())
+    follow = review is not None or replay or bool(source_of) or owner_delete
     checked = shared = unread = False
     paths = None
     left = review
@@ -349,9 +463,14 @@ def delete_linked_originals(
         left = _left_before(uid) if follow and archive_links.cleanup_enabled() and not source_of else {}
     pending = left is None
     left = left or {}
+    if replay:
+        # Only the dispatcher may settle its own generation.
+        left.pop(conversation_id, None)
     kept = set()
     charge = _ReviewBudget() if review is not None else None
-    ask = functools.partial(_is_needed_by, uid, None if paused else conversation_id)
+    # A recording sweep carries its recording id, never an exception for a pre-attribution owner mark.
+    deleting = None if paused or (source_of and not owner_delete) else conversation_id
+    ask = functools.partial(_is_needed_by, uid, deleting)
     needs = _Needs(functools.partial(ask, charge=charge), until=charge.until) if charge else _Needs(ask)
     uncertain = set()
     doubtful = []
@@ -375,7 +494,7 @@ def delete_linked_originals(
                 or isinstance(links, list)
                 and conversation_id in links
             )
-            names = _names(metadata) if follow else None
+            names = original_names(metadata) if follow else None
             unread |= names is None
             if names is not None:
                 own = own or conversation_id in names
@@ -416,7 +535,10 @@ def delete_linked_originals(
                     if delete_generation(blob, defer_rejected=True) is not False:
                         continue
                 except Exception:
-                    if not replay and review is None:
+                    if review is not None:
+                        for row in left.values():
+                            jobs.advance_shared(row, tokens, kept=True, failed=True)
+                    elif not replay:
                         jobs.owe_originals(uid, conversation_id, 'open')
                     raise
             else:
@@ -637,3 +759,27 @@ def reconcile(storage_client, buckets, *, firestore_client=None):
             holds.settle_stuck_remote_erasure(uid, kind=holds.AUDIO_GATE_KIND, token=token, firestore_client=client)
         except Exception as error:
             logger.error('event=audio_gate_recovery_failed error_type=%s', type(error).__name__)
+
+
+def delete_controlled_generation(client, uid, token, blob, item, fence):
+    """No retries or legacy replay. An unanswered call pins the account gate."""
+    generation, meta = item['generation'], item['metageneration']
+    _check_target(uid, blob.name, generation, meta)
+    if (blob.bucket.name, blob.name, int(blob.generation)) != (item['bucket'], item['path'], generation):
+        raise ValueError('controlled audio scope changed')
+    # This gate has no audio_recover_at. Never hand the legacy replay worker
+    # a target it could erase after stop or expiry.
+    owner = dict(kind=holds.AUDIO_GATE_KIND, token=token, firestore_client=client, unit='controlled', target='receipt')
+    acknowledgement = holds.begin_controlled_erasure(client, uid, token)
+    try:
+        fence()
+    except BaseException:
+        holds.mark_remote_erasure(uid, **owner, inflight=False)
+        raise
+    try:
+        _delete(blob, generation, meta)
+    except BaseException as error:
+        if holds.remote_outcome_known(error):
+            holds.mark_remote_erasure(uid, **owner, inflight=False)
+        raise
+    return acknowledgement

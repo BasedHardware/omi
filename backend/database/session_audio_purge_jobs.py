@@ -76,6 +76,17 @@ def _delete_ref(client: Any, uid: str, conversation_id: str) -> Any:
     return _ref(client, hashlib.sha256(f'delete\x00{uid}\x00{conversation_id}'.encode()).hexdigest()[:40])
 
 
+def delayed_delete_exists(tx, client, uid, cid):
+    """Controlled claims cannot inherit an older dispatcher's prefix authority."""
+    # Random upload jobs and merged passes can name this root under another key.
+    query = client.collection(SESSION_AUDIO_COLLECTION).where(filter=firestore.FieldFilter('uid', '==', uid))
+    for index, snapshot in enumerate(query.limit(51).stream(transaction=tx)):
+        row = snapshot.to_dict()
+        if index == 50 or (row.get('cut') or {}).get('cid') == cid or cid in row.get('conversation_ids', ()):
+            return True
+    return _delete_ref(client, uid, cid).get(transaction=tx).exists
+
+
 def guard_source_passes(tx, client, uid, owner, sources):
     """Move an existing parent pass onto the source clock in the same commit as its obligation."""
     ref = _delete_ref(client, uid, owner)
@@ -199,7 +210,7 @@ def retire(job: str) -> None:
     run_transactional(client, firestore.transactional(lambda transaction: transaction.delete(ref)), transient=True)
 
 
-def _erasable(client: Any, uid: str, conversation_id: str, deleted_id: str) -> bool | None:
+def _erasable(client: Any, uid: str, conversation_id: str, deleted_id: str, *, originals=False) -> bool | None:
     """Whether nobody can own audio stored under this conversation any more. ``deleted_id``: what the row is for.
 
     A merge can remove a row without a tombstone, so an absent row counts. One with a card, a backfill, speech
@@ -212,16 +223,32 @@ def _erasable(client: Any, uid: str, conversation_id: str, deleted_id: str) -> b
 
     @firestore.transactional
     def check(tx):
-        def read(cid: str) -> dict[str, Any]:
-            fields = ['deleted', 'sync_merged_into', 'v3_audio_erased', 'claims', 'v3_pending', 'v3_backfill_run']
-            snapshot = (
+        def snapshot_of(cid):
+            fields = [
+                'recording',
+                'deleted',
+                'sync_merged_into',
+                'v3_audio_erased',
+                'claims',
+                'v3_pending',
+                'v3_backfill_run',
+            ]
+            return (
                 user.collection('conversations')
                 .document(cid)
                 .get(field_paths=[*fields, MERGE_TARGET_FIELD], transaction=tx)
             )
-            # A live row can lack them all, and must not read as a missing one.
-            return {'deleted': False, **(snapshot.to_dict() or {})} if snapshot.exists else {}
 
+        def read(cid: str) -> dict[str, Any]:
+            snapshot = current if cid == conversation_id else snapshot_of(cid)
+            # A live row can lack them all, and must not read as a missing one.
+            if snapshot.exists:
+                return {'deleted': False, **(snapshot.to_dict() or {})}
+            if cid == conversation_id:
+                return {}
+            return moved_by_its_mark(user.collection(TOMBSTONES).document(cid).get(transaction=tx))
+
+        current = snapshot_of(conversation_id)
         row, mark = read(conversation_id), user.collection(TOMBSTONES).document(conversation_id).get(transaction=tx)
         if row.get('claims') or row.get('v3_pending') or row.get('v3_backfill_run'):
             return False
@@ -229,18 +256,39 @@ def _erasable(client: Any, uid: str, conversation_id: str, deleted_id: str) -> b
             return False
         if row.get('sync_merged_into') and row.get('v3_audio_erased') is not True:
             return False
-        redirect = row if row else moved_by_its_mark(mark)
-        if redirect.get('sync_merged_into'):
-            if merge_end(conversation_id, redirect, read) is not None:
-                return False
-        elif row and not mark.exists:
+        target = row.get('sync_merged_into')
+        if target and merge_end(conversation_id, row, read) is not None:
+            return False
+        if row and not target and not mark.exists:
+            return False
+        # A source's mark can name a different survivor even while its row still exists.
+        marked = moved_by_its_mark(mark)
+        if marked and marked['sync_merged_into'] != target and merge_end(conversation_id, marked, read) is not None:
             return False
         owner = (mark.to_dict() or {}).get(ERASED_WITH) or deleted_id
-        if owner != conversation_id:
-            from database.merged_sources import listed_by_a_living
+        if owner == conversation_id and originals:
+            # The per-version proof checks the owner's own files.
+            return True
+        if owner == conversation_id and not current.exists and not mark.exists:
+            # Only a manual merge removes a row without a mark. The result lists this source for as long as it
+            # lives, but plays its own copy. What lands here late belongs to nobody.
+            return True
+        from database import audio_purge
 
-            if listed_by_a_living(client, uid, conversation_id, owner, tx):
-                return None
+        recording = owner == conversation_id and row.get('recording') and not row.get('sync_merged_into')
+        if recording and audio_purge.merged_sources.recording_in_merge(client, uid, conversation_id, tx):
+            return None
+        if audio_purge.recording_needed(
+            client,
+            uid,
+            conversation_id,
+            mark.to_dict() or {},
+            tx=tx,
+            current=current,
+            besides=owner,
+            check_listings=not recording,
+        ):
+            return None
         return True
 
     return run_transactional(client, check, transient=True)
@@ -248,6 +296,17 @@ def _erasable(client: Any, uid: str, conversation_id: str, deleted_id: str) -> b
 
 def _original_schedule(at):
     return {'original_due': at, 'original_overdue_at': at + OVERDUE_AFTER}
+
+
+def owed_fields(since):
+    return dict(
+        original_owed_at=since,
+        original_open=since,
+        last_outcome='shared',
+        dispatched_at=firestore.DELETE_FIELD,
+        original_generation=firestore.DELETE_FIELD,
+        **_original_schedule(_now() + timedelta(minutes=10)),
+    )
 
 
 def originals_ref(client, uid, cid):
@@ -272,9 +331,13 @@ def arm_originals(tx, ref, uid, cid, outcome, previous):
     now = _now()
     if previous.get('original_due'):
         # A runner may have released the gate and still be committing its decision.
-        tx.update(ref, {'rechecked_at': now})
+        changes: dict[str, Any] = {'rechecked_at': now}
+        if outcome == 'open' and previous.get('last_outcome') == 'shared':
+            changes['last_outcome'] = 'open'
+            changes['original_review_due_at'] = firestore.DELETE_FIELD
+        tx.update(ref, changes)
         return False
-    if previous and outcome == 'shared':
+    if previous and outcome == 'shared' and previous.get('last_outcome') != 'lineage':
         return False
     # Distinct payload and clocks: chunk-only consumers cannot retire this row.
     fields = dict(originals=True, original_owner=uid, original_id=cid, armed_at=now, last_outcome=outcome)
@@ -282,7 +345,14 @@ def arm_originals(tx, ref, uid, cid, outcome, previous):
     fields.update(
         {
             k: previous[k]
-            for k in ('original_merged_into', 'original_owed_at', 'original_steps', 'original_conflict')
+            for k in (
+                'original_merged_into',
+                'original_owed_at',
+                'original_steps',
+                'original_step_claimants',
+                'original_conflict',
+                'original_claimants',
+            )
             if k in previous
         }
     )
@@ -448,7 +518,9 @@ def _run_originals(client, snapshot, row, sweep):
     try:
 
         def allowed():
-            return snapshot.reference.get().update_time == snapshot.update_time and _erasable(client, uid, cid, cid)
+            return snapshot.reference.get().update_time == snapshot.update_time and _erasable(
+                client, uid, cid, cid, originals=True
+            )
 
         outcome = sweep(uid, cid, allowed)
     except LegalHoldActive:
@@ -496,7 +568,7 @@ def run(
 ) -> str:
     """Run one dispatched obligation. Raises on a retryable failure, which leaves it owed.
 
-    ``erase`` takes the account gate, which refuses under a legal hold or an account wipe. It is idempotent,
+    ``erase`` runs under the account gate, which refuses under a legal hold or an account wipe. It is idempotent,
     so a duplicate run is harmless and needs no lease. It cannot use up a later pass either: the age of the
     row, and not the number of runs, decides what is still owed.
     """
@@ -540,27 +612,30 @@ def run(
     waiting = []
     # After the last pass, only revisit the pending subset. A delete that extends the list gets a full pass.
     remaining = row.get('waiting_ids') if row.get('checked_count') == len(conversation_ids) else None
-    for cid in remaining or conversation_ids:
-        try:
-            decision = _erasable(client, uid, cid, conversation_ids[-1])
-            if decision is None:
-                waiting.append(cid)
-            elif decision:
-                erasable.append(cid)
-        except SourcesUndecided as error:
-            if isinstance(error, MergeDepthExceeded):
-                from database.merged_sources import SOURCES
+    from utils.other.storage import audio_purge_gate
 
-                SOURCES.labels('kept', 'hop_limit').inc()
-            waiting.append(cid)
     try:
         if 'cut' in row:
             if erase_cut is None:
                 raise RuntimeError('cut purge callback not configured')
             erase_cut(uid, row['cut'], firestore_client=client)
             return finish('erased')
-        if erasable:
-            erase(uid, erasable)
+        with audio_purge_gate(uid):
+            for cid in remaining or conversation_ids:
+                try:
+                    decision = _erasable(client, uid, cid, conversation_ids[-1])
+                    if decision is None:
+                        waiting.append(cid)
+                    elif decision:
+                        erasable.append(cid)
+                except SourcesUndecided as error:
+                    if isinstance(error, MergeDepthExceeded):
+                        from database.merged_sources import SOURCES
+
+                        SOURCES.labels('kept', 'hop_limit').inc()
+                    waiting.append(cid)
+            if erasable:
+                erase(uid, erasable)
     except LegalHoldActive:
         return finish('held', _due(_now() + timedelta(seconds=HOLD_RECHECK_SECONDS)))
     except Exception as error:
@@ -570,6 +645,7 @@ def run(
     later = [armed_at + after for after in PASSES if armed_at + after > started]
     if waiting and not later:
         return finish(
-            'kept', {**_due(_now() + PASSES[-1]), 'waiting_ids': waiting, 'checked_count': len(conversation_ids)}
+            'erased' if erasable else 'kept',
+            {**_due(_now() + PASSES[-1]), 'waiting_ids': waiting, 'checked_count': len(conversation_ids)},
         )
     return finish('erased' if erasable else 'kept', _due(later[0]) if later else None)

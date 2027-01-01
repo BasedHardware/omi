@@ -5,6 +5,7 @@ cleaner, notification helpers, dispatcher, and refresh orchestrator are real.
 """
 
 from datetime import datetime, timezone
+from importlib import import_module
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
@@ -33,6 +34,12 @@ def world(monkeypatch):
     # notifications still imports provider/LLM leaves; no client or account
     # access is needed to drive its real silent scheduling/cancellation helpers.
     fakes = package_submodule_stubs('database')
+    # Load the real admission check before the fake database replaces its dependencies.
+    disclosure = 'utils.conversations.generation_disclosure'
+    fakes[disclosure] = import_module(disclosure)
+    monkeypatch.setattr(
+        fakes[disclosure].search_disclosure.conversations, 'get_conversation_raw_snapshot', lambda *a, **kw: {}
+    )
     firebase = AutoMockModule('firebase_admin')
     firebase.__path__ = []
     llm = AutoMockModule('utils.llm')

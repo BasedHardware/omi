@@ -46,6 +46,35 @@ void main() {
       expect(readiness.guidance, isNull);
     });
 
+    test('inline Android recovery distinguishes transitions and unavailability from off', () async {
+      for (final entry in {
+        'turning_on': BluetoothAdapterState.resetting,
+        'resetting': BluetoothAdapterState.resetting,
+        'unavailable': BluetoothAdapterState.unknown,
+        'unsupported': BluetoothAdapterState.unsupported,
+        'off': BluetoothAdapterState.off,
+      }.entries) {
+        final readiness = BluetoothReadiness(readState: () async => entry.key, observeBridge: false);
+        expect(await readiness.ensureReady(BluetoothUse.discovery, showGuidance: false), isFalse);
+        expect(readiness.state, entry.value);
+        expect(readiness.guidance, isNull);
+      }
+    });
+
+    test('a new user tap can enable Bluetooth after declining without automatic prompts', () async {
+      var taps = 0;
+      final readiness = BluetoothReadiness(
+        readState: () async => taps == 2 ? 'on' : 'off',
+        requestEnable: () async => ++taps == 2,
+        observeBridge: false,
+      );
+      expect(await readiness.requestEnable(BluetoothUse.discovery), isFalse);
+      expect(await readiness.ensureReady(BluetoothUse.discovery), isFalse);
+      expect(readiness.guidance, isNull);
+      expect(await readiness.requestEnable(BluetoothUse.discovery), isTrue);
+      expect(taps, 2);
+    });
+
     test('does not reopen guidance when the Android enable prompt is cancelled', () async {
       final readiness = BluetoothReadiness(
         readState: () async => 'off',

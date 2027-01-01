@@ -169,12 +169,15 @@ async def _run_accepted(owner: RequestOwner, payload: RealtimeIntegrationsReques
     failed = False
     try:
         await owner.check()
+        from utils.conversations.outgoing import live_batch_check
+
         await trigger_realtime_integrations(
             payload.uid,
             payload.segments,
             payload.conversation_id,
             client_kind=bounded_client_kind(payload.client_kind),
             ownership=owner,
+            live_check=live_batch_check(payload.uid, payload.conversation_id, payload.segments),
         )
     except (claims.AppIntegrationAccountBlocked, claims.AppIntegrationOwnershipLost):
         failed = True

@@ -65,7 +65,9 @@ import config.rollout_cohorts as _rollout_cohorts
 @pytest.fixture
 def no_regional_merge_routes(monkeypatch):
     """Non-audio merge scenarios have no regional uploads. Keep the route lookup offline."""
-    from database import raw_live_routes
+    from database import conversation_tombstones, raw_live_routes
+
+    monkeypatch.setattr(conversation_tombstones, 'is_deleted', lambda uid, cid, **kwargs: False)
 
     monkeypatch.setattr(raw_live_routes, 'committed_and_pending_routes', lambda uid, cid, *, limit, timeout: [])
 
@@ -289,6 +291,12 @@ _install_cachetools_stub()
 
 
 @pytest.fixture(autouse=True)
+def disable_recording_purge_lookup(monkeypatch):
+    """Sweep fakes have no rollout transaction. Control tests opt in explicitly."""
+    monkeypatch.setenv('CONVERSATIONS_V3_AUDIO_PURGE_CONTROLLED_RESUME', 'false')
+
+
+@pytest.fixture(autouse=True)
 def _restore_sys_modules_per_test():
     """Undo function-scope ``sys.modules``, ``sys.meta_path``, and root logging mutations."""
     root_logger = logging.getLogger()
@@ -488,3 +496,23 @@ def no_deletion_markers(monkeypatch):
     from database import conversation_markers
 
     monkeypatch.setattr(conversation_markers, 'deleted_ids', lambda uid, ids, **kwargs: set())
+
+
+@pytest.fixture
+def intact_conversation_sources(monkeypatch):
+    """Isolate the marker, pagination and cache tests from independent speech checks."""
+    from database import conversation_sources
+
+    monkeypatch.setattr(conversation_sources, 'sources_to_check', lambda uid, ids, **kwargs: ids)
+    monkeypatch.setattr(conversation_sources, 'withheld_sources', lambda uid, ids, **kwargs: set())
+
+
+@pytest.fixture
+def source_documents(monkeypatch):
+    """Firestore for task tests with independently stored conversation and marker documents."""
+    from database import _client
+    from tests.unit.test_external_list_nested_budget import Store
+
+    store = Store({})
+    monkeypatch.setattr(_client, '_firestore_client', store)
+    return store.rows

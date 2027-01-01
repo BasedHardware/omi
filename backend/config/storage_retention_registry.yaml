@@ -147,6 +147,10 @@ firestore_collections:
   promotion_code_redemptions: {"retention_class": "user_data", "owner": "unreviewed", "notes": "Declared from code; retention and erasure not yet reviewed"}
   record_projection_maintenance: {"retention_class": "user_data", "owner": "unreviewed", "notes": "Declared from code; retention and erasure not yet reviewed"}
   record_projection_rebuild_jobs: {"retention_class": "user_data", "owner": "unreviewed", "notes": "Declared from code; retention and erasure not yet reviewed"}
+  recording_purge_receipts: {"retention_class": "user_data", "notes": "Exact recording proofs and object versions under the owner. Removed by recursive account wipe."}
+  rollout_controls: {"retention_class": "user_data", "owner": "none", "notes": "Aggregate counters, opaque approval commitments and stop state. No account keys."}
+  batch_pipeline_prod_intakes: {"retention_class": "user_data", "owner": "code", "notes": "Existing batch intake store erased by purge_batch_owner."}
+  batch_pipeline_dev_intakes: {"retention_class": "user_data", "owner": "code", "notes": "Existing batch intake store erased by purge_batch_owner."}
   rollout_cohorts: {"retention_class": "user_data", "owner": "code"}
   screen_frame_cleanup: {"retention_class": "user_data", "owner": "unreviewed", "notes": "Declared from code; retention and erasure not yet reviewed"}
   selfheal_pilot_runs: {"retention_class": "user_data", "owner": "code"}

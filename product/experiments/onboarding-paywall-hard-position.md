@@ -1,28 +1,98 @@
-# Pre-registration: a paywall with or without a close, at the start or the end of onboarding (`onboarding-paywall-hard-position`)
+# Pre-registration for `onboarding-paywall-hard-position`
 
-**Status: enrolling since 2026-12-22**, Omi rule v327, PostHog 715894 (results only). Nik ordered
-the test on Dec 21 2026. The paywall, prices, trial terms and plans are the shipped ones in every
-arm.
+**Method locked. Launch proposed.** The flag stays off until David and Nik each approve
+launch and all gates below pass. Shipping requires a separate decision from both.
 
 ## 2026-12-30 addendum — hard paywall after pairing
 
-David Zhang approved a new 50/50 comparison on current mobile builds. The proposed weights are
-`{"arms":{"hard_start":50,"hard_after_connect":50}}`. Keep the released-version limits. Only builds
-sending both `paywall_plan=true` and `paywall_after_connect=true` can enter this split. The app
-advertises support at consent even while tuning loads. Turning off Connect-first still allows a
-skip without a paywall.
+Option 2 replaces the earlier comparison for new assignments. Keep prices, trial terms and
+plans fixed across arms.
 
-- `hard_start` (v1) shows the hard Pro paywall after consent, before Connect.
-- `hard_after_connect` goes straight into Connect-first onboarding. Pairing opens the same hard
-  paywall before training, with the same initial confirmation and 20-second safety checks. Anyone
-  without an Omi can shop in the Waiting Room and sees the paywall only after pairing later.
+| Arm | Weight | Experience |
+| --- | ---: | --- |
+| `soft_start` (locked control) | 50 | Show the shipped closable paywall after consent, before Connect. |
+| `hard_after_connect` | 50 | Show the non-closable paywall immediately after Omi pairing, before training. Non-owners enter the Waiting Room without a paywall until they pair later. |
+| `hard_start`, `soft_end`, `hard_end` | 0 each | No new assignments. |
 
-Use new assignments from this comparison only. At entry after consent, PostHog derives
-`$experiment_exposure` from the single `$feature_flag_called` with the exact arm name. Include
-signups that never pair. Judge D14 net paid revenue per signup plus hardware margin, with
-`Device Paired` as the guardrail. The planned sample size is about 1,250–1,900 per arm.
+Weights describe new enrollment. Omit the three zero-weight arms from the launch payload
+because naming them at zero can still serve stored assignments. Verify that returning accounts
+cannot re-enter the test and that Connect-first keeps non-owners in the Waiting Room until pairing.
 
-## Changes since launch
+### Launch gates and enrollment
+
+Before launch (`T0`), verify all three gates.
+
+1. Store builds carrying #31693 are live on both iOS and Android.
+2. Superwall test `224965` is explicitly confirmed closed and the onboarding creative is fixed.
+   Settlement of first charges alone does not establish closure.
+3. Reserve Lane 2 for this test. Exclude entrants from `pro-moments` and `free-history-30d`
+   through `T_read`. Keep conflicting tests off if mutual exclusion cannot be enforced.
+   Keep the Superwall onboarding creative unchanged through `T_read`.
+
+Include every eligible new signup who consents and whose first stored server assignment
+satisfies `T0 <= assigned_at < T_end`, where `T_end` closes enrollment. Require both
+`paywall_plan=true` and `paywall_after_connect=true` within released `max_version` limits.
+Exclude prior assignments, including v448 and the Dec 22–31, 2026 cohorts, even if first
+seen in PostHog after launch. Count assigned accounts even if they never enter onboarding
+steps, pair or pay. Use PostHog exposure only for diagnostics. The app logs `soft_start` as
+`control` at step entry, so an event may arrive late or never appear.
+
+Target `T0` is Jan 5, 2027 at 18:00 UTC, subject to approval and the gates above. Enroll for
+14 days. Allow at most one extension based solely on enrollment counts, capped at Day 21.
+Never use interim p-values to extend enrollment or call an early winner. Allow 14 days for
+the last entrants to mature. For a Jan 5 launch, `T_read = T_end + 14d` falls on Feb 2 at
+18:00 UTC, or Feb 9 at 18:00 UTC at the latest with an extension.
+
+### Safety checks
+
+From Day 0, monitor checkout failures, trapped-buyer support tickets and App Store or Play
+Store rejections regardless of sample size. Deactivate immediately for five or more verified
+trapped-buyer tickets or any store rejection naming the paywall.
+
+At Day 3 and Day 7, check each statistical stop only when its mature denominator reaches
+300 per arm. Compare `hard_after_connect` with `soft_start` in percentage points (pp).
+Deactivate immediately if any applicable threshold is met.
+
+| Metric | Mature denominator at the check | Stop threshold |
+| --- | --- | --- |
+| Cancellation within 48h | Trials with `trial_started_at + 48h <= read_time` | Lift ≥ +15.0 pp (including exactly +15.0) or treatment rate ≥ 35% |
+| `Device Paired` within 24h | Entrants assigned at least 24h ago | Drop ≥ 3.0 pp with one-sided `p < 0.01` |
+| Refund or dispute within 7d | First charges with `first_charge_at + 7d <= read_time` | Lift ≥ +3.0 pp |
+
+Day 3 and Day 7 checks cannot assess seven-day-old charges from seven-day trials. Continue
+reviewing refunds and disputes as first charges mature through `T_read`. Apply the same
+300-per-arm minimum and deactivate immediately at a lift of +3.0 pp or more. A missing or
+empty denominator cannot pass any safety check or final ship gate.
+
+### Final read and ship decision
+
+Use one row per newly assigned eligible account, including non-pairers and accounts with
+verified `$0` revenue. Measure D14 net software revenue in USD (paid subscriptions less
+refunds and disputes) over the same window for every account, `[assigned_at, assigned_at + 14d]`.
+Require complete Stripe `metadata.uid` linkage. Do not fall back to email or count missing
+or unlinked data as zero. Report hardware margin separately and exclude it from the test.
+
+At `T_read`, run one two-sided Welch’s t-test (`alpha = 0.05`) on the difference in mean D14
+net software USD per newly assigned eligible account. Welch’s test is approximate even at
+1,500 accounts per arm. Report the lift, 95% Welch confidence interval and two-sided p-value
+once at this read.
+
+Ship `hard_after_connect` only if David and Nik each approve shipping and all conditions hold
+against `soft_start` at `T_read`, using the same maturity rules as above.
+
+- Primary lift is at least +$0.50 per newly assigned eligible account with two-sided `p < 0.05`.
+  Exposure means assignment, including accounts without a PostHog event.
+- The 24h pairing rate is within 1.0 pp of control.
+- Mature 48h cancellation lift is strictly below +15.0 pp **and** the treatment rate is strictly below 35%.
+- Mature 7d refund/dispute lift is at most +2.0 pp.
+
+Any follow-up arm, including `soft_after_connect`, requires its own launch approval.
+
+## December 2026 cohort (historical only)
+
+The following rules and pooling decisions apply only to the original test that began Dec 22.
+
+### Changes since launch
 
 - **2026-12-24 14:29 UTC, rule v327:** weights went from 25/25/25/25 to `soft_start` 50 and
   `hard_start` 50. `soft_end` and `hard_end` stay in the payload at 0, so they take no new readers
@@ -33,7 +103,7 @@ signups that never pair. Judge D14 net paid revenue per signup plus hardware mar
 - **2026-12-23 23:31 UTC, inside Superwall:** English iOS readers get one of two versions of the
   same paywall, 50/50: a close button, or a text link that closes it. A hard arm hides both.
 
-## Stop and read plan, set Dec 24 2026 before any paid result
+### Stop and read plan, set Dec 24 2026 before any paid result
 
 This replaces the sample size, the decision rule's enrolment targets and the 300-per-arm safety stop
 in the pre-registration below.
@@ -47,7 +117,7 @@ in the pre-registration below.
   reads as "not shown", not as "no effect".
 - Shipping a hard arm stays Nik's call.
 
-## Pre-registration
+### Pre-registration
 
 **Question.** Two questions in one test, read as two main effects and their interaction:
 1. Does a paywall the reader cannot close start more subscriptions per onboarding entrant than the

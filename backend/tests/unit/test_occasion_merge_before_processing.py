@@ -96,12 +96,11 @@ def test_v3_survivor_owing_a_legacy_refresh_is_not_refreshed(world, monkeypatch)
     assert not refresh.called and 'sync_merged_into' not in world.raw('n')
 
 
-def test_v3_owned_survivor_kill_switch_restores_absorb(world, monkeypatch):
+def test_missing_v3_sources_on_survivor_refuse_absorb_even_without_exclusion(world, monkeypatch):
     world.raw('p')['v3_derived'] = True
     monkeypatch.setenv('CONVERSATION_MERGE_BEFORE_PROCESSING_V3_EXCLUSION', 'false')
-    with pytest.raises(ConversationAbsorbed):
-        invoke(world)
-    assert world.raw('n')['sync_merged_into'] == 'p'
+    invoke(world)
+    assert not world.jev_calls and 'sync_merged_into' not in world.raw('n')
 
 
 def mark_deleted(world, cid):
@@ -147,12 +146,11 @@ def test_an_unreadable_marker_means_no_merge_and_the_conversation_goes_on(world,
         invoke(world)
 
 
-def test_v3_exclusion_kill_switch_restores_absorb(world, monkeypatch):
+def test_missing_v3_sources_on_donor_refuse_absorb_even_without_exclusion(world, monkeypatch):
     world.raw('n')['v3_derived'] = True
     monkeypatch.setenv('CONVERSATION_MERGE_BEFORE_PROCESSING_V3_EXCLUSION', 'false')
-    with pytest.raises(ConversationAbsorbed):
-        invoke(world)
-    assert world.raw('n')['sync_merged_into'] == 'p'
+    invoke(world)
+    assert not world.jev_calls and 'sync_merged_into' not in world.raw('n')
 
 
 @pytest.mark.parametrize(

@@ -135,7 +135,7 @@ func openSessionRuntime(ctx, startup context.Context, cfg config, q *queue.Store
 	}
 	configureSummaryMeasurement(store, &outbox, registry, logger)
 	writer.WakeV3 = v3Waker(outbox, steps)
-	flags, closeWakes, err := openReceiptWakes(ctx, cfg, store, registry, logger)
+	flags, closeWakes, err := openReceiptWakes(ctx, cfg, store, docs, registry, logger)
 	if err != nil {
 		closeRuntime()
 		return nil, err

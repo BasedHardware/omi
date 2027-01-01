@@ -75,7 +75,7 @@ func serve(ctx context.Context, cfg playbackwire.MergeConfig) (err error) {
 	sources := pw.Chunks{Docs: docs, Objects: storage.Objects, Codec: &codec, Regional: cfg.Regional, AAC: cfg.AAC(), DisableGapped: cfg.DisableGapped,
 		RawEnabled: func(string) bool { return cfg.ReadArchive() }, Buckets: owner.buckets, Opus: func(rate int) (pw.Decoder, error) { return opusdec.NewOpus(rate) }}
 	damaged := audiospans.NewDamageCounter()
-	w, err := pw.New(startup, pw.Config{ObserveDamage: damaged.Inc, Docs: docs, Redis: redis, Stage: cfg.Stage, Bucket: owner.bucket, CheckWrite: writeGate(pushdowner.Store{Docs: docs, Clock: clock.System{}}), Cutover: owner.cutover,
+	w, err := pw.New(startup, pw.Config{OrdinaryAudio: playbackwire.OrdinaryAudio, ObserveDamage: damaged.Inc, Docs: docs, Redis: redis, Stage: cfg.Stage, Bucket: owner.bucket, CheckWrite: writeGate(pushdowner.Store{Docs: docs, Clock: clock.System{}}), Cutover: owner.cutover,
 		Objects: storage.Objects, Sources: sources, Queue: queue, Clock: clock.System{}, OnDemand: cfg.OnDemand(), MaxAttempts: cfg.MaxAttempts()})
 	if err != nil {
 		return err

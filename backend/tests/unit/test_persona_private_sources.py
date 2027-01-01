@@ -290,7 +290,8 @@ def test_daily_refresh_selects_public_memories_and_recent_conversations_without_
     row = _seed(world)
     _refresh(world)
     prompt = row['persona_prompt']
-    assert PUBLIC in prompt and LOCKED in prompt and TALK in prompt and LOCKED_TALK in prompt and POST in prompt
+    assert PUBLIC in prompt and TALK in prompt and POST in prompt
+    assert LOCKED not in prompt and LOCKED_TALK not in prompt
     assert PRIVATE not in prompt
     assert row['description'] == OLD_DESCRIPTION
     assert 'private_sources' not in row

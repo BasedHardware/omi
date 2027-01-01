@@ -921,7 +921,9 @@ async def extract_speaker_samples(
         if not conversation:
             outcome = 'conversation_missing'
             return outcome
-        conversation, segment_ids, check_source = teaching_source(uid, conversation_id, conversation, segment_ids)
+        conversation, segment_ids, check_source = await run_blocking(
+            db_executor, teaching_source, uid, conversation_id, conversation, segment_ids
+        )
         if not conversation or check_source is None:
             outcome = 'stale_assignment'
             return outcome

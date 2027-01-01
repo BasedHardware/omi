@@ -18682,4 +18682,42 @@ class AppLocalizationsSr extends AppLocalizations {
   @override
   String get useLocationInChatDesc =>
       'Делите своју локацију са ћаскањем Omi и веб-претрагом за локалне одговоре попут времена и места у близини.';
+
+  @override
+  String get pairingTurnBluetoothOn => 'Укључите Bluetooth';
+
+  @override
+  String get pairingAndroidBluetoothOff => 'Bluetooth је искључен. Укључите га да бисте пронашли свој Omi.';
+
+  @override
+  String get pairingBluetoothWaiting => 'Omi ће почети претрагу чим Bluetooth буде спреман.';
+
+  @override
+  String get pairingBluetoothUnavailable => 'Проверите Bluetooth подешавања на телефону и покушајте поново.';
+
+  @override
+  String get pairingNearbyDevices => 'Дозволите уређаје у близини';
+
+  @override
+  String get pairingNearbyReason => 'Omi треба ову дозволу да пронађе ваш носиви уређај и повеже се са њим.';
+
+  @override
+  String get pairingLocationReason => 'Ова верзија система Android захтева приступ локацији да би пронашла ваш Omi.';
+
+  @override
+  String get pairingNearbySettings =>
+      'У Подешавањима додирните Дозволе и дозволите апликацији Omi приступ уређајима у близини.';
+
+  @override
+  String get pairingLocationSettings =>
+      'У Подешавањима додирните Дозволе и дозволите апликацији Omi приступ локацији током коришћења апликације.';
+
+  @override
+  String get pairingBluetoothOffTitle => 'Укључите Bluetooth';
+
+  @override
+  String get pairingBluetoothWaitingTitle => 'Чекање Bluetooth-а';
+
+  @override
+  String get pairingBluetoothUnavailableTitle => 'Bluetooth није доступан';
 }

@@ -1,5 +1,6 @@
 """Erasing a conversation erases the sources that are still its own. One that has moved on stays whole."""
 
+from contextlib import nullcontext
 import copy
 from datetime import timedelta
 from types import SimpleNamespace
@@ -185,6 +186,7 @@ def world(monkeypatch):
         monkeypatch.setattr(conversation_tombstones, 'db', db)
         monkeypatch.setattr('database.batch_pipeline_purge.purge_batch_owner', lambda *a, **k: 0)
         monkeypatch.setattr('database.from_segments_chunks.purge_chunks', lambda *a, **k: None)
+        monkeypatch.setattr('utils.other.storage.audio_purge_gate', lambda *a, **k: nullcontext())
         for name in ('_purge_rederive_priors', 'record_survivor_deleted'):
             monkeypatch.setattr(merge, name, MagicMock())
 

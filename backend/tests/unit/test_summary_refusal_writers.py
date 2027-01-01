@@ -1,5 +1,6 @@
 """Owning writes retire indexed debt atomically when they durably refuse repair."""
 
+from contextlib import nullcontext
 from copy import deepcopy
 from types import SimpleNamespace
 from unittest.mock import Mock
@@ -268,19 +269,18 @@ def test_manual_field_removal_does_not_rearm_refused_row(owners, restore, refusa
     }
     store.rows[path] = deepcopy(row)
     before = owners.chat_edits.snapshot('synthetic', 'conversation', 'target', firestore_client=store)
-    if restore:
-        owners.chat_edits.restore(
-            'synthetic', 'conversation', 'target', before, {**before, 'user_title': None}, firestore_client=store
-        )
-    elif row.get('deleted') or row.get('is_locked'):
-        with pytest.raises(PermissionError):
+    blocked = row.get('deleted') or row.get('is_locked')
+    with pytest.raises(PermissionError) if blocked else nullcontext():
+        if restore:
+            owners.chat_edits.restore(
+                'synthetic', 'conversation', 'target', before, {**before, 'user_title': None}, firestore_client=store
+            )
+        else:
             owners.chat_edits.apply_update(
                 'synthetic', 'conversation', 'target', before, {'user_title': None}, firestore_client=store
             )
-    else:
-        owners.chat_edits.apply_update(
-            'synthetic', 'conversation', 'target', before, {'user_title': None}, firestore_client=store
-        )
+    if blocked:
+        assert store.rows[path] == row
     assert delivery.refusal(store.rows[path]) is not None
     assert store.rows[path]['summary_due_at'] is None
 

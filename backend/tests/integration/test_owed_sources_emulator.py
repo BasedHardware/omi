@@ -246,12 +246,32 @@ def test_a_merge_hands_the_listing_to_its_target(plane, remove, bucket, sent, me
 def test_two_listers_can_finish_their_own_merge(plane, remove, merge):
     job = plane.client.collection(conversation_merge_jobs.COLLECTION).document()
     ids = ['owner', 'other']
-    job.set(dict(uid=plane.uid, kind=conversation_merge_jobs.KIND, status='leased', conversation_ids=ids))
+    job.set(
+        dict(
+            uid=plane.uid,
+            kind=conversation_merge_jobs.KIND,
+            status='leased',
+            conversation_ids=ids,
+            phase='source_cleanup',
+            merge_target_id='target',
+            lease_epoch=1,
+            lease_expires_at=jobs._now() + timedelta(minutes=3),
+        )
+    )
+    claim = conversation_merge_jobs.CleanupClaim(job.id, 1, 'target')
     _row(plane, 'target').set({'id': 'target'})
     for cid in ids:
-        _row(plane, cid).set(dict(id=cid, status='merging', merge_job_id=job.id, sync_merged_from=['source']))
+        _row(plane, cid).set(
+            dict(
+                id=cid,
+                status='merging',
+                merge_job_id=job.id,
+                transcript_corrections_moved_to='target',
+                sync_merged_from=['source'],
+            )
+        )
     for cid in ids:
-        merge.delete_merged_source(plane.uid, cid, 'target')
+        merge.delete_merged_source(plane.uid, cid, 'target', merge_claim=claim)
         assert not _row(plane, cid).get().exists
     job.update({'status': 'completed'})
     assert remove('target').is_success and not _row(plane, 'source').get().exists
