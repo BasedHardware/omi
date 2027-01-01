@@ -11,6 +11,7 @@ import (
 	htransport "google.golang.org/api/transport/http"
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/devwebhook"
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/privacywindow"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/pushdapps"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/pushdfcm"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/pushdsettings"
@@ -68,7 +69,9 @@ func openSinks(ctx context.Context, cfg config, m *metrics) (sinks, func() error
 		s.audio[pushd.AudioWebhook] = timedAudio{name: sinkAudioWebhook, inner: hooks, m: m}
 	}
 	if cfg.adapters.custody == adapterLive {
-		custody, owner, release, custodyErr := openCustody(ctx, cfg.adapters, m)
+		fs := cfg.adapters.firestore
+		invalidator := privacywindow.New(redis, clock.System{}, fs.Project, fs.Database)
+		custody, owner, release, custodyErr := openCustody(ctx, cfg.adapters, m, invalidator.Invalidate)
 		if custodyErr != nil {
 			return sinks{}, closeAll, errors.Join(custodyErr, closeAll())
 		}

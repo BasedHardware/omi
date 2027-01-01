@@ -13,6 +13,31 @@ import (
 
 const privacyCollection = "batch_pipeline_privacy"
 
+// Conversation authority fields, sorted for comparison with Python's
+// CONVERSATION_AUTHORITY_FIELDS. Routine claims updates stay outside the fence.
+var privacyConversationFields = []string{
+	"capture_time_trust",
+	"data_protection_level",
+	"deleted",
+	"deleted_spans",
+	"home_hidden_reason",
+	"is_deleted",
+	"is_locked",
+	"owner_uid",
+	"pre_pairing_quarantined",
+	"private_cloud_sync_enabled",
+	"record_lane_owner",
+	"send_blocked_spans",
+	"sync_merged_into",
+	"uses_custom_stt",
+	"v3_audio_erased",
+	"v3_audio_purge_pending",
+	"v3_claims_transferred_to",
+	"v3_owner_deleted",
+	"v3_recording_text_erased",
+	"v3_text_erased",
+}
+
 func privacyTopLevelField(path string) string {
 	head, _, _ := strings.Cut(path, ".")
 	return strings.Trim(head, "`")
@@ -30,7 +55,6 @@ func touchesPrivacyFields(fields map[string]any, authority []string) bool {
 func privacyTokenPath(ref Ref, mayChangeExistence bool, fields map[string]any) string {
 	// Match Python's batch_privacy_write_fence.authority_tokens. An upsert or
 	// unmasked write can change existence or remove omitted policy fields.
-	privacyConversationFields := []string{"deleted", "sync_merged_into", "record_lane_owner", "uses_custom_stt", "private_cloud_sync_enabled"}
 	privacyUserFields := []string{"data_protection_level", "migration_status", "private_cloud_sync_enabled", "speaker_auto_enroll_privacy_version", "store_recording_permission"}
 	privacyRootAuthorities := []string{"account_deletions", "legal_holds", "legal_hold_deletion_gates"}
 	parts := strings.Split(ref.path, "/")
