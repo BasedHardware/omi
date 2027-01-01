@@ -121,6 +121,7 @@ def hold_source(
     uid: str, conversation_id: str, *, force: bool
 ) -> tuple[dict[str, Any] | None, bool, Callable[[dict[str, Any]], dict[str, Any]]]:
     """Read the callback source and defer its display title during scheduling."""
+    from database import conversations
     from utils.conversations.home_titles import neutralize_minimum_title, user_zone_provider
     from utils.conversations.summary_delivery import PROCESS_CONTEXT, python_ordinary_sync_source
     from utils.observability import enrichment_route
@@ -135,7 +136,8 @@ def hold_source(
     def render_title(current: dict[str, Any]) -> dict[str, Any]:
         # A redirected or bridged source is hydrated by its own reader.
         if defer_title and current is row and not current.get('has_transcript_corrections'):
-            return neutralize_minimum_title(current, tz_name_provider=user_zone_provider(uid))
+            titled = neutralize_minimum_title(current, tz_name_provider=user_zone_provider(uid))
+            return conversations.SnapshotRow.projected(current, titled)
         return current
 
     return row, completed, render_title

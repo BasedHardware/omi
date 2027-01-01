@@ -87,7 +87,8 @@ RETIRING_LINE_CEILINGS: dict[str, int] = {
     # utils/sync/pipeline.py (4,087 lines); A3 deletes it with the cap-hold rehome.
     # SCA-10339: +3 lines (import + 2-line recording-source settle) mirrored from enrich_conversation, which
     # test_enrichment_callback_parity requires to stay identical; the net is 1753 against the 1750 base.
-    'utils.sync.legacy_segment_core': 1753,
+    # +5: the card read around the notes, mirrored for the same reason; its logic is in utils/enrichment/card_read.py.
+    'utils.sync.legacy_segment_core': 1758,
     # Plan C C11 (Wave A2): the neutral frame-map helpers moved to utils/capture/frame_maps.py.
     'utils.sync.wal_audio_coverage': 341,
     'utils.sync.wal_audio_coverage_metrics': 37,

@@ -72,10 +72,11 @@ WAKE_CHECK_SECONDS = 300
 LIVE_DEFER_SECONDS = 120
 OWNERSHIP_PROBE_SECONDS = 3600
 # Custody deferrals whose cause can outlive the obligation: a merge redirect that
-# never resolves or a missing row. Past the grace a reason's episode
+# never resolves, a missing row or a card that cannot be read. Past the grace a reason's episode
 # (``deferred_since``) polls hourly. Live captures are not polled: they wake their
 # waiters on completion and end at one deadline (``utils/sync/capture_deadline``).
-STUCK_DEFER_REASONS = frozenset({'redirect_unresolved', 'conversation_missing'})
+CARD_UNREADABLE = 'card_unreadable'
+STUCK_DEFER_REASONS = frozenset({'redirect_unresolved', 'conversation_missing', CARD_UNREADABLE})
 STUCK_DEFER_GRACE_SECONDS = 6 * 3600
 STUCK_DEFER_POLL_SECONDS = 3600
 # Both bindings stay valid so rows created before the C3 switch drain on their stored handler.

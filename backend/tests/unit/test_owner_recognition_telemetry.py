@@ -26,6 +26,7 @@ from models.conversation_enums import ConversationSource, ConversationStatus
 from models.transcript_segment import SpeakerIdentityStatus, TranscriptSegment
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
 from tests.unit.test_sync_cross_job_assignment import chunk
+from utils.conversations import media_disclosure
 from utils.conversations.deterministic_minimum import build_deterministic_minimum_structured
 from utils.conversations.processing_trigger import ProcessingTrigger
 from utils.conversations.recovery import structured_is_rich
@@ -605,6 +606,7 @@ def _wire_sync_store(monkeypatch, store):
         return pipeline.conversations_db.prepare_conversation_for_read(deepcopy(plain), uid)
 
     monkeypatch.setattr(pipeline.conversations_db, 'get_conversation', _get)
+    monkeypatch.setattr(media_disclosure.copies, 'evidence', lambda *a, **kw: {})
     monkeypatch.setattr(pipeline.lifecycle_service, 'rule_discard_outcome', lambda *args, **kwargs: 'discarded')
     return lifecycle, pipeline
 
