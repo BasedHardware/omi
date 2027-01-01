@@ -538,6 +538,13 @@
       "kind": "start_background_task",
       "count": 1,
       "why": "The request that waited for an agent (2026-12-27): starts as the person connects one, and the page that connects it must not wait for a delivery. Started with finish_on_shutdown. Losing it at SIGKILL sends nothing twice: the request stays unsent under its own mark in the chat, and the person can send it from there."
+    },
+    {
+      "path": "utils/conversations/disclosure_probes.py",
+      "function": "Probes.prefetch",
+      "kind": "executor.submit",
+      "count": 1,
+      "why": "Read-only Home disclosure probe prefetch moved from routers/conversations.py::get_conversations. Each future is bounded by wait(..., timeout=...) and cancelled in finally; nothing is written, so losing an in-flight probe at SIGKILL dies harmlessly with the request."
     }
   ]
 }
