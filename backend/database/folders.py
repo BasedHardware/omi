@@ -15,8 +15,9 @@ from google.cloud import firestore
 from google.cloud.firestore_v1 import FieldFilter
 
 from database._client import get_firestore_client, run_transactional
+from database.conversation_revisions import SnapshotRow
 from database import conversation_markers
-from database.conversation_markers import deleted_ids
+from database.conversation_markers import deleted_ids, marker_ids
 from database.document_ids import system_folder_doc_id
 from database.firestore_transaction_retry import run_with_transaction_contention_retry
 from database.firestore_retry import FIRESTORE_NO_RETRY
@@ -96,7 +97,14 @@ def with_copies(
         for cid in copy_ids(row):
             if cid in copies and cid not in shown and filed_by_source(copies[cid], folder_id):
                 shown.add(cid)
-                result.append((cid, {**copies[cid], 'folder_id': copies[cid].get('folder_id') or folder_id}))
+                result.append(
+                    (
+                        cid,
+                        SnapshotRow.projected(
+                            copies[cid], {**copies[cid], 'folder_id': copies[cid].get('folder_id') or folder_id}
+                        ),
+                    )
+                )
     return result
 
 
@@ -450,7 +458,7 @@ class FirestoreFolders:
             refs = [ref.document(cid) for cid in ids[start : start + _COPY_READ_ROWS]]
             for doc in self.client.get_all(refs, field_paths=fields, **options):
                 if doc.exists:
-                    found[doc.id] = _typed_doc(doc)
+                    found[doc.id] = SnapshotRow(_typed_doc(doc), doc)
         return found
 
     def conversations_in_folder(
@@ -476,14 +484,19 @@ class FirestoreFolders:
         while len(rows) < wanted:
             page = query if last is None else query.start_after(last)
             docs = list(self._stream(page.limit(size)))
-            stored = [(doc.id, _typed_doc(doc)) for doc in docs]
+            stored = [(doc.id, SnapshotRow(_typed_doc(doc), doc)) for doc in docs]
             visible = [
-                {**data, 'id': row_id}
+                (SnapshotRow.projected(data, {**data, 'id': row_id}), marker_ids(row_id, data.get('id')))
                 for row_id, data in with_copies(stored, self._copies(row for _, row in stored), folder_id, shown)
                 if is_visible_conversation(data, include_discarded=include_discarded, presentation=True)
             ]
-            gone = deleted_ids(self.space_id, [row['id'] for row in visible], client=self.client)
-            rows.extend(row for row in visible if row['id'] not in gone)
+            gone = deleted_ids(
+                self.space_id,
+                [key for _, keys in visible for key in keys],
+                client=self.client,
+                compact=len(visible) >= 10,
+            )
+            rows.extend(row for row, keys in visible if gone.isdisjoint(keys))
             if len(docs) < size:
                 break
             size, last = _FOLDER_SCAN_ROWS, docs[-1]

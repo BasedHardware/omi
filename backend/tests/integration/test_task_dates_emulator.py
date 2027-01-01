@@ -179,7 +179,15 @@ def change(patch):
 
 
 def conversation_is(patch):
-    return lambda world, _id: world.user.collection('conversations').document('c').update(patch)
+    def apply(world, _id):
+        target = patch.get('sync_merged_into')
+        if target:
+            world.user.collection('conversations').document(target).set(
+                {'id': target, 'status': 'completed', 'transcript_segments': []}
+            )
+        world.user.collection('conversations').document('c').update(patch)
+
+    return apply
 
 
 @pytest.mark.parametrize(
@@ -190,7 +198,7 @@ def conversation_is(patch):
         (lambda world, task_id: tasks_db.delete_action_item(world.uid, task_id), None, []),
         (change({'due_at': OTHER_DAY}), OTHER_DAY, [('Call Ana', OTHER_DAY)]),
         (change({'apple_reminder_id': 'a1'}), None, []),
-        (conversation_is({'deleted': True}), None, [('Call Ana', None)]),
+        (conversation_is({'deleted': True}), None, []),
         (conversation_is({'sync_merged_into': 'd'}), None, [('Call Ana', None)]),
         (lambda world, _id: world.user.collection('conversations').document('c').delete(), None, [('Call Ana', None)]),
         (change({'conversation_id': 'd'}), None, [('Call Ana', None)]),
@@ -216,8 +224,12 @@ def test_a_task_moved_without_an_edit_is_not_dated(world):
     assert world.rows()[0]['due_at'] is None and world.exported == [('Call Ana', None)]
 
 
-@pytest.mark.parametrize('patch', [{'deleted': True}, {'sync_merged_into': 'd'}], ids=['deleted', 'merged'])
-def test_nothing_is_asked_about_a_conversation_that_is_gone(world, monkeypatch, patch):
+@pytest.mark.parametrize(
+    'patch,expected_exported',
+    [({'deleted': True}, []), ({'sync_merged_into': 'd'}, [('Call Ana', None)])],
+    ids=['deleted', 'merged'],
+)
+def test_nothing_is_asked_about_a_conversation_that_is_gone(world, monkeypatch, patch, expected_exported):
     create = refresh_db.replace
 
     def then_gone(*args, **kwargs):
@@ -227,7 +239,7 @@ def test_nothing_is_asked_about_a_conversation_that_is_gone(world, monkeypatch, 
 
     monkeypatch.setattr(refresh_db, 'replace', then_gone)
     world.write()
-    assert world.asked == [] and world.exported == [('Call Ana', None)]
+    assert world.asked == [] and world.exported == expected_exported
 
 
 def test_nothing_leaves_when_the_conversation_is_deleted_during_the_question(world):

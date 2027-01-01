@@ -980,12 +980,16 @@ class TranscriptProcessor:
             self.host.transcript_send([transcript_segment_for_client(segment.model_dump()) for segment in new_segments])
         elif not self.host.pusher_enabled and self.host.user_has_credits:
             try:
+                from utils.conversations.outgoing import live_batch_check
+
+                segments = [transcript_segment_for_client(segment.model_dump()) for segment in new_segments]
                 await trigger_realtime_integrations(
                     self.host.request.uid,
-                    [transcript_segment_for_client(segment.model_dump()) for segment in new_segments],
+                    segments,
                     conversation_id,
                     source=self.host.request.source,
                     client_kind=self.host.client_kind,
+                    live_check=live_batch_check(self.host.request.uid, conversation_id, segments),
                 )
             except Exception as error:
                 logger.error('Realtime integration trigger failed type=%s', type(error).__name__)

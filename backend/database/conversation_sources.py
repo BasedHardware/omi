@@ -6,10 +6,12 @@ import re
 from collections.abc import Mapping
 from typing import TypeVar
 
+from google.api_core.exceptions import GoogleAPICallError, RetryError
+
 from database import _client
 from database.conversation_markers import BATCH_READ_SECONDS, ConversationMarkersUnavailable, deleted_ids
 from database.firestore_retry import FIRESTORE_NO_RETRY
-from utils.other.list_budget import budgeted_get_all
+from utils.other.list_budget import ListReadBudgetExhausted, budgeted_get_all
 from models.pre_pairing_quarantine import is_pre_pairing_quarantined
 
 T = TypeVar('T')
@@ -234,6 +236,25 @@ def _summary_sources(row):
                 yield item.get('conversation_id')
 
 
+def sources_to_check(uid, ids, *, client=None, budget=None):
+    """Narrow a released memory or task page before checking its sources."""
+    from database.generation_sources import sparse_sources
+
+    # Check a single Firestore membership window directly. Larger lists of
+    # released memories and tasks rely on the generation invariant: in the
+    # absence of markers or withdrawals their original source links remain
+    # valid. This does not establish structural integrity of each recording.
+    # Card pages always verify their own reciprocal claims.
+    if len(ids) > 30 and uid and all(names_a_document(key) for key in ids):
+        try:
+            affected = sparse_sources(uid, client=client, budget=budget)
+        except ListReadBudgetExhausted as exc:
+            raise ConversationMarkersUnavailable('Referenced conversations unavailable') from exc
+        if affected is not None:
+            return ids & affected
+    return ids
+
+
 def visible_records(uid: str, rows: list[T], *, client, budget=None, summaries: bool = False) -> list[T]:
     """Keep unlinked rows. Suppress only records with a known removed source."""
     sources = _summary_sources if summaries else memory_conversation_ids
@@ -241,8 +262,43 @@ def visible_records(uid: str, rows: list[T], *, client, budget=None, summaries: 
     ids = set().union(*refs)
     if not ids:
         return rows
-    removed = deleted_ids(uid, ids, client=client, budget=budget)
+    if not summaries:
+        ids = sources_to_check(uid, ids, client=client, budget=budget)
+    if not ids:
+        return rows
+    removed = deleted_ids(uid, ids, client=client, budget=budget, compact=len(ids) >= 10)
+    remaining = ids & set().union(*(group for group in refs if removed.isdisjoint(group)))
+    removed = removed | withheld_sources(uid, remaining, client=client, budget=budget)
     return [row for row, linked in zip(rows, refs) if linked.isdisjoint(removed)]
+
+
+def withheld_sources(uid, ids, *, client=None, budget=None, locked=None):
+    """Check marker-cleared references before serving an unbounded quote or derivative.
+
+    A released record can outlive its source. Only an explicit absent snapshot
+    preserves this legacy case. An incomplete batch cannot authorize it.
+    """
+    if not ids:
+        return set()
+    from database.transcript_pointer import TranscriptPointerError
+
+    if budget is not None and (budget.exhaustion_reason or not budget.remaining_documents):
+        budget.mark_partial()
+        return set(ids)
+    client = client if client is not None else _client.get_firestore_client()
+    keys = sorted(ids)
+    withheld = set()
+    batch_size = 250
+
+    try:
+        for start in range(0, len(keys), batch_size):
+            batch = set(keys[start : start + batch_size])
+            absent = set()
+            views, reduced = _chat_views(uid, batch, client, budget, absent=absent, derivatives=True, locked=locked)
+            withheld.update(batch - absent - (views.keys() - reduced))
+    except (GoogleAPICallError, RetryError, TimeoutError, ListReadBudgetExhausted, TranscriptPointerError) as exc:
+        raise ConversationMarkersUnavailable('Referenced conversations unavailable') from exc
+    return withheld
 
 
 def removed_text_risk(uid: str, ids: set[str]) -> str | None:
@@ -316,7 +372,9 @@ def _source_removed(uid: str, named: set[str], mentioned: set[str], *, client) -
     return False
 
 
-def _chat_views(uid, ids, client, budget, *, absent=None, owner_history=False):
+def _chat_views(
+    uid, ids, client, budget, *, absent=None, owner_history=False, derivatives=False, locked=None, seen=frozenset()
+):
     if not ids:
         return {}, set()
     refs = client.collection('users').document(uid).collection('conversations')
@@ -326,14 +384,66 @@ def _chat_views(uid, ids, client, budget, *, absent=None, owner_history=False):
         if budget
         else client.get_all(references, retry=FIRESTORE_NO_RETRY, timeout=BATCH_READ_SECONDS)
     )
-    return _project_snapshots(uid, docs, client, budget, absent=absent, owner_history=owner_history)
+    if derivatives:
+        docs = list(docs)
+        if {doc.id for doc in docs} != set(ids) or any(type(doc.exists) is not bool for doc in docs):
+            raise ConversationMarkersUnavailable('Incomplete conversation batch')
+    if not derivatives:
+        return _project_snapshots(uid, docs, client, budget, absent=absent, owner_history=owner_history)
+    # A sync redirect retains its own deleted flag. Verify both ends, including
+    # each hop's marker. A missing target cannot stand in for a released row.
+    from database.conversation_disclosure import withdrawn
+
+    redirects = {}
+    locked_donors = set()
+    direct = []
+    for doc in docs:
+        row = doc.to_dict() or {} if doc.exists else {}
+        target = row.get('sync_merged_into')
+        if not target:
+            direct.append(doc)
+        elif (
+            isinstance(target, str)
+            and names_a_document(target)
+            and target not in seen
+            and row.get('owner_uid', uid) == uid
+            and row.get('id', doc.id) == doc.id
+            and not (
+                withdrawn(row)
+                or is_pre_pairing_quarantined(row)
+                or row.get('deleted_spans')
+                or row.get('send_blocked_spans')
+                or (row.get('is_locked') and locked is None)
+                or row.get('v3_claims_transferred_to')
+            )
+        ):
+            redirects[doc.id] = target
+            if row.get('is_locked'):
+                locked_donors.add(doc.id)
+    views, reduced = _project_snapshots(uid, direct, client, budget, absent=absent, derivatives=True, locked=locked)
+    if redirects and len(seen) < 16:
+        targets = set(redirects.values())
+        targets -= deleted_ids(uid, targets, client=client, budget=budget)
+        target_locks = set() if locked is not None else None
+        survivors, partial = _chat_views(
+            uid, targets, client, budget, derivatives=True, locked=target_locks, seen=seen | frozenset(redirects)
+        )
+        for donor, target in redirects.items():
+            if target in survivors and target not in partial:
+                views[donor] = survivors[target]
+                if locked is not None and (donor in locked_donors or (target_locks and target in target_locks)):
+                    locked.add(donor)
+    return views, reduced
 
 
-def _project_snapshots(uid, docs, client, budget, *, absent=None, owner_history=False, public=False):
+def _project_snapshots(
+    uid, docs, client, budget, *, absent=None, owner_history=False, public=False, derivatives=False, locked=None
+):
     search_disclosure = import_module('utils.conversations.search_disclosure')
     rows = []
     placeholders = {}
     anchors = {}
+    aliases = {}
     for doc in docs:
         if not doc.exists:
             if absent is not None:
@@ -342,7 +452,10 @@ def _project_snapshots(uid, docs, client, budget, *, absent=None, owner_history=
         raw = search_disclosure.conversations.document_data_with_revision(doc)
         if not raw:
             continue
-        if raw.get('is_locked') or raw.get('recording'):
+        if derivatives and raw.get('is_locked') and locked is not None:
+            locked.add(doc.id)
+            raw['is_locked'] = False
+        if raw.get('is_locked') or (not derivatives and raw.get('recording')):
             if owner_history and search_disclosure.media_disclosure.is_visible(
                 uid, doc.id, raw, marked=False, anchors=anchors
             ):
@@ -355,21 +468,50 @@ def _project_snapshots(uid, docs, client, budget, *, absent=None, owner_history=
                     transcript_segments=[],
                 )
             continue
+        if derivatives:
+            if raw.get('sync_merged_into') or raw.get('v3_claims_transferred_to') or raw.get('owner_uid', uid) != uid:
+                continue
+            stored = raw.get('id')
+            if stored and stored != doc.id:
+                if not isinstance(stored, str) or not names_a_document(stored):
+                    continue
+                aliases[doc.id] = stored
+            try:
+                raw['transcript_segments'] = search_disclosure.conversations.decode_transcript_segments_verified(
+                    uid, raw.get('transcript_segments', []), bool(raw.get('transcript_segments_compressed'))
+                )
+            except (ValueError, TypeError):
+                continue
+            raw['id'] = doc.id
+            rows.append(raw)
+            continue
         raw['id'] = doc.id
         row = search_disclosure.conversations.prepare_conversation_for_read(
             raw, uid, firestore_client=client, read_budget=budget
         )
         if row:
             rows.append(row)
+    if aliases:
+        removed = deleted_ids(uid, aliases.values(), client=client, budget=budget)
+        rows = [row for row in rows if aliases.get(row['id']) not in removed]
     if public:
         projected = search_disclosure.media_disclosure.visible_cards(
             uid, rows, owner=False, for_search=True, firestore_client=client, unreadable=set()
         )
     else:
         # A message page can survive even when none of its linked cards can be verified.
+        unreadable = set()
         projected = search_disclosure.cards(
-            uid, rows, budget=budget, firestore_client=client, unreadable=set(), allow_all_unreadable=True
+            uid,
+            rows,
+            budget=budget,
+            firestore_client=client,
+            unreadable=unreadable,
+            allow_all_unreadable=True,
+            require_sources=derivatives,
         )
+        if derivatives and unreadable:
+            raise ConversationMarkersUnavailable('Conversation sources unavailable')
     views = {row['id']: row for row in projected}
     return {**views, **placeholders}, set(placeholders) | {
         key for key, view in views.items() if isinstance(view, search_disclosure.media_disclosure.IntervalView)
@@ -436,7 +578,7 @@ def filter_chat_sources(
         }
         ids.update(cached)
         if ids:
-            removed = deleted_ids(uid, ids, client=client, budget=budget)
+            removed = deleted_ids(uid, ids, client=client, budget=budget, compact=len(ids) >= 10)
         embedded = attach or any(
             msg.get('memories') or msg.get('evidence') or any(_block_containers(msg)) for msg in messages
         )

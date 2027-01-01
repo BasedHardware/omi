@@ -69,6 +69,7 @@ from models.client_processing import PROJECTION_FAMILY_FIELDS
 from models.finalization_owner import REFUSAL as FINALIZATION_OWNER_REFUSAL, python_owns_finalization
 from models.finalization_owner import HandedBackNotes, NotesHandbackUnavailable, current_handback
 from models.conversation_enums import ConversationStatus
+from database.conversation_disclosure import WITHDRAWAL_FIELDS, withdrawn
 from models.pre_pairing_quarantine import PAIRING_READ_FIELDS, is_pre_pairing_quarantined
 from utils.conversations.media_disclosure import PAIRING_FIELDS, pairing_allows, read_card
 from models.conversation_photo import ConversationPhoto
@@ -963,12 +964,38 @@ def prepare_conversation_for_read(
     return SnapshotRow.projected(conversation_data, projected)
 
 
-def prepare_listed_conversation(data, uid, **options) -> Optional[Dict[str, Any]]:
+def prepare_listed_conversation(data, uid, *, verify_source=False, **options) -> Optional[Dict[str, Any]]:
     """Leave a card with an unreadable part out of the page, as one whose transcript object is gone.
 
     It must not fail the other cards, nor look like a conversation without speech.
     """
     try:
+        if verify_source:
+            if (
+                data.get('owner_uid', uid) != uid
+                or data.get('sync_merged_into')
+                or data.get('v3_claims_transferred_to')
+                or data.get('_v3_unreadable')
+                or data.get('_recovery_transcript_decoded') is False
+            ):
+                return None
+            # Verify once before display fallbacks can substitute silence for an unreadable transcript.
+            try:
+                lines = decode_transcript_segments_blob(
+                    uid,
+                    data.get('transcript_segments'),
+                    bool(data.get('transcript_segments_compressed')),
+                    require_decryption=True,
+                )
+            except (
+                TranscriptSegmentsDecodeError,
+                transcript_pointer.TranscriptBlobAbsent,
+                transcript_pointer.TranscriptShredded,
+            ):
+                return None
+            if not all(isinstance(line, dict) for line in lines):
+                return None
+            data = SnapshotRow.projected(data, {**data, 'transcript_segments': lines})
         return prepare_conversation_for_read(data, uid, **options)
     except transcript_pointer.MultipartTranscriptUnreadable as error:
         transcript_omissions.record(error)
@@ -3050,8 +3077,7 @@ def get_public_shared_conversation_bounded(
                 'claims',
                 'deleted_spans',
                 'send_blocked_spans',
-                'v3_audio_erased',
-                'v3_audio_purge_pending',
+                *WITHDRAWAL_FIELDS,
                 'v3_derived',
                 'record_lane_owner',
                 'sync_content_revision',
@@ -3377,6 +3403,8 @@ def get_conversations_without_photos(
                 'user_corrections_compressed',
                 'deleted',
                 'recording',
+                *WITHDRAWAL_FIELDS,
+                *PAIRING_FIELDS,
                 'claims',
                 'deleted_spans',
                 'send_blocked_spans',
@@ -3994,7 +4022,7 @@ def iter_all_conversations(
             row = doc.to_dict() or {}
             if on_read is not None:
                 metadata = {**row, 'id': doc.id}
-                if doc.id in deleted:
+                if doc.id in deleted or withdrawn(row):
                     on_read({**metadata, 'deleted': True})
                     continue
                 on_read(metadata)

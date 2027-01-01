@@ -435,7 +435,7 @@ def _validate_conversation_access(
         visible = (
             media_disclosure.is_visible(uid, conversation.get('id'), conversation, strict=True)
             if follow_sync_bridge
-            else media_disclosure.pairing_allows(uid, conversation, strict=True)
+            else media_disclosure.is_visible(uid, conversation.get('id', conversation_id), conversation, marked=False)
         )
     if not visible:
         raise HTTPException(status_code=404, detail="Conversation not found")
@@ -2555,6 +2555,19 @@ def _present_detail(uid: str, conversation_id: str, conversation: dict) -> dict:
     )
 
 
+def _mutation_view(uid: str, conversation_id: str) -> dict:
+    row = _get_valid_conversation_by_id(uid, conversation_id)
+    card = read_card(uid, conversation_id, row)
+    if card.view is None:
+        raise HTTPException(status_code=404, detail='Conversation not found')
+    with retry_if_unreadable('card_sources'):
+        view = search_disclosure.evidence(card.view)
+        if isinstance(row.get('user_title'), str):
+            view['structured'] = {**(view.get('structured') or {}), 'title': row['user_title']}
+            view['user_title'] = row['user_title']
+        return view
+
+
 @router.patch(
     "/v1/conversations/{conversation_id}/title", tags=['conversations'], response_model=ConversationMutationResponse
 )
@@ -2565,7 +2578,7 @@ def patch_conversation_title(conversation_id: str, title: str, uid: str = Depend
             raise HTTPException(status_code=404, detail='Conversation not found')
     return {
         'status': 'Ok',
-        'conversation': v3_sync_repeats.as_served(_get_valid_conversation_by_id(uid, conversation_id)),
+        'conversation': v3_sync_repeats.as_served(_mutation_view(uid, conversation_id)),
     }
 
 
@@ -2789,13 +2802,21 @@ def patch_conversation_segment_text(
     return {'status': 'Ok'}
 
 
+def _require_intact_media(uid: str, conversation_id: str) -> None:
+    # Alternate transcripts and photos have no reliable mapping to the retained lines.
+    row = _get_valid_conversation_by_id(uid, conversation_id)
+    card = read_card(uid, conversation_id, row)
+    if card.view is not row or card.cut or card.holds_deleted or card.releasing:
+        raise HTTPException(status_code=404, detail="Conversation not found")
+
+
 @router.get(
     "/v1/conversations/{conversation_id}/photos", response_model=List[ConversationPhoto], tags=['conversations']
 )
 def get_conversation_photos(
     conversation_id: str, uid: str = Depends(auth.with_rate_limit(auth.get_current_user_uid, "frame_requests:read"))
 ):
-    _get_valid_conversation_by_id(uid, conversation_id)
+    _require_intact_media(uid, conversation_id)
     return conversations_db.get_conversation_photos(uid, conversation_id)
 
 
@@ -2805,7 +2826,7 @@ def get_conversation_photos(
     tags=['conversations'],
 )
 def get_conversation_transcripts_by_models(conversation_id: str, uid: str = Depends(auth.get_current_user_uid)):
-    _get_valid_conversation_by_id(uid, conversation_id)
+    _require_intact_media(uid, conversation_id)
     return conversations_db.get_conversation_transcripts_by_model(uid, conversation_id)
 
 
@@ -4140,9 +4161,7 @@ def set_conversation_starred(conversation_id: str, starred: bool, uid: str = Dep
             raise HTTPException(status_code=404, detail='Conversation not found')
     return {
         "status": "Ok",
-        "conversation": transcribing_hold.project(
-            v3_sync_repeats.as_served(_get_valid_conversation_by_id(uid, conversation_id))
-        ),
+        "conversation": transcribing_hold.project(v3_sync_repeats.as_served(_mutation_view(uid, conversation_id))),
     }
 
 
@@ -4764,7 +4783,10 @@ def get_conversation_analytics(conversation_id: str, uid: str = Depends(auth.get
     conversation totals. Speakers are the account owner ("You"), identified people
     (resolved to their name), and any remaining diarization speakers.
     """
-    conversation_data = _get_valid_conversation_by_id(uid, conversation_id)
+    conversation_data = _get_valid_conversation_by_id(uid, conversation_id, follow_sync_bridge=True)
+    # The card check follows the stored identity. A marker on the requested document also revokes access.
+    if conversation_data.get('id') != conversation_id:
+        _require_shareable_conversation(uid, conversation_id)
     conversation = deserialize_conversation(conversation_data)
     person_ids = conversation.get_person_ids()
     people = users_db.get_people_by_ids(uid, person_ids) if person_ids else []

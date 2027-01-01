@@ -514,6 +514,23 @@ def _range_page(client, combo, trial):
 
 _add(
     DriverEntry(
+        'database.generation_sources.clean_account',
+        base={'uid': UID, 'client': CLIENT},
+        neutrals={
+            'budget': _BUDGET,
+            'raise_on_unavailable': (False, 'error mode does not change Firestore query shapes'),
+        },
+    )
+)
+_add(
+    CoveredByEntry(
+        'database.generation_sources.sparse_sources',
+        ('database.generation_sources.clean_account',),
+        'Cache eligibility uses the same sparse source checks without retaining any IDs.',
+    )
+)
+_add(
+    DriverEntry(
         'database.generation_sources.flagged', base={'uid': UID, 'client': CLIENT}, domains={'tasks': [True, False]}
     )
 )

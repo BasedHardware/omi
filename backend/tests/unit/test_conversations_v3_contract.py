@@ -1323,6 +1323,7 @@ def test_new_collection_reader_is_detected(tmp_path):
             {
                 'backend/routers/unclassified.py:collection': {
                     'policy': 'conversations',
+                    'disclosure': 'shared_read_rule',
                     'reason': 'Synthetic product boundary',
                 }
             },
@@ -1338,7 +1339,36 @@ def test_alias_and_document_path_readers_are_detected(tmp_path):
     path.write_text(
         "from database.conversations import get_conversation as read_one\ndef read(db, uid, cid):\n    read_one(uid, cid)\n    return db.document(f'users/{uid}/conversations/{cid}').get()\n"
     )
-    assert {operation for _, operation, _ in load_reader_guard().references(tmp_path)} == {'read_one', 'document_path'}
+    assert {operation for _, operation, _ in load_reader_guard().references(tmp_path)} == {
+        'get_conversation',
+        'document_path',
+    }
+
+
+@pytest.mark.parametrize('operation', ['get_conversation', 'get_conversations', 'search_conversations'])
+def test_exact_disclosure_contract(tmp_path, operation):
+    guard = load_reader_guard()
+    path = tmp_path / 'backend/jobs/reader.py'
+    path.parent.mkdir(parents=True)
+    path.write_text(f'from database.conversations import {operation} as load\nrun_blocking(pool, load, uid)\n')
+    key = f'backend/jobs/reader.py:{operation}'
+    valid = dict(policy='conversations', disclosure='shared_read_rule', reason='Checked at rendering.')
+    assert guard.check({}, root=tmp_path) == 1
+    for field in valid:
+        assert guard.check({key: {k: v for k, v in valid.items() if k != field}}, root=tmp_path) == 1
+        assert guard.check({key: {**valid, field: '  '}}, root=tmp_path) == 1
+    assert guard.check({key: valid}, root=tmp_path) == 0
+    path.unlink()
+    assert guard.check({key: valid}, root=tmp_path) == 1
+
+
+@pytest.mark.parametrize('operation', ['collection', 'collection_group', 'document'])
+def test_firestore_reader_paths_are_classified(tmp_path, operation):
+    path = tmp_path / 'backend/routers/reader.py'
+    path.parent.mkdir(parents=True)
+    value = 'users/owner/conversations/note' if operation == 'document' else 'conversations'
+    path.write_text(f"path = {value!r}\ndb.{operation}(path)\n")
+    assert load_reader_guard().check({}, root=tmp_path) == 1
 
 
 def test_attribute_collection_constant_is_detected(tmp_path):
@@ -1439,3 +1469,45 @@ def test_live_overview_is_only_the_encrypted_gist_for_current_words(monkeypatch,
     source['sync_content_revision'] = 1
     row['sync_content_revision'] = 2
     assert read()['structured'] == {'title': 'Launch'}
+
+
+@pytest.mark.parametrize(
+    'source,operation',
+    [
+        ("getattr(store, 'get_conversation')(uid, key)", 'get_conversation'),
+        ("getattr(db, 'collection')('conversations')", 'collection'),
+        ("db.document('users/{}/conversations/{}'.format(uid, key))", 'document_path'),
+        ("db.document('/'.join(['users', uid, 'conversations', key]))", 'document_path'),
+        ("from names import ROOT as path\ndb.collection(path)", 'collection'),
+        ("import names as aliases\ndb.collection_group(aliases.ROOT)", 'collection_group'),
+        ("coll = db.collection\ncoll('conversations')", 'collection'),
+        ("ref.collection('photos').stream()", 'photos'),
+        ("from database.conversation_sources import _chat_views as views\nviews(uid, ids)", '_chat_views'),
+    ],
+)
+def test_indirect_reader_inventory(tmp_path, source, operation):
+    guard = load_reader_guard()
+    root = tmp_path / 'backend'
+    root.mkdir()
+    (root / 'names.py').write_text("ROOT = 'conversations'")
+    (root / 'consumer.py').write_text(source)
+    assert [op for _, op, _ in guard.references(tmp_path)] == [operation]
+    assert guard.check({}, root=tmp_path) == 1
+
+
+def test_reader_guard_parses_each_file_once(tmp_path, monkeypatch):
+    guard = load_reader_guard()
+    backend = tmp_path / 'backend'
+    backend.mkdir()
+    (backend / 'source.py').write_text("NAME = 'conversations'\n")
+    (backend / 'reader.py').write_text('from source import NAME\nrows = db.collection(NAME)\n')
+    parsed = []
+    parse = guard.ast.parse
+
+    def counted(source, *args, **kwargs):
+        parsed.append(source)
+        return parse(source, *args, **kwargs)
+
+    monkeypatch.setattr(guard.ast, 'parse', counted)
+    assert list(guard.references(tmp_path)) == [('backend/reader.py', 'collection', 2)]
+    assert len(parsed) == len(set(parsed)) == 2

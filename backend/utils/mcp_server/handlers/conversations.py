@@ -139,6 +139,7 @@ def _visible_cards(
                 budget=budget,
                 allow_claimed_sources=True,
                 for_search=for_search,
+                keep_cut_notes=False,
             )
             if for_search:
                 cards = [search_disclosure.evidence(card) for card in cards]

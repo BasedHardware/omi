@@ -550,14 +550,13 @@ async def trigger_realtime_integrations(
     source: str | None = None,
     *,
     client_kind: ClientKind = 'unknown',
+    live_check=None,
     ownership=None,
 ):
     logger.debug(f"trigger_realtime_integrations {uid}")
     """REALTIME STREAMING"""
     if ownership is not None:
         await ownership.check()
-    elif await run_blocking(db_executor, account_deletion_blocks_user_work, uid):
-        return {}
     return await _async_trigger_realtime_integrations(
         uid,
         segments,
@@ -565,6 +564,7 @@ async def trigger_realtime_integrations(
         source=source,
         client_kind=bounded_client_kind(client_kind),
         ownership=ownership,
+        live_check=live_check,
     )
 
 
@@ -946,6 +946,7 @@ async def _async_trigger_realtime_integrations(
     source: str | None = None,
     *,
     client_kind: ClientKind = 'unknown',
+    live_check=None,
     ownership=None,
 ) -> dict:
     if ownership is not None:
@@ -953,6 +954,11 @@ async def _async_trigger_realtime_integrations(
     apps: List[App] = await run_blocking(db_executor, get_available_apps, uid, enabled_only=True)
     filtered_apps = [app for app in apps if app.triggers_realtime() and app.enabled]
     if not filtered_apps:
+        return {}
+
+    if ownership is None and await run_blocking(db_executor, account_deletion_blocks_user_work, uid):
+        return {}
+    if live_check is not None and not await live_check():
         return {}
 
     results = {}

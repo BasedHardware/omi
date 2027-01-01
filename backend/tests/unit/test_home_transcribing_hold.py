@@ -196,7 +196,9 @@ def test_developer_detail_projects_before_transcript_omission(include_transcript
         include_transcript,
         SimpleNamespace(uid='u'),
         None,
-        conversations_db=SimpleNamespace(get_conversation=lambda *a: deepcopy(row)),
+        conversations_db=SimpleNamespace(
+            get_conversation=lambda *a, include_transcript_decode_status=False: deepcopy(row)
+        ),
         cache_client=lambda: None,
         check_transcript=lambda *a, **k: None,
         populate_speaker_names=lambda *a, **k: None,

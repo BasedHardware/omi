@@ -496,3 +496,23 @@ def no_deletion_markers(monkeypatch):
     from database import conversation_markers
 
     monkeypatch.setattr(conversation_markers, 'deleted_ids', lambda uid, ids, **kwargs: set())
+
+
+@pytest.fixture
+def intact_conversation_sources(monkeypatch):
+    """Isolate the marker, pagination and cache tests from independent speech checks."""
+    from database import conversation_sources
+
+    monkeypatch.setattr(conversation_sources, 'sources_to_check', lambda uid, ids, **kwargs: ids)
+    monkeypatch.setattr(conversation_sources, 'withheld_sources', lambda uid, ids, **kwargs: set())
+
+
+@pytest.fixture
+def source_documents(monkeypatch):
+    """Firestore for task tests with independently stored conversation and marker documents."""
+    from database import _client
+    from tests.unit.test_external_list_nested_budget import Store
+
+    store = Store({})
+    monkeypatch.setattr(_client, '_firestore_client', store)
+    return store.rows

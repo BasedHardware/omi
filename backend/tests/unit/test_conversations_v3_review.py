@@ -655,6 +655,7 @@ def test_projected_product_surfaces_exclude_recordings(monkeypatch, surface):
             started_at=AT,
             finished_at=AT,
             structured={'title': cid},
+            transcript_segments=[],
         )
         for cid, recording in [('recording', True), ('hidden-talk', False)]
     }

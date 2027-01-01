@@ -39,6 +39,7 @@ from models.transcript_segment import transcript_segment_for_client
 from models.users import WebhookType, webhook_url_from_setting
 from utils.app_integrations import trigger_realtime_integrations
 from utils.apps import get_available_apps
+from utils.conversations.outgoing import transcript_current
 from utils.executors import db_executor, run_blocking
 from utils.journey_metrics_contract import ClientKind, resolve_client_kind
 from utils.observability.reasons import BatchRealtimeWebhookOutcome, ReasonFamily, reason_label
@@ -113,6 +114,9 @@ async def _deliver(
             logger.warning('batch realtime app lookup failed type=%s', type(exc).__name__)
     if not has_dev_webhook and not has_realtime_app:
         return _record(BatchRealtimeWebhookOutcome.SKIPPED_NO_CONSUMER)
+    # A transient source failure must leave the part claim available to a retry.
+    if not conversation_id or not await run_blocking(db_executor, transcript_current, uid, conversation_id, segments):
+        return _record(BatchRealtimeWebhookOutcome.SKIPPED_EMPTY)
     if not await run_blocking(db_executor, try_claim_batch_realtime_webhook_delivery, segment_id, part_index):
         return _record(BatchRealtimeWebhookOutcome.SKIPPED_DEDUPE)
     _record(BatchRealtimeWebhookOutcome.DISPATCHED)
@@ -132,7 +136,12 @@ async def _deliver(
             )
         )
     if has_dev_webhook:
-        calls.append(run('webhook', realtime_transcript_webhook(uid, segments, client_kind=client_kind)))
+        calls.append(
+            run(
+                'webhook',
+                realtime_transcript_webhook(uid, segments, client_kind=client_kind, conversation_id=conversation_id),
+            )
+        )
     await asyncio.gather(*calls)
     return 'dispatched'
 
