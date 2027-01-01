@@ -39,16 +39,15 @@ def test_translation_never_dispatches_unavailable_speech(monkeypatch, field):
     assert not service.calls
 
 
-@pytest.mark.parametrize('change', [{'v3_audio_erased': True}, {'is_locked': True}, {'send_blocked_spans': [{}]}])
+@pytest.mark.parametrize(
+    'change', [{'v3_audio_erased': True}, {'deleted': True}, {'send_blocked_spans': [dict(start=NOW, end=END)]}]
+)
 def test_model_construction_does_not_lose_task_and_memory_refusals(monkeypatch, change):
     item = Conversation(**row(**change))
     dispatch = Mock(return_value=SimpleNamespace(count=0, path='test'))
-    monkeypatch.setattr(processing, 'deleted_ids', lambda *a: set())
     monkeypatch.setattr(processing.conversation_capture, 'prepare_wake_word_capture_gate', dispatch)
     monkeypatch.setattr(processing.conversation_capture, 'process_conversation_before_legacy', dispatch)
-    monkeypatch.setattr(processing, 'filter_extracted_items', lambda uid, items: items)
     monkeypatch.setattr(processing, 'no_side_calls', dispatch)
-    monkeypatch.setattr(processing, 'known_deleted', lambda *a: False, raising=False)
     processing._propose_action_items('owner', item, [], retryable=False)
     processing.extract_memories('owner', item)
     assert dispatch.call_count == 0
@@ -115,3 +114,49 @@ def test_flatten_rechecks_ancestor_during_the_join(monkeypatch, withdrawal):
     assert not group.finish('later')
     assert len(group.jev_calls) == 1
     assert not group.raw('later').get('sync_merged_into')
+
+
+@pytest.mark.parametrize('field', ['deleted_spans', 'send_blocked_spans'])
+def test_translation_disjoint_and_overlapping_intervals(monkeypatch, field):
+    configure(monkeypatch)
+    service = FakeService()
+    source = dict(conversation(), started_at=NOW, finished_at=END)
+    source[field] = [dict(start=NOW + timedelta(hours=5), end=NOW + timedelta(hours=6))]
+    onopen_translation.translate_open_page('owner', source, service=service)
+    assert service.calls
+    service = FakeService()
+    source[field] = [dict(start=NOW, end=END)]
+    onopen_translation.translate_open_page('owner', source, service=service)
+    assert not service.calls
+
+
+def test_unavailable_owner_evidence_never_records_deletion(monkeypatch):
+    from database.conversation_markers import ConversationMarkersUnavailable
+    from google.api_core.exceptions import ServiceUnavailable
+
+    item = Conversation(**row())
+    monkeypatch.setattr(processing, 'deleted_ids', lambda *a: set())
+    monkeypatch.setattr(processing.search_disclosure, 'whole', Mock(side_effect=ServiceUnavailable('unavailable')))
+    with pytest.raises(ConversationMarkersUnavailable):
+        processing._deleted('owner', item)
+
+
+def test_locked_owner_can_generate_without_becoming_context():
+    from utils.conversations import generation_disclosure
+
+    raw = row(is_locked=True)
+    item = Conversation(**raw)
+    assert generation_disclosure.conversation_allowed('owner', item)
+    assert item.is_locked and not generation_disclosure.context('owner', [raw])
+
+
+def test_replay_cannot_resume_or_supply_titles_across_a_restricted_group():
+    from utils.conversations.v3 import outline_replay
+
+    groups = [{'_restricted': True}, {}]
+    entries = [[{'title': TEXT}], [{'title': 'Next', 'resumes_previous': True}]]
+    replay = outline_replay.lookup({'prior': {'entries': entries[0]}}, 'prior', [])
+    assert replay and not outline.preceding(groups, [replay], groups[1])
+    assert outline.earlier_titles(groups, entries) == ['Next']
+    outline.separate_restricted(groups, entries)
+    assert not entries[1][0]['resumes_previous']

@@ -166,7 +166,10 @@ def test_individual_notes(world, monkeypatch, stage, cid):
     else:
         world.on_ask = mark
     if cid == 'n':
-        with pytest.raises(pc.ConversationEffectSourceChanged):
+        # An unreadable interval at admission must stay retryable. A donor change during the join
+        # still invalidates the original effect source.
+        refusal = pc.ConversationMarkersUnavailable if stage == 'offer' else pc.ConversationEffectSourceChanged
+        with pytest.raises(refusal):
             pc._get_structured(UID, 'en', deserialize_conversation(world.get(UID, 'n')))
         notes.assert_not_called()
         assert len(world.jev_calls) == int(stage == 'write')

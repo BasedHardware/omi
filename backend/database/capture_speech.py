@@ -119,6 +119,6 @@ def get_shared_speech_snapshot(uid: str, conversation_id: str, *, firestore_clie
     from utils.conversations import generation_disclosure
 
     row = SnapshotRow(dict(row, id=conversation_id), snapshot)
-    if not generation_disclosure.whole(uid, row, checked=False, client=client):
+    if not generation_disclosure.capture_visible(uid, row, client):
         return None, None
     return row, transcript_fingerprint(raw)

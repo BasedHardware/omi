@@ -1,8 +1,11 @@
 """Require whole speech for generation. Never reuse a stored derivative of a reduced view."""
 
+from contextlib import contextmanager
+from contextvars import ContextVar
 from typing import Any, TypeVar
 
 from database import conversation_markers, conversation_sources
+from database.conversation_revisions import SnapshotRow
 from utils.conversations import media_disclosure, merge_speech, recording_intervals, search_disclosure
 
 T = TypeVar('T')
@@ -76,17 +79,94 @@ def whole(uid, row, *, checked=True, client=None):
         return False
 
 
-def conversation_allowed(uid, conversation):
-    """Keep server-only evidence across model construction without putting it into writes or responses."""
-    if getattr(conversation, 'is_locked', False) is True:
+_admitted: ContextVar[dict | None] = ContextVar('admitted_speech', default=None)
+_REMOVED = ('deleted', 'is_deleted', 'v3_owner_deleted', 'v3_audio_erased', 'v3_recording_text_erased')
+_CURRENT = [
+    *_REMOVED,
+    'v3_audio_purge_pending',
+    'sync_merged_into',
+    'v3_claims_transferred_to',
+    'v3_recording_ids',
+    'sync_content_revision',
+    *recording_intervals.PROBE_FIELDS,
+]
+
+
+@contextmanager
+def processing_pass():
+    # Keep strong references only for this invocation. Deferred workers must start over.
+    cache = {}
+    token = _admitted.set(cache)
+    try:
+        yield
+    finally:
+        cache.clear()
+        _admitted.reset(token)
+
+
+def _removed(row):
+    if any(row.get(k) for k in _REMOVED) or row.get('sync_merged_into'):
+        return True
+    try:
+        return bool(recording_intervals.cut_windows(row))
+    except (TypeError, ValueError, OverflowError) as error:
+        raise conversation_markers.ConversationMarkersUnavailable('Unreadable recording intervals') from error
+
+
+def current(uid, conversation, *, client=None, check_marker=True):
+    """Refresh mutable refusal fields even when the pass already resolved the backing recordings."""
+    cid = conversation.id
+    if check_marker and conversation_markers.deleted_ids(uid, [cid], client=client):
         return False
+    row = search_disclosure.conversations.get_conversation_raw_snapshot(
+        uid, cid, field_paths=_CURRENT, firestore_client=client
+    )
+    if row is None:
+        raise conversation_markers.ConversationMarkersUnavailable('Conversation missing at dispatch')
+    if _removed(row):
+        return False
+    evidence = getattr(conversation, '_speech_evidence', None) or {}
+    if (
+        row.get('v3_audio_purge_pending')
+        or row.get('v3_claims_transferred_to')
+        or any(row.get(key) != evidence.get(key) for key in ('v3_recording_ids', 'sync_content_revision'))
+    ):
+        raise conversation_markers.ConversationMarkersUnavailable('Conversation changed at dispatch')
+    return True
+
+
+def conversation_allowed(uid, conversation):
+    """Owner processing preserves the billing lock on its outputs. Only proven removal is terminal."""
     evidence = getattr(conversation, '_speech_evidence', None)
     if not isinstance(evidence, dict):
         return True
-    lines = evidence.get('transcript_segments')
+    if _removed(evidence):
+        return False
+    cache = _admitted.get()
+    key = (uid, id(evidence))
+    if cache is not None and cache.get(key) is evidence:
+        return True
+    row = evidence
+    lines = row.get('transcript_segments')
     if lines and any(not isinstance(line, dict) for line in lines):
-        evidence = {**evidence, 'transcript_segments': [s.model_dump() for s in conversation.transcript_segments]}
-    return whole(uid, evidence)
+        row = SnapshotRow.projected(
+            row, {**row, 'transcript_segments': [s.model_dump() for s in conversation.transcript_segments]}
+        )
+    try:
+        if not _eligible(row) or not search_disclosure.whole(uid, row.get('id'), row, require_sources=True):
+            raise conversation_markers.ConversationMarkersUnavailable('Speech evidence incomplete')
+    except (
+        media_disclosure.CardUnreadable,
+        *media_disclosure.READ_ERRORS,
+        KeyError,
+        TypeError,
+        ValueError,
+        OverflowError,
+    ) as error:
+        raise conversation_markers.ConversationMarkersUnavailable('Speech evidence unavailable') from error
+    if cache is not None:
+        cache[key] = evidence
+    return True
 
 
 def context(uid, rows, *, budget=None, client=None):
@@ -103,24 +183,30 @@ def context(uid, rows, *, budget=None, client=None):
         else:
             plain.append(row)
     visible = {id(row) for row in plain if whole(uid, row)}
+    unreadable = set()
     try:
         views = search_disclosure.cards(
             uid,
             linked,
             budget=budget,
             firestore_client=client,
-            unreadable=set(),
+            unreadable=unreadable,
             allow_all_unreadable=True,
             require_sources=True,
         )
         visible.update(id(view) for view in views if not isinstance(view, media_disclosure.IntervalView))
     except (conversation_markers.ConversationMarkersUnavailable, KeyError, TypeError, ValueError, OverflowError):
-        # A shared read failure does not revoke independent inputs.
-        pass
+        unreadable.update(r['id'] for r in linked)
+    # A corrupt cut in a shared window need not affect the other windows. Keep
+    # the same budget when retrying a single row, and never retry a whole batch.
+    if unreadable and len(linked) > 1:
+        for row in linked:
+            if row['id'] in unreadable and context(uid, [row], budget=budget, client=client):
+                visible.add(id(row))
     return [row for row in eligible if id(row) in visible]
 
 
-def sourced(uid: str, rows: list[T], *, tasks=False, budget=None) -> list[T]:
+def sourced(uid: str, rows: list[T], *, tasks=False, budget=None, released=False) -> list[T]:
     """Load each referenced conversation once before stripping provenance for prompt rendering."""
     from utils.action_item_visibility import task_sources
 
@@ -130,6 +216,9 @@ def sourced(uid: str, rows: list[T], *, tasks=False, budget=None) -> list[T]:
         try:
             data: Any = row if isinstance(row, dict) else vars(row)
             if data.get('is_locked') or data.get('deleted'):
+                continue
+            if not tasks and data.get('manually_added') is True:
+                inputs.append((row, set()))
                 continue
             refs = task_sources(data) if tasks else conversation_sources.memory_conversation_ids(row)
             keys = {value for value in refs if value is not None}
@@ -141,6 +230,15 @@ def sourced(uid: str, rows: list[T], *, tasks=False, budget=None) -> list[T]:
         inputs.append((row, keys))
     allowed = set()
     ordered = sorted(ids)
+    if ids and released and budget is None:
+        from utils.conversations import generation_context
+
+        try:
+            allowed, sources = generation_context.released(uid, ordered, tasks=tasks, fields=_CURRENT)
+            allowed.update(row['id'] for row in context(uid, sources))
+        except (conversation_markers.ConversationMarkersUnavailable, *media_disclosure.READ_ERRORS):
+            allowed = set()
+        return [row for row, refs in inputs if refs <= allowed]
     for start in range(0, len(ordered), 100):
         try:
             sources = search_disclosure.conversations.get_conversations_by_id_without_photos(
@@ -184,14 +282,21 @@ def redirected_speech(uid, fragment, segments):
     return joinable(uid, row, segments)
 
 
+def capture_visible(uid, row, client):
+    if not row:
+        return False
+    # Capture membership preserves each card's lock, unlike a destructive merge.
+    candidate = SnapshotRow.projected(row, dict(row, is_locked=False))
+    return whole(uid, candidate, checked=False, client=client)
+
+
 def capture_joinable(uid, cid, raw, client, transaction):
-    # A capture group cannot preserve separate recording claims. Reuse the snapshot already
-    # read by the transaction and verify copies under that same transaction.
-    if raw.get('claims') or raw.get('recording') or raw.get('v3_recording_ids') or merge_speech.typed(raw):
+    # A group preserves both cards and their respective plan entitlements.
+    if raw.get('claims') or raw.get('recording'):
         return False
     from database import conversations
 
-    row = dict(raw, id=cid)
+    row: dict[str, Any] = dict(raw, id=cid, is_locked=False)
     segments = row.get('transcript_segments', [])
     if not isinstance(segments, list):
         segments = conversations.decode_transcript_segments_verified(
@@ -199,6 +304,8 @@ def capture_joinable(uid, cid, raw, client, transaction):
         )
     row['transcript_segments'] = segments
     if not _eligible(row):
+        return False
+    if row.get('v3_recording_ids') and not whole(uid, row, client=client):
         return False
     return copies_joinable(uid, [row], client, transaction)
 
@@ -215,13 +322,15 @@ def copies_joinable(uid, rows, client, transaction):
     return not recording_intervals.unavailable(sources)
 
 
-def continuation_safe(uid, row):
+def continuation_safe(uid, row, client, transaction):
     # A live pointer cannot retain bounds from a merge or bind a second recording.
     if merge_speech.typed(row) or row.get('v3_owner_deleted') or media_disclosure.has_ranges(row):
         return False
     if 'transcript_segments' not in row or not recording_intervals.has_sync(row):
         return True
     raw = row['transcript_segments']
+    if isinstance(raw, list):
+        return copies_joinable(uid, [row], client, transaction)
     if not isinstance(raw, (str, bytes)):
         return False
     from database import conversations, transcript_pointer
@@ -232,7 +341,7 @@ def continuation_safe(uid, row):
         )
     except (transcript_pointer.TranscriptSegmentsDecodeError, ValueError, TypeError):
         return False
-    return not recording_intervals.has_sync(dict(row, transcript_segments=lines))
+    return copies_joinable(uid, [dict(row, transcript_segments=lines)], client, transaction)
 
 
 def can_resume(uid, row):

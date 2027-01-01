@@ -34,6 +34,8 @@ def test_memory_capture(pair, monkeypatch, case):
     if case == 'marker':
         pair.mark_deleted(NEWER)
     inputs = []
+    from database.conversation_markers import ConversationMarkersUnavailable
+
     output = pair.user.collection('memories').document('result')
 
     def extract(uid, cid, segments, *, before_model_call, **kwargs):
@@ -52,7 +54,7 @@ def test_memory_capture(pair, monkeypatch, case):
         ]
 
     def replace(uid, cid, payloads, **kwargs):
-        output.set({'content': payloads[0]['content']})
+        output.set({'content': payloads[0]['content'], 'locked': payloads[0]['is_locked']})
         return {}
 
     service = Mock()
@@ -77,8 +79,11 @@ def test_memory_capture(pair, monkeypatch, case):
         processing.extract_memories(pair.uid, item, effect_source=processing.UndeletedConversation(NEWER))
     except processing.ConversationEffectFenced:
         assert case == 'marker'
-    assert inputs == ([item.transcript_segments[0].text] if case == 'clean' else [])
-    assert output.get().to_dict() == ({'content': 'Captured'} if case == 'clean' else None)
+    except ConversationMarkersUnavailable:
+        assert case in ('missing', 'copy')
+    admitted = case in ('clean', 'locked')
+    assert inputs == ([item.transcript_segments[0].text] if admitted else [])
+    assert output.get().to_dict() == ({'content': 'Captured', 'locked': case == 'locked'} if admitted else None)
 
 
 def test_cached_prompt_loses_only_the_withdrawn_fact(pair, monkeypatch):

@@ -156,7 +156,7 @@ def _tasks(uid: str) -> list[str]:
     items = action_items_db.get_action_items(uid, limit=TASK_LIMIT) or []
     return [
         f"[{'done' if item.get('completed') else 'todo'}/{item.get('priority') or 'medium'}] {item.get('description')}"
-        for item in generation_disclosure.sourced(uid, items, tasks=True)
+        for item in generation_disclosure.sourced(uid, items, tasks=True, released=True)
         if item.get('description')
     ]
 

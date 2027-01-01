@@ -84,7 +84,7 @@ def test_relevance_and_notes_inputs(pair, real_notes_seam, monkeypatch, case):
         else (
             {'v3_recording_ids': ['missing']}
             if case == 'missing'
-            else {case: [{}] if case.endswith('_spans') else True}
+            else {case: [dict(start=DAY, end=DAY + timedelta(minutes=1))] if case.endswith('_spans') else True}
         )
     )
     doc = arm.coll.document('topic')
@@ -102,12 +102,14 @@ def test_relevance_and_notes_inputs(pair, real_notes_seam, monkeypatch, case):
         return RelevanceDecision('keep', 'model', 'synthetic', args['trigger'])
 
     monkeypatch.setattr(processor, 'decide_relevance', decide)
-    if case == 'clean':
+    if case in ('clean', 'is_locked'):
         notes, discarded = processor._get_structured(arm.user.id, 'en', conversation)
         assert not discarded and notes.title == 'An intentional plan'
         assert 'Synthetic line' in model.call_args.args[0]
         assert real_notes_seam
     else:
-        with pytest.raises(ConversationEffectSourceChanged):
+        from database.conversation_markers import ConversationMarkersUnavailable
+
+        with pytest.raises(ConversationMarkersUnavailable if case == 'missing' else ConversationEffectSourceChanged):
             processor._get_structured(arm.user.id, 'en', conversation)
         assert not model.called and not real_notes_seam

@@ -129,7 +129,7 @@ def resolve_live_continuation(
         def hydrate(ref: Any, row: Mapping[str, Any]) -> Mapping[str, Any]:
             from utils.conversations import generation_disclosure
 
-            if not generation_disclosure.continuation_safe(uid, row):
+            if not generation_disclosure.continuation_safe(uid, row, client, transaction):
                 return {}
             hydrated = calendar_continuity_row(uid, row, firestore_client=client, transaction=transaction)
             if hydrated is not row:

@@ -112,9 +112,14 @@ def test_task_dispatch_uses_only_current_speech(pair, monkeypatch, case):
         pair.user.collection('action_items').document('proposal').set({'description': data.description})
 
     monkeypatch.setattr(capture, 'process_conversation_before_legacy', offer)
-    process_conversation._propose_action_items(pair.uid, deserialize_conversation(row), [], retryable=True)
+    from database.conversation_markers import ConversationMarkersUnavailable
+
+    try:
+        process_conversation._propose_action_items(pair.uid, deserialize_conversation(row), [], retryable=True)
+    except ConversationMarkersUnavailable:
+        assert case in ('copy', 'waiting')
     stored = pair.user.collection('action_items').document('proposal').get()
-    assert stored.exists == (case == 'clean')
+    assert stored.exists == (case in ('clean', 'locked'))
     if stored.exists:
         assert stored.get('description') == 'Send a reminder'
 

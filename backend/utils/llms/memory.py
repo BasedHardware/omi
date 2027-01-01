@@ -45,7 +45,7 @@ def get_prompt_memories(uid: str) -> Tuple[Any, str]:
     # Cached memories can outlive their source. Recheck the whole page before rendering either format.
     from utils.conversations import generation_disclosure
 
-    visible = generation_disclosure.sourced(uid, all_memories)
+    visible = generation_disclosure.sourced(uid, all_memories, released=True)
     if len(visible) != len(all_memories):
         allowed = {id(row) for row in visible}
         baseline_memories = [row for row in baseline_memories if id(row) in allowed]

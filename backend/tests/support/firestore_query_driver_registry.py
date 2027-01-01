@@ -512,6 +512,7 @@ def _range_page(client, combo, trial):
     client.queue_results([])
 
 
+_add(DriverEntry('database.generation_sources.flagged', base={'uid': UID, 'client': CLIENT}))
 _add(
     DriverEntry(
         'utils.conversations.recording_intervals.probe',

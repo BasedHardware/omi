@@ -147,8 +147,6 @@ def resumable_continuation(
                 'send_blocked_spans',
                 'v3_claims_transferred_to',
                 'v3_recording_text_erased',
-                'claims',
-                'has_sync_speech',
                 'sync_merged_into',
             )
         )

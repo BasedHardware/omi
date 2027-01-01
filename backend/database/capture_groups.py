@@ -94,8 +94,7 @@ def _joinable(row: Optional[Mapping[str, Any]]) -> bool:
         and not row.get('discarded')
         and not row.get('deferred')
         and not any(
-            row.get(k)
-            for k in ('is_locked', 'v3_audio_erased', 'v3_audio_purge_pending', 'deleted_spans', 'send_blocked_spans')
+            row.get(k) for k in ('v3_audio_erased', 'v3_audio_purge_pending', 'deleted_spans', 'send_blocked_spans')
         )
         and row.get('status') == 'completed'
     )

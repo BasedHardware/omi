@@ -53,6 +53,7 @@ from database.conversation_effect_fence import (
     require_active_account,
 )
 from database.conversation_markers import ConversationMarkersUnavailable, deleted_ids
+from database.conversation_revisions import SnapshotRow
 from database.conversations_v3_fence import PersistenceDecline, persisted_quietly, record_persistence_outcome
 from database.firestore_read_metrics import FirestoreReadSite
 from database.auth import get_user_name
@@ -438,7 +439,11 @@ def _get_structured_steps(
 ) -> Steps[Tuple[Structured, bool]]:
     try:
         require_request_budget()
-        if not generation_disclosure.conversation_allowed(uid, conversation):
+        if not generation_disclosure.conversation_allowed(uid, conversation) or (
+            isinstance(conversation, Conversation)
+            and (conversation_id == conversation.id or isinstance(conversation._speech_evidence, SnapshotRow))
+            and not generation_disclosure.current(uid, conversation)
+        ):
             raise ConversationEffectSourceChanged('speech unavailable')
         full_v3_notes = v3_policy.full_notes(conversation, trigger)
         user_kept = user_kept or v3_policy.manual_intent(conversation)
@@ -2268,13 +2273,18 @@ def _memory_extraction_client(effect_source: ConversationEffectSource | None) ->
 def _memory_model_dispatch_guard(uid, db_client, effect_source, before_model_call=None, *, conversation=None):
     """Revalidate deletion and source authority at the last boundary before a memory model call."""
     if effect_source is None:
-        return before_model_call
+        if not isinstance(getattr(conversation, '_speech_evidence', None), SnapshotRow):
+            return before_model_call
+        effect_source = UndeletedConversation(conversation.id)
 
     def check():
         # Leave transient failures retryable. The write fence cannot take back a prompt.
         require_active_account(None, db_client, uid)
         effect_source.validate(None, db_client, uid)
-        if conversation is not None and not generation_disclosure.conversation_allowed(uid, conversation):
+        if conversation is not None and (
+            not generation_disclosure.conversation_allowed(uid, conversation)
+            or not generation_disclosure.current(uid, conversation, client=db_client, check_marker=False)
+        ):
             raise ConversationEffectSourceChanged('memory speech unavailable')
         if before_model_call is not None:
             before_model_call()
@@ -3353,7 +3363,9 @@ def _process_conversation_steps(
 
     def before_model(stage: str) -> None:
         # A row that is only being created has no id yet, so nobody can have deleted it.
-        if not is_initial_creation and _deleted(uid, conversation):
+        if not is_initial_creation and (
+            _deleted(uid, conversation) or not generation_disclosure.current(uid, conversation, check_marker=False)
+        ):
             raise ConversationEffectSourceChanged('conversation deleted')
         if revision_checkpoint is not None:
             revision_checkpoint(stage)
@@ -3851,7 +3863,7 @@ def _process_conversation_steps(
 def _scoped_processing_steps(uid, language_code, conversation, *args, **kwargs):
     with funded_processing.processing_usage_scope(uid), spelling_context(), scoped_conversation(
         uid, conversation
-    ), idle_dispatch_scope(uid, conversation):
+    ), idle_dispatch_scope(uid, conversation), generation_disclosure.processing_pass():
         try:
             return (yield from _process_conversation_steps(uid, language_code, conversation, *args, **kwargs))
         except SummaryCapReached:
