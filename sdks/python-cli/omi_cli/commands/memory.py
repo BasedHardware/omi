@@ -8,7 +8,7 @@ import typer
 from rich.markup import escape
 
 from omi_cli.client import path_segment
-from omi_cli.errors import UsageError
+from omi_cli.errors import NotFoundError, UsageError
 from omi_cli.models import MemoryCategory, MemoryVisibility
 from omi_cli.output import shorten
 
@@ -75,10 +75,12 @@ def get_memory(
 ) -> None:
     ctx = _ctx(typer_ctx)
     with ctx.make_client() as client:
-        # The developer API rejects offset + limit above 5,000.
-        item = client.find_by_id(
-            "/v1/dev/user/memories", memory_id, "Memory", page_size=100, max_pages=50
-        )
+        try:
+            item = client.get(f"/v1/dev/user/memories/{path_segment(memory_id)}")
+        except NotFoundError:
+            # Exit code 5 — preserves the documented "not found" agent contract
+            # for a missing resource.
+            raise NotFoundError(message=f"Memory not found: {memory_id}")
     ctx.renderer.emit(item, title="memory")
 
 

@@ -112,6 +112,7 @@ from utils.memory.canonical_memory_adapter import (
     CanonicalBatchMutationLimitError,
     CanonicalMemoryNotFoundError,
     CanonicalScanCursor,
+    _canonical_scan_item_visible,
     CanonicalVisibilityRetryError,
     CanonicalVisibilityTimeout,
     visibility_mutation_budget,
@@ -3560,6 +3561,7 @@ class MemoryService:
         device_scope_request: Optional[DeviceScopeRequest] = None,
         budget: Optional[ListReadBudget] = None,
         canonical_absent: bool = False,
+        enforce_default_list_visibility: bool = False,
     ) -> MemoryDB:
         budget_kwargs: Dict[str, Any] = {"budget": budget} if budget is not None else {}
         item = None
@@ -3577,6 +3579,16 @@ class MemoryService:
                 and not memory_matches_device(item, device_scope_request.client_device_id or "")
             ):
                 raise HTTPException(status_code=404, detail="Memory not found")
+            if enforce_default_list_visibility and not _canonical_scan_item_visible(
+                item,
+                policy=MemoryAccessPolicy.for_omi_chat(archive_capability=False),
+                now=datetime.now(timezone.utc),
+                include_pending_processing=True,
+                include_archive=False,
+                device_scope="all",
+                client_device_id=None,
+            ):
+                raise HTTPException(status_code=404, detail="Memory not found")
             memory = memory_item_to_memorydb(item)
             if not visible_records(uid, [memory], client=self.db_client, budget=budget):
                 raise HTTPException(status_code=404, detail="Memory not found")
@@ -3588,6 +3600,8 @@ class MemoryService:
             raise HTTPException(status_code=404, detail="Memory not found")
         record = self.history.get(uid, memory_id, **budget_kwargs)
         if record is None or not visible_records(uid, [record.memory], client=self.db_client, budget=budget):
+            raise HTTPException(status_code=404, detail="Memory not found")
+        if enforce_default_list_visibility and record.memory.user_review is False:
             raise HTTPException(status_code=404, detail="Memory not found")
         if record.memory.is_locked:
             raise HTTPException(status_code=402, detail="A paid plan is required to access this memory.")

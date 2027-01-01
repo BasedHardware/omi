@@ -1579,6 +1579,57 @@ router.include_router(developer_read_router)
 
 
 @router.get(
+    "/v1/dev/user/memories/{memory_id}",
+    tags=["Memories"],
+    response_model=DeveloperMemory,
+    operation_id="getMemory",
+)
+def get_memory_by_id(
+    memory_id: str,
+    auth_context: ProductAuthorizationContext = Depends(get_developer_memory_default_memory_read_context),
+):
+    """Fetch a single developer-readable memory by ID.
+
+    Uses the same read authorization and default-list visibility rules as the
+    memories list endpoint. Returns 404 when the memory does not exist, is
+    archived, hidden, user-rejected, or restricted, or cannot be represented
+    in the current response shape.
+    """
+    uid = auth_context.uid
+
+    app_key_grant = authorize_memory_external_default_memory_read(auth_context, db_client=db)
+    if not app_key_grant.allowed:
+        raise HTTPException(
+            status_code=app_key_grant.status_code,
+            detail={
+                "enabled": False,
+                "reason": app_key_grant.reason,
+                "consumer": "developer_api",
+                "archive_default_visible": False,
+                "archive_capability": False,
+                "app_id": auth_context.app_id,
+                "key_id": auth_context.key_id,
+            },
+        )
+
+    try:
+        raw_memory = (
+            MemoryService(db_client=db)
+            .fetch(uid, memory_id, enforce_default_list_visibility=True)
+            .model_dump(mode="python")
+        )
+    except HTTPException:
+        raise
+    try:
+        return CleanerMemory.model_validate(raw_memory)
+    except (AttributeError, TypeError, ValidationError, ValueError):
+        # Mirror the list endpoint's malformed-record hardening: a record that
+        # cannot be represented in the current validated shape must not 500.
+        logger.warning("Skipping malformed memory in Developer API get-by-id")
+        raise HTTPException(status_code=404, detail="Memory not found")
+
+
+@router.get(
     "/v1/dev/user/conversations",
     response_model=List[Conversation],
     tags=["Conversations"],
