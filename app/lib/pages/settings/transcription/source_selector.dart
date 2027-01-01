@@ -17,7 +17,11 @@ extension _TranscriptionSourceSection on _TranscriptionSettingsPageState {
           key: key,
           title: title,
           subtitle: subtitle,
-          trailing: m == mode ? Icon(Icons.check, color: OmiColors.textPrimary, size: 22) : null,
+          trailing: _pendingMode == m
+              ? const OmiSpinner(size: OmiSpinnerSize.small)
+              : m == mode
+                  ? Icon(Icons.check, color: OmiColors.textPrimary, size: 22)
+                  : null,
           showChevron: false,
           onTap: _sourceBeforeSave != null || m == mode || (m == TranscriptionMode.omi && cloudSpent)
               ? null

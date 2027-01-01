@@ -12,6 +12,7 @@ import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/services/audio_sources/audio_source.dart';
 import 'package:omi/services/capture/local_stt_custody.dart';
+import 'package:omi/services/wals/live_wal_receipt.dart';
 import 'package:omi/services/wals/local_wal_sync.dart';
 import 'package:omi/services/wals/wal.dart';
 import 'package:omi/services/wals/wal_interfaces.dart';
@@ -513,5 +514,153 @@ void main() {
     expect(index.where((w) => w.storage == WalStorage.mem), isEmpty);
     expect(index.where((w) => w.storage == WalStorage.disk), isNotEmpty);
     await sync.stop();
+  });
+
+  test('sealForRouteChange retries transient index failure once during live pendant stream', () async {
+    final writing = Completer<void>();
+    final release = Completer<void>();
+    var armed = false;
+    var saveAttempts = 0;
+    final sync = LocalWalSyncImpl(
+      _MockListener(),
+      freeDiskBytes: () async => 1 << 40,
+      persistWals: (wals) async {
+        if (armed) {
+          saveAttempts++;
+          if (saveAttempts == 1) {
+            writing.complete();
+            await release.future;
+            throw const FileSystemException('transient index failure');
+          }
+        }
+        expect(await WalFileManager.saveWals(wals), isTrue);
+      },
+    );
+    addTearDown(() async {
+      armed = false;
+      if (!release.isCompleted) release.complete();
+      LocalSttCustody.selectedLocalRoute = false;
+      await sync.stop();
+    });
+    sync.start();
+    await sync.walReady;
+    await sync.onAudioCodecChanged(BleAudioCodec.opus);
+    sync.setDeviceInfo('devkit-1', 'Omi DevKit');
+    LocalSttCustody.selectedLocalRoute = false;
+    for (var i = 0; i < 50; i++) {
+      sync.onFrameCaptured(frame(i, 0));
+    }
+
+    armed = true;
+    final seal = sync.sealForRouteChange();
+    await writing.future;
+    // Live pendant frames arrive while the first index write is in flight.
+    for (var i = 50; i < 55; i++) {
+      sync.onFrameCaptured(frame(i, 0));
+    }
+    release.complete();
+    await seal;
+    armed = false;
+
+    expect(saveAttempts, 2);
+    final before = await WalFileManager.loadWals();
+    expect(before.single.onDeviceOnly, isFalse);
+    expect(before.single.totalFrames, 50);
+    expect(sync.testWals.single.storage, WalStorage.disk);
+    expect(sync.testWals.single.data, isEmpty);
+    expect(sync.testFrames, hasLength(5));
+
+    // Concurrent frames keep old custody when the route flips after seal.
+    LocalSttCustody.selectedLocalRoute = true;
+    for (var i = 55; i < 65; i++) {
+      sync.onFrameCaptured(frame(i, 0));
+    }
+    await sync.sealForRouteChange();
+    final after = await WalFileManager.loadWals();
+    expect(after.map((w) => w.onDeviceOnly), [false, false, true]);
+    expect(after.map((w) => w.totalFrames), [50, 5, 10]);
+  });
+
+  test('sealForRouteChange retries transient non-throwing flush failure once and fails closed on persistent failure',
+      () async {
+    var dirSyncAttempts = 0;
+    LiveWalReceipt.syncDirectoryForTesting = (_) async {
+      dirSyncAttempts++;
+      if (dirSyncAttempts == 1) {
+        throw const FileSystemException('transient dir sync');
+      }
+    };
+    addTearDown(() => LiveWalReceipt.syncDirectoryForTesting = null);
+
+    final sync = LocalWalSyncImpl(
+      _MockListener(),
+      freeDiskBytes: () async => 1 << 40,
+      persistWals: (wals) async {
+        expect(await WalFileManager.saveWals(wals), isTrue);
+      },
+    );
+    addTearDown(() async {
+      LiveWalReceipt.syncDirectoryForTesting = null;
+      LocalSttCustody.selectedLocalRoute = false;
+      await sync.stop();
+    });
+    sync.start();
+    await sync.walReady;
+    await sync.onAudioCodecChanged(BleAudioCodec.opus);
+    sync.setDeviceInfo('devkit-1', 'Omi DevKit');
+    for (var i = 0; i < 20; i++) {
+      sync.onFrameCaptured(frame(i, 0));
+    }
+
+    await sync.sealForRouteChange();
+    expect(dirSyncAttempts, greaterThanOrEqualTo(2));
+    final persisted = await WalFileManager.loadWals();
+    expect(persisted.single.totalFrames, 20);
+    expect(sync.testWals.single.storage, WalStorage.disk);
+    expect(sync.testWals.single.data, isEmpty);
+
+    // Persistent failure must still throw and never claim the route cut is durable.
+    LiveWalReceipt.syncDirectoryForTesting = (_) async {
+      throw const FileSystemException('persistent dir sync');
+    };
+    for (var i = 20; i < 30; i++) {
+      sync.onFrameCaptured(frame(i, 0));
+    }
+    await expectLater(sync.sealForRouteChange(), throwsStateError);
+    expect(sync.testWals.any((w) => w.storage == WalStorage.mem || w.data.isNotEmpty), isTrue);
+  });
+
+  test('sealForRouteChange does not retry after owner changes during failed flush', () async {
+    SharedPreferencesUtil().uid = 'owner-a';
+    var armed = false;
+    var saveAttempts = 0;
+    final sync = LocalWalSyncImpl(
+      _MockListener(),
+      freeDiskBytes: () async => 1 << 40,
+      persistWals: (wals) async {
+        if (armed) {
+          saveAttempts++;
+          SharedPreferencesUtil().uid = 'owner-b';
+          throw const FileSystemException('transient index failure');
+        }
+        expect(await WalFileManager.saveWals(wals), isTrue);
+      },
+    );
+    addTearDown(() async {
+      armed = false;
+      await sync.stop();
+    });
+    sync.start();
+    await sync.walReady;
+    await sync.onAudioCodecChanged(BleAudioCodec.opus);
+    sync.setDeviceInfo('devkit-1', 'Omi DevKit');
+    for (var i = 0; i < 10; i++) {
+      sync.onFrameCaptured(frame(i, 0));
+    }
+
+    armed = true;
+    await expectLater(sync.sealForRouteChange(), throwsStateError);
+    armed = false;
+    expect(saveAttempts, 1);
   });
 }

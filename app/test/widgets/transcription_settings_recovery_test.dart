@@ -169,11 +169,13 @@ void main() {
     final cloud = find.byKey(const Key('transcription_source_omi'));
     final checkedPhone = find.descendant(of: phone, matching: find.byIcon(Icons.check));
     await tester.tap(cloud);
-    await tester.pumpAndSettle();
+    await tester.pump();
     expect(checkedPhone, findsOneWidget);
+    expect(find.descendant(of: cloud, matching: find.byType(CircularProgressIndicator)), findsOneWidget);
     expect(capture.changes, 0);
     seal.completeError(StateError('disk full'));
     await tester.pumpAndSettle();
+    expect(find.byType(CircularProgressIndicator), findsNothing);
     expect(find.text("Couldn't save that change."), findsOneWidget);
     expect(checkedPhone, findsOneWidget);
     expect(SharedPreferencesUtil().onDeviceSttSelected, isTrue);

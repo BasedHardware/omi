@@ -182,8 +182,12 @@ class TranscriptSegmentSocketService implements IPureSocketListener {
     final uid = SharedPreferencesUtil().uid;
     _listenOwner = custodyOwner ?? (localPreview ? captureListenOwner(uid) : null);
     var params = '?language=$language&sample_rate=$sampleRate&codec=$codec&uid=$uid'
-        '&include_speech_profile=$includeSpeechProfile&stt_service=${SharedPreferencesUtil().transcriptionModel}'
+        '&include_speech_profile=$includeSpeechProfile'
         '&conversation_timeout=${SharedPreferencesUtil().conversationSilenceDuration}';
+
+    if (!customSttMode) {
+      params += '&stt_service=${SharedPreferencesUtil().transcriptionModel}';
+    }
 
     if (source != null && source!.isNotEmpty) {
       params += '&source=${Uri.encodeComponent(source!)}';
