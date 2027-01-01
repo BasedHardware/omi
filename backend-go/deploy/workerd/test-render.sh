@@ -20,9 +20,15 @@ for manifest in "$disabled" "$dev_manifest"; do
   [[ "$manifest" != *CONVERSATIONS_V3_AUDIO_PURGE_PAUSED* ]]
 done
 enabled="$(render --set migration.enabled=true)"
-for flag in GO_RECORDING_STATE_READS GO_OWNER_RETRY SYNC_PART_CUSTODY SYNC_PART_TRANSCRIBE; do
+for flag in SYNC_PART_CUSTODY SYNC_PART_TRANSCRIBE; do
   [[ "$disabled" == *"{name: $flag, value: \"false\"}"* ]] ||
     { echo "expected $flag to default off" >&2; exit 1; }
+done
+for flag in GO_RECORDING_STATE_READS GO_OWNER_RETRY GO_RECORD_SEAL; do
+  [[ "$disabled" == *"{name: $flag, value: \"true\"}"* ]] ||
+    { echo "expected prod workerd to enable $flag" >&2; exit 1; }
+  [[ "$dev_manifest" == *"{name: $flag, value: \"false\"}"* ]] ||
+    { echo "expected dev workerd to keep $flag disabled" >&2; exit 1; }
 done
 [[ "$disabled" == *'{name: GO_OWNER_RETRY_DAILY_HOURS, value: "1"}'* ]] ||
   { echo 'expected a one-hour rolling retry budget' >&2; exit 1; }
@@ -293,12 +299,8 @@ coldline_env='[{"name":"GO_ALLOWANCE_COLDLINE_COPY_ENABLED","value":"false"}]'
 claims_ok '[]' "$coldline_env" && claims_ok "$coldline_env" '[]' ||
   { echo 'claims preflight refused GO_ALLOWANCE_COLDLINE_COPY_ENABLED' >&2; exit 1; }
 seal_env='[{"name":"GO_RECORD_SEAL","value":"false"}]'
-[[ "$disabled" == *'{name: GO_RECORD_SEAL, value: "false"}'* ]] ||
-  { echo 'prod workerd must render GO_RECORD_SEAL=false' >&2; exit 1; }
-claims_ok '[]' "$seal_env" && claims_ok "$seal_env" '[]' ||
-  { echo 'claims preflight refused disabled GO_RECORD_SEAL' >&2; exit 1; }
-! claims_ok "$seal_env" "${seal_env/false/true}" ||
-  { echo 'claims preflight admitted enabling GO_RECORD_SEAL' >&2; exit 1; }
+claims_ok '[]' "$seal_env" && claims_ok "$seal_env" '[]' && claims_ok "$seal_env" "${seal_env/false/true}" ||
+  { echo 'claims preflight refused GO_RECORD_SEAL transition' >&2; exit 1; }
 # SCA-10726: Release may set or clear the multipart transcript switch and cohort on a running worker.
 multipart_env='[{"name":"CONVERSATIONS_V3_MULTIPART_WRITES","value":"on"},{"name":"CONVERSATIONS_V3_MULTIPART_WRITE_COHORT","value":"uid:fixture"}]'
 claims_ok '[]' "$multipart_env" && claims_ok "$multipart_env" '[]' ||
@@ -462,6 +464,7 @@ if verify '' ''; then echo 'verify-image accepted an image with neither label' >
 
 echo 'workerd chart render and release identity checks passed'
 
-[[ "$disabled" != *-producer-pods* && "$disabled" != *'automountServiceAccountToken: true'* ]]
-proof=$(render --set-string GO_RECORD_SEAL=true)
-[[ "$proof" == *'kind: RoleBinding'* && "$proof" == *'resources: ["pods"]'* && "$proof" == *'verbs: ["list"]'* && "$proof" == *'automountServiceAccountToken: true'* ]]
+seal_off=$(render --set-string GO_RECORD_SEAL=false)
+[[ "$dev_manifest" != *-producer-pods* && "$dev_manifest" != *'automountServiceAccountToken: true'* ]]
+[[ "$seal_off" != *-producer-pods* && "$seal_off" != *'automountServiceAccountToken: true'* ]]
+[[ "$disabled" == *'kind: RoleBinding'* && "$disabled" == *'resources: ["pods"]'* && "$disabled" == *'verbs: ["list"]'* && "$disabled" == *'automountServiceAccountToken: true'* ]]

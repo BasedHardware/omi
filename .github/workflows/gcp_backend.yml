@@ -1919,9 +1919,8 @@ jobs:
                     .name == "GO_BATCH_REPEAT_CHECK_ENABLED" or .name == "GO_RECORDING_SHADOW" or
                     .name == "SYNC_PART_CUSTODY" or .name == "SYNC_PART_TRANSCRIBE" or
                     .name == "GO_ALLOWANCE_COLDLINE_COPY_ENABLED" or
-                    .name == "GO_RECORDING_STATE_READS" or .name == "GO_OWNER_RETRY" or .name == "GO_OWNER_RETRY_DAILY_HOURS") or
-                   # Admit the disabled sealer on install and rollback without authorizing activation.
-                   . == {name:"GO_RECORD_SEAL",value:"false"} or
+                    .name == "GO_RECORDING_STATE_READS" or .name == "GO_OWNER_RETRY" or .name == "GO_OWNER_RETRY_DAILY_HOURS" or
+                    .name == "GO_RECORD_SEAL") or
                    # SCA-10741: opens the four audio saver routes, and only from the go-playback-saver Secret.
                    . == {name:"GO_BATCH_AUDIO_SAVER_KEY",valueFrom:{secretKeyRef:{name:"go-playback-saver",key:"GO_BATCH_AUDIO_SAVER_KEY"}}} or
                    # SCA-11601: fixed production audio bucket names for retained-record reads, not claim inputs.
