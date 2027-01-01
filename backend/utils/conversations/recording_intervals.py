@@ -79,7 +79,7 @@ def has_sync(row):
             and type(row['has_sync_speech_revision']) is type(revision)
             and row['has_sync_speech_revision'] == revision
         )
-    return any(isinstance(s, dict) and sync_repeats.is_sync(s, row) for s in lines)
+    return sync_repeats.has_sync(row)
 
 
 def needs_evidence(row, *, cards=False):
@@ -560,13 +560,25 @@ def matching_lines(row, sources, *, builder=False):
             continue
         sync.append(dict(start=a, end=b, text=s['text'], segment=s, conversation_id=row['id']))
     sync.sort(key=lambda line: line['start'])
+    # A page may span months. Only compare groups that could reach a timed
+    # sync line even after clock alignment. Keep the entire group when it
+    # intersects, since dropping individual lines would change phrase order.
+    reach = sync_repeats.WINDOW + timedelta(seconds=sync_offset.ANCHOR_REACH)
     covers = {}
     for rid, other in sources.items():
         if rid == row['id'] or rid in (row.get('v3_recording_ids') or ()):
             continue
         for cid, a, b, text in _cut_lines(other):
-            covers.setdefault(cid, []).append(sync_repeats.Cover(a, b, text))
-    for cid, candidates in covers.items():
+            covers.setdefault(cid, []).append((a, b, text))
+    if sync and not builder:
+        start, end = sync[0]['start'], max(line['end'] for line in sync)
+        covers = {
+            cid: lines
+            for cid, lines in covers.items()
+            if any(a - end <= reach and start - b <= reach for a, b, _ in lines)
+        }
+    for cid, lines in covers.items():
+        candidates = [sync_repeats.Cover(a, b, text) for a, b, text in lines]
         # An unplaced line has no trustworthy offset. Require identical words on a nearby cut.
         for segment, (a, b) in unplaced:
             tokens = sync_repeats.Cover(a, b, segment['text']).tokens
