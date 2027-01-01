@@ -36,6 +36,12 @@ See [quality, privacy and release contract](../runbooks/speaker-auto-enroll.md).
 When an owner deletes a conversation, the samples learned from it go too. See
 [voice samples and a deleted conversation](changes/2026-12-24-voice-samples-follow-delete.md).
 
+## Recurring voice admission
+
+Recurring voices use the batch final-pass cohort. Set `SPEAKER_RECURRING_VOICES_ENABLED=false`
+to stop new learning, matching and suggestions independently of final pass.
+Cleanup stays active. See the [rollout change](changes/2027-01-01-recurring-voice-admission.md).
+
 ## Recurring voice privacy scrub
 
 A privacy opt-out atomically commits consent, revokes indexed profiles and records pending cleanup.
