@@ -240,7 +240,7 @@ class ReconnectTests(DeliveryTestCase):
         super().setUp()
         self.fs = FakeFirestore()
         for patcher in (
-            mock.patch.dict(os.environ, PLUGIN_CREDENTIAL_STORE="dual", OMI_NOTION_CRM_AUTH_MODE="enforce"),
+            mock.patch.dict(os.environ, PLUGIN_CREDENTIAL_STORE="dual"),
             mock.patch.object(db, "_get_firestore", return_value=self.fs),
             mock.patch.object(db, "_run_transaction", self.fs.run),
         ):
