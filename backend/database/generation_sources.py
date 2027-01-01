@@ -43,12 +43,12 @@ def flagged(uid, *, client, tasks=False):
     return blocked
 
 
-def clean_account(uid, *, client=None, budget=None):
+def clean_account(uid, *, client=None, budget=None, raise_on_unavailable=False):
     """A cache with no source IDs requires a completely clear account."""
-    return sparse_sources(uid, client=client, budget=budget) == set()
+    return sparse_sources(uid, client=client, budget=budget, raise_on_unavailable=raise_on_unavailable) == set()
 
 
-def sparse_sources(uid, *, client=None, budget=None):
+def sparse_sources(uid, *, client=None, budget=None, raise_on_unavailable=False):
     """Return IDs needing direct verification, or None if the whole page needs it.
 
     Markers can affect unrelated cards through claims, aliases or duplicate speech.
@@ -134,5 +134,11 @@ def sparse_sources(uid, *, client=None, budget=None):
             linked = coll.where(filter=FieldFilter('v3_recording_ids', 'array_contains_any', sorted(affected)))
             affected.update(doc.id for doc in probe(linked, limit=cap + 1))
         return affected if len(affected) <= cap else None
-    except (GoogleAPICallError, RetryError, TimeoutError, ValueError, NotImplementedError, AttributeError, TypeError):
+    except (GoogleAPICallError, RetryError, TimeoutError) as exc:
+        if raise_on_unavailable:
+            from database.conversation_markers import ConversationMarkersUnavailable
+
+            raise ConversationMarkersUnavailable('Source check unavailable') from exc
+        return None
+    except (ValueError, NotImplementedError, AttributeError, TypeError):
         return None

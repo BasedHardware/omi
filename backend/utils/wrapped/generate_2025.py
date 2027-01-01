@@ -15,6 +15,7 @@ import database.conversations as conversations_db
 import database.action_items as action_items_db
 from database.wrapped import WrappedStatus
 from models.conversation import Conversation
+from utils.action_item_visibility import TASK_SOURCE_FIELDS
 from utils.conversations import generation_disclosure
 from utils.conversations.factory import deserialize_conversations
 from utils.llm.clients import get_llm
@@ -779,7 +780,7 @@ def generate_wrapped_2025(uid: str, year: int = 2025):
             start_date=YEAR_2025_START,
             end_date=YEAR_2025_END,
         )
-        conversations_data = generation_disclosure.context(uid, conversations_data)
+        conversations_data = generation_disclosure.context(uid, conversations_data, raise_on_unavailable=True)
 
         conversations = [c for c in deserialize_conversations(conversations_data) if not getattr(c, "is_locked", False)]
         logger.info(
@@ -802,10 +803,11 @@ def generate_wrapped_2025(uid: str, year: int = 2025):
                 start_date=YEAR_2025_START,
                 end_date=YEAR_2025_END,
                 limit=10000,
+                extra_fields=TASK_SOURCE_FIELDS,
             )
             if not item.get("is_locked")
         ]
-        action_items = generation_disclosure.sourced(uid, action_items, tasks=True)
+        action_items = generation_disclosure.sourced(uid, action_items, tasks=True, raise_on_unavailable=True)
         logger.info(
             f"[Wrapped] Step 2 complete: Found {len(action_items)} action items for 2025 (took {time.time() - step_start:.2f}s)"
         )

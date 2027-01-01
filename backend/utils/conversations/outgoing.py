@@ -203,7 +203,7 @@ def live_batch_check(uid, conversation_id, segments):
             pending = asyncio.create_task(
                 run_blocking(db_executor, live_transcript_allowed, uid, conversation_id, segments)
             )
-        return await pending
+        return await asyncio.shield(pending)
 
     return allowed
 

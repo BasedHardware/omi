@@ -919,7 +919,7 @@ class TestPeople:
     @pytest.fixture(autouse=True)
     def prior_withdrawal(self, monkeypatch):
         # This fake has no per-sample provenance and cannot certify a clean account.
-        monkeypatch.setattr('database.generation_sources.clean_account', lambda uid: False)
+        monkeypatch.setattr('database.generation_sources.clean_account', lambda uid, **kwargs: False)
 
     def _person(self):
         return {

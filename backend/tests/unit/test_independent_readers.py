@@ -74,3 +74,41 @@ def test_unlinked_records_make_no_source_reads():
     rows = [{'content': 'manual'}]
     assert conversation_sources.visible_records('owner', rows, client=client) is rows
     client.collection.assert_not_called()
+
+
+@pytest.mark.parametrize('absent', ['missing', 'shredded'])
+def test_verified_listing_omits_missing_transcript(monkeypatch, absent):
+    from database import conversations, transcript_pointer
+
+    row = {'id': 'note'}
+    if absent == 'shredded':
+        row['transcript_segments'] = {'storage': 'gcs'}
+        monkeypatch.setattr(
+            transcript_pointer, 'resolve_pointer', Mock(side_effect=transcript_pointer.TranscriptShredded)
+        )
+    assert conversations.prepare_listed_conversation(row, 'owner', verify_source=True) is None
+    empty = {'id': 'silent', 'transcript_segments': []}
+    assert conversations.prepare_listed_conversation(empty, 'owner', verify_source=True) is not None
+
+
+def test_person_quotes_preserve_cap():
+    from utils.mcp_data import clean_person
+
+    samples = [str(i) for i in range(7)]
+    assert (
+        clean_person({'speech_sample_transcripts': samples}, allow_sample=True)['speech_sample_transcripts']
+        == samples[:5]
+    )
+
+
+def test_person_source_check_retries_on_firestore_outage(monkeypatch):
+    from database import _client
+    from google.api_core.exceptions import ServiceUnavailable
+    from utils.mcp_server.errors import ToolExecutionError
+    from utils.mcp_server.handlers import other
+
+    monkeypatch.setattr(other.users_db, 'get_people', lambda uid: [{'speech_sample_transcripts': ['a', 'b']}])
+    monkeypatch.setattr(_client, 'get_firestore_client', Mock(side_effect=ServiceUnavailable('offline')))
+    with pytest.raises(ToolExecutionError) as error:
+        other.get_people('owner', {})
+    assert error.value.http_status == 503

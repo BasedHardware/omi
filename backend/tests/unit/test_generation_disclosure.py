@@ -211,3 +211,37 @@ def test_undecodable_recovery_has_no_generation_checkpoint(trigger):
     )
     assert not structured.title and not structured.overview and not discarded
     step.assert_not_called()
+
+
+@pytest.mark.parametrize('outage', ['conversation', 'task', None])
+def test_wrapped_rechecks_task_provenance_and_aborts_on_unavailable(monkeypatch, outage):
+    from utils.wrapped import generate_2025 as wrapped
+    from database.conversation_markers import ConversationMarkersUnavailable
+    from utils.action_item_visibility import TASK_SOURCE_FIELDS
+    from utils.conversations import media_disclosure
+
+    monkeypatch.setattr(wrapped, 'generated_compute_allowed', Mock(return_value=True))
+    monkeypatch.setattr(wrapped, '_update_progress', Mock())
+    rows = [{'id': 'note'}] if outage == 'conversation' else []
+    monkeypatch.setattr(wrapped.conversations_db, 'get_conversations_without_photos', Mock(return_value=rows))
+    monkeypatch.setattr(media_disclosure, 'read_card', Mock(side_effect=media_disclosure.CardUnreadable))
+    lookup = Mock(return_value=[], side_effect=ConversationMarkersUnavailable if outage == 'task' else None)
+    monkeypatch.setattr(wrapped.conversations_db, 'get_conversations_by_id_without_photos', lookup)
+
+    def tasks(**kwargs):
+        row = {'description': 'Removed task'}
+        if kwargs.get('extra_fields') == TASK_SOURCE_FIELDS:
+            row['evidence_refs'] = [{'kind': 'conversation', 'id': 'removed'}]
+        return [row]
+
+    monkeypatch.setattr(wrapped.action_items_db, 'get_action_items', tasks)
+    stats = Mock(side_effect=RuntimeError('stop before generation'))
+    monkeypatch.setattr(wrapped, '_compute_all_stats', stats)
+    update = Mock()
+    monkeypatch.setattr(wrapped.wrapped_db, 'update_wrapped_status', update)
+    wrapped.generate_wrapped_2025('owner')
+    if outage:
+        stats.assert_not_called()
+        assert update.call_args.args[2] == wrapped.WrappedStatus.ERROR
+    else:
+        stats.assert_called_once_with([], [])

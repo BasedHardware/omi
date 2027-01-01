@@ -50,8 +50,7 @@ def cards(
                 view
                 for row in rows
                 if media_disclosure.is_visible(uid, row.get('id'), row, marked=False, anchors=anchors)
-                and (view := row if preserve_owner_title and row.get('is_locked') else single(uid, row, budget=budget))
-                is not None
+                and (view := single(uid, row, budget=budget, preserve_owner_title=preserve_owner_title)) is not None
             ]
         views = media_disclosure.visible_cards(
             uid,
@@ -103,9 +102,12 @@ def recovery_candidates(
     return views
 
 
-def single(uid, row, *, budget=None):
+def single(uid, row, *, budget=None, preserve_owner_title=False):
     if row.get('is_locked'):
-        return media_disclosure.locked_search_view(row)
+        view = media_disclosure.locked_search_view(row)
+        if preserve_owner_title:
+            view['structured']['title'] = (row.get('structured') or {}).get('title', '')
+        return view
     card = media_disclosure.read_card(
         uid, row['id'], row, owner=True, allow_claimed_sources=True, budget=budget, for_search=True
     )

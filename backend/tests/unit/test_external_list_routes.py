@@ -794,3 +794,19 @@ def test_memory_page_reuses_clean_bytes_until_source_changes(routes, monkeypatch
     flags[field] = True
     assert client.get(PATHS[1]).json() == []
     assert calls.memories.call_count == 2
+
+
+def test_exhausted_external_cache_check_falls_through(monkeypatch):
+    request = SimpleNamespace(
+        url=SimpleNamespace(path='/v1/dev/user/memories'),
+        state=SimpleNamespace(external_list_sources={'memory_visibility': 'whole_sources_v1'}),
+    )
+    monkeypatch.setattr(cache, 'lever_enabled', lambda *a: True)
+    monkeypatch.setattr(cache, 'cached_list_response', Mock(return_value=SimpleNamespace(body=b'[{}]')))
+    check = Mock(side_effect=cache.ListReadBudgetExhausted('deadline'))
+    monkeypatch.setattr(cache.generation_sources, 'clean_account', check)
+    result = cache.cached_external_list(
+        request, None, SimpleNamespace(uid='owner'), dict(limit=1, offset=0, categories=[], category_list=[])
+    )
+    assert result is None
+    check.assert_called_once()

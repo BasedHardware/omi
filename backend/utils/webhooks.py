@@ -634,6 +634,9 @@ async def realtime_transcript_webhook(
         webhook_url = await run_blocking(db_executor, get_user_webhook_db, uid, WebhookType.realtime_transcript)
         if not webhook_url:
             return
+        if live_check is not None and not await live_check():
+            return
+
         webhook_url = _append_query_params(webhook_url, {'uid': uid})
         journey_attempt = ClientJourneyAttempt('app_webhook_delivery', bounded_client_kind(client_kind))
         cb = get_webhook_circuit_breaker(webhook_url)
@@ -642,9 +645,6 @@ async def realtime_transcript_webhook(
             logger.info(
                 f'realtime_transcript_webhook: circuit breaker open for {_redact_webhook_url(webhook_url)[:80]}'
             )
-            return
-
-        if live_check is not None and not await live_check():
             return
 
         def payload():

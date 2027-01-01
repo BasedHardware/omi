@@ -1493,3 +1493,21 @@ def test_indirect_reader_inventory(tmp_path, source, operation):
     (root / 'consumer.py').write_text(source)
     assert [op for _, op, _ in guard.references(tmp_path)] == [operation]
     assert guard.check({}, root=tmp_path) == 1
+
+
+def test_reader_guard_parses_each_file_once(tmp_path, monkeypatch):
+    guard = load_reader_guard()
+    backend = tmp_path / 'backend'
+    backend.mkdir()
+    (backend / 'source.py').write_text("NAME = 'conversations'\n")
+    (backend / 'reader.py').write_text('from source import NAME\nrows = db.collection(NAME)\n')
+    parsed = []
+    parse = guard.ast.parse
+
+    def counted(source, *args, **kwargs):
+        parsed.append(source)
+        return parse(source, *args, **kwargs)
+
+    monkeypatch.setattr(guard.ast, 'parse', counted)
+    assert list(guard.references(tmp_path)) == [('backend/reader.py', 'collection', 2)]
+    assert len(parsed) == len(set(parsed)) == 2

@@ -156,15 +156,20 @@ def _without_provenance(rows: List[dict]) -> List[dict]:
     return [{**row, 'provenance': []} if row.get('provenance') else row for row in rows]
 
 
+def _owner_teaser(item):
+    if isinstance(item, dict) and item.get('is_locked'):
+        description = item.get('description') or ''
+        if isinstance(description, str):
+            return {**item, 'description': description[:70] + '...' if len(description) > 70 else description}
+    return item
+
+
 def _safe_action_item_responses(items, *, uid: str = '', context: str = '') -> List[ActionItemResponse]:
     """Build ActionItemResponse objects from raw records, skipping any that fail
     validation so one malformed or legacy item cannot 500 a whole list endpoint."""
     responses: List[ActionItemResponse] = []
     for item in items:
-        if isinstance(item, dict) and item.get('is_locked', False):
-            description = item.get('description') or ''
-            if isinstance(description, str):
-                item = {**item, 'description': description[:70] + '...' if len(description) > 70 else description}
+        item = _owner_teaser(item)
         try:
             responses.append(ActionItemResponse(**item))
         except ValidationError:
@@ -197,11 +202,11 @@ def _schedule_action_item_reminder(
 
 def _get_valid_action_item(uid: str, action_item_id: str) -> dict:
     action_item = action_items_db.get_action_item(uid, action_item_id)
-    if not action_item:
+    if not action_item or action_item.get('deleted'):
         raise HTTPException(status_code=404, detail="Action item not found")
 
     shown = visible_action_items(uid, [action_item], owner=True)
-    if action_item.get('deleted', False) or not shown:
+    if not shown:
         raise HTTPException(status_code=404, detail="Action item not found")
 
     action_item = shown[0]
@@ -568,7 +573,8 @@ def _serve_action_items_list_from_cache(
         return None
     body = entry['body']
     rows = body['action_items']
-    visible = _without_provenance(visible_action_items(uid, rows, budget=budget, owner=True))
+    projected = visible_action_items(uid, rows, budget=budget, owner=True)
+    visible = [_owner_teaser(row) for row in _without_provenance(projected)]
     if budget is not None and budget.truncated:
         # A partial recheck cannot validate the cached ETag, even for If-None-Match: *.
         partial = JSONResponse(
@@ -579,8 +585,8 @@ def _serve_action_items_list_from_cache(
         return partial
     etag = entry['etag']
     body = {**body, 'action_items': visible}
-    if len(visible) != len(rows):
-        # A deletion marker can precede the task write that bumps the cache version.
+    if visible != _without_provenance(rows):
+        # A source lock or deletion can precede the task write that bumps the cache version.
         etag = compute_etag(body)
     inm = request.headers.get('if-none-match') if request is not None else None
     if if_none_match_matches(inm, etag):

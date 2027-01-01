@@ -129,7 +129,7 @@ def _project_task(row, group, removed, withheld, locked, owner):
         return None
     if group and not owner and row.get('is_locked'):
         return None
-    hidden = withheld | locked | (removed if primary else set())
+    hidden = withheld | locked | removed
     if not hidden.isdisjoint(group):
         row = row.copy()
         if primary in locked:

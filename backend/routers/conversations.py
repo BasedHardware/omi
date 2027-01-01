@@ -2563,7 +2563,8 @@ def _mutation_view(uid: str, conversation_id: str) -> dict:
     with retry_if_unreadable('card_sources'):
         view = search_disclosure.evidence(card.view)
         if isinstance(row.get('user_title'), str):
-            view['structured']['title'] = view['user_title'] = row['user_title']
+            view['structured'] = {**(view.get('structured') or {}), 'title': row['user_title']}
+            view['user_title'] = row['user_title']
         return view
 
 
@@ -4783,6 +4784,9 @@ def get_conversation_analytics(conversation_id: str, uid: str = Depends(auth.get
     (resolved to their name), and any remaining diarization speakers.
     """
     conversation_data = _get_valid_conversation_by_id(uid, conversation_id, follow_sync_bridge=True)
+    # The card check follows the stored identity. A marker on the requested document also revokes access.
+    if conversation_data.get('id') != conversation_id:
+        _require_shareable_conversation(uid, conversation_id)
     conversation = deserialize_conversation(conversation_data)
     person_ids = conversation.get_person_ids()
     people = users_db.get_people_by_ids(uid, person_ids) if person_ids else []

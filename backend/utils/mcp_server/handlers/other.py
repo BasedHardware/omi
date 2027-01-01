@@ -227,8 +227,12 @@ def get_people(
     try:
         whole = recap_cards.whole_ids(uid, sorted(ids), lambda row: not row.get('is_locked'))
         # Only the last sample has a receipt. Older quotes need an account-wide proof.
-        pooled = any(len(p.get('speech_sample_transcripts') or []) > 1 for p in people)
-        clean = pooled and clean_account(uid)
+        pooled = any(
+            len(samples) > 1 or source(person) is None
+            for person in people
+            if (samples := person.get('speech_sample_transcripts'))
+        )
+        clean = pooled and clean_account(uid, raise_on_unavailable=True)
     except ConversationMarkersUnavailable as exc:
         raise ToolExecutionError('People temporarily unavailable.', code=-32009, http_status=503) from exc
     result = []
@@ -237,7 +241,7 @@ def get_people(
         if len(samples) > 1 and not clean:
             person = {**person, 'speech_sample_transcripts': samples[-1:]}
         cid = source(person)
-        allow = cid in whole if cid else clean and len(samples) > 1 and not person.get('speech_sample_source')
+        allow = cid in whole if cid else clean and not person.get('speech_sample_source')
         result.append(clean_person(person, allow_sample=allow))
     return {'people': result}
 

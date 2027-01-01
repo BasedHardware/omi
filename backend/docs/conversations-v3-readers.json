@@ -2029,7 +2029,7 @@
     "disclosure": "shared_read_rule",
     "reason": "Owner-scoped conversation input. The consuming reader must apply shared disclosure before output."
   },
-  "backend/utils/entity_pages.py:get_mcp_conversations_by_id": {
+  "backend/utils/entity_pages.py:get_conversations_by_id_without_photos": {
     "policy": "conversations",
     "disclosure": "shared_read_rule",
     "reason": "Project current conversation speech and source visibility before rendering or sending content."

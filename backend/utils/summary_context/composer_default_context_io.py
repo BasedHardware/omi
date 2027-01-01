@@ -124,6 +124,34 @@ def calendar(
     ]
 
 
+def _shared_people(uid, row, ids):
+    # The durable identity receipt is a compact assignment projection.
+    # Do not fetch/decode transcript text or a GCS pointer for matching.
+    receipt = _json(row.get('manual_speaker_assignments'), uid, bool(row.get('manual_speaker_assignments_compressed')))
+    segments = []
+    if isinstance(receipt, Mapping):
+        for group in ('speakers', 'segments', 'voices'):
+            for key, decision in (receipt.get(group) or {}).items():
+                if not isinstance(decision, Mapping):
+                    continue
+                seed = {
+                    'id': key,
+                    'speaker_id': decision.get('speaker_id', -1),
+                    'speaker_id_scope': decision.get('speaker_id_scope'),
+                }
+                if group == 'speakers':
+                    try:
+                        seed['speaker_id'] = int(key)
+                    except ValueError:
+                        continue
+                elif group == 'voices':
+                    scope, label = json.loads(key)
+                    seed.update(speaker_id_scope=scope, speaker=label)
+                segments.append(seed)
+        segments = apply_manual_assignments(segments, dict(receipt))
+    return sorted(set(person_ids([{'transcript_segments': segments}])) & set(ids))
+
+
 def prior(
     uid: str,
     members: Sequence[Mapping[str, Any]],
@@ -169,33 +197,7 @@ def prior(
     for row in _query(query, 12, budget):
         if not live(row) or row.get('discarded') or row['id'] in excluded or is_pre_pairing_quarantined(row):
             continue
-        # The durable identity receipt is a compact assignment projection.
-        # Do not fetch/decode transcript text or a GCS pointer for matching.
-        receipt = _json(
-            row.get('manual_speaker_assignments'), uid, bool(row.get('manual_speaker_assignments_compressed'))
-        )
-        segments = []
-        if isinstance(receipt, Mapping):
-            for group in ('speakers', 'segments', 'voices'):
-                for key, decision in (receipt.get(group) or {}).items():
-                    if not isinstance(decision, Mapping):
-                        continue
-                    seed = {
-                        'id': key,
-                        'speaker_id': decision.get('speaker_id', -1),
-                        'speaker_id_scope': decision.get('speaker_id_scope'),
-                    }
-                    if group == 'speakers':
-                        try:
-                            seed['speaker_id'] = int(key)
-                        except ValueError:
-                            continue
-                    elif group == 'voices':
-                        scope, label = json.loads(key)
-                        seed.update(speaker_id_scope=scope, speaker=label)
-                    segments.append(seed)
-            segments = apply_manual_assignments(segments, dict(receipt))
-        shared = sorted(set(person_ids([{'transcript_segments': segments}])) & set(ids))
+        shared = _shared_people(uid, row, ids)
         if shared:
             matches.append((row, shared, conversation_markers.marker_ids(row['id'], row.get('stored_id'))))
     if not matches:
@@ -228,6 +230,9 @@ def prior(
             if not full or full.get('id', cid) not in keys or not live(full) or full.get('discarded'):
                 continue
             row = dict(full, id=cid)
+            shared = _shared_people(uid, row, ids)
+            if not shared:
+                continue
             row['transcript_segments'] = conversations.decode_transcript_segments_verified(
                 uid, full.get('transcript_segments', []), bool(full.get('transcript_segments_compressed'))
             )

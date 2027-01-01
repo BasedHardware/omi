@@ -449,9 +449,12 @@ def cached_external_list(
         if entry is not None:
             entry.sources = policy
         if cached is not None and bytes(cached.body) != b'[]':
-            if getattr(request.state, 'external_list_sources', None) != policy or not generation_sources.clean_account(
-                context.uid, budget=budget
-            ):
+            if getattr(request.state, 'external_list_sources', None) != policy:
+                return None
+            try:
+                if not generation_sources.clean_account(context.uid, budget=budget):
+                    return None
+            except ListReadBudgetExhausted:
                 return None
     return cached
 

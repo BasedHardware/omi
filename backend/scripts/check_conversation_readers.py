@@ -159,29 +159,30 @@ def references(root=ROOT):
         ]
         paths.extend(Path(directory) / name for name in files if name.endswith('.py'))
     exports = {}
-    for path in paths:
-        source = path.read_text()
-        if not any(word in source for word in ('conversations', 'photos')):
+    trees = {}
+    for path in sorted(paths):
+        relative = path.relative_to(backend)
+        if relative.as_posix() == 'scripts/check_conversation_readers.py':
             continue
-        module = '.'.join(path.relative_to(backend).with_suffix('').parts)
-        for node in ast.parse(source, filename=str(path)).body:
+        source = path.read_text()
+        lower = source.lower()
+        if not any(
+            word in lower for word in ('conversation', 'collection', 'document', 'photos', '_chat_views', 'getattr')
+        ):
+            continue
+        tree = trees[path] = ast.parse(source, filename=str(relative))
+        if 'conversations' not in source and 'photos' not in source:
+            continue
+        module = '.'.join(relative.with_suffix('').parts)
+        for node in tree.body:
             if isinstance(node, (ast.Assign, ast.AnnAssign)) and isinstance(node.value, ast.Constant):
                 value = node.value.value
                 if isinstance(value, str) and {'conversations', 'photos'}.intersection(value.split('/')):
                     for target in node.targets if isinstance(node, ast.Assign) else [node.target]:
                         if isinstance(target, ast.Name):
                             exports.setdefault(module, {})[target.id] = value
-    for path in sorted(paths):
-        relative = path.relative_to(backend)
-        if relative.as_posix() == 'scripts/check_conversation_readers.py':
-            continue
-        source = path.read_text()
-        if not any(
-            word in source.lower()
-            for word in ('conversation', 'collection', 'document', 'photos', '_chat_views', 'getattr')
-        ):
-            continue
-        for operation, line in _operations(ast.parse(source, filename=str(relative)), exports):
+    for path, tree in trees.items():
+        for operation, line in _operations(tree, exports):
             yield path.relative_to(root).as_posix(), operation, line
 
 

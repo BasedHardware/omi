@@ -85,7 +85,7 @@ def clean_person(person: Dict[str, Any], *, allow_sample: bool = False) -> Dict[
         "id": person.get("id", ""),
         "name": person.get("name", ""),
         "created_at": person.get("created_at"),
-        "speech_sample_transcripts": transcripts if allow_sample else [],
+        "speech_sample_transcripts": transcripts[:5] if allow_sample else [],
     }
 
 

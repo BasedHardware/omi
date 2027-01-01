@@ -231,8 +231,8 @@ def _facts(
     conversation_ids = {row.conversation_id for row in rows.values() if isinstance(row.conversation_id, str)}
     missing_conversations = sorted(conversation_ids - conversation_cache.keys())[:MAX_FACT_LOOKUP_IDS]
     if missing_conversations:
-        for conversation in conversations.get_mcp_conversations_by_id(
-            uid, missing_conversations, include_transcript=True, firestore_client=store.client()
+        for conversation in conversations.get_conversations_by_id_without_photos(
+            uid, missing_conversations, verify_transcript=True
         ):
             if generation_disclosure.whole(uid, conversation, client=store.client()):
                 conversation_cache[conversation['id']] = conversation
@@ -294,6 +294,7 @@ def _entity_page_conversation_page(uid: str) -> tuple[dict[str, dict], set[str]]
         'v3_claims_transferred_to',
         '_v3_unreadable',
         '_recovery_transcript_decoded',
+        'processing_deferred',
         'is_locked',
         'id',
         'recording',
@@ -536,8 +537,8 @@ def get_entity_page(uid: str, entity_id: str, *, budget: ListReadBudget | None =
             conversation_ids -= withheld
             missing_conversations = sorted(conversation_ids - conversation_cache.keys())[:100]
             if missing_conversations:
-                for conversation in conversations.get_mcp_conversations_by_id(
-                    uid, missing_conversations, include_transcript=True, firestore_client=store.client()
+                for conversation in conversations.get_conversations_by_id_without_photos(
+                    uid, missing_conversations, verify_transcript=True
                 ):
                     if generation_disclosure.whole(uid, conversation, client=store.client()):
                         conversation_cache[conversation['id']] = conversation

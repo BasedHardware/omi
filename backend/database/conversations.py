@@ -983,11 +983,15 @@ def prepare_listed_conversation(data, uid, *, verify_source=False, **options) ->
             try:
                 lines = decode_transcript_segments_blob(
                     uid,
-                    data.get('transcript_segments', []),
+                    data.get('transcript_segments'),
                     bool(data.get('transcript_segments_compressed')),
                     require_decryption=True,
                 )
-            except (TranscriptSegmentsDecodeError, transcript_pointer.TranscriptBlobAbsent):
+            except (
+                TranscriptSegmentsDecodeError,
+                transcript_pointer.TranscriptBlobAbsent,
+                transcript_pointer.TranscriptShredded,
+            ):
                 return None
             if not all(isinstance(line, dict) for line in lines):
                 return None

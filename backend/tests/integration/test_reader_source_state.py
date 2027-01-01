@@ -536,3 +536,61 @@ def test_workstream_responses_use_filtered_rows(world):
     shown = {item.id: item for item in items}
     assert [ref.id for ref in shown['primary'].provenance] == ['primary']
     assert shown['paid'].is_locked and shown['paid'].description == paid['description'][:70] + '...'
+
+
+def test_analytics_checks_document_marker_with_different_stored_id(world, api):
+    store(world, 'note', id='legacy')
+    url = '/v1/conversations/note/analytics'
+    assert api.get(url).status_code == 200
+    world.documents.parent.collection('deleted_conversations').document('note').set({'id': 'note'})
+    assert api.get(url).status_code == 404
+
+
+def test_plain_locked_folder_keeps_only_title(world, api):
+    store(world, 'locked', is_locked=True, user_overview='Private notes')
+    response = api.get('/v1/folders/sample/conversations')
+    assert response.status_code == 200
+    card = response.json()[0]
+    assert card['structured']['title'] == 'Title locked'
+    assert not card['structured']['overview'] and not card.get('user_overview')
+    assert not card['transcript_segments']
+
+
+def test_deferred_entity_page_row_is_withheld(world):
+    store(world, 'ordinary')
+    store(world, 'deferred', processing_deferred=True)
+    kept, withheld = entity_pages._entity_page_conversation_page(world.uid)
+    assert 'ordinary' in kept
+    assert 'deferred' not in kept and 'deferred' in withheld
+
+
+def test_deleted_secondary_evidence_without_primary(world):
+    store(world, 'kept')
+    world.documents.parent.collection('deleted_conversations').document('removed').set({'id': 'removed'})
+    refs = [dict(kind='conversation', id=key) for key in ('kept', 'removed')]
+    row = dict(source_conversation_id='removed', provenance=refs, evidence_refs=refs)
+    assert visible_action_items(world.uid, [row]) == [dict(provenance=refs[:1], evidence_refs=refs[:1])]
+
+
+def test_receiptless_person_checks_account_even_for_one_sample(world, monkeypatch):
+    person = dict(speech_sample_transcripts=['legacy'])
+    monkeypatch.setattr(other.users_db, 'get_people', lambda uid: [person])
+
+    def quotes():
+        return other.get_people(world.uid, {})['people'][0]['speech_sample_transcripts']
+
+    assert quotes() == ['legacy']
+    person['speech_sample_transcripts'] = [str(n) for n in range(7)]
+    assert quotes() == ['0', '1', '2', '3', '4']
+    store(world, 'restricted', is_locked=True)
+    assert not quotes()
+
+
+def test_star_with_blank_title_and_no_structured_notes(world, api, monkeypatch):
+    row = store(world, 'note', user_title='')
+    row.pop('structured')
+    world.documents.document('note').set(row)
+    monkeypatch.setattr(conversations.conversations_db, '_sync_conversation_search_index', Mock())
+    response = api.patch('/v1/conversations/note/starred?starred=true')
+    assert response.status_code == 200
+    assert response.json()['conversation']['structured']['title'] == ''
