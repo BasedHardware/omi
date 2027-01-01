@@ -1328,6 +1328,20 @@
       ]
     },
     {
+      "id": "ci_firestore_collection_budget_readers",
+      "risk": "high",
+      "sources": [
+        ".github/firestore-collection-budgets.json"
+      ],
+      "tests": [
+        "tests/unit/test_recording_purge_control.py"
+      ],
+      "checks": [],
+      "invariants": [
+        "a Firestore collection budget edit selects every backend unit test that reads the budgets in both PR and merge-group selection"
+      ]
+    },
+    {
       "id": "ci_file_readers_deploy_backend_stack",
       "risk": "high",
       "sources": [
