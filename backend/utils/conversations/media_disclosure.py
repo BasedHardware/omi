@@ -1463,7 +1463,10 @@ def visible_cards(
     markers = user.collection('deleted_conversations')
     sources: dict[str, _Source] = {}
     if copy_sources is ...:
-        copy_sources = copies.evidence(uid, rows, client=client, budget=budget)
+        if for_search and load:
+            copy_sources = copies.evidence(uid, rows, client=client, budget=budget, search_cards=True)
+        else:
+            copy_sources = copies.evidence(uid, rows, client=client, budget=budget)
     listed = {row.get('id'): row for row in rows if owner and 'transcript_segments' not in row}
     cut: set[str] = set()
     needs_lines: set[str] = set()
@@ -1479,6 +1482,10 @@ def visible_cards(
             return locked_search_view(row)
         if locked and not owner:
             return row
+        if for_search and load and cid in listed and copies.has_sync(row):
+            if copies.unavailable(copy_sources) or (copy_sources and copies.overlaps_any(row, copy_sources)):
+                needs_lines.add(cid)
+                return None
         if (
             for_search
             and copies.unavailable(copy_sources)
@@ -1532,6 +1539,7 @@ def visible_cards(
         # Only source-free rows can be cleared by a marker probe alone.
         if (
             budget is None
+            and not (for_search and load and copy_sources)
             and not copies.unavailable(copy_sources)
             and len(listed) == len(rows)
             and all('v3_recording_ids' not in row and not row.get('claims') and not shows_deletion(row) for row in rows)

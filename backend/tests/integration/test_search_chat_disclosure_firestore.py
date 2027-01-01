@@ -21,7 +21,8 @@ from tests.integration.test_merge_own_audio_firestore import world as world
 from tests.integration.test_recording_intervals_emulator import DAY, LIVE_LINE, client_for, recording, span
 from utils.agent_capabilities.reads import preview_record
 from utils.conversations import media_disclosure, typesense_index
-from utils.mcp_server.handlers import transcripts
+from utils.mcp_server.errors import ToolExecutionError
+from utils.mcp_server.handlers import conversations as mcp_conversations, transcripts
 from utils.other.list_budget import ListReadBudget
 from utils.retrieval.tool_services.transcript_search import search_saved_transcripts_text
 
@@ -86,6 +87,46 @@ def test_copy_after_delete(world):
     assert LIVE_LINE not in str(preview) and 'Stale' not in str(preview)
 
 
+def test_mcp_summary_checks_only_overlapping_legacy_speech(world, monkeypatch):
+    from database import conversations
+
+    world.documents.parent.collection('deleted_conversations').document('part').set({'erases_voice_samples': True})
+    save(world, has_sync_speech=False, has_sync_speech_revision=None)
+    copy: dict[str, Any] = recording(
+        'copy', DAY, 2, recording=False, discarded=False, structured={'title': 'Withdrawn'}
+    )
+    copy['transcript_segments'][0].update(text=LIVE_LINE, speaker_id_scope='sync:wal')
+    world.documents.document('copy').set(copy)
+    read = MagicMock(wraps=conversations.get_mcp_conversations_by_id)
+    monkeypatch.setattr(conversations, 'get_mcp_conversations_by_id', read)
+    monkeypatch.setattr(mcp_conversations, 'pinecone_enabled', lambda: False)
+    monkeypatch.setattr(mcp_conversations, 'keyword_search_conversation_ids', lambda *a, **kw: ['note', 'copy'])
+
+    def search():
+        read.reset_mock()
+        rows = mcp_conversations.search_conversations_core(
+            world.uid, 'Synthetic', limit=10, start_dt=None, end_dt=None, include_transcript=False
+        )
+        assert not any('transcript_segments' in row for row in rows)
+        return [row['id'] for row in rows]
+
+    assert search() == ['note', 'copy']
+    assert read.call_count == 1 and not read.call_args.kwargs['include_transcript']
+    original: dict[str, Any] = recording('original', DAY, 1, deleted_spans=[span(0, 6)])
+    original['transcript_segments'][0].update(text=LIVE_LINE, speaker_id_scope='socket:0')
+    world.documents.document('original').set(original)
+    assert search() == ['note']
+    first, reload = read.call_args_list
+    assert not first.kwargs['include_transcript'] and reload.kwargs['include_transcript']
+    assert reload.args[1] == ['copy'] and first.kwargs['budget'] is reload.kwargs['budget']
+
+    copy.pop('transcript_segments')
+    world.documents.document('copy').set(copy)
+    with pytest.raises(ToolExecutionError) as failure:
+        search()
+    assert failure.value.http_status == 503
+
+
 def test_mixed_origin(world):
     seed(world)
     cid = run_merge(world, ('plain', 'card'))
@@ -121,6 +162,12 @@ def test_index_repair_and_chat_cache(world, monkeypatch):
     ]
     conversation_sources.filter_chat_sources(world.uid, messages, client=get_firestore_client())
     assert 'Stale' not in str(messages) and 'line 0' not in str(messages)
+
+    save(world)
+    world.documents.parent.collection('deleted_conversations').document('note').set({'id': 'note'})
+    typesense_index.repair_conversation_index(world.uid, 'note')
+    docs.upsert.assert_called_once()
+    assert docs.delete.call_count == 2
 
 
 @pytest.mark.asyncio

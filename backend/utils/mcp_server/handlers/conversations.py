@@ -116,9 +116,14 @@ def _visible_cards(
 
     def load(ids: List[str]) -> List[Dict[str, Any]]:
         with transcript_multipart.use_document_budget(budget):
-            return conversations_db.get_mcp_conversations_by_id(
+            full = conversations_db.get_mcp_conversations_by_id(
                 uid, ids, include_transcript=True, budget=budget, extra_field_paths=extra_field_paths
             )
+            if for_search and any(
+                not row.get('is_locked') and not isinstance(row.get('transcript_segments'), list) for row in full
+            ):
+                raise media_disclosure.CardUnreadable
+            return full
 
     # Standalone tool reads by id have no surrounding page to handle exhaustion.
     standalone = budget is None
@@ -1388,7 +1393,7 @@ def search_conversation_hits(
                 rows = _read_conversations_by_id(
                     uid,
                     ids,
-                    include_transcript=True,
+                    include_transcript=include_transcript,
                     extra_field_paths=extra_field_paths,
                     budget=budget,
                     for_search=True,
@@ -1398,9 +1403,6 @@ def search_conversation_hits(
         with _retry_if_unreadable(), search_timing.step('privacy_disclosure'):
             # Both indexes rank titles and overviews, and a cut card has neither.
             rows = media_disclosure.uncut(rows)
-            if not include_transcript:
-                for row in rows:
-                    row.pop('transcript_segments', None)
         return [
             c
             for c in rows
