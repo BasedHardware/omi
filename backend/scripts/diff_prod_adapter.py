@@ -324,10 +324,10 @@ SCHEDULED_FLOOR_RULE_STATIC: dict[str, Any] = {
   {SCHEDULED_FLOOR_STATIC}
 )""",
 }
-# David, 2026-12-22 (event:ev-879da04e1736ae72d5ec): the floor follows 7 days of measured
-# demand (charts/monitoring/batch-cost/auto-floor-recording-rules.yaml). While that series
-# is absent or its last sample is 15 m old, the static schedule above answers. A range is
-# needed for the age check: an instant read drops the 5 m series between evaluations.
+# David, 2026-12-22 (event:ev-879da04e1736ae72d5ec): the measured auto-floor form
+# (charts/monitoring/batch-cost/auto-floor-recording-rules.yaml). Held by SCA-5987
+# until 2027-01-06T13:00Z so prod keeps the live 10 / 6 schedule while Cohere rules
+# ship independently (SCA-11838).
 SCHEDULED_FLOOR_RULE_CLAIMABLE: dict[str, Any] = {
     **SCHEDULED_FLOOR_RULE_STATIC,
     'metricsQuery': f"""{SCHEDULED_FLOOR_ANCHOR}+ scalar(
@@ -336,12 +336,21 @@ SCHEDULED_FLOOR_RULE_CLAIMABLE: dict[str, Any] = {
   {SCHEDULED_FLOOR_STATIC}
 )""",
 }
-# Keep both prior forms pinned for upgrade. Only the fleet identity changes.
-SCHEDULED_FLOOR_RULE = {
+SCHEDULED_FLOOR_RULE_AUTO: dict[str, Any] = {
     **SCHEDULED_FLOOR_RULE_CLAIMABLE,
     'seriesQuery': 'omi_batch_pipeline_worker_present{namespace!="",worker_release!=""}',
     'name': {**SCHEDULED_FLOOR_RULE_STATIC['name'], 'matches': '^omi_batch_pipeline_worker_present$'},
     'metricsQuery': SCHEDULED_FLOOR_RULE_CLAIMABLE['metricsQuery'].replace(
+        'omi_batch_pipeline_claimable_refreshed_at_seconds', 'omi_batch_pipeline_worker_present'
+    ),
+}
+# Active target while SCA-5987 holds the auto-floor cutover until 2027-01-06T13:00Z:
+# worker_present fleet identity (SCA-7495) with the live 10 / 6 static schedule.
+SCHEDULED_FLOOR_RULE: dict[str, Any] = {
+    **SCHEDULED_FLOOR_RULE_STATIC,
+    'seriesQuery': 'omi_batch_pipeline_worker_present{namespace!="",worker_release!=""}',
+    'name': {**SCHEDULED_FLOOR_RULE_STATIC['name'], 'matches': '^omi_batch_pipeline_worker_present$'},
+    'metricsQuery': SCHEDULED_FLOOR_RULE_STATIC['metricsQuery'].replace(
         'omi_batch_pipeline_claimable_refreshed_at_seconds', 'omi_batch_pipeline_worker_present'
     ),
 }
