@@ -44,6 +44,7 @@ GO_TEST_INPUTS = (
     "backend/tests/fixtures/history_gate_cases.json",
     "backend/tests/fixtures/language_text_rules.json",
     "backend/tests/fixtures/record_admission_redrive.json",
+    "backend/tests/integration/shared-read-rule-cases.json",
     "backend/utils/stt/assets/silero_vad.onnx",
     "contracts/parity/day_keys.json",
     "contracts/parity/task_due_buckets.json",
