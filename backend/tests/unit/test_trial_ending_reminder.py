@@ -321,7 +321,7 @@ def test_monthly_trial_remains_eligible_for_the_existing_reminder(lane):
     _deliver(lane, _event(monthly))
 
     assert len(lane.notifications) == 1
-    assert 'You pay US$29.99' in lane.notifications[0][2]
+    assert lane.notifications[0][2] == SHORT_NOTIFICATION_BODY
     assert lane.notifications[0][3]['navigate_to'] == f'/trial-ending?trial_end={NOW + 3 * DAY}'
 
 
@@ -413,7 +413,7 @@ def test_percentage_code_is_reminded_without_an_unverified_amount(lane):
     _deliver(lane, _event(percent))
 
     assert len(lane.notifications) == 1
-    assert 'future charges are US$269.91 a year' in lane.notifications[0][2]
+    assert lane.notifications[0][2] == SHORT_NOTIFICATION_BODY
 
 
 def test_link_preview_gets_cannot_mutate_plan_actions():
