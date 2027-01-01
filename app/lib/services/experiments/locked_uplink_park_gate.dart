@@ -60,12 +60,12 @@ abstract final class LockedUplinkParkGate {
   /// capture start or app resume so background locked sessions never wake the radio to poll.
   static void refreshIfDue() {
     if (overrideForTesting != null) return;
-    _sessionEvents ??= _sessionChanges().listen((_) => _retire());
     final session = _capture();
     if (session == null) {
       _retire();
       return;
     }
+    _sessionEvents ??= _sessionChanges().listen((_) => _retire());
     if (_answeredFor != null && !_same(_answeredFor, session)) _retire();
     if (_same(_inFlightFor, session)) return;
     final now = _now();

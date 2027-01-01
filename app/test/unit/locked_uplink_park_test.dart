@@ -236,6 +236,37 @@ void main() {
       await pumpEventQueue();
       expect(LockedUplinkParkGate.enabled(), isTrue);
     });
+
+    test('defers session subscription and fetch until a signed-in session exists', () async {
+      var sessionSubscriptions = 0;
+      var fetches = 0;
+      final sessionEvents = StreamController<int>.broadcast(onListen: () => sessionSubscriptions++);
+      addTearDown(sessionEvents.close);
+      AuthSessionSnapshot? current;
+      LockedUplinkParkGate.debugConfigure(
+        session: () => current,
+        isCurrent: (s) => current?.ownerUid == s.ownerUid && current?.generation == s.generation,
+        fetch: () async {
+          fetches++;
+          return const ApiSuccess<List<GeneratedClientFlag>>([
+            GeneratedClientFlag(key: LockedUplinkParkGate.enabledFlag, enabled: false),
+          ]);
+        },
+        sessionChanges: () => sessionEvents.stream,
+      );
+
+      LockedUplinkParkGate.refreshIfDue();
+      await pumpEventQueue();
+      expect(sessionSubscriptions, 0);
+      expect(fetches, 0);
+
+      current = const AuthSessionSnapshot(ownerUid: 'u1', generation: 1);
+      LockedUplinkParkGate.refreshIfDue();
+      await pumpEventQueue();
+      expect(sessionSubscriptions, 1);
+      expect(fetches, 1);
+      expect(LockedUplinkParkGate.enabled(), isFalse);
+    });
   });
 
   group('battery-RC4', () {
