@@ -4,11 +4,14 @@ package omidevice
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"runtime"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/godbus/dbus/v5"
 	"tinygo.org/x/bluetooth"
 )
 
@@ -128,9 +131,28 @@ func listen(ctx context.Context, deviceID string, onData func([]byte), strip boo
 		return fmt.Errorf("omidevice: enable notifications: %w", err)
 	}
 
-	<-ctx.Done()
+	if runtime.GOOS == "linux" {
+		err = waitDisconnect(ctx, time.Second, goneIsDisconnected(dev.Connected))
+	} else {
+		// Connected is untested on other systems, so a live link must not depend on it.
+		<-ctx.Done()
+		err = ctx.Err()
+	}
 	_ = chars[0].EnableNotifications(nil)
-	return ctx.Err()
+	return err
+}
+
+// goneIsDisconnected reports a device that BlueZ has removed as not connected.
+// BlueZ drops the object of an unpaired device soon after it disconnects.
+func goneIsDisconnected(connected func() (bool, error)) func() (bool, error) {
+	return func() (bool, error) {
+		up, err := connected()
+		var dbusErr dbus.Error
+		if errors.As(err, &dbusErr) && dbusErr.Name == "org.freedesktop.DBus.Error.UnknownObject" {
+			return false, nil
+		}
+		return up, err
+	}
 }
 
 func readCodec(ctx context.Context, deviceID string) (CodecID, error) {

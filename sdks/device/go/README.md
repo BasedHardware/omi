@@ -37,6 +37,9 @@ devices, err := omidevice.Scan(ctx, 5*time.Second)
 err = omidevice.ListenPayload(ctx, devices[0].ID, func(payload []byte) {
     // Opus/PCM frames with 3-byte header stripped
 })
+if errors.Is(err, omidevice.ErrDisconnected) {
+    // Linux only: out of range or powered off, call ListenPayload again to reconnect
+}
 ```
 
 Mirrors Python `print_devices` / `listen_to_omi` in `sdks/python/omi/bluetooth.py`.
@@ -44,5 +47,6 @@ Mirrors Python `print_devices` / `listen_to_omi` in `sdks/python/omi/bluetooth.p
 ### Limitations
 
 - Needs Bluetooth permission/adapter; CI and headless hosts stay on default build.
+- `Listen` / `ListenPayload` detect a lost connection on Linux only, from BlueZ's `Connected` property or its `UnknownObject` error once it has removed the device. On macOS and Windows they never return `ErrDisconnected` and block until the context is done, so give the context a deadline or watch for packets that stop.
 - macOS device IDs are CoreBluetooth identifiers (not always classic MACs).
 - `ReadCodec` relies on GATT Read; may fail if characteristic is notify-only on some firmware.
