@@ -125,7 +125,7 @@ env:
   - name: GO_RECORD_SEAL
     value: "true"
   - name: GO_RECORDING_SHADOW
-    value: "true"
+    value: "false"
   - name: LISTEN_DRAIN_JITTER_SECONDS
     value: "80"
   - name: CONVERSATIONS_V3_WAKE_COALESCE
