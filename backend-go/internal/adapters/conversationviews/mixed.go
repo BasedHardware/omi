@@ -52,7 +52,7 @@ func (h *homeDisclosure) project(rows []readmodel.Row, b *readmodel.Budget) (boo
 }
 
 func mixedView(cards *disclosure.Cards, row readmodel.Row) (readmodel.Row, error) {
-	if !disclosure.Mixed(row) || truthy(row["is_locked"]) {
+	if !disclosure.NeedsProjection(row) || truthy(row["is_locked"]) {
 		return row, nil
 	}
 	allowed, err := cards.Allowed(row)
@@ -72,7 +72,7 @@ func mixedView(cards *disclosure.Cards, row readmodel.Row) (readmodel.Row, error
 // The older detail and collection readers decode into a struct. Rebuild it
 // from the reduced projection so no full-card fields are restored afterwards.
 func (s *Store) mixedStored(cards *disclosure.Cards, uid string, fields readmodel.Row, row storedDetail) (storedDetail, readmodel.Row, error) {
-	if !disclosure.Mixed(fields) || row.Locked {
+	if !disclosure.NeedsProjection(fields) || row.Locked {
 		return row, fields, nil
 	}
 	segments, err := s.mcpSegments(uid, row)
@@ -89,7 +89,7 @@ func (s *Store) mixedStored(cards *disclosure.Cards, uid string, fields readmode
 	if err != nil {
 		return storedDetail{}, nil, err
 	}
-	if disclosure.Mixed(view) {
+	if disclosure.NeedsProjection(view) {
 		return row, fields, nil
 	}
 	projected, err := storedProjection(view)

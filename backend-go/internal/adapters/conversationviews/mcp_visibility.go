@@ -221,7 +221,13 @@ func (s *Store) projectMCPSpeech(tx docstore.TenantReadTx, uid string, q mcpoaut
 	if !allowed {
 		return storedDetail{}, nil, ErrMissing
 	}
-	if truthy(r.Fields["v3_recording_ids"]) {
+	// Python visible_cards returns a blank unread view for a document
+	// without a transcript field. Never reuse a stored summary in that case.
+	_, hasLines := r.Fields["transcript_segments"]
+	if disclosure.StandaloneRanges(r.Fields) && !hasLines {
+		r.Fields = mcpDoc{"id": q.ID, "created_at": r.Fields["created_at"], "started_at": r.Fields["started_at"]}
+		row.Structured, row.UserTitle = nil, ""
+	} else if truthy(r.Fields["v3_recording_ids"]) || disclosure.StandaloneRanges(r.Fields) {
 		segments, decodeErr := s.mcpSegments(uid, row)
 		if decodeErr != nil {
 			return storedDetail{}, nil, decodeErr
@@ -257,7 +263,7 @@ func reducedSpeech(row storedDetail, fields, view readmodel.Row) (storedDetail, 
 		return storedDetail{}, err
 	}
 	projected.mcpCorrection, projected.mcpRevision = row.mcpCorrection, row.mcpRevision
-	if disclosure.Mixed(fields) {
+	if disclosure.NeedsProjection(fields) {
 		projected.mcpRevision, err = cutRevision(view["transcript_segments"])
 	}
 	return projected, err

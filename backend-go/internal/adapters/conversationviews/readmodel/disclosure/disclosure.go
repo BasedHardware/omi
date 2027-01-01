@@ -136,7 +136,7 @@ func (c *Cards) project(row readmodel.Row, owner bool, load func() ([]any, error
 	raw := row["v3_recording_ids"]
 	list, isList := raw.([]any)
 	if raw == nil || isList && len(list) == 0 {
-		return row, false, nil
+		return c.standalone(row, owner, load)
 	}
 	cid, _ := validID(row["id"])
 	ids := recordingIDs(cid, list)

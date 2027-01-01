@@ -151,7 +151,7 @@ func (s store) readRow(get readVersion, j job, id string) (doc, time.Time, error
 	if found || pb.Quarantined(d) {
 		return nil, v, pb.ErrDeleted
 	}
-	if id != j.Conversation {
+	if id != j.Conversation || pyvalue.Truthy(d["send_blocked_spans"]) && pyvalue.Truthy(d["claims"]) {
 		if ok, err := sourceAllowed(get, j, id, d); err != nil || !ok {
 			return nil, v, err
 		}

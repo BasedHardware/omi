@@ -82,26 +82,29 @@ func noSpeech(row readmodel.Row) bool {
 	return true
 }
 
+// A nil ownership list means a standalone transcript, with no claim boundary.
 // cut is project_intervals: the lines that lie inside an owned window and touch no deleted one.
 // A line across a cut has no trustworthy word boundary, and the title, the summary and every
 // other text about the whole card may retell what was deleted, so none of them is kept. Where the
 // card is in the pipeline is: without it a client shows a recording that is still going as finished.
 func cut(row readmodel.Row, cuts, owned []window) (readmodel.Row, error) {
-	switch row["started_at"].(type) {
-	case time.Time, string:
-	default:
-		return nil, ErrHidden // _instant reads no epoch seconds
+	start := row["started_at"]
+	if owned == nil && !truthy(start) {
+		start = row["recorded_start"]
 	}
-	origin, _ := instant(row["started_at"])
+	origin, valid := captureInstant(start)
+	if !valid {
+		return nil, ErrHidden
+	}
 	var kept []any
 	for _, line := range as[[]any](row["transcript_segments"]) {
 		at, ok := lineOffsets(line)
-		if !ok || at.start < 0 || at.start >= at.end {
+		if !ok || at.start < 0 || at.start >= at.end || as[map[string]any](line)["audio_alignment"] == "unplaced" {
 			continue
 		}
 		if slices.ContainsFunc(cuts, func(w window) bool {
 			return at.start < seconds(origin, w.end) && at.end > seconds(origin, w.start)
-		}) || !slices.ContainsFunc(owned, func(w window) bool {
+		}) || owned != nil && !slices.ContainsFunc(owned, func(w window) bool {
 			return w.start.Before(w.end) && seconds(origin, w.start) <= at.start && at.end <= seconds(origin, w.end)
 		}) {
 			continue

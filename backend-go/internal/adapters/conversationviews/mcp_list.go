@@ -289,7 +289,7 @@ func (l *mcpList) reuseSpeech(r docstore.ScanRow, view readmodel.Row, revision, 
 	var err error
 	// Reuse the decoded projection, including when the entire card fits.
 	if lines, loaded := view["transcript_segments"].([]any); loaded {
-		if disclosure.Mixed(r.Fields) && !disclosure.Mixed(view) {
+		if disclosure.NeedsProjection(r.Fields) && !disclosure.NeedsProjection(view) {
 			revision, err = cutRevision(lines)
 			if err != nil {
 				return nil, err

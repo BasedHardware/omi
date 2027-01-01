@@ -11,7 +11,7 @@ import (
 // no lines to trim, so only proof for the entire card can authorize the note.
 func (c *Cards) PreviewAllowed(row readmodel.Row) bool {
 	cid, ok := validID(row["id"])
-	if !ok || field(row, "owner_uid", c.owner) != any(c.owner) || truthy(row["sync_merged_into"]) {
+	if StandaloneRanges(row) || !ok || field(row, "owner_uid", c.owner) != any(c.owner) || truthy(row["sync_merged_into"]) {
 		return false
 	}
 	card, err := interval(row["started_at"], row["finished_at"])

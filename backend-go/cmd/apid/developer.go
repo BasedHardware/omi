@@ -11,6 +11,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/devapistore"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/devtailstore"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/folderstore"
@@ -20,6 +21,7 @@ import (
 	mcpscopes "github.com/BasedHardware/omi/backend-go/internal/api/mcpoauth/rules"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/crypt"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/writeacct"
 )
 
@@ -82,7 +84,8 @@ func (b *batch) developerCards() (apix.Unit, error) {
 		return developer.Cards(nil, nil, developer.Fences{}), nil
 	}
 	fences := developerReadFences()
-	read := devapistore.New(b.docs, clock.System{}, 0).Cards(b.listConfig().DeveloperCard, folderstore.NamesInSnapshot, clock.System{}.Now)
+	views := conversationviews.New(b.docs, crypt.New(b.secret)).WithList(b.listConfig(), clock.System{}, nil)
+	read := devapistore.New(b.docs, clock.System{}, 0).Cards(views.DeveloperCards, folderstore.NamesInSnapshot, clock.System{}.Now)
 	take := func(ctx context.Context, _ apix.Call, limit apix.RateLimit, key string) (apix.Count, error) {
 		return b.Take(ctx, limit, key)
 	}

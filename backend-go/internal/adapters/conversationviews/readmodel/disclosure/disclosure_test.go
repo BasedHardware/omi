@@ -249,3 +249,31 @@ func TestInstant(t *testing.T) {
 		}
 	}
 }
+
+func TestStandaloneClaims(t *testing.T) {
+	at := time.Unix(1000, 0).UTC()
+	span := map[string]any{"start": at, "end": at.Add(time.Second), "conversation_id": "other"}
+	row := readmodel.Row{"id": "plain", "started_at": at, "claims": []any{span}, "send_blocked_spans": []any{span},
+		"transcript_segments": []any{map[string]any{"start": 0., "end": 1., "text": "blocked"}}}
+	m := &memory{docs: map[string]map[string]any{}}
+	if _, reduced, err := New(m, owner).Project(row); err != nil || reduced {
+		t.Fatalf("live claim: %v %v", reduced, err)
+	}
+	m.docs["deleted_conversations/other"] = map[string]any{}
+	if _, _, err := New(m, owner).Project(row); !errors.Is(err, ErrHidden) {
+		t.Fatalf("marked claim: %v", err)
+	}
+	delete(m.docs, "deleted_conversations/other")
+	row["deleted_spans"] = []any{span}
+	if _, _, err := New(m, owner).Project(row); !errors.Is(err, ErrHidden) {
+		t.Fatalf("applied cut: %v", err)
+	}
+	delete(row, "claims")
+	delete(row, "deleted_spans")
+	for _, bad := range []any{nil, "bad", []any{map[string]any{"start": at}}} {
+		row["send_blocked_spans"] = bad
+		if _, _, err := New(m, owner).Project(row); !errors.Is(err, ErrHidden) {
+			t.Fatalf("malformed spans %v: %v", bad, err)
+		}
+	}
+}

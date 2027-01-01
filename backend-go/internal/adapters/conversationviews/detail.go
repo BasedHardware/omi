@@ -322,7 +322,7 @@ func readOwnerRow(tx docstore.TenantReadTx, owner, id string, fields ...string) 
 	if version.IsZero() || row.ID != id || row.MergedInto != "" || row.Deleted {
 		return storedDetail{}, time.Time{}, ErrMissing
 	}
-	if disclosure.Mixed(rows[0].Fields) {
+	if disclosure.NeedsProjection(rows[0].Fields) {
 		row.mixedFields = rows[0].Fields
 	}
 	row.recordingIDs, err = ownerRecordingIDs(rows[0].Fields["v3_recording_ids"])
