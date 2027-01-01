@@ -27,7 +27,6 @@ from fastapi import HTTPException  # noqa: E402
 
 from database import apps as apps_db  # noqa: E402
 from models.app import ChatTool  # noqa: E402
-from models.app_access import requested_access  # noqa: E402
 from routers import apps as apps_router  # noqa: E402
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore  # noqa: E402
 from utils import http_client, mcp_client, webhook_delivery  # noqa: E402
@@ -860,9 +859,6 @@ async def test_chat_marks_and_explains_only_a_dead_sign_in(monkeypatch, refresh_
 
     monkeypatch.setattr(app_tools, 'run_blocking', _passthrough)
     monkeypatch.setattr(app_tools, 'get_enabled_apps', lambda _uid: ['app-1'])
-    monkeypatch.setattr(
-        app_tools, 'get_app_grants', lambda uid, ids: {i: requested_access(_make_app_doc()) for i in ids}
-    )
     monkeypatch.setattr(app_tools, 'get_app_by_id_db', lambda _app_id: copy.deepcopy(database.rows[path]))
     monkeypatch.setattr(
         app_tools,
@@ -939,9 +935,6 @@ async def test_live_app_tools_persists_rotated_tokens_invalidates_cache_and_reus
 
     monkeypatch.setattr(app_tools, 'run_blocking', _passthrough)
     monkeypatch.setattr(app_tools, 'get_enabled_apps', lambda _uid: ['app-1'])
-    monkeypatch.setattr(
-        app_tools, 'get_app_grants', lambda uid, ids: {i: requested_access(_make_app_doc()) for i in ids}
-    )
     monkeypatch.setattr(app_tools, 'get_app_by_id_db', _get_app)
     monkeypatch.setattr(app_tools, 'commit_mcp_oauth_token_refresh', _commit)
     monkeypatch.setattr(app_tools, 'delete_app_cache_by_id', cache_invalidations.append)
@@ -1012,9 +1005,6 @@ async def test_live_app_tools_reload_fences_owner_uid_on_concurrent_refresh_erro
 
     monkeypatch.setattr(app_tools, 'run_blocking', _passthrough)
     monkeypatch.setattr(app_tools, 'get_enabled_apps', lambda _uid: ['app-1'])
-    monkeypatch.setattr(
-        app_tools, 'get_app_grants', lambda uid, ids: {i: requested_access(_make_app_doc()) for i in ids}
-    )
     monkeypatch.setattr(app_tools, 'get_app_by_id_db', _get_app)
     monkeypatch.setattr(app_tools, 'is_app_webhook_disabled', lambda _app_id: False)
     monkeypatch.setattr(app_tools, 'record_app_webhook_success', lambda *_args: None)

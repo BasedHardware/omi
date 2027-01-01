@@ -8,12 +8,14 @@ from typing import Any
 import httpx
 from pydantic import ValidationError
 
-from models.app import ChatTool
+CHAT_TOOLS_MARKER = 'migration:chat_tools_v1'
 
 
 def _chat_tools(app: dict[str, Any]) -> Iterator[tuple[str, Any]]:
     """Normalize Firestore parameter strings and omitted defaults just as execution does."""
     for raw in app.get('chat_tools') or []:
+        from models.app import ChatTool
+
         try:
             tool = ChatTool.model_validate(raw)
         except ValidationError:
@@ -50,12 +52,20 @@ def requested_access(app: dict[str, Any]) -> set[str]:
     access = {f'capability:{value}' for value in app.get('capabilities') or []}
     access.update(f'scope:{value}' for value in notifications.get('scopes') or [])
     access.update(_action_key(item) for item in integration.get('actions') or [] if isinstance(item, dict))
-    access.update(key for key, _ in _chat_tools(app))
     if trigger := integration.get('triggers_on'):
         access.add(f'trigger:{trigger}')
     if url := integration.get('webhook_url'):
         access.add(_webhook_key(url))
     return access
+
+
+def tool_access(app: dict[str, Any]) -> set[str]:
+    return {CHAT_TOOLS_MARKER, *(key for key, _ in _chat_tools(app))}
+
+
+def install_access(app: dict[str, Any]) -> set[str]:
+    """Record tool definitions without adding them to the mobile review yet."""
+    return requested_access(app) | tool_access(app)
 
 
 def legacy_access(app: dict[str, Any]) -> set[str]:
@@ -70,9 +80,6 @@ def permitted_app(app: dict[str, Any], grant: set[str] | None) -> dict[str, Any]
     allowed = legacy_access(app) if grant is None else grant
     result = dict(app)
     result['capabilities'] = [c for c in app.get('capabilities') or [] if f'capability:{c}' in allowed]
-    # Legacy catalog access cannot stand in for explicit consent to a tool.
-    if app.get('chat_tools'):
-        result['chat_tools'] = [raw for key, raw in _chat_tools(app) if key in grant] if grant else []
     if notifications := app.get('proactive_notification'):
         scopes = [s for s in notifications.get('scopes') or [] if f'scope:{s}' in allowed]
         result['proactive_notification'] = {**notifications, 'scopes': scopes}

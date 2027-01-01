@@ -205,13 +205,14 @@ def test_mcp_oauth_callback_auto_enable_saves_requested_access(route, monkeypatc
     response = asyncio.run(apps_router.mcp_oauth_callback(code='synthetic-code', state=state))
 
     assert response.status_code == 200
-    expected = apps_router.requested_access(
+    expected = apps_router.install_access(
         {
             'capabilities': ['external_integration'],
             'external_integration': {'mcp_server_url': tool.endpoint},
             'chat_tools': [tool.model_dump()],
         }
     )
+    assert any(key.startswith('chat_tool:') for key in expected)
     enable.assert_called_once_with('owner', 'app-1', access=expected)
 
 

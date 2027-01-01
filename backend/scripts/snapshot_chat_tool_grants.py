@@ -1,89 +1,83 @@
-"""One-time SCA-11477 cutover. Run from backend with python -m scripts.snapshot_chat_tool_grants.
+"""SCA-11477. Run only after all install writers record tool snapshots.
 
-Release must verify readable renewal in both stores first. Freeze catalog (including
-drafts and discovery), viewer roles and install writes through capture, apply and
-deployment. Run capture FILE on a protected volume. Check counts and obtain David's
-approval before proceeding if unchanged tools would require confirmation (including
-missing/empty grants). Run apply FILE only on the completed snapshot. Retry with
-the SAME file under the freeze. Resolve conflicts before switching traffic. Retire
-old writers before unfreezing. Delete the private snapshot after verification.
+Count by default. Apply once per unmarked install, then repeat until a count
+reports no eligible installs. Investigate unavailable apps before enforcement.
 """
 
 import argparse
 import json
-import os
 from collections import Counter
 
 from database.marketplace_installs import grants_key
-from models.app_access import requested_access
+from models.app_access import CHAT_TOOLS_MARKER, legacy_access, tool_access
 
-SNAPSHOT = 'migration:chat_tools_v1'
-
-# Never recreate removed grants or replace a renewal. Replays see the saved result.
+# Redis distinguishes a missing hash field (false) from a stored empty list.
 _APPLY = """
-if redis.call('SISMEMBER', KEYS[1], ARGV[1]) == 0 then return 0 end
+if redis.call('SISMEMBER', KEYS[1], ARGV[1]) == 0 then return -1 end
 local current = redis.call('HGET', KEYS[2], ARGV[1])
-if current == ARGV[3] then return 1 end
-if current ~= ARGV[2] then return 0 end
+if (current or '') ~= ARGV[2] then return 0 end
 redis.call('HSET', KEYS[2], ARGV[1], ARGV[3])
 return 1
 """
 
 
-def capture(redis, lookup, output):
+def snapshot(redis, lookup, *, apply=False):
     counts = Counter()
-    for key in redis.scan_iter(match='users:*:enabled_plugins'):
+    unavailable = set()
+    seen = set()
+    for key in redis.scan_iter(match='users:*:enabled_plugins', count=500):
+        # SCAN may repeat keys while Redis resizes. Keep count-only totals accurate.
+        if key in seen:
+            continue
+        seen.add(key)
         uid = key.decode()[len('users:') : -len(':enabled_plugins')]
         for member in redis.smembers(key):
             app_id = member.decode()
-            raw = redis.hget(grants_key(uid), member)
-            grant = set(json.loads(raw)) if raw else set()
-            if SNAPSHOT in grant or any(item.startswith('chat_tool:') for item in grant):
-                continue
-            app = lookup(app_id, uid)
-            if not app:
-                counts['unavailable'] += 1
-            tools = sorted(item for item in requested_access(app or {}) if item.startswith('chat_tool:'))
-            if not grant:
-                if tools:
-                    counts['empty_with_tools' if raw else 'missing_with_tools'] += 1
-                continue
-            counts['with_tools' if tools else 'zero_tools'] += 1
-            output.write(json.dumps([uid, app_id, raw.decode(), tools]) + '\n')
-    return counts
-
-
-def apply_snapshot(redis, source):
-    conflicts = 0
-    for line in source:
-        uid, app_id, raw, tools = json.loads(line)
-        updated = json.dumps(sorted(set(json.loads(raw)) | {SNAPSHOT} | set(tools)))
-        if not redis.eval(_APPLY, 2, f'users:{uid}:enabled_plugins', grants_key(uid), app_id, raw, updated):
-            conflicts += 1
-    if conflicts:
-        raise RuntimeError(f'{conflicts} changed installs. Stop rollout.')
+            for _ in range(3):
+                raw = redis.hget(grants_key(uid), member)
+                grant = set(json.loads(raw)) if raw is not None else set()
+                if CHAT_TOOLS_MARKER in grant:
+                    counts['marked'] += 1
+                    break
+                app = lookup(app_id, uid)
+                if not app or app.get('disabled'):
+                    unavailable.add(app_id)
+                    counts['unavailable'] += 1
+                    break
+                tools = tool_access(app)
+                source = 'missing' if raw is None else 'nonempty' if grant else 'empty'
+                if apply:
+                    base = legacy_access(app) if raw is None else grant
+                    updated = json.dumps(sorted(base | tools))
+                    result = redis.eval(_APPLY, 2, key, grants_key(uid), member, raw or b'', updated)
+                    if result == 0:
+                        continue
+                    if result == -1:
+                        counts['removed'] += 1
+                        break
+                counts['applied' if apply else 'eligible'] += 1
+                counts[source + ('_with_tools' if len(tools) > 1 else '_zero_tools')] += 1
+                break
+            else:
+                counts['retry'] += 1
+    return dict(counts), sorted(unavailable)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('action', choices=['capture', 'apply'])
-    parser.add_argument('file')
+    parser.add_argument('--mode', choices=['count', 'apply'], default='count')
     args = parser.parse_args()
+    import firebase_admin
+    from utils.env_loader import firebase_admin_options
+
+    firebase_admin.initialize_app(options=firebase_admin_options())
     from database.redis_db import r
+    from utils.apps import get_available_app_by_id
 
-    if args.action == 'capture':
-        from utils.apps import get_available_app_by_id
-
-        os.umask(0o077)
-        partial = args.file + '.partial'
-        with open(partial, 'x') as output:
-            counts = capture(r, get_available_app_by_id, output)
-        os.link(partial, args.file)
-        os.unlink(partial)
-        print(dict(counts))
-    else:
-        with open(args.file) as source:
-            apply_snapshot(r, source)
+    counts, unavailable = snapshot(r, get_available_app_by_id, apply=args.mode == 'apply')
+    for app_id in unavailable:
+        print(json.dumps({'unavailable_app': app_id}))
+    print(json.dumps({'mode': args.mode, 'counts': counts}))
 
 
 if __name__ == '__main__':

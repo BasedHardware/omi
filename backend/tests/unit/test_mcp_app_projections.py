@@ -14,7 +14,6 @@ from firebase_admin.auth import CertificateFetchError, InvalidIdTokenError
 from database import apps as apps_db
 from database import apps_catalog_cache, redis_db
 from models.app import App, AppBaseModel, AppCatalogItem, ChatTool, ExternalIntegration
-from models.app_access import requested_access
 from models.persona_sources import short_persona_prompt
 from routers import apps as apps_router
 from routers import conversations as conversations_router
@@ -369,43 +368,12 @@ def test_mcp_creation_leaves_marketplace_approval_pending(marketplace, monkeypat
     assert App(**registered).id == response.json()['app_id']  # an app that fails to load answers 404
 
 
-def test_chat_tools_require_explicit_consent_to_each_definition(app_doc, monkeypatch):
-    app_doc['external_integration'] = {'mcp_server_url': _SERVER}
-    original = app_doc['chat_tools'][0]
-    original['parameters'] = '{"type":"object","properties":{}}'
-    saved = requested_access(App(**app_doc).model_dump(mode='json'))
-    app_doc['chat_tools'].append({**original, 'name': 'add_event'})
-    grants = {}
-    monkeypatch.setattr(apps_utils, 'account_deletion_blocks_user_work', lambda uid, *, fresh: False)
-    monkeypatch.setattr(app_tools, 'get_enabled_apps', lambda uid: ['app-1'])
-    monkeypatch.setattr(app_tools, 'get_app_grants', lambda uid, ids: grants)
-    monkeypatch.setattr(app_tools, 'get_app_by_id_db', lambda app_id: copy.deepcopy(app_doc))
-    monkeypatch.setattr(app_tools, 'create_app_tool', lambda tool, *args, **kwargs: tool.name)
-
-    assert app_tools.load_app_tools('viewer') == []
-    grants['app-1'] = set()
-    assert app_tools.load_app_tools('viewer') == []
-    grants['app-1'] = saved
-    assert app_tools.load_app_tools('viewer') == ['calendar']
-    grants['app-1'] = requested_access(app_doc)
-    assert app_tools.load_app_tools('viewer') == ['calendar', 'add_event']
-
-    original['parameters'] = {'type': 'string'}
-    assert app_tools.load_app_tools('viewer') == ['add_event']
-    app_doc['chat_tools'][1]['endpoint'] = 'https://other.example.test'
-    assert app_tools.load_app_tools('viewer') == []
-    grants['app-1'] = requested_access(app_doc)
-    app_doc['external_integration']['mcp_server_url'] = 'https://new.example.test'
-    assert app_tools.load_app_tools('viewer') == []
-
-
 @pytest.mark.asyncio
 async def test_owner_mcp_tool_uses_credentials_from_storage(app_doc, monkeypatch):
     app_doc.update(private=True, approved=False)
     monkeypatch.setattr(apps_utils, 'account_deletion_blocks_user_work', lambda uid, *, fresh: False)
     monkeypatch.setattr(apps_utils, 'is_tester', lambda uid: False)
     monkeypatch.setattr(app_tools, 'get_enabled_apps', lambda uid: {'app-1'})
-    monkeypatch.setattr(app_tools, 'get_app_grants', lambda uid, ids: {'app-1': requested_access(app_doc)})
     monkeypatch.setattr(app_tools, 'get_app_by_id_db', lambda app_id: copy.deepcopy(app_doc))
     monkeypatch.setattr(app_tools, 'is_app_webhook_disabled', lambda app_id: False)
     monkeypatch.setattr(app_tools, 'record_app_webhook_success', lambda *args: None)
@@ -441,7 +409,6 @@ async def test_non_owner_never_gets_tools_that_need_the_owner_credentials(app_do
     if not owner_credentials:
         app_doc['external_integration'] = {'mcp_server_url': _SERVER}
     monkeypatch.setattr(app_tools, 'get_enabled_apps', lambda uid: {'app-1'})
-    monkeypatch.setattr(app_tools, 'get_app_grants', lambda uid, ids: {'app-1': requested_access(app_doc)})
     monkeypatch.setattr(app_tools, 'get_app_by_id_db', lambda app_id: copy.deepcopy(app_doc))
     monkeypatch.setattr(app_tools, 'is_app_webhook_disabled', lambda app_id: False)
 
