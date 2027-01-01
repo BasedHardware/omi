@@ -10,18 +10,30 @@ import json
 import sys
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[3] / 'backend' / 'scripts'))
-import export_openapi  # noqa: E402
+from starlette.routing import WebSocketRoute
 
 
 def routes(app, _surface, *, include_go_fragment=False):
     rows = []
     for route in app.routes:
+        # A WebSocket route answers only its HTTP GET handshake; apid serves no WebSocket route,
+        # so keeping it on Python needs it in the dump as the GET the load balancer sees.
+        if isinstance(route, WebSocketRoute):
+            rows.append({'method': 'GET', 'path': route.path})
+            continue
         for method in sorted(getattr(route, 'methods', None) or ()):
             rows.append({'method': method, 'path': route.path})
     return rows
 
 
-export_openapi.build_openapi = routes
-json.dump(export_openapi.generate_openapi('all'), sys.stdout)
-print()
+def main():
+    sys.path.insert(0, str(Path(__file__).resolve().parents[3] / 'backend' / 'scripts'))
+    import export_openapi
+
+    export_openapi.build_openapi = routes
+    json.dump(export_openapi.generate_openapi('all'), sys.stdout)
+    print()
+
+
+if __name__ == '__main__':
+    main()
