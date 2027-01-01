@@ -64,25 +64,51 @@ def _block_containers(row):
         yield metadata
 
 
-def _public_sources(row):
-    """More references to a conversation. The owner keeps these cards, so only a public read checks them."""
+def _preview_sources(item):
+    # Mac links and resources and Windows evidence use different ID spellings.
+    yield _field(item, 'conversationId')
+    yield _citation(item)
+    if _field(item, 'referenceKind') == 'conversation':
+        yield _field(item, 'sourceID')
+
+
+def _cached_sources(row):
     for container in _block_containers(row):
         for block in container['content_blocks']:
-            # Stored by the Mac app, which leaves memories_id empty.
-            yield _field(block, 'conversationId')
-            yield _citation(block)
+            yield from _preview_sources(block)
+    metadata = _metadata(row)
+    for entries in (metadata.get('resources'), _field(metadata.get('evidence'), 'references')):
+        for entry in entries if isinstance(entries, list) else ():
+            yield from _preview_sources(entry)
+
+
+def _public_sources(row):
+    yield from _cached_sources(row)
+    for container in _block_containers(row):
+        for block in container['content_blocks']:
             if _field(_field(block, 'subject'), 'kind') == 'capture':
                 yield _field(_field(block, 'subject'), 'id')
             # An answer that edited a conversation stores no memories_id either, only this receipt.
             if _field(block, 'targetKind') == 'conversation':
                 yield _field(block, 'targetId')
-    # A conversation attached to the question (Mac), or evidence for the answer (Windows).
-    metadata = _metadata(row)
-    for entries in (metadata.get('resources'), _field(metadata.get('evidence'), 'references')):
-        for entry in entries if isinstance(entries, list) else ():
-            yield _field(entry, 'conversationId')
-            if _field(entry, 'referenceKind') == 'conversation':
-                yield _field(entry, 'sourceID')
+
+
+def _strip_previews(msg, stale):
+    def keep(item):
+        return not any(isinstance(key, str) and key in stale for key in (_block_source(item), *_preview_sources(item)))
+
+    if isinstance(msg.get('content_blocks'), list):
+        msg['content_blocks'] = [block for block in msg['content_blocks'] if keep(block)]
+    metadata = _metadata(msg)
+    updated = dict(metadata)
+    for field in ('content_blocks', 'resources'):
+        if isinstance(entries := metadata.get(field), list):
+            updated[field] = [item for item in entries if keep(item)]
+    evidence = metadata.get('evidence')
+    if isinstance(evidence, Mapping) and isinstance(refs := evidence.get('references'), list):
+        updated['evidence'] = {**evidence, 'references': [ref for ref in refs if keep(ref)]}
+    if updated != metadata:
+        msg['metadata'] = json.dumps(updated) if isinstance(msg['metadata'], str) else updated
 
 
 def names_a_document(key: str) -> bool:
@@ -396,6 +422,7 @@ def filter_chat_sources(
     """Preserve the answer while removing unavailable supplemental references."""
     ids = {key for msg in messages for key in memory_conversation_ids(msg) if isinstance(key, str) and key}
     removed: set[str] = set()
+    verify: set[str] = set()
     if public:
         ids.update(key for msg in messages for key in _public_sources(msg) if isinstance(key, str))
         named = {key for key in ids if names_a_document(key)}
@@ -403,29 +430,22 @@ def filter_chat_sources(
         if _source_removed(uid, named, mentioned, client=client):
             # The text can quote the source, so removing the reference is not enough for a stranger.
             raise SourceRemoved()
-    elif ids:
-        removed = deleted_ids(uid, ids, client=client, budget=budget)
-    embedded = attach or any(
-        msg.get('memories') or msg.get('evidence') or any(_block_containers(msg)) for msg in messages
-    )
-    verify = ids - removed if embedded and not public else set()
-    # A Mac citation may be the only reference. Check its lock without adding an attachment.
-    citations = {
-        key
-        for msg in messages
-        if not public
-        for container in _block_containers(msg)
-        for block in container['content_blocks']
-        if isinstance(key := _citation(block), str) and names_a_document(key)
-    } - ids
-    absent: set[str] = set()
-    views, reduced = _chat_views(uid, verify | citations, client, budget, absent=absent, owner_history=True)
-    if not public:
-        # Cached quotations and summaries have no line provenance. A reduced
-        # card can supply a fresh attachment but never validate an old excerpt.
-        removed.update(verify - views.keys())
-    # Standalone citations to missing documents remain part of the owner's original answer.
-    stale = removed | reduced | (citations - absent - views.keys())
+    else:
+        cached = {
+            key for msg in messages for key in _cached_sources(msg) if isinstance(key, str) and names_a_document(key)
+        }
+        ids.update(cached)
+        if ids:
+            removed = deleted_ids(uid, ids, client=client, budget=budget)
+        embedded = attach or any(
+            msg.get('memories') or msg.get('evidence') or any(_block_containers(msg)) for msg in messages
+        )
+        verify = (ids if embedded else cached) - removed
+    views, reduced = _chat_views(uid, verify, client, budget, owner_history=True)
+    # Cached quotations have no line provenance. A reduced card can supply a
+    # fresh attachment but never validate an old excerpt.
+    removed.update(verify - views.keys())
+    stale = removed | reduced
     hydrate = set()
     for msg in messages:
         if 'memories_id' in msg:
@@ -435,18 +455,7 @@ def filter_chat_sources(
             keys = msg.get('memories_id', []) if attach else [_field(item, 'id') for item in msg['memories'] or ()]
             msg['memories'] = [views[key] for key in keys if key in views]
         if stale:
-            for container in _block_containers(msg):
-                blocks = container['content_blocks']
-                kept = [
-                    block for block in blocks if _block_source(block) not in stale and _citation(block) not in stale
-                ]
-                if len(kept) == len(blocks):
-                    continue
-                if container is msg:
-                    msg['content_blocks'] = kept
-                else:
-                    updated = {**container, 'content_blocks': kept}
-                    msg['metadata'] = json.dumps(updated) if isinstance(msg['metadata'], str) else updated
+            _strip_previews(msg, stale)
         envelope = msg.get('evidence')
         if isinstance(envelope, dict) and isinstance(envelope.get('references'), list) and stale:
             refs = [ref for ref in envelope['references'] if not stale.intersection(_evidence_sources(ref))]

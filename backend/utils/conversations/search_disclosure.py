@@ -69,7 +69,29 @@ def cards(
         raise ConversationMarkersUnavailable('Conversation visibility unavailable') from exc
 
 
+def recovery_candidates(
+    uid: str,
+    rows: list[dict[str, Any]],
+    *,
+    budget: ListReadBudget | None,
+    firestore_client: Any = None,
+    unreadable: set[str] | None = None,
+) -> list[dict[str, Any]]:
+    """Internal task and speaker selection only. Keep locks pending persisted paid recovery."""
+    locked = {row['id'] for row in rows if row.get('is_locked')}
+    candidates: list[dict[str, Any]] = [
+        SnapshotRow.projected(row, {**row, 'is_locked': False}) if row.get('is_locked') else row for row in rows
+    ]
+    views = cards(uid, candidates, budget=budget, firestore_client=firestore_client, unreadable=unreadable)
+    for view in views:
+        if view['id'] in locked:
+            view['is_locked'] = True
+    return views
+
+
 def single(uid, row, *, budget=None):
+    if row.get('is_locked'):
+        return media_disclosure.locked_search_view(row)
     card = media_disclosure.read_card(
         uid, row['id'], row, owner=True, allow_claimed_sources=True, budget=budget, for_search=True
     )
@@ -98,5 +120,7 @@ def whole_snapshot(uid, cid, data, snapshot, client, *, allow_locked=False):
 
 
 def vector_source(uid, cid):
-    rows = conversations.get_conversations_by_id_without_photos(uid, [cid], include_discarded=True)
+    rows = conversations.get_conversations_by_id_without_photos(
+        uid, [cid], include_discarded=True, verify_transcript=True
+    )
     return rows[0] if rows and whole(uid, cid, rows[0], allow_locked=True) else None

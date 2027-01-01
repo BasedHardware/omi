@@ -644,6 +644,13 @@ def _owner_text(row: dict[str, Any]) -> IntervalView:
     return IntervalView({key: row[key] for key in fields if key in row})
 
 
+def locked_search_view(row: dict[str, Any]) -> IntervalView:
+    """Only identity and state are available to a search caller before recovery."""
+    view = _owner_text({**row, 'structured': {'title': '', 'overview': ''}, 'transcript_segments': []})
+    view['is_locked'] = True
+    return view
+
+
 def project_card(
     uid: str,
     cid: str,
@@ -1473,7 +1480,7 @@ def visible_cards(
         if not isinstance(cid, str):
             return None
         if locked and owner and for_search:
-            return blank(row, transcript_segments=[])
+            return locked_search_view(row)
         if locked and not owner:
             return row
         if (
@@ -1534,7 +1541,11 @@ def visible_cards(
             and all('v3_recording_ids' not in row and not row.get('claims') and not shows_deletion(row) for row in rows)
             and not has_markers(uid, client=client)
         ):
-            return [row for row in rows if is_visible(uid, row.get('id'), row, marked=False, anchors=anchors)]
+            return [
+                locked_search_view(row) if owner and for_search and row.get('is_locked') else row
+                for row in rows
+                if is_visible(uid, row.get('id'), row, marked=False, anchors=anchors)
+            ]
         wanted = set[str]().union(*(_ids(row.get('v3_recording_ids')) for row in rows))
         # What was merged into a card or its recordings. The owner's view does not ask.
         wanted.update(*(_ids(_merged_from(row)) for row in rows if not owner))

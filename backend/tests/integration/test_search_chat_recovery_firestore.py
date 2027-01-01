@@ -413,3 +413,114 @@ def test_punctuated_tool_reference_cannot_restore_an_answer(world, form, state):
     messages = message(world, metadata=metadata)
     messages.document('hu').set(dict(id='hu', text='Next', sender='human', created_at=DAY + timedelta(seconds=1)))
     assert [row['id'] for row in chat_context_reads.get_recent_activity(world.uid)] == ['hu']
+
+
+@pytest.mark.parametrize('state', ['live', 'is_locked', 'cut', 'deleted', 'marker'])
+@pytest.mark.parametrize('encoded', [False, True])
+def test_owner_checks_mac_links_and_metadata(world, state, encoded):
+    save(world)
+    if state == 'cut':
+        world.documents.document('note').update({'deleted_spans': [span(0, 6)]})
+    elif state == 'marker':
+        world.documents.parent.collection('deleted_conversations').document('note').set({'id': 'note'})
+    elif state != 'live':
+        world.documents.document('note').update({state: True})
+    preview = dict(title='Cached title', preview='Cached preview', summary='Cached summary', quote='Cached quote')
+    blocks = [dict(type=kind, conversationId='note', **preview) for kind in ('conversationLink', 'captureLink')]
+    unrelated = dict(referenceKind='memory', sourceID='other', title='Keep')
+    metadata = dict(
+        content_blocks=blocks,
+        resources=[unrelated, dict(referenceKind='conversation', sourceID='note', **preview)],
+        evidence={'references': [unrelated, dict(conversationId='note', **preview)]},
+    )
+    message(world, content_blocks=blocks, metadata=json.dumps(metadata) if encoded else metadata)
+    [owner] = chat.get_messages(world.uid)
+    assert owner['text'] == 'Previous answer'
+    assert isinstance(owner['metadata'], str) == encoded
+    result = json.loads(owner['metadata']) if encoded else owner['metadata']
+    assert owner['content_blocks'] == (blocks if state == 'live' else [])
+    assert result == (
+        metadata
+        if state == 'live'
+        else dict(content_blocks=[], resources=[unrelated], evidence={'references': [unrelated]})
+    )
+
+
+def test_search_lock_projection_matches_for_single_and_mixed_pages(world):
+    row = save(world, is_locked=True)
+    [fast] = search_disclosure.cards(world.uid, [row])
+    [slow] = search_disclosure.cards(world.uid, [{**row, 'v3_recording_ids': ['source']}])
+    listed = {key: value for key, value in row.items() if key != 'transcript_segments'}
+    [summary] = search_disclosure.cards(world.uid, [listed], checked=False)
+    assert search_disclosure.single(world.uid, row) == fast == slow == summary
+    assert fast['is_locked'] and fast['id'] == 'note'
+    assert fast['structured'] == {'title': '', 'overview': ''} and fast['transcript_segments'] == []
+    assert 'Stale' not in str(fast) and 'line 0' not in str(fast)
+    assert search_disclosure.whole(world.uid, 'note', row, allow_locked=True)
+
+
+@pytest.mark.parametrize('paid,cut', [(False, False), (True, False), (True, True)])
+@pytest.mark.asyncio
+async def test_speaker_browse_recovers_only_surviving_matches(world, monkeypatch, paid, cut):
+    save(world, is_locked=True, v3_derived=True, v3_recording_ids=['source'])
+    source = recording('source', DAY, 2, claims=[span(0, 14, 'note')], v3_pending=False, is_locked=True)
+    if cut:
+        source['deleted_spans'] = [span(0, 6)]
+    world.documents.document('source').set(source)
+    monkeypatch.setattr(paid_lock_recovery, 'eligible', lambda uid: paid)
+    async with client_for(world.uid, monkeypatch) as http:
+        result = await http.post('/v1/conversations/search', json={'query': '', 'speaker_id': 'user'})
+    assert result.status_code == 200
+    recovered = paid and not cut
+    assert [item['id'] for item in result.json()['items']] == (['note'] if recovered else [])
+    assert ('Stale heading' in result.text) == recovered
+    assert world.documents.document('note').get().to_dict()['is_locked'] is not recovered
+
+
+def test_speaker_browse_reserves_source_reads(world):
+    from database import conversation_scan
+
+    for i in range(12):
+        key, rid = f'n{i}', f'r{i}'
+        world.documents.document(key).set(
+            recording(
+                key, DAY, 2, recording=False, discarded=False, v3_pending=False, v3_derived=True, v3_recording_ids=[rid]
+            )
+        )
+        world.documents.document(rid).set(recording(rid, DAY, 2, claims=[span(0, 14, key)], v3_pending=False))
+    budget = ListReadBudget.for_request(None, route='speaker-browse', seconds=4, max_documents=16)
+    rows = list(
+        conversation_scan.speaker_browse_scan(world.uid, budget=budget, firestore_client=get_firestore_client())
+    )
+    assert len(rows) >= 3
+    assert budget.truncated and budget.docs_scanned <= 16
+
+
+def test_vector_source_requires_readable_stored_speech(world):
+    row = save(world)
+    row['discarded'] = True
+    doc = world.documents.document('note')
+    doc.set(conversations.encode_conversation_for_write(world.uid, row, allow_offload=False))
+    current = search_disclosure.vector_source(world.uid, 'note')
+    assert current and current['discarded'] and 'line 0' in str(current['transcript_segments'])
+    doc.update({'transcript_segments': b'corrupt', 'transcript_segments_compressed': True})
+    assert search_disclosure.vector_source(world.uid, 'note') is None
+    doc.set(row)
+    world.documents.parent.collection('deleted_conversations').document('note').set({'id': 'note'})
+    assert search_disclosure.vector_source(world.uid, 'note') is None
+
+
+def test_authoritative_lock_does_not_hide_later_search_hits(world, index):
+    hits = []
+    for i in range(11):
+        key = f'n{i}'
+        world.documents.document(key).set(
+            recording(key, DAY, 2, recording=False, discarded=False, v3_pending=False, is_locked=i == 0)
+        )
+        hits.append({'document': dict(id=key, created_at=1, started_at=1, finished_at=2)})
+    index.search.side_effect = [{'hits': hits[:10], 'found': 11}, {'hits': hits[10:], 'found': 11}]
+    first = search.search_conversations(world.uid, 'Synthetic', per_page=10)
+    assert [item['id'] for item in first['items']] == [f'n{i}' for i in range(1, 10)]
+    assert first['total_pages'] == 2
+    second = search.search_conversations(world.uid, 'Synthetic', page=2, per_page=10)
+    assert [item['id'] for item in second['items']] == ['n10']

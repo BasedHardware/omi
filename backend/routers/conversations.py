@@ -4332,6 +4332,7 @@ async def _browse_speaker_conversations(
                 end_date=end_dt,
                 budget=budget,
                 matches=lambda row: conversation_matches_speaker(row, search_request.speaker_id),
+                can_recover_locked=recovery.can_recover,
             )
         except (ConversationMarkersUnavailable, ListReadBudgetExhausted, TimeoutError) as error:
             if isinstance(error, ConversationMarkersUnavailable):
@@ -4488,9 +4489,8 @@ async def _hydrate_search_hits(
             conversations, budget, read, lambda rows: _heal_locked_conversations_if_eligible(uid, rows)
         )
     unreadable: set[str] = set()
-    cards = await run_blocking(
-        db_executor, search_disclosure.cards, uid, conversations, budget=budget, unreadable=unreadable
-    )
+    project = search_disclosure.recovery_candidates if candidates_only else search_disclosure.cards
+    cards = await run_blocking(db_executor, project, uid, conversations, budget=budget, unreadable=unreadable)
     if unreadable and budget is not None:
         budget.mark_partial()
     return cards

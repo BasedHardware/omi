@@ -548,12 +548,11 @@ def search_conversations(
                 memories.append({'id': doc['id']})
         # The owner endpoint combines pointer-only candidates with chunk hits
         # before one hydration pass. Never return index text or highlights.
+        # A full candidate page can shrink during authoritative rechecks. Preserve
+        # its continuation without exposing the global count or index-known locks.
+        has_more = len(hits if include_locked else memories) >= per_page
         if memories and not include_locked:
             memories = _verified_hits(uid, [item['id'] for item in memories], include_discarded, read_budget)
-        # Internal discovery advances over raw hits, even if hydration or a
-        # malformed index record removes every candidate. Public metadata uses
-        # only visible results.
-        has_more = len(hits if include_locked else memories) >= per_page
         return {
             'items': memories,
             'total_pages': page + 1 if has_more else page,

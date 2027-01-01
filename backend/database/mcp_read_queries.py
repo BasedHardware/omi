@@ -22,7 +22,7 @@ MCP_DELETION_RULE_FIELD_PATHS = (
     'sync_live_target',
     'has_sync_speech',
     'has_sync_speech_revision',
-    'record_lane_owner',
+    # record_lane_owner is a gated presentation input and must survive until the status is projected.
     'external_data.merge_metadata',
     'merge_target_job_id',
     'v3_audio_erased',

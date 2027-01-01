@@ -4695,8 +4695,9 @@ def get_conversations_by_id_without_photos(
     include_recordings: bool = False,
     read_budget: Optional[ListReadBudget] = None,
     markers_asked_later: bool = False,
+    verify_transcript: bool = False,
 ):
-    return _get_conversations_by_id(
+    rows = _get_conversations_by_id(
         uid,
         conversation_ids,
         include_discarded=include_discarded,
@@ -4705,6 +4706,26 @@ def get_conversations_by_id_without_photos(
         read_budget=read_budget,
         markers_asked_later=markers_asked_later,
     )
+    if not verify_transcript:
+        return rows
+    # Validate the same snapshot before display decoding can substitute an empty transcript.
+    verified = []
+    for row in rows:
+        try:
+            with transcript_multipart.use_document_budget(read_budget):
+                segments = decode_transcript_segments_verified(
+                    uid, row.get('transcript_segments', []), bool(row.get('transcript_segments_compressed'))
+                )
+        except (
+            TranscriptSegmentsDecodeError,
+            transcript_pointer.TranscriptBlobAbsent,
+            transcript_pointer.TranscriptShredded,
+        ):
+            continue
+        if all(isinstance(segment, dict) for segment in segments):
+            row['transcript_segments'] = segments
+            verified.append(row)
+    return verified
 
 
 def _get_conversations_by_id(
