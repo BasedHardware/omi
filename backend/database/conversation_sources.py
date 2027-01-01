@@ -4,14 +4,15 @@ import json
 from importlib import import_module
 import re
 from collections.abc import Mapping
-from typing import TypeVar
+from contextlib import contextmanager
+from typing import TypeGuard, TypeVar
 
-from google.api_core.exceptions import GoogleAPICallError, RetryError
+from google.api_core.exceptions import DeadlineExceeded, GoogleAPICallError, RetryError
 
-from database import _client
+from database import _client, rpc_deadline
 from database.conversation_markers import BATCH_READ_SECONDS, ConversationMarkersUnavailable, deleted_ids
 from database.firestore_retry import FIRESTORE_NO_RETRY
-from utils.other.list_budget import ListReadBudgetExhausted, budgeted_get_all
+from utils.other.list_budget import ListReadBudget, ListReadBudgetExhausted, budgeted_get_all
 from models.pre_pairing_quarantine import is_pre_pairing_quarantined
 
 T = TypeVar('T')
@@ -272,6 +273,66 @@ def visible_records(uid: str, rows: list[T], *, client, budget=None, summaries: 
     return [row for row, linked in zip(rows, refs) if linked.isdisjoint(removed)]
 
 
+def _owner_list(budget: object) -> TypeGuard[ListReadBudget]:
+    return isinstance(budget, ListReadBudget) and budget.route in {
+        'action-items',
+        'action-item-ids',
+        'memories',
+        'daily_summaries',
+    }
+
+
+@contextmanager
+def _source_budget(budget):
+    """Include multipart and lake reads in the list deadline, including evidence behind a redirect."""
+    if not _owner_list(budget):
+        yield
+        return
+    transcript_multipart = import_module('database.transcript_multipart')
+    deadline = transcript_multipart.ReadDeadline.start(budget.rpc_timeout())
+    with (
+        rpc_deadline.rpc_deadline(deadline.expires_at),
+        transcript_multipart.use_read_deadline(deadline),
+        transcript_multipart.use_document_budget(budget),
+    ):
+        yield
+
+
+def _list_sources(client, references, budget):
+    """Read only disclosure inputs. Retry one slow or incomplete batch under the original deadline."""
+    disclosure = import_module('utils.conversations.media_disclosure')
+    fields = [
+        *disclosure.LIVE_SOURCE_FIELDS,
+        'transcript_segments',
+        'transcript_segments_compressed',
+        '_recovery_transcript_decoded',
+        'recorded_start',
+        'server_batch_only',
+        'server_batch_audio_start',
+        'external_data.merge_metadata',
+        'merge_target_job_id',
+        'structured',
+        'apps_results',
+    ]
+    for attempt in range(2):
+        timeout = min(BATCH_READ_SECONDS, budget.rpc_timeout())
+        if budget.available_scan_rows is not None and budget.available_scan_rows < len(references):
+            raise ListReadBudgetExhausted('scan_cap')
+        if len(references) > budget.remaining_documents:
+            budget.mark_exhausted('documents')
+            raise ListReadBudgetExhausted('documents')
+        budget.charge(len(references))
+        try:
+            docs = list(client.get_all(references, field_paths=fields, retry=FIRESTORE_NO_RETRY, timeout=timeout))
+        except (DeadlineExceeded, TimeoutError):
+            if attempt:
+                raise
+            continue
+        if len(docs) == len(references):
+            return docs
+    raise ConversationMarkersUnavailable('Incomplete conversation batch')
+
+
 def withheld_sources(uid, ids, *, client=None, budget=None, locked=None):
     """Check marker-cleared references before serving an unbounded quote or derivative.
 
@@ -288,14 +349,17 @@ def withheld_sources(uid, ids, *, client=None, budget=None, locked=None):
     client = client if client is not None else _client.get_firestore_client()
     keys = sorted(ids)
     withheld = set()
-    batch_size = 250
+    batch_size = 50 if _owner_list(budget) else 250
 
     try:
-        for start in range(0, len(keys), batch_size):
-            batch = set(keys[start : start + batch_size])
-            absent = set()
-            views, reduced = _chat_views(uid, batch, client, budget, absent=absent, derivatives=True, locked=locked)
-            withheld.update(batch - absent - (views.keys() - reduced))
+        with _source_budget(budget):
+            for start in range(0, len(keys), batch_size):
+                batch = set(keys[start : start + batch_size])
+                absent = set()
+                views, reduced = _chat_views(uid, batch, client, budget, absent=absent, derivatives=True, locked=locked)
+                if _owner_list(budget):
+                    budget.check()
+                withheld.update(batch - absent - (views.keys() - reduced))
     except (GoogleAPICallError, RetryError, TimeoutError, ListReadBudgetExhausted, TranscriptPointerError) as exc:
         raise ConversationMarkersUnavailable('Referenced conversations unavailable') from exc
     return withheld
@@ -364,12 +428,19 @@ def _source_removed(uid: str, named: set[str], mentioned: set[str], *, client) -
             elif doc.exists:
                 snapshots.append(doc)
         if snapshots:
-            views, reduced = _project_snapshots(uid, snapshots, client, None, public=True)
+            views, reduced = _project_snapshots(uid, _snapshot_rows(snapshots), client, None, public=True)
             if reduced or len(views) != len(snapshots):
                 return True
         required |= merged_into
         ids = merged_into - seen
     return False
+
+
+def _snapshot_rows(docs):
+    # Materialize each revision once. Firestore's to_dict() deep-copies every transcript.
+    conversations = import_module('database.conversations')
+    for doc in docs:
+        yield doc, (conversations.document_data_with_revision(doc) or {}) if doc.exists else {}
 
 
 def _chat_views(
@@ -379,17 +450,22 @@ def _chat_views(
         return {}, set()
     refs = client.collection('users').document(uid).collection('conversations')
     references = [refs.document(key) for key in ids]
-    docs = (
-        budgeted_get_all(client, references, budget)
-        if budget
-        else client.get_all(references, retry=FIRESTORE_NO_RETRY, timeout=BATCH_READ_SECONDS)
-    )
+    if derivatives and _owner_list(budget):
+        docs = _list_sources(client, references, budget)
+    elif budget:
+        docs = budgeted_get_all(client, references, budget)
+    else:
+        docs = client.get_all(references, retry=FIRESTORE_NO_RETRY, timeout=BATCH_READ_SECONDS)
     if derivatives:
         docs = list(docs)
-        if {doc.id for doc in docs} != set(ids) or any(type(doc.exists) is not bool for doc in docs):
+        if (
+            len(docs) != len(ids)
+            or {doc.id for doc in docs} != set(ids)
+            or any(type(doc.exists) is not bool for doc in docs)
+        ):
             raise ConversationMarkersUnavailable('Incomplete conversation batch')
     if not derivatives:
-        return _project_snapshots(uid, docs, client, budget, absent=absent, owner_history=owner_history)
+        return _project_snapshots(uid, _snapshot_rows(docs), client, budget, absent=absent, owner_history=owner_history)
     # A sync redirect retains its own deleted flag. Verify both ends, including
     # each hop's marker. A missing target cannot stand in for a released row.
     from database.conversation_disclosure import withdrawn
@@ -397,11 +473,10 @@ def _chat_views(
     redirects = {}
     locked_donors = set()
     direct = []
-    for doc in docs:
-        row = doc.to_dict() or {} if doc.exists else {}
+    for doc, row in _snapshot_rows(docs):
         target = row.get('sync_merged_into')
         if not target:
-            direct.append(doc)
+            direct.append((doc, row))
         elif (
             isinstance(target, str)
             and names_a_document(target)
@@ -444,12 +519,13 @@ def _project_snapshots(
     placeholders = {}
     anchors = {}
     aliases = {}
-    for doc in docs:
+    for doc, raw in docs:
+        if derivatives and _owner_list(budget):
+            budget.check()
         if not doc.exists:
             if absent is not None:
                 absent.add(doc.id)
             continue
-        raw = search_disclosure.conversations.document_data_with_revision(doc)
         if not raw:
             continue
         if derivatives and raw.get('is_locked') and locked is not None:

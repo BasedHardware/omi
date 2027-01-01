@@ -594,3 +594,22 @@ def test_star_with_blank_title_and_no_structured_notes(world, api, monkeypatch):
     response = api.patch('/v1/conversations/note/starred?starred=true')
     assert response.status_code == 200
     assert response.json()['conversation']['structured']['title'] == ''
+
+
+def test_owner_list_checks_recordings_across_batches(world, api):
+    keys = [f'card{i:03}' for i in range(100)]
+    for key in keys:
+        store(world, key, derived=True)
+        add_task(world, key)
+    markers = world.documents.parent.collection('deleted_conversations')
+    markers.document('alias').set({'deleted': True})
+    world.documents.document(keys[0]).update({'id': 'alias'})
+    world.documents.document('audio-' + keys[49]).update({'v3_audio_erased': DAY})
+    world.documents.document('audio-' + keys[50]).update({'claims': []})
+    world.documents.document(keys[99]).update({'send_blocked_spans': [span(0, 6)]})
+    expected = set(keys) - {keys[0], keys[49], keys[50], keys[99]}
+    ids = api.get('/v1/action-items/ids?completed=false')
+    assert ids.status_code == 200 and set(ids.json()['ids']) == expected
+    page = api.get('/v1/action-items?limit=100&completed=false')
+    assert page.status_code == 200 and not page.json()['truncated']
+    assert {row['id'] for row in page.json()['action_items']} == expected

@@ -226,3 +226,43 @@ def test_disclosure_probes_needed_skips_plain_pages():
     assert media.disclosure_probes_needed([{'id': 'compact', 'v3_recording_ids': ['r']}]) == (True, True)
     assert media.disclosure_probes_needed([{'id': 'claimed', 'claims': [{'conversation_id': 'c'}]}]) == (True, False)
     assert media.disclosure_probes_needed([card()]) == (False, True)
+
+
+def test_matching_skips_distant_deletions_but_keeps_clock_correction_and_line_overrun(monkeypatch):
+    # This line ends long after the listed card. Its clock can also drift up to the anchor reach.
+    row = dict(card(), transcript_segments=[dict(line('sync:wal-1'), start=400, end=406)])
+    calls = []
+    hide = intervals.sync_repeats.hide
+
+    def counted(lines, covering, **kwargs):
+        calls.append(len(covering))
+        return hide(lines, covering, **kwargs)
+
+    monkeypatch.setattr(intervals.sync_repeats, 'hide', counted)
+    sources = {}
+    for i in range(100):
+        at = AT + timedelta(seconds=400 + i * 120)
+        cut = dict(start=at, end=at + timedelta(seconds=6), conversation_id=str(i))
+        sources[str(i)] = dict(started_at=at, deleted_spans=[cut], transcript_segments=[line('socket:0')])
+    assert '0' in intervals.matching_lines(row, sources)
+    assert calls == [1, 1]
+
+
+def test_batch_sync_classification_is_linear():
+    class Lines(list):
+        scans = 0
+
+        def __iter__(self):
+            self.scans += 1
+            return super().__iter__()
+
+    lines = Lines([line('final:batch:0')] * 500)
+    row = dict(card(), transcript_segments=lines, sync_live_target=True)
+    assert not intervals.has_sync(row)
+    assert lines.scans <= 2
+    lines.append(line('socket:0'))
+    assert intervals.has_sync(row)
+    row['server_batch_only'] = True
+    assert not intervals.has_sync(row)
+    lines.append(line('sync:wal'))
+    assert intervals.has_sync(row)
