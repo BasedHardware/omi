@@ -17,6 +17,18 @@ cleanup. A late copy can clear and restore its target without changing the conte
 That still changes the update time and rolls back the provisional merge. An older job with
 donors and no pins must also restart if it has yet to transfer corrections.
 
+Go recordings redirected by a previous manual merge carry a different proof. The
+Go binding, transfer destination and job must match the survivor and its creator.
+An automatic bridge with an empty or invalidated receipt still fails admission.
+
+At transfer, the target takes over the donor list and the donor redirects advance
+one revision. The recorded copy now reaches the target through the survivor.
+The old sources no longer own these originals, so cleanup cannot erase a late
+upload. A sync worker that loses its receipt update to transfer follows the new
+redirect and copies there. Deleting the merged conversation still covers the
+retained donors. This costs a donor tombstone read and redirect write at transfer
+and retains donor storage until the owning conversation is erased.
+
 This check runs independently of the Listen drain receipt. Deploy the Python worker and
-admission path together. A worker without this check cannot validate the pins.
+admission path and sync workers together. A worker without this check cannot validate the pins.
 [Regression tests](../../../tests/unit/test_listen_merge_writers.py) cover both buckets.

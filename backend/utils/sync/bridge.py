@@ -343,6 +343,22 @@ def finish_sync_bridges(
         effects_started = False
         for source_id in lineage:
             source = load(source_id)
+            # Transfer can move the donor between reading the survivor and
+            # reading its lineage. A hop inside this lineage still leads here.
+            successor = (source or {}).get('sync_merged_into')
+            if (
+                source
+                and source.get('deleted')
+                and successor
+                and successor != conversation_id
+                and successor not in lineage
+            ):
+                if source_id == audio_source_id:
+                    conversation_id = successor
+                    redirected = True
+                    break
+                if source.get('sync_bridge_audio_target') == successor:
+                    continue  # Never copy a transferred donor back to the retiring survivor.
             kind = _bridge_source_defect(source, conversation_id, lineage, load) if flatten else None
             if not source or not source.get('deleted') or not source.get('sync_merged_into') or kind:
                 # The donor no longer redirects at this survivor: it is hard-deleted,
@@ -445,6 +461,19 @@ def finish_sync_bridges(
                 # must still see pending audio work.
                 if source_id == audio_source_id and source.get('sync_bridge_audio_target') == audio_target:
                     if not mark_sync_bridge_cleaned(uid, source_id, revision, None):
+                        # Transfer won the race with invalidation. Follow the
+                        # retained donor even if the old survivor is gone.
+                        latest = read_metadata(conversations_db, uid, source_id, operation='bridge') or {}
+                        successor = latest.get('sync_merged_into')
+                        if (
+                            latest.get('deleted')
+                            and successor
+                            and successor != conversation_id
+                            and successor not in lineage
+                        ):
+                            conversation_id = successor
+                            redirected = True
+                            break
                         raise RuntimeError('sync bridge completion revision changed')
                 copy_sync_bridge_audio(uid, source_id, conversation_id)
             if cleanup_deferred:

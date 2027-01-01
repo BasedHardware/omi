@@ -144,9 +144,10 @@ def transfer(
             raise store.ReviewConflict('Merge recording changed')
         if sorted(placed) != list(range(len(segments))):
             raise store.ReviewConflict('Merged speech shape changed')
+        handoff = {}
         if merge_job_id is not None:
             copies = conversation_merge_jobs.bridge_copy_versions(
-                owner.collection('conversations'), tx, source_rows, retention_plan
+                owner.collection('conversations'), tx, source_rows, retention_plan, handoff=handoff
             )
             if copies is None or copies != job.get(conversation_merge_jobs.MERGE_COPIES, {}):
                 raise store.ReviewConflict('Bridge audio changed during merge')
@@ -154,6 +155,27 @@ def transfer(
         # The clean-up removes each source's row and its list, so the merged row takes over what they cannot place. A
         # merge that fails before this commit leaves the sources their lists, and one that fails after it goes on.
         unresolved = [cid for key, row in source_rows.items() for cid in split_sources(tx, database, uid, key, row)[1]]
+        if handoff:
+            # Move the retained originals with their copied audio. A late upload
+            # may already be stored on a donor before it clears the old receipt.
+            # Neither immediate nor retried source cleanup may erase that donor.
+            for cid in job[conversation_merge_jobs.MERGE_COPIES]:
+                retained_updates[cid] = {'sync_merged_from': []}
+            destination = retained_updates.setdefault(destination_id, {})
+            existing = destination.get('sync_merged_from', raw_target.get('sync_merged_from'))
+            destination['sync_merged_from'] = sorted(set(source_list(existing)).union(handoff))
+            for donor_id, donor in handoff.items():
+                # Both legs of the copy are complete. A worker holding the old
+                # revision must re-resolve its destination before any late replay.
+                revision = donor['sync_content_revision'] + 1
+                retained_updates[donor_id] = {
+                    'sync_merged_into': destination_id,
+                    'sync_content_revision': revision,
+                    'sync_bridge_cleaned_revision': revision,
+                    'sync_bridge_audio_target': destination_id,
+                }
+                if (donor.get('smart_merge') or {}).get('role') == 'donor':
+                    retained_updates[donor_id]['smart_merge.survivor_id'] = destination_id
         if unresolved:
             tx.update(target, {UNRESOLVED_SOURCES: firestore.ArrayUnion(unresolved)})
         for cid, patch in retained_updates.items():

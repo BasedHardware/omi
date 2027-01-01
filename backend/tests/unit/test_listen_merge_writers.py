@@ -140,6 +140,8 @@ def test_manual_merge_waits_for_bridge_audio(recording, attempt, monkeypatch, dr
     # Late sync invalidates the old receipt. Smart merge has never issued one.
     prior = {} if smart else dict(sync_bridge_cleaned_revision=2, sync_bridge_audio_target=CID)
     donor.create(dict(id='donor', deleted=True, sync_merged_into=CID, sync_content_revision=2, **prior))
+    if smart:
+        recording.rows[donor.path]['smart_merge'] = dict(role='donor', survivor_id=CID)
     # A second donor has already finished. Its receipt cannot stand in for the paused one.
     recording.ref.parent.document('settled').create(
         dict(
@@ -176,7 +178,98 @@ def test_manual_merge_waits_for_bridge_audio(recording, attempt, monkeypatch, dr
             assert bridge.finish_sync_bridges(UID, CID, audio_source_id='donor') == CID
     assert donor.get().to_dict()['sync_bridge_audio_target'] == CID
     recording.expected_pcm = original + pcm
-    assert attempt(jobs.admit(UID, SOURCES, False)) == 'merged'
+    job = jobs.admit(UID, SOURCES, False)
+    assert attempt(job) == 'merged'
+    if smart:
+        assert donor.get().to_dict()['smart_merge']['survivor_id'] == job['merge_target_id']
+
+
+def test_bridge_allows_repeat_merge_of_manual_go_redirect(recording):
+    recording.source['sync_batch_session_id'] = 'go'
+    job = recording.admit()
+    assert jobs.claim(job['job_id'])
+    recording.rows[(jobs.COLLECTION, job['job_id'])]['phase'] = 'source_cleanup'
+    target = job['merge_target_id']
+    recording.source['transcript_corrections_moved_to'] = target
+    survivor = recording.ref.parent.document(target)
+    survivor.create(dict(id=target, status='completed', merge_target_job_id=job['job_id']))
+    recording.ref.parent.document('third').create(dict(id='third', status='completed'))
+    go_conversation_purge.delete_document(
+        recording.db, recording.ref, UID, CID, target, merge_claim=jobs.CleanupClaim(job['job_id'], 1, target)
+    )
+    assert survivor.get().to_dict()['sync_merged_from'] == [CID]
+    assert 'sync_bridge_audio_target' not in recording.ref.get().to_dict()
+    recording.rows[survivor.path]['merge_target_job_id'] = 'foreign'
+    assert jobs.admit(UID, [target, 'third'], False) is None
+    recording.rows[survivor.path]['merge_target_job_id'] = job['job_id']
+    assert jobs.admit(UID, [target, 'third'], False)[jobs.MERGE_COPIES][target][CID]
+
+
+@pytest.mark.parametrize('regional', [False, True])
+@pytest.mark.parametrize('pause', ['survivor', 'donor'])
+def test_late_bridge_follows_manual_handoff_after_source_cleanup(recording, attempt, monkeypatch, regional, pause):
+    monkeypatch.setenv('AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT', '100' if regional else '0')
+    monkeypatch.setattr(sync_bridges, 'get_firestore_client', lambda: recording.db)
+    monkeypatch.setattr(merge_conversations, 'owner_storage_write_gate', storage.owner_storage_write_gate)
+    recording.source.update(private_cloud_sync_enabled=True, sync_merged_from=['donor'])
+    donor = recording.ref.parent.document('donor')
+    donor.create(
+        dict(
+            id='donor',
+            deleted=True,
+            sync_merged_into=CID,
+            sync_content_revision=2,
+            sync_bridge_cleaned_revision=2,
+            sync_bridge_audio_target=CID,
+        )
+    )
+    original = b'\x01\x00' * 16000
+    late = b'\x02\x00' * 16000
+    for cid, pcm, start in [(CID, original, 1000.0), ('donor', late, 1001.0)]:
+        audio_outbox.commit_pcm_window(UID, pcm, cid, start, 16000, 'root', 0, [frame(pcm, start)])
+    job = recording.admit()
+    target = job['merge_target_id']
+    read = bridge.read_metadata
+    paused = False
+    remove = merge_conversations._delete_conversation_and_related_data
+
+    def cleanup(uid, cid, **kwargs):
+        if cid == CID:
+            assert recording.ref.get().to_dict()['sync_merged_from'] == []
+            assert recording.ref.parent.document(target).get().to_dict()['sync_merged_from'] == ['donor']
+        remove(uid, cid, **kwargs)
+
+    def pause_after_read(db, uid, cid, **kwargs):
+        nonlocal paused
+        row = read(db, uid, cid, **kwargs)
+        if not paused and cid == (CID if pause == 'survivor' else 'donor'):
+            paused = True
+            assert attempt(job) == 'merged'
+            assert not recording.ref.get().exists
+        return row
+
+    monkeypatch.setattr(merge_conversations, '_delete_conversation_and_related_data', cleanup)
+    monkeypatch.setattr(bridge, 'read_metadata', pause_after_read)
+    monkeypatch.setattr(
+        merge_conversations.conversations_db,
+        'get_conversation_raw_snapshot',
+        lambda uid, cid, **kw: recording.ref.parent.document(cid).get().to_dict(),
+    )
+    assert bridge.finish_sync_bridges(UID, CID, audio_source_id='donor') == target
+    assert paused and donor.get().to_dict()['sync_bridge_audio_target'] == target
+    assert not sync_bridges.mark_sync_bridge_cleaned(UID, 'donor', 2, CID)
+    chunks = storage.list_audio_chunks(UID, target)
+    assert (
+        storage.download_audio_chunks_and_merge(
+            UID,
+            target,
+            [chunk['timestamp'] for chunk in chunks],
+            fill_gaps=False,
+            sample_rate=16000,
+            listed_chunks=chunks,
+        )
+        == original + late
+    )
 
 
 @pytest.mark.parametrize('change', [None, {'sync_bridge_cleaned_revision': 1}, {'sync_bridge_audio_target': CID}])
