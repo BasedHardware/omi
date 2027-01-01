@@ -130,6 +130,18 @@ async def post_home_rows(request: Request, uid: str = Depends(get_current_user_u
             status_code=422,
             detail={"code": "telemetry_invalid", "message": "request body is not valid JSON"},
         ) from None
+    if isinstance(payload, dict) and 'finish_tap_ms' in payload:
+        from utils.conversations.v3 import finish_stream
+
+        await run_blocking(
+            db_executor,
+            finish_stream.observe,
+            uid,
+            payload['finish_tap_ms'],
+            payload.get('elapsed_ms'),
+            payload.get('route'),
+        )
+        return {'ok': True}
     row_count = payload.get("row_count") if isinstance(payload, dict) else None
     if isinstance(row_count, bool) or not isinstance(row_count, int) or row_count < 0 or row_count > 500:
         raise HTTPException(

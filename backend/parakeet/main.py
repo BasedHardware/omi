@@ -16,7 +16,7 @@ from typing import Any, Dict, List, Optional, cast
 
 gc.disable()
 
-from fastapi import FastAPI, Form, UploadFile, File, Request, WebSocket, WebSocketDisconnect, Query
+from fastapi import FastAPI, Header, Form, UploadFile, File, Request, WebSocket, WebSocketDisconnect, Query
 from fastapi.responses import JSONResponse
 from prometheus_client import Counter, Gauge, Histogram
 from prometheus_client import make_asgi_app  # type: ignore[reportUnknownVariableType]  # prometheus_client partially typed
@@ -413,6 +413,7 @@ async def transcribe_v2(
     num_speakers: Optional[int] = Form(None, gt=0),
     min_speakers: Optional[int] = Form(None, gt=0),
     max_speakers: Optional[int] = Form(None, gt=0),
+    surface: Optional[str] = Header(None, alias="X-Omi-STT-Surface"),
 ) -> JSONResponse | Dict[str, Any]:
     if gpu_worker is not None and not gpu_worker.is_ready:
         REQUESTS_TOTAL.labels(endpoint="v2_transcribe", status="error").inc()
@@ -462,7 +463,14 @@ async def transcribe_v2(
 
         if batch_engine is not None:
             PENDING_REQUESTS.set(len(batch_engine._pending))  # type: ignore[reportPrivateUsage]  # batch_engine internal queue
-            gpu_result = await batch_engine.submit(file_path, timestamps=True)
+            # Deliberate Finish uses the bounded live lane and retains v2 speaker attribution.
+            priority = surface == 'finish'
+            gpu_result = await batch_engine.submit(
+                file_path,
+                timestamps=True,
+                lane='live' if priority else 'backfill',
+                queue_deadline=time.monotonic() + _LIVE_QUEUE_BUDGET_CAP_SECONDS if priority else None,
+            )
             PENDING_REQUESTS.set(len(batch_engine._pending))  # type: ignore[reportPrivateUsage]  # batch_engine internal queue
             result = cast(
                 Dict[str, Any],
@@ -489,6 +497,14 @@ async def transcribe_v2(
     except QueueFullError:
         status = "error"
         return JSONResponse(status_code=503, content={"detail": "Server overloaded — try again later"})
+    except QueueTimeoutError:
+        status = "error"
+        LANE_REFUSALS.labels(lane='live', reason='queue_timeout').inc()
+        return JSONResponse(
+            status_code=503,
+            content={"detail": "Queued transcription request expired — try again", "error": "queue_timeout"},
+            headers={"X-Omi-STT-Error": "queue_timeout"},
+        )
     except AudioDurationExceededError as e:
         status = "rejected"
         return JSONResponse(status_code=413, content={"detail": str(e)})

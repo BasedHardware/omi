@@ -294,6 +294,49 @@ void main() {
       });
     }
 
+    testWidgets('Finish renders a streamed section without opening a second notes writer', (tester) async {
+      final events = StreamController<SummaryStreamEvent>();
+      final writing = _conversation(state: ConversationTileState.writing, speech: enoughSpeech);
+      var opens = 0;
+      final provider = ConversationsV3Provider(
+        uid: () => 'fixture-user',
+        streamFinish: true,
+        summaryWaitEnabled: () => true,
+        summaryWait: (_, {untilOutline = false}) => throw StateError('legacy wait'),
+        fetchLive: () async =>
+            ApiSuccess(ConversationsLiveRead.fromGeneratedWireJson({'v3': true, 'conversation': null})),
+        readFinish: (_) async => (item: writing, ok: true, inaccessible: false),
+        openFinish: (_, __, ___, ____) {
+          opens++;
+          return events.stream;
+        },
+      );
+      addTearDown(provider.dispose);
+      expect(provider.awaitSummaryAfterEnd('c1'), isFalse);
+      final answer = provider.summaryAnswers.first;
+      expect(provider.awaitSummaryAfterEnd('raw', finishTap: DateTime.now()), isTrue);
+      events.add(const SummarySection('## Launch plan', conversationId: 'c1'));
+      await tester.pump();
+      final outline = await answer;
+      expect(outline.settled, isFalse);
+      expect(outline.conversationId, 'c1');
+      await tester.pumpWidget(liveSnapshot(LiveSummarySection(
+        conversation: outline.result.item!,
+        refresh: () async => false,
+        onActiveChanged: (_) {},
+      )));
+      await tester.pump();
+      expect(opens, 1);
+      expect(find.byKey(const Key('live_summary_sections')), findsOneWidget);
+      events.add(const SummaryFailed('stream_ended'));
+      unawaited(events.close());
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 16));
+      expect(find.byKey(const Key('live_summary_sections')), findsNothing);
+      expect(find.byKey(const Key('live_summary_failed')), findsOneWidget);
+      await tester.pumpWidget(const SizedBox());
+    });
+
     testWidgets('saved recap refreshes on a viewing interval and retains streamed coverage', (tester) async {
       final events = StreamController<SummaryStreamEvent>();
       var opens = 0;

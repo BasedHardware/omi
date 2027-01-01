@@ -7,12 +7,14 @@ recorded language, never the current env or a learned primary-language hint.
 from dataclasses import replace
 import logging
 
+from config.batch_pipeline_finish import priority_finish_enabled
 from config.batch_pipeline_vendor_routing import paid_soniox_first_enabled, vendor_routing_enabled
 from config.policy import kill_switch
 from config.server_batch import AUTO_LANGUAGES, UNSUPPORTED
 from config.stt_provider_policy import normalized_stt_language, soniox_accepts_language_hint
 from config.record_drain import record_intake_priority
 from database.batch_pipeline_intake import admit
+from database import native_finish_transcript
 from utils.batch_pipeline.language_metrics import record_route
 from utils.batch_pipeline.provider_stt_admission import SttRoute, provider_enqueue, resolve_route
 from utils.batch_pipeline.route_selection import VendorTier, log_vendor_start, route_allowed, select_route
@@ -26,11 +28,36 @@ logger = logging.getLogger(__name__)
 TABLE_ROUTED_LANGUAGES = frozenset({'he'})
 
 
+def eligible(row):
+    return (
+        native_finish_transcript.identity(row) is not None
+        and native_finish_transcript.matches_seal(row, [])
+        and row.get('status') == 'completed'
+        and row.get('finished_at')
+        and row.get('recording') is True
+        and row.get('private_cloud_sync_enabled') is True
+        and row.get('data_protection_level', 'enhanced') in ('standard', 'enhanced')
+        and not any(row.get(key) for key in ('discarded', 'is_locked', 'uses_custom_stt'))
+    )
+
+
 def native_finish_route(uid, row):
     """Select the canonical vendor lane only for an explicit, complete native Finish."""
     if not row.get('v3_native_manual_stop') or row.get('record_audio_partial'):
         return None
     language = normalized_stt_language(row.get('language'))
+    # A missing dispatcher leaves supported audio on the durable GPU queue.
+    # Only an explicit rollback may consult the old Soniox rollout.
+    if priority_finish_enabled():
+        if not eligible(row):
+            return None
+        route = resolve_route('multi' if language == 'auto' else language)
+        if route.stt_route == 'parakeet':
+            return route
+        if language in UNSUPPORTED and soniox_accepts_language_hint(language):
+            return replace(route, provider_service='soniox')
+        return None
+
     if language not in {'', 'multi'} and not soniox_accepts_language_hint(language):
         return None
     # Parakeet-capable and auto languages keep the idle GPU lane, as automatic captures do.
@@ -84,12 +111,13 @@ def admit_record_units(
     provider_outbox_factory=None,
     finish_route=None,
     tier=VendorTier.UNKNOWN,
+    direct=False,
     **kwargs
 ):
     language = normalized_stt_language(binding.language)
     route = finish_route if finish_route is not None and binding.native_record and not binding.partial_record else None
     paid_vendor = paid_vendor_language(language, tier)
-    gpu = route is None and language not in UNSUPPORTED and not paid_vendor
+    gpu = route.stt_route == 'parakeet' if route else language not in UNSUPPORTED and not paid_vendor
     if getattr(binding, 'native_record', False):
         # Both full captures and partial pages pass the canonical barrier.
         # Admission rechecks that exact finish snapshot transactionally.
@@ -101,7 +129,9 @@ def admit_record_units(
     # Canonical vendor jobs keep the ordinary privacy, funding, merge and all-sibling proof.
     if route is None:
         route = _vendor_route(binding.owner_id, language, policy, tier, paid_vendor)
-    elif paid_vendor and not route_allowed(route.provider_service):
+    # Direct Finish can only call Soniox. Its stage checks health before minting
+    # and holds the durable unit if unavailable. Keep the admitted route consistent.
+    elif not direct and paid_vendor and not route_allowed(route.provider_service):
         # Explicit Finish already chose Soniox. Keep its chunking but respect the admission breaker.
         route = resolve_route(language, byok=policy.provider_reason == 'byok')
         record_fallback(
@@ -130,7 +160,7 @@ def admit_record_units(
         binding,
         now,
         policy=policy,
-        enqueue=provider_enqueue(route, outbox, wakes, native_record=True),
+        enqueue=provider_enqueue(route, outbox, wakes, native_record=True, **({'rescue_after': 60} if direct else {})),
         **kwargs,
     )
     # The outbox row commits atomically with the job and binding. A failed wake

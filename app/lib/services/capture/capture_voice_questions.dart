@@ -128,7 +128,8 @@ extension _CaptureVoiceQuestions on CaptureController {
           PlatformManager.instance.analytics.omiDoubleTap(feature: 'process_conversation');
           HapticFeedback.lightImpact(); // The tap's only feedback on the phone until the processing row.
           unawaited(
-            forceProcessingCurrentConversation(manualFinish: true, pendantEndPacket: pendantEndPacket).catchError(
+            forceProcessingCurrentConversation(manualFinish: true, pendant: true, pendantEndPacket: pendantEndPacket)
+                .catchError(
               (Object error, StackTrace stack) => _reportDetachedCaptureError(
                 'capture_process_now',
                 error,

@@ -1,6 +1,6 @@
 # Recording-derived conversations v3
 
-[Pipeline](../listen_pusher_pipeline.mdx) · [Gateway and rollback](../runbooks/conversation-flex-replay.md#outline-cache-controls)
+[Deliberate Finish](changes/2026-12-15-direct-finish.md#delivery-details) · [Pipeline](../listen_pusher_pipeline.mdx) · [Gateway and rollback](../runbooks/conversation-flex-replay.md#outline-cache-controls)
 
 ## Recovery task origin
 

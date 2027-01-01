@@ -367,7 +367,9 @@ def _upload_service(language, tier=rs.VendorTier.UNKNOWN):
     return route.provider_service
 
 
-def _record_route(monkeypatch, language, *, policy=None, partial=False, tier=rs.VendorTier.UNKNOWN, finish_route=None):
+def _record_route(
+    monkeypatch, language, *, policy=None, partial=False, tier=rs.VendorTier.UNKNOWN, finish_route=None, direct=False
+):
     """Admit one native recording unit; the route its job row and its policy are stamped with."""
     stamped = {}
 
@@ -375,7 +377,8 @@ def _record_route(monkeypatch, language, *, policy=None, partial=False, tier=rs.
         stamped['policy'] = policy
         return {'outcome': 'batch'}
 
-    def provider_enqueue(route, outbox, wakes, *, native_record):
+    def provider_enqueue(route, outbox, wakes, *, native_record, rescue_after=None):
+        assert rescue_after == (60 if direct else None)
         assert native_record
         stamped['route'] = route
 
@@ -402,6 +405,7 @@ def _record_route(monkeypatch, language, *, policy=None, partial=False, tier=rs.
         provider_outbox_factory=object,
         tier=tier,
         finish_route=finish_route,
+        direct=direct,
     )
     route = stamped['route']
     assert stamped['policy'].provider_service == route.provider_service
@@ -506,6 +510,13 @@ def test_free_and_killed_routes_and_bounded_logs(monkeypatch, full_ramp, caplog)
     assert 'source=upload tier=paid_trial language_class=gpu_unsupported provider=soniox' in caplog.text
     assert 'source=native tier=free language_class=gpu_unsupported provider=modulate' in caplog.text
     assert UID not in caplog.text
+
+
+def test_direct_finish_keeps_soniox_for_stage_health_check(monkeypatch, full_ramp):
+    _serve(monkeypatch, down={'soniox'})
+    finish = SttRoute('provider', 'none', 'soniox', 'ja')
+    route = _record_route(monkeypatch, 'ja', tier=rs.VendorTier.PAID_TRIAL, finish_route=finish, direct=True)
+    assert route == finish
 
 
 def test_paid_preference_respects_health_finish_and_gpu(monkeypatch, full_ramp):

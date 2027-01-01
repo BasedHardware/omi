@@ -3789,14 +3789,14 @@ FIELD_SITES = {
             "'retry'",
             ('available_at', 'failure', 'lease_until', 'retry_started_at', 'state', 'token'),
         ),
-        # Shared by Scheduler.recover and the merge's stale-head promotion.
-        ('requeue_due_retry', 'state', "'ready'", ('state',)),
         (
-            'stage_ready_lease',
+            'lease_job',
             'state',
             "'leased'",
             ('attempt', 'lease_until', 'state', 'token'),
         ),
+        # Shared by Scheduler.recover and the merge's stale-head promotion.
+        ('requeue_due_retry', 'state', "'ready'", ('state',)),
     ],
     'utils/batch_pipeline/vendor_health.py': [
         ('BreakerRecord.to_raw', 'state', 'self.state', ('opened_at', 'reason', 'state', 'successes'))

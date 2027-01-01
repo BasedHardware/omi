@@ -209,6 +209,9 @@ func validateOptions(opt options) (options, error) {
 }
 
 func run(ctx context.Context, args []string, stdout io.Writer, reg registry) error {
+	if len(args) == 2 && args[0] == "--finish-socket" {
+		return serveFinish(ctx, args[1], os.Getenv("HOSTED_PARAKEET_API_URL"))
+	}
 	if len(args) > 0 && args[0] == "--probe" {
 		return apix.Probe(ctx, "127.0.0.1:9090", args[1:])
 	}
