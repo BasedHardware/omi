@@ -211,7 +211,9 @@ def real_typesense(url: str, api_key: str, *, blind: bool = False) -> Any:
     for name, rows in documents(blind=blind).items():
         for row in rows:
             clean = {k: v for k, v in row.items() if not k.startswith('structured.')}
-            client.collections[name].documents.upsert(clean)
+            collection = client.collections[name]
+            assert collection is not None
+            collection.documents.upsert(clean)
     return client
 
 
@@ -222,7 +224,7 @@ def _readers(typesense_client: Any) -> Iterator[Dict[str, Callable[[Case], Outco
     from utils.conversations import media_disclosure
     from utils.conversations import search as conversation_search
     from utils.mcp_server.handlers import conversations as mcp_conversations
-    from utils.memory import atom_keyword_index, canonical_memory_adapter, read_resilience, recent_word_candidates
+    from utils.memory import atom_keyword_index, canonical_memory_adapter, recent_word_candidates
     from utils.memory.memory_service import MemoryService
     from utils.retrieval.tools import conversation_tools
 
@@ -252,7 +254,7 @@ def _readers(typesense_client: Any) -> Iterator[Dict[str, Callable[[Case], Outco
         return Outcome(case, tuple(c['id'] for c in cards), len(json.dumps(result, default=str)), warned)
 
     search_tool: Any = conversation_tools.search_conversations_tool
-    search = search_tool.func if isinstance(search_tool, BaseTool) else search_tool
+    search = getattr(search_tool, 'func') if isinstance(search_tool, BaseTool) else search_tool
 
     def run_chat(case: Case) -> Outcome:
         collected: List[Dict[str, Any]] = []
@@ -276,13 +278,14 @@ def _readers(typesense_client: Any) -> Iterator[Dict[str, Callable[[Case], Outco
         patch.object(media_disclosure, 'get_firestore_client', MagicMock),
         patch.object(media_disclosure, 'deleted_ids', lambda *a, **k: set()),
         patch.object(conversation_tools.conversations_db, 'get_conversations_by_id', hydrate),
+        patch.object(conversation_tools.conversations_db, 'get_conversations_by_id_without_photos', hydrate),
         patch.object(conversation_tools.users_db, 'get_people_by_ids', lambda *a, **k: []),
         patch.object(conversation_tools, 'get_user_name', lambda *a, **k: 'User'),
         patch.object(canonical_memory_adapter, '_hydrate_bounded_ledger_search_items', hydrate_memories),
         patch('database.conversation_sources.deleted_ids', lambda *a, **k: set()),
         patch.object(recent_word_candidates, 'recent_word_memory_ids', lambda *a, **k: []),
         # One process runs every case at once; the production per-second burst cap is not under test.
-        patch.object(read_resilience._retry_allowance, 'take', lambda: True),
+        patch('utils.memory.read_resilience._retry_allowance.take', lambda: True),
         # The old-format store is a separate Firestore scan; it is empty in this corpus.
         patch('utils.memory.memory_service.memories_db.recent_search_memories', lambda *a, **k: []),
         patch.object(MemoryService, '_canonical_statuses_by_query', lambda *a, **k: {}),

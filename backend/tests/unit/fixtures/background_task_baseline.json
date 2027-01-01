@@ -428,6 +428,13 @@
       "why": "Read-only, deadline-bounded context load for the v3 outline prompt (profile, people, earlier titles). The caller waits on it up to the outline deadline and falls back to no context; it writes nothing, so losing it at SIGKILL only drops optional prompt context from a request that is itself lost."
     },
     {
+      "path": "utils/conversations/v3/purge_manifest.py",
+      "function": "inventory",
+      "kind": "executor.submit",
+      "count": 2,
+      "why": "Both submissions only list object versions. The result loop consumes the futures and the executor joins all workers before inventory exits, including on error. SIGKILL discards an incomplete read-only inventory without mutating storage or recording state."
+    },
+    {
       "path": "utils/conversations/v3/renewal.py",
       "function": "leased_work",
       "kind": "start_background_task",

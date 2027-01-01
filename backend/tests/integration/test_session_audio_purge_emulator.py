@@ -8,7 +8,7 @@ import asyncio
 import itertools
 import threading
 import time
-from datetime import timedelta
+from datetime import timedelta, datetime, timezone
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
@@ -16,6 +16,8 @@ from fastapi.testclient import TestClient
 from google.api_core.exceptions import GoogleAPICallError, InvalidArgument
 from google.cloud import firestore
 import pytest
+
+from database import recording_purge_proof as release_proof
 
 from database import conversation_batch_purge_jobs, conversation_merge_jobs, conversation_tombstones, legal_holds
 from database import merged_sources, review_overlay_merge
@@ -883,3 +885,22 @@ def test_a_verified_shorter_redirect_allows_the_waiting_delete_to_finish(plane, 
     shorten(plane.client.transaction())
     assert _drain_erasures(monkeypatch, route) == ['erased']
     assert not owed.get().exists and not row.get().exists and _row(plane, 'd0').get().exists
+
+
+def test_controlled_selection_refuses_existing_delayed_authority(plane, monkeypatch):
+    monkeypatch.delenv('GO_BATCH_WORKERD_URL', raising=False)
+    now = datetime.now(timezone.utc)
+    _row(plane, 'root').set(
+        dict(
+            recording=True,
+            status='completed',
+            v3_audio_purge_pending=True,
+            claims=[],
+            deleted_spans=[dict(conversation_id='card', start=now - timedelta(minutes=1), end=now)],
+        )
+    )
+    ref = _owed(plane, jobs.owe(plane.uid, 'root'))
+    before = ref.get()
+    with pytest.raises(release_proof.Refused, match='delayed'):
+        release_proof.precheck(plane.client, plane.uid, 'root')
+    assert ref.get().update_time == before.update_time

@@ -231,9 +231,25 @@ def _interval_state(raw, cuts):
     return state
 
 
-def evidence(uid, rows, *, client=None, budget=None, cards=False, versions=None, transaction=None, prefetched=None):
+def evidence(
+    uid,
+    rows,
+    *,
+    client=None,
+    budget=None,
+    cards=False,
+    versions=None,
+    transaction=None,
+    prefetched=None,
+    search_cards=False
+):
     """Incomplete sources still prove what they hold. Two separate queries include documents that lack the other field."""
-    targets = [r for r in rows if needs_evidence(r, cards=cards)]
+    # Search summaries can predate sync hints. Only a current negative hint rules out copies without lines.
+    if search_cards:
+        cards = True
+        targets = [r for r in rows if not r.get('is_locked') and has_sync(r)]
+    else:
+        targets = [r for r in rows if needs_evidence(r, cards=cards)]
     if not targets and transaction is None:
         return {}
 

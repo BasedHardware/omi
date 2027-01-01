@@ -172,6 +172,12 @@ def _decode(client):
     return patch('database.conversations_v3.decode_row', side_effect=lambda uid, snapshot: snapshot.to_dict())
 
 
+def _ordinary_audio_sweep(client):
+    # The paused branch reads the control or returns before touching the pending query.
+    service = import_module('utils.conversations.v3.service')
+    return patch.object(service, 'released_audio_purge_paused', return_value=False)
+
+
 def _empty_sweep_position(client):
     # Exercise the real cursor reader and query builders against an empty local cache.
     sweep = import_module('utils.conversations.v3.recovery_sweep')
@@ -476,7 +482,11 @@ def entries():
             )
             for phase in ('_sweep_stale_owners', '_sweep_processing')
         ),
-        DriverEntry('utils.conversations.v3.service._sweep_audio_purges', base={'client': CLIENT, 'now': FROZEN_NOW}),
+        DriverEntry(
+            'utils.conversations.v3.service._sweep_audio_purges',
+            base={'client': CLIENT, 'now': FROZEN_NOW},
+            patchers=(_ordinary_audio_sweep,),
+        ),
         DriverEntry('utils.conversations.v3.unopened.has_agent_credentials', base={'uid': SHAPE_UID}),
         DriverEntry('utils.conversations.v3.memory.redrive_pending', base={'client': CLIENT, 'now': FROZEN_NOW}),
         DriverEntry('utils.conversations.v3.service.measure_legacy_users'),

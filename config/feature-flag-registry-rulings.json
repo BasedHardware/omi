@@ -23,5 +23,10 @@
     "keys": ["HELD_CONTENT_ENABLED", "HELD_CONTENT_COHORT"],
     "decision_ref": "R-20261230-03 exception | rule: feature-flag-registry deadline/reader admission | scope: PR #31738 Go dark parity reads of existing HELD_CONTENT_ENABLED and HELD_CONTENT_COHORT only (no live value, rollout, or retirement change) | ends: 2027-01-02T23:59:59Z | approver: Golang Rewrite lead",
     "done_by": "2027-01-02"
+  },
+  {
+    "keys": ["locked_uplink_park"],
+    "decision_ref": "David Zhang 2027-01-01 (R-20270101-02 in omi-workspace:rulings/register.md commit 982ad6476bf, SCA-9092): supersede the 2026-12-14 allow-list/5%/25% ramp gate; locked_uplink_park is ramped to 100% live (store v450), defaulted on as ops_kill (fail: open) with direct /v1/flags kill-switch reads, and locked_park_v2_off + legacy periodic-polling fallback code retired.",
+    "done_by": "2027-01-15"
   }
 ]

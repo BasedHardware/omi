@@ -144,12 +144,12 @@ EXCEPTIONS: dict[str, SelectorException] = {
     ),
     'database.archive_links.open_paths': SelectorException(
         'Goal: Pipeline',
-        'One owner\'s pending archive links, read once for a delete that matches an original: not a due selector',
+        'Owner-scoped pending upload evidence for original deletion and recording release',
         2000,
-        'once per owner delete with a matching original, and per later check of a kept original',
+        'per matching owner delete and retained original check, or one row per controlled proof or inventory',
         date(2027, 3, 1),
         'Replace with a keyed read once each original records every pending owner',
-        'cee8e1bbaf9674d7f644ff465669ac6db4fed7eaa14696ea1ed7d4eda8b42275',
+        'caf46e10b4b26a4922e4f3359119eb042bea37ed8cc725f6abe9eaff6d25b236',
     ),
     'database.late_upload_receipts.has_deciding_receipt': SelectorException(
         'sync intake / SCA-3376',

@@ -7,6 +7,8 @@ from datetime import timedelta
 from unittest.mock import Mock
 
 import pytest
+
+from database import recording_purge_proof as release_proof
 from fastapi.testclient import TestClient
 from google.auth.credentials import AnonymousCredentials
 from google.cloud import firestore
@@ -21,6 +23,7 @@ from tests.integration.test_session_audio_purge_emulator import _deliver, _pass,
 from utils.batch_pipeline import archive_followup as follow
 from utils.conversations.deletion_batch_purge import deferred_batch_purges
 from utils.other import storage
+from utils.conversations.v3 import purge_manifest
 from utils.other.local_storage import LocalBlob
 
 pytestmark = pytest.mark.integration
@@ -1209,3 +1212,13 @@ def test_archive_review_checks_both_mark_destinations(plane, bucket, redirect, c
     blob = original(plane, bucket, cid='d')
     sweep(plane, 'd')
     assert blob.exists() == (cascade != 'y')
+
+
+def test_controlled_inventory_rejects_shared_upload_before_any_delete(plane, bucket, monkeypatch):
+    monkeypatch.delenv('OMI_LOCAL_STORAGE_ROOT', raising=False)
+    monkeypatch.delenv('BUCKET_CANONICAL_AUDIO', raising=False)
+    own = original(plane, bucket)
+    shared = original(plane, bucket, name='shared', conversation_ids='["c","other"]')
+    with pytest.raises(release_proof.Refused, match='shared'):
+        purge_manifest.inventory(plane.client, plane.uid, 'c', protected={'c'})
+    assert own.exists() and shared.exists()

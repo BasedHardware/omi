@@ -57,7 +57,7 @@ from models.chat import Message
 from models.conversation import Conversation
 from models.transcript_segment import transcript_segment_for_client
 from models.conversation_enums import ConversationSource
-from utils.conversations import history_gate
+from utils.conversations import history_gate, search_disclosure
 from utils.conversations.factory import deserialize_conversations
 from utils.conversations.outgoing import as_sent
 from utils.conversations.render import conversations_to_string
@@ -588,7 +588,7 @@ def _retrieve_contextual_memories(uid: str, user_context):
             return []
         conversation_ids = keyword_search_conversation_ids(uid=uid, query=question, limit=5)
         convos = conversations_db.get_conversations_by_id(uid, conversation_ids) if conversation_ids else []
-        return [c for c in history_gate.apply(uid, convos) if not c.get('is_locked')]
+        return search_disclosure.cards(uid, [c for c in history_gate.apply(uid, convos) if not c.get('is_locked')])
     with generated_compute_scope(uid):
         vector = generate_embedding(question) if isinstance(question, str) and question else [0] * 3072
     logger.info(f"query_vectors vector: {vector[:5]}")
@@ -611,7 +611,7 @@ def _retrieve_contextual_memories(uid: str, user_context):
         dates=filter_list('dates'),
     )
     convos = conversations_db.get_conversations_by_id(uid, memories_id)
-    return [c for c in history_gate.apply(uid, convos) if not c.get('is_locked')]
+    return search_disclosure.cards(uid, [c for c in history_gate.apply(uid, convos) if not c.get('is_locked')])
 
 
 def _hit_proactive_notification_rate_limits(uid: str, app: App):
@@ -774,7 +774,9 @@ def _process_proactive_notification(uid: str, app: App, data, ownership=None):
         # from here, so an unguarded build silently dropped the proactive notification every run
         # until the bad row aged out of the last-10 window. deserialize_many_safe (#8882) is the
         # shared safe-deserialize path for exactly this class.
-        chat_messages = list(reversed(Message.deserialize_many_safe(get_app_messages(uid, app.id, limit=10))))
+        chat_messages = list(
+            reversed(Message.deserialize_many_safe(get_app_messages(uid, app.id, limit=10, for_model=True)))
+        )
 
     # Build prompt with substitutions
     for param in filter_scopes:

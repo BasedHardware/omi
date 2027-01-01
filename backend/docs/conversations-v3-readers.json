@@ -1,4 +1,20 @@
 {
+  "backend/database/recording_purge_control.py:collection": {
+    "policy": "storage",
+    "reason": "Clear the pending recording obligation only after verifying the exact owner receipt."
+  },
+  "backend/database/recording_purge_proof.py:collection": {
+    "policy": "storage",
+    "reason": "Prove the owner recording and former claimants are released. Returns only a proof digest."
+  },
+  "backend/database/recording_purge_queries.py:collection_group": {
+    "policy": "operator",
+    "reason": "Bounded read-only selection of pending recording paths and scheduling timestamps for private approval."
+  },
+  "backend/utils/conversations/v3/purge_reconcile.py:collection": {
+    "policy": "operator",
+    "reason": "Settle a stopped reservation after confirming all approved versions are gone. No content leaves the owner scope."
+  },
   "backend/scripts/repair_live_archive.py:user_conversations": {
     "policy": "operator",
     "reason": "Private job list scoped to the source recording and its claimed cards."
