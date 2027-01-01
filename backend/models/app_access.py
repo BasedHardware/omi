@@ -52,6 +52,7 @@ def requested_access(app: dict[str, Any]) -> set[str]:
     access = {f'capability:{value}' for value in app.get('capabilities') or []}
     access.update(f'scope:{value}' for value in notifications.get('scopes') or [])
     access.update(_action_key(item) for item in integration.get('actions') or [] if isinstance(item, dict))
+    access.update(key for key, _ in _chat_tools(app))
     if trigger := integration.get('triggers_on'):
         access.add(f'trigger:{trigger}')
     if url := integration.get('webhook_url'):
@@ -64,8 +65,7 @@ def tool_access(app: dict[str, Any]) -> set[str]:
 
 
 def install_access(app: dict[str, Any]) -> set[str]:
-    """Record tool definitions without adding them to the mobile review yet."""
-    return requested_access(app) | tool_access(app)
+    return requested_access(app) | {CHAT_TOOLS_MARKER}
 
 
 def legacy_access(app: dict[str, Any]) -> set[str]:
@@ -80,6 +80,9 @@ def permitted_app(app: dict[str, Any], grant: set[str] | None) -> dict[str, Any]
     allowed = legacy_access(app) if grant is None else grant
     result = dict(app)
     result['capabilities'] = [c for c in app.get('capabilities') or [] if f'capability:{c}' in allowed]
+    # Catalog fallback for older capabilities must never authorize a chat tool.
+    if app.get('chat_tools'):
+        result['chat_tools'] = [raw for key, raw in _chat_tools(app) if key in grant] if grant else []
     if notifications := app.get('proactive_notification'):
         scopes = [s for s in notifications.get('scopes') or [] if f'scope:{s}' in allowed]
         result['proactive_notification'] = {**notifications, 'scopes': scopes}
