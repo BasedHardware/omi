@@ -7,6 +7,7 @@ settle and undo recognise the repair's own rows. Storage and the paid calls are 
 from collections import Counter
 import os
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
 from google.auth.credentials import AnonymousCredentials
@@ -29,6 +30,9 @@ def repair(monkeypatch):
     monkeypatch.setattr(_client, '_data_plane_firestore_client', client)
     monkeypatch.setattr(tool, 'prepare', lambda *_: None)
     monkeypatch.setattr(tool, 'recognize', lambda *_: [word()])
+    enqueue = Mock(return_value=True)
+    monkeypatch.setattr(tool.quiet, 'check_summary_queues', lambda: None)
+    monkeypatch.setattr(tool.quiet.triggers, 'enqueue_summary', enqueue)
     bucket = SimpleNamespace(list_blobs=lambda **_: [blob(0, 20)])
     mod, storage = SimpleNamespace(timeline=audio_timeline), SimpleNamespace(bucket=lambda _: bucket)
 
@@ -37,6 +41,7 @@ def repair(monkeypatch):
 
     return SimpleNamespace(
         item=item,
+        enqueue=enqueue,
         get=lambda path: client.document(path).get().to_dict(),
         put=lambda path, data: client.document(path).set(data),
         run=lambda: item().repair(mod, storage, True),
@@ -99,6 +104,7 @@ def test_failed_conversation(repair):
 
     assert repair.run() == 'words'
     assert repair.get(CARD)['v3_process_pending']
+    repair.enqueue.assert_called_once_with('secret', repair.get(CARD), source='summary_handoff', user_ended=False)
     assert repair.item().finish(False, True) == 'waiting'
     assert repair.item().finish(True, True) == 'undone'
     assert {path: content(repair.get(path)) for path in before} == {path: content(row) for path, row in before.items()}
