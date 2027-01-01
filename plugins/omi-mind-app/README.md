@@ -57,8 +57,8 @@ In the Omi app: **Explore → Create an App → Integration**, trigger
 setup completed URL `https://<your-host>/setup/status`. Omi appends `uid=<uid>` to both
 URLs itself, so don't add it. Keep the app private: this server writes every allowed
 uid's conversations into the one MIND account behind `MIND_API_KEY`, so don't share it
-with other people. For several users, each should run their own instance, or use the
-hosted app above, which stores a separate MIND key per Omi account.
+with other people. For several users, each should run their own instance with their
+own MIND key.
 
 ## Usage
 
