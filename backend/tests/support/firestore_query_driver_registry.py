@@ -6118,6 +6118,7 @@ for _entry in (
             'cleanup': (None, 'Point reads validate the lease. _open_merge drives both limits.'),
             'former': ((), 'Filters returned rows only.'),
             'released_by': (None, 'Restricts returned listing evidence only.'),
+            'first_pages': (None, 'Overlaps identical first-page reads within the transaction.'),
         },
         domains={
             'tx': [None, ref_transaction()],

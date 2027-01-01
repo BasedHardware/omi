@@ -767,7 +767,7 @@ def delete_controlled_generation(client, uid, token, blob, item, fence):
     # This gate has no audio_recover_at. Never hand the legacy replay worker
     # a target it could erase after stop or expiry.
     owner = dict(kind=holds.AUDIO_GATE_KIND, token=token, firestore_client=client, unit='controlled', target='receipt')
-    holds.mark_remote_erasure(uid, **owner, inflight=True)
+    acknowledgement = holds.begin_controlled_erasure(client, uid, token)
     try:
         fence()
     except BaseException:
@@ -779,4 +779,4 @@ def delete_controlled_generation(client, uid, token, blob, item, fence):
         if holds.remote_outcome_known(error):
             holds.mark_remote_erasure(uid, **owner, inflight=False)
         raise
-    holds.mark_remote_erasure(uid, **owner, inflight=False)
+    return acknowledgement

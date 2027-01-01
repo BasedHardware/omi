@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 
 from google.cloud import firestore
@@ -101,8 +102,12 @@ def simple_release(row, rid, now):
 def _check_history(client, tx, user, uid, cid, exclude):
     # The deleted interval is independent evidence of a former claimant even
     # when the current claims array is empty. No missing branch proves release.
-    card = user.collection('conversations').document(cid).get(transaction=tx).to_dict()
-    mark = user.collection(marks.COLLECTION).document(cid).get(transaction=tx).to_dict()
+    ref = user.collection('conversations').document(cid)
+    intent = user.collection(marks.COLLECTION).document(cid)
+    job = jobs.originals_ref(client, uid, cid)
+    docs = {d.reference.path: d for d in client.get_all([ref, intent, job], transaction=tx)}
+    current = docs[ref.path]
+    card, mark = current.to_dict(), docs[intent.path].to_dict()
     if exclude:
         exclude(uid, [*references(cid, card or {}), *references(cid, mark or {})])
     require(mark and mark.get('recording_claimants') == [] and marks.ERASES_VOICE_SAMPLES in mark, 'history')
@@ -114,12 +119,13 @@ def _check_history(client, tx, user, uid, cid, exclude):
         not any(mark.get(k) for k in ('sync_merged_into', marks.ERASED_WITH, 'kept_by_merge', 'has_merged_sources')),
         'history',
     )
-    require(not queries.dependencies(client, tx, uid, cid), 'history')
+    require(not docs[job.path].exists, 'history')
     require(archive_links.resolve(client, uid, cid, tx) == (cid, 'deleted'), 'history')
-    require(not jobs.originals_ref(client, uid, cid).get(transaction=tx).exists, 'history')
-    require(not merged_sources.listed_by_a_living(client, uid, cid, cid, tx, released_by=()), 'history')
     require(
-        not audio_purge.recording_needed(client, uid, cid, mark, tx=tx, multiple=True, check_listings=False), 'history'
+        not audio_purge.recording_needed(
+            client, uid, cid, mark, tx=tx, current=current, multiple=True, check_listings=False
+        ),
+        'history',
     )
     return digest([card, mark])
 
@@ -149,11 +155,13 @@ def references(rid, row):
 
 def inspect(client, tx, uid, rid, *, claimed=False, settled=False, exclude=None):
     require(valid_uid(uid) and names_a_document(rid) and uid not in ('.', '..'), 'owner')
-    user = owner_active(client, tx, uid)
-    root = user.collection('conversations').document(rid).get(transaction=tx)
+    user = client.collection('users').document(uid)
+    root_ref = user.collection('conversations').document(rid)
+    intent_ref = user.collection(marks.COLLECTION).document(rid)
+    pair = {doc.reference.path: doc for doc in client.get_all([root_ref, intent_ref], transaction=tx)}
+    root, intent = pair[root_ref.path], pair[intent_ref.path]
     row = root.to_dict() or {}
     require(row.get('uid', uid) == uid and row.get('id', rid) == rid, 'owner')
-    intent = user.collection(marks.COLLECTION).document(rid).get(transaction=tx)
     mark = intent.to_dict() or {}
     if exclude:
         exclude(uid, references(rid, row))
@@ -177,32 +185,51 @@ def inspect(client, tx, uid, rid, *, claimed=False, settled=False, exclude=None)
         require(row.get('v3_audio_purge_pending') is False and row.get('audio_files') == [])
         row['v3_audio_purge_pending'] = True
     cards = simple_release(row, rid, datetime.now(timezone.utc))
-    require(not queries.dependencies(client, tx, uid, rid), 'dependency')
-    require(
-        not any(
-            ref.get(transaction=tx).exists
-            for ref in (
-                batch.job_ref(client, uid, rid),
-                batch.erasure_job_ref(client, uid, rid),
-                jobs.originals_ref(client, uid, rid),
-            )
-        ),
-        'intake',
-    )
-    notice = go.notice(client, uid, rid)[0].get(transaction=tx)
-    if notice.exists:
-        data = notice.to_dict()
-        require(settled and data.get('go_owner') == uid and data.get('conversation_id') == rid, 'go')
-    require(not jobs.delayed_delete_exists(tx, client, uid, rid), 'delayed')
-    require(archive_links.open_paths(uid, firestore_client=client, empty_only=True, tx=tx) == set(), 'intake')
-    require(
-        not merged_sources.listed_by_a_living(client, uid, rid, rid, tx, lists=merged_sources.LISTS, released_by=cards),
-        'listing',
-    )
+
+    # The transaction has begun and is read-only until every branch joins.
+    # One history reader owns the exclusion callback. Join in proof order
+    # so a missing former card cannot mask a live listing or delayed job.
+    def listed(cid, released_by):
+        return merged_sources.listed_by_a_living(
+            client, uid, cid, cid, tx, lists=merged_sources.LISTS, released_by=released_by, first_pages=pages
+        )
+
+    def check_jobs():
+        refs = [
+            batch.job_ref(client, uid, rid),
+            batch.erasure_job_ref(client, uid, rid),
+            jobs.originals_ref(client, uid, rid),
+        ]
+        notice = go.notice(client, uid, rid)[0]
+        docs = {d.reference.path: d for d in client.get_all([*refs, notice], transaction=tx)}
+        require(not any(docs[ref.path].exists for ref in refs), 'intake')
+        if docs[notice.path].exists:
+            data = docs[notice.path].to_dict()
+            require(settled and data.get('go_owner') == uid and data.get('conversation_id') == rid, 'go')
+        require(not jobs.delayed_delete_exists(tx, client, uid, rid), 'delayed')
+        require(archive_links.open_paths(uid, firestore_client=client, empty_only=True, tx=tx) == set(), 'intake')
+
+    def read_history():
+        return [_check_history(client, tx, user, uid, cid, exclude) for cid in cards]
+
+    with ThreadPoolExecutor(max_workers=8) as pages, ThreadPoolExecutor(max_workers=8) as pool:
+        owner = pool.submit(owner_active, client, tx, uid)
+        listings = pool.submit(listed, rid, cards)
+        reverse = [pool.submit(listed, cid, ()) for cid in cards]
+        dependencies = pool.submit(queries.dependencies, client, tx, uid, rid)
+        jobs_check = pool.submit(check_jobs)
+        prior = [pool.submit(queries.dependencies, client, tx, uid, cid) for cid in cards]
+        histories = pool.submit(read_history)
+        owner.result()
+        require(not dependencies.result(), 'dependency')
+        jobs_check.result()
+        require(not listings.result(), 'listing')
+        history = histories.result()
+        require(not any(f.result() for f in prior), 'history')
+        require(not any(result.result() for result in reverse), 'history')
     require(
         not audio_purge.recording_needed(client, uid, rid, mark, current=root, tx=tx, check_listings=False), 'claim'
     )
-    history = [_check_history(client, tx, user, uid, cid, exclude) for cid in cards]
     # Claim and settlement rotate the generated Home feed version.
     for key in ('deleted', 'v3_audio_erased', 'audio_files', 'home_source_version'):
         row.pop(key, None)

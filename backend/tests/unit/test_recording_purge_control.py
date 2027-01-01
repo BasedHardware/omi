@@ -41,17 +41,16 @@ def test_recording_collection_planning_budgets():
     manifest = Path(__file__).resolve().parents[3] / '.github' / 'firestore-collection-budgets.json'
     with manifest.open() as stream:
         budgets = {item['collection']: item for item in json.load(stream)['budgets']}
-    reads = 2 * MAX_OBJECTS + 80
     total = 0
-    for name, multiplier in (
-        ('rollout_controls', 1),
-        ('recording_purge_receipts', 1),
-        ('batch_pipeline_prod_intakes', 9 * 6),
-        ('batch_pipeline_dev_intakes', 9 * 6),
+    for name, reads in (
+        ('rollout_controls', MAX_OBJECTS + 80),
+        ('recording_purge_receipts', 80),
+        ('batch_pipeline_prod_intakes', 80 * 9 * 6),
+        ('batch_pipeline_dev_intakes', 80 * 9 * 6),
     ):
-        assert budgets[name]['reads_per_unit_budget'] == reads * multiplier
+        assert budgets[name]['reads_per_unit_budget'] == reads
         daily = budgets[name]['reads_per_day_budget']
-        assert daily == reads * multiplier * control.MAX_DAILY + 48000
+        assert daily == reads * control.MAX_DAILY + 48000
         total += daily
     assert total < 10_000_000
 
@@ -94,6 +93,7 @@ def test_conditional_delete_has_no_storage_retry(monkeypatch):
         name='chunks/a/b/file', bucket=SimpleNamespace(name='b'), generation=4, delete=lambda **kw: calls.append(kw)
     )
     item = dict(bucket='b', path=blob.name, generation=4, metageneration=7)
+    monkeypatch.setattr(legal_holds, 'begin_controlled_erasure', lambda *a: None)
     monkeypatch.setattr(legal_holds, 'mark_remote_erasure', lambda *a, **kw: None)
     audio_purge.delete_controlled_generation(None, 'a', 'token', blob, item, lambda: None)
     assert len(calls) == 1 and calls[0]['if_generation_match'] == 4 and calls[0]['if_metageneration_match'] == 7
@@ -112,6 +112,7 @@ def test_changed_version_rejects_conditional_mutation(monkeypatch, field):
 
     blob = SimpleNamespace(name='chunks/a/b/file', bucket=SimpleNamespace(name='b'), generation=4, delete=delete)
     item = dict(bucket='b', path=blob.name, **current)
+    monkeypatch.setattr(legal_holds, 'begin_controlled_erasure', lambda *a: None)
     monkeypatch.setattr(legal_holds, 'mark_remote_erasure', lambda *a, **kw: None)
     with pytest.raises(PreconditionFailed):
         audio_purge.delete_controlled_generation(None, 'a', 'token', blob, item, lambda: current.update({field: 8}))

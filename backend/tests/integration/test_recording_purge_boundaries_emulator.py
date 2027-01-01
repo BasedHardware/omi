@@ -1,10 +1,12 @@
 """Bounded manifests, exclusions and partial readback with loopback transactions."""
 
 import json
+from collections import Counter
 from datetime import timedelta
 
 import pytest
 from google.api_core.exceptions import ServiceUnavailable
+from google.cloud.firestore_v1.services.firestore.client import FirestoreClient
 
 from database import legal_holds, recording_purge_control as control
 from database.recording_purge_proof import Refused
@@ -107,6 +109,11 @@ def test_partial_or_definite_error_releases_owner_and_preserves_debt(release, mo
     assert final['quarantined'] == 1 and w.root.get().get('v3_audio_purge_pending')
     assert w.audio.exists() + second.exists() == 2 - int(lost) and calls == [1]
 
+    assert_other_owner_can_arm(w, before)
+    assert control.state(w.client)['totals']['quarantined'] == 1 and calls == [1]
+
+
+def assert_other_owner_can_arm(w, before):
     # A new epoch can admit another owner without resuming the quarantined claim.
     other = w.client.collection('users').document(w.uid + 'next')
     other.set({'id': other.id})
@@ -117,7 +124,6 @@ def test_partial_or_definite_error_releases_owner_and_preserves_debt(release, mo
     plan = purge_plan.plan(w.client, **w.options)
     assert plan['entries'][0]['uid'] == other.id
     control.arm(w.client, plan, control.approval_digest(plan))
-    assert control.state(w.client)['totals']['quarantined'] == 1 and calls == [1]
 
 
 @pytest.mark.parametrize(
@@ -204,3 +210,115 @@ def test_ambiguous_or_intersecting_upload_blocks(release, meta):
     b.metadata = meta
     b.upload_from_string(b'held')
     refused(w, 'shared')
+
+
+@pytest.mark.parametrize('failure', ['stop', 'lost', 'fence'])
+def test_interrupted_claim_without_gate_quarantines_and_rearms(release, monkeypatch, failure):
+    w = release
+    original = fixtures.runner.store.claim_audio_purge
+    before = w.root.get().to_dict()
+    row = arm(w)
+
+    def fail(*args, **kwargs):
+        result = original(*args, **kwargs)
+        if failure == 'stop':
+            control.stop(w.client)
+        elif failure == 'lost':
+            raise TimeoutError
+        else:
+
+            def fail_progress(*args, **kwargs):
+                raise TimeoutError
+
+            monkeypatch.setattr(control, 'progress', fail_progress)
+        return result
+
+    monkeypatch.setattr(fixtures.runner.store, 'claim_audio_purge', fail)
+    with pytest.raises(RuntimeError):
+        run(w)
+    ref = control.receipt(w.client, row['slots'][0])
+    assert not ref.get().to_dict().get('gate')
+    assert w.root.get().get('deleted') and w.audio.exists()
+    with pytest.raises(Refused):
+        purge_reconcile.settle(w.client)
+    at = control.now() + timedelta(minutes=3)
+    monkeypatch.setattr(control, 'now', lambda: at)
+    assert purge_reconcile.settle(w.client)['remaining'] == 1
+    assert purge_reconcile.reconcile(w.client)['quarantined'] == 1
+    assert ref.get().get('removed') == 0 and w.root.get().get('v3_audio_purge_pending')
+    assert_other_owner_can_arm(w, before)
+    assert w.audio.exists()
+
+
+def test_only_gate_hold_and_control_reads_between_deletes(release, monkeypatch):
+    w = release
+    w.bucket.blob(f'chunks/{w.uid}/root/b').upload_from_string(b'second')
+    arm(w)
+    calls = Counter()
+    samples = []
+    original = LocalBlob.delete
+    for method in ('begin_transaction', 'batch_get_documents', 'commit', 'run_query'):
+        rpc = getattr(FirestoreClient, method)
+
+        def count(*args, rpc=rpc, method=method, **kwargs):
+            calls[method] += 1
+            return rpc(*args, **kwargs)
+
+        monkeypatch.setattr(FirestoreClient, method, count)
+
+    def capture(blob, **kw):
+        samples.append(calls.copy())
+        original(blob, **kw)
+
+    monkeypatch.setattr(LocalBlob, 'delete', capture)
+    assert run(w) == 0
+    first, second = samples
+    assert second - first == Counter(begin_transaction=1, batch_get_documents=3, commit=2)
+
+
+def test_stale_ack_cannot_clear_a_changed_gate(release, monkeypatch):
+    w = release
+    arm(w)
+    gate = w.client.document(f'{legal_holds.LEGAL_HOLD_DELETION_GATES_COLLECTION}/{w.uid}')
+    original = LocalBlob.delete
+
+    def change(blob, **kw):
+        original(blob, **kw)
+        gate.update({'remote_recovery_claim': 'changed'})
+
+    monkeypatch.setattr(LocalBlob, 'delete', change)
+    with pytest.raises(RuntimeError):
+        run(w)
+    row = control.state(w.client)
+    assert row['stopped'] and row['lease'] and not row['totals'].get('generations')
+    assert gate.get().get('remote_inflight') and not w.audio.exists()
+    assert control.receipt(w.client, row['slots'][0]).get().get('removed') == 0
+
+
+def test_client_timeout_and_stale_gate_do_not_prove_remote_completion(release, monkeypatch):
+    w = release
+    arm(w)
+    original = LocalBlob.delete
+    attempts = []
+
+    def unanswered(blob, **kw):
+        attempts.append((blob, kw))
+        raise TimeoutError
+
+    monkeypatch.setattr(LocalBlob, 'delete', unanswered)
+    with pytest.raises(RuntimeError):
+        run(w)
+    later = control.now() + timedelta(days=30)
+    monkeypatch.setattr(control, 'now', lambda: later)
+    assert purge_reconcile.settle(w.client)['unresolved']
+    with pytest.raises(legal_holds.DestructiveOperationInProgress):
+        legal_holds.acquire_destructive_operation(
+            w.uid, kind='account_deletion', token='next', firestore_client=w.client, now=later
+        )
+    # Simulate completion of the original request after the client timed out.
+    ((blob, conditions),) = attempts
+    original(blob, **conditions)
+    assert purge_reconcile.settle(w.client)['settled'] == 1
+    assert len(attempts) == 1
+    with legal_holds.destructive_operation_gate(w.uid, kind='account_deletion', firestore_client=w.client):
+        pass

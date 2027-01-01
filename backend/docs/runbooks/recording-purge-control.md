@@ -50,6 +50,33 @@ private. Commands below assume the operator has selected the correct project and
   batch after the required readbacks. It cannot retry that prior claim.
   A changed remainder or proof blocks reconciliation. Escalate for review.
 
+## Recover an interrupted claim or storage request
+
+1. Run `python -m scripts.recording_purge stop` if still armed. Check `status`
+   for a stopped epoch and an outstanding reservation. Wait for worker exit,
+   the full 55-second reservation and the 10-second client delete timeout
+   measured from the last send. Neither timeout proves server completion.
+2. Run `python -m scripts.recording_purge settle`. A claim interrupted before
+   gate binding can be quarantined only with zero recorded removals, an
+   intact manifest, matching claimed history and no active account operation.
+   For a reservation never claimed, use `reconcile` directly.
+3. If `unresolved` remains true, keep the epoch stopped. A present target
+   generation can still be deleted by the original request. The legal-hold
+   gate blocks takeover while a remote request is in flight, even beyond
+   the stale interval. Do not clear it by hand, replay a delete, roll the
+   token or use a generic cleanup worker. Escalate to storage and privacy
+   operations for an authoritative request outcome. There is no time-based
+   override for a version that remains present.
+4. If the original request completes late, rerun `settle`. It checks the
+   exact generation, claims only the corresponding stuck operation and
+   releases its gate on proven absence. Verify `unresolved` is false. Run
+   `python -m scripts.recording_purge reconcile` and check `status`.
+   Preserve any quarantined debt and complete delayed readbacks before
+   reviewing a new batch. If the version stays present, leave the incident
+   open pending independent resolution.
+
+## Planning limits
+
 Both planning commands require `--mode pilot|daily`, `--revision`, `--cutoff` (UTC ISO time),
 `--limit`, `--scan-budget` (pending rows including the final probe), `--proof-budget`
 (maximum candidates to inspect), `--half-hour`, `--daily`, `--seconds`,
@@ -95,13 +122,27 @@ publication limits. Check the full inventory before and after the delete loop.
 Fence each version and condition every delete on generation and metageneration
 without transport retries. No delayed check grants erasure authority.
 
-The four collection estimates allow two proof fences per version plus 80
-additional checks per attempt. Each intake namespace has up to nine subjects
-and six rows per subject per proof. A sixth completed intake excludes the
-recording. At 100 attempts, including a further 48,000 reads per collection
-for planning and idle ticks, this budgets 3,888,000 reads per day. These are
-planning estimates. Budget pending scans, exclusions and other proof reads
-separately. Measure retries and actual wall time before sizing a daily batch.
+Independent reads can overlap within a proof. Only read-only screening can
+overlap across owners, at most four at a time. The claim transaction, the
+pre-delete proof under the owner gate and settlement each check the entire
+history. Between deletes the successful path uses six Firestore RPCs. Begin
+a transaction, read the hold and owner gate, commit the in-flight mark, read
+the rollout control, then commit progress and release the exact mark together.
+That is three document reads per object. A changed gate version rejects the
+acknowledgement. Recovery must inspect the outstanding request.
+
+Loopback tests added 10 ms per Firestore RPC and 25 ms per storage listing.
+The 128-version case also added 25 ms per delete and finished within 25 seconds.
+The 50-owner case used one version each, two half-hour ticks and local deletes.
+These simulations do not establish production throughput.
+
+The four collection estimates allow 80 checks per attempt plus one control
+read per version. Each intake namespace allows nine subjects and six rows
+per subject per proof. A sixth completed intake excludes the recording. At
+100 attempts, including another 48,000 reads per collection for planning and
+idle ticks, this budgets 1,084,800 reads per day. Budget hold and gate reads,
+pending scans, exclusions and other proof reads separately. Measure retries
+and actual wall time before sizing a daily batch.
 
 On a safety stop, excess deletion, allowance breach or missing pilot readback, page
 Release and privacy. Operations investigates stale observations, stuck reservations,

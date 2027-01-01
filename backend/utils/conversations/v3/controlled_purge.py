@@ -2,6 +2,7 @@
 
 import asyncio
 import os
+from concurrent.futures import ThreadPoolExecutor
 from threading import Event
 from time import monotonic
 
@@ -27,20 +28,26 @@ def revision():
 
 
 def prove_batch(client, row, cancelled):
-    for index in range(row['proved'], len(row['slots'])):
-        if monotonic() >= row.get('soft_deadline', float('inf')):
-            return False
-        slot = row['slots'][index]
+    def prove(index):
         require(not cancelled.is_set() and control.now() < row['expires'])
-        ref = control.receipt(client, slot)
+        ref = control.receipt(client, row['slots'][index])
         data = control.read_entry(ref, None, row, index)
         entry = data['entry']
         require(data['state'] == 'approved' and data['epoch'] == row['epoch'])
         require(precheck(client, entry['uid'], entry['rid']) == entry['proof'])
         purge_manifest.check(client, entry)
-        if not control.record_proof(client, row, revision(), index + 1):
+
+    # Only the read-only preflight may overlap. Checkpoint a contiguous
+    # prefix after all its owners pass, before spending any allowance.
+    while row['proved'] < len(row['slots']):
+        if monotonic() >= row.get('soft_deadline', float('inf')):
             return False
-        row['proved'] = index + 1
+        end = min(row['proved'] + 4, len(row['slots']))
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            list(pool.map(prove, range(row['proved'], end)))
+        if not control.record_proof(client, row, revision(), end):
+            return False
+        row['proved'] = end
     return True
 
 
@@ -64,9 +71,13 @@ def execute(client, row, cancelled):
                 require(not cancelled.is_set())
                 control.verify(client, tx, ref, token, revision(), gate, claimed=False)
 
-            def fence(removed=None):
+            def fence():
                 require(not cancelled.is_set())
-                control.progress(client, ref, token, revision(), gate, removed)
+                control.fence_object(client, token, revision(), epoch, ref.id)
+                require(not cancelled.is_set())
+
+            def record(batch, removed, size):
+                control.acknowledge(client, batch, ref, removed, size)
 
             try:
                 purge_manifest.check(client, entry)
@@ -88,8 +99,12 @@ def execute(client, row, cancelled):
                 uid, rid, firestore_client=client, controlled=guard, go_closed=frozenset(closed)
             )
             require(claim and not (claim.blocked or claim.donor_ids or claim.go_source_ids) and claim.intakes == 'none')
-            fence()
-            purge_manifest.erase(client, entry, gate, fence, fence)
+            require(not cancelled.is_set())
+            with ThreadPoolExecutor(max_workers=1) as pool:
+                inventory = pool.submit(purge_manifest.check, client, entry)
+                control.progress(client, ref, token, revision(), gate)
+                inventory.result()
+            purge_manifest.erase(client, entry, gate, fence, record)
             require(not cancelled.is_set())
             control.finish(client, ref, token, revision(), gate)
         return True

@@ -46,7 +46,8 @@ def reconcile(client, *, wiped_owners=()):
             require(done == (index < row['cursor']))
             partial = data['state'] == 'quarantined'
             if partial:
-                require(0 <= data['removed'] < len(entry['manifest']['objects']) and data['gate'])
+                require(0 <= data['removed'] < len(entry['manifest']['objects']))
+                require(data.get('gate') or data['removed'] == 0)
                 quarantined += 1
             else:
                 require(data['removed'] == (len(entry['manifest']['objects']) if done else 0))
@@ -123,7 +124,7 @@ def settle(client):
     require(row['stopped'] and lease and lease['until'] <= control.now())
     ref = control.receipt(client, lease['slot'])
     data = control.read_entry(ref, None, row, row['cursor'])
-    require(data['state'] == 'reserved' and data['token'] == lease['token'] and data.get('gate'))
+    require(data['state'] == 'reserved' and data['token'] == lease['token'])
     entry = data['entry']
     uid, rid = entry['uid'], entry['rid']
     versions = entry['manifest']['objects']
@@ -131,7 +132,10 @@ def settle(client):
     require(0 <= removed <= len(versions))
     # Serial issue and acknowledgement mean at most one extra version can
     # have disappeared. Resolve that RPC independently of the whole batch.
-    missing = removed < len(versions) and purge_manifest.version_absent(versions[removed])
+    # With no durable gate binding no delete could have started. Require
+    # the complete original manifest and a positively verified claim below.
+    require(data.get('gate') or removed == 0)
+    missing = bool(data.get('gate')) and removed < len(versions) and purge_manifest.version_absent(versions[removed])
     if missing:
         authority = dict(
             kind=legal_holds.AUDIO_GATE_KIND,

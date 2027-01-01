@@ -1,6 +1,8 @@
 """One serial lease. Only opaque commitments and aggregate accounting leave the owner subtree."""
 
 from datetime import datetime, timedelta, timezone
+from random import uniform
+from time import sleep
 from uuid import uuid4
 from typing import Any
 
@@ -8,7 +10,7 @@ from google.cloud import firestore
 from google.api_core.exceptions import Aborted
 
 from database import go_conversation_purge as go, legal_holds, recording_purge_queries as queries
-from database.recording_purge_proof import MAX_OBJECTS, digest, inspect, owner_active, require
+from database.recording_purge_proof import MAX_OBJECTS, digest, inspect, owner_active, require, simple_release
 
 CONTROL = 'rollout_controls/recording_purge'
 PILOT = 50
@@ -24,7 +26,10 @@ def now():
 
 
 def state(client, tx=None) -> dict[str, Any]:
-    snap = client.document(CONTROL).get(transaction=tx)
+    return _state(client.document(CONTROL).get(transaction=tx))
+
+
+def _state(snap) -> dict[str, Any]:
     if not snap.exists:
         return {'epoch': 0, 'stopped': True, 'totals': {}, 'window': [], 'pilot': 0}
     row = snap.to_dict()
@@ -180,7 +185,10 @@ def receipt(client, slot):
 
 
 def read_entry(ref, tx, row, index):
-    data = ref.get(transaction=tx).to_dict()
+    return _entry(ref, ref.get(transaction=tx).to_dict(), row, index)
+
+
+def _entry(ref, data, row, index):
     slot = row['slots'][index]
     require(
         data
@@ -221,7 +229,12 @@ def reserve(client, previous, ref, revision):
         data = read_entry(ref, tx, row, row['cursor'])
         require(data['epoch'] == row['epoch'] and data['state'] in ('approved', 'retry'))
         entry = data['entry']
-        require(inspect(client, tx, entry['uid'], entry['rid']) == entry['proof'])
+        # Recheck due state here. Full proof runs in the claim transaction
+        # and again under the gate before any object is issued.
+        root = ref.parent.parent.collection('conversations').document(entry['rid'])
+        current = root.get(transaction=tx).to_dict() or {}
+        require(not current.get('deleted') and not current.get('v3_audio_erased'))
+        simple_release(current, entry['rid'], at)
         at = now()
         if at + START_WINDOW > row['expires'] or allowance(row, at) <= 0:
             return None
@@ -239,22 +252,28 @@ def reserve(client, previous, ref, revision):
         tx.set(client.document(CONTROL), row)
         return token, entry
 
-    try:
-        return commit(client.transaction())
-    except (Aborted, ValueError) as error:
-        # A transaction explicitly aborted by the server did not reserve a
-        # slot. Never retry a missing acknowledgement as a new attempt.
-        if isinstance(error, Aborted) or isinstance(error.__cause__, Aborted):
-            if state(client).get('lease'):
-                return None
-            return commit(client.transaction())
-        raise
+    # Break synchronized lock upgrades between competing sweepers. Only
+    # explicit server aborts are retryable, never a missing acknowledgement.
+    for attempt in range(3):
+        try:
+            return commit(client.transaction(max_attempts=1))
+        except (Aborted, ValueError) as error:
+            if not (isinstance(error, Aborted) or isinstance(error.__cause__, Aborted)):
+                raise
+            if attempt < 2:
+                sleep(uniform(0.03, 0.2))
+    return None
 
 
 def verify(client, tx, ref, token, revision, gate, *, claimed):
-    row, at = state(client, tx), now()
+    refs = [client.document(CONTROL), ref]
+    if gate:
+        docs = legal_holds.read_under_audio_gate(tx, client, ref.parent.parent.id, gate, refs)
+    else:
+        docs = {d.reference.path: d for d in client.get_all(refs, transaction=tx)}
+    row, at = _state(docs[CONTROL]), now()
     require(live(row, revision, at) and row['lease'] and row['lease']['token'] == token and row['lease']['until'] > at)
-    data = read_entry(ref, tx, row, row['cursor'])
+    data = _entry(ref, docs[ref.path].to_dict(), row, row['cursor'])
     require(
         data['epoch'] == row['epoch']
         and data['token'] == token
@@ -262,10 +281,6 @@ def verify(client, tx, ref, token, revision, gate, *, claimed):
         and row['lease']['slot'] == data['slot']
     )
     entry = data['entry']
-    if gate:
-        legal_holds.assert_destructive_operation_transaction(
-            tx, client, uid=entry['uid'], kind=legal_holds.AUDIO_GATE_KIND, token=gate
-        )
     require(inspect(client, tx, entry['uid'], entry['rid'], claimed=claimed) == entry['proof'])
     require(now() < row['lease']['until'])
     return row, data
@@ -310,23 +325,40 @@ def finish(client, ref, token, revision, gate, *, retry=False, defer=False):
     commit(client.transaction())
 
 
-def progress(client, ref, token, revision, gate, removed=None):
+def progress(client, ref, token, revision, gate):
+    """Prove the claimed history under the account gate before the first erasure."""
+
     @firestore.transactional
     def commit(tx):
-        row, data = verify(client, tx, ref, token, revision, gate, claimed=True)
-        if not data.get('gate'):
-            tx.update(ref, {'gate': gate})
-        else:
-            require(data['gate'] == gate)
-        if removed is not None:
-            require(removed == data['removed'] + 1)
-            item = data['entry']['manifest']['objects'][removed - 1]
-            count(row, 'generations')
-            count(row, 'bytes', item['bytes'])
-            tx.update(ref, {'removed': removed})
-            tx.set(client.document(CONTROL), row)
+        _, data = verify(client, tx, ref, token, revision, gate, claimed=True)
+        require(not data.get('gate') and data['removed'] == 0)
+        tx.update(ref, {'gate': gate})
 
     commit(client.transaction())
+
+
+def fence_object(client, token, revision, epoch, slot):
+    # The gate transaction has just read the hold and pinned this unit.
+    row = state(client)
+    at = now()
+    require(live(row, revision, at) and row['epoch'] == epoch)
+    lease = row['lease']
+    require(lease and lease['token'] == token and lease['slot'] == slot == row['slots'][row['cursor']])
+    require(at < lease['until'])
+
+
+def acknowledge(client, batch, ref, removed, size):
+    # The gate update precondition prevents a second acknowledgement or a
+    # stale writer after recovery. Record even a delete that raced a stop.
+    batch.update(ref, {'removed': removed})
+    batch.update(
+        client.document(CONTROL),
+        {
+            'totals.generations': firestore.Increment(1),
+            'totals.bytes': firestore.Increment(size),
+        },
+    )
+    batch.commit(retry=None)
 
 
 def tick(client, revision):

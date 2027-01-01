@@ -77,7 +77,7 @@ def inventory(client, uid, rid, protected) -> dict[str, Any]:
     if regional := storage.canonical_regional_bucket():
         scopes.setdefault(regional, REGIONAL)
     objects = []
-    with ThreadPoolExecutor(max_workers=8) as pool:
+    with ThreadPoolExecutor(max_workers=12) as pool:
         uploads = pool.submit(_uploads, storage.recording_purge_bucket(private), uid)
         lists = []
         for name, families in scopes.items():
@@ -109,11 +109,10 @@ def version_absent(item):
 
 def erase(client, entry, token, fence, record):
     uid, rid = entry['uid'], entry['rid']
-    check(client, entry)
     for index, item in enumerate(entry['manifest']['objects']):
         blob = storage.recording_purge_bucket(item['bucket']).blob(item['path'], generation=item['generation'])
-        audio_purge.delete_controlled_generation(client, uid, token, blob, item, fence)
-        record(index + 1)
+        batch = audio_purge.delete_controlled_generation(client, uid, token, blob, item, fence)
+        record(batch, index + 1, item['bytes'])
     check(client, entry, len(entry['manifest']['objects']))
     for name in entry['manifest']['buckets']:
         storage.invalidate_pack_index(storage.recording_purge_bucket(name), uid, rid)
