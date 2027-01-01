@@ -123,6 +123,8 @@ entries are exempt: they are queued for removal, not running.
 
 | key | terminal | owner | prereg | review_by |
 | --- | --- | --- | --- | --- |
+| `FIRESTORE_READ_LEVERS.disclosure_memo` | undecided | Goal: Margin | [backend/docs/listen_pusher_pipeline/changes/2027-01-01-disclosure-memo.md](../../backend/docs/listen_pusher_pipeline/changes/2027-01-01-disclosure-memo.md) | 2027-01-08 |
+| `FIRESTORE_READ_LEVERS.disclosure_memo_shadow` | undecided | Goal: Margin | [backend/docs/listen_pusher_pipeline/changes/2027-01-01-disclosure-memo.md](../../backend/docs/listen_pusher_pipeline/changes/2027-01-01-disclosure-memo.md) | 2027-01-08 |
 | `LLM_GATEWAY_OUTLINE_SHARED_PREFIX` | undecided | Goal: Margin | [backend/docs/runbooks/conversation-flex-replay.md](../../backend/docs/runbooks/conversation-flex-replay.md) | 2026-12-26 |
 | `cancel-flow-offer` | undecided | Subscription | [product/experiments/cancel-flow-offer.md](../../product/experiments/cancel-flow-offer.md) | 2027-01-09 |
 | `cancel-paid-renewal` | undecided | Goal: Churn | [product/experiments/cancel-paid-renewal.md](../../product/experiments/cancel-paid-renewal.md) | 2027-01-28 |
@@ -166,6 +168,8 @@ and an explicit empty literal renders as `''`.
 | key | summary | surfaces | kind | fail | _base | dev | prod | PostHog row | decision | terminal | review_by | owner |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | `DAY3_REENGAGEMENT_EMAIL_ENABLED` | Send randomized day-three re-engagement email | backend | env | closed | declared | false | true | — | kill | off | 2026-11-07 | auditfix |
+| `FIRESTORE_READ_LEVERS.disclosure_memo` | Skip proven empty or strictly disjoint disclosure probes after a live privacy token check. | backend | env | closed | — | — | — | — | pending | undecided | 2027-01-08 | Goal: Margin |
+| `FIRESTORE_READ_LEVERS.disclosure_memo_shadow` | Compare certified cut and marker hints with live Firestore. Always return live results. | backend | env | closed | — | — | — | — | pending | undecided | 2027-01-08 | Goal: Margin |
 | `LLM_GATEWAY_OUTLINE_SHARED_PREFIX` | Default off. On shares only a pinned public outline instruction block when outline explicit caching is enabled. | llm-gateway | env | closed | — | — | — | — | pending | undecided | 2026-12-26 | Goal: Margin |
 | `cancel-flow-offer` | Server-assigned control/offer test on the last cancel step for Stripe trial cancellers and paid yearly cancellers, by reason: too_expensive gets the yearly plan at US$199 for the first or next year (coupon omi-yearly-switch-first-year-199; a monthly trial switches to yearly), any other reason in a trial gets 14 more free trial days; paid yearly with another reason and paid monthly are not in the test. Absent, inactive, 0% or a payload without exclusive_with enrolls nobody and keeps today's screen | backend | posthog | closed | — | — | — | expected (readout) | pending | undecided | 2027-01-09 | Subscription |
 | `cancel-paid-renewal` | Paid USD Stripe Pro cancellation experiment. A stable 10% control keeps the current experience and 90% see one discounted renewal after requesting cancellation. Missing, disabled or zero rollout keeps the current experience. | backend | posthog | closed | — | — | — | expected (readout) | pending | undecided | 2027-01-28 | Goal: Churn |
@@ -1912,6 +1916,8 @@ their code default (`fail` tells you which way a missing value resolves).
 - `FIRESTORE_CACHE_ENABLED` — Enable Firestore response cache (fail: closed)
 - `FIRESTORE_READ_LEVERS.conversation_day_list_cursor` — Default on. Resume mobile day pages with a keyset cursor and an offset fallback. (fail: open)
 - `FIRESTORE_READ_LEVERS.conversation_reconcile_snapshot_reuse` — Default on. Reuse linked recording snapshots from the same live pending scan. (fail: open)
+- `FIRESTORE_READ_LEVERS.disclosure_memo` — Skip proven empty or strictly disjoint disclosure probes after a live privacy token check. (fail: closed)
+- `FIRESTORE_READ_LEVERS.disclosure_memo_shadow` — Compare certified cut and marker hints with live Firestore. Always return live results. (fail: closed)
 - `FIRESTORE_READ_LEVERS.sync_status_transaction_reads` — Default on. Share user snapshots within a single status transaction attempt. (fail: open)
 - `FIRESTORE_READ_LEVERS.sync_upload_transaction_reads` — Default on. Share user snapshots within a single upload transaction attempt. (fail: open)
 - `FIRESTORE_WRITE_PROBE_ENABLED` — Default on; count committed Firestore writes by collection, op, caller and origin at the GAPIC Commit/BatchWrite boundary (fail: open)

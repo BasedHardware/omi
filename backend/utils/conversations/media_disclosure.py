@@ -9,7 +9,7 @@ from google.api_core.exceptions import DeadlineExceeded, GoogleAPICallError, Ret
 
 from database import conversation_tombstones, legal_holds
 from database.conversation_merge_policy import unsafe_speech
-from utils.conversations import merge_speech
+from utils.conversations import disclosure_probes, merge_speech
 from database._client import get_firestore_client
 from database.batch_account_authority_schema import recording_policy_denies
 from database.conversation_disclosure import (
@@ -1883,9 +1883,9 @@ def page_views(uid, rows, budget, load, *, capture=False, prefetched=None):
         marked = deleted_ids(uid, claimants, budget=budget) if claimants else set()
         return {**hidden, **{r['id']: capture_view(r, marked) for r in rows if not r.get('is_locked')}}
     candidates = [r for r in rows if not r.get('is_locked')]
-    probes = prefetched or {}
+    probes = prefetched if prefetched is not None else {}
     if budget and probes:
-        budget.charge(sum(max(1, len(v)) if isinstance(v, list) else 1 for v in probes.values()))
+        budget.charge(disclosure_probes.charged_reads(probes))
     clean = probes.get('markers') is False and all(probes.get(k) == [] for k in copies.PROBE_FIELDS)
     ids = set().union(
         *(
@@ -1928,7 +1928,7 @@ def page_views(uid, rows, budget, load, *, capture=False, prefetched=None):
     affected_sources.difference_update(rid for rid, others in off_page.items() if not marked.intersection(others))
     copy_sources = (
         {}
-        if clean or not disclosure_probes_needed(candidates)[1]
+        if disclosure_probes.skip_evidence(probes, not clean and disclosure_probes_needed(candidates)[1])
         else copies.evidence(uid, candidates, budget=budget, cards=True, prefetched=probes)
     )
     incomplete_copies = copies.unavailable(copy_sources)
@@ -1947,7 +1947,7 @@ def page_views(uid, rows, budget, load, *, capture=False, prefetched=None):
         or affected_sources.intersection(_ids(row.get('v3_recording_ids')))
     ]
     if not affected:
-        return hidden
+        return disclosure_probes.finish_views(probes, hidden)
     views: dict[str, dict[str, Any] | None] = {**hidden, **{row['id']: None for row in affected}}
     for view in visible_cards(
         uid,
@@ -1974,7 +1974,7 @@ def page_views(uid, rows, budget, load, *, capture=False, prefetched=None):
                 view['structured'] = row['structured']
             else:
                 view.pop('structured', None)
-    return views
+    return disclosure_probes.finish_views(probes, views)
 
 
 def uncut(cards: list[dict[str, Any]]) -> list[dict[str, Any]]:
