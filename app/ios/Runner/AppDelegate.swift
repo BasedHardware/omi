@@ -675,6 +675,19 @@ final class QuickActionsIconPatcher: NSObject {
             }
             return
         }
+        if call.method == "takeMetricKitDiagnostics" {
+            if #available(iOS 13.0, *) {
+                result(OmiMetricKitSubscriber.shared.takeDiagnostics())
+            } else {
+                result([[String: Any]]())
+            }
+            return
+        }
+        if call.method == "flushMetricKitCrashlytics" {
+            if #available(iOS 13.0, *) { OmiMetricKitSubscriber.shared.flushCrashlyticsDiagnostics() }
+            result(nil)
+            return
+        }
         if call.method == "clearMetricKitPayloads" {
             if #available(iOS 13.0, *) { OmiMetricKitSubscriber.shared.clear() }
             result(nil)
