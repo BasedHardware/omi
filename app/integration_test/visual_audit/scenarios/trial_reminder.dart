@@ -26,8 +26,7 @@ const _monthlyPreview = TrialEndingReminderPreview(
   monthlyPriceId: null,
 );
 
-const _notificationBody = 'Your Omi Pro trial ends Dec 24, 2026 at 5:00 PM PST. '
-    'You pay US\$199 on Dec 24, 2026, then US\$269.91 a year.';
+const _notificationBody = 'Review your plan.';
 
 Widget _screen(TrialReminderScreenState state, {TrialEndingReminderPreview preview = _preview}) => Scaffold(
       appBar: AppBar(
@@ -47,19 +46,18 @@ Widget _screen(TrialReminderScreenState state, {TrialEndingReminderPreview previ
 final trialReminderScenarios = <AuditScenario>[
   AuditScenario(
     id: 'trial-reminder-notification',
-    title: 'Three-day trial reminder notification with the discounted first charge',
+    title: 'Minimal three-day trial reminder notification',
     page: 'lib/pages/settings/trial_ending_reminder_page.dart',
-    state: 'FCM notification copy with the actual first annual charge, local date and trial end time',
+    state: 'Short reminder opens the page with current billing terms and trial actions',
     run: (audit) async {
       await audit.pump(
         Scaffold(
           backgroundColor: OmiColors.surface0,
-          appBar: AppBar(title: const Text('Notification preview')),
-          body: ConstrainedBox(
-            constraints: const BoxConstraints(minHeight: 220),
-            child: const Padding(
-              padding: EdgeInsets.all(OmiSpacing.lg),
-              child: SingleChildScrollView(
+          body: SafeArea(
+            child: Align(
+              alignment: Alignment.topCenter,
+              child: const Padding(
+                padding: EdgeInsets.all(OmiSpacing.md),
                 child: TrialEndingNotificationCard(body: _notificationBody),
               ),
             ),

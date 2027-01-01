@@ -330,29 +330,29 @@ class TrialEndingNotificationCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Container(
-        padding: const EdgeInsets.all(OmiSpacing.md),
+        padding: const EdgeInsets.all(OmiSpacing.sm),
         decoration: BoxDecoration(
           color: OmiColors.surface1,
-          borderRadius: OmiRadius.lgAll,
+          borderRadius: OmiRadius.mdAll,
           border: Border.all(color: OmiColors.border),
         ),
         child: Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
+          crossAxisAlignment: CrossAxisAlignment.center,
           children: [
             Container(
-              width: 38,
-              height: 38,
+              width: 30,
+              height: 30,
               decoration: BoxDecoration(
                 color: OmiColors.surface2,
-                borderRadius: OmiRadius.mdAll,
+                borderRadius: OmiRadius.smAll,
               ),
               child: Icon(
                 Icons.notifications_none_rounded,
                 color: OmiColors.textPrimary,
-                size: 21,
+                size: 18,
               ),
             ),
-            const SizedBox(width: OmiSpacing.md),
+            const SizedBox(width: OmiSpacing.sm),
             Expanded(
               child: Column(
                 mainAxisSize: MainAxisSize.min,
@@ -360,20 +360,20 @@ class TrialEndingNotificationCard extends StatelessWidget {
                 children: [
                   Text(
                     context.l10n.appTitle,
-                    style: OmiType.footnote.copyWith(color: OmiColors.textTertiary),
+                    style: OmiType.caption.copyWith(color: OmiColors.textTertiary),
                   ),
-                  const SizedBox(height: 3),
+                  const SizedBox(height: OmiSpacing.xs),
                   Text(
                     context.l10n.trialReminderNotificationTitle,
-                    style: OmiType.subhead.copyWith(
+                    style: OmiType.footnote.copyWith(
                       color: OmiColors.textPrimary,
                       fontWeight: FontWeight.w600,
                     ),
                   ),
-                  const SizedBox(height: 4),
+                  const SizedBox(height: OmiSpacing.xs),
                   Text(
                     body,
-                    style: OmiType.footnote.copyWith(
+                    style: OmiType.caption.copyWith(
                       color: OmiColors.textSecondary,
                       height: 1.35,
                     ),

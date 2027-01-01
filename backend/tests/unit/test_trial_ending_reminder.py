@@ -52,28 +52,21 @@ def _trial(**changes):
     return sub
 
 
-def test_trialing_paid_plan_names_the_charge_and_when():
+def test_trialing_paid_plan_uses_short_notification_copy():
     body = trial_reminder.trial_ending_reminder_body('user-trial', _trial(), NOW)
-    assert body == (
-        'Your Omi Pro trial ends Nov 9, 2026 at 9:20 PM UTC. '
-        'You pay US$269.91 on Nov 9, 2026, then US$269.91 a year.'
-    )
+    assert trial_reminder.TRIAL_ENDING_NOTIFICATION_TITLE == 'Trial ends in 3 days'
+    assert body == 'Review your plan.'
 
 
-def test_monthly_trial_gets_the_existing_reminder_with_monthly_terms():
+def test_monthly_trial_gets_the_short_existing_reminder():
     monthly = _trial()
     monthly['items']['data'][0]['price'].update({'unit_amount': 2999, 'recurring': {'interval': 'month'}})
-    assert trial_reminder.trial_ending_reminder_body('user-trial', monthly, NOW) == (
-        'Your Omi Pro trial ends Nov 9, 2026 at 9:20 PM UTC. ' 'You pay US$29.99 on Nov 9, 2026, then US$29.99 a month.'
-    )
+    assert trial_reminder.trial_ending_reminder_body('user-trial', monthly, NOW) == 'Review your plan.'
 
 
-def test_reminder_uses_the_account_timezone_for_trial_end():
+def test_reminder_copy_does_not_repeat_trial_time_or_billing_terms():
     body = trial_reminder.trial_ending_reminder_body('user-trial', _trial(), NOW, timezone_name='America/Los_Angeles')
-    assert body == (
-        'Your Omi Pro trial ends Nov 9, 2026 at 1:20 PM PST. '
-        'You pay US$269.91 on Nov 9, 2026, then US$269.91 a year.'
-    )
+    assert body == 'Review your plan.'
 
 
 @pytest.mark.parametrize(
@@ -92,11 +85,7 @@ def test_no_reminder_when_nothing_unexpected_will_be_charged(changes):
     assert trial_reminder.trial_ending_reminder_body('user-trial', _trial(**changes), NOW) is None
 
 
-# A discount whose next charge we would have to guess: the reminder still goes, without an amount.
-NO_AMOUNT = (
-    'Your Omi Pro trial ends Nov 9, 2026 at 9:20 PM UTC. '
-    'Your Annual plan starts then; future charges are US$269.91 a year.'
-)
+SHORT_NOTIFICATION_BODY = 'Review your plan.'
 
 ONCE_199 = {
     'id': 'omi-yearly-switch-first-year-199',
@@ -113,17 +102,13 @@ def _discounted(coupon=ONCE_199, **changes):
 
 def test_one_time_fixed_coupon_names_the_discounted_first_charge_and_the_list_price_after():
     body = trial_reminder.trial_ending_reminder_body('user-trial', _discounted(), NOW)
-    assert body == (
-        'Your Omi Pro trial ends Nov 9, 2026 at 9:20 PM UTC. ' 'You pay US$199 on Nov 9, 2026, then US$269.91 a year.'
-    )
+    assert body == SHORT_NOTIFICATION_BODY
 
 
 def test_one_time_fixed_coupon_on_a_monthly_price():
     sub = _discounted(coupon={**ONCE_199, 'amount_off': 1000})
     sub['items']['data'][0]['price'].update({'unit_amount': 2999, 'recurring': {'interval': 'month'}})
-    assert trial_reminder.trial_ending_reminder_body('user-trial', sub, NOW) == (
-        'Your Omi Pro trial ends Nov 9, 2026 at 9:20 PM UTC. ' 'You pay US$19.99 on Nov 9, 2026, then US$29.99 a month.'
-    )
+    assert trial_reminder.trial_ending_reminder_body('user-trial', sub, NOW) == SHORT_NOTIFICATION_BODY
 
 
 def test_a_coupon_sent_as_an_id_is_read_from_stripe():
@@ -136,7 +121,7 @@ def test_a_coupon_sent_as_an_id_is_read_from_stripe():
     sub = _discounted(coupon='omi-yearly-switch-first-year-199')
     body = trial_reminder.trial_ending_reminder_body('user-trial', sub, NOW, retrieve_coupon=retrieve)
     assert asked == ['omi-yearly-switch-first-year-199']
-    assert 'You pay US$199 on Nov 9, 2026, then US$269.91 a year.' in body
+    assert body == SHORT_NOTIFICATION_BODY
 
 
 def test_a_coupon_that_cannot_be_read_is_reminded_without_an_amount():
@@ -144,8 +129,8 @@ def test_a_coupon_that_cannot_be_read_is_reminded_without_an_amount():
         raise ConnectionError('stripe down')
 
     sub = _discounted(coupon='omi-yearly-switch-first-year-199')
-    assert trial_reminder.trial_ending_reminder_body('user-trial', sub, NOW, retrieve_coupon=fail) == NO_AMOUNT
-    assert trial_reminder.trial_ending_reminder_body('user-trial', sub, NOW) == NO_AMOUNT
+    assert trial_reminder.trial_ending_reminder_body('user-trial', sub, NOW, retrieve_coupon=fail) == SHORT_NOTIFICATION_BODY
+    assert trial_reminder.trial_ending_reminder_body('user-trial', sub, NOW) == SHORT_NOTIFICATION_BODY
 
 
 @pytest.mark.parametrize(
@@ -175,9 +160,9 @@ def test_a_coupon_that_cannot_be_read_is_reminded_without_an_amount():
         'no-coupon',
     ],
 )
-def test_any_other_discount_shape_is_reminded_without_an_amount(sub):
+def test_any_eligible_discount_shape_gets_the_short_reminder(sub):
     body = trial_reminder.trial_ending_reminder_body('user-trial', sub, NOW, retrieve_coupon=lambda _id: ONCE_199)
-    assert body == NO_AMOUNT
+    assert body == SHORT_NOTIFICATION_BODY
 
 
 @pytest.mark.parametrize(
@@ -192,7 +177,7 @@ def test_a_discounted_trial_that_will_not_convert_still_sends_nothing(changes):
 def test_an_item_level_discount_is_reminded_without_an_amount():
     sub = _discounted()
     sub['items']['data'][0]['discounts'] = ['di_item']
-    assert trial_reminder.trial_ending_reminder_body('user-trial', sub, NOW) == NO_AMOUNT
+    assert trial_reminder.trial_ending_reminder_body('user-trial', sub, NOW) == SHORT_NOTIFICATION_BODY
 
 
 def test_unknown_price_sends_nothing():

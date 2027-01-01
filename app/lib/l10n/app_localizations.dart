@@ -32550,7 +32550,7 @@ abstract class AppLocalizations {
   /// Title of the existing Stripe trial-ending reminder notification.
   ///
   /// In en, this message translates to:
-  /// **'Your Omi Pro free trial ends soon'**
+  /// **'Trial ends in 3 days'**
   String get trialReminderNotificationTitle;
 
   /// Single-sentence status line in Device Settings when a newly paired Omi pendant has not yet produced a reliable battery reading and is not currently charging.

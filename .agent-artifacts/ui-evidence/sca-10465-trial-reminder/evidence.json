@@ -4,14 +4,14 @@
     {
       "file": "001-mobile-android-trial-reminder-notification-dark.png",
       "platform": "mobile-android",
-      "description": "Trial reminder notification with first annual charge (dark theme)",
+      "description": "Compact three-day trial reminder (dark theme)",
       "captured_by": "agent",
       "source": "visual-audit"
     },
     {
       "file": "002-mobile-android-trial-reminder-notification-light.png",
       "platform": "mobile-android",
-      "description": "Trial reminder notification with first annual charge (light theme)",
+      "description": "Compact three-day trial reminder (light theme)",
       "captured_by": "agent",
       "source": "visual-audit"
     },
@@ -32,14 +32,14 @@
     {
       "file": "005-mobile-android-trial-reminder-ready-dark.png",
       "platform": "mobile-android",
-      "description": "Annual and monthly terms with actions (dark theme)",
+      "description": "Current annual and monthly terms with trial actions (dark theme)",
       "captured_by": "agent",
       "source": "visual-audit"
     },
     {
       "file": "006-mobile-android-trial-reminder-ready-light.png",
       "platform": "mobile-android",
-      "description": "Annual and monthly terms with actions (light theme)",
+      "description": "Current annual and monthly terms with trial actions (light theme)",
       "captured_by": "agent",
       "source": "visual-audit"
     },

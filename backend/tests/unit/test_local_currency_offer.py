@@ -456,19 +456,18 @@ def _gbp_subscription(**changes):
     return sub
 
 
-def test_trial_reminder_names_the_local_charge(env):
+def test_trial_page_terms_keep_local_charge_while_notification_is_short(env):
     trial = _gbp_subscription(status='trialing', trial_end=int(time.time()) + 3 * 86400)
     trial['items']['data'][0]['price'] = dict(BASE[PRO_YEAR])
     usd_trial = {**trial, 'currency': 'usd'}
     with patch.object(trial_reminder, 'get_plan_type_from_price_id', return_value=PlanType.unlimited_v2):
-        gbp = trial_reminder.trial_ending_reminder_body('fixture', trial, int(time.time()))
-        usd = trial_reminder.trial_ending_reminder_body('fixture', usd_trial, int(time.time()))
+        gbp = trial_reminder.trial_ending_reminder_details('fixture', trial, int(time.time()))
+        usd = trial_reminder.trial_ending_reminder_details('fixture', usd_trial, int(time.time()))
         env.monkeypatch.setattr(stripe.Price, 'retrieve', Mock(side_effect=stripe.APIConnectionError('offline')))
-        unreadable = trial_reminder.trial_ending_reminder_body('fixture', trial, int(time.time()))
-    assert 'You pay £206.99 on ' in gbp and 'then £206.99 a year.' in gbp and 'US$' not in gbp
-    assert 'You pay US$269.91 on ' in usd and 'then US$269.91 a year.' in usd
-    assert 'Your Annual plan starts when the trial ends.' in unreadable
-    assert '£' not in unreadable and 'US$' not in unreadable  # no guessed amount
+        unreadable = trial_reminder.trial_ending_reminder_details('fixture', trial, int(time.time()))
+    assert gbp['first_charge_amount'] == '£206.99' and gbp['recurring_terms'] == '£206.99 a year'
+    assert usd['first_charge_amount'] == 'US$269.91' and usd['recurring_terms'] == 'US$269.91 a year'
+    assert unreadable['first_charge_amount'] is None and unreadable['recurring_terms'] is None
 
 
 def test_promo_minimum_is_checked_in_the_subscription_currency(env):
@@ -636,11 +635,13 @@ def test_local_trial_is_charged_in_its_currency_at_trial_end_and_on_renewal(env,
     assert kwargs['items'] == [{'id': 'si_fixture', 'price': PRO_YEAR}] and 'currency' not in kwargs
     assert kwargs['trial_end'] == gbp_case.obj['trial_end']
 
-    # The reminder before the trial ends names the GBP charge, never the base USD price.
+    # The app preview keeps the GBP charge; the push itself stays short.
     trial = {**gbp_case.obj, 'items': {'data': [{'quantity': 1, 'price': dict(BASE[PRO_YEAR])}]}}
     with patch.object(trial_reminder, 'get_plan_type_from_price_id', return_value=PlanType.unlimited_v2):
         body = trial_reminder.trial_ending_reminder_body('fixture', trial, int(time.time()))
-    assert body is not None and '£206.99 a year' in body and 'US$' not in body
+        details = trial_reminder.trial_ending_reminder_details('fixture', trial, int(time.time()))
+    assert body == 'Review your plan.'
+    assert details['recurring_terms'] == '£206.99 a year'
 
 
 def test_rollback_keeps_every_subscriber_surface_in_the_subscription_currency(env, gbp_case, sheet_client):
@@ -666,7 +667,9 @@ def test_rollback_keeps_every_subscriber_surface_in_the_subscription_currency(en
     }
     with patch.object(trial_reminder, 'get_plan_type_from_price_id', return_value=PlanType.unlimited_v2):
         body = trial_reminder.trial_ending_reminder_body('fixture', annual_trial, int(time.time()))
-    assert body is not None and '£206.99 a year' in body
+        details = trial_reminder.trial_ending_reminder_details('fixture', annual_trial, int(time.time()))
+    assert body == 'Review your plan.'
+    assert details['recurring_terms'] == '£206.99 a year'
     promotion_redemption._check_eligible({}, {'valid': True, 'percent_off': 100}, gbp_case.obj)
 
     env.monkeypatch.setattr(storefront_route.redis_db, 'get_generic_cache', Mock(side_effect=RuntimeError('down')))

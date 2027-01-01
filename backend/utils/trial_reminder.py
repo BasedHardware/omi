@@ -22,7 +22,7 @@ from utils.subscription import get_plan_type_from_price_id, is_paid_plan
 
 logger = logging.getLogger(__name__)
 
-TRIAL_ENDING_NOTIFICATION_TITLE = 'Your Omi Pro free trial ends soon'
+TRIAL_ENDING_NOTIFICATION_TITLE = 'Trial ends in 3 days'
 
 
 def recurring_terms(
@@ -183,16 +183,7 @@ def trial_ending_reminder_body(
     )
     if details is None:
         return None
-    interval = details['interval']
-    cadence = 'Annual' if interval == 'year' else 'Monthly'
-    first_charge = details['first_charge_amount']
-    recurring = details['recurring_terms']
-    ending = details['trial_end_local_datetime']
-    if first_charge and recurring:
-        return f'Your Omi Pro trial ends {ending}. You pay {first_charge} on {details["trial_end_local_date"]}, then {recurring}.'
-    if recurring:
-        return f'Your Omi Pro trial ends {ending}. Your {cadence} plan starts then; future charges are {recurring}.'
-    return f'Your Omi Pro trial ends {ending}. Your {cadence} plan starts when the trial ends.'
+    return 'Review your plan.'
 
 
 def checkout_trial_terms(

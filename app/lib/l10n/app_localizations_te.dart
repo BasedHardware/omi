@@ -18763,7 +18763,7 @@ class AppLocalizationsTe extends AppLocalizations {
   String get trialReminderCancelTrial => 'Cancel Trial';
 
   @override
-  String get trialReminderNotificationTitle => 'Your Omi Pro free trial ends soon';
+  String get trialReminderNotificationTitle => 'Trial ends in 3 days';
 
   @override
   String get batteryAfterFirstCharge => 'మొదటి ఛార్జ్ తర్వాత బ్యాటరీ కనిపిస్తుంది (~20–30 నిమిషాలు)';

@@ -23445,7 +23445,7 @@
         "description": "Button that cancels the current trial before it converts to a paid plan.",
         "allowEnglishFallback": true
     },
-    "trialReminderNotificationTitle": "Your Omi Pro free trial ends soon",
+    "trialReminderNotificationTitle": "Trial ends in 3 days",
     "@trialReminderNotificationTitle": {
         "description": "Title of the existing Stripe trial-ending reminder notification.",
         "allowEnglishFallback": true
