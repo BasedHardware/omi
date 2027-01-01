@@ -2,7 +2,7 @@
 
 from typing import Any
 
-from database import conversations, generation_sources
+from database import conversations
 from database.conversation_revisions import SnapshotRow
 from database.conversation_markers import ConversationMarkersUnavailable
 from utils.conversations import media_disclosure, recording_intervals
@@ -53,14 +53,6 @@ def cards(
                 and (view := row if preserve_owner_title and row.get('is_locked') else single(uid, row, budget=budget))
                 is not None
             ]
-        # Folder rows already have current markers and decoded content.
-        if (
-            preserve_owner_title
-            and checked
-            and len(rows) >= 10
-            and generation_sources.clean_account(uid, client=firestore_client, budget=budget, markers_checked=True)
-        ):
-            return [row for row in rows if media_disclosure.is_visible(uid, row.get('id'), row, marked=False)]
         views = media_disclosure.visible_cards(
             uid,
             rows,
@@ -68,7 +60,8 @@ def cards(
             allow_claimed_sources=True,
             budget=budget,
             for_search=True,
-            require_sources=require_sources,
+            require_sources=require_sources or preserve_owner_title,
+            allow_partial=preserve_owner_title,
             firestore_client=firestore_client,
             unreadable=unreadable,
             listed_sources=listed_sources,

@@ -1,7 +1,7 @@
 """Unified Review orchestration; source lifecycles retain their existing owners."""
 
 from database import conversation_markers, conversation_sources
-from utils.action_item_visibility import task_sources, task_visible
+from utils.action_item_visibility import primary_source, task_sources, task_visible
 from utils.conversations import generation_disclosure, media_disclosure
 from utils.conversations.layer import read_live_product
 from models.agent_refs import base_ref
@@ -215,9 +215,15 @@ def _sources(uid: str, *, status=None) -> list[tuple[ReviewItem | ReviewItemV2, 
         if unchecked and status is not None:
             status['incomplete'] = True
         for candidate, source, group in eligible:
-            if unchecked.isdisjoint(group) and withheld.isdisjoint(group) and task_visible(source, removed, merged):
-                if not removed.isdisjoint(group):
-                    refs = [ref for ref in candidate.evidence_refs if ref.id not in removed]
+            primary = primary_source(source, group)
+            if unchecked.isdisjoint(group) and primary not in withheld and task_visible(source, removed, merged):
+                hidden = removed | withheld
+                if not hidden.isdisjoint(group):
+                    refs = [
+                        ref
+                        for ref in candidate.evidence_refs
+                        if ref.kind.value != 'conversation' or ref.id not in hidden
+                    ]
                     candidate = candidate.model_copy(update={'evidence_refs': refs})
                 result.append((_task_item(uid, candidate, status), source, store.fingerprint(source)))
     show_dream = dream_visible(uid)

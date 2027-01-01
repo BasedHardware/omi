@@ -262,7 +262,13 @@ def deleted_ids(
                 if retry_batch:
                     marker_retry()
                 if grouped:
+                    from database.firestore_read_scope import request_read_budget
+
                     query = markers.where(filter=FieldFilter('__name__', 'in', refs)).select(fields)
+                    # At most one match per key. Nested SDK budgets require the bound on the query itself.
+                    nested = request_read_budget.get()
+                    if nested is not None and nested.require_bounded_queries:
+                        query = query.limit(len(refs))
                     hits = list(query.stream(retry=FIRESTORE_NO_RETRY, timeout=timeout))
                     found = {hit.id for hit in hits}
                     if len(found) != len(hits) or not found.issubset(batch):

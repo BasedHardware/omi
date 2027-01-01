@@ -308,16 +308,9 @@ def _ack_peer_departed(exc: Exception, websocket: Any) -> bool:
 async def _dispatch_transcript_item(
     uid: str, segments: List[Dict[str, Any]], memory_id: Optional[str], client_kind: ClientKind = 'unknown'
 ) -> None:
-    from database.conversation_markers import ConversationMarkersUnavailable
-    from utils.conversations.outgoing import allow_live_batch
+    from utils.conversations.outgoing import live_batch_check
 
-    try:
-        if not await allow_live_batch(uid, memory_id):
-            return
-    except ConversationMarkersUnavailable:
-        # Refuse this batch without terminating the socket's transcript consumer.
-        logger.warning('Live transcript visibility unavailable')
-        return
+    check = live_batch_check(uid, memory_id, segments)
 
     async def run(sink: str, call: Awaitable[Any]) -> None:
         try:
@@ -326,8 +319,16 @@ async def _dispatch_transcript_item(
             logger.error('Error processing transcript %s type=%s uid=%s', sink, type(e).__name__, uid)
 
     await asyncio.gather(
-        run('integrations', trigger_realtime_integrations(uid, segments, memory_id, client_kind=client_kind)),
-        run('webhook', realtime_transcript_webhook(uid, segments, client_kind=client_kind, conversation_id=memory_id)),
+        run(
+            'integrations',
+            trigger_realtime_integrations(uid, segments, memory_id, client_kind=client_kind, live_check=check),
+        ),
+        run(
+            'webhook',
+            realtime_transcript_webhook(
+                uid, segments, client_kind=client_kind, conversation_id=memory_id, live_check=check
+            ),
+        ),
     )
 
 

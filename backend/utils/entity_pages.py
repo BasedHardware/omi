@@ -21,7 +21,6 @@ from google.cloud.firestore_v1.base_query import FieldFilter
 
 from database import action_items, conversations, knowledge_graph, review_queries, review_store as store, users
 from database import conversation_markers, transcript_multipart
-from database import generation_sources
 from database.conversation_sources import memory_conversation_ids, visible_records
 from database.firestore_read_scope import request_read_budget
 from models.entity_pages import ConversationRef, EntityPage, Fact, FactSource, TaskRef
@@ -290,6 +289,11 @@ def _entity_page_conversation_page(uid: str) -> tuple[dict[str, dict], set[str]]
     """
     fields = [
         *MCP_DELETION_RULE_FIELD_PATHS,
+        'owner_uid',
+        'sync_merged_into',
+        'v3_claims_transferred_to',
+        '_v3_unreadable',
+        '_recovery_transcript_decoded',
         'is_locked',
         'id',
         'recording',
@@ -327,17 +331,16 @@ def _entity_page_conversation_page(uid: str) -> tuple[dict[str, dict], set[str]]
             continue
         ids[snapshot.id] = {snapshot.id, stored}
         conversation['id'] = snapshot.id
-        conversation = conversations.prepare_conversation_for_read(conversation, uid)
-        if conversations.is_visible_conversation(conversation):
+        conversation = conversations.prepare_listed_conversation(conversation, uid, verify_source=True)
+        if conversation is None:
+            withheld.update(ids[snapshot.id])
+        elif conversations.is_visible_conversation(conversation):
             result[snapshot.id] = conversation
-    removed = conversation_markers.deleted_ids(uid, [key for cid in result for key in ids[cid]], client=store.client())
-    clean = len(result) >= 10 and generation_sources.clean_account(uid, client=store.client(), markers_checked=True)
-    kept = {
-        cid: conversation
-        for cid, conversation in result.items()
-        if removed.isdisjoint(ids[cid])
-        and (clean or generation_disclosure.whole(uid, conversation, client=store.client()))
-    }
+    removed = conversation_markers.deleted_ids(
+        uid, [key for cid in result for key in ids[cid]], client=store.client(), compact=len(result) >= 10
+    )
+    candidates = [row for cid, row in result.items() if removed.isdisjoint(ids[cid])]
+    kept = {row['id']: row for row in generation_disclosure.whole_page(uid, candidates, client=store.client())}
     for cid in result.keys() - kept.keys():
         withheld |= ids[cid]
     # A stored id can also be the document id of another conversation that still exists.

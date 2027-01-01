@@ -67,3 +67,14 @@ def test_review_headers(monkeypatch, version):
     response = routes.Response()
     assert endpoint(response=response, uid='u').model_dump()['incomplete'] is True
     assert response.headers['Cache-Control'] == 'no-store'
+
+
+@pytest.mark.parametrize('withheld', ['first', 'second'])
+def test_review_primary_evidence(monkeypatch, suggestion, withheld):
+    suggestion.evidence_refs = [
+        EvidenceRef(kind='conversation', id=key, scope='canonical') for key in ('first', 'second')
+    ]
+    monkeypatch.setattr(markers, 'list_visibility', lambda *args, **kw: (set(), set()))
+    monkeypatch.setattr(review.conversation_sources, 'withheld_sources', lambda *args, **kw: {withheld})
+    monkeypatch.setattr(review, '_task_item', lambda uid, item, status: [ref.id for ref in item.evidence_refs])
+    assert [item for item, _, _ in review._sources('u')] == ([] if withheld == 'first' else [['first']])

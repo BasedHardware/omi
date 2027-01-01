@@ -497,6 +497,11 @@ def get_available_apps(uid: str, include_reviews: bool = False, *, enabled_only:
     Under the ``PUSHER_CREATOR_FILTER_FIRST`` kill switch the enabled filter runs before the creator
     deletion check, so a realtime frame checks only the creators of its enabled apps (SCA-3508).
     """
+    # A negative install lookup needs only Redis. Avoid loading catalogs or
+    # creator records on every realtime batch for a user without apps.
+    user_enabled: Set[str] = set(get_enabled_apps(uid))
+    if enabled_only and not user_enabled:
+        return []
     memory_cache = get_memory_cache()
 
     tester = is_tester(uid)
@@ -520,7 +525,6 @@ def get_available_apps(uid: str, include_reviews: bool = False, *, enabled_only:
     )
     tester_apps: List[Dict[str, Any]] = cast(List[Dict[str, Any]], user_slice.get('tester_apps', []))
 
-    user_enabled: Set[str] = set(get_enabled_apps(uid))
     public_approved_ids = {app.get('id') for app in public_approved_data if app.get('id')}
     combined_records = (
         [app for app in private_data if app.get('id') not in public_approved_ids]

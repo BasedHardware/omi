@@ -620,7 +620,12 @@ async def day_summary_webhook(uid, summary: str, summary_json: Optional[dict] = 
 
 
 async def realtime_transcript_webhook(
-    uid, segments: List[dict], *, client_kind: ClientKind = 'unknown', conversation_id: Optional[str] = None
+    uid,
+    segments: List[dict],
+    *,
+    client_kind: ClientKind = 'unknown',
+    conversation_id: Optional[str] = None,
+    live_check=None,
 ):
     logger.debug(f"realtime_transcript_webhook {uid}")
     toggled = await run_blocking(db_executor, user_webhook_status_db, uid, WebhookType.realtime_transcript)
@@ -637,6 +642,9 @@ async def realtime_transcript_webhook(
             logger.info(
                 f'realtime_transcript_webhook: circuit breaker open for {_redact_webhook_url(webhook_url)[:80]}'
             )
+            return
+
+        if live_check is not None and not await live_check():
             return
 
         def payload():

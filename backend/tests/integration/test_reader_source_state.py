@@ -14,6 +14,7 @@ from database._client import get_firestore_client
 from routers import action_items, conversations, folders
 from testing.firestore_read_budget import snapshot_reads, delta_reads
 from tests.integration.test_merge_own_audio_firestore import world as world
+from tests.integration.test_realtime_disclosure_emulator import delivery as delivery
 from tests.integration.test_recording_intervals_emulator import DAY, recording, span
 from tests.integration.test_search_chat_disclosure_firestore import save
 from utils import entity_pages, review
@@ -207,7 +208,8 @@ def test_sparse_page_cost(world, api):
     ):
         before = snapshot_reads()
         assert len(read()) == 50
-        assert delta_reads(before).reads <= baseline + 10
+        # The six sparse withdrawal fields each need an independent range query.
+        assert delta_reads(before).reads <= baseline + 12
 
 
 @pytest.mark.parametrize(
@@ -226,7 +228,7 @@ def test_sparse_page_cost(world, api):
 )
 def test_sparse_fallback(world, field):
     rows = []
-    for i in range(10):
+    for i in range(31):
         key = f'c{i}'
         store(world, key, derived=True)
         rows.append({'conversation_id': key})
@@ -238,7 +240,7 @@ def test_sparse_failure_still_checks_sources(world, monkeypatch):
     from google.cloud.firestore_v1.query import Query
 
     rows = []
-    for i in range(10):
+    for i in range(31):
         store(world, str(i), is_locked=i == 0)
         rows.append(dict(conversation_id=str(i)))
     real = Query.stream
@@ -254,8 +256,283 @@ def test_sparse_failure_still_checks_sources(world, monkeypatch):
 
 def test_sparse_underlying_recording_removed(world):
     rows = []
-    for i in range(10):
+    for i in range(31):
         store(world, str(i), derived=True)
         rows.append(dict(conversation_id=str(i)))
     world.documents.parent.collection('deleted_conversations').document('audio-0').set({'deleted': True})
     assert conversation_sources.visible_records(world.uid, rows, client=get_firestore_client()) == rows[1:]
+
+
+@pytest.mark.parametrize(
+    'case',
+    [
+        'neighbor',
+        'own',
+        'alias',
+        'missing',
+        'unclaimed',
+        'reclaimed',
+        'owner',
+        'decode',
+        'v3_audio_erased',
+        'v3_text_erased',
+        'is_deleted',
+        'v3_recording_text_erased',
+        'v3_owner_deleted',
+        'v3_audio_purge_pending',
+    ],
+)
+def test_batch_agrees_with_single_source(world, api, case):
+    keys = [f'note{i}' for i in range(12)]
+    for key in keys:
+        store(world, key, derived=True)
+    first = keys[0]
+    card = world.documents.document(first)
+    backing = world.documents.document('audio-' + first)
+    if case in ('neighbor', 'own', 'alias'):
+        world.documents.parent.collection('deleted_conversations').document('gone').set({'deleted': True})
+        if case == 'neighbor':
+            backing.update({'claims': [span(0, 20, first), span(0, 20, 'gone')]})
+        elif case == 'own':
+            card.update({'claims': [span(0, 20, 'gone')]})
+        else:
+            card.update({'id': 'gone'})
+    elif case == 'missing':
+        backing.delete()
+    elif case in ('unclaimed', 'reclaimed'):
+        backing.update({'claims': [] if case == 'unclaimed' else [span(0, 20, 'other')]})
+    elif case == 'owner':
+        card.update({'owner_uid': 'other'})
+    elif case == 'decode':
+        card.update({'transcript_segments': b'invalid', 'transcript_segments_compressed': True})
+    else:
+        card.update({case: DAY})
+
+    rows = [dict(conversation_id=key) for key in keys]
+    for subset in (rows[:1], rows):
+        assert conversation_sources.visible_records(world.uid, subset, client=get_firestore_client()) == subset[1:]
+        assert visible_action_items(world.uid, subset) == subset[1:]
+    assert set(entity_pages._entity_page_conversation_page(world.uid)[0]) == set(keys[1:])
+    cards = api.get('/v1/folders/sample/conversations').json()
+    assert {c['id'] for c in cards} == set(keys[1:])
+
+
+@pytest.mark.parametrize('case', ['clean', 'donor', 'lock', 'marker', 'markers'])
+def test_history_cost(world, api, case):
+    rows = []
+    for i in range(50):
+        key = f'card{i}'
+        store(world, key, derived=True)
+        rows.append(add_task(world, key))
+    if case in ('marker', 'markers'):
+        for key in ['old'] if case == 'marker' else ['old', 'older']:
+            world.documents.parent.collection('deleted_conversations').document(key).set({'deleted': True})
+    elif case == 'donor':
+        store(world, 'old', deleted=True, sync_merged_into='card1', folder_id=None)
+    elif case == 'lock':
+        store(world, 'old', is_locked=True, folder_id=None)
+    marked = case in ('marker', 'markers')
+    for read, ceiling in (
+        (lambda: api.get('/v1/action-items?limit=50').json()['action_items'], 165 if marked else 69),
+        (
+            lambda: conversation_sources.visible_records(world.uid, rows, client=get_firestore_client()),
+            110 if marked else 16,
+        ),
+        (lambda: api.get('/v1/folders/sample/conversations').json(), 110),
+        (lambda: entity_pages._entity_page_conversation_page(world.uid)[0], 110),
+    ):
+        before = snapshot_reads()
+        assert len(read()) == 50
+        assert delta_reads(before).reads <= ceiling
+
+
+def test_projection_and_locked_donor(world, api):
+    from utils.action_item_visibility import visible_projection
+
+    store(world, 'primary')
+    store(world, 'other', send_blocked_spans=[span(0, 6)])
+    store(world, 'survivor', is_locked=True)
+    store(world, 'donor', deleted=True, is_locked=True, sync_merged_into='survivor')
+    locked = add_task(world, 'donor', is_locked=True)
+    refs = [dict(kind='conversation', id=k) for k in ('primary', 'other')]
+    mixed = dict(conversation_id='primary', provenance=refs, evidence_refs=refs, source_conversation_id='other')
+    expected = dict(conversation_id='primary', provenance=refs[:1], evidence_refs=refs[:1])
+    assert api.get('/v1/action-items/donor').status_code == 402
+    assert not visible_action_items(world.uid, [locked])
+    assert visible_projection(world.uid, [locked, mixed, dict(mixed, conversation_id='other')], []) == (
+        [locked, expected],
+        [],
+        False,
+    )
+    candidate = dict(candidate_id='suggestion', evidence_refs=refs)
+    assert visible_projection(world.uid, [candidate], [])[0] == [dict(candidate, evidence_refs=refs[:1])]
+    world.documents.document('survivor').update({'v3_audio_erased': DAY})
+    assert api.get('/v1/action-items/donor').status_code == 404
+
+
+@pytest.mark.parametrize(
+    'flag',
+    [
+        'v3_audio_erased',
+        'v3_text_erased',
+        'v3_owner_deleted',
+        'v3_recording_text_erased',
+        'is_deleted',
+        'v3_audio_purge_pending',
+    ],
+)
+def test_sparse_withdrawal_types(world, flag):
+    from database.generation_sources import clean_account, flagged
+
+    for value in (False, None, True, DAY):
+        store(world, 'primary', **{flag: value})
+        assert clean_account(world.uid) is (not value)
+        assert flagged(world.uid, client=get_firestore_client()) == ({'primary'} if value else set())
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('consumer', [False, True])
+@pytest.mark.parametrize('claimed', [False, True])
+async def test_live_cost_and_mask(world, delivery, monkeypatch, consumer, claimed):
+    from database import conversations as storage
+    from routers import pusher
+    from utils import app_integrations, webhooks
+
+    app, post = delivery
+    app.uid = world.uid
+    if not consumer:
+        monkeypatch.setattr(app_integrations, 'get_available_apps', lambda *a, **kw: [])
+        monkeypatch.setattr(webhooks, 'user_webhook_status_db', lambda *_: False)
+    store(world, 'live', recording=claimed, claims=[span(0, 6, 'preview')] if claimed else [])
+    lookup = Mock(wraps=storage.get_conversation_raw_snapshot)
+    monkeypatch.setattr(storage, 'get_conversation_raw_snapshot', lookup)
+    before = snapshot_reads()
+    await pusher._dispatch_transcript_item(world.uid, [{'text': ' continuing'}], 'live')
+    assert post.await_count == (2 if consumer else 0)
+    if consumer:
+        lookup.assert_called_once()
+        mask = lookup.call_args.kwargs['field_paths']
+        assert 'claims' in mask and 'transcript_segments' not in mask
+    else:
+        assert delta_reads(before).reads == 0
+        lookup.assert_not_called()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    'case',
+    [
+        'is_deleted',
+        'v3_owner_deleted',
+        'v3_text_erased',
+        'v3_recording_text_erased',
+        'v3_audio_erased',
+        'v3_audio_purge_pending',
+        'pre_pairing_quarantined',
+        'is_locked',
+        'deleted',
+        'owner_time',
+        'audio_time',
+        'text_time',
+        'deleted_spans',
+        'send_blocked_spans',
+        'hidden',
+        'untrusted',
+        'donor',
+        'alias',
+        'backing_marker',
+        'backing_cut',
+        'backing_erased',
+        'neighbor',
+        'own',
+        'malformed',
+    ],
+)
+async def test_live_restricted_batches(world, delivery, case):
+    from routers import pusher
+
+    app, post = delivery
+    app.uid = world.uid
+    store(world, 'live', derived=True)
+    doc = world.documents.document('live')
+    source = world.documents.document('audio-live')
+    markers = world.documents.parent.collection('deleted_conversations')
+    if case in ('neighbor', 'alias', 'own', 'backing_marker'):
+        markers.document('audio-live' if case == 'backing_marker' else 'removed').set({'deleted': True})
+    if case == 'neighbor':
+        source.update({'claims': [span(0, 20, 'live'), span(0, 20, 'removed')]})
+    elif case == 'own':
+        doc.update({'claims': [span(0, 20, 'removed')]})
+    elif case == 'alias':
+        doc.update({'id': 'removed'})
+    elif case == 'backing_cut':
+        source.update({'deleted_spans': [span(0, 6)]})
+    elif case == 'backing_erased':
+        source.update({'v3_text_erased': True})
+    elif case == 'untrusted':
+        world.documents.parent.set({'created_at': DAY + timedelta(days=1)}, merge=True)
+        doc.update({'capture_time_trust': 'untrusted'})
+    elif case == 'donor':
+        store(world, 'target')
+        doc.update({'deleted': True, 'sync_merged_into': 'target'})
+    elif case != 'backing_marker':
+        changes = {
+            'owner_time': {'v3_owner_deleted': DAY},
+            'audio_time': {'v3_audio_erased': DAY},
+            'text_time': {'v3_text_erased': DAY},
+            'deleted_spans': {'deleted_spans': [span(0, 6)]},
+            'send_blocked_spans': {'send_blocked_spans': [span(0, 6)]},
+            'hidden': {'home_hidden_reason': 'pre_account_untrusted_capture'},
+            'malformed': {'deleted_spans': 'invalid'},
+        }
+        doc.update(changes.get(case, {case: True}))
+    await pusher._dispatch_transcript_item(world.uid, [dict(id='fragment', text='words', start=0, end=1)], 'live')
+    post.assert_not_awaited()
+
+
+@pytest.mark.parametrize('case', ['neighbor', 'own', 'alias', 'timestamp', 'lock', 'donor'])
+def test_large_page_checks_sparse_exceptions(world, case):
+    rows = [dict(conversation_id=f'note{i}') for i in range(50)]
+    for row in rows:
+        store(world, row['conversation_id'], derived=True)
+    note = world.documents.document('note0')
+    backing = world.documents.document('audio-note0')
+    if case in ('neighbor', 'own', 'alias'):
+        world.documents.parent.collection('deleted_conversations').document('gone').set({'deleted': True})
+    if case == 'neighbor':
+        backing.update({'claims': [span(0, 20, 'note0'), span(0, 20, 'gone')]})
+    elif case == 'own':
+        note.update({'claims': [span(0, 20, 'gone')]})
+    elif case == 'alias':
+        note.update({'id': 'gone'})
+    elif case == 'timestamp':
+        backing.update({'v3_text_erased': DAY})
+    elif case == 'lock':
+        backing.update({'is_locked': True})
+    else:
+        store(world, 'survivor', is_locked=True)
+        note.update({'deleted': True, 'sync_merged_into': 'survivor'})
+    assert conversation_sources.visible_records(world.uid, rows, client=get_firestore_client()) == rows[1:]
+    assert visible_action_items(world.uid, rows) == rows[1:]
+
+
+def test_workstream_responses_use_filtered_rows(world):
+    from database.workstreams import _task_responses_from_snapshots
+
+    store(world, 'primary')
+    store(world, 'secondary', v3_owner_deleted=True)
+    store(world, 'paid', is_locked=True)
+    refs = [dict(kind='conversation', id=k, scope='canonical') for k in ('primary', 'secondary')]
+    add_task(world, 'primary', provenance=refs)
+    paid = add_task(world, 'paid')
+    items, _, incomplete = _task_responses_from_snapshots(
+        world.documents.parent.collection('action_items').stream(),
+        uid=world.uid,
+        client=get_firestore_client(),
+        events=[],
+        context='workstream',
+    )
+    assert not incomplete
+    shown = {item.id: item for item in items}
+    assert [ref.id for ref in shown['primary'].provenance] == ['primary']
+    assert shown['paid'].is_locked and shown['paid'].description == paid['description'][:70] + '...'

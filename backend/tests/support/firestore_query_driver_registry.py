@@ -516,8 +516,14 @@ _add(
     DriverEntry(
         'database.generation_sources.clean_account',
         base={'uid': UID, 'client': CLIENT},
-        domains={'markers_checked': [True, False]},
         neutrals={'budget': _BUDGET},
+    )
+)
+_add(
+    CoveredByEntry(
+        'database.generation_sources.sparse_sources',
+        ('database.generation_sources.clean_account',),
+        'Cache eligibility uses the same sparse source checks without retaining any IDs.',
     )
 )
 _add(

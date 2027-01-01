@@ -164,7 +164,12 @@ def get_folder_conversations(
         prepared = [
             row
             for conv in conversations
-            if (row := conversations_db.prepare_listed_conversation(conv, uid, defer_home_title=True)) is not None
+            if (
+                row := conversations_db.prepare_listed_conversation(
+                    conv, uid, verify_source=True, defer_home_title=True
+                )
+            )
+            is not None
         ]
         cards = search_disclosure.cards(uid, prepared, preserve_owner_title=True)
     for card in cards:

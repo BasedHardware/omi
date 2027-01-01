@@ -503,6 +503,7 @@ def intact_conversation_sources(monkeypatch):
     """Isolate the marker, pagination and cache tests from independent speech checks."""
     from database import conversation_sources
 
+    monkeypatch.setattr(conversation_sources, 'sources_to_check', lambda uid, ids, **kwargs: ids)
     monkeypatch.setattr(conversation_sources, 'withheld_sources', lambda uid, ids, **kwargs: set())
 
 

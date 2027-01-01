@@ -236,6 +236,25 @@ def _summary_sources(row):
                 yield item.get('conversation_id')
 
 
+def sources_to_check(uid, ids, *, client=None, budget=None):
+    """Narrow a released memory or task page before checking its sources."""
+    from database.generation_sources import sparse_sources
+
+    # Check a single Firestore membership window directly. Larger lists of
+    # released memories and tasks rely on the generation invariant: in the
+    # absence of markers or withdrawals their original source links remain
+    # valid. This does not establish structural integrity of each recording.
+    # Card pages always verify their own reciprocal claims.
+    if len(ids) > 30 and uid and all(names_a_document(key) for key in ids):
+        try:
+            affected = sparse_sources(uid, client=client, budget=budget)
+        except ListReadBudgetExhausted as exc:
+            raise ConversationMarkersUnavailable('Referenced conversations unavailable') from exc
+        if affected is not None:
+            return ids & affected
+    return ids
+
+
 def visible_records(uid: str, rows: list[T], *, client, budget=None, summaries: bool = False) -> list[T]:
     """Keep unlinked rows. Suppress only records with a known removed source."""
     sources = _summary_sources if summaries else memory_conversation_ids
@@ -243,8 +262,12 @@ def visible_records(uid: str, rows: list[T], *, client, budget=None, summaries: 
     ids = set().union(*refs)
     if not ids:
         return rows
-    removed = deleted_ids(uid, ids, client=client, budget=budget)
-    remaining = set().union(*(group for group in refs if removed.isdisjoint(group)))
+    if not summaries:
+        ids = sources_to_check(uid, ids, client=client, budget=budget)
+    if not ids:
+        return rows
+    removed = deleted_ids(uid, ids, client=client, budget=budget, compact=len(ids) >= 10)
+    remaining = ids & set().union(*(group for group in refs if removed.isdisjoint(group)))
     removed = removed | withheld_sources(uid, remaining, client=client, budget=budget)
     return [row for row, linked in zip(rows, refs) if linked.isdisjoint(removed)]
 
@@ -257,7 +280,6 @@ def withheld_sources(uid, ids, *, client=None, budget=None, locked=None):
     """
     if not ids:
         return set()
-    from database.generation_sources import clean_account
     from database.transcript_pointer import TranscriptPointerError
 
     if budget is not None and (budget.exhaustion_reason or not budget.remaining_documents):
@@ -269,8 +291,6 @@ def withheld_sources(uid, ids, *, client=None, budget=None, locked=None):
     batch_size = 250
 
     try:
-        if len(ids) >= 10 and clean_account(uid, client=client, budget=budget, markers_checked=True):
-            return set()
         for start in range(0, len(keys), batch_size):
             batch = set(keys[start : start + batch_size])
             absent = set()
@@ -375,6 +395,7 @@ def _chat_views(
     from database.conversation_disclosure import withdrawn
 
     redirects = {}
+    locked_donors = set()
     direct = []
     for doc in docs:
         row = doc.to_dict() or {} if doc.exists else {}
@@ -392,11 +413,13 @@ def _chat_views(
                 or is_pre_pairing_quarantined(row)
                 or row.get('deleted_spans')
                 or row.get('send_blocked_spans')
-                or row.get('is_locked')
+                or (row.get('is_locked') and locked is None)
                 or row.get('v3_claims_transferred_to')
             )
         ):
             redirects[doc.id] = target
+            if row.get('is_locked'):
+                locked_donors.add(doc.id)
     views, reduced = _project_snapshots(uid, direct, client, budget, absent=absent, derivatives=True, locked=locked)
     if redirects and len(seen) < 16:
         targets = set(redirects.values())
@@ -408,7 +431,7 @@ def _chat_views(
         for donor, target in redirects.items():
             if target in survivors and target not in partial:
                 views[donor] = survivors[target]
-                if locked is not None and target_locks and target in target_locks:
+                if locked is not None and (donor in locked_donors or (target_locks and target in target_locks)):
                     locked.add(donor)
     return views, reduced
 
@@ -555,7 +578,7 @@ def filter_chat_sources(
         }
         ids.update(cached)
         if ids:
-            removed = deleted_ids(uid, ids, client=client, budget=budget)
+            removed = deleted_ids(uid, ids, client=client, budget=budget, compact=len(ids) >= 10)
         embedded = attach or any(
             msg.get('memories') or msg.get('evidence') or any(_block_containers(msg)) for msg in messages
         )

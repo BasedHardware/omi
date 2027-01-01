@@ -1,6 +1,6 @@
 """Bound owner-level checks of released facts before loading individual speech evidence."""
 
-from datetime import datetime, timezone
+from database.conversation_disclosure import WITHDRAWAL_FIELDS
 
 
 def flagged(uid, *, client, tasks=False):
@@ -9,12 +9,6 @@ def flagged(uid, *, client, tasks=False):
 
     fields = [
         'deleted',
-        'is_deleted',
-        'v3_owner_deleted',
-        'v3_audio_erased',
-        'v3_text_erased',
-        'v3_recording_text_erased',
-        'v3_audio_purge_pending',
         'pre_pairing_quarantined',
     ]
     if tasks:
@@ -22,7 +16,6 @@ def flagged(uid, *, client, tasks=False):
     filters = [FieldFilter(field, '==', True) for field in fields]
     # Inequality filters order by their field, which would exclude sparse siblings in an OR.
     ranges = [
-        FieldFilter('v3_owner_deleted', '>=', datetime.min.replace(tzinfo=timezone.utc)),
         FieldFilter('sync_merged_into', '>', ''),
         FieldFilter('v3_claims_transferred_to', '>', ''),
     ]
@@ -35,6 +28,12 @@ def flagged(uid, *, client, tasks=False):
         blocked.update(doc.id for doc in query.select([]).limit(31).stream(retry=None, timeout=2.0))
         if len(blocked) > 30:
             return None
+    for field in WITHDRAWAL_FIELDS:
+        query = coll.where(filter=FieldFilter(field, '!=', False))
+        hits = list(query.select([field]).limit(31).stream(retry=None, timeout=2.0))
+        blocked.update(hit.id for hit in hits if (hit.to_dict() or {}).get(field))
+        if len(hits) > 30 or len(blocked) > 30:
+            return None
     if blocked:
         linked = coll.where(filter=FieldFilter('v3_recording_ids', 'array_contains_any', sorted(blocked)))
         cards = list(linked.select([]).limit(31).stream(retry=None, timeout=2.0))
@@ -44,25 +43,30 @@ def flagged(uid, *, client, tasks=False):
     return blocked
 
 
-def clean_account(uid, *, client=None, budget=None, markers_checked=False):
-    """Only an empty, complete set of sparse probes can replace per-source verification.
+def clean_account(uid, *, client=None, budget=None):
+    """A cache with no source IDs requires a completely clear account."""
+    return sparse_sources(uid, client=client, budget=budget) == set()
 
-    A caller that already checked all direct markers still needs to rule out a
-    marked backing recording. A pooled quote or cached page has no such proof.
+
+def sparse_sources(uid, *, client=None, budget=None):
+    """Return IDs needing direct verification, or None if the whole page needs it.
+
+    Markers can affect unrelated cards through claims, aliases or duplicate speech.
+    Only locks and redirects can be isolated with a bounded reverse lookup.
     """
     from google.api_core.exceptions import GoogleAPICallError, RetryError
     from google.cloud.firestore_v1.base_query import FieldFilter, Or
     from database import _client
-    from database.conversation_disclosure import WITHDRAWAL_FIELDS
     from database.recording_cuts import SEND_BLOCKED
     from models.pre_pairing_quarantine import QUARANTINE_REASON
 
-    if budget is not None and budget.remaining_documents < 10:
-        return False
+    cap = 30
+    if budget is not None and budget.remaining_documents < 13:
+        return None
 
-    def probe(query, limit=1):
+    def probe(query, fields=(), limit=1):
         timeout = min(2.0, budget.rpc_timeout()) if budget else 2.0
-        result = list(query.select([]).limit(limit).stream(timeout=timeout, retry=None))
+        result = list(query.select(list(fields)).limit(limit).stream(timeout=timeout, retry=None))
         if budget:
             budget.charge(max(1, len(result)))
         return result
@@ -71,34 +75,64 @@ def clean_account(uid, *, client=None, budget=None, markers_checked=False):
         client = client if client is not None else _client.get_firestore_client()
         user = client.collection('users').document(uid)
         coll = user.collection('conversations')
+        if probe(user.collection('deleted_conversations')):
+            return None
         filters = [
-            FieldFilter(key, '==', True)
-            for key in ('deleted', *WITHDRAWAL_FIELDS, 'is_locked', 'pre_pairing_quarantined', '_v3_unreadable')
+            FieldFilter('deleted', '==', True),
+            FieldFilter('is_locked', '==', True),
+            FieldFilter('pre_pairing_quarantined', '==', True),
+            FieldFilter('_v3_unreadable', '==', True),
+            FieldFilter('home_hidden_reason', '==', QUARANTINE_REASON),
+            FieldFilter('capture_time_trust', '==', 'untrusted'),
+            FieldFilter('_recovery_transcript_decoded', '==', False),
         ]
-        filters.extend(
-            (
-                FieldFilter('home_hidden_reason', '==', QUARANTINE_REASON),
-                FieldFilter('capture_time_trust', '==', 'untrusted'),
-                FieldFilter('_recovery_transcript_decoded', '==', False),
-            )
-        )
-        # Separate range queries avoid excluding documents missing a sibling field.
+        # Separate inequalities avoid excluding documents missing a sibling field.
         for condition in (
-            Or(filters),
-            FieldFilter('v3_owner_deleted', '>=', datetime.min.replace(tzinfo=timezone.utc)),
-            FieldFilter('sync_merged_into', '>', ''),
-            FieldFilter('v3_claims_transferred_to', '>', ''),
             FieldFilter('external_data.merge_metadata.source_details', '!=', []),
             FieldFilter('deleted_spans', '!=', []),
             FieldFilter(SEND_BLOCKED, '!=', []),
         ):
             if probe(coll.where(filter=condition)):
-                return False
-        markers = probe(user.collection('deleted_conversations'), 2 if markers_checked else 1)
-        if not markers:
-            return True
-        if not markers_checked or len(markers) > 1:
-            return False
-        return not probe(coll.where(filter=FieldFilter('v3_recording_ids', 'array_contains', markers[0].id)))
+                return None
+        # Both a timestamp and True withdraw a recording. Explicit nulls are
+        # harmless, but a truncated response cannot prove absence.
+        for field in WITHDRAWAL_FIELDS:
+            hits = probe(coll.where(filter=FieldFilter(field, '!=', False)), [field], cap + 1)
+            if len(hits) > cap or any((hit.to_dict() or {}).get(field) for hit in hits):
+                return None
+        hits = probe(
+            coll.where(filter=Or(filters)),
+            [
+                'is_locked',
+                'deleted',
+                'pre_pairing_quarantined',
+                '_v3_unreadable',
+                'home_hidden_reason',
+                'capture_time_trust',
+                '_recovery_transcript_decoded',
+            ],
+            cap + 1,
+        )
+        affected = set()
+        for hit in hits:
+            row = hit.to_dict() or {}
+            if (
+                not (row.get('is_locked') or row.get('deleted'))
+                or row.get('pre_pairing_quarantined')
+                or row.get('_v3_unreadable')
+                or row.get('home_hidden_reason') == QUARANTINE_REASON
+                or row.get('capture_time_trust') == 'untrusted'
+                or row.get('_recovery_transcript_decoded') is False
+            ):
+                return None
+            affected.add(hit.id)
+        for condition in (FieldFilter('sync_merged_into', '>', ''), FieldFilter('v3_claims_transferred_to', '>', '')):
+            affected.update(doc.id for doc in probe(coll.where(filter=condition), limit=cap + 1))
+            if len(affected) > cap:
+                return None
+        if affected:
+            linked = coll.where(filter=FieldFilter('v3_recording_ids', 'array_contains_any', sorted(affected)))
+            affected.update(doc.id for doc in probe(linked, limit=cap + 1))
+        return affected if len(affected) <= cap else None
     except (GoogleAPICallError, RetryError, TimeoutError, ValueError, NotImplementedError, AttributeError, TypeError):
-        return False
+        return None

@@ -67,6 +67,14 @@ def _eligible(row):
     )
 
 
+def whole_page(uid, rows, *, client):
+    """Like whole for decoded, marker-checked cards, sharing the page's source reads."""
+    eligible = [row for row in rows if _eligible(row) and not row.get('processing_deferred')]
+    return search_disclosure.cards(
+        uid, eligible, firestore_client=client, require_sources=True, unreadable=set(), allow_all_unreadable=True
+    )
+
+
 def whole(uid, row, *, checked=True, client=None, raise_on_unavailable=False):
     """For decoded rows. List/by-id readers already check markers. Raw readers must pass checked=False."""
     try:

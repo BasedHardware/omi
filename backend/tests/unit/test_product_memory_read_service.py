@@ -510,6 +510,7 @@ def test_product_search_reserves_visibility_reads_under_production_scan_cap(monk
         budget=allowance,
     )
     assert [item['memory_id'] for item in result['items']] == ['m0001', 'm0002']
-    # Reserve space for both markers and fallback snapshots. Clean accounts pay only for the sparse probes.
-    assert allowance.truncated and allowance.docs_scanned == 759
-    assert store.physical == 499 + 1 + 9 + 9
+    # A marker requires the full fallback. Reserve the entire source window,
+    # including one confirmed absence for each unmarked historical reference.
+    assert allowance.truncated and allowance.docs_scanned == 1000
+    assert store.physical == 499 + 1 + 9 + 1 + 249
