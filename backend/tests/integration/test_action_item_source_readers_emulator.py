@@ -50,7 +50,8 @@ def test_pending_sync(person, monkeypatch, bucket, sources, visible):
     assert len(client.get('/v1/action-items/pending-sync').json()[bucket]) == visible
 
 
-@CASES
+# Notes generation requires every cited source, even when the task itself remains listed.
+@pytest.mark.parametrize(('sources', 'visible'), [('a', False), ('ab', False), ('', True)])
 @pytest.mark.parametrize('path', ['vector', 'lexical', 'throttled'])
 def test_notes_context(person, monkeypatch, path, sources, visible):
     _, user, uid = person

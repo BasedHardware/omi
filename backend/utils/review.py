@@ -1,8 +1,10 @@
 """Unified Review orchestration; source lifecycles retain their existing owners."""
 
-from database import conversation_markers
+from database import conversation_markers, conversation_sources
 from utils.action_item_visibility import task_sources, task_visible
-from utils.conversations.layer import read_product as read_product_conversation
+from utils.conversations import generation_disclosure
+from utils.conversations.layer import read_live_product
+from models.agent_refs import base_ref
 from datetime import datetime, timedelta, timezone
 from typing import Sequence
 
@@ -64,9 +66,19 @@ def rank_review_items(items: Sequence[ReviewItem | ReviewItemV2], remaining: int
     return sorted(items, key=lambda item: (-value(item), item.created_at, item.item_id))[: min(3, max(0, remaining))]
 
 
+def _review_conversation(uid, cid):
+    if not conversation_markers.valid_marker_id(cid):
+        return None
+    row = read_live_product(conversations.get_conversation, uid, cid, include_transcript_decode_status=True)
+    if not row or not conversations.is_visible_conversation(row):
+        return None
+    row.setdefault('id', cid)
+    return row if generation_disclosure.whole(uid, row) else None
+
+
 def _speaker_item(uid: str, prompt: SpeakerTagPrompt) -> ReviewItem | None:
-    conversation = read_product_conversation(conversations.get_conversation, uid, prompt.conversation_id)
-    if not conversation or not conversations.is_visible_conversation(conversation):
+    conversation = _review_conversation(uid, prompt.conversation_id)
+    if not conversation:
         return None
     segments = conversation.get('transcript_segments') or []
     target = set(prompt.segment_ids)
@@ -115,8 +127,8 @@ def _task_item(uid: str, candidate) -> ReviewItem:
     for ref in candidate.evidence_refs:
         if ref.kind.value != 'conversation':
             continue
-        conversation = read_product_conversation(conversations.get_conversation, uid, ref.id)
-        if not conversation or not conversations.is_visible_conversation(conversation):
+        conversation = _review_conversation(uid, ref.id)
+        if not conversation:
             continue
         segments = conversation.get('transcript_segments') or []
         segment = next((s for s in segments if s.get('id') in (ref.transcript_segment_ids or [])), None)
@@ -180,10 +192,16 @@ def _sources(uid: str, *, status=None) -> list[tuple[ReviewItem | ReviewItemV2, 
         removed, unchecked = conversation_markers.list_visibility(
             uid, (key for _, _, group in eligible for key in group), merged=merged
         )
+        remaining = {key for _, _, group in eligible for key in group} - removed - unchecked
+        try:
+            withheld = conversation_sources.withheld_sources(uid, remaining)
+        except conversation_markers.ConversationMarkersUnavailable:
+            unchecked.update(remaining)
+            withheld = set()
         if unchecked and status is not None:
             status['incomplete'] = True
         for candidate, source, group in eligible:
-            if unchecked.isdisjoint(group) and task_visible(source, removed, merged):
+            if unchecked.isdisjoint(group) and withheld.isdisjoint(group) and task_visible(source, removed, merged):
                 if not removed.isdisjoint(group):
                     refs = [ref for ref in candidate.evidence_refs if ref.id not in removed]
                     candidate = candidate.model_copy(update={'evidence_refs': refs})
@@ -209,11 +227,15 @@ def get_items(uid: str, *, include_agent_proposals: bool = False):
         for item, source, version in _sources(uid, status=status):
             if item.kind == 'agent_proposal' and not include_agent_proposals:
                 continue
-            item = enrich_spelling(
-                item,
-                source,
-                load_conversation=lambda key: read_product_conversation(conversations.get_conversation, uid, key),
-            )
+            ref = base_ref(item.source_ref or '')
+            if item.spelling and ref.startswith('conversations/'):
+                current = _review_conversation(uid, ref.partition('/')[2])
+                if not current:
+                    continue
+                # A queued context can contain lines withdrawn since it was offered.
+                item = enrich_spelling(item, {**source, 'records': {ref: current}}, overwrite=True)
+                if not item.spelling or not item.spelling.context:
+                    continue
             if store.offer_item(uid, item, source, version):
                 eligible.append(item)
     ranked = rank_review_items(eligible, remaining)

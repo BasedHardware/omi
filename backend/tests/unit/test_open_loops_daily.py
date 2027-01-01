@@ -777,7 +777,7 @@ def test_task_age_uses_the_same_local_calendar_as_the_review(pass_env, tz, creat
     assert payload['open_tasks'][0]['age_days'] == age
 
 
-def test_open_tasks_fill_the_prompt_with_visible_ones(monkeypatch):
+def test_open_tasks_fill_the_prompt_with_visible_ones(monkeypatch, intact_conversation_sources):
     cap = daily.store.OPEN_TASKS_PROMPT_CAP
     tasks = [
         {

@@ -11,6 +11,8 @@ from typing import Annotated, Optional, List
 from datetime import datetime, timezone
 
 import database.action_items as action_items_db
+from utils.conversations import search_disclosure
+from utils.conversations.retry_unreadable import retry_if_unreadable
 from utils.action_item_visibility import (
     MARKER_RESERVE_SECONDS,
     TASK_SOURCE_FIELDS,
@@ -1009,6 +1011,10 @@ def _require_action_item_conversation(uid: str, conversation_id: str) -> None:
         raise HTTPException(status_code=404, detail="Conversation not found")
     if conversation.get('is_locked', False):
         raise HTTPException(status_code=402, detail="A paid plan is required to access this conversation.")
+
+    with retry_if_unreadable('card_sources'):
+        if not search_disclosure.whole(uid, conversation_id, conversation, require_sources=True):
+            raise HTTPException(status_code=404, detail="Conversation not found")
 
 
 @router.get(

@@ -32,7 +32,6 @@ PATHS = ['/v1/dev/user/conversations', '/v1/dev/user/memories', '/v1/dev/user/ac
 
 @pytest.fixture
 def routes(monkeypatch):
-    monkeypatch.setattr(cache, 'has_markers', lambda uid, **kwargs: False)
     monkeypatch.setattr(developer, 'has_markers', lambda uid, **kwargs: False)
     monkeypatch.setattr(media_disclosure, 'visible_cards', lambda uid, rows, **kwargs: rows)
     # Legacy cache contract; the transcription gate has independent time-dependent responses.
@@ -738,11 +737,10 @@ def test_warm_cache_rechecks_sources_before_returning_a_page(routes, monkeypatch
     ]
     assert client.get(path).json()[0]['id'] == 'synthetic'
     assert client.get(path).json()[0]['id'] == 'synthetic'
-    # Only an empty conversation page can be served without reading the sources again.
-    reads = 2 if origin == 'cards' else 1
+    # Only an empty conversation or memory page can be served without reading the sources again.
+    reads = 2
     assert getattr(calls, origin).call_count == reads
     state.rows = []
-    monkeypatch.setattr(cache, 'has_markers', lambda uid, **kwargs: True)
     monkeypatch.setattr(developer, 'has_markers', lambda uid, **kwargs: True)
     assert client.get(path).json() == []
     assert getattr(calls, origin).call_count == reads + 1
@@ -751,13 +749,13 @@ def test_warm_cache_rechecks_sources_before_returning_a_page(routes, monkeypatch
 def test_developer_item_omits_a_marked_conversation(routes, monkeypatch):
     client, *_ = routes
     monkeypatch.setattr(
-        developer.conversations_db, 'get_conversation', lambda *args: {'id': 'hidden', 'deleted': False}
+        developer.conversations_db, 'get_conversation', lambda *args, **kwargs: {'id': 'hidden', 'deleted': False}
     )
     monkeypatch.setattr(media_disclosure, 'visible_cards', lambda uid, rows, **kwargs: [])
     assert client.get('/v1/dev/user/conversations/hidden').status_code == 404
 
 
-def test_cached_developer_tasks_recheck_every_source(routes, monkeypatch):
+def test_cached_developer_tasks_recheck_every_source(routes, monkeypatch, intact_conversation_sources):
     client, state, calls, _ = routes
     state.rows = [
         {

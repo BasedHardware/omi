@@ -4,6 +4,8 @@ import json
 import re
 from typing import Any, Collection, Iterable, Iterator, Mapping
 
+from database.conversation_disclosure import withdrawn
+
 Row = Mapping[str, Any]
 
 HIDDEN = '$source_hidden'
@@ -96,11 +98,11 @@ class ExportSources:
         cid, target, claims = row.get('id'), row.get('sync_merged_into'), row.get('claims')
         if not isinstance(cid, str):
             return
-        if row.get('v3_audio_erased') or row.get('v3_audio_purge_pending'):
+        if withdrawn(row):
             self._removed.add(cid)
         elif row.get('deleted') and isinstance(target, str):
             self._merged[cid] = target
-        if row.get('deleted_spans'):
+        if row.get('deleted_spans') or row.get('send_blocked_spans'):
             self._cut.add(cid)
         for claim in claims if isinstance(claims, list) else ():
             if isinstance(claim, Mapping) and isinstance(claimant := claim.get('conversation_id'), str):

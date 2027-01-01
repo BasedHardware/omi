@@ -113,6 +113,8 @@ async def _deliver(
             logger.warning('batch realtime app lookup failed type=%s', type(exc).__name__)
     if not has_dev_webhook and not has_realtime_app:
         return _record(BatchRealtimeWebhookOutcome.SKIPPED_NO_CONSUMER)
+    if not conversation_id:
+        return _record(BatchRealtimeWebhookOutcome.SKIPPED_EMPTY)
     if not await run_blocking(db_executor, try_claim_batch_realtime_webhook_delivery, segment_id, part_index):
         return _record(BatchRealtimeWebhookOutcome.SKIPPED_DEDUPE)
     _record(BatchRealtimeWebhookOutcome.DISPATCHED)
@@ -132,7 +134,12 @@ async def _deliver(
             )
         )
     if has_dev_webhook:
-        calls.append(run('webhook', realtime_transcript_webhook(uid, segments, client_kind=client_kind)))
+        calls.append(
+            run(
+                'webhook',
+                realtime_transcript_webhook(uid, segments, client_kind=client_kind, conversation_id=conversation_id),
+            )
+        )
     await asyncio.gather(*calls)
     return 'dispatched'
 

@@ -28,6 +28,7 @@ def cards(
     budget: ListReadBudget | None = None,
     firestore_client: Any = None,
     checked: bool = True,
+    preserve_owner_title: bool = False,
     allow_all_unreadable: bool = False,
     require_sources: bool = False,
     listed_sources: dict | None = None,
@@ -49,7 +50,8 @@ def cards(
                 view
                 for row in rows
                 if media_disclosure.is_visible(uid, row.get('id'), row, marked=False, anchors=anchors)
-                and (view := single(uid, row, budget=budget)) is not None
+                and (view := row if preserve_owner_title and row.get('is_locked') else single(uid, row, budget=budget))
+                is not None
             ]
         views = media_disclosure.visible_cards(
             uid,

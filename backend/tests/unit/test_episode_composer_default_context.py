@@ -50,9 +50,12 @@ def store():
     def snapshot(key, data):
         return DocumentSnapshot(client.document(key), data, data is not None, None, None, None)
 
-    def get_all(refs, *, field_paths, retry, timeout):
+    def get_all(refs, *, field_paths=None, retry, timeout):
         assert retry is FIRESTORE_NO_RETRY and 0 < timeout <= 8
-        assert field_paths == ['id', 'kept_by_merge', 'sync_merged_into']
+        if all(ref.parent.id == 'conversations' for ref in refs):
+            assert field_paths is None
+        else:
+            assert field_paths == ['id', 'kept_by_merge', 'sync_merged_into']
         return [snapshot(ref.path, rows.get(ref.path)) for ref in refs]
 
     client.get_all = get_all
@@ -583,3 +586,15 @@ def test_prior_deadline_reserves_actions_time(monkeypatch):
     sections = context.collect(UID, MEMBERS, context.ReadBudget(time.monotonic() + 2), sources=fake)
     assert 0.9 <= seen[0] <= 1.0
     assert context.HEADINGS[3] in sections
+
+
+@pytest.mark.parametrize('field', ['is_locked', 'v3_text_erased', 'send_blocked_spans'])
+def test_hidden_prior_cannot_supply_notes_or_linked_action_text(store, monkeypatch, field):
+    client, rows, _ = store
+    populate(rows)
+    monkeypatch.setattr(sources, 'get_firestore_client', lambda: client)
+    rows[path('conversations', 'previous')][field] = [{'start': 0, 'end': 1}] if field == 'send_blocked_spans' else True
+    block = context.render(context.collect(UID, MEMBERS, budget(), sources=sources))
+    assert 'Avery proposed native plants.' not in block
+    assert 'Send the plan' not in block and 'planting costs' not in block
+    assert 'calendar entry' in block

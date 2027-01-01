@@ -488,7 +488,7 @@ def test_refused_counter_collapses_unknown_labels_to_a_closed_set():
     assert ('other', 'other') in keys
 
 
-def test_list_rechecks_sources_before_etag_and_filters_on_cache_miss(fake_redis):
+def test_list_rechecks_sources_before_etag_and_filters_on_cache_miss(fake_redis, intact_conversation_sources):
     rows = [dict(_item('linked'), conversation_id='removed'), _item('own')]
     response = _Response()
     with (
@@ -522,7 +522,7 @@ def test_list_rechecks_sources_before_etag_and_filters_on_cache_miss(fake_redis)
             assert isinstance(call.kwargs['budget'], _Budget)
 
 
-def test_cached_page_rechecks_every_source(fake_redis):
+def test_cached_page_rechecks_every_source(fake_redis, intact_conversation_sources):
     task = dict(_item('accepted'), provenance=[{'kind': 'conversation', 'scope': 'canonical', 'id': 'source'}])
     with (
         patch.object(action_items_router.action_items_db, 'get_action_items', return_value=[task]) as query,

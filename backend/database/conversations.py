@@ -69,6 +69,7 @@ from models.client_processing import PROJECTION_FAMILY_FIELDS
 from models.finalization_owner import REFUSAL as FINALIZATION_OWNER_REFUSAL, python_owns_finalization
 from models.finalization_owner import HandedBackNotes, NotesHandbackUnavailable, current_handback
 from models.conversation_enums import ConversationStatus
+from database.conversation_disclosure import WITHDRAWAL_FIELDS, withdrawn
 from models.pre_pairing_quarantine import PAIRING_READ_FIELDS, is_pre_pairing_quarantined
 from utils.conversations.media_disclosure import PAIRING_FIELDS, pairing_allows, read_card
 from models.conversation_photo import ConversationPhoto
@@ -3050,8 +3051,7 @@ def get_public_shared_conversation_bounded(
                 'claims',
                 'deleted_spans',
                 'send_blocked_spans',
-                'v3_audio_erased',
-                'v3_audio_purge_pending',
+                *WITHDRAWAL_FIELDS,
                 'v3_derived',
                 'record_lane_owner',
                 'sync_content_revision',
@@ -3377,6 +3377,8 @@ def get_conversations_without_photos(
                 'user_corrections_compressed',
                 'deleted',
                 'recording',
+                *WITHDRAWAL_FIELDS,
+                *PAIRING_FIELDS,
                 'claims',
                 'deleted_spans',
                 'send_blocked_spans',
@@ -3994,7 +3996,7 @@ def iter_all_conversations(
             row = doc.to_dict() or {}
             if on_read is not None:
                 metadata = {**row, 'id': doc.id}
-                if doc.id in deleted:
+                if doc.id in deleted or withdrawn(row):
                     on_read({**metadata, 'deleted': True})
                     continue
                 on_read(metadata)

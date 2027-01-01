@@ -136,6 +136,34 @@ def stored_row(uid: str, conversation_id: str) -> dict[str, Any] | None:
     return row
 
 
+def transcript_current(uid: str, conversation_id: str, segments: list[dict]) -> bool:
+    """A queued transcript can outlive its source or a particular version of a line."""
+    if not conversation_id or '/' in conversation_id:
+        return False
+    with ask_again_if_unread():
+        row = stored_row(uid, conversation_id)
+        if (
+            not row
+            or row.get('is_locked')
+            or row.get('id', conversation_id) != conversation_id
+            or row.get('owner_uid', uid) != uid
+            or row.get('sync_merged_into')
+            or row.get('v3_claims_transferred_to')
+        ):
+            return False
+        row.setdefault('id', conversation_id)
+        cards = visible_cards(uid, [row], for_search=True, require_sources=True, budget=read_budget())
+        if not cards or cards[0] is not row:
+            return False
+
+        def signature(line):
+            location = line.get('id') or (line.get('start'), line.get('end'))
+            return location, line.get('text'), line.get('original_text')
+
+        current = {signature(line) for line in row.get('transcript_segments') or []}
+        return all(signature(line) in current for line in segments)
+
+
 def as_sent(
     uid: str, conversation: Conversation, *, still_owed: Callable[[dict[str, Any]], bool] | None = None
 ) -> Conversation | None:

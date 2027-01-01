@@ -4,7 +4,7 @@ from typing import Any
 
 from fastapi import HTTPException
 
-from database import conversation_markers
+from database import conversation_markers, conversation_sources
 from utils.other.list_budget import ListReadBudget
 
 # Leave one marker RPC window after even a slow full-history scan.
@@ -75,7 +75,16 @@ def visible_action_items(
         removed = exc.deleted
     except conversation_markers.ConversationMarkersUnavailable as exc:
         raise HTTPException(status_code=503, detail='Action items temporarily unavailable') from exc
-    return [row for row, group in zip(rows, groups) if invalid.isdisjoint(group) and task_visible(row, removed, merged)]
+    remaining = {key for group in groups[: len(rows)] for key in group} - invalid - removed
+    try:
+        withheld = conversation_sources.withheld_sources(uid, remaining, client=client, budget=budget)
+    except conversation_markers.ConversationMarkersUnavailable as exc:
+        raise HTTPException(status_code=503, detail='Action items temporarily unavailable') from exc
+    return [
+        row
+        for row, group in zip(rows, groups)
+        if invalid.isdisjoint(group) and withheld.isdisjoint(group) and task_visible(row, removed, merged)
+    ]
 
 
 def task_visible(row, removed, merged):
@@ -95,8 +104,15 @@ def visible_projection(uid, rows, events, *, client=None):
         merged=merged,
     )
 
+    remaining = {key for row in [*rows, *event_rows] for key in task_sources(row)} - removed - unchecked
+    try:
+        withheld = conversation_sources.withheld_sources(uid, remaining, client=client)
+    except conversation_markers.ConversationMarkersUnavailable:
+        unchecked.update(remaining)
+        withheld = set()
+
     def visible(row):
-        return unchecked.isdisjoint(task_sources(row)) and task_visible(row, removed, merged)
+        return (unchecked | withheld).isdisjoint(task_sources(row)) and task_visible(row, removed, merged)
 
     return (
         [row for row in rows if visible(row)],

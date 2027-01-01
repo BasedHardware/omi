@@ -6,7 +6,10 @@ Single-field range/equality queries use existing automatic indexes.
 
 from __future__ import annotations
 
-from database import conversation_markers
+from database import conversation_markers, conversation_sources
+from database.mcp_read_queries import MCP_DELETION_RULE_FIELD_PATHS
+from utils.conversations import generation_disclosure
+from utils.other.list_budget import ListReadBudget
 from utils.action_item_visibility import task_sources, task_visible
 import json
 import re
@@ -147,7 +150,10 @@ def prior(
                 'manual_speaker_assignments',
                 'manual_speaker_assignments_compressed',
                 'deleted',
-                'is_deleted',
+                *MCP_DELETION_RULE_FIELD_PATHS,
+                'is_locked',
+                'recording',
+                'processing_deferred',
                 'deleted_at',
                 'discarded',
                 'status',
@@ -203,7 +209,17 @@ def prior(
     )
     budget.check()
     for row, shared, keys in matches:
-        if not removed.isdisjoint(keys):
+        # This projection deliberately has no transcript. Do not infer a
+        # complete view when verifying it would require the missing lines.
+        if (
+            not removed.isdisjoint(keys)
+            or row.get('v3_recording_ids')
+            or row.get('claims')
+            or row.get('has_sync_speech')
+            or row.get('sync_content_revision')
+            or row.get('sync_live_target') is False
+            or not generation_disclosure.whole(uid, row, client=firestore_client)
+        ):
             continue
         at = utc(row.get('started_at'))
         structured = row.get('structured') or {}
@@ -283,8 +299,8 @@ def actions(
         # window supplies best-effort name matches after exact linked queries.
         for row in _query(root.collection('action_items').order_by('created_at', direction='DESCENDING'), 2, budget):
             candidates.setdefault(row['id'], row)
-    # Keep one read for the visibility probe even with full candidate windows.
-    loop_limit = min(8, max(1, budget.maximum - budget.reads - 1))
+    # Leave room for both the marker probe and the source check.
+    loop_limit = min(8, max(1, budget.maximum - budget.reads - 2))
     loops = []
     for raw in _query(
         root.collection('open_loops')
@@ -308,6 +324,25 @@ def actions(
         if sources
         else set()
     )
+    remaining = set(sources) - removed
+    withheld = set()
+    if remaining:
+        available = budget.maximum - budget.reads
+        if available < len(remaining):
+            withheld = remaining
+        else:
+            authority = ListReadBudget(
+                deadline_monotonic=min(budget.deadline, budget.section_deadline or budget.deadline),
+                max_documents=available,
+                strict_documents=True,
+            )
+            try:
+                withheld = conversation_sources.withheld_sources(
+                    uid, remaining, client=firestore_client, budget=authority
+                )
+            finally:
+                if authority.docs_scanned:
+                    budget.reserve(authority.docs_scanned)
     for row in candidates.values():
         if (
             live(row)
@@ -315,6 +350,7 @@ def actions(
             and row.get('account_generation', 0) == generation
             and row.get('status') not in {'completed', 'cancelled', 'done'}
             and related(row)
+            and withheld.isdisjoint(task_sources(row))
             and task_visible(row, removed, merged)
         ):
             result.append(
@@ -324,6 +360,7 @@ def actions(
                     'due': text(row.get('due_at'), 60),
                 }
             )
+    removed.update(withheld)
     for raw, row in loops:
         if removed.isdisjoint(row.get('source_conversation_ids') or []) and removed.isdisjoint(task_sources(row)):
             result.append(

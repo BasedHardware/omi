@@ -13,7 +13,7 @@ from tests.unit.test_staged_tasks_review_controls import _candidate
 
 
 @pytest.fixture
-def suggestion(monkeypatch):
+def suggestion(monkeypatch, intact_conversation_sources):
     """One pending suggestion, and nothing else to review."""
     candidate = _candidate('t')
     monkeypatch.setattr(review.speakers, 'get_prompts', lambda uid: SimpleNamespace(prompts=[]))

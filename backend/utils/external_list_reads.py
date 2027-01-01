@@ -19,7 +19,7 @@ from pydantic import ValidationError
 from starlette.exceptions import HTTPException
 
 from database import redis_db, action_item_versions
-from database.conversation_markers import ConversationMarkersUnavailable, MarkerReadUnavailable, has_markers
+from database.conversation_markers import MarkerReadUnavailable
 from utils import external_polling_cache as polling_cache
 from utils.encryption import derive_key
 from utils.executors import db_executor, submit_with_context
@@ -442,12 +442,8 @@ def cached_external_list(
         max_documents=budget.max_documents if budget is not None else None,
     )
     if cached is not None and request.url.path in {'/v1/dev/user/memories', '/v1/mcp/memories'}:
-        # The released wire models omit evidence. Re-read the source if this owner
-        # has any markers or if absence cannot be confirmed.
-        try:
-            if bytes(cached.body) != b'[]' and has_markers(context.uid, budget=budget):
-                return None
-        except ConversationMarkersUnavailable:
+        # A cut or lock can precede a marker. The wire model lacks the source references.
+        if bytes(cached.body) != b'[]':
             return None
     return cached
 

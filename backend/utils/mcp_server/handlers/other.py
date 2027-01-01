@@ -23,6 +23,7 @@ from utils.memory.product_authorization import (
     ProductAuthorizationContext,
     authorize_memory_external_default_memory_read,
 )
+from utils.conversations import recap_cards
 from utils.mcp_data import clean_chat_message, clean_person, clean_screen_activity_row
 from utils.mcp_memories import parse_mcp_bool, parse_mcp_int
 from utils.daily_summary_read_contract import redact_daily_summary_memories_dict, summary_read_payload
@@ -210,7 +211,24 @@ def get_people(
     arguments: Dict[str, Any],
     auth_context: Optional[ProductAuthorizationContext] = None,
 ) -> Dict[str, Any]:
-    return {"people": [clean_person(p) for p in users_db.get_people(uid)]}
+    people = list(users_db.get_people(uid))
+
+    # A single teaching receipt cannot authorize a list of unrelated older samples.
+    def source(person):
+        receipt = person.get('speech_sample_source')
+        samples = person.get('speech_sample_transcripts')
+        if isinstance(receipt, dict) and isinstance(samples, list) and len(samples) == 1:
+            cid = receipt.get('conversation_id')
+            if isinstance(cid, str) and cid and '/' not in cid:
+                return cid
+        return None
+
+    ids = {cid for person in people if (cid := source(person))}
+    try:
+        whole = recap_cards.whole_ids(uid, sorted(ids), lambda row: not row.get('is_locked'))
+    except ConversationMarkersUnavailable as exc:
+        raise ToolExecutionError('People temporarily unavailable.', code=-32009, http_status=503) from exc
+    return {"people": [clean_person(person, allow_sample=source(person) in whole) for person in people]}
 
 
 def _required_person_id(arguments: Dict[str, Any]) -> str:

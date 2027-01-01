@@ -475,7 +475,7 @@ def test_memory_sources_are_checked_even_when_the_last_evidence_is_current():
     rows = [mixed, unrelated, {'conversation_id': 'hidden'}, {'id': 'unlinked'}]
     assert visible_records('owner', rows, client=store) == [unrelated, {'id': 'unlinked'}]
     assert visible_records('other', rows, client=store) == rows
-    assert store.batch_gets == 2
+    assert store.batch_gets == 3
 
 
 @pytest.mark.parametrize('mode', ['keyset', 'offset', 'ingest'])
@@ -557,7 +557,7 @@ def test_memory_page_checks_only_the_prefix_that_fits_after_hydration(monkeypatc
         result = service.read_page('owner', limit=20, request_budget=allowance)
         assert result.truncated and result.next_cursor is None
         page = result.memories
-    assert [memory.id for memory in page] == [f'h-{i}' for i in range(1, 10)]
+    assert [memory.id for memory in page] == [f'h-{i}' for i in range(1, 5)]
     assert allowance.truncated and store.physical <= allowance.docs_scanned <= allowance_size
 
 

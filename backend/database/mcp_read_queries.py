@@ -1,5 +1,6 @@
 """Owned MCP card projections and query/index contracts."""
 
+from database.conversation_disclosure import WITHDRAWAL_FIELDS
 from database.firestore_query_types import FirestoreIndexField, FirestoreQueryFilter, FirestoreQuerySpec
 
 
@@ -25,8 +26,7 @@ MCP_DELETION_RULE_FIELD_PATHS = (
     # record_lane_owner is a gated presentation input and must survive until the status is projected.
     'external_data.merge_metadata',
     'merge_target_job_id',
-    'v3_audio_erased',
-    'v3_audio_purge_pending',
+    *WITHDRAWAL_FIELDS,
     'v3_derived',
     'capture_time_trust',
     'manual_end',

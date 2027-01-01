@@ -59,7 +59,7 @@ from models.transcript_segment import transcript_segment_for_client
 from models.conversation_enums import ConversationSource
 from utils.conversations import history_gate, search_disclosure
 from utils.conversations.factory import deserialize_conversations
-from utils.conversations.outgoing import as_sent
+from utils.conversations.outgoing import as_sent, transcript_current
 from utils.conversations.render import conversations_to_string
 from utils.conversations.search import keyword_search_conversation_ids
 from utils.apps import get_available_apps
@@ -1007,6 +1007,12 @@ async def _async_trigger_realtime_integrations(
                     if not await ownership.begin(webhook_effect):
                         return
                 await check_delivery(uid, event_type='app_transcript', fresh=False)
+                if conversation_id is not None and segments:
+                    try:
+                        if not await run_blocking(db_executor, transcript_current, uid, conversation_id, segments):
+                            raise DeliveryBlocked()
+                    except ConversationMarkersUnavailable as exc:
+                        raise DeliveryCheckUnavailable() from exc
                 response = await client.post(
                     pinned_url,
                     json=payload,

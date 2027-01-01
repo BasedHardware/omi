@@ -5,7 +5,8 @@ Organization already fits knowledge_nodes.node_type (an unrestricted string),
 so no migration is needed. Summaries are a derived dream cache only.
 """
 
-from utils.conversations import history_gate
+from utils.conversations import generation_disclosure, history_gate
+from database.mcp_read_queries import MCP_DELETION_RULE_FIELD_PATHS
 from utils.conversations.layer import read_product as read_product_conversation
 import logging
 from collections.abc import Set as AbstractSet
@@ -231,9 +232,10 @@ def _facts(
     missing_conversations = sorted(conversation_ids - conversation_cache.keys())[:MAX_FACT_LOOKUP_IDS]
     if missing_conversations:
         for conversation in conversations.get_mcp_conversations_by_id(
-            uid, missing_conversations, include_transcript=False, firestore_client=store.client()
+            uid, missing_conversations, include_transcript=True, firestore_client=store.client()
         ):
-            conversation_cache[conversation['id']] = conversation
+            if generation_disclosure.whole(uid, conversation, client=store.client()):
+                conversation_cache[conversation['id']] = conversation
 
     facts, decisions, visible_conversation_ids = [], [], set()
     for memory_id in bounded_ids:
@@ -286,6 +288,8 @@ def _entity_page_conversation_page(uid: str) -> tuple[dict[str, dict], set[str]]
     Also return the ids the page withholds, so no later lookup adds them again.
     """
     fields = [
+        *MCP_DELETION_RULE_FIELD_PATHS,
+        'is_locked',
         'id',
         'recording',
         'created_at',
@@ -326,7 +330,11 @@ def _entity_page_conversation_page(uid: str) -> tuple[dict[str, dict], set[str]]
         if conversations.is_visible_conversation(conversation):
             result[snapshot.id] = conversation
     removed = conversation_markers.deleted_ids(uid, [key for cid in result for key in ids[cid]], client=store.client())
-    kept = {cid: conversation for cid, conversation in result.items() if removed.isdisjoint(ids[cid])}
+    kept = {
+        cid: conversation
+        for cid, conversation in result.items()
+        if removed.isdisjoint(ids[cid]) and generation_disclosure.whole(uid, conversation, client=store.client())
+    }
     for cid in result.keys() - kept.keys():
         withheld |= ids[cid]
     # A stored id can also be the document id of another conversation that still exists.
@@ -376,6 +384,7 @@ def conversation_entities(uid: str, conversation_id: str, *, budget: ListReadBud
             not conversation
             or not conversations.is_visible_conversation(conversation)
             or conversation_markers.deleted_ids(uid, ids, client=store.client())
+            or not generation_disclosure.whole(uid, conversation, client=store.client(), raise_on_unavailable=True)
         ):
             raise store.ReviewNotFound('Conversation not found')
     history_gate.require_readable(uid, conversation)
@@ -522,9 +531,10 @@ def get_entity_page(uid: str, entity_id: str, *, budget: ListReadBudget | None =
             missing_conversations = sorted(conversation_ids - conversation_cache.keys())[:100]
             if missing_conversations:
                 for conversation in conversations.get_mcp_conversations_by_id(
-                    uid, missing_conversations, include_transcript=False, firestore_client=store.client()
+                    uid, missing_conversations, include_transcript=True, firestore_client=store.client()
                 ):
-                    conversation_cache[conversation['id']] = conversation
+                    if generation_disclosure.whole(uid, conversation, client=store.client()):
+                        conversation_cache[conversation['id']] = conversation
             recent = []
             for cid in sorted(conversation_ids)[:100]:
                 conversation = conversation_cache.get(cid)

@@ -31,7 +31,7 @@ from models.conversation import Conversation
 from models.transcript_segment import transcript_segment_for_client
 from models.users import WebhookType, webhook_url_from_setting
 from utils import voice_inbox
-from utils.conversations.outgoing import as_sent, ask_again_if_unread
+from utils.conversations.outgoing import as_sent, ask_again_if_unread, transcript_current
 from utils.conversations.render import populate_speaker_names, populate_folder_names
 from utils.conversations.render import conversation_to_dict, redact_conversation_for_integration
 from utils.executors import db_executor, run_blocking
@@ -619,7 +619,9 @@ async def day_summary_webhook(uid, summary: str, summary_json: Optional[dict] = 
         return
 
 
-async def realtime_transcript_webhook(uid, segments: List[dict], *, client_kind: ClientKind = 'unknown'):
+async def realtime_transcript_webhook(
+    uid, segments: List[dict], *, client_kind: ClientKind = 'unknown', conversation_id: Optional[str] = None
+):
     logger.debug(f"realtime_transcript_webhook {uid}")
     toggled = await run_blocking(db_executor, user_webhook_status_db, uid, WebhookType.realtime_transcript)
 
@@ -636,11 +638,17 @@ async def realtime_transcript_webhook(uid, segments: List[dict], *, client_kind:
                 f'realtime_transcript_webhook: circuit breaker open for {_redact_webhook_url(webhook_url)[:80]}'
             )
             return
+
+        def payload():
+            if conversation_id is not None and not transcript_current(uid, conversation_id, segments):
+                raise _SourceRemoved()
+            return {'segments': [transcript_segment_for_client(s) for s in segments], 'session_id': uid}
+
         try:
             response = await _post_dev_webhook(
                 'realtime_transcript_webhook',
                 webhook_url,
-                json={'segments': [transcript_segment_for_client(s) for s in segments], 'session_id': uid},
+                **({'build_json': payload} if conversation_id is not None else {'json': payload()}),
                 headers={'Content-Type': 'application/json'},
                 dlq_uid=uid,
                 live=True,

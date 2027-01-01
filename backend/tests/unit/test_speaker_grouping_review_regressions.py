@@ -292,6 +292,7 @@ def test_public_raw_dictionary_projections_remove_all_internal_fields(level):
 @pytest.mark.asyncio
 @pytest.mark.parametrize('level', ['standard', 'enhanced'])
 async def test_actual_app_and_developer_webhook_payloads_are_public(monkeypatch, level):
+    monkeypatch.setattr(apps, 'transcript_current', lambda *_: True)
     monkeypatch.setattr(apps, 'as_sent', lambda uid, conversation, **_: conversation)
     monkeypatch.setattr(webhooks, 'as_sent', lambda uid, conversation, **_: conversation)
     c = internal_conversation(level)

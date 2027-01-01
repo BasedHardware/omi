@@ -841,7 +841,7 @@ def _action_item(item_id='a1', desc='Email Bob', completed=False, deleted=False,
 
 class TestActionItems:
     @pytest.fixture(autouse=True)
-    def _live_sources(self, monkeypatch):
+    def _live_sources(self, monkeypatch, intact_conversation_sources):
         monkeypatch.setattr(conversation_markers, 'deleted_ids', lambda uid, ids, **kw: set())
 
     @patch('utils.mcp_server.handlers.action_items.action_items_db')
@@ -933,7 +933,7 @@ class TestPeople:
         assert result[0]['name'] == 'Bob'
         assert 'speech_samples' not in result[0]
         assert 'speaker_embedding' not in result[0]
-        assert result[0]['speech_sample_transcripts'] == ['hello there', 'how are you']
+        assert result[0]['speech_sample_transcripts'] == []
 
     @patch('utils.mcp_server.handlers.other.users_db')
     def test_tool(self, mock_db):

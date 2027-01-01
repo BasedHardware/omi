@@ -71,7 +71,8 @@ def checkable_memory_prefix(page: List[MemoryDB], budget: Optional[ListReadBudge
         ids.update(key for key in memory_conversation_ids(memory) if isinstance(key, str) and key)
         # deleted_ids can also probe before point reads when documents remain.
         probe = len(ids) >= 10 and budget.remaining_documents > len(ids)
-        if len(ids) + int(probe) > available:
+        # A marker miss still requires checking the current source for cuts and locks.
+        if 2 * len(ids) + int(probe) > available:
             budget.mark_partial()
             return page[:index]
     return page

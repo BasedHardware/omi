@@ -294,6 +294,7 @@ def integration_harness() -> Iterator[SimpleNamespace]:
             'utils.app_integrations',
             str(BACKEND_DIR / 'utils' / 'app_integrations.py'),
         )
+        app_integrations.transcript_current = lambda *_: True
         yield SimpleNamespace(
             app=app_integrations,
             usage=usage_tracker,

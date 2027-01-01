@@ -496,3 +496,11 @@ def no_deletion_markers(monkeypatch):
     from database import conversation_markers
 
     monkeypatch.setattr(conversation_markers, 'deleted_ids', lambda uid, ids, **kwargs: set())
+
+
+@pytest.fixture
+def intact_conversation_sources(monkeypatch):
+    """Isolate the marker, pagination and cache tests from independent speech checks."""
+    from database import conversation_sources
+
+    monkeypatch.setattr(conversation_sources, 'withheld_sources', lambda uid, ids, **kwargs: set())
