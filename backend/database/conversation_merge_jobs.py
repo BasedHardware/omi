@@ -154,6 +154,7 @@ def bridge_copy_versions(
                 not donor.get('deleted')
                 or type(revision) is not int
                 or revision <= 0
+                or not bridge_retry.uploads_drained(donor)
                 or not (manual or copied or pending)
                 or snapshot.update_time is None
             ):
@@ -279,6 +280,7 @@ def admit(
             or row.get('deleted')
             or row.get('is_locked')
             or row.get('merge_job_id')
+            or not bridge_retry.uploads_drained(row)
             or unsafe_speech(row)
             or source_has_merge_receipt(row)
             for cid, row in zip(conversation_ids, rows)
@@ -307,7 +309,7 @@ def admit(
                 return None
             if checked is None:
                 return bridge_retry.Retry(bridge_copies, actions)
-        if checked is not None and not checked.matches(bridge_copies, actions):
+        if checked is not None and not checked.matches(bridge_copies, actions, inputs):
             return None
         # Publishing a copy changes its update_time. Claim in a fresh transaction
         # to pin the committed versions, including any concurrent invalidation.
@@ -338,6 +340,7 @@ def admit(
         # Already attached writers may settle, but no reconnect can join a claimed source.
         if enforce_audio:
             job[writers.REVISIONS] = {ref.id: row.get(writers.REVISION, 0) for ref, row in zip(refs, rows)}
+        job[bridge_retry.UPLOAD_PINS] = {cid: row.get(bridge_retry.UPLOAD_REVISION, 0) for cid, row in inputs.items()}
         if retained:
             job[MERGE_PLAN_FIELD] = retained
         if actions:
@@ -359,11 +362,13 @@ def admit(
             except Exception as error:
                 logger.warning('event=conversation_merge outcome=bridge_deferred cause=%s', type(error).__name__)
                 return None
-            job = commit(client.transaction(), job)
+            publication = client.transaction()
+            job = commit(publication, job)
             if isinstance(job, bridge_retry.Retry):
-                # Pin the newly published receipts and require the same versions
-                # for donors which were only inspected.
-                job = commit(client.transaction(), job.after_copy())
+                published = job.after_copy(publication.write_results)
+                if published is None:
+                    return None
+                job = commit(client.transaction(), published)
                 if isinstance(job, bridge_retry.Retry):
                     return None
     except RetainedMergeDeferred:

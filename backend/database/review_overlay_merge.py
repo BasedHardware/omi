@@ -91,6 +91,7 @@ def transfer(
                 source.get('merge_job_id') != merge_job_id
                 or source.get('status') != 'merging'
                 or not listen_audio_writers.unchanged(job, source_id, source)
+                or not bridge_retry.unchanged(job, source_id, source)
             ):
                 raise store.ReviewConflict('Merge source binding changed')
             if source.get('deleted') or source.get('is_locked') or unsafe_speech(source):

@@ -5,6 +5,7 @@ from copy import deepcopy
 from unittest.mock import MagicMock
 
 import pytest
+from google.api_core.exceptions import NotFound
 
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
 from tests.unit.test_sync_capture_continuity import capture
@@ -91,6 +92,33 @@ def test_stale_snapshots_of_survivor_and_donor_cannot_commit(system, monkeypatch
     monkeypatch.setattr(db, 'db', store)
     for old in (old_left, old_right):
         assert not db.persist_processing_result_with_lifecycle('u', old)
+
+
+def test_automatic_bridge_does_not_recreate_vanished_copy_target(system, monkeypatch):
+    from database import sync_bridges
+    from utils.other import storage
+    from utils.sync.assignment_errors import SyncAudioWriterUnavailable
+
+    store, ingest, _, copy = system
+    ingest(0)
+    ingest(4)
+    target = store.collection('users').document('u').collection('conversations').document('chunk-000')
+
+    def disappear(ref, patch):
+        assert ref.path == target.path
+        store.rows.pop(ref.path)
+        raise NotFound('target removed before registration')
+
+    monkeypatch.setattr(type(target), 'update', disappear, raising=False)
+    monkeypatch.setattr(sync_bridges, 'get_firestore_client', lambda: store)
+    monkeypatch.setattr(storage, 'uses_real_gcs_bucket', lambda bucket: True)
+    with pytest.raises(SyncAudioWriterUnavailable) as error:
+        ingest(2)
+    assert isinstance(error.value.__cause__, NotFound)
+    copy.assert_not_called()
+    assert target.path not in store.rows
+    donor = store.rows[('users', 'u', 'conversations', 'chunk-004')]
+    assert donor['deleted'] and not donor.get('sync_bridge_audio_target')
 
 
 def test_cleanup_follows_bridge_that_wins_during_audio_copy(system):

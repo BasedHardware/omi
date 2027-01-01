@@ -34,6 +34,7 @@ from __future__ import annotations
 from copy import copy, deepcopy
 from datetime import datetime, timedelta, timezone
 from threading import RLock
+from types import SimpleNamespace
 from typing import Any
 
 from google.cloud.firestore_v1.base_query import FieldFilter, Or
@@ -650,8 +651,7 @@ class StrictFirestoreDocument:
         snapshot.reference = self
         if data is not None and field_paths and 'sync_bridge_audio_target' in field_paths:
             # Bridge checkpoints can clear and restore identical data between two reads.
-            updates = sum(path == self.path for tx in self._database.transactions for path, _ in tx.updates)
-            snapshot.update_time = datetime(2026, 1, 1, tzinfo=timezone.utc) + timedelta(microseconds=updates)
+            snapshot.update_time = self._database.bridge_version(self.path)
         return snapshot
 
     def create(self, data: dict[str, Any]) -> None:
@@ -1029,7 +1029,12 @@ class StrictFirestoreTransaction:
         self._id = retry_id or b'strict-firestore-transaction'
 
     def _commit(self) -> None:
-        return None
+        # Bridge publication is an update-only transaction. Its version must
+        # identify this write, even if another upload runs before the claim.
+        if self.updates and all(set(patch) == {'sync_bridge_audio_target'} for _, patch in self.updates):
+            self.write_results = [
+                SimpleNamespace(update_time=self._database.bridge_version(path)) for path, _ in self.updates
+            ]
 
     def _rollback(self) -> None:
         return None
@@ -1188,6 +1193,10 @@ class StrictFirestore:
         self.lock = RLock()
         self._allow_reads_after_writes = allow_reads_after_writes
         self.transactions: list[StrictFirestoreTransaction] = []
+
+    def bridge_version(self, key):
+        updates = sum(path == key for tx in self.transactions for path, _ in tx.updates)
+        return datetime(2026, 1, 1, tzinfo=timezone.utc) + timedelta(microseconds=updates)
 
     def collection(self, name: str) -> StrictFirestoreCollection:
         return StrictFirestoreCollection(self, (name,))

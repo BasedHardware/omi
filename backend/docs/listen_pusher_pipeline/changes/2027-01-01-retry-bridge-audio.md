@@ -7,7 +7,8 @@ A missing row, broken redirect, stale cleanup, different destination or uncertai
 
 With cloud sync enabled, the API replays the same strict, idempotent copy as the sync bridge. It performs storage
 I/O outside Firestore transaction retries. Each copy gets a fresh consent check. Publication checks the source revision, redirect,
-tombstones and donor update time before recording the destination. Admission then pins the resulting receipts.
+tombstones and donor update time before recording the destination. The claim checks the donor versions returned
+by that commit and the original survivor revisions. The job carries sync upload revisions through transfer.
 
 With sync off, the API never copies the donor. The verified Listen and Pusher drain is required. Checks include
 active writers, record uploads, unresolved archive intake, all route reservations and every object generation in
@@ -21,10 +22,16 @@ donor with a null audio destination.
 
 Each sync chunk upload attempt or bridge copy to GCS adds one field to the destination's
 `sync_audio_writers` map. Settled uploads, rejected creates and failed bridge copies release their token.
-A partial bridge copy is safe to replay because the donor remains available and the receipt is still missing. These two Firestore writes invalidate an observation even
-if both occur between donor reads. A chunk also increments `sync_audio_upload_revision` on the survivor, so an upload
-that finishes before the transfer check still invalidates the empty result. An uncertain chunk upload leaves its field in place. There is no expiry or automatic
-clear. This avoids taking the account deletion gate while checking storage.
+A partial bridge copy is safe to replay because the donor remains available and the receipt is still missing.
+Registration and settlement each commit one write without invalidating Home. Registration advances
+`sync_audio_upload_revision` for a chunk. Active or completed uploads invalidate earlier observations.
+Registration failures, including a missing row, return to sync for retry before acknowledgement. Neither
+full chunks nor partial slices may write without a token. A missing bridge target stays absent and the
+donor keeps its copy debt. An uncertain chunk upload leaves its token in place with no automatic expiry.
+
+Pusher registers before buffering original PCM in durable outbox mode. Its later batch uploads project
+committed originals. The writer may already have settled by then, but stored originals and reservations
+block an empty proof. Keep the durable outbox enabled for this rollout.
 
 Keep manual merge paused until the Python API, merge workers and sync writers all serve this code and older
 uploads have drained. Keep Go merge workers out of this path. Pause admission again before rolling back.

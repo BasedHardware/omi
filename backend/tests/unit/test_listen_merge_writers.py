@@ -3,13 +3,13 @@
 import asyncio
 import logging
 import threading
-from contextlib import nullcontext
+from contextlib import ExitStack, nullcontext
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
-from google.api_core.exceptions import InvalidArgument, ServiceUnavailable
+from google.api_core.exceptions import InvalidArgument, NotFound, ServiceUnavailable
 from google.cloud import firestore
 
 from config import listen_merge_drain
@@ -49,7 +49,10 @@ from utils.executors import drain_background_tasks, start_background_task
 from utils.conversations import merge_conversations, merge_conversations_job as coordinator, smart_merge
 from utils.pusher_merge_writer import PusherMergeWriter
 from utils.other import audio_outbox, live_audio_hold, storage
-from utils.sync import bridge
+from utils.sync import bridge, merge_audio
+from utils.sync.assignment_errors import SyncAudioWriterUnavailable
+from utils.sync.failure_reason import persistence_failure_fingerprint
+from utils.sync.intake_completion import complete_sync_intake
 from utils.other.live_audio_archive import LiveAudioArchive
 from utils.transcribe_decisions import ConversationLifecycleAction
 
@@ -1146,6 +1149,75 @@ def test_retry_bridge_account_opt_out_wins_over_survivor(pending_bridge, monkeyp
     monkeypatch.setattr(merge_conversations, 'copy_sync_bridge_audio', lambda *a: pytest.fail('account opted out'))
     assert set(world.retry()[jobs.bridge_retry.EMPTY]) == {'donor'}
     assert world.row['sync_bridge_audio_target'] is None
+
+
+@pytest.mark.parametrize('cid', [CID, 'donor'])
+@pytest.mark.parametrize('settle', [False, True])
+def test_upload_after_bridge_publication_blocks_claim(fenced_bridge, monkeypatch, cid, settle):
+    world = fenced_bridge
+    world.source['private_cloud_sync_enabled'] = True
+    monkeypatch.setattr(merge_conversations, '_copy_audio_chunks_for_merge', lambda *a, **kw: [])
+    tx_type = type(world.db.transaction())
+    commit = tx_type._commit
+    arrivals = []
+    uploads = ExitStack()
+
+    def interleave(tx):
+        commit(tx)
+        if any(patch == {'sync_bridge_audio_target': CID} for _, patch in tx.updates):
+            assert world.row['sync_bridge_audio_target'] == CID
+            uploads.enter_context(sync_bridges.audio_writer(UID, cid))
+            arrivals.append(cid)
+            if settle:
+                uploads.close()
+
+    monkeypatch.setattr(tx_type, '_commit', interleave)
+    with uploads:
+        assert world.retry() is None
+        assert arrivals == [cid] and 'merge_job_id' not in world.source
+        if not settle:
+            assert world.retry() is None
+
+
+@pytest.mark.parametrize('partial', [False, True])
+@pytest.mark.parametrize('missing', [False, True])
+def test_sync_registration_failure_retries_before_ack(fenced_bridge, monkeypatch, partial, missing):
+    world = fenced_bridge
+    if missing:
+        world.rows.pop(world.ref.path)
+
+    def refuse(ref, patch):
+        assert ref.path == world.ref.path
+        if ref.path not in world.rows:
+            raise NotFound('target missing')
+        raise ServiceUnavailable('registration unavailable')
+
+    monkeypatch.setattr(type(world.ref), 'update', refuse)
+    monkeypatch.setattr(storage, 'owner_storage_write_gate', lambda *a: nullcontext())
+    monkeypatch.setattr(storage, 'encode_pcm_to_opus', lambda pcm: pcm)
+    monkeypatch.setattr(merge_audio, '_wav_bytes_to_pcm16_16k', lambda data: data)
+    survivors = [{'start': 0, 'end': 1}]
+    with pytest.raises(SyncAudioWriterUnavailable) as failure:
+        complete_sync_intake(
+            uid=UID,
+            assigned={'id': CID, 'sync_relevance': 'keep'},
+            created=False,
+            survivors=survivors,
+            response={'updated_memories': set()},
+            lock=threading.Lock(),
+            language='en',
+            audio_enabled=True,
+            store_audio=lambda cid: merge_audio.store_intake_audio(
+                UID, 1000.0, bytes(32000), 'standard', survivors, 2 if partial else 1, True, cid
+            ),
+            finish=lambda *a, **kw: pytest.fail('finalized an unregistered chunk'),
+            mark_finalize=lambda: pytest.fail('left persistence before storage'),
+            acknowledge=lambda: pytest.fail('acknowledged an unregistered chunk'),
+        )
+    assert isinstance(failure.value.__cause__, NotFound if missing else ServiceUnavailable)
+    assert persistence_failure_fingerprint(failure.value, 'persistence') is None
+    assert (world.ref.path in world.rows) is not missing
+    assert not list(world.private.list_blobs(prefix=f'chunks/{UID}/{CID}/'))
 
 
 def test_retry_bridge_mixed_donors_keep_separate_evidence(pending_bridge, monkeypatch):

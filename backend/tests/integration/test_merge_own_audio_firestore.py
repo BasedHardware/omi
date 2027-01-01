@@ -174,6 +174,36 @@ def test_the_originals_of_a_source_go_with_the_conversation_a_stopped_merge_move
     assert [name for name, blob in uploads.items() if blob.exists()] == expected
 
 
+@pytest.mark.parametrize('late', [None, 's', 'x'])
+def test_bridge_publication_pins_donor_and_survivor_until_claim(world, monkeypatch, late):
+    world.ordinary('s', (0, 10, 1))
+    world.ordinary('c', (300, 10, 2))
+    world.seed()
+    world.documents.parent.set({'private_cloud_sync_enabled': True})
+    source = world.documents.document('s')
+    source.update({'sync_merged_from': ['x'], 'private_cloud_sync_enabled': True})
+    donor = world.documents.document('x')
+    donor.set(dict(deleted=True, sync_merged_into='s', sync_content_revision=2, sync_bridge_cleaned_revision=2))
+    retry = conversation_merge_jobs.bridge_retry.Retry
+    after_copy = retry.after_copy
+
+    def between_transactions(self, results):
+        assert donor.get().get('sync_bridge_audio_target') == 's'
+        if late:
+            with sync_bridges.audio_writer(world.uid, late):
+                pass
+        return after_copy(self, results)
+
+    monkeypatch.setattr(retry, 'after_copy', between_transactions)
+    job = coordinator.admit(world.uid, ['s', 'c'], False)
+    assert donor.get().get('sync_bridge_audio_target') == 's'
+    if late:
+        assert not job and source.get().get('status') == 'completed'
+        assert world.documents.document(late).get().get('sync_audio_upload_revision') == 1
+    else:
+        assert job and job[conversation_merge_jobs.MERGE_COPIES]['s']['x'] == donor.get().update_time
+
+
 def test_empty_bridge_requires_drained_uploads_and_no_routes(world, monkeypatch):
     """Exercise Firestore nested tokens, transaction queries, version pins and worker handoff together."""
     monkeypatch.setattr(conversation_merge_jobs.listen_merge_drain, 'verified', lambda client: True)

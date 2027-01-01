@@ -7,6 +7,7 @@ from google.cloud import firestore
 
 from database._client import get_firestore_client, run_transactional
 from database.firestore_index_registry import SYNC_BRIDGE_PENDING_WAITERS_QUERY
+from utils.sync.assignment_errors import SyncAudioWriterUnavailable
 
 
 def pending_bridge_waiter_ids(uid, target_id, *, limit, firestore_client=None):
@@ -55,21 +56,33 @@ def audio_writer(uid, cid, *, bridge=False, firestore_client=None):
     fields let concurrent uploads settle only their own token. Both updates
     invalidate an earlier Firestore update-time observation.
     """
-    client = firestore_client if firestore_client is not None else get_firestore_client()
-    ref = client.collection('users').document(uid).collection('conversations').document(cid)
     key = f'{AUDIO_WRITERS}.w{uuid4().hex}'
     # A replay writes to the survivor itself. Only independent chunk arrivals
     # advance its upload revision. Every mutation advances a donor's update time.
     patch: dict[str, object] = {key: True}
     if not bridge:
         patch[UPLOAD_REVISION] = firestore.Increment(1)
-    ref.update(patch)
+    try:
+        client = firestore_client if firestore_client is not None else get_firestore_client()
+        ref = client.collection('users').document(uid).collection('conversations').document(cid)
+        ref.update(patch)
+    except Exception as error:
+        # Never upsert a missing target or write untracked audio. Let intake
+        # resolve the current destination again before acknowledging the segment.
+        raise SyncAudioWriterUnavailable('sync audio registration failed') from error
+
+    def settle():
+        try:
+            ref.update({key: firestore.DELETE_FIELD})
+        except Exception as error:
+            raise SyncAudioWriterUnavailable('sync audio settlement failed') from error
+
     try:
         yield
     except Exception:
         # The bridge retains its original and publishes only on success. Replaying
         # a partial copy is safe. An uncertain chunk upload must stay fenced.
         if bridge:
-            ref.update({key: firestore.DELETE_FIELD})
+            settle()
         raise
-    ref.update({key: firestore.DELETE_FIELD})
+    settle()

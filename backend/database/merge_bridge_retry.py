@@ -12,6 +12,7 @@ from database.go_conversation_purge import GO_SESSION_BINDING
 from database.sync_bridges import AUDIO_WRITERS, UPLOAD_REVISION
 
 EMPTY = 'sync_bridge_empty_donors'
+UPLOAD_PINS = 'sync_audio_upload_revisions'
 FIELDS = [
     'private_cloud_sync_enabled',
     writers.REVISION,
@@ -29,13 +30,25 @@ FIELDS = [
 ]
 
 
+def uploads_drained(row):
+    return (
+        row.get(AUDIO_WRITERS, {}) == {}
+        and type(row.get(UPLOAD_REVISION, 0)) is int
+        and row.get(UPLOAD_REVISION, 0) >= 0
+    )
+
+
+def unchanged(job, cid, row):
+    if UPLOAD_PINS not in job:
+        return True
+    return uploads_drained(row) and job[UPLOAD_PINS].get(cid) == row.get(UPLOAD_REVISION, 0)
+
+
 def drained(row):
     return (
         writers.drained(row)
-        and row.get(AUDIO_WRITERS, {}) == {}
+        and uploads_drained(row)
         and row.get('record_upload_sessions', {}) == {}
-        and type(row.get(UPLOAD_REVISION, 0)) is int
-        and row.get(UPLOAD_REVISION, 0) >= 0
         and type(row.get('record_upload_revision', 0)) is int
         and row.get('record_upload_revision', 0) >= 0
         and not any(
@@ -117,12 +130,33 @@ def _plan(owner, tx, client, missing, sources, *, verified):
 class Retry:
     versions: dict
     actions: dict
+    published: bool = False
 
-    def after_copy(self):
-        return Retry(self.versions, {k: v for k, v in self.actions.items() if not v['copy']})
+    def after_copy(self, results):
+        # Publication writes only the copied donors, in action order. Claim
+        # exactly those committed versions, never a later upload's timestamp.
+        copies = [(key, action['survivor']) for key, action in self.actions.items() if action['copy']]
+        if not results or len(results) != len(copies):
+            return None
+        versions = {cid: dict(donors) for cid, donors in self.versions.items()}
+        for (donor, cid), result in zip(copies, results):
+            versions[cid][donor] = result.update_time
+        return Retry(versions, self.actions, published=True)
 
-    def matches(self, versions, actions):
-        return actions == self.actions and all(
-            versions[action['survivor']][cid] == self.versions[action['survivor']][cid]
-            for cid, action in actions.items()
-        )
+    def matches(self, versions, actions, sources):
+        if self.versions != versions:
+            return False
+        if not self.published:
+            return actions == self.actions
+        for action in self.actions.values():
+            if action['copy']:
+                row = sources[action['survivor']]
+                if (
+                    not drained(row)
+                    or row.get(UPLOAD_REVISION, 0) != action['upload_revision']
+                    or row.get(writers.REVISION, 0) != action['writer_revision']
+                    or row.get('record_upload_revision', 0) != action['record_revision']
+                    or row.get('sync_content_revision') != action['revision']
+                ):
+                    return False
+        return actions == {k: v for k, v in self.actions.items() if not v['copy']}
