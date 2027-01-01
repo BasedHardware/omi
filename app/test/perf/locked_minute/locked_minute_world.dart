@@ -23,6 +23,7 @@ import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/backend/schema/geolocation.dart';
 import 'package:omi/pages/conversation_detail/live_conversation_refresher.dart';
 import 'package:omi/providers/sync_provider.dart';
+import 'package:omi/services/experiments/locked_uplink_park_gate.dart';
 import 'package:omi/services/capture/locked_uplink_park.dart';
 import 'package:omi/services/devices/connectors/device_connection.dart' show RingInfo;
 import 'package:omi/services/devices/ring_protocol.dart';
@@ -127,7 +128,7 @@ Future<LockedMinuteRun> runLockedMinutes({
     _stepLifecycle(binding, AppLifecycleState.resumed);
     ManualScheduler.recordSites = false;
     walSqliteStoreOverride = sqliteBefore;
-    ReliabilityExperiments.overrideForTesting(null);
+    LockedUplinkParkGate.overrideForTesting = null;
     if (standardBatch) ListenClientState.instance.resetForTest();
     await temp.delete(recursive: true);
   }
@@ -188,7 +189,7 @@ Future<LockedMinuteRun> _run(
   _seedStaleBatchBuffer(temp);
   await WalFileManager.resetIndexStoreForTesting();
 
-  ReliabilityExperiments.overrideForTesting({LockedUplinkPark.experiment});
+  LockedUplinkParkGate.overrideForTesting = true;
   ManualScheduler.recordSites = true;
   final world = await CaptureReplayWorld.boot(tempDir: temp, pendantCodec: BleAudioCodec.opus, initialPrefs: prefs);
   // Preferences writes, counted from here (boot replaced the mock store).

@@ -7,6 +7,7 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/services/capture/capture_controller.dart';
+import 'package:omi/services/experiments/locked_uplink_park_gate.dart';
 import 'package:omi/services/capture/locked_uplink_park.dart';
 import 'package:omi/services/devices/connectors/device_connection.dart';
 import 'package:omi/services/devices/ring_protocol.dart';
@@ -84,7 +85,7 @@ void main() {
   }
 
   setUp(() async {
-    ReliabilityExperiments.overrideForTesting({LockedUplinkPark.experiment});
+    LockedUplinkParkGate.overrideForTesting = true;
     CaptureController.nativeParkForTesting = true;
     ListenClientState.instance.resetForTest();
     directory = await Directory.systemTemp.createTemp('locked_park_batch_');
@@ -156,7 +157,7 @@ void main() {
     CaptureController.nativeParkForTesting = false;
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(channel, null);
     PendantRingCustody.shared.endConnection(pendant.id, 1);
-    ReliabilityExperiments.overrideForTesting(null);
+    LockedUplinkParkGate.overrideForTesting = null;
     await world.dispose();
     await lane.close();
     await PendantRingCustody.shared.flush(); // A deferred checkpoint write would race the delete.
