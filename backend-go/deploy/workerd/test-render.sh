@@ -299,8 +299,10 @@ coldline_env='[{"name":"GO_ALLOWANCE_COLDLINE_COPY_ENABLED","value":"false"}]'
 claims_ok '[]' "$coldline_env" && claims_ok "$coldline_env" '[]' ||
   { echo 'claims preflight refused GO_ALLOWANCE_COLDLINE_COPY_ENABLED' >&2; exit 1; }
 seal_env='[{"name":"GO_RECORD_SEAL","value":"false"}]'
-claims_ok '[]' "$seal_env" && claims_ok "$seal_env" '[]' && claims_ok "$seal_env" "${seal_env/false/true}" ||
+claims_ok '[]' "$seal_env" && claims_ok "$seal_env" '[]' && claims_ok "$seal_env" "${seal_env/false/true}" && claims_ok "${seal_env/false/true}" "$seal_env" ||
   { echo 'claims preflight refused GO_RECORD_SEAL transition' >&2; exit 1; }
+! claims_ok "$seal_env" "${seal_env/false/1}" ||
+  { echo 'claims preflight admitted noncanonical GO_RECORD_SEAL value' >&2; exit 1; }
 # SCA-10726: Release may set or clear the multipart transcript switch and cohort on a running worker.
 multipart_env='[{"name":"CONVERSATIONS_V3_MULTIPART_WRITES","value":"on"},{"name":"CONVERSATIONS_V3_MULTIPART_WRITE_COHORT","value":"uid:fixture"}]'
 claims_ok '[]' "$multipart_env" && claims_ok "$multipart_env" '[]' ||
