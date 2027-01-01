@@ -83,7 +83,7 @@ def verify(data, database: str) -> None:
     if settled < _instant(data, 'last_exit_at'):
         raise ValueError('storage drain predates last legacy exit')
     _verify_scan(data.get('regional'), 'all_regional_routes', settled)
-    _verify_scan(data.get('private'), 'all_private_raw_live', settled)
+    _verify_scan(data.get('private'), 'all_private_reservations_media_manifests', settled)
 
 
 @lru_cache(maxsize=1)

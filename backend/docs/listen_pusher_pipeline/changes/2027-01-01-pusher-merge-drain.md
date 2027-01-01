@@ -39,9 +39,18 @@ exports and the disposition ledger outside the repository. Run from `backend/` o
   pending_for and receipt where present. Never filter by a publication or pending field. A regional
   route lacking a matching published receipt is a finding, even if it has no pending marker.
 - `objects.jsonl` combines both complete private raw-live/ and audio-outbox/ LISTs with bucket, name
-  and metadata. Sort by the shared directory between the first and last slash (Unicode order).
-  Framed media must name its manifest. For unframed media the filename digests can differ.
-  Missing or ambiguous pairs require inspection. The join checks presence, not object contents.
+  and metadata. The audit identifies custody manifests by `metadata.format` equal to
+  `audio-custody-manifest-v1`.
+
+Before freezing the files, sort each by the shared pack directory between the first and last
+slash (Unicode order). Use `path` for private routes and `name` for objects. Regional rows may
+appear anywhere. The audit reads both files once and joins one pack at a time.
+
+Count each private reservation, raw-live object and custody manifest once. A reservation matches
+only the exact private object path, including any `.enc` suffix. Media can exist without a
+reservation. Each pack needs one media object and one manifest to match both records. Framed
+media must name that manifest. For unframed media without an explicit path the filename digests
+can differ. Missing or ambiguous pairs require inspection. The join checks presence only.
 
 ```sh
 python scripts/audit_listen_merge_drain.py --routes routes.jsonl --objects objects.jsonl \
@@ -49,7 +58,9 @@ python scripts/audit_listen_merge_drain.py --routes routes.jsonl --objects objec
 ```
 
 Exit 1 with a JSON report means findings. Any error or missing report invalidates the run.
-Each finding names the inventory and one-based line in the frozen input. Resolve each exactly once.
+Findings give the one-based line in the frozen input. Look up `regional` and `private-route` in
+`routes.jsonl`, and `private-media` and `private-manifest` in `objects.jsonl`. Resolve each
+reported line exactly once, including both sides of a mismatched pair.
 Count a verified repair as `recovered`. Count a proven safe exception such as an empty reservation
 with no retry, or reviewed owner erasure, as `explained`. Never explain away unrepresented media,
 an outstanding marker, an unknown outcome or a missing page. Check exact generations on repairs.
@@ -57,7 +68,7 @@ Live writes during the scan need rechecking against their writer and final publi
 
 For each destination record `started_at`, `complete: true`, the reported `examined` and `matched`,
 the two disposition counts and an immutable `dispositions_ref` for any findings. Use scopes
-`all_regional_routes` and `all_private_raw_live`. Reconcile the report with the source inventories
+`all_regional_routes` and `all_private_reservations_media_manifests`. Reconcile the report with the source inventories
 and independently review each disposition. Validate the [candidate receipt](../../../tests/unit/fixtures/listen_merge_drain.py)
 offline, then use a separate reviewed change for activation. The verifier checks accounting and order.
 It cannot authenticate the referenced records. Follow the existing [rollback](2026-12-23-listen-merge-writers.md#rollback)

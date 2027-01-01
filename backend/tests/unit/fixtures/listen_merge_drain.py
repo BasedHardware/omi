@@ -27,7 +27,7 @@ def receipt():
         'open_holds': 0,
         'unresolved_uploads': 0,
         'private': {
-            'scope': 'all_private_raw_live',
+            'scope': 'all_private_reservations_media_manifests',
             'complete': True,
             'started_at': '2026-12-26T01:00:00Z',
             'examined': 3,
