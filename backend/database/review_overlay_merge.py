@@ -1,6 +1,7 @@
 """Explicit conversation merge moves correction anchors and their Undo receipts atomically."""
 
-from database import listen_audio_writers, transcript_pointer
+from database.conversation_merge_policy import unsafe_speech
+from database import conversation_merge_jobs, listen_audio_writers, transcript_pointer
 from config.record_wal_duplicate import MERGE_PLAN_FIELD
 from database.record_wal_merge import publication
 from database.go_conversation_purge import UNRESOLVED_SOURCES
@@ -23,6 +24,7 @@ def transfer(
     placements: list[list[int]] | None = None,
     firestore_client=None,
     merge_job_id: str | None = None,
+    expected_claims=None,
     merge_lease_epoch: int = 0
 ):
     """``placements[k][i]`` is the destination index of segment ``i`` of ``source_ids[k]``.
@@ -47,8 +49,6 @@ def transfer(
         merge_ref = None
         retention_plan = {}
         if merge_job_id is not None:
-            from database import conversation_merge_jobs
-
             merge_ref = database.collection(conversation_merge_jobs.COLLECTION).document(merge_job_id)
             job = merge_ref.get(transaction=tx).to_dict() or {}
             if not conversation_merge_jobs.owned(job, merge_lease_epoch, datetime.now(timezone.utc)):
@@ -87,7 +87,7 @@ def transfer(
                 or not listen_audio_writers.unchanged(job, source_id, source)
             ):
                 raise store.ReviewConflict('Merge source binding changed')
-            if source.get('deleted') or source.get('is_locked'):
+            if source.get('deleted') or source.get('is_locked') or unsafe_speech(source):
                 raise store.ReviewConflict('Merge source unavailable')
             if source.get('transcript_corrections_moved_to'):
                 raise store.ReviewConflict('Correction anchors already moved by another merge')
@@ -138,6 +138,10 @@ def transfer(
                         journals[moved['change_id']] = (ref, data)
             placed.extend(positions)
             offset += len(captured)
+        if merge_job_id is not None and not conversation_merge_jobs.recordings_intact(
+            owner, tx, source_rows, expected_claims
+        ):
+            raise store.ReviewConflict('Merge recording changed')
         if sorted(placed) != list(range(len(segments))):
             raise store.ReviewConflict('Merged speech shape changed')
         retained_updates = publication(tx, owner, source_rows, destination_id, raw_target, retention_plan)

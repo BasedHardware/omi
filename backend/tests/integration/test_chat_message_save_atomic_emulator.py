@@ -290,6 +290,8 @@ def test_cross_session_same_key_race_does_not_increment_the_losing_session(chat,
 
 def test_newer_journal_revision_enriches_without_a_second_session_increment(chat):
     client, messages, session = chat
+    user = session.parent.parent
+    user.set({'chat_context_generation': 0})
     assert client.post('/v2/desktop/messages', json={**payload(True), 'journal_revision': 1}).status_code == 200
     before = session.get().to_dict()
     response = client.post('/v2/desktop/messages', json={**payload(True), 'text': 'enriched', 'journal_revision': 2})
@@ -297,5 +299,6 @@ def test_newer_journal_revision_enriches_without_a_second_session_increment(chat
     assert response.json()['created'] is False and response.json()['updated'] is True
     stored = messages.document('synthetic-turn').get().to_dict()
     assert stored['text'] != 'enriched'
-    assert chat_db.decrypt_message_payload(stored, session.parent.parent.id)['text'] == 'enriched'
-    assert session.get().to_dict() == before
+    assert chat_db.decrypt_message_payload(stored, user.id)['text'] == 'enriched'
+    assert session.get().to_dict() == {**before, 'shaped_context_revision': 1}
+    assert user.get().to_dict()['chat_context_generation'] == 1

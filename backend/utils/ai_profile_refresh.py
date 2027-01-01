@@ -203,7 +203,7 @@ def _conversations(uid: str, now: datetime) -> tuple[list[str], tuple[ProfileCon
 
 
 def _messages(uid: str) -> list[str]:
-    rows = chat_db.get_messages(uid, limit=MESSAGE_LIMIT) or []
+    rows = chat_db.get_messages(uid, limit=MESSAGE_LIMIT, for_model=True) or []
     return [f"[{row.get('sender')}] {row.get('text')}" for row in rows if row.get('text')]
 
 

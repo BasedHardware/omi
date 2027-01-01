@@ -481,91 +481,63 @@ Each component has dev and prod values:
 
 ## Current Dashboards
 
-45 dashboards on prod Grafana (`monitor.omi.me`), organized by folder.
+Target layout on `monitor.omi.me` (Monitoring, org 1) after the separate Helm
+upgrade and cleanup dispatch. The upgrade disables the 24 bundled dashboards
+with `grafana.defaultDashboardsEnabled: false`. The cleanup removes only
+Deepgram self-hosted and the community K8s Node Metrics / Multi Clusters import.
+The two Git exports below stay outside the automatic provisioning allowlist.
 
-### General (33) — kube-prometheus-stack defaults + custom
-
-Most are bundled with kube-prometheus-stack and auto-provisioned. Custom dashboards are noted.
-
-| Dashboard | UID | Tags | Notes |
-|-----------|-----|------|-------|
-| Alertmanager / Overview | `alertmanager-overview` | `alertmanager-mixin` | Development bundled |
-| Backend API Monitoring | `57c2a5ea-c310-4401-ac72-54dbc6da4c7e` | `api, backend, monitoring, omi` | **Custom** |
-| Backend API Monitoring | `3e7c5f57-a1be-4175-81e6-1f0c7c28b9dd` | `api, backend, monitoring, omi` | **Custom** (duplicate — consolidate) |
-| CoreDNS | `vkQ0UHxik` | `coredns, dns` | Bundled |
-| etcd | `c2f4e12cdf69feb95caa41a5a1b423d9` | `etcd-mixin` | Bundled |
-| Grafana Overview | `6be0s85Mk` | — | Bundled |
-| K8s Node Metrics / Multi Clusters | `your_custom_uid_X0dfg` | `Prometheus, node_exporter` | **Custom** (community import) |
-| Kubernetes / API server | `09ec8aa1e996d6ffcd6817bbaff4db1b` | `kubernetes-mixin` | Bundled |
-| Kubernetes / Compute Resources / Multi-Cluster | `b59e6c9f2fcbe2e16d77fc492374cc4f` | `kubernetes-mixin` | Bundled |
-| Kubernetes / Compute Resources / Cluster | `efa86fd1d0c121a26444b636a3f509a8` | `kubernetes-mixin` | Bundled |
-| Kubernetes / Compute Resources / Namespace (Pods) | `85a562078cdf77779eaa1add43ccec1e` | `kubernetes-mixin` | Bundled |
-| Kubernetes / Compute Resources / Namespace (Workloads) | `a87fb0d919ec0ea5f6543124e16c42a5` | `kubernetes-mixin` | Bundled |
-| Kubernetes / Compute Resources / Node (Pods) | `200ac8fdbfbb74b39aff88118e4d1c2c` | `kubernetes-mixin` | Bundled |
-| Kubernetes / Compute Resources / Pod | `6581e46e4e5c7ba40a07646395ef7b23` | `kubernetes-mixin` | Bundled |
-| Kubernetes / Compute Resources / Workload | `a164a7f0339f99e89cea5cb47e9be617` | `kubernetes-mixin` | Bundled |
-| Kubernetes / Controller Manager | `72e0e05bef5099e5f049b05fdc429ed4` | `kubernetes-mixin` | Bundled |
-| Kubernetes / Kubelet | `3138fa155d5915769fbded898ac09fd9` | `kubernetes-mixin` | Bundled |
-| Kubernetes / Networking / Cluster | `ff635a025bcfea7bc3dd4f508990a3e9` | `kubernetes-mixin` | Bundled |
-| Kubernetes / Networking / Namespace (Pods) | `8b7a8b326d7a6f1f04244066368c67af` | `kubernetes-mixin` | Bundled |
-| Kubernetes / Networking / Namespace (Workload) | `bbb2a765a623ae38130206c7d94a160f` | `kubernetes-mixin` | Bundled |
-| Kubernetes / Networking / Pod | `7a18067ce943a40ae25454675c19ff5c` | `kubernetes-mixin` | Bundled |
-| Kubernetes / Networking / Workload | `728bf77cc1166d2f3133bf25846876cc` | `kubernetes-mixin` | Bundled |
-| Kubernetes / Persistent Volumes | `919b92a8e8041bd567af9edab12c840c` | `kubernetes-mixin` | Bundled |
-| Kubernetes / Proxy | `632e265de029684c40b21cb76bca4f94` | `kubernetes-mixin` | Bundled |
-| Kubernetes / Scheduler | `2e6b6a3b4bddf1427b3a55aa1311c656` | `kubernetes-mixin` | Bundled |
-| Node Exporter / AIX | `7e0a61e486f727d763fb1d86fdd629c2` | `node-exporter-mixin` | Bundled |
-| Node Exporter / MacOS | `629701ea43bf69291922ea45f4a87d37` | `node-exporter-mixin` | Bundled |
-| Omi Core Features | `omi-core-features` | — | **Custom** — glance board. First screen: eight outcome tiles each with a trend, what is stuck, who stayed; everything else is in collapsed rows. User-outcome view: journeys, subscriptions, LLM gateway, capture pipeline, PTT transport (realtime_voice client journey), conversation shape (length p10/p50/p90 and <2min share by source), rolling one-hour relevance discard share by Cloud Run service and trigger, and conversation search freshness (summary-vector writes and retrieval degradation). Sync-service series appear after the metrics-egress workflow applies the sync exporter values; the collapsed row retains its Cloud Logging `omi_sync_intake` panel. The finalization gauges it reads are one global value republished by every backend-listen replica: aggregate with `max()`, never `sum()`. |
-| Node Exporter / Nodes | `7d57716318ee0dddbac5a7f451fb7753` | `node-exporter-mixin` | Bundled |
-| Node Exporter / USE Method / Cluster | `3e97d1d02672cdd0861f4c97c64f89b2` | `node-exporter-mixin` | Bundled |
-| Node Exporter / USE Method / Node | `fac67cfbe174d3ef53eb473d73d9212f` | `node-exporter-mixin` | Bundled |
-| Parakeet ASR Monitoring | `07e4c65f-ae79-414d-bf05-99468267d199` | `asr, gke, gpu, parakeet` | **Custom** — GPU ASR service metrics |
-| Prometheus / Overview | `9fa0d141-d019-4ad7-8bc5-42196ee308bd` | `prometheus-mixin` | Bundled |
-
-### Cloud Run (4) — per-service dashboards
-
-Folder: `Cloud Run` (folder UID: `aev9if48326f4e`)
+### General
 
 | Dashboard | UID | Notes |
-|-----------|-----|-------|
-| Backend | `0253019b-c68a-4aef-a27d-6bb3408727fb` | Cloud Run backend (main API) |
+|---|---|---|
+| Omi Core Features | `omi-core-features` | glance board. First screen: eight outcome tiles each with a trend, what is stuck, who stayed; everything else is in collapsed rows. User-outcome view: journeys, subscriptions, LLM gateway, capture pipeline, PTT transport (realtime_voice client journey), conversation shape (length p10/p50/p90 and <2min share by source), rolling one-hour relevance discard share by Cloud Run service and trigger, and conversation search freshness (summary-vector writes and retrieval degradation). Sync-service series appear after the metrics-egress workflow applies the sync exporter values; the collapsed row retains its Cloud Logging `omi_sync_intake` panel. The finalization gauges it reads are one global value republished by every backend-listen replica: aggregate with `max()`, never `sum()`. |
+| Weekly Reliability & Hidden Debt | `omi-weekly-reliability` | Weekly reliability and hidden debt |
+
+### Incident / Drill-down
+
+| Dashboard | UID | Notes |
+|---|---|---|
 | Backend-integration | `5be48038-a72b-4938-99ed-7a8747655294` | Cloud Run backend-integration |
 | Backend-sync | `8bf7bd3f-8dbc-4f86-a532-557bfac0d7ac` | Cloud Run backend-sync |
+| Backend | `0253019b-c68a-4aef-a27d-6bb3408727fb` | Cloud Run backend (main API) |
 | Plugins | `e736ab7d-d3e8-444f-a743-369b054def9e` | Cloud Run plugins service |
-
-### GKE (5) — per-service dashboards
-
-Folder: `GKE` (folder UID: `aev9igt5fwgsgc`)
-
-| Dashboard | UID | Notes |
-|-----------|-----|-------|
+| Backend API Monitoring | `3e7c5f57-a1be-4175-81e6-1f0c7c28b9dd` | v2 error logs and API latency |
+| Pipeline queues | `omi-batch-stuck-census` | Pipeline queue census |
 | Backend-listen | `855b2e16-c098-407a-85dc-dc9ce87698a9` | GKE WebSocket listener |
-| Deepgram self-hosted | `fedizdcosu1oga` | Self-hosted STT engine |
 | Diarizer | `303b7396-ce6e-48ee-be24-9c157a710adf` | Speaker diarization GPU service |
+| Parakeet ASR Monitoring | `07e4c65f-ae79-414d-bf05-99468267d199` | GPU ASR service metrics |
 | Pusher | `c758b698-01a0-4b5c-b58c-e81e4ff33ccd` | Audio pusher service |
 | VAD | `72cfe240-ae8c-4076-845e-c58e28f12d87` | Voice activity detection GPU service |
-
-### Omi Services (5) — cross-cutting dashboards
-
-Folder: `Omi Services` (folder UID: `betdycdziadc0e`)
-
-| Dashboard | UID | Notes |
-|-----------|-----|-------|
 | Cloud Armor denied requests | `5feac510-b391-48fc-9c4b-1b8dde4ab32a` | WAF/security denied traffic |
 | Cloud Run Services - Logs | `d2d782ef-f537-46b8-969d-f73561ec7d07` | Aggregated Cloud Run logs view |
+| Fleet telemetry | `omi-fleet-telemetry` | Device health |
 | Global External ALB | `59aa0de7-15c6-413f-acba-b7e99296ad75` | External load balancer metrics |
+| GPU Capacity & Health | `42c46538-7de5-4bd5-a948-9713131330c0` | GPU allocation, utilization and OOMs (Git export) |
 | Omi Kubernetes Events | `3714dbfa-114b-47a0-99ca-1a26354e792a` | K8s event stream (OOM kills, pod evictions) |
+| LLM Gateway — Production | `omi-llm-gateway-prod` | Gateway latency, errors and fallback use (Git export) |
+| Omi Services Overview | `6d3d0897-c5a8-4f7b-b034-a3718c52a63b` | Service health |
+| Omi Translation Pipeline | `omi-translation-pipeline` | Translation service |
 | Resilience / Fallbacks | `omi-resilience-fallbacks` | Fallback rates, sync/pusher SLOs, gateway ticket tier — see `backend/docs/runbooks/resilience-dashboards.md` |
+| Per-Status-Code Latency | `6df1be4c-0ff4-4688-a371-5f64e0aeb9e1` | Cloud Run p99 by response class and timeout counts (live only) |
 
-### Dashboard Summary
+The older Backend API Monitoring v1 (`57c2a5ea-c310-4401-ac72-54dbc6da4c7e`)
+stays in its existing location because v2 has the same title.
 
-| Category | Count | Source | Version-controlled |
-|----------|------:|--------|--------------------|
-| Bundled (kube-prometheus-stack) | 28 | Helm chart sidecar | Yes (via chart defaults) |
-| Custom (Omi-specific) | 18 | Exported from Grafana UI | Yes — `dashboards/` directory |
+### Reviewed dashboard cleanup
 
-All 18 custom dashboards are exported to `dashboards/` as provisioning-ready JSON (`.id` and `.version` stripped). The K8s Node Metrics dashboard (`your_custom_uid_X0dfg`) is a community import bundled with the chart and not separately exported.
+Dispatch `grafana_dashboard_provisioning.yml` on `main` with `environment=prod`,
+`scope=cleanup`, and the default alert inputs. This scope skips all alert and
+Business steps. Personal bookmarks are outside the dashboard and rule scan.
+
+1. Leave `cleanup_operation=plan` to inspect all actions without writes.
+2. After review, select `apply`. CI uploads `grafana-dashboard-backup-prod-<run_id>`
+   before writing and checks for drift after upload. Record the run ID and full
+   head SHA even on partial failure. Repeat plan to verify convergence.
+3. Within 15 days, select `restore` with that apply's `source_run_id` and
+   `source_sha`. This recreates deleted UIDs and restores original folder
+   assignments while preserving later edits to moved boards. It leaves the
+   incident folder in place and does not recover deleted dashboard history.
 
 ## Developer Guide
 

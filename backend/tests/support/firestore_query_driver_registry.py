@@ -530,6 +530,7 @@ _add(
         neutrals={
             'budget': (None, 'Only limits elapsed time and charges the same documents'),
             'cards': (False, 'Input selection only, same queries for recording references'),
+            'search_cards': (False, 'Input selection only, same queries for recording references'),
             'versions': (None, 'Builder records the selected query bounds and interval state'),
             'transaction': (None, 'Commit repeats the range queries or their bounded fallback'),
             'prefetched': (None, 'Reuses the same bounded cut probes when available'),
@@ -1494,7 +1495,7 @@ _add(
     DriverEntry(
         'database.chat.get_app_messages',
         base={'uid': UID, 'app_id': 'app-1'},
-        domains={'include_conversations': [False, True]},
+        domains={'include_conversations': [False, True], 'for_model': [False, True]},
         neutrals={'limit': _LIMIT},
     )
 )
@@ -1559,6 +1560,7 @@ _add(
         'database.chat.get_messages',
         base={'uid': UID},
         domains={
+            'for_model': [False, True],
             'include_conversations': [False, True],
             'app_id': [None, 'app-1'],
             'chat_session_id': [None, 'sess-1'],
@@ -1930,6 +1932,7 @@ _add(
         profiles=(RECIPE_PROFILES[1],),
         neutrals={
             'matches': (None, 'in-memory speaker predicate after hydration'),
+            'can_recover_locked': (None, 'in-memory lock eligibility predicate after hydration'),
             'budget': (
                 ListReadBudget(
                     deadline_monotonic=12.0,
