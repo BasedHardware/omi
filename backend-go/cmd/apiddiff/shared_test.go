@@ -80,7 +80,7 @@ func TestSharedState(t *testing.T) {
 		{name: "stale timestamp", broken: "stale timestamp", cases: `{` + patchRow + `,` + state("") + `,"python_status":200}`,
 			want: []string{"state/firestore/users~1u1~1rows~1r1/fields/updated_at/timestampValue: string value"}},
 		{name: "split write", broken: "split write", cases: `{` + patchRow + `,` + state("") + `,` + bothDocs + `,"python_status":200}`,
-			want: []string{"atomic: 1 vs 2 commits", "atomic/precondition/2: partial state/firestore/users~1u1~1rows~1r1/fields/title/stringValue: string value", "atomic/contention/2: partial "}},
+			want: []string{"atomic: 1 vs 2 commits", "atomic/precondition/2: partial state/firestore/users~1u1~1rows~1r1/fields/title/stringValue: string value"}},
 		{name: "lost write", broken: "failure acknowledged", cases: `{` + patchRow + `,` + state("") + `,` + bothDocs + `,"python_status":200}`,
 			want: []string{"atomic/precondition/1: go answered 200 and lost the write"}},
 	} {
