@@ -155,6 +155,8 @@ final class OmiMetricKitSubscriber: NSObject {
     pendingCrashlytics = []
     lock.unlock()
     scheduleSyncAll()
+    // The previous owner's files must be gone before this returns, or a kill lets the next launch report them.
+    waitForDiskIO()
   }
 
   /// Idempotent. Call early in launch: MetricKit delivers on its own schedule.
