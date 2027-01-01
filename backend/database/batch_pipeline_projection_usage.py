@@ -1,10 +1,36 @@
 """Usage period and partial projection charge boundaries."""
 
+import math
 import re
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
 _USAGE_PERIOD = re.compile(r'(\d{4})-(\d{2})')
+# Segments a partial billed as on-time speech. A later close bills each of them the same way, however old it is by
+# then. Separate from the per-period totals, where an older worker would reject a key it does not know.
+ON_TIME_SEGMENTS = 'usage_committed_on_time_segments'
+
+
+def paid_on_time(ledger: dict, units: list[tuple[str, float | None, float]]):
+    """The segments a partial billed as on-time speech, among ``(segment, written at, speech seconds)`` units.
+
+    A partial bills every sibling except the held ones, and a held one is written again before it can close.
+    So in a partial that recorded no segments, the paid ones are those written before its bill. The two stamps
+    are different workers' clocks and a privacy replay can move or keep one, so the answer counts only when those
+    segments add up to exactly the seconds billed. Otherwise none is named and ``bill_late`` estimates the month.
+    """
+    from database.sync_ledger import BATCH_PARTIAL_STATUS
+
+    if ledger.get('status') != BATCH_PARTIAL_STATUS:
+        return ()
+    if ON_TIME_SEGMENTS in ledger:
+        return ledger[ON_TIME_SEGMENTS]
+    billed_at = ledger.get('usage_committed_at')
+    billed = (ledger.get('usage_committed_nonidle_periods') or {}).get('intake')
+    if not billed or not isinstance(billed_at, datetime):
+        return ()
+    paid = {sid: value for sid, written, value in units if written is not None and written < billed_at.timestamp()}
+    return paid if math.isclose(sum(paid.values()), billed, abs_tol=1e-6) else ()
 
 
 def usage_stamp(now: datetime, usage_period: Any) -> datetime:
@@ -120,6 +146,7 @@ def commit_usage(client, transaction, ledger_ref, ledger, binding, accounting, s
                 if 'nonidle_periods' in accounting
                 else {}
             ),
+            **({ON_TIME_SEGMENTS: accounting['on_time_segments']} if 'on_time_segments' in accounting else {}),
             'usage_steps': steps,
             'usage_step_times': times,
             'allowance_billed_seconds': billed,

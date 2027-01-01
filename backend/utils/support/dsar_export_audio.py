@@ -1,6 +1,6 @@
 """Staging audio, speech-profile discovery/decryption, and UTC audio manifest for ``dsar export``.
 
-Owns optional batch-staging (``owners/{owner_key}/audio/`` and ``session-staging/``) and
+Owns optional batch-staging (``owners/{owner_key}/audio/`` and both session audio roots) and
 ``speech-profiles/`` inclusion plus ``audio/audio_manifest.json`` generation for DSAR exports.
 Upholds three constraints:
 1. No import-time dependency on ``utils.encryption``, ``ENCRYPTION_SECRET``, or Prometheus
@@ -17,6 +17,7 @@ Upholds three constraints:
 from __future__ import annotations
 
 import base64
+import binascii
 import hashlib
 import json
 import os
@@ -28,6 +29,7 @@ from typing import Any
 DEFAULT_STAGING_BUCKET = "based-hardware-batch-pipeline-staging"
 STAGING_BUCKET_ENV = "BUCKET_BATCH_PIPELINE"
 STAGING_NAMESPACES = ("batch_pipeline_prod", "batch_pipeline_dev")
+SESSION_AUDIO_ROOTS = ("session-staging", "session-held")
 DEFAULT_SPEECH_PROFILES_BUCKET = "speech-profiles"
 SPEECH_PROFILES_BUCKET_ENV = "BUCKET_SPEECH_PROFILES"
 SPEECH_PROFILE_EXTENSIONS = (".wav", ".opus", ".bin", ".enc")
@@ -52,14 +54,20 @@ _JOB_FIELD_PATHS = [
     "unit_kind",
     "conversation_id",
     "conversation_ids",
+    "capture_source_conversation_id",
+    "source_conversation_ids",
+    "source_alias_fallback.prior_dependencies",
+    "projection_binding.target_conversation_id",
     "privacy_generation",
     "shadow",
 ]
 _RESULT_FIELD_PATHS = ["projection_state"]
 _ARTIFACT_FIELD_PATHS = [
+    "state",
     "capture_at",
     "duration_seconds",
     "conversation_ids",
+    "source_conversation_ids",
     "privacy_generation",
     "kind",
 ]
@@ -279,14 +287,14 @@ def parse_staging_owner_audio_path(blob_name: str, owner_key: str) -> tuple[str,
 
 
 def parse_session_staging_audio_path(blob_name: str, owner_key: str) -> tuple[str, str] | None:
-    """Return ``(namespace, segment_id)`` for ``batch-pipeline/{ns}/session-staging/owners/{ok}/{seg}/audio``."""
+    """Parse a staged or preserved session chunk under the exact owner prefix."""
     for ns in STAGING_NAMESPACES:
-        prefix = f"batch-pipeline/{ns}/session-staging/owners/{owner_key}/"
-        if blob_name.startswith(prefix):
-            rest = blob_name[len(prefix) :]
-            parts = rest.split("/")
-            if len(parts) == 2 and parts[0] and parts[1] == "audio":
-                return ns, parts[0]
+        for root in SESSION_AUDIO_ROOTS:
+            prefix = f"batch-pipeline/{ns}/{root}/owners/{owner_key}/"
+            if blob_name.startswith(prefix):
+                parts = blob_name[len(prefix) :].split("/")
+                if len(parts) == 2 and parts[0] and parts[1] == "audio":
+                    return ns, parts[0]
     return None
 
 
@@ -401,7 +409,7 @@ def select_staging_audio(
     )
 
     owners_candidates: list[tuple[str, str, str, Any]] = []
-    session_items: list[dict[str, Any]] = []
+    session_chunks: dict[tuple[str, str], dict[str, Any]] = {}
 
     for ns in STAGING_NAMESPACES:
         audio_prefix = f"batch-pipeline/{ns}/owners/{owner_key}/audio/"
@@ -410,13 +418,15 @@ def select_staging_audio(
             if parsed is not None:
                 owners_candidates.append((*parsed, blob))
 
-        ss_prefix = f"batch-pipeline/{ns}/session-staging/owners/{owner_key}/"
-        for blob in storage_client.list_blobs(bucket, prefix=ss_prefix):
-            parsed_ss = parse_session_staging_audio_path(blob.name, owner_key)
-            if parsed_ss is not None:
-                ss_ns, seg_id = parsed_ss
-                session_items.append(
-                    {
+        # Both copies share an archive member name. Prefer the preserved
+        # generation when both exist, since staging can expire during export.
+        for root in SESSION_AUDIO_ROOTS:
+            ss_prefix = f"batch-pipeline/{ns}/{root}/owners/{owner_key}/"
+            for blob in storage_client.list_blobs(bucket, prefix=ss_prefix):
+                parsed_ss = parse_session_staging_audio_path(blob.name, owner_key)
+                if parsed_ss is not None:
+                    ss_ns, seg_id = parsed_ss
+                    session_chunks[parsed_ss] = {
                         "kind": "session_staging",
                         "namespace": ss_ns,
                         "segment_id": seg_id,
@@ -424,7 +434,6 @@ def select_staging_audio(
                         "job": None,
                         "artifact": None,
                     }
-                )
 
     jobs_by_ns: dict[str, dict[str, dict[str, Any]]] = {}
     results_by_ns: dict[str, dict[str, dict[str, Any]]] = {}
@@ -490,7 +499,7 @@ def select_staging_audio(
             }
         )
 
-    session_items.sort(key=lambda item: item["blob"].name)
+    session_items = sorted(session_chunks.values(), key=lambda item: item["blob"].name)
     return {
         "staging_items": staging_items,
         "session_staging_items": session_items,
@@ -717,40 +726,38 @@ def unpack_staging_payload(payload: bytes) -> tuple[str, list[tuple[str, bytes]]
         return "audio", [(".wav", payload)]
     if payload.startswith(RECORD_MANIFEST_MAGIC):
         return "manifest", []
-    if payload.startswith(b"{"):
+    if not payload.lstrip().startswith(b"{"):
+        return "audio", [(".bin", payload)]
+    try:
+        parsed = json.loads(payload)
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        # Ordinary binary audio can start with a brace. Never emit a recognizable
+        # truncated wrapper as raw audio with its internal arguments.
+        if b'"files"' in payload or b'"arguments"' in payload:
+            raise ValueError("Incomplete staging wrapper") from None
+        return "audio", [(".bin", payload)]
+    if "files" not in parsed and "arguments" not in parsed and "fingerprint" in parsed and "units" in parsed:
+        return "manifest", []
+    # upload_coalescing._pack writes one body per file. Do not return a subset
+    # or mistake an empty/undecodable wrapper for a non-audio continuation.
+    files = parsed.get("files")
+    if not isinstance(files, list) or not files or not isinstance(parsed.get("arguments"), dict):
+        raise ValueError("Invalid staging wrapper")
+    extracted: list[tuple[str, bytes]] = []
+    for item in files:
+        if not isinstance(item, dict) or not isinstance(item.get("body"), str):
+            raise ValueError("Invalid staging file")
         try:
-            parsed = json.loads(payload.decode("utf-8"))
-        except (UnicodeDecodeError, json.JSONDecodeError):
-            return "audio", [(".bin", payload)]
-        if isinstance(parsed, dict):
-            # stage_record_plan (record_partial.py:155): internal chunk/generation continuation plan.
-            if "fingerprint" in parsed and "units" in parsed:
-                return "manifest", []
-            # upload_coalescing.offer (upload_coalescing.py:149): strip internal server arguments.
-            if isinstance(parsed.get("files"), list) and "arguments" in parsed:
-                extracted: list[tuple[str, bytes]] = []
-                for item in parsed["files"]:
-                    if not isinstance(item, dict):
-                        continue
-                    body_b64 = item.get("body")
-                    if not isinstance(body_b64, str) or not body_b64:
-                        continue
-                    try:
-                        raw = base64.b64decode(body_b64, validate=True)
-                    except Exception:  # noqa: BLE001 - skip malformed entry rather than crashing export
-                        continue
-                    if not raw:
-                        continue
-                    file_name = str(item.get("name") or "")
-                    if raw.startswith(b"RIFF") and raw[8:12] == b"WAVE":
-                        ext = ".wav"
-                    elif file_name.endswith(".opus"):
-                        ext = ".opus"
-                    else:
-                        ext = ".bin"
-                    extracted.append((ext, raw))
-                return "coalesced", extracted
-    return "audio", [(".bin", payload)]
+            raw = base64.b64decode(item["body"], validate=True)
+        except (ValueError, binascii.Error):
+            raise ValueError("Invalid staging file encoding") from None
+        if not raw or ("sha256" in item and item["sha256"] != hashlib.sha256(raw).hexdigest()):
+            raise ValueError("Empty or inconsistent staging file")
+        ext = staging_payload_extension(raw)
+        if ext == ".bin" and str(item.get("name") or "").endswith(".opus"):
+            ext = ".opus"
+        extracted.append((ext, raw))
+    return "coalesced", extracted
 
 
 def build_audio_manifest_entry(

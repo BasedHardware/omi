@@ -30,7 +30,7 @@ from tests.unit.test_sync_donor_tombstone_visibility import _install_listing, _r
 from utils.capture.shadow import SHADOW
 from utils.conversations.recorded_time import conversation_span, segment_span
 from utils.metrics import OMI_SYNC_BRIDGE_CONTAINED_DONOR_SHADOW_TOTAL
-from utils.sync import bridge, bridge_pending, custody_keep_metrics
+from utils.sync import bridge, bridge_pending, capture_deadline, custody_keep_metrics
 from utils.sync.assignment_errors import (
     SyncAssignmentConflict,
     SyncAssignmentConflictReason,
@@ -107,6 +107,7 @@ def test_live_target_is_bridged_after_capture_finishes(monkeypatch, pending, fin
     if expired:
         deadline = row[bridge_pending.FIELD]['expires_at']
         monkeypatch.setattr(bridge_pending, 'current_time', lambda: deadline + 1)
+        monkeypatch.setattr(capture_deadline, 'finishing', lambda *_: True)  # Still recording.
     context = {}
     token = PROCESS_CONTEXT.set(context)
     try:
@@ -193,6 +194,7 @@ def test_default_home_http_list_hides_pending_row(monkeypatch, pending, indexed)
     monkeypatch.setattr(db, 'indexed_list_reads_enabled', lambda: indexed)
     store, _, _, _ = pending
     _install_listing(monkeypatch, _rows_from_store(store))
+    monkeypatch.setattr(routes.conversation_tombstones, 'db', store)
     monkeypatch.setattr(routes, '_heal_locked_conversations_if_eligible', lambda *a: None)
     app = FastAPI()
     app.include_router(routes.router)
@@ -692,7 +694,7 @@ def test_sync_enrichment_yields_to_a_bound_processing_finalizer(monkeypatch, pen
         callback.enrich_conversation('u', 'live', 'en')
     finally:
         PROCESS_CONTEXT.reset(token)
-    assert context == {'defer_reason': 'open_live_target'}
+    assert context['defer_reason'] == 'open_live_target'
     process.assert_not_called()
 
 

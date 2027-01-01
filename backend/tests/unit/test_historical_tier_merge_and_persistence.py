@@ -35,6 +35,7 @@ def _merged(monkeypatch, sources):
     monkeypatch.setattr(
         merge.conversations_db, 'get_conversation', lambda _uid, cid: next(c for c in sources if c['id'] == cid)
     )
+    monkeypatch.setattr(merge.conversation_tombstones, 'is_deleted', lambda *_a, **_k: False)
     _install(monkeypatch, chunks_by_conv={}, bucket=_FakeBucket())
     monkeypatch.setattr(merge, '_collect_all_photos', lambda *_a, **_k: [])
     monkeypatch.setattr(merge, 'is_audio_merge_dispatch_enabled', lambda: False)
@@ -49,17 +50,17 @@ def _merged(monkeypatch, sources):
     return created['data']
 
 
-def test_merging_a_historical_source_keeps_the_merged_row_historical(monkeypatch):
+def test_merging_a_historical_source_keeps_the_merged_row_historical(monkeypatch, no_regional_merge_routes):
     data = _merged(monkeypatch, [_source('old', 2, processing_tier='historical'), _source('recent', 1)])
     assert data['processing_tier'] == 'historical'
 
 
-def test_merging_ordinary_sources_stays_ordinary(monkeypatch):
+def test_merging_ordinary_sources_stays_ordinary(monkeypatch, no_regional_merge_routes):
     data = _merged(monkeypatch, [_source('a', 2), _source('b', 1)])
     assert data.get('processing_tier') is None
 
 
-def test_merging_a_placed_card_keeps_its_run_id_so_undo_counts_the_result(monkeypatch):
+def test_merging_a_placed_card_keeps_its_run_id_so_undo_counts_the_result(monkeypatch, no_regional_merge_routes):
     placed = _source('placed', 2, processing_tier='historical', recovery_run_id='pilot-1')
     data = _merged(monkeypatch, [placed, _source('recent', 1)])
     assert data['recovery_run_id'] == 'pilot-1' and data['external_data']['merge_metadata']

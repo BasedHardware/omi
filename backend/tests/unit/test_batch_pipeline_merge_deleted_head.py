@@ -172,8 +172,19 @@ def test_deleted_fresh_head_cannot_let_backlog_starve_a_new_recording(at_cap):
     assert merge.commit_next('heavy', NOW)['segment_id'] == '1'
 
 
-def test_unresolved_fresh_order_does_not_release_backlog():
+@pytest.mark.parametrize('has_fresh', [True, False])
+def test_full_backlog_tail_preserves_fresh_priority(has_fresh):
     store = backlog(40)
+    store.rows['jobs', '41']['fresh_capture'] = has_fresh
+    entry = merge_for(store, wait=60).commit_next('heavy', NOW)
+    assert entry['segment_id'] == ('41' if has_fresh else '1')
+    assert bool(entry.get('fresh_first')) is has_fresh
+    assert ('results', '0') not in store.rows
+
+
+def test_unready_fresh_after_full_backlog_blocks_later_ready_fresh():
+    store = backlog(40)
+    store.rows['jobs', '40'].update(fresh_capture=True, state='leased')
     with pytest.raises(BatchPrivacyBlocked):
         merge_for(store, wait=60).commit_next('heavy', NOW)
     assert not any(table == 'results' for table, _ in store.rows)

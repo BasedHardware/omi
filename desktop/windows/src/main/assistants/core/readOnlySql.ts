@@ -118,7 +118,7 @@ function tokenizeSql(sql: string): SqlToken[] {
         v += sql[i]
         i++
       }
-      toks.push({ t: 'ident', v: v.toLowerCase() })
+      toks.push({ t: 'ident', v: v.replace(/[A-Z]/g, (c) => c.toLowerCase()) })
     } else if (c === '[') {
       i++
       let v = ''
@@ -127,7 +127,7 @@ function tokenizeSql(sql: string): SqlToken[] {
         i++
       }
       i++
-      toks.push({ t: 'ident', v: v.toLowerCase() })
+      toks.push({ t: 'ident', v: v.replace(/[A-Z]/g, (c) => c.toLowerCase()) })
     } else if (/[A-Za-z_]/.test(c)) {
       let v = ''
       while (i < n && /[A-Za-z0-9_$]/.test(sql[i])) {
@@ -143,97 +143,94 @@ function tokenizeSql(sql: string): SqlToken[] {
   return toks
 }
 
-/** Every table named in a FROM/JOIN position, plus the relation names bound by a
- *  CTE / derived table (`name AS ( … )`) which are NOT real tables (their bodies
- *  are subqueries scanned on their own). `ok` is false when a table slot held
- *  something this parser can't classify (e.g. a token where a table name was
- *  expected) — the caller then fails closed. */
-function collectTables(toks: SqlToken[]): {
-  tables: string[]
-  bound: Set<string>
-  ok: boolean
-  qualified: boolean
-} {
-  const bound = new Set<string>()
-  for (let i = 0; i + 2 < toks.length; i++) {
-    const a = toks[i]
-    if (
-      (a.t === 'word' || a.t === 'ident') &&
-      toks[i + 1].t === 'word' &&
-      toks[i + 1].v === 'as' &&
-      toks[i + 2].t === 'punct' &&
-      toks[i + 2].v === '('
-    ) {
-      bound.add(a.v)
-    }
-  }
+type Binding = { name: string; open: number; close: number }
 
-  const tables: string[] = []
-  let ok = true
-  let qualified = false
-  for (let i = 0; i < toks.length; i++) {
-    const kw = toks[i]
-    if (kw.t !== 'word' || (kw.v !== 'from' && kw.v !== 'join')) continue
-    let j = i + 1
-    for (;;) {
-      const nx = toks[j]
-      if (!nx) break
-      if (nx.t === 'punct' && nx.v === '(') break // subquery: its own FROM/JOIN is walked separately
-      if (nx.t !== 'word' && nx.t !== 'ident') {
-        ok = false // a table name was expected but something else is here — refuse to guess
-        break
-      }
-      let name = nx.v
-      const dot = toks[j + 1]
-      const after = toks[j + 2]
-      if (
-        dot &&
-        dot.t === 'punct' &&
-        dot.v === '.' &&
-        after &&
-        (after.t === 'word' || after.t === 'ident')
-      ) {
-        name = after.v // schema.table → the table part
-        qualified = true // a schema-qualified ref (e.g. main.rewind_frames)
-        j += 2
-      }
-      tables.push(name)
-      j++
-      const asTok = toks[j]
-      if (asTok && asTok.t === 'word' && asTok.v === 'as') j++
-      const alias = toks[j]
-      if (alias && (alias.t === 'word' || alias.t === 'ident') && !CLAUSE_KW.has(alias.v)) j++
-      if (kw.v === 'join') break // a JOIN references exactly one table
-      const comma = toks[j]
-      if (comma && comma.t === 'punct' && comma.v === ',') {
-        j++
-        continue // FROM's comma-separated (implicit-join) table list
-      }
-      break
-    }
-  }
-  return { tables, bound, ok, qualified }
+function isName(t: SqlToken | undefined): boolean {
+  return t?.t === 'word' || t?.t === 'ident'
 }
 
-/** True iff every table the query reads is in `allowed` (the CTE-bound relation
- *  names are always permitted — their bodies are scanned on their own). Fail-
- *  closed: any table slot the parser can't confidently classify rejects the whole
- *  query. Runs AFTER the read-only checks — it only narrows *which* tables a valid
- *  SELECT may touch, it never widens what counts as read-only.
- *
- *  `rejectQualified` additionally refuses any schema-qualified table reference
- *  (e.g. `main.rewind_frames`). The denylist closure shadows the unqualified
- *  `rewind_frames` with a filtered CTE; a schema-qualified ref would bypass that
- *  CTE and hit the real table, so under a denylist qualified refs are rejected. */
+/** Parse headers only. The normal walk also visits every body. */
+function bindings(toks: SqlToken[], start: number): Binding[] | null {
+  const word = (i: number, v: string): boolean => toks[i]?.t === 'word' && toks[i].v === v
+  const punct = (i: number, v: string): boolean => toks[i]?.t === 'punct' && toks[i].v === v
+  const result: Binding[] = []
+  let i = start + (word(start, 'recursive') ? 1 : 0)
+  for (;;) {
+    if (!isName(toks[i])) return null
+    const name = toks[i++].v
+    if (punct(i, '(')) {
+      do {
+        if (!isName(toks[++i])) return null
+        i++
+      } while (punct(i, ','))
+      if (!punct(i++, ')')) return null
+    }
+    if (!word(i++, 'as')) return null
+    if (word(i, 'not')) {
+      if (!word(++i, 'materialized')) return null
+    }
+    if (word(i, 'materialized')) i++
+    if (!punct(i, '(')) return null
+    const close = matchParen(toks, i)
+    if (close <= i + 1) return null
+    result.push({ name, open: i, close })
+    i = close + 1
+    if (!punct(i, ',')) return word(i, 'select') || word(i, 'values') ? result : null
+    i++
+  }
+}
+
+/** Each WITH binds names in its query and any enclosed queries only. */
 export function tablesAllowed(
   sql: string,
   allowed: ReadonlySet<string> = TABLE_ALLOWLIST,
-  rejectQualified = false
+  filteringFrames = false
 ): boolean {
-  const { tables, bound, ok, qualified } = collectTables(tokenizeSql(sql))
-  if (!ok) return false
-  if (rejectQualified && qualified) return false
-  return tables.every((name) => allowed.has(name) || bound.has(name))
+  const toks = tokenizeSql(sql)
+  const word = (i: number, v: string): boolean => toks[i]?.t === 'word' && toks[i].v === v
+  const punct = (i: number, v: string): boolean => toks[i]?.t === 'punct' && toks[i].v === v
+  const scopes: Set<string>[] = [new Set()]
+  const from = [false]
+  for (let i = 0; i < toks.length; i++) {
+    const depth = scopes.length - 1
+    if (punct(i, '(')) {
+      scopes.push(new Set())
+      from.push(false)
+    } else if (punct(i, ')')) {
+      if (!depth) return false
+      scopes.pop()
+      from.pop()
+    } else if (word(i, 'with')) {
+      if (i !== 0 && !punct(i - 1, '(')) return false
+      const headers = bindings(toks, i + 1)
+      if (!headers) return false
+      for (const { name } of headers) {
+        if (scopes[depth].has(name) || (filteringFrames && name === 'rewind_frames')) return false
+        scopes[depth].add(name)
+      }
+    } else if (word(i, 'from') || word(i, 'join') || (from[depth] && punct(i, ','))) {
+      from[depth] = true
+      if (punct(i + 1, '(')) {
+        if (!word(i + 2, 'select') && !word(i + 2, 'with')) return false
+        continue
+      }
+      if (!isName(toks[i + 1]) || punct(i + 2, '.') || punct(i + 2, '(')) return false
+      const name = toks[i + 1].v
+      if (filteringFrames && name === 'rewind_frames_fts') return false
+      if (!allowed.has(name) && !scopes.some((scope) => scope.has(name))) return false
+    } else if (word(i, 'in') && !punct(i + 1, '(')) {
+      // SQLite also accepts IN table as a short form of IN (SELECT * FROM table).
+      return false
+    } else if (
+      toks[i].t === 'word' &&
+      /^(where|group|having|order|limit|union|except|intersect)$/.test(toks[i].v)
+    ) {
+      from[depth] = false
+    } else if (toks[i].t === 'punct' && /[^ -~]|[;:$@?]/.test(toks[i].v)) {
+      return false
+    }
+  }
+  return scopes.length === 1
 }
 
 /** Strip everything the keyword blocklist must NOT see so it scans SQL *structure*
@@ -300,7 +297,12 @@ function stripForScan(sql: string): string {
  *  faithful to Mac, which splices the raw query into the statement. */
 export function isReadOnlySql(sql: string): boolean {
   const s = stripForScan(sql)
-  if (!s) return false
+  if (
+    !s ||
+    sql.includes('\0') ||
+    tokenizeSql(sql).some((t) => isName(t) && /^pragma_\w+/.test(t.v))
+  )
+    return false
   if (!/^(select|with)\b/.test(s)) return false
   return !/\b(insert|update|delete|replace|drop|alter|create|pragma|attach|detach|vacuum|reindex|truncate)\b/.test(
     s
@@ -343,64 +345,32 @@ function matchParen(toks: SqlToken[], openIdx: number): number {
  *  old any-depth scan let an unbounded recursion masquerade as bounded). */
 function bodyHasBoundingLimit(body: SqlToken[]): boolean {
   let depth = 0
-  for (const t of body) {
+  for (const [i, t] of body.entries()) {
     if (t.t === 'punct' && t.v === '(') depth++
     else if (t.t === 'punct' && t.v === ')') depth--
-    else if (depth === 0 && t.t === 'word' && t.v === 'limit') return true
+    else if (depth === 0 && t.t === 'word' && t.v === 'limit') {
+      // Accept a literal count only. A negative SQLite limit means no limit.
+      const count = body.slice(i + 1)
+      return count.length > 0 && count.every((n) => n.t === 'punct' && /^[0-9]$/.test(n.v))
+    }
   }
   return false
 }
 
-/** Given the index of the first CTE name right after `WITH RECURSIVE`, return true
- *  iff any CTE in that comma-separated list references its own name in its body but
- *  has no top-level `LIMIT` to bound generation. */
-function recursiveCteListIsUnbounded(toks: SqlToken[], start: number): boolean {
-  let i = start
-  for (;;) {
-    const nameTok = toks[i]
-    if (!nameTok || (nameTok.t !== 'word' && nameTok.t !== 'ident')) return false
-    const name = nameTok.v
-    i++
-    if (toks[i]?.t === 'punct' && toks[i].v === '(') {
-      const close = matchParen(toks, i) // optional column list
-      if (close < 0) return false
-      i = close + 1
-    }
-    if (!(toks[i]?.t === 'word' && toks[i].v === 'as')) return false
-    i++
-    if (!(toks[i]?.t === 'punct' && toks[i].v === '(')) return false
-    const bodyClose = matchParen(toks, i)
-    if (bodyClose < 0) return false
-    const body = toks.slice(i + 1, bodyClose)
-    const selfRef = body.some((t) => (t.t === 'word' || t.t === 'ident') && t.v === name)
-    if (selfRef && !bodyHasBoundingLimit(body)) return true
-    i = bodyClose + 1
-    if (toks[i]?.t === 'punct' && toks[i].v === ',') {
-      i++
-      continue
-    }
-    return false
-  }
-}
-
-/** True iff the query contains an unbounded recursive CTE: a `WITH RECURSIVE` whose
- *  CTE references its own name with no top-level `LIMIT` in its body. SQLite only
- *  permits a CTE to reference itself under `RECURSIVE`, so a non-recursive WITH can
- *  never infinite-loop; a recursive CTE whose body carries a top-level LIMIT
- *  terminates. An unbounded one (e.g. `WITH RECURSIVE r(x) AS (SELECT 1 UNION ALL
- *  SELECT x+1 FROM r) SELECT max(x) FROM r`) runs forever — and because an aggregate
- *  over it must fully evaluate the recursion, the outer-LIMIT wrap can't stop it.
- *  Scanned at EVERY `WITH RECURSIVE` site, not just a leading one, so a recursive CTE
- *  nested inside a subquery (`SELECT * FROM (WITH RECURSIVE …) x`) is caught too. */
+/** SQLite permits self-references with or without the RECURSIVE keyword. */
 function hasUnboundedRecursiveCte(toks: SqlToken[]): boolean {
-  for (let i = 0; i + 1 < toks.length; i++) {
-    if (
-      toks[i].t === 'word' &&
-      toks[i].v === 'with' &&
-      toks[i + 1].t === 'word' &&
-      toks[i + 1].v === 'recursive'
-    ) {
-      if (recursiveCteListIsUnbounded(toks, i + 2)) return true
+  for (let i = 0; i < toks.length; i++) {
+    if (toks[i].t !== 'word' || toks[i].v !== 'with') continue
+    for (const { name, open, close } of bindings(toks, i + 1) ?? []) {
+      const body = toks.slice(open + 1, close)
+      const self = body.some(
+        (t, j) =>
+          isName(t) &&
+          t.v === name &&
+          ((body[j - 1]?.t === 'word' && ['from', 'join'].includes(body[j - 1].v)) ||
+            (body[j - 1]?.t === 'punct' && body[j - 1].v === ','))
+      )
+      if (self && !bodyHasBoundingLimit(body)) return true
     }
   }
   return false
@@ -791,8 +761,7 @@ export function executeSql(
 
   // Even a valid read-only SELECT may only touch the rewind frame tables — other
   // tables' contents would flow to Gemini (a deliberate deviation from Mac). Under
-  // an active denylist the allowlist tightens to the base table only and schema-
-  // qualified refs are rejected (see tablesAllowed / applyDenylistShadow).
+  // an active denylist the allowlist tightens to the base table only.
   if (!tablesAllowed(single, denyActive ? DENYLIST_ALLOWLIST : TABLE_ALLOWLIST, denyActive))
     return 'Error: only the rewind_frames table is queryable'
 
@@ -826,8 +795,7 @@ export function executeSql(
  * parameter; it is still a CLOSED allowlist (anything not listed is refused), so
  * meta/kv/embedding/credential-shaped tables stay unreachable.
  *
- * No denylist-shadow path here (that is an Insight-privacy feature): the agent
- * scope has no per-app denylist. Returns the string that becomes the tool_result —
+ * Returns the string that becomes the tool_result —
  * an `Error: …` string (never a throw) on any rejection so the tool loop continues.
  *
  * Write support is deliberately NOT ported: v1 is read-only on Windows (Mac's
@@ -837,7 +805,8 @@ export function executeSql(
 export function executeReadOnlySql(
   rawQuery: unknown,
   runQuery: QueryRunner,
-  allowlist: ReadonlySet<string>
+  allowlist: ReadonlySet<string>,
+  denylist: string[] = []
 ): string {
   const query = typeof rawQuery === 'string' ? rawQuery.trim() : ''
   if (!query) return 'Error: query is required'
@@ -864,7 +833,8 @@ export function executeReadOnlySql(
 
   // Even a valid read-only SELECT may only touch allowlisted tables — a closed
   // allowlist so meta/embedding/credential-shaped tables can never be read.
-  if (!tablesAllowed(single, allowlist)) {
+  const terms = denylist.map((t) => t.trim()).filter(Boolean)
+  if (!tablesAllowed(single, allowlist, terms.length > 0)) {
     return (
       'Error: that query references a table that is not queryable. Allowed tables: ' +
       [...allowlist].sort().join(', ')
@@ -876,7 +846,7 @@ export function executeReadOnlySql(
   const dangerous = rejectDangerousShape(single)
   if (dangerous) return dangerous
 
-  const finalSql = wrapWithRowCap(single)
+  const finalSql = wrapWithRowCap(applyDenylistShadow(single, terms))
   let result: { columns: string[]; rows: unknown[][] }
   try {
     result = runQuery(finalSql)

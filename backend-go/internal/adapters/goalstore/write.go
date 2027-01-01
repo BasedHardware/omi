@@ -39,7 +39,9 @@ func (s *Store) Write(ctx context.Context, call apix.Call, w goals.Write) (goals
 		return nil, missing()
 	}
 	var release func(context.Context, bool)
-	if w.Operation == goals.Lifecycle && s.cache != nil {
+	// Python fences the whole detach transaction, including receipt replays.
+	lifecycle := w.Operation == goals.Lifecycle
+	if lifecycle && w.Fields["relationship_disposition"] == "detach" && s.cache != nil {
 		release = s.cache.Begin(ctx, owner)
 	}
 	var result goals.Document
@@ -51,10 +53,18 @@ func (s *Store) Write(ctx context.Context, call apix.Call, w goals.Write) (goals
 		m := mutation{tx: tx, parent: parent, ref: ref, owner: owner, now: now, w: w, eventID: eventID}
 		var applyErr error
 		result, applyErr = m.apply(identity)
+		// PATCH and DELETE fence only validated writes to existing goals.
+		// Hold one ticket across Firestore retries until the commit resolves.
+		if applyErr == nil && (w.Operation == goals.Patch || w.Operation == goals.Delete) && s.cache != nil && release == nil {
+			release = s.cache.Begin(ctx, owner)
+		}
 		return applyErr
 	})
 	if release != nil {
-		release(ctx, err == nil)
+		// Only lifecycle bumps the separate list version after success.
+		release(ctx, lifecycle && err == nil)
+	} else if lifecycle && err == nil && s.cache != nil {
+		s.cache.BumpListVersion(ctx, owner)
 	}
 	if err != nil {
 		return nil, unavailable(err)
@@ -236,7 +246,15 @@ func (m mutation) update(g, patch goals.Document) (goals.Document, error) {
 }
 
 func (m mutation) patch(g goals.Document) (goals.Document, error) {
-	patch := maps.Clone(m.w.Fields)
+	patch, err := goalPatch(g, m.w.Fields)
+	if err != nil {
+		return nil, err
+	}
+	return m.update(g, patch)
+}
+
+func goalPatch(g, fields goals.Document) (goals.Document, error) {
+	patch := maps.Clone(fields)
 	clearMetric := patch["clear_metric"] == true
 	delete(patch, "clear_metric")
 	raw, explicit := patch["metric"]
@@ -276,5 +294,5 @@ func (m mutation) patch(g goals.Document) (goals.Document, error) {
 		patch["metric"] = metric
 		aliases(patch, metric)
 	}
-	return m.update(g, patch)
+	return patch, nil
 }

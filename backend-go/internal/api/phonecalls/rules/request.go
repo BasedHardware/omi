@@ -6,10 +6,11 @@ import (
 )
 
 // Violation is one reason a request body is refused with 422: where the bad value is and
-// the Python validator's error type. The message text is not part of the contract.
+// the Python validator's error type and the value that failed.
 type Violation struct {
-	Loc  []any
-	Type string
+	Loc   []any
+	Type  string
+	Input json.RawMessage
 }
 
 // The validator error types this unit emits.
@@ -32,15 +33,15 @@ func NumberRequest(raw []byte) (string, []Violation) {
 	}
 	var fields map[string]json.RawMessage
 	if trimmed[0] != '{' || json.Unmarshal(trimmed, &fields) != nil {
-		return "", []Violation{{Loc: []any{"body"}, Type: TypeNotObject}}
+		return "", []Violation{{Loc: []any{"body"}, Type: TypeNotObject, Input: trimmed}}
 	}
 	field, present := fields["phone_number"]
 	if !present {
-		return "", []Violation{{Loc: []any{"body", "phone_number"}, Type: TypeMissing}}
+		return "", []Violation{{Loc: []any{"body", "phone_number"}, Type: TypeMissing, Input: trimmed}}
 	}
 	var number string
 	if len(field) == 0 || field[0] != '"' || json.Unmarshal(field, &number) != nil {
-		return "", []Violation{{Loc: []any{"body", "phone_number"}, Type: TypeString}}
+		return "", []Violation{{Loc: []any{"body", "phone_number"}, Type: TypeString, Input: field}}
 	}
 	return number, nil
 }

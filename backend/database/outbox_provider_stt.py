@@ -15,6 +15,7 @@ sweep. A provider unit is admitted exactly once, so a second ``enqueue`` of an o
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
+import logging
 import math
 import re
 import uuid
@@ -28,8 +29,11 @@ from config.policy import kill_switch, sweep_age
 from database.outbox import Claim, EnqueueResult, OutboxKind, Outcome, SweepCounts
 from utils import provider_stt_tasks
 from utils.batch_pipeline.input_retention import age_deleted, invalid_staged_clock, staged_enqueue
+from utils.observability.fallback import record_fallback
 from utils.observability.queue_flow import record_queue_rows
 from utils.observability.sweep_age import skip_ancient
+
+logger = logging.getLogger(__name__)
 
 Row = dict[str, Any]
 _ROW_ID = re.compile('[0-9a-f]{64}')
@@ -427,7 +431,20 @@ class FirestoreProviderSttOutbox:
         row = self._mutate(claim.row_id, rearm, deferred_visit=True)
         if row is None:
             return None
-        self._wake(row)
+        try:
+            self._wake(row)
+        except Exception as error:
+            # The rearm is durable. Sweep recovers a missed wake.
+            record_fallback(
+                component='stt_prerecorded',
+                from_mode='dispatch',
+                to_mode='sweeper',
+                reason='enqueue_failed',
+                outcome='degraded',
+            )
+            logger.warning(
+                'event=provider_stt_outbox action=wake outcome=error exception_type=%s', type(error).__name__
+            )
         return row['task_token']
 
     def release(self, claim: Claim, reason: str, *, now: float) -> bool:

@@ -29,6 +29,65 @@ DailySummary _recap(String date) => DailySummary(
     );
 
 void main() {
+  Future<void> overlappingCounts({required bool refreshOk}) async {
+    final day = DateTime(2026, 12, 4);
+    final range = DayRange.single(day);
+    final started = Completer<void>();
+    final release = Completer<void>();
+    final store = MemoryYourDaysCacheStore();
+    final source = YourDaysSource(
+      store: store,
+      loadRecaps: ({int limit = 30, int offset = 0}) async => (items: <DailySummary>[], ok: true),
+      loadConversations: (start, end) async {
+        if (!started.isCompleted) {
+          started.complete();
+          await release.future;
+          return (items: <ServerConversation>[], ok: true, truncated: false);
+        }
+        return (items: [_c('new', day)], ok: refreshOk, truncated: false);
+      },
+    );
+    final first = source.refresh(range, today: day);
+    await started.future;
+    await source.refresh(range, today: day, fresh: true);
+    release.complete();
+    await first;
+    expect(source.snapshot(range, today: day).counts[day], refreshOk ? 1 : 0);
+    expect(YourDaysSource(store: store).snapshot(range, today: day).counts[day], refreshOk ? 1 : 0);
+  }
+
+  test('a slow first count cannot undo a newer pull to refresh', () => overlappingCounts(refreshOk: true));
+  test('a slow first count survives a failed pull to refresh', () => overlappingCounts(refreshOk: false));
+
+  for (final replacing in [false, true]) {
+    test('an older recap page cannot undo a ${replacing ? "rewrite" : "new recap"}', () async {
+      final day = DateTime(2026, 12, 3);
+      final written = _recap('2026-12-03');
+      final started = Completer<void>();
+      final release = Completer<void>();
+      final source = YourDaysSource(loadRecaps: ({int limit = 30, int offset = 0}) async {
+        if (!started.isCompleted) {
+          started.complete();
+          await release.future;
+          return (items: [if (replacing) _recap(written.date)], ok: true);
+        }
+        return (items: <DailySummary>[], ok: true);
+      });
+      final pending = source.recapsFrom(day, fresh: true);
+      await started.future;
+      source.remember(written);
+      release.complete();
+      await pending;
+      expect(source.recapFor(written.date), same(written));
+      expect(source.snapshot(DayRange.single(day), today: day).recaps[written.date]?.id, written.id);
+
+      // A new read still sees a subsequent removal on another device.
+      await source.recapsFrom(day, fresh: true);
+      expect(source.recapFor(written.date), isNull);
+      expect(source.snapshot(DayRange.single(day), today: day).recaps, isEmpty);
+    });
+  }
+
   group('weekStartOf', () {
     test('Sunday-first and Monday-first weeks', () {
       final friday = DateTime(2026, 12, 4, 15, 30);

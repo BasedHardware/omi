@@ -60,6 +60,8 @@ class _Device extends ChangeNotifier implements DeviceProvider {
   @override
   bool get batteryReadingStuck => false;
   @override
+  bool get awaitingFirstBatteryReading => false;
+  @override
   int get settingsBatteryLevel => batteryLevel;
   @override
   bool get isCharging => false;
@@ -92,6 +94,8 @@ class _Capture extends ChangeNotifier implements CaptureProvider {
   String? get liveCaptureSource => null;
   @override
   bool get isPaused => false;
+  @override
+  bool get pausePending => false;
   @override
   bool get havingRecordingDevice => false;
   @override
@@ -333,7 +337,7 @@ void main() {
 
   testWidgets('On the Way with mixed days', (tester) async {
     await pumpOnTheWay(tester);
-    for (final status in ['Uploading', 'Transcribing', 'Next', 'Queued']) {
+    for (final status in ['Uploading', 'Uploaded', 'Next', 'Queued']) {
       expect(find.text(status), findsOneWidget, reason: status);
     }
     expect(find.text('Try Again'), findsNothing);

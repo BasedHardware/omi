@@ -362,6 +362,38 @@ def test_deadline_exhaustion_returns_empty_prefix_with_truncation_header(monkeyp
     assert resp.headers['x-omi-list-truncated'] == 'true'
 
 
+@pytest.mark.parametrize('query', ['', f'?categories={_VALID_CATEGORY}'])
+def test_unverified_first_window_is_retryable(monkeypatch, query):
+    client, service = _build([], monkeypatch)
+    service._read_window.side_effect = developer_module.ConversationMarkersUnavailable('private provider detail')
+    resp = client.get('/v1/dev/user/memories' + query)
+    assert resp.status_code == 503
+    assert resp.headers['retry-after'] == '1'
+    assert resp.json() == {'detail': 'Memories temporarily unavailable'}
+
+
+@pytest.mark.parametrize('adaptive', [True, False])
+def test_category_marker_failure_keeps_only_verified_matches(monkeypatch, adaptive):
+    monkeypatch.setenv('OMI_DEV_MEMORY_ADAPTIVE_CATEGORY_SCAN_ENABLED', str(adaptive))
+    client, service = _build([], monkeypatch)
+
+    def read(uid, *, limit, offset, **kwargs):
+        if offset:
+            raise developer_module.ConversationMarkersUnavailable()
+        return [
+            _ServiceMemory({**_valid_memory(str(i)), 'category': _VALID_CATEGORY if i < 2 else 'other'})
+            for i in range(limit)
+        ]
+
+    service._read_window.side_effect = read
+    resp = client.get(f'/v1/dev/user/memories?categories={_VALID_CATEGORY}&limit=2&offset=1')
+    assert resp.status_code == 200
+    assert [row['id'] for row in resp.json()] == ['1']
+    assert resp.headers['x-omi-list-truncated'] == 'true'
+    assert resp.headers['x-omi-has-more'] == 'true'
+    assert resp.headers['x-omi-next-offset'] == '2'
+
+
 @pytest.mark.parametrize('exhaust_via', ['read', 'check'])
 def test_category_scan_stops_on_exhaustion_and_keeps_matched_prefix(monkeypatch, exhaust_via):
     category = _VALID_CATEGORY

@@ -22,6 +22,7 @@ class AccessoryCatalogEntry {
     this.serviceUuid,
     this.companyId,
     this.bluetoothName,
+    this.keySuffix,
   });
 
   final DeviceType deviceType;
@@ -35,6 +36,11 @@ class AccessoryCatalogEntry {
   /// them together.
   final String? bluetoothName;
 
+  /// Disambiguates two descriptors of one device type and kind so each keeps a unique telemetry key.
+  /// The Bee has two `service` descriptors (its 16-bit advertised service and its full 128-bit GATT
+  /// service), so the short one carries `keySuffix: 'short'` (native `Entry.keySuffix`).
+  final String? keySuffix;
+
   /// How the descriptor finds the device: `service`, `name` (with a company id) or `company`.
   String get kind => bluetoothName != null
       ? 'name'
@@ -43,7 +49,7 @@ class AccessoryCatalogEntry {
           : 'company';
 
   /// The entry in pick telemetry, e.g. `limitless_name` (native `Entry.key`).
-  String get key => '${deviceType.name}_$kind';
+  String get key => '${deviceType.name}_$kind${keySuffix == null ? '' : '_$keySuffix'}';
 }
 
 /// Every BLE device type the app pairs, as AccessorySetupKit descriptors.
@@ -72,6 +78,11 @@ abstract final class AccessoryCatalog {
     AccessoryCatalogEntry(deviceType: DeviceType.plaud, name: 'PLAUD', serviceUuid: plaudServiceUuid),
     AccessoryCatalogEntry(deviceType: DeviceType.plaud, name: 'PLAUD NotePin', companyId: plaudCompanyId),
     AccessoryCatalogEntry(deviceType: DeviceType.bee, name: 'Bee', serviceUuid: beeServiceUuid),
+    // A factory-reset Bee advertises its 16-bit short service, not the full one above, so the picker
+    // needs a descriptor for each (on iOS 18+ there is no scan behind the sheet). Mirrors the second
+    // Bee entry in OmiAccessoryCatalog (native).
+    AccessoryCatalogEntry(
+        deviceType: DeviceType.bee, name: 'Bee', serviceUuid: beeAdvertisedServiceUuid, keySuffix: 'short'),
     AccessoryCatalogEntry(deviceType: DeviceType.fieldy, name: 'Fieldy', serviceUuid: fieldyServiceUuid),
     AccessoryCatalogEntry(deviceType: DeviceType.friendPendant, name: 'Friend', serviceUuid: friendPendantServiceUuid),
   ];
@@ -224,6 +235,9 @@ class AccessoryPick {
   });
 
   final AccessoryPickOutcome outcome;
+
+  /// Older sheets do not report their rows. An unobserved dismissal is not an empty result.
+  bool get empty => outcome == AccessoryPickOutcome.cancelled && discovery?.filtered == true && discovery?.rows == 0;
 
   /// The device to connect, keyed by its CoreBluetooth identifier (the same id a scan reports).
   final BtDevice? device;
@@ -748,14 +762,28 @@ class AccessorySetup {
   static String _boundedNativeError(String error) => _nativeError.hasMatch(error) ? error : 'native_error';
 }
 
-int _pickerClosedThisSession = 0;
+/// Shared by onboarding and Connect for the lifetime of the app, including when a page is reopened.
+class AccessoryPickerSession {
+  static final current = AccessoryPickerSession();
 
-/// A pick's analytics properties; a closed picker also counts how many times it was closed since the
-/// app started (`closed_count`), so repeated closes read apart from one.
-Map<String, Object> accessoryPickAnalytics(AccessoryPick pick) {
-  if (pick.outcome != AccessoryPickOutcome.cancelled) return pick.analyticsProperties;
-  return {...pick.analyticsProperties, 'closed_count': ++_pickerClosedThisSession};
+  int _closed = 0;
+  int _emptyAttempts = 0;
+  int get emptyAttempts => _emptyAttempts;
+
+  Map<String, Object> record(AccessoryPick pick, Duration elapsed) {
+    if (pick.empty && _emptyAttempts < AccessoryDiscovery.cap) _emptyAttempts++;
+    return {
+      ...pick.analyticsProperties,
+      if (pick.outcome == AccessoryPickOutcome.cancelled) 'closed_count': ++_closed,
+      'empty_attempt_count': _emptyAttempts,
+      // Time awaiting the picker, excluding the list refresh and subsequent Bluetooth connection.
+      if (pick.discovery != null) 'duration_ms': elapsed.inMilliseconds.clamp(0, 300000),
+    };
+  }
+
+  @visibleForTesting
+  void reset() {
+    _closed = 0;
+    _emptyAttempts = 0;
+  }
 }
-
-@visibleForTesting
-void resetAccessoryPickerClosedCount() => _pickerClosedThisSession = 0;

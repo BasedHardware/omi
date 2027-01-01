@@ -185,6 +185,8 @@ class AuditDeviceProvider extends ChangeNotifier implements DeviceProvider {
   @override
   bool get batteryReadingStuck => false;
   @override
+  bool get awaitingFirstBatteryReading => false;
+  @override
   BatteryHideReason? get batteryHideReason => null;
   @override
   int get settingsBatteryLevel => batteryLevel;
@@ -305,7 +307,11 @@ class InertAddAppProvider extends AddAppProvider {
   }
 
   @override
-  Future<void> getAppCapabilities() async {}
+  Future<void> getAppCapabilities() async {
+    // Without any, the form is held back as "not loaded".
+    capabilities = [AppCapability(title: 'Chat', id: 'chat')];
+  }
+
   @override
   Future<void> getPaymentPlans() async {}
 }

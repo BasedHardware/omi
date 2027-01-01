@@ -12,15 +12,21 @@ Test 3, ``PLACEMENT_KEY`` (where onboarding offers the trial paywall):
 - ``both``: at sign-up, and again after Connect for a reader who did not start a trial there.
 
 Hard or soft, start or end, ``HARD_POSITION_FLAG_KEY`` (whether the onboarding trial paywall can be closed,
-and whether it comes right after sign-up or after the last onboarding step). Its arms and their shares
+and whether it comes at sign-up, after pairing or after the last onboarding step). Its arms and their shares
 are the rule's payload, not code:
 
-- ``{"arms": {"soft_start": 25, "hard_start": 25, "soft_end": 25, "hard_end": 25}}``: the four
-  built-in arms by weight. ``soft_start`` is the shipped flow.
-- An arm may instead be ``{"weight": 25, "position": "start" | "end", "dismissible": true | false}``,
+- ``{"arms": {"soft_start": 25, "hard_start": 25, "soft_end": 25, "hard_end": 25}}``: the original
+  four arms by weight. ``soft_start`` is the shipped flow.
+- ``{"arms": {"hard_start": 50, "hard_after_connect": 50}}``: the same hard paywall before or after pairing.
+- An arm may instead be ``{"weight": 25, "position": "start" | "after_connect" | "end", "dismissible": true | false}``,
   which is how a new arm is added without an app build: the phone is told ``position`` and
   ``dismissible``, never an arm name it has to know.
 - A payload that does not parse, or has no positive weight, enrolls nobody.
+- ``"max_version": {"ios": "1.0.618"}`` beside ``arms`` is the highest released app version per
+  platform. A phone of that platform on a higher version (a build under App Review or in testing), or
+  one that sends no readable version, is outside the test for that call: nothing is assigned and a
+  stored arm is not returned, until the same account asks from a released version. A platform
+  without a value has no limit.
 
 Unlike Tests 1 and 3 it includes readers Superwall reserves: the phone moves and locks whichever
 paywall the reader gets. Where it enrolls a reader, Test 3 (the same placement question) steps aside
@@ -38,7 +44,8 @@ the stored arm while the rule still enrolls the reader; switching the rule off p
 the shipped paywall. Builds that never ask are never assigned, so checkout never refuses them.
 The hard/soft, start/end test is assigned only to a build that says it can move and lock the paywall
 (``paywall_plan``): store builds from before it ask the same endpoint and would otherwise be handed an
-arm they cannot show.
+arm they cannot show. A split including a positive-weight after-pairing arm additionally requires
+``paywall_after_connect`` for enrollment, and only supporting builds can read that position back.
 
 First assignment requires a free account that is still trial-eligible and has no Stripe or Google
 Play billing history. Tests 1 and 3: both new and stored arms apply only on Stripe builds where
@@ -55,11 +62,13 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Callable, Optional
 
 from config.plan_catalog import RECOGNIZED_STRIPE_PRICE_INTERVALS, configured_ladder_prices
+from database.announcements import compare_versions
 from utils import new_owner_offer, omi_flags
 from utils.subscription import get_paid_plan_definitions
 
@@ -82,17 +91,22 @@ HARD_POSITION_FLAG_KEY = 'onboarding-paywall-hard-position'
 HARD_POSITION_ARM_SALT = 'onboarding-paywall-hard-position-arm'
 POSITION_START = 'start'
 POSITION_END = 'end'
-POSITIONS = (POSITION_START, POSITION_END)
+POSITIONS = (POSITION_START, AFTER_CONNECT, POSITION_END)
 SOFT_START = 'soft_start'
 # name -> (position, dismissible): the arms a payload may name by weight alone.
 BUILT_IN_PAYWALL_ARMS = {
     SOFT_START: (POSITION_START, True),
     'hard_start': (POSITION_START, False),
+    'hard_after_connect': (AFTER_CONNECT, False),
     'soft_end': (POSITION_END, True),
     'hard_end': (POSITION_END, False),
 }
 MAX_PAYWALL_ARMS = 12
 MAX_ARM_NAME_LENGTH = 40
+# Payload key: platform -> the highest released app version the test runs on.
+MAX_VERSION_KEY = 'max_version'
+# What ``compare_versions`` reads exactly: 1.0.618 or 1.0.618+1890. Anything else it would read as 0.0.0.
+_APP_VERSION = re.compile(r'v?\d+(\.\d+){0,2}(\+\d+)?')
 
 # The stored field on ``users/{uid}`` per test (``database.users.get_onboarding_paywall_test_arms``).
 TRIAL_TERMS_FIELD = 'trial_terms'
@@ -165,6 +179,36 @@ def paywall_arms(payload: Optional[str]) -> tuple[PaywallArm, ...]:
     return tuple(arms) if sum(arm.weight for arm in arms) > 0 else ()
 
 
+def _app_version(value: object) -> Optional[str]:
+    text = value.strip() if isinstance(value, str) else ''
+    return text if _APP_VERSION.fullmatch(text) else None
+
+
+def within_max_version(payload: Optional[str], platform: Optional[str], version: Optional[str]) -> bool:
+    """False for a phone a ``HARD_POSITION_FLAG_KEY`` rule payload's ``max_version`` leaves out: its
+    platform has a highest released version there, and the phone's own is above it, missing or
+    unreadable. That is a build nobody outside App Review and testing has, and App Review must see the
+    shipped flow. A limit that is not ``{platform: version}`` leaves every phone out: a typo never lets
+    a build in."""
+    try:
+        raw = json.loads(payload) if payload else None
+    except ValueError:
+        return True  # no arms either: ``paywall_arms`` enrolls nobody
+    if not isinstance(raw, dict) or MAX_VERSION_KEY not in raw:
+        return True
+    limits = raw[MAX_VERSION_KEY]
+    if not isinstance(limits, dict) or not all(
+        name in omi_flags.FLAG_PLATFORMS and _app_version(limit) for name, limit in limits.items()
+    ):
+        return False
+    named = platform.strip().lower() if isinstance(platform, str) else None
+    limit = _app_version(limits.get(named))
+    if limit is None:
+        return True
+    asked = _app_version(version)
+    return asked is not None and compare_versions(asked, limit) <= 0
+
+
 def paywall_arm_for(arms: tuple[PaywallArm, ...], uid: str) -> PaywallArm:
     """One of ``arms`` by weight, from a hash of the uid alone (its own salt, so a rollout change or
     another test's split never decides it)."""
@@ -213,9 +257,10 @@ def assign(
     play_client: bool,
     reader: Callable[[], new_owner_offer.Reader],
     stored: Callable[[], dict],
-    store: Callable[[str, dict], None],
+    store: Callable[[str, dict], Optional[str]],
     create: bool = True,
     paywall_plan: bool = True,
+    paywall_after_connect: bool = False,
     now: Optional[datetime] = None,
 ) -> Arms:
     """Each test's arm for this reader, assigning and storing one the first time an active rule
@@ -241,6 +286,7 @@ def assign(
             facts = reader()
         return facts
 
+    supports_after_connect = paywall_plan and paywall_after_connect
     hard_position = _hard_position(
         uid,
         resolve=resolve,
@@ -248,6 +294,7 @@ def assign(
         facts=read_facts,
         store=store,
         create=create and paywall_plan,
+        supports_after_connect=supports_after_connect,
         now=now,
     )
     for test in TESTS:
@@ -270,6 +317,9 @@ def assign(
         arm = arm_for(test, uid)
         store(test.field, {'arm': arm, 'assigned_at': now or datetime.now(timezone.utc)})
         arms[test.field] = arm
+    # Even on a downgrade a stored plan still owns placement. Hide it only after Test 3 steps aside.
+    if hard_position and hard_position.position == AFTER_CONNECT and not supports_after_connect:
+        hard_position = None
     return Arms(trial_terms=arms[TRIAL_TERMS_FIELD], placement=arms[PLACEMENT_FIELD], hard_position=hard_position)
 
 
@@ -279,8 +329,9 @@ def _hard_position(
     resolve: Callable[[str, str], Optional[omi_flags.Resolved]],
     record: Callable[[], dict],
     facts: Callable[[], new_owner_offer.Reader],
-    store: Callable[[str, dict], None],
+    store: Callable[[str, dict], Optional[str]],
     create: bool,
+    supports_after_connect: bool,
     now: Optional[datetime],
 ) -> Optional[PaywallArm]:
     """This reader's arm of the hard/soft, start/end test, assigning one the first time. A stored arm
@@ -295,10 +346,15 @@ def _hard_position(
     kept_name = kept.get('arm') if isinstance(kept, dict) else None
     if kept_name:
         return next((arm for arm in arms if arm.name == kept_name), None)
+    # Exclude legacy builds from the entire split. Giving them only the start arm biases it.
+    if not supports_after_connect and any(arm.position == AFTER_CONNECT and arm.weight > 0 for arm in arms):
+        return None
     if not create or not eligible(facts()):
         return None
     arm = paywall_arm_for(arms, uid)
-    store(HARD_POSITION_FIELD, {'arm': arm.name, 'assigned_at': now or datetime.now(timezone.utc)})
+    winner = store(HARD_POSITION_FIELD, {'arm': arm.name, 'assigned_at': now or datetime.now(timezone.utc)})
+    if winner is not None:
+        return next((candidate for candidate in arms if candidate.name == winner), None)
     return arm
 
 

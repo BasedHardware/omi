@@ -3,6 +3,10 @@
 apiVersion: apps/v1
 kind: Deployment
 metadata:
+  {{- with $.Values.chartSourceCommit }}
+  annotations:
+    omi.ai/chart-source-commit: {{ . | quote }}
+  {{- end }}
   name: {{ .Release.Name }}
   labels:
     {{- include "pushd.labels" . | nindent 4 }}
@@ -18,6 +22,10 @@ spec:
       {{- include "pushd.labels" . | nindent 6 }}
   template:
     metadata:
+      {{- with $.Values.chartSourceCommit }}
+      annotations:
+        omi.ai/chart-source-commit: {{ . | quote }}
+      {{- end }}
       labels:
         {{- include "pushd.labels" . | nindent 8 }}
         service_name: pushd
@@ -49,6 +57,12 @@ spec:
             capabilities:
               drop: ["ALL"]
           env:
+            - {name: GO_RECORDING_STATE_READS, value: {{ .Values.GO_RECORDING_STATE_READS | quote }}}
+            - {name: GO_OWNER_RETRY, value: {{ .Values.GO_OWNER_RETRY | quote }}}
+            - {name: GO_RECORD_SEAL, value: {{ .Values.GO_RECORD_SEAL | quote }}}
+            - {name: GO_RECORDING_SHADOW, value: {{ .Values.GO_RECORDING_SHADOW | quote }}}
+            - {name: SYNC_PART_CUSTODY, value: {{ .Values.SYNC_PART_CUSTODY | quote }}}
+            - {name: SYNC_PART_TRANSCRIBE, value: {{ .Values.SYNC_PART_TRANSCRIBE | quote }}}
             {{- with .Values.sharedSecretName }}
             - name: PUSHER_SHARED_SECRET
               valueFrom:
@@ -58,6 +72,7 @@ spec:
             - {name: PUSHD_MODE, value: {{ .Values.mode | quote }}}
             - {name: PUSHD_SETTINGS, value: {{ .Values.settings | quote }}}
             - {name: PUSHD_CUSTODY, value: {{ .Values.custody | quote }}}
+            - {name: AUDIO_CUSTODY_PCM_COMPRESSION_ENABLED, value: "false"}
             - {name: PUSHD_APP_INTEGRATIONS, value: {{ .Values.appIntegrations.mode | quote }}}
             {{- if eq .Values.appIntegrations.mode "live" }}
             - {name: PUSHD_APP_INTEGRATIONS_URL, value: {{ .Values.appIntegrations.url | quote }}}
@@ -78,6 +93,15 @@ spec:
             {{- end }}
             {{- end }}
             {{- if eq .Values.custody "live" }}
+            {{- if .Values.recordRepairHold.enabled }}
+            - name: RECORD_REPAIR_HOLD_REVISION
+              value: {{ required "recordRepairHold.revision required" .Values.recordRepairHold.revision | quote }}
+            - name: RECORD_REPAIR_HOLD_MANIFEST_JSON
+              valueFrom:
+                secretKeyRef:
+                  name: {{ required "recordRepairHold.secretName required" .Values.recordRepairHold.secretName | quote }}
+                  key: RECORD_REPAIR_HOLD_MANIFEST_JSON
+            {{- end }}
             - {name: OMI_ENV_STAGE, value: {{ .Values.environment | quote }}}
             - {name: RECORD_PRODUCER_PROOF_COVERAGE, value: {{ .Values.recordProducerProofCoverage | quote }}}
             - {name: BUCKET_PRIVATE_CLOUD_SYNC, value: {{ .Values.privateCloudBucket | quote }}}

@@ -48,7 +48,8 @@ type exchange struct {
 	stack      string
 	// late is set when the response failed after its status was sent: a body write or a
 	// stream that ended in error. QuietSuccess still logs such a request.
-	late bool
+	late  bool
+	names uploadNames
 }
 
 // serveAPI is the API handler: CORS first, because a preflight has no route, then the mux.
@@ -168,6 +169,7 @@ func (x *exchange) run(request context.Context) {
 		return
 	}
 	body, refusal := x.readBody(policy.MaxBodyBytes)
+	x.names.source = &uploadSource{Reader: bytes.NewReader(body)}
 	if refusal == nil && split {
 		if handler := x.s.cfg.MCPFallback(body); handler != nil {
 			// The incumbent owns admission, activity and rate charging for the
@@ -179,8 +181,9 @@ func (x *exchange) run(request context.Context) {
 			return
 		}
 	}
-	if refusal == nil && policy.JSONBody {
-		refusal = checkJSON(x.r.Header.Get("Content-Type"), body)
+	contentType := x.r.Header.Get("Content-Type")
+	if refusal == nil && policy.JSONBody && (!policy.StrictContentType || contentType != "") {
+		refusal = checkJSON(contentType, body)
 	}
 	if refusal == nil {
 		refusal = x.admit(ctx, body)
@@ -202,7 +205,7 @@ func (x *exchange) handle(request, ctx context.Context, body []byte) {
 	in := x.input(body)
 	in.CanForwardDetail = x.s.cfg.DetailFallback != nil && x.authed && x.gated && !x.m.records &&
 		x.m.unit == "conversations" && x.m.route.Pattern == "/v1/conversations/{conversation_id}" &&
-		x.r.Method == http.MethodGet && x.r.URL.RawQuery == "" && x.m.route.Policy.Effect == EffectPureRead
+		x.r.Method == http.MethodGet && ForwardableDetailQuery(x.r.URL.RawQuery) && x.m.route.Policy.Effect == EffectPureRead
 	out, err := x.m.route.Handle(ctx, x.requestCall(ctx), in)
 	if in.CanForwardDetail && errors.Is(err, ErrForwardDetail) {
 		if stopped := x.interrupted(ctx); stopped != nil {
@@ -354,7 +357,8 @@ func (x *exchange) input(body []byte) Input {
 			}
 			return slices.Clone(x.r.Header.Values(name))
 		},
-		Body: body,
+		Body:     body,
+		Uploaded: func(names []string) { x.names.files, x.names.known = names, true },
 	}
 }
 
@@ -452,23 +456,14 @@ func newRequestID() string {
 	return hex.EncodeToString(raw[:])
 }
 
-// unixSeconds is t as Python's time.time() reports it: whole seconds plus the fraction.
-func unixSeconds(t time.Time) float64 {
-	return float64(t.Unix()) + float64(t.Nanosecond())/float64(time.Second)
-}
-
 // FastAPI parses nonempty JSON before solve_dependencies. Missing bodies,
 // other media types and schema errors are validated after admission.
 func checkJSON(contentType string, body []byte) *reply {
 	if len(body) == 0 {
 		return nil
 	}
-	if contentType != "" {
-		media, _, _ := strings.Cut(contentType, ";")
-		main, sub, _ := strings.Cut(strings.ToLower(strings.TrimSpace(media)), "/")
-		if main != "application" || (sub != "json" && !strings.HasSuffix(sub, "+json")) {
-			return nil
-		}
+	if contentType != "" && !jsonMediaType(contentType) {
+		return nil
 	}
 	// Starlette passes bytes to json.loads, which strips a leading UTF-8 BOM.
 	body = bytes.TrimPrefix(body, []byte{0xef, 0xbb, 0xbf})

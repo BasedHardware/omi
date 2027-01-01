@@ -15,6 +15,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/crypt"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
+	"github.com/BasedHardware/omi/backend-go/internal/playback"
 )
 
 // Store is the owner-fenced Firestore adapter for screen activity and frame metadata.
@@ -44,11 +45,18 @@ func tenantConversation(tx docstore.TenantReadTx, id string) (map[string]any, er
 	if missingConversation(row) {
 		return nil, screenframes.ErrMissing
 	}
+	gone, err := tx.Get([]string{docstore.ConversationTombstones, id}, &struct{}{})
+	if err != nil {
+		return nil, screenframes.ErrMarkers
+	}
+	if gone {
+		return nil, screenframes.ErrMissing
+	}
 	return row, nil
 }
 
 func missingConversation(row map[string]any) bool {
-	return row == nil || (row["deleted"] != nil && row["deleted"] != false)
+	return row == nil || playback.Quarantined(row) || (row["deleted"] != nil && row["deleted"] != false)
 }
 
 func (s Store) write(ctx context.Context, call apix.Call, fn func(*docstore.Tx, string) error) error {
@@ -146,6 +154,17 @@ func conversation(tx *docstore.Tx, owner, id string) (docstore.Ref, map[string]a
 		return ref, nil, err
 	}
 	if missingConversation(row) {
+		return ref, nil, screenframes.ErrMissing
+	}
+	marker, err := ownerRef(owner, docstore.ConversationTombstones, id)
+	if err != nil {
+		return ref, nil, err
+	}
+	gone, err := tx.Get(marker, &struct{}{})
+	if err != nil {
+		return ref, nil, screenframes.ErrMarkers
+	}
+	if gone {
 		return ref, nil, screenframes.ErrMissing
 	}
 	return ref, row, nil

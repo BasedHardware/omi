@@ -33,7 +33,7 @@ def test_escalated_ladder_reaches_base_after_bounded_quiet_reads(monkeypatch, se
     monkeypatch.setattr(
         store,
         'get_violation_counts',
-        lambda uid: {'violation_count_7d': violations[0], 'violation_count_30d': violations[0]},
+        lambda uid, min_score: {'violation_count_7d': violations[0], 'violation_count_30d': violations[0]},
     )
 
     for count in range(1, escalations + 1):

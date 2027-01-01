@@ -87,3 +87,58 @@ func decodeWorkstream(fields map[string]any) (workstreams.Workstream, error) {
 	}
 	return row, nil
 }
+
+// readWorkstream omits a stored row that cannot be parsed by the public schema.
+func readWorkstream(tx docstore.TenantReadTx, id string) (workstreams.Workstream, error) {
+	var result workstreams.Workstream
+	var row map[string]any
+	found, err := tx.Get([]string{workstreamCollection, id}, &row)
+	if err != nil {
+		return result, err
+	}
+	if !found {
+		return result, workstreams.ErrWorkflowMissing
+	}
+	delete(row, "account_generation")
+	for k := range row {
+		switch k {
+		case "workstream_id", "goal_id", "title", "objective", "status", "current_state_summary", "next_review_at", "last_meaningful_progress_at", "latest_event_sequence", "created_at", "updated_at":
+		default:
+			return result, workstreams.ErrWorkflowMissing
+		}
+	}
+	result, err = decodeWorkstream(row)
+	if err != nil {
+		return result, workstreams.ErrWorkflowMissing
+	}
+	return result, nil
+}
+
+// Detail reads all related collections under the same deletion fence.
+func (s *Store) Detail(tasks func(docstore.TenantReadTx, string) ([]map[string]any, error)) func(context.Context, apix.Call, string) (workstreams.Detail, error) {
+	return func(ctx context.Context, c apix.Call, id string) (workstreams.Detail, error) {
+		var d workstreams.Detail
+		err := s.docs.ReadTenant(ctx, c, func(tx docstore.TenantReadTx) error {
+			var err error
+			if d.Workstream, err = readWorkstream(tx, id); err != nil {
+				return err
+			}
+			if d.Tasks, err = tasks(tx, id); err != nil {
+				return err
+			}
+			page := workstreams.EventPage{WorkstreamID: id, After: max(0, d.Workstream.Sequence-100), Limit: 100}
+			if d.Events, err = listEvents(tx, page); err != nil {
+				return err
+			}
+			if d.Events, err = visibleEvents(tx, d.Events); err != nil {
+				return err
+			}
+			if d.Artifacts, err = listArtifacts(tx, workstreams.ArtifactPage{WorkstreamID: id, Limit: 100}); err != nil {
+				return err
+			}
+			d.Checkpoints, err = listCheckpoints(tx, id)
+			return err
+		})
+		return d, err
+	}
+}

@@ -10,6 +10,7 @@ import re
 from datetime import datetime, timezone
 from typing import List, Optional, Tuple
 
+from utils.conversations.index_delete_reason import delete_for
 from utils.executors import (
     cleanup_executor,
     db_executor,
@@ -27,14 +28,7 @@ import database.conversations as conversations_db
 import database.import_jobs as import_jobs_db
 import database.import_quotas as import_quotas_db
 import database.vector_db as vector_db
-from database.legal_holds import (
-    DestructiveGateTakeover,
-    DestructiveOperationInProgress,
-    LegalHoldActive,
-    LegalHoldAuthorityUnavailable,
-    assert_account_deletion_permitted,
-    destructive_operation_gate,
-)
+from database.legal_holds import assert_account_deletion_permitted, destructive_operation_gate
 from models.import_job import ImportJobResponse, ImportJobStatus, ImportSourceType
 from utils import cloud_tasks
 from utils.observability.reasons import RetryReason
@@ -42,7 +36,6 @@ from utils.workers.retry import retry_response
 from utils.conversations.typesense_index import delete_conversation_index_doc
 from utils.other import endpoints as auth
 from utils.other import storage
-from utils.other.account_gate_http import account_gate_busy_http_exception
 from utils.imports.limitless import (
     LimitlessTransientError,
     create_import_job,
@@ -607,7 +600,7 @@ def _cleanup_deleted_limitless_indexes(uid: str, deleted_ids: List[str], typesen
                 )
     for cid in typesense_ids:
         try:
-            delete_conversation_index_doc(uid, cid)
+            delete_for("explicit_delete", delete_conversation_index_doc, uid, cid)
         except Exception as exc:
             logger.warning(
                 'limitless delete search index failed uid=%s cid=%s error_class=%s',
@@ -642,15 +635,7 @@ async def delete_limitless_conversations(
     Returns:
         Number of deleted conversations
     """
-    try:
-        result = await run_blocking(db_executor, _delete_limitless_conversations_under_gate, uid)
-    except (
-        DestructiveGateTakeover,
-        DestructiveOperationInProgress,
-        LegalHoldActive,
-        LegalHoldAuthorityUnavailable,
-    ) as exc:
-        raise account_gate_busy_http_exception() from exc
+    result = await run_blocking(db_executor, _delete_limitless_conversations_under_gate, uid)
 
     deleted_count = int(result.get('deleted_count', 0))
     deleted_ids = list(result.get('deleted_ids') or [])

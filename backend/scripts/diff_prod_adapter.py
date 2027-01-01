@@ -324,11 +324,11 @@ SCHEDULED_FLOOR_RULE_STATIC: dict[str, Any] = {
   {SCHEDULED_FLOOR_STATIC}
 )""",
 }
-# David, 2026-12-22 (event:ev-879da04e1736ae72d5ec): the floor follows 7 days of measured
-# demand (charts/monitoring/batch-cost/auto-floor-recording-rules.yaml). While that series
-# is absent or its last sample is 15 m old, the static schedule above answers. A range is
-# needed for the age check: an instant read drops the 5 m series between evaluations.
-SCHEDULED_FLOOR_RULE: dict[str, Any] = {
+# David, 2026-12-22 (event:ev-879da04e1736ae72d5ec): the measured auto-floor form
+# (charts/monitoring/batch-cost/auto-floor-recording-rules.yaml). Held by SCA-5987
+# until 2027-01-06T13:00Z so prod keeps the live 10 / 6 schedule while Cohere rules
+# ship independently (SCA-11838).
+SCHEDULED_FLOOR_RULE_CLAIMABLE: dict[str, Any] = {
     **SCHEDULED_FLOOR_RULE_STATIC,
     'metricsQuery': f"""{SCHEDULED_FLOOR_ANCHOR}+ scalar(
   max(last_over_time(omi:batch_gpu_auto_floor_replicas[15m]))
@@ -336,6 +336,51 @@ SCHEDULED_FLOOR_RULE: dict[str, Any] = {
   {SCHEDULED_FLOOR_STATIC}
 )""",
 }
+SCHEDULED_FLOOR_RULE_AUTO: dict[str, Any] = {
+    **SCHEDULED_FLOOR_RULE_CLAIMABLE,
+    'seriesQuery': 'omi_batch_pipeline_worker_present{namespace!="",worker_release!=""}',
+    'name': {**SCHEDULED_FLOOR_RULE_STATIC['name'], 'matches': '^omi_batch_pipeline_worker_present$'},
+    'metricsQuery': SCHEDULED_FLOOR_RULE_CLAIMABLE['metricsQuery'].replace(
+        'omi_batch_pipeline_claimable_refreshed_at_seconds', 'omi_batch_pipeline_worker_present'
+    ),
+}
+# Active target while SCA-5987 holds the auto-floor cutover until 2027-01-06T13:00Z:
+# worker_present fleet identity (SCA-7495) with the live 10 / 6 static schedule.
+SCHEDULED_FLOOR_RULE_STATIC_WORKER_PRESENT: dict[str, Any] = {
+    **SCHEDULED_FLOOR_RULE_STATIC,
+    'seriesQuery': 'omi_batch_pipeline_worker_present{namespace!="",worker_release!=""}',
+    'name': {**SCHEDULED_FLOOR_RULE_STATIC['name'], 'matches': '^omi_batch_pipeline_worker_present$'},
+    'metricsQuery': SCHEDULED_FLOOR_RULE_STATIC['metricsQuery'].replace(
+        'omi_batch_pipeline_claimable_refreshed_at_seconds', 'omi_batch_pipeline_worker_present'
+    ),
+}
+SCHEDULED_FLOOR_RULE: dict[str, Any] = SCHEDULED_FLOOR_RULE_STATIC_WORKER_PRESENT
+SCHEDULED_FLOOR_LIVE_FORMS: tuple[dict[str, Any], ...] = (
+    SCHEDULED_FLOOR_RULE_STATIC,
+    SCHEDULED_FLOOR_RULE_CLAIMABLE,
+    SCHEDULED_FLOOR_RULE_STATIC_WORKER_PRESENT,
+    SCHEDULED_FLOOR_RULE_AUTO,
+)
+# SCA-11819: inputs of the Cohere worker HPA, pinned additions no other HPA reads.
+COHERE_RULES: list[dict[str, Any]] = [
+    {
+        'seriesQuery': 'omi_go_batch_route_oldest_runnable_age_seconds{namespace!="",route="cohere"}',
+        'resources': {'overrides': {'namespace': {'resource': 'namespace'}}},
+        'name': {
+            'matches': '^omi_go_batch_route_oldest_runnable_age_seconds$',
+            'as': 'omi_batch_cohere_queue_age_seconds',
+        },
+        'metricsQuery': 'max by (namespace) (omi_go_batch_route_oldest_runnable_age_seconds'
+        '{<<.LabelMatchers>>,route="cohere"})',
+    },
+    {
+        'seriesQuery': 'omi_batch_cohere_stage_seconds_sum{namespace!="",stage="worker_flight"}',
+        'resources': {'overrides': {'namespace': {'resource': 'namespace'}}},
+        'name': {'matches': '^omi_batch_cohere_stage_seconds_sum$', 'as': 'omi_batch_cohere_gpu_busy_seconds'},
+        'metricsQuery': 'sum by (namespace) (max by (namespace, pod) (rate(omi_batch_cohere_stage_seconds_sum'
+        '{<<.LabelMatchers>>,stage="worker_flight"}[5m])))',
+    },
+]
 # Listen HPA request guard: the 101-only form (BasedHardware/omi#27963) served from
 # 2026-12-13, and the SCA-8045 revert restores the all-codes form. Either may be
 # live; the last entry is the reviewed target.
@@ -413,10 +458,16 @@ def expected_config(live):
     floor = [r for r in expected['externalRules'] if r['name']['as'] == SCHEDULED_FLOOR_RULE['name']['as']]
     if not floor:
         expected['externalRules'].append(copy.deepcopy(SCHEDULED_FLOOR_RULE))
-    elif floor == [SCHEDULED_FLOOR_RULE_STATIC]:
+    elif len(floor) == 1 and floor[0] in SCHEDULED_FLOOR_LIVE_FORMS:
         floor[0].update(copy.deepcopy(SCHEDULED_FLOOR_RULE))
     elif floor != [SCHEDULED_FLOOR_RULE]:
         raise ValueError('Unexpected live scheduled floor rule: reconcile and review first')
+    for cohere_rule in COHERE_RULES:
+        found = [r for r in expected['externalRules'] if r['name']['as'] == cohere_rule['name']['as']]
+        if not found:
+            expected['externalRules'].append(copy.deepcopy(cohere_rule))
+        elif found != [cohere_rule]:
+            raise ValueError('Unexpected live Cohere rule: reconcile and review first')
     for slot_b_rule in SLOT_B_LISTEN_RULES:
         name = slot_b_rule['name']['as']
         existing = [rule for rule in expected['externalRules'] if rule['name']['as'] == name]
@@ -445,13 +496,57 @@ def diff(label, before, after):
     )
 
 
-def compare(rendered, configmap, deployment, apiservices, allow_reviewed_changes=True):
+# SCA-10327. Keep the normal rules intact. Render these aliases only for
+# the temporary worker HPA, from the same pinned queries the drift check uses.
+CANARY_TARGETS = (
+    (FOREGROUND_CLAIMABLE_RULE, 41000),
+    (BATCH_PIPELINE_GPU_STAGE_RULE, 560),
+    (SCHEDULED_FLOOR_RULE, 1000),
+)
+
+
+def canary_rules():
+    # HPA compares external AverageValue in milli-units to the current
+    # replica count. Preserve the original 10% dead band too. Simply taking
+    # one target off 11 workers of demand would scale a 9+1 fleet up to 11.
+    replicas = 'kube_deployment_spec_replicas{namespace="prod-omi-backend",deployment="prod-omi-batch-pipeline-worker"}'
+    current = f'max by (namespace) ({replicas} and (time() - timestamp({replicas}) < 60))'
+    for original, unit in CANARY_TARGETS:
+        rule = copy.deepcopy(original)
+        rule['name']['as'] += '_minus_one'
+        demand = f"floor(1000 * ({original['metricsQuery']}))"
+        fleet = f'(({current} + 1) * {unit})'
+        # Inside the band return current primary capacity. Outside it the
+        # same absolute delta exceeds 10% of the smaller primary as well.
+        # Never manufacture a sample when demand or the scale is unavailable.
+        rule['metricsQuery'] = (
+            f'((({current} * {unit}) and on(namespace) '
+            f'(10 * abs({demand} - on(namespace) group_left() {fleet}) <= on(namespace) group_left() {fleet})) '
+            f'or on(namespace) (clamp_min({demand} - {unit}, 0) and on(namespace) {current})) / 1000'
+        )
+        yield rule
+
+
+def canary_overlay(external):
+    for original, _ in CANARY_TARGETS:
+        if [r for r in external if r['name']['as'] == original['name']['as']] != [original]:
+            raise ValueError('Unexpected primary rule, cannot reserve a worker')
+    aliases = list(canary_rules())
+    if any(r['name']['as'].endswith('_minus_one') for r in external):
+        raise ValueError('Reserve a worker only once')
+    return external + aliases
+
+
+def compare(rendered, configmap, deployment, apiservices, allow_reviewed_changes=True, phrase_boost=False):
     config = yaml.safe_load(next(obj for obj in rendered if obj['kind'] == 'ConfigMap')['data']['config.yaml'])
     live = yaml.safe_load(configmap['data']['config.yaml'])
     actual = normalized_config(config)
     reports = [diff('config.yaml', normalized_config(live), actual)]
     errors = []
     expected = expected_config(live) if allow_reviewed_changes else normalized_config(live)
+    if phrase_boost:
+        expected['externalRules'] = canary_overlay(expected['externalRules'])
+        expected = normalized_config(expected)
     if expected != actual:
         errors.append('Rules differ from the reviewed expectation')
 
@@ -493,6 +588,7 @@ ROLLBACK_REMOVABLE_RULES = frozenset(
         FOREGROUND_CLAIMABLE_RULE['name']['as'],
         SCHEDULED_FLOOR_RULE['name']['as'],
         *(rule['name']['as'] for rule in SLOT_B_LISTEN_RULES),
+        *(rule['name']['as'] for rule in canary_rules()),
     }
 )
 
@@ -607,7 +703,17 @@ def main():
         action='store_true',
         help='print the kubectl --raw read path for every adapter-served metric a live HPA consumes',
     )
+    parser.add_argument(
+        '--phrase-boost-overlay', type=Path, help='emit temporary external rules from prod adapter values'
+    )
+    parser.add_argument('--phrase-boost', action='store_true', help='verify the reviewed temporary adapter additions')
     args = parser.parse_args()
+    if args.phrase_boost_overlay:
+        external = yaml.safe_load(args.phrase_boost_overlay.read_text())['rules']['external']
+        print(yaml.safe_dump({'rules': {'external': canary_overlay(external)}}))
+        return False
+    if args.phrase_boost and (args.rollback_target or args.require_live_config):
+        parser.error('temporary additions are forward only')
     if args.hpa_reads:
         if args.hpas is None or args.configmap is None:
             parser.error('--hpa-reads requires --hpas and --configmap')
@@ -643,6 +749,7 @@ def main():
         yaml.safe_load(args.deployment.read_text()),
         yaml.safe_load(args.apiservices.read_text()),
         allow_reviewed_changes=not args.require_live_config,
+        phrase_boost=args.phrase_boost,
     )
     for report in reports:
         print(report, end='')

@@ -20,6 +20,17 @@ import canary  # noqa: E402
 import urlmap  # noqa: E402
 import wave_plan  # noqa: E402
 
+
+REAL_GRADUATED = wave_plan.graduated
+
+
+@pytest.fixture(autouse=True)
+def nothing_graduated(monkeypatch):
+    """Walks below cover the two matcher modes' stage mechanics (test_wave_plan.py and
+    test_canary.py hold the graduated refusals)."""
+    monkeypatch.setattr(wave_plan, "graduated", lambda w: [])
+    monkeypatch.setitem(canary.CONTRACT, "graduated", False)
+
 ROOT = canary.ROOT
 SYNC, LISTEN, INTEGRATION = ROOT + "custom-domains-api-omi-me-backend-sync-49a4-be", ROOT + "backend-listen-be", ROOT + "prod-omi-backend-integration"
 NAMES = list(wave_plan.WAVES)
@@ -471,6 +482,18 @@ def test_restore_refuses_when_another_host_selects_the_saved_matcher():
         wave_plan.restore(saved, now)
 
 
+def test_restore_never_sends_a_graduated_route_back_to_python(monkeypatch):
+    monkeypatch.setitem(canary.CONTRACT, "graduated", True)
+    saved = live()  # before update-policy reached apid
+    with pytest.raises(ValueError, match=r"graduated routes back to Python in \['update-policy'\]"):
+        wave_plan.restore(saved, converted(saved))
+    saved = live(canary.rule(100))
+    assert api(wave_plan.restore(saved, converted(saved))) == api(saved)
+    monkeypatch.setattr(wave_plan, "graduated", REAL_GRADUATED)
+    with pytest.raises(ValueError, match="2B"):
+        wave_plan.restore(saved, converted(saved))
+
+
 def test_restore_drops_the_tests_key_when_none_remain():
     saved = live()
     assert "tests" not in wave_plan.restore(saved, converted(saved))
@@ -481,7 +504,9 @@ def test_restore_drops_the_tests_key_when_none_remain():
 def assert_tests_hold(snap):
     m = api(snap)
     assert urlmap.test_failures("api.omi.me", m, snap.get("tests", [])) == []
-    assert [t for t in snap["tests"] if t["host"] == "api.omi.me"] == urlmap.tests("api.omi.me", m)
+    mine = [t for t in snap["tests"] if t["host"] == "api.omi.me"]
+    assert mine == urlmap.tests("api.omi.me", m)
+    assert len({t["path"] for t in mine}) == len(mine)  # two rules can sample one path
 
 
 def test_every_stage_and_inverse_keeps_every_test_true(cards_budget_accepted):
@@ -923,6 +948,7 @@ def test_guards_take_no_regex_and_path_rules_refuse_them(monkeypatch):
 # guarded so a request carrying X-Omi-Home-Page-Mode auto or indexed (Python's cutoff write,
 # routers/conversations.py:1537-1541) stays on Python. It is not in waves.json until its owner
 # closes cutoff_missing and query_invalid; README, Poll waves.
+# Before staging HOME_LIST, mirror Python’s is_legacy_retention_sweep guard to prevent Windows cloud deletions (#30106).
 HOME_LIST = {"routes": [{"unit": "conversations", "method": "GET", "pattern": "/v1/conversations",
                          "queryParameterMatches": [{"name": "offset", "exactMatch": "0"}]}],
              "guards": [{"method": "GET", "pattern": "/v1/conversations",
@@ -998,11 +1024,11 @@ def test_detail_and_poll_share_a_template_and_roll_back_independently(poll_weigh
         target = urlmap.target(next(r for r in m["routeRules"] if r.get("description") == "apid wave D1"))
         assert urlmap.resolve(m, "GET", path + "?source=omi&include_discarded=1") == target
         assert urlmap.resolve(m, "GET", path, explicit) == py
-        # Only the second hop of a deferred plain read belongs to Python.
+        # The second hop of a read that Go handed over belongs to Python, a status poll's included.
         marker = (("x-omi-apid-fallback", "1"),)
         assert urlmap.resolve(m, "GET", path, marker) == py
         assert urlmap.resolve(m, "GET", path, (("X-Omi-Apid-Fallback", "0"),)) == target
-        assert urlmap.resolve(m, "GET", path + "?status_poll=1", marker) == poll
+        assert urlmap.resolve(m, "GET", path + "?status_poll=1", marker) == py
         guard = next(r for r in m["routeRules"] if r["description"] == "apid wave D1 guards")
         assert guard["priority"] == 195 and guard["service"] == canary.INCUMBENT
         assert urlmap.resolve(m, "GET", path) == target

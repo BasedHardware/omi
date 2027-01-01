@@ -223,6 +223,7 @@ def transfer_redirect(document_id: str, token: str, owner: str, canonical: str, 
         if dormant_receipt:
             pending.pop('merge_hold', None)
             pending.pop('sync_hold_requested', None)
+            pending.pop('go_late', None)
         elif previous.get('sync_hold') and not previous.get('merge_hold'):
             pending['sync_hold_requested'] = True
         prior_due = None if ownership_parked else previous.get('due_at')

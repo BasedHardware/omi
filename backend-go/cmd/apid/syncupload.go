@@ -8,14 +8,17 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/prometheus/client_golang/prometheus"
 	"google.golang.org/api/option"
 	gcs "google.golang.org/api/storage/v1"
 	"google.golang.org/api/transport"
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/batchobjects"
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel/homemode"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/opusdec"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionprivacy"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionstore"
@@ -43,6 +46,9 @@ func (b *batch) openUploads(ctx context.Context) error {
 			return err
 		}
 	}
+	if err := b.openDeletions(ctx); err != nil {
+		return err
+	}
 	// Privacy holds a shared transaction across storage and SQL admission.
 	// Use a separate pool, as workerd does, to avoid circular pool waits.
 	pool, err := pgxpool.NewWithConfig(ctx, b.audioPool.Config())
@@ -56,6 +62,29 @@ func (b *batch) openUploads(ctx context.Context) error {
 	// openQueue verified the session schema and openStaging checked the
 	// shared worker namespace, object lifecycle and decoder.
 	b.uploadReady = true
+	return nil
+}
+
+// openDeletions reads marks from the database docs is on.
+func (b *batch) openDeletions(ctx context.Context) error {
+	if b.docs == nil {
+		return nil
+	}
+	reader, err := docstore.OpenDeletionReader(ctx, b.primary)
+	if err != nil {
+		return errors.New("cannot open the deletion reader")
+	}
+	b.deletions = reader
+	return nil
+}
+
+func (b *batch) closeUploads() error {
+	if b.uploadPool != nil {
+		b.uploadPool.Close()
+	}
+	if b.deletions != nil {
+		return b.deletions.Close()
+	}
 	return nil
 }
 
@@ -73,7 +102,7 @@ func (b *batch) openStaging(ctx context.Context) error {
 	if err != nil {
 		return errors.New("cannot open sync bucket metadata")
 	}
-	if err = batchobjects.CheckStagingLifecycle(ctx, meta, client.BasePath, bucket, "batch-pipeline/"+namespace+"/session-staging/"); err != nil {
+	if err = batchobjects.CheckStagingLifecycle(ctx, meta, client.BasePath, bucket, "batch-pipeline/"+namespace+"/session-staging/", time.Now()); err != nil {
 		return errors.New("cannot confirm sync staging lifecycle")
 	}
 	objects := batchobjects.Store{Objects: client.Objects, Bucket: bucket, Namespace: namespace}
@@ -109,7 +138,15 @@ func (b *batch) uploadParts(received clock.Clock) (*syncintake.Store, synchttp.P
 	if os.Getenv("GO_BATCH_ROUTE_METRICS_ENABLED") == "true" && b.metrics != nil {
 		store.RegisterRouteEvents(b.metrics)
 	}
+	if b.metrics != nil {
+		if registerErr := store.RegisterAudioEvents(b.metrics); registerErr != nil {
+			return nil, synchttp.Ports{}, errors.New("could not register session audio counters")
+		}
+	}
 	store.Plans = &sessionstore.PlanReader{Docs: b.docs, Clock: clock.System{}}
+	if b.deletions != nil {
+		store.ReadDeletion = b.deletions.Deleted
+	}
 	protected := strings.TrimSpace(os.Getenv("GO_BATCH_SESSION_UID_ALLOWLIST"))
 	if protected == "" || strings.ContainsAny(protected, ",/") || len(protected) > 256 {
 		return nil, synchttp.Ports{}, errors.New("sync upload requires one protected session owner")
@@ -118,9 +155,11 @@ func (b *batch) uploadParts(received clock.Clock) (*syncintake.Store, synchttp.P
 		ProtectedUID: protected, AccountWriterEnabled: os.Getenv("BATCH_ACCOUNT_PRIVACY_WRITER_ENABLED") == "true"}
 	batchEnabled := os.Getenv("BATCH_PIPELINE_ENABLED") == "true"
 	intake := &syncintake.Store{OrdinaryOnly: b.mode == ModeRoutes,
+		DiscardRetry: sessionprivacy.New(b.uploadPool).DiscardRetry,
+		AllowRetry:   missingRetryGate(time.Now),
 		Waits:        syncintake.NewWaitPolicy(b.redis, os.LookupEnv),
 		ProtectedUID: protected, Enabled: b.uploadReady && batchEnabled && owners.AccountWriterEnabled,
-		CheckRamp: sessionstore.CheckExternalRamp, Handback: owners.Handback,
+		CheckRamp: sessionstore.CheckExternalRamp, IntakeOpen: sessionstore.ExternalIntakeOpen, Handback: owners.Handback,
 		Enroll: func(ctx context.Context, a docstore.Live, upload synchttp.Batch) (int64, error) {
 			return owners.Enroll(ctx, a, sessionstore.ExternalUpload{ContentID: upload.ContentID,
 				OrdinaryWAL: upload.OrdinaryWAL(), BatchEnabled: batchEnabled, SessionReady: b.uploadReady})
@@ -132,6 +171,7 @@ func (b *batch) uploadParts(received clock.Clock) (*syncintake.Store, synchttp.P
 		Opus:    func() (syncintake.PacketDecoder, error) { return opusdec.NewOpus(16000) },
 		Usage:   b.syncSpeech,
 	}
+	intake.AdmitsV3 = b.admitsV3(homeEnv(os.LookupEnv), homemode.NewCaches())
 	if objects, ok := b.uploadObjects.(batchobjects.SessionObjects); ok {
 		private := os.Getenv("BUCKET_PRIVATE_CLOUD_SYNC")
 		if private == "" {
@@ -143,11 +183,42 @@ func (b *batch) uploadParts(received clock.Clock) (*syncintake.Store, synchttp.P
 	if err = uploadLimits(intake); err != nil {
 		return nil, synchttp.Ports{}, err
 	}
+	marked, err := b.retryMarks()
+	if err != nil {
+		return nil, synchttp.Ports{}, err
+	}
 	metadata := synchttp.Fenced[*docstore.Tx]{Ops: syncstore.New[*docstore.Tx](docstore.Doc),
 		Read: func(ctx context.Context, c apix.Call, fn func(*docstore.Tx) error) error {
 			return b.docs.FencedRead(ctx, c, c.Tenant(), fn)
 		}}
-	return intake, synchttp.Ports{OrdinaryOnly: intake.OrdinaryOnly, RecordLog: func(line string) { slog.Info(line) }, Store: metadata, Cache: b.pollCache(stage), Clock: received, Secret: []byte(secret)}, nil
+	return intake, synchttp.Ports{OrdinaryOnly: intake.OrdinaryOnly, RecordLog: func(line string) { slog.Info(line) }, RetryMarked: marked, Store: metadata, Cache: b.pollCache(stage), Clock: received, Secret: []byte(secret)}, nil
+}
+
+// retryMarks mirrors Python's counter of upload 503s by whether released phones keep
+// retrying them. Builds come from a request header, so distinct ones are bounded as there.
+func (b *batch) retryMarks() (func(method, outcome, client, reason string), error) {
+	if b.metrics == nil {
+		return func(_, _, _, _ string) {}, nil
+	}
+	marks := prometheus.NewCounterVec(prometheus.CounterOpts{Name: "omi_sync_upload_retry_mark_total",
+		Help: "Temporary upload refusals by whether released phones keep retrying them after 72 hours (SCA-10562)"},
+		[]string{"method", "outcome", "client", "reason"})
+	if err := b.metrics.Register(marks); err != nil {
+		return nil, err
+	}
+	var mu sync.Mutex
+	seen := map[string]bool{}
+	return func(method, outcome, client, reason string) {
+		mu.Lock()
+		if !seen[client] && len(seen) >= 128 {
+			platform, _, _ := strings.Cut(client, "_")
+			client = platform + "_unknown"
+		} else {
+			seen[client] = true
+		}
+		mu.Unlock()
+		marks.WithLabelValues(method, outcome, client, reason).Inc()
+	}, nil
 }
 
 func uploadLimits(s *syncintake.Store) error {
@@ -231,6 +302,29 @@ return total`
 		return syncintake.Speech{}, errors.New("sync speech meter unavailable")
 	}
 	return syncintake.Speech{Day: v.Items[0].Int, ThreeDays: v.Items[1].Int, Week: v.Items[2].Int}, nil
+}
+
+// admitsV3 is the verdict Python's edge sends workerd with an upload. As there, an
+// unreadable marker keeps the capture legacy and an unknown holdout admits it.
+func (b *batch) admitsV3(env func(string) (string, bool), caches *homemode.Caches) func(context.Context, docstore.Live) bool {
+	return func(ctx context.Context, a docstore.Live) bool {
+		exists := func(key string) (bool, error) { return homemode.RedisExists(b.redis)(ctx, key) }
+		cohorts := func() (map[string]any, bool, error) {
+			var fields map[string]any
+			var found bool
+			err := b.docs.ReadTenant(ctx, a, func(tx docstore.TenantReadTx) (e error) {
+				fields = nil
+				found, e = tx.RolloutCohorts(&fields)
+				return e
+			})
+			return fields, found, err
+		}
+		admitted, faults := homemode.AdmitsNew(a.Tenant(), time.Now(), env, caches, exists, cohorts)
+		for _, fault := range faults {
+			slog.WarnContext(ctx, "sync upload v3 admission degraded", "reason", string(fault))
+		}
+		return admitted
+	}
 }
 
 type uploadReceipts struct{ *sessionstore.Store }

@@ -1,0 +1,125 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-01-02T03:04:05Z",
+    "firestore": {
+      "users/uid-test-three": {
+        "fields": {
+          "language": {
+            "stringValue": "es"
+          },
+          "name": {
+            "stringValue": "uid-test-three"
+          }
+        }
+      },
+      "users/uid-test-two": {
+        "fields": {
+          "language": {
+            "stringValue": "es"
+          },
+          "name": {
+            "stringValue": "uid-test-two"
+          }
+        }
+      },
+      "users/uid-test-w1": {
+        "fields": {
+          "language": {
+            "stringValue": "es"
+          },
+          "name": {
+            "stringValue": "uid-test-w1"
+          }
+        }
+      },
+      "users/uid-test-w1/fcm_tokens/android_two": {
+        "fields": {
+          "token": {
+            "stringValue": "android_two"
+          }
+        }
+      },
+      "users/uid-test-w1/fcm_tokens/ios_one": {
+        "fields": {
+          "token": {
+            "stringValue": "ios_one"
+          }
+        }
+      },
+      "users/uid-test-w1/fcm_tokens/macos_three": {
+        "fields": {
+          "token": {
+            "stringValue": "macos_three"
+          }
+        }
+      }
+    },
+    "id_seed": 7,
+    "providers": [],
+    "redis": {}
+  },
+  "id": "wave-notifications-put-time-zone",
+  "normalize": [],
+  "python": {
+    "commit": "a27b176a4c5ddafddbb0b1fad3e4fe752139f668",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "wave-notifications.put"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "status": "Ok"
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 6,
+      "firestore_writes": 1,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {
+      "users/uid-test-w1": {
+        "fields": {
+          "daily_summary_enabled": {
+            "booleanValue": true
+          },
+          "daily_summary_hour_local": {
+            "integerValue": "22"
+          },
+          "language": {
+            "stringValue": "es"
+          },
+          "name": {
+            "stringValue": "uid-test-w1"
+          },
+          "time_zone": {
+            "stringValue": "Europe/Paris"
+          }
+        }
+      }
+    },
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 200
+  },
+  "unit": "wave-notifications",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-w1"
+      ]
+    ],
+    "json": {
+      "time_zone": "Europe/Paris"
+    },
+    "method": "PUT",
+    "path": "/v1/users/time-zone",
+    "query": []
+  }
+}

@@ -26,7 +26,10 @@ class NativeLinkReconciler {
 
   void bindAppLifecycle() {
     if (_disposed) return;
-    _lifecycle ??= AppLifecycleListener(onResume: () => unawaited(reconcile()));
+    _lifecycle ??= AppLifecycleListener(
+      onResume: () => unawaited(reconcile()),
+      onHide: _provider.onAppHidden,
+    );
   }
 
   /// The paired device id while the mirror shows it disconnected, else null.

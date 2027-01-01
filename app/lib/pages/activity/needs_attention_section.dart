@@ -212,10 +212,12 @@ class _NeedsAttentionSectionState extends State<NeedsAttentionSection> {
                       // paused recordings, so the row names no count. The title
                       // names the condition the retention risk proved: a failed
                       // free-space probe is not a full disk.
-                      title: storage.reason == 'disk_space_unknown'
-                          ? l.activityAttentionStorageUnknownTitle
-                          : l.capturePhoneStorageFull,
-                      subtitle: l.activityAttentionStorageSubtitle,
+                      title: storage.isEarlyWarning
+                          ? l.captureStorageAlmostFull
+                          : storage.reason == 'disk_space_unknown'
+                              ? l.activityAttentionStorageUnknownTitle
+                              : l.capturePhoneStorageFull,
+                      subtitle: storage.isEarlyWarning ? l.phoneStorage : l.activityAttentionStorageSubtitle,
                       onTap: sync == null ? null : () => openOfflineSyncDetails(context, sync, phoneLocal: true),
                     ),
                   ],
@@ -418,7 +420,7 @@ class _FailedConversationRowState extends State<_FailedConversationRow> {
     final status = switch ((held, admitted, pending)) {
       (true, _, _) => l.heldAudioWaitingStatus,
       (_, true, _) => l.homeStepTranscribing,
-      (_, _, true) => l.summaryTranscriptionPendingTitle,
+      (_, _, true) => TranscriptionPendingConversations.title(l, c),
       _ when c.showsSummaryRetry => l.conversationSummaryFailed,
       _ => l.processingFailed,
     };
@@ -530,7 +532,8 @@ class _AttentionRow extends StatelessWidget {
           );
     // At the accessibility text sizes a trailing button leaves the title one letter per line: the
     // action moves under the text instead.
-    final stacked = action != null && MediaQuery.textScalerOf(context).scale(1) >= 1.6;
+    final largeText = MediaQuery.textScalerOf(context).scale(1) >= 1.6;
+    final stacked = action != null && largeText;
     return InkWell(
       onTap: onTap,
       child: Padding(
@@ -555,7 +558,12 @@ class _AttentionRow extends StatelessWidget {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(title, style: OmiType.body, maxLines: 2, overflow: TextOverflow.ellipsis),
+                  Text(
+                    title,
+                    style: OmiType.body,
+                    maxLines: largeText ? null : 2,
+                    overflow: largeText ? TextOverflow.clip : TextOverflow.ellipsis,
+                  ),
                   if (subtitle.isNotEmpty) ...[
                     const SizedBox(height: 3),
                     Text(subtitle, style: OmiType.subhead.copyWith(color: OmiColors.textTertiary)),
@@ -613,33 +621,31 @@ class _CaptureAttentionRow extends StatelessWidget {
       onTap: onTap,
       child: Padding(
         padding: const EdgeInsetsDirectional.fromSTEB(14, 14, 10, 14),
-        child: Row(
-          children: [
-            Container(
-              width: 36,
-              height: 36,
-              decoration: BoxDecoration(color: OmiColors.surface2, borderRadius: OmiRadius.mdAll),
-              alignment: Alignment.center,
-              child: ExcludeSemantics(child: Icon(icon, size: 18, color: OmiColors.textSecondary)),
-            ),
-            const SizedBox(width: 14),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(title, style: OmiType.body, maxLines: 2, overflow: TextOverflow.ellipsis),
-                  if (subtitle.isNotEmpty) ...[
-                    const SizedBox(height: 3),
-                    Text(subtitle, style: OmiType.subhead.copyWith(color: OmiColors.textTertiary)),
-                  ],
-                ],
-              ),
-            ),
-            if (onTap != null && actionLabel != null)
-              OmiButton.tertiary(label: actionLabel!, onPressed: onTap, size: OmiButtonSize.compact)
-            else if (onTap != null)
-              Icon(Icons.chevron_right, color: OmiColors.textTertiary),
-          ],
+        child: OmiActionRow(
+          gap: 0,
+          leading: Container(
+            width: 36,
+            height: 36,
+            margin: const EdgeInsetsDirectional.only(end: 14),
+            decoration: BoxDecoration(color: OmiColors.surface2, borderRadius: OmiRadius.mdAll),
+            alignment: Alignment.center,
+            child: ExcludeSemantics(child: Icon(icon, size: 18, color: OmiColors.textSecondary)),
+          ),
+          action: onTap == null
+              ? null
+              : actionLabel != null
+                  ? OmiButton.tertiary(label: actionLabel!, onPressed: onTap, size: OmiButtonSize.compact)
+                  : Icon(Icons.chevron_right, color: OmiColors.textTertiary),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(title, style: OmiType.body, maxLines: 2, overflow: TextOverflow.ellipsis),
+              if (subtitle.isNotEmpty) ...[
+                const SizedBox(height: 3),
+                Text(subtitle, style: OmiType.subhead.copyWith(color: OmiColors.textTertiary)),
+              ],
+            ],
+          ),
         ),
       ),
     );

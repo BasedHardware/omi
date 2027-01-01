@@ -3,12 +3,12 @@ LLM utilities for goal tracking.
 Handles AI-powered goal suggestions, advice generation, and progress extraction.
 """
 
+from utils.conversations import generation_disclosure
 from utils.generated_compute import generated_compute_allowed
 
 import json
 import math
 import re
-import traceback
 from datetime import datetime, timezone, timedelta
 from typing import Any, Dict, List, Optional, Set, cast
 
@@ -21,6 +21,7 @@ from database.vector_db import query_vectors as vector_search
 from models.goal import sanitize_suggestion_dict
 from utils.llm.clients import get_llm
 from utils.llm.usage_tracker import track_usage, Features
+from utils.log_sanitizer import error_type, hash_log_identifier
 from utils.memory.memory_service import MemoryService
 import logging
 
@@ -45,7 +46,7 @@ def _get_goal_context(uid: str, goal_title: str) -> Dict[str, str]:
         relevant_ids = vector_search(query=goal_title, uid=uid, k=10)
         if relevant_ids:
             relevant_convs = conversations_db.get_conversations_by_id(uid, relevant_ids)
-            for conv in [c for c in relevant_convs if not c.get('is_locked')][:5]:
+            for conv in generation_disclosure.context(uid, relevant_convs)[:5]:
                 conv_id = conv.get('id')
                 if conv_id and conv_id not in seen_ids:
                     seen_ids.add(conv_id)
@@ -53,7 +54,7 @@ def _get_goal_context(uid: str, goal_title: str) -> Dict[str, str]:
                     if overview:
                         conv_summaries.append(f"[Relevant] {overview[:300]}")
     except Exception as e:
-        logger.error(f"[GOAL-ADVICE] Vector search error: {e}")
+        logger.error(f"[GOAL-ADVICE] Vector search error: {error_type(e)}")
 
     # 2. Recent conversations (last 7 days) - for current context
     try:
@@ -61,7 +62,7 @@ def _get_goal_context(uid: str, goal_title: str) -> Dict[str, str]:
         recent_convs = conversations_db.get_conversations(
             uid=uid, limit=20, statuses=['completed'], include_discarded=False
         )
-        for conv in [c for c in recent_convs if not c.get('is_locked')]:
+        for conv in generation_disclosure.context(uid, recent_convs):
             conv_id = conv.get('id')
             created = conv.get('created_at')
             if conv_id and conv_id not in seen_ids:
@@ -74,12 +75,12 @@ def _get_goal_context(uid: str, goal_title: str) -> Dict[str, str]:
                         if len(conv_summaries) >= 10:
                             break
     except Exception as e:
-        logger.error(f"[GOAL-ADVICE] Recent conversations error: {e}")
+        logger.error(f"[GOAL-ADVICE] Recent conversations error: {error_type(e)}")
 
     # 3. Recent chat messages
     chat_context = ""
     try:
-        recent_messages = chat_db.get_messages(uid, limit=15, app_id=None)
+        recent_messages = chat_db.get_messages(uid, limit=15, app_id=None, for_model=True)
         if recent_messages:
             chat_lines: List[str] = []
             for msg in reversed(recent_messages):  # Chronological order
@@ -92,18 +93,20 @@ def _get_goal_context(uid: str, goal_title: str) -> Dict[str, str]:
                     chat_lines.append(f"{sender}: {text}")
             chat_context = '\n'.join(chat_lines[-10:])  # Last 10 messages
     except Exception as e:
-        logger.error(f"[GOAL-ADVICE] Chat messages error: {e}")
+        logger.error(f"[GOAL-ADVICE] Chat messages error: {error_type(e)}")
 
     # 4. User memories/facts
     memory_context = ""
     try:
-        memories = [m.dict() for m in MemoryService(db_client=firestore_db).read(uid, limit=30, offset=0)]
+        memories = generation_disclosure.sourced(
+            uid, [m.dict() for m in MemoryService(db_client=firestore_db).read(uid, limit=30, offset=0)]
+        )
         memory_texts = [
             m.get('content', '')[:150] for m in memories[:15] if m.get('content') and not m.get('is_locked')
         ]
         memory_context = '\n'.join(memory_texts)
     except Exception as e:
-        logger.error(f"[GOAL-ADVICE] Memories error: {e}")
+        logger.error(f"[GOAL-ADVICE] Memories error: {error_type(e)}")
 
     return {
         'conversation_context': '\n'.join(conv_summaries),
@@ -152,7 +155,9 @@ def suggest_goal(uid: str) -> Dict[str, Any]:
     """Generate an AI-suggested goal based on user's memories and conversations."""
     try:
         # Get user's memories for context
-        memories = [m.dict() for m in MemoryService(db_client=firestore_db).read(uid, limit=100, offset=0)]
+        memories = generation_disclosure.sourced(
+            uid, [m.dict() for m in MemoryService(db_client=firestore_db).read(uid, limit=100, offset=0)]
+        )
 
         # Prepare memory context for AI — exclude locked memories
         memory_texts = [
@@ -232,7 +237,7 @@ Make the goal specific, measurable, and relevant to their interests."""
         )
 
     except Exception as e:
-        logger.error(f"Error generating goal suggestion: {e}")
+        logger.error(f"Error generating goal suggestion: {error_type(e)}")
         return sanitize_goal_suggestion(
             {
                 'suggested_title': 'Make progress every day',
@@ -296,7 +301,7 @@ USER FACTS:
 Give ONE specific action in 1-2 sentences. Be concise but complete. No generic advice."""
 
         logger.info(
-            f"[GOAL-ADVICE] Generating advice for '{goal_title}' with {len(context['conversation_context'])} chars conv, {len(context['chat_context'])} chars chat"
+            f"[GOAL-ADVICE] Generating advice for goal {goal_id} with {len(context['conversation_context'])} chars conv, {len(context['chat_context'])} chars chat"
         )
 
         # Use the better model for high-quality advice
@@ -309,8 +314,7 @@ Give ONE specific action in 1-2 sentences. Be concise but complete. No generic a
         return advice
 
     except Exception as e:
-        logger.error(f"[GOAL-ADVICE] Error: {e}")
-        traceback.print_exc()
+        logger.error(f"[GOAL-ADVICE] Error: {error_type(e)} goal: {hash_log_identifier(goal_id)}")
         return 'Focus on the next small step toward your goal.'
 
 
@@ -425,9 +429,7 @@ Only include a goal if you're confident the message is about that SPECIFIC goal.
                         )
                     goals_db.update_goal_progress(uid, goal_id, new_value, **progress_kwargs)
                     goal_title = goal.get('title', '')
-                    logger.info(
-                        f"[GOAL-AUTO] Updated '{goal_title}': {old_value} -> {new_value} (reasoning: {result_dict.get('reasoning', 'N/A')})"
-                    )
+                    logger.info(f"[GOAL-AUTO] Updated goal {goal_id}")
                     updates.append(
                         {
                             "goal_id": goal_id,
@@ -446,7 +448,7 @@ Only include a goal if you're confident the message is about that SPECIFIC goal.
     except ConversationEffectFenced:
         raise
     except Exception as e:
-        logger.error(f"Error in extract_and_update_goal_progress: {e}")
+        logger.error(f"Error in extract_and_update_goal_progress: {error_type(e)}")
         return {"status": "error", "message": str(e)}
 
 

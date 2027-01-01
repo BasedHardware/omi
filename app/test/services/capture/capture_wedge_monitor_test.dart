@@ -143,6 +143,7 @@ void main() {
     expect(forEvent('Capture Recovery Resolved').map((e) => e['trigger']), [CaptureWedgeMonitor.triggerZeroByteStreak]);
     monitor.onTranscriptObserved('dev-a');
     monitor.onUploadCompleted();
+    monitor.observeWalBacklog(pendingCount: 0, oldestPendingAt: null);
     expect(forEvent('Capture Recovery Resolved').map((e) => e['trigger']), [
       CaptureWedgeMonitor.triggerZeroByteStreak,
       CaptureWedgeMonitor.triggerBytesSentNoTranscript,
@@ -980,7 +981,7 @@ void main() {
       expect(detected['seconds_since_last_transcript'], -1);
     });
 
-    test('recent backlog stays quiet and a successful upload resolves an active episode', () async {
+    test('recent backlog stays quiet and a refreshed empty inventory resolves an active episode', () async {
       final monitor = makeMonitor(transferRetry: () async {});
       monitor.observeWalBacklog(pendingCount: 2, oldestPendingAt: now.subtract(const Duration(minutes: 119)));
       await pumpEventQueue();
@@ -990,6 +991,7 @@ void main() {
       await pumpEventQueue();
       expect(monitor.visiblePrompt, isNull);
       monitor.onUploadCompleted();
+      monitor.observeWalBacklog(pendingCount: 0, oldestPendingAt: null);
       expect(monitor.visiblePrompt, isNull);
       expect(forEvent('Capture Recovery Resolved'), hasLength(1));
     });
@@ -1041,14 +1043,12 @@ void main() {
       expect(monitor.visiblePrompt?.trigger, CaptureWedgeMonitor.triggerStorageAtRisk);
       expect(forEvent('Capture Wedge Detected'), hasLength(2));
       monitor.onUploadCompleted();
-      expect(
-        forEvent('Capture Recovery Resolved').map((event) => event['trigger']),
-        containsAll([CaptureWedgeMonitor.triggerUploadSilence, CaptureWedgeMonitor.triggerStorageAtRisk]),
-      );
-      expect(forEvent('Capture Recovery Resolved'), hasLength(2));
-      // The episodes resolved, but upload progress proves nothing about the
-      // disk: the storage ROW — what Activity and the bell read — must survive
-      // while the retention risk keeps refusing recordings.
+      monitor.observeWalBacklog(pendingCount: 1, oldestPendingAt: now);
+      expect(monitor.uploadStall, isNull);
+      expect(monitor.visiblePrompt?.trigger, CaptureWedgeMonitor.triggerStorageAtRisk);
+      monitor.observeWalBacklog(pendingCount: 0, oldestPendingAt: null);
+      expect(forEvent('Capture Recovery Resolved').map((event) => event['trigger']),
+          [CaptureWedgeMonitor.triggerUploadSilence]);
       expect(monitor.storageAtRisk, isNotNull, reason: 'upload progress must not clear the storage row');
       expect(monitor.hasCaptureAttention, isTrue);
       expect(monitor.hasUnseenCaptureAttention.value, isTrue, reason: 'the bell keeps warning about the disk');
@@ -1173,7 +1173,7 @@ void main() {
       monitor.dispose();
     });
 
-    test('an empty backlog and a finished upload both resolve the rows', () async {
+    test('an empty upload backlog resolves only the upload row', () async {
       final monitor = makeMonitor(transferRetry: () async {});
       monitor.observeStorageAtRisk(engagedAt: now, blockedCount: 2, retainedCount: 720, reason: 'disk_reserve');
       monitor.observeWalBacklog(
@@ -1182,6 +1182,8 @@ void main() {
       expect(monitor.hasCaptureAttention, isTrue);
 
       monitor.onUploadCompleted();
+      expect(monitor.uploadStall, isNotNull);
+      monitor.observeWalBacklog(pendingCount: 0, oldestPendingAt: null);
       expect(monitor.uploadStall, isNull);
       // Upload progress is not disk recovery: the storage row survives it.
       expect(monitor.storageAtRisk, isNotNull);
@@ -1371,6 +1373,7 @@ void main() {
         reason: 'the telemetry episode was not silently resolved by the dismissal',
       );
       monitor.onUploadCompleted();
+      monitor.observeWalBacklog(pendingCount: 0, oldestPendingAt: null);
       await pumpEventQueue();
       expect(
         forEvent('Capture Recovery Resolved').map((e) => e['trigger']),

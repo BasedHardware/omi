@@ -18,6 +18,24 @@ ACCOUNT_DELETION_GRACE_STATUS = 'pending_deletion'
 ACCOUNT_DELETION_HOLD_BLOCKED_STATUS = 'blocked_operational_hold'
 ACCOUNT_DELETION_HOLD_BLOCK_OPERATION = 'owner_storage_objects'
 ACCOUNT_DELETION_HOLD_BLOCK_CLASS = 'OperationalStorageHoldBlocked'
+LEGAL_HOLD_BLOCKED_OUTCOME = 'blocked_legal_hold'
+LEGAL_HOLD_BLOCK_OPERATION = 'legal_hold_authority'
+LEGAL_HOLD_BLOCK_CLASS = 'LegalHoldActive'
+
+
+def wipe_blocked_by_legal_hold(marker: dict) -> bool:
+    """Old workers can still claim 'failed'. Only the failure that parked the wipe is blocked.
+
+    A later failure (including one written by a rolled-back worker) replaces
+    wipe_failed_at but can leave the historical hold fields on the merged marker.
+    """
+    return (
+        marker.get('wipe_status') == 'failed'
+        and marker.get('wipe_blocked_class') == LEGAL_HOLD_BLOCK_CLASS
+        and marker.get('wipe_blocked_at') is not None
+        and marker['wipe_blocked_at'] == marker.get('wipe_failed_at')
+    )
+
 
 # To restore legacy retries, disable parking while keeping the blocked-marker
 # reader deployed so any already parked jobs can be claimed again.
@@ -96,6 +114,16 @@ def account_deletion_marker_blocks_access(*, marker_exists: bool, raw_status: ob
     )
 
 
+def account_deletion_refusal(status: str | None) -> dict[str, str | bool | None]:
+    """The 403 detail for a refused request. The apps end the session only once the owner can no longer cancel."""
+    pending = status == ACCOUNT_DELETION_GRACE_STATUS
+    return {
+        'code': 'account_pending_deletion' if pending else 'account_deletion_in_progress',
+        'status': status,
+        'retryable': False,
+    }
+
+
 def account_deletion_restorable(status: str | None) -> bool:
     """Whether the owner can still cancel the deletion and keep their data."""
     return status in ACCOUNT_DELETION_RESTORABLE_STATUSES
@@ -110,6 +138,7 @@ __all__ = [
     'DELETION_WIPE_RETRY_MAX_DELAY',
     'account_deletion_blocks_access',
     'account_deletion_marker_blocks_access',
+    'account_deletion_refusal',
     'account_deletion_restorable',
     'deletion_wipe_retry_delay',
     'normalize_account_deletion_status',

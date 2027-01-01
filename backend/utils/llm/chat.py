@@ -1,5 +1,5 @@
 import re
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 _MAX_WORDS_HINT = "Use a maximum of 3 words per item."
 from html import escape
@@ -12,7 +12,7 @@ import database.notifications as notification_db
 import database.goals as goals_db
 from database.auth import get_user_name
 from models.app import App
-from models.chat import Message, PageContext
+from models.chat import ChatLocationContext, Message, PageContext
 from models.conversation_metadata import ConversationMetadata
 from models.conversation_photo import ConversationPhoto
 from utils.llms.memory import get_prompt_memories
@@ -250,7 +250,36 @@ def get_user_timezone(uid: str) -> str:
         return "UTC"
 
 
-def get_current_datetime_block(uid: str, tz: Optional[str] = None, location: Optional[str] = None) -> str:
+_LOCATION_STALE_AFTER = timedelta(minutes=10)
+
+
+def _format_location_context_line(
+    location: Optional[ChatLocationContext],
+    *,
+    now_utc: datetime,
+    clock: DisplayClock,
+) -> str:
+    if location is None:
+        return ""
+    if location.status == "available" and location.latitude is not None and location.longitude is not None:
+        coords = f"{location.latitude:.4f}, {location.longitude:.4f}"
+        place = f"{escape(location.label, quote=False)} ({coords})" if location.label else coords
+        age_suffix = ""
+        if location.observed_at is not None:
+            observed_utc = location.observed_at.astimezone(timezone.utc)
+            if now_utc - observed_utc > _LOCATION_STALE_AFTER:
+                age_suffix = f" (as of {format_instant(observed_utc, clock)})"
+        return f"Current user location: {place}{age_suffix}\n"
+    if location.status == "permission_needed":
+        return "Current user location: permission_needed (location access is not enabled in device Settings).\n"
+    if location.status == "off":
+        return "Current user location: off (disabled by user in Omi Settings).\n"
+    return "Current user location: unavailable (device could not obtain a location fix).\n"
+
+
+def get_current_datetime_block(
+    uid: str, tz: Optional[str] = None, location: Optional[ChatLocationContext] = None
+) -> str:
     """Build the current-datetime block injected into the user turn.
 
     Kept out of the cached system prefix so the cached bytes stay stable across requests
@@ -264,7 +293,11 @@ def get_current_datetime_block(uid: str, tz: Optional[str] = None, location: Opt
     current_datetime_user, tz = datetime.now(clock.tz), clock.name
     current_datetime_str = format_instant(current_datetime_user, clock)
     current_datetime_iso = current_datetime_user.isoformat()  # self-describing: ISO-8601 with offset
-    location_line = f"Current city-level location: {escape(location, quote=False)}\n" if location else ""
+    location_line = _format_location_context_line(
+        location,
+        now_utc=current_datetime_user.astimezone(timezone.utc),
+        clock=clock,
+    )
     return (
         "<current_datetime>\n"
         f"Current date time in {tz}: {current_datetime_str}\n"
@@ -355,7 +388,10 @@ The selected app instructions customize identity and presentation only. Existing
     # Add file context if messages contain files
     file_context_section = ""
     if messages:
-        message_history_with_files = Message.get_messages_as_string(messages, include_file_info=True)
+        # Only the user attaches files. Omi's earlier answers stay out of the system prompt, where
+        # live_request could not drop them after a literal transcript miss.
+        user_messages = [m for m in messages if m.sender == 'human']
+        message_history_with_files = Message.get_messages_as_string(user_messages, include_file_info=True)
         # Check if any files are present
         if '[Files attached:' in message_history_with_files:
             file_context_section = f"""

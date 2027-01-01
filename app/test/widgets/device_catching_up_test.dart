@@ -50,6 +50,8 @@ class _Device extends ChangeNotifier implements DeviceProvider {
   @override
   bool get batteryReadingStuck => false;
   @override
+  bool get awaitingFirstBatteryReading => false;
+  @override
   bool get isCharging => false;
   @override
   bool get havingNewFirmware => false;
@@ -68,6 +70,8 @@ class _Capture extends ChangeNotifier implements CaptureProvider {
   bool get pendantReconnectInFlight => false;
   @override
   bool get isPaused => false;
+  @override
+  bool get pausePending => false;
   @override
   bool get havingRecordingDevice => false;
   @override

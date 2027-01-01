@@ -1,0 +1,27 @@
+{
+  "cases": [
+    {
+      "id": "budget-choice-read",
+      "sha256": "9d1207ec4c6f8cd8c3ed37e9317a0a24937658c5e64e66f36ac8d803544407cb"
+    },
+    {
+      "id": "budget-choice-write",
+      "sha256": "a0ce73f67c951c9014b7c6555dfb2ebf3e891dfad5ca6b2655d78ab6e853199d"
+    }
+  ],
+  "python": {
+    "commit": "91067301158c6022cf522e2f11ffc213adb2e68b",
+    "recorder": "port-goldens/1"
+  },
+  "python_sources": {
+    "backend/config/held_content.py": "5c6fbc5e4ba12ecde450cc038e4bfe7ca63b23c747f111f4de2dbe3a84c9c1bf",
+    "backend/database/budget_choice.py": "77aff810add974589b97096af6b950e4a93ef1dc037ef49ed89afb4c0d47ee8f",
+    "backend/database/rollout_cohorts.py": "8fecb7031d965fad4ba7f95ee08011a1aaf4f7601328a45f312fc7f38891b386",
+    "backend/routers/budget_choice.py": "a4bee59064f43b8edc845df9660571384d23217daf2517a4fc15043320de4e83",
+    "backend/utils/held_content_cohort.py": "01d2ce7d5b1f770a74c90f887ce55cc10bc2dbe58e9c7be3b7dff5116417dab9",
+    "backend/utils/held_content_flags.py": "325a254ff480390b53d3b90b3653deae0963c9f901c299533fb41f633e50695c",
+    "backend/utils/subscription.py": "34baf5913e3b69a3986420047c211e0b5bf7917ab218819b1bd3a372288d60eb"
+  },
+  "schema": "parity-manifest/v1",
+  "unit": "budget-choice"
+}

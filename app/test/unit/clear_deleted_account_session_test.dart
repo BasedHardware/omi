@@ -64,6 +64,17 @@ void main() {
     expect(order, ['siri-pending', 'firebase']);
   });
 
+  test('an Apple sign-in that does not finish leaves nobody saved as signed in', () async {
+    SharedPreferences.setMockInitialValues({'uid': 'user-1', 'authToken': 'old-token', 'email': 'user-1@example.test'});
+    await SharedPreferencesUtil.init();
+    final service = AuthService.forTesting(tokenGateway: _DeletionGateway(Completer<RefreshedAuthToken?>()));
+    // The test host has no Apple sheet, so the credential request throws, as a cancel does.
+    await expectLater(service.signInWithAppleMobile(), throwsA(anything));
+    expect(SharedPreferencesUtil().uid, isEmpty);
+    expect(SharedPreferencesUtil().email, isEmpty);
+    expect(SharedPreferencesUtil().authToken, isEmpty);
+  });
+
   for (final preparation in ['throws', 'hangs']) {
     for (final path in ['manual', 'switch', 'expiry', 'delete-account']) {
       test('$path Firebase sign-out and cleanup finish when Siri preparation $preparation', () async {
@@ -210,6 +221,37 @@ void main() {
     expect(gateway.signOutCalls, 1);
   });
 
+  // Every step in turn: another account signs in while it runs.
+  const steps = ['purge', 'providers', 'wal', 'forget', 'preferences'];
+  for (final (at, step) in steps.indexed) {
+    test('an account that signs in during "$step" is not signed out and nothing of it is cleared', () async {
+      SharedPreferences.setMockInitialValues({'uid': 'user-1'});
+      await SharedPreferencesUtil.init();
+      final gateway = _DeletionGateway(Completer<RefreshedAuthToken?>());
+      final service = AuthService.forTesting(tokenGateway: gateway, refreshDelay: (_) async {});
+      final order = <String>[];
+      Future<void> run(String name) async {
+        order.add(name);
+        if (name == step) gateway.uid = SharedPreferencesUtil().uid = 'user-2';
+      }
+
+      await clearDeletedAccountSession(
+        authService: service,
+        uid: 'user-1',
+        purgeAccountAudio: () => run('purge'),
+        clearUserState: () => run('providers'),
+        clearWal: () => run('wal'),
+        forgetPairedDevices: (_) => run('forget'),
+        clearPreferences: () => run('preferences'),
+        rememberDeletedAccount: () => run('remember'),
+      );
+
+      expect(order, [...steps.take(at + 1), 'remember']);
+      expect(gateway.signOutCalls, at < 2 ? 0 : 1);
+      expect([gateway.uid, SharedPreferencesUtil().uid], ['user-2', 'user-2']);
+    });
+  }
+
   group('paired devices on account deletion', () {
     Future<List<String>> run(
       Future<void> Function(bool Function() isCancelled) forget, {
@@ -336,11 +378,12 @@ final class _DeletionGateway implements AuthTokenGateway {
   final Completer<RefreshedAuthToken?> pendingRefresh;
   final bool failSignOut;
   final void Function()? onSignOut;
+  String uid = 'user-1';
   int signOutCalls = 0;
   int refreshCalls = 0;
 
   @override
-  AuthUserSnapshot? get currentUser => const AuthUserSnapshot(uid: 'user-1');
+  AuthUserSnapshot? get currentUser => AuthUserSnapshot(uid: uid);
 
   @override
   Future<RefreshedAuthToken?> forceRefresh() {

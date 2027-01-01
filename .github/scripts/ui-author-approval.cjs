@@ -27,6 +27,8 @@ const isActor = user => user?.id === ACTOR_ID;
 const TEST_SOURCE = new RegExp(UI_PATHS.test_source);
 // Internal tools (admin.omi.me) are not customer UI.
 const isInternalUI = path => UI_PATHS.internal_ui_prefixes.some(prefix => path.startsWith(prefix));
+// Desktop surfaces (macOS, Windows) are currently exempt from human UI review.
+const isExemptUI = path => (UI_PATHS.exempt_ui_prefixes || []).some(prefix => path.startsWith(prefix));
 // Deleting a file that never ships (demo projects, build scripts) changes nothing a user sees.
 const NON_SHIPPED_PREFIXES = UI_PATHS.non_shipped_removal_prefixes;
 const nonShippedRemoval = f => f.status === 'removed' && !f.previous_filename
@@ -227,10 +229,11 @@ const DART_NON_UI_HELPER_PATH = new RegExp(UI_PATHS.dart_non_ui_helper.path);
 const DART_UI_IMPORT = new RegExp(UI_PATHS.dart_non_ui_helper.ui_import, 'm');
 const DART_UI_SYMBOL = new RegExp(UI_PATHS.dart_non_ui_helper.ui_symbol);
 const dartPureAnalytics = source => !DART_UI_IMPORT.test(source) && !DART_UI_SYMBOL.test(source);
-const isUI = path => !GENERATED_API_FILES.has(path) && !TEST_SOURCE.test(path) && !isInternalUI(path) && (/^(app\/lib\/(pages|widgets|ui|l10n)\/|desktop\/macos\/Desktop\/(Sources\/(?:.*\/)?(Views|Components|Theme|UI)\/|Resources\/)|desktop\/windows\/src\/(components|pages|views|styles)\/|web\/[^/]+\/(app|src)\/.*\.(tsx|jsx|vue|css|scss|html|svg|png|jpg|webp)$|frontend\/.*\.(tsx|jsx|vue|css|scss|html|svg|png|jpg|webp)$)/.test(path)
-  || /^desktop\/macos\/Desktop\/Sources\/.*(View|ViewController|Window|Panel)\.swift$/.test(path)
-  || /^desktop\/windows\/src\/renderer\/.*\.(tsx|jsx|css|scss|html|svg|png|jpg|webp)$/.test(path)
-  || /\.(figma|sketch)$/.test(path));
+const isUI = path => !GENERATED_API_FILES.has(path) && !TEST_SOURCE.test(path) && !isInternalUI(path)
+  && (/\.(figma|sketch)$/.test(path)
+    || (!isExemptUI(path) && (/^(app\/lib\/(pages|widgets|ui|l10n)\/|desktop\/macos\/Desktop\/(Sources\/(?:.*\/)?(Views|Components|Theme|UI)\/|Resources\/)|desktop\/windows\/src\/(components|pages|views|styles)\/|web\/[^/]+\/(app|src)\/.*\.(tsx|jsx|vue|css|scss|html|svg|png|jpg|webp)$|frontend\/.*\.(tsx|jsx|vue|css|scss|html|svg|png|jpg|webp)$)/.test(path)
+      || /^desktop\/macos\/Desktop\/Sources\/.*(View|ViewController|Window|Panel)\.swift$/.test(path)
+      || /^desktop\/windows\/src\/renderer\/.*\.(tsx|jsx|css|scss|html|svg|png|jpg|webp)$/.test(path))));
 
 // The hidden build canaries render one hidden span; adding an env input to their
 // list cannot be seen. Removing one narrows the canary, so it stays gated.
@@ -426,7 +429,7 @@ async function classifyUIFile(github, repo, file, baseSha, headSha, mergeBase, e
   // A path that is already UI by name is gated without a read.
   if (!isUI(file.filename) && !(file.previous_filename && isUI(file.previous_filename))) {
     for (const path of new Set([file.filename,file.previous_filename].filter(Boolean))) {
-      if (GENERATED_API_FILES.has(path) || TEST_SOURCE.test(path) || !/^desktop\/macos\/.*\.swift$/.test(path)) continue;
+      if (GENERATED_API_FILES.has(path) || TEST_SOURCE.test(path) || isExemptUI(path) || !/^desktop\/macos\/.*\.swift$/.test(path)) continue;
       const sources = await readSides(github, repo, path, [baseSha, headSha]);
       const ui = sources.some(source => source !== null && swiftUI(source));
       if (ui && plain && SWIFT_STATE_FILE.test(path)) {
@@ -1127,7 +1130,11 @@ const createLockTag = async (github, context, sha) => (await github.rest.git.cre
   ...context.repo,
   tag:`ui-author-approval-lock-${sha}`,
   message:`UI author approval lock for ${sha}`,
-  object:context.sha,
+  // A queue commit can contain unmerged workflow edits that GITHUB_TOKEN
+  // cannot tag. Only the ref name keys the lock, so anchor its tag on main.
+  object:context.eventName === 'merge_group'
+    ? (await github.rest.git.getRef({...context.repo,ref:'heads/main'})).data.object.sha
+    : context.sha,
   type:'commit',
   tagger:{...LOCK_TAGGER,date:new Date().toISOString()},
 })).data.sha;
@@ -1477,7 +1484,8 @@ const FAST_PATH_MS = 40_000;
 // exempt author, Git-on-my-level not involved, or no gated UI file) and
 // dispatches the worker otherwise. Its pending status supersedes any earlier
 // decision at once; the inline success is published only while that status is
-// still the latest, so any later request (a /reject-ui, a new review) wins.
+// still the latest, so any later request (a /reject-ui, a new review) wins;
+// otherwise the worker decides.
 async function requestHead({github, context, pr, sha}) {
   const repo = context.repo;
   // The status belongs to the SHA. An exempt opener can share it with a
@@ -1505,10 +1513,11 @@ async function requestHead({github, context, pr, sha}) {
   const verdict = admitted.candidates.length && admitted.requestId
     ? await fastVerdict(github,repo,sha,admitted.candidates,trigger) : null;
   return withStatusLock(github,context,sha,async () => {
-    if (verdict) {
-      if ((await latestStatus(github,repo,sha))?.node_id === admitted.requestId) {
-        await publishStatus(github,repo,sha,'success',verdict);
-      }
+    // A status read can lag its write, so a mismatch is either a newer request
+    // or this one unseen. The worker re-judges current evidence in both cases;
+    // returning here would leave the status pending with nothing to conclude it.
+    if (verdict && (await latestStatus(github,repo,sha))?.node_id === admitted.requestId) {
+      await publishStatus(github,repo,sha,'success',verdict);
       return true;
     }
     try {

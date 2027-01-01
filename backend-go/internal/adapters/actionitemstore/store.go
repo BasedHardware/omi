@@ -14,6 +14,7 @@ import (
 	"errors"
 	"fmt"
 	"math/big"
+	"slices"
 	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/api/actionitems"
@@ -22,6 +23,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/redisx"
+	"github.com/BasedHardware/omi/backend-go/internal/playback"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
 )
 
@@ -136,14 +138,27 @@ func getItem(get tenantGet, id string) (rules.Fields, bool, error) {
 	return rules.Fields(fields), true, nil
 }
 
-// Get reads one stored row. The row is returned as stored; the caller normalizes it.
-func (s *Store) Get(ctx context.Context, call apix.Call, id string) (rules.Fields, bool, error) {
+// Get reads one task and, for a single-item response, checks its source marker.
+func (s *Store) Get(ctx context.Context, call apix.Call, id string, checkSource bool) (rules.Fields, bool, error) {
 	var fields rules.Fields
 	var found bool
 	err := s.docs.ReadTenant(ctx, call, func(tx docstore.TenantReadTx) error {
 		var err error
 		fields, found, err = getItem(tx.Get, id)
-		return err
+		if err != nil || !checkSource || !found || fields.Deleted() {
+			return err
+		}
+		if raw := fields[rules.FieldConversationID]; raw != nil {
+			if source, ok := raw.(string); !ok || !docstore.StorableID(source) {
+				return actionitems.ErrMarkersUnavailable
+			}
+		}
+		if visible, visErr := visibleRows(tx, []rules.Row{{ID: id, Fields: fields}}); visErr != nil {
+			return visErr
+		} else if len(visible) == 0 {
+			fields, found = nil, false
+		}
+		return nil
 	})
 	return fields, found, err
 }
@@ -177,6 +192,15 @@ func (s *Store) Conversation(ctx context.Context, call apix.Call, id string) (Co
 	err := s.docs.ReadTenant(ctx, call, func(tx docstore.TenantReadTx) error {
 		var err error
 		state, err = conversationState(tx.Get, id)
+		if err == nil && state.Visible {
+			removed, e := tx.DeletedConversations([]string{id})
+			if e != nil {
+				return actionitems.ErrMarkersUnavailable
+			}
+			if removed[id] {
+				state = ConversationState{}
+			}
+		}
 		return err
 	})
 	return state, err
@@ -192,7 +216,7 @@ func conversationState(get tenantGet, id string) (ConversationState, error) {
 		return ConversationState{}, err
 	}
 	row := rules.Fields(fields)
-	visible := !rules.Truthy(row["deleted"]) && !rules.Truthy(row["recording"])
+	visible := !rules.Truthy(row["deleted"]) && !rules.Truthy(row["recording"]) && !playback.Quarantined(fields)
 	return ConversationState{Visible: visible, Locked: visible && row.Locked()}, nil
 }
 
@@ -209,4 +233,268 @@ func classifyWrite(err error) error {
 		return errors.Join(ErrContention, err)
 	}
 	return err
+}
+
+// Visible runs after pagination so hidden rows cannot pull the next page forward.
+func (s *Store) Visible(ctx context.Context, call apix.Call, rows []rules.Row) ([]rules.Row, error) {
+	var result []rules.Row
+	err := s.docs.ReadTenant(ctx, call, func(tx docstore.TenantReadTx) error {
+		var err error
+		result, err = visibleRows(tx, rows)
+		return err
+	})
+	return result, err
+}
+
+func visibleRows(tx docstore.TenantReadTx, rows []rules.Row) ([]rules.Row, error) {
+	return filterSources(rows, func(ids []string) ([]docstore.Snapshot, error) { return tx.GetMany("deleted_conversations", ids) })
+}
+
+func filterSources(rows []rules.Row, read func([]string) ([]docstore.Snapshot, error)) ([]rules.Row, error) {
+	groups, ids := collectSourceGroups(rows)
+	removed, err := loadRemovedSources(ids, read)
+	if err != nil {
+		return nil, err
+	}
+	result := make([]rules.Row, 0, len(rows))
+	for i, row := range rows {
+		if sourceGroupVisible(row, groups[i], removed) {
+			result = append(result, row)
+		}
+	}
+	return result, nil
+}
+
+func collectSourceGroups(rows []rules.Row) ([][]string, []string) {
+	var ids []string
+	groups := make([][]string, len(rows))
+	for i, row := range rows {
+		group := rules.OtherSources(row.Fields)
+		if raw := row.Fields[rules.FieldConversationID]; raw != nil {
+			id, ok := raw.(string)
+			if !ok {
+				id = ""
+			}
+			group = append(group, id)
+		}
+		groups[i] = group
+		for _, id := range group {
+			if docstore.StorableID(id) {
+				ids = append(ids, id)
+			}
+		}
+	}
+	return groups, ids
+}
+
+func loadRemovedSources(ids []string, read func([]string) ([]docstore.Snapshot, error)) (map[string]bool, error) {
+	removed := map[string]bool{}
+	for batch := range slices.Chunk(ids, 500) {
+		markers, err := read(batch)
+		if err != nil {
+			return nil, actionitems.ErrMarkersUnavailable
+		}
+		for i, m := range markers {
+			if m.Exists {
+				removed[batch[i]] = rules.Truthy(m.Fields["kept_by_merge"]) || rules.Truthy(m.Fields["sync_merged_into"])
+			}
+		}
+	}
+	return removed, nil
+}
+
+func sourceGroupVisible(row rules.Row, group []string, removed map[string]bool) bool {
+	if _, gone := removed[row.Fields.Text(rules.FieldConversationID)]; gone {
+		return false
+	}
+	valid, live := true, len(group) == 0
+	for _, id := range group {
+		valid = valid && docstore.StorableID(id)
+		merged, gone := removed[id]
+		live = live || !gone || merged
+	}
+	return valid && live
+}
+
+func hideRemovedSources(tx *docstore.Tx, owner string, ids []string, rows []rules.Fields, hidden []bool) error {
+	loaded, loadedIdx := visibleLoadedRows(ids, rows, hidden)
+	if len(loaded) == 0 {
+		return nil
+	}
+	groups, sourceIDs := collectSourceGroups(loaded)
+	if len(sourceIDs) == 0 {
+		return nil
+	}
+	removed, err := loadRemovedSources(uniqueStrings(sourceIDs), func(batch []string) ([]docstore.Snapshot, error) {
+		return readTxDeletedMarkers(tx, owner, batch)
+	})
+	if err != nil {
+		return err
+	}
+	for j, row := range loaded {
+		if !sourceGroupVisible(row, groups[j], removed) {
+			idx := loadedIdx[j]
+			hidden[idx] = true
+			rows[idx] = nil
+		}
+	}
+	return nil
+}
+
+func visibleLoadedRows(ids []string, rows []rules.Fields, hidden []bool) ([]rules.Row, []int) {
+	loaded := make([]rules.Row, 0, len(ids))
+	loadedIdx := make([]int, 0, len(ids))
+	for i, fields := range rows {
+		if fields != nil && !hidden[i] {
+			loaded = append(loaded, rules.Row{ID: ids[i], Fields: fields})
+			loadedIdx = append(loadedIdx, i)
+		}
+	}
+	return loaded, loadedIdx
+}
+
+func uniqueStrings(in []string) []string {
+	seen := make(map[string]struct{}, len(in))
+	out := make([]string, 0, len(in))
+	for _, s := range in {
+		if _, ok := seen[s]; !ok {
+			seen[s] = struct{}{}
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+func readTxDeletedMarkers(tx *docstore.Tx, owner string, batch []string) ([]docstore.Snapshot, error) {
+	parent, err := ownerRef(owner)
+	if err != nil {
+		return nil, err
+	}
+	refs := make([]docstore.Ref, len(batch))
+	for i, id := range batch {
+		ref, docErr := docstore.Doc("users", owner, "deleted_conversations", id)
+		if docErr != nil {
+			return nil, docErr
+		}
+		refs[i] = ref
+	}
+	existing, err := tx.ExistingChildren(parent, "deleted_conversations", refs)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]docstore.Snapshot, len(batch))
+	for i, ref := range refs {
+		if fields, ok := existing[ref]; ok {
+			out[i] = docstore.Snapshot{Exists: true, Fields: fields}
+		}
+	}
+	return out, nil
+}
+
+// PendingSync returns the rows the reminders sync needs: up to 50 with a pending sync
+// request that are not exported yet, and up to 100 already exported to Apple Reminders,
+// newest update first. Soft-deleted rows are left out of both.
+func (s *Store) PendingSync(ctx context.Context, call apix.Call) (pending, synced []rules.Row, err error) {
+	owner := call.Tenant()
+	parent, err := ownerRef(owner)
+	if err != nil {
+		return nil, nil, err
+	}
+	var held *ticket
+	var changed bool
+	err = s.docs.Fenced(ctx, call, owner, func(tx *docstore.Tx) error {
+		var txErr error
+		pending, synced, changed, txErr = s.pendingSyncTx(ctx, tx, owner, parent, &held)
+		return txErr
+	})
+	if held != nil {
+		s.finishTicket(ctx, owner, *held)
+	}
+	if err == nil && changed {
+		s.bumpListVersion(ctx, owner)
+	}
+	return pending, synced, err
+}
+
+func (s *Store) pendingSyncTx(ctx context.Context, tx *docstore.Tx, owner string, parent docstore.Ref, held **ticket) ([]rules.Row, []rules.Row, bool, error) {
+	requested, err := scanItems(tx.ScanChildren, parent, itemScan{
+		filters: []docstore.Filter{{Field: rules.FieldSyncRequested, Operator: "==", Value: true}},
+		fields:  fullProjection(), maxDocs: 50,
+	})
+	if err != nil {
+		return nil, nil, false, err
+	}
+	var pending []rules.Row
+	for _, row := range rules.Live(requested) {
+		if row.Fields[rules.FieldExported] != true {
+			pending = append(pending, row)
+		}
+	}
+	exported, err := scanItems(tx.ScanChildren, parent, itemScan{
+		filters: []docstore.Filter{
+			{Field: rules.FieldExportPlatform, Operator: "==", Value: "apple_reminders"},
+			{Field: rules.FieldExported, Operator: "==", Value: true},
+		},
+		fields: fullProjection(), maxDocs: 100,
+	})
+	if err != nil {
+		return nil, nil, false, err
+	}
+	synced := rules.SyncedOrder(rules.Live(exported))
+	visible, err := visibleInTx(tx, owner, slices.Concat(pending, synced))
+	if err != nil {
+		return nil, nil, false, err
+	}
+	changed, err := s.clearHiddenPendingSync(ctx, tx, owner, pending, visible, held)
+	if err != nil {
+		return nil, nil, false, err
+	}
+	hidden := func(row rules.Row) bool { return !visible[row.ID] }
+	return slices.DeleteFunc(pending, hidden), slices.DeleteFunc(synced, hidden), changed, nil
+}
+
+func visibleInTx(tx *docstore.Tx, owner string, rows []rules.Row) (map[string]bool, error) {
+	shown, err := filterSources(rows, func(ids []string) ([]docstore.Snapshot, error) {
+		markers := make([]docstore.Snapshot, len(ids))
+		for i, id := range ids {
+			m := &markers[i]
+			var getErr error
+			m.Exists, getErr = mutationGet(tx, owner)([]string{"deleted_conversations", id}, &m.Fields)
+			if getErr != nil {
+				return nil, getErr
+			}
+		}
+		return markers, nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	visible := map[string]bool{}
+	for _, row := range shown {
+		visible[row.ID] = true
+	}
+	return visible, nil
+}
+
+func (s *Store) clearHiddenPendingSync(ctx context.Context, tx *docstore.Tx, owner string, pending []rules.Row, visible map[string]bool, held **ticket) (bool, error) {
+	changed := false
+	now := s.clock.Now().UTC().Truncate(time.Microsecond)
+	for _, row := range pending {
+		if visible[row.ID] || row.Fields.Locked() {
+			continue
+		}
+		ref, err := itemRef(owner, row.ID)
+		if err != nil {
+			return false, err
+		}
+		if *held == nil {
+			t := s.beginTicket(ctx, owner)
+			*held = &t
+		}
+		if err := tx.Update(ref, map[string]any{rules.FieldSyncRequested: false, rules.FieldUpdatedAt: now}); err != nil {
+			return false, err
+		}
+		changed = true
+	}
+	return changed, nil
 }

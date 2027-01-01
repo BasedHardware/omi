@@ -19,14 +19,13 @@ def test_daily_generation_filters_media_before_paid_work(monkeypatch, mode, lega
     monkeypatch.setenv('MEDIA_NOISE_MODE', mode)
     monkeypatch.setenv('MEDIA_NOISE_MODE_SERVE_PERCENT', '0')
     monkeypatch.delenv('MEDIA_NOISE_MODE_SERVE_UID_SHA256S', raising=False)
-    monkeypatch.setenv('NOTES_PACKET_V2_MODE', 'off')
     generated, created, _, released, _ = _install_generation_fakes(monkeypatch)
     media = _FakeConvo()
     media.content_kind = 'media'
     monkeypatch.setattr(notif, 'deserialize_conversations', lambda _: [media])
     monkeypatch.setattr(notif.daily_summaries_db, 'set_daily_summary_generation_status', MagicMock())
     start = datetime(2026, 10, 20, tzinfo=timezone.utc)
-    notif.generate_and_store_daily_summary('synthetic', '2026-10-20', start, start + timedelta(days=1))
+    notif._generate_and_store_daily_summary('synthetic', '2026-10-20', start, start + timedelta(days=1))
     assert len(generated) == len(created) == expected
     if not expected:
         assert released == ['2026-10-20']

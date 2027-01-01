@@ -41,6 +41,7 @@ func parseNativeRecord(raw string, set bool) (bool, error) {
 // sessionRecordWire is the record evidence an admission may carry. Every
 // field is optional; an admission naming none is an external upload.
 type sessionRecordWire struct {
+	Source       *recordSource         `json:"record_source,omitempty"`
 	Kind         session.Kind          `json:"kind,omitempty"`
 	RecordRanges []session.RecordRange `json:"record_ranges,omitempty"`
 	Finish       *session.Finish       `json:"finish,omitempty"`
@@ -86,24 +87,52 @@ type recordPublisher struct {
 	publicationSchedule
 	writer batchconv.RecordWriter
 	logger *slog.Logger
-	parked map[sessionprivacy.PublicationTarget]time.Time
+	parked map[sessionprivacy.PublicationTarget]publicationHold
 }
 
+// publicationHold is what this replica remembers of a session's last failed
+// attempt. New text ends it, except that it cannot avoid a handoff or make an
+// oversized transcript smaller.
+type publicationHold struct {
+	until    time.Time
+	revision int64
+	failures int
+	handoff  bool
+	size     bool
+}
+
+// sweep forgets sessions that stopped being offered, such as erased ones. A
+// session waiting for its turn keeps its failure count.
 func (p *recordPublisher) sweep(now time.Time) {
-	maps.DeleteFunc(p.parked, func(_ sessionprivacy.PublicationTarget, until time.Time) bool {
-		return !now.Before(until)
+	maps.DeleteFunc(p.parked, func(_ sessionprivacy.PublicationTarget, hold publicationHold) bool {
+		return now.Sub(hold.until) > publicationForget
 	})
 }
 
-func (p *recordPublisher) park(target sessionprivacy.PublicationTarget, now time.Time) {
-	p.deferUntil(target, now.Add(recordHandoffPark))
+func (p *recordPublisher) hold(row sessionprivacy.PublicationCandidate) (publicationHold, bool) {
+	hold, ok := p.parked[row.PublicationTarget]
+	return hold, ok && (hold.handoff || hold.size || hold.revision == row.Revision)
 }
 
-func (p *recordPublisher) deferUntil(target sessionprivacy.PublicationTarget, until time.Time) {
-	if p.parked == nil {
-		p.parked = map[sessionprivacy.PublicationTarget]time.Time{}
+func (p *recordPublisher) park(row sessionprivacy.PublicationCandidate, now time.Time) {
+	p.set(row, publicationHold{until: now.Add(recordHandoffPark), handoff: true})
+}
+
+func (p *recordPublisher) failed(row sessionprivacy.PublicationCandidate, err error, now time.Time) {
+	failures := 1
+	if prior, held := p.hold(row); held {
+		failures += prior.failures
 	}
-	p.parked[target] = until
+	delay := publicationSpread(row.PublicationTarget, publicationDelay(err, now.Sub(row.Since), failures))
+	p.set(row, publicationHold{until: now.Add(delay),
+		revision: row.Revision, failures: failures, size: sessionFailureCause(err) == "size"})
+}
+
+func (p *recordPublisher) set(row sessionprivacy.PublicationCandidate, hold publicationHold) {
+	if p.parked == nil {
+		p.parked = map[sessionprivacy.PublicationTarget]publicationHold{}
+	}
+	p.parked[row.PublicationTarget] = hold
 }
 
 // promote records the promotion of every finished recording whose latest
@@ -115,6 +144,11 @@ func (s *sessionRuntime) promote(ctx context.Context) error {
 	}
 	var passErr error
 	for _, target := range targets {
+		if !target.Finish.Valid() {
+			s.observeStep("promote", session.ErrInvalid)
+			passErr = errors.Join(passErr, session.ErrInvalid)
+			continue
+		}
 		work, cancel := context.WithTimeout(ctx, 4*time.Second)
 		err := s.gpu.queue.Tenant(work, target.UID, func(scope *queue.Scope) error {
 			_, err := s.store.PromoteFinished(work, scope.Admitting(), target.ID, target.Finish)
@@ -137,4 +171,15 @@ func (s *sessionRuntime) observeHandoff() {
 	if s.records.logger != nil {
 		s.records.logger.Warn("native record publication needs a rollover; session parked", "operation", "publish")
 	}
+}
+
+// admissionLimit bounds acceptance by the proof, not only the request's start:
+// a body that arrives after the proof expires is refused, and admission stops by then.
+func (s sessionHTTP) admissionLimit(proof sessionOwnerProof) (time.Duration, bool) {
+	limit := 25 * time.Second
+	if proof.expires.IsZero() {
+		return limit, true
+	}
+	remaining := proof.expires.Sub(s.clock.Now())
+	return min(limit, remaining), remaining > 0
 }

@@ -19,6 +19,7 @@ from utils.observability.recurring_voices import profile_event, match_outcome
 from utils.other.list_budget import budgeted_document_get
 
 INDEX = 'speaker_recurring_voices'
+REVOKED_LINKS = 'speaker_recurring_revoked_links'
 COLLECTION = 'speaker_recurring_voices'
 PRIVACY_VERSION = 'speaker_auto_enroll_privacy_version'
 
@@ -86,9 +87,10 @@ def read_profiles(transaction, user, owner, *, read_budget=None):
     return profiles
 
 
-def write_profiles(transaction, user, owner, profiles):
+def write_profiles(transaction, user, owner, profiles, *, scrub_queued=False):
+    previous_index = _index(owner)
     index = {}
-    for vid in set(_index(owner)) | set(profiles):
+    for vid in set(previous_index) | set(profiles):
         profile = profiles.get(vid)
         ref = user.collection(COLLECTION).document(vid)
         if not profile:
@@ -103,7 +105,14 @@ def write_profiles(transaction, user, owner, profiles):
             {'sealed': blob, 'expires_at': datetime.fromtimestamp(expiry, timezone.utc)},
         )
         index[vid] = pools.pool_token(blob)
-    transaction.update(user, {INDEX: index})
+    # Avoid materializing an empty index for accounts that never had profiles.
+    if index or previous_index:
+        # Reserve {} for pre-marker writers so the scheduler can retire those rows once.
+        patch: dict[str, dict | bool | None] = {INDEX: index or None}
+        # A later opt-out must still erase transcript links after the last profile disappears.
+        if not index and not scrub_queued:
+            patch[REVOKED_LINKS] = True
+        transaction.update(user, patch)
 
 
 def _source_token(source):

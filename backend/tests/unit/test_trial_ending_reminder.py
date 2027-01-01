@@ -71,16 +71,16 @@ def test_monthly_and_last_day_wording():
         {'cancel_at': NOW + 3 * DAY},
         {'trial_end': NOW - 1},
         {'metadata': {'uid': 'someone-else'}},
-        # An included-year code makes the next charge something other than the list price.
-        {'discounts': ['di_123']},
-        {'discount': {'id': 'di_123'}},
         {'collection_method': 'send_invoice'},
     ],
-    ids=['not-trialing', 'cancelling', 'cancel-at', 'ended', 'foreign', 'discounts', 'discount', 'invoiced'],
+    ids=['not-trialing', 'cancelling', 'cancel-at', 'ended', 'foreign', 'invoiced'],
 )
 def test_no_reminder_when_nothing_unexpected_will_be_charged(changes):
     assert trial_reminder.trial_ending_reminder_body('user-trial', _trial(**changes), NOW) is None
 
+
+# A discount whose next charge we would have to guess: the reminder still goes, without an amount.
+NO_AMOUNT = "It ends in 3 days, then your Pro plan starts. If you don't want it, cancel before then in Settings."
 
 ONCE_199 = {
     'id': 'omi-yearly-switch-first-year-199',
@@ -124,13 +124,13 @@ def test_a_coupon_sent_as_an_id_is_read_from_stripe():
     assert asked == ['omi-yearly-switch-first-year-199'] and 'US$199 for the first year' in body
 
 
-def test_a_coupon_that_cannot_be_read_sends_nothing():
+def test_a_coupon_that_cannot_be_read_is_reminded_without_an_amount():
     def fail(_coupon_id):
         raise ConnectionError('stripe down')
 
     sub = _discounted(coupon='omi-yearly-switch-first-year-199')
-    assert trial_reminder.trial_ending_reminder_body('user-trial', sub, NOW, retrieve_coupon=fail) is None
-    assert trial_reminder.trial_ending_reminder_body('user-trial', sub, NOW) is None
+    assert trial_reminder.trial_ending_reminder_body('user-trial', sub, NOW, retrieve_coupon=fail) == NO_AMOUNT
+    assert trial_reminder.trial_ending_reminder_body('user-trial', sub, NOW) == NO_AMOUNT
 
 
 @pytest.mark.parametrize(
@@ -160,16 +160,24 @@ def test_a_coupon_that_cannot_be_read_sends_nothing():
         'no-coupon',
     ],
 )
-def test_any_other_discount_shape_sends_nothing(sub):
-    assert (
-        trial_reminder.trial_ending_reminder_body('user-trial', sub, NOW, retrieve_coupon=lambda _id: ONCE_199) is None
-    )
+def test_any_other_discount_shape_is_reminded_without_an_amount(sub):
+    body = trial_reminder.trial_ending_reminder_body('user-trial', sub, NOW, retrieve_coupon=lambda _id: ONCE_199)
+    assert body == NO_AMOUNT
 
 
-def test_an_item_level_discount_sends_nothing():
+@pytest.mark.parametrize(
+    'changes',
+    [{'cancel_at_period_end': True}, {'status': 'active'}, {'trial_end': NOW}, {'metadata': {'uid': 'other'}}],
+)
+def test_a_discounted_trial_that_will_not_convert_still_sends_nothing(changes):
+    sub = _discounted(coupon={**ONCE_199, 'amount_off': None, 'percent_off': 25.0}, **changes)
+    assert trial_reminder.trial_ending_reminder_body('user-trial', sub, NOW) is None
+
+
+def test_an_item_level_discount_is_reminded_without_an_amount():
     sub = _discounted()
     sub['items']['data'][0]['discounts'] = ['di_item']
-    assert trial_reminder.trial_ending_reminder_body('user-trial', sub, NOW) is None
+    assert trial_reminder.trial_ending_reminder_body('user-trial', sub, NOW) == NO_AMOUNT
 
 
 def test_unknown_price_sends_nothing():
@@ -294,6 +302,13 @@ def test_a_discounted_trial_gets_its_first_charge_and_a_coupon_id_is_read_off_th
         'It ends in 3 days, then your card is charged US$199 for the first year and US$269.91 a year after that. '
         'To pay nothing, cancel before then in Settings.'
     ]
+
+
+def test_a_percentage_code_reaches_the_phone_once_without_an_amount(lane):
+    percent = _discounted(coupon={**ONCE_199, 'amount_off': None, 'percent_off': 25.0})
+    _deliver(_event(percent))
+    _deliver(_event(percent))
+    assert [n[2] for n in lane.notifications] == [NO_AMOUNT]
 
 
 def test_a_trial_extended_after_its_reminder_is_reminded_again_for_the_new_end(lane, monkeypatch):

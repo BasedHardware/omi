@@ -1,6 +1,10 @@
 package edgestore
 
 import (
+	"bytes"
+	"context"
+	"errors"
+	"log/slog"
 	"os"
 	"sync"
 	"testing"
@@ -160,7 +164,11 @@ func TestAnUnreadableStoreKeepsTheHeldSnapshotAndItsAgeGrows(t *testing.T) {
 	r.setRule("a", map[string]any{"active": true})
 	r.snapshot()
 	r.store.down.Store(true)
-	for range 11 {
+	r.clock.advance(60 * time.Second)
+	if snap := r.snapshot(); !snap.RefreshFailed || !snap.Loaded || snap.Age != time.Minute {
+		t.Fatal("failed refresh lost snapshot or failure state")
+	}
+	for range 10 {
 		r.clock.advance(60 * time.Second)
 		r.snapshot()
 	}
@@ -174,7 +182,7 @@ func TestAnUnreadableStoreKeepsTheHeldSnapshotAndItsAgeGrows(t *testing.T) {
 	}
 	r.store.down.Store(false)
 	r.clock.advance(60 * time.Second)
-	if snap = r.snapshot(); snap.Age != 0 || snap.Version != 5 {
+	if snap = r.snapshot(); snap.RefreshFailed || snap.Age != 0 || snap.Version != 5 {
 		t.Fatalf("after the store returns: v%d age %v; want confirmed again", snap.Version, snap.Age)
 	}
 }
@@ -182,18 +190,45 @@ func TestAnUnreadableStoreKeepsTheHeldSnapshotAndItsAgeGrows(t *testing.T) {
 func TestAColdProcessWithAnUnreadableStoreIsNotLoadedAndTriesAgainOnTheNextCadence(t *testing.T) {
 	t.Parallel()
 	r := newFlagRig(t, nil, "")
+	var logs bytes.Buffer
+	r.flags.log = slog.New(slog.NewTextHandler(&logs, nil))
 	r.setVersion(1)
 	r.store.down.Store(true)
-	if snap := r.snapshot(); !snap.Configured || snap.Loaded {
+	if snap := r.flags.WorkerSnapshot(t.Context()); !snap.Configured || snap.Loaded {
 		t.Fatalf("snapshot = %+v; want configured and not loaded", snap)
 	}
+	if bytes.Contains(logs.Bytes(), []byte("loaded=true")) {
+		t.Fatal("failed cold read reported a loaded snapshot")
+	}
 	r.store.down.Store(false)
-	if snap := r.snapshot(); snap.Loaded {
+	if snap := r.flags.WorkerSnapshot(t.Context()); snap.Loaded {
 		t.Fatal("the store was asked again before a cadence elapsed")
 	}
 	r.clock.advance(60 * time.Second)
-	if snap := r.snapshot(); !snap.Loaded || snap.Version != 1 {
+	if snap := r.flags.WorkerSnapshot(t.Context()); !snap.Loaded || snap.Version != 1 {
 		t.Fatalf("snapshot = %+v; want loaded at version 1 after the poll", snap)
+	}
+	if bytes.Count(logs.Bytes(), []byte(`msg="flag snapshot loaded" loaded=true`)) != 1 {
+		t.Fatalf("want one first-load log on recovery, got %s", &logs)
+	}
+	logs.Reset()
+	r.setVersion(2)
+	r.clock.advance(60 * time.Second)
+	if snap := r.flags.WorkerSnapshot(t.Context()); snap.Version != 2 || logs.Len() != 0 {
+		t.Fatalf("want silent reload to version 2, got version %d and logs %s", snap.Version, &logs)
+	}
+}
+
+func TestRefreshCauseDistinguishesAccessFromDeadline(t *testing.T) {
+	for err, want := range map[error]string{
+		&docstore.CallError{Kind: docstore.KindRejected, Code: "PermissionDenied"}: "permission_denied",
+		context.DeadlineExceeded:            "deadline_exceeded",
+		rules.ErrUnreadableRule:             "unreadable_rule",
+		errors.New("private server detail"): "store_unavailable",
+	} {
+		if got := refreshCause(err); got != want {
+			t.Errorf("refreshCause(%T) = %q, want %q", err, got, want)
+		}
 	}
 }
 

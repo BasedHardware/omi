@@ -73,6 +73,7 @@ cursor), `desktop_dispatches` / `desktop_artifact_deliveries` /
 | `task_recurrence_inbox` | `database/recurrence_inbox.py` | Per-receipt drain; no DL; identity-keyed `receipt_id` |
 | `frame_deletion_outbox` | `database/frame_requests.py` | Per-item cleanup; exponential backoff; unbounded attempts |
 | `sync_jobs` | `database/sync_jobs.py`, Cloud Tasks | Redis job + GCP queue library, not a hand-rolled Firestore batch loop |
+| `conversation_search_index_jobs` | `database/conversation_search_index_jobs.py`, `utils/conversations/search_index_retry.py` | One row per conversation; precondition claim; exponential backoff to 1 h; unbounded attempts |
 
 Cloud Tasks (`sync-jobs`, `sync-backfill`, `audio-merge`, `account-deletion`,
 `conversation-finalization`) is a platform library, not a second Python queue
@@ -141,6 +142,16 @@ Remaining exceptions, called out because they must not change product semantics:
 - `frame_deletion_outbox` still retries storage deletes without a hard stop
   (user objects must keep converging). Drain is `drain_isolated`; failures
   record `last_error_text`.
+- `conversation_search_index_jobs` retries failed conversation search-index
+  writes without a hard stop: the index must keep converging on the stored
+  conversation. A tick starts only with the fleet's Redis slot, starts at most one
+  attempt a second and stops after three failures in a row. A document the
+  index refuses as malformed is counted (`retry_refused`) and its row is dropped. A row stays pending
+  (`retry_deferred`, not a failure) when the conversation changed during the attempt, or when it needs an
+  upsert while `TYPESENSE_CONVERSATION_INDEX_WRITES` is off; removals run either way. Go writes the
+  same row shape; its 60 s convergence target needs a faster tick than this one,
+  so `CONVERSATION_SEARCH_INDEX_INTENTS` stays unset. Kill switch:
+  `CONVERSATION_SEARCH_INDEX_RETRY_ENABLED`.
 - `task_recurrence_inbox` drain uses `drain_isolated`; receipts already adopt
   by identity. Retry stays pending rather than a new status enum.
 - Daily-summary hour groups are ephemeral (no durable row). One hour-group

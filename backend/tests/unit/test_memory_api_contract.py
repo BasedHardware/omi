@@ -2,8 +2,8 @@ from datetime import datetime, timezone
 
 from models.memories import Memory, MemoryDB
 from models.product_memory import MemoryTier
-from utils.memory.memory_api_contract import MemoryApiExposure, memory_api_payload, memory_write_payload
-from utils.memory.memory_api_response import memory_batch_response, memory_item_response, memory_list_response
+from utils.memory.memory_api_contract import MemoryApiExposure, memory_api_payload
+from utils.memory.memory_api_response import memory_item_response, memory_list_response
 
 
 def _memory(memory_tier=MemoryTier.short_term):
@@ -30,14 +30,6 @@ def test_legacy_api_payload_strips_canonical_lifecycle_fields():
     assert "tier" not in payload
     assert "expires_at" not in payload
     assert payload["content"] == "User is testing memory rollout"
-
-
-def test_legacy_write_payload_strips_canonical_lifecycle_fields():
-    payload = memory_write_payload(_memory(MemoryTier.long_term), MemoryApiExposure.LEGACY)
-
-    assert "memory_tier" not in payload
-    assert "layer" not in payload
-    assert "tier" not in payload
 
 
 def test_canonical_api_payload_keeps_lifecycle_fields():
@@ -80,14 +72,11 @@ def test_memory_response_builders_apply_public_projection():
 
     item = memory_item_response(value, MemoryApiExposure.LEGACY)
     listed = memory_list_response([value], MemoryApiExposure.LEGACY, headers={"X-Test": "yes"})
-    batch = memory_batch_response([value], MemoryApiExposure.LEGACY, created_count=1)
 
     assert b"memory_tier" not in item.body
     assert b"memory_only" not in item.body
     assert listed.headers["x-test"] == "yes"
     assert b"memory_tier" not in listed.body
-    assert b"memory_only" not in batch.body
-    assert b"created_count" in batch.body
 
 
 def test_canonical_api_payload_never_exposes_retired_belief_fields():
@@ -111,8 +100,6 @@ def test_released_belief_write_fields_are_accepted_but_ignored():
 
     assert not hasattr(memory, "belief_class")
     assert not hasattr(memory, "half_life_days")
-    assert "belief_class" not in memory_write_payload(memory, MemoryApiExposure.CANONICAL)
-    assert "half_life_days" not in memory_write_payload(memory, MemoryApiExposure.CANONICAL)
 
 
 def test_backfill_source_and_extraction_times_are_distinct_from_storage_time():

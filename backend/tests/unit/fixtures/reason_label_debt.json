@@ -258,7 +258,7 @@
     },
     {
       "path": "utils/conversations/action_item_identity.py",
-      "function": "_emit",
+      "function": "report",
       "label": "outcome",
       "shape": "name",
       "count": 1,
@@ -299,14 +299,6 @@
     {
       "path": "utils/conversations/meeting_evidence_admission.py",
       "function": "await_meeting_evidence",
-      "label": "outcome",
-      "shape": "name",
-      "count": 1,
-      "why": "pre-existing; unreviewed"
-    },
-    {
-      "path": "utils/conversations/speaker_grouping_shadow.py",
-      "function": "count",
       "label": "outcome",
       "shape": "name",
       "count": 1,
@@ -355,22 +347,6 @@
     {
       "path": "utils/conversations/teaching_placement.py",
       "function": "recover_teaching_clip",
-      "label": "outcome",
-      "shape": "name",
-      "count": 1,
-      "why": "pre-existing; unreviewed"
-    },
-    {
-      "path": "utils/conversations/transcription_shadow.py",
-      "function": "_record_comparison_metrics",
-      "label": "outcome",
-      "shape": "name",
-      "count": 4,
-      "why": "pre-existing; unreviewed"
-    },
-    {
-      "path": "utils/conversations/transcription_shadow.py",
-      "function": "_run_shadow",
       "label": "outcome",
       "shape": "name",
       "count": 1,

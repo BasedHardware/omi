@@ -14,11 +14,15 @@ import (
 // (docstore.ErrOwnerDeleting) and an erased account (apix.ErrAccountErased) itself, and
 // everything else with 500.
 var (
+	// ErrMarkersUnavailable means the owner source check could not be completed.
+	ErrMarkersUnavailable = errors.New("action items: source check unavailable")
 	// ErrSourceUnavailable means a new task cites a conversation that is missing, deleted
 	// or still recording.
 	ErrSourceUnavailable = errors.New("action items: task source conversation is unavailable")
 	// ErrContention means the write kept colliding with other writers and gave up.
 	ErrContention = errors.New("action items: transaction contention exhausted")
+	// ErrSharerDeleting means the owner's deletion fence has invalidated the share.
+	ErrSharerDeleting = errors.New("action items: sharer is being deleted")
 	// ErrGrantReadUnavailable means the store cannot read a sharer's tasks for a recipient.
 	ErrGrantReadUnavailable = errors.New("action items: share-grant read is not available")
 	// ErrShareUnavailable means an acceptance could not be recorded or checked.
@@ -46,6 +50,7 @@ type Budget struct {
 // return after the offset; the route passes its page size plus one. A Limit of zero means
 // as many as the hard cap allows.
 type ListQuery struct {
+	CheckSources   bool
 	ConversationID *string
 	Completed      *bool
 	Start, End     *time.Time
@@ -125,8 +130,8 @@ type Share struct {
 
 // Reader reads the caller's action items. Every method runs behind the deletion fence.
 type Reader interface {
-	// Get returns one row as stored. An id that cannot name a document is absent.
-	Get(ctx context.Context, call apix.Call, id string) (fields rules.Fields, found bool, err error)
+	// Get optionally checks the source marker in the same snapshot as the task.
+	Get(ctx context.Context, call apix.Call, id string, checkSource bool) (rules.Fields, bool, error)
 	// GetMany returns the rows for ids in order; a nil entry is a row that does not exist.
 	GetMany(ctx context.Context, call apix.Call, ids []string) ([]rules.Fields, error)
 	List(ctx context.Context, call apix.Call, q ListQuery) (ListResult, error)
@@ -140,6 +145,8 @@ type Reader interface {
 // Conversations reads what the conversation routes need about a conversation.
 type Conversations interface {
 	Conversation(ctx context.Context, call apix.Call, id string) (ConversationState, error)
+	// Visible checks the source markers of a projected page, including cache hits.
+	Visible(context.Context, apix.Call, []rules.Row) ([]rules.Row, error)
 }
 
 // MutationOptions carries the request's effect inputs alongside the row decisions.
@@ -153,6 +160,8 @@ type MutationOptions struct {
 // keeps the list caches coherent.
 type Writer interface {
 	Create(ctx context.Context, call apix.Call, order CreateOrder) (Created, error)
+	// Sync applies each eligible entry independently, returning access in request order.
+	Sync(ctx context.Context, call apix.Call, entries []rules.SyncEntry, now time.Time) ([]rules.Access, error)
 	// Mutate applies one decision per id in one transaction: all writes commit or none.
 	Mutate(ctx context.Context, call apix.Call, mutation rules.Mutation, ids []string, options MutationOptions, decide Decide) ([]rules.Write, error)
 	// Delete removes rows in transactions of at most 499, each screened atomically.
@@ -176,7 +185,7 @@ type Shares interface {
 	AcceptShare(ctx context.Context, call apix.Call, token string) (first bool, err error)
 	UndoAcceptShare(ctx context.Context, call apix.Call, token string) error
 	// ReadGranted reads the sharer's tasks on the authority of the share; a nil entry is a
-	// task that does not exist.
+	// task that does not exist, or whose source conversation was deleted.
 	ReadGranted(ctx context.Context, call apix.Call, token string, share Share) ([]rules.Fields, error)
 }
 

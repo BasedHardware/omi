@@ -262,3 +262,59 @@ func TestMCPHostedHTTP(t *testing.T) {
 	finish(done, 401)
 	want(run(ctx, "HEAD", "/v1/mcp", key), 401)
 }
+
+type eventCall struct {
+	apix.Call
+	principal apix.Principal
+}
+
+func (c eventCall) Principal() apix.Principal { return c.principal }
+func (c eventCall) Tenant() string            { return c.principal.Tenant }
+
+func TestMCPEventGrant(t *testing.T) {
+	product := &mcpReads{}
+	for _, tc := range []struct {
+		app     string
+		allowed bool
+	}{
+		{"omi-chatgpt-prod", true}, {"omi-chatgpt-dev", true}, {"https://chatgpt.com/oauth/client.json", true},
+		{"https://chatgpt.com/oauth/codex/client.json", false}, {"omi-claude-prod", false}, {"omi-chatgpt-prod-extra", false},
+	} {
+		state := &mcpAdmission{}
+		id := &state.identity
+		id.UID, id.App, id.Key = "owner", tc.app, "grant"
+		id.Scopes = []string{"chat.read"}
+		principal := apix.Principal{Class: apix.AuthMCPOAuth, Tenant: id.UID, Scopes: id.Scopes, RateKey: mcpRateKey(*id)}
+		state.oauth = &principal
+		ctx := context.WithValue(t.Context(), mcpScopeKey{}, state)
+		call := eventCall{principal: principal}
+		if product.CanListEvents(ctx, call) != tc.allowed {
+			t.Fatalf("unexpected access for %s", tc.app)
+		}
+		if !tc.allowed {
+			continue
+		}
+		for _, change := range []func(*apix.Principal){
+			func(p *apix.Principal) { p.Class = apix.AuthMCPKey },
+			func(p *apix.Principal) { p.Tenant = "other" },
+			func(p *apix.Principal) { p.RateKey = "other" },
+			func(p *apix.Principal) { p.Scopes = nil },
+		} {
+			bad := call
+			change(&bad.principal)
+			if product.CanListEvents(ctx, bad) {
+				t.Fatal("accepted mismatched principal")
+			}
+		}
+		state.oauth = nil
+		if product.CanListEvents(ctx, call) || product.CanListEvents(t.Context(), call) {
+			t.Fatal("missing OAuth admission")
+		}
+		state.oauth = &principal
+		id.Key = ""
+		call.principal.RateKey = mcpRateKey(*id)
+		if product.CanListEvents(ctx, call) {
+			t.Fatal("missing grant")
+		}
+	}
+}

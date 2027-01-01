@@ -1,7 +1,9 @@
 package usercontentstore_test
 
 import (
+	"context"
 	"errors"
+	"maps"
 	"os"
 	"testing"
 	"time"
@@ -43,6 +45,9 @@ func TestFencedWrites(t *testing.T) {
 	profile, err := store.PatchProfile(ctx, call, usercontent.Record{"data_sources_used": int64(1)})
 	if err != nil || profile["profile_text"] != "example" || profile["source"] != "user_edit" {
 		t.Fatalf("partial patch lost existing profile: %v", err)
+	}
+	store.PersonView = func(row map[string]any, _ string) (map[string]any, error) {
+		return map[string]any{"id": row["id"]}, nil
 	}
 	person, err := store.CreatePerson(ctx, call, "Sample Person")
 	if err != nil {
@@ -117,6 +122,39 @@ func TestSharedProjection(t *testing.T) {
 	}
 }
 
+// backend/database/daily_summaries.py:49-50 and :155-158.
+func TestSharedAppliesTheRecapVisibilityRule(t *testing.T) {
+	t.Parallel()
+	docs := docstoretest.Open(t)
+	cache := redistest.Open(t, os.Getenv)
+	ctx := t.Context()
+	public := apixtest.NewCall(t.Context(), t, apixtest.Spec{Principal: apix.Principal{Class: apix.AuthNone}})
+	store := usercontentstore.New(docs.Store, cache, clock.Fixed{}, nil)
+	for name, tc := range map[string]struct {
+		extra map[string]any
+		want  error
+	}{
+		"visible":     {nil, nil},
+		"suppressed":  {map[string]any{"suppressed": true}, nil}, // Python's recap rule does not read this field.
+		"quarantined": {map[string]any{"pre_pairing_quarantined": true}, usercontent.ErrMissing},
+		"reason":      {map[string]any{"home_hidden_reason": "pre_account_untrusted_capture"}, usercontent.ErrMissing},
+		"hidden":      {map[string]any{"hidden": true}, usercontent.ErrMissing},
+	} {
+		row := map[string]any{"headline": "synthetic", "date": "2026-01-02", "visibility": "shared"}
+		maps.Copy(row, tc.extra)
+		id := name + "-" + public.Operation("test")
+		if _, err := docs.Raw.Collection("users").Doc("owner").Collection("daily_summaries").Doc(id).Set(ctx, row); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := cache.Do(ctx, "SET", "daily-summary:"+id, "owner"); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := store.Shared(ctx, public, id); !errors.Is(err, tc.want) {
+			t.Errorf("%s: err = %v, want %v", name, err, tc.want)
+		}
+	}
+}
+
 func TestSummaryRatingUsesLegacyDocumentID(t *testing.T) {
 	t.Parallel()
 	docs := docstoretest.Open(t)
@@ -179,17 +217,19 @@ func TestChatReporting(t *testing.T) {
 	if err := store.ChatRating(ctx, call, usercontent.Rating{ID: "missing", Value: 1}); err != nil {
 		t.Fatal(err)
 	}
-	event, err := b.docs.Raw.Doc("feedback_events/absent").Get(ctx)
-	if err != nil || event.Data()["target_id"] != "missing" {
-		t.Fatalf("missing-message feedback lost: %v", err)
+	for _, collection := range []string{"feedback_events", "analytics"} {
+		rows, err := b.docs.Raw.Collection(collection).Documents(ctx).GetAll()
+		if err != nil || len(rows) != 0 {
+			t.Fatalf("missing message created %d %s rows: %v", len(rows), collection, err)
+		}
 	}
 	b.setDoc(t, "users/"+b.owner+"/messages/id", map[string]any{"id": "rated", "plugin_id": "legacy", "metadata": `{"continuityKey":"notification:mentor:abcd1234"}`})
-	if err = b.base.ChatRating(ctx, call, usercontent.Rating{ID: "rated", Value: 1, Version: "0.12.365"}); err != nil {
+	if err := b.base.ChatRating(ctx, call, usercontent.Rating{ID: "rated", Value: 1, Version: "0.12.365"}); err != nil {
 		t.Fatal(err)
 	}
 	rows, err := b.docs.Raw.Collection("analytics").Documents(ctx).GetAll()
-	if err != nil || len(rows) != 2 {
-		t.Fatalf("expected both analytics rows: %d, %v", len(rows), err)
+	if err != nil || len(rows) != 1 {
+		t.Fatalf("expected one analytics row: %d, %v", len(rows), err)
 	}
 	for _, row := range rows {
 		data := row.Data()
@@ -247,5 +287,76 @@ func TestRecapLearningSchemaAndOffset(t *testing.T) {
 	refs, ok := row["memories_learned"].([]usercontent.Record)
 	if err != nil || !ok || len(refs) != 1 || refs[0]["category"] != "" {
 		t.Fatalf("missing default category: %v", err)
+	}
+}
+
+func TestRecapPagesKeepWholeFloatCountsAndDurations(t *testing.T) {
+	t.Parallel()
+	b := openSliceBBench(t)
+	ctx := t.Context()
+	call := apixtest.NewCall(ctx, t, apixtest.Spec{Principal: apix.Principal{Class: apix.AuthFirebaseUser, Tenant: b.owner}})
+	path := "users/" + b.owner + "/daily_summaries/"
+	b.setDoc(t, path+"old", map[string]any{"date": "2026-01-01", "headline": "Older"})
+	b.setDoc(t, path+"new", map[string]any{"date": "2026-01-02", "headline": "Train", "stats": map[string]any{"total_conversations": 1.0}, "conversation_refs": []any{map[string]any{"duration_seconds": 90.0}}})
+	b.setDoc(t, path+"bad", map[string]any{"date": "2026-01-03", "stats": map[string]any{"total_conversations": 1.5}})
+	for offset, want := range []string{"Train", "Older"} {
+		rows, err := b.base.Recaps(ctx, call, usercontent.Page{Limit: 1, Offset: offset})
+		if err != nil || len(rows) != 1 || rows[0]["headline"] != want {
+			t.Fatalf("offset %d: %v, %v", offset, rows, err)
+		}
+	}
+}
+
+func TestSharedRecapStoredCounts(t *testing.T) {
+	docs := docstoretest.Open(t)
+	cache := redistest.Open(t, os.Getenv)
+	ctx := t.Context()
+	call := apixtest.NewCall(ctx, t, apixtest.Spec{Principal: apix.Principal{Class: apix.AuthNone}})
+	store := usercontentstore.New(docs.Store, cache, clock.Fixed{}, nil)
+	id := redistest.Unique(t, "shared-")
+	if _, err := cache.Do(ctx, "SET", "daily-summary:"+id, "owner"); err != nil {
+		t.Fatal(err)
+	}
+	for _, value := range []any{"5", true} {
+		row := map[string]any{"visibility": "shared", "stats": map[string]any{"total_conversations": value}}
+		if _, err := docs.Raw.Doc("users/owner/daily_summaries/"+id).Set(ctx, row); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := store.Shared(ctx, call, id); !errors.Is(err, usercontent.ErrMissing) {
+			t.Errorf("shared recap accepted %T count: %v", value, err)
+		}
+	}
+}
+
+func TestPeopleSigningRequiresMatchingDocumentID(t *testing.T) {
+	docs := docstoretest.Open(t)
+	ctx := t.Context()
+	call := apixtest.NewCall(ctx, t, apixtest.Spec{Principal: apix.Principal{Class: apix.AuthFirebaseUser, Tenant: "owner"}})
+	store := usercontentstore.New(docs.Store, nil, clock.Fixed{}, nil)
+	store.PersonView = func(row map[string]any, _ string) (map[string]any, error) {
+		return map[string]any{"id": row["id"], "speech_samples": []string{"owner/people_profiles/b/sample.wav"}}, nil
+	}
+	store.SampleURLs = func(_ context.Context, _ apix.Call, id string, _ []string) ([]string, error) {
+		if id != "" {
+			t.Fatalf("mismatched document authorized folder %q", id)
+		}
+		return []string{}, nil
+	}
+	if _, err := docs.Raw.Doc("users/owner/people/a").Set(ctx, map[string]any{"id": "b"}); err != nil {
+		t.Fatal(err)
+	}
+	options := usercontent.PersonOptions{Speech: true}
+	list, _, err := store.People(ctx, call, options)
+	if err != nil || len(list) != 1 {
+		t.Fatalf("list: %v, %v", list, err)
+	}
+	detail, err := store.Person(ctx, call, "a", options)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, person := range []usercontent.Record{list[0], detail} {
+		if paths, ok := person["speech_samples"].([]string); !ok || len(paths) != 0 {
+			t.Fatal("mismatched person returned samples")
+		}
 	}
 }

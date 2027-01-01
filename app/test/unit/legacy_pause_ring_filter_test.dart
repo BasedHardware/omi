@@ -11,6 +11,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/backend/schema/conversation.dart';
+import 'package:omi/pages/settings/sign_out.dart';
 import 'package:omi/services/devices.dart';
 import 'package:omi/services/devices/connectors/device_connection.dart';
 import 'package:omi/services/devices/connectors/omi_connection.dart';
@@ -383,6 +384,32 @@ void main() {
     expect(wals, hasLength(1));
     expect(wals.single.totalFrames, 2 * 5);
   });
+
+  for (final resumedFirst in [false, true]) {
+    test('sound recorded during a pause stays dropped after a sign-out (resumed first: $resumedFirst)', () async {
+      void at(int seconds) =>
+          LegacyPauseWindowStore.clock = () => DateTime.fromMillisecondsSinceEpoch((_baseTime + seconds) * 1000);
+      at(100);
+      await SharedPreferencesUtil().setCaptureMuted(true);
+      if (resumedFirst) {
+        at(200);
+        await SharedPreferencesUtil().setCaptureMuted(false);
+      }
+      at(250);
+      await clearPreferencesForSignOut();
+      at(260);
+      await SharedPreferencesUtil.init();
+      SharedPreferencesUtil().uid = 'owner';
+
+      // One record from before the pause, four from during it.
+      final records = [
+        _buildRecord(_baseTime + 50, tag: 1),
+        for (var i = 0; i < 4; i++) _buildRecord(_baseTime + 120 + i, tag: 2 + i),
+      ];
+      final wals = await _runRingSync(records: records, phoneNowSec: _baseTime + 300);
+      expect(wals.fold<int>(0, (sum, wal) => sum + wal.totalFrames), 5);
+    });
+  }
 
   test('F1: startup reconciliation closes orphaned open window when capturePolicy is unmuted', () async {
     SharedPreferences.setMockInitialValues({

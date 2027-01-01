@@ -15,9 +15,9 @@ type Document = map[string]any
 
 // Change holds one validated mutation, including empty batches.
 type Change struct {
-	Resource, Method, ID   string
-	Batch, Progress, Keyed bool
-	Rows                   []Document
+	Resource, Method, ID        string
+	Batch, Progress, Keyed, MCP bool
+	Rows                        []Document
 }
 
 // Search is the bounded query passed to the index adapter.
@@ -188,4 +188,58 @@ func (r resource) charge(ctx context.Context, call apix.Call, s Store, w Change)
 		return s.Take(ctx, call, limit)
 	}
 	return nil
+}
+
+// KeyWrites exposes only the Firebase credential mutations to apid.
+func KeyWrites(s Store, defaults, supported, readOnly []string, created func(context.Context, apix.Call, string)) apix.Unit {
+	u := apix.Unit{Name: "developer-key-writes", Reasons: []apix.Reason{"developer_refused"}}
+	for _, kind := range []string{"dev", "mcp"} {
+		path := "/v1/" + kind + "/keys"
+		r := resource{"keys", path, "key_id", "", 0, apix.DomainCredentials}
+		for _, method := range []string{post, remove} {
+			policy := r.policy(false, method == post)
+			policy.Auth = []apix.AuthClass{apix.AuthFirebaseUser}
+			if kind == "mcp" {
+				policy.Surface = apix.SurfaceMCP
+			}
+			pattern := path
+			if method == post {
+				policy.JSONBody = true
+				policy.Headers = []string{"Content-Type"}
+			} else {
+				pattern += "/{key_id}"
+			}
+			handle := keyHandler(s, kind, method, defaults, supported, readOnly, created)
+			u.Routes = append(u.Routes, apix.Route{Method: method, Pattern: pattern, Policy: policy, Handle: handle})
+		}
+	}
+	return u
+}
+
+func keyHandler(s Store, kind, method string, defaults, supported, readOnly []string, created func(context.Context, apix.Call, string)) apix.HandlerFunc {
+	return func(ctx context.Context, c apix.Call, in apix.Input) (apix.Output, error) {
+		w := Change{Resource: "keys", Method: method, MCP: kind == "mcp"}
+		if method == remove {
+			w.ID = in.Path("key_id")
+			_, err := s.Change(ctx, c, w)
+			return apix.Output{Status: 204, Header: map[string]string{"Content-Type": "application/json"}}, err
+		}
+		body, err := apix.ModelObject(in)
+		if err != nil {
+			return apix.Output{}, err
+		}
+		fields, bad := creationFields(body, w.MCP, defaults, supported)
+		if bad != nil {
+			return apix.Output{}, bad
+		}
+		w.Rows = []Document{fields}
+		result, err := s.Change(ctx, c, w)
+		if err == nil && w.MCP {
+			if created != nil {
+				created(ctx, c, str(fields["name"]))
+			}
+			result["connector_access"] = Document{"client_ids": []string{}, "required_scopes": []string{}, "default_scopes": readOnly}
+		}
+		return apix.Output{Body: result}, err
+	}
 }

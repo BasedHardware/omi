@@ -79,7 +79,13 @@ func ListProjection() []string {
 		FieldIndentLevel, FieldRecurrenceRule, FieldRecurrenceParentID, FieldCreatedAt, FieldUpdatedAt,
 		FieldCompletedAt, FieldSupersededBy, FieldConversationID, FieldIsLocked, FieldExported,
 		FieldExportDate, FieldExportPlatform, FieldAppleReminderID, FieldSyncRequested,
+		"pre_pairing_quarantined", "home_hidden_reason", "hidden", "suppressed",
 	}
+}
+
+// HiddenReadFields is what Hidden reads, for queries that name their fields.
+func HiddenReadFields() []string {
+	return []string{"pre_pairing_quarantined", "home_hidden_reason", "hidden", "suppressed"}
 }
 
 // timestampFields are the four fields the read and write rules coerce to UTC instants.
@@ -112,6 +118,14 @@ func Truthy(v any) bool {
 
 // Deleted reports whether the row is soft-deleted.
 func (f Fields) Deleted() bool { return Truthy(f[FieldDeleted]) }
+
+// Hidden reports whether the row is withheld from product reads. With Deleted it is
+// _is_hidden_action_item (backend/database/action_items.py:204-210): a flag counts
+// only when it is exactly the boolean true.
+func (f Fields) Hidden() bool {
+	return f["pre_pairing_quarantined"] == true || f["home_hidden_reason"] == "pre_account_untrusted_capture" ||
+		f["hidden"] == true || f["suppressed"] == true
+}
 
 // Locked reports whether the row needs a paid plan.
 func (f Fields) Locked() bool { return Truthy(f[FieldIsLocked]) }
@@ -211,4 +225,32 @@ func ParseInstant(s string) (time.Time, bool) {
 		}
 	}
 	return time.Time{}, false
+}
+
+// OtherSources lists the conversation evidence retained privately on cached pages.
+func OtherSources(f Fields) []string {
+	var ids []string
+	if raw := f["source_conversation_id"]; raw != nil {
+		id, ok := raw.(string)
+		if !ok {
+			id = ""
+		}
+		ids = append(ids, id)
+	}
+	for _, name := range []string{FieldProvenance, "evidence_refs"} {
+		refs, ok := f[name].([]any)
+		if !ok {
+			continue
+		}
+		for _, raw := range refs {
+			ref, ok := raw.(map[string]any)
+			if !ok {
+				continue
+			}
+			if id, ok := ref["id"].(string); ok && ref["kind"] == "conversation" {
+				ids = append(ids, id)
+			}
+		}
+	}
+	return ids
 }

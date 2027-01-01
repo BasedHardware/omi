@@ -413,7 +413,7 @@ async def test_empty_provider_reply_settles_single_piece_hold_once_without_redis
     recovery.sync_cap_holds.settle_hold.assert_called_once_with(
         'synthetic', 'content', 'hold', {'new_memories': [], 'updated_memories': []}, 1
     )
-    completed.reference.update.assert_called_once_with({'settled': True})
+    completed.reference.update.assert_called_once_with({'settled': True, 'cleanup_pending': True})
     recovery._erase.assert_called_once()
 
 

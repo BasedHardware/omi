@@ -1,0 +1,48 @@
+{
+  "cases": [
+    {
+      "id": "wave9-mcp-metadata-get-canonical",
+      "sha256": "4dfca28f5835d724ba768850eaa73f1d5a75417e6e26f3cd4204cb506bbfcf37"
+    },
+    {
+      "id": "wave9-mcp-metadata-get-issuer",
+      "sha256": "df30813e723adfbc5ab68fe48bee5beb698b09a75c15697fb6d13eddd863bf72"
+    },
+    {
+      "id": "wave9-mcp-metadata-get-legacy",
+      "sha256": "1fc7e89c27663e6f15d9587f1a82ac90440bfeac3a93ec0f5ed57636bd0e1d90"
+    },
+    {
+      "id": "wave9-mcp-metadata-get-root",
+      "sha256": "cfd989c0de2e8ac2bd518b43cd193522f10d1d16950dbaed21aa74e4f3291f21"
+    },
+    {
+      "id": "wave9-mcp-metadata-head-canonical",
+      "sha256": "4824dce6c8f833ef606456b4966b6732e294035fbbcb9c75094bd40c25634ddc"
+    },
+    {
+      "id": "wave9-mcp-metadata-head-issuer",
+      "sha256": "39a0e05ff48afe67c7a992003add1b9caabd1bd43dedbff6be155387ea1625d5"
+    },
+    {
+      "id": "wave9-mcp-metadata-head-legacy",
+      "sha256": "d5b18af57e2c10233e5b1c582299a2f42e5154e24be6840b79a28c13bff19c97"
+    },
+    {
+      "id": "wave9-mcp-metadata-head-root",
+      "sha256": "3c42a3f299c1fa08b496ff59dbbcffb209e34ececeaeaf910f0aa0c7a82180f7"
+    }
+  ],
+  "python": {
+    "commit": "74fdff5830d426ed4b047e6acecdfc7e1beb9018",
+    "recorder": "port-goldens/1"
+  },
+  "python_sources": {
+    "backend/config/mcp_resource_urls.py": "62de9c4b44ee2153844d072f1bb14811ce1a976f30a99e00a886ec4b610b53c2",
+    "backend/database/mcp_oauth.py": "32b0f490196a70aaffdf995a5c86f4042da1b5fa8dce9366b3a01385682dc9ed",
+    "backend/routers/mcp_sse.py": "7d34c52a9a3d91c9e2c07ce142217f39d2a0c983c85b22fb4ba1b106d9afbf6e",
+    "backend/utils/mcp_server/metadata.py": "886a52d654da8bb2fc7e069d6593773f18712ef42d0c7c62ceec5d8db00ec130"
+  },
+  "schema": "parity-manifest/v1",
+  "unit": "wave9-mcp-metadata"
+}

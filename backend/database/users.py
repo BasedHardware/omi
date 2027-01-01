@@ -1,6 +1,7 @@
 from database.people_generation import bump_people_generation, write_person
 from database.person_speech_samples import add_sample_transaction
 from database.people_projection import project_people
+from config.account_cloud_sync import account_cloud_sync_setting
 from config.refactor_modes import serving_for
 from config.plan_catalog import PAID_PLAN_IDS
 from config.subscription_promo import (
@@ -10,15 +11,22 @@ from config.subscription_promo import (
 )
 from config.summary_guarantee import first_week_enabled
 from utils.speakers.person_pool import (
+    HELD_KEY,
+    held_from,
+    held_samples,
     pool_profile,
     retract_profile,
     remove_sample,
     PersonVoiceQualityError,
+    SPEAKER_EMBEDDING_MODEL,
     shadow_profile,
+    voiceprint_fields,
 )
 from config.firestore_read_levers import lever_enabled
+import hashlib
 import uuid
 from database.fsr_read_cache import cache_writer, cached_read, memo, plane_id, ttl, user_snapshot, writing
+from collections.abc import Collection
 from datetime import datetime, timedelta, timezone
 from itertools import islice, zip_longest
 from typing import Any, Literal, Mapping, NotRequired, Optional, TypedDict
@@ -35,7 +43,7 @@ from database.account_deletion_marker import (
     get_user_deletion_wipe_status as get_user_deletion_wipe_status,
 )
 import database.account_deletion_grace as account_deletion_grace_db
-from database import guarded_scan, stripe_checkout
+from database import go_paid_release, guarded_scan, legal_holds, stripe_checkout
 from utils.observability.fallback import record_fallback
 from database.batch_account_authority import (
     account_authority_writer_enabled,
@@ -44,19 +52,24 @@ from database.batch_account_authority import (
     write_account_authority,
 )
 from database.conversation_effect_fence import (
+    AccountUnavailable,
     ConversationEffectFenced,
     ConversationEffectSource,
     ProfileConversationInput,
     require_active_account,
 )
+from database.live_account_writes import merge_user_row, set_for_account, write_projected_user_row
 from database.account_deletion_policy import (
     ACCOUNT_DELETION_GRACE_STATUS,
     ACCOUNT_DELETION_HOLD_BLOCKED_STATUS,
     ACCOUNT_DELETION_HOLD_BLOCK_CLASS,
     ACCOUNT_DELETION_HOLD_BLOCK_OPERATION,
+    LEGAL_HOLD_BLOCK_CLASS,
+    LEGAL_HOLD_BLOCK_OPERATION,
     blocked_deletion_wipe_can_retry,
     deletion_billing_error_is_already_gone,
     deletion_wipe_retry_delay,
+    wipe_blocked_by_legal_hold,
 )
 from database.account_deletion_transitions import (
     adopt_legacy_late_agent_vm_cleanup as _adopt_legacy_late_agent_vm_cleanup_txn,
@@ -69,7 +82,6 @@ from database.batch_privacy_masked_writes import masked_writes_enabled
 from database.batch_go_privacy import (
     legacy_projection_enabled,
     push_owner_privacy,
-    write_user_with_projection,
 )
 from google.api_core.exceptions import NotFound
 from database.firestore_tier_context import invalidate_subscription, observe_subscription
@@ -84,17 +96,13 @@ from database.speaker_learning_fields import project_person_learning, speech_sam
 from database.speaker_profile_authority import person_teaching_authorized
 from database import speaker_auto_enroll as auto_enroll_db, transcript_pointer
 from database.redis_db import (
-    delete_cached_user_geolocation,
     try_acquire_client_device_write_lock,
     try_acquire_user_platform_write_lock,
 )
 from utils.other.request_deadline import request_deadline_remaining_seconds
 from utils.other.list_budget import ListReadBudget, budgeted_document_get, budgeted_get_all
+from models.stripe_subscription_write import StripeSubscriptionWrite
 from models.users import (
-    LOCATION_CONTEXT_DISCLOSED_PROVIDERS,
-    LOCATION_CONTEXT_PURPOSE,
-    LocationContextConsent,
-    LocationContextConsentStatus,
     Subscription,
     PlanType,
     SubscriptionStatus,
@@ -118,7 +126,6 @@ def _request_deadline_firestore_kwargs() -> dict[str, float]:
 # Run-lock TTL (30 minutes) plus grace for a dead worker's last heartbeat.
 DELETION_WIPE_RUNNING_STALE_AFTER = timedelta(minutes=45)
 _DELETION_WIPE_TERMINAL_STATUSES = frozenset({'completed', 'cancelled'})
-LOCATION_CONTEXT_CONSENT_TTL = timedelta(days=30)
 ONBOARDING_ADMISSION_PATH = "onboarding_admission/current"
 ONBOARDING_ADMISSION_TTL = timedelta(minutes=20)
 
@@ -215,11 +222,8 @@ def record_client_device(
         if label:
             updates['label'] = label
 
-        snapshot = doc_ref.get(**_request_deadline_firestore_kwargs())
-        if not snapshot.exists:
-            updates['first_seen_at'] = now
-
-        doc_ref.set(updates, merge=True, **_request_deadline_firestore_kwargs())
+        _request_deadline_firestore_kwargs()  # Skips the write once the request's budget is spent.
+        set_for_account(uid, doc_ref, updates, client=db, merge=True, first_write={'first_seen_at': now}, attempts=1)
     except Exception as e:  # noqa: BLE001
         logger.warning("record_client_device failed for uid=%s: %s", uid, e)
 
@@ -281,7 +285,8 @@ def record_user_platform(uid: str, raw_platform: Optional[str]) -> None:
                 return
             except NotFound:
                 pass  # Deleted since the read: fall through to the upsert.
-        user_ref.set(updates, merge=True, **_request_deadline_firestore_kwargs())
+        _request_deadline_firestore_kwargs()  # Skips the write once the request's budget is spent.
+        merge_user_row(uid, updates, client=db, attempts=1)
     except Exception as e:  # noqa: BLE001
         logger.warning("record_user_platform failed for uid=%s: %s", uid, e)
 
@@ -309,7 +314,7 @@ def get_user_store_recording_permission(uid: str):
 
 def set_user_store_recording_permission(uid: str, value: bool):
     if legacy_projection_enabled():
-        write_user_with_projection(get_data_plane_firestore_client(), uid, {'store_recording_permission': value})
+        write_projected_user_row(get_data_plane_firestore_client(), uid, {'store_recording_permission': value})
         return
     user_ref = db.collection('users').document(uid)
     user_ref.update({'store_recording_permission': value})
@@ -335,14 +340,29 @@ def get_user_private_cloud_sync_enabled(uid: str) -> bool:
     """Check if user has private cloud sync enabled."""
     user_ref = db.collection('users').document(uid)
     user_data = user_ref.get().to_dict() or {}
-    return user_data.get('private_cloud_sync_enabled', True)
+    return account_cloud_sync_setting(user_data) is True
 
 
-def set_user_private_cloud_sync_enabled(uid: str, value: bool, *, operation_id: str | None = None):
+def set_user_private_cloud_sync_enabled(
+    uid: str,
+    value: bool,
+    *,
+    operation_id: str | None = None,
+    request_deadline: float | None = None,
+    trace_id: str = '-',
+):
     """Enable or disable private cloud sync for a user."""
-    client = get_data_plane_firestore_client() if account_authority_writer_enabled() else db
+    # Let update_privacy pin and time the HTTP write on the scrub worker's data plane.
+    client = None
+    if request_deadline is None:
+        client = get_data_plane_firestore_client() if account_authority_writer_enabled() else db
     auto_enroll_db.update_privacy(
-        uid, {'private_cloud_sync_enabled': value}, firestore_client=client, operation_id=operation_id
+        uid,
+        {'private_cloud_sync_enabled': value},
+        firestore_client=client,
+        operation_id=operation_id,
+        request_deadline=request_deadline,
+        trace_id=trace_id,
     )
 
 
@@ -378,8 +398,8 @@ def set_paywall_test_arm(uid: str, test: str, record: dict, *, firestore_client=
 
 
 def set_user_cancellation_feedback(uid: str, reason: str, reason_details: Optional[str] = None):
-    user_ref = db.collection('users').document(uid)
-    user_ref.set(
+    merge_user_row(
+        uid,
         {
             'cancellation_feedback': {
                 'reason': reason,
@@ -387,7 +407,7 @@ def set_user_cancellation_feedback(uid: str, reason: str, reason_details: Option
                 'timestamp': datetime.now(timezone.utc),
             }
         },
-        merge=True,
+        client=db,
     )
 
 
@@ -435,7 +455,8 @@ def is_byok_active(uid: str, *, firestore_client: Any | None = None, user_data: 
 
 
 @transactional
-def _set_byok_active_transaction(transaction, user_ref, fingerprints: dict):
+def _set_byok_active_transaction(transaction, client, user_ref, fingerprints: dict):
+    require_active_account(transaction, client, user_ref.id)
     snapshot = user_ref.get(transaction=transaction)
     data = snapshot.to_dict() or {}
     byok = data.get('byok') or {}
@@ -463,13 +484,13 @@ def _set_byok_active_transaction(transaction, user_ref, fingerprints: dict):
 def set_byok_active(uid: str, fingerprints: dict):
     client = get_data_plane_firestore_client()
     user_ref = client.collection('users').document(uid)
-    _set_byok_active_transaction(client.transaction(), user_ref, fingerprints)
+    _set_byok_active_transaction(client.transaction(), client, user_ref, fingerprints)
 
 
 @cache_writer('subscription_cache')
 def clear_byok_active(uid: str):
-    user_ref = get_data_plane_firestore_client().collection('users').document(uid)
-    user_ref.set(
+    merge_user_row(
+        uid,
         {
             'byok': {
                 'active': False,
@@ -477,7 +498,7 @@ def clear_byok_active(uid: str):
                 'last_seen_at': datetime.now(timezone.utc),
             }
         },
-        merge=True,
+        client=get_data_plane_firestore_client(),
     )
 
 
@@ -682,37 +703,47 @@ def mark_user_deletion_wipe_failed(uid: str):
 
 
 @transactional
-def _mark_user_deletion_wipe_hold_blocked_txn(transaction, doc_ref, *, operation_id: str) -> bool:
+def _mark_user_deletion_wipe_hold_blocked_txn(transaction, doc_ref, *, operation_id: str, legal_hold: bool) -> bool:
     snapshot = doc_ref.get(transaction=transaction)
     marker = (snapshot.to_dict() or {}) if snapshot.exists else {}
-    if marker.get('wipe_status') != 'running':
-        return False
-    # Reviewed registration can write only to failed or blocked jobs, never
-    # running jobs. Record whether this attempt already had an approval.
-    write_account_authority(
-        transaction,
-        doc_ref,
-        {
+    now = datetime.now(timezone.utc)
+    if legal_hold:
+        # Gate acquisition precedes 'running'. A claimed task is still 'retrying'
+        # at that point, and an inline development wipe is still 'pending'.
+        if marker.get('wipe_status') not in ('pending', 'retrying', 'running'):
+            return False
+        fields = {
+            'wipe_status': 'failed',
+            'wipe_failed_at': now,
+            'wipe_blocked_at': now,
+            'wipe_blocked_operation': LEGAL_HOLD_BLOCK_OPERATION,
+            'wipe_blocked_class': LEGAL_HOLD_BLOCK_CLASS,
+        }
+    else:
+        if marker.get('wipe_status') != 'running':
+            return False
+        # Reviewed registration can write only to failed or blocked jobs, never
+        # running jobs. Record whether this attempt already had an approval.
+        fields = {
             'wipe_status': ACCOUNT_DELETION_HOLD_BLOCKED_STATUS,
-            'wipe_blocked_at': datetime.now(timezone.utc),
+            'wipe_blocked_at': now,
             'wipe_blocked_operation': ACCOUNT_DELETION_HOLD_BLOCK_OPERATION,
             'wipe_blocked_class': ACCOUNT_DELETION_HOLD_BLOCK_CLASS,
             'wipe_hold_had_approval': marker.get('operational_hold_release_approval') is not None,
             'wipe_hold_retry_requested': False,
-        },
-        preimage=snapshot,
-        operation_id=operation_id,
-    )
+        }
+    write_account_authority(transaction, doc_ref, fields, preimage=snapshot, operation_id=operation_id)
     return True
 
 
 @cache_writer('deletion_marker_cache')
-def mark_user_deletion_wipe_hold_blocked(uid: str) -> bool:
+def mark_user_deletion_wipe_hold_blocked(uid: str, *, legal_hold: bool = False) -> bool:
     client = account_deletion_firestore_client()
     return _mark_user_deletion_wipe_hold_blocked_txn(
         client.transaction(),
         account_deletion_document(uid, firestore_client=client),
         operation_id=uuid.uuid4().hex,
+        legal_hold=legal_hold,
     )
 
 
@@ -777,6 +808,24 @@ def clear_late_agent_vm_cleanup(uid: str, vm_name: str) -> None:
     pending = (snapshot.to_dict() or {}).get('late_agent_vm_cleanup') if snapshot.exists else None
     if isinstance(pending, dict) and pending.get('vmName') == vm_name:
         doc_ref.update({'late_agent_vm_cleanup': firestore.DELETE_FIELD})
+
+
+def get_pending_chat_provider_files(uid: str) -> list[str]:
+    """Ids of chat files an earlier wipe attempt could not delete at the provider."""
+    snapshot = account_deletion_document(uid).get()
+    data = (snapshot.to_dict() or {}) if snapshot.exists else {}
+    return [str(file_id) for file_id in data.get('pending_chat_provider_files') or []]
+
+
+@cache_writer('deletion_marker_cache')
+def set_pending_chat_provider_files(uid: str, file_ids: list[str]) -> None:
+    """Keep those ids on the deletion record; an empty list lets the wipe complete."""
+    client = account_deletion_firestore_client()
+    merge_account_authority(
+        client,
+        account_deletion_document(uid, firestore_client=client),
+        {'pending_chat_provider_files': file_ids or firestore.DELETE_FIELD},
+    )
 
 
 @transactional
@@ -993,6 +1042,15 @@ def get_pending_deletion_wipes(
     now = datetime.now(timezone.utc)
 
     def failed_ready(data: dict) -> bool:
+        if wipe_blocked_by_legal_hold(data):
+            # A parked wipe does not spend a retry slot or wait out an older
+            # failure's backoff. Check again in the transaction that claims it.
+            try:
+                hold = legal_holds.read_legal_hold(data['uid'], timeout=5)
+            except Exception as error:
+                logger.warning('Cannot recheck legal hold for blocked wipe: %s', type(error).__name__)
+                return False
+            return hold is None or hold['active'] is False
         failed_at = data.get('wipe_failed_at')
         # A record with no ``wipe_failed_at`` predates the backoff and stays immediately
         # actionable: a missing timestamp must never be a reason to stop retrying a wipe.
@@ -1043,9 +1101,9 @@ def get_pending_deletion_wipes(
 
     def eligible(status: str, keep) -> Any:
         for doc in account_deletion_collection().where('wipe_status', '==', status).stream():
-            data = doc.to_dict()
+            data = doc.to_dict() | {'uid': doc.id}
             if keep(data):
-                yield data | {'uid': doc.id}
+                yield data
 
     if guarded_scan.legacy(DELETION_RECONCILE_LOOP):
         result: list[dict] = []
@@ -1067,9 +1125,9 @@ def get_pending_deletion_wipes(
         if keep is not None:
             rows: list[dict] = []
             for doc in page.stream():
-                data = doc.to_dict()
+                data = doc.to_dict() | {'uid': doc.id}
                 if keep(data):
-                    rows.append(data | {'uid': doc.id})
+                    rows.append(data)
                     if len(rows) >= cap:
                         page.stop()
                         break
@@ -1094,6 +1152,14 @@ def get_pending_deletion_wipes(
         taken = sorted((row for rows in status_lanes for row in rows), key=lambda row: page.read.index(row['uid']))
         page.remember(taken, selected)
     return fair
+
+
+def _legal_hold_still_active(transaction, uid: str, marker: dict) -> bool:
+    """Recheck parked jobs inside both claims, including a manual task retry after release."""
+    if not wipe_blocked_by_legal_hold(marker):
+        return False
+    hold = legal_holds.read_legal_hold(uid, transaction=transaction)
+    return hold is not None and hold['active'] is True
 
 
 @transactional
@@ -1181,6 +1247,8 @@ def _claim_deletion_wipe_txn(
         )
         return snapshot.id
     if status == 'failed' or (status == ACCOUNT_DELETION_HOLD_BLOCKED_STATUS and blocked_deletion_wipe_can_retry(data)):
+        if _legal_hold_still_active(transaction, snapshot.id, data):
+            return None
         write_account_authority(
             transaction,
             doc_ref,
@@ -1252,6 +1320,8 @@ def _claim_deletion_wipe_task_txn(
     if status == 'completed':
         return 'completed'
     if status in ('cancelled', 'deleting_auth'):
+        return 'not_actionable'
+    if _legal_hold_still_active(transaction, snapshot.id, data):
         return 'not_actionable'
     if expected_job_id is None and data.get(ARMED_AT) is not None:
         return 'erase_required'
@@ -1399,6 +1469,13 @@ def add_person_speech_sample(
     return add_sample_transaction(transaction, person_ref, sample_path, transcript, max_samples)
 
 
+def person_references_sample(uid: str, person_id: str, sample_path: str) -> bool:
+    """Read the committed profile, including dismissed people, before retiring a staged sample."""
+    ref = db.collection('users').document(uid).collection('people').document(person_id)
+    snapshot = ref.get()
+    return snapshot.exists and sample_path in snapshot.to_dict().get('speech_samples', [])
+
+
 def get_person_speech_samples_count(uid: str, person_id: str) -> int:
     """Get the count of speech samples for a person."""
     person_ref = db.collection('users').document(uid).collection('people').document(person_id)
@@ -1413,9 +1490,18 @@ def get_person_speech_samples_count(uid: str, person_id: str) -> int:
 
 @transactional
 def _replace_speech_profile_transaction(
-    transaction, person_ref, expected_updated_at, profile, user_ref=None, source=None, enrollment_privacy_version=None
+    transaction,
+    person_ref,
+    expected_updated_at,
+    profile,
+    user_ref=None,
+    source=None,
+    enrollment_privacy_version=None,
+    checked_recording=None,
 ):
-    if source and not person_teaching_authorized(transaction, user_ref, person_ref.id, *source):
+    if source and not person_teaching_authorized(
+        transaction, user_ref, person_ref.id, *source, publication_client=db, checked_recording=checked_recording
+    ):
         return None
     snapshot = person_ref.get(transaction=transaction)
     if not snapshot.exists:
@@ -1471,6 +1557,7 @@ def replace_person_speech_profile(
     speech_seconds: Optional[float] = None,
     expected_receipt_generation: Optional[int] = None,
     enrollment_privacy_version: Optional[int] = None,
+    checked_recording=None,
 ) -> Optional[list[str]]:
     """Publish verified teaching atomically; None means its source/version fence failed."""
     user_ref = db.collection('users').document(uid)
@@ -1479,7 +1566,7 @@ def replace_person_speech_profile(
         'speech_samples': [sample_path],
         'speech_sample_transcripts': [transcript],
         'speech_samples_version': 3,
-        'speaker_embedding': embedding,
+        **voiceprint_fields(embedding),
         'speech_sample_source': speech_sample_source(conversation_id, segment_ids, expected_receipt_generation),
         **voice_learning_fields('learned', 'stored', speech_seconds),
     }
@@ -1491,12 +1578,13 @@ def replace_person_speech_profile(
         profile,
         user_ref=user_ref,
         source=(uid, conversation_id, segment_ids, expected_receipt_generation),
+        checked_recording=checked_recording,
         enrollment_privacy_version=enrollment_privacy_version,
     )
 
 
 @transactional
-def _invalidate_speech_profile_transaction(transaction, person_ref, conversation_id, segment_ids):
+def _invalidate_speech_profile_transaction(transaction, person_ref, conversation_id, segment_ids, retain=False):
     snapshot = person_ref.get(transaction=transaction)
     if not snapshot.exists:
         return []
@@ -1512,17 +1600,25 @@ def _invalidate_speech_profile_transaction(transaction, person_ref, conversation
         update.update(
             speech_samples=[], speech_sample_transcripts=[], speaker_embedding=None, speech_sample_source=None
         )
+    held = held_from(person, conversation_id)
+    if retain and len(update) > 1:
+        update[HELD_KEY] = held_samples(person, update)
+    elif held and not retain:
+        update[HELD_KEY] = [sample for sample in person[HELD_KEY] if sample not in held]
     transaction.update(person_ref, update)
     bump_people_generation(transaction, person_ref)
     return removed
 
 
 def invalidate_person_speech_profile(
-    uid: str, person_id: str, conversation_id: str, segment_ids: list[str]
+    uid: str, person_id: str, conversation_id: str, segment_ids: list[str], *, retain: bool = False
 ) -> list[str]:
-    """A corrected teaching label must stop identifying that voice as the old person."""
+    """A corrected teaching label must stop identifying that voice as the old person.
+
+    ``retain`` keeps what is taken out in the person's row, for an account under a legal hold.
+    """
     ref = db.collection('users').document(uid).collection('people').document(person_id)
-    return _invalidate_speech_profile_transaction(db.transaction(), ref, conversation_id, segment_ids)
+    return _invalidate_speech_profile_transaction(db.transaction(), ref, conversation_id, segment_ids, retain)
 
 
 @transactional
@@ -1575,6 +1671,7 @@ def set_user_speaker_embedding(uid: str, embedding: list) -> bool:
     user_ref.update(
         {
             'speaker_embedding': embedding,
+            'speaker_embedding_model_version': SPEAKER_EMBEDDING_MODEL,
             'speaker_embedding_updated_at': datetime.now(timezone.utc),
         }
     )
@@ -1597,7 +1694,7 @@ def set_person_speaker_embedding(uid: str, person_id: str, embedding: list, *, e
     ref = user_ref.collection('people').document(person_id)
     return (
         _replace_speech_profile_transaction(
-            db.transaction(), ref, expected_updated_at, {'speaker_embedding': embedding}, user_ref=user_ref
+            db.transaction(), ref, expected_updated_at, voiceprint_fields(embedding), user_ref=user_ref
         )
         is not None
     )
@@ -1662,7 +1759,7 @@ def update_person_speech_samples_after_migration(
 
     # Set or clear speaker embedding
     if speaker_embedding is not None:
-        update_data['speaker_embedding'] = speaker_embedding
+        update_data.update(voiceprint_fields(speaker_embedding))
     else:
         update_data['speaker_embedding'] = firestore.DELETE_FIELD
 
@@ -1732,30 +1829,21 @@ def update_person_speech_samples_version(uid: str, person_id: str, version: int)
 
 @cache_writer('subscription_cache')
 @cache_writer('usage_month_cache')
-def delete_user_data(uid: str):
+def delete_user_data(uid: str, *, preserved_plugin_app_ids: Collection[str] | None = None):
     from database.user_data_deletion import purge_user_subtree
 
     client = get_data_plane_firestore_client() if account_authority_writer_enabled() else db
-    return purge_user_subtree(uid, client, delete_collection_recursive)
+    return purge_user_subtree(
+        uid,
+        client,
+        delete_collection_recursive,
+        preserved_plugin_app_ids=preserved_plugin_app_ids,
+    )
 
 
 # **************************************
 # ************* Analytics **************
 # **************************************
-
-
-def set_conversation_summary_rating_score(uid: str, conversation_id: str, value: int):
-    doc_id = document_id_from_seed('memory_summary' + conversation_id)
-    db.collection('analytics').document(doc_id).set(
-        {
-            'id': doc_id,
-            'memory_id': conversation_id,
-            'uid': uid,
-            'value': value,
-            'created_at': datetime.now(timezone.utc),
-            'type': 'memory_summary',
-        }
-    )
 
 
 def get_conversation_summary_rating_score(conversation_id: str):
@@ -2163,17 +2251,17 @@ def update_user_subscription(
     subscription_data: dict,
     *,
     expected_stripe_grace: Subscription | None = None,
+    stripe_write: StripeSubscriptionWrite | None = None,
     checkout_token: str | None = None,
     checkout_customer: str | None = None,
 ) -> StripeGraceWriteOutcome | None:
     """Store commercial fields, optionally fencing an invoice-grace downgrade at commit."""
     subscription_data_to_store = subscription_data.copy()
-    subscription_data_to_store.pop('features', None)
-    subscription_data_to_store.pop('limits', None)
+    for field in ('features', 'limits', '_first_week_trialing'):
+        subscription_data_to_store.pop(field, None)
     payment_status = subscription_data_to_store.pop('_first_week_payment_status', None)
     trial_conversion = subscription_data_to_store.pop('_first_week_trial_conversion', None)
     paid_since_at = subscription_data_to_store.pop('_first_week_paid_since', None)
-    subscription_data_to_store.pop('_first_week_trialing', None)
     feature_enabled = first_week_enabled()
     paid_since_input = {
         **subscription_data_to_store,
@@ -2183,20 +2271,31 @@ def update_user_subscription(
     }
 
     client = db
-    if expected_stripe_grace is not None:
+    if expected_stripe_grace is not None or stripe_write is not None:
         authority = get_data_plane_firestore_client()
         if (client.project, client._database) != (authority.project, authority._database):
-            raise RuntimeError('Stripe grace write requires the account deletion authority in the same database')
+            raise RuntimeError('Stripe write requires the account deletion authority in the same database')
     user_ref = client.collection('users').document(uid)
 
-    def check_stripe_grace(transaction, raw: Any) -> StripeGraceWriteOutcome | None:
-        if expected_stripe_grace is None:
-            return None
+    def check_stripe_write(transaction, data: dict) -> StripeGraceWriteOutcome | None:
+        raw = data.get('subscription')
         try:
             require_active_account(transaction, client, uid)
         except ConversationEffectFenced:
             return 'deleting'
-        if raw is None or (isinstance(raw, dict) and raw.get('plan') == 'free'):
+        if stripe_write is not None:
+            # A checkout or another event may have committed during provider reads.
+            if data.get('stripe_customer_id') != stripe_write.previous_customer:
+                return 'changed'
+            current = None
+            if raw is not None:
+                payload = dict(raw)
+                _apply_stripe_renewal_projection(payload, data)
+                if payload.get('plan') == 'free':
+                    payload['plan'] = PlanType.basic.value
+                current = parse_payload_strict(Subscription, payload, document_path=f'users/{uid}')
+            return None if current == stripe_write.previous else 'changed'
+        if expected_stripe_grace is None or raw is None or (isinstance(raw, dict) and raw.get('plan') == 'free'):
             return 'obsolete'
         current = parse_payload_strict(Subscription, raw, document_path=f'users/{uid}')
         if (
@@ -2212,16 +2311,18 @@ def update_user_subscription(
             return 'changed'
         return None
 
-    guard = check_stripe_grace if expected_stripe_grace is not None else None
+    guard = check_stripe_write if expected_stripe_grace is not None or stripe_write is not None else None
     invalidate_subscription(uid)
     try:
-        if not feature_enabled and guard is None and checkout_token is None:
+        if not (feature_enabled or guard or checkout_token or go_paid_release.above_free(subscription_data_to_store)):
             user_ref.update({'subscription': subscription_data_to_store})
             return None
 
         @transactional
         def apply_paid_subscription(transaction):
             fields = ['subscription']
+            if stripe_write is not None:
+                fields.extend([STRIPE_RENEWAL_FIELD, 'stripe_customer_id'])
             if checkout_token:
                 fields.append(stripe_checkout.FIELD)
             if feature_enabled:
@@ -2233,8 +2334,10 @@ def update_user_subscription(
                 if checkout_customer:
                     checkout_patch['stripe_customer_id'] = checkout_customer
             stored = data.get('subscription')
-            if guard is not None and (refusal := guard(transaction, stored)) is not None:
+            if guard is not None and (refusal := guard(transaction, data)) is not None:
                 return refusal
+            if stripe_write is not None and stripe_write.customer:
+                checkout_patch['stripe_customer_id'] = stripe_write.customer
             paid_patch = {}
             pending_patch = {}
             trialing_patch = {}
@@ -2256,6 +2359,7 @@ def update_user_subscription(
                     stored_user_pending_paid_start=stored_pending,
                 )
                 trialing_patch = first_week_trialing_patch(stored_trialing, payment_status)
+            go_paid_release.owe_if_plan_changed(transaction, client, uid, stored, subscription_data_to_store)
             transaction.update(
                 user_ref,
                 {
@@ -2303,9 +2407,9 @@ def _set_protection_and_purge(uid: str, patch: dict, operation_id: str | None) -
 
     if not account_authority_writer_enabled():
         if legacy_projection_enabled():
-            write_user_with_projection(get_data_plane_firestore_client(), uid, patch, merge=True)
+            write_projected_user_row(get_data_plane_firestore_client(), uid, patch, merge=True)
         else:
-            db.collection('users').document(uid).set(patch, merge=True)
+            merge_user_row(uid, patch, client=db)
         purge_batch_owner(uid, reason='data_protection')
         return
 
@@ -2350,7 +2454,7 @@ def finalize_migration(uid: str, target_level: str, *, operation_id: str | None 
     patch = {'data_protection_level': target_level, 'migration_status': firestore.DELETE_FIELD}
     if not account_authority_writer_enabled():
         if legacy_projection_enabled():
-            write_user_with_projection(get_data_plane_firestore_client(), uid, patch)
+            write_projected_user_row(get_data_plane_firestore_client(), uid, patch)
         else:
             db.collection('users').document(uid).update(patch)
         return
@@ -2429,8 +2533,7 @@ def set_user_language_preference(uid: str, language: str) -> None:
         uid: User ID
         language: Language code (e.g., 'en', 'vi')
     """
-    user_ref = db.collection('users').document(uid)
-    user_ref.set({'language': language}, merge=True)
+    merge_user_row(uid, {'language': language}, client=db)
     invalidate(_USER_LANGUAGE_CACHE, uid)
     invalidate(_USER_TRANSCRIPTION_PREFS_CACHE, uid)
 
@@ -2538,44 +2641,14 @@ def get_backend_onboarding_admission(uid: str, *, firestore_client: Any = None) 
         return None
 
 
-def is_backend_onboarding_admitted(uid: str, *, firestore_client: Any = None) -> bool:
-    """Read the server-owned admission without trusting any listen query flag."""
-
-    return get_backend_onboarding_admission(uid, firestore_client=firestore_client) is not None
-
-
 def set_user_onboarding_state(uid: str, onboarding_data: dict, *, firestore_client: Any = None) -> None:
     """Merge only submitted fields; concurrent updates must not replay stale state."""
     if not onboarding_data:
         return
     client = firestore_client if firestore_client is not None else get_firestore_client()
-    user_ref = client.collection('users').document(uid)
-    user_ref.set({'onboarding': onboarding_data}, merge=[f'onboarding.{field}' for field in onboarding_data])
-
-
-def _s4_subscription_read(uid: str, variant: str, fetch) -> Subscription:
-    # Preserve the original object/observation semantics with both levers off.
-    if not lever_enabled('subscription_cache', uid) and not lever_enabled('request_read_dedupe', uid):
-        return fetch()
-
-    def payload():
-        return fetch().model_dump()
-
-    data = memo(
-        uid,
-        ('subscription', variant),
-        lambda: cached_read(
-            'subscription_cache',
-            uid,
-            variant,
-            payload,
-            seconds=ttl('FSR_SUBSCRIPTION_TTL_SECONDS', 60),
-            validate=lambda value: parse_payload_strict(Subscription, value, document_path=f'users/{uid}'),
-        ),
+    merge_user_row(
+        uid, {'onboarding': onboarding_data}, client=client, merge=[f'onboarding.{field}' for field in onboarding_data]
     )
-    subscription = parse_payload_strict(Subscription, data, document_path=f'users/{uid}')
-    observe_subscription(uid, subscription)
-    return subscription
 
 
 def get_user_subscription(uid: str, *, firestore_client: Any | None = None, read_only: bool = False) -> Subscription:
@@ -2716,6 +2789,15 @@ _DEFAULT_GET_USER_SUBSCRIPTION = get_user_subscription
 _DEFAULT_GET_EXISTING_USER_SUBSCRIPTION = get_existing_user_subscription
 
 
+def get_cached_existing_user_subscription(uid: str, *, firestore_client: Any | None = None) -> Optional[Subscription]:
+    """Read just the stored subscription through S4, respecting substituted readers."""
+    if get_existing_user_subscription is not _DEFAULT_GET_EXISTING_USER_SUBSCRIPTION:
+        if firestore_client is None:
+            return get_existing_user_subscription(uid)
+        return get_existing_user_subscription(uid, firestore_client=firestore_client)
+    return get_existing_user_subscription_and_fields_cached(uid, (), firestore_client=firestore_client)[0]
+
+
 def get_existing_user_subscription_and_fields(
     uid: str, fields: tuple[str, ...], *, firestore_client: Any | None = None, transaction=None
 ) -> tuple[Optional[Subscription], dict]:
@@ -2802,66 +2884,6 @@ def get_user_training_data_opt_in(uid: str) -> Optional[dict]:
     return user_data.get('training_data_opt_in', None)
 
 
-def get_user_location_context_consent(
-    uid: str, *, firestore_client: Any | None = None
-) -> Optional[LocationContextConsent]:
-    """Read the uncached, server-owned city-context consent record fail-closed."""
-    client = firestore_client or get_firestore_client()
-    snapshot = client.collection('users').document(uid).get(['location_context_consent'])
-    user_data = snapshot.to_dict() or {}
-    if not isinstance(user_data, dict):
-        return None
-    raw_consent = user_data.get('location_context_consent')
-    if not isinstance(raw_consent, dict):
-        return None
-    return parse_snapshot_or_none(
-        LocationContextConsent,
-        snapshot,
-        payload_from_snapshot=lambda _snapshot: raw_consent,
-    )
-
-
-def set_user_location_context_consent(
-    uid: str,
-    *,
-    enabled: bool,
-    now: datetime | None = None,
-    firestore_client: Any | None = None,
-) -> LocationContextConsent:
-    """Persist the only authority for city-context disclosure and revoke fail-closed."""
-    current_time = now or datetime.now(timezone.utc)
-    if current_time.tzinfo is None:
-        raise ValueError('location-context consent timestamp must be timezone-aware')
-
-    if enabled:
-        consent = LocationContextConsent(
-            status=LocationContextConsentStatus.granted,
-            purpose=LOCATION_CONTEXT_PURPOSE,
-            disclosed_providers=LOCATION_CONTEXT_DISCLOSED_PROVIDERS,
-            granted_at=current_time,
-            expires_at=current_time + LOCATION_CONTEXT_CONSENT_TTL,
-        )
-    else:
-        consent = LocationContextConsent(
-            status=LocationContextConsentStatus.revoked,
-            purpose=LOCATION_CONTEXT_PURPOSE,
-            disclosed_providers=LOCATION_CONTEXT_DISCLOSED_PROVIDERS,
-            granted_at=current_time,
-            expires_at=current_time,
-            revoked_at=current_time,
-        )
-
-    client = firestore_client or get_firestore_client()
-    client.collection('users').document(uid).set({'location_context_consent': consent.model_dump()}, merge=True)
-    if not enabled:
-        try:
-            delete_cached_user_geolocation(uid)
-        except Exception as error:
-            # The persisted revocation is the read gate; Redis cleanup is a best-effort reduction of retained cache.
-            logger.warning('location-context cache deletion failed uid=%s error_type=%s', uid, type(error).__name__)
-    return consent
-
-
 def set_user_training_data_opt_in(uid: str, status: str):
     """Set user's training data opt-in status. Status can be: pending_review, approved, rejected"""
     user_ref = db.collection('users').document(uid)
@@ -2876,7 +2898,12 @@ def set_user_training_data_opt_in(uid: str, status: str):
 
 
 def get_user_valid_subscription(
-    uid: str, *, firestore_client: Any | None = None, provision: bool = True, include_promotions: bool = True
+    uid: str,
+    *,
+    firestore_client: Any | None = None,
+    provision: bool = True,
+    include_promotions: bool = True,
+    use_cache: bool = False,
 ) -> Optional[Subscription]:
     """
     Gets the user's subscription if it is currently valid for use.
@@ -2909,9 +2936,12 @@ def get_user_valid_subscription(
             subscription = get_user_subscription(uid, firestore_client=firestore_client)
     else:
         if include_promotions and get_existing_user_subscription is _DEFAULT_GET_EXISTING_USER_SUBSCRIPTION:
-            subscription, extra = get_existing_user_subscription_and_fields(
-                uid, (PROMO_FIELD,), firestore_client=firestore_client
+            reader = (
+                get_existing_user_subscription_and_fields_cached
+                if use_cache
+                else get_existing_user_subscription_and_fields
             )
+            subscription, extra = reader(uid, (PROMO_FIELD,), firestore_client=firestore_client)
             promo = extra.get(PROMO_FIELD)
         else:
             subscription = get_existing_user_subscription(uid, firestore_client=firestore_client)
@@ -2990,7 +3020,7 @@ def get_task_integrations(uid: str) -> dict:
 
     integrations = {}
     for doc in integrations_ref.stream():
-        integrations[doc.id] = doc.to_dict()
+        integrations[doc.id] = _own_connection(uid, doc.id, doc.to_dict())
 
     return integrations
 
@@ -3011,28 +3041,140 @@ def get_task_integration(uid: str, app_key: str) -> Optional[dict]:
     doc = integration_ref.get()
 
     if doc.exists:
-        return doc.to_dict()
+        return _own_connection(uid, app_key, doc.to_dict())
     return None
 
 
-def set_task_integration(uid: str, app_key: str, data: dict) -> None:
+# Everything that lets Omi act as one sign-in. A new sign-in replaces all of it.
+TASK_INTEGRATION_CREDENTIALS = ('access_token', 'refresh_token', 'expires_at')
+
+
+def _credential_marks(data: dict) -> list[str]:
+    tokens = (data.get('access_token'), data.get('refresh_token'))
+    return [hashlib.sha256(token.encode()).hexdigest() if isinstance(token, str) else '' for token in tokens]
+
+
+def own_credentials(stored: dict) -> dict:
+    """
+    The connection, or one that needs a new sign-in when its tokens were not stored for this one.
+
+    A server from before sign-ins had an id stores a late refresh, or somebody's next sign-in, over whatever
+    is there. It leaves ``credential_marks`` as they were. Whose tokens those are cannot be told any more, so
+    none of them is used and nothing started with the old sign-in may write here.
+    """
+    marks = stored.get('credential_marks')
+    if marks is None or marks == _credential_marks(stored):
+        return stored
+    unclear = (*TASK_INTEGRATION_CREDENTIALS, 'connection_id')
+    return {**{name: value for name, value in stored.items() if name not in unclear}, 'connected': False}
+
+
+def _own_connection(uid: str, app_key: str, stored: dict) -> dict:
+    """The connection as ``own_credentials`` leaves it; one it withdraws is stored as not connected.
+
+    The Go status reads the stored ``connected`` and no token, so it cannot tell by itself.
+    """
+    own = own_credentials(stored)
+    if stored.get('connected') and not own.get('connected'):
+        try:
+            update_task_integration_sign_in(uid, app_key, own, {'connected': False})
+        except AccountUnavailable:
+            pass  # The account is being deleted: nothing more is stored, and the read still answers.
+    return own
+
+
+def set_task_integration(uid: str, app_key: str, data: dict) -> bool:
     """
     Save or update a task integration connection.
+
+    A save that brings an access token is a new sign-in: it gets its own ``connection_id``, and the same
+    write drops every credential of the sign-in it replaces. What a refresh or a refused call says goes
+    through ``update_task_integration_sign_in`` instead.
+
+    Any other save only changes a connection that is there. The phone sends ``connected: true`` along with a
+    list choice, and that may arrive after the app was removed or refused. Apple Reminders has no sign-in.
 
     Args:
         uid: User ID
         app_key: Task integration app key (e.g., 'asana', 'todoist')
         data: Connection details to save
+
+    Returns:
+        False when there is no connection to change
+
+    Raises:
+        ValueError: the data replaces only a part of the credentials
     """
+    if data.get('access_token'):
+        data['connection_id'] = uuid.uuid4().hex
+        data.update({name: firestore.DELETE_FIELD for name in TASK_INTEGRATION_CREDENTIALS if not data.get(name)})
+        data['credential_marks'] = _credential_marks(data)
+    elif any(name in data for name in TASK_INTEGRATION_CREDENTIALS):
+        raise ValueError('a sign-in needs its access token')
+    connects = bool(data.get('access_token')) or app_key == 'apple_reminders'
+    if not connects and data.get('connected'):
+        del data['connected']
+    if 'connected' in data:
+        # What the person chose. No refresh that is still on its way may change it.
+        data['sign_in_refused'] = False
     user_ref = db.collection('users').document(uid)
     integration_ref = user_ref.collection('task_integrations').document(app_key)
 
-    # Add timestamp
     data['updated_at'] = datetime.now(timezone.utc)
-    if not integration_ref.get().exists:
-        data['created_at'] = datetime.now(timezone.utc)
+    if connects:
+        set_for_account(
+            uid, integration_ref, data, client=db, merge=True, first_write={'created_at': data['updated_at']}
+        )
+        return True
 
-    integration_ref.set(data, merge=True)
+    @transactional
+    def change(transaction) -> bool:
+        require_active_account(transaction, db, uid)
+        if not integration_ref.get(transaction=transaction).exists:
+            return False
+        transaction.update(integration_ref, data)
+        return True
+
+    return run_transactional(db, change, transient=True)
+
+
+def update_task_integration_sign_in(uid: str, app_key: str, started: dict, update: dict) -> Optional[dict]:
+    """
+    Save what a token refresh or a refused call says about the sign-in it started with.
+
+    Args:
+        uid: User ID
+        app_key: Task integration app key
+        started: The connection as it was read before the call
+        update: New credentials, or ``{'connected': False}`` when the app refused the old ones
+
+    Returns:
+        The connection to go on with: with ``update``, or as another refresh of the same sign-in left it
+        first. None when the person signed in again, disconnected or was signed out since; nothing is saved.
+    """
+    integration_ref = db.collection('users').document(uid).collection('task_integrations').document(app_key)
+
+    @transactional
+    def save(transaction) -> Optional[dict]:
+        require_active_account(transaction, db, uid)
+        snapshot = integration_ref.get(transaction=transaction)
+        stored = own_credentials(snapshot.to_dict()) if snapshot.exists else None
+        if not stored or stored.get('connection_id') != started.get('connection_id'):
+            return None
+        refused = update.get('connected') is False
+        if stored.get('connected') is False and started.get('connected') is not False:
+            # Another refresh was refused because this one had used the token up. Only a disconnect stands.
+            if refused or not stored.get('sign_in_refused'):
+                return None
+        if any(stored.get(name) != started.get(name) for name in TASK_INTEGRATION_CREDENTIALS):
+            return stored
+        fields = {**update, 'sign_in_refused': refused, 'updated_at': datetime.now(timezone.utc)}
+        if stored.get('connection_id'):
+            fields['credential_marks'] = _credential_marks({**stored, **fields})
+        transaction.update(integration_ref, fields)
+        return {**stored, **fields}
+
+    return save(db.transaction())
 
 
 def delete_task_integration(uid: str, app_key: str) -> bool:
@@ -3098,8 +3240,7 @@ def set_default_task_integration(uid: str, app_key: str) -> None:
         uid: User ID
         app_key: Task integration app key to set as default
     """
-    user_ref = db.collection('users').document(uid)
-    user_ref.set({'default_task_integration': app_key}, merge=True)
+    merge_user_row(uid, {'default_task_integration': app_key}, client=db)
 
 
 # **************************************
@@ -3127,7 +3268,7 @@ def get_integration(uid: str, app_key: str) -> Optional[dict]:
     return None
 
 
-def set_integration(uid: str, app_key: str, data: dict) -> None:
+def set_integration(uid: str, app_key: str, data: dict, *, during_grace: bool = False) -> None:
     """
     Save or update an integration connection.
 
@@ -3135,16 +3276,21 @@ def set_integration(uid: str, app_key: str, data: dict) -> None:
         uid: User ID
         app_key: Integration app key (e.g., 'google_calendar', 'whoop')
         data: Connection details to save
+        during_grace: Keep a refreshed token of an existing connection while the owner can still cancel a deletion
     """
     user_ref = db.collection('users').document(uid)
     integration_ref = user_ref.collection('integrations').document(app_key)
 
-    # Add timestamp
     data['updated_at'] = datetime.now(timezone.utc)
-    if not integration_ref.get().exists:
-        data['created_at'] = datetime.now(timezone.utc)
-
-    integration_ref.set(data, merge=True)
+    set_for_account(
+        uid,
+        integration_ref,
+        data,
+        client=db,
+        merge=True,
+        during_grace=during_grace,
+        first_write={'created_at': data['updated_at']},
+    )
 
 
 def delete_integration(uid: str, app_key: str) -> bool:

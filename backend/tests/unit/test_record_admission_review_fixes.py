@@ -16,7 +16,7 @@ from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
 from tests.unit.test_batch_pipeline_scheduler import MemoryStore, MemoryTransaction, item
 from utils.batch_pipeline import live, live_upload, serving
 from utils.batch_pipeline.contracts import ProjectionBinding
-from utils.conversations import finalizer, transcription_shadow as shadow
+from utils.conversations import finalizer
 from utils.conversations.processing_trigger import ProcessingTrigger
 
 
@@ -88,18 +88,6 @@ async def test_serving_tick_drains_admitted_recordings_after_admission_rollback(
     await asyncio.wait_for(coro, timeout=1)
     reconcile.assert_awaited_once_with(recover_quarantine=True, periodic=True, run_held_expiry=False)
     assert drain.await_count == 1  # Discovery must retain already-admitted work after rollback.
-
-
-def test_dark_legacy_shadow_uses_its_existing_read_without_claim_or_reload(monkeypatch):
-    monkeypatch.setenv('BATCH_PIPELINE_LIVE_ADMISSION_ENABLED', 'false')
-    read = Mock(return_value={'id': 'record'})
-    monkeypatch.setattr(shadow.conversations_db, 'get_conversation', read)
-    monkeypatch.setattr(shadow.conversations_db, 'claim_record_lane_owner', forbidden)
-    monkeypatch.setattr(shadow, 'deserialize_conversation', lambda raw: SimpleNamespace(audio_files=[object()]))
-    monkeypatch.setattr(shadow, '_enabled', lambda *_: True)
-    monkeypatch.setattr(shadow, '_reserve_budget', lambda *_: 'duplicate')
-    shadow._run_shadow('synthetic', 'record')
-    assert read.call_count == 1
 
 
 @pytest.mark.parametrize('already_owned', [False, True])

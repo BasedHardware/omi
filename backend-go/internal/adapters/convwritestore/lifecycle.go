@@ -2,6 +2,7 @@ package convwritestore
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -11,6 +12,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/api/convwrite"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/transcriptparts"
 )
 
 func (s Store) remove(ctx context.Context, c apix.Call, r request) (apix.Output, error) {
@@ -34,9 +36,15 @@ func (s Store) remove(ctx context.Context, c apix.Call, r request) (apix.Output,
 	}); err != nil {
 		return apix.Output{}, err
 	}
-	err = s.DB.Fenced(ctx, c, uid, func(tx *docstore.Tx) error {
-		return s.arm(tx, uid, r, path, marker, observed, now, &outcome)
-	})
+	for _, drop := range []bool{false, true} {
+		err = s.DB.Fenced(ctx, c, uid, func(tx *docstore.Tx) error {
+			return s.arm(tx, uid, r, path, marker, observed, drop, now, &outcome)
+		})
+		// A row at the size limit has no room for the flag. The purge erases its content next anyway.
+		if _, full := errors.AsType[*docstore.DocumentSizeError](err); !full || outcome != "tombstoned" {
+			break
+		}
+	}
 	if err != nil {
 		return apix.Output{}, err
 	}
@@ -177,7 +185,7 @@ func normalize(ids []string) []string {
 	return out
 }
 
-func (s Store) arm(tx *docstore.Tx, uid string, r request, path, marker docstore.Ref, observed bool, now time.Time, result *string) error {
+func (s Store) arm(tx *docstore.Tx, uid string, r request, path, marker docstore.Ref, observed, drop bool, now time.Time, result *string) error {
 	var m, tomb row
 	exists, getErr := tx.Get(path, &m)
 	if getErr != nil {
@@ -197,6 +205,10 @@ func (s Store) arm(tx *docstore.Tx, uid string, r request, path, marker docstore
 	if s.Erase == nil {
 		return unavailable()
 	}
+	parts, getErr := transcriptparts.Children(tx, path)
+	if getErr != nil {
+		return getErr
+	}
 	outcome, getErr := s.Erase.Arm(tx, uid, r.ID, r.Flag, m)
 	if getErr != nil {
 		return getErr
@@ -207,8 +219,8 @@ func (s Store) arm(tx *docstore.Tx, uid string, r request, path, marker docstore
 	default:
 		return unavailable()
 	}
-	fields := row{"conversation_id": r.ID, "created_at": m["created_at"], "deleted_at": now,
-		"client_session_id": obj(m["external_data"])["from_segments_client_session_id"]}
+	fields := docstore.ConversationTombstone(r.ID, m, now)
+	fields["client_session_id"] = obj(m["external_data"])["from_segments_client_session_id"]
 	if marked {
 		fields = row{}
 	}
@@ -221,10 +233,28 @@ func (s Store) arm(tx *docstore.Tx, uid string, r request, path, marker docstore
 			return err
 		}
 	}
-	if exists && outcome != "tombstoned" {
-		return tx.Update(path, row{"deleted": true})
+	if outcome == "tombstoned" {
+		// Transcript parts go now. A deferred or held delete keeps them with its row.
+		if err := transcriptparts.Erase(tx, parts); err != nil {
+			return err
+		}
+	}
+	if exists {
+		// Every outcome hides the row with its marker, so a purge that stops leaves it hidden.
+		return tx.Update(path, hidden(m, drop && outcome == "tombstoned"))
 	}
 	return nil
+}
+
+func hidden(m row, drop bool) row {
+	patch := row{"deleted": true}
+	if drop {
+		patch["structured"] = docstore.DeleteField
+		if _, manifest := m["transcript_segments"].(map[string]any); !manifest {
+			patch["transcript_segments"] = docstore.DeleteField
+		}
+	}
+	return patch
 }
 
 func (s Store) calendar(ctx context.Context, c apix.Call, r request, m row) (apix.Output, error) {

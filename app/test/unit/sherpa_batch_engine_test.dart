@@ -40,7 +40,7 @@ void main() {
 
     test('other models keep their original PCM and window boundaries', () {
       final wav = WavBytes.fromPcm(Uint8List(80), sampleRate: 16000, numChannels: 1).asBytes();
-      for (final model in [AsrModelId.senseVoice, AsrModelId.whisperBase, AsrModelId.whisperSmall]) {
+      for (final model in [AsrModelId.tinyAsr]) {
         expect(decodePcm16Wav(wav, model: model).samples, hasLength(40));
         final windows = sherpaPcmWindows(Uint8List(960080), 16000, model: model);
         expect(windows.map((w) => w.bytes.length), [960000, 80]);
@@ -123,31 +123,25 @@ void main() {
   });
 
   group('sherpaConfigFor', () {
+    test('Whisper tiny binds only a supported gap language', () {
+      final spec = pickableAsrModels(const AsrDevice(androidSdk: 36, arm64: true, ramMiB: 3000), 'ca').single;
+      final config = sherpaConfigFor(spec, '/m', language: 'ca');
+      expect(config.model.whisper.language, 'ca');
+      expect(config.model.whisper.encoder, '/m/tiny-encoder.int8.onnx');
+      expect(config.model.whisper.decoder, '/m/tiny-decoder.int8.onnx');
+      expect(config.model.tokens, '/m/tiny-tokens.txt');
+      expect(() => sherpaConfigFor(spec, '/m', language: 'multi'), throwsArgumentError);
+    });
+
     test('Parakeet is a NeMo transducer', () {
-      final config = sherpaConfigFor(asrModelSpec(AsrModelId.parakeetV3), '/m', 'de');
+      final config = sherpaConfigFor(
+          pickableAsrModels(const AsrDevice(androidSdk: 36, arm64: true, ramMiB: 8000), 'de').first, '/m');
       expect(config.model.modelType, 'nemo_transducer');
       expect(config.model.transducer.encoder, '/m/encoder.int8.onnx');
       expect(config.model.transducer.decoder, '/m/decoder.int8.onnx');
       expect(config.model.transducer.joiner, '/m/joiner.int8.onnx');
       expect(config.model.tokens, '/m/tokens.txt');
       expect(config.model.numThreads, sherpaDecodeThreads);
-    });
-
-    test('SenseVoice gets a language hint and inverse text normalization', () {
-      final config = sherpaConfigFor(asrModelSpec(AsrModelId.senseVoice), '/m', 'ko');
-      expect(config.model.senseVoice.model, '/m/model.int8.onnx');
-      expect(config.model.senseVoice.language, 'ko');
-      expect(config.model.senseVoice.useInverseTextNormalization, isTrue);
-    });
-
-    test('Whisper uses the prefixed files and transcribes (never translates)', () {
-      final config = sherpaConfigFor(asrModelSpec(AsrModelId.whisperBase), '/m', 'hi');
-      expect(config.model.whisper.encoder, '/m/base-encoder.int8.onnx');
-      expect(config.model.whisper.decoder, '/m/base-decoder.int8.onnx');
-      expect(config.model.whisper.language, 'hi');
-      expect(config.model.whisper.task, 'transcribe');
-      expect(config.model.tokens, '/m/base-tokens.txt');
-      expect(sherpaConfigFor(asrModelSpec(AsrModelId.whisperSmall), '/m', 'xx').model.whisper.language, '');
     });
   });
 }

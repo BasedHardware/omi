@@ -722,7 +722,7 @@ def test_maintenance_reads_counter_exports_only_the_seven_pump_leaves():
     leaves = {
         sample.labels['leaf'] for metric in worker_metrics.MAINTENANCE_READS.collect() for sample in metric.samples
     }
-    assert leaves == {'shadow', 'coordination', 'recover', 'ready_cursor', 'ready_fallback', 'markers', 'held'}
+    assert leaves == {'coordination', 'recover', 'ready_cursor', 'ready_fallback', 'markers', 'held'}
 
 
 @pytest.mark.asyncio

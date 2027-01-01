@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/transcriptparts"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
 	"github.com/BasedHardware/omi/backend-go/internal/session"
 )
@@ -34,25 +35,61 @@ func (s SessionWriter) discardEmpty(ctx context.Context, a queue.Admitting, row 
 		if err != nil {
 			return err
 		}
+		if found && !provisional && merged(fields) && fields[sessionBinding] == row.ID {
+			// Nothing to add to the row that absorbed this one.
+			return survivorDeleted(tx, row)
+		}
 		if !found || truthy(fields["deleted"]) || fields[sessionBinding] != row.ID {
 			if provisional {
 				return nil
 			}
-			return session.ErrDeleted
+			return lostSession(row, found, fields)
 		}
 		if err := s.retireDeviceBinding(tx, path, row); err != nil {
 			return err
 		}
 		s.count(path, "write", 1)
-		if row.Live || (provisional && !created.Equal(updated)) || truthy(fields["has_content"]) || truthy(fields["has_transcript_corrections"]) || fields["status"] != "processing" {
+		touched := provisional && !created.Equal(updated)
+		if row.Live || touched || !untouchedPlaceholder(fields) {
 			return tx.Update(ref, map[string]any{sessionBinding: nil})
 		}
 		return tx.Delete(ref)
 	}
-	if provisional {
-		return s.tx(ctx, a, path, discard)
+	return s.tx(ctx, a, path, discard)
+}
+
+// lostSession explains why a session's conversation no longer names it. Before the
+// first flush, discardEmpty also leaves a cleared link, or no row where the session had
+// its own. It never removes a recording the session matched: the owner did.
+func lostSession(row session.Session, found bool, fields map[string]any) error {
+	unlinked := !truthy(fields["deleted"]) && fields[sessionBinding] == nil
+	if !found {
+		unlinked = row.ConversationID == row.ID
 	}
-	return s.publicationTx(ctx, a, row.Kind, path, discard)
+	if kind, _ := row.Kind.Normalize(); kind == session.ExternalUpload && row.Flushed == 0 && unlinked {
+		return session.ErrUnlinked
+	}
+	return session.ErrDeleted
+}
+
+// untouchedPlaceholder recognizes a generated row without words or a user's edit.
+// A row that has or had transcript parts is never one: its parts leave with a full delete.
+func untouchedPlaceholder(row map[string]any) bool {
+	return (openPlaceholder(row) || emptyV3Source(row)) && !userEdited(row) && !truthy(row[transcriptparts.PresentField])
+}
+
+// survivorDeleted reports ErrDeleted once the row that absorbed this one is deleted.
+func survivorDeleted(tx *docstore.Tx, row session.Session) error {
+	gone, err := tx.ConversationDeleted(row.UID, row.ConversationID)
+	if err == nil && gone {
+		return session.ErrDeleted
+	}
+	return err
+}
+
+// emptyV3Source recognizes a session's hidden v3 row that never got words.
+func emptyV3Source(row map[string]any) bool {
+	return row["recording"] == true && row["status"] == "completed" && !truthy(row["has_content"])
 }
 
 // ProvisionalCleanup retires a fenced session's device witness or named

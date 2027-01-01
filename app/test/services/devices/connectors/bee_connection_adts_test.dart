@@ -12,6 +12,7 @@ const _controlUuid = '05e1f93c-d8d0-5ed8-dd88-379e4c1a3e3e';
 /// control command, so the real connector runs end to end.
 class _BeeTransport extends DeviceTransport {
   final _streams = <String, StreamController<List<int>>>{};
+  final _state = StreamController<DeviceTransportState>.broadcast(sync: true);
 
   StreamController<List<int>> _stream(String c) =>
       _streams.putIfAbsent(c.toLowerCase(), () => StreamController<List<int>>.broadcast());
@@ -22,7 +23,7 @@ class _BeeTransport extends DeviceTransport {
   String get deviceId => 'bee-adts-test';
 
   @override
-  Future<void> connect() async {}
+  Future<void> connect() async => _state.add(DeviceTransportState.connected);
 
   @override
   Future<void> disconnect() async {}
@@ -42,16 +43,25 @@ class _BeeTransport extends DeviceTransport {
   @override
   Future<void> writeCharacteristic(String s, String c, List<int> d) async {
     if (c.toLowerCase() == _controlUuid) {
+      // GetFirmwareVersion: answer with a plain (pre-0.6.1) version so the
+      // connector runs its unencrypted audio path, the one this test exercises.
+      // With no version the connector can't tell, treats the stream as encrypted
+      // and holds all audio waiting for a key (correct for a real bracelet), which
+      // would starve this plain-ADTS test. Payload is [patch, minor, major] = 0.6.0.
+      if (d.length >= 2 && (d[0] | (d[1] << 8)) == beeCmdGetFirmwareVersion) {
+        _stream(_controlUuid).add([0x00, 0x80, d[0], d[1], 0x00, 0x06, 0x00]);
+        return;
+      }
       // Bee ack: response code 0x8000 echoing the command id.
       _stream(_controlUuid).add([0x00, 0x80, d[0], d[1]]);
     }
   }
 
   @override
-  Stream<DeviceTransportState> get connectionStateStream => const Stream.empty();
+  Stream<DeviceTransportState> get connectionStateStream => _state.stream;
 
   @override
-  Future<void> dispose() async {}
+  Future<void> dispose() async => _state.close();
 }
 
 List<int> _adtsFrame(int length, int fill) {

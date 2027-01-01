@@ -348,6 +348,8 @@ def test_serving_fallback_stays_on_old_image_until_neg_detach_queue_and_drain_fi
 
     helm_calls = [call for call in runtime.calls if call[0:2] == ["helm", "upgrade"]]
     assert len(helm_calls) == 4
+    source = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
+    assert [f"chartSourceCommit={source}" in call for call in helm_calls] == [False, False, False, True]
     assert runtime.checkpoint_history == [(3, None), (3, 4)]
     assert runtime.checkpoint_revision is None
     assert runtime.checkpoint_detached_revision is None

@@ -22,6 +22,20 @@ def bind_request_log_trace(headers: Mapping[bytes, bytes]) -> Iterator[None]:
         _REQUEST_TRACE_ID.reset(token)
 
 
+# A sweep task can drain other owed rows for the same owner. Carry its origin
+# across executor hops and through the tasks it schedules, scoped to this delivery.
+sweep_delivery = ContextVar('v3_sweep_delivery', default=False)
+
+
+@contextmanager
+def delivery_origin(origin):
+    token = sweep_delivery.set(origin == 'sweep')
+    try:
+        yield
+    finally:
+        sweep_delivery.reset(token)
+
+
 def request_log_trace_id() -> str:
     return _REQUEST_TRACE_ID.get()
 
@@ -38,6 +52,8 @@ class Conflict(RuntimeError):
     pulled: tuple[str, ...] = ()
     # The recordings that feed the new windows a target_deleted commit planned under deleted ids.
     feeders: tuple[str, ...] = ()
+    # The recordings behind a source_changed commit that their owner deleted. The commit has set them aside.
+    deleted_sources: tuple[str, ...] = ()
     # What the park log may say about the conflict (#27655): kinds and counts, never ids or content.
     detail: str = ''
 
@@ -52,6 +68,7 @@ class UnlockedPage:
     # Documents this load pulled in on their own, not through a pending seed: the lease's open window and
     # its direct sources. A size rejection of one of them is not the seed's to answer for.
     independent: frozenset[str] = frozenset()
+    closed_window: str | None = None  # the lease's window, closed since and left out: the commit drops the pointer
     # The derived rows each recording's time-neighbour query loaded: an independent document's neighbours
     # load on every pass too, so the attribution veto follows these edges as well as claims and sources.
     neighbours: dict[str, frozenset[str]] = field(default_factory=dict)
@@ -60,6 +77,13 @@ class UnlockedPage:
     fenced: frozenset[str] = frozenset()
     # The held set-aside heads' times, read once per load ladder (database.conversations_v3._held_head_spans).
     head_spans: dict[str, Any] | None = None
+    interval_loaded: bool = False
+    interval_retries: dict[str, datetime] = field(default_factory=dict)
+    interval_cards: set[str] = field(default_factory=set)
+
+    def for_commit(self, loaded):
+        # An unpaged load still needs to persist new retries and prune expired ones.
+        return self if self.interval_loaded or self.interval_retries else loaded
 
 
 # One builder pass reads at most SIBLING_READS pending capture-index documents to find the off-page siblings of every
@@ -100,20 +124,24 @@ class SiblingReads:
         return self.window
 
 
+# Its owner deleted this recording, but the row is still stored. No new conversation takes its words in.
+OWNER_DELETED = 'v3_owner_deleted'
+
+
+def _deleted(recording) -> bool:
+    return bool(recording.get('deleted') or recording.get(OWNER_DELETED))
+
+
 def preview_wakes(rows, recordings, now: datetime | None = None) -> dict[str, datetime]:
     """Keep one recording pending per preview, each source a held Finish waits on, and each source of a
-    settling older stretch, until its deadline."""
+    settling older stretch, and each unplaced capture still owing its transcript, until its deadline."""
     wakes: dict[str, datetime] = {}
     for row in rows:
         due = row.get('_v3_preview_due_at')
         if not isinstance(due, datetime):
             continue
         rid = next(
-            (
-                rid
-                for rid in row.get('v3_recording_ids', ())
-                if rid in recordings and not recordings[rid].get('deleted')
-            ),
+            (rid for rid in row.get('v3_recording_ids', ()) if rid in recordings and not _deleted(recordings[rid])),
             None,
         )
         if rid is not None:
@@ -122,7 +150,7 @@ def preview_wakes(rows, recordings, now: datetime | None = None) -> dict[str, da
     # until the hold ends (outline.HOLD_UNTIL): the next load still finds the cut and that speech.
     for rid, recording in recordings.items():
         due = recording.get('_v3_hold_until')
-        if isinstance(due, datetime) and not recording.get('deleted'):
+        if isinstance(due, datetime) and not _deleted(recording):
             wakes[rid] = min(due, wakes.get(rid, due))
     # An older stretch left out while its speech settles (outline.SETTLE_UNTIL) keeps its sources pending until then.
     # One held past its deadline (an unloaded pending sibling) is looked at again SETTLE_RETRY after ``now`` instead of
@@ -130,8 +158,15 @@ def preview_wakes(rows, recordings, now: datetime | None = None) -> dict[str, da
     # Finish or preview wake.
     for rid, recording in recordings.items():
         due = recording.get('_v3_settle_until')
-        if isinstance(due, datetime) and not recording.get('deleted'):
+        if isinstance(due, datetime) and not _deleted(recording):
             if now is not None and due <= now:
                 due = now + SETTLE_RETRY
+            wakes[rid] = min(due, wakes.get(rid, due))
+    # A capture still owing its transcript stays loadable until its hold ends (pending_hold.VISIBLE_UNTIL), unless this
+    # pass placed it on a row.
+    placed = {rid for row in rows for rid in row.get('v3_recording_ids') or ()}
+    for rid, recording in recordings.items():
+        due = recording.get('_v3_capture_visible_until')
+        if isinstance(due, datetime) and rid not in placed and not recording.get('deleted'):
             wakes[rid] = min(due, wakes.get(rid, due))
     return wakes

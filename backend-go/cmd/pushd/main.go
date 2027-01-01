@@ -17,6 +17,9 @@ import (
 )
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "mirror-probe" {
+		os.Exit(mirrorProbe(os.Args[2:], os.LookupEnv, os.Stdout))
+	}
 	if len(os.Args) == 2 && os.Args[1] == "drain" {
 		os.Exit(drain())
 	}

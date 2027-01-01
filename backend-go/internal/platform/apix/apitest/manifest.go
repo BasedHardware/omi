@@ -265,10 +265,13 @@ func policyProblems(unit apix.Unit, manifest map[string]manifestPolicy, limits m
 	for _, route := range unit.Routes {
 		key := route.Method + " " + route.Pattern
 		entry, listed := manifest[key]
-		if !listed {
+		if listed {
+			problems = append(problems, departures(key, route, &entry)...)
+		} else {
+			// A departure is from the manifest: a route it does not list (a graduated one
+			// included) has nothing to depart from.
 			note("%s: policy first stated in Go (no entry in %s)", key, manifestPath)
 		}
-		problems = append(problems, departures(key, route, &entry)...)
 		for _, difference := range differences(route.Policy, entry) {
 			problems = append(problems, key+": "+difference)
 		}
@@ -295,7 +298,8 @@ func departures(key string, route apix.Route, entry *manifestPolicy) []string {
 	// Python describes the HTTP entry point. Go verifies the unsubscribe
 	// token before admission and charges telemetry, the sync receipt wait
 	// (after its flag check, as Python does) and the sync status poll (after
-	// its handle check) by UID inside the unit.
+	// its handle check), and Spaces snapshots (after verifying the page token)
+	// by UID inside the unit.
 	// Require both representations on these routes, including the stricter
 	// Go auth class and the unit-owned limiter (no second shell charge).
 	switch key {
@@ -312,7 +316,7 @@ func departures(key string, route apix.Route, entry *manifestPolicy) []string {
 		}
 		entry.dataDomain = string(apix.DomainAuth)
 	case "POST /v1/telemetry/client/batches", "POST /v1/telemetry/fleet", "POST /v2/sync-local-files/receipts/wait",
-		"GET /v2/sync-local-files/{job_id}":
+		"GET /v2/sync-local-files/{job_id}", "GET /v1/spaces/{sid}/snapshot":
 		if entry.rateSubject != "uid" {
 			problems = append(problems, key+": expected UID accounting")
 		}

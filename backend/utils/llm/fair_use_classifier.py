@@ -166,7 +166,9 @@ def _prepare_conversation_summaries(uid: str) -> List[Dict[str, Any]]:
     )
 
     summaries: List[Dict[str, Any]] = []
-    for conv in conversations:
+    from utils.conversations import generation_disclosure
+
+    for conv in generation_disclosure.context(uid, conversations):
         structured = cast(Dict[str, Any], conv.get('structured') or {})
         started = conv.get('started_at')
         ended = conv.get('finished_at') or conv.get('ended_at')

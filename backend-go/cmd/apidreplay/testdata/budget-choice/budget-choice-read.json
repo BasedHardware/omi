@@ -1,0 +1,151 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-01-02T03:04:05Z",
+    "env": {
+      "HELD_CONTENT_ENABLED": "true",
+      "OMI_ENV_STAGE": "local",
+      "SUBSCRIPTION_LAUNCH_DATE": "2025-12-01"
+    },
+    "firestore": {
+      "rollout_cohorts/held-content": {
+        "fields": {
+          "environment": {
+            "stringValue": "local"
+          },
+          "tokens": {
+            "stringValue": "all"
+          }
+        }
+      },
+      "users/uid-test-w1": {
+        "fields": {
+          "subscription": {
+            "mapValue": {
+              "fields": {
+                "plan": {
+                  "stringValue": "basic"
+                },
+                "status": {
+                  "stringValue": "active"
+                }
+              }
+            }
+          }
+        }
+      },
+      "users/uid-test-w1/budget_choice/archive": {
+        "fields": {
+          "choice": {
+            "stringValue": "upgrade"
+          },
+          "dont_ask_again": {
+            "booleanValue": false
+          },
+          "period": {
+            "stringValue": "2025-12"
+          }
+        }
+      },
+      "users/uid-test-w1/budget_choice/current": {
+        "fields": {
+          "choice": {
+            "stringValue": "upgrade"
+          },
+          "dont_ask_again": {
+            "booleanValue": false
+          },
+          "period": {
+            "stringValue": "2025-12"
+          }
+        }
+      },
+      "users/uid-test-w1/budget_choice/previous": {
+        "fields": {
+          "choice": {
+            "stringValue": "upgrade"
+          },
+          "dont_ask_again": {
+            "booleanValue": false
+          },
+          "period": {
+            "stringValue": "2025-12"
+          }
+        }
+      },
+      "users/uid-test-w1/hourly_usage/2026-01-01-00": {
+        "fields": {
+          "id": {
+            "stringValue": "2026-01-01-00"
+          },
+          "month": {
+            "integerValue": 1
+          },
+          "transcription_seconds": {
+            "integerValue": 36000
+          },
+          "year": {
+            "integerValue": 2026
+          }
+        }
+      }
+    },
+    "id_seed": 7,
+    "providers": [],
+    "redis": {}
+  },
+  "id": "budget-choice-read",
+  "normalize": [],
+  "python": {
+    "commit": "91067301158c6022cf522e2f11ffc213adb2e68b",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "budget-choice.read"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "ask": true,
+      "choice": null,
+      "period": "2026-01",
+      "state": "held_pending_choice"
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 7,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "redis_changed": {
+      "rl:users:budget_choice:uid-test-w1": {
+        "ttl": 60,
+        "type": "string",
+        "value": "1"
+      }
+    },
+    "status": 200
+  },
+  "unit": "budget-choice",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-w1"
+      ],
+      [
+        "X-Omi-Held-Content",
+        "1"
+      ]
+    ],
+    "method": "GET",
+    "path": "/v1/users/budget-choice",
+    "query": []
+  }
+}

@@ -112,6 +112,21 @@ def openrouter_credit_error() -> openai.APIStatusError:
     )
 
 
+def openrouter_guardrail_error() -> openai.NotFoundError:
+    body = {
+        'error': {
+            'message': 'Model blocked by guardrail',
+            'code': 404,
+            'metadata': {'ineligibility_reasons': [{'reason': 'model-ignored-by-guardrail'}]},
+        }
+    }
+    return openai.NotFoundError(
+        f'Error code: 404 - {body}',
+        response=httpx.Response(404, request=httpx.Request('POST', 'https://openrouter.ai/api/v1/chat/completions')),
+        body=body,
+    )
+
+
 @contextmanager
 def openrouter_byok(uid):
     set_validated_byok_keys({'openrouter': 'test-openrouter-key'}, uid)
@@ -147,11 +162,24 @@ def test_untyped_provider_failure_still_returns_none(monkeypatch):
     assert connector_synthesis.synthesize_connector_items('uid', 'gmail', ['From: a | Subject: b | c']) is None
 
 
-def test_openrouter_credit_error_propagates_only_for_validated_byok(monkeypatch):
-    error = openrouter_credit_error()
+@pytest.mark.parametrize('make_error', [openrouter_credit_error, openrouter_guardrail_error])
+def test_openrouter_error_propagates_only_for_validated_byok(monkeypatch, make_error):
+    error = make_error()
     patch_llm_raising(monkeypatch, error)
 
     with openrouter_byok('uid'), pytest.raises(openai.APIStatusError) as exc:
         connector_synthesis.synthesize_connector_items('uid', 'notes', ['Bought a piano'])
     assert exc.value is error
     assert connector_synthesis.synthesize_connector_items('uid', 'notes', ['Bought a piano']) is None
+
+
+def test_existing_memories_are_truncated_individually(monkeypatch):
+    capture = {}
+    patch_llm_response(monkeypatch, '{"memories": [], "tasks": [], "profile": ""}', capture)
+    result = connector_synthesis.synthesize_connector_items(
+        'uid', 'notes', ['note'], existing_memories=['x' * 4000 + 'tail', 'short memory', 'y' * 4000 + 'tail']
+    )
+    assert result is not None
+    assert 'x' * 4000 in capture['prompt'] and 'y' * 4000 in capture['prompt']
+    assert 'tail' not in capture['prompt']
+    assert 'short memory' in capture['prompt']

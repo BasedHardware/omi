@@ -79,6 +79,9 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 {{- if not (has .Values.custody (list "off" "live")) -}}
 {{- fail "custody must be off or live" -}}
 {{- end -}}
+{{- if and (eq (toString .Values.GO_RECORD_SEAL) "true") (ne (toString .Values.GO_RECORDING_SHADOW) "true") -}}
+{{- fail "GO_RECORD_SEAL requires recording shadow" -}}
+{{- end -}}
 {{- if not (has .Values.recordProducerProofCoverage (list "pusher" "pusher,pushd")) -}}
 {{- fail "recordProducerProofCoverage must be \"pusher\" or \"pusher,pushd\"" -}}
 {{- end -}}
@@ -142,6 +145,9 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 {{- if and (eq $learning.mode "live") (or (ne $learning.readback "approved") (not $learning.handlerUrl) (not $learning.invokerServiceAccount)) -}}
 {{- fail "live speaker learning needs readback=approved, handlerUrl and invokerServiceAccount" -}}
 {{- end -}}
+{{- if eq .Values.devWebhooks "live" -}}
+{{- fail "devWebhooks=live requires delivery checks before each POST" -}}
+{{- end -}}
 {{- if include "pushd.autoscaling" . -}}
 {{- $min := int .Values.autoscaling.minReplicas -}}
 {{- if or (lt $min 1) (lt (int .Values.autoscaling.maxReplicas) $min) (lt (int .Values.autoscaling.targetCPUUtilizationPercentage) 1) -}}
@@ -159,5 +165,8 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 {{- end -}}
 
 {{- define "pushd.terminationGrace" -}}
-{{- add (int .Values.shutdownGraceSeconds) (int .Values.drainTimeoutSeconds) 20 (ternary 30 0 (eq .Values.custody "live")) -}}
+{{- /* requestDrain and main budget the hook and SIGTERM separately in every mode. */ -}}
+{{- $hook := add 20 180 25 5 -}}
+{{- $shutdown := add (int .Values.shutdownGraceSeconds) (int .Values.drainTimeoutSeconds) 30 15 -}}
+{{- max 360 (add $hook $shutdown 10) -}}
 {{- end -}}

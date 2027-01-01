@@ -22,6 +22,7 @@ from check_feature_flag_registry import (
     check,
     check_fast,
     check_expiry,
+    check_settlements,
     check_record_route,
     check_go_batch_cap,
     normalize_owner,
@@ -34,6 +35,7 @@ from feature_flag_registry import (
     effective_due,
     load_registry,
     ramp_due,
+    experiment_expiry,
     render_shadow_expiry,
     shadow_expiry,
     validate_registry,
@@ -338,6 +340,18 @@ class RegistryFixture(unittest.TestCase):
         subprocess.run(["git", "update-ref", "refs/remotes/origin/main", base], cwd=self.root, check=True)
         self.write("backend/consumer.py", "import os\nNAME = 'EXAMPLE_ENABLED'\nos.getenv(NAME)\n")
         self.assertIn("EXAMPLE_ENABLED decided kill but code still reads it", self.delta_errors())
+
+    def test_shorter_notes_do_not_reopen_an_overdue_row(self) -> None:
+        row = dict(self.overdue_base(), notes="Read once. The arm had an invented result.")
+        self.write("config/feature-flags.yaml", self.yaml([row]))
+        base = self.commit_fixture()
+        subprocess.run(["git", "update-ref", "refs/remotes/origin/main", base], cwd=self.root, check=True)
+        self.write("config/feature-flags.yaml", self.yaml([dict(row, notes="Read once.")]))
+        self.assertEqual("", self.delta_errors())
+        for edit in ({"notes": row["notes"] + " More."}, {"notes": "Read once.", "summary": "Changed ramp behavior"}):
+            with self.subTest(edit):
+                self.write("config/feature-flags.yaml", self.yaml([dict(row, **edit)]))
+                self.assertIn("overdue beyond the 7-day grace: EXAMPLE_ENABLED", self.delta_errors())
 
     def test_touched_baseline_row_requires_a_current_ruling_for_its_key(self) -> None:
         row = self.overdue_base()
@@ -668,6 +682,15 @@ class RegistryFixture(unittest.TestCase):
         )
         self.assertIn("stale registry entry: delete it or restore the read: " + key, self.errors())
 
+    def test_go_flag_store_rule_is_a_read_only_when_the_code_evaluates_it(self) -> None:
+        rule = flag("go_store_lane", kind="posthog", surfaces=["backend"], posthog={"row": "absent", "role": "enable"})
+        self.write("config/feature-flags.yaml", self.yaml([flag(), rule]))
+        source = 'package main\n\nconst laneFlag = "go_store_lane"\n\nvar on = syncreceipts.FlagEnabled(s, uid, laneFlag)\n'
+        self.write("backend-go/cmd/workerd/lane.go", source)
+        self.assertEqual([], self.errors())
+        self.write("backend-go/cmd/workerd/lane.go", source.replace("FlagEnabled(s, uid, laneFlag)", "Other()"))
+        self.assertIn("stale registry entry: delete it or restore the read: go_store_lane", self.errors())
+
     def test_cataloged_node_runtime_gate_is_not_stale(self) -> None:
         self.write("config/feature-flags.yaml", self.yaml([flag(), flag("ADMIN_GATE_ENABLED", surfaces=["web-admin"])]))
         self.write("web/admin/lib/flags.ts", "process.env.ADMIN_GATE_ENABLED !== '1'\n")
@@ -839,12 +862,72 @@ class RegistryFixture(unittest.TestCase):
         direct["shadow"] = {"readout_by": "2026-12-01", "metric": "omi_thing_total"}
         self.assertIn("only for config.refactor_modes", self._shadow_errors(direct))
 
+    def test_keep_cannot_remove_shadow_or_partial_deadline(self):
+        kept = flag("TEST_MODE", decision="keep", terminal="keep", created="2026-12-01", review_by="2026-12-15")
+        self.assertIn("shadow is required", self._shadow_errors(kept))
+        kept["shadow"] = {"readout_by": "2026-12-03", "metric": "test_total"}
+        errors = []
+        check_settlements({"flags": [kept]}, date(2026, 12, 8), errors)
+        self.assertIn("promote or delete", errors[0])
+        for lifecycle in ("rollout", "experiment"):
+            old = flag("CUSTOM", lifecycle=lifecycle, partial=True, created="2026-12-01")
+            new = dict(old, decision="keep", terminal="keep")
+            del new["partial"]
+            errors = []
+            check_settlements({"flags": [new]}, date(2026, 12, 2), errors, base={"flags": [old]})
+            self.assertIn("cannot drop partial", errors[0])
+
+    def test_settlement_mirror_drift_fails_registry_check(self):
+        self.write_flags([flag("TEST_PERCENT", created="2026-11-07", ramp=ramp_plan(done_by="2026-11-15"))])
+        self.write("config/feature-flag-settlements.json", "{}")
+        self.assertIn("settlement drift", "\n".join(self.errors()))
+
+    def test_settlement_deadline_includes_day_seven_without_review_grace(self):
+        for row in (
+            flag("TEST_MODE", shadow={"readout_by": "2026-12-03", "metric": "test_total"}),
+            flag("TEST_PERCENT"),
+            flag("direct-shadow"),
+            flag("CUSTOM", partial=True),
+            flag("RAMP", ramp=ramp_plan(initial_percent=5)),
+            flag("CHANNEL", intent="cohort_feature"),
+        ):
+            row.update(created="2026-12-01", review_by="2027-01-01", extension={"until": "2027-01-10"})
+            for day, expected in ((7, False), (8, True), (9, True)):
+                errors = []
+                check_settlements({"flags": [row]}, date(2026, 12, day), errors)
+                self.assertEqual(bool(errors), expected, row)
+            for rows in ([], [dict(row, decision="graduate")], [dict(row, decision="kill")]):
+                errors = []
+                check_settlements({"flags": rows}, date(2026, 12, 9), errors)
+                self.assertEqual(errors, [])
+
+    def test_only_reasoned_bounded_ruling_extends_runtime_and_check(self):
+        key = "TEST_MODE"
+        row = flag(key, created="2026-12-01", shadow={"readout_by": "2026-12-03", "metric": "test_total"})
+        registry = {"flags": [row]}
+        with mock.patch.dict("feature_flag_registry.EXPIRY_RULINGS", {key: ("R-20261201-01", "Finish readout", date(2026, 12, 10))}):
+            self.assertEqual(shadow_expiry(registry)[key], "2026-12-10")
+            errors = []
+            check_settlements(registry, date(2026, 12, 9), errors)
+            self.assertEqual(errors, [])
+        for reason, end in (("", 10), ("Finish readout", 23)):
+            with mock.patch.dict("feature_flag_registry.EXPIRY_RULINGS", {key: ("R-20261201-01", reason, date(2026, 12, end))}):
+                with self.assertRaises(ValueError):
+                    shadow_expiry(registry)
+
+    def test_settlement_refuses_reset_or_unmarked_partial(self):
+        row = flag("CUSTOM", created="2026-12-01", partial=True)
+        for change in ({"created": "2026-12-08"}, {"partial": False}):
+            errors = []
+            check_settlements({"flags": [{**row, **change}]}, date(2026, 12, 9), errors, base={"flags": [row]})
+            self.assertTrue(errors)
+
     def test_shadow_block_bounds_readout_and_names_metric(self) -> None:
         base = dict(created="2026-11-28", review_by="2026-12-20", ramp=ramp_plan(done_by="2026-12-20"))
-        ok = flag("NEW_PATH_MODE", shadow={"readout_by": "2026-12-19", "metric": "omi_new_path_agree_total"}, **base)
+        ok = flag("NEW_PATH_MODE", shadow={"readout_by": "2026-12-05", "metric": "omi_new_path_agree_total"}, **base)
         self.assertEqual("", self._shadow_errors(ok))
-        late = flag("NEW_PATH_MODE", shadow={"readout_by": "2026-12-20", "metric": "omi_new_path_agree_total"}, **base)
-        self.assertIn("0 to 21 days after created", self._shadow_errors(late))
+        late = flag("NEW_PATH_MODE", shadow={"readout_by": "2026-12-06", "metric": "omi_new_path_agree_total"}, **base)
+        self.assertIn("0 to 7 days after created", self._shadow_errors(late))
         unnamed = flag("NEW_PATH_MODE", shadow={"readout_by": "2026-12-01", "metric": "the agree rate"}, **base)
         self.assertIn("shadow.metric", self._shadow_errors(unnamed))
         extra = flag("NEW_PATH_MODE", shadow={"readout_by": "2026-12-01", "metric": "m", "forever": True}, **base)
@@ -860,11 +943,11 @@ class RegistryFixture(unittest.TestCase):
             created="2026-11-28",
             review_by="2026-12-20",
             ramp=ramp_plan(done_by="2026-12-20"),
-            shadow={"readout_by": "2026-12-10", "metric": "omi_new_path_agree_total"},
+            shadow={"readout_by": "2026-12-01", "metric": "omi_new_path_agree_total"},
         )
         registry = {"flags": [entry], "ignore": [], "retired": []}
         self.assertEqual(
-            {"NEW_PATH_LEGACY_MODE": "2026-12-17", "NEW_PATH_MODE": "2026-12-17"}, shadow_expiry(registry)
+            {"NEW_PATH_LEGACY_MODE": "2026-12-05", "NEW_PATH_MODE": "2026-12-05"}, shadow_expiry(registry)
         )
         self.write_flags([entry])
         self.write("backend/service.py", "import os\nos.getenv('NEW_PATH_MODE')\nos.getenv('NEW_PATH_LEGACY_MODE')\n")
@@ -873,6 +956,53 @@ class RegistryFixture(unittest.TestCase):
         self.write("backend/config/shadow_expiry.py", render_shadow_expiry(load_registry(self.root / "config/feature-flags.yaml")))
         errors, _ = check(self.root, check_render=False, as_of=date(2026, 11, 28))
         self.assertNotIn("shadow expiry table drift", "\n".join(errors))
+
+    def _experiment(self, **overrides: object) -> dict[str, object]:
+        self.write("docs/test.md", "prereg")
+        self.write("backend/config/reliability_experiments.py", "HOME_BET_FLAG_KEY = 'home_bet'\n")
+        fields: dict[str, object] = dict(
+            kind="posthog", lifecycle="experiment", created="2026-12-31", review_by="2027-01-13", terminal="undecided",
+            intent="experiment", approval_ref="R-20261230-06", prereg="docs/test.md", metric="home_visible",
+            min_effect=2.5, sample_per_arm=4000, guardrails=["audio_loss"], expires_at="2027-01-13",
+            posthog={"row": "absent", "role": "enable"},
+        )
+        return flag(**{"key": "home_bet", **fields, **overrides})
+
+    def test_new_reliability_experiment_names_its_test_and_end(self) -> None:
+        self.assertEqual("", self._shadow_errors(self._experiment()))
+        for field, bad in (
+            ("intent", "cohort_feature"), ("approval_ref", ""), ("prereg", None), ("metric", " "),
+            ("min_effect", 0), ("min_effect", True), ("min_effect", float("nan")), ("sample_per_arm", 10.5),
+            ("sample_per_arm", None), ("guardrails", []), ("guardrails", "audio_loss"), ("guardrails", [""]),
+            ("expires_at", None), ("expires_at", "2026-12-31"), ("expires_at", "2027-01-15"),
+        ):
+            with self.subTest(field=field, bad=bad):
+                self.assertIn(f"a reliability experiment needs {field}", self._shadow_errors(self._experiment(**{field: bad})))
+
+    def test_experiment_fields_bind_new_backend_only_reliability_rows(self) -> None:
+        bare = dict(min_effect=None, sample_per_arm=None, guardrails=None, expires_at=None)
+        for exempt in ({"created": "2026-12-30"}, {"surfaces": ["mobile"]}, {"surfaces": ["backend", "mobile"]},
+                       {"decision": "ship", "terminal": "on"}, {"key": "other-reader-test"}):
+            with self.subTest(exempt=exempt):
+                row = self._experiment(**bare, **exempt)
+                self.assertNotIn("a reliability experiment needs", self._shadow_errors(row))
+                self.assertEqual({}, experiment_expiry({"flags": [dict(row, expires_at="2027-01-13")]}, self.root))
+
+    def test_killing_an_experiment_keeps_its_end_date(self) -> None:
+        for decision in ("pending", "kill"):
+            row = self._experiment(decision=decision, terminal="off" if decision == "kill" else "undecided")
+            self.assertEqual("", self._shadow_errors(row))
+            self.assertEqual({"home_bet": "2027-01-13"}, experiment_expiry({"flags": [row]}, self.root))
+
+    def test_experiment_end_date_drift_fails_check(self) -> None:
+        self.write_flags([self._experiment()])
+        errors, _ = check(self.root, check_render=False, as_of=date(2026, 12, 31))
+        self.assertIn("expiry table drift", "\n".join(errors))
+        table = render_shadow_expiry(load_registry(self.root / "config/feature-flags.yaml"), self.root)
+        self.assertIn("'home_bet': '2027-01-13'", table)
+        self.write("backend/config/shadow_expiry.py", table)
+        errors, _ = check(self.root, check_render=False, as_of=date(2026, 12, 31))
+        self.assertNotIn("expiry table drift", "\n".join(errors))
 
     def test_ramp_requires_all_fields(self) -> None:
         entry = flag(
@@ -1387,7 +1517,11 @@ class RegistryFixture(unittest.TestCase):
         )
         self.write(
             "config/feature-flags.yaml",
-            self.yaml([flag(), flag("EXAMPLE_PERCENT"), flag("EXAMPLE_UID_ALLOWLIST")]),
+            self.yaml([
+                flag(),
+                flag("EXAMPLE_PERCENT", created="2026-09-30"),
+                flag("EXAMPLE_UID_ALLOWLIST", created="2026-09-30"),
+            ]),
         )
         self.write(
             "backend/deploy/runtime_env/_base.yaml",
@@ -1406,7 +1540,7 @@ class RegistryFixture(unittest.TestCase):
         self.assertIn("duplicate declaration: EXAMPLE_UID_ALLOWLIST for backend-listen/prod", "\n".join(errors))
 
     def duplicate_fixture(self, key="EXAMPLE_PERCENT") -> None:
-        self.write_flags([flag(key)])
+        self.write_flags([flag(key, created="2026-11-07", ramp=ramp_plan(done_by="2026-11-15"))])
 
     def manifest_flag(
         self,

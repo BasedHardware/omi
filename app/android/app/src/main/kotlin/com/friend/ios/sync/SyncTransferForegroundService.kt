@@ -80,18 +80,23 @@ class SyncTransferForegroundService : Service() {
             // the queued command. A pending START still promotes before it
             // observes this flag and shuts down without acquiring a wake lock.
             cancellationRequested = true
-            activeService?.stopWakeLock()
-            try {
+            val running = activeService
+            running?.stopWakeLock()
+            val queued = try {
                 // stopService can cancel an accepted foreground start before
                 // its callbacks run. Android 16 then crashes the process even
                 // if onCreate subsequently calls startForeground. Deliver stop
                 // in the same command queue so promotion always precedes it.
                 context.startService(
                     Intent(context, SyncTransferForegroundService::class.java).setAction(ACTION_STOP)
-                )
+                ) != null
             } catch (e: Exception) {
-                Log.w(TAG, "Failed to stop sync-transfer foreground service: ${e.message}")
+                Log.w(TAG, "Failed to queue sync-transfer stop: ${e.message}")
+                false
             }
+            // If STOP cannot be delivered, retire only the promoted start.
+            // A newer queued START still needs to satisfy its foreground deadline.
+            if (!queued && running != null) running.stopSelfResult(running.activeStartId)
         }
 
         /** Only real bulk BLE packets extend an existing transfer lease. */
@@ -102,6 +107,7 @@ class SyncTransferForegroundService : Service() {
 
     private var wakeLock: PowerManager.WakeLock? = null
     private var leaseGeneration: Long? = null
+    private var activeStartId = 0
     private val handler = Handler(Looper.getMainLooper())
     private val wakeLockLease by lazy {
         SyncTransferWakeLock(
@@ -179,6 +185,7 @@ class SyncTransferForegroundService : Service() {
         }
         leaseGeneration = generation
         wakeLockLease.start(SystemClock.elapsedRealtime())
+        activeStartId = startId
         activeService = this
         generation?.let { onLeaseState?.invoke(it, null) }
         return START_NOT_STICKY

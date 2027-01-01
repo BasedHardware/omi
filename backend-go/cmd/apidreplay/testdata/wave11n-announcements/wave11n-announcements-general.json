@@ -1,0 +1,145 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-01-02T03:04:05Z",
+    "firestore": {
+      "announcements/first": {
+        "fields": {
+          "active": {
+            "booleanValue": true
+          },
+          "content": {
+            "mapValue": {
+              "fields": {
+                "body": {
+                  "stringValue": "Fixture"
+                },
+                "title": {
+                  "stringValue": "first"
+                }
+              }
+            }
+          },
+          "created_at": {
+            "timestampValue": "2025-12-01T08:30:00Z"
+          },
+          "id": {
+            "stringValue": "first"
+          },
+          "type": {
+            "stringValue": "changelog"
+          }
+        }
+      },
+      "announcements/middle": {
+        "fields": {
+          "active": {
+            "booleanValue": true
+          },
+          "content": {
+            "mapValue": {
+              "fields": {
+                "body": {
+                  "stringValue": "Fixture"
+                },
+                "title": {
+                  "stringValue": "middle"
+                }
+              }
+            }
+          },
+          "created_at": {
+            "timestampValue": "2025-12-01T08:30:00Z"
+          },
+          "id": {
+            "stringValue": "middle"
+          },
+          "type": {
+            "stringValue": "announcement"
+          }
+        }
+      },
+      "announcements/third": {
+        "fields": {
+          "active": {
+            "booleanValue": true
+          },
+          "content": {
+            "mapValue": {
+              "fields": {
+                "body": {
+                  "stringValue": "Fixture"
+                },
+                "title": {
+                  "stringValue": "third"
+                }
+              }
+            }
+          },
+          "created_at": {
+            "timestampValue": "2025-12-01T08:30:00Z"
+          },
+          "id": {
+            "stringValue": "third"
+          },
+          "type": {
+            "stringValue": "feature"
+          }
+        }
+      }
+    },
+    "id_seed": 7,
+    "providers": [],
+    "redis": {}
+  },
+  "id": "wave11n-announcements-general",
+  "normalize": [],
+  "python": {
+    "commit": "8c8668a40b5a43da1b0a9a2b4f0fb6eaabb1ff44",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "wave11n-announcements.general"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": [
+      {
+        "active": true,
+        "app_version": null,
+        "content": {
+          "body": "Fixture",
+          "title": "middle"
+        },
+        "created_at": "2025-12-01T08:30:00Z",
+        "device_models": null,
+        "display": null,
+        "expires_at": null,
+        "firmware_version": null,
+        "id": "middle",
+        "targeting": null,
+        "type": "announcement"
+      }
+    ],
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 1,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 200
+  },
+  "unit": "wave11n-announcements",
+  "when": {
+    "headers": [],
+    "method": "GET",
+    "path": "/v1/announcements/general",
+    "query": []
+  }
+}

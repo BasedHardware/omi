@@ -39,67 +39,12 @@ type storedPreferences struct {
 	CustomSTTSince *time.Time `firestore:"custom_stt_since"`
 }
 
-type storedConsent struct {
-	Status    string     `firestore:"status"`
-	Purpose   string     `firestore:"purpose"`
-	Providers []string   `firestore:"disclosed_providers"`
-	GrantedAt time.Time  `firestore:"granted_at"`
-	ExpiresAt time.Time  `firestore:"expires_at"`
-	RevokedAt *time.Time `firestore:"revoked_at"`
-}
-
 type storedUser struct {
 	Recording   *bool             `firestore:"store_recording_permission"`
-	PrivateSync *bool             `firestore:"private_cloud_sync_enabled"`
+	PrivateSync any               `firestore:"private_cloud_sync_enabled"`
 	Language    string            `firestore:"language"`
 	Preferences storedPreferences `firestore:"transcription_preferences"`
-	Consent     any               `firestore:"location_context_consent"`
 	Training    map[string]any    `firestore:"training_data_opt_in"`
-}
-
-// A malformed consent record disables location context without breaking unrelated reads.
-func readConsent(raw any) users.Consent {
-	fields, ok := raw.(map[string]any)
-	if !ok {
-		return users.Consent{}
-	}
-	status := storedValue[string](fields, "status")
-	purpose := storedValue[string](fields, "purpose")
-	if status == nil || purpose == nil {
-		return users.Consent{}
-	}
-	c := users.Consent{Status: *status, Purpose: *purpose}
-	if fields["revoked_at"] != nil {
-		revoked := consentTime(fields["revoked_at"])
-		c.RevokedAt = &revoked
-	}
-	if providers, ok := fields["disclosed_providers"].([]any); ok {
-		for _, provider := range providers {
-			name, valid := provider.(string)
-			if !valid {
-				return users.Consent{}
-			}
-			c.Providers = append(c.Providers, name)
-		}
-	}
-	c.GrantedAt = consentTime(fields["granted_at"])
-	c.ExpiresAt = consentTime(fields["expires_at"])
-	return c
-}
-
-func consentTime(value any) time.Time {
-	if timestamp, ok := value.(time.Time); ok {
-		return timestamp
-	}
-	raw, ok := value.(string)
-	if !ok {
-		return time.Time{}
-	}
-	timestamp, err := time.Parse(time.RFC3339Nano, raw)
-	if err != nil {
-		return time.Time{}
-	}
-	return timestamp
 }
 
 func (s *Store) Read(ctx context.Context, call apix.Call) (users.Settings, error) {
@@ -107,15 +52,18 @@ func (s *Store) Read(ctx context.Context, call apix.Call) (users.Settings, error
 	var exists bool
 	err := s.docs.ReadTenant(ctx, call, func(tx docstore.TenantReadTx) error {
 		var readErr error
+		// Decoding leaves an absent field at this default; a stored null replaces it.
+		state = storedUser{PrivateSync: true}
 		exists, readErr = tx.Get(nil, &state)
 		return readErr
 	})
 	if err != nil || !exists {
 		return users.Settings{}, err
 	}
+	privateSync := state.PrivateSync == true
 	return users.Settings{
-		Recording: state.Recording, PrivateSync: state.PrivateSync, Language: state.Language,
-		Preferences: users.Preferences(state.Preferences), Consent: readConsent(state.Consent),
+		Recording: state.Recording, PrivateSync: &privateSync, Language: state.Language,
+		Preferences:     users.Preferences(state.Preferences),
 		TrainingOptedIn: len(state.Training) != 0, TrainingStatus: storedValue[string](state.Training, "status"),
 	}, nil
 }
@@ -167,9 +115,6 @@ func mutations(p users.Patch) (map[string]any, bool) {
 			"days_without_connection": p.Feedback.Days, "timestamp": p.Feedback.Timestamp,
 		}
 		return fields, false
-	case p.Consent != nil:
-		fields["location_context_consent"] = storedConsent(*p.Consent)
-		return fields, true
 	case p.Onboarding != nil:
 		onboarding := make(map[string]any)
 		put(onboarding, "completed", p.Onboarding.Completed)
@@ -201,9 +146,6 @@ func (s *Store) invalidate(ctx context.Context, owner string, patch users.Patch)
 		return
 	}
 	keys := make([]string, 0, 2)
-	if patch.Consent != nil && patch.Consent.RevokedAt != nil {
-		keys = append(keys, "users:"+owner+":geolocation")
-	}
 	if patch.Language != "" {
 		keys = append(keys, s.cacheKey("user_language", owner))
 	}

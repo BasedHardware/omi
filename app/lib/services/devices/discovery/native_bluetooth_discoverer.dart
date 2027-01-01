@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/gen/pigeon_communicator.g.dart';
 import 'package:omi/services/bridges/ble_bridge.dart';
@@ -10,6 +11,8 @@ import 'package:omi/services/devices/models.dart';
 import 'package:omi/utils/analytics/registry/events.g.dart';
 import 'package:omi/utils/logger.dart';
 import 'device_discoverer.dart';
+
+typedef ScanDiagnosis = ({DeviceScanEmptyDiagnosisScanOutcome outcome, int peripheralsSeen});
 
 /// BLE discoverer backed by native platform APIs via Pigeon.
 /// iOS: CoreBluetooth. Android: BluetoothLeScanner + CompanionDeviceManager.
@@ -22,19 +25,20 @@ class NativeBluetoothDiscoverer extends DeviceDiscoverer {
   static int scanSequence = 0;
 
   /// Outcome of the latest scan; distinct advertisers are counted only once it completes.
-  static ({DeviceScanEmptyDiagnosisScanOutcome outcome, int peripheralsSeen}) lastScan =
-      (outcome: DeviceScanEmptyDiagnosisScanOutcome.notStarted, peripheralsSeen: 0);
+  static final _progress = ValueNotifier<ScanDiagnosis>(
+    (outcome: DeviceScanEmptyDiagnosisScanOutcome.notStarted, peripheralsSeen: 0),
+  );
+  static ValueListenable<ScanDiagnosis> get progress => _progress;
+  static ScanDiagnosis get lastScan => _progress.value;
 
   /// Marks the start of a diagnosis window; a scan already in flight belongs to it.
   static ({int sequence, bool inFlight}) markScanWindow() =>
       (sequence: scanSequence, inFlight: lastScan.outcome == DeviceScanEmptyDiagnosisScanOutcome.unfinished);
 
   /// The latest scan in the window, or not_started when only scans finished before it exist.
-  static ({DeviceScanEmptyDiagnosisScanOutcome outcome, int peripheralsSeen}) scanSince(
-          ({int sequence, bool inFlight}) mark) =>
-      scanSequence != mark.sequence || mark.inFlight
-          ? lastScan
-          : (outcome: DeviceScanEmptyDiagnosisScanOutcome.notStarted, peripheralsSeen: 0);
+  static ScanDiagnosis scanSince(({int sequence, bool inFlight}) mark) => scanSequence != mark.sequence || mark.inFlight
+      ? lastScan
+      : (outcome: DeviceScanEmptyDiagnosisScanOutcome.notStarted, peripheralsSeen: 0);
 
   @override
   String get name => 'NativeBluetooth';
@@ -45,9 +49,9 @@ class NativeBluetoothDiscoverer extends DeviceDiscoverer {
   @override
   Future<DeviceDiscoveryResult> discover({int timeout = 5}) async {
     scanSequence++;
-    lastScan = (outcome: DeviceScanEmptyDiagnosisScanOutcome.unfinished, peripheralsSeen: 0);
+    _progress.value = (outcome: DeviceScanEmptyDiagnosisScanOutcome.notStarted, peripheralsSeen: 0);
     if (!await BluetoothReadiness.instance.ensureReady(BluetoothUse.discovery)) {
-      lastScan = (outcome: DeviceScanEmptyDiagnosisScanOutcome.blocked, peripheralsSeen: 0);
+      _progress.value = (outcome: DeviceScanEmptyDiagnosisScanOutcome.blocked, peripheralsSeen: 0);
       return const DeviceDiscoveryResult(devices: [], isBlocked: true);
     }
     final List<BlePeripheral> results = [];
@@ -56,10 +60,21 @@ class NativeBluetoothDiscoverer extends DeviceDiscoverer {
     _scanCompleter = completer;
 
     final previousCallback = BleBridge.instance.peripheralDiscoveredCallback;
+    final previousFailure = BleBridge.instance.scanFailedCallback;
+    int? failureCode;
+    BleBridge.instance.scanFailedCallback = (code) {
+      if (completer.isCompleted) return;
+      failureCode = code;
+      completer.complete();
+    };
 
     BleBridge.instance.peripheralDiscoveredCallback = (BlePeripheral peripheral) {
       heard.add(peripheral.uuid);
-      if (peripheral.name.isNotEmpty) {
+      // A reset Bee advertises its service (128-bit or the 16-bit d5c4 form) with
+      // no local name, so a name-only gate drops it before _isSupportedPeripheral
+      // runs. The original Myna app surfaces the Bee by service, not name, so admit
+      // a supported-service match even when the advertisement is nameless.
+      if (peripheral.name.isNotEmpty || _isSupportedPeripheral(peripheral)) {
         // Deduplicate by UUID
         results.removeWhere((p) => p.uuid == peripheral.uuid);
         results.add(peripheral);
@@ -69,21 +84,32 @@ class NativeBluetoothDiscoverer extends DeviceDiscoverer {
     try {
       await _hostApi.startScan(timeout, []);
 
-      _timeoutTimer?.cancel();
-      _timeoutTimer = Timer(Duration(seconds: timeout), () {
-        if (!completer.isCompleted) completer.complete();
-      });
+      if (!completer.isCompleted) {
+        // Android has accepted the request. Registration can still fail asynchronously.
+        _progress.value = (outcome: DeviceScanEmptyDiagnosisScanOutcome.unfinished, peripheralsSeen: 0);
+        _timeoutTimer = Timer(Duration(seconds: timeout), completer.complete);
+      }
       await completer.future;
+      if (failureCode != null) {
+        throw PlatformException(code: 'scan_failed', details: failureCode);
+      }
 
       _hostApi.stopScan();
 
       final devices = results.where(_isSupportedPeripheral).map(_peripheralToDevice).toList()
         ..sort((a, b) => b.rssi.compareTo(a.rssi));
 
-      lastScan = (outcome: DeviceScanEmptyDiagnosisScanOutcome.completed, peripheralsSeen: heard.length);
+      _progress.value = (outcome: DeviceScanEmptyDiagnosisScanOutcome.completed, peripheralsSeen: heard.length);
       return DeviceDiscoveryResult(devices: devices);
-    } catch (_) {
-      lastScan = (outcome: DeviceScanEmptyDiagnosisScanOutcome.failed, peripheralsSeen: 0);
+    } catch (error) {
+      if (error is PlatformException && error.code == 'scan_blocked') {
+        _progress.value = (outcome: DeviceScanEmptyDiagnosisScanOutcome.blocked, peripheralsSeen: 0);
+        return const DeviceDiscoveryResult(devices: [], isBlocked: true);
+      }
+      final outcome = error is PlatformException && error.code == 'scan_failed'
+          ? DeviceScanEmptyDiagnosisScanOutcome.scanFailed
+          : DeviceScanEmptyDiagnosisScanOutcome.failed;
+      _progress.value = (outcome: outcome, peripheralsSeen: 0);
       rethrow;
     } finally {
       _timeoutTimer?.cancel();
@@ -92,6 +118,7 @@ class NativeBluetoothDiscoverer extends DeviceDiscoverer {
         _scanCompleter = null;
       }
       BleBridge.instance.peripheralDiscoveredCallback = previousCallback;
+      BleBridge.instance.scanFailedCallback = previousFailure;
     }
   }
 
@@ -126,7 +153,11 @@ class NativeBluetoothDiscoverer extends DeviceDiscoverer {
   }
 
   static bool _isBee(BlePeripheral p) {
-    return p.name.toLowerCase().contains('bee');
+    // A Bee may advertise its service in the 128-bit or the 16-bit (D5C4) form.
+    return p.name.toLowerCase().contains('bee') ||
+        _hasService(p, beeServiceUuid) ||
+        _hasService(p, 'd5c4') ||
+        _hasService(p, '0000d5c4-0000-1000-8000-00805f9b34fb');
   }
 
   static bool _isPlaud(BlePeripheral p) {
@@ -177,8 +208,13 @@ class NativeBluetoothDiscoverer extends DeviceDiscoverer {
       type = DeviceType.omi;
     }
 
+    // A reset Bee advertises its service with no local name, so it is admitted
+    // by service above but would otherwise show a blank row. Give it a plain
+    // fallback name; every other device keeps whatever it advertised.
+    final name = p.name.isEmpty && type == DeviceType.bee ? 'Bee' : p.name;
+
     return BtDevice(
-      name: p.name,
+      name: name,
       id: p.uuid,
       type: type,
       rssi: p.rssi,

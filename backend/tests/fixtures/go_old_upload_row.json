@@ -1,0 +1,10 @@
+{
+  "processing_tier": "historical",
+  "terminal_no_derived_effects": true,
+  "deferred": false,
+  "summary_due_at": null,
+  "summary_first_pending_at": null,
+  "summary_title_provenance": null,
+  "summary_blocked_reason": "historical_on_open",
+  "title_provenance": "historical_minimum"
+}

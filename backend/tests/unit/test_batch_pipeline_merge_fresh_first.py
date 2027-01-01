@@ -263,6 +263,7 @@ def test_aged_gpu_release_kill_switch_holds_old_rows(monkeypatch):
 def test_provider_catch_up_rows_never_use_the_aged_gpu_release(monkeypatch):
     monkeypatch.setenv('BATCH_PIPELINE_BACKLOG_RELEASE_METER_ENABLED', 'false')
     monkeypatch.setenv('BATCH_PIPELINE_PROVIDER_BACKLOG_RELEASE_ENABLED', 'true')
+    monkeypatch.setattr('utils.batch_pipeline.backlog_release.paid_owner', lambda owner_id: owner_id == 'heavy')
     store, queue, leases = admitted({'provider': (1000, CATCH_UP)})
     store.rows['owners', OWNER]['log_sequence'] = 1800
     complete(queue, leases, 'provider', NOW - GPU_DEPTH_HOLD_AGE_SECONDS)

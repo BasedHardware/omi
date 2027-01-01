@@ -134,6 +134,9 @@ owned by their existing boundaries.
 - **Workflow** (`action_items`, `goals`) is extracted from the same seam as Memories but stored
   separately. Long-term may absorb a *fact about* a commitment; the task/goal row stays in workflow.
 - Conversation delete cascades to evidence tombstoning on linked Short-term items (`tombstone_source`).
+- A memory the person wrote or edited is not erased with the conversation. It is detached first
+  (`database/person_memories.py`): the conversation's evidence and the wording the person replaced go,
+  the person's own edit becomes the source. Accepting a suggestion is not an edit.
 
 ---
 
@@ -182,7 +185,6 @@ The legacy pipeline introduced **L1/L2 as processing stages** — **not** the sa
 
 | System | Location | Relationship |
 |--------|----------|--------------|
-| **`memory_ingestion` pipeline** | `backend/utils/memory_ingestion/` | Benchmark-oriented extraction (`WorkingMemoryCandidate`, `working_memory_candidate.v1`). Align `source_type`; not a separate product store |
 | **Benchmark v10–v15** | `omi-ingestion-benchmark` repo | Memory cards, L1 spike, L2 evidence packaging. Feeds `durable_memory_patches` via drift guard. **Benchmark-only** — never leak `v13`/`v14` into production domain |
 
 ### Adjacent domains (not memory layers)

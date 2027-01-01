@@ -1,0 +1,70 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-01-02T03:04:05Z",
+    "firestore": {},
+    "id_seed": 7,
+    "providers": [],
+    "redis": {
+      "dev_api_key:5d7625100eed77a0ac473a03ff21f0e31fea7564b1c539f6e7f598fea404ba1a": "{\"user_id\": \"uid-test-w1\", \"app_id\": \"developer_api\", \"scopes\": [\"screen_activity:read\"], \"key_id\": \"key-uid-test-w1\", \"auth_context_version\": 1}"
+    }
+  },
+  "id": "developer-reads-screen-activity-reversed",
+  "normalize": [
+    "server-timestamp-in-window"
+  ],
+  "python": {
+    "commit": "a7a07b91de1719f62397f3393d2630a1aa1728d9",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "developer.screen-activity.reversed"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "detail": "start_date must be on or before end_date"
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 1,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "redis_changed": {
+      "rl:dev:conversations_read:dev:uid-test-w1:developer_api:key-uid-test-w1": {
+        "ttl": 3600,
+        "type": "string",
+        "value": "1"
+      }
+    },
+    "status": 400
+  },
+  "unit": "developer-reads",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer omi_dev_b17594e80d544e61e6062400c754da35"
+      ]
+    ],
+    "method": "GET",
+    "path": "/v1/dev/user/screen-activity",
+    "query": [
+      [
+        "start_date",
+        "2026-02-01"
+      ],
+      [
+        "end_date",
+        "2026-01-01"
+      ]
+    ]
+  }
+}

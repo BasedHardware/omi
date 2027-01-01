@@ -76,7 +76,8 @@ class _TranscriptionJsonEditorPageState extends State<TranscriptionJsonEditorPag
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(
+      appBar: OmiPageBar(
+        isStep: true,
         leading: const OmiBackButton(),
         title: Text(widget.title),
         actions: [

@@ -1,13 +1,16 @@
 #!/usr/bin/env python3
-"""Unit tests for the Windows update-feed production probe."""
+"""Unit tests for the Windows update-feed release probe."""
 
 from __future__ import annotations
 
 import importlib.util
+import shlex
 import sys
 import unittest
 from pathlib import Path
 from unittest import mock
+
+import yaml
 
 SCRIPT = Path(__file__).with_name("probe_windows_update_feed.py")
 SPEC = importlib.util.spec_from_file_location("probe_windows_update_feed", SCRIPT)
@@ -117,6 +120,53 @@ class ProbeWindowsUpdateFeedTests(unittest.TestCase):
 
         with self.assertRaisesRegex(PROBE.ProbeError, "stable"):
             PROBE.probe("https://api.omi.me", channels=("beta", "stable"), fetch=fetch)
+
+    def test_both_release_steps_reject_a_route_missing_only_on_the_beta_origin(self) -> None:
+        workflow = SCRIPT.resolve().parents[1] / "workflows/desktop_windows_release.yml"
+        jobs = yaml.safe_load(workflow.read_text(encoding="utf-8"))["jobs"]
+        for job in ("plan-and-tag", "build-and-publish"):
+            with self.subTest(job=job):
+                steps = jobs[job]["steps"]
+                (step,) = [s for s in steps if SCRIPT.name in s.get("run", "")]
+                self.assertIn("bypass_update_feed_probe_reason", step["if"])
+                self.assertIn("I ACKNOWLEDGE THE ROUTE IS REQUIRED", step["if"])
+                release_action = 'git tag "$RELEASE_TAG"' if job == "plan-and-tag" else "gh release create"
+                release = next(s for s in steps if release_action in s.get("run", ""))
+                self.assertLess(steps.index(step), steps.index(release))
+                args = shlex.split(step["run"].replace("\\\n", ""))[2:]
+                requests = []
+
+                def fetch(url: str) -> tuple[int, object]:
+                    requests.append(url)
+                    if url.startswith("https://api.omiapi.com/") and url.endswith("=stable"):
+                        return 404, {"detail": "Not Found"}
+                    channel = url.split("=")[-1]
+                    return 200, ok_payload(requested=channel, served=channel)
+
+                with mock.patch.object(PROBE, "_default_fetch", fetch), mock.patch("builtins.print") as log:
+                    self.assertEqual(PROBE.main(args), 1)
+                self.assertIn("api.omiapi.com", log.call_args.args[0])
+                expected = [
+                    f"https://{host}/v2/desktop/update-feed/windows?channel={channel}"
+                    for host in ("api.omi.me", "api.omiapi.com")
+                    for channel in ("beta", "stable")
+                ]
+                self.assertEqual(requests, expected)
+
+    def test_release_profiles_fail_before_fetch_on_unapproved_or_ambiguous_origins(self) -> None:
+        beta = "VITE_OMI_API_BASE=https://api.omiapi.com"
+        prod = "VITE_OMI_API_BASE=https://api.omi.me"
+        for profiles in (
+            [beta],
+            [prod, prod],
+            [prod, ""],
+            [prod, beta + ".invalid"],
+            [prod, beta + "\nexport " + beta],
+        ):
+            with self.subTest(profiles=profiles), mock.patch.object(Path, "read_text", side_effect=profiles):
+                with mock.patch.object(PROBE, "_default_fetch") as fetch, mock.patch("builtins.print"):
+                    self.assertEqual(PROBE.main(["--release-profiles"]), 1)
+                    fetch.assert_not_called()
 
     def test_main_exits_nonzero_when_route_missing(self) -> None:
         with mock.patch.object(

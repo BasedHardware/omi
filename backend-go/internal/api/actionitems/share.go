@@ -3,6 +3,7 @@ package actionitems
 import (
 	"context"
 	"errors"
+	"slices"
 
 	"github.com/BasedHardware/omi/backend-go/internal/api/actionitems/rules"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
@@ -11,13 +12,9 @@ import (
 // share stores a share of 1 to 20 of the caller's own items and returns its link. Every
 // item must exist, not be deleted and not be locked.
 func (u unit) share(ctx context.Context, call apix.Call, taskIDs []string) (shareWire, error) {
-	rows, err := u.p.Reader.GetMany(ctx, call, taskIDs)
-	if err != nil {
-		return shareWire{}, known(err)
-	}
-	for i := range taskIDs {
-		if refused := admit(i < len(rows) && rows[i] != nil, rowAt(rows, i)); refused != nil {
-			return shareWire{}, refused
+	for _, id := range taskIDs {
+		if _, err := u.requireVisible(ctx, call, id); err != nil {
+			return shareWire{}, err
 		}
 	}
 	name, err := u.p.Directory.DisplayName(ctx, call)
@@ -29,13 +26,6 @@ func (u unit) share(ctx context.Context, call apix.Call, taskIDs []string) (shar
 		return shareWire{}, &apix.Error{Status: 500, Reason: ReasonShareNotCreated, Detail: "Failed to create share link"}
 	}
 	return shareWire{URL: u.cfg.ShareBaseURL + "/tasks/" + token, Token: token}, nil
-}
-
-func rowAt(rows []rules.Fields, i int) rules.Fields {
-	if i < len(rows) {
-		return rows[i]
-	}
-	return nil
 }
 
 // lookup reads a share by token.
@@ -50,6 +40,9 @@ func (u unit) lookup(ctx context.Context, call apix.Call, token string) (Share, 
 // granted reads the sharer's rows a share names.
 func (u unit) granted(ctx context.Context, call apix.Call, token string, share Share) ([]rules.Fields, error) {
 	rows, err := u.p.Shares.ReadGranted(ctx, call, token, share)
+	if errors.Is(err, ErrSharerDeleting) {
+		return nil, errShareNotFound()
+	}
 	if errors.Is(err, ErrGrantReadUnavailable) {
 		return nil, errShareReadUnavailable()
 	}
@@ -69,7 +62,9 @@ func (u unit) shared(ctx context.Context, call apix.Call, token string) (sharedW
 		return sharedWire{}, err
 	}
 	tasks := make([]sharedTaskWire, 0, len(rows))
+	gone := false
 	for _, row := range rows {
+		gone = gone || row == nil || row.Hidden()
 		if rules.Admit(row != nil, row) != rules.AccessAllowed {
 			continue
 		}
@@ -78,6 +73,10 @@ func (u unit) shared(ctx context.Context, call apix.Call, token string) (sharedW
 			task.DueAt = stampOf(&due)
 		}
 		tasks = append(tasks, task)
+	}
+	// Departure AI-5 (docs/ports/actionitems/DESIGN.md): Python answers an empty list.
+	if gone && len(tasks) == 0 {
+		return sharedWire{}, errShareNotFound()
 	}
 	return sharedWire{SenderName: share.DisplayName, Tasks: tasks, Count: len(tasks)}, nil
 }
@@ -111,22 +110,24 @@ func (u unit) accept(ctx context.Context, call apix.Call, token string) (accepte
 	if !first { // :1182-1183
 		return acceptedWire{}, &apix.Error{Status: 409, Reason: ReasonShareAccepted, Detail: "You have already accepted this share"}
 	}
+	// Recheck the originally eligible rows after claiming the token. A
+	// concurrent deletion or lock must not be copied from the first read.
+	rows, err = u.granted(ctx, call, token, share)
+	if err == nil {
+		eligible = slices.DeleteFunc(eligible, func(i int) bool {
+			return i >= len(rows) || rules.Admit(rows[i] != nil, rows[i]) != rules.AccessAllowed
+		})
+		if len(eligible) == 0 {
+			err = &apix.Error{Status: 402, Reason: ReasonShareLocked, Detail: "Shared tasks are no longer available."}
+		}
+	}
+	if err != nil {
+		return acceptedWire{}, errors.Join(err, u.p.Shares.UndoAcceptShare(ctx, call, token))
+	}
 	created, err := u.p.Writer.Create(ctx, call, CreateOrder{
 		Mutation: rules.MutationAcceptShare, Count: len(eligible), Now: u.cfg.Clock.Now(),
 		Build: func(stamp rules.Stamp) []rules.Fields {
-			out := make([]rules.Fields, 0, len(eligible))
-			for _, i := range eligible {
-				row := rules.Normalize(rows[i])
-				copied := rules.SharedCopy{
-					Description: row.Text(rules.FieldDescription), Token: token, SenderUID: share.UID,
-					SenderName: share.DisplayName, OriginalTaskID: share.TaskIDs[i],
-				}
-				if due, dated := row.Instant(rules.FieldDueAt); dated {
-					copied.DueAt = &due
-				}
-				out = append(out, rules.SharedCopyFields(copied, stamp))
-			}
-			return out
+			return buildSharedCopies(rows, eligible, token, share, stamp)
 		},
 	})
 	if err != nil {
@@ -142,4 +143,20 @@ func (u unit) accept(ctx context.Context, call apix.Call, token string) (accepte
 		ids = append(ids, row.ID)
 	}
 	return acceptedWire{Created: ids, Count: len(ids)}, nil
+}
+
+func buildSharedCopies(rows []rules.Fields, eligible []int, token string, share Share, stamp rules.Stamp) []rules.Fields {
+	out := make([]rules.Fields, 0, len(eligible))
+	for _, i := range eligible {
+		row := rules.Normalize(rows[i])
+		copied := rules.SharedCopy{
+			Description: row.Text(rules.FieldDescription), Token: token, SenderUID: share.UID,
+			SenderName: share.DisplayName, OriginalTaskID: share.TaskIDs[i],
+		}
+		if due, dated := row.Instant(rules.FieldDueAt); dated {
+			copied.DueAt = &due
+		}
+		out = append(out, rules.SharedCopyFields(copied, stamp))
+	}
+	return out
 }

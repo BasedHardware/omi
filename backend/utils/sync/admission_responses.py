@@ -1,12 +1,13 @@
 """Compatible admission responses for clients recovering retained sync audio."""
 
-from typing import Optional
+from typing import Optional, cast
 
 from fastapi import HTTPException
 from fastapi.responses import JSONResponse
 
 from database.batch_pipeline_privacy import BatchPrivacyBlocked, BatchPrivacyReason
-from utils.sync import capture_receipt_telemetry
+from utils.batch_pipeline.intake_support import UnavailableBranch, sync_unavailable_response
+from utils.sync import capture_receipt_telemetry, designed_refusal
 
 # Raise-site texts outside ``BatchPrivacyReason``, which reads them as UNKNOWN for control
 # flow. Listed for the counter only, so its label set stays closed.
@@ -44,9 +45,19 @@ def _privacy_branch(error: BatchPrivacyBlocked) -> str:
     return reason.value
 
 
+def sync_disabled_headers(error: BatchPrivacyBlocked | None) -> dict[str, str]:
+    return {'X-Omi-Sync-Disabled': 'account'} if error and error.account_sync_disabled is True else {}
+
+
 def privacy_blocked_response(error: BatchPrivacyBlocked | None = None) -> JSONResponse:
+    if error is not None and error.passing:
+        # A phone never sends a file again after this 409, and the protection change will end.
+        designed_refusal.mark_designed_refusal('privacy_passing')
+        # Only data protection and privacy generation changes raise a passing fence.
+        return sync_unavailable_response(cast(UnavailableBranch, _privacy_branch(error)))
     response = JSONResponse(
         status_code=409,
+        headers=sync_disabled_headers(error),
         content={
             'code': 'sync_batch_privacy_blocked',
             'detail': 'Capture is unavailable for server processing',

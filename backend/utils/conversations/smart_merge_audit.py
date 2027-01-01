@@ -36,9 +36,9 @@ def _merged_at(state: Mapping[str, Any]) -> Optional[datetime]:
 
 
 def survivor_age_bucket(row: Mapping[str, Any], *, now: Optional[datetime] = None) -> Optional[str]:
-    """The bounded age bucket of a live survivor row, or ``None`` for any other row."""
+    """The bounded age bucket of a survivor row, or ``None`` for any other row. Its own delete already flagged it."""
     state = row.get('smart_merge')
-    if not isinstance(state, Mapping) or state.get('role') != 'survivor' or row.get('deleted'):
+    if not isinstance(state, Mapping) or state.get('role') != 'survivor' or row.get('sync_merged_into'):
         return None
     merged_at = _merged_at(state)
     if merged_at is None or merged_at.tzinfo is None:

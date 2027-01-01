@@ -5,6 +5,7 @@ cleaner, notification helpers, dispatcher, and refresh orchestrator are real.
 """
 
 from datetime import datetime, timezone
+from importlib import import_module
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
@@ -33,10 +34,17 @@ def world(monkeypatch):
     # notifications still imports provider/LLM leaves; no client or account
     # access is needed to drive its real silent scheduling/cancellation helpers.
     fakes = package_submodule_stubs('database')
+    # Load the real admission check before the fake database replaces its dependencies.
+    disclosure = 'utils.conversations.generation_disclosure'
+    fakes[disclosure] = import_module(disclosure)
+    monkeypatch.setattr(
+        fakes[disclosure].search_disclosure.conversations, 'get_conversation_raw_snapshot', lambda *a, **kw: {}
+    )
     firebase = AutoMockModule('firebase_admin')
     firebase.__path__ = []
     llm = AutoMockModule('utils.llm')
     llm.__path__ = []
+    fakes['database.conversation_markers'].deleted_ids = lambda _uid, _ids, **_kwargs: set()
     fakes.update(
         {
             'firebase_admin': firebase,
@@ -44,13 +52,17 @@ def world(monkeypatch):
             'firebase_admin.auth': AutoMockModule('firebase_admin.auth'),
             'utils.executors': AutoMockModule('utils.executors'),
             'utils.llm': llm,
+            'utils.llm.clients': AutoMockModule('utils.llm.clients'),
             'utils.llm.notifications': AutoMockModule('utils.llm.notifications'),
+            'utils.llm.usage_tracker': AutoMockModule('utils.llm.usage_tracker'),
             'utils.metrics': AutoMockModule('utils.metrics'),
             'utils.task_sync': AutoMockModule('utils.task_sync'),
         }
     )
     monkeypatch.delenv('COMMITMENT_FOLLOWUP_TASKS_QUEUE', raising=False)
     with stub_modules(fakes):
+        # A previously imported visibility helper still holds the real marker client.
+        load_module_fresh('utils.action_item_visibility', str(BACKEND / 'utils/action_item_visibility.py'))
         notifications = load_module_fresh('utils.notifications', str(BACKEND / 'utils/notifications.py'))
         monkeypatch.setattr(notifications, 'account_deletion_blocks_user_work', lambda _uid: False)
         load_module_fresh('utils.mcp_data', str(BACKEND / 'utils/mcp_data.py'))
@@ -199,7 +211,7 @@ def test_refresh_reloads_current_lifecycle_and_preserves_undated_active_auto_syn
     world.refresh_db.pending_rows.return_value = rows
     enumerated = [task(row['id'], status='active') for row in rows]
 
-    world.refresh._deliver('synthetic-owner', 'conversation-1', enumerated)
+    world.refresh._deliver('synthetic-owner', 'conversation-1', enumerated, None, SimpleNamespace(id='conversation-1'))
 
     world.refresh_db.pending_rows.assert_called_once_with(
         'synthetic-owner', 'conversation-1', [row['id'] for row in rows]
@@ -215,7 +227,7 @@ def test_refresh_passes_saved_lifecycle_to_dispatcher(world, monkeypatch):
     calls = []
     monkeypatch.setattr(world.refresh, 'dispatch_action_item_reminder', lambda **kwargs: calls.append(kwargs))
 
-    world.refresh._deliver('synthetic-owner', 'conversation-1', [saved])
+    world.refresh._deliver('synthetic-owner', 'conversation-1', [saved], None, SimpleNamespace(id='conversation-1'))
 
     assert calls == [
         {

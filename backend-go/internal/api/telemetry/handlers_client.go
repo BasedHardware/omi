@@ -191,11 +191,9 @@ func (u *unit) purgeExpired(ctx context.Context, call apix.Call, _ struct{}) (pu
 		return purgeBody{}, u.telemetryFault(err)
 	}
 	u.ports.Metrics.Ingest(IngestPurged)
-	// The attempts key stays in the response: its documents carry no expiry, so the count
-	// was always zero (DESIGN.md, T7).
 	return purgeBody{Purged: map[string]int{
 		"client_telemetry_dedup": removed.Dedup, "client_telemetry_observations": removed.Observations,
-		"client_telemetry_attempts": 0,
+		"client_telemetry_attempts": removed.Attempts,
 	}}, nil
 }
 

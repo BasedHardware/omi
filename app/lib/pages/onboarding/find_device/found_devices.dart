@@ -5,16 +5,16 @@ import 'package:flutter/material.dart';
 
 import 'package:collection/collection.dart';
 import 'package:flutter_provider_utilities/flutter_provider_utilities.dart';
-import 'package:permission_handler/permission_handler.dart';
 import 'package:provider/provider.dart';
 
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/gen/pigeon_communicator.g.dart';
-import 'package:omi/pages/onboarding/apple_watch_permission_page.dart';
+import 'package:omi/pages/capture/apple_watch_connect.dart';
 import 'package:omi/providers/device_provider.dart';
 import 'package:omi/providers/onboarding_provider.dart';
-import 'package:omi/services/devices/connectors/apple_watch_connection.dart';
+import 'package:omi/services/devices/bee_key_store.dart';
+import 'package:omi/services/devices/bluetooth_readiness.dart';
 import 'package:omi/services/devices/connectors/device_connection.dart';
 import 'package:omi/services/devices/discovery/rayban_meta_discoverer.dart';
 import 'package:omi/utils/error_message.dart';
@@ -24,9 +24,6 @@ import 'package:omi/utils/device.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 import 'package:omi/utils/logger.dart';
-import 'package:omi/widgets/apple_watch_setup_bottom_sheet.dart';
-import 'package:omi/widgets/connection_guide_sheet.dart';
-import 'pairing_failure_card.dart';
 
 class FoundDevices extends StatefulWidget {
   final bool isFromOnboarding;
@@ -38,11 +35,13 @@ class FoundDevices extends StatefulWidget {
     required this.isFromOnboarding,
     this.onRescan,
     this.showStatus = true,
+    this.failure,
   });
 
   /// Draws the "Searching for devices" / "N devices found" line. Off once a scan has ended with
   /// nothing found, where the page shows its own empty state instead.
   final bool showStatus;
+  final Widget? failure;
 
   /// Scans again; offered by the pairing failure card's retry.
   final Future<void> Function()? onRescan;
@@ -56,33 +55,38 @@ class _FoundDevicesState extends State<FoundDevices> with WidgetsBindingObserver
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    WidgetsBinding.instance.addPostFrameCallback((_) async {
-      if (!mounted) return;
-      // Android: no search before Nearby devices is allowed. A search started while Android's dialog
-      // is up raised the shared "Permissions Required" prompt behind it; the page asks first and
-      // starts the search itself once allowed.
-      final pairing = context.read<OnboardingProvider>();
-      if (defaultTargetPlatform == TargetPlatform.android &&
-          !pairing.hasBluetoothPermission &&
-          !await pairing.readBluetoothPermission()) {
-        return;
-      }
-      if (mounted) context.read<DeviceProvider>().initiateConnection('FoundDevices');
-    });
+    if (defaultTargetPlatform == TargetPlatform.android) {
+      // The page starts the Android scan once, after the permission and radio checks.
+      BluetoothReadiness.instance.addListener(_adapterChanged);
+    } else {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) context.read<DeviceProvider>().initiateConnection('FoundDevices');
+      });
+    }
   }
 
   @override
   void dispose() {
+    BluetoothReadiness.instance.removeListener(_adapterChanged);
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
   }
 
-  /// Back from Settings with Bluetooth now allowed: search again without another tap.
+  void _adapterChanged() {
+    final pairing = context.read<OnboardingProvider>();
+    final blocked = pairing.pairingAdapterState;
+    if (blocked == null || pairing.isConnected || pairing.isClicked || blocked == BluetoothReadiness.instance.state) {
+      return;
+    }
+    // onRescan clears the block synchronously, including when resume and the native callback overlap.
+    unawaited(widget.onRescan?.call());
+  }
+
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state != AppLifecycleState.resumed) return;
     unawaited(() async {
-      if (!await context.read<OnboardingProvider>().recheckPermissionBlock() || !mounted) return;
+      if (!await context.read<OnboardingProvider>().recheckPairingBlock() || !mounted) return;
       await widget.onRescan?.call();
     }());
   }
@@ -139,114 +143,13 @@ class _FoundDevicesState extends State<FoundDevices> with WidgetsBindingObserver
     }
   }
 
-  Future<void> _handleAppleWatchOnboarding(BtDevice device, OnboardingProvider provider) async {
-    try {
-      // First check if the watch is reachable
-      final hostAPI = WatchRecorderHostAPI();
-      final bool isReachable = await hostAPI.isWatchReachable();
-
-      if (!isReachable) {
-        // Watch is not reachable - show bottom sheet to install/open app
-        await _showWatchNotReachableBottomSheet(device.id);
-        return;
-      }
-
-      // Watch is reachable - connect and check permissions
-      await ServiceManager.instance().device.ensureConnection(device.id, force: true);
-      final connection = await ServiceManager.instance().device.ensureConnection(device.id);
-
-      if (connection is! AppleWatchDeviceConnection) {
-        Logger.debug('Device is not an Apple Watch connection');
-        return;
-      }
-
-      // Check permission and try to start recording immediately
-      final bool recordingStarted = await connection.checkPermissionAndStartRecording();
-
-      if (!recordingStarted) {
-        await _showMicrophonePermissionPage(connection);
-        if (!mounted) return;
-      } else {
-        await _completeAppleWatchOnboarding(device, provider);
-        if (!mounted) return;
-      }
-    } catch (e) {
-      Logger.debug('Error handling Apple Watch onboarding: $e');
-      if (!mounted) return;
-      OmiFeedback.error(context, context.l10n.errorConnectingAppleWatch(readableError(e)));
-    }
-  }
-
-  /// Show bottom sheet when Apple Watch is not reachable
-  Future<void> _showWatchNotReachableBottomSheet(String deviceId) async {
-    final provider = Provider.of<OnboardingProvider>(context, listen: false);
-    final device = provider.deviceList.firstWhereOrNull((d) => d.id == deviceId);
-    if (device == null) {
-      Logger.debug('Device with id $deviceId not found in provider list.');
-      return;
-    }
-
-    await AppleWatchSetupBottomSheet.show(
-      context,
-      sheet: AppleWatchSetupBottomSheet(
-        deviceId: deviceId,
-        onConnected: () async {
-          await _handleAppleWatchOnboarding(device, provider);
-        },
-      ),
-    );
-  }
-
-  Future<void> _showMicrophonePermissionPage(AppleWatchDeviceConnection connection) async {
-    final provider = Provider.of<OnboardingProvider>(context, listen: false);
-    final device = provider.deviceList.firstWhereOrNull((d) => d.id == connection.device.id);
-    if (device == null) {
-      Logger.debug('Device with id ${connection.device.id} not found in provider list.');
-      return;
-    }
-
-    await Navigator.of(context).push(
-      omiPageRoute(
-        builder: (context) => AppleWatchPermissionPage(
-          connection: connection,
-          onPermissionGranted: () async {
-            await _completeAppleWatchOnboarding(device, provider);
-          },
-        ),
-      ),
-    );
-    if (!mounted) return;
-  }
-
-  Future<void> _completeAppleWatchOnboarding(BtDevice device, OnboardingProvider provider) async {
-    try {
-      provider.deviceId = device.id;
-      provider.deviceName = device.name;
-      provider.isConnected = true;
-      provider.isClicked = false;
-      provider.connectingToDeviceId = null;
-
-      await provider.deviceProvider?.scanAndConnectToDevice();
-
-      if (!mounted) return;
-
-      // Show firmware warning if needed
-      await _showFirmwareWarningIfNeeded(device);
-
-      if (!mounted) return;
-
-      if (widget.isFromOnboarding) {
-        widget.goNext();
-      } else {
-        if (mounted) Navigator.pop(context);
-      }
-    } catch (e) {
-      Logger.debug('Error completing Apple Watch onboarding: $e');
-    }
-  }
-
   Future<void> _showFirmwareWarningIfNeeded(BtDevice device) async {
-    final warningMessage = device.getFirmwareWarningMessage();
+    // The Bee firmware gate reads this bracelet's cached "key imported" flag; make sure it is loaded.
+    if (device.type == DeviceType.bee) await BeeKeyStore.warmUp(device.id);
+    if (!mounted) return;
+    final warningMessage = device.type == DeviceType.bee && device.isBeeFirmwareUnsupported
+        ? context.l10n.beeFirmwareNeedsKey(device.name, device.firmwareRevision)
+        : device.getFirmwareWarningMessage();
     if (warningMessage.isEmpty) {
       return; // No warning needed for this device type
     }
@@ -337,7 +240,7 @@ class _FoundDevicesState extends State<FoundDevices> with WidgetsBindingObserver
             : -1;
         return MessageListener<OnboardingProvider>(
           showError: (error) {
-            // The inline card owns connect-failure recovery and its shown event.
+            // The pairing UI owns connect-failure recovery and its shown event.
             if (error != 'DEVICE_CONNECT_FAILED') OmiFeedback.error(context, error);
           },
           showInfo: (info) {
@@ -368,18 +271,7 @@ class _FoundDevicesState extends State<FoundDevices> with WidgetsBindingObserver
                 )
               else if (!showOmiStatus)
                 Text(context.l10n.pairingSuccessful, style: OmiType.footnote.copyWith(color: OmiColors.textSecondary)),
-              if (provider.pairingFailureReason != null && !provider.isConnected)
-                Padding(
-                  padding: const EdgeInsets.all(OmiSpacing.lg),
-                  child: PairingFailureCard(
-                    key: ValueKey(provider.pairingFailureVersion),
-                    reason: provider.pairingFailureReason!,
-                    onDismiss: provider.dismissPairingFailure,
-                    onRetry: widget.onRescan,
-                    onOpenSettings: provider.pairingBlockNeedsSettings ? openAppSettings : null,
-                    onGuide: () => ConnectionGuideSheet.show(context),
-                  ),
-                ),
+              if (widget.failure != null) Padding(padding: const EdgeInsets.all(OmiSpacing.lg), child: widget.failure),
               if (visibleDevices.isNotEmpty) const SizedBox(height: 16),
               if (!provider.isConnected) ..._devicesList(provider),
               if (provider.isConnected)
@@ -446,9 +338,13 @@ class _FoundDevicesState extends State<FoundDevices> with WidgetsBindingObserver
       }();
       final onTap = !provider.isClicked
           ? () async {
-              OmiHaptics.selection();
+              OmiHaptics.rigid();
               if (device.type == DeviceType.appleWatch) {
-                await _handleAppleWatchOnboarding(device, provider);
+                await connectAppleWatch(
+                  context,
+                  device: device,
+                  onConnected: () => widget.isFromOnboarding ? widget.goNext() : Navigator.pop(context),
+                );
               } else if (device.type == DeviceType.raybanMeta) {
                 await _handleRayBanMetaOnboarding(device, provider);
               } else {
@@ -469,6 +365,29 @@ class _FoundDevicesState extends State<FoundDevices> with WidgetsBindingObserver
               }
             }
           : null;
+      if (OmiFreshScope.of(context)) {
+        return Padding(
+          padding: const EdgeInsets.only(bottom: 10),
+          child: OmiFreshCard(
+            child: OmiFreshRow(
+              leading: Image.asset(
+                DeviceUtils.getDeviceImagePath(
+                  deviceType: device.type,
+                  modelNumber: device.modelNumber,
+                  deviceName: device.name,
+                ),
+                width: 40,
+                height: 40,
+              ),
+              title: label,
+              detail: provider.isSavedDevice(device) ? context.l10n.saved : null,
+              trailing: isConnecting ? const OmiSpinner(size: OmiSpinnerSize.small) : null,
+              // Stays a button while another device connects; the tap is ignored then.
+              onTap: onTap ?? () {},
+            ),
+          ),
+        );
+      }
       return Padding(
         padding: const EdgeInsets.symmetric(horizontal: OmiSpacing.xl, vertical: OmiSpacing.xs),
         child: Semantics(

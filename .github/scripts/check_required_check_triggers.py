@@ -10,7 +10,7 @@ from pathlib import Path
 
 import yaml
 
-# Backend contexts: ruleset 28966904. UI: ruleset 26293389. Mobile: main branch protection.
+# Backend contexts: ruleset 28966904. UI: ruleset 26293389.
 # "Backend Go gate" is listed before the ruleset admits it, so the workflow is
 # already held to the no-path-filter rule on the day an admin adds the context;
 # "Release Eligibility" likewise (David 2026-12-19, ANX event:ev-c939df02e00757f5d8bd).
@@ -20,7 +20,6 @@ REQUIRED_CONTEXTS = (
     "Backend Go gate",
     "Release Eligibility",
     "UI author approval",
-    "Mobile Release Eligibility",
 )
 WORKFLOWS = Path(__file__).resolve().parents[1] / "workflows"
 DEFAULT_TYPES = {

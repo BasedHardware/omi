@@ -107,7 +107,7 @@ class _PhoneSetupVerifyPageState extends State<PhoneSetupVerifyPage> with Single
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(leading: const OmiBackButton()),
+      appBar: const OmiPageBar(isStep: true, leading: OmiBackButton()),
       body: SafeArea(
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: OmiSpacing.xl),
@@ -139,10 +139,8 @@ class _PhoneSetupVerifyPageState extends State<PhoneSetupVerifyPage> with Single
                 OmiButton(
                   label: context.l10n.phoneTryAgain,
                   expand: true,
-                  onPressed: () {
-                    OmiHaptics.medium();
-                    _retry();
-                  },
+                  haptic: OmiHaptic.medium,
+                  onPressed: _retry,
                 ),
                 const SizedBox(height: OmiSpacing.xxl),
               ],

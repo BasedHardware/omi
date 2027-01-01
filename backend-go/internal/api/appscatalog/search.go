@@ -48,21 +48,26 @@ func (s *Service) search(ctx context.Context, call apix.Call, request searchRequ
 	// Filter the request-owned pointer slice before reading creator markers.
 	// A broad cached catalog can contain thousands of unrelated creators.
 	query, hasQuery := rules.NormalizeQuery(text(request.query))
-	installedOnly := surface == rules.SurfaceSearchInstalledMany ||
-		(surface == rules.SurfaceSearchMineInstalled && len(ids) > rules.InstalledByIDLimit)
 	candidates = slices.DeleteFunc(candidates, func(app *App) bool {
-		if installedOnly && !enabled[app.ID] || !searchFilter(app, request) {
+		if !searchFilter(app, request) {
 			return true
 		}
 		return hasQuery && !rules.Matches(rules.Item{Name: app.Name, Description: app.Description}, query)
 	})
+	candidates, tester, err := s.resolveSearchVisibility(ctx, call, surface, candidates)
+	if err != nil {
+		return searchPage{}, refused(err)
+	}
 	deleting, err := s.deleting(ctx, call, candidateApps(candidates))
 	if err != nil {
 		return searchPage{}, refused(err)
 	}
 	var matched []*App
 	for _, app := range candidates {
-		who := rules.Viewer{UID: call.Tenant(), Enabled: enabled[app.ID]}
+		if !searchFilter(app, request) || hasQuery && !rules.Matches(rules.Item{Name: app.Name, Description: app.Description}, query) {
+			continue
+		}
+		who := rules.Viewer{UID: call.Tenant(), Tester: tester, Enabled: enabled[app.ID]}
 		if rules.Decide(surface, facts(app, deleting), who) == rules.Listed {
 			matched = append(matched, app)
 		}
@@ -81,6 +86,28 @@ func (s *Service) search(ctx context.Context, call apix.Call, request searchRequ
 		data: pick(views, sorted[from:to]), page: rules.Paginate(len(sorted), request.offset, request.limit, ""),
 		request: request,
 	}, nil
+}
+
+func (s *Service) resolveSearchVisibility(ctx context.Context, call apix.Call, surface rules.Surface, candidates []*App) ([]*App, bool, error) {
+	if surface == rules.SurfaceSearchPublic {
+		current, err := s.current(ctx, call, candidates, nil)
+		if err != nil {
+			return nil, false, err
+		}
+		return pointers(current), false, nil
+	}
+	if surface == rules.SurfaceSearchInstalled || surface == rules.SurfaceSearchInstalledMany {
+		for _, app := range candidates {
+			if app.owner() != call.Tenant() && (app.Private || !app.Approved) {
+				grant, err := s.ports.Viewer.Tester(ctx, call)
+				if err != nil {
+					return nil, false, err
+				}
+				return candidates, grant.Is, nil
+			}
+		}
+	}
+	return candidates, false, nil
 }
 
 // searchFilter applies the category and capability parameters; an empty one filters nothing.
@@ -109,19 +136,12 @@ func (s *Service) searchCandidates(ctx context.Context, call apix.Call, surface 
 	case rules.SurfaceSearchMine, rules.SurfaceSearchMineInstalled:
 		own, err := s.ports.Viewer.OwnApps(ctx, call)
 		return pointers(own), Snapshot{}, err
-	case rules.SurfaceSearchInstalled:
+	case rules.SurfaceSearchInstalled, rules.SurfaceSearchInstalledMany:
 		if len(enabled) == 0 {
 			return nil, Snapshot{}, nil
 		}
-		apps, err := s.ports.Catalog.ByIDs(ctx, call, enabled)
+		apps, err := s.current(ctx, call, nil, enabled)
 		return pointers(apps), Snapshot{}, err
-	case rules.SurfaceSearchInstalledMany:
-		snapshot, err := s.ports.Catalog.Public(ctx, call, true)
-		if err != nil {
-			return nil, snapshot, err
-		}
-		own, err := s.ports.Viewer.OwnApps(ctx, call)
-		return union(snapshot.Apps, own), snapshot, err
 	case rules.SurfaceSearchPublic:
 		snapshot, err := s.ports.Catalog.Public(ctx, call, true)
 		return pointers(snapshot.Apps), snapshot, err
@@ -134,21 +154,6 @@ func pointers(apps []App) []*App {
 	out := make([]*App, len(apps))
 	for i := range apps {
 		out[i] = &apps[i]
-	}
-	return out
-}
-
-// union is the snapshot's apps followed by the extra apps it does not hold.
-func union(snapshot, extra []App) []*App {
-	out := pointers(snapshot)
-	held := make(map[string]bool, len(snapshot))
-	for i := range snapshot {
-		held[snapshot[i].ID] = true
-	}
-	for i := range extra {
-		if !held[extra[i].ID] {
-			out = append(out, &extra[i])
-		}
 	}
 	return out
 }

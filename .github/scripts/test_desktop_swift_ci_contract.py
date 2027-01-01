@@ -26,6 +26,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
+import yaml
+
 REPO_ROOT = Path(__file__).resolve().parents[2]
 WORKFLOW_PATH = REPO_ROOT / ".github/workflows/desktop-swift-ci.yml"
 MOBILE_WORKFLOW_PATH = REPO_ROOT / ".github/workflows/mobile-app-checks.yml"
@@ -36,6 +38,7 @@ PIN_PATH = REPO_ROOT / "desktop/macos/ci/xcode-pin.json"
 CODEMAGIC_PATH = REPO_ROOT / "codemagic.yaml"
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
 
+import pre_push_ci_prediction as prediction  # noqa: E402
 from pre_push_ci_prediction import DESKTOP_RELEASE_PATHSPECS, resolve_impact  # noqa: E402
 
 _PLANNER_SPEC = importlib.util.spec_from_file_location(
@@ -256,6 +259,36 @@ class DesktopSwiftCIContractTests(unittest.TestCase):
                 self.assertTrue(plan.includes("desktop-swift-tests"))
                 self.assertTrue(plan.includes("desktop-swift-release-compile"))
                 self.assertTrue(plan.includes("desktop-swift-release-test-compile"))
+
+    def test_pull_request_paths_cover_every_input_that_can_wake_a_job(self):
+        """An input missing from the filter would skip the workflow, not fail it."""
+        workflow = yaml.load(_workflow_text(), Loader=yaml.BaseLoader)
+        paths = workflow["on"]["pull_request"]["paths"]
+        # Release planning reads this workflow's push checks on every main SHA.
+        self.assertNotIn("paths", workflow["on"]["push"])
+
+        # The selector's own inventories, then the macOS-only manifest triggers.
+        inputs = (
+            prediction.SHARED_ROUTING_INPUTS
+            | prediction.DESKTOP_ROUTING_INPUTS
+            | prediction.DESKTOP_SWIFT_TEST_INPUTS
+            | prediction.DESKTOP_NOTIFICATION_REGRESSION_INPUTS
+            | prediction.DESKTOP_SIRI_ADVISORY_INPUTS
+            | prediction.DESKTOP_RELEASE_PR_INPUTS
+            | {path if Path(path).suffix else f"{path}/x" for path in DESKTOP_RELEASE_PATHSPECS}
+            | {".github/actions/detect-changes/action.yml"}
+        )
+        manifest = yaml.safe_load((REPO_ROOT / ".github/checks-manifest.yaml").read_text(encoding="utf-8"))
+        for check in manifest["checks"]:
+            if check.get("platforms") == ["macos"] and "ci" in check["lanes"]:
+                inputs |= set(check["triggers"])
+
+        def covered(source: str) -> bool:
+            return any(
+                source == path or (path.endswith("/**") and source.startswith(path[:-2])) for path in paths
+            )
+
+        self.assertEqual(sorted(source for source in inputs if not covered(source)), [])
 
     def test_required_release_check_names_are_literals(self):
         """GitHub does not evaluate `name:` for a skipped job.
@@ -540,7 +573,7 @@ class DesktopSwiftCIContractTests(unittest.TestCase):
                 self.assertNotIn("xcode: edge", body)
 
     def test_mobile_ios_compile_and_ship_workflows_match_the_pin(self):
-        """Required iOS CI uses stable Xcode 26.6; TestFlight uses Xcode 27."""
+        """Required iOS CI uses stable Xcode 26.6; TestFlight uses Xcode 27.2."""
         mobile = MOBILE_WORKFLOW_PATH.read_text(encoding="utf-8")
         compile_job = _job_text(mobile, "ios-compile-check")
         self.assertIn("runs-on: macos-26", compile_job)
@@ -553,7 +586,8 @@ class DesktopSwiftCIContractTests(unittest.TestCase):
             with self.subTest(workflow=workflow_id):
                 body = _job_text(codemagic, workflow_id)
                 self.assertIn("instance_type: mac_mini_m2", body)
-                self.assertRegex(body, r"(?m)^\s+xcode:\s*27\.0\s*$")
+                # The iOS 27.1 SDK is what tells iPhone Duo's side strip where the system's items end.
+                self.assertRegex(body, r"(?m)^\s+xcode:\s*27\.2\s*$")
 
     def test_optional_siri_lane_uses_xcode_27_without_gating_team_ci(self):
         text = _workflow_text()
@@ -1096,6 +1130,26 @@ class DesktopSwiftCIContractTests(unittest.TestCase):
             text=True,
         )
         self.assertEqual(passed.returncode, 0, passed.stderr)
+
+        # app/ios/** and package.json select the macOS manifest checks while
+        # should_run stays false. The gate passed without reading that verdict.
+        manifest_only = base | {"SHOULD_RUN": "false", "TESTS_REQUIRED": "false"}
+        with tempfile.TemporaryDirectory() as tmp:
+            summary = {"GITHUB_STEP_SUMMARY": str(Path(tmp) / "summary")}
+            for verdict, static, want in (
+                ("failure", "true", 1),
+                ("skipped", "true", 1),
+                ("success", "true", 0),
+                ("skipped", "false", 0),
+            ):
+                with self.subTest(verdict=verdict, static=static):
+                    result = subprocess.run(
+                        ["bash", "-e", "-c", script],
+                        env=os.environ | manifest_only | summary | {"VERIFY_RESULT": verdict, "STATIC_REQUIRED": static},
+                        capture_output=True,
+                        text=True,
+                    )
+                    self.assertEqual(result.returncode, want, result.stderr)
 
     # --- adversarial: removing any guard must fail -------------------------
 

@@ -32,7 +32,6 @@ from google.api_core.exceptions import AlreadyExists, FailedPrecondition, NotFou
 from google.cloud import firestore
 from google.cloud.firestore_v1.base_query import FieldFilter
 
-from config.firestore_read_levers import lever_enabled
 from database import batch_privacy_late_sweeps as sweeps
 from database import legal_holds, rpc_deadline
 from database.batch_pipeline_privacy import privacy_owner_key
@@ -386,8 +385,6 @@ class Reconciler:
             except Exception:  # noqa: BLE001 - stop all later writes on any approval mismatch
                 self._approval_blocker = 'approval_changed'
                 return self._approval_blocker
-        if not lever_enabled('bpp_late_erasure_execute'):
-            return 'execution_gate_closed'
         return None
 
     def get(self, ref: Any, kind: str, fields: tuple[str, ...] | None = None, transaction: Any = None) -> Any:
@@ -1291,12 +1288,8 @@ def main(argv=None) -> int:
             parser.error('--custody-manifest --apply requires --approval-comment')
     if args.approval_comment is not None and not UUID_RE.fullmatch(args.approval_comment):
         parser.error('--approval-comment must be a Multica comment UUID')
-    if args.apply and (
-        os.getenv('GCP_AGENT_TIER') != 'prod-operator'
-        or sweeps.migration_epoch() != EPOCH
-        or not lever_enabled('bpp_late_erasure_execute')
-    ):
-        parser.error('apply requires the operator tier, exact runtime epoch and execution gate')
+    if args.apply and (os.getenv('GCP_AGENT_TIER') != 'prod-operator' or sweeps.migration_epoch() != EPOCH):
+        parser.error('apply requires the operator tier and exact runtime epoch')
     # Error text from an SDK can include a document path. Emit only fixed
     # labels and exception classes to stdout/stderr.
     logging.disable(logging.CRITICAL)
@@ -1419,7 +1412,6 @@ def main(argv=None) -> int:
         'approval_expired',
         'approval_changed',
         'approval_unavailable',
-        'execution_gate_closed',
         'budget_exceeded',
         'binding_unproven',
     }

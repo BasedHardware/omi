@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"encoding/binary"
 	"encoding/json"
+	"errors"
 	"io"
 	"mime"
 	"mime/multipart"
@@ -27,6 +28,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/finalization"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/crypt"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 	"github.com/BasedHardware/omi/backend-go/internal/pushd"
 	"github.com/BasedHardware/omi/backend-go/internal/stream/listen"
 	"github.com/BasedHardware/omi/backend-go/internal/stream/listen/rules"
@@ -377,6 +379,33 @@ func TestBatchMobileNeverAcknowledgesPartialCustody(t *testing.T) {
 	}
 }
 
+func TestAccountDeletionDuringUploadErasesOnlyTheNewGeneration(t *testing.T) {
+	m := newMobile(t)
+	var checkErr error
+	m.svc.CheckCommitted = func(context.Context, string, string) (bool, error) { return false, checkErr }
+	a, ok := m.prepare(t).Sink.(*archive)
+	if !ok {
+		t.Fatal("missing archive")
+	}
+	unreadable := errors.New("authority cannot be read")
+	create := func(path string, answer, want error, creates, objects int) {
+		t.Helper()
+		checkErr = answer
+		if _, err := a.create(t.Context(), "private", path, []byte("audio"), row{}, false); !errors.Is(err, want) {
+			t.Fatalf("%s: create() = %v, want %v", path, err, want)
+		}
+		m.bucket.mu.Lock()
+		defer m.bucket.mu.Unlock()
+		if m.bucket.creates != creates || len(m.bucket.objects) != objects {
+			t.Fatalf("%s: creates=%d objects=%d, want %d and %d", path, m.bucket.creates, len(m.bucket.objects), creates, objects)
+		}
+	}
+	create("raw-live/new", docstore.ErrOwnerDeleting, listen.ErrOwnerDeleting, 1, 0)
+	create("raw-live/kept", nil, nil, 2, 1)
+	create("raw-live/kept", docstore.ErrOwnerDeleting, listen.ErrOwnerDeleting, 2, 1)
+	create("raw-live/unknown", unreadable, unreadable, 3, 2)
+}
+
 func TestBatchMobileAdmissionNeedsAuthoritativeBinding(t *testing.T) {
 	m := newMobile(t)
 	req := m.req
@@ -410,9 +439,20 @@ func TestBatchMobileRouteRetryPinsOriginalDestinationAndGenerations(t *testing.T
 			}
 			w := pack{raw: []byte{1, 0, 0, 0, 4}, pcm: []byte{0, 0}, start: float64(now.Unix()) - 0.25, end: float64(now.Unix()) - 0.25 + 1.0/rate}
 			w.frames = []frame{{Bytes: 5, Start: w.start, Samples: 1, Digest: digest(w.raw[4:])}}
+			r, err := a.reserve(ctx, w)
+			if err != nil {
+				t.Fatal(err)
+			}
+			path := "users/" + a.p.binding.Owner + "/raw_live_routes/" + digest([]byte(strings.TrimSuffix(r.media, ".enc")))
+			if pending := m.read(t, path)["pending_for"]; (pending == a.p.binding.Conversation) != (region > 0) {
+				t.Fatal("only an unpublished regional route is pending", pending)
+			}
 			first, err := a.commit(ctx, session, w)
 			if err != nil {
 				t.Fatal(err)
+			}
+			if pending := m.read(t, path)["pending_for"]; pending != nil {
+				t.Fatal("published route is still pending")
 			}
 			m.svc.RegionalPercent = 100 - region
 			next, err := a.commit(ctx, session, w)

@@ -24,10 +24,13 @@ from utils.other import notifications as notif
 
 
 @pytest.fixture(autouse=True)
-def _calendar_day_recap_window(monkeypatch):
-    # These cases pin the calendar-day window (the RECAP_WINDOW_MODE kill switch);
-    # test_recap_window and test_recap_window_cron cover the since-last default.
-    monkeypatch.setenv('RECAP_WINDOW_MODE', 'calendar_day')
+def _stubbed_recap_inputs(monkeypatch):
+    # Input selection is covered by test_recap_window; these cases stub the conversation read.
+    def inputs(uid, date_str, start, now):
+        read = notif.conversations_db.get_conversations
+        return start, read(uid, start_date=start, end_date=now, date_field='started_at')
+
+    monkeypatch.setattr(notif.recap_window, 'uncovered_inputs', inputs)
 
 
 UID = 'u1'
@@ -143,7 +146,6 @@ def test_no_pass_request_when_the_recap_was_budget_declined(recap_env, monkeypat
         '_generate_and_store_daily_summary',
         lambda *a, **k: (None, False, notif._DECLINE_USAGE_BUDGET),
     )
-    monkeypatch.setattr(notif, '_backfill_recent_daily_summaries', Mock())
     assert notif._send_summary_notification(_user_data()) is None
 
 
@@ -232,10 +234,10 @@ def test_bulk_run_queues_passes_when_the_batch_finishes_past_the_job_budget(reca
     clock = {'now': 1000.0}
     monkeypatch.setattr(notif, 'monotonic', lambda: clock['now'])
 
-    def spend_the_budget(uid, display_date, tz_name):
+    def spend_the_budget(*_args):
         clock['now'] = 1002.0  # the deadline passes while the recap work runs
 
-    monkeypatch.setattr(notif, '_backfill_recent_daily_summaries', spend_the_budget)
+    monkeypatch.setattr(notif, '_deliver_day_summary_webhook', spend_the_budget)
     monkeypatch.setattr(notif.daily_summaries_db, 'set_daily_summary_generation_status', Mock())
     fallback = Mock()
     monkeypatch.setattr(notif, '_record_daily_summary_fallback', fallback)

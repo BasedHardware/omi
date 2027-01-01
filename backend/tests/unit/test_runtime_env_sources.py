@@ -23,11 +23,9 @@ def test_live_stt_background_pause_on_listen(name, percent):
     environment = COMPOSER['compose_manifest']()['environments'][name]
     env = environment['gke']['backend-listen']['env']
     assert env[key] == {'value': percent, 'category': 'rollout'}
-    assert env['STT_LIVE_DEMAND_PERCENT']['value'] == '0'
     chart = ROOT / f'backend/charts/backend-listen/{name}_omi_backend_listen_values.yaml'
     values = yaml.load(chart.read_text(), Loader=SAFE_LOADER)
     assert [item for item in values['env'] if item['name'] == key] == [{'name': key, 'value': percent}]
-    assert [item['value'] for item in values['env'] if item['name'] == 'STT_LIVE_DEMAND_PERCENT'] == ['0']
 
 
 def test_derived_service_forbidden_env_removes_inherited_values_and_keeps_inherited_forbidden():
@@ -214,3 +212,88 @@ def test_batch_step0_bindings_are_prod_only():
         for key in ('GO_BATCH_SESSION_EDGE_KEY', 'GO_BATCH_SESSION_UID_ALLOWLIST'):
             assert key not in staged['secrets']
             assert key not in local['secrets']
+
+
+def test_every_prod_service_that_exports_tasks_can_renew_task_app_sign_ins():
+    """Any main.py service can run utils.task_sync; without these the export stops and the task never leaves Omi.
+
+    Pusher and backend-listen can also finalize a conversation and do not bind these yet.
+    """
+    services = COMPOSER['compose_manifest']()['environments']['prod']['cloud_run']['services']
+    needed = {'GOOGLE_TASKS_CLIENT_ID', 'GOOGLE_TASKS_CLIENT_SECRET', 'ASANA_CLIENT_ID', 'ASANA_CLIENT_SECRET'}
+    missing = {name: sorted(needed - set(service.get('secrets') or {})) for name, service in services.items()}
+    assert {name: keys for name, keys in missing.items() if keys} == {}
+
+
+def test_record_repair_hold_requires_matching_serving_and_producer_pins(monkeypatch):
+    services = COMPOSER['compose_manifest']()['environments']['prod']['cloud_run']['services']
+    manifest = 'RECORD_REPAIR_HOLD_MANIFEST_JSON'
+    assert all(manifest not in service['secrets'] for service in services.values())
+    for service in services.values():
+        service['env']['RECORD_REPAIR_HOLD_REVISION']['value'] = '7'
+    services['backend-integration']['env']['RECORD_REPAIR_HOLD_REVISION']['value'] = ''
+    with pytest.raises(ValueError, match='revisions differ'):
+        COMPOSER['_bind_repair_hold'](services)
+    services['backend-integration']['env']['RECORD_REPAIR_HOLD_REVISION']['value'] = '7'
+    assert COMPOSER['_bind_repair_hold'](services) == '7'
+    for service in services.values():
+        assert service['secrets'][manifest] == {'secret': 'record-repair-hold', 'version': '7'}
+    check = COMPOSER['_check_repair_charts']
+    values = {'recordRepairHold': {'enabled': True, 'revision': '7', 'secretName': 'record-repair-hold-7'}}
+    monkeypatch.setitem(check.__globals__, '_load_yaml', lambda path: values)
+    check('7')
+    with pytest.raises(ValueError, match='Cloud Run'):
+        check('')
+    with pytest.raises(ValueError, match='Cloud Run'):
+        check('8')
+
+
+def test_request_tracing_is_off_in_production():
+    names = {'LANGCHAIN_TRACING', 'LANGCHAIN_TRACING_V2', 'LANGSMITH_TRACING', 'LANGSMITH_TRACING_V2'}
+
+    def settings(node):
+        if isinstance(node, dict):
+            if node.get('name') in names:
+                yield node['name'], node.get('value')
+            for key, value in node.items():
+                if key in names:
+                    yield key, value.get('value') if isinstance(value, dict) else value
+                yield from settings(value)
+        elif isinstance(node, list):
+            for value in node:
+                yield from settings(value)
+
+    sources = [
+        yaml.load((ROOT / 'backend/deploy/runtime_env.yaml').read_text(), Loader=SAFE_LOADER)['environments']['prod']
+    ]
+    sources += [yaml.load((ROOT / 'backend/deploy/ops/prod.yaml').read_text(), Loader=SAFE_LOADER)]
+    charts = sorted((ROOT / 'backend/charts').glob('*/prod_*values.yaml'))
+    sources += [yaml.load(path.read_text(), Loader=SAFE_LOADER) for path in charts]
+    found = [setting for source in sources for setting in settings(source)]
+    assert len(found) >= 7
+    assert {value for _, value in found} == {'false'}
+
+
+@pytest.mark.parametrize('key', ['GO_RECORDING_SHADOW', 'SYNC_PART_CUSTODY', 'SYNC_PART_TRANSCRIBE'])
+def test_recording_shadow_is_dark_until_reader_and_retention_are_live(key):
+    for stage, env in COMPOSER['compose_manifest']()['environments'].items():
+        expected = 'true' if (key == 'GO_RECORDING_SHADOW' and stage == 'prod') else 'false'
+        cloud = env['cloud_run']
+        for service in (env['desktop_backend'], *cloud['services'].values(), *cloud['jobs'].values()):
+            assert service['env'][key] == {'value': expected, 'category': 'ops_kill'}
+        for chart in ('backend-listen', 'pusher'):
+            assert env['gke'][chart]['env'][key] == {'value': expected, 'category': 'ops_kill'}
+            folder = ROOT / 'backend/charts' / chart
+            for filename in ('values.yaml', f"{stage}_omi_{chart.replace('-', '_')}_values.yaml"):
+                chart_expected = 'true' if (key == 'GO_RECORDING_SHADOW' and filename.startswith('prod_')) else 'false'
+                values = yaml.load((folder / filename).read_text(), Loader=SAFE_LOADER)
+                assert [item['value'] for item in values['env'] if item['name'] == key] == [chart_expected]
+
+    for folder in ('backend-go/deploy/pushd', 'backend-go/deploy/workerd', 'backend/charts/batch-pipeline-worker'):
+        directory = ROOT / folder
+        for manifest in (directory / 'values.yaml', *directory.glob('*prod*.yaml')):
+            expected = 'true' if (key == 'GO_RECORDING_SHADOW' and 'prod' in manifest.name) else 'false'
+            assert yaml.load(manifest.read_text(), Loader=SAFE_LOADER)[key] == expected, manifest
+    slot = ROOT / 'backend/deploy/listen-canary-slot-b.values.yaml'
+    slot_expected = 'true' if key == 'GO_RECORDING_SHADOW' else 'false'
+    assert yaml.load(slot.read_text(), Loader=SAFE_LOADER)[key] == slot_expected

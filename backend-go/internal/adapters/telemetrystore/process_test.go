@@ -3,6 +3,7 @@ package telemetrystore_test
 import (
 	"context"
 	"errors"
+	"maps"
 	"os"
 	"slices"
 	"strings"
@@ -38,7 +39,7 @@ var (
 
 // pythonMaxSeries is max_series() for the registry copied from Python, asserted there by
 // backend/tests/unit/test_fleet_telemetry.py:55.
-const pythonMaxSeries = 8906
+const pythonMaxSeries = 9330
 
 func metricsFor(t *testing.T) (*telemetrystore.Metrics, *prometheus.Registry, rules.FleetRegistry) {
 	t.Helper()
@@ -115,6 +116,10 @@ func everySummary(r rules.FleetRegistry, record func(rules.FleetSummary, string)
 						for name := range r.Backlog.Amounts {
 							backlog.Amounts[name] = 1
 						}
+						backlog.UploadFiles = map[string]float64{}
+						for _, state := range r.Backlog.UploadFiles {
+							backlog.UploadFiles[state] = 1
+						}
 						for name := range r.Backlog.Observations {
 							backlog.Ring.Observations[name] = 1
 						}
@@ -190,6 +195,27 @@ func TestFleetBeaconAddsItsDeltasUnderRegistryLabels(t *testing.T) {
 		if value, ok := got[key]; !ok || value != want {
 			t.Errorf("%s = %v (present %v), want %v", key, value, ok, want)
 		}
+	}
+}
+
+// TestUploadFilesCountFilesPhonesAndReports: one report adds its file counts, one phone per
+// nonzero state and one report; an empty report still counts, and an absent one does not.
+func TestUploadFilesCountFilesPhonesAndReports(t *testing.T) {
+	t.Parallel()
+	metrics, reg, _ := metricsFor(t)
+	for _, files := range []map[string]float64{{"stopped_unknown": 7, "daily_retry": 0}, {"stopped_unknown": 2}, {}, nil} {
+		metrics.FleetAccepted(rules.FleetSummary{
+			Platform: "ios", BuildChannel: "stable",
+			Backlog: &rules.FleetBacklog{Amounts: map[string]float64{}, UploadFiles: files},
+		}, "older")
+	}
+	want := map[string]float64{
+		"omi_client_upload_files_reports_total,build_channel=stable,platform=ios":                      3,
+		"omi_client_upload_files_total,build_channel=stable,platform=ios,state=stopped_unknown":        9,
+		"omi_client_upload_files_phones_total,build_channel=stable,platform=ios,state=stopped_unknown": 2,
+	}
+	if got := series(t, reg, "omi_client_upload_files"); !maps.Equal(got, want) {
+		t.Fatalf("got %v, want %v", got, want)
 	}
 }
 

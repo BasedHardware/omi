@@ -7,6 +7,7 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/services/capture/capture_controller.dart';
+import 'package:omi/services/experiments/locked_uplink_park_gate.dart';
 import 'package:omi/services/capture/locked_uplink_park.dart';
 import 'package:omi/services/devices/connectors/device_connection.dart';
 import 'package:omi/services/devices/ring_protocol.dart';
@@ -16,7 +17,6 @@ import 'package:omi/services/wals/mobile_batch_vad.dart';
 import 'package:omi/services/wals/mobile_standard_batch.dart';
 import 'package:omi/services/wals/pendant_ring_custody.dart';
 import 'package:omi/services/wals/wal.dart';
-import 'package:omi/utils/reliability_experiments.dart';
 
 import '../support/capture/capture_replay_world.dart';
 import '../support/live_preview_fakes.dart';
@@ -71,7 +71,10 @@ void main() {
   late List<String> nativeCalls;
   late int publishedAtNativeEntry;
   Future<void> Function()? onPublication;
+  Future<void> Function(Wal)? onPublished;
   var nextSeq = 0;
+  late Object? Function(int attempt) nativeReply;
+  late List<Map<Object?, Object?>> nativeArgs;
 
   void emit(int count, int fill) {
     for (var i = 0; i < count; i++) {
@@ -81,7 +84,7 @@ void main() {
   }
 
   setUp(() async {
-    ReliabilityExperiments.overrideForTesting({LockedUplinkPark.experiment});
+    LockedUplinkParkGate.overrideForTesting = true;
     CaptureController.nativeParkForTesting = true;
     ListenClientState.instance.resetForTest();
     directory = await Directory.systemTemp.createTemp('locked_park_batch_');
@@ -89,22 +92,27 @@ void main() {
     published = [];
     nativeCalls = [];
     publishedAtNativeEntry = -1;
+    nativeReply = (_) => true;
+    nativeArgs = [];
     nextSeq = 0;
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(channel, (call) async {
       nativeCalls.add(call.method);
       if (call.method == 'enterLockedPark') {
         publishedAtNativeEntry = published.length;
-        return true;
+        nativeArgs.add(call.arguments as Map<Object?, Object?>);
+        return nativeReply(nativeArgs.length);
       }
       if (call.method == 'exitLockedPark') return <dynamic>[];
       return null;
     });
     onPublication = null;
+    onPublished = null;
     buffer = MobileBatchBuffer(
         directory: batchDir,
         publish: (wal) async {
           await onPublication?.call();
           published.add(wal);
+          await onPublished?.call(wal);
         });
     lane = MobileStandardBatch(
       buffer: buffer,
@@ -148,14 +156,15 @@ void main() {
     CaptureController.nativeParkForTesting = false;
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(channel, null);
     PendantRingCustody.shared.endConnection(pendant.id, 1);
-    ReliabilityExperiments.overrideForTesting(null);
+    LockedUplinkParkGate.overrideForTesting = null;
     await world.dispose();
     await lane.close();
+    await PendantRingCustody.shared.flush(); // A deferred checkpoint write would race the delete.
     ListenClientState.instance.resetForTest();
     await directory.delete(recursive: true);
   });
 
-  Future<void> parkNativelyThenUnlock({bool proofLags = false}) async {
+  Future<void> parkNativelyThenUnlock({bool proofLags = false, Duration parked = Duration.zero}) async {
     emit(20, 1); // A: before the park, into an open Standard batch file.
     await world.settle();
     expect(lane.eligible, isTrue, reason: 'batch A is open when the park starts');
@@ -180,7 +189,8 @@ void main() {
       await world.settle();
     }
     expect(world.controller.lockedUplinkParkForTesting.nativeActive, isTrue);
-    // B is captured natively. Unlock within the batch grant's two minutes.
+    // B is captured natively, with no Dart burst timer.
+    if (parked != Duration.zero) await world.elapse(parked);
     world.controller.onAppLifecycleChanged(AppLifecycleState.resumed);
     await world.settle();
     emit(20, 3); // C: after the native interval.
@@ -227,10 +237,110 @@ void main() {
     expect(nativeCalls, isEmpty);
   });
 
+  RingInfo ringAt(int read, int write) =>
+      RingInfo(readSeq: read, writeSeq: write, capacityPackets: 1000, droppedPackets: 0, packetSize: 444, ringId: 42);
+
+  Future<void> until(bool Function() done) async {
+    for (var i = 0; i < 300 && !done(); i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+      await world.settle();
+    }
+  }
+
+  /// Marks 10 and 12 bound packets that so far exist only in an open Standard batch file. The file seals
+  /// itself neither in speech nor in the park, so no proof of them can arrive before native entry seals it.
+  Future<void> lockWithProofInTheOpenBatch() async {
+    await lane.pendingInference;
+    onPublished = (wal) async {
+      // As in production: the row joins the phone index, and custody validates the file's own bytes.
+      await File('${batchDir.path}/${wal.filePath}').copy('${directory.path}/${wal.filePath}');
+      final phone = world.wal.syncs.phone;
+      await phone.addExternalWal(wal, admittedGeneration: phone.sessionGeneration);
+    };
+    emit(20, 1);
+    await world.settle();
+    _mark(pendant.id, 10, nextSeq - 10);
+    _mark(pendant.id, 12, nextSeq);
+    PendantRingCustody.shared.noteInfo(pendant.id, 1, ringAt(10, 12));
+    await world.settle();
+    expect(PendantRingCustody.shared.canHandLiveToNativePark(pendant.id), isFalse);
+    world.controller.onAppLifecycleChanged(AppLifecycleState.paused);
+    await world.elapse(LockedUplinkPark.debounce);
+  }
+
+  test('native entry seals the open batch first, because only that file proves its packets', () async {
+    await grant();
+    await lockWithProofInTheOpenBatch();
+    await until(() => world.controller.lockedUplinkParkForTesting.nativeActive);
+    expect(world.controller.lockedUplinkParkForTesting.nativeActive, isTrue);
+    expect(nativeArgs, hasLength(1), reason: 'accepted on the first attempt');
+    expect(nativeArgs.single['ringId'], 42);
+    expect(nativeArgs.single['ringEpoch'], 1);
+    expect(PendantRingCustody.shared.nativeOwnsLive(pendant.id), isTrue);
+
+    // Unlock, then lock again on the same connection.
+    world.controller.onAppLifecycleChanged(AppLifecycleState.resumed);
+    await until(() => !PendantRingCustody.shared.nativeOwnsLive(pendant.id));
+    expect(PendantRingCustody.shared.nativeOwnsLive(pendant.id), isFalse, reason: 'handed back after intake');
+    nextSeq += 5000; // packets native took
+    emit(20, 3);
+    await world.settle();
+    _mark(pendant.id, 900, nextSeq);
+    PendantRingCustody.shared.noteInfo(pendant.id, 1, ringAt(900, 900));
+    await world.settle();
+    world.controller.onAppLifecycleChanged(AppLifecycleState.paused);
+    await world.elapse(LockedUplinkPark.debounce);
+    await until(() => world.controller.lockedUplinkParkForTesting.nativeActive);
+    expect(world.controller.lockedUplinkParkForTesting.nativeActive, isTrue);
+    expect(nativeArgs, hasLength(2));
+  });
+
+  for (final failure in ['refusal', 'error']) {
+    test('a native $failure is retried after a pause, not on every live mark', () async {
+      nativeReply = (attempt) {
+        if (attempt > 1) return true;
+        if (failure == 'error') throw PlatformException(code: 'busy');
+        return false;
+      };
+      emit(20, 1);
+      await world.settle();
+      _mark(pendant.id, 10, nextSeq);
+      await world.settle();
+      world.controller.onAppLifecycleChanged(AppLifecycleState.paused);
+      await world.elapse(LockedUplinkPark.debounce);
+      await until(() => nativeArgs.isNotEmpty);
+      await world.settle();
+      for (var i = 0; i < 5; i++) {
+        await world.elapse(const Duration(seconds: 4));
+        PendantRingCustody.shared.notifyCustodyProgress(pendant.id);
+        await world.settle();
+      }
+      expect(nativeArgs, hasLength(1));
+      await world.elapse(LockedUplinkPark.nativeRetrySpacing);
+      PendantRingCustody.shared.notifyCustodyProgress(pendant.id);
+      await until(() => world.controller.lockedUplinkParkForTesting.nativeActive);
+      expect(world.controller.lockedUplinkParkForTesting.nativeActive, isTrue);
+      expect(nativeArgs, hasLength(2));
+    });
+  }
+
   test('native park entry ends the open Standard batch file; later audio never joins it', () async {
     await grant();
     await parkNativelyThenUnlock();
     expect(nativeCalls.where((c) => c == 'enterLockedPark'), hasLength(1));
+    expectNoFileSpansNative();
+  });
+
+  test('a long native park hands off the original id and resumes with a fresh listen id', () async {
+    await grant();
+    final original = world.controller.activeRecordingId;
+    final sockets = world.sockets.length;
+    await parkNativelyThenUnlock(parked: const Duration(hours: 4));
+    await world.elapse(const Duration(seconds: 2));
+    expect(nativeArgs.single['recordingSessionId'], original);
+    expect(world.sockets.length, sockets + 1);
+    expect(world.socketRecordingIds.last, isNot(original));
+    expect(world.socketRecordingIds.last, world.controller.activeRecordingId);
     expectNoFileSpansNative();
   });
 
@@ -252,5 +362,51 @@ void main() {
     final park = world.controller.lockedUplinkParkForTesting;
     expect(park.blocker, isNull);
     expect(park.parked, isTrue);
+  });
+
+  test('frames arriving during native park handoff are sealed to disk before native ownership begins', () async {
+    emit(20, 1);
+    await world.settle();
+    _mark(pendant.id, 10, nextSeq - 1);
+    await world.settle();
+
+    // Emit additional live frames into Dart right as enterLockedPark IPC runs (after the pre-seal cut).
+    nativeReply = (_) {
+      emit(10, 7);
+      return true;
+    };
+
+    world.controller.onAppLifecycleChanged(AppLifecycleState.paused);
+    await world.elapse(LockedUplinkPark.debounce);
+    await until(() => world.controller.lockedUplinkParkForTesting.nativeActive);
+    expect(world.controller.lockedUplinkParkForTesting.nativeActive, isTrue);
+    expect(PendantRingCustody.shared.nativeOwnsLive(pendant.id), isTrue);
+
+    // The frames emitted during the IPC await must already be sealed into a durable WAL file on disk.
+    final walFiles = directory.listSync().whereType<File>().where((f) => f.path.endsWith('.bin')).toList();
+    expect(walFiles.any((f) => _fills(f).contains(7)), isTrue,
+        reason: 'in-flight Dart frames must not remain unsealed in memory during native park');
+  });
+
+  test('unlocking during the post-accept seal rolls back native park cleanly', () async {
+    emit(20, 1);
+    await world.settle();
+    _mark(pendant.id, 10, nextSeq - 1);
+    await world.settle();
+
+    nativeReply = (_) {
+      emit(5, 9);
+      world.controller.onAppLifecycleChanged(AppLifecycleState.resumed);
+      return true;
+    };
+
+    world.controller.onAppLifecycleChanged(AppLifecycleState.paused);
+    await world.elapse(LockedUplinkPark.debounce);
+    await until(() => nativeCalls.contains('exitLockedPark'));
+    await world.settle();
+
+    expect(nativeCalls, containsAllInOrder(['enterLockedPark', 'exitLockedPark']));
+    expect(world.controller.lockedUplinkParkForTesting.nativeActive, isFalse);
+    expect(PendantRingCustody.shared.nativeOwnsLive(pendant.id), isFalse);
   });
 }

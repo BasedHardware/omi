@@ -2,10 +2,12 @@
 the previous outline prompt, cache request and cache lookup."""
 
 from datetime import datetime, timedelta, timezone
+from unittest.mock import AsyncMock
 
 import pytest
 
 from config import llm_spend
+from tests.unit.test_conversations_v3_claim_growth import strict  # noqa: F401
 from utils.conversations.v3 import models, outline, outline_reuse, service
 
 T0 = datetime(2026, 12, 6, 3, tzinfo=timezone.utc)
@@ -242,7 +244,7 @@ class Evidence:
         return {}
 
 
-async def by_lines(monkeypatch, cached, stretch, derived, ownership=None):
+async def by_lines(monkeypatch, cached, stretch, derived, ownership=None, *, token='t', custom_timing=False):
     async def derive(uid, key, token, group, messages, fingerprint, report, **kw):
         derived.append(kw.get('save_extra')(ENTRIES) if kw.get('save_extra') else None)
         return ENTRIES, {}
@@ -256,7 +258,8 @@ async def by_lines(monkeypatch, cached, stretch, derived, ownership=None):
     async def pin(uid, groups):
         return None
 
-    monkeypatch.setattr(service, '_derive_outline', derive)
+    if derived is not None:
+        monkeypatch.setattr(service, '_derive_outline', derive)
     monkeypatch.setattr(service, '_renew_lease', renew)
     monkeypatch.setattr(service.capture_timezone, 'outline_timezone', no_tz)
     monkeypatch.setattr(service.owner_language, 'pin', pin)
@@ -267,7 +270,7 @@ async def by_lines(monkeypatch, cached, stretch, derived, ownership=None):
     outlines, cache = await service._outlines_by_lines(
         'u',
         'builder',
-        't',
+        token,
         [stretch],
         cached,
         report,
@@ -275,7 +278,7 @@ async def by_lines(monkeypatch, cached, stretch, derived, ownership=None):
         silence_seconds=300,
         silence_gap=outline.SILENCE,
         cohesion=False,
-        custom_timing=False,
+        custom_timing=custom_timing,
         on_open=True,
         unlocked_page=None,
         retry_failed_outlines=False,
@@ -307,8 +310,9 @@ async def test_repeated_settled_passes_keep_only_the_paid_baseline(monkeypatch, 
 
     outlines, cache, report = await by_lines(monkeypatch, cache, group(12), derived, owners)
     assert outlines[0][0]['title'] == 'a'
-    assert len(derived) == (0 if has_paid else 1)
-    assert cache[0]['c_lines'] == (8 if has_paid else 12)
+    # The new speech starts a card after the finished one, so the paid baseline is not stretched over it.
+    assert len(derived) == 1
+    assert cache[0]['c_lines'] == 12
 
 
 @pytest.mark.asyncio
@@ -338,3 +342,43 @@ async def test_a_paid_outline_saves_its_lines_key_and_growth_baseline(monkeypatc
     outlines, cache, report = await by_lines(monkeypatch, [], group(5), derived)
     assert derived[0]['lines_key'] == cache[0]['lines_key']
     assert (derived[0]['c_key'], derived[0]['c_lines'], derived[0]['c_prompt']) == ('k1', 5, prompt_of(group(5)))
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('guard', [True, False])
+async def test_finish_rechecks_growth_cached_while_open(monkeypatch, guard):
+    monkeypatch.setenv('CONVERSATIONS_V3_OUTLINE_TAIL_BLEED_GUARD', 'on' if guard else 'off')
+    derived = []
+    paid = [{'fingerprint': 'old', 'lines_key': 'old', **paid_row(10, prompt=prompt_of(group(10)))}]
+    _, grown, _ = await by_lines(monkeypatch, paid, group(15), derived)
+    assert not derived and grown[0]['c_lines'] == 10
+    finished = dict(group(15), locked=True, finished=True)
+    _, fresh, _ = await by_lines(monkeypatch, grown, finished, derived)
+    assert fresh[0]['c_lines'] == (15 if guard else 10)
+    await by_lines(monkeypatch, fresh, finished, derived)
+    assert len(derived) == int(guard)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('failure', ['bad json', ''], ids=['malformed', 'stream_timeout'])
+@pytest.mark.parametrize('custom_timing', [False, True])
+async def test_failed_finish_refresh_keeps_paid_outline_and_bounds_calls(strict, monkeypatch, failure, custom_timing):
+    monkeypatch.setenv('CONVERSATIONS_V3_OUTLINE_TAIL_BLEED_GUARD', 'on')
+    strict.rows[('users', 'u', 'conversations', 'r1')] = {'id': 'r1'}
+    provider = AsyncMock(side_effect=[failure, failure])
+    monkeypatch.setattr(service, 'leased_work', provider)
+    paid = [{'fingerprint': 'old', 'lines_key': 'old', **paid_row(10, prompt=prompt_of(group(10)))}]
+    _, grown, _ = await by_lines(monkeypatch, paid, group(15), None, custom_timing=custom_timing)
+    assert grown[-1]['c_lines'] == 10
+    assert ('preview_key' in grown[-1]) is custom_timing
+    finished = dict(group(15), finished=True, locked=not custom_timing)
+    cache = grown
+    for expected_calls in (1, 2, 2, 2, 2):
+        token = service.leases.acquire('u', 'builder')
+        outlines, cache, _ = await by_lines(
+            monkeypatch, cache, finished, None, token=token, custom_timing=custom_timing
+        )
+        service.leases.release('u', 'builder', token)
+        assert outlines == [ENTRIES]
+        assert cache == grown
+        assert provider.await_count == expected_calls

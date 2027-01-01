@@ -25,6 +25,8 @@ func policy(effect apix.Effect, maxBody int64) apix.Policy {
 // with Python's method and pattern byte for byte.
 func (s *Service) Routes() []apix.Route {
 	read := policy(apix.EffectPureRead, apix.BodyNone)
+	page := read
+	page.Headers = []string{"X-App-Platform", "X-App-Version"}
 	body := policy(apix.EffectMutation, MaxBodyBytes)
 	bodylessWrite := policy(apix.EffectMutation, apix.BodyNone)
 	return []apix.Route{
@@ -41,7 +43,7 @@ func (s *Service) Routes() []apix.Route {
 			Handle: apix.Typed(decodeDelete, s.remove, encodeDeleted)},
 		{Method: "POST", Pattern: "/v1/folders/reorder", Policy: body,
 			Handle: apix.Typed(decodeReorder, s.reorder, encodeOK)},
-		{Method: "GET", Pattern: "/v1/folders/{folder_id}/conversations", Policy: read,
+		{Method: "GET", Pattern: "/v1/folders/{folder_id}/conversations", Policy: page,
 			Handle: apix.Typed(decodePage, s.conversations, encodeViews)},
 		{Method: "PATCH", Pattern: "/v1/conversations/{conversation_id}/folder", Policy: body,
 			Handle: apix.Typed(decodeMove, s.move, encodeMoved)},

@@ -35,9 +35,9 @@ func TestRecordedTaps(t *testing.T) {
 			for i, row := range c {
 				rows[i] = of[map[string]any](t, row)
 			}
-			got, err = EncodeList(rows)
+			got, err = EncodeList(rows, nil)
 		case map[string]any:
-			got, err = Encode(c)
+			got, err = Encode(c, nil)
 		default:
 			t.Fatalf("%s: response_content is %T", tap.Case, content)
 		}

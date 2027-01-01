@@ -63,6 +63,8 @@ def case_files(directory: Path) -> list[Path]:
 def load_case(path: Path, unit: str) -> dict:
     case = json.loads(path.read_text(encoding='utf-8'))
     problems = []
+    if case.get('expect_go') is not None:
+        problems.append('expect_go cannot replace a Python outcome')
     if case.get('schema') != CASE_SCHEMA:
         problems.append(f'schema must be {CASE_SCHEMA!r}')
     if case.get('unit') != unit:

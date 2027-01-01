@@ -807,6 +807,19 @@ final class APIClientRoutingTests: XCTestCase {
 
   // -- Goals: manual URL path (PATCH → Python) --
 
+  func testGoalContextIncludesEndedGoalsWithoutPopulatingActiveCache() async throws {
+    URLCapture.setResponse(statusCode: 200, body: Data("[]".utf8))
+    let client = await makeTestClient()
+    _ = try await client.getGoalsIncludingEnded()
+    _ = try await client.getGoals()
+
+    let requests = URLCapture.capturedRequests
+    XCTAssertEqual(requests.map(\.method), ["GET", "GET"])
+    XCTAssertEqual(requests.map(\.url.path), ["/v1/goals/all", "/v1/goals/all"])
+    XCTAssertEqual(requests.first?.url.query, "include_ended=true")
+    XCTAssertNil(requests.last?.url.query)
+  }
+
   func testUpdateGoalProgressRoutesToPython() async {
     let client = await makeTestClient()
     _ = try? await client.updateGoalProgress(goalId: "g1", currentValue: 42.0) as Goal

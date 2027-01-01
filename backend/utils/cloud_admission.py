@@ -7,10 +7,15 @@ from enum import Enum, auto
 class FundingReason(Enum):
     PAID = auto()
     TRIAL = auto()
+    PAID_RENEWAL_GRACE = auto()
     ONE_TIME_DECLINED_TRIAL_GRACE = auto()
+    FIRST_PAIRING_WINDOW = auto()
     BYOK = auto()
     SUPPORT_CREDIT = auto()
     EXPLICIT_USER_CLICK = auto()  # Reserved. No producer.
+
+
+FIRST_PAIRING_WINDOW_SECONDS = 7 * 86400
 
 
 class RefuseReason(Enum):
@@ -39,14 +44,21 @@ class Grace:
         return self.consumed_at is None and self.started_at <= now < self.expires_at
 
 
+def first_pairing_window_live(first_paired_at: int | None, now: float) -> bool:
+    """One window per account, fixed by its first pendant pairing. No recorded pairing means no window."""
+    return first_paired_at is not None and first_paired_at <= now < first_paired_at + FIRST_PAIRING_WINDOW_SECONDS
+
+
 @dataclass(frozen=True)
 class Facts:
     now: float
     byok: bool = False
     active: bool = True
     paid: bool = False
+    paid_renewal_grace: bool = False
     trialing: bool = False
     grace: Grace | None = None
+    first_paired_at: int | None = None
     support_seconds: int = 0
     unavailable: bool = False
     invalid_usage: bool = False
@@ -73,6 +85,10 @@ def admit_cloud(facts: Facts) -> AdmitCloud | RefuseKeepOnDevice:
         return RefuseKeepOnDevice(RefuseReason.INACTIVE)
     if facts.paid:
         return AdmitCloud(FundingReason.TRIAL if facts.trialing else FundingReason.PAID)
+    if facts.paid_renewal_grace:
+        return AdmitCloud(FundingReason.PAID_RENEWAL_GRACE)
+    if first_pairing_window_live(facts.first_paired_at, facts.now):
+        return AdmitCloud(FundingReason.FIRST_PAIRING_WINDOW)
     grace = facts.grace
     if grace and grace.live(facts.now):
         return AdmitCloud(FundingReason.ONE_TIME_DECLINED_TRIAL_GRACE)

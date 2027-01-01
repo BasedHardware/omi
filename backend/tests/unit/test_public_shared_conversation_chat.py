@@ -34,6 +34,7 @@ from utils.llm.gateway_client import (
     PublicSharedConversationChatGatewayUnavailable,
     invoke_public_shared_conversation_chat_gateway,
 )
+from utils.conversations.media_disclosure import CardUnreadable
 from utils.conversations.shared_chat import (
     PublicSharedChatRateLimited,
     PublicSharedChatRateLimiterUnavailable,
@@ -408,10 +409,35 @@ def test_public_conversation_read_uses_a_field_mask_and_returns_only_bounded_saf
     firestore.get_all.assert_called_once()
     assert firestore.get_all.call_args.kwargs['field_paths'] == [
         'visibility',
+        'recording',
         'deleted',
         'is_locked',
         'pre_pairing_quarantined',
         'home_hidden_reason',
+        'capture_time_trust',
+        'v3_derived',
+        'manual_end',
+        'client_device_id',
+        'device_key',
+        'capture_device_key',
+        'started_at',
+        'finished_at',
+        'early_recording_opened',
+        'v3_recording_ids',
+        'started_at',
+        'finished_at',
+        'claims',
+        'deleted_spans',
+        'send_blocked_spans',
+        'v3_audio_erased',
+        'v3_audio_purge_pending',
+        'v3_derived',
+        'record_lane_owner',
+        'sync_content_revision',
+        'sync_live_target',
+        'sync_merged_from',
+        'external_data.merge_metadata',
+        'merge_target_job_id',
         'transcript_segments_compressed',
         'transcript_segments',
         'has_transcript_corrections',
@@ -885,6 +911,7 @@ async def test_route_rejects_streamed_oversized_body_without_content_length_befo
     [
         (SharedConversationUnavailable(), 404),
         (ConnectionError('firestore unavailable'), 503),
+        (CardUnreadable(), 503),
     ],
 )
 def test_route_maps_indistinguishable_visibility_and_backend_faults(monkeypatch, conversation_error, expected_status):

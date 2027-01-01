@@ -117,7 +117,7 @@ func (q *request) parse(in apix.Input) *apix.Error {
 	case "report", "lifecycle":
 		return q.memory(in)
 	case "bundle":
-		return q.device(in.Body)
+		return q.device(in)
 	case "chunk":
 		return q.chunkInput(in.Body)
 	case "channel":

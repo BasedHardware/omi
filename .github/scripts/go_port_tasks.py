@@ -23,6 +23,34 @@ GO_CHECK_PATHS = (
     "backend-go/docs/port-map.yaml",
 )
 GO_CHECK_PREFIXES = ("backend-go/",)
+# Files outside backend-go that the Go tests read. Mapped Python files are in the
+# port map. backend-go/scripts/test_go_test_cache.py keeps this equal to what they read.
+GO_TEST_INPUTS = (
+    "backend/config/plan_catalog.json",
+    "backend/database/cells/migrations/0001_cells.sql",
+    "backend/database/cells/migrations/0002_write_fence.sql",
+    "backend/database/directory/migrations/0001_directory.sql",
+    "backend/route_policy_manifest.yaml",
+    "backend/telemetry/fleet_registry.json",
+    "backend/telemetry/fleet_schema.json",
+    "backend/templates/auth_callback.html",
+    "backend/templates/auth_link_expired.html",
+    "backend/testing/batch_replay/corpus/S/s01-three-units.json",
+    "backend/testing/batch_replay/fixtures/public-libri-v1.json",
+    "backend/tests/fixtures/firestore_database_binding.json",
+    "backend/tests/fixtures/go_old_upload_row.json",
+    "backend/tests/fixtures/go_unit_evidence.json",
+    "backend/tests/fixtures/go_v3_upload_rows.json",
+    "backend/tests/fixtures/history_gate_cases.json",
+    "backend/tests/fixtures/language_text_rules.json",
+    "backend/tests/fixtures/record_admission_redrive.json",
+    "backend/tests/integration/shared-read-rule-cases.json",
+    "backend/utils/stt/assets/silero_vad.onnx",
+    "contracts/parity/day_keys.json",
+    "contracts/parity/task_due_buckets.json",
+    "contracts/parity/wire_action_item.json",
+    "contracts/recording_routes.json",
+)
 
 
 # Use the replay oracle's reviewed normalization for volatile fixture document IDs.
@@ -75,9 +103,15 @@ def needs_go_check(paths, families):
     return any(
         path in mapped_paths
         or path in GO_CHECK_PATHS
+        or path in GO_TEST_INPUTS
         or path.startswith(GO_CHECK_PREFIXES)
         for path in paths
     )
+
+
+def needs_uncached_go_tests(paths, families):
+    """Whether an in-scope change lies outside backend-go, where the go command tracks no test input."""
+    return any(not path.startswith(GO_CHECK_PREFIXES) and needs_go_check({path}, families) for path in paths)
 
 
 def matching_families(families, paths):
@@ -319,6 +353,7 @@ def main():
     parser.add_argument("--changed-files", type=int, help="Expected file count from the GitHub PR metadata")
     parser.add_argument("--oracle-report", action="append", help="Replay JSON report; repeat for each corpus")
     parser.add_argument("--scope-only", action="store_true", help="Print true if the input paths need Go checks")
+    parser.add_argument("--uncached-only", action="store_true", help="Print true if cached Go test results must not be used")
     parser.add_argument("--mapped-only", action="store_true", help="Print matching port-map families and paths")
     parser.add_argument("--parent-sha", help="Full first-parent SHA")
     parser.add_argument("--parent-report", action="append", help="First-parent report; repeat for each corpus")
@@ -337,6 +372,9 @@ def main():
         paths = changed_paths(json.load(sys.stdin), args.changed_files)
         if args.scope_only:
             print("true" if needs_go_check(paths, families) else "false")
+            return
+        if args.uncached_only:
+            print("true" if needs_uncached_go_tests(paths, families) else "false")
             return
         if args.mapped_only:
             print(json.dumps(matching_families(families, paths), separators=(",", ":")))

@@ -25,6 +25,37 @@ Future<void> pumpPage(WidgetTester tester, UserProvider provider) {
 }
 
 void main() {
+  testWidgets('a slow cloud audio write stays visibly pending after leaving and returning', (tester) async {
+    final posted = Completer<bool>();
+    final writes = <bool>[];
+    final provider = UserProvider(
+      privateCloudSyncFetcher: () async => writes.isEmpty,
+      privateCloudSyncSetter: (value) {
+        writes.add(value);
+        return posted.future;
+      },
+    );
+    addTearDown(provider.dispose);
+    await pumpPage(tester, provider);
+    await tester.pumpAndSettle();
+    final toggle = find.byType(OmiSwitch);
+    await tester.tap(toggle);
+    await tester.pumpAndSettle();
+    expect(find.text('Saving…'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await pumpPage(tester, provider);
+    await tester.pumpAndSettle();
+    expect(find.text('Saving…'), findsOneWidget);
+    expect(tester.widget<OmiSwitch>(toggle).value, isFalse);
+    await tester.tap(toggle, warnIfMissed: false);
+    await tester.pump();
+    expect(writes, [false]);
+    posted.complete(true);
+    await tester.pumpAndSettle();
+    expect(find.text('Saving…'), findsNothing);
+    expect(tester.widget<OmiSwitch>(toggle).value, isFalse);
+  });
+
   testWidgets('shows retry instead of an assumed setting when a first read fails', (tester) async {
     final read = Completer<bool?>();
     var readCount = 0;

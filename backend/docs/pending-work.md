@@ -217,7 +217,9 @@ user does not have to press Retry. The default-on kill switch
   (another pass took it) and `capped_global` (the pass stops) leave it due.
 - **Run.** At most 6 claims run per pass, 3 at a time. Each runs through
   `pending_work.run_claimed_retry` with `first_party_only=True` (Omi notes only,
-  no apps) under the 165 s reprocess budget. The runner re-checks
+  no apps) and `automatic=True` under the 165 s reprocess budget. Nobody asked for
+  this run, so a conversation that ended over 3 days ago gets no new tasks from it;
+  a user's own Retry still creates them. The runner re-checks
   `owns_live_claim` before paid work. The summary retry is LLM-only and never
   requests transcription.
 - **Caps.** Each input (finalization generation plus transcript content) gets one

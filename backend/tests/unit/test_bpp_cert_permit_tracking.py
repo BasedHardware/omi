@@ -419,11 +419,18 @@ def test_model_postprocess_work_is_never_marked_as_a_non_provider_tail():
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
         and any('no_provider_call' in ast.unparse(d) for d in node.decorator_list)
     ]
-    assert set(marked) | set(decorated) == {'_run_auto_sync', '_run_webhook'}
+    assert set(marked) | set(decorated) == {'_run_auto_sync', '_run_webhook', '_wake_agents'}
     submitted = {
         ast.unparse(node.args[1])
         for node in ast.walk(tree)
         if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == 'submit_with_context'
+    }
+    # This helper takes the work first and hands it to submit_with_context under its parameter name.
+    assert 'effect' in submitted
+    submitted |= {
+        ast.unparse(node.args[0])
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == 'submit_when_permanent'
     }
     for model_work in ('update_goal_progress', 'save_structured_vector', '_save_action_items'):
         assert model_work in submitted, f'{model_work} is still submitted unmarked, so it keeps the hold'
@@ -595,6 +602,10 @@ def test_dev_webhook_privacy_refusal_never_retries_dlqs_or_records_failure(monke
     class FakeBreaker:
         def __init__(self):
             self.failures = 0
+            self.released = 0
+
+        def release_unused_probe(self):
+            self.released += 1
 
         def allow_request(self):
             return True
@@ -639,6 +650,7 @@ def test_dev_webhook_privacy_refusal_never_retries_dlqs_or_records_failure(monke
     asyncio.run(webhooks.conversation_created_webhook('u1', MagicMock(id='c1', is_locked=False, client_platform=None)))
     assert len(post_attempts) == 1
     assert dlq_calls == []
+    assert breaker.released == 1
     assert failure_calls == [] and breaker.failures == 0, 'privacy refusal must not penalize webhook health'
 
 

@@ -28,7 +28,7 @@ except ImportError:
     OmegaConf = None
     open_dict = None
 
-from config.batch_pipeline_providers import provider_config
+from config.batch_pipeline_providers import phrase_canary_expired, provider_config
 from config.batch_pipeline_empty_asr import safety_net_enabled
 from utils.batch_pipeline.word_validation import validate_words
 from diarizer import asr_spend
@@ -45,7 +45,6 @@ from diarizer.batch_pipeline import (
 from diarizer.batch_pipeline_context import capture_stream
 from diarizer.batch_pipeline_flight import (
     VAD_SEGMENTATION_KEY,
-    FlightPyannote,
     VadSegmentationReuse,
     diarization_payload,
     install_shared_trunk,
@@ -196,7 +195,8 @@ class ParakeetWords:
         ids = self._biasing_ids(samples, biasing)
         bound = self.boost[1].bound(ids) if self.boost is not None else nullcontext()
         # NeMo accepts float32 16kHz arrays: no file write, read or second decode.
-        with asr_spend.measure(torch, self.model, len(samples)) as outcomes, bound:
+        audio_seconds = sum(len(row) for row in samples) / SAMPLE_RATE
+        with asr_spend.measure(torch, self.model, len(samples), audio_seconds=audio_seconds) as outcomes, bound:
             if before_launch is not None:
                 before_launch()
             hypotheses = self.model.transcribe(
@@ -233,6 +233,8 @@ class ParakeetWords:
         if self.model.decoding.decoding.decoding_computer is not proxy:
             # A decoding rebuild dropped the proxy and the reserved multi-model.
             raise RuntimeError(phrase_boost.POLICY_VIOLATED)
+        if phrase_canary_expired():
+            biasing = None  # The cache can still hold entries after admission shuts.
         if biasing is not None and len(biasing) != len(samples):
             logger.warning('event=batch_asr_phrase_boost_cardinality samples=%d biasing=%d', len(samples), len(biasing))
             biasing = None
@@ -518,6 +520,7 @@ def create_local_worker(
     vad_model,
     parakeet_model,
     pyannote_model,
+    cohere_words=None,
     live_words=None,
     single_speaker=None,
     on_failure=None,
@@ -532,28 +535,26 @@ def create_local_worker(
     config = provider_config()
     if config.pool_kind != 'dedicated_batch':
         raise ValueError('local model chain requires the dedicated batch GPU pool')
-    boost = arm_parakeet_decoding(parakeet_model, config)
-    if config.kernel_fastpath and config.asr_cuda_graphs:
-        # After phrase boosting reserved its multi-model, before any capture.
-        reserve_tdt_graph(parakeet_model, rows=config.batch_size)
-    words = ParakeetWords(parakeet_model, cuda_graphs=config.asr_cuda_graphs, boost=boost)
-    # Only an armed decoder asks /authorize-compute for vocabularies (SCA-9157 PR 2);
-    # off, the client sends no header and the server reads nothing.
-    set_vocabulary_sink(words.vocabularies.offer if words.vocabularies is not None else None)
-    flight = (
-        FlightPyannote.create(pyannote_model, vad_model, budget_seconds=config.flight_batch_seconds)
-        if config.flight_batching
-        else None
-    )
-    if flight is None and config.shared_embedding_trunk:
+    if config.words == 'cohere2':
+        if cohere_words is None or parakeet_model is not None or config.parakeet_phrase_boosting:
+            raise ValueError('Cohere requires a dedicated worker without Parakeet or phrase boosting')
+        providers: dict[str, Any] = {'cohere2': cohere_words}
+        recover_words = None
+        set_vocabulary_sink(None)
+    else:
+        boost = arm_parakeet_decoding(parakeet_model, config)
+        if config.kernel_fastpath and config.asr_cuda_graphs:
+            # After phrase boosting reserved its multi-model, before any capture.
+            reserve_tdt_graph(parakeet_model, rows=config.batch_size)
+        words = ParakeetWords(parakeet_model, cuda_graphs=config.asr_cuda_graphs, boost=boost)
+        # Only an armed decoder asks /authorize-compute for vocabularies (SCA-9157 PR 2);
+        # off, the client sends no header and the server reads nothing.
+        set_vocabulary_sink(words.vocabularies.offer if words.vocabularies is not None else None)
+        providers = {'parakeet': words}
+        recover_words = words.recover_empty
+    if config.shared_embedding_trunk:
         install_shared_trunk(pyannote_model, fastpath=config.kernel_fastpath)
-    # Flight batching shares segmentation its own way; the serial chain hands
-    # VAD's raw scores to full-unit diarization instead of a second forward.
-    reuse = (
-        VadSegmentationReuse.install(pyannote_model, vad_model)
-        if flight is None and config.vad_segmentation_reuse
-        else None
-    )
+    reuse = VadSegmentationReuse.install(pyannote_model, vad_model) if config.vad_segmentation_reuse else None
     # Resolve dynamically: run_process binds its private registry after loading.
     staged = StagedAudio(fetch_audio, timings_of=lambda: worker.timings)
 
@@ -564,8 +565,8 @@ def create_local_worker(
     worker = PipelineWorker(
         decode=staged.decode,
         vad=PyannoteVAD(vad_model, segmentation_reuse=reuse),
-        words_providers={'parakeet': words},
-        recover_words=words.recover_empty,
+        words_providers=providers,
+        recover_words=recover_words,
         diarizers={
             'pyannote': PyannoteDiarizer(pyannote_model, timings_of=lambda: worker.timings, segmentation_reuse=reuse)
         },
@@ -574,7 +575,6 @@ def create_local_worker(
         live_words=live_words,
         single_speaker=single_speaker,
         on_failure=on_failure,
-        flight_models=flight,
         stream_of=staged.stream,
         language_of=staged.language,
     )

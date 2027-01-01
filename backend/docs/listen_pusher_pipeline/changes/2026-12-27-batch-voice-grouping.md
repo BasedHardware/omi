@@ -1,0 +1,7 @@
+# Keep distinct batch voices apart across uploads
+
+[PR #31154](https://github.com/BasedHardware/omi/pull/31154) changes how the [speaker resolver](../speakers.md) groups acoustic evidence before naming a voice. Joining different people propagates the same name across both uploads. Version 3 lowers the maximum cross-upload cosine distance from 0.60 to 0.45. The final naming threshold remains 0.50. Live matching, surplus merging, manual labels, retention and learning are unchanged. Go projects each piece locally. The shared resolver owns this cross-upload decision.
+
+The paired replay on 17 held-out public AMI meetings found about 8% fewer wrong names (11,864 to 10,883 words). More fragments can remain unnamed. Abstentions increased by 861 words. Correct owner words fell by 41 and correct taught-person words rose by 161. Three of four measures remain below 90%. Owner precision and recall reached 83.77% and 91.22%, taught-person precision and recall 87.64% and 78.16%. The five public LibriSpeech cases retained their pooled scores. See the [cross-upload tests](../../../tests/unit/test_batch_conversation_speakers.py) and the paired results in the PR.
+
+The change applies when the backend release serves, wherever batch grouping is enabled. No new flag or traffic increase. Compare equal windows around first traffic for wrong-name corrections, abstention share, speaker latency and fragmentation. Report missing telemetry explicitly. On harm, revert the policy change through the merge queue and Release. No data migration or backfill.

@@ -1,0 +1,142 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-01-02T03:04:05Z",
+    "firestore": {
+      "users/uid-test-left": {
+        "fields": {
+          "meeting_note_screenshots_enabled": {
+            "booleanValue": true
+          },
+          "name": {
+            "stringValue": "left"
+          }
+        }
+      },
+      "users/uid-test-right": {
+        "fields": {
+          "meeting_note_screenshots_enabled": {
+            "booleanValue": true
+          },
+          "name": {
+            "stringValue": "right"
+          }
+        }
+      },
+      "users/uid-test-w1": {
+        "fields": {
+          "name": {
+            "stringValue": "Owner"
+          },
+          "time_zone": {
+            "stringValue": "Europe/Berlin"
+          }
+        }
+      },
+      "users/uid-test-w1/screen_activity/1": {
+        "fields": {
+          "appName": {
+            "stringValue": "Notes"
+          },
+          "timestamp": {
+            "stringValue": "2026-01-01 10:01:00.000"
+          },
+          "windowTitle": {
+            "stringValue": "Window 1"
+          }
+        }
+      },
+      "users/uid-test-w1/screen_activity/2": {
+        "fields": {
+          "appName": {
+            "stringValue": "Mail"
+          },
+          "timestamp": {
+            "stringValue": "2026-01-01 10:02:00.000"
+          },
+          "windowTitle": {
+            "stringValue": "Window 2"
+          }
+        }
+      },
+      "users/uid-test-w1/screen_activity/3": {
+        "fields": {
+          "appName": {
+            "stringValue": "Notes"
+          },
+          "timestamp": {
+            "stringValue": "2026-01-01 10:03:00.000"
+          },
+          "windowTitle": {
+            "stringValue": "Window 3"
+          }
+        }
+      }
+    },
+    "id_seed": 7,
+    "providers": [],
+    "redis": {}
+  },
+  "id": "wave9-tsp-activity-list",
+  "normalize": [
+    "server-timestamp-in-window"
+  ],
+  "python": {
+    "commit": "7fea2a650a9eb96daeb398bffd43cc82e1911d87",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "wave9-tsp-activity.list"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": [
+      {
+        "appName": "Notes",
+        "id": "1",
+        "timestamp": "2026-01-01 10:01:00.000",
+        "windowTitle": "Window 1"
+      },
+      {
+        "appName": "Notes",
+        "id": "3",
+        "timestamp": "2026-01-01 10:03:00.000",
+        "windowTitle": "Window 3"
+      }
+    ],
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 5,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 200
+  },
+  "unit": "wave9-tsp-activity",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-w1"
+      ]
+    ],
+    "method": "GET",
+    "path": "/v1/screen-activity",
+    "query": [
+      [
+        "date",
+        "2026-01-01"
+      ],
+      [
+        "app_filter",
+        "Notes"
+      ]
+    ]
+  }
+}

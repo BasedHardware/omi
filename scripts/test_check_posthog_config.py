@@ -83,6 +83,16 @@ class CheckPostHogConfig(unittest.TestCase):
         doc = json.loads((check.ROOT / check.SOURCE).read_text())
         self.assertEqual(check.effective(doc, 'Diagnostics Opened')[0], 100)
 
+    def test_onboarding_store_funnel_has_full_coverage(self):
+        doc = json.loads((check.ROOT / check.SOURCE).read_text())
+        reader = 'contracts/analytics/consumers/onboarding-activation-funnel.sql'
+        query = (check.ROOT / reader).read_text()
+        for name in ('Onboarding Waiting Room', 'Onboarding Device Choice', 'Onboarding Order Shown', 'Omi Shop Opened'):
+            with self.subTest(event=name):
+                self.assertEqual(check.effective(doc, name)[0], 100)
+                self.assertIn(reader, doc['events'][name]['reader'])
+                self.assertIn(f"'{name}'", query)
+
     def test_home_discovery_actions_have_the_same_coverage_as_assignment(self):
         doc = json.loads((check.ROOT / check.SOURCE).read_text())
         self.assertEqual(check.effective(doc, '$feature_flag_called')[0], 100)
@@ -101,6 +111,17 @@ class CheckPostHogConfig(unittest.TestCase):
         doc = passing()
         doc['functions'][1]['randomSampling'] = 'false'
         self.assertOneError(doc, 'wedge: randomSampling must be a boolean')
+
+    def test_private_count_must_be_a_group_average(self):
+        doc = passing()
+        doc['measured'] = {'private_counts': {'averages': [100, 5000]}}
+        doc['events']['Memory Created']['est_events_per_day'] = 100
+        self.assertEqual(errors(doc), [])  # Device Connected keeps its own technical count
+        doc['events']['Memory Created']['est_events_per_day'] = 1000
+        self.assertOneError(doc, 'Memory Created: est_events_per_day would publish a company metric')
+        doc['events']['Memory Created']['est_events_per_day'] = 5000
+        doc['events']['Billing Subscription Started'] = {'est_events_per_day': 7, 'identified': True}
+        self.assertOneError(doc, 'use the group average 100, or 5000')
 
     def test_negative_estimate(self):
         doc = passing()

@@ -3,6 +3,7 @@
 import { useState } from 'react';
 import * as Dialog from '@radix-ui/react-dialog';
 import { Sparkles, X } from 'lucide-react';
+import { useRequestOwner } from '@/hooks/useRequestOwner';
 import { useGoalDetail } from '@/hooks/useGoalDetail';
 import { formatMetricValue, historyDelta, progressLabel } from '@/lib/goals';
 import type { UpdateGoalParams } from '@/lib/api';
@@ -17,6 +18,7 @@ interface GoalDetailSheetProps {
 
 export function GoalDetailSheet({ goal, onClose, onSave }: GoalDetailSheetProps) {
   const detail = useGoalDetail(goal?.id ?? null);
+  const claimSave = useRequestOwner(goal?.id);
   const [title, setTitle] = useState('');
   const [target, setTarget] = useState('');
   const [unit, setUnit] = useState('');
@@ -64,6 +66,7 @@ export function GoalDetailSheet({ goal, onClose, onSave }: GoalDetailSheetProps)
 
   const save = async () => {
     if (!canSave) return;
+    const isCurrent = claimSave();
     setSaving(true);
     setSaveError(null);
 
@@ -73,19 +76,11 @@ export function GoalDetailSheet({ goal, onClose, onSave }: GoalDetailSheetProps)
     if (targetChanged) updates.target_value = targetValue;
     if (unit.trim() !== (goal.unit ?? '')) updates.unit = unit.trim() || null;
 
-    try {
-      const success = await onSave(goal.id, updates);
-      if (!success) {
-        setSaveError('Could not save this goal. Please try again.');
-        setSaving(false);
-        return;
-      }
-      setSaving(false);
-      close();
-    } catch {
-      setSaveError('Could not save this goal. Please try again.');
-      setSaving(false);
-    }
+    const success = await onSave(goal.id, updates).catch(() => false);
+    if (!isCurrent()) return;
+    setSaving(false);
+    if (success) close();
+    else setSaveError('Could not save this goal. Please try again.');
   };
 
   const delta = historyDelta(detail.history);

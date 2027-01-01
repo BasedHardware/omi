@@ -1,0 +1,9 @@
+[
+{"mode":"disabled","representation":"pcm16","sha256":"d61aec89ca939824d9914d25d41bfb65a8230faaa7b6d57df3107faae738eb82","size":32000,"stored":32000},
+{"mode":"ineligible","representation":"pcm16","sha256":"3327c0a6bc4e41963127fd95cd821a281f2eb881d3a7fa134ffbdbf9c102c448","size":31998,"stored":31998},
+{"mode":"busy","representation":"pcm16","sha256":"d61aec89ca939824d9914d25d41bfb65a8230faaa7b6d57df3107faae738eb82","size":32000,"stored":32000},
+{"mode":"encoder_error","representation":"pcm16","sha256":"d61aec89ca939824d9914d25d41bfb65a8230faaa7b6d57df3107faae738eb82","size":32000,"stored":32000},
+{"mode":"deadline","representation":"pcm16","sha256":"d61aec89ca939824d9914d25d41bfb65a8230faaa7b6d57df3107faae738eb82","size":32000,"stored":32000},
+{"mode":"flac","representation":"flac","sha256":"66f97cd947187f570b31f0604030c06491b702a741d8c5ae7f255f63d4f65d7b","size":32000,"stored":8950},
+{"mode":"not_smaller","representation":"pcm16","sha256":"3ab1158d568405a1ed83df888775b7a29f6583049b76405cae36c416a746302d","size":32000,"stored":32000}
+]

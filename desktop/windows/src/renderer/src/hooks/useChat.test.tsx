@@ -102,8 +102,10 @@ import {
   addAttachments,
   awaitUploadsSettled,
   clearAttachments,
-  getPendingAttachments
+  getPendingAttachments,
+  removeAttachment
 } from '../lib/chatAttachments'
+import { onToast } from '../lib/toast'
 import type { FileChat } from '../lib/omiApi.generated'
 import type { PickedChatFile } from '../../../shared/types'
 
@@ -764,6 +766,54 @@ describe('useChat — C5 abort on reset (agent-task path)', () => {
 })
 
 describe('useChat — recordVoiceTurn (native hub turn → one timeline, no LLM/TTS)', () => {
+  it.each(['thread', 'app'])(
+    'merges a late %s page without duplicating a live reply',
+    async (scope) => {
+      const page = Promise.withResolvers<unknown[]>()
+      sessionMocks.getMessages.mockReturnValueOnce(page.promise)
+      const { result } = renderHook(() => useChat())
+      act(() => {
+        if (scope === 'thread') result.current.switchThread('thread')
+        else result.current.selectApp('app')
+      })
+      act(() => result.current.recordVoiceTurn('question', 'answer'))
+      const live = result.current.history
+      await act(async () =>
+        page.resolve([
+          { id: live[1].id, sender: 'ai', text: 'answer' },
+          { id: 'old', sender: 'human', text: 'question' }
+        ])
+      )
+      expect(result.current.history).toEqual([
+        { id: 'old', role: 'user', content: 'question' },
+        ...live
+      ])
+      expect(saveDesktopMessageSpy).toHaveBeenCalledTimes(2)
+    }
+  )
+
+  it('preserves both local history and a voice turn made during startup', async () => {
+    prefs.chatHistoryMode = 'infinite'
+    const page =
+      Promise.withResolvers<Awaited<ReturnType<typeof window.omi.getLocalConversation>>>()
+    window.omi.getLocalConversation = () => page.promise
+    const { result } = renderHook(() => useChat())
+    act(() => result.current.recordVoiceTurn('new', 'answer'))
+    const live = result.current.history
+    const older = { id: 'old', role: 'user' as const, content: 'before' }
+    await act(async () =>
+      page.resolve({
+        id: 'chat',
+        startedAt: 1,
+        endedAt: 2,
+        createdAt: 1,
+        transcript: '',
+        messages: [older]
+      })
+    )
+    expect(result.current.history).toEqual([older, ...live])
+  })
+
   it('appends the user + assistant messages and persists them, with NO fetch', async () => {
     const { result } = renderHook(() => useChat())
     act(() => result.current.recordVoiceTurn('what time is it', "it's noon"))
@@ -931,6 +981,46 @@ describe('useChat — chat attachments (file_ids)', () => {
     ])
   })
 
+  it('streams into the attachment placeholder even after a task starts', async () => {
+    const subscribe = vi.fn<typeof window.omi.onAgentCardEvent>(() => () => {})
+    window.omi.onAgentCardEvent = subscribe
+    const { result } = renderHook(() => useChat())
+    await act(async () => result.current.switchThread('thread'))
+    addAttachments([pick('notes.txt')], { upload: immediateUpload })
+    await awaitUploadsSettled()
+    let send!: Promise<void>
+    await act(async () => {
+      send = result.current.send('read')
+      await waitForStream(0)
+    })
+    const id = result.current.history[1].id
+    const block = {
+      type: 'agentSpawn' as const,
+      id: 'card',
+      sessionId: 'agent',
+      runId: 'task',
+      title: 'Review',
+      objective: 'Review'
+    }
+    await act(async () => {
+      subscribe.mock.calls[0][0]({ chatId: 'thread', block, createdAtMs: 1 })
+      streams[0].push('data: first\n')
+      await flush()
+    })
+    const partial = result.current.history.slice(1)
+    await act(async () => {
+      streams[0].push('done: ' + b64(JSON.stringify({ id: 'saved', text: 'final' })) + '\n\n')
+      streams[0].close()
+      await send
+    })
+    const card = { id: 'card', blocks: [block] }
+    expect(partial).toMatchObject([{ id, content: 'first' }, card])
+    expect(result.current.history.slice(1)).toMatchObject([
+      { id, content: 'final', serverId: 'saved' },
+      card
+    ])
+  })
+
   it('allows an attachment-only send (empty text) — the guard keys on text OR files', async () => {
     addAttachments([pick('img.png')], { upload: immediateUpload })
     await awaitUploadsSettled()
@@ -971,6 +1061,71 @@ describe('useChat — chat attachments (file_ids)', () => {
     expect(streams[0]).toBeUndefined() // no fetch opened — the empty send was aborted
     // The failed attachment is LEFT for retry/remove, not silently cleared.
     expect(getPendingAttachments().map((a) => a.status)).toEqual(['failed'])
+  })
+
+  it('sends nothing and hands the text back when an attached file did not upload', async () => {
+    const failing = (): Promise<never> => Promise.reject(new Error('upload failed'))
+    addAttachments([pick('plan.pdf')], { upload: failing })
+    const onRefused = vi.fn()
+    const { result } = renderHook(() => useChat())
+    await act(async () => {
+      void result.current.send('what does this say?', { onRefused })
+      await flush()
+    })
+    expect(global.fetch).not.toHaveBeenCalled()
+    expect(onRefused).toHaveBeenCalledTimes(1)
+    expect(result.current.history).toHaveLength(0)
+    expect(result.current.sending).toBe(false)
+    expect(getPendingAttachments().map((a) => a.name)).toEqual(['plan.pdf'])
+  })
+
+  it('does not count a question when a failed upload stops the send', async () => {
+    const failing = (): Promise<never> => Promise.reject(new Error('upload failed'))
+    addAttachments([pick('plan.pdf')], { upload: failing })
+    const { result } = renderHook(() => useChat())
+    await act(async () => {
+      await result.current.send('what does this say?', { onRefused: vi.fn() })
+      await result.current.send('') // the file alone, with no text
+    })
+    expect(global.fetch).not.toHaveBeenCalled()
+    expect(gateMocks.recordQuery).not.toHaveBeenCalled()
+  })
+
+  it('a send dismissed during its upload leaves the next one alone', async () => {
+    const { upload, resolve } = deferredUpload()
+    const [slow] = addAttachments([pick('slow.pdf')], { upload }).accepted
+    const onRefused = vi.fn()
+    const toasts: string[] = []
+    const offToast = onToast((list) => toasts.push(...list.map((t) => t.title)))
+    const { result } = renderHook(() => useChat())
+    await act(async () => {
+      void result.current.send('old question', { onRefused })
+      await flush()
+    })
+    act(() => result.current.reset()) // Esc while the file is uploading
+    removeAttachment(slow.id)
+    await act(async () => {
+      void result.current.send('new question')
+      await waitForStream(0)
+    })
+    const failing = (): Promise<never> => Promise.reject(new Error('upload failed'))
+    addAttachments([pick('next.pdf')], { upload: failing })
+    toasts.length = 0
+    await act(async () => {
+      resolve('slow.pdf')
+      await flush()
+    })
+    offToast()
+    expect(result.current.sending).toBe(true) // the new answer is still streaming
+    expect(onRefused).not.toHaveBeenCalled()
+    expect(toasts).toEqual([])
+    expect(getPendingAttachments().map((a) => a.name)).toEqual(['next.pdf'])
+    expect(global.fetch).toHaveBeenCalledTimes(1)
+    expect(result.current.history.map((m) => m.content)).not.toContain('old question')
+    await act(async () => {
+      streams[0].close()
+      await flush()
+    })
   })
 
   it('blocks the send until an in-flight upload settles (no half-uploaded send)', async () => {
@@ -1164,10 +1319,21 @@ describe('useChat — chat quota gate (Mac AgentBridge.quotaExceeded parity)', (
     expect(result.current.sending).toBe(false)
   })
 
+  it('hands the text back when the limit refuses the send', async () => {
+    const onRefused = vi.fn()
+    gateMocks.check.mockResolvedValueOnce({ blocked: true, message: "You've reached your limit." })
+    const { result } = renderHook(() => useChat())
+    await act(async () => {
+      await result.current.send('hello', { onRefused })
+    })
+    expect(onRefused).toHaveBeenCalledTimes(1)
+  })
+
   it('lets an in-quota send through and records the query optimistically', async () => {
+    const onRefused = vi.fn()
     const { result } = renderHook(() => useChat())
     void act(async () => {
-      await result.current.send('hello')
+      await result.current.send('hello', { onRefused })
     })
     await waitForStream(0)
     streams[0].close()
@@ -1177,5 +1343,6 @@ describe('useChat — chat quota gate (Mac AgentBridge.quotaExceeded parity)', (
     expect(global.fetch).toHaveBeenCalledTimes(1)
     expect(gateMocks.recordQuery).toHaveBeenCalledTimes(1)
     expect(showUsageLimitSpy).not.toHaveBeenCalled()
+    expect(onRefused).not.toHaveBeenCalled()
   })
 })

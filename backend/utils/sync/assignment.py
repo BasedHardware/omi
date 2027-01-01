@@ -6,10 +6,12 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from utils.sync import processing_hold, bridge_pending
 from config import batch_pipeline_ambient as ambient
-from config.record_wal_duplicate import has_retained_custody
+from config.batch_pipeline import made_from_uploaded_words
+from config.record_wal_duplicate import has_device_original, has_retained_custody
 from config.recorded_time import late_audio_intake_enabled
 from config.conversations_v3 import SPEECH_LANDED_FIELD
 from models.conversation_continuity import DEFAULT_GAP_SECONDS
+from models.pre_pairing_quarantine import is_pre_pairing_quarantined
 import time
 
 import logging
@@ -21,7 +23,8 @@ from config.conversation_smart_merge import smart_merge_flatten_chain_repair_ena
 from config.sync_live_dedupe import sync_live_dedupe_active_for
 from config.sync_safety_wal import sync_safety_wal_enabled
 from config.sync_lineage import sync_lineage_resolve_enabled
-from database import transcript_pointer
+from database import recording_cuts, transcript_pointer
+from database.go_conversation_purge import MAX_MERGE_HOPS, made_by_go
 from database.home_feed_writer import note_stored_conversation
 from database._client import firestore_document_kind, firestore_error_document_path, is_document_size_limit_error
 from database.batch_account_authority_schema import account_recording_policy_denies, recording_policy_denies
@@ -35,7 +38,7 @@ from utils.conversations.size_limit import (
     projected_size_bucket,
 )
 from utils.conversations.summary_delivery import rearm_on_revision_change
-from utils.conversations.v3 import sync_custody
+from utils.conversations.v3 import OWNER_DELETED, quiet_server, sync_custody
 from utils.conversations.v3.end_sides import ATTACH_KEY as END_CUTS_KEY, separated_by_end
 from utils.observability.fallback import record_fallback
 from utils.sync.size_telemetry import (
@@ -66,7 +69,7 @@ from utils.sync.assignment_policy import (
     placed_donors,
     undone_anchor,
 )
-from utils.batch_pipeline.live_projection import replace_record
+from utils.batch_pipeline.live_projection import LANDING_RECEIPT, replace_record
 from utils.sync.capture_repeat_evidence import capture_covered_indices
 from utils.sync.clock_run import SYNC_CLOCK_RUN_FIELD
 from utils.sync.live_speech_dedupe import (
@@ -151,6 +154,20 @@ def capture_mismatch(left: dict, right: dict, uid: str | None = None) -> str:
     return '_'.join(fields) or 'none'
 
 
+def _merged_into(cid: str | None, load: Callable, tombstoned: Callable) -> tuple[str | None, dict | None]:
+    """The living conversation at the end of these redirects, or none: then the audio is matched by time alone."""
+    seen: set[str] = set()
+    while cid and cid not in seen and len(seen) <= MAX_MERGE_HOPS:
+        seen.add(cid)
+        row = load(cid)
+        if tombstoned(cid):
+            raise SyncAssignmentSuperseded('sync target survivor was deleted')
+        if not row or not row.get('sync_merged_into'):
+            return (None, None) if not row or row.get('deleted') else (cid, row)
+        cid = row['sync_merged_into']
+    return None, None
+
+
 def interval_matches(row: dict, incoming: dict) -> bool:
     return compatible_capture(row, incoming) and intervals_connect(
         row['started_at'].timestamp(),
@@ -204,8 +221,8 @@ class _Plan(NamedTuple):
     """One complete, unwritten assignment: what the transaction would commit."""
 
     canonical: str
-    matched: dict[str, dict]
-    result: dict
+    matched: dict[str, dict[str, Any]]
+    result: dict[str, Any]
     created: bool
     survivors: list[dict]
     # Indices into incoming['transcript_segments'] that this plan found new.
@@ -225,6 +242,18 @@ class _Plan(NamedTuple):
         return bool(self.survivors) or any(cid != self.canonical for cid in self.matched)
 
 
+def _is_provably_raw_recording(row: dict[str, Any] | None) -> bool:
+    return (
+        isinstance(row, dict)
+        and row.get('recording') is True
+        and row.get('terminal_no_derived_effects') is True
+        and row.get('data_protection_level') not in {'private', 'e2ee'}
+        and not (row.get('backfill_superseded') or row.get('v3_backfill_run') or row.get('v3_derived'))
+        and not (is_pre_pairing_quarantined(row) or row.get('dream_duplicate_of'))
+        and not (row.get('deleted') or row.get(OWNER_DELETED))
+    )
+
+
 def assign_in_transaction(
     transaction: 'firestore_transaction.Transaction',
     user_ref: 'DocumentReference',
@@ -238,6 +267,7 @@ def assign_in_transaction(
     full_ids: frozenset[str] = frozenset(),
     live_candidate_ids: tuple[str, ...] = (),
     absorbed: list[str] | None = None,
+    skip_search_index_ids: list[str] | None = None,
     live_lookup_complete: bool = False,
     live_lookup_incomplete_reason: str | None = None,
     discover_on_reroute: bool = False,
@@ -247,36 +277,20 @@ def assign_in_transaction(
 ) -> tuple[dict, bool, list[dict]]:
     """Production transaction body; injected codecs preserve encryption in adapters.
 
-    ``absorbed`` (optional, filled in place) receives the conversations this
-    plan newly turns into redirect donors, unlike the cumulative
-    ``sync_merged_from`` lineage.
-
-    The user-level index document is read AND written by every intake, including
-    the empty-index case. Concurrent jobs cannot both commit an absent target.
-    The outside legacy lookup is only a hint; all documents are reread here.
-
-    ``full_ids`` names conversations a previous attempt proved cannot grow (the
-    commit hit Firestore's document-size limit). They and any canonical whose
-    write is estimated above ``SYNC_CONVERSATION_BYTE_BUDGET`` are left
-    untouched: the chunk's new speech goes to another conversation instead.
-
-    ``absorb_contained_processed_donor`` is the bridge's narrow exception to the
-    processed-donor protection: the donor may be absorbed only when its recorded
-    span is fully inside the explicit target's. The transaction re-reads both
-    rows and refuses the whole assignment when that proof no longer holds, so a
-    late append can never turn a partial overlap into a merge.
-
-    ``exclude_recording_denied`` is for the fenced batch projector only (its
-    ``encode`` runs the batch privacy fence). It keeps recording-policy-denied
-    ``batch_live_v1`` rows out of live overlap, donor and bridge selection,
-    refuses a denied discovered target with ``SyncDiscoveredTargetDenied`` and
-    replans around denied candidate or donor ancestry. Every other caller keeps
-    the unfiltered behavior.
+    Every intake reads and writes the user index, even when empty, serializing absent targets.
+    Legacy hints are reread here. ``absorbed`` receives only new donors, unlike cumulative ``sync_merged_from``.
+    Route speech around commit-proven ``full_ids`` and rows above ``SYNC_CONVERSATION_BYTE_BUDGET``.
+    The bridge's ``absorb_contained_processed_donor`` exception requires rereading both spans and
+    refusing the assignment unless the explicit target still fully contains the processed donor.
+    The fenced batch projector's ``exclude_recording_denied`` skips denied batch_live_v1 overlaps, donors,
+    bridges and ancestry, raising SyncDiscoveredTargetDenied for a denied discovered target.
     """
     # The SDK may retry this body after contention; only its winning plan may log success.
     finish_size_attempt(logger, committed=False)
     if absorbed is not None:
         absorbed.clear()
+    if skip_search_index_ids is not None:
+        skip_search_index_ids.clear()
     incoming = deepcopy(incoming)
     initial_target_id = target_id
     lineage_eligible = incoming.pop('_sync_lineage_eligible', False) is True
@@ -286,6 +300,8 @@ def assign_in_transaction(
     require_live_target = incoming.pop('_batch_require_live_target', False)
     redrive_target = incoming.pop('_batch_redrive_target', False)
     record_span = incoming.pop('_batch_replace_live', None)
+    record_target = redrive_target or record_span is not None
+    held_accepted_at = incoming.pop('_batch_held_accepted_at', None)
     # Reliability experiment end_open_conversation: the Ends around this unit's first speech (None when off).
     end_cuts = incoming.pop(END_CUTS_KEY, None)
     collection = user_ref.collection('conversations')
@@ -303,6 +319,11 @@ def assign_in_transaction(
                     decode(row)
                 except (transcript_pointer.TranscriptBlobAbsent, transcript_pointer.TranscriptShredded):
                     row = {**row, 'deleted': True, 'transcript_segments': [], 'transcript_segments_compressed': False}
+            survivor = (row or {}).get('transcript_corrections_moved_to')
+            if row and survivor and not row.get('deleted') and not (cid == initial_target_id and record_target):
+                # A merge has copied this row's words and will replace it. Words written now would go with it.
+                # A record target stays as it is: its `merging` status already makes the unit wait.
+                row = {**row, 'deleted': True, 'sync_merged_into': survivor}
             read[cid] = row
         return read[cid]
 
@@ -402,11 +423,16 @@ def assign_in_transaction(
         if not target or not target_id:
             raise SyncAssignmentConflict('record target missing', subtype=Reason.RECORD_TARGET_MISSING)
         current = decode(target)
+        if made_from_uploaded_words(current) and not incoming['transcript_segments']:
+            # The person's client sent these words. A silent recording that arrives later does not remove them.
+            record_span = {**record_span, 'preserve_existing': True}
         obligations = record_obligations() if current.get('discarded') and record_obligations is not None else ()
         result, survivors = replace_record(current, incoming, record_span, obligations=obligations)
+        result['id'] = target_id  # Offload must use the document path even if the stored id is stale.
         apply_idle_contribution(result, incoming, [current], survivors)
         if result.get('transcript_segments') != current.get('transcript_segments'):
             rearm_on_revision_change(current, result)
+            quiet_server.announce_new_words(result)
             if current.get('recording'):
                 # v3: the landing time commits with the appended speech.
                 result[SPEECH_LANDED_FIELD] = datetime.now(timezone.utc)
@@ -414,6 +440,21 @@ def assign_in_transaction(
         encoded = encode(result)
         estimated = _stored_document_bytes(collection.document(target_id), encoded, target, invalidate)
         remember_size_payload(target_id, result)
+        full = target_id in full_ids or estimated > SYNC_CONVERSATION_BYTE_BUDGET
+        has_transcript = current.get('transcript_segments') and current.get('record_projection_revision')
+        if record_span.get('preserve_existing') and not incoming['transcript_segments'] and (full or has_transcript):
+            # A silent part of a partial record adds and removes no text. A conversation that has its
+            # transcript stays as it is: a new revision would redo its notes or drop the ones being
+            # written. A full one needs no second one beside it. Readers wait for the first
+            # projection receipt: write only that, unless a commit was already refused.
+            if target_id not in full_ids and not current.get('record_projection_revision'):
+                receipt = {key: result[key] for key in LANDING_RECEIPT if key in result}
+                transaction.update(collection.document(target_id), receipt)
+                current.update(receipt)
+            current['id'] = target_id
+            current['_sync_lineage_repeat_only'] = True
+            current['_sync_projected_size_bucket'] = projected_size_bucket(estimated)
+            return current, False, []
         if not survivors and is_automatic_discard(target):
             if target_id in full_ids or estimated > SYNC_CONVERSATION_BYTE_BUDGET:
                 # Rollover would replan an empty set beside the hidden row; keep the hold.
@@ -457,8 +498,6 @@ def assign_in_transaction(
                     raise SyncAssignmentSuperseded('sync target survivor was deleted')
                 target_id, target = redirect_id, nxt
                 redirected = True
-            else:
-                target_id, target = None, None
         elif target and target.get('deleted') and (target.get('smart_merge') or {}).get('role') == 'donor':
             raise SyncAssignmentConflict(
                 'smart merge donor tombstone lacks a redirect', subtype=Reason.DONOR_TOMBSTONE_NO_REDIRECT
@@ -468,6 +507,11 @@ def assign_in_transaction(
         # redirects its late repair audio to the survivor; temporal fallback would
         # recreate the donor as a duplicate row. A deleted survivor supersedes it.
         target_id, target = resolve(target_id)
+    if target and target.get('sync_merged_into'):
+        # Merged by a person or by an earlier sync. Its audio belongs to the living conversation, if it is from that time.
+        target_id, target = _merged_into(target_id, load, tombstoned)
+        if target and not interval_matches(target, incoming):
+            target_id, target = None, None
 
     if discovered_target and target and recording_policy_denies(target, True):
         # A dynamically discovered live target (never an explicit intake target)
@@ -751,6 +795,16 @@ def assign_in_transaction(
                     speech_interval=speech_interval,
                     custody_anchor=custody_anchor,
                 )
+        if kept := {cid for cid, raw in matched.items() if cid != canonical and has_device_original(raw)}:
+            # A conversation with archived phone audio stays where it is; this audio still lands. A retry already
+            # held by such a conversation goes back to it.
+            return plan(
+                excluded | (matched.keys() - {own_id} if own_id in kept else kept),
+                segment_indices,
+                isolated_id=isolated_id,
+                speech_interval=speech_interval,
+                custody_anchor=custody_anchor,
+            )
         if undone_anchor(matched, incoming, own_id):
             raise SyncAssignmentSuperseded('sync anchor was undone')
         if placed := placed_donors(matched, canonical, incoming):
@@ -1098,8 +1152,9 @@ def assign_in_transaction(
             # verdict, and a promotion deliberately clears the receipt.
             stamp_terminal_decision(result, path='sync_intake')
         result['is_locked'] = bool(incoming.get('is_locked'))
-        result['private_cloud_sync_enabled'] = any(
-            row.get('private_cloud_sync_enabled') for row in [incoming, *records]
+        # As in a merge, a conversation Go made keeps the stricter setting.
+        result['private_cloud_sync_enabled'] = bool(incoming.get('private_cloud_sync_enabled')) or any(
+            row.get('private_cloud_sync_enabled') and not made_by_go(row) for row in records
         )
         # A codec must never be downgraded when bridge donors have mixed protection.
         result['data_protection_level'] = (
@@ -1165,19 +1220,21 @@ def assign_in_transaction(
         result.update(write_span(result, arrival_at=incoming.get('arrival_at')))
         if survivors or transfers:
             rearm_on_revision_change(current or {}, result)
+            quiet_server.announce_new_words(result)
             if result.get('recording'):
                 # v3: the landing time commits with the speech it describes.
                 result[SPEECH_LANDED_FIELD] = datetime.now(timezone.utc)
+                quiet_server.stamp_released_words(result, records, held_accepted_at)
         donor_updates = {cid: _donor_redirect_patch(raw, canonical) for cid, raw in matched.items() if cid != canonical}
         custody_donors = {
             row['id']: row
             for row in records
-            if row['id'] in donor_updates and (row.get('claims') or row.get('deleted_spans'))
+            if row['id'] in donor_updates and (row.get('claims') or recording_cuts.shows_deletion(row))
         }
         custody_updates = {}
         if custody_donors:
             try:
-                if any(row.get('deleted_spans') for row in custody_donors.values()):
+                if any(recording_cuts.shows_deletion(row) for row in custody_donors.values()):
                     raise sync_custody.CustodyBlocked('deletion_custody')
                 custody_updates = sync_custody.transfer(result, custody_donors, custody_card)
                 if any(
@@ -1588,30 +1645,31 @@ def assign_in_transaction(
             log=logger,
         )
 
-    canonical, matched, result, created, survivors = (
-        chosen.canonical,
-        chosen.matched,
-        chosen.result,
-        chosen.created,
-        chosen.survivors,
-    )
+    canonical, matched, result = chosen.canonical, chosen.matched, chosen.result
+    created, survivors = chosen.created, chosen.survivors
+    plans = [chosen, *extra_plans]
     if redrive_target and any(
         (row := accepted.matched.get(accepted.canonical) or {}).get('discarded')
         and (record_span is None or not is_automatic_discard(row))
-        for accepted in [chosen, *extra_plans]
+        for accepted in plans
     ):
         raise SyncAssignmentConflict('record target discarded', subtype=Reason.RECORD_TARGET_DISCARDED)
-    for accepted in [chosen, *extra_plans]:
+    for accepted in plans:
         lineage_updates = set(accepted.donor_updates) | set(accepted.ancestor_updates)
         if lineage_updates and any(has_retained_custody(load(cid)) for cid in {*lineage_updates, accepted.canonical}):
             raise SyncAssignmentConflict(
                 'retained WAL lineage requires merge authority', subtype=Reason.ANCESTRY_FLATTEN_REJECTED
             )
     remember_size_payload(canonical, result)
-    for accepted in [chosen, *extra_plans]:
+    for accepted in plans:
         remember_size_payload(accepted.canonical, accepted.result)
         payload = accepted.payload
-        stage_conversation_flow(transaction, accepted.matched.get(accepted.canonical) or {}, payload)
+        before = accepted.matched.get(accepted.canonical)
+        stage_conversation_flow(transaction, before or {}, payload)
+        if skip_search_index_ids is not None and _is_provably_raw_recording(accepted.result):
+            fresh = accepted.created is True and before is None and read.get(accepted.canonical) is None
+            if fresh or (accepted.created is False and _is_provably_raw_recording(before)):
+                skip_search_index_ids.append(accepted.canonical)
         if accepted.created:
             # DELETE_FIELD is invalid in a Firestore set without merge.
             clears: dict = {}
@@ -1639,7 +1697,7 @@ def assign_in_transaction(
                     accepted.result.pop(field, None)
     if extra_plans:
         result['_sync_size_rollover_rows'] = [(p.result, p.created) for p in extra_plans]
-        survivors = [s for p in [chosen, *extra_plans] for s in p.survivors]
+        survivors = [s for p in plans for s in p.survivors]
     if absorbed is not None:
         absorbed[:] = sorted(cid for cid in matched if cid != canonical)
     if chosen.bridge is not None:
@@ -1666,7 +1724,7 @@ def assign_in_transaction(
     if temporal_live:
         logger.info('event=sync_live_overlap outcome=%s', 'merged' if canonical == target_id else 'published')
     result['_sync_projected_size_bucket'] = projected_size_bucket(chosen.estimated_bytes)
-    capture_assignment_metrics(result, [chosen, *extra_plans])
+    capture_assignment_metrics(result, plans)
     return result, created, survivors
 
 

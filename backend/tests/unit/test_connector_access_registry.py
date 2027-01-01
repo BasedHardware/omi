@@ -67,7 +67,7 @@ def test_grants_and_key_endpoints_serve_registry_even_without_grants_or_keys(mon
     app.include_router(keys.mcp_router)
     app.dependency_overrides[keys.get_current_user_id] = lambda: "test-user"
     monkeypatch.setattr(mcp.mcp_oauth_db, "list_user_grants", lambda uid: [])
-    monkeypatch.setattr(keys.mcp_api_key_db, "get_mcp_keys_for_user_with_repair_info", lambda uid: ([], []))
+    monkeypatch.setattr(keys.mcp_api_key_db, "get_mcp_keys_for_user_with_repair_info", lambda uid, **kwargs: ([], []))
     persisted = keys.McpApiKey(
         id="key-1", name="test", key_prefix="omi_mcp_test", created_at=datetime.now(timezone.utc), scopes=["goals.read"]
     )

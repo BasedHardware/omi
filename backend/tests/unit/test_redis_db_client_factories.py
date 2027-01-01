@@ -135,15 +135,6 @@ def test_bounded_factory_reexport_uses_shared_minimal_connection_config(monkeypa
     assert redis_db.create_bounded_redis_client(0.1).connection_pool is not pool
 
 
-def test_supervised_sync_workers_split_connection_budget(monkeypatch):
-    monkeypatch.setenv('K_SERVICE', 'backend-sync')
-    monkeypatch.setenv('OMI_BACKEND_SYNC_WORKERS', '2')
-    monkeypatch.setenv('OMI_SYNC_WORKER_DIRECTORY', '/unused')
-    assert redis_connection.create_shared_redis_client(host='worker.example').connection_pool.max_connections == 16
-    assert redis_connection.create_async_redis_client(host='worker.example').connection_pool.max_connections == 16
-    assert redis_connection.create_async_redis_client(socket_timeout=0.5).connection_pool.max_connections == 2
-
-
 @pytest.mark.asyncio
 @pytest.mark.parametrize('async_client', [False, True])
 async def test_maxclients_handshake_retries_but_an_unanswered_write_is_not_replayed(async_client):

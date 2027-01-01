@@ -10,7 +10,30 @@ render() {
 }
 
 disabled="$(render --set migration.enabled=false)"
+dev_manifest="$(helm template dev-omi-workerd "$chart" --namespace dev-omi-backend --set-string "image.digest=$digest")"
+[[ "$disabled" == *'{name: GO_RECORDING_SHADOW, value: "true"}'* ]] ||
+  { echo 'prod workerd must enable GO_RECORDING_SHADOW reader before producers' >&2; exit 1; }
+[[ "$dev_manifest" == *'{name: GO_RECORDING_SHADOW, value: "false"}'* ]] ||
+  { echo 'dev workerd must keep GO_RECORDING_SHADOW disabled by default' >&2; exit 1; }
+for manifest in "$disabled" "$dev_manifest"; do
+  [[ "$manifest" == *'{name: GO_ALLOWANCE_COLDLINE_COPY_ENABLED, value: "false"}'* ]]
+  [[ "$manifest" != *CONVERSATIONS_V3_AUDIO_PURGE_PAUSED* ]]
+done
 enabled="$(render --set migration.enabled=true)"
+for flag in SYNC_PART_CUSTODY SYNC_PART_TRANSCRIBE; do
+  [[ "$disabled" == *"{name: $flag, value: \"false\"}"* ]] ||
+    { echo "expected $flag to default off" >&2; exit 1; }
+done
+for flag in GO_RECORDING_STATE_READS GO_OWNER_RETRY GO_RECORD_SEAL; do
+  [[ "$disabled" == *"{name: $flag, value: \"true\"}"* ]] ||
+    { echo "expected prod workerd to enable $flag" >&2; exit 1; }
+  [[ "$dev_manifest" == *"{name: $flag, value: \"false\"}"* ]] ||
+    { echo "expected dev workerd to keep $flag disabled" >&2; exit 1; }
+done
+[[ "$disabled" == *'{name: GO_OWNER_RETRY_DAILY_HOURS, value: "1"}'* ]] ||
+  { echo 'expected a one-hour rolling retry budget' >&2; exit 1; }
+[[ "$(render --set-string GO_OWNER_RETRY_DAILY_HOURS=0.5)" == *'{name: GO_OWNER_RETRY_DAILY_HOURS, value: "0.5"}'* ]] ||
+  { echo 'retry budget override did not render' >&2; exit 1; }
 [[ "$disabled" == *'terminationGracePeriodSeconds: 65'* ]] ||
   { echo 'workerd requires 65s for drain, claim release and shutdown' >&2; exit 1; }
 for fragment in 'kind: Job'; do
@@ -59,6 +82,9 @@ intake=(--set intake.enabled=true --set-string intake.loadBalancerIP=172.16.160.
   --set-string intake.summaryHandler=https://fixture.run.app/v2/enrichment/run
   --set-string intake.summaryInvoker=fixture@based-hardware.iam.gserviceaccount.com)
 intake_render="$(render "${erase[@]}" "${intake[@]}")"
+for source in BUCKET_PRIVATE_CLOUD_SYNC BUCKET_AUDIO_CANONICAL_REGIONAL BUCKET_AUDIO_DERIVED; do
+  [[ "$intake_render" == *"name: $source,"* ]] || { echo "missing retained source $source" >&2; exit 1; }
+done
 # Intake must preserve the queue inputs admitted by the workerd install workflow.
 for key in WORKER_FINALIZATION_GATEWAY_ENABLED OMI_LLM_GATEWAY_URL OMI_LLM_GATEWAY_SERVICE_TOKEN; do
   [[ "$disabled" != *"$key"* && "$intake_render" != *"$key"* ]] ||
@@ -77,7 +103,10 @@ done
 for key in MODULATE_API_KEY SONIOX_API_KEY; do
   [[ "$intake_render" == *"key: $key"* ]] || { echo "intake render missing $key" >&2; exit 1; }
 done
-[[ "$intake_render" != *'optional: true'* ]] || { echo 'intake render mounts an optional secret key' >&2; exit 1; }
+# The multipart cohort is the one optional key: without its ConfigMap the pod starts and nobody is listed.
+[[ "$(grep -c 'optional: true' <<<"$intake_render")" == 1 && "$(grep -B5 'optional: true' <<<"$intake_render")" == \
+   *'name: CONVERSATIONS_V3_MULTIPART_WRITE_COHORT'* ]] ||
+  { echo 'intake render mounts another optional key' >&2; exit 1; }
 if render "${intake[@]}" --set-string intake.edgeSecret= >/dev/null 2>&1 ||
    render "${intake[@]}" --set-string intake.privacySubject=123456 >/dev/null 2>&1 ||
    render --set-string intake.enabled=false >/dev/null 2>&1 ||
@@ -88,7 +117,8 @@ if render "${intake[@]}" --set-string intake.edgeSecret= >/dev/null 2>&1 ||
 fi
 
 # SCA-9678: prod admits native Record and emits route depth only with intake on; both are closed-valued.
-for fragment in '{name: GO_BATCH_SESSION_NATIVE_RECORD, value: "on"}' '{name: GO_BATCH_ROUTE_METRICS_ENABLED, value: "true"}'; do
+# SCA-10220: prod vendor slots stay above the binary default, which cannot keep up at 100% Go.
+for fragment in '{name: GO_BATCH_VENDOR_CONCURRENCY, value: "24+7"}' '{name: GO_BATCH_SESSION_NATIVE_RECORD, value: "on"}' '{name: GO_BATCH_ROUTE_METRICS_ENABLED, value: "true"}'; do
   [[ "$intake_render" == *"$fragment"* ]] || { echo "intake render missing $fragment" >&2; exit 1; }
 done
 quiet="$(render "${intake[@]}" --set-string intake.nativeRecord= --set-string intake.routeMetrics=)"
@@ -97,6 +127,88 @@ quiet="$(render "${intake[@]}" --set-string intake.nativeRecord= --set-string in
 if render "${intake[@]}" --set-string intake.nativeRecord=true >/dev/null 2>&1 ||
    render "${intake[@]}" --set-string intake.routeMetrics=on >/dev/null 2>&1; then
   echo 'intake accepted a nativeRecord/routeMetrics value the binary would not read' >&2; exit 1
+fi
+
+# SCA-10393: the second transcriber is on in the binary; the chart renders only an explicit choice.
+[[ "$intake_render" != *GO_BATCH_GPU_SECOND_TRANSCRIBER* ]] || { echo 'default intake pinned the second transcriber switch' >&2; exit 1; }
+[[ "$(render "${intake[@]}" --set-string intake.gpuSecondTranscriber=off)" == *'{name: GO_BATCH_GPU_SECOND_TRANSCRIBER, value: "off"}'* ]] ||
+  { echo 'second transcriber kill switch did not render' >&2; exit 1; }
+if render "${intake[@]}" --set-string intake.gpuSecondTranscriber=false >/dev/null 2>&1; then
+  echo 'intake accepted a second transcriber value the binary would not read' >&2; exit 1
+fi
+
+# SCA-7612: keeping settled audio is on in the binary; the chart renders only an explicit choice.
+# SCA-10393: recovery is off in the chart's own values; only values-prod.yaml selects the count, which sends nothing.
+chart_default="$(helm template prod-omi-workerd "$chart" --namespace prod-omi-backend --set-string "image.digest=$digest" \
+  --set-string environment=prod --set-string firestoreDatabaseId=omi-uc1 "${intake[@]}")"
+[[ "$chart_default" == *'{name: GO_BATCH_CHUNK_RECOVERY, value: "off"}'* ]] || { echo 'recovery must default off' >&2; exit 1; }
+[[ "$intake_render" == *'{name: GO_BATCH_CHUNK_RECOVERY, value: "retry"}'* ]] || { echo 'prod must enable the final try after two errors without the startup scan' >&2; exit 1; }
+[[ "$(render "${intake[@]}" --set-string intake.chunkRecovery=count)" == *'{name: GO_BATCH_CHUNK_RECOVERY, value: "count"}'* ]] || { echo 'recovery refused count' >&2; exit 1; }
+[[ "$(render "${intake[@]}" --set intake.chunkRecovery=50)" == *'{name: GO_BATCH_CHUNK_RECOVERY, value: "50"}'* ]] || { echo 'recovery refused a limit' >&2; exit 1; }
+! render "${intake[@]}" --set-string intake.chunkRecovery=on >/dev/null 2>&1 || { echo 'recovery accepted a value without a limit' >&2; exit 1; }
+[[ "$intake_render" != *GO_BATCH_KEEP_STAGED_AUDIO* ]] || { echo 'default intake pinned the staged audio switch' >&2; exit 1; }
+[[ "$(render "${intake[@]}" --set-string intake.keepStagedAudio=off)" == *'{name: GO_BATCH_KEEP_STAGED_AUDIO, value: "off"}'* ]] ||
+  { echo 'staged audio kill switch did not render' >&2; exit 1; }
+if render "${intake[@]}" --set-string intake.keepStagedAudio=false >/dev/null 2>&1; then
+  echo 'intake accepted a staged audio value the binary would not read' >&2; exit 1
+fi
+[[ "$chart_default" != *GO_BATCH_SAVE_SESSION_AUDIO* ]] || { echo 'default intake pinned the audio save switch' >&2; exit 1; }
+[[ "$intake_render" == *'{name: GO_BATCH_SAVE_SESSION_AUDIO, value: "off"}'* ]] || { echo 'prod must keep audio saving off' >&2; exit 1; }
+[[ "$(render "${intake[@]}" --set-string intake.saveSessionAudio=off)" == *'{name: GO_BATCH_SAVE_SESSION_AUDIO, value: "off"}'* ]] ||
+  { echo 'audio save kill switch did not render' >&2; exit 1; }
+[[ "$intake_render" != *GO_BATCH_REPEAT_CHECK_ENABLED* ]] || { echo 'default intake pinned the repeat check switch' >&2; exit 1; }
+[[ "$(render "${intake[@]}" --set-string intake.repeatCheck=off)" == *'{name: GO_BATCH_REPEAT_CHECK_ENABLED, value: "off"}'* ]] ||
+  { echo 'repeat check kill switch did not render' >&2; exit 1; }
+! render "${intake[@]}" --set-string intake.repeatCheck=false >/dev/null 2>&1 || { echo 'intake accepted a repeat check value the binary would not read' >&2; exit 1; }
+
+[[ "$intake_render" == *'GO_BATCH_AUDIO_SAVER_KEY'*'name: "go-playback-saver"'* ]] || { echo 'prod must give workerd the saver key' >&2; exit 1; }
+if render "${intake[@]}" --set-string intake.saveSessionAudio=pull,intake.audioSaverSecret= >/dev/null 2>&1; then
+  echo 'pull accepted without saver key binding' >&2; exit 1
+fi
+pull=$(render "${intake[@]}" --set-string intake.saveSessionAudio=pull,intake.audioSaverSecret=saver)
+[[ "$pull" == *'GO_BATCH_AUDIO_SAVER_KEY'* && "$pull" == *'GO_BATCH_SAVE_SESSION_AUDIO, value: "pull"'* ]] ||
+  { echo 'pull configuration missing' >&2; exit 1; }
+
+# SCA-10726: workerd reads the multipart transcript switch and cohort the Python backend reads. Prod declares the
+# switch with the cohort in its own ConfigMap (SCA-2520), so an ordinary install keeps it and names no account.
+[[ "$disabled" != *CONVERSATIONS_V3_MULTIPART_WRITE* ]] ||
+  { echo 'a render without intake has the multipart transcript switch' >&2; exit 1; }
+[[ "$intake_render" == *'{name: CONVERSATIONS_V3_MULTIPART_WRITES, value: "on"}'* &&
+   "$(grep -A5 'name: CONVERSATIONS_V3_MULTIPART_WRITE_COHORT' <<<"$intake_render" | tr -s ' \n' ' ')" == \
+   *'configMapKeyRef: name: "prod-omi-workerd-parts-list" key: CONVERSATIONS_V3_MULTIPART_WRITE_COHORT optional: true'* ]] ||
+  { echo 'prod does not declare the multipart switch with its cohort ConfigMap' >&2; exit 1; }
+unset_parts=(--set-string intake.multipartWrites= --set-string intake.multipartWriteCohortConfigMap=)
+[[ "$(render "${intake[@]}" "${unset_parts[@]}")" != *CONVERSATIONS_V3_MULTIPART_WRITE* ]] ||
+  { echo 'an empty multipart switch still rendered' >&2; exit 1; }
+declared=("${intake[@]}")
+intake+=("${unset_parts[@]}")
+multipart="$(render "${intake[@]}" --set-string intake.multipartWrites=on --set-string intake.multipartWriteCohort=uid:fixture)"
+for fragment in '{name: CONVERSATIONS_V3_MULTIPART_WRITES, value: "on"}' \
+    '{name: CONVERSATIONS_V3_MULTIPART_WRITE_COHORT, value: "uid:fixture"}'; do
+  [[ "$multipart" == *"$fragment"* ]] || { echo "multipart render missing $fragment" >&2; exit 1; }
+done
+# As workerd-install renders it: values-prod.yaml, then the release values. A value in a values file
+# reaches the pod; without one neither variable renders.
+multipart_values="$(mktemp)"
+printf 'intake:\n  multipartWrites: "on"\n  multipartWriteCohort: "uid:fixture"\n' > "$multipart_values"
+multipart_release="$(render "${declared[@]}" --set-string intake.multipartWriteCohortConfigMap= -f "$multipart_values")"
+rm -f "$multipart_values"
+[[ "$multipart_release" == *'{name: CONVERSATIONS_V3_MULTIPART_WRITES, value: "on"}'* &&
+   "$multipart_release" == *'{name: CONVERSATIONS_V3_MULTIPART_WRITE_COHORT, value: "uid:fixture"}'* ]] ||
+  { echo 'a values-file multipart switch did not reach the pod' >&2; exit 1; }
+if render "${intake[@]}" --set-string intake.multipartWrites=on >/dev/null 2>&1 ||
+   render "${intake[@]}" --set-string intake.multipartWrites=true --set-string intake.multipartWriteCohort=all >/dev/null 2>&1; then
+  echo 'intake accepted a multipart switch without a cohort or a value the chart does not allow' >&2; exit 1
+fi
+
+# A cohort of user IDs comes from a ConfigMap that no install writes. The pod starts without it and then admits nobody.
+[[ "$intake_render" != *'kind: ConfigMap'* ]] || { echo 'an install would write the cohort ConfigMap' >&2; exit 1; }
+cohort_map="$(render "${intake[@]}" --set-string intake.multipartWrites=on --set-string intake.multipartWriteCohortConfigMap=prod-omi-workerd-parts-list)"
+[[ "$(grep -A5 'name: CONVERSATIONS_V3_MULTIPART_WRITE_COHORT' <<<"$cohort_map" | tr -s ' \n' ' ')" == \
+   *'configMapKeyRef: name: "prod-omi-workerd-parts-list" key: CONVERSATIONS_V3_MULTIPART_WRITE_COHORT optional: true'* ]] ||
+  { echo 'the multipart cohort did not come from its ConfigMap' >&2; exit 1; }
+if render "${intake[@]}" --set-string intake.multipartWriteCohortConfigMap=fixture --set-string intake.multipartWriteCohort=all >/dev/null 2>&1; then
+  echo 'intake accepted two multipart cohorts' >&2; exit 1
 fi
 
 # SCA-9476: intake projects the monitored image revision by default. The kill
@@ -124,7 +236,7 @@ if result="$(render "${intake[@]}" --set-string intake.summaryCohort=false 2>&1)
   echo 'expected boolean validation for intake.summaryCohort' >&2; exit 1
 fi
 
-# The workerd-install "Admit isolated claims" preflight must let these two toggles change on a
+# The workerd-install "Admit isolated claims" preflight must let these settings change on a
 # running worker, and still refuse any other env change.
 workflow="$(git -C "$chart" rev-parse --show-toplevel)/.github/workflows/gcp_backend.yml"
 claims_jq="$(awk '/--arg admission "\$LISTENER_ADMISSION"/{on=1; next} on && /^          '"'"' "\$RUNNER_TEMP\/live.json"/{exit} on' "$workflow")"
@@ -139,10 +251,66 @@ claims_ok() {
   jq -e --slurpfile target <(pod "$2") --arg image "gcr.io/based-hardware/workerd@sha256:0" --arg admission "" \
     --argjson identity '{"rendered_sha256":"x"}' "$claims_jq" <(pod "$1") >/dev/null 2>&1
 }
-toggles='[{"name":"GO_BATCH_SESSION_NATIVE_RECORD","value":"on"},{"name":"GO_BATCH_ROUTE_METRICS_ENABLED","value":"true"}]'
-claims_ok '[]' "$toggles" || { echo 'claims preflight refused adding the native Record toggles' >&2; exit 1; }
-claims_ok "$toggles" '[]' || { echo 'claims preflight refused removing the native Record toggles' >&2; exit 1; }
-! claims_ok '[]' '[{"name":"GO_BATCH_VENDOR_CONCURRENCY","value":"3"}]' ||
+toggles='[{"name":"GO_BATCH_SESSION_NATIVE_RECORD","value":"on"},{"name":"GO_BATCH_ROUTE_METRICS_ENABLED","value":"true"},{"name":"GO_BATCH_VENDOR_CONCURRENCY","value":"6"}]'
+claims_ok '[]' "$toggles" || { echo 'claims preflight refused adding the running-worker settings' >&2; exit 1; }
+claims_ok "$toggles" '[]' || { echo 'claims preflight refused removing the running-worker settings' >&2; exit 1; }
+claims_ok "$toggles" "${toggles/\"6\"/\"24+7\"}" || { echo 'claims preflight refused splitting the vendor slots' >&2; exit 1; }
+off_switch='[{"name":"GO_BATCH_CHUNK_RECOVERY","value":"off"},{"name":"GO_BATCH_GPU_SECOND_TRANSCRIBER","value":"off"},{"name":"GO_BATCH_KEEP_STAGED_AUDIO","value":"off"},{"name":"GO_BATCH_SAVE_SESSION_AUDIO","value":"off"},{"name":"GO_BATCH_REPEAT_CHECK_ENABLED","value":"off"}]'
+claims_ok '[]' "$off_switch" && claims_ok "$off_switch" '[]' ||
+  { echo 'claims preflight refused the running-worker kill switches' >&2; exit 1; }
+# A release must not switch pull on or silently replace a live pull with the chart default.
+pull_switch='[{"name":"GO_BATCH_SAVE_SESSION_AUDIO","value":"pull"}]'
+# Install and explicit rollback share this check, before any Helm mutation.
+audio_guard="$(awk '/jq -e --argjson target "\$target_values"/{on=1; next} on && /dev\/null/{exit} on' "$workflow")"
+[[ "$audio_guard" == *GO_BATCH_SAVE_SESSION_AUDIO* && "$audio_guard" == *saveSessionAudio* ]]
+audio_release_ok() {
+  jq -e --argjson target "$2" "$audio_guard" <(pod "$1") >/dev/null
+}
+audio_release_ok "$off_switch" '{}'
+if audio_release_ok "$pull_switch" '{}' || audio_release_ok "$off_switch" '{"intake":{"saveSessionAudio":"pull"}}'; then
+  echo 'workerd release allowed live or stored pull' >&2
+  exit 1
+fi
+if claims_ok "$pull_switch" "$off_switch" || claims_ok "$off_switch" "$pull_switch"; then
+  echo 'claims preflight allowed a playback saver transition' >&2
+  exit 1
+fi
+# SCA-10741: the audio saver's key may be bound on a running worker, but only from its own Secret.
+saver_env='[{"name":"GO_BATCH_AUDIO_SAVER_KEY","valueFrom":{"secretKeyRef":{"name":"go-playback-saver","key":"GO_BATCH_AUDIO_SAVER_KEY"}}}]'
+claims_ok '[]' "$saver_env" && claims_ok "$saver_env" '[]' ||
+  { echo 'claims preflight refused the audio saver key' >&2; exit 1; }
+! claims_ok '[]' "${saver_env/go-playback-saver/other-secret}" ||
+  { echo 'claims preflight admitted the audio saver key from another Secret' >&2; exit 1; }
+# SCA-11601: fixed production retained-record buckets and recording settings may appear on a running worker.
+record_buckets='[{"name":"BUCKET_PRIVATE_CLOUD_SYNC","value":"omi-private-cloud-sync"},{"name":"BUCKET_AUDIO_CANONICAL_REGIONAL","value":"omi-audio-canonical-uc1"},{"name":"BUCKET_AUDIO_DERIVED","value":"omi-audio-derived-uc1"}]'
+claims_ok '[]' "$record_buckets" && claims_ok "$record_buckets" '[]' ||
+  { echo 'claims preflight refused the fixed production retained-record buckets' >&2; exit 1; }
+! claims_ok '[]' "${record_buckets/omi-audio-derived-uc1/other-bucket}" ||
+  { echo 'claims preflight admitted an unexpected retained-record bucket' >&2; exit 1; }
+for flag in GO_RECORDING_SHADOW SYNC_PART_CUSTODY SYNC_PART_TRANSCRIBE; do
+  switch="$(jq -cn --arg name "$flag" '[{name:$name,value:"false"}]')"
+  claims_ok '[]' "$switch" && claims_ok "$switch" '[]' && claims_ok "$switch" "${switch/false/true}" ||
+    { echo "claims preflight refused $flag" >&2; exit 1; }
+done
+retry_env='[{"name":"GO_RECORDING_STATE_READS","value":"false"},{"name":"GO_OWNER_RETRY","value":"false"},{"name":"GO_OWNER_RETRY_DAILY_HOURS","value":"1"}]'
+claims_ok '[]' "$retry_env" && claims_ok "$retry_env" '[]' && claims_ok "$retry_env" "${retry_env/1/0.5}" ||
+  { echo 'claims preflight refused recording state or retry settings' >&2; exit 1; }
+coldline_env='[{"name":"GO_ALLOWANCE_COLDLINE_COPY_ENABLED","value":"false"}]'
+claims_ok '[]' "$coldline_env" && claims_ok "$coldline_env" '[]' ||
+  { echo 'claims preflight refused GO_ALLOWANCE_COLDLINE_COPY_ENABLED' >&2; exit 1; }
+seal_env='[{"name":"GO_RECORD_SEAL","value":"false"}]'
+claims_ok '[]' "$seal_env" && claims_ok "$seal_env" '[]' && claims_ok "$seal_env" "${seal_env/false/true}" && claims_ok "${seal_env/false/true}" "$seal_env" ||
+  { echo 'claims preflight refused GO_RECORD_SEAL transition' >&2; exit 1; }
+! claims_ok "$seal_env" "${seal_env/false/1}" ||
+  { echo 'claims preflight admitted noncanonical GO_RECORD_SEAL value' >&2; exit 1; }
+# SCA-10726: Release may set or clear the multipart transcript switch and cohort on a running worker.
+multipart_env='[{"name":"CONVERSATIONS_V3_MULTIPART_WRITES","value":"on"},{"name":"CONVERSATIONS_V3_MULTIPART_WRITE_COHORT","value":"uid:fixture"}]'
+claims_ok '[]' "$multipart_env" && claims_ok "$multipart_env" '[]' ||
+  { echo 'claims preflight refused the multipart transcript switch' >&2; exit 1; }
+multipart_map="${multipart_env/'"value":"uid:fixture"'/'"valueFrom":{"configMapKeyRef":{"name":"prod-omi-workerd-parts-list","key":"CONVERSATIONS_V3_MULTIPART_WRITE_COHORT","optional":true}}'}"
+[[ "$multipart_map" == *configMapKeyRef* ]] && claims_ok '[]' "$multipart_map" && claims_ok "$multipart_map" '[]' ||
+  { echo 'claims preflight refused the multipart cohort ConfigMap' >&2; exit 1; }
+! claims_ok '[]' '[{"name":"GO_BATCH_UNLISTED","value":"3"}]' ||
   { echo 'claims preflight admitted an unlisted env change' >&2; exit 1; }
 ! claims_ok '[]' '[{"name":"SHUTDOWN_SECONDS","value":"9"}]' ||
   { echo 'claims preflight admitted a listed claim input change' >&2; exit 1; }
@@ -211,7 +379,8 @@ first="$("$identity" --digest "$digest")"
 [[ "$first" == *"\"backend_go_tree\":\"$(git -C "$chart" rev-parse HEAD:backend-go)\""* ]] ||
   { echo 'release identity does not report the backend-go tree' >&2; exit 1; }
 rendered_of() { sed -E 's/.*"rendered_sha256":"([a-f0-9]{64})".*/\1/' <<<"$1"; }
-default_render="$(render)"
+head_commit="$(git -C "$chart" rev-parse HEAD)"
+default_render="$(render --set-string "chartSourceCommit=$head_commit")"
 render_hash() { printf '%s' "$1" | shasum -a 256 | cut -d' ' -f1; }
 [[ "$(rendered_of "$first")" == "$(render_hash "$default_render")" ]] ||
   { echo 'default release identity no longer matches the prod workerd render' >&2; exit 1; }
@@ -238,7 +407,6 @@ done
 # A synthetic commit changes the default chart values and puts a copy of the original chart at
 # another path. The identity must report that tree and render the selected chart from it.
 repo_root="$(git -C "$chart" rev-parse --show-toplevel)"
-head_commit="$(git -C "$repo_root" rev-parse HEAD)"
 index="$(mktemp)"
 trap 'rm -f "$release_values" "$index"' EXIT
 GIT_INDEX_FILE="$index" git -C "$repo_root" read-tree "$head_commit"
@@ -253,14 +421,16 @@ fixture_commit="$(GIT_AUTHOR_NAME=fixture GIT_AUTHOR_EMAIL=fixture@invalid GIT_C
 fixture="$("$identity" --digest "$digest" --ref "$fixture_commit")"
 [[ "$fixture" == *"\"backend_go_tree\":\"$(git -C "$repo_root" rev-parse "$fixture_commit:backend-go")\""* ]] ||
   { echo 'release identity does not follow --ref' >&2; exit 1; }
-[[ "$(rendered_of "$fixture")" != "$(rendered_of "$first")" ]] ||
+# Hold the stamp constant so a different commit alone cannot satisfy the values check.
+original_at_fixture="$(render --set-string "chartSourceCommit=$fixture_commit")"
+[[ "$(rendered_of "$fixture")" != "$(render_hash "$original_at_fixture")" ]] ||
   { echo 'release identity renders the working copy instead of the --ref tree' >&2; exit 1; }
 alt="$("$identity" --digest "$digest" --ref "$fixture_commit" --chart "$alt_chart")"
-[[ "$(rendered_of "$alt")" == "$(rendered_of "$first")" ]] ||
+[[ "$(rendered_of "$alt")" == "$(render_hash "$original_at_fixture")" ]] ||
   { echo 'release identity ignores the selected chart from --ref' >&2; exit 1; }
 renamed="$("$identity" --digest "$digest" --ref "$fixture_commit" --chart "$alt_chart" --release prod-omi-identity-fixture)"
 renamed_render="$(helm template prod-omi-identity-fixture "$chart" --namespace prod-omi-backend \
-  -f "$chart/values-prod.yaml" --set-string "image.digest=$digest")"
+  -f "$chart/values-prod.yaml" --set-string "image.digest=$digest" --set-string "chartSourceCommit=$fixture_commit")"
 [[ "$(rendered_of "$renamed")" == "$(render_hash "$renamed_render")" ]] ||
   { echo 'release identity ignores the selected release name' >&2; exit 1; }
 # At install time the checkout must equal --ref: HEAD's worktree is not the fixture commit.
@@ -291,4 +461,14 @@ verify '<no value>' "$head_commit" || { echo 'verify-image refused a legacy imag
 if verify '<no value>' "$fixture_commit"; then echo 'verify-image accepted a legacy image of another commit' >&2; exit 1; fi
 if verify '' ''; then echo 'verify-image accepted an image with neither label' >&2; exit 1; fi
 
+# SCA-11649: prod workerd must request at least 1000m CPU so it cannot pack onto a saturated 4-core node next to 3-CPU jobs.
+[[ "$disabled" == *"cpu: 1000m"* ]] || { echo 'prod workerd missing cpu: 1000m request' >&2; exit 1; }
+
 echo 'workerd chart render and release identity checks passed'
+
+seal_off=$(render --set-string GO_RECORD_SEAL=false)
+seal_rollback=$(render --set-string GO_RECORD_SEAL=false --set keepProducerPodsRole=true)
+[[ "$dev_manifest" != *-producer-pods* && "$dev_manifest" != *'automountServiceAccountToken: true'* ]]
+[[ "$seal_off" != *-producer-pods* && "$seal_off" != *'automountServiceAccountToken: true'* ]]
+[[ "$disabled" == *'kind: RoleBinding'* && "$disabled" == *'resources: ["pods"]'* && "$disabled" == *'verbs: ["list"]'* && "$disabled" == *'"helm.sh/resource-policy": keep'* && "$disabled" == *'automountServiceAccountToken: true'* ]]
+[[ "$seal_rollback" == *'kind: RoleBinding'* && "$seal_rollback" == *'"helm.sh/resource-policy": keep'* && "$seal_rollback" == *'automountServiceAccountToken: false'* && "$seal_rollback" != *'automountServiceAccountToken: true'* ]]

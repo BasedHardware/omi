@@ -1363,7 +1363,23 @@ EXTERNAL_ALERT_METRICS = {
     # node_exporter textfile; it is not a backend process.
     "omi_pipeline_ledger_gate_receipt_generated_at_seconds": "workspace census gate textfile",
     "omi_pipeline_ledger_gate_verdict": "workspace census gate textfile",
-    "omi:batch_gpu_auto_floor_peak": "batch-cost/auto-floor-recording-rules.yaml",
+    "omi:batch_gpu_auto_floor_peak": "kube-prometheus-stack/prod_omi_monitoring_values.yaml",
+    "omi_go_batch_cohere_decisions_total": "backend-go/cmd/workerd/cohere_lane.go",
+    "omi_go_batch_cohere_fallback_total": "backend-go/internal/adapters/sessionstore/cohere.go",
+    "omi_go_batch_extra_try_total": "backend-go/internal/adapters/sessionstore/second_error.go",
+    "omi_go_batch_gpu_handover_total": "backend-go/internal/adapters/sessionstore/routes.go",
+    "omi_go_batch_route_chunks_total": "backend-go/internal/adapters/sessionstore/routes.go",
+    "omi_go_batch_route_oldest_runnable_age_seconds": "backend-go/cmd/workerd/session_routes.go",
+    "omi_go_batch_session_audio_oldest_owed_seconds": "backend-go/cmd/workerd/session_audio.go",
+    "omi_go_batch_session_audio_unmarked": "backend-go/cmd/workerd/playback_sample.go",
+    "omi_go_batch_session_audio_expiring": "backend-go/cmd/workerd/playback_sample.go",
+    "omi_go_batch_session_audio_sample_age_seconds": "backend-go/cmd/workerd/playback_sample.go",
+    "omi_go_batch_session_audio_copy_not_kept": "backend-go/cmd/workerd/playback_sample.go",
+    "omi_go_batch_session_audio_pull_waiting": "backend-go/cmd/workerd/playback_sample.go",
+    "omi_go_batch_unpublished_sessions_over_1h": "backend-go/cmd/workerd/ages.go",
+    "omi_go_batch_sampler_leader": "backend-go/cmd/workerd/leader.go",
+    "omi_session_privacy_pending_age_seconds": "backend-go/cmd/workerd/session_privacy_purge.go",
+    "omi_session_privacy_purge_failures_total": "backend-go/cmd/workerd/session_privacy_purge.go",
     # Cloud Logging declarations, queried directly through GMP (never the local exporter).
     "logging_googleapis_com:user_omi_pipeline_upload_admission_503": "batch-projection/log-metrics.json",
     "logging_googleapis_com:user_omi_pipeline_firestore_contention_exhausted": "batch-projection/log-metrics.json",
@@ -1860,7 +1876,7 @@ def test_inherited_datasource_targets_join_the_promql_gate():
     skipped, so the extra ``}`` that broke two shipped panels passed this gate
     everywhere the datasource lived on the panel.
     """
-    panel = {
+    panel: dict = {
         "datasource": {"type": "prometheus", "uid": "prometheus"},
         "targets": [
             {"expr": 'sum(rate(omi_x_total{outcome="failure"}}[$__rate_interval]))', "refId": "A"},
@@ -2360,3 +2376,28 @@ def test_recovery_rules_require_repeated_failures_with_demand():
         retry = rules['omi-summary-auto-retry-failing']['data'][0]['model']['expr']
         assert 'omi_summary_auto_retry_total' in retry and 'failed|error' in retry
         assert 'omi_recovery_attempted_total' in retry and '>= 3' in retry
+
+
+def test_go_audio_conflict_needs_no_minimum_volume():
+    for rules in _all_rule_exports().values():
+        rule = rules['omi-go-session-audio-conflict']
+        nodes = {node['refId']: node['model'] for node in rule['data']}
+        assert (
+            nodes['A']['expr']
+            == 'sum(increase(omi_go_session_audio_chunks_total{cluster="__run__",outcome="conflict"}[30m]) '
+            'or increase(omi_go_session_audio_chunks_total{namespace="prod-omi-backend",job="go-playback-saver",'
+            'outcome="conflict"}[30m])) or vector(0)'
+        )
+        assert nodes['C']['expression'] == '$A > 0'
+
+
+def test_go_audio_age_does_not_need_a_task_and_share_covers_both_savers():
+    for rules in _all_rule_exports().values():
+        age = rules['omi-go-session-audio-overdue']['data']
+        assert age[0]['model']['expr'] == (
+            'max(omi_go_batch_session_audio_oldest_owed_seconds{job="prod-omi-workerd"}) or vector(0)'
+        )
+        assert age[1]['model']['expression'] == '$A > 86400'
+        share = rules['omi-go-session-audio-unsaved-share']['data'][0]['model']['expr']
+        assert share.count('job="go-playback-saver"') == share.count('cluster="__run__"') == 3
+        assert '>= 100' in share

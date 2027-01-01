@@ -45,6 +45,8 @@ export function TranscriptionTab(): React.JSX.Element {
   const autoDetect = language === AUTO_DETECT
 
   const applyLanguage = (code: string): void => {
+    // A click on the nested picker also bubbles to the selected radio card.
+    if (code === language) return
     setLanguageState(code) // optimistic
     if (code !== AUTO_DETECT) setLastSingle(code)
     setPreferences({ language: code })
@@ -129,6 +131,7 @@ function RadioCard(props: {
       tabIndex={0}
       onClick={onSelect}
       onKeyDown={(e) => {
+        if (e.target !== e.currentTarget) return
         if (e.key === 'Enter' || e.key === ' ') {
           e.preventDefault()
           onSelect()

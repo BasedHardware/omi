@@ -16,6 +16,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
+from database.batch_account_authority_schema import account_recording_policy_denies
 from testing.import_isolation import load_module_fresh, stub_import_gaps, stub_modules
 
 BACKEND_DIR = Path(__file__).resolve().parent.parent.parent
@@ -59,7 +60,6 @@ def users():
             "database.redis_db",
             try_acquire_client_device_write_lock=MagicMock(return_value=True),
             try_acquire_user_platform_write_lock=MagicMock(return_value=True),
-            delete_cached_user_geolocation=MagicMock(),
         ),
         "models.users": _module(
             "models.users",
@@ -67,10 +67,6 @@ def users():
             PlanLimits=MagicMock(),
             PlanType=MagicMock(),
             SubscriptionStatus=MagicMock(),
-            LOCATION_CONTEXT_DISCLOSED_PROVIDERS=("Google Maps", "the configured AI chat provider"),
-            LOCATION_CONTEXT_PURPOSE="chat_city_context",
-            LocationContextConsent=MagicMock(),
-            LocationContextConsentStatus=MagicMock(),
         ),
         "utils.subscription": _module("utils.subscription", get_default_basic_subscription=MagicMock()),
         "models.other": _module("models.other", Person=MagicMock()),
@@ -173,3 +169,18 @@ def test_completed_onboarding_admission_returns_none_not_false(users):
     result = users.get_backend_onboarding_admission("uid1", firestore_client=client)
 
     assert result is None
+
+
+@pytest.mark.parametrize(
+    'setting,enabled',
+    [
+        ({}, True),
+        ({'private_cloud_sync_enabled': True}, True),
+        ({'private_cloud_sync_enabled': False}, False),
+        ({'private_cloud_sync_enabled': None}, False),
+    ],
+)
+def test_sync_account_default_matches_recording_policy(users, setting, enabled):
+    with patch.object(users, "db", _db_for(setting)):
+        assert users.get_user_private_cloud_sync_enabled("uid") is enabled
+    assert account_recording_policy_denies(setting) is not enabled

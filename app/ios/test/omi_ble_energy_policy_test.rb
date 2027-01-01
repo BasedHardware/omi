@@ -195,6 +195,57 @@ class OmiBleEnergyPolicyTest < Minitest::Test
     end
   end
 
+  def test_ble_drains_before_flutter_teardown_and_can_reattach
+    manager = File.read(File.join(IOS_ROOT, 'Runner/Ble/OmiBleManager.swift'))
+    delegate = File.read(File.join(IOS_ROOT, 'Runner/AppDelegate.swift'))
+    scene = File.read(File.join(IOS_ROOT, 'Runner/OmiSceneDelegate.swift'))
+    refute_includes manager[/func markCleanExit\(\) \{.*?\n    \}/m], 'audioBatches'
+    assert_match(/func applicationWillTerminate\([^}]*detachBleFromFlutter\(\).*?disconnectAllPeripherals/m, delegate)
+    assert_match(/func sceneDidDisconnect\([^}]*detachBleFromFlutter\(\)\s+super\.sceneDidDisconnect/, scene)
+    assert_match(/func detachBleFromFlutter\(\) \{\s+guard watchRecoveryFlutterAPI != nil else \{ return \}\s+OmiBleManager\.shared\.detachFlutterApi\(\)\s+watchRecoveryFlutterAPI = nil/, delegate)
+    detach = manager[/func detachFlutterApi\(\) \{.*?\n    \}/m]
+    refute_nil detach
+
+    Dir.mktmpdir('omi-ble-teardown') do |directory|
+      harness = File.join(directory, 'main.swift')
+      binary = File.join(directory, 'test')
+      File.write(harness, <<~SWIFT)
+        import Foundation
+        final class Link {}
+        final class Bridge {
+            var flutterApi: (([Data]) -> Void)?
+            var timers: [() -> Void] = []
+            lazy var audioBatches = OmiBleAudioBatches<Link>(
+                schedule: { [unowned self] _, fire in self.timers.append(fire); return {} },
+                send: { [unowned self] _, _, values in self.flutterApi?(values) }
+            )
+            #{detach}
+        }
+
+        let bridge = Bridge()
+        let link = Link()
+        let stream = OmiBleAudioBatches<Link>.Stream(service: "service", characteristic: "audio")
+        bridge.audioBatches.begin("device", link: link)
+        var delivered: [[Data]] = []
+        for value in [UInt8(1), 2] {
+            bridge.flutterApi = { delivered.append($0) }
+            bridge.audioBatches.setBackground(true)
+            let frame = Data([value])
+            bridge.audioBatches.append("device", link: link, stream: stream, value: frame)
+            bridge.detachFlutterApi()
+            precondition(bridge.flutterApi == nil)
+            bridge.detachFlutterApi()
+            bridge.timers.forEach { $0() }
+            precondition(delivered.last == [frame] && delivered.count == Int(value))
+        }
+      SWIFT
+      output, status = Open3.capture2e('swiftc', POLICY_SOURCE, harness, '-o', binary)
+      assert status.success?, output
+      output, status = Open3.capture2e(binary)
+      assert status.success?, output
+    end
+  end
+
   def test_manager_switches_windows_and_flushes_before_forwarding_control
     manager = File.read(File.join(IOS_ROOT, 'Runner/Ble/OmiBleManager.swift'))
     assert_match(/bleAudioBatchingEnabled = UserDefaults.*?"bleAudioBatchingEnabled"/, manager)

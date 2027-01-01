@@ -390,7 +390,8 @@ def test_metric_names_are_frozen_kept_and_backed_by_collectors():
     # 15 frozen by slice A + 2 GPU-overflow gauges (slice B follow-up) + the overflow-spend counter
     # (#24637, read by the omi-batch-vendor-overflow-spend alert) + the short-speech skip counter
     # + the overflow-pump diversion and slot-wait counters + bucketed attempt audio and three paid VAD counters.
-    assert len(names) == 25
+    # + the deleted-audio dispatch refusals.
+    assert len(names) == 26
     assert c.METRIC_OVERFLOW_AUDIO in names
     assert {c.METRIC_OVERFLOW_DIVERTED, c.METRIC_SLOT_WAITS} <= names
     assert all(name.startswith('omi_batch_pipeline_vendor_') for name in names)

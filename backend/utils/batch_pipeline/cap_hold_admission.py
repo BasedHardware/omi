@@ -27,7 +27,7 @@ from utils.sync.legacy_dark import LegacySyncMode
 
 logger = logging.getLogger(__name__)
 
-HeldOutcome = Literal['admitted', 'already_admitted', 'covered', 'privacy_blocked', 'deferred', 'retry']
+HeldOutcome = Literal['admitted', 'already_admitted', 'covered', 'privacy_blocked', 'deferred', 'waiting', 'retry']
 # Sealing/staging live sources are not immutable yet; the recovery worker returns early for them too.
 _UNSEALED = frozenset({'staging', 'sealing'})
 # Terminal or legacy-owned states: never (re-)admitted.
@@ -114,6 +114,31 @@ def wav_units(path: str, capture_at: float, max_seconds: float):
         yield audio_unit(capture_at + offset / (2 * RATE), pcm[offset : offset + step])
 
 
+async def intake_closed(uid: str) -> bool:
+    """Whether intake would refuse every held file of this owner now, asked before a release spends anything.
+
+    False when the answer is not certain: admission decides then, and refuses what it cannot take.
+    """
+    from config import go_batch
+    from config.batch_pipeline import python_intake_refused
+
+    if not python_intake_refused():
+        return False
+    from utils.batch_pipeline import go_backfill, go_session_intake
+    from utils.executors import db_executor, run_blocking
+    from utils.sync import legacy_dark
+
+    try:
+        if await run_blocking(db_executor, legacy_dark.current_mode, uid) is LegacySyncMode.ON:
+            return False
+        pin = await go_session_intake.admission_pin(uid)
+        route = go_batch.session_log_configured() and go_backfill.Backfill('').enabled(uid)
+        return not pin.admits_go and not route
+    except Exception as error:
+        logger.warning('event=held_intake_check outcome=unknown exception_type=%s', type(error).__name__)
+        return False
+
+
 async def admit_held(uid: str, snapshot: Any, row: Mapping[str, Any]) -> HeldAdmission:
     """Admit one claimed hold into batch. The caller holds the hold-row lease."""
     from utils.batch_pipeline import intake
@@ -122,7 +147,7 @@ async def admit_held(uid: str, snapshot: Any, row: Mapping[str, Any]) -> HeldAdm
     from utils import backlog_release, funded_processing
     from utils.batch_pipeline.held_coverage import HeldDecoder
     from utils.batch_pipeline.go_backfill import Backfill
-    from utils.batch_pipeline import go_session
+    from utils.batch_pipeline import go_session, held_live_gap
 
     if not eligible(row):
         raise ValueError('hold already has legacy spend or an unsealed source')
@@ -137,7 +162,9 @@ async def admit_held(uid: str, snapshot: Any, row: Mapping[str, Any]) -> HeldAdm
         decoder = HeldDecoder(uid, path, capture_at, meta, legacy=wav_units)
         period = funded_processing.period_id()
         response = await intake.accept_upload(
-            backfill=Backfill(content_id, period, backlog_release.source.get() or ''),
+            backfill=Backfill(
+                content_id, period, backlog_release.source.get() or '', accepted_at=row.get('created_at')
+            ),
             uid=uid,
             job_id=content_id[:32],
             content_id=content_id,
@@ -158,6 +185,9 @@ async def admit_held(uid: str, snapshot: Any, row: Mapping[str, Any]) -> HeldAdm
             decode=decoder,
             usage_period=period,
         )
+        if _live_lane_owns(response):
+            start = capture_at - (meta.get('early_capture_offset') or 0.0)
+            await held_live_gap.look(uid, meta.get('target_conversation_id'), path, start)
     finally:
         await run_blocking(storage_executor, directory.cleanup)
     if decoder.all_covered and response is not None and response.status_code == 200:
@@ -186,20 +216,67 @@ async def admit_held(uid: str, snapshot: Any, row: Mapping[str, Any]) -> HeldAdm
         except Exception:
             pass
         return HeldAdmission('privacy_blocked', retry_owner=retry_owner)
-    if code == 'sync_batch_unavailable' and (branch := _branch(response)) in (
-        'go_missing_target',
-        'python_intake_refused',
-    ):
+    if code in ('sync_batch_unavailable', 'record_capture_pending'):
+        # Both engines refuse a live-owned conversation for good.
+        branch = 'go_record_target' if code == 'record_capture_pending' else _branch(response)
+        outcome = UNAVAILABLE_OUTCOMES.get(branch or '', 'retry')
         try:
-            logger.warning('event=cap_hold_admission outcome=deferred code=%s', branch)
+            logger.warning(
+                'event=cap_hold_admission outcome=%s code=%s',
+                outcome,
+                branch if branch in UNAVAILABLE_OUTCOMES else 'unknown',
+            )
         except Exception:
             pass
-        return HeldAdmission('deferred')
+        return HeldAdmission(outcome)
     try:
         logger.warning('event=cap_hold_admission outcome=retry code=%s', code or 'none')
     except Exception:
         pass
     return HeldAdmission('retry')
+
+
+# Only a definitive per-file refusal lets the release advance. A retry keeps the
+# reservation, including when an older worker sees a new or missing marker.
+UNAVAILABLE_OUTCOMES: dict[str, Literal['deferred', 'waiting', 'retry']] = {
+    'go_missing_target': 'deferred',
+    'go_record_target': 'deferred',
+    'go_unsupported_target': 'deferred',
+    'python_prior_content': 'deferred',
+    # Python refuses every hold for this owner. Refund and revisit after backoff.
+    'python_intake_refused': 'waiting',
+    # Capacity, routing and privacy can change. A receipt or submission may also
+    # already exist, so keep the same hold and its identity through the retry.
+    'backfill_capacity': 'retry',
+    'data_protection_changed': 'retry',
+    'go_byok': 'retry',
+    'go_cohort_closed': 'retry',
+    'go_content_missing': 'retry',
+    'go_epoch_draining': 'retry',
+    'go_handback_unavailable': 'retry',
+    'go_intake_ineligible': 'retry',
+    'go_intake_paused': 'retry',
+    'go_pin_changed': 'retry',
+    'go_pin_unavailable': 'retry',
+    'go_privacy_pending': 'retry',
+    'go_receipt_page': 'retry',
+    'go_receipt_unfinished': 'retry',
+    'go_session_closed': 'retry',
+    'go_status_missing': 'retry',
+    'go_submit_not_sent': 'retry',
+    'go_v3_closed': 'retry',
+    'intake_error': 'retry',
+    'privacy_generation_changed': 'retry',
+    # Upload-only markers give no evidence that a held file can be skipped.
+    'go_record_snapshot': 'retry',
+    'go_router_ineligible': 'retry',
+    'pre_connection_gate': 'retry',
+    'repaired_clock_batch_declined': 'retry',
+}
+
+
+def _live_lane_owns(response: Any) -> bool:
+    return _code(response) == 'record_capture_pending' or _branch(response) == 'go_record_target'
 
 
 def _branch(response: Any) -> str | None:

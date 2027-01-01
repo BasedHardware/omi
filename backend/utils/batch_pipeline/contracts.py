@@ -110,6 +110,8 @@ class WorkItem:
     receipt_clock_group: str | None = None  # Relative Home placement within a single estimated-time upload.
     live_receipt_overlap_samples: tuple[int, ...] = ()  # Flat [start, end) pairs, on the original sample clock.
     journal_generation: int | None = None
+    # ``capture_at`` is the receipt time: the recorder's clock was reset. Every job row says so, true or false.
+    capture_clock_reset: bool = False
 
     @classmethod
     def from_dict(cls, value: dict) -> 'WorkItem':
@@ -131,6 +133,8 @@ class WorkItem:
             value.pop('capture_source_conversation_id')
         if self.receipt_clock_group is None:
             value.pop('receipt_clock_group')
+        if include_nulls and not self.capture_clock_reset:
+            value.pop('capture_clock_reset')
         if self.source_reuse_key is None:
             value.pop('source_reuse_key')
         if self.source_alias_of is None:
@@ -554,3 +558,14 @@ class WorkerQueue(Protocol):
 INTAKE_CONTEXT_CHUNK = b'OMIM'
 INTAKE_CONTEXT_VERSION = 1
 INTAKE_CONTEXT_LIMIT = 65536
+
+
+def text_written_at(entry: dict) -> float | None:
+    """When the row's text was written: the latest ``persisted_at`` of its receipt and parts."""
+    receipts = [entry.get('projection') or {}, *((entry.get('projection_parts') or {}).values())]
+    stamps = [
+        float(stamp)
+        for stamp in (receipt.get('persisted_at') for receipt in receipts if isinstance(receipt, dict))
+        if isinstance(stamp, (int, float)) and not isinstance(stamp, bool) and math.isfinite(stamp)
+    ]
+    return max(stamps) if stamps else None

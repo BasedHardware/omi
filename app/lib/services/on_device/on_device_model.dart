@@ -92,7 +92,7 @@ abstract class OnDeviceModel extends ChangeNotifier {
 
   Future<void> remove();
 
-  /// Android downloads a sherpa-onnx model chosen by language ([SherpaOnDeviceModel]). Apple
+  /// Android downloads a Parakeet or TinyASR model chosen by language ([SherpaOnDeviceModel]). Apple
   /// assets and Parakeet are selected by the native capability bridge, availability-gated from iOS 15.
   static OnDeviceModel forPlatform() => Platform.isIOS
       ? AppleOnDeviceModel()

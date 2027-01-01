@@ -10,8 +10,8 @@ provider error) sends the caller to the legacy generator, and a failure is count
 action item, and the reply names at most ``MAX_THREADS`` threads (each one or more episodes) as highlights. Each
 episode carries its rounded duration, and a conversation id is kept only in the first thread that names it.
 
-Rows from before the local day are not a window bug here: the caller reads the since-last-recap window
-(``utils.other.recap_window``), which starts where the previous stored recap ended.
+Rows from before the local day are not a window bug here: the caller reads the uncovered conversations
+of the last few days (``utils.other.recap_window``), which may have started before the previous recap.
 """
 
 from __future__ import annotations
@@ -29,7 +29,6 @@ from config.refactor_modes import default_on
 from models.daily_summary import DailySummaryResponse
 from utils.conversations import admission
 from utils.conversations.summary_selection import select_primary_summary
-from utils.conversations.v3.word_floor import BELOW_MINIMUM_REASONS
 from utils.llm.clients import get_llm
 from utils.llm.usage_tracker import Features, track_usage
 from utils.observability.fallback import record_fallback
@@ -131,13 +130,8 @@ def select(conversations: Sequence[Any], start: datetime | None, end: datetime |
             continue
         if clock_anomaly(conversation, start, end):
             continue
-        if (
-            _field(conversation, 'home_hidden_reason') in BELOW_MINIMUM_REASONS
-            and not _structured(conversation, 'action_items')
-            and not admission.user_curated(conversation)
-            and not admission.protected_from_stored_media(conversation)
-        ):
-            continue  # a fragment under the Home word minimum, unless action-item or user-curated
+        if admission.is_fragment(conversation):
+            continue
         (voice_work if _field(conversation, 'kind') == 'voice_work' else episodes).append(conversation)
     order = lambda row: _utc(_field(row, 'started_at')) or datetime.min.replace(tzinfo=timezone.utc)
     # The newest MAX_EPISODES, still in time order (as ``daily_summary_budget`` keeps them).

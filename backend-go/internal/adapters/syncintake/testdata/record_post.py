@@ -58,7 +58,7 @@ async def respond(case: str):
                                         total_segments=1, poll_after_ms=0, lane='fresh'))
     if case == 'memo':
         with (patch.object(live.record_wal_handoff, 'handoff_enabled', return_value=False),
-              patch.object(live, 'cached_record_wait', return_value='record_jobs_missing'),
+              patch.object(live, 'cached_record_wait', return_value='reservation_pending'),
               patch.object(receipts, 'has_receipts', return_value=False)):
             return await live.memoized_record_wait(uid, cid)
     if case in {'miss', 'hit'}:

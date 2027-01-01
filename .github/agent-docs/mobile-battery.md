@@ -33,9 +33,10 @@ Sync regrouping its whole list in `build()`.
   (`CaptureReplayWorld`) with 6,800 synced and 250 pending recordings in `wal_index.sqlite`, the pendant
   at 50 packets/s, a stale Standard-batch buffer and the live conversation route open, then locks the
   app for 10 virtual minutes. It counts worker messages and bytes, SQLite transactions, UI-isolate
-  directory scans and sync file calls, coverage hashes, row-key encodes, preference writes, timer fires
-  by creating site, HTTP requests, socket sends, analytics events and park entry time, and repeats the
-  run at 10 recordings. A second test repeats it with Standard batch granted. Budgets:
+  directory scans and sync file calls, coverage and recording-wait hashes, row-key encodes, full passes
+  over the ledger (slice builds, drain scans), preference writes, timer fires by creating site, HTTP
+  requests, socket sends, analytics events and park entry time, and repeats the run at 10 recordings. A
+  second test repeats it with Standard batch granted. Budgets:
   `app/test/perf/locked_minute_budget.json`.
 - `app/test/perf/foreground_budget_test.dart` scripts four screens at two sizes: a Home scroll (20 and
   1,000 conversations), opening a conversation (20 and 1,000 transcript lines), Offline Sync open plus

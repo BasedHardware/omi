@@ -2,7 +2,8 @@
 
 The update-policy canary (canary.py) moves one path through 0, 1, 10, 50 and 100. A wave moves
 every path in one waves.json entry at once through 0, 10 and 100 (or the wave's own `stages`), with the same instant inverse
-to 0 (ruling event:ev-73f94d3ea8b259915710). Pure functions; no cloud reads or writes. The
+to 0 (ruling event:ev-73f94d3ea8b259915710). A wave holding a graduated route (its Python handler is
+deleted) has no inverse and stays at 100. Pure functions; no cloud reads or writes. The
 deployer supplies the URL-map snapshot, the route dumps and the observations (wave_observe.py), and applies the
 printed patch itself behind the map fingerprint.
 
@@ -37,6 +38,7 @@ import re
 import sys
 
 import canary
+import inversion
 import urlmap
 
 CONTRACT = json.loads((Path(__file__).parent / 'waves.json').read_text())
@@ -100,6 +102,11 @@ def slo(w: dict) -> dict:
 
 def route_key(route: dict) -> str:
     return f"{route['method']} {route['pattern']}"
+
+
+def graduated(w: dict) -> list[str]:
+    """The wave's routes whose Python handlers are deleted: apid is their only backend."""
+    return [route_key(r) for r in w['routes'] if r.get('graduated')]
 
 
 def url_path(route: dict) -> str:
@@ -327,6 +334,18 @@ def _utc(value: str) -> datetime:
     return t
 
 
+CAPTURE_POLL = [{'name': 'statuses', 'exactMatch': 'in_progress'}, {'name': 'limit', 'exactMatch': '1'},
+                {'name': 'offset', 'exactMatch': '0'}]
+
+
+def home_index_names(w: dict) -> list[str]:
+    """The Home index switch and percent, for a wave that routes any list but the capture poll. The default
+    Home list is the only read that asks whether its owner is on the index; other waves only report them."""
+    if any(r['pattern'] == '/v1/conversations' and r.get('queryParameterMatches') != CAPTURE_POLL for r in w['routes']):
+        return ['OMI_HOME_VISIBILITY_INDEX_ENABLED', 'OMI_HOME_VISIBILITY_INDEX_PERCENT']
+    return []
+
+
 def backend_env_names(w: dict) -> list[str]:
     """Every name the operator reads on the serving backend revisions for wave `w`'s drift check."""
     names = set()
@@ -400,6 +419,13 @@ def backend_drift(w: dict, backend_env: dict | None) -> tuple[list[str], list[st
                         problems.append(f'{at}: {ln} {key}={py} is a partial rollout: Go has no per-uid cohort hash')
                     elif py != go:
                         problems.append(f'{at}: {ln} {key} is {py} on backend, {go} in apid\'s chart values')
+            if pname == 'conversation-reads':
+                problems += [f'{at}: {n} is {env.get(n)!r} on backend, {apid.get(n)!r} in apid\'s chart values'
+                             for n in home_index_names(w) if env.get(n) != apid.get(n)]
+            if pname == 'conversation-list-indexed-reads' and 'OMI_HOME_LIST_TRANSCRIPT_V1_PERCENT' in env:
+                # The percent replay covers only this single in-progress page.
+                if w['name'] != 'P1' or any(r.get('queryParameterMatches') != CAPTURE_POLL for r in w['routes']):
+                    problems.append(f'{at}: OMI_HOME_LIST_TRANSCRIPT_V1_PERCENT is set outside the capture poll')
             notes += [f'{at}: {n} is {env.get(n)!r} on backend, {apid.get(n)!r} in apid (reported, not refused)'
                       for n in rules.get('reported', []) if n not in secret]
     for pname, pre in pres:
@@ -432,8 +458,10 @@ def apid_compared_names(w: dict) -> list[str]:
     names = set()
     if w['name'] == 'mcp-read-post':
         names.add('APID_MCP_FALLBACK_ORIGIN')
-    for _, pre in route_preconditions(w):
+    for pname, pre in route_preconditions(w):
         names.update(pre['backendEnv'].get('sameAsApid', []))
+        if pname == 'conversation-reads':
+            names.update(home_index_names(w))
         if 'levers' in pre['backendEnv']:
             names.add(pre['backendEnv']['levers']['name'])
     return sorted(names)
@@ -477,6 +505,10 @@ def plan(snapshot: dict, name: str, from_weight: int, to_weight: int, low_traffi
         raise ValueError('a forward change must advance one stage')
     if to_weight < from_weight and to_weight != CONTRACT['inverseWeight']:
         raise ValueError('a backward change must return to weight 0')
+    if graduated(w) and to_weight < 100:
+        # One rule carries the whole wave, so its other routes cannot move without these.
+        raise ValueError(f'wave {name} cannot go below 100%: Python no longer serves {graduated(w)} '
+                         '(README, Graduated routes)')
     if current_weight(snapshot, name) != from_weight:
         raise ValueError('the live wave differs from the expected stage')
     if to_weight > from_weight and low_traffic(w) and not low_traffic_accepted_by.strip():
@@ -535,31 +567,53 @@ def plan(snapshot: dict, name: str, from_weight: int, to_weight: int, low_traffi
     return {'fingerprint': snapshot['fingerprint'], 'pathMatchers': matchers}
 
 
-def routed_units(snapshot: dict) -> set[str]:
+def routed_units(snapshot: dict, apid=(), python=()) -> set[str]:
     """The units that live URL-map rules send traffic to. Refuses an apid rule it cannot attribute."""
     matcher = canary._matcher(snapshot)
-    if matcher.get('defaultService') == canary.TARGET:
-        raise ValueError('the api.omi.me default service is apid')
+    inverted = matcher.get('defaultService') == canary.TARGET
+    if inverted:
+        snapshot = inversion.verified_source(snapshot, apid, python)
+        matcher = canary._matcher(snapshot)
+        owners = {}
+        for row in apid:
+            key = row['method'], row['path']
+            if key in owners or not row.get('unit'):
+                raise ValueError(f'unproven Go route owner for {key}')
+            owners[key] = row['unit']
+
+    def require(method, path, unit):
+        if inverted and owners.get((method, path)) != unit:
+            raise ValueError(f'expected Go route {method} {path} in {unit}')
+        units.add(unit)
+
     rules = matcher.get('pathRules', []) or matcher.get('routeRules', [])
     units, claimed = set(), []
     if canary.current_weight(snapshot):
-        units.add('updates')
+        require('GET', canary.PATH, 'updates')
         claimed += urlmap.managed_rules(matcher, canary.DESCRIPTION, {canary.PATH})
     for name, w in WAVES.items():
         if current_weight(snapshot, name):
-            units |= {r['unit'] for r in w['routes']}
+            for route in w['routes']:
+                require(route['method'], route['pattern'], route['unit'])
             claimed += urlmap.managed_rules(matcher, description(name), set(paths(w)))
     for r in rules:
         if canary._to_apid(r) and r not in claimed:
             raise ValueError(f'a live rule for {r.get("paths") or r.get("matchRules")} routes to apid '
                              'outside every reviewed stage')
+    if inverted:
+        # A specific Go handler can sit under a broader reviewed template or prefix.
+        # Count even conditional splits, without assuming a sample query or header.
+        ordered = sorted(rules, key=lambda rule: rule['priority'])
+        for (method, path), unit in owners.items():
+            if unit not in units and inversion.may_route_to_go(ordered, method, inversion.pattern(path)):
+                units.add(unit)
     return units
 
 
-def guard(snapshot: dict, allowlist: list[str], manifest: str | None = None) -> dict:
+def guard(snapshot: dict, allowlist: list[str], manifest: str | None = None, *, apid=(), python=()) -> dict:
     """The one refusal for a rolling apid install or rollback: the release about to run must
     still load every unit the URL map routes to apid. Anything else may roll while serving."""
-    routed = routed_units(snapshot)
+    routed = routed_units(snapshot, apid, python)
     missing = sorted(routed - set(allowlist))
     if missing:
         raise ValueError(f'the release would drop routed units {missing}; plan their routes to 0 first')
@@ -640,11 +694,19 @@ def convert(snapshot: dict) -> dict:
     return out
 
 
+def go_default(snapshot, apid, python):
+    """Normalize describe output exactly as for the original routeRules conversion."""
+    if urlmap.mode(canary._matcher(snapshot)) == 'path':
+        snapshot = convert(snapshot)
+    return inversion.invert({k: v for k, v in snapshot.items() if k not in OUTPUT_ONLY}, apid, python)
+
+
 def restore(saved: dict, live: dict) -> dict:
     """The rollback map: the live map with only the api.omi.me path matcher and api.omi.me tests
     put back from the saved pre-conversion map. Everything else, other hosts' changes since the
     conversion included, stays as it is live. Keeps the live fingerprint, so the PUT is fenced.
-    Refuses unless the same hosts select that matcher in both maps."""
+    Refuses unless the same hosts select that matcher in both maps, and if the saved matcher would
+    send a graduated route back to Python."""
     if saved.get('name') != live.get('name'):
         raise ValueError('the saved map is for another URL map')
     name = canary._matcher(saved)['name']
@@ -661,6 +723,12 @@ def restore(saved: dict, live: dict) -> dict:
     out['tests'] = tests
     if not tests:
         out.pop('tests')
+    lost = [name for name, w in WAVES.items() if graduated(w) and current_weight(out, name) != 100]
+    if canary.CONTRACT.get('graduated') and canary.current_weight(out) != 100:
+        lost.append('update-policy')
+    if lost:
+        raise ValueError(f'the saved map sends graduated routes back to Python in {lost}, which no longer '
+                         'serves them (README, Graduated routes)')
     return out
 
 
@@ -890,7 +958,7 @@ def audit(apid_routes: list[dict], python_routes: list[dict]) -> tuple[list[str]
                 problems.append(f'{name}: {r["method"]} {r["pattern"]} is not mountable read-only in {r["unit"]}')
             elif r['unit'] not in w['allowlist']:
                 problems.append(f'{name}: unit {r["unit"]} is not in the wave allowlist')
-            if (r['method'], _norm(r['pattern'])) not in served:
+            if route_key(r) not in graduated(w) and (r['method'], _norm(r['pattern'])) not in served:
                 problems.append(f'{name}: Python does not serve {r["method"]} {r["pattern"]}')
             if r['method'] == 'OPTIONS':
                 problems.append(f'{name}: OPTIONS stays on backend')
@@ -963,9 +1031,15 @@ def main(argv: list[str]) -> int:
     r = sub.add_parser('guard')
     r.add_argument('snapshot', type=Path)
     r.add_argument('manifest', type=Path)
+    r.add_argument('--apid', type=Path)
+    r.add_argument('--python', type=Path)
     k = sub.add_parser('convert')
     k.add_argument('snapshot', type=Path)
+    k.add_argument('--default-backend', choices=('backend', 'apid'), default='backend')
+    k.add_argument('--apid', type=Path)
+    k.add_argument('--python', type=Path)
     d = sub.add_parser('diff')
+    d.add_argument('--replay', type=Path, help='sanitized request shapes (JSONL) for the apid inversion')
     d.add_argument('before', type=Path)
     d.add_argument('after', type=Path)
     d.add_argument('--apid', type=Path)
@@ -990,10 +1064,14 @@ def main(argv: list[str]) -> int:
             problems, unsafe = audit(json.loads(args.apid_routes.read_text()), json.loads(args.python_routes.read_text()))
             print(json.dumps({'clean': not problems, 'problems': problems, 'path_rule_unsafe': unsafe}, indent=2))
             return 1 if problems else 0
+        load = lambda f: json.loads(f.read_text()) if f else []
         if args.command == 'diff':
-            load = lambda f: json.loads(f.read_text()) if f else []
-            result = dry_diff(json.loads(args.before.read_text()), json.loads(args.after.read_text()),
-                              load(args.apid), load(args.python))
+            inputs = load(args.before), load(args.after), load(args.apid), load(args.python)
+            if args.replay:
+                with args.replay.open() as rows:
+                    result = inversion.replay(*inputs, rows, go_default(inputs[0], *inputs[2:]))
+            else:
+                result = dry_diff(*inputs)
             print(json.dumps(result, indent=2))
             return 0 if result['equivalent'] else 1
         if args.command == 'values':
@@ -1010,10 +1088,16 @@ def main(argv: list[str]) -> int:
         elif args.command == 'restore':
             result = restore(json.loads(args.saved.read_text()), json.loads(args.live.read_text()))
         elif args.command == 'convert':
-            result = convert(json.loads(args.snapshot.read_text()))
+            snapshot = load(args.snapshot)
+            if args.default_backend == 'apid':
+                result = go_default(snapshot, load(args.apid), load(args.python))
+                print(json.dumps(urlmap.counts(canary._matcher(result))), file=sys.stderr)
+            else:
+                result = convert(snapshot)
         elif args.command == 'guard':
             manifest = args.manifest.read_text()
-            result = guard(json.loads(args.snapshot.read_text()), manifest_allowlist(manifest), manifest)
+            result = guard(json.loads(args.snapshot.read_text()), manifest_allowlist(manifest), manifest,
+                           apid=load(args.apid), python=load(args.python))
         elif args.command == 'plan':
             backend_env = json.loads(args.backend_env.read_text()) if args.backend_env else None
             result = plan(json.loads(args.snapshot.read_text()), args.wave, args.from_weight, args.to_weight,

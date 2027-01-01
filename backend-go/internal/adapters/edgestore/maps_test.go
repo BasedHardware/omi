@@ -1,7 +1,10 @@
 package edgestore
 
 import (
+	"bytes"
 	"errors"
+	"image/color"
+	"image/jpeg"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -78,6 +81,42 @@ func TestRenderFetchesTheProviderImageAndDrawsThePinsAsPythonDoes(t *testing.T) 
 	}
 }
 
+func TestRenderJPEGProviderReturnsPinnedPNG(t *testing.T) {
+	t.Parallel()
+	c := drawCases(t)[0]
+	var body bytes.Buffer
+	if err := jpeg.Encode(&body, decodePNG(t, testFile(t, "base_"+c.Name+".png")), nil); err != nil {
+		t.Fatal(err)
+	}
+	p := newProvider(t, func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "image/jpeg")
+		if _, err := w.Write(body.Bytes()); err != nil {
+			t.Error(err)
+		}
+	})
+	got, err := newMaps(t, p.URL, "test-key").Render(t.Context(), apitest.CallForTest(t, "uid-test-1"), renderRequest(t, c))
+	if err != nil {
+		t.Fatal(err)
+	}
+	rendered := decodePNG(t, got)
+	original, err := jpeg.Decode(bytes.NewReader(body.Bytes()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rendered.Bounds() != original.Bounds() {
+		t.Fatalf("render bounds = %v, want %v", rendered.Bounds(), original.Bounds())
+	}
+	// The single pin is centered. Its opaque center matches the Python fixture
+	// even when JPEG compression changes the underlying map.
+	want := decodePNG(t, testFile(t, "want_"+c.Name+".png"))
+	if color.NRGBAModel.Convert(rendered.At(c.Width, c.Height)) != color.NRGBAModel.Convert(want.At(c.Width, c.Height)) {
+		t.Error("missing center pin")
+	}
+	if color.NRGBAModel.Convert(rendered.At(0, 0)) != color.NRGBAModel.Convert(original.At(0, 0)) {
+		t.Error("provider background changed outside the pin")
+	}
+}
+
 func TestRenderClassifiesEveryProviderFailure(t *testing.T) {
 	t.Parallel()
 	base := testFile(t, "base_one_dark.png")
@@ -100,6 +139,7 @@ func TestRenderClassifiesEveryProviderFailure(t *testing.T) {
 			image200(base)(w, r)
 		}, edge.ErrMapProviderDegraded},
 		{"an image of the wrong size cannot take its pins", image200(wrongSize), edge.ErrMapRenderInvalid},
+		{"a truncated JPEG cannot take its pins", image200([]byte{0xff, 0xd8, 0xff}), edge.ErrMapRenderInvalid},
 		{"an image that does not decode cannot take its pins", image200([]byte("not a png")), edge.ErrMapRenderInvalid},
 	}
 	for _, c := range cases {

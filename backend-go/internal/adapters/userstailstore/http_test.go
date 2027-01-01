@@ -77,7 +77,7 @@ func (*providers) Allowance(_ context.Context, _ apix.Call, platform string) (bo
 	if platform == "managed" {
 		return true, "", nil
 	}
-	return false, "usage_budget_exhausted", nil
+	return false, "plan_allowance_exhausted", nil
 }
 
 func (*providers) Subscription(_ context.Context, _ apix.Call, h userstail.Client) (userstail.Subscription, error) {
@@ -189,11 +189,19 @@ func TestPeople(t *testing.T) {
 	const path = "DELETE people/p/speech-samples/"
 	h.check(t, path+"0", "", 404, "Person not found", "Authorization", apitest.Bearer("other-user"))
 	h.check(t, path+"2", "", 404, "Sample not found")
+	// Another phone already removed what this one still shows at 0: nothing may be touched.
+	for _, gone := range []string{"z", ""} {
+		h.check(t, path+"0?sample_id="+gone, "", 409, "Sample list changed")
+	}
+	if len(h.f.events) != 0 {
+		t.Fatal(h.f.events)
+	}
 	h.check(t, path+"0", "", 200, "ok")
 	d := h.read(t, "/people/p")
 	if d["speaker_embedding"] != nil || field[[]any](d, "speech_sample_transcripts")[0] != "two" || h.f.events[0] != owner+":p/a" {
 		t.Fatal(d, h.f.events)
 	}
+	h.check(t, path+"0?sample_id=b", "", 200, "ok")
 	h.check(t, "DELETE people/p", "", 204, "")
 	if h.b.Exists(t, "users/"+owner+"/people/p") {
 		t.Fatal("person survived")
@@ -219,6 +227,54 @@ func TestMigration(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.check(t, "POST migration/batch-requests", `{"requests":[{"type":"x","id":"c","target_level":"enhanced"}]}`, 500, "Unknown object")
+}
+
+// The level change neither names nor changes a conversation that is answered as missing.
+func TestMigrationLeavesAnEarlyRecordingOut(t *testing.T) {
+	h := setup(t, false)
+	hidden := map[string]doc{
+		"flag": {"pre_pairing_quarantined": true}, "reason": {"home_hidden_reason": "pre_account_untrusted_capture"}, "gone": {"deleted": true},
+	}
+	batch := BatchMigration{Store: h.store}
+	for id, mark := range hidden {
+		h.seed(t, "/conversations/"+id, mark)
+		h.seed(t, "/conversations/"+id+"/photos/p", doc{"base64": "aGk="})
+	}
+	h.check(t, "GET migration/requests?target_level=enhanced", "", 200, `"needs_migration":[]`)
+	h.seed(t, "/conversations/later", doc{"title": "x"})
+	h.check(t, "GET migration/requests?target_level=enhanced", "", 200, `"id":"later"`)
+	call := apitest.CallForTest(t, owner)
+	if err := batch.Migrate(t.Context(), call, "conversation", "enhanced", []string{"flag", "reason", "gone", "unknown", "later"}); err != nil {
+		t.Fatal(err)
+	}
+	for id := range hidden {
+		row, photo := h.read(t, "/conversations/"+id), h.read(t, "/conversations/"+id+"/photos/p")
+		if row["data_protection_level"] != nil || photo["base64"] != "aGk=" || photo["data_protection_level"] != nil {
+			t.Errorf("%s changed: %v %v", id, row, photo)
+		}
+	}
+	if row := h.read(t, "/conversations/later"); row["data_protection_level"] != "enhanced" {
+		t.Error(row)
+	}
+}
+
+func TestMigrationLeavesAMemoryWithTheMarkOut(t *testing.T) {
+	h := setup(t, false)
+	marked := map[string]doc{"flag": {"pre_pairing_quarantined": true}, "reason": {"home_hidden_reason": "pre_account_untrusted_capture"}}
+	for id, mark := range marked {
+		mark["content"] = "x"
+		h.seed(t, "/memories/"+id, mark)
+	}
+	h.check(t, "GET migration/requests?target_level=enhanced", "", 200, `"needs_migration":[]`)
+	h.seed(t, "/memories/later", doc{"content": "x"})
+	h.check(t, "GET migration/requests?target_level=enhanced", "", 200, `"id":"later"`)
+	for _, id := range []string{"flag", "reason", "later"} {
+		h.check(t, "POST migration/requests", `{"type":"memory","id":"`+id+`","target_level":"enhanced"}`, 200, "ok")
+		row := h.read(t, "/memories/"+id)
+		if moved := row["data_protection_level"] == "enhanced"; moved != (id == "later") || !moved && row["content"] != "x" {
+			t.Errorf("%s: %v", id, row)
+		}
+	}
 }
 
 func TestBilling(t *testing.T) {

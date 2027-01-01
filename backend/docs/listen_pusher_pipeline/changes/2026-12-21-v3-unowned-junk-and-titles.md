@@ -30,7 +30,7 @@ A user title or curated card never changes. `CONVERSATIONS_V3_NOTES_RETITLE=off`
 
 ## Backfilled memories
 
-A memory extracted from a conversation more than 7 days old now stores `valid_from` (API `valid_at`) as the
+A memory extracted from a conversation more than 3 days old (7 until Dec 24) now stores `valid_from` (API `valid_at`) as the
 conversation's start. `created_at` stays the storage time: list order, cursors and the 48-hour short-term expiry read
 it. `conversation_id` was already kept on every conversation-derived memory; X and app imports have none by design.
 

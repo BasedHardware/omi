@@ -15,7 +15,7 @@ import (
 // DeveloperCard applies the shared visibility and title decisions to a
 // transcript-free snapshot. Locked and malformed rows consume a visible
 // position before the Developer response model drops them.
-func DeveloperCard(r docstore.ScanRow, now time.Time) (map[string]any, bool) {
+func (cfg ListConfig) DeveloperCard(r docstore.ScanRow, now time.Time) (map[string]any, bool) {
 	fields := r.Fields
 	visible, err := rowvisible.Visible(fields, readmodel.Visibility{Presentation: true, Now: now})
 	if err != nil || !visible || fields["status"] != "completed" {
@@ -38,7 +38,7 @@ func DeveloperCard(r docstore.ScanRow, now time.Time) (map[string]any, bool) {
 	body := maps.Clone(fields)
 	body["id"] = id
 	body["structured"] = note
-	if err := homeproject.CardHold(body, now); err != nil {
+	if err := homeproject.CardHold(body, now, cfg.Home); err != nil {
 		return nil, true
 	}
 	body["participants_included"] = false

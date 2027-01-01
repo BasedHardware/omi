@@ -117,7 +117,9 @@ def _outline_explicit_cache_enabled() -> bool:
     return os.getenv('LLM_GATEWAY_OUTLINE_EXPLICIT_CACHE', 'true').strip().lower() not in {'off', 'false', '0', 'no'}
 
 
-def apply_lane_cache_policy(request: dict[str, Any], *, lane: str, provider: str, model: str) -> None:
+def apply_lane_cache_policy(
+    request: dict[str, Any], *, lane: str, provider: str, model: str, responses: bool = False
+) -> None:
     from utils.llm.model_config import uses_explicit_cache_and_chat_sanitizer
 
     policy = lane_cache_policy(lane, provider=provider)
@@ -125,9 +127,21 @@ def apply_lane_cache_policy(request: dict[str, Any], *, lane: str, provider: str
     if outline_disabled:
         policy = 'implicit'
     seed = lane in {'omi:auto:dream-reasoning', 'omi:auto:chat-agent'} or 'session' in lane
-    messages = request.get('messages', [])
+    field = 'input' if responses else 'messages'
+    messages = request.get(field, [])
+    if responses and isinstance(messages, str):
+        # Keep short native string inputs intact. Only a generated breakpoint
+        # requires expanding the string to a Responses message.
+        messages = [{'role': 'user', 'content': messages}]
     prefix, _ = split_prefix(messages, seed=seed)
-    estimate = estimated_prefix_tokens(prefix, request.get('tools')) if prefix else 0
+    # Native instructions precede input on the wire. Include them in both
+    # eligibility and key identity without duplicating them in the input.
+    instructions = request.get('instructions') if responses else None
+    estimate = (
+        estimated_prefix_tokens([instructions, prefix] if instructions else prefix, request.get('tools'))
+        if prefix or instructions
+        else 0
+    )
     request[INTERNAL_POLICY] = {'lane': lane, 'mode': policy, 'prefix_tokens': estimate, 'seed': seed}
     if outline_disabled and provider == 'openai':
         # Explicit options without markers disable automatic caching too.
@@ -154,14 +168,22 @@ def apply_lane_cache_policy(request: dict[str, Any], *, lane: str, provider: str
             content = last.get('content')
             if isinstance(content, str):
                 last['content'] = [
-                    {'type': 'text', 'text': content, 'prompt_cache_breakpoint': dict(EXPLICIT_CACHE_BREAKPOINT)}
+                    {
+                        'type': 'input_text' if responses else 'text',
+                        'text': content,
+                        'prompt_cache_breakpoint': dict(EXPLICIT_CACHE_BREAKPOINT),
+                    }
                 ]
             elif isinstance(content, list) and content:
                 content[-1]['prompt_cache_breakpoint'] = dict(EXPLICIT_CACHE_BREAKPOINT)
-            request['messages'] = prefix + suffix
+            request[field] = prefix + suffix
             request['prompt_cache_key'] = (
                 'gateway-'
-                + hashlib.sha256(json.dumps([prefix, request.get('tools')], sort_keys=True).encode()).hexdigest()
+                + hashlib.sha256(
+                    json.dumps(
+                        [[instructions, prefix] if instructions else prefix, request.get('tools')], sort_keys=True
+                    ).encode()
+                ).hexdigest()
             )
 
 

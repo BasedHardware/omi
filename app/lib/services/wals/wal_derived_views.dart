@@ -3,7 +3,7 @@ import 'dart:math';
 import 'dart:collection';
 
 import 'package:flutter/foundation.dart';
-import 'package:omi/utils/sync/offline_sync_amounts.dart' show walIsConversationCopy;
+import 'package:omi/utils/sync/offline_sync_amounts.dart' show walIsConversationCopy, walSeconds;
 
 import 'wal.dart';
 
@@ -32,6 +32,7 @@ List<Wal> pendingSyncRows(Iterable<Wal> wals) {
   final hidden = <String>{};
   final pending = <Wal>[];
   for (final w in wals) {
+    if (w.isRingMarker) continue;
     if (!_onDevice(w) && (w.status == WalStatus.uploaded || w.status == WalStatus.synced)) hidden.add(w.id);
     if (_moving(w)) pending.add(w);
   }
@@ -41,7 +42,7 @@ List<Wal> pendingSyncRows(Iterable<Wal> wals) {
 /// One display inventory for every pending-work amount. A completed phone
 /// twin suppresses its device row even when its server handle has expired.
 List<Wal> pendingWorkRows(Iterable<Wal> wals, {int? nowSeconds}) {
-  final rows = wals.toList(growable: false);
+  final rows = wals.where((w) => !w.isRingMarker).toList(growable: false);
   final hidden = {
     for (final w in rows)
       if (!_onDevice(w) && (w.status == WalStatus.uploaded || w.status == WalStatus.synced)) w.id,
@@ -95,8 +96,10 @@ Object walRecordingKey(Wal w) => (
 class WalDerivedViews {
   WalDerivedViews(Iterable<Wal> wals, {this.onPendingWorkExpired, DateTime Function()? clock})
       : _clock = clock ?? DateTime.now {
+    // A marker shares the device row's id. It must neither hide that row nor appear as a recording.
     var order = 0;
     for (final w in wals) {
+      if (w.isRingMarker) continue;
       _order[w] = order++;
       w.addViewChangeListener(_changed);
       _apply(w);
@@ -136,6 +139,7 @@ class WalDerivedViews {
         // Append-only: retained rows keep their positions and order.
         for (var i = previous.length; i < rows.length; i++) {
           final w = rows[i];
+          if (w.isRingMarker) continue;
           if (_entries.containsKey(w)) {
             _syncAll(rows);
             return;
@@ -159,6 +163,7 @@ class WalDerivedViews {
     var reordered = false;
     var distinct = 0;
     for (final w in wals) {
+      if (w.isRingMarker) continue;
       final previous = _order[w];
       _order[w] = position++;
       if (_seen[w] == epoch) {
@@ -210,7 +215,7 @@ class WalDerivedViews {
     final old = _entries.remove(w);
     if (old == null) return;
     _countPhone(old, -1);
-    _missingSeconds -= old.missingSeconds;
+    _movingSeconds -= old.movingSeconds;
     if (old.membership[4]) _noteMissing(w, leaves: true);
     if (old.held != null) heldRevision++;
     _heldEpochs.remove(w);
@@ -241,9 +246,16 @@ class WalDerivedViews {
   int recordingRevision = 0;
   int missingRevision = 0;
 
-  /// [missingMembers]' seconds, without copies of saved conversations ([walIsConversationCopy]).
-  int get missingNonConversationSeconds => _missingSeconds;
-  int _missingSeconds = 0;
+  /// Shared by Settings and the Pending chip. Plain phone backlogs use the
+  /// incremental total. Upload expiry and device twins need the visible rows.
+  int get pendingNonConversationSeconds {
+    if (_buckets[3].members.isEmpty && missingOnDeviceMembers.isEmpty) return _movingSeconds;
+    final rows = pendingMembers;
+    return _visibleSeconds ??= walSeconds(rows.where((w) => !walIsConversationCopy(w)));
+  }
+
+  int _movingSeconds = 0;
+  int? _visibleSeconds;
 
   // Missing rows applied or removed since [takeMissingChanges]; unseeded or overflowed means "all".
   // Insertion order preserves missing-member order for tied timestamps in [_BacklogBlocks].
@@ -335,12 +347,16 @@ class WalDerivedViews {
   // Incremental even for a large local backlog. Zero-duration tails still
   // prevent a claim that everything was synced.
   int _phoneCount = 0, _keptCount = 0, _reviewCount = 0, _backupCount = 0;
-  int _phoneSeconds = 0, _keptSeconds = 0, _backupSeconds = 0;
+  int _phoneSeconds = 0, _keptSeconds = 0, _backupSeconds = 0, _linkedKeptSeconds = 0;
   bool get hasPhoneOnlyPending => _phoneCount > 0;
   bool get hasPhoneKeptWaiting => _keptCount > 0;
   bool get hasReviewCandidates => _reviewCount > 0;
   int get phoneOnlyPendingSeconds => _phoneSeconds;
   int get phoneKeptSeconds => _keptSeconds;
+
+  /// Linked recordings the free allowance kept here ([WalProcessingPolicy.isLinkedAudioKept]). Only
+  /// an upgrade can send them; the phone never transcribes them.
+  int get linkedKeptSeconds => _linkedKeptSeconds;
 
   /// Phone-only copies linked to a saved conversation ([WalProcessing.phoneBackup]). They wait
   /// for transcript coverage, not for transcription, so they are backups, never audio waiting.
@@ -358,6 +374,7 @@ class WalDerivedViews {
     } else if (entry.processing == WalProcessing.phoneBackup) {
       _backupCount += delta;
       _backupSeconds += seconds;
+      if (entry.linkedKept) _linkedKeptSeconds += seconds;
     } else {
       _phoneCount += delta;
       _phoneSeconds += seconds;
@@ -407,7 +424,7 @@ class WalDerivedViews {
     final next = _ViewEntry(w);
     if (old != null) _countPhone(old, -1);
     _countPhone(next, 1);
-    _missingSeconds += next.missingSeconds - (old?.missingSeconds ?? 0);
+    _movingSeconds += next.movingSeconds - (old?.movingSeconds ?? 0);
     if (old?.held != next.held || (next.held != null && !_heldEpochs.containsKey(w))) {
       heldRevision++;
       if (next.held != null) {
@@ -558,6 +575,7 @@ class WalDerivedViews {
         (_pendingWorkDeadline != null && now >= _pendingWorkDeadline!) ||
         (_pendingWorkComputedAt != null && now < _pendingWorkComputedAt!)) {
       _pendingWorkComputedAt = now;
+      _visibleSeconds = null;
       _stalledUploads = null;
       _pendingWork = null;
       final candidates = _buckets[3].members.where((w) => !w.serverHeld);
@@ -662,10 +680,11 @@ class _ViewBucket {
 }
 
 class _ViewEntry {
-  factory _ViewEntry(Wal w) => _ViewEntry._(w, w.syncDisplayState);
-  _ViewEntry._(Wal w, this.display)
+  factory _ViewEntry(Wal w) => _ViewEntry._(w, w.syncDisplayState, _moving(w));
+  _ViewEntry._(Wal w, this.display, bool moving)
       : processing = w.processing,
         reviewable = w.canReviewPhoneAudio,
+        linkedKept = w.isLinkedAudioKept,
         id = w.id,
         status = w.status,
         start = w.timerStart,
@@ -675,7 +694,7 @@ class _ViewEntry {
         allowanceHeld = w.allowanceHeldByServer,
         hiddenId = !_onDevice(w) && (w.status == WalStatus.uploaded || w.status == WalStatus.synced) ? w.id : null,
         held = walIsUserHeldCandidate(w) ? (w.filePath, w.ownerUid, w.seconds) : null,
-        missingSeconds = w.status == WalStatus.miss && !walIsConversationCopy(w) ? w.seconds : 0,
+        movingSeconds = moving && !w.serverHeld && !walIsConversationCopy(w) ? max(0, w.seconds) : 0,
         membership = [
           // The Pending and Synced lists of the single-file sync page. A server-held upload is listed as synced.
           w.status != WalStatus.synced &&
@@ -694,11 +713,12 @@ class _ViewEntry {
           isAttentionSyncState(display),
           walRetryCanHelp(w),
           w.status == WalStatus.uploadRejected,
-          _moving(w),
+          moving,
           walIsUserHeldCandidate(w),
         ];
   final WalProcessing processing;
   final bool reviewable;
+  final bool linkedKept;
   final String id;
   final WalStatus status;
   final WalSyncDisplayState display;
@@ -709,6 +729,6 @@ class _ViewEntry {
   final bool allowanceHeld;
   final String? hiddenId;
   final (String?, String?, int)? held;
-  final int missingSeconds;
+  final int movingSeconds;
   final List<bool> membership;
 }

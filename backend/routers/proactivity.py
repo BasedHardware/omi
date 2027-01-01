@@ -15,32 +15,14 @@ against.
 import logging
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends
 
-from config.proactivity_v2 import utc_now
-from models.proactivity import ProactivityFeedResponse, ProactivityOutcomeRequest, ProactivityOutcomeResponse
+from models.proactivity import ProactivityOutcomeRequest, ProactivityOutcomeResponse
 from utils.other import endpoints as auth
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
 Owner = Annotated[str, Depends(auth.with_rate_limit(auth.get_current_user_uid, 'proactivity:api'))]
-
-
-@router.get(
-    '/v1/proactivity/feed',
-    response_model=ProactivityFeedResponse,
-    operation_id='get_proactivity_feed',
-    deprecated=True,
-)
-def get_proactivity_feed(
-    uid: Owner,
-    # Declared so released clients' query strings stay inside the request
-    # contract during the compat window; a stubbed feed has nothing to page.
-    limit: int = Query(20, ge=1, le=50),
-    cursor: str = Query('', max_length=1024),
-):
-    del uid, limit, cursor
-    return ProactivityFeedResponse(enabled=False, items=[], next_cursor='', has_more=False, server_time=utc_now())
 
 
 @router.post(

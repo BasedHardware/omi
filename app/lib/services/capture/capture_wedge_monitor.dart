@@ -54,6 +54,7 @@ class CaptureStorageAtRisk {
   final int retainedCount;
 
   final String reason;
+  bool get isEarlyWarning => reason == 'disk_low';
 }
 
 /// A WAL backlog with no upload progress for
@@ -397,11 +398,16 @@ class CaptureWedgeMonitor extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Ends the storage row the way its own condition ends: the disk admitted a
-  /// write again (or the retention diagnostic stopped reporting a risk). Upload
-  /// progress must not clear it — a full disk keeps refusing recordings while
-  /// an unrelated backlog drains. The retention fingerprint resets so a risk
-  /// that re-reports after a clear re-engages the row instead of being ignored.
+  /// Tell the owner while recording still works. No failure telemetry or forced retry.
+  void observeLowPhoneStorage(DateTime since) {
+    if (_storageAtRisk?.isEarlyWarning == true && _storageAtRisk?.engagedAt == since) return;
+    _lastRetentionRiskFingerprint = null;
+    _resolveStorageEpisodeIfAny();
+    _storageAtRisk = CaptureStorageAtRisk(engagedAt: since, blockedCount: 0, retainedCount: 0, reason: 'disk_low');
+    notifyListeners();
+  }
+
+  /// Only disk recovery can clear this row. Upload progress alone cannot.
   void clearStorageAtRisk() {
     if (_storageAtRisk == null) return;
     _storageAtRisk = null;
@@ -411,10 +417,7 @@ class CaptureWedgeMonitor extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Ends a storage row engaged by disk-admission failure without touching the
-  /// retention fingerprint: the caller has a fresher observation whose telemetry
-  /// dedupe must hold, and whose reason differs, so a returning disk failure
-  /// re-engages the row on its own fingerprint.
+  /// A newer reading ends this row but keeps its telemetry fingerprint.
   void _endStorageAtRiskRow() {
     if (_storageAtRisk == null) return;
     _storageAtRisk = null;
@@ -423,12 +426,7 @@ class CaptureWedgeMonitor extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// A storage row ending with its own condition also ends the local-WAL
-  /// episode that declared it: the capturing page's banner must stop reporting
-  /// a recovered storage problem, and `_canDeclare` must let a later disk
-  /// incident start a fresh recovery. The upload-silence telemetry episode is
-  /// independent and stays for `onUploadCompleted` to later resolve on its own
-  /// terms.
+  /// Resolve the storage prompt independently of any upload-silence episode.
   void _resolveStorageEpisodeIfAny() {
     final state = _devices[localWalDeviceId];
     if (state?.episode?.trigger == triggerStorageAtRisk) {
@@ -524,7 +522,6 @@ class CaptureWedgeMonitor extends ChangeNotifier {
 
   final Map<int, _OpenCaptureSession> _openSessions = {};
   final Set<String> _retryInFlightDevices = {};
-  DateTime? _lastUploadAt;
   Timer? _connectedWatchdog;
   String? _lastRetentionRiskFingerprint;
   int _nextSessionHandle = 0;
@@ -668,10 +665,11 @@ class CaptureWedgeMonitor extends ChangeNotifier {
     }
   }
 
-  /// Surfaces durable recordings that have made no upload progress for long
-  /// enough to require user attention. Callers pass the oldest retryable local
-  /// WAL timestamp after every inventory refresh; [pendingSeconds] is the
-  /// kept-audio length across the backlog, when the caller knows it.
+  /// Use one clock for recording a fragment's arrival and measuring its wait.
+  DateTime get backlogObservationTime => _now();
+
+  /// [oldestPendingAt] is when the longest-waiting eligible fragment entered
+  /// this backlog. A historical capture time is not evidence of a stalled upload.
   void observeWalBacklog({required int pendingCount, required DateTime? oldestPendingAt, int pendingSeconds = 0}) {
     final state = _stateFor(localWalDeviceId);
     if (pendingCount <= 0 || oldestPendingAt == null) {
@@ -681,11 +679,9 @@ class CaptureWedgeMonitor extends ChangeNotifier {
     final now = _now();
     if (now.difference(oldestPendingAt) < uploadSilenceThreshold) {
       // The stalled recordings left the backlog (deleted, or out of retries) and what waits now is young.
-      _endUploadStall();
+      if (_uploadStall != null) _resolveIfActive(localWalDeviceId, state);
       return;
     }
-    final lastUploadAt = _lastUploadAt;
-    if (lastUploadAt != null && now.difference(lastUploadAt) < uploadSilenceThreshold) return;
     _updateUploadStall(since: _uploadStall?.since ?? now, pendingCount: pendingCount, pendingSeconds: pendingSeconds);
     unawaited(
       _maybeDeclare(
@@ -851,10 +847,9 @@ class CaptureWedgeMonitor extends ChangeNotifier {
   }
 
   void onUploadCompleted() {
-    _lastUploadAt = _now();
+    // A different recording may have completed. Only the refreshed inventory
+    // can establish that the long-waiting fragments left the backlog.
     _updateStallClocks(_stallDetector.markPhoneProgress);
-    final state = _devices[localWalDeviceId];
-    if (state != null) _resolveIfActive(localWalDeviceId, state);
   }
 
   void onBleSessionEnded({
@@ -964,7 +959,6 @@ class CaptureWedgeMonitor extends ChangeNotifier {
     _nativeIngressDevices.clear();
     _openSessions.clear();
     _retryInFlightDevices.clear();
-    _lastUploadAt = null;
     _lastRetentionRiskFingerprint = null;
     _storageAtRisk = null;
     _uploadStall = null;
@@ -1144,7 +1138,8 @@ class CaptureWedgeMonitor extends ChangeNotifier {
       return;
     }
     if (state.episode == null && state.telemetryEpisode == null) return;
-    for (final episode in [state.episode, if (!bleIngressOnly) state.telemetryEpisode]) {
+    final keepStorage = deviceId == localWalDeviceId && state.episode?.trigger == triggerStorageAtRisk;
+    for (final episode in [if (!keepStorage) state.episode, if (!bleIngressOnly) state.telemetryEpisode]) {
       if (episode != null && _now().difference(episode.declaredAt) <= resolveWindow) {
         _safeTrack('Capture Recovery Resolved', {'source': episode.source, 'trigger': episode.trigger});
         final operationId = episode.telemetryOperationId;
@@ -1161,7 +1156,7 @@ class CaptureWedgeMonitor extends ChangeNotifier {
         }
       }
     }
-    state.episode = null;
+    if (!keepStorage) state.episode = null;
     if (bleIngressOnly) {
       state.zeroByteSessionEnds.clear();
       state.rapidDropEnds.clear();

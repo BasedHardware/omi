@@ -33,7 +33,6 @@ from pr_metadata import (
 from pr_preflight import (
     changed_files,
     current_branch,
-    format_failure_class_suggest,
     resolve_pr_metadata,
     run_git,
     run_python_capture,
@@ -69,8 +68,8 @@ def pr_metadata_checkout_recovery_gaps(text: str) -> list[str]:
     index = checkouts[0]
     checkout = steps[index]
     options = checkout.get("with", {})
-    if str(options.get("fetch-depth")) != "0":
-        gaps.append("checkout no longer fetches the full history the merge-base diff needs")
+    if str(options.get("fetch-depth")) != "2":
+        gaps.append("metadata checkout must fetch the merge commit and parents")
     if checkout.get("id") != "checkout":
         gaps.append("checkout has no id for the recovery to test")
     if checkout.get("continue-on-error") is not True:
@@ -100,8 +99,8 @@ def pr_metadata_checkout_recovery_gaps(text: str) -> list[str]:
         ("remaining=$(( retry_deadline - SECONDS ))", "never enforces the retry deadline"),
         ("sleep_for=$(( remaining / 2 ))", "can sleep its remaining budget away"),
         (
-            "'+refs/heads/*:refs/remotes/origin/*'",
-            "does not restore the branch heads the merge-base diff needs",
+            "--depth=2 origin",
+            "does not restore the shallow merge commit and parents",
         ),
         ('git checkout --progress --force "$TARGET_SHA"', "does not re-checkout the target"),
         ("git diff --quiet HEAD --", "drops the tree-completeness gate"),
@@ -110,8 +109,8 @@ def pr_metadata_checkout_recovery_gaps(text: str) -> list[str]:
             gaps.append(f"recovery {reason}")
     if "--depth=1" in script:
         gaps.append("full-history recovery re-fetches at depth 1")
-    if "--filter=blob:none" in script:
-        gaps.append("full-history recovery uses the blobless filter")
+    if ("--filter=blob:none" in script) != (options.get("filter") == "blob:none"):
+        gaps.append("recovery and checkout disagree on the blobless filter")
     if not script.strip() or script.strip().splitlines()[-1].strip() != "exit 1":
         gaps.append("recovery does not fail the job when exhausted")
     return gaps
@@ -328,7 +327,7 @@ class MetadataTests(unittest.TestCase):
         self.assertNotIn("2403 ->\n", resolved)
 
     def test_main_push_body_keeps_commit_message_when_live_pr_body_is_empty(self) -> None:
-        commit = "Cut the Windows app's idle volume (#11835)\n\nFailure-Class: FC-example\n"
+        commit = "Cut the Windows app's idle volume (#11835)\n\nINV-EXAMPLE-1\n"
         metadata = type("M", (), {"body": "  \n", "number": 11835})()
 
         self.assertEqual(
@@ -534,7 +533,7 @@ class SelectionTests(unittest.TestCase):
             self.assertEqual(changed_files(root, "HEAD", "HEAD~0", include_worktree=True), [])
 
     def test_metadata_selection_preserves_every_body_dependent_contract(self) -> None:
-        # #12935 reran code tests for a description edit; the body needs four checks.
+        # #12935 reran code tests for a description edit; only body checks belong here.
         names = {
             check.name
             for check in select_checks(
@@ -548,8 +547,8 @@ class SelectionTests(unittest.TestCase):
             {
                 "product-file-line-count-ratchet",
                 "product-invariants",
-                "failure-class-protocol",
-                "failure-class-guard-artifact-ratchet",
+                "company-metrics-guard",
+                "no-dual-backend-paired-patch",
                 "prose-hold-guard",
             },
         )
@@ -659,6 +658,30 @@ class SelectionTests(unittest.TestCase):
 
                 self.assertEqual(sorted(live_diff), ["pr_file.txt"])
                 self.assertEqual(sorted(stale_diff), ["pr_file.txt", "unrelated_file.txt"])
+
+
+                if os.name != "nt":
+                    workflow = yaml.safe_load((REPO_ROOT / ".github/workflows/pr-metadata.yml").read_text())
+                    step = next(s["run"] for s in workflow["jobs"]["metadata-preflight"]["steps"]
+                                if s["name"] == "Resolve live base for the metadata diff")
+                    for scenario in ("current", "lookup_failed", "advanced"):
+                        if scenario == "advanced":
+                            run("checkout", "-q", "main", cwd=root)
+                            commit(root, "pr_file.txt", "main edit", "main advances after merge ref")
+                        tip = rev_parse(root, "main")
+                        lookup = "return 1" if scenario == "lookup_failed" else "echo " + tip
+                        shallow = "true" if scenario == "current" else "false"
+                        with tempfile.TemporaryDirectory() as clone:
+                            run("clone", "--no-local", "--depth=2", "--branch=merge_ref", str(root), clone, cwd=root)
+                            checkout = Path(clone)
+                            subprocess.run(
+                                ["bash", "-ec", "gh() { " + lookup + "; }\n" + step],
+                                cwd=checkout, check=True, capture_output=True,
+                                env=dict(os.environ, BASE_REF="main", GITHUB_SHA=merge_sha, GITHUB_REPOSITORY="owner/repo"),
+                            )
+                            self.assertEqual(rev_parse(checkout, "origin/main"), tip)
+                            self.assertEqual(changed_files(checkout, "origin/main", "HEAD"), live_diff)
+                            self.assertEqual(rev_parse(checkout, "--is-shallow-repository"), shallow)
 
     def test_hygiene_remerges_a_stale_pr_merge_ref_onto_current_main(self) -> None:
         """#29304: GitHub tested the PR on a merge ref built on an hours-old main.
@@ -846,8 +869,7 @@ class SelectionTests(unittest.TestCase):
                 "git-author-identity",
                 "architecture-guardrails",
                 "product-invariants",
-                "failure-class-protocol",
-                "failure-class-guard-artifact-ratchet",
+                "company-metrics-guard",
                 "prose-hold-guard",
                 "pr-head-repo",
                 "pr-file-overlap-guard",
@@ -982,40 +1004,6 @@ class SelectionTests(unittest.TestCase):
         )
         self.assertEqual(result.returncode, 0, result.stdout)
         self.assertIn("## Product invariants affected", result.stdout)
-        self.assertIn("## Failure class (fixes)", result.stdout)
-        self.assertIn("No `fix:` commits were detected", result.stdout)
-
-    def test_failure_class_suggestion_keeps_classification_manual(self) -> None:
-        output = format_failure_class_suggest(
-            {
-                "requires_declaration": True,
-                "pr_body_patch": {"text": "Failure-Class: none\n"},
-                "advisory_candidates": [
-                    {
-                        "id": "FC-malformed-doc-read",
-                        "violated_contract": "Stored documents must be validated at the read boundary.",
-                    }
-                ],
-            }
-        )
-        self.assertIn("Failure-Class: none", output)
-        self.assertIn("does not infer a class from paths or diffs", output)
-        self.assertIn("scripts/failure-class explain FC-<slug> --format json", output)
-        self.assertIn("FC-malformed-doc-read", output)
-
-    def test_failure_class_suggestion_tags_candidates_with_their_family(self) -> None:
-        output = format_failure_class_suggest(
-            {
-                "requires_declaration": True,
-                "pr_body_patch": {"text": "Failure-Class: none\n"},
-                "advisory_candidates": [
-                    {"id": "FC-a", "family": "write-fence", "violated_contract": "Late writers lose."},
-                    {"id": "FC-b", "violated_contract": "No family field yet."},
-                ],
-            }
-        )
-        self.assertIn("- FC-a [write-fence]: Late writers lose.", output)
-        self.assertIn("- FC-b: No family field yet.", output)
 
     def test_pr_body_file_env_is_honored(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -1052,6 +1040,7 @@ class SelectionTests(unittest.TestCase):
         workflow = (REPO_ROOT / ".github/workflows/repo-checks.yml").read_text(encoding="utf-8")
         metadata_workflow = (REPO_ROOT / ".github/workflows/pr-metadata.yml").read_text(encoding="utf-8")
         metadata_job = metadata_workflow.split("  metadata-preflight:\n", 1)[1]
+        duplicate_job = metadata_workflow.split("  duplicate-pr:\n", 1)[1].split("\n  metadata-preflight:\n", 1)[0]
         hygiene_job = workflow.split("  hygiene:\n", 1)[1].split("\n  formatting:\n", 1)[0]
 
         for event in ("edited", "labeled", "unlabeled"):
@@ -1066,7 +1055,25 @@ class SelectionTests(unittest.TestCase):
         self.assertNotIn("github.event.pull_request.base.sha", metadata_job)
         self.assertIn('--base "origin/${{ github.base_ref }}"', metadata_job)
         self.assertIn("scripts/pr-preflight --metadata-only", metadata_job)
+        self.assertIn('git/ref/heads/$BASE_REF" --jq .object.sha', metadata_job)
+        self.assertIn('git merge-base --is-ancestor "$base" HEAD', metadata_job)
+        self.assertIn("--unshallow", metadata_job)
         self.assertNotIn("--metadata-only", hygiene_job)
+        # SCA-8741: the duplicate-PR verdict is a function of the editable PR
+        # body, so it belongs to the lane a body edit re-runs. In Repo Checks it
+        # could only be cleared by a manual job re-run, which PR #28188 and
+        # #28291 both needed after declaring ISSUE_PR_SPLIT. It must also run on
+        # every pushed SHA, or a duplicate could clear itself by pushing.
+        self.assertIn("check_issue_pr_duplicates.py", duplicate_job)
+        self.assertNotIn("check_issue_pr_duplicates.py", hygiene_job)
+        self.assertIn("github.event.pull_request.draft == false", duplicate_job)
+        for event in ("opened", "synchronize", "reopened", "ready_for_review"):
+            self.assertIn(event, metadata_workflow.split("jobs:", 1)[0])
+        # The preflight job stays on metadata actions only.
+        self.assertIn(
+            "contains(fromJSON('[\"edited\", \"labeled\", \"unlabeled\"]'), github.event.action)",
+            metadata_workflow.split("  metadata-preflight:\n", 1)[1].split("    steps:", 1)[0],
+        )
         # Repo Checks itself excludes metadata actions at the workflow trigger,
         # so its legacy job-level action guard is inert and cannot rerun here.
         self.assertIn("types: [opened, synchronize, reopened, ready_for_review]", workflow.split("jobs:", 1)[0])
@@ -1081,7 +1088,7 @@ class SelectionTests(unittest.TestCase):
             hygiene_job.index("Run shared PR contract preflight"),
         )
 
-    def test_pr_metadata_full_history_checkout_retries_through_a_github_outage(self) -> None:
+    def test_pr_metadata_shallow_checkout_retries_through_a_github_outage(self) -> None:
         """SCA-10312: PR Metadata run 50375820842 attempt 1 died in its full-history checkout.
 
         The fetch failed with `RPC failed; curl 56 GnuTLS recv error (-110)`
@@ -1089,15 +1096,16 @@ class SelectionTests(unittest.TestCase):
         failures, while attempt 2 of the same commit passed. actions/checkout's
         three built-in attempts span only ~40s, and the fetch-depth 0 checkout
         had no recovery step, so a brief github.com outage redded a clean
-        commit. The recovery must restore full branch history for the
-        merge-base diff instead of retrying at a shallow depth.
+        commit. Recovery must restore the same depth as checkout before
+        the live merge-base comparison and its full-history fallback.
         """
         text = (REPO_ROOT / ".github/workflows/pr-metadata.yml").read_text(encoding="utf-8")
         self.assertEqual(pr_metadata_checkout_recovery_gaps(text), [])
         for tamper, replacement in (
             ("continue-on-error: true", "continue-on-error: false"),
             ("if: steps.checkout.outcome == 'failure'", "if: success()"),
-            ("fetch-depth: 0", "fetch-depth: 1"),
+            ("fetch-depth: 2", "fetch-depth: 1"),
+            (" --filter=blob:none", ""),
             ("TARGET_SHA: ${{ github.sha }}", "TARGET_SHA: ${{ github.ref }}"),
             (
                 "retry_deadline=$(( SECONDS + 480 ))",

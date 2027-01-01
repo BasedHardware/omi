@@ -56,8 +56,17 @@ func authorizeBatchCompute(validate func(context.Context, string, string) (*idto
 	}
 }
 
+type intakeRoutes interface {
+	HandleFunc(string, func(http.ResponseWriter, *http.Request))
+}
+
 func (e batchComputeEndpoint) routes() *http.ServeMux {
 	mux := http.NewServeMux()
+	e.mount(mux)
+	return mux
+}
+
+func (e batchComputeEndpoint) mount(mux intakeRoutes) {
 	add := func(action string, handle http.HandlerFunc) {
 		mux.HandleFunc("POST "+batchComputePath+action, e.authenticate(handle))
 	}
@@ -69,12 +78,15 @@ func (e batchComputeEndpoint) routes() *http.ServeMux {
 	add("fail", batchRequest(e.fail))
 	add("defer", batchRequest(e.deferWork))
 	add("release", batchRequest(e.release))
-	return mux
 }
 
 func (e batchComputeEndpoint) authenticate(handle http.HandlerFunc) http.HandlerFunc {
+	return e.authenticateWithin(batchComputeTimeout, handle)
+}
+
+func (e batchComputeEndpoint) authenticateWithin(limit time.Duration, handle http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		ctx, cancel := context.WithTimeout(r.Context(), batchComputeTimeout)
+		ctx, cancel := context.WithTimeout(r.Context(), limit)
 		defer cancel()
 		token, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
 		status := http.StatusUnauthorized
@@ -147,6 +159,8 @@ type batchPullWire struct {
 	BackfillSlots *int    `json:"backfill_slots"`
 	MaxSeconds    float64 `json:"max_item_seconds"`
 	WaitMS        int     `json:"wait_ms"`
+	// Route is absent from a Parakeet worker. A worker names any other lane it serves.
+	Route rules.Route `json:"route"`
 }
 type batchIdentityWire struct {
 	OwnerID string `json:"owner_id"`
@@ -230,16 +244,24 @@ func wireBatchLease(delivered batch.ComputeLease) batchLeaseWire {
 
 func (e batchComputeEndpoint) pull(w http.ResponseWriter, r *http.Request, body *batchPullWire) {
 	if body.Limit < 1 || body.Limit > 32 || body.BackfillSlots == nil || *body.BackfillSlots < 0 ||
-		*body.BackfillSlots > body.Limit || body.MaxSeconds <= 0 || body.MaxSeconds > 7200 || body.WaitMS < 0 || body.WaitMS > 1000 {
+		*body.BackfillSlots > body.Limit || body.MaxSeconds <= 0 || body.MaxSeconds > 7200 || body.WaitMS < 0 || body.WaitMS > 1000 ||
+		(body.Route != "" && body.Route != rules.Cohere) {
 		batchComputeError(w, http.StatusBadRequest)
 		return
 	}
-	request := batch.PullRequest{Limit: body.Limit, BackfillSlots: *body.BackfillSlots,
+	route := rules.Parakeet
+	if body.Route != "" {
+		route = body.Route
+	}
+	request := batch.PullRequest{Route: route, Limit: body.Limit, BackfillSlots: *body.BackfillSlots,
 		MaxItemSeconds: body.MaxSeconds, Wait: time.Duration(body.WaitMS) * time.Millisecond}
 	leases, err := e.poll(r.Context(), request)
 	if err != nil {
 		batchComputeError(w, batchComputeStatus(err))
 		return
+	}
+	if leases == nil {
+		leases = []batchLeaseWire{}
 	}
 	writeBatchCompute(w, http.StatusOK, map[string]any{"version": batchComputeVersion, "leases": leases})
 }

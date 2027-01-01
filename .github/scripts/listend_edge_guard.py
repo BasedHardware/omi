@@ -5,13 +5,15 @@ import json
 import os
 from pathlib import Path
 import re
+import secrets
 import signal
+import stat
 import subprocess
 import time
 import urllib.parse
 import urllib.request
 
-from listend_edge import NS, PINNED, RELEASE, read, require
+from listend_edge import ARM_SECONDS, NS, PINNED, RELEASE, arm_pin, deployment, read, receipt, require
 from scripts.finops.auth_http import open_authenticated
 from scripts.listen_canary_preflight import INCUMBENT, query_for, read_counts, window_counts
 
@@ -21,7 +23,6 @@ GMP = "https://monitoring.googleapis.com/v1/projects/based-hardware/location/glo
 DAY = 86400
 POLL = 120
 WINDOW = 600
-ARM_SECONDS = 1200
 VERIFY_SECONDS = 5400
 
 
@@ -78,9 +79,14 @@ def samples(name, query, start, end, token):
         return window_counts(json.load(response), start, end, DAY)
 
 
+def gmp_token():
+    return subprocess.check_output(["gcloud", "auth", "print-access-token"], text=True,
+                                   timeout=30, stderr=subprocess.DEVNULL).strip()
+
+
 def observe(comparator, deployed):
     now = int(time.time())
-    token = read("gcloud", "auth", "print-access-token").strip()
+    token = gmp_token()
     values, limits = {}, {}
     for name, query in (SOCKET | CURRENT | (EDGE if deployed else {})).items():
         # Redis publishes settled ends later. query_for offsets the scrape
@@ -142,15 +148,90 @@ def expired(*_):
     raise TimeoutError("observation deadline")
 
 
-def live():
-    status = json.loads(read("helm", "status", RELEASE, "-n", NS, "-o", "json"))
-    values = json.loads(read("helm", "get", "values", RELEASE, "-n", NS, "--revision",
-                             str(status["version"]), "--all", "-o", "json"))
-    return status["version"], status["info"]["status"], values["image"], values["edgePercent"]
+def live(release=RELEASE):
+    require(release == RELEASE, "unsupported release")
+    raw = subprocess.check_output(["kubectl", "-n", NS, "get", "deployment", RELEASE, "-o", "json"],
+                                  text=True, timeout=15, stderr=subprocess.DEVNULL)
+    return deployment(json.loads(raw))
+
+
+def pinned(args, percent):
+    generation = args.generation + percent
+    return args.uid, generation, args.image, percent, generation, True
+
+
+def verified_revision(args, run):
+    # Release supplies the ID returned by its own dispatch. Never select a
+    # recent run by branch, timestamp, or matching Deployment state.
+    url = f"{REPO}/actions/runs/{run}"
+    info = json.loads(read("gh", "api", url))
+    path = ".github/workflows/" + WORKFLOW
+    require(info["id"] == int(run) and info["run_attempt"] == 1
+            and info["repository"]["full_name"] == "BasedHardware/omi"
+            and info["path"] in (path, path + "@main")
+            and info["event"] == "workflow_dispatch" and info["head_branch"] == "main"
+            and info["head_sha"] == args.control, "wrong forward run")
+    if info["status"] != "completed":
+        require(info["conclusion"] is None, "ambiguous forward run")
+        return None
+    require(info["conclusion"] == "success", "failed forward run")
+    result = json.loads(read("gh", "api", url + "/artifacts"))
+    require(result["total_count"] == 1, "missing or ambiguous receipt")
+    artifact, = result["artifacts"]
+    match = re.fullmatch(r"lep1-([1-9][0-9]{0,8})-[0-9]+-[a-f0-9]{64}", artifact["name"])
+    require(match and artifact["expired"] is False and artifact["workflow_run"]["id"] == int(run),
+            "invalid forward receipt")
+    number = int(match[1])
+    require(artifact["name"] == receipt(args.arm, run, number), "unrelated forward receipt")
+    return number
+
+
+def check_stop(path):
+    require(path.is_absolute() and path.parent.resolve(strict=True) == path.parent, "unsafe stop path")
+    directory = path.parent.stat()
+    require(directory.st_uid == os.getuid() and stat.S_IMODE(directory.st_mode) == 0o700,
+            "private stop directory required")
+    try:
+        path.lstat()
+    except FileNotFoundError:
+        return
+    raise ValueError("guard disabled, operator owns rollback")
+
+
+def preflight(args, comparator):
+    check_stop(args.kill_file)
+    ready = True
+    try:
+        state = live()
+        require(state == pinned(args, 0), "expected pinned edge-zero")
+        print("listend pinned edge-zero OK", flush=True)
+    except Exception as error:
+        print("listend unavailable or drifted", type(error).__name__, flush=True)
+        ready = False
+    for name in ("receiver_up", "relay_up"):
+        source = "Grafana" if name == "receiver_up" else "GMP"
+        try:
+            now = int(time.time())
+            if name == "receiver_up":
+                require(os.environ.get("OMI_PROMETHEUS_TOKEN"), "missing Grafana binding")
+                token = None
+            else:
+                token = gmp_token()
+            require(samples(name, CURRENT[name], now, now, token).get(now) == 1, "scrape unavailable")
+            print(source, "scrape OK", flush=True)
+        except Exception as error:
+            print(source, "unavailable", type(error).__name__, flush=True)
+            ready = False
+    if ready:
+        try:
+            return int(bool(timed_observation(comparator, None)))
+        except Exception as error:
+            print("baseline unavailable", type(error).__name__, flush=True)
+    return 1
 
 
 def inverse(args):
-    require(live() == (args.revision + 1, "deployed", args.image, 1), "release drift before inverse")
+    require(live()[:-1] == pinned(args, 1)[:-1], "release drift before inverse")
     # Admission requires the workflow SHA at dispatch. Never follow changes
     # to the reviewed writer, workflow or chart while refreshing that SHA.
     sha = read("gh", "api", REPO + "/commits/main", "--jq", ".sha").strip()
@@ -166,39 +247,53 @@ def inverse(args):
             for f in files for key in ("filename", "previous_filename")
         ), "control drift, check live state immediately")
     fields = dict(environment="prod", branch="main", mode="listend-edge-zero", expected_sha=sha,
-                  helm_revision=str(args.revision + 1), listend_image=args.image, listend_source_sha=args.source)
+                  listend_guard=f"{args.arm}:{args.run}:{args.control}",
+                  helm_revision=str(args.revision), listend_image=args.image, listend_source_sha=args.source)
     command = ["gh", "api", "-X", "POST", f"{REPO}/actions/workflows/{WORKFLOW}/dispatches",
                "-f", "ref=main", "-F", "return_run_details=true"]
     for key, value in fields.items():
         command.extend(["-f", f"inputs[{key}]={value}"])
-    require(not args.kill_file.exists(), "guard disabled before dispatch")
+    check_stop(args.kill_file)
     run_id = json.loads(read(*command))["workflow_run_id"]
     require(type(run_id) is int and run_id > 0, "unknown inverse run, do not retry blindly")
     print(f"INVERSE dispatched https://github.com/BasedHardware/omi/actions/runs/{run_id}", flush=True)
 
 
 def watch(args, comparator):
-    require(not args.kill_file.exists(), "guard disabled")
-    require(live() == (args.revision, "deployed", args.image, 0), "expected pinned edge-zero")
+    check_stop(args.kill_file)
+    require(live() == pinned(args, 0), "expected pinned edge-zero")
     require(not timed_observation(comparator, None), "unhealthy direct baseline")
-    print(f"ARMED revision={args.revision} image={args.image} control={args.control}", flush=True)
+    check_stop(args.kill_file)
+    dispatch = args.kill_file.parent / "forward-run"
+    require(not dispatch.exists(), "use a fresh guard directory")
     until = time.monotonic() + ARM_SECONDS
+    expiry = int(time.time()) + ARM_SECONDS
+    prefix = f"{args.uid}:{args.generation}:{expiry}:{secrets.token_hex(16)}"
+    args.arm = arm_pin(prefix, args.image, args.source, args.control)
+    print(f"ARMED listend_guard={args.arm} image={args.image} control={args.control}", flush=True)
+    run = None
     while time.monotonic() < until:
-        require(not args.kill_file.exists(), "guard disabled")
+        check_stop(args.kill_file)
         try:
             state = live()
+            require(state == pinned(args, 0) or state[:4] == pinned(args, 1)[:4], "unexpected Deployment")
+            if run is None and dispatch.exists():
+                run = dispatch.read_text().strip()
+                require(re.fullmatch("[1-9][0-9]{0,19}", run), "invalid dispatch ID")
+            if run:
+                number = verified_revision(args, run)
+                if number is not None:
+                    require(live() == pinned(args, 1), "forward Deployment drift")
+                    check_stop(args.kill_file)
+                    require(time.monotonic() < until and time.time() < expiry, "late readback")
+                    args.run, args.revision = run, number
+                    break
         except (subprocess.SubprocessError, OSError, json.JSONDecodeError):
-            print("Waiting for Helm readback", flush=True)
-            time.sleep(10)
-            continue
-        if state == (args.revision + 1, "deployed", args.image, 1):
-            break
-        require(state in ((args.revision, "deployed", args.image, 0),
-                          (args.revision + 1, "pending-upgrade", args.image, 1)), "unexpected release")
+            print("Waiting for forward readback", flush=True)
         time.sleep(10)
     else:
         raise TimeoutError("edge-one not observed, check pending dispatch")
-    print(f"OBSERVED edge-one revision={args.revision + 1}", flush=True)
+    print(f"OBSERVED edge-one run={run} revision={number} listend_guard={args.arm}:{run}:{args.control}", flush=True)
     deployed = time.time()
     until = time.monotonic() + VERIFY_SECONDS
     failures = 0
@@ -206,7 +301,7 @@ def watch(args, comparator):
     # sample or the third failure terminates that extension.
     while time.monotonic() < until or failures:
         time.sleep(POLL)
-        require(not args.kill_file.exists(), "guard disabled, operator owns rollback")
+        check_stop(args.kill_file)
         try:
             unhealthy = bool(timed_observation(comparator, deployed))
         except Exception as error:
@@ -216,6 +311,7 @@ def watch(args, comparator):
         if failures >= 3:
             inverse(args)
             return 1
+    require(live() == pinned(args, 1), "Deployment drift during observation")
     print("HEALTHY verification complete, no expansion authorized")
     return 0
 
@@ -225,13 +321,17 @@ if __name__ == "__main__":
     import canary_comparator
 
     parser = argparse.ArgumentParser(description=__doc__)
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--preflight", action="store_true")
+    mode.add_argument("--watch", action="store_true")
     parser.add_argument("--image", required=True)
     parser.add_argument("--source", required=True)
     parser.add_argument("--control", required=True)
-    parser.add_argument("--revision", required=True, type=int)
+    parser.add_argument("--uid", required=True)
+    parser.add_argument("--generation", required=True, type=int)
     parser.add_argument("--kill-file", required=True, type=Path)
     args = parser.parse_args()
-    require(re.fullmatch(PINNED, args.image) and 0 < args.revision < 999999999 and
+    require(re.fullmatch(PINNED, args.image) and args.generation > 0 and
             all(re.fullmatch("[a-f0-9]{40}", sha) for sha in (args.source, args.control)), "invalid pins")
     signal.signal(signal.SIGALRM, expired)
-    raise SystemExit(watch(args, canary_comparator))
+    raise SystemExit((preflight if args.preflight else watch)(args, canary_comparator))

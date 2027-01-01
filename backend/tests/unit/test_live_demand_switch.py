@@ -34,7 +34,7 @@ async def demand_receiver(monkeypatch):
     monkeypatch.setattr(demand, 'publish', AsyncMock(return_value=False))
     monkeypatch.setattr(demand_routing, 'realtime_consumer_active', AsyncMock(return_value=False))
     monkeypatch.setenv('STT_LIVE_DEMAND_ENABLED', 'true')
-    monkeypatch.setenv('STT_LIVE_DEMAND_PERCENT', '100')
+    monkeypatch.setenv('STT_LIVE_DEMAND_UID_ALLOWLIST', actual.host.request.uid)
     demand.policy.observe({'foreground': False, 'transcript_visible': False})
     demand.policy.decide(enabled=True, visible=False, consumer=False)
     return actual, base, raws, legs, observations

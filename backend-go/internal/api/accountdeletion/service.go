@@ -72,7 +72,7 @@ func (s Service) Wipe(ctx context.Context, c apix.Call, job string) error {
 		return err
 	}
 	for _, target := range Inventory() {
-		if target.Kind == "child" {
+		if target.Kind == "child" || target.Kind == "retained" {
 			continue
 		}
 		if err = s.Apply(ctx, c, claim, target, s.Effects); err != nil {

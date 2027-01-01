@@ -1,6 +1,7 @@
 """Exact-job record seal repair. Plans stay private; public reports are aggregates."""
 
 from collections import Counter
+from contextlib import nullcontext
 from datetime import datetime
 import hashlib
 import json
@@ -16,6 +17,7 @@ from config.record_seal_rules import overlap_trim_enabled, upload_failed_repair_
 from config import record_seal_repair as repair_config
 
 from database import record_pause_custody as custody
+from database import record_repair_hold as repair_hold
 from database._client import run_transactional
 from database.record_audio import observe_record_sealed
 from database.record_producer_marker import pushd_marker_patch
@@ -32,6 +34,7 @@ from utils.batch_pipeline.record_seal_reasons import proof_reason, proof_diagnos
 from utils.other.storage import list_audio_chunks
 from utils.batch_pipeline import record_seal_profile
 from utils.batch_pipeline.record_seal_budget import BudgetExhausted, SweepBudget
+from utils.batch_pipeline.record_seal_downloads import SweepDownloads
 
 LEDGER_OBSERVATION_SECONDS = 3
 
@@ -91,6 +94,8 @@ def plan_digest(value):
 def seal_refusal(
     job, row, *, producer_proof=None, producers_stopped=False, repair_upload_failed=False, repair_closed=False
 ):
+    if row.get('record_seal_engine') == 'go':
+        return 'go_owned'
     if job.get('state') != 'record_pending' or not job.get('record_content_id'):
         return 'not_pending'
     if RETAINED_AT in row:
@@ -140,7 +145,9 @@ def observe_orphan_parked(job, row, refusal, *, seal_path):
             pass
 
 
-def retained_tail_proof(job, row, storage_client, artifacts, *, check_budget=lambda: None, diagnostics=None):
+def retained_tail_proof(
+    job, row, storage_client, artifacts, *, check_budget=lambda: None, diagnostics=None, sweep_budget=None
+):
     """Shared retained-object and frozen/current-finish proof for operator seals."""
     uid, cid = job['owner_id'], job['conversation_id']
     seed = WorkItem(
@@ -172,6 +179,8 @@ def retained_tail_proof(job, row, storage_client, artifacts, *, check_budget=lam
     )
     units = []
     options = {'diagnostics': diagnostics} if diagnostics is not None else {}
+    if sweep_budget is not None:
+        options['sweep_downloads'] = SweepDownloads(storage_client, uid, cid, chunks, sweep_budget)
     iterator = retained_record_units(uid, cid, chunks, storage_client, key, decoded_tail=decoded_tail, **options)
     try:
         for unit in iterator:
@@ -181,6 +190,9 @@ def retained_tail_proof(job, row, storage_client, artifacts, *, check_budget=lam
                 raise ValueError('retained capture unit budget exceeded')
     finally:
         iterator.close()
+        if 'sweep_downloads' in options:
+            options['sweep_downloads'].close()
+            record_seal_profile.enter('proof')
     if not units:
         raise ValueError('retained capture not durable yet')
     validate_repair_tail(units, row.get('finished_at'))
@@ -251,7 +263,11 @@ def plan_seals(
     repair_upload_failed=False,
     repair_closed=False,
     wake_admission=False,
+    proof_counts=None,
+    sweep_budget=None,
 ):
+    if sweep_budget is not None:
+        check_budget = sweep_budget.check
     entries = []
     for job_id in sorted(job_ids):
         check_budget()
@@ -290,14 +306,16 @@ def plan_seals(
                     lease_metrics.EXPIRED_WOULD.inc()
                 observe_orphan_parked(job, row, refusal, seal_path='repair')
             else:
-                proof = retained_tail_proof(
-                    {**job, 'segment_id': job_id},
-                    row,
-                    storage_client,
-                    artifacts,
-                    check_budget=check_budget,
-                    diagnostics=diagnostics,
-                )
+                with proof_counts.observe(len(entries)) if proof_counts is not None else nullcontext():
+                    proof = retained_tail_proof(
+                        {**job, 'segment_id': job_id},
+                        row,
+                        storage_client,
+                        artifacts,
+                        check_budget=check_budget,
+                        diagnostics=diagnostics,
+                        sweep_budget=sweep_budget,
+                    )
                 entry.update(disposition='eligible', proof_sha256=proof, **diagnostics)
         except BatchPrivacyBlocked:
             entry['disposition'] = 'privacy_refused'
@@ -371,6 +389,8 @@ def apply_seals(store, plan, approved_digest, *, check_budget=lambda: None, outc
             if refusal:
                 observation.update(job=current_job, row=row, refusal=refusal)
                 return refusal
+            if repair_hold.is_held(uid, cid):
+                return 'repair_hold'
             assert_batch_write_allowed(
                 store.client, tx, uid, conversation_ids=(cid,), expected_generation=job['privacy_generation']
             )

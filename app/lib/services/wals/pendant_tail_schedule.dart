@@ -11,8 +11,7 @@ extension _PendantTailSchedule on LocalWalSyncImpl {
 
   void _syncTailSchedule() {
     if (_flushingTimer?.isActive != true) return;
-    final protected =
-        pendantTailDrainInterval == LocalWalSyncImpl.backgroundRingCustodyDrainInterval && LockedParkV2.enabled;
+    final protected = pendantTailDrainInterval == LocalWalSyncImpl.backgroundRingCustodyDrainInterval;
     if (_protectedTail == protected && (protected || _pendantTimer != null)) return;
     _pendantTimer?.cancel();
     _pendantTimer = null;

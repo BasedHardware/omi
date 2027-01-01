@@ -31,13 +31,6 @@ fullnameOverride: "prod-omi-cloud-run-sync-metrics-exporter"
 # per collection; the omi_sync_ pin above removed omi_sync_phase_* (13.2k live
 # series on 2026-10-21) and ~5k live series of other unconsumed omi_sync_*,
 # while keeping every family the pinned list below documents a consumer for.
-# 2026-12-17 (SCA-3881 W2A-2): only families an in-cluster alert reads stay imported.
-# Copy-back is billed per time series returned on every 2-minute scrape (2.3M series/h,
-# ~$25/d at ro-prod 2026-12-17 05:47Z). Families read only by dashboards, by an unused
-# recording rule, by the pending vertex rule, or by nothing moved to gmp-cloud-run or
-# were dropped: vertex, subscription, client journey, journey latency/failure reason,
-# translation, sync intake/upload, relevance, summary upserts, owner recognition and
-# token-lease diagnostics. Every one stays in GMP.
 stackdriver:
   projectIds:
     - "based-hardware"
@@ -66,7 +59,7 @@ stackdriver:
       - 'prometheus.googleapis.com/omi_capture_retry_cap_total/'
       - 'prometheus.googleapis.com/omi_record_seal_nojob_'
       # Lease soak and the late-append invariant consume these bounded families.
-      - 'prometheus.googleapis.com/omi_record_token_lease_expired_sealed_total/'
+      - 'prometheus.googleapis.com/omi_record_token_lease_'
       - 'prometheus.googleapis.com/omi_record_token_late_append_total/'
       - 'prometheus.googleapis.com/omi_enrichment_obligation_'
       - 'prometheus.googleapis.com/omi_finalization_byok_'
@@ -77,11 +70,16 @@ stackdriver:
       # main release) were re-creating ~13k live series per instance generation
       # -- 158k of the 2.27M-series Prometheus head on 2026-10-21.
       - 'prometheus.googleapis.com/omi_sync_dispatch_attempts_total/'
+      - 'prometheus.googleapis.com/omi_sync_upload_total/'
       - 'prometheus.googleapis.com/omi_sync_transcription_job_total/'
-      - 'prometheus.googleapis.com/omi_journey_accepted_total/'
-      - 'prometheus.googleapis.com/omi_journey_terminal_total/'
+      - 'prometheus.googleapis.com/omi_sync_intake'
+      - 'prometheus.googleapis.com/omi_journey_'
+      - 'prometheus.googleapis.com/omi_client_journey_'
+      - 'prometheus.googleapis.com/omi_owner_recognition_conversations_total/'
+      - 'prometheus.googleapis.com/omi_conversation_relevance_decision_total/'
+      - 'prometheus.googleapis.com/omi_conversation_summary_vector_upserts_total/'
       - 'prometheus.googleapis.com/omi_firestore_documents_per_operation/'
-      - 'prometheus.googleapis.com/omi_capture_finalization_failures_total/'
+      - 'prometheus.googleapis.com/omi_capture_finalization_'
       - 'prometheus.googleapis.com/omi_held_content_fleet_snapshot_timestamp_seconds/'
       - 'prometheus.googleapis.com/omi_queue_oldest_ready_'
       # Stuck-state census (SCA-2119): every registered batch stock's exact count and
@@ -89,6 +87,7 @@ stackdriver:
       # clocks. Consumers: the per-state age alarms and the omi-batch-stuck-census
       # dashboard. One scheduled pass on backend-sync publishes them.
       - 'prometheus.googleapis.com/omi_batch_pipeline_census_'
+      - 'prometheus.googleapis.com/omi_batch_pipeline_fresh_ambient_'
     filters:
       - 'prometheus.googleapis.com/omi_:resource.labels.cluster="__run__" AND resource.labels.namespace=one_of("backend-sync","backend-sync-backfill","backend-integration")'
     interval: '10m'

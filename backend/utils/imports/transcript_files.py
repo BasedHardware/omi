@@ -32,6 +32,7 @@ import database.import_jobs as import_jobs_db
 import database.import_quotas as import_quotas_db
 import database.users as users_db
 from database.auth import get_user_full_name
+from database.conversation_effect_fence import AccountUnavailable
 from database.document_ids import document_id_from_seed
 from models.conversation import Conversation
 from models.conversation_enums import ConversationSource, ConversationStatus
@@ -1210,6 +1211,8 @@ def _import_file(
     try:
         created = lifecycle_service.persist_imported_conversation(uid, payload)
         return created
+    except AccountUnavailable:
+        raise
     except Exception as exc:
         logger.warning('transcript import save failed job_id=%s error_class=%s', job_id, type(exc).__name__)
         raise TranscriptFileSkipped(NOT_SAVED) from exc
@@ -1328,6 +1331,9 @@ async def process_transcript_import(
             except TranscriptFileSkipped as skip:
                 monthly_limit_reached = monthly_limit_reached or skip.reason == MONTHLY_LIMIT_REACHED
                 errors.append(skip.reason)
+            except AccountUnavailable:
+                logger.info('transcript import job %s stopped: the account is being erased', job_id)
+                return
             except Exception as exc:
                 logger.warning('transcript import file failed job_id=%s error_class=%s', job_id, type(exc).__name__)
                 errors.append(UNEXPECTED_ERROR)

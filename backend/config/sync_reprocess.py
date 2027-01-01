@@ -91,25 +91,12 @@ def settle_seconds() -> int:
     return max(1, min(86400, int(os.getenv('SYNC_REPROCESS_SETTLE_SECONDS', '600'))))
 
 
-STUCK_DEFER_PROGRESSIVE_BACKOFF_ENV = 'ENRICHMENT_STUCK_DEFER_PROGRESSIVE_BACKOFF'
-# Only the live-custody causes back off progressively (SCA-7791); redirect_unresolved and
-# conversation_missing keep the six-hour grace and then hourly polls.
-STUCK_DEFER_PROGRESSIVE_REASONS = frozenset({'open_live_target', 'pending_live_bridge'})
-# Each poll waits a quarter of the time the episode has already waited: the resume delay
-# this adds is at most 25% of the wait so far, and never more than the hourly ceiling.
-STUCK_DEFER_BACKOFF_FRACTION = 0.25
+def recording_source_settle_enabled() -> bool:
+    """Kill switch (SCA-10339): an enrichment delivery for a v3 recording source settles up front, with no strike.
 
-
-def stuck_defer_wait_seconds(reason: object, episode_age: float, grace_seconds: float, poll_seconds: float) -> float:
-    """The least wait before the next poll of a stuck custody deferral that is ``episode_age`` old.
-
-    Default (and every reason outside ``STUCK_DEFER_PROGRESSIVE_REASONS``): no extra wait inside
-    ``grace_seconds``, then ``poll_seconds``. With ``ENRICHMENT_STUCK_DEFER_PROGRESSIVE_BACKOFF``
-    on (default off, read on every call), a live-custody episode waits ``episode_age * 0.25``,
-    capped at ``poll_seconds`` at every age. The caller's own requested wake stays a floor, so a
-    fresh episode keeps its 30-120 s cadence for its first minutes. The poll is the only resume
-    path for these causes; the backoff bounds the added delay instead of removing it.
+    On unless set to a false word. Off restores the full ``process_conversation`` run, whose recording short
+    path returns an empty structure that the consumer counts as three empty-output strikes.
     """
-    if reason in STUCK_DEFER_PROGRESSIVE_REASONS and default_off(STUCK_DEFER_PROGRESSIVE_BACKOFF_ENV):
-        return min(max(episode_age, 0.0) * STUCK_DEFER_BACKOFF_FRACTION, poll_seconds)
-    return poll_seconds if episode_age >= grace_seconds else 0.0
+    from config.refactor_modes import default_on as kill_switch_on
+
+    return kill_switch_on('ENRICHMENT_RECORDING_SOURCE_SETTLE_ENABLED')

@@ -45,6 +45,7 @@ from pydub import AudioSegment
 from utils.sync import cap_recovery_provider
 from utils.sync import conversation_turn as conversation_turn_lease
 from database import conversations as conversations_db
+from utils.audio_index import warm_or_rebuild_sync
 from database import capture_end as capture_end_db
 from database.summary_processing import claim_from_snapshot
 from utils.conversations.summary_delivery import (
@@ -60,6 +61,7 @@ from database.auth import get_user_name
 from database.conversations import get_closest_conversation_to_timestamps
 from database.sync_jobs import delete_sync_job_run_lock_epoch, fenced_mark_job_failed, mark_job_failed, try_mark_once
 from database.sync_ledger import release_sync_content_claim_after_job_retired, release_sync_content_claim
+from utils.stt import server_text
 from utils.stt.transcript_admission import admit_segments
 from models.conversation import Conversation, CreateConversation
 from models.conversation_enums import ConversationSource
@@ -72,7 +74,8 @@ from utils.conversations.fragment_visibility import is_user_curated
 from utils.conversations.processing_trigger import ProcessingTrigger
 from utils.conversations.process_conversation import process_conversation
 from config.occasion_relevance import enabled as occasion_relevance_enabled
-from utils.sync import processing_hold, bridge_pending, bridge
+from utils.sync import processing_hold, bridge_pending, bridge, capture_deadline
+from utils.enrichment import recording_source
 from utils.enrichment.smart_refresh import settle_survivor
 from utils.conversations.sync_hold_completion import complete_explicit
 from utils.conversations.smart_merge_policy import refresh_owed
@@ -87,7 +90,7 @@ from utils.other.storage import (
     precache_conversation_audio,
     upload_audio_chunk,
 )
-from utils.observability.delivery import observe_sync_failures, sync_result, sync_refreshed, sync_defer, sync_done
+from utils.observability.delivery import observe_sync_failures, sync_result, sync_refreshed, sync_done
 from utils.observability.transcription import record_sync_transcription_outcome
 from config.transcription_final_pass import sync_enabled_for
 from utils.speaker_assignment import process_speaker_assigned_segments
@@ -98,7 +101,7 @@ from utils.stt_cap_dispatch import sync_allowed, funded_allowance, CapAllowanceD
 from utils.observability.stt_cap_dispatch import DispatchPath
 from utils.observability.stt_cap_dispatch import record_audio as record_cap_audio
 from utils.stt.pre_recorded import get_prerecorded_service, postprocess_words, prerecorded
-from utils.sync import empty_success_guard, minimal_redrive
+from utils.sync import empty_success_guard, held_audio, minimal_redrive
 from utils.stt.outcomes import (
     TranscriptionFailure,
     TranscriptionOutcome,
@@ -602,9 +605,9 @@ def _reprocess_conversation_after_update(
             ),
         )
     if bridge_pending.live_finalization_owns(conversation_data):
-        # The live finalizer would skip speech added after a sync completion.
-        # Leave ownership with the open recording.
-        return sync_defer(context, 'open_live_target')
+        # The live finalizer would skip speech added after a sync completion, so
+        # it keeps ownership while it can still run.
+        return capture_deadline.wait(uid, conversation_id, conversation_data, context)
 
     if go_finalization.completed_notes_for_current_revision(uid, conversation_id, conversation_data, force=force):
         return sync_result('no_op', deserialize_conversation(render_title(conversation_data)))
@@ -763,6 +766,8 @@ def _reprocess_conversation_after_update(
             raise processing_hold.finalization_owner_deferral()
         return sync_result('deferred', deserialize_conversation(canonical) if canonical else None)
 
+    if recording_source.settled_by_short_path(conversation_data, context):
+        return sync_result('no_op')
     if context is not None and context.get('hold_budget_denied_at_max'):
         if not conversations_db.complete_sync_processing_hold(
             uid, conversation_id, conversation_data.get('sync_content_revision'), None
@@ -1051,11 +1056,10 @@ def process_segment(  # pyright: ignore[reportGeneralTypeIssues] — segment pip
         if ambiguous_binding_pending(uid, lineage_binding):
             phase = 'persistence'
             raise SyncAssignmentConflict('sync lineage ambiguous', subtype=Conflict.LINEAGE_OWNERSHIP_AMBIGUOUS)
-        if cap_enforced():
-            if not sync_allowed(uid, lane=cap_dispatch_lane):
-                return hold_for_cap()
-            # Queue-time locks do not survive execution-time authorization.
-            is_locked = False
+        if server_text.refused(uid) or cap_enforced() and not sync_allowed(uid, lane=cap_dispatch_lane):
+            return hold_for_cap()
+        # Queue-time locks do not survive execution-time authorization.
+        is_locked = is_locked and not cap_enforced()
         url = get_syncing_file_temporal_signed_url(path)
         # A signed URL is not a success receipt. Staging survives provider
         # failure/retry; the coordinator cleans only after durable completion.
@@ -1434,7 +1438,7 @@ def process_segment(  # pyright: ignore[reportGeneralTypeIssues] — segment pip
             language=language,
             audio_enabled=bool(private_cloud_sync_enabled and survivors),
             store_audio=partial(
-                _store_intake_audio,
+                partial(held_audio.store, cap_recovery_checkpoint, incoming) if cap_recovery else _store_intake_audio,
                 uid,
                 timestamp,
                 audio_bytes,
@@ -1579,7 +1583,7 @@ def _reprocess_merged_conversations(
 
     hold = processing_hold.scheduling_enabled()
     coalescing = (hold or coalesce_enabled() or demand_enabled(uid)) and not user_selected
-    end_tails = response.pop('_end_tails', set())
+    end_tails = response.pop('_end_tails', {})
     merged = response.pop('_merged', {})
     if coalescing:
         # Partial-result IDs survive a crash after append/checkpoint but before
@@ -1603,7 +1607,7 @@ def _reprocess_merged_conversations(
             if user_selected and not lifecycle_service.restore_discarded(uid, conversation_id):
                 raise SyncConversationPersistenceFenced('selected recording no longer exists')
             if conversation_id in end_tails and not user_selected:
-                mark(uid, conversation_id, language, end_tail=True)
+                mark(uid, conversation_id, language, end_tail=True, **end_tails[conversation_id])
             elif coalescing:
                 mark(uid, conversation_id, language, sync_hold=hold)
             else:
@@ -1726,11 +1730,9 @@ def _finalize_sync_audio_files(uid: str, response: dict):
     conversation_ids = set(response.get('new_memories', set())) | set(response.get('updated_memories', set()))
     for conversation_id in conversation_ids:
         try:
-            audio_files = conversations_db.create_audio_files_from_chunks(uid, conversation_id)
-            if not audio_files:
+            files_payload = warm_or_rebuild_sync(uid, conversation_id, db=conversations_db)
+            if not files_payload:
                 continue
-            files_payload = [af.model_dump() for af in audio_files]
-            conversations_db.update_conversation(uid, conversation_id, {'audio_files': files_payload})
             precache_conversation_audio(uid, conversation_id, files_payload)
             if is_audio_merge_dispatch_enabled():
                 enqueue_conversation_artifact_build(

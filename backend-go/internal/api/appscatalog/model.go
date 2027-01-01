@@ -2,6 +2,7 @@ package appscatalog
 
 import (
 	"encoding/json"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -41,13 +42,27 @@ func reducedAway(name string) bool {
 	return false
 }
 
+// generatedPromptMark is a heading in every persona prompt Python generates (GENERATED_PROMPT_MARK in models/app.py).
+const generatedPromptMark = "Personal Facts and Context:"
+
+// unusedPersonaPrompt reports a generated persona prompt that the app's capabilities do not use.
+func unusedPersonaPrompt(fields map[string]any) bool {
+	prompt, ok := fields["persona_prompt"].(string)
+	if !ok || !strings.Contains(prompt, generatedPromptMark) {
+		return false
+	}
+	capabilities, ok := fields["capabilities"].([]any)
+	return !ok || !slices.Contains(capabilities, any("persona"))
+}
+
 // Redact copies a stored app without its server-side credentials, at the top level and at
-// any depth of its integration.
+// any depth of its integration, or an unused persona prompt.
 func Redact(fields map[string]any) map[string]any {
 	out := make(map[string]any, len(fields))
 	for key, value := range fields {
 		switch {
 		case credentialField(key):
+		case key == "persona_prompt" && unusedPersonaPrompt(fields):
 		case key == "external_integration":
 			out[key] = redactNested(value)
 		default:
@@ -312,7 +327,8 @@ func BuildApp(fields map[string]any) (app App, ok bool) {
 		Disabled: r.optFlag("disabled"), DisabledReason: r.optText("disabled_reason"),
 		DisabledAt: r.optText("disabled_at"), DisabledError: r.optText("disabled_error"),
 		Detail: Detail{
-			Email: r.optText("email"), MemoryPrompt: r.optText("memory_prompt"), ChatPrompt: r.optText("chat_prompt"),
+			generated: generatedPrompt(fields),
+			Email:     r.optText("email"), MemoryPrompt: r.optText("memory_prompt"), ChatPrompt: r.optText("chat_prompt"),
 			PersonaPrompt: r.optText("persona_prompt"), PaymentProductID: r.optText("payment_product_id"),
 			PaymentPriceID: r.optText("payment_price_id"), PaymentLinkID: r.optText("payment_link_id"),
 		},

@@ -1,0 +1,125 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-01-02T03:04:05Z",
+    "firestore": {
+      "users/uid-test-three": {
+        "fields": {
+          "language": {
+            "stringValue": "es"
+          },
+          "name": {
+            "stringValue": "uid-test-three"
+          }
+        }
+      },
+      "users/uid-test-two": {
+        "fields": {
+          "language": {
+            "stringValue": "es"
+          },
+          "name": {
+            "stringValue": "uid-test-two"
+          }
+        }
+      },
+      "users/uid-test-w1": {
+        "fields": {
+          "language": {
+            "stringValue": "es"
+          },
+          "name": {
+            "stringValue": "uid-test-w1"
+          }
+        }
+      }
+    },
+    "id_seed": 7,
+    "providers": [],
+    "redis": {}
+  },
+  "id": "wave11c-account-control",
+  "normalize": [],
+  "python": {
+    "commit": "73c3a152131a78ba36af5df964e851f6478752c9",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "wave11c-account.control"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "account_generation": 0,
+      "api_generation": 0,
+      "auth_bootstrap_reachable": true,
+      "client_action": "none",
+      "legacy_writes_allowed": true,
+      "migration": {
+        "checkpoint_phase": "not_started",
+        "checkpoint_token": null,
+        "destination_backend_bound": false,
+        "manifest_id": null,
+        "schema_version": 1,
+        "stranded_new_data": false
+      },
+      "minimum_supported_builds": [
+        {
+          "minimum_supported_build": 0,
+          "platform": "android"
+        },
+        {
+          "minimum_supported_build": 0,
+          "platform": "ios"
+        },
+        {
+          "minimum_supported_build": 0,
+          "platform": "linux"
+        },
+        {
+          "minimum_supported_build": 0,
+          "platform": "macos"
+        },
+        {
+          "minimum_supported_build": 0,
+          "platform": "web"
+        },
+        {
+          "minimum_supported_build": 0,
+          "platform": "windows"
+        }
+      ],
+      "offline_queue_instruction": "none",
+      "product_traffic_allowed": true,
+      "schema_version": 1,
+      "state": "legacy",
+      "stranded_new_data": false,
+      "ui_generation": 0
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 4,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 200
+  },
+  "unit": "wave11c-account",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-w1"
+      ]
+    ],
+    "method": "GET",
+    "path": "/v1/account/cutover/control",
+    "query": []
+  }
+}

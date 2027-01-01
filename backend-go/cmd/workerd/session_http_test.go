@@ -44,6 +44,8 @@ func TestExternalSessionCustodyFailuresKeepWireDispositions(t *testing.T) {
 		{sessionstore.ErrReceiptConflict, http.StatusUnprocessableEntity, []string{"receipt_conflict"}, "receipt_conflict"},
 		{session.ErrInvalid, http.StatusUnprocessableEntity, nil, "invalid_input"},
 		{queue.ErrErased, http.StatusGone, nil, "privacy"},
+		{session.ErrOwnerRefused, http.StatusGone, nil, "privacy"},
+		{session.ErrPrivacyPending, http.StatusServiceUnavailable, nil, "privacy_pending"},
 		{session.ErrDeleted, http.StatusGone, nil, "deleted"},
 		{session.ErrExpired, http.StatusUnauthorized, nil, "expired"},
 		{errors.New("private detail"), http.StatusServiceUnavailable, nil, "store"},
@@ -51,7 +53,9 @@ func TestExternalSessionCustodyFailuresKeepWireDispositions(t *testing.T) {
 		var reasons, invalid []string
 		edge := sessionHTTP{
 			observeInvalid: func(detail string) { invalid = append(invalid, detail) },
-			admitUpload:    func(context.Context, string, []sessionprivacy.Capture, float64, func() error) error { return test.err },
+			admitUpload: func(context.Context, string, sessionprivacy.PrepareCaptures, float64, func() error) error {
+				return test.err
+			},
 			observeCustody: func(reason string) { reasons = append(reasons, reason) },
 		}
 		response := httptest.NewRecorder()
@@ -108,7 +112,7 @@ func TestSessionUnitCarriesAdmissionFunding(t *testing.T) {
 func TestSessionAdmissionStampsFundingFromProofOnly(t *testing.T) {
 	ctx := t.Context()
 	store, privacy, pool, q := openSessionHTTPTestStores(t)
-	edge := sessionHTTP{queue: q, store: store, intake: session.Intake{Queue: q, Store: store}, admitUpload: privacy.Admit, byok: true}
+	edge := sessionHTTP{queue: q, store: store, intake: session.Intake{Queue: q, Store: store}, admitUpload: privacy.AdmitPrepared, byok: true}
 	audio := silentSessionWAV()
 	post := func(uid string, capture float64, funding, body session.Funding) *httptest.ResponseRecorder {
 		t.Helper()
@@ -222,7 +226,7 @@ func openSessionHTTPTestStores(t *testing.T) (*sessionstore.Store, sessionprivac
 func TestSessionAdmissionAppendsToOneHandleAcrossRequests(t *testing.T) {
 	ctx := t.Context()
 	store, privacy, _, q := openSessionHTTPTestStores(t)
-	edge := sessionHTTP{queue: q, store: store, intake: session.Intake{Queue: q, Store: store}, admitUpload: privacy.Admit}
+	edge := sessionHTTP{queue: q, store: store, intake: session.Intake{Queue: q, Store: store}, admitUpload: privacy.AdmitPrepared}
 	const uid = "owner"
 	audio := silentSessionWAV()
 	manifest := []session.IdempotencyKey{
@@ -279,7 +283,7 @@ func TestSessionSettlesPositiveVADWithoutRecoverableWords(t *testing.T) {
 	raw := []byte(`{"audio_seconds":2,"speech_seconds":1.5,"words":[]}`)
 	receipt := batch.ResultReceipt{Outcome: rules.NoRecoverableSpeech, SpeechSeconds: new(1.5)}
 	result, err := speechResult(raw, 2, &receipt)
-	if err != nil || result.Failed || result.SpeechDetectedNoText || result.SpeechSeconds != 0 || len(result.Payload) != 0 {
+	if err != nil || result.SilenceProved || result.Failed || result.SpeechDetectedNoText || result.SpeechSeconds != 0 || len(result.Payload) != 0 {
 		t.Fatalf("empty recognition settlement: %+v, %v", result, err)
 	}
 	*receipt.SpeechSeconds = 2
@@ -315,8 +319,8 @@ func TestSessionRejectsIncompleteEvidence(t *testing.T) {
 			t.Errorf("accepted invalid %s evidence: %s", tc.outcome, tc.raw)
 		}
 	}
-	if _, err := speechResult([]byte(`{"audio_seconds":2,"speech_seconds":0,"words":[]}`), 2, &batch.ResultReceipt{Outcome: rules.Silence}); err != nil {
-		t.Fatal(err)
+	if result, err := speechResult([]byte(`{"audio_seconds":2,"speech_seconds":0,"words":[]}`), 2, &batch.ResultReceipt{Outcome: rules.Silence}); err != nil || !result.SilenceProved {
+		t.Fatalf("silence: %+v, %v", result, err)
 	}
 }
 
@@ -367,7 +371,7 @@ func TestSessionAdmission422Detail(t *testing.T) {
 	var observations []string
 	edge := sessionHTTP{
 		observeInvalid: func(detail string) { observations = append(observations, detail) },
-		admitUpload: func(_ context.Context, _ string, _ []sessionprivacy.Capture, _ float64, admit func() error) error {
+		admitUpload: func(_ context.Context, _ string, _ sessionprivacy.PrepareCaptures, _ float64, admit func() error) error {
 			return admit()
 		},
 	}

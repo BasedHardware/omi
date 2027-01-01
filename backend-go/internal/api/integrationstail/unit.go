@@ -55,6 +55,7 @@ func limited(r apix.Route, name string, n int, window time.Duration, outage apix
 // Unit constructs the dark unit without starting workers or contacting providers.
 func Unit(p Ports) apix.Unit {
 	routes := p.calendarRoutes()
+	routes = append(routes, onboardingRoutes(p.Calendar, p.Clock)...)
 	routes = append(routes, p.importRoutes()...)
 	routes = append(routes, p.messageRoutes()...)
 	routes = append(routes, p.xRoutes()...)

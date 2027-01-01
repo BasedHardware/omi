@@ -170,9 +170,13 @@ class _YourDaysPageState extends State<YourDaysPage> {
     final previous = _reads[range];
     setState(
         () => _reads[range] = _ReadState(loading: true, ok: previous?.ok ?? true, partial: previous?.partial ?? false));
-    final read = () async {
+    late final Future<void> read;
+    read = () async {
       final result = await _source.refresh(range, today: _today, fresh: fresh, prefetch: prefetch);
       if (!mounted) return;
+      final current = _inFlight[range];
+      final recovered = current == null && _reads[range]?.ok == false && result.ok;
+      if (!identical(current, read) && !recovered) return;
       setState(() => _reads[range] = _ReadState(ok: result.ok, partial: result.partial));
     }();
     _inFlight[range] = read;
@@ -288,7 +292,7 @@ class _YourDaysPageState extends State<YourDaysPage> {
       return;
     }
     final show = widget.onShowRange;
-    Navigator.of(context).pop();
+    omiPop(context);
     show?.call(range.start, range.end);
   }
 
@@ -297,7 +301,7 @@ class _YourDaysPageState extends State<YourDaysPage> {
     final l10n = context.l10n;
     return Scaffold(
       backgroundColor: OmiColors.surface0,
-      appBar: AppBar(leading: const OmiBackButton(), title: Text(l10n.yourDaysTitle)),
+      appBar: OmiPageBar(leading: const OmiBackButton(), title: Text(l10n.yourDaysTitle)),
       body: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -591,7 +595,7 @@ class _YourDaysPageState extends State<YourDaysPage> {
               child: SingleChildScrollView(
                 physics: const PullToRefreshOnlyWhenFitsPhysics(),
                 padding: const EdgeInsets.fromLTRB(OmiSpacing.md, 0, OmiSpacing.md, OmiSpacing.md),
-                child: grid,
+                child: OmiReadableWidth(maxWidth: OmiReadableWidth.control, child: grid),
               ),
             ),
           ),
@@ -687,7 +691,8 @@ class _AwayFromEdgesDragRecognizer extends HorizontalDragGestureRecognizer {
 
   @override
   bool isPointerAllowed(PointerEvent event) {
-    final x = event.position.dx;
+    // [width] is the pane's, so measure from the pane's own edge.
+    final x = event.localPosition.dx;
     if (x < edge || x > width - edge) return false;
     return super.isPointerAllowed(event);
   }

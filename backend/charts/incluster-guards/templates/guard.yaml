@@ -107,6 +107,10 @@ spec:
 apiVersion: batch/v1
 kind: CronJob
 metadata:
+  {{- with $.Values.chartSourceCommit }}
+  annotations:
+    omi.ai/chart-source-commit: {{ . | quote }}
+  {{- end }}
   name: {{ .Release.Name }}
   namespace: {{ .Values.namespace }}
 spec:
@@ -124,6 +128,9 @@ spec:
       template:
         metadata:
           annotations:
+            {{- with $.Values.chartSourceCommit }}
+            omi.ai/chart-source-commit: {{ . | quote }}
+            {{- end }}
             omi.me/guard-script-sha256: {{ .Files.Get "files/guard.py" | sha256sum | quote }}
           labels:
             app.kubernetes.io/name: incluster-guards
@@ -244,6 +251,10 @@ roleRef:
 apiVersion: batch/v1
 kind: CronJob
 metadata:
+  {{- with $.Values.chartSourceCommit }}
+  annotations:
+    omi.ai/chart-source-commit: {{ . | quote }}
+  {{- end }}
   name: {{ .Release.Name }}-batch
   namespace: {{ .Values.namespace }}
 spec:
@@ -258,6 +269,10 @@ spec:
       backoffLimit: 0
       template:
         metadata:
+          {{- with $.Values.chartSourceCommit }}
+          annotations:
+            omi.ai/chart-source-commit: {{ . | quote }}
+          {{- end }}
           labels:
             app.kubernetes.io/name: incluster-batch-guard
         spec:

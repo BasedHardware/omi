@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionstore"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/pg"
@@ -40,7 +39,7 @@ func installSchema(ctx context.Context, command string, lookup lookupEnv, out io
 	}
 	ctx, cancel := context.WithTimeout(ctx, 110*time.Second)
 	defer cancel()
-	pool, err := pgxpool.New(ctx, cfg.databaseURL)
+	pool, err := openPostgresPool(ctx, cfg.databaseURL)
 	if err != nil {
 		return errors.New("cannot open migration pool")
 	}
@@ -66,6 +65,14 @@ func installSchema(ctx context.Context, command string, lookup lookupEnv, out io
 	return err
 }
 
+func migrationSatisfied(name, got, checksum string, err error) bool {
+	// Optional manual-only migrations do not block workerd deploys before they are installed.
+	if errors.Is(err, pgx.ErrNoRows) {
+		return name == "029_owner_retry.sql" || name == "030_audio_age_cover.sql" || name == "031_cohere_route.sql"
+	}
+	return err == nil && got == checksum
+}
+
 // The runtime account only plans. Recheck under the manual migrator's locks
 // and commit both ledgers together, including their checksum receipts.
 func (l ledger) reconcile(ctx context.Context, tx pgx.Tx, apply bool) (bool, error) {
@@ -88,7 +95,7 @@ func (l ledger) reconcile(ctx context.Context, tx pgx.Tx, apply bool) (bool, err
 		checksum := fmt.Sprintf("%x", sha256.Sum256(raw))
 		var got string
 		err = tx.QueryRow(ctx, l.lookup, name).Scan(&got)
-		if err == nil && got == checksum {
+		if migrationSatisfied(name, got, checksum, err) {
 			continue
 		}
 		if !errors.Is(err, pgx.ErrNoRows) || manualOnly(name) || !additiveSQL(string(raw)) {
@@ -170,7 +177,13 @@ func manualOnly(name string) bool {
 		"014_soniox_staging.sql",
 		"015_summary_cohort.sql",
 		"018_record_retention.sql",
-		"020_summary_cohort_deletions.sql":
+		"020_summary_cohort_deletions.sql",
+		"023_speech_due.sql",
+		"024_second_error.sql",
+		"025_upload_lookup_fastupdate.sql",
+		"026_audio_saver.sql",
+		"027_cover_due.sql",
+		"028_recording.sql", "029_owner_retry.sql", "030_audio_age_cover.sql", "031_cohere_route.sql":
 		return true
 	}
 	return false

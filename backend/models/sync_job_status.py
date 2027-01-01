@@ -1,10 +1,11 @@
 """Client-visible sync job response shapes shared by both dispatch protocols."""
 
-import re
-from typing import Annotated, List, Literal, Optional
+from typing import List, Literal, Optional
 
 from pydantic import BaseModel, Field
 from utils.sync.lanes import SyncLane
+
+RECORDING_PART_PREFIX = 'part_'
 
 
 class FrameProcessingRange(BaseModel):
@@ -16,6 +17,8 @@ class FrameProcessingRange(BaseModel):
 
 
 class SyncLocalFilesResultResponse(BaseModel):
+    reason_code: str | None = None
+    audio_disposition: str | None = None
     new_memories: list[str] = Field(default_factory=list)
     updated_memories: list[str] = Field(default_factory=list)
     failed_segments: int = 0
@@ -36,6 +39,8 @@ class SyncJobStartResponse(BaseModel):
 
 
 class SyncJobStatusResponse(BaseModel):
+    parts: list[Literal['original_stored', 'silent']] | None = None
+    audio_disposition: str | None = None
     job_id: str
     status: str
     total_files: int = 0
@@ -50,29 +55,6 @@ class SyncJobStatusResponse(BaseModel):
     retry_after: int | None = None
     recording_age_seconds: int | None = None
     poll_after_ms: int | None = None
-
-
-class SyncReceiptsWaitRequest(BaseModel):
-    job_ids: list[Annotated[str, Field(min_length=1, max_length=128, pattern=r'^[a-zA-Z0-9_-]+$')]] = Field(
-        min_length=1, max_length=16
-    )
-
-    # New clients declare that unattended jobs are also polled at least once per minute.
-    polls_waiting_jobs: bool = False
-
-    def has_poll_backstop(self, app_version: str | None) -> bool:
-        if self.polls_waiting_jobs:
-            return True
-        # The 1.0.600 train straddled the transition from wait-only to
-        # wait + paced GET. 1.0.601 and later releases contain the backstop but predate the bit.
-        version = re.fullmatch(r'([0-9]{1,6})\.([0-9]{1,6})\.([0-9]{1,6})(?:\+[0-9]{1,12})?', app_version or '')
-        return version is not None and tuple(map(int, version.groups())) >= (1, 0, 601)
-
-
-class SyncReceiptsWaitResponse(BaseModel):
-    receipts: list[SyncJobStatusResponse]
-    # These handles require the existing, individually paced recovery path.
-    fallback: list[str]
 
 
 class SyncCaptureManifestFile(BaseModel):

@@ -62,20 +62,13 @@ func (s *Store) loadShare(ctx context.Context, token string) (Share, bool) {
 
 // AcceptShare records that the caller accepted the share. first is true only for the
 // caller's first acceptance of this token; the check and the mark are one Redis command, so
-// two concurrent accepts cannot both be first.
+// two concurrent accepts cannot both be first. A lost reply still counts as the caller's first.
 func (s *Store) AcceptShare(ctx context.Context, call apix.Call, token string) (first bool, err error) {
-	key := shareKey(token) + ":accepted"
-	reply, err := s.redis.Do(ctx, "SADD", key, call.Tenant())
+	first, err = s.redis.ClaimMember(ctx, shareKey(token)+":accepted", call.Tenant(), shareTTL)
 	if err != nil {
 		return false, errors.Join(ErrShareUnavailable, err)
 	}
-	if reply.Int != 1 {
-		return false, nil
-	}
-	if _, err := s.redis.Expire(ctx, key, shareTTL); err != nil {
-		return true, errors.Join(ErrShareUnavailable, err)
-	}
-	return true, nil
+	return first, nil
 }
 
 // UndoAcceptShare removes the caller's acceptance mark, so the caller can retry an accept
@@ -96,7 +89,10 @@ func (s *Store) ReadGranted(ctx context.Context, _ apix.Call, token string, shar
 			return docstore.ActionItemGrant{}, ErrGrantReadUnavailable
 		}
 		return docstore.ActionItemGrant{Owner: stored.UID, TaskIDs: stored.TaskIDs}, nil
-	})
+	}, func(row map[string]any) bool { return rules.Admit(true, row) != rules.AccessMissing })
+	if errors.Is(err, docstore.ErrOwnerDeleting) {
+		return nil, actionitems.ErrSharerDeleting
+	}
 	if err != nil {
 		return nil, errors.Join(ErrGrantReadUnavailable, err)
 	}

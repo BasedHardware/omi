@@ -101,7 +101,7 @@ class _PhoneRecordingsPickerState extends State<PhoneRecordingsPicker> {
     final pickedSeconds = picked.fold<int>(0, (sum, b) => sum + b.seconds);
     final groups = days.entries.toList();
     return Scaffold(
-      appBar: AppBar(leading: const OmiBackButton(), title: Text(l.phoneRecordingsPickerTitle)),
+      appBar: OmiPageBar(isStep: true, leading: const OmiBackButton(), title: Text(l.phoneRecordingsPickerTitle)),
       backgroundColor: OmiColors.surface0,
       body: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,

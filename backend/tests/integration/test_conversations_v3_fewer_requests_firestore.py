@@ -32,6 +32,7 @@ from testing.firestore_read_budget import delta_reads, snapshot_reads
 from utils.conversations.v3 import service
 from utils.encryption import decrypt, encrypt
 from utils.home_feed.projection import DISPLAY, VERSION, reveal_display
+from tests.unit.fixtures.card_cut import cut_card
 
 NEW = 'lean_builder_pass,outline_context_on_demand,tombstone_check_written_rows'
 RPCS = ('begin_transaction', 'commit', 'rollback', 'batch_get_documents', 'run_query', 'run_aggregation_query')
@@ -422,7 +423,7 @@ async def test_a_deleted_conversation_is_handled_the_same_once_the_delete_releas
     for arm in pair.arms:
         cid = arm.conversation_of('first')
         tombstone(arm, cid)
-        store.release_claims(arm.user.id, store.decode_row(arm.user.id, arm.coll.document(cid).get()))
+        cut_card(arm.user.id, store.decode_row(arm.user.id, arm.coll.document(cid).get()), firestore_client=arm.client)
     pair.patch('second', lambda doc: more_speech(doc, 4))
     old, new = await pair.step('late speech next to a deleted conversation')
     assert old['result'] == 'committed'
@@ -464,21 +465,23 @@ async def test_an_unchanged_conversation_with_a_tombstone_no_longer_parks_the_ac
 
 @pytest.mark.asyncio
 async def test_a_tombstoned_conversation_is_never_written(pair):
-    """The guarantee tombstone_check_written_rows keeps: a pass that would change a tombstoned conversation
-    is refused whole, exactly as in the baseline."""
+    """The guarantee tombstone_check_written_rows keeps: a tombstoned conversation is never rewritten,
+    and confirmed-deleted targets fed by pending recordings are omitted cleanly so the owner stops retrying."""
     pair.put(recording('live', live_start(), 4))
     await pair.step('first speech of a running capture')
     deleted = {arm: arm.conversation_of('live') for arm in pair.arms}
     for arm in pair.arms:
         tombstone(arm, deleted[arm])
     revisions = {arm: arm.coll.document(deleted[arm]).get().update_time for arm in pair.arms}
-    # More speech for the open conversation: the pass has to rewrite the tombstoned document.
+    # More speech for the open conversation: the pass omits the confirmed-deleted target without writing it.
     pair.patch('live', lambda doc: more_speech(doc, 3))
     old, new = await pair.step('more speech for a tombstoned open conversation')
-    assert old['result'] == new['result'] == 'blocked'
-    assert pair.new.state()['lease']['v3_blocked_reason'] == 'target_deleted'
+    assert old['result'] == new['result'] == 'committed'
     for arm in pair.arms:
         assert arm.coll.document(deleted[arm]).get().update_time == revisions[arm]
+        rec = arm.coll.document('live').get().to_dict() or {}
+        assert rec.get('v3_pending') is False
+        assert deleted[arm] in (rec.get('v3_target_deleted') or [])
 
 
 @pytest.mark.parametrize(

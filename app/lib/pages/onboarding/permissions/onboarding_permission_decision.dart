@@ -28,14 +28,17 @@ bool androidDenialNeedsSettings(PermissionStatus status, {required bool showsRat
     !status.isGranted && (permissionStatusIsPermanentDenial(status) || !showsRationale);
 
 /// Android 12+: asks for both Nearby devices permissions in one request, so Android shows one dialog
-/// (two in a row counted one "Don't allow" twice and locked it on the first visit). [needsSettings]:
-/// Android will not show its dialog again, so only this app's Settings page can grant it.
-Future<({bool granted, bool needsSettings})> requestNearbyDevicesPermission() async {
-  const nearby = [Permission.bluetoothScan, Permission.bluetoothConnect];
-  final statuses = await nearby.request();
+/// (two in a row counted one "Don't allow" twice and locked it on the first visit).
+Future<({bool granted, bool needsSettings})> requestNearbyDevicesPermission() =>
+    requestPermissions(const [Permission.bluetoothScan, Permission.bluetoothConnect]);
+
+/// Asks for [permissions] in one request. [needsSettings]: the system will not show its dialog again
+/// for one of them, so only this app's Settings page can grant it.
+Future<({bool granted, bool needsSettings})> requestPermissions(List<Permission> permissions) async {
+  final statuses = await permissions.request();
   var granted = true;
   var needsSettings = false;
-  for (final permission in nearby) {
+  for (final permission in permissions) {
     final status = statuses[permission] ?? PermissionStatus.denied;
     if (status.isGranted) continue;
     granted = false;

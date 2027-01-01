@@ -175,6 +175,26 @@ void main() {
     await writeSurfaceRender(tester, 'home-row-payment');
   });
 
+  testWidgets('the same past_due issue switches from keep to get back when grace ends', (tester) async {
+    final usage = await _pump(tester, _response(plan: PlanType.unlimitedV2, issue: _pastDue));
+    expect(find.text('Update it to keep Omi Pro'), findsOneWidget);
+    expect(find.text('Update it to get Omi Pro back'), findsNothing);
+
+    usage.backend.current = _response(issue: _pastDue);
+    await usage.fetchSubscription(fresh: true);
+    await tester.pump();
+    expect(find.text('Update it to keep Omi Pro'), findsNothing);
+    expect(find.text('Update it to get Omi Pro back'), findsOneWidget);
+  });
+
+  testWidgets('a yearly renewal during grace still offers both actions', (tester) async {
+    await _pump(tester, _response(plan: PlanType.unlimitedV2, issue: _yearlyPastDue));
+    expect(find.text('Update it to keep Omi Pro'), findsOneWidget);
+    await openActions(tester);
+    expect(find.byKey(const ValueKey('payment_issue_update')), findsOneWidget);
+    expect(find.byKey(const ValueKey('payment_issue_monthly')), findsOneWidget);
+  });
+
   testWidgets('largest text keeps the copy readable and the row reachable on iPhone', (tester) async {
     tester.view.physicalSize = const Size(402, 874);
     tester.view.devicePixelRatio = 1;
@@ -195,6 +215,17 @@ void main() {
   });
 
   group('a build that sells through Google Play', () {
+    testWidgets('grace names the plan without claiming it is paused or directing payment', (tester) async {
+      final usage = await _pump(tester, _response(plan: PlanType.unlimitedV2, issue: _pastDue, play: playConfig));
+      expect(find.text('Your card was declined'), findsOneWidget);
+      expect(find.text('Omi Pro'), findsOneWidget);
+      expect(find.textContaining('paused'), findsNothing);
+      expect(find.textContaining('Update it'), findsNothing);
+      await tester.tap(row);
+      await tester.pump();
+      expect(usage.portalOpens, 0);
+    }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+
     for (final scale in [1.0, 3.2]) {
       testWidgets('says to update the card on the web and opens nothing (text x$scale)', (tester) async {
         tester.view.physicalSize = const Size(412, 915);
@@ -673,6 +704,35 @@ void main() {
       expect(names, isNot(contains('Subscription Payment Issue Monthly Switched')));
     });
 
+    for (final way in ['a swipe down', 'the handle of a screen reader']) {
+      testWidgets('$way cannot hide the sheet while the card is being charged', (tester) async {
+        final answer = Completer<Map<String, dynamic>?>();
+        await _pump(tester, _response(issue: _yearlyPastDue),
+            applyMonthlySwitch: ({required priceId, required expectedAmount}) => answer.future);
+        await openActions(tester);
+        await tester.tap(find.byKey(const ValueKey('payment_issue_monthly')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('monthly_switch_confirm')));
+        await tester.pump(const Duration(milliseconds: 100));
+
+        if (way == 'a swipe down') {
+          await tester.fling(find.byKey(const Key('monthly_switch_due_today')), const Offset(0, 500), 2000);
+        } else {
+          tester.semantics.tap(find.semantics.byLabel('Dismiss'));
+        }
+        for (var i = 0; i < 10; i++) {
+          await tester.pump(const Duration(milliseconds: 100));
+        }
+        answer.complete({'error': true, 'status_code': 402, 'detail': 'Your card was declined.'});
+        await tester.pumpAndSettle();
+        expect(find.text("Payment declined. Your plan didn't change.").hitTestable(), findsOneWidget);
+
+        tester.semantics.tap(find.semantics.byLabel('Dismiss'));
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('monthly_switch_preview')), findsNothing, reason: 'after the answer it closes');
+      });
+    }
+
     testWidgets('a refusal hides Confirm and points at Update', (tester) async {
       await _pump(tester, _response(issue: _yearlyPastDue),
           applyMonthlySwitch: ({required priceId, required expectedAmount}) async =>
@@ -932,6 +992,30 @@ void main() {
       expect(find.byKey(const ValueKey('payment_issue_monthly')), findsOneWidget);
     });
 
+    testWidgets('grace leads with keep and preserves the announced move and both actions', (tester) async {
+      const renewal = PaymentIssue(
+        status: 'past_due',
+        plan: PlanType.unlimitedV2,
+        monthlySwitch: offer,
+        autoMonthly: announced,
+      );
+      final usage = await _pump(tester, _response(plan: PlanType.unlimitedV2, issue: renewal));
+      final message = 'Update it to keep Omi Pro\n${noticeLine()}';
+      expect(find.text(message), findsOneWidget);
+      await openActions(tester);
+      expect(find.text(message), findsNWidgets(2));
+      expect(find.byKey(const ValueKey('payment_issue_update')), findsOneWidget);
+      expect(find.byKey(const ValueKey('payment_issue_monthly')), findsOneWidget);
+
+      Navigator.of(tester.element(find.byKey(const ValueKey('payment_issue_update')))).pop();
+      await tester.pumpAndSettle();
+      usage.backend.current = _response(issue: renewal);
+      await usage.fetchSubscription(fresh: true);
+      await tester.pump();
+      expect(find.text(noticeLine()), findsOneWidget);
+      expect(find.textContaining('Update it to keep'), findsNothing);
+    });
+
     testWidgets('auto_monthly: the notice wraps in full at the largest text', (tester) async {
       tester.view.physicalSize = const Size(402, 874);
       tester.view.devicePixelRatio = 1;
@@ -1003,6 +1087,20 @@ void main() {
     await usage.fetchSubscription();
     await tester.pump();
     expect(await events(tester), ['Subscription Payment Issue Shown', 'Subscription Payment Issue Shown']);
+  });
+
+  testWidgets('a pending portal URL is discarded when the account changes', (tester) async {
+    final portalReady = Completer<void>();
+    final usage = await _pump(tester, _response(issue: _pastDue),
+        portalUrl: 'https://billing.stripe.com/test', portalReady: portalReady);
+    await tester.tap(row);
+    expect(usage.portalOpens, 1);
+    usage.clearUserData();
+    usage.debugSetSubscription(_response(issue: _pastDue));
+    portalReady.complete();
+    await tester.pumpAndSettle();
+    expect(find.text('Finish loading portal'), findsNothing);
+    expect(row, findsOneWidget);
   });
 
   testWidgets('tapped counts once and portal opened waits for successful page load', (tester) async {

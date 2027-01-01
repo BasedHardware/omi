@@ -13,7 +13,6 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgconn"
-	"github.com/jackc/pgx/v5/pgxpool"
 	"google.golang.org/api/cloudtasks/v2"
 	"google.golang.org/api/googleapi"
 	"google.golang.org/api/option"
@@ -173,7 +172,7 @@ func probeQueueSchema(ctx context.Context, cfg config) error {
 }
 
 func probeSessionSchema(ctx context.Context, databaseURL string) error {
-	pool, err := pgxpool.New(ctx, databaseURL)
+	pool, err := openPostgresPool(ctx, databaseURL)
 	if err != nil {
 		return err
 	}
@@ -181,7 +180,11 @@ func probeSessionSchema(ctx context.Context, databaseURL string) error {
 	if err := sessionstore.New(pool, nil).Ready(ctx); err != nil {
 		return sessionSchemaError(err)
 	}
-	if err := sessionprivacy.New(pool).Ready(ctx); err != nil {
+	privacy := sessionprivacy.New(pool)
+	if err := privacy.Ready(ctx); err != nil {
+		return sessionSchemaError(err)
+	}
+	if err := privacy.PurgeReady(ctx); err != nil {
 		return sessionSchemaError(err)
 	}
 	return nil
@@ -257,7 +260,7 @@ func probeStaging(ctx context.Context, bucket, prefix string, opts ...option.Cli
 	if err != nil {
 		return errors.Join(errProbeCredentials, err)
 	}
-	err = batchobjects.CheckStagingLifecycle(ctx, client, service.BasePath, bucket, strings.TrimSuffix(prefix, "owners/"))
+	err = batchobjects.CheckStagingLifecycle(ctx, client, service.BasePath, bucket, strings.TrimSuffix(prefix, "owners/"), time.Now())
 	if errors.Is(err, batchobjects.ErrStagingLifecycle) {
 		return errProbeInvalid
 	}

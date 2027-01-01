@@ -5,6 +5,7 @@ from uuid import NAMESPACE_URL, uuid5
 
 from config.batch_conversation_speakers import vendor_speaker_authority
 from config.policy import ProjectionPolicy
+from utils.batch_pipeline.cohere_text import segment_text
 from utils.batch_pipeline.contracts import MAX_CAPTURE_DURATION_SECONDS, projection_speech_spans
 from utils.batch_pipeline.projection_parts import bounded_projection_words, align_projection_words, stamp_speaker
 from utils.batch_pipeline.word_validation import BatchValidationError, ValidationReason
@@ -16,7 +17,7 @@ class ProjectionSegmentOverCap(ValueError):
     """A grouped transcript segment spans more than the two-hour capture limit."""
 
 
-def projection_segments(item, binding, payload, *, batch_segment_id=None, policy=None, owners=None):
+def projection_segments(item, binding, payload, *, batch_segment_id=None, policy=None, owners=None, go=False):
     duration = float(payload['audio_seconds'])
     if (
         not 0 < duration <= MAX_CAPTURE_DURATION_SECONDS
@@ -29,7 +30,7 @@ def projection_segments(item, binding, payload, *, batch_segment_id=None, policy
     words = bounded_projection_words(payload['words'], duration)
     # The existing final-pass aligner abstains in diarization gaps; the existing
     # prerecorded grouper supplies the same sentence/segment shapes as sync.
-    aligned = align_projection_words(words, payload, item.segment_id)
+    aligned = align_projection_words(words, payload, item.segment_id, go=go)
     # Vendor words already carry the vendor's labels; with its turns they join
     # the same unit scope, centroids and conversation resolver as GPU units.
     vendor_turns = vendor_speaker_authority(payload)
@@ -69,6 +70,7 @@ def projection_segments(item, binding, payload, *, batch_segment_id=None, policy
         # Allow roundoff from undoing the grouper's subtraction at EOF.
         if not (math.isfinite(segment.start) and 0 <= segment.start <= segment.end <= duration + 1e-9):
             raise BatchValidationError(ValidationReason.WORD_CLOCK)
+        segment.text = segment_text(segment.text)
         segment.id = str(uuid5(NAMESPACE_URL, f'batch:{item.segment_id}:{index}'))
         stamp_speaker(segment, item, payload, authoritative, batch_segment_id)
         if authoritative:

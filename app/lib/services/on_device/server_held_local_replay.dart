@@ -122,7 +122,7 @@ class ServerHeldLocalReplay {
     required void Function(ServerConversation) publish,
     required bool Function() shouldContinue,
     required String defaultLanguage,
-    Future<bool> Function()? prepareTranscription,
+    Future<bool> Function(String language)? prepareTranscription,
     Set<String> activeLocalJobIds = const {},
     Future<bool> Function(Set<String> jobs)? hasLocalClaim,
     bool transcribeNow = false,
@@ -264,7 +264,6 @@ class ServerHeldLocalReplay {
       await send(claim, saved['body'] as String, ids, target);
     }
 
-    var recognizerReady = false;
     groupsLoop:
     for (final group in groups) {
       final units = <HeldLocalUnit>[];
@@ -318,16 +317,17 @@ class ServerHeldLocalReplay {
         final prepared = due[unit.segmentId];
         if (prepared == null) continue;
         if (!await ready()) break groupsLoop;
-        if (!prepared && !recognizerReady) {
-          if (prepareTranscription != null && !await prepareTranscription()) break groupsLoop;
-          if (!active()) break groupsLoop;
-          recognizerReady = true;
+        final lang = unit.language.isNotEmpty ? unit.language : defaultLanguage;
+        // Check before claiming or fetching audio. A missing language pack must
+        // not spend an attempt or prevent replay of a supported sibling.
+        if (!prepared && prepareTranscription != null) {
+          if (!await prepareTranscription(lang)) continue;
+          if (!await ready()) break groupsLoop;
         }
         final key = heldKey(unit.segmentId);
         final claim = await queue.claim(key, (unit.captureAt * 1000).round(), clock(), rollback: rollback);
         if (!active()) break groupsLoop;
         if (claim == null) continue;
-        final lang = unit.language.isNotEmpty ? unit.language : (defaultLanguage.isEmpty ? 'en' : defaultLanguage);
         late final List<TranscriptSegment> decoded;
         if (claim.reason == 'prepared') {
           final saved = await queue.read(claim);
@@ -422,7 +422,7 @@ class ServerHeldLocalReplay {
       out.add(
         TranscriptSegment(
           id: '${out.length}',
-          text: chunk.map((w) => w.text.trim()).join(' '),
+          text: joinOnDeviceWords(chunk),
           speaker: 'SPEAKER_00',
           isUser: false,
           personId: null,

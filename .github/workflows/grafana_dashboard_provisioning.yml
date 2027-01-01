@@ -14,6 +14,7 @@ name: Provision Grafana dashboards
 # rule and folder untouched; the scoped backup holds only the definitions that
 # dispatch can change. Scopes are production-only and are validated offline in
 # the `validate` job.
+# scope=conversations-v3 selects only the two muted builder alerts.
 # scope=device-signals selects only the two existing Prometheus shadow routes.
 
 on:
@@ -29,6 +30,7 @@ on:
       - '.github/scripts/grafana_business.py'
       - 'web/admin/grafana/dashboards/omi-tv-v2.json'
       - 'web/admin/grafana/dashboards/omi-tv-funnel.json'
+      - 'web/admin/grafana/dashboards/omi-tv-monthly-margin.json'
   workflow_dispatch:
     inputs:
       environment:
@@ -52,8 +54,14 @@ on:
       scope:
         description: 'Reviewed monitoring scope; full applies the whole dashboard allowlist and alert export'
         type: choice
-        options: [full, census, device-signals]
+        options: [full, census, device-signals, conversations-v3, cleanup]
         default: full
+        required: true
+      cleanup_operation:
+        description: 'Only for scope=cleanup. Plan, apply, or restore org 1 dashboards'
+        type: choice
+        options: [plan, apply, restore]
+        default: plan
         required: true
       source_run_id:
         description: 'Original scoped apply run ID (restore only)'
@@ -104,6 +112,7 @@ jobs:
           exit $fail
       - name: Validate alert scope and operation
         env:
+          CLEANUP_OPERATION: ${{ inputs.cleanup_operation }}
           EVENT_NAME: ${{ github.event_name }}
           GITHUB_REF: ${{ github.ref }}
           ENVIRONMENT: ${{ inputs.environment }}
@@ -118,7 +127,20 @@ jobs:
             python3 backend/scripts/provision_monitoring_alerts.py --lint
             exit 0
           fi
-          if [[ "$MONITORING_SCOPE" == device-signals ]]; then
+          if [[ "$MONITORING_SCOPE" == cleanup ]]; then
+            [[ "$GITHUB_REF" == refs/heads/main && "$ENVIRONMENT" == prod ]] || exit 1
+            [[ "$ALERT_SCOPE" == all && "$ALERT_OPERATION" == apply ]] || exit 1
+            case "$CLEANUP_OPERATION" in
+              plan|apply) [[ -z "$SOURCE_RUN_ID" && -z "$SOURCE_SHA" ]] || exit 1 ;;
+              restore) [[ "$SOURCE_RUN_ID" =~ ^[1-9][0-9]*$ && "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]] || exit 1 ;;
+              *) exit 1 ;;
+            esac
+            exit 0
+          elif [[ "${CLEANUP_OPERATION:-plan}" != plan ]]; then
+            echo 'cleanup operations require scope=cleanup' >&2
+            exit 1
+          fi
+          if [[ "$MONITORING_SCOPE" == device-signals || "$MONITORING_SCOPE" == conversations-v3 ]]; then
             [[ "$ALERT_SCOPE" == all && "$ENVIRONMENT" == prod && "$GITHUB_REF" == refs/heads/main ]] || exit 1
           fi
           case "$ALERT_SCOPE" in
@@ -230,7 +252,7 @@ jobs:
           echo "::error::scope=${{ github.event.inputs.scope }} is a production-only reviewed subset; dispatch with environment=prod"
           exit 1
       - name: Provision dashboards
-        if: github.event_name != 'workflow_dispatch' || (inputs.alert_scope == 'all' && inputs.scope != 'device-signals')
+        if: github.event_name != 'workflow_dispatch' || (inputs.alert_scope == 'all' && (inputs.scope == 'full' || inputs.scope == 'census'))
         env:
           # Ops Grafana service-account token (same secret family the pusher
           # auto-deploy uses for alert-route verification). The former TV
@@ -241,7 +263,7 @@ jobs:
           MONITORING_SCOPE: ${{ github.event.inputs.scope || 'full' }}
           # First land provisions only the custom repo-first boards (string
           # uids). Community/helm-managed boards keep their manual flow.
-          DASHBOARD_ALLOWLIST: ${{ matrix.environment == 'prod' && 'omi-core-features.json,omi-translation.json,resilience-fallbacks.json,omi-services-overview.json,fleet-telemetry.json' || 'omi-core-features.json,omi-translation.json,resilience-fallbacks.json,fleet-telemetry.json' }}
+          DASHBOARD_ALLOWLIST: ${{ matrix.environment == 'prod' && 'omi-core-features.json,omi-weekly-reliability.json,omi-translation.json,resilience-fallbacks.json,omi-services-overview.json,fleet-telemetry.json,backend-api-monitoring-v2.json,diarizer.json,vad.json,parakeet-asr-monitoring.json,omi-kubernetes-events.json' || 'omi-core-features.json,omi-weekly-reliability.json,omi-translation.json,resilience-fallbacks.json,fleet-telemetry.json' }}
         run: |
           set -euo pipefail
           umask 077
@@ -274,12 +296,12 @@ jobs:
             --grafana-url "$GRAFANA_URL" \
             --token-env BUSINESS_GRAFANA_TOKEN \
             --source-sha "$GIT_SHORT_SHA" \
-            --allowlist omi-tv-v2.json,omi-tv-funnel.json \
+            --allowlist omi-tv-v2.json,omi-tv-funnel.json,omi-tv-monthly-margin.json \
             --folder-uid business
       - name: Apply production alert definitions and check drift
         # Dispatch-only: a push resolves to the dev environment anyway, so no
         # dashboard-path push can reach this prod step.
-        if: github.event_name == 'workflow_dispatch' && matrix.environment == 'prod' && inputs.alert_scope == 'all'
+        if: github.event_name == 'workflow_dispatch' && matrix.environment == 'prod' && inputs.alert_scope == 'all' && inputs.scope != 'cleanup'
         env:
           MONITOR_GRAFANA_TOKEN: ${{ secrets.MONITOR_GRAFANA_TOKEN }}
           MONITORING_SCOPE: ${{ github.event.inputs.scope || 'full' }}
@@ -460,7 +482,7 @@ jobs:
             --source-sha "$SOURCE_SHA" --source-run-id "$GITHUB_RUN_ID" \
             --backup-file "$RUNNER_TEMP/batch-idle-backlog.json"
       - name: Verify the backup came from a completed main dispatch
-        if: github.event_name == 'workflow_dispatch' && matrix.environment == 'prod' && (inputs.alert_scope == 'sca-2116-page-alarms' || inputs.alert_scope == 'capture-retry-cap-shadow' || inputs.alert_scope == 'batch-idle-backlog') && inputs.alert_operation == 'restore'
+        if: github.event_name == 'workflow_dispatch' && matrix.environment == 'prod' && (((inputs.alert_scope == 'sca-2116-page-alarms' || inputs.alert_scope == 'capture-retry-cap-shadow' || inputs.alert_scope == 'batch-idle-backlog') && inputs.alert_operation == 'restore') || (inputs.scope == 'cleanup' && inputs.cleanup_operation == 'restore'))
         env:
           GH_TOKEN: ${{ github.token }}
           ALERT_SCOPE: ${{ inputs.alert_scope }}
@@ -478,6 +500,43 @@ jobs:
               and ($scope == "capture-retry-cap-shadow" or $scope == "batch-idle-backlog" or .head_sha == $sha)
               and .status == "completed"
             ' >/dev/null
+      - name: Download the selected cleanup apply backup
+        if: github.event_name == 'workflow_dispatch' && matrix.environment == 'prod' && inputs.scope == 'cleanup' && inputs.cleanup_operation == 'restore'
+        uses: actions/download-artifact@v7
+        with:
+          name: grafana-dashboard-backup-prod-${{ inputs.source_run_id }}
+          repository: ${{ github.repository }}
+          run-id: ${{ inputs.source_run_id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          path: ${{ runner.temp }}/cleanup-restore
+      - name: Plan cleanup and capture affected dashboards
+        if: github.event_name == 'workflow_dispatch' && matrix.environment == 'prod' && inputs.scope == 'cleanup'
+        env:
+          MONITOR_GRAFANA_TOKEN: ${{ secrets.MONITOR_GRAFANA_TOKEN }}
+          OPERATION: ${{ inputs.cleanup_operation }}
+          SOURCE_SHA: ${{ inputs.source_sha }}
+          SOURCE_RUN_ID: ${{ inputs.source_run_id }}
+        run: |
+          umask 077
+          python3 backend/scripts/cleanup_grafana_dashboards.py "$OPERATION"
+      - name: Upload dashboard backup before cleanup or restore
+        if: github.event_name == 'workflow_dispatch' && matrix.environment == 'prod' && inputs.scope == 'cleanup' && inputs.cleanup_operation != 'plan'
+        uses: actions/upload-artifact@v7
+        with:
+          name: grafana-dashboard-backup-prod-${{ github.run_id }}
+          path: ${{ runner.temp }}/grafana-dashboard-backup.json
+          if-no-files-found: error
+          retention-days: 15
+      - name: Recheck and commit dashboard cleanup or restore
+        if: github.event_name == 'workflow_dispatch' && matrix.environment == 'prod' && inputs.scope == 'cleanup' && inputs.cleanup_operation != 'plan'
+        env:
+          MONITOR_GRAFANA_TOKEN: ${{ secrets.MONITOR_GRAFANA_TOKEN }}
+          OPERATION: ${{ inputs.cleanup_operation }}
+          SOURCE_SHA: ${{ inputs.source_sha }}
+          SOURCE_RUN_ID: ${{ inputs.source_run_id }}
+        run: |
+          umask 077
+          python3 backend/scripts/cleanup_grafana_dashboards.py "$OPERATION" --commit
       - name: Download the selected SCA-2116 apply backup
         if: github.event_name == 'workflow_dispatch' && matrix.environment == 'prod' && inputs.alert_scope == 'sca-2116-page-alarms' && inputs.alert_operation == 'restore'
         uses: actions/download-artifact@v7
@@ -539,7 +598,7 @@ jobs:
             --source-sha "$SOURCE_SHA" --source-run-id "$SOURCE_RUN_ID" \
             --backup-file "$RUNNER_TEMP/batch-idle-restore/batch-idle-backlog.json"
       - name: Preserve pre-apply dashboard definitions for reviewed rollback
-        if: always()
+        if: always() && inputs.scope != 'cleanup'
         uses: actions/upload-artifact@v7
         with:
           name: grafana-dashboard-backup-${{ matrix.environment }}-${{ github.run_id }}
@@ -547,7 +606,7 @@ jobs:
           if-no-files-found: ignore
           retention-days: 15
       - name: Preserve pre-apply alert definitions for reviewed rollback
-        if: always() && github.event_name == 'workflow_dispatch' && matrix.environment == 'prod' && inputs.alert_scope == 'all'
+        if: always() && github.event_name == 'workflow_dispatch' && matrix.environment == 'prod' && inputs.alert_scope == 'all' && inputs.scope != 'cleanup'
         uses: actions/upload-artifact@v7
         with:
           name: grafana-alert-backup-${{ github.run_id }}
@@ -607,7 +666,7 @@ jobs:
             --token-env MONITOR_GRAFANA_TOKEN \
             --source-sha "$GIT_SHORT_SHA" \
             --backup-file "$RUNNER_TEMP/grafana-dashboard-backup.json" \
-            --allowlist 'omi-core-features.json,omi-translation.json,resilience-fallbacks.json,omi-services-overview.json,fleet-telemetry.json'
+            --allowlist 'omi-core-features.json,omi-weekly-reliability.json,omi-translation.json,resilience-fallbacks.json,omi-services-overview.json,fleet-telemetry.json,backend-api-monitoring-v2.json,diarizer.json,vad.json,parakeet-asr-monitoring.json,omi-kubernetes-events.json'
       - name: Provision prod Business boards (dashboard JSON only)
         env:
           BUSINESS_GRAFANA_TOKEN: ${{ secrets.BUSINESS_GRAFANA_TOKEN }}
@@ -637,7 +696,7 @@ jobs:
             --grafana-url https://monitor.omi.me \
             --token-env BUSINESS_GRAFANA_TOKEN \
             --source-sha "$GIT_SHORT_SHA" \
-            --allowlist omi-tv-v2.json,omi-tv-funnel.json \
+            --allowlist omi-tv-v2.json,omi-tv-funnel.json,omi-tv-monthly-margin.json \
             --folder-uid business
       - name: Preserve pre-apply dashboard definitions for reviewed rollback
         if: always()

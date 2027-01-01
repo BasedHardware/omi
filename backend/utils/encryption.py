@@ -1,5 +1,6 @@
 import base64
 import os
+import re
 import struct
 import threading
 
@@ -70,7 +71,7 @@ def encrypt(data: str, uid: str) -> str:
     return base64.b64encode(encrypted_payload).decode('utf-8')
 
 
-def decrypt(encrypted_data: str, uid: str) -> str:
+def decrypt(encrypted_data: str, uid: str, *, strict: bool = False) -> str:
     """
     Decrypts a base64 encoded string using a user-specific key.
     """
@@ -91,11 +92,19 @@ def decrypt(encrypted_data: str, uid: str) -> str:
 
         return decrypted_bytes.decode('utf-8')
     except Exception as e:
+        if strict:
+            # Callers measuring aggregates must handle failures without logging the owner.
+            raise
         # If decryption fails (e.g., wrong key, corrupted data), return the original encrypted data
         # to avoid data loss and to make debugging easier. In a production system, you might want
         # to log this error.
         logger.error(f"Decryption failed for user {uid}: {e}")
         return encrypted_data
+
+
+def is_envelope(text: str) -> bool:
+    """Whether ``text`` looks like what ``encrypt`` returns, whole or cut short: base64 of 28 bytes or more."""
+    return re.fullmatch(r'[A-Za-z0-9+/=]{40,}', text) is not None
 
 
 def encrypt_audio_chunk(data: bytes, uid: str) -> bytes:

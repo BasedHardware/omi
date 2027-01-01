@@ -4,6 +4,7 @@ The server assigns each arm once, stores it, and checkout refuses free days on a
 reader stored in ``yearly_only``. Released builds never ask, so they are never assigned or refused.
 """
 
+import asyncio
 import os
 import sys
 from datetime import datetime, timezone
@@ -11,11 +12,13 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
-from fastapi import HTTPException
+from fastapi import BackgroundTasks, HTTPException
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..', '..'))
 
+from database import onboarding_paywall_tests as paywall_db  # noqa: E402
 import routers.payment as payment  # noqa: E402
+from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore  # noqa: E402
 from models.users import PlanType  # noqa: E402
 import routers.paywall_tests as paywall_tests_router  # noqa: E402
 from routers.payment import CreateCheckoutRequest  # noqa: E402
@@ -351,7 +354,7 @@ def test_endpoint_assigns_and_stores_only_on_unreserved_platform(ios_superwall, 
         ),
     ):
         response = paywall_tests_router.onboarding_paywall_tests_endpoint(
-            assign=True, uid='uid_3', x_app_platform=platform, x_app_build='1000'
+            background_tasks=BackgroundTasks(), assign=True, uid='uid_3', x_app_platform=platform, x_app_build='1000'
         )
     if reserved:
         assert response.trial_terms is None and response.placement is None
@@ -379,7 +382,7 @@ def test_endpoint_for_a_play_build_returns_no_arms(stored):
         patch.object(paywall_tests_router.users_db, 'set_paywall_test_arm') as store,
     ):
         response = paywall_tests_router.onboarding_paywall_tests_endpoint(
-            assign=True, uid='uid_3', x_app_platform='android', x_app_build='1000'
+            background_tasks=BackgroundTasks(), assign=True, uid='uid_3', x_app_platform='android', x_app_build='1000'
         )
     assert response.trial_terms is None and response.placement is None
     store.assert_not_called()
@@ -501,10 +504,11 @@ def test_weights_decide_the_shares_and_zero_weight_gets_no_new_reader():
     assert abs(names.count('soft_start') / len(names) - 0.70) < 0.03
     assert abs(names.count('soft_end') / len(names) - 0.10) < 0.03
     assert abs(names.count('hard_end') / len(names) - 0.20) < 0.03
-    even = tests.paywall_arms(FOUR_ARMS)
-    names = [tests.paywall_arm_for(even, f'uid_{i}').name for i in range(8000)]
-    for name in tests.BUILT_IN_PAYWALL_ARMS:
-        assert abs(names.count(name) / len(names) - 0.25) < 0.03
+    for payload in (FOUR_ARMS, '{"arms": {"hard_start": 50, "hard_after_connect": 50}}'):
+        even = tests.paywall_arms(payload)
+        names = [tests.paywall_arm_for(even, f'uid_{i}').name for i in range(8000)]
+        for arm in even:
+            assert abs(names.count(arm.name) / len(names) - 1 / len(even)) < 0.03
     assert tests.HARD_POSITION_ARM_SALT not in (tests.HARD_POSITION_FLAG_KEY, tests.PLACEMENT_ARM_SALT)
 
 
@@ -585,12 +589,33 @@ def _endpoint(
     hidden_versions=(),
     version='1.0.700',
     paywall_plan=True,
+    paywall_after_connect=False,
+    uid='uid_3',
     subscription=None,
+    also_active=(),
+    tasks=None,
+    records=None,
+    winner=None,
 ):
-    rule = omi_flags.FlagRule.from_doc(tests.HARD_POSITION_FLAG_KEY, rule_doc)
-    monkeypatch.setattr(omi_flags, 'snapshot', lambda: omi_flags.Snapshot(version=1, rules={rule.key: rule}))
+    rules = {tests.HARD_POSITION_FLAG_KEY: omi_flags.FlagRule.from_doc(tests.HARD_POSITION_FLAG_KEY, rule_doc)}
+    for key in also_active:
+        rules[key] = omi_flags.FlagRule.from_doc(key, {'active': True, 'rollout_percentage': 100})
+    monkeypatch.setattr(omi_flags, 'snapshot', lambda: omi_flags.Snapshot(version=1, rules=rules))
     writes = []
+
+    def store(uid, test, record):
+        if winner:
+            return winner
+        writes.append((test, record['arm']))
+        if records is not None:
+            records[test] = record
+
     with (
+        patch.object(
+            paywall_tests_router,
+            'claim_hard_position',
+            side_effect=lambda uid, record: store(uid, 'hard_position', record),
+        ),
         patch.object(
             paywall_tests_router,
             'should_hide_subscription_ui',
@@ -602,7 +627,7 @@ def _endpoint(
         patch.object(
             paywall_tests_router.users_db,
             'set_paywall_test_arm',
-            side_effect=lambda uid, test, record: writes.append((test, record['arm'])),
+            side_effect=store,
         ),
         patch.object(
             paywall_tests_router.users_db,
@@ -611,14 +636,78 @@ def _endpoint(
         ),
     ):
         response = paywall_tests_router.onboarding_paywall_tests_endpoint(
+            background_tasks=tasks or BackgroundTasks(),
             assign=assign,
             paywall_plan=paywall_plan,
-            uid='uid_3',
+            paywall_after_connect=paywall_after_connect,
+            uid=uid,
             x_app_platform=platform,
             x_app_build='1000',
             x_app_version=version,
         )
     return response, writes
+
+
+@pytest.mark.parametrize(('arm', 'variant'), [('soft_start', 'control'), ('hard_after_connect', 'hard_after_connect')])
+def test_new_hard_position_captures_stored_timestamp_once_after_response(monkeypatch, arm, variant):
+    payload = '{"arms": {"soft_start": 50, "hard_after_connect": 50}}'
+    doc = {'active': True, 'rollout_percentage': 100, 'payload': payload}
+    uid = _uid_in_paywall_arm(arm, payload)
+    request_args = dict(platform='ios', uid=uid, paywall_after_connect=True, monkeypatch=monkeypatch)
+    tasks = BackgroundTasks()
+    records = {}
+    with patch('utils.product_telemetry.get_server_posthog_client') as client:
+        response, _ = _endpoint(doc, tasks=tasks, records=records, **request_args)
+        client.assert_not_called()
+        for assign in (True, False):
+            _endpoint(doc, stored=records, assign=assign, tasks=tasks, **request_args)
+        _endpoint(doc, assign=False, tasks=tasks, **request_args)
+        asyncio.run(tasks())
+    client.assert_called_once_with('$feature_flag_called', server_assigned=True)
+    capture = client.return_value.capture
+    capture.assert_called_once()
+    args = capture.call_args.kwargs
+    record = records['hard_position']
+    assert args['event'] == '$feature_flag_called' and args['distinct_id'] == uid
+    assert args['timestamp'] == record['assigned_at']
+    props = args['properties']
+    assert props['assigned_at'] == record['assigned_at'].astimezone(timezone.utc).isoformat()
+    assert props['$feature_flag'] == 'onboarding-paywall-hard-position'
+    assert props['$feature_flag_response'] == variant
+    assert props['$feature/onboarding-paywall-hard-position'] == variant
+    assert props['arm'] == record['arm'] == response.hard_position == arm
+    assert props['assignment_source'] == 'server' and props['$is_identified'] is True
+    assert (props['platform'], props['app_version'], props['app_build']) == ('ios', '1.0.700', '1000')
+
+
+def test_hard_position_transaction_preserves_first_timestamp():
+    key = ('users', 'uid')
+    client = StrictFirestore({key: {'paywall_tests': {'placement': {'arm': 'both'}}}}, require_begun=True)
+    first = {'arm': 'hard_start', 'assigned_at': NOW}
+    assert paywall_db.claim_hard_position('uid', first, firestore_client=client) is None
+    later = {'arm': 'soft_start', 'assigned_at': NOW.replace(hour=1)}
+    assert paywall_db.claim_hard_position('uid', later, firestore_client=client) == 'hard_start'
+    assert client.rows[key]['paywall_tests'] == {'placement': {'arm': 'both'}, 'hard_position': first}
+    assert not client.transactions[-1].updates
+
+
+def test_concurrent_assignment_returns_winner_without_capture(monkeypatch):
+    doc = {'active': True, 'rollout_percentage': 100, 'payload': FOUR_ARMS}
+    tasks = BackgroundTasks()
+    response, writes = _endpoint(doc, platform='ios', tasks=tasks, winner='hard_start', monkeypatch=monkeypatch)
+    assert response.hard_position == 'hard_start'
+    assert not writes and not tasks.tasks
+
+
+def test_capture_failure_keeps_assignment(monkeypatch):
+    doc = {'active': True, 'rollout_percentage': 100, 'payload': FOUR_ARMS}
+    tasks = BackgroundTasks()
+    response, writes = _endpoint(doc, platform='ios', tasks=tasks, monkeypatch=monkeypatch)
+    with patch('utils.product_telemetry.get_server_posthog_client') as client:
+        client.return_value.capture.side_effect = TimeoutError()
+        asyncio.run(tasks())
+        client.return_value.capture.assert_called_once()
+    assert response.hard_position and writes == [('hard_position', response.hard_position)]
 
 
 def test_endpoint_never_assigns_a_build_that_cannot_place_the_paywall(monkeypatch):
@@ -628,6 +717,40 @@ def test_endpoint_never_assigns_a_build_that_cannot_place_the_paywall(monkeypatc
     assert response.model_dump(exclude_none=True) == {} and writes == []
     response, writes = _endpoint(doc, platform='ios', paywall_plan=True, monkeypatch=monkeypatch)
     assert response.hard_position in tests.BUILT_IN_PAYWALL_ARMS and len(writes) == 1
+
+
+@pytest.mark.parametrize(('arm', 'position'), [('hard_start', 'start'), ('hard_after_connect', 'after_connect')])
+def test_after_connect_split_requires_both_capabilities_before_assigning_either_arm(monkeypatch, arm, position):
+    payload = '{"arms": {"hard_start": 50, "hard_after_connect": 50}}'
+    doc = {'active': True, 'rollout_percentage': 100, 'payload': payload}
+    args = dict(platform='ios', monkeypatch=monkeypatch, uid=_uid_in_paywall_arm(arm, payload))
+    for plan, after_connect in ((False, False), (True, False), (False, True)):
+        response, writes = _endpoint(doc, **args, paywall_plan=plan, paywall_after_connect=after_connect)
+        assert response.hard_position is None and writes == []
+
+    response, writes = _endpoint(doc, **args, paywall_after_connect=True, also_active=(tests.PLACEMENT_KEY,))
+    assert (response.hard_position, response.paywall_position, response.paywall_dismissible) == (arm, position, False)
+    assert response.placement is None and writes == [('hard_position', arm)]
+    stored = {'hard_position': {'arm': arm}}
+    for capable in (True, False):
+        read, writes = _endpoint(doc, **args, stored=stored, assign=False, paywall_after_connect=capable)
+        assert writes == []
+        if capable or position == 'start':
+            assert read == response
+        else:
+            assert read.model_dump(exclude_none=True) == {}
+
+
+def test_zero_weight_custom_after_connect_is_hidden_on_legacy_builds_without_blocking_start(monkeypatch):
+    payload = '{"arms":{"hard_start":1,"paired":{"weight":0,"position":"after_connect","dismissible":false}}}'
+    doc = {'active': True, 'rollout_percentage': 100, 'payload': payload}
+    response, writes = _endpoint(doc, platform='ios', monkeypatch=monkeypatch)
+    assert response.hard_position == 'hard_start' and writes == [('hard_position', 'hard_start')]
+    stored = {'hard_position': {'arm': 'paired'}}
+    response, writes = _endpoint(
+        doc, platform='ios', stored=stored, monkeypatch=monkeypatch, also_active=(tests.PLACEMENT_KEY,)
+    )
+    assert response.model_dump(exclude_none=True) == {} and writes == []
 
 
 def test_endpoint_never_holds_a_reader_who_has_a_plan(monkeypatch):
@@ -702,3 +825,114 @@ def test_endpoint_keeps_app_review_builds_out_and_never_holds_them(monkeypatch):
     assert response.model_dump(exclude_none=True) == {} and writes == []
     response, writes = _endpoint(doc, platform='ios', stored=stored, assign=False, monkeypatch=monkeypatch)
     assert response.hard_position == 'hard_start' and response.paywall_dismissible is False
+
+
+# --- the highest released version per platform (``max_version``) -------------------------------------
+
+LIMITED = '{"arms": {"hard_start": 1}, "max_version": {"ios": "1.0.618"}}'
+
+
+def test_a_version_limit_leaves_the_arms_as_they_were():
+    limited = FOUR_ARMS[:-1] + ', "max_version": {"ios": "1.0.618"}}'
+    assert tests.paywall_arms(limited) == tests.paywall_arms(FOUR_ARMS)
+    assert tests.within_max_version(FOUR_ARMS, 'ios', None) and tests.within_max_version(None, 'ios', '9.9.9')
+
+
+@pytest.mark.parametrize(
+    'platform, version, inside',
+    [
+        ('ios', '1.0.617+1880', True),
+        ('ios', '1.0.618', True),
+        ('ios', '1.0.618+1890', True),
+        ('ios', '1.0.619+1898', False),
+        ('ios', '1.1.0', False),
+        ('IOS ', ' 1.0.619+1898 ', False),
+        ('ios', None, False),
+        ('ios', '', False),
+        ('ios', 'latest', False),
+        ('ios', '1.0.618-beta', False),
+        # Android has no value in this payload, and a call that names no platform has none either.
+        ('android', '1.0.619+1895', True),
+        ('android', None, True),
+        (None, '1.0.619+1898', True),
+    ],
+)
+def test_a_phone_above_its_platform_limit_or_with_no_readable_version_is_outside(platform, version, inside):
+    assert tests.within_max_version(LIMITED, platform, version) is inside
+
+
+def test_a_build_number_in_the_limit_is_compared_too():
+    payload = '{"arms": {"hard_start": 1}, "max_version": {"ios": "1.0.619+1894", "android": "1.0.618"}}'
+    assert tests.within_max_version(payload, 'ios', '1.0.619+1894')
+    assert not tests.within_max_version(payload, 'ios', '1.0.619+1898')
+    assert not tests.within_max_version(payload, 'android', '1.0.619+1895')
+
+
+@pytest.mark.parametrize(
+    'limit',
+    ['"1.0.618"', '["ios"]', '{"ios": 1.0}', '{"ios": null}', '{"ios": "newest"}', '{"iphone": "1.0.618"}', 'null'],
+)
+def test_a_wrong_limit_leaves_every_phone_out(limit, monkeypatch):
+    payload = '{"arms": {"hard_start": 1}, "max_version": %s}' % limit
+    for platform, version in (('ios', '1.0.1'), ('android', '1.0.1'), (None, None)):
+        assert not tests.within_max_version(payload, platform, version)
+    doc = {'active': True, 'rollout_percentage': 100, 'payload': payload}
+    response, writes = _endpoint(doc, platform='android', version='1.0.1', monkeypatch=monkeypatch)
+    assert response.model_dump(exclude_none=True) == {} and writes == []
+
+
+def test_endpoint_enrolls_only_versions_up_to_the_platform_limit(monkeypatch):
+    doc = {'active': True, 'rollout_percentage': 100, 'payload': LIMITED}
+    for version in ('1.0.619+1898', None, 'unknown'):
+        response, writes = _endpoint(doc, platform='ios', version=version, monkeypatch=monkeypatch)
+        assert response.model_dump(exclude_none=True) == {} and writes == []
+    for version in ('1.0.618+1890', '1.0.617+1880'):
+        response, writes = _endpoint(doc, platform='ios', version=version, monkeypatch=monkeypatch)
+        assert (response.hard_position, response.paywall_dismissible) == ('hard_start', False)
+        assert writes == [('hard_position', 'hard_start')]
+    # A platform the payload gives no value is not limited, with or without a version.
+    for version in ('1.0.619+1895', None):
+        response, writes = _endpoint(doc, platform='android', version=version, monkeypatch=monkeypatch)
+        assert response.hard_position == 'hard_start' and writes == [('hard_position', 'hard_start')]
+
+
+def test_endpoint_without_a_limit_enrolls_any_version(monkeypatch):
+    doc = {'active': True, 'rollout_percentage': 100, 'payload': '{"arms": {"hard_start": 1}}'}
+    for version in ('9.9.9+1', None):
+        response, writes = _endpoint(doc, platform='ios', version=version, monkeypatch=monkeypatch)
+        assert response.hard_position == 'hard_start' and writes == [('hard_position', 'hard_start')]
+
+
+def test_endpoint_hides_a_stored_arm_above_the_limit_and_returns_it_on_a_released_version(monkeypatch):
+    """An account enrolled on a released build and then seen on a build under review (a reviewer's
+    account) is neither held nor shown the arm there, and nothing stored is touched."""
+    doc = {'active': True, 'rollout_percentage': 100, 'payload': LIMITED}
+    stored = {'hard_position': {'arm': 'hard_start'}}
+    for assign in (True, False):
+        response, writes = _endpoint(
+            doc, platform='ios', stored=stored, assign=assign, version='1.0.619+1898', monkeypatch=monkeypatch
+        )
+        assert response.model_dump(exclude_none=True) == {} and writes == []
+    response, writes = _endpoint(
+        doc, platform='ios', stored=stored, assign=False, version='1.0.618+1890', monkeypatch=monkeypatch
+    )
+    assert (response.hard_position, response.paywall_position, response.paywall_dismissible) == (
+        'hard_start',
+        'start',
+        False,
+    )
+    assert writes == []
+
+
+def test_above_the_limit_test_3_treats_the_reader_as_outside_the_hard_position_test(monkeypatch):
+    doc = {'active': True, 'rollout_percentage': 100, 'payload': LIMITED}
+    response, writes = _endpoint(
+        doc, platform='ios', version='1.0.619+1898', also_active=(tests.PLACEMENT_KEY,), monkeypatch=monkeypatch
+    )
+    assert response.hard_position is None and response.placement in tests.PLACEMENT_ARMS
+    assert writes == [('placement', response.placement)]
+    response, writes = _endpoint(
+        doc, platform='ios', version='1.0.618+1890', also_active=(tests.PLACEMENT_KEY,), monkeypatch=monkeypatch
+    )
+    assert response.hard_position == 'hard_start' and response.placement is None
+    assert writes == [('hard_position', 'hard_start')]

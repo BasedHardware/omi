@@ -33,8 +33,14 @@ class _PromptQueue extends PromptQueue {
   Completer<void>? _dismissal;
 
   @override
-  bool enqueue(String id, int priority, {required PromptPresenter show, bool Function()? canShowNow}) {
-    final queued = super.enqueue(id, priority, canShowNow: canShowNow, show: (_) {
+  bool enqueue(
+    String id,
+    int priority, {
+    required PromptPresenter show,
+    bool Function()? canShowNow,
+    bool phoneWide = false,
+  }) {
+    final queued = super.enqueue(id, priority, canShowNow: canShowNow, phoneWide: phoneWide, show: (_) {
       expect(id, kFreemiumPlansPromptId);
       displays++;
       _dismissal = Completer<void>();
@@ -111,6 +117,20 @@ void main() {
   tearDown(() {
     OnDeviceTranscriptionController.instance.dispose();
     OnDeviceTranscriptionController.instance = originalController;
+  });
+
+  testWidgets('a sent code with no answer holds the limit offer back, and it comes once the code is refused',
+      (tester) async {
+    final scenario = _Scenario();
+    await scenario.mount(tester);
+    scenario.setPlan(PlanType.basic, TranscriptionAllowanceSnapshot.modeOnDevice, planAllowanceExhaustedReason);
+    scenario.capture.freemiumThresholdReached = true;
+    scenario.usage.addPendingCode('OMI-TEST-CODE');
+    scenario.captureChanged(recording: false);
+    expect(scenario.queue.offers, 0);
+    scenario.usage.removePendingCode('OMI-TEST-CODE');
+    scenario.captureChanged(recording: false);
+    expect(scenario.queue.offers, 1);
   });
 
   testWidgets('P-Plus meter warning appears at most once per subscription period', (tester) async {

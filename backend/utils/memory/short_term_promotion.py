@@ -20,6 +20,7 @@ from database.memory_collections import MemoryCollections
 from database.memory_outbox_worker import (
     CanonicalMemoryOutboxSideEffects,
     CanonicalMemoryOutboxWorkerConfig,
+    ExactCandidate,
     run_canonical_memory_outbox_worker_tick,
 )
 from database.review_queue import purge_stale_review_conflicts_for_memories
@@ -103,14 +104,6 @@ class CanonicalShortTermMaintenanceReport:
             len(self.observations.promoted_memory_ids) if self.observations is not None else 0
         )
 
-    @property
-    def routed_count(self) -> int:
-        return (
-            (len(self.required_intake.promoted_memory_ids) + len(self.required_intake.failed_memory_ids))
-            if self.required_intake is not None
-            else 0
-        ) + (len(self.observations.decided_memory_ids) if self.observations is not None else 0)
-
 
 def _delete_atom_projection_and_citations(uid: str, memory_id: str, *, db_client: Any) -> bool:
     """Delete derived projections; canonical apply owns graph assertions.
@@ -118,32 +111,18 @@ def _delete_atom_projection_and_citations(uid: str, memory_id: str, *, db_client
     A newer promotion can commit its assertion after this delivery selected an
     older non-indexable revision. Projection repair must never delete that
     canonical assertion: the upsert adapter cannot reconstruct it on retry.
+    The same promotion can commit a pending review, so only stale reviews go.
     """
     if not delete_atom_keyword_doc(uid, memory_id, db_client=db_client):
         return False
     kg_db.prune_memory_citations_from_kg(uid, [memory_id], db_client=db_client)
-    item_path = f"{MemoryCollections(uid=uid).memory_items}/{memory_id}"
-    snapshot = db_client.document(item_path).get()
-    authoritative_item: Optional[MemoryItem] = None
-    if getattr(snapshot, "exists", False):
-        raw_item: object = snapshot.to_dict()
-        if not isinstance(raw_item, dict):
-            raise ValueError("authoritative memory item payload is invalid")
-        authoritative_item = MemoryItem.model_validate(raw_item)
-    preserve_pending_review = (
-        authoritative_item is not None
-        and authoritative_item.status == MemoryItemStatus.active
-        # explicit_archive_memory: review outcomes are intentionally retained outside default reads.
-        and authoritative_item.tier == MemoryLayer.archive
-        and (authoritative_item.promotion or {}).get("route") == "review"
+    purge_stale_review_conflicts_for_memories(
+        uid,
+        [memory_id],
+        reason="memory_outbox_projection_deleted",
+        db_client=db_client,
+        keep_live=True,
     )
-    if not preserve_pending_review:
-        purge_stale_review_conflicts_for_memories(
-            uid,
-            [memory_id],
-            reason="memory_outbox_projection_deleted",
-            db_client=db_client,
-        )
     return True
 
 
@@ -186,6 +165,20 @@ def _canonical_outbox_worker_config(*, run_id: str, event_limit: int = 100) -> C
     )
 
 
+def drain_canonical_outbox_candidate(
+    uid: str, *, db_client: Any, run_id: str, candidate: ExactCandidate
+) -> Dict[str, Any]:
+    """Deliver a single authorized event using its reservation guard and clock."""
+    return _drain_canonical_outbox(
+        uid,
+        db_client=db_client,
+        run_id=run_id,
+        now=candidate.clock(),
+        candidate=candidate,
+        job_budget_guard=candidate.guard,
+    )
+
+
 def _drain_canonical_outbox(
     uid: str,
     *,
@@ -193,6 +186,7 @@ def _drain_canonical_outbox(
     run_id: str,
     now: datetime,
     max_ticks: int = 5,
+    candidate: Optional[ExactCandidate] = None,
     job_budget_guard: Optional[Callable[[], None]] = None,
 ) -> Dict[str, Any]:
     """Drain a bounded pass, not just one page, so one maintenance run projects its own commits."""
@@ -200,6 +194,8 @@ def _drain_canonical_outbox(
     # checked between vector deletes instead of after a 100-event page.
     event_limit = 1 if job_budget_guard is not None else 100
     tick_limit = 500 if job_budget_guard is not None else max_ticks
+    if candidate is not None:
+        event_limit = tick_limit = 1
     config = _canonical_outbox_worker_config(run_id=run_id, event_limit=event_limit)
     aggregate: Dict[str, Any] = {
         "uid": uid,
@@ -225,6 +221,7 @@ def _drain_canonical_outbox(
             config=config,
             side_effects=side_effects,
             now=now,
+            candidate=candidate,
         )
         aggregate["ticks"] += 1
         for key in (

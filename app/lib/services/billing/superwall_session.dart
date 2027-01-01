@@ -21,28 +21,60 @@ import 'package:omi/utils/analytics/analytics_manager.dart';
 abstract final class SuperwallSession {
   static UsageProvider? _usage;
   static bool _started = false;
-  static bool? _lastPaid;
+  static ValueListenable<String?> _identity = AnalyticsManager.settledIdentity;
+  static Future<bool> Function(String uid) _enrolls = SuperwallGate.refresh;
+  static Future<bool> Function(String uid) _enrolledNow = SuperwallGate.enrolled;
+
+  /// The plan last told to Superwall, and whose it is.
+  static ({String uid, bool paid})? _reported;
 
   /// Called once, when the app's [UsageProvider] exists.
-  static void start(UsageProvider usage) {
+  static void start(
+    UsageProvider usage, {
+    @visibleForTesting ValueListenable<String?>? identity,
+    @visibleForTesting Future<bool> Function(String uid)? enrolls,
+    @visibleForTesting Future<bool> Function(String uid)? enrolledNow,
+  }) {
     _usage = usage;
     if (_started || !SuperwallService.platformSupported) return;
     _started = true;
-    AnalyticsManager.settledIdentity.addListener(_identityChanged);
+    _identity = identity ?? _identity;
+    _enrolls = enrolls ?? _enrolls;
+    _enrolledNow = enrolledNow ?? _enrolledNow;
+    _identity.addListener(_identityChanged);
     usage.addListener(_usageChanged);
     _identityChanged();
   }
 
+  @visibleForTesting
+  static void debugStop() {
+    _identity.removeListener(_identityChanged);
+    _usage?.removeListener(_usageChanged);
+    _identity = AnalyticsManager.settledIdentity;
+    _enrolls = SuperwallGate.refresh;
+    _enrolledNow = SuperwallGate.enrolled;
+    _usage = null;
+    _started = false;
+    _reported = null;
+  }
+
   static void _identityChanged() {
     final uid = SharedPreferencesUtil().uid;
-    if (AnalyticsManager.settledIdentity.value == null) {
+    if (_identity.value == null) {
       // Signed out (not an identity that is only settling again).
-      if (uid.isEmpty) unawaited(SuperwallService.signedOut());
+      if (uid.isEmpty) {
+        _reported = null;
+        unawaited(SuperwallService.signedOut());
+      }
       return;
     }
     unawaited(() async {
-      if (await SuperwallGate.refresh(uid)) {
-        await _startSdk(uid);
+      final enrolled = await _enrolls(uid);
+      if (SharedPreferencesUtil().uid != uid) return; // The answer is about an account that has left.
+      if (enrolled) {
+        // Analytics settling again says nothing new about the account Superwall holds; the plan in memory may even be
+        // the one from before a purchase Superwall already knows of.
+        if (SuperwallService.identified != uid) await _startSdk(uid);
       } else if (SuperwallService.identified != uid) {
         // Another account, not enrolled: Superwall must not keep the previous one.
         await SuperwallService.signedOut();
@@ -53,8 +85,11 @@ abstract final class SuperwallSession {
   static void _usageChanged() {
     final usage = _usage;
     final paid = usage?.subscription?.subscription.plan.isPaid;
-    if (usage == null || paid == null || paid == _lastPaid) return;
-    _lastPaid = paid;
+    final uid = SharedPreferencesUtil().uid;
+    // Until Superwall holds this account, its plan waits for [_startSdk].
+    if (usage == null || paid == null || SuperwallService.identified != uid) return;
+    if (_reported == (uid: uid, paid: paid)) return;
+    _reported = (uid: uid, paid: paid);
     unawaited(SuperwallService.setPaid(paid));
     unawaited(SuperwallService.setAttributes(attributes(usage)));
   }
@@ -68,8 +103,8 @@ abstract final class SuperwallSession {
     );
     // The plan may have arrived while the SDK was starting.
     final paid = usage?.subscription?.subscription.plan.isPaid;
-    if (ready && paid != null) {
-      _lastPaid = paid;
+    if (ready && paid != null && SharedPreferencesUtil().uid == uid && SuperwallService.identified == uid) {
+      _reported = (uid: uid, paid: paid);
       await SuperwallService.setPaid(paid);
     }
     return ready;
@@ -79,8 +114,8 @@ abstract final class SuperwallSession {
   /// right now and the SDK is ready for it. False means today's paywall.
   static Future<bool> readyForPaywall(BuildContext context) async {
     final uid = SharedPreferencesUtil().uid;
-    if (!SuperwallService.platformSupported || !await SuperwallGate.enrolled(uid)) return false;
-    if (!context.mounted) return false;
+    if (!SuperwallService.platformSupported || !await _enrolledNow(uid)) return false;
+    if (!context.mounted || SharedPreferencesUtil().uid != uid) return false;
     return _startSdk(uid, context: context);
   }
 

@@ -21,6 +21,8 @@ var boostExempt = map[string]bool{
 	"screen_task:gate_daily": true, "users:budget_choice": true, "conversations:task-presence": true,
 	"google_calendar:selection": true, "diagnostics:chunk-upload": true, "phone:verify": true,
 	"conversations:historical_summary_open": true, "conversations:historical_summary_open_daily": true,
+	"realtime:session": true, "connectors:synthesize": true, "knowledge_graph:extract": true,
+	"apps:generate": true, "apps:generate_description": true, "apps:generate_description_emoji": true,
 }
 
 // maxBoost is the largest boost apid accepts (production runs 100). Python has no ceiling; apid
@@ -49,7 +51,9 @@ func boostFlag(boost *float64) func(string) error {
 // get_effective_limit computes it. A zero boost is Python's default, 1.0.
 func (b *batch) effectiveMax(limit apix.RateLimit) int64 {
 	boost := b.boost
-	if boost == 0 {
+	// Hosted MCP shares counters with backend-integration, which runs at
+	// Python's default boost. The wave gates reject overrides there.
+	if boost == 0 || limit.Name == "mcp:read" || limit.Name == "mcp:sse" {
 		boost = 1
 	}
 	return rules.EffectiveMax(limit.Max, boost, boostExempt[limit.Name])

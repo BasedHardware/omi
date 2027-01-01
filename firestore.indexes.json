@@ -2835,6 +2835,42 @@
       ]
     },
     {
+      "collectionGroup": "recording_part_jobs",
+      "queryScope": "COLLECTION_GROUP",
+      "fields": [
+        {
+          "fieldPath": "state",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "review_at",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "__name__",
+          "order": "ASCENDING"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "session_audio_purge_jobs",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "last_outcome",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "original_owner",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "__name__",
+          "order": "ASCENDING"
+        }
+      ]
+    },
+    {
       "collectionGroup": "sync_backfill_pending",
       "queryScope": "COLLECTION",
       "fields": [
@@ -6856,6 +6892,29 @@
       ]
     },
     {
+      "collectionGroup": "recording_purge_receipts",
+      "fieldPath": "slot",
+      "ttl": false,
+      "indexes": [
+        {
+          "queryScope": "COLLECTION",
+          "order": "ASCENDING"
+        },
+        {
+          "queryScope": "COLLECTION",
+          "order": "DESCENDING"
+        },
+        {
+          "queryScope": "COLLECTION",
+          "arrayConfig": "CONTAINS"
+        },
+        {
+          "queryScope": "COLLECTION_GROUP",
+          "order": "ASCENDING"
+        }
+      ]
+    },
+    {
       "collectionGroup": "conversations",
       "fieldPath": "v3_audio_purge_pending",
       "ttl": false,
@@ -7180,6 +7239,29 @@
     {
       "collectionGroup": "conversations",
       "fieldPath": "status",
+      "ttl": false,
+      "indexes": [
+        {
+          "queryScope": "COLLECTION",
+          "order": "ASCENDING"
+        },
+        {
+          "queryScope": "COLLECTION",
+          "order": "DESCENDING"
+        },
+        {
+          "queryScope": "COLLECTION",
+          "arrayConfig": "CONTAINS"
+        },
+        {
+          "queryScope": "COLLECTION_GROUP",
+          "order": "ASCENDING"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "conversations",
+      "fieldPath": "retained_without_transcription_at",
       "ttl": false,
       "indexes": [
         {
@@ -7575,6 +7657,11 @@
           "order": "ASCENDING"
         }
       ]
+    },
+    {
+      "collectionGroup": "recording_facts",
+      "fieldPath": "expires_at",
+      "indexes": []
     },
     {
       "collectionGroup": "llm_gateway_attempts",

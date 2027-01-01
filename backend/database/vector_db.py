@@ -220,6 +220,13 @@ def ensure_account_purge_index() -> Any:
     return index
 
 
+def _vector_source(uid: str, conversation_id: str) -> Optional[Dict[str, Any]]:
+    # Memory-only callers do not need the conversation store.
+    from utils.conversations import search_disclosure
+
+    return search_disclosure.vector_source(uid, conversation_id)
+
+
 def _get_data(uid: str, conversation_id: str, vector: List[float]) -> VectorRecordDoc:
     metadata: VectorMetadataDoc = {
         'uid': uid,
@@ -239,6 +246,9 @@ def upsert_vector2(uid: str, conversation_id: str, vector: List[float], metadata
     if index is None:
         OMI_CONVERSATION_SUMMARY_VECTOR_UPSERTS_TOTAL.labels(outcome='error').inc()
         return False
+    if _vector_source(uid, conversation_id) is None:
+        delete_vector(uid, conversation_id)
+        return False
     try:
         data: VectorRecordDoc = _get_data(uid, conversation_id, vector)
         typed_metadata: Dict[str, Any] = data['metadata']
@@ -255,6 +265,9 @@ def upsert_vector2(uid: str, conversation_id: str, vector: List[float], metadata
 @_account_external_data_write
 def update_vector_metadata(uid: str, conversation_id: str, metadata: Dict[str, Any]) -> Dict[str, Any]:
     if index is None:
+        return {}
+    if _vector_source(uid, conversation_id) is None:
+        delete_vector(uid, conversation_id)
         return {}
     metadata['uid'] = uid
     metadata['memory_id'] = conversation_id
@@ -1112,34 +1125,32 @@ ACTION_ITEMS_NAMESPACE = "ns4"
 
 
 @_off_when_pinecone_disabled(_none)
-@_account_external_data_write
 def upsert_action_item_vector(uid: str, action_item_id: str, description: str) -> List[float] | None:
     """Index one action item for semantic search.
 
-    Every caller runs this *after* the Firestore write has already committed, so an
-    embedding/Pinecone failure must not propagate: it would turn a successful
-    create/update into an HTTP 500 (and make clients retry a write that landed).
-    Degrades to ``None`` — the task is simply absent from semantic search until it
-    is next indexed, matching ``find_similar_action_items``.
+    Every caller runs this *after* the Firestore write has committed, so nothing may
+    propagate, the fence's refusal included: a 500 makes clients create the task again.
+    On failure the task is absent from semantic search until it is next indexed.
     """
     if index is None:
         logger.warning('Pinecone index not initialized, skipping action item vector upsert')
         return None
 
     try:
-        vector = embeddings.embed_query(description)
-        data: VectorRecordDoc = {
-            "id": f'{uid}-ai-{action_item_id}',
-            "values": vector,
-            "metadata": {
-                "uid": uid,
-                "action_item_id": action_item_id,
-                "created_at": int(datetime.now(timezone.utc).timestamp()),
-            },
-        }
-        res = owner_index(index, uid, index_name=_pinecone_index_name).upsert(
-            vectors=[data], namespace=ACTION_ITEMS_NAMESPACE
-        )
+        with external_write_fence(uid, firestore_client=default_db_client):
+            vector = embeddings.embed_query(description)
+            data: VectorRecordDoc = {
+                "id": f'{uid}-ai-{action_item_id}',
+                "values": vector,
+                "metadata": {
+                    "uid": uid,
+                    "action_item_id": action_item_id,
+                    "created_at": int(datetime.now(timezone.utc).timestamp()),
+                },
+            }
+            res = owner_index(index, uid, index_name=_pinecone_index_name).upsert(
+                vectors=[data], namespace=ACTION_ITEMS_NAMESPACE
+            )
         logger.info(f'upsert_action_item_vector {action_item_id} {res}')
         return vector
     except Exception as e:
@@ -1153,9 +1164,9 @@ def upsert_action_item_vector(uid: str, action_item_id: str, description: str) -
 @_off_when_pinecone_disabled(_zero)
 @_account_external_data_write
 def upsert_action_item_vectors_batch(uid: str, items: List[Dict[str, Any]]) -> int:
-    """Index a batch of action items. Best-effort, for the same reason as
-    ``upsert_action_item_vector``: returns 0 instead of raising into a caller
-    whose Firestore writes already succeeded."""
+    """Index a batch of action items. An embedding or index failure returns 0, but the
+    fence's refusal is raised: conversation processing must fail and retry on it.
+    A request whose tasks are already saved catches it instead."""
     if index is None:
         logger.warning('Pinecone index not initialized, skipping action item vector batch upsert')
         return 0
@@ -1391,10 +1402,25 @@ def upsert_transcript_chunk_vectors(uid: str, conversation_id: str, chunks: List
     if index is None:
         logger.warning('Pinecone index not initialized, skipping transcript chunk upsert')
         return 0
-    filtered: List[Dict[str, Any]] = [c for c in chunks if (c.get('text') or '').strip()]
-    if not filtered:
+    requested = {c['chunk_index'] for c in chunks if (c.get('text') or '').strip()}
+    if not requested:
         return 0
 
+    current = _vector_source(uid, conversation_id)
+    if current is None:
+        _delete_chunks(uid, conversation_id)
+        return 0
+    from utils.conversations.transcript_chunks import build_transcript_chunks
+
+    # A queued repair can predate a transcript replacement. Use only the
+    # requested positions and rebuild their text from the verified snapshot.
+    fresh = build_transcript_chunks(
+        current.get('transcript_segments') or [], current.get('started_at') or current.get('created_at')
+    )
+    filtered = [chunk for chunk in fresh if chunk['chunk_index'] in requested]
+    if not filtered:
+        _delete_chunks(uid, conversation_id)
+        return 0
     vectors: List[List[float]] = embeddings.embed_documents([c['text'] for c in filtered])
     payload: List[VectorRecordDoc] = []
     for c, v in zip(filtered, vectors):
@@ -1480,6 +1506,10 @@ def delete_transcript_chunk_vectors(uid: str, conversation_id: str) -> None:
     """Delete all chunk vectors for one conversation (id-prefix listing on serverless)."""
     if index is None:
         return
+    _delete_chunks(uid, conversation_id)
+
+
+def _delete_chunks(uid, conversation_id):
     prefix = f'{uid}-{conversation_id}-c'
     try:
         ids: List[str] = []

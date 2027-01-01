@@ -2,21 +2,29 @@
 
 from copy import deepcopy
 from datetime import datetime, timedelta, timezone
+import time
 from types import SimpleNamespace
-from unittest.mock import Mock
+from unittest.mock import MagicMock, Mock
 
 import pytest
-from fastapi import Depends, FastAPI, HTTPException, Request
+from fastapi import Depends, FastAPI, HTTPException, Request, Response
 from fastapi.testclient import TestClient
+from google.api_core.exceptions import DeadlineExceeded
+from requests.exceptions import Timeout as RequestsTimeout
 
+from database import auth as auth_db
+from database import conversation_markers
+from database import folders as folders_db
+from database.conversation_markers import ConversationMarkersUnavailable
 from dependencies import ApiKeyAuth
 from routers import developer, mcp
 from utils import external_list_reads as cache
+from utils.conversations import media_disclosure, render
 from utils.mcp_server.cursors import encode_cursor
 from utils.mcp_server.handlers import memories as memory_handlers
 from utils.observability.external_lists import ExternalListMetricsMiddleware
 from utils.other import list_budget as budgets
-from utils.other.list_budget import ListReadBudget
+from utils.other.list_budget import ListReadBudget, ListReadBudgetExhausted
 from tests.unit.test_external_list_cache import FakeRedis, immediate_population
 
 PATHS = ['/v1/dev/user/conversations', '/v1/dev/user/memories', '/v1/dev/user/action-items', '/v1/mcp/memories']
@@ -24,6 +32,9 @@ PATHS = ['/v1/dev/user/conversations', '/v1/dev/user/memories', '/v1/dev/user/ac
 
 @pytest.fixture
 def routes(monkeypatch):
+    monkeypatch.setattr(cache, 'has_markers', lambda uid, **kwargs: False)
+    monkeypatch.setattr(developer, 'has_markers', lambda uid, **kwargs: False)
+    monkeypatch.setattr(media_disclosure, 'visible_cards', lambda uid, rows, **kwargs: rows)
     # Legacy cache contract; the transcription gate has independent time-dependent responses.
     monkeypatch.setenv('HOME_TRANSCRIPTION_PRESENTATION_GATE', 'off')
     storage = FakeRedis()
@@ -76,7 +87,7 @@ def routes(monkeypatch):
     monkeypatch.setattr(mcp, 'authorize_memory_external_default_memory_read', grant)
     monkeypatch.setattr(developer, 'check_conversation_transcript_read_limit', lambda *a, **k: calls.transcript_rate())
     monkeypatch.setattr(developer, 'populate_speaker_names', lambda *a, **kwargs: None)
-    monkeypatch.setattr(developer, 'populate_folder_names', lambda *a: None)
+    monkeypatch.setattr(developer, 'populate_folder_names', lambda *a, **kwargs: None)
 
     def origin(name):
         def read(*args, **kwargs):
@@ -264,6 +275,238 @@ def test_conversation_offset_budget_guidance_truncation_and_off_switch(routes, m
     assert 'X-Omi-Has-More' in off.headers
 
 
+def test_developer_conversation_budget_covers_first_page_cursor_and_transcript(routes, monkeypatch):
+    client, _, calls, _ = routes
+    monkeypatch.setenv('OMI_EXTERNAL_LIST_CACHE_ENABLED', 'false')
+    monkeypatch.setenv('OMI_DEV_CONVERSATION_LIST_BUDGET_ENABLED', 'true')
+    monkeypatch.setenv('OMI_LIST_READ_BUDGET_SECONDS', '10')
+
+    for params, origin in (
+        ({'limit': 100}, 'cards'),
+        ({'limit': 200}, 'cards'),
+        ({'cursor': 'opaque-position'}, 'cards'),
+        ({'include_transcript': 'true'}, 'legacy'),
+        ({'folder_id': 'folder-1', 'starred': 'false'}, 'legacy'),
+    ):
+        response = client.get(PATHS[0], params=params)
+        assert response.status_code == 200, response.text
+        budget = getattr(calls, origin).call_args.kwargs['budget']
+        assert isinstance(budget, ListReadBudget)
+        assert budget.route == 'developer-conversations'
+
+
+def test_cached_developer_conversation_body_uses_a_bounded_marker_check(routes, monkeypatch):
+    client, _, _, _ = routes
+    monkeypatch.setenv('OMI_DEV_CONVERSATION_LIST_BUDGET_ENABLED', 'true')
+    monkeypatch.setenv('OMI_LIST_READ_BUDGET_SECONDS', '10')
+    cached = Response(content=b'[]', media_type='application/json')
+    marker_check = Mock(return_value=False)
+    monkeypatch.setattr(developer.external_lists, 'cached_external_list', lambda *args: cached)
+    monkeypatch.setattr(developer, 'has_markers', marker_check)
+
+    response = client.get(PATHS[0])
+
+    assert response.status_code == 200
+    marker_check.assert_called_once()
+    assert marker_check.call_args.kwargs['budget'].route == 'developer-conversations'
+
+
+@pytest.mark.parametrize(
+    'surface,params,row',
+    [
+        (
+            'speaker',
+            {'include_transcript': 'true'},
+            {'id': 'c1', 'transcript_segments': [{'person_id': 'p1', 'speaker_id': 1}]},
+        ),
+        ('folder', {}, {'id': 'c1', 'folder_id': 'folder-1'}),
+    ],
+)
+def test_stalled_developer_enrichment_returns_retryable_503(routes, monkeypatch, surface, params, row):
+    client, state, _, _ = routes
+    monkeypatch.setenv('OMI_EXTERNAL_LIST_CACHE_ENABLED', 'false')
+    monkeypatch.setenv('OMI_DEV_CONVERSATION_LIST_BUDGET_ENABLED', 'true')
+    monkeypatch.setenv('OMI_LIST_READ_BUDGET_SECONDS', '10')
+    state.rows = [row]
+
+    def stall(uid, conversations, **kwargs):
+        assert isinstance(kwargs.get('budget'), ListReadBudget)
+        raise DeadlineExceeded(f'{surface} enrichment stalled')
+
+    target = 'populate_speaker_names' if surface == 'speaker' else 'populate_folder_names'
+    monkeypatch.setattr(developer, target, stall)
+
+    response = client.get(PATHS[0], params=params)
+
+    assert response.status_code == 503, response.text
+    assert response.headers['Retry-After'] == '60'
+    assert 'X-Omi-Next-Cursor' not in response.headers
+
+
+def test_developer_first_window_without_progress_has_no_rest_retry_cursor(routes, monkeypatch):
+    client, _, _, _ = routes
+    monkeypatch.setenv('OMI_EXTERNAL_LIST_CACHE_ENABLED', 'false')
+    monkeypatch.setenv('OMI_DEV_CONVERSATION_LIST_BUDGET_ENABLED', 'true')
+    monkeypatch.setenv('OMI_LIST_READ_BUDGET_SECONDS', '10')
+
+    def exhausted(*args, **kwargs):
+        kwargs['budget'].mark_exhausted('deadline')
+        return [], 'rest-offset-retry-cursor'
+
+    monkeypatch.setattr(developer, 'conversation_cards_page_core', exhausted)
+
+    response = client.get(PATHS[0], params={'limit': 100})
+
+    assert response.status_code == 503, response.text
+    assert response.headers['Retry-After'] == '60'
+    assert 'X-Omi-Next-Cursor' not in response.headers
+
+
+@pytest.mark.parametrize(
+    'params',
+    [
+        {'include_transcript': 'true'},
+        {'folder_id': 'folder'},
+        {'starred': 'true'},
+    ],
+    ids=['transcript', 'folder', 'starred'],
+)
+def test_developer_empty_truncated_offset_zero_is_retryable_without_resume_position(routes, monkeypatch, params):
+    client, state, _, _ = routes
+    monkeypatch.setenv('OMI_EXTERNAL_LIST_CACHE_ENABLED', 'false')
+    monkeypatch.setenv('OMI_DEV_CONVERSATION_LIST_BUDGET_ENABLED', 'true')
+    monkeypatch.setenv('OMI_LIST_READ_BUDGET_SECONDS', '10')
+    state.truncated = True
+
+    response = client.get(PATHS[0], params={'limit': 100, 'offset': 0, **params})
+
+    assert response.status_code == 503, response.text
+    assert response.headers['Retry-After'] == '60'
+    assert 'X-Omi-Next-Offset' not in response.headers
+    assert 'X-Omi-Next-Cursor' not in response.headers
+
+
+@pytest.mark.parametrize('timeout_source', ['firebase', 'firestore'])
+def test_developer_speaker_owner_lookup_timeout_is_retryable_without_person_ids(routes, monkeypatch, timeout_source):
+    client, state, _, _ = routes
+    monkeypatch.setenv('OMI_EXTERNAL_LIST_CACHE_ENABLED', 'false')
+    monkeypatch.setenv('OMI_DEV_CONVERSATION_LIST_BUDGET_ENABLED', 'true')
+    monkeypatch.setenv('OMI_LIST_READ_BUDGET_SECONDS', '10')
+    monkeypatch.setattr(developer, 'populate_speaker_names', render.populate_speaker_names)
+    monkeypatch.setattr(auth_db, 'cache_user_name', lambda *args, **kwargs: None)
+    state.rows = [{'id': 'c1', 'transcript_segments': []}]
+
+    if timeout_source == 'firebase':
+        timeouts = []
+
+        def firebase_timeout(uid, *, timeout):
+            assert uid == 'owner'
+            timeouts.append(timeout)
+            raise RequestsTimeout('Firebase Auth timed out')
+
+        monkeypatch.setattr(auth_db, '_firebase_get_user', firebase_timeout)
+    else:
+        monkeypatch.setattr(
+            auth_db,
+            '_firebase_get_user',
+            lambda uid, **kwargs: SimpleNamespace(
+                display_name=None,
+                uid=uid,
+                email=None,
+                email_verified=False,
+                phone_number=None,
+                photo_url=None,
+                disabled=False,
+            ),
+        )
+        firestore = MagicMock()
+        snapshot = firestore.collection.return_value.document.return_value.get.return_value
+        snapshot.exists = True
+        firestore.collection.return_value.document.return_value.get.side_effect = DeadlineExceeded(
+            'Firestore profile timed out'
+        )
+        monkeypatch.setattr(auth_db, 'get_firestore_client', lambda: firestore)
+
+    response = client.get(PATHS[0], params={'limit': 100, 'offset': 0, 'include_transcript': 'true'})
+
+    assert response.status_code == 503, response.text
+    assert response.headers['Retry-After'] == '60'
+    assert 'X-Omi-Next-Offset' not in response.headers
+    if timeout_source == 'firebase':
+        assert 0 < timeouts[0] <= 10
+    else:
+        get_call = firestore.collection.return_value.document.return_value.get
+        assert 0 < get_call.call_args.kwargs['timeout'] <= 10
+
+
+def test_folder_name_firestore_read_uses_budget_and_converts_deadline(monkeypatch):
+    client = MagicMock()
+    folder_query = client.collection.return_value.document.return_value.collection.return_value.order_by.return_value
+    folder_query.stream.side_effect = DeadlineExceeded('folder list stalled')
+    budget = ListReadBudget(deadline_monotonic=time.monotonic() + 10)
+
+    with pytest.raises(ListReadBudgetExhausted):
+        folders_db.FirestoreFolders('owner', firestore_client=client).list_with_budget(budget=budget)
+
+    assert folder_query.stream.call_args.kwargs['timeout'] <= 10
+    assert budget.exhaustion_reason == 'deadline'
+
+
+@pytest.mark.parametrize('surface', ['cards', 'transcript'])
+@pytest.mark.parametrize(
+    'failure',
+    [
+        ConversationMarkersUnavailable('marker timeout'),
+        ListReadBudgetExhausted('deadline'),
+        DeadlineExceeded('read deadline'),
+    ],
+    ids=['marker-timeout', 'budget-exhausted', 'read-deadline'],
+)
+def test_developer_list_failures_return_a_retryable_503(routes, monkeypatch, surface, failure):
+    client, _, _, _ = routes
+    monkeypatch.setenv('OMI_DEV_CONVERSATION_LIST_BUDGET_ENABLED', 'true')
+    monkeypatch.setenv('OMI_LIST_READ_BUDGET_SECONDS', '10')
+
+    def fail(*args, **kwargs):
+        raise failure
+
+    if surface == 'cards':
+        monkeypatch.setattr(developer, 'conversation_cards_page_core', fail)
+        params = {'limit': 100}
+    else:
+        monkeypatch.setattr(developer.conversations_db, 'get_conversations_without_photos', fail)
+        params = {'include_transcript': 'true'}
+
+    response = client.get(PATHS[0], params=params)
+
+    assert response.status_code == 503, response.text
+    assert response.json() == {'detail': 'Conversation list temporarily unavailable. Retry shortly.'}
+    assert response.headers['Retry-After'] == '60'
+
+
+@pytest.mark.parametrize(
+    'failure',
+    [ConversationMarkersUnavailable('marker timeout'), ListReadBudgetExhausted('deadline')],
+    ids=['marker-timeout', 'budget-exhausted'],
+)
+def test_cached_marker_failure_returns_retryable_503_within_the_request_budget(routes, monkeypatch, failure):
+    client, _, _, _ = routes
+    monkeypatch.setenv('OMI_DEV_CONVERSATION_LIST_BUDGET_ENABLED', 'true')
+    monkeypatch.setenv('OMI_LIST_READ_BUDGET_SECONDS', '10')
+    cached = Response(content=b'[]', media_type='application/json')
+    monkeypatch.setattr(developer.external_lists, 'cached_external_list', lambda *args: cached)
+    marker_check = Mock(side_effect=failure)
+    monkeypatch.setattr(developer, 'has_markers', marker_check)
+
+    response = client.get(PATHS[0])
+
+    assert response.status_code == 503, response.text
+    assert response.json() == {'detail': 'Conversation list temporarily unavailable. Retry shortly.'}
+    assert response.headers['Retry-After'] == '60'
+    marker_check.assert_called_once()
+    assert marker_check.call_args.kwargs['budget'].route == 'developer-conversations'
+
+
 def test_mcp_budget_truncation_and_off_switch(routes, monkeypatch):
     client, state, calls, storage = routes
     state.truncated = True
@@ -378,7 +621,7 @@ def test_conversation_cache_hit_retains_successful_audit_count(routes, monkeypat
     hit = client.get(PATHS[0])
     assert first.status_code == hit.status_code == 200
     assert first.content == hit.content and first.headers == hit.headers
-    assert calls.cards.call_count == 1
+    assert calls.cards.call_count == (2 if populated else 1)
     assert audit.call_count == 2
     assert [call.kwargs['returned_count'] for call in audit.call_args_list] == [int(populated)] * 2
     assert all(call.kwargs['status'] == 200 for call in audit.call_args_list)
@@ -477,3 +720,60 @@ def test_transcription_gate_projects_developer_list_and_bypasses_cache(routes, m
         assert result.json()[0]['structured']['title'] == 'Transcribing…'
     assert calls.cards.call_count == 2
     assert not storage.entries
+
+
+@pytest.mark.parametrize('path,origin', [(PATHS[0], 'cards'), (PATHS[1], 'memories'), (PATHS[3], 'mcp_memories')])
+def test_warm_cache_rechecks_sources_before_returning_a_page(routes, monkeypatch, path, origin):
+    client, state, calls, _ = routes
+    state.rows = [
+        {
+            'id': 'synthetic',
+            'content': 'Synthetic',
+            'category': 'work',
+            'created_at': datetime(2026, 10, 18, tzinfo=timezone.utc),
+            'started_at': None,
+            'finished_at': None,
+            'structured': {'title': 'Offline', 'overview': 'Synthetic', 'category': 'work'},
+        }
+    ]
+    assert client.get(path).json()[0]['id'] == 'synthetic'
+    assert client.get(path).json()[0]['id'] == 'synthetic'
+    # Only an empty conversation page can be served without reading the sources again.
+    reads = 2 if origin == 'cards' else 1
+    assert getattr(calls, origin).call_count == reads
+    state.rows = []
+    monkeypatch.setattr(cache, 'has_markers', lambda uid, **kwargs: True)
+    monkeypatch.setattr(developer, 'has_markers', lambda uid, **kwargs: True)
+    assert client.get(path).json() == []
+    assert getattr(calls, origin).call_count == reads + 1
+
+
+def test_developer_item_omits_a_marked_conversation(routes, monkeypatch):
+    client, *_ = routes
+    monkeypatch.setattr(
+        developer.conversations_db, 'get_conversation', lambda *args: {'id': 'hidden', 'deleted': False}
+    )
+    monkeypatch.setattr(media_disclosure, 'visible_cards', lambda uid, rows, **kwargs: [])
+    assert client.get('/v1/dev/user/conversations/hidden').status_code == 404
+
+
+def test_cached_developer_tasks_recheck_every_source(routes, monkeypatch):
+    client, state, calls, _ = routes
+    state.rows = [
+        {
+            'id': 'accepted',
+            'description': 'Pay the plumber',
+            'completed': False,
+            'provenance': [{'kind': 'conversation', 'scope': 'canonical', 'id': 'source'}],
+        }
+    ]
+    removed = set()
+    monkeypatch.setattr(conversation_markers, 'deleted_ids', lambda *args, **kwargs: set(removed))
+    headers = {'Authorization': 'Bearer synthetic-key'}
+    first = client.get(PATHS[2], headers=headers)
+    assert [row['id'] for row in first.json()] == ['accepted']
+    assert 'provenance' not in first.json()[0]
+    assert client.get(PATHS[2], headers=headers).content == first.content
+    removed.add('source')
+    assert client.get(PATHS[2], headers=headers).json() == []
+    assert calls.actions.call_count == 1
