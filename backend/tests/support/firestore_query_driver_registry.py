@@ -236,7 +236,7 @@ BODY_DIGEST = {
     'database.merged_sources.claim': 'f06d37186368b34b923ce20a9b2ae8b682e22121d934f4742eef4293e4dbca31',
     'database.conversations_v3.record_blocked': 'd99325118b52cffd73a2165e1e8fb720e5df15bf26de631b07896ce02003177a',
     # Re-reviewed 2026-12-30 (SCA-11601): passes already-loaded observed.get(cid) to recording_facts.project for dedupe. Reads and partition limits are unchanged.
-    'database.conversations_v3.commit_projection': '58edb8f9e5184896eb18a715117c493eb8180f74211303263abff0d56688935d',
+    'database.conversations_v3.commit_projection': '12de985cee4da7deaa81c3d87a6a042fcf4ed8a083ac115b0030d1b4124d75bc',
     'services.first_week_summary_closeout.durable_outcome_counts': '2d897eaed1ab4b371b208b10e3297bf4f02d7090f0c4f82aa97b25bf8c2d20a2',
     'database.batch_pipeline_conversation_purge_scans._claim': 'dd9e9c02dcb51e2ec4f2d29ef0bc5193ec2b9b23e02a27250894773035fd62e2',
     'database.delete_leftovers.publish_delete_leftovers': 'de5af8ef164efa350e6da577ca2f8bb72286260bb18e48a4fa1a5085ec1a0942',
@@ -4699,7 +4699,7 @@ for entry in (
         'Re-reviewed 2026-12-25: a failed write is sorted by the shared size-limit text check; no new query. '
         'Re-reviewed 2026-12-26: a commit reads the tombstones of the recordings that join a conversation, by ID in one '
         'more BatchGet of its transaction; at most one per loaded recording, none if nothing joins, no new query. '
-        'Task removals use the conversation snapshot already read by the revision fence. '
+        'Task removal and unchanged privacy field checks reuse the revision fence snapshots. '
         'Sync inputs recheck the same bounded interval queries before writes. Each batch advances only its own staged claims.',
         expect_observed=False,
         body_digest=BODY_DIGEST['database.conversations_v3.commit_projection'],

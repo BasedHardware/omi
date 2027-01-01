@@ -1,6 +1,7 @@
 """Manual merge versus active Listen writers. Only synthetic Firestore and storage clients."""
 
 import asyncio
+import logging
 import threading
 from contextlib import nullcontext
 from datetime import datetime, timedelta, timezone
@@ -50,6 +51,21 @@ from utils.other.live_audio_archive import LiveAudioArchive
 from utils.transcribe_decisions import ConversationLifecycleAction
 
 DEFAULT_RECEIPT = listen_merge_drain.RECEIPT
+
+
+def test_writer_start_warns_once_per_process_with_stored_identity(monkeypatch, caplog):
+    pids = iter((101, 101, 102, 102))
+    monkeypatch.setattr(writers, 'os', SimpleNamespace(getpid=lambda: next(pids)))
+    processes = set()
+    expected = []
+    with caplog.at_level(logging.INFO, logger=writers.logger.name):
+        for pid in (101, 102):
+            process = writers.initial('first')[writers.WRITERS]['first']
+            assert writers.initial('second')[writers.WRITERS]['second'] == process
+            processes.add(process)
+            expected.append((logging.WARNING, f'event=listen_audio_writer_started process={process} pid={pid}'))
+    assert len(processes) == 2
+    assert [(r.levelno, r.getMessage()) for r in caplog.records if r.name == writers.logger.name] == expected
 
 
 @pytest.fixture
