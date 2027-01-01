@@ -45,6 +45,7 @@ from config.conversations_v3 import backfill_enabled, live_title_enabled, settle
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
+_SOURCE_FENCES = (SyncConversationPersistenceFenced, ConversationEffectSourceChanged)
 # Accepted only for owners #26771 is on for (ReconcileRequest keeps main's trigger type for everyone else).
 SETTLEMENT_DEADLINE: str = 'settlement_deadline'
 
@@ -301,7 +302,7 @@ async def _reconcile(body: ReconcileRequest, request: Request, _retry: int, seen
             if isinstance(error, ProcessingPersistenceFenced):
                 retry_class = 'v3_processing_not_completed'
                 reason = RetryReason.PERSISTENCE_FENCED
-            elif isinstance(error, (SyncConversationPersistenceFenced, ConversationEffectSourceChanged)) or (
+            elif isinstance(error, _SOURCE_FENCES) or (
                 isinstance(error, Conflict) and str(error) == 'processing_source_changed'
             ):
                 retry_class = 'processing_source_changed'
@@ -336,6 +337,9 @@ async def extract_memory(body: MemoryRequest, request: Request, _retry: int = De
             outcome = await memory.run_task(body.uid, body.cid)
     except pass_budget.PassBudgetSpent:
         return retry_response(RetryReason.POLICY_DEFER)
+    except _SOURCE_FENCES:
+        metrics.safe_metric(lambda: metrics.RACES.labels('processing_source_changed').inc())
+        return retry_response(RetryReason.PERSISTENCE_FENCED)
     except Exception as error:
         # Contract (d): a task target answers an expected retry with 409, never 503. Cloud Tasks
         # slows the whole queue's dispatch rate on 503, so a provider fault or a busy owner must
