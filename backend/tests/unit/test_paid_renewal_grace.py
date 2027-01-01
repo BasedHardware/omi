@@ -286,17 +286,24 @@ async def test_plus_at_limit_keeps_only_support_credit_during_renewal(monkeypatc
     monkeypatch.setattr(sub.credits, 'time', sub.time)
     monkeypatch.setattr(sub.credits, 'enabled', lambda: True)
     monkeypatch.setattr(sub.credits, 'read_credit', Mock(return_value=grant))
-    monkeypatch.setattr(sub.cloud_admission_grace, 'read_funding', Mock(return_value=(None, grant, NOW - 3600)))
 
-    async def funding(end):
-        percentage_account(plan='plus', end=end, used=90000)
+    async def funding(plan, end):
+        percentage_account(plan=plan, end=end, used=90000)
+        first_device_paired_at = NOW - 3600
+        monkeypatch.setattr(
+            sub.cloud_admission_grace, 'read_funding', Mock(return_value=(None, grant, first_device_paired_at))
+        )
         live = LiveAdmission('renewal')
         await live.refresh()
         claim = cover('renewal')
         return live.managed, live.reason, live.remaining, claim[0] if claim else None
 
-    on_time = await funding(NOW + 86400)
-    late = await funding(NOW - 60)
+    if not with_credit:
+        # The same pairing must open the window for exhausted Basic on both paths.
+        assert await funding('basic', None) == (True, 'first_pairing_window', None, 'funded')
+
+    on_time = await funding('plus', NOW + 86400)
+    late = await funding('plus', NOW - 60)
     assert late == on_time
     if with_credit:
         assert late == (True, 'support_credit', 600, 600)
