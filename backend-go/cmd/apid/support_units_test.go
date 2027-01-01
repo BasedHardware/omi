@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore/docstoretest"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/redisx/redistest"
 )
@@ -97,6 +98,39 @@ func TestSupportUnitsHTTP(t *testing.T) {
 		}
 		if err != nil || resp.StatusCode != tc.status {
 			t.Errorf("%s %s: %v %d %s", tc.path, tc.header, err, resp.StatusCode, body)
+		}
+	}
+}
+
+func TestAdminKeyAuthSetting(t *testing.T) {
+	const key = "test-only-admin-key"
+	t.Setenv("ADMIN_KEY", key)
+	for _, enabled := range []string{"false", "true"} {
+		t.Setenv("ADMIN_KEY_AUTH_ENABLED", enabled)
+		auth := make(apix.Authenticators)
+		if err := new(batch).configureRegistryAuth(t.Context(), auth, []string{"fair-use", "desktop"}, "demo-auth"); err != nil {
+			t.Fatal(err)
+		}
+		for _, tc := range []struct{ url, header, release string }{
+			{"/v1/admin/fair-use/flagged", "X-Admin-Key", ""},
+			{"/v2/desktop/releases/example", "Secret-Key", "example"},
+		} {
+			h := http.Header{tc.header: {key}}
+			in := apix.Input{Method: "GET", URLPath: tc.url, Header: h.Get, HeaderValues: h.Values, Path: func(string) string { return tc.release }}
+			p, denied := auth[apix.AuthAdminKey].Authenticate(t.Context(), apix.AuthAdminKey, in)
+			if denied != nil || p.Class != apix.AuthAdminKey || p.Tenant != "" {
+				t.Fatalf("%s: expected admin header access with setting %s", tc.url, enabled)
+			}
+		}
+		h := http.Header{"Authorization": {"Bearer " + key + "test-user"}}
+		in := apix.Input{Method: "GET", URLPath: "/v1/flags", Header: h.Get, HeaderValues: h.Values}
+		p, denied := auth[apix.AuthAdminKeyUID].Authenticate(t.Context(), apix.AuthAdminKeyUID, in)
+		if enabled == "false" {
+			if denied == nil || denied.Status != http.StatusUnauthorized || p.Tenant != "" {
+				t.Fatal("expected refusal without a user")
+			}
+		} else if denied != nil || p.Tenant != "test-user" {
+			t.Fatal("explicit opt-in did not restore user access")
 		}
 	}
 }

@@ -17,6 +17,7 @@ _test_app.include_router(updates_router)
 async def test_beta_admin_rollback_waits_for_cache_publication(monkeypatch):
     key = "test-admin-key-value-0123456789"
     monkeypatch.setenv("ADMIN_KEY", key)
+    monkeypatch.setenv("ADMIN_KEY_AUTH_ENABLED", "false")
     manifest = make_desktop_release_manifest()
     pointer = {"release_id": manifest["release_id"], "generation": 4}
     payload = {
