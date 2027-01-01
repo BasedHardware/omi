@@ -31,7 +31,8 @@ def references(root=ROOT):
         for path in sorted((root / base).rglob('*.py')):
             if path.name == Path(__file__).name:
                 continue
-            tree = ast.parse(path.read_text())
+            module = path.relative_to(root).as_posix()
+            tree = ast.parse(path.read_text(encoding='utf-8'))
             aliases = {
                 alias.asname or alias.name
                 for node in tree.body
@@ -52,10 +53,10 @@ def references(root=ROOT):
                 # Also inventory a DB method passed to run_blocking or to the
                 # product guard; it is a reader reference even without Call.
                 if isinstance(node, ast.Attribute) and node.attr in OPERATIONS - {'collection', 'collection_group'}:
-                    yield str(path.relative_to(root)), node.attr, node.lineno
+                    yield module, node.attr, node.lineno
                     continue
                 if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load) and node.id in aliases:
-                    yield str(path.relative_to(root)), node.id, node.lineno
+                    yield module, node.id, node.lineno
                     continue
                 if not isinstance(node, ast.Call) or not isinstance(node.func, ast.Attribute):
                     continue
@@ -68,7 +69,7 @@ def references(root=ROOT):
                         if isinstance(part, ast.Constant) and isinstance(part.value, str)
                     ]
                     if any('/conversations/' in part for part in values):
-                        yield str(path.relative_to(root)), 'document_path', node.lineno
+                        yield module, 'document_path', node.lineno
                     continue
                 if name not in {'collection', 'collection_group'}:
                     continue
@@ -84,7 +85,7 @@ def references(root=ROOT):
                         and arg.attr == 'CONVERSATIONS_COLLECTION'
                     ):
                         continue
-                yield str(path.relative_to(root)), name, node.lineno
+                yield module, name, node.lineno
 
 
 def check(registry, *, root=ROOT, inventory=False):
@@ -113,7 +114,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--inventory', action='store_true')
     args = parser.parse_args()
-    return check(json.loads(REGISTRY.read_text()), inventory=args.inventory)
+    return check(json.loads(REGISTRY.read_text(encoding='utf-8')), inventory=args.inventory)
 
 
 if __name__ == '__main__':

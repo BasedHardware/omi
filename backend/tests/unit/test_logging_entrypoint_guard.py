@@ -253,14 +253,17 @@ def test_new_binding_cannot_inherit_pending_source_exception(tmp_path, monkeypat
     (source / 'main.py').write_text('')
     docker = source / 'Dockerfile'
     docker.write_text('FROM python\nWORKDIR /app\nCOPY backend/service/main.py ./main.py\nCMD ["python", "main.py"]')
-    (tmp_path / 'backend/charts').mkdir()
-    (tmp_path / 'backend/runtime_images.json').write_text(json.dumps({'logging_chart_images': {}}))
+    chart = tmp_path / 'backend/charts/service/templates'
+    chart.mkdir(parents=True)
+    (chart / 'deployment.yaml').write_text('command: [python, main.py]')
+    (tmp_path / 'backend/runtime_images.json').write_text(json.dumps({'logging_chart_images': {'service': 'test'}}))
     contract = SimpleNamespace(
         name='test', source_root=source, dockerfile=docker, build_context=tmp_path, entrypoints=('main',)
     )
     monkeypatch.setattr(guard, 'load_contracts', lambda: [contract])
     monkeypatch.setattr(guard, 'ROOT', tmp_path)
     pending = guard.inventory(tmp_path)
+    assert 'backend/service/main.py::helm:backend/charts/service/templates/deployment.yaml:0:test:main.py' in pending
     (source / 'Dockerfile.new').write_text(docker.read_text())
     actual = guard.inventory(tmp_path)
     assert len(actual) == len(pending) + 1
