@@ -137,6 +137,10 @@ for submodule in [
     mod = _stub_module(f"database.{submodule}")
     setattr(database_mod, submodule, mod)
 
+# Transcript recall imports the multipart reader. Prompt construction must never use its data plane.
+if not hasattr(database_mod._client, "get_data_plane_firestore_client"):
+    database_mod._client.get_data_plane_firestore_client = MagicMock(side_effect=AssertionError("Unexpected data read"))
+
 sys.modules["database.messaging"].MessagingStore = MagicMock()
 
 sys.modules["database.llm_usage"].record_llm_usage = MagicMock()
