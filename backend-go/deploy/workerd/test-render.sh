@@ -464,6 +464,9 @@ if verify '' ''; then echo 'verify-image accepted an image with neither label' >
 
 echo 'workerd chart render and release identity checks passed'
 
-[[ "$disabled" != *-producer-pods* && "$disabled" != *'automountServiceAccountToken: true'* ]]
+seal_off=$(render --set-string GO_RECORD_SEAL=false --set keepProducerPodsRole=false)
 proof=$(render --set-string GO_RECORD_SEAL=true)
-[[ "$proof" == *'kind: RoleBinding'* && "$proof" == *'resources: ["pods"]'* && "$proof" == *'verbs: ["list"]'* && "$proof" == *'automountServiceAccountToken: true'* ]]
+[[ "$dev_manifest" != *-producer-pods* && "$dev_manifest" != *'automountServiceAccountToken: true'* ]]
+[[ "$seal_off" != *-producer-pods* && "$seal_off" != *'automountServiceAccountToken: true'* ]]
+[[ "$disabled" == *'kind: RoleBinding'* && "$disabled" == *'"helm.sh/resource-policy": keep'* && "$disabled" == *'automountServiceAccountToken: false'* && "$disabled" != *'automountServiceAccountToken: true'* ]]
+[[ "$proof" == *'kind: RoleBinding'* && "$proof" == *'resources: ["pods"]'* && "$proof" == *'verbs: ["list"]'* && "$proof" == *'"helm.sh/resource-policy": keep'* && "$proof" == *'automountServiceAccountToken: true'* ]]
