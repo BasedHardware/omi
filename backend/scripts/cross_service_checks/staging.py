@@ -186,6 +186,10 @@ def staging_diff(root: Path) -> list[tuple[str, str, str]]:
                 if not _staging_read_levers_match(p_env.get(name), s_env.get(name)):
                     problems.append((service, name, 'staging privacy retention or other lever parity differs'))
                 continue
+            if name == 'ADMIN_KEY_AUTH_ENABLED':
+                if name in p_env or s_env.get(name) != 'true':
+                    problems.append((service, name, 'replay opt-in must be confined to staging'))
+                continue
             if name in p_env and name in s_env and p_env[name] == s_env[name]:
                 continue
             # SCA-4928: staging Integration retains its 10-second tick.

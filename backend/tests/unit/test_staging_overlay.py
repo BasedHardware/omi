@@ -43,6 +43,7 @@ def test_staging_composes_and_passes_the_fence(composer):
         env = {key: entry['value'] for key, entry in config['env'].items()}
         assert env['OMI_DEPLOYMENT'] == 'staging'
         assert env['OMI_ENV_STAGE'] == 'prod'
+        assert env['ADMIN_KEY_AUTH_ENABLED'] == 'true'
         assert env['FIRESTORE_DATABASE_ID'] == 'staging'
         assert env['REDIS_DB_HOST'] == '10.0.0.7'
         assert env['BUCKET_AUDIO_CANONICAL_REGIONAL'] == ''
@@ -162,6 +163,18 @@ def test_staging_requires_the_redis_input(composer):
 
 def test_staging_does_not_change_runtime_env_yaml(composer):
     assert set(composer.compose_manifest()['environments']) == {'dev', 'prod'}
+
+
+def test_staging_replay_rejects_disabled_auth(tmp_path):
+    root = _copy_tree(tmp_path)
+    _edit_staging_overlay(root, lambda doc: doc['cloud_run']['env_all'].update(ADMIN_KEY_AUTH_ENABLED='false'))
+    assert any(name == 'ADMIN_KEY_AUTH_ENABLED' for _, name, _ in staging_check.staging_diff(root))
+
+
+def test_replay_opt_in_does_not_reach_production(composer):
+    services = composer.compose_environment('prod')['cloud_run']['services']
+    for service in services.values():
+        assert 'ADMIN_KEY_AUTH_ENABLED' not in service['env']
 
 
 def test_current_tree_mirrors_prod():

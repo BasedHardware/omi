@@ -7,7 +7,7 @@
 # testing/e2e/test_canonical_memory_pipeline.py + gauntlet --self-check.
 # See backend/AGENTS.md → "Memory continuity gauntlet gates".
 #
-# LIVE suites exercise a running backend with ADMIN_KEY when available.
+# LIVE suites exercise a running backend with MEM_GAUNTLET_FIREBASE_ID_TOKEN.
 # Without credentials the driver falls back to hermetic fakes / TestClient, or
 # records suites as NOT_RUN when --live is requested.
 #

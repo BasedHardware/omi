@@ -69,6 +69,8 @@ cloud_run:
     GO_QUEUE_ERASE_RECOVERY_SCHEMA: ''
     GO_QUEUE_ERASE_RECOVERY_QUEUE_ID: ''
     OMI_ENV_STAGE: prod
+    # Replay uses synthetic owners and the isolated staging key.
+    ADMIN_KEY_AUTH_ENABLED: 'true'
     GOOGLE_CLOUD_PROJECT: based-hardware-dev
     OMI_CUSTOMER_DATA_PROJECT: based-hardware-dev
     # Keep staging off the prod flag store; dev has no omi-flags database, and dual still serves PostHog.

@@ -42,9 +42,9 @@ NEXT_PUBLIC_OMI_API_URL=http://localhost:8080
 OMI_API_SECRET_KEY=<the same value as backend ADMIN_KEY>
 ```
 
-The dashboard sends both the base key and a token formed from that key plus
-the authenticated UID. With the bypass, the UID is `dev-admin`, which the
-local backend accepts when its `ADMIN_KEY` matches `OMI_API_SECRET_KEY`.
+The server checks the caller's Apps scope and sends the admin key in
+`secret-key` with the operator UID in `X-Admin-User`. The latter is for audit
+attribution. The local bypass uses `dev-admin` as the operator.
 Admin actions can mutate the backend and its data stores, so this mode must
 never point at production.
 
@@ -112,3 +112,16 @@ repository does not define a pull-request preview deployment, local Firebase
 emulators, seeded admin data, or browser end-to-end tests. Those are the next
 meaningful investments once the local UI and backend loop above is in regular
 use.
+
+## Apps dashboard rollout
+
+1. Release the Python backend with the new admin catalog routes. Keep the
+   previous user-auth setting explicitly enabled on both backends while the
+   old dashboard is serving. Verify the new GET and PATCH routes reach Python.
+2. Release the admin dashboard. Verify the approved, pending and private lists,
+   stats, a test listing edit and moderation using a scoped operator.
+3. After all old dashboard instances have drained, switch off user impersonation
+   in both runtimes. The header-based dashboard works with either setting.
+
+To roll back the dashboard, restore the prior setting on both backends first.
+Keep the admin routes available while any new dashboard instances are serving.

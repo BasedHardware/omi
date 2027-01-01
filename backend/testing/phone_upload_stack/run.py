@@ -67,6 +67,8 @@ class PhoneStack(BatchStack):
         if self.go:
             settings.update(
                 {
+                    # The loopback admission API switches to prod stage after startup.
+                    'ADMIN_KEY_AUTH_ENABLED': 'true',
                     'BATCH_ACCOUNT_PRIVACY_WRITER_ENABLED': 'true',
                     'GO_BATCH_SESSION_EDGE_KEY': 'phone-stack-synthetic-edge-key-0123456789',  # pragma: allowlist secret
                     'GO_BATCH_WORKERD_AUDIENCE': 'https://workerd.local',

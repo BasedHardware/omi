@@ -66,3 +66,16 @@ def test_shared_receipt_recording_stays_inside_one_clock_hour():
     # The red run: a start at 21:59:57Z split the first pack three seconds in.
     assert _name_inside_one_hour('audio_omi_pcm16_16000_1_fs160_1796939997.bin')[1] == 1796939937
     assert _name_inside_one_hour('audio_omi_pcm16_16000_1_fs160_1796939940.bin')[1] == 1796939940
+
+
+def test_phone_stack_opts_in_only_for_local_go_admission(monkeypatch, tmp_path):
+    from testing.phone_upload_stack.run import PhoneStack
+
+    monkeypatch.setattr(batch.BatchStack, '_environment', lambda self: {'ADMIN_KEY': 'local-test-key'})
+    stack = PhoneStack.__new__(PhoneStack)
+    stack.clock = {}
+    stack.go_dir = tmp_path
+    stack.go = False
+    assert 'ADMIN_KEY_AUTH_ENABLED' not in stack._environment()
+    stack.go = True
+    assert stack._environment()['ADMIN_KEY_AUTH_ENABLED'] == 'true'
