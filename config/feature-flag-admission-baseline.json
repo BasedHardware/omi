@@ -451,7 +451,6 @@
   "early_title_icon": "rollout",
   "end_button_by_device": "rollout",
   "end_checkpoint": "rollout",
-  "end_lock_priority": "rollout",
   "end_open_conversation": "rollout",
   "fast_end_feedback": "rollout",
   "first-week-daily-silence-push": "experiment",

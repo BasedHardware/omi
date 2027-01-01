@@ -2054,7 +2054,7 @@ async def reconcile(
     if not on_open and not derive:
         await reliability_experiments.warm(uid)
         lean = reliability_experiments.enabled(reliability_experiments.LEAN_BUILDER_PASS_FLAG_KEY, uid)
-    # Experiment end_lock_priority (end_priority.py): the first pass of a user End's task waits for a held
+    # end_priority.py: the first pass of a user End's task waits for a held
     # lock, and a background pass steps aside for a waiting End before an outline model call.
     ends_first, end_watch = end_priority.roles(
         uid,

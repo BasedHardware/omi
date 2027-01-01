@@ -301,12 +301,11 @@ if [[ "$FIRESTORE_EMULATOR_HOST" == 127.0.0.1:* || "$FIRESTORE_EMULATOR_HOST" ==
     "$PYTHON" -m pytest -q -p no:cacheprovider tests/unit/test_held_replay_clock.py tests/unit/test_sync_collision_receipt.py
   run_proof "Go usage delivery and fair-use acknowledgements" \
     "$PYTHON" -m pytest -q -p no:cacheprovider tests/unit/test_go_usage_delivery.py
-  # Three accounts in one database, one admitted to end_lock_priority: a user's End arrives while a background
-  # builder pass holds the account's lock in a row of outline model calls (a stand-in model, one second a call).
-  # The baseline is answered busy and retried on the queue's backoff; the experiment's End waits, the background
-  # pass stops before its next call, and the account ends with the documents main writes when the End's pass
-  # plans the same recordings itself. No stretch is put to the model twice. About 25 s.
-  run_proof "v3 user End against a background pass on the builder lock, with the baseline (lease, wait, yield, same documents)" \
+  # Two accounts in one database: in one a user's End arrives while a background builder pass holds the
+  # account's lock in a row of outline model calls (a stand-in model, one second a call). The End waits, the
+  # background pass stops before its next call, and the account ends with the documents of the other account,
+  # whose End's pass plans the same recordings itself. No stretch is put to the model twice.
+  run_proof "v3 user End against a background pass on the builder lock (lease, wait, yield, same documents)" \
     "$PYTHON" -m pytest -q -p no:cacheprovider tests/integration/test_end_lock_priority_firestore.py
   # The quiet replay proof clears its jobs between scenarios.
   run_proof "quiet replay (durable successor, stale wake and retirement)" \
