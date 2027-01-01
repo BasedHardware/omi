@@ -56,19 +56,16 @@ Keep private records, object names and account or conversation IDs out of the re
 2. List every legacy process in `legacy`. Independently list the processes with confirmed
    exit in `terminated`. Match container incarnation and worker PID, close old traffic
    and prevent old revisions restarting. Zero traffic alone cannot establish exit.
-   Compare `serving` with `registered` for the new fleet. Confirm each serving path uses
+   Compare `serving` with `registered` for the new fleet. Use the same identifiers across
+   all lists, prefixed with `listen:` or `pusher:` for those roles. Confirm each serving path uses
    durable registration before intake and observe a canary registration and settlement.
    Verify the regional marker on Python, Go Listen and Go Pusher. Verify separate producer
    fences for any path without socket tokens, including private uploads. If an untracked
    writer can still append to a mergeable source, keep enforcement disabled.
    Correlate `listen_audio_writer_started` with each serving incarnation.
-3. After exit, reconcile every legacy storage attempt, including retries, refused reservations,
-   holds with no route and calls that outlived cancellation. Match each submitted call to
-   its terminal outcome at storage and check publication or a definitive failure with no
-   retry outstanding. For both `private` and `regional`, provide a map keyed by every
-   legacy incarnation, each with integer `submitted` and `terminal` counts. Include explicit
-   zeroes only with complete coverage. Check pending reservations and receipts separately.
-   Require `unknown_writers`, `open_holds` and `unresolved_uploads` to be integer zero.
+3. Use the [post-exit storage audit](2027-01-01-pusher-merge-drain.md). Preserve exit and
+   drain evidence even for refused reservations that left no route. Require `unknown_writers`,
+   `open_holds` and `unresolved_uploads` to be integer zero.
 4. From `backend/`, validate the candidate with the same checks admission uses.
 
 ```sh

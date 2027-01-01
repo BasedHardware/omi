@@ -5,7 +5,7 @@ import struct
 from collections import deque
 from copy import deepcopy
 from types import SimpleNamespace
-from unittest.mock import MagicMock
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 from google.api_core.exceptions import FailedPrecondition, NotFound
@@ -25,6 +25,7 @@ from utils.other import storage
 
 @pytest.fixture
 def world(monkeypatch):
+    monkeypatch.setattr(pusher, 'PusherMergeWriter', lambda uid: AsyncMock())
     monkeypatch.delenv('PUSHER_AUDIO_FILE_INCREMENTAL_ENABLED', raising=False)
     monkeypatch.delenv('PUSHER_PROJECTION_DEBT_DURABLE_ENABLED', raising=False)
     monkeypatch.setattr(projection.record_projection_rebuild, 'mark_due', MagicMock())
