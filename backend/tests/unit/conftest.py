@@ -291,6 +291,12 @@ _install_cachetools_stub()
 
 
 @pytest.fixture(autouse=True)
+def disable_recording_purge_lookup(monkeypatch):
+    """Sweep fakes have no rollout transaction. Control tests opt in explicitly."""
+    monkeypatch.setenv('CONVERSATIONS_V3_AUDIO_PURGE_CONTROLLED_RESUME', 'false')
+
+
+@pytest.fixture(autouse=True)
 def _restore_sys_modules_per_test():
     """Undo function-scope ``sys.modules``, ``sys.meta_path``, and root logging mutations."""
     root_logger = logging.getLogger()

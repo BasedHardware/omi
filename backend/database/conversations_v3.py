@@ -4020,7 +4020,7 @@ class AudioPurgeClaim:
     blocked: tuple[str, ...] = ()
 
 
-def _audio_purge_due(row):
+def audio_purge_due(row):
     return bool(
         row.get('recording')
         and row.get('v3_audio_purge_pending')
@@ -4096,10 +4096,12 @@ def go_purge_sources(uid, rid, *, firestore_client=None):
         return conversations_ref.document(cid).get().to_dict() or {}
 
     row = read(rid)
-    return frozenset(_go_sources(rid, row, read)[0]) if _audio_purge_due(row) else frozenset()
+    return frozenset(_go_sources(rid, row, read)[0]) if audio_purge_due(row) else frozenset()
 
 
-def claim_audio_purge(uid, rid, *, defer_intake_purge=False, go_closed=frozenset(), firestore_client=None, verify=None):
+def claim_audio_purge(
+    uid, rid, *, defer_intake_purge=False, go_closed=frozenset(), firestore_client=None, verify=None, controlled=None
+):
     """Close the owner before prefix deletion so late sync cannot reuse it.
 
     A user deletion outranks record-WAL duplicate custody: the same commit that
@@ -4132,7 +4134,9 @@ def claim_audio_purge(uid, rid, *, defer_intake_purge=False, go_closed=frozenset
         pair = {snap.reference.path: snap for snap in client.get_all([ref, mark_ref], transaction=tx)}
         root, intent = pair[ref.path], pair[mark_ref.path]
         row = root.to_dict() or {}
-        if not _audio_purge_due(row):
+        if controlled is not None:
+            controlled(tx)
+        if not audio_purge_due(row):
             if row.get('v3_audio_purge_pending'):
                 tx.update(ref, {'v3_audio_purge_retry_after': datetime.now(timezone.utc) + timedelta(days=1)})
             return False, []
@@ -4203,6 +4207,8 @@ def claim_audio_purge(uid, rid, *, defer_intake_purge=False, go_closed=frozenset
             )
 
         def defer():
+            if controlled is not None:
+                raise Conflict('controlled_proof_changed')
             tx.update(ref, {'v3_audio_purge_retry_after': now + timedelta(days=1)})
             return False, None
 
@@ -4295,6 +4301,10 @@ def claim_audio_purge(uid, rid, *, defer_intake_purge=False, go_closed=frozenset
             if not later:
                 deleted_cards = [span.get('conversation_id') for span in row.get('deleted_spans') or []]
                 cards = session_audio_purge_jobs.replaceable_cards(tx, client, uid, deleted_cards, rid)
+        if controlled is not None and (
+            defer_intake_purge or owed or donors or waiting or set(unsettled) - {rid} or go_audio or unowned
+        ):
+            raise Conflict('controlled_scope_changed')
         # A donor goes with the recording, so its record says the same.
         scope = (intent.to_dict() or {}).get(DELETE_SCOPE) if intent.exists else NOT_BY_PERSON
         for owner in owners:
@@ -4329,7 +4339,7 @@ def claim_audio_purge(uid, rid, *, defer_intake_purge=False, go_closed=frozenset
         for source in batch:
             if source in waiting or source in blocked_go:
                 continue
-            if source in go_sources:
+            if source in go_sources and controlled is None:
                 # Go Batch keeps its own copy of the words it published to each of these.
                 go_conversation_purge.arm(tx, client, uid, source, go_sources[source], owner_deleted=True)
             if source in go_audio and not proven[source].get('v3_audio_erased'):

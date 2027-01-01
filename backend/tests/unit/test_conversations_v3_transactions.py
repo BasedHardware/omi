@@ -2682,3 +2682,15 @@ def test_a_long_redirect_keeps_the_recording_purge_pending(strict, purge_world, 
     service.purge_audio('synthetic', 'r')
     assert strict.rows[R]['v3_audio_purge_pending'] and not purge_world
     assert _purge_count('hop_limit') == before + 1
+
+
+def test_controlled_proof_refusal_aborts_first_claim(strict):
+    strict.rows[R] = dict(status='completed', recording=True, claims=[], v3_audio_purge_pending=True)
+
+    def refuse(tx):
+        raise RuntimeError('epoch lost')
+
+    with pytest.raises(RuntimeError, match='epoch lost'):
+        store.claim_audio_purge('synthetic', 'r', firestore_client=strict, controlled=refuse)
+    assert not strict.rows[R].get('deleted')
+    assert _tombstone('r') not in strict.rows
