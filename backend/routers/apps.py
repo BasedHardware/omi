@@ -2943,18 +2943,17 @@ def _disabled_app_install_detail(app: App, uid: str) -> str:
 
 @router.post('/v1/apps/enable', response_model=AppMutationResponse)
 async def enable_app_endpoint(app_id: str, request: Request, uid: str = Depends(auth.get_current_user_uid)):
-    app = await run_blocking(db_executor, get_available_app_by_id, app_id, uid, fresh=True)
-    app = _safe_app_from_dict(app)
+    raw_app = await run_blocking(db_executor, get_available_app_by_id, app_id, uid, fresh=True)
+    app = _safe_app_from_dict(raw_app)
     if not app:
         logger.warning('app_install_failure class=missing_app')
         raise HTTPException(status_code=404, detail='App not found')
     if app.disabled:
         logger.warning('app_install_failure class=disabled')
         raise HTTPException(status_code=400, detail=_disabled_app_install_detail(app, uid))
-    if app.private is not None:
-        if app.private and app.uid != uid and not await run_blocking(db_executor, is_tester, uid):
-            logger.warning('app_install_failure class=private_access')
-            raise HTTPException(status_code=403, detail='You are not authorized to perform this action')
+    if raw_app.get('private') is not False and app.uid != uid and not await run_blocking(db_executor, is_tester, uid):
+        logger.warning('app_install_failure class=private_access')
+        raise HTTPException(status_code=403, detail='You are not authorized to perform this action')
     # Check payment status
     if app.is_paid and not await run_blocking(db_executor, get_is_user_paid_app, app.id, uid):
         logger.warning('app_install_failure class=payment_required')
