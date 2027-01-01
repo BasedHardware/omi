@@ -1,11 +1,13 @@
 """Owner search recovery and message visibility against loopback Firestore."""
 
+import json
 from datetime import timedelta
 from typing import Any
 from unittest.mock import MagicMock
 from uuid import uuid4
 
 import pytest
+from fastapi import HTTPException
 from google.cloud.firestore_v1 import client, query
 
 from database import chat, chat_context_reads, chat_edits, conversation_sources, conversations, transcript_search
@@ -162,14 +164,7 @@ def test_owner_link_keeps_only_a_placeholder(world, field):
 @pytest.mark.asyncio
 async def test_malformed_copy_source_only_withholds_dependent_rows(world, index, monkeypatch):
     save(world)
-    synced: dict[str, Any] = recording(
-        'synced', DAY, 2, recording=False, v3_pending=False, discarded=False, structured={'title': 'Unsafe'}
-    )
-    synced['transcript_segments'][0].update(speaker_id_scope='sync:wal')
-    world.documents.document('synced').set(synced)
-    world.documents.document('bad').set(
-        recording('bad', DAY - timedelta(days=300), 1, deleted_spans=[{'start': 'x', 'conversation_id': 'q'}])
-    )
+    seed_incomplete_copy(world)
     monkeypatch.setattr(service, 'get_user_name', lambda *a, **k: 'User')
     text = service.get_conversations_text(world.uid)
     assert 'Stale heading' in text and 'Unsafe' not in text and 'incomplete' in text
@@ -178,12 +173,24 @@ async def test_malformed_copy_source_only_withholds_dependent_rows(world, index,
     async with client_for(world.uid, monkeypatch) as http:
         reply = await http.post('/v1/conversations/search', json={'query': 'Stale'})
     assert reply.status_code == 200 and [r['id'] for r in reply.json()['items']] == ['note']
+    assert reply.headers['X-Omi-List-Truncated'] == 'true'
     page = transcript_search.read_transcript_search_page(
         world.uid,
         'Synthetic',
         budget=ListReadBudget.for_request(None, route='chat_transcript_search', max_documents=50),
     )
     assert page.unreadable and [r.conversation['id'] for r in page.rows if r.conversation] == ['note']
+
+
+def seed_incomplete_copy(world):
+    synced: dict[str, Any] = recording(
+        'synced', DAY, 2, recording=False, v3_pending=False, discarded=False, structured={'title': 'Unsafe'}
+    )
+    synced['transcript_segments'][0].update(speaker_id_scope='sync:wal')
+    world.documents.document('synced').set(synced)
+    world.documents.document('bad').set(
+        recording('bad', DAY - timedelta(days=300), 1, deleted_spans=[{'start': 'x', 'conversation_id': 'q'}])
+    )
 
 
 @pytest.mark.parametrize('derived', [False, True])
@@ -217,3 +224,154 @@ def test_literal_page_batches_markers_and_reuses_recordings(world, monkeypatch, 
     assert len(page.rows) == 25 and not page.unreadable and budget.docs_scanned <= 50
     assert sum(bool(r.conversation) for r in page.rows) == (12 if derived else 25)
     assert len(calls) <= 4
+
+
+@pytest.mark.parametrize(
+    'text',
+    [
+        'id | description | conversationId | completed',
+        'SELECT description, conversationId FROM action_items',
+        'WHERE conversationId IS NULL',
+        '{"conversation_id": null}',
+        '{"source_id": "user"}',
+        '{"source_id": "3f0c1a52-8d1e-4c57-9a63-0b6a2f7e9d11"}',
+    ],
+)
+def test_tool_columns_and_graph_edges_keep_the_answer(world, text):
+    block = {'type': 'toolCall', 'inputDetails': text}
+    messages = message(world, metadata=json.dumps({'content_blocks': [block]}))
+    messages.document('hu').set(
+        dict(id='hu', text='Next', sender='human', plugin_id=None, created_at=DAY + timedelta(seconds=1))
+    )
+    assert [row['id'] for row in chat_context_reads.get_recent_activity(world.uid)] == ['ai', 'hu']
+
+
+@pytest.mark.parametrize('state', ['locked', 'cut', 'deleted', 'cycle'])
+@pytest.mark.asyncio
+async def test_paid_card_follows_recording_donor(world, index, monkeypatch, state):
+    save(world, v3_derived=True, v3_recording_ids=['donor'])
+    world.documents.document('donor').set(
+        recording('donor', DAY, 2, claims=[], v3_pending=False, deleted=True, sync_merged_into='target', is_locked=True)
+    )
+    target = recording(
+        'target', DAY, 2, v3_pending=False, claims=[span(0, 14, 'note')], sync_merged_from=['donor'], is_locked=True
+    )
+    if state == 'cut':
+        target['deleted_spans'] = [span(0, 6)]
+    elif state == 'deleted':
+        target['deleted'] = True
+    elif state == 'cycle':
+        target.update(deleted=True, sync_merged_into='donor')
+    world.documents.document('target').set(target)
+    typesense_index.repair_conversation_index(world.uid, 'note')
+    async with client_for(world.uid, monkeypatch) as http:
+        detail = await http.get('/v1/conversations/note')
+    args = (world.uid, 'conversation', 'note')
+    before = chat_edits.snapshot(*args)
+    if state == 'locked':
+        index.upsert.assert_called_once()
+        assert detail.status_code == 200 and 'line 0' in detail.text
+        chat_edits.apply_update(*args, before, {'user_title': 'New'})
+        after = chat_edits.snapshot(*args)
+        assert isinstance(after, dict) and after['user_title'] == 'New'
+    else:
+        index.delete.assert_called_once()
+        assert 'line 0' not in detail.text
+        with pytest.raises(PermissionError):
+            chat_edits.apply_update(*args, before, {'user_title': 'New'})
+    with pytest.raises(conversation_sources.SourceRemoved):
+        conversation_sources.filter_chat_sources(
+            world.uid, [dict(memories_id=['note'])], client=get_firestore_client(), public=True
+        )
+
+
+def test_incomplete_copy_drops_only_dependent_history(world):
+    seed_incomplete_copy(world)
+    messages = message(world, memories_id=['synced'], content_blocks=[{'type': 'text', 'text': 'x'}])
+    messages.document('hu').set(
+        dict(id='hu', text='Next', sender='human', plugin_id=None, created_at=DAY + timedelta(seconds=1))
+    )
+    for attach in (False, True):
+        human, answer = chat.get_messages(world.uid, include_conversations=attach)
+        assert human['id'] == 'hu' and answer['id'] == 'ai'
+        assert answer['memories_id'] == [] and not answer.get('memories')
+        assert [m['id'] for m in chat.get_messages(world.uid, for_model=True, include_conversations=attach)] == ['hu']
+    assert [m['id'] for m in chat_context_reads.get_recent_activity(world.uid)] == ['hu']
+    with pytest.raises(conversation_sources.SourceRemoved):
+        conversation_sources.filter_chat_sources(
+            world.uid, [dict(memories_id=['synced'])], client=get_firestore_client(), public=True
+        )
+
+
+@pytest.mark.parametrize('linked', [False, True])
+def test_owner_citation_hides_locked_preview(world, linked):
+    save(world, is_locked=True)
+    citation = dict(
+        type='citation', kind='conversation', sourceId='note', title='Stale', preview='Stale', quote='Stale'
+    )
+    message(
+        world,
+        memories_id=['note'] if linked else [],
+        content_blocks=[citation],
+        metadata=json.dumps({'content_blocks': [citation]}),
+    )
+    [owner] = chat.get_messages(world.uid)
+    assert 'Stale' not in str(owner)
+    assert owner['memories_id'] == (['note'] if linked else [])
+
+
+@pytest.mark.parametrize('recheck', [False, True])
+def test_developer_ask_refuses_incomplete_results(world, index, monkeypatch, recheck):
+    from routers import developer
+
+    save(world)
+    seed_incomplete_copy(world)
+    items = [dict(id=key, created_at=1, started_at=1, finished_at=2) for key in ('note', 'synced')]
+    for item in items:
+        index.upsert(item)
+    if recheck:
+        monkeypatch.setattr(developer, 'search_conversations', lambda *a, **kw: {'items': items})
+    answer = MagicMock()
+    monkeypatch.setattr(developer, 'qa_rag', answer)
+    with pytest.raises(HTTPException) as failure:
+        developer.ask_conversations(developer.DeveloperAskRequest(question='Stale'), uid=world.uid)
+    assert failure.value.status_code == 503
+    answer.assert_not_called()
+
+
+@pytest.mark.parametrize('count,max_pages,max_reads', [(2, 4, 106), (4, 6, 172)])
+def test_literal_scan_reserves_sibling_markers(world, count, max_pages, max_reads):
+    expected = set()
+    for i in range(24):
+        start, rid = DAY + timedelta(hours=i), f'r{i:02}'
+        claims = []
+        for j in range(count):
+            when, key = start + timedelta(minutes=5 * j), f'n{i:02}-{j}'
+            row = recording(
+                key,
+                when,
+                2,
+                recording=False,
+                v3_pending=False,
+                discarded=False,
+                v3_derived=True,
+                v3_recording_ids=[rid],
+            )
+            claims.append(dict(conversation_id=key, start=when, end=row['finished_at']))
+            world.documents.document(key).set(row)
+            expected.add(key)
+        world.documents.document(rid).set(recording(rid, start, 2, claims=claims, v3_pending=False))
+    cursor, reads, seen = None, 0, []
+    exhausted = False
+    for _ in range(max_pages):
+        budget = ListReadBudget.for_request(None, route='chat_transcript_search', seconds=4, max_documents=50)
+        page = transcript_search.read_transcript_search_page(world.uid, 'Synthetic', cursor=cursor, budget=budget)
+        assert budget.docs_scanned <= 50 and not page.unreadable
+        reads += budget.docs_scanned
+        seen.extend(r.conversation['id'] for r in page.rows if r.conversation)
+        if page.exhausted:
+            exhausted = True
+            break
+        cursor = page.rows[-1].cursor
+    assert exhausted and reads <= max_reads
+    assert set(seen) == expected and len(seen) == len(expected)

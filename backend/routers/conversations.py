@@ -4487,7 +4487,13 @@ async def _hydrate_search_hits(
         conversations = await _recover_search_hits(
             conversations, budget, read, lambda rows: _heal_locked_conversations_if_eligible(uid, rows)
         )
-    return await run_blocking(db_executor, search_disclosure.cards, uid, conversations, budget=budget)
+    unreadable: set[str] = set()
+    cards = await run_blocking(
+        db_executor, search_disclosure.cards, uid, conversations, budget=budget, unreadable=unreadable
+    )
+    if unreadable and budget is not None:
+        budget.mark_partial()
+    return cards
 
 
 async def _recover_search_hits(

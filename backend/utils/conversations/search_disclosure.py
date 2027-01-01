@@ -28,6 +28,7 @@ def cards(
     budget: ListReadBudget | None = None,
     firestore_client: Any = None,
     checked: bool = True,
+    allow_all_unreadable: bool = False,
     listed_sources: dict | None = None,
     unreadable: set[str] | None = None,
 ) -> list[dict[str, Any]]:
@@ -61,7 +62,7 @@ def cards(
             listed_sources=listed_sources,
             checked_markers={r['id']: False for r in rows} if checked else None,
         )
-        if unreadable and not views and checked:
+        if unreadable and not views and checked and not allow_all_unreadable:
             raise media_disclosure.CardUnreadable
         return [evidence(view) for view in views]
     except (media_disclosure.CardUnreadable, *media_disclosure.READ_ERRORS) as exc:

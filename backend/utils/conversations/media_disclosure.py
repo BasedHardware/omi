@@ -574,7 +574,7 @@ def _resolve_source(
     Returns the recording, whether it is unavailable, and whether that is because it was deleted.
     """
     seen: set[str] = set()
-    for _ in range(16):
+    for _ in range(_MERGES_IN_A_ROW):
         if rid in seen:
             raise ValueError
         if rid not in sources:
@@ -1185,6 +1185,15 @@ def read_card(
             and page is None
             and (for_search or (allow_claimed_sources and row.get('v3_derived') and not row.get('is_locked')))
         ):
+            # Match page reads. A donor's claims live on its redirect target.
+            # _resolve_source still checks cycles, reciprocal lineage and removal.
+            for _ in range(_MERGES_IN_A_ROW - 1):
+                targets = _ids([source for source, _ in sources.values()], 'sync_merged_into') - sources.keys()
+                if not targets:
+                    break
+                sources.update(
+                    _load(firestore_client, firestore_client.collection('users').document(uid), list(targets))
+                )
             _owner_source_locks(sources, allow_claimed_sources=True)
         copy_sources = _copy_sources(
             uid, row, ids, sources, copy_sources, firestore_client, for_notes=for_notes, owner_notes=owner_notes

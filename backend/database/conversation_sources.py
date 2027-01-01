@@ -15,9 +15,8 @@ from models.pre_pairing_quarantine import is_pre_pairing_quarantined
 T = TypeVar('T')
 
 # A stored tool call keeps its input and output as text that can be cut anywhere, so it cannot be parsed.
-_TOOL_IDS = re.compile(
-    r'(?:source|conversation)_?ids?[\\"\s:\[]+([^\\"/\s,\]}]+)|\b([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})\b', re.I
-)
+_UUID = r'[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}'
+_TOOL_IDS = re.compile(rf'(source|conversation)_?ids?[\\"\s:\[]+([^\\"/\s,\]}}]+)|\b({_UUID})\b', re.I)
 
 
 def _field(row, name):
@@ -28,6 +27,13 @@ def _evidence_sources(row):
     yield _field(row, 'conversation_id')
     if _field(row, 'source_type') == 'conversation':
         yield _field(row, 'source_id')
+
+
+def _citation(block):
+    if _field(block, 'type') == 'citation' and _field(block, 'kind') == 'conversation':
+        key = _field(block, 'sourceId')
+        return key if isinstance(key, str) else None
+    return None
 
 
 def _block_source(block):
@@ -64,8 +70,7 @@ def _public_sources(row):
         for block in container['content_blocks']:
             # Stored by the Mac app, which leaves memories_id empty.
             yield _field(block, 'conversationId')
-            if _field(block, 'type') == 'citation' and _field(block, 'kind') == 'conversation':
-                yield _field(block, 'sourceId')
+            yield _citation(block)
             if _field(_field(block, 'subject'), 'kind') == 'capture':
                 yield _field(_field(block, 'subject'), 'id')
             # An answer that edited a conversation stores no memories_id either, only this receipt.
@@ -142,9 +147,12 @@ def _tool_call_ids(row, *, explicit_only=False):
             if _field(block, 'type') == 'toolCall':
                 for text in (_field(block, 'inputDetails'), _field(block, 'output')):
                     if isinstance(text, str):
-                        yield from (
-                            named or bare for named, bare in _TOOL_IDS.findall(text) if named or not explicit_only
-                        )
+                        # SQL column names and graph source IDs are not explicit conversation links.
+                        for kind, named, bare in _TOOL_IDS.findall(text):
+                            if not explicit_only or (
+                                kind.lower() == 'conversation' and re.fullmatch(_UUID, named, re.I)
+                            ):
+                                yield named or bare
 
 
 def memory_conversation_ids(row):
@@ -329,10 +337,13 @@ def _project_snapshots(uid, docs, client, budget, *, absent=None, owner_history=
             rows.append(row)
     if public:
         projected = search_disclosure.media_disclosure.visible_cards(
-            uid, rows, owner=False, for_search=True, firestore_client=client
+            uid, rows, owner=False, for_search=True, firestore_client=client, unreadable=set()
         )
     else:
-        projected = search_disclosure.cards(uid, rows, budget=budget, firestore_client=client)
+        # A message page can survive even when none of its linked cards can be verified.
+        projected = search_disclosure.cards(
+            uid, rows, budget=budget, firestore_client=client, unreadable=set(), allow_all_unreadable=True
+        )
     views = {row['id']: row for row in projected}
     return {**views, **placeholders}, set(placeholders) | {
         key for key, view in views.items() if isinstance(view, search_disclosure.media_disclosure.IntervalView)
@@ -398,12 +409,23 @@ def filter_chat_sources(
         msg.get('memories') or msg.get('evidence') or any(_block_containers(msg)) for msg in messages
     )
     verify = ids - removed if embedded and not public else set()
-    views, reduced = _chat_views(uid, verify, client, budget, owner_history=True)
+    # A Mac citation may be the only reference. Check its lock without adding an attachment.
+    citations = {
+        key
+        for msg in messages
+        if not public
+        for container in _block_containers(msg)
+        for block in container['content_blocks']
+        if isinstance(key := _citation(block), str) and names_a_document(key)
+    } - ids
+    absent: set[str] = set()
+    views, reduced = _chat_views(uid, verify | citations, client, budget, absent=absent, owner_history=True)
     if not public:
         # Cached quotations and summaries have no line provenance. A reduced
         # card can supply a fresh attachment but never validate an old excerpt.
         removed.update(verify - views.keys())
-    stale = removed | reduced
+    # Standalone citations to missing documents remain part of the owner's original answer.
+    stale = removed | reduced | (citations - absent - views.keys())
     hydrate = set()
     for msg in messages:
         if 'memories_id' in msg:
@@ -415,7 +437,9 @@ def filter_chat_sources(
         if stale:
             for container in _block_containers(msg):
                 blocks = container['content_blocks']
-                kept = [block for block in blocks if _block_source(block) not in stale]
+                kept = [
+                    block for block in blocks if _block_source(block) not in stale and _citation(block) not in stale
+                ]
                 if len(kept) == len(blocks):
                     continue
                 if container is msg:

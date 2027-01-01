@@ -436,7 +436,13 @@ def _verified_hits(uid, ids, include_discarded, budget):
         rows = conversations_db.get_conversations_by_id_without_photos(
             uid, ids, include_discarded=include_discarded, read_budget=budget
         )
-        return search_disclosure.cards(uid, [r for r in rows if not r.get('is_locked')], budget=budget)
+        unreadable: set[str] = set()
+        cards = search_disclosure.cards(
+            uid, [r for r in rows if not r.get('is_locked')], budget=budget, unreadable=unreadable
+        )
+        if unreadable and budget is not None:
+            budget.mark_partial()
+        return cards
     except Exception as exc:
         raise ConversationSearchUnavailableError('Conversation visibility unavailable') from exc
 

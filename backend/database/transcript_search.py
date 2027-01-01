@@ -44,6 +44,14 @@ class TranscriptScanPage:
     unreadable: int = 0
 
 
+def _claim_ids(row):
+    claims = row.get('claims')
+    if isinstance(claims, list):
+        for claim in claims:
+            if isinstance(claim, dict) and isinstance(key := claim.get('conversation_id'), str):
+                yield key
+
+
 @transcript_multipart.bounded_read_attempt
 def read_transcript_search_page(
     uid: str,
@@ -104,7 +112,7 @@ def read_transcript_search_page(
                 if raw.get('recording') is True:
                     recordings[doc.id] = {**raw, 'updated_at': getattr(doc, 'update_time', None)}
             sources: set[str] = set()
-            markers = 0
+            markers: set[str] = set()
             for doc, raw in snapshots:
                 token = encode_cursor(raw['created_at'], doc.id, scope)
                 if first_cursor is None:
@@ -114,9 +122,16 @@ def read_transcript_search_page(
                 if is_visible_conversation(raw) and not raw.get('is_locked') and not raw.get('processing_deferred'):
                     ids = raw.get('v3_recording_ids')
                     if isinstance(ids, list):
-                        sources.update(rid for rid in ids if isinstance(rid, str))
-                    markers += 1
-                    if batch and markers + len(sources) + len(sources - recordings.keys()) > budget.remaining_documents:
+                        for rid in ids:
+                            if isinstance(rid, str) and rid not in sources:
+                                sources.add(rid)
+                                if rid in recordings:
+                                    markers.update(_claim_ids(recordings[rid]))
+                    markers.add(doc.id)
+                    markers.update(_claim_ids(raw))
+                    # A sibling claim needs a marker even if its card is on another page.
+                    cost = len(markers | sources) + 2 * len(sources - recordings.keys())
+                    if batch and cost > budget.remaining_documents:
                         break
                     try:
                         segments = raw.get('transcript_segments')
@@ -126,7 +141,7 @@ def read_transcript_search_page(
                                 # One validated manifest, at most MAX_PARTS children. Keep the
                                 # ordinary allowance for corrections, sources and visibility.
                                 budget.set_document_limit(ordinary_limit + count)
-                            elif count + len(batch) + 1 > budget.remaining_documents:
+                            elif count + cost > budget.remaining_documents:
                                 # Leave the earlier cards' markers payable. Resume before this row.
                                 break
                         raw['id'] = doc.id
