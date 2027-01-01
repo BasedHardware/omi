@@ -45,7 +45,6 @@ BATCH_RESULT_ATTACH_RETIREMENT_FLAG_KEY = 'batch_result_attach_retirement'
 END_LOCK_PRIORITY_FLAG_KEY = 'end_lock_priority'
 BATCH_FOLLOWUP_RECENT_READ_FLAG_KEY = 'batch_followup_recent_read'
 BATCH_FOLLOWUP_PUSH_FLAG_KEY = 'batch_followup_push'
-RECOVERY_FRESH_DISPATCH_FLAG_KEY = 'recovery_fresh_dispatch'
 MANUAL_END_LANDING_WAKE_FLAG_KEY = 'manual_end_landing_wake'
 VENDOR_RECOGNIZER_ON_OPENED_APP_FLAG_KEY = 'vendor_recognizer_on_opened_app'
 LIVE_WORDS_CASCADE_FLAG_KEY = 'live_words_cascade'
@@ -223,15 +222,6 @@ EXPERIMENTS = {
         'a follow-up cannot keep calling each other. Both are hints held in memory (4,096 rows): a lost '
         'one is found by the sweep as before, and every claim and fence of the walk and of the attempt is '
         'unchanged. Off, the duplicate waits for the next sweep pass that walks its owner.'
-    ),
-    RECOVERY_FRESH_DISPATCH_FLAG_KEY: (
-        'A batch unit a GPU worker refused (a language Parakeet cannot serve, an empty answer) is handed to the '
-        'paid recovery recognizer within seconds: with BATCH_PIPELINE_RECOVERY_FRESH_WINDOW_SECONDS set, a pass '
-        'of its own on the serving backend (every 5 s, beside the recovery sweep) reads the units admitted inside '
-        'that window that still wait for a recovery intent, oldest first, and dispatches those of admitted '
-        'owners. The sweep of every quarantined unit in document order is unchanged and still reaches every '
-        'unit. Every fence of the recovery is unchanged (prepare, wake lease, the paid-once start). Off, or with '
-        'the window unset, a refused unit waits until the document-order sweep reaches its id.'
     ),
     MANUAL_END_LANDING_WAKE_FLAG_KEY: (
         'When the v3 builder holds a manual End for batch transcripts, it remembers the awaited recordings '

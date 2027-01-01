@@ -588,8 +588,7 @@ def recovery_fresh_window_seconds() -> int:
     seconds that a worker refused and that still await a recovery intent are
     read oldest first by quarantined_at and
     handed to recovery by a pass of their own, beside the document-order sweep, which is
-    not changed. The pass only acts on
-    owners admitted by the ``recovery_fresh_dispatch`` rule. Unset, ``0``, ``off``,
+    not changed. Unset, ``0``, ``off``,
     malformed or out-of-range values keep the pass off.
     """
     raw = os.getenv('BATCH_PIPELINE_RECOVERY_FRESH_WINDOW_SECONDS', '').strip().lower()

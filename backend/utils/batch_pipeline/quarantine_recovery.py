@@ -37,7 +37,6 @@ from database.batch_pipeline_privacy import STRUCTURAL_REASONS, BatchPrivacyBloc
 from database.batch_pipeline_policy import load_stage_policy, refresh_disabled_recovery
 from config.policy import kill_switch
 from config.reliability_experiments import (
-    RECOVERY_FRESH_DISPATCH_FLAG_KEY,
     SPEECH_FIRST_LID_FLAG_KEY,
     enabled as experiment_enabled,
     warm as experiment_warm,
@@ -151,7 +150,7 @@ SECOND_PROVIDER_CALLS = Counter(
 
 # The catch-up page takes this share of a window pass.
 CATCHUP_SHARE_DIVISOR = 8
-# Window pages read in one pass while rows of owners the rule does not admit fill them.
+# Window pages read in one pass while rows it may not take (skipped, or without an owner) fill them.
 WINDOW_PAGES_PER_PASS = 4
 # Parked empty_asr discovery caps: <= 4 projected pages of <= 64 rows (<= 256 reads/pass).
 PARKED_EMPTY_ASR_SCAN_PAGES_PER_PASS = 4
@@ -194,7 +193,7 @@ def count_parked_empty_asr(outcome) -> None:
 
 REFUSED_TO_DISPATCH = Histogram(
     'omi_batch_pipeline_recovery_refused_to_dispatch_seconds',
-    'Worker refusal to the first recovery task of a unit, by whether the fresh pass is on for the owner',
+    'Worker refusal to the first recovery task of a unit, by whether the fresh pass is on',
     ['fresh'],
     buckets=(5, 15, 30, 60, 120, 300, 900, 1800, 3600, 10800, 21600, 43200, 86400),
 )
@@ -235,7 +234,7 @@ def count_dispatch(lane, outcome) -> None:
 
 
 def fresh_dispatch_on(owner_id) -> bool:
-    return bool(recovery_fresh_window_seconds()) and experiment_enabled(RECOVERY_FRESH_DISPATCH_FLAG_KEY, owner_id)
+    return bool(owner_id and recovery_fresh_window_seconds())
 
 
 def observe_first_dispatch(job, owner_id, now) -> None:
@@ -1507,7 +1506,7 @@ class QuarantineRecovery:
         return counts
 
     def _window_candidates(self, lane, window, budget):
-        """Refused units of admitted owners inside ``window`` that no recovery intent was prepared for.
+        """Refused units inside ``window`` that no recovery intent was prepared for.
 
         A hint beside the sweep: any failure here leaves every unit to the sweep.
         """
@@ -1521,7 +1520,7 @@ class QuarantineRecovery:
                 self._fresh_skip.pop(segment_id, None)
             skipped = set(self._fresh_skip)
         admitted, oldest = [], None
-        # Rows of owners the rule does not admit stay in the window; read on past them, bounded.
+        # Skipped rows stay in the window; read on past them, bounded.
         for _ in range(WINDOW_PAGES_PER_PASS):
             try:
                 rows = fresh_recovery_candidates(
@@ -1546,11 +1545,7 @@ class QuarantineRecovery:
                     # The pass is full: the next one continues right after the last row taken.
                     rows, full = rows[:index], True
                     break
-                if (
-                    owner_id
-                    and segment_id not in skipped
-                    and (lane == 'catchup' or experiment_enabled(RECOVERY_FRESH_DISPATCH_FLAG_KEY, owner_id))
-                ):
+                if owner_id and segment_id not in skipped:
                     admitted.append((segment_id, owner_id))
                     if isinstance(enqueued_at, (float, int)):
                         oldest = enqueued_at if oldest is None else min(oldest, enqueued_at)

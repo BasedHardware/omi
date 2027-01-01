@@ -516,7 +516,7 @@ integration.
 
 The maintenance leader can also hand recently admitted, still-held units to the same path, oldest first:
 
-- `BATCH_PIPELINE_RECOVERY_FRESH_WINDOW_SECONDS` (60 seconds to six hours) plus account admission to `recovery_fresh_dispatch` enable this
+- `BATCH_PIPELINE_RECOVERY_FRESH_WINDOW_SECONDS` (60 seconds to six hours) enables this
   pass. `BATCH_PIPELINE_RECOVERY_CATCHUP_WINDOW_SECONDS` must exceed the fresh window and may extend to the seven-day held expiry, draining
   older work in batches of one eighth the dispatch size. Both default to off; the ordinary sweep keeps serving other units.
 - Past the catch-up window the sweep parks a dormant `held` unit (`quarantine_parked`), except a language-guarded unit with no recovery

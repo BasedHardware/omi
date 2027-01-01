@@ -495,7 +495,6 @@
   "pending_audio_card": "rollout",
   "proactivity_v2": "rollout",
   "receipt_long_poll": "rollout",
-  "recovery_fresh_dispatch": "rollout",
   "screen_activity_lossless_sync": "rollout",
   "shared_capture_receipts": "rollout",
   "skip-day-silence-push": "experiment",

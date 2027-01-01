@@ -9,7 +9,6 @@ from unittest.mock import Mock
 import pytest
 from prometheus_client import REGISTRY
 
-from config import reliability_experiments
 from config.batch_pipeline import (
     RECOVERY_WINDOW_DISPATCH_WORKERS,
     recovery_catchup_window_seconds,
@@ -20,20 +19,17 @@ from tests.unit.test_batch_pipeline_quarantine_recovery import row, setup  # noq
 from utils.batch_pipeline import quarantine_recovery as module
 from utils.batch_pipeline.serving import Serving
 
-FLAG = reliability_experiments.RECOVERY_FRESH_DISPATCH_FLAG_KEY
 OWNER = 'synthetic-owner'
 
 
 @pytest.fixture
 def lane(setup, monkeypatch):  # noqa: F811
-    """Window page, sweep page and dispatch are observable; the rule admits OWNER only."""
+    """Window page, sweep page and dispatch are observable."""
     _, _, binding, _, _, recovery = setup
     monkeypatch.setenv('BATCH_PIPELINE_RECOVERY_ALL_ADMITTED', 'true')
     monkeypatch.setenv('BATCH_PIPELINE_RECOVERY_DISPATCH_BATCH_SIZE', '8')
     monkeypatch.setenv('BATCH_PIPELINE_RECOVERY_FRESH_WINDOW_SECONDS', '600')
     monkeypatch.delenv('BATCH_PIPELINE_RECOVERY_CATCHUP_WINDOW_SECONDS', raising=False)
-    monkeypatch.delenv(reliability_experiments.ENV, raising=False)
-    monkeypatch.setattr(reliability_experiments, '_resolver', lambda name, uid: name == FLAG and uid == OWNER)
     monkeypatch.setattr(
         module, 'load_stage_policy', lambda *args: ({}, resolve_stage_policy(binding.owner_id, 'recovery'))
     )
@@ -245,8 +241,8 @@ def test_a_full_fresh_page_continues_on_the_next_pass_and_a_short_one_wraps(lane
     assert lane.recovery._window_after['fresh'] is None
 
 
-def test_rows_of_owners_the_rule_does_not_admit_do_not_use_up_the_pass(lane):
-    others = [(f'o-{index:02d}', 'other-owner', 10.0 + index, 10.0 + index) for index in range(16)]
+def test_rows_the_pass_may_not_take_do_not_use_it_up(lane):
+    others = [(f'o-{index:02d}', None, 10.0 + index, 10.0 + index) for index in range(16)]
     mine = [('m-1', OWNER, 30.0, 30.0), ('m-2', OWNER, 31.0, 31.0)]
     rows = others + mine
 
@@ -257,22 +253,23 @@ def test_rows_of_owners_the_rule_does_not_admit_do_not_use_up_the_pass(lane):
     lane.fresh.side_effect = page
     assert lane.recovery.window_pass() == {'queued': 2}
     assert dispatched(lane.recovery) == ['m-1', 'm-2']
-    assert lane.fresh.call_count == 3  # Two full pages of other owners, then the short page.
-    # Bounded: a window filled with other owners costs at most four pages a pass.
-    rows[:] = [(f'o-{index:03d}', 'other-owner', 10.0 + index, 10.0 + index) for index in range(80)]
+    assert lane.fresh.call_count == 3  # Two full pages of ownerless rows, then the short page.
+    # Bounded: a window filled with ownerless rows costs at most four pages a pass.
+    rows[:] = [(f'o-{index:03d}', None, 10.0 + index, 10.0 + index) for index in range(80)]
     lane.fresh.reset_mock()
     assert lane.recovery.window_pass() == {}
     assert lane.fresh.call_count == 4
     assert lane.recovery._window_after['fresh'] == {'at': 41.0, 'id': 'o-031'}
 
 
-def test_an_owner_the_rule_does_not_admit_is_left_to_the_sweep(lane):
-    lane.fresh.return_value = [('f-other', 'other-owner', 40.0, 40.0), ('f-mine', OWNER, 41.0, 41.0)]
-    assert lane.recovery.window_pass() == {'queued': 1}
-    assert dispatched(lane.recovery) == ['f-mine']
-    lane.walk.return_value = [('f-other', 'other-owner')]
-    assert lane.recovery.sweep() == {'queued': 1}  # The sweep reaches it, as today.
-    assert dispatched(lane.recovery) == ['f-mine', 'f-other']
+def test_every_owner_gets_the_fresh_pass_and_an_ownerless_row_does_not(lane):
+    lane.fresh.return_value = [
+        ('f-none', None, 39.0, 39.0),
+        ('f-other', 'other-owner', 40.0, 40.0),
+        ('f-mine', OWNER, 41.0, 41.0),
+    ]
+    assert lane.recovery.window_pass() == {'queued': 2}
+    assert dispatched(lane.recovery) == ['f-other', 'f-mine']
 
 
 def test_catchup_page_drains_older_stock_in_age_order_an_eighth_pass_at_a_time(lane, monkeypatch):
@@ -373,12 +370,12 @@ def test_oldest_wait_gauge_reads_the_oldest_unit_found_and_zero_when_none(lane):
         'omi_batch_pipeline_recovery_window_oldest_wait_seconds', {'lane': lane_name}
     )
     lane.fresh.return_value = [
-        ('f-other', 'other-owner', 10.0, 10.0),
+        ('f-none', None, 10.0, 10.0),
         ('f-1', OWNER, 95.0, 40.0),
         ('f-2', OWNER, 97.0, 70.0),
     ]
     lane.recovery.plan_windows()
-    assert gauge('fresh') == 60.0  # 100 s on the clock, admitted at 40 s; the other owner is not counted.
+    assert gauge('fresh') == 60.0  # 100 s on the clock, admitted at 40 s; the ownerless row is not counted.
     assert gauge('catchup') == 0.0
     lane.fresh.return_value = []
     lane.recovery.plan_windows()
@@ -390,7 +387,6 @@ def test_first_task_of_a_unit_records_how_long_it_waited_since_the_refusal(setup
     monkeypatch.setenv('BATCH_PIPELINE_RECOVERY_TASK_AUDIENCE', 'https://synthetic.run.app')
     monkeypatch.setenv('BATCH_PIPELINE_RECOVERY_TASKS_QUEUE', 'batch-quarantine-recovery')
     monkeypatch.setenv('BATCH_PIPELINE_RECOVERY_FRESH_WINDOW_SECONDS', '600')
-    monkeypatch.setenv(reliability_experiments.ENV, FLAG)
     monkeypatch.setattr(module, 'enqueue_named_task', Mock())
     monkeypatch.setattr(module, 'named_task_exists', Mock(return_value=False))
     row(client)['quarantined_at'] = 58.0
@@ -531,9 +527,10 @@ async def test_serving_runtime_runs_the_window_loop_only_with_the_window_set(mon
     assert runtime[1].done()
 
 
-def test_experiment_is_registered_and_off_without_a_rule(monkeypatch):
-    monkeypatch.delenv(reliability_experiments.ENV, raising=False)
-    monkeypatch.setattr(reliability_experiments, '_resolver', None)
-    assert FLAG in reliability_experiments.EXPERIMENTS
-    assert reliability_experiments.enabled(FLAG, OWNER) is False
+def test_fresh_dispatch_follows_the_window_and_needs_an_owner(monkeypatch):
+    monkeypatch.setenv('BATCH_PIPELINE_RECOVERY_FRESH_WINDOW_SECONDS', '600')
+    assert module.fresh_dispatch_on(OWNER) is True
+    assert module.fresh_dispatch_on(None) is False
+    monkeypatch.setenv('BATCH_PIPELINE_RECOVERY_FRESH_WINDOW_SECONDS', 'off')
+    assert module.fresh_dispatch_on(OWNER) is False
     assert asyncio.iscoroutinefunction(Serving.dispatch_fresh_recovery)
