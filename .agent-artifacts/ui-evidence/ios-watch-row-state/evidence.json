@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-mobile-ios-connect-apple-watch-phone-recording.png",
+      "platform": "mobile-ios",
+      "description": "Connect page while the phone records: the Connect Apple Watch row shows the reason and has no arrow or action. Rendered by a widget test.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    }
+  ]
+}
