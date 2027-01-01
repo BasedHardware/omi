@@ -974,6 +974,8 @@ class WorkflowContractTests(unittest.TestCase):
         self.assertEqual(preflight["if"], "inputs.mode == 'workerd-install' && env.ACTION == 'install'")
         self.assertEqual(recheck["if"], preflight["if"])
         self.assertEqual(steps["Verify runtime schema"]["if"], preflight["if"])
+        for step_name in ("Install chart", "Roll back to requested revision", "Restore prior revision after a failed install"):
+            self.assertIn("--no-hooks --server-side=false", steps[step_name]["run"], step_name)
         preflight["run"] += "\n" + steps["Verify runtime schema"]["run"]
         # Only local fixtures. Execute the workflow's own shell and jq, including the generated Job.
         stubs = r"""
@@ -1324,7 +1326,7 @@ class WorkflowContractTests(unittest.TestCase):
                     self.assertEqual(writes, rollback if want == "rollback" else rollback.replace(release, "prod-omi-batchshadow"))
                     continue
                 self.assertRegex(writes, rf"\A-n {namespace} upgrade {release} \S+/restore/chart -f \S+/values.json "
-                                         r"-f \S+/kept.json --no-hooks --wait --timeout 5m\n\Z")
+                                         r"-f \S+/kept.json --no-hooks --server-side=false --wait --timeout 5m\n\Z")
                 self.assertEqual(json.loads((root / "restore/kept.json").read_text()), {"intake": want})
                 self.assertEqual(json.loads((root / "restore/values.json").read_text()), config)
                 self.assertIn(f"live value of {recovery}, set by kubectl-set", (root / "summary").read_text())

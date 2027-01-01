@@ -2081,10 +2081,12 @@ jobs:
           CHART_SOURCE_COMMIT="$(git rev-parse --verify HEAD)"
           # SERVING_REVISION picks what a later install restores, so a worker revision is deployed only once it is ready.
           [[ "$RELEASE" != prod-omi-workerd ]] || values+=(--wait --timeout 5m)
+          # Use client-side apply so Helm v4 creates new RBAC Roles/RoleBindings via POST (create) and skips
+          # unchanged RBAC objects on upgrades/rollbacks (omi-ci-deployer-prod holds create, not patch/delete).
           [[ -z "$RELEASE_VALUES" ]] || values+=(-f "$RELEASE_VALUES")
           helm upgrade --install "$RELEASE" "$CHART" --namespace "$NAMESPACE" \
             --set-string "chartSourceCommit=$CHART_SOURCE_COMMIT" \
-            "${values[@]}" --set-string "image.digest=$WORKERD_DIGEST" --set migration.enabled=false --no-hooks
+            "${values[@]}" --set-string "image.digest=$WORKERD_DIGEST" --set migration.enabled=false --no-hooks --server-side=false
 
       - name: Roll back to requested revision
         id: rollback
@@ -2117,7 +2119,7 @@ jobs:
           fi
           if [[ -d "$RUNNER_TEMP/restore" ]]; then
             helm -n "$NAMESPACE" upgrade "$RELEASE" "$RUNNER_TEMP/restore/chart" -f "$RUNNER_TEMP/restore/values.json" \
-              -f "$RUNNER_TEMP/restore/kept.json" --no-hooks --wait --timeout 5m
+              -f "$RUNNER_TEMP/restore/kept.json" --no-hooks --server-side=false --wait --timeout 5m
           else
             helm -n "$NAMESPACE" rollback "$RELEASE" "$REVISION" --wait --timeout 5m
           fi
@@ -2171,7 +2173,7 @@ jobs:
           fi
           if [[ -d "$RUNNER_TEMP/restore" ]]; then
             helm -n "$NAMESPACE" upgrade "$RELEASE" "$RUNNER_TEMP/restore/chart" -f "$RUNNER_TEMP/restore/values.json" \
-              -f "$RUNNER_TEMP/restore/kept.json" --no-hooks --wait --timeout 5m
+              -f "$RUNNER_TEMP/restore/kept.json" --no-hooks --server-side=false --wait --timeout 5m
           else
             helm -n "$NAMESPACE" rollback "$RELEASE" "$REVISION" --wait --timeout 5m
           fi
