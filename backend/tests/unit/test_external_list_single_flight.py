@@ -10,11 +10,13 @@ from fastapi import APIRouter, Depends, FastAPI, Request, Response
 from fastapi.testclient import TestClient
 
 from tests.unit.test_external_list_cache import FakeRedis
+from database import released_memory_projection as projection
 from utils import external_list_reads as cache
 
 
 @pytest.fixture
 def storage(monkeypatch):
+    monkeypatch.setattr(projection, '_head', lambda client, uid, budget: ('stable', 1, 'stamp'))
     monkeypatch.setattr(cache, '_client', FakeRedis())
     monkeypatch.setattr(cache, '_flights', {})
     monkeypatch.setattr(cache, '_waiter_slots', threading.BoundedSemaphore(cache.MAX_CACHE_WAITERS))
@@ -32,7 +34,8 @@ def lookup(query=None, uid='owner', route='/v1/dev/user/memories'):
 
 
 @pytest.mark.parametrize('version_changes', [False, True])
-def test_follower_bytes_headers_and_writer_version(storage, monkeypatch, version_changes):
+@pytest.mark.parametrize('path', ['/v1/dev/user/action-items', '/v1/dev/user/memories'])
+def test_follower_bytes_headers_and_writer_version(storage, monkeypatch, version_changes, path):
     waiting = threading.Event()
 
     class WaitingFuture(Future):
@@ -43,7 +46,7 @@ def test_follower_bytes_headers_and_writer_version(storage, monkeypatch, version
     monkeypatch.setattr(cache, 'Future', WaitingFuture)
     version = ['v1']
     monkeypatch.setattr(cache.action_item_versions, 'version', lambda uid: version[0])
-    path = '/v1/dev/user/action-items'
+    monkeypatch.setattr(projection, '_head', lambda client, uid, budget: (version[0], 1, 'stamp'))
     leader, _ = lookup(route=path)
     with ThreadPoolExecutor(max_workers=1) as pool:
         follower = pool.submit(lookup, route=path)

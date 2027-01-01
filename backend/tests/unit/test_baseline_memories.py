@@ -328,3 +328,24 @@ class TestBaselineMemoryInjection:
         assert service.read.call_args.kwargs["limit"] == mem_module.PROMPT_MEMORY_LIMIT
         assert service.read.call_args.kwargs["include_pending_processing"] is False
         service.export_memories.assert_not_called()
+
+
+def test_prompt_rechecks_owner_version_without_local_clear(mem_module):
+    from models.memories import MemoryDB
+
+    service = MagicMock()
+    service.read.side_effect = [[MemoryDB.model_validate(_raw_memory("Synthetic"))], [], [], []]
+    first = ('token', 1, 'stamp')
+    head = MagicMock(side_effect=[first, first, ('token', 2, 'stamp'), None, TimeoutError()])
+    with (
+        # The fixture loads its own copy of the module, so patch the head that this copy reads.
+        patch.dict(mem_module.memory_cache_version.__globals__, {'_head': head}),
+        patch.object(mem_module, 'MemoryService', return_value=service),
+        patch.object(mem_module, 'get_user_name', return_value='Alice'),
+    ):
+        assert 'Synthetic' in mem_module.get_prompt_memories('remote-owner')[1]
+        assert 'Synthetic' in mem_module.get_prompt_memories('remote-owner')[1]
+        assert service.read.call_count == 1
+        for _ in range(3):
+            assert 'Synthetic' not in mem_module.get_prompt_memories('remote-owner')[1]
+        assert service.read.call_count == 4

@@ -5,6 +5,7 @@ from cachetools import TTLCache
 
 from database._client import db as firestore_db
 from database.auth import get_user_name
+from database.released_memory_projection import memory_cache_version
 from models.knowledge_ledger_policy import (
     LEDGER_SCHEMA_VERSION,
     PROFILE_CHARACTER_BUDGET,
@@ -24,7 +25,8 @@ PROMPT_MEMORY_LIMIT = 1000
 
 _PROMPT_DATA_CACHE_MAX_SIZE = 1024
 _PROMPT_DATA_CACHE_TTL_SECONDS = 30
-_prompt_data_cache: TTLCache[str, Tuple[Optional[str], List[MemoryDB], List[MemoryDB], List[MemoryDB]]] = TTLCache(
+_PromptData = Tuple[Optional[str], List[MemoryDB], List[MemoryDB], List[MemoryDB]]
+_prompt_data_cache: TTLCache[str, tuple[tuple[str, int, str], _PromptData]] = TTLCache(
     maxsize=_PROMPT_DATA_CACHE_MAX_SIZE, ttl=_PROMPT_DATA_CACHE_TTL_SECONDS
 )
 _prompt_data_cache_lock = threading.Lock()
@@ -103,10 +105,11 @@ def _render_ledger_prompt_context(user_name: Optional[str], rows: List[MemoryDB]
 def get_prompt_data(
     uid: str,
 ) -> Tuple[Optional[str], List[MemoryDB], List[MemoryDB], List[MemoryDB]]:
+    version = memory_cache_version(firestore_db, uid)
     with _prompt_data_cache_lock:
         cached = _prompt_data_cache.get(uid)
-    if cached is not None:
-        user_name, baseline, user_made, generated = cached
+    if cached is not None and cached[0] == version:
+        user_name, baseline, user_made, generated = cached[1]
         return user_name, list(baseline), list(user_made), list(generated)
 
     # Use the default-visible list surface (processed, non-archive) with a hard
@@ -137,6 +140,7 @@ def get_prompt_data(
 
     user_name = get_user_name(uid)
     result = (user_name, baseline, user_made, generated)
-    with _prompt_data_cache_lock:
-        _prompt_data_cache[uid] = result
+    if version is not None:
+        with _prompt_data_cache_lock:
+            _prompt_data_cache[uid] = version, result
     return result

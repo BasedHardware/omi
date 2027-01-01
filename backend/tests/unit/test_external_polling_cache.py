@@ -7,6 +7,7 @@ import fakeredis
 import pytest
 from fastapi import Request, Response
 
+from database import released_memory_projection as projection
 from utils import external_list_reads as cache, external_polling_cache as policy
 
 
@@ -49,6 +50,7 @@ def test_enabled_policy_with_unusable_identity_bypasses_without_breaking_source(
 
 @pytest.fixture
 def polling(monkeypatch):
+    monkeypatch.setattr(projection, '_head', lambda client, uid, budget: ('stable', 1, 'stamp'))
     client = fakeredis.FakeRedis()
     now = [1000.0]
     monkeypatch.setattr(cache, '_client', client)
@@ -77,7 +79,7 @@ def lookup(token='synthetic', path='/v1/dev/user/memories'):
     return request, response, hit
 
 
-def test_only_proven_fast_pollers_can_reuse_an_unversioned_list_after_ten_seconds(polling):
+def test_only_proven_fast_pollers_can_reuse_a_list_after_ten_seconds(polling):
     _, now = polling
     for moment in [1000, 1020]:
         now[0] = moment
@@ -197,3 +199,17 @@ def test_late_negative_population_and_retained_expired_bytes_cannot_extend_absen
     assert client.get(entry.key) is None
     client.set(entry.key, str(entry.expires_at).encode(), px=100000)
     assert not policy.missing(client, entry)
+
+
+def test_delayed_fast_poller_fill_stays_under_original_version(polling, monkeypatch):
+    _, now = polling
+    for moment in range(1000, 1021, 2):
+        now[0] = moment
+        request, _, _ = lookup()
+    entry = request.state.external_list_cache_entry
+    assert entry.ttl == 300
+    monkeypatch.setattr(projection, '_head', lambda client, uid, budget: ('stable', 2, 'stamp'))
+    entry.store(Response(b'["synthetic"]'))
+    now[0] += 2
+    request, _, hit = lookup()
+    assert hit is None and request.state.external_list_cache_entry.ttl == 300

@@ -19,6 +19,8 @@ from pydantic import ValidationError
 from starlette.exceptions import HTTPException
 
 from database import redis_db, action_item_versions
+from database._client import db as firestore_db
+from database.released_memory_projection import memory_cache_version
 from database.conversation_markers import ConversationMarkersUnavailable, MarkerReadUnavailable, has_markers
 from utils import external_polling_cache as polling_cache
 from utils.encryption import derive_key
@@ -142,7 +144,7 @@ class _Entry:
         except Exception:
             _fail_open('cache_write')
 
-    def join(self, request: Request, response: Response | None) -> Response | None:
+    def join(self, request: Request, response: Response | None, *, memory_version=None, budget=None) -> Response | None:
         """Batch simultaneous identical misses after every caller's auth gates.
 
         Only sync route workers wait. A busy/unavailable leader falls back to
@@ -188,6 +190,7 @@ class _Entry:
             time.time() >= expires_at
             or not lever_enabled('OMI_EXTERNAL_LIST_CACHE_ENABLED')
             or not lever_enabled('OMI_EXTERNAL_LIST_SINGLE_FLIGHT_ENABLED')
+            or (memory_version is not None and memory_cache_version(firestore_db, self.uid, budget) != memory_version)
             or (self.version is not None and action_item_versions.version(self.uid) != self.version)
         ):
             return None
@@ -226,6 +229,7 @@ def cached_list_response(
     context: Any,
     query: dict[str, Any],
     max_documents: int | None = None,
+    budget: ListReadBudget | None = None,
 ) -> Response | None:
     """Call AFTER all auth/grant/rate/validation gates, with parsed effective query.
 
@@ -238,6 +242,12 @@ def cached_list_response(
     route = request.url.path
     version = None
     ttl = TTL_SECONDS
+    memory_version = None
+    if route in {'/v1/dev/user/memories', '/v1/mcp/memories'}:
+        memory_version = memory_cache_version(firestore_db, uid, budget)
+        if memory_version is None:
+            EXTERNAL_LIST_CACHE_TOTAL.labels(route=route, outcome='version_bypass').inc()
+            return None
     if route == '/v1/dev/user/action-items' and lever_enabled('OMI_DEV_ACTION_ITEMS_VERSION_CACHE_ENABLED'):
         version = action_item_versions.version(uid)
         if version is None:
@@ -260,6 +270,9 @@ def cached_list_response(
         'mcp_budget': lever_enabled('OMI_MCP_MEMORY_LIST_BUDGET_ENABLED'),
         'conversation_budget': lever_enabled('OMI_DEV_CONVERSATION_LIST_BUDGET_ENABLED'),
     }
+    if memory_version is not None:
+        # A delayed fill can only populate the version it started under.
+        identity['memory_version'] = memory_version
     if ttl > TTL_SECONDS and version is None:
         identity['poll_ttl'] = ttl  # Normal callers cannot reach extended entries.
     key = (
@@ -288,7 +301,7 @@ def cached_list_response(
     except Exception:
         _fail_open('cache_read')
     EXTERNAL_LIST_CACHE_TOTAL.labels(route=route, outcome='miss').inc()
-    return entry.join(request, response)
+    return entry.join(request, response, memory_version=memory_version, budget=budget)
 
 
 def _queue_population(entry: _Entry, response: Response) -> None:
@@ -440,6 +453,7 @@ def cached_external_list(
         context=context,
         query=query,
         max_documents=budget.max_documents if budget is not None else None,
+        budget=budget,
     )
     if cached is not None and request.url.path in {'/v1/dev/user/memories', '/v1/mcp/memories'}:
         # The released wire models omit evidence. Re-read the source if this owner
