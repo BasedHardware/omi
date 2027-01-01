@@ -105,7 +105,7 @@ def visible_action_items(
     for row, group in zip(rows, groups):
         if not invalid.isdisjoint(group) or not task_visible(row, removed, merged):
             continue
-        projected = _project_task(row, group, removed, withheld, locked, owner)
+        projected = _project_task(row, group, removed - merged, withheld, locked, owner)
         if projected is not None:
             visible.append(projected)
     return visible
@@ -176,7 +176,7 @@ def visible_projection(uid, rows, events, *, client=None):
         group = task_sources(row)
         if not unchecked.isdisjoint(group) or not task_visible(row, removed, merged):
             continue
-        projected = _project_task(row, group, removed, withheld, locked, True)
+        projected = _project_task(row, group, removed - merged, withheld, locked, True)
         if projected is not None:
             shown.append(projected)
 

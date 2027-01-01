@@ -58,7 +58,7 @@ def test_all_links_and_primary(monkeypatch, intact_conversation_sources):
     mixed = {'provenance': [{'kind': 'conversation', 'id': key} for key in ('c', 'other')]}
     primary = {**mixed, 'conversation_id': 'c'}
     single = {'provenance': mixed['provenance'][:1]}
-    assert visible_action_items('u', [mixed, primary, single]) == [mixed]
+    assert visible_action_items('u', [mixed, primary, single]) == [{'provenance': mixed['provenance'][1:]}]
 
 
 def test_partial_projection_preserves_standalone(monkeypatch):
