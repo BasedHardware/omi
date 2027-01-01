@@ -5,6 +5,7 @@ An id reaches these tools as text from the model, so it can be a title. Invented
 
 from datetime import datetime, timedelta, timezone
 import logging
+import re
 from unittest.mock import Mock
 
 import pytest
@@ -65,6 +66,14 @@ def _clean(log, *expected):
 REFERENCE = hash_log_identifier(TITLE)
 
 
+def test_reference():
+    """Long enough to tell tasks apart, the same for the same task, and nothing of the text in it."""
+    references = {hash_log_identifier(f'{TITLE} {number}') for number in range(2000)}
+    assert len(references) == 2000
+    assert all(re.fullmatch('[0-9a-f]{12}', reference) for reference in references)
+    assert hash_log_identifier(TITLE) == REFERENCE
+
+
 def test_refused_conversation(tasks, log):
     answer = _invoke(tools.get_action_items_tool, SCOPE, conversation_id=TITLE)
     assert answer.startswith('Error: Chat is scoped to conversation')
@@ -75,6 +84,22 @@ def test_refused_conversation(tasks, log):
 def test_no_conversation(tasks, log):
     assert not _invoke(tools.get_action_items_tool).startswith('Error')
     _clean(log, 'has_conversation_id: False', 'conversation: None')
+
+
+FILTERS = ['start_date', 'end_date', 'due_start_date', 'due_end_date']
+
+
+@pytest.mark.parametrize('names', [*([name] for name in FILTERS), FILTERS], ids='+'.join)
+@pytest.mark.parametrize('readable', [True, False])
+def test_dates(tasks, log, names, readable):
+    """No filter is written as it was typed. Each has a mark of its own, so none can hide behind another."""
+    marks = {name: f'20{31 + FILTERS.index(name)}' for name in names}
+    typed = {name: f'{year}-04-05T06:07:08+00:00' if readable else f'{year} {WORDS}' for name, year in marks.items()}
+    answer = _invoke(tools.get_action_items_tool, **typed)
+    assert answer.startswith('Error: Invalid') is not readable
+    for text in typed.values() if readable else marks.values():
+        assert text not in log.text
+    _clean(log, 'has_conversation_id: False')
 
 
 def test_accepted_conversation(tasks, log):
@@ -89,6 +114,8 @@ def test_accepted_conversation(tasks, log):
         ({'description': f'Buy {WORDS} jars'}, 'has_description: True, has_due_at: False'),
         ({'due_at': f'{WORDS} day'}, 'has_description: False, has_due_at: True'),
         ({'completed': True}, 'has_description: False, has_due_at: False'),
+        ({'completed': True, 'due_at': f'{WORDS} day'}, 'has_description: False, has_due_at: True'),
+        ({'completed': True, 'description': WORDS}, 'has_description: True, has_due_at: False'),
     ],
 )
 def test_refused_task(tasks, log, change, flags):

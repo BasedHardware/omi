@@ -261,7 +261,7 @@ def test_handle_llm_error_logs_platform_source(mock_get_key, mock_get_uid):
         handle_llm_error(_HTTPError("server error", 500), 'openai', feature='memories', model='gpt-test')
 
     assert mock_log.call_args.args[1] == 'platform'
-    assert mock_log.call_args.args[8] == 'unknown'
+    assert mock_log.call_args.args[7] == 'unknown'
 
 
 def test_validate_byok_request_records_current_uid():

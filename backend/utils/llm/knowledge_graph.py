@@ -20,6 +20,7 @@ from pydantic import BaseModel, Field
 from .clients import get_llm
 from .usage_tracker import track_usage, Features
 from database import knowledge_graph as kg_db
+from utils.log_sanitizer import error_type
 
 
 class ExtractedNode(BaseModel):
@@ -157,12 +158,12 @@ def extract_kg_from_text(
         try:
             return parser.parse(cast(str, cast(Any, response).content))
         except Exception as e:
-            logger.error(f"KG extraction parse failed for memory {usage_memory_id}: {type(e).__name__}")
+            logger.error(f"KG extraction parse failed: {type(e).__name__}")
             if strict_parse:
                 return None
             return KnowledgeGraphExtraction(nodes=[], edges=[])
-    except Exception:
-        logging.exception(f"Error extracting knowledge graph from memory_id: {usage_memory_id}")
+    except Exception as e:
+        logger.error(f"Error extracting knowledge graph: {error_type(e)}")
         return None
 
 
@@ -355,14 +356,14 @@ def rebuild_knowledge_graph(
             try:
                 extraction: KnowledgeGraphExtraction = parser.parse(cast(str, cast(Any, response).content))
             except Exception as e:
-                logger.error(f"KG extraction parse failed for memory {memory_id}: {type(e).__name__}")
+                logger.error(f"KG extraction parse failed: {type(e).__name__}")
                 extraction = KnowledgeGraphExtraction(nodes=[], edges=[])
 
             with node_lock:
                 staged.apply(extraction, memory_id)
 
-        except Exception:
-            logging.exception(f"Error extracting knowledge graph from memory_id: {memory_id}")
+        except Exception as e:
+            logger.error(f"Error extracting knowledge graph: {error_type(e)}")
 
     futures: List[Any] = []
     for m in memories:
@@ -377,8 +378,8 @@ def rebuild_knowledge_graph(
     for future in as_completed(futures):
         try:
             future.result()
-        except Exception:
-            logging.exception("Error in concurrent memory extraction")
+        except Exception as e:
+            logger.error(f"Error in concurrent memory extraction: {error_type(e)}")
 
     # Only now is the replacement graph fully known. Anything that interrupts the
     # extraction above leaves the account's stored graph untouched.

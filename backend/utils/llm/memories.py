@@ -31,6 +31,7 @@ from utils.llm.usage_tracker import Features, track_usage
 from .clients import get_llm
 from utils.llm import background_flex
 from utils.llm.model_config import FOREGROUND_REQUEST_TIMEOUT_SECONDS
+from utils.log_sanitizer import error_type
 import logging
 
 logger = logging.getLogger(__name__)
@@ -308,7 +309,7 @@ def new_memories_extractor(
 
         return memories
     except Exception as e:
-        logger.error(f'Error extracting new facts: {e}')
+        logger.error(f'Error extracting new facts: {error_type(e)}')
         return []
 
 
@@ -392,8 +393,8 @@ def extract_memory_log_from_text(
         memories = [m.strip() for m in parsed.memories if m.strip()]
         profile = (parsed.profile or "").strip()
         return MemoryLogExtraction(memories=memories, profile=profile)
-    except Exception:
-        logger.exception("Error extracting memory log for uid=%s source=%s", uid, text_source)
+    except Exception as e:
+        logger.error("Error extracting memory log: %s", error_type(e))
         return None
 
 
@@ -443,7 +444,7 @@ def extract_memories_from_text(
         prompt_value = extract_memories_text_content_prompt.invoke(prompt_input)
         model = llm if llm is not None else get_llm('memories', request_timeout=_flex_deadline())
     except Exception as e:
-        logger.error("Error extracting facts from %s: %s", text_source, type(e).__name__)
+        logger.error("Error preparing the extraction of facts from text: %s", error_type(e))
         from utils.memory.promotion_flex import PromotionFlexDeferred
 
         if isinstance(e, PromotionFlexDeferred):
@@ -467,7 +468,7 @@ def extract_memories_from_text(
                 memory.category = LEGACY_TO_NEW_CATEGORY[memory.category]
         return memories
     except Exception as e:
-        logger.error("Error extracting facts from %s: %s", text_source, type(e).__name__)
+        logger.error("Error extracting facts from text: %s", error_type(e))
         from utils.memory.promotion_flex import PromotionFlexDeferred
 
         if isinstance(e, PromotionFlexDeferred):
@@ -513,5 +514,5 @@ Respond with ONLY "system" or "interesting" - nothing else."""
             return MemoryCategory.interesting
         return MemoryCategory.system
     except Exception as e:
-        logger.error(f'Error identifying category for memory: {e}')
+        logger.error(f'Error identifying category for memory: {error_type(e)}')
         return MemoryCategory.system

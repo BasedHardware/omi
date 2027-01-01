@@ -524,7 +524,7 @@ async def execute_independent_tool_calls(
         try:
             text = await _execute_tool(tool_name, input_of(call), tool_registry, configurable)
         except Exception as error:
-            logger.error('Tool execution error (%s): %s', tool_name, error)
+            logger.error('Tool execution error (%s): %s', tool_name, type(error).__name__)
             return f'Error executing tool: {str(error)}', None
         return text, outcomes[-1] if outcomes else None
 

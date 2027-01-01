@@ -17,6 +17,7 @@ from pydantic import BaseModel, Field
 
 from database.ports.folders import FolderEntity
 from .clients import get_llm
+from utils.log_sanitizer import error_type
 
 logger = logging.getLogger(__name__)
 
@@ -232,5 +233,5 @@ Provide:
         return result.folder_id, result.confidence, result.reasoning
 
     except Exception as e:
-        logger.error(f'Error assigning conversation to folder: {e}')
+        logger.error(f'Error assigning conversation to folder: {error_type(e)}')
         return category_folder_id or default_folder_id, 0.0, f"Error: {str(e)}"

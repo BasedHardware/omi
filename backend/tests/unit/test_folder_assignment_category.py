@@ -86,6 +86,7 @@ _lpr = _mod("langchain_core.prompts")
 _lpr.ChatPromptTemplate = MagicMock()
 _clients = _mod("utils.llm.clients")
 _clients.get_llm = MagicMock(return_value=MagicMock())
+_load_module_from_file("utils.log_sanitizer", BACKEND_DIR / "utils" / "log_sanitizer.py")
 
 
 conv_folder = _load_module_from_file(

@@ -131,7 +131,9 @@ PINNED: dict[str, dict[str, str]] = {
         # so notes-18 checkpoints stay reusable.
         'notes-18': '4a02112a81ce738e9a526a4e555086b6a324ddf5e42394bef6793b278044c4cc',
         # notes-19 adds the one-shot output-language script mismatch retry (CONVERSATION_NOTES_LANGUAGE_RETRY_ENABLED).
-        'notes-19': '4d5ee19f10145b7e743725ac10d6897a7045556f2d71c343648a659be60a0abd',
+        # Re-pinned in place: error log lines in conversation_processing.py name the error type. Prompt and output are
+        # unchanged.
+        'notes-19': '5068ed466c16f7d6f9fc6cd46027a7086f221b38131b29185ec92341018528dd',
     },
     # SCA-6066 changes model dispatch authorization. Admitted calls use the
     # same prompt inputs and output schema, so existing L1 checkpoints remain reusable.
@@ -150,7 +152,8 @@ PINNED: dict[str, dict[str, str]] = {
         'l1-2': '19633fc8713c7a0ff2e24d1fc6926219668b738c19c9f0f59fe4df31a053f339',
         # l1-3 adds the unlabelled-owner prompt (MEMORY_L1_OWNER_INFERENCE_ENABLED, default on); the labelled prompt
         # is byte-identical, so l1-2 and l1-1 checkpoints remain reusable.
-        'l1-3': 'de6ad27e977725c1899f9ce74a44929f0db9d0f86b6b80d7932dfe8b34912e0b',
+        # Re-pinned in place: error log lines in memories.py name the error type. Prompt and output are unchanged.
+        'l1-3': '1fd4e7bf21d459c2af076e2fe686f5acb3d28a8e52b050fb365990f6eb3a305e',
     },
 }
 
