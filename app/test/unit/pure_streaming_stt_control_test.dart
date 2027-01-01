@@ -25,6 +25,12 @@ void main() {
     final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     addTearDown(() => server.close(force: true));
     server.listen((request) async {
+      // Another process on the host may probe a newly opened port with a plain HTTP request.
+      if (!WebSocketTransformer.isUpgradeRequest(request)) {
+        request.response.statusCode = HttpStatus.badRequest;
+        await request.response.close();
+        return;
+      }
       final ws = await WebSocketTransformer.upgrade(request);
       ws.listen((message) {
         received.add(message);
