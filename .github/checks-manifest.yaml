@@ -2128,6 +2128,11 @@ checks:
     triggers: [".github/workflows/backend-go-checks.yml", ".github/scripts/test_backend_go_gate.py", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
     reason: "SCA-8664: 47 merge groups in a row failed make check on 2026-12-12 and merged anyway because Backend Go Checks was path-filtered and so could not be required; the Backend Go gate job must report on every pull request and merge group and pass only on a real make check pass or a decided out-of-scope change"
+  - id: merge-image-builds-contract
+    command: ["python3", ".github/scripts/test_merge_image_builds.py"]
+    triggers: [".github/workflows/backend-go-checks.yml", ".github/workflows/gcp_backend.yml", ".github/workflows/role_images.yml", ".github/scripts/merge_image_builds.py", ".github/scripts/test_merge_image_builds.py", "backend/runtime_images.json", "backend-go/Dockerfile*", ".github/checks-manifest.yaml"]
+    lanes: ["local", "ci"]
+    reason: "#31317 and #31616 repaired Go images whose COPY lines missed an imported package after the change had merged green; merge groups must build every image their Go packages, Dockerfiles or .dockerignore change, with the release build's context, and never push"
   - id: backend-go-test-cache
     command: ["python3", "backend-go/scripts/test_go_test_cache.py"]
     triggers: ["backend-go/scripts/package_sets.py", "backend-go/scripts/content_mtimes.py", "backend-go/scripts/test_go_test_cache.py", "backend-go/Makefile", "backend-go/**/*.go", ".github/scripts/go_port_tasks.py", ".github/checks-manifest.yaml"]
