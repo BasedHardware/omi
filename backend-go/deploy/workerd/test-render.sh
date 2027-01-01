@@ -467,6 +467,8 @@ if verify '' ''; then echo 'verify-image accepted an image with neither label' >
 echo 'workerd chart render and release identity checks passed'
 
 seal_off=$(render --set-string GO_RECORD_SEAL=false)
+seal_rollback=$(render --set-string GO_RECORD_SEAL=false --set keepProducerPodsRole=true)
 [[ "$dev_manifest" != *-producer-pods* && "$dev_manifest" != *'automountServiceAccountToken: true'* ]]
 [[ "$seal_off" != *-producer-pods* && "$seal_off" != *'automountServiceAccountToken: true'* ]]
-[[ "$disabled" == *'kind: RoleBinding'* && "$disabled" == *'resources: ["pods"]'* && "$disabled" == *'verbs: ["list"]'* && "$disabled" == *'automountServiceAccountToken: true'* ]]
+[[ "$disabled" == *'kind: RoleBinding'* && "$disabled" == *'resources: ["pods"]'* && "$disabled" == *'verbs: ["list"]'* && "$disabled" == *'"helm.sh/resource-policy": keep'* && "$disabled" == *'automountServiceAccountToken: true'* ]]
+[[ "$seal_rollback" == *'kind: RoleBinding'* && "$seal_rollback" == *'"helm.sh/resource-policy": keep'* && "$seal_rollback" == *'automountServiceAccountToken: false'* && "$seal_rollback" != *'automountServiceAccountToken: true'* ]]
