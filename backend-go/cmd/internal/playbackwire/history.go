@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel/disclosure"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel/historygate"
@@ -62,5 +63,16 @@ func Allows(tx docstore.TenantReadTx, uid string, row map[string]any) (bool, err
 	if errors.Is(err, disclosure.ErrPairingUnknown) {
 		return false, nil
 	}
+	if allowed && disclosure.Mixed(row) {
+		if row["recording_pieces"] == nil {
+			return false, nil
+		}
+		row["_ordinary_audio"] = OrdinaryAudio(tx, uid, row)
+	}
 	return allowed, err
+}
+
+// OrdinaryAudio is shared by the URL reader and the artifact worker.
+func OrdinaryAudio(tx docstore.TenantReadTx, uid string, row map[string]any) [][2]time.Time {
+	return disclosure.New(tx, uid).OrdinaryAudio(row)
 }

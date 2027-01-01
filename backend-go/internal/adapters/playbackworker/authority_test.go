@@ -142,7 +142,7 @@ func TestPackedSourceFingerprintAndDeletion(t *testing.T) {
 	f := files[0]
 	f["chunk_timestamps"] = []any{10.1249, 12.5}
 	f["chunk_spans"] = []any{doc{"start": 10.125, "end": 11.875}, doc{"start": 12.5, "end": 13.75}}
-	plain, err := pb.Snapshot("c", data.owner, data.recordings)
+	plain, err := pb.Snapshot("c", data.owner, data.recordings, data.ordinary)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -164,7 +164,7 @@ func TestPackedSourceFingerprintAndDeletion(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	plan, err := pb.Snapshot("c", snap.owner, snap.recordings)
+	plan, err := pb.Snapshot("c", snap.owner, snap.recordings, snap.ordinary)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -207,7 +207,7 @@ func TestDamagedSiblingDoesNotBlockClaimedAudio(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	plan, err := pb.Snapshot("c", snap.owner, snap.recordings)
+	plan, err := pb.Snapshot("c", snap.owner, snap.recordings, snap.ordinary)
 	if err != nil || len(plan.Parts) != 1 || plan.Parts[0].File["id"] != "f" || len(plan.Parts[0].Windows) != 2 {
 		t.Fatal("healthy trimmed window lost", err)
 	}

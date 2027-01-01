@@ -56,10 +56,8 @@ func (s *Store) checkMediaAccess(tx docstore.TenantReadTx, owner, id string, pat
 		return ErrMissing
 	}
 	if allowRecording {
-		if visible, err := disclosure.WholeRecording(row, tx.DeletedConversations); err != nil {
+		if err := checkRecordingAccess(tx, owner, row); err != nil {
 			return err
-		} else if !visible {
-			return ErrMissing
 		}
 	}
 	if truthy(row["is_locked"]) {
@@ -274,6 +272,24 @@ func (s *Store) prepareMediaChild(fields map[string]any, photos bool) error {
 	fields["original_text"] = fields["text"]
 	if !truthy(fields["id"]) {
 		fields["id"] = uuid.NewString()
+	}
+	return nil
+}
+
+func checkRecordingAccess(tx docstore.TenantReadTx, owner string, row readmodel.Row) error {
+	if disclosure.Mixed(row) {
+		_, reduced, err := disclosure.New(tx, owner).Project(row)
+		if errors.Is(err, disclosure.ErrHidden) || err == nil && reduced {
+			return ErrMissing
+		}
+		if err != nil {
+			return err
+		}
+	}
+	if visible, err := disclosure.WholeRecording(row, tx.DeletedConversations); err != nil {
+		return err
+	} else if !visible {
+		return ErrMissing
 	}
 	return nil
 }

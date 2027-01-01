@@ -35,6 +35,7 @@ func claimWindow(claim map[string]any) (window, error) {
 
 // claims is what a card's recordings say about its time.
 type claims struct {
+	audio     []window
 	latest    time.Time                   // resolved recording and neighbouring deletion marker revisions
 	allowed   []window                    // the card's own time, and its owner's live neighbours'
 	removed   []window                    // deleted time
@@ -52,7 +53,7 @@ func (c *claims) observe(at time.Time) {
 }
 
 // add reads one resolved recording: nil fields are a recording that is gone.
-func (c *claims) add(cid string, src map[string]any, blocked bool) error {
+func (c *claims) add(cid string, src map[string]any, blocked, mixed bool) error {
 	if src == nil {
 		c.uncertain = true
 		return nil
@@ -64,14 +65,19 @@ func (c *claims) add(cid string, src map[string]any, blocked bool) error {
 		c.removed, c.withheld = append(c.removed, span), true
 		return err
 	}
-	deleted, okDeleted := field(src, "deleted_spans", []any{}).([]any)
+	cuts, okDeleted := captureCuts(src)
 	stored, okClaims := field(src, "claims", []any{}).([]any)
 	if !okDeleted || !okClaims {
 		return ErrHidden
 	}
-	for _, item := range deleted {
-		if err := c.remove(item); err != nil {
-			return err
+	if mixed {
+		c.removed = append(c.removed, cuts.applied...)
+	} else {
+		// Preserve the strict positive duration of legacy card deletions.
+		for _, raw := range as[[]any](src["deleted_spans"]) {
+			if err := c.remove(raw); err != nil {
+				return err
+			}
 		}
 	}
 	var mine []window
@@ -91,6 +97,7 @@ func (c *claims) add(cid string, src map[string]any, blocked bool) error {
 		}
 		mine = append(mine, span)
 	}
+	c.removed = append(c.removed, subtract(cuts.waiting, mine)...)
 	if len(mine) == 0 {
 		c.uncertain = true
 		return nil
@@ -174,8 +181,12 @@ func (c *claims) project(row readmodel.Row) (readmodel.Row, bool, error) {
 	if len(owned) == 0 {
 		return nil, false, ErrHidden
 	}
+	original := row
+	if Mixed(row) {
+		row = c.placed(row, card)
+	}
 	if len(cuts) == 0 && c.covers(card, owned) && (noSpeech(row) || vouched(row["transcript_segments"], card, owned)) {
-		return row, false, nil
+		return original, false, nil
 	}
 	reduced, err := cut(row, cuts, owned)
 	if err == nil {

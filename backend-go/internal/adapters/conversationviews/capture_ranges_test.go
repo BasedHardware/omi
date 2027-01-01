@@ -132,10 +132,6 @@ func TestCaptureListRanges(t *testing.T) {
 			}
 			f.capture("capture", listNow, fields)
 			want := tc.Expected
-			if tc.Name == "marked claim" {
-				// A separate marker alone is outside this list's document read.
-				want = data.Cases[0].Expected
-			}
 			for _, compact := range []bool{false, true} {
 				rows, body := f.capturePage(compact, "1")
 				if len(rows) != 1 || rows[0].ID != "capture" {
@@ -158,7 +154,7 @@ func (f listFixture) checkRangeCounters(name string) {
 	f.t.Helper()
 	counts := map[string]float64{"ranged": 2, "changed": 2, "malformed": 0, "claim_kept": 0}
 	switch name {
-	case "missing", "empty", "marked claim":
+	case "missing", "empty":
 		counts["ranged"], counts["changed"] = 0, 0
 	case "malformed", "null":
 		counts["malformed"] = 2

@@ -25,7 +25,7 @@ func TestVisibleClaimedSourceMatchesPythonWindows(t *testing.T) {
 	s, want := fixture(t)
 	source := s.recordings["r"]
 	source["recording"] = false
-	plan, err := pb.Snapshot("c", s.owner, s.recordings)
+	plan, err := pb.Snapshot("c", s.owner, s.recordings, s.ordinary)
 	if err != nil || len(plan.Parts) != 1 || len(plan.Parts[0].Windows) != 2 {
 		t.Fatal("expected both clipped windows", err)
 	}
@@ -35,14 +35,14 @@ func TestVisibleClaimedSourceMatchesPythonWindows(t *testing.T) {
 	for _, key := range []string{"deleted", "is_locked", "v3_audio_erased", "v3_audio_purge_pending"} {
 		for _, value := range []any{true, "true", int64(0)} {
 			source[key] = value
-			if blocked, blockedErr := pb.Snapshot("c", s.owner, s.recordings); blockedErr != nil || len(blocked.Parts) != 0 {
+			if blocked, blockedErr := pb.Snapshot("c", s.owner, s.recordings, s.ordinary); blockedErr != nil || len(blocked.Parts) != 0 {
 				t.Fatal(key, blockedErr)
 			}
 		}
 		delete(source, key)
 	}
 	source["claims"] = []any{doc{"conversation_id": "other"}}
-	plan, err = pb.Snapshot("c", s.owner, s.recordings)
+	plan, err = pb.Snapshot("c", s.owner, s.recordings, s.ordinary)
 	if err != nil || len(plan.Parts) != 0 {
 		t.Fatal("unclaimed source", err)
 	}
@@ -143,7 +143,7 @@ func TestSourceAuthorityAtLoadAndRecheck(t *testing.T) {
 		b := build{job: j, snapshot: snap}
 		put("deleted_conversations/neighbor", doc{"id": "neighbor"})
 		checkUnavailable(t, s, data.owner)
-		err = bench.Store.FencedRead(t.Context(), tenant{j.UID, t.Context().Err}, j.UID, func(tx *docstore.Tx) error { return s.checkVersions(tx, &b) })
+		err = bench.Store.FencedRead(t.Context(), tenant{j.UID, t.Context().Err}, j.UID, func(tx *docstore.Tx) error { return s.checkVersions(t.Context(), tx, &b) })
 		if !errors.Is(err, errRetry) {
 			t.Fatal("marker changed without a source edit", err)
 		}
@@ -185,5 +185,49 @@ func TestSourceReadFailureRefusesPlayback(t *testing.T) {
 				t.Fatalf("recording=%t %s returned %v", hidden, collection, err)
 			}
 		}
+	}
+}
+
+func TestOrdinaryMarkerRevokesLoadedSnapshot(t *testing.T) {
+	j, parseErr := parse(task(t, v2, 0))
+	if parseErr != nil {
+		t.Fatal(parseErr)
+	}
+	j.UID = sourceOwner
+	bench := docstoretest.Open(t)
+	s := store{Config{Docs: bench.Store, Cutover: func(*docstore.Tx, string) (bool, error) { return false, nil },
+		OrdinaryAudio: func(tx docstore.TenantReadTx, _ string, _ doc) [][2]time.Time {
+			var marker doc
+			found, err := tx.Get([]string{"deleted_conversations", "origin"}, &marker)
+			if err != nil || found {
+				return nil
+			}
+			return [][2]time.Time{{time.Unix(0, 0), time.Unix(1, 0)}}
+		}}}
+	data, _ := fixture(t)
+	data.owner["v3_recording_ids"] = []any{"r"}
+	data.owner["external_data"] = doc{"merge_metadata": doc{"source_details": []any{doc{"speech": "ordinary"}}}}
+	put := func(key string, row doc) {
+		t.Helper()
+		if _, err := bench.Raw.Doc("users/"+j.UID+"/"+key).Set(t.Context(), row); err != nil {
+			t.Fatal(err)
+		}
+	}
+	put("conversations/c", data.owner)
+	put("conversations/r", data.recordings["r"])
+	snap, err := s.load(t.Context(), apitest.CallForTest(t, ""), j)
+	if err != nil || len(snap.ordinary) != 1 {
+		t.Fatal("missing initial grant", err)
+	}
+	b := build{job: j, snapshot: snap}
+	check := func() error {
+		return bench.Store.FencedRead(t.Context(), tenant{j.UID, t.Context().Err}, j.UID, func(tx *docstore.Tx) error { return s.checkVersions(t.Context(), tx, &b) })
+	}
+	if err := check(); err != nil {
+		t.Fatal(err)
+	}
+	put("deleted_conversations/origin", doc{"id": "origin"})
+	if err := check(); !errors.Is(err, errRetry) {
+		t.Fatal("ordinary marker must invalidate a loaded artifact", err)
 	}
 }

@@ -109,6 +109,10 @@ func (s *Store) projectFolder(ctx context.Context, tx docstore.TenantReadTx, own
 	if !ok {
 		return nil
 	}
+	row, err = mixedView(opts.cards, row)
+	if err != nil {
+		return err
+	}
 	if err = homeproject.CardHold(row, opts.now, s.CardHome); err != nil {
 		return folderProjectionError(err)
 	}

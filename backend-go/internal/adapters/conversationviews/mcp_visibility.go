@@ -26,6 +26,13 @@ type speechReader struct {
 	markers pageMarkers
 }
 
+func (r speechReader) HoldClear() (bool, error) {
+	if err := r.budget.charge(1); err != nil {
+		return false, err
+	}
+	return r.tx.HoldClear()
+}
+
 func (r speechReader) Get(path []string, dst any) (bool, error) {
 	if err := r.budget.charge(1); err != nil {
 		return false, err
@@ -234,14 +241,41 @@ func (s *Store) projectMCPSpeech(tx docstore.TenantReadTx, uid string, q mcpoaut
 		}
 		if reduced {
 			r.Fields = view
-			projected, projectionErr := storedProjection(view)
-			if projectionErr != nil {
-				return storedDetail{}, nil, projectionErr
+			row, err = reducedSpeech(row, fields, view)
+			if err != nil {
+				return storedDetail{}, nil, err
 			}
-			projected.mcpCorrection, projected.mcpRevision = row.mcpCorrection, row.mcpRevision
-			row = projected
 		}
 	}
 	card, err := mcpCard(r, q.Zone)
 	return row, card, err
+}
+
+func reducedSpeech(row storedDetail, fields, view readmodel.Row) (storedDetail, error) {
+	projected, err := storedProjection(view)
+	if err != nil {
+		return storedDetail{}, err
+	}
+	projected.mcpCorrection, projected.mcpRevision = row.mcpCorrection, row.mcpRevision
+	if disclosure.Mixed(fields) {
+		projected.mcpRevision, err = cutRevision(view["transcript_segments"])
+	}
+	return projected, err
+}
+
+// StreamChildren charges each candidate and the minimum for an empty probe.
+func (r speechReader) StreamChildren(q docstore.Stream, each func(docstore.ScanRow) (bool, error)) error {
+	if err := r.budget.charge(1); err != nil {
+		return err
+	}
+	first := true
+	return r.tx.StreamChildren(q, func(row docstore.ScanRow) (bool, error) {
+		if !first {
+			if err := r.budget.charge(1); err != nil {
+				return false, err
+			}
+		}
+		first = false
+		return each(row)
+	})
 }

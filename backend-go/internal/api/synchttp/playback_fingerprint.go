@@ -236,12 +236,7 @@ func (p AudioPorts) pieceFingerprint(ctx context.Context, c apix.Call, id string
 			part["pending"] = true
 			continue
 		}
-		if intervals := pieceIntervals(piece, record, origin); intervals != nil {
-			if len(intervals) > 0 {
-				windows.usable[plain(alias["id"])] = true
-			}
-			part["recording_id"], part["source"], part["origin"], part["intervals"] = rid, file, origin, intervals
-		}
+		windows.include(row, id, rid, part, alias, file, record, origin)
 	}
 	return p.audioHash(fields{"format": "v3-window-pcm-v2", "origin": row["started_at"], "parts": parts})
 }
@@ -255,4 +250,59 @@ func numericTimestamps(raw any) bool {
 		}
 	}
 	return true
+}
+
+func mixedAudio(row fields) bool {
+	if !heldOrigin(row["v3_recording_ids"]) {
+		return false
+	}
+	meta := heldMap(heldMap(row["external_data"])["merge_metadata"])
+	for _, raw := range items(meta["source_details"]) {
+		if _, ok := heldMap(raw)["speech"]; ok {
+			return true
+		}
+	}
+	return false
+}
+
+// Only a typed in-memory grant from the tenant read can authorize target
+// bytes. Preserve the original JSON number at equal endpoints for hashing.
+func clipTarget(intervals []any, origin time.Time, grants [][2]time.Time) []any {
+	clipped := []any{}
+	for _, raw := range intervals {
+		pair := items(raw)
+		a, b := heldNumber(pair[0]), heldNumber(pair[1])
+		for _, grant := range grants {
+			left, right := grant[0].Sub(origin).Seconds(), grant[1].Sub(origin).Seconds()
+			if a >= right || b <= left {
+				continue
+			}
+			start, end := pair[0], pair[1]
+			if a < left {
+				start = left
+			}
+			if b > right {
+				end = right
+			}
+			clipped = append(clipped, []any{start, end})
+		}
+	}
+	return clipped
+}
+
+func (windows *playbackWindows) include(row fields, id, rid string, part, alias, file, record fields, origin time.Time) {
+	piece := heldMap(part["piece"])
+	if intervals := pieceIntervals(piece, record, origin); intervals != nil {
+		if rid == id && mixedAudio(row) {
+			grants, ok := row["_ordinary_audio"].([][2]time.Time)
+			if !ok {
+				grants = nil
+			}
+			intervals = clipTarget(intervals, origin, grants)
+		}
+		if len(intervals) > 0 {
+			windows.usable[plain(alias["id"])] = true
+		}
+		part["recording_id"], part["source"], part["origin"], part["intervals"] = rid, file, origin, intervals
+	}
 }
