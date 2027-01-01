@@ -814,8 +814,8 @@ overlay:
           GO_RECORDING_SHADOW: {value: 'true', category: ops_kill}
           SYNC_PART_CUSTODY: {value: 'false', category: ops_kill}
           SYNC_PART_TRANSCRIBE: {value: 'false', category: ops_kill}
-          # Restore 'true' on backend, backend-sync and backend-integration to reopen manual admission.
-          MANUAL_CONVERSATION_MERGE_ENABLED: {value: 'false', category: ops_kill}
+          # Set 'false' on backend, backend-sync and backend-integration to pause manual admission.
+          MANUAL_CONVERSATION_MERGE_ENABLED: {value: 'true', category: ops_kill}
           CLOUD_ADMISSION_GATE_ENABLED: {value: 'true', category: rollout}  # SCA-10944 / R-20261223-01: master switch; per-user control is the cloud_admission_gate rule. Rollback: 'false'.
           # David 2026-12-14 & 2026-12-28 (#28603): enforce shared per-UID daily MCP/developer API caps (basic 100/d
           # with once-daily 80% nudge; legacy paid plans bypass). Rollback: set 'false' (never delete: Cloud Run carries omitted keys).
@@ -1434,7 +1434,7 @@ overlay:
           GO_RECORDING_SHADOW: {value: 'true', category: ops_kill}
           SYNC_PART_CUSTODY: {value: 'false', category: ops_kill}
           SYNC_PART_TRANSCRIBE: {value: 'false', category: ops_kill}
-          MANUAL_CONVERSATION_MERGE_ENABLED: {value: 'false', category: ops_kill}
+          MANUAL_CONVERSATION_MERGE_ENABLED: {value: 'true', category: ops_kill}
           CLOUD_ADMISSION_GATE_ENABLED: {value: 'true', category: rollout}  # SCA-10944 / R-20261223-01: master switch; per-user control is the cloud_admission_gate rule. Rollback: 'false'.
           # Nonempty pin binds the matching Secret Manager version during composition.
           RECORD_REPAIR_HOLD_REVISION: {value: '', category: rollout}
@@ -2542,7 +2542,7 @@ overlay:
           GO_RECORDING_SHADOW: {value: 'true', category: ops_kill}
           SYNC_PART_CUSTODY: {value: 'false', category: ops_kill}
           SYNC_PART_TRANSCRIBE: {value: 'false', category: ops_kill}
-          MANUAL_CONVERSATION_MERGE_ENABLED: {value: 'false', category: ops_kill}
+          MANUAL_CONVERSATION_MERGE_ENABLED: {value: 'true', category: ops_kill}
           # SCA-11369: off after the one-hour CPU sampler run. Never delete the lines while a serving revision
           # has the sampler on: the deployer carries omitted keys over from it.
           OMI_CPU_SAMPLER: {value: '0', category: rollout}
