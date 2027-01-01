@@ -42,14 +42,6 @@ def world(pair, monkeypatch):
     uid = arm.user.id
     token = arm.client.collection(memo.PRIVACY_COLLECTION).document(memo.privacy_owner_key(uid))
     token.set({'generation': 4}, merge=True)
-    from database import batch_privacy_attempt as authority
-
-    # Exercise the reader with both writer fields present, independent of rollout order.
-    monkeypatch.setattr(
-        authority,
-        'CONVERSATION_AUTHORITY_FIELDS',
-        authority.CONVERSATION_AUTHORITY_FIELDS.union(intervals.PROBE_FIELDS),
-    )
     cache = fakeredis.FakeRedis()
     monkeypatch.setattr(disclosure_redis, 'client', lambda: cache)
     monkeypatch.setenv('REDIS_DB_HOST', '127.0.0.1')
@@ -132,10 +124,6 @@ def test_dropped_invalidation_cannot_release_speech(world, field, masked, monkey
     if field == 'markers':
         marker.set({'erases_voice_samples': True})
     elif masked:
-        # This branch exercises the expanded field contract ahead of the writer rollout.
-        monkeypatch.setattr(
-            fence, '_CONVERSATION_FIELDS', fence.CONVERSATION_AUTHORITY_FIELDS.union(intervals.PROBE_FIELDS)
-        )
         source.update({field: [span(0, 6)]})
     else:
         source.set({**original, field: [span(0, 6)]})

@@ -40,14 +40,6 @@ class Authority(Client):
 
 @pytest.fixture
 def world(monkeypatch):
-    from database import batch_privacy_attempt as authority
-
-    # Exercise the reader with both writer fields present, independent of rollout order.
-    monkeypatch.setattr(
-        authority,
-        'CONVERSATION_AUTHORITY_FIELDS',
-        authority.CONVERSATION_AUTHORITY_FIELDS.union(intervals.PROBE_FIELDS),
-    )
     cache = fakeredis.FakeRedis()
     monkeypatch.setenv('REDIS_DB_HOST', 'localhost')
     monkeypatch.setenv('ENCRYPTION_SECRET', 's' * 32)
