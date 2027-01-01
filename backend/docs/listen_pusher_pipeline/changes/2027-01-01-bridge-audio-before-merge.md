@@ -23,8 +23,11 @@ An automatic bridge with an empty or invalidated receipt still fails admission.
 
 At transfer, the target takes over the donor list and the donor redirects advance
 one revision. The recorded copy now reaches the target through the survivor.
-The old sources no longer own these originals, so cleanup cannot erase a late
-upload. A sync worker that loses its receipt update to transfer follows the new
+Source cleanup follows the transferred redirect and leaves the donor alone.
+For a Go recording, the old card also keeps listing it until the card is removed.
+If the worker stops and the owner deletes the result first, that listing protects
+late originals that name only the recording. The [emulator tests](../../../tests/integration/test_merge_own_audio_firestore.py)
+exercise both deletion orders. A sync worker that loses its receipt update to transfer follows the new
 redirect and copies there. Deleting the merged conversation still covers the
 retained donors. This costs a donor tombstone read and redirect write at transfer
 and retains donor storage until the owning conversation is erased.

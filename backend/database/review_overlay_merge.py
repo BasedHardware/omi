@@ -4,7 +4,7 @@ from database.conversation_merge_policy import unsafe_speech
 from database import conversation_merge_jobs, listen_audio_writers, transcript_pointer
 from config.record_wal_duplicate import MERGE_PLAN_FIELD
 from database.record_wal_merge import publication
-from database.go_conversation_purge import UNRESOLVED_SOURCES
+from database.go_conversation_purge import GO_SESSION_BINDING, UNRESOLVED_SOURCES
 from database.session_audio_purge_jobs import split_sources
 
 from copy import deepcopy
@@ -159,8 +159,13 @@ def transfer(
             # Move the retained originals with their copied audio. A late upload
             # may already be stored on a donor before it clears the old receipt.
             # Neither immediate nor retried source cleanup may erase that donor.
-            for cid in job[conversation_merge_jobs.MERGE_COPIES]:
-                retained_updates[cid] = {'sync_merged_from': []}
+            # A Go recording can receive an original naming only its old ID.
+            # While both cards exist, either one must protect it if the other
+            # is deleted. Cleanup follows the moved redirect and skips it.
+            for cid, donors in job[conversation_merge_jobs.MERGE_COPIES].items():
+                retained_updates[cid] = {
+                    'sync_merged_from': [key for key in donors if handoff[key].get(GO_SESSION_BINDING)]
+                }
             destination = retained_updates.setdefault(destination_id, {})
             existing = destination.get('sync_merged_from', raw_target.get('sync_merged_from'))
             destination['sync_merged_from'] = sorted(set(source_list(existing)).union(handoff))
