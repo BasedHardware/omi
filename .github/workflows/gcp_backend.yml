@@ -444,7 +444,7 @@ jobs:
                 .status.replicas == .spec.replicas and .status.updatedReplicas == .spec.replicas and
                 .status.readyReplicas == .spec.replicas) |
               .spec.template.spec |
-              select(.serviceAccountName == "prod-omi-workerd" and .automountServiceAccountToken == false and
+              select(.serviceAccountName == "prod-omi-workerd" and (.automountServiceAccountToken | type == "boolean") and
                 (.initContainers | length) == 0 and (.containers | length) == 1 and
                 any(.volumes[]; .name == "summary-cohort" and .downwardAPI != null)) |
               .containers[0] as $c |
@@ -456,7 +456,7 @@ jobs:
                 (.args=["summary-cohort",$start] | .env=$db |
                  del(.envFrom,.volumeMounts,.readinessProbe,.startupProbe,.livenessProbe,.ports,.lifecycle)) |
               {apiVersion:"batch/v1",kind:"Job",metadata:{name:$job},spec:{
-                backoffLimit:0,activeDeadlineSeconds:120,template:{spec:(.restartPolicy="Never")}}}
+                backoffLimit:0,activeDeadlineSeconds:120,template:{spec:(.restartPolicy="Never" | .automountServiceAccountToken=false)}}}
             ' 2>/dev/null | "${k[@]}" create -f - >/dev/null 2>&1
           "${k[@]}" wait --for=condition=complete "job/$job" --timeout=130s >/dev/null 2>&1
           # Never stream raw logs or diagnostics into Actions or the summary.
