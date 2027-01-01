@@ -283,7 +283,7 @@
     }
   ],
   "budget": {
-    "reads": 858,
+    "reads": 976,
     "writes": 200,
     "deletes": 4,
     "noop_writes": 20,
@@ -291,6 +291,6 @@
       "stt": 0,
       "llm": 23
     },
-    "note": "Two replays on 2026-12-26 measured 780 reads with the memory allowance on the scenario clock. Searches at +2340 and +3600 seconds now complete, adding 14 reads over the host-clock control. Keep about 10% read headroom. The 20 no-op writes are lease renewals at the frozen claim instant."
+    "note": "Both 2027-01-01 replays used 898 reads, including 86 for generation disclosure, 10 other recording interval reads and 28 other card visibility reads. Keep the previous margin of 78 reads. Searches at +2340 and +3600 seconds complete on the scenario clock."
   }
 }

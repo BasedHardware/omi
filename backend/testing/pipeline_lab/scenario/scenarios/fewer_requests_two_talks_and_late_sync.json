@@ -143,7 +143,7 @@
     }
   ],
   "budget": {
-    "reads": 494,
+    "reads": 560,
     "writes": 117,
     "deletes": 3,
     "noop_writes": 0,
@@ -151,6 +151,6 @@
       "stt": 0,
       "llm": 16
     },
-    "note": "Two replays on 2026-12-26 measured 478 reads. The memory allowance refills on the scenario clock, so lookups 2700 and 5940 seconds after the first can finish even on a fast host. Keep 16 reads of headroom with the experiments on. With them off, the same replay measured 519 reads and 11 no-op lease renewals. The shared caps must still catch that difference in scenario compare."
+    "note": "Both 2027-01-01 replays used 544 reads, including 56 for generation disclosure, 14 other recording interval reads and 22 other card visibility reads. Keep the previous margin of 16 reads. With experiments off the same replay costs 585 reads and 11 no-op writes, exceeding both limits."
   }
 }

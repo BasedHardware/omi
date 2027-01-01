@@ -114,7 +114,7 @@
     }
   ],
   "budget": {
-    "reads": 549,
+    "reads": 653,
     "writes": 133,
     "deletes": 3,
     "noop_writes": 13,
@@ -122,6 +122,6 @@
       "stt": 0,
       "llm": 18
     },
-    "note": "Two replays on 2026-12-26 measured 499 reads with F2 appended to the same recording as F1. Refilling the memory allowance on the scenario clock lets the search at +604 seconds finish, adding seven reads over the host-clock control. Keep about 10% read headroom."
+    "note": "Both 2027-01-01 replays used 603 reads, including 59 for generation disclosure, 28 other recording interval reads and 24 other card visibility reads. Keep the previous margin of 50 reads. The second file appends to the same recording."
   }
 }

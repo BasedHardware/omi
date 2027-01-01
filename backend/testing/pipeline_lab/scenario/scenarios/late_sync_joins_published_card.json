@@ -85,7 +85,7 @@
     }
   ],
   "budget": {
-    "reads": 391,
+    "reads": 441,
     "writes": 87,
     "deletes": 2,
     "noop_writes": 8,
@@ -93,6 +93,6 @@
       "stt": 0,
       "llm": 13
     },
-    "note": "Two replays on 2026-12-26 measured 355 reads including deletion checks and memory and task lookups that now fit within the deadline after #30268. Reads retain about 10% headroom. All 7 no-ops were v3 lease renewals at the same frozen clock instant. The original comparison with absorption off split F into its own card (323 reads, 85 writes, 13 LLM calls)."
+    "note": "Both 2027-01-01 replays used 405 reads, including 39 for generation disclosure, 12 other recording interval reads and 15 other card visibility reads. Keep the previous margin of 36 reads. Without absorption F splits into its own card."
   }
 }

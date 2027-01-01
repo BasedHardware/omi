@@ -1,6 +1,9 @@
 {
   "name": "late_receipt_sibling",
   "description": "Two recordings hold successive parts of one estimated-time WAL. The first card has already settled when the second transcript lands. Both parts keep their claims on one listed card.",
+  "account": {
+    "first_pairing_seen_at": -86400
+  },
   "origins": [
     {
       "id": "Pendant",
@@ -123,7 +126,7 @@
     }
   ],
   "budget": {
-    "reads": 518,
+    "reads": 637,
     "writes": 127,
     "deletes": 4,
     "noop_writes": 13,
@@ -131,6 +134,6 @@
       "stt": 0,
       "llm": 16
     },
-    "note": "Two replays on 2026-12-29 measured 516 reads with the early title and completed memory lookups at +1070s and +3760s. Compared with 488 before the early title, 15 more reads check card visibility and pairing, and 13 net reads cover the title work and additional checkpoint. Keep two reads of headroom."
+    "note": "Both 2027-01-01 replays used 635 reads, including 85 for generation disclosure, 26 other recording interval reads and 22 other card visibility reads. Keep the previous margin of 2 reads. First pairing predates the estimated WAL. Both the early name and joined Home card pass with untrusted capture times."
   }
 }

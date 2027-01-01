@@ -151,7 +151,7 @@
     }
   ],
   "budget": {
-    "reads": 449,
+    "reads": 511,
     "writes": 111,
     "deletes": 2,
     "noop_writes": 9,
@@ -159,6 +159,6 @@
       "stt": 1,
       "llm": 13
     },
-    "note": "Two replays on 2026-12-26 measured 408 reads. The memory allowance refills on the scenario clock, so lookups 1893 seconds after the first can finish even on a fast host. Keep about 10% headroom. All nine no-ops are v3 lease renewals while the clock is frozen."
+    "note": "Both 2027-01-01 replays used 470 reads, including 46 for generation disclosure, 6 other recording interval reads and 14 other card visibility reads. Keep the previous margin of 41 reads."
   }
 }

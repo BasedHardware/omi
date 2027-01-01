@@ -93,13 +93,17 @@ def queue_models(scenario: Scenario) -> dict[str, Any]:
     return {'queues': models, 'default': QueueModel()}
 
 
-def seed_account(uid: str, enabled: bool = True) -> str:
+def seed_account(client: Any, uid: str, scenario: Scenario) -> str:
     """The account document production always has (the reset removes it): sync on (or the scenario's
     ``account`` setting), through the product's own settings writer. The batch privacy fence refuses a
     missing account (``account_missing``)."""
     from database import users as users_db
 
+    enabled = scenario.account.private_cloud_sync_enabled
     users_db.set_user_private_cloud_sync_enabled(uid, enabled)
+    paired = scenario.account.first_pairing_seen_at
+    if paired is not None:
+        client.collection('users').document(uid).set({'first_pairing_seen_at': scenario.at(paired)}, merge=True)
     return 'private_cloud_sync_enabled' if enabled else 'private_cloud_sync_disabled'
 
 
@@ -335,7 +339,7 @@ async def run_scenario(
         }
         clock.set(start)
         reset_lab_state(env.firestore, env.redis, config.uid, redis_lease=redis_lease)
-        result['account'] = seed_account(config.uid, scenario.account.private_cloud_sync_enabled)
+        result['account'] = seed_account(env.firestore, config.uid, scenario)
         if speakers is not None:  # the enrolled gallery, through product writers (not counted)
             speakers.seed_gallery(config.uid, clock.now())
         seeded = seed_history(env.firestore, config.uid, scenario) if scenario.seed else None

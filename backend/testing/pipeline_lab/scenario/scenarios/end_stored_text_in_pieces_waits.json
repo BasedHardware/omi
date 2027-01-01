@@ -171,7 +171,7 @@
     }
   ],
   "budget": {
-    "reads": 448,
+    "reads": 531,
     "writes": 99,
     "deletes": 2,
     "noop_writes": 9,
@@ -179,6 +179,6 @@
       "stt": 0,
       "llm": 11
     },
-    "note": "Two replays on 2026-12-26 measured 407 reads. The memory allowance refills on the scenario clock, so lookups 40 seconds after the first can finish even on a fast host. Reads have about 10% headroom. Keeping the pending capture visible until its hold expires (#30017) raised sweeps from 0 to 5 and no-op writes from 7 to 9. All 9 are v3 lease renewals at the same frozen clock instant. The no-op cap is exact."
+    "note": "Both 2027-01-01 replays used 490 reads, including 35 for generation disclosure, 34 other recording interval reads and 11 other card visibility reads. Keep the previous margin of 41 reads. Keeping the pending capture visible (#30017) adds frozen-clock lease renewals. The no-op limit stays exact."
   }
 }
