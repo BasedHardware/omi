@@ -17,6 +17,7 @@ from database.firestore_read_scope import budget_firestore_rpc, request_read_bud
 from models.product_memory import MemoryItem
 from routers import review
 from utils import entity_pages as pages
+from utils.conversations import media_disclosure
 from utils.other.list_budget import OMI_LIST_TRUNCATED_HEADER as HEADER
 
 AT = datetime(2026, 12, 1, tzinfo=timezone.utc)
@@ -119,6 +120,22 @@ def test_ordinary_projection(harness, url):
     else:
         assert [ref['entity_id'] for ref in result.json()['entities']] == ['root', 'person:s']
         assert not db.points['knowledge_nodes', 'root']
+
+
+@pytest.mark.parametrize('url, check', [(CHIPS, 'whole'), (PAGE, 'whole_page')])
+def test_unreadable_card_withholds_projection(harness, monkeypatch, url, check):
+    http, _ = harness
+
+    def unreadable(*args, **kwargs):
+        if check == 'whole':
+            assert kwargs['raise_on_unavailable'] is True
+        raise media_disclosure.CardUnreadable
+
+    monkeypatch.setattr(pages.generation_disclosure, check, unreadable)
+    result = http.get(url)
+    assert result.status_code == 503
+    assert result.json() == {'detail': 'Conversation temporarily unavailable'}
+    assert result.headers['Retry-After'] == '2'
 
 
 @pytest.mark.parametrize('url, ceiling', [(PAGE, 1536), (CHIPS, 768)])
