@@ -45,6 +45,7 @@ def system(monkeypatch):
 
     # Exercise the public seams; replace only their external-effect leaves.
     monkeypatch.setattr(merge_conversations, '_delete_conversation_and_related_data', retract)
+    monkeypatch.setattr(merge_conversations, '_get_storage_client', MagicMock())
     monkeypatch.setattr(merge_conversations, '_copy_audio_chunks_for_merge', copy)
 
     def ingest(i):
