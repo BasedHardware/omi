@@ -239,6 +239,7 @@
     "Device Scan Empty",
     "Diagnostics Opened",
     "Disconnect Friend Clicked",
+    "Experiment Assignment Reconciled",
     "Export Tasks Banner Clicked",
     "Fact List Item Clicked",
     "Fact Page Create Fact Button Pressed",
@@ -1909,6 +1910,20 @@
    "est_events_per_day": 28814,
    "identified": true,
    "purpose": "debug"
+  },
+  "Experiment Assignment Reconciled": {
+   "est_events_per_day": 170,
+   "identified": true,
+   "purpose": "product",
+   "reader": [
+    "omi-workspace:bin/omi-exp-read"
+   ],
+   "note": "Existing profiles can incur identified billing even with person processing disabled. The public estimate is the daily group average.",
+   "waiver": {
+    "by": "David Zhang",
+    "date": "2026-12-31",
+    "reason": "Keep 100% of Experiment Assignment Reconciled for manual replays of persisted assignments so missing exposures do not exclude people from experiment results. The 2026-12-31 T3 approval for this event covers five manual runs per experiment and no scheduled runs. The volume in that approval divided by the 14-day outcome window is below the 2,500/day cutoff in measured.private_counts."
+   }
   },
   "Export Tasks Banner Clicked": {
    "est_events_per_day": 170,
