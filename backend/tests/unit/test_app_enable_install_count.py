@@ -113,10 +113,15 @@ def test_renewal_is_explicit_and_bound_to_current_access(monkeypatch, legacy):
         assert pending() is None
     app['legacy_access'] = ['capability:memories']
     app['capabilities'].add('chat')
+    app['external_integration'] = {'mcp_server_url': 'https://example.test/mcp'}
+    app['chat_tools'] = [
+        {'name': 'read', 'description': 'Read', 'endpoint': 'https://example.test/read'},
+        {'name': 'list', 'description': 'List', 'endpoint': 'https://example.test/mcp', 'is_mcp': True},
+    ]
     install()  # ordinary retries cannot widen a grant
     assert set(service.get_app_for_execution('app-1', 'user')['capabilities']) == {'memories'}
     headers = [(b'x-app-access-review', pending().encode())]
-    app['capabilities'].add('other')
+    app['chat_tools'][0]['endpoint'] = 'https://example.test/updated'
     with pytest.raises(apps.HTTPException) as error:
         install(headers)
     assert error.value.status_code == 409
@@ -124,6 +129,7 @@ def test_renewal_is_explicit_and_bound_to_current_access(monkeypatch, legacy):
     install(current)
     assert pending() is None
     assert set(service.get_app_for_execution('app-1', 'user')['capabilities']) == app['capabilities']
+    assert service.get_app_for_execution('app-1', 'user')['chat_tools'] == app['chat_tools']
     redis_db.disable_app('user', 'app-1')
     assert not redis_db.get_app_grants('user', ['app-1'])
     with pytest.raises(apps.HTTPException):
@@ -175,3 +181,59 @@ def test_personas_onboarding_respects_access_review(monkeypatch):
     headers = {**requests[0]['headers'], 'X-App-Access-Review': details.headers['X-App-Access-Review']}
     assert client.request(**dict(requests[0], headers=headers)).status_code == 200
     assert set(service.get_app_for_execution(key, 'user')['capabilities']) == {'memories', 'chat'}
+
+
+@pytest.mark.parametrize('initial', [False, True])
+def test_legacy_tool_snapshot_and_renewal(monkeypatch, initial):
+    from io import StringIO
+
+    from scripts.snapshot_chat_tool_grants import SNAPSHOT, apply_snapshot, capture
+    from utils import apps as service
+
+    fake = fakeredis.FakeRedis()
+    monkeypatch.setattr(redis_db, 'r', fake)
+    tool = {'name': 'read', 'description': 'Read', 'endpoint': 'https://example.test/read'}
+    app = dict(_public_app(), chat_tools=[tool] if initial else [])
+    monkeypatch.setattr(service, 'get_available_app_by_id', lambda *a, **kw: app.copy())
+    monkeypatch.setattr(apps, 'get_available_app_by_id', lambda *a, **kw: app.copy())
+    monkeypatch.setattr(apps, 'get_available_app_by_id_with_reviews', lambda *a: dict(app, enabled=True))
+    monkeypatch.setattr(apps, 'get_is_user_paid_app', lambda *a: False)
+    monkeypatch.setattr(apps, 'is_tester', lambda uid: False)
+    monkeypatch.setattr(apps, 'record_product_event', lambda *a, **kw: None)
+    redis_db.enable_app('user', 'app-1', access={'capability:memories'})
+    redis_db.enable_app('empty', 'app-1', access=set())
+    fake.sadd('users:missing:enabled_plugins', 'app-1')
+    snapshot = StringIO()
+    counts = capture(fake, lambda *a: app, snapshot)
+    assert counts['with_tools' if initial else 'zero_tools'] == 1
+    if initial:
+        assert counts['empty_with_tools'] == counts['missing_with_tools'] == 1
+
+    def replay():
+        apply_snapshot(fake, StringIO(snapshot.getvalue()))
+
+    added = dict(tool, name='added')
+    app['chat_tools'].append(added)
+    replay()
+    replay()
+    assert SNAPSHOT in redis_db.get_app_grants('user', ['app-1'])['app-1']
+    assert not redis_db.get_app_grants('missing', ['app-1'])
+    assert redis_db.get_app_grants('empty', ['app-1']) == {'app-1': set()}
+    assert service.get_app_for_execution('app-1', 'user')['chat_tools'] == ([tool] if initial else [])
+    assert not capture(fake, lambda *a: app, StringIO())['with_tools']
+    if initial:
+        app['chat_tools'].remove(added)
+        response = apps.Response()
+        apps.get_app_details('app-1', uid='user', response=response)
+        assert 'X-App-Access-Review' not in response.headers
+        tool['endpoint'] += '/changed'
+        assert not service.get_app_for_execution('app-1', 'user')['chat_tools']
+
+    response = apps.Response()
+    apps.get_app_details('app-1', uid='user', response=response)
+    review = response.headers['X-App-Access-Review'].encode()
+    request = Request({'type': 'http', 'headers': [(b'x-app-access-review', review)]})
+    asyncio.run(apps.enable_app_endpoint('app-1', request, uid='user'))
+    with pytest.raises(RuntimeError, match='changed installs'):
+        replay()
+    assert service.get_app_for_execution('app-1', 'user')['chat_tools'] == app['chat_tools']

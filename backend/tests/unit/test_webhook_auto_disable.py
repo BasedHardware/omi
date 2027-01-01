@@ -1350,6 +1350,8 @@ class TestLoadAppToolsSkipsDisabled:
 
     def test_non_disabled_app_loaded(self):
         """load_app_tools should load tools from non-disabled apps."""
+        from models.app_access import requested_access
+
         _app_tools = _load_app_tools_module()
 
         app_data = {
@@ -1372,6 +1374,7 @@ class TestLoadAppToolsSkipsDisabled:
             patch("utils.apps.account_deletion_blocks_user_work", return_value=False),
             patch.object(_app_tools, "get_enabled_apps", return_value=["app-1"]),
             patch.object(_app_tools, "get_app_by_id_db", return_value=app_data),
+            patch.object(_app_tools, "get_app_grants", return_value={"app-1": requested_access(app_data)}),
         ):
             tools = _app_tools.load_app_tools("uid-1")
         assert len(tools) == 1
