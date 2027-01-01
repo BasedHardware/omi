@@ -11,6 +11,7 @@ from starlette.responses import JSONResponse
 
 from database import conversations_v3 as store, conversations_v3_leases as leases, early_name_budget
 from database.conversation_effect_fence import ConversationEffectSourceChanged
+from database.conversation_markers import ConversationMarkersUnavailable
 from database.conversation_revisions import SyncConversationPersistenceFenced
 from database.conversations_v3_fence import ProcessingPersistenceFenced
 from database.firestore_write_probe import count_delivery_writes
@@ -296,7 +297,10 @@ async def _reconcile(body: ReconcileRequest, request: Request, _retry: int, seen
         if is_firestore_transient(error):
             seen['outcome'] = 'retry'
             return _refuse(seen, RetryReason.DEPENDENCY_WARMING)
-        if os.getenv('CONVERSATIONS_V3_RECONCILE_RETRY_RESPONSE', 'on').strip().lower() != 'off':
+        if service.reconcile_retry_response_enabled():
+            if isinstance(error, ConversationMarkersUnavailable):
+                seen['outcome'] = 'retry'
+                return _refuse(seen, RetryReason.DEPENDENCY_WARMING)
             retry_class = exhausted_transaction_retry_class(error)
             reason = RetryReason.DEPENDENCY_WARMING
             if isinstance(error, ProcessingPersistenceFenced):
@@ -337,6 +341,10 @@ async def extract_memory(body: MemoryRequest, request: Request, _retry: int = De
             outcome = await memory.run_task(body.uid, body.cid)
     except pass_budget.PassBudgetSpent:
         return retry_response(RetryReason.POLICY_DEFER)
+    except ConversationMarkersUnavailable:
+        if not service.reconcile_retry_response_enabled():
+            raise
+        return retry_response(RetryReason.DEPENDENCY_WARMING)
     except _SOURCE_FENCES:
         metrics.safe_metric(lambda: metrics.RACES.labels('processing_source_changed').inc())
         return retry_response(RetryReason.PERSISTENCE_FENCED)

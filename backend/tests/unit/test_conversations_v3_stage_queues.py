@@ -1264,7 +1264,10 @@ async def test_memory_route_rechecks_deletion_after_a_claim(monkeypatch, stage, 
 
 
 @pytest.mark.asyncio
-async def test_memory_route_retries_revision_change_after_claim(monkeypatch, stage, request_, caplog):
+@pytest.mark.parametrize('missing,reason', [(False, 'persistence_fenced'), (True, 'dependency_warming')])
+async def test_memory_route_retries_changed_or_missing_card_after_claim(
+    monkeypatch, stage, request_, caplog, missing, reason
+):
     stage.rows[C] = derived(
         **writers.memory_patch('h1'),
         created_at=AT,
@@ -1276,6 +1279,8 @@ async def test_memory_route_retries_revision_change_after_claim(monkeypatch, sta
     def generation_page(uid, cid, evidence, fields, client):
         assert evidence['sync_content_revision'] == 1
         assert stage.rows[C]['v3_memory_claim_until'] is not None
+        if missing:
+            return None, {}
         stage.rows[C]['sync_content_revision'] = 2
         return stage.rows[C], {}
 
@@ -1288,8 +1293,9 @@ async def test_memory_route_retries_revision_change_after_claim(monkeypatch, sta
     response = await route.extract_memory(route.MemoryRequest(uid=UID), request_, _retry=0)
 
     assert response.status_code == 409
-    assert json.loads(response.body) == {'status': 'retry', 'reason': 'persistence_fenced'}
+    assert json.loads(response.body) == {'status': 'retry', 'reason': reason}
     extract.assert_not_called()
+    assert stage.rows[C]['v3_memory_attempts'] == 1
     assert stage.rows[C]['v3_memory_pending'] is True
     assert stage.rows[C]['v3_memory_claim_until'] is None
     assert UID not in stage.locks
@@ -1657,8 +1663,62 @@ async def test_summary_budget_yield_refunds_the_attempt_and_the_next_delivery_se
 
 
 @pytest.mark.asyncio
-async def test_an_unreadable_deletion_marker_costs_the_summary_no_attempt(monkeypatch, request_, strict):
+async def test_unavailable_markers_exhaust_the_summary_budget_in_the_drain(monkeypatch, request_, strict, caplog):
     off(monkeypatch)
+    row = owed_row()
+    key = ('users', UID, 'conversations', row['id'])
+    strict.rows[key] = row.copy()
+    delivered = MagicMock()
+    monkeypatch.setattr(route.wake_attribution, 'delivered', delivered)
+    monkeypatch.setattr(service, 'pending_processing', lambda uid: [strict.rows[key]])
+    monkeypatch.setattr(live_tail, 'for_conversation', lambda *_: ('', None, None))
+    monkeypatch.setattr(created, 'deliver', AsyncMock())
+    notes = MagicMock(side_effect=ConversationMarkersUnavailable('down'))
+    monkeypatch.setattr(processor, 'process_conversation', notes)
+
+    async def reconcile(uid, *, background):
+        await service.drain_processing(uid)
+        return 'committed'
+
+    monkeypatch.setattr(service, 'reconcile', reconcile)
+    body = route.ReconcileRequest(uid=UID)
+    for delivery in range(2):
+        response = await route.reconcile(body, request_, _retry=delivery)
+        assert response.status_code == 409
+        assert json.loads(response.body) == {'status': 'retry', 'reason': 'dependency_warming'}
+        assert delivered.call_args.args[1] == 'retry'
+        assert strict.rows[key]['v3_process_attempts'] == delivery + 1
+        assert strict.rows[key]['v3_process_pending']
+
+    assert await route.reconcile(body, request_, _retry=2) == {'outcome': 'committed'}
+    assert notes.call_count == 2
+    assert not strict.rows[key]['v3_process_pending']
+    assert strict.rows[key]['v3_process_failure_reason'] == 'attempts_exhausted'
+    assert strict.rows[key]['summary_retryable']
+    assert strict.rows[key]['transcript_segments'] == row['transcript_segments']
+    assert not any(record.exc_info for record in caplog.records)
+
+
+@pytest.mark.asyncio
+async def test_unavailable_markers_leave_backfill_to_its_own_retry_budget(monkeypatch, request_, strict):
+    off(monkeypatch)
+    row = owed_row(backfilled=True, v3_backfill_process_pending=True, v3_process_attempts=1)
+    key = ('users', UID, 'conversations', row['id'])
+    strict.rows[key] = row
+    monkeypatch.setattr(live_tail, 'for_conversation', lambda *_: ('', None, None))
+    monkeypatch.setattr(processor, 'process_conversation', MagicMock(side_effect=ConversationMarkersUnavailable()))
+    body = route.ReconcileRequest(uid=UID, stage='summary', cid=row['id'])
+    response = await route.reconcile(body, request_, _retry=0)
+    assert response.status_code == 409
+    assert not strict.rows[key]['v3_process_pending']
+    assert strict.rows[key]['v3_backfill_process_pending']
+    assert strict.rows[key]['v3_process_attempts'] == 1
+
+
+@pytest.mark.asyncio
+async def test_retry_response_off_restores_marker_propagation_and_refund(monkeypatch, request_, strict):
+    off(monkeypatch)
+    monkeypatch.setenv('CONVERSATIONS_V3_RECONCILE_RETRY_RESPONSE', 'off')
     row = owed_row()
     key = ('users', UID, 'conversations', row['id'])
     strict.rows[key] = {**row, 'v3_process_attempts': 1, 'v3_process_fingerprint': writers.processing_hash(row)}

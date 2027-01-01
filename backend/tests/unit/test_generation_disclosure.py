@@ -185,7 +185,7 @@ def test_revision_change_is_a_sync_fence(monkeypatch):
         generation_disclosure.current('owner', item, check_marker=False)
 
 
-def assert_reconcile_fenced(monkeypatch, caplog, run):
+def assert_reconcile_fenced(monkeypatch, caplog, run, reason='persistence_fenced'):
     async def reconcile(uid, *, background):
         run(uid)
         pytest.fail('processing continued after the disclosure fence')
@@ -199,8 +199,8 @@ def assert_reconcile_fenced(monkeypatch, caplog, run):
     with TestClient(app) as client:
         response = client.post('/v1/conversations-v3/reconcile', json={'uid': 'owner'})
     assert response.status_code == 409
-    assert response.json() == {'status': 'retry', 'reason': 'persistence_fenced'}
-    assert races._value.get() == before + 1
+    assert response.json() == {'status': 'retry', 'reason': reason}
+    assert races._value.get() == before + (reason == 'persistence_fenced')
     assert not any(record.exc_info for record in caplog.records)
 
 
@@ -232,7 +232,11 @@ def test_reconcile_fences_memory_at_l1_dispatch(monkeypatch, caplog, change):
     store.assert_not_called()
 
 
-def test_reconcile_fences_revision_change_at_summary_dispatch(monkeypatch, caplog):
+@pytest.mark.parametrize(
+    'change,reason',
+    [({'sync_content_revision': 2}, 'persistence_fenced'), ({'v3_audio_purge_pending': True}, 'dependency_warming')],
+)
+def test_reconcile_fences_changed_speech_at_summary_dispatch(monkeypatch, caplog, change, reason):
     current = row(sync_content_revision=1)
     item = Conversation(**current)
     model, persist = Mock(), Mock()
@@ -246,12 +250,12 @@ def test_reconcile_fences_revision_change_at_summary_dispatch(monkeypatch, caplo
     monkeypatch.setattr(processing.lifecycle_service, 'persist_processed_conversation', persist)
 
     def structured(*args, revision_checkpoint, **kwargs):
-        current['sync_content_revision'] += 1
+        current.update(change)
         revision_checkpoint('pre_notes')
         return model()
 
     monkeypatch.setattr(processing, '_get_structured', structured)
-    assert_reconcile_fenced(monkeypatch, caplog, lambda uid: processing.process_conversation(uid, 'en', item))
+    assert_reconcile_fenced(monkeypatch, caplog, lambda uid: processing.process_conversation(uid, 'en', item), reason)
     model.assert_not_called()
     persist.assert_not_called()
 

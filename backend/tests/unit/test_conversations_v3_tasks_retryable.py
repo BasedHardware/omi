@@ -29,6 +29,7 @@ from fastapi import HTTPException, Request  # noqa: E402
 from google.api_core.exceptions import Aborted, InvalidArgument  # noqa: E402
 
 from database.conversation_effect_fence import AccountUnavailable  # noqa: E402
+from database.conversation_markers import PartialMarkerCheck  # noqa: E402
 from database.conversations_v3_fence import ProcessingPersistenceFenced  # noqa: E402
 from database.firestore_transaction_retry import FirestoreContentionExhausted  # noqa: E402
 from routers import conversations_v3_tasks as route  # noqa: E402
@@ -133,6 +134,24 @@ async def test_reconcile_route_answers_provider_5xx_as_task_retry(monkeypatch, r
 
     assert_task_retry(response, 'dependency_warming')
     assert request_log_trace_id() == '-'
+
+
+@pytest.mark.asyncio
+async def test_partial_marker_checks_retry_on_both_task_routes(monkeypatch, reconcile_request, caplog):
+    monkeypatch.setattr(service, 'run_summary_task', AsyncMock(side_effect=PartialMarkerCheck(set(), set())))
+    monkeypatch.setattr(route.memory, 'run_task', AsyncMock(side_effect=PartialMarkerCheck(set(), set())))
+    summary = route.ReconcileRequest(uid='u', cid='c', stage='summary')
+    memory = route.MemoryRequest(uid='u')
+
+    assert_task_retry(await route.reconcile(summary, reconcile_request, _retry=0), 'dependency_warming')
+    assert_task_retry(await route.extract_memory(memory, reconcile_request, _retry=0), 'dependency_warming')
+    assert not any(record.exc_info for record in caplog.records)
+
+    monkeypatch.setenv('CONVERSATIONS_V3_RECONCILE_RETRY_RESPONSE', 'off')
+    with pytest.raises(PartialMarkerCheck):
+        await route.reconcile(summary, reconcile_request, _retry=1)
+    with pytest.raises(PartialMarkerCheck):
+        await route.extract_memory(memory, reconcile_request, _retry=1)
 
 
 @pytest.mark.asyncio
