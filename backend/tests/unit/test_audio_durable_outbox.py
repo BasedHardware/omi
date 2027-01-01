@@ -2430,7 +2430,10 @@ async def test_gate_after_reservation_retries_same_pcm_before_ack(remote, monkey
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     'message, attempts',
-    [('external data write blocked by account deletion', 1), ('external data write blocked by destructive operation', 2)],
+    [
+        ('external data write blocked by account deletion', 1),
+        ('external data write blocked by destructive operation', 2),
+    ],
 )
 async def test_pusher_gate_still_closed_keeps_fence_without_ack(inline_session, monkeypatch, caplog, message, attempts):
     client, path, barrier, projected = inline_session
