@@ -63,12 +63,18 @@ def test_stale_index_fields_never_enter_results(stored, monkeypatch):
     assert 'Keep this line' in str(page) and 'old' not in str(page) and 'invoice' not in str(page)
 
 
-@pytest.mark.parametrize('action', ['summary', 'metadata', 'chunks', 'replaced'])
-def test_vector_writes_use_only_current_whole_speech(stored, monkeypatch, action):
+@pytest.fixture
+def vector_index(monkeypatch):
     index = MagicMock()
     monkeypatch.setattr(vector_db, 'index', index)
     monkeypatch.setattr(vector_db, 'external_write_fence', lambda *a, **k: nullcontext())
     monkeypatch.setattr(vector_db, 'owner_index', lambda *a, **k: index)
+    return index
+
+
+@pytest.mark.parametrize('action', ['summary', 'metadata', 'chunks', 'replaced'])
+def test_vector_writes_use_only_current_whole_speech(stored, monkeypatch, action, vector_index):
+    index = vector_index
     embed = Mock(return_value=[[0.5]])
     monkeypatch.setattr(vector_db, 'embeddings', Mock(embed_documents=embed))
     if action == 'replaced':
@@ -89,13 +95,12 @@ def test_vector_writes_use_only_current_whole_speech(stored, monkeypatch, action
     index.update.assert_not_called()
 
 
-def test_ordinary_chat_does_not_probe_sources(stored, monkeypatch):
+def test_ordinary_chat_does_not_probe_sources(stored):
     stored.pop('deleted_spans')
-    client = MagicMock()
-    monkeypatch.setattr(media_disclosure, 'get_firestore_client', lambda: client)
+    client = media_disclosure.get_firestore_client()
     text = transcript_search.search_saved_transcripts_text('owner', 'invoice', conversation_id='c000')
     assert 'invoice' in text
-    assert not client.mock_calls
+    assert isinstance(client, MagicMock) and not client.mock_calls
 
 
 def test_summary_vector_hit_rechecks_current_lines(stored, monkeypatch):
@@ -109,3 +114,35 @@ def test_summary_vector_hit_rechecks_current_lines(stored, monkeypatch):
     )
     assert 'Keep this line' in result and sources
     assert 'invoice' not in str((result, sources)) and 'Weekly sync' not in str((result, sources))
+
+
+def test_untrusted_page_reuses_anchor_and_reports_outages(monkeypatch):
+    from google.api_core.exceptions import ServiceUnavailable
+    from database.conversation_markers import ConversationMarkersUnavailable
+    from utils.conversations import search_disclosure
+
+    rows = [row(i, capture_time_trust='untrusted') for i in range(5)]
+    anchor = Mock(return_value=None)
+    monkeypatch.setattr(media_disclosure.pairing, 'resolve_pairing_anchor', anchor)
+    search_disclosure.cards('owner', rows)
+    anchor.assert_called_once()
+    anchor.side_effect = ServiceUnavailable('offline')
+    with pytest.raises(ConversationMarkersUnavailable):
+        search_disclosure.cards('owner', rows)
+
+
+def test_plan_lock_keeps_vector_until_removal(stored, vector_index):
+    index = vector_index
+    purge = index.delete
+    stored['is_locked'] = True
+    cut = stored.pop('deleted_spans')
+    assert vector_db.upsert_vector2('owner', 'c000', [0.5], {})
+    index.upsert.assert_called_once()
+    purge.assert_not_called()
+    for field, value in [('deleted_spans', cut), ('send_blocked_spans', cut), ('deleted', True)]:
+        stored[field] = value
+        assert not vector_db.upsert_vector2('owner', 'c000', [0.5], {})
+        purge.assert_called_once_with(ids=['owner-c000'], namespace='ns1')
+        purge.reset_mock()
+        stored.pop(field)
+    index.upsert.assert_called_once()

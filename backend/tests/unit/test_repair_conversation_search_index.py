@@ -782,3 +782,19 @@ def test_missing_search_latency_is_idle_only_without_search_calls(monkeypatch, c
 def test_index_client_makes_one_attempt():
     client = repair.build_typesense_client(5.0)
     assert (client.config.num_retries, client.config.retry_interval_seconds) == (0, 0)
+
+
+def test_inline_encoded_replay_stays_within_three_reads(tmp_path):
+    from database import conversations
+
+    items = make_items(1, phase=2)
+    row = conversations.encode_conversation_for_write(
+        'user-a',
+        dict(LIVE, id='conv-0', transcript_segments=[dict(text='Hello', start=0, end=1)]),
+        'standard',
+        allow_offload=False,
+    )
+    assert row['transcript_segments_compressed']
+    firestore = source(items, row)
+    result = run(items, firestore, Typesense(), tmp_path)
+    assert (result.upserted, result.errors, result.firestore_reads) == (1, 0, 3)

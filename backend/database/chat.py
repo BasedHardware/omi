@@ -436,8 +436,8 @@ def get_app_messages(
         if len(documents) < batch_limit:
             break
 
-    if for_model and not include_conversations:
-        return model_messages(uid, messages, client=db)
+    if for_model:
+        return model_messages(uid, messages, client=db, attach=include_conversations)
     filter_chat_sources(uid, messages, client=db, attach=include_conversations)
     return messages
 
@@ -530,9 +530,10 @@ def get_messages(
     # Reaching the scan ceiling without the lookahead does not establish end of history.
     if budget is not None and scanned >= scan_budget and len(messages) < limit:
         raise ListReadBudgetExhausted('documents')
-    if for_model and not include_conversations:
-        return model_messages(uid, messages, client=db, budget=budget)
-    filter_chat_sources(uid, messages, client=db, budget=budget, attach=include_conversations)
+    if for_model:
+        messages = model_messages(uid, messages, client=db, budget=budget, attach=include_conversations)
+    else:
+        filter_chat_sources(uid, messages, client=db, budget=budget, attach=include_conversations)
     if not include_conversations:
         return messages
 

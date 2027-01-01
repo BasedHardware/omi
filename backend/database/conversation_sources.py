@@ -135,14 +135,16 @@ def deletions_carried_out(uid: str, ids: set[str], *, client=None) -> set[str]:
     return deleted
 
 
-def _tool_call_ids(row):
+def _tool_call_ids(row, *, explicit_only=False):
     """Ids a Mac tool call mentions. Some belong to a memory or a task."""
     for container in _block_containers(row):
         for block in container['content_blocks']:
             if _field(block, 'type') == 'toolCall':
                 for text in (_field(block, 'inputDetails'), _field(block, 'output')):
                     if isinstance(text, str):
-                        yield from (named or bare for named, bare in _TOOL_IDS.findall(text))
+                        yield from (
+                            named or bare for named, bare in _TOOL_IDS.findall(text) if named or not explicit_only
+                        )
 
 
 def memory_conversation_ids(row):
@@ -272,7 +274,7 @@ def _source_removed(uid: str, named: set[str], mentioned: set[str], *, client) -
             elif doc.exists:
                 snapshots.append(doc)
         if snapshots:
-            views, reduced = _project_snapshots(uid, snapshots, client, None)
+            views, reduced = _project_snapshots(uid, snapshots, client, None, public=True)
             if reduced or len(views) != len(snapshots):
                 return True
         required |= merged_into
@@ -280,7 +282,7 @@ def _source_removed(uid: str, named: set[str], mentioned: set[str], *, client) -
     return False
 
 
-def _chat_views(uid, ids, client, budget):
+def _chat_views(uid, ids, client, budget, *, absent=None, owner_history=False):
     if not ids:
         return {}, set()
     refs = client.collection('users').document(uid).collection('conversations')
@@ -290,17 +292,34 @@ def _chat_views(uid, ids, client, budget):
         if budget
         else client.get_all(references, retry=FIRESTORE_NO_RETRY, timeout=BATCH_READ_SECONDS)
     )
-    return _project_snapshots(uid, docs, client, budget)
+    return _project_snapshots(uid, docs, client, budget, absent=absent, owner_history=owner_history)
 
 
-def _project_snapshots(uid, docs, client, budget):
+def _project_snapshots(uid, docs, client, budget, *, absent=None, owner_history=False, public=False):
     search_disclosure = import_module('utils.conversations.search_disclosure')
     rows = []
+    placeholders = {}
+    anchors = {}
     for doc in docs:
         if not doc.exists:
+            if absent is not None:
+                absent.add(doc.id)
             continue
         raw = search_disclosure.conversations.document_data_with_revision(doc)
-        if not raw or raw.get('is_locked') or raw.get('recording'):
+        if not raw:
+            continue
+        if raw.get('is_locked') or raw.get('recording'):
+            if owner_history and search_disclosure.media_disclosure.is_visible(
+                uid, doc.id, raw, marked=False, anchors=anchors
+            ):
+                placeholders[doc.id] = dict(
+                    id=doc.id,
+                    is_locked=bool(raw.get('is_locked')),
+                    recording=bool(raw.get('recording')),
+                    created_at=raw.get('created_at'),
+                    structured={'title': '', 'emoji': '', 'overview': ''},
+                    transcript_segments=[],
+                )
             continue
         raw['id'] = doc.id
         row = search_disclosure.conversations.prepare_conversation_for_read(
@@ -308,21 +327,31 @@ def _project_snapshots(uid, docs, client, budget):
         )
         if row:
             rows.append(row)
-    views = {row['id']: row for row in search_disclosure.cards(uid, rows, budget=budget, firestore_client=client)}
-    return views, {
+    if public:
+        projected = search_disclosure.media_disclosure.visible_cards(
+            uid, rows, owner=False, for_search=True, firestore_client=client
+        )
+    else:
+        projected = search_disclosure.cards(uid, rows, budget=budget, firestore_client=client)
+    views = {row['id']: row for row in projected}
+    return {**views, **placeholders}, set(placeholders) | {
         key for key, view in views.items() if isinstance(view, search_disclosure.media_disclosure.IntervalView)
     }
 
 
-def linked_conversations(row):
+def linked_conversations(row, *, explicit_only=False):
     return {
         key
-        for key in (*memory_conversation_ids(row), *_public_sources(row), *_tool_call_ids(row))
+        for key in (
+            *memory_conversation_ids(row),
+            *_public_sources(row),
+            *_tool_call_ids(row, explicit_only=explicit_only),
+        )
         if isinstance(key, str) and key
     }
 
 
-def model_messages(uid, messages, *, client=None, budget=None):
+def model_messages(uid, messages, *, client=None, budget=None, attach=False):
     """Do not reuse an earlier answer as model evidence after its source changed visibility."""
     links = [linked_conversations(msg) for msg in messages]
     ids = set().union(*links)
@@ -332,11 +361,20 @@ def model_messages(uid, messages, *, client=None, budget=None):
         client = _client.get_firestore_client()
     valid = {key for key in ids if names_a_document(key)}
     removed = deleted_ids(uid, valid, client=client, budget=budget)
-    views, reduced = _chat_views(uid, valid - removed, client, budget)
+    absent: set[str] = set()
+    views, reduced = _chat_views(uid, valid - removed, client, budget, absent=absent)
     whole = views.keys() - reduced
-    visible = [msg for msg, refs in zip(messages, links) if refs <= whole]
+    # Only an explicit missing snapshot with no marker clears a bare tool UUID.
+    # An omitted response or a withheld conversation must still block reuse.
+    visible = [
+        msg
+        for msg, refs in zip(messages, links)
+        if refs <= whole or (refs <= whole | absent and linked_conversations(msg, explicit_only=True) <= whole)
+    ]
     for msg in visible:
-        if 'memories' in msg:
+        if attach:
+            msg['memories'] = [views[key] for key in msg.get('memories_id') or () if key in views]
+        elif 'memories' in msg:
             msg['memories'] = [views[key] for item in msg['memories'] or () if (key := _field(item, 'id')) in views]
     return visible
 
@@ -360,7 +398,7 @@ def filter_chat_sources(
         msg.get('memories') or msg.get('evidence') or any(_block_containers(msg)) for msg in messages
     )
     verify = ids - removed if embedded and not public else set()
-    views, reduced = _chat_views(uid, verify, client, budget)
+    views, reduced = _chat_views(uid, verify, client, budget, owner_history=True)
     if not public:
         # Cached quotations and summaries have no line provenance. A reduced
         # card can supply a fresh attachment but never validate an old excerpt.

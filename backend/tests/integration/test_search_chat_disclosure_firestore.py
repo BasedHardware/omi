@@ -55,7 +55,9 @@ def test_literal_scan(world, field, owner):
     assert 'line 0' not in str(entry.conversation) and 'Stale' not in str(entry.conversation)
 
 
-@pytest.mark.parametrize('change', ['deleted_spans', 'send_blocked_spans', 'deleted', 'v3_audio_erased', 'is_locked'])
+@pytest.mark.parametrize(
+    'change', ['deleted_spans', 'send_blocked_spans', 'deleted', 'v3_audio_erased', 'v3_audio_purge_pending']
+)
 def test_source_revocation(world, change):
     save(world, v3_derived=True, v3_recording_ids=['source'])
     source = recording('source', DAY, 2, claims=[span(8, 14, 'note')], v3_pending=False)

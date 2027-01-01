@@ -85,25 +85,39 @@ def read_transcript_search_page(
     rows: list[TranscriptScanRow] = []
     ordinary_limit = budget.max_documents
     first_cursor = None
+    recordings = {}
     exhausted = False
     batch: list[TranscriptScanRow] = []
     try:
         while len(rows) < TRANSCRIPT_PAGE_SIZE:
             # Let the first card use the whole allowance, including any merged recordings.
-            size = min(4 if rows else 1, TRANSCRIPT_PAGE_SIZE - len(rows), budget.remaining_documents)
+            size = min(TRANSCRIPT_PAGE_SIZE - len(rows), budget.remaining_documents // 2) if rows else 1
             if not size:
                 raise ListReadBudgetExhausted('documents')
             batch = []
             # Charge the whole query, even if a later manifest needs its own page.
             docs = budgeted_stream_list(ref.limit(size), budget)
-            for doc in docs:
-                raw = document_data_with_revision(doc) or {}
+            snapshots = [(doc, document_data_with_revision(doc) or {}) for doc in docs]
+            # Source rows in this query only owe their markers. Unlisted ones
+            # still need both reads. Keep a payable prefix of the larger batch.
+            for doc, raw in snapshots:
+                if raw.get('recording') is True:
+                    recordings[doc.id] = {**raw, 'updated_at': getattr(doc, 'update_time', None)}
+            sources: set[str] = set()
+            markers = 0
+            for doc, raw in snapshots:
                 token = encode_cursor(raw['created_at'], doc.id, scope)
                 if first_cursor is None:
                     first_cursor = token
                 conversation = None
                 unreadable = False
                 if is_visible_conversation(raw) and not raw.get('is_locked') and not raw.get('processing_deferred'):
+                    ids = raw.get('v3_recording_ids')
+                    if isinstance(ids, list):
+                        sources.update(rid for rid in ids if isinstance(rid, str))
+                    markers += 1
+                    if batch and markers + len(sources) + len(sources - recordings.keys()) > budget.remaining_documents:
+                        break
                     try:
                         segments = raw.get('transcript_segments')
                         if transcript_multipart.is_multipart(segments):
@@ -131,11 +145,24 @@ def read_transcript_search_page(
                 bookmark = BookmarkDict({'created_at': raw['created_at'], '__name__': doc.id})
             # Both callers are owners. Only advance past a batch after checking all its sources.
             candidates = [entry.conversation for entry in batch if entry.conversation]
-            visible = search_disclosure.cards(uid, candidates, budget=budget, firestore_client=client, checked=False)
+            incomplete: set[str] = set()
+            visible = search_disclosure.cards(
+                uid,
+                candidates,
+                budget=budget,
+                firestore_client=client,
+                checked=False,
+                listed_sources=recordings or None,
+                unreadable=incomplete,
+            )
             budget.check()
             cards = {row['id']: row for row in visible}
             rows.extend(
-                TranscriptScanRow(cards.get((entry.conversation or {}).get('id')), entry.cursor, entry.unreadable)
+                TranscriptScanRow(
+                    cards.get((entry.conversation or {}).get('id')),
+                    entry.cursor,
+                    entry.unreadable or (entry.conversation or {}).get('id') in incomplete,
+                )
                 for entry in batch
             )
             if budget.docs_scanned < ordinary_limit:

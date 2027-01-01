@@ -28,6 +28,8 @@ def cards(
     budget: ListReadBudget | None = None,
     firestore_client: Any = None,
     checked: bool = True,
+    listed_sources: dict | None = None,
+    unreadable: set[str] | None = None,
 ) -> list[dict[str, Any]]:
     """Project decoded owner rows. List and by-id stores already checked the card markers."""
     if not rows:
@@ -40,10 +42,11 @@ def cards(
             or media_disclosure.has_ranges(r)
             for r in rows
         ):
+            anchors = {}
             return [
                 view
                 for row in rows
-                if media_disclosure.is_visible(uid, row.get('id'), row, marked=False)
+                if media_disclosure.is_visible(uid, row.get('id'), row, marked=False, anchors=anchors)
                 and (view := single(uid, row, budget=budget)) is not None
             ]
         views = media_disclosure.visible_cards(
@@ -54,10 +57,14 @@ def cards(
             budget=budget,
             for_search=True,
             firestore_client=firestore_client,
+            unreadable=unreadable,
+            listed_sources=listed_sources,
             checked_markers={r['id']: False for r in rows} if checked else None,
         )
+        if unreadable and not views and checked:
+            raise media_disclosure.CardUnreadable
         return [evidence(view) for view in views]
-    except media_disclosure.CardUnreadable as exc:
+    except (media_disclosure.CardUnreadable, *media_disclosure.READ_ERRORS) as exc:
         raise ConversationMarkersUnavailable('Conversation visibility unavailable') from exc
 
 
@@ -68,9 +75,9 @@ def single(uid, row, *, budget=None):
     return evidence(card.view)
 
 
-def whole(uid, cid, row, *, firestore_client=None):
+def whole(uid, cid, row, *, firestore_client=None, allow_locked=False):
     """Writers must never build a derivative from a reduced or uncertain view."""
-    if not row or row.get('recording') or row.get('is_locked') or row.get('processing_deferred'):
+    if not row or row.get('recording') or (row.get('is_locked') and not allow_locked) or row.get('processing_deferred'):
         return False
     if not media_disclosure.is_visible(uid, cid, row, marked=False):
         return False
@@ -80,15 +87,15 @@ def whole(uid, cid, row, *, firestore_client=None):
     return card.view is row and not card.cut and not card.holds_deleted and not card.releasing
 
 
-def whole_snapshot(uid, cid, data, snapshot, client):
+def whole_snapshot(uid, cid, data, snapshot, client, *, allow_locked=False):
     """Verify stored speech without substituting an empty transcript on a decode failure."""
     row = SnapshotRow({**data, 'id': cid}, snapshot)
     row['transcript_segments'] = conversations.decode_transcript_segments_verified(
         uid, data.get('transcript_segments', []), bool(data.get('transcript_segments_compressed'))
     )
-    return whole(uid, cid, row, firestore_client=client)
+    return whole(uid, cid, row, firestore_client=client, allow_locked=allow_locked)
 
 
 def vector_source(uid, cid):
     rows = conversations.get_conversations_by_id_without_photos(uid, [cid], include_discarded=True)
-    return rows[0] if rows and whole(uid, cid, rows[0]) else None
+    return rows[0] if rows and whole(uid, cid, rows[0], allow_locked=True) else None

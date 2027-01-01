@@ -380,7 +380,7 @@ def _fetch_index_projection(
     marker = client.collection('users').document(uid).collection('deleted_conversations').document(conversation_id)
     if marker.get(field_paths=['id']).exists:
         return None
-    if not search_disclosure.whole_snapshot(uid, conversation_id, data, snapshot, client):
+    if not search_disclosure.whole_snapshot(uid, conversation_id, data, snapshot, client, allow_locked=True):
         return None
     return data
 

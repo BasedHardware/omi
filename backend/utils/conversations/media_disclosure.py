@@ -731,6 +731,7 @@ class _SourceWindows:
     reads: list[datetime | None] = field(default_factory=list)
     withheld: bool = False
     uncertain: bool = False
+    unclaimed: bool = False
     missing: bool = False
     withdrawn: bool = False
     listed_source: bool = False
@@ -778,7 +779,7 @@ def _source_windows(
             else:
                 result.withdrawn = True
         elif not _windows(source, cid, result.others, result.allowed, result.deleted, result.reach):
-            result.uncertain = True
+            result.uncertain = result.unclaimed = True
         elif _valid_id(target := source.get('id')) and target != rid:
             result.redirects[rid] = target
         result.reads.append(source['updated_at'])
@@ -1071,6 +1072,7 @@ def _present_card(
     allow_claimed_sources,
     exporting,
     resolved_merges,
+    allow_missing=False,
 ) -> CardRead:
     removed = [*windows.deleted, *windows.unavailable]
     if listed and removed and 'transcript_segments' not in row:
@@ -1079,7 +1081,14 @@ def _present_card(
     _, holds_deleted = _reaching(row, windows.deleted)
     # A deletion elsewhere in the same recording says nothing about this card.
     clear = not windows.withheld and not cuts and not matched
-    if page and owner and clear and not mixed:
+    # A confirmed absent legacy recording has neither a row nor a marker.
+    # It cannot authorize a merge or override a refusal on another source.
+    if (
+        (page or (allow_missing and windows.missing and not windows.unclaimed and not releasing))
+        and owner
+        and clear
+        and not mixed
+    ):
         return CardRead(row)
     view = _project_sources(
         row, windows, shared, cuts, matched, elsewhere, owner=owner, preview=preview, clear=clear, mixed=mixed
@@ -1171,6 +1180,12 @@ def read_card(
             if firestore_client is None:
                 firestore_client = get_firestore_client()
             sources = _load(firestore_client, firestore_client.collection('users').document(uid), ids)
+        if (
+            owner
+            and page is None
+            and (for_search or (allow_claimed_sources and row.get('v3_derived') and not row.get('is_locked')))
+        ):
+            _owner_source_locks(sources, allow_claimed_sources=True)
         copy_sources = _copy_sources(
             uid, row, ids, sources, copy_sources, firestore_client, for_notes=for_notes, owner_notes=owner_notes
         )
@@ -1179,7 +1194,7 @@ def read_card(
             row = dict(
                 row, transcript_segments=[s for s in row['transcript_segments'] if copies.line_key(s) not in matched]
             )
-        if (for_merge or mixed or for_search) and copies.unavailable(copy_sources):
+        if (for_merge or mixed or (for_search and copies.needs_evidence(row))) and copies.unavailable(copy_sources):
             raise CardUnreadable
         claims = row.get('claims', [])
         if not isinstance(claims, list):
@@ -1215,8 +1230,8 @@ def read_card(
             owner_notes=owner_notes,
             allow_claimed_sources=allow_claimed_sources,
         )
-        if for_search and for_notes and windows.uncertain:
-            raise CardUnreadable
+        if owner and for_search and windows.unclaimed:
+            return CardRead(None, holds_deleted=True)
         if for_merge and (
             windows.uncertain
             or windows.withheld
@@ -1326,6 +1341,7 @@ def read_card(
             allow_claimed_sources=allow_claimed_sources,
             exporting=exporting,
             resolved_merges=resolved_merges,
+            allow_missing=for_search and for_notes,
         )
         if asks_origins and result.view is not None and not _merge_kept(uid, cid, row, sources, client, user, markers):
             return CardRead(None)
@@ -1391,6 +1407,14 @@ def is_visible(
         return False
 
 
+def _owner_source_locks(sources: dict[str, _Source], allow_claimed_sources: bool) -> None:
+    # A hidden recording or merge donor uses the owner card's plan entitlement.
+    # Listed survivors keep their own lock. All removal checks still apply.
+    for rid, (source, mark) in sources.items():
+        if source and (not allow_claimed_sources or source.get('recording') is True or source.get('sync_merged_into')):
+            sources[rid] = ({**source, 'is_locked': False}, mark)
+
+
 def visible_cards(
     uid: str,
     rows: list[dict[str, Any]],
@@ -1402,6 +1426,7 @@ def visible_cards(
     copy_sources: Any = ...,
     listed_sources: dict[str, dict[str, Any] | None] | None = None,
     checked_markers: dict[str, bool] | None = None,
+    unreadable: set[str] | None = None,
     for_search: bool = False,
     firestore_client: Any = None,
 ) -> list[dict[str, Any]]:
@@ -1432,12 +1457,24 @@ def visible_cards(
     needs_lines: set[str] = set()
     anchors: dict[Any, datetime | None] = {}
 
+    incomplete = unreadable if unreadable is not None else set()
+
     def project(row: dict[str, Any]) -> dict[str, Any] | None:
         cid, locked = row['id'], bool(row.get('is_locked'))
+        if not isinstance(cid, str):
+            return None
         if locked and owner and for_search:
             return blank(row, transcript_segments=[])
         if locked and not owner:
             return row
+        if (
+            for_search
+            and copies.unavailable(copy_sources)
+            and copies.needs_evidence(row, cards=True)
+            and not (load and cid in listed)
+        ):
+            incomplete.add(cid)
+            return None
         if load and copies.unavailable(copy_sources) and copies.needs_evidence(row, cards=True):
             needs_lines.add(cid)
             return None
@@ -1502,13 +1539,8 @@ def visible_cards(
                     loaded.update({rid: (listed_sources[rid], False) for rid in reused})
             except (*READ_ERRORS, KeyError) as exc:
                 raise SourceBatchReadUnavailable('Conversation visibility unavailable') from exc
-            if owner and not for_search:
-                # The card covers hidden recordings and merge donors. A listed survivor keeps its own lock.
-                for rid, (source, mark) in loaded.items():
-                    if source and (
-                        not allow_claimed_sources or source.get('recording') is True or source.get('sync_merged_into')
-                    ):
-                        loaded[rid] = ({**source, 'is_locked': False}, mark)
+            if owner:
+                _owner_source_locks(loaded, allow_claimed_sources)
             if listed_sources is not None:
                 checked.update({rid: bool(mark) for rid, (_, mark) in loaded.items() if rid not in reused})
             sources.update(loaded)
@@ -1573,7 +1605,10 @@ def visible_cards(
                     cards[row['id']] = UnreadView(blank(row))
     except (*READ_ERRORS, KeyError) as exc:
         raise ConversationMarkersUnavailable('Conversation visibility unavailable') from exc
-    return [card for row in shown if (card := cards[row['id']]) is not None]
+    result = [card for row in shown if (card := cards[row['id']]) is not None]
+    if incomplete and not result and unreadable is None:
+        raise CardUnreadable
+    return result
 
 
 def outside_ranges(photo, ranges):

@@ -337,7 +337,6 @@ class MeteredFirestore:
                 or row.get('claims')
                 or row.get('capture_time_trust') == 'untrusted'
                 or isinstance(row.get('transcript_segments'), dict)
-                or row.get('transcript_segments_compressed')
                 or recording_intervals.needs_evidence(row)
             ):
                 raise RuntimeError('Disclosure requires additional reads')

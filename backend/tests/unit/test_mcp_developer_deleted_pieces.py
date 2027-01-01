@@ -685,8 +685,8 @@ def test_a_search_does_not_drop_a_card_whose_lines_cannot_be_read(store, read, l
 @every
 @pytest.mark.parametrize('deleted', [False, True])
 @pytest.mark.parametrize('shape', ['whole', 'second', 'merged'])
-def test_search_respects_source_locks_and_other_owner_reads_use_the_card_lock(store, read, name, shape, deleted):
-    """A recording lock also withholds its speech from search and answers."""
+def test_a_recording_locked_by_the_plan_takes_nothing_from_its_owner(store, read, name, shape, deleted):
+    """The plan is asked on the card. Nobody deleted anything from this one."""
     sources = _install(store, 'whole' if shape == 'second' else shape)
     if shape == 'second':
         _source(store, 'second', [_claim('card')])
@@ -700,11 +700,6 @@ def test_search_respects_source_locks_and_other_owner_reads_use_the_card_lock(st
         if row.get('recording') and row['id'] != ('source' if shape == 'second' else ''):
             row['is_locked'] = True
     locked = read(name)
-    if name in (*BY_TITLE, 'tool_words', 'tool_words_one'):
-        assert 'card' in stored.cards
-        assert 'card' not in locked.cards and 'retained' not in locked.text
-        assert locked.status == ('not_found' if name == 'tool_words_one' else 200)
-        return
     # A page of arrivals also tells the time of the call.
     assert (locked.cards or locked.text) == (stored.cards or stored.text)
     if name == 'tool_cards':

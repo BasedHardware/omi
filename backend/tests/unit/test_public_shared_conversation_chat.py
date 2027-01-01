@@ -34,6 +34,7 @@ from utils.llm.gateway_client import (
     PublicSharedConversationChatGatewayUnavailable,
     invoke_public_shared_conversation_chat_gateway,
 )
+from utils.conversations.media_disclosure import CardUnreadable
 from utils.conversations.shared_chat import (
     PublicSharedChatRateLimited,
     PublicSharedChatRateLimiterUnavailable,
@@ -910,6 +911,7 @@ async def test_route_rejects_streamed_oversized_body_without_content_length_befo
     [
         (SharedConversationUnavailable(), 404),
         (ConnectionError('firestore unavailable'), 503),
+        (CardUnreadable(), 503),
     ],
 )
 def test_route_maps_indistinguishable_visibility_and_backend_faults(monkeypatch, conversation_error, expected_status):
