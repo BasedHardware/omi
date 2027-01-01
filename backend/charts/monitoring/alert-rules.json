@@ -46555,7 +46555,7 @@
             "type": "prometheus",
             "uid": "gmp-cloud-run"
           },
-          "expr": "max((max(last_over_time(omi_recording_purge_control{measure=\"safety\"}[90m])) > 0) or (time() >= (max(last_over_time(omi_recording_purge_control{measure=\"readback_deadline\"}[90m])) > 0)))",
+          "expr": "max((max(last_over_time(omi_recording_purge_control{project_id=\"based-hardware\",cluster=\"__run__\",namespace=\"backend-sync\",measure=\"safety\"}[90m])) > 0) or (time() >= (max(last_over_time(omi_recording_purge_control{project_id=\"based-hardware\",cluster=\"__run__\",namespace=\"backend-sync\",measure=\"readback_deadline\"}[90m])) > 0)))",
           "instant": true,
           "refId": "A"
         }
@@ -46639,7 +46639,7 @@
             "type": "prometheus",
             "uid": "gmp-cloud-run"
           },
-          "expr": "max((max(last_over_time(omi_recording_purge_control{measure=\"failures\"}[90m])) > 0) or ((time() - max(last_over_time(omi_recording_purge_control{measure=\"heartbeat\"}[90m])) > 2700) and (max(last_over_time(omi_recording_purge_control{measure=\"stopped\"}[90m])) == 0)) or (time() > max(last_over_time(omi_recording_purge_control{measure=\"lease_until\"}[90m])) > 0) or (max(last_over_time(omi_recording_purge_control{measure=\"growth\"}[90m])) >= 10))",
+          "expr": "max((max(last_over_time(omi_recording_purge_control{project_id=\"based-hardware\",cluster=\"__run__\",namespace=\"backend-sync\",measure=\"failures\"}[90m])) > 0) or ((time() - max(last_over_time(omi_recording_purge_control{project_id=\"based-hardware\",cluster=\"__run__\",namespace=\"backend-sync\",measure=\"heartbeat\"}[90m])) > 2700) and (max(last_over_time(omi_recording_purge_control{project_id=\"based-hardware\",cluster=\"__run__\",namespace=\"backend-sync\",measure=\"stopped\"}[90m])) == 0)) or (time() > max(last_over_time(omi_recording_purge_control{project_id=\"based-hardware\",cluster=\"__run__\",namespace=\"backend-sync\",measure=\"lease_until\"}[90m])) > 0) or (max(last_over_time(omi_recording_purge_control{project_id=\"based-hardware\",cluster=\"__run__\",namespace=\"backend-sync\",measure=\"growth\"}[90m])) >= 10))",
           "instant": true,
           "refId": "A"
         }
@@ -46723,7 +46723,7 @@
             "type": "prometheus",
             "uid": "gmp-cloud-run"
           },
-          "expr": "(max(last_over_time(omi_recording_purge_control{measure=\"armed_at\"}[26h])) > max(last_over_time(omi_recording_purge_control{measure=\"stopped_at\"}[26h]))) unless (max(last_over_time(omi_recording_purge_control{measure=\"heartbeat\"}[45m])) > time() - 2700)",
+          "expr": "(max(last_over_time(omi_recording_purge_control{project_id=\"based-hardware\",cluster=\"__run__\",namespace=\"backend-sync\",measure=\"armed_at\"}[26h])) > max(last_over_time(omi_recording_purge_control{project_id=\"based-hardware\",cluster=\"__run__\",namespace=\"backend-sync\",measure=\"stopped_at\"}[26h]))) unless (max(last_over_time(omi_recording_purge_control{project_id=\"based-hardware\",cluster=\"__run__\",namespace=\"backend-sync\",measure=\"heartbeat\"}[45m])) > time() - 2700)",
           "instant": true,
           "refId": "A"
         }

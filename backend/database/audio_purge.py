@@ -80,6 +80,9 @@ def original_names(metadata):
     return names | {owner}
 
 
+_names = original_names
+
+
 def _uncertain(blob, metadata, names):
     # A settled, sole destination retains the ordinary owner rule. With several,
     # even a complete-looking list can be a partial or joined projection.
