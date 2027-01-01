@@ -12,7 +12,6 @@ erasure enabled. The code defaults on when the setting is absent. After the init
 `#31678` deduplicated `recording_facts.project()` on `(state, completed)` via `observed.get(cid)`
 and added shuffled 6-worker per-tenant concurrency to `recordingfacts.Drain`; producers re-enable
 only after `recording_facts` drained to `0` and `#31678` deployed to `workerd` and producers.
-Production activation enables `GO_RECORDING_STATE_READS`, `GO_OWNER_RETRY`, and `GO_RECORD_SEAL` (with `workerd`'s namespace `pods list` Role) once `029_owner_retry.sql` and Watch 2 clear; rollback resets all three prod pins to `false`.
 
 This image creates no `session-held/` copies. It adds reads, DSAR export and gated
 erasure for that prefix first. Purge works with the shadow off and before migration

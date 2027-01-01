@@ -195,7 +195,7 @@ def test_prod_values_load_held_manifest_and_mcp_hosted_after_sync_upload_at_weig
     cards = wave_plan.values("developer-cards")
     dream = {"name": "DREAM_AGENT_ELIGIBILITY", "value": "paid"}
     assert cards == {**expected, "allowlist": [*expected["allowlist"], "developer-cards"], "env": [dream, *expected["env"]]}
-    prod_flags = [{"name": name, "value": "true"} for name in ("GO_RECORDING_STATE_READS", "GO_OWNER_RETRY")]
+    prod_flags = [{"name": name, "value": "false"} for name in ("GO_RECORDING_STATE_READS", "GO_OWNER_RETRY")]
     expected = {**cards, "env": [*prod_flags, *cards["env"]]}
     values = yaml.safe_load((HERE / "values-prod.yaml").read_text())["canary"]
     assert {k: values[k] for k in ("allowlist", "secretEnv", "env")} == expected

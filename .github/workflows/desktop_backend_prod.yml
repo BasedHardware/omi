@@ -437,12 +437,12 @@ jobs:
             OMI_CUSTOMER_DATA_PROJECT=${{ vars.GCP_PROJECT_ID }}
             FIRESTORE_READ_LEDGER=1
             FIRESTORE_READ_LEDGER_SERVICE=desktop-backend
-            GO_RECORDING_STATE_READS=true
-            GO_OWNER_RETRY=true
+            GO_RECORDING_STATE_READS=false
+            GO_OWNER_RETRY=false
             GO_RECORDING_SHADOW=true
             SYNC_PART_CUSTODY=false
             SYNC_PART_TRANSCRIBE=false
-            GO_RECORD_SEAL=true
+            GO_RECORD_SEAL=false
             ${{ steps.desktop-expected-env.outputs.ladder_price_env_vars }}
             ${{ steps.desktop-expected-env.outputs.firestore_read_env_vars }}
             ${{ steps.desktop-expected-env.outputs.conversations_v3_env_vars }}
