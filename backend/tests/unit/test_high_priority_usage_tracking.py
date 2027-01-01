@@ -212,6 +212,8 @@ sys.modules["database.notifications"].get_token_only = MagicMock(return_value=No
 client_mod = sys.modules["database._client"]
 client_mod.db = MagicMock()
 client_mod.get_firestore_client = MagicMock(return_value=client_mod.db)
+if not hasattr(client_mod, "get_data_plane_firestore_client"):
+    client_mod.get_data_plane_firestore_client = MagicMock(side_effect=AssertionError("Unexpected data read"))
 client_mod.is_expired_transaction_error = MagicMock(return_value=False)
 
 # --- Don't stub models — it's a real package on disk ---
