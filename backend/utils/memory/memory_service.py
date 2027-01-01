@@ -34,7 +34,7 @@ from google.cloud.firestore_v1 import FieldFilter, transactional
 from pydantic import ValidationError
 
 import database.memories as memories_db
-from database import memory_source_index, rpc_deadline
+from database import knowledge_graph, memory_source_index, rpc_deadline
 from database.conversation_markers import ConversationMarkersUnavailable, has_markers
 from database.conversation_sources import (
     deletions_carried_out,
@@ -1234,11 +1234,21 @@ class HistoricalMemoryAdapter:
         ][:capped]
 
     @staticmethod
+    def prune_graph(uid: str, ids: List[str], db_client: Any) -> None:
+        try:
+            knowledge_graph.prune_memory_citations_from_kg(uid, ids, db_client=db_client, historical=True)
+        except (DestructiveGateTakeover, DestructiveOperationInProgress, LegalHoldAuthorityUnavailable):
+            raise
+        except Exception as exc:
+            raise HTTPException(status_code=503, detail="Historical graph cleanup unavailable") from exc
+
+    @staticmethod
     def cleanup(
         uid: str,
         memory_id: str,
         *,
         delete_vector: bool = True,
+        prune_graph: bool = False,
         db_client: Any = None,
         required: bool = False,
     ) -> None:
@@ -1250,6 +1260,8 @@ class HistoricalMemoryAdapter:
         resurrection while the caller retries the failed request.
         """
         _revalidate_explicit_deletion(uid, db_client=db_client)
+        if prune_graph:
+            HistoricalMemoryAdapter.prune_graph(uid, [memory_id], db_client)
         failures: List[str] = []
         if delete_vector:
             # The legacy vector helper no-ops when no vector store is
@@ -1384,6 +1396,8 @@ class HistoricalMemoryAdapter:
                     raise
                 raise HTTPException(status_code=503, detail="Historical memory privacy cleanup unavailable") from exc
             return
+        if required:
+            cls.prune_graph(uid, ids, db_client)
         for memory_id in ids:
             cls.cleanup(uid, memory_id, db_client=db_client, required=required)
 
@@ -4471,6 +4485,7 @@ class MemoryService:
                 uid,
                 lineage_memory_id,
                 db_client=self.db_client,
+                prune_graph=canonical_item is None,
                 required=True,
             )
         _delete_historical_privacy_overrides(uid, lineage_ids, db_client=self.db_client)

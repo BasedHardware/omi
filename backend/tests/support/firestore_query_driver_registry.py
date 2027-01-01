@@ -3016,7 +3016,9 @@ for _fn in (
 _add(DriverEntry('database.knowledge_graph.find_node_by_label_or_alias', base={'uid': UID, 'label': 'shape-label'}))
 _add(
     DriverEntry(
-        'database.knowledge_graph.prune_memory_citations_from_kg', base={'uid': UID, 'memory_ids': ['mem-1', 'mem-2']}
+        'database.knowledge_graph.prune_memory_citations_from_kg',
+        base={'uid': UID, 'memory_ids': ['mem-1', 'mem-2']},
+        domains={'historical': [False, True]},
     )
 )
 _add(

@@ -60,6 +60,20 @@ def entries():
             neutrals={'now': (NOW, 'operand clock only')},
             setup=_changes_seed,
         ),
+        DriverEntry(
+            'utils.entity_pages._Projection.batch',
+            base={'self': SimpleNamespace(budget=None), 'uid': UID, 'keys': ['source-a', 'source-b']},
+            domains={
+                'collection': [
+                    'knowledge_nodes',
+                    'memory_items',
+                    'memory_historical_overrides',
+                    'memories',
+                    'conversations',
+                    'deleted_conversations',
+                ]
+            },
+        ),
         DriverEntry('utils.entity_pages.project_refs', base={'uid': UID}),
         DriverEntry(
             'utils.entity_pages._facts',

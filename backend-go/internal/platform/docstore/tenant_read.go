@@ -194,6 +194,11 @@ func (t TenantReadTx) GetPaths(paths ...[]string) ([]Snapshot, error) {
 	return decodeSnapshots(batch, len(paths))
 }
 
+// GetMany uses the same owner-scoped batch reader inside a fenced write transaction.
+func (tx *Tx) GetMany(collection string, ids []string) ([]Snapshot, error) {
+	return (TenantReadTx{tx: tx}).GetMany(collection, ids)
+}
+
 // GetMany reads a direct subcollection in the fenced snapshot. Accounting
 // meters one read per distinct ID (including misses) in the single batch.
 // Results follow ids, including duplicates. Missing documents are zero Snapshots.

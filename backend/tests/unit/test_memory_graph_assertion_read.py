@@ -191,7 +191,13 @@ def _legacy_graph_docs() -> dict[str, dict[str, Any]]:
 
 def test_get_knowledge_graph_merges_current_assertion_and_replaces_its_stale_legacy_records():
     assertion = _assertion()
-    db = _FakeDb({**_legacy_graph_docs(), **_docs_for(assertion, _active_item(assertion))})
+    db = _FakeDb(
+        {
+            **_legacy_graph_docs(),
+            **_docs_for(assertion, _active_item(assertion)),
+            f"users/{UID}/memories/mem-legacy": {"id": "mem-legacy"},
+        }
+    )
 
     graph = kg_db.get_knowledge_graph(UID, db_client=db)
 
@@ -609,3 +615,14 @@ def test_load_fenced_assertions_ignores_miskeyed_memory_item_documents():
         )
         == []
     )
+
+
+@pytest.mark.parametrize("field", ["status", "source_state"])
+def test_unrecognized_stored_state_is_readable(field):
+    class Stored:
+        exists = True
+
+        def to_dict(self):
+            return {field: ["unrecognized"]}
+
+    assert kg_db.live_historical_citation(Stored())

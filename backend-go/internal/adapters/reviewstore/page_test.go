@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/reviewstore"
+	"github.com/BasedHardware/omi/backend-go/internal/api/review"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix/apitest"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 )
@@ -53,5 +54,39 @@ func TestPageRequiresExplicitDreamPolicy(t *testing.T) {
 	body, partial, err := s.EntityPage(t.Context(), apitest.CallForTest(t, journalOwner), "person:a", "", "")
 	if err != nil || partial || body["pending_question"] != nil || b.writes.Load() != 0 {
 		t.Fatalf("missing policy: writes=%d, partial=%t, err=%v", b.writes.Load(), partial, err)
+	}
+}
+
+func TestOrganizationRequiresLiveSupport(t *testing.T) {
+	b := openJournal(t)
+	const prefix = "users/" + journalOwner + "/"
+	b.seed(t, prefix+"knowledge_nodes/org", map[string]any{"id": "org", "node_type": "organization", "label": "Team", "memory_ids": []any{"m"}})
+	b.seed(t, prefix+"memories/m", map[string]any{"id": "m"})
+	s := reviewstore.New(b.docs, clock.Fixed{T: b.now}, journalTestSecret(), nil).WithConversation(1536, 10*time.Second, nil)
+	call := apitest.CallForTest(t, journalOwner)
+	if body, _, err := s.EntityPage(t.Context(), call, "org", "", ""); err != nil || body["name"] != "Team" {
+		t.Fatalf("page=%v err=%v", body, err)
+	}
+	b.seed(t, prefix+"memory_historical_overrides/m", map[string]any{"status": "tombstoned"})
+	if body, _, err := s.EntityPage(t.Context(), call, "org", "", ""); err == nil || body != nil {
+		t.Fatalf("page=%v err=%v", body, err)
+	}
+}
+
+func TestPageRelationRequiresSupport(t *testing.T) {
+	b := openJournal(t)
+	const prefix = "users/" + journalOwner + "/"
+	b.seed(t, prefix+"people/a", map[string]any{"name": "Anne"})
+	b.seed(t, prefix+"people/b", map[string]any{"name": "Ann"})
+	b.seed(t, prefix+"knowledge_edges/e", map[string]any{"source_id": "person:a", "target_id": "person:b", "memory_ids": []any{"m"}})
+	b.seed(t, prefix+"memories/m", map[string]any{"id": "m"})
+	s := reviewstore.New(b.docs, clock.Fixed{T: b.now}, journalTestSecret(), nil).WithConversation(1536, 10*time.Second, nil)
+	for _, want := range []int{1, 0} {
+		body, partial, err := s.EntityPage(t.Context(), apitest.CallForTest(t, journalOwner), "person:a", "", "")
+		people, ok := body["people"].([]review.Entity)
+		if err != nil || partial || !ok || len(people) != want {
+			t.Fatalf("body=%v partial=%t err=%v", body, partial, err)
+		}
+		b.seed(t, prefix+"memory_historical_overrides/m", map[string]any{"status": "tombstoned"})
 	}
 }

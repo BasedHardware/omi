@@ -3,11 +3,14 @@ package reviewworktailstore
 import (
 	"cmp"
 	"context"
+	"errors"
 	"slices"
 	"strings"
 
 	api "github.com/BasedHardware/omi/backend-go/internal/api/reviewworktail"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/graphrefs"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/transcriptparts"
 )
 
@@ -49,6 +52,25 @@ func (s *Store) entity(ctx context.Context, c apix.Call, q request) (doc, error)
 	return out, nil
 }
 
+func (t *transaction) citations() *graphrefs.Batch {
+	t.graph.Many = func(collection string, ids []string) ([]docstore.Snapshot, error) {
+		if t.graphReads+len(ids) > 768 {
+			return nil, graphrefs.ErrBudget
+		}
+		t.graphReads += len(ids)
+		return t.tx.GetMany(collection, ids)
+	}
+	return &t.graph
+}
+
+func (t *transaction) supported(row doc) bool {
+	live, err := t.citations().Supported(row)
+	if !errors.Is(err, graphrefs.ErrBudget) {
+		t.fail(err)
+	}
+	return live && err == nil
+}
+
 func (t *transaction) node(id string) doc {
 	if id == "" || strings.Contains(id, "/") {
 		return nil
@@ -82,7 +104,7 @@ func (t *transaction) node(id string) doc {
 		ref["type"], ref["name"], ref["subtitle"] = "project", w["title"], w["objective"]
 		return ref
 	}
-	if n["node_type"] == "organization" {
+	if n["node_type"] == "organization" && t.supported(n) {
 		ref["type"], ref["name"] = "organization", cmp.Or(str(n["label"]), id)
 		return ref
 	}
@@ -107,10 +129,17 @@ func (t *transaction) entities(id string) (doc, error) {
 		}
 	}
 	ids = append(ids, conv["workstream_id"])
+	var orgs []doc
 	for _, r := range t.scan("knowledge_nodes") {
 		if slices.Contains(array(r.Fields["conversation_ids"]), any(id)) {
 			ids = append(ids, rowID(r))
 		}
+		if r.Fields["node_type"] == "organization" && slices.Contains(ids, any(rowID(r))) && len(orgs) < 100 {
+			orgs = append(orgs, r.Fields)
+		}
+	}
+	if e := t.citations().Prepare(orgs); e != nil && !errors.Is(e, graphrefs.ErrBudget) {
+		return nil, e
 	}
 	return t.entityRefs(ids), nil
 }
@@ -185,15 +214,18 @@ func (t *transaction) related(id string, n, out doc) {
 	if org := t.node(str(n["organization_id"])); org != nil {
 		out["organization"] = entityRef(org)
 	}
-	for _, r := range t.scan("knowledge_edges") {
-		source, target := str(r.Fields["source_id"]), str(r.Fields["target_id"])
-		if target == id {
-			source, target = target, source
-		}
-		if source != id || target == id {
-			continue
+	seen := map[string]bool{}
+	include := func(key string) bool { return !seen[key] && (len(people) < 30 || !strings.HasPrefix(key, "person:")) }
+	err := t.citations().Related(t.scan("knowledge_edges"), []string{id}, include, func(target string, fields doc) error {
+		if !t.supported(fields) {
+			return t.err
 		}
 		ref := entityRef(t.node(target))
+		key := str(ref["entity_id"])
+		if key == "" || key == id || seen[key] {
+			return nil
+		}
+		seen[key] = true
 		if ref["type"] == "person" && len(people) < 30 {
 			people = append(people, ref)
 		}
@@ -203,6 +235,10 @@ func (t *transaction) related(id string, n, out doc) {
 		if ref["type"] == "organization" && out["organization"] == nil {
 			out["organization"] = ref
 		}
+		return t.err
+	})
+	if !errors.Is(err, graphrefs.ErrBudget) {
+		t.fail(err)
 	}
 	out["people"], out["projects"] = people, projects
 }

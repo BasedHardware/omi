@@ -1,6 +1,7 @@
 package insightstore
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"maps"
@@ -9,6 +10,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/api/insights"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/graphrefs"
 )
 
 const (
@@ -153,40 +155,50 @@ func legacyAssertions(tx docstore.TenantReadTx, owner graphOwner) ([]assertion, 
 }
 
 func authoritativeCitations(tx docstore.TenantReadTx, legacy graphRecords) (map[string]bool, bool, error) {
-	cited := make(map[string]bool)
-	for _, group := range [][]record{legacy.nodes, legacy.edges} {
+	rank := map[string]int{}
+	for kind, group := range [][]record{legacy.nodes, legacy.edges} {
 		for _, row := range group {
-			for _, id := range stringValues(row["memory_ids"]) {
-				cited[id] = true
+			for position, id := range stringValues(row["memory_ids"]) {
+				if !docstore.StorableID(id) {
+					continue
+				}
+				score := 2*position + kind
+				if previous, seen := rank[id]; !seen || score < previous {
+					rank[id] = score
+				}
 			}
 		}
 	}
-	result := make(map[string]bool)
-	if len(cited) == 0 {
-		return result, false, nil
+	ids := slices.SortedFunc(maps.Keys(rank), func(a, b string) int {
+		return cmp.Or(cmp.Compare(rank[a], rank[b]), cmp.Compare(a, b))
+	})
+	batch := graphrefs.Batch{Many: tx.GetMany}
+	blocked, err := batch.Legacy(ids[:min(graphLimit, len(ids))])
+	if err != nil {
+		return nil, false, err
 	}
-	var control record
-	hasControl, err := tx.Get([]string{"memory_state", "apply_control"}, &control)
-	if err != nil || !hasControl {
-		return result, false, err
-	}
-	for i, id := range slices.Sorted(maps.Keys(cited)) {
-		if i >= graphLimit {
-			result[id] = true
-			continue
+	// Omit unchecked memory IDs.
+	for _, group := range [][]record{legacy.nodes, legacy.edges} {
+		for _, row := range group {
+			stripUnchecked(row, blocked)
 		}
-		canonical, err := citationExists(tx, id)
-		if err != nil {
-			return nil, false, err
-		}
-		result[id] = canonical
 	}
-	return result, len(cited) > graphLimit, nil
+	return blocked, len(ids) > graphLimit, nil
 }
 
-func citationExists(tx docstore.TenantReadTx, id string) (bool, error) {
-	var item record
-	return tx.Get([]string{itemCollection, id}, &item)
+func stripUnchecked(row record, blocked map[string]bool) {
+	var live []any
+	unchecked := false
+	for _, key := range stringValues(row["memory_ids"]) {
+		if dead, checked := blocked[key]; !checked {
+			unchecked = true
+		} else if !dead {
+			live = append(live, key)
+		}
+	}
+	if unchecked {
+		row["memory_ids"] = live
+	}
 }
 
 // DeleteGraph deletes only the owner’s unclaimed legacy graph.

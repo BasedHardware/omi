@@ -1,6 +1,7 @@
 package insightstore
 
 import (
+	"fmt"
 	"net/http"
 	"strings"
 	"testing"
@@ -104,5 +105,70 @@ func TestCatalogOnlyItemNeedsNoAssertionRead(t *testing.T) {
 	visible, err := page.add(docstore.TenantReadTx{}, testOwner, row)
 	if err != nil || !visible || len(page.catalog) != 1 {
 		t.Fatalf("catalog=%v, visible=%v, err=%v", page.catalog, visible, err)
+	}
+}
+
+func TestLegacyGraphCitationsWithoutHead(t *testing.T) {
+	f := fixture(t)
+	f.put(t, "knowledge_nodes/n", record{"id": "n", "label": "Team", "memory_ids": []string{"a", "b"}})
+	graph := func() string {
+		return f.request(t, testOwner, http.MethodGet, "/v1/knowledge-graph", "", 200).Body.String()
+	}
+	if strings.Contains(graph(), "Team") {
+		t.Fatal("expected an empty graph")
+	}
+	f.put(t, "memories/a", record{"id": "a"})
+	f.put(t, "memories/b", record{"id": "b"})
+	f.put(t, "memory_historical_overrides/a", record{"status": "tombstoned"})
+	if !strings.Contains(graph(), `"memory_ids":["b"]`) {
+		t.Fatal("expected one citation")
+	}
+	f.put(t, "memory_items/b", record{"status": "tombstoned"})
+	if strings.Contains(graph(), "Team") {
+		t.Fatal("expected an empty graph")
+	}
+}
+
+func TestLegacyGraphChecksEachFirstCitation(t *testing.T) {
+	f := fixture(t)
+	ids := make([]string, graphLimit+1)
+	for i := range ids {
+		ids[i] = fmt.Sprintf("a%04d", i)
+	}
+	f.put(t, "knowledge_nodes/all", record{"id": "all", "label": "All", "memory_ids": ids})
+	f.put(t, "knowledge_nodes/team", record{"id": "team", "label": "Team", "memory_ids": []string{"z"}})
+	f.put(t, "knowledge_nodes/removed", record{"id": "removed", "label": "Removed", "memory_ids": []string{"zz"}})
+	f.put(t, "memories/z", record{"id": "z"})
+	res := f.request(t, testOwner, http.MethodGet, "/v1/knowledge-graph", "", 200)
+	assertBody(t, res, `"label":"Team"`)
+	assertBody(t, res, `"node_count":2`)
+	assertBody(t, res, `"truncated":true`)
+}
+
+func TestLegacyGraphCanonicalCitations(t *testing.T) {
+	f := fixture(t)
+	f.put(t, "memory_state/apply_control", record{"exists": true})
+	f.put(t, "memory_items/new", record{"status": "active", "source_state": "active"})
+	f.put(t, "memory_items/hidden", record{"status": "hidden"})
+	f.put(t, "memory_items/replaced", record{"status": "superseded", "superseded_by": "new"})
+	f.put(t, "memory_items/pending", record{"status": "superseded", "superseded_by": "missing"})
+	ids := []string{"hidden", "replaced", "pending"}
+	for _, id := range ids {
+		f.put(t, "knowledge_nodes/"+id, record{"id": id, "label": id, "node_type": "organization", "memory_ids": []string{id}})
+	}
+	f.put(t, "memories/other", record{"id": "other"})
+	if _, err := f.b.Raw.Doc("users/" + testOwner + "/memories/other").Delete(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	resp := f.request(t, testOwner, http.MethodGet, "/v1/knowledge-graph", "", 200)
+	assertBody(t, resp, `"node_count":0`)
+	for _, id := range ids {
+		node, err := f.b.Raw.Doc("users/" + testOwner + "/knowledge_nodes/" + id).Get(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got, ok := node.Data()["memory_ids"].([]any); !ok || len(got) != 1 || got[0] != id {
+			t.Fatalf("stored citations = %v, want [%s]", got, id)
+		}
 	}
 }

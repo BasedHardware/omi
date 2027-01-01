@@ -10,6 +10,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/api/review"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/graphrefs"
 )
 
 // PrepareConversation applies the same transcript, speaker and visibility
@@ -30,6 +31,7 @@ func (s *Store) WithConversation(limit int, duration time.Duration, prepare Prep
 var ErrEntityBudget = errors.New("review: entity read budget exhausted")
 
 type projection struct {
+	refs         graphrefs.Batch
 	tx           docstore.TenantReadTx
 	remaining    int
 	deadline     time.Time
@@ -44,6 +46,28 @@ type projection struct {
 
 func entityError(status int, detail string) *apix.Error {
 	return &apix.Error{Status: status, Reason: review.EntityRead, Detail: detail}
+}
+
+func (p *projection) many(collection string, ids []string) ([]docstore.Snapshot, error) {
+	if p.remaining < len(ids) || p.deadline.Sub(p.now()) <= 50*time.Millisecond {
+		return nil, ErrEntityBudget
+	}
+	p.remaining -= len(ids)
+	return p.tx.GetMany(collection, ids)
+}
+
+// A rejected batch leaves room for smaller reads on other optional rows.
+func (p *projection) skipOversizedBatch(err error) bool {
+	if errors.Is(err, ErrEntityBudget) && p.remaining > 0 && p.deadline.Sub(p.now()) > 50*time.Millisecond {
+		p.partial = true
+		return true
+	}
+	return false
+}
+
+func (p *projection) citationsBatch() *graphrefs.Batch {
+	p.refs.Many = p.many
+	return &p.refs
 }
 
 func (p *projection) get(keys ...string) (map[string]any, error) {
@@ -146,14 +170,17 @@ func (p *projection) terminal(id string, node map[string]any) (review.Entity, er
 		p.subtitle = project["objective"]
 		return namedEntity(id, "project", project["title"])
 	}
-	if node["node_type"] == "organization" {
-		label, exists := node["label"]
-		if !exists {
-			label = id
-		}
-		return namedEntity(id, "organization", label)
+	if node["node_type"] != "organization" {
+		return review.Entity{}, nil
 	}
-	return review.Entity{}, nil
+	if live, e := p.citationsBatch().Supported(node); e != nil || !live {
+		return review.Entity{}, e
+	}
+	label, exists := node["label"]
+	if !exists {
+		label = id
+	}
+	return namedEntity(id, "organization", label)
 }
 
 func namedEntity(id, kind string, value any) (review.Entity, error) {
