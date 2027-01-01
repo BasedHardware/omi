@@ -2069,6 +2069,8 @@ def test_summary_vector_outcomes(monkeypatch, discarded, structured, outcome):
     from utils.metrics import OMI_CONVERSATION_SUMMARY_VECTOR_UPSERTS_TOTAL as metric
 
     conversation = MagicMock(discarded=discarded, structured=MagicMock() if structured else None)
+    monkeypatch.setattr(process_conversation.search_disclosure, 'vector_source', lambda uid, cid: {'id': cid})
+    monkeypatch.setattr(process_conversation, 'Conversation', lambda **kwargs: conversation)
     embed = MagicMock(return_value=[0.1])
     upsert = MagicMock(return_value=True)
     monkeypatch.setattr(process_conversation, 'generate_embedding', embed)
@@ -2082,6 +2084,8 @@ def test_summary_vector_outcomes(monkeypatch, discarded, structured, outcome):
 @pytest.mark.parametrize('discarded, structured', [(False, True), (True, True), (False, False)])
 def test_summary_vector_update_only_keeps_metadata_semantics(monkeypatch, discarded, structured):
     conversation = MagicMock(discarded=discarded, structured=MagicMock() if structured else None)
+    monkeypatch.setattr(process_conversation.search_disclosure, 'vector_source', lambda uid, cid: {'id': cid})
+    monkeypatch.setattr(process_conversation, 'Conversation', lambda **kwargs: conversation)
     embed = MagicMock()
     upsert = MagicMock()
     update = MagicMock()

@@ -313,6 +313,7 @@ async def _inline_run_blocking(_executor, fn, *args, **kwargs):
 
 
 conv.run_blocking = _inline_run_blocking
+conv.search_disclosure = MagicMock(cards=lambda uid, rows, **kwargs: rows)
 # Transcript helpers are stubbed at import time; keep search behavior deterministic for this suite.
 conv.search_transcript_conversation_ids = AsyncMock(return_value=[])
 conv.merge_typesense_page_with_transcript_hits = lambda typesense_ids, transcript_ids, page=1, per_page=10: [

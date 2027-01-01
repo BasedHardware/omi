@@ -93,6 +93,11 @@ _ENABLED_ARGS = {'upsert_canonical_memory_vector': ((_memory_item(),), {})}
 def test_vector_db_entry_point_is_gated_by_the_switch(monkeypatch, name):
     """Off: the clean result and no provider, embedding or fence call. On: the same entry point
     reaches owner_index, so every row is a real provider path behind the gate."""
+    monkeypatch.setattr(
+        vector_db.search_disclosure.conversations,
+        'get_conversations_by_id_without_photos',
+        lambda uid, ids, **kwargs: [{'id': cid, 'transcript_segments': [{'text': 'Current line'}]} for cid in ids],
+    )
     index = MagicMock()
     embeddings = MagicMock()
     embeddings.embed_query.return_value = [0.1]

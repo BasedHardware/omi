@@ -81,7 +81,8 @@ from database.vector_db import (
     delete_action_item_vectors_batch,
 )
 from database.apps import record_app_usage, get_omi_personas_by_uid_db
-from database.vector_db import upsert_vector2, update_vector_metadata
+from database.vector_db import upsert_vector2, update_vector_metadata, delete_vector
+from utils.conversations import search_disclosure
 from models.pre_pairing_quarantine import is_pre_pairing_quarantined
 from models.app import App, UsageHistoryType
 from models.memories import MemoryCaptureContext, MemoryDB, Memory, MemoryCategory, SubjectAttribution
@@ -2624,6 +2625,11 @@ def save_structured_vector(uid: str, conversation: Conversation, update_only: bo
         OMI_CONVERSATION_SUMMARY_VECTOR_UPSERTS_TOTAL.labels(outcome='skipped_no_structured').inc()
         return False
     try:
+        current = search_disclosure.vector_source(uid, conversation.id)
+        if current is None:
+            delete_vector(uid, conversation.id)
+            return False
+        conversation = Conversation(**current)
         vector = generate_embedding(str(conversation.structured)) if not update_only else None
         tz = notification_db.get_user_time_zone(uid) or ''
 

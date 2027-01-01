@@ -58,6 +58,8 @@ from models.conversation_metadata import ConversationMetadataKeys, metadata_list
 from models.product_memory import MemoryItem
 from models.memory_search_gateway import SearchMode, SearchVectorHit
 from utils.llm.clients import embeddings
+from utils.conversations import search_disclosure
+from utils.conversations.transcript_chunks import build_transcript_chunks
 from utils.observability.fallback import record_fallback
 
 from utils.metrics import OMI_CONVERSATION_SUMMARY_VECTOR_UPSERTS_TOTAL
@@ -239,6 +241,9 @@ def upsert_vector2(uid: str, conversation_id: str, vector: List[float], metadata
     if index is None:
         OMI_CONVERSATION_SUMMARY_VECTOR_UPSERTS_TOTAL.labels(outcome='error').inc()
         return False
+    if search_disclosure.vector_source(uid, conversation_id) is None:
+        delete_vector(uid, conversation_id)
+        return False
     try:
         data: VectorRecordDoc = _get_data(uid, conversation_id, vector)
         typed_metadata: Dict[str, Any] = data['metadata']
@@ -255,6 +260,9 @@ def upsert_vector2(uid: str, conversation_id: str, vector: List[float], metadata
 @_account_external_data_write
 def update_vector_metadata(uid: str, conversation_id: str, metadata: Dict[str, Any]) -> Dict[str, Any]:
     if index is None:
+        return {}
+    if search_disclosure.vector_source(uid, conversation_id) is None:
+        delete_vector(uid, conversation_id)
         return {}
     metadata['uid'] = uid
     metadata['memory_id'] = conversation_id
@@ -1389,10 +1397,23 @@ def upsert_transcript_chunk_vectors(uid: str, conversation_id: str, chunks: List
     if index is None:
         logger.warning('Pinecone index not initialized, skipping transcript chunk upsert')
         return 0
-    filtered: List[Dict[str, Any]] = [c for c in chunks if (c.get('text') or '').strip()]
-    if not filtered:
+    requested = {c['chunk_index'] for c in chunks if (c.get('text') or '').strip()}
+    if not requested:
         return 0
 
+    current = search_disclosure.vector_source(uid, conversation_id)
+    if current is None:
+        _delete_chunks(uid, conversation_id)
+        return 0
+    # A queued repair can predate a transcript replacement. Use only the
+    # requested positions and rebuild their text from the verified snapshot.
+    fresh = build_transcript_chunks(
+        current.get('transcript_segments') or [], current.get('started_at') or current.get('created_at')
+    )
+    filtered = [chunk for chunk in fresh if chunk['chunk_index'] in requested]
+    if not filtered:
+        _delete_chunks(uid, conversation_id)
+        return 0
     vectors: List[List[float]] = embeddings.embed_documents([c['text'] for c in filtered])
     payload: List[VectorRecordDoc] = []
     for c, v in zip(filtered, vectors):
@@ -1478,6 +1499,10 @@ def delete_transcript_chunk_vectors(uid: str, conversation_id: str) -> None:
     """Delete all chunk vectors for one conversation (id-prefix listing on serverless)."""
     if index is None:
         return
+    _delete_chunks(uid, conversation_id)
+
+
+def _delete_chunks(uid, conversation_id):
     prefix = f'{uid}-{conversation_id}-c'
     try:
         ids: List[str] = []

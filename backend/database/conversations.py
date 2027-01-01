@@ -70,7 +70,7 @@ from models.finalization_owner import REFUSAL as FINALIZATION_OWNER_REFUSAL, pyt
 from models.finalization_owner import HandedBackNotes, NotesHandbackUnavailable, current_handback
 from models.conversation_enums import ConversationStatus
 from models.pre_pairing_quarantine import PAIRING_READ_FIELDS, is_pre_pairing_quarantined
-from utils.conversations.media_disclosure import PAIRING_FIELDS, pairing_allows, project_card
+from utils.conversations.media_disclosure import PAIRING_FIELDS, pairing_allows, read_card
 from models.conversation_photo import ConversationPhoto
 from models.capture_window_proof import CaptureWindowProof
 from models.transcript_segment import legacy_conversation_segment_id
@@ -185,7 +185,21 @@ _LIFECYCLE_FIELDS = frozenset({'status', 'discarded'})
 # utils/conversations/typesense_index.py). A generic update re-syncs the index
 # only when it touches one of these roots — segment/photo/app-result writes
 # never reach Typesense, so they must not pay for it.
-_SEARCH_INDEXED_FIELD_ROOTS = frozenset({'structured', 'created_at', 'started_at', 'finished_at', 'geolocation'})
+_SEARCH_INDEXED_FIELD_ROOTS = frozenset(
+    {
+        'structured',
+        'created_at',
+        'started_at',
+        'finished_at',
+        'geolocation',
+        'deleted_spans',
+        'send_blocked_spans',
+        'v3_recording_ids',
+        'is_locked',
+        'v3_audio_erased',
+        'v3_audio_purge_pending',
+    }
+)
 _PUBLIC_TRANSCRIPT_MAX_STORED_BYTES = 256 * 1024
 _PUBLIC_TRANSCRIPT_MAX_DECODED_BYTES = 512 * 1024
 _PUBLIC_TRANSCRIPT_MAX_SEGMENTS = 4096
@@ -3031,6 +3045,20 @@ def get_public_shared_conversation_bounded(
                 'is_locked',
                 *PAIRING_FIELDS,
                 'v3_recording_ids',
+                'started_at',
+                'finished_at',
+                'claims',
+                'deleted_spans',
+                'send_blocked_spans',
+                'v3_audio_erased',
+                'v3_audio_purge_pending',
+                'v3_derived',
+                'record_lane_owner',
+                'sync_content_revision',
+                'sync_live_target',
+                'sync_merged_from',
+                'external_data.merge_metadata',
+                'merge_target_job_id',
                 'transcript_segments_compressed',
                 'transcript_segments',
                 'has_transcript_corrections',
@@ -3083,7 +3111,9 @@ def get_public_shared_conversation_bounded(
         # The bounded mask takes its identity from the document path.
         source = SnapshotRow(dict(raw, id=conversation_id), snapshot)
         candidate = SnapshotRow.projected(source, {**raw, **projected})
-        card = project_card(uid, conversation_id, candidate, firestore_client=client)
+        if raw.get('v3_audio_erased') or raw.get('v3_audio_purge_pending'):
+            return None
+        card = read_card(uid, conversation_id, candidate, firestore_client=client, for_search=True).view
         if not card:
             return None
         segments = projected['transcript_segments'] = card['transcript_segments']

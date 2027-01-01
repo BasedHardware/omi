@@ -1543,10 +1543,12 @@ def ask_conversations(
     # Recheck locks on the Firestore rows because the search index can lag.
     try:
         rows = conversations_db.get_conversations_by_id(uid, conversation_ids)
-        cards = media_disclosure.visible_cards(uid, rows, owner=True, budget=budget, allow_claimed_sources=True)
+        cards = media_disclosure.visible_cards(
+            uid, rows, owner=True, budget=budget, allow_claimed_sources=True, for_search=True
+        )
         # The index ranks titles and overviews. A cut card has neither, so nothing of it answers the question.
         raw_conversations = media_disclosure.uncut([c for c in history.rows(cards) if not c.get('is_locked')])
-    except (ConversationMarkersUnavailable, ListReadBudgetExhausted) as exc:
+    except (ConversationMarkersUnavailable, ListReadBudgetExhausted, media_disclosure.CardUnreadable) as exc:
         raise HTTPException(status_code=503, detail="Search temporarily unavailable") from exc
     conversations = deserialize_conversations(raw_conversations)
     if not conversations:

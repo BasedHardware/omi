@@ -15,7 +15,7 @@ from config.llm_spend import pinecone_enabled
 from database.auth import get_user_name
 from models.conversation import Conversation
 from models.other import Person
-from utils.conversations import history_gate
+from utils.conversations import history_gate, search_disclosure
 from utils.conversations.factory import deserialize_conversation
 from utils.conversations.mcp_transcript_search import (
     ChatTranscriptSearch,
@@ -181,9 +181,10 @@ def get_conversations_text(
             include_discarded=include_discarded,
             statuses=status_list,
         )
+        conversations_data = search_disclosure.cards(uid, conversations_data)
     except Exception as e:
         logger.error(f"get_conversations_text error: {e}")
-        return f"Error retrieving conversations: {e}"
+        return lookup_failed('conversations')
 
     # Count withheld rows before any transcript or structured content is hydrated into a model object.
     locked_count = 0
@@ -397,6 +398,7 @@ def search_conversations_text(
             return none_found('conversations', f"matching query {query!r}{scope}") + coverage_note()
 
         conversations_data = conversations_db.get_conversations_by_id(uid, conversation_ids, include_discarded=True)
+        conversations_data = search_disclosure.cards(uid, conversations_data)
         if not conversations_data:
             scope = f" in {_date_scope(start_dt, end_dt, display_clock)}" if start_dt or end_dt else ''
             return none_found('conversations', f"matching query {query!r}{scope}") + coverage_note()
@@ -525,4 +527,4 @@ def search_conversations_text(
 
     except Exception as e:
         logger.error(f"search_conversations_text error: {e}")
-        return f"Error performing conversation search: {e}"
+        return lookup_failed('conversation search')

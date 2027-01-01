@@ -1494,7 +1494,7 @@ _add(
     DriverEntry(
         'database.chat.get_app_messages',
         base={'uid': UID, 'app_id': 'app-1'},
-        domains={'include_conversations': [False, True]},
+        domains={'include_conversations': [False, True], 'for_model': [False, True]},
         neutrals={'limit': _LIMIT},
     )
 )
@@ -1559,6 +1559,7 @@ _add(
         'database.chat.get_messages',
         base={'uid': UID},
         domains={
+            'for_model': [False, True],
             'include_conversations': [False, True],
             'app_id': [None, 'app-1'],
             'chat_session_id': [None, 'sess-1'],

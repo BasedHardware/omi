@@ -1132,6 +1132,7 @@ def read_card(
     allow_claimed_sources: bool = False,
     for_notes: bool = False,
     for_merge: bool = False,
+    for_search: bool = False,
     budget: ListReadBudget | None = None,
     ordinary_audio: list[_Window] | None = None,
     origins: _Origins | None = None,
@@ -1178,7 +1179,7 @@ def read_card(
             row = dict(
                 row, transcript_segments=[s for s in row['transcript_segments'] if copies.line_key(s) not in matched]
             )
-        if (for_merge or mixed) and copies.unavailable(copy_sources):
+        if (for_merge or mixed or for_search) and copies.unavailable(copy_sources):
             raise CardUnreadable
         claims = row.get('claims', [])
         if not isinstance(claims, list):
@@ -1214,6 +1215,8 @@ def read_card(
             owner_notes=owner_notes,
             allow_claimed_sources=allow_claimed_sources,
         )
+        if for_search and for_notes and windows.uncertain:
+            raise CardUnreadable
         if for_merge and (
             windows.uncertain
             or windows.withheld
@@ -1399,6 +1402,8 @@ def visible_cards(
     copy_sources: Any = ...,
     listed_sources: dict[str, dict[str, Any] | None] | None = None,
     checked_markers: dict[str, bool] | None = None,
+    for_search: bool = False,
+    firestore_client: Any = None,
 ) -> list[dict[str, Any]]:
     """What a reader may see of a page: ``is_visible``, then ``project_card``, with the reads of the page in batches.
 
@@ -1416,7 +1421,7 @@ def visible_cards(
         raise ValueError('Only owner pages may accept claimed sources')
     if not rows:
         return []
-    client = get_firestore_client()
+    client = firestore_client if firestore_client is not None else get_firestore_client()
     user = client.collection('users').document(uid)
     markers = user.collection('deleted_conversations')
     sources: dict[str, _Source] = {}
@@ -1429,6 +1434,8 @@ def visible_cards(
 
     def project(row: dict[str, Any]) -> dict[str, Any] | None:
         cid, locked = row['id'], bool(row.get('is_locked'))
+        if locked and owner and for_search:
+            return blank(row, transcript_segments=[])
         if locked and not owner:
             return row
         if load and copies.unavailable(copy_sources) and copies.needs_evidence(row, cards=True):
@@ -1442,6 +1449,7 @@ def visible_cards(
                 firestore_client=client,
                 owner=owner,
                 page=page,
+                for_search=for_search,
                 budget=budget,
                 copy_sources=copy_sources,
                 listed=cid in listed,
@@ -1494,7 +1502,7 @@ def visible_cards(
                     loaded.update({rid: (listed_sources[rid], False) for rid in reused})
             except (*READ_ERRORS, KeyError) as exc:
                 raise SourceBatchReadUnavailable('Conversation visibility unavailable') from exc
-            if owner:
+            if owner and not for_search:
                 # The card covers hidden recordings and merge donors. A listed survivor keeps its own lock.
                 for rid, (source, mark) in loaded.items():
                     if source and (
@@ -1511,6 +1519,8 @@ def visible_cards(
         cids.update(*(_ids(item.get('sync_merged_from')) for item in [*rows, *found] if not owner))
         try:
             pending = (cids | sources.keys()) - checked.keys() if listed_sources is not None else cids
+            if for_search and checked_markers:
+                pending = pending - checked_markers.keys()
             deleted = deleted_ids(uid, pending, client=client, budget=budget) if pending else set()
             deleted.update(cid for cid, gone in checked.items() if gone)
             if listed_sources is not None:
@@ -1548,6 +1558,8 @@ def visible_cards(
                 uid,
                 full,
                 owner=owner,
+                for_search=for_search,
+                firestore_client=client,
                 budget=budget,
                 allow_claimed_sources=allow_claimed_sources,
                 # The full card can have gained sync speech or moved outside the original window.

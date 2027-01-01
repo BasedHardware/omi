@@ -18,7 +18,7 @@ from config.lexical_recall import lexical_recall_enabled
 from config.llm_spend import pinecone_enabled
 from database.auth import get_user_name
 from models.other import Person
-from utils.conversations import history_gate
+from utils.conversations import history_gate, search_disclosure
 from utils.conversations.factory import deserialize_conversation
 from utils.conversations.summary_selection import select_primary_summary
 from utils.speakers.display import display_participants
@@ -91,6 +91,7 @@ def _scoped_conversation_fetch(
     # Prefer get_conversations_by_id so missing stored `id` is backfilled from the doc key
     # (same as list/search hydration); get_conversation alone can silently drop those rows.
     convs = conversations_db.get_conversations_by_id(uid, [conversation_id], include_discarded=True)
+    convs = search_disclosure.cards(uid, convs)
     conv = convs[0] if convs else None
     if not conv or conv.get('id') != conversation_id or conv.get('deleted'):
         return [], none_found('conversations', f"for scoped conversation {conversation_id}")
@@ -487,6 +488,7 @@ def get_conversations_tool(
                 include_discarded=include_discarded,
                 statuses=status_list,
             )
+            conversations_data = search_disclosure.cards(uid, conversations_data)
 
         # Count withholding metadata, then discard rows before deserialization or rendering.
         if conversations_data:
@@ -822,6 +824,7 @@ def search_conversations_tool(
         elif exact_conversation_id:
             conversation_ids = [exact_conversation_id]
             conversations_data = conversations_db.get_conversations_by_id(uid, conversation_ids, include_discarded=True)
+            conversations_data = search_disclosure.cards(uid, conversations_data)
             conversations_data = history.rows(conversations_data)
             conversations_data = [
                 c for c in conversations_data if conversation_matches_date_range(c, starts_at, ends_at)
@@ -925,6 +928,7 @@ def search_conversations_tool(
         if not scoped_id and not exact_conversation_id:
             active_path = 'firestore'
             conversations_data = conversations_db.get_conversations_by_id(uid, conversation_ids, include_discarded=True)
+            conversations_data = search_disclosure.cards(uid, conversations_data)
             record_path('firestore', len(conversations_data))
             if not conversations_data:
                 date_scope = f" in {_date_scope(start_dt, end_dt, display_clock)}" if start_dt or end_dt else ''

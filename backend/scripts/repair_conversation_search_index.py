@@ -20,7 +20,7 @@ they are the production database and the clients it resolved read exactly that o
 any other. The backend
 client settings (FIRESTORE_DATABASE_ID and the active credentials) choose the clients; the flags only check them.
 
-Firestore reads are capped at two per item and stop before ``--max-firestore-reads``. With ``--apply``, each item's
+Firestore reads are capped at three per item and stop before ``--max-firestore-reads``. With ``--apply``, each item's
 reads are recorded in the checkpoint before they happen and count against that cap on every resume, including those of
 an interrupted item. A dry-run never writes the checkpoint and never opens a Typesense connection.
 
@@ -67,13 +67,13 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from database._client import data_plane_db, get_firestore_client
 from database.operator_firestore import operator_firestore_database
-from utils.conversations import typesense_index
+from utils.conversations import recording_intervals, typesense_index
 from utils.retrieval.lexical_recall import is_typesense_transient_error
 from utils.staging_fence import PROD_FIRESTORE_PROJECT
 
 PHASES = ('priority', 'cleanup', 'refresh')
 CLEANUP_PHASE = PHASES.index('cleanup')
-READS_PER_ITEM = 2
+READS_PER_ITEM = 3  # Account, conversation and deletion marker.
 PROGRESS_EVERY_ITEMS = 1_000
 CHECKPOINT_VERSION = 2
 
@@ -266,12 +266,14 @@ class Checkpoint:
             records = [json.loads(line) for line in lines[1:]]
             if header != self._header:
                 raise ReplayRefused('checkpoint belongs to a different input or database')
+            reserved = 0
             for record in records:
                 if 'reserved' in record:
-                    self.reads += int(record['reserved'])
+                    reserved = int(record['reserved'])
+                    self.reads += reserved
                     continue
                 # The outcome settles its reservation; an interrupted attempt has none and stays charged in full.
-                self.reads += int(record['reads']) - READS_PER_ITEM
+                self.reads += int(record['reads']) - reserved
                 if record['outcome'] != 'error':
                     self.completed.add(str(record['item']))
         except (KeyError, TypeError, ValueError):
@@ -327,7 +329,19 @@ class MeteredFirestore:
     def get(self, *args: Any, **kwargs: Any) -> Any:
         try:
             self._meter.take()
-            return self._target.get(*args, **kwargs)
+            snapshot = self._target.get(*args, **kwargs)
+            row = snapshot.to_dict() or {}
+            # The bounded replay cannot authorize additional source, pairing or multipart reads.
+            if (
+                row.get('v3_recording_ids')
+                or row.get('claims')
+                or row.get('capture_time_trust') == 'untrusted'
+                or isinstance(row.get('transcript_segments'), dict)
+                or row.get('transcript_segments_compressed')
+                or recording_intervals.needs_evidence(row)
+            ):
+                raise RuntimeError('Disclosure requires additional reads')
+            return snapshot
         except Exception:
             self._meter.failed = True
             raise

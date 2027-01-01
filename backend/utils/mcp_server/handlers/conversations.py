@@ -29,7 +29,7 @@ from utils.observability import transcript_omissions
 from utils.observability.fallback import record_fallback
 from utils.conversations.render import redact_conversation_for_list
 from utils.conversations.list_rows import has_transcript_list, readable_list_transcript
-from utils.conversations import history_gate, media_disclosure, transcribing_hold
+from utils.conversations import history_gate, media_disclosure, search_disclosure, transcribing_hold
 from utils.external_read_contract import utc_window
 from utils.memory.product_authorization import ProductAuthorizationContext
 from utils.mcp_dates import local_date_window, localize_timestamps, resolve_timezone
@@ -91,7 +91,11 @@ def _utc_search_window(start_dt: Any, end_dt: Any) -> tuple:
 def _retry_if_unreadable() -> Iterator[None]:
     try:
         yield
-    except (transcript_multipart.MultipartReadExpired, conversation_markers.ConversationMarkersUnavailable) as exc:
+    except (
+        transcript_multipart.MultipartReadExpired,
+        conversation_markers.ConversationMarkersUnavailable,
+        media_disclosure.CardUnreadable,
+    ) as exc:
         raise ToolExecutionError(
             'Conversation list temporarily unavailable. Retry shortly.', code=-32009, http_status=503
         ) from exc
@@ -102,6 +106,7 @@ def _visible_cards(
     rows: List[Dict[str, Any]],
     *,
     listed: bool = False,
+    for_search: bool = False,
     budget: Optional[ListReadBudget] = None,
     extra_field_paths: Optional[List[str]] = None,
 ) -> List[Dict[str, Any]]:
@@ -122,8 +127,16 @@ def _visible_cards(
     try:
         with _retry_if_unreadable(), search_timing.step('privacy_disclosure'):
             cards = media_disclosure.visible_cards(
-                uid, rows, owner=True, load=load if listed else None, budget=budget, allow_claimed_sources=True
+                uid,
+                rows,
+                owner=True,
+                load=load if listed else None,
+                budget=budget,
+                allow_claimed_sources=True,
+                for_search=for_search,
             )
+            if for_search:
+                cards = [search_disclosure.evidence(card) for card in cards]
     except ListReadBudgetExhausted as exc:
         if not standalone:
             raise
@@ -322,6 +335,7 @@ def rest_conversation_retry_cursor(uid: str, offset: int, start_dt: Any, end_dt:
 
 def _read_conversations_by_id(uid: str, ids: List[str], **options: Any) -> List[Dict[str, Any]]:
     try:
+        for_search = options.pop('for_search', False)
         rows = conversations_db.get_mcp_conversations_by_id(uid, ids, **options)
     except (transcript_multipart.MultipartReadExpired, conversation_markers.ConversationMarkersUnavailable) as exc:
         raise ToolExecutionError(
@@ -331,6 +345,7 @@ def _read_conversations_by_id(uid: str, ids: List[str], **options: Any) -> List[
         uid,
         rows,
         listed=not options['include_transcript'],
+        for_search=for_search,
         budget=options.get('budget'),
         extra_field_paths=options.get('extra_field_paths'),
     )
@@ -430,6 +445,7 @@ def fetch_conversation_for_detail(
     extra_field_paths: Optional[List[str]] = None,
     expected_transcript_revision: Optional[str] = None,
     budget: Optional[ListReadBudget] = None,
+    for_search: bool = False,
 ) -> Optional[Dict[str, Any]]:
     """Shared bounded detail read (card+transcript projection, no photos)."""
     if not is_safe_conversation_id(conversation_id):
@@ -447,6 +463,7 @@ def fetch_conversation_for_detail(
             include_transcript=True,
             include_discarded=False,
             extra_field_paths=extra_field_paths,
+            for_search=for_search,
             **revision_options,
             **budget_options,
         )
@@ -1369,13 +1386,21 @@ def search_conversation_hits(
         try:
             with search_timing.phase('firestore_read'), transcript_multipart.use_document_budget(budget):
                 rows = _read_conversations_by_id(
-                    uid, ids, include_transcript=include_transcript, extra_field_paths=extra_field_paths, budget=budget
+                    uid,
+                    ids,
+                    include_transcript=True,
+                    extra_field_paths=extra_field_paths,
+                    budget=budget,
+                    for_search=True,
                 )
         except ListReadBudgetExhausted as exc:
             raise ToolExecutionError('Search temporarily unavailable.', code=-32009, http_status=503) from exc
         with _retry_if_unreadable(), search_timing.step('privacy_disclosure'):
             # Both indexes rank titles and overviews, and a cut card has neither.
             rows = media_disclosure.uncut(rows)
+            if not include_transcript:
+                for row in rows:
+                    row.pop('transcript_segments', None)
         return [
             c
             for c in rows

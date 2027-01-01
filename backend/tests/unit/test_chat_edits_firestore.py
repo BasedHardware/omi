@@ -2,13 +2,15 @@
 
 from datetime import datetime, timezone
 from concurrent.futures import ThreadPoolExecutor
-from uuid import uuid4
+from uuid import UUID, uuid4
+import zlib
 import os
 
 import pytest
 from google.auth.credentials import AnonymousCredentials
 from google.cloud import firestore
 from database import chat_edits
+from database.transcript_pointer import TranscriptSegmentsDecodeError
 from config.policy import FirstSummaryPolicy
 from utils.conversations.summary_delivery import refusal
 from database.messaging import MessagingStore
@@ -37,12 +39,17 @@ def store(monkeypatch):
         (
             'conversation',
             'conversations',
-            {'structured': {'title': 'Old', 'overview': 'Summary'}, 'transcript_segments': b'unchanged'},
+            {
+                'structured': {'title': 'Old', 'overview': 'Summary'},
+                'transcript_segments': zlib.compress(b'[{"text":"unchanged","start":0,"end":1}]'),
+                'transcript_segments_compressed': True,
+            },
             {
                 'structured': {'title': 'New', 'overview': 'Summary'},
                 'user_title': 'New',
                 'user_corrections': [{'note': 'Film correction'}],
-                'transcript_segments': b'unchanged',
+                'transcript_segments': zlib.compress(b'[{"text":"unchanged","start":0,"end":1}]'),
+                'transcript_segments_compressed': True,
             },
         ),
         (
@@ -78,7 +85,24 @@ def test_exact_restore_including_missing_fields_and_timestamps(store, kind, coll
         chat_edits.restore('owner', kind, 'target', expected, prior, firestore_client=store.db)
     ref.set(after)
     chat_edits.restore('owner', kind, 'target', expected, prior, firestore_client=store.db)
-    assert ref.get().to_dict() == before
+    restored = ref.get().to_dict()
+    if kind == 'conversation':
+        # The write hook refreshes the Home version on every structured write.
+        version = UUID(hex=restored['home_source_version'])
+        assert version.version == 4
+        before = {**before, 'home_source_version': version.hex, 'home_content_invalidated': False}
+    assert restored == before
+
+
+def test_undo_refuses_undecodable_speech(store):
+    ref = store.user('owner').collection('conversations').document('target')
+    ref.set({'user_title': 'New', 'transcript_segments': b'unchanged'})
+    stored = ref.get().to_dict()
+    with pytest.raises(TranscriptSegmentsDecodeError):
+        chat_edits.restore(
+            'owner', 'conversation', 'target', {'user_title': 'New'}, {'user_title': 'Old'}, firestore_client=store.db
+        )
+    assert ref.get().to_dict() == stored
 
 
 def test_undo_leaves_a_hidden_recording_alone(store):

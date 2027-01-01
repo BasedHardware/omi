@@ -53,6 +53,7 @@ from typing import Any, Dict, Optional, cast
 from prometheus_client import Counter
 
 from models.conversation_enums import CategoryEnum
+from utils.conversations import search_disclosure
 from models.pre_pairing_quarantine import is_pre_pairing_quarantined
 from utils.conversations.index_delete_reason import (
     IndexDeleteReason,
@@ -107,23 +108,6 @@ CONVERSATION_TYPESENSE_COLLECTION = "conversations"
 # environment that can already search — no new secret is required.
 CONVERSATION_INDEX_WRITES_ENV = "TYPESENSE_CONVERSATION_INDEX_WRITES"
 _DISABLED_VALUES = frozenset({"0", "false", "off", "no"})
-
-# Firestore fields the projection carries. `userId` is derived from the document
-# path (as the extension derived it), not stored on the conversation document.
-_INDEXED_FIRESTORE_FIELDS = (
-    "id",
-    "structured",
-    "created_at",
-    "discarded",
-    "deleted",
-    "recording",
-    "home_hidden_reason",
-    "pre_pairing_quarantined",
-    "dream_duplicate_of",
-    "started_at",
-    "finished_at",
-    "geolocation",
-)
 
 CONVERSATION_TYPESENSE_INDEX_EVENTS = Counter(
     "omi_conversation_typesense_index_events_total",
@@ -378,24 +362,26 @@ def build_conversation_index_document(uid: str, conversation_data: Dict[str, Any
 def _fetch_index_projection(
     uid: str, conversation_id: str, *, firestore_client: Any = None
 ) -> Optional[Dict[str, Any]]:
-    """Read only the indexed fields of one conversation document.
-
-    The extension re-synced the whole Firestore document on every write; this
-    is the bounded equivalent. Returns None when the document is gone, which
-    routes the caller to an index delete (write-after-delete self-healing).
-    """
+    """Read the complete source for disclosure. Only the schema allow-list leaves the writer."""
     client = firestore_client if firestore_client is not None else _resolve_firestore_client()
     snapshot = (
         client.collection("users")
         .document(uid)
         .collection(CONVERSATION_TYPESENSE_COLLECTION)
         .document(conversation_id)
-        .get(field_paths=list(_INDEXED_FIRESTORE_FIELDS))
+        .get()
     )
     if not getattr(snapshot, "exists", False):
         return None
     data = _payload_or_empty(snapshot.to_dict())
     data["id"] = conversation_id
+    if _searchable(data)[0] is None:
+        return data
+    marker = client.collection('users').document(uid).collection('deleted_conversations').document(conversation_id)
+    if marker.get(field_paths=['id']).exists:
+        return None
+    if not search_disclosure.whole_snapshot(uid, conversation_id, data, snapshot, client):
+        return None
     return data
 
 

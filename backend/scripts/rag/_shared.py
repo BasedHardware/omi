@@ -1,4 +1,3 @@
-import json
 import os
 
 # noinspection PyUnresolvedReferences
@@ -25,6 +24,7 @@ else:
     index = None
 
 import database.conversations as conversations_db
+from utils.conversations import search_disclosure
 
 uid = 'viUv7GtdoHXbK1UBCDlPuTDuPgJ2'
 
@@ -45,16 +45,7 @@ def query_vectors(query: str, uid: str, k: int = 1000) -> List[List[Any]]:
 
 
 def get_memories(ignore_cached: bool = False):
-    if not os.path.exists('memories.json') or ignore_cached:
-        memories = conversations_db.get_conversations(uid, limit=1000)
-        if ignore_cached:
-            return memories
-
-        with open('memories.json', 'w') as f:
-            f.write(json.dumps(memories, indent=4, default=str))
-
-    with open('memories.json', 'r') as f:
-        return json.loads(f.read())
+    return search_disclosure.cards(uid, conversations_db.get_conversations(uid, limit=1000))
 
 
 def get_all_markers(data: List[List[Any]], data_points: Any, target: int) -> Any:

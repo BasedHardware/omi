@@ -1,13 +1,16 @@
 """Check explicit conversation references on bounded pages of derived records."""
 
 import json
+from importlib import import_module
 import re
 from collections.abc import Mapping
 from typing import TypeVar
 
+from database import _client
 from database.conversation_markers import BATCH_READ_SECONDS, ConversationMarkersUnavailable, deleted_ids
 from database.firestore_retry import FIRESTORE_NO_RETRY
-from models.pre_pairing_quarantine import QUARANTINE_FIELD, is_pre_pairing_quarantined
+from utils.other.list_budget import budgeted_get_all
+from models.pre_pairing_quarantine import is_pre_pairing_quarantined
 
 T = TypeVar('T')
 
@@ -256,22 +259,91 @@ def _source_removed(uid: str, named: set[str], mentioned: set[str], *, client) -
         refs = [conversations.document(key) for key in ids]
         rows = client.get_all(
             refs,
-            field_paths=['deleted', 'sync_merged_into', QUARANTINE_FIELD, 'home_hidden_reason'],
             timeout=BATCH_READ_SECONDS,
             retry=FIRESTORE_NO_RETRY,
         )
+        snapshots = []
         for doc in rows:
             row = (doc.to_dict() if doc.exists else None) or {}
             if row.get('sync_merged_into'):
                 merged_into.add(row['sync_merged_into'])
             elif row.get('deleted') or is_pre_pairing_quarantined(row) or (not doc.exists and doc.id in required):
                 return True
+            elif doc.exists:
+                snapshots.append(doc)
+        if snapshots:
+            views, reduced = _project_snapshots(uid, snapshots, client, None)
+            if reduced or len(views) != len(snapshots):
+                return True
         required |= merged_into
         ids = merged_into - seen
     return False
 
 
-def filter_chat_sources(uid: str, messages: list[dict], *, client, public: bool = False, budget=None) -> set[str]:
+def _chat_views(uid, ids, client, budget):
+    if not ids:
+        return {}, set()
+    refs = client.collection('users').document(uid).collection('conversations')
+    references = [refs.document(key) for key in ids]
+    docs = (
+        budgeted_get_all(client, references, budget)
+        if budget
+        else client.get_all(references, retry=FIRESTORE_NO_RETRY, timeout=BATCH_READ_SECONDS)
+    )
+    return _project_snapshots(uid, docs, client, budget)
+
+
+def _project_snapshots(uid, docs, client, budget):
+    search_disclosure = import_module('utils.conversations.search_disclosure')
+    rows = []
+    for doc in docs:
+        if not doc.exists:
+            continue
+        raw = search_disclosure.conversations.document_data_with_revision(doc)
+        if not raw or raw.get('is_locked') or raw.get('recording'):
+            continue
+        raw['id'] = doc.id
+        row = search_disclosure.conversations.prepare_conversation_for_read(
+            raw, uid, firestore_client=client, read_budget=budget
+        )
+        if row:
+            rows.append(row)
+    views = {row['id']: row for row in search_disclosure.cards(uid, rows, budget=budget, firestore_client=client)}
+    return views, {
+        key for key, view in views.items() if isinstance(view, search_disclosure.media_disclosure.IntervalView)
+    }
+
+
+def linked_conversations(row):
+    return {
+        key
+        for key in (*memory_conversation_ids(row), *_public_sources(row), *_tool_call_ids(row))
+        if isinstance(key, str) and key
+    }
+
+
+def model_messages(uid, messages, *, client=None, budget=None):
+    """Do not reuse an earlier answer as model evidence after its source changed visibility."""
+    links = [linked_conversations(msg) for msg in messages]
+    ids = set().union(*links)
+    if not ids:
+        return messages
+    if client is None:
+        client = _client.get_firestore_client()
+    valid = {key for key in ids if names_a_document(key)}
+    removed = deleted_ids(uid, valid, client=client, budget=budget)
+    views, reduced = _chat_views(uid, valid - removed, client, budget)
+    whole = views.keys() - reduced
+    visible = [msg for msg, refs in zip(messages, links) if refs <= whole]
+    for msg in visible:
+        if 'memories' in msg:
+            msg['memories'] = [views[key] for item in msg['memories'] or () if (key := _field(item, 'id')) in views]
+    return visible
+
+
+def filter_chat_sources(
+    uid: str, messages: list[dict], *, client, public: bool = False, budget=None, attach=False
+) -> set[str]:
     """Preserve the answer while removing unavailable supplemental references."""
     ids = {key for msg in messages for key in memory_conversation_ids(msg) if isinstance(key, str) and key}
     removed: set[str] = set()
@@ -284,17 +356,28 @@ def filter_chat_sources(uid: str, messages: list[dict], *, client, public: bool 
             raise SourceRemoved()
     elif ids:
         removed = deleted_ids(uid, ids, client=client, budget=budget)
+    embedded = attach or any(
+        msg.get('memories') or msg.get('evidence') or any(_block_containers(msg)) for msg in messages
+    )
+    verify = ids - removed if embedded and not public else set()
+    views, reduced = _chat_views(uid, verify, client, budget)
+    if not public:
+        # Cached quotations and summaries have no line provenance. A reduced
+        # card can supply a fresh attachment but never validate an old excerpt.
+        removed.update(verify - views.keys())
+    stale = removed | reduced
     hydrate = set()
     for msg in messages:
         if 'memories_id' in msg:
             msg['memories_id'] = [key for key in msg['memories_id'] or () if key not in removed]
             hydrate.update(msg['memories_id'])
-        if 'memories' in msg and removed:
-            msg['memories'] = [item for item in msg['memories'] if _field(item, 'id') not in removed]
-        if removed:
+        if not public and (attach or 'memories' in msg):
+            keys = msg.get('memories_id', []) if attach else [_field(item, 'id') for item in msg['memories'] or ()]
+            msg['memories'] = [views[key] for key in keys if key in views]
+        if stale:
             for container in _block_containers(msg):
                 blocks = container['content_blocks']
-                kept = [block for block in blocks if _block_source(block) not in removed]
+                kept = [block for block in blocks if _block_source(block) not in stale]
                 if len(kept) == len(blocks):
                     continue
                 if container is msg:
@@ -303,7 +386,7 @@ def filter_chat_sources(uid: str, messages: list[dict], *, client, public: bool 
                     updated = {**container, 'content_blocks': kept}
                     msg['metadata'] = json.dumps(updated) if isinstance(msg['metadata'], str) else updated
         envelope = msg.get('evidence')
-        if isinstance(envelope, dict) and isinstance(envelope.get('references'), list) and removed:
-            refs = [ref for ref in envelope['references'] if _field(ref, 'conversation_id') not in removed]
+        if isinstance(envelope, dict) and isinstance(envelope.get('references'), list) and stale:
+            refs = [ref for ref in envelope['references'] if not stale.intersection(_evidence_sources(ref))]
             msg['evidence'] = {**envelope, 'references': refs}
     return hydrate

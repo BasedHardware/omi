@@ -25,6 +25,7 @@ from google.cloud import firestore
 from google.cloud.firestore_v1 import FieldFilter
 
 from ._client import get_firestore_client
+from utils.conversations import search_disclosure
 from .conversation_markers import deleted_ids
 from .conversations import (
     document_data_with_revision,
@@ -282,7 +283,9 @@ def _visible_speaker_rows(uid, rows, budget, firestore_client, matches=None):
                 uid, [row['id'] for row in page], client=firestore_client, budget=budget, batch_get=True
             )
             budget.check()
-            yield from (row for row in page if row['id'] not in removed)
+            yield from search_disclosure.cards(
+                uid, [row for row in page if row['id'] not in removed], budget=budget, firestore_client=firestore_client
+            )
         if budget.remaining_seconds <= LIST_READ_MIN_PAGE_SECONDS:
             budget.mark_exhausted('deadline')
             return

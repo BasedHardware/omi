@@ -122,6 +122,11 @@ def _firestore_with_doc(doc: dict | None) -> MagicMock:
     client.collection.return_value.document.return_value.collection.return_value.document.return_value.get.return_value = (
         snapshot
     )
+    user = client.collection.return_value.document.return_value
+    documents = user.collection.return_value
+    markers = MagicMock()
+    markers.document.return_value.get.return_value.exists = False
+    user.collection.side_effect = lambda name: markers if name == 'deleted_conversations' else documents
     return client
 
 

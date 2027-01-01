@@ -134,7 +134,7 @@ from utils.conversations.mcp_transcript_search import (
     search_transcript_conversation_ids,
 )
 from models.conversation_enums import ConversationStatus, ConversationVisibility
-from utils.conversations import media_disclosure
+from utils.conversations import media_disclosure, search_disclosure
 from utils.conversations.outgoing import ask_again_if_unread
 from utils.conversations.retry_unreadable import retry_if_unreadable
 from models.pre_pairing_quarantine import is_pre_pairing_quarantined
@@ -4483,12 +4483,11 @@ async def _hydrate_search_hits(
                 uid, conversation_ids, include_discarded=bool(search_request.include_discarded), **read_options
             ),
         )
-    if candidates_only:
-        return conversations
-
-    return await _recover_search_hits(
-        conversations, budget, read, lambda rows: _heal_locked_conversations_if_eligible(uid, rows)
-    )
+    if not candidates_only:
+        conversations = await _recover_search_hits(
+            conversations, budget, read, lambda rows: _heal_locked_conversations_if_eligible(uid, rows)
+        )
+    return await run_blocking(db_executor, search_disclosure.cards, uid, conversations, budget=budget)
 
 
 async def _recover_search_hits(
