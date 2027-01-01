@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
+	"slices"
 	"strings"
 	"time"
 
@@ -23,18 +24,19 @@ import (
 // CheckWrite maps pushdowner deletion and destructive refusals to their typed
 // playback errors. Cutover checks the generation and state in the same transaction as each stamp.
 type Config struct {
-	Docs        *docstore.Store
-	Redis       *redisx.Client
-	Stage       string
-	CheckWrite  func(context.Context, string, string) error
-	Cutover     func(*docstore.Tx, string) (bool, error)
-	Bucket      func(context.Context, string) (string, error)
-	Objects     *gcs.ObjectsService
-	Sources     Sources
-	Queue       Dispatcher
-	Clock       clock.Clock
-	OnDemand    bool
-	MaxAttempts int
+	OrdinaryAudio func(docstore.TenantReadTx, string, doc) [][2]time.Time
+	Docs          *docstore.Store
+	Redis         *redisx.Client
+	Stage         string
+	CheckWrite    func(context.Context, string, string) error
+	Cutover       func(*docstore.Tx, string) (bool, error)
+	Bucket        func(context.Context, string) (string, error)
+	Objects       *gcs.ObjectsService
+	Sources       Sources
+	Queue         Dispatcher
+	Clock         clock.Clock
+	OnDemand      bool
+	MaxAttempts   int
 
 	ObserveDamage func()
 }
@@ -158,7 +160,7 @@ func (s store) readRow(get readVersion, j job, id string) (doc, time.Time, error
 	return d, v, nil
 }
 
-func (s store) loadRows(tx *docstore.Tx, j job) (snapshot, error) {
+func (s store) loadRows(ctx context.Context, tx *docstore.Tx, j job) (snapshot, error) {
 	d, v, err := s.readRow(tx.GetVersion, j, j.Conversation)
 	if err != nil {
 		return snapshot{}, err
@@ -170,6 +172,7 @@ func (s store) loadRows(tx *docstore.Tx, j job) (snapshot, error) {
 	if d["recording_pieces"] == nil || j.Version != 2 {
 		return out, nil
 	}
+	out.ordinary = s.ordinary(ctx, tx, j, d)
 	pieces, err := pb.Rows(d["recording_pieces"])
 	if err != nil {
 		return snapshot{}, err
@@ -213,7 +216,7 @@ func (s store) load(ctx context.Context, c apix.Call, j job) (snapshot, error) {
 			return err
 		}
 		var e error
-		out, e = s.loadRows(tx, j)
+		out, e = s.loadRows(ctx, tx, j)
 		return e
 	})
 	if err != nil {
@@ -245,7 +248,7 @@ func (s store) check(ctx context.Context, c apix.Call, b *build, update doc) err
 		if err := s.admit(tx, b.UID); err != nil {
 			return err
 		}
-		if e := s.checkVersions(tx, b); e != nil {
+		if e := s.checkVersions(ctx, tx, b); e != nil {
 			return e
 		}
 		if update == nil {
@@ -259,7 +262,18 @@ func (s store) check(ctx context.Context, c apix.Call, b *build, update doc) err
 	})
 }
 
-func (s store) checkVersions(tx *docstore.Tx, b *build) error {
+func (s store) ordinary(ctx context.Context, tx *docstore.Tx, j job, row doc) [][2]time.Time {
+	if j.Version != 2 || row["recording_pieces"] == nil || s.OrdinaryAudio == nil || !pb.Mixed(row) {
+		return nil
+	}
+	return s.OrdinaryAudio(tx.TenantReader(ctx), j.UID, row)
+}
+
+func (s store) checkVersions(ctx context.Context, tx *docstore.Tx, b *build) error {
+	// A marker or hold may change without touching either the owner or a piece.
+	if !slices.Equal(b.ordinary, s.ordinary(ctx, tx, b.job, b.owner)) {
+		return errRetry
+	}
 	for id, v := range b.versions {
 		row, current, e := s.readRow(tx.GetVersion, b.job, id)
 		if e != nil {

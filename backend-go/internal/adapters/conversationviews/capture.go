@@ -357,7 +357,13 @@ func (s *Store) fill(ctx context.Context, tx docstore.TenantReadTx, req readmode
 	prepare := func(st readmodel.Stored) (readmodel.Row, bool, error) {
 		hide.marked.add(st)
 		var spent error
-		t := s.listTranscript(&st, owner, capture, s.parts(ctx, tx, st.ID, b, &spent))
+		t, err := s.listTranscript(&st, owner, capture, s.parts(ctx, tx, st.ID, b, &spent), tx, b)
+		if errors.Is(err, disclosure.ErrHidden) {
+			return nil, false, nil
+		}
+		if err != nil {
+			return nil, false, classify(err)
+		}
 		if spent != nil {
 			*loader = true
 			return nil, false, spent
@@ -377,32 +383,9 @@ func (s *Store) fill(ctx context.Context, tx docstore.TenantReadTx, req readmode
 		}
 		return row, ok, err
 	}
-	mint := func(p readmodel.Position, branch string) string {
-		// cursor_enabled = indexed_home or strict_cursor or the lever (conversations.py:1575).
-		if !l.cfg.CursorEnabled && mode.Cutoff == nil {
-			return ""
-		}
-		token, err := l.cfg.Cursor.Encode(p, s.scope(req, mode, branch), now)
-		if err != nil {
-			return "" // encode_cursor failed: Python omits the cursor
-		}
-		return token
-	}
+	mint := func(p readmodel.Position, branch string) string { return s.mintCursor(req, mode, p, branch) }
 	result, err := pagefill.Fill(src, req, mode, nil, cur, visible, scout, prepare, mint, b, l.clk)
 	return result, mode, err
-}
-
-func (s *Store) listTranscript(st *readmodel.Stored, owner string, capture bool, parts func(map[string]any) ([]any, error)) readmodel.Transcript {
-	decode := func() readmodel.Transcript {
-		return storedcodec.Transcript(s.codec, owner, st.Fields, parts)
-	}
-	if !capture {
-		return decode()
-	}
-	fields, t, result := disclosure.CaptureList(st.Fields, decode)
-	st.Fields = fields
-	s.list.metrics.captureRanges(result)
-	return t
 }
 
 // scope is the cursor scope of the arm that serves: the legacy list scope, or the indexed
@@ -487,4 +470,18 @@ func (s *Store) parts(ctx context.Context, tx docstore.TenantReadTx, id string, 
 func pastDeadline(ctx context.Context, err error, clk clock.Clock, b *readmodel.Budget) bool {
 	return errors.Is(err, context.DeadlineExceeded) || errors.Is(ctx.Err(), context.DeadlineExceeded) ||
 		!b.ReadDeadline.IsZero() && !clk.Now().Before(b.ReadDeadline)
+}
+
+func (s *Store) mintCursor(req readmodel.ListRequest, mode readmodel.HomeMode, p readmodel.Position, branch string) string {
+	l, now := s.list, req.Now
+
+	// cursor_enabled = indexed_home or strict_cursor or the lever (conversations.py:1575).
+	if !l.cfg.CursorEnabled && mode.Cutoff == nil {
+		return ""
+	}
+	token, err := l.cfg.Cursor.Encode(p, s.scope(req, mode, branch), now)
+	if err != nil {
+		return "" // encode_cursor failed: Python omits the cursor
+	}
+	return token
 }

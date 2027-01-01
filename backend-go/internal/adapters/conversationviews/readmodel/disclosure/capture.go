@@ -1,6 +1,7 @@
 package disclosure
 
 import (
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -256,4 +257,47 @@ func collectWholeRecordingClaims(items []any, needWindows bool) ([]string, claim
 		}
 	}
 	return ids, live, true
+}
+
+// CaptureMarkers applies a claimant's deletion even before its recording has
+// been rewritten. Never let a marked claim protect a pending cut.
+func CaptureMarkers(row map[string]any, read Reader) (map[string]any, error) {
+	claims := as[[]any](row["claims"])
+	if len(claims) == 0 {
+		return row, nil
+	}
+	ids, _, valid := collectWholeRecordingClaims(claims, false)
+	if !valid {
+		return nil, ErrHidden
+	}
+	ids = slices.Compact(slices.Sorted(slices.Values(ids)))
+	found, err := read.GetMany(markers, ids)
+	if err != nil {
+		return nil, unread(err)
+	}
+	if len(found) != len(ids) {
+		return nil, ErrUnread
+	}
+	gone := map[string]bool{}
+	for i, snap := range found {
+		if snap.Exists {
+			gone[ids[i]] = true
+		}
+	}
+	if len(gone) == 0 {
+		return row, nil
+	}
+	out := maps.Clone(row)
+	cuts, ok := field(row, "deleted_spans", []any{}).([]any)
+	if !ok {
+		return row, nil
+	} // CaptureList will suppress malformed ranges.
+	cuts = slices.Clone(cuts)
+	for _, item := range claims {
+		if gone[as[string](as[map[string]any](item)["conversation_id"])] {
+			cuts = append(cuts, item)
+		}
+	}
+	out["deleted_spans"] = cuts
+	return out, nil
 }
