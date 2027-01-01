@@ -13,6 +13,7 @@ from tests.unit.test_subscription_ingestion_characterization import EVENTS, NOW,
 
 UID = 'fixture-user'
 SWITCH = ('ops_kill_switches', 'stripe_binding_guard')
+_REAL_GET_EXISTING_USER_SUBSCRIPTION_AND_FIELDS = users_db.get_existing_user_subscription_and_fields
 
 
 def _schedule_webhook(event_type: str, schedule_status: str, sub_id: str = 'sub-old') -> dict:
@@ -392,3 +393,94 @@ def test_schedule_completed_missing_user_returns_200_without_unlock(lane, monkey
     if ledger_enabled:
         receipt = next(v for path, v in ledger_db.rows.items() if path[0] == ledger.EVENT_COLLECTION)
         assert receipt['outcome'] == 'acknowledged'
+
+
+def _recording_user_firestore(recorded_masks: list[list[str]], *, cancel_at_period_end: bool = False):
+    class _Snapshot:
+        exists = True
+        id = UID
+
+        def to_dict(self):
+            return {
+                'subscription': Subscription(
+                    plan=PlanType.plus,
+                    stripe_subscription_id='sub-current',
+                    current_period_end=NOW + 1000,
+                    cancel_at_period_end=cancel_at_period_end,
+                ).model_dump(),
+                'stripe_customer_id': 'cus-fixture',
+                users_db.STRIPE_RENEWAL_FIELD: {
+                    'subscription_id': 'sub-current',
+                    'cancel_at_period_end': cancel_at_period_end,
+                    'revision': 'rev-1',
+                },
+            }
+
+    class _Document:
+        def get(self, field_paths, **kwargs):
+            recorded_masks.append(list(field_paths))
+            return _Snapshot()
+
+    class _Client:
+        def collection(self, name):
+            assert name == 'users'
+            return self
+
+        def document(self, uid):
+            assert uid == UID
+            return _Document()
+
+    return _Client()
+
+
+@pytest.mark.parametrize(
+    'requested_fields',
+    [
+        ('stripe_customer_id', users_db.STRIPE_RENEWAL_FIELD),
+        ('subscription', users_db.STRIPE_RENEWAL_FIELD, 'stripe_customer_id', 'stripe_customer_id'),
+    ],
+)
+def test_get_existing_user_subscription_and_fields_deduplicates_field_mask(requested_fields):
+    recorded_masks = []
+    subscription, extra = users_db.get_existing_user_subscription_and_fields(
+        UID, requested_fields, firestore_client=_recording_user_firestore(recorded_masks)
+    )
+    assert subscription is not None
+    assert subscription.plan == PlanType.plus
+    assert recorded_masks == [['subscription', users_db.STRIPE_RENEWAL_FIELD, 'stripe_customer_id']]
+    assert len(recorded_masks[0]) == len(set(recorded_masks[0]))
+    assert extra['stripe_customer_id'] == 'cus-fixture'
+    assert extra[users_db.STRIPE_RENEWAL_FIELD]['revision'] == 'rev-1'
+
+
+def test_guarded_schedule_prepare_reads_deduplicated_field_mask(lane, monkeypatch):
+    lane.checkout_store.rows[SWITCH] = {'enabled': True, 'percent': 100}
+    lane.current = Subscription(
+        plan=PlanType.plus,
+        stripe_subscription_id='sub-current',
+        current_period_end=NOW + 1000,
+        cancel_at_period_end=True,
+    )
+    recorded_masks = []
+    renewal_updates = []
+
+    def set_renewal(uid, sub_id, *, cancel_at_period_end, expected_revision):
+        renewal_updates.append((uid, sub_id, cancel_at_period_end, expected_revision))
+        lane.current = lane.current.model_copy(update={'cancel_at_period_end': cancel_at_period_end})
+        return True
+
+    monkeypatch.setattr(users_db, 'db', _recording_user_firestore(recorded_masks, cancel_at_period_end=True))
+    monkeypatch.setattr(
+        payment.users_db,
+        'get_existing_user_subscription_and_fields',
+        _REAL_GET_EXISTING_USER_SUBSCRIPTION_AND_FIELDS,
+    )
+    monkeypatch.setattr(users_db, 'set_stripe_renewal_state', set_renewal)
+    lane.stripe_obj = _active_sub_snapshot('sub-current', status='active', cancel_at_period_end=False)
+    lane.event = _schedule_webhook('subscription_schedule.canceled', 'canceled', sub_id='sub-current')
+
+    response = _post_webhook()
+    assert response.status_code == 200
+    assert recorded_masks == [['subscription', users_db.STRIPE_RENEWAL_FIELD, 'stripe_customer_id']]
+    assert len(recorded_masks[0]) == len(set(recorded_masks[0]))
+    assert renewal_updates == [(UID, 'sub-current', False, 'rev-1')]

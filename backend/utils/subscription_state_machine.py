@@ -118,6 +118,9 @@ def transition(current: Subscription | None, event: ResolvedStripeEvent) -> Tran
     }:
         if event.candidate is None or event.schedule_status not in {'completed', 'canceled'}:
             return Transition(current)
+        # Intentionally stricter than customer.subscription.* (which guards only
+        # downgrade-shaped candidates): schedules are created via from_subscription
+        # and normally share the active subscription_id, so any different ID is stale.
         if preserves_current_paid_subscription(current, event.subscription_id, event.now):
             return Transition(current, outcome='preserved_current')
         candidate = event.candidate

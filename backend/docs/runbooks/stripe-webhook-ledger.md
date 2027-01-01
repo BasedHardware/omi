@@ -25,8 +25,13 @@ prevent an old worker completing a newer worker's receipt.
 
 The protected set is customer.subscription.created/updated/deleted,
 checkout.session.completed, and subscription_schedule.completed/updated/canceled.
-The named schedule-retry fix makes transient schedule reads/writes return 503 when
-this gate is on; otherwise HTTP 200 could suppress a permanently failed update.
+Transient schedule errors (Stripe reads, Firestore writes, or post-persist
+unlock/fair-use failures) always return 503 regardless of whether
+`BILLING_WEBHOOK_LEDGER_ENABLED` is on, so Stripe retries rather than
+acknowledging a failed update with HTTP 200. On replay after a post-persist
+failure, `_persist_schedule_subscription` (`already_persisted`) skips rewriting
+the identical subscription and re-invalidating credits while still running the
+remaining post-persist effects.
 Missing/deleted user NotFound still acknowledges without resurrection.
 Creator-app metadata is excluded from suppression on every event type.
 Creator-app invoice handlers still swallow provider/storage errors and therefore

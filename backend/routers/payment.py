@@ -380,6 +380,8 @@ async def _prepare_schedule_subscription(uid: str, subscription_id: str, now: in
             db_executor,
             users_db.get_existing_user_subscription_and_fields,
             uid,
+            # Request STRIPE_RENEWAL_FIELD so it is returned in `fields` alongside
+            # stripe_customer_id; get_existing_user_subscription_and_fields deduplicates the mask.
             ('stripe_customer_id', users_db.STRIPE_RENEWAL_FIELD),
         )
         previous_customer = fields.get('stripe_customer_id')
