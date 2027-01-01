@@ -1931,6 +1931,7 @@ _add(
         profiles=(RECIPE_PROFILES[1],),
         neutrals={
             'matches': (None, 'in-memory speaker predicate after hydration'),
+            'can_recover_locked': (None, 'in-memory lock eligibility predicate after hydration'),
             'budget': (
                 ListReadBudget(
                     deadline_monotonic=12.0,

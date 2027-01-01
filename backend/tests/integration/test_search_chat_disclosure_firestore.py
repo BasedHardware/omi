@@ -19,6 +19,7 @@ from utils.retrieval.tools import edit_tools
 from tests.integration.test_manual_merge_speech_firestore import run_merge, seed
 from tests.integration.test_merge_own_audio_firestore import world as world
 from tests.integration.test_recording_intervals_emulator import DAY, LIVE_LINE, client_for, recording, span
+from utils.agent_capabilities.reads import preview_record
 from utils.conversations import media_disclosure, typesense_index
 from utils.mcp_server.handlers import transcripts
 from utils.other.list_budget import ListReadBudget
@@ -79,6 +80,10 @@ def test_copy_after_delete(world):
     world.documents.document('note').set(row)
     result = search_saved_transcripts_text(world.uid, LIVE_LINE, conversation_id='note')
     assert LIVE_LINE not in result and 'No matching' in result
+    # Missing sync hints on a legacy preview cannot clear the stored title.
+    preview = preview_record(world.uid, 'conversations/note')
+    assert preview and 'line 1' in str(preview)
+    assert LIVE_LINE not in str(preview) and 'Stale' not in str(preview)
 
 
 def test_mixed_origin(world):

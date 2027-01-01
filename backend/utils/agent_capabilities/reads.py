@@ -142,12 +142,15 @@ def read_record(uid, ref, *, control_cache=None, diagnostics=None, require_avail
         if raw.get('is_locked'):
             raise HTTPException(423, 'Dream record locked')
         try:
-            with transcript_multipart.use_document_budget(budget):
-                conversations.decode_transcript_segments_verified(
-                    uid,
-                    copy.deepcopy(raw.get('transcript_segments') or []),
-                    bool(raw.get('transcript_segments_compressed')),
-                )
+            # A legacy preview can lack sync hints. Check its stored speech if present,
+            # but do not synthesize a transcript for a title-only document.
+            if 'transcript_segments' in raw:
+                with transcript_multipart.use_document_budget(budget):
+                    conversations.decode_transcript_segments_verified(
+                        uid,
+                        copy.deepcopy(raw.get('transcript_segments') or []),
+                        bool(raw.get('transcript_segments_compressed')),
+                    )
             privacy_kwargs: dict[str, Any] = {'read_budget': budget} if budget is not None else {}
             row = conversations.prepare_conversation_for_read(raw, uid, **privacy_kwargs)
             if row is None or not isinstance(row.get('transcript_segments', []), list):

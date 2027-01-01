@@ -59,7 +59,7 @@ async def test_locked_candidate_survives_until_payment(world, index, monkeypatch
 
 
 @pytest.mark.asyncio
-async def test_paid_heal_restores_owner_detail_and_search_without_unlocking_recording(world, index, monkeypatch):
+async def test_paid_heal_restores_search_but_detail_still_honors_recording_lock(world, index, monkeypatch):
     save(world, is_locked=True, v3_derived=True, v3_recording_ids=['source'])
     source = world.documents.document('source')
     source.set(recording('source', DAY, 2, claims=[span(0, 14, 'note')], v3_pending=False, is_locked=True))
@@ -70,8 +70,9 @@ async def test_paid_heal_restores_owner_detail_and_search_without_unlocking_reco
     async with client_for(world.uid, monkeypatch) as http:
         result = await http.post('/v1/conversations/search', json={'query': 'Stale'})
         detail = await http.get('/v1/conversations/note')
+    assert result.status_code == 200 and 'line 0' in result.text
     assert [item['id'] for item in result.json()['items']] == ['note']
-    assert detail.status_code == 200 and 'line 0' in detail.text
+    assert detail.status_code == 404 and 'line 0' not in detail.text
     assert source.get().to_dict()['is_locked']
 
 
@@ -270,7 +271,7 @@ async def test_paid_card_follows_recording_donor(world, index, monkeypatch, stat
     before = chat_edits.snapshot(*args)
     if state == 'locked':
         index.upsert.assert_called_once()
-        assert detail.status_code == 200 and 'line 0' in detail.text
+        assert detail.status_code == 404 and 'line 0' not in detail.text
         chat_edits.apply_update(*args, before, {'user_title': 'New'})
         after = chat_edits.snapshot(*args)
         assert isinstance(after, dict) and after['user_title'] == 'New'

@@ -1187,11 +1187,7 @@ def read_card(
             if firestore_client is None:
                 firestore_client = get_firestore_client()
             sources = _load(firestore_client, firestore_client.collection('users').document(uid), ids)
-        if (
-            owner
-            and page is None
-            and (for_search or (allow_claimed_sources and row.get('v3_derived') and not row.get('is_locked')))
-        ):
+        if owner and page is None and for_search:
             # Match page reads. A donor's claims live on its redirect target.
             # _resolve_source still checks cycles, reciprocal lineage and removal.
             for _ in range(_MERGES_IN_A_ROW - 1):
