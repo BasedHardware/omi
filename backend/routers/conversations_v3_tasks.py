@@ -10,7 +10,8 @@ from pydantic import AwareDatetime, BaseModel, Field, ValidationInfo, ValidatorF
 from starlette.responses import JSONResponse
 
 from database import conversations_v3 as store, conversations_v3_leases as leases, early_name_budget
-from utils.other.firestore_transient import is_firestore_transient
+from database.conversation_effect_fence import ConversationEffectSourceChanged
+from database.conversation_revisions import SyncConversationPersistenceFenced
 from database.conversations_v3_fence import ProcessingPersistenceFenced
 from database.firestore_write_probe import count_delivery_writes
 from utils.cloud_tasks import verify_cloud_tasks_oidc
@@ -34,6 +35,7 @@ from utils.executors import db_executor, llm_executor, run_blocking
 from utils.llm.gateway_client import is_gateway_model_not_found
 from utils.observability.fallback import record_fallback
 from utils.observability.reasons import RetryReason
+from utils.other.firestore_transient import is_firestore_transient
 from utils.workers.retry import exhausted_transaction_retry_class, retry_response
 from utils.llm.gateway_error_contract import (
     is_retryable_processing_http_exception,
@@ -299,7 +301,9 @@ async def _reconcile(body: ReconcileRequest, request: Request, _retry: int, seen
             if isinstance(error, ProcessingPersistenceFenced):
                 retry_class = 'v3_processing_not_completed'
                 reason = RetryReason.PERSISTENCE_FENCED
-            elif isinstance(error, Conflict) and str(error) == 'processing_source_changed':
+            elif isinstance(error, (SyncConversationPersistenceFenced, ConversationEffectSourceChanged)) or (
+                isinstance(error, Conflict) and str(error) == 'processing_source_changed'
+            ):
                 retry_class = 'processing_source_changed'
                 reason = RetryReason.PERSISTENCE_FENCED
             if retry_class is not None:

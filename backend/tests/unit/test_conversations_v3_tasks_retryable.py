@@ -28,6 +28,7 @@ import pytest  # noqa: E402
 from fastapi import HTTPException, Request  # noqa: E402
 from google.api_core.exceptions import Aborted, InvalidArgument  # noqa: E402
 
+from database.conversation_effect_fence import AccountUnavailable  # noqa: E402
 from database.conversations_v3_fence import ProcessingPersistenceFenced  # noqa: E402
 from database.firestore_transaction_retry import FirestoreContentionExhausted  # noqa: E402
 from routers import conversations_v3_tasks as route  # noqa: E402
@@ -135,10 +136,11 @@ async def test_reconcile_route_answers_provider_5xx_as_task_retry(monkeypatch, r
 
 
 @pytest.mark.asyncio
-async def test_reconcile_route_keeps_a_non_provider_failure_loud(monkeypatch, reconcile_request):
-    monkeypatch.setattr(service, 'reconcile', AsyncMock(side_effect=ValueError('bug')))
+@pytest.mark.parametrize('error', [ValueError('bug'), AccountUnavailable('account deletion')])
+async def test_reconcile_route_keeps_a_non_provider_failure_loud(monkeypatch, reconcile_request, error):
+    monkeypatch.setattr(service, 'reconcile', AsyncMock(side_effect=error))
 
-    with pytest.raises(ValueError):
+    with pytest.raises(type(error)):
         await route.reconcile(route.ReconcileRequest(uid='u'), reconcile_request, _retry=0)
 
 
