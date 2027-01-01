@@ -58,7 +58,8 @@ func (m markers) check(tx docstore.TenantReadTx) (bool, error) {
 // the rows; it is charged as the one page it replaces. A page whose markers cannot be read is
 // refused: an empty page would tell the phone that its live conversation is gone.
 func (s *Store) fillUnmarked(ctx context.Context, tx docstore.TenantReadTx, req readmodel.ListRequest, mode readmodel.HomeMode, b *readmodel.Budget, loader *bool) (readmodel.PageResult, readmodel.HomeMode, error) {
-	hide, charged := &hidden{tx: tx, marked: markers{}}, b.Charged
+	policy := s.homeDisclosure(tx, req.Owner)
+	hide, charged := &hidden{tx: tx, marked: markers{}, rejected: policy.rejected}, b.Charged
 	for {
 		b.Charged, *loader = charged, false
 		result, served, err := s.fill(ctx, tx, req, mode, hide, b, loader)
@@ -67,7 +68,18 @@ func (s *Store) fillUnmarked(ctx context.Context, tx docstore.TenantReadTx, req 
 			return readmodel.PageResult{}, served, markerUnread(unread)
 		}
 		if !gone {
-			return result, served, err
+			if err != nil {
+				return result, served, err
+			}
+			refill, readErr := policy.project(result.Rows, b)
+			if readErr != nil {
+				return readmodel.PageResult{}, served, classify(readErr)
+			}
+			if !refill {
+				return result, served, nil
+			}
+			// Keep the cost of previously scanned rows as well as their cached dependencies.
+			charged = b.Charged
 		}
 		hide.ahead = true
 	}
@@ -78,9 +90,10 @@ func markerUnread(err error) error { return fmt.Errorf("%w: %w", readmodel.ErrMa
 // hidden is what fill knows of deleted rows. ahead is set once a page met one: more may follow it,
 // and one pass for each would read the page over and over.
 type hidden struct {
-	tx     docstore.TenantReadTx
-	marked markers
-	ahead  bool
+	tx       docstore.TenantReadTx
+	marked   markers
+	rejected map[string]bool
+	ahead    bool
 }
 
 // The first and the largest number of rows whose markers are read ahead in one batch.
@@ -140,7 +153,8 @@ func (h hiddenSource) Hydrate(ids, fields []string) (map[string]readmodel.Stored
 }
 
 func (h hiddenSource) hide(st readmodel.Stored) readmodel.Stored {
-	if row := h.marked[st.ID]; row != nil && row.gone {
+	storedID := mcpValue[string](st.Fields["id"])
+	if row := h.marked[st.ID]; row != nil && row.gone || h.rejected[st.ID] || h.rejected[storedID] {
 		st.Fields = maps.Clone(st.Fields)
 		st.Fields["deleted"] = true
 	}
