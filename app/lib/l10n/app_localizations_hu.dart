@@ -1738,14 +1738,14 @@ class AppLocalizationsHu extends AppLocalizations {
     String _temp0 = intl.Intl.pluralLogic(
       count,
       locale: localeName,
-      other: 'devices',
-      one: 'device',
+      other: 'eszköz',
+      one: 'eszköz',
     );
-    return '$count $_temp0 nearby';
+    return '$count $_temp0 a közelben';
   }
 
   @override
-  String get pairingSuccessful => 'You\'re connected!';
+  String get pairingSuccessful => 'A csatlakozás sikerült!';
 
   @override
   String errorConnectingAppleWatch(String error) {
@@ -1778,7 +1778,8 @@ class AppLocalizationsHu extends AppLocalizations {
   String get backgroundActivity => 'Háttérműködés';
 
   @override
-  String get backgroundActivityDesc => 'Omi can keep recording when your screen is off or you use another app.';
+  String get backgroundActivityDesc =>
+      'Az Omi tovább folytathatja a felvételt, ha a képernyő ki van kapcsolva, vagy egy másik alkalmazást használsz.';
 
   @override
   String get locationAccess => 'Helymeghatározás';
@@ -1889,7 +1890,7 @@ class AppLocalizationsHu extends AppLocalizations {
   String get whatsYourName => 'Mi a neved?';
 
   @override
-  String get speakTranscribeSummarize => 'You talk. Omi takes notes.';
+  String get speakTranscribeSummarize => 'Te beszélsz. Az Omi jegyzetel.';
 
   @override
   String get signInWithApple => 'Bejelentkezés Apple-lel';
@@ -1914,46 +1915,46 @@ class AppLocalizationsHu extends AppLocalizations {
   String get appleWatchSetup => 'Apple Watch beállítása';
 
   @override
-  String get permissionRequestedExclaim => 'Back to your Apple Watch';
+  String get permissionRequestedExclaim => 'Térj vissza az Apple Watchodhoz';
 
   @override
-  String get microphonePermission => 'Let Omi hear you';
+  String get microphonePermission => 'Engedd, hogy az Omi hallja a hangodat.';
 
   @override
-  String get permissionGrantedNow => 'Open Omi on your Apple Watch, then tap Continue here.';
+  String get permissionGrantedNow => 'Nyisd meg az Omi-t az Apple Watchodon, majd itt koppints a Tovább gombra.';
 
   @override
   String get needMicrophonePermission =>
-      'Omi needs microphone access to record conversations. Tap Continue, then choose whether to allow access on your iPhone. If Omi closes on your watch, open it again.';
+      'Az Omi mikrofon-hozzáférésre van szüksége a beszélgetések rögzítéséhez. Koppints a Tovább gombra, majd válaszd meg, hogy engedélyezed-e a hozzáférést az iPhone-odon. Ha az Omi bezárul az órádon, nyisd meg újra.';
 
   @override
-  String get grantPermissionButton => 'Continue';
+  String get grantPermissionButton => 'Tovább';
 
   @override
   String get needHelp => 'Segítség kell?';
 
   @override
   String get troubleshootingSteps =>
-      'Install and open Omi on your watch. Allow microphone access if you want to record. If the app closes, reopen it. Then tap Continue on your iPhone.';
+      'Telepítsd és nyisd meg az Omi-t az órádon. Ha rögzíteni szeretnél, engedélyezd a mikrofonhoz való hozzáférést. Ha az alkalmazás bezárul, nyisd meg újra. Ezután koppints a Tovább gombra az iPhone-odon.';
 
   @override
   String get recordingStartedSuccessfully => 'Felvétel sikeresen elindult!';
 
   @override
   String get permissionNotGrantedYet =>
-      'Omi still needs microphone access. Check your settings, then reopen Omi on your watch.';
+      'Az Omi továbbra is mikrofon-hozzáférésre van szüksége. Ellenőrizd a beállításokat, majd nyisd meg újra az Omi-t az órádon.';
 
   @override
-  String get errorRequestingPermission => 'We couldn\'t ask for microphone access. Try again.';
+  String get errorRequestingPermission => 'Nem sikerült elkérni a mikrofonhoz való hozzáférést. Próbáld újra.';
 
   @override
-  String get errorStartingRecording => 'We couldn\'t check your Apple Watch connection. Try again.';
+  String get errorStartingRecording => 'Nem sikerült ellenőrizni az Apple Watchod kapcsolatát. Próbáld újra.';
 
   @override
   String get selectPrimaryLanguage => 'Válaszd ki az elsődleges nyelvedet';
 
   @override
-  String get languageBenefits => 'Omi will write down what you say and create summaries and memories in this language.';
+  String get languageBenefits => 'Az Omi leírja, amit mondasz, és ezen a nyelven készít összefoglalókat és emlékeket.';
 
   @override
   String get whatsYourPrimaryLanguage => 'Mi az elsődleges nyelved?';
@@ -5049,14 +5050,14 @@ class AppLocalizationsHu extends AppLocalizations {
 
   @override
   String get unableToOpenWatchApp =>
-      'Open the Watch app on your iPhone. Find Omi under Available Apps and tap Install.';
+      'Nyisd meg a Watch alkalmazást az iPhone-odon. Keresd meg az Omi-t az Elérhető alkalmazások alatt, és koppints a Telepítés gombra.';
 
   @override
   String get appleWatchConnectedSuccessfully => 'Apple Watch sikeresen csatlakoztatva!';
 
   @override
   String get appleWatchNotReachable =>
-      'We couldn\'t connect to your Apple Watch. Open Omi on your watch and try again.';
+      'Nem sikerült csatlakozni az Apple Watchodhoz. Nyisd meg az Omi-t az órádon, és próbáld újra.';
 
   @override
   String errorCheckingConnection(String error) {
@@ -9393,7 +9394,7 @@ class AppLocalizationsHu extends AppLocalizations {
       'Nyomd meg egyszer a gombot, mondd el a kérdésed, majd nyomd meg újra, ha végeztél';
 
   @override
-  String get deviceOnboardingProcessingQuestion => 'Thinking…';
+  String get deviceOnboardingProcessingQuestion => 'Gondolkodom…';
 
   @override
   String get deviceOnboardingListening => 'Hallgatom…';
@@ -9436,7 +9437,7 @@ class AppLocalizationsHu extends AppLocalizations {
 
   @override
   String get deviceRecordingChoiceFailed =>
-      'We couldn\'t confirm whether Omi is recording. Check your connection and try again.';
+      'Nem tudtuk megerősíteni, hogy az Omi rögzít-e. Ellenőrizd a kapcsolatot, és próbáld újra.';
 
   @override
   String get deviceRecordingChoiceTitle => 'Mikor rögzítsen az Omi?';
@@ -12202,7 +12203,7 @@ class AppLocalizationsHu extends AppLocalizations {
   }
 
   @override
-  String get findDeviceNoneTitle => 'We couldn\'t find your Omi';
+  String get findDeviceNoneTitle => 'Nem találtuk meg az Omi-t';
 
   @override
   String get findDeviceNoneMessage => 'Kapcsold be, és tartsd a telefonod közelében.';
@@ -13280,7 +13281,7 @@ class AppLocalizationsHu extends AppLocalizations {
 
   @override
   String get pairingNotFoundOrDropped =>
-      'Check that your Omi is charged and its light is red. Hold it near your phone and try again.';
+      'Ellenőrizd, hogy az Omi fel van-e töltve, és a fénye piros-e. Tartsd a telefonod közelében, és próbáld újra.';
 
   @override
   String get pairingBondRecovery => 'Forget Omi in your phone’s Bluetooth settings, then try pairing again.';
@@ -14471,7 +14472,7 @@ class AppLocalizationsHu extends AppLocalizations {
   }
 
   @override
-  String get pairingPowerOnTitle => 'Turn on your Omi';
+  String get pairingPowerOnTitle => 'Kapcsold be az Omi-t';
 
   @override
   String get pairingPowerOnSubtitle => 'Nyomd meg egyszer a gombot, és tartsd a telefon közelében.';
@@ -16005,7 +16006,7 @@ class AppLocalizationsHu extends AppLocalizations {
   String get pairingClosedCheckNear => 'Tartsd az eszközt a telefonod mellé, majd próbáld újra.';
 
   @override
-  String get pairingPickerClosed => 'No device selected.';
+  String get pairingPickerClosed => 'Nincs eszköz kiválasztva.';
 
   @override
   String get pairingReadyTitle => 'Az Omi készen áll';
@@ -16055,7 +16056,7 @@ class AppLocalizationsHu extends AppLocalizations {
       'Nem sikerült csatlakozni. Ellenőrizd, hogy pirosan világít-e, és a telefonod mellett van-e, vagy válassz másik eszközt.';
 
   @override
-  String get pairingPickerUnavailable => 'We couldn\'t start connecting. Try again in a moment.';
+  String get pairingPickerUnavailable => 'Nem sikerült elindítani a csatlakozást. Próbáld újra egy kis idő múlva.';
 
   @override
   String get pairingSetupFailed =>
@@ -16318,7 +16319,7 @@ class AppLocalizationsHu extends AppLocalizations {
       'Még mindig csatlakozik… Ellenőrizd, hogy pirosan világít-e, és közvetlenül a telefonod mellett van-e.';
 
   @override
-  String get pairingSwitchingDevice => 'Ending this connection…';
+  String get pairingSwitchingDevice => 'A kapcsolat bontása…';
 
   @override
   String get pairingHelpTitle => 'Segítség a párosításhoz';
@@ -16492,7 +16493,7 @@ class AppLocalizationsHu extends AppLocalizations {
 
   @override
   String get pairingNewDeviceHint =>
-      'Already connected before? Choose it above. For a new device, turn it on and hold it near your phone.';
+      'Már csatlakoztattad korábban? Válaszd ki fent. Új eszköz esetén kapcsold be, és tartsd a telefonod közelében.';
 
   @override
   String get voiceSetupTitle => 'Tanítsd meg Ominek a hangok felismerését';
@@ -18321,7 +18322,7 @@ class AppLocalizationsHu extends AppLocalizations {
   String get freshNotificationsOffTitle => 'Az értesítések ki vannak kapcsolva';
 
   @override
-  String get freshNotificationsOffBody => 'You won\'t get alerts when summaries or tasks are ready.';
+  String get freshNotificationsOffBody => 'Nem kapsz értesítést, ha az összefoglalók vagy feladatok készek.';
 
   @override
   String get freshLocationOffTitle => 'A helymeghatározás ki van kapcsolva';
@@ -18333,7 +18334,7 @@ class AppLocalizationsHu extends AppLocalizations {
   String get freshTurnOnInSettings => 'Bekapcsolás a beállításokban';
 
   @override
-  String get freshContinueWithout => 'Continue Anyway';
+  String get freshContinueWithout => 'Mégis folytatom';
 
   @override
   String get freshMoreLanguages => 'További nyelvek';
@@ -18375,13 +18376,13 @@ class AppLocalizationsHu extends AppLocalizations {
   String get freshKickerPower => 'Be- és kikapcsolás';
 
   @override
-  String get freshTurnOffTitle => 'Turn off your Omi';
+  String get freshTurnOffTitle => 'Kapcsold ki az Omi-t';
 
   @override
   String get freshTurnOffDetail => 'A fény kialszik, és az Omi kikapcsol';
 
   @override
-  String get freshTurnOnTitle => 'Turn your Omi back on';
+  String get freshTurnOnTitle => 'Kapcsold be újra az Omi-t';
 
   @override
   String get freshTurnOnPress => 'Nyomd meg egyszer a gombot';
@@ -18786,8 +18787,8 @@ class AppLocalizationsHu extends AppLocalizations {
   String get pairingBluetoothUnavailableTitle => 'A Bluetooth nem érhető el';
 
   @override
-  String get setupGetOmiDevice => 'Get an Omi';
+  String get setupGetOmiDevice => 'Omi beszerzése';
 
   @override
-  String get pairingErrorTryAgain => 'We couldn\'t connect. Let\'s try again.';
+  String get pairingErrorTryAgain => 'Nem sikerült csatlakozni. Próbáljuk újra.';
 }

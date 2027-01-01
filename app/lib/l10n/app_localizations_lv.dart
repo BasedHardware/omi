@@ -1729,14 +1729,14 @@ class AppLocalizationsLv extends AppLocalizations {
     String _temp0 = intl.Intl.pluralLogic(
       count,
       locale: localeName,
-      other: 'devices',
-      one: 'device',
+      other: 'ierīces',
+      one: 'ierīce',
     );
-    return '$count $_temp0 nearby';
+    return '$count $_temp0 tuvumā';
   }
 
   @override
-  String get pairingSuccessful => 'You\'re connected!';
+  String get pairingSuccessful => 'Savienojums izveidots!';
 
   @override
   String errorConnectingAppleWatch(String error) {
@@ -1769,7 +1769,8 @@ class AppLocalizationsLv extends AppLocalizations {
   String get backgroundActivity => 'Fona aktivitāte';
 
   @override
-  String get backgroundActivityDesc => 'Omi can keep recording when your screen is off or you use another app.';
+  String get backgroundActivityDesc =>
+      'Omi var turpināt ierakstīt, kad jūsu ekrāns ir izslēgts vai jūs izmantojat citu lietotni.';
 
   @override
   String get locationAccess => 'Atrašanās vietas piekļuve';
@@ -1879,7 +1880,7 @@ class AppLocalizationsLv extends AppLocalizations {
   String get whatsYourName => 'Kā tevi sauc?';
 
   @override
-  String get speakTranscribeSummarize => 'You talk. Omi takes notes.';
+  String get speakTranscribeSummarize => 'Jūs runājat. Omi pieraksta piezīmes.';
 
   @override
   String get signInWithApple => 'Pierakstīties ar Apple';
@@ -1903,46 +1904,46 @@ class AppLocalizationsLv extends AppLocalizations {
   String get appleWatchSetup => 'Apple Watch iestatīšana';
 
   @override
-  String get permissionRequestedExclaim => 'Back to your Apple Watch';
+  String get permissionRequestedExclaim => 'Atgriezieties savā Apple Watch';
 
   @override
-  String get microphonePermission => 'Let Omi hear you';
+  String get microphonePermission => 'Ļaujiet Omi jūs dzirdēt';
 
   @override
-  String get permissionGrantedNow => 'Open Omi on your Apple Watch, then tap Continue here.';
+  String get permissionGrantedNow => 'Atveriet Omi savā Apple Watch un tad šeit pieskarieties „Turpināt“.';
 
   @override
   String get needMicrophonePermission =>
-      'Omi needs microphone access to record conversations. Tap Continue, then choose whether to allow access on your iPhone. If Omi closes on your watch, open it again.';
+      'Omi ir nepieciešama piekļuve mikrofonam, lai ierakstītu sarunas. Pieskarieties „Turpināt“, tad izvēlieties, vai atļaut piekļuvi savā iPhone. Ja Omi aizveras pulkstenī, atveriet to vēlreiz.';
 
   @override
-  String get grantPermissionButton => 'Continue';
+  String get grantPermissionButton => 'Turpināt';
 
   @override
   String get needHelp => 'Nepieciešama palīdzība?';
 
   @override
   String get troubleshootingSteps =>
-      'Install and open Omi on your watch. Allow microphone access if you want to record. If the app closes, reopen it. Then tap Continue on your iPhone.';
+      'Instalējiet un atveriet Omi pulkstenī. Ja vēlaties ierakstīt, atļaujiet piekļuvi mikrofonam. Ja lietotne aizveras, atveriet to vēlreiz. Pēc tam pieskarieties „Turpināt“ savā iPhone.';
 
   @override
   String get recordingStartedSuccessfully => 'Ierakstīšana veiksmīgi sākta!';
 
   @override
   String get permissionNotGrantedYet =>
-      'Omi still needs microphone access. Check your settings, then reopen Omi on your watch.';
+      'Omi joprojām ir nepieciešama piekļuve mikrofonam. Pārbaudiet iestatījumus, tad atkārtoti atveriet Omi pulkstenī.';
 
   @override
-  String get errorRequestingPermission => 'We couldn\'t ask for microphone access. Try again.';
+  String get errorRequestingPermission => 'Nevarējām pieprasīt piekļuvi mikrofonam. Mēģiniet vēlreiz.';
 
   @override
-  String get errorStartingRecording => 'We couldn\'t check your Apple Watch connection. Try again.';
+  String get errorStartingRecording => 'Nevarējām pārbaudīt jūsu Apple Watch savienojumu. Mēģiniet vēlreiz.';
 
   @override
   String get selectPrimaryLanguage => 'Izvēlieties savu primāro valodu';
 
   @override
-  String get languageBenefits => 'Omi will write down what you say and create summaries and memories in this language.';
+  String get languageBenefits => 'Omi pierakstīs jūsu teikto un šajā valodā izveidos kopsavilkumus un atmiņas.';
 
   @override
   String get whatsYourPrimaryLanguage => 'Kāda ir jūsu primārā valoda?';
@@ -5028,14 +5029,14 @@ class AppLocalizationsLv extends AppLocalizations {
 
   @override
   String get unableToOpenWatchApp =>
-      'Open the Watch app on your iPhone. Find Omi under Available Apps and tap Install.';
+      'Savā iPhone atveriet Watch lietotni. Atrodiet Omi sadaļā „Pieejamās lietotnes“ un pieskarieties „Instalēt“.';
 
   @override
   String get appleWatchConnectedSuccessfully => 'Apple Watch veiksmīgi savienots!';
 
   @override
   String get appleWatchNotReachable =>
-      'We couldn\'t connect to your Apple Watch. Open Omi on your watch and try again.';
+      'Nevarējām izveidot savienojumu ar jūsu Apple Watch. Atveriet Omi pulkstenī un mēģiniet vēlreiz.';
 
   @override
   String errorCheckingConnection(String error) {
@@ -9376,7 +9377,7 @@ class AppLocalizationsLv extends AppLocalizations {
       'Nospied pogu vienu reizi, uzdod jautājumu un beigās nospied vēlreiz';
 
   @override
-  String get deviceOnboardingProcessingQuestion => 'Thinking…';
+  String get deviceOnboardingProcessingQuestion => 'Domā…';
 
   @override
   String get deviceOnboardingListening => 'Klausās…';
@@ -9419,7 +9420,7 @@ class AppLocalizationsLv extends AppLocalizations {
 
   @override
   String get deviceRecordingChoiceFailed =>
-      'We couldn\'t confirm whether Omi is recording. Check your connection and try again.';
+      'Nevarējām apstiprināt, vai Omi ieraksta. Pārbaudiet savienojumu un mēģiniet vēlreiz.';
 
   @override
   String get deviceRecordingChoiceTitle => 'Kad Omi jāveic ieraksts?';
@@ -12182,7 +12183,7 @@ class AppLocalizationsLv extends AppLocalizations {
   }
 
   @override
-  String get findDeviceNoneTitle => 'We couldn\'t find your Omi';
+  String get findDeviceNoneTitle => 'Nevarējām atrast jūsu Omi';
 
   @override
   String get findDeviceNoneMessage => 'Ieslēdziet to un turiet tālruņa tuvumā.';
@@ -13258,7 +13259,7 @@ class AppLocalizationsLv extends AppLocalizations {
 
   @override
   String get pairingNotFoundOrDropped =>
-      'Check that your Omi is charged and its light is red. Hold it near your phone and try again.';
+      'Pārbaudiet, vai jūsu Omi ir uzlādēts un tā gaisma ir sarkana. Turiet to blakus telefonam un mēģiniet vēlreiz.';
 
   @override
   String get pairingBondRecovery => 'Forget Omi in your phone’s Bluetooth settings, then try pairing again.';
@@ -14446,7 +14447,7 @@ class AppLocalizationsLv extends AppLocalizations {
   }
 
   @override
-  String get pairingPowerOnTitle => 'Turn on your Omi';
+  String get pairingPowerOnTitle => 'Ieslēdziet savu Omi';
 
   @override
   String get pairingPowerOnSubtitle => 'Nospiediet pogu vienreiz un turiet tuvu tālrunim.';
@@ -15978,7 +15979,7 @@ class AppLocalizationsLv extends AppLocalizations {
   String get pairingClosedCheckNear => 'Turiet ierīci blakus tālrunim un mēģiniet vēlreiz.';
 
   @override
-  String get pairingPickerClosed => 'No device selected.';
+  String get pairingPickerClosed => 'Ierīce nav atlasīta.';
 
   @override
   String get pairingReadyTitle => 'Jūsu Omi ir gatavs';
@@ -16028,7 +16029,7 @@ class AppLocalizationsLv extends AppLocalizations {
       'Neizdevās izveidot savienojumu. Pārbaudiet, vai indikators ir sarkans un ierīce atrodas blakus tālrunim, vai izvēlieties citu ierīci.';
 
   @override
-  String get pairingPickerUnavailable => 'We couldn\'t start connecting. Try again in a moment.';
+  String get pairingPickerUnavailable => 'Nevarējām sākt savienošanos. Pēc brīža mēģiniet vēlreiz.';
 
   @override
   String get pairingSetupFailed => 'Iestatīšanu neizdevās pabeigt. Turiet ierīci tālruņa tuvumā un mēģiniet vēlreiz.';
@@ -16286,7 +16287,7 @@ class AppLocalizationsLv extends AppLocalizations {
       'Joprojām savienojas… Pārbaudiet, vai indikators ir sarkans un ierīce atrodas tieši blakus tālrunim.';
 
   @override
-  String get pairingSwitchingDevice => 'Ending this connection…';
+  String get pairingSwitchingDevice => 'Notiek šī savienojuma pārtraukšana…';
 
   @override
   String get pairingHelpTitle => 'Palīdzība savienošanai pārī';
@@ -16459,7 +16460,7 @@ class AppLocalizationsLv extends AppLocalizations {
 
   @override
   String get pairingNewDeviceHint =>
-      'Already connected before? Choose it above. For a new device, turn it on and hold it near your phone.';
+      'Jau savienojāties iepriekš? Izvēlieties to augstāk. Jaunai ierīcei ieslēdziet to un turiet blakus telefonam.';
 
   @override
   String get voiceSetupTitle => 'Iemāciet Omi atpazīt balsis';
@@ -18282,7 +18283,7 @@ class AppLocalizationsLv extends AppLocalizations {
   String get freshNotificationsOffTitle => 'Paziņojumi ir izslēgti';
 
   @override
-  String get freshNotificationsOffBody => 'You won\'t get alerts when summaries or tasks are ready.';
+  String get freshNotificationsOffBody => 'Kad kopsavilkumi vai uzdevumi būs gatavi, jūs nesaņemsit paziņojumus.';
 
   @override
   String get freshLocationOffTitle => 'Atrašanās vieta ir izslēgta';
@@ -18294,7 +18295,7 @@ class AppLocalizationsLv extends AppLocalizations {
   String get freshTurnOnInSettings => 'Ieslēgt iestatījumos';
 
   @override
-  String get freshContinueWithout => 'Continue Anyway';
+  String get freshContinueWithout => 'Tomēr turpināt';
 
   @override
   String get freshMoreLanguages => 'Citas valodas';
@@ -18336,13 +18337,13 @@ class AppLocalizationsLv extends AppLocalizations {
   String get freshKickerPower => 'Barošana';
 
   @override
-  String get freshTurnOffTitle => 'Turn off your Omi';
+  String get freshTurnOffTitle => 'Izslēdziet savu Omi';
 
   @override
   String get freshTurnOffDetail => 'Gaisma nodziest, un Omi izslēdzas';
 
   @override
-  String get freshTurnOnTitle => 'Turn your Omi back on';
+  String get freshTurnOnTitle => 'Vēlreiz ieslēdziet savu Omi';
 
   @override
   String get freshTurnOnPress => 'Nospiediet pogu vienu reizi';
@@ -18747,8 +18748,8 @@ class AppLocalizationsLv extends AppLocalizations {
   String get pairingBluetoothUnavailableTitle => 'Bluetooth nav pieejams';
 
   @override
-  String get setupGetOmiDevice => 'Get an Omi';
+  String get setupGetOmiDevice => 'Iegādājieties Omi';
 
   @override
-  String get pairingErrorTryAgain => 'We couldn\'t connect. Let\'s try again.';
+  String get pairingErrorTryAgain => 'Neizdevās savienoties. Mēģināsim vēlreiz.';
 }

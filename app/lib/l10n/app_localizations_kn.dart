@@ -1728,14 +1728,14 @@ class AppLocalizationsKn extends AppLocalizations {
     String _temp0 = intl.Intl.pluralLogic(
       count,
       locale: localeName,
-      other: 'devices',
-      one: 'device',
+      other: 'ಸಾಧನಗಳು',
+      one: 'ಸಾಧನ',
     );
-    return '$count $_temp0 nearby';
+    return '$count $_temp0 ಹತ್ತಿರ ಕಂಡುಬಂದಿವೆ';
   }
 
   @override
-  String get pairingSuccessful => 'You\'re connected!';
+  String get pairingSuccessful => 'ಸಂಪರ್ಕ ಯಶಸ್ವಿಯಾಗಿದೆ!';
 
   @override
   String errorConnectingAppleWatch(String error) {
@@ -1768,7 +1768,8 @@ class AppLocalizationsKn extends AppLocalizations {
   String get backgroundActivity => 'ಹಿನ್ನಿಲೆ ಚಟುವಟಿಕೆ';
 
   @override
-  String get backgroundActivityDesc => 'Omi can keep recording when your screen is off or you use another app.';
+  String get backgroundActivityDesc =>
+      'ನಿಮ್ಮ ಸ್ಕ್ರೀನ್ ಆಫ್ ಆಗಿರುವಾಗ ಅಥವಾ ನೀವು ಬೇರೆ ಆಪ್ ಬಳಸುತ್ತಿರುವಾಗ ಓಮಿ ರೆಕಾರ್ಡಿಂಗ್ ಅನ್ನು ಮುಂದುವರಿಸಬಲ್ಲದು.';
 
   @override
   String get locationAccess => 'ಸ್ಥಾನ ಪ್ರವೇಶ';
@@ -1878,7 +1879,7 @@ class AppLocalizationsKn extends AppLocalizations {
   String get whatsYourName => 'ನಿಮ್ಮ ಹೆಸರು ಏನು?';
 
   @override
-  String get speakTranscribeSummarize => 'You talk. Omi takes notes.';
+  String get speakTranscribeSummarize => 'ನೀವು ಮಾತನಾಡಿ. ಓಮಿ ಟಿಪ್ಪಣಿ ಬರೆಯುತ್ತದೆ.';
 
   @override
   String get signInWithApple => 'Apple ದ್ವಾರಾ ಸೈನ್ ಇನ್ ಮಾಡಿ';
@@ -1903,46 +1904,46 @@ class AppLocalizationsKn extends AppLocalizations {
   String get appleWatchSetup => 'Apple Watch ಸೆಟಪ್';
 
   @override
-  String get permissionRequestedExclaim => 'Back to your Apple Watch';
+  String get permissionRequestedExclaim => 'ನಿಮ್ಮ Apple Watch ಗೆ ಹಿಂತಿರುಗಿ';
 
   @override
-  String get microphonePermission => 'Let Omi hear you';
+  String get microphonePermission => 'ನಿಮ್ಮನ್ನು ಕೇಳಲು ಓಮಿಗೆ ಅನುಮತಿಸಿ';
 
   @override
-  String get permissionGrantedNow => 'Open Omi on your Apple Watch, then tap Continue here.';
+  String get permissionGrantedNow => 'Apple Watch ನಲ್ಲಿ ಓಮಿ ತೆರೆಯಿರಿ, ನಂತರ ಇಲ್ಲಿ \'ಮುಂದುವರಿಸಿ\' ಒತ್ತಿ.';
 
   @override
   String get needMicrophonePermission =>
-      'Omi needs microphone access to record conversations. Tap Continue, then choose whether to allow access on your iPhone. If Omi closes on your watch, open it again.';
+      'ಸಂವಾದಗಳನ್ನು ರೆಕಾರ್ಡ್ ಮಾಡಲು ಓಮಿಗೆ ಮೈಕ್ರೊಫೋನ್ ಪ್ರವೇಶ ಬೇಕು. \'ಮುಂದುವರಿಸಿ\' ಒತ್ತಿ, ನಂತರ ನಿಮ್ಮ iPhone ನಲ್ಲಿ ಪ್ರವೇಶವನ್ನು ಅನುಮತಿಸಬೇಕೇ ಎಂದು ಆಯ್ಕೆ ಮಾಡಿ. ವಾಚ್ ನಲ್ಲಿ ಓಮಿ ಮುಚ್ಚಿದ್ದರೆ, ಅದನ್ನು ಮತ್ತೆ ತೆರೆಯಿರಿ.';
 
   @override
-  String get grantPermissionButton => 'Continue';
+  String get grantPermissionButton => 'ಮುಂದುವರಿಸಿ';
 
   @override
   String get needHelp => 'ಸಹಾಯ ಅಗತ್ಯ?';
 
   @override
   String get troubleshootingSteps =>
-      'Install and open Omi on your watch. Allow microphone access if you want to record. If the app closes, reopen it. Then tap Continue on your iPhone.';
+      'ವಾಚ್ ನಲ್ಲಿ ಓಮಿಯನ್ನು ಸ್ಥಾಪಿಸಿ ಮತ್ತು ತೆರೆಯಿರಿ. ರೆಕಾರ್ಡ್ ಮಾಡಲು ಬಯಸಿದರೆ ಮೈಕ್ರೊಫೋನ್ ಪ್ರವೇಶವನ್ನು ಅನುಮತಿಸಿ. ಆಪ್ ಮುಚ್ಚಿದರೆ ಅದನ್ನು ಮತ್ತೆ ತೆರೆಯಿರಿ. ನಂತರ iPhone ನಲ್ಲಿ \'ಮುಂದುವರಿಸಿ\' ಒತ್ತಿ.';
 
   @override
   String get recordingStartedSuccessfully => 'ರೆಕಾರ್ಡಿಂಗ್ ಯಶಸ್ವಿಯಾಗಿ ಪ್ರಾರಂಭವಾಗಿದೆ!';
 
   @override
   String get permissionNotGrantedYet =>
-      'Omi still needs microphone access. Check your settings, then reopen Omi on your watch.';
+      'ಓಮಿಗೆ ಇನ್ನೂ ಮೈಕ್ರೊಫೋನ್ ಪ್ರವೇಶ ಬೇಕು. ನಿಮ್ಮ ಸೆಟ್ಟಿಂಗ್‌ಗಳನ್ನು ಪರಿಶೀಲಿಸಿ, ನಂತರ ವಾಚ್ ನಲ್ಲಿ ಓಮಿಯನ್ನು ಮತ್ತೆ ತೆರೆಯಿರಿ.';
 
   @override
-  String get errorRequestingPermission => 'We couldn\'t ask for microphone access. Try again.';
+  String get errorRequestingPermission => 'ಮೈಕ್ರೊಫೋನ್ ಪ್ರವೇಶವನ್ನು ಕೇಳಲಾಗಲಿಲ್ಲ. ಮತ್ತೆ ಪ್ರಯತ್ನಿಸಿ.';
 
   @override
-  String get errorStartingRecording => 'We couldn\'t check your Apple Watch connection. Try again.';
+  String get errorStartingRecording => 'ನಿಮ್ಮ Apple Watch ಸಂಪರ್ಕವನ್ನು ಪರಿಶೀಲಿಸಲಾಗಲಿಲ್ಲ. ಮತ್ತೆ ಪ್ರಯತ್ನಿಸಿ.';
 
   @override
   String get selectPrimaryLanguage => 'ನಿಮ್ಮ ಮುಖ್ಯ ಭಾಷೆ ಆರಿಸಿ';
 
   @override
-  String get languageBenefits => 'Omi will write down what you say and create summaries and memories in this language.';
+  String get languageBenefits => 'ನೀವು ಹೇಳುವುದನ್ನು ಓಮಿ ಬರೆದುಕೊಂಡು, ಈ ಭಾಷೆಯಲ್ಲಿ ಸಾರಾಂಶಗಳು ಮತ್ತು ನೆನಪುಗಳನ್ನು ರಚಿಸುತ್ತದೆ.';
 
   @override
   String get whatsYourPrimaryLanguage => 'ನಿಮ್ಮ ಮುಖ್ಯ ಭಾಷೆ ಏನು?';
@@ -5040,14 +5041,14 @@ class AppLocalizationsKn extends AppLocalizations {
 
   @override
   String get unableToOpenWatchApp =>
-      'Open the Watch app on your iPhone. Find Omi under Available Apps and tap Install.';
+      'ನಿಮ್ಮ iPhone ನಲ್ಲಿ Watch ಆಪ್ ತೆರೆಯಿರಿ. ಲಭ್ಯವಿರುವ ಆಪ್‌ಗಳ ಅಡಿಯಲ್ಲಿ ಓಮಿಯನ್ನು ಹುಡುಕಿ ಮತ್ತು \'ಇನ್‌ಸ್ಟಾಲ್\' ಒತ್ತಿ.';
 
   @override
   String get appleWatchConnectedSuccessfully => 'Apple Watch ಯಶಸ್ವಿಯಾಗಿ ಸಂಯೋಜಿತವಾಗಿದೆ!';
 
   @override
   String get appleWatchNotReachable =>
-      'We couldn\'t connect to your Apple Watch. Open Omi on your watch and try again.';
+      'ನಿಮ್ಮ Apple Watch ಗೆ ಸಂಪರ್ಕ ಸಾಧಿಸಲಾಗಲಿಲ್ಲ. ವಾಚ್ ನಲ್ಲಿ ಓಮಿ ತೆರೆದು ಮತ್ತೆ ಪ್ರಯತ್ನಿಸಿ.';
 
   @override
   String errorCheckingConnection(String error) {
@@ -9379,7 +9380,7 @@ class AppLocalizationsKn extends AppLocalizations {
   String get deviceOnboardingAskQuestionSubtitle => 'ಬಟನ್ ಒಮ್ಮೆ ಒತ್ತಿ, ನಿಮ್ಮ ಪ್ರಶ್ನೆ ಕೇಳಿ, ಮುಗಿದ ಮೇಲೆ ಮತ್ತೆ ಒತ್ತಿ';
 
   @override
-  String get deviceOnboardingProcessingQuestion => 'Thinking…';
+  String get deviceOnboardingProcessingQuestion => 'ಯೋಚಿಸುತ್ತಿದೆ…';
 
   @override
   String get deviceOnboardingListening => 'ಆಲಿಸುತ್ತಿದೆ…';
@@ -9422,7 +9423,7 @@ class AppLocalizationsKn extends AppLocalizations {
 
   @override
   String get deviceRecordingChoiceFailed =>
-      'We couldn\'t confirm whether Omi is recording. Check your connection and try again.';
+      'ಓಮಿ ರೆಕಾರ್ಡಿಂಗ್ ಮಾಡುತ್ತಿದೆಯೇ ಎಂಬುದನ್ನು ಖಚಿತಪಡಿಸಲಾಗಲಿಲ್ಲ. ನಿಮ್ಮ ಸಂಪರ್ಕವನ್ನು ಪರಿಶೀಲಿಸಿ ಮತ್ತು ಮತ್ತೆ ಪ್ರಯತ್ನಿಸಿ.';
 
   @override
   String get deviceRecordingChoiceTitle => 'Omi ಯಾವಾಗ ರೆಕಾರ್ಡ್ ಮಾಡಬೇಕು?';
@@ -12188,7 +12189,7 @@ class AppLocalizationsKn extends AppLocalizations {
   }
 
   @override
-  String get findDeviceNoneTitle => 'We couldn\'t find your Omi';
+  String get findDeviceNoneTitle => 'ನಿಮ್ಮ ಓಮಿಯನ್ನು ಹುಡುಕಲಾಗಲಿಲ್ಲ';
 
   @override
   String get findDeviceNoneMessage => 'ಅದನ್ನು ಆನ್ ಮಾಡಿ ಮತ್ತು ನಿಮ್ಮ ಫೋನ್ ಹತ್ತಿರ ಹಿಡಿದುಕೊಳ್ಳಿ.';
@@ -13264,7 +13265,7 @@ class AppLocalizationsKn extends AppLocalizations {
 
   @override
   String get pairingNotFoundOrDropped =>
-      'Check that your Omi is charged and its light is red. Hold it near your phone and try again.';
+      'ನಿಮ್ಮ ಓಮಿ ಚಾರ್ಜ್ ಆಗಿದೆ ಮತ್ತು ಅದರ ದೀಪ ಕೆಂಪಾಗಿದೆಯೆ ಎಂದು ಪರಿಶೀಲಿಸಿ. ಫೋನ್ ಹತ್ತಿರ ಹಿಡಿದು ಮತ್ತೆ ಪ್ರಯತ್ನಿಸಿ.';
 
   @override
   String get pairingBondRecovery => 'Forget Omi in your phone’s Bluetooth settings, then try pairing again.';
@@ -14457,7 +14458,7 @@ class AppLocalizationsKn extends AppLocalizations {
   }
 
   @override
-  String get pairingPowerOnTitle => 'Turn on your Omi';
+  String get pairingPowerOnTitle => 'ನಿಮ್ಮ ಓಮಿ ಆನ್ ಮಾಡಿ';
 
   @override
   String get pairingPowerOnSubtitle => 'ಒಮ್ಮೆ ಬಟನ್ ಒತ್ತಿ ಫೋನ್ ಹತ್ತಿರ ಇರಿಸಿ.';
@@ -15997,7 +15998,7 @@ class AppLocalizationsKn extends AppLocalizations {
   String get pairingClosedCheckNear => 'ನಿಮ್ಮ ಸಾಧನವನ್ನು ಫೋನ್‌ನ ಪಕ್ಕದಲ್ಲಿ ಹಿಡಿದು ಮತ್ತೊಮ್ಮೆ ಪ್ರಯತ್ನಿಸಿ.';
 
   @override
-  String get pairingPickerClosed => 'No device selected.';
+  String get pairingPickerClosed => 'ಯಾವುದೇ ಸಾಧನ ಆಯ್ಕೆ ಮಾಡಲಾಗಿಲ್ಲ.';
 
   @override
   String get pairingReadyTitle => 'ನಿಮ್ಮ Omi ಸಿದ್ಧವಾಗಿದೆ';
@@ -16047,7 +16048,7 @@ class AppLocalizationsKn extends AppLocalizations {
       'ಸಂಪರ್ಕಿಸಲು ಸಾಧ್ಯವಾಗಲಿಲ್ಲ. ಅದರ ಬೆಳಕು ಕೆಂಪಾಗಿದೆ ಮತ್ತು ಅದು ನಿಮ್ಮ ಫೋನ್‌ನ ಪಕ್ಕದಲ್ಲೇ ಇದೆ ಎಂದು ಖಚಿತಪಡಿಸಿಕೊಳ್ಳಿ, ಅಥವಾ ಬೇರೆ ಸಾಧನವನ್ನು ಆಯ್ಕೆಮಾಡಿ.';
 
   @override
-  String get pairingPickerUnavailable => 'We couldn\'t start connecting. Try again in a moment.';
+  String get pairingPickerUnavailable => 'ಸಂಪರ್ಕ ಪ್ರಾರಂಭಿಸಲು ಸಾಧ್ಯವಾಗಲಿಲ್ಲ. ಸ್ವಲ್ಪ ಹೊತ್ತಿನ ನಂತರ ಮತ್ತೆ ಪ್ರಯತ್ನಿಸಿ.';
 
   @override
   String get pairingSetupFailed => 'ಸೆಟಪ್ ಪೂರ್ಣಗೊಳ್ಳಲಿಲ್ಲ. ಸಾಧನವನ್ನು ನಿಮ್ಮ ಫೋನ್ ಹತ್ತಿರ ಇಟ್ಟು ಮತ್ತೆ ಪ್ರಯತ್ನಿಸಿ.';
@@ -16308,7 +16309,7 @@ class AppLocalizationsKn extends AppLocalizations {
       'ಇನ್ನೂ ಸಂಪರ್ಕಿಸಲಾಗುತ್ತಿದೆ… ಅದರ ಬೆಳಕು ಕೆಂಪಾಗಿದೆ ಮತ್ತು ಅದು ನಿಮ್ಮ ಫೋನ್‌ನ ಪಕ್ಕದಲ್ಲೇ ಇದೆ ಎಂದು ಖಚಿತಪಡಿಸಿಕೊಳ್ಳಿ.';
 
   @override
-  String get pairingSwitchingDevice => 'Ending this connection…';
+  String get pairingSwitchingDevice => 'ಈ ಸಂಪರ್ಕವನ್ನು ಕೊನೆಗೊಳಿಸಲಾಗುತ್ತಿದೆ…';
 
   @override
   String get pairingHelpTitle => 'ಜೋಡಣೆ ಸಹಾಯ';
@@ -16480,7 +16481,7 @@ class AppLocalizationsKn extends AppLocalizations {
 
   @override
   String get pairingNewDeviceHint =>
-      'Already connected before? Choose it above. For a new device, turn it on and hold it near your phone.';
+      'ಹಿಂದೆ ಸಂಪರ್ಕಿಸಿದ್ದೀರಾ? ಮೇಲೆ ಅದನ್ನು ಆಯ್ಕೆ ಮಾಡಿ. ಹೊಸ ಸಾಧನವಾಗಿದ್ದರೆ, ಅದನ್ನು ಆನ್ ಮಾಡಿ ಮತ್ತು ನಿಮ್ಮ ಫೋನ್ ಹತ್ತಿರ ಹಿಡಿಯಿರಿ.';
 
   @override
   String get voiceSetupTitle => 'ಧ್ವನಿಗಳನ್ನು ಗುರುತಿಸಲು Omiಗೆ ಕಲಿಸಿ';
@@ -18306,7 +18307,7 @@ class AppLocalizationsKn extends AppLocalizations {
   String get freshNotificationsOffTitle => 'ಅಧಿಸೂಚನೆಗಳು ಆಫ್ ಆಗಿವೆ';
 
   @override
-  String get freshNotificationsOffBody => 'You won\'t get alerts when summaries or tasks are ready.';
+  String get freshNotificationsOffBody => 'ಸಾರಾಂಶಗಳು ಅಥವಾ ಕಾರ್ಯಗಳು ಸಿದ್ಧವಾದಾಗ ನಿಮಗೆ ಅಧಿಸೂಚನೆಗಳು ಸಿಗುವುದಿಲ್ಲ.';
 
   @override
   String get freshLocationOffTitle => 'ಸ್ಥಳ ಆಫ್ ಆಗಿದೆ';
@@ -18318,7 +18319,7 @@ class AppLocalizationsKn extends AppLocalizations {
   String get freshTurnOnInSettings => 'ಸೆಟ್ಟಿಂಗ್‌ಗಳಲ್ಲಿ ಆನ್ ಮಾಡಿ';
 
   @override
-  String get freshContinueWithout => 'Continue Anyway';
+  String get freshContinueWithout => 'ಹೀಗೆಯೇ ಮುಂದುವರಿಸಿ';
 
   @override
   String get freshMoreLanguages => 'ಇನ್ನಷ್ಟು ಭಾಷೆಗಳು';
@@ -18360,13 +18361,13 @@ class AppLocalizationsKn extends AppLocalizations {
   String get freshKickerPower => 'ಆನ್/ಆಫ್';
 
   @override
-  String get freshTurnOffTitle => 'Turn off your Omi';
+  String get freshTurnOffTitle => 'ನಿಮ್ಮ ಓಮಿ ಆಫ್ ಮಾಡಿ';
 
   @override
   String get freshTurnOffDetail => 'ಬೆಳಕು ಆರುತ್ತದೆ ಮತ್ತು Omi ಆಫ್ ಆಗುತ್ತದೆ';
 
   @override
-  String get freshTurnOnTitle => 'Turn your Omi back on';
+  String get freshTurnOnTitle => 'ನಿಮ್ಮ ಓಮಿ ಮತ್ತೆ ಆನ್ ಮಾಡಿ';
 
   @override
   String get freshTurnOnPress => 'ಬಟನ್ ಒಮ್ಮೆ ಒತ್ತಿ';
@@ -18768,8 +18769,8 @@ class AppLocalizationsKn extends AppLocalizations {
   String get pairingBluetoothUnavailableTitle => 'ಬ್ಲೂಟೂತ್ ಲಭ್ಯವಿಲ್ಲ';
 
   @override
-  String get setupGetOmiDevice => 'Get an Omi';
+  String get setupGetOmiDevice => 'ಓಮಿ ಪಡೆಯಿರಿ';
 
   @override
-  String get pairingErrorTryAgain => 'We couldn\'t connect. Let\'s try again.';
+  String get pairingErrorTryAgain => 'ಸಂಪರ್ಕ ಸಾಧಿಸಲಾಗಲಿಲ್ಲ. ಮತ್ತೆ ಪ್ರಯತ್ನಿಸೋಣ.';
 }

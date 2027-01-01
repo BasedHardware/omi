@@ -1543,7 +1543,7 @@
     "@searchingForDevices": {
         "description": "Status text while scanning for Bluetooth devices"
     },
-    "devicesFoundNearby": "{count} {count, plural, =1{device} other{devices}} nearby",
+    "devicesFoundNearby": "{count} {count, plural, =1{уређај} other{уређаја}} у близини",
     "@devicesFoundNearby": {
         "placeholders": {
             "count": {
@@ -1551,7 +1551,7 @@
             }
         }
     },
-    "pairingSuccessful": "You're connected!",
+    "pairingSuccessful": "Повезани сте!",
     "errorConnectingAppleWatch": "Грешка при повезивању на Apple Watch: {error}",
     "@errorConnectingAppleWatch": {
         "placeholders": {
@@ -1592,7 +1592,7 @@
     "@backgroundActivity": {
         "description": "Title for background activity permission"
     },
-    "backgroundActivityDesc": "Omi can keep recording when your screen is off or you use another app.",
+    "backgroundActivityDesc": "Omi може да настави снимање када је екран искључен или када користите другу апликацију.",
     "@backgroundActivityDesc": {
         "description": "Description for background activity permission"
     },
@@ -1731,7 +1731,7 @@
     "@enterYourName": {
         "description": "Hint text for name input field"
     },
-    "speakTranscribeSummarize": "You talk. Omi takes notes.",
+    "speakTranscribeSummarize": "Ви говорите. Omi бележи.",
     "@speakTranscribeSummarize": {
         "description": "Tagline or slogan on the welcome/auth screen"
     },
@@ -1763,23 +1763,23 @@
     "@appleWatchSetup": {
         "description": "Title for Apple Watch setup page"
     },
-    "permissionRequestedExclaim": "Back to your Apple Watch",
+    "permissionRequestedExclaim": "Назад на ваш Apple Watch",
     "@permissionRequestedExclaim": {
         "description": "Title when permission has been requested"
     },
-    "microphonePermission": "Let Omi hear you",
+    "microphonePermission": "Дозволите Omi да вас чује",
     "@microphonePermission": {
         "description": "Title for microphone permission section"
     },
-    "permissionGrantedNow": "Open Omi on your Apple Watch, then tap Continue here.",
+    "permissionGrantedNow": "Отворите Omi на вашем Apple Watch-у, па додирните „Настави\" овде.",
     "@permissionGrantedNow": {
         "description": "Instructions after permission is granted"
     },
-    "needMicrophonePermission": "Omi needs microphone access to record conversations. Tap Continue, then choose whether to allow access on your iPhone. If Omi closes on your watch, open it again.",
+    "needMicrophonePermission": "Omi треба приступ микрофону да би снимао разговоре. Додирните „Настави\", па изаберите да ли ћете дозволити приступ на вашем iPhone-у. Ако се Omi затвори на сату, отворите га поново.",
     "@needMicrophonePermission": {
         "description": "Instructions for granting microphone permission"
     },
-    "grantPermissionButton": "Continue",
+    "grantPermissionButton": "Настави",
     "@grantPermissionButton": {
         "description": "Button to request permission"
     },
@@ -1787,7 +1787,7 @@
     "@needHelp": {
         "description": "Link to help dialog"
     },
-    "troubleshootingSteps": "Install and open Omi on your watch. Allow microphone access if you want to record. If the app closes, reopen it. Then tap Continue on your iPhone.",
+    "troubleshootingSteps": "Инсталирајте и отворите Omi на сату. Дозволите приступ микрофону ако желите да снимате. Ако се апликација затвори, отворите је поново. Затим додирните „Настави\" на iPhone-у.",
     "@troubleshootingSteps": {
         "description": "Troubleshooting instructions for watch setup"
     },
@@ -1798,11 +1798,11 @@
     "@recordingStartedSuccessfully": {
         "description": "Success message"
     },
-    "permissionNotGrantedYet": "Omi still needs microphone access. Check your settings, then reopen Omi on your watch.",
+    "permissionNotGrantedYet": "Omi и даље треба приступ микрофону. Проверите подешавања, па поново отворите Omi на сату.",
     "@permissionNotGrantedYet": {
         "description": "Error message when permission is missing"
     },
-    "errorRequestingPermission": "We couldn't ask for microphone access. Try again.",
+    "errorRequestingPermission": "Нисмо могли да затражимо приступ микрофону. Покушајте поново.",
     "@errorRequestingPermission": {
         "description": "Error message for permission request failure",
         "placeholders": {
@@ -1811,7 +1811,7 @@
             }
         }
     },
-    "errorStartingRecording": "We couldn't check your Apple Watch connection. Try again.",
+    "errorStartingRecording": "Нисмо могли да проверимо везу са Apple Watch-ом. Покушајте поново.",
     "@errorStartingRecording": {
         "description": "Error message for recording start failure",
         "placeholders": {
@@ -1824,7 +1824,7 @@
     "@selectPrimaryLanguage": {
         "description": "Title for language selection dialog"
     },
-    "languageBenefits": "Omi will write down what you say and create summaries and memories in this language.",
+    "languageBenefits": "Omi ће записати оно што кажете и направити сажетке и сећања на овом језику.",
     "@languageBenefits": {
         "description": "Explanation of why language selection matters"
     },
@@ -5829,7 +5829,7 @@
     "@iveInstalledAndOpenedTheApp": {
         "description": "Button text confirming user has installed and opened the app"
     },
-    "unableToOpenWatchApp": "Open the Watch app on your iPhone. Find Omi under Available Apps and tap Install.",
+    "unableToOpenWatchApp": "Отворите апликацију Watch на iPhone-у. Пронађите Omi у делу „Доступне апликације\" и додирните „Инсталирај\".",
     "@unableToOpenWatchApp": {
         "description": "Error message when Watch app cannot be opened automatically"
     },
@@ -5837,7 +5837,7 @@
     "@appleWatchConnectedSuccessfully": {
         "description": "Success message when Apple Watch connects"
     },
-    "appleWatchNotReachable": "We couldn't connect to your Apple Watch. Open Omi on your watch and try again.",
+    "appleWatchNotReachable": "Нисмо могли да се повежемо са вашим Apple Watch-ом. Отворите Omi на сату и покушајте поново.",
     "@appleWatchNotReachable": {
         "description": "Error message when Apple Watch is not reachable"
     },
@@ -10325,7 +10325,7 @@
     "deviceTutorial": "Како да користите Omi",
     "deviceOnboardingAskQuestionTitle": "Поставите Omi-ју питање",
     "deviceOnboardingAskQuestionSubtitle": "Притисните дугме једном, изговорите питање, па притисните поново када завршите",
-    "deviceOnboardingProcessingQuestion": "Thinking…",
+    "deviceOnboardingProcessingQuestion": "Размишљам…",
     "deviceOnboardingListening": "Слушам…",
     "deviceOnboardingTurnOffTitle": "Искључи",
     "deviceOnboardingTurnOnTitle": "Укључи",
@@ -10339,7 +10339,7 @@
     "deviceRecordingAfterSetup": "Након подешавања двапут притисните дугме на уређају Omi да бисте почели снимање.",
     "deviceRecordingAutomatic": "Увек укључено",
     "deviceRecordingAutomaticHint": "Omi снима аутоматски.",
-    "deviceRecordingChoiceFailed": "We couldn't confirm whether Omi is recording. Check your connection and try again.",
+    "deviceRecordingChoiceFailed": "Нисмо могли да потврдимо да ли Omi снима. Проверите везу и покушајте поново.",
     "deviceRecordingChoiceTitle": "Када да Omi снима?",
     "deviceRecordingOnDemand": "По потреби",
     "deviceRecordingOnDemandHint": "Кад је телефон повезан, двапут притисните дугме на уређају Omi за почетак или паузу снимања.",
@@ -11091,7 +11091,7 @@
     "speakerLabelEarlierMatches": "{count, plural, =1{Пронађен у 1 ранијем разговору} other{Пронађен у ранијим разговорима: {count}}}",
     "speakerLabelText": "{part, select, likely{Вероватно} soundsLike{Звучи као {name}} notPerson{Није {name}} alsoTitle{Да ли је ово такође {name}?} alsoBody{Omi је пронашао исти глас у ранијим разговорима.} confirmed{Потврдили сте ову ознаку} other{Прегледај}}",
     "speakerLabelTalkTime": "{duration} овог гласа",
-    "findDeviceNoneTitle": "We couldn't find your Omi",
+    "findDeviceNoneTitle": "Нисмо могли да пронађемо ваш Omi",
     "findDeviceNoneMessage": "Uključite ga i držite blizu telefona.",
     "startupFailedDetails": "Детаљи",
     "couldNotLoadApiKeys": "Учитавање API кључева није успело.",
@@ -11409,7 +11409,7 @@
     "pairingBluetoothPermission": "Allow Bluetooth access for Omi in Settings, then try again.",
     "pairingNearbyPermission": "Allow Nearby devices access for Omi in Settings, then try again.",
     "pairingLocationPermission": "Allow location access for Omi in Settings so this phone can find your device, then try again.",
-    "pairingNotFoundOrDropped": "Check that your Omi is charged and its light is red. Hold it near your phone and try again.",
+    "pairingNotFoundOrDropped": "Проверите да ли је ваш Omi напуњен и да ли му је лампица црвена. Држите га близу телефона и покушајте поново.",
     "pairingBondRecovery": "Forget Omi in your phone’s Bluetooth settings, then try pairing again.",
     "pairingHowTo": "How to pair",
     "firstCaptureWatchInstructions": "Open Omi on your Apple Watch and tap Record. Allow microphone access if asked. Your capture will sync to Omi on this phone.",
@@ -11743,7 +11743,7 @@
     "trialUpsellRenewalTerms": "Posle {days} dana počinje plaćeni plan po ceni ispod, osim ako ranije ne otkažete. Otkažite u „Подешавања > План и употреба“.",
     "trialUpsellClaim": "Preuzmi probu od {days} dana",
     "settingsUpgradeTrialSubtitle": "Započnite besplatnu probu od {days} dana",
-    "pairingPowerOnTitle": "Turn on your Omi",
+    "pairingPowerOnTitle": "Укључите свој Omi",
     "pairingPowerOnSubtitle": "Pritisnite dugme jednom i držite ga blizu telefona.",
     "walkthroughBackgroundRecordingNote": "To je to. Omi će nastaviti da snima vaše razgovore u pozadini.",
     "noThanks": "Ne, hvala",
@@ -12301,7 +12301,7 @@
     "pairingClosedCheckLight": "Нема светла? Притисните дугме једном да га укључите.",
     "pairingClosedCheckCharge": "И даље нема светла? Пуните га неколико минута.",
     "pairingClosedCheckNear": "Приближите уређај телефону и покушајте поново.",
-    "pairingPickerClosed": "No device selected.",
+    "pairingPickerClosed": "Уређај није изабран.",
     "syncCardNoNewRecordings": "Нема нових снимака за синхронизацију",
     "localAudioKeepRecentConfirmTitle": "Задржати само последњих 7 дана?",
     "pairingSetupFailed": "Подешавање није завршено. Држите уређај близу телефона и покушајте поново.",
@@ -12334,7 +12334,7 @@
     "speakerClipStop": "Заустави исечак",
     "localAudioKeepAlwaysSubtitle": "Сви снимци остају на овом телефону.",
     "firstMemoryTranscriptPlaceholder": "Ваше речи ће се појављивати овде док говорите.",
-    "pairingPickerUnavailable": "We couldn't start connecting. Try again in a moment.",
+    "pairingPickerUnavailable": "Нисмо могли да започнемо повезивање. Покушајте поново за тренутак.",
     "pairingLookingForDevice": "Тражимо ваш уређај…",
     "localAudioKeepRecentConfirmAction": "Уклони старији звук",
     "firstMemoryMicrophoneNeeded": "Омију је потребан микрофон да би вас чуо.",
@@ -12362,7 +12362,7 @@
     "pairingWakeStepClose": "Држите га поред телефона, па додирните Настави.",
     "pairingChooseDifferentDevice": "Изаберите други уређај",
     "pairingStillConnecting": "Још се повезује… Проверите да ли светло светли црвено и да ли је уређај тик уз телефон.",
-    "pairingSwitchingDevice": "Ending this connection…",
+    "pairingSwitchingDevice": "Прекидамо ову везу…",
     "pairingHelpTitle": "Помоћ при упаривању",
     "pairingHelpLightTitle": "Шта значи светло",
     "pairingHelpLightRed": "Црвено: укључен и спреман за упаривање",
@@ -12415,7 +12415,7 @@
     "pairingRemoveDevice": "Уклони из Omi",
     "pairingRemoveDeviceFailed": "Није могуће уклонити овај уређај. Покушајте поново или га уклоните у Подешавања > Omi > Додатна опрема.",
     "pairingPairNewDevice": "Упари нови уређај",
-    "pairingNewDeviceHint": "Already connected before? Choose it above. For a new device, turn it on and hold it near your phone.",
+    "pairingNewDeviceHint": "Већ сте повезивали уређај? Изаберите га изнад. Нови уређај укључите и држите близу телефона.",
     "voiceSetupTitle": "Научите Omi да препознаје гласове",
     "voiceSetupProgress": "{done}/{total} завршено",
     "voiceSetupReadyTitle": "Препознавање гласа је укључено",
@@ -12912,11 +12912,11 @@
     "freshSamplePlace": "Кафа са Sam",
     "freshSamplePlaceDetail": "Центар · 10:30",
     "freshNotificationsOffTitle": "Обавештења су искључена",
-    "freshNotificationsOffBody": "You won't get alerts when summaries or tasks are ready.",
+    "freshNotificationsOffBody": "Нећете добијати обавештења када буду спремни сажетци или задаци.",
     "freshLocationOffTitle": "Локација је искључена",
     "freshLocationOffBody": "Уз разговоре се неће видети где су вођени.",
     "freshTurnOnInSettings": "Укључите у подешавањима",
-    "freshContinueWithout": "Continue Anyway",
+    "freshContinueWithout": "Ипак настави",
     "freshMoreLanguages": "Још језика",
     "freshRedLightReady": "Црвено светло значи да је спреман за повезивање.",
     "freshKickerTour": "Обилазак",
@@ -12930,9 +12930,9 @@
     "freshVoiceHeadphonesDetail": "Приватно, само у вашим ушима",
     "freshVoiceAlwaysDetail": "Звучник телефона када нема слушалица",
     "freshKickerPower": "Укључивање и искључивање",
-    "freshTurnOffTitle": "Turn off your Omi",
+    "freshTurnOffTitle": "Искључите свој Omi",
     "freshTurnOffDetail": "Светло се гаси и Omi се искључује",
-    "freshTurnOnTitle": "Turn your Omi back on",
+    "freshTurnOnTitle": "Поново укључите свој Omi",
     "freshTurnOnPress": "Притисните дугме једном",
     "freshTurnOnDetail": "Omi завибрира и поново почиње да снима",
     "freshLightBlue": "Плаво",
@@ -13044,6 +13044,6 @@
     "pairingBluetoothOffTitle": "Укључите Bluetooth",
     "pairingBluetoothWaitingTitle": "Чекање Bluetooth-а",
     "pairingBluetoothUnavailableTitle": "Bluetooth није доступан",
-    "setupGetOmiDevice": "Get an Omi",
-    "pairingErrorTryAgain": "We couldn't connect. Let's try again."
+    "setupGetOmiDevice": "Купите Omi",
+    "pairingErrorTryAgain": "Нисмо могли да се повежемо. Покушајмо поново."
 }

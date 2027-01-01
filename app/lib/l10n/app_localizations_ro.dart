@@ -1735,14 +1735,14 @@ class AppLocalizationsRo extends AppLocalizations {
     String _temp0 = intl.Intl.pluralLogic(
       count,
       locale: localeName,
-      other: 'devices',
-      one: 'device',
+      other: 'dispozitive',
+      one: 'dispozitiv',
     );
-    return '$count $_temp0 nearby';
+    return '$count $_temp0 în apropiere';
   }
 
   @override
-  String get pairingSuccessful => 'You\'re connected!';
+  String get pairingSuccessful => 'Conectare reușită!';
 
   @override
   String errorConnectingAppleWatch(String error) {
@@ -1775,7 +1775,8 @@ class AppLocalizationsRo extends AppLocalizations {
   String get backgroundActivity => 'Activitate în fundal';
 
   @override
-  String get backgroundActivityDesc => 'Omi can keep recording when your screen is off or you use another app.';
+  String get backgroundActivityDesc =>
+      'Omi poate continua înregistrarea când ecranul este oprit sau când folosești o altă aplicație.';
 
   @override
   String get locationAccess => 'Acces la locație';
@@ -1885,7 +1886,7 @@ class AppLocalizationsRo extends AppLocalizations {
   String get whatsYourName => 'Cum te cheamă?';
 
   @override
-  String get speakTranscribeSummarize => 'You talk. Omi takes notes.';
+  String get speakTranscribeSummarize => 'Tu vorbești. Omi ia notițe.';
 
   @override
   String get signInWithApple => 'Conectare cu Apple';
@@ -1909,46 +1910,46 @@ class AppLocalizationsRo extends AppLocalizations {
   String get appleWatchSetup => 'Configurare Apple Watch';
 
   @override
-  String get permissionRequestedExclaim => 'Back to your Apple Watch';
+  String get permissionRequestedExclaim => 'Înapoi la Apple Watch-ul tău';
 
   @override
-  String get microphonePermission => 'Let Omi hear you';
+  String get microphonePermission => 'Lasă Omi să te audă';
 
   @override
-  String get permissionGrantedNow => 'Open Omi on your Apple Watch, then tap Continue here.';
+  String get permissionGrantedNow => 'Deschide Omi pe Apple Watch-ul tău, apoi atinge Continuă aici.';
 
   @override
   String get needMicrophonePermission =>
-      'Omi needs microphone access to record conversations. Tap Continue, then choose whether to allow access on your iPhone. If Omi closes on your watch, open it again.';
+      'Omi are nevoie de acces la microfon pentru a înregistra conversațiile. Atinge Continuă, apoi alege dacă acorzi accesul pe iPhone. Dacă Omi se închide pe ceas, deschide-l din nou.';
 
   @override
-  String get grantPermissionButton => 'Continue';
+  String get grantPermissionButton => 'Continuă';
 
   @override
   String get needHelp => 'Ai nevoie de ajutor?';
 
   @override
   String get troubleshootingSteps =>
-      'Install and open Omi on your watch. Allow microphone access if you want to record. If the app closes, reopen it. Then tap Continue on your iPhone.';
+      'Instalează și deschide Omi pe ceas. Permite accesul la microfon dacă vrei să înregistrezi. Dacă aplicația se închide, deschide-o din nou. Apoi atinge Continuă pe iPhone.';
 
   @override
   String get recordingStartedSuccessfully => 'Înregistrarea a început cu succes!';
 
   @override
   String get permissionNotGrantedYet =>
-      'Omi still needs microphone access. Check your settings, then reopen Omi on your watch.';
+      'Omi încă are nevoie de acces la microfon. Verifică setările, apoi redeschide Omi pe ceas.';
 
   @override
-  String get errorRequestingPermission => 'We couldn\'t ask for microphone access. Try again.';
+  String get errorRequestingPermission => 'Nu am putut solicita accesul la microfon. Încearcă din nou.';
 
   @override
-  String get errorStartingRecording => 'We couldn\'t check your Apple Watch connection. Try again.';
+  String get errorStartingRecording => 'Nu am putut verifica conexiunea cu Apple Watch-ul tău. Încearcă din nou.';
 
   @override
   String get selectPrimaryLanguage => 'Selectează limba principală';
 
   @override
-  String get languageBenefits => 'Omi will write down what you say and create summaries and memories in this language.';
+  String get languageBenefits => 'Omi va nota ce spui și va crea rezumate și amintiri în această limbă.';
 
   @override
   String get whatsYourPrimaryLanguage => 'Care este limba ta principală?';
@@ -5047,14 +5048,14 @@ class AppLocalizationsRo extends AppLocalizations {
 
   @override
   String get unableToOpenWatchApp =>
-      'Open the Watch app on your iPhone. Find Omi under Available Apps and tap Install.';
+      'Deschide aplicația Watch pe iPhone. Găsește Omi la Aplicații disponibile și atinge Instalează.';
 
   @override
   String get appleWatchConnectedSuccessfully => 'Apple Watch conectat cu succes!';
 
   @override
   String get appleWatchNotReachable =>
-      'We couldn\'t connect to your Apple Watch. Open Omi on your watch and try again.';
+      'Nu am reușit să ne conectăm la Apple Watch-ul tău. Deschide Omi pe ceas și încearcă din nou.';
 
   @override
   String errorCheckingConnection(String error) {
@@ -9398,7 +9399,7 @@ class AppLocalizationsRo extends AppLocalizations {
       'Apasă butonul o dată, rostește întrebarea, apoi apasă din nou când ai terminat';
 
   @override
-  String get deviceOnboardingProcessingQuestion => 'Thinking…';
+  String get deviceOnboardingProcessingQuestion => 'Se gândește…';
 
   @override
   String get deviceOnboardingListening => 'Ascultă…';
@@ -9442,7 +9443,7 @@ class AppLocalizationsRo extends AppLocalizations {
 
   @override
   String get deviceRecordingChoiceFailed =>
-      'We couldn\'t confirm whether Omi is recording. Check your connection and try again.';
+      'Nu am putut confirma dacă Omi înregistrează. Verifică conexiunea și încearcă din nou.';
 
   @override
   String get deviceRecordingChoiceTitle => 'Când să înregistreze Omi?';
@@ -12211,7 +12212,7 @@ class AppLocalizationsRo extends AppLocalizations {
   }
 
   @override
-  String get findDeviceNoneTitle => 'We couldn\'t find your Omi';
+  String get findDeviceNoneTitle => 'Nu am putut găsi Omi-ul tău';
 
   @override
   String get findDeviceNoneMessage => 'Pornește-l și ține-l aproape de telefon.';
@@ -13286,7 +13287,7 @@ class AppLocalizationsRo extends AppLocalizations {
 
   @override
   String get pairingNotFoundOrDropped =>
-      'Check that your Omi is charged and its light is red. Hold it near your phone and try again.';
+      'Verifică că Omi-ul tău este încărcat și că lumina este roșie. Ține-l aproape de telefon și încearcă din nou.';
 
   @override
   String get pairingBondRecovery => 'Forget Omi in your phone’s Bluetooth settings, then try pairing again.';
@@ -14478,7 +14479,7 @@ class AppLocalizationsRo extends AppLocalizations {
   }
 
   @override
-  String get pairingPowerOnTitle => 'Turn on your Omi';
+  String get pairingPowerOnTitle => 'Pornește Omi-ul';
 
   @override
   String get pairingPowerOnSubtitle => 'Apasă butonul o dată și ține-l aproape de telefon.';
@@ -16014,7 +16015,7 @@ class AppLocalizationsRo extends AppLocalizations {
   String get pairingClosedCheckNear => 'Ține dispozitivul lângă telefon, apoi încearcă din nou.';
 
   @override
-  String get pairingPickerClosed => 'No device selected.';
+  String get pairingPickerClosed => 'Niciun dispozitiv selectat.';
 
   @override
   String get pairingReadyTitle => 'Omi este gata';
@@ -16066,7 +16067,7 @@ class AppLocalizationsRo extends AppLocalizations {
       'Conectarea nu a reușit. Verifică dacă lumina este roșie și dacă dispozitivul este lângă telefon sau alege alt dispozitiv.';
 
   @override
-  String get pairingPickerUnavailable => 'We couldn\'t start connecting. Try again in a moment.';
+  String get pairingPickerUnavailable => 'Nu am putut începe conectarea. Încearcă din nou puțin mai târziu.';
 
   @override
   String get pairingSetupFailed =>
@@ -16326,7 +16327,7 @@ class AppLocalizationsRo extends AppLocalizations {
       'Se conectează în continuare… Verifică dacă lumina este roșie și dacă dispozitivul este chiar lângă telefon.';
 
   @override
-  String get pairingSwitchingDevice => 'Ending this connection…';
+  String get pairingSwitchingDevice => 'Se încheie această conexiune…';
 
   @override
   String get pairingHelpTitle => 'Ajutor pentru asociere';
@@ -16497,7 +16498,7 @@ class AppLocalizationsRo extends AppLocalizations {
 
   @override
   String get pairingNewDeviceHint =>
-      'Already connected before? Choose it above. For a new device, turn it on and hold it near your phone.';
+      'Deja conectat anterior? Alege-l de mai sus. Pentru un dispozitiv nou, pornește-l și ține-l aproape de telefon.';
 
   @override
   String get voiceSetupTitle => 'Învață-o pe Omi să recunoască vocile';
@@ -18325,7 +18326,7 @@ class AppLocalizationsRo extends AppLocalizations {
   String get freshNotificationsOffTitle => 'Notificările sunt dezactivate';
 
   @override
-  String get freshNotificationsOffBody => 'You won\'t get alerts when summaries or tasks are ready.';
+  String get freshNotificationsOffBody => 'Nu vei primi alerte când rezumatele sau sarcinile vor fi gata.';
 
   @override
   String get freshLocationOffTitle => 'Locația este dezactivată';
@@ -18337,7 +18338,7 @@ class AppLocalizationsRo extends AppLocalizations {
   String get freshTurnOnInSettings => 'Activează din Setări';
 
   @override
-  String get freshContinueWithout => 'Continue Anyway';
+  String get freshContinueWithout => 'Continuă oricum';
 
   @override
   String get freshMoreLanguages => 'Mai multe limbi';
@@ -18379,13 +18380,13 @@ class AppLocalizationsRo extends AppLocalizations {
   String get freshKickerPower => 'Pornire și oprire';
 
   @override
-  String get freshTurnOffTitle => 'Turn off your Omi';
+  String get freshTurnOffTitle => 'Oprește Omi-ul';
 
   @override
   String get freshTurnOffDetail => 'Lumina se stinge și Omi se oprește';
 
   @override
-  String get freshTurnOnTitle => 'Turn your Omi back on';
+  String get freshTurnOnTitle => 'Pornește Omi-ul din nou';
 
   @override
   String get freshTurnOnPress => 'Apasă butonul o dată';
@@ -18789,8 +18790,8 @@ class AppLocalizationsRo extends AppLocalizations {
   String get pairingBluetoothUnavailableTitle => 'Bluetooth indisponibil';
 
   @override
-  String get setupGetOmiDevice => 'Get an Omi';
+  String get setupGetOmiDevice => 'Cumpără un Omi';
 
   @override
-  String get pairingErrorTryAgain => 'We couldn\'t connect. Let\'s try again.';
+  String get pairingErrorTryAgain => 'Nu am reușit să ne conectăm. Hai să încercăm din nou.';
 }
