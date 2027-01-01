@@ -7,6 +7,7 @@ import android.content.SharedPreferences
 import android.util.Log
 import java.io.File
 import java.io.RandomAccessFile
+import java.nio.file.Files
 
 /**
  * Shared file mechanics for native batch (offline) capture sinks. Subclasses decide
@@ -202,11 +203,11 @@ abstract class BaseBatchAudioWriter internal constructor(
                 } else if (currentBytes > 0 && synced) {
                     // Atomically promote .bin.part -> .bin so it becomes ingestable.
                     val finalFile = File(partFile.parentFile, partFile.name.removeSuffix(PART_SUFFIX))
-                    if (partFile.renameTo(finalFile)) {
+                    if (publish(partFile, finalFile)) {
                         log(Log.INFO, "finalized ${finalFile.name} ($currentFrames frames, $currentBytes bytes, reason=$reason)")
                         onFinalizedLocked(finalFile, reason)
                     } else {
-                        log(Log.WARN, "failed to finalize ${partFile.name}")
+                        closeSyncFailed = true
                     }
                 } else if (currentBytes > 0) {
                     // Durability unconfirmed — hold the ACK barrier and leave the
@@ -226,6 +227,15 @@ abstract class BaseBatchAudioWriter internal constructor(
             contentsTrusted = true
         }
         onClosedLocked()
+    }
+
+    // Move within the recording directory without replacing a published recording.
+    private fun publish(part: File, destination: File): Boolean = try {
+        Files.move(part.toPath(), destination.toPath())
+        true
+    } catch (error: java.io.IOException) {
+        log(Log.WARN, "keeping ${part.name} pending: ${error.javaClass.simpleName}")
+        false
     }
 
     protected open fun onFinalizedLocked(file: File, reason: String) = notifyFinalized(file.name)
@@ -256,7 +266,7 @@ abstract class BaseBatchAudioWriter internal constructor(
                 }
                 if (completeBytes > 0L) {
                     val finalFile = File(dir, p.name.removeSuffix(PART_SUFFIX))
-                    if (p.renameTo(finalFile)) log(Log.INFO, "recovered stale batch file -> ${finalFile.name}")
+                    if (publish(p, finalFile)) log(Log.INFO, "recovered stale batch file -> ${finalFile.name}")
                 } else {
                     p.delete()
                     deleteRecordingGeolocationSidecars(p)
