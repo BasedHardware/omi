@@ -10,7 +10,11 @@ import json
 import sys
 from pathlib import Path
 
-from starlette.routing import WebSocketRoute
+
+def _is_websocket_route(route):
+    # Avoid importing Starlette in this stdlib-only dump helper; APIWebSocketRoute subclasses
+    # Starlette's WebSocketRoute.
+    return any(cls.__name__ in ('WebSocketRoute', 'APIWebSocketRoute') for cls in type(route).__mro__)
 
 
 def routes(app, _surface, *, include_go_fragment=False):
@@ -18,7 +22,7 @@ def routes(app, _surface, *, include_go_fragment=False):
     for route in app.routes:
         # A WebSocket route answers only its HTTP GET handshake; apid serves no WebSocket route,
         # so keeping it on Python needs it in the dump as the GET the load balancer sees.
-        if isinstance(route, WebSocketRoute):
+        if _is_websocket_route(route):
             rows.append({'method': 'GET', 'path': route.path})
             continue
         for method in sorted(getattr(route, 'methods', None) or ()):

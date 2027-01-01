@@ -3,22 +3,37 @@
 import unittest
 from types import SimpleNamespace
 
-from starlette.routing import Mount, Route, WebSocketRoute
-
 import python_routes
 
 
-def _endpoint(*args, **kwargs):
+class WebSocketRoute:
+    def __init__(self, path):
+        self.path = path
+
+
+class APIWebSocketRoute(WebSocketRoute):
     pass
+
+
+class Route:
+    def __init__(self, path, methods):
+        self.path = path
+        self.methods = set(methods)
+
+
+class Mount:
+    def __init__(self, path):
+        self.path = path
 
 
 class PythonRoutesTest(unittest.TestCase):
     def test_websocket_routes_are_emitted_as_get(self):
         app = SimpleNamespace(
             routes=[
-                Route('/health', _endpoint, methods=['POST']),
-                WebSocketRoute('/v2/voice-message/transcribe-stream', _endpoint),
-                Mount('/_local/storage', app=_endpoint),
+                Route('/health', ['POST']),
+                WebSocketRoute('/v2/voice-message/transcribe-stream'),
+                APIWebSocketRoute('/v1/omni/relay'),
+                Mount('/_local/storage'),
             ]
         )
         self.assertEqual(
@@ -26,6 +41,7 @@ class PythonRoutesTest(unittest.TestCase):
             [
                 {'method': 'POST', 'path': '/health'},
                 {'method': 'GET', 'path': '/v2/voice-message/transcribe-stream'},
+                {'method': 'GET', 'path': '/v1/omni/relay'},
             ],
         )
 
