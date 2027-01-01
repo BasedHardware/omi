@@ -2112,7 +2112,7 @@ def get_conversations(
             and budget is not None
             and not budget.truncated
             and budget.remaining_seconds > 2.0
-            and budget.remaining_documents >= 131
+            and budget.remaining_documents >= 132
             and not include_discarded
             and status_filter != ['in_progress']
             else (False, False)
