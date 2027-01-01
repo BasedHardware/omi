@@ -5,11 +5,14 @@ import 'dart:typed_data';
 import 'package:fake_async/fake_async.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:omi/backend/http/api_result.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/backend/schema/conversation.dart';
+import 'package:omi/backend/schema/gen/flags_wire.g.dart' show GeneratedClientFlag;
 import 'package:omi/backend/schema/message_event.dart';
 import 'package:omi/backend/schema/structured.dart';
+import 'package:omi/services/auth/auth_token_result.dart' show AuthSessionSnapshot;
 import 'package:omi/services/capture/capture_wedge_monitor.dart';
 import 'package:omi/services/experiments/locked_uplink_park_gate.dart';
 import 'package:omi/services/capture/locked_uplink_park.dart';
@@ -191,13 +194,47 @@ void main() {
   });
 
   group('LockedUplinkParkGate', () {
-    tearDown(() => LockedUplinkParkGate.overrideForTesting = null);
+    tearDown(LockedUplinkParkGate.debugReset);
 
     test('defaults on when flag is absent, unloaded, or unreadable; explicit false disables', () {
       expect(LockedUplinkParkGate.enabled(readFlag: (_) => null), isTrue);
       expect(LockedUplinkParkGate.enabled(readFlag: (_) => true), isTrue);
       expect(LockedUplinkParkGate.enabled(readFlag: (_) => false), isFalse);
       expect(LockedUplinkParkGate.enabled(readFlag: (_) => throw StateError('uninitialized')), isTrue);
+    });
+
+    test(
+        'reads explicit false directly from Omi flag store even without analytics consent, and resets on session change',
+        () async {
+      final sessionEvents = StreamController<int>.broadcast();
+      addTearDown(sessionEvents.close);
+      AuthSessionSnapshot? current = const AuthSessionSnapshot(ownerUid: 'u1', generation: 1);
+      var response = const ApiSuccess<List<GeneratedClientFlag>>([
+        GeneratedClientFlag(key: LockedUplinkParkGate.enabledFlag, enabled: false),
+      ]);
+      LockedUplinkParkGate.debugConfigure(
+        session: () => current,
+        isCurrent: (s) => current?.ownerUid == s.ownerUid && current?.generation == s.generation,
+        fetch: () async => response,
+        sessionChanges: () => sessionEvents.stream,
+      );
+
+      expect(LockedUplinkParkGate.enabled(), isTrue, reason: 'default on before store answers');
+      LockedUplinkParkGate.refreshIfDue();
+      await pumpEventQueue();
+      expect(LockedUplinkParkGate.enabled(), isFalse, reason: 'explicit false from /v1/flags disables parking');
+
+      // Session change retires the cached false back to default-on until the new session answers.
+      current = const AuthSessionSnapshot(ownerUid: 'u2', generation: 2);
+      sessionEvents.add(2);
+      await pumpEventQueue();
+      expect(LockedUplinkParkGate.enabled(), isTrue);
+
+      // Absent rule in the new session keeps parking default-on.
+      response = const ApiSuccess<List<GeneratedClientFlag>>([]);
+      LockedUplinkParkGate.refreshIfDue();
+      await pumpEventQueue();
+      expect(LockedUplinkParkGate.enabled(), isTrue);
     });
   });
 

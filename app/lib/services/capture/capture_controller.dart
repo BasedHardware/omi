@@ -861,6 +861,7 @@ class CaptureController extends ChangeNotifier
       if (_recordingDevice != null) _syncContinuityWatch();
     }
     _lockedPark.appResumed();
+    LockedUplinkParkGate.refreshIfDue();
     _syncCalendarGapTimer();
     _resumeInProgressConversationRefresh();
     unawaited(_resumeSilenceLogged());

@@ -11,16 +11,13 @@ import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/services/audio_sources/audio_source.dart';
 import 'package:omi/services/devices/connectors/device_connection.dart';
 import 'package:omi/services/devices/ring_protocol.dart';
-import 'package:omi/services/experiments/mobile_batch_upload_hold_gate.dart';
 import 'package:omi/services/wals/local_wal_sync.dart';
 import 'package:omi/services/wals/pendant_ring_custody.dart';
 import 'package:omi/services/wals/wal.dart';
 import 'package:omi/services/wals/wal_interfaces.dart';
-import 'package:omi/utils/analytics/analytics_manager.dart';
 import 'package:omi/utils/wal_file_manager.dart';
 
 import '../support/capture/virtual_capture_time.dart';
-import '../support/refactor_flag_adapter.dart';
 
 /// SCA-7171: in the background, the pendant tail drains every 30 s instead of 10 s, but only while
 /// the pendant's firmware ring holds every live frame until ADVANCE.

@@ -24,7 +24,6 @@ import 'package:omi/backend/schema/geolocation.dart';
 import 'package:omi/pages/conversation_detail/live_conversation_refresher.dart';
 import 'package:omi/providers/sync_provider.dart';
 import 'package:omi/services/experiments/locked_uplink_park_gate.dart';
-import 'package:omi/services/capture/locked_uplink_park.dart';
 import 'package:omi/services/devices/connectors/device_connection.dart' show RingInfo;
 import 'package:omi/services/devices/ring_protocol.dart';
 import 'package:omi/services/sockets/listen_client_state.dart';
@@ -46,7 +45,6 @@ import 'package:omi/services/wals/wal_sqlite_store.dart';
 import 'package:omi/utils/analytics/analytics_adapter.dart';
 import 'package:omi/utils/analytics/analytics_manager.dart';
 import 'package:omi/utils/off_ui_isolate.dart';
-import 'package:omi/utils/reliability_experiments.dart';
 import 'package:omi/utils/wal_file_manager.dart';
 
 import '../../../integration_test/perf/heavy_fixture.dart';
