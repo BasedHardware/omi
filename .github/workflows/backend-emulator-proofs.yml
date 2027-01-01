@@ -382,11 +382,39 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ steps.lifecycle-key.outputs.key }}
+          NIGHTLY_MAIN_SHA: ${{ inputs.nightly_main_sha }}
         run: |
-          if gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir "$RUNNER_TEMP/lifecycle-release" \
-              --pattern lifecycle.zip --pattern SHA256SUMS; then
+          fetch_release() {
+            gh release download "$1" --repo "$GITHUB_REPOSITORY" --dir "$RUNNER_TEMP/lifecycle-release" --clobber \
+              --pattern lifecycle.zip --pattern SHA256SUMS
+          }
+          # Simulate the offline install below. It fails if this image lacks a package
+          # the older one shipped, or already has a newer version of an archived one.
+          closure_installs() {
+            unzip -qj "$RUNNER_TEMP/lifecycle-release/lifecycle.zip" '*.deb' -d "$RUNNER_TEMP/lifecycle-probe" &&
+              apt-get -o Dir::Etc::sourcelist=- -o Dir::Etc::sourceparts=- \
+                install --simulate --no-install-recommends --no-remove -y "$RUNNER_TEMP"/lifecycle-probe/*.deb > /dev/null
+          }
+          # The same pins and snapshot, published from the newest other runner image.
+          sibling_release() {
+            gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/lifecycle-v2-$ImageOS-" --jq '.[].ref' |
+              sed 's|^refs/tags/||' | grep -e "-$RUNNER_ARCH-${TAG##*-"$RUNNER_ARCH"-}\$" | sort -V | tail -n 1
+          }
+          restored=
+          if fetch_release "$TAG"; then
+            restored=$TAG
+          elif [[ -z "$NIGHTLY_MAIN_SHA" ]]; then
+            # A new runner image has no release until the next nightly publishes one. Merge
+            # groups fell through to the mirror in that window and were ejected by its 503s
+            # (run 53090901095). The nightly skips this, so it still publishes the exact tag.
+            sibling=$(sibling_release) || true
+            if [[ -n "$sibling" ]] && fetch_release "$sibling" && closure_installs; then
+              restored=$sibling
+            fi
+          fi
+          if [[ -n "$restored" ]]; then
             mv "$RUNNER_TEMP/lifecycle-release" "$RUNNER_TEMP/lifecycle-bundle"
-            echo "Restored lifecycle release $TAG"
+            echo "Restored lifecycle release $restored"
             echo "hit=true" >> "$GITHUB_OUTPUT"
           else
             echo "::notice::Lifecycle release $TAG unavailable, resolving from the signed snapshot"
