@@ -248,6 +248,7 @@ void main() {
     expect(find.byType(CircularProgressIndicator), findsNothing);
     expect(find.descendant(of: phoneRow, matching: find.byIcon(Icons.check)), findsOneWidget);
     expect(find.text("Couldn't save that change."), findsNothing);
+    expect(find.textContaining('live socket reconnect failed'), findsOneWidget);
     expect(capture.changes, 1);
 
     final reconnectEntries = await readLogEntries(tester);

@@ -632,6 +632,10 @@ class _TranscriptionSettingsPageState extends State<TranscriptionSettingsPage> {
             'previousMode': _sourceBeforeSave?.name,
           },
         ));
+        if (!mounted) return;
+        _loadConfig();
+        OmiFeedback.error(context, context.l10n.errorWithMessage(readableError(e)));
+        return;
       }
     }
     if (mounted) setState(() {});
