@@ -361,6 +361,10 @@ def _queue_speaker_sample_request(data: bytes, speaker_sample_queue: 'Deque[Spea
         )
 
 
+# Keep one admitted window in order while a short account gate clears.
+_PCM_GATE_DELAYS = (0.5, 1.0, 2.0, 4.0)
+
+
 async def _commit_durable_audio_window(
     *,
     uid: str,
@@ -416,6 +420,8 @@ async def _commit_durable_audio_window(
         return None
     pcm_observed = False
     storage_task = None
+    refusals = 0
+    stored = False
     try:
         try:
             PUSHER_STORAGE_PCM_INFLIGHT_BYTES.inc(len(payload))
@@ -423,30 +429,45 @@ async def _commit_durable_audio_window(
         except Exception:
             pass
         with observe_work('custody_commit'):
-            storage_call = run_blocking(
-                storage_executor,
-                commit_pcm_window,
-                uid,
-                payload,
-                conversation_id,
-                start,
-                sample_rate,
-                custody_root,
-                frames[0]['sequence'],
-                frames,
-                data_protection_level=protection_level,
-                clock_source='server_projected' if timeline_v2 else 'arrival_estimate',
-                framed=framed,
-                observation=observation,
-            )
-            if reserved:
-                # Shield this await independently of the socket tracker: byte
-                # capacity belongs to the actual storage completion, including
-                # cancellation before submission or during a running thread.
-                storage_task = create_named_task(storage_call, name='pusher_pcm_commit', task_set=_pcm_commits)
-                receipt = await asyncio.shield(storage_task)
-            else:
-                receipt = await storage_call  # Flag 0 retains today's exact dispatch.
+            while True:
+                try:
+                    storage_call = run_blocking(
+                        storage_executor,
+                        commit_pcm_window,
+                        uid,
+                        payload,
+                        conversation_id,
+                        start,
+                        sample_rate,
+                        custody_root,
+                        frames[0]['sequence'],
+                        frames,
+                        data_protection_level=protection_level,
+                        clock_source='server_projected' if timeline_v2 else 'arrival_estimate',
+                        framed=framed,
+                        observation=observation,
+                    )
+                    if reserved:
+                        # Shield this await independently of the socket tracker: byte
+                        # capacity belongs to the actual storage completion, including
+                        # cancellation before submission or during a running thread.
+                        storage_task = create_named_task(storage_call, name='pusher_pcm_commit', task_set=_pcm_commits)
+                        receipt = await asyncio.shield(storage_task)
+                    else:
+                        receipt = await storage_call  # Flag 0 retains today's exact dispatch.
+                    stored = True
+                    break
+                except DestructiveOperationInProgress as exc:
+                    refusals += 1
+                    # Only the explicit running-operation refusal is transient.
+                    # Each attempt rechecks reservation, owner and tombstone fences.
+                    if (
+                        not conversation_id
+                        or exc.args != ('external data write blocked by destructive operation',)
+                        or refusals > len(_PCM_GATE_DELAYS)
+                    ):
+                        raise
+                    await asyncio.sleep(_PCM_GATE_DELAYS[refusals - 1])
             if observation is not None:
                 observation.stored = True
     finally:
@@ -473,6 +494,14 @@ async def _commit_durable_audio_window(
             storage_task.add_done_callback(settled)
         else:
             settled()
+        if refusals:
+            # One outcome per window, independent of projection or ACK delivery.
+            logger.warning(
+                'event=pusher_pcm_gate stage=%s refusals=%d outcome=%s',
+                'window_tail' if tail else 'commit',
+                refusals,
+                'stored' if stored else 'unresolved',
+            )
     if receipt.conversation_id and receipt.samples:
         durable_queue.stage_committed(
             AudioProjection(receipt, start, 0, receipt.samples, tuple(frames) if framed else ())
