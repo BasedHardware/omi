@@ -1250,8 +1250,8 @@ python3 wave_plan.py guard "$D/candidate.json" "$D/apid.yaml" --apid "$D/go.json
 ```
 
 For an apid default the guard regenerates the Python exceptions and checks routed units
-against the rendered allowlist. Missing dumps fail closed. The install workflow still needs
-to supply both dumps before the flip. Do not apply this candidate or bypass the guard.
+against the rendered allowlist. Missing dumps fail closed. Install and rollback dump routes from
+the candidate image and the admitted Python source. Do not apply this candidate or bypass the guard.
 Python backfills remain open.
 
 `graduate.py list` shows every route. The weight is the highest observed slice, including

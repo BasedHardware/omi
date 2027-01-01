@@ -2625,6 +2625,12 @@ jobs:
           assert route["weight"] == 0 and route["inverse"] == {"weight": 0}, "weight"
           PY
 
+      - name: Set up uv for the Python route inventory
+        uses: astral-sh/setup-uv@6ee6290f1cbc4156c0bdd66691b2c144ef8df19a
+        with:
+          version: "0.11.13"
+          enable-cache: false
+
       - name: Google Auth (WIF)
         uses: google-github-actions/auth@v3
         with:
@@ -2676,10 +2682,23 @@ jobs:
             helm -n "$NAMESPACE" get manifest "$RELEASE" --revision "$APID_HELM_REVISION" > "$RUNNER_TEMP/apid.yaml"
           fi
           python3 -c 'import yaml' 2>/dev/null || python3 -m pip install -q PyYAML==6.0.3
+          # Use the candidate image even on rollback. Exercise both inventories before the default flips.
+          apid_image="$(python3 - "$RUNNER_TEMP/apid.yaml" <<'PYTHON'
+          import sys, yaml
+          with open(sys.argv[1]) as manifest:
+              deployment, = [d for d in yaml.safe_load_all(manifest) if d and d.get("kind") == "Deployment"]
+          container, = deployment["spec"]["template"]["spec"]["containers"]
+          print(container["image"])
+          PYTHON
+          )"
+          [[ "$apid_image" =~ ^"${REPOSITORY}"@sha256:[a-f0-9]{64}$ ]] || { echo "::error::Expected a pinned apid image."; exit 1; }
+          docker run --rm --network none --entrypoint /apid "$apid_image" --dump-routes --mode=all > "$RUNNER_TEMP/go.json"
+          OMI_ROLE=all backend/scripts/openapi_runner.sh "$GITHUB_WORKSPACE/backend-go/tools/routeburndown/python_routes.py" > "$RUNNER_TEMP/python.json"
           map="$(jq -r .urlMap "$CHART/canary.json")"
           gcloud compute url-maps describe "$map" --global --project based-hardware --format=json > "$RUNNER_TEMP/url-map.json"
-          guard="$(python3 "$CHART/wave_plan.py" guard "$RUNNER_TEMP/url-map.json" "$RUNNER_TEMP/apid.yaml")" ||
-            { echo "::error::Refusing $ACTION: the release would stop serving a unit $map routes to apid." >&2; exit 1; }
+          guard="$(python3 "$CHART/wave_plan.py" guard "$RUNNER_TEMP/url-map.json" "$RUNNER_TEMP/apid.yaml" \
+            --apid "$RUNNER_TEMP/go.json" --python "$RUNNER_TEMP/python.json")" ||
+            { echo "::error::Refusing $ACTION: could not verify the release against $map." >&2; exit 1; }
           echo "- URL map \`$map\`: routed units $(jq -c .routed <<< "$guard"), all in the release allowlist $(jq -c .allowlist <<< "$guard")" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Record current release
