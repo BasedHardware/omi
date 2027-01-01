@@ -23,7 +23,6 @@ abstract final class ReliabilityFlags {
     'no_live_player': _NoLivePlayer.enabledFlag,
     'live_words_cascade': _LiveWordsCascade.enabledFlag,
     'wal_index_journal': _WalIndexJournal.enabledFlag,
-    'locked_uplink_park': _LockedUplinkPark.enabledFlag,
   };
 
   /// The cached answer for [name]; never throws and never waits. False before the account's
@@ -82,10 +81,6 @@ abstract final class _LiveWordsCascade {
 
 abstract final class _WalIndexJournal {
   static const enabledFlag = 'wal_index_journal';
-}
-
-abstract final class _LockedUplinkPark {
-  static const enabledFlag = 'locked_uplink_park';
 }
 
 abstract final class _SharedCaptureReceipts {

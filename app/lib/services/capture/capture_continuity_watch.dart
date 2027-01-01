@@ -15,7 +15,7 @@ extension _CaptureContinuityWatch on CaptureController {
     }
     // A live subscription rules out connected_not_capturing. Its removal re-arms
     // the watchdog even in the background, including a start that never completes.
-    if (_appSuspended && _bleBytesStream != null && LockedParkV2.enabled) {
+    if (_appSuspended && _bleBytesStream != null) {
       _continuityTimer?.cancel();
       _continuityTimer = null;
       _observeContinuity();
