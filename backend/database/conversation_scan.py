@@ -25,6 +25,7 @@ from google.cloud import firestore
 from google.cloud.firestore_v1 import FieldFilter
 
 from ._client import get_firestore_client
+from utils.conversations import recording_intervals, search_disclosure
 from .conversation_markers import deleted_ids
 from .conversations import (
     document_data_with_revision,
@@ -242,6 +243,7 @@ def speaker_browse_scan(
     budget: ListReadBudget,
     firestore_client: Any = None,
     matches: Optional[Callable[[Dict[str, Any]], bool]] = None,
+    can_recover_locked: Optional[Callable[[Dict[str, Any]], bool]] = None,
 ) -> Iterator[Dict[str, Any]]:
     """The speaker-browse recipe over the shared reader at its fixed cap/page shape."""
     rows = iter_conversations(
@@ -254,10 +256,10 @@ def speaker_browse_scan(
         budget=budget,
         firestore_client=firestore_client,
     )
-    return _visible_speaker_rows(uid, rows, budget, firestore_client, matches)
+    return _visible_speaker_rows(uid, rows, budget, firestore_client, matches, can_recover_locked)
 
 
-def _visible_speaker_rows(uid, rows, budget, firestore_client, matches=None):
+def _visible_speaker_rows(uid, rows, budget, firestore_client, matches=None, can_recover_locked=None):
     while True:
         # Keep room for one BatchGet of the matching sources, even on a slow stream.
         count = min(100, budget.remaining_documents // 2)
@@ -265,26 +267,63 @@ def _visible_speaker_rows(uid, rows, budget, firestore_client, matches=None):
             budget.mark_exhausted('documents')
             return
         page = []
+        sources: set[str] = set()
+        claims: set[str] = set()
+        probes = 0
+        limited = False
+        reserve = 0
         scanned = 0
         for row in islice(rows, count):
             scanned += 1
             if matches is None or matches(row):
+                ids = row.get('v3_recording_ids')
+                if isinstance(ids, list):
+                    sources.update(key for key in ids if isinstance(key, str))
+                if isinstance(row.get('claims'), list):
+                    claims.update(
+                        c['conversation_id']
+                        for c in row['claims']
+                        if isinstance(c, dict) and isinstance(c.get('conversation_id'), str)
+                    )
+                if recording_intervals.needs_evidence(row):
+                    probes = len(recording_intervals.PROBE_FIELDS)
+                # Each source needs its document and marker. Leave room for a
+                # sibling claim as well as the card markers and copy queries.
+                reserve = len(page) + 1 + 2 * len(sources) + len(claims) + probes
+                if reserve > budget.remaining_documents:
+                    limited = True
+                    break
                 page.append(row)
-            if budget.remaining_seconds <= LIST_READ_MIN_PAGE_SECONDS:
+            if budget.remaining_seconds <= LIST_READ_MIN_PAGE_SECONDS or (
+                page and reserve + len(sources) >= budget.remaining_documents
+            ):
+                limited = True
                 break
         if budget.exhaustion_reason:
-            return
-        if budget.remaining_documents < len(page):
-            budget.mark_exhausted('documents')
             return
         if page:
             removed = deleted_ids(
                 uid, [row['id'] for row in page], client=firestore_client, budget=budget, batch_get=True
             )
             budget.check()
-            yield from (row for row in page if row['id'] not in removed)
+            candidates = [
+                row
+                for row in page
+                if row['id'] not in removed
+                and (not row.get('is_locked') or (can_recover_locked and can_recover_locked(row)))
+            ]
+            unreadable: set[str] = set()
+            cards = search_disclosure.recovery_candidates(
+                uid, candidates, budget=budget, firestore_client=firestore_client, unreadable=unreadable
+            )
+            if unreadable:
+                budget.mark_partial()
+            yield from cards
         if budget.remaining_seconds <= LIST_READ_MIN_PAGE_SECONDS:
             budget.mark_exhausted('deadline')
+            return
+        if limited:
+            budget.mark_exhausted('documents')
             return
         if scanned < count:
             return

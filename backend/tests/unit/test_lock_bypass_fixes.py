@@ -471,6 +471,22 @@ class TestFolderConversationRedaction:
 class TestSearchRedaction:
     """M1: Search results must exclude locked conversations entirely to prevent inference leaks."""
 
+    @pytest.fixture(autouse=True)
+    def authoritative_hits(self, monkeypatch):
+        from utils.conversations import search
+
+        def hydrate(uid, ids, **kwargs):
+            assert uid == 'test-uid'
+            return [
+                dict(
+                    _make_conversation(locked=key.startswith('locked-') or key == 'conv-1', conversation_id=key),
+                    created_at='2024-01-01T00:00:00+00:00',
+                )
+                for key in ids
+            ]
+
+        monkeypatch.setattr(search.conversations_db, 'get_conversations_by_id_without_photos', hydrate)
+
     def test_search_excludes_locked_results(self):
         """search_conversations must exclude locked hits entirely (not just redact)."""
         mock_client = MagicMock()

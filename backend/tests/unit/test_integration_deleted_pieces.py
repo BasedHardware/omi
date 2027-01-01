@@ -360,7 +360,7 @@ def test_uncut_rows_keep_the_same_response_bytes(store, app, monkeypatch, endpoi
     ours = app(endpoint)
     assert set(_by_id(ours)) == {'card', 'legacy', 'empty-list', 'visible'}
     assert ours.text.count('kept') == 6 and ours.text.count('withdrawn') == 3
-    monkeypatch.setattr(media_disclosure, 'visible_cards', lambda uid, rows: rows)
+    monkeypatch.setattr(media_disclosure, 'visible_cards', lambda uid, rows, *, for_search=False: rows)
     assert app(endpoint).content == ours.content
 
 

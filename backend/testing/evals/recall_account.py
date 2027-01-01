@@ -378,7 +378,7 @@ def _tools(account: Account, index: Any) -> Iterator[Dict[str, Callable[[str], s
     config = {'configurable': {'user_id': UID, 'user_timezone': 'UTC', 'conversations_collected': []}}
 
     def chat(tool: Any) -> Callable[[str], str]:
-        function = tool.func if isinstance(tool, BaseTool) else tool
+        function = getattr(tool, 'func') if isinstance(tool, BaseTool) else tool
         return lambda query: function(query=query, limit=5, config=config)
 
     def spoken(query: str) -> str:
@@ -394,6 +394,9 @@ def _tools(account: Account, index: Any) -> Iterator[Dict[str, Callable[[str], s
             cursor = json.loads(arguments.split('\n', 1)[0]).get('transcript_cursor')
         return text
 
+    def hydrate(_uid, ids, **_kwargs):
+        return [dict(conversations[key]) for key in ids if key in conversations]
+
     def as_text(result: Any) -> str:
         return json.dumps(result, default=str, ensure_ascii=False)
 
@@ -406,7 +409,7 @@ def _tools(account: Account, index: Any) -> Iterator[Dict[str, Callable[[str], s
         patch.object(memory_tools, 'firestore_db', store),
         patch.object(memory_service.memories_db, 'recent_search_memories', lambda *a, **k: []),
         patch.object(memory_service, 'visible_records', lambda _uid, records, **_k: records),
-        patch.object(read_resilience._retry_allowance, 'take', lambda: True),
+        patch.object(getattr(read_resilience, '_retry_allowance'), 'take', lambda: True),
         patch.object(action_items_db, 'db', store),
         patch.object(
             action_items_db,
@@ -414,11 +417,8 @@ def _tools(account: Account, index: Any) -> Iterator[Dict[str, Callable[[str], s
             lambda _uid, ids: [{**tasks[key], 'id': key} for key in ids if key in tasks],
         ),
         patch.object(task_handler, 'visible_action_items', lambda _uid, rows, **_k: rows),
-        patch.object(
-            conversations_db,
-            'get_conversations_by_id',
-            lambda _uid, ids, **_k: [dict(conversations[key]) for key in ids if key in conversations],
-        ),
+        patch.object(conversations_db, 'get_conversations_by_id', hydrate),
+        patch.object(conversations_db, 'get_conversations_by_id_without_photos', hydrate),
         patch.object(conversation_tools.users_db, 'get_people_by_ids', lambda *a, **k: []),
         patch.object(conversation_tools, 'get_user_name', lambda *a, **k: 'User'),
         patch.object(shared_conversations, 'get_user_name', lambda *a, **k: 'User'),
