@@ -111,14 +111,16 @@ def corrupt(pair, cid):
 
 def test_a_bad_cut_cannot_hide_other_sync_windows(pair):
     rows = []
-    for n in range(5):
+    for n in range(50):
         cid = f'window-{n}'
         pair.add(cid, 60 * n, status='completed', structured={'title': cid})
         sync(pair, cid)
         rows.append(pair.read(cid))
     corrupt(pair, rows[0]['id'])
+    before = snapshot_reads()
     visible = generation_disclosure.context(pair.uid, rows)
     assert visible == rows[1:]
+    assert delta_reads(before).reads <= 3
 
 
 @pytest.mark.parametrize('count', [10, 50, 300])
@@ -130,15 +132,16 @@ def test_clean_cached_prompt_and_profile_read_ceiling(pair, monkeypatch, count):
         facts.append(_row(cid, conversation_id=cid, content='Remember this', ledger_schema_version=None))
         tasks.append(dict(description='Do this', conversation_id=cid))
     monkeypatch.setitem(prompt_memory._prompt_data_cache, pair.uid, ('Owner', [], [], facts))
+    # Markers, booleans, two span fields, and three sparse non-boolean fields.
     for _ in range(2):
         before = snapshot_reads()
         assert prompt_memory.get_prompt_memories(pair.uid)[1].count('Remember this') == count
-        assert delta_reads(before).reads <= 4
+        assert delta_reads(before).reads <= 7
     if count == 50:
         monkeypatch.setattr(ai_profile_refresh.action_items_db, 'get_action_items', lambda *a, **k: tasks)
         before = snapshot_reads()
         assert len(ai_profile_refresh._tasks(pair.uid)) == count
-        assert delta_reads(before).reads <= 4
+        assert delta_reads(before).reads <= 7
     pair.mark_deleted('fact-0')
     assert prompt_memory.get_prompt_memories(pair.uid)[1].count('Remember this') == count - 1
 

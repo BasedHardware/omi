@@ -7,22 +7,25 @@ from database.generation_sources import flagged
 from utils.conversations import recording_intervals
 
 
-def clean(uid, client):
-    if conversation_markers.has_markers(uid, client=client) or flagged(uid, client=client):
-        return False
-    return not any(
-        recording_intervals.probe(uid, field, 2.0, client=client) for field in recording_intervals.PROBE_FIELDS
-    )
-
-
-def released(uid, ids, *, tasks, fields):
+def released(uid, ids, *, tasks, fields, budget=None):
     from database import conversations, transcript_multipart, transcript_pointer
 
     client = get_firestore_client()
-    # For a short list the direct projection is cheaper than four empty queries.
-    if len(ids) > 4 and clean(uid, client):
-        return set(ids), []
-    removed = conversation_markers.deleted_ids(uid, ids, client=client, compact=True)
+    # Use the same small-page threshold as the marker reader. Budgeted consumers
+    # retain their deadline and document limits on the direct path.
+    outage = False
+    if len(ids) >= 10 and budget is None:
+        try:
+            blocked = flagged(uid, client=client, tasks=tasks)
+            if blocked is not None and not any(
+                recording_intervals.probe(uid, field, 2.0, client=client) for field in recording_intervals.PROBE_FIELDS
+            ):
+                return set(ids) - blocked, []
+        except recording_intervals.READ_ERRORS:
+            outage = True
+    removed = conversation_markers.deleted_ids(
+        uid, ids, client=client, batch_get=outage or len(ids) < 10, compact=True, budget=budget
+    )
     coll = client.collection('users').document(uid).collection('conversations')
     refs = [coll.document(key) for key in ids if key not in removed]
     mask = [
@@ -43,7 +46,6 @@ def released(uid, ids, *, tasks, fields):
         'sync_live_target',
         'sync_merged_from',
         'record_lane_owner',
-        'pre_pairing_quarantined',
         'capture_time_trust',
         'client_device_id',
         'device_key',
@@ -53,7 +55,12 @@ def released(uid, ids, *, tasks, fields):
     ]
     retained, rows = set(), []
     for start in range(0, len(refs), 100):
-        for doc in client.get_all(refs[start : start + 100], field_paths=mask, timeout=2.0, retry=None):
+        batch = refs[start : start + 100]
+        timeout = 2.0
+        if budget is not None:
+            budget.charge(len(batch))
+            timeout = min(timeout, budget.rpc_timeout())
+        for doc in client.get_all(batch, field_paths=mask, timeout=timeout, retry=None):
             if not doc.exists:
                 # A released memory has its own lifecycle. Missing historical provenance is not a deletion.
                 if not tasks:

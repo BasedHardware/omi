@@ -160,3 +160,16 @@ def test_replay_cannot_resume_or_supply_titles_across_a_restricted_group():
     assert outline.earlier_titles(groups, entries) == ['Next']
     outline.separate_restricted(groups, entries)
     assert not entries[1][0]['resumes_previous']
+
+
+def test_revision_change_is_a_sync_fence(monkeypatch):
+    from utils.conversations import generation_disclosure
+
+    item = Conversation(**row(sync_content_revision=1))
+    monkeypatch.setattr(
+        processing.search_disclosure.conversations,
+        'get_conversation_raw_snapshot',
+        lambda *a, **kw: {'sync_content_revision': 2},
+    )
+    with pytest.raises(processing.SyncConversationPersistenceFenced):
+        generation_disclosure.current('owner', item, check_marker=False)

@@ -87,7 +87,8 @@ def test_graph_and_related_tasks_revalidate_provenance(pair, monkeypatch, case):
     task_inputs = notes_task_context._mentioned_tasks(pair.uid, [], 'prepare slides and invite musicians', set())
     profile_inputs = ai_profile_refresh._tasks(pair.uid)
     expected = ['Prepare slides', 'Invite musicians'] if case == 'clean' else ['Prepare slides']
-    assert graph_inputs == expected
+    # A released fact survives a paywall on its source. Tasks still require visible speech.
+    assert graph_inputs == (['Prepare slides', 'Invite musicians'] if case == 'locked' else expected)
     assert [item['description'] for item in task_inputs] == expected
     assert [item.split('] ')[1] for item in profile_inputs] == expected
 

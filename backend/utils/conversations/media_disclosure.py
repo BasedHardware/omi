@@ -501,6 +501,50 @@ def _load(client: Any, user: Any, ids: list[str], **limits: Any) -> dict[str, _S
     return {rid: (row, marker is not None and (marker.get('sync_merged_into') or True)) for rid, row, marker in found}
 
 
+def generation_page(uid, cid, row, fields, client):
+    """Batch the current card, recordings and markers, then check the live claimants."""
+    user = client.collection('users').document(uid)
+    ids = row['v3_recording_ids']
+    keys = {cid, *ids}
+    refs = [user.collection('conversations').document(key) for key in keys]
+    mask = list(dict.fromkeys([*_SOURCE_FIELDS, *fields, 'discarded']))
+    docs = client.get_all(refs, field_paths=mask, retry=None, timeout=BATCH_READ_SECONDS)
+    found = {doc.id: dict(doc.to_dict() or {}, updated_at=_revision(doc)) for doc in docs if doc.exists}
+    claimants = _ids(row.get('claims', []), 'conversation_id')
+    for key in ids:
+        source = found.get(key)
+        if source is None:
+            continue
+        if any(
+            source.get(key)
+            for key in (
+                'deleted',
+                'discarded',
+                'is_deleted',
+                'v3_owner_deleted',
+                'v3_audio_erased',
+                'v3_recording_text_erased',
+                'v3_text_erased',
+            )
+        ):
+            return None, None
+        if _reaching(row, cut_windows(source))[0]:
+            return None, None
+        claimants.update(_ids(source.get('claims', []), 'conversation_id'))
+    # Resolve all recording and claimant markers together. On an unmarked account
+    # one empty probe covers the set, including a card with many recordings.
+    removed = deleted_ids(uid, keys | claimants, client=client, compact=len(keys) > 2)
+    if removed & keys:
+        return None, None
+    if found.keys() != keys:
+        raise CardUnreadable
+    card = found.pop(cid)
+    sources: dict[str, _Source] = {key: (source, False) for key, source in found.items()}
+    markers = user.collection('deleted_conversations')
+    intents = {markers.document(key).path: key in removed for key in claimants}
+    return card, (sources, intents, {})
+
+
 class SourceBatchReadUnavailable(ConversationMarkersUnavailable):
     """The combined BatchGet of source recordings and their markers failed."""
 
@@ -1469,9 +1513,11 @@ def visible_cards(
     sources: dict[str, _Source] = {}
     if copy_sources is ...:
         if for_search and load:
-            copy_sources = copies.evidence(uid, rows, client=client, budget=budget, search_cards=True)
+            copy_sources = copies.evidence(
+                uid, rows, client=client, budget=budget, search_cards=True, isolate_windows=require_sources
+            )
         else:
-            copy_sources = copies.evidence(uid, rows, client=client, budget=budget)
+            copy_sources = copies.evidence(uid, rows, client=client, budget=budget, isolate_windows=require_sources)
     listed = {row.get('id'): row for row in rows if owner and 'transcript_segments' not in row}
     cut: set[str] = set()
     needs_lines: set[str] = set()
@@ -1487,19 +1533,20 @@ def visible_cards(
             return locked_search_view(row)
         if locked and not owner:
             return row
+        selected = copies.for_row(copy_sources, row) if require_sources else copy_sources
         if for_search and load and cid in listed and copies.has_sync(row):
-            if copies.unavailable(copy_sources) or (copy_sources and copies.overlaps_any(row, copy_sources)):
+            if copies.unavailable(selected) or (copy_sources and copies.overlaps_any(row, copy_sources)):
                 needs_lines.add(cid)
                 return None
         if (
             for_search
-            and copies.unavailable(copy_sources)
+            and copies.unavailable(selected)
             and copies.needs_evidence(row, cards=True)
             and not (load and cid in listed)
         ):
             incomplete.add(cid)
             return None
-        if load and copies.unavailable(copy_sources) and copies.needs_evidence(row, cards=True):
+        if load and copies.unavailable(selected) and copies.needs_evidence(row, cards=True):
             needs_lines.add(cid)
             return None
         try:
@@ -1514,7 +1561,7 @@ def visible_cards(
                 require_sources=require_sources,
                 for_notes=require_sources,
                 budget=budget,
-                copy_sources=copy_sources,
+                copy_sources=selected,
                 listed=cid in listed,
                 origins=origins,
                 allow_claimed_sources=allow_claimed_sources and not locked,

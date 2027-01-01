@@ -244,6 +244,7 @@ class TestExtractionSeamFanOut:
             patch.object(pc, 'should_skip_omi_paid_postprocessing', return_value=False),
             patch.object(pc, 'deleted_ids', return_value=set()),
             patch.object(pc, 'deleted_after_wait', return_value=False),
+            patch.object(pc.search_disclosure.conversations, 'get_conversation_raw_snapshot', return_value={}),
             patch.object(pc.redis_db, 'get_conversation_meeting_id', return_value=None),
             patch.object(pc, '_get_structured', return_value=(structured, False)),
             patch.object(pc, '_get_conversation_obj', return_value=conversation),

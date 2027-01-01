@@ -130,6 +130,7 @@ class Harness:
 
 @pytest.fixture
 def harness(monkeypatch, pc):  # noqa: F811
+    monkeypatch.setattr(pc.search_disclosure.conversations, 'get_conversation_raw_snapshot', lambda *a, **kw: {})
     return Harness(monkeypatch, pc)
 
 

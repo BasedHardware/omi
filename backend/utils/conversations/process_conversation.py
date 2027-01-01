@@ -2333,7 +2333,14 @@ def _deleted(uid: str, conversation: Conversation) -> bool:
 
 def _withhold_effects(uid: str, conversation: Conversation) -> bool:
     # Keep the existing short retry window for work after the summary was persisted.
-    return not generation_disclosure.conversation_allowed(uid, conversation) or deleted_after_wait(uid, conversation.id)
+    return (
+        not generation_disclosure.conversation_allowed(uid, conversation)
+        or deleted_after_wait(uid, conversation.id)
+        or (
+            isinstance(conversation, Conversation)
+            and not generation_disclosure.current(uid, conversation, check_marker=False)
+        )
+    )
 
 
 def _write_action_items(

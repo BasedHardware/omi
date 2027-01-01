@@ -512,7 +512,11 @@ def _range_page(client, combo, trial):
     client.queue_results([])
 
 
-_add(DriverEntry('database.generation_sources.flagged', base={'uid': UID, 'client': CLIENT}))
+_add(
+    DriverEntry(
+        'database.generation_sources.flagged', base={'uid': UID, 'client': CLIENT}, domains={'tasks': [True, False]}
+    )
+)
 _add(
     DriverEntry(
         'utils.conversations.recording_intervals.probe',
@@ -532,6 +536,7 @@ _add(
             'budget': (None, 'Only limits elapsed time and charges the same documents'),
             'cards': (False, 'Input selection only, same queries for recording references'),
             'search_cards': (False, 'Input selection only, same queries for recording references'),
+            'isolate_windows': (False, 'Localize unreadable results after querying the same ranges'),
             'versions': (None, 'Builder records the selected query bounds and interval state'),
             'transaction': (None, 'Commit repeats the range queries or their bounded fallback'),
             'prefetched': (None, 'Reuses the same bounded cut probes when available'),

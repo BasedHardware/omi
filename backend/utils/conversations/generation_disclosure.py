@@ -5,7 +5,7 @@ from contextvars import ContextVar
 from typing import Any, TypeVar
 
 from database import conversation_markers, conversation_sources
-from database.conversation_revisions import SnapshotRow
+from database.conversation_revisions import SnapshotRow, SyncConversationPersistenceFenced
 from utils.conversations import media_disclosure, merge_speech, recording_intervals, search_disclosure
 
 T = TypeVar('T')
@@ -24,6 +24,8 @@ def _eligible(row):
             'v3_audio_erased',
             'v3_audio_purge_pending',
             'v3_recording_text_erased',
+            'v3_text_erased',
+            'pre_pairing_quarantined',
             'recording',
         )
     ):
@@ -80,10 +82,18 @@ def whole(uid, row, *, checked=True, client=None):
 
 
 _admitted: ContextVar[dict | None] = ContextVar('admitted_speech', default=None)
-_REMOVED = ('deleted', 'is_deleted', 'v3_owner_deleted', 'v3_audio_erased', 'v3_recording_text_erased')
+_REMOVED = (
+    'deleted',
+    'is_deleted',
+    'v3_owner_deleted',
+    'v3_audio_erased',
+    'v3_recording_text_erased',
+    'v3_text_erased',
+)
 _CURRENT = [
     *_REMOVED,
     'v3_audio_purge_pending',
+    'pre_pairing_quarantined',
     'sync_merged_into',
     'v3_claims_transferred_to',
     'v3_recording_ids',
@@ -113,9 +123,65 @@ def _removed(row):
         raise conversation_markers.ConversationMarkersUnavailable('Unreadable recording intervals') from error
 
 
+def _recordings(uid, cid, evidence, client, *, admission=False):
+    client = client if client is not None else media_disclosure.get_firestore_client()
+    try:
+        row, page = media_disclosure.generation_page(uid, cid, evidence, _CURRENT, client)
+        if page is None:
+            return False
+        if row is None:
+            raise media_disclosure.CardUnreadable
+        if not _unchanged(row, evidence):
+            return False
+        card = media_disclosure.read_card(
+            uid,
+            cid,
+            evidence,
+            firestore_client=client,
+            owner=True,
+            page=page,
+            for_notes=True,
+            for_search=True,
+            require_sources=True,
+            copy_sources=... if admission else {},
+        )
+        if card.cut:
+            return False
+        if card.view is not evidence or card.holds_deleted or card.releasing:
+            raise media_disclosure.CardUnreadable
+        return True
+    except (
+        media_disclosure.CardUnreadable,
+        *media_disclosure.READ_ERRORS,
+        KeyError,
+        TypeError,
+        ValueError,
+        OverflowError,
+    ) as error:
+        raise conversation_markers.ConversationMarkersUnavailable('Recording evidence unavailable') from error
+
+
+def _unchanged(row, evidence):
+    if _removed(row):
+        return False
+    if row.get('sync_content_revision') != evidence.get('sync_content_revision'):
+        raise SyncConversationPersistenceFenced('Conversation revision changed at dispatch')
+    if (
+        row.get('v3_audio_purge_pending')
+        or row.get('pre_pairing_quarantined')
+        or row.get('v3_claims_transferred_to')
+        or row.get('v3_recording_ids') != evidence.get('v3_recording_ids')
+    ):
+        raise conversation_markers.ConversationMarkersUnavailable('Conversation changed at dispatch')
+    return True
+
+
 def current(uid, conversation, *, client=None, check_marker=True):
     """Refresh mutable refusal fields even when the pass already resolved the backing recordings."""
     cid = conversation.id
+    evidence = getattr(conversation, '_speech_evidence', None) or {}
+    if isinstance(evidence, dict) and evidence.get('v3_recording_ids'):
+        return _recordings(uid, cid, evidence, client)
     if check_marker and conversation_markers.deleted_ids(uid, [cid], client=client):
         return False
     row = search_disclosure.conversations.get_conversation_raw_snapshot(
@@ -123,16 +189,7 @@ def current(uid, conversation, *, client=None, check_marker=True):
     )
     if row is None:
         raise conversation_markers.ConversationMarkersUnavailable('Conversation missing at dispatch')
-    if _removed(row):
-        return False
-    evidence = getattr(conversation, '_speech_evidence', None) or {}
-    if (
-        row.get('v3_audio_purge_pending')
-        or row.get('v3_claims_transferred_to')
-        or any(row.get(key) != evidence.get(key) for key in ('v3_recording_ids', 'sync_content_revision'))
-    ):
-        raise conversation_markers.ConversationMarkersUnavailable('Conversation changed at dispatch')
-    return True
+    return _unchanged(row, evidence)
 
 
 def conversation_allowed(uid, conversation):
@@ -153,7 +210,14 @@ def conversation_allowed(uid, conversation):
             row, {**row, 'transcript_segments': [s.model_dump() for s in conversation.transcript_segments]}
         )
     try:
-        if not _eligible(row) or not search_disclosure.whole(uid, row.get('id'), row, require_sources=True):
+        if not _eligible(row):
+            raise conversation_markers.ConversationMarkersUnavailable('Speech evidence incomplete')
+        if row.get('v3_recording_ids'):
+            if not media_disclosure.is_visible(uid, row.get('id'), row, marked=False):
+                raise conversation_markers.ConversationMarkersUnavailable('Card unavailable')
+            if not _recordings(uid, row['id'], row, None, admission=True):
+                return False
+        elif not search_disclosure.whole(uid, row.get('id'), row, require_sources=True):
             raise conversation_markers.ConversationMarkersUnavailable('Speech evidence incomplete')
     except (
         media_disclosure.CardUnreadable,
@@ -196,13 +260,7 @@ def context(uid, rows, *, budget=None, client=None):
         )
         visible.update(id(view) for view in views if not isinstance(view, media_disclosure.IntervalView))
     except (conversation_markers.ConversationMarkersUnavailable, KeyError, TypeError, ValueError, OverflowError):
-        unreadable.update(r['id'] for r in linked)
-    # A corrupt cut in a shared window need not affect the other windows. Keep
-    # the same budget when retrying a single row, and never retry a whole batch.
-    if unreadable and len(linked) > 1:
-        for row in linked:
-            if row['id'] in unreadable and context(uid, [row], budget=budget, client=client):
-                visible.add(id(row))
+        pass
     return [row for row in eligible if id(row) in visible]
 
 
@@ -230,12 +288,12 @@ def sourced(uid: str, rows: list[T], *, tasks=False, budget=None, released=False
         inputs.append((row, keys))
     allowed = set()
     ordered = sorted(ids)
-    if ids and released and budget is None:
+    if ids and (not tasks or released):
         from utils.conversations import generation_context
 
         try:
-            allowed, sources = generation_context.released(uid, ordered, tasks=tasks, fields=_CURRENT)
-            allowed.update(row['id'] for row in context(uid, sources))
+            allowed, sources = generation_context.released(uid, ordered, tasks=tasks, fields=_CURRENT, budget=budget)
+            allowed.update(row['id'] for row in context(uid, sources, budget=budget))
         except (conversation_markers.ConversationMarkersUnavailable, *media_disclosure.READ_ERRORS):
             allowed = set()
         return [row for row, refs in inputs if refs <= allowed]
