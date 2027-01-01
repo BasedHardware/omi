@@ -1726,3 +1726,37 @@ async def test_the_memory_stage_takes_a_quiet_repair_once(stage):
     assert await memory.run_task(UID, 'c') == 'done'
     assert await memory.run_task(UID, 'c') == 'done'
     assert stage.extracted == [('c', 1)] and stage.rows[C]['v3_memory_pending'] is False
+
+
+@pytest.mark.asyncio
+async def test_direct_summary_settles_quiet_repair_past_sweep_limit(monkeypatch, request_, strict):
+    from utils.conversations.v3 import quiet_late
+
+    off(monkeypatch)
+    now = datetime.now(timezone.utc)
+    end = now - quiet_late.SWEEP_MAX_AGE - timedelta(days=1)
+    row = owed_row(v3_quiet_repair=True, finished_at=end, v3_speech_landed_at=end)
+    row['started_at'] = row['created_at'] = end - timedelta(minutes=5)
+    assert quiet_late.sweep_age(row, now) > quiet_late.SWEEP_MAX_AGE
+    key = ('users', UID, 'conversations', row['id'])
+    strict.rows[key] = row
+    monkeypatch.setattr(live_tail, 'for_conversation', lambda *_: ('', None, None))
+    monkeypatch.setattr(summary_wake, 'publish', lambda *_: None)
+    monkeypatch.setattr(service, 'enqueue_memory', MagicMock())
+    monkeypatch.setattr(created, 'deliver', AsyncMock())
+    effects = MagicMock()
+
+    def notes(uid, language, conversation, *, persistence_observer, trigger, **kwargs):
+        assert trigger is processor.ProcessingTrigger.CAPTURE_END
+        assert conversation.v3_quiet_repair is True
+        processor.apply_settled_enrichment(uid, conversation, step=effects)
+        persistence_observer(True)
+        return conversation
+
+    monkeypatch.setattr(processor, 'process_conversation', notes)
+    body = route.ReconcileRequest(uid=UID, stage='summary', cid=row['id'])
+    assert await route.reconcile(body, request_, _retry=0) == {'outcome': 'done'}
+    saved = strict.rows[key]
+    assert saved['v3_notes_written'] and not saved['v3_process_pending']
+    assert saved['v3_quiet_repair'] and not saved.get('v3_created_pending')
+    effects.assert_not_called()

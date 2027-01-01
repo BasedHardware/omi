@@ -2773,13 +2773,13 @@
       "budget_p50_minutes": 5,
       "display_name": "apply",
       "expected_runs_class": "non-pr-or-unsampled",
-      "expected_runs_per_day": 1,
-      "if": "github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')",
+      "expected_runs_per_day": 0.2,
+      "if": "github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch'",
       "matrix": {},
       "matrix_size": 1,
       "needs": [],
       "owner": "CI maintainers",
-      "rationale": "Budget up to one additional manual regional lifecycle apply or rollback per day during rollout. No PR runs.",
+      "rationale": "Manual dispatch only since SCA-11909: seven dispatches from 2026-11-16 to 2026-12-31, about 0.2 a day. No push or PR runs.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -7124,18 +7124,8 @@
     "gcp_storage_lifecycle.yml": {
       "name": "Apply Cloud Storage lifecycle (audio buckets)",
       "owner": "CI maintainers",
-      "rationale": "Add a manually dispatched regional audio target. The development push triggers and production environment approval still apply.",
+      "rationale": "Manual dispatch only for every target; the development push trigger was removed in SCA-11909. Production environment approval still applies.",
       "triggers": {
-        "push": {
-          "branches": [
-            "main"
-          ],
-          "paths": [
-            "backend/deploy/storage-lifecycle/**",
-            "backend/scripts/validate_storage_lifecycle.py",
-            ".github/workflows/gcp_storage_lifecycle.yml"
-          ]
-        },
         "workflow_dispatch": {
           "inputs": {
             "confirmation": {
