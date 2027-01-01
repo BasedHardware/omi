@@ -3266,6 +3266,7 @@ def _process_conversation_steps(
     # Funded budget denial already returned above. Regular conversations never consult this gate (STT credits bound
     # them at listen connect); keep that contract at the call site so a stubbed/truthy helper cannot abort fan-out.
     # A denied custom-STT row is stored completed and transcript-only, so an admitted `processing` row never strands.
+    # A silent-backfill recovery is the exception: it must not report success on a summary it never produced.
     custom_stt = bool(getattr(conversation, 'uses_custom_stt', False))
     source_token = getattr(getattr(conversation, 'source', None), 'value', getattr(conversation, 'source', None))
     if custom_stt and should_skip_omi_paid_postprocessing(
@@ -3273,6 +3274,11 @@ def _process_conversation_steps(
         uses_custom_stt=custom_stt,
         source=source_token if isinstance(source_token, str) else None,
     ):
+        if silent_backfill:
+            # Same contract as the funded gate above: the row keeps its in-progress
+            # content untouched and the finalization workflow's dead-letter path
+            # owns the terminal disposition instead of a transcript-only success.
+            raise RecoveryStructureUnavailableError('silent backfill custom-STT processing budget unavailable')
         logger.info(
             "custom-STT processing budget exhausted: skipping Omi-paid post-processing uid=%s conv=%s",
             uid,
