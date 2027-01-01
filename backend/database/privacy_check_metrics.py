@@ -16,7 +16,13 @@ import time
 from google.api_core import exceptions as google_errors
 from prometheus_client import Counter, Gauge, Histogram
 from config.plan_catalog import PlanType
-from database.batch_privacy_attempt import PrivacyAttempt, token_version, transaction_snapshot
+from database.batch_privacy_attempt import (
+    PrivacyAttempt,
+    token_version,
+    transaction_snapshot,
+    forget_disclosure_token,
+    offer_disclosure_token,
+)
 from database.firestore_tier_context import current_tier
 from utils.async_tasks import create_named_task, drain_tasks, wait_for_event
 from utils.batch_pipeline.artifact_reads import ArtifactReadLimit
@@ -920,12 +926,15 @@ def _issue_snapshot_read(family, reference, read_budget, uid, kwargs):
             kwargs.update(timeout=read_budget.timeout(10), retry=None)
         snapshot = reference.get(**kwargs)
     except BaseException:
+        forget_disclosure_token()
         _read_result(family, 'error', uid=uid)
         raise
     finally:
         _READ_CALLER.reset(caller_token)
     _read_result(family, 'hit' if snapshot.exists else 'miss', uid=uid)
     observe_snapshot(reference, snapshot, family)
+    if kwargs.get('transaction') is None and 'field_paths' not in kwargs:
+        offer_disclosure_token(reference, snapshot)
     return snapshot
 
 

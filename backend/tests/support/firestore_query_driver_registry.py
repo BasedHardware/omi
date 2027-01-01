@@ -539,6 +539,7 @@ _add(
         'utils.conversations.recording_intervals.probe',
         base={'uid': UID, 'timeout': 2.0, 'client': CLIENT},
         domains={'field': ['deleted_spans', 'send_blocked_spans'], 'limit': [1, 65]},
+        neutrals={'live': (True, 'A certified absence skips this same query')},
     )
 )
 _add(

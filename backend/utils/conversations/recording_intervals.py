@@ -9,15 +9,15 @@ from math import isfinite
 from google.api_core.exceptions import GoogleAPICallError, RetryError
 from google.cloud.firestore_v1 import FieldFilter
 
-from database import conversation_tombstones as tombstones
+from database import conversation_tombstones as tombstones, disclosure_memo
 from database.conversation_merge_policy import source_has_merge_receipt
 from database._client import get_firestore_client
 from database.conversation_disclosure import DECISIONS, cut_windows, own_windows, instant
 from database.recording_cuts import SEND_BLOCKED, recording_ids, shows_deletion
+from utils.conversations.disclosure_probes import PROBE_FIELDS, Probes
 from utils.conversations.v3 import Conflict, sync_offset, sync_repeats
 from utils.other.list_budget import ListReadBudgetExhausted
 
-PROBE_FIELDS = ('deleted_spans', SEND_BLOCKED)
 _MASK = (*PROBE_FIELDS, 'started_at', 'finished_at', 'owner_uid', 'recording', 'claims', 'data_protection_level')
 _TRANSCRIPT = ('transcript_segments', 'transcript_segments_compressed')
 READ_ERRORS = (GoogleAPICallError, RetryError, TimeoutError)
@@ -177,11 +177,40 @@ def overlaps_any(row, sources):
         return True
 
 
-def probe(uid, field, timeout, *, client=None, limit=65):
+def page_probes(uid, rows, budget, markers):
+    def windows():
+        targets = [row for row in rows if not row.get('is_locked') and needs_evidence(row, cards=True)]
+        return _windows(targets, cards=True)
+
+    return Probes(uid, None, budget, windows, markers=markers)
+
+
+def probe(uid, field, timeout, *, client=None, limit=65, live=False):
     client = client if client is not None else get_firestore_client()
+    lookup = None if live or field not in PROBE_FIELDS else disclosure_memo.lookup(uid, client)
+    result = lookup.candidate('cuts') if lookup is not None else None
+    if lookup is not None and not lookup.shadow and result == 'hit_clean':
+        return []
     coll = client.collection('users').document(uid).collection('conversations')
     query = coll.where(filter=FieldFilter(field, '!=', []))
-    return list(query.select(_MASK).limit(limit).stream(timeout=timeout, retry=None))
+    docs = list(query.select(_MASK).limit(limit).stream(timeout=timeout, retry=None))
+    if lookup is not None:
+        # A nonempty union does not identify which of the two fields is set.
+        lookup.compare('cuts', result, not docs if result == 'hit_clean' else None)
+    return docs
+
+
+def has_cuts(uid, client):
+    probes = Probes(uid, client, None, None)
+    if probes.skipped:
+        return False
+    for field in PROBE_FIELDS:
+        if probe(uid, field, 2.0, client=client, limit=1, live=True):
+            if probes.lookup is not None:
+                probes.lookup.compare('cuts', probes.result, False)
+            return True
+    probes.finish({}, True)
+    return False
 
 
 def _filter_markers(client, loaded, near, intersecting):
@@ -282,6 +311,24 @@ def evidence(
     try:
         client = client if client is not None else get_firestore_client()
         coll = client.collection('users').document(uid).collection('conversations')
+        memo = None
+        if transaction is None and versions is None:
+            if isinstance(prefetched, Probes):
+                if prefetched.uid != uid:
+                    prefetched = None
+                else:
+                    memo = prefetched
+            elif not prefetched:
+                memo = Probes(uid, client, budget, lambda: _windows(targets, cards=cards))
+            if memo is not None and memo.skipped.intersection(PROBE_FIELDS):
+                if memo.result == 'hit_clean' or (
+                    memo.lookup
+                    and memo.lookup.payload
+                    and disclosure_memo.disjoint(
+                        lambda: _windows(targets, cards=cards), memo.lookup.payload['cut_windows']
+                    )
+                ):
+                    return {}
         loaded = Sources(coll.parent, budget)
         found = {}
         overflow = recheck is not None and recheck['bounded']
@@ -302,6 +349,8 @@ def evidence(
             overflow |= len(docs) == 65
             found.update((doc.id, doc) for doc in docs)
         if not found and versions is None:
+            if memo is not None:
+                memo.finish(found, not unavailable(loaded))
             return loaded
         windows = recheck['windows'] if recheck else _windows(targets, cards=cards and versions is None)
         if recheck and overflow and not recheck['bounded']:
@@ -465,6 +514,8 @@ def evidence(
                 del near[doc.id]
         if transaction is None and near:
             loaded.incomplete = loaded.retryable = True
+        if memo is not None:
+            memo.finish(found, not overflow and not unavailable(loaded))
         return loaded
     except _READ_ERRORS:
         if transaction is not None:

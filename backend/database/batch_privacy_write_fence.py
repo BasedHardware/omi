@@ -39,6 +39,7 @@ from database.batch_account_authority_schema import (
     PRIVACY_COLLECTION,
     USER_POLICY_FIELDS,
 )
+from database.disclosure_redis import invalidate_disclosure_memo
 from database.batch_privacy_masked_writes import masked_writes_enabled
 from database.batch_privacy_cert import (
     end_attempt as end_certificate_attempt,
@@ -51,7 +52,13 @@ from database.privacy_check_metrics import ACCOUNT_AUTHORITY_WRITES
 from utils.observability.queue_flow import record_queue_rows
 from utils.executors import db_executor, run_blocking
 from database.home_feed_writer import augment_home_writes, affects_home, bulk_erasure_scope, known_dirty_receipts
-from database.batch_privacy_attempt import CONVERSATION_AUTHORITY_FIELDS, TOKEN_FIELD, SCHEMA_FIELD, TOKEN_SCHEMA
+from database.batch_privacy_attempt import (
+    CONVERSATION_AUTHORITY_FIELDS,
+    TOKEN_FIELD,
+    SCHEMA_FIELD,
+    TOKEN_SCHEMA,
+    forget_disclosure_token,
+)
 
 # Protobuf builds this class dynamically; the installed module has no typed declaration.
 Status = cast(Any, status_pb2).Status
@@ -301,6 +308,13 @@ def _invalidation_failed(error: Exception) -> None:
         pass  # Telemetry also runs after the acknowledged Commit.
 
 
+def _invalidate(paths, commit_time):
+    try:
+        invalidate_tokenless(paths, commit_time)
+    finally:
+        invalidate_disclosure_memo(paths)
+
+
 def _wrap_commit(original: Any) -> Any:
     if getattr(original, '_omi_batch_privacy_fence', False):
         return original
@@ -341,9 +355,11 @@ def _wrap_commit(original: Any) -> Any:
                 end_certificate_attempt(attempt, error)
                 raise
             end_certificate_attempt(attempt)
+            if invalidations:
+                forget_disclosure_token()
             if invalidations and getattr(result, "commit_time", None):
                 try:
-                    await run_blocking(db_executor, invalidate_tokenless, invalidations, result.commit_time)
+                    await run_blocking(db_executor, _invalidate, invalidations, result.commit_time)
                 except Exception as error:
                     _invalidation_failed(error)
             if sweeps:
@@ -364,9 +380,11 @@ def _wrap_commit(original: Any) -> Any:
                 end_certificate_attempt(attempt, error)
                 raise
             end_certificate_attempt(attempt)
+            if invalidations:
+                forget_disclosure_token()
             if invalidations and getattr(result, "commit_time", None):
                 try:
-                    invalidate_tokenless(invalidations, result.commit_time)
+                    _invalidate(invalidations, result.commit_time)
                 except Exception as error:
                     _invalidation_failed(error)
             if sweeps:
