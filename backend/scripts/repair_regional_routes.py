@@ -143,7 +143,7 @@ def checked(client, tx, item, ref, bucket):
     )
     require(current.get('status') != 'merging' and not any(current.get(k) for k in BLOCKED), 'claimed')
     require(current.get(WRITERS, {}) == {}, 'writer_present')
-    if item['action'] == 'rebuild':
+    if item['action'] in ('publish', 'rebuild'):
         require(
             item['path'].endswith('.enc') == (snapshots['user'].get('data_protection_level', 'enhanced') == 'enhanced'),
             'protection_changed',

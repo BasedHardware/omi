@@ -122,6 +122,11 @@ def pack(world, monkeypatch, tmp_path):
     return setup
 
 
+def journal_entries(data):
+    with data.journal.open() as stream:
+        return [json.loads(line) for line in stream]
+
+
 @pytest.mark.parametrize('action, outcome', [('publish', 'published'), ('rebuild', 'rebuilt'), ('clear', 'cleared')])
 @pytest.mark.parametrize('enhanced', [True, False])
 def test_dry_run_apply_and_repeat(pack, action, outcome, enhanced):
@@ -131,7 +136,7 @@ def test_dry_run_apply_and_repeat(pack, action, outcome, enhanced):
     assert not data.journal.exists() and data.row == data.original and data.manifest.data == prior
     assert data.run() == {outcome: 1}
     assert data.row['pending_for'] is firestore.DELETE_FIELD
-    entries = list(map(json.loads, data.journal.read_text().splitlines()))
+    entries = journal_entries(data)
     assert entries[-1]['before'] == data.original
     if action == 'rebuild':
         assert entries[0]['manifest_before'] is None and entries[1]['generation'] == '17'
@@ -142,7 +147,7 @@ def test_dry_run_apply_and_repeat(pack, action, outcome, enhanced):
         assert data.row['published_for'] == CID
         assert audio_outbox.read_pcm(UID, receipt) == data.pcm
     assert data.run() == {('already_clear' if action == 'clear' else 'already_published'): 1}
-    assert len(data.journal.read_text().splitlines()) == len(entries)
+    assert journal_entries(data) == entries
 
 
 @pytest.mark.parametrize(
@@ -181,7 +186,7 @@ def test_publish_refuses(pack, field):
         data.manifest.metadata['sha256'] = media.digest(data.manifest.data)
     before = deepcopy(data.row)
     assert set(data.run()) <= {'generation_changed', 'bad_hash', 'wrong_binding', 'invalid_pack', 'route_changed'}
-    assert data.row == before and not data.journal.read_text()
+    assert data.row == before and not journal_entries(data)
 
 
 @pytest.mark.parametrize(
@@ -311,7 +316,7 @@ def test_late_delete_keeps_new_manifest_unpublished(pack, monkeypatch):
     monkeypatch.setattr(media, 'create_manifest', race)
     assert data.run() == {'privacy': 1}
     assert data.row == data.original and data.manifest.data
-    assert len(data.journal.read_text().splitlines()) == 2
+    assert len(journal_entries(data)) == 2
 
 
 def test_no_overwrite_even_after_interrupted_rebuild(pack):
@@ -355,6 +360,28 @@ def test_two_opus_packets_and_unproven_interior_time():
     assert frames[-1]['start'] == pytest.approx(1000.02)
     with pytest.raises(media.Refusal):
         media.reconstruct(raw, meta | {'sequence_count': '3'}, 12)
+
+
+@pytest.mark.parametrize('action', ['publish', 'rebuild'])
+def test_migrated_owner_cannot_publish_old_plaintext(pack, action):
+    data = pack(action)
+    data.world.db.rows[data.owner.path]['data_protection_level'] = 'enhanced'
+    assert data.run() == {'protection_changed': 1}
+    assert data.row == data.original and not journal_entries(data)
+
+
+def test_protection_change_after_plan_blocks_publication(pack, monkeypatch):
+    data = pack()
+    prepare = media.prepare
+
+    def migrate(*args):
+        plan = prepare(*args)
+        data.world.db.rows[data.owner.path]['data_protection_level'] = 'enhanced'
+        return plan
+
+    monkeypatch.setattr(media, 'prepare', migrate)
+    assert data.run() == {'protection_changed': 1}
+    assert data.row == data.original and not journal_entries(data)
 
 
 def test_recheck_generation_before_publication(pack, monkeypatch):

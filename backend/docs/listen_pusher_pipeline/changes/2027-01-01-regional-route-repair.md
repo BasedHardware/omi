@@ -56,6 +56,8 @@ The command performs point reads only in Firestore. Each write transaction
 rechecks account privacy, deletion, conversation, tombstone, merge, writers
 and reservation under the owner gate. An empty check costs at most eight
 single-result LISTs across plan and apply. No object is overwritten or deleted.
+Publication and reconstruction both require the owner's current protection
+level to match the stored pair. Leave any mismatch for a separate migration.
 The before-state and intended change are synced before each mutation.
 
 Check every refusal. An uncertain outcome or job failure needs reconciliation
