@@ -10,8 +10,14 @@ def test_workerd_privacy_token_contract_matches_python():
     root = Path(__file__).resolve().parents[3]
     source = (root / 'backend-go/internal/platform/docstore/privacy_token.go').read_text(encoding='utf-8')
 
+    # The writers roll out independently. Only the original fence and the complete
+    # expanded fence are valid during this transition. Reject partial ports.
+    original = {'deleted', 'sync_merged_into', 'record_lane_owner', 'uses_custom_stt', 'private_cloud_sync_enabled'}
+    conversation = re.search(r'privacyConversationFields := \[\]string\{([^}]*)\}', source)
+    assert conversation
+    assert set(re.findall(r'"([^"]+)"', conversation.group(1))) in (original, CONVERSATION_AUTHORITY_FIELDS)
+
     for declaration, expected in (
-        ('privacyConversationFields', CONVERSATION_AUTHORITY_FIELDS),
         ('privacyUserFields', USER_POLICY_FIELDS),
         ('privacyRootAuthorities', _ROOT_AUTHORITIES),
     ):

@@ -481,10 +481,13 @@ def _prepare_rejoin(
         'discarded': False,
         'recording': False,
         'home_hidden': False,
-        'home_hidden_reason': None,
         'has_content': True,
         'summary_output_present': True,
     }
+    # _stage_rejoin verifies this exact revision in its transaction. A repeated
+    # batch should not clear an already explicit null and rotate the privacy token.
+    if 'home_hidden_reason' not in conv or conv['home_hidden_reason'] is not None:
+        patch['home_hidden_reason'] = None
     if not conv.get('language'):
         patch['language'] = language
     if started_at and not conv.get('started_at'):
