@@ -13,14 +13,13 @@ import (
 	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel/homemode"
-	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix/apitest"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore/docstoretest"
 )
 
-func audioFixture(t *testing.T, enabled bool) listFixture {
+func audioFixture(t *testing.T) listFixture {
 	t.Helper()
 	f := newListFixture(t, clock.Fixed{T: listNow}, func(c *ListConfig) {
 		c.Caches = homemode.NewCaches()
@@ -31,12 +30,6 @@ func audioFixture(t *testing.T, enabled bool) listFixture {
 			return "", false
 		}
 		c.Redis = func(context.Context, string) (bool, error) { return true, nil }
-		c.ExperimentEnabled = func(_ context.Context, call apix.Call, key string) bool {
-			if call.Tenant() != ownerID || key != "pending_audio_card" {
-				t.Errorf("unexpected experiment lookup")
-			}
-			return enabled
-		}
 	})
 	f.store.batchStage = "dev"
 	return f
@@ -77,12 +70,12 @@ func TestPendingAudioPythonDetail(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := json.Unmarshal(raw, &oracle); err != nil || len(oracle.Cases) != 7 {
+	if err := json.Unmarshal(raw, &oracle); err != nil || len(oracle.Cases) != 6 {
 		t.Fatalf("pending audio oracle: %v, %d cases", err, len(oracle.Cases))
 	}
 	for name, want := range oracle.Cases {
 		t.Run(name, func(t *testing.T) {
-			f := audioFixture(t, name != "disabled")
+			f := audioFixture(t)
 			if name == "step_off" {
 				f.store.list.cfg.Home["HOME_STEP_PROJECTION"] = "off"
 			}
@@ -113,7 +106,7 @@ func TestPendingAudioPythonDetail(t *testing.T) {
 
 func TestPendingAudioWindowsAndFallback(t *testing.T) {
 	t.Parallel()
-	f := audioFixture(t, true)
+	f := audioFixture(t)
 	id := pendingAudioCardID(ownerID)
 	f.audioJob(ownerID, "waiting", map[string]any{"capture_at": listNow.Unix() - 900, "duration_seconds": 60, "state": "leased"})
 	f.capture("ignored", listNow.Add(-15*time.Minute), map[string]any{"v3_derived": true, "recording": true})
@@ -124,7 +117,7 @@ func TestPendingAudioWindowsAndFallback(t *testing.T) {
 	if res := f.phoneDetail(id, "android"); res.Code != 404 {
 		t.Fatalf("nearby open window: %d %s", res.Code, res.Body)
 	}
-	// Non-phone, disabled and held-out reads resolve the real document, even at this id.
+	// Non-phone and held-out reads resolve the real document, even at this id.
 	f.capture(id, listNow.Add(-time.Hour), nil)
 	if res := f.phoneDetail(id, "macos"); res.Code != 200 {
 		t.Fatalf("desktop: %d %s", res.Code, res.Body)
@@ -137,10 +130,6 @@ func TestPendingAudioWindowsAndFallback(t *testing.T) {
 	f.store.list.cfg.Caches = homemode.NewCaches()
 	if res := f.phoneDetail(id, "ios"); res.Code != 200 {
 		t.Fatalf("holdout: %d %s", res.Code, res.Body)
-	}
-	f.store.list.cfg.ExperimentEnabled = nil
-	if res := f.phoneDetail(id, "ios"); res.Code != 200 {
-		t.Fatalf("off: %d %s", res.Code, res.Body)
 	}
 }
 

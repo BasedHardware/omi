@@ -54,7 +54,6 @@ LATE_ROLLOVER_UPLOAD_FLAG_KEY = 'late_rollover_upload'
 LEAN_BUILDER_PASS_FLAG_KEY = 'lean_builder_pass'
 OUTLINE_CONTEXT_ON_DEMAND_FLAG_KEY = 'outline_context_on_demand'
 TOMBSTONE_CHECK_WRITTEN_ROWS_FLAG_KEY = 'tombstone_check_written_rows'
-PENDING_AUDIO_CARD_FLAG_KEY = 'pending_audio_card'
 GPU_PAST_HELD_HEAD_FLAG_KEY = 'gpu_past_held_head'
 HELD_BACKLOG_SUMMARIES_FLAG_KEY = 'held_backlog_summaries'
 ACCOUNT_ANALYTICS_ERASE_FLAG_KEY = 'account_analytics_erase'
@@ -328,19 +327,6 @@ EXPERIMENTS = {
         'One difference in outcome: a pass that planned an unchanged conversation whose tombstone already '
         'exists commits its other rows instead of parking the owner on target_deleted. Off, every planned '
         'conversation is looked up.'
-    ),
-    PENDING_AUDIO_CARD_FLAG_KEY: (
-        'The first default Home page of the phone app (GET /v1/conversations, X-App-Platform ios or android) '
-        'carries one unstored row, status processing and tile_state transcribing, while the owner has audio '
-        'on the server that is not transcribed yet: batch units without a result, captured in the last 2 hours, '
-        'at least 60 s of audio in one stretch whose last unit ended at least 120 s ago, from the moment '
-        'it is queued, not held by the allowance. The row is left out when one of the '
-        'owner\'s conversations, listed or hidden, covers that time, or an open one\'s last speech is within '
-        '5 minutes of it. GET /v1/conversations/{id} answers the same row for its id (one id per owner) from '
-        'the same decision, so the app keeps it until the list would drop it. One indexed read of the '
-        'owner\'s pending units per such page or read by id, and one bounded read of the owner\'s recent '
-        'conversations only when a stretch qualifies. Nothing is stored. Off, nothing is read and Home shows '
-        'nothing for that audio until its transcript lands.'
     ),
     GPU_PAST_HELD_HEAD_FLAG_KEY: (
         'Batch merge (utils/batch_pipeline/merge.py). When an owner\'s merge head is a ready vendor-route result '

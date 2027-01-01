@@ -92,7 +92,7 @@ They must share a device clock, source and lock setting. Closed batch-live captu
 explicit producer origin. A manual End, another published interval or the two-hour cap bounds the extension.
 A qualifying burst can finish appending speech after the card's single late notes rewrite has been used.
 See the [change note](changes/2026-12-04-home-receipts-and-late-bursts.md).
-With `pending_audio_card` enabled, the phone's first default Home page shows one unstored `processing`
+The phone's first default Home page shows one unstored `processing`
 row (`tile_state: transcribing`) for queued, untranscribed audio captured in the last 2 hours. A stretch
 qualifies with at least 60 s of audio ending at least 120 s ago. Omit it if a conversation overlaps it
 or an open conversation's last speech falls within 5 minutes of it.

@@ -54,7 +54,7 @@ FIELD_SITES = {
     'utils/conversations/v3/end_answer.py': [
         ('ended_conversation', 'status', 'ConversationStatus.processing', ('status',)),
     ],
-    # The unstored Home row for audio that is not a conversation yet (flag pending_audio_card). It is
+    # The unstored Home row for audio that is not a conversation yet. It is
     # answered in the HTTP response only. Nothing is stored.
     'utils/conversations/v3/pending_audio.py': [
         (
