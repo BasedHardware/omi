@@ -38,6 +38,7 @@ type Route string
 // Frozen recognition routes.
 const (
 	Parakeet Route = "parakeet"
+	Cohere   Route = "cohere"
 	Provider Route = "provider"
 	Silent   Route = "silent"
 )

@@ -187,3 +187,16 @@ func objectField(doc developer.Document, field string) developer.Document {
 	}
 	return nil
 }
+
+// Profile returns only fields included by the developer ProfileResponse model.
+func (s *Store) Profile(ctx context.Context, call apix.Call) (developer.Document, error) {
+	user, err := s.point(ctx, call)
+	if err != nil {
+		return nil, err
+	}
+	profile := objectField(user, "ai_user_profile")
+	if textField(profile, "profile_text") == "" {
+		return developer.Document{"profile": nil, "message": "No profile has been generated for this user yet."}, nil
+	}
+	return developer.Document{"profile_text": profile["profile_text"], "generated_at": profile["generated_at"], "data_sources_used": profile["data_sources_used"]}, nil
+}

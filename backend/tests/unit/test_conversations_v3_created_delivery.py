@@ -62,7 +62,9 @@ def delivery(strict, monkeypatch):
     monkeypatch.setattr(created, 'stored_row', lambda uid, cid: dict(strict.rows[C]))
     monkeypatch.setattr(created, 'visible_cards', lambda _uid, rows, budget: rows)
     monkeypatch.setattr(created, 'deserialize_conversation', lambda data: SimpleNamespace(id=data['id']))
-    sent, wakes, failures = [], [], []
+    sent, wakes, failures, ready = [], [], [], []
+    monkeypatch.setattr(created, 'announce_conversation_ready', lambda uid, conversation: ready.append(conversation.id))
+    monkeypatch.setattr(created, 'submit_with_context', lambda _pool, fn, *args: fn(*args))
 
     async def trigger(uid, conversation, **kwargs):
         if failures:
@@ -72,7 +74,7 @@ def delivery(strict, monkeypatch):
 
     monkeypatch.setattr(created, 'trigger_external_integrations', trigger)
     monkeypatch.setattr(created, 'enqueue', lambda uid, at=None, **_: wakes.append(at))
-    return SimpleNamespace(sent=sent, wakes=wakes, failures=failures)
+    return SimpleNamespace(sent=sent, wakes=wakes, failures=failures, ready=ready)
 
 
 @pytest.mark.parametrize('on_open', [False, True])
@@ -435,6 +437,7 @@ async def test_delivery_is_exactly_once_across_redrains_and_re_notes(strict, del
     assert kwargs.pop('still_owed') and kwargs.pop('on_refused')
     assert kwargs == {'idempotency_key': 'v3-created:c', 'require_delivery': True, 'last_delivery_attempt': False}
     assert strict.rows[C]['v3_created_pending'] is False and strict.rows[C]['v3_created_delivered_at']
+    assert delivery.ready == ['c']
 
 
 @pytest.mark.asyncio
@@ -446,7 +449,9 @@ async def test_failed_delivery_stays_owed_and_wakes_the_owner_later(strict, deli
     assert await created.deliver('synthetic') == 0
     assert strict.rows[C]['v3_created_pending'] is True and strict.rows[C]['v3_created_claim_until'] is None
     assert len(delivery.wakes) == 1 and delivery.wakes[0] - before >= created.RETRY - timedelta(seconds=1)
+    assert delivery.ready == []
     assert await created.deliver('synthetic') == 1
+    assert delivery.ready == ['c']  # Once, although the apps took two tries.
     # The replay carries the same key, so a receiver that saw the first attempt deduplicates it.
     assert [kwargs['idempotency_key'] for _, _, kwargs in delivery.sent] == ['v3-created:c']
 
@@ -465,6 +470,7 @@ async def test_a_row_that_stops_qualifying_drops_its_obligation(strict, delivery
     settle(strict)
     strict.rows[C]['deleted'] = True
     assert await created.deliver('synthetic') == 0
+    assert delivery.ready == []
     assert delivery.sent == [] and strict.rows[C]['v3_created_pending'] is False
 
 
@@ -635,7 +641,8 @@ def test_explicit_retry_settle_wakes_the_owner_to_deliver(monkeypatch):
     assert len(wakes) == 1 and wakes[0][0] == 'u'
 
 
-def test_persisted_summary_deadline_settles_processing_and_preserves_retry(monkeypatch):
+@pytest.mark.parametrize('superseded', [True, False])
+def test_processing_fence_skips_failure_and_persisted_deadline_still_settles(monkeypatch, superseded):
     monkeypatch.setattr(processing.leases, 'acquire', lambda *a: 'token')
     monkeypatch.setattr(processing.leases, 'keepalive', lambda *a: nullcontext())
     monkeypatch.setattr(processing.leases, 'release', lambda *a: None)
@@ -660,6 +667,16 @@ def test_persisted_summary_deadline_settles_processing_and_preserves_retry(monke
     def fn(uid, language, conversation, *, persistence_observer, **kwargs):
         persistence_observer(True)
         raise RequestDeadlineExceeded('request budget spent after summary persistence')
+
+    if superseded:
+
+        def stale(*args, **kwargs):
+            raise processing.SyncConversationPersistenceFenced('revision changed')
+
+        with pytest.raises(processing.SyncConversationPersistenceFenced):
+            processing.run_external(stale, 'u', 'en', conversation)
+        assert not settles
+        return
 
     with pytest.raises(RequestDeadlineExceeded, match='after summary persistence'):
         processing.run_external(fn, 'u', 'en', conversation)

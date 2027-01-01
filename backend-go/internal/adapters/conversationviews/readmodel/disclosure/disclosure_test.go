@@ -96,6 +96,10 @@ type memory struct {
 	err         error
 }
 
+func (m *memory) HoldClear() (bool, error) {
+	return m.docs["legal_holds/"+owner]["active"] != true, m.next()
+}
+
 func (m *memory) next() error {
 	if m.reads++; m.reads == m.fail {
 		return m.err

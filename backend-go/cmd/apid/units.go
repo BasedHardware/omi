@@ -62,6 +62,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/crypt"
 
+	"github.com/google/uuid"
 	"github.com/prometheus/client_golang/prometheus"
 )
 
@@ -180,7 +181,12 @@ func (b *batch) chats() (apix.Unit, error) {
 		}
 		thumbs.Refused = refused.Inc
 	}
-	s := chatsessionstore.New(b.docs, clock.System{}, rand.Text, &codec).WithThumbnails(thumbs)
+	s := chatsessionstore.New(b.docs, clock.System{}, uuid.NewString, &codec).WithThumbnails(thumbs)
+	// Staged activation: channel-session merge stays default-safe (off) until a separate
+	// deploy-approved Helm PR binds OMI_MESSAGING_CHANNEL_POLICY / OMI_MESSAGING_CHANNELS on apid.
+	s.SessionCohort = integrationsstore.SessionCohort(os.LookupEnv)
+	// The managed gateway has no file-delete operation. Leave DeleteProviderFile
+	// unset so account wipe retains the provider IDs after text is scrubbed.
 	return chatsessions.Unit(s, s), nil
 }
 
@@ -202,11 +208,15 @@ func (b *batch) conversations() (apix.Unit, error) {
 	list := b.listConfig()
 	list.Redis = homemode.RedisExists(b.redis)
 	views := conversationviews.New(b.docs, crypt.New(b.secret)).WithBatchStage(strings.ToLower(strings.TrimSpace(os.Getenv("OMI_ENV_STAGE"))), slog.Default()).WithList(list, clock.System{}, b.conversationReads)
+	views.ObserveDamage = b.observeDamage
 	return conversations.Unit(views, clock.System{}), nil
 }
 
 func (b *batch) listConfig() conversationviews.ListConfig {
 	list := b.conversationList
+	if list.Home == nil {
+		list.Home = cardHomeConfig()
+	}
 	if b.flags != nil {
 		gate := syncreceipts.Gate{Snapshot: b.flags.Snapshot}
 		list.ExperimentEnabled = gate.Enabled
@@ -230,6 +240,7 @@ func (b *batch) taskPresence() (apix.Unit, error) {
 func (b *batch) folders() (apix.Unit, error) {
 	s := folderstore.New(b.docs, newID)
 	views := conversationviews.New(b.docs, crypt.New(b.secret)).WithList(b.listConfig(), clock.System{}, nil)
+	views.ObserveDamage = b.observeDamage
 	return folders.Unit(folders.Ports{Folders: s, Membership: s, Views: views, Clock: clock.System{}}), nil
 }
 
@@ -300,6 +311,7 @@ func (b *batch) userMigration() (apix.Unit, error) {
 
 func (b *batch) userAudio() (apix.Unit, error) {
 	store := sessionstore.New(b.audioPool, b.jobs)
+	store.ObserveDamage = b.observeDamage
 	store.Plans = &sessionstore.PlanReader{Docs: b.docs, Clock: clock.System{}}
 	return userstail.AudioUnit(store), nil
 }
@@ -362,17 +374,17 @@ func (b *batch) workstreams() (apix.Unit, error) {
 
 func (b *batch) actionItems() (apix.Unit, error) {
 	c := clock.System{}
-	s := b.itemStore()
+	s := actionitemstore.New(b.docs, b.redis, b.jobs, c, actionitemstore.Config{SourceLinks: true})
 	return actionitems.Unit(actionitems.Ports{
 		Reader:        s,
 		Conversations: s,
 		Writer:        s,
 		Cache:         s,
 		Shares:        s,
-		Search:        darkProviders{},
-		Directory:     darkProviders{},
+		Search:        taskSearch{s},
+		Directory:     taskDirectory{b},
 		Throttle:      b,
-		Links:         darkProviders{},
+		Links:         s,
 	}, actionitems.Config{
 		Clock:            c,
 		ShareBaseURL:     actionitems.DefaultShareBaseURL,

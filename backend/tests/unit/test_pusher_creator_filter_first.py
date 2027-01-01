@@ -14,7 +14,16 @@ os.environ.setdefault('ENCRYPTION_SECRET', 'omi_ZwB2ZNqB2HHpMK6wStk7sTpavJiPTFg7
 import pytest  # noqa: E402
 
 from database import apps as apps_db  # noqa: E402
+from models.app_access import requested_access  # noqa: E402
 from utils import apps as apps_utils  # noqa: E402
+
+
+@pytest.fixture(autouse=True)
+def confirmed_installs(monkeypatch):
+    def grants(uid, ids):
+        return {key: requested_access(_record(key, 'creator')) for key in ids}
+
+    monkeypatch.setattr(apps_utils.app_state, 'get_app_grants', grants)
 
 
 class _PassThroughCache:

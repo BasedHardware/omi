@@ -1,0 +1,47 @@
+{
+  "cases": [
+    {
+      "id": "wave9-ucc-content-button",
+      "sha256": "7cb9579baa20b941e496eb66a9246a41c5e04a6ff961eaec812fbf1d59304181"
+    },
+    {
+      "id": "wave9-ucc-content-clear-hook",
+      "sha256": "2756702a318fcc8e3b6f86609816aa1f98f0be87f4ba1890c00afeaf719290a4"
+    },
+    {
+      "id": "wave9-ucc-content-disable",
+      "sha256": "e9e2276d1e613969cce94b56b6b4a0c4b50e61d997f26849a99b1a40dcf85543"
+    },
+    {
+      "id": "wave9-ucc-content-get-hook",
+      "sha256": "5384c01dcc4c2fa375c84ff920210cc84317dc61a678442e64f6f78dec95666d"
+    },
+    {
+      "id": "wave9-ucc-content-rating",
+      "sha256": "36bbc8494c2653284cb726b7bfd4893d61c8a04817dbdd45e4f1ea8d5c40d2ac"
+    },
+    {
+      "id": "wave9-ucc-content-status",
+      "sha256": "6f4ad0dabf581157452c3ad10a5b4f2c1a23e14d0033a39b9c4f7653a7cbcab3"
+    },
+    {
+      "id": "wave9-ucc-content-summary",
+      "sha256": "5950cebc84d1fa5c5aaf365eb8725a9c897c500c53f2548ea30a258acc709037"
+    }
+  ],
+  "python": {
+    "commit": "628286b1516de1a29451bfc9432942aeaa784c1a",
+    "recorder": "port-goldens/1"
+  },
+  "python_sources": {
+    "backend/database/chat.py": "d0059b4ba718e2b4d3fc79fe06a6540a1f80f3affc013cd2243967f8a4ca8f2e",
+    "backend/database/feedback.py": "a16e6fc7667895580edb385617edd5dcb7ac41c9a14452be5effeb1460c2195c",
+    "backend/database/redis_db.py": "c6b9608a34b1be4cc9bb1480cbf20fbe3bb6df7b18cd99bcec78d4e4f50af3f2",
+    "backend/database/users.py": "47a2c1c23c98801da8da3d116b7132ee5cedc1a0118234adde15f19c73870291",
+    "backend/models/users.py": "66c6ae107919be3e67e617e6018c4c9c56faad107fad80baa6441682ca33116f",
+    "backend/routers/users.py": "485895974da9b1248d92760cc35acc91076fb99fd4205a08900056f669587eb4",
+    "backend/utils/feedback.py": "972186719989c897dd3214592572e3b5c4d881ec06c69e13dbb451db17f17530"
+  },
+  "schema": "parity-manifest/v1",
+  "unit": "wave9-ucc-content"
+}

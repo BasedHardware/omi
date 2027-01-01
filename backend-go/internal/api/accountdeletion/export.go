@@ -20,6 +20,7 @@ type Snapshot struct {
 
 // Source supplies owner-scoped portable records and retained image bytes.
 type Source interface {
+	DisplayAudio(Record) Record
 	Snapshot(context.Context, apix.Call) (Snapshot, error)
 	Pixels(context.Context, apix.Call, string) ([]byte, error)
 }
@@ -40,7 +41,7 @@ func Export(ctx context.Context, c apix.Call, src Source, stream bool) ([]byte, 
 		if t.Key == "" {
 			continue
 		}
-		rows := visible(t.Key, snap.Rows[t.Key])
+		rows := visible(t.Key, snap.Rows[t.Key], src.DisplayAudio)
 		var include bool
 		rows, include, err = optional(ctx, c, src, t.Key, rows)
 		if err != nil {
@@ -154,15 +155,18 @@ func optional(ctx context.Context, c apix.Call, src Source, key string, rows []R
 // iter_all_conversations (is_soft_deleted) and iter_all_action_items, and failed
 // conversations (is_visible_conversation). Every other section, including
 // dismissed people, is exported whole.
-func visible(key string, rows []Record) []Record {
+func visible(key string, rows []Record, displayAudio func(Record) Record) []Record {
 	filter := key == "conversations" || key == "action_items"
 	out := make([]Record, 0, len(rows))
 	for _, row := range rows {
 		if filter && truthy(row["deleted"]) {
 			continue
 		}
-		if key == "conversations" && row["status"] == "failed" {
-			continue
+		if key == "conversations" {
+			if row["status"] == "failed" {
+				continue
+			}
+			row = displayAudio(row)
 		}
 		out = append(out, row)
 	}

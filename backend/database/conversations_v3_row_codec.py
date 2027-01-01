@@ -80,6 +80,7 @@ def decode_row(uid, snapshot, *, data=None, defer_multipart=False, replay=None) 
 
         data['_v3_task_receipt_bytes'] = estimate_firestore_value_bytes(receipt)
     data['_v3_revision'] = snapshot.update_time
+    data['_v3_created'] = getattr(snapshot, 'create_time', None) if data['id'] == snapshot.id else None
     data[collisions.FIELDS_KEY] = loaded_fields
     return data
 

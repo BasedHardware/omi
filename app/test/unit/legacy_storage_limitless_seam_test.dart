@@ -893,12 +893,15 @@ void main() {
       ],
     );
     final gate = Completer<void>();
-    final local = _FakeLocalSync()..addGate = gate.future;
+    final entered = Completer<void>();
+    final local = _FakeLocalSync()
+      ..addGate = gate.future
+      ..addEntered = entered;
     final wal = storageWal();
     final sync = storageSyncWith(local, card, wal);
 
     final future = sync.syncAll();
-    await Future.delayed(const Duration(milliseconds: 200));
+    await entered.future;
     sync.setDevice(BtDevice(id: 'devkit-2', name: 'Other', type: DeviceType.omi, rssi: -40));
     gate.complete();
     await future;

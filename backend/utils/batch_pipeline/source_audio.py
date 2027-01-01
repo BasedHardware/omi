@@ -208,6 +208,28 @@ def validate_reference(ref: dict, uid: str, conversation_id: str, allowed_bucket
         raise InvalidRetainedManifest('retained audio reference is outside admitted source')
 
 
+def listed_reference(chunk, default_bucket):
+    ref = {
+        'path': chunk['path'],
+        'bucket': chunk.get('bucket', default_bucket),
+        'generation': int(chunk['generation']),
+    }
+    if chunk.get('span'):
+        ref['sample_rate'] = int(chunk['span'].get('sample_rate', 16000))
+    return ref
+
+
+def download_version(blob, generation, metageneration, timeout):
+    return leaf_timings.call(
+        'download',
+        blob.download_as_bytes,
+        if_generation_match=generation,
+        **({'if_metageneration_match': metageneration} if metageneration else {}),
+        timeout=timeout,
+        retry=None,
+    )
+
+
 @object_get_reader(Reader.BATCH_SOURCE)
 def read_reference(
     client,
@@ -227,6 +249,7 @@ def read_reference(
     retry_stale_metadata=False,
     memo=None,
     fragment_memo: ReadMemo | None = None,
+    pending_download=None,
 ) -> bytes:
     validate_reference(ref, uid, conversation_id, allowed_buckets)
     generation = int(ref['generation'])
@@ -264,14 +287,8 @@ def read_reference(
             raise ValueError('retained audio source exceeds size budget')
         if read_budget is not None:
             read_budget.reserve(size)
-        return leaf_timings.call(
-            'download',
-            blob.download_as_bytes,
-            if_generation_match=generation,
-            **({'if_metageneration_match': metageneration} if metageneration else {}),
-            timeout=read_budget.timeout(60) if read_budget is not None else 60,
-            retry=None,
-        )
+        timeout = read_budget.timeout(60) if read_budget is not None else 60
+        return download_version(blob, generation, metageneration, timeout)
 
     fragment_key = None
     fragment_hit = False
@@ -294,7 +311,7 @@ def read_reference(
         raw = fragment_memo.get(fragment_key) if fragment_memo is not None and fragment_key is not None else None
         try:
             if raw is None:
-                raw = download(size, metageneration)
+                raw = pending_download.result() if pending_download is not None else download(size, metageneration)
             else:
                 avoided('coldline_fragment', 'payload', payload_bytes=len(raw))
                 fragment_hit = True

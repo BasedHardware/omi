@@ -13,6 +13,7 @@ from config.capture_shared_speech import (
 )
 from database._client import get_firestore_client
 from database.capture_groups import transcript_fingerprint
+from database.conversation_revisions import SnapshotRow
 from utils import encryption
 
 
@@ -115,4 +116,4 @@ def get_shared_speech_snapshot(uid: str, conversation_id: str, *, firestore_clie
         except _DecodeRejected as error:
             row.update(transcript_segments=[], _shared_speech_rejection=str(error))
             return row, None
-    return row, transcript_fingerprint(raw)
+    return SnapshotRow(dict(row, id=conversation_id), snapshot), transcript_fingerprint(raw)

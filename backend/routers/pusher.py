@@ -24,6 +24,7 @@ from config.audio_custody import framed_pack
 from config.audio_outbox import enabled as audio_outbox_enabled
 from utils.pusher_audio_projection import PusherAudioProjection
 from utils.batch_pipeline.record_projection_rebuild import projection_owner_gone
+from utils.pusher_merge_writer import PusherMergeWriter
 from utils.pusher_record_barrier import PusherRecordBarrier
 from utils.pusher_storage_budget import RetainedPcmWindow, StoragePcmBudget, storage_pcm_budget_bytes
 from utils.observability.reasons import (
@@ -1444,6 +1445,7 @@ async def _run_websocket_util_trigger(
         private_cloud_sync_buffer = bytearray()
         private_cloud_chunk_start_time: Optional[float] = None
         current_conversation_id: Optional[str] = None
+        merge_writer = PusherMergeWriter(uid)
         # Durable custody window: per-frame checkpoints for the PCM currently
         # buffered in private_cloud_sync_buffer, pinned verbatim into one
         # manifest when the window commits at a flush boundary.
@@ -1719,6 +1721,10 @@ async def _run_websocket_util_trigger(
                     if private_cloud_sync_buffer and current_conversation_id:
                         tail_committed = False
                         record_barrier.hold_recording(current_conversation_id)
+            # A cancelled storage await may still have a running thread. Only the
+            # receipt callback retires its window, even on ACK or projection failure.
+            if not refused_windows and not private_cloud_sync_buffer and not durable_commit_unresolved:
+                await merge_writer.finish()
             if private_cloud_sync_enabled and current_conversation_id and len(record_close_requests) < 128:
                 record_close_requests.add(current_conversation_id)
             uncommitted_closes = (
@@ -1800,6 +1806,7 @@ async def _run_websocket_util_trigger(
                     )
                     await _queue_private_cloud_chunk()
                     _reset_private_cloud_buffer()
+                    await merge_writer.finish()
                     if current_conversation_id and private_cloud_sync_enabled and len(record_close_requests) < 128:
                         record_close_requests.add(current_conversation_id)
                 current_conversation_id = new_conversation_id
@@ -2064,6 +2071,13 @@ async def _run_websocket_util_trigger(
                         _reset_private_cloud_buffer()
                     if current_conversation_id:
                         with observe_work('record_begin'):
+                            if durable_audio:
+                                try:
+                                    await merge_writer.begin(current_conversation_id)
+                                except BaseException:
+                                    record_barrier.hold_recording(current_conversation_id)
+                                    discarded = discarded or LiveAudioWindow()
+                                    raise
                             await record_barrier.begin_recording(current_conversation_id)
                             await record_barrier.renew_recording(current_conversation_id)
                     previous_frame = durable_window_frames[-1] if durable_window_frames else None

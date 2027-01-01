@@ -4,6 +4,7 @@ import 'package:provider/provider.dart';
 import 'package:omi/app_globals.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/core/app_shell.dart';
+import 'package:omi/services/chat_location_service.dart';
 import 'package:omi/services/auth_service.dart';
 import 'package:omi/services/experiments/pendant_absence.dart';
 import 'package:omi/services/notifications/fcm_token_registration.dart' show fcmRegistrationOrderKey;
@@ -34,6 +35,7 @@ const Set<String> kPreferencesKeptOnSignOut = {
   'deviceOnboardingCompleted',
   'lastKnownFirmwareVersion',
   FirmwareUpdateHold.storageKey,
+  'singleTapAction',
   'doubleTapAction',
   'omiButtonActionsEnabled',
   'companionAssociationPrompted',
@@ -93,6 +95,7 @@ Future<void> signOutToAuthScreen({VoidCallback? onSignedOut}) async {
   // root navigator so we always land back on the auth screen.
   final rootCtx = globalNavigatorKey.currentContext;
   if (rootCtx != null && rootCtx.mounted) await rootCtx.read<AuthenticationProvider>().retireUserState(rootCtx);
+  await ChatLocationService.instance.clearForSignOut();
   await clearPreferencesForSignOut();
   await AuthService.instance.signOut();
   onSignedOut?.call();

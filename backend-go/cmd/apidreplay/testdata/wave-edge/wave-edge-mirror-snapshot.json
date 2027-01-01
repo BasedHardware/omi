@@ -1,0 +1,53 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-01-02T03:04:05Z",
+    "firestore": {},
+    "id_seed": 7,
+    "providers": [],
+    "redis": {}
+  },
+  "id": "wave-edge-mirror-snapshot",
+  "normalize": [],
+  "python": {
+    "commit": "ef30904cf3d7e13d5f549d56f9343d8aaa46a9ac",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "wave-edge.mirror-snapshot"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "detail": {
+        "error": "feature_retired"
+      }
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 3,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "cache-control": "no-store",
+      "content-type": "application/json"
+    },
+    "status": 410
+  },
+  "unit": "wave-edge",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-w1"
+      ]
+    ],
+    "method": "GET",
+    "path": "/v1/jit/knowledge-ledger/mirror-snapshot",
+    "query": []
+  }
+}

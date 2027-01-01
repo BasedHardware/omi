@@ -1,0 +1,30 @@
+{
+  "cases": [
+    {
+      "id": "wave9-desktop-agent-provision",
+      "sha256": "1f27e952f64793151edef764e3ea6e2c9838e7f83516ccfce3ccc10f592b697f"
+    },
+    {
+      "id": "wave9-desktop-agent-status",
+      "sha256": "6459af42365fa70a8a568d115fe59f128dc1b50e8c55d2d53eec369f39419f9c"
+    },
+    {
+      "id": "wave9-desktop-agent-stop-self",
+      "sha256": "cfa4f64b827390b1ac74b8a5c4845578c4172aaabb54e5048aa72e351ebd9e91"
+    },
+    {
+      "id": "wave9-desktop-apple-association",
+      "sha256": "6304963e64a98aee2f127660761fece3f7c604015ea1b33a3045a6a024545fc1"
+    }
+  ],
+  "python": {
+    "commit": "fe57c9d816a129dd6b26ed912d5f7de732d09022",
+    "recorder": "port-goldens/1"
+  },
+  "python_sources": {
+    "backend/routers/desktop_agent_vm.py": "826e61b0e4717308f0d7554022f213b3e9f6e8ff29e692e9976e7d844a7bf67e",
+    "backend/routers/desktop_core.py": "086b942ca253e16c7f0193179ef6a43f06b752a59825db0005a966f6b5853619"
+  },
+  "schema": "parity-manifest/v1",
+  "unit": "wave9-desktop"
+}

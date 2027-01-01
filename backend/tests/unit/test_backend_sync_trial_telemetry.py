@@ -92,9 +92,9 @@ def test_batch_vendor_audio_by_bucket_is_declared_and_kept_on_sync(name):
     assert _kept(name, _relabels(SYNC_PROFILE))
 
 
-def test_the_other_sync_services_keep_the_unchanged_profile():
+def test_backfill_has_revision_attribution_without_trial_rss():
     config = yaml.safe_load(SYNC_PROFILE.read_text(encoding='utf-8'))
-    assert config['spec']['targetLabels']['metadata'] == ['service']
+    assert config['spec']['targetLabels']['metadata'] == ['service', 'revision']
     assert not _kept('process_resident_memory_bytes', _relabels(SYNC_PROFILE))
 
 
@@ -145,6 +145,9 @@ def test_trial_profile_stays_within_the_sync_sample_budget():
 def test_v3_park_and_set_aside_counters_fit_the_scrape_allowlist(profile, name):
     # The builder runs on the sync services: a counter outside the keep rule never reaches Prometheus (#27655).
     assert _kept(name, _relabels(profile))
+    if name == 'omi_conversations_v3_set_aside_total':
+        inventory = json.loads((BACKEND / 'charts/monitoring/metric-inventory.prod.json').read_text(encoding='utf-8'))
+        assert name in inventory['datasource_metrics']['gmp-cloud-run']['declared_metrics']
 
 
 @pytest.mark.parametrize('profile', [SYNC_PROFILE, TRIAL_PROFILE])
@@ -559,3 +562,11 @@ def test_conversation_list_metrics_are_scraped(profile):
         assert _kept('omi_mcp_tool_calls_total', rules)
         assert _kept('omi_mcp_get_conversations_results_total', rules)
         assert not _kept('omi_mcp_get_conversations_results_created', rules)
+
+
+def test_playback_list_saves_are_declared_and_scraped():
+    name = 'omi_playback_list_saves_total'
+    inventory = json.loads((BACKEND / 'charts/monitoring/metric-inventory.prod.json').read_text())
+    assert name in inventory['declared_metrics']
+    for profile in (TRIAL_PROFILE, SYNC_PROFILE, BACKEND / 'deploy/cloud_run_gmp_backend_integration.yaml'):
+        assert _kept(name, _relabels(profile))

@@ -1,0 +1,48 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-01-02T03:04:05Z",
+    "firestore": {},
+    "id_seed": 7,
+    "providers": [],
+    "redis": {}
+  },
+  "id": "spaces-snapshot",
+  "normalize": [],
+  "python": {
+    "commit": "69b67993062728fb07afadb9241b30b4f06fc3ae",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "spaces.snapshot"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "detail": {
+        "code": "spaces_sync_api_disabled",
+        "retryable": false
+      }
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 0,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 503
+  },
+  "unit": "spaces",
+  "when": {
+    "headers": [],
+    "method": "GET",
+    "path": "/v1/spaces/uid-test-w1/snapshot",
+    "query": []
+  }
+}

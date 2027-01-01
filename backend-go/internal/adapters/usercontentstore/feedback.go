@@ -44,6 +44,9 @@ func writeChatRating(tx *docstore.Tx, parent, analytics, event docstore.Ref, bas
 	if err != nil {
 		return err
 	}
+	if len(rows) == 0 {
+		return nil
+	}
 	owner, ok := base["uid"].(string)
 	if !ok {
 		return usercontent.ErrUnavailable
@@ -52,20 +55,17 @@ func writeChatRating(tx *docstore.Tx, parent, analytics, event docstore.Ref, bas
 	if err != nil && !errors.Is(err, usercontent.ErrMissing) {
 		return err
 	}
-	var message record
-	if len(rows) > 0 {
-		message = rows[0].Fields
-		ref, refErr := child(owner, "messages", documentID(rows[0].Path))
-		if refErr != nil {
-			return refErr
-		}
-		var value any
-		if r.Value != 0 {
-			value = r.Value
-		}
-		if err := tx.Update(ref, record{"rating": value}); err != nil {
-			return err
-		}
+	message := rows[0].Fields
+	ref, refErr := child(owner, "messages", documentID(rows[0].Path))
+	if refErr != nil {
+		return refErr
+	}
+	var value any
+	if r.Value != 0 {
+		value = r.Value
+	}
+	if err := tx.Update(ref, record{"rating": value}); err != nil {
+		return err
 	}
 	metrics, ledger := ratingRows(base, r, message, key, eventID)
 	if prior == nil || prior["uid"] == owner {

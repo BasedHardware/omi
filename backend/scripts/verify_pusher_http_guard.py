@@ -75,17 +75,37 @@ class GuardResult:
     findings: tuple[str, ...] = ()
 
 
-def evaluate_http(query, pods, *, max_5xx_rate):
+def departed_http_query(selector):
+    """Counters a pod reported inside the window, however much of it the pod served."""
+    window = f'{METRIC}{{{selector}}}[{WINDOW_MINUTES}m]'
+    return f'sum by (pod, status_class) (increase({window}) and count_over_time({window}) >= 1)'
+
+
+def departed_counts(rows, pods):
+    """Score every departed pod that reported inside the window; one with no sample there is skipped."""
+    if {row['metric']['pod'] for row in rows} - pods:
+        raise IncompletePodTelemetry('Pusher telemetry names a pod outside the window-start cohort')
+    by_pod = status_counts_by_pod(rows)
+    if any(counts.keys() != STATUS_CLASSES for counts in by_pod.values()):
+        raise IncompletePodTelemetry('Pusher HTTP counters do not cover the serving pods and status classes')
+    return {status: sum(counts[status] for counts in by_pod.values()) for status in STATUS_CLASSES}
+
+
+def evaluate_http(query, pods, *, max_5xx_rate, departed=frozenset()):
     selector = selector_for(pods)
     try:
         rows = vector(query(http_query(selector)))
         if not rows:
             return GuardResult('UNAVAILABLE', findings=('Pusher HTTP request series are missing',))
+        departed_rows = vector(query(departed_http_query(selector_for(departed)))) if departed else []
     except READ_ERRORS:
         return GuardResult('UNAVAILABLE', findings=('Managed Prometheus HTTP query failed',))
 
     try:
         by_class = status_counts(rows, pods)
+        if departed:
+            for status, count in departed_counts(departed_rows, departed).items():
+                by_class[status] += count
     except IncompletePodTelemetry as error:
         return GuardResult('UNAVAILABLE', findings=(str(error),))
     except READ_ERRORS:
@@ -106,8 +126,8 @@ def evaluate_http(query, pods, *, max_5xx_rate):
         return replace(result, verdict='UNAVAILABLE', findings=('Pusher scrape coverage is incomplete or stale',))
 
 
-def run_guard(query, pods, readiness, container_error_count, *, max_5xx_rate=0.01):
-    primary = evaluate_http(query, pods, max_5xx_rate=max_5xx_rate)
+def run_guard(query, pods, readiness, container_error_count, *, max_5xx_rate=0.01, departed=frozenset()):
+    primary = evaluate_http(query, pods - departed, max_5xx_rate=max_5xx_rate, departed=departed)
     if primary.verdict != 'UNAVAILABLE':
         return primary
 
@@ -178,7 +198,7 @@ def container_error_count(project, end, pods):
     return len(entries)
 
 
-def window_end(rollout_completed_at, receipt, project, serving_identity):
+def window_end(rollout_completed_at, receipt, project, serving_identity, cohort=None):
     if rollout_completed_at is None:
         return int(time.time()) - SETTLE_SECONDS
 
@@ -186,6 +206,9 @@ def window_end(rollout_completed_at, receipt, project, serving_identity):
     earliest = int(max(rollout_completed_at, recorded)) + 1
     created = pod_creation_times(receipt['live_identity'])
     deadline = earliest + MAX_COUNTER_WAIT_SECONDS
+    # Each stretch of readiness failures gets its own wait: the cluster autoscaler
+    # replaces serving pods throughout the evidence window (SCA-10870, SCA-11671).
+    ready_deadline = earliest + MAX_COUNTER_WAIT_SECONDS
     for offset in range(0, MAX_STARTUP_SECONDS + 1, SCRAPE_INTERVAL_SECONDS):
         start = earliest + offset
         # Probe settled instants. GMP can report up before it exports the counters.
@@ -193,9 +216,10 @@ def window_end(rollout_completed_at, receipt, project, serving_identity):
         try:
             identity = serving_identity()
         except ReceiptNotReady:
-            if start >= deadline:
+            if start >= ready_deadline:
                 raise
             continue
+        ready_deadline = start + MAX_COUNTER_WAIT_SECONDS
         # Retain pods across scale-downs, including those too new for an earlier start.
         created.update(pod_creation_times(identity))
         pods = {pod for pod, timestamp in created.items() if timestamp <= start}
@@ -214,9 +238,31 @@ def window_end(rollout_completed_at, receipt, project, serving_identity):
                 break
             continue
         end = start + WINDOW_SECONDS
+        if cohort is not None:
+            cohort.update(pods)
         time.sleep(max(0, end + SETTLE_SECONDS - time.time()))
         return end
     raise PodCohortError('Pusher HTTP counters did not cover every serving pod within the startup deadline')
+
+
+def settled_identity(serving_identity):
+    """Read the serving identity once the Deployment is fully ready again.
+
+    Cluster-autoscaler scale-down deletes serving pods throughout the evidence
+    window. The deleted pod drains for minutes while its replacement takes about
+    a minute to pass startup, so one read can land on a Deployment that is one
+    replica short (SCA-10870, SCA-11671). Wait out that gap, but never longer
+    than the startup wait, so a Deployment that stays short still fails.
+    """
+    waited = 0
+    while True:
+        try:
+            return serving_identity()
+        except ReceiptNotReady:
+            if waited >= MAX_COUNTER_WAIT_SECONDS:
+                raise
+            time.sleep(SCRAPE_INTERVAL_SECONDS)
+            waited += SCRAPE_INTERVAL_SECONDS
 
 
 def main() -> int:
@@ -242,9 +288,19 @@ def main() -> int:
                 raise PodCohortError('Pusher serving pod template changed during the rollout evidence window')
             return identity
 
-        end = window_end(args.rollout_completed_at, receipt, args.project, serving_identity)
-        identity = serving_identity()
-        pods = window_pods(identity, end - WINDOW_SECONDS)
+        cohort = set()
+        end = window_end(args.rollout_completed_at, receipt, args.project, serving_identity, cohort)
+        if receipt:
+            identity = settled_identity(serving_identity)
+        else:
+            # The read-only check has no recorded window-start cohort, so a retried
+            # read could not score a pod that left during the retry. Keep one read.
+            identity = serving_identity()
+        live = window_pods(identity, end - WINDOW_SECONDS)
+        # The autoscaler deletes serving pods during the window. A pod that served
+        # part of it is still scored, on whatever it reported before it left.
+        departed = cohort - live
+        pods = live | departed
         prometheus = Prometheus(args.project)
         result = run_guard(
             lambda expression: prometheus.query(expression, end),
@@ -252,6 +308,7 @@ def main() -> int:
             lambda: (identity['ready_replicas'], identity['replicas']),
             lambda: container_error_count(args.project, end, pods),
             max_5xx_rate=args.max_5xx_rate,
+            departed=frozenset(departed),
         )
     except (PodCohortError, ReceiptError) as error:
         result = GuardResult('UNAVAILABLE', findings=(f'Pusher cohort or template mismatch: {error}',))

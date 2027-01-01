@@ -45,7 +45,6 @@ from routers import (
     pushd_app_integrations,
     chat,
     chat_video,
-    static_map,
     transcribe,
     omni_relay,
     auto_model,
@@ -206,7 +205,6 @@ ROUTER_MOUNTS: tuple[Mount, ...] = (
     Mount(summary_auto_retry, roles=API_WORKERS),  # Scheduler: /v2/summary-auto-retry/sweep
     Mount(app_review_config_sweep, roles=API_WORKERS),  # Scheduler: /v2/app-review-config/sweep
     Mount(transcribe, roles=API_REALTIME),  # /v4/listen websocket
-    Mount(static_map),
     Mount(omni_relay, roles=API_REALTIME),  # websockets
     Mount(auto_model),
     Mount(conversations),

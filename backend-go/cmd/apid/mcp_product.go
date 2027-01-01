@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -15,6 +16,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/mcpoauthstore"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/memorystore"
 	"github.com/BasedHardware/omi/backend-go/internal/api/mcpoauth"
+	"github.com/BasedHardware/omi/backend-go/internal/api/mcpoauth/rules"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/crypt"
@@ -34,7 +36,9 @@ type mcpReads struct {
 func (b *batch) mcpProduct() (*mcpReads, error) {
 	secret := os.Getenv("ENCRYPTION_SECRET")
 	p := &mcpReads{batch: b, conversations: conversationviews.New(b.docs, crypt.New(secret)).WithMCPSearchCursor(secret, cursorTTL(os.Getenv("FSR_CONVERSATION_CURSOR_TTL_SECONDS"))), memories: memorystore.New(b.docs)}
-	p.conversations.WithMCPSearchHistory(b.listConfig().FreeHistory)
+	list := b.listConfig()
+	p.conversations.WithMCPSearchHistory(list.FreeHistory)
+	p.conversations.CardHome = list.Home
 	if b.metrics != nil && b.addMCPUnreadable == nil {
 		unreadable := prometheus.NewCounter(prometheus.CounterOpts{
 			Name: "omi_apid_mcp_unreadable_cards_total",
@@ -182,4 +186,18 @@ func (p *mcpReads) searchCards(ctx context.Context, c apix.Call, q mcpoauth.Read
 		return nil, err
 	}
 	return p.conversations.MCPKeywordCards(ctx, c, q, ids)
+}
+
+// CanListEvents uses the verified OAuth grant, never clientInfo or an API key's app_id.
+func (p *mcpReads) CanListEvents(ctx context.Context, c apix.Call) bool {
+	state, ok := ctx.Value(mcpScopeKey{}).(*mcpAdmission)
+	if !ok || state.oauth == nil {
+		return false
+	}
+	id, principal := state.identity, c.Principal()
+	if principal.Class != apix.AuthMCPOAuth || id.Key == "" || id.UID != c.Tenant() ||
+		mcpRateKey(id) != principal.RateKey || !slices.Contains(principal.Scopes, "chat.read") {
+		return false
+	}
+	return id.App == "https://chatgpt.com/oauth/client.json" || slices.Contains(rules.Connectors()["chatgpt"].ClientIDs, id.App)
 }

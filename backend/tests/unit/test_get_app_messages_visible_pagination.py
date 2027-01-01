@@ -84,7 +84,7 @@ class _FakeDatabase:
         assert name in ('conversations', 'files')
         return _FakeConversationsCollection()
 
-    def get_all(self, doc_refs: list[SimpleNamespace]) -> list[_FakeDocument]:
+    def get_all(self, doc_refs: list[SimpleNamespace], **_options: Any) -> list[_FakeDocument]:
         self.requested_conversation_ids.extend(ref.id for ref in doc_refs)
         return [self._conversations[ref.id] for ref in doc_refs if ref.id in self._conversations]
 

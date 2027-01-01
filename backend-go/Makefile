@@ -89,10 +89,12 @@ test-transcript-parity:
 	cd ../backend && bash test.sh tests/unit/test_enrichment_route.py::test_wrong_key_transcript_keeps_ciphertext_and_retries
 	TEST_FIRESTORE_REQUIRED=1 ./scripts/with-postgres.sh ./scripts/with-firestore.sh $(GO) test -race -count=1 ./cmd/workerd
 
-# Needs the pinned libopus and ONNX Runtime used by Dockerfile.listend.
+# Needs the pinned libopus and ONNX Runtime used by Dockerfile.listend, on amd64:
+# the PCM comparison with Python's libopus is not byte-exact on arm64.
+# The nightly run of backend-go-checks.yml runs it inside that image's build stage.
 .PHONY: test-listend-native
 test-listend-native:
-	CGO_ENABLED=1 $(GO) test -race -count=1 -tags libopus,silero ./cmd/listend ./internal/stream/listen/... ./internal/adapters/opusdec ./internal/adapters/silero
+	CGO_ENABLED=1 $(GO) test -race -count=1 -tags libopus,silero ./cmd/listend ./cmd/audiomerged ./internal/stream/listen/... ./internal/adapters/opusdec ./internal/adapters/silero
 
 .PHONY: verify-rollout-contracts rolloutcheck check-dockerignore apiddiff
 verify-rollout-contracts: rolloutcheck

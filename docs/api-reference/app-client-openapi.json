@@ -5468,6 +5468,17 @@
             ],
             "title": "Language"
           },
+          "location": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Location"
+          },
           "source": {
             "anyOf": [
               {
@@ -5478,6 +5489,17 @@
               }
             ],
             "title": "Source"
+          },
+          "time_zone": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Time Zone"
           }
         },
         "required": [
@@ -8828,6 +8850,71 @@
         "title": "ChatFirstSubject",
         "type": "object"
       },
+      "ChatLocationContext": {
+        "description": "Per-request client-owned location context for interactive chat turns.",
+        "properties": {
+          "label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Label"
+          },
+          "latitude": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Latitude"
+          },
+          "longitude": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Longitude"
+          },
+          "observed_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Observed At"
+          },
+          "status": {
+            "enum": [
+              "available",
+              "off",
+              "permission_needed",
+              "unavailable"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "title": "ChatLocationContext",
+        "type": "object"
+      },
       "ChatMessageCountResponse": {
         "properties": {
           "count": {
@@ -10083,6 +10170,18 @@
             },
             "title": "Audio Files",
             "type": "array"
+          },
+          "audio_status": {
+            "anyOf": [
+              {
+                "const": "sound unavailable",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Audio Status"
           },
           "audio_timeline": {
             "anyOf": [
@@ -11650,6 +11749,18 @@
             },
             "title": "Audio Files",
             "type": "array"
+          },
+          "audio_status": {
+            "anyOf": [
+              {
+                "const": "sound unavailable",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Audio Status"
           },
           "audio_timeline": {
             "anyOf": [
@@ -23627,73 +23738,6 @@
         "title": "LlmUsageResponse",
         "type": "object"
       },
-      "LocationContextConsentResponse": {
-        "properties": {
-          "disclosed_providers": {
-            "default": [
-              "Google Maps",
-              "the configured AI chat provider"
-            ],
-            "maxItems": 2,
-            "minItems": 2,
-            "prefixItems": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "string"
-              }
-            ],
-            "title": "Disclosed Providers",
-            "type": "array"
-          },
-          "enabled": {
-            "title": "Enabled",
-            "type": "boolean"
-          },
-          "expires_at": {
-            "anyOf": [
-              {
-                "format": "date-time",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Expires At"
-          },
-          "purpose": {
-            "default": "chat_city_context",
-            "title": "Purpose",
-            "type": "string"
-          }
-        },
-        "required": [
-          "enabled"
-        ],
-        "title": "LocationContextConsentResponse",
-        "type": "object"
-      },
-      "LocationContextConsentUpdate": {
-        "properties": {
-          "disclosure_accepted": {
-            "default": false,
-            "description": "Required to enable city context: Google Maps reverse-geocodes the device location and the configured AI chat provider receives city, region, and country only.",
-            "title": "Disclosure Accepted",
-            "type": "boolean"
-          },
-          "enabled": {
-            "title": "Enabled",
-            "type": "boolean"
-          }
-        },
-        "required": [
-          "enabled"
-        ],
-        "title": "LocationContextConsentUpdate",
-        "type": "object"
-      },
       "MaterializableProactiveIntent": {
         "additionalProperties": false,
         "description": "Wire-safe intent state; terminal dead letters never leave the store.",
@@ -24165,6 +24209,17 @@
               }
             ],
             "title": "Scopes"
+          },
+          "unclaimed_ttl_seconds": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unclaimed Ttl Seconds"
           }
         },
         "required": [
@@ -26149,6 +26204,18 @@
             "title": "Conversation Ids",
             "type": "array"
           },
+          "job_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Durable job ID for polling. Absent on older servers.",
+            "title": "Job Id"
+          },
           "merged_conversation_id": {
             "anyOf": [
               {
@@ -26190,6 +26257,100 @@
           "conversation_ids"
         ],
         "title": "MergeConversationsResponse",
+        "type": "object"
+      },
+      "MergeJobStatusResponse": {
+        "properties": {
+          "failure_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Failure Code"
+          },
+          "job_id": {
+            "title": "Job Id",
+            "type": "string"
+          },
+          "merged_conversation_id": {
+            "title": "Merged Conversation Id",
+            "type": "string"
+          },
+          "outcome": {
+            "enum": [
+              "success",
+              "rolled_back",
+              "held",
+              "failed",
+              "unknown"
+            ],
+            "title": "Outcome",
+            "type": "string"
+          },
+          "settled_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Settled At"
+          },
+          "source_conversation_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Source Conversation Ids",
+            "type": "array"
+          },
+          "state": {
+            "enum": [
+              "queued",
+              "running",
+              "completed",
+              "rolled_back",
+              "held",
+              "dead_letter"
+            ],
+            "title": "State",
+            "type": "string"
+          },
+          "terminal": {
+            "title": "Terminal",
+            "type": "boolean"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
+          }
+        },
+        "required": [
+          "job_id",
+          "state",
+          "terminal",
+          "outcome",
+          "failure_code",
+          "source_conversation_ids",
+          "merged_conversation_id",
+          "updated_at",
+          "settled_at"
+        ],
+        "title": "MergeJobStatusResponse",
         "type": "object"
       },
       "Message": {
@@ -27919,6 +28080,131 @@
           "type"
         ],
         "title": "PageContext",
+        "type": "object"
+      },
+      "PaidRenewalOfferRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "quote_id": {
+            "title": "Quote Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "quote_id"
+        ],
+        "title": "PaidRenewalOfferRequest",
+        "type": "object"
+      },
+      "PaidRenewalOfferResponse": {
+        "description": "All amounts are USD cents and both dates are Unix seconds. Only treatment gets a redeemable quote.",
+        "properties": {
+          "amount": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Amount"
+          },
+          "arm": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Arm"
+          },
+          "currency": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Currency"
+          },
+          "due": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Due"
+          },
+          "experiment": {
+            "default": "cancel-paid-renewal",
+            "title": "Experiment",
+            "type": "string"
+          },
+          "plan": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Plan"
+          },
+          "quote_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Quote Id"
+          },
+          "regular": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Regular"
+          },
+          "renews": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Renews"
+          },
+          "today": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Today"
+          }
+        },
+        "title": "PaidRenewalOfferResponse",
         "type": "object"
       },
       "Participant": {
@@ -35157,6 +35443,16 @@
             "default": [],
             "title": "File Ids"
           },
+          "location": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ChatLocationContext"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "text": {
             "title": "Text",
             "type": "string"
@@ -39276,6 +39572,17 @@
       },
       "SyncJobStatusResponse": {
         "properties": {
+          "audio_disposition": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Audio Disposition"
+          },
           "error": {
             "anyOf": [
               {
@@ -39300,6 +39607,24 @@
             "default": "fresh",
             "title": "Lane",
             "type": "string"
+          },
+          "parts": {
+            "anyOf": [
+              {
+                "items": {
+                  "enum": [
+                    "original_stored",
+                    "silent"
+                  ],
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parts"
           },
           "poll_after_ms": {
             "anyOf": [
@@ -39389,6 +39714,17 @@
       },
       "SyncLocalFilesResultResponse": {
         "properties": {
+          "audio_disposition": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Audio Disposition"
+          },
           "errors": {
             "items": {
               "type": "string"
@@ -39432,6 +39768,17 @@
             },
             "title": "New Memories",
             "type": "array"
+          },
+          "reason_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason Code"
           },
           "speech_detected_no_text": {
             "anyOf": [
@@ -44178,6 +44525,7 @@
         "type": "object"
       },
       "VoiceInboxConfigResponse": {
+        "description": "``ready`` only when real prompts reach this key. ``next_step`` says what is missing while they do not.",
         "properties": {
           "active_lead_agent_name": {
             "anyOf": [
@@ -44201,6 +44549,17 @@
             ],
             "title": "Mode",
             "type": "string"
+          },
+          "next_step": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Step"
           },
           "ready": {
             "title": "Ready",
@@ -44264,6 +44623,25 @@
           "mode"
         ],
         "title": "VoiceInboxConfigUpdate",
+        "type": "object"
+      },
+      "VoiceInboxEvents": {
+        "description": "What else wakes this key's agent. Independent of the Lead Agent role; an empty list turns all of it off.",
+        "properties": {
+          "events": {
+            "items": {
+              "const": "conversation.ready",
+              "type": "string"
+            },
+            "maxItems": 10,
+            "title": "Events",
+            "type": "array"
+          }
+        },
+        "required": [
+          "events"
+        ],
+        "title": "VoiceInboxEvents",
         "type": "object"
       },
       "VoiceInboxItem": {
@@ -44390,7 +44768,7 @@
         "type": "object"
       },
       "VoiceInboxStatusResponse": {
-        "description": "What the calling key's agent needs to see why prompts do or do not arrive. Never the webhook secret.",
+        "description": "What the calling key's agent needs to see why prompts do or do not arrive. Never the webhook secret.\n\n``ready`` needs a working delivery setup and the Lead Agent role; ``listening`` is about delivery alone.",
         "properties": {
           "active_lead_agent_name": {
             "anyOf": [
@@ -44402,6 +44780,14 @@
               }
             ],
             "title": "Active Lead Agent Name"
+          },
+          "events": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Events",
+            "type": "array"
           },
           "is_lead_agent": {
             "title": "Is Lead Agent",
@@ -44449,6 +44835,17 @@
             ],
             "title": "Mode"
           },
+          "next_step": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Step"
+          },
           "pending_count": {
             "title": "Pending Count",
             "type": "integer"
@@ -44479,7 +44876,19 @@
         "type": "object"
       },
       "VoiceInboxTestResponse": {
+        "description": "``ok`` is about this one test. Real prompts arrive only while ``is_lead_agent`` is true.",
         "properties": {
+          "active_lead_agent_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Active Lead Agent Name"
+          },
           "error": {
             "anyOf": [
               {
@@ -44491,6 +44900,10 @@
             ],
             "title": "Error"
           },
+          "is_lead_agent": {
+            "title": "Is Lead Agent",
+            "type": "boolean"
+          },
           "mode": {
             "enum": [
               "webhook",
@@ -44498,6 +44911,17 @@
             ],
             "title": "Mode",
             "type": "string"
+          },
+          "next_step": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Step"
           },
           "ok": {
             "title": "Ok",
@@ -44528,13 +44952,29 @@
         },
         "required": [
           "ok",
-          "mode"
+          "mode",
+          "is_lead_agent"
         ],
         "title": "VoiceInboxTestResponse",
         "type": "object"
       },
       "VoiceInboxWake": {
+        "description": "``conversation_ids`` is present when conversations the agent asked to hear about became ready.",
         "properties": {
+          "conversation_ids": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Conversation Ids"
+          },
           "cursor": {
             "title": "Cursor",
             "type": "string"
@@ -56407,6 +56847,96 @@
           }
         ],
         "summary": "Merge Conversations",
+        "tags": [
+          "conversations"
+        ]
+      }
+    },
+    "/v1/conversations/merge/{job_id}": {
+      "get": {
+        "description": "Poll a manual merge independently of the visibility of its sources or target.",
+        "operationId": "get_merge_job_status_v1_conversations_merge__job_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "title": "Job Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "title": "Authorization",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-App-Platform",
+            "required": false,
+            "schema": {
+              "title": "X-App-Platform",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Device-Id-Hash",
+            "required": false,
+            "schema": {
+              "title": "X-Device-Id-Hash",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-App-Version",
+            "required": false,
+            "schema": {
+              "title": "X-App-Version",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MergeJobStatusResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "firebaseBearer": []
+          }
+        ],
+        "summary": "Get Merge Job Status",
         "tags": [
           "conversations"
         ]
@@ -74116,6 +74646,56 @@
         ]
       }
     },
+    "/v1/mcp/voice-inbox/events": {
+      "put": {
+        "description": "Choose what else wakes this agent, over the delivery it already set up. Changes nothing else about the key.",
+        "operationId": "set_voice_inbox_events_v1_mcp_voice_inbox_events_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VoiceInboxEvents"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VoiceInboxEvents"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "firebaseBearer": []
+          }
+        ],
+        "summary": "Set Voice Inbox Events",
+        "tags": [
+          "mcp"
+        ]
+      }
+    },
     "/v1/mcp/voice-inbox/guide": {
       "get": {
         "operationId": "get_voice_inbox_guide_v1_mcp_voice_inbox_guide_get",
@@ -75853,6 +76433,16 @@
             }
           },
           {
+            "in": "query",
+            "name": "paywall_after_connect",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Paywall After Connect",
+              "type": "boolean"
+            }
+          },
+          {
             "in": "header",
             "name": "X-App-Platform",
             "required": false,
@@ -76011,6 +76601,164 @@
           }
         ],
         "summary": "Get Overage Info Endpoint"
+      }
+    },
+    "/v1/payments/paid-renewal-offer": {
+      "get": {
+        "description": "Check eligibility for both arms against the same Stripe preview before counting an exposure.",
+        "operationId": "get_paid_renewal_offer_v1_payments_paid_renewal_offer_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "title": "Authorization",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-App-Platform",
+            "required": false,
+            "schema": {
+              "title": "X-App-Platform",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Device-Id-Hash",
+            "required": false,
+            "schema": {
+              "title": "X-Device-Id-Hash",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-App-Version",
+            "required": false,
+            "schema": {
+              "title": "X-App-Version",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PaidRenewalOfferResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "firebaseBearer": []
+          }
+        ],
+        "summary": "Get Paid Renewal Offer"
+      },
+      "post": {
+        "description": "Only the quote reference travels back. Stripe and the authenticated subscription determine the terms.",
+        "operationId": "accept_paid_renewal_offer_v1_payments_paid_renewal_offer_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "title": "Authorization",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-App-Platform",
+            "required": false,
+            "schema": {
+              "title": "X-App-Platform",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Device-Id-Hash",
+            "required": false,
+            "schema": {
+              "title": "X-Device-Id-Hash",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-App-Version",
+            "required": false,
+            "schema": {
+              "title": "X-App-Version",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PaidRenewalOfferRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PaidRenewalOfferResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "firebaseBearer": []
+          }
+        ],
+        "summary": "Accept Paid Renewal Offer"
       }
     },
     "/v1/payments/payment-issue/monthly-switch": {
@@ -86131,13 +86879,13 @@
         "operationId": "export_all_user_data_v1_users_export_get",
         "parameters": [
           {
-            "description": "Stream the export lazily instead of spooling it server-side before headers. When true, clients MUST verify the body ends with the \"export_complete\": true completion suffix; a truncated body is a failed export even after HTTP 200.",
+            "description": "Stream the export lazily instead of spooling it server-side before headers. When true, clients MUST verify the body ends with the \"export_complete\": true completion suffix; a truncated body is a failed export even after HTTP 200. If conversation visibility cannot be verified, retry the entire export. Streaming returns export_complete=false with a retryable error, and eager export returns HTTP 503.",
             "in": "query",
             "name": "stream",
             "required": false,
             "schema": {
               "default": false,
-              "description": "Stream the export lazily instead of spooling it server-side before headers. When true, clients MUST verify the body ends with the \"export_complete\": true completion suffix; a truncated body is a failed export even after HTTP 200.",
+              "description": "Stream the export lazily instead of spooling it server-side before headers. When true, clients MUST verify the body ends with the \"export_complete\": true completion suffix; a truncated body is a failed export even after HTTP 200. If conversation visibility cannot be verified, retry the entire export. Streaming returns export_complete=false with a retryable error, and eager export returns HTTP 503.",
               "title": "Stream",
               "type": "boolean"
             }
@@ -87054,170 +87802,6 @@
         "summary": "Test Lead Agent",
         "tags": [
           "users"
-        ]
-      }
-    },
-    "/v1/users/location-context-consent": {
-      "get": {
-        "description": "Return the current city-context disclosure and active server-side consent state.",
-        "operationId": "get_location_context_consent_v1_users_location_context_consent_get",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "title": "Authorization",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "X-App-Platform",
-            "required": false,
-            "schema": {
-              "title": "X-App-Platform",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "X-Device-Id-Hash",
-            "required": false,
-            "schema": {
-              "title": "X-Device-Id-Hash",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "X-App-Version",
-            "required": false,
-            "schema": {
-              "title": "X-App-Version",
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/LocationContextConsentResponse"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "401": {
-            "$ref": "#/components/responses/Error401"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "security": [
-          {
-            "firebaseBearer": []
-          }
-        ],
-        "summary": "Get Location Context Consent",
-        "tags": [
-          "v1"
-        ]
-      },
-      "put": {
-        "description": "Grant, renew, or revoke city-only location context for interactive chat.",
-        "operationId": "set_location_context_consent_v1_users_location_context_consent_put",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "title": "Authorization",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "X-App-Platform",
-            "required": false,
-            "schema": {
-              "title": "X-App-Platform",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "X-Device-Id-Hash",
-            "required": false,
-            "schema": {
-              "title": "X-Device-Id-Hash",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "X-App-Version",
-            "required": false,
-            "schema": {
-              "title": "X-App-Version",
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/LocationContextConsentUpdate"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/LocationContextConsentResponse"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "401": {
-            "$ref": "#/components/responses/Error401"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "security": [
-          {
-            "firebaseBearer": []
-          }
-        ],
-        "summary": "Set Location Context Consent",
-        "tags": [
-          "v1"
         ]
       }
     },
@@ -95330,6 +95914,22 @@
             }
           },
           {
+            "in": "query",
+            "name": "conversation_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Conversation Id"
+            }
+          },
+          {
             "in": "header",
             "name": "authorization",
             "required": false,
@@ -95476,6 +96076,22 @@
             }
           },
           {
+            "in": "query",
+            "name": "conversation_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Conversation Id"
+            }
+          },
+          {
             "in": "header",
             "name": "authorization",
             "required": false,
@@ -95600,6 +96216,22 @@
                 }
               ],
               "title": "Chat Session Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "conversation_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Conversation Id"
             }
           },
           {

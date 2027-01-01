@@ -13,6 +13,8 @@ type PullRequest struct {
 	BackfillSlots  int
 	MaxItemSeconds float64
 	Wait           time.Duration
+	// Route is the worker kind that asks: rules.Parakeet or rules.Cohere.
+	Route rules.Route
 }
 
 // ExternalLease is a reservation delivered to a GPU pod. Token is a fence,

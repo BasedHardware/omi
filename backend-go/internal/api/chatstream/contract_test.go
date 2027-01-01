@@ -3,9 +3,7 @@ package chatstream
 import (
 	"bytes"
 	"context"
-	"encoding/base64"
 	"encoding/json"
-	"errors"
 	"maps"
 	"net/http"
 	"net/http/httptest"
@@ -14,7 +12,6 @@ import (
 
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix/apitest"
-	"github.com/BasedHardware/omi/backend-go/internal/platform/apix/apixtest"
 )
 
 func desktopRequest(t *testing.T, body string, headers http.Header) (*httptest.ResponseRecorder, *DesktopRequest) {
@@ -23,7 +20,7 @@ func desktopRequest(t *testing.T, body string, headers http.Header) (*httptest.R
 	p := ports(func(_ context.Context, _ apix.Call, turn Turn, _ func(Delta) error) (Completion, error) {
 		got = turn.Desktop
 		return Completion{}, nil
-	}, nil)
+	})
 	u, err := Unit(p)
 	if err != nil {
 		t.Fatal(err)
@@ -108,63 +105,4 @@ func TestDesktopContract(t *testing.T) {
 			t.Fatalf("%d %s", w.Code, w.Body.String())
 		}
 	}
-}
-
-func TestPartialDelimiter(t *testing.T) {
-	for _, suffix := range []string{"<<", "<<<FO"} {
-		wire, saved, done := mobileAnswer(t, nil, "literal", suffix)
-		if !strings.Contains(wire, "data: "+suffix+"\n\n") || saved.Text != "literal"+suffix || done.Text != saved.Text {
-			t.Fatalf("wire %s saved %q done %q", wire, saved.Text, done.Text)
-		}
-	}
-}
-
-func TestFollowUp(t *testing.T) {
-	wire, saved, done := mobileAnswer(t, nil, "Agreed.\n<<<FOL", "LOWUP>>> Who  ", "joined next?\nignored")
-	want := map[string]string{"type": "followUp", "id": "reply:followup", "text": "Who joined next?"}
-	if strings.Contains(wire, "Who") || strings.Contains(wire, "<<<") || saved.Text != "Agreed." || done.Text != saved.Text || len(done.Blocks) != 1 || !maps.Equal(done.Blocks[0], want) || saved.FollowUp != want["text"] {
-		t.Fatalf("%s %+v", wire, done)
-	}
-	for _, tail := range []string{"No question", "Does that help?", "Anything else today?", "Who? When?", "Done. Who joined?", strings.Repeat("word ", 18) + "who?", strings.Repeat("é", 160) + "?"} {
-		_, _, msg := mobileAnswer(t, nil, "Agreed."+delimiter, tail)
-		if msg.Blocks == nil || len(msg.Blocks) != 0 {
-			t.Fatalf("accepted %q", tail)
-		}
-	}
-	for _, text := range []string{"", "Which meeting?", "Failed."} {
-		var err error
-		if text == "Failed." {
-			err = context.DeadlineExceeded
-		}
-		_, _, msg := mobileAnswer(t, err, text+delimiter+"Who joined?")
-		if len(msg.Blocks) != 0 {
-			t.Fatalf("unexpected chip for %q", text)
-		}
-	}
-}
-
-func mobileAnswer(t *testing.T, endErr error, chunks ...string) (string, Reply, responseMessage) {
-	t.Helper()
-	ctx := t.Context()
-	c := apixtest.NewCall(ctx, t, apixtest.Spec{Principal: apix.Principal{Tenant: "owner"}})
-	r := make(replies, 1)
-	p := ports(func(_ context.Context, _ apix.Call, _ Turn, emit func(Delta) error) (Completion, error) {
-		for _, chunk := range chunks {
-			if err := emit(Delta{Text: chunk}); err != nil {
-				return Completion{}, err
-			}
-		}
-		return Completion{}, endErr
-	}, r)
-	var w buffer
-	if err := p.mobile(ctx, c, Turn{}, &stream{check: ctx.Err, w: &w}); !errors.Is(err, endErr) || len(r) != 1 {
-		t.Fatalf("mobile returned %v, saved %d", err, len(r))
-	}
-	wire, encoded, _ := strings.Cut(w.String(), "done: ")
-	data, err := base64.StdEncoding.DecodeString(strings.TrimSpace(encoded))
-	var msg responseMessage
-	if err != nil || json.Unmarshal(data, &msg) != nil {
-		t.Fatalf("bad done %s", encoded)
-	}
-	return wire, <-r, msg
 }

@@ -206,7 +206,9 @@ reported series in the aligned window.
 
 The recording group is a GMP `GlobalRules` source artifact. Release owns its
 installation and can withdraw the group independently of the existing alert
-rules. Qualify the settled series against the raw GMP inputs across GKE and
+rules: dispatch `gcp_cloud_run_metrics_egress.yml` from `main` with
+`scope=recording-rules`, `sync_sha=<main SHA>` and `sync_mode=preflight`, `apply`
+or `rollback`. The same run carries `omi-queue-flow`; rollback deletes both. Qualify the settled series against the raw GMP inputs across GKE and
 Cloud Run. Mixed binaries keep the same denominator. Older versions omit the
 new packing series until they are replaced.
 

@@ -1,9 +1,14 @@
 """Merge and owner erasure through the admitted jobs, using local storage."""
 
+import asyncio
 import json
 from concurrent.futures import ThreadPoolExecutor
+from unittest.mock import Mock
 
 import pytest
+
+from database import recording_purge_proof as release_proof
+from google.cloud import firestore
 from google.cloud.firestore_v1.base_query import FieldFilter
 
 from database import conversation_batch_purge_jobs as queue, conversation_tombstones, kept_originals
@@ -12,9 +17,12 @@ from database._client import get_firestore_client
 from routers.conversations import erase_accepted_conversation
 from tests.integration.test_merge_own_audio_firestore import FIRST_ERASE_STEPS, world  # noqa: F401
 from utils import cloud_tasks
+from utils.batch_pipeline.go_session_audio import erase_saved_audio
+from utils.conversations import merge_conversations
 from utils.other import storage
 from utils.other.local_storage import LocalBlob
-from database import archive_links
+from database import archive_links, audio_purge, conversation_merge_jobs, merge_cleanup
+from utils.conversations import merge_conversations_job
 
 pytestmark = pytest.mark.integration
 
@@ -84,6 +92,7 @@ def test_an_intermediate_merge_without_its_own_upload(merged, case):
     assert before['original_steps'] == {middle: target}
     if case == 'missing':
         ref.update({'original_steps': {}})
+        jobs.originals_ref(client, merged.uid, middle).delete()
     elif case == 'undone':
         client.collection('conversation_finalization_jobs').document().set(
             dict(
@@ -126,8 +135,69 @@ def test_custody_write_failure_is_counted(merged, monkeypatch):
     before = failed.get()
     blob = put(merged, 'a')
     monkeypatch.setattr(kept_originals, '_record_source', unavailable)
-    merged.merge('a', 'b')
+    client = get_firestore_client()
+    admitted = conversation_merge_jobs.admit(merged.uid, ['a', 'b'], False)
+    assert (
+        asyncio.run(merge_conversations_job.run(admitted['job_id'], admitted['dispatch_generation']))
+        == 'recovery_pending'
+    )
+    assert client.document(f'users/{merged.uid}/conversations/a').get().exists
     assert blob.exists() and failed.get() == before + 1
+
+
+def test_a_result_of_more_than_64_conversations_can_merge_again(merged):
+    target = merged.merge('a', 'b')
+    earlier = [f'old{i}' for i in range(70)]
+    merged.documents.document(target).update({'external_data.merge_metadata.earlier_source_ids': earlier})
+    merged.merge(target, 'c')  # Asserts that the job completes and the sources go.
+    assert jobs.originals_ref(get_firestore_client(), merged.uid, 'a').get().get('original_steps')
+
+
+def test_a_conversation_can_be_added_to_the_last_result_twelve_times(merged):
+    row, target = merged.documents.document('d').get().to_dict(), 'a'
+    for index in range(12):
+        merged.documents.document(f'add{index}').set({**row, 'id': f'add{index}', 'audio_files': []})
+        target = merged.merge(target, f'add{index}')
+
+
+def test_a_late_copy_under_a_merged_source_goes_while_the_result_lists_it(merged, monkeypatch):
+    monkeypatch.setattr(merge_conversations, 'is_conversation_batch_purge_dispatch_configured', lambda: True)
+    merged.merge('a', 'b')
+    ref = jobs._delete_ref(get_firestore_client(), merged.uid, 'a')
+    for age in jobs.PASSES:
+        late = merged.bucket.blob(f'chunks/{merged.uid}/a/1790000000.000.opus')
+        late.upload_from_string(b'synthetic')
+        ref.update({'due_at': jobs._now(), 'armed_at': jobs._now() - age})
+        jobs.run(ref.id, queue.dispatch_generation(ref.get().to_dict()), erase=erase_saved_audio)
+        assert not late.exists()
+    assert not ref.get().exists
+
+
+@pytest.mark.parametrize('legacy', [False, True])
+def test_a_shared_upload_outlives_the_intermediate_record(merged, legacy):
+    blob = put(merged, 'c', 'b')
+    first = merged.merge('c', 'd')
+    second = merged.merge(first, 'a')
+    client = get_firestore_client()
+    source = jobs.originals_ref(client, merged.uid, 'c')
+    if legacy:
+        source.update({'original_claimants': firestore.DELETE_FIELD})
+    count = audio_purge.ORIGINAL_DECISIONS.labels('missing_claimants')._value
+    before = count.get()
+    delete(merged, second)
+    assert blob.exists()
+    intermediate = jobs.originals_ref(client, merged.uid, first)
+    if intermediate.get().exists:
+        assert intermediate.get().get('last_outcome') == 'open'
+        intermediate.update({'dispatched_at': jobs._now()})
+        token = queue.dispatch_generation(intermediate.get().to_dict())
+        assert jobs.run(intermediate.id, token, erase=Mock(), sweep_originals=storage.sweep_originals) == 'erased'
+    assert not intermediate.get().exists
+    expire(merged)
+    delete(merged, 'b')
+    assert blob.exists() == legacy
+    if legacy:
+        assert count.get() > before
 
 
 def test_count_distinct_ancestors_beyond_the_limit(merged):
@@ -135,3 +205,11 @@ def test_count_distinct_ancestors_beyond_the_limit(merged):
     before = dropped.get()
     kept_originals.forward(merged.uid, 's', 'm', lambda: [str(i) for i in range(66)] + ['65'])
     assert dropped.get() == before + 2
+
+
+def test_owed_merge_blocks_controlled_proof(merged):
+    client = get_firestore_client()
+    job = client.collection(conversation_merge_jobs.COLLECTION).document()
+    job.set(dict(uid=merged.uid, kind=conversation_merge_jobs.KIND, conversation_ids=['a'], status=merge_cleanup.OWED))
+    assert release_proof.queries.dependencies(client, None, merged.uid, 'a')
+    assert merged.documents.document('a').get().exists

@@ -234,8 +234,9 @@ whitespace, a speaker change, a gap of at least three seconds, or the provider's
 response can also establish it: a non-final spoken token that starts with whitespace right after the finals, or, with no spoken text left
 non-final, `total_audio_proc_ms` at least one second past the retained word. A 4,096-character limit bounds accumulation; non-final and
 translated tokens do not enter the spoken transcript. Segment times use the provider's `start_ms` and `end_ms`, minus speech-profile
-preroll. Listen retains a normalized primary-language profile across failover. For a non-English multilingual session, Soniox gets filtered
-primary-plus-English `language_hints` while language identification remains enabled. A separately allocated routing arm may try Soniox
+preroll. Listen retains a normalized primary-language profile across failover. Multilingual Soniox opens use the declared or learned
+profile as soft `language_hints`, including English for an English primary. A recent majority in the current conversation can refine
+the hints on a subsequent open, including idle resume. Language identification stays enabled. A separately allocated routing arm may try Soniox
 first; it falls through to the normal provider chain on a failed connect. The adapter carries the agreed language of final tokens as private
 metadata; the listen receiver removes it before persistence.
 
@@ -1097,6 +1098,8 @@ Only the held WAV GET has a [90-second minimum](changes/2026-12-25-held-wav-prep
 
 [Audio downloads](changes/2026-12-22-held-audio-download-timeout.md) preserve custody. Optional manifest [failure counts](changes/2026-12-19-held-replay.md) omit IDs. POST saves a new conversation before settling jobs. [Rejoins](changes/2026-12-24-held-rejoin.md) update an unchanged, completed, unmarked owner row and settle all jobs atomically. A deleted target returns 404. A competing edit or retention marker returns 409. A retry needs matching job and conversation receipts.
 
+[Target checks](changes/2026-12-29-held-replay-target.md) also run inside the rejoin transaction. On a target conflict involving claims, excluded spans, transfer or erasure, the server responds with `409 replay_not_persisted`. A separate transaction records `local_replay_refused_at` (Unix seconds) on unchanged submitted jobs still held. Both manifests defer those jobs for 24 hours. Exact receipt retries bypass these checks.
+
 ### V3 paid outline replay
 
 `OMI_V3_OUTLINE_REPLAY` defaults on for live `key` and `key_np`. After ordinary misses, match owner,
@@ -1119,7 +1122,9 @@ supervisor lease during long reviews. The owner path checks up to
 1,000 shared records with a ten-second lookup budget. Age is diagnostic only. The unresolved series counts owed
 sources without a provable destination, excluding confirmed living destinations. The lease holder withdraws its
 samples on loss of ownership. Active links older than a fortnight appear in omi_sync_archive_aged_links.
-Turning the switch off restores inline cleanup and registration while existing queue records continue.
+With `AUDIO_LINK_CLEANUP_ENABLED=false`, registration uses direct writes. Archive delivery stops scheduling new
+cleanup for deleted destinations, shared review pauses and inline cleanup skips earlier shared records.
+Existing dispatches can still run. Merges still record destinations and keep original uploads in either mode.
 
 Use daily increases of `omi_sync_original_cleanup_total` by outcome and the latest
 `omi_sync_original_cleanup_records` by state and `omi_sync_original_cleanup_oldest_seconds` from the
@@ -1138,3 +1143,10 @@ An incomplete review retains these bounds until a full scan finishes.
 The [shared review](changes/2026-12-28-shared-review.md) uses
 `omi_go_session_audio_purge_passes_total{result="incomplete"}` while a page is pending or a lookup budget
 was reached. Overdue jobs and actual scan failures take priority and still match the overdue alert.
+
+### Audio disposition on upload and poll
+
+The optional string `audio_disposition` on a synchronous result or a completed job authorizes
+cleanup only for `stored` (retained originals), `covered` (committed coverage) or `silence_proved`
+(all units proven silent). An empty transcript alone is `unproved`. Missing, null and unknown
+values convey no authority to delete. Legacy transcript IDs can still acknowledge transcription.

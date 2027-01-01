@@ -201,6 +201,14 @@ def compute_endpoint() -> tuple[str, str] | None:
     return url, audience
 
 
+def compute_route() -> str:
+    """The Go queue this GPU worker serves: Parakeet's, or the Cohere lane (SCA-11819). Never both."""
+    route = os.getenv('BATCH_PIPELINE_GO_COMPUTE_ROUTE', '').strip() or 'parakeet'
+    if route not in {'parakeet', 'cohere'}:
+        raise ValueError('BATCH_PIPELINE_GO_COMPUTE_ROUTE must be parakeet or cohere')
+    return route
+
+
 def backfill_route_enabled() -> bool:
     """Only explicit opt-in may enroll a new held upload."""
     return os.getenv('GO_BATCH_BACKFILL_ROUTE') == 'on'

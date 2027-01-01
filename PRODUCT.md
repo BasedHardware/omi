@@ -23,13 +23,13 @@ landing PRs that change product behavior. Engineering standards live in
 5. **Taste floor.** Stay on-brand. Prefer deleting dual paths over
    feature-flagging them forever.
 
-## Proposed universal memory lifecycle
+## Universal memory lifecycle
 
 The enforceable design note is
 [`INV-MEM-4`](product/invariants/memory-promotion-authority.md), together
 with the universal-authority rule in
 [`INV-MEM-5`](product/invariants/universal-memory-task-authority.md). Both
-remain `proposed` for the required seven-day unchanged period.
+are `locked`.
 
 All new memory intake starts as broad Short-term capture. Maintenance gives
 each pending item exactly one consolidation route: promote, archive, review, or

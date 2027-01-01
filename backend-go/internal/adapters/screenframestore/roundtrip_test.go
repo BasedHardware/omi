@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"image"
 	"image/png"
 	"mime/multipart"
@@ -123,6 +124,19 @@ func uploadFrame(t *testing.T, r rig, path string) screenframes.FrameRequest {
 	return jsonBody[screenframes.Envelope](t, response.Body.Bytes()).Request
 }
 
+func TestUploadChecksGenerationBeforeImageType(t *testing.T) {
+	t.Parallel()
+	r := makeRig(t)
+	const path = "/v1/frame-requests/r/upload?device_id=d&account_generation="
+	const form = "--b\r\nContent-Disposition: form-data; name=\"file\"; filename=\"x.txt\"\r\nContent-Type: text/plain\r\n\r\nx\r\n--b--\r\n"
+	for gen, want := range map[string]int{"0": 415, "1": 404} {
+		res := callRoute(t.Context(), r.handler, "POST", path+gen, testOwner, "multipart/form-data; boundary=b", []byte(form))
+		if res.Code != want {
+			t.Fatalf("generation %s returned %d: %s", gen, res.Code, res.Body.String())
+		}
+	}
+}
+
 func TestFrameRequestThroughPhotoRead(t *testing.T) {
 	t.Parallel()
 	r := makeRig(t)
@@ -182,15 +196,62 @@ func TestSyncRoundTripAndDeletionFence(t *testing.T) {
 	if !bytes.Contains(out, []byte(`"synced":2`)) || !bytes.Contains(out, []byte(`"frame_requests":[]`)) {
 		t.Fatalf("unexpected sync: %s", out)
 	}
+	ref := r.bench.Raw.Doc("users/" + testOwner + "/screen_activity/desktop-1")
+	before, err := ref.Get(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	replay := r.want(t, http.MethodPost, "/v1/screen-activity/sync", testOwner, payload, http.StatusOK)
+	after, err := ref.Get(t.Context())
+	if err != nil || !bytes.Equal(replay, out) || !before.UpdateTime.Equal(after.UpdateTime) {
+		t.Fatalf("sync replay changed the receipt or document: %s %v", replay, err)
+	}
 	rows := jsonBody[[]screenframes.ActivityRow](t, r.want(t, http.MethodGet, "/v1/screen-activity?date=2026-12-10", testOwner, "", http.StatusOK))
 	if len(rows) != 1 || rows[0]["appName"] != "Editor" || rows[0]["captureEligible"] != true {
 		t.Fatalf("day listing = %#v", rows)
 	}
 	r.bench.Mark(t, testOwner, map[string]any{"status": "deleting"})
 	call := apitest.CallForTest(t, testOwner)
-	err := r.store.WriteActivity(t.Context(), call, map[string]screenframes.ActivityRow{"blocked": {"appName": "Editor"}})
+	err = r.store.WriteActivity(t.Context(), call, map[string]screenframes.ActivityRow{"blocked": {"appName": "Editor"}})
 	if err == nil || r.bench.Exists(t, "users/"+testOwner+"/screen_activity/blocked") {
 		t.Fatalf("deleting owner write was not fenced: %v", err)
+	}
+}
+
+func TestEmptyScreenshotDeletionWithoutBucket(t *testing.T) {
+	t.Parallel()
+	r := makeRig(t)
+	r.seed(t, "users/"+testOwner+"/conversations/note", map[string]any{"id": "note"})
+	call := apitest.CallForTest(t, testOwner)
+	objects, set, err := r.store.DeleteFrames(t.Context(), call, "note", "", "")
+	if err != nil || len(objects) != 0 || set.Revision != 0 {
+		t.Fatalf("empty deletion: %+v %v", set, err)
+	}
+	if _, _, err := r.store.DeleteFrames(t.Context(), call, "note", "absent", ""); !errors.Is(err, screenframes.ErrFrameMissing) {
+		t.Fatalf("missing frame: %v", err)
+	}
+}
+
+func TestTombstoneBlocksStaleScreenshotAndPhotoMetadata(t *testing.T) {
+	t.Parallel()
+	r := makeRig(t)
+	root := "users/" + testOwner + "/"
+	conv := root + "conversations/note"
+	r.seed(t, conv, map[string]any{"id": "note", "visibility": "shared", "screenshot_sharing_enabled": true})
+	r.seed(t, conv+"/screen_frames/one", map[string]any{"id": "one", "role": "banner", "captured_at": r.store.Clock.Now(), "storage_bucket": testBucket})
+	r.seed(t, conv+"/photos/p", map[string]any{"id": "p", "storage_id": "permanent-p"})
+	r.seed(t, root+"deleted_conversations/note", map[string]any{"conversation_id": "note"})
+	const base = "/v1/conversations/note/"
+	r.want(t, "GET", base+"screenshots", testOwner, "", 404)
+	r.want(t, "DELETE", base+"screenshots/one", testOwner, "", 404)
+	r.want(t, "DELETE", base+"screenshots", testOwner, "", 404)
+	r.want(t, "PATCH", base+"screenshot-sharing", testOwner, `{"enabled":false}`, 404)
+	if _, _, err := r.store.Photo(t.Context(), apitest.CallForTest(t, testOwner), "note", "p"); !errors.Is(err, screenframes.ErrMissing) {
+		t.Fatalf("photo lookup: %v", err)
+	}
+	out := r.want(t, "GET", base+"shared/screenshots", "", "", 200)
+	if !bytes.Contains(out, []byte(`"banner":null`)) || !r.bench.Exists(t, conv+"/screen_frames/one") {
+		t.Fatalf("unexpected tombstone response or deletion: %s", out)
 	}
 }
 
@@ -311,5 +372,31 @@ func TestStatusUsesDocumentIDWhenFieldMissing(t *testing.T) {
 	out := jsonBody[screenframes.Envelope](t, r.want(t, "GET", "/v1/frame-requests/status/local", testOwner, "", 200))
 	if out.Request.ID != "local" {
 		t.Fatalf("request id %q", out.Request.ID)
+	}
+	live := map[string]any{"uid": testOwner, "device_id": "local", "account_generation": int64(0), "dedupe_key": "x", "state": "requested", "created_at": r.store.Clock.Now(), "expires_at": r.store.Clock.Now().Add(time.Minute)}
+	r.seed(t, "users/"+testOwner+"/frame_requests/legacy", live)
+	batch := jsonBody[struct {
+		Requests []screenframes.FrameRequest `json:"requests"`
+	}](t, r.want(t, "GET", "/v1/frame-requests/pending?device_id=local", testOwner, "", 200))
+	if len(batch.Requests) != 1 || batch.Requests[0].ID != "legacy" {
+		t.Fatalf("pending: %+v", batch)
+	}
+	r.want(t, "POST", "/v1/frame-requests/legacy/state", testOwner, `{"device_id":"local","state":"claimed"}`, 200)
+}
+
+func TestDeleteFramesWithoutConfiguredBucketDeletesAndStagesCleanup(t *testing.T) {
+	t.Parallel()
+	r := makeRig(t)
+	r.seed(t, "users/"+testOwner+"/conversations/note", map[string]any{"id": "note"})
+	r.seed(t, "users/"+testOwner+"/conversations/note/screen_frames/f1", map[string]any{
+		"storage_bucket": "legacy-bucket", "captured_at": r.store.Clock.Now(),
+	})
+	objects, set, err := r.store.DeleteFrames(t.Context(), apitest.CallForTest(t, testOwner), "note", "", "")
+	if err != nil || len(objects) != 0 || set.Revision != 0 || len(set.Frames) != 0 {
+		t.Fatalf("empty-bucket delete: objects=%+v set=%+v err=%v", objects, set, err)
+	}
+	snap, getErr := r.bench.Raw.Doc("users/" + testOwner + "/conversations/note/screen_frames/f1").Get(t.Context())
+	if getErr == nil && snap.Exists() {
+		t.Fatal("frame document should be deleted")
 	}
 }

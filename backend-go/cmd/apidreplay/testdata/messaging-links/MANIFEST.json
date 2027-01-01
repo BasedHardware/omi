@@ -1,0 +1,37 @@
+{
+  "cases": [
+    {
+      "id": "messaging-links-capacity",
+      "sha256": "cffcdcecbef8fa237f07388db7c71899d5261abfcfc1bfbfee0a99c2ccc7e326"
+    },
+    {
+      "id": "messaging-links-empty",
+      "sha256": "2ec90a90291b84f08779f8e403ac2fcbe5219467d96943afe79d0269a801cab7"
+    },
+    {
+      "id": "messaging-links-missing",
+      "sha256": "136b243f3f93166ca0d83e09bfd2e518448370c1cc8fe9259d33b64c63824876"
+    },
+    {
+      "id": "messaging-links-unlink",
+      "sha256": "25e3746f04844738d636509853748df81338b6072f75f4d1ab4d4e0a31ae54fa"
+    },
+    {
+      "id": "messaging-links-visibility",
+      "sha256": "5339148d984cfbadbc11c90e8027eb67116fb3bca40b388a853aac988d3824e4"
+    }
+  ],
+  "python": {
+    "commit": "2029653b163c000beb69652578c8313a203bda44",
+    "recorder": "port-goldens/1"
+  },
+  "python_sources": {
+    "backend/config/messaging.py": "f0a4abac6b35ca406bc0dca47ea083efca285c62ba5bafbd6741f1f5bfff22c3",
+    "backend/database/messaging.py": "90c7079de385cf4a0bc04614d0f9fa9840570cdddf1059e336a4abeff9945af8",
+    "backend/database/messaging_lines.py": "9f597de54db6965d55b2ff15a9aa0a23e0bd21326ed78bebc15aae06289b6736",
+    "backend/models/messaging.py": "e5afc5e42ec45d642a31d7535facb9dd76f6a6af8b57a6f5577328c8a6904b61",
+    "backend/routers/messaging.py": "d64a7cdc8feb435eb5f12da1a3163628e6d42737ecd9b54f375ef10ecf6ad05d"
+  },
+  "schema": "parity-manifest/v1",
+  "unit": "messaging-links"
+}

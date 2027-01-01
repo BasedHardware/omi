@@ -213,23 +213,6 @@ func decodeRecording(in apix.Input) (Patch, *apix.Error) {
 	return Patch{Recording: &value}, nil
 }
 
-func decodeConsent(in apix.Input) (bool, *apix.Error) {
-	var body struct {
-		Enabled    *bool `json:"enabled"`
-		Disclosure bool  `json:"disclosure_accepted"`
-	}
-	if err := decodeBody(in, &body); err != nil {
-		return false, err
-	}
-	if body.Enabled == nil {
-		return false, invalid("enabled", "missing", map[string]any{})
-	}
-	if *body.Enabled && !body.Disclosure {
-		return false, &apix.Error{Status: 422, Reason: reasonDisclosure, Detail: "location context requires accepting the provider disclosure"}
-	}
-	return *body.Enabled, nil
-}
-
 func (p Ports) profile(ctx context.Context, call apix.Call, _ struct{}) (answer, error) {
 	v, err := p.Store.ReadProfile(ctx, call)
 	if errors.Is(err, ErrProfileMissing) {

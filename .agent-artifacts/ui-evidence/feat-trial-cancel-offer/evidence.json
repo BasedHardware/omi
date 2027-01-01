@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-mobile-ios-longer-trial-steps.png",
+      "platform": "mobile-ios",
+      "description": "The longer trial step: 7 to 30 days, 30 to 45 days, and dark mode (widget renders)",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    }
+  ]
+}

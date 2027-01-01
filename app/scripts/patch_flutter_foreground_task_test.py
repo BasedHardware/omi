@@ -104,7 +104,8 @@ class PatchFlutterForegroundTaskTests(unittest.TestCase):
         patched = patch_mod.apply_patch(FIXTURE)
         self.assertIn("OMI_FGS_START_CONTRACT", patched)
         self.assertIn("FOREGROUND_SERVICE_TYPE_SHORT_SERVICE", patched)
-        self.assertIn("FOREGROUND_SERVICE_TYPE_LOCATION", patched)
+        self.assertIn("FOREGROUND_SERVICE_TYPE_MICROPHONE", patched)
+        self.assertNotIn("FOREGROUND_SERVICE_TYPE_LOCATION", patched)
         self.assertNotIn(patch_mod.STOP_OLD, patched)
         self.assertNotIn(patch_mod.START_OLD, patched)
         stop_at = patched.index("API_STOP")
@@ -113,6 +114,12 @@ class PatchFlutterForegroundTaskTests(unittest.TestCase):
         self.assertLess(promote_at, stop_call)
         self.assertIn("allowRequestedType = false", patched[stop_at:stop_call])
         self.assertIn("throw IllegalStateException", patched)
+
+    def test_upgrades_cached_location_promotion(self) -> None:
+        patched = patch_mod.apply_patch(FIXTURE)
+        old = patched.replace("FOREGROUND_SERVICE_TYPE_MICROPHONE", "FOREGROUND_SERVICE_TYPE_LOCATION")
+        old = old.replace("long-running microphone type", "long-running location type")
+        self.assertEqual(patch_mod.apply_patch(old), patched)
 
     def test_second_apply_is_a_no_op(self) -> None:
         once = patch_mod.apply_patch(FIXTURE)

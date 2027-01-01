@@ -1,0 +1,4 @@
+{
+  "kind": "none",
+  "reason": "The new after-pairing offer requires a separate server experiment configuration. This change does not activate it."
+}

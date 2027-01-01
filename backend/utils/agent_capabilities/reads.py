@@ -2,6 +2,7 @@
 
 from utils.action_item_visibility import task_visible, task_sources
 from database.conversation_sources import memory_conversation_ids
+from utils.conversations import recording_intervals, search_disclosure
 from utils.conversations.layer import read_product as read_product_conversation
 from datetime import datetime, timezone
 import copy
@@ -34,6 +35,17 @@ READ_COLLECTIONS = {
 # Snippet and visibility fields only. Transcript bytes stay out of search hydration
 # unless a speaker filter needs person ids or the capture has no title to show.
 _CONVERSATION_PREVIEW_FIELDS = (
+    'v3_recording_ids',
+    'v3_audio_erased',
+    'v3_audio_purge_pending',
+    'claims',
+    'deleted_spans',
+    'send_blocked_spans',
+    'sync_content_revision',
+    'sync_live_target',
+    'has_sync_speech',
+    'has_sync_speech_revision',
+    'capture_time_trust',
     'id',
     'created_at',
     'status',
@@ -130,12 +142,15 @@ def read_record(uid, ref, *, control_cache=None, diagnostics=None, require_avail
         if raw.get('is_locked'):
             raise HTTPException(423, 'Dream record locked')
         try:
-            with transcript_multipart.use_document_budget(budget):
-                conversations.decode_transcript_segments_verified(
-                    uid,
-                    copy.deepcopy(raw.get('transcript_segments') or []),
-                    bool(raw.get('transcript_segments_compressed')),
-                )
+            # A legacy preview can lack sync hints. Check its stored speech if present,
+            # but do not synthesize a transcript for a title-only document.
+            if 'transcript_segments' in raw:
+                with transcript_multipart.use_document_budget(budget):
+                    conversations.decode_transcript_segments_verified(
+                        uid,
+                        copy.deepcopy(raw.get('transcript_segments') or []),
+                        bool(raw.get('transcript_segments_compressed')),
+                    )
             privacy_kwargs: dict[str, Any] = {'read_budget': budget} if budget is not None else {}
             row = conversations.prepare_conversation_for_read(raw, uid, **privacy_kwargs)
             if row is None or not isinstance(row.get('transcript_segments', []), list):
@@ -145,8 +160,11 @@ def read_record(uid, ref, *, control_cache=None, diagnostics=None, require_avail
                 counts = diagnostics.setdefault('input_content_counts', {})
                 counts['transcript_decode_failed'] = counts.get('transcript_decode_failed', 0) + 1
             raise AgentTranscriptReadError('Dream transcript unavailable') from exc
-        row.setdefault('id', key)
-        return row
+        row['id'] = key
+        views = search_disclosure.cards(uid, [row], budget=budget)
+        if not views and require_available:
+            raise AgentRecordUnavailable('Dream conversation temporarily hidden')
+        return views[0] if views else None
     if collection in {'memories', 'memory_items'}:
         return _read_memory_record(uid, key, require_available=require_available, **budget_kwargs)
     if collection in {'action_items', 'candidates'}:
@@ -254,7 +272,17 @@ def preview_record(uid, ref, *, need_speakers=False, _checked=()):
         title = structured.get('title') or ''
         overview = structured.get('overview') or ''
         user_title = raw.get('user_title') or ''
-        if title or overview or user_title:
+        raw['id'] = key
+        if (
+            (title or overview or user_title)
+            and not (
+                raw.get('v3_recording_ids')
+                or raw.get('claims')
+                or recording_intervals.has_sync(raw)
+                or search_disclosure.media_disclosure.has_ranges(raw)
+            )
+            and search_disclosure.cards(uid, [raw])
+        ):
             return {
                 'id': key,
                 'created_at': raw.get('created_at'),

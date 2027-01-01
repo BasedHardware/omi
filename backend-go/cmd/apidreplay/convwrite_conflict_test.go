@@ -68,7 +68,7 @@ func TestConversationEditConflict(t *testing.T) {
 				emulator.seed(t, map[string]json.RawMessage{source: json.RawMessage(compact(t, previous))})
 			}
 			bump(0)
-			s := livepoll.New(b.Store, rdb, clock.Fixed{T: c.Given.Clock}, crypt.New("test-encryption-secret-for-e2e-testing-32chars!"), func(string) (string, bool) { return "", false })
+			s := livepoll.New(b.Store, rdb, clock.Fixed{T: c.Given.Clock}, crypt.New("test-encryption-secret-for-e2e-testing-32chars!"), func(string) (string, bool) { return "", false }, nil)
 			stage := s.StageEdit
 			stages := 0
 			s.StageEdit = func(tx *docstore.Tx, owner, id string, fields map[string]any, version time.Time) error {

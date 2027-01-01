@@ -585,6 +585,35 @@ class AppLocalizationsFi extends AppLocalizations {
       'Tämä purkaa laiteparin, jotta se voidaan yhdistää toiseen puhelimeen. Sinun on siirryttävä kohtaan Asetukset > Bluetooth ja unohdettava laite prosessin viimeistelemiseksi.';
 
   @override
+  String get deviceLastKnownLocation => 'Viimeksi tunnettu sijainti';
+
+  @override
+  String get deviceApproximateLocation => 'Arvioitu viimeisin sijainti';
+
+  @override
+  String deviceLastSeenWhen(String when) {
+    return 'Nähty viimeksi $when';
+  }
+
+  @override
+  String get deviceLastSeenJustNow => 'Nähty viimeksi juuri nyt';
+
+  @override
+  String deviceLocationSavedWhen(String when) {
+    return 'Sijainti tallennettu $when, ennen yhteyden katkeamista';
+  }
+
+  @override
+  String get openInMaps => 'Avaa Kartoissa';
+
+  @override
+  String get deviceSaveLastLocation => 'Tallenna viimeisin sijainti';
+
+  @override
+  String get deviceSaveLastLocationDesc =>
+      'Salli sijainnin käyttö, jotta näet seuraavan kerran, missä laitteesi yhteys katkeaa.';
+
+  @override
   String get deviceNotConnected => 'Laitetta ei ole yhdistetty';
 
   @override
@@ -15883,7 +15912,7 @@ class AppLocalizationsFi extends AppLocalizations {
 
   @override
   String get permissionPrimingLocationBody =>
-      'Omi merkitsee jokaisen keskustelun paikan, jotta löydät sen myöhemmin sijainnin perusteella. Voit muuttaa tätä milloin tahansa asetuksissa.';
+      'Omi käyttää sijaintiasi merkitsemään, missä keskustelut käytiin, ja antamaan chatissa paikallisia vastauksia (kuten sään ja lähipaikkoja) tekoälyn ja verkkohaun avulla. Voit muuttaa tämän milloin tahansa asetuksissa.';
 
   @override
   String get permissionPrimingLocationCta => 'Salli sijainti';
@@ -15908,6 +15937,15 @@ class AppLocalizationsFi extends AppLocalizations {
 
   @override
   String get pairingConnected => 'Yhdistetty';
+
+  @override
+  String get pairingEmptyWake => 'Ei valoa? Paina Omin painiketta kerran. Eikö vieläkään syty? Lataa laite.';
+
+  @override
+  String get pairingEmptyBlue => 'Sininen valo? Irrota Omi toisesta puhelimestasi.';
+
+  @override
+  String get pairingEmptyRed => 'Pysyvä tai vilkkuva punainen valo? Pidä Omi lähellä iPhoneasi.';
 
   @override
   String get pairingClosedCheckLight => 'Ei valoa? Paina painiketta kerran, niin se käynnistyy.';
@@ -17423,6 +17461,118 @@ class AppLocalizationsFi extends AppLocalizations {
   String get cancelOfferConfirmKeep => 'Pidä pakettini';
 
   @override
+  String get cancelTrialTitle30 => 'Ota 30 päivää ilmaiseksi';
+
+  @override
+  String get cancelTrialTitle45 => 'Ota 15 päivää lisää ilmaiseksi';
+
+  @override
+  String get cancelTrialSub30 => 'Viikko menee nopeasti. Me tarjoamme koko kuukauden.';
+
+  @override
+  String get cancelTrialSub45 => 'Etkö ole vielä varma? Ei kiirettä, me tarjoamme.';
+
+  @override
+  String get cancelTrialBadge => 'Kertatarjous';
+
+  @override
+  String get cancelTrialWas7 => '7 päivää';
+
+  @override
+  String get cancelTrialWas30 => '30 päivää';
+
+  @override
+  String get cancelTrialFree30 => '30 päivää\nilmaiseksi';
+
+  @override
+  String get cancelTrialFree45 => '45 päivää\nilmaiseksi';
+
+  @override
+  String get cancelTrialUnit => 'Omi Pro';
+
+  @override
+  String get cancelTrialToday => '\$0 tänään';
+
+  @override
+  String get cancelTrialTodayBody => 'Kaikki Pron ominaisuudet pysyvät käytössä.';
+
+  @override
+  String get cancelTrialReminder => 'Ei yllätyksiä';
+
+  @override
+  String get cancelTrialReminderBody => 'Muistutamme 3 päivää ennen päättymistä.';
+
+  @override
+  String cancelTrialTermsYear(String date, String price) {
+    return 'Ilmainen $date asti, sitten $price vuodessa. Peru milloin tahansa sitä ennen.';
+  }
+
+  @override
+  String cancelTrialTermsMonth(String date, String price) {
+    return 'Ilmainen $date asti, sitten $price kuukaudessa. Peru milloin tahansa sitä ennen.';
+  }
+
+  @override
+  String get cancelTrialAccept30 => 'Hanki 30 ilmaista päivää';
+
+  @override
+  String get cancelTrialAccept45 => 'Hanki 15 ilmaista lisäpäivää';
+
+  @override
+  String cancelPaidTitleMonth(String price) {
+    return 'Seuraava kuukausi hintaan $price';
+  }
+
+  @override
+  String get cancelPaidTitleYear => 'Maksamme puolet seuraavasta vuodestasi';
+
+  @override
+  String get cancelPaidSubtitle => 'Jatka Omi Pron käyttöä ja säilytä kaikki etusi.';
+
+  @override
+  String cancelPaidAcceptMonth(String price) {
+    return 'Lunasta kuukausi hintaan $price';
+  }
+
+  @override
+  String get cancelPaidAcceptYear => 'Lunasta 6 maksutonta kuukautta';
+
+  @override
+  String get cancelPaidFreeYear => '6 kuukautta\nmaksutta';
+
+  @override
+  String get cancelPaidUnitYear => 'seuraavan tilausvuoden aikana';
+
+  @override
+  String get cancelPaidUnitMonth => 'kokonaisesta kuukaudesta Omi Prota';
+
+  @override
+  String cancelPaidTodayYear(String date) {
+    return 'Tilauksesi on maksettu $date asti.';
+  }
+
+  @override
+  String cancelPaidTodayMonth(String price, String date) {
+    return 'Tarjouskuukautesi hintaan $price alkaa $date.';
+  }
+
+  @override
+  String get cancelPaidFact => 'Kaikki ominaisuudet säilyvät';
+
+  @override
+  String get cancelPaidFactBody => 'Pidä kaikki Omi Pron ominaisuudet käytössäsi.';
+
+  @override
+  String cancelPaidTermsMonth(String price, String date, String renewal, String renewalDate) {
+    return '$price veloitetaan $date, sitten $renewal/kk alkaen $renewalDate. Voit perua milloin tahansa.';
+  }
+
+  @override
+  String cancelPaidTermsYear(String price, String date, String renewal, String renewalDate) {
+    return 'Vuoden hinta $price veloitetaan $date, sitten $renewal/vuosi alkaen $renewalDate. Voit perua milloin tahansa.';
+  }
+
+  @override
   String get deviceCalendarTitle => 'Laitteen kalenteri';
 
   @override
@@ -18480,5 +18630,100 @@ class AppLocalizationsFi extends AppLocalizations {
   String get syncInvalidFile => 'Omi ei voinut ladata tiedostoa tällaisessa muodossa. Ota yhteyttä tukeen.';
 
   @override
-  String get transcriptReadUnavailable => 'We can\'t load this transcript right now.';
+  String get transcriptReadUnavailable => 'Tätä litterointia ei voi ladata juuri nyt.';
+
+  @override
+  String get connectDotStepPaste => 'Liitä kopioitu viesti Dotiisi';
+
+  @override
+  String get connectDotSetUp => 'Määritä Dotissa';
+
+  @override
+  String homeOfflineUpdated(String time) {
+    return 'Offline · Päivitetty $time';
+  }
+
+  @override
+  String homeCouldNotRefreshUpdated(String time) {
+    return 'Päivitys ei onnistunut · Päivitetty $time';
+  }
+
+  @override
+  String homeLastUpdated(String time) {
+    return 'Viimeksi päivitetty $time';
+  }
+
+  @override
+  String get batteryAfterFirstCharge => 'Akun varaustila näkyy ensimmäisen latauksen jälkeen (~20–30 min)';
+
+  @override
+  String get batteryChargingFirstReading => 'Akku latautuu · lukema noin 20–30 min kuluttua';
+
+  @override
+  String get batteryFirstChargeSheetTitle => 'Akun lukema';
+
+  @override
+  String get batteryFirstChargeSheetBody =>
+      'Omin akun prosenttilukema muuttuu luotettavaksi ensimmäisen latauksen jälkeen. Sitä ennen piilotamme sen, ettet näkisi epätarkkaa lukua.';
+
+  @override
+  String get batteryFirstChargeReliableLabel => 'Luotettava lukema';
+
+  @override
+  String get batteryFirstChargeReliableValue => 'Noin 20–30 minuuttia laturissa';
+
+  @override
+  String get batteryFirstChargeFullLabel => 'Täysi lataus';
+
+  @override
+  String get batteryFirstChargeFullValue => 'Noin 45–60 minuuttia';
+
+  @override
+  String get batteryFirstChargeUnplugTip =>
+      'Latauksen aikana lukema voi pysyä piilotettuna, kunnes irrotat Omin hetkeksi laturista.';
+
+  @override
+  String get useLocationInChat => 'Käytä sijaintia chatissa';
+
+  @override
+  String get useLocationInChatDesc =>
+      'Jaa sijaintisi Omi chatin ja verkkohaun kanssa, jotta saat paikallisia vastauksia, kuten sään ja lähipaikkoja.';
+
+  @override
+  String get pairingTurnBluetoothOn => 'Ota Bluetooth käyttöön';
+
+  @override
+  String get pairingAndroidBluetoothOff => 'Bluetooth on pois päältä. Ota se käyttöön, jotta löydät Omi-laitteesi.';
+
+  @override
+  String get pairingBluetoothWaiting => 'Omi aloittaa haun heti, kun Bluetooth on valmis.';
+
+  @override
+  String get pairingBluetoothUnavailable => 'Tarkista puhelimen Bluetooth-asetukset ja yritä uudelleen.';
+
+  @override
+  String get pairingNearbyDevices => 'Salli lähellä olevat laitteet';
+
+  @override
+  String get pairingNearbyReason => 'Omi tarvitsee tämän luvan löytääkseen ja yhdistääkseen puettavaan laitteeseesi.';
+
+  @override
+  String get pairingLocationReason => 'Tämä Android-versio tarvitsee sijainnin käyttöluvan löytääkseen Omi-laitteesi.';
+
+  @override
+  String get pairingNearbySettings =>
+      'Napauta Asetuksissa Käyttöoikeudet-kohtaa ja salli Omin lähellä olevat laitteet.';
+
+  @override
+  String get pairingLocationSettings =>
+      'Napauta Asetuksissa Käyttöoikeudet-kohtaa ja salli Omin sijainnin käyttö sovelluksen käytön aikana.';
+
+  @override
+  String get pairingBluetoothOffTitle => 'Ota Bluetooth käyttöön';
+
+  @override
+  String get pairingBluetoothWaitingTitle => 'Odotetaan Bluetoothia';
+
+  @override
+  String get pairingBluetoothUnavailableTitle => 'Bluetooth ei ole käytettävissä';
 }

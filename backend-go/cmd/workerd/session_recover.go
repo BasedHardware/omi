@@ -20,25 +20,29 @@ const recoverEvery = 6 * time.Second
 // lock reads the whole table again, so neither replica does that more than once in this time.
 const recoverAgain = 15 * time.Minute
 
-// chunkRecovery is GO_BATCH_CHUNK_RECOVERY: off, count, or how many pieces may ever be sent.
+// chunkRecovery is GO_BATCH_CHUNK_RECOVERY: off, retry, count, or how many pieces may ever be sent.
 type chunkRecovery struct {
+	retry bool
 	count bool
 	limit int
 }
 
-func (r chunkRecovery) on() bool { return r.count || r.limit > 0 }
+func (r chunkRecovery) on() bool   { return r.retry || r.count || r.limit > 0 }
+func (r chunkRecovery) walk() bool { return r.count || r.limit > 0 }
 
 func readChunkRecovery(lookup lookupEnv) (chunkRecovery, error) {
 	raw, _ := lookup("GO_BATCH_CHUNK_RECOVERY")
 	switch raw {
 	case "", "off":
 		return chunkRecovery{}, nil
+	case "retry":
+		return chunkRecovery{retry: true}, nil
 	case "count":
 		return chunkRecovery{count: true}, nil
 	}
 	limit, err := strconv.Atoi(raw)
 	if err != nil || limit < 1 || limit > maxRecovered {
-		return chunkRecovery{}, errors.New("GO_BATCH_CHUNK_RECOVERY must be off, count or 1 to 5000 pieces")
+		return chunkRecovery{}, errors.New("GO_BATCH_CHUNK_RECOVERY must be off, retry, count or 1 to 5000 pieces")
 	}
 	return chunkRecovery{limit: limit}, nil
 }

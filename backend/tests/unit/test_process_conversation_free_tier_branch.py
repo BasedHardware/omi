@@ -856,6 +856,7 @@ async def test_finalizer_summary_vector_requires_winning_claim(monkeypatch, pc, 
     The processing case exercises the current coordinator and deferred bundle.
     Replay guards must prevent canonical work for budget-waiting captures.
     """
+    monkeypatch.setattr(pc.search_disclosure.conversations, 'get_conversation_raw_snapshot', lambda *a, **kw: {})
     del anyio_backend
     finalizer = load_module_fresh('utils.conversations.finalizer', _BACKEND / 'utils/conversations/finalizer.py')
     conversation = _existing_desktop('vector-conv')
@@ -1113,8 +1114,6 @@ def test_silent_backfill_persists_summary_and_never_schedules_derived_work(monke
     _stub_completed_for_normal_path(monkeypatch, pc)
     payloads = _capture_all_persists(monkeypatch, pc)
     bundle, disposition = [], []
-    lazy = __import__('utils.conversations.demand_processing', fromlist=['lazy_enrichment_enabled'])
-    monkeypatch.setattr(lazy, 'lazy_enrichment_enabled', lambda _: True)
     submitted = MagicMock(side_effect=AssertionError('historical work must stay silent'))
     monkeypatch.setattr(pc, 'submit_with_context', submitted)
     pc.process_conversation(

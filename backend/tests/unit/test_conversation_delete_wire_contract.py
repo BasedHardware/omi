@@ -92,6 +92,7 @@ def _delete_client(monkeypatch) -> TestClient:
     monkeypatch.setattr(conversations.conversation_tombstones, 'record_deletion', MagicMock())
     monkeypatch.setattr(conversations, 'destructive_operation_gate', lambda *args, **kwargs: nullcontext())
     monkeypatch.setattr(conversations, '_legal_hold_defers_delete', lambda uid: False)
+    monkeypatch.setattr(conversations.conversations_db, 'delete_pipeline_ledger_row', MagicMock())
     monkeypatch.setattr(conversations.conversations_db, 'get_conversation', lambda *args: {})
     monkeypatch.setattr(conversations.conversations_db, 'get_conversation_raw_snapshot', lambda *args, **kwargs: {})
     monkeypatch.setattr(conversations, 'retraction_can_be_skipped', lambda *args, **kwargs: True)
@@ -678,3 +679,34 @@ def test_conditional_read_failures_and_contention_remain_retryable(monkeypatch, 
             assert answer.status_code == 503
         conversations.delete_conversation_and_frame_evidence.assert_not_called()
         conversations.record_product_event.assert_not_called()
+
+
+def test_committed_delete_retries_sibling_failure_without_bypassing_account_hold(monkeypatch):
+    from database import legal_holds
+
+    uid, cid = 'uid-delete-contract', 'gone'
+    ledger = ('users', uid, 'pipeline_ledger', cid)
+    fact = ('users', uid, 'recording_facts', 'fact')
+    hold = ('legal_holds', uid)
+    store = StrictFirestore({ledger: {}, fact: {'conversation_id': cid}})
+    cleanup = conversations.conversations_db.delete_pipeline_ledger_row
+    with _delete_client(monkeypatch) as client:
+        monkeypatch.setattr(conversations.conversation_tombstones, 'is_deleted', lambda *args: True)
+        monkeypatch.setattr(conversations.conversations_db, 'get_conversation_raw_snapshot', lambda *a, **k: None)
+        monkeypatch.setattr(conversations.conversations_db, 'db', store)
+        monkeypatch.setattr(conversations.conversations_db, 'delete_pipeline_ledger_row', cleanup)
+        url = f'/v1/conversations/{cid}'
+        # A hold arriving after the request's first check is still read in the erase transaction.
+        store.rows[hold] = {
+            'schema_version': legal_holds.LEGAL_HOLD_SCHEMA_VERSION,
+            'issuer': 'legal_hold_service',
+            'active': True,
+        }
+        assert client.delete(url).status_code == 503
+        assert ledger in store.rows and fact in store.rows
+        store.rows.pop(hold)
+        retry = client.delete(url)
+        assert retry.status_code == 204 and not retry.content
+        assert retry.headers['X-Omi-Delete-Outcome'] == 'already_deleted'
+        assert not store.rows
+        conversations.delete_conversation_and_frame_evidence.assert_not_called()

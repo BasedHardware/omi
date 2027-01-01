@@ -68,7 +68,9 @@ def search_transcripts(
 
     history_cutoff = None if conversation_id else history_gate.HistoryGate(uid).cutoff()
     if conversation_id:
-        row = fetch_conversation_for_detail(uid, conversation_id, extra_field_paths=['processing_deferred'])
+        row = fetch_conversation_for_detail(
+            uid, conversation_id, extra_field_paths=['processing_deferred'], for_search=True
+        )
         if row is None:
             raise ToolExecutionError(
                 'Conversation not found. Use the full id from get_conversations or search results.', code=-32001

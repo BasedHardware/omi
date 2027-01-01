@@ -7,11 +7,24 @@ import 'package:url_launcher/url_launcher.dart';
 import 'package:omi/pages/apps/widgets/omi_web_page.dart';
 import 'package:omi/providers/usage_provider.dart';
 import 'package:omi/ui/ui.dart';
+import 'package:omi/utils/analytics/registry/events.g.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 import 'package:omi/utils/platform/platform_manager.dart';
 
+extension OmiStoreAttribution on GetOmiDeviceClickedSource {
+  // Keep the existing Connect campaign name for store reports.
+  String get storeRef => this == GetOmiDeviceClickedSource.connectDevice ? 'omi_connect_device' : wireName;
+}
+
+Map<String, String> _storeAttribution(String source) => {
+      '_ref': source,
+      'utm_source': 'omi_app',
+      'utm_medium': 'in_app',
+      'utm_campaign': source,
+    };
+
 /// The Omi store, tagged with where the reader came from so orders can be attributed.
-Uri omiShopUrl(String source) => Uri.https('www.omi.me', '/', {'_ref': source});
+Uri omiShopUrl(String source) => Uri.https('www.omi.me', '/', _storeAttribution(source));
 
 /// The store template that shows the device without Omi Pro prices, the plan table or the Pro FAQ.
 const omiHardwareView = 'app-hardware';
@@ -23,7 +36,7 @@ const omiHardwareMarkerScript = "document.getElementById('omi-app-hardware') !==
 /// The Omi device product page: the only store page a Google Play-billed Android reader is shown,
 /// because the rest of the store also sells Omi Pro and gift cards outside Google Play.
 Uri omiHardwareUrl(String source) =>
-    Uri.https('www.omi.me', '/products/omi', {'view': omiHardwareView, '_ref': source});
+    Uri.https('www.omi.me', '/products/omi', {'view': omiHardwareView, ..._storeAttribution(source)});
 
 /// The host in lower case without trailing root dots (`app.omi.me.` and `app.omi.me..` are `app.omi.me`).
 String _hostOf(Uri uri) => uri.host.toLowerCase().replaceFirst(RegExp(r'\.+$'), '');
@@ -120,13 +133,18 @@ bool omiShopRestrictedToHardware(BuildContext context) {
   }
 }
 
+void _trackShopOpen(GetOmiDeviceClickedSource source) {
+  final analytics = PlatformManager.instance.analytics;
+  analytics.getOmiDeviceClicked(source: source);
+  analytics.track('Omi Shop Opened', properties: {'source': source.storeRef});
+}
+
 /// Opens the Omi store inside the app (a clean in-app web page, not the browser), so buying the
 /// device does not take the reader out of Omi. [source] names the entry point, e.g.
 /// `onboarding_waiting_room`, and is sent as `_ref` and on the `Omi Shop Opened` event. Completes
 /// when the reader closes the store: true when they left it with an order placed.
-Future<bool> openOmiShop(BuildContext context, {required String source}) async {
-  PlatformManager.instance.analytics.getOmiDeviceClicked();
-  PlatformManager.instance.analytics.track('Omi Shop Opened', properties: {'source': source});
+Future<bool> openOmiShop(BuildContext context, {required GetOmiDeviceClickedSource source}) async {
+  _trackShopOpen(source);
   final title = context.l10n.getOmiDevice;
   final hardwareOnly = omiShopRestrictedToHardware(context);
   Uri? lastPage;
@@ -136,7 +154,7 @@ Future<bool> openOmiShop(BuildContext context, {required String source}) async {
       fullscreenDialog: true,
       builder: (_) => OmiWebPage(
         title: title,
-        url: hardwareOnly ? omiHardwareUrl(source) : omiShopUrl(source),
+        url: hardwareOnly ? omiHardwareUrl(source.storeRef) : omiShopUrl(source.storeRef),
         showClose: true,
         navigationPolicy: hardwareOnly ? omiHardwareNavigation : null,
         pageCheck: hardwareOnly ? omiHardwarePageCheck : null,
@@ -154,14 +172,13 @@ Future<bool> openOmiShop(BuildContext context, {required String source}) async {
 /// store runs ad pixels, and loaded inside the app they would be tracking without Apple's permission
 /// prompt. The browser cannot report an order, so the reader marks it in the waiting room.
 Future<bool> openWaitingRoomShop(BuildContext context, {Future<bool> Function(Uri)? launcher}) async {
-  const source = 'onboarding_waiting_room';
+  const source = GetOmiDeviceClickedSource.onboardingWaitingRoom;
   if (defaultTargetPlatform != TargetPlatform.iOS) return openOmiShop(context, source: source);
-  PlatformManager.instance.analytics.getOmiDeviceClicked();
-  PlatformManager.instance.analytics.track('Omi Shop Opened', properties: {'source': source});
+  _trackShopOpen(source);
   final launch = launcher ?? (url) => launchUrl(url, mode: LaunchMode.externalApplication);
   var opened = false;
   try {
-    opened = await launch(omiShopUrl(source));
+    opened = await launch(omiShopUrl(source.storeRef));
   } catch (_) {} // omi-ux-allow: silent-catch -- reported just below, with a launch that returned false
   if (!opened && context.mounted) OmiFeedback.error(context, context.l10n.couldNotLoadPage);
   return false;

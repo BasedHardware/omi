@@ -112,6 +112,7 @@ def test_capture_join_rechecks_recorded_span_but_fences_stored_window(seed, monk
     rng = random.Random(seed)
     store = StrictFirestore()
     monkeypatch.setattr(capture_groups, 'get_firestore_client', lambda: store)
+    monkeypatch.setattr(duplicate_capture.conversations_db, 'get_firestore_client', lambda: store)
 
     def path(cid):
         return ('users', UID, 'conversations', cid)

@@ -5,7 +5,6 @@ import 'package:flutter/material.dart';
 
 import 'package:collection/collection.dart';
 import 'package:flutter_provider_utilities/flutter_provider_utilities.dart';
-import 'package:permission_handler/permission_handler.dart';
 import 'package:provider/provider.dart';
 
 import 'package:omi/backend/preferences.dart';
@@ -15,6 +14,7 @@ import 'package:omi/pages/capture/apple_watch_connect.dart';
 import 'package:omi/providers/device_provider.dart';
 import 'package:omi/providers/onboarding_provider.dart';
 import 'package:omi/services/devices/bee_key_store.dart';
+import 'package:omi/services/devices/bluetooth_readiness.dart';
 import 'package:omi/services/devices/connectors/device_connection.dart';
 import 'package:omi/services/devices/discovery/rayban_meta_discoverer.dart';
 import 'package:omi/utils/error_message.dart';
@@ -24,8 +24,6 @@ import 'package:omi/utils/device.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 import 'package:omi/utils/logger.dart';
-import 'package:omi/widgets/connection_guide_sheet.dart';
-import 'pairing_failure_card.dart';
 
 class FoundDevices extends StatefulWidget {
   final bool isFromOnboarding;
@@ -37,11 +35,13 @@ class FoundDevices extends StatefulWidget {
     required this.isFromOnboarding,
     this.onRescan,
     this.showStatus = true,
+    this.failure,
   });
 
   /// Draws the "Searching for devices" / "N devices found" line. Off once a scan has ended with
   /// nothing found, where the page shows its own empty state instead.
   final bool showStatus;
+  final Widget? failure;
 
   /// Scans again; offered by the pairing failure card's retry.
   final Future<void> Function()? onRescan;
@@ -55,29 +55,38 @@ class _FoundDevicesState extends State<FoundDevices> with WidgetsBindingObserver
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    WidgetsBinding.instance.addPostFrameCallback((_) async {
-      if (!mounted) return;
-      // Android: no search before Nearby devices (location on Android 11 and older) is allowed. A
-      // search started while Android's dialog is up raised the shared "Permissions Required" prompt
-      // behind it; the page asks first and starts the search itself once allowed.
-      final pairing = context.read<OnboardingProvider>();
-      if (defaultTargetPlatform == TargetPlatform.android && !await pairing.maySearch()) return;
-      if (mounted) context.read<DeviceProvider>().initiateConnection('FoundDevices');
-    });
+    if (defaultTargetPlatform == TargetPlatform.android) {
+      // The page starts the Android scan once, after the permission and radio checks.
+      BluetoothReadiness.instance.addListener(_adapterChanged);
+    } else {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) context.read<DeviceProvider>().initiateConnection('FoundDevices');
+      });
+    }
   }
 
   @override
   void dispose() {
+    BluetoothReadiness.instance.removeListener(_adapterChanged);
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
   }
 
-  /// Back from Settings with Bluetooth now allowed: search again without another tap.
+  void _adapterChanged() {
+    final pairing = context.read<OnboardingProvider>();
+    final blocked = pairing.pairingAdapterState;
+    if (blocked == null || pairing.isConnected || pairing.isClicked || blocked == BluetoothReadiness.instance.state) {
+      return;
+    }
+    // onRescan clears the block synchronously, including when resume and the native callback overlap.
+    unawaited(widget.onRescan?.call());
+  }
+
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state != AppLifecycleState.resumed) return;
     unawaited(() async {
-      if (!await context.read<OnboardingProvider>().recheckPermissionBlock() || !mounted) return;
+      if (!await context.read<OnboardingProvider>().recheckPairingBlock() || !mounted) return;
       await widget.onRescan?.call();
     }());
   }
@@ -231,7 +240,7 @@ class _FoundDevicesState extends State<FoundDevices> with WidgetsBindingObserver
             : -1;
         return MessageListener<OnboardingProvider>(
           showError: (error) {
-            // The inline card owns connect-failure recovery and its shown event.
+            // The pairing UI owns connect-failure recovery and its shown event.
             if (error != 'DEVICE_CONNECT_FAILED') OmiFeedback.error(context, error);
           },
           showInfo: (info) {
@@ -262,18 +271,7 @@ class _FoundDevicesState extends State<FoundDevices> with WidgetsBindingObserver
                 )
               else if (!showOmiStatus)
                 Text(context.l10n.pairingSuccessful, style: OmiType.footnote.copyWith(color: OmiColors.textSecondary)),
-              if (provider.pairingFailureReason != null && !provider.isConnected)
-                Padding(
-                  padding: const EdgeInsets.all(OmiSpacing.lg),
-                  child: PairingFailureCard(
-                    key: ValueKey(provider.pairingFailureVersion),
-                    reason: provider.pairingFailureReason!,
-                    onDismiss: provider.dismissPairingFailure,
-                    onRetry: widget.onRescan,
-                    onOpenSettings: provider.pairingBlockNeedsSettings ? openAppSettings : null,
-                    onGuide: () => ConnectionGuideSheet.show(context),
-                  ),
-                ),
+              if (widget.failure != null) Padding(padding: const EdgeInsets.all(OmiSpacing.lg), child: widget.failure),
               if (visibleDevices.isNotEmpty) const SizedBox(height: 16),
               if (!provider.isConnected) ..._devicesList(provider),
               if (provider.isConnected)
@@ -340,7 +338,7 @@ class _FoundDevicesState extends State<FoundDevices> with WidgetsBindingObserver
       }();
       final onTap = !provider.isClicked
           ? () async {
-              OmiHaptics.selection();
+              OmiHaptics.rigid();
               if (device.type == DeviceType.appleWatch) {
                 await connectAppleWatch(
                   context,

@@ -65,3 +65,27 @@ func TestLinesOneIDCannotNameKeepPlaceAndStart(t *testing.T) {
 		t.Fatal("a moved line without an id of its own must refuse")
 	}
 }
+
+func TestPackedMutationResponse(t *testing.T) {
+	for _, data := range []string{"z1:eJxzUHFgAAEH9QMQWpMBQms3gGkAOpEDIA==", "z1:bad"} {
+		file := row{"chunk_timestamps": []any{10.1249, 12.5}, "chunk_spans": data}
+		body, err := (Store{}).snapshot("u", "c", row{"audio_files": []any{file}})
+		if err != nil || file["chunk_spans"] != data {
+			t.Fatalf("snapshot failed or changed storage: %v", err)
+		}
+		files := list(body["audio_files"])
+		if data == "z1:bad" {
+			if body["audio_status"] != "sound unavailable" || len(files) != 0 {
+				t.Fatal("did not isolate damaged audio")
+			}
+			continue
+		}
+		if len(files) != 1 {
+			t.Fatal("lost file")
+		}
+		spans := list(obj(files[0])["chunk_spans"])
+		if len(spans) != 2 || obj(spans[0])["start"] != 10.125 {
+			t.Fatal("missing logical spans")
+		}
+	}
+}

@@ -126,6 +126,7 @@ class BleBridge implements BleFlutterApi {
   final Set<void Function(String state)> _bluetoothStateListeners = {};
   final Set<void Function(String reason)> _scanBlockedListeners = {};
   void Function(BlePeripheral peripheral)? peripheralDiscoveredCallback;
+  void Function(int errorCode)? scanFailedCallback;
   void Function(List<String> peripheralUuids)? stateRestoredCallback;
   VoidCallback? pairingLostCallback;
 
@@ -215,6 +216,9 @@ class BleBridge implements BleFlutterApi {
       listener(reason);
     }
   }
+
+  @override
+  void onScanFailed(int errorCode) => scanFailedCallback?.call(errorCode);
 
   @override
   void onPeripheralDiscovered(BlePeripheral peripheral) {

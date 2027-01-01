@@ -1,4 +1,5 @@
 import UIKit
+import CoreLocation
 import Flutter
 import UserNotifications
 import app_links
@@ -318,6 +319,7 @@ final class QuickActionsIconPatcher: NSObject {
       }
     }
     OmiPostHogSetup.register(messenger: messenger)
+    OmiHapticsPlugin.register(messenger: messenger)
     FlutterMethodChannel(name: "com.omi/live_wal_receipt_durability", binaryMessenger: messenger)
       .setMethodCallHandler { call, result in
         guard call.method == "syncDirectory" else {
@@ -730,6 +732,38 @@ final class QuickActionsIconPatcher: NSObject {
       }
 
     // TestFlight environment detection
+    let geocoderChannel = FlutterMethodChannel(name: "com.omi/geocoder", binaryMessenger: messenger)
+    geocoderChannel.setMethodCallHandler { call, result in
+      guard call.method == "reverseGeocode" else {
+        result(FlutterMethodNotImplemented)
+        return
+      }
+      guard let args = call.arguments as? [String: Any],
+            let lat = (args["latitude"] as? NSNumber)?.doubleValue,
+            let lon = (args["longitude"] as? NSNumber)?.doubleValue else {
+        result(nil)
+        return
+      }
+      let location = CLLocation(latitude: lat, longitude: lon)
+      CLGeocoder().reverseGeocodeLocation(location) { placemarks, _ in
+        guard let placemark = placemarks?.first else {
+          result(nil)
+          return
+        }
+        let primary = placemark.locality ?? placemark.subLocality ?? placemark.subAdministrativeArea
+        let rawParts = [primary, placemark.administrativeArea, placemark.isoCountryCode ?? placemark.country]
+        var seen = Set<String>()
+        var parts: [String] = []
+        for item in rawParts {
+          guard let trimmed = item?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else { continue }
+          if seen.insert(trimmed).inserted {
+            parts.append(trimmed)
+          }
+        }
+        result(parts.isEmpty ? nil : parts.joined(separator: ", "))
+      }
+    }
+
     let envChannel = FlutterMethodChannel(name: "com.omi/environment", binaryMessenger: messenger)
     envChannel.setMethodCallHandler { (call, result) in
         if call.method == "isTestFlight" {

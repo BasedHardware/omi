@@ -1,0 +1,145 @@
+{
+  "cases": [
+    {
+      "id": "developer-reads-key-cold",
+      "sha256": "7f4d48d7035479bf1ccccc37658330a9153c743aeb3ba71cd6d88448969d465e"
+    },
+    {
+      "id": "developer-reads-key-deleted",
+      "sha256": "5c45b1a0c6f79c432becfbea29a8a97fdeee4d277581dbcecd76c25240c43a89"
+    },
+    {
+      "id": "developer-reads-key-foreign",
+      "sha256": "7427717fe40c4048c8e2a3f475406e4a470e178f02b3feb841f2d1e50b6f3115"
+    },
+    {
+      "id": "developer-reads-key-invalid",
+      "sha256": "cc48d1468d801118156fffe91201b5172be2ff7e022ced6c227ed4336887c4de"
+    },
+    {
+      "id": "developer-reads-key-legacy",
+      "sha256": "fdca07aa183c139edfa5f6ec91dd92ab260c789948efcef69944c3c736a97945"
+    },
+    {
+      "id": "developer-reads-key-missing",
+      "sha256": "f36d456d9699a6f26589ae91b364b69c0582367891087bb90464e33c5de9842b"
+    },
+    {
+      "id": "developer-reads-key-ok",
+      "sha256": "8bf4f569e4e6f59c8923dce4ba7f2316dd1eccd04497a711ecf26b624df59237"
+    },
+    {
+      "id": "developer-reads-key-revoked",
+      "sha256": "2b45b1011f8444e31d1594bdb2b64f94862f66d73c63e17703f14d537ba041f7"
+    },
+    {
+      "id": "developer-reads-key-unknown",
+      "sha256": "aba4dca5fde9be8225e88d7ce90c6ce5c44f358d53982642826e88b52ad4296f"
+    },
+    {
+      "id": "developer-reads-people-denied",
+      "sha256": "938668c6e3462e378493a6cb805ebdcae90e5d5e9f61d36416d0eaa8879d6173"
+    },
+    {
+      "id": "developer-reads-people-empty",
+      "sha256": "747a16d672138daa69664cf0aa6c00af56c0137f2d7a20dc0c37c1b14733f196"
+    },
+    {
+      "id": "developer-reads-people-legacy",
+      "sha256": "6d809d54a43ced1b629787a81354212e03edc9c6ff4c5d8e4966633d75eaf569"
+    },
+    {
+      "id": "developer-reads-people-unknown-query",
+      "sha256": "8f887d9fc119a5f3983267661852e2fed924c36f2258dba4b68e8ee4346f4f70"
+    },
+    {
+      "id": "developer-reads-people-visible",
+      "sha256": "9473f8d06dc6c6b22a82d834fe07dd27e204d59401fa342551a99babe67d5a12"
+    },
+    {
+      "id": "developer-reads-profile-denied",
+      "sha256": "14c09694733cc35773b351e836073016316220668c5699b70e20caea3517eea9"
+    },
+    {
+      "id": "developer-reads-profile-empty",
+      "sha256": "f5420879a87f7eb92e3db50271e45b747195e1e164cd8f4b441d7907c126563b"
+    },
+    {
+      "id": "developer-reads-profile-generated",
+      "sha256": "93283127b842a44a8e2870f91c37665248831cbb724da2d2db7648170367fc24"
+    },
+    {
+      "id": "developer-reads-profile-unknown-query",
+      "sha256": "8424d36ea7d48d84a3f0c298f0dccfc75ec21b0d1af2b78283fe7ab016a00327"
+    },
+    {
+      "id": "developer-reads-screen-activity-bad",
+      "sha256": "537d48a00303747c20cc9e2f0b191038db7c6d71afb4d20251744883590d33da"
+    },
+    {
+      "id": "developer-reads-screen-activity-cursor",
+      "sha256": "96b2825d7fb062c15ee76fa9b04008b8a8e86a8f6a1a48dc2033f605e510d074"
+    },
+    {
+      "id": "developer-reads-screen-activity-date",
+      "sha256": "a224945d82ac1acd7bae34b8a56c1ab79ddc5fcb5061d2bcaa762bb48666db37"
+    },
+    {
+      "id": "developer-reads-screen-activity-denied",
+      "sha256": "64116b26976e1b23296989a8297d93eb8a623f561bb8417c280a4abffecf5d11"
+    },
+    {
+      "id": "developer-reads-screen-activity-empty",
+      "sha256": "260fe9d73e24ffcc047bc41602c508cdbfed186e6f6c2109d908f754451f9489"
+    },
+    {
+      "id": "developer-reads-screen-activity-filtered",
+      "sha256": "34f8ac1edc8f7871aa0af63d7f87af3154813e03187794ce407d9cc35ca8fdd8"
+    },
+    {
+      "id": "developer-reads-screen-activity-first",
+      "sha256": "c81a68fc0994487518aa99b16aa95b25a86d495f041e735e2b8ccf8cff9acccc"
+    },
+    {
+      "id": "developer-reads-screen-activity-high",
+      "sha256": "312e15402dc393debb39fd6db459939e763aa7059e40e20fbbe5a50448713f9a"
+    },
+    {
+      "id": "developer-reads-screen-activity-low",
+      "sha256": "f420a3f10580100b44df2e4d5b2b3833d74ca150aed856ecc1017b049db489e5"
+    },
+    {
+      "id": "developer-reads-screen-activity-next",
+      "sha256": "8d6012810c62baad2d9f855e9bde25905a2b6c06a2dcd5d217fb758cca50c3ef"
+    },
+    {
+      "id": "developer-reads-screen-activity-reversed",
+      "sha256": "32f4e2df606e45013d1848d566550ae5c1c486de24407fafba7f61361702b483"
+    },
+    {
+      "id": "developer-reads-screen-activity-unknown-query",
+      "sha256": "a3833aa76498d3e826670d1c80711181b035f46e89c7776c02a729a6ed236114"
+    },
+    {
+      "id": "developer-reads-screen-activity-validation-order",
+      "sha256": "272f8975c6d75604000647b3014fbfc7148c839d12fed1d37f2b8d61e6510b7b"
+    }
+  ],
+  "python": {
+    "commit": "a7a07b91de1719f62397f3393d2630a1aa1728d9",
+    "recorder": "port-goldens/1"
+  },
+  "python_sources": {
+    "backend/database/api_key_metadata.py": "38c5ab3d42f61116afa9e080c5dd63415fa843be4035469b667f97216ee10a7c",
+    "backend/database/screen_activity.py": "0afa836dc73befcadfd3941f7e9db716208b95f9bab748be64178b761286f1df",
+    "backend/database/users.py": "bfc039fa497da05c4bcf24e16ef387c212a21bde729cf2213a9d447cdd79d7f2",
+    "backend/dependencies.py": "7955a44d6f41ed861b632dfc7299e4288144e90adf27611cbbec68c42bf86d8b",
+    "backend/routers/developer_key.py": "0195d58d5134645ca35aa030f2d13d02a12e0aa210696e16bb6ae357e59b8ca9",
+    "backend/routers/developer_read.py": "e217b347b3337b3273d93998ef8d04409fb6f2d0a3dc26f03f2227aaee380036",
+    "backend/utils/mcp_data.py": "a3305f9d1dd7e4b5725c817d7824e437eec8494bdff421e7d10238c77724326d",
+    "backend/utils/mcp_server/handlers/other.py": "3ff91acada83b20266511c1932168bd24503d37438222b868f88be754c53b85d",
+    "backend/utils/mcp_server/handlers/profile.py": "12c44e09e20a6f5a319cd3b15522dd207bc5dfc10bd025618cb435487b7854ee"
+  },
+  "schema": "parity-manifest/v1",
+  "unit": "developer-reads"
+}

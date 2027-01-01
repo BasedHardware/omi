@@ -349,7 +349,12 @@ def _sealed_merge(monkeypatch, plane, *sources, remove=None):
     remove = remove or (lambda _uid, cid, _target: _rows(plane).document(cid).delete())
     monkeypatch.setattr(merge_job, 'checkpoint', lambda *_: None)
     monkeypatch.setattr(notification_dispatch, 'dispatch_merge_completed', lambda *_: None)
-    monkeypatch.setattr(merge_conversations, 'delete_merged_source', remove)
+
+    def cleanup_source(uid, cid, target, *, cleanup):
+        assert cleanup == merge_job.store.CleanupClaim(job['job_id'], job['lease_epoch'], target)
+        return remove(uid, cid, target)
+
+    monkeypatch.setattr(merge_conversations, 'delete_merged_source', cleanup_source)
     return lambda: merge_job.resume_source_cleanup(job)
 
 

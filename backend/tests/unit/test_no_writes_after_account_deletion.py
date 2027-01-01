@@ -72,7 +72,6 @@ STRICT = {
     'protection_projected': _projected,
     'language': lambda db, uid: users.set_user_language_preference(uid, 'en'),
     'onboarding': lambda db, uid: users.set_user_onboarding_state(uid, {'done': True}, firestore_client=db),
-    'location': lambda db, uid: users.set_user_location_context_consent(uid, enabled=True, firestore_client=db),
     'default_tasks': lambda db, uid: users.set_default_task_integration(uid, 'todoist'),
     'task_integration': lambda db, uid: users.set_task_integration(uid, 'todoist', {'access_token': 's'}),
     'integration': lambda db, uid: users.set_integration(uid, 'notion', {'access_token': 's'}),

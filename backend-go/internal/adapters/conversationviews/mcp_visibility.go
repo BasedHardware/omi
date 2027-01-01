@@ -26,6 +26,13 @@ type speechReader struct {
 	markers pageMarkers
 }
 
+func (r speechReader) HoldClear() (bool, error) {
+	if err := r.budget.charge(1); err != nil {
+		return false, err
+	}
+	return r.tx.HoldClear()
+}
+
 func (r speechReader) Get(path []string, dst any) (bool, error) {
 	if err := r.budget.charge(1); err != nil {
 		return false, err
@@ -64,6 +71,7 @@ type speechScan struct {
 	owner string
 	facts readmodel.OwnerFacts
 	zone  *time.Location
+	home  readmodel.HomeConfig
 }
 
 func (s *Store) newSpeechScan(tx docstore.TenantReadTx, uid string, b *viewBudget, zone string) (*speechScan, error) {
@@ -73,7 +81,7 @@ func (s *Store) newSpeechScan(tx docstore.TenantReadTx, uid string, b *viewBudge
 	}
 	facts := rowfacts.New(tx, uid, s.codec, b.clk, nil, &b.Budget)
 	facts.SuggestableVoices = voicefacts.New(tx, uid, s.codec, b.clk, &b.Budget)
-	return &speechScan{speechReader{tx, b, pageMarkers{}}, uid, facts, loc}, nil
+	return &speechScan{speechReader{tx, b, pageMarkers{}}, uid, facts, loc, s.CardHome}, nil
 }
 
 func speechVisible(fields mcpDoc, now time.Time) (bool, error) {
@@ -155,7 +163,7 @@ func (scan *speechScan) correct(id string, overlay any, row readmodel.Row) error
 }
 
 func (scan *speechScan) match(row readmodel.Row, q mcpoauth.ReadQuery) (mcpDoc, string, error) {
-	if err := homeproject.CardHold(row, q.Now); err != nil {
+	if err := homeproject.CardHold(row, q.Now, scan.home); err != nil {
 		return nil, "", errSpeechRow
 	}
 	card := mcpDoc{"id": row["id"], "structured": row["structured"]}
@@ -233,14 +241,41 @@ func (s *Store) projectMCPSpeech(tx docstore.TenantReadTx, uid string, q mcpoaut
 		}
 		if reduced {
 			r.Fields = view
-			projected, projectionErr := storedProjection(view)
-			if projectionErr != nil {
-				return storedDetail{}, nil, projectionErr
+			row, err = reducedSpeech(row, fields, view)
+			if err != nil {
+				return storedDetail{}, nil, err
 			}
-			projected.mcpCorrection, projected.mcpRevision = row.mcpCorrection, row.mcpRevision
-			row = projected
 		}
 	}
 	card, err := mcpCard(r, q.Zone)
 	return row, card, err
+}
+
+func reducedSpeech(row storedDetail, fields, view readmodel.Row) (storedDetail, error) {
+	projected, err := storedProjection(view)
+	if err != nil {
+		return storedDetail{}, err
+	}
+	projected.mcpCorrection, projected.mcpRevision = row.mcpCorrection, row.mcpRevision
+	if disclosure.Mixed(fields) {
+		projected.mcpRevision, err = cutRevision(view["transcript_segments"])
+	}
+	return projected, err
+}
+
+// StreamChildren charges each candidate and the minimum for an empty probe.
+func (r speechReader) StreamChildren(q docstore.Stream, each func(docstore.ScanRow) (bool, error)) error {
+	if err := r.budget.charge(1); err != nil {
+		return err
+	}
+	first := true
+	return r.tx.StreamChildren(q, func(row docstore.ScanRow) (bool, error) {
+		if !first {
+			if err := r.budget.charge(1); err != nil {
+				return false, err
+			}
+		}
+		first = false
+		return each(row)
+	})
 }

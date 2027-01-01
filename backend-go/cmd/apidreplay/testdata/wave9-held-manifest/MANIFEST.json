@@ -1,0 +1,19 @@
+{
+  "cases": [
+    {
+      "id": "wave9-held-manifest-page",
+      "sha256": "63ae1e4472ca52a6da3c78408ed313a12e04d06d6d04fb771d7c8f346eb8ed15"
+    }
+  ],
+  "python": {
+    "commit": "f87871e10f4f3f25692a9858d7305398ba8d2390",
+    "recorder": "port-goldens/1"
+  },
+  "python_sources": {
+    "backend/routers/held_local_replay.py": "dff08186dd594202e849b7092b2f98502582b4aca564661654f0795fd2592464",
+    "backend/utils/sync/held_local_replay.py": "f43a54f0e303eef71edd40901bb92ef65049cecd1a3eae5c535be6935a170829",
+    "backend/utils/sync/stage.py": "3fcecde083461565907cb9e709e29845539fe300150b70298cf9bca9fe2b44c7"
+  },
+  "schema": "parity-manifest/v1",
+  "unit": "wave9-held-manifest"
+}

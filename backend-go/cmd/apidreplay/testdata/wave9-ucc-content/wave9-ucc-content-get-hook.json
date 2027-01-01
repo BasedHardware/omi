@@ -1,0 +1,57 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-01-02T03:04:05Z",
+    "firestore": {},
+    "id_seed": 7,
+    "providers": [],
+    "redis": {
+      "users:uid-test-w1:developer:webhook:WebhookType.audio_bytes": "https://example.invalid/audio_bytes",
+      "users:uid-test-w1:developer:webhook:WebhookType.day_summary": "https://example.invalid/day_summary",
+      "users:uid-test-w1:developer:webhook:WebhookType.memory_created": "https://example.invalid/memory_created",
+      "users:uid-test-w1:developer:webhook_status:WebhookType.audio_bytes": "true",
+      "users:uid-test-w1:developer:webhook_status:WebhookType.day_summary": "true",
+      "users:uid-test-w1:developer:webhook_status:WebhookType.memory_created": "true"
+    }
+  },
+  "id": "wave9-ucc-content-get-hook",
+  "normalize": [],
+  "python": {
+    "commit": "628286b1516de1a29451bfc9432942aeaa784c1a",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "wave9-ucc-content.get-hook"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "url": "https://example.invalid/memory_created"
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 3,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 200
+  },
+  "unit": "wave9-ucc-content",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-w1"
+      ]
+    ],
+    "method": "GET",
+    "path": "/v1/users/developer/webhook/memory_created",
+    "query": []
+  }
+}
