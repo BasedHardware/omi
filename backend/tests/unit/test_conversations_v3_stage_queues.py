@@ -35,7 +35,7 @@ from database.account_deletion_marker import ACCOUNT_DELETION_COLLECTION  # noqa
 from database.conversation_markers import ConversationMarkersUnavailable  # noqa: E402
 from database.conversation_tombstones import COLLECTION as TOMBSTONES  # noqa: E402
 from models.memory_contracts import MemoryExtractionError  # noqa: E402
-from utils.conversations import processing_retry  # noqa: E402
+from utils.conversations import media_disclosure, processing_retry  # noqa: E402
 from routers import conversations_v3_tasks as route  # noqa: E402
 from utils.conversations import finalizer, lifecycle, process_conversation as processor  # noqa: E402
 from utils.conversations.processing_metrics import RETRYABLE_PROCESSING_RESPONSES_TOTAL  # noqa: E402
@@ -1261,6 +1261,39 @@ async def test_memory_route_rechecks_deletion_after_a_claim(monkeypatch, stage, 
     extract_memories.assert_not_called()
     assert stage.rows[C]['v3_memory_pending'] is False
     assert stage.rows[C]['v3_memory_claim_until'] is None
+
+
+@pytest.mark.asyncio
+async def test_memory_route_retries_revision_change_after_claim(monkeypatch, stage, request_, caplog):
+    stage.rows[C] = derived(
+        **writers.memory_patch('h1'),
+        created_at=AT,
+        started_at=AT,
+        v3_recording_ids=['recording'],
+        transcript_segments=[dict(text='A conversation about the project plan.', is_user=True, start=0, end=12)],
+    )
+
+    def generation_page(uid, cid, evidence, fields, client):
+        assert evidence['sync_content_revision'] == 1
+        assert stage.rows[C]['v3_memory_claim_until'] is not None
+        stage.rows[C]['sync_content_revision'] = 2
+        return stage.rows[C], {}
+
+    monkeypatch.setattr(memory, '_extract', stage.real_extract)
+    monkeypatch.setattr(media_disclosure, 'get_firestore_client', store.get_firestore_client)
+    monkeypatch.setattr(media_disclosure, 'generation_page', generation_page)
+    extract = MagicMock()
+    monkeypatch.setattr(processor, '_extract_memories_inner', extract)
+
+    response = await route.extract_memory(route.MemoryRequest(uid=UID), request_, _retry=0)
+
+    assert response.status_code == 409
+    assert json.loads(response.body) == {'status': 'retry', 'reason': 'persistence_fenced'}
+    extract.assert_not_called()
+    assert stage.rows[C]['v3_memory_pending'] is True
+    assert stage.rows[C]['v3_memory_claim_until'] is None
+    assert UID not in stage.locks
+    assert not any(record.exc_info for record in caplog.records)
 
 
 @pytest.mark.asyncio
