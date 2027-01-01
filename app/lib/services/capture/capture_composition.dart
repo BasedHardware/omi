@@ -7,7 +7,6 @@ import 'package:omi/services/capture/lead_agent_voice_capture.dart';
 import 'package:omi/services/wals/silence_arm.dart';
 import 'package:omi/services/wals/mobile_batch_buffer.dart';
 import 'package:omi/services/wals/mobile_batch_upload_hold.dart';
-import 'package:omi/services/wals/mobile_batch_vad.dart';
 import 'package:omi/services/wals/mobile_standard_batch.dart';
 import 'package:omi/services/live_preview/live_preview_composition.dart';
 import 'package:omi/services/live_preview/live_preview_controller.dart';
@@ -357,7 +356,6 @@ Future<void> _installMobileStandardBatch(CaptureProvider provider) async {
     unawaited(MobileBatchFileCapGate.maxFileSeconds().then((seconds) => buffer.maxFileSeconds = seconds));
     final lane = MobileStandardBatch(
       buffer: buffer,
-      loadVad: SileroMobileBatchVad.load,
       onSilenceChanged: hold.silenceChanged,
       hasCommittedIndexedEndPrefix: phone is LocalWalSyncImpl ? phone.hasCommittedIndexedEndPrefix : (_) => false,
       freeDiskBytes: () => FreeDiskSpace.instance.bytes(directory.path),
