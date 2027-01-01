@@ -19,7 +19,7 @@ SILENCE_THRESHOLD_SECONDS = 0.032
 ESTIMATED_USD_PER_AUDIO_HOUR = 0.10
 # Less strict-VAD speech than this has no language to detect and nothing a multilingual recognizer can
 # transcribe; near-silence reads as ja/nb/sv to vendor LID and Velma multi invents text on it (SCA-6889).
-# The native-record language proof and quarantine recovery read this one floor (speech_first_lid).
+# The native-record language proof and quarantine recovery read this one floor.
 SPEECH_FLOOR_SECONDS = 1.0
 
 

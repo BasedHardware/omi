@@ -36,11 +36,6 @@ from database.batch_pipeline_staging import ResultReservationUnavailable
 from database.batch_pipeline_privacy import STRUCTURAL_REASONS, BatchPrivacyBlocked
 from database.batch_pipeline_policy import load_stage_policy, refresh_disabled_recovery
 from config.policy import kill_switch
-from config.reliability_experiments import (
-    SPEECH_FIRST_LID_FLAG_KEY,
-    enabled as experiment_enabled,
-    warm as experiment_warm,
-)
 from config.batch_pipeline_empty_asr import (
     ALL_OWNERS,
     language_guarded_empty_close_enabled,
@@ -290,30 +285,28 @@ def second_provider_eligible(job, empty):
     return second_multilingual_enabled()
 
 
-def speech_floor_close(job, owner_id, spans, measured, worker):
+def speech_floor_close(job, spans, measured, worker):
     """True when a unit with some measured speech, all of it below the floor, closes without a vendor call.
 
     Some VAD heard something (strict CPU spans, or a bound worker GPU VAD receipt when the CPU VAD heard
     nothing), and the strict CPU VAD, the worker receipt and the job's cumulative census are all below the floor.
-    A unit no VAD heard keeps the existing silence rules. Behind ``speech_first_lid``; a cold flag read keeps
-    today's route.
+    A unit no VAD heard keeps the existing silence rules.
     """
     return (
         (bool(spans) or worker is not None)
         and below_speech_floor(measured)
         and below_speech_floor(held_vad_census(job, measured))
         and (worker is None or below_speech_floor(worker))
-        and experiment_enabled(SPEECH_FIRST_LID_FLAG_KEY, owner_id)
     )
 
 
-def local_close_payload(job, owner_id, duration, spans, measured, worker):
+def local_close_payload(job, duration, spans, measured, worker):
     """The result recovery may write without a vendor call, else None."""
     if not spans and not language_guarded(job) and worker is None:
         if not held_silence_allowed(job, measured):
             raise RecoveryFailure('payload_validation', 'invalid_payload')
         return silence_payload(duration)
-    if speech_floor_close(job, owner_id, spans, measured, worker):
+    if speech_floor_close(job, spans, measured, worker):
         return speech_floor_payload(duration, spans, worker)
     return None
 
@@ -520,7 +513,6 @@ class QuarantineRecovery:
         return run_sync(self._recover_steps(segment_id, owner_id))
 
     async def recover_async(self, segment_id, owner_id):
-        await experiment_warm(owner_id, SPEECH_FIRST_LID_FLAG_KEY)
         return await run_async(self._recover_steps(segment_id, owner_id))
 
     def _previous_result(self, job, item, token):
@@ -720,7 +712,7 @@ class QuarantineRecovery:
                     _, duration, spans = inspect_audio(item, audio)
                     inspected_spans = spans
                     measured_vad = sum(span['end'] - span['start'] for span in spans)
-                    local_payload = local_close_payload(job, owner_id, duration, spans, measured_vad, worker)
+                    local_payload = local_close_payload(job, duration, spans, measured_vad, worker)
                 except RecoveryFailure as error:
                     inspection_failure = error
             if (
@@ -1338,13 +1330,7 @@ class QuarantineRecovery:
         measured_below_floor = measured is None or (
             isinstance(measured, (int, float)) and not isinstance(measured, bool) and below_speech_floor(measured)
         )
-        if (
-            disposition
-            and worker is not None
-            and below_speech_floor(worker)
-            and measured_below_floor
-            and experiment_enabled(SPEECH_FIRST_LID_FLAG_KEY, owner_id)
-        ):
+        if disposition and worker is not None and below_speech_floor(worker) and measured_below_floor:
             return True
         if admitted_as_byok(job) or LegacyWaiver(job, DispatchPath.QUARANTINE)():
             return True

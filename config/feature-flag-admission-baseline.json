@@ -498,7 +498,6 @@
   "screen_activity_lossless_sync": "rollout",
   "shared_capture_receipts": "rollout",
   "skip-day-silence-push": "experiment",
-  "speech_first_lid": "rollout",
   "stage_queues": "rollout",
   "summary-generation-v2": "rollout",
   "superwall-paywalls": "experiment",

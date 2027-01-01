@@ -57,7 +57,6 @@ LEAN_BUILDER_PASS_FLAG_KEY = 'lean_builder_pass'
 OUTLINE_CONTEXT_ON_DEMAND_FLAG_KEY = 'outline_context_on_demand'
 TOMBSTONE_CHECK_WRITTEN_ROWS_FLAG_KEY = 'tombstone_check_written_rows'
 PENDING_AUDIO_CARD_FLAG_KEY = 'pending_audio_card'
-SPEECH_FIRST_LID_FLAG_KEY = 'speech_first_lid'
 GPU_PAST_HELD_HEAD_FLAG_KEY = 'gpu_past_held_head'
 HELD_BACKLOG_SUMMARIES_FLAG_KEY = 'held_backlog_summaries'
 ACCOUNT_ANALYTICS_ERASE_FLAG_KEY = 'account_analytics_erase'
@@ -298,15 +297,6 @@ EXPERIMENTS = {
         'keep-pace value, 0 stopping cleanup within one pass; or {"rows_per_second": N, "until": "<UTC time>"} with '
         'N up to the ceiling until that time, at most 14 days ahead. Absent, below 100 %, unreadable, malformed, '
         'expired or out of bounds: the shipped keep-pace value. Nothing durable depends on the value.'
-    ),
-    SPEECH_FIRST_LID_FLAG_KEY: (
-        'Native-record language proof hears speech, not silence (utils/batch_pipeline/record_language.py). Each 30 s '
-        'window with less than 1 s of strict-VAD speech is skipped instead of probed, so a silent stretch can no '
-        'longer refuse the whole unit to und, the worker barrier and multilingual vendor recovery. Every window '
-        'with speech must still pass both classifiers. Quarantine recovery (utils/batch_pipeline/quarantine_recovery.py) '
-        'closes a unit whose strict-VAD speech, worker VAD and census are all under the same 1 s floor as no '
-        'recoverable speech (words_provider strict_vad_speech_floor) with no vendor call. Off: every window of the '
-        'timeline is probed, any failure freezes the unit und, and recovery sends any unit with speech to Velma multi.'
     ),
     DECLARED_UNSUPPORTED_LANGUAGE_ROUTE_FLAG_KEY: (
         'Batch upload intake, for a multilingual-profile user only (config/batch_pipeline_language.py '
