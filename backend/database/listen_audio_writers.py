@@ -132,12 +132,11 @@ def unchanged(job, cid, row):
     # The admission transaction pins enforcement for all retries, even across a rollback.
     if REVISIONS not in job:
         return True
+    return isinstance(job[REVISIONS], dict) and drained(row) and job[REVISIONS].get(cid) == row.get(REVISION, 0)
+
+
+def drained(row):
     revision = row.get(REVISION, 0)
     return (
-        isinstance(job[REVISIONS], dict)
-        and type(revision) is int
-        and revision >= 0
-        and (REVISION in row) == (WRITERS in row)
-        and row.get(WRITERS, {}) == {}
-        and job.get(REVISIONS, {}).get(cid) == revision
+        type(revision) is int and revision >= 0 and (REVISION in row) == (WRITERS in row) and row.get(WRITERS, {}) == {}
     )

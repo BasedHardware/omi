@@ -15,6 +15,7 @@ from typing import Any, Optional, Callable
 from prometheus_client import Counter
 
 from config.refactor_modes import partial_playback_conflict_skip_enabled
+from utils.sync.assignment_errors import SyncAudioWriterUnavailable
 
 logger = logging.getLogger(__name__)
 
@@ -87,7 +88,7 @@ def store_partial_merge_survivor_audio(
     playback_clock_offset: float = 0.0,
     retry_on: Optional[Callable[[BaseException], bool]] = None,
 ) -> None:
-    """Upload one private-cloud chunk per survivor range. Best-effort unless ``retry_on`` claims the error.
+    """Upload one private-cloud chunk per survivor range. Writer failures always propagate for retry.
 
     Call only when some incoming lines were dropped and at least one survived.
     Survivors must still carry chunk-relative start/end and absolute timestamp
@@ -132,6 +133,8 @@ def store_partial_merge_survivor_audio(
         if conflicts:
             logger.warning('event=partial_playback_conflict chunks=%d of=%d', conflicts, len(survivors))
         del pcm
+    except SyncAudioWriterUnavailable:
+        raise  # No acknowledgement while a survivor slice still needs its writer.
     except Exception as e:
         if retry_on is not None and retry_owed(retry_on, e):
             _raise_retryable(retry_on, e)
@@ -155,7 +158,7 @@ def store_sync_audio_chunk(
     """Legacy best-effort full chunk persistence with stable replay naming.
 
     ``retry_on`` (batch playback) re-raises the store failures it classifies as retryable and makes the
-    upload strict; every other failure keeps the best-effort warning.
+    upload strict. Writer failures also propagate to ordinary sync before acknowledgement.
 
     ``playback_start`` is the server-clock (skew-normalized) start persisted
     beside the chunk for playback wall math; the blob key keeps the raw
@@ -178,6 +181,8 @@ def store_sync_audio_chunk(
             playback_start=playback_start,
             **_strict(retry_on),
         )
+    except SyncAudioWriterUnavailable:
+        raise
     except Exception as error:
         if retry_on is not None and retry_owed(retry_on, error):
             _raise_retryable(retry_on, error)
@@ -205,7 +210,7 @@ def store_intake_audio(
     The playback timing pair follows the retained audio: the full chunk gets
     the caller's normalized ``playback_start``; survivor slices normalize
     their own chunk timestamps against ``playback_clock_offset``.
-    ``retry_on`` is threaded to the chosen store; the legacy caller omits it and stays best-effort.
+    Both stores propagate writer failures even when the legacy caller omits ``retry_on``.
     """
     strict: dict[str, Any] = {'retry_on': retry_on} if retry_on is not None else {}
     if private_cloud_sync_enabled and survivors:

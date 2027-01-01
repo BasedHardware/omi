@@ -1,7 +1,12 @@
 """Explicit conversation merge moves correction anchors and their Undo receipts atomically."""
 
 from database.conversation_merge_policy import unsafe_speech
-from database import conversation_merge_jobs, listen_audio_writers, transcript_pointer
+from database import (
+    conversation_merge_jobs,
+    listen_audio_writers,
+    merge_bridge_retry as bridge_retry,
+    transcript_pointer,
+)
 from config.record_wal_duplicate import MERGE_PLAN_FIELD
 from database.record_wal_merge import publication
 from database.go_conversation_purge import GO_SESSION_BINDING, UNRESOLVED_SOURCES
@@ -25,6 +30,7 @@ def transfer(
     firestore_client=None,
     merge_job_id: str | None = None,
     expected_claims=None,
+    checked_empty=None,
     merge_lease_epoch: int = 0
 ):
     """``placements[k][i]`` is the destination index of segment ``i`` of ``source_ids[k]``.
@@ -85,6 +91,7 @@ def transfer(
                 source.get('merge_job_id') != merge_job_id
                 or source.get('status') != 'merging'
                 or not listen_audio_writers.unchanged(job, source_id, source)
+                or not bridge_retry.unchanged(job, source_id, source)
             ):
                 raise store.ReviewConflict('Merge source binding changed')
             if source.get('deleted') or source.get('is_locked') or unsafe_speech(source):
@@ -145,12 +152,24 @@ def transfer(
         if sorted(placed) != list(range(len(segments))):
             raise store.ReviewConflict('Merged speech shape changed')
         handoff = {}
+        empty = job.get(bridge_retry.EMPTY, {})
         if merge_job_id is not None:
+            missing = {}
             copies = conversation_merge_jobs.bridge_copy_versions(
-                owner.collection('conversations'), tx, source_rows, retention_plan, handoff=handoff
+                owner.collection('conversations'), tx, source_rows, retention_plan, handoff=handoff, missing=missing
             )
             if copies is None or copies != job.get(conversation_merge_jobs.MERGE_COPIES, {}):
                 raise store.ReviewConflict('Bridge audio changed during merge')
+            if missing or empty:
+                if (
+                    not empty
+                    or set(missing) != set(checked_empty or ())
+                    or empty
+                    != bridge_retry.plan(
+                        owner, tx, database, missing, source_rows, verified=listen_audio_writers.REVISIONS in job
+                    )
+                ):
+                    raise store.ReviewConflict('Empty bridge proof changed during merge')
         retained_updates = publication(tx, owner, source_rows, destination_id, raw_target, retention_plan)
         # The clean-up removes each source's row and its list, so the merged row takes over what they cannot place. A
         # merge that fails before this commit leaves the sources their lists, and one that fails after it goes on.
@@ -170,14 +189,14 @@ def transfer(
             existing = destination.get('sync_merged_from', raw_target.get('sync_merged_from'))
             destination['sync_merged_from'] = sorted(set(source_list(existing)).union(handoff))
             for donor_id, donor in handoff.items():
-                # Both legs of the copy are complete. A worker holding the old
-                # revision must re-resolve its destination before any late replay.
+                # An empty result belongs only to this job. Advance the redirect
+                # without certifying a copy that never happened.
                 revision = donor['sync_content_revision'] + 1
                 retained_updates[donor_id] = {
                     'sync_merged_into': destination_id,
                     'sync_content_revision': revision,
                     'sync_bridge_cleaned_revision': revision,
-                    'sync_bridge_audio_target': destination_id,
+                    'sync_bridge_audio_target': None if donor_id in empty else destination_id,
                 }
                 if (donor.get('smart_merge') or {}).get('role') == 'donor':
                     retained_updates[donor_id]['smart_merge.survivor_id'] = destination_id

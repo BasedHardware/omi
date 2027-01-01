@@ -63,6 +63,7 @@ from utils.speech_profile_deletion import delete_voice_samples_taught_from
 from utils.cloud_tasks import is_audio_merge_dispatch_enabled, is_conversation_batch_purge_dispatch_configured
 from utils.other.audio_framed_projection import upload_projection
 from utils.other.audio_outbox import AudioReceipt, copy_framed_capture
+from utils.other import storage as audio_storage
 from utils.other.storage import (
     compute_audio_files_fingerprint,
     delete_conversation_audio_files,
@@ -279,6 +280,7 @@ def perform_merge_async(
     merge_lease_epoch: int = 0,
     merge_target_id: str | None = None,
     enforce_audio: bool = False,
+    empty_donors: Optional[Set[str]] = None,
 ) -> bool | None:
     """
     Background task to perform conversation merge.
@@ -628,6 +630,10 @@ def perform_merge_async(
             target = conversations_db.get_conversation(uid, new_conversation_id)
             seal['expected_claims'] = media_disclosure.projected_merge_claims(uid, target, merged_stub, fresh)
         checkpoint('source_retraction')
+        if empty_donors:
+            if not audio_storage.bridge_audio_absent(uid, empty_donors):
+                raise RuntimeError('Bridge donor audio appeared during merge')
+            seal['checked_empty'] = empty_donors
         if step(
             transfer,
             uid,
@@ -1368,7 +1374,9 @@ def retract_sync_bridge_source(uid: str, source_id: str) -> None:
 
 def copy_sync_bridge_audio(uid: str, source_id: str, target_id: str) -> None:
     """Copy retained donor audio strictly; never checkpoint a failed copy."""
-    _copy_audio_chunks_for_merge(uid, [{'id': source_id}], target_id, strict=True, skip_existing=True)
+    bucket = _get_storage_client().bucket(private_cloud_sync_bucket)
+    with audio_storage.sync_audio_writer(uid, target_id, bucket, bridge=True):
+        _copy_audio_chunks_for_merge(uid, [{'id': source_id}], target_id, strict=True, skip_existing=True)
 
 
 def _purge_rederive_priors(uid: str, conversation_ids: list) -> None:
