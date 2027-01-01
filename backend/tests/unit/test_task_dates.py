@@ -14,6 +14,7 @@ import pytest
 from database import _client, action_item_versions, action_items_cache
 from database.action_item_refresh_policy import protected_donor
 from database.conversation_tombstones import COLLECTION as TOMBSTONES
+from database.firestore_retry import FIRESTORE_NO_RETRY
 from models.structured import ActionItem
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore, StrictFirestoreSnapshot
 from utils import executors, task_sync
@@ -67,6 +68,10 @@ class TaskStore(StrictFirestore):
     def get_all(self, references, **kwargs):
         if self.fail_batch and references[0].path[:-1] == ITEMS:
             raise TimeoutError()
+        # Delivery rechecks the full conversation with a bounded, non-retrying BatchGet.
+        if references and references[0].path == SOURCE and kwargs.get('field_paths') is None:
+            assert kwargs['retry'] is FIRESTORE_NO_RETRY
+            del kwargs['retry']
         return super().get_all(references, **kwargs)
 
     def saved(self, *tasks):
@@ -89,7 +94,7 @@ def no_deleted_conversations(monkeypatch):
         {
             USER: {'time_zone': 'UTC', 'default_task_integration': 'todoist'},
             (*USER, 'task_integrations', 'todoist'): {'connected': True},
-            SOURCE: {},
+            SOURCE: {'id': 'c'},
         }
     )
     monkeypatch.setattr(_client, '_firestore_client', world)

@@ -1,7 +1,17 @@
 """Owned MCP card projections and query/index contracts."""
 
-from database.conversation_disclosure import WITHDRAWAL_FIELDS
 from database.firestore_query_types import FirestoreIndexField, FirestoreQueryFilter, FirestoreQuerySpec
+
+# Firestore index readiness imports this module with only the standard library.
+# Keep in sync with database.conversation_disclosure.WITHDRAWAL_FIELDS.
+WITHDRAWAL_FIELDS = (
+    'is_deleted',
+    'v3_owner_deleted',
+    'v3_recording_text_erased',
+    'v3_text_erased',
+    'v3_audio_erased',
+    'v3_audio_purge_pending',
+)
 
 
 def _asc(path: str) -> FirestoreIndexField:

@@ -69,9 +69,12 @@ def _candidate_as_staged(candidate: CandidateRecord) -> dict:
 def _legacy_as_staged(row: dict) -> dict:
     created_at = row.get('created_at') or row.get('updated_at') or _MISSING_TIMESTAMP
     updated_at = row.get('updated_at') or created_at
+    description = row.get('description') or 'Suggested task'
+    if row.get('is_locked') and isinstance(description, str) and len(description) > 70:
+        description = description[:70] + '...'
     return {
         'id': str(row['id']),
-        'description': '' if row.get('is_locked') else row.get('description') or 'Suggested task',
+        'description': description,
         'completed': False,
         'created_at': created_at,
         'updated_at': updated_at,

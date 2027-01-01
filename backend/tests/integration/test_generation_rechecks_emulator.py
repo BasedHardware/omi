@@ -132,16 +132,16 @@ def test_clean_cached_prompt_and_profile_read_ceiling(pair, monkeypatch, count):
         facts.append(_row(cid, conversation_id=cid, content='Remember this', ledger_schema_version=None))
         tasks.append(dict(description='Do this', conversation_id=cid))
     monkeypatch.setitem(prompt_memory._prompt_data_cache, pair.uid, ('Owner', [], [], facts))
-    # Markers, booleans, two span fields, and three sparse non-boolean fields.
+    # Marker and Boolean probes, two span fields, two redirects and six withdrawal fields.
     for _ in range(2):
         before = snapshot_reads()
         assert prompt_memory.get_prompt_memories(pair.uid)[1].count('Remember this') == count
-        assert delta_reads(before).reads <= 7
+        assert delta_reads(before).reads <= 12
     if count == 50:
         monkeypatch.setattr(ai_profile_refresh.action_items_db, 'get_action_items', lambda *a, **k: tasks)
         before = snapshot_reads()
         assert len(ai_profile_refresh._tasks(pair.uid)) == count
-        assert delta_reads(before).reads <= 7
+        assert delta_reads(before).reads <= 12
     pair.mark_deleted('fact-0')
     assert prompt_memory.get_prompt_memories(pair.uid)[1].count('Remember this') == count - 1
 

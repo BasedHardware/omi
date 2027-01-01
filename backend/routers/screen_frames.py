@@ -28,7 +28,7 @@ import database.screen_frames as screen_frames_db
 import database.users as users_db
 from models.conversation_enums import ConversationStatus, ConversationVisibility
 from utils.conversations import generation_disclosure
-from utils.conversations.media_disclosure import pairing_allows
+from utils.conversations.media_disclosure import pairing_allows, project_card
 from utils.conversations.retry_unreadable import retry_if_unreadable
 from models.screen_frame import (
     ConversationScreenFrameSet,
@@ -459,8 +459,10 @@ def get_shared_conversation_screenshots(conversation_id: str):
         return EMPTY_FRAME_SET
 
     try:
-        if conversation_tombstones.is_deleted(uid, conversation_id) or not generation_disclosure.whole(
-            uid, conversation, raise_on_unavailable=True
+        if (
+            conversation_tombstones.is_deleted(uid, conversation_id)
+            or not generation_disclosure.whole(uid, conversation, raise_on_unavailable=True)
+            or project_card(uid, conversation_id, conversation) is not conversation
         ):
             return EMPTY_FRAME_SET
     except Exception as exc:
