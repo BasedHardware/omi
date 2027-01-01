@@ -19,10 +19,11 @@ source revisions, donor update times, eligibility, consent and routes. A change 
 back. An empty result belongs only to that job. The merged conversation inherits the redirect and retains the
 donor with a null audio destination.
 
-A sync chunk upload or automatic bridge copy to GCS adds one independent field to the destination's
-`sync_audio_writers` map and removes it on success. These two Firestore writes invalidate an observation even
+Each sync chunk upload attempt or bridge copy to GCS adds one field to the destination's
+`sync_audio_writers` map. Settled uploads, rejected creates and failed bridge copies release their token.
+A partial bridge copy is safe to replay because the donor remains available and the receipt is still missing. These two Firestore writes invalidate an observation even
 if both occur between donor reads. A chunk also increments `sync_audio_upload_revision` on the survivor, so an upload
-that finishes before the transfer check still invalidates the empty result. An uncertain operation leaves its field in place. There is no expiry or automatic
+that finishes before the transfer check still invalidates the empty result. An uncertain chunk upload leaves its field in place. There is no expiry or automatic
 clear. This avoids taking the account deletion gate while checking storage.
 
 Keep manual merge paused until the Python API, merge workers and sync writers all serve this code and older

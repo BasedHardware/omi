@@ -1055,7 +1055,8 @@ def test_retry_bridge_late_change_stops_empty_handoff(pending_bridge, attempt, m
     assert world.row['sync_bridge_audio_target'] is None
 
 
-def test_retry_bridge_actual_sync_writer_crosses_inventory(pending_bridge, monkeypatch):
+@pytest.fixture
+def fenced_bridge(pending_bridge, monkeypatch):
     world = pending_bridge
 
     # Model the SDK's single-field update with StrictFirestore's map replacement.
@@ -1076,6 +1077,46 @@ def test_retry_bridge_actual_sync_writer_crosses_inventory(pending_bridge, monke
     monkeypatch.setattr(type(world.donor), 'update', update, raising=False)
     monkeypatch.setattr(sync_bridges, 'get_firestore_client', lambda: world.db)
     monkeypatch.setattr(storage, 'uses_real_gcs_bucket', lambda bucket: True)
+    return world
+
+
+def test_bridge_copy_failure_releases_writer_for_retry(fenced_bridge, monkeypatch):
+    world = fenced_bridge
+    world.source['private_cloud_sync_enabled'] = True
+    attempts = []
+
+    def copy(*args, **kwargs):
+        assert world.source[sync_bridges.AUDIO_WRITERS]
+        attempts.append(kwargs['strict'])
+        if len(attempts) == 1:
+            raise ServiceUnavailable('copy interrupted')
+
+    monkeypatch.setattr(merge_conversations, '_copy_audio_chunks_for_merge', copy)
+    assert world.retry() is None
+    assert not world.source[sync_bridges.AUDIO_WRITERS]
+    assert world.row['sync_bridge_audio_target'] is None
+    assert world.retry()
+    assert attempts == [True, True]
+    assert world.row['sync_bridge_audio_target'] == CID
+
+
+def test_sync_preparation_failure_never_registers_a_writer(fenced_bridge, monkeypatch):
+    world = fenced_bridge
+
+    def fail(*args):
+        raise ValueError('encryption failed')
+
+    monkeypatch.setattr(storage, 'owner_storage_write_gate', lambda *a: nullcontext())
+    monkeypatch.setattr(storage, 'encode_pcm_to_opus', lambda data: data)
+    monkeypatch.setattr(storage.encryption, 'encrypt_audio_chunk', fail)
+    with pytest.raises(ValueError, match='encryption failed'):
+        storage.upload_audio_chunk(b'00', UID, CID, 1000.0, data_protection_level='enhanced')
+    assert sync_bridges.AUDIO_WRITERS not in world.source
+    assert sync_bridges.UPLOAD_REVISION not in world.source
+
+
+def test_retry_bridge_actual_sync_writer_crosses_inventory(fenced_bridge, monkeypatch):
+    world = fenced_bridge
     inspect = storage.bridge_audio_absent
 
     def late(uid, donors):

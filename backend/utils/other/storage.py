@@ -902,7 +902,7 @@ def upload_audio_chunk(
     upload_data = encode_pcm_to_opus(chunk_data)
     plain_sha256 = hashlib.sha256(upload_data).hexdigest()
 
-    with owner_storage_write_gate(uid, bucket), sync_audio_writer(uid, conversation_id, bucket):
+    with owner_storage_write_gate(uid, bucket):
         if protection_level == 'enhanced':
             payload = encryption.encrypt_audio_chunk(upload_data, uid)
             path = f'chunks/{uid}/{conversation_id}/{formatted_timestamp}.opus.enc'
@@ -921,25 +921,29 @@ def upload_audio_chunk(
             'sha256': plain_sha256,
         }
         blob.metadata = wanted_metadata
-        try:
-            # Create-only: a retried upload of the same rendition must not
-            # overwrite the committed object and mint a superseded generation
-            # (the batch writer holds the same precondition).
-            blob.upload_from_string(payload, content_type='application/octet-stream', if_generation_match=0)
-        except PreconditionFailed:
-            verified_generation = _stored_chunk_generation(blob, uid, protection_level, upload_data, strict=strict)
-            if verified_generation is not None:
-                # The committed generation already holds these exact bytes; an
-                # object written before SYNC admission may still lack the span
-                # metadata this session wanted, so repair it in place instead
-                # of leaving a legacy-marked rendition behind a no-op.
-                _backfill_chunk_metadata(blob, verified_generation, wanted_metadata)
-                del upload_data
+        with sync_audio_writer(uid, conversation_id, bucket):
+            try:
+                blob.upload_from_string(payload, content_type='application/octet-stream', if_generation_match=0)
+            except PreconditionFailed:
+                # Only a rejected create reaches verification. Firestore errors
+                # from entering or settling the writer must propagate.
+                pass
+            else:
                 return path
-            if strict:  # A confirmed conflict: never overwrite the committed object.
-                raise StoredChunkConflict('stored chunk holds different bytes')
-            # Genuinely different bytes: keep the historical update-in-place semantics for legacy writers.
-            blob.metadata = wanted_metadata
+        verified_generation = _stored_chunk_generation(blob, uid, protection_level, upload_data, strict=strict)
+        if verified_generation is not None:
+            # The committed generation already holds these exact bytes; an
+            # object written before SYNC admission may still lack the span
+            # metadata this session wanted, so repair it in place instead
+            # of leaving a legacy-marked rendition behind a no-op.
+            _backfill_chunk_metadata(blob, verified_generation, wanted_metadata)
+            del upload_data
+            return path
+        if strict:  # A confirmed conflict: never overwrite the committed object.
+            raise StoredChunkConflict('stored chunk holds different bytes')
+        # Genuinely different bytes: keep the historical update-in-place semantics for legacy writers.
+        blob.metadata = wanted_metadata
+        with sync_audio_writer(uid, conversation_id, bucket):
             blob.upload_from_string(payload, content_type='application/octet-stream')
 
     del upload_data
@@ -1394,7 +1398,7 @@ def bridge_audio_absent(uid: str, donors: set[str]) -> bool:
         return False  # The separate canonical pack store has no per-donor prefix proof.
     client = _get_storage_client()
     private = client.bucket(private_cloud_sync_bucket)
-    layout = {private_cloud_sync_bucket: (*_AUDIO_PREFIXES, 'record-wal')}
+    layout: dict[str, tuple[str, ...]] = {private_cloud_sync_bucket: (*_AUDIO_PREFIXES, 'record-wal')}
     if derived := os.getenv('BUCKET_AUDIO_DERIVED', '').strip():
         layout[derived] = layout[private_cloud_sync_bucket]
     if regional := canonical_regional_bucket():

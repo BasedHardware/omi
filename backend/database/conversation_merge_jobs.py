@@ -140,7 +140,7 @@ def bridge_copy_versions(
                 and donor.get('sync_bridge_audio_target') == cid
             )
             pending = missing is not None and not (manual or copied) and bridge_retry.candidate(source, donor, cid)
-            if pending:
+            if pending and missing is not None:
                 if donor_id in missing or (
                     handoff is None
                     and conversations.parent.collection('deleted_conversations')
@@ -354,7 +354,7 @@ def admit(
         job = commit(client.transaction())
         if isinstance(job, bridge_retry.Retry):
             try:
-                if not resolve_bridge(client, uid, job):
+                if resolve_bridge is None or not resolve_bridge(client, uid, job):
                     return None
             except Exception as error:
                 logger.warning('event=conversation_merge outcome=bridge_deferred cause=%s', type(error).__name__)
@@ -364,6 +364,8 @@ def admit(
                 # Pin the newly published receipts and require the same versions
                 # for donors which were only inspected.
                 job = commit(client.transaction(), job.after_copy())
+                if isinstance(job, bridge_retry.Retry):
+                    return None
     except RetainedMergeDeferred:
         logger.info('event=conversation_merge outcome=deferred reason=wal_retained_lineage')
         return None

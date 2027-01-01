@@ -151,8 +151,8 @@ def transfer(
         if sorted(placed) != list(range(len(segments))):
             raise store.ReviewConflict('Merged speech shape changed')
         handoff = {}
+        empty = job.get(bridge_retry.EMPTY, {})
         if merge_job_id is not None:
-            empty = job.get(bridge_retry.EMPTY, {})
             missing = {}
             copies = conversation_merge_jobs.bridge_copy_versions(
                 owner.collection('conversations'), tx, source_rows, retention_plan, handoff=handoff, missing=missing
