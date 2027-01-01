@@ -4847,6 +4847,12 @@ def merge_conversations(
     if not is_valid:
         raise HTTPException(status_code=400, detail=error_message)
 
+    if any(
+        row.get('id') != cid or not media_disclosure.mergeable(uid, row)
+        for cid, row in zip(request.conversation_ids, conversations)
+    ):
+        raise HTTPException(status_code=409, detail='Conversation unavailable for merge')
+
     # Every manual merge needs durable admission/recovery. The broader lifecycle
     # canary still controls capture/finalization; it cannot disable this safety
     # contract or send a subset of users through non-recoverable source cleanup.

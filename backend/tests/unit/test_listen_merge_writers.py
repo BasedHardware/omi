@@ -56,7 +56,9 @@ def recording(world, monkeypatch, drain):
     monkeypatch.setattr(jobs, 'merged_away', lambda uid, cid: not conversations.document(cid).get().exists)
     monkeypatch.setattr(conversation_tombstones, 'db', db)
     monkeypatch.setattr(
-        conversation_tombstones, 'is_deleted', lambda uid, cid: ('users', uid, 'deleted_conversations', cid) in db.rows
+        conversation_tombstones,
+        'is_deleted',
+        lambda uid, cid, **_kw: ('users', uid, 'deleted_conversations', cid) in db.rows,
     )
     now = datetime.now(timezone.utc)
     for cid in SOURCES:
@@ -154,8 +156,37 @@ def test_pending_writer_on_second_source_blocks_all_listing(recording, attempt):
 
 
 @pytest.mark.parametrize('v3_derived', [False, True])
-def test_pending_regional_route_on_second_source_blocks_all_listing_without_a_socket(recording, attempt, v3_derived):
-    recording.rows[recording.ref.parent.document('other').path]['v3_derived'] = v3_derived
+def test_pending_regional_route_on_second_source_blocks_all_listing_without_a_socket(
+    recording, attempt, monkeypatch, v3_derived
+):
+    other = recording.rows[recording.ref.parent.document('other').path]
+    other['v3_derived'] = v3_derived
+    if v3_derived:
+        from unittest.mock import MagicMock
+
+        from utils.conversations import media_disclosure
+
+        start = other['started_at']
+        end = start + timedelta(seconds=10)
+        for cid in SOURCES:
+            recording.rows[recording.ref.parent.document(cid).path]['finished_at'] = end
+        other['v3_recording_ids'] = ['rec-other']
+        other['transcript_segments'] = [{'id': 's1', 'start': 0.0, 'end': 1.0, 'text': 'Synthetic', 'is_user': True}]
+        rec = dict(
+            id='rec-other',
+            owner_uid=UID,
+            recording=True,
+            started_at=start,
+            finished_at=end,
+            claims=[{'conversation_id': 'other', 'start': start, 'end': end}],
+        )
+        recording.ref.parent.document('rec-other').create(rec)
+        monkeypatch.setattr(
+            media_disclosure,
+            '_load',
+            lambda client, user, ids, **limits: {rid: (dict(rec, updated_at=end), False) for rid in ids},
+        )
+        monkeypatch.setattr(media_disclosure, 'get_firestore_client', lambda: MagicMock())
     path = f'raw-live/{UID}/other/pack'
     raw_live_route_writes.reserve(UID, 'other', path, lambda: recording.regional.name)
     assert route(recording)['pending_for'] == 'other'

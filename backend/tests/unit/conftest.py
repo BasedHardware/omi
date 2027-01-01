@@ -65,7 +65,9 @@ import config.rollout_cohorts as _rollout_cohorts
 @pytest.fixture
 def no_regional_merge_routes(monkeypatch):
     """Non-audio merge scenarios have no regional uploads. Keep the route lookup offline."""
-    from database import raw_live_routes
+    from database import conversation_tombstones, raw_live_routes
+
+    monkeypatch.setattr(conversation_tombstones, 'is_deleted', lambda uid, cid, **kwargs: False)
 
     monkeypatch.setattr(raw_live_routes, 'committed_and_pending_routes', lambda uid, cid, *, limit, timeout: [])
 
