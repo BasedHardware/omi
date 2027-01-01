@@ -244,7 +244,13 @@ def test_pager_dispatch_can_only_run_the_protected_read_job() -> None:
     assert pager_input['default'] == 'false'
 
     jobs = workflow['jobs']
-    assert set(jobs) == {'deploy', 'provision-live-alerts', 'batch-pager-receipt', 'prometheus-adapter'}
+    assert set(jobs) == {
+        'deploy',
+        'provision-live-alerts',
+        'batch-pager-receipt',
+        'prometheus-adapter',
+        'recording-rules',
+    }
     assert jobs['deploy']['if'] == MAIN_DEPLOY_CONDITION
     assert jobs['provision-live-alerts']['if'] == ALERT_CONDITION
     pager = jobs['batch-pager-receipt']
