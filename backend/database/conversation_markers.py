@@ -46,6 +46,7 @@ class MarkerReadUnavailable(ConversationMarkersUnavailable):
     operation = 'unknown'
     attempt: int | None = None
     first_timeout_operation: str | None = None
+    missing_id: str | None = None
     in_disclosure = False
 
 
@@ -288,7 +289,9 @@ def deleted_ids(
                         if merged is not None and snapshot.exists and _kept_by_merge(snapshot):
                             merged.add(snapshot.id)
                     if seen.keys() != set(batch):
-                        raise MarkerReadUnavailable()
+                        missing = MarkerReadUnavailable()
+                        missing.missing_id = min(set(batch) - seen.keys(), default=None)
+                        raise missing
                     deleted.update(key for key, exists in seen.items() if exists)
                 start += len(batch)
                 break

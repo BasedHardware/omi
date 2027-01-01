@@ -14,6 +14,7 @@ from database.conversation_markers import ConversationMarkersUnavailable
 from database.firestore_retry import FIRESTORE_NO_RETRY
 from routers import action_items, memories, users
 from tests.unit.test_external_list_nested_budget import Snapshot, Store
+from utils.log_sanitizer import hash_log_identifier
 from utils.other.account_gate_app import register_account_gate_handlers
 from utils.other.list_budget import ListReadBudget
 
@@ -22,6 +23,11 @@ TASKS = '/v1/action-items?limit=100&completed=false'
 IDS = '/v1/action-items/ids?completed=false'
 SUMMARIES = '/v1/users/daily-summaries?limit=30&offset=0'
 MEMORIES = '/v3/memories?limit='
+CID = '01234567-0000-4000-8000-0123456789ab'
+
+
+def diagnostics(caplog):
+    return [r.getMessage() for r in caplog.records if r.name == 'database.memory_source_diagnostics']
 
 
 class SourceStore(Store):
@@ -98,7 +104,7 @@ def api():
     'path,count',
     [(IDS, 100), (TASKS, 100), (SUMMARIES, 34), (MEMORIES + '8', 8), (MEMORIES + '200', 200), (MEMORIES + '5000', 500)],
 )
-def test_owner_pages_retry_a_slow_batch_and_only_serve_verified_rows(store, api, path, count):
+def test_owner_pages_retry_a_slow_batch_and_only_serve_verified_rows(store, api, path, count, caplog):
     response = api.get(path)
     assert response.status_code == 200, response.text[:200]
     assert 'X-Omi-List-Truncated' not in response.headers
@@ -115,6 +121,7 @@ def test_owner_pages_retry_a_slow_batch_and_only_serve_verified_rows(store, api,
     assert store.batches[0] == store.batches[1]
     assert max(map(len, store.batches)) <= 50
     assert len(store.batches) <= 11
+    assert not diagnostics(caplog)
 
 
 def test_cached_tasks_recheck_live_sources(store, api, monkeypatch):
@@ -172,14 +179,42 @@ def test_unreadable_source_cannot_replace_cached_records_or_reconcile_ids(store,
     assert 'X-Omi-List-Truncated' not in response.headers
     assert 'c005' not in response.text
     assert 'conversation source verification reason=unreadable count=1' in caplog.messages
+    assert bool(diagnostics(caplog)) == path.startswith(MEMORIES)
 
 
-def test_unreadable_redirect_target_on_plain_memory_page(store, api):
+@pytest.mark.parametrize('cid', [CID, 'legacy-key@example.invalid\nforged=1'])
+def test_unreadable_redirect_target_on_plain_memory_page(store, api, caplog, cid):
     store.failure = None
-    store.rows['users/owner/conversations/c005']['sync_merged_into'] = 'c006'
-    store.rows['users/owner/conversations/c006']['_recovery_transcript_decoded'] = False
+    store.rows['users/owner/conversations/c005']['sync_merged_into'] = cid
+    store.rows[f'users/owner/conversations/{cid}'] = dict(
+        id=cid, _recovery_transcript_decoded=False, structured={'title': 'private title'}
+    )
     response = api.get(MEMORIES + '8')
     assert response.status_code == 503
+    assert cid not in response.text
+    identifier = f'conversation_id={CID}' if cid == CID else f'conversation_id_hash={hash_log_identifier(cid)}'
+    assert diagnostics(caplog) == [f'memory source verification failure=undecodable_transcript {identifier}']
+
+
+@pytest.mark.parametrize('failure', ['short_read', 'marker', 'timeout'])
+def test_terminal_source_read_failure_has_no_payload_or_guessed_id(store, monkeypatch, caplog, failure):
+    real = store.get_all
+
+    def fail(refs, **kwargs):
+        if ('/deleted_conversations/' in refs[0].path) != (failure == 'marker'):
+            return real(refs, **kwargs)
+        if failure == 'timeout':
+            raise DeadlineExceeded('private provider message')
+        return [Snapshot(ref.path, None) for ref in refs if not ref.path.endswith(CID)]
+
+    monkeypatch.setattr(store, 'get_all', fail)
+    budget = ListReadBudget.for_request(None, route='memories')
+    with pytest.raises(ConversationMarkersUnavailable):
+        conversation_sources.visible_records(
+            'owner', [{'conversation_id': CID}, {'conversation_id': 'second'}], client=store, budget=budget
+        )
+    expected = 'timeout conversation_id=unknown' if failure == 'timeout' else f'short_read conversation_id={CID}'
+    assert diagnostics(caplog) == [f'memory source verification failure={expected}']
 
 
 def test_task_list_withholds_unreadable_sources_and_their_redirects(store, api):
@@ -208,12 +243,13 @@ def test_recap_never_reports_a_partial_source_check_as_a_complete_page(store, ap
     assert response.status_code == 503
 
 
-def test_memory_marker_using_last_document_cannot_authorize_a_short_page(store):
+def test_memory_marker_using_last_document_cannot_authorize_a_short_page(store, caplog):
     budget = ListReadBudget.for_request(None, route='memories', max_documents=1)
     with pytest.raises(ConversationMarkersUnavailable):
         conversation_sources.visible_records('owner', [{'conversation_id': 'c005'}, {}], client=store, budget=budget)
     assert budget.docs_scanned == 1
     assert not store.batches
+    assert diagnostics(caplog) == ['memory source verification failure=budget_exhausted conversation_id=unknown']
 
 
 def test_recap_refuses_a_scan_that_stops_without_raising(store, api, monkeypatch):
