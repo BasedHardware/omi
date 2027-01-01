@@ -1,5 +1,3 @@
-"""Experiment held_backlog_summaries: one charged, bounded, summary-only first summary for new held conversations."""
-
 import contextvars
 import random
 import threading
@@ -16,7 +14,6 @@ from google.api_core.exceptions import Aborted
 from config import held_backlog as policy
 from config.policy import ProjectionPolicy
 from config.rate_card import get_rate_card
-from config.reliability_experiments import HELD_BACKLOG_SUMMARIES_FLAG_KEY
 from database.batch_pipeline_projection import ProjectionStore
 from database.outbox import Claim, Outcome
 from database.outbox_firestore import ENRICHMENT_OUTBOX, FirestoreEnrichmentOutbox, _claim
@@ -72,7 +69,8 @@ def _campaign(ceiling=20_000_000, overhead=1_000_000, debited=0, enabled=True):
 
 @pytest.fixture
 def on(monkeypatch):
-    monkeypatch.setenv('OMI_RELIABILITY_EXPERIMENTS', HELD_BACKLOG_SUMMARIES_FLAG_KEY)
+    """Exercise legacy lease safeguards in isolation from the retired admission path."""
+    monkeypatch.setattr(policy, 'enabled', lambda uid: True)
 
 
 @pytest.fixture
@@ -111,40 +109,6 @@ def _writes(db):
     return [path for transaction in db.transactions for path, _ in transaction.sets + transaction.updates]
 
 
-# --- provenance ---------------------------------------------------------------------------------
-
-
-@pytest.mark.parametrize(
-    'entry,job,expected',
-    [
-        ({'late_capture': True, 'backlog_release': True}, {}, True),
-        ({'late_capture': False, 'backlog_release': True}, {}, False),
-        ({'late_capture': True, 'committed_at': 10 * DAY}, {'ready_at': 9 * DAY, 'fresh_capture': False}, True),
-        ({'late_capture': True, 'committed_at': 10 * DAY}, {'ready_at': 9 * DAY}, True),
-        ({'late_capture': True, 'committed_at': 10 * DAY}, {'ready_at': 9.5 * DAY, 'fresh_capture': False}, False),
-        ({'late_capture': True, 'committed_at': 10 * DAY}, {'ready_at': 1 * DAY, 'fresh_capture': True}, False),
-        ({'late_capture': True, 'committed_at': 10 * DAY}, {'fresh_capture': False}, False),
-        ({'committed_at': 10 * DAY}, {'ready_at': 1 * DAY, 'fresh_capture': False}, False),
-    ],
-)
-def test_held_is_a_gate_token_or_a_day_ready_behind_the_merge_head(entry, job, expected):
-    assert policy.held(entry, job) is expected
-
-
-def test_only_created_conversations_are_marked_never_appends():
-    assert policy.created_by({'conversation_id': 'c', 'created': True}, 'c')
-    assert not policy.created_by({'conversation_id': 'c', 'created': False}, 'c')
-    rollover = {
-        'conversation_id': 'a',
-        'created': False,
-        'size_rollover_outputs': [
-            {'conversation_id': 'a', 'created': False},
-            {'conversation_id': 'b', 'created': True},
-        ],
-    }
-    assert not policy.created_by(rollover, 'a') and policy.created_by(rollover, 'b')
-
-
 def _mark(binding, monkeypatch, *, entry, receipt):  # noqa: F811
     client = StrictFirestore()
     store = ProjectionStore(Mock(client=client))
@@ -163,25 +127,9 @@ def _mark(binding, monkeypatch, *, entry, receipt):  # noqa: F811
 RELEASED = {'late_capture': True, 'backlog_release': True}
 
 
-@pytest.mark.parametrize('enabled', [False, True])
-def test_projection_marks_only_a_created_held_conversation(binding, monkeypatch, enabled):  # noqa: F811
-    if enabled:
-        monkeypatch.setenv('OMI_RELIABILITY_EXPERIMENTS', HELD_BACKLOG_SUMMARIES_FLAG_KEY)
+def test_projection_no_longer_marks_held_conversations(binding, monkeypatch):  # noqa: F811
     created = {'state': 'persisted', 'conversation_id': 'c', 'created': True}
-    row = _mark(binding, monkeypatch, entry=RELEASED, receipt=created)
-    assert row.get(policy.FIELD) is (True if enabled else None)
-
-
-@pytest.mark.parametrize(
-    'entry,receipt',
-    [
-        (RELEASED, {'state': 'persisted', 'conversation_id': 'c', 'created': False}),
-        ({'late_capture': False}, {'state': 'persisted', 'conversation_id': 'c', 'created': True}),
-    ],
-)
-def test_projection_never_marks_an_append_or_a_fresh_result(binding, monkeypatch, entry, receipt):  # noqa: F811
-    monkeypatch.setenv('OMI_RELIABILITY_EXPERIMENTS', HELD_BACKLOG_SUMMARIES_FLAG_KEY)
-    assert policy.FIELD not in _mark(binding, monkeypatch, entry=entry, receipt=receipt)
+    assert policy.FIELD not in _mark(binding, monkeypatch, entry=RELEASED, receipt=created)
 
 
 def _old_marked(rows, now, **extra):
@@ -199,13 +147,11 @@ def test_append_removes_marker_before_wake(rows, on):  # noqa: F811
 # --- every other row keeps the age gate ---------------------------------------------------------
 
 
-@pytest.mark.parametrize('case', ['unmarked', 'experiment_off', 'coalesced', 'repaired'])
-def test_every_other_old_row_still_parks(rows, on, monkeypatch, case):  # noqa: F811
+@pytest.mark.parametrize('case', ['unmarked', 'retired', 'coalesced', 'repaired'])
+def test_every_other_old_row_still_parks(rows, monkeypatch, case):  # noqa: F811
     monkeypatch.setenv('ENRICHMENT_MAX_AGE_HOURS', '72')
     now = time.time()
     _old_marked(rows, now, **({} if case == 'unmarked' else {policy.FIELD: True}))
-    if case == 'experiment_off':
-        monkeypatch.delenv('OMI_RELIABILITY_EXPERIMENTS')
     if case == 'coalesced':
         rows[0][KEY]['version'] = 2
     if case == 'repaired':
@@ -347,7 +293,7 @@ def test_a_missing_source_admits_nothing(held):
     assert _reserve(db) == 'source'
 
 
-def test_rechecks_marker_scope_and_experiment(held, monkeypatch):
+def test_rechecks_marker_scope(held):
     db = _db()
     assert _reserve(db, **{policy.FIELD: False}) is None
     assert _reserve(db, version=2) is None
@@ -355,7 +301,11 @@ def test_rechecks_marker_scope_and_experiment(held, monkeypatch):
     assert _reserve(db, summary_seen=True) is None
     assert _reserve(db, summary_repair=True) is None
     assert _reserve(db, age_gate_parked=True) is None
-    monkeypatch.delenv('OMI_RELIABILITY_EXPERIMENTS')
+    assert not _writes(db)
+
+
+def test_retired_pilot_cannot_charge_a_previously_marked_row():
+    db = _db()
     assert _reserve(db) is None
     assert not _writes(db)
 

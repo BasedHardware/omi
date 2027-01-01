@@ -459,7 +459,6 @@
   "first-week-daily-silence-push": "experiment",
   "fresh_class_for_new_audio": "rollout",
   "gpu_past_held_head": "rollout",
-  "held_backlog_summaries": "rollout",
   "home-empty-listening-hint": "rollout",
   "home-sample-conversation": "rollout",
   "instant_live_text": "rollout",
