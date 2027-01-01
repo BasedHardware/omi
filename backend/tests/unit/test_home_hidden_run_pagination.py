@@ -1686,6 +1686,82 @@ def test_standard_home_marker_deadline_after_leading_gap(monkeypatch, routes, hy
     assert meter.used_deadline_queries and meter.truncated
 
 
+@pytest.mark.parametrize(
+    'case', ['read', 'finish', 'empty_finish', 'noncompact', 'uncertified', 'unindexed', 'offset', 'marker_error']
+)
+def test_standard_home_wall_deadline_during_hidden_run_refill(monkeypatch, routes, caplog, case):
+    data, visible = owner(before=5, hidden=150, after=60)
+    stamp_compact_rows(monkeypatch, data, certified=case != 'uncertified')
+    if case == 'unindexed':
+        monkeypatch.setenv('OMI_INDEXED_LIST_READS_ENABLED', 'false')
+    monkeypatch.delenv(list_transcript.PERCENT_ENV, raising=False)
+    monkeypatch.setenv('FIRESTORE_READ_LEVERS', '{"conversation_list_cursor":100}')
+    monkeypatch.setenv('OMI_LIST_PAGE_WALL_BUDGET_ENABLED', 'true')
+    query = CountingQuery(data)
+    query.markers = {visible[1], visible[5]}
+    monkeypatch.setattr(db, 'db', query)
+    now = 0
+    meter = ListReadBudget(deadline_monotonic=24, started_monotonic=0, clock=lambda: now)
+    monkeypatch.setattr(routes, 'time', SimpleNamespace(monotonic=lambda: now))
+    monkeypatch.setattr(routes, 'list_read_budget_for_request', lambda *a, **kw: meter)
+
+    def scan(row):
+        nonlocal now
+        if row['id'] == visible[5]:
+            now = 22.5
+
+    query.on_read = scan
+    collection = query.collection
+
+    markers = collection('deleted_conversations')
+    where = markers.where
+
+    def check(*, filter):
+        nonlocal now
+        if filter.value[0].id == visible[5]:
+            if case == 'marker_error':
+                raise RuntimeError('marker failure')
+            now = 24
+        return where(filter=filter)
+
+    def redact(batch):
+        nonlocal now
+        row = batch[0]
+        if case == 'empty_finish' or (case == 'finish' and row['id'] == visible[3]):
+            now = 26
+        row['structured']['title'] = 'Redacted'
+
+    markers.where = check
+    monkeypatch.setattr(
+        query, 'collection', lambda name: markers if name == 'deleted_conversations' else collection(name)
+    )
+    monkeypatch.setattr(routes, 'redact_conversations_for_list', redact)
+    request = home_request('legacy', compact=case != 'noncompact')
+    if case not in {'read', 'finish'}:
+        with pytest.raises(HTTPException) as error:
+            call_route(routes, request=request, offset=1 if case == 'offset' else 0)
+        assert error.value.status_code == 503
+        assert meter.used_deadline_queries
+        assert 'conversation_list_wall_marker_prefix' not in caplog.text
+        return
+
+    body, response = call_route(routes, request=request)
+    assert meter.used_deadline_queries and meter.exhaustion_reason == 'deadline'
+    end = 3 if case == 'finish' else 5
+    assert [row['id'] for row in body] == visible[:1] + visible[2:end]
+    assert all(row['structured']['title'] == 'Redacted' for row in body)
+    assert response.status_code == 200
+    assert f'conversation_list_wall_marker_prefix rows={len(body)}' in caplog.text
+    assert response.headers['X-Omi-List-Truncated'] == 'true'
+    assert response.headers['X-Omi-Has-More'] == 'true'
+    assert response.headers['X-Omi-Conversation-Page-Size'] == str(end)
+    monkeypatch.setattr(query, 'collection', collection)
+    query.on_read = None
+    monkeypatch.setattr(routes, 'list_read_budget_for_request', lambda *a, **kw: budget())
+    resumed, _ = call_route(routes, request=request, cursor=response.headers['X-Omi-Next-Cursor'])
+    assert [row['id'] for row in resumed] == [key for key in visible[end:] if key not in query.markers][:PAGE]
+
+
 def test_incomplete_marker_response_in_indexed_tail_still_fails_closed(monkeypatch, routes, hybrid):
     data, cutoff, visible = recent_owner(recent_visible=2, recent_hidden=0, tail_visible=4, tail_hidden=0)
     hybrid['cutoff'] = cutoff

@@ -2004,7 +2004,8 @@ def get_conversations(
 
     run_read = trace.worker(read_page, 'read') if trace is not None else read_page
 
-    compact_marker_prefix = False
+    marker_timeout = False
+    wall_marker_deadline = False
     try:
         raw, page_result, show_held = (
             _within_list_page_deadline(run_read, read_deadline, executor=conversation_list_executor)
@@ -2030,17 +2031,20 @@ def get_conversations(
                 logger.info('conversation_list_marker_unavailable limit=%d error=%s', limit, type(error).__name__)
                 raise unavailable('markers') from error
             budget.mark_partial()
-            compact_marker_prefix = (
-                limit == 50
-                and default_home
-                and accepts_compact
-                and indexed_list_reads_enabled()
-                and list_transcript.owner_certified(uid)
-            )
+            marker_timeout = True
         elif budget.visibility_pending and not scanned:
             raise unavailable('visibility_pending') from error
         else:
             budget.mark_exhausted(error.reason)
+            # The outer wall timer can win the race with a late marker query.
+            # Only the checkpoints published before that interruption are safe.
+            wall_marker_deadline = (
+                wall_budget
+                and error.reason == 'deadline'
+                and budget.used_deadline_queries
+                and not offset
+                and cursor is None
+            )
         record_fallback(
             component='firestore_read',
             from_mode='complete_page',
@@ -2169,7 +2173,6 @@ def get_conversations(
             trace.stop_waiting('finish')
         if limit > 50:
             raise large_page_retry() from error
-        compact_marker_prefix = False
         budget.mark_exhausted(error.reason)
         record_fallback(
             component='conversation_finalization',
@@ -2190,8 +2193,22 @@ def get_conversations(
     # that case even if the reader supplied a resumable prefix.
     if limit > 50 and budget.exhaustion_reason is not None:
         raise large_page_retry()
-    if budget is not None and budget.truncated and budget.used_deadline_queries and not compact_marker_prefix:
-        raise unavailable('deadline_queries')
+    if budget is not None and budget.truncated and budget.used_deadline_queries:
+        # A finish timeout can shorten the verified prefix again. Only rows
+        # appended after redaction, with their own checkpoints, may leave here.
+        compact_marker_prefix = (
+            (marker_timeout or wall_marker_deadline)
+            and bool(conversations)
+            and limit == 50
+            and default_home
+            and accepts_compact
+            and indexed_list_reads_enabled()
+            and list_transcript.owner_certified(uid)
+        )
+        if not compact_marker_prefix:
+            raise unavailable('deadline_queries')
+        if wall_marker_deadline:
+            logger.warning('conversation_list_wall_marker_prefix rows=%d', len(conversations))
     # Clients unaware of truncation take an interrupted empty page for an empty account.
     if (
         budget is not None
