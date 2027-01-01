@@ -929,12 +929,13 @@ only scanned rows. Expired markers stay in place. The builder still loads the
 oldest recordings for a woken owner. Summary and created deliveries from a
 sweep are quiet after 24 hours, manual End included.
 
-The full sweep also has a transcript parts phase, so `conversations-v3-parts-sweep` stays paused while
-multipart writes are off for every account. Enable it for the first account that gets them, and only when backend-sync serves
-`POST /v1/conversations-v3/sweep-transcript-parts`, reclamation is on and you need
+In production `conversations-v3-sweep` is paused and `conversations-v3-parts-sweep` is enabled, as declared in
+`backend/deploy/scheduler/jobs.yaml`. The parts job runs independently and stays enabled when multipart writes
+are turned off, because it cleans up after them. It needs backend-sync to serve
+`POST /v1/conversations-v3/sweep-transcript-parts` and reclamation to be on. It reports
 [separate cleanup results](../listen_pusher_pipeline/changes/2026-12-27-v3-parts-sweep.md).
-Pause it again after the clean runs, on repeated failures or before rolling back the route,
-leaving the full sweep enabled.
+Pause it on repeated failures or before rolling back the route. Change either state in the manifest as well as in production,
+or the next Scheduler reconcile will undo the change.
 
 Watch `omi_conversations_v3_sweep_steps_total{phase,outcome}` across consecutive runs.
 
