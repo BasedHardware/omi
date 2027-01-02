@@ -52,7 +52,7 @@ PROJECTION_FINISH_READS = Counter(
 )
 PROJECTION_STOCK_PASSES = Counter(
     'omi_batch_projection_stock_passes_total',
-    'Projection sweep passes, by whether the pass read the stock',
+    'Projection sweep passes in pending-page mode, by whether the pass read the stock',
     ['outcome'],
 )
 PROJECTION_FINISH_COMPLETED = Counter(

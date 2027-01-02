@@ -901,6 +901,7 @@ async def passes_until_recovered_followup(monkeypatch, *, owner_chain, sweep_cha
     monkeypatch.setenv('BATCH_PIPELINE_OWNER_CHAIN_PROJECTION_ENABLED', str(owner_chain).lower())
     monkeypatch.setenv('BATCH_PIPELINE_SWEEP_OWNER_CHAIN_ENABLED', str(sweep_chain).lower())
     monkeypatch.setenv('BATCH_PIPELINE_PROJECTION_PENDING_PAGE_ENABLED', str(sweep_chain).lower())
+    monkeypatch.delenv('BATCH_PIPELINE_PROJECTION_FOLLOWUP_DISCOVERY_INTERVAL_SECONDS', raising=False)
     monkeypatch.setattr(push_pace, 'SCAN_PACE_SECONDS', 0.0)  # every counted pass is due its reads
     log, burst = backlog_log()
     projector = projector_for(log)

@@ -370,12 +370,13 @@ def test_oldest_wait_gauge_reads_the_oldest_unit_found_and_zero_when_none(lane):
         'omi_batch_pipeline_recovery_window_oldest_wait_seconds', {'lane': lane_name}
     )
     lane.fresh.return_value = [
-        ('f-none', None, 10.0, 10.0),
+        ('f-none', None, 5.0, 5.0),
+        ('f-other', 'other-owner', 10.0, 10.0),
         ('f-1', OWNER, 95.0, 40.0),
         ('f-2', OWNER, 97.0, 70.0),
     ]
     lane.recovery.plan_windows()
-    assert gauge('fresh') == 60.0  # 100 s on the clock, admitted at 40 s; the ownerless row is not counted.
+    assert gauge('fresh') == 90.0  # 100 s on the clock, admitted at 10 s; the ownerless row is not counted.
     assert gauge('catchup') == 0.0
     lane.fresh.return_value = []
     lane.recovery.plan_windows()

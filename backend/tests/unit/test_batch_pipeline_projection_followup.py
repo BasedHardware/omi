@@ -121,6 +121,7 @@ def test_owner_claim_covers_assignment_but_not_slow_followup_when_enabled(monkey
 
 @pytest.fixture
 def followup(monkeypatch, owner_claim):
+    monkeypatch.delenv('BATCH_PIPELINE_PROJECTION_FOLLOWUP_DISCOVERY_INTERVAL_SECONDS', raising=False)
     monkeypatch.setattr(
         push_pace, 'SCAN_PACE_SECONDS', 0.0
     )  # every schedule() here is a pass whose discovery read is due

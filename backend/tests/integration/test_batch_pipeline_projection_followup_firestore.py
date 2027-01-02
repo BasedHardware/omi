@@ -316,6 +316,7 @@ async def test_followup_timeout_replays_enrichment_without_duplicate_debt_or_usa
     monkeypatch.setattr(claims, '_redis_client', lambda: redis)
     monkeypatch.setattr(projection_followup, 'FOLLOWUP_TIMEOUT_SECONDS', 2)
     monkeypatch.setenv('BATCH_PIPELINE_PROJECTION_FOLLOWUP_BACKOFF_SECONDS', '120')
+    monkeypatch.delenv('BATCH_PIPELINE_PROJECTION_FOLLOWUP_DISCOVERY_INTERVAL_SECONDS', raising=False)
     monkeypatch.setattr(push_pace, 'SCAN_PACE_SECONDS', 0.0)  # only the backoff decides when the row is tried again
     now = [1000.0]
     monkeypatch.setattr(projection_followup, '_monotonic', lambda: now[0])
@@ -399,6 +400,7 @@ async def test_projection_discovery_drains_beyond_101_ready_rows_without_reproje
     monkeypatch.setenv('BATCH_PIPELINE_PROJECTION_PAGINATION_ENABLED', 'true')
     monkeypatch.setattr(claims, '_redis_client', lambda: fakeredis.FakeRedis())
     # Every sweep and schedule here stands for a pass whose stock and discovery reads are due.
+    monkeypatch.delenv('BATCH_PIPELINE_PROJECTION_FOLLOWUP_DISCOVERY_INTERVAL_SECONDS', raising=False)
     monkeypatch.setattr(push_pace, 'SCAN_PACE_SECONDS', 0.0)
     # All commit timestamps tie. Document-ID ordering must still cross pages.
     batch = lane.seed(tuple(f'a{i:03}' for i in range(101)) + ('z-sibling',))

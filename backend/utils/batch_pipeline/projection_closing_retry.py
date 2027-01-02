@@ -3,7 +3,8 @@
 A row's follow-up attempt finishes its parts and then closes the upload (``complete``): that step
 publishes the End checkpoint's batch receipt and stamps the mark the conversation builder waits on.
 An attempt a walk asked for (``owed``, ``targeted``) that ends ``retry``, ``claim_busy`` or ``timeout``
-used to be left to a later follow-up discovery read, which runs once per 900 s (``push_pace``).
+used to be left to a later follow-up discovery read, which runs once per 900 s unless its
+setting says otherwise (``push_pace``).
 
 The scheduler tries the row again itself: after each of
 ``RETRY_DELAYS`` (stretched by up to ``RETRY_JITTER``), through its ordinary queue, so every try takes

@@ -47,7 +47,7 @@ def free_claim(row=None):
 
     def observed(uid, key, gate=None):
         found = row() if callable(row) else row or {}
-        refusal = gate(found)
+        refusal = gate(found) if gate is not None else None
         return None if refusal else 'token', found, refusal
 
     return observed

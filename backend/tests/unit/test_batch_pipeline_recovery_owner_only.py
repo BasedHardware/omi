@@ -144,6 +144,7 @@ def test_periodic_retry_after_failure_between_owner_merge_commits(monkeypatch):
 @pytest.mark.asyncio
 @pytest.mark.parametrize('failure', ['before_assignment', 'after_assignment'])
 async def test_periodic_restart_finishes_durable_publication_after_request_failure(monkeypatch, failure):
+    monkeypatch.delenv('BATCH_PIPELINE_PROJECTION_FOLLOWUP_DISCOVERY_INTERVAL_SECONDS', raising=False)
     monkeypatch.setattr(push_pace, 'SCAN_PACE_SECONDS', 0.0)  # both periodic passes are due their reads
     monkeypatch.setattr(projection_followup, 'projection_followup_page_enabled', lambda: True)
     log = ResultLog()

@@ -136,7 +136,7 @@ EXPERIMENTS = {
         'whose attempt broke (retry, timeout), or met another process\'s claim (claim_busy, offered again '
         '150 s later), is offered up to three times in all. A new leader starts at the old edge with an empty '
         'memory. The cursor over the whole stock is unchanged and stays on every process, paced at 900 s or by '
-        'its setting; this read is what finds a lost follow-up within minutes while that '
+        'BATCH_PIPELINE_PROJECTION_FOLLOWUP_DISCOVERY_INTERVAL_SECONDS; this read is what finds a lost follow-up within minutes while that '
         'cursor is slow. The page is the cursor\'s own query (same states, order and index), started at a '
         'commit time. With leases switched off or the lease store failing nobody runs the read. Nothing is '
         'durable. Off, no process makes the read.'
