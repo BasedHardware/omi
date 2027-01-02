@@ -239,6 +239,17 @@ void main() {
     expect(blocked.outcome, PlayPurchaseOutcome.failed);
     expect(platform.launched.length, 1);
 
+    // An unowned pending update is non-terminal (it can still emit purchased later) and must keep the guard active.
+    server.answer = (_, __) => const PlayVerifyResult('pending');
+    platform.controller.add([playPurchase(PurchaseStatus.pending, token: 'still-pending')]);
+    await Future<void>.delayed(Duration.zero);
+    await Future<void>.delayed(Duration.zero);
+    final blockedWhilePending =
+        await billing.purchase(offer: offers.yearly!, withTrial: false, obfuscatedAccountId: 'a');
+    expect(blockedWhilePending.outcome, PlayPurchaseOutcome.failed);
+    expect(platform.launched.length, 1);
+    server.answer = (_, __) => const PlayVerifyResult('active');
+
     // Once the delayed sheet answer arrives, the product guard clears and a fresh purchase launches.
     platform.controller.add([playPurchase(PurchaseStatus.canceled)]);
     await Future<void>.delayed(Duration.zero);

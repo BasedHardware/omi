@@ -259,8 +259,12 @@ class PlayBilling {
       } finally {
         _reconciling = false;
       }
-      if (restored.outcome == PlayPurchaseOutcome.purchased || restored.outcome == PlayPurchaseOutcome.pending) {
+      if (restored.outcome == PlayPurchaseOutcome.purchased) {
         _timedOutProducts.remove(details.id);
+        return restored;
+      }
+      if (restored.outcome == PlayPurchaseOutcome.pending) {
+        // Keep the product guarded while payment is still pending and can emit a later purchased update.
         return restored;
       }
       return const PlayPurchaseResult(PlayPurchaseOutcome.failed);
@@ -349,10 +353,10 @@ class PlayBilling {
       switch (purchase.status) {
         case PurchaseStatus.pending:
           // Hand the token over now: the server records it (no access yet) and grants when Google clears
-          // the payment, even if the app is never opened again.
+          // the payment, even if the app is never opened again. Do not clear _timedOutProducts here:
+          // a pending payment can still emit a delayed purchased update later.
           final token = purchase.verificationData.serverVerificationData;
           if (token.isNotEmpty) unawaited(_deliver(token, purchase.productID));
-          if (activeCompleter == null) _clearTimedOutProduct(purchase.productID);
           if (answersSheet) _finishFor(activeCompleter, const PlayPurchaseResult(PlayPurchaseOutcome.pending));
         case PurchaseStatus.canceled:
           if (activeCompleter == null) _clearTimedOutProduct(purchase.productID);
