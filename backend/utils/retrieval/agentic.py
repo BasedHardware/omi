@@ -78,7 +78,7 @@ from utils.device_tools import (
     build_device_tools,
     device_tool_timeout_for_stream_budget,
 )
-from utils.retrieval.tool_result_boundaries import preserve_chat_memory_tool_result_boundary
+from utils.retrieval.tool_result_boundaries import bound_tool_result, preserve_chat_memory_tool_result_boundary
 from utils.retrieval.turn_refs import initialize_turn_refs
 from utils.retrieval.safety import (
     AgentSafetyGuard,
@@ -94,7 +94,12 @@ from utils.observability.fallback import record_fallback
 from utils.llm.byok_errors import handle_llm_error_async
 from utils.llm.clients import get_llm, num_tokens_from_string
 from utils.llm.usage_tracker import reset_usage_context, set_usage_context
-from utils.llm.chat import _get_agentic_qa_prompt, get_current_datetime_block, get_user_timezone
+from utils.llm.chat import (
+    _get_agentic_qa_prompt,
+    get_current_datetime_block,
+    get_user_timezone,
+    load_untrusted_context_block,
+)
 from utils.executors import run_blocking, db_executor, start_background_task
 from utils.retrieval.transcript_recall import (
     TRANSCRIPT_RECALL_INSTRUCTIONS,
@@ -555,7 +560,10 @@ async def execute_independent_tool_calls(
             logger.error('Safety Guard blocked due to context size: %s', error)
             await callback.end()
             return None
-        tool_results.append(result_factory(call, result))
+        # Bounded here, after the status checks above, so error text is quoted too. First-party
+        # reads keep their own limits; app, MCP, web and device output is also capped.
+        max_chars = None if tool_name in STANDARD_TOOL_NAMES and tool_name not in DEVICE_TOOL_NAMES else 8000
+        tool_results.append(result_factory(call, bound_tool_result(tool_name, result, max_chars=max_chars)))
 
     if stub is not None:
         for call in tool_calls[len(validated) :]:
@@ -1296,6 +1304,17 @@ async def execute_agentic_chat_stream(
                 blocking=run_blocking,
             )
 
+            untrusted_context = await load_legacy_prompt_for_surface(
+                load_untrusted_context_block,
+                uid,
+                app,
+                messages,
+                context=context,
+                tz=tz,
+                platform=platform,
+                blocking=run_blocking,
+            )
+
             # Get prompt metadata for tracing/versioning
             prompt_name, prompt_commit, prompt_source = None, None, None
             try:
@@ -1389,13 +1408,6 @@ an additional save is not an update. Do not claim a write after a tool error.
 
     system_prompt += TRANSCRIPT_RECALL_INSTRUCTIONS
 
-    # Instruct the model to use fetch_url_tool for any direct URL in the conversation.
-    system_prompt += """
-
-<url_fetching_instructions>
-You have fetch_url_tool available. When the user shares any URL (starting with http:// or https://), you MUST call fetch_url_tool to read its content before responding. Never say you cannot browse, visit, or read a URL. Always attempt to fetch it first.
-</url_fetching_instructions>"""
-
     # The typed lanes almost never end an answer with a question, so a turn that
     # had an obvious next hop still ends the session. The tail is stripped from
     # the visible text below and delivered as one structured chip instead.
@@ -1471,8 +1483,9 @@ user chose not to send; acknowledge that rather than retrying.
     # Keep the request clock out of the cached system prefix.
     anthropic_messages = _messages_to_anthropic(messages)
     anthropic_messages = _with_continuation_contract(anthropic_messages)
+    datetime_block = current_datetime_block or get_current_datetime_block(uid, tz=tz, location=location)
     anthropic_messages = _inject_current_datetime(
-        anthropic_messages, current_datetime_block or get_current_datetime_block(uid, tz=tz, location=location)
+        anthropic_messages, '\n\n'.join(part for part in (datetime_block, untrusted_context) if part)
     )
 
     conversations_collected = []

@@ -195,7 +195,6 @@ def save_user_preference_tool(
     search_memories_tool and pass replace_memory_id. Set user_stated only for a
     preference directly asserted by the user in this conversation, never for
     an inference from context or third-party speech.
-    Do NOT ask for confirmation — just save it silently when you learn it.
 
     Args:
         preference: A clear, concise statement of the preference or personal detail.
