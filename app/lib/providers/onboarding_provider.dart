@@ -698,6 +698,7 @@ class OnboardingProvider extends BaseProvider with MessageNotifierMixin implemen
       _resetPairingPresentation();
     }
     if (_isDisposed || epoch != _scanEpoch) return;
+    if (userRetry) ServiceManager.instance().device.clearStaleBondRecoveryRequirement();
     await _ensureOsFacts();
     if (_isDisposed || epoch != _scanEpoch) return;
 
@@ -769,7 +770,6 @@ class OnboardingProvider extends BaseProvider with MessageNotifierMixin implemen
     } else {
       _armInstructionsTimer(epoch, scanStarted: true);
     }
-    if (userRetry) ServiceManager.instance().device.clearStaleBondRecoveryRequirement();
     await _requestDiscovery();
   }
 

@@ -136,7 +136,12 @@ abstract class ResumesPausedCapture {
 
 class PipelineActivationCapture
     implements ActivationCapture, VoiceSampleProgress, EndsRecordingInProgress, ResumesPausedCapture {
-  factory PipelineActivationCapture(BuildContext context, {bool expectDevice = false, bool standalone = false}) {
+  factory PipelineActivationCapture(
+    BuildContext context, {
+    bool expectDevice = false,
+    bool standalone = false,
+    bool? learnsVoice,
+  }) {
     final capture = context.read<CaptureProvider>();
     final live = context.read<ConversationsV3Provider?>();
     return PipelineActivationCapture.withProviders(
@@ -145,6 +150,7 @@ class PipelineActivationCapture
       context.read<HomeProvider>(),
       expectDevice: expectDevice,
       standalone: standalone,
+      learnsVoice: learnsVoice,
       ownedLiveId: () => ownedLiveConversationId(live, capture),
     );
   }
@@ -156,8 +162,10 @@ class PipelineActivationCapture
     this._home, {
     this.expectDevice = false,
     this.standalone = false,
+    bool? learnsVoice,
     String? Function()? ownedLiveId,
-  }) : _ownedLiveId = ownedLiveId ?? _noOwnedLive;
+  })  : _learnsVoiceOverride = learnsVoice,
+        _ownedLiveId = ownedLiveId ?? _noOwnedLive;
 
   static String? _noOwnedLive() => null;
 
@@ -214,8 +222,11 @@ class PipelineActivationCapture
   /// the page turned it off, and live capture reconnects so it uses the new profile.
   final bool standalone;
 
+  final bool? _learnsVoiceOverride;
+
   /// Whether this dictation's audio is kept for the voice profile.
-  bool get _learnsVoice => standalone || !_home.speakerProfileKnown || !SharedPreferencesUtil().hasSpeakerProfile;
+  bool get _learnsVoice =>
+      _learnsVoiceOverride ?? (standalone || !_home.speakerProfileKnown || !SharedPreferencesUtil().hasSpeakerProfile);
 
   final CaptureProvider _capture;
   final ConversationProvider _conversations;
@@ -608,6 +619,7 @@ class PipelineActivationCapture
           .writeAsBytes(WavBytes.fromPcm(pcm, sampleRate: 16000, numChannels: 1).asBytes());
       if (await uploadProfile(file).timeout(const Duration(seconds: 45))) {
         SharedPreferencesUtil().hasSpeakerProfile = true;
+        _home.speakerProfileKnown = true;
         _home.setSpeakerProfile(true);
         PlatformManager.instance.analytics.speechProfileUploadSucceeded();
         PlatformManager.instance.analytics.speechProfileEmbeddingStored();

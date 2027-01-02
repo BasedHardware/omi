@@ -33,6 +33,18 @@ void main() {
       expect(provider.isLoading, isFalse);
       expect(SharedPreferencesUtil().hasSpeakerProfile, isFalse);
     });
+
+    test('$name preserves an existing enrolled value', () async {
+      SharedPreferencesUtil().hasSpeakerProfile = true;
+      final provider = HomeProvider()..speakerProfileStatus = read;
+      addTearDown(provider.dispose);
+
+      await provider.setupHasSpeakerProfile();
+
+      expect(provider.speakerProfileKnown, isFalse);
+      expect(provider.isLoading, isFalse);
+      expect(SharedPreferencesUtil().hasSpeakerProfile, isTrue);
+    });
   }
 
   for (final enrolled in [false, true]) {

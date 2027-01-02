@@ -116,6 +116,7 @@ class _TeachVoiceViewState extends State<TeachVoiceView> {
       context,
       expectDevice: true,
       standalone: widget.standalone,
+      learnsVoice: _learnsVoice,
     );
   }
 

@@ -190,8 +190,15 @@ class OmiCompanionManager(
         val associations = companionDeviceManager.myAssociations
         if (associations.isEmpty()) return
 
-        val association = associations.lastOrNull { it.deviceMacAddress?.toString().equals(address, ignoreCase = true) }
-            ?: associations.last()
+        val association = if (address != null) {
+            associations.lastOrNull { it.deviceMacAddress?.toString().equals(address, ignoreCase = true) }
+                ?: run {
+                    Log.w(TAG, "startObserving: no association matched $address")
+                    return
+                }
+        } else {
+            associations.last()
+        }
 
         if (Build.VERSION.SDK_INT >= 36) {
             try {

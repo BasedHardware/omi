@@ -15,14 +15,18 @@ void main() {
   late List<List<int>> requests;
   late int settingsOpened;
   late int serviceStatus;
+  late int permissionStatus;
 
   setUp(() {
     serviceStatus = 1; // Location services are on.
+    permissionStatus = 0; // PermissionStatus.denied.
     rationale = false;
     requests = [];
     settingsOpened = 0;
     binding.defaultBinaryMessenger.setMockMethodCallHandler(permissions, (call) async {
       switch (call.method) {
+        case 'checkPermissionStatus':
+          return permissionStatus;
         case 'requestPermissions':
           requests.add([for (final p in call.arguments as List) p as int]);
           // 0 is PermissionStatus.denied: what permission_handler answers for a locked permission too.
@@ -79,6 +83,22 @@ void main() {
       return true;
     });
     addTearDown(() => binding.defaultBinaryMessenger.setMockMethodCallHandler(geolocator, null));
+    serviceStatus = 0;
+    await tapRow(tester, l.location);
+    expect(calls, ['openLocationSettings']);
+    expect(settingsOpened, 0);
+    expect(requests, isEmpty);
+  });
+
+  testWidgets("Location switched off opens Location settings even when permission is already granted", (tester) async {
+    const geolocator = MethodChannel('flutter.baseflow.com/geolocator');
+    final calls = <String>[];
+    binding.defaultBinaryMessenger.setMockMethodCallHandler(geolocator, (call) async {
+      calls.add(call.method);
+      return true;
+    });
+    addTearDown(() => binding.defaultBinaryMessenger.setMockMethodCallHandler(geolocator, null));
+    permissionStatus = 1; // PermissionStatus.granted.
     serviceStatus = 0;
     await tapRow(tester, l.location);
     expect(calls, ['openLocationSettings']);
