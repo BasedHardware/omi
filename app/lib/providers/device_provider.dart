@@ -540,6 +540,12 @@ class DeviceProvider extends ChangeNotifier implements IDeviceServiceSubsciption
   }
 
   Future<void> setConnectedDevice(BtDevice? device) async {
+    if (device != null) {
+      final alias = SharedPreferencesUtil().deviceAlias(device.id);
+      if (alias.isNotEmpty) {
+        device = device.copyWith(name: alias);
+      }
+    }
     final generation = _sessionGeneration;
     final endedDevice = device == null ? (pairedDevice ?? connectedDevice) : null;
     final sessionStartedAt = _deviceSessionStartedAt;
@@ -709,7 +715,11 @@ class DeviceProvider extends ChangeNotifier implements IDeviceServiceSubsciption
       // BtDevice.getDeviceInfo(null) falls back to persisted metadata. Preserve
       // the discovery identity, but report the unread firmware as unknown.
       if (connection == null && (forceRefresh || readingDevice.id == _triedDeviceId)) {
-        pairedDevice = readingDevice.copyWith(firmwareRevision: 'Unknown');
+        final alias = SharedPreferencesUtil().deviceAlias(readingDevice.id);
+        pairedDevice = readingDevice.copyWith(
+          name: alias.isNotEmpty ? alias : readingDevice.name,
+          firmwareRevision: 'Unknown',
+        );
         _persistPairedDevice();
         return;
       }
@@ -719,7 +729,8 @@ class DeviceProvider extends ChangeNotifier implements IDeviceServiceSubsciption
           (readingSession != null && !_firmwareUpdateCheckSessionGuard.isCurrent(readingSession))) {
         return;
       }
-      pairedDevice = info;
+      final alias = SharedPreferencesUtil().deviceAlias(info.id);
+      pairedDevice = alias.isNotEmpty ? info.copyWith(name: alias) : info;
       if (info.type == DeviceType.openglass) {
         _clearFirstChargeCheck();
       }
@@ -740,7 +751,9 @@ class DeviceProvider extends ChangeNotifier implements IDeviceServiceSubsciption
       if (SharedPreferencesUtil().btDevice.id.isEmpty) {
         pairedDevice = BtDevice.empty();
       } else {
-        pairedDevice = SharedPreferencesUtil().btDevice;
+        final stored = SharedPreferencesUtil().btDevice;
+        final alias = SharedPreferencesUtil().deviceAlias(stored.id);
+        pairedDevice = alias.isNotEmpty ? stored.copyWith(name: alias) : stored;
         _loadedFor = SharedPreferencesUtil().uid;
         unawaited(_lastSeen.recoverMissedDrop(pairedDevice!.id, _bleDiagnosticsLoader));
       }
@@ -789,6 +802,44 @@ class DeviceProvider extends ChangeNotifier implements IDeviceServiceSubsciption
   /// persisted pairing no longer names it.
   bool _readoptPairMovedOn(String deviceId) =>
       _readoptExpectedPair == deviceId && SharedPreferencesUtil().btDevice.id != deviceId;
+
+  /// Sets a local user-defined alias for the device, persisting it to preferences.
+  Future<bool> renameDevice(String newName, {String? deviceId}) async {
+    final targetId = deviceId ?? (connectedDevice ?? pairedDevice)?.id;
+    if (targetId == null || targetId.isEmpty) return false;
+
+    final normalized = newName.trim();
+    if (normalized.isEmpty) return false;
+
+    final saved = await SharedPreferencesUtil().saveDeviceAlias(targetId, normalized);
+    if (!saved) return false;
+
+    // If the device is actively connected, persist onboard the hardware over BLE
+    final activeConn = (_admittedLink?.$1.device.id == targetId) ? _admittedLink?.$1 : null;
+    if (activeConn != null) {
+      try {
+        await activeConn.setDeviceName(normalized);
+      } catch (e) {
+        Logger.debug('DeviceProvider: Error persisting device name to hardware: $e');
+      }
+    }
+
+    if (connectedDevice?.id == targetId) {
+      connectedDevice = connectedDevice!.copyWith(name: normalized);
+    }
+    if (pairedDevice?.id == targetId) {
+      pairedDevice = pairedDevice!.copyWith(name: normalized);
+    }
+
+    final targetDevice = (pairedDevice?.id == targetId ? pairedDevice : null) ??
+        (connectedDevice?.id == targetId ? connectedDevice : null);
+    if (targetDevice != null) {
+      await SharedPreferencesUtil().btDeviceSet(targetDevice.copyWith(name: normalized));
+    }
+    SharedPreferencesUtil().deviceName = normalized;
+    notifyListeners();
+    return true;
+  }
 
   /// Hardware find-device LED. Not account publication; left unfenced.
   Future<bool> findDevice() {
