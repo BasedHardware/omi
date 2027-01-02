@@ -33,7 +33,7 @@ from database import x_posts as x_posts_db
 from database.account_deletion_marker import account_deletion_blocks_user_work
 from database._client import db
 from database.live_account_writes import set_for_account
-from database.vector_db import upsert_x_post_vectors_batch
+from database.vector_db import delete_x_post_vectors, upsert_x_post_vectors_batch
 from models.memories import MemoryDB
 from models.memory_contracts import MemoryExtractionError
 from utils.llm.memories import extract_memories_from_text
@@ -570,16 +570,20 @@ async def sync_x_for_user(uid: str, *, background_flex: Optional[PromotionFlexRu
             {'post_id': p['id'], 'content': p.get('text', ''), 'kind': p.get('kind', 'tweet')} for p in pending_posts
         ]
         for i in range(0, len(items_to_index), 100):
-            try:
-                await run_blocking(db_executor, upsert_x_post_vectors_batch, uid, items_to_index[i : i + 100])
-            except Exception as e:
-                logger.warning(
-                    'x_connector: failed to index x_posts chunk[%s:%s] for uid=%s (error_type=%s)',
-                    i,
-                    i + 100,
-                    uid,
-                    type(e).__name__,
-                )
+            chunk = items_to_index[i : i + 100]
+            for attempt in range(2):
+                try:
+                    await run_blocking(db_executor, upsert_x_post_vectors_batch, uid, chunk)
+                    break
+                except Exception as e:
+                    if attempt:
+                        logger.warning(
+                            'x_connector: failed to index x_posts chunk[%s:%s] for uid=%s (error_type=%s)',
+                            i,
+                            i + 100,
+                            uid,
+                            type(e).__name__,
+                        )
         extraction_llm = (
             background_flex.llm_for_uid(
                 uid,
@@ -672,6 +676,7 @@ def connection_status(uid: str) -> Dict:
 
 
 def disconnect(uid: str) -> None:
+    delete_x_post_vectors(uid)
     users_db.set_integration(uid, INTEGRATION_KEY, {'connected': False, 'access_token': '', 'refresh_token': ''})
     _unregister_user(uid)
 

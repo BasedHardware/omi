@@ -803,7 +803,7 @@ def test_developer_delete_purges_prompt_evidence_audio_screen_frames_and_vectors
     reminders.assert_called_once_with('u', 'c')
     frame_evidence.delete_conversation_and_frame_evidence.assert_called_once_with('u', 'c')
     vector_db.delete_vector.assert_called_once_with('u', 'c')
-    vector_db.delete_transcript_chunk_vectors.assert_called_once_with('u', 'c')
+    vector_db.delete_transcript_chunk_vectors.assert_called_once_with('u', 'c', raise_on_failure=True)
 
 
 def test_developer_delete_commits_tombstone_before_cleanup_failure(store, monkeypatch):

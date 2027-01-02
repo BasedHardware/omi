@@ -1647,6 +1647,7 @@ def execute_reprocess(
     before_persist: Optional[Callable[[Any], None]] = None,
 ):
     receipt_applied: list = []
+    after_restore = []
 
     processed_conversation = process_conversation(
         uid,
@@ -1655,6 +1656,7 @@ def execute_reprocess(
         trigger=ProcessingTrigger.USER_REPROCESS,
         user_kept=was_discarded or user_kept,
         restores_discarded=was_discarded,
+        **({'when_permanent': after_restore.append} if was_discarded else {}),
         app_id=app_id,
         explicit_app=explicit_app,
         app_usage_attribution=(
@@ -1675,6 +1677,9 @@ def execute_reprocess(
         processed_conversation.discarded = not restored
         if restored and processed_conversation.sync_relevance == 'review':
             processed_conversation.sync_relevance = 'keep'
+        if restored:
+            for start in after_restore:
+                start()
     if historical_tier.is_historical(processed_conversation):
         from utils.conversations import historical_summary
 
@@ -3406,20 +3411,18 @@ def _delete_conversation_under_gate(
         from utils.notifications import sync_action_item_reminder
 
         armed = action_items_db.get_action_items_by_conversation(uid, conversation_id)
-        action_items_db.delete_action_items_for_conversation(uid, conversation_id)
+        # The tombstone hides these tasks even if vector cleanup needs another attempt.
         for item in armed:
             if item.get('due_at') and not item.get('completed'):
                 sync_action_item_reminder(
                     user_id=uid, action_item_id=item['id'], description='', completed=True, due_at=None
                 )
-        # Remove task vectors so extraction can recognize a new task with the same wording.
         if armed:
             try:
                 delete_action_item_vectors_batch(uid, [item['id'] for item in armed])
-            except Exception as e:
-                logger.error(
-                    'event=conversation_delete action=task_vectors outcome=error exception_type=%s', type(e).__name__
-                )
+            except Exception as error:
+                raise HTTPException(503, 'Task vector deletion is busy, please retry') from error
+        action_items_db.delete_action_items_for_conversation(uid, conversation_id)
         # Snapshot retained bridge donors before shared metadata cleanup removes them.
         # A previous lake-purge attempt may already have removed the transcript blob.
         source_ids = []
@@ -3511,6 +3514,9 @@ def _delete_conversation_under_gate(
             delete_conversation_screen_frames(uid, conversation_id)
 
     cancel_unsourced_reminders(uid, conversation_id)
+    # Without the erasure runner, a retry short-circuits once the tombstoned row is gone.
+    delete_vector(uid, conversation_id)
+    delete_transcript_chunk_vectors(uid, conversation_id, raise_on_failure=True)
     try:
         if finish_inactive:
             # As on the developer route, finish history under the memory gate after the audio gate.
@@ -3531,8 +3537,6 @@ def _delete_conversation_under_gate(
     except object_lake.LakeFetchError as error:
         raise HTTPException(503, 'Conversation storage deletion is busy, please retry') from error
 
-    delete_vector(uid, conversation_id)
-    delete_transcript_chunk_vectors(uid, conversation_id)
     if record_event and not cascade:
         settle_interrupted_delete(uid, conversation_id, conversation_tombstones.DeleteScope.CONVERSATION)
 
@@ -3740,31 +3744,21 @@ def delete_action_item(data: DeleteActionItemRequest, conversation_id: str, uid=
     conversation = deserialize_conversation(conversation)
     action_items = conversation.structured.action_items
     updated_action_items = [item for item in action_items if not (item.description == data.description)]
+    # Keep both copies recoverable if search cleanup fails.
+    existing_items = action_items_db.get_action_items_by_conversation(uid, conversation_id)
+    matching = [ai for ai in existing_items if ai.get('description') == data.description]
+    for ai in matching:
+        delete_action_item_vector(uid, ai['id'])
     conversations_db.update_conversation_action_items(
         uid, conversation_id, [action_item.model_dump() for action_item in updated_action_items]
     )
 
-    # Mirror deletion in the standalone action_items collection
-    try:
-        from utils.notifications import sync_action_item_reminder
+    from utils.notifications import sync_action_item_reminder
 
-        existing_items = action_items_db.get_action_items_by_conversation(uid, conversation_id)
-        for ai in existing_items:
-            if ai.get('description') == data.description:
-                action_items_db.delete_action_item(uid, ai['id'])
-                delete_action_item_vector(uid, ai['id'])
-                # The deleted row may own a client-scheduled reminder; the client only
-                # cancels it on the deletion data message, so send one here too (#5085).
-                if ai.get('due_at') and not ai.get('completed'):
-                    sync_action_item_reminder(
-                        user_id=uid,
-                        action_item_id=ai['id'],
-                        description='',
-                        completed=True,
-                        due_at=None,
-                    )
-    except Exception as e:
-        logger.error(f'Failed to mirror action item deletion: {e}')
+    for ai in matching:
+        action_items_db.delete_action_item(uid, ai['id'])
+        if ai.get('due_at') and not ai.get('completed'):
+            sync_action_item_reminder(user_id=uid, action_item_id=ai['id'], description='', completed=True, due_at=None)
     return {"status": "Ok"}
 
 

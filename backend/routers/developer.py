@@ -1103,6 +1103,7 @@ def delete_action_item(
     if action_item.get('is_locked', False):
         raise HTTPException(status_code=402, detail="A paid plan is required to access this action item.")
 
+    vector_db.delete_action_item_vector(uid, action_item_id)
     action_items_db.delete_action_item(uid, action_item_id)
     sync_action_item_reminder(user_id=uid, action_item_id=action_item_id, description='', completed=True, due_at=None)
     return {"success": True}
@@ -3040,6 +3041,9 @@ def delete_conversation_endpoint(
                 delete_conversation_screen_frames(uid, conversation_id)
 
             cancel_unsourced_reminders(uid, conversation_id)
+            # A retry can recover the tombstoned parent only while its raw row still exists.
+            vector_db.delete_vector(uid, conversation_id)
+            vector_db.delete_transcript_chunk_vectors(uid, conversation_id, raise_on_failure=True)
             # Decide the last source only after audio succeeds. Keep the same gate until the
             # parent and its joined sources are gone, so two overlapping cascades serialize here.
             try:
@@ -3076,8 +3080,6 @@ def delete_conversation_endpoint(
         LegalHoldAuthorityUnavailable,
     ) as error:
         raise account_gate_busy_http_exception() from error
-    vector_db.delete_vector(uid, conversation_id)
-    vector_db.delete_transcript_chunk_vectors(uid, conversation_id)
     if cascade:
         wider_delete.finish_developer_history(uid, conversation_id, background_tasks)
     else:

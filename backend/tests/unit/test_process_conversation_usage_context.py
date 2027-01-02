@@ -1532,6 +1532,16 @@ def _unchanged_digest():
     return process_conversation.derived_effects_transcript_digest([])
 
 
+def test_successful_reprocess_refreshes_search_once(monkeypatch):
+    completed = _run_explicit_selection_flow(monkeypatch, _successful_selected_app, [])
+    vectors = [
+        call.args[2:]
+        for call in process_conversation.submit_with_context.call_args_list
+        if call.args[1] is process_conversation.save_structured_vector
+    ]
+    assert vectors == [('uid', completed)]
+
+
 def test_template_only_reprocess_keeps_memories_tasks_and_goals(monkeypatch):
     """summary-v2 F4: another template on an unchanged transcript re-derives nothing."""
     update_calls: list = []
@@ -1573,6 +1583,10 @@ def test_failed_selected_app_never_runs_reprocess_derived_effects(monkeypatch):
     with pytest.raises(HTTPException):
         _run_explicit_selection_flow(monkeypatch, _failing_trigger_apps, update_calls)
 
+    assert all(
+        call.args[1] is not process_conversation.save_structured_vector
+        for call in process_conversation.submit_with_context.call_args_list
+    )
     process_conversation._extract_memories.assert_not_called()
     process_conversation._save_action_items.assert_not_called()
     assert _goal_submissions() == []

@@ -5,7 +5,7 @@ from types import ModuleType
 
 import pytest
 
-from fastapi import BackgroundTasks
+from fastapi import BackgroundTasks, HTTPException
 
 from routers import conversations as conversations_router
 
@@ -13,8 +13,9 @@ UID = 'uid-delete-reminders'
 DUE = datetime(2026, 9, 20, 15, tzinfo=timezone.utc)
 
 
-def _delete_with_tasks(monkeypatch, tasks, vector_batch_fn=None, source_lookup=None, cascade=True):
-    cancelled = []
+def _delete_with_tasks(monkeypatch, tasks, vector_batch_fn=None, source_lookup=None, cascade=True, cancelled=None):
+    if cancelled is None:
+        cancelled = []
     monkeypatch.setattr(
         conversations_router.conversations_db, 'get_conversation_raw_snapshot', source_lookup or (lambda *a, **kw: {})
     )
@@ -94,13 +95,15 @@ def test_cascade_delete_cancels_reminders_even_if_vector_delete_raises(monkeypat
     def _exploding_delete_vectors(uid, ids):
         raise RuntimeError("Pinecone unavailable")
 
-    cancelled, _vectors = _delete_with_tasks(
-        monkeypatch,
-        [
-            {'id': 'due-open', 'due_at': DUE, 'completed': False},
-        ],
-        vector_batch_fn=_exploding_delete_vectors,
-    )
+    cancelled = []
+    with pytest.raises(HTTPException) as failure:
+        _delete_with_tasks(
+            monkeypatch,
+            [{'id': 'due-open', 'due_at': DUE, 'completed': False}],
+            vector_batch_fn=_exploding_delete_vectors,
+            cancelled=cancelled,
+        )
+    assert failure.value.status_code == 503
     assert cancelled == [
         {'user_id': UID, 'action_item_id': 'due-open', 'description': '', 'completed': True, 'due_at': None}
     ]

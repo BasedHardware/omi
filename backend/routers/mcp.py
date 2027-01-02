@@ -931,6 +931,7 @@ def search_conversations(
     timezone: Optional[str] = None,
     uid: str = Depends(get_uid_with_mcp_conversations_read),
 ):
+    limit = max(1, min(limit, 100))
     logger.info(f"search_conversations {uid} query={sanitize_pii(query)} limit={limit}")
 
     try:

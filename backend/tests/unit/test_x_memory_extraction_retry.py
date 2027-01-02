@@ -49,6 +49,44 @@ def pending_sync(monkeypatch):
     return post, integration_updates
 
 
+def test_disconnect_keeps_integration_until_vectors_are_deleted(monkeypatch):
+    delete = Mock(side_effect=[TimeoutError(), None])
+    clear, unregister = Mock(), Mock()
+    monkeypatch.setattr(x_connector, 'delete_x_post_vectors', delete)
+    monkeypatch.setattr(x_connector.users_db, 'set_integration', clear)
+    monkeypatch.setattr(x_connector, '_unregister_user', unregister)
+
+    with pytest.raises(TimeoutError):
+        x_connector.disconnect('uid-1')
+    delete.assert_called_once_with('uid-1')
+    clear.assert_not_called()
+    unregister.assert_not_called()
+
+    x_connector.disconnect('uid-1')
+    assert delete.call_count == 2
+    clear.assert_called_once_with(
+        'uid-1', x_connector.INTEGRATION_KEY, {'connected': False, 'access_token': '', 'refresh_token': ''}
+    )
+    unregister.assert_called_once_with('uid-1')
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize('recovers', [False, True])
+async def test_only_the_failed_x_chunk_retries_once(monkeypatch, pending_sync, caplog, recovers):
+    post, _ = pending_sync
+    posts = [dict(post, id=str(i)) for i in range(101)]
+    index = Mock(side_effect=[TimeoutError(), 100 if recovers else TimeoutError(), 1])
+    monkeypatch.setattr(x_connector.x_posts_db, 'get_pending_memory_extraction_posts', lambda *a: posts)
+    monkeypatch.setattr(x_connector, 'upsert_x_post_vectors_batch', index)
+    monkeypatch.setattr(x_connector, '_extract_and_index', lambda *a: 0)
+    await x_connector.sync_x_for_user('uid-1')
+
+    first, retry, last = index.call_args_list
+    assert first == retry and len(first.args[1]) == 100
+    assert [item['post_id'] for item in last.args[1]] == ['100']
+    assert caplog.text.count('failed to index x_posts chunk') == (0 if recovers else 1)
+
+
 @pytest.mark.anyio
 async def test_sync_retries_pending_raw_posts_when_a_prior_canonical_write_failed(monkeypatch, pending_sync):
     """Raw dedupe cannot hide a source whose prior memory write failed."""
