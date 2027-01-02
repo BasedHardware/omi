@@ -611,6 +611,20 @@ that cannot be compared with the chunk because its bounds or the capture clock a
 usable, and `invalid_binding` a broken merge chain. Ordinary sends wait for another check.
 For a final try, `send_blocked` also includes a definitive policy or binding refusal.
 The worker drops any reply immediately. `unavailable` is a check that could not be read.
+`omi_session_vendor_deletion_unavailable_total{stage,reason}` counts that same subset once.
+The shared 350 ms deadline can expire during connection acquisition
+(`postgres_wait`), SQL execution (`postgres_query_timeout`) or a document read
+(`firestore_timeout`). The phase tells where time ran out. Earlier stages may
+have spent most of it. Connection retries can also exhaust the budget during
+a Firestore read. An earlier downstream deadline is `upstream_deadline`.
+Caller cancellation or expiry is `other`. A final try has a separate two-second
+policy check. Expiry of that check is also `other`.
+
+Before expiry, `conflict` covers an aborted RPC, serialization failure or deadlock.
+`permission` covers authorization or authentication errors. `network` requires
+a typed network or DNS error. A gRPC `Unavailable` can also mean a service outage,
+so it gets `unavailable` even if the transport caused it. Unclassified document
+errors use `firestore_error`. Other cases including missing bindings use `other`.
 
 Use **max** across workerd replicas for the database-wide gauges under
 `omi_go_batch_route_`. Compare `pending` plus `reserved` with arrival and
