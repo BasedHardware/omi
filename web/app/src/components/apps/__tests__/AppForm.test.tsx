@@ -74,6 +74,44 @@ describe('AppForm screenshots', () => {
   });
 });
 
+describe('AppForm price', () => {
+  const paidApp = {
+    ...app,
+    is_paid: true,
+    price: 5,
+    payment_plan: 'monthly_recurring',
+  } as unknown as App;
+
+  async function save(edited: App, toggle: boolean) {
+    api.updateApp.mockClear();
+    api.getPaymentPlans.mockResolvedValueOnce([
+      { id: 'monthly_recurring', title: 'Monthly Recurring' },
+    ] as never);
+    render(<AppForm mode="edit" app={edited} />);
+    const label = await screen.findByText('Paid App');
+    if (toggle) {
+      fireEvent.click(within(label.parentElement!.parentElement!).getByRole('button'));
+    }
+    fireEvent.click(screen.getByRole('button', { name: 'Save Changes' }));
+    await waitFor(() => expect(api.updateApp).toHaveBeenCalled());
+    return api.updateApp.mock.calls[0][1];
+  }
+
+  it('makes a paid app free when the switch is turned off', async () => {
+    const edit = await save(paidApp, true);
+    expect(edit).toHaveProperty('is_paid', false);
+    expect(edit).not.toHaveProperty('price');
+  });
+
+  it('keeps the price of an app that stays paid', async () => {
+    expect(await save(paidApp, false)).toMatchObject({
+      is_paid: true,
+      price: 5,
+      payment_plan: 'monthly_recurring',
+    });
+  });
+});
+
 describe('AppForm persona prompt', () => {
   const persona = {
     ...app,

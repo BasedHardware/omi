@@ -501,8 +501,10 @@ export function AppForm({ mode, app }: AppFormProps) {
       if ((hasExternalIntegration || hasProactiveNotification) && sourceCodeUrl.trim()) {
         data.source_code_url = sourceCodeUrl.trim();
       }
+      if (isPaid || app?.is_paid) {
+        data.is_paid = isPaid;
+      }
       if (isPaid) {
-        data.is_paid = true;
         data.price = parseFloat(price);
         data.payment_plan = paymentPlan;
       }
