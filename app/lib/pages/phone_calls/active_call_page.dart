@@ -188,7 +188,7 @@ class _CallInfoHeader extends StatelessWidget {
             radius: 40,
             backgroundColor: OmiColors.surface3,
             child: Text(
-              contactName != null && contactName!.isNotEmpty ? contactName![0].toUpperCase() : '#',
+              contactName != null && contactName!.isNotEmpty ? contactName!.characters.first.toUpperCase() : '#',
               style: OmiType.title1.copyWith(fontWeight: FontWeight.w400),
             ),
           ),

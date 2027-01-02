@@ -404,7 +404,7 @@ class _ShareToContactsBottomSheetState extends State<ShareToContactsBottomSheet>
         child: contact.isSelected
             ? Icon(Icons.check, color: OmiColors.onAccent, size: 20)
             : Text(
-                contact.displayName.isNotEmpty ? contact.displayName[0].toUpperCase() : '?',
+                contact.displayName.isNotEmpty ? contact.displayName.characters.first.toUpperCase() : '?',
                 style: OmiType.headline,
               ),
       ),

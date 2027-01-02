@@ -21,6 +21,12 @@ void main() {
       expect(find.text('A'), findsOneWidget);
     });
 
+    testWidgets('renders a whole emoji when the username starts with one', (tester) async {
+      await tester.pumpWidget(_wrap(const ReviewAvatar(seed: 'uid_1', username: '👩‍🚀 Jane')));
+      expect(tester.takeException(), isNull);
+      expect(find.text('👩‍🚀'), findsOneWidget);
+    });
+
     testWidgets('makes no network calls (no Image widget in the tree)', (tester) async {
       // Regression: avatars previously came from a third-party service that, when
       // unreachable, hung forever and left a blank circle. The local avatar must

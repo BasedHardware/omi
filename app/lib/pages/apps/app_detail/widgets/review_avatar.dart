@@ -37,7 +37,7 @@ class ReviewAvatar extends StatelessWidget {
     Color(0xFFFDCB6E), // omi-ux-allow: color-literal -- avatar palette
   ];
 
-  String get _initial => username.isNotEmpty ? username[0].toUpperCase() : 'A';
+  String get _initial => username.isNotEmpty ? username.characters.first.toUpperCase() : 'A';
 
   // Deterministic FNV-1a hash. Dart's String.hashCode is seeded per run
   // (hash-flood mitigation), so the same reviewer could otherwise get a
