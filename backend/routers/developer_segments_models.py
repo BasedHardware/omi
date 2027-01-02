@@ -3,6 +3,7 @@
 from datetime import datetime
 from typing import Any, Callable, List, Literal, Optional
 from pydantic import AliasChoices, BaseModel, ConfigDict, Field, PrivateAttr, field_validator, model_validator
+from database.conversation_sources import names_a_document
 from models.calendar_context import DevCalendarMeetingContext
 from models.conversation_enums import ConversationSource
 from models.geolocation import GeolocationInput
@@ -152,6 +153,17 @@ class CreateConversationFromTranscriptRequest(developer_segments.ContinuationFie
         # The raw session ID is also a single Firestore document ID for deletion checks.
         if '/' in value:
             raise ValueError('client_session_id cannot contain /')
+        # Firestore reserves these, so the same check answered 500.
+        if not names_a_document(value):
+            raise ValueError('client_session_id cannot be "." or "..", or start and end with "__"')
+        return value
+
+    @field_validator('folder_id')
+    @classmethod
+    def folder_id_can_name_a_folder(cls, value: Optional[str]) -> Optional[str]:
+        # Firestore refuses to look up any other id, which answered 500. No folder has one.
+        if value is not None and not names_a_document(value):
+            raise ValueError('folder_id does not match any of your folders. Use an ID from GET /v1/dev/user/folders.')
         return value
 
     @field_validator('started_at', 'finished_at')
