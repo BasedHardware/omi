@@ -19,7 +19,7 @@ abstract final class CustodyShadow {
   /// Operational kill switch. True stops the shadow columns and pendant ranges from being written;
   /// false or absent keeps them on; unreadable keeps the last answer, which the store remembers.
   static const killSwitchFlag = 'mobile-custody-shadow-off';
-  static const _lastDayKey = 'wal_custody_shadow_utc_day';
+  static const lastDayKey = 'wal_custody_shadow_utc_day';
 
   static Future<void> run(
     CustodyShadowPass pass, {
@@ -30,7 +30,7 @@ abstract final class CustodyShadow {
   }) async {
     try {
       final prefs = SharedPreferencesUtil();
-      final session = prefs.accountSession, identity = AnalyticsManager.identityEpoch;
+      final uid = prefs.uid, session = prefs.accountSession, identity = AnalyticsManager.identityEpoch;
       bool? killed;
       try {
         killed = await (readFlag ??
@@ -40,26 +40,23 @@ abstract final class CustodyShadow {
         // Unresolved: the store keeps its last answer.
       }
       final resumed = foreground ?? () => WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed;
-      var report = await pass(on: killed == null ? null : !killed, read: resumed(), takeCounts: false);
-      // History is read only in the foreground. What is left waits for the next launch.
-      while (report != null && report.remaining > 0 && resumed()) {
-        final before = report.remaining;
-        report = await pass(on: null, read: true, takeCounts: false);
-        if (report == null || report.remaining >= before) break; // switched off, or no progress
-      }
-      if (killed == true || report == null) return;
+      // One history pass per foreground launch. Taking counts below reads no unseen rows.
+      final passResult = await pass(on: killed == null ? null : !killed, read: resumed(), takeCounts: false);
+      if (killed == true || passResult == null || uid.isEmpty) return;
 
       final day = now().millisecondsSinceEpoch ~/ Duration.millisecondsPerDay;
       // One account's totals never go out under another's identity.
-      bool sameAccount() => session == prefs.accountSession && identity == AnalyticsManager.identityEpoch;
+      bool sameAccount() =>
+          uid == prefs.uid && session == prefs.accountSession && identity == AnalyticsManager.identityEpoch;
       if (!sameAccount() ||
           !AnalyticsManager.trackingEnabled ||
           !prefs.getBool('product_analytics_enabled', defaultValue: true) ||
-          prefs.getInt(_lastDayKey) >= day ||
-          !await prefs.saveInt(_lastDayKey, day)) {
+          prefs.getInt(lastDayKey) >= day ||
+          !await prefs.saveInt(lastDayKey, day)) {
         return;
       }
-      report = await pass(on: null, read: false, takeCounts: true);
+      if (!sameAccount()) return;
+      final report = await pass(on: null, read: false, takeCounts: true);
       if (report == null || !sameAccount()) return;
       DebugLogManager.logEvent('wal_custody_shadow', {
         'checked': report.checked,

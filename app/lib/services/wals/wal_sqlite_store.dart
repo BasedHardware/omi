@@ -114,11 +114,14 @@ class WalSqliteStore {
   /// [create] false fails instead of creating an empty store: a writer must
   /// never commit into a store nobody imported.
   static WalSqliteStore open(String path, {bool create = true}) {
+    // A writable connection can checkpoint a newer build's WAL even on close after rejection.
+    // omi-perf-allow: sync-file-io -- runs on the wal_sqlite worker isolate.
+    if (File(path).existsSync()) openReader(path).dispose();
     final db = sqlite3.open(path, mode: create ? OpenMode.readWriteCreate : OpenMode.readWrite);
     try {
       // First: every later statement, even switching to WAL, waits for another engine's transaction.
       db.execute('PRAGMA busy_timeout=5000');
-      _rejectNewerSchema(db);
+      _checkSchema(db);
       db.execute('PRAGMA journal_mode=WAL');
       db.execute('PRAGMA synchronous=FULL');
       db.execute('PRAGMA foreign_keys=ON');
@@ -176,11 +179,11 @@ class WalSqliteStore {
   }
 
   /// Runs before any statement that can write, `journal_mode` included.
-  static void _rejectNewerSchema(Database db) {
+  static void _checkSchema(Database db) {
     final found = _storedVersion(db);
-    if (found == null) return;
-    final version = int.tryParse(found);
-    if (version == null || version > schemaVersion) throw WalSqliteNewerSchema(found);
+    if (found == '1' || found == '$schemaVersion') return;
+    if (found == null && db.select('SELECT 1 FROM sqlite_master LIMIT 1').isEmpty) return;
+    throw WalSqliteNewerSchema(found ?? 'missing');
   }
 
   /// v1 to v2 in one transaction: a crash leaves v1 whole and the next open starts again. No row is
@@ -240,7 +243,7 @@ class WalSqliteStore {
     final db = sqlite3.open(path, mode: OpenMode.readOnly);
     try {
       db.execute('PRAGMA busy_timeout=5000');
-      _rejectNewerSchema(db);
+      _checkSchema(db);
     } catch (_) {
       db.dispose();
       rethrow;
@@ -980,10 +983,16 @@ class WalSqliteStore {
       ];
 
   /// Imports a checkpoint read from the JSON file unless a newer row exists.
-  void importCustodyCheckpoint(String deviceId, int version, Map<String, dynamic> payload, {int? nowMs}) => _db.execute(
-      'INSERT OR IGNORE INTO pendant_custody_checkpoints(device_id, version, payload_json, updated_at) '
-      'VALUES(?,?,?,?)',
-      [deviceId, version, jsonEncode(payload), nowMs ?? DateTime.now().millisecondsSinceEpoch]);
+  void importCustodyCheckpoint(String deviceId, int version, Map<String, dynamic> payload, {int? nowMs}) {
+    final now = nowMs ?? DateTime.now().millisecondsSinceEpoch;
+    _db.execute(
+        'INSERT OR IGNORE INTO pendant_custody_checkpoints(device_id, version, payload_json, updated_at) '
+        'VALUES(?,?,?,?)',
+        [deviceId, version, jsonEncode(payload), now]);
+    if (_db.updatedRows != 0 && custodyShadowOn) {
+      _putPendantRanges(deviceId, pendantRangesFromCheckpoint(payload, now: now ~/ 1000));
+    }
+  }
 
   Map<String, dynamic>? custodyCheckpoint(String deviceId) {
     final rows = _db.select('SELECT payload_json FROM pendant_custody_checkpoints WHERE device_id=?', [deviceId]);
@@ -1003,7 +1012,8 @@ class WalSqliteStore {
   // Custody shadow (SCA-9544 Stage 1). Nothing outside this section reads what it stores.
 
   static const _shadowOffKey = 'custody_shadow_off';
-  static const _shadowCountsKey = 'custody_shadow_counts';
+  // Never read the old unscoped totals, even when only one account remains.
+  static String _shadowCountsKey(String owner) => 'custody_shadow_counts:$owner';
   static const _nextIdKey = 'custody_next_id';
   static const _unreadable = 'unreadable';
 
@@ -1058,8 +1068,8 @@ class WalSqliteStore {
         shadow.save();
       }
       final remaining = _db.select('SELECT COUNT(*) n FROM wals WHERE custody_state IS NULL').single['n'] as int;
-      final counts = _shadowCounts();
-      if (takeCounts && counts.isNotEmpty) _setMeta(_shadowCountsKey, '{}');
+      final counts = owner == null || owner.isEmpty ? <String, int>{} : _shadowCounts(owner);
+      if (takeCounts && owner != null && counts.isNotEmpty) _setMeta(_shadowCountsKey(owner), '{}');
       return (
         remaining: remaining,
         checked: counts['checked'] ?? 0,
@@ -1096,9 +1106,9 @@ class WalSqliteStore {
     });
   }
 
-  Map<String, int> _shadowCounts() {
+  Map<String, int> _shadowCounts(String owner) {
     try {
-      return (jsonDecode(meta(_shadowCountsKey) ?? '{}') as Map<String, dynamic>).cast<String, int>();
+      return (jsonDecode(meta(_shadowCountsKey(owner)) ?? '{}') as Map<String, dynamic>).cast<String, int>();
     } catch (_) {
       return {};
     }
@@ -1115,7 +1125,7 @@ class _CustodyShadow {
   final WalSqliteStore _store;
   final bool on;
   final int _now;
-  final _counts = <String, int>{};
+  final _counts = <String, Map<String, int>>{};
   int? _nextId;
 
   static const unwritten = <Object?>[null, null, null, null, null, null, null, null, null, null];
@@ -1142,12 +1152,15 @@ class _CustodyShadow {
     try {
       final prior = kept == null ? null : decode(kept);
       final step = shadowCustodyStep(prior, before, after, now: _now);
-      if (prior != null) {
-        _count('checked');
+      final owner = after['owner_uid'];
+      if (prior != null && owner is String && owner.isNotEmpty && (before == null || before['owner_uid'] == owner)) {
+        final counts = _counts.putIfAbsent(owner, () => {});
+        void count(String key) => counts.update(key, (n) => n + 1, ifAbsent: () => 1);
+        count('checked');
         if (!step.agreed) {
-          _count('mismatched');
-          _count('${prior.state.name}>${step.row.state.name}');
-          if (step.row.state == CustodyState.reclaimed) _count('unsafe');
+          count('mismatched');
+          count('${prior.state.name}>${step.row.state.name}');
+          if (step.row.state == CustodyState.reclaimed) count('unsafe');
         }
       }
       final row = step.row;
@@ -1177,16 +1190,15 @@ class _CustodyShadow {
     return next;
   }
 
-  void _count(String key) => _counts.update(key, (n) => n + 1, ifAbsent: () => 1);
-
   /// Call once, last, inside the same transaction.
   void save() {
     try {
       if (_nextId case final next?) _store._setMeta(WalSqliteStore._nextIdKey, '$next');
-      if (_counts.isEmpty) return;
-      final total = _store._shadowCounts();
-      _counts.forEach((key, n) => total.update(key, (sum) => sum + n, ifAbsent: () => n));
-      _store._setMeta(WalSqliteStore._shadowCountsKey, jsonEncode(total));
+      _counts.forEach((owner, counts) {
+        final total = _store._shadowCounts(owner);
+        counts.forEach((key, n) => total.update(key, (sum) => sum + n, ifAbsent: () => n));
+        _store._setMeta(WalSqliteStore._shadowCountsKey(owner), jsonEncode(total));
+      });
     } catch (_) {
       // Lost counts. If SQLite itself gave up on the transaction, its COMMIT still fails.
     }

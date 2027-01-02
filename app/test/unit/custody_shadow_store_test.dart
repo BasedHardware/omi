@@ -3,8 +3,11 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
+import 'package:omi/services/devices/connectors/device_connection.dart' show RingInfo;
+import 'package:omi/services/devices/ring_protocol.dart' show RingProtocol;
 import 'package:omi/services/wals/custody_shadow.dart';
 import 'package:omi/services/wals/custody_state_machine.dart';
+import 'package:omi/services/wals/pendant_ring_custody.dart';
 import 'package:omi/services/wals/wal.dart';
 import 'package:omi/services/wals/wal_sqlite_index.dart';
 import 'package:omi/services/wals/wal_sqlite_store.dart';
@@ -150,8 +153,8 @@ void main() {
       }
     });
 
-    test('an unknown newer schema is refused before any write, by writers and readers', () {
-      for (final version in ['3', 'three']) {
+    test('an unsupported schema is refused before any write, by writers and readers', () {
+      for (final version in ['0', '-1', '01', '3', 'three']) {
         priorFixture(version: version);
         final before = _dump(path), bytes = File(path).readAsBytesSync();
         expect(() => WalSqliteStore.open(path), throwsA(isA<WalSqliteNewerSchema>()));
@@ -161,6 +164,51 @@ void main() {
         expect(_dump(path), before);
         File(path).deleteSync();
       }
+    });
+
+    test('a newer version in an uncheckpointed WAL leaves both files byte-for-byte intact', () {
+      final source = '$path.source';
+      final prior = _PriorBuild(source);
+      prior.db.execute('PRAGMA wal_checkpoint(TRUNCATE)');
+      prior.db.execute("UPDATE meta SET value='3' WHERE key='schema_version'");
+      // Model a crash with no open connection to keep a writable probe from checkpointing on close.
+      final db = File(source).copySync(path);
+      final wal = File('$source-wal').copySync('$path-wal');
+      prior.db.dispose();
+      final bytes = db.readAsBytesSync(), pending = wal.readAsBytesSync();
+      expect(pending, isNotEmpty);
+      expect(
+          () => WalSqliteStore.open(path), throwsA(isA<WalSqliteNewerSchema>().having((e) => e.found, 'version', '3')));
+      expect(db.readAsBytesSync(), bytes);
+      expect(wal.readAsBytesSync(), pending);
+    });
+
+    test('only an empty database can start without a stored version', () {
+      final db = sqlite3.open(path);
+      db.execute('CREATE TABLE meta(key TEXT PRIMARY KEY, value TEXT NOT NULL)');
+      db.dispose();
+      final bytes = File(path).readAsBytesSync();
+      expect(() => WalSqliteStore.open(path), throwsA(isA<WalSqliteNewerSchema>()));
+      expect(File(path).readAsBytesSync(), bytes);
+      File(path).writeAsBytesSync([]);
+      use((store) => expect(store.meta('schema_version'), '2'));
+    });
+
+    test('checkpoint loads propagate unknown SQLite authority and the queue can retry', () async {
+      final custody =
+          PendantCustodyStore(directoryProvider: () async => Directory('${dir.path}/$pendantCustodyDirectoryName'));
+      await custody.saveJson('d', RingCustodyCheckpoint(deviceId: 'd', ringId: 7).toJson());
+      priorFixture(version: '3');
+      final ring = PendantRingCustody(store: custody);
+      final info =
+          RingInfo(readSeq: 0, writeSeq: 9, capacityPackets: 100, droppedPackets: 0, packetSize: 444, ringId: 7);
+      await expectLater(ring.beginConnection('d', 1, info, effectiveCaps: RingProtocol.capRingId),
+          throwsA(isA<WalSqliteNewerSchema>()));
+      expect(ring.hasConnection('d', 1), isFalse);
+      File(path).writeAsStringSync('not a database' * 50);
+      await expectLater(custody.load('d'), throwsA(isA<SqliteException>()));
+      File(path).deleteSync();
+      expect((await custody.load('d'))?.ringId, 7);
     });
 
     test('a newer file that is not in WAL mode keeps its journal mode', () {
@@ -277,6 +325,32 @@ void main() {
     });
   });
 
+  test('taking counts is isolated by row owner even for a mixed commit and sign-out', () {
+    use((store) {
+      final a = _row(0, status: WalStatus.synced), b = _row(1, owner: 'owner-b'), unowned = _row(2, owner: null);
+      store.replaceAll([a, b, unowned]);
+      store.applyDelta(changed: [
+        (row: {...a, 'file_path': null, 'audio_reclaimed': true}, original: a),
+        (row: {...b, 'seconds': 61}, original: b),
+        (row: {...unowned, 'seconds': 62}, original: unowned),
+      ]);
+    });
+    use((store) {
+      CustodyShadowReport take(String? owner) =>
+          store.custodyShadowPass(owner: owner, pairedDevices: {}, takeCounts: true);
+      expect(take(null).checked, 0);
+      expect(take('').checked, 0);
+      final other = take('owner-b');
+      expect((other.checked, other.mismatched, other.unsafeReleases), (1, 0, 0));
+      expect(other.pairs, isEmpty);
+      final first = take('owner-a');
+      expect((first.checked, first.mismatched, first.unsafeReleases), (1, 1, 1));
+      expect(first.pairs, {'settledUnproved>reclaimed': 1});
+      expect(take('owner-a').checked, 0);
+      expect(take('owner-b').checked, 0);
+    });
+  });
+
   test('every state has its own telemetry name', () {
     String snake(String name) => name.replaceAllMapped(RegExp('[A-Z]'), (m) => '_${m[0]!.toLowerCase()}');
     expect([for (final v in WalCustodyShadowDailyTopMismatchFrom.values) v.wireName],
@@ -314,6 +388,22 @@ void main() {
       expect(report.remaining, 0);
       expect(report.backlog.unprojectedRows, 1);
       expect(report.backlog.headlineSeconds(secondsPerRecord: 1), isNull);
+    });
+  });
+
+  test('only a successful checkpoint import projects ranges, respecting the kill switch', () {
+    use((store) {
+      final payload = {'device_id': 'd', 'ring_id': 1, 'reported_read_seq': 0, 'reported_write_seq': 9};
+      store.importCustodyCheckpoint('d', 1, payload, nowMs: 5000000);
+      final ranges = store.pendantRanges();
+      expect(ranges.single.seqEnd, 9);
+      expect(ranges.single.observedAt, 5000);
+      store.importCustodyCheckpoint('d', 1, {...payload, 'reported_write_seq': 99});
+      expect(store.pendantRanges(), ranges);
+      store.deleteCustodyCheckpoint('d');
+      store.setCustodyShadow(on: false);
+      store.importCustodyCheckpoint('d', 1, payload);
+      expect(store.pendantRanges(), isEmpty);
     });
   });
 

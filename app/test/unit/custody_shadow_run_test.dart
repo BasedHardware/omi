@@ -22,7 +22,7 @@ void main() {
   late List<RegisteredEvent> events;
 
   setUp(() async {
-    SharedPreferences.setMockInitialValues({});
+    SharedPreferences.setMockInitialValues({'uid': 'owner-a'});
     await SharedPreferencesUtil.init();
     passes = [];
     events = [];
@@ -40,9 +40,10 @@ void main() {
         now: () => DateTime.fromMillisecondsSinceEpoch(day * Duration.millisecondsPerDay, isUtc: true),
       );
 
-  test('reads history to the end, then reports once a day', () async {
-    await run([_report(900), _report(400), _report(0)], flag: false);
-    expect(passes.map((p) => p.take), [false, false, false, true]);
+  test('one foreground pass per launch even with more history, and one report per day', () async {
+    await run([_report(39500)], flag: false);
+    expect(passes.map((p) => p.read), [true, false]);
+    expect(passes.map((p) => p.take), [false, true]);
     expect(passes.first.on, isTrue);
     expect(events.single.properties, containsPair('checked_count', 4));
     expect(events.single.properties.containsKey('pendant_unread_records'), isFalse, reason: 'unknown is absent, not 0');
@@ -53,13 +54,17 @@ void main() {
     expect(events, hasLength(2));
   });
 
-  test('a background launch reads no more history, and a pass without progress ends', () async {
+  test('a background launch reads no history', () async {
     await run([_report(900)], foreground: false);
     expect(passes.where((p) => !p.take), hasLength(1));
     expect(passes.where((p) => p.read), isEmpty);
-    passes.clear();
-    await run([_report(900)]);
-    expect(passes.where((p) => !p.take), hasLength(2));
+  });
+
+  test('signed out, no account counts are taken or sent', () async {
+    SharedPreferencesUtil().uid = '';
+    await run([_report(0)]);
+    expect(passes.single.take, isFalse);
+    expect(events, isEmpty);
   });
 
   test('the kill switch is stored and reports nothing; an unreadable one changes nothing', () async {
@@ -69,6 +74,17 @@ void main() {
     passes.clear();
     await run([_report(0)], flag: Exception('offline'));
     expect(passes.first.on, isNull);
+  });
+
+  test('the per-phone daily limit prevents taking counts for a second account', () async {
+    await run([_report(0)]);
+    SharedPreferencesUtil().uid = 'owner-b';
+    passes.clear();
+    await run([_report(0)]);
+    expect(passes.single.take, isFalse);
+    expect(events, hasLength(1));
+    await run([_report(0)], day: 20001);
+    expect(events, hasLength(2));
   });
 
   test('an account change during the run sends nothing', () async {
