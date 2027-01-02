@@ -44,7 +44,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Dict, Iterable, Optional, Set
 
-RUN_BY_PYTEST_PREFIXES = ('tests/', 'scripts/jobstore_operator/tests/')
+RUN_BY_PYTEST_PREFIXES = ('tests/', 'testing/', 'scripts/jobstore_operator/tests/')
 TEST_TREE_PREFIXES = ('tests/', 'testing/', 'scripts/jobstore_operator/tests/')
 # Python source scans: ratchets and inventories that read whole source trees
 # instead of importing what they check (``UTILS_DIR.rglob('*.py')``, an
