@@ -50,9 +50,11 @@ export function GoalDetailSheet({ goal, onClose, onSave }: GoalDetailSheetProps)
   const isBoolean = goal.goal_type === 'boolean';
   const targetValue = Number(target);
   const targetChanged = !isBoolean && targetValue !== goal.target_value;
-  const dirty =
-    title.trim() !== goal.title || targetChanged || unit.trim() !== (goal.unit ?? '');
-  const targetValid = isBoolean || (Number.isFinite(targetValue) && targetValue > 0);
+  const metricChanged = targetChanged || unit.trim() !== (goal.unit ?? '');
+  const dirty = title.trim() !== goal.title || metricChanged;
+  // A goal without a metric reads back a target of 0, which must not block a new title.
+  const targetValid =
+    isBoolean || !metricChanged || (Number.isFinite(targetValue) && targetValue > 0);
   const canSave = dirty && title.trim().length > 0 && targetValid && !saving;
 
   const close = () => {

@@ -140,6 +140,25 @@ describe('GoalDetailSheet', () => {
     expect(screen.getByRole('button', { name: 'Save changes' })).toBeDisabled();
   });
 
+  it('renames a goal that has no target', async () => {
+    const { onSave, user } = setup({ goal_type: 'scale', target_value: 0, unit: null });
+    const title = await screen.findByLabelText('Title');
+
+    await user.clear(title);
+    await user.type(title, 'Read more books');
+    await user.click(screen.getByRole('button', { name: 'Save changes' }));
+
+    expect(onSave).toHaveBeenCalledWith('goal-1', { title: 'Read more books' });
+  });
+
+  it('asks for a target before saving a unit on a goal that has none', async () => {
+    const { user } = setup({ goal_type: 'scale', target_value: 0, unit: null });
+
+    await user.type(await screen.findByLabelText('Unit'), 'books');
+
+    expect(screen.getByRole('button', { name: 'Save changes' })).toBeDisabled();
+  });
+
   it('hides target and unit for a yes/no goal', async () => {
     setup({ goal_type: 'boolean', target_value: 1, max_value: 1, unit: null });
 
