@@ -1,6 +1,7 @@
 package appsstore
 
 import (
+	"slices"
 	"strings"
 
 	"github.com/BasedHardware/omi/backend-go/internal/api/appscatalog"
@@ -78,21 +79,32 @@ func previewApp(tx *docstore.Tx, app map[string]any, uid string) error {
 	if public && !appscatalog.Present(app["has_draft"]) {
 		return nil
 	}
-	tester, err := docstore.Doc(testersCollection, uid)
+	id, _ := app["id"].(string)
+	allowed, err := testerAllowed(tx, uid, id)
 	if err != nil {
 		return err
 	}
-	found, err := tx.Get(tester, &struct{}{})
-	if err != nil {
-		return err
-	}
-	if found {
+	if allowed {
 		return draftApproval(tx, app)
 	}
 	if !public {
 		return appscatalog.ErrAppMissing
 	}
 	return nil
+}
+
+// testerAllowed reports whether testers/{uid}.apps lists this app.
+func testerAllowed(tx *docstore.Tx, uid, appID string) (bool, error) {
+	ref, err := docstore.Doc(testersCollection, uid)
+	if err != nil {
+		return false, err
+	}
+	var fields map[string]any
+	if _, err = tx.Get(ref, &fields); err != nil {
+		return false, err
+	}
+	apps, _ := fields["apps"].([]any)
+	return appID != "" && slices.Contains(apps, any(appID)), nil
 }
 
 func draftApproval(tx *docstore.Tx, app map[string]any) error {

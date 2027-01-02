@@ -32,6 +32,7 @@ class _App:
         self.image = None
         self.capabilities = values.get('capabilities', [])
         self.private = False
+        self.disabled = False
         self.approved = True
         self.uid = None
         self.is_paid = False
@@ -73,7 +74,8 @@ def _loaded_oauth_router() -> Iterator[tuple[ModuleType, ModuleType, ModuleType]
         get_available_app_by_id=lambda app_id, uid, **kwargs: apps_db.get_app_by_id_db(app_id),
         is_user_app_enabled=lambda _uid, _app_id: True,
         get_is_user_paid_app=lambda _app_id, _uid: True,
-        is_tester=lambda _uid: False,
+        can_tester_access_app=lambda _uid, _app_id: False,
+        disabled_app_install_detail=lambda _app, _uid: 'disabled',
         is_app_creator_deletion_blocked=lambda _app: False,
     )
     app_model = _module(

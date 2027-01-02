@@ -101,7 +101,7 @@ def _enable(app, client=None, *, user_paid=False, tester=False):
         )
         stack.enter_context(patch.object(apps_router, 'get_available_app_by_id', lambda _id, _uid, **kw: app))
         stack.enter_context(patch.object(apps_router, 'get_pinned_delivery_client', lambda: client))
-        stack.enter_context(patch.object(apps_router, 'is_tester', lambda _uid: tester))
+        stack.enter_context(patch.object(apps_router, 'can_tester_access_app', lambda _uid, _app: tester))
         stack.enter_context(patch.object(apps_router, 'get_is_user_paid_app', lambda _id, _uid: user_paid))
         stack.enter_context(
             patch.object(
@@ -274,7 +274,7 @@ def test_setup_probe_uses_the_pinned_target():
         )
         stack.enter_context(patch.object(apps_router, 'get_pinned_delivery_client', lambda: _CaptureClient()))
         stack.enter_context(patch.object(apps_router, 'safe_request_targets', _pin))
-        stack.enter_context(patch.object(apps_router, 'is_tester', lambda _uid: False))
+        stack.enter_context(patch.object(apps_router, 'can_tester_access_app', lambda _uid, _app: False))
         stack.enter_context(patch.object(apps_router, 'get_is_user_paid_app', lambda _id, _uid: False))
         stack.enter_context(patch.object(apps_router, 'enable_app', lambda _uid, _id, counted, access, renew: True))
         response = TestClient(fastapi_app).post('/v1/apps/enable', params={'app_id': 'app-1'})
@@ -323,7 +323,7 @@ def test_setup_probe_tries_every_safe_address_before_reporting_unavailable():
         )
         stack.enter_context(patch.object(apps_router, 'get_pinned_delivery_client', lambda: _FlakyClient()))
         stack.enter_context(patch.object(apps_router, 'safe_request_targets', _pin))
-        stack.enter_context(patch.object(apps_router, 'is_tester', lambda _uid: False))
+        stack.enter_context(patch.object(apps_router, 'can_tester_access_app', lambda _uid, _app: False))
         stack.enter_context(patch.object(apps_router, 'get_is_user_paid_app', lambda _id, _uid: False))
         stack.enter_context(patch.object(apps_router, 'enable_app', lambda _uid, _id, counted, access, renew: True))
         response = TestClient(fastapi_app).post('/v1/apps/enable', params={'app_id': 'app-1'})

@@ -152,6 +152,8 @@ from utils.apps import (
     reviews_for_viewer,
     add_tester,
     is_tester,
+    can_tester_access_app,
+    disabled_app_install_detail,
     add_app_access_for_tester,
     remove_app_access_for_tester,
     upsert_app_payment_link,
@@ -2695,6 +2697,11 @@ async def mcp_oauth_callback(code: str, state: str):
     await run_blocking(db_executor, invalidate_approved_apps_cache)
     await run_blocking(db_executor, invalidate_popular_apps_cache)
 
+    if app_data.get('disabled'):
+        app = _safe_app_from_dict(app_data)
+        detail = disabled_app_install_detail(app, uid) if app else 'This app is disabled.'
+        return HTMLResponse(f'<html><body><h1>App disabled</h1><p>{escape(detail)}</p></body></html>', status_code=400)
+
     # Auto-enable the app for the user
     await run_blocking(db_executor, enable_app, uid, app_id, access=requested_access(app_data))
 
@@ -2923,24 +2930,6 @@ def _setup_completed_from_response(res: httpx.Response) -> bool:
     return isinstance(payload, dict) and bool(payload.get('is_setup_completed', False))
 
 
-def _disabled_app_install_detail(app: App, uid: str) -> str:
-    """Explain a blocked install truthfully.
-
-    The previous copy claimed a live connectivity problem and that the developer
-    had been notified. Neither is checked here: `disabled` is a stored flag set
-    up to months earlier, and the notification went out then. Owners chased
-    their own healthy servers looking for a request that is never sent.
-    """
-    when = f' on {app.disabled_at[:10]}' if app.disabled_at else ''
-    if app.uid == uid:
-        cause = f' Last error: {app.disabled_error}.' if app.disabled_error else ''
-        return (
-            f'This app was automatically disabled{when} after its webhook endpoint failed for 72 hours.'
-            f'{cause} Fix the endpoint, then press Re-enable on the app page.'
-        )
-    return f'This app was disabled{when} because its endpoint stopped responding. Its developer has to re-enable it.'
-
-
 @router.post('/v1/apps/enable', response_model=AppMutationResponse)
 async def enable_app_endpoint(app_id: str, request: Request, uid: str = Depends(auth.get_current_user_uid)):
     app = await run_blocking(db_executor, get_available_app_by_id, app_id, uid, fresh=True)
@@ -2950,9 +2939,9 @@ async def enable_app_endpoint(app_id: str, request: Request, uid: str = Depends(
         raise HTTPException(status_code=404, detail='App not found')
     if app.disabled:
         logger.warning('app_install_failure class=disabled')
-        raise HTTPException(status_code=400, detail=_disabled_app_install_detail(app, uid))
+        raise HTTPException(status_code=400, detail=disabled_app_install_detail(app, uid))
     if app.private is not None:
-        if app.private and app.uid != uid and not await run_blocking(db_executor, is_tester, uid):
+        if app.private and app.uid != uid and not await run_blocking(db_executor, can_tester_access_app, uid, app_id):
             logger.warning('app_install_failure class=private_access')
             raise HTTPException(status_code=403, detail='You are not authorized to perform this action')
     # Check payment status
@@ -3063,7 +3052,10 @@ async def enable_app_endpoint(app_id: str, request: Request, uid: str = Depends(
                 )
 
     counted = bool(
-        app.approved and not app.private and app.uid != uid and not await run_blocking(db_executor, is_tester, uid)
+        app.approved
+        and not app.private
+        and app.uid != uid
+        and not await run_blocking(db_executor, can_tester_access_app, uid, app_id)
     )
     access = requested_access(app.model_dump(mode='json'))
     review = request.headers.get('X-App-Access-Review')

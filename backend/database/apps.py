@@ -340,10 +340,15 @@ def search_apps_db(
 
 
 def viewer_projections(apps: list[dict[str, Any]], uid: str) -> list[dict[str, Any]]:
-    preview_all = any(
-        a.get('uid') != uid and (a.get('has_draft') or a.get('private') or not a.get('approved')) for a in apps
-    ) and is_tester_db(uid)
-    return [view for app in apps if (view := resolve_marketplace_app(app, preview_all or app.get('uid') == uid))]
+    restricted = any(
+        a.get('uid') != uid and (a.get('has_draft') or a.get('private') or a.get('approved') is not True) for a in apps
+    )
+    allowed = _tester_allowed_app_ids_db(uid) if uid and restricted else set()
+    return [
+        view
+        for app in apps
+        if (view := resolve_marketplace_app(app, bool(uid and (app.get('uid') == uid or app.get('id') in allowed))))
+    ]
 
 
 # This returns public unapproved apps for a user
@@ -726,12 +731,26 @@ def remove_tester_db(uid: str) -> None:
     app_ref.delete()
 
 
+def _tester_allowed_app_ids_db(uid: str) -> set[str]:
+    if not uid:
+        return set()
+    doc = db.collection(testers_collection).document(uid).get()
+    if not doc.exists:
+        return set()
+    apps = _typed_doc(doc).get('apps')
+    if not isinstance(apps, (list, tuple, set, frozenset)):
+        return set()
+    return {app_id for app_id in apps if isinstance(app_id, str) and app_id}
+
+
 def can_tester_access_app_db(app_id: str, uid: str) -> bool:
-    app_ref = db.collection(testers_collection).document(uid)
-    doc = app_ref.get()
-    if doc.exists:
-        return app_id in _typed_doc(doc).get('apps', [])
-    return False
+    if not app_id or not uid:
+        return False
+    doc = db.collection(testers_collection).document(uid).get()
+    if not doc.exists:
+        return False
+    apps = _typed_doc(doc).get('apps')
+    return isinstance(apps, (list, tuple, set, frozenset)) and app_id in apps
 
 
 def is_tester_db(uid: str) -> bool:

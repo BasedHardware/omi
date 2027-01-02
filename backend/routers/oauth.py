@@ -18,7 +18,12 @@ from utils.http_client import safe_request_target, get_auth_client, get_pinned_d
 from utils.plugin_transport import plugin_transport, replace_query_params
 from utils.request_validation import is_web_url
 from database.redis_db import enable_app
-from utils.apps import is_user_app_enabled, get_is_user_paid_app, is_tester
+from utils.apps import (
+    can_tester_access_app,
+    disabled_app_install_detail,
+    get_is_user_paid_app,
+    is_user_app_enabled,
+)
 from models.app import App as AppModel, ActionType
 from models.app_access import requested_access
 
@@ -211,8 +216,14 @@ async def oauth_token(
 
     # Validate if the user has enabled this app, if not, try to enable it automatically
     if not await run_blocking(db_executor, is_user_app_enabled, uid, app_id):
+        if app.disabled:
+            raise HTTPException(status_code=400, detail=disabled_app_install_detail(app, uid))
         if app.private is not None:
-            if app.private and app.uid != uid and not await run_blocking(db_executor, is_tester, uid):
+            if (
+                app.private
+                and app.uid != uid
+                and not await run_blocking(db_executor, can_tester_access_app, uid, app_id)
+            ):
                 raise HTTPException(
                     status_code=403, detail="This app is private and you are not authorized to enable it."
                 )
@@ -273,7 +284,7 @@ async def oauth_token(
                 app.approved
                 and not app.private
                 and app.uid != uid
-                and not await run_blocking(db_executor, is_tester, uid)
+                and not await run_blocking(db_executor, can_tester_access_app, uid, app_id)
             )
             access = requested_access(app.model_dump(mode='json'))
             await run_blocking(db_executor, enable_app, uid, app_id, counted, access)
