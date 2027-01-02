@@ -19,7 +19,7 @@ from tests.unit.fixtures.strict_firestore_transaction import (
     StrictFirestoreDocument,
     StrictFirestoreSnapshot,
 )
-from tests.unit.test_conversations_v3_review import AT, MemoryQuery, source
+from tests.unit.test_conversations_v3_review import AT, MemoryQuery, free_claim, source
 
 C = '/users/u/conversations/'
 LEASE = '/users/u/conversation_v3_leases/builder'
@@ -421,12 +421,13 @@ def owner(monkeypatch):
     )
     monkeypatch.setattr(service, 'run_blocking', blocking)
     monkeypatch.setattr(leases, 'acquire', lambda *a, promote_llm=False: 'token')
+    monkeypatch.setattr(leases, 'acquire_observed', free_claim(lambda: dict(rows[LEASE])))
     monkeypatch.setattr(leases, 'renew', lambda *a: None)
     monkeypatch.setattr(leases, 'release', lambda *a: None)
     for name, fake in {
         'outline_attempt': lambda *a, **kw: True,
         'save_outline': lambda *a, **kw: None,
-        'adoptable': lambda *a: {},
+        'adoptable': lambda *a, **kw: {},
         'merge_donors_have_tasks': lambda *a, **kw: False,
     }.items():
         monkeypatch.setattr(store, name, fake)

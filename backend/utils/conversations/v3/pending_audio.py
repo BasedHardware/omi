@@ -1,4 +1,4 @@
-"""Experiment ``pending_audio_card``: one "Transcribing…" row on Home for audio that is not a conversation yet.
+"""One "Transcribing…" row on Home for audio that is not a conversation yet.
 
 From the moment a capture's audio reaches the server until its transcript is merged, Home has nothing to
 show for it: the recording row is never listed and the conversation does not exist yet. The batch store
@@ -6,8 +6,7 @@ knows that audio: a unit that is queued, leased or at the vendor has no transcri
 owner's pending units captured in the last ``WINDOW`` and, for a stretch of untranscribed ones, answers one
 unstored row from the moment they are queued: on the first default Home page of the phone app, and for a
 read of that row by id (the app re-reads a processing row by id and drops it on a 404). The row has one id
-per owner, so it is the same row while units land and new ones arrive. Nothing is written. Off, nothing is
-read or served.
+per owner, so it is the same row while units land and new ones arrive. Nothing is written.
 """
 
 from __future__ import annotations
@@ -19,7 +18,6 @@ from time import monotonic
 from typing import Any, Mapping, Optional, Sequence, cast
 from uuid import NAMESPACE_URL, uuid5
 
-from config import reliability_experiments
 from config.home import home_step_projection_enabled
 from database import batch_pipeline_store, conversations_v3_live
 from utils.executors import conversation_list_executor
@@ -27,7 +25,6 @@ from utils.sync.stage import current_stage
 
 logger = logging.getLogger(__name__)
 
-EXPERIMENT = reliability_experiments.PENDING_AUDIO_CARD_FLAG_KEY
 # Audio captured longer ago than this is catch-up, not what the owner just recorded.
 WINDOW = timedelta(hours=2)
 # Units closer than the builder's conversation gap are one stretch of audio.
@@ -50,10 +47,6 @@ PLATFORMS = frozenset({'ios', 'android'})
 # ``merge_pending`` for hours, and a row for it would say "Transcribing…" over nothing.
 _WAITING_STATES = frozenset({'ready', 'leased', 'retry', 'provider_pending', 'provider_running'})
 _BLOCKED_RECOVERY = frozenset({'held', 'failed_held', 'cancelled'})
-
-
-def enabled(uid: str) -> bool:
-    return reliability_experiments.enabled(EXPERIMENT, uid)
 
 
 def card_id(uid: str) -> str:
@@ -242,4 +235,4 @@ def card(
 
 
 def serves(uid: str, platform: Optional[str]) -> bool:
-    return (platform or '').strip().lower() in PLATFORMS and enabled(uid)
+    return (platform or '').strip().lower() in PLATFORMS and bool(uid)

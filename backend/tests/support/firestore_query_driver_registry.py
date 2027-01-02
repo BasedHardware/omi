@@ -551,7 +551,7 @@ _add(
             'client': CLIENT,
         },
         neutrals={
-            'budget': (None, 'Only limits elapsed time and charges the same documents'),
+            'budget': (None, 'Memory reads adjust projection and page limits with the same filters and ordering'),
             'cards': (False, 'Input selection only, same queries for recording references'),
             'search_cards': (False, 'Input selection only, same queries for recording references'),
             'isolate_windows': (False, 'Localize unreadable results after querying the same ranges'),
@@ -2011,12 +2011,19 @@ _add(
 _add(
     DriverEntry(
         'database.conversation_markers.deleted_ids',
-        base={'uid': UID, 'ids': [f'card-{i}' for i in range(12)]},
-        domains={'compact': [False, True]},
+        base={'uid': UID},
+        domains={
+            'compact': [False, True],
+            'ids': [[f'card-{i}' for i in range(size)] for size in (12, 50)],
+        },
         setup=lambda client, combo, trial: client.queue_results(
             [client.snapshot(f'users/{UID}/deleted_conversations/card-1', {'id': 'card-1'})]
         ),
         neutrals={
+            'budget': (
+                ListReadBudget(route='daily_summaries', deadline_monotonic=12.0, clock=lambda: 0.0),
+                'fixed recap budget; ID count selects the single marker probe or bounded history window',
+            ),
             'merged': (None, 'only projects extra fields on the same document IDs'),
             'export_context': (None, 'export timeout and retry accounting only'),
             'reserve': (None, 'composer read allowance and timeout only'),
@@ -2024,7 +2031,6 @@ _add(
             'query_retry_timeout_limit': (None, 'only changes the timeout on a retried ID query'),
             'read_deadline': (None, 'bounds transcript RPCs only'),
             'batch_get': (False, 'point reads need no query index'),
-            'budget': (None, 'timeout and accounting only'),
             'client': (None, 'defaults to the shared Firestore client'),
         },
     )
