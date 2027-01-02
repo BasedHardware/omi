@@ -86,17 +86,39 @@ class NativeBatchDispositionTest {
         assertEquals(NativeBatchUploadState.StartReceipt.Retry, state.receipt(job, 200))
     }
 
-    @Test fun captureConflictSurvivesRestartAndOnlyDelaysThisFile() {
-        val file = JSONObject()
-        val conflict = JSONObject().put("code", "record_capture_conflict")
+    @Test fun everyConflictWaitsADayAcrossRestartAndOnlyDelaysThisFile() {
         val now = 1_800_000_000_000L
-        assertFalse(state.deferConflict(file, 409, JSONObject(), now))
-        assertFalse(state.deferConflict(file, 503, conflict, now))
-        assertTrue(state.deferConflict(file, 409, conflict, now))
+        for (code in listOf(200, 202, 404, 429, 503)) {
+            val file = JSONObject()
+            assertFalse(state.deferConflict(file, code, now))
+            assertFalse(state.deferred(file, now))
+        }
+        val file = JSONObject()
+        assertTrue(state.deferConflict(file, 409, now))
         val restored = JSONObject(file.toString())
+        assertTrue(state.deferred(restored, now))
         assertTrue(state.deferred(restored, now + 86_399_999))
         assertFalse(state.deferred(JSONObject(), now))
-        assertFalse(state.deferred(restored, now + 86_400_000))
+        // One try is due after a day; a second refusal starts another full day.
+        val nextTry = now + 86_400_000
+        assertFalse(state.deferred(restored, nextTry))
+        assertTrue(state.deferConflict(restored, 409, nextTry))
+        assertTrue(state.deferred(restored, nextTry + 86_399_999))
+    }
+
+    @Test fun polledKeepOnDeviceDropsTheJobAndNeverDeletesOrRetries() {
+        for (body in listOf("""{"status":"kept_on_device"}""", """{"status":"failed","reason_code":"keep_on_device"}""")) {
+            val job = JSONObject(body).put("job_id", "job").put("audio_disposition", "stored")
+            assertEquals(NativeBatchUploadState.StartReceipt.KeptOnDevice, state.receipt(job, 200))
+            assertFalse(state.mayDelete(job))
+            val file = state.withJob(JSONObject(), "job", 42)
+            state.keepOnDevice(file)
+            val saved = JSONObject(file.toString())
+            assertEquals("", state.persistedJob(saved))
+            assertTrue(saved.getBoolean("on_device_only"))
+            assertTrue(saved.getBoolean("kept_for_allowance"))
+            assertFalse(saved.getBoolean("captured_on_device_only"))
+        }
     }
 
     @Test fun deadOrGoneDropsBothHandlesButTransientKeepsThem() {

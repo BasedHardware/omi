@@ -62,8 +62,9 @@ internal object NativeBatchUploadState {
     fun finished(body: JSONObject): Boolean =
         body.optString("status") in terminal && completion(body) != StartReceipt.Retry
 
-    fun deferConflict(metadata: JSONObject, code: Int, body: JSONObject, nowMs: Long): Boolean {
-        if (code != 409 || body.optString("code") != "record_capture_conflict") return false
+    /** At most one try a day after any 409. Short-lived ones only wait longer; the file stays on disk. */
+    fun deferConflict(metadata: JSONObject, code: Int, nowMs: Long): Boolean {
+        if (code != 409) return false
         metadata.put("conflict_retry_at_ms", nowMs + 86_400_000L)
         return true
     }
@@ -77,6 +78,12 @@ internal object NativeBatchUploadState {
         if (code != 404 && code != 410 && !(code == 200 && retryable)) return false
         markForRetry(metadata)
         return true
+    }
+
+    /** The server kept nothing. Clears any job handle so the worker never polls or uploads the file again. */
+    fun keepOnDevice(metadata: JSONObject) {
+        markForRetry(metadata)
+        metadata.put("on_device_only", true).put("captured_on_device_only", false).put("kept_for_allowance", true)
     }
 
     fun markForRetry(metadata: JSONObject) {

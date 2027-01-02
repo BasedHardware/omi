@@ -129,19 +129,18 @@ class AndroidBackgroundBatchUploadWorker(context: Context, params: WorkerParamet
                 val response = try { client.newCall(request).execute() } catch (_: Exception) { return false }
                 response.use {
                     if (it.code == 401 || it.code == 403) return false
-                    if (it.code != 202 && it.code != 200 && it.code != 409) return false
-                    val body = try { JSONObject(it.body?.string().orEmpty()) } catch (_: Exception) { return false }
-                    if (!permitted(token)) return false
-                    if (NativeBatchUploadState.deferConflict(metadata, it.code, body, System.currentTimeMillis())) {
-                        AndroidBackgroundBatchJournal.persist(journal, metadata)
+                    if (NativeBatchUploadState.deferConflict(metadata, it.code, System.currentTimeMillis())) {
+                        if (permitted(token)) AndroidBackgroundBatchJournal.persist(journal, metadata)
                         return false
                     }
+                    if (it.code != 202 && it.code != 200) return false
+                    val body = try { JSONObject(it.body?.string().orEmpty()) } catch (_: Exception) { return false }
+                    if (!permitted(token)) return false
                     when (val receipt = NativeBatchUploadState.receipt(body, it.code)) {
                         NativeBatchUploadState.StartReceipt.Proven, NativeBatchUploadState.StartReceipt.Completed ->
                             return AndroidBackgroundBatchJournal.finish(file, journal, metadata, body)
                         NativeBatchUploadState.StartReceipt.KeptOnDevice -> {
-                            metadata.put("on_device_only", true).put("captured_on_device_only", false)
-                                .put("kept_for_allowance", true)
+                            NativeBatchUploadState.keepOnDevice(metadata)
                             AndroidBackgroundBatchJournal.persist(journal, metadata)
                             return true
                         }
@@ -197,6 +196,12 @@ class AndroidBackgroundBatchUploadWorker(context: Context, params: WorkerParamet
                 if (!currentOwner(values, owner, token) ||
                     (jwtExpiryMs(token, owner) ?: 0L) <= System.currentTimeMillis()) return false
                 if (body != null && body.has("job_id") && body.optString("job_id") != jobId) return false
+                if (body != null &&
+                    NativeBatchUploadState.receipt(body, code) == NativeBatchUploadState.StartReceipt.KeptOnDevice) {
+                    NativeBatchUploadState.keepOnDevice(metadata)
+                    AndroidBackgroundBatchJournal.persist(journal, metadata)
+                    return true
+                }
                 if (body != null && NativeBatchUploadState.finished(body)) {
                     if (body.optString("job_id") != jobId) return false
                     return AndroidBackgroundBatchJournal.finish(file, journal, metadata, body)
