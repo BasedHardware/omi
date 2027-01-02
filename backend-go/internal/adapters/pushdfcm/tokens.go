@@ -81,7 +81,6 @@ func (f FirestoreTokens) Remove(ctx context.Context, uid string, refused map[str
 		if _, getErr := tx.Get(user, &profile); getErr != nil {
 			return getErr
 		}
-		var doomed []docstore.Ref
 		for _, row := range rows {
 			if !removable(row, refused, freshSince) {
 				continue
@@ -91,9 +90,6 @@ func (f FirestoreTokens) Remove(ctx context.Context, uid string, refused map[str
 			if refErr != nil {
 				return refErr
 			}
-			doomed = append(doomed, ref)
-		}
-		for _, ref := range doomed {
 			if delErr := tx.Delete(ref); delErr != nil {
 				return delErr
 			}
