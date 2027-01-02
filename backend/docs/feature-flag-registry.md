@@ -2300,6 +2300,9 @@ admission.
 
 | Key | Retired | Reason |
 | --- | --- | --- |
+| `end_checkpoint` | 2027-01-01 | K-069. Keep ordinary Finish and support the legacy server protocol. |
+| `vendor_recognizer_on_opened_app` | 2027-01-01 | K-071. Only use negotiated display fallback on the visible transcript. |
+| `live_words_cascade` | 2027-01-01 | K-071. Prefer local recognition and use stored speech for notes. |
 | `BATCH_PIPELINE_SHADOW_PAID_RECOVERY_PER_HOUR` | 2026-12-30 | K-077. Removed unused upload-shadow paid recovery cap after upload shadow retirement. |
 | `BATCH_PIPELINE_SHADOW_PERCENT` | 2026-12-30 | K-077. Removed real-upload shadow sampling, staging and worker dispatch. |
 | `DEMAND_PROCESSING_LAZY_ENABLED` | 2026-12-30 | K-077. Keep eager effects and remove percentage admission. |

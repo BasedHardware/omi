@@ -11,8 +11,10 @@ with the live words, to write the ended conversation before any stored text has 
 """
 
 import json
-from datetime import datetime, timezone
+import logging
+from datetime import datetime, timedelta, timezone
 
+from google.cloud import firestore
 from google.cloud.firestore_v1 import FieldFilter
 
 from database._client import get_firestore_client
@@ -27,6 +29,10 @@ def _cuts(client, uid):
 
 
 TAIL_FIELD = 'live_tail'
+TAIL_WORDS_FIELD = 'live_tail_words'
+SAME_INSTANT_LIMIT = 5
+KEEP = timedelta(days=1)
+logger = logging.getLogger(__name__)
 
 
 def record(uid, at, *, firestore_client=None) -> str:
@@ -63,6 +69,24 @@ def recent_with_words(uid, since, *, firestore_client=None) -> list[dict]:
     return found
 
 
+def _erase_display_words(row) -> None:
+    row.reference.update({TAIL_FIELD: firestore.DELETE_FIELD, TAIL_WORDS_FIELD: firestore.DELETE_FIELD})
+
+
+def clear_tail(uid, at, *, firestore_client=None) -> None:
+    """Drop only the display draft when stored speech covers a legacy End, including retries."""
+    if not isinstance(at, datetime):
+        return
+    try:
+        client = firestore_client or get_firestore_client()
+        for row in _cuts(client, uid).where(filter=FieldFilter('at', '==', at)).limit(SAME_INSTANT_LIMIT).stream():
+            data = row.to_dict() or {}
+            if TAIL_FIELD in data or TAIL_WORDS_FIELD in data:
+                _erase_display_words(row)
+    except Exception as error:
+        logger.warning('event=v3_live_tail outcome=forget_error exception_type=%s', type(error).__name__)
+
+
 def around(uid, at, *, firestore_client=None) -> tuple[datetime | None, datetime | None]:
     """The last cut at or before ``at`` and the first cut after it (two one-row reads)."""
     client = firestore_client or get_firestore_client()
@@ -80,7 +104,23 @@ def around(uid, at, *, firestore_client=None) -> tuple[datetime | None, datetime
 
 
 def load(uid, since, *, firestore_client=None) -> list[datetime]:
-    """Cuts at or after ``since``, oldest first."""
+    """Cuts at or after ``since``, oldest first. Expire day-old display drafts on these cuts."""
     client = firestore_client or get_firestore_client()
     rows = _cuts(client, uid).where(filter=FieldFilter('at', '>=', since)).order_by('at').limit(READ_LIMIT).stream()
-    return [at for at in ((row.to_dict() or {}).get('at') for row in rows) if isinstance(at, datetime)]
+    # Reuse the live builder's bounded scan. Failure to expire a legacy draft must never hide a cut.
+    before = datetime.now(timezone.utc) - KEEP
+    instants = []
+    for row in rows:
+        data = row.to_dict() or {}
+        at = data.get('at')
+        if not isinstance(at, datetime):
+            continue
+        instants.append(at)
+        if TAIL_FIELD in data or TAIL_WORDS_FIELD in data:
+            try:
+                stored = data.get('created_at') or at
+                if (stored if stored.tzinfo else stored.replace(tzinfo=timezone.utc)) < before:
+                    _erase_display_words(row)
+            except Exception as error:
+                logger.warning('event=v3_live_tail outcome=expire_error exception_type=%s', type(error).__name__)
+    return instants

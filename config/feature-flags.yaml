@@ -1258,6 +1258,9 @@ ignore:
 
 
 retired:
+  - {"key":"end_checkpoint","aliases":[],"kind":"posthog","retired":"2027-01-01","reason":"K-069. Keep ordinary Finish and support the legacy server protocol.","posthog":{"row":"delete"}}
+  - {"key":"vendor_recognizer_on_opened_app","aliases":[],"kind":"posthog","retired":"2027-01-01","reason":"K-071. Only use negotiated display fallback on the visible transcript.","posthog":{"row":"delete"}}
+  - {"key":"live_words_cascade","aliases":[],"kind":"posthog","retired":"2027-01-01","reason":"K-071. Prefer local recognition and use stored speech for notes.","posthog":{"row":"delete"}}
   - {"key":"BATCH_PIPELINE_SHADOW_PAID_RECOVERY_PER_HOUR","aliases":[],"kind":"env","retired":"2026-12-30","reason":"K-077. Removed unused upload-shadow paid recovery cap after upload shadow retirement."}
   - {"key":"BATCH_PIPELINE_SHADOW_PERCENT","aliases":[],"kind":"env","retired":"2026-12-30","reason":"K-077. Removed real-upload shadow sampling, staging and worker dispatch."}
   - {"key":"DEMAND_PROCESSING_LAZY_ENABLED","aliases":[],"kind":"env","retired":"2026-12-30","reason":"K-077. Keep eager effects and remove percentage admission."}

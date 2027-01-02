@@ -13,7 +13,9 @@ No server or app rollout is required to select the existing default behavior.
   A legacy display control message has no effect. A Finish body with `live_tail` still
   qualifies as Finish, but the server ignores that field. Titles and notes use stored speech.
   [Legacy End records](../conversation-lifecycle.md#conversation-ownership-after-end)
-  still accept late transcript segments.
+  still accept late transcript segments. When stored speech covers a legacy End, the builder
+  clears its encrypted display words and count. Its existing bounded cut scan also expires
+  drafts older than one day on the rows it encounters. Neither action removes the End itself.
 
 The old checkpoint wire contract can be removed only after supported clients and pending
 uploads no longer use it. This change leaves raw audio, upload retention and firmware alone.

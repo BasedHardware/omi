@@ -14,6 +14,7 @@ from config.llm_spend import (
 )
 from database import transcript_multipart
 from database import conversations_v3_leases as leases
+from database import conversations_v3_manual_cuts as cuts_db
 from database import conversations_v3_processing as writers
 from database import conversations_v3_backfill_runs as backfill_runs
 from database import conversations_v3_rederive as rederive_store
@@ -1650,6 +1651,7 @@ async def _plan_projection(
             if complete:
                 row[policy.END_WORDS_UNTIL] = None
                 row[policy.END_WORD_TIMES] = None
+                await effect(cuts_db.clear_tail, uid, prior.get(planner.CUT_FIELD))
             ended = window['finished'] and not deferred_lock
             if revoked_native:
                 # The natural window, not the stale summary attempt, now owns scheduling.

@@ -122,6 +122,8 @@ class Account:
             'outline',
             lambda *a: '{"conversations":[{"first_line":1,"title":"A talk","line":"You talked.","kind":"conversation"}]}',
         )
+        self.cleared = []
+        monkeypatch.setattr(cuts_db, 'clear_tail', lambda uid, at: self.cleared.append((uid, at)))
         monkeypatch.setattr(cuts_db, 'load', self._cuts)
         monkeypatch.setattr(cuts_db, 'recent_with_words', self._ends)
 
@@ -232,9 +234,12 @@ async def test_text_landing_in_two_pieces_joins_the_one_conversation_its_end_wro
     assert row['finished_at'] == at(13.215), 'and still ends with its live words until stored speech passes them'
     assert account.claimants() == ({record_id}, (T0, at(1.84)))
 
+    assert account.cleared == []
+
     # Second unit, 17 s later: the rest of the same file. Production wrote a second conversation here.
     account.lands(phone_file(A, B, C))
     await account.builds(24)
+    assert account.cleared == [('u', END)]
     (row,) = account.home()
     assert row['id'] == record_id and offsets(row) == WHOLE
     assert (row['started_at'], row['finished_at']) == (T0, at(13.48))
