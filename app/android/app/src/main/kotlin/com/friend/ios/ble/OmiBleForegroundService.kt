@@ -276,7 +276,7 @@ class OmiBleForegroundService : Service() {
                 incrementReconnectionCount(addr)
             }
             backfillTimeToReconnect(addr, managed)
-            managed.retryCount = 0
+            // A flapping link can connect briefly. Reset retries only after stability.
             managed.hasEverConnected = true
             if (DeviceHealthPersistence.enabled(this@OmiBleForegroundService)) {
                 BleConnectionHistory.connected(diagnosticsPrefs, addr)
@@ -708,7 +708,7 @@ class OmiBleForegroundService : Service() {
             managed.stabilityTimerRunnable = null
 
             val duration = managed.connectionStartTime?.let { System.currentTimeMillis() - it } ?: 0
-            if (duration >= STABILITY_TIMER_MS) {
+            if (managed.currentAttemptEstablished && duration >= STABILITY_TIMER_MS) {
                 managed.retryCount = 0
             }
 
