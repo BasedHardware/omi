@@ -386,7 +386,7 @@ def test_wipe_completion_requires_deletion_ack_and_empty_sessions(destination, m
     monkeypatch.setattr(users, '_mark_user_deletion_wipe_completed_txn', complete)
     monkeypatch.setattr(users, 'mark_user_deletion_wipe_failed', failed)
 
-    accepted = failure in (None, 404)
+    accepted = failure is None
     assert users.mark_user_deletion_wipe_completed('fixture') is accepted
     if failure in (None, 404, 409, 503, 403, 'timeout'):
         assert send.call_args_list[0].args[1]['deleting'] is True
@@ -410,14 +410,24 @@ def test_unconfigured_worker_needs_no_deletion_ack(monkeypatch):
     assert batch_go_privacy.account_session_erased('fixture') is None
 
 
-@pytest.mark.parametrize(('status', 'expected'), [(204, True), (409, False), (404, None)])
-def test_account_session_erased(destination, monkeypatch, caplog, status, expected):
+@pytest.mark.parametrize(('status', 'expected'), [(204, True), (409, False)])
+def test_account_session_erased(destination, monkeypatch, status, expected):
     monkeypatch.setattr(id_token, 'fetch_id_token', lambda *_: 'token')
     response = requests.Response()
     response.status_code = status
     response.raw = io.BytesIO()
     monkeypatch.setattr(requests.Session, 'post', lambda *_a, **_kw: response)
     assert batch_go_privacy.account_session_erased('fixture') is expected
-    assert ('account-erased route unavailable' in caplog.text) is (status == 404)
     monkeypatch.setenv('BATCH_GO_PRIVACY_PUSH_ENABLED', 'false')
     assert batch_go_privacy.account_session_erased('fixture') is None
+
+
+def test_account_session_erased_fails_closed_on_404(destination, monkeypatch):
+    monkeypatch.setattr(id_token, 'fetch_id_token', lambda *_: 'token')
+    response = requests.Response()
+    response.status_code = 404
+    response.raw = io.BytesIO()
+    monkeypatch.setattr(requests.Session, 'post', lambda *_a, **_kw: response)
+    with pytest.raises(batch_go_privacy.NoticeRejected) as refused:
+        batch_go_privacy.account_session_erased('fixture')
+    assert refused.value.status_code == 404

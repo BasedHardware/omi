@@ -169,7 +169,7 @@ def _send(target: tuple[str, str], body: dict, *, read_timeout: float = 2) -> No
 
 
 def account_session_erased(uid: str) -> bool | None:
-    """Return None when the worker or its verification route is unavailable during rollout."""
+    """Return True when workerd reports no session rows or unfinished purges, False on 409, None when unconfigured."""
     target = _target()
     if target is None:
         return None
@@ -179,9 +179,6 @@ def account_session_erased(uid: str) -> bool | None:
     except NoticeRejected as exc:
         if exc.status_code == 409:
             return False
-        if exc.status_code == 404:
-            logger.warning('Workerd account-erased route unavailable (404), skipping session verification')
-            return None
         raise
     return True
 

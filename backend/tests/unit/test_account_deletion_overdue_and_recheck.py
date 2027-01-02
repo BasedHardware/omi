@@ -1020,7 +1020,13 @@ def test_a_wipe_is_handed_back_once_so_a_stuck_leftover_stays_residual(monkeypat
 
 @pytest.mark.parametrize(
     ('status', 'errors'),
-    [(204, []), (409, []), (404, []), (503, ['go_session:NoticeRejected']), (None, ['go_session:TimeoutError'])],
+    [
+        (204, []),
+        (409, []),
+        (404, ['go_session:NoticeRejected']),
+        (503, ['go_session:NoticeRejected']),
+        (None, ['go_session:TimeoutError']),
+    ],
 )
 def test_session_recheck_distinguishes_residual_and_unreadable(stores, monkeypatch, status, errors):
     def send(target, body):
@@ -1035,7 +1041,7 @@ def test_session_recheck_distinguishes_residual_and_unreadable(stores, monkeypat
     monkeypatch.setattr(batch_go_privacy, '_send', send)
     result = recheck.verify_account_deletion(UID, firestore_client=_UserTree())
     assert result['go_session_residual'] is (status == 409)
-    assert result['clean'] is (status in (204, 404))
+    assert result['clean'] is (status == 204)
     assert result['residual'] is (status == 409)
     assert result['probe_errors'] == errors
     db = StrictFirestore({('account_deletions', UID): {'wipe_status': 'completed'}})
