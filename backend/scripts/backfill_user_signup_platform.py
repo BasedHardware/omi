@@ -185,6 +185,7 @@ def main() -> None:
 
             earliest: _Earliest | None = None
             platforms_used: set[str] = set()
+            user_scan_failed = False
 
             try:
                 for token in user_snapshot.reference.collection('fcm_tokens').stream():
@@ -195,7 +196,7 @@ def main() -> None:
                     created = cast(dict[str, Any], token.to_dict() or {}).get('created_at')
                     earliest = consider(klass, created, earliest)
             except Exception as e:  # noqa: BLE001 — one user's subcollection shouldn't abort the run
-                failed = True
+                user_scan_failed = True
                 print(f'WARN fcm_tokens scan failed for {uid}: {e}')
 
             if args.scan_conversations:
@@ -215,10 +216,14 @@ def main() -> None:
                         created = data.get('created_at')
                         earliest = consider(klass, created, earliest)
                 except Exception as e:  # noqa: BLE001
-                    failed = True
+                    user_scan_failed = True
                     print(f'WARN conversations scan failed for {uid}: {e}')
 
-            # Never checkpoint past a failed user, so a rerun retries it.
+            # A partial scan could pick the wrong platform: write nothing, and
+            # never checkpoint past a failed user, so a rerun retries it.
+            if user_scan_failed:
+                failed = True
+                continue
             if not earliest:
                 skipped_no_signal += 1
                 finished_uid = finished_uid if failed else uid

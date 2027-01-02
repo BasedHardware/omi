@@ -24,10 +24,9 @@ from datetime import datetime, timezone
 from calendar import monthrange
 from typing import Any, Dict, List
 
-from google.cloud import firestore
 from google.cloud.firestore_v1 import FieldFilter
 
-from database._client import db, get_users_uid, run_transactional
+from database._client import db, get_users_uid, run_transactional, transactional
 from database.user_usage import get_monthly_chat_usage, migrated_chat_call_count
 
 
@@ -43,7 +42,7 @@ def _count_user_messages_this_month(uid: str, month_start: datetime, month_end: 
     return count_agg[0][0].value if count_agg else 0
 
 
-@firestore.transactional
+@transactional
 def _add_shortfall(
     transaction: Any, usage_ref: Any, uid: str, actual_count: int, fixed_now: datetime, doc_id: str
 ) -> bool:

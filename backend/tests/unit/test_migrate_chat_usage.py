@@ -6,7 +6,7 @@ from types import SimpleNamespace
 import pytest
 
 import scripts.migrate_chat_usage as script
-from database import user_usage
+from database import _client, user_usage
 
 NOW = datetime(2026, 6, 23, tzinfo=timezone.utc)
 DAY = '2026-06-23'
@@ -85,3 +85,16 @@ def test_a_stale_outer_read_does_not_add_twice(monkeypatch):
 def test_getter_counts_migrated_once(monkeypatch, doc, quota):
     _install(monkeypatch, {DAY: {**doc, **quota}})
     assert user_usage.get_monthly_chat_usage('u', now=NOW)['questions'] == 3 + (2 if quota else 0)
+
+
+def test_each_transaction_call_gets_its_own_sdk_wrapper(monkeypatch):
+    wrappers = []
+
+    def factory(body):
+        wrappers.append(body)
+        return lambda transaction, *args: None
+
+    monkeypatch.setattr(_client.firestore, 'transactional', factory)
+    for _ in range(2):
+        script._add_shortfall(None, None, 'u', 5, NOW, DAY)
+    assert len(wrappers) == 2

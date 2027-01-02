@@ -136,3 +136,10 @@ def test_confirmed_one_user_apply_discards_and_writes_the_cursor(main_calls, tmp
     )
     assert main_calls == ['u']
     assert cursor.read_bytes() == b'u'
+
+
+def test_dry_run_leaves_the_cursor_file_alone(main_calls, tmp_path):
+    cursor = tmp_path / 'cursor'
+    script.main(['--uid', 'u', '--cursor-file', str(cursor)])
+    assert not cursor.exists()
+    assert main_calls == []

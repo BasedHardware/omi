@@ -88,19 +88,25 @@ def main() -> None:
     parser.add_argument("--apply", action="store_true", help="Write repairs. Default is dry-run inventory only.")
     parser.add_argument("--confirm-count", type=int, help="Required with --apply: keys_needing_backfill of a dry run.")
     parser.add_argument("--limit", type=int, default=0, help="Max MCP keys to inspect; 1-100 with --apply.")
+    parser.add_argument("--start-after", metavar="DOC_ID", help="Resume after this key doc (last_doc_id of a run).")
     args = parser.parse_args()
 
     db: Any = get_firestore_client()
     counts: defaultdict[str, int] = defaultdict(int)
     grant_cache: dict[str, Any] = {}
     candidates: list[tuple[str, Any, str, str, list[str]]] = []
+    last_doc_id: str | None = None
     query = db.collection("mcp_api_keys").select(["id", "user_id", "app_id", "scopes", "explicit_scopes"])
+    query = query.order_by("__name__")
+    if args.start_after:
+        query = query.start_after({"__name__": args.start_after})
     if args.limit:
         query = query.limit(args.limit)
 
     for doc in query.stream():
         data = cast(dict[str, Any], doc.to_dict() or {})
         counts["total_mcp_key_docs"] += 1
+        last_doc_id = doc.id
         if data.get("explicit_scopes") is True:
             counts["explicit_scoped_keys_skipped"] += 1
             continue
@@ -139,7 +145,7 @@ def main() -> None:
             candidates.append((uid, doc.reference, key_id, app_id, scopes))
     counts["unique_users_checked_for_grants"] = len(grant_cache)
     counts["dry_run"] = not args.apply
-    print(dict(counts))
+    print({**counts, "last_doc_id": last_doc_id})
 
     if not args.apply:
         return

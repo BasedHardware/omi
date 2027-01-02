@@ -24,8 +24,8 @@ recoverable (Show discarded, restore).
 
 Dry-run is the default and reads only. ``--apply`` writes; it needs explicit
 approval before it is pointed at production, a positive ``--limit`` and
-``--confirm-project`` naming the Firestore project. ``--cursor-file`` records the
-last finished uid, to pass to ``--start-after``.
+``--confirm-project`` naming the Firestore project. With ``--apply``,
+``--cursor-file`` records the last finished uid, to pass to ``--start-after``.
 
 Usage:
     python scripts/conversation_relevance_backfill.py --uid <uid>
@@ -209,7 +209,9 @@ def main(argv: Optional[list[str]] = None) -> None:
     parser.add_argument('--start-after', default=None, metavar='UID', help='Resume after this user id.')
     parser.add_argument('--limit', type=int, default=None, help='Max users to scan (smoke runs).')
     parser.add_argument('--confirm-project', default=None, help='Firestore project id; required with --apply.')
-    parser.add_argument('--cursor-file', type=Path, default=None, help='File to hold the last finished uid.')
+    parser.add_argument(
+        '--cursor-file', type=Path, default=None, help='File to hold the last finished uid of an apply run.'
+    )
     args = parser.parse_args(argv)
     if args.apply:
         if args.limit is None or args.limit <= 0:
@@ -232,7 +234,7 @@ def main(argv: Optional[list[str]] = None) -> None:
             discard=lifecycle.discard_by_relevance,
             summary=summary,
         )
-        if args.cursor_file:
+        if args.apply and args.cursor_file:
             args.cursor_file.write_text(uid)
     print(json.dumps(summary.as_dict()))
 

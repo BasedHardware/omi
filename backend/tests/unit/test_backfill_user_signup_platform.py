@@ -65,3 +65,26 @@ def test_force_without_confirm_exits_2(monkeypatch, users):
         _run(monkeypatch, '--apply', '--force')
     assert exit_info.value.code == 2
     assert all(user.sets == [] for user in users.values())
+
+
+@pytest.mark.parametrize('broken', ['fcm_tokens', 'conversations'])
+def test_a_failed_scan_writes_nothing_and_freezes_the_checkpoint(monkeypatch, users, tmp_path, broken):
+    user = users['dated']
+    conversation = SimpleNamespace(to_dict=lambda: {'source': 'desktop', 'created_at': CREATED})
+    scan = user.collection
+
+    def collection(name):
+        if name == broken:
+            raise RuntimeError('deadline')
+        if name == 'fcm_tokens':
+            return scan(name)
+        query = SimpleNamespace(stream=lambda: [conversation])
+        query.order_by = query.limit = lambda *_: query
+        return query
+
+    user.collection = collection
+    checkpoint = tmp_path / 'checkpoint'
+    monkeypatch.setattr(sys, 'argv', ['backfill', '--page-sleep', '0', '--apply', '--checkpoint', str(checkpoint)])
+    script.main()
+    assert user.sets == []
+    assert not checkpoint.exists()

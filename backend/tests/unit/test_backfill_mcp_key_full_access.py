@@ -16,6 +16,13 @@ class _Keys:
     def select(self, _fields):
         return self
 
+    def order_by(self, field):
+        assert field == '__name__'
+        return _Keys(sorted(self._docs, key=lambda doc: doc.id), self._limit)
+
+    def start_after(self, cursor):
+        return _Keys([doc for doc in self._docs if doc.id > cursor['__name__']], self._limit)
+
     def limit(self, limit):
         return _Keys(self._docs, limit)
 
@@ -59,3 +66,9 @@ def test_unconfirmed_apply_exits_2_without_writing(monkeypatch, writes, argv):
 def test_confirmed_apply_writes_the_counted_keys(monkeypatch, writes):
     _run(monkeypatch, '--apply', '--limit', '1', '--confirm-count', '1')
     assert writes == ['k1']
+
+
+def test_start_after_pages_past_the_first_chunk(monkeypatch, writes, capsys):
+    _run(monkeypatch, '--apply', '--limit', '1', '--confirm-count', '1', '--start-after', 'k1')
+    assert writes == ['k2']
+    assert "'last_doc_id': 'k2'" in capsys.readouterr().out
