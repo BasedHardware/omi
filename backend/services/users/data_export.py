@@ -356,8 +356,18 @@ def _iter_user_data_export_from_spool(
     whole_conv_ids: list[str] = []
     photo_ranges = {}
 
-    def allowed_photo(cid, photo):
-        return cid not in quarantined_conv_ids or (cid in photo_ranges and outside_ranges(photo, photo_ranges[cid]))
+    def allowed_photo(cid: object, photo: object) -> bool:
+        """Allow photo manifests only for visible or partially retained non-withheld parents."""
+        return (
+            isinstance(photo, Mapping)
+            and isinstance(cid, str)
+            and bool(cid)
+            and not is_withheld(photo)
+            and (
+                (cid in whole and cid not in quarantined_conv_ids)
+                or (cid in photo_ranges and outside_ranges(photo, photo_ranges[cid]))
+            )
+        )
 
     def _anchor_for_row(row: Mapping[str, Any]) -> datetime | None:
         raw_device = row.get("client_device_id") or row.get("device_key")
@@ -629,7 +639,7 @@ def _iter_user_data_export_from_spool(
         photo_rows = (
             _export_photo_manifest(uid, str(conversation_id), photo, require_bytes=False)
             for conversation_id, photo in photo_source
-            if isinstance(photo, Mapping) and allowed_photo(str(conversation_id), photo) and not is_withheld(photo)
+            if allowed_photo(conversation_id, photo)
         )
         first_photo = None
         try:
@@ -653,11 +663,7 @@ def _iter_user_data_export_from_spool(
         photo_source = iter_portability_guarded(conversations_db.iter_all_conversation_photos(uid))
         try:
             for conversation_id, photo in photo_source:
-                if (
-                    not isinstance(photo, Mapping)
-                    or not allowed_photo(str(conversation_id), photo)
-                    or is_withheld(photo)
-                ):
+                if not allowed_photo(conversation_id, photo):
                     continue
                 if photo_count:
                     photo_spool.write(",\n")
