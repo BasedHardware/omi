@@ -15,7 +15,7 @@ from difflib import SequenceMatcher
 from pathlib import Path
 from typing import Any
 
-from feature_flag_parser_defaults import parser_defaults
+from feature_flag_parser_defaults import PARTIAL_OFF_WORD_BASELINE, parser_defaults, partial_off_word_reads
 from feature_flag_registry import (
     ADMISSION_BASELINE_PATH,
     LEVERS_ENV,
@@ -48,6 +48,7 @@ from feature_flag_registry import (
     settlement_dates,
     shadow_expiry,
     source_text,
+    tracked_code_paths,
     validate_registry,
 )
 
@@ -651,6 +652,20 @@ def check(root: Path, *, check_render: bool = True, as_of: date | None = None) -
     for key, expected in parser_defaults(root).items():
         if key in flags and flags[key]["fail"] != expected:
             errors.append(f"{key}: fail must be {expected} for the shared boolean parser; regenerate the registry")
+    sources = {
+        path: source_text(root, path) or ""
+        for path in tracked_code_paths(root)
+        if path.startswith("backend/") and relevant_code(path) and "/charts/" not in path
+    }
+    partial = partial_off_word_reads(sources, {key for key, entry in flags.items() if entry["lifecycle"] == "ops_kill"})
+    for key in sorted(partial.keys() - PARTIAL_OFF_WORD_BASELINE):
+        errors.append(
+            f"{partial[key]}: kill switch {key} ignores some off words (false, 0, no, off); "
+            "read it with config.refactor_modes.default_on"
+        )
+    if root == ROOT.resolve():
+        for key in sorted(PARTIAL_OFF_WORD_BASELINE - partial.keys()):
+            errors.append(f"{key}: remove it from PARTIAL_OFF_WORD_BASELINE; its reader now obeys every off word")
     grandfathered = sum(
         1
         for entry in registry["flags"]

@@ -30,6 +30,12 @@ for flag in GO_RECORDING_STATE_READS GO_OWNER_RETRY GO_RECORD_SEAL; do
   [[ "$dev_manifest" == *"{name: $flag, value: \"false\"}"* ]] ||
     { echo "expected dev workerd to keep $flag disabled" >&2; exit 1; }
 done
+[[ "$disabled" != *RECORD_REPAIR_HOLD* ]] || { echo 'default render pinned a repair hold' >&2; exit 1; }
+hold=(--set recordRepairHold.enabled=true --set-string recordRepairHold.revision=fixture)
+! render "${hold[@]}" >/dev/null 2>&1 || { echo 'repair hold rendered without its Secret' >&2; exit 1; }
+held="$(render "${hold[@]}" --set-string recordRepairHold.secretName=hold-fixture)"
+[[ "$held" == *'name: RECORD_REPAIR_HOLD_REVISION'*'value: "fixture"'*'name: "hold-fixture"'*'key: RECORD_REPAIR_HOLD_MANIFEST_JSON'* ]] ||
+  { echo 'repair hold did not reach workerd' >&2; exit 1; }
 [[ "$disabled" == *'{name: GO_OWNER_RETRY_DAILY_HOURS, value: "1"}'* ]] ||
   { echo 'expected a one-hour rolling retry budget' >&2; exit 1; }
 [[ "$(render --set-string GO_OWNER_RETRY_DAILY_HOURS=0.5)" == *'{name: GO_OWNER_RETRY_DAILY_HOURS, value: "0.5"}'* ]] ||

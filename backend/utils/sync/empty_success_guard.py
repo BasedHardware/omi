@@ -21,14 +21,13 @@ from __future__ import annotations
 
 import io
 import logging
-import os
 import wave
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
 from config.batch_pipeline import LONG_SPEECH_HANDOFF_SECONDS
-from config.refactor_switches import default_on as rollout_default_on
+from config.refactor_modes import default_on
 from utils.metrics import OMI_SYNC_EMPTY_SUCCESS_GUARD_TOTAL
 from utils.stt.outcomes import bounded_provider
 
@@ -114,11 +113,8 @@ REASONS = frozenset(
 
 
 def enabled() -> bool:
-    # Only the explicit kill value disables the guard; malformed values stay safe.
-    return rollout_default_on(
-        'SYNC_EMPTY_SUCCESS_GUARD_ENABLED',
-        os.getenv('SYNC_EMPTY_SUCCESS_GUARD_ENABLED', 'true').strip().lower() != 'false',
-    )
+    # Only an off word disables the guard; malformed values stay safe.
+    return default_on('SYNC_EMPTY_SUCCESS_GUARD_ENABLED')
 
 
 def chain_degradation(job_id: str | None) -> str | None:

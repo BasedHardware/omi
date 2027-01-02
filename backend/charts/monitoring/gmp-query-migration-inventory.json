@@ -1710,6 +1710,19 @@
       "scope": "normalized-omi-consumer-source-review"
     },
     {
+      "expression": "max(omi_go_batch_record_repair_hold_invalid{job=\"prod-omi-workerd\"})",
+      "file": "alerts/go-batch.json",
+      "issues": [],
+      "metrics": [
+        "omi_go_batch_record_repair_hold_invalid"
+      ],
+      "owner_title": "An invalid repair hold stopped recording seals on workerd",
+      "owner_uid": "omi-go-record-repair-hold-invalid",
+      "panel": null,
+      "pointer": "/data/0/model/expr",
+      "scope": "normalized-omi-consumer-source-review"
+    },
+    {
       "expression": "max(omi_go_audio_saver_stopped{namespace=\"prod-omi-backend\",job=\"go-playback-saver\",reason=~\"usd|check\"}) or vector(0)",
       "file": "alerts/go-batch.json",
       "issues": [],
@@ -8560,7 +8573,7 @@
   ],
   "counts": {
     "explicit_bridge": 10,
-    "query_consumers": 559
+    "query_consumers": 560
   },
   "schema_version": 1,
   "source": "repository, not live Grafana export"

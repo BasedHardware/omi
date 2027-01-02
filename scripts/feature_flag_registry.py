@@ -931,7 +931,7 @@ def python_reads(path: str, text: str, known: set[str], *, scan_all: bool = Fals
     # file that gains a token does not report its unchanged reads as added.
     if not scan_all and not any(
         token in text
-        for token in ("getenv", "environ", "_FLAG_KEY", "_ENV", "_COHORT", "_HEADER", "enabled_env_var", "kill_switch")
+        for token in ("getenv", "environ", "_FLAG_KEY", "_ENV", "_COHORT", "_HEADER", "enabled_env_var", "kill_switch", "default_on", "default_off")
     ):
         return []
     tree = ast.parse(text, filename=path)

@@ -1,6 +1,7 @@
 """Default-off batch admission cohort. Existing lane classification stays upstream."""
 
 from config.policy import kill_switch
+from config.refactor_modes import default_on
 from config.refactor_switches import default_off as rollout_default_off, default_on as rollout_default_on
 
 from enum import IntEnum
@@ -58,10 +59,7 @@ def python_intake_refused() -> bool:
 
 def projection_source_deleted_enabled() -> bool:
     """Ship-on no-text settlement for a deleted source without a tombstone or redirect."""
-    return rollout_default_on(
-        'BATCH_PIPELINE_PROJECTION_SOURCE_DELETED_ENABLED',
-        os.getenv('BATCH_PIPELINE_PROJECTION_SOURCE_DELETED_ENABLED', 'true').strip().lower() != 'false',
-    )
+    return default_on('BATCH_PIPELINE_PROJECTION_SOURCE_DELETED_ENABLED')
 
 
 def projection_ghost_settle_enabled() -> bool:
@@ -83,10 +81,7 @@ def projection_ghost_settle_cohort() -> tuple[str, bool]:
 
 def projection_hold_recovery_enabled() -> bool:
     """Ship-on hold age gate and automatic redrive; false restores old behavior."""
-    return rollout_default_on(
-        'BATCH_PIPELINE_PROJECTION_HOLD_RECOVERY_ENABLED',
-        os.getenv('BATCH_PIPELINE_PROJECTION_HOLD_RECOVERY_ENABLED', 'true').strip().lower() != 'false',
-    )
+    return default_on('BATCH_PIPELINE_PROJECTION_HOLD_RECOVERY_ENABLED')
 
 
 MISSING_TARGET_PLACEMENT_ENABLED_ENV = 'BATCH_PIPELINE_MISSING_TARGET_PLACEMENT_ENABLED'
@@ -154,18 +149,12 @@ def fresh_gpu_priority_enabled() -> bool:
     The owner's FIFO is per priority, so a backlog sharing FRESH queued that
     owner's fresh uploads behind it. ``false`` is the kill switch.
     """
-    return rollout_default_on(
-        'BATCH_PIPELINE_FRESH_GPU_PRIORITY_ENABLED',
-        os.getenv('BATCH_PIPELINE_FRESH_GPU_PRIORITY_ENABLED', 'true').strip().lower() != 'false',
-    )
+    return default_on('BATCH_PIPELINE_FRESH_GPU_PRIORITY_ENABLED')
 
 
 def language_inheritance_enabled() -> bool:
     """Default-on context inheritance; false restores per-piece detection input."""
-    return rollout_default_on(
-        'BATCH_PIPELINE_LANGUAGE_INHERITANCE_ENABLED',
-        os.getenv('BATCH_PIPELINE_LANGUAGE_INHERITANCE_ENABLED', 'true').strip().lower() != 'false',
-    )
+    return default_on('BATCH_PIPELINE_LANGUAGE_INHERITANCE_ENABLED')
 
 
 def language_eligibility_enabled() -> bool:
@@ -177,10 +166,7 @@ def language_eligibility_enabled() -> bool:
     quarantine it. Blank, ``multi`` and unknown languages are unaffected.
     ``false`` restores admitting those uploads to batch.
     """
-    return rollout_default_on(
-        'BATCH_PIPELINE_LANGUAGE_ELIGIBILITY_ENABLED',
-        os.getenv('BATCH_PIPELINE_LANGUAGE_ELIGIBILITY_ENABLED', 'true').strip().lower() != 'false',
-    )
+    return default_on('BATCH_PIPELINE_LANGUAGE_ELIGIBILITY_ENABLED')
 
 
 def known_unsupported_batch_language(language: str | None) -> bool:
@@ -280,12 +266,12 @@ def control_candidate_fanout(fanout: int | None = None) -> int:
 
 
 def admission_parallel_calls_enabled() -> bool:
-    return os.getenv('BATCH_ADMISSION_PARALLEL_CALLS', 'true').strip().lower() != 'false'
+    return default_on('BATCH_ADMISSION_PARALLEL_CALLS')
 
 
 def batched_recheck_enabled() -> bool:
     """SCA-5987 PR A kill switch: one read-only recheck snapshot per admission batch; false restores per-lease."""
-    return os.getenv('BATCH_ADMISSION_BATCHED_RECHECK_ENABLED', 'true').strip().lower() != 'false'
+    return default_on('BATCH_ADMISSION_BATCHED_RECHECK_ENABLED')
 
 
 DISPATCH_GRANT_MAX_AGE_ENV = 'BATCH_PIPELINE_DISPATCH_GRANT_MAX_AGE_SECONDS'
@@ -300,7 +286,7 @@ def dispatch_grant_max_age_seconds() -> int:
 
 
 def dispatch_overlap_enabled() -> bool:
-    return os.getenv('BATCH_PIPELINE_DISPATCH_OVERLAP_ENABLED', 'true').strip().lower() != 'false'
+    return default_on('BATCH_PIPELINE_DISPATCH_OVERLAP_ENABLED')
 
 
 def idle_poll_max_seconds() -> float:
@@ -316,7 +302,7 @@ SCHEDULER_SHARDS = 64
 
 
 def shard_spread_enabled() -> bool:
-    return os.getenv('BATCH_SHARD_SPREAD_ENABLED', 'true').strip().lower() != 'false'
+    return default_on('BATCH_SHARD_SPREAD_ENABLED')
 
 
 def skip_unchanged_control_write_enabled() -> bool:
@@ -325,11 +311,11 @@ def skip_unchanged_control_write_enabled() -> bool:
     Every admission and every pull wrote the same 64 shared shards; an identical rewrite only
     turned concurrent admissions and pulls into commit conflicts. False restores the write.
     """
-    return os.getenv('BATCH_SKIP_UNCHANGED_CONTROL_WRITE_ENABLED', 'true').strip().lower() != 'false'
+    return default_on('BATCH_SKIP_UNCHANGED_CONTROL_WRITE_ENABLED')
 
 
 def pull_multi_lease_enabled() -> bool:
-    return os.getenv('BATCH_PULL_MULTI_LEASE_ENABLED', 'true').strip().lower() != 'false'
+    return default_on('BATCH_PULL_MULTI_LEASE_ENABLED')
 
 
 def pull_busy_borrow_enabled() -> bool:
@@ -340,7 +326,7 @@ def pull_busy_borrow_enabled() -> bool:
     Each pump's first lane keeps strict fresh-first. ``false`` restores strict
     fresh-first on every lane.
     """
-    return os.getenv('BATCH_PULL_BUSY_BORROW_ENABLED', 'true').strip().lower() != 'false'
+    return default_on('BATCH_PULL_BUSY_BORROW_ENABLED')
 
 
 def scheduler_control_key(hashed_owner: str) -> str:
@@ -409,10 +395,7 @@ def projection_contention_enabled() -> bool:
 
 def contention_retry_enabled() -> bool:
     """Retry atomic batch Firestore contention by default; false is the kill switch."""
-    return rollout_default_on(
-        'BATCH_PIPELINE_CONTENTION_RETRY_ENABLED',
-        os.getenv('BATCH_PIPELINE_CONTENTION_RETRY_ENABLED', 'true').strip().lower() != 'false',
-    )
+    return default_on('BATCH_PIPELINE_CONTENTION_RETRY_ENABLED')
 
 
 def speech_empty_multilingual_enabled() -> bool:
@@ -453,10 +436,7 @@ def worker_silence_disposition_enabled() -> bool:
 
 def silence_read_skip_enabled() -> bool:
     """R9: false restores the full silent-unit projection/accounting path."""
-    return rollout_default_on(
-        'BATCH_PIPELINE_SILENCE_READ_SKIP_ENABLED',
-        os.getenv('BATCH_PIPELINE_SILENCE_READ_SKIP_ENABLED', 'true').strip().lower() not in {'false', 'off', '0'},
-    )
+    return default_on('BATCH_PIPELINE_SILENCE_READ_SKIP_ENABLED')
 
 
 LONG_SPEECH_HANDOFF_SECONDS = 5.0
@@ -469,10 +449,7 @@ def long_speech_handoff_enabled() -> bool:
     pass and at least LONG_SPEECH_HANDOFF_SECONDS of worker VAD speech, skips the
     padded Parakeet retry and goes straight to quarantine recovery.
     """
-    return rollout_default_on(
-        'BATCH_PIPELINE_LONG_SPEECH_HANDOFF_ENABLED',
-        os.getenv('BATCH_PIPELINE_LONG_SPEECH_HANDOFF_ENABLED', 'true').strip().lower() != 'false',
-    )
+    return default_on('BATCH_PIPELINE_LONG_SPEECH_HANDOFF_ENABLED')
 
 
 def second_multilingual_enabled() -> bool:
@@ -482,10 +459,7 @@ def second_multilingual_enabled() -> bool:
     multilingual call inside the same paid recovery intent. Language-guarded
     recovery retains its separate switch and one-minute bound.
     """
-    return rollout_default_on(
-        'BATCH_PIPELINE_SECOND_MULTILINGUAL_ENABLED',
-        os.getenv('BATCH_PIPELINE_SECOND_MULTILINGUAL_ENABLED', 'true').strip().lower() != 'false',
-    )
+    return default_on('BATCH_PIPELINE_SECOND_MULTILINGUAL_ENABLED')
 
 
 def worker_validation_disposition_enabled() -> bool:
@@ -552,7 +526,7 @@ RECOVERY_DISPATCH_INTERVAL_MAX = 60.0
 
 def inline_quarantine_sweep_enabled() -> bool:
     """Keep the inline scan unless Release disables it alongside a dedicated dispatcher."""
-    return os.getenv('BATCH_PIPELINE_INLINE_QUARANTINE_SWEEP_ENABLED', '').strip().lower() != 'false'
+    return default_on('BATCH_PIPELINE_INLINE_QUARANTINE_SWEEP_ENABLED')
 
 
 def recovery_dispatch_interval_seconds() -> float:
@@ -886,7 +860,8 @@ def sweep_leader_only_enabled() -> bool:
     Off, it runs on every serving instance each tick, so its reads grow with the instance count. Commit and
     owner wakes, follow-up discovery and attempts, the held-owner drain and Record admission stay on every
     instance either way. The lease fails open. Kill switch: 'false'."""
-    return os.getenv('BATCH_PIPELINE_SWEEP_LEADER_ONLY', 'true').strip().lower() != 'false'
+    # The literal default lets the cross-service check match an unset worker with the backend hosts' 'true'.
+    return os.getenv('BATCH_PIPELINE_SWEEP_LEADER_ONLY', 'true').strip().lower() not in {'false', '0', 'no', 'off'}
 
 
 def projection_outbox_enabled() -> bool:

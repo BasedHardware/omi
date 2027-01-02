@@ -1,19 +1,20 @@
 """Ambient scheduling uses age at admission, never age at retry or publication."""
 
 import math
-import os
 from datetime import datetime
+
+from config.refactor_modes import default_on
 
 MAX_LAG_SECONDS = 15 * 60
 HEAD_WAIT_SECONDS = 10.0
 
 
 def idle_only() -> bool:
-    return os.getenv('BATCH_PIPELINE_AMBIENT_IDLE_ONLY_ENABLED', 'true').strip().lower() != 'false'
+    return default_on('BATCH_PIPELINE_AMBIENT_IDLE_ONLY_ENABLED')
 
 
 def fast_merge() -> bool:
-    return os.getenv('BATCH_PIPELINE_AMBIENT_FAST_MERGE_ENABLED', 'true').strip().lower() != 'false'
+    return default_on('BATCH_PIPELINE_AMBIENT_FAST_MERGE_ENABLED')
 
 
 def seconds(value) -> float | None:

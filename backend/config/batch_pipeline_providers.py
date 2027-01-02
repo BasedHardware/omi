@@ -1,5 +1,6 @@
 """Worker-only provider selection; no serving path is enabled by these settings."""
 
+from config.refactor_modes import default_on
 from config.refactor_switches import default_off as rollout_default_off
 from config.refactor_switches import default_on as rollout_default_on
 
@@ -94,31 +95,16 @@ def provider_config() -> ProviderConfig:
         ),
         asr_left_context_units=int(os.getenv('BATCH_PIPELINE_ASR_LEFT_CONTEXT_UNITS', '64')),
         flight_batch_seconds=float(os.getenv('BATCH_PIPELINE_FLIGHT_BATCH_SECONDS', '1800')),
-        # Ship-on: only an explicit 'false' restores the per-pair forward.
-        shared_embedding_trunk=rollout_default_on(
-            'BATCH_PIPELINE_SHARED_EMBEDDING_TRUNK_ENABLED',
-            os.getenv('BATCH_PIPELINE_SHARED_EMBEDDING_TRUNK_ENABLED', 'true').strip().lower() != 'false',
-        ),
-        # Ship-on: only an explicit 'false' restores the second segmentation forward.
-        vad_segmentation_reuse=rollout_default_on(
-            'BATCH_PIPELINE_VAD_SEGMENTATION_REUSE_ENABLED',
-            os.getenv('BATCH_PIPELINE_VAD_SEGMENTATION_REUSE_ENABLED', 'true').strip().lower() != 'false',
-        ),
-        # Ship-on: only an explicit 'false' restores first-decode-only preparation.
-        prepare_flight=rollout_default_on(
-            'BATCH_PIPELINE_PREPARE_FLIGHT_ENABLED',
-            os.getenv('BATCH_PIPELINE_PREPARE_FLIGHT_ENABLED', 'true').strip().lower() != 'false',
-        ),
-        # Ship-on: only an explicit 'false' restores asserted eager decoding.
-        asr_cuda_graphs=rollout_default_on(
-            'BATCH_PIPELINE_ASR_CUDA_GRAPHS_ENABLED',
-            os.getenv('BATCH_PIPELINE_ASR_CUDA_GRAPHS_ENABLED', 'true').strip().lower() != 'false',
-        ),
-        # Ship-on: only an explicit 'false' restores stock decoder capture, FP32 embedding and VBx on every unit.
-        kernel_fastpath=rollout_default_on(
-            'BATCH_PIPELINE_KERNEL_FASTPATH_ENABLED',
-            os.getenv('BATCH_PIPELINE_KERNEL_FASTPATH_ENABLED', 'true').strip().lower() != 'false',
-        ),
+        # Ship-on: only an off word restores the per-pair forward.
+        shared_embedding_trunk=default_on('BATCH_PIPELINE_SHARED_EMBEDDING_TRUNK_ENABLED'),
+        # Ship-on: only an off word restores the second segmentation forward.
+        vad_segmentation_reuse=default_on('BATCH_PIPELINE_VAD_SEGMENTATION_REUSE_ENABLED'),
+        # Ship-on: only an off word restores first-decode-only preparation.
+        prepare_flight=default_on('BATCH_PIPELINE_PREPARE_FLIGHT_ENABLED'),
+        # Ship-on: only an off word restores asserted eager decoding.
+        asr_cuda_graphs=default_on('BATCH_PIPELINE_ASR_CUDA_GRAPHS_ENABLED'),
+        # Ship-on: only an off word restores stock decoder capture, FP32 embedding and VBx on every unit.
+        kernel_fastpath=default_on('BATCH_PIPELINE_KERNEL_FASTPATH_ENABLED'),
         # Dark until vocabularies flow and a canary qualifies it: only an explicit 'true' enables it.
         parakeet_phrase_boosting=not phrase_canary_expired()
         and rollout_default_off(

@@ -6,9 +6,7 @@ read per decision, so a listen env change takes effect at the next session.
 
 from __future__ import annotations
 
-from config.refactor_switches import default_on as rollout_default_on
-
-import os
+from config.refactor_modes import default_on
 
 # 1. A provider death caused by this pod draining is not provider evidence.
 DRAIN_DEATH_CENSOR_ENV = 'LISTEN_STT_DRAIN_DEATH_CENSOR_ENABLED'
@@ -38,7 +36,7 @@ FAILOVER_SURGE_CENSOR_ENV = 'LISTEN_STT_FAILOVER_SURGE_CENSOR_ENABLED'
 
 
 def _default_on(name: str) -> bool:
-    return rollout_default_on(name, os.getenv(name, 'true').strip().lower() not in {'false', '0', 'off'})
+    return default_on(name)
 
 
 def drain_death_censor_enabled() -> bool:
