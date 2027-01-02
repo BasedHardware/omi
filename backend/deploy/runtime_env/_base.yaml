@@ -24,6 +24,8 @@ environment_shared:
         GO_RECORDING_STATE_READS: {value: 'false', category: ops_kill}
         GO_OWNER_RETRY: {value: 'false', category: ops_kill}
         GO_RECORD_SEAL: {value: 'false', category: ops_kill}
+        GO_RECORD_SEAL_OWNER_ENABLED: {value: 'false', category: rollout}
+        GO_RECORD_SEAL_OWNER_PERCENT: {value: '0', category: rollout}
         GO_RECORDING_SHADOW: {value: 'false', category: ops_kill}
         SYNC_PART_CUSTODY: {value: 'false', category: ops_kill}
         SYNC_PART_TRANSCRIBE: {value: 'false', category: ops_kill}

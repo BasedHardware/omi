@@ -36,7 +36,7 @@ func freshSettings(doc directPolicy) *listenbatch.FreshPolicy {
 	}
 	return configureFirstWeek(&listenbatch.FreshPolicy{
 		Stage: doc.Stage, MobilePercent: f.MobilePercent, BatchPercent: *f.BatchFallback,
-		V3Stage: f.V3Stage, Holdout: *f.Holdout,
+		V3Stage: f.V3Stage, Holdout: *f.Holdout, SealPercent: sealOwnerPercent(),
 	})
 }
 
