@@ -552,6 +552,20 @@
       "kind": "executor.submit",
       "count": 1,
       "why": "Read-only Home disclosure probe prefetch moved from routers/conversations.py::get_conversations. Each future is bounded by wait(..., timeout=...) and cancelled in finally; nothing is written, so losing an in-flight probe at SIGKILL dies harmlessly with the request."
+    },
+    {
+      "path": "utils/messaging/context.py",
+      "function": "ContextPreparation.__init__",
+      "kind": "start_background_task",
+      "count": 1,
+      "why": "Request-owned optional shaped-context prefetch (summary_load and digest) started inside preparation_scope, bounded by PREFETCH_SECONDS, and cancelled/awaited in ContextPreparation.close(). Read-only, so losing it at SIGKILL simply dies harmlessly with the interrupted request."
+    },
+    {
+      "path": "utils/messaging/context.py",
+      "function": "schedule_refresh",
+      "kind": "start_background_task",
+      "count": 1,
+      "why": "Best-effort post-turn rolling summary refresh, deduplicated per session, capped by REFRESH_CONCURRENCY, and bounded by REFRESH_SECONDS. Losing it at SIGKILL preserves the last committed summary, and the next turn retries or carries the dropped span via cover_dropped_span."
     }
   ]
 }

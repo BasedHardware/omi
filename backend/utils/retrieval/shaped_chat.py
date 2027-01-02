@@ -11,6 +11,7 @@ from prometheus_client import Counter
 from utils.chat_followup import split_followup_tail
 from utils.executors import db_executor, run_blocking
 from utils.retrieval.tools import conversation_tools
+from utils.messaging.context import cover_dropped_span
 from utils.messaging.projection import surface_runtime
 from utils.observability.fallback import record_fallback
 from utils.observability.reasons import ChatBudgetSynthesisReason, ReasonFamily, reason_label
@@ -121,6 +122,12 @@ async def run_shaped_chat_stream(
                     configurable.get('context_message_ids', ()),
                 )
             context = prepared
+            context = await cover_dropped_span(
+                context,
+                configurable['user_id'],
+                configurable.get('chat_session_id'),
+                configurable.get('context_message_ids', ()),
+            )
         except Exception as error:
             degraded(error)
 
