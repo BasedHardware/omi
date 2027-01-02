@@ -155,8 +155,10 @@ def test_ai_profile_update_bypasses_cached_getter_for_merge_safety():
     next_def = source.find('\ndef ', start + 1)
     block = source[start : next_def if next_def != -1 else len(source)]
 
-    assert '_get_ai_user_profile_from_firestore(uid)' in block
+    assert '_get_ai_user_profile_from_firestore(uid' in block
+    assert 'transaction=transaction' in block
     assert 'get_ai_user_profile(uid)' not in block
+    assert 'get_or_fetch(' not in block
 
 
 def test_listen_reuses_transcription_projection_language_without_second_user_read():

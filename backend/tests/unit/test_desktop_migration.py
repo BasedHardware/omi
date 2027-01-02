@@ -153,7 +153,9 @@ client_stub.db = mock_db
 client_stub.delete_collection_recursive = MagicMock()
 client_stub.document_id_from_seed = MagicMock(return_value="seed-id")
 client_stub.get_firestore_client = MagicMock(return_value=mock_db)
-client_stub.run_transactional = MagicMock()
+client_stub.run_transactional = lambda client, fn, *args, transient=False, **kwargs: fn(
+    client.transaction(), *args, **kwargs
+)
 client_stub.run_in_transaction = MagicMock()
 client_stub.is_document_size_limit_error = MagicMock(return_value=False)
 client_stub.is_expired_transaction_error = MagicMock(return_value=False)
@@ -522,15 +524,18 @@ class TestAssistantSettingsWireCompat:
         snap = self._mock_user_doc({'assistant_settings': {}})
         captured_updates = {}
 
-        def capture_update(data):
+        def capture_update(_ref, data):
             import copy
 
             captured_updates.update(copy.deepcopy(data))
 
         mock_ref = mock_db.collection.return_value.document.return_value
         mock_ref.get.return_value = snap
-        mock_ref.update.side_effect = capture_update
-        users_db.update_assistant_settings('test-uid', {'update_channel': 'beta'})
+        mock_db.transaction.return_value.update.side_effect = capture_update
+        try:
+            users_db.update_assistant_settings('test-uid', {'update_channel': 'beta'})
+        finally:
+            mock_db.transaction.return_value.update.side_effect = None
 
         assert 'update_channel' in captured_updates
         assert captured_updates['update_channel'] == 'beta'
