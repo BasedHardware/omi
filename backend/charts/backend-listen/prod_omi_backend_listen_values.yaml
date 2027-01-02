@@ -408,6 +408,8 @@ env:
     value: "100"
   - name: AUDIO_CANONICAL_REGIONAL_RAW_LIVE_ENABLED
     value: "true"
+  - name: RAW_LIVE_REGIONAL_LIST_JOIN_ENABLED
+    value: "true"
   - name: PUSHER_INVENTORY_MANIFEST_LONG_TTL_ENABLED
     value: "true"
   - name: BUCKET_AUDIO_DERIVED

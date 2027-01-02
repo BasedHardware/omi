@@ -149,7 +149,7 @@ def list_packs(
         )
     )
 
-    def project(source_bucket, blob, receipt):
+    def project(source_bucket, blob, receipt, listed_manifests=None):
         nonlocal manifests
         metadata = blob.metadata or {}
 
@@ -222,7 +222,13 @@ def list_packs(
             if receipt is not None:
                 source['bucket'] = source_bucket.name
                 frames, rate = receipt_frames(
-                    source_bucket, uid, receipt, deadline=deadline, memo=memo, unframed=not framed
+                    source_bucket,
+                    uid,
+                    receipt,
+                    deadline=deadline,
+                    memo=memo,
+                    unframed=not framed,
+                    manifests=listed_manifests,
                 )
                 return entries(frames, rate, source, allow_empty=not framed)
             elif framed:

@@ -7,12 +7,12 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/prometheus/client_golang/prometheus"
 	"google.golang.org/api/idtoken"
 
 	"github.com/BasedHardware/omi/backend-go/cmd/internal/playbackwire"
 	"github.com/BasedHardware/omi/backend-go/internal/api/synchttp"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
-	"github.com/BasedHardware/omi/backend-go/internal/platform/audiospans"
 )
 
 type recorder struct{ jobs []synchttp.Task }
@@ -35,8 +35,17 @@ func TestSelectedInternalListener(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if !cfg.ListRegional {
+		t.Fatal("regional listing must default on")
+	}
+	for value, on := range map[string]bool{"false": false, "OFF": false, "0": false, "no": false, "true": true, "typo": true} {
+		env["RAW_LIVE_REGIONAL_LIST_JOIN_ENABLED"] = value
+		if switched, e := playbackwire.ReadMergeConfig(get); e != nil || switched.ListRegional != on {
+			t.Fatalf("switch %q: %t, %v", value, switched.ListRegional, e)
+		}
+	}
 	spy := &recorder{}
-	s, err := listener(cfg, spy, audiospans.NewDamageCounter(), func(_ context.Context, token, aud string) (*idtoken.Payload, error) {
+	s, err := listener(cfg, spy, prometheus.NewRegistry(), func(_ context.Context, token, aud string) (*idtoken.Payload, error) {
 		if aud != env["AUDIO_MERGE_HANDLER_URL"] {
 			t.Error("wrong audience")
 		}
