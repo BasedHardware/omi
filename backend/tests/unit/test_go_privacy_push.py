@@ -360,3 +360,45 @@ def test_prod_privacy_uses_the_durable_custody_marker_with_the_writer_off(destin
     assert send.call_args.args[1]['purge_staging'] is True
     assert batch_go_privacy.push_conversation_deletion('prior-owner', 'go-conversation')
     assert send.call_args.args[1] == {'uid': 'prior-owner', 'conversation_id': 'go-conversation'}
+
+
+@pytest.mark.parametrize('failure', ['disabled', 'audience', 'send', 'revision', 'not_deleting', 'rows', 'query', None])
+def test_wipe_completion_requires_deletion_ack_and_empty_sessions(destination, monkeypatch, failure):
+    from services.users import go_queue_erase
+
+    client = MagicMock()
+    row = {'go_deleting': failure != 'not_deleting'}
+    if failure != 'revision':
+        row['go_revision'] = DatetimeWithNanoseconds.from_rfc3339('2026-12-05T02:00:00Z')
+    client.collection.return_value.document.return_value.get.return_value.to_dict.return_value = row
+    if failure == 'disabled':
+        monkeypatch.setenv('BATCH_GO_PRIVACY_PUSH_ENABLED', 'false')
+    if failure == 'audience':
+        monkeypatch.delenv('GO_BATCH_WORKERD_AUDIENCE')
+    send = MagicMock(side_effect=TimeoutError if failure == 'send' else None)
+    count = MagicMock(return_value=int(failure == 'rows'), side_effect=TimeoutError if failure == 'query' else None)
+    complete, failed = MagicMock(return_value=True), MagicMock()
+    monkeypatch.setattr(batch_go_privacy, '_send', send)
+    monkeypatch.setattr(go_queue_erase, 'remaining_go_session_rows', count)
+    monkeypatch.setattr(users, 'account_deletion_firestore_client', lambda: client)
+    monkeypatch.setattr(users, 'account_deletion_document', MagicMock())
+    monkeypatch.setattr(users, '_mark_user_deletion_wipe_completed_txn', complete)
+    monkeypatch.setattr(users, 'mark_user_deletion_wipe_failed', failed)
+
+    assert users.mark_user_deletion_wipe_completed('fixture') is (failure is None)
+    if failure:
+        complete.assert_not_called()
+        failed.assert_called_once_with('fixture')
+    else:
+        assert send.call_args.args[1]['deleting'] is True
+        count.assert_called_once_with('fixture')
+        complete.assert_called_once()
+        failed.assert_not_called()
+
+
+def test_unconfigured_worker_needs_no_deletion_ack(monkeypatch):
+    monkeypatch.delenv('GO_BATCH_WORKERD_URL', raising=False)
+    monkeypatch.delenv('GO_BATCH_WORKERD_AUDIENCE', raising=False)
+    client = MagicMock()
+    batch_go_privacy.push_owner_privacy(client, 'fixture', require_deleting_ack=True)
+    client.collection.assert_not_called()

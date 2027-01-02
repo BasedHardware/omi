@@ -199,19 +199,24 @@ def _sync_off_only(client, uid: str) -> bool:
     return user.exists and not data_protection_denies(user.to_dict() or {})
 
 
-def push_owner_privacy(client, uid: str) -> None:
+def push_owner_privacy(client, uid: str, *, require_deleting_ack: bool = False) -> None:
     """Use the current committed revision, even when a later writer won the race."""
+    required = require_deleting_ack and bool(workerd_url())
     try:
         target = _target()
         if target is None:
+            if required:
+                raise RuntimeError('Go deletion notice disabled')
             return
         row = _privacy_reference(client, uid).get(timeout=2, retry=None).to_dict() or {}
-        if not _step0_privacy_scope(uid) and row.get(GO_BATCH_CUSTODY) is not True:
+        if not required and not _step0_privacy_scope(uid) and row.get(GO_BATCH_CUSTODY) is not True:
             return
         revision = row.get('go_revision')
+        deleting = row.get('blocked') is True or row.get('go_deleting') is True
+        if required and (revision is None or not deleting):
+            raise RuntimeError('Go deletion projection missing')
         if revision is None:
             return
-        deleting = row.get('blocked') is True or row.get('go_deleting') is True
         restorable = row.get('purging') is True or row.get('go_deletion_refused') is True
         policy = row.get('go_user_refused') is True
         # Cloud sync off alone: workerd takes no new audio, finishes what it accepted and keeps none
@@ -242,6 +247,8 @@ def push_owner_privacy(client, uid: str) -> None:
         )
     except Exception as error:
         logger.warning('Go batch privacy push failed (%s)', type(error).__name__)
+        if required:
+            raise
 
 
 def close_conversation(uid: str, conversation_id: str) -> bool:

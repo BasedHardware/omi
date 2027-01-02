@@ -362,3 +362,30 @@ def test_recovery_refuses_unresolved_dns_before_starting_event_loop(monkeypatch)
 
     resolver.assert_not_called()
     start_loop.assert_not_called()
+
+
+@pytest.mark.parametrize('proof', [QUEUE_ID, 'b' * 64])
+def test_session_count_requires_pinned_writer_and_counts_only_unfinished_purges(monkeypatch, proof):
+    from unittest.mock import MagicMock
+
+    import psycopg
+
+    monkeypatch.setenv('GO_QUEUE_ERASE_RECOVERY_DATABASE_URL', 'host=fixture.invalid hostaddr=127.0.0.1')
+    monkeypatch.setenv('GO_QUEUE_ERASE_RECOVERY_SCHEMA', 'fixture')
+    monkeypatch.setenv('GO_QUEUE_ERASE_RECOVERY_QUEUE_ID', QUEUE_ID)
+    connect = MagicMock()
+    monkeypatch.setattr(psycopg, 'connect', connect)
+    execute = connect.return_value.__enter__.return_value.execute
+    execute.return_value.fetchone.side_effect = [(proof,), (3,)]
+    if proof != QUEUE_ID:
+        with pytest.raises(erase.EraseRejected):
+            erase.remaining_go_session_rows('owner')
+        execute.assert_called_once()
+        return
+    assert erase.remaining_go_session_rows('owner') == 3
+    query, params = execute.call_args.args
+    sql = query.as_string()
+    for table in ('sessions', 'session_chunks', 'session_privacy_purges'):
+        assert f'FROM "fixture".{table} WHERE uid = %s' in sql
+    assert 'finished_at IS NULL' in sql
+    assert params == ('owner',) * 3

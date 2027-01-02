@@ -1015,3 +1015,19 @@ def test_a_wipe_is_handed_back_once_so_a_stuck_leftover_stays_residual(monkeypat
     row.update(wipe_status='completed')  # the second wipe finished; the leftover is still there
     assert reopen() is False
     assert len(writes) == 1
+
+
+@pytest.mark.parametrize('rows', [0, 4, None])
+def test_session_recheck_distinguishes_residual_and_unreadable(stores, monkeypatch, rows):
+    def count(uid):
+        assert uid == UID
+        if rows is None:
+            raise TimeoutError
+        return rows
+
+    monkeypatch.setattr(recheck, 'remaining_go_session_rows', count)
+    result = recheck.verify_account_deletion(UID, firestore_client=_UserTree())
+    assert result['go_session_rows'] == rows
+    assert result['clean'] is (rows == 0)
+    assert result['residual'] is bool(rows)
+    assert result['probe_errors'] == (['go_session_rows:TimeoutError'] if rows is None else [])

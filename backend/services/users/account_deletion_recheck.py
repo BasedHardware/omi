@@ -29,6 +29,7 @@ from database._client import get_data_plane_firestore_client
 from database.batch_pipeline_privacy import privacy_owner_key
 from database.owner_data_registry import remaining_owner_records
 from database.pinecone_partition_state import PartitionKey
+from services.users.go_queue_erase import remaining_go_session_rows
 from utils import stripe as stripe_utils
 from utils.other import storage as storage_util
 from utils.retrieval.frame_request_storage import frame_request_owner_targets
@@ -198,7 +199,12 @@ def verify_account_deletion(
         redis_keys = _check_redis(uid)
     except Exception as exc:
         errors.append(f'redis:{type(exc).__name__}')
-    residual = bool(root_exists or subcollections or buckets or vectors or indexes or redis_keys)
+    go_session_rows = None
+    try:
+        go_session_rows = remaining_go_session_rows(uid)
+    except Exception as exc:
+        errors.append(f'go_session_rows:{type(exc).__name__}')
+    residual = bool(root_exists or subcollections or buckets or vectors or indexes or redis_keys or go_session_rows)
     return {
         'checked_at': now or datetime.now(timezone.utc),
         'clean': not residual and not errors,
@@ -210,6 +216,7 @@ def verify_account_deletion(
         'vector_nonempty_namespaces': vectors,
         'search_nonempty_indexes': indexes,
         'redis_keys': redis_keys,
+        'go_session_rows': go_session_rows,
         'probe_errors': errors,
     }
 

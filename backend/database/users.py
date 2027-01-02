@@ -680,8 +680,20 @@ def mark_user_deletion_wipe_started(uid: str, wipe_job_id: str) -> bool:
 @cache_writer('deletion_marker_cache')
 def mark_user_deletion_wipe_completed(uid: str) -> bool:
     """Complete the wipe only if no provider cleanup remains outstanding."""
-    operation_id = uuid.uuid4().hex
+    from services.users.go_queue_erase import remaining_go_session_rows
+
     client = account_deletion_firestore_client()
+    try:
+        if legacy_projection_enabled():
+            push_owner_privacy(client, uid, require_deleting_ack=True)
+        pending = remaining_go_session_rows(uid) != 0
+    except Exception as error:
+        logger.warning('Go session wipe verification failed (%s)', type(error).__name__)
+        pending = True
+    if pending:
+        mark_user_deletion_wipe_failed(uid)
+        return False
+    operation_id = uuid.uuid4().hex
     return _mark_user_deletion_wipe_completed_txn(
         client.transaction(), account_deletion_document(uid, firestore_client=client), operation_id=operation_id
     )
