@@ -122,14 +122,7 @@ def _is_batch_sync_recording(recording: Mapping[str, Any]) -> bool:
 BatchCache = dict[int, bool]
 
 
-def is_sync(
-    segment: Mapping[str, Any], recording: Optional[Mapping[str, Any]] = None, *, batch_cache: BatchCache | None = None
-) -> bool:
-    scope = _scope(segment)
-    if scope.startswith(SYNC_SCOPE):
-        return True
-    if not _is_batch_unit_scope(scope) or recording is None:
-        return False
+def _batch_sync(recording: Mapping[str, Any], batch_cache: BatchCache | None) -> bool:
     if batch_cache is None:
         return _is_batch_sync_recording(recording)
     key = id(recording)
@@ -138,7 +131,16 @@ def is_sync(
     return batch_cache[key]
 
 
-def has_sync(recording: Mapping[str, Any]) -> bool:
+def is_sync(
+    segment: Mapping[str, Any], recording: Optional[Mapping[str, Any]] = None, *, batch_cache: BatchCache | None = None
+) -> bool:
+    scope = _scope(segment)
+    if scope.startswith(SYNC_SCOPE):
+        return True
+    return _is_batch_unit_scope(scope) and recording is not None and _batch_sync(recording, batch_cache)
+
+
+def has_sync(recording: Mapping[str, Any], *, batch_cache: BatchCache | None = None) -> bool:
     """Classify the batch lane once. A live target can require scanning every line to decide it."""
     batch = False
     for segment in recording['transcript_segments']:
@@ -147,7 +149,7 @@ def has_sync(recording: Mapping[str, Any]) -> bool:
             if scope.startswith(SYNC_SCOPE):
                 return True
             batch = batch or _is_batch_unit_scope(scope)
-    return batch and _is_batch_sync_recording(recording)
+    return batch and _batch_sync(recording, batch_cache)
 
 
 def covers(
@@ -604,9 +606,17 @@ def as_served(row: dict[str, Any]) -> dict[str, Any]:
         and isinstance(s.get('start'), (int, float))
         and isinstance(s.get('end'), (int, float))
     ]
-    covering = [Cover(line['start'], line['end'], line['text']) for line in lines if covers(line['segment'], row)]
+    batch_cache: BatchCache = {}
+    covering = [
+        Cover(line['start'], line['end'], line['text'])
+        for line in lines
+        if covers(line['segment'], row, batch_cache=batch_cache)
+    ]
     report: dict[str, int] = {}
-    judged = {line['index']: line for line in hide(lines, covering, report=report, recordings={row.get('id', ''): row})}
+    judged = {
+        line['index']: line
+        for line in hide(lines, covering, report=report, recordings={row.get('id', ''): row}, batch_cache=batch_cache)
+    }
     if not report:
         return row
     shown = [

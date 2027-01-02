@@ -8,8 +8,34 @@ import pytest
 from google.api_core.exceptions import Aborted, RetryError, ServiceUnavailable
 
 from tests.unit.test_conversations_v3_sync_repeats import LIVE_LINE, T0, copy, live
+from tests.unit.test_recording_intervals_unknown import AT, Client, Doc, PERSON, PROOF, card, line, record
 from utils.conversations import recording_intervals as intervals
-from utils.conversations.v3 import Conflict, outline
+from utils.conversations.v3 import Conflict, outline, sync_repeats
+
+
+@pytest.mark.parametrize('path', ['builder', 'legacy'])
+def test_large_mixed_target_classified_once(monkeypatch, path):
+    # The last socket line is the only evidence that the preceding batch units are sync copies.
+    segments = [line('final:batch:unit')]
+    segments.extend(
+        dict(id=str(i), start=i + 6, end=i + 7, text=f'Line {i}', speaker_id_scope='final:batch:unit')
+        for i in range(1, 2000)
+    )
+    segments.append(dict(line('socket:0'), id='original'))
+    row = dict(card(), transcript_segments=segments, sync_live_target=True, finished_at=AT + timedelta(seconds=2006))
+    classify = Mock(wraps=sync_repeats._is_batch_sync_recording)
+    monkeypatch.setattr(sync_repeats, '_is_batch_sync_recording', classify)
+    if path == 'builder':
+        client = Client([PROOF], marker=PERSON)
+        monkeypatch.setattr(intervals, 'get_firestore_client', lambda: client)
+        _, held = intervals.builder_evidence('owner', [row], {}, {row['id']: row}, derive=False)
+        assert not held
+        result = row
+    else:
+        monkeypatch.delenv(sync_repeats.SYNC_REPEAT_DEDUPE_ENV, raising=False)
+        result = sync_repeats.as_served(row)
+    assert result['transcript_segments'] == segments[1:]
+    assert classify.call_count == 1
 
 
 @pytest.mark.parametrize('case', ['derive', 'claims', 'cut', 'blocked', 'live', 'batch', 'encoded'])
@@ -192,8 +218,6 @@ def test_unknown_claim_membership_preserves_claimed_lines(monkeypatch, age):
 
 @pytest.mark.parametrize('failure', ['unreadable', 'missing', 'pages'])
 def test_partial_probe_keeps_verified_cut_and_commits(monkeypatch, failure):
-    from tests.unit.test_recording_intervals_unknown import AT, Client, Doc, PERSON, PROOF, card, record
-
     row: dict = dict(card(), v3_pending=True, v3_pending_since=AT)
     extra = Doc('extra', record())
     if failure == 'pages':
