@@ -974,12 +974,10 @@ class TranscriptProcessor:
         still owes the session its final speaker-assignment flush.
         """
         try:
-            await asyncio.wait_for(
-                self.host.request.websocket.send_json(
+            async with asyncio.timeout(WS_WRITE_TIMEOUT_SECONDS):
+                await self.host.request.websocket.send_json(
                     [transcript_segment_for_client(segment) for segment in client_segments]
-                ),
-                timeout=WS_WRITE_TIMEOUT_SECONDS,
-            )
+                )
             return True
         except asyncio.TimeoutError:
             self.host.state.active = False

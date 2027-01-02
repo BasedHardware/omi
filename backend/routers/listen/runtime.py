@@ -819,7 +819,8 @@ class ListenSessionRuntime:
         an ordinary end of session, not a background-task crash.
         """
         try:
-            await asyncio.wait_for(self.request.websocket.send_text('ping'), timeout=WS_WRITE_TIMEOUT_SECONDS)
+            async with asyncio.timeout(WS_WRITE_TIMEOUT_SECONDS):
+                await self.request.websocket.send_text('ping')
             return True
         except asyncio.TimeoutError:
             self._phone_gone()

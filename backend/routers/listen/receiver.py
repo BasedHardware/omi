@@ -2743,17 +2743,15 @@ class ListenReceiver(ReplayFilterMixin):
                     if settings != edge_control:
                         operation = ReceiveOperation.EDGE_CONTROL
                         try:
-                            await asyncio.wait_for(
-                                request.websocket.send_json(
+                            async with asyncio.timeout(WS_WRITE_TIMEOUT_SECONDS):
+                                await request.websocket.send_json(
                                     {
                                         'type': 'edge_control',
                                         'version': 1,
                                         'coalesce_ms': settings[0],
                                         'vad': settings[1],
                                     }
-                                ),
-                                timeout=WS_WRITE_TIMEOUT_SECONDS,
-                            )
+                                )
                         except asyncio.TimeoutError:
                             logger.warning('Listen edge control send timed out')
                             if not early_packets_pending(self.host):
