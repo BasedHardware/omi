@@ -1,0 +1,4 @@
+{
+  "change": "Fixed an Apple Health sync crash and prevented iOS phone calls from dropping microphone audio on larger audio buffers or staying silent after interruptions.",
+  "platforms": ["ios"]
+}
