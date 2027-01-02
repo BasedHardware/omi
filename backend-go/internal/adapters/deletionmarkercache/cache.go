@@ -96,7 +96,7 @@ func New(reader Reader, redis *redisx.Client, project, database string, ttl time
 	}
 	results := prometheus.NewCounterVec(prometheus.CounterOpts{
 		Name: "omi_apid_deletion_gate_total",
-		Help: "Account-deletion gate lookups by result: hit (no Firestore read), miss, fenced (a marker writer is active), error (Redis) or off.",
+		Help: "Account-deletion gate lookups by result: hit (no Firestore read), miss, confirmed (reused within one request, no Firestore read), fenced (a marker writer is active), error (Redis) or off.",
 	}, []string{"result"})
 	lost := prometheus.NewCounter(prometheus.CounterOpts{
 		Name: "omi_apid_deletion_gate_publish_errors_total",
@@ -112,10 +112,17 @@ func New(reader Reader, redis *redisx.Client, project, database string, ttl time
 
 // ReadDeletionMarker returns the marker's fields, nil when absent, as Reader does.
 func (c *Cache) ReadDeletionMarker(ctx context.Context, uid string) (map[string]any, error) {
+	fields, _, err := c.read(ctx, uid)
+	return fields, err
+}
+
+// read also returns the writer generation the answer was read under, "" when Redis did not
+// name one. The answer holds for as long as that generation does (Request).
+func (c *Cache) read(ctx context.Context, uid string) (map[string]any, string, error) {
 	root, ok := rootKey(uid)
 	if c.redis == nil || !ok {
 		c.results.WithLabelValues("off").Inc()
-		return c.reader.ReadDeletionMarker(ctx, uid)
+		return c.unfenced(ctx, uid)
 	}
 	keys := []string{root + ":generation", root + ":writers", root + ":data:" + c.variant}
 	// Python's _generation_ttl: twice the entry TTL, in seconds.
@@ -126,12 +133,12 @@ func (c *Cache) ReadDeletionMarker(ctx context.Context, uid string) (map[string]
 	}
 	if err != nil {
 		c.results.WithLabelValues("error").Inc()
-		return c.reader.ReadDeletionMarker(ctx, uid)
+		return c.unfenced(ctx, uid)
 	}
 	if len(state.Items) == 0 {
 		// A writer is between Python's _BEGIN and _END: read Firestore, publish nothing.
 		c.results.WithLabelValues("fenced").Inc()
-		return c.reader.ReadDeletionMarker(ctx, uid)
+		return c.unfenced(ctx, uid)
 	}
 	generation, raw, observed := state.Items[0].Str, state.Items[1].Str, state.Items[2].Int
 	if raw != "" {
@@ -141,13 +148,13 @@ func (c *Cache) ReadDeletionMarker(ctx context.Context, uid string) (map[string]
 		}
 		if json.Unmarshal([]byte(raw), &envelope) != nil {
 			c.results.WithLabelValues("error").Inc()
-			return c.reader.ReadDeletionMarker(ctx, uid)
+			return c.unfenced(ctx, uid)
 		}
 		// Only "absent" is ever accepted; a found status is read from Firestore.
 		if envelope.Generation == generation && string(envelope.Payload) == "null" {
 			c.results.WithLabelValues("hit").Inc()
 			var absent map[string]any // the Reader contract's missing marker: nil fields, no error
-			return absent, nil
+			return absent, generation, nil
 		}
 	}
 	c.results.WithLabelValues("miss").Inc()
@@ -158,13 +165,19 @@ func (c *Cache) ReadDeletionMarker(ctx context.Context, uid string) (map[string]
 	started := c.clock.Now()
 	fields, err := c.reader.ReadDeletionMarker(ctx, uid)
 	if err != nil || fields != nil {
-		return fields, err
+		return fields, generation, err
 	}
 	// A slow Firestore read must not extend the accepted age.
 	if observed > 0 && c.clock.Now().Sub(started) < c.ttl {
 		c.publish(ctx, keys, generation, observed)
 	}
-	return fields, nil
+	return fields, generation, nil
+}
+
+// unfenced reads Firestore with no generation to confirm the answer by.
+func (c *Cache) unfenced(ctx context.Context, uid string) (map[string]any, string, error) {
+	fields, err := c.reader.ReadDeletionMarker(ctx, uid)
+	return fields, "", err
 }
 
 // publish stores an absent answer under generation until observed + 30 s (Redis time). A lost

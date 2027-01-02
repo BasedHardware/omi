@@ -349,14 +349,8 @@ def test_a_carried_rule_steps_back_to_zero_and_forward_in_the_method_scoped_form
     assert rule["matchRules"] == [{"fullPathMatch": canary.PATH, "headerMatches": [{"headerName": ":method", "exactMatch": "GET"}]}]
 
 
-@pytest.fixture
-def cards_budget_accepted(monkeypatch):
-    # Simulate the future budget decision only in route-shape and inverse tests.
-    monkeypatch.delitem(wave_plan.CONTRACT["routePreconditions"]["developer-cards"], "blocked")
-
-
 @pytest.mark.parametrize("name", NAMES)
-def test_each_wave_walks_on_route_rules_with_one_match_rule_per_method(name, cards_budget_accepted):
+def test_each_wave_walks_on_route_rules_with_one_match_rule_per_method(name):
     start = converted(live(canary.rule(100)))
     snap = start
     st = wave_plan.stages(wave_plan.wave(name))  # receipts-wait has its own stages
@@ -509,7 +503,7 @@ def assert_tests_hold(snap):
     assert len({t["path"] for t in mine}) == len(mine)  # two rules can sample one path
 
 
-def test_every_stage_and_inverse_keeps_every_test_true(cards_budget_accepted):
+def test_every_stage_and_inverse_keeps_every_test_true():
     """From the live shape (update-policy carried at 100), every update-policy stage and its
     inverse, then every wave stage and its inverse, leave only tests the resolver agrees with."""
     snap = converted(live(canary.rule(100)))
@@ -1225,18 +1219,17 @@ def test_mcp_read_post_routes_plain_and_annotated_calls_and_rolls_back_independe
     assert wave_plan.current_weight(post_only, name) == 10
 
 
-def test_developer_cards_budget_blocks_only_forward_plans(monkeypatch):
+def test_developer_cards_block_stops_only_forward_plans(monkeypatch):
     name = "developer-cards"
     start, manifest = converted(live()), upload_manifest(name)
-    with pytest.raises(ValueError, match="blocked route: developer-cards: Firestore read budget"):
+    active = apply(start, wave_plan.plan(start, name, 0, 10, apid_manifest=manifest))
+    monkeypatch.setitem(wave_plan.CONTRACT["routePreconditions"][name], "blocked", "held again")
+    with pytest.raises(ValueError, match="blocked route: developer-cards: held again"):
         wave_plan.plan(start, name, 0, 10, apid_manifest=manifest)
-    with monkeypatch.context() as allowed:
-        allowed.delitem(wave_plan.CONTRACT["routePreconditions"][name], "blocked")
-        active = apply(start, wave_plan.plan(start, name, 0, 10, apid_manifest=manifest))
     assert apply(active, wave_plan.plan(active, name, 10, 0))["pathMatchers"] == start["pathMatchers"]
 
 
-def test_developer_cards_get_only_keeps_all_full_reader_queries_and_writes_on_python(cards_budget_accepted):
+def test_developer_cards_get_only_keeps_all_full_reader_queries_and_writes_on_python():
     name, path = "developer-cards", "/v1/dev/user/conversations"
     start, manifest = converted(live()), upload_manifest(name)
     assert wave_plan.current_weight(start, name) == 0

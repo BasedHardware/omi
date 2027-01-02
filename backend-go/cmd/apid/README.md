@@ -246,7 +246,7 @@ The account-deletion gate reads `account_deletions/{uid}` through Python's
 `deletion_marker_cache` entry in that Redis: the same keys, Lua scripts and 30 s cap, with only
 an absent marker cached and Python's marker writers fencing it
 (`internal/adapters/deletionmarkercache`). `omi_apid_deletion_gate_total{result}` counts
-hits, misses, writer fences, Redis errors and `off`; `omi_apid_deletion_gate_publish_errors_total`
+hits, misses, answers confirmed within one Developer API request, writer fences, Redis errors and `off`; `omi_apid_deletion_gate_publish_errors_total`
 counts absent answers Redis failed to store. `APID_DELETION_MARKER_CACHE=off` is the
 rollback: one Firestore read per gated request and no Redis call. `FSR_DELETION_NEGATIVE_TTL_SECONDS`
 is Python's TTL pin (default 30, 1–30): set it to the value `backend` runs, so an entry apid stores
