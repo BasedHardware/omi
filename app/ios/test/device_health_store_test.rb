@@ -20,4 +20,15 @@ class DeviceHealthStoreTest < Minitest::Test
     callback = source.split('didDisconnectPeripheral peripheral: CBPeripheral, error: Error?) {').last.split('func peripheral(').first
     assert_operator callback.index('persistDisconnectEvent'), :<, callback.index('cleanupPeripheral')
   end
+
+  def test_manager_uses_the_store_queue_for_reconnect_and_retirement
+    source = File.read(File.expand_path('../Runner/Ble/OmiBleManager.swift', __dir__))
+    assert_includes source, 'var batteryHistoryQueue: DispatchQueue { healthStore.diagnosticsQueue }'
+    connect = source.split('didConnect peripheral: CBPeripheral) {').fetch(1).split(/^    }/).first
+    assert_match(/healthStore\.enqueueConnection.*?backfillTimeToReconnect.*?marker: marker/m, connect)
+    refute_match(/UserDefaults|SafeDefaults|healthStore\.recordConnected|\.sync\b/, connect)
+    policy = source.split('func setDeviceHealthPolicy(').fetch(1).split(/^    }/).first
+    assert_match(/batteryHistoryQueue\.sync \{\s+healthStore\.setPolicy.*?eraseHistories\(\)/m, policy)
+    assert_includes policy, 'everConnected.removeAll()'
+  end
 end

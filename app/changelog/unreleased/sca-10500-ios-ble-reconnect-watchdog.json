@@ -1,0 +1,3 @@
+{
+  "change": "On iOS, repeated Bluetooth reconnects are less likely to freeze the app while it saves connection history."
+}

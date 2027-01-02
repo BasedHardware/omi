@@ -2,6 +2,8 @@ import Foundation
 
 /// Durable evidence for a connection whose process may die without a callback.
 final class OmiDeviceHealthStore {
+    // All manager writes, including both defaults suites, use this FIFO.
+    let diagnosticsQueue = DispatchQueue(label: "com.omi.ble.diagnostics", qos: .utility)
     private let defaults: UserDefaults
     private var live = Set<String>()
     /// Bumps when the audio-outage keys may have changed. Packet accounting
@@ -60,6 +62,21 @@ final class OmiDeviceHealthStore {
             defaults.object(forKey: "ble_audio_outage_\(device)") != nil ||
             defaults.integer(forKey: "ble_diagnostics_reconnect_count_\(device)") > 0
     }
+    /// Backfill and consume the marker in one turn, before opening the next session.
+    func enqueueConnection(_ device: String, at: Int64, knownInProcess: Bool,
+                           backfill: @escaping (Bool, Int64?) -> Void) {
+        diagnosticsQueue.async { [self] in
+            guard enabled else { return }
+            backfill(knownInProcess || connectedBefore(device), reconnectEvent(device))
+            recordConnected(device)
+            start(device, at: at)
+            let key = "ble_diagnostics_counters_since_\(device)"
+            if defaults.object(forKey: key) == nil {
+                try? SafeDefaults.store(.int64(at), forKey: key, in: defaults)
+            }
+        }
+    }
+
     func recordConnected(_ device: String) {
         guard enabled else { return }
         try? SafeDefaults.store(.bool(true), forKey: "ble_ever_connected_\(device)", in: defaults)
