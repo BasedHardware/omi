@@ -33,6 +33,7 @@ from pathlib import Path
 from config.conversations_v3 import HISTORICAL_SITDOWN_TIMING
 from database import conversations_v3 as store
 from database import conversations_v3_backfill_runs as runs
+from database import conversations_v3_rederive as rederive_store
 from utils.conversations.v3 import Conflict, backfill
 
 # Live speech this recent may still be in an open window or an unsealed recording.
@@ -82,9 +83,24 @@ def show(label: str, data: dict) -> None:
     print(label + ' ' + ' '.join(f'{k}={round(v, 4) if isinstance(v, float) else v}' for k, v in data.items()))
 
 
-def plan_owner(uid: str, label: str, since: datetime, until: datetime, mode: str, *, historical_sitdown=False):
-    meta = store.backfill_window_metadata(uid, since, until)
+def plan_owner(
+    uid: str,
+    label: str,
+    since: datetime,
+    until: datetime,
+    mode: str,
+    *,
+    historical_sitdown=False,
+    live_scope=None,
+):
     live = mode == backfill.LIVE_MODE
+    if live_scope is not None and not live:
+        raise Conflict('rederive_live_scope')
+    live_scope = rederive_store.normalize_live_scope(live_scope)
+    meta = store.backfill_window_metadata(uid, since, until)
+    if live_scope is not None:
+        approved = set(live_scope['recording_ids']) | set(live_scope['conversation_ids'])
+        meta = [raw for raw in meta if raw.get('id') in approved]
     counts = backfill.classify_live_window(meta) if live else backfill.classify_window(meta)
     partitions = backfill.plan_partitions(
         meta,
@@ -109,6 +125,7 @@ def plan_owner(uid: str, label: str, since: datetime, until: datetime, mode: str
                 now=now,
                 historical_sitdown=historical_sitdown,
                 internal_end=index + 1 < len(partitions),
+                live_scope=live_scope,
             )
         else:
             estimate = backfill.estimate_partition(uid, partition, run_id='dry-run', rederive=mode == 'rederive')
