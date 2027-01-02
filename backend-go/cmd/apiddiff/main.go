@@ -32,7 +32,10 @@ type config struct {
 func main() { os.Exit(run(context.Background(), os.Args[1:], os.Stdin, os.Stdout, os.Stderr)) }
 
 func run(ctx context.Context, args []string, in io.Reader, out, stderr io.Writer) int {
-	var c config
+	return config{}.run(ctx, args, in, out, stderr)
+}
+
+func (c config) run(ctx context.Context, args []string, in io.Reader, out, stderr io.Writer) int {
 	f := flag.NewFlagSet("apiddiff", flag.ContinueOnError)
 	f.SetOutput(stderr)
 	f.StringVar(&c.python, "python-base", "", "Python loopback HTTP(S) origin")

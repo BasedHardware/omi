@@ -138,7 +138,11 @@ func TestSharedStateRefusesUsedProject(t *testing.T) {
 	if err := s.write(t.Context(), apiddiff.Documents{"keep/me": {}}); err != nil {
 		t.Fatal(err)
 	}
-	_, err := new(runner).open(t.Context(), sharedConfig{emulator: emulatorHost, proxy: freeAddress(t), project: s.project, ignore: "keep/*"}, nil)
+	listener := proxyListener(t)
+	_, err := new(runner).open(t.Context(), sharedConfig{
+		emulator: emulatorHost, proxy: listener.Addr().String(), listener: listener,
+		project: s.project, ignore: "keep/*",
+	}, nil)
 	if err == nil || !strings.Contains(err.Error(), "not empty") {
 		t.Fatal(err)
 	}
@@ -154,8 +158,9 @@ func TestMarkerLandsOnEveryAnswer(t *testing.T) {
 	name := "projects/demo-marker/databases/(default)/documents/account_deletions/u1"
 	for _, method := range []string{"BatchGetDocuments", "GetDocument"} {
 		t.Run(method, func(t *testing.T) {
-			address := freeAddress(t)
-			p, err := startProxy(t.Context(), address, emulatorHost)
+			listener := proxyListener(t)
+			address := listener.Addr().String()
+			p, err := startProxy(listener, emulatorHost)
 			if err != nil {
 				t.Fatal(err)
 			}

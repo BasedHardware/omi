@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"maps"
@@ -59,7 +60,7 @@ func newDocs(t *testing.T, cfg docstore.Config) firestoreDocs {
 	client := docstoretest.Raw(t, cfg)
 	return firestoreDocs{
 		get: func(path string) map[string]any {
-			found, err := client.Doc(path).Get(context.Background())
+			found, err := client.Doc(path).Get(t.Context())
 			if status.Code(err) == codes.NotFound {
 				return nil
 			}
@@ -70,7 +71,7 @@ func newDocs(t *testing.T, cfg docstore.Config) firestoreDocs {
 			return found.Data()
 		},
 		commit: func(docs map[string]map[string]any) error {
-			return docstoretest.SetAll(context.Background(), client, docs)
+			return docstoretest.SetAll(t.Context(), client, docs)
 		},
 	}
 }
@@ -259,7 +260,9 @@ func (g rig) run(t *testing.T, cases string, want int) apiddiff.Report {
 	if _, err := rand.Read(suffix); err != nil {
 		t.Fatal(err)
 	}
-	project, proxy := "demo-"+hex.EncodeToString(suffix), freeAddress(t)
+	// Keep the socket bound while the HTTP servers start and the baseline is seeded.
+	listener := proxyListener(t)
+	project, proxy := "demo-"+hex.EncodeToString(suffix), listener.Addr().String()
 	docs := newDocs(t, docstore.Config{Project: project, Emulator: proxy})
 	python := httptest.NewServer(app{t: t, docs: docs, redis: g.redis, switchedOn: g.on})
 	t.Cleanup(python.Close)
@@ -286,7 +289,8 @@ func (g rig) run(t *testing.T, cases string, want int) apiddiff.Report {
 		args = append(args, "--"+name, file)
 	}
 	var stdout, stderr bytes.Buffer
-	if got := run(t.Context(), args, strings.NewReader(sharedManifest), &stdout, &stderr); got != want {
+	c := config{shared: sharedConfig{listener: listener}}
+	if got := c.run(t.Context(), args, strings.NewReader(sharedManifest), &stdout, &stderr); got != want {
 		report, err := os.ReadFile(out)
 		t.Fatalf("exit %d want %d: %s%s%s %v", got, want, &stdout, &stderr, report, err)
 	}
@@ -301,14 +305,26 @@ func (g rig) run(t *testing.T, cases string, want int) apiddiff.Report {
 	return r
 }
 
-func freeAddress(t *testing.T) string {
+func proxyListener(t *testing.T) net.Listener {
 	t.Helper()
 	l, err := new(net.ListenConfig).Listen(t.Context(), "tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Validation can return before gRPC takes ownership.
+	t.Cleanup(func() {
+		if err := l.Close(); err != nil && !errors.Is(err, net.ErrClosed) {
+			t.Error(err)
+		}
+	})
+	return l
+}
+
+func freeAddress(t *testing.T) string {
+	t.Helper()
+	l := proxyListener(t)
 	address := l.Addr().String()
-	if err = l.Close(); err != nil {
+	if err := l.Close(); err != nil {
 		t.Fatal(err)
 	}
 	return address
