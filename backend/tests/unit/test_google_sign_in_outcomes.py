@@ -31,7 +31,7 @@ async def test_only_a_lost_grant_asks_the_person_to_reconnect(monkeypatch, answe
     monkeypatch.setenv('GOOGLE_CLIENT_ID', 'id')
     monkeypatch.setenv('GOOGLE_CLIENT_SECRET', 'secret')
     monkeypatch.setattr(google_utils, 'get_auth_client', lambda: MagicMock(post=post))
-    monkeypatch.setattr(google_utils.users_db, 'set_integration', MagicMock())
+    monkeypatch.setattr(google_utils.users_db, 'update_integration_tokens', MagicMock(return_value=True))
     if tool == 'calendar':
         monkeypatch.setattr(ct, 'prepare_access', lambda *a, **k: ('uid-1', integration, 'token', None))
         monkeypatch.setattr(ct, 'google_api_request', expired)

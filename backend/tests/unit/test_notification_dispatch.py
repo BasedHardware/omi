@@ -254,3 +254,29 @@ def test_merge_completion_preserves_data_only_background_transport():
         result = dispatch_merge_completed('synthetic', 'survivor', ['source-a', 'source-b'])
     assert result.status == NotificationDispatchStatus.DISPATCHED
     assert calls == [('synthetic', 'survivor', ['source-a', 'source-b'])]
+
+
+@pytest.mark.parametrize('asynchronous', [False, True])
+@pytest.mark.parametrize('failed', [False, True])
+def test_failed_delivery_refunds_only_its_original_hour(monkeypatch, asynchronous, failed):
+    from database import redis_db
+
+    reserved = _RateLimitReserve()
+    refunds = []
+    monkeypatch.setattr(redis_db, 'release_rate_limit', lambda *args: refunds.append(args))
+    times = iter([_noon_utc(), _noon_utc().replace(hour=13)])
+
+    def send(*args):
+        if failed:
+            raise RuntimeError('transport offline')
+        return 0
+
+    async def send_async(*args):
+        return send(*args)
+
+    dispatcher = NotificationDispatcher(
+        reserve=reserved, sync_delivery=send, async_delivery=send_async, clock=lambda: next(times)
+    )
+    result = asyncio.run(dispatcher.dispatch_async(_intent())) if asynchronous else dispatcher.dispatch(_intent())
+    assert result.status == (NotificationDispatchStatus.FAILED if failed else NotificationDispatchStatus.DISPATCHED)
+    assert refunds == ([reserved.calls[0][:2]] if failed else [])

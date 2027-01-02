@@ -185,7 +185,7 @@ def validate_firestore_gate_steps(
         f"{label} immutable gate-control checkout",
     )
     for fragment, message in (
-        ("uses: actions/checkout@v7", f"{label} must stage gate controls with actions/checkout"),
+        ("uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1", f"{label} must stage gate controls with actions/checkout"),
         ("ref: ${{ github.workflow_sha }}", f"{label} must stage gate controls from the workflow's immutable commit"),
         ("path: .github/firestore-workflow", f"{label} must stage gate controls under .github/firestore-workflow"),
         ("persist-credentials: false", f"{label} gate-control checkout must not persist credentials"),

@@ -16,6 +16,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
+from utils.encryption import uses_at_rest_encryption
 from utils.other import audio_opus, storage as storage_mod
 
 requires_native_opus = pytest.mark.usefixtures('native_opus')
@@ -351,6 +352,7 @@ class TestUploadOpusEncoding:
     def test_upload_audio_chunk_stamps_plaintext_opus_sha256_metadata(self, mock_users_db, mock_encryption, protection):
         """Both .opus and .opus.enc stamp metadata['sha256'] for the plaintext Opus bytes."""
         _, mock_blob = self._setup_mock_bucket()
+        mock_encryption.uses_at_rest_encryption = uses_at_rest_encryption
         mock_encryption.encrypt_audio_chunk.side_effect = lambda data, uid: b'CIPHERTEXT:' + data
 
         pcm_data = b'\x11\x22' * 640
@@ -381,6 +383,7 @@ class TestUploadOpusEncoding:
     ):
         """Verified PreconditionFailed retry patches missing metadata['sha256'] onto the committed generation."""
         _, mock_blob = self._setup_mock_bucket()
+        mock_encryption.uses_at_rest_encryption = uses_at_rest_encryption
         mock_encryption.encrypt_audio_chunk.side_effect = lambda data, uid: b'ENC:' + data
         mock_encryption.decrypt_audio_chunk.side_effect = lambda data, uid: (data[len(b'ENC:') :], False)
 

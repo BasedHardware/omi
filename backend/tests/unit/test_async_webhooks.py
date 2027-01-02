@@ -16,6 +16,7 @@ import pytest
 
 import utils.webhooks as webhooks_module
 from models.users import WebhookType
+from testing.bounded_http import mock_post
 from utils.webhooks import realtime_transcript_webhook, send_audio_bytes_developer_webhook, day_summary_webhook
 
 
@@ -37,6 +38,7 @@ def _stub_webhook_db_helpers(monkeypatch):
     )
     monkeypatch.setattr(webhooks_module, "record_dev_webhook_success", MagicMock())
     monkeypatch.setattr(webhooks_module, "record_dev_webhook_failure", MagicMock(return_value=False))
+    monkeypatch.setattr(webhooks_module, "send_bounded", mock_post)
 
 
 class TestRealtimeTranscriptWebhook:

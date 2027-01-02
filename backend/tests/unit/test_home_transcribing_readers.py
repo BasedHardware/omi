@@ -66,6 +66,7 @@ def test_integration_list_uses_presentation_collector(monkeypatch, overdue, gate
     monkeypatch.setenv('HOME_TRANSCRIPTION_PRESENTATION_GATE', gate)
     _install_listing(monkeypatch, {'capture': row})
     monkeypatch.setattr(integration, 'verify_api_key', lambda *a: True)
+    monkeypatch.setattr(integration, 'check_rate_limit_inline', lambda *_args, **_kwargs: None)
     monkeypatch.setattr(
         integration.apps_utils, 'get_app_for_execution', lambda app_id, uid, **kw: {'id': app_id, 'name': 'test'}
     )

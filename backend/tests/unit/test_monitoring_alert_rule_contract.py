@@ -412,8 +412,8 @@ def test_pusher_degradation_uses_listener_emitter_metrics():
     assert 'job="pusher-metrics"' not in expr
 
     pusher_5xx = _rules(ALERT_SOURCES / "pusher.json")["aew926uoh6o00c"]
-    assert pusher_5xx["noDataState"] == "OK"
-    assert "or vector(0)" in pusher_5xx["data"][0]["model"]["expr"]
+    assert pusher_5xx["noDataState"] == "Alerting"
+    assert "or vector(0)" not in pusher_5xx["data"][0]["model"]["expr"]
 
 
 def test_llm_gateway_alerts_cover_client_black_holes_and_ready_endpoints():
@@ -2534,3 +2534,33 @@ def test_live_translation_failure_rate_pages_on_the_dashboard_population():
             rule['notification_settings']['receiver']
             == rules['omi-slo-live-warning']['notification_settings']['receiver']
         )
+
+
+@pytest.mark.parametrize('export', ['alerts/batch-timeliness.json', 'alert-rules.json'])
+def test_stale_batch_sample_pages_a_human(export):
+    rule = _rules(MONITORING / export)['omi-batch-timeliness-sample-stale']
+    assert 'or vector(1e9)' in rule['data'][0]['model']['expr']
+    assert rule['noDataState'] == 'Alerting'
+    assert rule['labels']['tier'] == 'page'
+    assert rule['labels']['audience'] == 'human'
+    assert rule['labels']['severity'] == 'critical'
+    settings = rule['notification_settings']
+    assert settings['mute_time_intervals'] == []
+    assert (settings['group_wait'], settings['group_interval'], settings['repeat_interval']) == ('30s', '5m', '4h')
+
+
+@pytest.mark.parametrize('export', ['alerts/pusher.json', 'alert-rules.json'])
+@pytest.mark.parametrize('uid', ['cew923rcn3ncwb', 'aew926uoh6o00c'])
+def test_missing_pusher_lb_series_alerts_instead_of_reading_zero(export, uid):
+    rule = _rules(MONITORING / export)[uid]
+    expression = rule['data'][0]['model']['expr']
+    assert 'or vector(0)' not in expression
+    assert 'or (0 * sum(rate(' in expression
+    assert 'response_code_class=' in expression
+    assert rule['noDataState'] == 'Alerting'
+
+
+@pytest.mark.parametrize('export', ['alerts/go-batch.json', 'alert-rules.json'])
+def test_go_batch_route_age_keeps_its_zero_fallback(export):
+    rule = _rules(MONITORING / export)['omi-go-batch-route-age-missing']
+    assert 'or vector(0)' in rule['data'][0]['model']['expr']

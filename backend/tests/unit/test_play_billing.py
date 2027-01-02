@@ -494,6 +494,103 @@ def test_reconcile_rereads_due_purchases(subscribed):
     assert subscribed.store.docs[key]['next_check_at'] is None  # terminal: no further checks
 
 
+def test_acknowledged_renewal_beside_live_stripe_never_overwrites_it_even_if_the_notice_fails(subscribed, monkeypatch):
+    stripe_row = Subscription(
+        plan=PlanType.unlimited_v2, current_period_end=NOW + 10 * DAY, stripe_subscription_id='sub_1'
+    ).model_dump()
+    subscribed.users.rows[UID] = stripe_row
+    subscribed.users.customers[UID] = 'cus_1'
+    subscribed.stripe_subs.append({'id': 'sub_1', 'status': 'active', 'metadata': {'uid': UID}})
+    subscribed.publisher.resources[TOKEN] = resource(acknowledgementState='ACKNOWLEDGEMENT_STATE_ACKNOWLEDGED')
+    notices = []
+
+    def failing_dispatch(intent):
+        notices.append(intent.user_id)
+        raise RuntimeError('push down')
+
+    monkeypatch.setattr(play_billing, 'dispatch_notification', failing_dispatch)
+    writes = len(subscribed.users.writes)
+
+    assert _notify(2) == 'stripe_conflict'
+    assert notices == [UID]
+    assert subscribed.users.rows[UID] == stripe_row and len(subscribed.users.writes) == writes
+    doc = subscribed.store.docs[play_db.token_key(TOKEN)]
+    assert doc[play_billing.CONFLICT_FIELD]
+    # The claim is released so the next observation retries the notice.
+    assert not doc.get(play_billing.CONFLICT_NOTIFIED_FIELD)
+    assert doc[play_billing.CONFLICT_NOTICE_CLAIM_FIELD] is None
+
+
+def test_voiding_only_the_current_order_revokes_and_only_a_later_paid_period_regrants(subscribed):
+    def publish(state='SUBSCRIPTION_STATE_ACTIVE', expiry=NOW + 30 * DAY):
+        data = resource(state, expiry=expiry, latestOrderId='GPA.current')
+        data['lineItems'][0]['latestSuccessfulOrderId'] = 'GPA.current'
+        subscribed.publisher.resources[TOKEN] = data
+
+    publish()
+    assert _notify(voided=True, order='GPA.old') == 'active'
+    assert _row(subscribed).plan == PlanType.unlimited_v2
+
+    assert _notify(voided=True, order='GPA.current') == 'revoked'
+    assert _row(subscribed).plan == PlanType.basic
+    assert subscribed.store.docs[play_db.token_key(TOKEN)]['revoked_through'] == NOW + 30 * DAY
+
+    assert _notify(2) == 'inactive'
+    assert _row(subscribed).plan == PlanType.basic
+
+    # Grace is a failed charge: a later expiry alone is not a paid period.
+    publish('SUBSCRIPTION_STATE_IN_GRACE_PERIOD', expiry=NOW + 60 * DAY)
+    assert _notify(6) == 'inactive'
+    assert _row(subscribed).plan == PlanType.basic
+
+    publish(expiry=NOW + 60 * DAY)
+    assert _notify(2) == 'active'
+    assert _row(subscribed).plan == PlanType.unlimited_v2
+
+
+@pytest.mark.parametrize('account_owner,outcome', [(UID, 'active'), (OTHER, 'unbound')])
+def test_unbound_token_is_granted_only_when_linked_and_account_owners_agree(env, account_owner, outcome):
+    account = play_billing.obfuscated_account_id(account_owner)
+    env.store.remember_account(account, account_owner)
+    env.store.docs[play_db.token_key('play-token-0')] = {'uid': UID}
+    env.publisher.resources[TOKEN] = resource(account=account, linkedPurchaseToken='play-token-0')
+
+    assert _notify(2) == outcome
+    granted = outcome == 'active'
+    assert env.publisher.acks == ([TOKEN] if granted else [])
+    assert [uid for uid, _ in env.users.writes] == ([UID] if granted else [])
+    assert env.store.docs[play_db.token_key(TOKEN)].get('uid') == (UID if granted else None)
+
+
+@pytest.mark.parametrize('failure,label', [('publisher', 'play_unavailable'), ('entitlement_write', 'error')])
+def test_one_failing_token_does_not_stop_reconcile(subscribed, monkeypatch, failure, label):
+    second = 'play-token-2'
+    subscribed.publisher.resources[second] = resource(account=play_billing.obfuscated_account_id(OTHER))
+    _verify(uid=OTHER, token=second)
+    for token in (TOKEN, second):
+        subscribed.store.docs[play_db.token_key(token)]['next_check_at'] = NOW - 1
+        subscribed.publisher.resources[token] = resource('SUBSCRIPTION_STATE_EXPIRED')
+
+    def fail_first(target, name, is_first):
+        original = getattr(target, name)
+
+        def call(*args):
+            if is_first(*args):
+                raise RuntimeError('boom')
+            return original(*args)
+
+        monkeypatch.setattr(target, name, call)
+
+    if failure == 'publisher':
+        fail_first(subscribed.publisher, 'get_subscription', lambda package, token: token == TOKEN)
+    else:
+        fail_first(subscribed.users, 'update_user_subscription', lambda uid, data: uid == UID)
+
+    assert play_billing.reconcile_due() == {label: 1, 'revoked': 1}
+    assert _row(subscribed).plan == PlanType.unlimited_v2
+    assert _row(subscribed, OTHER).plan == PlanType.basic
+
+
 # ---- switch, build gate, wire shape --------------------------------------------------------
 
 

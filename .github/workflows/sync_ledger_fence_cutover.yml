@@ -55,7 +55,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout cutover controls
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Validate deliberate immutable-digest request
         env:
@@ -87,7 +87,7 @@ jobs:
 
       - name: Download prior standby state artifact
         if: steps.prior-stage-state.outputs.found == 'true'
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: sync-ledger-fence-stage-${{ github.run_id }}
           path: ${{ runner.temp }}/prior-stage-state
@@ -107,21 +107,21 @@ jobs:
       # Development keeps its JSON lane.
       - name: Google Auth (prod WIF)
         if: github.event.inputs.environment == 'prod'
-        uses: google-github-actions/auth@v3
+        uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77 # v3
         with:
           workload_identity_provider: projects/208440318997/locations/global/workloadIdentityPools/omi-gha-deploy-prod/providers/github
           service_account: omi-ci-deployer-prod@based-hardware.iam.gserviceaccount.com
 
       - name: Google Auth
         if: github.event.inputs.environment != 'prod'
-        uses: google-github-actions/auth@v3
+        uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77 # v3
         with:
           # Development: GitHub WIF as the dev deployer, no JSON key (credential hygiene WS-D).
           workload_identity_provider: projects/1031333818730/locations/global/workloadIdentityPools/omi-gha-deploy-dev/providers/github
           service_account: omi-ci-deployer-dev@based-hardware-dev.iam.gserviceaccount.com
 
       - name: Set up gcloud
-        uses: google-github-actions/setup-gcloud@v3
+        uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db # v3
 
       - name: Stage standby barrier and pause queues
         env:
@@ -140,7 +140,7 @@ jobs:
       # leaves queues paused; do not add an always() resume command here.
       - name: Upload standby cutover state
         if: always()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: sync-ledger-fence-stage-${{ github.run_id }}
           path: ${{ runner.temp }}/sync-ledger-fence-state.json
@@ -159,7 +159,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout cutover controls
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Validate deliberate immutable-digest request
         env:
@@ -189,13 +189,13 @@ jobs:
 
       - name: Download prior activation state artifact
         if: steps.prior-activation-state.outputs.found == 'true'
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: sync-ledger-fence-activation-${{ github.run_id }}
           path: ${{ runner.temp }}/prior-activation-state
 
       - name: Download standby cutover state
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: sync-ledger-fence-stage-${{ github.run_id }}
           path: ${{ runner.temp }}/standby-state
@@ -264,21 +264,21 @@ jobs:
       # Development keeps its JSON lane.
       - name: Google Auth (prod WIF)
         if: github.event.inputs.environment == 'prod'
-        uses: google-github-actions/auth@v3
+        uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77 # v3
         with:
           workload_identity_provider: projects/208440318997/locations/global/workloadIdentityPools/omi-gha-deploy-prod/providers/github
           service_account: omi-ci-deployer-prod@based-hardware.iam.gserviceaccount.com
 
       - name: Google Auth
         if: github.event.inputs.environment != 'prod'
-        uses: google-github-actions/auth@v3
+        uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77 # v3
         with:
           # Development: GitHub WIF as the dev deployer, no JSON key (credential hygiene WS-D).
           workload_identity_provider: projects/1031333818730/locations/global/workloadIdentityPools/omi-gha-deploy-dev/providers/github
           service_account: omi-ci-deployer-dev@based-hardware-dev.iam.gserviceaccount.com
 
       - name: Set up gcloud
-        uses: google-github-actions/setup-gcloud@v3
+        uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db # v3
 
       - name: Deploy active candidate with a no-traffic probe tag
         id: prepare
@@ -343,7 +343,7 @@ jobs:
 
       - name: Upload redacted candidate probe evidence
         if: always()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: sync-ledger-fence-probe-${{ github.run_id }}
           path: ${{ runner.temp }}/transcription-capability-probe.json
@@ -355,7 +355,7 @@ jobs:
       # origins, while queues remain paused until activate-promote succeeds.
       - name: Upload activation cutover state
         if: always()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: sync-ledger-fence-activation-${{ github.run_id }}
           path: ${{ runner.temp }}/sync-ledger-fence-state.json

@@ -78,9 +78,10 @@ class AdmissionFailure(StrEnum):
 class GoAdmissionUnavailable(RuntimeError):
     """No public success receipt can be issued."""
 
-    def __init__(self, *args, reason: AdmissionFailure = AdmissionFailure.PREFLIGHT):
+    def __init__(self, *args, reason: AdmissionFailure = AdmissionFailure.PREFLIGHT, rejection: str = ''):
         super().__init__(*args)
         self.reason = reason
+        self.rejection = rejection  # workerd's own closed tag, when it sent one
 
 
 class GoAdmissionRefused(GoAdmissionUnavailable):

@@ -42,7 +42,7 @@ func TestSessionPrivacyUsesComputeAudienceAndSubject(t *testing.T) {
 		token string
 		want  int
 	}{{"", 401}, {"other", 403}, {"trusted", 400}} {
-		for _, path := range []string{"", "/conversation-delete", "/conversation-close"} {
+		for _, path := range []string{"", "/conversation-delete", "/conversation-close", "/account-erased"} {
 			r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, sessionPrivacyPath+path, strings.NewReader(`{"version":1}`))
 			if tc.token != "" {
 				r.Header.Set("Authorization", "Bearer "+tc.token)
@@ -379,4 +379,32 @@ func admitPrivacyTestChunk(t *testing.T, s *sessionstore.Store, a queue.Admittin
 		t.Fatal(err)
 	}
 	return c
+}
+
+func TestSessionPrivacyAccountErased(t *testing.T) {
+	t.Parallel()
+	_, privacy, pool, _ := openSessionHTTPTestStores(t)
+	validate := func(context.Context, string, string) (*idtoken.Payload, error) {
+		return &idtoken.Payload{Issuer: "accounts.google.com", Subject: "trusted"}, nil
+	}
+	mux := http.NewServeMux()
+	registerSessionPrivacy(mux, batchComputeEndpoint{caller: authorizeBatchCompute(validate, "worker-audience", "trusted")}, privacy)
+	ask := func(want int) {
+		t.Helper()
+		r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, sessionPrivacyPath+"/account-erased",
+			strings.NewReader(`{"version":1,"uid":"owner"}`))
+		r.Header.Set("Authorization", "Bearer token")
+		w := httptest.NewRecorder()
+		mux.ServeHTTP(w, r)
+		if w.Code != want || (want == http.StatusNoContent && w.Header().Get("Cache-Control") != "no-store") {
+			t.Fatalf("account-erased = %d, headers %v, want %d", w.Code, w.Header(), want)
+		}
+	}
+	ask(http.StatusNoContent)
+	if err := privacy.EnqueueConversation(t.Context(), "owner", "conv"); err != nil {
+		t.Fatal(err)
+	}
+	ask(http.StatusConflict)
+	pool.Close()
+	ask(http.StatusServiceUnavailable)
 }

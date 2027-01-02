@@ -35,6 +35,7 @@ def delivery(monkeypatch):
     monkeypatch.setattr(webhooks, 'get_user_webhook_db', lambda *_: URL)
     monkeypatch.setattr(webhooks, 'safe_request_targets', lambda _: [target])
     monkeypatch.setattr(webhooks, 'get_pinned_delivery_client', lambda: client)
+    monkeypatch.setattr(webhooks, 'send_bounded', mock_post)
     monkeypatch.setattr(webhooks, 'record_dev_webhook_success', Mock())
     return app, client.post
 

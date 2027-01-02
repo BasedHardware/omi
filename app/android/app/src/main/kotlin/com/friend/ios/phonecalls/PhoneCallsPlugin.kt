@@ -34,6 +34,11 @@ class PhoneCallsPlugin private constructor(
     private val audioDevice = OmiRecordingAudioDevice()
     private val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
 
+    private val pumpFaults = CallPumpFaults(
+        post = { task -> mainHandler.post { task() } },
+        emit = { side -> eventSink?.success(AudioPumpPolicy.faultEvent(side)) },
+    )
+
     // Audio emissions drain through ONE main-looper post at a time carrying a
     // bounded queue of coalesced batches: a blocked main thread delays audio
     // instead of accumulating queued Handler runnables without bound (the
@@ -200,6 +205,7 @@ class PhoneCallsPlugin private constructor(
             return
         }
 
+        audioDevice.onPumpFault = pumpFaults.beginCall()
         currentCallId = callId
         sendCallStateEvent("connecting")
 
@@ -286,6 +292,8 @@ class PhoneCallsPlugin private constructor(
     }
 
     private fun resetAudioMode() {
+        audioDevice.onPumpFault = null
+        pumpFaults.endCall()
         val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
 
         // Stop Bluetooth SCO if it was started
@@ -435,5 +443,30 @@ private class AudioEventCoalescer(
             pending.clear()
             generation++
         }
+    }
+}
+
+/** Only the main looper changes the current call or accepts a posted fault. */
+internal class CallPumpFaults(
+    private val post: (() -> Unit) -> Unit,
+    private val emit: (String) -> Unit,
+) {
+    private var current: Any? = null
+
+    fun beginCall(): (String) -> Unit {
+        val call = Any()
+        current = call
+        return { side ->
+            post {
+                if (current === call) {
+                    current = null
+                    emit(side)
+                }
+            }
+        }
+    }
+
+    fun endCall() {
+        current = null
     }
 }

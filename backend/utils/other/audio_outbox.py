@@ -91,7 +91,7 @@ def commit_capture(
         protection = data_protection_level or storage.users_db.get_data_protection_level(uid)
         framed = metadata.get('frame_schema') == FRAME_SCHEMA
         digest = hashlib.sha256(raw).hexdigest()
-        suffix = '.enc' if protection == 'enhanced' else ''
+        suffix = '.enc' if storage.encryption.uses_at_rest_encryption(protection) else ''
         media_path = f'raw-live/{uid}/{name}/{digest}.bin{suffix}'
         if observation is not None:
             # A storage thread can outlive its caller. Identify the expected

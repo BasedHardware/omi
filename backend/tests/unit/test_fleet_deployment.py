@@ -209,7 +209,7 @@ def test_gmp_preflight_precedes_revision_mutations_without_secret_create(contrac
     mutations = [
         i
         for i, step in enumerate(steps)
-        if step.get('uses') == 'google-github-actions/deploy-cloudrun@v3'
+        if step.get('uses') == 'google-github-actions/deploy-cloudrun@2028e2d7d30a78c6910e0632e48dd561b064884d'
         or step['name']
         in (
             'Migrate legacy public Cloud Run bindings',

@@ -262,13 +262,16 @@ spec:
             httpGet: {path: /ready, port: http}
             periodSeconds: 10
             failureThreshold: 120
+            timeoutSeconds: 6
           readinessProbe:
             httpGet: {path: /ready, port: http}
             periodSeconds: 10
+            timeoutSeconds: 6
           livenessProbe:
             httpGet: {path: /health, port: http}
             periodSeconds: 20
             failureThreshold: 3
+            timeoutSeconds: 6
           resources:
             {{- toYaml $resources | nindent 12 }}
           volumeMounts:

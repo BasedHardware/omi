@@ -3,6 +3,7 @@ import os
 import re
 import struct
 import threading
+from typing import Any
 
 from cachetools import TTLCache
 from cryptography.hazmat.primitives import hashes
@@ -47,6 +48,27 @@ def derive_key(uid: str) -> bytes:
 def clear_derived_key_cache() -> None:
     with _DERIVED_KEY_LOCK:
         _DERIVED_KEY_CACHE.clear()
+
+
+def uses_at_rest_encryption(level: Any) -> bool:
+    """Whether rows and objects stored at this protection level are encrypted.
+
+    For cipher sites only. Server-processing gates that exclude 'e2ee' must not use it.
+    """
+    return level in ('enhanced', 'e2ee')
+
+
+def decrypt_legacy_plaintext(value: str, uid: str) -> str:
+    """Read a text field of an 'e2ee' row, which is plaintext if written before 'e2ee' was encrypted at rest.
+
+    Valid base64 can look like an envelope, so only a successful authenticated decrypt replaces the value.
+    """
+    if not is_envelope(value):
+        return value
+    try:
+        return decrypt(value, uid, strict=True)
+    except Exception:
+        return value
 
 
 def encrypt(data: str, uid: str) -> str:

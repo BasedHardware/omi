@@ -205,15 +205,14 @@ extension _CaptureLiveRecovery on CaptureController {
       frames = transport.listenFrames;
       bytes = socket.binaryAudioBytesSent;
       lastTick = now;
-      // A suspended process may still have inbound events queued when it wakes.
-      if (!stalled || !onTime) return;
+      final lateWake = elapsed > const Duration(seconds: 40);
+      if (!stalled || (!onTime && !lateWake)) return;
       final staged = _capture.stagedReadModel;
       if (_liveRecovery.recoveredSilentSocket ||
           !_shouldReconnectTranscriptionSocket ||
           !_socketRouteCurrent ||
-          staged.phase != CapturePhase.pendantLive ||
+          (staged.phase != CapturePhase.pendantLive && staged.phase != CapturePhase.phoneLive) ||
           staged.callActive ||
-          staged.phoneOwnsCapture ||
           _preferences.capturePolicy.muted ||
           _preferences.batchModeEnabled ||
           _mobileBatchOwnsSocketAudio ||

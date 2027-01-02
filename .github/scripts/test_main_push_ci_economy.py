@@ -172,7 +172,7 @@ UNTOUCHED_CONCURRENCY = {
     # Schema writer locks are job-scoped; local push/PR checks cannot queue
     # ahead of a release-pinned dispatch. Dedicated schema tests cover writers.
     "gcp_firestore_indexes.yml": (None, None),
-    "main_nightly_full.yml": ("main-nightly-full-${{ github.ref }}", "true"),
+    "main_nightly_full.yml": ("main-nightly-full-${{ github.event_name }}-${{ github.ref }}", "true"),
     "release-eligibility.yml": (None, None),
 }
 

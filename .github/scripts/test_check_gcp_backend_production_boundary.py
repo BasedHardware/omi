@@ -130,7 +130,7 @@ class WorkerdSummaryCohortTests(unittest.TestCase):
             "inputs.environment == 'prod'", "!inputs.break_glass_lock", "!inputs.skip_eligibility_proof"])
         self.assertEqual(self.job["env"], {"START": "${{ inputs.release_version }}", "DIGEST": "${{ inputs.workerd_digest }}"})
         self.assertEqual([s.get("uses") for s in self.job["steps"]],
-                         [None, "google-github-actions/auth@v3", "google-github-actions/get-gke-credentials@v3", None])
+                         [None, "google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77", "google-github-actions/get-gke-credentials@3da1e46a907576cefaa90c484278bb5b259dd395", None])
         self.assertEqual(self.job["steps"][2]["with"]["project_id"], "${{ vars.GCP_PROJECT_ID }}")
         self.assertNotEqual(self.execute(attempt="2"), 0)
         self.assertFalse(self.calls)

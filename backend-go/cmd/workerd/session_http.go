@@ -59,7 +59,9 @@ type sessionHTTP struct {
 	// nativeRecord admits the native_record and wal kinds (GO_BATCH_SESSION_NATIVE_RECORD).
 	nativeRecord bool
 	walkRecord   recordaudio.Walk
-	recordSlots  chan struct{}
+	// recordReadable asks the privacy authority whether a prepare may still read a recording.
+	recordReadable func(ctx context.Context, uid, conversation string, generation int64) error
+	recordSlots    chan struct{}
 	// cohere is nil until its migration is installed.
 	cohere *cohereLane
 }
@@ -137,14 +139,7 @@ func (s sessionHTTP) mount(mux interface{ Handle(string, http.Handler) }) {
 	mux.Handle("GET "+sessionWaitingPath, s.auth(s.waiting))
 	mux.Handle("POST "+sessionRepeatsPath, s.auth(s.repeats))
 	// An ordinary session-ready response does not prove Record admission is enabled.
-	mux.Handle("GET /internal/batch/session-native-ready", s.auth(func(w http.ResponseWriter, _ *http.Request, _ string) {
-		writeBatchCompute(w, http.StatusOK, map[string]any{
-			"version":               1,
-			"native_record":         s.nativeRecord,
-			"declared_server_batch": s.nativeRecord,
-			"retained_record":       s.nativeRecord && s.walkRecord != nil,
-		})
-	}))
+	mux.Handle("GET /internal/batch/session-native-ready", s.auth(s.nativeReady))
 	mux.Handle("GET /internal/batch/session-ready", s.auth(func(w http.ResponseWriter, _ *http.Request, _ string) {
 		writeBatchCompute(w, http.StatusOK, map[string]any{"version": 1, "ready": true})
 	}))

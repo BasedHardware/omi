@@ -797,6 +797,20 @@ class ReleaseTests(unittest.TestCase):
         )
         self.assertIn('rollout_percent:1\nblocked:false', body.read_text())
 
+class NcsCacheTests(unittest.TestCase):
+    def test_release_cache_is_keyed_by_ncs_revision_and_excludes_build_output(self):
+        script = Path(__file__).with_name('build-cv1.sh').read_text()
+        revision = re.search(r'(?m)^NCS_REVISION=([0-9a-f]{40})$', script).group(1)
+        workflow = (Path(__file__).parents[4] / '.github/workflows/firmware_release.yml').read_text()
+        step = workflow.split('- name: Cache nRF Connect SDK workspace', 1)[1].split('- name:', 1)[0]
+        self.assertIn(f'key: ncs-{revision}-${{{{ runner.os }}}}\n', step)
+        self.assertIn('omi/firmware/v2.9.0/.west\n', step)
+        self.assertIn('omi/firmware/v2.9.0/*\n', step)
+        self.assertIn('!omi/firmware/v2.9.0/build\n', step)
+        self.assertIn('!omi/firmware/v2.9.0/build-*\n', step)
+        self.assertIn("if: ${{ inputs.publish != 'publish' }}", step)
+        self.assertNotIn('restore-keys', step)
+
 
 if __name__ == '__main__':
     unittest.main()

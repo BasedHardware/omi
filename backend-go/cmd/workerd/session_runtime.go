@@ -109,9 +109,9 @@ func openSessionRuntime(ctx, startup context.Context, cfg config, q *queue.Store
 			return sessionprivacy.OwnerPending(ctx, docs, uid)
 		},
 		nativeRecord: s.nativeRecord, cohere: gpu.cohere,
-		recordSlots: make(chan struct{}, recordReadSlots),
-		walkRecord:  s.recordReader(storage.Objects, docs, &codec),
-		saverKey:    []byte(s.saverKey), pullAudio: s.pullAudio,
+		recordSlots: make(chan struct{}, recordReadSlots), recordReadable: sessionprivacy.RecordReads(docs),
+		walkRecord: s.recordReader(storage.Objects, docs, &codec),
+		saverKey:   []byte(s.saverKey), pullAudio: s.pullAudio,
 		intake:         session.Intake{Queue: q, Store: store, Objects: objects},
 		observeInvalid: func(detail string) { invalid.WithLabelValues(detail).Inc() },
 		observeIntake:  func(outcome string) { intakes.WithLabelValues(outcome).Inc() },
