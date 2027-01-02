@@ -1737,7 +1737,7 @@ def _log_abandoned_list_page_failure(future: Future) -> None:
     if isinstance(error, ConversationMarkersUnavailable) and error.budget_or_timeout:
         # The wall deadline already handled this abandoned read.
         return
-    if error is not None and not isinstance(error, ListReadBudgetExhausted):
+    if error is not None and not isinstance(error, (ListReadBudgetExhausted, GoogleAPICallError)):
         logger.error(
             'conversation_list_abandoned_work_failed',
             exc_info=(type(error), error, error.__traceback__),
@@ -2016,6 +2016,13 @@ def get_conversations(
         # The production reader publishes every accepted row. An empty scan
         # may still advance over hidden rows, represented by page_result.
         rows = [row for row, _ in scanned if row is not None] if scanned else raw
+    except GoogleAPICallError as error:
+        # Both the first window and a bookmark fill can fail after publishing rows.
+        # Retry the whole page without replaying the stream or advancing the cursor.
+        if limit > 50:
+            raise large_page_retry(reason=type(error).__name__) from error
+        logger.info('conversation_list_read_unavailable limit=%d error=%s', limit, type(error).__name__)
+        raise unavailable() from error
     except (ConversationMarkersUnavailable, ListReadBudgetExhausted) as error:
         if trace is not None and isinstance(error, ListReadBudgetExhausted):
             trace.stop_waiting('read')

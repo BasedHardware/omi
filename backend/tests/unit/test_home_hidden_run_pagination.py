@@ -7,7 +7,7 @@ advance so released apps (which add ``X-Omi-Conversation-Page-Size`` to their
 offset and stop below the page size) page past a hidden run.
 """
 
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from functools import partial
 from hashlib import sha256
@@ -19,7 +19,7 @@ from types import SimpleNamespace
 
 import pytest
 from fastapi import HTTPException, Request, Response
-from google.api_core.exceptions import DeadlineExceeded
+from google.api_core.exceptions import Aborted, DeadlineExceeded, InternalServerError, ServiceUnavailable, Unknown
 
 from database import conversations as db
 from database import home_visibility_index
@@ -397,6 +397,60 @@ def test_slow_home_excludes_other_pages_and_missing_secret(monkeypatch, timed_li
     assert timed_list() == []
     monkeypatch.setenv('ENCRYPTION_SECRET', ' ')
     assert timed_list() == []
+
+
+@pytest.mark.parametrize('offset', [0, PAGE])
+@pytest.mark.parametrize('error', [Unknown, ServiceUnavailable])
+def test_stream_reset_retries_the_page(monkeypatch, routes, caplog, offset, error):
+    data, _ = owner()
+    monkeypatch.setattr(db, 'db', CountingQuery(data))
+    candidates = []
+    monkeypatch.setenv('FIRESTORE_READ_LEVERS', '{"conversation_list_bookmark":100}')
+    monkeypatch.setattr(db.list_bookmarks.Plan, 'candidate', lambda self, offset: candidates.append(offset))
+    original = CountingQuery.stream
+    calls = []
+
+    def reset(self, **kwargs):
+        calls.append(kwargs)
+        yield next(iter(original(self, **kwargs)))
+        raise error('Stream removed')
+
+    monkeypatch.setattr(CountingQuery, 'stream', reset)
+    with pytest.raises(HTTPException) as failed:
+        call_route(routes, offset=offset)
+    assert failed.value.status_code == 503
+    assert failed.value.headers['Retry-After'] == '10'
+    assert candidates == ([offset] if offset else [])
+    assert len(calls) == 1
+    assert calls[0]['retry'] is list_budget.FIRESTORE_NO_RETRY
+    assert calls[0]['timeout'] > 0
+    assert not any(record.exc_info for record in caplog.records)
+
+
+def test_stream_reset_after_wall_deadline_does_not_log_a_traceback(routes, caplog):
+    future = Future()
+    future.set_exception(Unknown('Stream removed'))
+    routes._log_abandoned_list_page_failure(future)
+    assert not any(record.exc_info for record in caplog.records)
+
+
+@pytest.mark.parametrize('error', [Aborted, InternalServerError, RuntimeError])
+def test_large_page_stream_open_failure(monkeypatch, routes, error):
+    data, _ = owner()
+    monkeypatch.setattr(db, 'db', CountingQuery(data))
+
+    def fail(self, **kwargs):
+        raise error('open failed')
+
+    monkeypatch.setattr(CountingQuery, 'stream', fail)
+    if error is RuntimeError:
+        with pytest.raises(RuntimeError, match='open failed'):
+            call_route(routes, limit=100)
+        return
+    with pytest.raises(HTTPException) as failed:
+        call_route(routes, limit=100)
+    assert failed.value.status_code == 429
+    assert failed.value.headers['Retry-After'] == '2'
 
 
 def test_route_sets_storage_advance_and_has_more_headers(monkeypatch, routes):

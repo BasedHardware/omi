@@ -37,7 +37,7 @@ from datetime import datetime, timezone
 from typing import Any, Callable, List, Optional, Sequence, Tuple
 
 from google.api_core.datetime_helpers import DatetimeWithNanoseconds
-from google.api_core.exceptions import DeadlineExceeded
+from google.api_core.exceptions import DeadlineExceeded, GoogleAPICallError
 from google.cloud import firestore
 from prometheus_client import REGISTRY, Counter
 
@@ -409,7 +409,10 @@ def fill_offset_page(conversations_ref, page_fill, bookmarks, *, offset, limit, 
             logger.info('conversation_list_bookmark: bookmark RPC hit the page budget; offset page')
             bookmarks.outcome('deadline_fallback')
         else:
-            logger.warning('conversation_list_bookmark: snapshot read failed; offset page', exc_info=True)
+            if isinstance(error, GoogleAPICallError):
+                logger.info('conversation_list_bookmark: snapshot failed; offset page error=%s', type(error).__name__)
+            else:
+                logger.warning('conversation_list_bookmark: snapshot read failed; offset page', exc_info=True)
             bookmarks.outcome('error')
         # The failed snapshot read is wasted; the offset page below is read again in full.
         bookmarks.spent('served' if bookmarks.serve else 'shadow', 'fallback', max(fill.consumed, 1))
@@ -434,6 +437,10 @@ def _fill_in_snapshot(fill, bookmarks, snapshot, offset_query, ordered, position
         logger.info('conversation_list_bookmark: count hit the page budget; offset page at the same snapshot')
         fill.run(offset_query, limit, transaction=snapshot)
         return
+    except GoogleAPICallError:
+        # Keep proof failures visible separately from recoverable page stream resets.
+        logger.warning('conversation_list_bookmark: count failed; offset page', exc_info=True)
+        raise
     bookmarks.spent('served', 'count', count_reads(count))
     if count == offset:
         outcome, gap, first = 'match', 0, ordered.start_after(position).limit(limit)
