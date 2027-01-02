@@ -74,7 +74,7 @@ quick: deps
 
 # Lint comes first: it is the most common failure and needs no service. CI runs it as a step
 # of its own before it installs anything the tests need, then runs `make -o lint check`.
-check: lint vet arch check-dockerignore verify-rollout-contracts apiddiff apiddiff-lifecycle test
+check: lint vet arch check-dockerignore env-parity verify-rollout-contracts apiddiff apiddiff-lifecycle test
 
 .PHONY: verify-pr
 verify-pr:
@@ -96,7 +96,7 @@ test-transcript-parity:
 test-listend-native:
 	CGO_ENABLED=1 $(GO) test -race -count=1 -tags libopus,silero ./cmd/listend ./cmd/audiomerged ./internal/stream/listen/... ./internal/adapters/opusdec ./internal/adapters/silero
 
-.PHONY: verify-rollout-contracts rolloutcheck check-dockerignore apiddiff
+.PHONY: verify-rollout-contracts rolloutcheck check-dockerignore env-parity apiddiff
 verify-rollout-contracts: rolloutcheck
 
 rolloutcheck: deps
@@ -104,6 +104,11 @@ rolloutcheck: deps
 
 check-dockerignore:
 	python3 scripts/check-dockerignore.py
+
+# A route apid serves must have the settings its Python service has (deploy/apid/README.md). Needs PyYAML.
+env-parity:
+	python3 deploy/apid/env_parity.py --check
+	python3 deploy/apid/test_env_parity.py
 
 apiddiff: SHELL := /bin/bash
 apiddiff: deps

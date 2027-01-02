@@ -1622,9 +1622,9 @@ checks:
     reason: "backend tests or their isolation allowlist changed"
   - id: apid-production-env
     command: ["bash", "scripts/dev-harness/run-python.sh", "backend-go/deploy/apid/test_prod_env.py"]
-    triggers: ["backend-go/deploy/apid/**", "backend/deploy/runtime_env/_base.yaml", "backend/deploy/runtime_env/prod.overlay.yaml", "backend/deploy/compose_runtime_env.py", "backend/charts/backend-secrets/prod_omi_backend_secrets_values.yaml", ".github/checks-manifest.yaml"]
+    triggers: ["backend-go/deploy/apid/**", "backend-go/cmd/apid/**", "backend-go/cmd/internal/**", "backend/deploy/ops/prod.yaml", "backend/deploy/ops/live_only.yaml", "backend/deploy/runtime_env/_base.yaml", "backend/deploy/runtime_env/prod.overlay.yaml", "backend/deploy/compose_runtime_env.py", "backend/charts/backend-secrets/prod_omi_backend_secrets_values.yaml", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
-    reason: "SCA-10339 / #28725 compare rendered apid settings and secret references to the composed Python production services"
+    reason: "SCA-10339 / #28725 compare rendered apid settings and secret references to the composed Python production services, and refuse a live route whose unit reads a setting Python has and apid lacks"
   - id: routeburndown-python-routes
     command: ["bash", "scripts/dev-harness/run-python.sh", "-m", "unittest", "discover", "-s", "backend-go/tools/routeburndown", "-p", "test_*.py"]
     triggers: ["backend-go/tools/routeburndown/**", ".github/checks-manifest.yaml"]
