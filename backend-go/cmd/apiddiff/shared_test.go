@@ -138,7 +138,11 @@ func TestSharedStateRefusesUsedProject(t *testing.T) {
 	if err := s.write(t.Context(), apiddiff.Documents{"keep/me": {}}); err != nil {
 		t.Fatal(err)
 	}
-	_, err := new(runner).open(t.Context(), sharedConfig{emulator: emulatorHost, proxy: "127.0.0.1:0", project: s.project, ignore: "keep/*"}, nil)
+	listener := proxyListener(t)
+	_, err := new(runner).open(t.Context(), sharedConfig{
+		emulator: emulatorHost, proxy: listener.Addr().String(), listener: listener,
+		project: s.project, ignore: "keep/*",
+	}, nil)
 	if err == nil || !strings.Contains(err.Error(), "not empty") {
 		t.Fatal(err)
 	}
