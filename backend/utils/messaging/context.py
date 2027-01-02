@@ -34,7 +34,7 @@ PREPARE_SECONDS = 0.15
 PREFETCH_SECONDS = 1.0
 FENCE_SECONDS = 0.15
 REFRESH_SECONDS = 60
-REFRESH_CONCURRENCY = 32
+REFRESH_CONCURRENCY = 8
 _REFRESHING = set()
 logger = logging.getLogger(__name__)
 _preparation: ContextVar[Any] = ContextVar('shaped_context_preparation', default=None)
@@ -158,7 +158,7 @@ def degraded(error, *, phase='refresh'):
     )
 
 
-def _prepared_result(state, digest, *, pending=False, guard_failed=False):
+def _prepared_result(state, digest, *, pending=False):
     for result in (state, digest):
         if isinstance(result, Exception):
             degraded(result)
@@ -174,14 +174,9 @@ def _prepared_result(state, digest, *, pending=False, guard_failed=False):
         )
     )
     CONTEXT_TURNS.labels(context_surface(), outcome).inc()
-    # A slow or queued summary load says nothing about the independent digest, but no fence
-    # ran: only app turns keep it, since a channel link may have been revoked. A failed guard,
-    # including one that could not finish, always discards it.
-    unfenced = context_surface() == 'app' and isinstance(state, (TimeoutError, ExecutorSaturatedError))
-    keep_digest = not guard_failed and (readable or unfenced)
     result = {
         'summary': summary[:SUMMARY_CHARS] if isinstance(summary, str) else '',
-        'digest': digest if keep_digest and isinstance(digest, str) else '',
+        'digest': digest if readable and isinstance(digest, str) else '',
     }
     if readable and state.get('anchor'):
         result.update(anchor=state['anchor'], cursor=state.get('cursor'))
@@ -278,7 +273,6 @@ class ContextPreparation:
             pending=not self.tasks[0].done()
             or isinstance(results[0], ExecutorSaturatedError)
             or isinstance(guard_error, TimeoutError),
-            guard_failed=guard_error is not None,
         )
         return self.result
 

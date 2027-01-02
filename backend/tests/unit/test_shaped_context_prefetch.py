@@ -83,7 +83,7 @@ def test_model_mount_samples_without_waiting_and_counts_once(monkeypatch, reads,
             result = await context.take_prepared('u', 's')
             assert result is not None
             assert result['summary'] == ('Saved continuity' if summary_ready else '')
-            assert bool(result['digest']) == digest_ready
+            assert bool(result['digest']) == (summary_ready and digest_ready)
             assert await context.take_prepared('u', 's') is result
             assert reads[0] == [outcome] and len(reads[1]) == 1
         assert all(task.done() for task in pending.tasks)
@@ -352,14 +352,10 @@ def test_unchecked_ready_summary_and_digest_are_never_injected(monkeypatch, read
 
 
 @pytest.mark.parametrize(
-    'failure,keeps_digest',
-    [
-        (TimeoutError(), True),
-        (context.ExecutorSaturatedError('synthetic saturation'), True),
-        (PermissionError('synthetic revoke'), False),
-    ],
+    'failure',
+    [TimeoutError(), context.ExecutorSaturatedError('synthetic saturation'), PermissionError('synthetic revoke')],
 )
-def test_failed_summary_load_keeps_ready_digest_only_without_guard_rejection(monkeypatch, reads, failure, keeps_digest):
+def test_failed_summary_load_discards_ready_digest(monkeypatch, reads, failure):
     async def run():
         summary, digest = asyncio.Event(), asyncio.Event()
         install_reads(monkeypatch, summary, digest, failure=failure)
@@ -367,14 +363,12 @@ def test_failed_summary_load_keeps_ready_digest_only_without_guard_rejection(mon
         digest.set()
         async with context.preparation_scope('u', 's', ['m']):
             await settle()
-            result = await context.take_prepared('u', 's')
-            assert result is not None and result['summary'] == ''
-            assert ('Other activity' in result['digest']) is keeps_digest
+            assert await context.take_prepared('u', 's') == {'summary': '', 'digest': ''}
 
     asyncio.run(run())
 
 
-def test_refresh_admits_many_sessions_and_dedupes_identity(monkeypatch):
+def test_refresh_is_bounded_and_dedupes_identity(monkeypatch):
     started = []
     monkeypatch.setattr(context, '_REFRESHING', set())
 
@@ -384,13 +378,9 @@ def test_refresh_admits_many_sessions_and_dedupes_identity(monkeypatch):
         return SimpleNamespace(add_done_callback=lambda callback: None)
 
     monkeypatch.setattr(context, 'start_background_task', start)
-    for identity in (('u1', 's'), ('u2', 's'), ('u3', 's'), ('u1', 't'), ('u1', 's')):
+    assert context.REFRESH_CONCURRENCY == 8
+    admitted = [('u', str(index)) for index in range(context.REFRESH_CONCURRENCY)]
+    for identity in [admitted[0], *admitted, ('u', 'over-cap')]:
         context.schedule_refresh(*identity, ['m'])
-    assert context._REFRESHING == {('u1', 's'), ('u2', 's'), ('u3', 's'), ('u1', 't')}
-    assert len(started) == 4
-
-
-def test_channel_turn_drops_unfenced_digest(monkeypatch, reads):
-    monkeypatch.setattr(context, 'context_surface', lambda: 'telegram')
-    assert context._prepared_result(TimeoutError(), 'Other activity')['digest'] == ''
-    assert context._prepared_result({}, 'Other activity')['digest'] == 'Other activity'
+    assert context._REFRESHING == set(admitted)
+    assert len(started) == context.REFRESH_CONCURRENCY
