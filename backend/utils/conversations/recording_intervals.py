@@ -69,7 +69,7 @@ class Sources(dict):
         return self.records[cid]
 
 
-def has_sync(row):
+def has_sync(row, *, batch_cache=None):
     lines = row.get('transcript_segments')
     if not isinstance(lines, list):
         revision = row.get('sync_content_revision')
@@ -81,12 +81,12 @@ def has_sync(row):
             and type(row['has_sync_speech_revision']) is type(revision)
             and row['has_sync_speech_revision'] == revision
         )
-    return sync_repeats.has_sync(row)
+    return sync_repeats.has_sync(row, batch_cache=batch_cache)
 
 
-def needs_evidence(row, *, cards=False):
+def needs_evidence(row, *, cards=False, batch_cache=None):
     # Legacy projections without source references never opted into copy checks.
-    return has_sync(row) and bool(
+    return has_sync(row, batch_cache=batch_cache) and bool(
         isinstance(row.get('transcript_segments'), list)
         or (cards and 'transcript_segments' not in row and row.get('v3_recording_ids'))
         or row.get('has_sync_speech') is True
@@ -273,14 +273,15 @@ def evidence(
     prefetched=None,
     search_cards=False,
     isolate_windows=False,
+    batch_cache=None,
 ):
     """Incomplete sources still prove what they hold. Two separate queries include documents that lack the other field."""
     # Search summaries can predate sync hints. Only a current negative hint rules out copies without lines.
     if search_cards:
         cards = True
-        targets = [r for r in rows if not r.get('is_locked') and has_sync(r)]
+        targets = [r for r in rows if not r.get('is_locked') and has_sync(r, batch_cache=batch_cache)]
     else:
-        targets = [r for r in rows if needs_evidence(r, cards=cards)]
+        targets = [r for r in rows if needs_evidence(r, cards=cards, batch_cache=batch_cache)]
     if not targets and transaction is None:
         return {}
 
@@ -661,12 +662,14 @@ def line_key(segment):
     return tuple(segment.get(k) for k in ('id', 'start', 'end', 'text', 'speaker_id_scope'))
 
 
-def matching_lines(row, sources, *, builder=False):
+def matching_lines(row, sources, *, builder=False, batch_cache=None):
     """Pure mapping from origin to whole copy lines on the absolute clock."""
+    if batch_cache is None:
+        batch_cache = {}
     sync, unplaced = [], []
     result = {}
     for s, a, b in _timed(row):
-        if not sync_repeats.is_sync(s, row):
+        if not sync_repeats.is_sync(s, row, batch_cache=batch_cache):
             continue
         if a is None:
             span = instant(row['started_at']), instant(row.get('finished_at') or row['started_at'])
@@ -707,7 +710,7 @@ def matching_lines(row, sources, *, builder=False):
                 start = a + timedelta(seconds=float(segment.get('start') or 0))
                 end = a + timedelta(seconds=float(segment.get('end') or 0))
                 result.setdefault(cid, {})[line_key(segment)] = (start, max(end, start + timedelta(microseconds=1)))
-        matches = sync_repeats.hide(sync, candidates, recordings={row['id']: row})
+        matches = sync_repeats.hide(sync, candidates, recordings={row['id']: row}, batch_cache=batch_cache)
         for line, match in zip(sync, matches, strict=True):
             a, b = line['start'], line['end']
             tokens = sync_repeats.Cover(a, b, line['text']).tokens
@@ -778,11 +781,15 @@ def _preserve_published(uid, row, existing, omitted, hydrate_claims):
     return True
 
 
-def selection(row, sources, *, card=None, existing=None, new_card=False):
+def selection(row, sources, *, card=None, existing=None, new_card=False, batch_cache=None):
     target = row if card is None else card
     ranges = own_windows(row, target.get('id')) if card is not None else cut_windows(row)
+    if batch_cache is None:
+        batch_cache = {}
     # The prompt sees the same decoded rows we already selected before grouping.
-    if not has_sync(row) or (existing is not None and '_v3_evidence' in row and not row.get('claims')):
+    if not has_sync(row, batch_cache=batch_cache) or (
+        existing is not None and '_v3_evidence' in row and not row.get('claims')
+    ):
         return ranges, {}
     if sources is None or getattr(sources, 'incomplete', False):
         DECISIONS.labels('unavailable').inc()
@@ -791,7 +798,8 @@ def selection(row, sources, *, card=None, existing=None, new_card=False):
     created = target.get('_v3_created') if existing is not None else getattr(target, 'created', None)
     now = datetime.now(timezone.utc)
     omitted = {}
-    for cid, lines in matching_lines(row, sources, builder=new_card or existing is not None).items():
+    matches = matching_lines(row, sources, builder=new_card or existing is not None, batch_cache=batch_cache)
+    for cid, lines in matches.items():
         if new_card and cid not in sources.records and len(sources.records) >= 64:
             sources.incomplete = True
             continue
@@ -853,17 +861,18 @@ def deferred_sources(state, page):
 
 def builder_evidence(uid, eligible, existing, recordings, *, derive, page=None, hydrate_claims=None):
     """Select unclaimed lines on decoded inputs before grouping. Never change stored speech."""
+    batch_cache: sync_repeats.BatchCache = {}
     fresh = [
         row
         for row in eligible
         if not derive
         and not shows_deletion(row)
         and isinstance(row.get('transcript_segments'), list)
-        and has_sync(row)
+        and has_sync(row, batch_cache=batch_cache)
         and all(c.get('start') is not None and c.get('end') is not None for c in row.get('claims') or ())
     ]
     versions = {} if fresh else None
-    sources = evidence(uid, eligible, versions=versions)
+    sources = evidence(uid, eligible, versions=versions, batch_cache=batch_cache)
     # A successful per-recording lookup must also supply its exact marker decisions to the outline.
     by_recording = dict.fromkeys(recordings, sources)
     held = set()
@@ -880,12 +889,12 @@ def builder_evidence(uid, eligible, existing, recordings, *, derive, page=None, 
                 window = row['id']
             if window not in retries:
                 probe = {}
-                retries[window] = probe, evidence(uid, [row], versions=probe)
+                retries[window] = probe, evidence(uid, [row], versions=probe, batch_cache=batch_cache)
             probe, local = retries[window]
         if local and len(fresh) > 1:
             # Share marker reads, but a failed marker affects only rows matching that marker.
             local = copy(local)
-        _, omitted = selection(row, local, existing=existing, new_card=True)
+        _, omitted = selection(row, local, existing=existing, new_card=True, batch_cache=batch_cache)
         if defers_build(local, [row], now):
             held.add(row['id'])
             continue

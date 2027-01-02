@@ -190,7 +190,7 @@ def _place(segment):
     return (segment.get('id'), *(None if at is None else round(at, 6) for at in times))
 
 
-def present_in(old_segments, *, recordings=None):
+def present_in(old_segments, *, recordings=None, batch_cache=None):
     """The append dedupe of a retained row: whether a segment (timed from the row's start) is already in it."""
     corrected = [s for s in old_segments if s.get('original_text') not in (None, s.get('text'))]
     # The same speech recognised again can say what was heard before or what the owner corrected it to.
@@ -204,11 +204,13 @@ def present_in(old_segments, *, recordings=None):
     # A device-sync line never changes once transcribed, but sync_repeats may show it whole or trimmed (its
     # stored id with other text and span), and the kill switch can flip between the two. A finished copy keeps
     # the variant it stored (sync_repeats.stored_segments may only shrink it); appending another shows it twice.
+    if batch_cache is None:
+        batch_cache = {}
     sync_ids = {
         s.get('id')
         for rec in (recordings or {}).values()
         for s in rec.get('transcript_segments') or ()
-        if isinstance(s, dict) and s.get('id') and sync_repeats.is_sync(s, rec)
+        if isinstance(s, dict) and s.get('id') and sync_repeats.is_sync(s, rec, batch_cache=batch_cache)
     }
     stored_sync_ids = {
         s.get('id') for s in old_segments if s.get('id') and (sync_repeats.is_sync(s) or s.get('id') in sync_ids)
@@ -242,9 +244,9 @@ def present_in(old_segments, *, recordings=None):
     return already_present
 
 
-def append_dedupe(old_segments, lines, recordings):
+def append_dedupe(old_segments, lines, recordings, *, batch_cache=None):
     """``present_in`` for a segment and its line: what a rebuild of the retained row appends."""
-    already_present = present_in(old_segments, recordings=recordings)
+    already_present = present_in(old_segments, recordings=recordings, batch_cache=batch_cache)
     # A corroborated receipt line was already trimmed to its own words; an uncorroborated one is appended
     # unless it exactly repeats a stored line, so its possible BLE-gap words are never lost to a near match.
     paired = receipt_copy.paired_sources(recordings.values()) if sync_repeats.enabled() else {}
@@ -992,7 +994,8 @@ def build(
     if existing is not None and retained:
         # Finished copies own user edits and mixed-source merge speech. Append
         # new recorded lines rather than rebuilding away those edits/windows.
-        old_segments = sync_repeats.stored_segments(existing, lines, recordings)  # a stored sync repeat may shrink
+        batch_cache: sync_repeats.BatchCache = {}
+        old_segments = sync_repeats.stored_segments(existing, lines, recordings, batch_cache=batch_cache)
         shift = (existing['started_at'] - start).total_seconds() if grows else 0.0
         if shift:
             # The card now starts at absorbed earlier speech: stored offsets move to the new start.
@@ -1000,7 +1003,7 @@ def build(
                 old['start'] = float(old.get('start') or 0) + shift
                 if old.get('end') is not None:
                     old['end'] = float(old['end']) + shift
-        on_row = append_dedupe(old_segments, lines, recordings)
+        on_row = append_dedupe(old_segments, lines, recordings, batch_cache=batch_cache)
         segments = old_segments + [segment for segment, line in zip(segments, shown) if not on_row(segment, line)]
         segments.sort(key=lambda s: s['start'])
     prior = existing or {}

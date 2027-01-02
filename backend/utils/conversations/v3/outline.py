@@ -588,6 +588,7 @@ def stretches(
     starts = []
     covering, spent = [], []  # sync_repeats: lines that may hold a sync line's words; sync lines hidden here
     dedupe_sync_repeats = sync_repeats.enabled()
+    batch_cache: sync_repeats.BatchCache = {}
     receipt_pairs = receipt_copy.paired_sources(members) if dedupe_sync_repeats else {}
     unconfirmed = set()
     if receipt_pairs:
@@ -630,7 +631,7 @@ def stretches(
                 )
                 for old, o_start, o_end, rid in seen[left:right]
             ):
-                if dedupe_sync_repeats and sync_repeats.is_sync(segment, row):
+                if dedupe_sync_repeats and sync_repeats.is_sync(segment, row, batch_cache=batch_cache):
                     spent.append(
                         {'start': start, 'end': end, 'text': text, 'segment': segment, 'conversation_id': row['id']}
                     )
@@ -641,10 +642,14 @@ def stretches(
                 seen.insert(position, (normalized, start, end, row['id']))
             # Only a line this rule kept covers: a live line dropped as another recording's duplicate must
             # not also hide the sync line that kept its speech. A deleted live line still covers its copy.
-            if dedupe_sync_repeats and not independent_copy and sync_repeats.covers(segment, row):
+            if (
+                dedupe_sync_repeats
+                and not independent_copy
+                and sync_repeats.covers(segment, row, batch_cache=batch_cache)
+            ):
                 covering.append((start, end, text))
             if any(start < utc(span['end']) and end > utc(span['start']) for span in row.get('deleted_spans') or []):
-                if dedupe_sync_repeats and sync_repeats.is_sync(segment, row):
+                if dedupe_sync_repeats and sync_repeats.is_sync(segment, row, batch_cache=batch_cache):
                     spent.append(
                         {'start': start, 'end': end, 'text': text, 'segment': segment, 'conversation_id': row['id']}
                     )
@@ -675,6 +680,7 @@ def stretches(
             lines,
             (sync_repeats.Cover(*entry) for entry in covering),
             spent=spent,
+            batch_cache=batch_cache,
             recordings={row['id']: row for row in members},
         )
     lines.sort(key=lambda line: (line['start'], line['conversation_id']))
