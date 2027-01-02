@@ -598,7 +598,7 @@ async def sync_x_for_user(uid: str, *, background_flex: Optional[PromotionFlexRu
             if background_flex is not None
             else None
         )
-        if not extractable_posts:
+        if failed_post_ids and not extractable_posts:
             memories_created = 0
         elif extraction_llm is None:
             # Flag-off and manual/OAuth callers retain the exact legacy call.
