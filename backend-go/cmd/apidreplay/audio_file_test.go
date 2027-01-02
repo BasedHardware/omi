@@ -16,6 +16,7 @@ import (
 )
 
 func TestAudioFile(t *testing.T) {
+	t.Parallel()
 	replay(t, unpackCases(t, "audio-file"), func(t *testing.T, e env) apix.Unit {
 		t.Helper()
 		var f audioCase

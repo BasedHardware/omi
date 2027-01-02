@@ -22,6 +22,7 @@ import (
 )
 
 func TestProductReadsPython(t *testing.T) {
+	t.Parallel()
 	replay(t, unpackCases(t, "goal-reads"), goalReadsUnit)
 	replay(t, unpackCases(t, "screen-summary"), func(_ *testing.T, e env) apix.Unit {
 		s := screenframestore.Store{Docs: e.Docs, Clock: e.Clock, Codec: crypt.New(corpusKey)}

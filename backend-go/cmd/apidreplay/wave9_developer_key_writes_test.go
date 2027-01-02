@@ -14,7 +14,7 @@ import (
 )
 
 func TestWave9DeveloperKeyWrites(t *testing.T) {
-	replay(t, "testdata/developer-key-writes", func(t *testing.T, e env) apix.Unit {
+	replaySerial(t, "testdata/developer-key-writes", func(t *testing.T, e env) apix.Unit {
 		t.Helper()
 		// Match the recorder's synthetic secret and seeded UUID without changing issuance.
 		cryptotest.SetGlobalRandom(t, 7)

@@ -21,6 +21,7 @@ import (
 // A failed write must not pin every slot on the next pass. Use real Postgres
 // publication of drained sessions so no vendor or document write is involved.
 func TestPublishPassProtectsFreshAndRetriesAfterFailure(t *testing.T) {
+	t.Parallel()
 	b := openRecordBench(t, true)
 	ctx := t.Context()
 	if _, err := b.pool.Exec(ctx, `
@@ -75,6 +76,7 @@ func TestPublishPassProtectsFreshAndRetriesAfterFailure(t *testing.T) {
 }
 
 func TestPublishRotatesOwnersAndBorrowsVacancies(t *testing.T) {
+	t.Parallel()
 	now := time.Now()
 	p := recordPublisher{publicationSchedule: newPublicationSchedule(prometheus.NewRegistry())}
 	var page []sessionprivacy.PublicationCandidate
@@ -111,6 +113,7 @@ func TestPublishRotatesOwnersAndBorrowsVacancies(t *testing.T) {
 }
 
 func TestPublishWalkReachesQuietOwnerDuringFreshIngest(t *testing.T) {
+	t.Parallel()
 	b := openRecordBench(t, true)
 	ctx := t.Context()
 	if _, err := b.pool.Exec(ctx, `
@@ -241,6 +244,7 @@ func TestPublishBoundsConcurrentSubjects(t *testing.T) {
 }
 
 func TestPublishSlowPoisonDoesNotStarveSameOwner(t *testing.T) {
+	t.Parallel()
 	b := openRecordBench(t, true)
 	ctx := t.Context()
 	if _, err := b.pool.Exec(ctx, `
@@ -324,6 +328,7 @@ func TestPublicationEraseRaceKeepsPeerAndRefusesStaleReplay(t *testing.T) {
 }
 
 func TestPublishRetiresDrainedOutsideRecentWindow(t *testing.T) {
+	t.Parallel()
 	b := openRecordBench(t, true)
 	ctx := t.Context()
 	if _, err := b.pool.Exec(ctx, `
@@ -350,6 +355,7 @@ func TestPublishRetiresDrainedOutsideRecentWindow(t *testing.T) {
 }
 
 func TestPublishRevisitsLateDrainUnderContinuousIntake(t *testing.T) {
+	t.Parallel()
 	b := openRecordBench(t, true)
 	ctx := t.Context()
 	if _, err := b.pool.Exec(ctx, `
@@ -387,6 +393,7 @@ func TestPublishRevisitsLateDrainUnderContinuousIntake(t *testing.T) {
 }
 
 func TestShutdownLetsTheFirstCreateFinish(t *testing.T) {
+	t.Parallel()
 	f, wire := closedUpload(t, true)
 	if code := f.post(f.uid, wire); code != http.StatusOK {
 		t.Fatalf("admit: %d", code)
@@ -410,6 +417,7 @@ func TestShutdownLetsTheFirstCreateFinish(t *testing.T) {
 }
 
 func TestUnpublishedSessionsGauge(t *testing.T) {
+	t.Parallel()
 	b := openRecordBench(t, true)
 	if _, err := b.pool.Exec(t.Context(), `INSERT INTO queue_tenants(uid) VALUES ('a'),('refused');
 		INSERT INTO session_owner_privacy(uid,revision,generation,memo_token,refused,deleting) VALUES ('refused',now(),1,'',true,false);
@@ -441,6 +449,7 @@ func TestUnpublishedSessionsGauge(t *testing.T) {
 
 // Keep the dirty rows out of both intake windows and beyond the key walk.
 func TestPublishWalksPastParkedDirtyPage(t *testing.T) {
+	t.Parallel()
 	b := openRecordBench(t, true)
 	ctx := t.Context()
 	if _, err := b.pool.Exec(ctx, `

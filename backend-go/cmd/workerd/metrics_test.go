@@ -53,7 +53,7 @@ func TestQueueObserverUsesOnlyDeclaredLabels(t *testing.T) {
 
 func TestMetricsScrapeCountsJobsWithNoHandler(t *testing.T) {
 	t.Parallel()
-	h := queuetest.Open(t, queuetest.Policy(), testKind())
+	h := queuetest.OpenCopy(t, queueSchema, queuetest.Policy(), testKind())
 	workers := h.Start(nil)
 	registry := prometheus.NewRegistry()
 	registry.MustRegister(newStrandedCollector(workers))
@@ -133,7 +133,7 @@ func TestCustomerWaitCollectorServesLastBackgroundPass(t *testing.T) {
 
 func TestCustomerWaitCollectorRefreshReadsCurrentCounts(t *testing.T) {
 	t.Parallel()
-	h := queuetest.Open(t, queuetest.Policy(), testKind())
+	h := queuetest.OpenCopy(t, queueSchema, queuetest.Policy(), testKind())
 	ctx := t.Context()
 	conn, err := pgx.Connect(ctx, h.URL)
 	if err != nil {

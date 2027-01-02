@@ -34,20 +34,41 @@ import (
 )
 
 func TestSpeakers(t *testing.T) {
+	t.Parallel()
 	replaySpeakers(t, "speakers")
 }
 
 func TestSpeakerRestore(t *testing.T) {
+	t.Parallel()
 	replay(t, unpackCases(t, "speakers-restore"), func(t *testing.T, e env) apix.Unit {
 		t.Helper()
 		return speakerstail.Mounted(&speakerstailstore.Store{StageConversation: conversations.StageSyncBind, Reveal: storedcodec.RevealJSON, Docs: e.Docs, Codec: crypt.New(speechTestKey)})
 	})
 }
-func TestSpeakerShown(t *testing.T)    { replaySpeakers(t, "speakers-shown") }
-func TestSpeakerUnexpand(t *testing.T) { replaySpeakers(t, "speakers-unexpand") }
-func TestSpeakerDelete(t *testing.T)   { replaySpeakers(t, "speakers-delete") }
-func TestSpeakerSample(t *testing.T)   { replaySpeakers(t, "speakers-sample") }
-func TestSpeakerExtras(t *testing.T)   { replaySpeakers(t, "speakers-extra") }
+func TestSpeakerShown(t *testing.T) {
+	t.Parallel()
+	replaySpeakers(t, "speakers-shown")
+}
+
+func TestSpeakerUnexpand(t *testing.T) {
+	t.Parallel()
+	replaySpeakers(t, "speakers-unexpand")
+}
+
+func TestSpeakerDelete(t *testing.T) {
+	t.Parallel()
+	replaySpeakers(t, "speakers-delete")
+}
+
+func TestSpeakerSample(t *testing.T) {
+	t.Parallel()
+	replaySpeakers(t, "speakers-sample")
+}
+
+func TestSpeakerExtras(t *testing.T) {
+	t.Parallel()
+	replaySpeakers(t, "speakers-extra")
+}
 
 func replaySpeakers(t *testing.T, unit string) {
 	t.Helper()

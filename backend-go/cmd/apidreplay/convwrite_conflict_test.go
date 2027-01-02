@@ -51,7 +51,7 @@ func TestConversationEditConflict(t *testing.T) {
 			}
 			source := "users/" + uid + "/conversations/note-" + uid
 			doc := b.Raw.Doc(source)
-			emulator := restEmulator{base: "http://" + os.Getenv(docstoretest.HostEnv), documents: strings.TrimSuffix(doc.Path, "/"+source)}
+			emulator := restEmulator{base: "http://" + docstoretest.Host(), documents: strings.TrimSuffix(doc.Path, "/"+source)}
 			emulator.seed(t, c.Given.Firestore)
 			before := emulator.dump(t)
 			// The earlier read sees an eligible note with a previous heartbeat.

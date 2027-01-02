@@ -16,6 +16,7 @@ import (
 )
 
 func TestInstallMigrationLint(t *testing.T) {
+	t.Parallel()
 	for _, l := range installLedgers() {
 		files, err := l.files.ReadDir("migrations")
 		if err != nil {
@@ -54,6 +55,7 @@ func TestInstallMigrationLint(t *testing.T) {
 }
 
 func TestInstallSchema(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	url := pgtest.New(t)
 	pool, err := pgxpool.New(ctx, url)

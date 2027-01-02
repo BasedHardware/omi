@@ -11,6 +11,7 @@ import (
 )
 
 func TestCompat(t *testing.T) {
+	t.Parallel()
 	replay(t, "testdata/compat", func(t *testing.T, e env) apix.Unit {
 		t.Helper()
 		lookup := func(name string) (string, bool) { v, ok := e.Variables[name]; return v, ok }

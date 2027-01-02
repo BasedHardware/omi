@@ -10,6 +10,7 @@ import (
 )
 
 func TestAppOAuthPython(t *testing.T) {
+	t.Parallel()
 	replay(t, unpackCases(t, "app-oauth"), func(_ *testing.T, e env) apix.Unit {
 		var seed [32]byte
 		for i := range seed {

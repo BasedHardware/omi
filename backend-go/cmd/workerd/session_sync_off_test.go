@@ -55,6 +55,7 @@ func (f *recordFixture) audioLeft() int {
 
 // Whenever the switch comes, the recording the server already accepted gets its text and keeps its audio.
 func TestCloudSyncOffPublishesAcceptedRecordingAndKeepsItsAudio(t *testing.T) {
+	t.Parallel()
 	for name, run := range map[string]func(*recordFixture){
 		"waiting": func(f *recordFixture) {
 			f.cloudSync(false, "1")
@@ -112,6 +113,7 @@ func TestCloudSyncOffPublishesAcceptedRecordingAndKeepsItsAudio(t *testing.T) {
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			f, wire := closedUpload(t, false)
 			if code := f.post(f.uid, wire); code != http.StatusOK {
 				t.Fatalf("admit: %d", code)
@@ -139,6 +141,7 @@ func TestCloudSyncOffPublishesAcceptedRecordingAndKeepsItsAudio(t *testing.T) {
 // Every way of finishing a transcription drops audio that arrived after the switch, and keeps audio from before it.
 // A failed one keeps it either way, because it can still become text.
 func TestCloudSyncOffErasesOnlyAudioThatArrivedLater(t *testing.T) {
+	t.Parallel()
 	for name, tc := range map[string]struct {
 		finish func(keptAudio, func())
 		state  session.State
@@ -161,6 +164,7 @@ func TestCloudSyncOffErasesOnlyAudioThatArrivedLater(t *testing.T) {
 	} {
 		for when, switched := range map[string]time.Time{"arrived later": time.Unix(1234, 0), "from before": time.Now().Add(time.Hour).Truncate(time.Microsecond)} {
 			t.Run(name+" "+when, func(t *testing.T) {
+				t.Parallel()
 				k := newKeptAudio(t, true)
 				tc.finish(k, func() {
 					if err := k.privacy.Apply(t.Context(), sessionprivacy.Notice{UID: "owner", Revision: switched, PurgeStaging: true}); err != nil {
@@ -178,6 +182,7 @@ func TestCloudSyncOffErasesOnlyAudioThatArrivedLater(t *testing.T) {
 }
 
 func TestCloudSyncOffAdmitsNothingNew(t *testing.T) {
+	t.Parallel()
 	f, wire := closedUpload(t, false)
 	if code := f.post(f.uid, wire); code != http.StatusOK {
 		t.Fatalf("admit: %d", code)
@@ -207,6 +212,7 @@ func TestCloudSyncOffAdmitsNothingNew(t *testing.T) {
 
 // Deleting the account right after the switch stops the work that the switch let run.
 func TestAccountDeletionAfterCloudSyncOff(t *testing.T) {
+	t.Parallel()
 	f, wire := closedUpload(t, false)
 	if code := f.post(f.uid, wire); code != http.StatusOK {
 		t.Fatalf("admit: %d", code)
@@ -245,11 +251,13 @@ func TestAccountDeletionAfterCloudSyncOff(t *testing.T) {
 
 // Encryption and a running protection change still refuse words of accepted audio.
 func TestProtectionStillRefusesAcceptedWords(t *testing.T) {
+	t.Parallel()
 	for name, profile := range map[string]map[string]any{
 		"end-to-end encryption": {"data_protection_level": "e2ee", "private_cloud_sync_enabled": false},
 		"protection change":     {"data_protection_level": "standard", "private_cloud_sync_enabled": false, "migration_status": "running"},
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			f, wire := closedUpload(t, false)
 			if code := f.post(f.uid, wire); code != http.StatusOK {
 				t.Fatalf("admit: %d", code)

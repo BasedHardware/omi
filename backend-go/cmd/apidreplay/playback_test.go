@@ -67,6 +67,7 @@ type audioCase struct {
 }
 
 func TestAudioURLs(t *testing.T) {
+	t.Parallel()
 	replay(t, unpackCases(t, "audio-urls"), func(t *testing.T, e env) apix.Unit {
 		t.Helper()
 		return synchttp.AudioURLsUnit(audioPorts(t, e))
@@ -74,6 +75,7 @@ func TestAudioURLs(t *testing.T) {
 }
 
 func TestAudioPrecache(t *testing.T) {
+	t.Parallel()
 	replay(t, unpackCases(t, "audio-precache"), func(t *testing.T, e env) apix.Unit {
 		t.Helper()
 		p := audioPorts(t, e)

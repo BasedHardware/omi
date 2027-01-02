@@ -12,6 +12,7 @@ import (
 )
 
 func TestVendorConcurrencyConfig(t *testing.T) {
+	t.Parallel()
 	var cfg sessionConfig
 	if err := cfg.read(envLookup(fixtureEnv())); err != nil || cfg.vendorConcurrency != 0 {
 		t.Fatalf("disabled session: %d %v", cfg.vendorConcurrency, err)

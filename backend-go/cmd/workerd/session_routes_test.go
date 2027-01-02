@@ -140,6 +140,7 @@ func TestRouteMetrics(t *testing.T) {
 }
 
 func TestForegroundFreshness(t *testing.T) {
+	t.Parallel()
 	now := time.Unix(1000, 0)
 	desc := prometheus.NewDesc("units", "units", nil, nil)
 	c := routeCollector{leader: &leader{held: true}, now: func() time.Time { return now },

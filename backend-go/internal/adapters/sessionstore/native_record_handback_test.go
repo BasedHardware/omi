@@ -12,6 +12,7 @@ import (
 var handbackSQL string
 
 func TestNativeRecordHandback(t *testing.T) {
+	t.Parallel()
 	s, q := testStore(t)
 	ctx := t.Context()
 	details := session.UploadDetails{Files: 2, Lane: "fresh", Kind: session.NativeRecord,

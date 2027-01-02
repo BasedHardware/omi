@@ -12,6 +12,7 @@ import (
 )
 
 func TestNamedDeletionBeforeFirstInitialize(t *testing.T) {
+	t.Parallel()
 	f, wire := closedUpload(t, true)
 	if code := f.post(f.uid, wire); code != http.StatusOK {
 		t.Fatal(code)
@@ -63,8 +64,10 @@ func lostDeviceBinding(t *testing.T) (*recordFixture, sessionAdmissionWire) {
 }
 
 func TestDeviceDeletionAfterLostInitialize(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"soft", "hard", "finished notice", "notice only"} {
 		t.Run(mode, func(t *testing.T) {
+			t.Parallel()
 			f, wire := lostDeviceBinding(t)
 			ctx := t.Context()
 			user := f.db.Raw.Collection("users").Doc(f.uid)
@@ -133,6 +136,7 @@ func TestDeviceDeletionAfterLostInitialize(t *testing.T) {
 }
 
 func TestRecoveredDeviceBindingRetiredOnFlush(t *testing.T) {
+	t.Parallel()
 	f, _ := lostDeviceBinding(t)
 	path := "users/" + f.uid + "/sync_device_bindings/" + f.sid
 	if err := f.publishExternal(f.runtime.writer); err != nil || !f.db.Exists(t, path) ||
@@ -145,6 +149,7 @@ func TestRecoveredDeviceBindingRetiredOnFlush(t *testing.T) {
 }
 
 func TestDevicePurgeBeforeFirstFlushRetriesCleanup(t *testing.T) {
+	t.Parallel()
 	f, _ := lostDeviceBinding(t)
 	path := "users/" + f.uid + "/sync_device_bindings/" + f.sid
 	if err := f.publishExternal(f.runtime.writer); err != nil {
@@ -169,8 +174,10 @@ func TestDevicePurgeBeforeFirstFlushRetriesCleanup(t *testing.T) {
 }
 
 func TestCancelledOwnerDeletion(t *testing.T) {
+	t.Parallel()
 	for _, stage := range []string{"initialize", "recover", "flush", "delete before recovery"} {
 		t.Run(stage, func(t *testing.T) {
+			t.Parallel()
 			setup := lostDeviceBinding
 			if stage == "initialize" {
 				setup = openDeviceUpload
@@ -248,6 +255,7 @@ func checkRecordingRemoval(t *testing.T, f *recordFixture, wire sessionAdmission
 // The server removes a live conversation that stayed empty. The words of an upload
 // that names it arrive later and get a conversation of their own, once.
 func TestNamedUploadOutlivesItsEmptyRecording(t *testing.T) {
+	t.Parallel()
 	f, wire := closedUpload(t, true)
 	if code := f.post(f.uid, wire); code != http.StatusOK {
 		t.Fatal(code)

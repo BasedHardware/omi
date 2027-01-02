@@ -24,6 +24,7 @@ import (
 )
 
 func TestExternalSessionCustodyFailuresKeepWireDispositions(t *testing.T) {
+	t.Parallel()
 	audio := silentSessionWAV()
 	const uid = "owner"
 	keys := []session.IdempotencyKey{session.Key(uid, 100, sha256.Sum256(audio))}
@@ -84,6 +85,7 @@ func TestExternalSessionCustodyFailuresKeepWireDispositions(t *testing.T) {
 }
 
 func TestSessionBYOKKillSwitchParsesClosedValues(t *testing.T) {
+	t.Parallel()
 	for value, want := range map[string]bool{"": true, "on": true, "off": false} {
 		got, err := sessionBYOK(func(string) (string, bool) { return value, value != "" })
 		if err != nil || got != want {
@@ -98,6 +100,7 @@ func TestSessionBYOKKillSwitchParsesClosedValues(t *testing.T) {
 }
 
 func TestSessionUnitCarriesAdmissionFunding(t *testing.T) {
+	t.Parallel()
 	key := batch.UnitKey{OwnerID: "owner", Epoch: 1, SegmentID: "segment"}
 	for funding, want := range map[session.Funding]rules.Funding{
 		session.PlatformFunded: rules.Platform, session.BYOKFunded: rules.BYOK,
@@ -110,6 +113,7 @@ func TestSessionUnitCarriesAdmissionFunding(t *testing.T) {
 }
 
 func TestSessionAdmissionStampsFundingFromProofOnly(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	store, privacy, pool, q := openSessionHTTPTestStores(t)
 	edge := sessionHTTP{queue: q, store: store, intake: session.Intake{Queue: q, Store: store}, admitUpload: privacy.AdmitPrepared, byok: true}
@@ -172,6 +176,7 @@ func TestSessionAdmissionStampsFundingFromProofOnly(t *testing.T) {
 }
 
 func TestSessionVADRecordsQuietPCMAndKeepsSpeech(t *testing.T) {
+	t.Parallel()
 	wav := silentSessionWAV()
 	duration, quiet, err := inspectSessionWAV(wav)
 	if duration != 2.0/16000 || !quiet || err != nil {
@@ -206,24 +211,19 @@ func silentSessionWAV() []byte {
 func openSessionHTTPTestStores(t *testing.T) (*sessionstore.Store, sessionprivacy.Store, *pgxpool.Pool, *queue.Store) {
 	t.Helper()
 	ctx := t.Context()
-	h := queuetest.Open(t, queuetest.Policy())
+	h := queuetest.OpenCopy(t, sessionSchema, queuetest.Policy())
 	pool, err := pgxpool.New(ctx, h.URL)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(pool.Close)
 	store := sessionstore.New(pool, h.Store)
-	if err := store.Migrate(ctx); err != nil {
-		t.Fatal(err)
-	}
 	privacy := sessionprivacy.New(pool)
-	if err := privacy.Migrate(ctx); err != nil {
-		t.Fatal(err)
-	}
 	return store, privacy, pool, h.Store
 }
 
 func TestSessionAdmissionAppendsToOneHandleAcrossRequests(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	store, privacy, _, q := openSessionHTTPTestStores(t)
 	edge := sessionHTTP{queue: q, store: store, intake: session.Intake{Queue: q, Store: store}, admitUpload: privacy.AdmitPrepared}
@@ -280,6 +280,7 @@ func TestSessionAdmissionAppendsToOneHandleAcrossRequests(t *testing.T) {
 }
 
 func TestSessionSettlesPositiveVADWithoutRecoverableWords(t *testing.T) {
+	t.Parallel()
 	raw := []byte(`{"audio_seconds":2,"speech_seconds":1.5,"words":[]}`)
 	receipt := batch.ResultReceipt{Outcome: rules.NoRecoverableSpeech, SpeechSeconds: new(1.5)}
 	result, err := speechResult(raw, 2, &receipt)
@@ -326,6 +327,7 @@ func TestSessionRejectsIncompleteEvidence(t *testing.T) {
 
 // SCA-9064: the owner proof's expiry bounds acceptance, not only the request start.
 func TestSessionAdmissionRejectionTags(t *testing.T) {
+	t.Parallel()
 	edge := sessionHTTP{vendor: make(map[session.Route]sessionVendor)}
 	edge.vendor[session.Soniox] = &refusedVendor{}
 	for _, tc := range []struct {
@@ -365,6 +367,7 @@ func TestSessionAdmissionRejectionTags(t *testing.T) {
 }
 
 func TestSessionAdmission422Detail(t *testing.T) {
+	t.Parallel()
 	wire := sessionAdmissionWire{Version: 1, Files: 1, Lane: "fresh",
 		Keys:   []session.IdempotencyKey{session.Key("owner", 99, sha256.Sum256(nil))},
 		Chunks: []sessionAudioWire{{Bytes: silentSessionWAV(), Capture: 100, Route: session.GPU, Meta: session.Metadata{EngineEpoch: 1}}}}

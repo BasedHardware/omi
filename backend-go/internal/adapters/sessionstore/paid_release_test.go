@@ -10,6 +10,7 @@ import (
 )
 
 func TestReleasePaidPacesOnlyAPaidOwnerOnce(t *testing.T) {
+	t.Parallel()
 	now := time.Date(2026, 12, 17, 15, 0, 0, 0, time.UTC)
 	s, _ := testStore(t)
 	b := docstoretest.Open(t)

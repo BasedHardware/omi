@@ -12,6 +12,7 @@ import (
 )
 
 func TestCaptureHeaderIsOptionalAndBounded(t *testing.T) {
+	t.Parallel()
 	read := func(raw string) (captureFacts, error) {
 		r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/", nil)
 		if raw != "" {
@@ -35,6 +36,7 @@ func TestCaptureHeaderIsOptionalAndBounded(t *testing.T) {
 }
 
 func TestOnlyTheHeaderCarriesTheV3Verdict(t *testing.T) {
+	t.Parallel()
 	r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/", nil)
 	r.Header.Set(sessionCaptureHeader, base64.RawURLEncoding.EncodeToString([]byte(`{"v3":true}`)))
 	chunks := make([]sessionAudioWire, 2)
@@ -47,6 +49,7 @@ func TestOnlyTheHeaderCarriesTheV3Verdict(t *testing.T) {
 }
 
 func TestCaptureHeaderDatesOnlyHeldAudio(t *testing.T) {
+	t.Parallel()
 	r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, sessionAdmissionPath, nil)
 	r.Header.Set(sessionCaptureHeader, base64.RawURLEncoding.EncodeToString([]byte(`{"hold_accepted_at":"2026-12-01T09:30:00+00:00"}`)))
 	chunks := []sessionAudioWire{{Meta: session.Metadata{HoldContent: "held"}}, {}}
@@ -57,6 +60,7 @@ func TestCaptureHeaderDatesOnlyHeldAudio(t *testing.T) {
 
 // A held file is worth more than its date: without a usable one it is accepted and its card is ordinary.
 func TestCaptureHeaderDropsATimeItCannotRead(t *testing.T) {
+	t.Parallel()
 	for _, value := range []string{`"yesterday"`, `1791000000`, `null`, `{}`, `""`} {
 		r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, sessionAdmissionPath, nil)
 		r.Header.Set(sessionCaptureHeader, base64.RawURLEncoding.EncodeToString([]byte(`{"hold_accepted_at":`+value+`,"v3":true}`)))
@@ -69,6 +73,7 @@ func TestCaptureHeaderDropsATimeItCannotRead(t *testing.T) {
 
 // Python sends up to 4,096 bytes and shortens anything longer.
 func TestCaptureHeaderAcceptsTheLongestOnePythonSends(t *testing.T) {
+	t.Parallel()
 	const head, tail = `{"hold_accepted_at":"2026-12-01T09:30:00+00:00","geolocation":{"latitude":1,"longitude":1,"address":"`, `"}}`
 	r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, sessionAdmissionPath, nil)
 	r.Header.Set(sessionCaptureHeader, base64.RawURLEncoding.EncodeToString([]byte(head+strings.Repeat("x", 4096-len(head)-len(tail))+tail)))

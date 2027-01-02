@@ -18,8 +18,10 @@ import (
 )
 
 func TestTaskRemindersPython(t *testing.T) {
+	t.Parallel()
 	for _, name := range []string{"candidate-accept-push", "staged-promote-push", "candidate-retry-push", "candidate-accept-edits", "staged-promote-edits"} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			dir := unpackCases(t, name)
 			replay(t, dir, func(t *testing.T, e env) apix.Unit {
 				t.Helper()
