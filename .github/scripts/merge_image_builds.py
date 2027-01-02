@@ -40,7 +40,8 @@ def git(*args):
 def go_dockerfiles():
     """Every Go Dockerfile's text, by path.
 
-    Read from HEAD, because the scope job's sparse checkout may leave them off disk.
+    Read from HEAD: they are on disk in the scope job's sparse checkout only because
+    cone mode adds the files beside backend-go/docs, which its path list does not say.
     Only a tree that is not a Git checkout is read from disk; a Git error is fatal.
     """
     if (ROOT / ".git").exists():
