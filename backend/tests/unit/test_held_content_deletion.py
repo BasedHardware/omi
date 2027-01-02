@@ -156,7 +156,7 @@ class _VersionedBucket:
     def blob(self, name):
         return SimpleNamespace(name=name, delete=lambda **kwargs: self._delete(name, None, **kwargs))
 
-    def list_blobs(self, *, prefix, versions=False):
+    def list_blobs(self, *, prefix, versions=False, fields=None):
         listed = [
             SimpleNamespace(
                 name=name,
@@ -223,6 +223,53 @@ def test_erasure_deletes_every_stored_generation_not_only_the_live_copy(monkeypa
     assert (row['metadata_path'], 3, 3) in bucket.deletes
     assert all(generation is not None and match == generation for _, generation, match in bucket.deletes)
     assert not any(name == sibling for name, _, _ in bucket.deletes)
+
+
+@pytest.mark.parametrize('version', [3, 4])
+@pytest.mark.parametrize('failure', ['late_generation', 'listing_failed'])
+def test_erasure_rechecks_the_whole_group_before_retiring_the_manifest(artifacts, monkeypatch, version, failure):
+    row, paths, _, _, snapshot = artifacts
+    row['live_custody_version'] = version
+    bucket = _VersionedBucket([(name, 1, True) for name in paths])
+    monkeypatch.setattr(recovery.cap_hold, 'get_private_cloud_sync_bucket', lambda: bucket)
+    monkeypatch.setattr(storage, 'uses_real_gcs_bucket', lambda _bucket: True)
+    delete, listing = bucket._delete, bucket.list_blobs
+
+    def delete_then_race(*args, **kwargs):
+        delete(*args, **kwargs)
+        if len(bucket.deletes) == len(paths):
+            first = bucket.deletes[0][0]
+            bucket.live[(first + '.retry', 3)] = True
+            if failure == 'late_generation':
+                # A writer races the last delete after the first name was already emptied.
+                bucket.live[(first, 2)] = False
+
+    def list_versions(**kwargs):
+        yield from listing(**kwargs)
+        if failure == 'listing_failed' and len(bucket.deletes) == len(paths):
+            raise RuntimeError('sensitive provider detail: ' + kwargs['prefix'])
+
+    monkeypatch.setattr(bucket, '_delete', delete_then_race)
+    monkeypatch.setattr(bucket, 'list_blobs', list_versions)
+    with pytest.raises(RuntimeError, match='^held object erasure unverified$') as caught:
+        recovery._erase('synthetic', snapshot, row)
+    assert caught.value.__cause__ is None
+    snapshot.reference.delete.assert_not_called()
+    snapshot.reference.set.assert_not_called()
+    assert len(bucket.deletes) == len(paths)
+    first = bucket.deletes[0][0]
+    if failure == 'late_generation':
+        assert (first, 2) in bucket.live
+
+    # The normal retry can finish, and a longer sibling is never an erasure target.
+    monkeypatch.setattr(bucket, 'list_blobs', listing)
+    recovery._erase('synthetic', snapshot, row)
+    assert bucket.live == {(first + '.retry', 3): True}
+    if version == 4:
+        snapshot.reference.set.assert_called_once()
+        assert snapshot.reference.set.call_args.args[0]['state'] == 'purged'
+    else:
+        snapshot.reference.delete.assert_called_once()
 
 
 def test_account_storage_purge_covers_held_orphans_and_preserves_neighbour(monkeypatch):
