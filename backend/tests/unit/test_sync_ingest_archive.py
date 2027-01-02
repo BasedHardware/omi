@@ -281,6 +281,56 @@ def test_device_sync_original_is_not_archived(buckets, tmp_path):
     assert not buckets['canonical'].blobs
 
 
+@pytest.mark.parametrize(
+    'extra',
+    [
+        {'conversation_ids': '["m", "z"]'},
+        {'final_conversation_ids': '["z"]'},
+        {'final_conversation_ids_uncertain': 'true'},
+        {'conversation_ids': '"m"'},
+        {'conversation_ids': 'invalid'},
+        {'final_conversation_ids': '{}'},
+        {'conversation_id': 'unknown'},
+    ],
+)
+def test_retry_keeps_shared_or_uncertain_original(buckets, monkeypatch, extra):
+    details = {'custody_schema': 'audio_custody_v1', 'conversation_id': 'm'}
+    args = ('owner', b'original', 'raw-sync', 'same')
+    path = storage.archive_capture_bytes(*args, {**details, **extra})
+    blob = buckets['canonical'].blob(path)
+    blob.delete = MagicMock()
+    monkeypatch.setattr(storage.conversation_tombstones, 'is_deleted', MagicMock(side_effect=[False, True]))
+    with pytest.raises(storage.audio_packs.CaptureDeleted):
+        storage.archive_capture_bytes(*args, details)
+    blob.delete.assert_not_called()
+
+
+@pytest.mark.parametrize('change', ['generation', 'metageneration', 'missing_version', 'tracked'])
+def test_retry_cannot_erase_a_changed_or_unverified_capture(buckets, monkeypatch, change):
+    args = ('owner', b'original', 'raw-sync', 'same', {'custody_schema': 'audio_custody_v1', 'conversation_id': 'm'})
+    path = storage.archive_capture_bytes(*args)
+    blob = buckets['canonical'].blob(path)
+    blob.generation = 13
+    blob.metageneration = None if change == 'missing_version' else 5
+
+    def delete(*, if_generation_match, if_metageneration_match, **kwargs):
+        # The service checks both conditions against the version at DELETE time.
+        current = (14, 5) if change == 'generation' else (13, 6)
+        if (if_generation_match, if_metageneration_match) != current:
+            raise PreconditionFailed('changed')
+        blob.data = None
+
+    blob.delete = MagicMock(side_effect=delete)
+    monkeypatch.setattr(storage.conversation_tombstones, 'is_deleted', MagicMock(side_effect=[False, True]))
+    with pytest.raises(storage.audio_packs.CaptureDeleted):
+        storage.archive_capture_bytes(*args, created_objects=[] if change == 'tracked' else None)
+    assert blob.data == b'original'
+    if change in ('missing_version', 'tracked'):
+        blob.delete.assert_not_called()
+    else:
+        blob.delete.assert_called_once_with(if_generation_match=13, if_metageneration_match=5, timeout=10, retry=None)
+
+
 def test_mobile_filename_cannot_claim_storage_consent(monkeypatch, buckets, tmp_path):
     monkeypatch.setattr(storage.users_db, 'get_user_private_cloud_sync_enabled', lambda uid: False)
     path = tmp_path / 'audio_omimobilebatch001_opus_16000_1_fs160_1000.bin'

@@ -2829,6 +2829,23 @@ def screen_frame_object_paths(uid: str, conversation_id: str, frame_id: str) -> 
     ]
 
 
+def _capture_only_names(metadata: Dict[str, str], conversation_id: str) -> bool:
+    """A retry can undo an earlier write only for the same, unshared conversation."""
+    if conversation_id in ('unknown', 'multiple') or metadata.get('conversation_id') != conversation_id:
+        return False
+    if archive_links.UNCERTAIN in metadata:
+        return False
+    try:
+        linked = json.loads(metadata.get('conversation_ids', '[]'))
+        return (
+            isinstance(linked, list)
+            and all(cid == conversation_id for cid in linked)
+            and archive_links.final_ids(metadata).issubset({conversation_id})
+        )
+    except (TypeError, ValueError):
+        return False
+
+
 def archive_capture_bytes(
     uid: str,
     raw: bytes,
@@ -2886,20 +2903,27 @@ def archive_capture_bytes(
             if (blob.metadata or {}).get('sha256') != digest:
                 raise ValueError('capture identity collision')
             created = False
-        # A purge may list this prefix while an upload is still in progress.
-        # Recheck authoritative intent after commit and erase only this exact
-        # generation; never issue custody for data deleted during the write.
+        # A purge may have missed an in-flight write. A matching digest alone
+        # does not tie an existing object to the conversation being deleted.
         if custody_conversation and conversation_tombstones.is_deleted(uid, str(custody_conversation)):
-            if created_objects is not None and not created:
+            if not created and (
+                created_objects is not None or not _capture_only_names(blob.metadata or {}, str(custody_conversation))
+            ):
                 raise audio_packs.CaptureDeleted('audio custody deleted during archive upload')
-            if not blob.generation:
-                blob.reload(timeout=10, retry=None)
-            if not blob.generation:
-                raise ValueError('deleted capture cleanup requires its immutable generation')
+            generation = blob.generation
+            # The initial GCS metageneration is 1. Never reload a missing version by name.
+            metageneration = 1 if created else getattr(blob, 'metageneration', None)
+            if not generation or not metageneration:
+                raise audio_packs.CaptureDeleted('deleted capture cleanup requires both versions')
             try:
-                blob.delete(if_generation_match=int(blob.generation), timeout=10, retry=None)
-            except NotFound:
-                pass  # The concurrent purge already removed this generation.
+                blob.delete(
+                    if_generation_match=int(generation),
+                    if_metageneration_match=int(metageneration),
+                    timeout=10,
+                    retry=None,
+                )
+            except (NotFound, PreconditionFailed):
+                pass  # Already gone, replaced, or linked elsewhere. Never retry against a newer version.
             invalidate_pack_index(bucket, uid, str(custody_conversation))
             raise audio_packs.CaptureDeleted('audio custody deleted during archive upload')
     if not created:
