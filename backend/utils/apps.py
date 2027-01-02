@@ -103,9 +103,8 @@ from utils.http_client import (
     WEBHOOK_BODY_CAP,
     ResponseTooLarge,
     UnsafeWebhookURLError,
-    materialized_response,
-    read_bounded_sync,
     safe_request_targets,
+    send_bounded_sync,
 )
 from utils.executors import run_blocking, db_executor, llm_executor
 from utils.social import get_twitter_timeline
@@ -220,8 +219,7 @@ def _pinned_request(
             try:
                 options = dict(headers={**(headers or {}), **pin['headers']}, extensions=pin['extensions'], **kwargs)
                 if max_bytes is not None:
-                    with client.stream(method, pinned_url, **options) as response:
-                        return materialized_response(response, read_bounded_sync(response, max_bytes))
+                    return send_bounded_sync(client, method, pinned_url, max_bytes=max_bytes, **options)
                 return client.request(method, pinned_url, **options)
             except (httpx.ConnectError, httpx.ConnectTimeout) as e:
                 last_error = e

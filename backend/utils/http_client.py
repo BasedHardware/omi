@@ -14,7 +14,6 @@ import asyncio
 import codecs
 import contextlib
 import ipaddress
-import json
 import logging
 import socket
 import time
@@ -41,16 +40,29 @@ class ResponseTooLarge(Exception):
         super().__init__('Response body exceeded size limit')
 
 
+def _bounded_headers(headers: dict[str, Any] | None) -> dict[str, Any]:
+    merged = dict(headers or {})
+    if not any(str(k).lower() == 'accept-encoding' for k in merged):
+        merged['Accept-Encoding'] = 'gzip, deflate'
+    return merged
+
+
 def _response_encoding(response: httpx.Response) -> str:
-    return (response.headers.get('content-encoding') or '').strip().lower()
+    raw = response.headers.get('content-encoding') or ''
+    codings = [part.strip().lower() for part in raw.split(',') if part.strip()]
+    codings = [coding for coding in codings if coding != 'identity']
+    if not codings:
+        return ''
+    if len(codings) == 1 and codings[0] in ('gzip', 'x-gzip', 'deflate'):
+        return codings[0]
+    raise httpx.DecodingError(f'Unsupported Content-Encoding: {raw!r}')
 
 
-def _exceeds_declared_length(response: httpx.Response, limit: int) -> bool:
+def _exceeds_declared_length(response: httpx.Response, limit: int, encoding: str) -> bool:
     req = getattr(response, '_request', None)
     if req is not None and req.method.upper() == 'HEAD':
         return False
-    encoding = _response_encoding(response)
-    if encoding and encoding != 'identity':
+    if encoding:
         return False
     raw_length = response.headers.get('content-length')
     if not raw_length:
@@ -111,26 +123,22 @@ async def read_bounded(response: httpx.Response, limit: int) -> bytes:
         if len(content) > limit:
             raise ResponseTooLarge(response.status_code)
         return content
-    if _exceeds_declared_length(response, limit):
+    try:
+        encoding = _response_encoding(response)
+    except httpx.DecodingError:
+        await response.aclose()
+        raise
+    if _exceeds_declared_length(response, limit, encoding):
         await response.aclose()
         raise ResponseTooLarge(response.status_code)
-    encoding = _response_encoding(response)
-    if encoding in ('', 'identity', 'gzip', 'x-gzip', 'deflate'):
-        decoder = _BoundedBodyDecoder(encoding, limit, response.status_code)
-        try:
-            async for raw_chunk in response.aiter_raw():
-                decoder.feed(raw_chunk)
-            return decoder.finish()
-        except (ResponseTooLarge, httpx.DecodingError):
-            await response.aclose()
-            raise
-    body = bytearray()
-    async for chunk in response.aiter_bytes():
-        if len(body) + len(chunk) > limit:
-            await response.aclose()
-            raise ResponseTooLarge(response.status_code)
-        body.extend(chunk)
-    return bytes(body)
+    decoder = _BoundedBodyDecoder(encoding, limit, response.status_code)
+    try:
+        async for raw_chunk in response.aiter_raw():
+            decoder.feed(raw_chunk)
+        return decoder.finish()
+    except (ResponseTooLarge, httpx.DecodingError):
+        await response.aclose()
+        raise
 
 
 def read_bounded_sync(response: httpx.Response, limit: int) -> bytes:
@@ -139,26 +147,22 @@ def read_bounded_sync(response: httpx.Response, limit: int) -> bytes:
         if len(content) > limit:
             raise ResponseTooLarge(response.status_code)
         return content
-    if _exceeds_declared_length(response, limit):
+    try:
+        encoding = _response_encoding(response)
+    except httpx.DecodingError:
+        response.close()
+        raise
+    if _exceeds_declared_length(response, limit, encoding):
         response.close()
         raise ResponseTooLarge(response.status_code)
-    encoding = _response_encoding(response)
-    if encoding in ('', 'identity', 'gzip', 'x-gzip', 'deflate'):
-        decoder = _BoundedBodyDecoder(encoding, limit, response.status_code)
-        try:
-            for raw_chunk in response.iter_raw():
-                decoder.feed(raw_chunk)
-            return decoder.finish()
-        except (ResponseTooLarge, httpx.DecodingError):
-            response.close()
-            raise
-    body = bytearray()
-    for chunk in response.iter_bytes():
-        if len(body) + len(chunk) > limit:
-            response.close()
-            raise ResponseTooLarge(response.status_code)
-        body.extend(chunk)
-    return bytes(body)
+    decoder = _BoundedBodyDecoder(encoding, limit, response.status_code)
+    try:
+        for raw_chunk in response.iter_raw():
+            decoder.feed(raw_chunk)
+        return decoder.finish()
+    except (ResponseTooLarge, httpx.DecodingError):
+        response.close()
+        raise
 
 
 async def iter_decoded_text(response: httpx.Response, chunk_limit: int = 16 * 1024) -> AsyncIterator[str]:
@@ -169,52 +173,50 @@ async def iter_decoded_text(response: httpx.Response, chunk_limit: int = 16 * 10
         if text:
             yield text
         return
-    encoding = _response_encoding(response)
-    if encoding in ('', 'identity', 'gzip', 'x-gzip', 'deflate'):
-        decompressor: Any = None
-        if encoding in ('gzip', 'x-gzip'):
-            decompressor = zlib.decompressobj(16 + zlib.MAX_WBITS)
-        elif encoding == 'deflate':
-            decompressor = zlib.decompressobj(zlib.MAX_WBITS)
-        saw_bytes = False
-        async for raw_chunk in response.aiter_raw():
-            if not raw_chunk:
-                continue
-            if decompressor is None:
-                for start in range(0, len(raw_chunk), chunk_limit):
-                    yield utf8.decode(raw_chunk[start : start + chunk_limit])
-                continue
-            pending = raw_chunk
-            while pending:
-                try:
-                    decoded = decompressor.decompress(pending, chunk_limit)
-                except zlib.error as exc:
-                    if encoding == 'deflate' and not saw_bytes:
-                        decompressor = zlib.decompressobj(-zlib.MAX_WBITS)
-                        try:
-                            decoded = decompressor.decompress(pending, chunk_limit)
-                        except zlib.error as retry_exc:
-                            raise httpx.DecodingError(str(retry_exc)) from retry_exc
-                    else:
-                        raise httpx.DecodingError(str(exc)) from exc
-                saw_bytes = True
-                if decoded:
-                    yield utf8.decode(decoded)
-                pending = decompressor.unconsumed_tail
-        final = utf8.decode(b'', final=True)
-        if final:
-            yield final
-        return
-    async for text in response.aiter_text():
-        yield text
-
-
-def json_bounded(raw: bytes) -> Any:
-    return json.loads(raw) if raw else None
+    try:
+        encoding = _response_encoding(response)
+    except httpx.DecodingError:
+        await response.aclose()
+        raise
+    decompressor: Any = None
+    if encoding in ('gzip', 'x-gzip'):
+        decompressor = zlib.decompressobj(16 + zlib.MAX_WBITS)
+    elif encoding == 'deflate':
+        decompressor = zlib.decompressobj(zlib.MAX_WBITS)
+    saw_bytes = False
+    async for raw_chunk in response.aiter_raw():
+        if not raw_chunk:
+            continue
+        if decompressor is None:
+            for start in range(0, len(raw_chunk), chunk_limit):
+                yield utf8.decode(raw_chunk[start : start + chunk_limit])
+            continue
+        pending = raw_chunk
+        while pending:
+            try:
+                decoded = decompressor.decompress(pending, chunk_limit)
+            except zlib.error as exc:
+                if encoding == 'deflate' and not saw_bytes:
+                    decompressor = zlib.decompressobj(-zlib.MAX_WBITS)
+                    try:
+                        decoded = decompressor.decompress(pending, chunk_limit)
+                    except zlib.error as retry_exc:
+                        await response.aclose()
+                        raise httpx.DecodingError(str(retry_exc)) from retry_exc
+                else:
+                    await response.aclose()
+                    raise httpx.DecodingError(str(exc)) from exc
+            saw_bytes = True
+            if decoded:
+                yield utf8.decode(decoded)
+            pending = decompressor.unconsumed_tail
+    final = utf8.decode(b'', final=True)
+    if final:
+        yield final
 
 
 def materialized_response(response: httpx.Response, body: bytes) -> httpx.Response:
-    # iter_bytes already decoded content encodings. Restore the wire headers only
+    # read_bounded already decoded content encodings. Restore the wire headers only
     # after construction so HTTPX doesn't decompress the body a second time.
     result = httpx.Response(
         response.status_code, content=body, request=response.request, extensions=response.extensions
@@ -226,8 +228,15 @@ def materialized_response(response: httpx.Response, body: bytes) -> httpx.Respon
 async def send_bounded(
     client: httpx.AsyncClient, method: str, url: str, *, max_bytes: int, **kwargs: Any
 ) -> httpx.Response:
-    async with client.stream(method, url, **kwargs) as response:
+    headers = _bounded_headers(kwargs.pop('headers', None))
+    async with client.stream(method, url, headers=headers, **kwargs) as response:
         return materialized_response(response, await read_bounded(response, max_bytes))
+
+
+def send_bounded_sync(client: httpx.Client, method: str, url: str, *, max_bytes: int, **kwargs: Any) -> httpx.Response:
+    headers = _bounded_headers(kwargs.pop('headers', None))
+    with client.stream(method, url, headers=headers, **kwargs) as response:
+        return materialized_response(response, read_bounded_sync(response, max_bytes))
 
 
 class UnsafeWebhookURLError(Exception):
@@ -437,7 +446,7 @@ async def pinned_stream(
         cm = client.stream(
             'GET',
             pinned_url,
-            headers={**headers, **pin['headers']},
+            headers={**_bounded_headers(headers), **pin['headers']},
             extensions=pin['extensions'],
             follow_redirects=False,
         )

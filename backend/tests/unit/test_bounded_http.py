@@ -10,6 +10,7 @@ from models.app import App, ExternalIntegration
 from utils import app_integrations, apps, http_client as http, mcp_client, webhook_delivery
 
 URL = 'https://plugin.example/rpc'
+_REAL_ASYNC_CLIENT = httpx.AsyncClient
 
 
 class Chunks(httpx.SyncByteStream, httpx.AsyncByteStream):
@@ -132,32 +133,98 @@ async def test_gzip_bomb_aborts_without_full_decompression():
     assert stream.closed
 
 
-@pytest.mark.asyncio
-async def test_mcp_oversize_401_triggers_auth_required(monkeypatch):
-    stream = Chunks(b'x' * (http.TOOL_BODY_CAP + 1), expect_abort=True)
-    wire = httpx.MockTransport(lambda request: httpx.Response(401, stream=stream))
-    client = httpx.AsyncClient
-    monkeypatch.setattr(httpx, 'AsyncClient', lambda **kw: client(transport=wire, **kw))
+def _patch_mcp_wire(monkeypatch, wire):
+    monkeypatch.setattr(httpx, 'AsyncClient', lambda **kw: _REAL_ASYNC_CLIENT(transport=wire, **kw))
     monkeypatch.setattr(
         http, 'safe_request_targets_async', AsyncMock(return_value=[http.pin_to_resolved_ip(URL, '8.8.8.8')])
     )
     monkeypatch.setattr(webhook_delivery, 'account_deletion_blocks_user_work', lambda *args, **kw: False)
+
+
+@pytest.mark.asyncio
+async def test_mcp_oversize_401_triggers_auth_required(monkeypatch):
+    stream = Chunks(b'x' * (http.TOOL_BODY_CAP + 1), expect_abort=True)
+    _patch_mcp_wire(monkeypatch, httpx.MockTransport(lambda request: httpx.Response(401, stream=stream)))
     with pytest.raises(mcp_client.McpAuthenticationRequired):
         await mcp_client._mcp_post(URL, {'id': 1, 'method': 'tools/call'}, uid='u')
     assert stream.closed
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize('encoding', ['zstd', 'br', 'gzip, gzip'])
+async def test_unsupported_or_chained_content_encoding_rejected_without_reading(encoding):
+    async_stream = Chunks(b'payload', expect_abort=True)
+    with pytest.raises(httpx.DecodingError):
+        await http.read_bounded(httpx.Response(200, headers={'content-encoding': encoding}, stream=async_stream), 64)
+    assert async_stream.closed
+
+    sync_stream = Chunks(b'payload', expect_abort=True)
+    with pytest.raises(httpx.DecodingError):
+        http.read_bounded_sync(httpx.Response(200, headers={'content-encoding': encoding}, stream=sync_stream), 64)
+    assert sync_stream.closed
+
+    sse_stream = Chunks(b'payload', expect_abort=True)
+    with pytest.raises(httpx.DecodingError):
+        async for _ in http.iter_decoded_text(
+            httpx.Response(200, headers={'content-encoding': encoding}, stream=sse_stream)
+        ):
+            pass
+    assert sse_stream.closed
+
+
+@pytest.mark.asyncio
+async def test_gzip_with_identity_encoding_decodes_bounded():
+    raw = b'{"ok":true}'
+    body = await http.read_bounded(
+        httpx.Response(200, headers={'content-encoding': 'gzip, identity'}, stream=Chunks(gzip.compress(raw))),
+        len(raw),
+    )
+    assert body == raw
+
+
+@pytest.mark.asyncio
+async def test_mcp_oauth_endpoints_enforce_body_cap(monkeypatch):
+    meta_stream = Chunks(b'x' * (http.TOOL_BODY_CAP + 1), expect_abort=True)
+    _patch_mcp_wire(monkeypatch, httpx.MockTransport(lambda request: httpx.Response(200, stream=meta_stream)))
+    assert await mcp_client.discover_oauth_metadata(URL, uid='u') is None
+    assert meta_stream.closed
+
+    token_stream = Chunks(b'x' * (http.TOOL_BODY_CAP + 1), expect_abort=True)
+    _patch_mcp_wire(monkeypatch, httpx.MockTransport(lambda request: httpx.Response(200, stream=token_stream)))
+    with pytest.raises(http.ResponseTooLarge):
+        await mcp_client.exchange_oauth_code(URL, 'code', 'https://cb', 'client', uid='u')
+    assert token_stream.closed
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ('status', 'expected'),
+    [(401, mcp_client.McpAuthenticationRequired), (400, httpx.HTTPStatusError)],
+)
+async def test_mcp_sse_oversize_4xx_preserves_rejection(monkeypatch, status, expected):
+    post_stream = Chunks(b'x' * (http.TOOL_BODY_CAP + 1), expect_abort=True)
+
+    def handle(request):
+        if request.method == 'GET':
+            return httpx.Response(200, stream=Chunks(b'event: endpoint\ndata: /rpc\n\n'))
+        return httpx.Response(status, stream=post_stream)
+
+    _patch_mcp_wire(monkeypatch, httpx.MockTransport(handle))
+    with pytest.raises(expected):
+        await mcp_client._call_tool_via_sse(URL, 'tool', {}, uid='u')
+    assert post_stream.closed
+
+
+@pytest.mark.asyncio
 async def test_pinned_response_decoded_once(monkeypatch):
     raw = b'{"ok":true}'
-    assert http.json_bounded(raw) == {'ok': True}
-    assert http.json_bounded(b'') is None
     monkeypatch.setattr(
         http, 'safe_request_targets_async', AsyncMock(return_value=[http.pin_to_resolved_ip(URL, '8.8.8.8')])
     )
 
     def respond(request):
         assert request.headers['host'] == 'plugin.example'
+        assert request.headers['accept-encoding'] == 'gzip, deflate'
         assert request.extensions['sni_hostname'] == 'plugin.example'
         return httpx.Response(200, headers={'content-encoding': 'gzip'}, stream=Chunks(gzip.compress(raw)))
 
@@ -190,13 +257,9 @@ async def test_mcp_aborts_oversize_response(monkeypatch, kind):
         chunks = [b'x' * 524288, b'x'] if kind != 'event' else [b'data: ' + b'x' * 262144 + b'\n'] * 2
         headers = {}
     stream = Chunks(*chunks, expect_abort=True)
-    wire = httpx.MockTransport(lambda request: httpx.Response(200, headers=headers, stream=stream))
-    client = httpx.AsyncClient
-    monkeypatch.setattr(httpx, 'AsyncClient', lambda **kw: client(transport=wire, **kw))
-    monkeypatch.setattr(
-        http, 'safe_request_targets_async', AsyncMock(return_value=[http.pin_to_resolved_ip(URL, '8.8.8.8')])
+    _patch_mcp_wire(
+        monkeypatch, httpx.MockTransport(lambda request: httpx.Response(200, headers=headers, stream=stream))
     )
-    monkeypatch.setattr(webhook_delivery, 'account_deletion_blocks_user_work', lambda *args, **kw: False)
     payload = {'id': 1, 'method': 'tools/call'}
     with pytest.raises(http.ResponseTooLarge):
         if kind == 'post':
