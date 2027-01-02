@@ -487,7 +487,7 @@ async def _execute_tool(name: str, arguments: dict, logger: logging.Logger) -> l
                 start_date=arguments.get("start_date"),
                 end_date=arguments.get("end_date"),
                 categories=categories_enum,
-                limit=arguments.get("limit", 20),
+                limit=arguments.get("limit", 100),
                 offset=arguments.get("offset", 0),
             )
         )
