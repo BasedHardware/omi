@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/platform/redisx"
 )
@@ -56,4 +57,53 @@ func replayRedisValue(ctx context.Context, t *testing.T, rdb *redisx.Client, key
 		value = map[string]any{"$type": kind}
 	}
 	return value
+}
+
+func sameRedisEntry(t *testing.T, a, b any) bool {
+	t.Helper()
+	return sameRedisEntryAfter(t, a, b, 0)
+}
+
+// A key written early in the request can age until the Redis snapshot.
+// Elapsed time cannot explain a TTL higher than the recording.
+func sameRedisEntryAfter(t *testing.T, a, b any, elapsed time.Duration) bool {
+	t.Helper()
+	ga, gok := a.(map[string]any)
+	wa, wok := b.(map[string]any)
+	if !gok || !wok {
+		return same(t, a, b)
+	}
+	gt, gNum := ga["ttl"].(float64)
+	wt, wNum := wa["ttl"].(float64)
+	if !gNum || !wNum || (gt < 0) != (wt < 0) {
+		return false
+	}
+	if gt-wt > ttlSlack || wt-gt > ttlSlack+elapsed.Seconds() {
+		return false
+	}
+	return same(t, ga["type"], wa["type"]) && same(t, ga["value"], wa["value"])
+}
+
+func TestRedisEntryTTL(t *testing.T) {
+	t.Parallel()
+	entry := func(ttl float64) map[string]any {
+		return map[string]any{"type": "string", "value": "1", "ttl": ttl}
+	}
+	const slow = 2700 * time.Millisecond
+	for _, tc := range []struct {
+		ttl     float64
+		elapsed time.Duration
+		match   bool
+	}{
+		{597, 0, false},
+		{597, slow, true},
+		{603, 0, false},
+		{603, slow, false},
+		{595, slow, false},
+		{602, slow, true},
+	} {
+		if got := sameRedisEntryAfter(t, entry(tc.ttl), entry(600), tc.elapsed); got != tc.match {
+			t.Errorf("TTL %v vs 600 after %v: got %t, want %t", tc.ttl, tc.elapsed, got, tc.match)
+		}
+	}
 }

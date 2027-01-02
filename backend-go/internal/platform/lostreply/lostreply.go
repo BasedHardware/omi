@@ -5,7 +5,6 @@ package lostreply
 
 import (
 	"bytes"
-	"context"
 	"io"
 	"net"
 	"sync"
@@ -28,13 +27,27 @@ func Proxy(tb testing.TB, addr, match string) (proxyAddr string, lost func() int
 // ProxyTimes is Proxy for the first times matching requests.
 func ProxyTimes(tb testing.TB, addr, match string, times int) (proxyAddr string, lost func() int) {
 	tb.Helper()
+	p := &proxy{addr: addr, match: []byte(match), times: times}
+	return p.listen(tb), func() int { return int(p.lost.Load()) }
+}
+
+// Forward runs prepare on every new upstream connection before relaying bytes in
+// either direction. Unlike Proxy, it forwards all replies.
+func Forward(tb testing.TB, addr string, prepare func(net.Conn) error) string {
+	tb.Helper()
+	p := &proxy{addr: addr, prepare: prepare}
+	return p.listen(tb)
+}
+
+func (p *proxy) listen(tb testing.TB) string {
+	tb.Helper()
 	var config net.ListenConfig
 	listener, err := config.Listen(tb.Context(), "tcp", "127.0.0.1:0")
 	if err != nil {
 		tb.Fatal(err)
 	}
-	p := &proxy{addr: addr, match: []byte(match), times: times, conns: map[net.Conn]struct{}{}}
-	p.group.Go(func() { p.accept(tb.Context(), listener) })
+	p.conns = map[net.Conn]struct{}{}
+	p.group.Go(func() { p.accept(tb, listener) })
 	tb.Cleanup(func() {
 		if err := listener.Close(); err != nil {
 			tb.Error(err)
@@ -42,28 +55,30 @@ func ProxyTimes(tb testing.TB, addr, match string, times int) (proxyAddr string,
 		p.closeAll()
 		p.group.Wait()
 	})
-	return listener.Addr().String(), func() int { return int(p.lost.Load()) }
+	return listener.Addr().String()
 }
 
 type proxy struct {
-	addr  string
-	match []byte
-	times int
-	lost  atomic.Int32
-	group sync.WaitGroup
-	mu    sync.Mutex
-	done  bool
-	conns map[net.Conn]struct{}
+	prepare func(net.Conn) error
+	addr    string
+	match   []byte
+	times   int
+	lost    atomic.Int32
+	group   sync.WaitGroup
+	mu      sync.Mutex
+	done    bool
+	conns   map[net.Conn]struct{}
 }
 
-func (p *proxy) accept(ctx context.Context, listener net.Listener) {
+func (p *proxy) accept(tb testing.TB, listener net.Listener) {
+	tb.Helper()
 	var dialer net.Dialer
 	for {
 		client, err := listener.Accept()
 		if err != nil {
 			return
 		}
-		server, err := dialer.DialContext(ctx, "tcp", p.addr)
+		server, err := dialer.DialContext(tb.Context(), "tcp", p.addr)
 		if err != nil {
 			drop(client)
 			continue
@@ -71,9 +86,27 @@ func (p *proxy) accept(ctx context.Context, listener net.Listener) {
 		if !p.track(client, server) {
 			return
 		}
+		if p.prepare != nil {
+			if err := p.prepare(server); err != nil {
+				tb.Errorf("prepare upstream connection: %v", err)
+				drop(client, server)
+				continue
+			}
+			p.group.Go(func() { relay(client, server) })
+			p.group.Go(func() { relay(server, client) })
+			continue
+		}
 		var cut atomic.Bool
 		p.group.Go(func() { p.requests(client, server, &cut) })
 		p.group.Go(func() { p.replies(client, server, &cut) })
+	}
+}
+
+func relay(dst, src net.Conn) {
+	// Either side can disconnect, including when the test closes the proxy.
+	defer drop(dst, src)
+	if _, err := io.Copy(dst, src); err != nil {
+		return
 	}
 }
 

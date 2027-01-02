@@ -312,6 +312,7 @@ class StrictFirestoreDocument:
             supported_field_paths = [field for field in field_paths if field != 'recording']
             if supported_field_paths not in (
                 ['paywall_tests'],
+                ['record_wal_handoff_present'],
                 [field for field in _RECORDING_DISCLOSURE if field != 'recording'],
                 [field for field in _GENERATION_DISCLOSURE if field != 'recording'],
                 *_VISIBILITY_MASKS,

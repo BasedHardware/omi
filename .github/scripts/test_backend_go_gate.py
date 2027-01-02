@@ -21,12 +21,15 @@ DOC = yaml.load(WORKFLOW.read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
 GATE = DOC["jobs"]["gate"]
 
 
-def run_gate(scope_result, go_changed, check_result):
+def run_gate(scope_result, go_changed, check_result, event="pull_request", images="", images_result="skipped"):
     env = {
         "PATH": os.environ["PATH"],
         "SCOPE_RESULT": scope_result,
         "GO_CHANGED": go_changed,
         "CHECK_RESULT": check_result,
+        "GITHUB_EVENT_NAME": event,
+        "IMAGES": images,
+        "IMAGES_RESULT": images_result,
     }
     return subprocess.run(
         ["bash", "-c", GATE["steps"][0]["run"]], env=env, capture_output=True, text=True, check=False
@@ -62,6 +65,22 @@ class GateVerdict(unittest.TestCase):
                     result = run_gate(scope_result, "false", check_result)
                     self.assertEqual(result.returncode, 1)
                     self.assertIn("Go scope is unknown", result.stdout)
+
+    def test_a_merge_group_needs_its_planned_image_builds(self):
+        plan = '["backend-go/Dockerfile.apid"]'
+        for images, images_result, code in (
+            (plan, "success", 0),
+            ("[]", "skipped", 0),
+            (plan, "failure", 1),
+            (plan, "cancelled", 1),
+            (plan, "skipped", 1),
+            ("", "skipped", 1),  # the scope wrote no plan
+        ):
+            with self.subTest(images=images, images_result=images_result):
+                result = run_gate("success", "true", "success", "merge_group", images, images_result)
+                self.assertEqual(result.returncode, code)
+        # A root .dockerignore change is outside Go scope and still builds images.
+        self.assertEqual(run_gate("success", "false", "skipped", "merge_group", plan, "failure").returncode, 1)
 
 
 class NightlyRunsMakeCheck(unittest.TestCase):
@@ -164,7 +183,7 @@ class GateReportsEverywhere(unittest.TestCase):
 
     def test_the_gate_is_a_literal_named_job_over_scope_and_check(self):
         self.assertEqual("Backend Go gate", GATE["name"])
-        self.assertEqual(["port-task-tests", "check"], GATE["needs"])
+        self.assertEqual(["port-task-tests", "check", "images"], GATE["needs"])
         condition = GATE["if"]
         # It must run after a failed or skipped need, and after a cancelled merge group.
         self.assertIn("always()", condition)

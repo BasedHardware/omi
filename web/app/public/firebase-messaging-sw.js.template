@@ -17,30 +17,38 @@ firebase.initializeApp({
   appId: '__FIREBASE_APP_ID__',
 });
 
-const messaging = firebase.messaging();
+// The two listeners below must be registered before firebase.messaging(), whose own
+// listeners would otherwise run first.
 
-// Handle background messages
-messaging.onBackgroundMessage((payload) => {
-  const notificationTitle = payload.notification?.title || payload.data?.title || 'Omi';
-  const notificationOptions = {
-    body: payload.notification?.body || payload.data?.body || '',
-    icon: payload.notification?.icon || '/logo.png',
-    badge: '/logo.png',
-    tag: payload.data?.notification_id || Date.now().toString(),
-    data: payload.data || {},
-    // Keep notification visible for action items
-    requireInteraction: payload.data?.notification_type === 'action_item_reminder',
-  };
+// Phone-only messages. The SDK shows any push that has a `notification`, and the backend
+// attaches an icon-only one to these, so they have to be stopped before it sees them.
+const PHONE_ONLY_TYPES = [
+  'action_item_delete',
+  'action_item_batch_delete',
+  'action_item_update',
+];
 
-  self.registration.showNotification(notificationTitle, notificationOptions);
+self.addEventListener('push', (event) => {
+  const payload = event.data?.json();
+  const body = payload?.notification?.body || payload?.data?.body;
+  if (!body && PHONE_ONLY_TYPES.includes(payload?.data?.type)) {
+    event.stopImmediatePropagation();
+  }
 });
 
 // Handle notification clicks for deep linking
 self.addEventListener('notificationclick', (event) => {
-  event.notification.close();
-
   const data = event.notification.data || {};
-  const navigateTo = data.navigate_to;
+  const navigateTo =
+    data.navigate_to || data.FCM_MSG?.data?.navigate_to || data.data?.navigate_to;
+
+  // A notification the SDK showed, without an in-app path, is left to the SDK.
+  if (data.FCM_MSG) {
+    if (!navigateTo?.startsWith('/')) return;
+    event.stopImmediatePropagation();
+  }
+
+  event.notification.close();
 
   // Determine target URL based on notification data
   let targetUrl = self.location.origin;
@@ -95,6 +103,31 @@ self.addEventListener('notificationclick', (event) => {
       return clients.openWindow(targetUrl);
     })
   );
+});
+
+const messaging = firebase.messaging();
+
+// Handle background messages
+messaging.onBackgroundMessage((payload) => {
+  const notificationTitle = payload.notification?.title || payload.data?.title || 'Omi';
+  const notificationOptions = {
+    body:
+      payload.notification?.body ||
+      payload.data?.body ||
+      payload.data?.text ||
+      payload.data?.description ||
+      '',
+    icon: payload.notification?.icon || '/logo.png',
+    badge: '/logo.png',
+    tag: payload.data?.notification_id || Date.now().toString(),
+    data: payload.data || {},
+    // Keep notification visible for action items
+    requireInteraction:
+      payload.data?.notification_type === 'action_item_reminder' ||
+      payload.data?.type === 'action_item_reminder',
+  };
+
+  self.registration.showNotification(notificationTitle, notificationOptions);
 });
 
 // Handle service worker installation

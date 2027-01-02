@@ -368,6 +368,9 @@ LIFECYCLE_SOURCE_REGRESSION_TESTS = {
     # Area and workflow mappings already cover these sources, so their import
     # dependents are not consulted. Keep these queue regressions additive.
     'backend/utils/batch_pipeline/pump.py': ('tests/unit/test_batch_read_origin_thread_hops.py',),
+    # The plan-catalog area mapping keeps this path off the import graph, which would select this test through
+    # testing/replay_harness/stages/privacy_cache.py and database/privacy_check_metrics.py.
+    'backend/config/plan_catalog.py': ('tests/unit/test_replay_harness_privacy.py',),
     'backend/utils/conversations/search.py': ('tests/unit/test_paid_user_conversation_unlock_recovery.py',),
     'backend/utils/batch_pipeline/scheduler.py': ('tests/unit/test_batch_pipeline_scheduler.py',),
     'backend/utils/fair_use.py': ('tests/unit/test_lifecycle_ladder_properties.py',),
