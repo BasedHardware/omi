@@ -3969,6 +3969,59 @@ final class WalRefusalRecoveryDaily extends RegisteredEvent {
   Map<String, Object> get properties => {"recovered_count": recoveredCount, "recording_wait_count": recordingWaitCount, "wait_under_10m_count": waitUnder10mCount, "wait_10_60m_count": wait10To60mCount, "wait_1_6h_count": wait1To6hCount, "wait_6_24h_count": wait6To24hCount, "wait_1_3d_count": wait1To3dCount, "wait_over_3d_count": waitOver3dCount, if (longestWaitMinutes != null) "longest_wait_minutes": longestWaitMinutes!, "still_waiting_count": stillWaitingCount, if (oldestWaitingHours != null) "oldest_waiting_hours": oldestWaitingHours!};
 }
 
+enum WalCustodyShadowDailyTopMismatchFrom {
+  capturing("capturing"),
+  queued("queued"),
+  sending("sending"),
+  serverProcessing("server_processing"),
+  waitingServer("waiting_server"),
+  needsUser("needs_user"),
+  phoneOnly("phone_only"),
+  settledUnproved("settled_unproved"),
+  serverConfirmed("server_confirmed"),
+  reclaimed("reclaimed"),
+  lost("lost");
+  const WalCustodyShadowDailyTopMismatchFrom(this.wireName);
+  final String wireName;
+}
+
+enum WalCustodyShadowDailyTopMismatchTo {
+  capturing("capturing"),
+  queued("queued"),
+  sending("sending"),
+  serverProcessing("server_processing"),
+  waitingServer("waiting_server"),
+  needsUser("needs_user"),
+  phoneOnly("phone_only"),
+  settledUnproved("settled_unproved"),
+  serverConfirmed("server_confirmed"),
+  reclaimed("reclaimed"),
+  lost("lost");
+  const WalCustodyShadowDailyTopMismatchTo(this.wireName);
+  final String wireName;
+}
+
+final class WalCustodyShadowDaily extends RegisteredEvent {
+  const WalCustodyShadowDaily({required this.checkedCount, required this.mismatchCount, required this.unsafeReleaseCount, required this.unprojectedRows, this.topMismatchFrom, this.topMismatchTo, required this.legacyPhoneBacklogMinutes, required this.phoneBacklogMinutes, required this.serverProcessingMinutes, required this.waitingServerMinutes, required this.needsUserMinutes, required this.phoneOnlyMinutes, this.pendantUnreadRecords});
+  final int checkedCount;
+  final int mismatchCount;
+  final int unsafeReleaseCount;
+  final int unprojectedRows;
+  final WalCustodyShadowDailyTopMismatchFrom? topMismatchFrom;
+  final WalCustodyShadowDailyTopMismatchTo? topMismatchTo;
+  final int legacyPhoneBacklogMinutes;
+  final int phoneBacklogMinutes;
+  final int serverProcessingMinutes;
+  final int waitingServerMinutes;
+  final int needsUserMinutes;
+  final int phoneOnlyMinutes;
+  final int? pendantUnreadRecords;
+  @override
+  String get wireName => "WAL Custody Shadow Daily";
+  @override
+  Map<String, Object> get properties => {"checked_count": checkedCount, "mismatch_count": mismatchCount, "unsafe_release_count": unsafeReleaseCount, "unprojected_rows": unprojectedRows, if (topMismatchFrom != null) "top_mismatch_from": topMismatchFrom!.wireName, if (topMismatchTo != null) "top_mismatch_to": topMismatchTo!.wireName, "legacy_phone_backlog_minutes": legacyPhoneBacklogMinutes, "phone_backlog_minutes": phoneBacklogMinutes, "server_processing_minutes": serverProcessingMinutes, "waiting_server_minutes": waitingServerMinutes, "needs_user_minutes": needsUserMinutes, "phone_only_minutes": phoneOnlyMinutes, if (pendantUnreadRecords != null) "pendant_unread_records": pendantUnreadRecords!};
+}
+
 final class WalReconcilePollSummary extends RegisteredEvent {
   const WalReconcilePollSummary({required this.backlogJobs, required this.polledJobs, required this.transientJobs, required this.throttledJobs, required this.missingConfirmationJobs, required this.locallyDeferredJobs});
   final int backlogJobs;

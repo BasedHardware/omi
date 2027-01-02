@@ -5815,6 +5815,101 @@
       "correlation": null
     },
     {
+      "id": "walCustodyShadowDaily",
+      "wire_name": "WAL Custody Shadow Daily",
+      "status": "active",
+      "replaced_by": null,
+      "phase": "point",
+      "intent": null,
+      "properties": {
+        "checkedCount": {
+          "type": "int",
+          "wire_name": "checked_count"
+        },
+        "mismatchCount": {
+          "type": "int",
+          "wire_name": "mismatch_count"
+        },
+        "unsafeReleaseCount": {
+          "type": "int",
+          "wire_name": "unsafe_release_count"
+        },
+        "unprojectedRows": {
+          "type": "int",
+          "wire_name": "unprojected_rows"
+        },
+        "topMismatchFrom": {
+          "type": "enum",
+          "wire_name": "top_mismatch_from",
+          "values": [
+            "capturing",
+            "queued",
+            "sending",
+            "server_processing",
+            "waiting_server",
+            "needs_user",
+            "phone_only",
+            "settled_unproved",
+            "server_confirmed",
+            "reclaimed",
+            "lost"
+          ],
+          "optional": true
+        },
+        "topMismatchTo": {
+          "type": "enum",
+          "wire_name": "top_mismatch_to",
+          "values": [
+            "capturing",
+            "queued",
+            "sending",
+            "server_processing",
+            "waiting_server",
+            "needs_user",
+            "phone_only",
+            "settled_unproved",
+            "server_confirmed",
+            "reclaimed",
+            "lost"
+          ],
+          "optional": true
+        },
+        "legacyPhoneBacklogMinutes": {
+          "type": "int",
+          "wire_name": "legacy_phone_backlog_minutes"
+        },
+        "phoneBacklogMinutes": {
+          "type": "int",
+          "wire_name": "phone_backlog_minutes"
+        },
+        "serverProcessingMinutes": {
+          "type": "int",
+          "wire_name": "server_processing_minutes"
+        },
+        "waitingServerMinutes": {
+          "type": "int",
+          "wire_name": "waiting_server_minutes"
+        },
+        "needsUserMinutes": {
+          "type": "int",
+          "wire_name": "needs_user_minutes"
+        },
+        "phoneOnlyMinutes": {
+          "type": "int",
+          "wire_name": "phone_only_minutes"
+        },
+        "pendantUnreadRecords": {
+          "type": "int",
+          "wire_name": "pendant_unread_records",
+          "optional": true
+        }
+      },
+      "consumers": [
+        "wal-custody-shadow"
+      ],
+      "correlation": null
+    },
+    {
       "id": "walReconcilePollSummary",
       "wire_name": "WAL Reconcile Poll Summary",
       "status": "active",

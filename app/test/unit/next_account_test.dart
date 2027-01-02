@@ -9,6 +9,7 @@ import 'package:omi/backend/preferences.dart';
 import 'package:omi/pages/settings/sign_out.dart';
 import 'package:omi/services/experiments/pendant_absence.dart';
 import 'package:omi/services/notifications/fcm_token_registration.dart' show fcmRegistrationOrderKey;
+import 'package:omi/services/wals/custody_shadow.dart';
 import 'package:omi/services/wals/deleted_account_uids.dart';
 import 'package:omi/utils/firmware_update_hold.dart';
 import 'package:omi/utils/wal_file_manager.dart';
@@ -46,6 +47,7 @@ const _kept = <String, _Owner>{
   'localRecordingJobs': _Owner.phone,
   'localRecordingJobsCorrupt': _Owner.phone,
   fcmRegistrationOrderKey: _Owner.phone,
+  CustodyShadow.lastDayKey: _Owner.phone,
   SharedPreferencesUtil.appearanceDefaultMigrationKey: _Owner.phone,
   SharedPreferencesUtil.appearanceModeKey: _Owner.phone,
   'showShortConversations': _Owner.phone,

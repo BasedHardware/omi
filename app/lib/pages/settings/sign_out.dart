@@ -13,6 +13,7 @@ import 'package:omi/providers/auth_provider.dart';
 import 'package:omi/utils/firmware_update_hold.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 import 'package:omi/utils/other/temp.dart';
+import 'package:omi/services/wals/custody_shadow.dart';
 import 'package:omi/services/wals/deleted_account_uids.dart';
 import 'package:omi/utils/wal_file_manager.dart';
 
@@ -48,6 +49,7 @@ const Set<String> kPreferencesKeptOnSignOut = {
   'localRecordingJobsCorrupt',
   // Display and phone behaviour
   fcmRegistrationOrderKey,
+  CustodyShadow.lastDayKey, // Daily limit per phone, without an owner or counts.
   SharedPreferencesUtil.appearanceDefaultMigrationKey,
   SharedPreferencesUtil.appearanceModeKey,
   'showShortConversations',

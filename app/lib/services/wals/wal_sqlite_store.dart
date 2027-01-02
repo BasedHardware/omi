@@ -17,6 +17,9 @@ import 'package:collection/collection.dart';
 import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:sqlite3/sqlite3.dart';
 
+import 'package:omi/services/wals/audio_backlog.dart';
+import 'package:omi/services/wals/custody_legacy_projection.dart';
+import 'package:omi/services/wals/custody_state_machine.dart';
 import 'package:omi/services/wals/wal.dart';
 
 part 'held_replay_worker.dart';
@@ -51,6 +54,26 @@ class WalSqliteNotAuthoritative implements Exception {
   String toString() => 'WalSqliteNotAuthoritative';
 }
 
+/// The file was written by a newer app whose schema this build does not know. Nothing was written to
+/// it. Callers see an unreadable store, never an empty one.
+class WalSqliteNewerSchema implements Exception {
+  WalSqliteNewerSchema(this.found);
+  final String found;
+  @override
+  String toString() => 'WalSqliteNewerSchema($found)';
+}
+
+/// What one shadow pass found (SCA-9544): counts only, never a recording.
+typedef CustodyShadowReport = ({
+  int remaining,
+  int checked,
+  int mismatched,
+  int unsafeReleases,
+  Map<String, int> pairs,
+  int legacyPhoneSeconds,
+  AudioBacklog backlog,
+});
+
 /// One row change. [original] is the payload this writer last committed or
 /// loaded for the row (null for a row this writer believes is new).
 typedef WalSqliteChange = ({Map<String, dynamic> row, Map<String, dynamic>? original});
@@ -71,7 +94,10 @@ class WalSqliteStore {
   @visibleForTesting
   static int opensForTesting = 0;
 
-  static const schemaVersion = 1;
+  /// v2 (SCA-9544) only adds nullable columns, indexes and a table, so a v1 build still opens, reads
+  /// and writes the file: its `INSERT OR REPLACE` leaves the new columns null, and
+  /// [custodyShadowPass] fills them in again.
+  static const schemaVersion = 2;
   static const fileName = 'wal_index.sqlite';
   static const _authorityKey = 'migrated_from_json';
   static const _generationKey = 'generation';
@@ -88,10 +114,14 @@ class WalSqliteStore {
   /// [create] false fails instead of creating an empty store: a writer must
   /// never commit into a store nobody imported.
   static WalSqliteStore open(String path, {bool create = true}) {
+    // A writable connection can checkpoint a newer build's WAL even on close after rejection.
+    // omi-perf-allow: sync-file-io -- runs on the wal_sqlite worker isolate.
+    if (File(path).existsSync()) openReader(path).dispose();
     final db = sqlite3.open(path, mode: create ? OpenMode.readWriteCreate : OpenMode.readWrite);
     try {
       // First: every later statement, even switching to WAL, waits for another engine's transaction.
       db.execute('PRAGMA busy_timeout=5000');
+      _checkSchema(db);
       db.execute('PRAGMA journal_mode=WAL');
       db.execute('PRAGMA synchronous=FULL');
       db.execute('PRAGMA foreign_keys=ON');
@@ -133,13 +163,78 @@ class WalSqliteStore {
         payload_json TEXT NOT NULL,
         updated_at INTEGER NOT NULL)''');
       db.execute('CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY NOT NULL, value TEXT NOT NULL)');
-      db.execute("INSERT OR IGNORE INTO meta(key, value) VALUES('schema_version', '$schemaVersion')");
+      db.execute("INSERT OR IGNORE INTO meta(key, value) VALUES('schema_version', '1')");
+      _upgrade(db);
     } catch (_) {
       db.dispose();
       rethrow;
     }
     return WalSqliteStore._(db);
   }
+
+  static String? _storedVersion(Database db) {
+    if (db.select("SELECT 1 FROM sqlite_master WHERE type='table' AND name='meta'").isEmpty) return null;
+    final rows = db.select("SELECT value FROM meta WHERE key='schema_version'");
+    return rows.isEmpty ? null : rows.single['value'] as String;
+  }
+
+  /// Runs before any statement that can write, `journal_mode` included.
+  static void _checkSchema(Database db) {
+    final found = _storedVersion(db);
+    if (found == '1' || found == '$schemaVersion') return;
+    if (found == null && db.select('SELECT 1 FROM sqlite_master LIMIT 1').isEmpty) return;
+    throw WalSqliteNewerSchema(found ?? 'missing');
+  }
+
+  /// v1 to v2 in one transaction: a crash leaves v1 whole and the next open starts again. No row is
+  /// read or rewritten here, so a long history never holds the write lock.
+  static void _upgrade(Database db) {
+    if (_storedVersion(db) != '1') return;
+    db.execute('BEGIN IMMEDIATE');
+    try {
+      // Another engine may have upgraded while this one waited for the lock.
+      if (_storedVersion(db) == '1') {
+        for (final column in const [
+          'id INTEGER',
+          'custody_state TEXT',
+          'custody_reason TEXT',
+          'route TEXT',
+          'next_attempt_at INTEGER',
+          'attempts INTEGER',
+          'lease_owner TEXT',
+          'lease_until INTEGER',
+          'job_id TEXT',
+          'proof_digest TEXT',
+        ]) {
+          db.execute('ALTER TABLE wals ADD COLUMN $column');
+        }
+        db.execute('CREATE UNIQUE INDEX wals_id ON wals(id) WHERE id IS NOT NULL');
+        // The same identity `row_key` already enforces. An empty path is keyed by device, so it is left
+        // out: a v1 build's INSERT OR REPLACE would otherwise delete another recording's row.
+        db.execute('CREATE UNIQUE INDEX wals_owner_file ON wals(owner_uid, file_path) '
+            "WHERE file_path IS NOT NULL AND file_path<>''");
+        db.execute('CREATE INDEX wals_custody ON wals(owner_uid, custody_state, seconds)');
+        db.execute('CREATE INDEX wals_custody_pending ON wals(row_key) WHERE custody_state IS NULL');
+        db.execute('''CREATE TABLE pendant_ranges(
+          device TEXT NOT NULL,
+          ring_id INTEGER NOT NULL,
+          seq_start INTEGER NOT NULL,
+          seq_end INTEGER NOT NULL,
+          proof TEXT,
+          observed_at INTEGER NOT NULL,
+          PRIMARY KEY(device, ring_id, seq_start)) WITHOUT ROWID''');
+        db.execute("UPDATE meta SET value='$schemaVersion' WHERE key='schema_version'");
+        beforeUpgradeCommitForTesting?.call();
+      }
+      db.execute('COMMIT');
+    } catch (_) {
+      if (!db.autocommit) db.execute('ROLLBACK');
+      rethrow;
+    }
+  }
+
+  @visibleForTesting
+  static void Function()? beforeUpgradeCommitForTesting;
 
   /// A read-only connection for the cold-history reader worker: it waits for
   /// another engine's lock like a writer would, but never runs schema setup or
@@ -148,6 +243,7 @@ class WalSqliteStore {
     final db = sqlite3.open(path, mode: OpenMode.readOnly);
     try {
       db.execute('PRAGMA busy_timeout=5000');
+      _checkSchema(db);
     } catch (_) {
       db.dispose();
       rethrow;
@@ -260,9 +356,10 @@ class WalSqliteStore {
       if (requireAuthority && !authoritative) throw WalSqliteNotAuthoritative();
       final direct = !rebased && expectedGeneration != null && expectedGeneration == generation;
       final select = _db.prepare('SELECT payload_json FROM wals WHERE row_key=?');
-      final selectSeq = _db.prepare('SELECT seq FROM wals WHERE row_key=?');
+      final selectKept = _db.prepare(_keptSql);
       final upsert = _db.prepare(_upsertSql);
       final delete = _db.prepare('DELETE FROM wals WHERE row_key=?');
+      final shadow = _CustodyShadow(this, now);
       final upserted = <String, Map<String, dynamic>>{};
       final removed = <String>[];
       var nextSeq = _nextSeq();
@@ -272,10 +369,7 @@ class WalSqliteStore {
           return rows.isEmpty ? null : jsonDecode(rows.single['payload_json'] as String) as Map<String, dynamic>;
         }
 
-        int? seqOf(String key) {
-          final rows = selectSeq.select([key]);
-          return rows.isEmpty ? null : rows.single['seq'] as int;
-        }
+        Row? keptOf(String key) => selectKept.select([key]).firstOrNull;
 
         void drop(String key) {
           delete.execute([key]);
@@ -299,7 +393,7 @@ class WalSqliteStore {
           final after = change.row;
           final original = change.original;
           Map<String, dynamic> next = after;
-          int? seq;
+          Row? kept;
           if (original != null) {
             final oldKey = rowKey(original);
             if (!direct) {
@@ -310,7 +404,7 @@ class WalSqliteStore {
             final key = rowKey(next);
             if (key != oldKey) {
               if (!direct && stored(key) != null) throw WalSqliteConflict(key);
-              seq = seqOf(oldKey); // a moved identity keeps its place
+              kept = keptOf(oldKey); // a moved identity keeps its place, id and custody
               drop(oldKey);
             }
           } else if (!direct) {
@@ -319,14 +413,16 @@ class WalSqliteStore {
           }
           final key = rowKey(next);
           final payload = jsonEncode(next);
-          seq ??= seqOf(key) ?? nextSeq++;
-          upsert.execute(_columns(key, next, payload, now, seq));
+          kept ??= keptOf(key);
+          final seq = kept?['seq'] as int? ?? nextSeq++;
+          upsert.execute([..._columns(key, next, payload, now, seq), ...shadow.columns(kept, original, next)]);
           removed.remove(key);
           upserted[key] = next;
         }
+        shadow.save();
       } finally {
         select.dispose();
-        selectSeq.dispose();
+        selectKept.dispose();
         upsert.dispose();
         delete.dispose();
       }
@@ -356,10 +452,27 @@ class WalSqliteStore {
     return merged;
   }
 
-  static const _upsertSql = '''INSERT OR REPLACE INTO wals(row_key, wal_id, status, storage, owner_uid,
+  static const _upsertSql = '''INSERT INTO wals(row_key, wal_id, status, storage, owner_uid,
       file_path, timer_start, seconds, synced_at, hold_for_user, audio_evidence, sync_job_id, conversation_id,
-      capture_root, storage_total_bytes, resident, updated_at, seq, payload_json)
-      VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)''';
+      capture_root, storage_total_bytes, resident, updated_at, seq, payload_json,
+      id, custody_state, custody_reason, route, next_attempt_at, attempts, lease_owner, lease_until, job_id,
+      proof_digest)
+      VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+      ON CONFLICT(row_key) DO UPDATE SET wal_id=excluded.wal_id, status=excluded.status, storage=excluded.storage,
+      owner_uid=excluded.owner_uid, file_path=excluded.file_path, timer_start=excluded.timer_start,
+      seconds=excluded.seconds, synced_at=excluded.synced_at, hold_for_user=excluded.hold_for_user,
+      audio_evidence=excluded.audio_evidence, sync_job_id=excluded.sync_job_id,
+      conversation_id=excluded.conversation_id, capture_root=excluded.capture_root,
+      storage_total_bytes=excluded.storage_total_bytes, resident=excluded.resident, updated_at=excluded.updated_at,
+      seq=excluded.seq, payload_json=excluded.payload_json, id=excluded.id, custody_state=excluded.custody_state,
+      custody_reason=excluded.custody_reason, route=excluded.route, next_attempt_at=excluded.next_attempt_at,
+      attempts=excluded.attempts, lease_owner=excluded.lease_owner, lease_until=excluded.lease_until,
+      job_id=excluded.job_id, proof_digest=excluded.proof_digest''';
+
+  /// What survives a rewrite of a row: its place, its id and its shadow custody.
+  static const _keptSql = 'SELECT seq, id, $_custodyColumns FROM wals WHERE row_key=?';
+  static const _custodyColumns = 'custody_state, custody_reason, route, next_attempt_at, attempts, lease_owner, '
+      'lease_until, job_id, proof_digest';
 
   int _nextSeq() => (_db.select('SELECT MAX(seq) m FROM wals').single['m'] as int? ?? 0) + 1;
 
@@ -368,8 +481,7 @@ class WalSqliteStore {
     final now = nowMs ?? DateTime.now().millisecondsSinceEpoch;
     return transaction(() {
       if (requireAuthority && !authoritative) throw WalSqliteNotAuthoritative();
-      _db.execute('DELETE FROM wals');
-      _insertAll(rows, now);
+      _replaceRows('DELETE FROM wals', const [], rows, now);
       return _bumpGeneration();
     });
   }
@@ -380,20 +492,31 @@ class WalSqliteStore {
     final now = nowMs ?? DateTime.now().millisecondsSinceEpoch;
     return transaction(() {
       if (requireAuthority && !authoritative) throw WalSqliteNotAuthoritative();
-      _db.execute('DELETE FROM wals WHERE resident=1 OR timer_start >= ?', [coldBefore]);
-      _insertAll(rows, now);
+      _replaceRows('DELETE FROM wals WHERE resident=1 OR timer_start >= ?', [coldBefore], rows, now);
       return _bumpGeneration();
     });
   }
 
-  void _insertAll(Iterable<Map<String, dynamic>> rows, int now) {
-    final insert = _db.prepare(_upsertSql);
+  /// Runs [delete], then inserts [rows] in order. A row that was stored before keeps its id and custody.
+  void _replaceRows(String delete, List<Object?> args, Iterable<Map<String, dynamic>> rows, int now) {
+    final select = _db.prepare(_keptSql), insert = _db.prepare(_upsertSql);
+    final shadow = _CustodyShadow(this, now);
     try {
+      final keyed = [for (final row in rows) (rowKey(row), row)];
+      final kept = {
+        for (final (key, _) in keyed) key: select.select([key]).firstOrNull
+      };
+      _db.execute(delete, args);
       var seq = _nextSeq();
-      for (final row in rows) {
-        insert.execute(_columns(rowKey(row), row, jsonEncode(row), now, seq++));
+      for (final (key, row) in keyed) {
+        insert.execute([
+          ..._columns(key, row, jsonEncode(row), now, seq++),
+          ...shadow.columns(kept[key], null, row),
+        ]);
       }
+      shadow.save();
     } finally {
+      select.dispose();
       insert.dispose();
     }
   }
@@ -431,8 +554,7 @@ class WalSqliteStore {
     final expected = {for (final row in rows) rowKey(row)}.length;
     transaction(() {
       if (authoritative) return;
-      _db.execute('DELETE FROM wals');
-      _insertAll(rows, now);
+      _replaceRows('DELETE FROM wals', const [], rows, now);
       final count = _db.select('SELECT COUNT(*) n FROM wals').single['n'] as int;
       if (count != expected) throw StateError('WAL index migration count mismatch: $count != $expected');
       _setMeta(_authorityKey, '1');
@@ -455,6 +577,7 @@ class WalSqliteStore {
       if (!authoritative) return false;
       write(allRows(), allCustodyCheckpoints());
       _db.execute('DELETE FROM pendant_custody_checkpoints');
+      _db.execute('DELETE FROM pendant_ranges');
       _setMeta(_authorityKey, '0');
       _setMeta('relinquished_at_ms', '${nowMs ?? DateTime.now().millisecondsSinceEpoch}');
       _bumpGeneration();
@@ -673,9 +796,10 @@ class WalSqliteStore {
     return transaction(() {
       if (!authoritative) throw WalSqliteNotAuthoritative();
       final rows = coldBefore == null
-          ? _db.select('SELECT row_key, seq, payload_json FROM wals WHERE owner_uid IS NULL')
+          ? _db.select('SELECT row_key, seq, id, $_custodyColumns, payload_json FROM wals WHERE owner_uid IS NULL')
           : _db.select(
-              'SELECT row_key, seq, payload_json FROM wals WHERE resident=0 AND timer_start < ? AND owner_uid IS NULL',
+              'SELECT row_key, seq, id, $_custodyColumns, payload_json FROM wals '
+              'WHERE resident=0 AND timer_start < ? AND owner_uid IS NULL',
               [coldBefore]);
       final taken = _db.prepare('SELECT 1 FROM wals WHERE row_key=?');
       final delete = _db.prepare('DELETE FROM wals WHERE row_key=?');
@@ -693,7 +817,11 @@ class WalSqliteStore {
           delete.execute([key]);
           stamped++;
           if (taken.select([next]).isNotEmpty) continue;
-          upsert.execute(_columns(next, payload, jsonEncode(payload), now, row['seq'] as int));
+          upsert.execute([
+            ..._columns(next, payload, jsonEncode(payload), now, row['seq'] as int),
+            row['id'],
+            for (final column in _custodyColumns.split(', ')) row[column],
+          ]);
         }
       } finally {
         taken.dispose();
@@ -824,15 +952,47 @@ class WalSqliteStore {
 
   // Pendant ring custody checkpoints, one row per device, replacing the
   // per-device JSON files rewritten through a temp file on every save.
-  void putCustodyCheckpoint(String deviceId, int version, Map<String, dynamic> payload, {int? nowMs}) => _db.execute(
-      'INSERT OR REPLACE INTO pendant_custody_checkpoints(device_id, version, payload_json, updated_at) VALUES(?,?,?,?)',
-      [deviceId, version, jsonEncode(payload), nowMs ?? DateTime.now().millisecondsSinceEpoch]);
+  void putCustodyCheckpoint(String deviceId, int version, Map<String, dynamic> payload, {int? nowMs}) {
+    final now = nowMs ?? DateTime.now().millisecondsSinceEpoch;
+    _db.execute(
+        'INSERT OR REPLACE INTO pendant_custody_checkpoints(device_id, version, payload_json, updated_at) '
+        'VALUES(?,?,?,?)',
+        [deviceId, version, jsonEncode(payload), now]);
+    if (custodyShadowOn) _putPendantRanges(deviceId, pendantRangesFromCheckpoint(payload, now: now ~/ 1000));
+  }
+
+  void _putPendantRanges(String device, List<PendantRange> ranges) {
+    _db.execute('DELETE FROM pendant_ranges WHERE device=?', [device]);
+    for (final r in ranges) {
+      _db.execute(
+          'INSERT INTO pendant_ranges(device, ring_id, seq_start, seq_end, proof, observed_at) VALUES(?,?,?,?,?,?)',
+          [device, r.ringId, r.seqStart, r.seqEnd, r.proof, r.observedAt]);
+    }
+  }
+
+  List<PendantRange> pendantRanges() => [
+        for (final r in _db.select('SELECT * FROM pendant_ranges ORDER BY device, ring_id, seq_start'))
+          (
+            device: r['device'] as String,
+            ringId: r['ring_id'] as int,
+            seqStart: r['seq_start'] as int,
+            seqEnd: r['seq_end'] as int,
+            proof: r['proof'] as String?,
+            observedAt: r['observed_at'] as int,
+          ),
+      ];
 
   /// Imports a checkpoint read from the JSON file unless a newer row exists.
-  void importCustodyCheckpoint(String deviceId, int version, Map<String, dynamic> payload, {int? nowMs}) => _db.execute(
-      'INSERT OR IGNORE INTO pendant_custody_checkpoints(device_id, version, payload_json, updated_at) '
-      'VALUES(?,?,?,?)',
-      [deviceId, version, jsonEncode(payload), nowMs ?? DateTime.now().millisecondsSinceEpoch]);
+  void importCustodyCheckpoint(String deviceId, int version, Map<String, dynamic> payload, {int? nowMs}) {
+    final now = nowMs ?? DateTime.now().millisecondsSinceEpoch;
+    _db.execute(
+        'INSERT OR IGNORE INTO pendant_custody_checkpoints(device_id, version, payload_json, updated_at) '
+        'VALUES(?,?,?,?)',
+        [deviceId, version, jsonEncode(payload), now]);
+    if (_db.updatedRows != 0 && custodyShadowOn) {
+      _putPendantRanges(deviceId, pendantRangesFromCheckpoint(payload, now: now ~/ 1000));
+    }
+  }
 
   Map<String, dynamic>? custodyCheckpoint(String deviceId) {
     final rows = _db.select('SELECT payload_json FROM pendant_custody_checkpoints WHERE device_id=?', [deviceId]);
@@ -844,8 +1004,205 @@ class WalSqliteStore {
           row['device_id'] as String: jsonDecode(row['payload_json'] as String) as Map<String, dynamic>,
       };
 
-  void deleteCustodyCheckpoint(String deviceId) =>
-      _db.execute('DELETE FROM pendant_custody_checkpoints WHERE device_id=?', [deviceId]);
+  void deleteCustodyCheckpoint(String deviceId) {
+    _db.execute('DELETE FROM pendant_custody_checkpoints WHERE device_id=?', [deviceId]);
+    _db.execute('DELETE FROM pendant_ranges WHERE device=?', [deviceId]);
+  }
+
+  // Custody shadow (SCA-9544 Stage 1). Nothing outside this section reads what it stores.
+
+  static const _shadowOffKey = 'custody_shadow_off';
+  // Never read the old unscoped totals, even when only one account remains.
+  static String _shadowCountsKey(String owner) => 'custody_shadow_counts:$owner';
+  static const _nextIdKey = 'custody_next_id';
+  static const _unreadable = 'unreadable';
+
+  /// The kill switch lives in the store so that every engine and worker obeys one answer.
+  bool get custodyShadowOn => meta(_shadowOffKey) != '1';
+
+  void setCustodyShadow({required bool on}) {
+    if (on != custodyShadowOn) _setMeta(_shadowOffKey, on ? '0' : '1');
+  }
+
+  /// The stored shadow custody of one row; null when the shadow has not read it.
+  CustodyRow? custodyOf(String key) {
+    final row = _db.select(_keptSql, [key]).firstOrNull;
+    return row == null ? null : _CustodyShadow.decode(row);
+  }
+
+  int? idOf(String key) => _db.select('SELECT id FROM wals WHERE row_key=?', [key]).firstOrNull?['id'] as int?;
+
+  /// Reads at most [limit] rows the shadow has not seen: everything after the upgrade, and whatever a
+  /// v1 build or a switched-off shadow wrote since. Each pass commits alone, so a crash loses at most
+  /// one pass and never repeats or drops a row. Then reports for [owner], and with [takeCounts] starts
+  /// the counts again at zero.
+  CustodyShadowReport custodyShadowPass(
+      {required String? owner,
+      required Set<String> pairedDevices,
+      int limit = 500,
+      bool takeCounts = false,
+      int? nowMs}) {
+    final now = nowMs ?? DateTime.now().millisecondsSinceEpoch;
+    return transaction(() {
+      final shadow = _CustodyShadow(this, now);
+      if (shadow.on) {
+        final update = _db.prepare('UPDATE wals SET id=?, custody_state=?, custody_reason=?, route=?, '
+            'next_attempt_at=?, attempts=?, lease_owner=?, lease_until=?, job_id=?, proof_digest=? WHERE row_key=?');
+        try {
+          for (final row in _db.select(
+              'SELECT row_key, seq, id, $_custodyColumns, payload_json FROM wals WHERE custody_state IS NULL LIMIT ?',
+              [limit])) {
+            var columns = _CustodyShadow.unwritten;
+            try {
+              columns = shadow.columns(row, null, jsonDecode(row['payload_json'] as String) as Map<String, dynamic>);
+            } catch (_) {
+              // Falls through to unreadable.
+            }
+            // Marked, so that one bad row cannot fill every later pass; it still counts as unknown.
+            if (columns[1] == null) columns = [...columns]..[1] = _unreadable;
+            update.execute([...columns, row['row_key']]);
+          }
+        } finally {
+          update.dispose();
+        }
+        shadow.save();
+      }
+      final remaining = _db.select('SELECT COUNT(*) n FROM wals WHERE custody_state IS NULL').single['n'] as int;
+      final counts = owner == null || owner.isEmpty ? <String, int>{} : _shadowCounts(owner);
+      if (takeCounts && owner != null && counts.isNotEmpty) _setMeta(_shadowCountsKey(owner), '{}');
+      return (
+        remaining: remaining,
+        checked: counts['checked'] ?? 0,
+        mismatched: counts['mismatched'] ?? 0,
+        unsafeReleases: counts['unsafe'] ?? 0,
+        pairs: {
+          for (final entry in counts.entries)
+            if (entry.key.contains('>')) entry.key: entry.value
+        },
+        // What the legacy pages call waiting to leave the phone: not held, not for on-device use.
+        legacyPhoneSeconds: _db
+            .select(
+                "SELECT TOTAL(MAX(seconds, 0)) s FROM wals WHERE owner_uid IS ? AND resident=1 AND status='miss' "
+                "AND storage='disk' AND hold_for_user=0 AND route IS NOT 'phone'",
+                [owner])
+            .single['s']
+            .toInt(),
+        backlog: AudioBacklog.project(
+          seconds: {
+            for (final row in _db.select(
+                'SELECT custody_state, SUM(MAX(seconds, 0)) s FROM wals '
+                'WHERE owner_uid IS ? AND custody_state IS NOT NULL GROUP BY custody_state',
+                [owner]))
+              if (CustodyState.parse(row['custody_state']) case final state?) state: row['s'] as int,
+          },
+          ranges: pendantRanges(),
+          pairedDevices: pairedDevices,
+          now: now ~/ 1000,
+          unprojectedRows: remaining +
+              (_db.select('SELECT COUNT(*) n FROM wals WHERE owner_uid IS ? AND custody_state=?',
+                  [owner, _unreadable]).single['n'] as int),
+        ),
+      );
+    });
+  }
+
+  Map<String, int> _shadowCounts(String owner) {
+    try {
+      return (jsonDecode(meta(_shadowCountsKey(owner)) ?? '{}') as Map<String, dynamic>).cast<String, int>();
+    } catch (_) {
+      return {};
+    }
+  }
+}
+
+/// The shadow's share of one write transaction. It can never fail the legacy write it rides on: a row
+/// it cannot read is stored with null custody and stays pending.
+class _CustodyShadow {
+  _CustodyShadow(this._store, int nowMs)
+      : on = _store.custodyShadowOn,
+        _now = nowMs ~/ 1000;
+
+  final WalSqliteStore _store;
+  final bool on;
+  final int _now;
+  final _counts = <String, Map<String, int>>{};
+  int? _nextId;
+
+  static const unwritten = <Object?>[null, null, null, null, null, null, null, null, null, null];
+
+  static CustodyRow? decode(Row row) {
+    final state = CustodyState.parse(row['custody_state']);
+    if (state == null) return null;
+    return CustodyRow(
+      state,
+      reason: CustodyReason.parse(row['custody_reason']),
+      route: CustodyRoute.parse(row['route']) ?? CustodyRoute.cloud,
+      nextAttemptAt: row['next_attempt_at'] as int?,
+      attempts: row['attempts'] as int? ?? 0,
+      leaseOwner: row['lease_owner'] as String?,
+      leaseUntil: row['lease_until'] as int?,
+      jobId: row['job_id'] as String?,
+      proofDigest: row['proof_digest'] as String?,
+    );
+  }
+
+  /// `id` and the custody columns for a row being written. [kept] is its stored row, if any.
+  List<Object?> columns(Row? kept, Map<String, dynamic>? before, Map<String, dynamic> after) {
+    if (!on) return unwritten;
+    try {
+      final prior = kept == null ? null : decode(kept);
+      final step = shadowCustodyStep(prior, before, after, now: _now);
+      final owner = after['owner_uid'];
+      if (prior != null && owner is String && owner.isNotEmpty && (before == null || before['owner_uid'] == owner)) {
+        final counts = _counts.putIfAbsent(owner, () => {});
+        void count(String key) => counts.update(key, (n) => n + 1, ifAbsent: () => 1);
+        count('checked');
+        if (!step.agreed) {
+          count('mismatched');
+          count('${prior.state.name}>${step.row.state.name}');
+          if (step.row.state == CustodyState.reclaimed) count('unsafe');
+        }
+      }
+      final row = step.row;
+      return [
+        kept?['id'] ?? _allocate(),
+        row.state.name,
+        row.reason?.name,
+        row.route.name,
+        row.nextAttemptAt,
+        row.attempts,
+        row.leaseOwner,
+        row.leaseUntil,
+        row.jobId,
+        row.proofDigest,
+      ];
+    } catch (_) {
+      return unwritten;
+    }
+  }
+
+  // Never reuses an id, even after its row is deleted.
+  int _allocate() {
+    final next = _nextId ??
+        max(int.tryParse(_store.meta(WalSqliteStore._nextIdKey) ?? '') ?? 1,
+            (_store._db.select('SELECT MAX(id) m FROM wals WHERE id IS NOT NULL').single['m'] as int? ?? 0) + 1);
+    _nextId = next + 1;
+    return next;
+  }
+
+  /// Call once, last, inside the same transaction.
+  void save() {
+    try {
+      if (_nextId case final next?) _store._setMeta(WalSqliteStore._nextIdKey, '$next');
+      _counts.forEach((owner, counts) {
+        final total = _store._shadowCounts(owner);
+        counts.forEach((key, n) => total.update(key, (sum) => sum + n, ifAbsent: () => n));
+        _store._setMeta(WalSqliteStore._shadowCountsKey(owner), jsonEncode(total));
+      });
+    } catch (_) {
+      // Lost counts. If SQLite itself gave up on the transaction, its COMMIT still fails.
+    }
+  }
 }
 
 /// Convenience for callers holding live rows.

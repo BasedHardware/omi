@@ -647,12 +647,6 @@ class PendantRingCustody with RingCustodyProgress {
     final _DeviceCustody state;
     if (existing != null && existing.epoch == epoch && identical(existing.sessionToken, token)) {
       state = existing;
-      state.marks.clear();
-      state.liveAnchorSeq = null;
-      state.releasedLiveRanges.clear();
-      state.durableLiveChunks.clear();
-      state.evidenceBroken = false;
-      state.ordinals = LivePacketOrdinals();
     } else {
       state = _DeviceCustody(RingCustodyCheckpoint(deviceId: deviceId))
         ..epoch = epoch
@@ -679,7 +673,14 @@ class PendantRingCustody with RingCustodyProgress {
 
     if (ringId != null) {
       await _saveQueue;
-      final persisted = await _store.load(deviceId);
+      final RingCustodyCheckpoint? persisted;
+      try {
+        persisted = await _store.load(deviceId);
+      } catch (_) {
+        // Unknown authority: never continue this session with an empty checkpoint.
+        endConnection(deviceId, epoch, sessionToken: token);
+        rethrow;
+      }
       if (!_isSession(state, deviceId, epoch, token)) return;
       state.hadPersistedCheckpoint = persisted != null &&
           (persisted.ringRanges.isNotEmpty ||
@@ -1973,9 +1974,9 @@ class PendantCustodyStore {
   Future<RingCustodyCheckpoint?> load(String deviceId) {
     RingCustodyCheckpoint? result;
     final task = _ioQueue.then((_) async {
+      final dir = await _directory();
+      final file = File(_filePath(dir, deviceId)), stored = await loadPendantCheckpointFromSqlite(dir, deviceId);
       try {
-        final dir = await _directory();
-        final file = File(_filePath(dir, deviceId)), stored = await loadPendantCheckpointFromSqlite(dir, deviceId);
         Object? decoded = stored?.payload;
         if (decoded == null && await file.exists()) {
           final legacy = await readRingMetadata(
@@ -1987,8 +1988,7 @@ class PendantCustodyStore {
         }
         if (decoded is! Map<String, dynamic> || decoded['version'] != pendantCustodyFileVersion) return;
         final cp = RingCustodyCheckpoint.fromJson(decoded);
-        if (cp == null || cp.deviceId != deviceId) return;
-        result = cp;
+        if (cp?.deviceId == deviceId) result = cp;
       } catch (e) {
         Logger.debug('PendantCustodyStore: load failed for $deviceId: $e');
       }
