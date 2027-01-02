@@ -1,0 +1,33 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-mobile-ios-onboarding-connect-watch.png",
+      "platform": "mobile-ios",
+      "description": "Onboarding's Connect page with a paired Apple Watch, after Apple's sheet was closed: the Connect Apple Watch row. Rendered by a widget test.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "002-mobile-ios-onboarding-open-on-watch.png",
+      "platform": "mobile-ios",
+      "description": "After tapping the row while Omi is not open on the Watch. Rendered by a widget test.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "003-mobile-ios-onboarding-watch-microphone.png",
+      "platform": "mobile-ios",
+      "description": "The microphone page, shown before anything is connected. Rendered by a widget test.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "004-mobile-ios-onboarding-first-recording-watch.png",
+      "platform": "mobile-ios",
+      "description": "The first recording through an Apple Watch. Rendered by a widget test.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    }
+  ]
+}

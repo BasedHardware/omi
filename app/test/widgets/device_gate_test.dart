@@ -69,6 +69,8 @@ class _Pairing extends ChangeNotifier implements OnboardingProvider {
   @override
   bool isClicked = false;
   @override
+  bool get isConnectingWatch => false;
+  @override
   String? connectingToDeviceId;
 
   /// The device that is connected and in its last two seconds before it is saved.

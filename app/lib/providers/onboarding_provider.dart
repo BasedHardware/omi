@@ -973,7 +973,7 @@ class OnboardingProvider extends BaseProvider with MessageNotifierMixin implemen
     _removeScanBlockedListener = null;
     cancelActiveScan();
     _endConnectSettle();
-    ServiceManager.instance().device.unsubscribe(this);
+    if (ServiceManager.isInitialized) ServiceManager.instance().device.unsubscribe(this);
     super.dispose();
   }
 

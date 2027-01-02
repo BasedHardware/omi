@@ -36,6 +36,10 @@ const _recordLimit = Duration(seconds: 45);
 /// How long the app may take to drop a Watch that is let go.
 const _dropLimit = Duration(seconds: 10);
 
+/// How long the first sound of a Watch may take. It comes every 1.5 seconds, but the Watch asks for its own
+/// microphone the first time.
+const _soundLimit = Duration(seconds: 30);
+
 /// Why the Watch did not connect, to tell the person.
 class _NotConnected implements Exception {
   const _NotConnected(this.reason);
@@ -44,8 +48,8 @@ class _NotConnected implements Exception {
 }
 
 /// Connects the paired Watch [device]: asks for the Omi app to be installed or opened on it, then for
-/// the microphone, and calls [onConnected] once it records and the app streams it. One connect at a time;
-/// it ends when nothing of it (the setup sheet, the microphone page) is left open.
+/// the microphone, and calls [onConnected] once the app gets its sound. One connect at a time; it ends when
+/// nothing of it (the setup sheet, the microphone page) is left open.
 ///
 /// The microphone comes before the link: a linked Watch takes the place of the Omi in use, so one who backs
 /// out must not have linked it.
@@ -107,7 +111,7 @@ Future<bool> _connectWatch(BuildContext context, BtDevice device, OnboardingProv
   return true;
 }
 
-/// Links [watch] and returns once it records and [devices] streams it.
+/// Links [watch] and returns once it records, [devices] streams it and its sound arrives.
 ///
 /// [devices] takes a linked Watch over by itself, lets the Omi saved before go and streams the Watch. Doing that
 /// here first would drop the Omi in the middle of that, and the Omi's disconnect cancels it.
@@ -125,7 +129,7 @@ Future<void> _linkAndRecord(BtDevice watch, DeviceProvider devices) async {
   final changes = Listenable.merge(
     [devices, devices.captureProvider, AppleWatchFlutterBridge.recording, PhoneCallProvider.callStateListenable],
   );
-  final recorded = await _until(changes, _recordLimit, () {
+  bool recorded() {
     _requireFreeCapture(devices);
     return switch (AppleWatchFlutterBridge.recording.value) {
       WatchRecording.unknown => false,
@@ -133,8 +137,36 @@ Future<void> _linkAndRecord(BtDevice watch, DeviceProvider devices) async {
       WatchRecording.microphoneDenied => throw _NotConnected((l10n) => l10n.permissionNotGrantedYet),
       WatchRecording.failed => throw _NotConnected((l10n) => l10n.couldNotStartRecording),
     };
-  });
-  if (!recorded) throw _NotConnected((l10n) => l10n.appleWatchNotReachable);
+  }
+
+  if (!await _until(changes, _recordLimit, recorded) || !await _hears(connection, changes, recorded)) {
+    throw _NotConnected((l10n) => l10n.appleWatchNotReachable);
+  }
+}
+
+/// Whether [devices] has a Watch that does not say it records: stopped on it, or not started since the app opened.
+bool isWatchSilent(DeviceProvider devices) =>
+    devices.connectedDevice?.type == DeviceType.appleWatch &&
+    !const {WatchRecording.started, WatchRecording.running}.contains(AppleWatchFlutterBridge.recording.value);
+
+/// Whether sound of the linked [watch] arrives in the app while it is still [recorded].
+Future<bool> _hears(AppleWatchDeviceConnection watch, Listenable changes, bool Function() recorded) async {
+  // Null until its first sound; false when the Watch drops before that.
+  final heard = ValueNotifier<bool?>(null);
+  final listener = await watch.getBleAudioBytesListener(
+    onAudioBytesReceived: (bytes) {
+      if (bytes.isNotEmpty) heard.value ??= true;
+    },
+  );
+  if (listener == null) return false;
+  listener.onDone(() => heard.value ??= false);
+  try {
+    final settled = await _until(Listenable.merge([changes, heard]), _soundLimit,
+        () => heard.value == false || (recorded() && heard.value == true));
+    return settled && heard.value!;
+  } finally {
+    unawaited(listener.cancel());
+  }
 }
 
 /// The app streams no Watch while the phone records or an Omi call runs, so none is linked meanwhile.
@@ -189,8 +221,8 @@ Future<bool> _until(Listenable changes, Duration limit, bool Function() state) a
   }
 }
 
-/// "Connect Apple Watch" under Apple's accessory picker (iOS 18+), which cannot list a Watch. Draws
-/// nothing unless a Watch is paired with this iPhone.
+/// "Connect Apple Watch" under Apple's accessory picker (iOS 18+; the Connect page and onboarding), which
+/// cannot list a Watch. Draws nothing unless a Watch is paired with this iPhone.
 class AppleWatchConnectRow extends StatefulWidget {
   const AppleWatchConnectRow({super.key, required this.onConnected, this.enabled = true});
 
@@ -242,6 +274,23 @@ class _AppleWatchConnectRowState extends State<AppleWatchConnectRow> with Widget
     // The provider's, not this row's: a connect goes on when its page is left and opened again.
     final held = context.select<OnboardingProvider, bool>((pairing) => pairing.isClicked);
     final connecting = context.select<OnboardingProvider, bool>((p) => p.connectingToDeviceId == watch.id);
+    final picture = Assets.images.appleWatch.image(width: 36, height: 36, excludeFromSemantics: true);
+    final trailing = connecting ? const OmiSpinner(size: OmiSpinnerSize.small) : null;
+    final onTap = widget.enabled && !held ? () => unawaited(_connect(watch)) : null;
+    if (OmiFreshScope.of(context)) {
+      return Padding(
+        padding: const EdgeInsets.symmetric(vertical: OmiSpacing.xs),
+        child: OmiFreshRows(children: [
+          OmiFreshRow(
+            key: const Key('connect_apple_watch'),
+            leading: picture,
+            title: context.l10n.pairingTitleAppleWatch,
+            trailing: trailing,
+            onTap: onTap,
+          ),
+        ]),
+      );
+    }
     return Padding(
       padding: const EdgeInsets.only(top: OmiSpacing.md),
       child: ClipRRect(
@@ -250,10 +299,10 @@ class _AppleWatchConnectRowState extends State<AppleWatchConnectRow> with Widget
           color: OmiColors.surface1,
           child: OmiSettingsRow(
             key: const Key('connect_apple_watch'),
-            leading: Assets.images.appleWatch.image(width: 36, height: 36, excludeFromSemantics: true),
+            leading: picture,
             title: context.l10n.pairingTitleAppleWatch,
-            trailing: connecting ? const OmiSpinner(size: OmiSpinnerSize.small) : null,
-            onTap: widget.enabled && !held ? () => unawaited(_connect(watch)) : null,
+            trailing: trailing,
+            onTap: onTap,
           ),
         ),
       ),

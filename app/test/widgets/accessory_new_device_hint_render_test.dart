@@ -85,10 +85,16 @@ void main() {
       },
     );
     addTearDown(() => AccessorySetup.instance = previous);
-    await pumpOnboardingShell(
+    await pumpRenderApp(
       tester,
-      AccessoryPairingStep(onConnected: () {}, onSkip: () {}, connect: (_) async => true),
+      OnboardingStepShell(
+        backdrop: OnboardingBackdrop.general,
+        child: AccessoryPairingStep(onConnected: () {}, onSkip: () {}, connect: (_) async => true),
+      ),
+      // The step runs without them; the default onboarding provider cannot be disposed without the services.
+      includeDefaultProviders: false,
     );
+    await precacheRenderImages(tester);
     await settleRenderFrames(tester);
     expect(find.text(_l10n.pairingYourDevices), findsOneWidget);
     expect(find.byKey(const Key('pairing_accessory_new_hint')), findsOneWidget);
