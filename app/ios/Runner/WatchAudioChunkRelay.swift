@@ -15,13 +15,19 @@ enum WatchAudioChunkRelay {
     }
 }
 
-/// Whether the iPhone forwards Watch audio. Live and queued signals share it.
-enum WatchLiveGate {
-    static func recordingActive(after method: String, wasActive: Bool) -> Bool {
-        switch method {
-        case "startRecording": return true
-        case "stopRecording": return false
-        default: return wasActive
+/// Whether the iPhone forwards Watch audio. A queued signal can arrive after a newer live one,
+/// so one sent before the last applied signal is ignored.
+struct WatchLiveGate {
+    private(set) var isRecordingActive = false
+    private var lastSentAt: Double = 0
+
+    /// Applies `startRecording` or `stopRecording`. False when the signal is stale.
+    mutating func apply(_ method: String, sentAt: Double?) -> Bool {
+        if let sentAt {
+            guard sentAt >= lastSentAt else { return false }
+            lastSentAt = sentAt
         }
+        isRecordingActive = method == "startRecording"
+        return true
     }
 }

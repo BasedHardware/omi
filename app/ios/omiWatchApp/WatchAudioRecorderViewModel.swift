@@ -167,7 +167,7 @@ class WatchAudioRecorderViewModel: NSObject, WatchRecorderControlling {
     private func sendLiveSignal(_ method: String) {
         let session = self.session
         WatchLiveSignal.send(
-            ["method": method],
+            ["method": method, "sentAt": Date().timeIntervalSince1970],
             isReachable: session.isReachable,
             live: { session.sendMessage($0, replyHandler: nil, errorHandler: $1) },
             queued: { session.transferUserInfo($0) }

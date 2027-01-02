@@ -60,9 +60,9 @@ class WatchAudioChunkRelayTest < Minitest::Test
             static func main() {
                 var live = 0
                 var queued: [String] = []
-                func send(reachable: Bool, fails: Bool) {
+                func send(_ method: String, reachable: Bool, fails: Bool) {
                     WatchLiveSignal.send(
-                        ["method": "startRecording"],
+                        ["method": method],
                         isReachable: reachable,
                         live: { _, failed in
                             live += 1
@@ -71,18 +71,24 @@ class WatchAudioChunkRelayTest < Minitest::Test
                         queued: { queued.append($0["method"] as! String) }
                     )
                 }
-                send(reachable: true, fails: false)
-                precondition(live == 1 && queued.isEmpty)
-                send(reachable: false, fails: false)
-                precondition(live == 1 && queued.count == 1, "An unreachable iPhone gets the signal queued")
-                send(reachable: true, fails: true)
-                precondition(live == 2 && queued.count == 2, "A failed live send is queued")
+                for method in ["startRecording", "stopRecording"] {
+                    live = 0
+                    queued = []
+                    send(method, reachable: true, fails: false)
+                    precondition(live == 1 && queued.isEmpty)
+                    send(method, reachable: false, fails: false)
+                    precondition(live == 1 && queued == [method], "An unreachable iPhone gets the signal queued")
+                    send(method, reachable: true, fails: true)
+                    precondition(live == 2 && queued == [method, method], "A failed live send is queued")
+                }
 
-                var active = WatchLiveGate.recordingActive(after: "startRecording", wasActive: false)
-                precondition(active)
-                active = WatchLiveGate.recordingActive(after: "sendAudioChunk", wasActive: active)
-                precondition(active)
-                precondition(!WatchLiveGate.recordingActive(after: "stopRecording", wasActive: active))
+                var gate = WatchLiveGate()
+                precondition(gate.apply("startRecording", sentAt: 10) && gate.isRecordingActive)
+                precondition(gate.apply("stopRecording", sentAt: 20) && !gate.isRecordingActive)
+                precondition(gate.apply("startRecording", sentAt: 30) && gate.isRecordingActive)
+                precondition(!gate.apply("stopRecording", sentAt: 20), "A late queued stop is stale")
+                precondition(gate.isRecordingActive)
+                precondition(gate.apply("stopRecording", sentAt: nil) && !gate.isRecordingActive)
                 print("ok")
             }
         }

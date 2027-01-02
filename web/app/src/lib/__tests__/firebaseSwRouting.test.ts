@@ -129,6 +129,7 @@ function workerWithSdk() {
   type Listener = (event: any) => void;
   const listeners: Array<[string, Listener]> = [];
   const showNotification = vi.fn();
+  const sdkClick = vi.fn();
   const openedUrls: string[] = [];
   const addEventListener = (type: string, handler: Listener) =>
     listeners.push([type, handler]);
@@ -142,7 +143,9 @@ function workerWithSdk() {
         background(payload);
       });
       addEventListener('notificationclick', (event) => {
-        if (event.notification.data?.FCM_MSG) event.stopImmediatePropagation();
+        if (!event.notification.data?.FCM_MSG) return;
+        sdkClick();
+        event.stopImmediatePropagation();
       });
       return { onBackgroundMessage: (handler: Listener) => (background = handler) };
     },
@@ -178,6 +181,7 @@ function workerWithSdk() {
   };
   return {
     showNotification,
+    sdkClick,
     openedUrls,
     push: (payload: object) => dispatch('push', { data: { json: () => payload } }),
     click: async (data: object) => {
@@ -201,6 +205,7 @@ describe('firebase messaging service worker with the SDK listening', () => {
   it('leaves an SDK notification without a path to the SDK', async () => {
     const worker = workerWithSdk();
     await worker.click({ FCM_MSG: {} });
+    expect(worker.sdkClick).toHaveBeenCalled();
     expect(worker.openedUrls).toEqual([]);
   });
 
