@@ -5571,5 +5571,8 @@
     "pairingBluetoothWaitingTitle": "Đang chờ Bluetooth",
     "pairingBluetoothUnavailableTitle": "Bluetooth không khả dụng",
     "setupGetOmiDevice": "Mua Omi",
-    "pairingErrorTryAgain": "Không thể kết nối. Cùng thử lại nhé."
+    "pairingErrorTryAgain": "Không thể kết nối. Cùng thử lại nhé.",
+    "sharedTasksNeedPlan": "These shared tasks need a paid plan.",
+    "sharedTasksAlreadySaved": "You've already added these tasks to your list.",
+    "sharedTasksOwnShare": "You can't add tasks you shared yourself."
 }

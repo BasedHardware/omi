@@ -5571,5 +5571,8 @@
     "pairingBluetoothWaitingTitle": "Изчакване на Bluetooth",
     "pairingBluetoothUnavailableTitle": "Bluetooth не е наличен",
     "setupGetOmiDevice": "Купете Omi",
-    "pairingErrorTryAgain": "Не успяхме да се свържем. Нека опитаме отново."
+    "pairingErrorTryAgain": "Не успяхме да се свържем. Нека опитаме отново.",
+    "sharedTasksNeedPlan": "These shared tasks need a paid plan.",
+    "sharedTasksAlreadySaved": "You've already added these tasks to your list.",
+    "sharedTasksOwnShare": "You can't add tasks you shared yourself."
 }

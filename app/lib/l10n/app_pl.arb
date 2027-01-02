@@ -5606,5 +5606,8 @@
     "pairingBluetoothWaitingTitle": "Oczekiwanie na Bluetooth",
     "pairingBluetoothUnavailableTitle": "Bluetooth niedostępny",
     "setupGetOmiDevice": "Kup Omi",
-    "pairingErrorTryAgain": "Nie udało się połączyć. Spróbujmy jeszcze raz."
+    "pairingErrorTryAgain": "Nie udało się połączyć. Spróbujmy jeszcze raz.",
+    "sharedTasksNeedPlan": "These shared tasks need a paid plan.",
+    "sharedTasksAlreadySaved": "You've already added these tasks to your list.",
+    "sharedTasksOwnShare": "You can't add tasks you shared yourself."
 }

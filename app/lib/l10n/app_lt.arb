@@ -5571,5 +5571,8 @@
     "pairingBluetoothWaitingTitle": "Laukiama Bluetooth",
     "pairingBluetoothUnavailableTitle": "Bluetooth neprieinamas",
     "setupGetOmiDevice": "Įsigykite Omi",
-    "pairingErrorTryAgain": "Nepavyko prisijungti. Bandykime dar kartą."
+    "pairingErrorTryAgain": "Nepavyko prisijungti. Bandykime dar kartą.",
+    "sharedTasksNeedPlan": "These shared tasks need a paid plan.",
+    "sharedTasksAlreadySaved": "You've already added these tasks to your list.",
+    "sharedTasksOwnShare": "You can't add tasks you shared yourself."
 }

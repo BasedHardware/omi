@@ -5571,5 +5571,8 @@
     "pairingBluetoothWaitingTitle": "Čekání na Bluetooth",
     "pairingBluetoothUnavailableTitle": "Bluetooth není k dispozici",
     "setupGetOmiDevice": "Pořiďte si Omi",
-    "pairingErrorTryAgain": "Nepodařilo se nám připojit. Zkusme to znovu."
+    "pairingErrorTryAgain": "Nepodařilo se nám připojit. Zkusme to znovu.",
+    "sharedTasksNeedPlan": "These shared tasks need a paid plan.",
+    "sharedTasksAlreadySaved": "You've already added these tasks to your list.",
+    "sharedTasksOwnShare": "You can't add tasks you shared yourself."
 }

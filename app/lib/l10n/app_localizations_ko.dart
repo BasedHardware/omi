@@ -18433,4 +18433,13 @@ class AppLocalizationsKo extends AppLocalizations {
 
   @override
   String get pairingErrorTryAgain => '연결하지 못했습니다. 다시 시도해 보세요.';
+
+  @override
+  String get sharedTasksNeedPlan => 'These shared tasks need a paid plan.';
+
+  @override
+  String get sharedTasksAlreadySaved => 'You\'ve already added these tasks to your list.';
+
+  @override
+  String get sharedTasksOwnShare => 'You can\'t add tasks you shared yourself.';
 }

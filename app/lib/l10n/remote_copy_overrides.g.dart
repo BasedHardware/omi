@@ -3762,7 +3762,10 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'shareWithAttendees',
     'shared',
     'sharedTasksAcceptFailed',
+    'sharedTasksAlreadySaved',
     'sharedTasksLinkExpired',
+    'sharedTasksNeedPlan',
+    'sharedTasksOwnShare',
     'sharedTasksUnknownSender',
     'shopOrderPlacedCheckEmail',
     'shopifyClaimFailed',
@@ -21078,8 +21081,20 @@ mixin RemoteCopyOverrides on AppLocalizations {
       RemoteCopy.active?.text('sharedTasksAcceptFailed', localeName) ?? super.sharedTasksAcceptFailed;
 
   @override
+  String get sharedTasksAlreadySaved =>
+      RemoteCopy.active?.text('sharedTasksAlreadySaved', localeName) ?? super.sharedTasksAlreadySaved;
+
+  @override
   String get sharedTasksLinkExpired =>
       RemoteCopy.active?.text('sharedTasksLinkExpired', localeName) ?? super.sharedTasksLinkExpired;
+
+  @override
+  String get sharedTasksNeedPlan =>
+      RemoteCopy.active?.text('sharedTasksNeedPlan', localeName) ?? super.sharedTasksNeedPlan;
+
+  @override
+  String get sharedTasksOwnShare =>
+      RemoteCopy.active?.text('sharedTasksOwnShare', localeName) ?? super.sharedTasksOwnShare;
 
   @override
   String get sharedTasksUnknownSender =>

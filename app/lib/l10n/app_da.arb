@@ -5613,5 +5613,8 @@
     "pairingBluetoothWaitingTitle": "Venter på Bluetooth",
     "pairingBluetoothUnavailableTitle": "Bluetooth er ikke tilgængelig",
     "setupGetOmiDevice": "Få en Omi",
-    "pairingErrorTryAgain": "Vi kunne ikke oprette forbindelse. Lad os prøve igen."
+    "pairingErrorTryAgain": "Vi kunne ikke oprette forbindelse. Lad os prøve igen.",
+    "sharedTasksNeedPlan": "These shared tasks need a paid plan.",
+    "sharedTasksAlreadySaved": "You've already added these tasks to your list.",
+    "sharedTasksOwnShare": "You can't add tasks you shared yourself."
 }

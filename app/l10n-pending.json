@@ -1,0 +1,11 @@
+{"strings": [
+  {"key": "sharedTasksNeedPlan", "en": "These shared tasks need a paid plan.",
+   "description": "Error toast when someone opens or adds tasks another person shared with them, but all of those tasks are locked behind a paid plan.",
+   "placeholders": {}},
+  {"key": "sharedTasksAlreadySaved", "en": "You've already added these tasks to your list.",
+   "description": "Error toast when the reader taps Add on shared tasks they had already added to their task list before.",
+   "placeholders": {}},
+  {"key": "sharedTasksOwnShare", "en": "You can't add tasks you shared yourself.",
+   "description": "Error toast when the reader opens their own task share link and taps Add.",
+   "placeholders": {}}
+]}

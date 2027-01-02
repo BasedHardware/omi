@@ -35,15 +35,22 @@ class _AcceptSharedTasksSheetState extends State<AcceptSharedTasksSheet> {
 
     if (!mounted) return;
 
-    if (result != null) {
-      final count = (result['count'] as num?)?.toInt() ?? 0;
+    final data = result.data;
+    if (data != null) {
+      final count = (data['count'] as num?)?.toInt() ?? 0;
       OmiHaptics.success();
       Navigator.pop(context);
       AppSnackbar.showSnackbar(l10n.sharedTasksAdded(count));
       widget.onAccepted?.call();
     } else {
       setState(() => _isAccepting = false);
-      AppSnackbar.showSnackbarError(l10n.sharedTasksAcceptFailed);
+      AppSnackbar.showSnackbarError(switch (result.statusCode) {
+        400 => l10n.sharedTasksOwnShare,
+        402 => l10n.sharedTasksNeedPlan,
+        404 => l10n.sharedTasksLinkExpired,
+        409 => l10n.sharedTasksAlreadySaved,
+        _ => l10n.sharedTasksAcceptFailed,
+      });
     }
   }
 

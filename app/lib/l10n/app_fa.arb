@@ -13045,5 +13045,8 @@
     "pairingBluetoothWaitingTitle": "در انتظار بلوتوث",
     "pairingBluetoothUnavailableTitle": "بلوتوث در دسترس نیست",
     "setupGetOmiDevice": "خرید Omi",
-    "pairingErrorTryAgain": "اتصال برقرار نشد. دوباره تلاش کنید."
+    "pairingErrorTryAgain": "اتصال برقرار نشد. دوباره تلاش کنید.",
+    "sharedTasksNeedPlan": "These shared tasks need a paid plan.",
+    "sharedTasksAlreadySaved": "You've already added these tasks to your list.",
+    "sharedTasksOwnShare": "You can't add tasks you shared yourself."
 }

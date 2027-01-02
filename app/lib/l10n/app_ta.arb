@@ -13045,5 +13045,8 @@
     "pairingBluetoothWaitingTitle": "புளூட்டூத்திற்காகக் காத்திருக்கிறது",
     "pairingBluetoothUnavailableTitle": "புளூட்டூத் கிடைக்கவில்லை",
     "setupGetOmiDevice": "Omi வாங்கவும்",
-    "pairingErrorTryAgain": "இணைக்க முடியவில்லை. மீண்டும் முயற்சிப்போம்."
+    "pairingErrorTryAgain": "இணைக்க முடியவில்லை. மீண்டும் முயற்சிப்போம்.",
+    "sharedTasksNeedPlan": "These shared tasks need a paid plan.",
+    "sharedTasksAlreadySaved": "You've already added these tasks to your list.",
+    "sharedTasksOwnShare": "You can't add tasks you shared yourself."
 }

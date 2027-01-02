@@ -32624,6 +32624,24 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'We couldn\'t connect. Let\'s try again.'**
   String get pairingErrorTryAgain;
+
+  /// Error toast when someone opens or adds tasks another person shared with them, but all of those tasks are locked behind a paid plan.
+  ///
+  /// In en, this message translates to:
+  /// **'These shared tasks need a paid plan.'**
+  String get sharedTasksNeedPlan;
+
+  /// Error toast when the reader taps Add on shared tasks they had already added to their task list before.
+  ///
+  /// In en, this message translates to:
+  /// **'You\'ve already added these tasks to your list.'**
+  String get sharedTasksAlreadySaved;
+
+  /// Error toast when the reader opens their own task share link and taps Add.
+  ///
+  /// In en, this message translates to:
+  /// **'You can\'t add tasks you shared yourself.'**
+  String get sharedTasksOwnShare;
 }
 
 class _AppLocalizationsDelegate extends LocalizationsDelegate<AppLocalizations> {

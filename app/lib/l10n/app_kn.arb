@@ -13045,5 +13045,8 @@
     "pairingBluetoothWaitingTitle": "ಬ್ಲೂಟೂತ್‌ಗಾಗಿ ಕಾಯಲಾಗುತ್ತಿದೆ",
     "pairingBluetoothUnavailableTitle": "ಬ್ಲೂಟೂತ್ ಲಭ್ಯವಿಲ್ಲ",
     "setupGetOmiDevice": "ಓಮಿ ಪಡೆಯಿರಿ",
-    "pairingErrorTryAgain": "ಸಂಪರ್ಕ ಸಾಧಿಸಲಾಗಲಿಲ್ಲ. ಮತ್ತೆ ಪ್ರಯತ್ನಿಸೋಣ."
+    "pairingErrorTryAgain": "ಸಂಪರ್ಕ ಸಾಧಿಸಲಾಗಲಿಲ್ಲ. ಮತ್ತೆ ಪ್ರಯತ್ನಿಸೋಣ.",
+    "sharedTasksNeedPlan": "These shared tasks need a paid plan.",
+    "sharedTasksAlreadySaved": "You've already added these tasks to your list.",
+    "sharedTasksOwnShare": "You can't add tasks you shared yourself."
 }

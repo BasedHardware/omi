@@ -13045,5 +13045,8 @@
     "pairingBluetoothWaitingTitle": "بلوٹوتھ کا انتظار",
     "pairingBluetoothUnavailableTitle": "بلوٹوتھ دستیاب نہیں",
     "setupGetOmiDevice": "Omi حاصل کریں",
-    "pairingErrorTryAgain": "کنیکٹ نہیں ہو سکا۔ آئیے دوبارہ کوشش کریں۔"
+    "pairingErrorTryAgain": "کنیکٹ نہیں ہو سکا۔ آئیے دوبارہ کوشش کریں۔",
+    "sharedTasksNeedPlan": "These shared tasks need a paid plan.",
+    "sharedTasksAlreadySaved": "You've already added these tasks to your list.",
+    "sharedTasksOwnShare": "You can't add tasks you shared yourself."
 }
