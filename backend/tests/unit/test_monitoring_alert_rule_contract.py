@@ -2555,6 +2555,7 @@ def test_missing_pusher_lb_series_alerts_instead_of_reading_zero(export, uid):
     rule = _rules(MONITORING / export)[uid]
     expression = rule['data'][0]['model']['expr']
     assert 'or vector(0)' not in expression
+    assert 'or (0 * sum(rate(' in expression
     assert 'response_code_class=' in expression
     assert rule['noDataState'] == 'Alerting'
 
