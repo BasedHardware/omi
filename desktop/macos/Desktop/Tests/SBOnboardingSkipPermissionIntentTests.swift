@@ -45,6 +45,22 @@ final class SBOnboardingSkipPermissionIntentTests: XCTestCase {
     }
   }
 
+  func testBackgroundScreenUploadNeedsCaptureSwitchedOnAndRunning() {
+    let running = AssistantSettings.isScreenCaptureRunning
+    let wasRunning = running.withLock { $0 }
+    defer { running.withLock { $0 = wasRunning } }
+
+    running.withLock { $0 = true }
+    XCTAssertTrue(AssistantSettings.allowsBackgroundScreenUpload, "on by default, like capture itself")
+    AssistantSettings.shared.screenAnalysisEnabled = false
+    XCTAssertFalse(AssistantSettings.allowsBackgroundScreenUpload)
+    AssistantSettings.shared.screenAnalysisEnabled = true
+    XCTAssertTrue(AssistantSettings.allowsBackgroundScreenUpload)
+
+    running.withLock { $0 = false }
+    XCTAssertFalse(AssistantSettings.allowsBackgroundScreenUpload, "switched on, but permission or capture failed")
+  }
+
   private let appState = AppState()
 
   private func makeModel() -> SBOnboardingModel {

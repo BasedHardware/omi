@@ -318,14 +318,14 @@ final class SBOnboardingModel: ObservableObject {
       // explicit intent, and Rewind then captures every few seconds for as long
       // as the app runs — the single most consequential thing the product does.
       // "Every few seconds" rather than a number: the interval is a setting
-      // (`RewindSettings.captureInterval`, 3s by default, tripled on battery). "The pictures" rather
-      // than "it": the images do stay on this Mac, but `ScreenActivitySyncService` syncs their OCR
-      // text and embeddings to the backend, so an unqualified "it stays on this Mac" would be false.
+      // (`RewindSettings.captureInterval`, 3s by default, tripled on battery). It names what is sent
+      // and to whom: `ScreenActivitySyncService` syncs the text of the screen to the backend, and
+      // meeting screenshots and the screen assistants send pictures to AI providers.
       return
-        "Let me see your screen. I'll take a picture every few seconds so you can scrub back to anything you saw — that's Rewind. The pictures stay on this Mac, and you can turn it off anytime in the top bar."
+        "Let me see your screen. I'll take a picture every few seconds so you can scrub back to anything you saw. That's Rewind. The text on your screen and some pictures go to Omi's servers and our AI providers so I can remember and help. You can turn it off anytime in the top bar."
     case .files:
       return
-        "Let me read your files, so I can point to your real documents. Read-only, it stays on this Mac, and you can turn it off anytime."
+        "Let me read your files, so I can point to your real documents. Some folder and file names and the languages you code in are saved to Omi, and what I read to answer you goes to our AI providers."
     case .accessibility:
       return "Turn on Accessibility, so I can use your shortcut and click and type for you."
     case .automation:

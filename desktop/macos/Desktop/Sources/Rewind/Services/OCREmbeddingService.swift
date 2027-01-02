@@ -84,6 +84,7 @@ actor OCREmbeddingService {
   private let now: @Sendable () -> Date
   private let screenPolicy: @Sendable () -> ScreenEmbeddingPolicy
   private let recordRoute: @Sendable (ScreenEmbeddingPolicy) -> Void
+  private let uploadAllowed: @Sendable () -> Bool
 
   private init() {
     self.backfillLimitOverride = nil
@@ -108,6 +109,7 @@ actor OCREmbeddingService {
     // Capture/search report the resolved engine route. This plan-only peek must
     // not alternate it with a fictitious unavailable-engine decision every tick.
     self.recordRoute = { _ in }
+    self.uploadAllowed = { AssistantSettings.allowsBackgroundScreenUpload }
   }
 
   /// Test-only initializer that injects the flush path's embedder, writer, and
@@ -126,7 +128,8 @@ actor OCREmbeddingService {
     screenPolicyForTesting: @escaping @Sendable () -> ScreenEmbeddingPolicy = {
       ScreenEmbeddingPolicy(plan: .operator, status: .active, localRoute: .none, killSwitches: .enabled)
     },
-    recordRouteForTesting: @escaping @Sendable (ScreenEmbeddingPolicy) -> Void = { _ in }
+    recordRouteForTesting: @escaping @Sendable (ScreenEmbeddingPolicy) -> Void = { _ in },
+    uploadAllowedForTesting: @escaping @Sendable () -> Bool = { true }
   ) {
     self.backfillLimitOverride = backfillLimitForTesting
     self.backfillOnBattery = backfillOnBatteryForTesting
@@ -143,6 +146,7 @@ actor OCREmbeddingService {
     self.now = nowForTesting
     self.screenPolicy = screenPolicyForTesting
     self.recordRoute = recordRouteForTesting
+    self.uploadAllowed = uploadAllowedForTesting
   }
 
   /// Number of screenshots queued for the next batch flush (test introspection).
@@ -289,7 +293,7 @@ actor OCREmbeddingService {
 
   /// Flush all pending screenshots: deduplicate, batch-embed, store results.
   private func performFlushPendingEmbeddings() async {
-    guard screenPolicy().shouldEmbedWithGemini else {
+    guard uploadAllowed(), screenPolicy().shouldEmbedWithGemini else {
       pendingItems.removeAll()
       recentHashes.removeAll()
       return
@@ -377,7 +381,7 @@ actor OCREmbeddingService {
         let texts = chunk.map(\.formattedText)
         // Re-read after compaction awaits and before every outbound batch. A paid
         // batch queued before downgrade must never spend under the new free plan.
-        guard screenPolicy().shouldEmbedWithGemini, ownerAuthority.isCurrent(cloudAuthorization),
+        guard uploadAllowed(), screenPolicy().shouldEmbedWithGemini, ownerAuthority.isCurrent(cloudAuthorization),
           generation == ownerGeneration, ownerSnapshot.isCurrent()
         else {
           pendingItems.removeAll()
@@ -530,7 +534,7 @@ actor OCREmbeddingService {
     }
     let decision = screenPolicy()
     recordRoute(decision)
-    guard decision.shouldEmbedWithGemini, !backfillOnBattery() else { return .retry }
+    guard uploadAllowed(), decision.shouldEmbedWithGemini, !backfillOnBattery() else { return .retry }
     let authorization = LocalMutationAuthorization { [ownerAuthority] in
       ownerSnapshot.isCurrent() && ownerAuthority.isCurrent(cloudAuthorization)
     }
@@ -590,7 +594,8 @@ actor OCREmbeddingService {
           try authorization.require()
           let items = candidates.filter { claimedIDs.contains($0.id) && missingIDs.contains($0.id) }
           guard !items.isEmpty else { return .retry }
-          guard !Task.isCancelled, !backfillOnBattery(), screenPolicy().shouldEmbedWithGemini else { return .retry }
+          guard uploadAllowed(), !Task.isCancelled, !backfillOnBattery(), screenPolicy().shouldEmbedWithGemini
+          else { return .retry }
           let texts = items.map {
             Self.formatForEmbedding(ocrText: $0.ocrText, appName: $0.appName, windowTitle: $0.windowTitle)
           }

@@ -56,6 +56,9 @@ actor ScreenActivitySyncService {
     state == "requested"
   }
 
+  /// What the server is told about a requested frame that stays here because capture is off.
+  static let captureOffReason = "screen_capture_off"
+
   static func shouldUploadFrameRequest(state: String) -> Bool {
     state != "uploaded"
   }
@@ -171,6 +174,7 @@ actor ScreenActivitySyncService {
         authorizationIsCurrent: { RuntimeOwnerIdentity.isAuthorizationCurrent(authorization) },
         cloudAllowed: { ScreenCloudEntitlementService.shared.allowsCloud(authorization) },
         mutation: mutation,
+        uploadAllowed: { AssistantSettings.allowsBackgroundScreenUpload },
         push: { rows in
           await self.pushRows(rows, authorizationSnapshot: authorization, periodic: true)
         })
@@ -191,9 +195,11 @@ actor ScreenActivitySyncService {
     authorizationIsCurrent: @escaping @Sendable () -> Bool,
     cloudAllowed: @escaping @Sendable () -> Bool,
     mutation: LocalMutationAuthorization,
+    uploadAllowed: () -> Bool = { true },
     push: ([[String: Any]]) async -> Bool,
     isolation: isolated (any Actor)? = #isolation
   ) async throws -> Int64? {
+    guard uploadAllowed() else { return nil }
     guard authorizationIsCurrent() else { throw LocalMutationAuthorizationError.revoked }
     let allowsCloud = cloudAllowed()
     let candidates: [ScreenActivitySyncCandidate] = try await mutation.withCommitLease {
@@ -264,6 +270,7 @@ actor ScreenActivitySyncService {
       // re-requires the owner inside the transaction, so a pool opened for the owner who was
       // signed in when this began can never mutate a replacement owner's rows.
       mutation: LocalMutationAuthorization { authorization.isCurrent },
+      uploadAllowed: { AssistantSettings.allowsBackgroundScreenUpload },
       shouldContinue: { Date() < deadline },
       recordFallback: { reason in
         DesktopDiagnosticsManager.shared.recordFallback(
@@ -300,6 +307,7 @@ actor ScreenActivitySyncService {
     authorizationIsCurrent: () -> Bool = { true },
     cloudAllowed: () -> Bool = { true },
     mutation: LocalMutationAuthorization = .unrestricted,
+    uploadAllowed: () -> Bool = { true },
     shouldContinue: () -> Bool,
     recordFallback: (String) -> Void,
     isolation: isolated (any Actor)? = #isolation
@@ -332,7 +340,7 @@ actor ScreenActivitySyncService {
             id: candidate.id, priorState: candidate.priorState,
             hasEmbedding: includeVectors && candidate.hasEmbedding, payload: payload)
         }
-        guard !candidates.isEmpty else { break }
+        guard !candidates.isEmpty, uploadAllowed() else { break }
         guard authorizationIsCurrent() else {
           log("ScreenActivitySync: meeting flush stopped; signed-in account changed")
           recordFallback("auth")
@@ -686,6 +694,7 @@ actor ScreenActivitySyncService {
           return false
         }
       }
+      guard AssistantSettings.allowsBackgroundScreenUpload else { return false }
       var (data, response) = try await URLSession.shared.data(for: request)
       if let authorizationSnapshot, !RuntimeOwnerIdentity.isAuthorizationCurrent(authorizationSnapshot) { return false }
       guard var httpResponse = response as? HTTPURLResponse else { return false }
@@ -705,6 +714,7 @@ actor ScreenActivitySyncService {
           }
         }
         request.allHTTPHeaderFields = refreshedHeaders
+        guard AssistantSettings.allowsBackgroundScreenUpload else { return false }
         (data, response) = try await URLSession.shared.data(for: request)
         if let authorizationSnapshot, !RuntimeOwnerIdentity.isAuthorizationCurrent(authorizationSnapshot) {
           return false
@@ -784,6 +794,8 @@ actor ScreenActivitySyncService {
   ) async -> Bool {
     for item in requests {
       if let authorizationSnapshot, !RuntimeOwnerIdentity.isAuthorizationCurrent(authorizationSnapshot) { return false }
+      // Claim nothing more once capture is off; the upload step refuses what is left.
+      guard AssistantSettings.allowsBackgroundScreenUpload else { return true }
       if !Self.shouldClaimFrameRequest(state: item.state) { continue }
       guard let url = URL(string: baseURL + "v1/frame-requests/\(item.requestId)/state") else { return false }
       let body: [String: Any] = [
@@ -810,21 +822,37 @@ actor ScreenActivitySyncService {
     return true
   }
 
-  private func uploadAndPromoteFrameRequests(
+  /// `uploadAllowed` is asked before every step and again right before the pixels leave. When capture goes
+  /// off midway, frames not sent yet are refused, so the server stops waiting for them.
+  func uploadAndPromoteFrameRequests(
     _ requests: [OmiAPI.FrameRequestDelivery],
     deviceID: String,
     accountGeneration: Int,
     headers: [String: String],
-    baseURL: String, authorizationSnapshot: RuntimeOwnerAuthorizationSnapshot? = nil
+    baseURL: String, authorizationSnapshot: RuntimeOwnerAuthorizationSnapshot? = nil,
+    uploadAllowed: @Sendable () -> Bool = { AssistantSettings.allowsBackgroundScreenUpload },
+    loadPixels: @Sendable (Int64) async -> Data? = {
+      guard let screenshot = try? await RewindDatabase.shared.getScreenshot(id: $0) else { return nil }
+      return try? await RewindStorage.shared.loadScreenshotData(for: screenshot)
+    },
+    send: @Sendable (URLRequest) async throws -> (Data, URLResponse) = { try await URLSession.shared.data(for: $0) }
   ) async -> Bool {
+    func end(_ item: OmiAPI.FrameRequestDelivery, _ reason: String) async -> Bool {
+      await failFrameRequest(
+        item, deviceID: deviceID, accountGeneration: accountGeneration, reason: reason, headers: headers,
+        baseURL: baseURL, authorizationSnapshot: authorizationSnapshot, send: send)
+    }
     for item in requests {
       if let authorizationSnapshot, !RuntimeOwnerIdentity.isAuthorizationCurrent(authorizationSnapshot) { return false }
       // Requested/claimed are recoverable uploads. Uploaded rows are
       // recoverable promotions and must not upload a second pixel object.
       if Self.shouldUploadFrameRequest(state: item.state) {
+        guard uploadAllowed() else {
+          guard await end(item, Self.captureOffReason) else { return false }
+          continue
+        }
         guard let screenshotID = item.screenshotId.flatMap(Int64.init),
-          let screenshot = try? await RewindDatabase.shared.getScreenshot(id: screenshotID),
-          let data = try? await RewindStorage.shared.loadScreenshotData(for: screenshot),
+          let data = await loadPixels(screenshotID),
           data.count <= 10 * 1024 * 1024,
           let uploadURL = URL(
             string: baseURL
@@ -834,13 +862,7 @@ actor ScreenActivitySyncService {
           // A request may target an already-pruned local capture. Never hide
           // a terminal-update failure; leaving it claimed lets the next sync
           // retry or the retention worker reap it safely.
-          guard
-            await failFrameRequest(
-              item, deviceID: deviceID, accountGeneration: accountGeneration,
-              reason: "screenshot_unavailable", headers: headers, baseURL: baseURL,
-              authorizationSnapshot: authorizationSnapshot
-            )
-          else { return false }
+          guard await end(item, "screenshot_unavailable") else { return false }
           continue
         }
         let boundary = "omi-frame-\(UUID().uuidString)"
@@ -859,12 +881,18 @@ actor ScreenActivitySyncService {
         if let authorizationSnapshot, !RuntimeOwnerIdentity.isAuthorizationCurrent(authorizationSnapshot) {
           return false
         }
-        guard let uploadResult = try? await URLSession.shared.data(for: upload),
+        guard uploadAllowed() else {
+          guard await end(item, Self.captureOffReason) else { return false }
+          continue
+        }
+        guard let uploadResult = try? await send(upload),
           (uploadResult.1 as? HTTPURLResponse)?.statusCode == 200
         else { return false }
       }
 
       if let authorizationSnapshot, !RuntimeOwnerIdentity.isAuthorizationCurrent(authorizationSnapshot) { return false }
+      // Pixels the server already has join their conversation once capture is back.
+      guard uploadAllowed() else { continue }
       if let conversationID = item.conversationId,
         let promoteURL = URL(string: baseURL + "v1/frame-requests/\(item.requestId)/promote")
       {
@@ -880,7 +908,7 @@ actor ScreenActivitySyncService {
         promote.timeoutInterval = 30
         promote.setValue("application/json", forHTTPHeaderField: "Content-Type")
         for (key, value) in headers { promote.setValue(value, forHTTPHeaderField: key) }
-        guard let promoteResult = try? await URLSession.shared.data(for: promote),
+        guard let promoteResult = try? await send(promote),
           (promoteResult.1 as? HTTPURLResponse)?.statusCode == 200
         else { return false }
       }
@@ -894,11 +922,12 @@ actor ScreenActivitySyncService {
     accountGeneration: Int,
     reason: String,
     headers: [String: String],
-    baseURL: String, authorizationSnapshot: RuntimeOwnerAuthorizationSnapshot? = nil
+    baseURL: String, authorizationSnapshot: RuntimeOwnerAuthorizationSnapshot?,
+    send: @Sendable (URLRequest) async throws -> (Data, URLResponse)
   ) async -> Bool {
     guard let url = URL(string: baseURL + "v1/frame-requests/\(item.requestId)/state"),
       let data = try? JSONSerialization.data(withJSONObject: [
-        "state": reason == "screenshot_unavailable" ? "pruned" : "failed",
+        "state": reason == Self.captureOffReason ? "cancelled" : "pruned",
         "device_id": deviceID,
         "account_generation": accountGeneration,
         "terminal_reason": reason,
@@ -909,7 +938,7 @@ actor ScreenActivitySyncService {
     request.httpBody = data
     for (key, value) in headers { request.setValue(value, forHTTPHeaderField: key) }
     if let authorizationSnapshot, !RuntimeOwnerIdentity.isAuthorizationCurrent(authorizationSnapshot) { return false }
-    guard let result = try? await URLSession.shared.data(for: request) else { return false }
+    guard let result = try? await send(request) else { return false }
     return (result.1 as? HTTPURLResponse)?.statusCode == 200
   }
 

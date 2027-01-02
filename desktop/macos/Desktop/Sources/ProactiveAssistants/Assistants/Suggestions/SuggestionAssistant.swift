@@ -51,6 +51,9 @@ actor SuggestionAssistant: ProactiveAssistant {
   private var pendingApp: String?
   private var pendingWindowTitle: String?
 
+  /// Model requests in flight, so that `stop()` ends them together with their retries.
+  private var requests: [UUID: Task<String, Error>] = [:]
+
   private var lastEvaluationAt: Date?
   private var recentSuggestions: [SuggestionDeduplication.Remembered] = []
 
@@ -413,12 +416,14 @@ actor SuggestionAssistant: ProactiveAssistant {
 
     let startedAt = Date()
     do {
-      let response = try await geminiClient.sendRequest(
-        prompt: prompt,
-        imageData: preview,
-        systemPrompt: systemPrompt,
-        responseSchema: Self.responseSchema
-      )
+      let response = try await untilStopped { [geminiClient] in
+        try await geminiClient.sendRequest(
+          prompt: prompt,
+          imageData: preview,
+          systemPrompt: systemPrompt,
+          responseSchema: Self.responseSchema
+        )
+      }
       guard let data = response.data(using: .utf8) else {
         throw SuggestionEvaluationError.invalidResponse
       }
@@ -446,6 +451,19 @@ actor SuggestionAssistant: ProactiveAssistant {
         )
       }
       throw error
+    }
+  }
+
+  /// Runs one model request that ends as soon as the assistant is stopped.
+  func untilStopped(_ send: @escaping @Sendable () async throws -> String) async throws -> String {
+    let id = UUID()
+    let request = Task { try await send() }
+    requests[id] = request
+    defer { requests[id] = nil }
+    return try await withTaskCancellationHandler {
+      try await request.value
+    } onCancel: {
+      request.cancel()
     }
   }
 
@@ -851,6 +869,7 @@ actor SuggestionAssistant: ProactiveAssistant {
   }
 
   func stop() async {
+    requests.values.forEach { $0.cancel() }
     clearPendingContext()
     recentSuggestions.removeAll()
     commitmentsInFlight.removeAll()

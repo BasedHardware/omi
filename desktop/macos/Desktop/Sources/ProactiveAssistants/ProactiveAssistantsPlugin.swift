@@ -582,6 +582,8 @@ public class ProactiveAssistantsPlugin: NSObject {
   /// call sites keep compiling unchanged.
   public func stopMonitoring(reason: MonitoringStopReason = .userToggle) {
     guard isMonitoring else { return }
+    // Before the slow teardown below, so that nothing is sent while it runs.
+    AssistantSettings.isScreenCaptureRunning.withLock { $0 = false }
 
     monitoringHeartbeatTimer?.invalidate()
     monitoringHeartbeatTimer = nil
@@ -592,12 +594,10 @@ public class ProactiveAssistantsPlugin: NSObject {
     analysisDelayTimer = nil
     distributionDebounceTimer?.invalidate()
     distributionDebounceTimer = nil
-    // Clear capture-recovery / background-polling state. Without this, a stop
-    // that happens while recovering or background-polling leaves
-    // isInRecoveryMode / isInBackgroundPolling stuck true (only their exit
-    // paths clear them) and orphans the 60s backgroundPollTimer. On the next
-    // start, the scheduled-capture guards (ProactiveCapturePolicy.captureTickAllowed)
-    // then silently skip every tick, so monitoring appears on but never captures.
+    // Clear capture-recovery / background-polling state: only their exit paths do it otherwise.
+    // Left stuck true, with the 60s backgroundPollTimer orphaned, they make the guards of the
+    // next start (ProactiveCapturePolicy.captureTickAllowed) silently skip every tick, so
+    // monitoring appears on but never captures.
     backgroundPollTimer?.invalidate()
     backgroundPollTimer = nil
     isInRecoveryMode = false

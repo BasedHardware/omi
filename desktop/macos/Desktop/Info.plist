@@ -47,7 +47,7 @@
         <true/>
     </dict>
     <key>NSScreenCaptureUsageDescription</key>
-    <string>Omi needs screen recording permission to monitor your focus and detect distractions.</string>
+    <string>Omi takes pictures of your screen for Rewind. The text on your screen and some pictures go to Omi's servers and AI providers so Omi can remember and help.</string>
     <key>NSAppleEventsUsageDescription</key>
     <string>Omi needs permission to detect which application is currently active, and to send messages or run automations in your apps when you approve them.</string>
     <key>NSContactsUsageDescription</key>

@@ -39,6 +39,33 @@ final class OCREmbeddingServiceFlushTimerTests: XCTestCase {
     await service.reset()
   }
 
+  func testNoScreenTextIsEmbeddedWhileScreenCaptureIsOff() async throws {
+    let embedder = ControlledBatchEmbedder()
+    let service = OCREmbeddingService(
+      ownerAuthorityForTesting: EmbeddingTestAuthorization().source,
+      batchEmbedderForTesting: { texts, _, _ in
+        XCTFail("sent while screen capture is off")
+        return try await embedder.embed(texts: texts)
+      },
+      embeddingWriterForTesting: { _, _ in }, missingEmbeddingIDsForTesting: { $0 },
+      flushSleeperForTesting: { _ in throw CancellationError() },
+      uploadAllowedForTesting: { false })
+    let ownerSnapshot = try XCTUnwrap(RewindCaptureOwnerSnapshot.capture())
+
+    await service.embedScreenshot(
+      id: 404,
+      ocrText: String(repeating: "captured before the switch ", count: 2),
+      appName: "Notes",
+      windowTitle: nil,
+      ownerSnapshot: ownerSnapshot)
+    await service.flushPendingEmbeddings()
+
+    let pending = await service.pendingCount
+    XCTAssertEqual(pending, 0)
+    let backfill = await service.backfillIfNeeded()
+    XCTAssertEqual(backfill, .retry)
+  }
+
   func testExplicitFlushCancelsInFlightTimerAndFailedCancellationReschedules() async throws {
     let sleeper = ManualFlushSleeper()
     let embedder = ControlledBatchEmbedder(blockFirstInvocation: true)

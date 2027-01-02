@@ -370,6 +370,7 @@ actor GeminiClient {
   /// (e.g. Pro overloaded → fall back to Flash). Nil or equal-to-primary = no fallback.
   private let fallbackModel: String?
   private let toolLoopTransport: GeminiToolLoopTransport?
+  private let imageUploadAllowed: @Sendable () -> Bool
 
   init(
     apiKey: String? = nil,
@@ -377,7 +378,8 @@ actor GeminiClient {
     fallbackModel: String? = nil,
     lane: GeminiLane,
     workload: GeminiWorkloadClass,
-    toolLoopTransport: GeminiToolLoopTransport? = nil
+    toolLoopTransport: GeminiToolLoopTransport? = nil,
+    imageUploadAllowed: @escaping @Sendable () -> Bool = { AssistantSettings.allowsBackgroundScreenUpload }
   ) throws {
     // BREAKING CHANGE (issue #5861): apiKey parameter is ignored.
     // All Gemini requests now route through the backend proxy which supplies
@@ -391,6 +393,7 @@ actor GeminiClient {
     self.lane = lane
     self.workload = workload
     self.toolLoopTransport = toolLoopTransport
+    self.imageUploadAllowed = imageUploadAllowed
     // Which model a proactive assistant actually runs on is a product decision with a
     // measurable click-through cost, and until now it was invisible at runtime — the model
     // appears only inside the request URL, so a tier change could not be confirmed on a
@@ -626,6 +629,7 @@ actor GeminiClient {
 
   /// Send a request to the Gemini API with an image
   /// Retries up to 2 times for transient errors (3 total attempts).
+  /// The pictures come from screen capture, so every attempt ends once capture is off.
   /// - Parameters:
   ///   - prompt: Text prompt to send
   ///   - imageData: JPEG image data to analyze
@@ -639,7 +643,7 @@ actor GeminiClient {
     responseSchema: GeminiRequest.GenerationConfig.ResponseSchema,
     thinkingBudget: Int = 0
   ) async throws -> String {
-    try await Self.enforceManagedProactivity()
+    if let toolLoopTransport { try await toolLoopTransport.admit() } else { try await Self.enforceManagedProactivity() }
     let maxRetries = 2
     var lastError: Error?
     // Every attempt belongs to the session that asked, including those after a backoff.
@@ -678,15 +682,23 @@ actor GeminiClient {
         var urlRequest = URLRequest(url: url)
         urlRequest.httpMethod = "POST"
         urlRequest.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        urlRequest.applyGeminiProxyHeaders(
-          lane: lane,
-          workload: workload,
-          authorization: try await authHeader(authorization: authorization)
-        )
+        let header: String
+        if let toolLoopTransport {
+          header = try await toolLoopTransport.authHeader(authorization)
+        } else {
+          header = try await authHeader(authorization: authorization)
+        }
+        urlRequest.applyGeminiProxyHeaders(lane: lane, workload: workload, authorization: header)
         urlRequest.timeoutInterval = 100
         urlRequest.httpBody = requestBody
 
-        let (data, urlResponse) = try await Self.send(urlRequest, for: authorization)
+        guard imageUploadAllowed() else { throw CancellationError() }
+        let (data, urlResponse): (Data, URLResponse)
+        if let toolLoopTransport {
+          (data, urlResponse) = try await toolLoopTransport.send(urlRequest)
+        } else {
+          (data, urlResponse) = try await Self.send(urlRequest, for: authorization)
+        }
         try checkHTTPStatus(urlResponse, data: data)
 
         let response = try JSONDecoder().decode(GeminiResponse.self, from: data)

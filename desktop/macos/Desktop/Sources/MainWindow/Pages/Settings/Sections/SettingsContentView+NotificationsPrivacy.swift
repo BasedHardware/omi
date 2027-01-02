@@ -385,9 +385,33 @@ extension SettingsContentView {
               .cornerRadius(OmiChrome.stripRadius)
           }
 
-          Text("Your data is encrypted and stored securely with Google Cloud infrastructure.")
-            .scaledFont(size: OmiType.caption)
-            .foregroundColor(Ink.secondary)
+          Text(
+            "Your data, including text from your screen, is encrypted and stored securely with Google Cloud infrastructure."
+          )
+          .scaledFont(size: OmiType.caption)
+          .foregroundColor(Ink.secondary)
+        }
+      }
+
+      // What Omi sends from the screen. Content, so it stays out of the usage card below.
+      settingsCard(settingId: "privacy.screen") {
+        VStack(alignment: .leading, spacing: OmiSpacing.sm) {
+          HStack(spacing: OmiSpacing.sm) {
+            Image(systemName: "display")
+              .scaledFont(size: OmiType.body)
+              .foregroundColor(Ink.secondary)
+              .frame(width: 20)
+
+            Text("Your Screen")
+              .scaledFont(size: OmiType.body, weight: .medium)
+              .foregroundColor(Ink.primary)
+          }
+
+          VStack(alignment: .leading, spacing: OmiSpacing.xs) {
+            trackingItem("Text on your screen is sent to Omi's servers")
+            trackingItem("Some screen pictures go to AI providers for memories, tasks, suggestions and meeting notes")
+            trackingItem("Some screen pictures are saved with your conversations")
+          }
         }
       }
 
@@ -454,7 +478,7 @@ extension SettingsContentView {
           VStack(alignment: .leading, spacing: OmiSpacing.xs) {
             privacyBullet("Anonymous tracking with randomly generated IDs")
             privacyBullet("No personal info stored in analytics")
-            privacyBullet("Data is never sold or shared with third parties")
+            privacyBullet("Data is never sold. AI providers process it to run Omi")
             privacyBullet("Opt out of tracking at any time")
           }
         }
