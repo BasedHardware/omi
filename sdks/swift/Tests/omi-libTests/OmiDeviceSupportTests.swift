@@ -15,6 +15,12 @@ final class OmiDeviceSupportTests: XCTestCase {
     XCTAssertTrue(isOmi("Kitchen pendant", services: [CBUUID(string: "180A"), audioService]))
   }
 
+  func testTheAdvertisedNameIsUsedWhenTheDeviceNameIsNotKnownYet() {
+    XCTAssertTrue(BluetoothScanner.isOmiDevice(
+      name: nil,
+      advertisementData: [CBAdvertisementDataLocalNameKey: "Omi", CBAdvertisementDataServiceUUIDsKey: [audioService]]))
+  }
+
   func testKnownNamesAreStillFoundWithoutServices() {
     for name in ["Friend", "Friend DevKit 2", "Omi DevKit 2"] {
       XCTAssertTrue(isOmi(name), name)

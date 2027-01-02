@@ -383,7 +383,7 @@ class BluetoothScanner: NSObject, CBCentralManagerDelegate {
     }
 
     static func isOmiDevice(name: String?, advertisementData: [String: Any]) -> Bool {
-        guard let name else { return false }
+        guard let name = name ?? advertisementData[CBAdvertisementDataLocalNameKey] as? String else { return false }
         let services = advertisementData[CBAdvertisementDataServiceUUIDsKey] as? [CBUUID] ?? []
         return services.contains(Friend.deviceConfiguration.scanServiceUUID)
             || ["Friend", "Friend DevKit 2", "Omi DevKit 2"].contains(name)
