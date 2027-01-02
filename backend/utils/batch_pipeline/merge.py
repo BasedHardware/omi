@@ -712,8 +712,8 @@ class OrderedMerge:
         the head wait leaves the instant that wait ends for ``wait_due``. ``waiting`` is this
         method's own argument for that: callers leave it out.
 
-        Held-speech lane: when all of that commits nothing, a listed account may release one piece through the
-        backlog gate. The account opens it, whatever its front piece looks like. ``held_lane`` (when the call
+        Held-speech lane: when all of that commits nothing, an account the gate admits may release one piece
+        through it. The account opens it, whatever its front piece looks like. ``held_lane`` (when the call
         began) is this method's own argument too."""
         if waiting is None:
             waiting, began, fenced = {}, time.monotonic(), None
@@ -723,7 +723,7 @@ class OrderedMerge:
             except BatchPrivacyBlocked as error:
                 entry, fenced = None, error
             if entry is None and kill_switch('BATCH_PIPELINE_BACKLOG_RELEASE_METER_ENABLED', log=False):
-                refusal = backlog_release.hint(self.store, owner_key(owner_id), now)
+                refusal = backlog_release.hint(self.store, owner_key(owner_id), owner_id, now)
                 if refusal is None:
                     entry = OrderedMerge.commit_next(self, owner_id, now, waiting=waiting, held_lane=began)
                 elif waiting.get('held_backlog'):

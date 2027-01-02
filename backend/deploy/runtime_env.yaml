@@ -7415,17 +7415,8 @@ environments:
             BATCH_PIPELINE_BACKLOG_RELEASE_WRITER:
               value: enabled
               category: config
-            BATCH_PIPELINE_BACKLOG_RELEASE_STATE:
-              value: closed
-              category: config
-            BATCH_PIPELINE_BACKLOG_RELEASE_RATE_PER_HOUR:
-              value: '100'
-              category: config
             BATCH_PIPELINE_BACKLOG_RELEASE_REACH_SECONDS:
               value: '0'
-              category: config
-            BATCH_PIPELINE_BACKLOG_RELEASE_MODE:
-              value: allowlist_only
               category: config
             BATCH_FINAL_PASS_ENABLED:
               value: 'false'

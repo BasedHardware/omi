@@ -150,9 +150,9 @@ claim/dead-letter cleanup; healthy in-progress polls only read Redis job state.
 
 A durable upload (`bp_` handles) whose units are all transcribed and wait only
 for the provider backlog release answers `processing` with a `poll_after_ms` of
-four to six hours while the release is closed and one to two hours while it is
-open, fixed per upload. The gate state is read at most once a minute per process;
-a stale, missing or unreadable gate keeps the ordinary interval. Do not lengthen the hint for uploads that can still move.
+four to six hours, with the release open or closed, fixed per upload. The gate
+is read at most once a minute per process; a missing or unreadable gate keeps
+the ordinary interval. Do not lengthen the hint for uploads that can still move.
 
 ## Transcription completion contract
 

@@ -8,6 +8,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
+from google.api_core.exceptions import ServiceUnavailable
 from prometheus_client import REGISTRY
 
 from database.batch_engine_pin import EXTERNAL_PIN
@@ -187,10 +188,36 @@ def test_a_refused_account_releases_nothing(world, case):
     world.refused.labels.assert_called_with(reason)
 
 
+def test_a_missing_exclusion_list_excludes_nothing(world):
+    del world.store.rows['backlog_release', checks.EXCLUSIONS]
+    assert released(world) == ['first', 'second']
+
+
+def test_a_missing_exclusion_list_keeps_the_live_hold_check(world):
+    del world.store.rows['backlog_release', checks.EXCLUSIONS]
+    world.facts.on_legal_hold = True
+    assert release(world) is None
+    world.refused.labels.assert_called_with('hold')
+
+
+def test_an_unreadable_exclusion_list_releases_nothing(world, monkeypatch):
+    read = MemoryTransaction.get_existing
+
+    def failing(tx, table, key):
+        if key == checks.EXCLUSIONS:
+            raise ServiceUnavailable('synthetic')
+        return read(tx, table, key)
+
+    monkeypatch.setattr(MemoryTransaction, 'get_existing', failing)
+    assert release(world) is None
+    assert ('results', 'first') not in world.store.rows
+    world.refused.labels.assert_called_with('unavailable')
+
+
 @pytest.mark.parametrize(
     'fields',
     [
-        None,
+        'empty',
         {'updated_at': NOW - 86400},
         {'updated_at': NOW + 1},
         {'owner_keys': ['raw-identifier']},
@@ -199,10 +226,10 @@ def test_a_refused_account_releases_nothing(world, case):
         {'note': 'unknown field'},
     ],
 )
-def test_without_a_current_exclusion_list_nothing_is_released(world, fields):
+def test_an_exclusion_list_that_is_not_current_releases_nothing(world, fields):
     key = ('backlog_release', checks.EXCLUSIONS)
-    if fields is None:
-        del world.store.rows[key]
+    if fields == 'empty':
+        world.store.rows[key] = {}  # A document that exists is not a missing one.
     else:
         world.store.rows[key].update(fields)
     before = deepcopy(world.store.rows)
@@ -292,10 +319,10 @@ def test_a_long_run_of_refused_pieces_does_not_block_the_account(world):
     assert release(world)['segment_id'] == 'second'
 
 
-def test_an_account_has_a_fixed_limit(world, monkeypatch):
-    monkeypatch.setattr(checks, 'MAX_PIECES_PER_OWNER', 1)
-    assert released(world) == ['first']
-    world.refused.labels.assert_called_with('owner_limit')
+def test_an_account_past_the_old_limit_keeps_draining(world):
+    assert release(world)['segment_id'] == 'first'
+    world.store.rows['owners', owner_key(UID)][checks.FIELD]['released'] = 2_500
+    assert released(world) == ['second']
 
 
 def test_what_waited_behind_the_head_leaves_only_through_the_checks(world):
@@ -369,7 +396,7 @@ def test_a_part_waits_for_the_earlier_part_of_its_recording(world):
     assert world.store.rows['jobs', 'first']['state'] == 'result_ready'
 
 
-@pytest.mark.parametrize('policy', [None, {'mode': 'all'}, {'owner_keys': []}, {'owner_keys': [owner_key('other')]}])
+@pytest.mark.parametrize('policy', [None, {'owner_keys': []}, {'owner_keys': [owner_key('other')]}])
 def test_only_a_named_account_is_released(world, policy):
     row = world.store.rows['backlog_release', 'gate']
     if policy is None:  # The older document has no list at all.

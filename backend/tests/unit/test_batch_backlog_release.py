@@ -318,10 +318,11 @@ LISTED = dict(
 )
 
 
-def test_open_gate_rejects_all_mode_even_with_a_current_heartbeat():
+def test_all_mode_admits_an_unlisted_account_and_a_named_list_does_not():
     row = {**LISTED, 'reach_seconds': 0}
-    assert gate.Gate.parse(row).standing(NOW) is None
-    assert gate.Gate.parse({**row, 'mode': 'all'}).standing(NOW) == 'allowlist'
+    unlisted = owner_key('synthetic')
+    assert gate.Gate.parse(row).refusal(unlisted, NOW) == 'allowlist'
+    assert gate.Gate.parse({**row, 'mode': 'all', 'owner_keys': []}).refusal(unlisted, NOW) is None
 
 
 def test_meter_holds_only_nonfresh_provider_rows_even_with_legacy_release(monkeypatch):
@@ -857,7 +858,34 @@ def test_the_shared_read_gives_the_reason_the_queue_alarm_watches(fields, reason
     if fields is not None:
         opened(store)
         store.rows['backlog_release', 'gate'].update(fields)
-    assert gate.hint(store, owner_key('synthetic'), NOW) == reason
+    assert gate.hint(store, owner_key('synthetic'), 'synthetic', NOW) == reason
+
+
+def all_accounts(store):
+    opened(store, owners=())
+    store.rows['backlog_release', 'gate']['mode'] = 'all'
+
+
+def test_all_mode_releases_an_unlisted_paid_account():
+    store = Hinted()
+    ready(store, 'a')
+    all_accounts(store)
+    assert merge(store)['segment_id'] == 'a' and store.rows['results', 'a']['backlog_release'] is True
+
+
+@pytest.mark.parametrize('mode', ['all', 'allowlist_only'])
+def test_an_unpaid_account_opens_no_release_transaction(monkeypatch, plan_client, mode):
+    monkeypatch.setattr(gate, '_hints', {})
+    snapshot = plan_client.collection.return_value.document.return_value.get.return_value
+    snapshot.to_dict.return_value = {'subscription': {'plan': 'basic'}}
+    store = Hinted()
+    ready(store, 'a')
+    all_accounts(store) if mode == 'all' else opened(store)
+    live = Mock(side_effect=gate.read)
+    monkeypatch.setattr(gate, 'read', live)
+    assert merge(store) is None and gate.hint(store, owner_key('synthetic'), 'synthetic', NOW) == 'unpaid'
+    live.assert_not_called()
+    assert ('results', 'a') not in store.rows
 
 
 class Unreadable(Hinted):
@@ -884,14 +912,14 @@ def test_a_failed_shared_read_is_remembered_and_costs_nobody_a_transaction(monke
     ready(store, 'a')
     opened(store)
     assert [merge(store, owner=owner) for owner in ('synthetic', 'nobody', 'synthetic')] == [None] * 3
-    assert store.hints == 1 and gate.hint(store, owner_key('synthetic'), NOW) == 'error'
+    assert store.hints == 1 and gate.hint(store, owner_key('synthetic'), 'synthetic', NOW) == 'error'
     store.down = False
     monkeypatch.setattr(gate, 'HINT_SECONDS', 0)  # The minute is over.
     assert merge(store)['segment_id'] == 'a'
 
 
 def test_a_store_without_the_shared_read_leaves_the_decision_to_the_transaction():
-    assert gate.hint(MemoryStore(), owner_key('synthetic'), NOW) is None
+    assert gate.hint(MemoryStore(), owner_key('synthetic'), 'synthetic', NOW) is None
 
 
 @pytest.mark.parametrize('trust', [None, 'trusted', 'untrusted'])

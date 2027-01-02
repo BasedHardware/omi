@@ -47,19 +47,16 @@ WINDOW = Gauge('omi_batch_pipeline_backlog_token_window', 'Epoch hour of observe
 BLOCK = 16
 TOKEN_KEYS = tuple(f'prepaid-{index:02d}' for index in range(16))
 HEARTBEAT_SECONDS = 180  # A gate document older than this has no live writer.
-# Shortest and longest poll interval of a transcribed upload that waits for the release. Behind a closed release it
-# changes only when an operator opens it; an open one takes days to reach every upload. Phones obey any hint and
+# Shortest and longest poll interval of a transcribed upload that waits for the release, open or closed: a release
+# takes days to reach every upload, and free accounts' uploads are not released at all. Phones obey any hint and
 # forget it at a restart; they already ask only every six hours about an upload held on the server.
-HELD_POLL_MS = {
-    'closed': (4 * 60 * 60 * 1000, 6 * 60 * 60 * 1000),
-    'open': (60 * 60 * 1000, 120 * 60 * 1000),
-}
+HELD_POLL_MS = (4 * 60 * 60 * 1000, 6 * 60 * 60 * 1000)
 OBSERVED_SECONDS = 60
 OBSERVE_TIMEOUT_SECONDS = 2
 HINT_SECONDS = 60
-# Namespace -> (monotonic read time, why nobody releases, who is on the list).
-_hints: dict[str, tuple[float, str | None, tuple[str, ...]]] = {}
-_observed: dict[str, tuple[float, str | None]] = {}  # Namespace -> (monotonic read time, gate state).
+# Namespace -> (monotonic read time, why nobody releases, who is on the list; None admits every account).
+_hints: dict[str, tuple[float, str | None, tuple[str, ...] | None]] = {}
+_observed: dict[str, tuple[float, bool]] = {}  # Namespace -> (monotonic read time, gate readable).
 TOKENS_PER_DOCUMENT_MIN = 60  # One release a minute does not contend, so a small rate keeps one exact count.
 PLAN_TTL_SECONDS = 300  # One users/{uid} read per owner per process in this window; a downgrade holds after it.
 
@@ -157,14 +154,13 @@ class Gate:
             return 'closed'
         if not 0 <= now - self.updated_at < HEARTBEAT_SECONDS:
             return 'stale'
-        # Only named accounts are ever released. Every other mode releases nothing.
-        return None if self.mode == 'allowlist_only' else 'allowlist'
+        return None
 
     def refusal(self, owner_key: str, now: float) -> str | None:
         """Why this account may not release now. What belongs to one piece is judged by the checks, not here."""
         if reason := self.standing(now):
             return reason
-        if owner_key not in self.owner_keys:
+        if self.mode != 'all' and owner_key not in self.owner_keys:
             return 'allowlist'
         used = self.used()
         # A small rate keeps one exact count, so a spent hour is refused before any check is read. At a larger
@@ -247,12 +243,12 @@ def read(
     return gate, None
 
 
-def hint(store, owner_key: str, now: float) -> str | None:
+def hint(store, owner_key: str, owner_id: str, now: float) -> str | None:
     """Why a release transaction for this account is not worth opening now, or None. Never authority to commit.
 
-    Most accounts with held speech are not on the list. One shared read a minute answers for all of them; the
-    transaction reads the live gate again. A failed read counts as a refusal for that minute: a listed account
-    waits, and nobody else's commit pays for another read or transaction.
+    One shared read a minute answers for every account; the transaction reads the live gate again. A failed read
+    counts as a refusal for that minute: a released account waits, and nobody else's commit pays for another read
+    or transaction. The plan is checked here too, from its cache, so a free account opens no release transaction.
     """
     read_only = getattr(store, 'run_read_only', None)
     if read_only is None:
@@ -266,21 +262,26 @@ def hint(store, owner_key: str, now: float) -> str | None:
             )
             gate = Gate.parse(row) if row else None
             refusal = 'missing' if not row else 'closed' if gate is None else gate.standing(now)
-            listed = gate.owner_keys if gate else ()
+            if gate:
+                listed = None if gate.mode == 'all' else gate.owner_keys
         except Exception as error:
             logger.warning('event=batch_merge outcome=backlog_hint_unavailable exception_type=%s', type(error).__name__)
         checked = _hints[store.namespace] = (time.monotonic(), refusal, listed)
-    return checked[1] or (None if owner_key in checked[2] else 'allowlist')
+    _, refusal, listed = checked
+    if refusal:
+        return refusal
+    if listed is not None and owner_key not in listed:
+        return 'allowlist'
+    return None if paid_owner(owner_id) else 'unpaid'
 
 
-def observed_state(store) -> str | None:
-    """``open`` or ``closed`` right now, for a poll hint only: never authority to hold or commit a row.
+def gate_readable(store) -> bool:
+    """Whether there is a valid release gate, for a poll hint only: never authority to hold or commit a row.
 
     The services that answer polls do not carry the release configuration, so this reads the document the
     heartbeat refreshes. One read serves a process for a minute, and it is a snapshot outside the poll's
-    transaction because a lock there would contend with the heartbeat and every token refill. A stale gate
-    releases nothing, whatever it says, so it answers ``closed``. A gate that is missing or unreadable answers
-    None, which keeps the ordinary poll interval.
+    transaction because a lock there would contend with the heartbeat and every token refill. A gate that is
+    missing or unreadable answers False, which keeps the ordinary poll interval.
     """
     checked = _observed.get(store.namespace)
     if checked is not None and 0 <= time.monotonic() - checked[0] < OBSERVED_SECONDS:
@@ -289,10 +290,7 @@ def observed_state(store) -> str | None:
         row = store.run_read_only(
             lambda tx: tx.get('backlog_release', 'gate'), deadline=time.monotonic() + OBSERVE_TIMEOUT_SECONDS
         )
-        gate = Gate.parse(row) if row else None
-        state = gate.state if gate else None
-        if gate and (gate.mode == 'allowlist_only' or not 0 <= time.time() - gate.updated_at < HEARTBEAT_SECONDS):
-            state = 'closed'  # Open for a few named accounts, or no live writer: everyone else's uploads still wait.
+        readable = bool(row) and Gate.parse(row) is not None
     except Exception:
         record_fallback(
             component='firestore_read',
@@ -302,14 +300,14 @@ def observed_state(store) -> str | None:
             outcome='degraded',
             log=logger,
         )
-        state = None
-    _observed[store.namespace] = (time.monotonic(), state)
-    return state
+        readable = False
+    _observed[store.namespace] = (time.monotonic(), readable)
+    return readable
 
 
-def held_poll_ms(state: str, job_id: str) -> int:
-    """Fixed per upload within the state's range, so neither phones nor one phone's uploads come back together."""
-    shortest, longest = HELD_POLL_MS[state]
+def held_poll_ms(job_id: str) -> int:
+    """Fixed per upload within the range, so neither phones nor one phone's uploads come back together."""
+    shortest, longest = HELD_POLL_MS
     return shortest + zlib.crc32(job_id.encode()) % (longest - shortest)
 
 

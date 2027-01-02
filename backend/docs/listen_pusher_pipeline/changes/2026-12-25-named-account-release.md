@@ -1,13 +1,19 @@
-# Held speech is released for named accounts only, piece by piece
+# Held speech is released piece by piece, to paid accounts
 
-This sets the provider backlog gate back to `closed` and its rate from 1,000 to 100 pieces an hour: #29773 had set it
-to `open` with an empty owner list. It also changes what the gate does when it is opened. Contract:
+**Changed by SCA-10452, ruling R-20270102-03.** Mode `all` releases every paid account. The 10-account and 2,500-piece
+limits are gone. The exclusion list is optional. The gate controls are set live, so a deploy keeps them.
+
+Contract:
 [Release of held provider speech](../sync-and-recovery.md#release-of-held-provider-speech).
 
-**Who.** Only accounts in `BATCH_PIPELINE_BACKLOG_RELEASE_OWNER_KEYS`, at most 10 while open. An empty list, mode
-`all` and the older gate document without a list release nothing. The heartbeat refuses to publish such an open gate,
-so the last document goes stale and the gate closes within three minutes. The account must also be on a paid plan; that
-lookup now has a two-second limit, because it runs inside the merge transaction.
+**Who.** With `BATCH_PIPELINE_BACKLOG_RELEASE_MODE=allowlist_only` (the default), only accounts in
+`BATCH_PIPELINE_BACKLOG_RELEASE_OWNER_KEYS`, at most 100; an empty list releases nothing. With `all`, every account.
+In both modes only a paid plan releases: free, trial and unknown accounts stay held. The plan is checked before a
+release transaction is opened and again inside it; both come from one lookup cached for five minutes, with a two-second
+limit. A committer from before this change reads an open `all` gate as `allowlist` and releases nothing.
+
+**Live settings.** `STATE`, `RATE_PER_HOUR`, `MODE` and `OWNER_KEYS` are set on the serving `backend-integration`
+revision and carried by name (`deploy/ops/live_only.yaml`). A revision without them is closed.
 
 **What a released piece gets.** A transcript only. Every released piece carries the `backlog_release` mark, whatever
 its age, its clock or `ENRICHMENT_MAX_AGE_HOURS`. Two switches decide whether the mark holds:
@@ -62,9 +68,10 @@ Pieces of the GPU route that were already backlog (uploaded 72 hours or more bef
 the same checks and the same budget. Before, they followed in plain order once the head had left, also after the gate was
 closed again. Every newer upload keeps plain order and passes a piece the release left held, with the gate open or closed.
 
-**The exclusion list** is the document `backlog_release/exclusions`: `schema_version` 1, `owner_keys`, `piece_keys`
-(`sha256(["owner","piece",generation])`) and `updated_at`. Missing, malformed or older than 24 hours releases nothing.
-An operator writes it before each day of a release; nothing in this change writes it.
+**The exclusion list** is optional. It is the document `backlog_release/exclusions`: `schema_version` 1, `owner_keys`, `piece_keys`
+(`sha256(["owner","piece",generation])`) and `updated_at`. No document excludes nothing. A document that exists must be
+valid: empty, malformed, older than 24 hours or unreadable releases nothing. The account's deletion, its legal hold,
+its deletion markers and the holds on the stored input are checked for every piece without it.
 
 **Read outside the commit transaction**, seconds before it at most: the account, its legal hold, its recordings, its
 deletion markers and the stored input. The markers are read twice: with the first checks, and again last, after the
@@ -75,17 +82,19 @@ deletion and the deletion of the piece's own conversation are read inside it.
 **When the gate cannot be read**, the commit call remembers that for a minute and skips the release. A listed account waits
 that minute; for every other account an empty answer stays an empty answer.
 
-**Limits.** 100 pieces an hour for all accounts together and 2,500 per account. A piece costs about 70 document reads
-and one object metadata read.
+**Limits.** `RATE_PER_HOUR` pieces for all accounts together; no limit per account. The code limits pieces, not money:
+whoever opens the gate watches the spend and closes it. A piece costs about 70 document reads and one object metadata
+read. In `all`, a commit call that has nothing else to commit for a paid account opens a release transaction, whether or
+not that account has held speech.
 
-**Upload status.** While only named accounts are released, `poll_after_ms` of waiting uploads stays at the four to six
-hours of a closed release for everyone, so a small start does not make every waiting phone ask more often.
+**Upload status.** `poll_after_ms` of waiting uploads stays at four to six hours with the gate open or closed, so
+opening it does not make waiting phones, free accounts' included, ask more often.
 
 **Before opening.**
 1. Every committer runs this version. An open gate is published as `schema_version` 3. The version before this one reads
    that as closed, so an old committer releases nothing.
 2. Nobody has started deleting the markers, and the two switches above are as described.
-3. The exclusion list is written that day.
+3. An exclusion list, if one exists, was written that day. Delete it or keep it current.
 
 **Before a rollback, close the gate.** The version before this one ignores the progress field. GPU pieces these checks
 refused then leave in plain order and **without the mark**, so recent ones, or ones with an estimated time, can get
@@ -94,8 +103,8 @@ full processing. That happens with a closed gate too, once a release has begun f
 **Stop.** Any one of these:
 - `BATCH_PIPELINE_BACKLOG_RELEASE_STATE=closed`
 - `BATCH_PIPELINE_PROVIDER_BACKLOG_RELEASE_ENABLED=false`
-- take the account off the list
-- let the exclusion list go out of date
+- take the account off the list (mode `allowlist_only`)
+- write an exclusion list that names the account
 
 **What a stop does not undo.** Released text stays in the new or joined conversation, its minutes stay on the month
 they were recorded in, and a joined conversation stays transcript-only until its owner asks for a summary. Progress is

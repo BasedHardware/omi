@@ -218,13 +218,18 @@ def test_safe_reach(reach):
         {'owner_keys': ('raw-identifier',)},
         {'owner_keys': ('a' * 64,) * 2},
         {'owner_keys': tuple(f'{i:064x}' for i in range(101))},
-        {'state': 'open', 'mode': 'all'},
-        {'state': 'open', 'owner_keys': tuple(f'{i:064x}' for i in range(11))},
     ],
 )
 def test_invalid_policy_is_rejected_without_identifiers_in_error(values):
     with pytest.raises(ValueError, match='^invalid backlog heartbeat configuration$'):
         replace(WriterConfig(), **values).validate()
+
+
+@pytest.mark.parametrize(
+    'values', [{'mode': 'all'}, {'owner_keys': tuple(f'{i:064x}' for i in range(100))}], ids=['all', 'hundred']
+)
+def test_an_open_writer_takes_every_account_or_a_long_list(values):
+    replace(WriterConfig(), state='open', **values).validate()
 
 
 def test_env_config_is_disabled_closed_by_default_and_validates_reach(monkeypatch):

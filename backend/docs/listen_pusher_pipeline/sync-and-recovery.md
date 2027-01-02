@@ -1073,8 +1073,8 @@ A builder can load an ordinary recording just before a historical append. Each p
 
 ### Release of held provider speech
 
-The gate releases only accounts it names: `allowlist_only`, at most 10 accounts while open, an empty list releases
-nothing. The account must be on a paid plan ([plan lookup](changes/2026-12-23-held-release.md)). The committer then takes the next piece, in capture order, that passes every check in
+In `allowlist_only` the gate releases only the accounts it names (at most 100; an empty list releases nothing). In
+`all` it releases every account. In both modes the account must be on a paid plan ([plan lookup](changes/2026-12-23-held-release.md)). The committer then takes the next piece, in capture order, that passes every check in
 `utils/batch_pipeline/backlog_release_checks.py`. A refused piece is passed over and keeps its row and its stored
 input; one refused for a reason that can pass is judged again later. A check that cannot be read refuses and passes nothing
 over. Released pieces are marked transcript-only. An open gate is `schema_version` 3, which older committers read as

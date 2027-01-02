@@ -1,6 +1,6 @@
-"""What a listed account's held speech must pass before the backlog gate commits it.
+"""What an account's held speech must pass before the backlog gate commits it.
 
-The gate document says who is on the list and how fast. This module picks the piece: the next one of the
+The gate document says which accounts and how fast. This module picks the piece: the next one of the
 account that passes every check, in capture order. A piece that fails one is passed over and stays exactly as
 it was: held, with its stored input untouched. One refused for a reason that can end by itself is looked at again.
 A check that cannot be read refuses, and nothing is passed over.
@@ -42,7 +42,6 @@ from utils.other.local_storage import create_storage_client
 PASSED_OVER = Counter('omi_batch_pipeline_backlog_passed_over_total', 'Held pieces a release left held', ['reason'])
 
 FIELD = 'backlog_release'  # Progress of this account's release, on its owner row.
-MAX_PIECES_PER_OWNER = 2_500
 PIECES_PER_TRANSACTION = 5
 TRANSACTIONS_PER_COMMIT = 4  # A commit call goes on past this many pages of refused pieces, then waits for the next.
 # Pieces uploaded in the last three days are not backlog: they keep today's path. Older ones are also what
@@ -89,7 +88,7 @@ def piece_key(job: dict) -> str:
 
 @dataclass(frozen=True)
 class Exclusions:
-    """Accounts and single files that are never released. Kept current by an operator, at most a day old."""
+    """Accounts and single files that are never released. Optional; one that is written is at most a day old."""
 
     owner_keys: frozenset[str]
     piece_keys: frozenset[str]
@@ -465,9 +464,9 @@ def next_piece(
         'spans': [],
         **(owner.get(FIELD) or {}),
     }
-    if progress['released'] >= MAX_PIECES_PER_OWNER:
-        return None, 'owner_limit'
-    listed = Exclusions.parse(tx.get_existing('backlog_release', EXCLUSIONS), now)
+    # Only a document that does not exist means nothing is excluded. One that exists must be valid.
+    row = tx.get_existing('backlog_release', EXCLUSIONS)
+    listed = Exclusions(frozenset(), frozenset()) if row is None else Exclusions.parse(row, now)
     if listed is None:
         return None, 'exclusions'
     after, again = progress['after'], progress['again']

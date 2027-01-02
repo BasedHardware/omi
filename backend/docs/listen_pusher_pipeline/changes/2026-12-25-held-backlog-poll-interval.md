@@ -1,5 +1,9 @@
 # 2026-12-25: ask rarely about uploads that wait for the backlog release
 
+Since SCA-10452 (ruling R-20270102-03) the interval is four to six hours with the gate open too: a release that admits
+every paid account must not make waiting phones, free accounts' included, ask more often. The one-to-two-hour interval
+below is gone.
+
 - `GET /v2/sync-local-files/{job_id}` answered a `poll_after_ms` of 3000 when every unit of the upload is
   transcribed and at least one is a provider backlog unit that waits for the metered release. It is now four to six
   hours while the release is closed and one to two hours while it is open, fixed per upload.
