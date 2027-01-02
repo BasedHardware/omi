@@ -73,7 +73,6 @@ static int fs_unlink(const char *path) { assert(locked); return 0; }
 static int fs_mkdir(const char *path) { assert(locked); return 0; }
 static void k_msleep(int ms) {}
 static void k_sleep(int ms) {}
-static bool write_to_tx_queue(uint8_t *data, size_t size) { return false; }
 static void k_sem_give(int *sem) { assert(sem == &pusher_wake_sem); wakes++; }
 static uint32_t file_num_array[2], audio_size;
 static uint32_t get_file_size(uint8_t num) { assert(num == 1); return audio_size; }
@@ -91,29 +90,58 @@ static uint32_t sys_get_le32(const uint8_t *p) {
     return p[0] | p[1] << 8 | p[2] << 16 | (uint32_t)p[3] << 24;
 }
 """
-source += section((ROOT / "config.h").read_text(), "#define MINIMAL_PACKET_SIZE", "#define CODEC_OPUS_APPLICATION")
+config = (ROOT / "config.h").read_text()
+source += section(config, "#define NETWORK_RING_BUF_SIZE", "\n") + "\n"
+source += section(config, "#define MINIMAL_PACKET_SIZE", "#define CODEC_OPUS_APPLICATION")
 source += section(tx, "#define MAX_STORAGE_BYTES", "\n") + "\n"
 source += r"""
 
-#define RING_BUFFER_HEADER_SIZE 2
 #define LOG_DBG(...) ((void)0)
+static int warnings;
+static int64_t now_ms;
+static int64_t k_uptime_get(void) { return now_ms; }
+#define LOG_WRN(...) (++warnings)
 #define MIN(a,b) ((a) < (b) ? (a) : (b))
-static uint8_t tx_buffer[CODEC_OUTPUT_MAX_BYTES + 2];
-static unsigned received, fragments;
+struct ring_buf { size_t used; };
+static bool ring_buf_is_empty(struct ring_buf *b) { return !b->used; }
+static size_t ring_buf_put(struct ring_buf *b, uint8_t *data, size_t n);
+static size_t ring_buf_get(struct ring_buf *b, uint8_t *data, size_t n);
+"""
+source += section(tx, "#define RING_BUFFER_HEADER_SIZE", "K_THREAD_STACK_DEFINE(pusher_stack")
+source += r"""
+// Fixed-size records, with the same byte capacity as the device queue.
+static size_t ring_buf_put(struct ring_buf *b, uint8_t *data, size_t n) {
+    if (b->used + n > sizeof(tx_queue)) return 0;
+    memcpy(tx_queue + b->used, data, n);
+    b->used += n;
+    return n;
+}
+static size_t ring_buf_get(struct ring_buf *b, uint8_t *data, size_t n) {
+    if (b->used < n) return 0;
+    memcpy(data, tx_queue, n);
+    b->used -= n;
+    memmove(tx_queue, tx_queue + n, b->used);
+    return n;
+}
+static unsigned notifications;
+static uint16_t last_id;
+static uint8_t payload[CODEC_OUTPUT_MAX_BYTES];
 struct bt_conn { uint16_t mtu; };
 static struct { int attrs[2]; } audio_service;
 static uint16_t bt_gatt_get_mtu(struct bt_conn *conn) { return conn->mtu; }
 static int bt_gatt_notify(struct bt_conn *conn, int *attr, uint8_t *data, unsigned len) {
-    assert(len > 3 && len + 3 <= conn->mtu);
-    assert(data[2] == fragments++);
-    assert(!memcmp(data + 3, tx_buffer + 2 + received, len - 3));
-    received += len - 3;
+    assert(len == sizeof(payload) + NET_BUFFER_HEADER_SIZE && len + 3 <= conn->mtu);
+    assert(data[2] == 0);
+    last_id = data[0] | data[1] << 8;
+    memcpy(payload, data + NET_BUFFER_HEADER_SIZE, sizeof(payload));
+    notifications++;
     return 0;
 }
-static unsigned tx_buffer_size = 8;
-static bool pending;
-static bool load_tx_frame(void) { return pending; }
-static void consume_tx_frame(void) { pending = false; }
+static void stage_storage_frame(void) {
+    tx_buffer_size = 8;
+    memset(tx_buffer + RING_BUFFER_HEADER_SIZE, 0x55, tx_buffer_size);
+    tx_frame_pending = true;
+}
 """
 source += section(sd, "static int audio_path(", "uint32_t get_file_size(")
 source += section(sd, "int move_write_pointer(", "int read_audio_data(")
@@ -124,6 +152,20 @@ source += section(tx, "#define OPUS_PREFIX_LENGTH", "static bool use_storage")
 source += section(sd, "static int delete_audio_file_locked(", "int save_offset(")
 source += section(tx, "int broadcast_audio_packets(", "void accel_off(")
 source += r"""
+#define BT_GATT_CCC_NOTIFY 1
+static struct bt_conn *bt_conn_ref(struct bt_conn *conn) { return conn; }
+static void bt_conn_unref(struct bt_conn *conn) {}
+static bool bt_gatt_is_subscribed(struct bt_conn *conn, int *attr, int type) { return true; }
+static bool is_sd_on(void) { assert(0 && "connected storage access"); return true; }
+static void k_yield(void) {}
+static bool storage_is_on = true;
+static uint8_t heartbeat_count;
+static void drain_subscribed(struct bt_conn *current_connection) {
+    // Run the production drain loop once per simulated pusher wake.
+"""
+source += section(tx, "        while (tx_frame_pending", "\n    }\n}")
+source += r"""
+}
 int main(void) {
     assert(initialize_audio_file(100) < 0 && opens == 0);
     open_rc = -EIO;
@@ -135,29 +177,28 @@ int main(void) {
     assert(initialize_audio_file(1) == 0);
     assert(move_write_pointer(1) == 0);
     memset(storage_temp_data, 0x4a, sizeof(storage_temp_data));
-    memset(tx_buffer + 2, 0x55, tx_buffer_size);
     buffer_offset = 435;
-    pending = true;
+    stage_storage_frame();
     open_rc = -ENOENT;
-    assert(!write_to_storage() && pending && used == 0 && closes == 2);
+    assert(!write_to_storage() && tx_frame_pending && used == 0 && closes == 2);
     open_rc = 0;
     storage_reset_pending_append();
     assert(buffer_offset == MAX_WRITE_SIZE && storage_temp_data[0] == 0x4a);
     limit = 0;
-    assert(!write_to_storage() && pending && used == 0 && closes == 3);
+    assert(!write_to_storage() && tx_frame_pending && used == 0 && closes == 3);
     limit = 17;
     fail_after = 34;
-    assert(!write_to_storage() && pending && used == 34 && closes == 4);
+    assert(!write_to_storage() && tx_frame_pending && used == 34 && closes == 4);
     fail_after = -1;
-    assert(write_to_storage() && !pending && used == 440 && buffer_offset == 9);
+    assert(write_to_storage() && !tx_frame_pending && used == 440 && buffer_offset == 9);
     for (int i = 0; i < 435; i++) assert(file[i] == 0x4a);
     assert(file[435] == 8 && storage_temp_data[0] == 8);
     buffer_offset = 430;
-    pending = true;
+    stage_storage_frame();
     close_rc = -EIO;
-    assert(!write_to_storage() && used == 880 && !pending);
+    assert(!write_to_storage() && used == 880 && !tx_frame_pending);
     close_rc = 0;
-    pending = true;
+    stage_storage_frame();
     assert(write_to_storage() && used == 880 && buffer_offset == 9);
     // Routine cleanup of a transferred file must preserve RAM-only audio.
     storage_reset_pending_append();
@@ -165,7 +206,7 @@ int main(void) {
     assert(storage_temp_data[9] == 0 && storage_temp_data[439] == 0);
     assert(file[870] == 8 && file[878] == 0x55);
     buffer_offset = 435;
-    pending = true;
+    stage_storage_frame();
     limit = 17;
     fail_after = 897;
     assert(!write_to_storage() && storage_accepted == 17);
@@ -174,11 +215,11 @@ int main(void) {
     assert(write_to_storage() && used == 897 && buffer_offset == 9);
     file_num_array[0] = MAX_STORAGE_BYTES - MAX_WRITE_SIZE;
     buffer_offset = 430;
-    pending = true;
+    stage_storage_frame();
     fail_after = -1;
     assert(write_to_storage() && file_num_array[0] == MAX_STORAGE_BYTES);
-    pending = true;
-    assert(!write_to_storage() && pending && buffer_offset == 0);
+    stage_storage_frame();
+    assert(!write_to_storage() && tx_frame_pending && buffer_offset == 0);
     int before = closes;
     used = 0;
     limit = 4;
@@ -211,21 +252,46 @@ int main(void) {
     update_file_size();
     assert(file_num_array[0] == 440 && file_num_array[1] == 123);
 
-    const uint16_t mtus[] = {23, 100, 185, 247, 517};
-    tx_buffer_size = CODEC_OUTPUT_MAX_BYTES;
-    for (unsigned i = 0; i < tx_buffer_size; ++i) tx_buffer[i+2] = i;
-    for (unsigned i = 0; i < sizeof(mtus)/sizeof(mtus[0]); ++i) {
-        struct bt_conn conn = {mtus[i]};
-        received = fragments = 0;
-        pending = true;
-        if (conn.mtu < MINIMAL_PACKET_SIZE) {
-            assert(!push_to_gatt(&conn) && pending && !received && !fragments);
-            conn.mtu = MINIMAL_PACKET_SIZE;
-        }
-        assert(push_to_gatt(&conn) && !pending && received == tx_buffer_size);
-        assert(fragments == 1);
+    consume_tx_frame(); // Clear the pending storage test frame.
+    struct bt_conn conn = {100};
+    uint8_t frame[CODEC_OUTPUT_MAX_BYTES];
+    for (unsigned i = 0; i < sizeof(frame); ++i) frame[i] = i;
+    assert(broadcast_audio_packets(frame, sizeof(frame)) == 0);
+    drain_subscribed(&conn);
+    assert(notifications == 1 && last_id == 0 && !memcmp(payload, frame, sizeof(frame)));
+
+    conn.mtu = 23;
+    const unsigned drops = NETWORK_RING_BUF_SIZE + 8;
+    int before_wakes = wakes;
+    for (unsigned i = 0; i < drops; ++i) {
+        frame[0] = i;
+        assert(broadcast_audio_packets(frame, sizeof(frame)) == 0);
+        drain_subscribed(&conn);
+        assert(ring_buf_is_empty(&ring_buf) && !tx_frame_pending && notifications == 1);
     }
-    assert(broadcast_audio_packets(tx_buffer, 8) == -1 && wakes == 1);
+    assert(wakes == before_wakes + drops && low_mtu_drops == drops && warnings == 1);
+    assert(!push_to_gatt(&conn) && low_mtu_drops == drops);
+
+    const uint16_t mtus[] = {100, 185, 247, 517};
+    for (unsigned i = 0; i < sizeof(mtus)/sizeof(mtus[0]); ++i) {
+        conn.mtu = mtus[i];
+        frame[0] = 0xf0 + i;
+        assert(broadcast_audio_packets(frame, sizeof(frame)) == 0);
+        drain_subscribed(&conn);
+        assert(notifications == 2 + i && last_id == drops + 1 + i);
+        assert(!memcmp(payload, frame, sizeof(frame)));
+    }
+
+    // A genuinely full queue must still wake the pusher after failed retries.
+    for (unsigned i = 0; i < NETWORK_RING_BUF_SIZE; ++i)
+        assert(broadcast_audio_packets(frame, sizeof(frame)) == 0);
+    before_wakes = wakes;
+    assert(broadcast_audio_packets(frame, sizeof(frame)) == -1 && wakes == before_wakes + 1);
+    conn.mtu = 99;
+    now_ms = 10000;
+    drain_subscribed(&conn);
+    assert(ring_buf_is_empty(&ring_buf) && !tx_frame_pending);
+    assert(low_mtu_drops == drops + NETWORK_RING_BUF_SIZE && warnings == 2);
     return 0;
 }
 """

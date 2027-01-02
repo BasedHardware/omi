@@ -558,6 +558,7 @@ static void consume_tx_frame(void)
 K_THREAD_STACK_DEFINE(pusher_stack, 4096);
 static struct k_thread pusher_thread;
 static uint16_t packet_next_index = 0;
+static uint32_t low_mtu_drops;
 static uint8_t pusher_temp_data[CODEC_OUTPUT_MAX_BYTES + NET_BUFFER_HEADER_SIZE];
 
 static bool push_to_gatt(struct bt_conn *conn)
@@ -566,7 +567,23 @@ static bool push_to_gatt(struct bt_conn *conn)
      * Link-layer data length is independent of the ATT MTU. */
     const uint16_t mtu = bt_gatt_get_mtu(conn);
     const uint16_t overhead = 3U + NET_BUFFER_HEADER_SIZE;
-    if (mtu < MINIMAL_PACKET_SIZE || !load_tx_frame() || tx_buffer_size > mtu - overhead) {
+    if (!load_tx_frame()) {
+        return false;
+    }
+    if (mtu < MINIMAL_PACKET_SIZE) {
+        /* Keep live audio current and leave a gap in the phone's packet sequence. */
+        static int64_t next_warning_ms;
+        const int64_t now = k_uptime_get();
+        packet_next_index++;
+        consume_tx_frame();
+        low_mtu_drops++;
+        if (now >= next_warning_ms) {
+            LOG_WRN("ATT MTU %u too small for live audio, dropped %u frames total", mtu, low_mtu_drops);
+            next_warning_ms = now + 10000;
+        }
+        return true;
+    }
+    if (tx_buffer_size > mtu - overhead) {
         return false;
     }
 
