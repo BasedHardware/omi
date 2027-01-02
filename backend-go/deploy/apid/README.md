@@ -116,6 +116,38 @@ Install order: an apid binary older than `--rate-limit-boost` rejects the flag a
 the install rolls back. Run the image-only step at this change's merge SHA or later before an
 `apid-install` with `rateLimitBoost` other than 1.
 
+### Environment parity
+
+apid must read what the Python service it takes a route from reads. A variable Python has in
+production and apid does not fails silently: the route answers from Go's default. `env_parity.py`
+refuses that before a ramp. `env_reads.py` finds the variables each unit can read from the Go
+source, and the gate compares them with the composed `prod.overlay.yaml`, `ops/prod.yaml` and
+`ops/live_only.yaml` on one side, and `values-prod.yaml` and the template's name lists on the other.
+
+```bash
+python3 env_parity.py --route "GET /v3/speech-profile"   # before adding a route to waves.json
+python3 env_parity.py --unit speakers                    # what a unit can read, and where
+python3 env_parity.py --generate                         # after the Python overlay changes
+```
+
+`make check` and the `apid-production-env` check run `--check` over every `waves.json` wave that is
+not `blocked`. `wave_plan.py` and other callers can use `check_route_env_parity(routes)`, which
+returns the findings and is empty when the routes may move.
+
+- The block between the markers in `values-prod.yaml` is generated from the Python overlay. Change
+  the overlay, run `--generate`, and give the last `waves.json` wave the same value. The settings
+  below the block are apid's own.
+- To clear a finding, add the variable to `shared` in `env_parity.json` and to the template's
+  `$envNames`, then run `--generate`. A value only Cloud Run holds must first move into the overlay.
+- If the route does not need the variable, add an exemption with the route and the reason. An
+  exemption no live route needs fails the check.
+- A route Python records activity on needs `APID_READONLY_ACTIVITY=on`, a place in the mounted
+  routes file, or an exemption after the accounting under [Prerequisites per wave](#prerequisites-per-wave).
+
+The scan covers names, not meaning. It does not see IAM grants, a Go default that differs from
+Python's when both leave a variable unset, or a live-only value that changes on Cloud Run.
+`wave_plan.py drift` reads the serving revision for those a wave names.
+
 ### Prerequisites, each separately approved
 
 1. Workload Identity binding for the service account: IAM, David's approval.

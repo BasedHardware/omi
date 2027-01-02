@@ -340,6 +340,8 @@ jobs:
         with:
           distribution: temurin
           java-version: "21"
+      - name: Install PyYAML for make env-parity
+        run: python3 -m pip install PyYAML==6.0.3
       - name: Install firebase-tools
         run: npm install -g firebase-tools@15
       - name: Applied migrations are not edited

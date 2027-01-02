@@ -198,7 +198,10 @@ def test_prod_values_load_held_manifest_and_mcp_hosted_after_sync_upload_at_weig
     prod_flags = [{"name": name, "value": "true"} for name in ("GO_RECORDING_STATE_READS", "GO_OWNER_RETRY")]
     expected = {**cards, "env": [*prod_flags, *cards["env"]]}
     values = yaml.safe_load((HERE / "values-prod.yaml").read_text())["canary"]
-    assert {k: values[k] for k in ("allowlist", "secretEnv", "env")} == expected
+    # env_parity.py generates the settings shared with Python as one block, so only the order differs.
+    by_name = lambda env: sorted(env, key=lambda e: e["name"])
+    assert {k: values[k] for k in ("allowlist", "secretEnv")} == {k: expected[k] for k in ("allowlist", "secretEnv")}
+    assert by_name(values["env"]) == by_name(expected["env"])
     manifest = subprocess.check_output(["helm", "template", "dark", HERE, *PROD_INSTALL], text=True)
     assert wave_plan.manifest_allowlist(manifest) == expected["allowlist"]
     assert values["weight"] == 0

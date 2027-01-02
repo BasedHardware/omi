@@ -1,0 +1,199 @@
+{
+  "about": [
+    "What env_parity.py cannot read from source. README.md, \"Environment parity\".",
+    "shared: generated into values-prod.yaml from Python's overlay. goOnly: apid's own settings, required by the units that read them.",
+    "levers: the FIRESTORE_READ_LEVERS keys apid implements, and the units reviewed against that subset. Another unit needs the whole object.",
+    "constructors: {unit: cmd/apid method} where the source does not show the name. composed: names built at run time.",
+    "openers: boot functions that read the environment only for these units. scoped: single boot variables only these units use.",
+    "exemptions: a live route's known difference from Python, and why it is safe. One that no live route needs fails the check. python: it holds only while Python has this value."
+  ],
+  "shared": [
+    "GO_RECORDING_STATE_READS", "GO_OWNER_RETRY", "DREAM_AGENT_ELIGIBILITY",
+    "MOBILE_BATCH_UPLOAD_HOLD_IOS_MIN_BUILD", "REVIEW_SURFACE_MODE", "FSR_USAGE_MONTH_TOTAL_EPOCH",
+    "FIRESTORE_READ_LEVERS", "FSR_DELETION_NEGATIVE_TTL_SECONDS", "HTTP_GET_TIMEOUT",
+    "HOME_SETTLED_EMPTY_WIRE_ENABLED", "OMI_INDEXED_LIST_READS_ENABLED", "HOME_TRANSCRIPTION_PRESENTATION_GATE",
+    "HOME_TRANSCRIPTION_DEADLINE_SECONDS", "HOME_TRANSCRIPTION_QUEUE_HOLD_ENABLED",
+    "HOME_TRANSCRIPTION_MAX_AGE_SECONDS", "HOME_PROCESSING_MAX_AGE_SECONDS", "ENRICHMENT_MAX_AGE_HOURS",
+    "FIRST_WEEK_SUMMARY_GUARANTEE_ENABLED", "CONVERSATIONS_V3", "CONVERSATIONS_V3_STAGE",
+    "OMI_HOME_VISIBILITY_INDEX_STAGE", "OMI_HOME_VISIBILITY_INDEX_WRITERS_SERVING_AT", "FAIR_USE_ENABLED",
+    "BATCH_PIPELINE_ENABLED", "BATCH_ACCOUNT_PRIVACY_WRITER_ENABLED", "SYNC_BACKFILL_ENABLED",
+    "SYNC_LEDGER_FENCE_MODE", "UNLIMITED_V2_BACKFILL_HOURS_CAP_ENABLED"
+  ],
+  "goOnly": {
+    "APID_DATABASE_URL": "apid's own Cloud SQL login; Python has no connection to workerd's database.",
+    "APID_DATABASE_IAM_AUTH": "apid's own Cloud SQL login.",
+    "APID_MCP_FALLBACK_ORIGIN": "apid forwards hosted MCP POSTs to Python; Python is that origin.",
+    "ADMIN_KEY_AUTH_ENABLED": "Python accepts the admin key when this is unset; Go needs the literal true (README.md, wave 2B).",
+    "SUBSCRIPTION_LAUNCH_DATE": "Python's value is held on Cloud Run only, so source cannot compare it. Read it at ro-prod when either side changes.",
+    "OMI_DESKTOP_SPARKLE_BRIDGE_BUILD": "The Go desktop updater's bridge release. Python no longer serves the appcast.",
+    "OMI_DESKTOP_SPARKLE_BRIDGE_TAG": "The Go desktop updater's bridge release. Python no longer serves the appcast.",
+    "GO_BATCH_SESSION_BUCKET": "workerd's session staging, which only Go writes.",
+    "GO_BATCH_SESSION_NAMESPACE": "workerd's session staging, which only Go writes."
+  },
+  "levers": {
+    "keys": [
+      "conversation_list_cursor", "conversation_list_bookmark", "deletion_marker_cache", "usage_month_total",
+      "usage_month_cache"
+    ],
+    "units": ["conversations", "folders", "mcp-hosted", "developer-cards"]
+  },
+  "constructors": {
+    "appscatalog": "catalog",
+    "desktop-chat": "desktopChat",
+    "synchttp-capture-end": "captureEnd",
+    "synchttp-capture-manifest": "captureManifest"
+  },
+  "openers": {
+    "conversationListConfig": ["conversations", "developer-cards", "folders", "mcp-hosted"],
+    "canonicalCursor": ["insights"],
+    "openReceiptUnits": ["synchttp-capture-receipts", "synchttp-capture-upload"],
+    "openPlayback": ["synchttp-audio-file", "synchttp-audio-precache", "synchttp-audio-urls"],
+    "openArtifacts": ["synchttp-audio-file", "synchttp-audio-urls"],
+    "configurePlaybackHistory": ["synchttp-audio-file", "synchttp-audio-precache", "synchttp-audio-urls"],
+    "openDiagnostics": ["device-diagnostics"],
+    "openStaging": ["synchttp-upload"],
+    "openUploads": ["synchttp-upload"],
+    "configureMCPAuth": ["mcp-hosted"],
+    "configureMCPProxy": ["mcp-hosted"],
+    "openAudioClients": ["synchttp-audio-file", "synchttp-audio-precache", "synchttp-audio-urls"]
+  },
+  "scoped": {
+    "LIFECYCLE_EMAIL_SIGNING_SECRET": ["telemetry"]
+  },
+  "composed": {
+    "cmd/apid:speechLimits": ["FAIR_USE_DAILY_SPEECH_MS_UNLIMITED", "FAIR_USE_3DAY_SPEECH_MS_UNLIMITED", "FAIR_USE_WEEKLY_SPEECH_MS_UNLIMITED"],
+    "internal/api/taskintegrations:OAuthUnit": ["TODOIST_CLIENT_ID", "ASANA_CLIENT_ID", "GOOGLE_TASKS_CLIENT_ID", "CLICKUP_CLIENT_ID"]
+  },
+  "exemptions": [
+    {
+      "unit": "*",
+      "env": ["APID_READONLY_ACTIVITY"],
+      "routes": [
+        "GET /v1/static-map", "GET /v1/jit/knowledge-ledger/prompt-snapshot",
+        "GET /v1/jit/knowledge-ledger/mirror-snapshot", "GET /v1/jit/rollout-decision",
+        "GET /v1/jit/trigger-snapshot", "GET /v1/proactivity/feed", "GET /v1/flags",
+        "GET /v1/frame-requests/temporary/{request_id}/image", "GET /v1/users/me/paywall", "GET /v1/users/me/trial",
+        "GET /v1/users/me/llm-usage/top-features", "GET /v1/users/me/llm-usage/total", "GET /v1/users/me/usage",
+        "GET /v1/goals/all", "GET /v1/goals/canonical/list", "GET /v1/daily-score", "GET /v1/scores",
+        "GET /v1/candidates/control", "GET /v1/users/profile", "GET /v1/users/available-languages",
+        "GET /v1/entities", "GET /v1/review/changes", "GET /v1/users/stats/chat-messages",
+        "POST /v1/jit/trigger-feedback", "POST /v1/jit/proactivity/reservations",
+        "POST /v1/proactivity/items/{item_id}/outcomes", "POST /v1/staged-tasks/migrate",
+        "POST /v1/staged-tasks/migrate-conversation-items",
+        "POST /v1/action-items/restore-legacy-conversation-items", "POST /v1/candidates/migrate-staged",
+        "POST /v2/sync-local-files/receipts/wait", "GET /v1/conversations",
+        "GET /v1/conversations/{conversation_id}", "GET /v2/sync-local-files/{job_id}",
+        "GET /v1/users/assistant-settings", "GET /v1/users/language", "GET /v1/users/private-cloud-sync",
+        "GET /v1/users/store-recording-permission", "GET /v1/users/training-data-opt-in",
+        "GET /v1/users/transcription-preferences", "GET /v1/users/me/llm-usage", "GET /v1/candidates",
+        "GET /v1/candidates/{candidate_id}", "GET /v1/staged-tasks", "GET /v1/goals", "GET /v1/goals/{goal_id}",
+        "GET /v1/goals/{goal_id}/detail", "GET /v1/goals/{goal_id}/history",
+        "GET /v1/goals/{goal_id}/progress-events", "GET /v1/advice", "GET /v1/wrapped/{year}",
+        "GET /v1/folders/{folder_id}", "GET /v2/chat-sessions", "GET /v2/chat-sessions/{session_id}",
+        "GET /v3/memories/review-queue/{review_id}", "GET /v2/sync-local-files/held-audio"
+      ],
+      "why": "In waves.json, read-only, before this gate. README.md \"Activity writes\" measures 2B, 2C, P1 and P2: every client family keeps recording on Python. Moving another recording route redoes that accounting."
+    },
+    {
+      "unit": "desktop",
+      "env": ["ANTHROPIC_API_KEY", "GEMINI_API_KEY", "OPENAI_API_KEY"],
+      "why": "The unit refuses to start if apid holds a provider credential (internal/api/desktop checkCredentials)."
+    },
+    {
+      "unit": "chat-sessions",
+      "env": ["BUCKET_CHAT_FILES"],
+      "routes": ["GET /v1/users/stats/chat-messages", "GET /v2/chat-sessions", "GET /v2/chat-sessions/{session_id}"],
+      "why": "Only message bodies carry thumbnails to sign (chatsessionstore history.go and mobile.go). These routes return counts and sessions."
+    },
+    {
+      "unit": "chat-sessions",
+      "env": ["OMI_MESSAGING_CHANNELS", "OMI_MESSAGING_CHANNELS_UIDS", "OMI_MESSAGING_CHANNEL_POLICY"],
+      "routes": ["GET /v1/users/stats/chat-messages", "GET /v2/chat-sessions", "GET /v2/chat-sessions/{session_id}"],
+      "why": "Known difference: the session list does not merge channel sessions until a separately approved chart change binds the policy (cmd/apid/units.go chats). The other two routes do not read it."
+    },
+    {
+      "unit": "edge",
+      "env": ["METRICS_SECRET"],
+      "routes": [
+        "GET /v1/health", "HEAD /v1/health", "GET /v1/static-map", "GET /v1/jit/knowledge-ledger/prompt-snapshot",
+        "GET /v1/jit/knowledge-ledger/mirror-snapshot", "GET /v1/jit/rollout-decision",
+        "GET /v1/jit/trigger-snapshot", "GET /v1/proactivity/feed", "GET /v1/flags", "GET /v1/trends",
+        "GET /v1/frame-requests/temporary/{request_id}/image", "POST /v1/jit/trigger-feedback",
+        "POST /v1/jit/proactivity/reservations", "POST /v1/proactivity/items/{item_id}/outcomes"
+      ],
+      "why": "Only GET /metrics checks it (internal/api/edge/ports.go)."
+    },
+    {
+      "unit": "telemetry",
+      "env": ["LIFECYCLE_EMAIL_SIGNING_SECRET"],
+      "routes": [
+        "GET /v1/announcements/changelogs", "GET /v1/announcements/features", "GET /v1/announcements/general",
+        "GET /v1/announcements/all", "GET /v1/announcements/{announcement_id}"
+      ],
+      "why": "Only the /email/unsubscribe routes verify it. apid loads it in --mode=all only, so those routes also need a code change."
+    },
+    {
+      "unit": "user-content",
+      "env": ["BUCKET_SPEECH_PROFILES"],
+      "routes": ["GET /v1/daily-summaries/{summary_id}/shared"],
+      "why": "The public recap signs no speech samples. The people routes do."
+    },
+    {
+      "unit": "conversations",
+      "env": ["CONVERSATIONS_V3_LIVE_RECAP_COHORT", "OMI_HOME_VISIBILITY_INDEX_PERCENT"],
+      "routes": ["GET /v1/conversations", "GET /v1/conversations/{conversation_id}"],
+      "why": "waves.json conversation-reads reports both at every stage: without the cohort the detail read refuses the row, and neither the capture poll nor the detail read consults the index percentage. wave_plan.py refuses a broader list."
+    },
+    {
+      "unit": "folders",
+      "env": ["CONVERSATIONS_V3_LIVE_RECAP_COHORT", "OMI_HOME_VISIBILITY_INDEX_PERCENT"],
+      "routes": ["GET /v1/folders/{folder_id}"],
+      "why": "The route returns the folder's own record and lists no conversation."
+    },
+    {
+      "unit": "mcp-hosted",
+      "env": ["MCP_AUTHORIZATION_SERVER_URL", "MCP_RESOURCE_URL"],
+      "routes": [
+        "GET /v1/mcp/chat/wait", "GET /v1/mcp", "HEAD /v1/mcp", "DELETE /v1/mcp", "GET /v1/mcp/sse",
+        "HEAD /v1/mcp/sse", "DELETE /v1/mcp/sse", "POST /v1/mcp", "POST /v1/mcp/sse"
+      ],
+      "why": "Go defaults to the canonical issuer and audience (cmd/apid/mcp.go mcpVerifier). Python's values are held on Cloud Run only, so waves.json mcp-hosted has the operator compare them by hand."
+    },
+    {
+      "unit": "mcp-hosted",
+      "env": [
+        "OMI_HOME_VISIBILITY_INDEX_STAGE", "OMI_HOME_VISIBILITY_INDEX_WRITERS_SERVING_AT",
+        "OMI_INDEXED_LIST_READS_ENABLED"
+      ],
+      "routes": [
+        "GET /v1/mcp/chat/wait", "GET /v1/mcp", "HEAD /v1/mcp", "DELETE /v1/mcp", "GET /v1/mcp/sse",
+        "HEAD /v1/mcp/sse", "DELETE /v1/mcp/sse", "POST /v1/mcp", "POST /v1/mcp/sse"
+      ],
+      "why": "Set for the conversation list. MCP takes only the card settings and the history rule from that config (cmd/apid/mcp_product.go)."
+    },
+    {
+      "unit": "synchttp-upload",
+      "env": [
+        "BUCKET_AUDIO_CANONICAL_REGIONAL", "BUCKET_AUDIO_DERIVED", "BUCKET_BATCH_PIPELINE",
+        "BUCKET_PRIVATE_CLOUD_SYNC", "RECORD_WAL_HANDOFF_ENABLED", "RECORD_WAL_HANDOFF_SETTLE_ENABLED",
+        "RECORD_WAL_PACKET_DIFF_MODE", "RECORD_WAL_PACKET_DIFF_PERCENT", "SYNC_RECORD_COVERAGE_PRECHECK_PERCENT",
+        "SYNC_RECORD_COVERAGE_RECOVERY_PERCENT", "SYNC_RECORD_COVERAGE_WAIT_MEMO"
+      ],
+      "routes": ["POST /v2/sync-local-files"],
+      "why": "They configure uploads tied to a recording. Route-scoped serving takes ordinary WALs only and forwards the rest to backend-sync (internal/api/synchttp ordinaryUpload)."
+    },
+    {
+      "unit": "synchttp-upload",
+      "env": ["OMI_HOME_VISIBILITY_INDEX_STAGE", "OMI_HOME_VISIBILITY_INDEX_WRITERS_SERVING_AT"],
+      "routes": ["POST /v2/sync-local-files"],
+      "why": "Set for the conversation list. Upload admission reads only the v3 switch, stage and holdout (homemode AdmitsNew)."
+    },
+    {
+      "unit": "synchttp-upload",
+      "env": ["UNLIMITED_V2_BACKFILL_HOURS_CAP_HOURS"],
+      "routes": ["POST /v2/sync-local-files"],
+      "python": "24",
+      "why": "Go's default is the same (cmd/apid/syncupload.go uploadLimits)."
+    }
+  ]
+}

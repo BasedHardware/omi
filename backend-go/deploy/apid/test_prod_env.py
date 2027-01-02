@@ -11,16 +11,16 @@ import yaml
 HERE = Path(__file__).resolve().parent
 BACKEND = HERE.parents[2] / 'backend'
 sys.path.insert(0, str(BACKEND / 'deploy'))
+sys.path.insert(0, str(HERE))
 import compose_runtime_env  # noqa: E402
+import env_parity  # noqa: E402
 
 # Settings with no corresponding literal/reference in the three Cloud Run services.
 # If Python starts declaring one it must enter the comparison.
-UNPAIRED = {
-    'APID_DATABASE_URL', 'APID_DATABASE_IAM_AUTH', 'APID_MCP_FALLBACK_ORIGIN', 'GOMEMLIMIT',  # Go runtime
-    'ADMIN_KEY_AUTH_ENABLED',  # Python defaults to enabled, Go requires explicit opt-in
-    'OMI_DESKTOP_SPARKLE_BRIDGE_BUILD', 'OMI_DESKTOP_SPARKLE_BRIDGE_TAG',  # Go updater
-    'GO_BATCH_SESSION_BUCKET', 'GO_BATCH_SESSION_NAMESPACE',  # Go upload storage
-    'SUBSCRIPTION_LAUNCH_DATE', 'GITHUB_TOKEN', 'ADMIN_KEY',  # Cloud Run live_only
+CONTRACT = json.loads((HERE / 'env_parity.json').read_text())
+UNPAIRED = set(CONTRACT['goOnly']) | {
+    'GOMEMLIMIT',  # Go runtime
+    'GITHUB_TOKEN', 'ADMIN_KEY',  # Cloud Run live_only
     'REDIS_DB_HOST', 'REDIS_DB_PASSWORD',  # injected separately by each platform
 }
 
@@ -78,8 +78,7 @@ class ProdEnv(unittest.TestCase):
                         # apid consumes only this subset of the Python rollout object.
                         levers = json.loads(source['value'])
                         actual = json.loads(entry['value'])
-                        self.assertEqual(set(actual), {'conversation_list_cursor', 'conversation_list_bookmark',
-                                                       'deletion_marker_cache', 'usage_month_total', 'usage_month_cache'})
+                        self.assertEqual(set(actual), set(CONTRACT['levers']['keys']))
                         # Sync does not serve the bookmarked conversation list.
                         if service == 'backend-sync' and 'conversation_list_bookmark' not in levers:
                             del actual['conversation_list_bookmark']
@@ -91,6 +90,21 @@ class ProdEnv(unittest.TestCase):
                     else:
                         self.assertEqual(entry['value'], source.get('value', source.get('default')))
         self.assertEqual(names - shared, UNPAIRED)
+
+    def test_live_routes_have_pythons_environment(self):
+        self.assertEqual(env_parity.main(['--check']), 0)
+
+    def test_env_parity_reads_the_chart_as_helm_renders_it(self):
+        external = yaml.safe_load((BACKEND / 'charts/backend-secrets/prod_omi_backend_secrets_values.yaml').read_text())
+        remote = {k['secretKey']: k['remoteKey'] for k in external['externalSecret']['secretKeys']}
+        helm = {}
+        for entry in rendered():
+            ref = entry.get('valueFrom', {})
+            kind = {'secretKeyRef': 'secret', 'configMapKeyRef': 'config map'}.get(next(iter(ref), None), 'literal')
+            value = entry['value'] if kind == 'literal' else next(iter(ref.values()))['key']
+            helm[entry['name']] = (kind, remote[value] if kind == 'secret' else value)
+        del helm['GOMEMLIMIT']
+        self.assertEqual({n: (s.kind, s.value) for n, s in env_parity.Inputs().go.items()}, helm)
 
 
 if __name__ == '__main__':
