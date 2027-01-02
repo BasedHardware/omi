@@ -233,6 +233,98 @@ class TestCityBikesApp(unittest.TestCase):
         self.assertIn("citi-bike-nyc", data["result"])
 
     @patch("httpx.AsyncClient.get", new_callable=AsyncMock)
+    def test_names_match_with_or_without_accents(self, mock_get):
+        """Montreal finds Montréal, and Montréal still does."""
+        cities = {"bixi": "Montréal, QC", "publibike": "Zürich", "bysykkelen": "Tromsø", "rower": "Łódź"}
+        networks = {
+            "networks": [
+                {"id": net, "name": "City Bikes", "location": {"city": city, "country": "XX"}}
+                for net, city in cities.items()
+            ]
+        }
+        details = {
+            "network": {
+                "id": "bixi",
+                "name": "BIXI",
+                "location": {"city": "Montréal, QC", "country": "CA"},
+                "stations": [
+                    {"id": "s1", "name": "Métro Mont-Royal", "free_bikes": 4, "empty_slots": 3},
+                    {"id": "s2", "name": "Parc Jarry", "free_bikes": 1, "empty_slots": 9},
+                ],
+            }
+        }
+
+        async def answer(url, **kwargs):
+            return MockResponse(200, networks if url.endswith("/networks") else details)
+
+        mock_get.side_effect = answer
+        for query, city in (
+            ("quebec", None),
+            ("montreal", "Montréal"),
+            ("Montréal", "Montréal"),
+            ("Zurich", "Zürich"),
+            ("Tromso", "Tromsø"),
+            ("lodz", "Łódź"),
+        ):
+            with self.subTest(query=query):
+                found = self.client.post("/tools/search_bike_networks", json={"query": query}).json()
+                self.assertIn(city or "No bike-share networks found", found["result"])
+        overview = self.client.post("/tools/get_city_bike_overview", json={"city_or_network": "Montreal"}).json()
+        self.assertIsNone(overview["error"])
+        station = {"network_id": "bixi", "station_id_or_name": "metro mont-royal"}
+        self.assertIn(
+            "Métro Mont-Royal", self.client.post("/tools/check_bike_station_status", json=station).json()["result"]
+        )
+        nearby = {"network_id": "bixi", "query": "metro"}
+        result = self.client.post("/tools/get_nearby_bike_stations", json=nearby).json()["result"]
+        self.assertIn("Métro Mont-Royal", result)
+        self.assertNotIn("Parc Jarry", result)
+
+    @patch("httpx.AsyncClient.get", new_callable=AsyncMock)
+    def test_an_exact_name_wins_over_an_earlier_partial_one(self, mock_get):
+        """Laško is not Łaskowa, and the station Chateau is not Argenson - Château."""
+        networks = {
+            "networks": [
+                {"id": net, "name": net, "location": {"city": city, "country": "XX"}}
+                for net, city in (
+                    ("metrorower", "Łaskowa"),
+                    ("micikel", "Laško"),
+                    ("kolumbus", "Lillestrøm"),
+                    ("vlille", "Lille, FR"),
+                    ("metro", "Valencia, Metropolitana"),
+                    ("valenbisi", "Valencia"),
+                )
+            ]
+        }
+        stations = [
+            {"id": "s0", "name": None, "free_bikes": 0, "empty_slots": 9},
+            {"id": "s1", "name": "Argenson - Château", "free_bikes": 0, "empty_slots": 9},
+            {"id": "s2", "name": "Chateau", "free_bikes": 12, "empty_slots": 3},
+        ]
+
+        async def answer(url, **kwargs):
+            if url.endswith("/networks"):
+                return MockResponse(200, networks)
+            net = url.rsplit("/", 1)[1]
+            return MockResponse(200, {"network": {"id": net, "name": net, "location": {}, "stations": stations}})
+
+        mock_get.side_effect = answer
+        for city, net in (
+            ("Laško", "micikel"),
+            ("lasko", "micikel"),
+            ("Lille", "vlille"),
+            ("lillestrom", "kolumbus"),
+            ("Valencia", "valenbisi"),
+        ):
+            with self.subTest(city=city):
+                overview = self.client.post("/tools/get_city_bike_overview", json={"city_or_network": city}).json()
+                self.assertIn(net, overview["result"])
+        station = {"network_id": "velib", "station_id_or_name": "chateau"}
+        status = self.client.post("/tools/check_bike_station_status", json=station).json()["result"]
+        self.assertIn("12", status)
+        self.assertNotIn("Argenson", status)
+
+    @patch("httpx.AsyncClient.get", new_callable=AsyncMock)
     def test_search_bike_networks_no_match(self, mock_get):
         """Search returns helpful message when no networks match query."""
         mock_get.return_value = MockResponse(200, MOCK_NETWORKS_RESPONSE)
