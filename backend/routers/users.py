@@ -698,7 +698,7 @@ def get_onboarding_state(uid: str = Depends(auth.get_current_user_uid)):
 
 class OnboardingStateUpdate(BaseModel):
     completed: Optional[bool] = None
-    acquisition_source: Optional[str] = None
+    acquisition_source: Optional[str] = Field(None, max_length=200)
     device_onboarding_completed: Optional[bool] = None
 
 
@@ -828,7 +828,7 @@ def get_all_people(
 @router.patch('/v1/users/people/{person_id}/name', tags=['v1'], response_model=UserStatusResponse)
 def update_person_name(
     person_id: str,
-    value: str,  # = Field(min_length=2, max_length=40),
+    value: str = Query(..., min_length=2, max_length=40),
     uid: str = Depends(auth.get_current_user_uid),
 ):
     if not update_person(uid, person_id, value):
@@ -2734,7 +2734,10 @@ def update_assistant_settings(
     uid: str = Depends(auth.get_current_user_uid),
 ):
     settings = request.model_dump(exclude_unset=True)
-    return users_db.update_assistant_settings(uid, settings)
+    try:
+        return users_db.update_assistant_settings(uid, settings)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
 
 
 # ============================================================================

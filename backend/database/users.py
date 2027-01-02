@@ -314,12 +314,40 @@ def get_user_store_recording_permission(uid: str):
     return user_data.get('store_recording_permission', False)
 
 
+# Mirrors desktop_update_channels.VALID_CHANNELS. Not imported: that module needs files the pusher image lacks.
+_UPDATE_CHANNELS = frozenset({'stable', 'beta'})
+
+
+def _write_user_fields(uid: str, fields: dict[str, Any], *, client: Any = None, create: bool = True) -> None:
+    """Apply a dotted-path update to ``users/{uid}``, creating the doc if it is missing.
+
+    An existing doc costs no extra read. Creation goes through ``merge_user_row`` so an account in deletion
+    is never written back.
+    """
+    client = client or db
+    try:
+        client.collection('users').document(uid).update(fields)
+    except NotFound:
+        if not create:
+            return
+        nested: dict[str, Any] = {}
+        for path, value in fields.items():
+            if value is firestore.DELETE_FIELD:
+                continue
+            *parents, leaf = path.split('.')
+            target = nested
+            for part in parents:
+                target = target.setdefault(part, {})
+            target[leaf] = value
+        if nested:
+            merge_user_row(uid, nested, client=client)
+
+
 def set_user_store_recording_permission(uid: str, value: bool):
     if legacy_projection_enabled():
         write_projected_user_row(get_data_plane_firestore_client(), uid, {'store_recording_permission': value})
         return
-    user_ref = db.collection('users').document(uid)
-    user_ref.update({'store_recording_permission': value})
+    _write_user_fields(uid, {'store_recording_permission': value})
 
 
 def get_meeting_note_screenshots_enabled(uid: str, *, rpc_timeout: Optional[float] = None) -> bool:
@@ -334,8 +362,7 @@ def get_meeting_note_screenshots_enabled(uid: str, *, rpc_timeout: Optional[floa
 
 
 def set_meeting_note_screenshots_enabled(uid: str, value: bool):
-    user_ref = db.collection('users').document(uid)
-    user_ref.update({'meeting_note_screenshots_enabled': value})
+    _write_user_fields(uid, {'meeting_note_screenshots_enabled': value})
 
 
 def get_user_private_cloud_sync_enabled(uid: str) -> bool:
@@ -1680,13 +1707,13 @@ def remove_person_speech_sample(uid: str, person_id: str, sample_path: str) -> b
 
 def set_user_speaker_embedding(uid: str, embedding: list) -> bool:
     """Store speaker embedding for the user's own voice on their user document."""
-    user_ref = db.collection('users').document(uid)
-    user_ref.update(
+    _write_user_fields(
+        uid,
         {
             'speaker_embedding': embedding,
             'speaker_embedding_model_version': SPEAKER_EMBEDDING_MODEL,
             'speaker_embedding_updated_at': datetime.now(timezone.utc),
-        }
+        },
     )
     return True
 
@@ -2920,14 +2947,14 @@ def get_user_training_data_opt_in(uid: str) -> Optional[dict]:
 
 def set_user_training_data_opt_in(uid: str, status: str):
     """Set user's training data opt-in status. Status can be: pending_review, approved, rejected"""
-    user_ref = db.collection('users').document(uid)
-    user_ref.update(
+    _write_user_fields(
+        uid,
         {
             'training_data_opt_in': {
                 'status': status,
                 'requested_at': datetime.now(timezone.utc),
             }
-        }
+        },
     )
 
 
@@ -3415,7 +3442,6 @@ def set_user_transcription_preferences(uid: str, single_language_mode: bool = No
         single_language_mode: If True, use exact language instead of multi-language detection
         vocabulary: List of custom keywords/terms for better transcription accuracy
     """
-    user_ref = db.collection('users').document(uid)
     update_data = {}
 
     if single_language_mode is not None:
@@ -3426,7 +3452,7 @@ def set_user_transcription_preferences(uid: str, single_language_mode: bool = No
         update_data['transcription_preferences.vocabulary'] = vocabulary[:100]
 
     if update_data:
-        user_ref.update(update_data)
+        _write_user_fields(uid, update_data)
         invalidate(_USER_TRANSCRIPTION_PREFS_CACHE, uid)
 
 
@@ -3444,10 +3470,9 @@ def set_user_custom_stt_usage(uid: str, uses_custom_stt: bool) -> None:
     Callers should only invoke this when the value actually changes, so the
     `_since` timestamp is not overwritten on every session and writes stay rare.
     """
-    user_ref = db.collection('users').document(uid)
     update_data = {'transcription_preferences.uses_custom_stt': uses_custom_stt}
     update_data['transcription_preferences.custom_stt_since'] = datetime.now(timezone.utc) if uses_custom_stt else None
-    user_ref.update(update_data)
+    _write_user_fields(uid, update_data)
     invalidate(_USER_TRANSCRIPTION_PREFS_CACHE, uid)
 
 
@@ -3477,14 +3502,13 @@ def get_notification_settings(uid: str) -> dict:
 
 
 def update_notification_settings(uid: str, enabled: bool = None, frequency: int = None) -> dict:
-    user_ref = db.collection('users').document(uid)
     updates = {}
     if enabled is not None:
         updates['notifications_enabled'] = enabled
     if frequency is not None:
         updates['notification_frequency'] = frequency
     if updates:
-        user_ref.update(updates)
+        _write_user_fields(uid, updates)
     return get_notification_settings(uid)
 
 
@@ -3515,36 +3539,31 @@ def get_assistant_settings(uid: str) -> dict:
 
 
 def update_assistant_settings(uid: str, settings: dict) -> dict:
-    """Deep-merge partial settings into existing assistant_settings.
+    """Write only the submitted settings, as dotted field paths.
 
     The Swift client sends tiny partial updates (e.g. {"focus": {"enabled": true}})
-    on every toggle.  A naive overwrite would erase sibling sections.
+    on every toggle, so sibling fields and sections must not be rewritten.
 
     ``update_channel`` is a special case — it lives as a top-level field on the
     user doc (not inside assistant_settings), matching Rust backend behavior.
     """
-    # Read raw sub-map (without injected update_channel) to avoid leaking it back
-    existing = _get_raw_assistant_settings(uid)
-
-    # Extract update_channel — it goes to a top-level user doc field
+    settings = dict(settings)
     update_channel = settings.pop('update_channel', None)
+    if update_channel is not None and update_channel not in _UPDATE_CHANNELS:
+        raise ValueError(f'update_channel must be one of: {", ".join(sorted(_UPDATE_CHANNELS))}')
 
+    updates: dict[str, Any] = {}
     for section, values in settings.items():
-        if isinstance(values, dict) and isinstance(existing.get(section), dict):
-            existing[section].update(values)
+        if isinstance(values, dict):
+            # An empty section changes nothing; writing it would erase the stored one.
+            updates.update({f'assistant_settings.{section}.{key}': value for key, value in values.items()})
         else:
-            existing[section] = values
-
-    user_ref = get_data_plane_firestore_client().collection('users').document(uid)
-    updates = {'assistant_settings': existing}
+            updates[f'assistant_settings.{section}'] = values
     if update_channel is not None:
         updates['update_channel'] = update_channel
-    user_ref.update(updates)
-
-    # Build response (include update_channel for the caller)
-    if update_channel is not None:
-        existing['update_channel'] = update_channel
-    return existing
+    if updates:
+        _write_user_fields(uid, updates, client=get_data_plane_firestore_client())
+    return get_assistant_settings(uid)
 
 
 def _get_ai_user_profile_from_firestore(uid: str) -> Optional[dict]:
@@ -3579,24 +3598,21 @@ def update_ai_user_profile(
     ``source`` records who wrote the text (``user_edit``/``exploration`` from clients);
     a legacy PATCH without one is recorded as ``client``.
     """
-    # Read existing profile directly from Firestore — never from cache — because
-    # this is a read-modify-write path. Using a stale cached projection here
-    # could overwrite newer profile fields.
-    existing = _get_ai_user_profile_from_firestore(uid) or {}
+    updates: dict[str, Any] = {}
     if profile_text is not None:
-        existing.pop('source_memory_ids', None)
-        existing['profile_text'] = profile_text
-        existing['source'] = source or 'client'
+        updates['ai_user_profile.profile_text'] = profile_text
+        updates['ai_user_profile.source'] = source or 'client'
+        updates['ai_user_profile.source_memory_ids'] = firestore.DELETE_FIELD
     if generated_at is not None:
-        existing['generated_at'] = generated_at
+        updates['ai_user_profile.generated_at'] = generated_at
     elif profile_text is not None and source:
-        existing['generated_at'] = datetime.now(timezone.utc).isoformat()
+        updates['ai_user_profile.generated_at'] = datetime.now(timezone.utc).isoformat()
     if data_sources_used is not None:
-        existing['data_sources_used'] = data_sources_used
-    user_ref = db.collection('users').document(uid)
-    user_ref.update({'ai_user_profile': existing})
-    invalidate(_USER_AI_PROFILE_CACHE, uid)
-    return existing
+        updates['ai_user_profile.data_sources_used'] = data_sources_used
+    if updates:
+        _write_user_fields(uid, updates)
+        invalidate(_USER_AI_PROFILE_CACHE, uid)
+    return _get_ai_user_profile_from_firestore(uid) or {}
 
 
 @transactional

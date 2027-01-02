@@ -373,7 +373,18 @@ def test_profile_text_edit_clears_stale_memory_ids(monkeypatch):
 
     profile = {'profile_text': '- previous', 'source_memory_ids': ['old']}
     monkeypatch.setattr(refresh.users_db, '_get_ai_user_profile_from_firestore', lambda uid: profile)
-    monkeypatch.setattr(refresh.users_db, 'db', Mock())
+    db = Mock()
+
+    def apply_update(updates):
+        for path, value in updates.items():
+            key = path.removeprefix('ai_user_profile.')
+            if value is refresh.users_db.firestore.DELETE_FIELD:
+                profile.pop(key, None)
+            else:
+                profile[key] = value
+
+    db.collection.return_value.document.return_value.update.side_effect = apply_update
+    monkeypatch.setattr(refresh.users_db, 'db', db)
     monkeypatch.setattr(refresh.users_db, 'invalidate', Mock())
     assert refresh.users_db.update_ai_user_profile(UID, data_sources_used=3)['source_memory_ids'] == ['old']
     edited = refresh.users_db.update_ai_user_profile(UID, profile_text='- corrected', source='user_edit')
