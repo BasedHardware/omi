@@ -860,7 +860,8 @@ def sweep_leader_only_enabled() -> bool:
     Off, it runs on every serving instance each tick, so its reads grow with the instance count. Commit and
     owner wakes, follow-up discovery and attempts, the held-owner drain and Record admission stay on every
     instance either way. The lease fails open. Kill switch: 'false'."""
-    return default_on('BATCH_PIPELINE_SWEEP_LEADER_ONLY')
+    # The literal default lets the cross-service check match an unset worker with the backend hosts' 'true'.
+    return os.getenv('BATCH_PIPELINE_SWEEP_LEADER_ONLY', 'true').strip().lower() not in {'false', '0', 'no', 'off'}
 
 
 def projection_outbox_enabled() -> bool:

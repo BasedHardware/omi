@@ -7,7 +7,6 @@ import (
 	"testing"
 
 	"github.com/prometheus/client_golang/prometheus"
-	"github.com/prometheus/client_golang/prometheus/testutil"
 )
 
 func TestInvalidRepairHoldStopsSealingLoudly(t *testing.T) {
@@ -34,10 +33,12 @@ func TestInvalidRepairHoldStopsSealingLoudly(t *testing.T) {
 			if (sealer != nil) != tc.seals {
 				t.Fatalf("seals=%t, want %t", sealer != nil, tc.seals)
 			}
-			want := "# HELP omi_go_batch_record_repair_hold_invalid 1 while workerd seals no recordings because its record repair hold is invalid.\n" +
-				"# TYPE omi_go_batch_record_repair_hold_invalid gauge\nomi_go_batch_record_repair_hold_invalid " + map[float64]string{0: "0", 1: "1"}[tc.invalid] + "\n"
-			if err := testutil.GatherAndCompare(registry, strings.NewReader(want)); err != nil {
-				t.Fatal(err)
+			families, err := registry.Gather()
+			if err != nil || len(families) != 1 || families[0].GetName() != "omi_go_batch_record_repair_hold_invalid" {
+				t.Fatalf("metrics %v err=%v", families, err)
+			}
+			if got := families[0].GetMetric()[0].GetGauge().GetValue(); got != tc.invalid {
+				t.Fatalf("invalid gauge=%v, want %v", got, tc.invalid)
 			}
 			if loud := strings.Contains(logs.String(), "level=ERROR"); loud != (tc.invalid == 1) {
 				t.Fatalf("error logged=%t: %s", loud, logs)

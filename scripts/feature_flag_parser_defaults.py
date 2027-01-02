@@ -107,6 +107,7 @@ OFF_WORD_COMPARE = re.compile(r"""(?:==|!=|\bin)\s*(?:frozenset|set)?[\s({\[]*["
 # Kill switches whose reader still ignores some off words, so `X=0` or `X=off` can deploy cleanly and leave
 # the feature on. This list may only shrink: read the switch with config.refactor_modes.default_on, then
 # delete its line. Check the live value first, because an off word ignored today takes effect.
+# Some document the single word as their contract (AUDIO_DURABLE_OUTBOX_ENABLED, BATCH_SCAN_PARKING): ask the owner.
 PARTIAL_OFF_WORD_BASELINE = frozenset({
     "ACCOUNT_DELETION_GRACE_ENABLED",
     "AUDIO_DURABLE_OUTBOX_ENABLED",
