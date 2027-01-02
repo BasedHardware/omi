@@ -128,9 +128,9 @@ class Friend : WearableDevice, BatteryInformation, AudioRecordingDevice {
         packetCounter.reset()
     }
     
-    func resetRecording() {
+    func takeRecordedAudio() -> URL? {
         flushRecordingBuffer()
-        recording?.updateFileURL()
+        return recording?.takeRecordedAudio()
     }
     
     func flushRecordingBuffer() {

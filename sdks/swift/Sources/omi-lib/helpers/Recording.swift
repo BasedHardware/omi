@@ -95,35 +95,20 @@ class Recording: Identifiable {
         return documentsDirectory
     }
 
-    func updateFileURL() {
-        // Generate a new filename (e.g., with a new timestamp or unique identifier)
-        let newFilename = "Recording_\(UUID().uuidString).wav"
-        
-        // Create a new file URL with the new filename
-        let newFileURL = self.getDocumentsDirectory().appendingPathComponent(newFilename)
-        
-        // Capture the old file URL before updating filename
-        let oldFileURL = self.fileURL
-        
+    func takeRecordedAudio() -> URL? {
+        guard let audioFormat, let length = recordingFile?.length, length > 0 else { return nil }
+        let recordedURL = fileURL
+        let nextFilename = "Recording_\(UUID().uuidString).wav"
+        let nextURL = getDocumentsDirectory().appendingPathComponent(nextFilename)
+        let audioURL = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).wav")
         do {
-            // Copy the contents from the current file URL to the new file URL
-            try FileManager.default.copyItem(at: fileURL, to: newFileURL)
-            
-            // Update the filename property to the new filename
-            self.filename = newFilename
-            
-            // Update the recordingFile with the new file
-            if let audioFormat = audioFormat {
-                recordingFile = try AVAudioFile(forWriting: newFileURL, settings: audioFormat.settings, commonFormat: .pcmFormatInt16, interleaved: false)
-            }
-            
-            // Delete the old file after successful creation of new file
-            if FileManager.default.fileExists(atPath: oldFileURL.path) {
-                try FileManager.default.removeItem(at: oldFileURL)
-            }
-            
+            recordingFile = try AVAudioFile(forWriting: nextURL, settings: audioFormat.settings, commonFormat: .pcmFormatInt16, interleaved: false)
+            filename = nextFilename
+            try FileManager.default.moveItem(at: recordedURL, to: audioURL)
+            return audioURL
         } catch {
-            print("Failed to update file URL: \(error.localizedDescription)")
+            print("Failed to take recorded audio: \(error.localizedDescription)")
+            return nil
         }
     }
     
