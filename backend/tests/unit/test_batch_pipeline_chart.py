@@ -591,8 +591,8 @@ def test_production_cutover_preserves_single_od_hpa_min4_max12():
         assert env['BATCH_PIPELINE_WORKER_PROCESSES'] == processes
         if processes == '3':
             assert env['BATCH_PIPELINE_MPS_CLIENT_MEMORY_LIMIT'] == '7G'
-        # Three pump lanes per process on L4; the slower T4 sibling keeps two.
-        assert env['BATCH_PIPELINE_WORKER_PIPELINE_DEPTH'] == ('3' if processes == '3' else '2')
+            assert env['BATCH_PIPELINE_WORKER_IO_CONCURRENCY'] == '5'
+        assert env['BATCH_PIPELINE_WORKER_PIPELINE_DEPTH'] == ('4' if processes == '3' else '2')
 
 
 def worker_envs(result):

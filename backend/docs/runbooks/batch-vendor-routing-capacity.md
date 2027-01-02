@@ -40,7 +40,7 @@ at most one pod every ten minutes. Keep the Cohere release on `batch-cohere-pool
    do not guarantee a zonal split.
 2. Roll the worker with the approved image and a reviewed full Helm diff.
    Image-only rolls preserve the old environment. Check three MPS processes
-   with a 7G cap each, embedding health, memory, first lease wait and Pending
+   with a 7G cap each, depth 4, I/O concurrency 5, embedding health, memory, first lease wait and Pending
    pods during the serial rollout. Confirm the two HPA signals and 4–12 bounds.
    Keep overflow at 600 seconds for eligible fresh and recent English units,
    Modulate first and Soniox second. See [overflow](#overflow-when-the-gpu-floor-is-full).
@@ -51,7 +51,8 @@ at most one pod every ten minutes. Keep the Cohere release on `batch-cohere-pool
    obsolete Grafana alert `omi-batch-gpu-floor-at-cap` before removing the
    recording rules via the monitoring release. Refresh the weekly dashboard.
    Verify primary ASR plus completed Cohere audio, excluding vendor fallback.
-5. To undo worker tuning, restore two processes, remove the client cap,
+5. To undo worker tuning, restore two processes, depth 3 and I/O concurrency 3,
+   remove the client cap,
    and restore the 0.56 target and 1800-second window. For a full rollback,
    raise the pool minimum to six first and restore the previous adapter
    before reinstating the old HPA.
