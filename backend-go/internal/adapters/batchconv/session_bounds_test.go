@@ -143,6 +143,78 @@ func TestSessionNativeAssignment(t *testing.T) {
 	}
 }
 
+// Batch admission proves audio up to a closed recording's end. A session that joined inside the
+// recording and then ran past it adds its words without moving that end.
+func TestSessionKeepsClosedNativeEnd(t *testing.T) {
+	for _, tc := range []struct {
+		name, lane string
+		closed     bool
+		finish     float64
+	}{
+		{"closed native", "batch_live_v1", true, 102},
+		{"open native", "batch_live_v1", false, 601},
+		{"closed ordinary", "", true, 601},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			db := docstoretest.Open(t)
+			ctx := t.Context()
+			user := db.Raw.Collection("users").Doc(testSessionOwner)
+			if _, err := user.Set(ctx, map[string]any{"data_protection_level": "standard"}); err != nil {
+				t.Fatal(err)
+			}
+			native := user.Collection("conversations").Doc("native")
+			if _, err := native.Set(ctx, map[string]any{
+				"id": "native", "started_at": partTime(100), "finished_at": partTime(102), "recording": true, "status": "completed",
+				"record_lane_owner": tc.lane, "record_audio_closed": tc.closed, "data_protection_level": "standard",
+			}); err != nil {
+				t.Fatal(err)
+			}
+			writer := testSessionWriter(t, db, map[string]int{})
+			a := queuetest.Admitting(t, testSessionOwner)
+			row := session.Session{UID: testSessionOwner, ID: "sync", CaptureStart: 101, CaptureEnd: 102, Revision: 1, Kind: session.ExternalUpload}
+			row.Metadata.ConversationID = "native"
+			target, err := writer.Initialize(ctx, a, row)
+			if err != nil || target.ID != "native" || !target.Live {
+				t.Fatalf("initialize: %+v %v", target, err)
+			}
+			row.ConversationID, row.Protection, row.ConversationVersion, row.Live = target.ID, target.Protection, target.Version, target.Live
+			row.FirstFlush = true
+			chunks := []session.Chunk{sessionResult(row, 101, "first")}
+			if err = writer.Flush(ctx, a, row, chunks); err != nil {
+				t.Fatal(err)
+			}
+			row.CaptureEnd, row.Revision, row.FirstFlush = 601, 2, false
+			if err = writer.Flush(ctx, a, row, append(chunks, sessionResult(row, 600, "later"))); err != nil {
+				t.Fatal(err)
+			}
+			snap, err := native.Get(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			logical, err := decode(writer.Codec, row.UID, snap.Data())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := value[time.Time](logical, "finished_at"); !got.Equal(partTime(tc.finish)) {
+				t.Fatalf("finished_at = %v, want %v", got, partTime(tc.finish))
+			}
+			segments := asSegments(logical[transcriptField])
+			if len(segments) != 2 || !value[time.Time](logical, "started_at").Equal(partTime(100)) ||
+				!value[time.Time](logical, "sync_recorded_end_at").Equal(partTime(601)) {
+				t.Fatalf("incomplete recording: %v", logical)
+			}
+			for i, want := range []struct {
+				text  string
+				start float64
+			}{{"First", 1}, {"Later", 500}} {
+				if part := asMap(segments[i]); value[string](part, "text") != want.text || oracleNumber(part, "start") != want.start {
+					t.Fatalf("wrong words or order: %v", segments)
+				}
+			}
+		})
+	}
+}
+
 func TestSessionOverflowRejectsProtectionDowngrade(t *testing.T) {
 	db := docstoretest.Open(t)
 	ctx := t.Context()
