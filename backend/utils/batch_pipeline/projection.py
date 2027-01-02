@@ -1263,6 +1263,7 @@ class Projector:
                                 job,
                                 entry,
                                 self,
+                                parts,
                             )(
                                 binding.owner_id,
                                 incoming,

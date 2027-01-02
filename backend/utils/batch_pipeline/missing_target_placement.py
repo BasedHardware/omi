@@ -37,6 +37,7 @@ from utils.batch_pipeline.projection_hold_policy import capture_settled
 from utils.batch_pipeline.projection_park import PARK_REASON_FIELD
 from utils.batch_pipeline.projection_parts import split_result
 from utils.conversations.v3.end_sides import ATTACH_KEY
+from utils.sync.absorption_metrics import late_upload_assignment
 from utils.sync.assignment_errors import SyncAssignmentConflict, SyncAssignmentConflictReason as Reason
 from utils.sync.assignment_errors import SyncAssignmentSuperseded
 
@@ -81,11 +82,13 @@ def record(outcome: str) -> None:
     logger.info('event=batch_missing_target_placement outcome=%s', outcome)
 
 
-def assign_or_place(assign, binding, job, entry, projector):
+def assign_or_place(assign, binding, job, entry, projector, parts=()):
     """``assign``; on the never-persisted target of a released unit, assign once more without the fence.
 
     The retry runs only when the guard rules nothing out, and its plan is fenced and stamped quiet.
     """
+
+    assign = late_upload_assignment(assign, entry, binding, parts)
 
     def call(owner_id, incoming, **options):
         try:
