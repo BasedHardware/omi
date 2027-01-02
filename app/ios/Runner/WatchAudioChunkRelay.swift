@@ -14,3 +14,14 @@ enum WatchAudioChunkRelay {
         return prefixed
     }
 }
+
+/// Whether the iPhone forwards Watch audio. Live and queued signals share it.
+enum WatchLiveGate {
+    static func recordingActive(after method: String, wasActive: Bool) -> Bool {
+        switch method {
+        case "startRecording": return true
+        case "stopRecording": return false
+        default: return wasActive
+        }
+    }
+}

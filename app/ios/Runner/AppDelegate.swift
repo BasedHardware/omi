@@ -1271,7 +1271,7 @@ extension AppDelegate: WCSessionDelegate {
 
             switch method {
             case "startRecording":
-                self.isRecordingActive = true
+                self.isRecordingActive = WatchLiveGate.recordingActive(after: method, wasActive: self.isRecordingActive)
                 
                 DispatchQueue.main.async {
                     self.flutterWatchAPI?.onRecordingStarted() { result in
@@ -1284,7 +1284,7 @@ extension AppDelegate: WCSessionDelegate {
                     }
                 }
             case "stopRecording":
-                self.isRecordingActive = false
+                self.isRecordingActive = WatchLiveGate.recordingActive(after: method, wasActive: self.isRecordingActive)
                 self.flutterWatchAPI?.onRecordingStopped() { result in
                     switch result {
                     case .success:
@@ -1382,8 +1382,17 @@ extension AppDelegate: WCSessionDelegate {
             switch method {
             case "sendAudioChunk":
                 self.handleAudioChunk(userInfo)
+            case "startRecording":
+                self.isRecordingActive = WatchLiveGate.recordingActive(after: method, wasActive: self.isRecordingActive)
+                DispatchQueue.main.async {
+                    self.flutterWatchAPI?.onRecordingStarted() { result in
+                        if case .failure(let error) = result {
+                            print("Start recording (background) sent to Flutter - Error: \(error.message)")
+                        }
+                    }
+                }
             case "stopRecording":
-                self.isRecordingActive = false
+                self.isRecordingActive = WatchLiveGate.recordingActive(after: method, wasActive: self.isRecordingActive)
                     self.flutterWatchAPI?.onRecordingStopped() { result in
                     switch result {
                     case .success:
