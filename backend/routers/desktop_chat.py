@@ -61,9 +61,11 @@ from utils.llm.usage_tracker import reset_usage_context, set_usage_context
 from utils.journey_metrics_contract import ClientKind, resolve_client_kind_from_headers
 from utils.observability.fallback import record_fallback
 from utils.observability.journeys import ClientJourneyAttempt
+from utils.observability.stt_cap_dispatch import DispatchReason
 from utils.product_metrics import extract_app_build, record_product_event
 from utils.other import endpoints as auth
 from utils.retrieval.tools.perplexity_tools import WEB_SEARCH_RETRIEVAL_APPENDIX
+from utils.stt import server_text, server_text_send
 from utils.subscription import enforce_desktop_chat_quota
 
 _MAX_BODY_BYTES = 16 * 1024 * 1024
@@ -1815,6 +1817,9 @@ async def _chat_completions_unobserved(
                 headers=stub_headers,
             )
         return JSONResponse(stub_chat_completions_json(body), headers=stub_headers)
+    if refusal := await server_text_send.chat_with_sound_refusal(uid, body.get('messages')):
+        listed = refusal is DispatchReason.SERVER_TEXT_OFF  # Else the list could not be read yet: a retry may pass.
+        raise HTTPException(status_code=422 if listed else 503, detail=server_text.says(refusal))
     payload: dict[str, object] = {}
     try:
         gateway_mode = should_route_chat_agent_through_gateway() and _uses_managed_chat_agent(body)

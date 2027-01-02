@@ -88,6 +88,7 @@ from utils.cloud_tasks import (
 from utils.stt.streaming import validate_streaming_stt_env
 from utils.stt.soniox_usage import start_if_configured as start_soniox_usage_if_configured
 from utils.stt.live_health import health as live_stt_health
+from utils.stt import server_text
 from utils.stt.parakeet_window import batch_pressure
 from utils.llm.managed_spend_ledger import shutdown_managed_spend_ledger
 from services.conversation_finalization import reconcile_abandoned_byok_finalization_jobs
@@ -307,6 +308,7 @@ async def startup_event():
     from database.pinecone_mutation_lifecycle import install_shutdown_drain
 
     validate_pushd_callers()
+    await server_text.warm()
     start_mutations()
     app.state.pinecone_restore_signal = install_shutdown_drain(drain_mutations)
     app.state.messaging_runtime = await start_adapters(messaging.register_adapter)

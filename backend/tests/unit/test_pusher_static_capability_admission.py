@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from unittest.mock import MagicMock
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
@@ -62,8 +62,10 @@ async def test_pusher_startup_keeps_unset_rollouts_inactive(monkeypatch) -> None
     monkeypatch.setattr(pusher_main.app.state, 'pinecone_restore_signal', None, raising=False)
     monkeypatch.setattr(pusher_main, 'install_month_shadow', MagicMock())
     monkeypatch.setattr(pusher_main, 'start_background_task', lambda coroutine, **_: coroutine.close())
+    monkeypatch.setattr(pusher_main.server_text, 'warm', owner_list := AsyncMock())
     await pusher_main.startup_event()
 
+    owner_list.assert_awaited_once_with()
     assert batch_ready_count_cap.effective(10) is None
     assert not deletion_marker_found_cache.found_status_cache_enabled()
     monkeypatch.setenv(batch_ready_count_cap.KILL_SWITCH_ENV, 'true')

@@ -34,6 +34,7 @@ from utils.readiness import ReadinessGate
 from utils.ws_drain import PUSHER_DRAIN
 from utils.env_loader import firebase_admin_options
 from utils.observability.pusher_http import PusherHTTPMetricsMiddleware
+from utils.stt import server_text
 from utils.stt.streaming import validate_streaming_stt_env
 
 firebase_admin_sdk: Any = firebase_admin
@@ -71,6 +72,7 @@ async def startup_event() -> None:
     _validate_static_capabilities()
     batch_ready_count_cap.configure_pusher_default()
     deletion_marker_found_cache.configure_pusher_default()
+    await server_text.warm()
     start_mutations()
     app.state.pinecone_restore_signal = install_shutdown_drain(drain_mutations)
     install_month_shadow()

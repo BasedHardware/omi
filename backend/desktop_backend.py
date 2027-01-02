@@ -87,6 +87,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     _initialize_firebase_admin()
     install_month_shadow()
     server_text.configure()
+    await server_text.warm()
     start_metrics_sidecar_server()
     watchdog: DesktopLoopWatchdog = app.state.loop_watchdog
     watchdog.start()

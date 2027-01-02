@@ -150,8 +150,8 @@ async def stt_transcribe(
     uid: str = Depends(auth.with_rate_limit(auth.get_current_user_uid, "stt:transcribe", fail_closed=True)),
 ):
     """Transcribe an uploaded audio file via parakeet. Per-user rate limited."""
-    if await server_text.refused_async(uid):
-        raise HTTPException(status_code=503, detail=server_text.OFF_MESSAGE)
+    if stopped := await server_text.refusal_async(uid):
+        raise HTTPException(status_code=503, detail=server_text.says(stopped))
     retired = gpu_fleet_off()
     provider = 'modulate' if retired else 'parakeet'
     api_url = os.getenv('HOSTED_PARAKEET_API_URL')

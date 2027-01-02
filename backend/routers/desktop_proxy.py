@@ -56,6 +56,7 @@ from utils.llm.desktop_llm_stub import (
 )
 from utils.journey_metrics_contract import ClientKind, resolve_client_kind_from_headers
 from utils.observability.journeys import ClientJourneyAttempt
+from utils.observability.stt_cap_dispatch import DispatchReason
 from utils.metrics import SCREEN_TASK_CLIENT_BYPASS_TOTAL
 from utils.managed_compute import Decision, authorize_managed_compute
 from utils.llm import desktop_ocr_embedding, screen_task_eligibility, screen_vector_gate
@@ -1130,11 +1131,12 @@ async def _proxy_unobserved(request: Request, path: str, streaming: bool, uid: s
     telemetry.identify(path)
     telemetry.uid = uid
     telemetry.payer = 'byok' if get_byok_key('gemini') else 'omi'
+    refusal = None
     try:
         body = await _read_request_body(request)
         telemetry.shape = _payload_shape(body)
-        if await server_text_send.request_with_sound_refused(uid, body):
-            raise HTTPException(status_code=503, detail=server_text.OFF_MESSAGE)
+        if refusal := await server_text_send.request_with_sound_refusal(uid, body):
+            raise HTTPException(status_code=503, detail=server_text.says(refusal))
         path, model, action = _path_parts(path)
         telemetry.model = model
         telemetry.action = action
@@ -1212,7 +1214,9 @@ async def _proxy_unobserved(request: Request, path: str, streaming: bool, uid: s
         outcome = 'plan_unavailable' if plan_unavailable else outcome
         phase = telemetry.phase if telemetry.phase == 'metering' else 'validation'
         retryable = (
-            exc.retryable if isinstance(exc, _GeminiRateLimitExceeded) else plan_unavailable or exc.status_code == 429
+            exc.retryable
+            if isinstance(exc, _GeminiRateLimitExceeded)
+            else plan_unavailable or exc.status_code == 429 or refusal is DispatchReason.ALLOWANCE_UNAVAILABLE
         )
         telemetry.complete(outcome=outcome, status_code=exc.status_code, retryable=retryable, phase=phase)
         exc.headers = {

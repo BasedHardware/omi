@@ -16,7 +16,9 @@ from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from models.chat import FileChat
 from utils.media import video_upload
 from utils.multipart import MultipartLimits, MultipartMaxPartSizeRoute, max_part_size, multipart_limits
+from utils.observability.stt_cap_dispatch import DispatchReason
 from utils.other import chat_file_thumbnails, endpoints as auth
+from utils.stt import server_text
 
 router = APIRouter(route_class=MultipartMaxPartSizeRoute)
 
@@ -30,6 +32,12 @@ VIDEO_FRAMES_LIMITS = MultipartLimits(max_files=video_upload.MAX_CANDIDATES + 1,
 
 def is_video_upload(name: str, content_type: Optional[str]) -> bool:
     return Path(name).suffix.lower() in _VIDEO_SUFFIXES or (content_type or '').lower().startswith('video/')
+
+
+def wait_for_the_list(uid: str) -> None:
+    """A clip taken now would be kept without its words for good, though its owner may well be allowed them."""
+    if (reason := server_text.refusal(uid)) is DispatchReason.ALLOWANCE_UNAVAILABLE:
+        raise HTTPException(status_code=503, detail=server_text.says(reason), headers={'Retry-After': '10'})
 
 
 def store_uploaded_clip(uid: str, path: Path, name: str) -> FileChat:
@@ -72,6 +80,8 @@ def upload_video_frames_chat(
     Same result as uploading the clip to /v2/files: one chat file whose image is a numbered
     contact sheet of the clip's most distinct frames.
     """
+    if audio is not None:
+        wait_for_the_list(uid)
     times = _frame_times(frame_times, len(frames))
     if len(frames) > video_upload.MAX_CANDIDATES:
         raise HTTPException(status_code=400, detail=f'Send at most {video_upload.MAX_CANDIDATES} frames')
