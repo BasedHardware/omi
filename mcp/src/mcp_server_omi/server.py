@@ -19,6 +19,10 @@ _API_KEY_FIELD = Field(
 
 
 class MemoryCategory(str, Enum):
+    interesting = "interesting"
+    system = "system"
+    manual = "manual"
+    workflow = "workflow"
     core = "core"
     hobbies = "hobbies"
     lifestyle = "lifestyle"
@@ -28,6 +32,7 @@ class MemoryCategory(str, Enum):
     skills = "skills"
     learnings = "learnings"
     other = "other"
+    auto = "auto"
 
 
 class ConversationCategory(str, Enum):
