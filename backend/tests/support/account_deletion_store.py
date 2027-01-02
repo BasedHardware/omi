@@ -83,6 +83,7 @@ def store(monkeypatch):
     fake = _Store()
     for module in (users, notifications, chat, daily_summaries, x_posts, x_connector):
         monkeypatch.setattr(module, 'db', fake)
+    monkeypatch.setattr(users, 'get_firestore_client', lambda: fake)
     monkeypatch.setattr(users, 'get_data_plane_firestore_client', lambda: fake)
     monkeypatch.setattr(users, 'try_acquire_client_device_write_lock', lambda *_: True)
     monkeypatch.setattr(users, 'try_acquire_user_platform_write_lock', lambda *_: True)

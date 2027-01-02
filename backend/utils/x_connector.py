@@ -201,14 +201,7 @@ async def _refresh(refresh_token: str) -> Dict:
         return resp.json()
 
 
-def _store_tokens(
-    uid: str,
-    token_resp: Dict,
-    handle: Optional[str] = None,
-    x_user_id: Optional[str] = None,
-    *,
-    during_grace: bool = False,
-):
+def _token_fields(token_resp: Dict) -> dict:
     expires_in = int(token_resp.get('expires_in', 7200))
     data = {
         'connected': True,
@@ -218,6 +211,18 @@ def _store_tokens(
     }
     if token_resp.get('refresh_token'):
         data['refresh_token'] = token_resp['refresh_token']
+    return data
+
+
+def _store_tokens(
+    uid: str,
+    token_resp: Dict,
+    handle: Optional[str] = None,
+    x_user_id: Optional[str] = None,
+    *,
+    during_grace: bool = False,
+):
+    data = _token_fields(token_resp)
     if handle:
         data['handle'] = handle
     if x_user_id:
@@ -265,16 +270,18 @@ async def get_valid_access_token(uid: str) -> Optional[str]:
     emit_auth_refresh_attempted(telemetry_context)
     try:
         token_resp = await _refresh(refresh)
-        await run_blocking(
+        # X rotates refresh tokens. Keep the new one during reversible deletion only for this grant.
+        if not await run_blocking(
             db_executor,
-            _store_tokens,
+            users_db.update_integration_tokens,
             uid,
-            token_resp,
-            handle=integ.get('handle'),
-            x_user_id=integ.get('x_user_id'),
-            # X replaces the refresh token on use, so a cancelled deletion needs the new one kept.
+            INTEGRATION_KEY,
+            refresh,
+            _token_fields(token_resp),
             during_grace=True,
-        )
+        ):
+            emit_auth_refresh_failed(telemetry_context, 'grant_changed')
+            return None
         emit_auth_refresh_succeeded(telemetry_context)
         return token_resp['access_token']
     except Exception as e:

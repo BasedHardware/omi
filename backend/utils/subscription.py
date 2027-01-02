@@ -2016,10 +2016,12 @@ def _stored_paid_period_lapsed(subscription: Subscription) -> bool:
     return not end or datetime.fromtimestamp(end, tz=timezone.utc) < datetime.now(timezone.utc)
 
 
-def _persist_reconciled_subscription(uid: str, subscription: Subscription, customer_id: Any = None) -> None:
-    if customer_id and isinstance(customer_id, str):
-        users_db.set_stripe_customer_id(uid, customer_id)
-    users_db.update_user_subscription(uid, subscription.model_dump())
+def _persist_reconciled_subscription(uid: str, active: Subscription, fence: StripeSubscriptionWrite) -> Subscription:
+    outcome = users_db.update_user_subscription(uid, active.model_dump(), stripe_write=fence)
+    if outcome in ('changed', 'deleting'):
+        assert fence.previous is not None
+        return fence.previous
+    return active
 
 
 async def reconcile_basic_plan_with_stripe(
@@ -2038,10 +2040,15 @@ async def reconcile_basic_plan_with_stripe(
     if subscription.plan != PlanType.basic and not _stored_paid_period_lapsed(subscription):
         return subscription
 
-    if await read_billing_db(stripe_uid_heal.stripe_binding_guard, uid):
+    binding = await read_billing_db(stripe_uid_heal.stripe_binding_guard_state, uid)
+    if binding == 'unavailable' or subscription.provider == 'play':
+        return subscription
+    if binding == 'verified':
         return await _reconcile_verified_binding(uid, subscription, stripe_snapshot)
 
     try:
+        customer_id = await read_billing_db(users_db.get_stripe_customer_id, uid)
+        active = replacement_customer = None
         if subscription.stripe_subscription_id:
             try:
                 stripe_sub = await read_billing_stripe(
@@ -2063,49 +2070,26 @@ async def reconcile_basic_plan_with_stripe(
             )
             if stripe_snapshot is not None and stripe_sub_dict:
                 stripe_snapshot.update(stripe_sub_dict)
-            if stripe_sub_dict:
-                items: List[Dict[str, Any]] = stripe_sub_dict.get('items', {}).get('data') or []
-                price_id: Optional[str] = None
-                if items and items[0].get('price'):
-                    price_id = items[0]['price'].get('id')
+            if stripe_sub_dict and stripe_sub_dict.get('status') in ('active', 'trialing'):
+                direct = _first_active_paid(uid, [stripe_sub])
+                if direct and not _stored_paid_period_lapsed(direct[0]):
+                    active, replacement_customer = direct
+                    active.stripe_subscription_id = subscription.stripe_subscription_id
 
-                stripe_status = stripe_sub_dict.get('status')
-                if stripe_status in ('active', 'trialing') and price_id:
-                    try:
-                        plan_type = get_plan_type_from_price_id(price_id)
-                    except ValueError:
-                        plan_type = None
-
-                    if plan_type and is_paid_plan(plan_type):
-                        sub_period_end = stripe_sub_dict.get('current_period_end')
-                        if sub_period_end:
-                            period_end_dt = datetime.fromtimestamp(sub_period_end, tz=timezone.utc)
-                            if period_end_dt >= datetime.now(timezone.utc):
-                                subscription.plan = plan_type
-                                subscription.status = SubscriptionStatus.active
-                                subscription.current_period_end = sub_period_end
-                                subscription.current_period_start = stripe_sub_dict.get('current_period_start')
-                                subscription.cancel_at_period_end = stripe_sub_dict.get('cancel_at_period_end', False)
-                                subscription.current_price_id = price_id
-                                subscription.limits = get_plan_limits(plan_type)
-                                await read_billing_db(
-                                    _persist_reconciled_subscription, uid, subscription, stripe_sub_dict.get('customer')
-                                )
-                                return subscription
-
-        customer_id = await read_billing_db(users_db.get_stripe_customer_id, uid)
-        if not customer_id:
-            return subscription
-        active = await read_billing_stripe(_find_active_paid_subscription_for_customer, uid, customer_id)
+        if not active and customer_id:
+            active = await read_billing_stripe(_find_active_paid_subscription_for_customer, uid, customer_id)
+        if not active and customer_id and await read_billing_db(stripe_uid_heal.claim, uid):
+            elsewhere = await read_billing_stripe(_find_active_paid_subscription_by_uid, uid)
+            if elsewhere:
+                active, replacement_customer = elsewhere
         if active:
-            await read_billing_db(_persist_reconciled_subscription, uid, active)
-            return active
-        # The owner may pay on another Stripe customer; adopt that subscription and its customer (#27876).
-        claimed = await read_billing_db(stripe_uid_heal.claim, uid)
-        elsewhere = await read_billing_stripe(_find_active_paid_subscription_by_uid, uid) if claimed else None
-        if elsewhere:
-            await read_billing_db(_persist_reconciled_subscription, uid, elsewhere[0], elsewhere[1])
-            return elsewhere[0]
+            customer = replacement_customer if isinstance(replacement_customer, str) else None
+            return await read_billing_db(
+                _persist_reconciled_subscription,
+                uid,
+                active,
+                StripeSubscriptionWrite(subscription, customer, customer_id),
+            )
 
     except Exception as e:
         if request_read_budget.get() is not None:

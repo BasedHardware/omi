@@ -267,6 +267,7 @@ def _send_to_user(
     display_title: Optional[str] = None,
     display_body: Optional[str] = None,
     before_send: Optional[Callable[[], bool]] = None,
+    raise_on_send_error: bool = False,
 ) -> int:
     """Send a message to all user's devices using batch send. Returns count of successful sends.
 
@@ -311,6 +312,8 @@ def _send_to_user(
         success_count, invalid_tokens = _collect_send_results(response, tokens)
     except Exception as e:
         logger.error('FCM batch send error_type=%s', type(e).__name__[:64])
+        if raise_on_send_error:
+            raise RuntimeError('FCM batch send failed') from None
         return 0
 
     # Token cleanup failure must not turn delivered messages into a reported failure.
@@ -322,6 +325,8 @@ def _send_to_user(
         except Exception as e:
             logger.error('FCM invalid token cleanup error_type=%s', type(e).__name__[:64])
 
+    if raise_on_send_error and not success_count and len(invalid_tokens) < len(tokens):
+        raise RuntimeError('FCM delivery failed')
     logger.info(f'FCM batch send: {success_count}/{len(tokens)} successful')
     return success_count
 
@@ -338,6 +343,7 @@ async def _send_to_user_async(
     client_displayed: bool = False,
     display_title: Optional[str] = None,
     display_body: Optional[str] = None,
+    raise_on_send_error: bool = False,
 ) -> int:
     """Async boundary for the synchronous token store and Firebase Admin SDK."""
     try:
@@ -373,6 +379,8 @@ async def _send_to_user_async(
         success_count, invalid_tokens = _collect_send_results(response, tokens)
     except Exception as e:
         logger.error('FCM batch send error_type=%s', type(e).__name__[:64])
+        if raise_on_send_error:
+            raise RuntimeError('FCM batch send failed') from None
         return 0
 
     # Token cleanup failure must not erase provider receipts already read.
@@ -384,6 +392,8 @@ async def _send_to_user_async(
         except Exception as e:
             logger.error('FCM invalid token cleanup error_type=%s', type(e).__name__[:64])
 
+    if raise_on_send_error and not success_count and len(invalid_tokens) < len(tokens):
+        raise RuntimeError('FCM delivery failed')
     logger.info(f'FCM batch send: {success_count}/{len(tokens)} successful')
     return success_count
 
@@ -406,6 +416,8 @@ def send_notification_result(
     data: Optional[Dict[str, Any]] = None,
     tokens: Optional[List[str]] = None,
     before_send: Optional[Callable[[], bool]] = None,
+    *,
+    raise_on_send_error: bool = False,
 ) -> int:
     """send_notification with the successful-send count returned.
 
@@ -417,18 +429,34 @@ def send_notification_result(
     body = to_plain_text(body)
     tag = _generate_notification_tag(user_id, title, body, data)
     notification = messaging.Notification(title=title, body=body)
-    return _send_to_user(user_id, tag, notification=notification, data=data, tokens=tokens, before_send=before_send)
+    return _send_to_user(
+        user_id,
+        tag,
+        notification=notification,
+        data=data,
+        tokens=tokens,
+        before_send=before_send,
+        raise_on_send_error=raise_on_send_error,
+    )
 
 
 async def send_notification_async(
-    user_id: str, title: str, body: str, data: Optional[Dict[str, Any]] = None, tokens: Optional[List[str]] = None
-) -> None:
+    user_id: str,
+    title: str,
+    body: str,
+    data: Optional[Dict[str, Any]] = None,
+    tokens: Optional[List[str]] = None,
+    *,
+    raise_on_send_error: bool = False,
+) -> int:
     """Async counterpart used by event-loop callers while preserving the sync public API."""
     logger.info(f'send_notification to user {user_id}')
     body = to_plain_text(body)
     tag = _generate_notification_tag(user_id, title, body, data)
     notification = messaging.Notification(title=title, body=body)
-    await _send_to_user_async(user_id, tag, notification=notification, data=data, tokens=tokens)
+    return await _send_to_user_async(
+        user_id, tag, notification=notification, data=data, tokens=tokens, raise_on_send_error=raise_on_send_error
+    )
 
 
 def send_client_displayed_notification(
@@ -544,7 +572,9 @@ async def send_credit_limit_notification(user_id: str) -> None:
     title, body = await generate_credit_limit_notification(user_id, name)
 
     # Send notification
-    await send_notification_async(user_id, title, body)
+    delivered = await send_notification_async(user_id, title, body)
+    if delivered <= 0:
+        return
 
     # Cache that notification was sent (6 hours TTL). Offloaded: the Redis write is sync and blocks
     # the event loop in this async path.
@@ -576,7 +606,9 @@ async def send_silent_user_notification(user_id: str) -> None:
     title, body = generate_silent_user_notification(name)
 
     # Send notification
-    await send_notification_async(user_id, title, body)
+    delivered = await send_notification_async(user_id, title, body)
+    if delivered <= 0:
+        return
 
     # Cache that notification was sent (24 hours TTL). Offloaded: the Redis write is sync and blocks
     # the event loop in this async path.
