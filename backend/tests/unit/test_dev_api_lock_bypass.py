@@ -393,6 +393,19 @@ class TestDevApiActionItemLockEnforcement:
         assert result == {"success": True}
         action_items_db.delete_action_item.assert_called_once_with('test-uid', 'ai-1')
 
+    def test_delete_action_item_keeps_row_when_vector_delete_fails(self):
+        from routers import developer
+
+        with (
+            patch.object(developer.action_items_db, 'get_action_item', return_value=_make_action_item(locked=False)),
+            patch.object(developer.action_items_db, 'delete_action_item') as delete,
+            patch.object(developer.vector_db, 'delete_action_item_vector', side_effect=TimeoutError) as vectors,
+            pytest.raises(TimeoutError),
+        ):
+            developer.delete_action_item('ai-1', uid='test-uid')
+        vectors.assert_called_once_with('test-uid', 'ai-1')
+        delete.assert_not_called()
+
     def test_delete_action_item_cancels_scheduled_reminder(self):
         import database.action_items as action_items_db
 

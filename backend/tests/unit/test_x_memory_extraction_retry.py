@@ -13,6 +13,7 @@ os.environ.setdefault('ENCRYPTION_SECRET', 'omi_ZwB2ZNqB2HHpMK6wStk7sTpavJiPTFg7
 
 from models.memories import Memory, MemoryCategory
 from models.memory_contracts import MemoryExtractionError
+from tests.support.account_deletion_store import store  # noqa: F401
 from utils import x_connector
 from utils.memory.promotion_flex import PromotionFlexDeferred
 
@@ -51,6 +52,107 @@ def pending_sync(monkeypatch):
     monkeypatch.setattr(x_connector, 'fetch_bookmarks', lambda *args: _async_value(([], None)))
 
     return post, integration_updates
+
+
+def test_disconnect_stops_ingestion_before_deleting_vectors_and_marks_pending_on_failure(store, monkeypatch):
+    key = ('users', 'uid-1', 'integrations', 'x')
+    store.rows[key] = {'connected': True, 'connection_generation': 2}
+    events = []
+    real_run_transactional = x_connector.run_transactional
+    real_set_integration = x_connector.users_db.set_integration
+
+    def tracked_run_transactional(client, fn, **kwargs):
+        result = real_run_transactional(client, fn, **kwargs)
+        events.append(('clear_transaction', dict(store.rows[key])))
+        return result
+
+    def tracked_set_integration(uid, integration_key, payload, **kwargs):
+        events.append(('set_integration', dict(payload)))
+        return real_set_integration(uid, integration_key, payload, **kwargs)
+
+    def unregister(_uid):
+        events.append(('unregister', _uid))
+
+    delete = Mock(side_effect=[TimeoutError(), None])
+
+    def delete_vectors(uid):
+        events.append(('delete_x_post_vectors', uid))
+        return delete(uid)
+
+    monkeypatch.setattr(x_connector, 'get_firestore_client', lambda: store)
+    monkeypatch.setattr(x_connector, 'run_transactional', tracked_run_transactional)
+    monkeypatch.setattr(x_connector.users_db, 'set_integration', tracked_set_integration)
+    monkeypatch.setattr(x_connector, '_unregister_user', unregister)
+    monkeypatch.setattr(x_connector, 'delete_x_post_vectors', delete_vectors)
+
+    # First disconnect: Pinecone fails, yet ingestion is stopped immediately and cleanup stays pending.
+    x_connector.disconnect('uid-1')
+    assert [name for name, _ in events] == [
+        'clear_transaction',
+        'unregister',
+        'delete_x_post_vectors',
+    ]
+    assert store.rows[key]['connected'] is False
+    assert store.rows[key]['syncing'] is False
+    assert store.rows[key]['connection_generation'] == 3
+    assert store.rows[key]['ns_x_cleanup_pending'] is True
+
+    # Retry disconnect: cleanup succeeds and clears the pending marker.
+    events.clear()
+    x_connector.disconnect('uid-1')
+    assert events[-2:] == [
+        ('delete_x_post_vectors', 'uid-1'),
+        ('set_integration', {'ns_x_cleanup_pending': False}),
+    ]
+    assert store.rows[key]['ns_x_cleanup_pending'] is False
+    assert store.rows[key]['connection_generation'] == 4
+
+
+@pytest.mark.anyio
+async def test_inflight_sync_repurges_vectors_if_disconnect_races_with_upsert(monkeypatch, pending_sync):
+    state = {'connected': True, 'x_user_id': 'x-user', 'connection_generation': 1}
+    monkeypatch.setattr(x_connector.users_db, 'get_integration', lambda *_a: dict(state))
+    delete_mock = Mock()
+    monkeypatch.setattr(x_connector, 'delete_x_post_vectors', delete_mock)
+
+    def racing_upsert(uid, chunk):
+        # Simulate disconnect completing while the upsert RPC is in flight.
+        state['connected'] = False
+        state['connection_generation'] = 2
+        state['ns_x_cleanup_pending'] = True
+        return len(chunk)
+
+    extract_mock = Mock()
+    monkeypatch.setattr(x_connector, 'upsert_x_post_vectors_batch', racing_upsert)
+    monkeypatch.setattr(x_connector, '_extract_and_index', extract_mock)
+
+    result = await x_connector.sync_x_for_user('uid-1')
+    assert result['skipped'] == 'disconnected'
+    delete_mock.assert_called_once_with('uid-1')
+    extract_mock.assert_not_called()
+
+
+@pytest.mark.anyio
+async def test_inflight_sync_skips_upsert_when_disconnected_before_chunk(monkeypatch, pending_sync):
+    active = {'connected': True, 'x_user_id': 'x-user', 'connection_generation': 1}
+    reads = iter([active, active, active])
+    monkeypatch.setattr(
+        x_connector.users_db,
+        'get_integration',
+        lambda *_a: next(reads, {'connected': False, 'connection_generation': 2}),
+    )
+    upsert_mock = Mock()
+    delete_mock = Mock()
+    extract_mock = Mock()
+    monkeypatch.setattr(x_connector, 'upsert_x_post_vectors_batch', upsert_mock)
+    monkeypatch.setattr(x_connector, 'delete_x_post_vectors', delete_mock)
+    monkeypatch.setattr(x_connector, '_extract_and_index', extract_mock)
+
+    result = await x_connector.sync_x_for_user('uid-1')
+    assert result['skipped'] == 'disconnected'
+    upsert_mock.assert_not_called()
+    delete_mock.assert_not_called()
+    extract_mock.assert_not_called()
 
 
 @pytest.mark.anyio

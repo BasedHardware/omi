@@ -240,13 +240,6 @@
     },
     {
       "path": "utils/conversations/process_conversation.py",
-      "function": "_process_conversation_steps.derived_effects_steps",
-      "kind": "submit_with_context",
-      "count": 1,
-      "why": "pre-existing; unreviewed; durability risk: the structured vector is fire-and-forget on postprocess_executor"
-    },
-    {
-      "path": "utils/conversations/process_conversation.py",
       "function": "_process_conversation_steps.submit_when_permanent",
       "kind": "submit_with_context",
       "count": 1,

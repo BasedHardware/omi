@@ -35,7 +35,7 @@ from database.account_deletion_marker import account_deletion_blocks_user_work
 from database._client import db, get_firestore_client, run_transactional
 from database.conversation_effect_fence import require_account_not_erasing
 from database.live_account_writes import set_for_account
-from database.vector_db import upsert_x_post_vectors_batch
+from database.vector_db import delete_x_post_vectors, upsert_x_post_vectors_batch
 from models.memories import MemoryDB
 from models.memory_contracts import MemoryExtractionError
 from utils.llm.memories import extract_memories_from_text
@@ -548,6 +548,14 @@ def _save_sync_state(uid: str, fields: Dict[str, Any]) -> None:
     users_db.set_integration(uid, INTEGRATION_KEY, fields, during_grace=True)
 
 
+def _x_connection_active(uid: str, expected_gen: int) -> bool:
+    """True while X has not been disconnected or rotated past ``expected_gen``."""
+    current = users_db.get_integration(uid, INTEGRATION_KEY) or {}
+    if current.get('connected') is False:
+        return False
+    return int(current.get('connection_generation') or 0) == expected_gen
+
+
 def _acquire_sync_lock(uid: str) -> Optional[str]:
     """Atomically claim a per-user sync lease in Redis; fail closed if unavailable."""
     token = secrets.token_hex(16)
@@ -624,6 +632,9 @@ async def sync_x_for_user(uid: str, *, background_flex: Optional[PromotionFlexRu
     renew_task = asyncio.create_task(_keep_sync_lock_alive(uid, lock_token))
     try:
         integ = await run_blocking(db_executor, users_db.get_integration, uid, INTEGRATION_KEY) or {}
+        if integ.get('connected') is False:
+            return {'success': False, 'skipped': 'disconnected', 'new_posts': 0, 'memories_created': 0}
+        start_gen = int(integ.get('connection_generation') or 0)
         # A process that dies mid-sync leaves the flag set; measure staleness from
         # sync_started_at (not updated_at, which token/disconnect writes refresh).
         sync_started_at = integ.get('sync_started_at') or integ.get('updated_at')
@@ -767,14 +778,23 @@ async def sync_x_for_user(uid: str, *, background_flex: Optional[PromotionFlexRu
             # Vector-index the raw posts so agents can semantically search the actual
             # tweets (not just the extracted memories) via the MCP search_x_posts tool.
             # Chunk to stay within Pinecone's per-upsert vector limit (~100).
+            # Re-check connection_generation before and after upserts so a concurrent
+            # disconnect (which increments connection_generation BEFORE purging ns_x)
+            # cannot be raced by stale sync writes.
             items_to_index = [
                 {'post_id': p['id'], 'content': p.get('text', ''), 'kind': p.get('kind', 'tweet')}
                 for p in pending_posts
             ]
+            disconnected_mid_sync = False
+            indexed_any = False
             failed_post_ids: set[str] = set()
             first_vector_error: Optional[Exception] = None
             for i in range(0, len(items_to_index), X_VECTOR_BATCH_SIZE):
+                if not await run_blocking(db_executor, _x_connection_active, uid, start_gen):
+                    disconnected_mid_sync = True
+                    break
                 chunk = items_to_index[i : i + X_VECTOR_BATCH_SIZE]
+                indexed_any = True
                 try:
                     await run_blocking(db_executor, upsert_x_post_vectors_batch, uid, chunk)
                 except Exception as e:
@@ -788,6 +808,22 @@ async def sync_x_for_user(uid: str, *, background_flex: Optional[PromotionFlexRu
                         uid,
                         type(e).__name__,
                     )
+            if not disconnected_mid_sync and indexed_any:
+                if not await run_blocking(db_executor, _x_connection_active, uid, start_gen):
+                    disconnected_mid_sync = True
+            if disconnected_mid_sync:
+                if indexed_any:
+                    try:
+                        await run_blocking(db_executor, delete_x_post_vectors, uid)
+                        await run_blocking(db_executor, _save_sync_state, uid, {'ns_x_cleanup_pending': False})
+                    except Exception as cleanup_error:
+                        logger.error(
+                            'x_connector: post-race ns_x cleanup failed uid=%s (error_type=%s); stays pending',
+                            uid,
+                            type(cleanup_error).__name__,
+                        )
+                await run_blocking(db_executor, _save_sync_state, uid, {'syncing': False})
+                return {'success': False, 'skipped': 'disconnected', 'new_posts': written, 'memories_created': 0}
             extractable_posts = [p for p in pending_posts if p['id'] not in failed_post_ids]
             extraction_llm = (
                 background_flex.llm_for_uid(
@@ -894,6 +930,7 @@ def connection_status(uid: str) -> Dict:
 
 
 def disconnect(uid: str) -> None:
+    """Stop X ingestion immediately, fence in-flight syncs, then purge ns_x vectors."""
     client = get_firestore_client()
     ref = client.collection('users').document(uid).collection('integrations').document(INTEGRATION_KEY)
 
@@ -909,7 +946,8 @@ def disconnect(uid: str) -> None:
                 'access_token': '',
                 'refresh_token': '',
                 'syncing': False,
-                'connection_generation': current.get('connection_generation', 0) + 1,
+                'connection_generation': int(current.get('connection_generation') or 0) + 1,
+                'ns_x_cleanup_pending': True,
                 'tweet_walk_started': False,
                 'tweet_since_id': None,
                 'tweet_next_token': None,
@@ -924,6 +962,16 @@ def disconnect(uid: str) -> None:
     if refresh:
         _revoke(refresh)
     _unregister_user(uid)
+    try:
+        delete_x_post_vectors(uid)
+    except Exception as e:
+        logger.error(
+            'x_connector: ns_x vector cleanup failed after disconnect uid=%s (error_type=%s); marked pending',
+            uid,
+            type(e).__name__,
+        )
+        return
+    users_db.set_integration(uid, INTEGRATION_KEY, {'ns_x_cleanup_pending': False})
 
 
 # ----------------------------------------------------------------------------
