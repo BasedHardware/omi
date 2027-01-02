@@ -1201,19 +1201,20 @@ COMPARISON_SELECTOR = (
 
 def monthly_comparison():
     """Which line moved: average per day, last 28 days against the 28 before."""
-    t = target("health", "cost", [("line", "Line", "string"), ("last", "Last 28d / day", "number"),
-                                  ("prior", "Prior 28d / day", "number"), ("change", "Change", "number")])
+    t = target("health", "cost", [("line", "Line", "string"), ("last", "Last 28d", "number"),
+                                  ("prior", "Prior 28d", "number"), ("change", "Change", "number")])
     t["root_selector"] = COMPARISON_SELECTOR
     return {"type": "table", "title": "Last 28 days vs prior 28",
             "description": "Average per settled ledger day for the last 28 days and the 28 days before, with the "
                            "relative change. Gap days are left out of both averages. The cost rows below Real prod "
                            "COGS add up to it. Independent of the time picker; it needs 56 days of ledger history.",
             "datasource": DS, "targets": [t],
-            "transformations": [organize(["Line", "Last 28d / day", "Prior 28d / day", "Change"])],
+            "transformations": [organize(["Line", "Last 28d", "Prior 28d", "Change"])],
             "fieldConfig": {"defaults": {"unit": "currencyUSD", "decimals": 0, "noValue": NO_LEDGER,
                                          "color": {"mode": "fixed", "fixedColor": TOTAL},
-                                         "custom": {"align": "auto", "filterable": False}},
-                            "overrides": [prop("Change", ("unit", "percent"), ("decimals", 1))]},
+                                         "custom": {"align": "auto", "filterable": False, "minWidth": 70}},
+                            "overrides": [prop("Line", ("custom.width", 150)),
+                                          prop("Change", ("unit", "percent"), ("decimals", 1))]},
             "options": {"showHeader": True, "cellHeight": "sm"}}
 
 

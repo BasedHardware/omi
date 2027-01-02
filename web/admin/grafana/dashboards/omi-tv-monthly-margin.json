@@ -618,12 +618,12 @@
             },
             {
               "selector": "last",
-              "text": "Last 28d / day",
+              "text": "Last 28d",
               "type": "number"
             },
             {
               "selector": "prior",
-              "text": "Prior 28d / day",
+              "text": "Prior 28d",
               "type": "number"
             },
             {
@@ -640,8 +640,8 @@
           "options": {
             "indexByName": {
               "Line": 0,
-              "Last 28d / day": 1,
-              "Prior 28d / day": 2,
+              "Last 28d": 1,
+              "Prior 28d": 2,
               "Change": 3
             },
             "excludeByName": {},
@@ -660,10 +660,23 @@
           },
           "custom": {
             "align": "auto",
-            "filterable": false
+            "filterable": false,
+            "minWidth": 70
           }
         },
         "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Line"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 150
+              }
+            ]
+          },
           {
             "matcher": {
               "id": "byName",

@@ -7467,7 +7467,7 @@
       "scope": "normalized-omi-consumer-source-review"
     },
     {
-      "expression": "100 * (1 - sum(increase(omi_translation_errors_total{project_id=\"based-hardware\",cluster=\"prod-omi-gke\",job=\"prod-omi-backend-listen-bulk\"}[30d])) / ((sum(increase(omi_translation_requests_total{project_id=\"based-hardware\",cluster=\"prod-omi-gke\",job=\"prod-omi-backend-listen-bulk\"}[30d])) + sum(increase(omi_translation_errors_total{project_id=\"based-hardware\",cluster=\"prod-omi-gke\",job=\"prod-omi-backend-listen-bulk\"}[30d]))) > 0))",
+      "expression": "100 * (1 - sum(increase(omi_translation_errors_total{project_id=\"based-hardware\",cluster=~\"prod-omi-gke|__run__\",job=~\"prod-omi-backend-listen(-bulk)?|omi-cloud-run-application-metrics\"}[30d])) / ((sum(increase(omi_translation_requests_total{project_id=\"based-hardware\",cluster=~\"prod-omi-gke|__run__\",job=~\"prod-omi-backend-listen(-bulk)?|omi-cloud-run-application-metrics\"}[30d])) + sum(increase(omi_translation_errors_total{project_id=\"based-hardware\",cluster=~\"prod-omi-gke|__run__\",job=~\"prod-omi-backend-listen(-bulk)?|omi-cloud-run-application-metrics\"}[30d]))) > 0))",
       "file": "dashboards/general/omi-weekly-reliability.json",
       "issues": [],
       "metrics": [
@@ -7484,7 +7484,7 @@
       "scope": "normalized-omi-consumer-source-review"
     },
     {
-      "expression": "100 * sum(increase(omi_translation_errors_total{project_id=\"based-hardware\",cluster=\"prod-omi-gke\",job=\"prod-omi-backend-listen-bulk\"}[7d])) / ((sum(increase(omi_translation_requests_total{project_id=\"based-hardware\",cluster=\"prod-omi-gke\",job=\"prod-omi-backend-listen-bulk\"}[7d])) + sum(increase(omi_translation_errors_total{project_id=\"based-hardware\",cluster=\"prod-omi-gke\",job=\"prod-omi-backend-listen-bulk\"}[7d]))) > 0)",
+      "expression": "100 * sum(increase(omi_translation_errors_total{project_id=\"based-hardware\",cluster=~\"prod-omi-gke|__run__\",job=~\"prod-omi-backend-listen(-bulk)?|omi-cloud-run-application-metrics\"}[7d])) / ((sum(increase(omi_translation_requests_total{project_id=\"based-hardware\",cluster=~\"prod-omi-gke|__run__\",job=~\"prod-omi-backend-listen(-bulk)?|omi-cloud-run-application-metrics\"}[7d])) + sum(increase(omi_translation_errors_total{project_id=\"based-hardware\",cluster=~\"prod-omi-gke|__run__\",job=~\"prod-omi-backend-listen(-bulk)?|omi-cloud-run-application-metrics\"}[7d]))) > 0)",
       "file": "dashboards/general/omi-weekly-reliability.json",
       "issues": [],
       "metrics": [
