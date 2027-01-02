@@ -3,6 +3,7 @@
 import os
 from pathlib import Path
 
+import pytest
 import yaml
 
 from config.batch_pipeline_backlog_release import PREFIX, WriterConfig
@@ -90,7 +91,7 @@ def test_prod_gate_releases_nothing_until_release_sets_owner_keys_live(monkeypat
         monkeypatch.setenv(key, env[key]['value'])
     job = {'owner_key': '0' * 64, 'capture_at': 0.0, 'duration_seconds': 1.0}
 
-    for owner_keys in (None, ''):
+    for owner_keys, expected in ((None, 'allowlist'), ('', 'allowlist'), (job['owner_key'], None)):
         if owner_keys is not None:
             monkeypatch.setenv(LIVE_ONLY_OWNER_KEYS, owner_keys)
         config = WriterConfig.from_env().validate()
@@ -105,7 +106,14 @@ def test_prod_gate_releases_nothing_until_release_sets_owner_keys_live(monkeypat
             mode=config.mode,
             owner_keys=config.owner_keys,
         )
-        assert gate.refusal(job, 1000.0) == 'allowlist'
+        assert gate.refusal(job['owner_key'], 1000.0) == expected
+
+
+def test_open_writer_accepts_ten_named_owners_but_rejects_eleven():
+    keys = tuple(f'{i:064x}' for i in range(11))
+    WriterConfig(enabled=True, state='open', owner_keys=keys[:10]).validate()
+    with pytest.raises(ValueError, match='invalid backlog heartbeat configuration'):
+        WriterConfig(enabled=True, state='open', owner_keys=keys).validate()
 
 
 def test_prod_charts_leave_backlog_release_settings_unset():
