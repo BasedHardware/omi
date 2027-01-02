@@ -17,3 +17,8 @@ Deploy the gateway before the backend and pusher. An older gateway accepts the b
 Flex attempt. Each gateway worker holds one of 8 settlement slots for a whole keyed operation, and Flex runs
 longer than Standard: watch `llm_gateway_idempotency_outcomes_total{outcome="idempotency_store_busy"}`.
 Remove `omi:auto:conv-structure` from `LLM_GATEWAY_FLEX_FIRST_LANES` to roll back.
+
+The Go gateway port is not updated. Its generated policy table keeps the 10s legacy `memory-l1` cap (Python is now
+18s), and it has no keyed Flex fallback or skip counter. The table's exporter
+(`testing/go_port_vectors/gateway_policy/export_config.py`) already failed on the Python gateway before this change;
+repair it and regenerate before Go serves these lanes.
