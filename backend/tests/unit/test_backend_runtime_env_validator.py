@@ -25,9 +25,9 @@ ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / 'scripts/validate-backend-runtime-env.py'
 RENDERER_SCRIPT = ROOT / 'scripts/render_backend_runtime_env.py'
 ALLOWANCE_INTAKE_PARK_BY_SERVICE = {
-    'backend': 'off',
+    'backend': 'true',
     'backend-sync': 'true',
-    'backend-sync-backfill': 'off',
+    'backend-sync-backfill': 'true',
     'backend-integration': 'true',
 }
 READINESS_PROPOSAL_ARGS = (
@@ -4209,7 +4209,7 @@ def test_read_lever_unknown_declaration_is_rejected_from_actual_source_files(tmp
 
 
 @pytest.mark.parametrize('environment', ['dev', 'prod'])
-def test_allowance_intake_parking_is_bound_only_to_upload_roles(environment, monkeypatch):
+def test_allowance_intake_parking_stays_enabled_on_all_four_roles(environment, monkeypatch):
     config = _repo_manifest()['environments'][environment]
     state = render_cloud_run_state(config, monkeypatch)
     rendered = {
