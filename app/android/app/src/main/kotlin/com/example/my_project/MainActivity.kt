@@ -15,6 +15,7 @@ import com.friend.ios.phonecalls.PhoneCallsPlugin
 import com.friend.ios.ble.OmiBleForegroundService
 import com.friend.ios.ble.OmiBleManager
 import com.friend.ios.ble.OmiCompanionManager
+import com.friend.ios.ble.stopActiveBleScanIfInitialized
 import com.friend.ios.batch.CapturePolicyChannel
 import com.friend.ios.batch.OmiBackgroundAudioStreamer
 import com.friend.ios.sync.SyncTransferForegroundService
@@ -195,6 +196,10 @@ class MainActivity: FlutterActivity() {
         // leaves native deferring audio to an engine that is gone (issue #10847).
         // configureFlutterEngine re-arms both on the next attach.
         OmiBleManager.isFlutterAlive = false
+        // Dart discovery can't run its finally block once the engine is gone.
+        stopActiveBleScanIfInitialized(OmiBleManager.isInitialized) {
+            OmiBleManager.instance.stopScan()
+        }
         bleHostApiImpl?.onActivityDestroyed()
         // Dart owns transfer lifetime; once the engine is gone the FGS cannot
         // finish a sync and must not keep the notification/wake lock.
