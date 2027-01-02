@@ -81,9 +81,8 @@ func (s *Store) stageRetry(ctx context.Context, a queue.Admitting, key session.I
 	if e != nil {
 		return session.ObjectRef{}, e
 	}
-	if _, fresh := writes.created[key]; !fresh {
-		return session.ObjectRef{}, api.ErrUnavailable
-	}
+	// An interrupted retry can leave its copy behind. Reuse that one only if it
+	// reads back as the same audio. Stage does not list it for DiscardRetry.
 	saved, e := s.Intake.Objects.Open(ctx, a, key, ref)
 	if e != nil || !bytes.Equal(saved, audio) {
 		return session.ObjectRef{}, api.ErrUnavailable

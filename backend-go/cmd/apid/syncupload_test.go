@@ -45,6 +45,8 @@ type originalObjects struct {
 	afterOriginal  func()
 	// beforeChunk runs before each decoded chunk is staged.
 	beforeChunk func()
+	// failDelete keeps every staged object, like a crash before the cleanup.
+	failDelete bool
 }
 
 func (o *originalObjects) Stage(ctx context.Context, a queue.Admitting, k session.IdempotencyKey, b []byte) (session.ObjectRef, error) {
@@ -97,6 +99,9 @@ func (o *originalObjects) Delete(_ context.Context, _ queue.Admitting, k session
 	defer o.mu.Unlock()
 	if r.Generation != 7 {
 		return errors.New("wrong generation")
+	}
+	if o.failDelete {
+		return errors.New("delete interrupted")
 	}
 	delete(o.staged, k)
 	return nil

@@ -48,6 +48,7 @@ type bucket struct {
 	mu                        sync.Mutex
 	objects                   map[string]object
 	pinned, creates           int
+	deleteStatus              int // fails each delete and keeps the object
 	failManifest, wrongDigest bool
 	afterMedia                func()
 }
@@ -108,6 +109,10 @@ func (b *bucket) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			if r.Method == http.MethodDelete {
+				if b.deleteStatus != 0 {
+					w.WriteHeader(b.deleteStatus)
+					return
+				}
 				delete(b.objects, name)
 				w.WriteHeader(http.StatusNoContent)
 				return

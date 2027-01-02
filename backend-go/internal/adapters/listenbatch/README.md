@@ -49,8 +49,13 @@ a discontinuity, a decode-state transition, a checkpoint or shutdown.
 Reserve the raw-live route before create-only media and manifest writes.
 Verify both exact generations and their plaintext digests. Keep the private
 or regional destination on retry, including after rollback. Recheck deletion
-after uploads and remove only the generation just created on a confirmed
-destructive gate, tombstone or account deletion. Commit monotone audio bounds, projection
+after uploads and remove only a generation this socket created, and no earlier
+check cleared, on a confirmed destructive gate, tombstone or account deletion.
+If that check or the delete fails, the archive remembers the generation, so a
+retry through it that finds the object stored can still erase it. The record is
+in memory only. The session ends the socket on a failed pack and a new socket has
+a new capture root, so the purge owns whatever is then left. A generation already
+gone counts as erased. Commit monotone audio bounds, projection
 repair and regional discovery together under the same producer token.
 The first verified decoded pack replaces the fresh creation point with its
 frame span. Later Go and Python packs extend only a matching frame clock. This keeps
@@ -132,6 +137,7 @@ reversal of an existing producer token is required.
 | A receipt stays queued until its send succeeds. | `TestEventsStayQueuedUntilDelivered` |
 | Retry obeys the reserved destination and published generations. | `TestBatchMobileRouteRetryPinsOriginalDestinationAndGenerations` |
 | Account deletion that starts during an upload erases the generation just created, keeps an earlier one and leaves an unreadable authority to the purge. | `TestAccountDeletionDuringUploadErasesOnlyTheNewGeneration` |
+| A retry erases the generation that a failed deletion check or failed delete left behind. A generation already purged is not a custody error. | `TestRetryErasesUncommittedGeneration`, `TestPurgedGenerationCountsAsErased` |
 | Only an active destructive operation blocks a well-formed owner gate. | `TestBatchMobileDeletionGateHistory` |
 | A 1012 restart requires a fresh v2 handshake and rebind before the next PCM. | `TestBatchMobileRebindsAfterPusherRestart` |
 | An upload taking over four seconds can still produce an original receipt. | `TestBatchMobileStorageHasIndependentBudget` |

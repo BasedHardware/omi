@@ -265,8 +265,16 @@ func (a *archive) create(ctx context.Context, bucket, path string, raw []byte, m
 	if err != nil || result.Generation <= 0 {
 		return 0, errCustody
 	}
+	key := objectKey(bucket, path)
+	if created {
+		if a.uncommitted == nil {
+			a.uncommitted = make(map[string]int64)
+		}
+		a.uncommitted[key] = result.Generation
+	}
 	// A purge can pass the prefix while the upload is in flight. Only undo this
-	// insertion on a positive tombstone, destructive gate or account deletion.
+	// archive's own insertion, on a positive tombstone, destructive gate or account
+	// deletion. A failed check or delete leaves it for the retry, which reads 412.
 	post, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
 	defer cancel()
 	deleted, err := a.svc.CheckCommitted(post, b.Owner, b.Conversation)
@@ -275,15 +283,31 @@ func (a *archive) create(ctx context.Context, bucket, path string, raw []byte, m
 		return 0, err
 	}
 	if deleted || ownerDeleting {
-		if created {
-			if err := a.svc.Objects.Delete(bucket, path).Generation(result.Generation).IfGenerationMatch(result.Generation).Context(post).Do(); err != nil {
-				return 0, errCustody
-			}
+		if err := a.erase(post, bucket, path, result.Generation); err != nil {
+			return 0, err
 		}
 		if ownerDeleting {
 			return 0, listen.ErrOwnerDeleting
 		}
 		return 0, listen.ErrBatchFenced
 	}
+	delete(a.uncommitted, key)
 	return result.Generation, nil
+}
+
+func objectKey(bucket, path string) string { return bucket + "\x00" + path }
+
+// erase removes this generation if the archive created it and no check has cleared
+// it since. A purge that removed it first did the same.
+func (a *archive) erase(ctx context.Context, bucket, path string, generation int64) error {
+	key := objectKey(bucket, path)
+	if a.uncommitted[key] != generation {
+		return nil
+	}
+	err := a.svc.Objects.Delete(bucket, path).Generation(generation).IfGenerationMatch(generation).Context(ctx).Do()
+	if err != nil && status(err) != http.StatusNotFound {
+		return errCustody
+	}
+	delete(a.uncommitted, key)
+	return nil
 }
