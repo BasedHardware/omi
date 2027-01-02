@@ -399,6 +399,8 @@ def evidence(
             # A concurrent insertion can push an entire later window past the
             # page cap. Loss of coverage must invalidate even an empty selection.
             if covered != len(scans):
+                if used == cap:
+                    diagnostics.note('evidence_window_limit')
                 loaded.incomplete = True
         near, states, intersecting = {}, {}, {}
         for rid, doc in found.items():

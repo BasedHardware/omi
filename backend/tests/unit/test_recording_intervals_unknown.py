@@ -5,7 +5,10 @@ from types import SimpleNamespace
 
 import pytest
 
+from database import memory_source_diagnostics
+from database.conversation_markers import ConversationMarkersUnavailable
 from utils.conversations import recording_intervals as intervals
+from utils.other.list_budget import ListReadBudget
 
 AT = datetime(2026, 1, 1, 9, tzinfo=timezone.utc)
 TEXT = 'Synthetic words about the plan for the trip and who books the hotel'
@@ -169,6 +172,18 @@ def test_window_is_read_in_pages(count, complete):
     assert list(sources) == ['live'] and sources.incomplete is not complete
     assert not intervals.can_retry(sources) and omitted(sources)
     assert client.reads <= 2 + intervals._PAGES and set(client.timeouts) == {2.0}
+
+
+def test_incomplete_memory_window_reports_exhausted_pages(caplog):
+    probe = [Doc(f'cut-{i}', record(transcript_segments=[])) for i in range(65)]
+    window = [Doc(str(i), {'started_at': AT}) for i in range(intervals._PAGES * intervals._LIMIT)]
+    client = Client(probe, window)
+    budget = ListReadBudget.for_request(None, route='memories')
+    with pytest.raises(ConversationMarkersUnavailable), memory_source_diagnostics.observe(budget):
+        sources = intervals.evidence('u', [card()], client=client, budget=budget)
+        assert sources.incomplete
+        raise ConversationMarkersUnavailable()
+    assert 'memory source verification failure=evidence_window_limit conversation_id=unknown' in caplog.messages
 
 
 def test_build_waits_only_while_the_recording_is_newly_due():

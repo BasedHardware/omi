@@ -13,15 +13,16 @@ from utils.log_sanitizer import hash_log_identifier
 from utils.other.list_budget import ListReadBudget, ListReadBudgetExhausted
 
 logger = logging.getLogger(__name__)
-_failures: ContextVar[dict[str, str | None] | None] = ContextVar('memory_source_failures', default=None)
+_Failures = dict[str, tuple[str | None, str | None]]
+_failures: ContextVar[_Failures | None] = ContextVar('memory_source_failures', default=None)
 _UUID = re.compile(r'[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}', re.I)
 
 
-def note(reason: str, cid: str | None = None) -> None:
+def note(reason: str, cid: str | None = None, *, exception_class: str | None = None) -> None:
     """One example per fixed reason. Never guess an ID from the rest of a failed batch."""
     failures = _failures.get()
-    if failures is not None and not failures.get(reason):
-        failures[reason] = cid
+    if failures is not None and (reason not in failures or not failures[reason][0]):
+        failures[reason] = cid, exception_class
 
 
 def active() -> bool:
@@ -44,7 +45,7 @@ def note_read(error: BaseException, cid: str | None = None) -> None:
         if error.__cause__ is None:
             break
         error = error.__cause__
-    note('read_unavailable', cid)
+    note('read_unavailable', cid, exception_class=type(error).__name__)
 
 
 @contextmanager
@@ -52,14 +53,14 @@ def observe(budget: object):
     if not isinstance(budget, ListReadBudget) or budget.route != 'memories':
         yield
         return
-    failures: dict[str, str | None] = {}
+    failures: _Failures = {}
     token = _failures.set(failures)
     try:
         yield
     except ConversationMarkersUnavailable as error:
         if not failures:
             note_read(error)
-        for reason, cid in failures.items():
+        for reason, (cid, exception_class) in failures.items():
             # Legacy keys can be arbitrary user text. Never log paths, payloads or exception messages.
             identifier = 'conversation_id=unknown'
             if isinstance(cid, str) and cid:
@@ -68,7 +69,8 @@ def observe(budget: object):
                     if _UUID.fullmatch(cid)
                     else 'conversation_id_hash=' + hash_log_identifier(cid)
                 )
-            logger.warning('memory source verification failure=%s %s', reason, identifier)
+            detail = f' exception_class={exception_class}' if exception_class else ''
+            logger.warning('memory source verification failure=%s %s%s', reason, identifier, detail)
         raise
     finally:
         _failures.reset(token)
