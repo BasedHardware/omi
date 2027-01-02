@@ -148,32 +148,61 @@ func recentMCP(tx docstore.TenantReadTx, ids []string, words map[string]bool, ca
 
 	return candidates, loaded, nil
 }
+
+func (read *memoryRead) loadMCPBatch(tx docstore.TenantReadTx, ids []string, loaded map[string]productRow) error {
+	var missing []string
+	for _, id := range ids {
+		if _, ok := loaded[id]; !ok {
+			missing = append(missing, id)
+		}
+	}
+	if err := read.charge(len(missing)); err != nil {
+		return err
+	}
+	docs, err := tx.GetMany("memory_items", missing)
+	if err != nil {
+		return err
+	}
+	for i, doc := range docs {
+		loaded[missing[i]] = doc.Fields
+	}
+	return nil
+}
+
 func hydrateMCP(tx docstore.TenantReadTx, uid string, candidates []string, loaded map[string]productRow, q mcpoauth.ReadQuery) ([]productRow, error) {
+	read := newMemoryRead()
+	read.budget -= len(loaded)
+	if loaded == nil {
+		loaded = map[string]productRow{}
+	}
 	seen := map[string]bool{}
 	rows := []productRow{}
-	for _, id := range candidates {
-		if seen[id] {
-			continue
+	for batch := range slices.Chunk(candidates, q.Limit) {
+		if err := read.loadMCPBatch(tx, batch, loaded); err != nil {
+			return nil, err
 		}
-		seen[id] = true
-		raw, ok := loaded[id]
-		if !ok {
-			found, e := tx.Get([]string{"memory_items", id}, &raw)
-			if e != nil {
-				return nil, e
-			}
-			if !found {
+		var projected []mcpProjection
+		for _, id := range batch {
+			if seen[id] {
 				continue
 			}
+			seen[id] = true
+			raw := loaded[id]
+			if item, ok := mcpMemory(uid, id, raw, q); ok {
+				projected = append(projected, mcpProjection{source: sourceRow{raw: raw}, item: item})
+			}
 		}
-		row, ok := mcpMemory(uid, id, raw, q)
-		if !ok {
-			continue
+		visible, err := read.visible(tx, projected)
+		if err != nil {
+			return nil, err
 		}
-		rows = append(rows, productRow{"id": id, "content": row["content"], "category": row["category"], "relevance_score": 0.0,
-			"source_at": row["source_at"], "extracted_at": row["extracted_at"], "capture_confidence": row["capture_confidence"], "veracity": row["veracity"]})
-		if len(rows) >= q.Limit {
-			break
+		for _, v := range visible {
+			row := v.item
+			rows = append(rows, productRow{"id": row["id"], "content": row["content"], "category": row["category"], "relevance_score": 0.0,
+				"source_at": row["source_at"], "extracted_at": row["extracted_at"], "capture_confidence": row["capture_confidence"], "veracity": row["veracity"]})
+			if len(rows) >= q.Limit {
+				return rows, nil
+			}
 		}
 	}
 	return rows, nil
