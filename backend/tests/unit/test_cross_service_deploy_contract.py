@@ -25,6 +25,7 @@ import pytest
 import yaml
 
 from scripts import cross_service_contract as contract
+from scripts.cross_service_checks import kill_switches as kill_switch_checks
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 WORKER_VALUES = 'backend/charts/batch-pipeline-worker/prod_omi_batch-pipeline-worker_values.yaml'
@@ -499,7 +500,7 @@ def test_ops_kill_without_reader_still_fails(results: Results) -> None:
     }
     model = replace(results.baseline.models['prod'], manifest=manifest)
     context = replace(results.baseline, models={'prod': model})
-    violations = contract.check_kill_switches(context)
+    violations = kill_switch_checks.check_kill_switches(context)
     assert any(violation.key == f'kill-switch-reader|prod|gke/backend-listen/{key}' for violation in violations)
 
 
@@ -507,7 +508,7 @@ def _off_word_violations(results: Results, key: str, value: str, readers=None) -
     deployment = contract.Deployment(id='gke/backend-listen', entrypoint='main', env={key: value})
     model = replace(results.baseline.models['prod'], deployments={deployment.id: deployment})
     context = replace(results.baseline, models={'prod': model}, readers=readers or results.baseline.readers)
-    return contract.check_ignored_off_words(context)
+    return kill_switch_checks.check_ignored_off_words(context)
 
 
 @pytest.mark.parametrize(
