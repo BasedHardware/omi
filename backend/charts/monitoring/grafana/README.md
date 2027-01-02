@@ -124,9 +124,7 @@ anonymous sessions to hide expiry.
 Legacy anonymous datasource access must be closed before cutover; deleting the
 old board alone is insufficient. The parent has disabled anonymous access on the
 legacy service; keep both origins private during rollout and rollback. No new
-legacy deployment or compute-identity actAs grant is required. After successful
-cutover, `retire_legacy_board.py --apply` can remove only the old v2 board using
-the existing legacy token. No data store is deleted.
+legacy deployment or compute-identity actAs grant is required.
 
 ## Parent-owned production application
 

@@ -45,7 +45,7 @@ Everything the trigger and the inputs need exists:
   the sanctioned shape for anything developer-facing that originates in
   owner data.
 - Job pattern to copy: `backend/services/conversation_selfheal.py` +
-  `backend/modal/conversation_selfheal_job.py` — `SELFHEAL_MODE`
+  `backend/modal/conversation_selfheal_job.py` (since retired) — `SELFHEAL_MODE`
   `off|detect|nudge|heal` (default `off`), structured `selfheal_tick`
   stdout JSON, a rotated CAS scan cursor, and operator-manual scheduling
   (no deployment made in that change). `backend/services/capture_wedge.py`
