@@ -7,6 +7,7 @@ reliability experiment does too: from its date, config.reliability_experiments r
 
 SHADOW_EXPIRES: dict[str, str] = {
     'BPP_CERT_MODE': '2026-12-10',
+    'KG_CHAT_LABELS_MODE': '2027-01-02',
     'RECORD_WAL_PACKET_DIFF_MODE': '2026-12-16',
 }
 

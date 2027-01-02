@@ -9,9 +9,10 @@ from __future__ import annotations
 
 import logging
 import os
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any, Dict, Iterable, List, Optional, Set, Tuple, cast
 
+from config import flag_evaluations
 from database._client import db as default_db_client
 from database import knowledge_graph as kg_db
 from utils.memory.atom_keyword_index import is_indexable_long_term_atom
@@ -22,6 +23,7 @@ from utils.memory.memory_system import (  # compatibility exports; never a gate
 )
 from models.product_memory import MemoryAccessPolicy, MemoryItem, is_default_access_eligible
 from utils.memory.kg_chat_access import visible_citations
+from utils.memory import kg_chat_labels
 from utils.memory.product_memory_read_service import (
     MAX_PRODUCT_MEMORY_READ_LIMIT,
     fetch_authoritative_product_memory_items_by_ids,
@@ -223,14 +225,21 @@ def traverse_knowledge_graph(
         result.skipped_reason = "invalid_uid"
         return result
 
+    supplied = graph is not None
+    sources: kg_db.AssertionSources = {}
     if graph is None:
-        graph = kg_db.get_knowledge_graph(uid, db_client=client)
+        graph = kg_db.get_knowledge_graph(uid, db_client=client, assertion_sources=sources)
 
     raw_nodes = graph.get("nodes")
     raw_edges = graph.get("edges")
     nodes = cast(List[GraphNode], raw_nodes) if isinstance(raw_nodes, list) else []
     edges = cast(List[GraphEdge], raw_edges) if isinstance(raw_edges, list) else []
     result.seed_node_ids = _resolve_seed_node_ids(nodes, entity_query)
+    serve_current = os.getenv("KG_CHAT_LABELS_MODE", "count") == "current"
+    flag_evaluations.record("KG_CHAT_LABELS_MODE", not serve_current)
+    if serve_current and not result.seed_node_ids:
+        # Count mode never expands the original lookup on a miss.
+        result.seed_node_ids = kg_chat_labels.current_seeds(sources, entity_query)
 
     # Only edge references can contribute to a triple; unrelated corpus rows
     # cannot affect traversal. Do not truncate references: batch all of them.
@@ -257,13 +266,54 @@ def traverse_knowledge_graph(
     # Re-walk only checked sources. Removing a bridge must also disconnect
     # second-hop facts. No additional documents are read for this walk.
     result.triples = triples if len(visible) == len(cited) else _walk(result, nodes, edges, set(visible))
+    _attach_citations(result, nodes, visible)
+    if supplied:
+        return result
+
+    try:
+        candidate, kept = _current_names(result, sources, visible)
+        if not serve_current:
+            kg_chat_labels.observe(len(result.triples), len(candidate.triples), kept, bool(candidate.seed_node_ids))
+    except Exception:
+        kg_chat_labels.observe_error()
+        if serve_current:
+            return TraversalResult(entity_query, hops, effective_hops, hops_capped, skipped_reason="access_unavailable")
+        return result
+    return candidate if serve_current else result
+
+
+def _attach_citations(result: TraversalResult, nodes: List[GraphNode], visible: Dict[str, MemoryItem]) -> None:
     if not result.triples:
         result.seed_node_ids = []
     used = {node for t in result.triples for node in (t.source_id, t.target_id)}
     result.nodes = sorted((node for node in nodes if node.get("id") in used), key=lambda node: node["id"])
     for mid in dict.fromkeys(mid for t in result.triples for mid in t.memory_ids):
         result.memory_citations.append({"memory_id": mid, "content": (visible[mid].content or "").strip()})
-    return result
+
+
+def _current_names(
+    original: TraversalResult, sources: kg_db.AssertionSources, visible: Dict[str, MemoryItem]
+) -> Tuple[TraversalResult, Tuple[int, int, int]]:
+    # Reuse the exact relationships and checked items behind this answer.
+    # Follow only paths reachable from a name confirmed on an original endpoint.
+    links = [(t.source_id, t.target_id, t.relation, t.memory_ids) for t in original.triples]
+    nodes, edges, supported, named, origins = kg_chat_labels.current_graph(links, sources, visible)
+    candidate = replace(
+        original,
+        seed_node_ids=_resolve_seed_node_ids(nodes, original.entity_query),
+        nodes=[],
+        triples=[],
+        memory_citations=[],
+    )
+    candidate.triples = _walk(candidate, nodes, edges, set(visible))
+    _attach_citations(candidate, nodes, visible)
+    retained = {
+        index
+        for triple in candidate.triples
+        for mid in triple.memory_ids
+        for index in origins[(frozenset((triple.source_id, triple.target_id)), triple.relation, mid)]
+    }
+    return candidate, (len(supported), len(named), len(retained))
 
 
 def _walk(
