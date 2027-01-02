@@ -17,6 +17,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionstore"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/crypt"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
 	"github.com/BasedHardware/omi/backend-go/internal/session"
 )
@@ -458,12 +459,24 @@ func TestRecoveryMissingCopy(t *testing.T) {
 	t.Parallel()
 	f := newHandoverFixture(t)
 	f.failAsOldWorker(session.Modulate)
+
+	// A deletion timeout stops recovery before it can check the staged copy.
+	f.gpu.store.Copies = oneCopy(session.NoCopy)
+	f.gpu.store.ReadDeletion = func(context.Context, docstore.Live, []docstore.DeletionBinding) (bool, error) {
+		return false, context.DeadlineExceeded
+	}
+	wantOutcomes(t, f.rescue(chunkRecovery{count: true}), map[string]any{"unknown": 1.0})
+
+	// Keep emulator latency out of the deletion deadline while testing copy states.
+	// TestRecoveryRespectsEveryFence covers real deletion reads.
+	f.gpu.store.ReadDeletion = func(context.Context, docstore.Live, []docstore.DeletionBinding) (bool, error) {
+		return false, nil
+	}
+	wantOutcomes(t, f.rescue(chunkRecovery{count: true}), map[string]any{"copy_gone": 1.0})
+	wantOutcomes(t, f.rescue(chunkRecovery{limit: 1}), map[string]any{"copy_gone": 1.0})
 	f.gpu.store.Copies = oneCopy(session.CopyHeld) // A lock on a copy is no reason to give its audio up.
 	wantOutcomes(t, f.rescue(chunkRecovery{count: true}), map[string]any{"sendable": 1.0})
 	f.gpu.store.Copies = oneCopy(session.CopyBarred)
 	wantOutcomes(t, f.rescue(chunkRecovery{count: true}), map[string]any{"refused": 1.0})
-	f.gpu.store.Copies = oneCopy(session.NoCopy)
-	wantOutcomes(t, f.rescue(chunkRecovery{count: true}), map[string]any{"copy_gone": 1.0})
-	wantOutcomes(t, f.rescue(chunkRecovery{limit: 1}), map[string]any{"copy_gone": 1.0})
 	f.want(session.Failed, session.Modulate)
 }
