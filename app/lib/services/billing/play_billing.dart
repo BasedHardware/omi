@@ -250,8 +250,9 @@ class PlayBilling {
     final details = withTrial && offer.trial != null ? offer.trial! : offer.base;
     if (_timedOutProducts.contains(details.id)) {
       // A prior sheet for this product timed out without answering; reconcile owned purchases
-      // first, and refuse a second sheet while the timed-out attempt can still emit updates so a
-      // delayed purchase from the first offer can never settle or double-bill a later checkout.
+      // via restore so an already-completed purchase refreshes the real server entitlement via
+      // _onSubscriptionGranted without reporting this newly selected offer as purchased, and
+      // refuse to open a second sheet while the timed-out attempt can still emit updates.
       _reconciling = true;
       late final PlayPurchaseResult restored;
       try {
@@ -261,11 +262,7 @@ class PlayBilling {
       }
       if (restored.outcome == PlayPurchaseOutcome.purchased) {
         _timedOutProducts.remove(details.id);
-        return restored;
-      }
-      if (restored.outcome == PlayPurchaseOutcome.pending) {
-        // Keep the product guarded while payment is still pending and can emit a later purchased update.
-        return restored;
+        _onSubscriptionGranted?.call();
       }
       return const PlayPurchaseResult(PlayPurchaseOutcome.failed);
     }

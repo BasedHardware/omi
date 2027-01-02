@@ -275,9 +275,13 @@ void main() {
     expect(granted, 1);
   });
 
-  test('retrying after a timeout reconciles an already-completed purchase instead of opening a second sheet', () async {
+  test(
+      'retrying after a timeout reconciles an already-completed purchase via entitlement refresh without reporting the new offer purchased',
+      () async {
+    var granted = 0;
     billing = PlayBilling(
         platform: () => platform, verify: server.call, store: store, purchaseTimeout: const Duration(milliseconds: 5));
+    billing.startListening(obfuscatedAccountId: 'a', onSubscriptionGranted: () => granted++);
     final offers = (await billing.loadOffers(playConfig))!;
     final silent = await billing.purchase(offer: offers.monthly!, withTrial: false, obfuscatedAccountId: 'a');
     expect(silent.outcome, PlayPurchaseOutcome.failed);
@@ -285,9 +289,10 @@ void main() {
 
     platform.owned = [playPurchase(PurchaseStatus.restored, token: 'owned-from-first')];
     final retry = await billing.purchase(offer: offers.yearly!, withTrial: false, obfuscatedAccountId: 'a');
-    expect(retry.outcome, PlayPurchaseOutcome.purchased);
+    expect(retry.outcome, PlayPurchaseOutcome.failed);
     expect(platform.launched.length, 1);
     expect(server.received, ['omi_pro:owned-from-first']);
+    expect(granted, 1);
   });
 
   test('a delayed purchase predating a later checkout does not settle the later sheet', () async {
