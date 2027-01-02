@@ -862,15 +862,28 @@ class FirestoreGoals:
     ) -> Optional[Dict[str, Any]]:
         uid = self.space_id
         firestore_client = self.client
+        if self.transaction is None:
+            # Read-modify-write in one transaction so concurrent progress events are not overwritten.
+            @firestore.transactional
+            def apply(write_transaction):
+                return FirestoreGoals(
+                    uid, firestore_client=firestore_client, transaction=write_transaction
+                ).update_document(goal_id, updates)
+
+            if apply(firestore_client.transaction()) is None:
+                return None
+            return get_goal_by_id(uid, goal_id, firestore_client=firestore_client)
         ref = _goal_ref(uid, goal_id, firestore_client=firestore_client)
         snapshot = self._read(ref)
         if not snapshot.exists:
             return None
+        current = normalize_goal_storage(_goal_dict(snapshot), goal_id=goal_id)
+        if current['status'] == GoalStatus.abandoned.value:
+            raise GoalConflictError('abandoned goals cannot be updated')
         patch = dict(updates)
         patch.pop('status', None)
         patch.pop('focus_rank', None)
         clear_metric = bool(patch.pop('clear_metric', False))
-        current = normalize_goal_storage(_goal_dict(snapshot), goal_id=goal_id)
         legacy_metric_keys = {'goal_type', 'current_value', 'target_value', 'min_value', 'max_value', 'unit'}
         if not clear_metric and patch.get('metric', True) is not None:
             for k in legacy_metric_keys:
@@ -905,11 +918,7 @@ class FirestoreGoals:
                 patch.update(_metric_aliases(metric))
         patch['updated_at'] = datetime.now(timezone.utc)
         self._document_write(ref, 'update', patch)
-        return (
-            normalize_goal_storage({**current, **patch}, goal_id=goal_id)
-            if self.transaction is not None
-            else get_goal_by_id(uid, goal_id, firestore_client=firestore_client)
-        )
+        return normalize_goal_storage({**current, **patch}, goal_id=goal_id)
 
     def focus_document(
         self,
@@ -1261,6 +1270,15 @@ class FirestoreGoals:
         uid = self.space_id
         firestore_client = self.client
         'Released DELETE compatibility: soft-abandon and retain relationships.'
+        if self.transaction is None:
+
+            @firestore.transactional
+            def apply(write_transaction):
+                return FirestoreGoals(
+                    uid, firestore_client=firestore_client, transaction=write_transaction
+                ).delete_document(goal_id)
+
+            return apply(firestore_client.transaction())
         ref = _goal_ref(uid, goal_id, firestore_client=firestore_client)
         if not self._read(ref).exists:
             return False

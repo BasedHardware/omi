@@ -92,9 +92,10 @@ def _goal_doc(metric_aliases=None):
 
 
 def _fake_client_with_goal(doc_data, *, updated_store=None):
-    """Fake Firestore client wired to the _goal_ref chain + update capture."""
+    """Fake Firestore client wired to the _goal_ref chain + transactional update capture."""
     client = MagicMock()
     chain = client.collection.return_value.document.return_value.collection.return_value.document.return_value
+    client.transaction.return_value.update.side_effect = lambda ref, patch: ref.update(patch)
     snapshot = MagicMock()
     snapshot.exists = True
     snapshot.to_dict.return_value = doc_data
