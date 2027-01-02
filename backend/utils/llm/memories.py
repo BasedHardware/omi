@@ -9,6 +9,7 @@ from database import users as users_db
 from models.memories import Memory, MemoryCategory
 from models.memory_contracts import L1MemoryArchiveClass, MemoryExtractionError
 from models.other import Person
+from utils.conversations.prompt_budget import bound_llm_text
 from utils.llm.conversation_prompt_context import ConversationPromptPrefix
 from utils.llm.conversation_prompt_prefix import shared_conversation_cache_supported
 from models.transcript_segment import TranscriptSegment
@@ -292,7 +293,7 @@ def new_memories_extractor(
             response: Memories | HighRecallMemories = chain.invoke(
                 {
                     'user_name': user_name,
-                    'conversation': content,
+                    'conversation': bound_llm_text(content),
                     'memories_str': memories_str,
                     'language_instruction': language_instruction,
                     'current_date': content_date or current_date_for_uid(uid),
@@ -433,7 +434,7 @@ def extract_memories_from_text(
         parser = PydanticOutputParser(pydantic_object=MemoriesByTexts)
         prompt_input = {
             'user_name': user_name,
-            'text_content': text,
+            'text_content': bound_llm_text(text),
             'text_source': text_source,
             'memories_str': memories_str,
             'language_instruction': language_instruction,

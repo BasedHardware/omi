@@ -12,6 +12,7 @@ from typing import Any, Iterable, List, Optional
 
 from models.calendar_context import CalendarMeetingContext
 from models.conversation_photo import ConversationPhoto
+from utils.conversations.prompt_budget import bound_llm_text
 from utils.conversations.meeting_participants import (
     MeetingRoster,
     is_silent_recorder,
@@ -241,6 +242,9 @@ def build_conversation_prompt_prefix(
     display_clock = DisplayClock.from_name(timezone_name)
     aware_started_at = started_at if started_at.tzinfo else started_at.replace(tzinfo=timezone.utc)
     started_at_local = format_instant(aware_started_at, display_clock)
+    # External audio and owner-safe memory renders can bypass the compact renderer.
+    if not speaker_map:
+        transcript = bound_llm_text(transcript)
     transcript, speaker_names = prompt_speaker_map(transcript, speaker_map or {})
     source_speaker_names = dict(speaker_names)
     authoritative_roles = getattr(speaker_map, 'role_evidence_authoritative', False)
@@ -255,7 +259,7 @@ def build_conversation_prompt_prefix(
             metadata_lines.extend(
                 [
                     f'- Platform: {calendar_context.platform or "Not specified"}',
-                    f'- Meeting notes: {calendar_context.notes or "Not specified"}',
+                    f'- Meeting notes: {bound_llm_text(calendar_context.notes or "Not specified")}',
                 ]
             )
         bind_speakers_with_roster(speaker_names, roster, desktop_meeting_capture)
@@ -293,7 +297,7 @@ def build_conversation_prompt_prefix(
                 f'- Meeting title: {calendar_context.title}',
                 f'- Participants: {participants or "Not specified"}',
                 f'- Platform: {calendar_context.platform or "Not specified"}',
-                f'- Meeting notes: {calendar_context.notes or "Not specified"}',
+                f'- Meeting notes: {bound_llm_text(calendar_context.notes or "Not specified")}',
             ]
         )
 
@@ -333,6 +337,7 @@ def build_conversation_prompt_prefix(
     photo_descriptions = (
         ConversationPhoto.photos_as_string(photos, include_timestamps=True, clock=display_clock) if photos else ''
     )
+    photo_descriptions = bound_llm_text(photo_descriptions)
     if photo_descriptions and photo_descriptions != 'None':
         context_parts.append(f'CAPTURED PHOTO DESCRIPTIONS\n{photo_descriptions}')
 
@@ -370,6 +375,8 @@ def build_conversation_prompt_prefix(
                     if key == primary_key
                     else {}
                 )
+                if source_context.get('notes'):
+                    source_context['notes'] = bound_llm_text(source_context['notes'])
                 source_context['participants'] = [participant.model_dump(mode='json') for participant in participants]
                 evidence[key] = source_context
         shaped_context = json.dumps(evidence, ensure_ascii=False) + f'\nFULL TRANSCRIPT\n{transcript.strip()}'

@@ -21,6 +21,7 @@ from types import SimpleNamespace
 from typing import Any, Iterable, List, Optional, Protocol, Sequence
 
 from config.memory_l1_admission import memory_l1_owner_inference_enabled
+from utils.conversations.prompt_budget import LLM_TEXT_LIMIT, bound_llm_text, head_tail_sizes
 from utils.conversations.transcript_repeats import canonical_prompt_segments
 from database.auth import get_user_name
 from models.other import Person
@@ -346,8 +347,11 @@ def conversation_transcript_for_llm(
         text = TranscriptSegment.segments_as_string(
             safe, include_timestamps=include_timestamps, people=people, user_name=user_name
         )
-        return f'{note}\n{text}' if note else text
-    return conversation.get_transcript(include_timestamps, people=people, user_name=user_name)
+        if note:
+            text = f'{note}\n{text}'
+    else:
+        text = conversation.get_transcript(include_timestamps, people=people, user_name=user_name)
+    return bound_llm_text(text)
 
 
 _UNSET = object()
@@ -389,6 +393,7 @@ def conversation_transcript_and_speaker_map(
     speaker_map = _speaker_map(segments, profile_name or 'You', people_map, owner_name=profile_name, display=display)
     wake_word_segment_ids = find_wake_word_segment_ids(segments) if mark_wake_words else frozenset()
     lines: list[str] = []
+    turns: list[tuple[str, str, str]] = []
     previous_speaker: Any = _UNSET
     for segment in segments:
         segment_id = getattr(segment, 'id', None)
@@ -402,8 +407,30 @@ def conversation_transcript_and_speaker_map(
             segment_text = escape_spoken_wake_word_marker(segment_text)
         speaker_key = display.for_segment(segment).key
         header = f'[{segment_id}]' if speaker_key == previous_speaker else f'[{segment_id} {speaker_key}]'
-        lines.append(f'{header} {marker}{segment_text}')
+        body = f'{marker}{segment_text}'
+        lines.append(f'{header} {body}')
+        turns.append((segment_id, speaker_key, body))
         previous_speaker = speaker_key
+    # Select whole turns, never parse headers from untrusted spoken text. The
+    # first retained tail turn needs its own key even if the original omitted it.
+    if sum(map(len, lines)) + 2 * (len(lines) - 1) > LLM_TEXT_LIMIT:
+        head_budget, tail_budget = head_tail_sizes(LLM_TEXT_LIMIT)
+        end = 0
+        while end < len(lines) and len(lines[end]) + 2 <= head_budget:
+            head_budget -= len(lines[end]) + 2
+            end += 1
+        start = len(lines)
+        while start > end:
+            segment_id, key, body = turns[start - 1]
+            if len(f'[{segment_id} {key}] {body}') > tail_budget:
+                break
+            start -= 1
+            tail_budget -= len(lines[start]) + 2
+        if start < len(lines):
+            segment_id, key, body = turns[start]
+            lines[start] = f'[{segment_id} {key}] {body}'
+        lines = lines[:end] + lines[start:]
+        speaker_map.source_segment_ids = frozenset(row[0] for row in turns[:end] + turns[start:])
     return '\n\n'.join(lines), speaker_map
 
 

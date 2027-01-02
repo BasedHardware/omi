@@ -1,3 +1,4 @@
+from utils.conversations.prompt_budget import bound_llm_text
 from utils.daily_summary_read_contract import screen_observation_by_hour, screen_observation_minutes
 from utils.action_item_visibility import TASK_SOURCE_FIELDS
 from utils.conversations.relevance_content import exclude_from_derived
@@ -31,6 +32,7 @@ from utils.conversations.location import get_google_maps_location
 from utils.conversations.render import conversations_to_string
 from utils.conversations.owner_attribution import speaker_role_projection
 from utils.llm.clients import get_llm, parser
+from utils.llm.prompt_cache import structured_with_request_options
 from utils.llm.usage_tracker import track_usage, Features
 from utils.llm.output_language import normalize_language
 from utils.llms.memory import get_prompt_memories
@@ -239,7 +241,7 @@ def get_message_structure(
                 'response_language': response_language,
                 'started_at': started_at.isoformat(),
                 'tz': tz,
-                'text': text,
+                'text': bound_llm_text(text),
                 'text_source_spec': text_source_spec if text_source_spec else 'Messaging App',
                 'format_instructions': parser.get_format_instructions(),
             }
@@ -276,11 +278,11 @@ def summarize_experience_text(
       For the action items, include any tasks or actions that need to be taken based on the content.
       For Calendar Events, include any events or meetings mentioned in the content. For date context, today is {current_date} in the user's timezone ({tz}); resolve any relative dates like "tomorrow" or "next week" against it.
 
-      Text: ```{text}```
+      Text: ```{bound_llm_text(text)}```
       '''.replace('    ', '').strip()
 
     response = _coerce_structured(
-        get_llm('external_structure').with_structured_output(StructuredExtraction).invoke(prompt)
+        structured_with_request_options(get_llm('external_structure'), StructuredExtraction).invoke(prompt)
     )
 
     # Set created_at for action items if not already set
