@@ -125,21 +125,20 @@ def save_token(uid: str, data: Dict[str, Any], *, firestore_client: Any = None) 
             # Remove legacy field
             user_ref.update({'fcm_token': DELETE_FIELD})
 
-    # Step 2: If new token has proper device_key, replace unknown_default
-    if device_key != 'unknown_default':
-        unknown_ref = user_ref.collection('fcm_tokens').document('unknown_default')
-        unknown_doc = unknown_ref.get()
-        if getattr(unknown_doc, "exists", False):
-            unknown_token = _typed_doc(unknown_doc).get('token')
-            # Only delete if it's the same token being migrated to proper device_key
-            if unknown_token == token:
-                unknown_ref.delete()
-
     if registration_order is None:
         # Released clients still use the unversioned request. Read schedule
         # defaults transactionally so migration cannot undo a concurrent opt-out.
         set_for_account(uid, token_ref, token_patch, client=client, merge=True)
         _update_summary_schedule(uid, schedule_patch, firestore_client=client)
+
+    # A token names one app install: drop every other copy, under this account or an earlier one.
+    if isinstance(token, str) and token:
+        for doc in client.collection_group('fcm_tokens').where(filter=FieldFilter('token', '==', token)).stream():
+            if doc.reference.path != token_ref.path:
+                doc.reference.delete()
+        for doc in client.collection('users').where(filter=FieldFilter('fcm_token', '==', token)).stream():
+            if doc.id != uid:
+                _clear_legacy_token(doc.id, token, client=client)
     return True
 
 
@@ -443,6 +442,7 @@ def get_all_tokens(uid: str, *, legacy_token: Optional[str] = None, user_documen
             user_data = _typed_doc(user_ref)
             legacy_value = user_data.get('fcm_token')
             legacy_token = str(legacy_value) if legacy_value else None
+    tokens = list(dict.fromkeys(tokens))
     if legacy_token and legacy_token not in tokens:
         tokens.append(legacy_token)
 
@@ -529,15 +529,16 @@ def remove_bulk_tokens(refused: Mapping[str, str]) -> int:
     return removed
 
 
-def _clear_legacy_token(uid: str, expected_token: str) -> bool:
-    ref = db.collection('users').document(uid)
+def _clear_legacy_token(uid: str, expected_token: str, *, client: Any = None) -> bool:
+    client = client if client is not None else db
+    ref = client.collection('users').document(uid)
     cleared = False
 
     @firestore.transactional
     def write(transaction):
         nonlocal cleared
         cleared = False
-        require_active_account(transaction, db, uid)
+        require_active_account(transaction, client, uid)
         snapshot = ref.get(transaction=transaction)
         if not getattr(snapshot, 'exists', False):
             return
@@ -547,7 +548,7 @@ def _clear_legacy_token(uid: str, expected_token: str) -> bool:
         cleared = True
 
     try:
-        run_transactional(db, write, transient=True)
+        run_transactional(client, write, transient=True)
     except (AccountUnavailable, FailedPrecondition, NotFound):
         return False
     return cleared

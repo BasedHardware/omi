@@ -1285,6 +1285,11 @@ def payment_recovery_notification_claimed(uid: str, invoice_id: str) -> bool:
     return bool(r.exists(f'users:{uid}:payment_recovery_notification:{invoice_id}'))
 
 
+def release_payment_recovery_notification_claim(uid: str, invoice_id: str) -> None:
+    """Give back a claim whose push never reached a device, so a later pass can send it."""
+    r.delete(f'users:{uid}:payment_recovery_notification:{invoice_id}')
+
+
 TRIAL_ENDING_NOTIFICATION_TTL_SECONDS = 60 * 24 * 60 * 60
 
 
