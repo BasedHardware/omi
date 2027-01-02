@@ -11,7 +11,8 @@ import pytest
 
 from database import _client, audio_purge
 from database.batch_pipeline_store import FirestoreStore
-from utils.batch_pipeline import recording_parts as parts, go_session
+from config.record_audio import record_identity
+from utils.batch_pipeline import recording_part_shadow as shadow, recording_parts as parts, go_session
 from utils.other import recording_part_storage, storage
 from utils.other.local_storage import LocalBucket
 from utils.stt import local_vad
@@ -301,3 +302,66 @@ def test_status_follows_a_merge_until_its_result_is_deleted(upload):
     marks.document('m').set(dict(deleted_at=datetime.now(timezone.utc), has_merged_sources=True))
     assert parts.status(uid, receipt['job_id']) is None
     assert len(list(bucket.list_blobs())) == 3  # status only reads
+
+
+@pytest.mark.parametrize(
+    'case,verdicts,asked',
+    [
+        ('fine', [('coverage_bytes_unknown', '')] * 3, 1),
+        ('unset', [('privacy_refused', 'sync_unset')] * 3, 1),
+        ('off', [('privacy_refused', 'sync_off')] * 3, 1),
+        ('merged', [('privacy_refused', 'merged_marker')] * 3, 2),
+        (
+            'deleted',
+            [('coverage_bytes_unknown', ''), ('coverage_bytes_unknown', ''), ('privacy_refused', 'deleted_overlap')],
+            3,
+        ),
+    ],
+)
+def test_the_shadow_plans_several_files_in_shared_read_only_snapshots(upload, monkeypatch, case, verdicts, asked):
+    uid, user, bucket, _ = upload
+    start = 1700000000
+    at = lambda seconds: datetime.fromtimestamp(start + seconds, timezone.utc)
+    recordings = user.collection('conversations')
+    recordings.document('0').update(dict(finished_at=at(10)))
+    recordings.document('1').delete()
+    recordings.document('2').delete()
+    store = FirestoreStore('batch_pipeline_dev', firestore_client=user._client)
+    store.client.collection('batch_pipeline_dev_intakes').document('bp_' + record_identity(uid, '0')[0]).set(
+        dict(segment_ids=['unit'])
+    )
+    store.client.collection('batch_pipeline_dev_jobs').document('unit').set(
+        dict(state='committed', capture_at=start, duration_seconds=10)
+    )
+    if case == 'unset':
+        user.set({'name': 'x'})
+    elif case == 'off':
+        user.update({'private_cloud_sync_enabled': False})
+    elif case == 'merged':
+        user.collection('deleted_conversations').document('x').set(
+            dict(deleted_at=at(99), started_at=at(50), finished_at=at(60), has_merged_sources=True)
+        )
+    elif case == 'deleted':
+        user.collection('deleted_conversations').document('x').set(
+            dict(deleted_at=at(99), started_at=at(2), finished_at=at(3))
+        )
+    monkeypatch.setattr(shadow, 'FirestoreStore', lambda namespace: store)
+    monkeypatch.setattr(shadow, 'offline_pcm_speech_segments', lambda pcm: [dict(start=0, end=0.01)])
+    monkeypatch.setattr(shadow, 'sound_spans', lambda store, units, deadline, known: [(start, start + 10)])
+    monkeypatch.setattr(
+        go_session, 'recording_offer_shadow', lambda uid, offer: dict(version=1, cuts=[dict(id='0', first=0, limit=1)])
+    )
+    calls, authority = [], parts._authority
+    monkeypatch.setattr(parts, '_authority', lambda *args: calls.append(1) or authority(*args))
+    raw = struct.pack('<I', 320) + struct.pack('<h', 900) * 160
+    files = [shadow._File(f'audio_omimobilebatch_pcm16_16000_1_fs160_{start + i}.bin', raw) for i in range(3)]
+    before = [(doc.id, doc.to_dict()) for doc in recordings.stream()]
+    shadow._run(
+        'session_mismatch',
+        files,
+        dict(uid=uid, cid='0', sid='origin', source='omi', device='phone', clock=(start + 99, start + 99)),
+    )
+    assert [file.verdict for file in files] == verdicts
+    assert len(calls) == asked
+    assert [(doc.id, doc.to_dict()) for doc in recordings.stream()] == before
+    assert not list(user.collection(parts.COLLECTION).stream()) and not list(bucket.list_blobs())
