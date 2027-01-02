@@ -188,8 +188,8 @@ async def test_desktop_batch_socket_close_still_finalizes_immediately(monkeypatc
     teardown = Teardown(monkeypatch, row)
     process = await teardown.run()
     process.assert_awaited_once_with('capture')
-    # The check only backs up a finalization that fails here; it never holds the capture open.
-    teardown.arm.assert_called_once_with('synthetic', 'capture', 120, requires_byok=False)
+    # Desktop arming ships in the worker-acceptance follow-up, never before every quiet worker serves desktop.
+    teardown.arm.assert_not_called()
     assert 'archive_close' not in teardown.calls  # process_conversation owns the close barrier.
 
 

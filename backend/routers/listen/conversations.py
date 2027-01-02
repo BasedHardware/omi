@@ -18,7 +18,6 @@ from config import listen_lifecycle_epoch as epoch_config
 from config import listen_producer_wait, listen_reconnect
 from config.listen_finalization import external_close_notice_enabled, local_byok_enabled
 from database import conversation_epoch, listen_batch_reconnect
-from database.conversation_quiet_checks import QUIET_SOURCES
 from config.pusher_record import close_notify_enabled
 from config.batch_live_preview import capture_snapshot
 from config.server_batch import owned as server_batch_owned
@@ -382,7 +381,7 @@ class LiveConversationController:
         await persist_conversation_policy(self.host, conversation_id)
         if (
             not getattr(self.host, 'is_multi_channel', False)
-            and normalize_listen_source(self.host.request.source) in QUIET_SOURCES
+            and normalize_listen_source(self.host.request.source) in {'omi', 'phone'}
             and quiet_finalization.enabled()
         ):
             # Do not expose a new recording generation to ingress until its

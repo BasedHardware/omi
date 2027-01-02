@@ -106,8 +106,11 @@ protected even after archive closure when no committed span exists.
 
 `QUIET_EMPTY_EXIT_ENABLED` defaults off. When explicitly true, expired quiet
 checks may return `empty_ready` outside V2 only for exact batch-live-owned,
-proven-empty captures with no pointers/tokens/failure, or desktop rows that never
-registered audio. Both need an empty raw/archive storage proof. Cleanup repeats that proof in the expired-lease transaction.
+proven-empty captures with no pointers/tokens/failure. Desktop empty rows are never
+deleted (no recorded David yes for extending automatic deletion to Mac recordings).
+Every empty exit, including the Lifecycle V2 serve path, needs an empty raw/archive
+storage proof and refuses rows with registered audio writers or revisions. Cleanup
+repeats that proof and metadata check in the expired-lease transaction.
 Other shapes follow base admission; unbounded refusals retire the check with a
 named repair/operator-review exit while preserving the row.
 Due times, dispatch and recording lease durations are unchanged.
@@ -825,7 +828,9 @@ this unnamed-voice scope guard.
 
 `LISTEN_QUIET_FINALIZATION_ENABLED=true` is the default. Mono `omi`, `phone` and `desktop`
 recordings arm one opaque `quiet-*` check in `conversation_finalization_jobs`
-on session setup and every socket exit (including drain/network failure).
+on session setup and every socket exit (including drain/network failure); desktop
+arming rolls out only after every quiet-check worker serves desktop acceptance
+(SCA-12138).
 Arming on setup covers process death before teardown, including rows that gain
 content later. Checks leave the conversation `in_progress`; they do not bind
 `finalization_job_id`, increment the processing revision, or emit side effects.

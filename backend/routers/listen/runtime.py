@@ -21,7 +21,6 @@ from starlette.websockets import WebSocketState
 from config.ladder_v1 import enabled as ladder_enabled
 from config.refactor_modes import default_on
 from database import conversation_tombstones
-from database.conversation_quiet_checks import QUIET_SOURCES
 from database.privacy_check_metrics import with_session_census, flush_session_census, reset_session_census
 from database.firestore_read_metrics import FirestoreReadSite
 from database.live_language_profile import get_live_language_sessions
@@ -1652,7 +1651,7 @@ class ListenSessionRuntime:
                         read_site=FirestoreReadSite.LISTEN_RUNTIME_TEARDOWN,
                     )
                     quiet_armed = False
-                    if conversation and conversation.get('source') in QUIET_SOURCES and quiet_finalization.enabled():
+                    if conversation and conversation.get('source') in {'omi', 'phone'} and quiet_finalization.enabled():
                         try:
                             quiet_armed = await self.persistence.call(
                                 quiet_finalization.arm,

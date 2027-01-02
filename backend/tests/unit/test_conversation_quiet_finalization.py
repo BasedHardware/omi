@@ -101,6 +101,8 @@ def _job(store):
 
 @pytest.mark.parametrize('source', ['omi', 'phone', 'desktop'])
 def test_disconnect_before_deadline_arms_one_check_without_processing(store, monkeypatch, source):
+    if source == 'desktop':
+        monkeypatch.setattr(checks, 'ARM_QUIET_SOURCES', checks.ARM_QUIET_SOURCES | {'desktop'})
     store.rows[ROW]['source'] = source
     _advance(monkeypatch, 67)
     quiet.arm('synthetic', 'old', 120, firestore_client=store)
@@ -519,7 +521,12 @@ def test_empty_expired_check_returns_durable_cleanup_obligation_only_in_serve(st
     monkeypatch.setenv('LIFECYCLE_V2_MODE', 'serve')
     quiet.arm('synthetic', 'old', 120, firestore_client=store)
     _advance(monkeypatch, 301)
-    result = checks.evaluate_quiet_check(checks.quiet_check_id('synthetic', 'old'), 1, firestore_client=store)
+    result = checks.evaluate_quiet_check(
+        checks.quiet_check_id('synthetic', 'old'),
+        1,
+        firestore_client=store,
+        empty_storage_proof=lambda *args: True,
+    )
     assert result['status'] == 'empty_ready'
     assert _job(store)['status'] == 'waiting_quiet'
     assert _job(store)['dispatch_generation'] == 2
@@ -530,6 +537,7 @@ def test_empty_expired_check_returns_durable_cleanup_obligation_only_in_serve(st
 def test_empty_ready_uses_lifecycle_deletion_and_finishes_only_after_success(store, monkeypatch, deleted):
     store.rows[ROW].update(has_content=False, transcript_segments=[])
     monkeypatch.setenv('LIFECYCLE_V2_MODE', 'serve')
+    monkeypatch.setattr(quiet, '_empty_storage_proof', MagicMock(return_value=True))
     quiet.arm('synthetic', 'old', 120, firestore_client=store)
     _advance(monkeypatch, 301)
     cleanup = MagicMock(return_value=deleted)
@@ -1257,6 +1265,7 @@ def test_retention_after_quiet_evaluation_fences_final_transaction(store, monkey
 @pytest.mark.parametrize('outcome', ['speech', 'silence'])
 def test_the_quiet_check_stays_armed_until_go_settles(store, monkeypatch, exit_enabled, outcome):
     monkeypatch.setattr(lifecycle.conversations_db, 'delete_conversation_photos', MagicMock())
+    monkeypatch.setattr(quiet, '_empty_storage_proof', MagicMock(return_value=True))
     monkeypatch.setenv('QUIET_EMPTY_EXIT_ENABLED', exit_enabled)
     monkeypatch.setenv('LIFECYCLE_V2_MODE', 'serve')
     row = store.rows[ROW]
@@ -1446,65 +1455,6 @@ def test_mobile_archive_with_received_audio_is_not_operator_review(store, monkey
     warning.assert_not_called()
 
 
-class DesktopTeardown:
-    """The real desktop teardown, quiet worker and empty-row delete around one stored row."""
-
-    def __init__(self, store, monkeypatch, close_code):
-        runtime = object.__new__(ListenSessionRuntime)
-        runtime.request = ListenRequest(
-            websocket=SimpleNamespace(client_state=WebSocketState.DISCONNECTED), uid='synthetic'
-        )
-        runtime.state = SimpleNamespace(
-            shutdown_event=asyncio.Event(),
-            active=True,
-            stt_terminal_failure=False,
-            close_code=close_code,
-            current_conversation_id='old',
-            finalization_reason=None,
-        )
-        runtime.conversation_creation_timeout = 120
-        runtime.task_supervisor = SimpleNamespace(end_session=MagicMock(), drain_all=AsyncMock())
-        runtime._finish_live_transcription = MagicMock()
-        runtime._record_session_transcript_outcome = MagicMock()
-        runtime.transcripts = SimpleNamespace(
-            flush_translations=AsyncMock(), flush_speaker_assignments=AsyncMock(), clear=MagicMock()
-        )
-        runtime.receiver = SimpleNamespace(finish=MagicMock(), flush_multi_channel_tail=AsyncMock(), clear=MagicMock())
-        runtime._flush_usage = AsyncMock()
-        runtime.is_multi_channel = False
-        runtime.language_observations = runtime.pusher_close = runtime.onboarding_handler = None
-        runtime.speakers = SimpleNamespace(clear=MagicMock())
-        self.process = AsyncMock(side_effect=self.finalize)
-        runtime.conversations = SimpleNamespace(process_conversation=self.process)
-        self.store = store
-        arm = quiet.arm
-
-        async def persist(fn, *args, **kwargs):
-            name = getattr(fn, '__name__', '')
-            if name == '_account_deletion_blocks_owner_persistence':
-                return False
-            if name == 'get_conversation':
-                return dict(store.rows[ROW])
-            if fn is quiet.arm:
-                return arm(*args, **kwargs, firestore_client=store)
-            assert 'in_progress_conversation_id' in name
-            return 'old'
-
-        runtime.persistence = SimpleNamespace(call=persist)
-        self.runtime = runtime
-
-    async def finalize(self, conversation_id):
-        return (
-            lifecycle.request_finalization(
-                'synthetic', conversation_id, has_byok_keys=False, firestore_client=self.store
-            )['status']
-            == 'queued'
-        )
-
-    async def run(self):
-        await self.runtime._teardown_components()
-
-
 def _quiet_wake(store):
     job_id = checks.quiet_check_id('synthetic', 'old')
     return quiet.run(job_id, _job(store)['dispatch_generation'], firestore_client=store)
@@ -1514,6 +1464,7 @@ def _quiet_wake(store):
 def desktop(store, monkeypatch):
     monkeypatch.setenv('QUIET_EMPTY_EXIT_ENABLED', 'true')
     monkeypatch.setenv('LIFECYCLE_V2_MODE', 'off')
+    monkeypatch.setattr(checks, 'ARM_QUIET_SOURCES', checks.ARM_QUIET_SOURCES | {'desktop'})
     monkeypatch.setattr(recording_sessions, '_now', lambda: checks._now())
     monkeypatch.setattr(quiet, '_empty_storage_proof', MagicMock(return_value=True))
     monkeypatch.setattr(quiet, 'account_deletion_blocks_user_work', lambda *a, **k: False)
@@ -1521,47 +1472,48 @@ def desktop(store, monkeypatch):
     return store
 
 
-@pytest.mark.asyncio
-@pytest.mark.parametrize('close_code', [1000, 1001, 1006])
+def test_desktop_job_creation_is_gated_until_workers_accept(store):
+    store.rows[ROW]['source'] = 'desktop'
+    assert quiet.arm('synthetic', 'old', 120, firestore_client=store) is False
+    assert ('conversation_finalization_jobs', checks.quiet_check_id('synthetic', 'old')) not in store.rows
+
+
 @pytest.mark.parametrize('content', ['empty', 'with_segments'])
-async def test_every_desktop_close_ends_deleted_or_finalized_once(desktop, monkeypatch, close_code, content):
+def test_desktop_quiet_check_finalizes_content_and_leaves_empty_rows_open(desktop, monkeypatch, content):
     if content == 'empty':
         desktop.rows[ROW].update(has_content=False, transcript_segments=[])
-    # The real fenced delete; only its search-index, photo and audio-inventory follow-ups are left out.
-    delete = MagicMock(side_effect=recording_sessions.tombstone_and_delete_empty_conversation)
+    delete = MagicMock(side_effect=AssertionError('desktop empty-row deletion has no recorded David yes'))
     monkeypatch.setattr(lifecycle, 'delete_empty_recording_conversation', delete)
-    teardown = DesktopTeardown(desktop, monkeypatch, close_code)
-    await teardown.run()
+    quiet.arm('synthetic', 'old', 120, firestore_client=desktop)
 
-    immediate = close_code == 1000 and content == 'with_segments'
-    assert teardown.process.await_count == int(immediate)
-    if not immediate:
-        # The reconnect window: nothing closes the row while its recording lease is live.
-        assert desktop.rows[ROW]['status'] == 'in_progress'
-        _advance(monkeypatch, 120)
-        assert _quiet_wake(desktop) == 'deferred'
-        assert desktop.rows[ROW]['status'] == 'in_progress'
+    # The reconnect window: nothing closes the row while its recording lease is live.
+    _advance(monkeypatch, 120)
+    assert _quiet_wake(desktop) == 'deferred'
+    assert desktop.rows[ROW]['status'] == 'in_progress'
     _advance(monkeypatch, 301)
     outcome = _quiet_wake(desktop)
 
     if content == 'empty':
-        assert outcome == 'empty_deleted'
-        assert ROW not in desktop.rows
-        assert desktop.rows[SESSION]['lifecycle_phase'] == 'discarded'
-        delete.assert_called_once()
+        # Empty desktop rows stay open until extending automatic deletion to Mac
+        # recordings has a recorded David yes.
+        assert outcome == 'done'
+        assert ROW in desktop.rows
+        assert desktop.rows[ROW]['status'] == 'in_progress'
+        assert desktop.rows[SESSION]['lifecycle_phase'] == 'in_progress'
+        assert _job(desktop)['status'] == 'quiet_done'
+        delete.assert_not_called()
         return
-    assert outcome == ('done' if immediate else 'queued')
+    assert outcome == 'queued'
     assert desktop.rows[ROW]['status'] == 'processing'
     assert desktop.rows[ROW]['finalization_revision'] == 1
     delete.assert_not_called()
 
 
-@pytest.mark.asyncio
 @pytest.mark.parametrize('content', [False, True])
-async def test_desktop_reconnect_after_a_drop_keeps_its_recording(desktop, monkeypatch, content):
+def test_desktop_reconnect_after_a_drop_keeps_its_recording(desktop, monkeypatch, content):
     if not content:
         desktop.rows[ROW].update(has_content=False, transcript_segments=[])
-    await DesktopTeardown(desktop, monkeypatch, 1006).run()
+    quiet.arm('synthetic', 'old', 120, firestore_client=desktop)
     # The Mac is back on the same recording and renews its lease.
     _advance(monkeypatch, 301)
     desktop.rows[SESSION]['lease_expires_at'] = NOW + timedelta(minutes=10)
@@ -1600,6 +1552,59 @@ def test_desktop_row_with_stored_audio_is_never_deleted_as_empty(desktop, monkey
     _advance(monkeypatch, 301)
     assert _quiet_wake(desktop) == 'done'
     assert ROW in desktop.rows
+
+
+@pytest.mark.parametrize('proof', [True, False])
+def test_lifecycle_v2_desktop_empty_row_is_never_deleted(desktop, monkeypatch, proof):
+    desktop.rows[ROW].update(
+        has_content=False,
+        transcript_segments=[],
+        listen_audio_writers={},
+        listen_audio_revision=1,
+    )
+    monkeypatch.setenv('LIFECYCLE_V2_MODE', 'serve')
+    monkeypatch.setattr(quiet, '_empty_storage_proof', MagicMock(return_value=proof))
+    cleanup = MagicMock(side_effect=AssertionError('desktop empty rows stay open without a David yes'))
+    monkeypatch.setattr(lifecycle, 'delete_empty_recording_conversation', cleanup)
+    quiet.arm('synthetic', 'old', 120, firestore_client=desktop)
+    _advance(monkeypatch, 301)
+    assert _quiet_wake(desktop) == 'done'
+    assert ROW in desktop.rows
+    cleanup.assert_not_called()
+
+
+def test_lifecycle_v2_empty_ready_needs_storage_proof(store, monkeypatch):
+    monkeypatch.setenv('LIFECYCLE_V2_MODE', 'serve')
+    store.rows[ROW].update(has_content=False, transcript_segments=[])
+    proof = MagicMock(return_value=False)
+    cleanup = MagicMock(side_effect=AssertionError('raw-live audio must never be deleted'))
+    monkeypatch.setattr(lifecycle, 'delete_empty_recording_conversation', cleanup)
+    quiet.arm('synthetic', 'old', 120, firestore_client=store)
+    _advance(monkeypatch, 301)
+    result = checks.evaluate_quiet_check(
+        checks.quiet_check_id('synthetic', 'old'), 1, firestore_client=store, empty_storage_proof=proof
+    )
+    assert result == {'status': 'done', 'reason': 'no_content'}
+    proof.assert_called_once()
+    assert ROW in store.rows
+    cleanup.assert_not_called()
+
+
+def test_lifecycle_v2_empty_delete_rechecks_storage_proof_in_transaction(store, monkeypatch):
+    monkeypatch.setenv('LIFECYCLE_V2_MODE', 'serve')
+    store.rows[ROW].update(has_content=False, transcript_segments=[])
+    calls = []
+
+    def proof(*args, **kwargs):
+        calls.append(True)
+        return len(calls) == 1
+
+    monkeypatch.setattr(quiet, '_empty_storage_proof', proof)
+    quiet.arm('synthetic', 'old', 120, firestore_client=store)
+    _advance(monkeypatch, 301)
+    assert quiet.run(checks.quiet_check_id('synthetic', 'old'), 1, firestore_client=store) == 'deferred'
+    assert len(calls) == 2
+    assert ROW in store.rows
 
 
 def test_desktop_recovery_admits_only_rows_a_quiet_check_armed(desktop):
