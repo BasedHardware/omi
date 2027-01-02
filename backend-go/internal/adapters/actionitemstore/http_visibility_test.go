@@ -104,14 +104,13 @@ func TestTasksOfAnEarlyRecordingAreNotListed(t *testing.T) {
 	a := serve(t, options{search: []string{"marked", "task-later"}})
 	for id, mark := range map[string]map[string]any{
 		"flag": {"pre_pairing_quarantined": true}, "reason": {"home_hidden_reason": "pre_account_untrusted_capture"}, "later": {"title": "x"},
-		"withdrawn": {"v3_owner_deleted": true}, "withdrawn-at": {"v3_owner_deleted": time.Now()}, "unset": {"v3_owner_deleted": false},
 	} {
 		if _, err := a.docs.Raw.Doc("users/"+a.uid+"/conversations/"+id).Set(t.Context(), mark); err != nil {
 			t.Fatal(err)
 		}
 		a.seed(t, "task-"+id, map[string]any{"description": "synthetic", "completed": false, "conversation_id": id})
 	}
-	for id, want := range map[string]int{"flag": 0, "reason": 0, "unknown": 0, "later": 1, "withdrawn": 0, "withdrawn-at": 0, "unset": 1} {
+	for id, want := range map[string]int{"flag": 0, "reason": 0, "unknown": 0, "later": 1} {
 		body := a.ok(t, "GET /v1/action-items", request{query: map[string]string{"conversation_id": id}})
 		if rows := cast[[]any](body["action_items"]); len(rows) != want {
 			t.Errorf("%s: %v", id, body)
@@ -261,5 +260,25 @@ func TestListKeepsTasksWithDecimalStringOrder(t *testing.T) {
 	row := cast[map[string]any](cast[[]any](body["action_items"])[0])
 	if row["sort_order"] != 12.0 || row["indent_level"] != 1.0 {
 		t.Fatalf("order = %v, indent = %v", row["sort_order"], row["indent_level"])
+	}
+}
+
+// A withdrawn conversation has no tasks page of its own.
+func TestTasksOfAWithdrawnConversation(t *testing.T) {
+	t.Parallel()
+	a := serve(t, options{})
+	for id, value := range map[string]any{"flag": true, "time": time.Now(), "unset": false} {
+		if _, err := a.docs.Raw.Doc("users/"+a.uid+"/conversations/"+id).Set(t.Context(), map[string]any{"v3_owner_deleted": value}); err != nil {
+			t.Fatal(err)
+		}
+		a.seed(t, "task-"+id, map[string]any{"description": "synthetic", "completed": false, "conversation_id": id})
+		for _, route := range []string{"GET /v1/conversations/{conversation_id}/action-items", "GET /v1/conversations/{conversation_id}/action-items/count"} {
+			in := request{path: map[string]string{"conversation_id": id}}
+			if id == "unset" {
+				a.ok(t, route, in)
+			} else if gone := a.refused(t, a.call, route, in); gone.Status != 404 {
+				t.Errorf("%s %s: %+v", id, route, gone)
+			}
+		}
 	}
 }
