@@ -3025,7 +3025,7 @@ def _stored_originals(uid: str, paths: List[str]) -> Iterator[Tuple[bytes, bool,
     # 'e2ee' originals stored before they were encrypted at rest keep the plain name.
     forms = (True, False) if level == 'e2ee' else (encryption.uses_at_rest_encryption(level),)
     for path in paths:
-        raw, name = Path(path).read_bytes(), Path(path).name
+        raw, name, encrypted, blob = Path(path).read_bytes(), Path(path).name, forms[0], None
         digest = hashlib.sha256(raw).hexdigest()
         for encrypted in forms:
             suffix = '.enc' if encrypted else ''
