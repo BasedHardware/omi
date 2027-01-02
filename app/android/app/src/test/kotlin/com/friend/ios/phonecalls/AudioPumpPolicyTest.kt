@@ -30,6 +30,10 @@ class AudioPumpPolicyTest {
             }
         }
         assertEquals(listOf("capture", "render"), faults)
+        assertEquals(
+            mapOf("type" to "error", "code" to "audio_device_fault", "message" to "Audio capture failed"),
+            AudioPumpPolicy.faultEvent("capture"),
+        )
     }
 
     @Test

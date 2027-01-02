@@ -38,6 +38,17 @@ void main() {
 
   group('RayBanMetaDeviceConnection audio capture start failure', () {
     test('native interruptions resume, terminal loss disconnects only the current listener', () async {
+      final nativeCalls = <String>[];
+      final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      for (final method in ['stopAudioCapture', 'stopCamera', 'disconnect']) {
+        final channel = 'dev.flutter.pigeon.omi_pigeon.RayBanMetaHostAPI.$method';
+        messenger.setMockMessageHandler(channel, (_) async {
+          nativeCalls.add(method);
+          return RayBanMetaHostAPI.pigeonChannelCodec.encodeMessage([null]);
+        });
+        addTearDown(() => messenger.setMockMessageHandler(channel, null));
+      }
+
       final frames = StreamController<List<int>>.broadcast();
       final transport = _MockRayBanMetaTransport('glasses', audioStream: frames.stream);
       addTearDown(transport.dispose);
@@ -47,7 +58,7 @@ void main() {
         transport,
       );
       Future<void> native(String method, List<String> args) async {
-        await TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.handlePlatformMessage(
+        await messenger.handlePlatformMessage(
           'dev.flutter.pigeon.omi_pigeon.RayBanMetaFlutterAPI.$method',
           RayBanMetaFlutterAPI.pigeonChannelCodec.encodeMessage(args),
           (_) {},
@@ -57,6 +68,7 @@ void main() {
 
       final received = <List<int>>[];
       for (final code in ['audio_route_lost', 'audio_config_changed']) {
+        nativeCalls.clear();
         await native('onConnectionStateChanged', ['glasses', 'connected']);
         await connection.performGetBleAudioBytesListener(onAudioBytesReceived: received.add);
         final stale = transport.onAudioCaptureLost!;
@@ -70,8 +82,10 @@ void main() {
         ]);
         received.clear();
         expect(connection.status, DeviceConnectionState.connected);
+        expect(nativeCalls, isEmpty);
         await native('onError', [code, 'lost']);
         expect(connection.status, DeviceConnectionState.disconnected);
+        expect(nativeCalls, ['stopAudioCapture', 'stopCamera', 'disconnect']);
         expect(frames.hasListener, isFalse);
         expect(transport.onAudioCaptureLost, isNull);
       }

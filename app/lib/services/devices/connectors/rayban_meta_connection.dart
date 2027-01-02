@@ -92,7 +92,7 @@ class RayBanMetaDeviceConnection extends DeviceConnection {
       // resume produces a terminal route/config error on this same listener.
       if (code == 'audio_interrupted' || !identical(_audioSubscription, subscription)) return;
       unawaited(subscription.cancel());
-      _metaTransport.audioCaptureDisconnected();
+      unawaited(_metaTransport.disconnect());
     };
 
     // The glasses mic only flows once the HFP capture engine runs; start it

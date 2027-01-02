@@ -78,6 +78,10 @@ final class RayBanMetaAudioCapture {
     var isSelectedRouteActive: Bool { Self.isHfpRouteActive(inputUid: targetInputUid) }
 
     func start(targetUid: String?) throws {
+        try start(targetUid: targetUid, requireHfp: false)
+    }
+
+    private func start(targetUid: String?, requireHfp: Bool) throws {
         guard !isRunning else { return }
         resumeAfterInterruption = false
         // Setup can fail after acquiring the session or installing the tap.
@@ -103,6 +107,12 @@ final class RayBanMetaAudioCapture {
             // DAT mode does not expose a mapping from its device ID to the HFP
             // port UID, so preserve its existing first-HFP behavior.
             selectedInput = hfpInputs.first
+            if requireHfp && selectedInput == nil {
+                throw NSError(
+                    domain: "RayBanMetaAudioCapture", code: 3,
+                    userInfo: [NSLocalizedDescriptionKey: "Glasses Bluetooth microphone is unavailable"]
+                )
+            }
         }
 
         if let hfpInput = selectedInput {
@@ -242,14 +252,19 @@ final class RayBanMetaAudioCapture {
                 self.onError?("audio_interrupted", "Audio capture was interrupted (phone call or another app)")
             } else if type == .ended && self.resumeAfterInterruption {
                 self.resumeAfterInterruption = false
-                guard self.isSelectedRouteActive else {
-                    self.onError?("audio_route_lost", "Glasses microphone route was lost during interruption")
-                    return
-                }
+                let targetUid = self.targetInputUid
                 do {
-                    try self.start(targetUid: self.targetInputUid)
+                    // Reactivate the session and re-select the HFP route before deciding
+                    // whether the glasses microphone is still available; stopEngine()
+                    // deactivated the session on .began so currentRoute is not HFP yet.
+                    try self.start(targetUid: targetUid, requireHfp: true)
                 } catch {
-                    self.onError?("audio_config_changed", "Could not resume glasses capture: \(error.localizedDescription)")
+                    let nsError = error as NSError
+                    if nsError.domain == "RayBanMetaAudioCapture" && nsError.code == 3 {
+                        self.onError?("audio_route_lost", "Glasses microphone route was lost during interruption")
+                    } else {
+                        self.onError?("audio_config_changed", "Could not resume glasses capture: \(error.localizedDescription)")
+                    }
                 }
             }
         }

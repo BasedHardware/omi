@@ -159,11 +159,11 @@ void main() {
     expect(store.calls, ['issued']);
     publish('intermediate');
     publish('latest');
-    provider.segments.clear();
+    provider.segments = [];
     provider.testSessionStartSeconds = 102;
     final second = provider.activeCaptureSessionId;
     publish('next');
-    provider.segments.clear();
+    provider.segments = [];
     store.gate.complete();
     await provider.pendingLiveSegmentWrite;
     expect(store.writes, ['$first:issued', '$first:latest', '$second:next']);

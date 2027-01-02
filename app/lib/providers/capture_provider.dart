@@ -85,20 +85,20 @@ class CaptureProvider extends CaptureController {
     final owner = sessionOwner;
     final token = owner?.token;
     final snapshotId = sessionId;
-    final snapshot = List<TranscriptSegment>.of(segments);
-    // Only coalesce the waiting tail. An issued write owns its snapshot,
-    // and a different window must never replace a queued window's contents.
+    final ownerKey = (token?.generation, token?.identity);
+    // Coalesce waiting updates for the same window without walking the
+    // transcript on every notify; only the write itself snapshots the list.
     final queued = _queuedSegments;
-    if (queued != null && queued.sessionId == snapshotId && queued.owner == (token?.generation, token?.identity)) {
-      queued.snapshot = snapshot;
+    if (queued != null && queued.sessionId == snapshotId && queued.owner == ownerKey) {
+      queued.source = segments;
       return;
     }
-    final pending = _PendingSegments(snapshotId, (token?.generation, token?.identity), snapshot);
+    final pending = _PendingSegments(snapshotId, ownerKey, segments);
     _queuedSegments = pending;
     _liveSegmentWrite = _liveSegmentWrite.then((_) async {
       if (identical(_queuedSegments, pending)) _queuedSegments = null;
       if (owner != null && token != null && !owner.isCurrent(token)) return;
-      await localSegmentStore.replaceSession(snapshotId, pending.snapshot);
+      await localSegmentStore.replaceSession(snapshotId, List<TranscriptSegment>.of(pending.source));
     }).catchError((Object e) {
       // Let the next notify retry.
       _lastSeenSegmentsKey = null;
@@ -129,11 +129,11 @@ extension CaptureOwnership on CaptureController {
 }
 
 class _PendingSegments {
-  _PendingSegments(this.sessionId, this.owner, this.snapshot);
+  _PendingSegments(this.sessionId, this.owner, this.source);
 
   final String sessionId;
   final (int?, String?) owner;
-  List<TranscriptSegment> snapshot;
+  List<TranscriptSegment> source;
 }
 
 class _LiveSegmentsKey {

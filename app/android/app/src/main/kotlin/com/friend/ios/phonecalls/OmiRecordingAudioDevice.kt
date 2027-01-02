@@ -355,6 +355,13 @@ internal object AudioPumpPolicy {
         return delay
     }
 
+    /** EventChannel payload matching Dart's PhoneCallError.fromEvent contract. */
+    fun faultEvent(side: String): Map<String, String> = mapOf(
+        "type" to "error",
+        "code" to "audio_device_fault",
+        "message" to "Audio $side failed",
+    )
+
     /** Delay before the next pass, or null when [result] is an error code and the loop must stop. */
     fun nextDelayMs(result: Int): Long? = when {
         result < 0 -> null

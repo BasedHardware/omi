@@ -100,13 +100,17 @@ struct RayBanAudioCaptureTest {
         capture.onError = { code, _ in errors.append(code) }
         try capture.start(targetUid: "fixture-glasses")
         interrupt(.began)
+        // Real iOS deactivation drops currentRoute until start() reactivates the session.
+        AVAudioSession.sharedInstance().currentRoute.inputs = []
         try require(!capture.running && errors == ["audio_interrupted"])
         interrupt(.ended)
-        try require(capture.running && RayBanAudioProbe.taps == 1)
+        try require(capture.running && RayBanAudioProbe.taps == 1 && capture.isSelectedRouteActive)
         interrupt(.began)
+        AVAudioSession.sharedInstance().availableInputs = []
         AVAudioSession.sharedInstance().currentRoute.inputs = []
         interrupt(.ended)
         try require(!capture.running && errors.last == "audio_route_lost")
+        AVAudioSession.sharedInstance().availableInputs = [AVAudioSessionPortDescription()]
         try capture.start(targetUid: "fixture-glasses")
         interrupt(.began)
         capture.stop()

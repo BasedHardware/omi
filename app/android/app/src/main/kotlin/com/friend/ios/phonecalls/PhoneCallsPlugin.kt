@@ -36,7 +36,7 @@ class PhoneCallsPlugin private constructor(
 
     private val pumpFaults = CallPumpFaults(
         post = { task -> mainHandler.post { task() } },
-        emit = { side -> eventSink?.success(mapOf("type" to "audio_device_fault", "side" to side)) },
+        emit = { side -> eventSink?.success(AudioPumpPolicy.faultEvent(side)) },
     )
 
     // Audio emissions drain through ONE main-looper post at a time carrying a
