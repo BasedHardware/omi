@@ -24,6 +24,7 @@ import routers.integration as integration
 
 def _patch_auth(monkeypatch):
     monkeypatch.setattr(integration, 'verify_api_key', lambda app_id, api_key: True)
+    monkeypatch.setattr(integration, 'check_rate_limit_inline', lambda *_args, **_kwargs: None)
     monkeypatch.setattr(
         integration.apps_utils, 'get_app_for_execution', lambda app_id, uid, **kw: {'id': app_id, 'name': 'test'}
     )

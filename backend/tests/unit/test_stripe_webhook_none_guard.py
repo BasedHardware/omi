@@ -36,8 +36,8 @@ def test_catches_firestore_not_found_at_all_update_sites():
     Call sites:
     1. _update_subscription_from_session (checkout.session.completed path)
     2. customer.subscription.* handler (the actual crash site from logs)
-    3. subscription_schedule.completed handler
-    4. subscription_schedule.canceled handler
+    3. shared subscription_schedule.completed and canceled handler
+    4. late-paid grace restore
     """
     source = _read_source()
     catches = source.count('except FirestoreNotFound:')
@@ -74,25 +74,15 @@ def test_build_subscription_catches_unknown_price_id():
     assert 'return None' in func_body
 
 
-def test_schedule_completion_checks_none_subscription():
-    """Schedule completion handler must check for None before .dict() call."""
+def test_schedule_completion_and_cancellation_guard_unknown_prices_before_transition():
     source = _read_source()
-    # The fix adds: if not new_subscription: ... else: update
-    assert 'if not new_subscription:' in source
-    assert 'unknown price ID' in source
-
-
-def test_schedule_cancellation_checks_none_subscription():
-    """Schedule cancellation handler must check for None before .cancel_at_period_end = True."""
-    source = _read_source()
-    # Find the cancellation handler section
-    cancel_section_start = source.index("schedule_obj.get('status') == 'canceled'")
-    cancel_section = source[cancel_section_start : cancel_section_start + 1500]
-
-    # Must have the None guard before setting cancel_at_period_end
-    none_check_pos = cancel_section.index('if not new_subscription:')
-    cancel_attr_pos = cancel_section.index('decision = schedule_transition(')
-    assert none_check_pos < cancel_attr_pos, "None check must appear before cancel_at_period_end assignment"
+    start = source.index("schedule_obj.get('status') in ('completed', 'canceled')")
+    section = source[start : source.index("if event['type'] in ('invoice.payment_failed'", start)]
+    assert (
+        section.index('if not candidate:')
+        < section.index('return RetryableBillingSkip(')
+        < section.index('decision = schedule_transition(')
+    )
 
 
 # ── Fix 3: Notification retrieve wrapped in try/except ──────────────────────

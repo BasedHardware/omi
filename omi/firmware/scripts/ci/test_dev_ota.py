@@ -7,6 +7,7 @@ import struct
 import sys
 import tempfile
 import unittest
+from unittest import mock
 import zipfile
 
 CI_DIR = Path(__file__).resolve().parent
@@ -65,6 +66,31 @@ class DevOtaTests(unittest.TestCase):
             encoding='utf-8',
         )
         return conf
+
+    def test_ncs_revision_matches_ci_pin(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            (root / 'nrf' / '.git').mkdir(parents=True)
+            pin, = [line.split('=', 1)[1] for line in (CI_DIR / 'build-cv1.sh').read_text().splitlines()
+                    if line.startswith('NCS_REVISION=')]
+            with mock.patch.object(dev_ota.subprocess, 'check_output', return_value=pin + '\n') as git:
+                dev_ota.verify_ncs_revision(root)
+                git.assert_called_once_with(
+                    ['git', '-C', str(root / 'nrf'), 'rev-parse', '--verify', 'HEAD'], text=True
+                )
+
+    def test_build_rejects_missing_or_wrong_nrf_before_output(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            (root / 'zephyr').mkdir()
+            args = ['--tag', 'test', '--out', str(root / 'out'), '--ncs', str(root)]
+            with self.assertRaisesRegex(ValueError, 'Missing nRF Git checkout'):
+                dev_ota.main(args)
+            (root / 'nrf' / '.git').mkdir(parents=True)
+            with mock.patch.object(dev_ota.subprocess, 'check_output', return_value='0' * 40):
+                with self.assertRaisesRegex(ValueError, 'Wrong nRF revision'):
+                    dev_ota.main(args)
+            self.assertFalse((root / 'out').exists())
 
     def test_validate_tag_accepts_semver_build_identifiers(self):
         for tag in ('pr27714', 'exp1', 'a-b.2', 'A0'):

@@ -319,3 +319,32 @@ def test_a_trial_extended_after_its_reminder_is_reminded_again_for_the_new_end(l
     assert [n[2] for n in lane.notifications] == [
         'It ends in 3 days, then your card is charged US$269.91 a year. To pay nothing, cancel before then in Settings.'
     ] * 2
+
+
+@pytest.mark.parametrize('background', [False, True])
+@pytest.mark.parametrize('failed', [False, True])
+def test_trial_releases_claim_only_on_failed_dispatch(lane, monkeypatch, background, failed):
+    status = payment.NotificationDispatchStatus
+    outcome = SimpleNamespace(status=status.FAILED if failed else status.DISPATCHED, delivered=0)
+
+    async def send(intent):
+        return outcome
+
+    monkeypatch.setattr(payment, 'dispatch_notification_async', send)
+    monkeypatch.setattr(payment, 'dispatch_notification', lambda intent: outcome)
+    monkeypatch.setattr(payment, 'release_trial_ending_notification', lambda *key: lane.claims.remove(key))
+
+    async def deliver():
+        tasks = BackgroundTasks() if background else None
+        await payment._schedule_trial_ending_notification(tasks, _trial())
+        if tasks is not None:
+            await tasks()
+
+    if failed:
+        with pytest.raises(payment.HTTPException) as exc:
+            asyncio.run(deliver())
+        assert exc.value.status_code == 503
+        assert lane.claims == set()
+    else:
+        asyncio.run(deliver())
+        assert lane.claims == {('user-trial', 'sub-trial', NOW + 3 * DAY)}

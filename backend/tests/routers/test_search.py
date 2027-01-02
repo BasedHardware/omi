@@ -9,6 +9,7 @@ from threading import Event
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
+import pytest
 from fastapi import FastAPI, Request
 from fastapi.testclient import TestClient
 
@@ -18,7 +19,13 @@ import database.users as users_db
 from database.ports.folders import FolderEntity
 from routers import search as search_router
 from routers import users as users_router
+from tests.unit.fixtures.counting_rate_limiter import install_counting_limiter
 from utils.daily_summary_search import DAILY_SUMMARY_SEARCH_WINDOW, filter_daily_summaries
+
+
+@pytest.fixture(autouse=True)
+def rate_limiter(monkeypatch):
+    install_counting_limiter(monkeypatch)
 
 
 def _client(router_module) -> TestClient:

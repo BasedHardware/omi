@@ -103,6 +103,7 @@ def _subscription_response(
     monkeypatch.setattr(
         users_router, 'reconcile_basic_plan_with_stripe', subscription_module.reconcile_basic_plan_with_stripe
     )
+    monkeypatch.setattr(subscription_module.stripe_uid_heal, 'stripe_binding_guard_state', lambda uid: 'legacy')
     monkeypatch.setattr(
         subscription_module, '_find_active_paid_subscription_for_customer', lambda uid, customer_id: None
     )

@@ -12,9 +12,7 @@ from typing import Any, Callable, Dict, List, Optional, cast
 from google.cloud import firestore
 
 from config.plan_catalog import PlanType, WIRE_PLAN_ALIASES
-from ._client import db
-
-transactional = getattr(firestore, 'transactional', lambda fn: fn)  # pyright: ignore[reportUnknownMemberType]
+from ._client import db, transactional
 
 
 def _usage_client(firestore_client: Any | None) -> Any:
@@ -297,7 +295,7 @@ def record_llm_usage(
     usage_ref.set(update_data, merge=True)
 
 
-@transactional  # pyright: ignore[reportUntypedFunctionDecorator]
+@transactional
 def _record_chat_quota_question_transaction(
     transaction: Any,
     usage_ref: Any,
@@ -386,7 +384,7 @@ def record_chat_quota_question(
     )
 
 
-@transactional  # pyright: ignore[reportUntypedFunctionDecorator]
+@transactional
 def _release_chat_quota_question_transaction(
     transaction: Any,
     usage_ref: Any,

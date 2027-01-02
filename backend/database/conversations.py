@@ -290,7 +290,7 @@ def _decrypt_conversation_data(
 def _protect_json_value(value: Any, uid: str, level: str, *, compact: bool = False) -> Any:
     payload = json.dumps(value, ensure_ascii=False, separators=(',', ':')) if compact else json.dumps(value)
     compressed = zlib.compress(payload.encode('utf-8'))
-    if level == 'enhanced':
+    if encryption.uses_at_rest_encryption(level):
         return encryption.encrypt(compressed.hex(), uid)
     return compressed
 
@@ -911,7 +911,7 @@ def prepare_conversation_for_read(
     apply_user_title(data, effective_user_title(data.get('user_title')))
     level = data.get('data_protection_level')
 
-    if level == 'enhanced':
+    if encryption.uses_at_rest_encryption(level):
         budget_kwargs = {'read_budget': read_budget} if read_budget is not None else {}
         decrypted = _decrypt_conversation_data(data, uid, firestore_client=firestore_client, **budget_kwargs)
         if decrypted is None:
@@ -1024,7 +1024,7 @@ def document_data_with_revision(document) -> Optional[Dict[str, Any]]:
 def prepare_photo_for_write(data: Dict[str, Any], uid: str, level: str) -> Dict[str, Any]:
     data = copy.deepcopy(data)
     data['data_protection_level'] = level
-    if level == 'enhanced' and 'base64' in data and isinstance(data['base64'], str):
+    if encryption.uses_at_rest_encryption(level) and 'base64' in data and isinstance(data['base64'], str):
         data['base64'] = encryption.encrypt(data['base64'], uid)
     return data
 
@@ -1034,7 +1034,9 @@ def prepare_photo_for_read(photo_data: Optional[Dict[str, Any]], uid: str) -> Op
         return None
     data = copy.deepcopy(photo_data)
     level = data.get('data_protection_level')
-    if level == 'enhanced' and 'base64' in data and isinstance(data['base64'], str):
+    if level == 'e2ee' and isinstance(data.get('base64'), str):
+        data['base64'] = encryption.decrypt_legacy_plaintext(data['base64'], uid)
+    elif level == 'enhanced' and 'base64' in data and isinstance(data['base64'], str):
         try:
             data['base64'] = encryption.decrypt(data['base64'], uid)
         except Exception:

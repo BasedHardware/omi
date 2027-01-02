@@ -63,10 +63,7 @@ class LocalSegmentStore {
         size: rows.length,
         threshold: backgroundEncodeThreshold,
         debugName: 'live_segments_encode');
-    await tmp.writeAsString(encoded);
-    if (await file.exists()) {
-      await file.delete();
-    }
+    await tmp.writeAsString(encoded, flush: true);
     await tmp.rename(file.path);
   }
 

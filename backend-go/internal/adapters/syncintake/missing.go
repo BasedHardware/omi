@@ -5,12 +5,17 @@ import (
 	"context"
 	"crypto/sha256"
 	"errors"
+	"time"
 
 	api "github.com/BasedHardware/omi/backend-go/internal/api/synchttp"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
 	"github.com/BasedHardware/omi/backend-go/internal/session"
 )
+
+// maxRetryReuseAge leaves a reused copy at least 6 days and 23 hours of the staging
+// bucket's 7 days, about what a new one has.
+const maxRetryReuseAge = time.Hour
 
 type retryStore interface {
 	RetryMissing(context.Context, queue.Admitting, string, string, string, int64, int64, []session.IdempotencyKey, func(queue.Admitting, session.Session) error, func(queue.Admitting, session.IdempotencyKey) (session.ObjectRef, error)) error
@@ -81,12 +86,16 @@ func (s *Store) stageRetry(ctx context.Context, a queue.Admitting, key session.I
 	if e != nil {
 		return session.ObjectRef{}, e
 	}
-	if _, fresh := writes.created[key]; !fresh {
-		return session.ObjectRef{}, api.ErrUnavailable
-	}
 	saved, e := s.Intake.Objects.Open(ctx, a, key, ref)
 	if e != nil || !bytes.Equal(saved, audio) {
 		return session.ObjectRef{}, api.ErrUnavailable
+	}
+	// An interrupted retry can leave its copy behind. Reuse it only while it has
+	// nearly all of its time left. Stage does not list it for DiscardRetry.
+	if _, fresh := writes.created[key]; !fresh {
+		if reusable, e := writes.RetryReusable(ctx, a, key, ref, s.Clock.Now(), maxRetryReuseAge); e != nil || !reusable {
+			return session.ObjectRef{}, api.ErrUnavailable
+		}
 	}
 	return ref, nil
 }

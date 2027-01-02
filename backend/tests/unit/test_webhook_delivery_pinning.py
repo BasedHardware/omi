@@ -13,6 +13,7 @@ from prometheus_client import REGISTRY
 
 from database import webhook_health
 from models.users import WebhookType
+from testing.bounded_http import mock_post
 from utils import http_client, webhook_delivery, webhooks
 
 PUBLIC_IP = '8.8.8.8'
@@ -30,6 +31,7 @@ def delivery(monkeypatch):
     client = MagicMock()
     client.post = AsyncMock(return_value=httpx.Response(200))
     monkeypatch.setattr(webhooks, 'get_pinned_delivery_client', lambda: client)
+    monkeypatch.setattr(webhooks, 'send_bounded', mock_post)
     monkeypatch.setattr(webhooks.asyncio, 'sleep', AsyncMock())
     monkeypatch.setattr(webhooks, 'enqueue_dev_webhook_dlq', MagicMock())
     monkeypatch.setattr(webhooks, 'user_webhook_status_db', MagicMock(return_value=True))
@@ -711,20 +713,27 @@ async def _open_circuit_day_summary(delivery, monkeypatch, summary_json):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    'summary_json,source_id', [({'id': 'sum-1', 'text': 'private'}, 'sum-1'), (None, None)], ids=['id', 'none']
+    'summary_json,expected_date',
+    [({'id': 'sum-1', 'date': '2026-12-31', 'text': 'private'}, '2026-12-31'), (None, None)],
+    ids=['date', 'none'],
 )
 async def test_open_circuit_day_summary_queues_only_the_id(
-    delivery, delivery_check, monkeypatch, summary_json, source_id
+    delivery, delivery_check, monkeypatch, summary_json, expected_date
 ):
     enqueue = MagicMock(wraps=webhook_health.enqueue_dev_webhook_dlq)
     monkeypatch.setattr(webhook_health, 'enqueue_dev_webhook_dlq', enqueue)
 
     redis = await _open_circuit_day_summary(delivery, monkeypatch, summary_json)
 
-    assert enqueue.call_args.kwargs['payload'] == ({'id': source_id} if source_id else None)
+    assert 'payload' not in enqueue.call_args.kwargs
     redis.lpush.assert_called_once()
     entry = json.loads(redis.lpush.call_args.args[1])
-    assert entry['source_id'] == source_id
+    assert entry['source_kind'] == 'day_summary'
+    if expected_date is not None:
+        assert entry['source_id'] == expected_date
+    else:
+        assert len(entry['source_id']) == 10
+    assert entry['idempotency_key'] == f"uid:day_summary:{entry['source_id']}"
     assert entry['error'] == 'circuit_open'
     assert 'private' not in str(entry)
 

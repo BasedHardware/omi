@@ -26,11 +26,19 @@ def account(lane, monkeypatch):
     """The webhook lane with the real plan save on one users document, and workerd down."""
     stored = Account(monkeypatch, dict(FREE), 'fixture-user')
     stored.user.update(lane.checkout_store.rows[('users', 'fixture-user')])
+    lane.current = Subscription.model_validate(stored.user['subscription'])
+    monkeypatch.setattr(users_db, 'get_stripe_customer_id', lambda uid: stored.user.get('stripe_customer_id'))
+    monkeypatch.setattr(
+        users_db,
+        'get_existing_user_subscription_and_fields',
+        lambda uid, fields: (lane.current, {'stripe_customer_id': stored.user.get('stripe_customer_id')}),
+    )
 
     def write(uid, payload, **kwargs):
         stored.user.update(lane.checkout_store.rows[('users', 'fixture-user')])
         outcome = save_plan(uid, payload, **kwargs)
-        lane.current = Subscription.model_validate(payload)
+        # Replay from the persisted commercial fields. Computed limits are not stored.
+        lane.current = Subscription.model_validate(stored.user['subscription'])
         return outcome
 
     def down(uid, key, **kwargs):
@@ -57,7 +65,7 @@ def check_out(lane):
 
 def change_plan(lane):
     updated = event(EVENTS[1], 'active', PlanType.unlimited_v2)['data']['object']
-    previous = Subscription(plan=PlanType.basic, stripe_subscription_id='sub-current')
+    previous = lane.current
     assert payment._store_modified_subscription('fixture-user', 'price_unlimited_v2', previous, updated)
 
 

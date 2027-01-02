@@ -33,7 +33,7 @@ Fresh claim writes five documents and, for the seal cohort, reads two more. The 
 with eight reads and one write before buffering, even if decode fails. Producer checks read up to nine documents
 per attempt, with two writes for claim or renewal and three for disconnect.
 Each pack uses two route transactions (up to ten reads each), two pre-write
-checks, two post-write deletion checks (three reads each), a receipt check before
+checks, two post-write deletion checks (three reads each, repeated once if one fails), a receipt check before
 the relay and another before the send. Each pusher connection adds one check. At most four writes per
 pack cover reservation, regional publication, audio bounds and projection debt.
 The 20-second producer check renews every 120 seconds. Retries repeat reads.
@@ -50,7 +50,12 @@ Reserve the raw-live route before create-only media and manifest writes.
 Verify both exact generations and their plaintext digests. Keep the private
 or regional destination on retry, including after rollback. Recheck deletion
 after uploads and remove only the generation just created on a confirmed
-destructive gate, tombstone or account deletion. Commit monotone audio bounds, projection
+destructive gate, tombstone or account deletion. A failed pack ends the socket
+and a new socket has a new capture root, so the cleanup happens in the same call.
+For a new object a failed check is read once more. The delete has its own time,
+apart from the check's, and up to three attempts. A 404 counts as erased. If the
+authority stays unreadable, or every delete fails, the object is left to the purge.
+Commit monotone audio bounds, projection
 repair and regional discovery together under the same producer token.
 The first verified decoded pack replaces the fresh creation point with its
 frame span. Later Go and Python packs extend only a matching frame clock. This keeps
@@ -132,6 +137,9 @@ reversal of an existing producer token is required.
 | A receipt stays queued until its send succeeds. | `TestEventsStayQueuedUntilDelivered` |
 | Retry obeys the reserved destination and published generations. | `TestBatchMobileRouteRetryPinsOriginalDestinationAndGenerations` |
 | Account deletion that starts during an upload erases the generation just created, keeps an earlier one and leaves an unreadable authority to the purge. | `TestAccountDeletionDuringUploadErasesOnlyTheNewGeneration` |
+| A socket erases its own raced upload despite one failed or slow check, failed deletes or a purge that was first, and sends no receipt. | `TestSocketErasesUploadRacedByDeletion` |
+| One failed check alone does not fail the pack. | `TestSocketKeepsUploadAfterCheckBlip` |
+| Checks and deletes after an upload are bounded, and an earlier generation is never deleted. | `TestCreateBoundsItsRetries` |
 | Only an active destructive operation blocks a well-formed owner gate. | `TestBatchMobileDeletionGateHistory` |
 | A 1012 restart requires a fresh v2 handshake and rebind before the next PCM. | `TestBatchMobileRebindsAfterPusherRestart` |
 | An upload taking over four seconds can still produce an original receipt. | `TestBatchMobileStorageHasIndependentBudget` |

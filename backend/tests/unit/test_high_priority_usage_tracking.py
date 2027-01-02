@@ -210,6 +210,7 @@ sys.modules["database.daily_summaries"].create_daily_summary_if_absent = MagicMo
 sys.modules["database.notifications"].get_user_time_zone = MagicMock(return_value="UTC")
 sys.modules["database.notifications"].get_token_only = MagicMock(return_value=None)
 client_mod = sys.modules["database._client"]
+client_mod.transactional = lambda fn: fn
 client_mod.db = MagicMock()
 client_mod.get_firestore_client = MagicMock(return_value=client_mod.db)
 if not hasattr(client_mod, "get_data_plane_firestore_client"):

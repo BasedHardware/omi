@@ -272,7 +272,7 @@ class TestStripeWebhookDuplicateAndCustomerSourceLevel:
         next_idx = source.find("subscription_schedule.completed", sub_idx)
         assert next_idx != -1, "subscription_schedule handler not found after customer.subscription handler"
         block = source[sub_idx:next_idx]
-        assert 'users_db.set_stripe_customer_id' in block
+        assert 'stripe_write=StripeSubscriptionWrite(previous_subscription, customer_id, previous_customer)' in block
         assert "subscription_obj.get('customer')" in block
 
     def test_stale_downgrade_guard_does_not_clobber_customer_id(self):
@@ -286,17 +286,11 @@ class TestStripeWebhookDuplicateAndCustomerSourceLevel:
         sub_idx = source.find("'customer.subscription.updated'")
         assert sub_idx != -1, "customer.subscription handler not found"
         handler_block = source[sub_idx:]
-        set_customer_idx = handler_block.find("users_db.set_stripe_customer_id")
-        assert set_customer_idx != -1, "set_stripe_customer_id call not found in subscription handler"
-        # The guard flag must precede the set_stripe_customer_id call
-        guard_idx = handler_block.find("decision = transition(")
-        assert guard_idx != -1, "adopted_active_paid flag not found"
-        assert guard_idx < set_customer_idx, "guard flag must precede customer id write"
-        # The write must be gated on NOT adopting active_paid
-        guard_block = handler_block[max(0, set_customer_idx - 400) : set_customer_idx]
-        assert (
-            "'set_customer' in decision.effects" in guard_block
-        ), "customer id write must be gated on not adopted_active_paid"
+        guard_idx = handler_block.index("decision = transition(")
+        customer_idx = handler_block.index("if 'set_customer' in decision.effects:")
+        binding_idx = handler_block.index("customer_id = subscription_obj.get('customer')", customer_idx)
+        write_idx = handler_block.index("stripe_write=StripeSubscriptionWrite(")
+        assert guard_idx < customer_idx < binding_idx < write_idx
 
     def test_billing_projection_follows_reconciliation_and_durable_subscription_write(self):
         source = self._read_source()

@@ -9,7 +9,7 @@ BILLING_UID_SUBSCRIPTION_HEAL=false turns the fallback off.
 """
 
 import logging
-from typing import Any, Iterator
+from typing import Any, Iterator, Literal
 
 import stripe
 
@@ -26,22 +26,27 @@ INTERVAL_SECONDS = 86400
 
 
 def stripe_binding_guard(uid: str) -> bool:
+    return stripe_binding_guard_state(uid) == 'verified'
+
+
+def stripe_binding_guard_state(uid: str) -> Literal['verified', 'legacy', 'unavailable']:
     """One fresh ops read on the DB executor, shared by webhook and app-open repair."""
     # The switch has its own 250 ms timeout. Its read must not charge or exhaust the entitlement budget.
     token = request_read_budget.set(None)
     try:
-        return stripe_checkout.rollout(uid, 'stripe_binding_guard') in ('qa', 'canary', 'all')
+        mode = stripe_checkout.rollout(uid, 'stripe_binding_guard')
+        return 'verified' if mode in ('qa', 'canary', 'all') else 'legacy'
     except Exception as error:
         logger.warning('Stripe binding switch unavailable: %s', type(error).__name__)
         record_fallback(
             component='feature_flags',
             from_mode='stripe_binding_guard',
-            to_mode='legacy',
+            to_mode='unavailable',
             reason='unavailable',
             outcome='degraded',
             log=logger,
         )
-        return False
+        return 'unavailable'
     finally:
         request_read_budget.reset(token)
 

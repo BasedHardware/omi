@@ -11,13 +11,16 @@ final class SyncTransferBackgroundLease {
   typealias NotifyExpired = (String) -> Void
 
   private let begin: Begin
+  private let seal: () -> Void
   private let end: End
   private let notifyExpired: NotifyExpired
   private(set) var isActive = false
 
-  init(begin: @escaping Begin, end: @escaping End, notifyExpired: @escaping NotifyExpired) {
+  init(begin: @escaping Begin, end: @escaping End, seal: @escaping () -> Void,
+       notifyExpired: @escaping NotifyExpired) {
     self.begin = begin
     self.end = end
+    self.seal = seal
     self.notifyExpired = notifyExpired
   }
 
@@ -42,6 +45,7 @@ final class SyncTransferBackgroundLease {
   private func expire(reason: String) {
     guard isActive else { return }
     isActive = false
+    seal()
     end()
     notifyExpired(reason)
   }

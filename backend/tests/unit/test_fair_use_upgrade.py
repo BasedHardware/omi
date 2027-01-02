@@ -245,7 +245,7 @@ class TestWebhookClearFairUseSourceLevel:
         source = self._read_source()
         schedule_idx = source.find("'subscription_schedule.completed'")
         assert schedule_idx != -1, "subscription_schedule handler not found"
-        canceled_idx = source.find("elif schedule_obj.get('status') == 'canceled'", schedule_idx)
-        assert canceled_idx != -1, "subscription_schedule canceled branch not found"
-        block = source[schedule_idx:canceled_idx]
+        next_event_idx = source.find("'invoice.payment_failed'", schedule_idx)
+        assert next_event_idx != -1, "next webhook handler after subscription_schedule not found"
+        block = source[schedule_idx:next_event_idx]
         self._assert_clear_fair_use_called(block)

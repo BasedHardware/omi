@@ -2314,6 +2314,7 @@
             "required": false,
             "schema": {
               "default": 0,
+              "maximum": 10000,
               "minimum": 0,
               "title": "Offset",
               "type": "integer"
@@ -2387,15 +2388,15 @@
             }
           },
           {
-            "description": "Maximum number of transcript segments to include per conversation. Use -1 for no limit.",
+            "description": "Maximum number of transcript segments to include per conversation.",
             "in": "query",
             "name": "max_transcript_segments",
             "required": false,
             "schema": {
               "default": 100,
-              "description": "Maximum number of transcript segments to include per conversation. Use -1 for no limit.",
+              "description": "Maximum number of transcript segments to include per conversation.",
               "maximum": 1000,
-              "minimum": -1,
+              "minimum": 0,
               "title": "Max Transcript Segments",
               "type": "integer"
             }
@@ -2501,6 +2502,7 @@
             "required": false,
             "schema": {
               "default": 0,
+              "maximum": 10000,
               "minimum": 0,
               "title": "Offset",
               "type": "integer"
@@ -2678,15 +2680,15 @@
             }
           },
           {
-            "description": "Maximum number of transcript segments to include per conversation. Use -1 for no limit.",
+            "description": "Maximum number of transcript segments to include per conversation.",
             "in": "query",
             "name": "max_transcript_segments",
             "required": false,
             "schema": {
               "default": 100,
-              "description": "Maximum number of transcript segments to include per conversation. Use -1 for no limit.",
+              "description": "Maximum number of transcript segments to include per conversation.",
               "maximum": 1000,
-              "minimum": -1,
+              "minimum": 0,
               "title": "Max Transcript Segments",
               "type": "integer"
             }
@@ -2799,6 +2801,7 @@
             "required": false,
             "schema": {
               "default": 0,
+              "maximum": 10000,
               "minimum": 0,
               "title": "Offset",
               "type": "integer"

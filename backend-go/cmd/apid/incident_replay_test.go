@@ -236,6 +236,66 @@ func TestMissingRetryFences(t *testing.T) {
 	}
 }
 
+// An interrupted retry leaves its copy staged at a generation that no row names.
+func TestMissingRetryReusesInterruptedStage(t *testing.T) {
+	for _, name := range []string{"reused", "late_refusal", "aging", "aging_held", "corrupt", "old_generation"} {
+		t.Run(name, func(t *testing.T) {
+			f, item, handle := missingUpload(t, "pcm")
+			gate := func(open bool) {
+				f.put(t, "rollout_cohorts/phone-upload-retry", map[string]any{"schema_version": 1, "environment": "prod", "open": open, "percent": 100, "chunks_per_minute": 8})
+			}
+			stop := func() { gate(false) }
+			f.objects.beforeChunk, f.objects.failDelete = stop, true
+			if r := f.post(t, item, ""); r.Code != 503 || len(f.objects.staged) != 1 {
+				t.Fatalf("interrupted retry: %d %s, %d staged", r.Code, r.Body, len(f.objects.staged))
+			}
+			f.objects.beforeChunk, f.objects.failDelete = nil, false
+			gate(true)
+
+			state, generation := "failed", int64(5)
+			switch name {
+			case "reused":
+				state, generation = "pending", 7
+			case "aging":
+				f.objects.stagedAt = time.Now().Add(-6 * 24 * time.Hour)
+			case "aging_held":
+				f.objects.stagedAt, f.objects.held = time.Now().Add(-6*24*time.Hour), true
+				state, generation = "pending", 7
+			case "late_refusal":
+				f.objects.beforeChunk = stop
+			case "corrupt":
+				for k := range f.objects.staged {
+					f.objects.staged[k] = []byte("invalid")
+				}
+			case "old_generation":
+				generation = 7
+				if _, err := f.b.audioPool.Exec(t.Context(), "UPDATE session_chunks SET object_generation=7"); err != nil {
+					t.Fatal(err)
+				}
+			}
+			r := f.post(t, item, "")
+			if state == "pending" {
+				if got := jobOf(t, r, "queued"); got != handle {
+					t.Fatalf("job %s, want %s", got, handle)
+				}
+			} else if r.Code != 503 {
+				t.Fatalf("refused retry: %d %s", r.Code, r.Body)
+			}
+			var gotState string
+			var gotGeneration int64
+			if err := f.b.audioPool.QueryRow(t.Context(), "SELECT state,object_generation FROM session_chunks").Scan(&gotState, &gotGeneration); err != nil {
+				t.Fatal(err)
+			}
+			if gotState != state || gotGeneration != generation {
+				t.Fatalf("chunk %s at %d, want %s at %d", gotState, gotGeneration, state, generation)
+			}
+			if f.objects.attempts != 2 || len(f.objects.staged) != 1 {
+				t.Fatalf("%d attempts, %d staged, want the earlier copy kept", f.objects.attempts, len(f.objects.staged))
+			}
+		})
+	}
+}
+
 func TestMissingRetryLimits(t *testing.T) {
 	now := time.Unix(1800000100, 0)
 	clock := func() time.Time { return now }
