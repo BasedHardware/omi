@@ -33,9 +33,8 @@ when either is absent or invalid. Changing either setting requires the normal
 Parakeet Helm rollout; it is not a live runtime switch. Keep the HPA target
 strictly below the hard capacity so scaling starts before rejection.
 
-**Dashboard:** Grafana → Parakeet ASR Monitoring → **Streaming capacity per
-ready replica**. Compare it with **HPA Replicas (Ready / Total / Desired)**,
-GPU utilization, queue duration, request latency, and request errors.
+**Dashboard:** the Parakeet board was removed while the service has no replicas; run the PromQL
+below in Grafana Explore. GPU use is on Grafana → GPU Capacity & Health.
 
 **PromQL:**
 

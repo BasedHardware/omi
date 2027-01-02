@@ -77,7 +77,7 @@
     "for": "10m",
     "keep_firing_for": "0s",
     "annotations": {
-      "dashboard_url": "https://monitor.omi.me/d/07e4c65f-ae79-414d-bf05-99468267d199",
+      "dashboard_url": "https://monitor.omi.me/d/42c46538-7de5-4bd5-a948-9713131330c0",
       "summary": "A GPU has used more than 90% of its framebuffer memory for 10 minutes.",
       "user_impact": "No user impact yet; the next allocation spike on this GPU may OOM and fail transcription requests.",
       "scope": "One GPU on one GKE node (DCGM exporter, grouped by Hostname and gpu).",

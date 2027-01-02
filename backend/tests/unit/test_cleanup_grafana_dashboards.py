@@ -2,6 +2,7 @@
 
 import copy
 import json
+import re
 from pathlib import Path
 
 import pytest
@@ -28,6 +29,7 @@ class FakeGrafana:
         self.folders = []
         self.alerts = {}
         self.writes = []
+        self.unlisted = {}
 
     def rules(self):
         return self.alerts
@@ -39,9 +41,13 @@ class FakeGrafana:
                 return {'id': self.org}
             if path.startswith('/api/search?'):
                 page = int(path.split('page=')[1])
-                return [{'uid': key} for key in list(self.boards)[(page - 1) * 15 : page * 15]]
+                listed = [key for key in self.boards if key not in self.unlisted]
+                return [{'uid': key} for key in listed[(page - 1) * 15 : page * 15]]
             if path.startswith('/api/folders?'):
                 return self.folders
+            status = self.unlisted.get(uid, 200) if uid in self.boards else 404
+            if status != 200:
+                raise ValueError(f'Grafana GET {path}: HTTP {status}')
             return copy.deepcopy(self.boards[uid])
         self.writes.append((method, path))
         if method == 'DELETE':
@@ -60,7 +66,7 @@ class FakeGrafana:
 SHA = 'a' * 40
 
 
-@pytest.mark.parametrize('reason', ['org', 'title', 'provisioned', 'dashboard', 'alert', 'missing'])
+@pytest.mark.parametrize('reason', ['org', 'title', 'provisioned', 'dashboard', 'alert', 'missing', 'hidden'])
 def test_preflight_refuses_before_writing(cleanup, tmp_path, reason):
     api = FakeGrafana(cleanup)
     target = next(iter(cleanup.DELETE))
@@ -75,6 +81,8 @@ def test_preflight_refuses_before_writing(cleanup, tmp_path, reason):
         other['dashboard']['links'] = [{'url': '/d/' + target}]
     elif reason == 'alert':
         api.alerts['a'] = {'annotations': {'__dashboardUid__': target}}
+    elif reason == 'hidden':
+        api.unlisted[target] = 403
     else:
         del api.boards['omi-core-features']
     with pytest.raises(ValueError):
@@ -95,7 +103,7 @@ def test_plan_apply_rerun_restore(cleanup, tmp_path, capsys):
         assert json.load(stream)['boards'] == before
     assert not api.writes
     cleanup.run(api, 'apply', backup, SHA, '1', commit=True)
-    assert before.keys() - api.boards.keys() == {'fedizdcosu1oga', 'your_custom_uid_X0dfg'}
+    assert before.keys() - api.boards.keys() == cleanup.DELETE.keys()
     assert {uid: entry['meta']['folderUid'] for uid, entry in api.boards.items()} == cleanup.DESTINATIONS
     api.writes.clear()
     for commit in (False, True):
@@ -121,3 +129,63 @@ def test_change_after_upload_aborts(cleanup, tmp_path):
     with pytest.raises(ValueError, match='changed after backup'):
         cleanup.run(api, 'apply', backup, SHA, '1', commit=True)
     assert not api.writes
+
+
+ZOMBIE = '8709ff88-b089-4e34-9ddb-999a11440fdb'
+
+
+def test_board_missing_from_search_is_still_deleted(cleanup, tmp_path, capsys):
+    """Search omits boards without a role grant, which left the old Pusher board live after a clean plan."""
+    api = FakeGrafana(cleanup)
+    api.unlisted[ZOMBIE] = 200
+    cleanup.run(api, 'plan', tmp_path / 'plan', SHA, '1')
+    line = next(line for line in capsys.readouterr().out.splitlines() if ZOMBIE in line)
+    assert line.startswith('DELETE') and '(absent)' not in line
+    for commit in (False, True):
+        cleanup.run(api, 'apply', tmp_path / 'apply', SHA, '1', commit=commit)
+    assert ZOMBIE not in api.boards
+    assert ZOMBIE in json.loads((tmp_path / 'apply').read_text())['boards']
+
+
+def test_unreadable_board_is_reported_and_never_called_absent(cleanup, tmp_path, capsys):
+    api = FakeGrafana(cleanup)
+    api.unlisted[ZOMBIE] = 403
+    with pytest.raises(ValueError, match=f'{ZOMBIE}: cannot prove .* HTTP 403'):
+        cleanup.run(api, 'plan', tmp_path / 'plan', SHA, '1')
+    assert '(absent)' not in capsys.readouterr().out
+
+
+def test_restore_accepts_a_backup_made_before_the_delete_list_grew(cleanup, tmp_path):
+    """The first cleanup moved these boards to the incident folder; its backup stays restorable for 15 days."""
+    api = FakeGrafana(cleanup)
+    first_deletes = ('fedizdcosu1oga', 'your_custom_uid_X0dfg')
+    never_managed = (ZOMBIE, '57c2a5ea-c310-4401-ac72-54dbc6da4c7e')
+    before = {uid: copy.deepcopy(entry) for uid, entry in api.boards.items() if uid not in never_managed}
+    backup = tmp_path / 'first'
+    backup.write_text(json.dumps({'operation': 'apply', 'sha': SHA, 'run_id': '1', 'boards': before}))
+    for uid in first_deletes:
+        del api.boards[uid]
+    for uid, entry in api.boards.items():
+        if uid not in never_managed:
+            entry['meta']['folderUid'] = '' if uid in cleanup.GENERAL else cleanup.INCIDENT
+    for commit in (False, True):
+        cleanup.run(api, 'restore', tmp_path / 'restore', SHA, '2', source=(backup, SHA, '1'), commit=commit)
+    for uid, entry in before.items():
+        assert api.boards[uid]['meta'] == entry['meta'], uid
+
+
+REPO = Path(__file__).resolve().parents[3]
+
+
+def test_git_and_the_workflow_cannot_bring_a_deleted_board_back(cleanup):
+    sources = {}
+    for path in (REPO / 'backend/charts/monitoring/dashboards').rglob('*.json'):
+        sources[json.loads(path.read_text())['uid']] = path.name
+    assert not sources.keys() & cleanup.DELETE.keys()
+    assert not cleanup.DELETE.keys() & cleanup.DESTINATIONS.keys()
+
+    workflow = (REPO / '.github/workflows/grafana_dashboard_provisioning.yml').read_text()
+    dispatch = re.search(r"DASHBOARD_ALLOWLIST: .*?'prod' && '([^']+)'", workflow).group(1).split(',')
+    push = re.search(r"--allowlist '([^']+)'", workflow).group(1).split(',')
+    assert dispatch == push and len(push) == len(set(push))
+    assert set(push) <= set(sources.values())
