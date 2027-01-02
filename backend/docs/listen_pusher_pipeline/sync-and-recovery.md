@@ -821,6 +821,12 @@ A short encoded recording is never discarded for its byte size; decoded silence
 still goes through VAD. Empty admission creates no job, transcript, conversation
 or raw-audio archive.
 
+If admission cannot read a Step 0 or in-bucket owner's pin, the POST returns
+503 `sync_batch_unavailable` with `Retry-After: 30` and sets the `go_pin_unavailable` telemetry marker.
+It never assumes Python ownership. Outside both groups the Python ownership
+fence still applies. The app defers the account's uploads for 30 seconds on
+this unscoped response and retains the audio locally for retry.
+
 A manifest-capable client opts in with `X-Omi-Wal-Retry: 1` on the multipart
 POST. An eligible 503 can return a two-minute handle in that header. On an exact
 retry the capture-manifest POST accepts the handle and can return

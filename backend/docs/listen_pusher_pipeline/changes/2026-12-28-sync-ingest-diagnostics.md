@@ -6,9 +6,14 @@ revision. For failures inside `run_blocking`, `elapsed_ms` includes executor que
 time and the callable. Other failures use elapsed time since custody intake began.
 Neither measure isolates Firestore server latency.
 
-This log change ships without a flag. Upload responses, retry policy and the
-[sync contract](../sync-and-recovery.md) stay unchanged. The owner pin timeout
-test in `tests/unit/test_mobile_standard_batch.py` checks the log and HTTP 500.
+The original diagnostics shipped without a flag and preserved HTTP 500.
+The [SCA-11412 follow-up](2027-01-02-sync-owner-pin-retry.md) changes
+[sync admission](../sync-and-recovery.md#sync-admission-no-audio-clips-and-bounded-refusals)
+for an unreadable Step 0 or in-bucket owner pin to HTTP 503
+`sync_batch_unavailable` with `Retry-After: 30` and marker `go_pin_unavailable`,
+matching `record_upload_pin`. The app defers this unscoped retry for 30 seconds
+and counts the former 500 as a server failure (`sync_upload_gate.dart:620`).
+The routing fence and local audio retention are unchanged.
 
 ## SCA-11410 burst investigation
 
@@ -20,6 +25,6 @@ Traffic, CPU utilization and transaction aborts rose inconsistently, and no
 scheduled job explained all three bursts.
 
 The two-second `owner_pin` read is the leading candidate. Historical logs
-cannot tie individual failures to that read. This PR adds diagnostics only
-and does not fix the bursts. Omi Control Hermes owns SCA-11412 to confirm the
+cannot tie individual failures to that read. The diagnostics alone do not
+fix the bursts. Omi Control Hermes owns SCA-11412 to confirm the
 failing operation after rollout, identify the trigger and address it.
