@@ -305,8 +305,9 @@ def test_environment_values_render_worker_identity_and_gpu_pool(
                 assert 'BATCH_PIPELINE_MERGE_STALE_HEAD_UID_ALLOWLIST' not in worker_env
                 assert 'BATCH_PIPELINE_PACKING_SAMPLE_RATE' not in worker_env
                 assert worker_env['BUCKET_AUDIO_DERIVED'] == 'omi-audio-derived-uc1'
+                # SCA-12002: the disclosure memo shadow is API-only; the worker chart does not set it.
                 assert json.loads(worker_env['FIRESTORE_READ_LEVERS']) == dict(
-                    integration_levers,
+                    {key: value for key, value in integration_levers.items() if key != 'disclosure_memo_shadow'},
                     usage_month_cache=0,
                     usage_month_total=0,
                     bpp_decision_cache=0,
@@ -1425,8 +1426,9 @@ def test_prod_worker_levers_match_backend_integration_with_worker_overrides():
     manifest = json.loads((CHART.parents[1] / 'deploy/firestore_read_levers_manifest.json').read_text())
     worker = manifest['surfaces']['chart/prod/batch-pipeline-worker']
     integration = manifest['surfaces']['runtime/prod/cloud_run/services/backend-integration']
+    # SCA-12002: the disclosure memo shadow is API-only; the worker keeps the default of 0.
     assert worker['explicit'] == dict(
-        integration['explicit'],
+        {key: value for key, value in integration['explicit'].items() if key != 'disclosure_memo_shadow'},
         usage_month_cache=0,
         usage_month_total=0,
         bpp_decision_cache=0,
@@ -1440,6 +1442,7 @@ def test_prod_worker_levers_match_backend_integration_with_worker_overrides():
         bpp_decision_cache=0,
         privacy_checks_shadow=0,
         bpp_owner_memo_enforce=0,
+        disclosure_memo_shadow=0,
     )
     assert 'inheritance' not in worker
 
