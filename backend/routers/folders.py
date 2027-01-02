@@ -1,6 +1,7 @@
 from utils.conversations.retry_unreadable import retry_if_unreadable
 from utils.conversations.layer import read_live_product, read_product as read_product_conversation
 import logging
+from datetime import datetime, timezone
 
 from utils.observability import transcript_omissions
 from utils.conversations import history_gate, search_disclosure, transcribing_hold
@@ -90,15 +91,28 @@ def update_folder(folder_id: str, request: UpdateFolderRequest, uid: str = Depen
         if update_data.get(field) is None and field in update_data:
             update_data.pop(field)
 
-    if update_data:
-        success = folders_db.update_folder(uid, folder_id, FolderUpdate(**update_data))
-        if success is None:
-            raise HTTPException(status_code=404, detail="Folder not found")
-
-    fresh_folder = folders_db.get_folder(uid, folder_id)
-    if not fresh_folder:
+    folder = folders_db.get_folder(uid, folder_id)
+    if not folder:
         raise HTTPException(status_code=404, detail="Folder not found")
-    return fresh_folder.model_dump(exclude_unset=True)
+
+    # Check the folder as the update would leave it, before writing: one that stays malformed cannot
+    # be returned, and one the update repairs must go through. A write always stamps updated_at.
+    candidate = {**folder.model_dump(exclude_unset=True), **update_data}
+    if update_data:
+        candidate['updated_at'] = datetime.now(timezone.utc)
+    try:
+        Folder.model_validate(candidate)
+    except ValidationError as e:
+        invalid_fields = [err['loc'][0] for err in e.errors() if err.get('loc')]
+        logger.warning(f"Malformed folder doc {folder_id} for uid {uid}: missing/invalid fields {invalid_fields}")
+        raise HTTPException(status_code=404, detail="Folder not found")
+    if not update_data:
+        return candidate
+
+    updated = folders_db.update_folder(uid, folder_id, FolderUpdate(**update_data))
+    if updated is None:
+        raise HTTPException(status_code=404, detail="Folder not found")
+    return {**updated.model_dump(exclude_unset=True), **update_data}
 
 
 @router.delete('/v1/folders/{folder_id}', status_code=204, tags=['folders'])

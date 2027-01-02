@@ -7,6 +7,7 @@ routers/folders.py has a heavy import graph, so we import it under a stub finder
 
 from database.ports.folders import FolderEntity, FolderUpdate
 
+from datetime import datetime, timezone
 import importlib.abc
 import importlib.machinery
 import importlib.util
@@ -141,7 +142,10 @@ def test_update_folder_router_strips_explicit_null_non_nullable_fields():
         'color': '#3B82F6',
         'icon': '💼',
         'order': 1,
+        'created_at': datetime(2026, 1, 1, tzinfo=timezone.utc),
+        'updated_at': datetime(2026, 1, 1, tzinfo=timezone.utc),
     }
+    folder = FolderEntity.model_construct(**existing)
     req = folders_mod.UpdateFolderRequest(
         name='Updated Work',
         description=None,
@@ -149,9 +153,9 @@ def test_update_folder_router_strips_explicit_null_non_nullable_fields():
         icon=None,
         order=None,
     )
-    with patch.object(
-        folders_mod.folders_db, 'get_folder', return_value=FolderEntity.model_construct(**existing)
-    ), patch.object(folders_mod.folders_db, 'update_folder') as mock_update:
+    with patch.object(folders_mod.folders_db, 'get_folder', return_value=folder), patch.object(
+        folders_mod.folders_db, 'update_folder', return_value=folder
+    ) as mock_update:
         folders_mod.update_folder(folder_id='f1', request=req, uid='u1')
 
     mock_update.assert_called_once_with('u1', 'f1', FolderUpdate(name='Updated Work', description=None))
