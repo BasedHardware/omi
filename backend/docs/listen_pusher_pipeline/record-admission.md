@@ -174,7 +174,7 @@ A mobile client that renders its own on-device streaming preview opens
 (`resolve_batch_policy(uid).batch_enabled`: batch allowlist or batch percent),
 private cloud sync is on, and the session is not custom STT, multi-channel,
 onboarding, an older build needing first-run live words, a phone call, or an
-owner with an audio-bytes webhook or audio-bytes app enabled. The decision is pinned for the session and counted
+owner with an audio-bytes webhook (including interval `0`) or audio-bytes app enabled. The decision is pinned for the session and counted
 in `omi_listen_local_preview_sessions_total{outcome,client_platform}`.
 
 An admitted session sends `local_preview: true` with `mobile_standard_batch: true`

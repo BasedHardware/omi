@@ -1211,9 +1211,9 @@ class ListenSessionRuntime:
         if not PUSHER_ENABLED:
             return
         audio_bytes_enabled = (
-            bool(await self.persistence.call(get_audio_bytes_webhook_seconds, self.request.uid))
+            self.private_cloud_sync_enabled
+            or bool(await self.persistence.call(get_audio_bytes_webhook_seconds, self.request.uid))
             or await self.persistence.call(is_audio_bytes_app_enabled, self.request.uid)
-            or self.private_cloud_sync_enabled
         )
         session = ListenPusherSession(
             ListenPusherSessionConfig(
