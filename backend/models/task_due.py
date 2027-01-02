@@ -1,6 +1,6 @@
 """Task due precision shared by extraction, Candidates and task readers."""
 
-from datetime import date as Date
+from datetime import date as Date, datetime, time, timedelta, timezone
 from typing import Literal, Optional
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -37,6 +37,20 @@ class TaskDue(BaseModel):
             except (ValueError, ZoneInfoNotFoundError) as error:
                 raise ValueError('invalid IANA timezone') from error
         return self
+
+
+def task_day_bounds(due: TaskDue | dict | None) -> tuple[datetime, datetime] | None:
+    """UTC bounds of a local calendar day, including short and long DST days."""
+    if not due:
+        return None
+    try:
+        value = TaskDue.model_validate(due)
+        if value.kind != 'date' or not value.date or not value.timezone:
+            return None
+        start = datetime.combine(Date.fromisoformat(value.date), time.min, ZoneInfo(value.timezone))
+        return start.astimezone(timezone.utc), (start + timedelta(days=1)).astimezone(timezone.utc)
+    except (ValueError, OverflowError):
+        return None  # A malformed legacy due must not break the whole list.
 
 
 class ReminderIntent(BaseModel):

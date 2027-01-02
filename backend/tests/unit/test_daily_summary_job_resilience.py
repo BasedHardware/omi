@@ -197,7 +197,7 @@ def _loaded_job() -> Iterator[Tuple[ModuleType, ModuleType, FakeRedis, RecordedF
         'utils.notifications': _module(
             'utils.notifications',
             send_bulk_notification=no_async_work,
-            send_notification_result=lambda *_a, **_k: 1,
+            send_notification_detailed=lambda *_a, **_k: (["tok1"], [], []),
         ),
         'utils.observability.fallback': _module('utils.observability.fallback', record_fallback=fallbacks),
         'utils.webhooks': _module('utils.webhooks', day_summary_webhook=no_async_work),
@@ -781,7 +781,7 @@ def _loaded_send_path(
         'utils.notifications': _module(
             'utils.notifications',
             send_bulk_notification=no_async_work,
-            send_notification_result=lambda *args, **kwargs: sends.append((args, kwargs)) or 1,
+            send_notification_detailed=lambda *args, **kwargs: sends.append((args, kwargs)) or (["tok1"], [], []),
         ),
         'utils.observability.fallback': _module('utils.observability.fallback', record_fallback=RecordedFallbacks()),
         'utils.webhooks': _module('utils.webhooks', day_summary_webhook=no_async_work),

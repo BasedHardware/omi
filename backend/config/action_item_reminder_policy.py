@@ -3,6 +3,14 @@
 from typing import Any, Optional
 
 from models.action_item import TaskStatus
+from models.task_due import task_day_bounds
+
+
+def effective_due_at(due_at, due):
+    if due_at is not None:
+        return due_at
+    bounds = task_day_bounds(due)
+    return bounds[0] if bounds else None
 
 
 def action_item_reminder_lifecycle_allows_delivery(
@@ -17,8 +25,8 @@ def action_item_reminder_lifecycle_allows_delivery(
 
 
 def should_schedule_action_item_reminder(
-    *, completed: bool, due_at: Any, status: Optional[str] = None, deleted: bool = False
+    *, completed: bool, due_at: Any, due: Any = None, status: Optional[str] = None, deleted: bool = False
 ) -> bool:
-    return bool(due_at) and action_item_reminder_lifecycle_allows_delivery(
+    return bool(effective_due_at(due_at, due)) and action_item_reminder_lifecycle_allows_delivery(
         completed=completed, status=status, deleted=deleted
     )

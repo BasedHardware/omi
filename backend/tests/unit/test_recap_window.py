@@ -45,9 +45,9 @@ def rw(store):
     conversations.get_conversations = index
     conversations.get_conversations_by_id = by_id
     summaries = ModuleType('database.daily_summaries')
-    summaries.get_daily_summaries = lambda uid, limit, start_date: [
+    summaries.get_daily_summaries = lambda uid, limit, start_date, offset=0: [
         r for r in sorted(store.recaps, key=lambda r: r['date'], reverse=True) if r['date'] >= start_date
-    ][:limit]
+    ][offset : offset + limit]
     cards = ModuleType('utils.conversations.recap_cards')
     cards.app_cards, cards.whole_ids = lambda _uid, rows: rows, None
     fakes = {
@@ -230,3 +230,12 @@ def test_full_read_continues_past_short_page_when_cursor_page_has_more(rw, caplo
     assert rw.read_full_started_between('u', DAY_START, NOW) == first_page + second_page
     assert seen_offsets == [0, 66]
     assert caplog.text.count('recap_window_page_full') == 1
+
+
+def test_lookback_includes_coverage_on_second_page(rw, store):
+    store.conversations = [_row('already-covered', 3)]
+    store.recaps = [{'date': '2026-12-02', 'coverage_basis': rw.COVERAGE_BASIS} for _ in range(10)]
+    store.recaps.append(
+        {'date': '2026-12-01', 'coverage_basis': rw.COVERAGE_BASIS, 'conversation_refs': [{'id': 'already-covered'}]}
+    )
+    assert rw.uncovered_inputs('u', '2026-12-03', DAY_START, NOW)[1] == []

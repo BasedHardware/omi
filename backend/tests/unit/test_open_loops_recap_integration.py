@@ -35,13 +35,8 @@ def _stubbed_recap_inputs(monkeypatch):
 
 UID = 'u1'
 
-# The recap's reference instant, pinned. _display_date_for_now applies a noon
-# split: before 12:00 in the user's zone the worker summarizes *yesterday*, so a
-# real-clock `today` in the fixture disagrees with the worker's day for half of
-# every UTC day — the stubbed by-date read then returns a pre-generated summary,
-# generation is skipped as a duplicate and the webhook never fires. 18:00 UTC
-# keeps the worker's display date on this pin's own calendar day.
-_AT = datetime(2026, 10, 25, 18, 0, tzinfo=timezone.utc)
+# Pin the evening cohort so the current recap and the fixture share a calendar day.
+_AT = datetime(2026, 10, 25, 22, 0, tzinfo=timezone.utc)
 
 
 async def _dispatch(pass_requests):
@@ -103,7 +98,7 @@ def recap_env(monkeypatch):
         lambda *a, **k: {'id': 's1', 'day_emoji': '📅', 'headline': 'Vendor day', 'overview': 'Pricing sync.'},
     )
     monkeypatch.setattr(notif.notification_db, 'get_all_tokens', lambda *a, **k: ['token-1'])
-    monkeypatch.setattr(notif, 'send_notification_result', lambda *a, **k: 1)
+    monkeypatch.setattr(notif, 'send_notification_detailed', lambda *a, **k: (["tok1"], [], []))
     monkeypatch.setattr(notif, 'memory_review_card_block', lambda *a, **k: None)
 
     webhook_calls = []

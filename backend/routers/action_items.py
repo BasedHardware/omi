@@ -11,6 +11,7 @@ from typing import Annotated, Optional, List
 from datetime import datetime, timezone
 
 import database.action_items as action_items_db
+from config.action_item_reminder_policy import effective_due_at
 from utils.conversations import search_disclosure
 from utils.conversations.retry_unreadable import retry_if_unreadable
 from utils.action_item_visibility import (
@@ -249,6 +250,7 @@ def batch_update_action_items(request: BatchUpdateActionItemsRequest, uid: str =
 
 
 class SyncBatchItem(BaseModel):
+    base_updated_at: Optional[datetime] = None
     id: str
     description: Optional[str] = None
     completed: Optional[bool] = None
@@ -302,6 +304,7 @@ def sync_batch_update(request: SyncBatchRequest, uid: str = Depends(auth.get_cur
     # Pre-fetch items to skip locked ones and filter deleted or nonexistent tombstones
     locked_ids = set()
     skipped_ids = set()
+    stale_ids = set()
     for item in request.items:
         existing = action_items_db.get_action_item(uid, item.id)
         if not existing or existing.get('deleted', False):
@@ -309,10 +312,12 @@ def sync_batch_update(request: SyncBatchRequest, uid: str = Depends(auth.get_cur
             continue
         if existing.get('is_locked', False):
             locked_ids.add(item.id)
+        elif item.base_updated_at is not None and item.base_updated_at != existing.get('updated_at'):
+            stale_ids.add(item.id)
 
     updates = []
     for item in request.items:
-        if item.id in locked_ids or item.id in skipped_ids:
+        if item.id in locked_ids or item.id in skipped_ids or item.id in stale_ids:
             continue
         update_data = {}
         if item.description is not None:
@@ -332,9 +337,13 @@ def sync_batch_update(request: SyncBatchRequest, uid: str = Depends(auth.get_cur
         if item.apple_reminder_id is not None:
             update_data['apple_reminder_id'] = item.apple_reminder_id
         if update_data:
-            updates.append({'id': item.id, 'data': update_data})
+            entry = {'id': item.id, 'data': update_data}
+            if item.base_updated_at is not None:
+                entry['base_updated_at'] = item.base_updated_at
+            updates.append(entry)
 
     result = action_items_db.batch_sync_update_action_items(uid, updates)
+    result.noop_ids.extend(sorted(stale_ids))
     for sid in sorted(skipped_ids):
         if sid not in result.missing_ids:
             result.missing_ids.append(sid)
@@ -392,7 +401,7 @@ def sync_batch_update(request: SyncBatchRequest, uid: str = Depends(auth.get_cur
             action_item_id=update['id'],
             description=stored.get('description', ''),
             completed=bool(stored.get('completed')),
-            due_at=stored.get('due_at'),
+            due_at=effective_due_at(stored.get('due_at'), stored.get('due')),
             status=stored.get('status'),
             deleted=bool(stored.get('deleted')) or no_source,
         )
@@ -451,12 +460,12 @@ def create_action_item(
 
     # A keyed retry can return a task edited or completed since the original POST.
     # Project its saved state, never re-arm reminders or export the stale request.
-    if response.due_at and not response.completed:
+    if (due_at := effective_due_at(response.due_at, response.due)) and not response.completed:
         _schedule_action_item_reminder(
             uid,
             action_item_id,
             response.description,
-            response.due_at,
+            due_at,
             completed=response.completed,
             status=response.status,
             deleted=bool(action_item.get('deleted')),
@@ -895,7 +904,7 @@ def update_action_item(
             action_item_id=action_item_id,
             description=updated_item.get('description', ''),
             completed=bool(updated_item.get('completed')),
-            due_at=updated_item.get('due_at'),
+            due_at=effective_due_at(updated_item.get('due_at'), updated_item.get('due')),
             status=updated_item.get('status'),
             deleted=bool(updated_item.get('deleted')),
         )
@@ -932,7 +941,7 @@ def toggle_action_item_completion(
         action_item_id=action_item_id,
         description=updated_item.get('description', ''),
         completed=bool(updated_item.get('completed')),
-        due_at=updated_item.get('due_at'),
+        due_at=effective_due_at(updated_item.get('due_at'), updated_item.get('due')),
         status=updated_item.get('status'),
         deleted=bool(updated_item.get('deleted')),
     )
@@ -1095,12 +1104,12 @@ def create_action_items_batch(
             created_items.append(response)
 
             # Send FCM data message if action item has a due date
-            if response.due_at is not None:
+            if (due_at := effective_due_at(response.due_at, response.due)) is not None:
                 _schedule_action_item_reminder(
                     uid,
                     item_id,
                     response.description,
-                    response.due_at,
+                    due_at,
                     completed=response.completed,
                     status=response.status,
                     deleted=bool(item.get('deleted')),
@@ -1213,6 +1222,7 @@ def accept_shared_action_items(request: AcceptSharedTasksRequest, uid: str = Dep
                 'description': original.get('description', ''),
                 'completed': False,
                 'due_at': original.get('due_at'),
+                'due': original.get('due'),
                 'shared_from': {
                     'token': request.token,
                     'sender_uid': sender_uid,
@@ -1236,7 +1246,7 @@ def accept_shared_action_items(request: AcceptSharedTasksRequest, uid: str = Dep
     # Derived delivery must not interrupt persistence of the remaining shared tasks.
     for new_id, new_item in zip(created_ids, items_to_create):
         upsert_action_item_vector(uid, new_id, new_item['description'])
-        if isinstance(new_item['due_at'], datetime):
-            _schedule_action_item_reminder(uid, new_id, new_item['description'], new_item['due_at'])
+        if isinstance(due_at := effective_due_at(new_item['due_at'], new_item['due']), datetime):
+            _schedule_action_item_reminder(uid, new_id, new_item['description'], due_at)
 
     return {"created": created_ids, "count": len(created_ids)}

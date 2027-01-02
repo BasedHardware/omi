@@ -153,3 +153,16 @@ def test_reconcile_fields_are_exactly_what_a_reminder_is_armed_from(reminder_tra
 )
 def test_only_writes_to_armed_fields_reconcile_the_reminder(update_data, expected):
     assert action_item_write_affects_reminder(update_data) is expected
+
+
+def test_date_due_arms_at_local_midnight_across_dst():
+    from config.action_item_reminder_policy import effective_due_at
+    from models.task_due import task_day_bounds
+    from datetime import datetime, timezone, timedelta
+
+    due = {'kind': 'date', 'date': '2026-03-08', 'timezone': 'America/New_York'}
+    start = datetime(2026, 3, 8, 5, tzinfo=timezone.utc)
+    assert task_day_bounds(due) == (start, start + timedelta(hours=23))
+    assert effective_due_at(None, due) == start
+    assert should_schedule_action_item_reminder(completed=False, due_at=None, due=due)
+    assert not should_schedule_action_item_reminder(completed=True, due_at=None, due=due)

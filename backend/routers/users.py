@@ -2042,7 +2042,7 @@ def test_daily_summary(
                 now_in_user_tz = datetime.now(user_tz)
 
                 # Determine which calendar day to summarize
-                if now_in_user_tz.hour < 12:
+                if now_in_user_tz.hour < 22:
                     display_date = now_in_user_tz.date() - timedelta(days=1)
                 else:
                     display_date = now_in_user_tz.date()
@@ -2065,7 +2065,7 @@ def test_daily_summary(
             end_date_utc = datetime.combine(target_date, time.max).replace(tzinfo=pytz.utc)
         else:
             # Use UTC day boundaries
-            if now_utc.hour < 12:
+            if now_utc.hour < 22:
                 display_date = now_utc.date() - timedelta(days=1)
             else:
                 display_date = now_utc.date()

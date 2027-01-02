@@ -912,8 +912,23 @@ class StrictFirestoreIdQuery:
         self._limit: int | None = None
         self._any: Or | None = None
 
+    _after_id: str | None = None
+
+    def order_by(self, field):
+        if self._path[-1] != 'daily_summaries' or field != '__name__':
+            raise UnsupportedFirestoreOperationError('unsupported order')
+        return self._copy()
+
+    def start_after(self, snapshot):
+        if self._path[-1] != 'daily_summaries':
+            raise UnsupportedFirestoreOperationError('unsupported cursor')
+        result = self._copy()
+        result._after_id = snapshot.reference.id
+        return result
+
     def _copy(self) -> StrictFirestoreIdQuery:
         result = StrictFirestoreIdQuery(self._database, self._path)
+        result._after_id = self._after_id
         result._any = self._any
         result._filters = self._filters
         result._projection = self._projection
@@ -986,7 +1001,9 @@ class StrictFirestoreIdQuery:
             and self._any is None
         )
         whole = (
-            transaction is not None and (self._path[-1] == 'action_items' or recap_lookup) and self._projection is None
+            transaction is not None
+            and (self._path[-1] in ('action_items', 'action_item_deletions') or recap_lookup)
+            and self._projection is None
         )
         if not (self._filters or self._any) or (self._projection is None and not whole) or self._limit is None:
             raise UnsupportedFirestoreOperationError(f'StrictFirestore supports only {_SUPPORTED_OPERATIONS}')
@@ -1000,6 +1017,7 @@ class StrictFirestoreIdQuery:
         for path, value in sorted(self._database.rows.items()):
             if (
                 path[:-1] == self._path
+                and (self._after_id is None or path[-1] > self._after_id)
                 and self._matches_any(value)
                 and all(
                     field in value and (value[field] == expected if op == '==' else value[field] in expected)
