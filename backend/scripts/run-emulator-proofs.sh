@@ -369,8 +369,7 @@ run_proof "task rewrite (a person's changes, two workers, a stop at each commit)
 run_proof "unreadable transcript (terminal park, ciphertext custody, operation budget)" \
   "$PYTHON" -m pytest -q -p no:cacheprovider \
   tests/integration/test_enrichment_unreadable_transcript_firestore.py
-# Two accounts in one database, one with lean_builder_pass, outline_context_on_demand and
-# tombstone_check_written_rows on: the same documents and model prompts after every step, for fewer requests.
+# Compare lean_builder_pass and outline_context_on_demand with the baseline, including deletion refusal.
 run_proof "v3 builder pass with fewer requests against the baseline (a day, a backlog, parked and busy, deletes)" \
   "$PYTHON" -m pytest -q -p no:cacheprovider tests/integration/test_conversations_v3_fewer_requests_firestore.py
 run_proof "v3 reconcile write elision (unchanged pass, Home receipts, kill switch)" \

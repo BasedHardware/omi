@@ -7,7 +7,7 @@ from unittest.mock import Mock
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from google.api_core.exceptions import DeadlineExceeded
+from google.api_core.exceptions import DeadlineExceeded, ServiceUnavailable
 
 from database import _client, conversation_sources, rpc_deadline, transcript_multipart
 from database.conversation_markers import ConversationMarkersUnavailable
@@ -15,6 +15,7 @@ from database.firestore_retry import FIRESTORE_NO_RETRY
 from routers import action_items, memories, users
 from tests.unit.test_external_list_nested_budget import Snapshot, Store
 from utils.log_sanitizer import hash_log_identifier
+from utils.memory import read_resilience
 from utils.other.account_gate_app import register_account_gate_handlers
 from utils.other.list_budget import ListReadBudget
 
@@ -59,6 +60,7 @@ class SourceStore(Store):
 @pytest.fixture
 def store(monkeypatch):
     db = SourceStore()
+    monkeypatch.setattr(read_resilience, '_retry_allowance', read_resilience.RetryAllowance())
     monkeypatch.setattr(_client, '_firestore_client', db)
     monkeypatch.setenv('MEMORY_V3_CURSOR_SECRET', 'synthetic')
     monkeypatch.setattr(action_items, 'list_cache_ttl_seconds', lambda *args: 0)
@@ -194,6 +196,41 @@ def test_unreadable_redirect_target_on_plain_memory_page(store, api, caplog, cid
     assert cid not in response.text
     identifier = f'conversation_id={CID}' if cid == CID else f'conversation_id_hash={hash_log_identifier(cid)}'
     assert diagnostics(caplog) == [f'memory source verification failure=undecodable_transcript {identifier}']
+
+
+@pytest.mark.parametrize('limit', [8, 5000])
+def test_invalid_memory_reference_is_distinct_from_an_unavailable_marker(store, api, caplog, limit):
+    invalid = 'private/path'
+    store.rows['users/owner/memories/c005']['conversation_id'] = invalid
+    response = api.get(MEMORIES + str(limit))
+    assert response.status_code == 503
+    assert not store.batches
+    assert invalid not in response.text and invalid not in caplog.text
+    assert 'conversation check unavailable: GET /v3/memories InvalidConversationReference' in caplog.messages
+    assert diagnostics(caplog) == [
+        'memory source verification failure=read_unavailable conversation_id=unknown '
+        'exception_class=InvalidConversationReference'
+    ]
+
+
+@pytest.mark.parametrize('expected', ['MarkerReadUnavailable', 'ServiceUnavailable'])
+def test_unavailable_marker_reports_typed_cause_without_provider_text(store, api, caplog, monkeypatch, expected):
+    real = store.get_all
+
+    def fail(refs, **kwargs):
+        if '/deleted_conversations/' not in refs[0].path:
+            return real(refs, **kwargs)
+        if expected == 'ServiceUnavailable':
+            raise ServiceUnavailable('private provider message')
+        return [Snapshot(refs[0].path, None)] * 2  # Duplicate markers cannot prove absence.
+
+    monkeypatch.setattr(store, 'get_all', fail)
+    response = api.get(MEMORIES + '8')
+    assert response.status_code == 503
+    # A transient store error can cause a second whole-page attempt.
+    assert set(diagnostics(caplog)) == {
+        f'memory source verification failure=read_unavailable conversation_id=unknown exception_class={expected}'
+    }
 
 
 @pytest.mark.parametrize('failure', ['short_read', 'marker', 'timeout'])
