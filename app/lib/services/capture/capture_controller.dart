@@ -107,6 +107,7 @@ import 'package:omi/utils/analytics/registry/events.g.dart';
 import 'package:omi/utils/analytics/registry/typed_events.dart';
 import 'package:omi/services/sockets/listen_client_state.dart';
 import 'package:omi/services/sockets/pure_socket.dart' show ListenProgress;
+import 'package:omi/services/sockets/transcript_payload.dart';
 import 'package:omi/services/sockets/transcription_service.dart';
 import 'package:omi/services/audio_sources/audio_source.dart';
 import 'package:omi/services/capture/capture_ingress_health.dart';
@@ -2851,18 +2852,19 @@ class CaptureController extends ChangeNotifier
   /// conversation's audio.
   void _sendEndCheckpointFrame(EndCheckpoint end, [WalFrame? positioned]) {
     if (identical(_pendingEnd, end)) _pendingEnd = null;
-    final socket = _socket;
-    if (socket == null || socket.state != SocketServiceState.connected) {
-      _completeEndBoundary(end, _unconfirmedEndLane(end));
-      return;
-    }
+    _completeEndBoundary(end, sendEndCheckpoint(_socket, end, _unconfirmedEndLane(end), positioned));
+  }
+
+  @visibleForTesting
+  static EndLane sendEndCheckpoint(TranscriptSegmentSocketService? socket, EndCheckpoint end, EndLane unconfirmed,
+      [WalFrame? positioned]) {
     try {
-      socket.sendText(jsonEncode(
+      final sent = socket?.trySendControl(jsonEncode(
           end.socketFrame(captureRoot: positioned?.captureRoot, sourceFrame: positioned?.sourceFramePosition)));
-      _completeEndBoundary(end, EndLane.live);
+      return sent == true ? EndLane.live : unconfirmed;
     } catch (e) {
       Logger.debug('end_checkpoint send failed: $e');
-      _completeEndBoundary(end, _unconfirmedEndLane(end));
+      return unconfirmed;
     }
   }
 
@@ -4064,29 +4066,7 @@ class CaptureController extends ChangeNotifier
     if (messages == null || messages.isEmpty) return;
     Logger.debug('Draining ${messages.length} native BLE transcript messages');
 
-    for (final message in messages) {
-      await _handleNativeBleTranscriptMessage(message);
-    }
-  }
-
-  Future<void> _handleNativeBleTranscriptMessage(String message) async {
-    dynamic jsonEvent;
-    try {
-      jsonEvent = jsonDecode(message);
-    } catch (e) {
-      Logger.debug('Failed to decode native BLE transcript message: $e');
-      return;
-    }
-
-    if (jsonEvent is List) {
-      final newSegments = jsonEvent.map((e) => TranscriptSegment.fromJson(e)).toList();
-      await _processNewSegmentReceived(newSegments);
-      return;
-    }
-
-    if (jsonEvent is Map && jsonEvent.containsKey('type')) {
-      onMessageEventReceived(MessageEvent.fromJson(Map<String, dynamic>.from(jsonEvent)));
-    }
+    await processNativeTranscriptMessages(messages, _processNewSegmentReceived, onMessageEventReceived);
   }
 
   /// Hermetic test seam for the in-progress snapshot fetch
