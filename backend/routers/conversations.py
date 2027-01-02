@@ -953,6 +953,8 @@ def process_in_progress_conversation(
             if owner
             else retrieve_in_progress_conversation(uid)
         )
+    if conversation and conversations_db.is_soft_deleted(conversation):
+        conversation = None
     # Experiment end_open_conversation: with the End's live words go the recording attributes a conversation is
     # built with, so the builder can write the ended conversation before any stored text lands
     # (utils/conversations/v3/end_record.py). Off, or with no live words, nothing is written.
