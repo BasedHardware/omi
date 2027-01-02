@@ -796,6 +796,15 @@ def remove_public_conversation(conversation_id: str) -> None:
     r.srem('public-memories', conversation_id)
 
 
+def clear_conversation_share_keys(conversation_id: str) -> None:
+    """Cache cleanup must never interrupt an accepted deletion."""
+    for remove in (remove_conversation_to_uid, remove_public_conversation):
+        try:
+            remove(conversation_id)
+        except Exception as error:
+            logger.warning('Conversation share cleanup failed (%s)', type(error).__name__)
+
+
 def set_in_progress_conversation_id(uid: str, conversation_id: str, ttl: int = 300) -> None:
     # Best-effort pointer written AFTER the authoritative Firestore create of the
     # in-progress conversation. Every reader falls back to Firestore
