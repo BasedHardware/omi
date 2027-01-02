@@ -2024,6 +2024,28 @@ def _persist_reconciled_subscription(uid: str, active: Subscription, fence: Stri
     return active
 
 
+async def _read_stripe_subscription_snapshot(
+    subscription_id: str, stripe_snapshot: Optional[Dict[str, Any]]
+) -> tuple[Any, Optional[Dict[str, Any]]]:
+    try:
+        stripe_sub = await read_billing_stripe(
+            stripe_read, stripe.Subscription.retrieve, 'subscriptions', 'retrieve', subscription_id
+        )
+    except Exception as e:
+        if request_read_budget.get() is not None and not (
+            isinstance(e, stripe.InvalidRequestError) and e.code == 'resource_missing'
+        ):
+            raise
+        logger.warning('Stripe subscription reconciliation lookup failed: %s', type(e).__name__)
+        return None, None
+    stripe_sub_dict: Optional[Dict[str, Any]] = (
+        stripe_sub.to_dict() if stripe_sub else None  # type: ignore[reportDeprecated]  # stripe public serialization API
+    )
+    if stripe_snapshot is not None and stripe_sub_dict:
+        stripe_snapshot.update(stripe_sub_dict)
+    return stripe_sub, stripe_sub_dict
+
+
 async def reconcile_basic_plan_with_stripe(
     uid: str, subscription: Subscription | None, *, stripe_snapshot: Optional[Dict[str, Any]] = None
 ) -> Subscription | None:
@@ -2041,7 +2063,13 @@ async def reconcile_basic_plan_with_stripe(
         return subscription
 
     binding = await read_billing_db(stripe_uid_heal.stripe_binding_guard_state, uid)
-    if binding == 'unavailable' or subscription.provider == 'play':
+    if subscription.provider == 'play':
+        return subscription
+    if binding == 'unavailable':
+        # Do not mutate entitlement while the ops guard is unreadable, but still share the
+        # read-only Stripe snapshot so GET /v1/users/me/subscription can surface payment issues.
+        if stripe_snapshot is not None and subscription.stripe_subscription_id:
+            await _read_stripe_subscription_snapshot(subscription.stripe_subscription_id, stripe_snapshot)
         return subscription
     if binding == 'verified':
         return await _reconcile_verified_binding(uid, subscription, stripe_snapshot)
@@ -2050,26 +2078,9 @@ async def reconcile_basic_plan_with_stripe(
         customer_id = await read_billing_db(users_db.get_stripe_customer_id, uid)
         active = replacement_customer = None
         if subscription.stripe_subscription_id:
-            try:
-                stripe_sub = await read_billing_stripe(
-                    stripe_read,
-                    stripe.Subscription.retrieve,
-                    'subscriptions',
-                    'retrieve',
-                    subscription.stripe_subscription_id,
-                )
-            except Exception as e:
-                if request_read_budget.get() is not None and not (
-                    isinstance(e, stripe.InvalidRequestError) and e.code == 'resource_missing'
-                ):
-                    raise
-                logger.warning('Stripe subscription reconciliation lookup failed: %s', type(e).__name__)
-                stripe_sub = None
-            stripe_sub_dict: Optional[Dict[str, Any]] = (
-                stripe_sub.to_dict() if stripe_sub else None  # type: ignore[reportDeprecated]  # stripe public serialization API
+            stripe_sub, stripe_sub_dict = await _read_stripe_subscription_snapshot(
+                subscription.stripe_subscription_id, stripe_snapshot
             )
-            if stripe_snapshot is not None and stripe_sub_dict:
-                stripe_snapshot.update(stripe_sub_dict)
             if stripe_sub_dict and stripe_sub_dict.get('status') in ('active', 'trialing'):
                 direct = _first_active_paid(uid, [stripe_sub])
                 if direct and not _stored_paid_period_lapsed(direct[0]):
