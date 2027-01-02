@@ -188,7 +188,7 @@ describe('known over-exclusions from substring matching', () => {
 
 describe('sensitive window-title markers', () => {
   it('has not silently shrunk', () => {
-    expect(SENSITIVE_WINDOW_MARKERS).toHaveLength(12)
+    expect(SENSITIVE_WINDOW_MARKERS).toHaveLength(24)
   })
 
   it.each(SENSITIVE_WINDOW_MARKERS)('never captures a window titled around %s', (marker) => {
@@ -210,6 +210,33 @@ describe('sensitive window-title markers', () => {
       reason: 'sensitive'
     })
   })
+
+  it.each([
+    '登录 - Google 账号',
+    '登入您的帳戶 - Microsoft Edge',
+    '重置密码',
+    '變更密碼',
+    '输入短信验证码',
+    '輸入驗證碼',
+    '两步验证',
+    '兩步驟驗證',
+    '新标签页 - 无痕模式',
+    '新增分頁 - 無痕模式',
+    '新闻 - Mozilla Firefox 隐私浏览',
+    '新聞 - Mozilla Firefox 隱私瀏覽模式'
+  ])('skips a sensitive Chinese window title: %s', (windowTitle) => {
+    expect(shouldCaptureFrame({ ...capturable, windowTitle })).toEqual({
+      capture: false,
+      reason: 'sensitive'
+    })
+  })
+
+  it.each(['隐私设置', '隱私權政策', '数据验证', '驗證資料', '帳戶明細'])(
+    'still captures an ordinary Chinese window title: %s',
+    (windowTitle) => {
+      expect(shouldCaptureFrame({ ...capturable, windowTitle })).toEqual({ capture: true })
+    }
+  )
 
   it('keeps the markers that cover the common auth screens', () => {
     // Named individually for the same reason as the password managers: a
