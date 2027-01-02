@@ -253,10 +253,10 @@ func (s *Store) detailRow(ctx context.Context, tx docstore.TenantReadTx, owner s
 	if !unreadable && detailread.OwesEnrichment(row, q) {
 		return nil, false, refusal{reasonEnrichmentOwed, conversations.ErrUnsupported}
 	}
-	return s.presentDetail(tx, owner, q, row, now, unreadable)
+	return s.presentDetail(owner, q, row, now, unreadable)
 }
 
-func (s *Store) presentDetail(tx docstore.TenantReadTx, owner string, q readmodel.DetailQuery, row readmodel.Row, now time.Time, unreadable bool) (readmodel.Row, bool, error) {
+func (s *Store) presentDetail(owner string, q readmodel.DetailQuery, row readmodel.Row, now time.Time, unreadable bool) (readmodel.Row, bool, error) {
 	l := s.list
 	recap := row["id"] == any(q.ID) && detailread.LiveRecap(owner, l.cfg.LiveRecapCohort)
 	if !l.cfg.LiveRecapSet && row["id"] == any(q.ID) && cohortDecides(row, s.codec, owner) {

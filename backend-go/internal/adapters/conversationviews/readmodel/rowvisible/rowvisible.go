@@ -230,9 +230,11 @@ func settlingFragment(d map[string]any, now float64, showHeld bool) (bool, error
 
 // --- home_titles.hidden_legacy_recording ---
 
-// legacyWaitBounds are the defaults of HOME_TRANSCRIPTION_DEADLINE_SECONDS and
+// legacyWaitBounds returns the defaults of HOME_TRANSCRIPTION_DEADLINE_SECONDS and
 // HOME_TRANSCRIPTION_MAX_AGE_SECONDS.
-var legacyWaitBounds = WaitBounds{Closed: 2 * time.Hour, Open: 24 * time.Hour}
+func legacyWaitBounds() WaitBounds {
+	return WaitBounds{Closed: 2 * time.Hour, Open: 24 * time.Hour}
+}
 
 // WaitBounds is how long an empty legacy placeholder may wait for audio. Open applies while
 // received audio has not closed, because it could still commit.
@@ -282,15 +284,15 @@ func legacyBatchOwner(row map[string]any) bool {
 // HiddenLegacyRecording reports a batch recording from before Go checkpoints that has no
 // words or notes and nothing its owner kept. Nothing will ever fill it in.
 func HiddenLegacyRecording(row map[string]any, now time.Time) bool {
-	if ExpiredLegacyPlaceholder(row, now, legacyWaitBounds) {
+	if ExpiredLegacyPlaceholder(row, now, legacyWaitBounds()) {
 		return true
 	}
 	if truthy(row["go_recording_state"]) || row["status"] != "completed" || !legacyBatchOwner(row) ||
 		truthy(row["record_projection_revision"]) || userCurated(row) || !notesPending(row["structured"]) {
 		return false
 	}
-	segments, _ := row["transcript_segments"].([]any)
-	return !slices.ContainsFunc(segments, func(item any) bool {
+	segments, ok := row["transcript_segments"].([]any)
+	return !ok || !slices.ContainsFunc(segments, func(item any) bool {
 		segment, ok := item.(map[string]any)
 		return ok && strNonBlank(segment["text"])
 	})

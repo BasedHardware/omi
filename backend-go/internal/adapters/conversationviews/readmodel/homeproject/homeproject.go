@@ -49,8 +49,6 @@ const (
 	// LEGACY_TRANSCRIPTION_SECONDS and SETTLING_MAX_HOLD_SECONDS.
 	legacyTranscriptionSeconds = 2 * 60 * 60
 	settlingMaxHoldSeconds     = 2 * 60 * 60
-	// The largest POSIX second datetime.fromtimestamp accepts (9999-12-31T23:59:59Z).
-	maxPythonTimestamp = 253402300799
 )
 
 // ConfigKeys are the environment variables ListRow and DetailHold read from HomeConfig.

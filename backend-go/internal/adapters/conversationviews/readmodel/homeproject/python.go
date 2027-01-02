@@ -290,14 +290,6 @@ func parseISO(s string) (time.Time, bool) {
 	return time.Time{}, false
 }
 
-// clockValue is transcribing_hold._utc over a datetime or an ISO string.
-func clockValue(v any) (time.Time, bool) {
-	if s, ok := v.(string); ok {
-		return parseISO(s)
-	}
-	return asTime(v)
-}
-
 func asTime(v any) (time.Time, bool) {
 	t, ok := v.(time.Time)
 	return micro(t), ok
@@ -328,11 +320,6 @@ func number(v any) (float64, bool) {
 func isTrue(v any) bool {
 	b, ok := v.(bool)
 	return ok && b
-}
-
-func isFalse(v any) bool {
-	b, ok := v.(bool)
-	return ok && !b
 }
 
 func asList(v any) []any {

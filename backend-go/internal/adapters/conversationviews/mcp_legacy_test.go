@@ -46,9 +46,7 @@ func TestMCPHidesEmptyLegacyRecordings(t *testing.T) {
 		for id, change := range set {
 			f := mcpDoc{"discarded": false, "status": "completed", "record_lane_owner": "batch_live_v1",
 				"structured": mcpDoc{}, "started_at": now.Add(-72 * time.Hour), "finished_at": now.Add(-71 * time.Hour)}
-			for k, v := range change {
-				f[k] = v
-			}
+			maps.Copy(f, change)
 			seedDetail(t, b, id, f)
 		}
 	}
