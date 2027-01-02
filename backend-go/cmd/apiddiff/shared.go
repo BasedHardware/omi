@@ -22,6 +22,7 @@ import (
 
 // sharedConfig is the opt-in shared-state mode: what it may reset and how the servers started.
 type sharedConfig struct {
+	listener                                         net.Listener // Optional pre-bound proxy socket for in-process callers.
 	enabled                                          bool
 	emulator, proxy, project, redis, serverEnv, base string
 	ignore                                           string
@@ -269,7 +270,14 @@ func (r *runner) open(ctx context.Context, c sharedConfig, base apiddiff.Documen
 	if err != nil {
 		return nil, errors.Join(err, closeAll())
 	}
-	if r.proxy, err = startProxy(ctx, listen, emulator); err != nil {
+	listener := c.listener
+	if listener == nil {
+		listener, err = new(net.ListenConfig).Listen(ctx, "tcp", listen)
+		if err != nil {
+			return nil, errors.Join(err, closeAll())
+		}
+	}
+	if r.proxy, err = startProxy(listener, emulator); err != nil {
 		return nil, errors.Join(err, closeAll())
 	}
 	closers = append(closers, r.proxy.Close)

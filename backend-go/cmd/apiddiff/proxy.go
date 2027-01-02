@@ -75,15 +75,11 @@ type proxy struct {
 
 const maxMessage = 64 << 20
 
-func startProxy(ctx context.Context, listen, emulator string) (*proxy, error) {
+func startProxy(listener net.Listener, emulator string) (*proxy, error) {
 	upstream, err := grpc.NewClient(emulator, grpc.WithTransportCredentials(insecure.NewCredentials()),
 		grpc.WithDefaultCallOptions(grpc.ForceCodecV2(frames{}), grpc.MaxCallRecvMsgSize(maxMessage)))
 	if err != nil {
-		return nil, err
-	}
-	listener, err := new(net.ListenConfig).Listen(ctx, "tcp", listen)
-	if err != nil {
-		return nil, errors.Join(err, upstream.Close())
+		return nil, errors.Join(err, listener.Close())
 	}
 	p := &proxy{upstream: upstream, served: make(chan error, 1)}
 	p.server = grpc.NewServer(grpc.ForceServerCodecV2(frames{}), grpc.MaxRecvMsgSize(maxMessage), grpc.UnknownServiceHandler(p.handle))

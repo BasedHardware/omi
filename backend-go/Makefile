@@ -59,12 +59,15 @@ arch: deps
 # on a machine without the emulator; CI always runs them. The first command covers the packages
 # that use no service, so it starts none. cmd/workerd alone takes 5 to 9 minutes on a CI runner,
 # too near to go test's own limit of 10.
+# Packages already run concurrently against the same services. Avoid multiplying that
+# load by GOMAXPROCS again inside each package: a late privacy read defers a vendor
+# send, and a late Redis write drops a best-effort invalidation from parity replays.
 test: deps
 	packages=$$(python3 scripts/package_sets.py cached) && \
 		$(GO) test -race $(GO_TEST_COUNT) $$packages
 	packages=$$(python3 scripts/package_sets.py fresh) && \
 		./scripts/with-postgres.sh ./scripts/with-firestore.sh ./scripts/with-redis.sh \
-			$(GO) test -race -count=1 -timeout=20m $$packages
+			$(GO) test -race -count=1 -parallel=1 -timeout=20m $$packages
 
 # The tests that need no database, for a fast loop while editing pure code. Not a
 # substitute for `make check`.
