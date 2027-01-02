@@ -151,16 +151,6 @@ PHOTO_PROFILES = (
         **_DATES,
     ),
     _profile(
-        'daily-summary-test', photo=True, date_field=['started_at'], start_date=[FROZEN_NOW], end_date=[FROZEN_LATER]
-    ),
-    _profile(
-        'daily-summary-regenerate',
-        photo=True,
-        date_field=['started_at'],
-        start_date=[FROZEN_NOW],
-        end_date=[FROZEN_LATER],
-    ),
-    _profile(
         'daily-summary-generation',
         photo=True,
         date_field=['started_at'],
