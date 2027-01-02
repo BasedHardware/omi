@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 from pathlib import Path
 from typing import TYPE_CHECKING, Optional
 
@@ -11,6 +10,7 @@ from rich.markup import escape
 
 from omi_cli.client import path_segment
 from omi_cli.errors import UsageError
+from omi_cli.json_input import load_json_input
 from omi_cli.models import MemoryCategory, MemoryVisibility
 from omi_cli.output import shorten
 
@@ -31,10 +31,10 @@ def _ctx(typer_ctx: typer.Context) -> "AppContext":
 _LIST_COLUMNS = ["id", "category", "visibility", "content", "tags", "created_at"]
 
 
-def _read_utf8_file(path: Path) -> str:
-    """Read UTF-8 (BOM-tolerant) text from a file, mapping failures to UsageError."""
+def _read_batch_file(path: Path) -> bytes:
+    """Read a batch file, mapping failures to UsageError."""
     try:
-        content = path.read_text(encoding="utf-8-sig")
+        return path.read_bytes()
     except FileNotFoundError:
         raise UsageError(
             message=f"File not found: {path}",
@@ -42,17 +42,11 @@ def _read_utf8_file(path: Path) -> str:
         ) from None
     except IsADirectoryError:
         raise UsageError(message=f"Path is a directory: {path}") from None
-    except UnicodeDecodeError:
-        raise UsageError(
-            message=f"File is not valid UTF-8: {path}",
-            detail="Encode the file as UTF-8 and try again.",
-        ) from None
     except OSError:
         raise UsageError(
             message=f"Cannot read file: {path}",
             detail="Check permissions and try again.",
         ) from None
-    return content
 
 
 def _read_batch_memories(file_path: Path) -> list[dict[str, object]]:
@@ -63,13 +57,11 @@ def _read_batch_memories(file_path: Path) -> list[dict[str, object]]:
     and ``visibility`` are validated against the CLI enums, and ``tags`` must be
     a list of strings.
     """
+    data = _read_batch_file(file_path)
     try:
-        payload = json.loads(_read_utf8_file(file_path))
-    except json.JSONDecodeError as exc:
-        raise UsageError(
-            message=f"Memory file is not valid JSON: {file_path}",
-            detail=f"Parse error at line {exc.lineno} column {exc.colno}.",
-        ) from None
+        payload = load_json_input(data)
+    except ValueError as exc:
+        raise UsageError(message=f"Invalid JSON in {file_path}", detail=str(exc)) from exc
 
     if isinstance(payload, dict) and isinstance(payload.get("memories"), list):
         payload = payload["memories"]
@@ -205,10 +197,10 @@ def create_memory(
     ctx.renderer.emit(result, title="memory")
 
 
-@app.command("create-batch", help="Create up to 25 memories from a UTF-8 JSON file.")
+@app.command("create-batch", help="Create up to 25 memories from a JSON file.")
 def create_memories_batch(
     typer_ctx: typer.Context,
-    file_path: Path = typer.Argument(..., help="Path to a UTF-8 JSON file with a 'memories' array."),
+    file_path: Path = typer.Argument(..., help="Path to a JSON file with a 'memories' array."),
 ) -> None:
     ctx = _ctx(typer_ctx)
     entries = _read_batch_memories(file_path)

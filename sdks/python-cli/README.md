@@ -352,9 +352,9 @@ and overflowing exponents are rejected before an API request.
 reaches the end of the results. It can retrieve items beyond the first 1,000;
 looking up an older or missing item may require several API requests.
 
-`memory create-batch` imports up to 25 memories from a UTF-8 JSON file in one
-request. The file can be a JSON array of memory objects, or an object with a
-`memories` array:
+`memory create-batch` imports up to 25 memories from a JSON file in one request.
+The file can be a JSON array of memory objects, or an object with a `memories`
+array:
 
 ```json
 {
@@ -371,10 +371,11 @@ omi memory create-batch memories.json
 
 Every entry needs non-empty string `content` (max 500 characters). Optional
 fields: `category` (known category), `visibility` (`public` or `private`,
-defaults to `private`), and `tags` (list of strings). Files may include a UTF-8
-BOM. Invalid JSON, more than 25 entries, or malformed entries fail before any
-HTTP request; the server still applies its own authorization and validation on
-the single batch call.
+defaults to `private`), and `tags` (list of strings). The file is
+read like `conversation from-segments` input: UTF-8 (with or without a BOM),
+UTF-16, or UTF-32, and numbers must be finite. Invalid JSON, more than 25
+entries, or malformed entries fail before any HTTP request; the server still
+applies its own authorization and validation on the single batch call.
 
 ## Global flags
 

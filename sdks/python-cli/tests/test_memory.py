@@ -132,7 +132,37 @@ def test_memory_create_batch_malformed_json_sends_no_request(authed_profile, res
     respx_mock.post("/v1/dev/user/memories/batch").respond(json={"memories": [], "created_count": 0})
     result = cli_runner.invoke(app, ["memory", "create-batch", str(batch_file)])
     assert result.exit_code == 1
-    assert "not valid json" in result.stderr.lower()
+    assert "invalid json" in result.stderr.lower()
+    assert not respx_mock.calls
+
+
+def test_memory_create_batch_accepts_utf16(authed_profile, respx_mock, cli_runner, tmp_path) -> None:
+    batch_file = tmp_path / "utf16.json"
+    batch_file.write_text(json.dumps([{"content": "caf\u00e9"}], ensure_ascii=False), encoding="utf-16")
+    route = respx_mock.post("/v1/dev/user/memories/batch").respond(
+        json={"memories": [{"id": "m1"}], "created_count": 1}
+    )
+    result = cli_runner.invoke(app, ["--json", "memory", "create-batch", str(batch_file)])
+    assert result.exit_code == 0, result.output
+    assert json.loads(route.calls.last.request.content)["memories"][0]["content"] == "caf\u00e9"
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        b'[{"content": "x", "score": NaN}]',
+        b'[{"content": "x", "score": 1e999}]',
+        b'[{"content": "\\ud800"}]',
+        b'[{"content": "\xff"}]',
+    ],
+    ids=["nan", "overflow", "lone-surrogate", "invalid-utf8"],
+)
+def test_memory_create_batch_rejects_json_it_cannot_send(authed_profile, respx_mock, cli_runner, tmp_path, raw) -> None:
+    batch_file = tmp_path / "bad.json"
+    batch_file.write_bytes(raw)
+    result = cli_runner.invoke(app, ["memory", "create-batch", str(batch_file)])
+    assert result.exit_code == 1
+    assert "invalid json" in result.stderr.lower()
     assert not respx_mock.calls
 
 
