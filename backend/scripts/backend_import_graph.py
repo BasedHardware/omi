@@ -14,10 +14,12 @@ be and narrow only where the evidence allows:
   module (2026-11-17 measurement: 3,054 of 3,075 tests). Instead, modules
   that lazily import the changed module are added as one extra starting
   point, and the module-level closure is taken from there.
-* Test-tree modules other than ``conftest.py`` are the exception: running the
-  test runs its function bodies, so an import there loads its whole closure
-  and counts as module-level. Without it a test that imports ``b`` inside a
-  test function was not selected when a module that ``b`` imports changed.
+* Test-tree modules other than ``conftest.py`` are the exception, including
+  the helpers under ``testing/``: running the test runs their function bodies,
+  so an import there loads its whole closure and counts as module-level.
+  Without it a test that imports ``b`` inside a test function was not selected
+  when a module that ``b`` imports changed. ``testing/parity_pack_v0/`` keeps
+  the production rule because production routers import it.
 * ``import a.b.c`` and ``from a.b import c`` also depend on the packages
   ``a`` and ``a.b``, whose ``__init__`` runs first. Relative imports are
   resolved against the importing module's package.
@@ -44,8 +46,10 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Dict, Iterable, Optional, Set
 
-RUN_BY_PYTEST_PREFIXES = ('tests/', 'testing/', 'scripts/jobstore_operator/tests/')
 TEST_TREE_PREFIXES = ('tests/', 'testing/', 'scripts/jobstore_operator/tests/')
+# Under testing/ but imported by production routers. Following its function
+# bodies makes every router test depend on routers/listen/parity_telemetry.py.
+PRODUCTION_IMPORTED_PREFIXES = ('testing/parity_pack_v0/',)
 # Python source scans: ratchets and inventories that read whole source trees
 # instead of importing what they check (``UTILS_DIR.rglob('*.py')``, an
 # ``os.walk`` filtered to ``.py``). Directory listings of fixtures do not count.
@@ -271,6 +275,14 @@ class ImportGraph:
         return selected
 
 
+def _is_run_by_pytest(relative: str) -> bool:
+    return (
+        relative.startswith(TEST_TREE_PREFIXES)
+        and not relative.startswith(PRODUCTION_IMPORTED_PREFIXES)
+        and not relative.endswith('conftest.py')
+    )
+
+
 def _scan_file(item: tuple[str, str, str, bool]) -> tuple[str, str, Optional[Set[str]], Optional[Set[str]]]:
     full_path, relative, module, is_package = item
     try:
@@ -318,7 +330,7 @@ def build_import_graph(
         if module_level is None or lazy is None:
             graph.unparseable.add(relative)
             continue
-        if relative.startswith(RUN_BY_PYTEST_PREFIXES) and not relative.endswith('conftest.py'):
+        if _is_run_by_pytest(relative):
             module_level, lazy = module_level | lazy, set()
         for target in module_level:
             if target in graph.modules and target != module:

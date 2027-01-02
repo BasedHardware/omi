@@ -136,6 +136,38 @@ def test_a_shared_config_change_selects_the_test_that_reaches_it_from_a_function
     assert "tests/unit/test_sync_lineage_flags_off_parity.py" in selected
 
 
+def test_imports_inside_testing_helper_functions_are_followed_except_in_production_imported_packages(tmp_path):
+    root = _tree(
+        tmp_path,
+        {
+            "shared.py": "LIMIT = 1\n",
+            "metrics.py": "import shared\n",
+            "testing/harness/driver.py": "def run():\n    import metrics\n",
+            "testing/parity_pack_v0/live.py": "def export():\n    import metrics\n",
+            "router.py": "from testing.parity_pack_v0 import live\n",
+            "tests/unit/test_driver.py": "def test_x():\n    from testing.harness import driver\n    driver.run()\n",
+            "tests/unit/test_router.py": "import router\n",
+        },
+    )
+    tests = ["tests/unit/test_driver.py", "tests/unit/test_router.py"]
+    graph = graph_module.build_import_graph(root, workers=1)
+    assert graph.dependent_tests("shared.py", tests) == {"tests/unit/test_driver.py"}
+    # The production-imported package still gets the ordinary single lazy hop.
+    assert graph.dependent_tests("metrics.py", tests) == set(tests)
+
+
+def test_merge_group_plan_catalog_change_selects_the_replay_harness_privacy_test(selector_and_all_tests):
+    selector, all_tests = selector_and_all_tests
+    target = "tests/unit/test_replay_harness_privacy.py"
+    # PrivacyCacheDriver.run() imports database.privacy_check_metrics, which imports config.plan_catalog.
+    for source in ("config/plan_catalog.py", "database/privacy_check_metrics.py"):
+        assert target in selector.import_graph().dependent_tests(source, all_tests), source
+        # No hop limit, as in the merge group. Selected by dependency, not by a full-suite fallback.
+        selected, reason = selector.tests_for_changed_paths([f"backend/{source}"], all_tests, max_hops=None)
+        assert target in selected, source
+        assert selected != all_tests, reason
+
+
 def test_package_init_and_conftest_dependencies(graph):
     # tests/unit/conftest.py imports core.flags, so every test under tests/unit/ depends on it.
     assert graph.dependent_tests("core/flags.py", TESTS) == {
