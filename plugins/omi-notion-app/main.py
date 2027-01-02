@@ -796,12 +796,6 @@ async def tool_create_page(request: Request):
         # Set parent
         if database_id:
             page_data["parent"] = {"database_id": database_id}
-            # For database pages, use Name property instead of title
-            page_data["properties"] = {
-                "Name": {
-                    "title": title_items(title)
-                }
-            }
         elif parent_page_id:
             page_data["parent"] = {"page_id": parent_page_id}
         else:

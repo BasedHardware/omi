@@ -447,6 +447,16 @@ class ListedPageIdTests(unittest.TestCase):
             "url": f"https://www.notion.so/{self.DATABASE_ID.replace('-', '')}",
         }
 
+    def test_create_page_in_a_database_does_not_assume_the_title_column_name(self):
+        api = AsyncMock(return_value=self.page())
+        request = Mock(json=AsyncMock(return_value={"uid": "test-user", "title": "Ship build", "database_id": self.DATABASE_ID}))
+        with patch.object(notion, "get_valid_access_token", return_value="test-placeholder"), patch.object(notion, "log"), patch.object(notion, "notion_api_request", api):
+            created = asyncio.run(notion.tool_create_page(request))
+        self.assertIsNone(created.error, created.error)
+        payload = api.await_args.kwargs["json_data"]
+        self.assertEqual(payload["parent"], {"database_id": self.DATABASE_ID})
+        self.assertEqual(list(payload["properties"]), ["title"])
+
     def test_list_databases_id_round_trips_through_query_database_and_create_page(self):
         listing = Mock(status_code=200)
         listing.json.return_value = {"object": "list", "results": [self.database()], "has_more": False}
