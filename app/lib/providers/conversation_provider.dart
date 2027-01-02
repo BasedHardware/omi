@@ -1273,14 +1273,8 @@ class ConversationProvider extends ChangeNotifier with WidgetsBindingObserver {
       for (final row in conversations) {
         TranscriptionPendingConversations.observe(row);
       }
-      // Only use cache when no folder filter is applied
-      if (conversations.isEmpty && selectedFolderId == null) {
-        if (!await _restoreCacheForFetch(generation, fetchRevision)) {
-          if (_conversationLoadingRevision == fetchRevision) setLoadingConversations(false);
-          return false;
-        }
-      } else if (!hasActiveHomeFilter) {
-        // The cache stands for the whole list: never save a folder, starred or one-day view as it.
+      if (!hasActiveHomeFilter) {
+        // The cache stands for the whole list, even when empty: never save a filtered view as it.
         final cacheRows = List<ServerConversation>.of(conversations);
         final owner = SharedPreferencesUtil().uid;
         unawaited(_queueConversationPersistence(() async {
@@ -1311,9 +1305,7 @@ class ConversationProvider extends ChangeNotifier with WidgetsBindingObserver {
       } else {
         _groupConversationsByDateWithoutNotify();
       }
-      // Only the unfiltered successful server page can prove absence. The UI may
-      // show cached rows after an empty server response; never use those as the
-      // authoritative keep-set for Spotlight.
+      // Only the unfiltered successful server page can prove absence.
       final siriFetchIsUnfiltered = selectedFolderId == null &&
           selectedStartDate == null &&
           selectedEndDate == null &&

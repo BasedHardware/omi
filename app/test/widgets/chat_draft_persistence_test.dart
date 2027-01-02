@@ -13,6 +13,7 @@ import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/message.dart';
 import 'package:omi/env/env.dart';
 import 'package:omi/l10n/app_localizations.dart';
+import 'package:omi/models/plan_storefront.dart';
 import 'package:omi/pages/chat/page.dart';
 import 'package:omi/providers/app_provider.dart';
 import 'package:omi/providers/connectivity_provider.dart';
@@ -112,7 +113,7 @@ void main() {
 
   setUp(() async {
     VisibilityDetectorController.instance.updateInterval = Duration.zero;
-    SharedPreferences.setMockInitialValues({});
+    SharedPreferences.setMockInitialValues({'uid': 'owner-a'});
     await SharedPreferencesUtil.init();
     PlatformManager.initializeForLocalHarness();
   });
@@ -281,5 +282,65 @@ void main() {
 
     expect(SharedPreferencesUtil().chatMessageDraft, 'new draft',
         reason: 'the send flushes its own draft synchronously; a failed send restores it, never the stale one');
+  });
+
+  for (final next in ['', 'owner-b']) {
+    testWidgets('closing chat after the account changed to "$next" does not save the old draft', (tester) async {
+      final provider = _QuietMessages();
+      addTearDown(provider.dispose);
+
+      await mountChat(tester, provider);
+      await tester.enterText(find.byType(TextField), 'owner a only');
+      await tester.pump(const Duration(milliseconds: 400));
+      SharedPreferencesUtil().clearAccountDisplayData('owner-a');
+      SharedPreferencesUtil().uid = next;
+      expect(SharedPreferencesUtil().chatMessageDraft, '');
+
+      await tester.pumpWidget(const SizedBox.shrink());
+
+      expect(SharedPreferencesUtil().chatMessageDraft, '');
+    });
+  }
+
+  testWidgets('a reply that ends after sign-out does not put its text back in the draft', (tester) async {
+    final letReplyFinish = Completer<void>();
+    final provider = _QuietMessages()
+      ..replyStreamOverride = (text, {appId, filesId, context, chatSessionId}) async* {
+        await letReplyFinish.future;
+      };
+    addTearDown(provider.dispose);
+
+    await mountChat(tester, provider);
+    await sendText(tester, 'owner a only');
+    SharedPreferencesUtil().uid = '';
+    provider.clearUserData();
+    await tester.pump(const Duration(seconds: 1));
+
+    expect(SharedPreferencesUtil().chatMessageDraft, '');
+    expect(provider.messages, isEmpty);
+    letReplyFinish.complete();
+  });
+
+  testWidgets('a chat paused at its limit keeps the words and adds no message', (tester) async {
+    final sent = <String>[];
+    final provider = _QuietMessages()
+      ..replyStreamOverride = (text, {appId, filesId, context, chatSessionId}) async* {
+        sent.add(text);
+      };
+    addTearDown(provider.dispose);
+    final voice = _DictatedNote();
+
+    await mountChat(tester, provider, voice: voice);
+    // The limit lands while the dictation is finishing, before the composer is rebuilt without it.
+    provider.applyChatAtCap(
+        const ChatAtCap(title: 'Chat is paused', body: 'Paused', resetLine: 'Resets later', resetAt: 4102444800));
+    expect(provider.chatAtCap, isNotNull);
+    voice.deliver('about tomorrow', autoSend: true);
+    await tester.pump(const Duration(milliseconds: 400));
+
+    expect(sent, isEmpty);
+    expect(provider.messages, isEmpty);
+    expect(provider.sendingMessage, isFalse);
+    expect(SharedPreferencesUtil().chatMessageDraft, 'about tomorrow');
   });
 }

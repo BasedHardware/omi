@@ -34,11 +34,18 @@ mixin ChatHistoryState on ChangeNotifier {
   @visibleForTesting
   Future<List<ServerMessage>> Function({String? appId, bool dropdownSelected})? legacyMessagesLoader;
 
+  @visibleForTesting
+  Future<List<ServerMessage>> Function({String? appId, String? chatSessionId})? clearChatOverride;
+
   int _historyEpoch = 0;
   int _messageOffset = 0;
   bool _historyDisposed = false;
   final Set<String> _namedSessions = {};
   Future<void>? _creatingSession;
+
+  /// Moves on whenever the visible thread is replaced, including at sign-out.
+  @protected
+  int get historyEpoch => _historyEpoch;
 
   bool get canSwitchChat => !chatMutationInProgress && !isClearingChat && _creatingSession == null;
 
@@ -280,11 +287,8 @@ mixin ChatHistoryState on ChangeNotifier {
         historyProblem = null;
         // The legacy cache has no session/app key. Never use it in an explicitly selected thread.
         if ((appId ?? '').isEmpty && !dropdownSelected) {
-          if (messages.isEmpty) {
-            messages = _cachedMainThread();
-          } else {
-            SharedPreferencesUtil().cachedMessages = messages;
-          }
+          // An empty answer is an empty thread: it replaces the saved copy too.
+          SharedPreferencesUtil().cachedMessages = messages;
           hasCachedMessages = messages.isNotEmpty;
         }
       }
@@ -354,6 +358,11 @@ mixin ChatHistoryState on ChangeNotifier {
   /// Sign-out: this provider outlives the account, and the next one cannot open its threads.
   @protected
   void forgetSelectedSession() {
+    _historyEpoch++;
+    isLoadingMessages = false;
+    loadingOlderMessages = false;
+    hasCachedMessages = false;
+    _clearPendingAppSwitchFence();
     chatSessionId = null;
     isFreshChat = false;
     hasOlderMessages = false;
@@ -368,11 +377,19 @@ mixin ChatHistoryState on ChangeNotifier {
       return;
     }
     setClearingChat(true);
+    final epoch = _historyEpoch;
+    final appId = appProvider?.selectedChatAppId;
+    final mainThread = chatSessionId == null && (appId ?? '').isEmpty;
     try {
-      final loaded = await clearChatServer(appId: appProvider?.selectedChatAppId, chatSessionId: chatSessionId);
+      final loaded = await (clearChatOverride ?? clearChatServer)(appId: appId, chatSessionId: chatSessionId);
+      if (epoch != _historyEpoch) return;
       resetChatDraft();
       messages = loaded.where((m) => !m.isAutomaticChatEntry).toList()
         ..sort((a, b) => a.createdAt.compareTo(b.createdAt));
+      if (mainThread) {
+        SharedPreferencesUtil().cachedMessages = [];
+        if (messages.isEmpty) hasCachedMessages = false;
+      }
     } catch (e) {
       Logger.debug('Failed to clear chat: $e');
       final l10n = globalNavigatorKey.currentContext?.l10n;

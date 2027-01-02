@@ -568,7 +568,15 @@ class MessageProvider extends ChangeNotifier with ChatHistoryState, AgentHandoff
     _chatAtCap = null;
     _chatQuotaExceeded = false;
     _readAloud.revoke();
-    forgetSelectedSession();
+    forgetSelectedSession(); // moves historyEpoch on, so a reply still in flight writes nothing
+    unawaited(stopReply());
+    sendingMessage = false;
+    showTypingIndicator = false;
+    aiStreamProgress = 1.0;
+    agentThinkingAfterText = false;
+    SharedPreferencesUtil()
+      ..cachedMessages = []
+      ..chatMessageDraft = '';
     _failedReplies.clear();
     messages = [];
     chatApps = [];
@@ -969,6 +977,8 @@ class MessageProvider extends ChangeNotifier with ChatHistoryState, AgentHandoff
     _chatQuotaExceeded = false; // Clear stale quota state from previous sends
     aiStreamProgress = 0.0;
     beginChatTurn();
+    final epoch = historyEpoch;
+    bool stale() => epoch != historyEpoch;
     _readAloud.newQuery();
     final readAloudGeneration = _readAloud.generation;
     var readAloudDelivered = false;
@@ -980,6 +990,7 @@ class MessageProvider extends ChangeNotifier with ChatHistoryState, AgentHandoff
         await OmiVoicePlaybackService.instance.interrupt(source: VoiceReplyPlaybackInterruptSource.userTyped);
       } catch (_) {} // omi-ux-allow: silent-catch -- best-effort TTS interrupt stop before starting new utterance
     }
+    if (stale()) return;
     setShowTypingIndicator(true);
     var currentAppId = appProvider?.selectedChatAppId;
     if (currentAppId == 'no_selected') {
@@ -1027,7 +1038,7 @@ class MessageProvider extends ChangeNotifier with ChatHistoryState, AgentHandoff
     Timer? timer;
 
     void flushBuffer() {
-      if (textBuffer.isNotEmpty) {
+      if (textBuffer.isNotEmpty && !stale()) {
         message.text += textBuffer;
         textBuffer = '';
         aiStreamProgress = (aiStreamProgress + 0.05).clamp(0.0, 1.0);
@@ -1038,6 +1049,8 @@ class MessageProvider extends ChangeNotifier with ChatHistoryState, AgentHandoff
 
     try {
       await prepareChatSession();
+      // The finally block below still winds the turn down.
+      if (stale()) return;
       final override = replyStreamOverride;
       final replies = override != null
           ? override(text, appId: currentAppId, filesId: fileIds, context: context, chatSessionId: chatSessionId)
@@ -1056,7 +1069,7 @@ class MessageProvider extends ChangeNotifier with ChatHistoryState, AgentHandoff
         while (await Future.any([iterator.moveNext(), stopped])) {
           final chunk = iterator.current;
           // A chunk that arrived alongside Stop (even an error) does not undo the stop.
-          if (cancel.isCompleted) break;
+          if (cancel.isCompleted || stale()) break;
           if (chunk.type == MessageChunkType.think) {
             flushBuffer();
             message.thinkings.add(chunk.text);
@@ -1131,7 +1144,7 @@ class MessageProvider extends ChangeNotifier with ChatHistoryState, AgentHandoff
       }
     } catch (e) {
       // After Stop the abort surfaces as a transport error; it is the stop, not a failure.
-      if (!cancel.isCompleted) {
+      if (!cancel.isCompleted && !stale()) {
         final failure = classifyChatStreamFailure(e);
         _logChatFailure(failure.kind, stage: 'transport', status: failure.statusCode);
         _markReplyFailed(message, _FailedReply(text: text, context: context, fileIds: fileIds, failure: failure.kind));
@@ -1141,7 +1154,10 @@ class MessageProvider extends ChangeNotifier with ChatHistoryState, AgentHandoff
     } finally {
       timer?.cancel();
       flushBuffer();
-      if (cancel.isCompleted && !chatAttemptCompleted) {
+      if (stale()) {
+        // The thread this turn belonged to is gone (sign-out); leave the current one alone.
+        completeChat(ProductOutcome.cancelled);
+      } else if (cancel.isCompleted && !chatAttemptCompleted) {
         // Stopped: keep what was already shown, drop an empty placeholder.
         if (message.text.trim().isEmpty) messages.remove(message);
         message.thinkings.clear();
@@ -1152,12 +1168,14 @@ class MessageProvider extends ChangeNotifier with ChatHistoryState, AgentHandoff
         _replyCancel = null;
         _replyDone = null;
       }
-      aiStreamProgress = 1.0;
-      setShowTypingIndicator(false);
-      setSendingMessage(false);
+      if (!stale()) {
+        aiStreamProgress = 1.0;
+        setShowTypingIndicator(false);
+        setSendingMessage(false);
+      }
       if (!done.isCompleted) done.complete();
     }
-    if (!chatAttemptCompleted) {
+    if (!chatAttemptCompleted && !stale()) {
       _logChatFailure(ChatStreamFailureClass.server, stage: 'eof');
       _markReplyFailed(message,
           _FailedReply(text: text, context: context, fileIds: fileIds, failure: ChatStreamFailureClass.server));
