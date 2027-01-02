@@ -202,7 +202,7 @@ class AuditRun {
   /// Pumps [page] inside the production theme and localizations, with a broad inert provider
   /// roster. [providers] come last, so they win the lookup for the types they seed.
   Future<void> pump(Widget page, {List<SingleChildWidget> providers = const [], bool scaffold = true}) async {
-    OmiColors.active = OmiColors.forBrightness(_light ? Brightness.light : Brightness.dark);
+    OmiColors.active = OmiColors.forBrightness(_light ? Brightness.light : Brightness.dark, fresh: _auditFresh);
     if (auditWalkMode) {
       await _walkPump(page, providers: providers, scaffold: scaffold);
       return;
@@ -220,7 +220,7 @@ class AuditRun {
             localizationsDelegates: AppLocalizations.localizationsDelegates,
             supportedLocales: const [Locale('en')],
             // The app's own theme at this revision; Android font metrics (Roboto).
-            theme: _light ? buildOmiTheme(brightness: Brightness.light) : _suite.theme(),
+            theme: _light ? buildOmiTheme(brightness: Brightness.light, fresh: _auditFresh) : _suite.theme(),
             builder: variant == null ? null : _applyVariant,
             home: scaffold ? Scaffold(backgroundColor: _suite.hostBackground, body: page) : page,
           ),
@@ -255,7 +255,7 @@ class AuditRun {
             navigatorKey: globalNavigatorKey,
             localizationsDelegates: AppLocalizations.localizationsDelegates,
             supportedLocales: const [Locale('en')],
-            theme: _auditLight ? buildOmiTheme(brightness: Brightness.light) : _suite.theme(),
+            theme: _auditLight ? buildOmiTheme(brightness: Brightness.light, fresh: _auditFresh) : _suite.theme(),
             home: const SizedBox.shrink(),
           ),
         ),
@@ -504,7 +504,10 @@ String _describe(FlutterErrorDetails error) {
 }
 
 Directory? _outputDir;
-final bool _auditLight = Platform.environment['OMI_AUDIT_BRIGHTNESS'] == 'light';
+final bool _auditLight = const {'light', 'fresh'}.contains(Platform.environment['OMI_AUDIT_BRIGHTNESS']);
+
+/// `OMI_AUDIT_BRIGHTNESS=fresh`: the light pages in the omi.me look, as `fresh_look` draws them.
+final bool _auditFresh = Platform.environment['OMI_AUDIT_BRIGHTNESS'] == 'fresh';
 
 /// Registers one test per scenario. With [output] set, writes `<id>*.png` and `frames.json` there;
 /// without it (the smoke test), renders every scenario and writes nothing.

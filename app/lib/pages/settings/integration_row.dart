@@ -57,6 +57,9 @@ class IntegrationRow extends StatelessWidget {
 
 const _labelHeight = 34.0;
 
+/// Rounded like the look's buttons.
+BorderRadius get _labelRadius => OmiColors.isFresh ? OmiRadius.pillAll : OmiRadius.mdAll;
+
 class _ActionLabel extends StatelessWidget {
   const _ActionLabel(this.label);
 
@@ -67,7 +70,7 @@ class _ActionLabel extends StatelessWidget {
     return Container(
       constraints: const BoxConstraints(minHeight: _labelHeight),
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: OmiSpacing.xxs),
-      decoration: BoxDecoration(color: OmiColors.surface2, borderRadius: OmiRadius.mdAll),
+      decoration: BoxDecoration(color: OmiColors.surface2, borderRadius: _labelRadius),
       child: Center(
         widthFactor: 1,
         heightFactor: 1,
@@ -88,7 +91,7 @@ class _ActionPlaceholder extends StatelessWidget {
       child: Container(
         width: 78,
         height: _labelHeight,
-        decoration: BoxDecoration(color: OmiColors.surface2, borderRadius: OmiRadius.mdAll),
+        decoration: BoxDecoration(color: OmiColors.surface2, borderRadius: _labelRadius),
       ),
     );
   }

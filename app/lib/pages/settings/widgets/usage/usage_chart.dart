@@ -209,8 +209,8 @@ class UsageChart extends StatelessWidget {
     return Container(
       key: const Key('usage_chart_card'),
       padding: const EdgeInsets.fromLTRB(OmiSpacing.sm, OmiSpacing.md, OmiSpacing.md, OmiSpacing.md),
-      decoration: BoxDecoration(
-          color: OmiColors.surface1, borderRadius: OmiRadius.lgAll, border: Border.all(color: OmiColors.border)),
+      decoration:
+          BoxDecoration(color: OmiColors.surface1, borderRadius: OmiRadius.lgAll, border: OmiColors.cardOutline),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Wrap(spacing: 5, runSpacing: 2, children: [
           for (final choice in UsageMetric.values)
