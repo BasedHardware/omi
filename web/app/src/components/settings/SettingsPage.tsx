@@ -702,7 +702,7 @@ const PERIOD_LABELS: Record<UsagePeriod, string> = {
   all_time: 'All Time',
 };
 
-function UsageChart({
+export function UsageChart({
   history,
   period,
 }: {
@@ -754,10 +754,9 @@ function UsageChart({
     let label = '';
 
     if (period === 'today') {
-      // For today, extract hour from ISO format "2026-01-02T00:00:00Z"
-      const timeMatch = point.date.match(/T(\d{2}):/);
-      const hour = timeMatch ? parseInt(timeMatch[1], 10) : 0;
-      label = `${hour}:00`;
+      const bucketStart = new Date(point.date);
+      const minutes = String(bucketStart.getMinutes()).padStart(2, '0');
+      label = `${bucketStart.getHours()}:${minutes}`;
     } else {
       // For other periods, parse the date portion "YYYY-MM-DD"
       const datePart = point.date.split('T')[0]; // Get date part before 'T'
