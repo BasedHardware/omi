@@ -206,6 +206,7 @@ def _check_repair_charts(revision: str) -> None:
         ('backend/charts/backend-listen', ['prod_omi_backend_listen_values.yaml']),
         ('backend/charts/pusher', ['prod_omi_pusher_values.yaml']),
         ('backend-go/deploy/pushd', ['values-prod.yaml', 'values-prod-serve.yaml']),
+        ('backend-go/deploy/workerd', ['values-prod.yaml']),
     ):
         hold = {}
         for name in ['values.yaml', *overlays]:

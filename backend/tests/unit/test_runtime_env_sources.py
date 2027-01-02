@@ -248,6 +248,24 @@ def test_record_repair_hold_requires_matching_serving_and_producer_pins(monkeypa
         check('8')
 
 
+@pytest.mark.parametrize('override', [{}, {'revision': '6'}, {'secretName': 'record-repair-hold-6'}])
+def test_repair_hold_rejects_missing_or_stale_workerd_production_pin(monkeypatch, override):
+    check = COMPOSER['_check_repair_charts']
+    workerd = ROOT / 'backend-go/deploy/workerd'
+    pin = {'enabled': True, 'revision': '7', 'secretName': 'record-repair-hold-7'}
+
+    def values(path):
+        if path == workerd / 'values.yaml':
+            return {'recordRepairHold': {'enabled': False}}
+        if path == workerd / 'values-prod.yaml':
+            return {'recordRepairHold': {**pin, **override}} if override else {}
+        return {'recordRepairHold': pin}
+
+    monkeypatch.setitem(check.__globals__, '_load_yaml', values)
+    with pytest.raises(ValueError, match='backend-go/deploy/workerd recordRepairHold'):
+        check('7')
+
+
 def test_request_tracing_is_off_in_production():
     names = {'LANGCHAIN_TRACING', 'LANGCHAIN_TRACING_V2', 'LANGSMITH_TRACING', 'LANGSMITH_TRACING_V2'}
 

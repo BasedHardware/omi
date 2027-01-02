@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Cross-plane Go runtime wiring contract: Python callers, workerd and the GPU worker agree on prod wiring.
 
-Owns three invariants that per-plane checks cannot see, because each side is valid on its own. The Go
-go-live surfaced all three as runtime failures instead of red builds:
+Owns four invariants that per-plane checks cannot see, because each side is valid on its own. The Go
+go-live surfaced the first three as runtime failures instead of red builds:
 
 1. Workerd Workload Identity: when prod workerd can serve ``erase`` or ``intake`` (``values-prod.yaml``
    enables it, or the ``gcp_backend.yml`` release step wires its ``WORKERD_*_ENABLED`` variable), the
@@ -14,6 +14,11 @@ go-live surfaced all three as runtime failures instead of red builds:
    declared for prod Cloud Run (rendered ``runtime_env.yaml`` from ``runtime_env/prod.overlay.yaml``,
    or a carried ``ops/live_only.yaml`` name), and every ``BATCH_PIPELINE_GO_COMPUTE_*`` read is
    declared by the ``batch-pipeline-worker`` chart.
+
+4. Go kill switches: every ``ops_kill`` switch in ``config/feature-flags.yaml`` (and every ``sessionSwitch``
+   and the record repair hold) that workerd or pushd reads can be set by that service's chart. For workerd the
+   release preflight must admit it too. A switch the chart never renders cannot be flipped in an incident.
+   listend is absent on purpose: its chart refuses the direct path that reads them.
 
 Accepted violations live in ``backend/deploy/go_runtime_known_gaps.json`` (keys and tracking issues
 only, never values). The ratchet runs both ways: a new violation fails, and so does a gap entry that
@@ -52,6 +57,18 @@ SESSION_CONFIG = 'backend-go/cmd/workerd/session_config.go'
 SESSION_RUNTIME = 'backend-go/cmd/workerd/session_runtime.go'
 SESSION_ROUTES = 'backend-go/internal/session/session.go'
 
+FLAG_REGISTRY = 'config/feature-flags.yaml'
+# Go service -> (sources that read its environment, chart templates that set it).
+GO_SWITCH_PLANES = {
+    'workerd': (('backend-go/cmd/workerd/*.go',), f'{WORKERD_CHART}/templates/deployment.yaml'),
+    'pushd': (
+        ('backend-go/cmd/pushd/*.go', 'backend-go/cmd/internal/captureconfig/*.go'),
+        'backend-go/deploy/pushd/templates/deployment.yaml',
+    ),
+}
+# Not registered as ops_kill, but a service that reads the hold and cannot receive it seals held recordings.
+CUSTODY_HOLDS = frozenset({'RECORD_REPAIR_HOLD_REVISION', 'RECORD_REPAIR_HOLD_MANIFEST_JSON'})
+
 PYTHON_READERS = ('backend/config/go_batch.py', 'backend/services/users/go_queue_erase.py')
 CLOUD_RUN_MANIFEST = 'backend/deploy/runtime_env.yaml'
 CLOUD_RUN_LIVE_ONLY = 'backend/deploy/ops/live_only.yaml'
@@ -77,6 +94,9 @@ INPUT_PATHS = (
     CLOUD_RUN_LIVE_ONLY,
     *GPU_WORKER_SOURCES,
     GPU_WORKER_TEMPLATES,
+    FLAG_REGISTRY,
+    *(pattern for readers, _ in GO_SWITCH_PLANES.values() for pattern in readers),
+    *(template for _, template in GO_SWITCH_PLANES.values()),
 )
 
 # Env prefix -> prod deploy target that must declare it.
@@ -350,10 +370,73 @@ def check_python_env_parity(sources: Sources) -> dict[str, str]:
 
 
 # --------------------------------------------------------------------------------------------------
+# Invariant 4: Go kill switches can be flipped.
+# --------------------------------------------------------------------------------------------------
+
+_GO_ENV_NAME = re.compile(r'"([A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+)"')
+_GO_SESSION_SWITCH = re.compile(r'\bsessionSwitch\(lookup, "([A-Z][A-Z0-9_]*)"\)')
+_OFF_WORDS = re.compile(r'\$offWords\s*:=\s*dict\s+((?:"[A-Z0-9_]+"\s+"[a-z0-9]+"\s*)+)\}\}')
+_PREFLIGHT_ENV = re.compile(r'\[\$worker\.env\[\]\.name\] - \[(.*?)\]', re.DOTALL)
+
+
+def ops_kill_switches(sources: Sources) -> set[str]:
+    rows = _mapping(_load_yaml(sources.text(FLAG_REGISTRY) or '')).get('flags') or []
+    return {
+        name
+        for row in rows
+        if row.get('kind') == 'env' and row.get('lifecycle') == 'ops_kill'
+        for name in (row['key'], *row.get('aliases', ()))
+    }
+
+
+def go_switch_reads(sources: Sources, patterns: tuple[str, ...], registered: set[str]) -> set[str]:
+    """Registered switches, custody holds and ``sessionSwitch`` names in non-test Go sources."""
+    reads: set[str] = set()
+    for path in (path for pattern in patterns for path in sources.glob(pattern)):
+        if path.endswith('_test.go'):
+            continue
+        code = re.sub(r'^\s*//.*$', '', sources.text(path) or '', flags=re.MULTILINE)
+        reads |= set(_GO_ENV_NAME.findall(code)) & (registered | CUSTODY_HOLDS)
+        reads |= set(_GO_SESSION_SWITCH.findall(code))
+    return reads
+
+
+def chart_switches(template: str) -> set[str]:
+    block = _OFF_WORDS.search(template)
+    return set(mounted_env(template)) | (set(re.findall(r'"([A-Z0-9_]+)"', block.group(1))) if block else set())
+
+
+def check_go_kill_switches(sources: Sources) -> dict[str, str]:
+    registered = ops_kill_switches(sources)
+    violations: dict[str, str] = {}
+    for plane, (readers, template) in GO_SWITCH_PLANES.items():
+        reads = go_switch_reads(sources, readers, registered)
+        if not registered or not reads:
+            violations[f'go-kill-switch-scan|{plane}|switches'] = (
+                f'no kill switch read found for {plane}; update GO_SWITCH_PLANES or FLAG_REGISTRY to where they moved'
+            )
+            continue
+        settable = chart_switches(sources.text(template) or '')
+        for name in sorted(reads - settable):
+            violations[f'go-kill-switch-unmounted|{plane}|{name}'] = (
+                f'{plane} reads {name} but {template} never sets it, so turning it off there does nothing'
+            )
+        if plane != 'workerd':
+            continue
+        preflight = _PREFLIGHT_ENV.search(sources.text(RELEASE_WORKFLOW) or '')
+        admitted = set(re.findall(r'"([A-Z0-9_]+)"', preflight.group(1))) if preflight else set()
+        for name in sorted((reads & settable) - admitted):
+            violations[f'go-kill-switch-refused|{plane}|{name}'] = (
+                f'{template} can set {name} but the workerd install preflight in {RELEASE_WORKFLOW} refuses it'
+            )
+    return violations
+
+
+# --------------------------------------------------------------------------------------------------
 # Known gaps and evaluation.
 # --------------------------------------------------------------------------------------------------
 
-INVARIANTS = (check_workerd_identity, check_workerd_vendor_keys, check_python_env_parity)
+INVARIANTS = (check_workerd_identity, check_workerd_vendor_keys, check_python_env_parity, check_go_kill_switches)
 
 
 def load_gaps(text: str | None) -> tuple[list[Gap], list[str]]:

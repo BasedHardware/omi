@@ -1908,7 +1908,10 @@ jobs:
                    "BUCKET_PRIVATE_CLOUD_SYNC", "BUCKET_AUDIO_CANONICAL_REGIONAL", "BUCKET_AUDIO_DERIVED",
                    "GO_RECORDING_SHADOW", "GO_RECORD_SEAL", "GO_ALLOWANCE_COLDLINE_COPY_ENABLED",
                    "SYNC_PART_CUSTODY", "SYNC_PART_TRANSCRIBE",
-                   "GO_RECORDING_STATE_READS", "GO_OWNER_RETRY", "GO_OWNER_RETRY_DAILY_HOURS"] | length) != 0
+                   "GO_RECORDING_STATE_READS", "GO_OWNER_RETRY", "GO_OWNER_RETRY_DAILY_HOURS",
+                   "AUDIO_DERIVED_CHUNKS_SKIP_ENABLED", "BATCH_PIPELINE_AMBIENT_IDLE_ONLY_ENABLED",
+                   "CONVERSATION_LLM_INPUT_DEDUPE_ENABLED", "GO_BATCH_SESSION_BYOK", "PIPELINE_LEDGER",
+                   "RECORD_REPAIR_HOLD_REVISION", "RECORD_REPAIR_HOLD_MANIFEST_JSON"] | length) != 0
               then error("unexpected queue consumer configuration") else
                 {replicas: .spec.replicas, account: $pod.serviceAccountName,
                  # Admission, metrics and vendor slot settings, not claim inputs (SCA-9678, SCA-10220): they may change on a running worker.
@@ -1922,6 +1925,12 @@ jobs:
                     .name == "SYNC_PART_CUSTODY" or .name == "SYNC_PART_TRANSCRIBE" or
                     .name == "GO_ALLOWANCE_COLDLINE_COPY_ENABLED" or
                     .name == "GO_RECORDING_STATE_READS" or .name == "GO_OWNER_RETRY" or .name == "GO_OWNER_RETRY_DAILY_HOURS") or
+                   # Kill switches and the incident repair hold must be able to change on a running worker.
+                   (.name == "AUDIO_DERIVED_CHUNKS_SKIP_ENABLED" or .name == "BATCH_PIPELINE_AMBIENT_IDLE_ONLY_ENABLED" or
+                    .name == "CONVERSATION_LLM_INPUT_DEDUPE_ENABLED" or .name == "GO_BATCH_SESSION_BYOK" or
+                    .name == "PIPELINE_LEDGER" or .name == "RECORD_REPAIR_HOLD_REVISION") or
+                   (.name == "RECORD_REPAIR_HOLD_MANIFEST_JSON" and
+                    .valueFrom.secretKeyRef.key == "RECORD_REPAIR_HOLD_MANIFEST_JSON") or
                    # SCA-11601: admit only canonical boolean values matching Helm RBAC/token wiring.
                    . == {name:"GO_RECORD_SEAL",value:"false"} or . == {name:"GO_RECORD_SEAL",value:"true"} or
                    # SCA-10741: opens the four audio saver routes, and only from the go-playback-saver Secret.

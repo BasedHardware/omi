@@ -26,10 +26,11 @@ to immutable Kubernetes Secret `record-repair-hold-N` under key
 `RECORD_REPAIR_HOLD_REVISION` values to N in the overlay; compose binds the
 pinned secret, including on backend-integration. Set `recordRepairHold` enabled
 with revision N and that Kubernetes secret name in production values for
-batch-pipeline-worker, backend-listen, pusher and pushd serve. Run
+batch-pipeline-worker, backend-listen, pusher, pushd serve and workerd
+(`backend-go/deploy/workerd/values-prod.yaml`). Run
 `python3 backend/deploy/compose_runtime_env.py` and repeat with `--check`;
 overrides outside versioned values evade this check. Verify actual rendered
-bindings for the repair CronJob, sweeper, seal worker and all producers. Supply
+bindings for the repair CronJob, sweeper, seal worker, workerd and all producers. Supply
 the same pair to any manual apply process. Never mount the manifest on the
 general batch worker.
 

@@ -232,6 +232,7 @@ FIREBASE_UID_PATTERN = re.compile(r'(?<![A-Za-z0-9])[A-Za-z0-9]{28}(?![A-Za-z0-9
 
 TRUTHY = frozenset({'true', '1', 'yes', 'on'})
 FALSY = frozenset({'false', '0', 'no', 'off', ''})
+OFF_WORDS = FALSY - {''}
 
 
 # --------------------------------------------------------------------------------------------------
@@ -645,6 +646,7 @@ class EnvRead:
     truthy: set[str] = field(default_factory=set)
     compared: set[str] = field(default_factory=set)  # every token the code compares the value against
     modules: set[str] = field(default_factory=set)
+    ignored_off: set[str] = field(default_factory=set)  # off words some reader treats as on
 
 
 def _literal_key(node: ast.AST, constants: dict[str, str]) -> str | None:
@@ -850,6 +852,9 @@ def scan_env_reads(source: Source, module_paths: list[str]) -> dict[str, EnvRead
                 read.compared |= {t.lower() for t in tokens}
                 if isinstance(node.ops[0], (ast.Eq, ast.In)):
                     read.truthy |= {t.lower() for t in tokens if t.lower() in TRUTHY}
+                elif off := OFF_WORDS & {t.lower() for t in tokens}:
+                    # "not one of these words" stays on for every off word the code does not list.
+                    read.ignored_off |= OFF_WORDS - off
     return reads
 
 
@@ -922,6 +927,7 @@ def build_readers(source: Source, entrypoints: set[str]) -> Readers:
             target.truthy |= read.truthy
             target.compared |= read.compared
             target.modules |= read.modules
+            target.ignored_off |= read.ignored_off
     return Readers(by_entrypoint=by_entrypoint, all_reads=merged)
 
 
@@ -1288,28 +1294,6 @@ def check_boolean_tokens(ctx: Context) -> list[Violation]:
     return out
 
 
-def check_kill_switches(ctx: Context) -> list[Violation]:
-    """Declared ops kill switches are read by code; a missing reader means flipping it off does nothing."""
-    out: list[Violation] = []
-    for model in ctx.models.values():
-        environment = _mapping(_mapping(model.manifest.get('environments')).get(model.env))
-        hosts = {
-            **{
-                f'cloud_run/{k}': v for k, v in _mapping(_mapping(environment.get('cloud_run')).get('services')).items()
-            },
-            **{f'gke/{k}': v for k, v in _mapping(environment.get('gke')).items() if k != 'config_map'},
-        }
-        for host, raw in hosts.items():
-            for key, entry in _mapping(_mapping(raw).get('env')).items():
-                if _mapping(entry).get('category') == 'ops_kill' and key not in ctx.readers.all_reads:
-                    out.append(
-                        Violation(
-                            'kill-switch-reader', model.env, f'{host}/{key}', 'no code path reads this kill switch'
-                        )
-                    )
-    return out
-
-
 def check_no_uid_literals(ctx: Context) -> list[Violation]:
     """No user identifiers in the public manifest or chart values (cohorts belong in Firestore/secrets)."""
     out: list[Violation] = []
@@ -1386,7 +1370,8 @@ INVARIANTS: tuple[tuple[str, Check], ...] = (
     ('coupled-flag', check_coupled_flags),
     ('reader-split', check_reader_split),
     ('boolean-token', check_boolean_tokens),
-    ('kill-switch-reader', check_kill_switches),
+    ('kill-switch-reader', _lane_check('kill_switches', 'check_kill_switches')),
+    ('ignored-off-word', _lane_check('kill_switches', 'check_ignored_off_words')),
     ('no-uid-literals', check_no_uid_literals),
     ('cross-env-url', check_cross_env_urls),
     ('task-target-retry-semantics', _lane_check('task_targets', 'check_task_target_retry_semantics')),  # lane 4

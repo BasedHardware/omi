@@ -1,4 +1,25 @@
 {
   "about": "Accepted cross-plane Go runtime wiring violations (backend/scripts/go_runtime_contract.py). New violations fail CI, and an entry that no longer occurs fails too: the PR that fixes a gap deletes its entry. Keys and tracking issues only, never values, UIDs or service-account emails.",
-  "gaps": []
+  "gaps": [
+    {
+      "key": "go-kill-switch-unmounted|pushd|AUDIO_DURABLE_OUTBOX_ENABLED",
+      "issue": "SCA-8182",
+      "why": "pushd reads it only to gate the record-close notice; Python forbids turning the outbox off as a rollback."
+    },
+    {
+      "key": "go-kill-switch-unmounted|pushd|PIPELINE_LEDGER",
+      "issue": "SCA-8182",
+      "why": "Prod pushd runs in mirror mode with custody off, so nothing writes the ledger yet. Wire it before pushd takes live custody."
+    },
+    {
+      "key": "go-kill-switch-unmounted|pushd|PUSHER_RECORD_SEAL_WAKE_ENABLED",
+      "issue": "SCA-8182",
+      "why": "Prod pushd runs in mirror mode with custody off. Wire it before pushd takes live custody."
+    },
+    {
+      "key": "go-kill-switch-unmounted|pushd|RECORD_SEAL_REFUSED_STAMP_ENABLED",
+      "issue": "SCA-8182",
+      "why": "Prod pushd runs in mirror mode with custody off. Wire it before pushd takes live custody."
+    }
+  ]
 }

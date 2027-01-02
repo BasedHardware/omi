@@ -30,6 +30,20 @@ for flag in GO_RECORDING_STATE_READS GO_OWNER_RETRY GO_RECORD_SEAL; do
   [[ "$dev_manifest" == *"{name: $flag, value: \"false\"}"* ]] ||
     { echo "expected dev workerd to keep $flag disabled" >&2; exit 1; }
 done
+# Every switch the chart can turn off renders the word its reader accepts; a misspelled name fails the render.
+[[ "$disabled" != *PIPELINE_LEDGER* && "$disabled" != *RECORD_REPAIR_HOLD* ]] ||
+  { echo 'default render pinned a kill switch or repair hold' >&2; exit 1; }
+off="$(render --set 'switchedOff={AUDIO_DERIVED_CHUNKS_SKIP_ENABLED,BATCH_PIPELINE_AMBIENT_IDLE_ONLY_ENABLED,CONVERSATION_LLM_INPUT_DEDUPE_ENABLED,GO_BATCH_SESSION_BYOK,PIPELINE_LEDGER}')"
+for entry in 'AUDIO_DERIVED_CHUNKS_SKIP_ENABLED, value: "false"' 'BATCH_PIPELINE_AMBIENT_IDLE_ONLY_ENABLED, value: "false"' \
+    'CONVERSATION_LLM_INPUT_DEDUPE_ENABLED, value: "false"' 'GO_BATCH_SESSION_BYOK, value: "off"' 'PIPELINE_LEDGER, value: "off"'; do
+  [[ "$off" == *"{name: $entry}"* ]] || { echo "switchedOff did not render $entry" >&2; exit 1; }
+done
+! render --set 'switchedOff={PIPELINE_LEGDER}' >/dev/null 2>&1 || { echo 'switchedOff accepted an unknown switch' >&2; exit 1; }
+hold=(--set recordRepairHold.enabled=true --set-string recordRepairHold.revision=fixture)
+! render "${hold[@]}" >/dev/null 2>&1 || { echo 'repair hold rendered without its Secret' >&2; exit 1; }
+held="$(render "${hold[@]}" --set-string recordRepairHold.secretName=hold-fixture)"
+[[ "$held" == *'name: RECORD_REPAIR_HOLD_REVISION'*'value: "fixture"'*'name: "hold-fixture"'*'key: RECORD_REPAIR_HOLD_MANIFEST_JSON'* ]] ||
+  { echo 'repair hold did not reach workerd' >&2; exit 1; }
 [[ "$disabled" == *'{name: GO_OWNER_RETRY_DAILY_HOURS, value: "1"}'* ]] ||
   { echo 'expected a one-hour rolling retry budget' >&2; exit 1; }
 [[ "$(render --set-string GO_OWNER_RETRY_DAILY_HOURS=0.5)" == *'{name: GO_OWNER_RETRY_DAILY_HOURS, value: "0.5"}'* ]] ||

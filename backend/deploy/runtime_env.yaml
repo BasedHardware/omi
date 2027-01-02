@@ -1187,7 +1187,7 @@ environments:
               value: 'true'
               category: ops_kill
             BATCH_ALLOWANCE_INTAKE_PARK_ENABLED:
-              value: 'false'
+              value: 'true'
               category: ops_kill
             BATCH_ALLOWANCE_LEGACY_PERIOD_ENABLED:
               value: 'off'
@@ -2078,7 +2078,7 @@ environments:
               value: 'true'
               category: ops_kill
             BATCH_ALLOWANCE_INTAKE_PARK_ENABLED:
-              value: 'false'
+              value: 'true'
               category: ops_kill
             BATCH_ALLOWANCE_LEGACY_PERIOD_ENABLED:
               value: 'off'
@@ -4731,7 +4731,7 @@ environments:
               value: 'true'
               category: ops_kill
             BATCH_ALLOWANCE_INTAKE_PARK_ENABLED:
-              value: 'false'
+              value: 'true'
               category: ops_kill
             BATCH_ALLOWANCE_LEGACY_PERIOD_ENABLED:
               value: 'off'
@@ -6295,7 +6295,7 @@ environments:
               value: 'true'
               category: ops_kill
             BATCH_ALLOWANCE_INTAKE_PARK_ENABLED:
-              value: 'false'
+              value: 'true'
               category: ops_kill
             BATCH_ALLOWANCE_LEGACY_PERIOD_ENABLED:
               value: 'off'
