@@ -30,7 +30,7 @@ fi
 
 work=$(mktemp -d "${TMPDIR:-/tmp}/backend-go-fs.XXXXXXXX")
 trap 'rm -rf -- "$work"' EXIT
-port=$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1])')
+port=$(python3 "$(dirname "$0")/reserve-test-port.py" "$$")
 printf '{"emulators":{"firestore":{"host":"127.0.0.1","port":%s},"ui":{"enabled":false},"singleProjectMode":false}}\n' \
     "$port" >"$work/firebase.json"
 # emulators:exec takes one shell string: write the command to a file so its arguments

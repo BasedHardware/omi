@@ -45,7 +45,8 @@ def test_sync_file_bytes_and_async_pass_reuse_embedding(monkeypatch, tmp_path):
     monkeypatch.setattr(cache, '_entries', cache.OrderedDict())
     calls = []
     response = SimpleNamespace(raise_for_status=lambda: None, json=lambda: [1.0, 0.0])
-    monkeypatch.setattr(client.httpx, 'post', lambda *a, **k: calls.append(1) or response)
+    fake_sync_client = SimpleNamespace(post=lambda *a, **k: calls.append(1) or response)
+    monkeypatch.setattr(client, 'get_stt_sync_client', lambda: fake_sync_client)
     path = tmp_path / 'clip.wav'
     path.write_bytes(audio())
     first = client.extract_embedding(str(path))

@@ -3,7 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:omi/services/live_preview/live_preview_controller.dart';
 import 'package:omi/ui/ui.dart';
 
-/// Reliability experiment `instant_live_text`: the newest lines the server streamed to this phone's
+/// Default-on flag instant_live_text: the newest lines the server streamed to this phone's
 /// listening connection, under the open conversation's transcript, until the conversation itself holds
 /// them. Shown only where the phone has no "Live on this phone" lines of its own.
 class StreamedLinesTail extends StatelessWidget {

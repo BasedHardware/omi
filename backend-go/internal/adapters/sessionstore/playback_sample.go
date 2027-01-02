@@ -14,6 +14,7 @@ type PlaybackSample struct {
 // Seek to each UTC hour separately. Apply the LIMIT to raw partial-index
 // entries, before any check that can reject them. A run of settled copies
 // can hide a piece in its hour, but cannot consume another hour's sample.
+// Keep the predicate identical to session_audio_age_cover (migration 030).
 const playbackSampleSQL = `WITH sampled AS MATERIALIZED (
  SELECT c.uid,c.session_id,c.written,s.audio_retry_at,COALESCE(s.last_result_at,s.last_chunk_at) AS published,
    (` + audioEligibility + ` ELSE '' END) AS reason
@@ -26,6 +27,7 @@ const playbackSampleSQL = `WITH sampled AS MATERIALIZED (
    c.object_uri,c.audio_state,` + copyWritten + ` AS written
  FROM session_chunks c
  WHERE c.state='complete' AND c.result IS NOT NULL AND c.object_uri IS NOT NULL
+ AND c.staging_purge_at IS NULL AND NOT COALESCE(c.metadata ? 'phone_retry_blocked',false)
  AND (c.audio_state IS NULL OR c.audio_state IN ('no_retained_text','conflict','row_sync_off','unlisted_card'))
  AND ` + copyWritten + ` >= hours.start AND ` + copyWritten + ` < hours.start + interval '1 hour'
  AND ` + copyWritten + ` > $2 AND ` + copyWritten + ` <= $1

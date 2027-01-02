@@ -9,6 +9,9 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/platform/pg"
 )
 
+// ErrRecordingFenced is a privacy refusal, as opposed to a failed read.
+var ErrRecordingFenced = errors.New("recording privacy fence")
+
 // CheckRecordingParts keeps unbounded deletions fenced for late audio. A
 // recording entirely after a completed conversation purge is disjoint in time.
 // SessionUploadBlocked still checks every target against the deleted IDs.
@@ -32,7 +35,7 @@ func CheckRecordingParts(ctx context.Context, tx pgx.Tx, uid string, spans []Cap
 		}
 	}
 	if blocked || len(spans) == 0 {
-		return errors.New("recording privacy fence")
+		return ErrRecordingFenced
 	}
 	return nil
 }

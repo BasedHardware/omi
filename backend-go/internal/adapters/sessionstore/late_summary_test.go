@@ -131,6 +131,7 @@ func (b *lateBench) sealed() bool {
 }
 
 func TestLateWordsAskForNotesOnceAfterTheQuietPeriod(t *testing.T) {
+	t.Parallel()
 	b := newLateBench(t)
 	if !b.sealed() {
 		t.Fatal("finished session holds the seal")
@@ -161,6 +162,7 @@ func TestLateWordsAskForNotesOnceAfterTheQuietPeriod(t *testing.T) {
 }
 
 func TestOnlyNewWordsReopenNotes(t *testing.T) {
+	t.Parallel()
 	for name, tc := range map[string]struct {
 		result error
 		change func(*lateBench)
@@ -181,6 +183,7 @@ func TestOnlyNewWordsReopenNotes(t *testing.T) {
 		}},
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			b := newLateBench(t)
 			tc.change(b)
 			b.publish(b.now, tc.result)
@@ -190,6 +193,7 @@ func TestOnlyNewWordsReopenNotes(t *testing.T) {
 		})
 	}
 	t.Run("failed flush", func(t *testing.T) {
+		t.Parallel()
 		b := newLateBench(t)
 		b.words("second", 2)
 		b.scope(func(a queue.Admitting) error {
@@ -208,6 +212,7 @@ func TestOnlyNewWordsReopenNotes(t *testing.T) {
 		}
 	})
 	t.Run("first notes still owed", func(t *testing.T) {
+		t.Parallel()
 		b := newLateBench(t)
 		b.exec(`UPDATE sessions SET summary_at=NULL`)
 		b.words("second", 2)
@@ -219,6 +224,7 @@ func TestOnlyNewWordsReopenNotes(t *testing.T) {
 }
 
 func TestWordsThatMakeNoLateRequestAreNotCounted(t *testing.T) {
+	t.Parallel()
 	b := newLateBench(t)
 	for i, tc := range []struct {
 		disposition session.SummaryDisposition
@@ -244,6 +250,7 @@ func TestWordsThatMakeNoLateRequestAreNotCounted(t *testing.T) {
 }
 
 func TestLateNotesAreSpacedAndLimitedPerConversation(t *testing.T) {
+	t.Parallel()
 	b := newLateBench(t)
 	at := b.now
 	for i := range int64(lateSummaryLimit) {

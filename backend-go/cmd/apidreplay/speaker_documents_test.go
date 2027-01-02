@@ -101,6 +101,7 @@ func compareRecurring(t *testing.T, owner string, docs map[string]any) {
 }
 
 func TestStoredSegmentNumbers(t *testing.T) {
+	t.Parallel()
 	segment := func(value any) any {
 		return []any{map[string]any{"start": value}}
 	}

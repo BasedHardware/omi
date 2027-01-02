@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
 	"os"
 	"testing"
 
@@ -27,7 +28,33 @@ const (
 	// RequiredEnv names the variable that, when set to 1, turns a missing emulator from a
 	// skip into a failure.
 	RequiredEnv = "TEST_FIRESTORE_REQUIRED"
+
+	// takenEnv holds the emulator's address after TakeHost.
+	takenEnv = "TEST_FIRESTORE_TAKEN_HOST"
 )
+
+// TakeHost removes HostEnv from this process's environment, where Host still finds the address.
+// The Firestore client dials HostEnv itself and then drops a store's accounting and proxies, so
+// without this every test that needs either must clear the variable with Setenv, which a parallel
+// test may not do. Call it from TestMain; the package's tests then read Host, not HostEnv.
+func TakeHost() error {
+	host := os.Getenv(HostEnv)
+	if host == "" {
+		return nil
+	}
+	return errors.Join(os.Setenv(takenEnv, host), os.Unsetenv(HostEnv))
+}
+
+// Host returns the emulator's address, or an empty string when there is no emulator.
+func Host() string { return cmp.Or(os.Getenv(HostEnv), os.Getenv(takenEnv)) }
+
+// hideHost makes the Firestore client use the endpoint it is given.
+func hideHost(tb testing.TB) {
+	tb.Helper()
+	if os.Getenv(HostEnv) != "" {
+		tb.Setenv(HostEnv, "")
+	}
+}
 
 // Bench is one test's Firestore: a fenced store, and a raw client to arrange and inspect
 // documents without the fence.
@@ -51,7 +78,7 @@ func Open(tb testing.TB) Bench {
 func OpenLossy(tb testing.TB, match string) (bench Bench, lost func() int) {
 	tb.Helper()
 	Open(tb) // Skips or fails without an emulator.
-	addr, lost := lostreply.Proxy(tb, os.Getenv(HostEnv), match)
+	addr, lost := lostreply.Proxy(tb, Host(), match)
 	return open(tb, addr), lost
 }
 
@@ -64,7 +91,7 @@ func OpenAccounted(tb testing.TB, accounting docstore.Accounting) Bench {
 
 func open(tb testing.TB, proxied string, accounting ...docstore.Accounting) Bench {
 	tb.Helper()
-	host := os.Getenv(HostEnv)
+	host := Host()
 	if host == "" {
 		if os.Getenv(RequiredEnv) == "1" {
 			tb.Fatalf("%s is not set and %s=1: this run must not skip Firestore tests", HostEnv, RequiredEnv)
@@ -80,7 +107,7 @@ func open(tb testing.TB, proxied string, accounting ...docstore.Accounting) Benc
 	if len(accounting) > 0 || proxied != "" {
 		// The client dials the emulator variable itself and drops the accounting
 		// interceptors and the proxy; an explicit endpoint keeps them.
-		tb.Setenv(HostEnv, "")
+		hideHost(tb)
 	}
 	config := docstore.Config{Project: project, Emulator: host}
 	storeConfig := config
@@ -98,12 +125,23 @@ func open(tb testing.TB, proxied string, accounting ...docstore.Accounting) Benc
 	return Bench{Store: store, Raw: raw, config: config}
 }
 
+// ownerCredentials is the token the Firestore client sends when it dials HostEnv itself. Without
+// it the emulator refuses batch writes.
+type ownerCredentials struct{}
+
+func (ownerCredentials) GetRequestMetadata(context.Context, ...string) (map[string]string, error) {
+	return map[string]string{"authorization": "Bearer owner"}, nil
+}
+
+func (ownerCredentials) RequireTransportSecurity() bool { return false }
+
 // Raw opens an unfenced client for the emulator database that cfg names.
 func Raw(tb testing.TB, cfg docstore.Config) *firestore.Client {
 	tb.Helper()
 	client, err := firestore.NewClientWithDatabase(context.Background(), cfg.Project, cmp.Or(cfg.Database, firestore.DefaultDatabaseID),
 		option.WithEndpoint(cfg.Emulator), option.WithoutAuthentication(),
-		option.WithGRPCDialOption(grpc.WithTransportCredentials(insecure.NewCredentials())))
+		option.WithGRPCDialOption(grpc.WithTransportCredentials(insecure.NewCredentials())),
+		option.WithGRPCDialOption(grpc.WithPerRPCCredentials(ownerCredentials{})))
 	if err != nil {
 		tb.Fatal(err)
 	}
@@ -121,6 +159,27 @@ func (b Bench) Mark(tb testing.TB, owner string, fields map[string]any) {
 	_, err := b.Raw.Collection(docstore.MarkerCollection).Doc(owner).Set(context.Background(), fields)
 	if err != nil {
 		tb.Fatal(err)
+	}
+}
+
+// SetAll writes many documents, keyed by path, without the fence. A BulkWriter's End reports no
+// refused write, so each result is checked.
+func (b Bench) SetAll(tb testing.TB, documents map[string]map[string]any) {
+	tb.Helper()
+	writer := b.Raw.BulkWriter(context.Background())
+	jobs := make([]*firestore.BulkWriterJob, 0, len(documents))
+	for path, fields := range documents {
+		job, err := writer.Set(b.Raw.Doc(path), fields)
+		if err != nil {
+			tb.Fatal(err)
+		}
+		jobs = append(jobs, job)
+	}
+	writer.End()
+	for _, job := range jobs {
+		if _, err := job.Results(); err != nil {
+			tb.Fatal(err)
+		}
 	}
 }
 

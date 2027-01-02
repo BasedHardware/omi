@@ -199,8 +199,10 @@ type parked struct{}
 
 type initialization struct{ activate bool }
 
-// RecoverInitialization keeps an unsealed initialization scheduled for
-// reconciliation. If the subject is already bound, it activates the same job.
+// RecoverInitialization settles an exhausted initialization. With activate, the subject
+// is already bound and the same job starts its work. Without it, the external decision is
+// still unknown: like Later, the reconciliation runs again within Config.ReconcileMax and
+// then parks for repair with its intent kept, so a redrive resumes it.
 // The subject store must durably refuse a late bind before returning Fenced.
 func RecoverInitialization(activate bool) Resolution { return initialization{activate: activate} }
 
@@ -248,10 +250,8 @@ func (i initialization) resolve(ctx context.Context, r *Run) error {
 		return ErrState
 	}
 	if !i.activate {
-		// The external initialization decision is still unknown. Keep the
-		// reconciliation intent and use a fixed floor for dependency outages.
-		return r.transition(ctx, `state='waiting',lease_until=NULL,
-ready_at=clock_timestamp()+$3*interval '1 microsecond'`, max(r.backoff(), 30*time.Second).Microseconds())
+		// The fixed floor spreads the bounded tries over a dependency outage.
+		return later{cause: *r.job.intent, delay: 30 * time.Second}.resolve(ctx, r)
 	}
 	err := r.transition(ctx, `state='ready',initializing=false,lease_until=NULL,
 ready_at=clock_timestamp(),attempts=0,deterministic_attempts=0,reconcile_attempts=0,

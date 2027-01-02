@@ -14,7 +14,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/api/updates"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix/apitest"
-	"github.com/BasedHardware/omi/backend-go/internal/platform/redisx/redistest"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore/docstoretest"
 )
 
 type stableVectors struct {
@@ -83,14 +83,14 @@ func (v stableVectors) expand(t *testing.T, row stableGroup, pair [2]int) []byte
 }
 
 func TestDesktopStable(t *testing.T) {
-	host := os.Getenv("FIRESTORE_EMULATOR_HOST")
+	t.Parallel()
+	host := docstoretest.Host()
 	if host == "" && os.Getenv("TEST_FIRESTORE_REQUIRED") != "1" {
 		t.Skip("run through scripts/with-firestore.sh")
 	}
 	if host == "" {
 		t.Fatal("missing Firestore emulator")
 	}
-	redis := redistest.Open(t, os.Getenv)
 	var v stableVectors
 	readPublisherCases(t, "stable", &v)
 	mount := operatorMount(nil)
@@ -98,7 +98,8 @@ func TestDesktopStable(t *testing.T) {
 	for _, row := range v.Groups {
 		for _, pair := range row.Pairs {
 			t.Run(fmt.Sprintf("%d-%s-%s", i, row.Current, row.Target), func(t *testing.T) {
-				replayOne(t, host, redis, v.expand(t, row, pair), "/v2/desktop/channels/promote", "desktop-control-stable", mount, nil)
+				t.Parallel()
+				replayOne(t, host, leaseRedis(t), v.expand(t, row, pair), "/v2/desktop/channels/promote", "desktop-control-stable", mount, nil)
 			})
 			i++
 		}
@@ -119,5 +120,6 @@ func operatorMount(source *githubreleases.Candidates) build {
 	}
 }
 func TestDesktopOperatorValidation(t *testing.T) {
+	t.Parallel()
 	replayDesktopValidation(t, "operator_validation", 98, operatorMount(nil))
 }

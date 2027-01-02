@@ -6,6 +6,7 @@ import sys
 import os
 import time
 import unittest
+from unittest.mock import patch
 
 # Add parent directory to path
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -46,11 +47,11 @@ class TestInMemoryCacheManager(unittest.TestCase):
         result = self.cache.get('test_key')
         self.assertEqual(result, test_data)
 
-        # Wait for expiration
-        time.sleep(1.5)
-
-        # Should be expired now
-        result = self.cache.get('test_key')
+        # Move the clock past the expiration
+        later = time.time() + 1.5
+        with patch.object(time, 'time', lambda: later):
+            # Should be expired now
+            result = self.cache.get('test_key')
         self.assertIsNone(result)
 
     def test_cache_overwrite(self):

@@ -23,7 +23,7 @@ ENDPOINT = 'http://127.0.0.1:8000/v1/audio/transcriptions'
 FRAME_DURATION_SECONDS = 0.08
 # Conservative warmer-temperature retry ladder only for runaway loops or
 # unaligned non-empty decodes (never for clean empty windows).
-RETRY_TEMPERATURES = ('0', '0.2', '0.4')
+RETRY_TEMPERATURES = ('0', '0.2', '0.4', '0.6', '0.8')
 _COMPRESSION_MIN_BYTES = 160
 _COMPRESSION_RATIO_LIMIT = 2.8
 _EXTREME_COMPRESSION_MIN_BYTES = 240
@@ -32,7 +32,11 @@ _RUNAWAY_LETTERS_PER_SECOND = 18.0
 _CHAR_NGRAM_MAX_SIZE = 24
 _CHAR_NGRAM_MIN_REPEATS = 6
 _CHAR_NGRAM_MIN_SPAN = 24
+_CHAR_NGRAM_ALIGNED_MIN_SPAN = 36
+_CHAR_NGRAM_ALIGNED_MIN_FRACTION = 0.4
 _WORD_NGRAM_MAX_SIZE = 8
+_WORD_NGRAM_ALIGNED_MIN_SPAN = 14
+_WORD_NGRAM_ALIGNED_MIN_FRACTION = 0.4
 _STRAY_PUNCTUATION_MAX_CHARS = 8
 
 logger = logging.getLogger(__name__)
@@ -53,7 +57,7 @@ def _compression_ratio(text: str) -> float:
     return len(raw) / max(1, len(zlib.compress(raw)))
 
 
-def _has_repeated_char_ngram(text: str) -> bool:
+def _has_repeated_char_ngram(text: str, *, aligned: bool = False) -> bool:
     compact = ''.join(unicodedata.normalize('NFKC', text).split())
     n = len(compact)
     if n < _CHAR_NGRAM_MIN_SPAN:
@@ -69,13 +73,15 @@ def _has_repeated_char_ngram(text: str) -> bool:
             while pos + size <= n and compact[pos : pos + size] == piece:
                 repeats += 1
                 pos += size
-            if repeats >= _CHAR_NGRAM_MIN_REPEATS and repeats * size >= _CHAR_NGRAM_MIN_SPAN:
-                return True
+            span = repeats * size
+            if repeats >= _CHAR_NGRAM_MIN_REPEATS and span >= _CHAR_NGRAM_MIN_SPAN:
+                if not aligned or span >= _CHAR_NGRAM_ALIGNED_MIN_SPAN or span >= n * _CHAR_NGRAM_ALIGNED_MIN_FRACTION:
+                    return True
             index = pos if repeats > 1 else index + 1
     return False
 
 
-def _has_repeated_word_ngram(text: str) -> bool:
+def _has_repeated_word_ngram(text: str, *, aligned: bool = False) -> bool:
     tokens = unicodedata.normalize('NFKC', text).lower().split()
     n = len(tokens)
     if n < 8:
@@ -93,7 +99,9 @@ def _has_repeated_word_ngram(text: str) -> bool:
                 repeats += 1
                 pos += size
             if repeats >= min_repeats:
-                return True
+                span = repeats * size
+                if not aligned or span >= _WORD_NGRAM_ALIGNED_MIN_SPAN or span >= n * _WORD_NGRAM_ALIGNED_MIN_FRACTION:
+                    return True
             index = pos if repeats > 1 else index + 1
     return False
 
@@ -101,10 +109,11 @@ def _has_repeated_word_ngram(text: str) -> bool:
 def repetition_loop_kind(text: str, *, aligned: bool = False, duration: float | None = None) -> str | None:
     """Detect runaway decoder repetition loops without rejecting normal speech.
 
-    Exact back-to-back n-gram and punctuation loops are rejected regardless of
-    alignment. Moderate compression alone is only rejected when corroborated by
-    missing alignment, impossible speaking rate, or extreme compression so
-    legitimate structured speech (e.g. schedules/lists) is preserved.
+    Punctuation loops and unaligned/partially-aligned n-gram loops are rejected
+    strictly. When CTC fully aligns every spoken character in the window, brief
+    natural human repetitions (e.g. backchannels inside a long window) pass
+    unless the repeated span dominates the window, exceeds the aligned runaway
+    span cap, or hits extreme compression / impossible speaking rate.
     """
     stripped = text.strip()
     if not stripped:
@@ -112,7 +121,7 @@ def repetition_loop_kind(text: str, *, aligned: bool = False, duration: float | 
     letters = _letters(stripped)
     if not letters and len(stripped) > _STRAY_PUNCTUATION_MAX_CHARS:
         return 'punctuation_loop'
-    if _has_repeated_char_ngram(stripped) or _has_repeated_word_ngram(stripped):
+    if _has_repeated_char_ngram(stripped, aligned=aligned) or _has_repeated_word_ngram(stripped, aligned=aligned):
         return 'ngram_loop'
     raw_len = len(stripped.encode('utf-8'))
     if raw_len >= _COMPRESSION_MIN_BYTES:
@@ -151,7 +160,11 @@ def timed_words(response, duration):
         # Empty ASR for one window is valid; chunk-level assembly fails only if every window is empty.
         return []
     expected_letters = _letters(stripped)
-    loop_kind = repetition_loop_kind(stripped, aligned=bool(rows), duration=duration)
+    aligned_row_letters = _letters(
+        ''.join(r['word'] for r in rows if isinstance(r, dict) and isinstance(r.get('word'), str))
+    )
+    fully_aligned = bool(rows) and aligned_row_letters == expected_letters
+    loop_kind = repetition_loop_kind(stripped, aligned=fully_aligned, duration=duration)
     if loop_kind is not None:
         _reject(
             ValidationReason.WORD_CLOCK,

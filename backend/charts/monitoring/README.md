@@ -483,9 +483,12 @@ Each component has dev and prod values:
 
 Target layout on `monitor.omi.me` (Monitoring, org 1) after the separate Helm
 upgrade and cleanup dispatch. The upgrade disables the 24 bundled dashboards
-with `grafana.defaultDashboardsEnabled: false`. The cleanup removes only
-Deepgram self-hosted and the community K8s Node Metrics / Multi Clusters import.
-The two Git exports below stay outside the automatic provisioning allowlist.
+with `grafana.defaultDashboardsEnabled: false`. The cleanup removes the boards in
+`DELETE` in `backend/scripts/cleanup_grafana_dashboards.py`: Deepgram self-hosted,
+the community K8s Node Metrics import, the old Cloud Run Pusher board, Backend API
+Monitoring v1, Omi Kubernetes Events (now a panel on Cloud Run Services - Logs),
+Plugins, and the boards of the retired VAD, Diarizer and Parakeet services.
+The LLM Gateway Git export below stays outside the automatic provisioning allowlist.
 
 ### General
 
@@ -501,34 +504,38 @@ The two Git exports below stay outside the automatic provisioning allowlist.
 | Backend-integration | `5be48038-a72b-4938-99ed-7a8747655294` | Cloud Run backend-integration |
 | Backend-sync | `8bf7bd3f-8dbc-4f86-a532-557bfac0d7ac` | Cloud Run backend-sync |
 | Backend | `0253019b-c68a-4aef-a27d-6bb3408727fb` | Cloud Run backend (main API) |
-| Plugins | `e736ab7d-d3e8-444f-a743-369b054def9e` | Cloud Run plugins service |
 | Backend API Monitoring | `3e7c5f57-a1be-4175-81e6-1f0c7c28b9dd` | v2 error logs and API latency |
 | Pipeline queues | `omi-batch-stuck-census` | Pipeline queue census |
 | Backend-listen | `855b2e16-c098-407a-85dc-dc9ce87698a9` | GKE WebSocket listener |
-| Diarizer | `303b7396-ce6e-48ee-be24-9c157a710adf` | Speaker diarization GPU service |
-| Parakeet ASR Monitoring | `07e4c65f-ae79-414d-bf05-99468267d199` | GPU ASR service metrics |
 | Pusher | `c758b698-01a0-4b5c-b58c-e81e4ff33ccd` | Audio pusher service |
-| VAD | `72cfe240-ae8c-4076-845e-c58e28f12d87` | Voice activity detection GPU service |
 | Cloud Armor denied requests | `5feac510-b391-48fc-9c4b-1b8dde4ab32a` | WAF/security denied traffic |
-| Cloud Run Services - Logs | `d2d782ef-f537-46b8-969d-f73561ec7d07` | Aggregated Cloud Run logs view |
+| Cloud Run Services - Logs | `d2d782ef-f537-46b8-969d-f73561ec7d07` | Cloud Run service logs and Kubernetes warning events |
 | Fleet telemetry | `omi-fleet-telemetry` | Device health |
 | Global External ALB | `59aa0de7-15c6-413f-acba-b7e99296ad75` | External load balancer metrics |
-| GPU Capacity & Health | `42c46538-7de5-4bd5-a948-9713131330c0` | GPU allocation, utilization and OOMs (Git export) |
-| Omi Kubernetes Events | `3714dbfa-114b-47a0-99ca-1a26354e792a` | K8s event stream (OOM kills, pod evictions) |
+| GPU Capacity & Health | `42c46538-7de5-4bd5-a948-9713131330c0` | GPU allocation, utilization, temperature and power |
 | LLM Gateway — Production | `omi-llm-gateway-prod` | Gateway latency, errors and fallback use (Git export) |
 | Omi Services Overview | `6d3d0897-c5a8-4f7b-b034-a3718c52a63b` | Service health |
 | Omi Translation Pipeline | `omi-translation-pipeline` | Translation service |
 | Resilience / Fallbacks | `omi-resilience-fallbacks` | Fallback rates, sync/pusher SLOs, gateway ticket tier — see `backend/docs/runbooks/resilience-dashboards.md` |
 | Per-Status-Code Latency | `6df1be4c-0ff4-4688-a371-5f64e0aeb9e1` | Cloud Run p99 by response class and timeout counts (live only) |
 
-The older Backend API Monitoring v1 (`57c2a5ea-c310-4401-ac72-54dbc6da4c7e`)
-stays in its existing location because v2 has the same title.
+### Panel health audit
+
+`backend/scripts/audit_grafana_panels.py --lint-only backend/charts/monitoring/dashboards`
+runs offline on every dashboard change. With `--url https://monitor.omi.me --token-file
+<path> --expect-org 1` it runs each live panel's queries once and lists broken, empty and
+slow panels. It sends only GET and `POST /api/ds/query`, and its reports hold counts and
+timings, never metric values. Use a Viewer token; boards hidden from it are not audited.
 
 ### Reviewed dashboard cleanup
 
 Dispatch `grafana_dashboard_provisioning.yml` on `main` with `environment=prod`,
 `scope=cleanup`, and the default alert inputs. This scope skips all alert and
 Business steps. Personal bookmarks are outside the dashboard and rule scan.
+
+Provision the alert rules first: plan refuses while a live rule or board still links to
+a board on the delete list. It also fails if the token cannot read a listed board, because
+search hides such boards; an organization admin must then delete that board.
 
 1. Leave `cleanup_operation=plan` to inspect all actions without writes.
 2. After review, select `apply`. CI uploads `grafana-dashboard-backup-prod-<run_id>`
@@ -735,7 +742,7 @@ curl -s -H "Authorization: Bearer $MONITOR_GRAFANA_TOKEN" \
 
 3. **Add to version control:**
    - Save the JSON to `backend/charts/monitoring/dashboards/<name>.json`
-   - Use a descriptive filename matching the dashboard title (e.g. `parakeet-asr-monitoring.json`)
+   - Use a descriptive filename matching the dashboard title (e.g. `omi-translation.json`)
    - Strip runtime fields: `.id`, `.version` (done by the `jq` command above)
    - Keep the `.uid` field — it links the repo copy to the live dashboard
 
@@ -770,20 +777,20 @@ export MONITOR_GRAFANA_TOKEN="your-token"
 export GRAFANA_HOST="https://monitor.omi.me"  # or monitor.omiapi.com
 
 # 2. Export the updated dashboard
-DASHBOARD_UID="07e4c65f-ae79-414d-bf05-99468267d199"  # example: Parakeet ASR
+DASHBOARD_UID="omi-translation-pipeline"  # example: Omi Translation Pipeline
 curl -s -H "Authorization: Bearer $MONITOR_GRAFANA_TOKEN" \
   "$GRAFANA_HOST/api/dashboards/uid/$DASHBOARD_UID" | \
-  jq '.dashboard | del(.id, .version)' > dashboards/parakeet-asr-monitoring.json
+  jq '.dashboard | del(.id, .version)' > dashboards/omi-services/omi-translation.json
 
 # 3. Review the diff
-git diff dashboards/parakeet-asr-monitoring.json
+git diff dashboards/omi-services/omi-translation.json
 
 # 4. Commit and PR
-git add dashboards/parakeet-asr-monitoring.json
-git commit -m "sync(monitoring): export parakeet dashboard from Grafana UI"
+git add dashboards/omi-services/omi-translation.json
+git commit -m "sync(monitoring): export translation dashboard from Grafana UI"
 ```
 
-**Bulk sync (all 17 custom dashboards):**
+**Bulk sync:**
 ```bash
 export MONITOR_GRAFANA_TOKEN="your-token"
 export GRAFANA_HOST="https://monitor.omi.me"
@@ -791,25 +798,19 @@ export GRAFANA_HOST="https://monitor.omi.me"
 # UID → folder mapping (mirrors repo directory structure)
 declare -A DASHBOARDS=(
   # general/
-  ["57c2a5ea-c310-4401-ac72-54dbc6da4c7e"]="general"
   ["3e7c5f57-a1be-4175-81e6-1f0c7c28b9dd"]="general"
-  ["07e4c65f-ae79-414d-bf05-99468267d199"]="general"
   # cloud-run/
   ["0253019b-c68a-4aef-a27d-6bb3408727fb"]="cloud-run"
   ["5be48038-a72b-4938-99ed-7a8747655294"]="cloud-run"
   ["8bf7bd3f-8dbc-4f86-a532-557bfac0d7ac"]="cloud-run"
-  ["e736ab7d-d3e8-444f-a743-369b054def9e"]="cloud-run"
   # gke/
   ["855b2e16-c098-407a-85dc-dc9ce87698a9"]="gke"
   ["fedizdcosu1oga"]="gke"
-  ["303b7396-ce6e-48ee-be24-9c157a710adf"]="gke"
   ["c758b698-01a0-4b5c-b58c-e81e4ff33ccd"]="gke"
-  ["72cfe240-ae8c-4076-845e-c58e28f12d87"]="gke"
   # omi-services/
   ["5feac510-b391-48fc-9c4b-1b8dde4ab32a"]="omi-services"
   ["d2d782ef-f537-46b8-969d-f73561ec7d07"]="omi-services"
   ["59aa0de7-15c6-413f-acba-b7e99296ad75"]="omi-services"
-  ["3714dbfa-114b-47a0-99ca-1a26354e792a"]="omi-services"
   ["omi-resilience-fallbacks"]="omi-services"
 )
 
@@ -1010,24 +1011,18 @@ Read JSON from repo → Import via Grafana API → Dashboard is live
 backend/charts/monitoring/
 ├── dashboards/                          # Grafana dashboard JSON (source of truth)
 │   ├── general/                         # Matches Grafana "General" folder
-│   │   ├── backend-api-monitoring-v1.json
-│   │   ├── backend-api-monitoring-v2.json
-│   │   └── parakeet-asr-monitoring.json
+│   │   └── backend-api-monitoring-v2.json
 │   ├── cloud-run/                       # Matches Grafana "Cloud Run" folder
 │   │   ├── backend.json
 │   │   ├── backend-integration.json
-│   │   ├── backend-sync.json
-│   │   └── plugins.json
+│   │   └── backend-sync.json
 │   ├── gke/                             # Matches Grafana "GKE" folder
 │   │   ├── backend-listen.json
-│   │   ├── diarizer.json
-│   │   ├── pusher.json
-│   │   └── vad.json
+│   │   └── pusher.json
 │   └── omi-services/                    # Matches Grafana "Omi Services" folder
 │       ├── cloud-armor-denied-requests.json
 │       ├── cloud-run-services-logs.json
 │       ├── global-external-alb.json
-│       ├── omi-kubernetes-events.json
 │       └── resilience-fallbacks.json
 ├── alerts/                              # (proposed) PrometheusRule or Grafana alert YAML
 │   └── ...

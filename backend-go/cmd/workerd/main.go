@@ -48,6 +48,9 @@ func run(ctx context.Context, args []string, logger *slog.Logger) error {
 	if len(args) > 0 && args[0] == "owe-audio" {
 		return runOweAudio(ctx, args[1:], os.LookupEnv, os.Stdout)
 	}
+	if len(args) > 0 && args[0] == "session-chunks-retention" {
+		return runChunkRetention(ctx, args[1:], os.LookupEnv, os.Stdout)
+	}
 	if len(args) > 0 && args[0] == "summary-cohort" {
 		return runSummaryCohort(ctx, args[1:], os.LookupEnv, os.Stdout)
 	}
@@ -59,7 +62,7 @@ func run(ctx context.Context, args []string, logger *slog.Logger) error {
 	}
 	migrate := len(args) == 1 && args[0] == "migrate"
 	if len(args) != 0 && !migrate {
-		return errors.New("usage: workerd [migrate|migration-plan|migrate-additive|preflight|recording-replay|owe-audio [options]|summary-cohort <S>]")
+		return errors.New("usage: workerd [migrate|migration-plan|migrate-additive|preflight|recording-replay|owe-audio [options]|session-chunks-retention [options]|summary-cohort <S>]")
 	}
 	return startWorkerd(ctx, logger, migrate)
 }

@@ -696,3 +696,72 @@ async def test_delivery_check_labels_are_closed(delivery, delivery_check):
     assert {(sample.labels['event_type'], sample.labels['result']) for sample in samples} == {
         (event, result) for event in events for result in ('allowed', 'blocked', 'unavailable')
     }
+
+
+async def _open_circuit_day_summary(delivery, monkeypatch, summary_json):
+    client, _, cb = delivery
+    cb.allow_request.return_value = False
+    redis = MagicMock()
+    monkeypatch.setattr(webhook_health, 'r', redis)
+    monkeypatch.setattr(webhooks, 'enqueue_dev_webhook_dlq', webhook_health.enqueue_dev_webhook_dlq)
+    await webhooks.day_summary_webhook('uid', 'private', summary_json)
+    client.post.assert_not_awaited()
+    return redis
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    'summary_json,source_id', [({'id': 'sum-1', 'text': 'private'}, 'sum-1'), (None, None)], ids=['id', 'none']
+)
+async def test_open_circuit_day_summary_queues_only_the_id(
+    delivery, delivery_check, monkeypatch, summary_json, source_id
+):
+    enqueue = MagicMock(wraps=webhook_health.enqueue_dev_webhook_dlq)
+    monkeypatch.setattr(webhook_health, 'enqueue_dev_webhook_dlq', enqueue)
+
+    redis = await _open_circuit_day_summary(delivery, monkeypatch, summary_json)
+
+    assert enqueue.call_args.kwargs['payload'] == ({'id': source_id} if source_id else None)
+    redis.lpush.assert_called_once()
+    entry = json.loads(redis.lpush.call_args.args[1])
+    assert entry['source_id'] == source_id
+    assert entry['error'] == 'circuit_open'
+    assert 'private' not in str(entry)
+
+
+@pytest.mark.asyncio
+async def test_open_circuit_day_summary_is_not_queued_when_delivery_is_blocked(delivery, delivery_check, monkeypatch):
+    delivery_check.return_value = True
+
+    redis = await _open_circuit_day_summary(delivery, monkeypatch, {'id': 'sum-1'})
+
+    redis.lpush.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_open_circuit_day_summary_is_not_queued_when_dispatch_is_privacy_blocked(delivery, monkeypatch):
+    monkeypatch.setattr(webhooks, '_authorize_unsent_dispatch', AsyncMock(side_effect=webhooks._SourceRemoved()))
+
+    redis = await _open_circuit_day_summary(delivery, monkeypatch, {'id': 'sum-1'})
+
+    redis.lpush.assert_not_called()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('exc', [webhooks._SourceRemoved(), webhooks.ConversationMarkersUnavailable()])
+async def test_open_circuit_day_summary_is_not_queued_when_source_is_hidden_or_unavailable(delivery, monkeypatch, exc):
+    monkeypatch.setattr(webhooks, '_check_summary_source', MagicMock(side_effect=exc))
+
+    redis = await _open_circuit_day_summary(delivery, monkeypatch, {'id': 'sum-1'})
+
+    redis.lpush.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_closed_circuit_day_summary_success_is_not_queued(delivery):
+    _, _, cb = delivery
+
+    await webhooks.day_summary_webhook('uid', 'summary', {'id': 'sum-1'})
+
+    webhooks.enqueue_dev_webhook_dlq.assert_not_called()
+    cb.record_success.assert_called_once_with()

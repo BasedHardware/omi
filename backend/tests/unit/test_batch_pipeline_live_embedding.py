@@ -12,6 +12,7 @@ import tomllib
 import pytest
 
 from diarizer import batch_pipeline_runtime as runtime
+from tests.support.ast_scan import ImportTreesByPath, cyclic_gc_paused
 
 BACKEND_DIR = Path(__file__).resolve().parents[2]
 EMBEDDING_ENV = {
@@ -160,7 +161,9 @@ def batch_image_closure():
     sys.modules[spec.name] = module
     spec.loader.exec_module(module)
     contract = next(c for c in module.load_contracts() if c.name == 'batch-pipeline-worker')
-    return contract.entrypoints, set(module.third_party_dependency_modules(contract))
+    with cyclic_gc_paused():
+        dependencies = module.third_party_dependency_modules(contract, _trees=ImportTreesByPath(module._import_tree))
+    return contract.entrypoints, set(dependencies)
 
 
 def test_batch_image_lock_carries_the_t4_server_pins_and_the_probe_sees_them(batch_image_closure):

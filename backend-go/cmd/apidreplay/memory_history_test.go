@@ -11,6 +11,7 @@ import (
 )
 
 func TestMemoryHistoryPython(t *testing.T) {
+	t.Parallel()
 	replay(t, unpackCases(t, "memory-history"), func(_ *testing.T, e env) apix.Unit {
 		return memories.HistoryUnit(memoryPages(e))
 	})

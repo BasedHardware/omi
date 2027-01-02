@@ -1,0 +1,4 @@
+{
+  "kind": "none",
+  "reason": "Sends counts of how the audio-receipt check judged recordings, only from accounts in the custody_durable_audio_release cohort. Nothing visible changes."
+}

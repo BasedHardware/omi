@@ -31,6 +31,7 @@ SETTINGS = {
     "GO_BATCH_SAVE_SESSION_AUDIO": "saveSessionAudio",
     "GO_BATCH_SESSION_NATIVE_RECORD": "nativeRecord",
     "GO_BATCH_VENDOR_CONCURRENCY": "vendorConcurrency",
+    "GO_SESSION_CHUNKS_RETENTION_ENABLED": "chunkRetention",
 }
 
 

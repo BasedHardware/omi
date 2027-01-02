@@ -46,3 +46,13 @@ func ListenPayload(ctx context.Context, deviceID string, onPayload func([]byte))
 func ReadCodec(ctx context.Context, deviceID string) (CodecID, error) {
 	return readCodec(ctx, deviceID)
 }
+
+// connectDecision determines whether connect may proceed (and whether it may
+// fall back to direct Address.Set after a scan timeout) once Scan has exited.
+// A cancelled parent context always aborts before Connect.
+func connectDecision(parent context.Context, found bool) (allowFallback bool, err error) {
+	if err := parent.Err(); err != nil {
+		return false, err
+	}
+	return !found, nil
+}

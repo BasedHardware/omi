@@ -25,6 +25,7 @@ from utils.batch_pipeline.go_transport import (
     GoAdmissionUnavailable,
     read_workerd_receipt,
 )
+from utils.metrics import OMI_SYNC_DISPATCH_ATTEMPTS_TOTAL
 
 logger = logging.getLogger(__name__)
 # Never expose arbitrary remote headers or exception text to Cloud Logging.
@@ -582,13 +583,29 @@ def require_ready_transport(uid):
         raise GoCohortRefused('Go session readiness probe failed', cause=RefusalCause.READINESS)
 
 
+def _count_dispatch(mode):
+    try:
+        OMI_SYNC_DISPATCH_ATTEMPTS_TOTAL.labels(mode=mode, app_build='unknown').inc()
+    except Exception:
+        logger.warning('event=sync_dispatch_metric_failed')
+
+
 def _submit(uid, body, handle, *, allow_staged=False, send_by=None, byok=False, grant=None, capture=None):
     bound = {} if send_by is None else {'send_by': send_by}
     if grant is not None:
         bound['grant'] = grant
     if capture:
         bound['capture'] = capture
-    reply = _call('POST', ADMISSION_PATH, uid, body, byok=byok, **bound)
+    try:
+        reply = _call('POST', ADMISSION_PATH, uid, body, byok=byok, **bound)
+    except (GoAdmissionRefused, AdmissionEpochSealed, AdmissionPrivacyPending, AdmissionPrivacyBlocked):
+        _count_dispatch('refused')
+        raise
+    except GoAdmissionUnavailable as error:
+        # These failures precede delivery. A lost reply may already have committed.
+        unsent = error.reason in (AdmissionFailure.PREFLIGHT, AdmissionFailure.IDENTITY, AdmissionFailure.CONNECT)
+        _count_dispatch('refused' if unsent else 'enqueue_uncertain')
+        raise
     dispositions = {'accepted', 'cache_hit', 'staged'} if allow_staged else {'accepted', 'cache_hit'}
     if (
         reply is None
@@ -600,7 +617,9 @@ def _submit(uid, body, handle, *, allow_staged=False, send_by=None, byok=False, 
         failure = AdmissionFailure.RECEIPT_MISMATCH
         if reply and reply.get('disposition') == 'staged':
             failure = AdmissionFailure.STAGED
+        _count_dispatch('enqueue_uncertain')
         raise GoAdmissionUnavailable('session admission has no accepted receipt', reason=failure)
+    _count_dispatch('acknowledged')
     return reply['disposition'] == 'accepted'
 
 
@@ -850,3 +869,12 @@ def sealed_receipts(uid, epoch, after, *, early=False):
 
 def recording_offer(uid, offer):
     return _session_call('/internal/batch/recording-offer', uid, offer)
+
+
+def recording_offer_shadow(uid, offer):
+    """The same plan with the reason of a refusal, without a receipt. Workerd answers it while custody is off."""
+    body = _json_bytes({**offer, 'shadow': True})
+    reply = _call('POST', '/internal/batch/recording-offer', uid, body, timeout=5, token_timeout=2)
+    if reply is None or reply.get('version') != 1:
+        raise GoAdmissionUnavailable('session route unavailable')
+    return reply

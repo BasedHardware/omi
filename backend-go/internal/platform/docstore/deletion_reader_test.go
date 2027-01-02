@@ -44,6 +44,10 @@ func (s *rowServer) BatchGetDocuments(req *firestorepb.BatchGetDocumentsRequest,
 	return nil
 }
 
+func boolValue(v bool) *firestorepb.Value {
+	return &firestorepb.Value{ValueType: &firestorepb.Value_BooleanValue{BooleanValue: v}}
+}
+
 func textValue(s string) *firestorepb.Value {
 	return &firestorepb.Value{ValueType: &firestorepb.Value_StringValue{StringValue: s}}
 }
@@ -65,6 +69,7 @@ func TestSendWaitsForAnUnfinishedDelete(t *testing.T) {
 		rows  map[string]fields
 		marks string
 		want  error
+		gone  bool
 	}{
 		"live claim":                 {rows: map[string]fields{"conversations/rec": {claims: held("kept", 90, 120)}}},
 		"mark left out of the reply": {rows: map[string]fields{"conversations/rec": {claims: held("kept", 90, 120)}}, marks: "omitted", want: unread},
@@ -76,6 +81,10 @@ func TestSendWaitsForAnUnfinishedDelete(t *testing.T) {
 			"conversations/into": {blocks: held("old", 0, 50), claims: held("kept", 0, 50)}}, want: docstore.ErrSendBlocked},
 		"block next to a finished cut": {rows: map[string]fields{"conversations/rec": {cuts: held("old", 0, 50), blocks: held("gone", 90, 120)}}, want: docstore.ErrSendBlocked},
 		"block without a mark":         {rows: map[string]fields{"conversations/rec": {blocks: held("gone", 90, 120), claims: held("kept", 90, 105)}}, want: docstore.ErrSendBlocked},
+		"withdrawn":                    {rows: map[string]fields{"conversations/rec": {claims: held("kept", 90, 120), "v3_owner_deleted": boolValue(true)}}, gone: true},
+		"withdrawn at":                 {rows: map[string]fields{"conversations/rec": {claims: held("kept", 90, 120), "v3_owner_deleted": textValue("2026-01-01T00:00:00Z")}}, gone: true},
+		"withdrawn on a redirect":      {rows: map[string]fields{"conversations/rec": {"sync_merged_into": textValue("into")}, "conversations/into": {"v3_text_erased": boolValue(true)}}, gone: true},
+		"withdrawal unset":             {rows: map[string]fields{"conversations/rec": {claims: held("kept", 90, 120), "v3_owner_deleted": boolValue(false)}}},
 		"instant elsewhere": {rows: map[string]fields{"deleted_conversations/gone": {},
 			"conversations/rec": {blocks: held("gone", 50, 50), claims: held("gone", 50, 50)}}},
 		"instant inside": {rows: map[string]fields{"deleted_conversations/gone": {},
@@ -85,7 +94,7 @@ func TestSendWaitsForAnUnfinishedDelete(t *testing.T) {
 			reader := openDeletionFixture(t, &rowServer{rows: tc.rows, marks: tc.marks})
 			gone, err := reader.Deleted(t.Context(), &alive{tenant: "owner"}, []docstore.DeletionBinding{{IDs: []string{"rec"}, Start: 100, End: 110, Send: true}})
 			waits := errors.Is(err, docstore.ErrSendBlocked) || errors.Is(err, docstore.ErrSpanUnknown)
-			if gone || errors.Is(tc.want, unread) != (err != nil && !waits) || !errors.Is(tc.want, unread) && !errors.Is(err, tc.want) {
+			if gone != tc.gone || errors.Is(tc.want, unread) != (err != nil && !waits) || !errors.Is(tc.want, unread) && !errors.Is(err, tc.want) {
 				t.Fatalf("gone = %t, err = %v, want %v", gone, err, tc.want)
 			}
 		})

@@ -13,6 +13,7 @@ import (
 )
 
 func TestAppInstallsPython(t *testing.T) {
+	t.Parallel()
 	replay(t, unpackCases(t, "app-installs"), func(t *testing.T, e env) apix.Unit {
 		t.Helper()
 		return appscatalog.InstallUnit(appsstore.New(e.Docs, e.Redis, e.Clock), appscatalog.Config{}, appsstore.SetupTransport(installStub{t}))

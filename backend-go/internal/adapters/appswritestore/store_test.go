@@ -1,8 +1,10 @@
 package appswritestore
 
 import (
+	"errors"
 	"maps"
 	"os"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -161,6 +163,48 @@ func TestUsernameNeverOverwritesAnotherAccountsLatch(t *testing.T) {
 	}
 	if _, ttl, err := s.Command("TTL", "username:"+name+":uid"); err != nil || ttl <= 0 || ttl > 86400 {
 		t.Fatal(ttl, err)
+	}
+}
+
+// Every candidate is taken, by a persona doc or by another account's latch: the search ends.
+func TestUsernameStopsAfterItsLastCandidate(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		owner string // the persona doc's owner, or "" when only latches hold the names
+	}{{"persona docs", "someone-else"}, {"latches", ""}} {
+		t.Run(tc.name, func(t *testing.T) {
+			var asked []string
+			claims := 0
+			s := Store{UID: "me", FindUsernameOwner: func(name string) (string, error) {
+				if len(asked) > usernameAttempts {
+					return "", errors.New("the search did not stop")
+				}
+				asked = append(asked, name)
+				return tc.owner, nil
+			}, Command: func(...string) (string, int64, error) { claims++; return "", 0, nil }}
+			name, err := s.Username("alice", true)
+			if err != nil || name != "" {
+				t.Fatalf("name = %q, %v", name, err)
+			}
+			if len(asked) != 100 || asked[0] != "alice" || asked[99] != "alice99" {
+				t.Fatalf("asked for %d names: %v", len(asked), asked)
+			}
+			if want := map[bool]int{true: 100, false: 0}[tc.owner == ""]; claims != want {
+				t.Fatalf("%d claims, want %d", claims, want)
+			}
+		})
+	}
+}
+
+func TestUsernameCanTakeItsLastCandidate(t *testing.T) {
+	base := redistest.Unique(t, "carol")
+	owners := map[string]string{base: "someone-else"}
+	for i := 1; i < usernameAttempts-1; i++ {
+		owners[base+strconv.Itoa(i)] = "someone-else"
+	}
+	s := usernameStore(t, redistest.Unique(t, "uid"), owners)
+	if name, err := s.Username(base, true); err != nil || name != base+"99" {
+		t.Fatal(name, err)
 	}
 }
 

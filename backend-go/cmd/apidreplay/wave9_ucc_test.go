@@ -27,6 +27,7 @@ import (
 )
 
 func TestWave9UCC(t *testing.T) {
+	t.Parallel()
 	t.Run("desktop", wave9Desktop)
 	records := pythonRecords(t)
 	for _, tc := range []struct {
@@ -61,6 +62,7 @@ func TestWave9UCC(t *testing.T) {
 		{"auth", wave9Auth},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			replay(t, "testdata/wave9-ucc-"+tc.name, tc.mount, func(d *apitest.Deps) { d.RecordsActivity = records })
 		})
 	}
@@ -106,7 +108,8 @@ func wave9Auth(t *testing.T, e env) apix.Unit {
 // Desktop pointers are global. Use the same per-replay namespace as the stable
 // and beta vectors for both seeded keys and recorded changes.
 func wave9Desktop(t *testing.T) {
-	host, redis := desktopStores(t)
+	t.Parallel()
+	host := desktopStores(t)
 	files, err := filepath.Glob("testdata/wave9-ucc-desktop/*-*.json")
 	if err != nil || len(files) == 0 {
 		t.Fatalf("desktop fixtures: %v (%v)", files, err)
@@ -121,13 +124,14 @@ func wave9Desktop(t *testing.T) {
 			t.Fatalf("%s: invalid recording: %v", file, err)
 		}
 		t.Run(c.ID, func(t *testing.T) {
+			t.Parallel()
 			c.Given.Variables = map[string]string{"namespace": caseUID}
 			c.Given.Redis = wave9CacheKeys(t, c.Given.Redis)
 			c.Then.RedisChanged = wave9CacheKeys(t, c.Then.RedisChanged)
 			if c.When.Path == "/v2/desktop/beta/breakglass" {
 				betaCacheJSON(t, c.Then.RedisChanged)
 			}
-			replayOne(t, host, redis, []byte(compact(t, c)), c.When.Path, c.ID, operatorMount(nil), nil)
+			replayOne(t, host, leaseRedis(t), []byte(compact(t, c)), c.When.Path, c.ID, operatorMount(nil), nil)
 		})
 	}
 }

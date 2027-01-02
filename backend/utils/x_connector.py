@@ -383,16 +383,7 @@ def _extract_and_index(
     total = 0
     for chunk, post_ids in chunks:
         try:
-            if llm is None:
-                extracted = extract_memories_from_text(uid, chunk, 'twitter_tweets')
-            else:
-                extracted = extract_memories_from_text(
-                    uid,
-                    chunk,
-                    'twitter_tweets',
-                    strict=True,
-                    llm=llm,
-                )
+            extracted = extract_memories_from_text(uid, chunk, 'twitter_tweets', strict=True, llm=llm)
         except MemoryExtractionError as exc:
             # A provider 5xx on this chunk means the extractor never produced a
             # batch — not "this chunk has no memories". Do not acknowledge the

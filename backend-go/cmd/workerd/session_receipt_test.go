@@ -17,6 +17,7 @@ import (
 )
 
 func TestCommittedUploadReceiptBeforeDecode(t *testing.T) {
+	t.Parallel()
 	store, privacy, _, q := openSessionHTTPTestStores(t)
 	edge := sessionHTTP{queue: q, store: store, intake: session.Intake{Queue: q, Store: store}, admitUpload: privacy.AdmitPrepared}
 	const owner = "test-owner"
@@ -65,6 +66,7 @@ func TestCommittedUploadReceiptBeforeDecode(t *testing.T) {
 }
 
 func TestDeletedVendorReceiptStopsReplay(t *testing.T) {
+	t.Parallel()
 	f := newHandoverFixture(t)
 	f.gpu.store.SecondTranscriber = false
 	f.admit()
@@ -131,6 +133,7 @@ func TestDeletedVendorReceiptStopsReplay(t *testing.T) {
 }
 
 func TestReplayKeepsSurvivingSession(t *testing.T) {
+	t.Parallel()
 	f := newHandoverFixture(t)
 	objects := &restagedObjects{}
 	edge := sessionHTTP{queue: f.gpu.queue, store: f.gpu.store, admitUpload: f.privacy.AdmitPrepared,

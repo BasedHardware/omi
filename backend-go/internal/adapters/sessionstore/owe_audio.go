@@ -33,7 +33,7 @@ const audioEligibility = `CASE
  WHEN NOT ` + storesAudio + ` THEN 'storage_off'
 `
 
-// Keep the range and predicate identical to migration 026. LIMIT includes
+// Keep the range and predicate identical to session_audio_age_cover (migration 030). LIMIT includes
 // one overflow sentinel. FETCH bounds the point lookups even for timestamp ties.
 const audioWindowSQL = `DECLARE audio NO SCROLL CURSOR FOR
  SELECT c.uid,c.chunk_key,c.session_id,` + copyWritten + ` AS written,
@@ -44,6 +44,7 @@ const audioWindowSQL = `DECLARE audio NO SCROLL CURSOR FOR
    empty_at,audio_retry_at,last_result_at,last_chunk_at FROM sessions
    WHERE uid=c.uid AND session_id=c.session_id LIMIT 1) s
  WHERE c.state='complete' AND c.result IS NOT NULL AND c.object_uri IS NOT NULL
+ AND c.staging_purge_at IS NULL AND NOT COALESCE(c.metadata ? 'phone_retry_blocked',false)
  AND (c.audio_state IS NULL OR c.audio_state IN ('no_retained_text','conflict','row_sync_off','unlisted_card'))
  AND ` + copyWritten + ` >= $1 AND ` + copyWritten + ` < $2
  ORDER BY written LIMIT 50001`

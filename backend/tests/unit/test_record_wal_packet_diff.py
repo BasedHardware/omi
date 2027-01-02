@@ -2383,7 +2383,8 @@ def test_hung_workers_and_single_sided_listing_timeout_do_not_block_teardown(mon
         release_refs.set()
 
 
-def test_shared_parallel_io_pool_bounds_concurrency_across_verdicts_and_stalls(monkeypatch, tmp_path):
+@pytest.mark.parametrize('job_count', [1, 2])
+def test_shared_parallel_io_pool_bounds_concurrency_across_verdicts_and_stalls(monkeypatch, tmp_path, job_count):
     uid = 'u1'
     archive = _MemoryBucket('omi-private-cloud-sync')
     staging = _MemoryBucket('omi-staging-test')
@@ -2434,7 +2435,7 @@ def test_shared_parallel_io_pool_bounds_concurrency_across_verdicts_and_stalls(m
     wal3 = tmp_path / 'audio_omi_opus_16000_1_fs320_1003.bin'
     wal3.write_bytes(_make_opus_pack_bytes([bytes((0xF8, 30 + i)) for i in range(4)]))
 
-    # Verdict 4 (c4): 2 jobs submitted while all 4 pool workers are occupied; expires before starting.
+    # Verdict 4 must queue even a single source-table read while all four workers are occupied.
     j4 = [_chunk_job('c4', 's4-a', 1000.0, 320), _chunk_job('c4', 's4-b', 1000.02, 320)]
     wal4 = tmp_path / 'audio_omi_opus_16000_1_fs320_1004.bin'
     wal4.write_bytes(_make_opus_pack_bytes([bytes((0xF8, 40))]))
@@ -2570,11 +2571,12 @@ def test_shared_parallel_io_pool_bounds_concurrency_across_verdicts_and_stalls(m
             'd1',
             object(),
             pd.ArtifactReadBudget(v4_started + 0.05, pd.MAX_MANIFEST_TOTAL, pd.MAX_OBJECTS),
-            jobs=j4,
+            jobs=j4[:job_count],
             artifacts=artifacts,
         )
         assert res4.state == 'timed_out'
         assert time.monotonic() - v4_started < 1.0
+        assert max_active <= 4
         assert not v4_executed.is_set()
 
         release_v3_stalls.set()

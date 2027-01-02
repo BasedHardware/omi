@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"testing"
+	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix/apitest"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
@@ -210,5 +211,42 @@ func TestDamagedSiblingDoesNotBlockClaimedAudio(t *testing.T) {
 	plan, err := pb.Snapshot("c", snap.owner, snap.recordings, snap.ordinary)
 	if err != nil || len(plan.Parts) != 1 || plan.Parts[0].File["id"] != "f" || len(plan.Parts[0].Windows) != 2 {
 		t.Fatal("healthy trimmed window lost", err)
+	}
+}
+
+// A withdrawn conversation is refused, and a withdrawn recording adds nothing to one that stays.
+func TestWithdrawnAuthority(t *testing.T) {
+	bench := docstoretest.Open(t)
+	s := store{Config{Docs: bench.Store, Cutover: func(*docstore.Tx, string) (bool, error) { return false, nil }}}
+	j, err := parse(task(t, v2, 0))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, value := range []any{true, time.Unix(1, 0)} {
+		for _, id := range []string{"c", "r"} {
+			data, _ := fixture(t)
+			for name, d := range map[string]doc{"c": data.owner, "r": data.recordings["r"]} {
+				if name == id {
+					d["v3_owner_deleted"] = value
+				}
+				if _, err := bench.Raw.Doc("users/u/conversations/"+name).Set(t.Context(), d); err != nil {
+					t.Fatal(err)
+				}
+			}
+			out, err := s.load(t.Context(), apitest.CallForTest(t, ""), j)
+			if id == "c" {
+				if !errors.Is(err, pb.ErrDeleted) {
+					t.Errorf("%v: %v", value, err)
+				}
+				continue
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			plan, err := pb.Snapshot("c", out.owner, out.recordings, out.ordinary)
+			if err != nil || len(plan.Parts) != 0 {
+				t.Errorf("%v: %d parts, %v", value, len(plan.Parts), err)
+			}
+		}
 	}
 }

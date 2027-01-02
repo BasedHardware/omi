@@ -26,6 +26,8 @@ from utils.batch_pipeline import admission  # noqa: F401  # warm its fair-use/ba
 from utils.batch_pipeline.vendor_route_contracts import VENDOR_HELD
 from utils.stt import soniox_batch
 
+pytestmark = pytest.mark.slow
+
 OUTAGE = (300.0, 2100.0)  # 30 min, starting after the first units have committed
 QUIET, BUSY = 3, 6  # owners: ~2 vs ~4 provider units a minute
 # Units a vendor may bill a failure before slice C opens its breaker (five failures and no

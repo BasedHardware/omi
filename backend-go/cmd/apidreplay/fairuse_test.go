@@ -14,6 +14,7 @@ import (
 )
 
 func TestFairUsePython(t *testing.T) {
+	t.Parallel()
 	replay(t, unpackCases(t, "fair-use"), func(t *testing.T, e env) apix.Unit {
 		t.Helper()
 		seedSpeech(t, e)

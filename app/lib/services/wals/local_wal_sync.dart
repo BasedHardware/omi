@@ -3,6 +3,7 @@
 // staging and legacy pendant recordings.
 import 'package:omi/utils/wal_sync_upload.dart';
 import 'package:omi/services/telemetry/capture_intervals.dart';
+import 'package:omi/services/telemetry/custody_audit_fleet.dart';
 import 'package:omi/services/telemetry/phone_resource_observations.dart';
 import 'package:omi/services/capture/local_stt_custody.dart';
 import 'package:omi/services/capture/transcription_allowance_cache.dart';

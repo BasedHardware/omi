@@ -41,8 +41,11 @@ class CccdReconnectPolicyTest {
     fun `ordinary disconnects retain their delay and do not spend or replenish CCCD budget`() {
         val p = policy()
         repeat(100) { assertEquals(3000L, p.reconnectDelay("A", false, 3000L)) }
+        assertEquals(16_000L, p.reconnectDelay("A", cccdTimeout = false, ordinaryDelayMs = 16_000L))
         assertTrue(stored.isEmpty())
-        repeat(3) { p.reconnectDelay("A", true, 3000L) }
+        assertEquals(3_000L, p.reconnectDelay("A", true, 3_000L))
+        assertEquals(6_000L, p.reconnectDelay("A", true, 3_000L))
+        assertNull(p.reconnectDelay("A", true, 3_000L))
         repeat(100) { assertEquals(3000L, p.reconnectDelay("A", false, 3000L)) }
         assertTrue(p.isExhausted("A"))
         assertEquals(3, stored["A"])

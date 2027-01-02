@@ -7,6 +7,7 @@ import (
 
 // The walk reads the table in storage order, a bounded range at a time.
 func TestRecoveryRangePlan(t *testing.T) {
+	t.Parallel()
 	s, _ := testStore(t)
 	ctx := t.Context()
 	if _, err := s.pool.Exec(ctx, `INSERT INTO queue_tenants(uid) VALUES ('owner');

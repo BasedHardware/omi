@@ -12,7 +12,7 @@ import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/backend/schema/conversation_v3.dart';
 import 'package:omi/coordinators/provider_capture_external_actions.dart';
 import 'package:omi/providers/conversations_v3_provider.dart';
-import 'package:omi/utils/reliability_experiments.dart';
+import 'package:omi/services/experiments/default_on_flags.dart';
 
 Map<String, dynamic> _row(String id, String tile, {Map<String, dynamic> extra = const {}}) => {
       'id': id,
@@ -87,13 +87,13 @@ void main() {
       expect((liveReads, rowReads), (2, 2));
     });
 
-    // Reliability experiment early_title_icon: the outline answer's row goes straight to Home's list.
+    // Default-on flag early_title_icon: the outline answer's row goes straight to Home's list.
     for (final on in [false, true]) {
       test(
           'experiment early_title_icon ${on ? 'on: the titled outline answer is handed to Home' : 'off: no row is handed over'}',
           () async {
-        if (on) ReliabilityExperiments.overrideForTesting({'early_title_icon'});
-        addTearDown(() => ReliabilityExperiments.overrideForTesting(null));
+        if (!on) DefaultOnFlags.overrideForTesting(EarlyTitleIcon.enabledFlag, false);
+        addTearDown(DefaultOnFlags.debugReset);
         final summary = Completer<({ConversationByIdResult result, bool settled})>();
         ConversationByIdResult titled(String tile, {bool locked = true}) => (
               item: ServerConversation.fromJson(_row('c', tile, extra: {'title_locked': locked})),

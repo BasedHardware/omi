@@ -2486,6 +2486,22 @@ _add(
 )
 _add(
     DriverEntry(
+        'database.daily_summaries.create_daily_summary',
+        base={'uid': UID, 'summary_data': {'id': 'summary-1', 'date': '2026-01-01'}},
+        patchers=(
+            lambda client: unittest.mock.patch('database.daily_summaries.get_firestore_client', return_value=client),
+        ),
+    )
+)
+_add(
+    CoveredByEntry(
+        'database.daily_summaries.create_daily_summary_if_absent',
+        covered_by=('database.daily_summaries.create_daily_summary',),
+        reason='The UUID-returning wrapper exercises the transactional date lookup with no existing marker.',
+    )
+)
+_add(
+    DriverEntry(
         'database.daily_summaries.get_daily_summary_by_date',
         base={'uid': UID, 'date': '2026-01-01'},
         neutrals={'read_budget': _BUDGET},
@@ -5298,6 +5314,7 @@ _add(
         'database.chat_context.ChatContextStore.source_page',
         base={'self': _context_store, 'uid': UID, 'session_id': 'session', 'before_id': 'boundary'},
         domains={'limit': [1, 40], 'cursor': [None, {'id': 'previous', 'at': T0.isoformat()}]},
+        neutrals={'timeout': (None, 'RPC deadline only; the foreground access check reads by document path')},
         setup=_context_boundary,
     )
 )

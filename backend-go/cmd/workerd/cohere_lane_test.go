@@ -118,6 +118,7 @@ func (f *handoverFixture) wantVendor(vendor session.Route) {
 }
 
 func TestCohereAndParakeetWorkersNeverShareAClaim(t *testing.T) {
+	t.Parallel()
 	f := newCohereFixture(t)
 	f.admitCohere(session.Soniox)
 	if leases := f.pullRoute(rules.Parakeet); len(leases) != 0 {
@@ -141,6 +142,7 @@ func TestCohereAndParakeetWorkersNeverShareAClaim(t *testing.T) {
 }
 
 func TestCohereFailureGoesToTheChosenVendor(t *testing.T) {
+	t.Parallel()
 	for _, vendor := range []session.Route{session.Soniox, session.Modulate} {
 		for name, report := range map[string]batch.Settlement{
 			"worker_failure": {Action: rules.ComputeFail, Evidence: rules.ComputeEvidence{WorkerFailure: []byte(`{"stage":"asr"}`)}},
@@ -149,6 +151,7 @@ func TestCohereFailureGoesToTheChosenVendor(t *testing.T) {
 			"deferred":       {Action: rules.ComputeDefer, RetryAfter: time.Hour},
 		} {
 			t.Run(name+"/"+string(vendor), func(t *testing.T) {
+				t.Parallel()
 				f := newCohereFixture(t)
 				f.admitCohere(vendor)
 				report.Lease = f.grantCohere()
@@ -172,6 +175,7 @@ func TestCohereFailureGoesToTheChosenVendor(t *testing.T) {
 }
 
 func TestCohereSweepLeavesNoChunkBehind(t *testing.T) {
+	t.Parallel()
 	const old = "UPDATE session_chunks SET received_at=now()-interval '6 minutes'"
 	for name, prepare := range map[string]func(*handoverFixture){
 		"nobody pulls": func(f *handoverFixture) { f.exec(old) },
@@ -188,6 +192,7 @@ func TestCohereSweepLeavesNoChunkBehind(t *testing.T) {
 		"no flag store":      func(f *handoverFixture) { f.gpu.cohere.follow(nil) },
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			f := newCohereFixture(t)
 			f.admitCohere(session.Soniox)
 			prepare(f)
@@ -203,6 +208,7 @@ func TestCohereSweepLeavesNoChunkBehind(t *testing.T) {
 }
 
 func TestCohereSweepKeepsLiveAndFreshWork(t *testing.T) {
+	t.Parallel()
 	f := newCohereFixture(t)
 	f.admitCohere(session.Soniox)
 	// Neither a store that has not answered nor a 0% ramp is an order to empty the lane.
@@ -224,6 +230,7 @@ func TestCohereSweepKeepsLiveAndFreshWork(t *testing.T) {
 
 // Switching the lane off also moves chunks an allowance holds, and they stay held.
 func TestCohereOffKeepsAllowanceHolds(t *testing.T) {
+	t.Parallel()
 	f := newCohereFixture(t)
 	f.admitCohere(session.Modulate)
 	f.exec("UPDATE session_chunks SET ready_at='infinity',allowance_deadline=now()+interval '6 days',received_at=now()-interval '1 hour'")
@@ -242,6 +249,7 @@ func TestCohereOffKeepsAllowanceHolds(t *testing.T) {
 }
 
 func TestCohereChoosesOnlyItsLanguagesAndAnOpenPool(t *testing.T) {
+	t.Parallel()
 	f := newCohereFixture(t)
 	lane := f.gpu.cohere
 	choose := func(language string) (session.Route, session.Metadata) {
@@ -294,6 +302,7 @@ func TestCohereChoosesOnlyItsLanguagesAndAnOpenPool(t *testing.T) {
 }
 
 func TestCohereBreakerOpensAfterConsecutiveFailures(t *testing.T) {
+	t.Parallel()
 	f := newCohereFixture(t)
 	f.pullRoute(rules.Cohere)
 	state := func() string {
@@ -329,6 +338,7 @@ func TestCohereBreakerOpensAfterConsecutiveFailures(t *testing.T) {
 
 // Before the manual migration the lane is closed, and a Cohere worker finds nothing.
 func TestCohereLaneClosedWithoutItsMigration(t *testing.T) {
+	t.Parallel()
 	f := newHandoverFixture(t)
 	f.exec("DELETE FROM schema_sessionstore WHERE name='031_cohere_route.sql'; DROP TABLE cohere_lane")
 	if err := f.gpu.store.Ready(t.Context()); err != nil {
@@ -348,6 +358,7 @@ func TestCohereLaneClosedWithoutItsMigration(t *testing.T) {
 
 // A transcript stays on the lane. An empty answer to measured speech goes to the vendor.
 func TestCohereCompletion(t *testing.T) {
+	t.Parallel()
 	for name, tc := range map[string]struct {
 		body    string
 		outcome rules.Outcome
@@ -357,6 +368,7 @@ func TestCohereCompletion(t *testing.T) {
 		"empty":   {`{"audio_seconds":10,"speech_seconds":4,"words":[]}`, rules.NoRecoverableSpeech},
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			k := newKeptAudio(t, true)
 			k.gpu.cohere = openCohereLane(t.Context(), k.gpu.store, prometheus.NewRegistry(), slog.Default())
 			k.exec(`UPDATE session_chunks SET route='cohere',metadata='{"engine_epoch":1,"language":"ja","cohere_fallback":"soniox","vendor_spans":[{"start":1,"end":7}]}'`)

@@ -795,6 +795,29 @@ def test_registry_safe_parsers_preserve_posthog_filtering(tmp_path, monkeypatch,
     }
 
 
+def test_a_retired_flag_released_apps_still_read_can_be_rolled_back_but_not_imported(tmp_path, monkeypatch, capsys):
+    path = tmp_path / 'flags.yaml'
+    path.write_text(
+        "flags: []\nretired:\n"
+        "  - {key: still-read, kind: posthog, retired: '2027-01-01', surfaces: [macos]}\n"
+        "  - {key: gone, kind: posthog, retired: '2026-11-29'}\n"
+    )
+    registry = cli.load_registry(path)
+    assert cli.registry_entry(registry, 'still-read')['surfaces'] == ['macos']
+    with pytest.raises(cli.FlagCliError):
+        cli.registry_entry(registry, 'gone')
+
+    monkeypatch.setattr(cli, 'load_registry', lambda: registry)
+    monkeypatch.setattr(cli, 'posthog_rows', lambda: {'still-read': {}})
+    monkeypatch.setattr(cli, '_client', lambda args: object())
+    monkeypatch.setattr(cli.store, 'read_all', lambda client: (1, {}))
+    convert = Mock()
+    monkeypatch.setattr(cli, 'rule_from_posthog_row', convert)
+    cli.main(['import-posthog', '--keys', 'still-read'])
+    assert 'skip still-read' in capsys.readouterr().out
+    convert.assert_not_called()
+
+
 @pytest.mark.parametrize('force_python', [False, True])
 def test_registry_safe_parsers_reject_python_constructor_tags(tmp_path, monkeypatch, force_python):
     if force_python:

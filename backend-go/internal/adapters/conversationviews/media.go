@@ -51,7 +51,7 @@ func (s *Store) checkMediaAccess(ctx context.Context, tx docstore.TenantReadTx, 
 	} else if gone {
 		return ErrMissing
 	}
-	if allowed, err := disclosure.New(tx, owner).PairingAllows(row); err != nil {
+	if allowed, err := disclosure.New(tx, owner).Allowed(row); err != nil {
 		return ErrUnsupported
 	} else if !allowed {
 		return ErrMissing

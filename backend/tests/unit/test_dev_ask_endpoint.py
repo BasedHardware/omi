@@ -22,6 +22,7 @@ import pytest
 from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
 from requests.exceptions import ReadTimeout
+from tests.support.skipped_sleep import SkippedSleep
 from utils.conversations import search as conversation_search
 from utils.conversations.search import ConversationSearchUnavailableError
 from utils.llm import chat
@@ -157,6 +158,7 @@ def test_ask_typesense_read_timeout_uses_request_budget_and_returns_503(monkeypa
         return await call_next(request)
 
     monkeypatch.setenv("TYPESENSE_CONNECTION_TIMEOUT_SECONDS", "5")
+    stalled_read = SkippedSleep(monkeypatch)
     with patch.object(conversation_search.typesense, "Client") as client, patch.object(
         dev, "search_conversations", wraps=conversation_search.search_conversations
     ) as search:
@@ -167,7 +169,7 @@ def test_ask_typesense_read_timeout_uses_request_budget_and_returns_503(monkeypa
             assert config["num_retries"] == 0
             assert config["retry_interval_seconds"] == 0
             assert 0 < config["connection_timeout_seconds"] <= 4.75
-            time.sleep(config["connection_timeout_seconds"])
+            stalled_read.sleep(config["connection_timeout_seconds"])
             raise ReadTimeout("injected Typesense read timeout")
 
         typesense_read.side_effect = read_timeout

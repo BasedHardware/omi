@@ -12,6 +12,8 @@ import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/message.dart';
 import 'package:omi/providers/message_provider.dart';
 
+import '../helpers/fake_time.dart';
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
@@ -44,7 +46,7 @@ void main() {
     expect(provider.messages.single.sender, MessageSender.human);
   });
 
-  test('Stop after text started keeps what was shown and is not a failure', () async {
+  testFakeTime('Stop after text started keeps what was shown and is not a failure', () async {
     final never = Completer<void>();
     final provider = MessageProvider()
       ..replyStreamOverride = (text, {appId, filesId, context, chatSessionId}) async* {
@@ -63,7 +65,7 @@ void main() {
     expect(provider.isReplyFailed(reply), isFalse);
   });
 
-  test('a stopped reply that errors while unwinding is still a stop, not a failure', () async {
+  testFakeTime('a stopped reply that errors while unwinding is still a stop, not a failure', () async {
     final aborted = Completer<void>();
     final provider = MessageProvider()
       ..replyStreamOverride = (text, {appId, filesId, context, chatSessionId}) async* {
@@ -116,7 +118,7 @@ void main() {
     expect(provider.messages.last.text, 'Here is the progression.');
   });
 
-  test('an error chunk that arrives with Stop does not mark the reply failed', () async {
+  testFakeTime('an error chunk that arrives with Stop does not mark the reply failed', () async {
     final release = Completer<void>();
     final provider = MessageProvider()
       ..replyStreamOverride = (text, {appId, filesId, context, chatSessionId}) async* {
