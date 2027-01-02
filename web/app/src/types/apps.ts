@@ -61,6 +61,7 @@ export interface App {
   chat_prompt?: string;
   persona_prompt?: string;
   external_integration?: ExternalIntegration;
+  proactive_notification?: { scopes: string[] };
   chat_tools?: ChatTool[];
   thumbnails?: string[];
   thumbnail_urls?: string[];
@@ -235,7 +236,7 @@ export interface CreateAppRequest {
     app_home_url?: string;
     auth_steps?: AuthStep[];
   };
-  proactive_notification_scopes?: string[];
+  proactive_notification?: { scopes: string[] };
   source_code_url?: string;
   thumbnails?: string[];
 }

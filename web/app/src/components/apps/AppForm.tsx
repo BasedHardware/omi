@@ -298,6 +298,7 @@ export function AppForm({ mode, app }: AppFormProps) {
         setSetupCompletedUrl(app.external_integration.setup_completed_url || '');
         setAppHomeUrl(app.external_integration.app_home_url || '');
       }
+      setSelectedScopes(app.proactive_notification?.scopes || []);
 
       if (app.thumbnail_urls) {
         setThumbnails(
@@ -489,6 +490,7 @@ export function AppForm({ mode, app }: AppFormProps) {
       }
       if (hasExternalIntegration) {
         data.external_integration = {
+          ...app?.external_integration,
           triggers_on: triggerEvent || undefined,
           webhook_url: webhookUrl.trim(),
           setup_completed_url: setupCompletedUrl.trim() || undefined,
@@ -496,7 +498,7 @@ export function AppForm({ mode, app }: AppFormProps) {
         };
       }
       if (hasProactiveNotification) {
-        data.proactive_notification_scopes = selectedScopes;
+        data.proactive_notification = { scopes: selectedScopes };
       }
       if ((hasExternalIntegration || hasProactiveNotification) && sourceCodeUrl.trim()) {
         data.source_code_url = sourceCodeUrl.trim();
