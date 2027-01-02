@@ -1,9 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 
-// Mock analytics so we can assert the degraded-fallback telemetry without pulling
-// in firebase.ts (which builds `auth` at import time).
-const trackEvent = vi.fn()
-vi.mock('./analytics', () => ({ trackEvent }))
+const reportAuthStorageFallback = vi.fn()
+vi.mock('./authStorageFallback', () => ({ reportAuthStorageFallback }))
 
 // The internal Firebase persistence contract we implement (cast away the public
 // `Persistence` type the module exports).
@@ -88,7 +86,7 @@ async function load(): Promise<{
 }
 
 beforeEach(() => {
-  trackEvent.mockClear()
+  reportAuthStorageFallback.mockClear()
   fake = makeFakeBridge()
   ;(globalThis as unknown as { window: unknown }).window = { omi: { authStore: fake.api } }
 })
@@ -130,26 +128,26 @@ describe('encryptedAuthPersistence', () => {
     expect(await persistence._get('missing')).toBeNull()
   })
 
-  it('_isAvailable false → returns false and emits degraded fallback once', async () => {
+  it('_isAvailable false → returns false and reports it', async () => {
     fake.setAvailable(false)
     const { persistence } = await load()
     expect(await persistence._isAvailable()).toBe(false)
-    // No throw; degraded telemetry emitted exactly once even across repeat calls.
-    expect(await persistence._isAvailable()).toBe(false)
-    expect(trackEvent).toHaveBeenCalledTimes(1)
-    expect(trackEvent).toHaveBeenCalledWith('fallback_triggered', {
-      component: 'auth_persistence',
-      from: 'encrypted',
-      to: 'plaintext',
-      reason: 'safe_storage_unavailable',
-      outcome: 'degraded'
-    })
+    expect(reportAuthStorageFallback).toHaveBeenCalledWith()
   })
 
-  it('_isAvailable true → no fallback telemetry', async () => {
+  it('_isAvailable reports a failing or missing bridge too', async () => {
+    const { persistence } = await load()
+    fake.api.isAvailable.mockRejectedValueOnce(new Error('ipc'))
+    expect(await persistence._isAvailable()).toBe(false)
+    vi.stubGlobal('window', {})
+    expect(await persistence._isAvailable()).toBe(false)
+    expect(reportAuthStorageFallback).toHaveBeenCalledTimes(2)
+  })
+
+  it('_isAvailable true → reports nothing', async () => {
     const { persistence } = await load()
     expect(await persistence._isAvailable()).toBe(true)
-    expect(trackEvent).not.toHaveBeenCalled()
+    expect(reportAuthStorageFallback).not.toHaveBeenCalled()
   })
 
   it('_remove clears the entry', async () => {
