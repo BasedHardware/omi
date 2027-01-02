@@ -96,18 +96,35 @@ def tests(rules):
 def loss_page(rule):
     # Model the Grafana last-value threshold at the live group's one-minute cadence.
     alert = {'alert': 'PusherHttpLoss', 'expr': f"({rule['data'][0]['model']['expr']}) > 0", 'for': rule['for']}
-    # Inventory disappears at 5m while all five counters keep arriving. It returns at 10m30s.
-    rows = pod('abc12-old01', ready='1x19 stale _x21 1x2', end=44)
-    test = {
-        'name': 'sustained inventory loss pages after five minutes and resolves on recovery',
-        'interval': '15s',
-        'input_series': rows,
-        'alert_rule_test': [
-            {'eval_time': at, 'alertname': alert['alert'], 'exp_alerts': [{}] if firing else []}
-            for at, firing in [('9m', False), ('10m', True), ('11m', False)]
-        ],
-    }
-    return alert, test
+    pending = 'ALERTS{alertname="PusherHttpLoss",alertstate="pending"}'
+
+    def gap(minutes):
+        # Inventory disappears at minute 5 while all five counters keep arriving.
+        ready = f'1x19 stale _x{4 * minutes - 1} 1'
+        rows = pod('abc12-old01', ready=ready, end=4 * (5 + minutes))
+        return {
+            'name': f'{minutes}m inventory gap followed by recovery',
+            'interval': '15s',
+            'input_series': rows,
+            'alert_rule_test': [
+                {
+                    'eval_time': f'{5 + elapsed}m',
+                    'alertname': alert['alert'],
+                    'exp_alerts': [{}] if 10 <= elapsed < minutes else [],
+                }
+                for elapsed in range(minutes + 1)
+            ],
+            'promql_expr_test': [
+                {
+                    'expr': pending,
+                    'eval_time': f'{5 + elapsed}m',
+                    'exp_samples': [{'labels': pending, 'value': 1}] if elapsed < minutes else [],
+                }
+                for elapsed in (min(minutes - 1, 9), minutes)
+            ],
+        }
+
+    return alert, [gap(5), gap(8), gap(11)]
 
 
 def main():
@@ -115,12 +132,12 @@ def main():
     parser.add_argument('--promtool', required=True)
     args = parser.parse_args()
     rules = {r['uid']: r for r in json.loads(SOURCE.read_text())}
-    alert, page_test = loss_page(rules[LOSS])
+    alert, page_tests = loss_page(rules[LOSS])
     with tempfile.TemporaryDirectory() as directory:
         alerts = Path(directory) / 'alerts.yml'
         alerts.write_text(yaml.safe_dump({'groups': [{'name': 'pusher', 'rules': [alert]}]}))
         path = Path(directory) / 'pusher-http.yml'
-        suite = {'rule_files': [alerts.name], 'evaluation_interval': '1m', 'tests': [*tests(rules), page_test]}
+        suite = {'rule_files': [alerts.name], 'evaluation_interval': '1m', 'tests': [*tests(rules), *page_tests]}
         path.write_text(yaml.safe_dump(suite))
         subprocess.run([args.promtool, 'test', 'rules', str(path)], check=True, timeout=30)
 
