@@ -8,8 +8,6 @@ import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/models/sync_state.dart';
 import 'package:omi/pages/conversations/auto_sync_page.dart';
 import 'package:omi/pages/conversations/on_the_way_page.dart';
-import 'package:omi/pages/conversations/sync_page.dart';
-import 'package:omi/pages/conversations/widgets/sync_details_sheet.dart';
 import 'package:omi/providers/device_provider.dart';
 import 'package:omi/providers/sync_provider.dart';
 import 'package:omi/providers/user_provider.dart';
@@ -54,6 +52,8 @@ class _Sync extends ChangeNotifier with WalDerivedSyncViews implements SyncProvi
   int get needsAttentionWalsCount => wals.where((w) => w.status == WalStatus.corrupted).length;
   @override
   StorageAmounts get storageAmounts => StorageAmounts.of(const []);
+  @override
+  List<Wal> get retryableAttentionWals => derivedWals.retryable;
   @override
   bool get syncCompleted => false;
   @override
@@ -130,11 +130,6 @@ void main() {
   final screens = <String, Widget Function(_Sync, _Device)>{
     'on-the-way': (_, __) => OnTheWayPage(multiFileSync: true, clock: () => now),
     'offline-sync': (_, __) => const AutoSyncPage(),
-    'offline-sync-classic': (_, __) => const SyncPage(),
-    'sync-details': (sync, device) => Scaffold(
-          appBar: AppBar(title: const Text('Sync details')),
-          body: SyncDetailsSheet(sync: sync, device: device, onHowSyncingWorks: () {}),
-        ),
   };
   for (final MapEntry(key: name, value: page) in screens.entries) {
     for (final brightness in Brightness.values) {

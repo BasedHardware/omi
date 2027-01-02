@@ -10,7 +10,6 @@ import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/l10n/app_localizations.dart';
 import 'package:omi/models/sync_state.dart';
 import 'package:omi/pages/conversations/auto_sync_page.dart';
-import 'package:omi/pages/conversations/sync_page.dart';
 import 'package:omi/pages/conversations/widgets/phone_recordings.dart';
 import 'package:omi/providers/device_provider.dart';
 import 'package:omi/providers/sync_provider.dart';
@@ -202,7 +201,6 @@ const autoOff = 'Automatic upload off';
 
 final _pages = <String, Widget Function()>{
   'multi-file': () => const AutoSyncPage(),
-  'classic': () => const SyncPage(),
 };
 
 void main() {
@@ -269,7 +267,7 @@ void main() {
         await _pump(tester, page(), _Sync([copy]));
         expect(find.textContaining('audio saved locally'), findsNothing);
         expect(find.text(saved), findsNothing);
-        expect(find.text(allSynced), findsOneWidget);
+        expect(find.text(noNew), findsOneWidget);
         expect(tester.takeException(), isNull);
       });
 
@@ -279,7 +277,7 @@ void main() {
         expect(failed.syncDisplayState, WalSyncDisplayState.failed);
         _Disk.of([failed]);
         await _pump(tester, page(), _Sync([failed]));
-        expect(find.textContaining('Needs attention'), findsOneWidget);
+        expect(find.textContaining('Needs your attention'), findsOneWidget);
         expect(find.text(saved), findsNothing);
         expect(find.textContaining('audio saved locally'), findsNothing);
         expect(tester.takeException(), isNull);
@@ -310,7 +308,7 @@ void main() {
         expect(find.textContaining('audio saved locally'), findsNothing);
         expect(find.text(saved), findsNothing);
         expect(find.text(retrying), findsNothing);
-        expect(find.text(allSynced), findsOneWidget, reason: 'the settled missing-file card is unchanged');
+        expect(find.text(noNew), findsOneWidget, reason: 'audio that is gone is never called synced');
         expect(tester.takeException(), isNull);
       });
 
@@ -337,7 +335,7 @@ void main() {
         await tester.pump();
         expect(find.textContaining('audio saved locally'), findsNothing);
         expect(find.text(saved), findsNothing);
-        expect(find.text(allSynced), findsOneWidget);
+        expect(find.text(noNew), findsOneWidget);
         expect(tester.takeException(), isNull);
       });
 
@@ -390,7 +388,7 @@ void main() {
         expect(held.recomputes, greaterThan(recomputes));
         expect(find.textContaining('audio saved locally'), findsNothing);
         expect(find.text(saved), findsNothing);
-        expect(find.text('2m ready to sync'), findsOneWidget);
+        expect(find.text('2m not uploaded yet'), findsOneWidget);
         expect(disk.reads.length, reads, reason: 'no disk read for a release');
         expect(tester.takeException(), isNull);
       });
@@ -428,24 +426,12 @@ void main() {
         expect(find.text(retrying), findsNothing, reason: 'only the held file has a try');
         expect(find.text(saved), findsNothing, reason: 'a mixed recording is not all saved');
         expect(find.text(autoSync ? waiting : autoOff), findsOneWidget);
-        expect(find.text('1m ready to sync'), findsOneWidget);
+        expect(find.text('1m not uploaded yet'), findsOneWidget);
         expect(find.text('1m audio saved locally'), findsOneWidget);
         expect(tester.takeException(), isNull);
       });
     }
   }
-
-  // Finding 2: the last failed manual attempt.
-  testWidgets('classic: the failed sync of a held file still reads Failed', (tester) async {
-    final hold = _phone(0);
-    final sync = _Sync([hold])..failed = hold;
-    _Disk.of([hold]);
-    await _pump(tester, const SyncPage(), sync);
-    // The row label (12 pt, wraps in full); the filter chip says Failed too.
-    expect(find.byWidgetPredicate((w) => w is Text && w.data == 'Failed' && w.style?.fontSize == 12), findsOneWidget);
-    expect(find.text(saved), findsNothing);
-    expect(tester.takeException(), isNull);
-  });
 
   // Finding 4.
   for (final MapEntry(key: name, value: page) in _pages.entries) {
@@ -469,7 +455,7 @@ void main() {
           final disk = _Disk({hold.filePath!: present ? 16384 : 0});
           final sync = _Sync([hold]);
           await _pump(tester, page(), sync);
-          expect(find.text(present ? '1m audio saved locally' : allSynced), findsOneWidget);
+          expect(find.text(present ? '1m audio saved locally' : noNew), findsOneWidget);
           hold.holdForUser = false;
           sync.changed();
           await tester.pump();
@@ -488,7 +474,7 @@ void main() {
           if (present) {
             expect(find.textContaining('audio saved locally'), findsNothing);
             expect(find.text(saved), findsNothing);
-            expect(find.text(allSynced), findsOneWidget);
+            expect(find.text(noNew), findsOneWidget);
           } else {
             expect(find.text('1m audio saved locally'), findsOneWidget);
             expect(find.text(saved), findsWidgets);
@@ -519,7 +505,7 @@ void main() {
         await tester.pump();
         await tester.pump();
         expect(find.textContaining('audio saved locally'), findsNothing);
-        expect(find.text(allSynced), findsOneWidget);
+        expect(find.text(noNew), findsOneWidget);
         expect(tester.takeException(), isNull);
       });
 
@@ -627,12 +613,7 @@ void main() {
           _Disk.of([hold]);
           await _pump(tester, page(), _Sync([hold, moving]));
           expect(find.text(retrying), findsNothing, reason: 'only the hold has a try, and it is not retried');
-          if (name == 'classic') {
-            // Classic lists the hold apart from the moving file.
-            expect(find.text(saved), findsOneWidget);
-          } else {
-            expect(find.text(saved), findsNothing, reason: 'a recording still moving is not all saved');
-          }
+          expect(find.text(saved), findsNothing, reason: 'a recording still moving is not all saved');
           expect(find.text('Syncing…'), findsWidgets);
           expect(find.text('Try Again'), findsWidgets, reason: 'actions are unchanged');
           expect(tester.takeException(), isNull);
@@ -665,19 +646,4 @@ void main() {
     expect(disk.reads.length, 64);
     expect(held.availableSeconds, 64 * 60);
   });
-
-  // Round 2, finding 3: the classic count uses the classic recording identity.
-  for (final sameSession in [false, true]) {
-    testWidgets('classic: two ready files of unknown length, ${sameSession ? 'one' : 'two'} session(s)',
-        (tester) async {
-      final wals = [
-        _phone(1, held: false, tries: 0, seconds: 0, session: 'session-a'),
-        _phone(0, held: false, tries: 0, seconds: 0, session: sameSession ? 'session-a' : 'session-b'),
-      ];
-      _Disk.of(wals);
-      await _pump(tester, const SyncPage(), _Sync(wals));
-      expect(find.text(sameSession ? '1 recording ready to sync' : '2 recordings ready to sync'), findsOneWidget);
-      expect(tester.takeException(), isNull);
-    });
-  }
 }

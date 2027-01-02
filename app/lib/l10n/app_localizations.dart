@@ -32624,6 +32624,156 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'We couldn\'t connect. Let\'s try again.'**
   String get pairingErrorTryAgain;
+
+  /// Sync page headline: how much audio is still only on the Omi or on this phone. {amount} is a duration like '12m'.
+  ///
+  /// In en, this message translates to:
+  /// **'{amount} not uploaded yet'**
+  String syncNotUploadedAmount(String amount);
+
+  /// Sync page headline while the list of recordings is still loading.
+  ///
+  /// In en, this message translates to:
+  /// **'Checking recordings…'**
+  String get syncCheckingRecordings;
+
+  /// Sync page headline while the app reads how much audio the connected Omi still holds.
+  ///
+  /// In en, this message translates to:
+  /// **'Checking Omi…'**
+  String get syncCheckingOmi;
+
+  /// Sync page headline when the Omi is not connected, so the app cannot say how much audio it still holds.
+  ///
+  /// In en, this message translates to:
+  /// **'Pendant status unknown'**
+  String get syncPendantUnknown;
+
+  /// Sync page line: audio saved on this phone that still has to be uploaded, followed by a duration.
+  ///
+  /// In en, this message translates to:
+  /// **'On this phone, not uploaded'**
+  String get syncOnPhoneNotUploaded;
+
+  /// Sync page line and recording status: audio Omi's server has or was offered and has not confirmed yet.
+  ///
+  /// In en, this message translates to:
+  /// **'Omi is checking'**
+  String get syncOmiIsChecking;
+
+  /// Sync page line and recording status: recordings only the user can move forward.
+  ///
+  /// In en, this message translates to:
+  /// **'Needs your attention'**
+  String get syncNeedsYourAttention;
+
+  /// Sync page line: recordings that stay on this phone and are not being uploaded, followed by a duration.
+  ///
+  /// In en, this message translates to:
+  /// **'Kept on this phone'**
+  String get syncKeptOnPhone;
+
+  /// Under a recording: when the app uploads it again by itself. {duration} is like '5m'.
+  ///
+  /// In en, this message translates to:
+  /// **'Next try in {duration}'**
+  String syncNextTryIn(String duration);
+
+  /// Why a recording's upload waits: the server already holds a recording of the same time.
+  ///
+  /// In en, this message translates to:
+  /// **'Omi already has audio for this time and is comparing the two'**
+  String get syncReasonConflict;
+
+  /// Why a recording's upload waits: the server is checking whether the live recording already covers it.
+  ///
+  /// In en, this message translates to:
+  /// **'Omi is comparing this with the live recording'**
+  String get syncReasonPending;
+
+  /// Why a recording's upload waits: the conversation uses the user's own transcription key.
+  ///
+  /// In en, this message translates to:
+  /// **'Recorded with your own API key, so Omi can\'t accept it right now'**
+  String get syncReasonOwnKey;
+
+  /// Why a recording's upload waits: the same audio is being processed.
+  ///
+  /// In en, this message translates to:
+  /// **'Omi is already processing this audio'**
+  String get syncReasonInProgress;
+
+  /// Why a recording's upload waits: the server is temporarily unavailable.
+  ///
+  /// In en, this message translates to:
+  /// **'Omi\'s server can\'t take uploads right now'**
+  String get syncReasonServerBusy;
+
+  /// Why a recording's upload waits: the server's answer was not understood.
+  ///
+  /// In en, this message translates to:
+  /// **'Omi hasn\'t confirmed this upload'**
+  String get syncReasonUnknown;
+
+  /// Why a recording needs the user: the file is over the upload limit.
+  ///
+  /// In en, this message translates to:
+  /// **'This recording is too large to upload'**
+  String get syncReasonTooLarge;
+
+  /// Why a recording needs the user: the server could not decode the audio.
+  ///
+  /// In en, this message translates to:
+  /// **'Omi couldn\'t read this audio'**
+  String get syncReasonUndecodable;
+
+  /// Why a recording needs the user: the session expired.
+  ///
+  /// In en, this message translates to:
+  /// **'Sign in again to upload this recording'**
+  String get syncReasonSignedOut;
+
+  /// Why a recording needs the user: cloud sync is turned off for the account.
+  ///
+  /// In en, this message translates to:
+  /// **'Your privacy settings block this upload'**
+  String get syncReasonPrivacy;
+
+  /// Title of the warning on the Sync page, and the status of a recording whose audio is gone.
+  ///
+  /// In en, this message translates to:
+  /// **'Some audio was lost'**
+  String get syncLostTitle;
+
+  /// Why audio was lost.
+  ///
+  /// In en, this message translates to:
+  /// **'Your Omi\'s storage filled up and older audio was overwritten.'**
+  String get syncLostOverwritten;
+
+  /// Why audio was lost.
+  ///
+  /// In en, this message translates to:
+  /// **'This phone ran out of storage.'**
+  String get syncLostPhoneFull;
+
+  /// Why audio was lost.
+  ///
+  /// In en, this message translates to:
+  /// **'The audio file is missing from this phone.'**
+  String get syncLostFileMissing;
+
+  /// Button that shares a recording's original file exactly as stored, even if it cannot be played.
+  ///
+  /// In en, this message translates to:
+  /// **'Export Raw File'**
+  String get exportRawFile;
+
+  /// Error after tapping Export Raw File.
+  ///
+  /// In en, this message translates to:
+  /// **'Couldn\'t export. The file isn\'t on this phone.'**
+  String get exportRawFileFailed;
 }
 
 class _AppLocalizationsDelegate extends LocalizationsDelegate<AppLocalizations> {

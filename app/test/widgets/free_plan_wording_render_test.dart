@@ -19,7 +19,6 @@ import 'package:omi/models/transcription_allowance.dart';
 import 'package:omi/models/user_usage.dart';
 import 'package:omi/pages/conversations/auto_sync_page.dart';
 import 'package:omi/pages/conversations/on_the_way_page.dart';
-import 'package:omi/pages/conversations/sync_page.dart';
 import 'package:omi/pages/held_audio/held_audio_cards.dart';
 import 'package:omi/pages/held_audio/phone_transcription_help_sheet.dart';
 import 'package:omi/pages/paywall/outline_paywall_page.dart';
@@ -445,10 +444,6 @@ void main() {
           expect(find.text(noPhone), findsOneWidget);
           expect(find.text('Upgrade'), findsOneWidget);
           await _snap(tester, '7-offline-sync-$state-${b.name}');
-          await _show(tester, const SyncPage(), usage, b, sync: sync);
-          expect(find.text(noPhone), findsOneWidget);
-          expect(find.text('Upgrade'), findsOneWidget);
-          await _snap(tester, '7-offline-sync-classic-$state-${b.name}');
         });
       });
     }

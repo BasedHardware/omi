@@ -10,9 +10,11 @@ import 'package:provider/provider.dart';
 import 'package:omi/models/playback_state.dart';
 import 'package:omi/providers/sync_provider.dart';
 import 'package:omi/services/wals.dart';
+import 'package:omi/services/wals/raw_audio_export.dart';
 import 'package:omi/utils/device.dart';
 import 'package:omi/widgets/waveform_section.dart';
 import 'package:omi/ui/ui.dart';
+import 'package:omi/pages/conversations/sync_custody_view_model.dart';
 import 'package:omi/pages/conversations/wal_delete_confirmation.dart';
 import 'package:omi/pages/conversations/wal_server_delete_copy.dart';
 import 'package:omi/pages/conversations/widgets/phone_recordings_picker.dart';
@@ -458,10 +460,50 @@ class _WalItemDetailPageState extends State<WalItemDetailPage> {
                 ),
               ),
 
+            _buildCustody(syncProvider),
             const SizedBox(height: 32),
           ],
         );
       },
+    );
+  }
+
+  /// Why this recording is not done, and what the user can do. The original file is always
+  /// offered: it does not need to decode.
+  Widget _buildCustody(SyncProvider sync) {
+    final l = context.l10n;
+    final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+    final problem = custodyProblem(shownCustodyOf(sync, widget.wal), l, nowSeconds: now);
+    final retry = canRetryRecording(sync, widget.wal);
+    final raw = canExportRawAudio(widget.wal);
+    if (problem == null && !retry && !raw) return const SizedBox.shrink();
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(24, 16, 24, 0),
+      child: Column(children: [
+        if (problem != null) ...[
+          Text(problem.status, style: OmiType.subhead.copyWith(fontWeight: FontWeight.w600)),
+          const SizedBox(height: 4),
+          Text(problem.detail,
+              textAlign: TextAlign.center, style: OmiType.footnote.copyWith(color: OmiColors.textTertiary)),
+          const SizedBox(height: 12),
+        ],
+        Wrap(alignment: WrapAlignment.center, spacing: 8, runSpacing: 8, children: [
+          if (retry)
+            OmiButton.secondary(
+              key: const Key('wal_retry'),
+              label: l.retry,
+              icon: Icons.refresh,
+              onPressed: () => retryRecording(sync, widget.wal),
+            ),
+          if (raw)
+            OmiButton.secondary(
+              key: const Key('wal_export_raw'),
+              label: l.exportRawFile,
+              icon: Icons.ios_share_rounded,
+              onPressed: () => exportRawWithFeedback(context, [widget.wal]),
+            ),
+        ]),
+      ]),
     );
   }
 

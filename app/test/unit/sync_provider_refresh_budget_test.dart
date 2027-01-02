@@ -2,7 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:omi/l10n/app_localizations.dart';
 import 'package:omi/models/sync_state.dart';
-import 'package:omi/pages/conversations/sync_page.dart';
+import 'package:omi/pages/conversations/auto_sync_page.dart';
+import 'package:omi/providers/device_provider.dart';
 import 'package:omi/providers/user_provider.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -83,6 +84,17 @@ class _User extends ChangeNotifier implements UserProvider {
   bool get privateCloudSyncKnown => true;
   @override
   bool get privateCloudSyncSaving => false;
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _Device extends ChangeNotifier implements DeviceProvider {
+  @override
+  String get currentFirmwareVersion => 'Unknown';
+  @override
+  bool get isConnected => false;
+  @override
+  Future<void> refreshRingStorageStatus() async {}
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
@@ -176,7 +188,7 @@ void main() {
   });
 
   for (final size in [20, 6800]) {
-    testWidgets('$size WALs: Settings skips sorting and upload progress reuses the SyncPage snapshot', (tester) async {
+    testWidgets('$size WALs: Settings skips sorting and upload progress reuses the Sync page snapshot', (tester) async {
       SharedPreferences.setMockInitialValues({'autoSyncOfflineRecordings': true});
       await SharedPreferencesUtil.init();
       final service = _Service()..rows.addAll(List.generate(size, (i) => _Row(i)..timerStart = 1735689600 + 10 * i));
@@ -214,22 +226,28 @@ void main() {
         providers: [
           ChangeNotifierProvider<SyncProvider>.value(value: provider),
           ChangeNotifierProvider<UserProvider>.value(value: user),
+          ChangeNotifierProvider<DeviceProvider>(create: (_) => _Device()),
         ],
         child: MaterialApp(
           localizationsDelegates: AppLocalizations.localizationsDelegates,
           supportedLocales: AppLocalizations.supportedLocales,
           theme: buildOmiTheme(),
-          home: const SyncPage(),
+          home: const AutoSyncPage(),
         ),
       ));
       await tester.pump();
-      // The hidden Pending chip counts one continuous recording, excluding the saved copy.
-      expect(find.text('Pending  1'), findsOneWidget);
+      final l = AppLocalizations.of(tester.element(find.byType(AutoSyncPage)));
+      expect(find.text('Pending · ${OmiDuration.compact((size - 1) * 10, l)}'), findsOneWidget,
+          reason: 'the saved copy is not counted');
+      // The Synced tab has no row for the 6800-file recording, whose own length is read per tick.
+      await tester.tap(find.text(l.synced));
+      await tester.pump();
       _Row.startReads = _Row.secondsReads = 0;
       provider.progress();
       await tester.pump();
       expect(_Row.startReads, lessThan(16));
-      expect(_Row.secondsReads, lessThan(16));
+      // Three plain sums over the files (run progress, card amounts, storage), two reads each; nothing more.
+      expect(_Row.secondsReads, lessThan(6 * size + 16));
       await tester.pumpWidget(const SizedBox.shrink());
     });
   }

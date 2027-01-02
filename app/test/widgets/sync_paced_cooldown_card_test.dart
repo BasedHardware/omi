@@ -15,8 +15,6 @@ import 'package:omi/l10n/app_localizations.dart';
 import 'package:omi/l10n/app_localizations_en.dart';
 import 'package:omi/models/sync_state.dart';
 import 'package:omi/pages/conversations/auto_sync_page.dart';
-import 'package:omi/pages/conversations/local_storage_page.dart';
-import 'package:omi/pages/conversations/sync_page.dart';
 import 'package:omi/providers/device_provider.dart';
 import 'package:omi/providers/sync_provider.dart';
 import 'package:omi/providers/user_provider.dart';
@@ -26,7 +24,6 @@ import 'package:omi/services/wals/storage_clear.dart';
 import 'package:omi/services/wals/sync_rate_limiter.dart';
 import 'package:omi/services/wals/sync_upload_gate.dart';
 import 'package:omi/services/wals/wal.dart';
-import 'package:omi/services/wals/upload_health.dart';
 import 'package:omi/services/wals/wal_derived_sync_views.dart';
 import 'package:omi/services/wals/wal_interfaces.dart';
 import 'package:omi/ui/ui.dart';
@@ -65,6 +62,8 @@ class _Sync extends ChangeNotifier with WalDerivedSyncViews implements SyncProvi
   bool get isRateLimited => _limiter.isLimited;
   @override
   RateLimitReason? get rateLimitReason => _limiter.reason;
+  @override
+  DateTime? get rateLimitedUntil => _limiter.until;
   @override
   bool get isRingDownloading => false;
   @override
@@ -306,35 +305,7 @@ void main() {
     expect(_contrast(color, card.color!), greaterThanOrEqualTo(4.5), reason: '$text contrast');
   }
 
-  const pages = {'multi-file card': AutoSyncPage(), 'classic card': SyncPage()};
-
-  testWidgets('classic storage value wraps below the label at the largest size', (tester) async {
-    final sync = _Sync([_phoneWal('audio_1790730000.bin')]);
-    addTearDown(sync.dispose);
-    await pumpCard(tester, const SyncPage(), sync, textScale: _largestText);
-    final title = tester.getRect(find.text(l.storeAudioOnPhone));
-    final value = tester.getRect(find.text(keepAudioOnPhoneValue(l)));
-    expect(value.left, title.left);
-    expect(value.top, greaterThanOrEqualTo(title.bottom));
-  });
-
-  for (final scale in [1.0, 2.0, _largestText]) {
-    testWidgets('classic card: the title keeps its words beside or above Sync at ${scale.toStringAsFixed(1)}×',
-        (tester) async {
-      final sync = _Sync([_phoneWal('audio_1790730000.bin')]);
-      addTearDown(sync.dispose);
-      await pumpCard(tester, const SyncPage(), sync, textScale: scale);
-      final title = find.textContaining(l.syncCardReadyAmount('').trim());
-      final titleRect = tester.getRect(title), pill = tester.getRect(find.text(l.sync));
-      if (scale == 1) {
-        expect(pill.center.dy, closeTo(titleRect.center.dy, 1));
-      } else {
-        expect(pill.top, greaterThanOrEqualTo(titleRect.bottom));
-      }
-      final paragraph = tester.renderObject<RenderParagraph>(title);
-      expect(paragraph.getMinIntrinsicWidth(double.infinity), lessThanOrEqualTo(paragraph.size.width));
-    });
-  }
+  const pages = {'card': AutoSyncPage()};
 
   for (final reason in RateLimitReason.values) {
     for (final autoSync in [false, true]) {
@@ -376,7 +347,7 @@ void main() {
       expect(find.text(l.syncCardBackendBusy), findsNothing);
     }
     SharedPreferencesUtil().autoSyncOfflineRecordings = false;
-    await pumpCard(tester, const SyncPage(), sync);
+    await pumpCard(tester, const AutoSyncPage(), sync);
     expect(find.text(l.syncWaitingAutoRetry), findsNothing);
     expectReadable(tester, l.syncCardPausedOnPhone);
     now = now.add(const Duration(seconds: 1801));
@@ -385,33 +356,6 @@ void main() {
     _limiter.markLimited(retryAfterSeconds: 30, reason: RateLimitReason.backendBusy);
     expect(_limiter.repeatedlyPaused, isFalse);
     _limiter.clear();
-  });
-
-  testWidgets('unpaced 5xx streak clears on acceptance and never asserts mixed audio is on the phone', (tester) async {
-    final previous = UploadHealth.instance;
-    final health = UploadHealth.instance = UploadHealth(clock: () => now);
-    addTearDown(() => UploadHealth.instance = previous);
-    final wal = _phoneWal('audio_server_1790730000.bin');
-    final sync = _Sync([wal]);
-    addTearDown(sync.dispose);
-    for (var i = 0; i < 3; i++) {
-      health.recordFailure(UploadFailureKind.server);
-      now = now.add(const Duration(minutes: 5));
-    }
-    await pumpCard(tester, const SyncPage(), sync);
-    expectReadable(tester, l.deviceUploadsWaitingOnServer);
-    expectReadable(tester, l.syncWaitingAutoRetry);
-    sync.wals.add(_phoneWal('other.bin')
-      ..timerStart -= 3600
-      ..storage = WalStorage.sdcard);
-    sync.notifyListeners();
-    await tester.pump();
-    expect(find.text(l.syncWaitingAutoRetry), findsNothing);
-    expect(find.text(l.syncCardPausedOnPhone), findsNothing);
-    health.recordAccepted();
-    sync.notifyListeners();
-    await tester.pump();
-    expect(find.text(l.deviceUploadsWaitingOnServer), findsNothing);
   });
 
   for (final entry in pages.entries) {

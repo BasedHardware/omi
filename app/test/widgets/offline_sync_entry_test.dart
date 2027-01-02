@@ -12,7 +12,6 @@ import 'package:omi/l10n/app_localizations.dart';
 import 'package:omi/models/sync_state.dart';
 import 'package:omi/pages/conversations/auto_sync_page.dart';
 import 'package:omi/pages/conversations/on_the_way_page.dart';
-import 'package:omi/pages/conversations/sync_page.dart';
 import 'package:omi/pages/conversations/sync_pending_work.dart';
 import 'package:omi/pages/settings/device_settings.dart';
 import 'package:omi/providers/device_provider.dart';
@@ -125,6 +124,10 @@ class _Sync extends ChangeNotifier with WalDerivedSyncViews implements SyncProvi
   @override
   bool get isLoadingWals => false;
   @override
+  ({int seconds, int bytes})? get freshRingBacklog => null;
+  @override
+  List<Wal> get retryableAttentionWals => derivedWals.retryable;
+  @override
   bool get syncCompleted => false;
   @override
   StorageAmounts get storageAmounts => StorageAmounts.of(const []);
@@ -221,7 +224,7 @@ void main() {
         ));
         await _pumpEntry(tester, device, settingsSync: sync);
         await _tap(tester, settingsRow);
-        expect(find.byType(multi ? AutoSyncPage : SyncPage), findsOneWidget);
+        expect(find.byType(AutoSyncPage), findsOneWidget);
         expect(find.byKey(const Key('review_phone_recordings')), findsOneWidget);
         expect(device.checks, 0);
       });
@@ -235,7 +238,6 @@ void main() {
     await _tap(tester, settingsRow);
     expect(find.text(lookupAppLocalizations(const Locale('en')).connectDeviceForOfflineSync), findsOneWidget);
     expect(find.byType(AutoSyncPage), findsNothing);
-    expect(find.byType(SyncPage), findsNothing);
     expect(device.checks, 0);
   });
 

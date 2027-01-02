@@ -14,7 +14,6 @@ import 'package:omi/l10n/app_localizations.dart';
 import 'package:omi/models/sync_state.dart';
 import 'package:omi/pages/conversations/auto_sync_page.dart';
 import 'package:omi/pages/conversations/on_the_way_page.dart';
-import 'package:omi/pages/conversations/sync_page.dart';
 import 'package:omi/providers/device_provider.dart';
 import 'package:omi/providers/sync_provider.dart';
 import 'package:omi/providers/user_provider.dart';
@@ -133,7 +132,8 @@ Future<void> _pump(WidgetTester tester, Widget page, Map<String, Object> prefs,
     {List<Wal>? recordings, bool syncing = false, UserProvider? account}) async {
   SharedPreferences.setMockInitialValues(prefs);
   await SharedPreferencesUtil.init();
-  tester.view.physicalSize = const Size(390, 844);
+  // Tall enough to build every row.
+  tester.view.physicalSize = const Size(390, 1600);
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.resetPhysicalSize);
   addTearDown(tester.view.resetDevicePixelRatio);
@@ -169,7 +169,7 @@ Future<OnTheWayPage> _onTheWay() async {
 }
 
 void main() {
-  for (final page in <Widget>[const AutoSyncPage(), const SyncPage()]) {
+  for (final page in const [AutoSyncPage()]) {
     testWidgets('$page only reports a confirmed cloud storage setting', (tester) async {
       bool? answer;
       final write = Completer<bool>();
@@ -209,20 +209,12 @@ void main() {
       expect(find.text('Waiting to sync'), findsNothing);
       expect(find.text(_status), findsNWidgets(2));
       expect(find.text(_customLine), findsOneWidget);
-      expect(find.textContaining('ready to sync'), findsOneWidget);
+      expect(find.textContaining('not uploaded yet'), findsOneWidget);
 
       // The existing Sync action and its existing confirmation: nothing new to tap.
       await tester.tap(find.text('Sync'));
       await tester.pumpAndSettle();
       expect(find.text('Sync uses Omi transcription'), findsOneWidget);
-      expect(tester.takeException(), isNull);
-    });
-
-    testWidgets('the single-file page says the same', (tester) async {
-      await _pump(tester, const SyncPage(), _customStt);
-      expect(find.text('Waiting to sync'), findsNothing);
-      expect(find.text(_status), findsNWidgets(2));
-      expect(find.text(_customLine), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
 
@@ -240,19 +232,11 @@ void main() {
       expect(find.text('Waiting to sync'), findsNothing);
     });
 
-    testWidgets('audio still on the device says where it is on the single-file page', (tester) async {
-      await _pump(tester, const SyncPage(), _customStt,
-          recordings: [_phone(1800), _phone(5400, storage: WalStorage.sdcard)]);
-      expect(find.text(_status), findsOneWidget);
-      expect(find.text('On your device'), findsOneWidget);
-      expect(find.text('Waiting to sync'), findsNothing);
-    });
-
     testWidgets('while a Sync runs, the recordings behind it wait to sync and the line is gone', (tester) async {
       final uploading = _phone(1800)
         ..isSyncing = true
         ..syncStartedAt = DateTime.now();
-      for (final page in <Widget>[const AutoSyncPage(), const SyncPage()]) {
+      for (final page in const [AutoSyncPage()]) {
         await _pump(tester, page, _customStt, recordings: [uploading, _phone(3 * 3600)], syncing: true);
         expect(find.text(_status), findsNothing, reason: '$page');
         expect(find.textContaining('Automatic upload is off'), findsNothing, reason: '$page');
@@ -316,8 +300,8 @@ void main() {
     const retrying = 'Couldn’t process — retrying';
     Wal tried(int ago, {int tries = 1}) => _phone(ago)..retryCount = tries;
 
-    testWidgets('custom provider: both pages say automatic upload is off, with the line', (tester) async {
-      for (final page in <Widget>[const AutoSyncPage(), const SyncPage()]) {
+    testWidgets('custom provider: the page says automatic upload is off, with the line', (tester) async {
+      for (final page in const [AutoSyncPage()]) {
         await _pump(tester, page, _customStt, recordings: [tried(1800), tried(3 * 3600, tries: 2)]);
         expect(find.text(_status), findsNWidgets(2), reason: '$page');
         expect(find.text(retrying), findsNothing, reason: '$page');
@@ -328,8 +312,8 @@ void main() {
       }
     });
 
-    testWidgets('Auto-Sync off: both pages say automatic upload is off and name the switch', (tester) async {
-      for (final page in <Widget>[const AutoSyncPage(), const SyncPage()]) {
+    testWidgets('Auto-Sync off: the page says automatic upload is off and name the switch', (tester) async {
+      for (final page in const [AutoSyncPage()]) {
         await _pump(tester, page, _autoSyncOff, recordings: [tried(1800)]);
         expect(find.text(_status), findsOneWidget, reason: '$page');
         expect(find.text(retrying), findsNothing, reason: '$page');
@@ -351,12 +335,12 @@ void main() {
     });
 
     testWidgets('the row keeps its own retry action', (tester) async {
-      await _pump(tester, const SyncPage(), _customStt, recordings: [tried(1800)]);
+      await _pump(tester, const AutoSyncPage(), _customStt, recordings: [tried(1800)]);
       expect(find.text('Try Again'), findsOneWidget);
     });
 
     testWidgets('while a Sync runs it reads as it does today', (tester) async {
-      for (final page in <Widget>[const AutoSyncPage(), const SyncPage()]) {
+      for (final page in const [AutoSyncPage()]) {
         await _pump(tester, page, _customStt, recordings: [tried(1800)], syncing: true);
         expect(find.text(_status), findsNothing, reason: '$page');
         expect(find.textContaining('Automatic upload is off'), findsNothing, reason: '$page');
@@ -377,7 +361,7 @@ void main() {
         tried(4 * 3600)..holdForUser = true,
         tried(5 * 3600)..conversationId = 'conv-1',
       ];
-      for (final page in <Widget>[const AutoSyncPage(), const SyncPage()]) {
+      for (final page in const [AutoSyncPage()]) {
         final labels = <List<String>>[];
         for (final prefs in <Map<String, Object>>[const {}, _customStt]) {
           await _pump(tester, page, prefs, recordings: keep);
@@ -395,7 +379,7 @@ void main() {
     });
 
     testWidgets('Omi transcription with Auto-Sync on: unchanged, it retries by itself', (tester) async {
-      for (final page in <Widget>[const AutoSyncPage(), const SyncPage()]) {
+      for (final page in const [AutoSyncPage()]) {
         await _pump(tester, page, const {}, recordings: [tried(1800)]);
         expect(find.text(retrying), findsOneWidget, reason: '$page');
         expect(find.textContaining('Automatic upload'), findsNothing, reason: '$page');
@@ -413,11 +397,6 @@ void main() {
       await _pump(tester, const AutoSyncPage(), const {});
       expect(find.text('Waiting to sync'), findsNWidgets(2));
       expect(find.text(_status), findsNothing);
-      expect(find.textContaining('Automatic upload is off'), findsNothing);
-
-      await tester.pumpWidget(const SizedBox.shrink());
-      await _pump(tester, const SyncPage(), const {});
-      expect(find.text('Waiting to sync'), findsNWidgets(2));
       expect(find.textContaining('Automatic upload is off'), findsNothing);
     });
 

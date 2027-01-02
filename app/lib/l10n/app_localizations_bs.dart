@@ -18741,4 +18741,83 @@ class AppLocalizationsBs extends AppLocalizations {
 
   @override
   String get pairingErrorTryAgain => 'Nismo se uspjeli povezati. Pokušajmo ponovo.';
+
+  @override
+  String syncNotUploadedAmount(String amount) {
+    return '$amount not uploaded yet';
+  }
+
+  @override
+  String get syncCheckingRecordings => 'Checking recordings…';
+
+  @override
+  String get syncCheckingOmi => 'Checking Omi…';
+
+  @override
+  String get syncPendantUnknown => 'Pendant status unknown';
+
+  @override
+  String get syncOnPhoneNotUploaded => 'On this phone, not uploaded';
+
+  @override
+  String get syncOmiIsChecking => 'Omi is checking';
+
+  @override
+  String get syncNeedsYourAttention => 'Needs your attention';
+
+  @override
+  String get syncKeptOnPhone => 'Kept on this phone';
+
+  @override
+  String syncNextTryIn(String duration) {
+    return 'Next try in $duration';
+  }
+
+  @override
+  String get syncReasonConflict => 'Omi already has audio for this time and is comparing the two';
+
+  @override
+  String get syncReasonPending => 'Omi is comparing this with the live recording';
+
+  @override
+  String get syncReasonOwnKey => 'Recorded with your own API key, so Omi can\'t accept it right now';
+
+  @override
+  String get syncReasonInProgress => 'Omi is already processing this audio';
+
+  @override
+  String get syncReasonServerBusy => 'Omi\'s server can\'t take uploads right now';
+
+  @override
+  String get syncReasonUnknown => 'Omi hasn\'t confirmed this upload';
+
+  @override
+  String get syncReasonTooLarge => 'This recording is too large to upload';
+
+  @override
+  String get syncReasonUndecodable => 'Omi couldn\'t read this audio';
+
+  @override
+  String get syncReasonSignedOut => 'Sign in again to upload this recording';
+
+  @override
+  String get syncReasonPrivacy => 'Your privacy settings block this upload';
+
+  @override
+  String get syncLostTitle => 'Some audio was lost';
+
+  @override
+  String get syncLostOverwritten => 'Your Omi\'s storage filled up and older audio was overwritten.';
+
+  @override
+  String get syncLostPhoneFull => 'This phone ran out of storage.';
+
+  @override
+  String get syncLostFileMissing => 'The audio file is missing from this phone.';
+
+  @override
+  String get exportRawFile => 'Export Raw File';
+
+  @override
+  String get exportRawFileFailed => 'Couldn\'t export. The file isn\'t on this phone.';
 }

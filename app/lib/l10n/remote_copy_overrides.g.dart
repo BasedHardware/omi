@@ -1622,6 +1622,8 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'exportDataDesc',
     'exportFailedTryAgain',
     'exportIncomplete',
+    'exportRawFile',
+    'exportRawFileFailed',
     'exportSaveFailed',
     'exportShared',
     'exportStarted',
@@ -4067,6 +4069,8 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'syncCardUploadingTitle',
     'syncCardUploadsPaused',
     'syncCardWaitingInternet',
+    'syncCheckingOmi',
+    'syncCheckingRecordings',
     'syncCustomSttWarningMessage',
     'syncCustomSttWarningTitle',
     'syncDeleteKeptUploading',
@@ -4094,9 +4098,28 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'syncInProgress',
     'syncInvalidFile',
     'syncKeepOnPhone',
+    'syncKeptOnPhone',
+    'syncLostFileMissing',
+    'syncLostOverwritten',
+    'syncLostPhoneFull',
+    'syncLostTitle',
+    'syncNeedsYourAttention',
     'syncNow',
+    'syncOmiIsChecking',
+    'syncOnPhoneNotUploaded',
+    'syncPendantUnknown',
     'syncPhoneReviewFailed',
     'syncProcessingBackgroundHint',
+    'syncReasonConflict',
+    'syncReasonInProgress',
+    'syncReasonOwnKey',
+    'syncReasonPending',
+    'syncReasonPrivacy',
+    'syncReasonServerBusy',
+    'syncReasonSignedOut',
+    'syncReasonTooLarge',
+    'syncReasonUndecodable',
+    'syncReasonUnknown',
     'syncRejectionInvalidDate',
     'syncRejectionServer',
     'syncRejectionTooLarge',
@@ -5290,6 +5313,8 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'syncCardReadyAmount': ['amount'],
     'syncCardSyncingAmount': ['amount'],
     'syncDeleteWholeRecording': ['count'],
+    'syncNextTryIn': ['duration'],
+    'syncNotUploadedAmount': ['amount'],
     'syncPhonePending': ['duration'],
     'syncPhoneReviewBody': ['duration'],
     'syncStallAlertBody': ['hours'],
@@ -12264,6 +12289,13 @@ mixin RemoteCopyOverrides on AppLocalizations {
 
   @override
   String get exportIncomplete => RemoteCopy.active?.text('exportIncomplete', localeName) ?? super.exportIncomplete;
+
+  @override
+  String get exportRawFile => RemoteCopy.active?.text('exportRawFile', localeName) ?? super.exportRawFile;
+
+  @override
+  String get exportRawFileFailed =>
+      RemoteCopy.active?.text('exportRawFileFailed', localeName) ?? super.exportRawFileFailed;
 
   @override
   String get exportSaveFailed => RemoteCopy.active?.text('exportSaveFailed', localeName) ?? super.exportSaveFailed;
@@ -22389,6 +22421,13 @@ mixin RemoteCopyOverrides on AppLocalizations {
       RemoteCopy.active?.text('syncCardWaitingInternet', localeName) ?? super.syncCardWaitingInternet;
 
   @override
+  String get syncCheckingOmi => RemoteCopy.active?.text('syncCheckingOmi', localeName) ?? super.syncCheckingOmi;
+
+  @override
+  String get syncCheckingRecordings =>
+      RemoteCopy.active?.text('syncCheckingRecordings', localeName) ?? super.syncCheckingRecordings;
+
+  @override
   String get syncCustomSttWarningMessage =>
       RemoteCopy.active?.text('syncCustomSttWarningMessage', localeName) ?? super.syncCustomSttWarningMessage;
 
@@ -22494,7 +22533,47 @@ mixin RemoteCopyOverrides on AppLocalizations {
   String get syncKeepOnPhone => RemoteCopy.active?.text('syncKeepOnPhone', localeName) ?? super.syncKeepOnPhone;
 
   @override
+  String get syncKeptOnPhone => RemoteCopy.active?.text('syncKeptOnPhone', localeName) ?? super.syncKeptOnPhone;
+
+  @override
+  String get syncLostFileMissing =>
+      RemoteCopy.active?.text('syncLostFileMissing', localeName) ?? super.syncLostFileMissing;
+
+  @override
+  String get syncLostOverwritten =>
+      RemoteCopy.active?.text('syncLostOverwritten', localeName) ?? super.syncLostOverwritten;
+
+  @override
+  String get syncLostPhoneFull => RemoteCopy.active?.text('syncLostPhoneFull', localeName) ?? super.syncLostPhoneFull;
+
+  @override
+  String get syncLostTitle => RemoteCopy.active?.text('syncLostTitle', localeName) ?? super.syncLostTitle;
+
+  @override
+  String get syncNeedsYourAttention =>
+      RemoteCopy.active?.text('syncNeedsYourAttention', localeName) ?? super.syncNeedsYourAttention;
+
+  @override
+  String syncNextTryIn(String duration) =>
+      RemoteCopy.active?.format('syncNextTryIn', localeName, [duration]) ?? super.syncNextTryIn(duration);
+
+  @override
+  String syncNotUploadedAmount(String amount) =>
+      RemoteCopy.active?.format('syncNotUploadedAmount', localeName, [amount]) ?? super.syncNotUploadedAmount(amount);
+
+  @override
   String get syncNow => RemoteCopy.active?.text('syncNow', localeName) ?? super.syncNow;
+
+  @override
+  String get syncOmiIsChecking => RemoteCopy.active?.text('syncOmiIsChecking', localeName) ?? super.syncOmiIsChecking;
+
+  @override
+  String get syncOnPhoneNotUploaded =>
+      RemoteCopy.active?.text('syncOnPhoneNotUploaded', localeName) ?? super.syncOnPhoneNotUploaded;
+
+  @override
+  String get syncPendantUnknown =>
+      RemoteCopy.active?.text('syncPendantUnknown', localeName) ?? super.syncPendantUnknown;
 
   @override
   String syncPhonePending(String duration) =>
@@ -22511,6 +22590,42 @@ mixin RemoteCopyOverrides on AppLocalizations {
   @override
   String get syncProcessingBackgroundHint =>
       RemoteCopy.active?.text('syncProcessingBackgroundHint', localeName) ?? super.syncProcessingBackgroundHint;
+
+  @override
+  String get syncReasonConflict =>
+      RemoteCopy.active?.text('syncReasonConflict', localeName) ?? super.syncReasonConflict;
+
+  @override
+  String get syncReasonInProgress =>
+      RemoteCopy.active?.text('syncReasonInProgress', localeName) ?? super.syncReasonInProgress;
+
+  @override
+  String get syncReasonOwnKey => RemoteCopy.active?.text('syncReasonOwnKey', localeName) ?? super.syncReasonOwnKey;
+
+  @override
+  String get syncReasonPending => RemoteCopy.active?.text('syncReasonPending', localeName) ?? super.syncReasonPending;
+
+  @override
+  String get syncReasonPrivacy => RemoteCopy.active?.text('syncReasonPrivacy', localeName) ?? super.syncReasonPrivacy;
+
+  @override
+  String get syncReasonServerBusy =>
+      RemoteCopy.active?.text('syncReasonServerBusy', localeName) ?? super.syncReasonServerBusy;
+
+  @override
+  String get syncReasonSignedOut =>
+      RemoteCopy.active?.text('syncReasonSignedOut', localeName) ?? super.syncReasonSignedOut;
+
+  @override
+  String get syncReasonTooLarge =>
+      RemoteCopy.active?.text('syncReasonTooLarge', localeName) ?? super.syncReasonTooLarge;
+
+  @override
+  String get syncReasonUndecodable =>
+      RemoteCopy.active?.text('syncReasonUndecodable', localeName) ?? super.syncReasonUndecodable;
+
+  @override
+  String get syncReasonUnknown => RemoteCopy.active?.text('syncReasonUnknown', localeName) ?? super.syncReasonUnknown;
 
   @override
   String get syncRejectionInvalidDate =>

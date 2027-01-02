@@ -52,6 +52,8 @@ class _Sync extends ChangeNotifier implements SyncProvider {
   @override
   bool isWalPlaying(Wal wal) => false;
   @override
+  bool get isRateLimited => false;
+  @override
   bool get isProcessingAudio => false;
   @override
   bool canPlayOrShareWal(Wal wal) => true;

@@ -4,12 +4,10 @@ import 'package:flutter/material.dart';
 
 import 'package:provider/provider.dart';
 
-import 'package:omi/backend/preferences.dart';
 import 'package:omi/l10n/app_localizations.dart';
 import 'package:omi/models/sync_state.dart';
 import 'package:omi/pages/conversations/auto_sync_page.dart';
 import 'package:omi/pages/conversations/sync_cooldown_copy.dart';
-import 'package:omi/pages/conversations/sync_page.dart';
 import 'package:omi/providers/device_provider.dart';
 import 'package:omi/providers/sync_provider.dart';
 import 'package:omi/services/devices/connectors/device_connection.dart';
@@ -159,9 +157,8 @@ abstract final class SyncPendingWork {
 /// Both device entry points use the current link's storage check.
 Future<void> openDeviceOfflineSync(
   BuildContext context,
-  DeviceProvider device, {
-  bool? multiFileSync,
-}) async {
+  DeviceProvider device,
+) async {
   while (true) {
     if (!context.mounted) return;
     if (!OmiPanes.isVisible(context)) return;
@@ -172,8 +169,7 @@ Future<void> openDeviceOfflineSync(
     final l = context.l10n;
     switch (device.offlineStorageCapability) {
       case OfflineStorageCapability.supported:
-        final multi = multiFileSync ?? device.supportsMultiFileSync;
-        routeToPage(context, multi ? const AutoSyncPage() : const SyncPage());
+        routeToPage(context, const AutoSyncPage());
         return;
       case OfflineStorageCapability.unsupported:
         await showOmiAlert(context, title: l.v2Undetected, message: l.v2UndetectedMessage);
@@ -193,14 +189,13 @@ Future<void> openDeviceOfflineSync(
 /// phone-local problem (full phone disk, stalled phone upload) must reach the
 /// page even when unrelated device recordings wait on a disconnected wearable.
 /// The page still renders device rows read-only without the wearable, which is
-/// exactly what a phone problem needs.
+/// exactly what a phone problem needs. [multiFileSync] no longer matters: every device opens one page.
 void openOfflineSyncDetails(BuildContext context, SyncProvider p, {bool? multiFileSync, bool phoneLocal = false}) {
   final hasDeviceWork =
       p.custodyOwnerEnabled ? p.audioBacklog.hasDeviceWork : p.derivedWals.pendingMembers.any(walIsOnDevice);
-  final multi = multiFileSync ?? SharedPreferencesUtil().deviceSupportsMultiFileSync;
   if (!phoneLocal && hasDeviceWork) {
-    unawaited(openDeviceOfflineSync(context, context.read<DeviceProvider>(), multiFileSync: multi));
+    unawaited(openDeviceOfflineSync(context, context.read<DeviceProvider>()));
     return;
   }
-  routeToPage(context, multi ? const AutoSyncPage() : const SyncPage());
+  routeToPage(context, const AutoSyncPage());
 }

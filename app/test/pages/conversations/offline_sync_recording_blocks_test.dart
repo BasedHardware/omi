@@ -140,6 +140,9 @@ class _Sync extends ChangeNotifier with WalDerivedSyncViews implements SyncProvi
   Future<void> syncWal(Wal wal) async => manuallyRetried.add(wal);
 
   @override
+  ({int seconds, int bytes})? get freshRingBacklog =>
+      readyRingSeconds > 0 ? (seconds: readyRingSeconds, bytes: 0) : null;
+  @override
   bool canPlayOrShareWal(Wal wal) => wal.filePath != null;
   @override
   Future<void> shareRecordingAsWav(List<Wal> wals, {bool requireAllParts = false}) async => shared.add(wals);
@@ -508,12 +511,12 @@ void main() {
 
     expect(find.text("Too old to sync — Omi can't accept it"), findsOneWidget);
     expect(find.text('Delete'), findsOneWidget);
-    expect(find.textContaining('30m'), findsOneWidget, reason: 'ten 3 min files read as one 30 min recording');
+    expect(find.textContaining('· 30m'), findsOneWidget, reason: 'ten 3 min files read as one 30 min recording');
   });
 
   testWidgets('a sync tick that changes no file groups the recordings zero more times', (tester) async {
     final sync = await _pump(tester, _tooOldAfternoon());
-    expect(find.textContaining('30m'), findsOneWidget);
+    expect(find.textContaining('· 30m'), findsOneWidget);
     RecordingBlocksMemo.groupings = 0;
     AutoSyncPage.dayFlattenings = 0;
     for (var i = 0; i < 5; i++) {
@@ -522,7 +525,7 @@ void main() {
     }
     expect(RecordingBlocksMemo.groupings, 0, reason: 'five progress ticks, the same files');
     expect(AutoSyncPage.dayFlattenings, 0, reason: 'the same recordings reuse their day rows');
-    expect(find.textContaining('30m'), findsOneWidget);
+    expect(find.textContaining('· 30m'), findsOneWidget);
     sync.wals.removeLast();
     sync.notifyListeners();
     await tester.pump();
@@ -621,11 +624,13 @@ void main() {
     expect(find.text('Share Recording'), findsNothing);
   });
 
-  testWidgets('recordings that can never upload need attention without a dead Sync button', (tester) async {
+  testWidgets('recordings that can never upload are kept on the phone without a dead Sync button', (tester) async {
     // #21177 follow-up: the card offered Sync for these, and Sync skipped them.
     await _pump(tester, _tooOldAfternoon());
 
-    expect(find.text('Needs attention · 1 recording'), findsOneWidget);
+    expect(find.text('Kept on this phone'), findsOneWidget);
+    expect(find.textContaining('not uploaded yet'), findsNothing);
+    expect(find.text('All recordings synced'), findsNothing);
     expect(find.text('Sync'), findsNothing);
     expect(find.byKey(const Key('offline_sync_card_retry_attention')), findsNothing);
   });
@@ -793,7 +798,7 @@ void main() {
           final sync = await _pump(tester, [_spentRecording(), _spentRecording(4)],
               render: true, textScale: scale, size: Size(width, 852), locale: Locale(locale), brightness: brightness);
           final l = lookupAppLocalizations(Locale(locale));
-          final title = find.text('${l.activityNeedsAttention} · ${l.captureRecordingsCount(2)}');
+          final title = find.text(l.syncNotUploadedAmount(OmiDuration.compact(120, l)));
 
           expect(tester.takeException(), isNull);
           expect(_brokenWords(tester, title), isEmpty);
@@ -823,7 +828,7 @@ void main() {
 
     testWidgets('keeps the action beside the title at the default text size', (tester) async {
       await _pump(tester, [_spentRecording(), _spentRecording(4)], render: true);
-      final title = tester.getRect(find.text('Needs attention · 2 recordings'));
+      final title = tester.getRect(find.text('2m not uploaded yet'));
       expect(tester.getRect(retry).left, greaterThan(title.right));
       expect(tester.getRect(retry).right, 393 - 36);
       expect(tester.getRect(retry).center.dy, title.center.dy);
@@ -846,7 +851,7 @@ void main() {
       await _pump(tester, [], render: true, textScale: largest, size: const Size(320, 852));
       expect(tester.takeException(), isNull);
       expect(retry, findsNothing);
-      expect(find.text('Sync details').hitTestable(), findsOneWidget);
+      expect(find.text('How syncing works').hitTestable(), findsOneWidget);
     });
   });
 
