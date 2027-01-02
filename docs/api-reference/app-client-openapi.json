@@ -39182,6 +39182,32 @@
         "title": "SuperwallTransactionResponse",
         "type": "object"
       },
+      "SupportChatTokenResponse": {
+        "properties": {
+          "expires_in": {
+            "description": "Seconds until the token expires",
+            "title": "Expires In",
+            "type": "integer"
+          },
+          "token": {
+            "description": "JWT the app hands to the Intercom SDK before it logs in",
+            "title": "Token",
+            "type": "string"
+          },
+          "user_id": {
+            "description": "The account the token is signed for",
+            "title": "User Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "token",
+          "user_id",
+          "expires_in"
+        ],
+        "title": "SupportChatTokenResponse",
+        "type": "object"
+      },
       "SurfaceStateRequest": {
         "additionalProperties": false,
         "properties": {
@@ -91444,6 +91470,84 @@
         "summary": "Store Recording Permission",
         "tags": [
           "v1"
+        ]
+      }
+    },
+    "/v1/users/support-chat-token": {
+      "post": {
+        "description": "Signs a short-lived support chat token for the caller. 404 while no secret is configured;\nthe app then opens chat without one.",
+        "operationId": "create_support_chat_token_v1_users_support_chat_token_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "title": "Authorization",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-App-Platform",
+            "required": false,
+            "schema": {
+              "title": "X-App-Platform",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Device-Id-Hash",
+            "required": false,
+            "schema": {
+              "title": "X-Device-Id-Hash",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-App-Version",
+            "required": false,
+            "schema": {
+              "title": "X-App-Version",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SupportChatTokenResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "firebaseBearer": []
+          }
+        ],
+        "summary": "Create Support Chat Token",
+        "tags": [
+          "users"
         ]
       }
     },
