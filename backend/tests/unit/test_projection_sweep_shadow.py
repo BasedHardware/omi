@@ -18,9 +18,15 @@ from prometheus_client import CollectorRegistry, generate_latest
 from database.batch_pipeline_store import FirestoreStore
 from database.jobstore.dual_store import DualStore
 from tests.unit.test_batch_pipeline_owner_chain_projection import ResultLog, projector_for
-from tests.unit.test_batch_pipeline_projection_stock_pace import NOW, pace_on, settings  # noqa: F401  (autouse fixture)
+from tests.unit.test_batch_pipeline_projection_stock_pace import NOW, settings  # noqa: F401  (autouse fixture)
 from tests.unit.test_batch_pipeline_sweep_owner_chain import Recording
-from utils.batch_pipeline import projection, projection_discovery, projection_overlap, projection_sweep_shadow
+from utils.batch_pipeline import (
+    projection,
+    projection_discovery,
+    projection_overlap,
+    projection_sweep_shadow,
+    push_pace,
+)
 from utils.batch_pipeline import metrics
 from utils.batch_pipeline.metrics import SWEEP_SHADOW_OUTCOMES, SWEEP_SHADOW_READS
 
@@ -159,6 +165,7 @@ def test_shadow_makes_no_extra_reads_and_changes_no_behaviour(monkeypatch, sketc
     # this comparison: pin it off so the two runs' reads are call for call.
     monkeypatch.setenv('BATCH_PIPELINE_PROJECTION_PREFETCH', '0')
     _, registry = sketches
+    monkeypatch.setattr(push_pace, 'SCAN_PACE_SECONDS', 0.0)  # both passes read the stock
     runs = {}
     for shadow in (False, True):
         log, recorder, projector = build(shadow=shadow)
@@ -340,7 +347,6 @@ def test_firestore_page_snapshots_cost_no_extra_stream(monkeypatch, pagination):
 def test_blocked_recent_rows_the_newest_read_streams_again_are_still_visits(monkeypatch, sketches):
     """Codex P2 on #27389: rows re-read but not re-offered were read and billed; they are visits."""
     _, registry = sketches
-    pace_on(monkeypatch)
     log, recorder, projector = build(shadow=True)
     log.clock = NOW - 20.0
     blocked = [f'recent-stuck-{n}' for n in range(3)]
@@ -372,7 +378,6 @@ def test_blocked_recent_rows_the_newest_read_streams_again_are_still_visits(monk
 
 
 def test_a_paced_newest_only_pass_records_the_half_page_it_read(monkeypatch, sketches):
-    pace_on(monkeypatch)
     log, recorder, projector = build(shadow=True)
     clock = [1_000.0]
     projector.stock_pace.monotonic = lambda: clock[0]

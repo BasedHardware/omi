@@ -14,7 +14,8 @@ import asyncio
 import contextvars
 import time
 from concurrent.futures import Future, TimeoutError as FuturesTimeoutError
-from typing import Any, Callable, Coroutine, TypeVar
+from contextlib import contextmanager
+from typing import Any, Callable, Coroutine, Iterator, TypeVar
 
 # A user reprocess runs the whole summary pipeline synchronously, and the mobile
 # client's own request pool gives up at 180 s (``reprocessRequestTimeout`` in
@@ -34,8 +35,31 @@ class RequestDeadlineExceeded(TimeoutError):
     """The request's own budget expired before the work could finish.
 
     A ``TimeoutError`` so the existing processing boundary maps it to the
-    retryable 503 contract instead of a generic 500.
+    retryable 503 contract instead of a generic 500. Where no route maps it,
+    ``utils.other.account_gate_app`` answers 504.
     """
+
+
+def deadline_within_request(state: Any, seconds: float, *, reserve: float = 0.0) -> float:
+    """The monotonic instant ``seconds`` after the request arrived, ``reserve`` inside the HTTP cutoff.
+
+    ``state`` is ``request.state`` as stamped by ``TimeoutMiddleware``, so time already spent in auth and
+    middleware counts. Without the stamps (a direct call) the clock starts now.
+    """
+    started = getattr(state, 'omi_request_started_monotonic', None)
+    cutoff = getattr(state, 'omi_request_deadline_monotonic', float('inf'))
+    return min((time.monotonic() if started is None else started) + seconds, cutoff - reserve)
+
+
+@contextmanager
+def request_deadline_at(deadline: float) -> Iterator[None]:
+    """Bind the absolute monotonic ``deadline`` for this request; a nested scope only tightens it."""
+    outer = _deadline.get()
+    token = _deadline.set(deadline if outer is None else min(deadline, outer))
+    try:
+        yield
+    finally:
+        _deadline.reset(token)
 
 
 def set_request_deadline(seconds: float) -> contextvars.Token:

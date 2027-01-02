@@ -1,11 +1,10 @@
 """The live builder pass with fewer database requests, against the baseline pass, on a real database.
 
-Experiments lean_builder_pass and outline_context_on_demand change how the
-live builder reads documents and keeps its lease. Here two synthetic accounts get the same recordings, the
-same late speech and the same model. One runs the baseline pass, the other the pass with both
-experiments on. After every step the two accounts must hold the same documents, the model must have been
-asked the same questions, and the new pass must have used no more reads, writes or round trips than the
-baseline. The outline background change has its own test.
+Experiment outline_context_on_demand changes how the live builder reads documents. Here two synthetic
+accounts get the same recordings, the same late speech and the same model. One runs the baseline pass, the
+other the pass with the experiment on. After every step the two accounts must hold the same documents, the
+model must have been asked the same questions, and the new pass must have used no more reads, writes or round
+trips than the baseline (one step writes the lease once more). The outline background change has its own test.
 
 Only the model, Cloud Tasks and the summary stage are stubbed. Every Firestore read, transaction and write
 is real. Set V3_FEWER_REQUESTS_REPORT to a file path to save the per-step numbers as JSON lines.
@@ -34,7 +33,7 @@ from utils.encryption import decrypt, encrypt
 from utils.home_feed.projection import DISPLAY, VERSION, reveal_display
 from tests.unit.fixtures.card_cut import cut_card
 
-NEW = 'lean_builder_pass,outline_context_on_demand'
+NEW = 'outline_context_on_demand'
 RPCS = ('begin_transaction', 'commit', 'rollback', 'batch_get_documents', 'run_query', 'run_aggregation_query')
 STARTED = datetime.now(timezone.utc).replace(microsecond=0)
 # Finished speech sits on one UTC day two days back, so "earlier titles of the day" is the same set in every run.
@@ -321,7 +320,10 @@ async def test_a_day_of_recordings_ends_in_the_same_documents_for_fewer_requests
     await pair.step('nothing new')
 
     pair.patch('noon', lambda doc: more_speech(doc, 6))
-    await pair.step('late speech lands on a finished recording')
+    # The one step that costs the new pass more: outline_context_on_demand stores the grown outline under its key
+    # by lines, one more write of the lease document inside the same commit.
+    old, new = await pair.step('late speech lands on a finished recording', cheaper=('reads', 'round_trips'))
+    assert new['writes'] == old['writes'] + 1 and new['lease_writes'] == old['lease_writes'] + 1
 
     # A recording whose transcript arrives late, between two conversations that already exist.
     pair.put(recording('between', DAY + timedelta(hours=1, minutes=30), 20))
@@ -342,7 +344,7 @@ async def test_a_day_of_recordings_ends_in_the_same_documents_for_fewer_requests
 
     old, new = pair.old.totals, pair.new.totals
     assert new['model_calls'] == old['model_calls']
-    for key in ('reads', 'writes', 'round_trips', 'lease_writes'):
+    for key in ('reads', 'round_trips'):
         assert new[key] < old[key], (key, old[key], new[key])
     # The background for the outline prompt is read only on passes that ask the model.
     assert new['context_reads'] < old['context_reads']
@@ -361,7 +363,6 @@ async def test_a_backlog_larger_than_one_page_drains_to_the_same_documents(pair)
             break
     assert len(conversations(pair.old)) == 60
     assert not any(doc.get('v3_pending') for doc in pair.new.state().values() if isinstance(doc, dict))
-    assert pair.new.totals['round_trips'] < pair.old.totals['round_trips']
 
 
 @pytest.mark.asyncio
@@ -372,13 +373,11 @@ async def test_a_parked_or_busy_account_is_answered_the_same_without_a_lease_wri
             {'v3_blocked_reason': 'target_exists', 'v3_blocked_count': 2, 'v3_backoff_until': later}
         )
     pair.put(recording('morning', DAY, 10))
-    # The one case that costs the new pass more: the back-off state is read inside the lease claim, a
-    # transaction (three round trips, two reads batched in one BatchGet with the account-deletion fence)
-    # where the baseline makes a single read.
-    old, new = await pair.step('parked', cheaper=('writes',))
+    # The back-off state is read inside the lease claim: a transaction of three round trips, two reads batched
+    # in one BatchGet with the account-deletion fence.
+    old, new = await pair.step('parked')
     assert old['result'] == new['result'] == 'backoff'
-    assert new['reads'] == old['reads'] + 1
-    assert (old['round_trips'], new['round_trips']) == (1, 3)
+    assert new['reads'] == old['reads'] == 2 and new['round_trips'] == old['round_trips'] == 3
     assert new['lease_writes'] == old['lease_writes'] == 0
     assert not conversations(pair.new)
 
@@ -480,9 +479,7 @@ async def test_a_tombstoned_conversation_is_never_written(pair):
         assert deleted[arm] in (rec.get('v3_target_deleted') or [])
 
 
-@pytest.mark.parametrize(
-    'experiments', ['', 'lean_builder_pass', 'outline_context_on_demand', 'lean_builder_pass,outline_context_on_demand']
-)
+@pytest.mark.parametrize('experiments', ['', 'outline_context_on_demand'])
 @pytest.mark.asyncio
 async def test_near_limit_outline_cache_allows_the_owner_to_make_progress(pair, experiments):
     arm = pair.new

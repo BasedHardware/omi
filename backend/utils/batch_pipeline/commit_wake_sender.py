@@ -1,4 +1,4 @@
-"""Worker side of the reliability experiment ``commit_wake`` (see ``utils.batch_pipeline.commit_wake``).
+"""Worker side of the commit wake (see ``utils.batch_pipeline.commit_wake``).
 
 The GPU pump's ``on_committed`` hook: it hands the owner id of each commit to ``CommitWakeSender``, which
 posts it to ``/v2/batch-pipeline/commit-wake`` on the serving backend. Stdlib and the compute client only,
@@ -11,20 +11,13 @@ import os
 import threading
 from typing import Any, Callable
 
-from config import reliability_experiments
-
 logger = logging.getLogger(__name__)
 
-EXPERIMENT = 'commit_wake'
 # Owner ids in one request, and owners waiting to be sent. Past the bound a wake is dropped.
 MAX_OWNERS_PER_CALL = 32
 MAX_PENDING_OWNERS = 1024
 # Consecutive failures between warnings, so an unreachable backend does not flood the worker log.
 FAILURE_LOG_EVERY = 100
-
-
-def enabled(owner_id: str | None) -> bool:
-    return reliability_experiments.enabled(EXPERIMENT, owner_id)
 
 
 class CommitWakeSender:
@@ -36,7 +29,7 @@ class CommitWakeSender:
 
     ``count(outcome, owners)`` is the worker's counter (``worker_metrics.commit_wake``): ``queued`` and
     ``coalesced`` on the way in, ``dropped_full`` past the bound, ``sent`` and ``send_failed`` per call.
-    It is passed in, so the serving backend, which imports this module for ``enabled``, gains no series.
+    It is passed in, so the serving backend, which imports this module, gains no series.
     """
 
     def __init__(
@@ -51,8 +44,7 @@ class CommitWakeSender:
         self._pending: dict[str, None] = {}
         self._ready = threading.Condition()
         self._failures = 0
-        # Started with the first admitted owner, so a worker where the experiment is on for nobody
-        # runs no extra thread.
+        # Started with the first commit, so a worker that commits nothing runs no extra thread.
         self._thread = None
         self._start_thread = start_thread
 
@@ -60,8 +52,6 @@ class CommitWakeSender:
         owner_id = entry.get('owner_id') if isinstance(entry, dict) else None
         if not isinstance(owner_id, str) or not 0 < len(owner_id) <= 128:
             return
-        if not enabled(owner_id):
-            return  # Not switched on for this owner: the sweep finds the row, as it always has.
         with self._ready:
             if self._thread is None and self._start_thread:
                 self._thread = threading.Thread(target=self._run, name='batch_commit_wake', daemon=True)
@@ -71,7 +61,7 @@ class CommitWakeSender:
                 return
             if len(self._pending) >= MAX_PENDING_OWNERS:
                 self._count('dropped_full', 1)
-                return  # The sweep finds this row, as it does without the experiment.
+                return  # The sweep finds this row.
             self._pending[owner_id] = None
             self._count('queued', 1)
             self._ready.notify()
@@ -125,9 +115,7 @@ class CommitWakeSender:
 def sender_from_env(count: Callable[[str, int], None] | None = None) -> CommitWakeSender | None:
     """The hook for the GPU pump, or None when its target is not configured.
 
-    The hook decides per owner (``enabled(owner_id)``), so it is installed wherever a target exists and
-    sends nothing for an owner the experiment is off for. Its client and its thread are created with the
-    first admitted owner: a worker where the experiment is on for nobody constructs neither.
+    Its client and its thread are created with the first commit.
 
     The target is the serving backend the worker already reaches for shadow recovery
     (``BATCH_PIPELINE_SHADOW_RECOVERY_API_URL``), not the admission service: the walk needs the

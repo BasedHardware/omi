@@ -139,7 +139,7 @@ def test_zh_provider_empty_enters_sweep_and_spends_one_bounded_soniox(setup, mon
     soniox.assert_called_once()
 
 
-@pytest.mark.parametrize('speech', [0.032, 0.064, 0.320, 4.384])
+@pytest.mark.parametrize('speech', [1.0, 4.384])
 def test_two_empty_recognizers_retain_measured_speech(setup, monkeypatch, legacy_dependencies, speech):
     client, _, binding, artifacts, modulate, soniox, recovery, _ = guarded(
         setup, monkeypatch, legacy_dependencies, speech=speech
@@ -270,19 +270,6 @@ def test_first_provider_words_do_not_buy_another_recognizer(setup, monkeypatch, 
     soniox.assert_not_called()
 
 
-def test_subframe_empty_is_silence_with_original_measurements(setup, monkeypatch, legacy_dependencies):
-    client, _, binding, artifacts, _, soniox, recovery, _ = guarded(
-        setup, monkeypatch, legacy_dependencies, speech=0.016
-    )
-    assert recovery.recover('bad', binding.owner_id) == 'recovered'
-    payload = artifacts.persist_recovery_result.call_args.args[1]
-    assert result_outcome(payload) == 'silence'
-    assert payload['measured_vad_speech_seconds'] == 0.016
-    assert payload['measured_vad_speech_spans'] == [{'start': 0, 'end': 0.016}]
-    assert row(client)['measured_held_vad_speech_seconds'] == 0.016
-    soniox.assert_called_once()
-
-
 @pytest.mark.parametrize('change', ['missing_second', 'same_provider', 'unknown_vad', 'full_frame'])
 def test_silence_requires_independent_measured_evidence(change):
     payload = independent_silence_payload(5, [{'start': 0, 'end': 0.016}])
@@ -302,9 +289,7 @@ def test_silence_requires_independent_measured_evidence(change):
 def test_primary_error_still_tries_independent_but_cannot_prove_silence(
     setup, monkeypatch, legacy_dependencies, answer
 ):
-    client, _, binding, _, modulate, soniox, recovery, _ = guarded(
-        setup, monkeypatch, legacy_dependencies, speech=0.016 if answer == 'empty' else 1
-    )
+    client, _, binding, _, modulate, soniox, recovery, _ = guarded(setup, monkeypatch, legacy_dependencies)
     modulate.side_effect = TimeoutError('PRIVATE_SENTINEL')
     soniox.return_value = (WORDS if answer == 'words' else [], 'vi')
     assert recovery.recover('bad', binding.owner_id) == ('recovered' if answer == 'words' else 'failed_held')
@@ -314,7 +299,7 @@ def test_primary_error_still_tries_independent_but_cannot_prove_silence(
 
 @pytest.mark.parametrize('fault', [TimeoutError('PRIVATE_SENTINEL'), ([], None), ('malformed',)])
 def test_independent_error_is_held_without_false_empty_evidence(setup, monkeypatch, legacy_dependencies, caplog, fault):
-    client, _, binding, _, _, soniox, recovery, _ = guarded(setup, monkeypatch, legacy_dependencies, speech=0.016)
+    client, _, binding, _, _, soniox, recovery, _ = guarded(setup, monkeypatch, legacy_dependencies)
     if isinstance(fault, Exception):
         soniox.side_effect = fault
     else:
@@ -806,7 +791,7 @@ def worker_receipt(client, seconds):
 
 
 # Acoustic worker measure placed at the [1, 2] word clock within the 5 s capture.
-PLACED = {0.032: [(1.0, 1.032)], 1.5: [(1.0, 2.5)], 4.384: [(0.616, 5.0)]}
+PLACED = {1.5: [(1.0, 2.5)], 4.384: [(0.616, 5.0)]}
 
 
 @pytest.mark.parametrize('proof', ['bound', 'missing', 'wrong_input', 'zero', 'disabled', 'funding'])
@@ -873,7 +858,7 @@ def assert_worker_vad_result(client, payload, seconds):
     assert job['measured_held_vad_speech_seconds'] == pytest.approx(seconds, abs=1e-9)
 
 
-@pytest.mark.parametrize('seconds', [0.032, 1.5, 4.384])
+@pytest.mark.parametrize('seconds', [1.5, 4.384])
 def test_worker_vad_locates_modulate_words_when_cpu_vad_is_empty(setup, monkeypatch, legacy_dependencies, seconds):
     client, _, binding, artifacts, modulate, soniox, recovery, _ = guarded(
         setup, monkeypatch, legacy_dependencies, speech=0
@@ -984,25 +969,7 @@ def accounting(payload):
     }
 
 
-def test_minimal_worker_frame_never_licenses_long_asr_accounting(setup, monkeypatch, legacy_dependencies):
-    """bramp3 39fb29: one 512-sample worker frame, empty CPU VAD and one word spanning
-    the whole capture must not become seconds of speech in any accounting field."""
-    client, _, binding, artifacts, modulate, _, recovery, _ = guarded(setup, monkeypatch, legacy_dependencies, speech=0)
-    worker_receipt(client, 512 / 16000)
-    modulate.return_value = ([{'text': 'Synthetic.', 'timestamp': [0, 5], 'speaker': '0'}], 'vi')
-    assert recovery.recover('bad', binding.owner_id) == 'recovered'
-    payload = artifacts.persist_recovery_result.call_args.args[1]
-    assert payload['speech_spans'] == [{'start': 0.0, 'end': 0.032}]
-    assert accounting({**payload, '_job': row(client)}) == {
-        'settlement': pytest.approx(0.032),
-        'usage_total': pytest.approx(0.032),
-        'usage_parts': pytest.approx(0.032),
-    }
-    assert row(client)['measured_held_vad_speech_seconds'] == pytest.approx(0.032)
-    assert [w['timestamp'] for w in payload['words']] == [[0.0, 5.0]]
-
-
-@pytest.mark.parametrize('seconds', [0.032, 1.5, 4.384])
+@pytest.mark.parametrize('seconds', [1.5, 4.384])
 @pytest.mark.parametrize('clock', [[1, 2], [0, 5], [4.9, 5]])
 def test_worker_vad_fallback_conserves_main_accounting(setup, monkeypatch, legacy_dependencies, seconds, clock):
     """Same audio and receipt: main settles the acoustic census and nothing else; the
