@@ -1,8 +1,8 @@
 """Deferred optimization: pin current lifecycle/offset semantics and its cost.
 
 A remembered startAfter cursor cannot replace numeric offsets transparently:
-an insertion ahead of it moves the numeric page boundary. S5 leaves this lever
-inert until the client explicitly selects a cursor contract.
+an insertion ahead of it moves the numeric page boundary. Numeric pages keep
+their cost until the client explicitly selects a cursor contract.
 """
 
 import copy
@@ -49,19 +49,15 @@ def collect(rows, include_discarded, offset, limit):
 
 @pytest.mark.parametrize('include_discarded', [False, True])
 @pytest.mark.parametrize('offset', [0, 2, 7, 100])
-def test_untouched_lever_preserves_pages_and_lifecycle(monkeypatch, include_discarded, offset):
+def test_numeric_pages_preserve_lifecycle(include_discarded, offset):
     rows = [
         dict(id=str(i), discarded=i == 2, deleted=i == 3, dream_duplicate_of='other' if i == 4 else None)
         for i in range(9)
     ]
-    monkeypatch.delenv('FIRESTORE_READ_LEVERS', raising=False)
-    off, off_reads = collect(rows, include_discarded, offset, 2)
-    monkeypatch.setenv('FIRESTORE_READ_LEVERS', '{"conversation_page":100}')
-    on, on_reads = collect(rows, include_discarded, offset, 2)
-    assert on == off and on_reads == off_reads
-    assert all(row['id'] != '3' for row in on)
+    page, _ = collect(rows, include_discarded, offset, 2)
+    assert all(row['id'] != '3' for row in page)
     if not include_discarded:
-        assert all(row['id'] not in {'2', '4'} for row in on)
+        assert all(row['id'] not in {'2', '4'} for row in page)
 
 
 @pytest.mark.parametrize('include_discarded', [False, True])

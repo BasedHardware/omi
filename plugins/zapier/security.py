@@ -2,7 +2,6 @@
 
 import hashlib
 import hmac
-import logging
 import os
 
 import jwt
@@ -29,7 +28,6 @@ from plugin_transport_wire import (
 
 CSRF_COOKIE = '__Host-omi_zapier_setup'
 CONNECTION_PREFIX = 'oz2:'
-logger = logging.getLogger(__name__)
 
 
 def _unavailable() -> HTTPException:
@@ -40,42 +38,20 @@ def _unauthorized() -> HTTPException:
     return HTTPException(status_code=401, detail='Invalid, expired, or revoked Zapier credential')
 
 
-def _enforce() -> bool:
-    mode = os.getenv('OMI_ZAPIER_AUTH_MODE', 'transition')
-    if mode not in ('transition', 'enforce'):
-        raise _unavailable()
-    return mode == 'enforce'
-
-
 def _transport():
-    enforce = _enforce()
     app_id = os.getenv('OMI_PLUGIN_APP_ID', '').strip()
     zapier_id = os.getenv('OMI_ZAPIER_APP_ID', '').strip()
     if app_id and zapier_id and app_id != zapier_id:
         raise _unavailable()
-    raw_keys = os.getenv('OMI_PLUGIN_VERIFY_KEYS', '')
-    if not raw_keys and not enforce:
-        return None
     try:
         if not (zapier_id or app_id):
             raise ValueError('Missing Zapier app ID')
-        return zapier_id or app_id, verify_keyring(raw_keys)
+        return zapier_id or app_id, verify_keyring(os.getenv('OMI_PLUGIN_VERIFY_KEYS', ''))
     except ValueError:
         raise _unavailable() from None
 
 
-def _legacy_uid(uid: str, slot: bytes | None = None) -> str:
-    if _enforce() or (slot and slot.startswith(CONNECTION_PREFIX.encode())):
-        raise _unauthorized()
-    if not uid:
-        raise HTTPException(status_code=400, detail='UID is required')
-    logger.warning('zapier_unsigned_request_count=1')
-    return uid
-
-
 def _verify(token: str, scope: str, transport) -> dict:
-    if transport is None:
-        raise _unavailable()
     try:
         app_id, keys = transport
         return decode_token(token, app_id, scope, keys)
@@ -147,7 +123,8 @@ def connection_slot(uid: str) -> tuple[bytes | None, bytes | None]:
         raise _unavailable() from None
 
 
-def zapier_api_uid(request: Request, uid: str = '') -> str:
+def zapier_api_uid(request: Request) -> str:
+    """Return the account its connection credential proves. A UID alone never authenticates."""
     _transport()
     try:
         _, pairs = request_target(request)
@@ -158,29 +135,19 @@ def zapier_api_uid(request: Request, uid: str = '') -> str:
     except ValueError:
         raise _unauthorized() from None
 
-    opaque = any(part.lower().startswith('oz2') for part in authorization.split())
-    if opaque:
-        if scheme.lower() != 'bearer':
-            raise _unauthorized()
-        subject = connection_uid(bearer)
-        if any(hint is not None and hint != subject for hint in (query_uid, header_uid)):
-            raise _unauthorized()
-        status, slot = connection_slot(subject)
-        if status != b'enabled' or not slot or not hmac.compare_digest(slot, connection_digest(bearer).encode()):
-            raise _unauthorized()
-        return subject
-
-    if not uid or (header_uid is not None and header_uid != uid):
+    if scheme.lower() != 'bearer':
         raise _unauthorized()
-    status, slot = connection_slot(uid)
-    if status != b'enabled':
+    subject = connection_uid(bearer)
+    if any(hint is not None and hint != subject for hint in (query_uid, header_uid)):
         raise _unauthorized()
-    return _legacy_uid(uid, slot)
+    status, slot = connection_slot(subject)
+    if status != b'enabled' or not slot or not hmac.compare_digest(slot, connection_digest(bearer).encode()):
+        raise _unauthorized()
+    return subject
 
 
 def transport_health() -> dict:
-    if _transport() is None:
-        raise _unavailable()
+    _transport()
     try:
         r.ping()
     except RedisError:
@@ -202,8 +169,6 @@ def _consume_delivery(claims: dict) -> None:
 
 async def delivery_uid(request: Request, uid: str = '') -> str:
     transport = _transport()
-    if transport is None:
-        raise _unavailable()
     try:
         signature = single_header(request, DELIVERY_HEADER)
         if not signature or not uid:
