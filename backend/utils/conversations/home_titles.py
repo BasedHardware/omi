@@ -271,9 +271,13 @@ READ_FIELDS = (
     'record_lane_owner',
     'record_projection_revision',
     'go_recording_state',
+    'created_at',
     'is_locked',
+    'has_content',
     'finalization_status',
     'sync_content_revision',
+    'record_admitted_at',
+    'record_upload_failed',
     # The wait generation an STT-empty receipt is fenced to (empty_transcription.terminal).
     'home_transcription_pending_at',
     'episode_transcription_pending_at',

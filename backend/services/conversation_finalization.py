@@ -17,6 +17,7 @@ from datetime import datetime
 from concurrent.futures import as_completed
 from typing import Any, Mapping
 
+from google.api_core.exceptions import Cancelled, ServiceUnavailable
 from prometheus_client import Counter, Gauge
 
 from database import conversation_finalization_jobs as jobs_db

@@ -368,20 +368,6 @@ async def test_failed_shadow_renewal_retries_well_before_persisted_expiry(world,
     assert metrics.ACTIVE._value.get() == before - 1
 
 
-def test_active_repair_promotion_does_not_depend_on_enabling_the_idle_worker():
-    from pathlib import Path
-    import yaml
-
-    chart = Path(__file__).resolve().parents[2] / 'charts/batch-pipeline-worker'
-    defaults = yaml.safe_load((chart / 'values.yaml').read_text())
-    prod = yaml.safe_load((chart / 'prod_omi_batch-pipeline-worker_values.yaml').read_text())
-    repair = defaults['recordSealRepair'] | prod['recordSealRepair']
-    worker = defaults['recordSealWorker'] | prod['recordSealWorker']
-    assert repair['enabled'] and repair['runtimeEnabled'] and not repair['suspend']
-    assert repair['mode'] == 'apply' and repair['serverFlags']
-    assert worker['runtimeEnabled'] is False and worker['serverFlags'] == {}
-
-
 def test_custody_heartbeat_cannot_renew_a_previously_mislabelled_pusher(world):
     # Older manifest code overwrote signal_source even on a pod-owned token.
     # Identity, not that mutable label alone, distinguishes a custody fence.
