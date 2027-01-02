@@ -2,8 +2,7 @@
 // PostHog/telemetry gates deciding what leaves the device.
 //
 // Events go through the typed registry (registry/typed_events.dart) instead of
-// free-form properties, flags dual-read the Omi flag store with a PostHog
-// fallback, and session replay ships with all text and images masked --
+// free-form properties, flags read the Omi flag store, and session replay ships with all text and images masked --
 // privacy masking is enforced here, not left to call sites.
 export 'registry/typed_events.dart';
 
@@ -133,6 +132,7 @@ class AnalyticsManager {
 
   /// The SDK distinct id once an identity settles; null while one settles or tracking is off.
   static ValueListenable<String?> get settledIdentity => _settledIdentity;
+  static ValueListenable<String?> get flagIdentity => AnalyticsFlagReader._flagIdentity;
   static String? get currentIdentity => _boundIdentity;
   static String get appBuild => _globalEventProperties['app_build']?.toString() ?? 'unknown';
   static bool get deviceHealthRecordingEnabled => _trackingEnabled && (!_identityKnown || _boundIdentity != null);
@@ -199,6 +199,7 @@ class AnalyticsManager {
   }
 
   static void _notifyIdentity(String? distinctId, bool enabled) {
+    AnalyticsFlagReader._syncFlagIdentity();
     _settledIdentity.value = enabled ? distinctId : null;
     identityChanged?.call(distinctId, enabled);
   }
@@ -281,13 +282,7 @@ class AnalyticsManager {
     if (_adapter == null && Env.posthogApiKey != null) {
       _adapter = PostHogAnalyticsAdapter(
         apiKey: Env.posthogApiKey!,
-        omiFlags: () async => switch (await const OmiFlagsApi().getClientFlags()) {
-          ApiSuccess(:final data) => {
-              for (final f in data) f.key: (enabled: f.enabled, variant: f.variant, payloadJson: f.payloadJson),
-            },
-          // Failed refreshes keep this account's last Omi answers; missing keys use caller defaults.
-          ApiFailure() => null,
-        },
+        omiFlags: AnalyticsFlagReader._fetchFlags,
         exposedFlags: {
           ...ReliabilityFlags.keys.values,
           LockedUplinkParkGate.enabledFlag,
@@ -316,6 +311,7 @@ class AnalyticsManager {
         final on = await AnalyticsChoice.load(await SharedPreferences.getInstance());
         if (consentRevision == _consentRevision) {
           _trackingEnabled = on;
+          AnalyticsFlagReader._syncFlagIdentity();
           _trackingConsent.value = on;
           if (!on) await DeviceHealthTelemetry.syncPolicy(enabled: false, retire: true);
         }
@@ -414,6 +410,9 @@ class AnalyticsManager {
     _trackingConsent.value = true;
     _clientAppNamespace = 'unknown';
     _settledDistinctId = null;
+    AnalyticsFlagReader._privateFlags = null;
+    AnalyticsFlagReader._flagsApi = const OmiFlagsApi();
+    AnalyticsFlagReader._flagIdentity.value = null;
     _settledIdentity.value = null;
     _identityEpoch++;
     _boundIdentity = null;
@@ -688,16 +687,13 @@ class AnalyticsManager {
       }, timeout: const Duration(seconds: 6));
 
   bool? resolvedCachedBoolean(String key) {
-    final adapter = _adapter;
-    if (!_trackingEnabled || _settledDistinctId == null || adapter is! PostHogAnalyticsAdapter) return null;
-    return adapter.cachedBoolean(key);
+    final adapter = _flagReader;
+    return adapter is OmiFlagReader ? adapter.cachedBoolean(key) : null;
   }
 
   bool isBooleanFeatureEnabledCached(String key) {
-    final adapter = _adapter;
-    return _trackingEnabled &&
-        _settledDistinctId != null &&
-        adapter is AnalyticsBooleanFlagAdapter &&
+    final adapter = _flagReader;
+    return adapter is AnalyticsBooleanFlagAdapter &&
         (adapter as AnalyticsBooleanFlagAdapter).isBooleanFeatureEnabledCached(key);
   }
 

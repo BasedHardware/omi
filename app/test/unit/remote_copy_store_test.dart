@@ -2,10 +2,13 @@ import 'dart:convert';
 
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'package:omi/backend/http/api/flags.dart';
 import 'package:omi/backend/preferences.dart';
+import 'package:omi/env/env.dart';
 import 'package:omi/services/remote_copy/remote_copy.dart';
 import 'package:omi/services/remote_copy/remote_copy_store.dart';
 import 'package:omi/utils/analytics/analytics_adapter.dart';
@@ -72,6 +75,8 @@ const _title = {
 };
 
 void main() {
+  setUpAll(() => Env.overrideApiBaseUrl('http://127.0.0.1/'));
+  tearDownAll(Env.clearApiBaseUrlOverride);
   final binding = TestWidgetsFlutterBinding.ensureInitialized();
   late _Flags flags;
   late List<Map<String, String>> fallbacks;
@@ -83,7 +88,7 @@ void main() {
     PackageInfo.setMockInitialValues(
         appName: 'Omi Test', packageName: 'com.omi.test', version: '2.3.4', buildNumber: '567', buildSignature: '');
     await SharedPreferencesUtil.init();
-    binding.handleAppLifecycleStateChanged(foreground ? AppLifecycleState.resumed : AppLifecycleState.paused);
+    binding.handleAppLifecycleStateChanged(foreground ? AppLifecycleState.resumed : AppLifecycleState.hidden);
     flags = _Flags();
     fallbacks = [];
     AnalyticsManager.configure(flags);
@@ -159,7 +164,21 @@ void main() {
     expect(SharedPreferencesUtil().getString(RemoteCopyStore.cacheKey), isEmpty);
   });
 
-  test('a removed rule and analytics turned off both return the built-in copy', () async {
+  test('a failed foreground read retries on resume', () async {
+    await boot();
+    flags.reachable = false;
+    await signIn('user-a');
+    expect(shown(), isNull);
+    flags.reachable = true;
+    flags.payload = _title;
+    binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await pumpEventQueue();
+    expect(flags.reloads, 2);
+    expect(shown(), 'Nothing recorded yet');
+  });
+
+  test('a removed rule and opting out clear copy before the private flags answer', () async {
     await boot();
     flags.payload = _title;
     await signIn('user-a');
@@ -172,6 +191,8 @@ void main() {
     await AnalyticsManager().reloadFeatureFlags();
     await pumpEventQueue();
     expect(shown(), 'Nothing recorded yet');
+    AnalyticsFlagReader.setFlagsApiForTesting(
+        OmiFlagsApi(send: (_) async => http.Response('{"version":null,"flags":[]}', 200)));
     await AnalyticsManager().optOutTracking();
     expect(shown(), isNull);
     expect(SharedPreferencesUtil().getString(RemoteCopyStore.cacheKey), isEmpty);
