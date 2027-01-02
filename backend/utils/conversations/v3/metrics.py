@@ -14,6 +14,8 @@ from config import reliability_experiments
 from database.firestore_write_probe import count_committed_writes, probe_enabled, probe_installed
 from utils.conversations.v3 import policy
 from utils.conversations.v3.finish_stamp import FINISH_STAMP_PATHS
+from utils.llm import flex_skip
+from utils.observability.reasons import FlexSkipReason
 from utils.summary_quality import valid_title
 
 logger = logging.getLogger(__name__)
@@ -783,8 +785,22 @@ for _route in OUTLINE_ROUTES:
     OUTLINE_ROUTE.labels(_route)
 
 
+# The same decision on the cross-lane Flex skip counter. A refused claim already spent this outline's one
+# background attempt; the other reasons mean a reader may be waiting for the stretch.
+_OUTLINE_SKIPS = {
+    'claim_refused': FlexSkipReason.SINGLE_DISPATCH,
+    'not_background': FlexSkipReason.WAITED,
+    'unfinished': FlexSkipReason.WAITED,
+    'manual_end': FlexSkipReason.WAITED,
+    'publication_deadline': FlexSkipReason.PASS_BUDGET_LOW,
+    'pass_window': FlexSkipReason.PASS_BUDGET_LOW,
+}
+
+
 def outline_routed(route):
     safe_metric(lambda: OUTLINE_ROUTE.labels(route).inc())
+    if route in _OUTLINE_SKIPS:
+        safe_metric(lambda: flex_skip.record_feature('conversation_v3_outline', _OUTLINE_SKIPS[route]))
 
 
 NON_V3 = Gauge(

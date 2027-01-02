@@ -64,10 +64,17 @@ from llm_gateway.gateway.schemas import (
 from llm_gateway.gateway.vertex_diagnostics import vertex_attempt_scope
 from llm_gateway.gateway.reserved_fallback import can_try_next_provider, record_reserved_rejection_fallback
 from llm_gateway.gateway.validator import ValidatedChatCompletionRequest
+from utils.llm import flex_skip
 from utils.llm.model_config import uses_explicit_cache_and_chat_sanitizer
 from utils.llm.model_constants import LUNA_MODEL
 from utils.log_sanitizer import sanitize
-from utils.observability.reasons import ConvStructureFlexFallbackReason, FlexFirstOutcome, ReasonFamily, reason_label
+from utils.observability.reasons import (
+    ConvStructureFlexFallbackReason,
+    FlexFirstOutcome,
+    FlexSkipReason,
+    ReasonFamily,
+    reason_label,
+)
 
 logger = logging.getLogger(__name__)
 monotonic = time.monotonic
@@ -176,22 +183,31 @@ async def execute_chat_completion(
     scoped_flex = lane_service_tier(serving_route.lane_id) in {'flex', 'flex_first'} and _enabled(
         BACKGROUND_FLEX_SWITCH
     )
+    flex_attempt_cap = None if single_dispatch_flex else max_provider_attempts
     if (
         has_background_budget
         and scoped_flex
-        and _background_flex_applies(
-            resolved_route, serving_route, credential_context, None if single_dispatch_flex else max_provider_attempts
-        )
+        and _background_flex_applies(resolved_route, serving_route, credential_context, flex_attempt_cap)
     ):
         reserve_ms = BACKGROUND_FLEX_STANDARD_RESERVE_MS.get(serving_route.lane_id, 45_000)
         # Newly eligible short outline windows share the expansion gate. Preserve the original
         # >=60s baseline even when the fleet has insufficient samples.
         short_outline = serving_route.lane_id == OUTLINE_LANE and budget_ms < 60_000
-        if budget_ms > reserve_ms and (not short_outline or flex_admission.gate.allows()):
+        if budget_ms <= reserve_ms:
+            flex_skip.record(serving_route.lane_id, FlexSkipReason.PASS_BUDGET_LOW)
+        elif short_outline and not flex_admission.gate.allows():
+            flex_skip.record(serving_route.lane_id, FlexSkipReason.ADMISSION_GATE)
+        else:
             flex_deadline = deadline_monotonic - reserve_ms / 1000.0
             # Preserve the pre-expansion summary window and the full Standard deadline.
             if serving_route.lane_id == V3_SUMMARY_LANE and budget_ms > 110_000 and not flex_admission.gate.allows():
                 flex_deadline -= (budget_ms - 110_000) / 1000.0
+    elif has_background_budget and scoped_flex and credential_context.mode != CredentialMode.BYOK:
+        # Kill switches, streaming and caller-selected tiers are deliberate routing, not skips.
+        if flex_attempt_cap is not None:
+            flex_skip.record(serving_route.lane_id, FlexSkipReason.SINGLE_DISPATCH)
+        elif resolved_route.validated_request.forwarded_params.get('tools') and serving_route.lane_id != STRUCTURE_LANE:
+            flex_skip.record(serving_route.lane_id, FlexSkipReason.TOOL_TURN)
 
     first_failure: FailureClass | None = None
     last_error: GatewayError | None = None
@@ -537,14 +553,14 @@ PROVIDER_429_BACKOFF_CAP_SECONDS = 60.0
 # p50 7.3s vs 5.2s Standard. Callers of these lanes give up at the
 # backend's 60s foreground timeout, which the gateway cannot see, so each lane's
 # Flex cap leaves Standard well above its own 7d p99 (conv-structure 35.9s,
-# memory-l1 18.8s): 60-15=45s and 60-10=50s. A Flex 429 returns fast and costs
+# memory-l1 18.8s): 60-15=45s and 60-18=42s. A Flex 429 returns fast and costs
 # almost none of that. Kill switch: LLM_GATEWAY_FLEX_FIRST_LANES=off.
 #
 # V3 summaries can use Flex only with authenticated background intent.
 FLEX_FIRST_LANES_ENV_VAR = 'LLM_GATEWAY_FLEX_FIRST_LANES'
 FLEX_FIRST_TIMEOUT_MS_ENV_VAR = 'LLM_GATEWAY_FLEX_FIRST_TIMEOUT_MS'
 DEFAULT_FLEX_FIRST_TIMEOUT_MS = 10_000
-FLEX_FIRST_LANE_TIMEOUT_MS = {'omi:auto:conv-structure': 15_000, 'omi:auto:memory-l1': 10_000}
+FLEX_FIRST_LANE_TIMEOUT_MS = {'omi:auto:conv-structure': 15_000, 'omi:auto:memory-l1': 18_000}
 
 
 def flex_first_lanes() -> frozenset[str]:
@@ -851,7 +867,15 @@ async def _execute_route(
     raise GatewayInvalidRouteConfigError(f'route {route.route_artifact_id} has no provider refs')
 
 
+_FALLBACK_SKIPS = {
+    ConvStructureFlexFallbackReason.TIMEOUT: FlexSkipReason.FLEX_TIMEOUT,
+    ConvStructureFlexFallbackReason.HTTP_429: FlexSkipReason.FLEX_429,
+}
+
+
 def _record_flex_fallback(lane_id: str, reason: ConvStructureFlexFallbackReason) -> None:
+    if reason in _FALLBACK_SKIPS:
+        flex_skip.record(lane_id, _FALLBACK_SKIPS[reason])
     FLEX_FIRST_TOTAL.labels(lane_id=lane_id, outcome=FlexFirstOutcome.FALLBACK_STANDARD.value).inc()
     FLEX_FALLBACK_REASON_TOTAL.labels(
         lane_id=lane_id,
@@ -929,14 +953,17 @@ async def _attempt_provider(
             await conversation_cap.admit(attempt_trace.conversation_budget)
         flex_attempt = legacy_flex and flex_attempts == 0
         if flex_deadline is not None:
-            flex_attempt = (flex_deadline - monotonic()) * 1000 >= BACKGROUND_FLEX_MIN_ATTEMPT_MS and (
-                route.lane_id in flex_admission.BASELINE or flex_admission.gate.allows()
-            )
+            fits = (flex_deadline - monotonic()) * 1000 >= BACKGROUND_FLEX_MIN_ATTEMPT_MS
+            flex_attempt = fits and (route.lane_id in flex_admission.BASELINE or flex_admission.gate.allows())
             if not flex_attempt:
                 # Only a confirmed 429 can schedule another scoped attempt.
                 # Admission or remaining slack may have changed during backoff.
                 if flex_attempts:
                     _record_flex_fallback(route.lane_id, ConvStructureFlexFallbackReason.HTTP_429)
+                else:
+                    flex_skip.record(
+                        route.lane_id, FlexSkipReason.ADMISSION_GATE if fits else FlexSkipReason.PASS_BUDGET_LOW
+                    )
                 flex_deadline = None
         if flex_attempt:
             flex_attempts += 1
@@ -1025,7 +1052,9 @@ async def _attempt_provider(
                             flex_attempts,
                             exc.flex_429_diagnostics,
                         )
-                if single_dispatch_flex:
+                # A keyed notes claim can never be dispatched again, so its one operation owns the same
+                # Standard fallback as unkeyed notes. Other lanes stop after one attempt.
+                if single_dispatch_flex and route.lane_id != STRUCTURE_LANE:
                     FLEX_FIRST_TOTAL.labels(
                         lane_id=route.lane_id, outcome=FlexFirstOutcome.STOPPED_AFTER_ERROR.value
                     ).inc()
@@ -1046,7 +1075,8 @@ async def _attempt_provider(
                         lane_id=route.lane_id, outcome=FlexFirstOutcome.STOPPED_AFTER_ERROR.value
                     ).inc()
                     raise _BackgroundFlexTerminalError(error) from exc
-                if flex_deadline is not None and rejected and flex_attempts < BACKGROUND_FLEX_MAX_ATTEMPTS:
+                flex_attempt_limit = 1 if single_dispatch_flex else BACKGROUND_FLEX_MAX_ATTEMPTS
+                if flex_deadline is not None and rejected and flex_attempts < flex_attempt_limit:
                     retry_slack = flex_deadline - monotonic() - BACKGROUND_FLEX_MIN_ATTEMPT_MS / 1000
                     delay = provider_429_backoff_seconds(
                         attempt=flex_attempts,

@@ -160,11 +160,14 @@ async def _create_chat_completion(
     def account(context: AccountingContext) -> None:
         if keyed_request is None or v2_trace is None:
             schedule_attempt_trace(context, attempt_trace)
-        elif v2_trace.attempts:
-            (attempt,) = v2_trace.attempts
-            if v2_trace.notes_accounting_event is None:
-                idempotency.V2_POST_OUTCOMES.labels(keyed_request.environment, 'provider_dispatch').inc()
-                v2_trace.notes_accounting_event = build_accounting_event(context, attempt)
+        elif v2_trace.attempts and v2_trace.notes_accounting_event is None:
+            # The claim row settles the attempt that decided the operation. A Flex attempt that fell back
+            # to Standard inside it gets its own ordinary accounting row.
+            *fell_back, final = v2_trace.attempts
+            idempotency.V2_POST_OUTCOMES.labels(keyed_request.environment, 'provider_dispatch').inc()
+            v2_trace.notes_accounting_event = build_accounting_event(context, final)
+            if fell_back:
+                schedule_attempt_trace(context, AttemptTrace(attempts=fell_back))
 
     try:
         if request_body is None:

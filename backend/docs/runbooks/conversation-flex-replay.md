@@ -3,8 +3,9 @@
 SCA-4247 uses the existing Luna lanes.
 Structure gets a shared budget at the notes step for durable Cloud Tasks
 CAPTURE_END, [inline background rollover](../listen_pusher_pipeline/changes/2026-12-17-background-notes-flex.md)
-and automatic SYNC_UPDATE outbox work. Waited and promoted work, keyed notes,
-streaming, BYOK and caller-selected tiers stay outside this path. Only
+and automatic SYNC_UPDATE outbox work. Waited and promoted work, streaming, BYOK and caller-selected tiers stay outside this path. A keyed notes operation
+qualifies under the same rules ([contract](../listen_pusher_pipeline/changes/2027-01-02-keyed-notes-flex.md)):
+one Flex attempt, then at most one Standard attempt, inside its single claim. Only
 conv-structure accepts scoped tool turns. Its 110-second window shrinks across
 the agent and one-shot recovery. Agent turns also leave five seconds for
 transport before forced submit. A 75-second submit point allows up to 30 seconds
@@ -193,6 +194,23 @@ attempt and publish the Standard answer. The timed-out Flex attempt stays in the
 record with indeterminate usage.
 
 ## Gateway readback
+
+`omi_flex_skip_total{lane_id,reason}` counts each Standard dispatch on the eight
+Flex-eligible lanes once. The backend counts calls it sends without a budget.
+The gateway counts calls that arrived with one. Sum across services:
+`sum by (lane_id, reason) (increase(omi_flex_skip_total[24h]))`.
+
+| reason | counted by | meaning |
+|---|---|---|
+| `waited` | backend | No background owner declared a window: a reader, promotion or manual trigger |
+| `request_deadline` | backend | The call runs inside an HTTP request deadline |
+| `pass_budget_low` | both | The pass, publication or caller window cannot fit Flex plus the Standard reserve |
+| `tool_turn` | both | The notes agent's forced submit closed the window, or the lane takes no tool turns |
+| `single_dispatch` | both | The operation allows one attempt, or an outline already spent its background attempt |
+| `admission_gate` | gateway | `flex_admission.gate` is closed |
+| `flex_429`, `flex_timeout` | gateway | Flex was tried and Standard finished the call |
+
+Kill switches, BYOK and failures that end dispatch are not skips.
 
 Use `sum by (lane_id) (increase(llm_gateway_flex_first_total{outcome="attempt"}[24h]))`
 as the attempt denominator for both legacy and scoped Flex after this release.

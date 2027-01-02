@@ -1082,6 +1082,20 @@ class ConvStructureFlexFallbackReason(StrEnum):
     OTHER = 'other'
 
 
+class FlexSkipReason(StrEnum):
+    """Why a call on a Flex-eligible lane was billed at the Standard tier (utils.llm.flex_skip)."""
+
+    UNKNOWN = 'unknown'
+    SINGLE_DISPATCH = 'single_dispatch'
+    WAITED = 'waited'
+    REQUEST_DEADLINE = 'request_deadline'
+    PASS_BUDGET_LOW = 'pass_budget_low'
+    ADMISSION_GATE = 'admission_gate'
+    FLEX_429 = 'flex_429'
+    FLEX_TIMEOUT = 'flex_timeout'
+    TOOL_TURN = 'tool_turn'
+
+
 class FallbackReason(StrEnum):
     """Every reason `record_fallback` may emit (superset of LiveSttReason)."""
 

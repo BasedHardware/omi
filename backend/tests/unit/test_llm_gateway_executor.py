@@ -42,7 +42,9 @@ from llm_gateway.gateway.resolver import (
     resolve_embedding_route,
     select_lkg_route_for_failure,
 )
+from utils.llm import flex_skip
 from utils.llm.model_config import LUNA_MODEL
+from utils.observability.reasons import FlexSkipReason
 from llm_gateway.gateway.schemas import (
     CredentialMode,
     FailureClass,
@@ -1075,7 +1077,7 @@ def test_flex_first_timeout_leaves_standard_above_its_p99_inside_the_60s_caller(
     for lane_id, standard_p99_ms in (('omi:auto:conv-structure', 35_900), ('omi:auto:memory-l1', 18_800)):
         assert caller_ms - executor.flex_first_timeout_ms(lane_id, 120_000) > standard_p99_ms + 5_000
     assert executor.flex_first_timeout_ms('omi:auto:conv-structure', 120_000) == 15_000
-    assert executor.flex_first_timeout_ms('omi:auto:memory-l1', 120_000) == 10_000
+    assert executor.flex_first_timeout_ms('omi:auto:memory-l1', 120_000) == 18_000
     assert executor.flex_first_timeout_ms(LANE_ID, 120_000) == executor.DEFAULT_FLEX_FIRST_TIMEOUT_MS
     assert executor.flex_first_timeout_ms('omi:auto:conv-structure', 20_000) == 10_000
     monkeypatch.setenv(executor.FLEX_FIRST_TIMEOUT_MS_ENV_VAR, '5000')
@@ -1103,12 +1105,24 @@ async def test_flex_first_success_sends_flex_once(monkeypatch):
     assert not result.fallback_used
 
 
+# A 429 without a confirmed upstream status, or a 5xx, may have been billed. A scoped timeout spends the
+# Standard reserve instead (test_keyed_notes_flex_falls_back_to_one_standard_attempt).
 @pytest.mark.parametrize(
-    'failure_class', [None, FailureClass.TIMEOUT_BEFORE_OUTPUT, FailureClass.PROVIDER_429_OMI_PAID]
+    ('failure_class', 'background_budget'),
+    [
+        (None, None),
+        (None, 80_000),
+        (FailureClass.TIMEOUT_BEFORE_OUTPUT, None),
+        (FailureClass.PROVIDER_429_OMI_PAID, None),
+        (FailureClass.PROVIDER_429_OMI_PAID, 80_000),
+        (FailureClass.PROVIDER_5XX_OMI_PAID, None),
+        (FailureClass.PROVIDER_5XX_OMI_PAID, 80_000),
+    ],
 )
-@pytest.mark.parametrize('background_budget', [None, 80_000])
 @pytest.mark.asyncio
-async def test_single_dispatch_flex_has_no_standard_fallback(monkeypatch, failure_class, background_budget):
+async def test_keyed_notes_dispatch_once_unless_flex_is_rejected_or_times_out(
+    monkeypatch, failure_class, background_budget
+):
     lane = 'omi:auto:conv-structure'
     monkeypatch.setenv(executor.FLEX_FIRST_LANES_ENV_VAR, lane)
     monkeypatch.setenv(executor.BACKGROUND_FLEX_SWITCH, 'on' if background_budget else 'off')
@@ -1655,9 +1669,7 @@ async def test_background_flex_429_uses_standard_reserve_and_retries_standard(mo
 
 @pytest.mark.asyncio
 # A scoped memory-lane timeout spends the Standard reserve instead (test_memory_flex_timeout_spends_...).
-@pytest.mark.parametrize(
-    ('lane', 'scoped'), [('conv-structure', True), ('conv-structure', False), ('memory-l1', False)]
-)
+@pytest.mark.parametrize(('lane', 'scoped'), [('conv-structure', False), ('memory-l1', False)])
 async def test_flex_timeout_without_receipt_stops_dispatch(monkeypatch, lane, scoped):
     lane = f'omi:auto:{lane}'
     if not scoped:
@@ -1674,7 +1686,6 @@ async def test_flex_timeout_without_receipt_stops_dispatch(monkeypatch, lane, sc
             omi_credentials(),
             ProviderRegistry({'openai': provider}),
             attempt_trace=trace,
-            # A pinned notes operation can never buy a second attempt.
             single_dispatch_flex=lane == executor.STRUCTURE_LANE,
             background_flex_budget_ms=57_000,
         )
@@ -2066,3 +2077,110 @@ async def test_flex_429_diagnostics_before_standard_fallback(monkeypatch, caplog
         f'llm_gateway_flex_429 lane={lane} attempt=2 code=rate_limit_exceeded {suffix}',
     ]
     assert events == ([] if lane == 'omi:auto:memory-l1' else expected)
+
+
+def _skips(lane, reason):
+    return flex_skip.SKIPS.labels(lane_id=lane, reason=reason)._value.get()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ('failure', 'reason'),
+    [
+        (ProviderFailure(FailureClass.PROVIDER_429_OMI_PAID, upstream_http_status=429), 'flex_429'),
+        (ProviderFailure(FailureClass.TIMEOUT_BEFORE_OUTPUT), 'flex_timeout'),
+    ],
+)
+@pytest.mark.parametrize('standard_fails', [False, True])
+async def test_keyed_notes_flex_falls_back_to_one_standard_attempt(monkeypatch, failure, reason, standard_fails):
+    lane = executor.STRUCTURE_LANE
+    monkeypatch.setenv(executor.BACKGROUND_FLEX_SWITCH, 'on')
+    resolved = resolve_chat_completion_route(
+        gateway_config(), {'model': lane, 'messages': [{'role': 'user', 'content': 'Synthetic prompt'}]}
+    )
+    standard = (
+        ProviderFailure(FailureClass.PROVIDER_5XX_OMI_PAID)
+        if standard_fails
+        else fake_success_response(resolved.active_route.primary)
+    )
+    # Spare replies would be consumed by any attempt past the one Flex and one Standard.
+    provider = FakeChatCompletionProvider([failure, standard, fake_success_response(resolved.active_route.primary)])
+    clock = _FrozenClock()
+    monkeypatch.setattr(executor, 'monotonic', clock)
+    dispatch = provider.create_chat_completion
+
+    async def complete(request, **kwargs):
+        if request.get('service_tier') == 'flex' and reason == 'flex_timeout':
+            clock.t += kwargs['timeout_ms'] / 1000
+        return await dispatch(request, **kwargs)
+
+    monkeypatch.setattr(provider, 'create_chat_completion', complete)
+    trace = AttemptTrace(keyed=True)
+    before = _skips(lane, reason)
+    call = execute_chat_completion(
+        resolved,
+        omi_credentials(),
+        ProviderRegistry({'openai': provider}),
+        attempt_trace=trace,
+        single_dispatch_flex=True,
+        background_flex_budget_ms=110_000,
+    )
+    if standard_fails:
+        with pytest.raises(GatewayError):
+            await call
+    else:
+        await call
+    assert [c.request.get('service_tier') for c in provider.calls] == ['flex', None]
+    assert provider.calls[0].timeout_ms == 70_000
+    assert provider.calls[1].timeout_ms == (40_000 if reason == 'flex_timeout' else 110_000)
+    assert [a.flex_fallback for a in trace.attempts] == [False, True]
+    assert _skips(lane, reason) == before + 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ('lane', 'budget', 'reason', 'options', 'params'),
+    [
+        ('conv-structure', 110_000, 'admission_gate', {}, {}),
+        ('conversation-v3-outline', 59_000, 'admission_gate', {}, {}),
+        ('memory-l1', 24_000, 'pass_budget_low', {}, {}),
+        ('memory-l1', 30_000, 'pass_budget_low', {}, {}),
+        ('memory-l1', 57_000, 'single_dispatch', {'max_provider_attempts': 1}, {}),
+        (
+            'memory-l1',
+            57_000,
+            'tool_turn',
+            {},
+            {'tools': [{'type': 'function', 'function': {'name': 'f', 'parameters': {'type': 'object'}}}]},
+        ),
+        # The backend already counted a call it sent without a budget.
+        ('memory-l1', None, None, {}, {}),
+    ],
+)
+async def test_each_budgeted_standard_dispatch_counts_one_skip_reason(
+    monkeypatch, lane, budget, reason, options, params
+):
+    lane = f'omi:auto:{lane}'
+    monkeypatch.setenv(executor.BACKGROUND_FLEX_SWITCH, 'on')
+    monkeypatch.setattr(flex_admission, 'gate', flex_admission.Gate())
+    resolved = resolve_chat_completion_route(
+        gateway_config(), {'model': lane, 'messages': [{'role': 'user', 'content': 'Synthetic prompt'}]}
+    )
+    if params:
+        request = resolved.validated_request
+        resolved = replace(
+            resolved, validated_request=replace(request, forwarded_params={**request.forwarded_params, **params})
+        )
+    provider = FakeChatCompletionProvider([fake_success_response(resolved.active_route.primary)])
+    _install_retry_clock(monkeypatch)
+    before = {r: _skips(lane, r) for r in FlexSkipReason}
+    await execute_chat_completion(
+        resolved,
+        omi_credentials(),
+        ProviderRegistry({'openai': provider}),
+        background_flex_budget_ms=budget,
+        **options,
+    )
+    assert [c.request.get('service_tier') for c in provider.calls] == [None]
+    counted = {r.value: _skips(lane, r) - before[r] for r in FlexSkipReason if _skips(lane, r) != before[r]}
+    assert counted == ({reason: 1} if reason else {})
