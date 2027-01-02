@@ -176,7 +176,7 @@ def test_daily_synthesis_names_the_resolved_owner(ext, monkeypatch, user_name, n
     assert received == [user_name]
     systems = [text for role, text in prompts[0] if role == 'system']
     owner_lines = [text for text in systems if "The account owner's name is" in text]
-    assert owner_lines == ([real.owner_rule('TestUser')] if named else [])
+    assert owner_lines == ([ext.daily_synthesis.owner_rule('TestUser')] if named else [])
     if named:
         assert owner_lines[0].startswith("The account owner's name is TestUser.")
 
