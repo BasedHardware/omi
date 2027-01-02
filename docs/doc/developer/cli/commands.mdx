@@ -178,13 +178,16 @@ hand. The refresh token rotates if Firebase decides to.
 | ---------------------------------------------- | ----------------------------------------------------- |
 | `omi memory list [--limit N --offset N --categories CSV]` | `GET /v1/dev/user/memories`                |
 | `omi memory get ID`                            | client-side scan (no direct GET in the dev API)       |
-| `omi memory create CONTENT [--category C --visibility V --tag T...]` | `POST /v1/dev/user/memories`                |
+| `omi memory create (CONTENT \| --file PATH) [--category C --visibility V --tag T...]` | `POST /v1/dev/user/memories`                |
 | `omi memory update ID [--content ... --category ... --visibility ... --tag ...]` | `PATCH /v1/dev/user/memories/{id}` |
 | `omi memory delete ID [-y]`                    | `DELETE /v1/dev/user/memories/{id}`                   |
 
 Categories: `core`, `hobbies`, `lifestyle`, `interests`, `habits`, `work`,
 `skills`, `learnings`, `other`, `system`.
 Visibility: `public` or `private`.
+
+`omi memory create --file PATH` reads the content from a UTF-8 text file (with or
+without a BOM). Pass either `CONTENT` or `--file`, not both.
 
 ## `omi conversation`
 

@@ -281,7 +281,7 @@ omi
 ├── memory
 │   ├── list [--limit N] [--offset N] [--categories ...]
 │   ├── get <id>
-│   ├── create <content> [--category ...] [--visibility ...] [--tag ...]
+│   ├── create (<content> | --file PATH) [--category ...] [--visibility ...] [--tag ...]
 │   ├── update <id> [--content ...] [--category ...] [--visibility ...] [--tag ...]
 │   └── delete <id> [-y]
 ├── conversation
@@ -336,6 +336,10 @@ enough to reach the user as a notification. `omi app verify` posts every event
 to one URL and reports whether that endpoint would work in production: a
 private or loopback host, a redirect, or a response slower than 30 seconds all
 fail, because that is what the backend's delivery client does with them.
+
+`memory create --file PATH` reads the memory content from a UTF-8 text file (with
+or without a BOM) instead of the command line. Pass either the content or
+`--file`, not both.
 
 `conversation from-segments` reads JSON files as UTF-8 (with or without a BOM),
 UTF-16, or UTF-32, independently of the system's default text encoding.
