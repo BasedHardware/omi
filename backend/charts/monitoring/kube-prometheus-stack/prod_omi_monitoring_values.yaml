@@ -907,7 +907,7 @@ extraManifests:
             }
           }
         }
-      # Exact copy of backend/charts/monitoring/grafana/view_counter.py; a test compares them.
+      # Copy of backend/charts/monitoring/grafana/view_counter.py; the unit tests run both.
       view_counter.py: |
         """Count Grafana dashboard views from the view-proxy sidecar's loopback datagrams.
 

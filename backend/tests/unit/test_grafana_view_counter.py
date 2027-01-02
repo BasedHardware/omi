@@ -1,14 +1,33 @@
-"""The view counter publishes allowlisted labels only, with a hard series cap."""
+"""The view counter publishes allowlisted labels only, with a hard series cap.
+
+Every test runs the checked-in script and the copy the prod chart deploys.
+"""
 
 import threading
+import types
 from http.client import HTTPConnection
 from http.server import ThreadingHTTPServer
+from pathlib import Path
 
 import pytest
+import yaml
 
-from charts.monitoring.grafana.view_counter import CALLERS, MAX_SERIES, ZERO_SECONDS, Handler, ViewCounter
+from charts.monitoring.grafana import view_counter
+from charts.monitoring.grafana.view_counter import CALLERS, MAX_SERIES, ZERO_SECONDS
+
+VALUES = Path(__file__).resolve().parents[2] / "charts/monitoring/kube-prometheus-stack/prod_omi_monitoring_values.yaml"
 
 PREFIX = b"<190>Jan  2 02:27:05 v: "
+
+
+@pytest.fixture(scope="module", params=["checked-in", "deployed"])
+def script(request):
+    if request.param == "checked-in":
+        return view_counter
+    manifest = yaml.safe_load(VALUES.read_text())["extraManifests"]["grafanaViewTrackingConfig"]
+    deployed = types.ModuleType("deployed_view_counter")
+    exec(manifest["data"]["view_counter.py"], deployed.__dict__)
+    return deployed
 
 
 def samples(counter, now):
@@ -21,8 +40,8 @@ def series(uid, org, caller):
 
 
 @pytest.mark.parametrize("caller", CALLERS)
-def test_counts_each_caller_class_and_maps_namespace_to_org(caller):
-    counter = ViewCounter()
+def test_counts_each_caller_class_and_maps_namespace_to_org(script, caller):
+    counter = script.ViewCounter()
     for body in (b"default board_A-1 ", b"default board_A-1 ", b"org-27 board_A-1 "):
         counter.record(PREFIX + body + caller.encode(), now=0)
     assert samples(counter, ZERO_SECONDS) == {
@@ -48,16 +67,16 @@ def test_counts_each_caller_class_and_maps_namespace_to_org(caller):
         b"",
     ],
 )
-def test_drops_anything_outside_the_allowlist_without_logging_it(body, capfd):
-    counter = ViewCounter()
+def test_drops_anything_outside_the_allowlist_without_logging_it(script, body, capfd):
+    counter = script.ViewCounter()
     counter.record(PREFIX + body, now=0)
     counter.record(b"GET /?auth_token=secret " + PREFIX + b"default board browser", now=0)
     assert samples(counter, ZERO_SECONDS) == {}
     assert capfd.readouterr() == ("", "")
 
 
-def test_new_series_reads_zero_until_two_scrapes_have_seen_it():
-    counter = ViewCounter()
+def test_new_series_reads_zero_until_two_scrapes_have_seen_it(script):
+    counter = script.ViewCounter()
     counter.record(PREFIX + b"default board browser", now=1000)
     name = series("board", "1", "browser")
     assert samples(counter, 1000) == {name: "0"}
@@ -65,8 +84,8 @@ def test_new_series_reads_zero_until_two_scrapes_have_seen_it():
     assert samples(counter, 1000 + ZERO_SECONDS) == {name: "1"}
 
 
-def test_series_cap_holds_and_extra_dashboards_share_the_overflow_series():
-    counter = ViewCounter()
+def test_series_cap_holds_and_extra_dashboards_share_the_overflow_series(script):
+    counter = script.ViewCounter()
     for index in range(MAX_SERIES + 50):
         for caller in CALLERS:
             counter.record(PREFIX + b"default uid-%d " % index + caller.encode(), now=0)
@@ -79,10 +98,10 @@ def test_series_cap_holds_and_extra_dashboards_share_the_overflow_series():
     assert samples(counter, ZERO_SECONDS)[series("uid-0", "1", "browser")] == "2"
 
 
-def test_metrics_endpoint_serves_only_metrics_and_logs_no_request(monkeypatch, capfd):
-    monkeypatch.setattr(Handler, "counter", ViewCounter())
-    Handler.counter.record(PREFIX + b"default board browser", now=0)
-    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+def test_metrics_endpoint_serves_only_metrics_and_logs_no_request(script, monkeypatch, capfd):
+    monkeypatch.setattr(script.Handler, "counter", script.ViewCounter())
+    script.Handler.counter.record(PREFIX + b"default board browser", now=0)
+    server = ThreadingHTTPServer(("127.0.0.1", 0), script.Handler)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     try:
         replies = []
