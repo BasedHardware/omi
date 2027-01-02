@@ -775,7 +775,6 @@ tests/unit/test_open_loops_recap_integration.py	3.2
 tests/unit/test_voiceprint_owner_fence_edges.py	3.2
 tests/unit/test_retry_partial_upload.py	3.2
 tests/unit/test_batch_pipeline_terminal_empty.py	3.2
-tests/unit/test_batch_backlog_release.py	3.2
 tests/unit/test_record_wal_handoff.py	3.2
 tests/unit/test_listen_ws_close_metric.py	3.2
 tests/unit/test_pipeline_lab_verdict.py	3.2
@@ -804,7 +803,6 @@ tests/unit/test_server_batch_unsupported_languages.py	3.1
 tests/unit/test_owner_confirmation_scope.py	3.1
 tests/unit/test_queue_flow.py	3.1
 tests/unit/test_batch_pipeline_source_reuse.py	3.1
-tests/unit/test_batch_backlog_heartbeat.py	3.1
 tests/unit/test_raw_live_gapped_packs.py	3.1
 tests/unit/test_pipeline_lab_scenario_view.py	3.1
 tests/unit/test_storage_opus_encoding.py	3.1
@@ -1038,7 +1036,6 @@ tests/unit/test_beta_client_marker.py	2.6
 tests/unit/test_signed_beta_promotion.py	2.6
 tests/unit/test_server_batch_first_run_live_words.py	2.6
 tests/unit/test_soniox_ack_association.py	2.6
-tests/unit/test_backlog_release_prod_config.py	2.6
 tests/unit/test_conversation_notes_v2.py	2.6
 tests/unit/test_batch_realtime_webhooks.py	2.6
 tests/unit/test_wal_audio_coverage.py	2.6
@@ -1188,7 +1185,6 @@ tests/unit/test_audio_timeline.py	2.3
 tests/unit/test_conversation_batch_purge_resumable.py	2.3
 tests/unit/test_rule_discard_visibility.py	2.3
 tests/unit/test_go_batch_dispatch_contract.py	2.3
-tests/unit/test_batch_ordinary_empty_redrive.py	2.3
 tests/unit/test_cloud_run_forbidden_env_deploy.py	2.3
 tests/unit/test_batch_admission_deadline.py	2.3
 tests/unit/test_sync_job_retention.py	2.3
@@ -1257,7 +1253,6 @@ tests/unit/test_home_salience.py	2.2
 tests/unit/test_mcp_oauth_deploy_contract.py	2.2
 tests/unit/test_daily_summary_depth_prompt.py	2.2
 tests/unit/test_sync_artifact_repair_protocol.py	2.2
-tests/unit/test_batch_pipeline_prepared_independent.py	2.2
 tests/unit/test_conversations_count.py	2.2
 tests/unit/test_listen_process_pending_shutdown.py	2.2
 tests/unit/test_listen_canary_guard.py	2.2

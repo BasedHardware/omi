@@ -64,21 +64,9 @@ def projection_source_deleted_enabled() -> bool:
     )
 
 
-def projection_ghost_settle_enabled() -> bool:
-    """Default OFF: normalize aged ghost hints; production enable needs David."""
-    return kill_switch('BATCH_PIPELINE_PROJECTION_GHOST_SETTLE_ENABLED')
-
-
 def projection_restorable_cap_expiry_enabled() -> bool:
     """Default OFF: allow the existing one-time expiry CAS for restorable capped holds."""
     return kill_switch('BATCH_PIPELINE_PROJECTION_RESTORABLE_CAP_EXPIRY_ENABLED')
-
-
-def projection_ghost_settle_cohort() -> tuple[str, bool]:
-    """Inert measurement label; return whether invalid config used the fallback."""
-    label = os.getenv('BATCH_PIPELINE_PROJECTION_GHOST_SETTLE_COHORT', 'g1')
-    valid = re.fullmatch(r'[A-Za-z0-9_-]{1,16}', label) is not None
-    return (label, False) if valid else ('g1', True)
 
 
 def projection_hold_recovery_enabled() -> bool:
@@ -732,38 +720,6 @@ def recovered_merge_release_enabled() -> bool:
     from config.policy import kill_switch
 
     return kill_switch('BATCH_PIPELINE_RECOVERED_MERGE_RELEASE_ENABLED')
-
-
-def provider_backlog_release_closed() -> bool:
-    """Live close-only override for the metered gate; unset never opens a gate."""
-    return os.getenv('BATCH_PIPELINE_PROVIDER_BACKLOG_RELEASE_ENABLED', '').strip().lower() == 'false'
-
-
-def provider_backlog_release_enabled() -> bool:
-    """Opt-in: the ordered merge may commit provider-route catch-up rows.
-
-    Off (the default), a provider row that is not stamped fresh at admission stays
-    ``result_ready``: only an owner's fresh provider rows commit, through fresh-first. On
-    2026-11-13 the first hour of provider merge membership released about 230,000 already
-    transcribed backlog rows an hour; they filled the projection owner queue, which has no
-    fresh class, and 45% of every user's fresh results were still unprojected 10-20 minutes
-    after commit. The backlog is released by a metered job, not by owner wakes. ``true``
-    restores release paced only by the catch-up depth hold.
-    """
-    from config.refactor_modes import default_off
-
-    return default_off('BATCH_PIPELINE_PROVIDER_BACKLOG_RELEASE_ENABLED')
-
-
-def provider_backlog_held() -> bool:
-    """A provider-route row not stamped fresh waits for the metered lane or the legacy hold.
-
-    One rule for the ordered merge, which holds such a row, and the GPU overflow pump, which
-    must not move a unit into that hold.
-    """
-    return (
-        kill_switch('BATCH_PIPELINE_BACKLOG_RELEASE_METER_ENABLED', log=False) or not provider_backlog_release_enabled()
-    )
 
 
 def provider_fresh_capture_lag_seconds() -> int:

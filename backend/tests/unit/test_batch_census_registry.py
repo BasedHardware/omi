@@ -306,7 +306,7 @@ def test_mixed_purpose_module_keeps_its_job_states_in_scope(module):
 
 
 def test_mixed_purpose_module_job_write_mutation_is_rejected():
-    module = 'database/batch_pipeline_speech_redrive.py'
+    module = 'database/batch_pipeline_terminal_empty.py'
     source = (BACKEND / module).read_text()
     assert "state='result_ready'" in source
     mutated = source.replace("state='result_ready'", "state='brand_new_state'", 1)
@@ -456,7 +456,7 @@ def test_recovery_entries_state_that_the_vocabulary_is_not_yet_guarded():
     'path',
     [
         'backend/utils/batch_pipeline/provider_stt.py',
-        'backend/database/batch_pipeline_speech_redrive.py',
+        'backend/database/batch_pipeline_terminal_empty.py',
         'backend/utils/observability/reasons.py',
         'backend/config/batch_census.py',
         'backend/scripts/batch_pipeline_poll_state_census.py',

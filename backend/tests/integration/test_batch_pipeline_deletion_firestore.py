@@ -22,7 +22,6 @@ from database.batch_pipeline_privacy import (
 from database.batch_pipeline_purge import purge_batch_owner
 from database.batch_pipeline_quarantine_recovery import RecoveryStore, SilenceDispositionStore
 from database.batch_pipeline_source_reuse import receipt_id
-from database.batch_pipeline_speech_redrive import SpeechRedriveStore
 from database.batch_pipeline_staging import ORPHAN_GRACE, ResultReservationUnavailable, artifact_id, reap_one
 from database.batch_pipeline_store import FirestoreStore
 from database.batch_pipeline_terminal_empty import TerminalEmptyStore, intent_snapshot
@@ -114,7 +113,7 @@ def work(uid, segment='a', conversation='source'):
 
 @pytest.mark.parametrize(
     'writer',
-    ['scheduler', 'provider', 'recovery', 'silence', 'redrive', 'terminal', 'provider_skipped', 'provider_reaped'],
+    ['scheduler', 'provider', 'recovery', 'silence', 'terminal', 'provider_skipped', 'provider_reaped'],
 )
 def test_registered_result_retires_in_each_attachment_writer(state, monkeypatch, writer):
     monkeypatch.setenv('OMI_ENV_STAGE', 'dev')
@@ -148,14 +147,6 @@ def test_registered_result_retires_in_each_attachment_writer(state, monkeypatch,
         job.update(recovery_state='running', recovery={**marker, 'started_at': now - 1})
     elif writer == 'silence':
         job['silence_disposition'] = marker
-    elif writer == 'redrive':
-        job['speech_redrive'] = {
-            **marker,
-            'state': 'running',
-            'paid_epoch': 2,
-            'provider': 'modulate',
-            'prior_recovery': job['recovery'],
-        }
     elif writer == 'terminal':
         job['terminal_disposition'] = {**marker, 'outcome': 'silence', 'prior_intents': intent_snapshot(job)}
 
@@ -216,7 +207,6 @@ def test_registered_result_retires_in_each_attachment_writer(state, monkeypatch,
         'silence': lambda: SilenceDispositionStore(store, server_flags=None).complete_silence(
             sid, token, plan, uri, now, measured_held_vad_speech_seconds=0
         ),
-        'redrive': lambda: SpeechRedriveStore(store, server_flags=None).settle(sid, token, plan, now, uri),
         'terminal': lambda: TerminalEmptyStore(store, server_flags=None).complete(
             sid, token, plan, uri, now, measured_held_vad_speech_seconds=0
         ),

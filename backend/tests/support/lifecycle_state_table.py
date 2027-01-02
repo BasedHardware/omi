@@ -790,7 +790,7 @@ STATES = (
             name,
             ('projection_state',),
             exit=(
-                Exit('sweeper', 'database/batch_pipeline_projection_release.py:ProjectionReleaseStore.release')
+                Exit('callback-only', 'database/batch_pipeline_projection_release.py:ProjectionReleaseStore.release')
                 if name == 'quarantine_held'
                 else BATCH
             ),
@@ -816,7 +816,7 @@ STATES = (
                 )
             ),
             note=(
-                'Committed assignment holds, including real-held gate failures without privacy refusal or open operator intent, retain quarantine_held with held_deadline_at, held_expired_at and held_expired_reason; nightly re-drive; omi_batch_held_expired_units and omi-batch-held-expired-volume (agent). Privacy holds are excluded. Legacy ready-receipt ghosts have a ready-hint exit plus an inert ghost_settled_cohort marker in the same transaction: BATCH_PIPELINE_PROJECTION_GHOST_SETTLE_ENABLED default OFF, 24h committed age floor, max 16 per pass; off classifies existing reads only.'
+                'Assignment holds retain the receipt and encrypted input. Only targeted recovery can reset a hold.'
                 if name == 'quarantine_held'
                 else 'Result projection receipt state, distinct from batch job state'
             ),

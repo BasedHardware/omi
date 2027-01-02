@@ -4,16 +4,16 @@ import pytest
 
 from database.batch_pipeline_projection_protocol import ProjectionBlocked
 from database.batch_pipeline_quarantine_recovery import SilenceDispositionStore
-from database.batch_pipeline_speech_redrive import SpeechRedriveStore
 from database.batch_pipeline_terminal_empty import TerminalEmptyStore, intent_snapshot
-from tests.unit.test_batch_pipeline_quarantine_recovery import setup, legacy_dependencies, row
+from tests.unit.test_batch_pipeline_quarantine_recovery import (
+    setup as setup,
+    legacy_dependencies as legacy_dependencies,
+    row,
+)
 from tests.unit.test_batch_pipeline_empty_disposition import enable, spent, wav, SERVING_ENV
-from tests.unit.test_batch_pipeline_speech_redrive import enabled
 from tests.unit.test_batch_pipeline_terminal_empty import terminal_setup, historical
 from utils.batch_pipeline.recovery_recognizers import transcribe
 from utils.batch_pipeline.recovery_disposition import silence_payload
-from utils.batch_pipeline.speech_redrive import redrive_one
-from tests.unit.test_batch_language_recovery import guarded
 
 
 def test_ordinary_cpu_zero_cannot_discharge_worker_speech(setup, monkeypatch, legacy_dependencies):
@@ -44,37 +44,6 @@ def test_ordinary_saved_zero_is_evidence_but_never_erases_speech(
     assert bool(row(client).get('result')) == (expected == 'reconciled')
     artifacts.fetch_audio.assert_not_called()
     provider.assert_not_called()
-
-
-@pytest.mark.parametrize('operator', [False, True])
-@pytest.mark.parametrize('prior,incoming,allowed', [(None, None, False), (None, 0, True), (2, 0, False)])
-def test_atomic_silence_fence_covers_ordinary_and_paid_recovery(
-    setup, monkeypatch, legacy_dependencies, operator, prior, incoming, allowed
-):
-    client, store, binding, _, _, recovery = setup
-    if operator:
-        *_, old = enabled(setup, monkeypatch, legacy_dependencies)
-        protocol = SpeechRedriveStore(store, server_flags=SERVING_ENV)
-        job = protocol.prepare('bad', binding.owner_id, 'plan', old, 100)
-        token = job['speech_redrive']['token']
-        assert protocol.start('bad', token, 'plan', 100)
-    else:
-        enable(monkeypatch, legacy_dependencies)
-        protocol = recovery.protocol
-        job = protocol.prepare('bad', binding.owner_id, 100)
-        token = job['recovery']['token']
-        assert protocol.start('bad', token, 100, provider='modulate')
-    # This may arrive after the caller loaded its result: the transaction owns the fence.
-    row(client)['measured_held_vad_speech_seconds'] = prior
-    arguments = ('bad', token, 'plan', 101) if operator else ('bad', token, 101)
-    assert (
-        protocol.settle(
-            *arguments, 'gs://synthetic/silence', outcome='silence', measured_held_vad_speech_seconds=incoming
-        )
-        is allowed
-    )
-    assert row(client)['measured_held_vad_speech_seconds'] == (0 if allowed else prior)
-    assert bool(row(client).get('result')) is allowed
 
 
 @pytest.mark.parametrize('race', [False, True])
@@ -163,21 +132,6 @@ def test_terminal_exhaustion_keeps_maximum_measurement(setup, monkeypatch, legac
     assert row(client)['measured_held_vad_speech_seconds'] == expected
 
 
-@pytest.mark.parametrize('prior,expected', [(None, 'reconciled'), (2, 'failed_held')])
-def test_paid_saved_zero_never_erases_speech(setup, monkeypatch, legacy_dependencies, prior, expected):
-    client, store, binding, artifacts, legacy, alternate, old = enabled(setup, monkeypatch, legacy_dependencies)
-    protocol = SpeechRedriveStore(store, server_flags=SERVING_ENV)
-    job = protocol.prepare('bad', binding.owner_id, 'plan', old, 100)
-    assert protocol.start('bad', job['speech_redrive']['token'], 'plan', 100)
-    row(client)['measured_held_vad_speech_seconds'] = prior
-    artifacts.recover_result.return_value = ('gs://synthetic/silence', silence_payload(5))
-    assert redrive_one(store, artifacts, 'bad', binding.owner_id, 'plan', old, server_flags=SERVING_ENV) == expected
-    assert row(client)['measured_held_vad_speech_seconds'] == (0 if prior is None else prior)
-    artifacts.fetch_audio.assert_not_called()
-    legacy.assert_not_called()
-    alternate.assert_not_called()
-
-
 @pytest.mark.parametrize('outcome', ['silence', 'no_recoverable_speech', 'canary_recovery'])
 def test_terminal_routes_cannot_bypass_independent_guard(setup, monkeypatch, legacy_dependencies, outcome):
     client, store, binding, *_ = terminal_setup(setup, monkeypatch, legacy_dependencies)
@@ -188,33 +142,6 @@ def test_terminal_routes_cannot_bypass_independent_guard(setup, monkeypatch, leg
             'bad', binding.owner_id, 'plan', intent_snapshot(row(client)), outcome, True, 100
         )
     assert not row(client).get('terminal_disposition')
-
-
-@pytest.mark.parametrize('operator', [False, True])
-def test_atomic_exhaustion_cannot_bypass_guard_and_retains_new_evidence(
-    setup, monkeypatch, legacy_dependencies, operator
-):
-    client, store, binding, _, _, _, recovery, old = guarded(
-        setup, monkeypatch, legacy_dependencies, automatic=not operator
-    )
-    row(client)['measured_held_vad_speech_seconds'] = 1
-    if operator:
-        protocol = SpeechRedriveStore(store, server_flags=SERVING_ENV)
-        job = protocol.prepare('bad', binding.owner_id, 'plan', old, 100)
-        token = job['speech_redrive']['token']
-        assert protocol.start('bad', token, 'plan', 100)
-        arguments = ('bad', token, 'plan', 101)
-    else:
-        protocol = recovery.protocol
-        job = protocol.prepare('bad', binding.owner_id, 100)
-        token = job['recovery']['token']
-        assert protocol.start('bad', token, 100, provider='modulate')
-        arguments = ('bad', token, 101)
-    assert not protocol.settle(
-        *arguments, 'gs://synthetic/exhausted', outcome='no_recoverable_speech', measured_held_vad_speech_seconds=2
-    )
-    assert row(client)['measured_held_vad_speech_seconds'] == 2
-    assert not row(client).get('result')
 
 
 @pytest.mark.parametrize('route', ['silent_only', 'terminal'])

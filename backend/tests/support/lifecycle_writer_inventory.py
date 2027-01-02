@@ -220,27 +220,6 @@ FIELD_SITES = {
             ),
         ),
     ],
-    # Fenced control gate only, never a batch job state. Validated open/closed
-    # config governs spending; absent/stale heartbeat closes within 180s.
-    'utils/batch_pipeline/backlog_heartbeat.py': [
-        (
-            'HeartbeatAuthority._tick.body',
-            'state',
-            "state; literal aliases=[('state', ('closed',))]",
-            (
-                'mode',
-                'owner_keys',
-                'rate_per_hour',
-                'reach_seconds',
-                'schema_version',
-                'state',
-                'tokens_used',
-                'updated_at',
-                'window',
-            ),
-        ),
-    ],
-    # Frozen owner-scoped reply nested in the WAL witness; never writes conversation status.
     'database/record_wal_duplicate.py': [
         (
             '_completed_status',
@@ -1022,12 +1001,6 @@ FIELD_SITES = {
                 'projection_state',
             ),
         ),
-        (
-            'ProjectionReleaseStore.release.commit',
-            'projection_state',
-            "'ready'",
-            ('ghost_settled_cohort', 'projection_state'),
-        ),
         ('ProjectionReleaseStore.release.commit', 'state', "'committed'", ('dead_letter_reason', 'state')),
     ],
     'database/batch_pipeline_projection_session.py': [
@@ -1181,36 +1154,6 @@ FIELD_SITES = {
             "'privacy_blocked'",
             ('lease_until', 'merge_pending', 'privacy_blocked_at', 'state', 'token'),
         ),
-    ],
-    'database/batch_pipeline_speech_redrive.py': [
-        (
-            'SpeechRedriveStore.prepare.commit',
-            'state',
-            "'prepared'",
-            (
-                'gpu_padded_retry_empty',
-                'max_attempts',
-                'paid_epoch',
-                'plan_digest',
-                'prepared_at',
-                'prior_recovery',
-                'privacy_generation',
-                'provider',
-                'silent',
-                'state',
-                'token',
-            ),
-        ),
-        ('SpeechRedriveStore.prepare.commit', 'state', "'prepared'", ('state',)),
-        ('SpeechRedriveStore.settle.commit', 'state', "'completed'", ('settled_at', 'state')),
-        ('SpeechRedriveStore.settle.commit', 'state', "'failed_held'", ('failure', 'settled_at', 'state')),
-        (
-            'SpeechRedriveStore.settle.commit',
-            'state',
-            "'result_ready'",
-            ('merge_pending', 'ready_at', 'recovery_state', 'result', 'state'),
-        ),
-        ('SpeechRedriveStore.start.commit', 'state', "'running'", ('started_at', 'state')),
     ],
     'database/batch_pipeline_terminal_empty.py': [
         ('TerminalEmptyStore.complete.commit', 'state', "'completed'", ('completed_at', 'state')),

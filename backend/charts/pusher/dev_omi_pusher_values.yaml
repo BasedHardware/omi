@@ -170,8 +170,6 @@ env:
   - name: RECORD_TOKEN_LEASE_DEPLOYED_AT
     valueFrom:
       configMapKeyRef: {name: dev-omi-backend-config, key: RECORD_TOKEN_LEASE_DEPLOYED_AT}
-  - name: BATCH_PIPELINE_PROJECTION_GHOST_SETTLE_COHORT
-    value: "g1"
   # Dev-only canary (lead2 2afa3e, 2026-11-08): 512 MiB byte-budgeted custody admission.
   # Prod stays '0' (off). Rollback: set back to '0'. Gate: dev mem p99 <75% and no kills over 30 min.
   - name: PUSHER_STORAGE_PCM_BUDGET_MB

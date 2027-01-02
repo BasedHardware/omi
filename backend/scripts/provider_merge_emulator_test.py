@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import os
 import sys
-from datetime import datetime, timezone
 from pathlib import Path
 
 os.environ.setdefault('OMI_ENV_STAGE', 'offline')
@@ -28,20 +27,18 @@ from config.policy import BatchUnitPolicy
 from database import batch_pipeline_intake
 from database.outbox import EnqueueResult
 from testing.store_fixtures import ClientCustomerData, store_backend  # noqa: F401
-from utils.batch_pipeline import backlog_release, backlog_release_checks, provider_stt_admission
+from utils.batch_pipeline import provider_stt_admission
 from utils.batch_pipeline.contracts import Priority, ProjectionBinding, WorkItem
 from utils.batch_pipeline.merge import OrderedMerge
 from utils.batch_pipeline.provider_stt import ProviderSttStage
 from utils.batch_pipeline.projection_hold_policy import quarantines_assignment_conflict
 from utils.batch_pipeline.scheduler import owner_key
 from utils.sync.assignment_errors import SyncAssignmentConflict, SyncAssignmentConflictReason
-from database.batch_pipeline_privacy import BatchPrivacyBlocked
 
 pytestmark = pytest.mark.integration
 POLICY = BatchUnitPolicy(batch_enabled=True, batch_percent=100)
 ROUTE = provider_stt_admission.SttRoute('provider', 'unsupported_language', 'modulate', 'ja')
 MEMBERSHIP = 'BATCH_PIPELINE_PROVIDER_MERGE_MEMBERSHIP_ENABLED'
-RELEASE = 'BATCH_PIPELINE_PROVIDER_BACKLOG_RELEASE_ENABLED'
 LAG = 'BATCH_PIPELINE_PROVIDER_FRESH_CAPTURE_LAG_SECONDS'
 CAPTURE = 1_000_000.0
 SETTLED = CAPTURE + 100_000.0
@@ -69,10 +66,8 @@ class Artifacts:
 
 @pytest.fixture
 def h(store_backend, monkeypatch):  # noqa: F811
-    for name in (MEMBERSHIP, RELEASE, LAG):
+    for name in (MEMBERSHIP, LAG):
         monkeypatch.delenv(name, raising=False)
-    monkeypatch.setattr(backlog_release, 'HINT_SECONDS', 0)
-    monkeypatch.setattr(backlog_release_checks, 'DELETION_MARKERS_SINCE', 0.0)  # These captures are from 1970.
     store_backend.seed_user('owner')
     return store_backend
 
@@ -188,15 +183,6 @@ def test_pl585_fresh_provider_passes_held_backlog_without_releasing_it(h, monkey
     assert row(h, 'backlog') == retained
     assert merge.held_owners == set()
     assert not h.store.run(lambda tx: tx.get('merge_holds', owner_key(h.uid('owner')))).get('held')
-    # Explicit release resumes the retained result, after the fresh log entry.
-    monkeypatch.setenv('BATCH_PIPELINE_BACKLOG_RELEASE_METER_ENABLED', 'false')
-    monkeypatch.setenv(RELEASE, 'true')
-    monkeypatch.setattr(backlog_release, 'paid_owner', lambda owner_id: owner_id == h.uid('owner'))
-    released = OrderedMerge(h.store, head_wait_seconds=60, catch_up_depth=depth).commit_next(
-        h.uid('owner'), SETTLED + 1001
-    )
-    assert released['segment_id'] == 'backlog' and released['late_capture'] is True
-    assert released['previous_segment_id'] == 'fresh' and released['log_sequence'] == 2
 
 
 @pytest.mark.parametrize('wait', [10, 60])
@@ -302,156 +288,3 @@ def test_pl584_a_predecessor_settled_before_fresh_commit_cannot_be_skipped(h, mo
     second = merge.commit_next(uid, SETTLED + 61)
     assert [first['segment_id'], second['segment_id']] == ['earlier', 'later']
     assert second['previous_segment_id'] == 'earlier' and second['log_sequence'] == 2
-
-
-class ReleaseFacts:
-    """Reads outside the Store: an account and stored inputs with nothing against a release."""
-
-    def user(self, uid):
-        return {'created_at': datetime.fromtimestamp(1, timezone.utc)}
-
-    def deleting(self, uid):
-        return False
-
-    def legal_hold(self, uid):
-        return False
-
-    def input_refusal(self, uri):
-        return None
-
-    def recordings(self, uid, start, end, limit):
-        return []
-
-    def first_recordings(self, uid, limit):
-        return [{'started_at': datetime.fromtimestamp(CAPTURE - 1, timezone.utc)}]
-
-    def deletions(self, uid, limit):
-        return []
-
-    def deleted_time(self, job):
-        return None
-
-
-def open_gate(h, heartbeat, excluded=()):
-    """One named account, and backlog that has waited longer than the three-day minimum."""
-    control = dict(
-        state='open',
-        rate_per_hour=1,
-        reach_seconds=0,
-        window=int(heartbeat // 3600),
-        tokens_used=0,
-        updated_at=heartbeat,
-        schema_version=backlog_release.OPEN_VERSION,
-        mode='allowlist_only',
-        owner_keys=[owner_key(h.uid('owner'))],
-    )
-    listed = dict(schema_version=1, owner_keys=[], piece_keys=list(excluded), updated_at=heartbeat)
-    h.store.run(lambda tx: tx.put('backlog_release', 'gate', control))
-    h.store.run(lambda tx: tx.put('backlog_release', backlog_release_checks.EXCLUSIONS, listed))
-    return control
-
-
-def held(h, segment, **options):
-    admit(h, segment, lag=90_000, **options)
-    settle(h, segment)
-
-    def consent(tx):
-        job = tx.get('jobs', segment)
-        job['projection_binding'] = {**job['projection_binding'], 'private_cloud_sync_enabled': True}
-        tx.put('jobs', segment, job)
-
-    h.store.run(consent)
-
-
-def test_meter_spends_one_token_with_the_result_and_preserves_fresh_chain(h, monkeypatch):
-    monkeypatch.setenv('BATCH_PIPELINE_BACKLOG_RELEASE_METER_ENABLED', 'true')
-    monkeypatch.setattr(backlog_release, 'paid_owner', lambda owner_id: True)
-    for n in range(2):
-        held(h, f'old-{n}', capture=CAPTURE + 10 * n)
-    heartbeat = SETTLED + backlog_release_checks.MIN_WAIT_SECONDS
-    control = open_gate(h, heartbeat)
-    merge = OrderedMerge(h.store, catch_up_depth=0, release_facts=ReleaseFacts())
-    first = merge.commit_next(h.uid('owner'), heartbeat)
-    assert first['segment_id'] == 'old-0' and first['backlog_release'] is True
-    spent = h.store.run(lambda tx: tx.get('backlog_release', 'gate'))
-    assert spent == {**control, 'tokens_used': 1}
-    assert merge.commit_next(h.uid('owner'), heartbeat) is None
-    # A five-second capture during the drain arrives after the default 60s upload lag.
-    admitted = admit(h, 'fresh', capture=heartbeat + 10)
-    assert admitted['enqueued_at'] > heartbeat and admitted['fresh_capture'] is True
-    settled_at = admitted['enqueued_at'] + 1
-    settle(h, 'fresh', now=settled_at)
-    fresh = merge.commit_next(h.uid('owner'), settled_at)
-    assert fresh['segment_id'] == 'fresh' and 'backlog_release' not in fresh
-    assert fresh['previous_segment_id'] == 'old-0'
-    assert h.store.run(lambda tx: tx.get('backlog_release', 'gate')) == spent
-    assert row(h, 'old-1')['state'] == 'result_ready'
-
-
-def test_meter_privacy_refusal_spends_no_token_or_result(h, monkeypatch):
-    monkeypatch.setenv('BATCH_PIPELINE_BACKLOG_RELEASE_METER_ENABLED', 'true')
-    held(h, 'old')
-    heartbeat = SETTLED + backlog_release_checks.MIN_WAIT_SECONDS
-    control = open_gate(h, heartbeat)
-    h.customer.block_privacy(h.uid('owner'))
-    # Privacy may fence the strict transaction before it reaches the metered lane.
-    try:
-        merge = OrderedMerge(h.store, catch_up_depth=0, release_facts=ReleaseFacts())
-        assert merge.commit_next(h.uid('owner'), heartbeat) is None
-    except BatchPrivacyBlocked:
-        pass
-    assert h.store.run(lambda tx: tx.get('backlog_release', 'gate')) == control
-    assert not h.store.run(lambda tx: tx.get('results', 'old'))
-    assert row(h, 'old')['state'] == 'result_ready'
-
-
-def test_an_excluded_file_is_passed_over_and_keeps_its_row(h, monkeypatch):
-    monkeypatch.setenv('BATCH_PIPELINE_BACKLOG_RELEASE_METER_ENABLED', 'true')
-    monkeypatch.setattr(backlog_release, 'paid_owner', lambda owner_id: True)
-    for n in range(2):
-        held(h, f'old-{n}', capture=CAPTURE + 10 * n)
-    before = row(h, 'old-0')
-    heartbeat = SETTLED + backlog_release_checks.MIN_WAIT_SECONDS
-    open_gate(h, heartbeat, excluded=[backlog_release_checks.piece_key(before)])
-    merge = OrderedMerge(h.store, catch_up_depth=0, release_facts=ReleaseFacts())
-    entry = merge.commit_next(h.uid('owner'), heartbeat)
-    assert entry['segment_id'] == 'old-1' and entry['backlog_release'] is True
-    assert row(h, 'old-0') == before
-    assert not h.store.run(lambda tx: tx.get('results', 'old-0'))
-
-
-class LiveReleaseFacts(backlog_release_checks.LiveFacts):
-    """The live reads, without the storage bucket."""
-
-    def input_refusal(self, uri):
-        return None
-
-
-def test_speech_of_a_deleted_conversation_stays_held(h, monkeypatch):
-    """The phone sent the first stretch live and as a file; its owner then deleted the live conversation."""
-    from database.conversation_tombstones import deletion_metadata
-
-    if not isinstance(h.customer, ClientCustomerData):
-        pytest.skip('reads real documents')
-    monkeypatch.setenv('BATCH_PIPELINE_BACKLOG_RELEASE_METER_ENABLED', 'true')
-    monkeypatch.setattr(backlog_release, 'paid_owner', lambda owner_id: True)
-    for n in range(2):
-        held(h, f'old-{n}', capture=CAPTURE + 7200 * n)
-    user = h.customer.client.collection('users').document(h.uid('owner'))
-    began = datetime.fromtimestamp(CAPTURE - 60, timezone.utc)
-    user.set({'created_at': datetime.fromtimestamp(1, timezone.utc), 'first_pairing_seen_at': began}, merge=True)
-    later = datetime.fromtimestamp(CAPTURE + 60, timezone.utc)
-    live = deletion_metadata('live', {'started_at': later, 'created_at': began}, datetime.now(timezone.utc))
-    heartbeat = SETTLED + backlog_release_checks.MIN_WAIT_SECONDS
-    open_gate(h, heartbeat)
-    marker = user.collection('deleted_conversations').document('live')
-    marker.set(live)
-    facts = LiveReleaseFacts(firestore_client=h.customer.client)
-    merge = OrderedMerge(h.store, catch_up_depth=0, release_facts=facts)
-    # The marker began within twelve hours before the second piece as well, and has no end.
-    assert [merge.commit_next(h.uid('owner'), heartbeat) for _ in range(2)] == [None, None]
-    assert row(h, 'old-0')['state'] == row(h, 'old-1')['state'] == 'result_ready'
-    marker.delete()
-    h.store.run(lambda tx: tx.put('owners', owner_key(h.uid('owner')), {}))
-    entry = merge.commit_next(h.uid('owner'), heartbeat)
-    assert entry['segment_id'] == 'old-0' and entry['backlog_release'] is True

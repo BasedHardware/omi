@@ -68,7 +68,6 @@ QUALITY = {
     'HOME_TRANSCRIPTION_MAX_AGE_SECONDS': '86400',
     'RECORD_SEAL_REPAIR_FRESH_ENABLED': 'true',
 }
-PROVIDER = 'BATCH_PIPELINE_PROVIDER_BACKLOG_RELEASE_ENABLED'
 STAMP = 'OMI_BACKEND_RELEASE_SHA'
 DIGEST = re.compile(r'sha256:[0-9a-f]{64}')
 RUN_URL = f'https://{REGION}-run.googleapis.com/apis/serving.knative.dev/v1/namespaces/{PROJECT}/services/{SERVICE}'
@@ -144,7 +143,6 @@ def contract(entries):
     for name, value in QUALITY.items():
         require(env.get(name) == {'name': name, 'value': value}, 'quality_contract')
     require(not RETIRED_BATCH_ENV.intersection(env), 'retired_batch_env')
-    require(PROVIDER not in env or env[PROVIDER] == {'name': PROVIDER, 'value': 'false'}, 'provider_contract')
     return env
 
 
@@ -660,10 +658,6 @@ class Controller:
                     all(serving_env.get(k) == {'name': k, 'value': v} for k, v in RESTORED_DEFAULTS.items()),
                     'saved_inverse_not_200_10',
                 )
-            require(
-                PROVIDER not in serving_env or serving_env[PROVIDER] == {'name': PROVIDER, 'value': 'false'},
-                'provider_live_contract',
-            )
             # Pin actual names, including any positive latestRevision spec entries.
             require(
                 traffic(doc['spec'].get('traffic'), latest=doc['status'].get('latestReadyRevisionName')) == actual,
@@ -783,7 +777,6 @@ class Controller:
                     key: {'name': key, 'value': value}
                     for key, value in {
                         **QUALITY,
-                        PROVIDER: 'false',
                         STAMP: self.state['source'],
                     }.items()
                 }
@@ -792,12 +785,9 @@ class Controller:
         # Queue routing/ops optimizations and all existing secret references stay live.
         for name, entry in live_env.items():
             protected = 'valueFrom' in entry or 'QUEUE' in name or name.startswith(OPS_PREFIXES)
-            named_decision = name in QUALITY or (
-                self.state.get('profile') == 'integration-only' and name in {PROVIDER, STAMP}
-            )
+            named_decision = name in QUALITY or (self.state.get('profile') == 'integration-only' and name == STAMP)
             if protected and not named_decision and name not in forbidden:
                 require(name not in declared or declared[name] == entry, 'serving_ops_env_changed')
-        require(live_env.get(PROVIDER, {'value': 'false'}).get('value') == 'false', 'provider_live_contract')
         for name in forbidden:
             live_env.pop(name, None)
         live_env.update(declared)

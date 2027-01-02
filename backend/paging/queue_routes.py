@@ -9,7 +9,6 @@ QUEUE_CONTACT_UID = 'omi-queue-flow-phone-wake'
 # publisher even if a stale or hand-built Grafana event names a page instance.
 QUEUE_SILENT_UIDS = frozenset(
     {
-        'omi-flow-no-drain-1-page',
         'omi-flow-no-drain-6-page',
         'omi-erasure-account-deadline',
         'omi-staged-transcript-deadline',
@@ -18,7 +17,6 @@ QUEUE_SILENT_UIDS = frozenset(
 )
 QUEUE_PAGE_INSTANCES = {
     'omi-flow-cap-paid-hold-age': ('cap_hold',),
-    'omi-flow-no-drain-1-page': ('batch_backlog_release',),
     'omi-flow-no-drain-6-page': ('privacy_late_erasure', 'tasks-account-deletion'),
     'omi-erasure-account-deadline': ('privacy_late_erasure',),
     'omi-staged-transcript-deadline': ('batch_result_ready',),

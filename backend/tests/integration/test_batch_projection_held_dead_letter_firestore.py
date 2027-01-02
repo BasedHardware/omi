@@ -63,13 +63,8 @@ def test_expiry_content_preserved_and_nightly_flag_off_release_cas(held, monkeyp
     assert result.get().to_dict() == expired
     target = store.client.collection('users').document(OWNER).collection('conversations').document(TARGET)
     target.update({'discarded': False})
-    # Completed nightly passes wait until the next UTC day, including restarts.
-    assert ProjectionHeldDeadLetter(store).tick(86701) == 0
-    assert ProjectionHeldDeadLetter(store).tick(172801) == 1
-    assert result.get().to_dict()['projection_state'] == 'pending'
-    assert result.get().to_dict()['payload'] == before['payload']
-    assert held_expired_stock(store.client, store.namespace) == 0
     assert ProjectionHeldDeadLetter(store).tick(173101) == 0
+    assert result.get().to_dict() == expired
 
 
 def test_duplicate_nightly_release_increments_attempts_once(held):

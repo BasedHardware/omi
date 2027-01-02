@@ -34,20 +34,10 @@ from utils.batch_pipeline.scheduler import owner_key
 from utils.batch_pipeline.serving import Serving
 
 SWITCH = 'BATCH_PIPELINE_PROVIDER_MERGE_MEMBERSHIP_ENABLED'
-RELEASE = 'BATCH_PIPELINE_PROVIDER_BACKLOG_RELEASE_ENABLED'
-# With the meter on (the default) the legacy switch alone releases nothing; these tests set the
-# meter off where they describe the legacy unmetered release.
-METER = 'BATCH_PIPELINE_BACKLOG_RELEASE_METER_ENABLED'
 # admit() runs at 100.0 with 5 s units, so a capture at 10 is fresh.
 FRESH_CAPTURE = 10
 STALE = 90_000.0  # More than a day after FRESH_CAPTURE: catch-up under the provider bar.
 LAG = 'BATCH_PIPELINE_PROVIDER_FRESH_CAPTURE_LAG_SECONDS'
-
-
-def enable_paid_legacy_release(monkeypatch):
-    monkeypatch.setenv(RELEASE, 'true')
-    monkeypatch.setenv(METER, 'false')
-    monkeypatch.setattr('utils.batch_pipeline.backlog_release.paid_owner', lambda owner_id: owner_id == OWNER)
 
 
 def settle(store, segment, now=200.0):
@@ -231,24 +221,6 @@ def _legacy_backlog(world, monkeypatch, count):
     return store, names
 
 
-def test_unstamped_ready_row_passes_an_unready_head_once_its_settle_is_a_head_wait_old(world, monkeypatch):
-    """A row settled before the ready_at stamp has only its intent's settled_at to wait from."""
-    enable_paid_legacy_release(monkeypatch)
-    _, store = world
-    monkeypatch.setenv(SWITCH, 'false')
-    admit(monkeypatch, store, [item('head', 10)], 'content-head', JA)
-    admit(monkeypatch, store, [item('old', 20)], 'content-old', JA)
-    settle(store, 'old', now=200.0)
-    assert 'ready_at' not in job(store, 'old')
-    merge = OrderedMerge(store, head_wait_seconds=60, catch_up_depth=16)
-    assert merge.commit_next(OWNER, 10_000.0) is None  # switch off: stuck behind the unready head
-    monkeypatch.delenv(SWITCH)
-    assert merge.commit_next(OWNER, 209.0) is None  # settled 9 s ago
-    entry = merge.commit_next(OWNER, 210.0)
-    assert entry['segment_id'] == 'old' and entry['head_wait_bypass'] is True
-    assert job(store, 'head')['merge_pending'] is True and merge.commit_next(OWNER, 262.0) is None
-
-
 def test_ready_fresh_rows_without_ready_at_pass_an_unready_fresh_row_behind_a_held_backlog(world, monkeypatch):
     """2026-11-13 prod shape: held backlog at the head, then a fresh unit the vendor holds,
     then ready fresh units whose ready_at is missing (settled while the stamp was off, or
@@ -293,24 +265,6 @@ def _project_through(store, segment):
     store.run(lambda tx: tx.put('owners', key, {**tx.get('owners', key), 'projection_watermark': segment}))
 
 
-def test_fresh_provider_row_passes_the_owners_unstamped_backlog(world, monkeypatch):
-    enable_paid_legacy_release(monkeypatch)
-    store, names = _legacy_backlog(world, monkeypatch, 6)
-    admit(monkeypatch, store, [item('new', 90)], 'content-new', JA)
-    settle(store, 'new', now=200.0)
-    merge = OrderedMerge(store, head_wait_seconds=60, catch_up_depth=4)
-    entries = drain(merge, 201.0)
-    # The backlog commits up to the depth cap, then holds; the fresh row lands right behind it.
-    assert [e['segment_id'] for e in entries] == [*names[:4], 'new']
-    assert entries[-1]['fresh_first'] is True and entries[-1]['late_capture'] is False
-    assert [job(store, name)['state'] for name in names[4:]] == ['result_ready', 'result_ready']
-    # The held backlog follows as projection advances, appended as late captures.
-    _project_through(store, 'new')
-    rest = drain(merge, 202.0)
-    assert [e['segment_id'] for e in rest] == names[4:]
-    assert all(e['late_capture'] is True for e in rest)
-
-
 def test_backlog_release_is_off_by_default_and_only_fresh_rows_commit(world, monkeypatch):
     """2026-11-13: owner wakes released 230k backlog rows an hour into projection and delayed
     every user's fresh results. By default the backlog stays ready and only fresh rows commit."""
@@ -329,11 +283,6 @@ def test_backlog_release_is_off_by_default_and_only_fresh_rows_commit(world, mon
     # However far projection advances and however long the backlog waits, it stays put.
     _project_through(store, 'new2')
     assert drain(merge, 10_000.0) == []
-    # Opting in releases it under the usual depth hold, appended as late captures.
-    enable_paid_legacy_release(monkeypatch)
-    rest = drain(merge, 10_001.0)
-    assert [e['segment_id'] for e in rest] == names[:4]
-    assert all(e['late_capture'] is True for e in rest)
 
 
 def test_fresh_rows_pass_a_held_backlog_even_with_the_depth_hold_switched_off(world, monkeypatch):
@@ -346,7 +295,7 @@ def test_fresh_rows_pass_a_held_backlog_even_with_the_depth_hold_switched_off(wo
 
 
 def test_a_stale_capture_admitted_now_is_backlog_too(world, monkeypatch):
-    """A provider row stamped not-fresh at admission waits for the metered release like the rest."""
+    """A provider row stamped not-fresh at admission stays held."""
     _, store = world
     late = item('old', FRESH_CAPTURE)
     binding = ProjectionBinding(OWNER, 'bp_content-old', 'content-old', ('old',), language='ja')
@@ -356,8 +305,6 @@ def test_a_stale_capture_admitted_now_is_backlog_too(world, monkeypatch):
     settle(store, 'old', now=STALE + 100.0)
     merge = OrderedMerge(store, head_wait_seconds=60, catch_up_depth=16)
     assert drain(merge, STALE + 101.0) == []
-    enable_paid_legacy_release(monkeypatch)
-    assert [e['segment_id'] for e in drain(merge, STALE + 102.0)] == ['old']
 
 
 def test_a_ready_backlog_row_does_not_pass_an_unready_head_while_release_is_off(world, monkeypatch):
@@ -373,19 +320,13 @@ def test_a_ready_backlog_row_does_not_pass_an_unready_head_while_release_is_off(
 
 
 def test_gpu_catch_up_rows_are_not_held_by_the_provider_backlog_switch(monkeypatch):
-    from utils.batch_pipeline.merge import _backlog_held
+    from utils.batch_pipeline.merge import _held_provider
 
-    assert _backlog_held({'stt_route': {'stt_route': 'provider'}}) is True
-    assert _backlog_held({'stt_route': {'stt_route': 'provider'}, 'fresh_capture': False}) is True
-    assert _backlog_held({'stt_route': {'stt_route': 'provider'}, 'fresh_capture': True}) is False
-    assert _backlog_held({'stt_route': {'stt_route': 'parakeet'}, 'fresh_capture': False}) is False
-    assert _backlog_held({'fresh_capture': False}) is False
-    # The hold outlives the membership switch: rows it stamped stay eligible after it goes off.
-    monkeypatch.setenv(SWITCH, 'false')
-    assert _backlog_held({'stt_route': {'stt_route': 'provider'}}) is True
-    enable_paid_legacy_release(monkeypatch)
-    assert _backlog_held({'stt_route': {'stt_route': 'provider'}}) is True
-    assert _backlog_held({'stt_route': {'stt_route': 'provider'}, 'owner_id': OWNER}) is False
+    assert _held_provider({'stt_route': {'stt_route': 'provider'}}) is True
+    assert _held_provider({'stt_route': {'stt_route': 'provider'}, 'fresh_capture': False}) is True
+    assert _held_provider({'stt_route': {'stt_route': 'provider'}, 'fresh_capture': True}) is False
+    assert _held_provider({'stt_route': {'stt_route': 'parakeet'}, 'fresh_capture': False}) is False
+    assert _held_provider({'fresh_capture': False}) is False
 
 
 def test_membership_switch_off_still_holds_the_backlog(world, monkeypatch):
@@ -398,9 +339,6 @@ def test_membership_switch_off_still_holds_the_backlog(world, monkeypatch):
     merge = OrderedMerge(store, head_wait_seconds=60, catch_up_depth=4)
     assert [e['segment_id'] for e in drain(merge, 10_000.0)] == ['new']
     assert [job(store, name)['state'] for name in names] == ['result_ready'] * 6
-    # With release on, switch-off is the old plain order.
-    enable_paid_legacy_release(monkeypatch)
-    assert [e['segment_id'] for e in drain(merge, 10_001.0)] == names
 
 
 def test_a_fresh_row_passes_an_unready_backlog_head_with_the_depth_hold_off(world, monkeypatch):

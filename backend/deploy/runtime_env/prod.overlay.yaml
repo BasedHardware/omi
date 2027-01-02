@@ -2714,11 +2714,6 @@ overlay:
           # Closed again: #29773 (SCA-10452) merged STATE open, RATE 1000 with an empty owner list. It opens for named
           # accounts only (OWNER_KEYS, set live; live_only.yaml carries them), once every committer runs the per-piece
           # checks (docs/listen_pusher_pipeline/changes/2026-12-25-named-account-release.md). Close it before a rollback.
-          BATCH_PIPELINE_BACKLOG_RELEASE_WRITER: {value: enabled, category: config}
-          BATCH_PIPELINE_BACKLOG_RELEASE_STATE: {value: closed, category: config}
-          BATCH_PIPELINE_BACKLOG_RELEASE_RATE_PER_HOUR: {value: '100', category: config}
-          BATCH_PIPELINE_BACKLOG_RELEASE_REACH_SECONDS: {value: '0', category: config}
-          BATCH_PIPELINE_BACKLOG_RELEASE_MODE: {value: allowlist_only, category: config}
           # Off on backend-integration: this host has no HOSTED_DIARIZATION_API_URL (listed in forbidden_env),
           # so its batch final pass can only fall back. Keep the URL absent here or re-enable the pass.
           BATCH_FINAL_PASS_ENABLED: {value: 'false', category: ops_kill}

@@ -45,7 +45,6 @@ from config import batch_pipeline_ambient as ambient
 from config.batch_pipeline import (
     FRESH_CAPTURE_LAG_SECONDS,
     Priority,
-    provider_backlog_held,
     provider_fresh_capture_lag_seconds,
     provider_merge_membership_enabled,
 )
@@ -144,7 +143,7 @@ def movable(job: dict, now: float, cutoff: float) -> bool:
         and is_admissible_ready(job, now)
         and waited_since(job) <= cutoff
         # A unit the merge would hold on the vendor route stays on the GPU.
-        and (fresh_on_vendor_route(job) or not provider_backlog_held())
+        and fresh_on_vendor_route(job)
     )
 
 

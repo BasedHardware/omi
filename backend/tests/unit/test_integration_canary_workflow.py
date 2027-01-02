@@ -14,7 +14,6 @@ import yaml
 
 from scripts.runtime_env_canary_ops import (
     RETIRED_BATCH_ENV,
-    PROVIDER,
     QUALITY,
     SERVICES,
     SOURCE,
@@ -55,7 +54,6 @@ def snapshot():
                                         'valueFrom': {'secretKeyRef': {'name': 'ops-ref', 'key': '4'}},
                                     },
                                     *({'name': key, 'value': 'false'} for key in sorted(RETIRED_BATCH_ENV)),
-                                    {'name': PROVIDER, 'value': 'false'},
                                     {'name': 'UNOWNED', 'value': 'private-live'},
                                 ],
                             },
@@ -247,7 +245,6 @@ def test_serving_ops_fresh_queue_secret_and_dispositions_are_composed_without_mu
         assert env['UNOWNED']['value'] == 'source'
         assert env['OMI_BACKEND_RELEASE_SHA']['value'] == SOURCE
         assert {k: env[k]['value'] for k in QUALITY} == QUALITY
-        assert env[PROVIDER]['value'] == 'false'
         assert not RETIRED_BATCH_ENV.intersection(env)
         assert not RETIRED_BATCH_ENV.intersection(role['secrets'])
         assert RETIRED_BATCH_ENV <= set(role['forbidden_env'])

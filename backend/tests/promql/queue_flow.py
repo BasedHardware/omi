@@ -1,4 +1,4 @@
-"""Replay the two historic no-drain signatures through the generated PromQL."""
+"""Replay the memory outbox no-drain signature through the generated PromQL."""
 
 import argparse
 from pathlib import Path
@@ -15,16 +15,10 @@ from scripts.queue_flow_rules import recording_rules
 
 
 def fixture():
-    # December 3 investigation: memory +111k/day, zero deliveries from Oct 22;
-    # result_ready +78k/day, gated releases zero from Nov 14. Begin just after
-    # the last completion. No consumer series exists on a replacement process.
     alerts = []
     checks = []
     samples = []
-    for queue, daily, hours, uid in (
-        ('memory_outbox', 111000, 3, 'omi-flow-no-drain-3'),
-        ('batch_backlog_release', 78000, 1, 'omi-flow-no-drain-1-page'),
-    ):
+    for queue, daily, hours, uid in (('memory_outbox', 111000, 3, 'omi-flow-no-drain-3'),):
         rule = next(r for r in rules() if r['uid'] == uid)
         alert = 'QueueStalled' + str(hours)
         alerts.append({'alert': alert, 'expr': rule['data'][0]['model']['expr'], 'for': rule['for']})

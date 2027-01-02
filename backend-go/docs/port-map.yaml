@@ -233,7 +233,6 @@ batch:
   - backend/utils/batch_pipeline/artifact_reupload.py
   - backend/utils/batch_pipeline/artifacts.py
   - backend/utils/batch_pipeline/audio.py
-  - backend/utils/batch_pipeline/backlog_release.py
   - backend/utils/batch_pipeline/capacity.py
   - backend/utils/batch_pipeline/capture_decode.py
   - backend/utils/batch_pipeline/context.py

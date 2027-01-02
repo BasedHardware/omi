@@ -23,7 +23,6 @@ from config.batch_pipeline import (
     recovery_dispatch_interval_seconds,
     recovery_fresh_window_seconds,
     RECOVERY_WINDOW_DISPATCH_WORKERS,
-    projection_hold_recovery_enabled,
     projection_outbox_enabled,
     python_intake_refused,
     serving_metrics_min_refresh_seconds,
@@ -92,7 +91,6 @@ HELD_PARTIAL_CHECKPOINT_READ_RESERVE = 2
 HELD_PARTIAL_WINDOW_SECONDS = 3600.0
 # Re-examine landed targets at most once per minute on the maintenance leader.
 # One page has its own inter-row time budget, so fresh projection resumes.
-RELEASE_HELD_INTERVAL_SECONDS = 60.0
 # Count keys of one held-partial pass, summed across its budget-resumed segments.
 HELD_PASS_COUNT_KEYS = ('pages', 'units', 'partial', 'waiting', 'error', 'reads')
 
@@ -142,7 +140,6 @@ class Serving:
         # at a slow cadence, not every maintenance pass.
         self.held_partial_due = 0.0
         # Restore redrives are rarer still: one bounded page per slow tick.
-        self.release_held_due = 0.0
         # Share one cadence across the dedicated loop and skipped-expiry maintenance.
         self.allowance_hold_due = 0.0
         self.idle_sample_due = 0.0
@@ -665,26 +662,13 @@ class Serving:
                 logging.getLogger(__name__).error(
                     'event=batch_held_partial action=sweep outcome=retry exception_type=%s', type(error).__name__
                 )
-        release_held = getattr(self.projector, 'release_held_scan', None)
-        if release_held is not None and time.monotonic() >= self.release_held_due:
-            self.release_held_due = time.monotonic() + (
-                RELEASE_HELD_INTERVAL_SECONDS if projection_hold_recovery_enabled() else 900.0
-            )
-            try:
-                release_counts = release_held()
-                if self.metrics is not None and isinstance(release_counts, dict):
-                    self.metrics.held_expired.inc(release_counts.get('expired', 0))
-            except Exception as error:
-                logging.getLogger(__name__).error(
-                    'event=batch_projection action=release_held outcome=retry exception_type=%s', type(error).__name__
-                )
         if run_held_expiry:
             self.sweep_held_dead_letters()
         try:
             self.projection_held_dead_letter.tick(time.time())
         except Exception as error:
             logging.getLogger(__name__).error(
-                'event=batch_projection action=redrive_expired outcome=retry exception_type=%s', type(error).__name__
+                'event=batch_projection action=sample_stock outcome=retry exception_type=%s', type(error).__name__
             )
         self.queue().recover(time.time(), caller=recovery_caller)
         page = self.ready_discovery.page()
@@ -788,27 +772,6 @@ def _read_legal_holds(limit: int) -> list[dict]:
 @lru_cache(maxsize=1)
 def _metrics() -> QueueMetrics:
     return QueueMetrics(min_refresh_seconds=serving_metrics_min_refresh_seconds())
-
-
-async def _supervise_backlog_heartbeat(stop):
-    from utils.batch_pipeline.backlog_heartbeat import HeartbeatAuthority, TICK_SECONDS
-
-    authority = None
-    while not stop.is_set():
-        try:
-            if authority is None:
-                service = await run_blocking(db_executor, serving_for_stage, current_stage())
-                authority = HeartbeatAuthority(service.store)
-            await run_blocking(db_executor, authority.tick)
-        except Exception as error:
-            logging.getLogger(__name__).error(
-                'event=batch_backlog_heartbeat outcome=stopped exception_type=%s', type(error).__name__
-            )
-            return  # Fail closed until restart, even for config/ambiguous-commit errors.
-        try:
-            await asyncio.wait_for(stop.wait(), timeout=TICK_SECONDS)
-        except asyncio.TimeoutError:
-            pass
 
 
 async def _supervise_fresh_guard(stop):
@@ -1098,7 +1061,6 @@ def start_serving_from_env():
                 _supervise_archive_followup(stop),
                 drain_upload_holds(),
                 _supervise_fresh_guard(stop),
-                _supervise_backlog_heartbeat(stop),
             )
             if outbox_enabled:
                 loops += (supervise_projection_outbox(),)

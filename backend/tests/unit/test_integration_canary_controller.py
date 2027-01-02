@@ -66,7 +66,6 @@ def env_values():
         {'name': 'PFX_READS', 'value': '73'},
         {'name': 'FSR_LEADER_LEASE_TTL_SECONDS', 'value': '121'},
         {'name': 'CREDENTIAL', 'valueFrom': {'secretKeyRef': {'name': 'runtime', 'key': '7'}}},
-        {'name': c.PROVIDER, 'value': 'false'},
         {'name': c.STAMP, 'value': 'previous-source'},
     ]
 
@@ -340,7 +339,6 @@ def extended(harness, *, reader=True):
             key: {'name': key, 'value': value}
             for key, value in {
                 **c.QUALITY,
-                c.PROVIDER: 'false',
                 c.STAMP: source,
             }.items()
         }
@@ -903,7 +901,7 @@ def test_source_configuration_contract(harness, change):
     elif change == 'retired':
         env.append({'name': sorted(c.RETIRED_BATCH_ENV)[0], 'value': 'false'})
     elif change == 'provider':
-        env.append({'name': c.PROVIDER, 'value': 'true'})
+        env.append({'name': 'BATCH_PIPELINE_PROVIDER_BACKLOG_RELEASE_ENABLED', 'value': 'true'})
     else:
         runtime['services'][c.SERVICE]['service_account'] = 'foreign@example.test'
     with pytest.raises(m.Refused):

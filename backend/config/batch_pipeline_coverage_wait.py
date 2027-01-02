@@ -16,14 +16,26 @@ Four independent switches, all default on and all read per call:
 """
 
 import os
+import re
 
-from config.batch_pipeline_backlog_release import valid_owner_keys
 from config.policy.batch import cohort_bucket
 
 # Each name is read literally here, never through a helper: the flag budget and
 # the cross-service deploy contract scan the AST for the name at the getenv
 # call, and an indirection makes a live kill switch invisible to both.
 _OFF = {'false', '0', 'off'}
+
+
+MAX_OWNER_KEYS = 100
+
+
+def valid_owner_keys(keys: object) -> bool:
+    return (
+        isinstance(keys, (list, tuple))
+        and len(keys) <= MAX_OWNER_KEYS
+        and all(isinstance(key, str) and re.fullmatch('[0-9a-f]{64}', key) for key in keys)
+        and len(set(keys)) == len(keys)
+    )
 
 
 def _bounded_seconds(value: str | None, minimum: int, default: int) -> int:

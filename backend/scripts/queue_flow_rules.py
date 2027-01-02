@@ -119,7 +119,6 @@ def recording_rules():
             f'max(omi_held_content_fleet_snapshot_timestamp_seconds{{{PROJECT},namespace="backend-sync"}} > time()-1800)',
         ),
         _stock('provider_stt_outbox', 'provider_outbox:open', 'omi_batch_pipeline_census_state_units'),
-        _stock('batch_backlog_release', 'batch:result_ready', 'omi_batch_pipeline_census_state_units'),
         _stock('batch_result_ready', 'batch:result_ready', 'omi_batch_pipeline_census_state_units'),
         _stock('cap_hold', 'cap_hold:held', 'omi_batch_pipeline_census_state_units'),
         _stock('batch_allowance', 'batch:allowance_held', 'omi_batch_pipeline_census_state_units'),
@@ -160,7 +159,6 @@ def flow_alerts():
         for kind in ('no-drain', 'growth', 'waste', 'silence'):
             critical = kind == 'no-drain' and name in {
                 'privacy_late_erasure',
-                'batch_backlog_release',
                 'tasks-account-deletion',
             }
             threshold = q.growth_floor if kind == 'growth' else q.window_hours if kind in ('no-drain', 'silence') else 6
@@ -189,9 +187,6 @@ def flow_alerts():
                 latest = f'({PRIVACY_CLOCK} == on(phase) group_left() max by(phase) ({PRIVACY_CLOCK}))'
                 pending = f'{counts} and ignoring(job) {latest} and ignoring(job) ({PRIVACY_CLOCK} > time()-1800)'
                 expr += f' or ({_sample("privacy_late_erasure", f"max({pending}) > 0")} unless on(queue) (sum by(queue) ({_rows("done", hours, "privacy_late_erasure")}) > 0))'
-            if 'batch_backlog_release' in names:
-                refused = f'omi_batch_pipeline_backlog_refused_total{{{PROJECT},reason=~"missing|closed|stale"}}'
-                expr += f' or {_sample("batch_backlog_release", f"sum(increase({refused}[1h])) > 0")}'
         elif kind == 'silence':
             expr = ' or '.join(f'absent_over_time({SIGNAL}{{queue="{name}"}}[{threshold * 2}h])' for name in names)
         elif kind == 'growth':

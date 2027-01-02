@@ -295,7 +295,6 @@ def test_parking_forty_allowance_retries_reaches_ready_fresh_in_capture_order(
 ):
     """The migration's transition removes policy stock from both pending selectors."""
     monkeypatch.setenv('BATCH_PIPELINE_MERGE_TX_FRESH_GATE_ENABLED', str(transactional).lower())
-    monkeypatch.setenv('BATCH_PIPELINE_PROVIDER_BACKLOG_RELEASE_ENABLED', 'off')
     uid = h.uid('owner')
     for index in range(40):
         segment = f'held-{index:02d}'

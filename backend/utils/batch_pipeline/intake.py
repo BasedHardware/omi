@@ -102,11 +102,9 @@ from utils.batch_pipeline.intake_silence import (
     intake_silence_drop_enabled,
     silence_duration,
 )
-from utils.batch_pipeline.merge import _backlog_held  # pyright: ignore[reportPrivateUsage]
 from utils.batch_pipeline.owner_cancel import cancelled_status
 from database.outbox import Outbox, OutboxKind, outbox_for
 from utils.batch_pipeline import (
-    backlog_release,
     fresh_class,
     go_engine,
     go_backfill,
@@ -233,7 +231,7 @@ def _terminally_held(job: dict) -> bool:
     return (
         job.get('state') == 'quarantine_parked'
         or (job.get('state') == 'quarantined' and job.get('recovery_state') == 'failed_held')
-        or (job.get('state') == 'dead' and job.get('dead_letter_reason') == 'held_expired')
+        or (job.get('state') == 'dead' and job.get('dead_letter_reason') in ('held_expired', 'legacy_batch_archived'))
     )
 
 
@@ -241,13 +239,6 @@ def _waiting_on_allowance(jobs: list[dict]) -> bool:
     """Every unit not yet committed is parked behind the monthly allowance, and at least one is."""
     waiting = [job for job in jobs if job.get('state') != 'committed']
     return bool(waiting) and all(job.get('state') == 'allowance_held' for job in waiting)
-
-
-def _waiting_on_backlog_release(jobs: list[dict]) -> bool:
-    """Every unit is transcribed, and at least one can commit only through the metered backlog release."""
-    return all(job.get('state') in {'committed', 'result_ready'} for job in jobs) and any(
-        job.get('state') == 'result_ready' and _backlog_held(job) for job in jobs
-    )
 
 
 def _held_status(jobs: list[dict]) -> tuple[str, str | None] | None:
@@ -325,11 +316,8 @@ def durable_status(store, uid: str, job_id: str, *, poll: bool = False) -> dict 
     from utils.batch_pipeline.upload_coalescing import member_status
 
     spent_redrives: list[str] = []
-    waits_for_release = False
 
     def read(tx):
-        nonlocal waits_for_release
-        waits_for_release = False
         spent_redrives.clear()  # a retried transaction reports only its own commit
         intake = tx.get('intakes', job_id)
         if not intake:
@@ -524,7 +512,6 @@ def durable_status(store, uid: str, job_id: str, *, poll: bool = False) -> dict 
         if status in {'queued', 'processing'} and not recovering and _waiting_on_allowance(jobs):
             # A new month restores allowance, but held work still needs an explicit release.
             answer.update(reason_code=ALLOWANCE_HELD_REASON_CODE, poll_after_ms=300000)
-        waits_for_release = status == 'processing' and not recovering and _waiting_on_backlog_release(jobs)
         return status_receipt(answer, jobs)
 
     status = store.run(read)
@@ -539,9 +526,6 @@ def durable_status(store, uid: str, job_id: str, *, poll: bool = False) -> dict 
         from utils.backlog_metrics import record_transition
 
         record_transition('held_redrive_budget_spent', len(spent_redrives))
-    if waits_for_release and status is not None and (release := backlog_release.observed_state(store)):
-        # Only the interval changes: the phone keeps its copy and still reads an upload in progress.
-        return {**status, 'poll_after_ms': backlog_release.held_poll_ms(release, job_id)}
     return status
 
 

@@ -2,7 +2,7 @@
 
 The privacy-fenced claim transaction is the only admission authority. Its last reads recheck the plan and
 the source, then charge one whole attempt (``ATTEMPT_MICRO_USD``) from prepaid credit in the same commit as
-the lease, the pattern ``utils/batch_pipeline/backlog_release.spend`` uses. A worker spends from one of a
+the lease. A worker spends from one of a
 few credit shards and touches the campaign document only to move a block of the ceiling into a shard, so no
 document takes a write per attempt once the ceiling is large enough for more than one shard. Nothing pins a
 build: a deploy keeps spending the same credit. A charge is never refunded.

@@ -64,7 +64,14 @@ VENDOR_HOLD_REASONS = (
     'legacy',
 )
 QUARANTINE_REASONS = ('worker_failed', 'legacy')
-DEAD_REASONS = ('held_expired', 'input_expiring', 'record_barrier_aged', 'record_admission_refused', 'legacy')
+DEAD_REASONS = (
+    'held_expired',
+    'input_expiring',
+    'record_barrier_aged',
+    'record_admission_refused',
+    'legacy_batch_archived',
+    'legacy',
+)
 PRIVACY_REASONS = (
     'account_deleted',
     'account_missing',
@@ -951,15 +958,13 @@ JOB_STATE_MODULES = (
     'database/batch_pipeline_recovery.py',
     'database/batch_pipeline_purge.py',
     'database/batch_pipeline_projection_release.py',
-    'database/batch_pipeline_speech_redrive.py',
     'database/batch_pipeline_terminal_empty.py',
     'utils/batch_pipeline/owner_cancel.py',
 )
 
 # Reviewed non-job state payload sites inside those mixed-purpose modules, keyed
 # by (qualified owner, literal state value). Keep this per site: excluding a
-# whole module would hide its job write (that is how ``result_ready`` in
-# database/batch_pipeline_speech_redrive.py escaped the first census guard).
+# whole module would hide its job writes.
 NON_JOB_STATE_SITES: dict[str, tuple[tuple[str, str], ...]] = {
     'database/batch_pipeline_artifact_missing.py': (
         ('ArtifactMissingStore.apply.commit', 'missing'),
@@ -968,12 +973,6 @@ NON_JOB_STATE_SITES: dict[str, tuple[tuple[str, str], ...]] = {
     'database/batch_pipeline_quarantine_recovery.py': (
         ('SilenceDispositionStore.complete_silence.commit', 'completed'),
         ('SilenceDispositionStore.prepare_silence.commit', 'prepared'),
-    ),
-    'database/batch_pipeline_speech_redrive.py': (
-        ('SpeechRedriveStore.prepare.commit', 'prepared'),
-        ('SpeechRedriveStore.settle.commit', 'completed'),
-        ('SpeechRedriveStore.settle.commit', 'failed_held'),
-        ('SpeechRedriveStore.start.commit', 'running'),
     ),
     'database/batch_pipeline_terminal_empty.py': (
         ('TerminalEmptyStore.complete.commit', 'completed'),
@@ -990,7 +989,6 @@ NON_JOB_STATE_MODULES = {
     'utils/batch_pipeline/archive_followup.py': 'archive delivery receipts',
     'utils/batch_pipeline/record_wal_cleanup.py': 'retirement of an unaccepted original in the intake ledger',
     'utils/batch_pipeline/record_wal_original.py': 'phone original reservation and acceptance in the intake ledger',
-    'utils/batch_pipeline/backlog_heartbeat.py': 'fenced backlog release control gate; never a jobs document',
     'database/batch_pipeline_coalescing.py': 'request-lane intake coalescing, not a pipeline stock',
     'database/batch_pipeline_projection.py': 'result documents',
     'database/batch_pipeline_projection_privacy.py': 'result documents',

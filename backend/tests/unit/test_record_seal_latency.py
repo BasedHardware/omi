@@ -333,8 +333,6 @@ def test_sibling_probe_advances_full_held_pages_across_merge_instances(monkeypat
     page_size = 8
     monkeypatch.setattr(merge_module, 'RECORD_SIBLING_PROBE_ROWS', page_size)
     monkeypatch.setenv('RECORD_FRESH_MERGE_ENABLED', 'true')
-    monkeypatch.setenv('BATCH_PIPELINE_PROVIDER_BACKLOG_RELEASE_ENABLED', 'false')
-    monkeypatch.setenv('BATCH_PIPELINE_BACKLOG_RELEASE_METER_ENABLED', 'false')
     store = MemoryStore()
     queue = Scheduler(store)
     binding = ProjectionBinding('owner', 'x', 'x-content', ('x1', 'x2'), native_record=True)

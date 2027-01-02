@@ -135,7 +135,6 @@ def _record_loops(monkeypatch, serving):
         '_supervise_archive_followup',
         '_supervise_staging_reap',
         '_supervise_fresh_guard',
-        '_supervise_backlog_heartbeat',
     ):
         monkeypatch.setattr(serving, name, loop(name))
     return started
@@ -231,7 +230,6 @@ async def test_serving_on_starts_every_loop_regardless_of_residual_switch(monkey
             '_supervise_artifact_cleanup',
             '_supervise_archive_followup',
             '_supervise_fresh_guard',
-            '_supervise_backlog_heartbeat',
         ]
     )
 
@@ -264,7 +262,6 @@ async def test_serving_outbox_recovers_without_legacy_projection_discovery(monke
     monkeypatch.setattr(serving, 'drain_recordings', AsyncMock(return_value=False))
     monkeypatch.setattr(serving, 'recovery_dispatch_interval_seconds', lambda: 0)
     monkeypatch.setattr(serving, '_supervise_fresh_guard', AsyncMock())
-    monkeypatch.setattr(serving, '_supervise_backlog_heartbeat', AsyncMock())
     runtime = serving.start_serving_from_env()
     try:
         await asyncio.wait_for(started.wait(), timeout=5)
