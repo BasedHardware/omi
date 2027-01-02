@@ -30,6 +30,9 @@ class _CollectionRef:
         self._db_client = db_client
         self.path = path
 
+    def document(self, key):
+        return _DocumentRef(self._db_client, f'{self.path}/{key}')
+
     def stream(self):
         prefix = f'{self.path}/'
         snapshots = []
@@ -47,6 +50,13 @@ class _FirestoreFake:
         self.document_paths = []
         self.set_paths = []
 
+    def get_all(self, refs, **kwargs):
+        for ref in refs:
+            assert ref.path.startswith('users/u1/deleted_conversations/')
+            snap = ref.get()
+            snap.id = ref.path.rsplit('/', 1)[-1]
+            yield snap
+
     def collection(self, path):
         self.collection_paths.append(path)
         return _CollectionRef(self, path)
@@ -60,6 +70,9 @@ class _DocumentRef:
     def __init__(self, db_client, path):
         self._db_client = db_client
         self.path = path
+
+    def collection(self, key):
+        return _CollectionRef(self._db_client, f'{self.path}/{key}')
 
     def set(self, data):
         self._db_client.set_paths.append(self.path)
@@ -180,7 +193,7 @@ def test_default_memory_vector_search_keeps_expired_unadjudicated_short_term_and
     )
 
     assert vector_calls == [{'uid': 'u1', 'query': 'coffee', 'mode': SearchMode.default, 'limit': 30}]
-    assert db_client.collection_paths == []
+    assert db_client.collection_paths == ['users']
     assert set(db_client.document_paths) == {
         'users/u1/memory_items/stale-short-term',
         'users/u1/memory_items/archive',
@@ -581,7 +594,7 @@ def test_default_memory_vector_search_overfetches_and_refills_when_early_candida
         'users/u1/memory_items/valid-two',
         'users/u1/memory_items/valid-three',
     }
-    assert db_client.collection_paths == []
+    assert db_client.collection_paths == ['users']
 
 
 def test_default_memory_vector_search_stops_at_candidate_budget_without_unbounded_refill_or_reads():
@@ -634,7 +647,7 @@ def test_default_memory_vector_search_stops_at_candidate_budget_without_unbounde
     assert response['candidate_request_limit'] == 4
     assert response['queried_candidate_count'] == 4
     assert len(db_client.document_paths) == 4
-    assert db_client.collection_paths == []
+    assert db_client.collection_paths == ['users']
 
 
 def test_default_memory_vector_search_emits_low_cardinality_telemetry_without_identifiers():

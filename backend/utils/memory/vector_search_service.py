@@ -22,7 +22,10 @@ try:
 except (ModuleNotFoundError, ImportError):
     delete_canonical_memory_vectors_by_ids = None
 
+from fastapi import HTTPException
+
 from config.llm_spend import pinecone_enabled
+from database.conversation_sources import ConversationMarkersUnavailable, visible_records
 from database.memory_vector_repair_outbox import build_vector_repair_purge_outbox_records
 
 try:
@@ -219,7 +222,14 @@ def fetch_default_vector_memory_search(
             candidate_budget, max(candidate_request_limit + bounded_limit, candidate_request_limit * 2)
         )
 
-    returned_results = list(gateway_result.results)[:bounded_limit]
+    # Check the bounded, hydrated page before slicing or exposing any hit metadata.
+    items = [result.item for result in gateway_result.results]
+    try:
+        visible_ids = {item.memory_id for item in visible_records(uid, items, client=db_client)}
+    except ConversationMarkersUnavailable as exc:
+        raise HTTPException(status_code=503, detail='Memory search temporarily unavailable') from exc
+    visible_results = [result for result in gateway_result.results if result.item.memory_id in visible_ids]
+    returned_results = visible_results[:bounded_limit]
     stale_index_deleted_count = _delete_stale_vector_index_ids(
         uid=uid,
         memory_ids=stale_index_memory_ids,
@@ -239,8 +249,12 @@ def fetch_default_vector_memory_search(
         'projection_commit_ids_by_memory_id': {
             result.item.memory_id: result.projection_commit_id for result in returned_results
         },
-        'decisions': {memory_id: decision.value for memory_id, decision in gateway_result.decisions.items()},
-        'total_count': len(gateway_result.results),
+        'decisions': {
+            memory_id: decision.value
+            for memory_id, decision in gateway_result.decisions.items()
+            if decision != SearchDecision.allowed or memory_id in visible_ids
+        },
+        'total_count': len(visible_results),
         'returned_count': len(returned_results),
         'limit': bounded_limit,
         'overfetch_factor': bounded_overfetch_factor,
