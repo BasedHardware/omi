@@ -25,16 +25,63 @@ void main() {
     var deviceDeleted = false;
 
     await unregisterPushTokenForSignOut(
+      stopRegistration: () => throw StateError('stop failed'),
       readToken: () async => 'token-a',
       deleteOnServer: (_) => Completer<bool>().future,
       deleteOnDevice: () async => deviceDeleted = true,
       timeout: const Duration(milliseconds: 10),
     );
     await unregisterPushTokenForSignOut(
+      stopRegistration: () {},
       readToken: () async => throw StateError('no Firebase'),
       deleteOnDevice: () async => throw StateError('offline'),
     );
 
     expect(deviceDeleted, isTrue);
+  });
+
+  test('stopRegistration runs synchronously and hanging device delete does not stall sign-out', () async {
+    var stoppedSynchronously = false;
+    var deviceDeleteStarted = false;
+    final serverCompleter = Completer<bool>();
+
+    final future = unregisterPushTokenForSignOut(
+      stopRegistration: () => stoppedSynchronously = true,
+      readToken: () async => 'token-a',
+      deleteOnServer: (_) => serverCompleter.future,
+      deleteOnDevice: () {
+        deviceDeleteStarted = true;
+        return Completer<void>().future;
+      },
+      timeout: const Duration(milliseconds: 50),
+    );
+
+    expect(stoppedSynchronously, isTrue);
+    serverCompleter.complete(true);
+    await future.timeout(const Duration(milliseconds: 40));
+    expect(deviceDeleteStarted, isTrue);
+  });
+
+  test('readToken and deleteOnServer share one combined deadline while device delete hangs', () async {
+    var deviceDeleteStarted = false;
+    final stopwatch = Stopwatch()..start();
+
+    await unregisterPushTokenForSignOut(
+      stopRegistration: () {},
+      readToken: () async {
+        await Future<void>.delayed(const Duration(milliseconds: 30));
+        return 'token-a';
+      },
+      deleteOnServer: (_) => Completer<bool>().future,
+      deleteOnDevice: () {
+        deviceDeleteStarted = true;
+        return Completer<void>().future;
+      },
+      timeout: const Duration(milliseconds: 60),
+    );
+
+    stopwatch.stop();
+    expect(deviceDeleteStarted, isTrue);
+    expect(stopwatch.elapsedMilliseconds, lessThan(150));
   });
 }
