@@ -2,7 +2,6 @@ from fastapi import FastAPI
 from fastapi.staticfiles import StaticFiles
 
 from _multion import router as multion_router
-from basic import conversation_created as basic_conversation_created_router
 from oauth import conversation_created as oauth_conversation_created_router
 from zapier import conversation_created as zapier_conversation_created_router
 from subscription import main as subscription_router
@@ -19,7 +18,7 @@ from notifications import hey_omi
 
 # ****************************************
 
-app = FastAPI(title="OMI Plugins API", version="1.0.0")
+app = FastAPI(title="OMI Plugins API", version="1.0.0", openapi_url=None, docs_url=None, redoc_url=None)
 app.mount("/templates/static", StaticFiles(directory="templates/static"), name="templates_static")
 
 
@@ -30,12 +29,10 @@ async def root():
         "message": "OMI Plugins API",
         "available_routes": {
             "subscription": "/subscription/?uid=USER_ID",
-            "docs": "/docs",
         },
     }
 
 
-app.include_router(basic_conversation_created_router.router)
 app.include_router(oauth_conversation_created_router.router)
 app.include_router(zapier_conversation_created_router.router)
 # app.include_router(ahda_realtime_transcription_router.router)
