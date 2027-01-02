@@ -208,6 +208,16 @@ def record_breaker_other_failure(endpoint: str) -> None:
             state.opened_at = _clock()
 
 
+def release_breaker_trial(endpoint: str) -> None:
+    """Release an acquired half-open trial without re-arming the open window (e.g. deterministic oversize upload)."""
+    if not vendor_fail_fast_enabled():
+        return
+    state = _breaker_for(endpoint)
+    with state.lock:
+        if state.opened_at is not None and state.trial_in_flight:
+            state.trial_in_flight = False
+
+
 def record_vendor_burn(endpoint: str, outcome: str, seconds: float, *, provider: str = MODULATE_PROVIDER) -> None:
     """Count one bounded vendor attempt; existing callers retain the Modulate default."""
     if (
