@@ -694,21 +694,38 @@ def test_star_with_blank_title_and_no_structured_notes(world, api, monkeypatch):
     assert response.json()['conversation']['structured']['title'] == ''
 
 
-def test_owner_list_checks_recordings_across_batches(world, api):
-    keys = [f'card{i:03}' for i in range(100)]
+def test_owner_list_checks_recordings_across_batches(world, api, monkeypatch):
+    keys = [f'card{i:03}' for i in range(101)]
     for key in keys:
         store(world, key, derived=True)
         add_task(world, key)
     markers = world.documents.parent.collection('deleted_conversations')
     markers.document('alias').set({'deleted': True})
     world.documents.document(keys[0]).update({'id': 'alias'})
-    world.documents.document('audio-' + keys[49]).update({'v3_audio_erased': DAY})
-    world.documents.document('audio-' + keys[50]).update({'claims': []})
-    world.documents.document(keys[99]).update({'send_blocked_spans': [span(0, 6)]})
-    expected = set(keys) - {keys[0], keys[49], keys[50], keys[99]}
+    world.documents.document('audio-' + keys[99]).update({'v3_audio_erased': DAY})
+    world.documents.document('audio-' + keys[100]).update({'claims': []})
+    expected = set(keys) - {keys[0], keys[99], keys[100]}
+    client = get_firestore_client()
+    original = client.get_all
+    transcripts = []
+
+    def read(refs, **kwargs):
+        if 'transcript_segments' in (kwargs.get('field_paths') or ()):
+            transcripts.extend(ref.id for ref in refs)
+        return original(refs, **kwargs)
+
+    monkeypatch.setattr(client, 'get_all', read)
     ids = api.get('/v1/action-items/ids?completed=false')
     assert ids.status_code == 200 and set(ids.json()['ids']) == expected
-    page = api.get('/v1/action-items?limit=100&completed=false')
+    assert sorted(transcripts) == keys
+    # Recheck the same sources on the next poll after a new cut.
+    transcripts.clear()
+    world.documents.document(keys[50]).update({'send_blocked_spans': [span(0, 6)]})
+    expected.remove(keys[50])
+    ids = api.get('/v1/action-items/ids?completed=false')
+    assert ids.status_code == 200 and set(ids.json()['ids']) == expected
+    assert set(keys) <= set(transcripts)
+    page = api.get('/v1/action-items?limit=101&completed=false')
     assert page.status_code == 200 and not page.json()['truncated']
     assert {row['id'] for row in page.json()['action_items']} == expected
 

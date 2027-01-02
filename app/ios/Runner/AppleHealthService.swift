@@ -153,55 +153,67 @@ class AppleHealthService {
             return
         }
 
-        var summary: [String: Any] = [:]
+        // The five queries call back concurrently on HealthKit's background queues,
+        // and Swift dictionaries are not thread-safe: collect results under a lock.
+        var collected: [String: Any] = [:]
+        let lock = NSLock()
         let group = DispatchGroup()
+        func collect(_ values: [String: Any]) {
+            lock.lock()
+            collected.merge(values) { _, new in new }
+            lock.unlock()
+            group.leave()
+        }
 
         // Get steps with daily breakdown
         group.enter()
         fetchDailySteps(startDate: startDate, endDate: endDate) { dailySteps, total in
-            summary["totalSteps"] = total
-            summary["averageStepsPerDay"] = total / days
-            summary["dailySteps"] = dailySteps  // Array of {date, steps}
-            group.leave()
+            collect([
+                "totalSteps": total,
+                "averageStepsPerDay": total / days,
+                "dailySteps": dailySteps  // Array of {date, steps}
+            ])
         }
 
         // Get active energy with daily breakdown
         group.enter()
         fetchDailyActiveEnergy(startDate: startDate, endDate: endDate) { dailyEnergy, total in
-            summary["totalActiveEnergy"] = total
-            summary["averageActiveEnergyPerDay"] = total / Double(days)
-            summary["dailyActiveEnergy"] = dailyEnergy  // Array of {date, calories}
-            group.leave()
+            collect([
+                "totalActiveEnergy": total,
+                "averageActiveEnergyPerDay": total / Double(days),
+                "dailyActiveEnergy": dailyEnergy  // Array of {date, calories}
+            ])
         }
 
         // Get heart rate
         group.enter()
         fetchHeartRateStats(startDate: startDate, endDate: endDate) { stats in
-            summary["heartRate"] = stats
-            group.leave()
+            // No stats means no "heartRate" key in the payload.
+            collect(stats.map { ["heartRate": $0] } ?? [:])
         }
 
         // Get sleep with daily breakdown
         group.enter()
         fetchDailySleep(startDate: startDate, endDate: endDate) { dailySleep, totalHours, sessions in
-            summary["sleep"] = [
+            collect(["sleep": [
                 "totalSleepHours": totalHours,
                 "sessionsCount": sessions.count,
                 "sessions": sessions,
                 "daily": dailySleep  // Array of {date, sleepHours}
-            ]
-            group.leave()
+            ] as [String: Any]])
         }
 
         // Get workouts count
         group.enter()
         fetchWorkouts(startDate: startDate, endDate: endDate) { workouts in
-            summary["workoutsCount"] = workouts?.count ?? 0
-            summary["workouts"] = workouts ?? []
-            group.leave()
+            collect([
+                "workoutsCount": workouts?.count ?? 0,
+                "workouts": workouts ?? []
+            ])
         }
 
         group.notify(queue: .main) {
+            var summary = collected
             summary["periodDays"] = days
             summary["startDate"] = startDate.timeIntervalSince1970 * 1000
             summary["endDate"] = endDate.timeIntervalSince1970 * 1000

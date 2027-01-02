@@ -678,10 +678,18 @@ async def send_bulk_notification(user_tokens: List[str], title: str, body: str) 
             run_blocking(postprocess_executor, send_batch, user_tokens[i * batch_size : (i + 1) * batch_size])
             for i in range(num_batches)
         ]
-        results = await asyncio.gather(*tasks)
+        results = await asyncio.gather(*tasks, return_exceptions=True)
 
-        # Remove invalid tokens
-        invalid_tokens = {token: code for _, batch_invalid in results for token, code in batch_invalid.items()}
+        invalid_tokens: Dict[str, str] = {}
+        for index, result in enumerate(results):
+            if isinstance(result, Exception):
+                logger.error("Bulk notification batch %s failed (%s)", index, type(result).__name__)
+            elif isinstance(result, BaseException):
+                # In particular, propagate asyncio.CancelledError.
+                raise result
+            else:
+                _, batch_invalid = result
+                invalid_tokens.update(batch_invalid)
         if invalid_tokens:
             logger.error(f"Removing {len(invalid_tokens)} invalid tokens")
             await run_blocking(db_executor, notification_db.remove_bulk_tokens, invalid_tokens)

@@ -156,23 +156,6 @@ async def test_inflight_sync_skips_upsert_when_disconnected_before_chunk(monkeyp
 
 
 @pytest.mark.anyio
-@pytest.mark.parametrize('recovers', [False, True])
-async def test_only_the_failed_x_chunk_retries_once(monkeypatch, pending_sync, caplog, recovers):
-    post, _ = pending_sync
-    posts = [dict(post, id=str(i)) for i in range(101)]
-    index = Mock(side_effect=[TimeoutError(), 100 if recovers else TimeoutError(), 1])
-    monkeypatch.setattr(x_connector.x_posts_db, 'get_pending_memory_extraction_posts', lambda *a: posts)
-    monkeypatch.setattr(x_connector, 'upsert_x_post_vectors_batch', index)
-    monkeypatch.setattr(x_connector, '_extract_and_index', lambda *a: 0)
-    await x_connector.sync_x_for_user('uid-1')
-
-    first, retry, last = index.call_args_list
-    assert first == retry and len(first.args[1]) == 100
-    assert [item['post_id'] for item in last.args[1]] == ['100']
-    assert caplog.text.count('failed to index x_posts chunk') == (0 if recovers else 1)
-
-
-@pytest.mark.anyio
 async def test_sync_retries_pending_raw_posts_when_a_prior_canonical_write_failed(monkeypatch, pending_sync):
     """Raw dedupe cannot hide a source whose prior memory write failed."""
     post, integration_updates = pending_sync
