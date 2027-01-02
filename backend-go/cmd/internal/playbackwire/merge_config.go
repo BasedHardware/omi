@@ -23,7 +23,7 @@ type MergeConfig struct {
 	Redis                                     redisx.Config
 	Tasks                                     cloudtasks.Config
 	Primary, Derived, Regional, Stage, Secret string
-	Cutover, DisableGapped                    bool
+	Cutover, DisableGapped, ListRegional      bool
 	PlaybackSettings
 }
 
@@ -63,6 +63,7 @@ func ReadMergeConfig(get func(string) string) (MergeConfig, error) {
 		return MergeConfig{}, err
 	}
 	cfg := MergeConfig{
+		ListRegional:  !falseWord(get("RAW_LIVE_REGIONAL_LIST_JOIN_ENABLED")),
 		DisableGapped: strings.EqualFold(get("RAW_LIVE_GAPPED_PACKS_ENABLED"), "false"),
 		Shell:         apix.Config{Addr: ":" + cmp.Or(get("PORT"), "8080"), OpsAddr: ":" + cmp.Or(get("OPS_PORT"), "9090"), MaxSeries: 4096, Timeouts: apix.DefaultTimeouts(), LogSalt: salt, ShutdownTimeout: 25 * time.Second},
 		Docs:          docstore.Config{Project: get("GOOGLE_CLOUD_PROJECT"), Database: get("FIRESTORE_DATABASE")},
@@ -93,4 +94,13 @@ func (cfg MergeConfig) withRouting(get func(string) string) (MergeConfig, error)
 		}
 	}
 	return cfg, nil
+}
+
+// falseWord matches the words that turn a default-on switch off in Python's config/refactor_modes.py.
+func falseWord(value string) bool {
+	switch strings.ToLower(strings.TrimSpace(value)) {
+	case "0", "false", "off", "no":
+		return true
+	}
+	return false
 }

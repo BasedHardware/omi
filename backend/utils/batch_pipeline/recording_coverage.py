@@ -150,7 +150,7 @@ def live_sound_spans(uid, cid) -> list[tuple[float, float]]:
     stored = bucket.list_blobs(prefix=f'raw-live/{uid}/{cid}/', timeout=10, retry=None)
     routed = regional_objects(bucket, uid, cid, deadline=deadline, limit=MAX_LIVE_PIECES)
     spans = []
-    for blob in chain(stored, (found for _, found, _ in routed)):
+    for blob in chain(stored, (found for _, found, _, _ in routed)):
         try:
             span = tuple(float(blob.metadata[key]) for key in ('capture_start', 'capture_end'))
         except (KeyError, TypeError, ValueError):
