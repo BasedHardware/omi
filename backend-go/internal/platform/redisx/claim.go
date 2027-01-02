@@ -5,6 +5,8 @@ import (
 	"crypto/rand"
 	"errors"
 	"time"
+
+	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 )
 
 // A transient failure may hide a write that was applied. Without the second look below, a
@@ -92,7 +94,7 @@ func (c *Client) releaseMember(ctx context.Context, key, claimKey, member, token
 		select {
 		case <-cleanup.Done():
 			return err
-		case <-time.After(pause):
+		case <-clock.System{}.After(pause):
 		}
 	}
 }
