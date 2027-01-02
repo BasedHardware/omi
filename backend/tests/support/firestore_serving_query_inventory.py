@@ -83,7 +83,7 @@ def discover_serving_query_functions(backend_root: str | Path) -> list[dict[str,
         paths.extend(Path(directory) / filename for filename in filenames if filename.endswith('.py'))
     for path in sorted(paths):
         relative = path.relative_to(root)
-        tree = ast.parse(path.read_text())
+        tree = ast.parse(path.read_text(encoding='utf-8'))
         functions = {node.name: node for node in tree.body if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))}
         for cls in (node for node in tree.body if isinstance(node, ast.ClassDef)):
             functions.update(
@@ -132,7 +132,7 @@ def serving_function_body_digest(key: str, backend_root: str | Path | None = Non
         path = root.joinpath(*parts[:split]).with_suffix('.py')
         if path.is_file():
             names = parts[split:]
-            nodes = _parsed_serving_source(path.read_text()).body
+            nodes = _parsed_serving_source(path.read_text(encoding='utf-8')).body
             target = None
             for name in names:
                 target = next(

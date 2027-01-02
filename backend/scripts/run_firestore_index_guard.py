@@ -9,6 +9,7 @@ import sys
 import time
 
 from select_backend_unit_tests import BACKEND_DIR, FIRESTORE_INDEX_GUARD_TESTS
+from testing.shell import bash_command, bash_path
 
 GUIDE = '.github/agent-docs/firestore-queries-and-indexes.md'
 
@@ -18,7 +19,7 @@ def main() -> int:
     state = BACKEND_DIR.parent / '.agent-brief' / 'firestore-index-guard'
     try:
         state.mkdir(parents=True, exist_ok=True)
-        version = (BACKEND_DIR / '.python-version').read_text().strip()
+        version = (BACKEND_DIR / '.python-version').read_text(encoding='utf-8').strip()
         venv = state / f'venv-{version}'
         python = venv / ('Scripts/python.exe' if os.name == 'nt' else 'bin/python')
         if not python.is_file():
@@ -31,7 +32,14 @@ def main() -> int:
         if missing:
             raise ValueError(f'missing guard tests: {missing}')
         test_list = state / 'tests.txt'
-        test_list.write_text('\n'.join(FIRESTORE_INDEX_GUARD_TESTS) + '\n', encoding='utf-8')
+        test_list.write_text(
+            '\n'.join(FIRESTORE_INDEX_GUARD_TESTS) + '\n',
+            encoding='utf-8',
+            newline='\n',
+        )
+        command = bash_command('test.sh', cwd=BACKEND_DIR)
+        shell_python = bash_path(python, cwd=BACKEND_DIR)
+        shell_test_list = bash_path(test_list, cwd=BACKEND_DIR)
     except (OSError, ValueError, subprocess.CalledProcessError) as exc:
         print(
             f'FAIL: Firestore index guard environment setup failed: {exc}. '
@@ -43,8 +51,8 @@ def main() -> int:
 
     env = dict(os.environ)
     env.update(
-        PYTHON=str(python),
-        BACKEND_UNIT_TEST_FILE_LIST=str(test_list),
+        PYTHON=shell_python,
+        BACKEND_UNIT_TEST_FILE_LIST=shell_test_list,
         BACKEND_PYTEST_FILE_ISOLATION='1',
         BACKEND_PYTEST_PARALLEL_SESSION='0',
         BACKEND_PYTEST_WORKERS=os.environ.get('BACKEND_PYTEST_WORKERS', '2'),
@@ -59,7 +67,7 @@ def main() -> int:
         PYTEST_PLUGINS='pytest_asyncio.plugin',
         PYTEST_ADDOPTS='',
     )
-    result = subprocess.run(['bash', 'test.sh'], cwd=BACKEND_DIR, env=env, check=False)
+    result = subprocess.run(command, cwd=BACKEND_DIR, env=env, check=False)
     elapsed = time.monotonic() - started
     if result.returncode:
         print(
