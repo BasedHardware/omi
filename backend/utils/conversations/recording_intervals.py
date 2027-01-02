@@ -256,7 +256,8 @@ def _cut_lines(row):
 def _interval_state(raw, cuts):
     """Only the selected ranges and their source metadata participate in the commit fence."""
     spans = ((field, span['conversation_id']) for field in PROBE_FIELDS for span in raw.get(field, ()))
-    state = {key: raw[key] for key in _MASK if key not in PROBE_FIELDS and key in raw}
+    # finished_at moves with every new phrase and selects nothing. The ranges and the lines inside them are compared.
+    state = {key: raw[key] for key in _MASK if key not in (*PROBE_FIELDS, 'finished_at') and key in raw}
     state['cuts'] = sorted(zip(spans, cuts, strict=True))
     return state
 
@@ -903,6 +904,16 @@ def builder_evidence(uid, eligible, existing, recordings, *, derive, page=None, 
         if omitted:
             row['_v3_exact_capture_input'] = True
             row['transcript_segments'] = [s for s in row['transcript_segments'] if line_key(s) not in omitted]
+    selected = {row['id'] for row in fresh}
+    for row in eligible:
+        # The outline selects these lines later. Do not let it start on evidence that another read may complete.
+        if row['id'] in selected or not has_sync(row) or not isinstance(row.get('transcript_segments'), list):
+            continue
+        if defers_build(None, [row], now):
+            local = copy(sources)
+            selection(row, local, existing=existing)
+            if defers_build(local, [row], now):
+                held.add(row['id'])
     if held:
         # Linked recordings must wake together and never past the earliest affected deadline.
         due = min(
