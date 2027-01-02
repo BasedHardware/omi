@@ -97,6 +97,15 @@ func (s sessionHTTP) readRecord(ctx context.Context, p sessionOwnerProof, src re
 	return m, err
 }
 
+func (s sessionHTTP) nativeReady(w http.ResponseWriter, _ *http.Request, _ string) {
+	writeBatchCompute(w, http.StatusOK, map[string]any{
+		"version":               1,
+		"native_record":         s.nativeRecord,
+		"declared_server_batch": s.nativeRecord,
+		"retained_record":       s.nativeRecord && s.walkRecord != nil,
+	})
+}
+
 // Preparation is read-only. The edge claims the resulting handle by revision
 // before submission. Recompute under the privacy fence, never trust edge PCM.
 func (s sessionHTTP) admitSource(w http.ResponseWriter, r *http.Request, p sessionOwnerProof, wire sessionAdmissionWire) {
