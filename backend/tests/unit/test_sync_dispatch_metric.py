@@ -1,7 +1,5 @@
-"""Sync v2 dispatch receipt accounting and the Grafana consumer."""
+"""Sync v2 dispatch receipt accounting."""
 
-import json
-from pathlib import Path
 from unittest.mock import Mock
 
 import pytest
@@ -10,7 +8,6 @@ from prometheus_client import REGISTRY
 from utils.batch_pipeline import go_session as session
 
 METRIC = 'omi_sync_dispatch_attempts_total'
-MONITORING = Path(__file__).resolve().parents[2] / 'charts/monitoring'
 
 
 def counts():
@@ -49,18 +46,3 @@ def test_dispatch_requires_matching_receipt(monkeypatch):
         session._submit('synthetic', b'', 'different')
     expected['enqueue_uncertain'] += 1
     assert counts() == expected
-
-
-def test_dispatch_alert_and_panel_require_positive_traffic():
-    rules = json.loads((MONITORING / 'alerts/backend-sync.json').read_text())
-    rule = next(r for r in rules if r['uid'] == 'bfobs1syncenq01')
-    dash = json.loads((MONITORING / 'dashboards/omi-services/resilience-fallbacks.json').read_text())
-    panel = next(p for p in dash['panels'] if str(p['id']) == rule['annotations']['__panelId__'])
-    query = rule['data'][0]
-    target = panel['targets'][0]
-    assert query['datasourceUid'] == target['datasource']['uid'] == 'gmp-cloud-run'
-    assert rule['noDataState'] == 'NoData'
-    expr = query['model']['expr']
-    assert expr == target['expr']
-    assert expr.count(METRIC) == 2 and 'mode="enqueue_uncertain"' in expr
-    assert expr.endswith(' > 0)') and 'clamp_min' not in expr

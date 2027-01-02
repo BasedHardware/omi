@@ -1592,6 +1592,20 @@ CLOUD_LOGGING_TOKEN_EMITTERS = {
 _SERVICE_NAME_PIN = re.compile(r'resource\.labels\.service_name="([^"]+)"')
 
 
+def test_dispatch_alert_and_panel_require_positive_traffic():
+    rule = _split_rules()['bfobs1syncenq01']
+    dash = json.loads((MONITORING / 'dashboards/omi-services/resilience-fallbacks.json').read_text())
+    panel = next(p for p in dash['panels'] if str(p['id']) == rule['annotations']['__panelId__'])
+    query = rule['data'][0]
+    target = panel['targets'][0]
+    assert query['datasourceUid'] == target['datasource']['uid'] == 'gmp-cloud-run'
+    assert rule['noDataState'] == 'NoData'
+    expr = query['model']['expr']
+    assert expr == target['expr']
+    assert expr.count('omi_sync_dispatch_attempts_total') == 2 and 'mode="enqueue_uncertain"' in expr
+    assert expr.endswith(' > 0)') and 'clamp_min' not in expr
+
+
 def test_sync_intake_fragmentation_alert_uses_cloud_logging_until_scrape_exists():
     """backend-sync is not in the Cloud Run metrics exporter allowlist, so a
     Prometheus alert on omi_sync_intake_total would be permanently empty=healthy.

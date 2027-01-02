@@ -1054,8 +1054,6 @@ OMI_SYNC_DISPATCH_ATTEMPTS_TOTAL = Counter(
     'Sync v2 workerd session admission requests by acknowledgement outcome',
     ['mode', 'app_build'],
 )
-# The transport has no client build. Expose all children before the first
-# request so a first lost receipt has a baseline and healthy traffic reads zero.
 for _dispatch_mode in ('acknowledged', 'refused', 'enqueue_uncertain'):
     OMI_SYNC_DISPATCH_ATTEMPTS_TOTAL.labels(mode=_dispatch_mode, app_build='unknown')
 
