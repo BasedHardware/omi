@@ -250,7 +250,8 @@ class PlayBilling {
     final details = withTrial && offer.trial != null ? offer.trial! : offer.base;
     if (_timedOutProducts.contains(details.id)) {
       // A prior sheet for this product timed out without answering; reconcile owned purchases
-      // before opening another sheet so a completed first purchase is granted instead of re-billed.
+      // first, and refuse a second sheet while the timed-out attempt can still emit updates so a
+      // delayed purchase from the first offer can never settle or double-bill a later checkout.
       _reconciling = true;
       late final PlayPurchaseResult restored;
       try {
@@ -258,10 +259,11 @@ class PlayBilling {
       } finally {
         _reconciling = false;
       }
-      _timedOutProducts.remove(details.id);
       if (restored.outcome == PlayPurchaseOutcome.purchased || restored.outcome == PlayPurchaseOutcome.pending) {
+        _timedOutProducts.remove(details.id);
         return restored;
       }
+      return const PlayPurchaseResult(PlayPurchaseOutcome.failed);
     }
     final completer = Completer<PlayPurchaseResult>();
     _purchase = completer;
@@ -325,6 +327,14 @@ class PlayBilling {
     return PlayPurchaseResult(PlayPurchaseOutcome.cancelled, code: refused.isEmpty ? null : refused.first);
   }
 
+  void _clearTimedOutProduct(String productId) {
+    if (productId.isEmpty) {
+      _timedOutProducts.clear();
+    } else {
+      _timedOutProducts.remove(productId);
+    }
+  }
+
   Future<void> _onPurchases(List<PurchaseDetails> purchases) async {
     // Register the full batch before restore snapshots it. Serialize token-store mutations.
     Future<PlayPurchaseResult>? previous;
@@ -342,10 +352,13 @@ class PlayBilling {
           // the payment, even if the app is never opened again.
           final token = purchase.verificationData.serverVerificationData;
           if (token.isNotEmpty) unawaited(_deliver(token, purchase.productID));
+          if (activeCompleter == null) _clearTimedOutProduct(purchase.productID);
           if (answersSheet) _finishFor(activeCompleter, const PlayPurchaseResult(PlayPurchaseOutcome.pending));
         case PurchaseStatus.canceled:
+          if (activeCompleter == null) _clearTimedOutProduct(purchase.productID);
           if (answersSheet) _finishFor(activeCompleter, const PlayPurchaseResult(PlayPurchaseOutcome.cancelled));
         case PurchaseStatus.error:
+          if (activeCompleter == null) _clearTimedOutProduct(purchase.productID);
           if (!answersSheet) break;
           if ((purchase.error?.message ?? '').contains('itemAlreadyOwned')) {
             _purchaseTimer?.cancel();
@@ -370,7 +383,7 @@ class PlayBilling {
             }
             unawaited(delivery.then((result) {
               if (result.outcome == PlayPurchaseOutcome.purchased) {
-                _timedOutProducts.remove(purchase.productID);
+                _clearTimedOutProduct(purchase.productID);
               }
               final settledSheet = answersSheet && _finishFor(activeCompleter, result);
               if (!settledSheet && result.outcome == PlayPurchaseOutcome.purchased) {

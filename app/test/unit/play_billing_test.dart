@@ -225,16 +225,27 @@ void main() {
     expect(result.outcome, PlayPurchaseOutcome.cancelled);
   });
 
-  test('a silent Play sheet times out and the next purchase can start', () async {
+  test('a silent Play sheet times out, blocks same-product retry until answered, then allows a new purchase', () async {
     billing = PlayBilling(
         platform: () => platform, verify: server.call, store: store, purchaseTimeout: const Duration(milliseconds: 5));
     final offers = (await billing.loadOffers(playConfig))!;
     final silent = await billing.purchase(offer: offers.monthly!, withTrial: false, obfuscatedAccountId: 'a');
     expect(silent.outcome, PlayPurchaseOutcome.failed);
     expect(billing.busy, isFalse);
+
+    // While the timed-out attempt has still never answered, a same-product retry reconciles via
+    // restore and refuses to open a second sheet so a delayed purchase cannot settle a new offer.
+    final blocked = await billing.purchase(offer: offers.yearly!, withTrial: false, obfuscatedAccountId: 'a');
+    expect(blocked.outcome, PlayPurchaseOutcome.failed);
+    expect(platform.launched.length, 1);
+
+    // Once the delayed sheet answer arrives, the product guard clears and a fresh purchase launches.
+    platform.controller.add([playPurchase(PurchaseStatus.canceled)]);
+    await Future<void>.delayed(Duration.zero);
     platform.onLaunch = [playPurchase(PurchaseStatus.purchased)];
     final next = await billing.purchase(offer: offers.monthly!, withTrial: false, obfuscatedAccountId: 'a');
     expect(next.outcome, PlayPurchaseOutcome.purchased);
+    expect(platform.launched.length, 2);
   });
 
   test('a late purchase after timeout notifies the entitlement refresh callback', () async {
@@ -282,6 +293,10 @@ void main() {
     final offers = (await billing.loadOffers(playConfig))!;
     final silent = await billing.purchase(offer: offers.monthly!, withTrial: false, obfuscatedAccountId: 'a');
     expect(silent.outcome, PlayPurchaseOutcome.failed);
+
+    // Clear the timeout guard via cancel, then launch a new checkout and deliver an older-timestamped purchase.
+    platform.controller.add([playPurchase(PurchaseStatus.canceled)]);
+    await Future<void>.delayed(Duration.zero);
 
     clockMs = 5000;
     final launched = Completer<void>();
