@@ -225,7 +225,7 @@ def recap_api(world):
         yield client
 
 
-def test_recap_page_checks_live_recording_changes(world, recap_api):
+def test_recap_page_checks_live_recording_changes(world, recap_api, monkeypatch):
     recaps = world.documents.parent.collection('daily_summaries')
     for i in range(31):
         key = f'card{i}'
@@ -235,8 +235,19 @@ def test_recap_page_checks_live_recording_changes(world, recap_api):
             dict(id=key, date=(DAY - timedelta(days=i)).date().isoformat(), conversation_refs=refs)
         )
     store(world, 'shared', derived=True)
+    client = get_firestore_client()
+    original = client.get_all
+    transcripts = []
+
+    def read(refs, **kwargs):
+        if 'transcript_segments' in (kwargs.get('field_paths') or ()):
+            transcripts.extend(ref.id for ref in refs)
+        return original(refs, **kwargs)
+
+    monkeypatch.setattr(client, 'get_all', read)
 
     def page():
+        transcripts.clear()
         response = recap_api.get('/v1/users/daily-summaries?limit=30&offset=0')
         assert response.status_code == 200
         return [row['id'] for row in response.json()['summaries']]
@@ -244,12 +255,27 @@ def test_recap_page_checks_live_recording_changes(world, recap_api):
     before = snapshot_reads()
     assert page() == [f'card{i}' for i in range(30)]
     assert delta_reads(before).reads <= 30 + 13
+    store(world, 'older', v3_audio_erased=DAY)
+    assert page() == [f'card{i}' for i in range(30)]
+    assert not transcripts
     backing = world.documents.document('audio-card0')
     backing.update({'is_locked': True})
     assert page() == [f'card{i}' for i in range(1, 31)]
     backing.update({'is_locked': False, 'v3_text_erased': DAY})
+    before = snapshot_reads()
     assert page() == [f'card{i}' for i in range(1, 31)]
-    world.documents.parent.collection('deleted_conversations').document('audio-shared').set({'deleted': True})
+    assert delta_reads(before).reads < 60
+    assert set(transcripts) == {'card0', 'card30', 'shared'}
+
+    markers = world.documents.parent.collection('deleted_conversations')
+    markers.document('old').set({'deleted': True})
+    assert page() == [f'card{i}' for i in range(1, 31)]
+    assert set(transcripts) == {'card0', 'card30', 'shared'}
+    world.documents.document('audio-card1').update({'claims': [span(0, 20, 'card1'), span(0, 20, 'old')]})
+    world.documents.document('card2').update({'id': 'old'})
+    assert page() == [f'card{i}' for i in range(3, 31)]
+    assert set(transcripts) == {'card0', 'card1', 'card2', 'card30', 'shared'}
+    markers.document('audio-shared').set({'deleted': True})
     assert page() == []
 
 

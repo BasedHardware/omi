@@ -34,6 +34,7 @@ class SourceStore(Store):
     def __init__(self):
         super().__init__({'users/owner/deleted_conversations/c000': {}})
         self.batches = []
+        self.transcript_reads = []
         self.failure = 'slow'
 
     def get_all(self, refs, **kwargs):
@@ -41,6 +42,8 @@ class SourceStore(Store):
             return super().get_all(refs, **kwargs)
         fields = kwargs['field_paths']
         self.batches.append([ref.path for ref in refs])
+        if 'transcript_segments' in fields:
+            self.transcript_reads.extend(self.batches[-1])
         assert kwargs['retry'] is FIRESTORE_NO_RETRY
         assert 0 < kwargs['timeout'] <= 2
         remaining = rpc_deadline.remaining()
@@ -80,6 +83,16 @@ def store(monkeypatch):
             )
         if i != 4:  # An explicit absent snapshot still permits the released legacy record.
             db.rows[f'users/owner/conversations/{cid}'] = dict(id=cid, transcript_segments=[])
+        if i >= 5:
+            # Clocked conversations and the current negative sync hint can be
+            # verified from a projection. Keep the legacy rows above unclocked.
+            db.rows[f'users/owner/conversations/{cid}'].update(
+                started_at=at,
+                finished_at=at + timedelta(seconds=1),
+                has_sync_speech=False,
+                sync_content_revision=1,
+                has_sync_speech_revision=1,
+            )
     db.rows['users/owner/conversations/c001']['v3_text_erased'] = AT
     db.rows['users/owner/conversations/c002']['transcript_segments'] = b'broken'
     db.rows['users/owner/conversations/c003']['pre_pairing_quarantined'] = True
@@ -168,6 +181,7 @@ def test_recap_marker_window_must_be_complete(store, api, overflow):
     assert [row['id'] for row in response.json()['summaries']] == [f'c{i:03}' for i in range(4, 34)]
     marker_reads = [limit for path, _, limit, _ in store.windows if path.endswith('/deleted_conversations')]
     assert marker_reads[:2] == [1, 11]
+    assert sorted(store.transcript_reads) == [f'users/owner/conversations/c{i:03}' for i in (1, 2, 3)]
     if overflow:
         assert len(marker_reads) >= 2 + 11  # All 11 groups of 30 IDs must be checked.
     else:
