@@ -172,7 +172,7 @@ def _stringify(v: Any) -> str:
     if v is None:
         return ""
     if isinstance(v, bool):
-        return "✓" if v else "✗"
+        return _bool_mark(v)
     if isinstance(v, date):
         return v.isoformat()
     if isinstance(v, (set, frozenset)):
@@ -182,6 +182,15 @@ def _stringify(v: Any) -> str:
     if isinstance(v, Mapping):
         return json.dumps(v, default=_json_default, sort_keys=False)
     return str(v)
+
+
+def _bool_mark(value: bool) -> str:
+    mark = "✓" if value else "✗"
+    try:
+        mark.encode(sys.stdout.encoding or "utf-8")
+    except UnicodeEncodeError:
+        return "yes" if value else "no"
+    return mark
 
 
 def _json_default(v: Any) -> Any:

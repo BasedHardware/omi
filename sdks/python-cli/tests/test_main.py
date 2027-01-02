@@ -392,3 +392,24 @@ def test_timeout_flag_reaches_local_client(config_path, cli_runner, monkeypatch)
     assert isinstance(t, httpx.Timeout)
     assert t.read == 5.5
     assert t.connect == 5.5
+
+
+@pytest.mark.parametrize("stdout", ["cp1252:surrogateescape", "cp1252:strict"])
+def test_redirected_output_survives_a_legacy_code_page(config_path, stdout) -> None:
+    """On Windows, `omi auth status > file` writes cp1252:surrogateescape, which has no check marks or CJK."""
+    import os
+    import subprocess
+    import sys
+
+    env = {**os.environ, "PYTHONIOENCODING": stdout}
+    result = subprocess.run(
+        [sys.executable, "-m", "omi_cli", "--profile", "日本", "auth", "status"],
+        capture_output=True,
+        env=env,
+        timeout=60,
+    )
+
+    assert result.returncode == 0, result.stderr.decode("cp1252", "replace")
+    output = result.stdout.decode("cp1252")
+    assert "??" in output
+    assert "authenticated" in output and " no" in output
