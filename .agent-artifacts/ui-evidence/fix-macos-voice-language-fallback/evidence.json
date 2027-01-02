@@ -1,0 +1,33 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-desktop-macos-before-nothing-picked.png",
+      "platform": "desktop-macos",
+      "description": "Before: nothing stored, English shown as picked",
+      "captured_by": "agent",
+      "source": "manual"
+    },
+    {
+      "file": "002-desktop-macos-before-portuguese-clicked.png",
+      "platform": "desktop-macos",
+      "description": "Before: Portuguese clicked, English still primary",
+      "captured_by": "agent",
+      "source": "manual"
+    },
+    {
+      "file": "003-desktop-macos-after-nothing-picked.png",
+      "platform": "desktop-macos",
+      "description": "After: nothing stored, nothing shown as picked",
+      "captured_by": "agent",
+      "source": "manual"
+    },
+    {
+      "file": "004-desktop-macos-after-portuguese-clicked.png",
+      "platform": "desktop-macos",
+      "description": "After: Portuguese clicked, Portuguese primary",
+      "captured_by": "agent",
+      "source": "manual"
+    }
+  ]
+}

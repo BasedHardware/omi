@@ -672,7 +672,7 @@ final class SBOnboardingModel: ObservableObject {
   /// Re-fill the editable drafts from already-saved answers so revisiting (via
   /// Back) or resuming a name/language/role step shows the prior value, not an
   /// empty field. Only fills empties — never clobbers in-progress typing.
-  private func rehydrateDrafts() {
+  func rehydrateDrafts() {
     if nameDraft.isEmpty {
       let n = AuthService.shared.givenName.trimmingCharacters(in: .whitespaces)
       if !n.isEmpty { nameDraft = n }
@@ -688,7 +688,7 @@ final class SBOnboardingModel: ObservableObject {
       let saved = UserDefaults.standard.string(forKey: DefaultsKey.onboardingHowDidYouHearSource)
       if let saved, !saved.isEmpty { howHeard = saved }
     }
-    if languageDraft.isEmpty, languageName == nil, let code = AssistantSettings.shared.voiceLanguages.first,
+    if languageDraft.isEmpty, languageName == nil, let code = AssistantSettings.shared.explicitVoiceLanguages.first,
       let match = AssistantSettings.supportedLanguages.first(where: { $0.code == code })
     {
       languageDraft = match.name

@@ -4,6 +4,19 @@ import XCTest
 
 @MainActor
 final class SBOnboardingLanguageCopyTests: XCTestCase {
+  private let voiceLanguagesKey = "voiceAssistantLanguages"
+
+  override func setUp() {
+    super.setUp()
+    // omi-test-quality: shared-defaults -- integration: AssistantSettings is a singleton over standard defaults
+    UserDefaults.standard.removeObject(forKey: voiceLanguagesKey)
+  }
+
+  override func tearDown() {
+    // omi-test-quality: shared-defaults -- integration: AssistantSettings is a singleton over standard defaults
+    UserDefaults.standard.removeObject(forKey: voiceLanguagesKey)
+    super.tearDown()
+  }
 
   func testLanguagePickerCopyExplainsTheSpokenLanguagePreference() {
     XCTAssertEqual(SBOnboardingLanguageCopy.question, "What language should Omi listen and reply in?")
@@ -28,6 +41,27 @@ final class SBOnboardingLanguageCopyTests: XCTestCase {
     model.prefillDetectedLanguage(from: "es")
 
     XCTAssertEqual(model.languageDraft, "English")
+    XCTAssertFalse(model.languageIsDetectedFromMac)
+  }
+
+  func testOnboardingDefaultsToMacLanguage() {
+    let model = SBOnboardingModel(appState: AppState(), chatProvider: ChatProvider(), onComplete: nil)
+
+    model.rehydrateDrafts()
+    model.prefillDetectedLanguage(from: "pt")
+
+    XCTAssertEqual(model.languageDraft, "Portuguese")
+    XCTAssertTrue(model.languageIsDetectedFromMac)
+  }
+
+  func testOnboardingPreservesExplicitLanguage() {
+    AssistantSettings.shared.voiceLanguages = ["fr"]
+    let model = SBOnboardingModel(appState: AppState(), chatProvider: ChatProvider(), onComplete: nil)
+
+    model.rehydrateDrafts()
+    model.prefillDetectedLanguage(from: "pt")
+
+    XCTAssertEqual(model.languageDraft, "French")
     XCTAssertFalse(model.languageIsDetectedFromMac)
   }
 }

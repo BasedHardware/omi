@@ -302,9 +302,8 @@ class AssistantSettings {
   /// Empty storage falls back to [transcriptionLanguage] so existing users keep behavior.
   var voiceLanguages: [String] {
     get {
-      let stored = UserDefaults.standard.stringArray(forKey: voiceLanguagesKey) ?? []
-      let normalized = Self.dedupedNormalizedLanguageCodes(stored)
-      if !normalized.isEmpty { return normalized }
+      let explicit = explicitVoiceLanguages
+      if !explicit.isEmpty { return explicit }
       return [Self.normalizeTranscriptionLanguageCode(transcriptionLanguage)]
     }
     set {
@@ -316,15 +315,31 @@ class AssistantSettings {
     }
   }
 
+  /// Explicitly selected voice languages, primary first.
+  /// Excludes the transcription language fallback.
+  var explicitVoiceLanguages: [String] {
+    Self.dedupedNormalizedLanguageCodes(UserDefaults.standard.stringArray(forKey: voiceLanguagesKey) ?? [])
+  }
+
+  /// Toggles a language, preserving selection order. The last selection can't be removed.
+  func toggleVoiceLanguage(_ code: String) {
+    var languages = explicitVoiceLanguages
+    if let index = languages.firstIndex(of: code) {
+      languages.remove(at: index)
+    } else {
+      languages.append(code)
+    }
+    guard !languages.isEmpty else { return }
+    voiceLanguages = languages
+  }
+
   /// True only when the user has explicitly picked voice languages (onboarding or
   /// Settings). Everything the feature does — system-instruction language pinning,
   /// whisper hints, per-turn language ID — is gated on this, so default-config users
   /// keep exactly today's provider auto-detect behavior (forcing "speaks ONLY English"
   /// on someone who merely never opened the setting would be a regression).
   var hasExplicitVoiceLanguages: Bool {
-    !Self.dedupedNormalizedLanguageCodes(
-      UserDefaults.standard.stringArray(forKey: voiceLanguagesKey) ?? []
-    ).isEmpty
+    !explicitVoiceLanguages.isEmpty
   }
 
   /// Base ISO-639-1 codes of `voiceLanguages` (region stripped: "en-US" → "en"),
