@@ -9,7 +9,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from google.api_core.exceptions import DeadlineExceeded, ServiceUnavailable
 
-from database import _client, conversation_sources, rpc_deadline, transcript_multipart
+from database import _client, conversation_sources, generation_sources, rpc_deadline, transcript_multipart
 from database.conversation_markers import ConversationMarkersUnavailable
 from database.firestore_retry import FIRESTORE_NO_RETRY
 from routers import action_items, memories, users
@@ -35,6 +35,7 @@ class SourceStore(Store):
     def __init__(self):
         super().__init__({'users/owner/deleted_conversations/c000': {}})
         self.batches = []
+        self.transcript_reads = []
         self.failure = 'slow'
 
     def get_all(self, refs, **kwargs):
@@ -42,6 +43,8 @@ class SourceStore(Store):
             return super().get_all(refs, **kwargs)
         fields = kwargs['field_paths']
         self.batches.append([ref.path for ref in refs])
+        if 'transcript_segments' in fields:
+            self.transcript_reads.extend(self.batches[-1])
         assert kwargs['retry'] is FIRESTORE_NO_RETRY
         assert 0 < kwargs['timeout'] <= 2
         remaining = rpc_deadline.remaining()
@@ -82,6 +85,16 @@ def store(monkeypatch):
             )
         if i != 4:  # An explicit absent snapshot still permits the released legacy record.
             db.rows[f'users/owner/conversations/{cid}'] = dict(id=cid, transcript_segments=[])
+        if i >= 5:
+            # Clocked conversations and the current negative sync hint can be
+            # verified from a projection. Keep the legacy rows above unclocked.
+            db.rows[f'users/owner/conversations/{cid}'].update(
+                started_at=at,
+                finished_at=at + timedelta(seconds=1),
+                has_sync_speech=False,
+                sync_content_revision=1,
+                has_sync_speech_revision=1,
+            )
     db.rows['users/owner/conversations/c001']['v3_text_erased'] = AT
     db.rows['users/owner/conversations/c002']['transcript_segments'] = b'broken'
     db.rows['users/owner/conversations/c003']['pre_pairing_quarantined'] = True
@@ -137,6 +150,44 @@ def test_cached_tasks_recheck_live_sources(store, api, monkeypatch):
     response = api.get(TASKS, headers={'If-None-Match': '"stale"'})
     assert response.status_code == 200
     assert [row['id'] for row in response.json()['action_items']] == [f'c{i:03}' for i in range(4, 100)]
+
+
+def test_recap_page_retries_only_affected_sources_before_refilling(store, api, monkeypatch):
+    # The first 30 recaps name 330 IDs. With only one lock, recheck that ID
+    # and the replacement recap, even after an incomplete first source read.
+    del store.rows['users/owner/deleted_conversations/c000']
+    store.rows['users/owner/conversations/c000']['is_locked'] = True
+    store.rows['users/owner/conversations/c001'].pop('v3_text_erased')
+    store.rows['users/owner/conversations/c002']['transcript_segments'] = []
+    store.rows['users/owner/conversations/c003'].pop('pre_pairing_quarantined')
+    store.failure = 'once'
+    probe = Mock(return_value={'c000'})
+    monkeypatch.setattr(generation_sources, 'sparse_sources', probe)
+    budget = ListReadBudget.for_request(None, route='daily_summaries', max_documents=64)
+    monkeypatch.setattr(ListReadBudget, 'for_request', lambda *args, **kwargs: budget)
+    response = api.get(SUMMARIES)
+    assert response.status_code == 200
+    assert [s['id'] for s in response.json()['summaries']] == [f'c{i:03}' for i in range(1, 31)]
+    probe.assert_called_once()
+    assert store.batches[:2] == [['users/owner/conversations/c000']] * 2
+    assert list(map(len, store.batches)) == [1, 1, 11]
+
+
+@pytest.mark.parametrize('overflow', [False, True])
+def test_recap_marker_window_must_be_complete(store, api, overflow):
+    # A saturated probe can miss the actual deletion and must fall through to ID queries.
+    if overflow:
+        store.rows = {**{f'users/owner/deleted_conversations/old{i}': {} for i in range(11)}, **store.rows}
+    response = api.get(SUMMARIES)
+    assert response.status_code == 200
+    assert [row['id'] for row in response.json()['summaries']] == [f'c{i:03}' for i in range(4, 34)]
+    marker_reads = [limit for path, _, limit, _ in store.windows if path.endswith('/deleted_conversations')]
+    assert marker_reads[:2] == [1, 11]
+    assert sorted(store.transcript_reads) == [f'users/owner/conversations/c{i:03}' for i in (1, 2, 3)]
+    if overflow:
+        assert len(marker_reads) >= 2 + 11  # All 11 groups of 30 IDs must be checked.
+    else:
+        assert marker_reads == [1, 11, 1, 2]  # One probe and one complete window per page and refill.
 
 
 @pytest.mark.parametrize('path', [IDS, TASKS, SUMMARIES, MEMORIES + '8'])

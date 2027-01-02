@@ -47,7 +47,8 @@ def main():
         '--max-num-batched-tokens',
         '8192',
         '--gpu-memory-utilization',
-        '0.56',
+        # KV cache peaked at 0.6% over 10h prod; 0.48 reclaims ~1.85 GiB VRAM while keeping >3 GiB KV headroom.
+        '0.48',
         '--kernel-config',
         '{"ir_op_priority":{"rms_norm":["vllm_c","native"],"fused_add_rms_norm":["vllm_c","native"]}}',
         '--compilation-config',

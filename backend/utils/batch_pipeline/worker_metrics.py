@@ -43,7 +43,7 @@ def maintenance_reads(leaf: str):
 ADMISSION = Counter('omi_batch_pipeline_admission_receipts_total', 'Client admission receipts', ['outcome'])
 STRICT_VAD = Counter('omi_batch_pipeline_strict_vad_shadow_total', 'CPU-only strict VAD comparison', ['outcome'])
 STRICT_CPU = Histogram('omi_batch_pipeline_strict_vad_shadow_cpu_seconds', 'Thread CPU consumed by strict VAD shadow')
-# Reliability experiment commit_wake, worker end. Compare ``sent`` here with ``received`` on the serving
+# Commit wake, worker end. Compare ``sent`` here with ``received`` on the serving
 # backend (omi_batch_pipeline_commit_wake_total): the difference is wakes lost between the two.
 COMMIT_WAKE_OUTCOMES = ('queued', 'coalesced', 'sent', 'send_failed', 'dropped_full')
 COMMIT_WAKE = Counter(

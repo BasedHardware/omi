@@ -34,7 +34,7 @@ from google.cloud import firestore
 from database.enrichment_outbox_schema import summary_receipt_fields
 from database.outbox import Claim, EnqueueResult, Outbox, OutboxKind, Outcome, SweepCounts
 from config.record_latency import record_notes_eager_enabled
-from config.summary_guarantee import FIRST_WEEK_FORCED_POLICY_FIELD, first_week_enabled
+from config.summary_guarantee import first_week_enabled
 from database import record_notes_hold
 from database import users as users_db
 from models.finalization_owner import CUSTODY_FIELD, ENGINE_FIELD
@@ -236,7 +236,6 @@ def _ordinary_go_hold(row: Mapping[str, Any]) -> bool:
         row.get('sync_hold')
         and not row.get('effects_only')
         and not row.get('summary_repair')
-        and not row.get(FIRST_WEEK_FORCED_POLICY_FIELD)
         and not row.get('record_notes_producers')
     )
 

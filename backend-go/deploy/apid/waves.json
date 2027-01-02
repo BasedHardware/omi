@@ -17,7 +17,6 @@
       "byHand": ["Verify matching prod batch namespace, Firestore database and Redis UID bucket, the stage index and other Python activity recording routes for replay clients."]
     },
     "developer-cards": {
-      "blocked": "Firestore read budget needs owner acceptance or a safety-preserving fix. The page snapshot costs one extra deletion read, and a cold credential stamp costs one more.",
       "why": "Use the same single account plane, no daily caps, and presentation-gated cards without the legacy external list response cache.",
       "routes": ["GET /v1/dev/user/conversations"],
       "backendEnv": {
@@ -28,7 +27,7 @@
         "emptyOrUnset": ["CORS_ALLOWED_ORIGINS"],
         "sameAsApid": ["HOME_TRANSCRIPTION_PRESENTATION_GATE"]
       },
-      "byHand": ["Confirm the credential and deletion Redis plane, identical dev:conversation_reads_total and dev:conversations_read boosts, no dynamic daily caps, no released memory projection cache, and the 500-document card scan cap before shifting traffic."]
+      "byHand": ["Confirm the credential and deletion Redis plane, identical dev:conversation_reads_total and dev:conversations_read boosts, no dynamic daily caps, no released memory projection cache, and the 500-document card scan cap before shifting traffic.", "Deletion checks: APID_DELETION_MARKER_CACHE is not off (off costs up to two marker reads more than Python). The checks before the credential stamp and after the page are the gate's (deletionmarkercache.Request): they read Firestore if Redis shows a marker writer or cannot answer, and otherwise reuse an answer at most 30 s old, which is Python's deletion_marker_cache contract. Only Python writes markers; one written while Redis cannot record its writer fence can go unseen for up to those 30 s."]
     },
     "mcp-hosted": {
       "why": "The native waiter assumes single-plane API key reads without cutover or daily caps. The 30s apid backend timeout excludes explicit wait_seconds, including 50s.",

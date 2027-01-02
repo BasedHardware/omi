@@ -202,7 +202,7 @@ def entries():
             base={'uid': SHAPE_UID, 'token': 'shape-token'},
             neutrals={
                 'lease_row': (
-                    None,
+                    {},
                     'the lease document the claim read; skips a fenced point-read transaction, no query',
                 ),
             },

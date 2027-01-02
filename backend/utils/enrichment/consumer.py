@@ -262,20 +262,6 @@ class EnrichmentConsumer:
         row: dict[str, Any] = {**claim.payload, 'uid': claim.owner_id, 'document_id': claim.row_id}
         uid, conversation_id, language = claim.owner_id, row['conversation_id'], row['language']
 
-        from config.summary_guarantee import FIRST_WEEK_FORCED_POLICY_FIELD, FIRST_WEEK_FORCED_POLICY_ID
-
-        first_week_forced = row.get(FIRST_WEEK_FORCED_POLICY_FIELD) == FIRST_WEEK_FORCED_POLICY_ID
-        if first_week_forced:
-            from config.summary_guarantee import first_week_forced_close_enabled
-
-            if not first_week_forced_close_enabled():
-                return Result(
-                    Outcome.DEFERRED,
-                    ConsumerReason.NOT_DUE,
-                    available_at=now + LIVE_DEFER_SECONDS,
-                    defer_cause='first_week_forced_close_disabled',
-                )
-
         if row.get('effects_only'):
             from utils.conversations.lazy_enrichment import enrich_settled
 
@@ -305,7 +291,7 @@ class EnrichmentConsumer:
             return Result(Outcome.DONE, ConsumerReason.PROCESSED)
 
         # Only a claim transaction that committed a prepaid charge sets this (database.outbox_firestore).
-        held_grant = None if first_week_forced else getattr(claim, 'held_summary', None)
+        held_grant = getattr(claim, 'held_summary', None)
         summary_policy = rows.summary_policy_for(row)
         context: dict[str, Any] | None = (
             {'owner': claim.lease_token, 'lease_until': claim.lease_until}
@@ -323,7 +309,7 @@ class EnrichmentConsumer:
             if row.get('deferred_reason') == 'open_live_target':
                 context['deferred_since'] = row.get('deferred_since')
             held_source = getattr(claim, 'held_source', None)
-            if self._process is None and held_source is not None and not first_week_forced:
+            if self._process is None and held_source is not None:
                 context['held_source_snapshot'] = held_source
         summary_seen = superseded = empty_blocked = False
         retry_revision = None
@@ -339,12 +325,7 @@ class EnrichmentConsumer:
             with _beating(heartbeat, self.heartbeat_seconds, context) as lost:
                 abort_token = early_abort.ACTIVE.set(True)
                 try:
-                    if first_week_forced:
-                        from utils import funded_processing
-
-                        with funded_processing.backlog_consent(uid, funded_processing.period_id()):
-                            output = self._callback()(uid, conversation_id, language, first_week_forced=True)
-                    elif held_grant is not None:
+                    if held_grant is not None:
                         output = self._held_summary(uid, conversation_id, language)
                     else:
                         output = self._callback()(uid, conversation_id, language)

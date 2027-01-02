@@ -1015,9 +1015,6 @@ overlay:
           # app server writes paid_since and creates conversations, so it serves the
           # guarantee as well. Rollback: set false.
           FIRST_WEEK_SUMMARY_GUARANTEE_ENABLED: {value: 'true', category: ops_kill}
-          FIRST_WEEK_FORCED_CLOSE_ENABLED: {value: 'false', category: ops_kill}
-          FIRST_WEEK_CLOSE_RESERVE_HOURS: {value: '24', category: config}
-          FIRST_WEEK_REPAIR_ADMISSION_LIMIT: {value: '4', category: config}
           ENRICHMENT_TASKS_HANDLER_URL: {value: 'https://backend-integration-hhibjajaja-uc.a.run.app/v2/enrichment/run', category: reliability}
           ENRICHMENT_TASKS_OIDC_AUDIENCE: {value: 'https://backend-integration-hhibjajaja-uc.a.run.app/v2/enrichment/run', category: service_auth}
 
@@ -1630,9 +1627,6 @@ overlay:
           ENRICHMENT_FIRST_WEEK_TASKS_QUEUE: {value: enrichment-first-week, category: reliability}
           FIRST_WEEK_SUMMARY_DEADLINE_HOURS: {value: '168', category: config}
           FIRST_WEEK_SUMMARY_GUARANTEE_ENABLED: {value: 'true', category: ops_kill}
-          FIRST_WEEK_FORCED_CLOSE_ENABLED: {value: 'false', category: ops_kill}
-          FIRST_WEEK_CLOSE_RESERVE_HOURS: {value: '24', category: config}
-          FIRST_WEEK_REPAIR_ADMISSION_LIMIT: {value: '4', category: config}
           ENRICHMENT_TASKS_HANDLER_URL: {value: 'https://backend-integration-hhibjajaja-uc.a.run.app/v2/enrichment/run', category: reliability}
           ENRICHMENT_TASKS_OIDC_AUDIENCE: {value: 'https://backend-integration-hhibjajaja-uc.a.run.app/v2/enrichment/run', category: service_auth}
           # Plan C8: provider-STT wakes (BYOK and non-Parakeet units) on the provider-stt queue, served by
@@ -2213,9 +2207,6 @@ overlay:
           ENRICHMENT_FIRST_WEEK_TASKS_QUEUE: {value: enrichment-first-week, category: reliability}
           FIRST_WEEK_SUMMARY_DEADLINE_HOURS: {value: '168', category: config}
           FIRST_WEEK_SUMMARY_GUARANTEE_ENABLED: {value: 'false', category: ops_kill}
-          FIRST_WEEK_FORCED_CLOSE_ENABLED: {value: 'false', category: ops_kill}
-          FIRST_WEEK_CLOSE_RESERVE_HOURS: {value: '24', category: config}
-          FIRST_WEEK_REPAIR_ADMISSION_LIMIT: {value: '4', category: config}
           ENRICHMENT_TASKS_HANDLER_URL: {value: 'https://backend-integration-hhibjajaja-uc.a.run.app/v2/enrichment/run', category: reliability}
           ENRICHMENT_TASKS_OIDC_AUDIENCE: {value: 'https://backend-integration-hhibjajaja-uc.a.run.app/v2/enrichment/run', category: service_auth}
 
@@ -2771,9 +2762,6 @@ overlay:
           ENRICHMENT_FIRST_WEEK_TASKS_QUEUE: {value: enrichment-first-week, category: reliability}
           FIRST_WEEK_SUMMARY_DEADLINE_HOURS: {value: '168', category: config}
           FIRST_WEEK_SUMMARY_GUARANTEE_ENABLED: {value: 'true', category: ops_kill}
-          FIRST_WEEK_FORCED_CLOSE_ENABLED: {value: 'false', category: ops_kill}
-          FIRST_WEEK_CLOSE_RESERVE_HOURS: {value: '24', category: config}
-          FIRST_WEEK_REPAIR_ADMISSION_LIMIT: {value: '4', category: config}
           ENRICHMENT_TASKS_HANDLER_URL: {value: 'https://backend-integration-hhibjajaja-uc.a.run.app/v2/enrichment/run', category: reliability}
           ENRICHMENT_TASKS_OIDC_AUDIENCE: {value: 'https://backend-integration-hhibjajaja-uc.a.run.app/v2/enrichment/run', category: service_auth}
           # Plan C8: provider-STT wakes (BYOK and non-Parakeet units) on the provider-stt queue, served by
@@ -2820,9 +2808,7 @@ overlay:
           BATCH_PIPELINE_RECOVERY_DISPATCH_BATCH_SIZE:
             value: '64'
             category: reliability
-          # Window pass for lately refused units, beside the sweep. It acts only on owners the
-          # recovery_fresh_dispatch rule admits, so with no rule it reads and hands over nothing.
-          # Short on purpose while the rule is partial. Rollback: delete this entry.
+          # Window pass for lately refused units, beside the sweep. Rollback: delete this entry.
           BATCH_PIPELINE_RECOVERY_FRESH_WINDOW_SECONDS:
             value: '900'
             category: reliability

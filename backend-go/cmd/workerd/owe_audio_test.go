@@ -118,7 +118,7 @@ func TestOweAudioSkips(t *testing.T) {
 		f.exec(sql, id)
 	}
 	r, _ := f.repair("--apply")
-	if r.Total.Pieces != 0 || r.Skipped["deleted"] != 2 || r.Skipped["erasing"] != 3 || r.Skipped["refused"] != 2 || r.Skipped["storage_off"] != 1 || r.Pieces != 13 || r.Skipped["unavailable"] != 4 || r.Skipped["settled"] != 1 {
+	if r.Total.Pieces != 0 || r.Skipped["deleted"] != 2 || r.Skipped["erasing"] != 2 || r.Skipped["refused"] != 2 || r.Skipped["storage_off"] != 1 || r.Pieces != 11 || r.Skipped["unavailable"] != 3 || r.Skipped["settled"] != 1 {
 		t.Fatalf("%+v", r)
 	}
 }

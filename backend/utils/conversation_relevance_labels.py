@@ -22,7 +22,6 @@ DECISION_TRIGGERS = TERMINAL_PATHS | frozenset(
         'sync_update',
         'first_open',
         'backlog_choice',
-        'first_week_forced_close',
         'user_reprocess',
         'merge',
         'smart_merge',

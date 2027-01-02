@@ -107,7 +107,6 @@ from config.record_wal_duplicate import (
     holds_original,
 )
 from config.refactor_modes import pipeline_ledger_enabled
-from config.reliability_experiments import TOMBSTONE_CHECK_WRITTEN_ROWS_FLAG_KEY, enabled as experiment
 from config.conversations_v3 import (
     bounded_pending_enabled,
     boundary_seconds,
@@ -1244,11 +1243,11 @@ class PendingPage:
         return self.snapshots[:count] if self.complete or len(self.snapshots) >= count else None
 
 
-def clear_terminal_pending(uid, token, *, lease_row=None, firestore_client=None):
-    """Clear terminal markers and return the page limit to use for the remaining backlog.
+def clear_terminal_pending(uid, token, *, lease_row, firestore_client=None):
+    """Clear terminal markers and return ``(page limit, PendingPage)``: the limit to use for the remaining
+    backlog and the pending page this scan read.
 
-    ``lease_row`` (experiment lean_builder_pass) is the lease document the pass's own claim just wrote. With
-    it the answer is ``(page limit, PendingPage)``, the pending page this scan read. And with no terminal
+    ``lease_row`` is the lease document the pass's own claim just wrote. With no terminal
     marker on that page there is nothing to clear, so the fenced transaction (a read of the lease and of the
     deletion marker) is not run: the limit comes from ``lease_row``, and the projection commit still checks
     the lease and the deletion marker in its own transaction before it writes."""
@@ -1259,7 +1258,7 @@ def clear_terminal_pending(uid, token, *, lease_row=None, firestore_client=None)
     page = list(_oldest_pending(coll, TERMINAL_PENDING_SCAN_LIMIT).stream())
     candidates = {doc.id: doc.update_time for doc in page if _is_discarded_or_deleted(doc.to_dict() or {})}
     complete = len(page) < TERMINAL_PENDING_SCAN_LIMIT
-    if lease_row is not None and not candidates:
+    if not candidates:
         remembered = lease_row.get('v3_bounded_pending_limit')
         return (remembered if remembered in (1, 8) and len(page) >= remembered else None), PendingPage(page, complete)
     cleared: set[str] = set()
@@ -1300,8 +1299,6 @@ def clear_terminal_pending(uid, token, *, lease_row=None, firestore_client=None)
         return remembered if remembered in (1, 8) and len(page) - len(matching) >= remembered else None
 
     remembered = run_preloaded_transaction_with_contention_retry(client, clear)
-    if lease_row is None:
-        return remembered
     return remembered, PendingPage([doc for doc in page if doc.id not in cleared], complete)
 
 
@@ -1632,7 +1629,7 @@ def load(
 ):
     """Load the pass's recording rows, the conversations they feed and the stored outlines.
 
-    ``lease_state``, ``pending_page`` and ``batch_gets`` are experiment lean_builder_pass: the builder lease
+    ``lease_state``, ``pending_page`` and ``batch_gets`` come from the live builder pass: the builder lease
     document and the pending page this pass already read are used instead of reading them again, and the
     source rows of a closure round are fetched in one batched read instead of one read each. All three
     change how the same documents are fetched, never which."""
@@ -2785,7 +2782,6 @@ def commit_projection(
     batch_reads = os.getenv('CONVERSATIONS_V3_BATCH_COMMIT_READS', 'on').strip().lower() != 'off'
     settle_enabled = terminal_settled.serving(uid)
     skip_unchanged = skip_unchanged_writes_enabled()
-    written_only = key == 'builder' and experiment(TOMBSTONE_CHECK_WRITTEN_ROWS_FLAG_KEY, uid)
     photo_marker = new_row_photo_marker_enabled()
     written_rows, skipped_rows = set(), set()
     stopped = set()  # Only committed batches. The final transaction verifies their targets again.
@@ -2978,8 +2974,8 @@ def commit_projection(
             conflict = Conflict('source_changed')
             conflict.deleted_sources = deleted_sources
             raise conflict
-        if not written_only:
-            refuse_deleted([*(row['id'] for row in batch_rows), *patched, *deleting])
+        # Check every planned row before deciding which unchanged writes to skip.
+        refuse_deleted([*(row['id'] for row in batch_rows), *patched, *deleting])
         removed_parts = []
         if deleting:
             part_writes = sum(
@@ -3057,19 +3053,6 @@ def commit_projection(
                 and write_equality.or_write(write_equality.same_conversation, uid, observed[row['id']], row)
             )
 
-        # Experiment tombstone_check_written_rows: a planned row that is left unwritten (it equals what is
-        # stored) is not looked up among the tombstones. Decided once here, with every read still ahead of
-        # every write, and the loop below writes exactly the rows this decision did not skip.
-        unchanged = {}
-        if written_only:
-            parts = set()
-            for raw, prepared_row in zip(batch_rows, batch_prepared):
-                if not raw.get('deleted'):
-                    row, candidate = staged_row(prepared_row)
-                    unchanged[row['id']] = stored_already(row)
-                    if candidate is not None:
-                        parts.add(row['id'])  # its transcript parts are written even when the row is not
-            refuse_deleted([*(cid for cid, same in unchanged.items() if not same or cid in parts), *patched, *deleting])
         staged['omitted'] = omitted
         excluded = stopped | omitted
         live = [dict(row) for row in rows if row['id'] not in excluded] if excluded else rows
@@ -3089,7 +3072,6 @@ def commit_projection(
                     prepared_row = prepare(raw)
                     if transcript_multipart.STAGED_FIELD not in prepared_row:
                         filter_processing_write(tx, user, prepared_row)
-                    unchanged.pop(cid, None)
                 reprepared.append(prepared_row)
             batch_prepared = reprepared
         staged['visibility'] = {row['id']: row.get('home_hidden') for row in live if row['id'] in visibility_changed}
@@ -3148,7 +3130,7 @@ def commit_projection(
                     # A digest names immutable encoded bytes. Repeating the same
                     # write can safely reuse a part from an earlier revision.
                     tx.set(parts_ref.document(part_id), {'blob': payload})
-            if unchanged[cid] if cid in unchanged else stored_already(row):
+            if stored_already(row):
                 skipped_ids.add(cid)
                 continue
             # Every staged row, after its stamps and lineage, within Firestore's hard limits before it is sent.
