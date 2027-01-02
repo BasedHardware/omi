@@ -112,6 +112,51 @@ void main() {
         fileNum: fileNum,
       )..deviceDownloadFraction = deviceDownloadFraction;
 
+  test('overlapping recordings from two pendants use separate upload jobs', () {
+    final a = makeWal(device: 'a');
+    final b = makeWal(device: 'b');
+    final next = makeWal(device: 'a', timerStart: a.timerStart + 60);
+    expect(nextSyncUploadBatch([a, b, next], a.timerStart + 86400), [a, next]);
+  });
+
+  test('drain batches and sweeps holds only for the same pendant without recording IDs', () {
+    final a = makeWal(device: 'a');
+    final b = makeWal(device: 'b');
+    final next = makeWal(device: 'a', timerStart: a.timerStart + 60);
+    final now = a.timerStart + 86400;
+    final drain = SyncUploadDrain();
+    addTearDown(drain.dispose);
+    drain.refresh(WalIndexInventory().track([a, b, next]), now, (_) => SyncUploadDrain.ready, fullScan: true);
+
+    expect(drain.batch(a, now, drain.admitted, (_) => true, null), [a, next]);
+    expect(drain.excludeHeld([a], (_) => SyncUploadDrain.untilChanged), isTrue);
+    expect(drain.admitted(a), isFalse);
+    expect(drain.admitted(next), isFalse);
+    expect(drain.admitted(b), isTrue);
+  });
+
+  for (final (seconds, limit) in [(55, 5), (14, 20)]) {
+    test('mobile batch file tokens share one bounded request of $limit files', () {
+      final files = [
+        for (var i = 0; i <= limit; i++)
+          makeWal(
+            timerStart: 1790000000 + i * seconds,
+            seconds: seconds,
+            device: 'omimobilebatch$i',
+            filePath: 'audio_omimobilebatch${i}_opus_16000_1_fs160_${1790000000 + i * seconds}.bin',
+            recordingSessionId: 'session',
+          ),
+      ];
+      final now = files.last.timerStart + 86400;
+      final drain = SyncUploadDrain();
+      addTearDown(drain.dispose);
+      drain.refresh(WalIndexInventory().track(files), now, (_) => SyncUploadDrain.ready, fullScan: true);
+
+      expect(nextSyncUploadBatch(files, now), files.take(limit));
+      expect(drain.batch(files.first, now, drain.admitted, (_) => true, null), files.take(limit));
+    });
+  }
+
   group('walUploadFileName and zero-alloc upload predicates parity', () {
     String refUploadFileName(Wal wal) {
       final fp = wal.filePath;
