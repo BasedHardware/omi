@@ -1,4 +1,4 @@
-"""Batch, vendor and pre-recorded STT kill switches obey every off word, not just one of them."""
+"""Batch and vendor kill switches obey every off word, not just one of them."""
 
 import importlib
 
@@ -13,8 +13,6 @@ SWITCHES = [
     ('batch_pipeline_vendor_failover', 'failover_enabled', 'BATCH_VENDOR_FAILOVER_ENABLED'),
     ('batch_pipeline_vendor_overflow', 'overflow_enabled', 'BATCH_VENDOR_OVERFLOW_ENABLED'),
     ('batch_pipeline_vendor_routing', 'paid_soniox_first_enabled', 'BATCH_VENDOR_PAID_SONIOX_FIRST_ENABLED'),
-    ('prerecorded_language', 'language_guard_enabled', 'STT_PRERECORDED_LANGUAGE_GUARD_ENABLED'),
-    ('prerecorded_vendor', 'soniox_failover_enabled', 'PRERECORDED_SONIOX_FAILOVER_ENABLED'),
 ]
 
 

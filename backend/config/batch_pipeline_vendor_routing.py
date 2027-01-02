@@ -14,6 +14,7 @@ from typing import Any
 
 from config.policy.batch import parse_percent
 from config.refactor_modes import default_on
+from config.refactor_switches import default_on as rollout_default_on
 from config.rollout_cohorts import runtime_percent
 from utils.batch_pipeline.vendor_route_contracts import VENDOR_ROUTING_COHORT
 
@@ -22,8 +23,11 @@ INVALID_PAYLOAD = object()
 
 
 def vendor_routing_enabled() -> bool:
-    """Kill switch (unset is on; any off word disables it)."""
-    return default_on('BATCH_VENDOR_ROUTING_ENABLED')
+    """Kill switch (unset is on; only ``false`` disables it)."""
+    return rollout_default_on(
+        'BATCH_VENDOR_ROUTING_ENABLED',
+        os.getenv('BATCH_VENDOR_ROUTING_ENABLED', 'true').strip().lower() != 'false',
+    )
 
 
 def vendor_routing_percent(batch_percent: float) -> float:

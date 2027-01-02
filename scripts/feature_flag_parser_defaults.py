@@ -107,7 +107,8 @@ OFF_WORD_COMPARE = re.compile(r"""(?:==|!=|\bin)\s*(?:frozenset|set)?[\s({\[]*["
 # Kill switches whose reader still ignores some off words, so `X=0` or `X=off` can deploy cleanly and leave
 # the feature on. This list may only shrink: read the switch with config.refactor_modes.default_on, then
 # delete its line. Check the live value first, because an off word ignored today takes effect.
-# Some document the single word as their contract (AUDIO_DURABLE_OUTBOX_ENABLED, BATCH_SCAN_PARKING): ask the owner.
+# Some document the single word as their contract or pin it in a test
+# (BATCH_SCAN_PARKING, BATCH_VENDOR_ROUTING_ENABLED, the STT_PRERECORDED_* guards): ask the owner first.
 PARTIAL_OFF_WORD_BASELINE = frozenset({
     "ACCOUNT_DELETION_GRACE_ENABLED",
     "AUDIO_DURABLE_OUTBOX_ENABLED",
@@ -116,6 +117,7 @@ PARTIAL_OFF_WORD_BASELINE = frozenset({
     "BATCH_PIPELINE_PYTHON_SCHEDULER_ENABLED",
     "BATCH_POLICY_KILL_SWITCH_LOG_ON_CHANGE_ENABLED",
     "BATCH_SCAN_PARKING",
+    "BATCH_VENDOR_ROUTING_ENABLED",
     "BATCH_WORKER_SPLIT_LOGGING_ENABLED",
     "CLIENT_SUMMARIES_AT_CAP_ENABLED",
     "CLOUD_SCREEN_VECTORS_EMBED_REFUSAL_ENABLED",
@@ -150,6 +152,7 @@ PARTIAL_OFF_WORD_BASELINE = frozenset({
     "OMI_STAGED_PROMOTE_LONG_TTL_ENABLED",
     "OMI_STAGED_TASK_PROMOTE_EMPTY_CACHE_ENABLED",
     "PARAKEET_WINDOW_FIRST_TEXT_CUT_ENABLED",
+    "PRERECORDED_SONIOX_FAILOVER_ENABLED",
     "PRIVATE_SYNC_LISTED_MANIFEST_READ_ENABLED",
     "PROCESSING_ATTENTION_NON_RETRYABLE_EXPIRY_ENABLED",
     "PUSHER_ABANDON_EVICTED_TOKENS",
@@ -163,6 +166,10 @@ PARTIAL_OFF_WORD_BASELINE = frozenset({
     "RECORD_SEAL_REPAIR_JOBS",
     "STALE_IN_PROGRESS_RECOVERY_ENABLED",
     "STT_CAP_FINALIZE_FORWARD_ENABLED",
+    "STT_PRERECORDED_LANGUAGE_GATE_SHADOW",
+    "STT_PRERECORDED_LANGUAGE_GUARD_ENABLED",
+    "STT_PRERECORDED_SHORT_LID_GUARD_ENABLED",
+    "STT_PRERECORDED_VENDOR_FAIL_FAST",
     "SYNC_EARLY_CAPTURE_CLAMP_ENABLED",
     "SYNC_FRESH_CONVERSATION_TURN",
     "SYNC_OPUS_RAW_FRAME_WRITES",

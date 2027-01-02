@@ -55,7 +55,7 @@ observed false permissions without changing declared languages or the longer
 probe threshold. Probe duration comes from actual PCM frames, never the
 provider's duration metadata. The worker applies the same floor to admitted
 audio-LID evidence using its validated unit duration, including after rollback.
-`STT_PRERECORDED_SHORT_LID_GUARD_ENABLED` defaults on; only an off word (`false`, `0`, `no`, `off`) restores the
+`STT_PRERECORDED_SHORT_LID_GUARD_ENABLED` defaults on; only `false` restores the
 prior 0.8 floor on the runtime where it is applied. CPU selection and worker
 custody read it independently, so a CPU-only override does not disable the
 worker floor. The original language guard and unsupported-language barrier
