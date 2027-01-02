@@ -65,7 +65,7 @@ OPENAI_URL = "wss://api.openai.com/v1/realtime?model={model}"
 # Same idle bound as the pusher socket: no client frame for this long ends the session.
 WS_RECEIVE_TIMEOUT = 300.0  # seconds
 MANAGED_REALTIME_MODELS = {
-    "openai": frozenset({DEFAULT_REALTIME_MODELS["openai"]}),
+    "openai": frozenset({DEFAULT_REALTIME_MODELS["openai"], "gpt-realtime-2"}),
     "gemini": frozenset({DEFAULT_REALTIME_MODELS["gemini"], "gemini-2.5-flash-native-audio-preview-12-2025"}),
 }
 # Decision 8 (2026-08-29): a push-to-talk turn is one chat question on every

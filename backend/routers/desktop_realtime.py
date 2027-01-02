@@ -28,7 +28,7 @@ _OPENAI_CLIENT_SECRETS_URL = "https://api.openai.com/v1/realtime/client_secrets"
 # not the $1k/day Flash text bill. See backend/docs/vertex-pt-flash.md.
 _GEMINI_AUTH_TOKENS_URL = "https://generativelanguage.googleapis.com/v1alpha/auth_tokens"
 # The model a client that takes its name from this response is given.
-_OPENAI_REALTIME_MODEL = "gpt-realtime-2"
+_OPENAI_REALTIME_MODEL = "gpt-realtime-2.1"
 # The model apps released before the response named one have built in. OpenAI
 # binds a client secret to a model, so theirs must keep matching what they dial.
 _OPENAI_BUILT_IN_MODEL = "gpt-realtime-2"

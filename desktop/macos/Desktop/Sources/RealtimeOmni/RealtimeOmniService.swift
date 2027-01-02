@@ -3,7 +3,7 @@ import Foundation
 // MARK: - Realtime Omni Service
 //
 // One WebSocket client that talks to either Gemini 3.1 Flash Live or
-// OpenAI gpt-realtime-2 and exposes two capabilities the floating bar needs:
+// OpenAI gpt-realtime-2.1 and exposes two capabilities the floating bar needs:
 //
 //   • STT  — stream mic PCM in, receive the user's transcript out.
 //   • TTS  — send assistant text in, receive spoken PCM audio out.
@@ -263,10 +263,12 @@ final class RealtimeOmniService: NSObject, @unchecked Sendable {
     let wsBase = base.hasSuffix("/") ? String(base.dropLast()) : base
     let providerParam = provider == .gptRealtime2 ? "openai" : "gemini"
     guard var comps = URLComponents(string: "\(wsBase)/v1/omni/relay") else { return nil }
-    comps.queryItems = [
-      URLQueryItem(name: "provider", value: providerParam),
-      URLQueryItem(name: "model", value: model),
-    ]
+    comps.queryItems = [URLQueryItem(name: "provider", value: providerParam)]
+    // OpenAI takes its model from the URL alone, so leave it out and let the relay pick the one
+    // it currently serves. Gemini also names it in the setup frame, and the two must match.
+    if provider != .gptRealtime2 {
+      comps.queryItems?.append(URLQueryItem(name: "model", value: model))
+    }
     guard let url = comps.url else { return nil }
     var r = URLRequest(url: url)
     r.setValue(authHeader, forHTTPHeaderField: "Authorization")

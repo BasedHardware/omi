@@ -189,6 +189,7 @@ func TestSessionAndQuota(t *testing.T) {
 	if m["token"] != nil || m["model"] != "gpt-realtime-2" {
 		t.Fatal(m)
 	}
+	a.check(t, session, `{"provider":"openai","server_model":true}`, 200, `"model":"gpt-realtime-2.1"`)
 	a.check(t, session, `{"provider":"gemini"}`, 200, `"model":"gemini-3.1-flash-live-preview"`)
 	if a.stub.mint.Uses != 1 || a.stub.mint.StartBy != "2026-12-12T10:02:00Z" || a.stub.mint.Expires != "2026-12-12T10:30:00Z" {
 		t.Fatal(a.stub.mint)

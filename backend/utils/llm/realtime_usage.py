@@ -91,7 +91,8 @@ class RealtimeRates:
 
 # Sources, read 2026-09-01 (USD per 1M tokens):
 #   OpenAI  developers.openai.com/api/docs/models/gpt-realtime-2 — text $4 / $0.4 cached / $24 out;
-#           audio $32 / $0.4 cached / $64 out; image $5 / $0.5 cached.
+#           audio $32 / $0.4 cached / $64 out; image $5 / $0.5 cached. gpt-realtime-2.1 lists the
+#           same prices (read 2027-01-02), so both share one card.
 #   Gemini  ai.google.dev/gemini-api/docs/pricing (Live API, paid tier) —
 #           gemini-3.1-flash-live-preview: text $0.75, audio $3.00, image/video $1.00, out text $4.50, out audio $12.00;
 #           gemini-2.5-flash-native-audio-preview-12-2025: text $0.50, audio/video $3.00, out text $2.00, out audio $12.00.
@@ -131,13 +132,14 @@ _GEMINI_25_NATIVE_AUDIO = RealtimeRates(
 )
 REALTIME_RATE_CARDS: dict[tuple[str, str], RealtimeRates] = {
     (OPENAI_REALTIME_PROVIDER, 'gpt-realtime-2'): _OPENAI_GPT_REALTIME_2,
+    (OPENAI_REALTIME_PROVIDER, 'gpt-realtime-2.1'): _OPENAI_GPT_REALTIME_2,
     (GEMINI_LIVE_PROVIDER, 'gemini-3.1-flash-live-preview'): _GEMINI_31_FLASH_LIVE,
     (GEMINI_LIVE_PROVIDER, 'gemini-2.5-flash-native-audio-preview-12-2025'): _GEMINI_25_NATIVE_AUDIO,
 }
 # The model each realtime surface serves when the caller names none
 # (`routers/desktop_realtime.py` _OPENAI_REALTIME_MODEL / _GEMINI_LIVE_MODEL).
 DEFAULT_REALTIME_MODELS: dict[str, str] = {
-    OPENAI_REALTIME_PROVIDER: 'gpt-realtime-2',
+    OPENAI_REALTIME_PROVIDER: 'gpt-realtime-2.1',
     GEMINI_LIVE_PROVIDER: 'gemini-3.1-flash-live-preview',
 }
 REALTIME_COST_BASIS = 'realtime_modality_rates_cached_subset_discounted'

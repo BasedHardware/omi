@@ -16,7 +16,7 @@ import (
 
 const (
 	// openAIRealtimeModel is given to clients that take the model name from the response.
-	openAIRealtimeModel = "gpt-realtime-2"
+	openAIRealtimeModel = "gpt-realtime-2.1"
 	// openAIBuiltInModel is compiled into apps released before the response named a model.
 	// OpenAI binds a client secret to a model, so theirs must keep matching what they dial.
 	openAIBuiltInModel = "gpt-realtime-2"

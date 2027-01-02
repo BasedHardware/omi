@@ -306,7 +306,7 @@ def test_response_names_the_model_the_secret_was_minted_for(mint_over_http):
     built_in = post({"provider": "openai"}).json()["model"]
 
     assert minted == [named, built_in]
-    assert named == desktop_realtime._OPENAI_REALTIME_MODEL
+    assert named == "gpt-realtime-2.1"
     # Released apps dial this name whatever the response says.
     assert built_in == "gpt-realtime-2"
     assert post({"provider": "gemini"}).json()["model"] == "gemini-3.1-flash-live-preview"

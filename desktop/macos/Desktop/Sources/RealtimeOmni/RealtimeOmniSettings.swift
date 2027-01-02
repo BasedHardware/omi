@@ -38,7 +38,7 @@ enum RealtimeOmniProvider: String, CaseIterable, Sendable {
     switch self {
     case .auto: return RealtimeOmniProvider.geminiFlashLive.modelID
     case .geminiFlashLive: return "gemini-3.1-flash-live-preview"
-    case .gptRealtime2: return "gpt-realtime-2"
+    case .gptRealtime2: return "gpt-realtime-2.1"
     }
   }
 

@@ -29,7 +29,7 @@ enum RealtimeHubProvider: String, Sendable, Equatable {
   /// named at mint (`HubAuth.modelID(for:)`).
   var modelID: String {
     switch self {
-    case .openai: return "gpt-realtime-2"
+    case .openai: return "gpt-realtime-2.1"
     // Same Live model OMI already uses (RealtimeOmniProvider.geminiFlashLive).
     // NOTE (deviation): the original plan called for a TEXT-modality half-cascade
     // model spoken via AVSpeechSynthesizer, but Google deprecated the half-cascade
