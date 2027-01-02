@@ -104,7 +104,7 @@ def lane(monkeypatch):
     monkeypatch.setattr(payment.users_db, 'update_user_subscription', write)
     monkeypatch.setattr(payment.users_db, 'clear_stripe_renewal_state', lambda uid, subscription_id: False)
     monkeypatch.setattr(payment.users_db, 'set_stripe_customer_id', effect('customer'))
-    monkeypatch.setattr(payment, 'find_active_paid_subscription_for_user', lambda uid: state.replacement)
+    monkeypatch.setattr(payment, 'find_active_paid_subscription_for_user', lambda uid, **kw: state.replacement)
     monkeypatch.setattr(payment.stripe.Subscription, 'search', lambda **kwargs: SimpleNamespace(data=[]))
     monkeypatch.setattr(payment, 'set_credits_invalidation_signal', effect('credits'))
     monkeypatch.setattr(payment, 'clear_fair_use_on_upgrade', effect('fair_use'))

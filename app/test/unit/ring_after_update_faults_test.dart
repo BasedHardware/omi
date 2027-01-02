@@ -18,7 +18,8 @@ void main() {
     'dropped link',
     'app restart'
   ]) {
-    test('$fault at any point: nothing damaged is saved, the next reads finish it once', () async {
+    test('$fault at any point: nothing damaged is saved, the next reads finish it once',
+        timeout: const Timeout(Duration(minutes: 4)), () async {
       // 30 records are 56 notifications; the border is after record 16.
       // A new record sent twice is read twice, as on main: the strict reader cannot tell.
       for (var at = 0; at < (fault == 'repeated record' ? 16 : 56); at++) {

@@ -31,6 +31,7 @@ func (everyCopy) Stored(_ context.Context, _ queue.Admitting, chunks []session.C
 // A device upload is held for days without cover, then released by a paid save.
 // Its words must reach a published conversation from every state a hold leaves.
 func TestReleasedDeviceUploadReachesAConversation(t *testing.T) {
+	t.Parallel()
 	for name, tc := range map[string]struct{ matches, saved, expired bool }{
 		"never saved":                           {matches: true},
 		"already joined its recording":          {matches: true, saved: true},
@@ -39,6 +40,7 @@ func TestReleasedDeviceUploadReachesAConversation(t *testing.T) {
 		"expired before it was saved or closed": {matches: true, expired: true},
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			ctx := t.Context()
 			f, wire := closedUpload(t, false)
 			now := time.Now()
@@ -117,6 +119,7 @@ func TestReleasedDeviceUploadReachesAConversation(t *testing.T) {
 
 // The route asks the bucket itself. An outage is a 503 that the caller retries, and a missing copy is not.
 func TestPaidReleaseReopensOnlyAudioTheBucketStillHas(t *testing.T) {
+	t.Parallel()
 	for _, deleted := range []bool{false, true} {
 		k := newKeptAudio(t, true)
 		now := time.Now()
@@ -160,6 +163,7 @@ func TestPaidReleaseReopensOnlyAudioTheBucketStillHas(t *testing.T) {
 // The signed decision reaches a release only under its own proof and route, and
 // the owner list only opens to the backend's identity.
 func TestCoverDueOutlivesTheComputeRouteLimit(t *testing.T) {
+	t.Parallel()
 	var left time.Duration
 	auth := batchComputeEndpoint{caller: func(context.Context, string) int { return http.StatusOK }}
 	r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, sessionCoverDuePath, http.NoBody)
@@ -174,6 +178,7 @@ func TestCoverDueOutlivesTheComputeRouteLimit(t *testing.T) {
 }
 
 func TestCoverRoutesTakeTheSignedDecisionAndTheBackendIdentity(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	store, _, pool, q := openSessionHTTPTestStores(t)
 	now := time.Now()

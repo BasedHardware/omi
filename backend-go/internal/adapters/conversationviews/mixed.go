@@ -31,9 +31,19 @@ func (h *homeDisclosure) project(rows []readmodel.Row, b *readmodel.Budget) (boo
 	if err := h.cards.PrepareMixed(rows); err != nil {
 		return false, err
 	}
+	withdrawn, err := h.cards.WithdrawnSources(rows)
+	if err != nil {
+		return false, err
+	}
 	refill := false
 	for i, row := range rows {
 		view, err := mixedView(h.cards, row)
+		if err == nil && withdrawn[i] && !disclosure.NeedsProjection(row) {
+			view, err = sourcedView(h.cards, row)
+			if err == nil && row["status"] == "completed" && row["structured"] != nil {
+				view["structured"] = row["structured"] // page_views keeps a finished note on Home.
+			}
+		}
 		if errors.Is(err, ErrMissing) {
 			id, ok := row["id"].(string)
 			if !ok || id == "" || h.rejected[id] {
@@ -49,6 +59,15 @@ func (h *homeDisclosure) project(rows []readmodel.Row, b *readmodel.Budget) (boo
 		rows[i] = view
 	}
 	return refill, nil
+}
+
+// sourcedView is what a card cut from recordings may still show after one of them was withdrawn.
+func sourcedView(cards *disclosure.Cards, row readmodel.Row) (readmodel.Row, error) {
+	view, _, err := cards.Project(row)
+	if errors.Is(err, disclosure.ErrHidden) {
+		return nil, ErrMissing
+	}
+	return view, err
 }
 
 func mixedView(cards *disclosure.Cards, row readmodel.Row) (readmodel.Row, error) {

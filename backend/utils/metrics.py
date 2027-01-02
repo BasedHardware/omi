@@ -1051,12 +1051,12 @@ LLM_GATEWAY_CLIENT_FIRST_BYTE_SECONDS = Histogram(
 
 OMI_SYNC_DISPATCH_ATTEMPTS_TOTAL = Counter(
     'omi_sync_dispatch_attempts_total',
-    (
-        'Sync v2 dispatch attempts by selected mode and app build (denominator for fallback rates). '
-        'Counters are per-pod; alert queries must sum() across job=backend-listen-metrics.'
-    ),
+    'Sync v2 workerd session admission requests by acknowledgement outcome',
     ['mode', 'app_build'],
 )
+for _dispatch_mode in ('acknowledged', 'refused', 'enqueue_uncertain'):
+    OMI_SYNC_DISPATCH_ATTEMPTS_TOTAL.labels(mode=_dispatch_mode, app_build='unknown')
+
 
 OMI_SYNC_DISPATCH_FAILURES_TOTAL = Counter(
     'omi_sync_dispatch_failures_total',

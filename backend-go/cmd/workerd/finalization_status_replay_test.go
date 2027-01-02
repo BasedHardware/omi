@@ -12,7 +12,8 @@ import (
 )
 
 func TestStatusOnlyFinalizationUsesTheQueue(t *testing.T) {
-	h := queuetest.Open(t, queuetest.Policy(), workerdKinds()...)
+	t.Parallel()
+	h := queuetest.OpenCopy(t, queueSchema, queuetest.Policy(), workerdKinds()...)
 	cfg := config{statusAudience: "fixture", statusCaller: "fixture@example.invalid"}
 	runtime, err := openFinalizationRuntime(t.Context(), t.Context(), cfg, h.Store, slog.Default(), prometheus.NewRegistry())
 	if err != nil {

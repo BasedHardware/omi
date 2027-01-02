@@ -137,6 +137,9 @@ func openAnchor(tx docstore.TenantReadTx, id string, m row) (row, error) {
 	if slices.ContainsFunc(keys, func(key string) bool { return gone[key] }) {
 		return nil, api.ErrMissing
 	}
+	if playback.Withdrawn(m) && !present(m["is_locked"]) { // a locked row is refused later, with 402
+		return nil, api.ErrMissing
+	}
 	m["id"] = id
 	return m, nil
 }
@@ -183,7 +186,7 @@ func (r PickerRows) includeMembers(tx docstore.TenantReadTx, rec recording, hits
 			return rec, err
 		}
 		count += len(array(m["transcript_segments"]))
-		if len(m) == 0 || present(m["deleted"]) || present(m["is_locked"]) || discarded(m) {
+		if len(m) == 0 || present(m["deleted"]) || present(m["is_locked"]) || discarded(m) || playback.Withdrawn(m) {
 			complete = false
 			continue
 		}

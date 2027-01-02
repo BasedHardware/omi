@@ -19,6 +19,7 @@ import (
 )
 
 func TestSessionOwnerProofBindsMethodAndPath(t *testing.T) {
+	t.Parallel()
 	secret := []byte("synthetic-edge-key-at-least-32-bytes")
 	s := sessionHTTP{secret: secret, clock: clock.Fixed{T: time.Unix(100, 0)}}
 	path := sessionStatusPath + "bp_go_example"
@@ -112,6 +113,7 @@ func TestSessionOwnerProofBindsMethodAndPath(t *testing.T) {
 }
 
 func TestSessionAdmissionAcceptsOnlyWithinTheProofExpiry(t *testing.T) {
+	t.Parallel()
 	secret := bytes.Repeat([]byte("k"), 32)
 	subject := base64.RawURLEncoding.EncodeToString([]byte("owner"))
 	sign := func(encoded string) string {

@@ -149,6 +149,8 @@ REMOVED_NIGHTLY_JOBS = {
     "backend-go-checks.yml": {"port-tasks"},
 }
 ADDED_NIGHTLY_JOBS = {
+    # Merge groups only: builds the Docker images the group changes.
+    "backend-go-checks.yml": {"images"},
     "repo-checks.yml": {"main-push-manifest"},
     # SCA-9202 split the proofs. SCA-11712 isolates the nightly release permission.
     "backend-emulator-proofs.yml": {"scope", "emulator-proofs-gate", "publish-lifecycle"},

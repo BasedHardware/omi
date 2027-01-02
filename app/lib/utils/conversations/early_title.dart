@@ -1,11 +1,9 @@
-// Reliability experiment `early_title_icon`: an ended conversation shows its title and emoji on Home
+// [EarlyTitleIcon]: an ended conversation shows its title and emoji on Home
 // as soon as the server has fixed them, instead of a "Processing…" row until its summary is stored.
 
 import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/backend/schema/conversation_v3.dart';
-import 'package:omi/utils/reliability_experiments.dart';
-
-const earlyTitleIconExperiment = 'early_title_icon';
+import 'package:omi/services/experiments/default_on_flags.dart';
 
 /// Whether the server has ended this conversation and fixed its title and emoji while its transcript
 /// is still arriving or its summary is still being written. The server sets both when it commits the
@@ -19,5 +17,5 @@ bool titledBeforeSummary(ServerConversation conversation) {
     return false;
   }
   if (conversation.structured.title.trim().isEmpty || conversation.structured.emoji.trim().isEmpty) return false;
-  return ReliabilityExperiments.enabled(earlyTitleIconExperiment);
+  return EarlyTitleIcon.enabled;
 }

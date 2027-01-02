@@ -1,8 +1,9 @@
 """Vector enrollment first; existing verified audio teaching remains the fallback."""
 
-from utils.conversations.layer import read_product as read_product_conversation
 from database import conversations, speaker_auto_enroll, users
 from database._client import get_firestore_client
+from models.pre_pairing_quarantine import is_pre_pairing_quarantined
+from utils.observability.fallback import record_fallback
 from utils.other.storage import download_owner_evidence_cache
 from utils.speakers import auto_enroll as policy
 
@@ -17,11 +18,23 @@ def enroll(uid: str, person_id: str, conversation_id: str, segment_ids: list) ->
     if policy.unit(user.get('speaker_embedding')) is None:
         return 'rejected_embedding'
     person = users.get_person(uid, person_id)
-    conversation = read_product_conversation(conversations.get_conversation, uid, conversation_id)
-    if not person or not conversation:
-        return 'person_missing' if not person else 'conversation_missing'
+    if not person:
+        return 'person_missing'
+    conversation = conversations.get_conversation(uid, conversation_id)
+    if not conversation or is_pre_pairing_quarantined(conversation):
+        return 'conversation_missing'
     if conversation.get('private_cloud_sync_enabled') is not True:
         return 'disabled'
+    if conversation.get('recording'):
+        # Verified audio selects surviving speech and rechecks recording cuts before publication.
+        record_fallback(
+            component='speaker_learning',
+            from_mode='vector',
+            to_mode='verified_audio',
+            reason='policy',
+            outcome='degraded',
+        )
+        return None
     evidence = policy.decode_evidence(download_owner_evidence_cache(uid, conversation_id))
     if not evidence:
         return None  # Only absent evidence may try independently guarded audio.

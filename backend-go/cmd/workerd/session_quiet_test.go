@@ -49,6 +49,7 @@ func (v quietVendor) SendReserved(context.Context, queue.Admitting, speech.Reque
 }
 
 func TestQuietVendorReply(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name     string
 		seconds  float64
@@ -60,6 +61,7 @@ func TestQuietVendorReply(t *testing.T) {
 		{"first-error", 1.9, false}, {"second-error", 1.9, false}, {"invalid", 1.9, false}, {"unknown", 1.9, false}, {"resumed", 1.9, false}, {"timeout", 1.9, false}, {"deletion", 1.9, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			f := newHandoverFixture(t)
 			reg := prometheus.NewRegistry()
 			f.gpu.observeQuiet = quietUploads(reg)
@@ -186,6 +188,7 @@ func (timeoutEmptyVendor) SendReserved(context.Context, queue.Admitting, speech.
 
 // Zero measured speech and below-floor uploads never need either provider.
 func TestQuietVendorExistingEdge(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	store, privacy, pool, q := openSessionHTTPTestStores(t)
 	objects := &memoryObjects{}
@@ -211,6 +214,7 @@ func TestQuietVendorExistingEdge(t *testing.T) {
 // A deletion committed after the last read can leave an empty success receipt.
 // It must never publish text, advance a revision or permit a replay.
 func TestQuietVendorDeletionAfterReplyCheck(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	f := newHandoverFixture(t)
 	f.admitVendor(session.Modulate)
@@ -284,8 +288,10 @@ func (v *savedQuietJob) SendReserved(ctx context.Context, a queue.Admitting, req
 }
 
 func TestQuietVendorResumesAfterWriteFailure(t *testing.T) {
+	t.Parallel()
 	for _, write := range []string{"FailVendor", "Settle"} {
 		t.Run(write, func(t *testing.T) {
+			t.Parallel()
 			f := newHandoverFixture(t)
 			ctx := t.Context()
 			first := session.Soniox

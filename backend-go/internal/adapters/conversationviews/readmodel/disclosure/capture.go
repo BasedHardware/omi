@@ -8,6 +8,7 @@ import (
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
+	"github.com/BasedHardware/omi/backend-go/internal/playback"
 )
 
 // CaptureResult describes one application of the capture list's stored line ranges.
@@ -207,14 +208,14 @@ func (r *captureRanges) captureLine(origin time.Time, at offsets, owned []window
 // authorize disclosing the existence of the original recording.
 func WholeRecording(row map[string]any, deleted func([]string) (docstore.DeletedSet, error)) (bool, error) {
 	cuts, ok := captureCuts(row)
-	if !ok || truthy(row["v3_audio_erased"]) || len(cuts.applied) > 0 {
+	if !ok || playback.Withdrawn(row) || len(cuts.applied) > 0 {
 		return false, nil
 	}
 	if !truthy(row["recording"]) && !truthy(row["claims"]) {
 		return cuts.empty(), nil
 	}
 	items, ok := field(row, "claims", []any{}).([]any)
-	if !ok || truthy(row["v3_audio_purge_pending"]) {
+	if !ok {
 		return false, nil
 	}
 	ids, live, ok := collectWholeRecordingClaims(items, len(cuts.waiting) > 0)

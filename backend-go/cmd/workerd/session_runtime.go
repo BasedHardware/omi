@@ -40,6 +40,7 @@ type sessionRuntime struct {
 	records *recordPublisher
 
 	chunkRecovery chunkRecovery
+	chunkCounter  *chunkCounter // nil when GO_SESSION_CHUNKS_RETENTION_ENABLED is false
 	// nativeRecord runs the promotion pass; record kinds are admitted only when on.
 	nativeRecord  bool
 	nativeSummary *batchEnrichment
@@ -142,7 +143,7 @@ func openSessionRuntime(ctx, startup context.Context, cfg config, q *queue.Store
 	}
 	gpu.cohere.follow(flags)
 	records := &recordPublisher{writer: batchconv.RecordWriter{SessionWriter: writer}, logger: logger, publicationSchedule: newPublicationSchedule(registry)}
-	return &sessionRuntime{sealer: newRecordingSealer(cfg, docs), chunkRecovery: s.chunkRecovery, handler: mux, store: store, steps: steps, privacy: privacy, purger: purger, ages: ages, writer: writer, records: records,
+	return &sessionRuntime{sealer: newRecordingSealer(cfg, docs), chunkRecovery: s.chunkRecovery, chunkCounter: newChunkCounter(s.chunkRetention, store, cfg.databaseURL, registry, logger), handler: mux, store: store, steps: steps, privacy: privacy, purger: purger, ages: ages, writer: writer, records: records,
 		nativeRecord: s.nativeRecord, gpu: gpu, vendors: vendors, vendorConcurrency: s.vendorConcurrency, sonioxConcurrency: s.sonioxConcurrency, outbox: outbox, audio: openAudioTasks(s.saveAudio, s.pullAudio, registry, outbox, store), close: func() { closeWakes(); sampler.Close(ctx); closeRuntime() }}, nil
 }
 
@@ -394,6 +395,9 @@ func (s *sessionRuntime) run(ctx context.Context, logger *slog.Logger) {
 	if s.chunkRecovery.walk() {
 		group.Go(func() { s.recoverChunks(ctx, logger) })
 	}
+	s.chunkCounter.start(ctx, &group, func(every time.Duration, pass func(context.Context) error) {
+		s.tick(ctx, logger, "chunk_retention", every, pass)
+	})
 	group.Go(func() { s.tick(ctx, logger, "summary", 10*time.Second, s.summarize) })
 	group.Go(func() { s.tick(ctx, logger, "retention_seed", 10*time.Second, s.retentionPass) })
 	if s.audio != nil {

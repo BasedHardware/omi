@@ -165,6 +165,7 @@ const (
 // The owner goes back to Go at the next epoch while the old one still has a leased and a held chunk.
 // Each recording is transcribed, metered and published once, in the session that already had it.
 func TestEarlySealHandsOverReceiptsWhileTheEpochFinishes(t *testing.T) {
+	t.Parallel()
 	p := newParkedOwner(t)
 	p.mustAdmit(parkedEpoch, "leased", 100, true)
 	leased := p.claim(100)
@@ -221,6 +222,7 @@ func TestEarlySealHandsOverReceiptsWhileTheEpochFinishes(t *testing.T) {
 }
 
 func TestEarlySealKeepsPrivacyRefusals(t *testing.T) {
+	t.Parallel()
 	refuse := func(notice sessionprivacy.Notice) func(*parkedOwner) {
 		return func(p *parkedOwner) {
 			notice.UID, notice.Revision, notice.Refused = "owner", time.Unix(1800000000, 0), true
@@ -248,6 +250,7 @@ func TestEarlySealKeepsPrivacyRefusals(t *testing.T) {
 		"purge of a live record": {purge("wait_reason='restore'"), 200, 200, true, true},
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			p := newParkedOwner(t)
 			p.mustAdmit(parkedEpoch, "file", 100, true)
 			tc.change(p)
@@ -274,6 +277,7 @@ func TestEarlySealKeepsPrivacyRefusals(t *testing.T) {
 
 // A deletion that finishes before the receipts are handed over is reported with them.
 func TestEarlySealReportsAFinishedDeletion(t *testing.T) {
+	t.Parallel()
 	p := newParkedOwner(t)
 	p.mustAdmit(parkedEpoch, "deleted", 100, true)
 	var conversation string
@@ -303,6 +307,7 @@ func TestEarlySealReportsAFinishedDeletion(t *testing.T) {
 // A file the GPU failed in the sealed epoch says it can be retried, and the retry at the next epoch is
 // transcribed once in the session it already had. Other failures do not offer a retry.
 func TestAFailedFileIsRetriedAfterItsEpochIsSealed(t *testing.T) {
+	t.Parallel()
 	p := newParkedOwner(t)
 	p.store.SecondTranscriber = true
 	p.mustAdmit(parkedEpoch, "failed", 100, true)
@@ -361,6 +366,7 @@ func TestAFailedFileIsRetriedAfterItsEpochIsSealed(t *testing.T) {
 }
 
 func TestSealRejectsAMalformedEarlyRequest(t *testing.T) {
+	t.Parallel()
 	p := newParkedOwner(t)
 	for _, body := range []string{`{"epoch":4,"after":"","early":"yes"}`, `{"epoch":4,"after":"","soon":true}`} {
 		p.wantSeal(body, http.StatusUnprocessableEntity, "")

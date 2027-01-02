@@ -48,6 +48,7 @@ import json
 import os
 import re
 import sys
+import unicodedata
 from pathlib import Path
 
 import pytest
@@ -164,8 +165,26 @@ def _resolve_relative_import_module(name: str, package: str) -> str | None:
     return '.'.join([*parts, rest]) if rest else '.'.join(parts)
 
 
+_RETIRING_LEAVES = tuple(module.rpartition('.')[2] for module in RETIRING_MODULES)
+
+
+def _can_name_retiring_module(source: str) -> bool:
+    """False only when no import in ``source`` can resolve to a retiring module.
+
+    Every static import form spells the module's last component as one
+    identifier, and Python compares identifiers after NFKC normalization. Only
+    a dynamic import can assemble the name from string pieces, so any source
+    that mentions ``import_module`` is always parsed.
+    """
+    text = source if source.isascii() else unicodedata.normalize('NFKC', source)
+    return 'import_module' in text or any(leaf in text for leaf in _RETIRING_LEAVES)
+
+
 def imported_retiring_modules(source: str, importer: str) -> set[str]:
     found: set[str] = set()
+    # Parsing and walking every backend module costs ~30s; few can hold an edge.
+    if not _can_name_retiring_module(source):
+        return found
     tree = ast.parse(source, filename=importer)
     # Only calls proven to reference importlib.import_module count: attribute
     # receivers bound by ``import importlib [as imp]`` and bare names bound by

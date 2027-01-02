@@ -7,6 +7,7 @@
 // ownership reducer lives in capture_coordinator.dart; this controller executes
 // (OWNERSHIP.md).
 import 'package:crypto/crypto.dart' show sha256;
+import 'package:omi/services/experiments/default_on_flags.dart';
 import 'package:omi/services/experiments/locked_uplink_park_gate.dart';
 import 'package:omi/services/telemetry/capture_intervals.dart';
 import 'package:omi/services/telemetry/phone_resource_observations.dart';
@@ -373,7 +374,7 @@ class CaptureController extends ChangeNotifier
   String? _unansweredEndWindow;
   static const _endResendWindow = Duration(minutes: 2);
 
-  /// Reliability experiment end_open_conversation: the longest an End's request waits for the file queue.
+  /// Default-on flag end_open_conversation: the longest an End's request waits for the file queue.
   @visibleForTesting
   static Duration endDiskWait = const Duration(seconds: 2);
 
@@ -4422,10 +4423,9 @@ class CaptureController extends ChangeNotifier
     // its closing pendant packet has left this phone, then name the End and its lane so the server
     // finalizes only once that audio is transcribed. It also stamps the End time below.
     final checkpoint = ReliabilityExperiments.enabled('end_checkpoint');
-    // Reliability experiment end_open_conversation: the End happened now, not when the request leaves
-    // (it waits for the disk below). Seal the speech file still being written so the audio up to this
-    // moment is published, and send the moment with the request. Off: neither happens.
-    var endedAt = checkpoint || ReliabilityExperiments.enabled('end_open_conversation') ? endedAtNow : null;
+    // The End happened now, not when the request leaves (it waits for the disk below). Seal the speech file
+    // still being written, so the audio up to now is published, and send the moment. Off: neither happens.
+    var endedAt = checkpoint || EndOpenConversation.enabled ? endedAtNow : null;
     EndCheckpoint? retry;
     if (endedAt != null && (checkpoint || ExperimentalDesign.enabled)) {
       final unanswered = _unansweredEndAt;
@@ -4506,7 +4506,7 @@ class CaptureController extends ChangeNotifier
       actions.addProcessingConversation(placeholder);
       _finalizeGate.markFinalized();
       externalActions.onLiveFinalized();
-      // Reliability experiment end_open_conversation: the cut is already taken and the server keeps the End
+      // Default-on flag end_open_conversation: the cut is already taken and the server keeps the End
       // at its instant, so the request leaves after [endDiskWait] even while the file queue is held. A
       // drain that fails later is reported by the close's own stamp.
       await (endedAt == null ? close.snapshot : close.snapshot.timeout(endDiskWait, onTimeout: () => null));

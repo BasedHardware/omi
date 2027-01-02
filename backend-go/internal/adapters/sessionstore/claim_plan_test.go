@@ -15,6 +15,7 @@ import (
 // The oldest chunks are ineligible or ambient. A small work_mem makes a
 // backlog-wide sort visible even with only 10k runnable rows.
 func TestClaimPlan(t *testing.T) {
+	t.Parallel()
 	s, _ := testStore(t)
 	ctx := t.Context()
 	_, err := s.pool.Exec(ctx, `
@@ -134,6 +135,7 @@ func checkClaimScans(t *testing.T, rows pgx.Rows, legacy, aged bool) {
 // A route poll must expire exhausted retries even while delayed, but leave
 // parked work and authorized leases to their respective owners.
 func TestClaimExpiryAndRecovery(t *testing.T) {
+	t.Parallel()
 	s, _ := testStore(t)
 	ctx := t.Context()
 	_, err := s.pool.Exec(ctx, `
@@ -164,6 +166,7 @@ func TestClaimExpiryAndRecovery(t *testing.T) {
 }
 
 func TestForegroundUnits(t *testing.T) {
+	t.Parallel()
 	s, _ := testStore(t)
 	ctx := t.Context()
 	check := func(want int) {

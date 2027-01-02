@@ -78,6 +78,7 @@ def _install(monkeypatch, seed, checked):
     monkeypatch.setattr(apps_utils, 'get_public_unapproved_apps', lambda uid: [dict(r) for r in unapproved])
     monkeypatch.setattr(apps_utils, 'get_apps_for_tester_db', lambda uid: [dict(r) for r in tester])
     records = {r['id']: r for r in tester + unapproved + private + public}
+    monkeypatch.setattr(apps_utils, 'get_tester_allowed_app_ids', lambda uid: set(records))
     monkeypatch.setattr(apps_utils, 'current_app_records', lambda ids: [records[k] for k in ids if k in records])
     monkeypatch.setattr(apps_utils, 'get_enabled_apps', lambda uid: list(enabled))
     monkeypatch.setattr(apps_utils, 'get_apps_installs_count', lambda ids: {i: len(i) for i in ids})

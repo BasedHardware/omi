@@ -32,7 +32,7 @@ func setRow(t *testing.T, bench docstoretest.Bench, path string, row map[string]
 
 func TestConversationDeletionAfterLookupAndReplay(t *testing.T) {
 	t.Parallel()
-	for _, mode := range []string{"deleted", "is_deleted", "marker", "missing"} {
+	for _, mode := range []string{"deleted", "is_deleted", "v3_owner_deleted", "v3_text_erased", "marker", "missing"} {
 		t.Run(mode, func(t *testing.T) {
 			t.Parallel()
 			bench := docstoretest.Open(t)

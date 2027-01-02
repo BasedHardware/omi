@@ -46,7 +46,7 @@ func DevFlagReader(tb testing.TB) (docstore.Config, *firestore.Client) {
 	if os.Getenv("TEST_WORKERD_FLAGS_IAM") != "1" {
 		tb.Skip("requires the isolated dev IAM fixture described in deploy/workerd")
 	}
-	if os.Getenv(HostEnv) != "" {
+	if Host() != "" {
 		tb.Fatal("cloud IAM verification cannot use the emulator")
 	}
 	cfg := docstore.Config{Project: "based-hardware-dev", Database: "workerd-iam-flags"}

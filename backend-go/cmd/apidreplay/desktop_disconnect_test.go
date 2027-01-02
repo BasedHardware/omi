@@ -11,7 +11,8 @@ import (
 // Disconnect at the gateway or ledger boundary. Replay the Python writes and
 // read counts for the entire reply, a stream prefix, and repeated usage frames.
 func TestDesktopDisconnect(t *testing.T) {
-	host, redis := desktopStores(t)
+	t.Parallel()
+	host := desktopStores(t)
 	var rows []chatVector
 	desktopRecording(t, "chat", &rows)
 	cases := 0
@@ -21,7 +22,8 @@ func TestDesktopDisconnect(t *testing.T) {
 		}
 		cases++
 		t.Run(row.Name, func(t *testing.T) {
-			replayOne(t, host, redis, row.Case, "/v2/chat/completions", "desktop-chat-"+row.Name, row.mountDisconnect(true), nil)
+			t.Parallel()
+			replayOne(t, host, leaseRedis(t), row.Case, "/v2/chat/completions", "desktop-chat-"+row.Name, row.mountDisconnect(true), nil)
 		})
 	}
 	if cases != 3 {

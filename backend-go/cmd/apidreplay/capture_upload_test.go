@@ -76,7 +76,7 @@ func intakeControl(t *testing.T, raw []byte) *parityCase {
 func TestCaptureUpload(t *testing.T) {
 	dir := t.TempDir()
 	var control *outcome
-	replay(t, unpackCases(t, "capture-upload"), func(t *testing.T, e env) apix.Unit {
+	replaySerial(t, unpackCases(t, "capture-upload"), func(t *testing.T, e env) apix.Unit {
 		t.Helper()
 		var f parityCase
 		if err := json.Unmarshal(e.Raw, &f); err != nil {
@@ -138,6 +138,7 @@ func TestCaptureUpload(t *testing.T) {
 }
 
 func TestCaptureUploadRechecksAccess(t *testing.T) {
+	t.Parallel()
 	const uid = "uid-test-receipt"
 	db := docstoretest.Open(t)
 	ctx := t.Context()

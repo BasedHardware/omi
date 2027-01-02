@@ -153,18 +153,12 @@ func openUploadOn(t *testing.T, db docstoretest.Bench) uploads {
 	t.Setenv("SYNC_BACKFILL_ENABLED", "true")
 	t.Setenv("SYNC_LEDGER_FENCE_MODE", "active")
 	t.Setenv("FAIR_USE_ENABLED", "false")
-	h := queuetest.Open(t, queuetest.Policy())
+	h := queuetest.OpenCopy(t, sessionSchema, queuetest.Policy())
 	pool, err := pgxpool.New(t.Context(), h.URL)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(pool.Close)
-	if err = sessionstore.New(pool, h.Store).Migrate(t.Context()); err != nil {
-		t.Fatal(err)
-	}
-	if err = sessionprivacy.New(pool).Migrate(t.Context()); err != nil {
-		t.Fatal(err)
-	}
 	f := uploads{db: db, objects: &originalObjects{staged: make(map[session.IdempotencyKey][]byte)}}
 	f.b = &batch{uploadReady: true, jobs: h.Store, audioPool: pool, uploadPool: pool, docs: f.db.Store, uploadObjects: f.objects, secret: strings.Repeat("a", 32), redis: &redisx.Client{}}
 	hash := fmt.Sprintf("%x", sha256.Sum256([]byte(uploadOwner)))

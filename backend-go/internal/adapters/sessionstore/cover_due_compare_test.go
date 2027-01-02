@@ -25,6 +25,7 @@ const oldCoverDueSQL = `WITH page AS (SELECT DISTINCT uid FROM sessions WHERE ui
 // Compare ordered rows including NULL oldest (owners that advance only the cursor).
 // Both queries share statement_timestamp so copy and deadline fences agree.
 func TestCoverDueMatchesOwnerScan(t *testing.T) {
+	t.Parallel()
 	s, _ := testStore(t)
 	now := time.Now()
 	s.locked = session.LockedUploads{From: now.AddDate(0, 0, -17), Until: now.AddDate(0, 0, -15)}

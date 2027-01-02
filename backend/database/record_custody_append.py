@@ -8,7 +8,7 @@ from google.cloud import firestore
 
 from config import record_seal_rules as lease
 from database._client import get_firestore_client, run_transactional
-from database import record_token_lease_metrics as metrics
+from database import record_token_lease_metrics as metrics, recording_facts
 from database.record_audio import RecordUploadCapacityExceeded
 from database.batch_pipeline_record_lease_recovery import prepare_recovery
 from database.batch_pipeline_privacy import assert_batch_write_allowed
@@ -149,6 +149,7 @@ def finish(uid, cid, session, *, accepted, late_observed: bool = False, firestor
         if recovery:
             tx.set(*recovery)
         tx.update(ref, patch)
+        recording_facts.reopened(tx, ref, row, patch)
         tx.set(
             receipt,
             {
@@ -211,6 +212,7 @@ def recover_committed(uid, cid, session, *, firestore_client=None):
         if recovery:
             tx.set(*recovery)
         tx.update(ref, patch)
+        recording_facts.reopened(tx, ref, row, patch)
         tx.set(
             receipt,
             {

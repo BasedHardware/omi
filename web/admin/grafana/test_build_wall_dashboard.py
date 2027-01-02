@@ -94,6 +94,8 @@ class WallV2Contract(unittest.TestCase):
         import re
         from build_wall_dashboard import BASE
         board = load("omi-tv-monthly-margin")
+        panels = [p for top in board["panels"] for p in (top, *top.get("panels", []))]
+        self.assertEqual(len({p["id"] for p in panels}), len(panels))
         self.assertEqual(board["uid"], "omi-tv-monthly-margin")
         self.assertEqual(board["refresh"], "")
         self.assertEqual(board["time"], {"from": "now-60d", "to": "now"})
@@ -101,17 +103,22 @@ class WallV2Contract(unittest.TestCase):
         self.assertIn("omi-tv-v2", {link["url"].rsplit("/", 1)[-1] for link in board["links"]})
 
         selectors = set()
-        for panel in board["panels"]:
+        for panel in panels:
             self.assertLessEqual(panel["gridPos"]["x"] + panel["gridPos"]["w"], 24)
             # Public repo guard: never embed literal dollar spend figures in descriptions.
             self.assertIsNone(re.search(r"\$\d", panel.get("description") or ""), panel.get("title"))
-            for t in panel["targets"]:
+            for t in panel.get("targets", []):
                 self.assertEqual(t["datasource"]["uid"], "omi-admin-api")
                 self.assertTrue(t["url"].startswith(BASE + "/"))
                 endpoint = t["url"].rsplit("/", 1)[-1]
                 self.assertIn(endpoint, {"headline", "health"})
                 for col in t.get("columns", []):
                     selectors.add(col["selector"])
+        # Grouped fields are read inside the JSONata, not as their own column.
+        main = next(p for p in panels if p["title"] == "Real Prod COGS vs Trial-adj. revenue")
+        self.assertIn("everythingElse", selectors)
+        for field in ("gcpUsage", "gcpFixed", "otherVariable", "saasInfra", "prodSaas", "otherFixed"):
+            self.assertIn(f"$exists({field})", main["targets"][0]["root_selector"])
         for required in (
             "gcpUsage", "gcpFixed", "vertexPaygo", "openai", "anthropic",
             "soniox", "modulate", "modulateModelled", "pinecone",
@@ -121,6 +128,42 @@ class WallV2Contract(unittest.TestCase):
             "engineeringTooling", "gcpOneTimeMemo",
         ):
             self.assertIn(required, selectors)
+
+    def test_monthly_margin_board_says_what_moved_and_never_hangs_on_loading(self):
+        from build_wall_dashboard import MONTHLY_COGS, REVENUE
+        board = load("omi-tv-monthly-margin")
+        top = {p["title"]: p for p in board["panels"]}
+        charts = [p for p in [*board["panels"], *top["Memo spend (not in margin)"]["panels"]]
+                  if p["type"] in {"timeseries", "table"}]
+        self.assertEqual(len(charts), 7)
+        for panel in charts:
+            self.assertEqual(panel["fieldConfig"]["defaults"]["noValue"], "No ledger data", panel["title"])
+            # A pinned panel range would leave the visible time picker with nothing to change.
+            self.assertNotIn("timeFrom", panel, panel["title"])
+            self.assertNotIn("(60d)", panel["title"])
+
+        table = top["Last 28 days vs prior 28"]
+        self.assertEqual(table["type"], "table")
+        self.assertEqual(table["gridPos"], {"x": 0, "y": 5, "w": 8, "h": 9})
+        self.assertEqual([c["selector"] for c in table["targets"][0]["columns"]], ["line", "last", "prior", "change"])
+        for window in ("$w(28, 0)", "$w(56, 28)", "$n < 56 ? []"):
+            self.assertIn(window, table["targets"][0]["root_selector"])
+
+        main = top["Real Prod COGS vs Trial-adj. revenue"]
+        self.assertEqual(main["gridPos"], {"x": 8, "y": 5, "w": 16, "h": 9})
+        styled = {o["matcher"]["options"]: {p["id"]: p["value"] for p in o["properties"]}
+                  for o in main["fieldConfig"]["overrides"]}
+        colors = [styled[name]["color"]["fixedColor"] for name, _ in MONTHLY_COGS]
+        self.assertEqual(len(set(colors)), 5)
+        self.assertNotIn(REVENUE, colors)
+        self.assertEqual(styled["Trial-adj. revenue"]["color"]["fixedColor"], REVENUE)
+        # The table and the stack use the same groups, so a row can be found in the chart.
+        for name, _ in MONTHLY_COGS:
+            self.assertIn(f'$line("{name}"', table["targets"][0]["root_selector"])
+
+        memo = top["Memo spend (not in margin)"]
+        self.assertEqual((memo["type"], memo["collapsed"], len(memo["panels"])), ("row", True, 1))
+        self.assertEqual(board["panels"][-1]["title"], memo["title"])
 
     def test_wall_columns_plugins_and_utc(self):
         from build_wall_dashboard import BASE, COLUMNS, GEOMETRY, UPTIME_URL

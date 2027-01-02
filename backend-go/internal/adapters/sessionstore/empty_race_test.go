@@ -16,6 +16,7 @@ import (
 // A close and a chunk joining the same drained session wait on one row lock.
 // Whichever commits first, the session stays open for the chunk.
 func TestEmptyCloseNeverHidesAJoiningChunk(t *testing.T) {
+	t.Parallel()
 	joining := session.Chunk{UID: "owner", Key: session.Key("owner", 101, sha256.Sum256([]byte("joining"))),
 		CaptureStart: 101, CaptureEnd: 102, State: session.Pending, Route: session.GPU, Object: session.ObjectRef{URI: "gs://test/b", Generation: 8}}
 	for _, tc := range []struct {
@@ -24,6 +25,7 @@ func TestEmptyCloseNeverHidesAJoiningChunk(t *testing.T) {
 	}{{"join commits first", true, false}, {"close commits first", false, false}, {"live close commits first", false, true}} {
 		joinFirst, live := tc.joinFirst, tc.live
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			s, q := testStore(t)
 			ctx := t.Context()
 			err := q.Tenant(ctx, "owner", func(sc *queue.Scope) error {

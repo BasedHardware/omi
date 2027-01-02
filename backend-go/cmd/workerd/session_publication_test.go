@@ -24,8 +24,9 @@ import (
 )
 
 func TestSessionPublicationAndSummaryOnPostgresAndFirestore(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
-	h := queuetest.Open(t, queuetest.Policy())
+	h := queuetest.OpenCopy(t, sessionSchema, queuetest.Policy())
 	pool, setupErr := pgxpool.New(ctx, h.URL)
 	if setupErr != nil {
 		t.Fatal(setupErr)
@@ -33,13 +34,7 @@ func TestSessionPublicationAndSummaryOnPostgresAndFirestore(t *testing.T) {
 	t.Cleanup(pool.Close)
 	q := h.Store
 	s := sessionstore.New(pool, q)
-	if err := s.Migrate(ctx); err != nil {
-		t.Fatal(err)
-	}
 	privacy := sessionprivacy.New(pool)
-	if err := privacy.Migrate(ctx); err != nil {
-		t.Fatal(err)
-	}
 	db := docstoretest.Open(t)
 	uid := "session-integration"
 	owner := db.Raw.Collection("users").Doc(uid)
@@ -303,6 +298,7 @@ func TestSessionPublicationAndSummaryOnPostgresAndFirestore(t *testing.T) {
 
 // Exercise both migrations together at the adapter composition boundary.
 func TestFinishedRecordingPublicationTargets(t *testing.T) {
+	t.Parallel()
 	store, _, pool, _ := openSessionHTTPTestStores(t)
 	ctx := t.Context()
 	if err := store.Ready(ctx); err != nil {
