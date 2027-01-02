@@ -100,8 +100,11 @@ type CardProjection = func(docstore.ScanRow) (developer.Document, bool, error)
 // FolderNames reads the existing ordered folder projection in the same snapshot.
 type FolderNames func(docstore.TenantReadTx) (map[string]string, error)
 
-// Cards binds the conversation and folder projections to one read-only snapshot.
-func (s *Store) Cards(project func(docstore.TenantReadTx, string, time.Time) CardProjection, folders FolderNames, now func() time.Time) developer.CardPage {
+// Cards binds the conversation and folder projections to one read-only snapshot. marker is the
+// gate's deletion read (deletionmarkercache.Request): it is checked again after the snapshot,
+// before a page is returned. It reads Firestore if Redis shows a marker writer or cannot
+// answer; otherwise an answer is reused for at most Python's deletion_marker_cache TTL (30 s).
+func (s *Store) Cards(marker docstore.MarkerRead, project func(docstore.TenantReadTx, string, time.Time) CardProjection, folders FolderNames, now func() time.Time) developer.CardPage {
 	return func(ctx context.Context, call apix.Call, q developer.PageQuery) (developer.Page, error) {
 		uid := call.Tenant()
 		scan, cursor, err := cardQuery(uid, q)
@@ -110,7 +113,7 @@ func (s *Store) Cards(project func(docstore.TenantReadTx, string, time.Time) Car
 		}
 		var page developer.Page
 		at := now()
-		err = s.docs.ReadTenant(ctx, call, func(tx docstore.TenantReadTx) error {
+		err = s.docs.ReadTenantThenCheck(ctx, call, marker, func(tx docstore.TenantReadTx) error {
 			var e error
 			page, e = scanCards(tx, scan, cursor, q.Limit, project(tx, uid, at))
 			if e != nil {
@@ -217,7 +220,7 @@ func (w *cardWindow) cards(tx docstore.TenantReadTx, rows []docstore.ScanRow) ([
 			ids, checked = append(ids, rowID(r.Path)), append(checked, i)
 		}
 	}
-	markers, err := tx.GetMany("deleted_conversations", ids)
+	markers, err := deletedCards(tx, ids)
 	if err != nil {
 		return nil, &apix.Error{Status: 503, Reason: developer.ReasonUnavailable, Detail: "Conversations temporarily unavailable"}
 	}
@@ -227,6 +230,22 @@ func (w *cardWindow) cards(tx docstore.TenantReadTx, rows []docstore.ScanRow) ([
 		}
 	}
 	return cards, nil
+}
+
+// deletedCards answers GetMany of the deletion markers, from ten ids at Python's cost
+// (conversation_markers.deleted_ids): one read proves an empty collection, and then queries
+// of 30 ids bill only the markers that exist.
+func deletedCards(tx docstore.TenantReadTx, ids []string) ([]docstore.Snapshot, error) {
+	const collection = "deleted_conversations"
+	if len(ids) < 10 {
+		return tx.GetMany(collection, ids)
+	}
+	fields := []string{"__name__"}
+	found, err := tx.ScanChildren(nil, docstore.GroupScan{Collection: collection, Fields: fields, Limit: 1})
+	if err != nil || len(found) == 0 {
+		return nil, err
+	}
+	return tx.GetMasked(collection, ids, fields)
 }
 
 func (w *cardWindow) consume(cards []card) bool {

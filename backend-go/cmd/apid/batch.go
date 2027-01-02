@@ -179,7 +179,7 @@ func (b *batch) server(ctx context.Context, opt options, reg registry) (*apix.Se
 	if err = b.openMarkers(); err != nil {
 		return nil, err
 	}
-	cfg := apix.Config{UploadProxy: syncProxy(opt.mode), ActivityHook: b.activityHook(opt.mode, records != nil), RecordsActivity: records, RequestScope: captureScope(appScope(mcpScope(meter.Scope))), Addr: opt.addr, OpsAddr: opt.ops, Timeouts: apix.DefaultTimeouts(), MaxSeries: registrySeriesBudget,
+	cfg := apix.Config{UploadProxy: syncProxy(opt.mode), ActivityHook: b.activityHook(opt.mode, records != nil), RecordsActivity: records, RequestScope: captureScope(appScope(mcpScope(b.markerScope(meter.Scope)))), Addr: opt.addr, OpsAddr: opt.ops, Timeouts: apix.DefaultTimeouts(), MaxSeries: registrySeriesBudget,
 		LogSalt: make([]byte, 32), QuietSuccess: quietSuccess(os.Getenv), ShutdownTimeout: shutdown}
 	// crypto/rand.Read always fills its buffer or terminates the process.
 	_, _ = rand.Read(cfg.LogSalt)
@@ -428,10 +428,7 @@ func (b *batch) Status(ctx context.Context, tenant string) (apix.Marker, error) 
 	if state, ok := ctx.Value(mcpScopeKey{}).(*mcpAdmission); ok {
 		return b.mcpGate(ctx, tenant, state)
 	}
-	if b.markers == nil {
-		return apix.Marker{}, errors.New("deletion gate unavailable")
-	}
-	fields, err := b.markers.ReadDeletionMarker(ctx, tenant)
+	fields, err := b.deletionMarker(ctx, tenant)
 	return apix.Marker{Exists: fields != nil, Status: fields["wipe_status"]}, err
 }
 
