@@ -325,7 +325,9 @@ def _evaluate_quiet_check(
         refusal = jobs_db.recovery_admission_refusal(job['uid'], row, now)
         # Empty live generations must keep their obligation until their owner
         # leaves, since content may arrive after the first scheduled wake.
-        v2_empty = refusal == 'no_content' and serving_for('LIFECYCLE_V2_MODE', job['uid'])
+        v2_empty = (
+            refusal == 'no_content' and row.get('source') != 'desktop' and serving_for('LIFECYCLE_V2_MODE', job['uid'])
+        )
         closed_empty = refusal == jobs_db.CLOSED_BATCH_EMPTY
         enabled_empty_exit = (quiet_empty_exit_enabled() and refusal == 'no_content') or closed_empty
         ready = lease_expiry is not None and not active and deadline is not None and deadline <= now
@@ -346,19 +348,27 @@ def _evaluate_quiet_check(
             and deadline is not None
             and (not ready or (end_due and not row.get('server_batch_audio_closed')))
         )
-        # Only an exact owned, closed, token-free empty archive (or the Lifecycle V2
-        # serve empty path) may widen base admission. Both always need an empty
-        # storage proof; the delete transaction repeats it.
-        empty_candidate = (enabled_empty_exit and (closed_empty or quiet_empty_candidate(row))) or (
-            v2_empty and v2_empty_candidate(row)
+        v2_parked = bool(
+            enabled_empty_exit
+            and v2_empty
+            and (lease_expiry is None or (ready and owned(row) and row.get('server_batch_audio_received') is not False))
         )
-        empty_exit = bool(
+        # Only an exact owned, closed, token-free empty archive (or the Lifecycle V2
+        # serve empty path) may widen base admission. Every path always needs an
+        # empty storage proof; the delete transaction repeats it and the metadata fence.
+        cleanup_candidate = (
+            enabled_empty_exit and row.get('source') != 'desktop' and (closed_empty or quiet_empty_candidate(row))
+        )
+        v2_candidate = v2_empty and (quiet_empty_candidate(row) or v2_empty_candidate(row))
+        proof_passed = bool(
             ready
             and not mobile_review
-            and empty_candidate
+            and not v2_parked
+            and (cleanup_candidate or v2_empty)
             and empty_storage_proof is not None
             and empty_storage_proof(transaction, job['uid'], job['conversation_id'])
         )
+        empty_exit = bool(proof_passed and (cleanup_candidate or v2_candidate))
         if refusal == 'no_content' and not mobile_review:
             try:
                 EMPTY_OUTCOMES.labels(
@@ -371,24 +381,13 @@ def _evaluate_quiet_check(
             mobile_review
             or closed_empty
             or awaiting_archive
-            or (refusal == 'no_content' and (active or (v2_empty and not ready) or empty_exit))
+            or (refusal == 'no_content' and (active or v2_empty or empty_exit))
         ):
             stage_quiet_retirement(transaction, job)
             transaction.update(job_ref, quiet_done_fields(now))
             return {'status': 'done', 'reason': refusal}
         unknown_closed_lease = closed_empty and lease_expiry is None and deadline is not None and deadline <= now
-        if (
-            mobile_review
-            or unknown_closed_lease
-            or (
-                enabled_empty_exit
-                and v2_empty
-                and (
-                    lease_expiry is None
-                    or (ready and owned(row) and row.get('server_batch_audio_received') is not False)
-                )
-            )
-        ):
+        if mobile_review or unknown_closed_lease or v2_parked:
             if mobile_review:
                 marked_pending = mobile_late_marker.mark_pending(client, transaction, row_ref, row, now)
             if mobile_review or unknown_closed_lease:
@@ -412,7 +411,19 @@ def _evaluate_quiet_check(
                     'mobile_archive_review' if row.get('mobile_batch_archived') else 'mobile_pending_review'
                 )
             return result
-        empty = bool(empty_exit)
+        if v2_empty and ready and not proof_passed:
+            stage_quiet_retirement(transaction, job)
+            transaction.update(
+                job_ref,
+                {
+                    **quiet_done_fields(now),
+                    'last_failure_code': 'record_orphan_repair',
+                },
+            )
+            return {'status': 'repair', 'reason': 'record_orphan_repair', 'exit': 'record_orphan_repair'}
+        # A storage listing alone cannot authorize deletion. Without empty_exit,
+        # the worker hands this generation to repair before calling the lifecycle owner.
+        empty = empty_exit or (v2_empty and proof_passed)
         if deadline is None:
             stage_quiet_retirement(transaction, job)
             transaction.update(job_ref, quiet_done_fields(now))

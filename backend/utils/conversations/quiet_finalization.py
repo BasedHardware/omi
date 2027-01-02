@@ -133,6 +133,8 @@ def run(job_id: str, generation: int, *, firestore_client: Any = None) -> str:
     disposition = check.get('mobile_review')
     if disposition in checks_db.MOBILE_REVIEW_DISPOSITIONS:
         logger.warning('event=quiet_finalization outcome=operator_review reason=%s', disposition)
+    if check['status'] == 'repair':
+        return 'deferred'
     if check['status'] not in {'ready', 'empty_ready', 'deferred'}:
         return check['status']
     if account_deletion_blocks_user_work(check['uid'], firestore_client=firestore_client):
@@ -178,11 +180,18 @@ def run(job_id: str, generation: int, *, firestore_client: Any = None) -> str:
                 if closed_empty
                 else (
                     (quiet_empty_exit_enabled() and checks_db.quiet_empty_candidate(row))
-                    or (serving_for('LIFECYCLE_V2_MODE', check['uid']) and checks_db.v2_empty_candidate(row))
+                    or (
+                        serving_for('LIFECYCLE_V2_MODE', check['uid'])
+                        and (checks_db.quiet_empty_candidate(row) or checks_db.v2_empty_candidate(row))
+                    )
                 )
             )
-            if not eligible or not _empty_storage_proof(
-                transaction, check['uid'], check['conversation_id'], firestore_client=firestore_client
+            if (
+                row.get('source') == 'desktop'
+                or not eligible
+                or not _empty_storage_proof(
+                    transaction, check['uid'], check['conversation_id'], firestore_client=firestore_client
+                )
             ):
                 raise EmptyExitChanged()
 

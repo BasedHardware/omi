@@ -938,6 +938,8 @@ def test_quiet_empty_exit_branch_matrix(store, monkeypatch, enabled, v2, active,
         parked = enabled and not active and v2 == 'serve' and shape in {'received', 'unknown'}
         expected = 'done' if parked else ('deferred' if active else 'empty_ready')
         assert result['status'] == expected
+        if expected == 'empty_ready' and shape in {'received', 'unknown', 'tokens'}:
+            assert 'empty_exit' not in result
         if parked:
             assert result['exit'] == 'record_orphan_repair'
             assert _job(store)['status'] == 'quiet_done'
@@ -1584,7 +1586,8 @@ def test_lifecycle_v2_empty_ready_needs_storage_proof(store, monkeypatch):
     result = checks.evaluate_quiet_check(
         checks.quiet_check_id('synthetic', 'old'), 1, firestore_client=store, empty_storage_proof=proof
     )
-    assert result == {'status': 'done', 'reason': 'no_content'}
+    assert result == {'status': 'repair', 'reason': 'record_orphan_repair', 'exit': 'record_orphan_repair'}
+    assert _job(store)['last_failure_code'] == 'record_orphan_repair'
     proof.assert_called_once()
     assert ROW in store.rows
     cleanup.assert_not_called()
