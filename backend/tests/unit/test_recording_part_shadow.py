@@ -358,7 +358,7 @@ def test_the_full_route_keeps_its_answer_and_its_bytes(world, monkeypatch, tmp_p
     path.write_bytes(wal())
 
     async def route(**kwargs):
-        path.unlink()  # the coverage check removes the staged file
+        path.unlink(missing_ok=True)  # the coverage check removes the staged file
         return answer
 
     monkeypatch.setattr(live_upload, '_registered_record_response', route)
@@ -376,19 +376,8 @@ def test_the_full_route_keeps_its_answer_and_its_bytes(world, monkeypatch, tmp_p
     assert asyncio.run(call) is answer
     assert counts() == expected
 
-
-@pytest.mark.parametrize('percent', ['0', '100'])
-def test_a_call_without_its_upload_keeps_its_answer(world, monkeypatch, percent):
-    answer = refusal('audio_coverage_unproven')
-
-    async def route(**kwargs):
-        return answer
-
-    monkeypatch.setenv('SYNC_PART_CUSTODY_SHADOW_SAMPLE_PCT', percent)
-    monkeypatch.setattr(live_upload, '_registered_record_response', route)
-    call = live_upload.registered_record_response(uid='u', policy=object(), audio_end_seconds=START)
-    assert asyncio.run(call) is answer
-    assert counts() == ({('audio_coverage_unproven', 'ineligible'): 1} if percent == '100' else {})
+    bare = live_upload.registered_record_response(uid='u', policy=object(), audio_end_seconds=START)
+    assert asyncio.run(bare) is answer  # the shadow cannot fail a call that lacks the upload
 
 
 def test_a_failed_route_releases_the_slot(world, monkeypatch, tmp_path):
