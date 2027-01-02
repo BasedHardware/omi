@@ -7,9 +7,16 @@ from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
+from database.legal_holds import (
+    DestructiveGateTakeover,
+    DestructiveOperationInProgress,
+    LegalHoldActive,
+    LegalHoldAuthorityUnavailable,
+)
 from services.users.account_deletion import account_deletion_status, restore_account_deletion, start_account_deletion
 from utils.log_sanitizer import sanitize
 from utils.other import endpoints as auth
+from utils.other.account_gate_http import account_gate_busy_http_exception
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -68,9 +75,19 @@ def delete_account(
             grace=grace,
             erase_now=request.erase_now,
         )
+    except HTTPException:
+        raise
+    except (
+        DestructiveGateTakeover,
+        DestructiveOperationInProgress,
+        LegalHoldActive,
+        LegalHoldAuthorityUnavailable,
+    ) as error:
+        logger.info('delete_account account gate busy: %s', sanitize(str(error)))
+        raise account_gate_busy_http_exception(status_code=503) from error
     except Exception as error:
         logger.info('delete_account %s', sanitize(str(error)))
-        raise HTTPException(status_code=500, detail='Could not delete account. Please try again.')
+        raise HTTPException(status_code=500, detail='Could not delete account. Please try again.') from error
 
 
 @router.get('/v1/users/deletion-status', tags=['v1'], response_model=AccountDeletionStatusResponse)
