@@ -4,6 +4,8 @@ The signed claims bind the account, request path, method and body digest
 (backend/docs/plugin-transport.md). Unregistered apps keep their existing contract.
 """
 
+from testing.bounded_http import mock_request
+from testing.bounded_http import mock_post
 import asyncio
 import hashlib
 import json
@@ -58,6 +60,7 @@ async def _call_tool(endpoint: str, app_id: str = APP, method: str = 'POST'):
         patch.object(app_tools, "get_cached_user_geolocation", return_value={"city": "Zürich"}),
         patch.object(app_tools, "get_webhook_circuit_breaker", return_value=_breaker()),
         patch.object(app_tools, "record_app_webhook_success"),
+        patch("utils.http_client.send_bounded", mock_request),
         patch("httpx.AsyncClient", return_value=client),
     ):
         token = app_tools.agent_config_context.set(CONFIG)
@@ -163,6 +166,7 @@ def _wire_realtime(monkeypatch, app):
     monkeypatch.setattr(integrations, 'latest_wins_start', lambda uid: 1)
     monkeypatch.setattr(integrations, 'latest_wins_check', lambda uid, version: True)
     client = SimpleNamespace(post=AsyncMock(return_value=SimpleNamespace(status_code=200, json=lambda: {})))
+    monkeypatch.setattr(integrations, 'send_bounded', mock_post)
     monkeypatch.setattr(integrations, 'get_pinned_delivery_client', lambda: client)
     return client
 
@@ -246,6 +250,7 @@ async def _receipt_calls(
         patch.object(app_tools, "get_cached_user_geolocation", return_value=None),
         patch.object(app_tools, "get_webhook_circuit_breaker", return_value=_breaker()),
         patch.object(app_tools, "record_app_webhook_success"),
+        patch("utils.http_client.send_bounded", mock_request),
         patch("httpx.AsyncClient", return_value=client),
     ):
         results = await asyncio.gather(

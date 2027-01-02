@@ -1,5 +1,6 @@
 """An app or a webhook is sent what an app could read at that moment, however long the send waited."""
 
+from testing.bounded_http import mock_post
 import asyncio
 import json
 import zlib
@@ -390,7 +391,7 @@ def receiver(made, monkeypatch):
         'get_webhook_circuit_breaker': lambda _: state.breaker,
         'safe_request_target': lambda url: (url, {'headers': {}, 'extensions': {}}),
         'safe_request_targets': lambda url: [(url, {'headers': {}, 'extensions': {}})],
-        'get_webhook_client': lambda: SimpleNamespace(post=post),
+        'send_bounded': mock_post,
         'get_pinned_delivery_client': lambda: SimpleNamespace(post=post),
         'get_available_apps': lambda *_, **__: [app],
         'account_deletion_blocks_user_work': lambda _: False,

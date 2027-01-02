@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from testing.bounded_http import mock_post
 import asyncio
 import json
 import logging
@@ -1981,7 +1982,8 @@ def _stub_real_finalizer_over_failing_webhook(monkeypatch, status_code):
     monkeypatch.setattr(app_integrations, 'conversation_to_dict', lambda value: {})
     monkeypatch.setattr(app_integrations, 'safe_request_target', lambda url: (url, {'headers': {}, 'extensions': {}}))
     monkeypatch.setattr(app_integrations, 'get_webhook_circuit_breaker', lambda url: MagicMock())
-    monkeypatch.setattr(app_integrations, 'get_webhook_client', lambda: client)
+    monkeypatch.setattr(app_integrations, 'send_bounded', mock_post)
+    monkeypatch.setattr(app_integrations, 'get_pinned_delivery_client', lambda: client)
     monkeypatch.setattr(app_integrations, 'record_app_webhook_failure', MagicMock(return_value=0))
     monkeypatch.setattr(app_integrations, '_handle_webhook_health_action', MagicMock())
 
@@ -3007,7 +3009,8 @@ async def test_finalizer_completes_when_an_app_permanently_rejects_the_delivery(
     monkeypatch.setattr(app_integrations, 'as_sent', lambda uid, conversation, **_: conversation)
     monkeypatch.setattr(app_integrations, 'get_available_apps', lambda uid, **kwargs: [app])
     monkeypatch.setattr(app_integrations, 'conversation_to_dict', lambda conv: {'id': conv.id})
-    monkeypatch.setattr(app_integrations, 'get_webhook_client', lambda: webhook_client)
+    monkeypatch.setattr(app_integrations, 'send_bounded', mock_post)
+    monkeypatch.setattr(app_integrations, 'get_pinned_delivery_client', lambda: webhook_client)
     monkeypatch.setattr(app_integrations, 'is_app_webhook_disabled', lambda app_id: False)
     monkeypatch.setattr(app_integrations, 'safe_request_target', safe_target)
     record_failure = MagicMock(return_value=0)

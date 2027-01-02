@@ -8,6 +8,7 @@
 DNS is mocked; no test makes a network call.
 """
 
+from contextlib import asynccontextmanager
 import asyncio
 import ipaddress
 import socket
@@ -107,9 +108,10 @@ def test_chat_tool_request_targets_the_checked_address(monkeypatch):
     seen = {}
 
     class _Client(_NoNetwork):
-        async def request(self, method, url, **kwargs):
+        @asynccontextmanager
+        async def stream(self, method, url, **kwargs):
             seen.update(method=method, url=url, **kwargs)
-            return httpx.Response(200, json={'result': 'ok'})
+            yield httpx.Response(200, request=httpx.Request(method, url), json={'result': 'ok'})
 
     monkeypatch.setattr(app_tools.httpx, 'AsyncClient', _Client)
 
@@ -137,11 +139,12 @@ def test_chat_tool_falls_back_to_the_next_checked_address(monkeypatch):
     tried = []
 
     class _Client(_NoNetwork):
-        async def request(self, method, url, **kwargs):
+        @asynccontextmanager
+        async def stream(self, method, url, **kwargs):
             tried.append(url)
             if '93.184.216.34' in url:
                 raise httpx.ConnectError('unreachable')
-            return httpx.Response(200, json={'result': 'ok'})
+            yield httpx.Response(200, request=httpx.Request(method, url), json={'result': 'ok'})
 
     monkeypatch.setattr(app_tools.httpx, 'AsyncClient', _Client)
 

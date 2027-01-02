@@ -13,16 +13,67 @@ at application shutdown via ``close_all_clients()``.
 import asyncio
 import contextlib
 import ipaddress
+import json
 import logging
 import socket
 import time
 from collections import defaultdict
 from collections.abc import Awaitable, Callable
+from typing import Any
 from urllib.parse import urlparse
 
 import httpx
 
 logger = logging.getLogger(__name__)
+
+
+WEBHOOK_BODY_CAP = 64 * 1024
+TOOL_BODY_CAP = 512 * 1024
+
+
+class ResponseTooLarge(Exception):
+    """The decoded response exceeded the caller's byte budget."""
+
+
+async def read_bounded(response: httpx.Response, limit: int) -> bytes:
+    body = bytearray()
+    async for chunk in response.aiter_bytes():
+        if len(body) + len(chunk) > limit:
+            await response.aclose()
+            raise ResponseTooLarge()
+        body.extend(chunk)
+    return bytes(body)
+
+
+def read_bounded_sync(response: httpx.Response, limit: int) -> bytes:
+    body = bytearray()
+    for chunk in response.iter_bytes():
+        if len(body) + len(chunk) > limit:
+            response.close()
+            raise ResponseTooLarge()
+        body.extend(chunk)
+    return bytes(body)
+
+
+def json_bounded(raw: bytes) -> Any:
+    return json.loads(raw) if raw else None
+
+
+def materialized_response(response: httpx.Response, body: bytes) -> httpx.Response:
+    # iter_bytes already decoded content encodings. Restore the wire headers only
+    # after construction so HTTPX doesn't decompress the body a second time.
+    result = httpx.Response(
+        response.status_code, content=body, request=response.request, extensions=response.extensions
+    )
+    result.headers = response.headers
+    return result
+
+
+async def send_bounded(
+    client: httpx.AsyncClient, method: str, url: str, *, max_bytes: int, **kwargs: Any
+) -> httpx.Response:
+    async with client.stream(method, url, **kwargs) as response:
+        return materialized_response(response, await read_bounded(response, max_bytes))
 
 
 class UnsafeWebhookURLError(Exception):
@@ -181,6 +232,7 @@ async def pinned_request(
     url: str,
     *,
     headers: dict | None = None,
+    max_bytes: int | None = None,
     headers_for_attempt: Callable[[], dict] | None = None,
     before_attempt: Callable[[Exception | None], Awaitable[None]] | None = None,
     **kwargs,
@@ -197,14 +249,15 @@ async def pinned_request(
         if before_attempt is not None:
             await before_attempt(last_error)
         try:
-            return await client.request(
-                method,
-                pinned_url,
+            options = dict(
                 headers={**(headers or {}), **(headers_for_attempt() if headers_for_attempt else {}), **pin['headers']},
                 extensions=pin['extensions'],
                 follow_redirects=False,
                 **kwargs,
             )
+            if max_bytes is not None:
+                return await send_bounded(client, method, pinned_url, max_bytes=max_bytes, **options)
+            return await client.request(method, pinned_url, **options)
         except PINNED_FALLBACK_ERRORS as e:
             last_error = e
     assert last_error is not None  # safe_request_targets never returns an empty list

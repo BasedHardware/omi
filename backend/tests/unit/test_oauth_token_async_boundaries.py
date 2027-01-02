@@ -1,3 +1,4 @@
+from utils.http_client import WEBHOOK_BODY_CAP, ResponseTooLarge, send_bounded
 import asyncio
 import threading
 from contextlib import contextmanager
@@ -94,6 +95,9 @@ def _loaded_oauth_router() -> Iterator[tuple[ModuleType, ModuleType, ModuleType]
     http_client = _module(
         'utils.http_client',
         get_auth_client=lambda: None,
+        WEBHOOK_BODY_CAP=WEBHOOK_BODY_CAP,
+        ResponseTooLarge=ResponseTooLarge,
+        send_bounded=send_bounded,
         get_pinned_delivery_client=lambda: None,
         # Passthrough: none of this file's tests exercise the setup_completed_url
         # branch (default is_user_app_enabled=True skips it), so this only needs

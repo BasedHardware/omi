@@ -269,7 +269,7 @@ async def test_chat_delivery_decision(call, monkeypatch, decision):
     checks = MagicMock(side_effect=[decision])
     monkeypatch.setattr(webhook_delivery, 'account_deletion_blocks_user_work', checks)
     sent = AsyncMock(return_value=httpx.Response(200, json={'result': 'made it'}))
-    monkeypatch.setattr(httpx.AsyncClient, 'request', sent)
+    monkeypatch.setattr(http_client, 'send_bounded', sent)
     monkeypatch.setattr(
         http_client,
         'safe_request_targets_async',

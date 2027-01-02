@@ -17,6 +17,7 @@ fully documented shape reached ``_process_proactive_notification`` with
 ``data=None``, whose combined guard
 ``not app.has_capability(...) or not data`` logged the absence at ERROR level
 on every such webhook call. The capability half of that guard was unreachable
+from testing.bounded_http import mock_post
 from this call site (the caller had already checked it), so in production the
 signature was exclusively the benign-absence case.
 
@@ -247,7 +248,8 @@ def integration_harness() -> Iterator[SimpleNamespace]:
         ),
         'utils.http_client': _auto_module(
             'utils.http_client',
-            get_webhook_client=MagicMock(),
+            get_pinned_delivery_client=MagicMock(),
+            send_bounded=mock_post,
             get_webhook_circuit_breaker=MagicMock(return_value=circuit_breaker),
             get_webhook_semaphore=MagicMock(return_value=_asyncio.Semaphore(1)),
             latest_wins_start=MagicMock(return_value=1),
@@ -370,7 +372,7 @@ async def test_no_notification_response_does_not_log_error(integration_harness, 
     integration_harness.get_available_apps.return_value = [harness_app]
     client = _ok_webhook_client({'session_id': 'abc123'})  # documented no-op shape
 
-    with patch.object(app, 'get_webhook_client', return_value=client), patch.object(
+    with patch.object(app, 'get_pinned_delivery_client', return_value=client), patch.object(
         app, '_process_proactive_notification', integration_harness.proactive_processor
     ):
         with caplog.at_level(logging.ERROR, logger='utils.app_integrations'):
@@ -393,7 +395,7 @@ async def test_present_valid_notification_still_dispatches(integration_harness):
     integration_harness.get_available_apps.return_value = [harness_app]
     client = _ok_webhook_client({'notification': {'prompt': 'Help'}})
 
-    with patch.object(app, 'get_webhook_client', return_value=client), patch.object(
+    with patch.object(app, 'get_pinned_delivery_client', return_value=client), patch.object(
         app, '_process_proactive_notification', integration_harness.proactive_processor
     ):
         await app.trigger_realtime_integrations('uid-yes', [{'text': 'hi'}], 'conv-1')
@@ -416,7 +418,7 @@ async def test_non_dict_notification_payload_is_typed_rejection_not_crash(integr
     integration_harness.get_available_apps.return_value = [harness_app]
     client = _ok_webhook_client({'notification': 'a bare string is not a prompt template'})
 
-    with patch.object(app, 'get_webhook_client', return_value=client):
+    with patch.object(app, 'get_pinned_delivery_client', return_value=client):
         with caplog.at_level(logging.ERROR, logger='utils.app_integrations'):
             # Must not raise: the dispatch boundary stays fire-and-forget.
             await app.trigger_realtime_integrations('uid-badtype', [{'text': 'hi'}], 'conv-1')

@@ -1,5 +1,6 @@
 """Hosted app sends check delivery inside the outbound slot."""
 
+from testing.bounded_http import mock_post
 import asyncio
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, call
@@ -33,7 +34,8 @@ def delivery(monkeypatch):
     monkeypatch.setattr(apps, 'as_sent', lambda *a, **kw: conversation)
     monkeypatch.setattr(apps, '_delivery_payload', lambda conv: {})
     monkeypatch.setattr(apps, 'safe_request_target', lambda url: (url, {'headers': {}, 'extensions': {}}))
-    monkeypatch.setattr(apps, 'get_webhook_client', lambda: client)
+    monkeypatch.setattr(apps, 'send_bounded', mock_post)
+    monkeypatch.setattr(apps, 'get_pinned_delivery_client', lambda: client)
     monkeypatch.setattr(apps, 'get_webhook_circuit_breaker', lambda url: cb)
     monkeypatch.setattr(apps, 'get_webhook_semaphore', lambda: slot)
     monkeypatch.setattr(apps, 'record_app_webhook_failure', failure)

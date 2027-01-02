@@ -46,6 +46,9 @@ from utils.executors import (
 )
 from utils.webhook_delivery import DeliveryBlocked, DeliveryCheckUnavailable, check_delivery
 from utils.http_client import (
+    WEBHOOK_BODY_CAP,
+    ResponseTooLarge,
+    send_bounded,
     UnsafeWebhookURLError,
     get_pinned_delivery_client,
     get_webhook_semaphore,
@@ -2999,12 +3002,16 @@ async def enable_app_endpoint(app_id: str, request: Request, uid: str = Depends(
                     detail='This app has an invalid setup endpoint. Contact its developer.',
                 )
             res = None
+            oversized = False
             for pinned_url, pin_kwargs in pinned_targets:
                 try:
                     async with get_webhook_semaphore():
                         await check_delivery(uid, event_type='app_setup')
-                        res = await client.get(
+                        res = await send_bounded(
+                            client,
+                            'GET',
                             pinned_url,
+                            max_bytes=WEBHOOK_BODY_CAP,
                             headers=pin_kwargs['headers'],
                             extensions=pin_kwargs['extensions'],
                             follow_redirects=False,
@@ -3014,6 +3021,9 @@ async def enable_app_endpoint(app_id: str, request: Request, uid: str = Depends(
                     raise HTTPException(
                         status_code=503, detail='App setup is temporarily unavailable. Please try again shortly.'
                     ) from None
+                except ResponseTooLarge:
+                    oversized = True
+                    break
                 except (UnsafeWebhookURLError, httpx.InvalidURL):
                     # InvalidURL: a malformed developer URL that survived pinning (e.g. illegal
                     # characters in the path) must not 500 — it is an app misconfiguration,
@@ -3034,19 +3044,19 @@ async def enable_app_endpoint(app_id: str, request: Request, uid: str = Depends(
                     )
                     res = None
                     continue
-            if res is None:
+            if res is None and not oversized:
                 logger.warning('app_install_failure class=setup_unavailable')
                 raise HTTPException(
                     status_code=503,
                     detail='Unable to verify app setup. Try again, or contact the app developer if this continues.',
                 )
-            if res.status_code != 200:
+            if res is not None and res.status_code != 200:
                 logger.warning(f'app_install_failure class=setup_unavailable status={res.status_code}')
                 raise HTTPException(
                     status_code=503,
                     detail='Unable to verify app setup. Try again, or contact the app developer if this continues.',
                 )
-            if not _setup_completed_from_response(res):
+            if res is None or not _setup_completed_from_response(res):
                 logger.warning('app_install_failure class=setup_incomplete')
                 integration = app.external_integration
                 has_setup_ui = bool(

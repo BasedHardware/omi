@@ -19,7 +19,9 @@ from utils.http_client import (
     safe_request_target,
     UnsafeWebhookURLError,
     get_pinned_delivery_client,
-    get_webhook_client,
+    WEBHOOK_BODY_CAP,
+    ResponseTooLarge,
+    send_bounded,
     get_webhook_circuit_breaker,
     get_webhook_semaphore,
     latest_wins_start,
@@ -369,17 +371,20 @@ async def trigger_external_integrations(
                     headers.update(
                         transport.delivery_headers(uid, url, payload, idempotency_key=idempotency_key or None)
                     )
-                client = get_pinned_delivery_client() if transport else get_webhook_client()
+                client = get_pinned_delivery_client()
                 try:
                     await check_delivery(uid, event_type='app_conversation', again=True)
-                    response = await client.post(
+                    response = await send_bounded(
+                        client,
+                        'POST',
                         pinned_url,
+                        max_bytes=WEBHOOK_BODY_CAP,
                         json=payload,
                         headers=headers,
                         extensions=pin_kwargs['extensions'],
                         follow_redirects=False,
                     )
-                except (httpx.RequestError, TimeoutError) as e:
+                except (httpx.RequestError, TimeoutError, ResponseTooLarge) as e:
                     is_timeout = isinstance(e, (httpx.TimeoutException, TimeoutError))
                     journey_attempt.fail('upstream_timeout' if is_timeout else 'provider_error')
                     cb.record_failure()
@@ -899,10 +904,13 @@ async def _async_trigger_realtime_audio_bytes(uid: str, sample_rate: int, data: 
                     return  # Check again after acquiring semaphore
                 if transport:
                     headers.update(transport.raw_delivery_headers(uid, url, body))
-                client = get_pinned_delivery_client() if transport else get_webhook_client()
+                client = get_pinned_delivery_client()
                 await check_delivery(uid, event_type='app_audio', fresh=False)
-                response = await client.post(
+                response = await send_bounded(
+                    client,
+                    'POST',
                     pinned_url,
+                    max_bytes=WEBHOOK_BODY_CAP,
                     content=body,
                     headers=headers,
                     extensions=pin_kwargs['extensions'],
@@ -1007,14 +1015,17 @@ async def _async_trigger_realtime_integrations(
             async with get_webhook_semaphore():
                 if transport:
                     headers.update(transport.delivery_headers(uid, url, payload))
-                client = get_pinned_delivery_client() if transport else get_webhook_client()
+                client = get_pinned_delivery_client()
                 if ownership is not None:
                     await ownership.check()
                     if not await ownership.begin(webhook_effect):
                         return
                 await check_delivery(uid, event_type='app_transcript', fresh=False)
-                response = await client.post(
+                response = await send_bounded(
+                    client,
+                    'POST',
                     pinned_url,
+                    max_bytes=WEBHOOK_BODY_CAP,
                     json=payload,
                     headers=headers,
                     extensions=pin_kwargs['extensions'],

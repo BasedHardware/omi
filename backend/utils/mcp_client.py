@@ -24,7 +24,14 @@ import httpx
 
 from database import redis_db
 from models.app import ChatTool
-from utils.http_client import PINNED_FALLBACK_ERRORS, UnsafeWebhookURLError, pinned_request, pinned_stream
+from utils.http_client import (
+    PINNED_FALLBACK_ERRORS,
+    TOOL_BODY_CAP,
+    ResponseTooLarge,
+    UnsafeWebhookURLError,
+    pinned_request,
+    pinned_stream,
+)
 from utils.log_sanitizer import sanitize
 from utils.webhook_delivery import DeliveryBlocked, DeliveryCheckUnavailable, delivery_check_for_attempt
 import logging
@@ -476,6 +483,7 @@ async def _mcp_post(
             server_url,
             json=payload,
             headers=headers,
+            max_bytes=TOOL_BODY_CAP,
             before_attempt=delivery_check_for_attempt(uid, 'mcp_rpc'),
         )
 
@@ -596,7 +604,6 @@ async def _sse_send_and_receive_inner(
             if stream.status_code == 401:
                 raise McpAuthenticationRequired("MCP server returned 401 Unauthorized")
             if stream.status_code >= 400 or 300 <= stream.status_code < 400:
-                await stream.aread()
                 raise httpx.HTTPStatusError(
                     f"SSE connection failed with {stream.status_code}",
                     request=stream.request,
@@ -608,17 +615,24 @@ async def _sse_send_and_receive_inner(
             event_type = ""
             event_data_lines: list[str] = []
 
+            event_bytes = 0
             async for raw_chunk in stream.aiter_text():
-                buf += raw_chunk
-                while "\n" in buf:
-                    line, buf = buf.split("\n", 1)
-                    line = line.rstrip("\r")
+                for fragment in raw_chunk.splitlines(keepends=True):
+                    event_bytes += len(fragment.encode("utf-8"))
+                    if event_bytes > TOOL_BODY_CAP:
+                        await stream.aclose()
+                        raise ResponseTooLarge()
+                    buf += fragment
+                    if not fragment.endswith("\n"):
+                        continue
+                    line, buf = buf.rstrip("\r\n"), ""
 
                     if line.startswith("event:"):
                         event_type = line[6:].strip()
                     elif line.startswith("data:"):
                         event_data_lines.append(line[5:].strip())
                     elif line == "":
+                        event_bytes = 0
                         # End of event
                         data_str = "\n".join(event_data_lines)
                         event_data_lines = []
@@ -644,6 +658,7 @@ async def _sse_send_and_receive_inner(
                                     post_endpoint,
                                     json=payload,
                                     headers=post_headers,
+                                    max_bytes=TOOL_BODY_CAP,
                                     before_attempt=delivery_check_for_attempt(uid, 'mcp_rpc'),
                                 )
                                 if post_response.status_code in (401, 403) or (

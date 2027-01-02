@@ -8,6 +8,7 @@ status/detail contract for each failure class through a real FastAPI TestClient
 request with stub DB seams and a stub webhook client. No live services.
 """
 
+from contextlib import asynccontextmanager
 import os
 from contextlib import ExitStack
 from copy import copy
@@ -36,15 +37,22 @@ class _Client:
         self.error = error
         self.calls = 0
 
-    async def get(self, url, **_kwargs):
+    @asynccontextmanager
+    async def stream(self, method, url, **_kwargs):
         self.calls += 1
         if self.error is not None:
             raise self.error
-        return self.response
+        self.response.request = httpx.Request(method, url)
+        yield self.response
 
 
 def _response(status: int, content: bytes = COMPLETED) -> httpx.Response:
-    return httpx.Response(status, content=content, headers={'Content-Type': 'application/json'})
+    return httpx.Response(
+        status,
+        request=httpx.Request('GET', 'https://provider.test'),
+        content=content,
+        headers={'Content-Type': 'application/json'},
+    )
 
 
 def _app_dict(**overrides):
@@ -240,10 +248,11 @@ def test_setup_probe_uses_the_pinned_target():
     seen = {}
 
     class _CaptureClient:
-        async def get(self, url, **kwargs):
+        @asynccontextmanager
+        async def stream(self, method, url, **kwargs):
             seen['url'] = url
             seen['kwargs'] = kwargs
-            return _response(200)
+            yield _response(200)
 
     def _pin(url):
         seen['pinned_from'] = url
@@ -294,11 +303,12 @@ def test_setup_probe_tries_every_safe_address_before_reporting_unavailable():
     attempts = []
 
     class _FlakyClient:
-        async def get(self, url, **_kwargs):
+        @asynccontextmanager
+        async def stream(self, method, url, **_kwargs):
             attempts.append(url)
             if '93.184.216.34' in url:
                 raise httpx.ConnectError('first address unreachable')
-            return _response(200)
+            yield _response(200)
 
     def _pin(url):
         query = url.partition('?')[2]

@@ -1,3 +1,4 @@
+from contextlib import asynccontextmanager
 import asyncio
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -19,9 +20,10 @@ class _RecordingClient:
     def __init__(self):
         self.urls = []
 
-    async def get(self, url, **_kwargs):
+    @asynccontextmanager
+    async def stream(self, method, url, **_kwargs):
         self.urls.append(url)
-        return httpx.Response(
+        yield httpx.Response(
             200,
             content=COMPLETED,
             headers={'Content-Type': 'application/json'},

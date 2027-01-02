@@ -1,5 +1,6 @@
 """Real app HTTP metadata and real finalized-webhook composition with fake IO."""
 
+from testing.bounded_http import mock_post
 import json
 import os
 from types import SimpleNamespace
@@ -183,6 +184,7 @@ async def test_actual_finalized_fanout_signs_payload_and_retains_idempotency(con
     monkeypatch.setattr(integrations, 'record_app_webhook_success', lambda *args: None)
     monkeypatch.setattr(integrations, 'record_app_usage', lambda *args, **kwargs: None)
     client = SimpleNamespace(post=AsyncMock(return_value=SimpleNamespace(status_code=202, json=lambda: {})))
+    monkeypatch.setattr(integrations, 'send_bounded', mock_post)
     monkeypatch.setattr(integrations, 'get_pinned_delivery_client', lambda: client)
     delivery = integrations.trigger_external_integrations(
         'user-a', conversation, idempotency_key='durable-key', require_delivery=True

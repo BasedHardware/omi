@@ -8,6 +8,7 @@ Verifies:
 - Circuit breaker + health tracking in chat tool endpoints
 """
 
+from testing.bounded_http import mock_request
 import json
 import os
 import socket
@@ -754,6 +755,7 @@ class TestChatToolCircuitBreaker:
             patch.object(mod, "is_app_webhook_disabled", return_value=False),
             patch.object(mod, "get_webhook_circuit_breaker", return_value=mock_cb),
             patch.object(mod, "record_app_webhook_success") as mock_success,
+            patch("utils.http_client.send_bounded", mock_request),
             patch("httpx.AsyncClient") as mock_client_cls,
         ):
             mock_client = AsyncMock()
@@ -795,6 +797,7 @@ class TestChatToolCircuitBreaker:
             patch.object(mod, "is_app_webhook_disabled", return_value=False),
             patch.object(mod, "get_webhook_circuit_breaker", return_value=mock_cb),
             patch.object(mod, "record_app_webhook_failure", return_value=0) as mock_fail,
+            patch("utils.http_client.send_bounded", mock_request),
             patch("httpx.AsyncClient") as mock_client_cls,
         ):
             mock_client = AsyncMock()
@@ -830,6 +833,7 @@ class TestChatToolCircuitBreaker:
             patch.object(mod, "is_app_webhook_disabled", return_value=False),
             patch.object(mod, "get_webhook_circuit_breaker", return_value=mock_cb),
             patch.object(mod, "record_app_webhook_failure", return_value=0) as mock_fail,
+            patch("utils.http_client.send_bounded", mock_request),
             patch("httpx.AsyncClient") as mock_client_cls,
         ):
             mock_client = AsyncMock()
@@ -1191,6 +1195,7 @@ class TestMarketplaceIntegrationHealthPaths:
             patch.object(_app_tools, 'is_app_webhook_disabled', return_value=False),
             patch.object(_app_tools, 'get_webhook_circuit_breaker', return_value=mock_cb),
             patch.object(_app_tools, 'record_app_webhook_failure', return_value=0) as mock_fail,
+            patch("utils.http_client.send_bounded", mock_request),
             patch("httpx.AsyncClient") as mock_client_cls,
         ):
             mock_client = AsyncMock()
