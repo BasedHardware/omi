@@ -20,8 +20,8 @@ with (directory / 'lock').open('a') as lock:
         pid, port = map(int, claim.stem.split('-'))
         try:
             os.kill(pid, 0)
-        except ProcessLookupError:
-            claim.unlink()
+        except (ProcessLookupError, PermissionError):
+            claim.unlink(missing_ok=True)
         else:
             claimed.add(port)
 

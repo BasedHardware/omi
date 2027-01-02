@@ -38,7 +38,7 @@ type server struct {
 }
 
 func (s *server) consumerInterval() time.Duration {
-	if s.cfg.consumerInterval > 0 {
+	if s != nil && s.cfg.consumerInterval > 0 {
 		return s.cfg.consumerInterval
 	}
 	return time.Second

@@ -25,7 +25,9 @@ func TestInstallerProgress(t *testing.T) {
 		}
 	}))
 	defer s.Close()
-	c := NewCandidates("test", nil, candidateTransport(200*time.Millisecond))
+	tr := candidateTransport(200 * time.Millisecond)
+	tr.ResponseHeaderTimeout = 5 * time.Second
+	c := NewCandidates("test", nil, tr)
 	body := c.open(t.Context(), s.URL+"/Omi.zip")
 	if body == nil {
 		t.Fatal("installer unavailable")
@@ -49,7 +51,9 @@ func TestInstallerProgress(t *testing.T) {
 			}
 		}))
 		defer slow.Close()
-		c := NewCandidates("test", nil, candidateTransport(80*time.Millisecond))
+		tr := candidateTransport(80 * time.Millisecond)
+		tr.ResponseHeaderTimeout = 5 * time.Second
+		c := NewCandidates("test", nil, tr)
 		body := c.open(t.Context(), slow.URL+"/Omi.zip")
 		if body == nil {
 			t.Fatal("installer unavailable")
