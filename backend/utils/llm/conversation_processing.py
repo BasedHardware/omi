@@ -41,7 +41,7 @@ from models.structured_extraction import (
 )
 from .clients import get_llm, get_llm_gateway_chat_structured, parser
 from .discard_parser import DiscardConversation, LenientDiscardParser
-from .gateway_error_contract import is_byok_rate_limit_gateway_error
+from .gateway_error_contract import is_byok_rate_limit_gateway_error, retryable_provider_failure_answer_enabled
 from utils.byok import has_byok_keys
 from utils.conversations import followups_section
 from utils.conversations.meeting_participants import MeetingRoster
@@ -735,6 +735,13 @@ def _shaped_conversation_notes_steps(
                         response = await call_model.ainvoke(messages)
                     else:
                         response = await invoke_notes_model_with_route_fallback(call_model, messages)
+                # LangChain can auto-close partial JSON and silently lose the remaining sections.
+                if (
+                    getattr(response, 'response_metadata', {}).get('finish_reason') == 'length'
+                    and retryable_provider_failure_answer_enabled()
+                    and OutputParserException is not None
+                ):
+                    raise OutputParserException('Notes completion reached the output limit')
                 content = getattr(response, 'content', response)
                 if isinstance(content, list):
                     content = ''.join(part.get('text', '') if isinstance(part, dict) else str(part) for part in content)
