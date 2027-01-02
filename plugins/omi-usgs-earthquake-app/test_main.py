@@ -4,6 +4,7 @@ import sys
 import types
 import unittest
 from datetime import datetime, timezone
+from unittest.mock import patch
 
 
 class DummyState:
@@ -231,6 +232,21 @@ class UsgsEarthquakeAppTest(unittest.TestCase):
                 "longitude": -122.4,
                 "depth_km": 8.2,
             },
+        )
+
+    def test_full_page_is_not_reported_as_every_match(self):
+        async def full_page(params):
+            return {"features": [{"id": f"us{i}", "properties": {"mag": 5.0}} for i in range(params["limit"])]}
+
+        nearby = {"latitude": 37.0, "longitude": -122.0}
+        with patch.object(main, "_usgs_get", full_page):
+            recent = asyncio.run(main.tool_recent_earthquakes(DummyRequest({"hours": 168})))
+            near = asyncio.run(main.tool_nearby_earthquakes(DummyRequest({**nearby, "limit": 3})))
+        self.assertEqual(
+            recent.message, "Showing 5 earthquake event(s), the limit for this search; more may match."
+        )
+        self.assertEqual(
+            near.message, "Showing 3 nearby earthquake event(s), the limit for this search; more may match."
         )
 
     def test_search_handlers_preserve_magnitude_filters(self):
