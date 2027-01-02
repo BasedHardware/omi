@@ -8,6 +8,7 @@ import os
 import time
 import uuid
 from datetime import datetime
+from urllib.parse import quote
 from typing import Any, Callable, Dict, List, Optional, Tuple, Union, cast
 from config.action_item_reminder_policy import should_schedule_action_item_reminder
 from firebase_admin import messaging, auth
@@ -150,6 +151,12 @@ def _build_webpush_config(
         config_kwargs['notification'] = messaging.WebpushNotification(title=title, body=body, icon='/logo.png')
 
     if link and link.startswith('/') and not link.startswith('//'):
+        # Firebase can open this link directly, bypassing the service worker's recap translation.
+        route, _, recap_id = link[1:].partition('/')
+        if route in ('daily-summary', 'recaps'):
+            link = '/conversations'
+            if recap_id:
+                link += f'?recap={quote(recap_id, safe="")}'
         origin = os.getenv('WEB_APP_ORIGIN', 'https://app.omi.me').rstrip('/')
         link = f'{origin}{link}'
     if link and link.startswith('https://'):

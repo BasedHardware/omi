@@ -160,6 +160,9 @@ def test_visible_and_data_only_platform_configs(monkeypatch):
         visible = web('t', title='T', body='B', link='/chat/omi')
         assert visible.notification.icon == '/logo.png'
         assert visible.fcm_options.link == 'https://app.omi.me/chat/omi'
+        for route in ('daily-summary', 'recaps'):
+            assert web('t', link=f'/{route}/a&b').fcm_options.link == 'https://app.omi.me/conversations?recap=a%26b'
+            assert web('t', link=f'/{route}').fcm_options.link == 'https://app.omi.me/conversations'
         for link in ('http://evil', '//evil.com', 'ftp://evil', 'relative'):
             assert web('t', link=link).fcm_options is None
         monkeypatch.setenv('WEB_APP_ORIGIN', 'https://example.org/')
