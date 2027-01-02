@@ -1,10 +1,12 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:ui' show Locale;
 
 import 'package:clock/clock.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:provider/provider.dart';
 import 'package:omi/utils/conversations/conversation_title.dart';
 import 'package:omi/app_globals.dart';
@@ -26,6 +28,7 @@ import 'package:omi/backend/http/api/conversations.dart';
 import 'package:omi/backend/http/api_result.dart';
 import 'package:omi/env/env.dart';
 import 'package:omi/gen/siri_pigeon.g.dart';
+import 'package:omi/ui/format/speaker_names.dart';
 import 'package:omi/utils/logger.dart';
 import 'package:omi/utils/analytics/analytics_manager.dart';
 import 'package:omi/utils/analytics/registry/events.g.dart' as siri_events;
@@ -835,9 +838,9 @@ class SiriIntegration extends SiriEventsApi {
           rows.where((row) => row.id.isNotEmpty && !siriConversationIsIndexable(row, now)).map((row) => row.id).toSet();
       _fenceIneligible('conversation', removed, epoch);
       if (removed.isNotEmpty) await _removeRequired(uid, generation, 'conversation', removed);
-      final projected = _conversationProjection(rows, epoch);
+      final projected = await _conversationProjection(rows, epoch);
       await _nativeOperation(() async {
-        if (_uid != uid || _accountGeneration != generation) return;
+        if (!_currentOwner(uid, generation) || epoch < _minimumSourceEpoch) return;
         if (projected.isNotEmpty) await _host.upsertConversations(uid, projected);
       }, indexWork: true);
     } catch (error) {
@@ -854,18 +857,21 @@ class SiriIntegration extends SiriEventsApi {
     final epoch = sourceEpoch ?? _nextEpoch();
     if (epoch < _minimumSourceEpoch) return;
     _pendingReconciles['conversation'] = _PendingSiriReconcile('conversation', () async {
+      if (!_currentOwner(uid, generation) || epoch < _minimumSourceEpoch) return;
+      final projected = await _conversationProjection(rows, epoch);
       if (_currentOwner(uid, generation) && epoch >= _minimumSourceEpoch) {
-        await _host.reconcileConversations(
-          uid,
-          _conversationProjection(rows, epoch),
-          coveredAfter?.millisecondsSinceEpoch,
-        );
+        await _host.reconcileConversations(uid, projected, coveredAfter?.millisecondsSinceEpoch);
       }
     });
     await _flushPendingWork(uid, generation);
   }
 
-  List<SiriConversation> _conversationProjection(List<ServerConversation> rows, int sourceEpoch) {
+  Future<List<SiriConversation>> _conversationProjection(List<ServerConversation> rows, int sourceEpoch) async {
+    final l10n = SpeakerNames.contextFreeL10n();
+    // An index refresh can precede the first MaterialApp frame. Load the same date symbols.
+    final locale = Locale(l10n.localeName.split('_').first);
+    const delegate = GlobalMaterialLocalizations.delegate;
+    await delegate.load(delegate.isSupported(locale) ? locale : const Locale('en'));
     final now = DateTime.now();
     final newest = List<ServerConversation>.of(rows)
       ..sort((a, b) => (b.startedAt ?? b.createdAt).compareTo(a.startedAt ?? a.createdAt));
@@ -875,8 +881,8 @@ class SiriIntegration extends SiriEventsApi {
         .map(
           (row) => SiriConversation(
             id: row.id,
-            // Siri shows the title: repair legacy citation debris as every display surface does.
-            title: presentableConversationTitle(row),
+            // Index the recording date when the conversation has no name.
+            title: presentableConversationTitleOrFallback(row, l10n),
             summary: row.structured.overview,
             startedAtMs: (row.startedAt ?? row.createdAt).millisecondsSinceEpoch,
             updatedAtMs: (row.finishedAt ?? row.createdAt).millisecondsSinceEpoch,

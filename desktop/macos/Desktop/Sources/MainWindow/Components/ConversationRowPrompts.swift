@@ -24,7 +24,7 @@ final class ConversationRowPrompts: ObservableObject {
   }
 
   func requestRename(_ conversation: ServerConversation) {
-    renameText = conversation.title
+    renameText = conversation.structured.title
     renaming = conversation
   }
 }

@@ -6,6 +6,9 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:omi/backend/http/api/conversations.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/conversation.dart';
+import 'package:omi/backend/schema/structured.dart';
+import 'package:omi/backend/schema/transcript_segment.dart';
+import 'package:omi/ui/format/omi_date_format.dart';
 import 'package:omi/l10n/app_localizations.dart';
 import 'package:omi/pages/conversations/widgets/synced_conversation_list_item.dart';
 import 'package:omi/providers/conversation_provider.dart';
@@ -50,6 +53,32 @@ void main() {
     TranscriptionPendingConversations.reset();
   });
   tearDown(TranscriptionPendingConversations.reset);
+
+  testWidgets('synced rows switch to the date when the name goes away, including discarded rows', (tester) async {
+    final start = DateTime(2026, 12, 24, 15, 40);
+    const words = 'The first sentence of this recording.';
+    ServerConversation row(String title, {bool discarded = false}) => ServerConversation(
+          id: 'same',
+          createdAt: start,
+          structured: Structured(title, ''),
+          status: ConversationStatus.completed,
+          discarded: discarded,
+          transcriptSegments: [
+            TranscriptSegment(
+                id: 's', text: words, speaker: null, isUser: false, personId: null, start: 0, end: 1, translations: []),
+          ],
+        );
+    Future<ReprocessResult> unexpected(String id) async => throw StateError('unexpected retry');
+    await _pump(tester, unexpected, conversation: row('Picnic'));
+    expect(find.text('Picnic'), findsOneWidget);
+    for (final discarded in [false, true]) {
+      await _pump(tester, unexpected, conversation: row('', discarded: discarded));
+      final dates = OmiDateFormat.of(tester.element(find.byType(SyncedConversationListItem)));
+      expect(find.text(dates.dateTime(start)), findsOneWidget);
+      expect(find.text(words), findsNothing);
+      expect(find.text('Picnic'), findsNothing);
+    }
+  });
 
   testWidgets('a reprocess answered transcription pending says not transcribed, not nothing', (tester) async {
     final l10n = await _pump(tester,

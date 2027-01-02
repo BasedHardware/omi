@@ -17,13 +17,10 @@ const int conversationFallbackTitleMaxChars = 60;
 
 const _sentenceTerminators = {'.', '!', '?'};
 
-/// Last-resort title for a legacy kept row the server left untitled. A port of the server's
-/// `deterministic_minimum_title` transcript branch, pinned by
-/// `contracts/parity/deterministic_title.json`: the non-blank segment texts joined with spaces,
-/// whitespace collapsed, cut after the first `.`/`!`/`?`, then cut to 60 code points on a word
-/// boundary (a hard cut for one unbroken token), with no ellipsis. Null when the payload carries no
-/// transcript text; the server's time label depends on the user's zone and stays server-side.
-String? transcriptFallbackTitle(ServerConversation conversation) {
+/// Recognize the server's first-sentence placeholder while it generates a title.
+/// Only for comparison against an existing title. Never use it to name a row.
+/// Matches the server vectors in `contracts/parity/deterministic_title.json`.
+String? deterministicTranscriptTitle(ServerConversation conversation) {
   final joined = conversation.transcriptSegments.map((s) => s.text.trim()).where((t) => t.isNotEmpty).join(' ');
   final collapsed = joined.split(RegExp(r'\s+')).where((word) => word.isNotEmpty).join(' ');
   if (collapsed.isEmpty) return null;
@@ -50,11 +47,8 @@ bool awaitsLiveTitle(ServerConversation conversation, {String? title}) =>
     conversation.v3?.tileState == ConversationTileState.live &&
     presentableConversationTitle(conversation, title: title).isEmpty;
 
-/// The display title of a kept (not discarded) conversation: its title, else transcript text,
-/// else a localized recording date/time. The last case reports [ConversationUntitledRendered]
-/// so missing server titles remain observable. [title] overrides the raw structured title
-/// when a surface already normalized it. Citation debris (`[s01234]`, `Speaker_00`) is
-/// repaired for display; edit fields keep the stored title.
+/// Display a real title or the local recording date. Keep the original untitled
+/// telemetry limited to recordings without transcript text.
 String conversationDisplayTitle(
   ServerConversation conversation,
   AppLocalizations l10n, {
@@ -64,9 +58,9 @@ String conversationDisplayTitle(
 }) {
   final trimmed = presentableConversationTitle(conversation, title: title);
   if (trimmed.isNotEmpty) return trimmed;
-  final fallback = transcriptFallbackTitle(conversation);
-  if (fallback != null) return fallback;
-  UntitledConversationTelemetry.report(conversation, surface);
+  if (!conversation.transcriptSegments.any((segment) => segment.text.trim().isNotEmpty)) {
+    UntitledConversationTelemetry.report(conversation, surface);
+  }
   return recordingFallbackTitle(conversation, l10n, dates: dates);
 }
 
@@ -78,19 +72,27 @@ String presentableConversationTitle(ServerConversation conversation, {String? ti
   return presentableNoteTitle(title ?? conversation.structured.title, knownIDs).trim();
 }
 
-/// The repaired title for secondary surfaces (rows, search, share subject), with no untitled
-/// telemetry. A stored title that repairs to nothing (it was only debris) falls back like an untitled
-/// one; an empty stored title stays empty, as these surfaces always rendered it.
-String presentableConversationTitleOrFallback(ServerConversation conversation, AppLocalizations l10n) {
+/// Secondary surfaces (search, person, synced rows and Siri) do not emit title telemetry.
+String presentableConversationTitleOrFallback(
+  ServerConversation conversation,
+  AppLocalizations l10n, {
+  OmiDateFormat? dates,
+}) {
   final repaired = presentableConversationTitle(conversation);
-  if (repaired.isNotEmpty || conversation.structured.title.trim().isEmpty) return repaired;
-  return transcriptFallbackTitle(conversation) ?? recordingFallbackTitle(conversation, l10n);
+  if (repaired.isNotEmpty) return repaired;
+  if (awaitsLiveTitle(conversation)) return l10n.listening;
+  return recordingFallbackTitle(conversation, l10n, dates: dates);
 }
 
 /// A presentation-only label; never save this placeholder as a user title.
 String recordingFallbackTitle(ServerConversation conversation, AppLocalizations l10n, {OmiDateFormat? dates}) {
+  return recordingDateTitle(conversation.startedAt ?? conversation.createdAt, l10n, dates: dates);
+}
+
+/// [recordingFallbackTitle] for a chat citation, which carries only the conversation's time.
+String recordingDateTitle(DateTime at, AppLocalizations l10n, {OmiDateFormat? dates}) {
   final formatter = dates ?? OmiDateFormat(locale: Locale(l10n.localeName), use24HourFormat: false, l10n: l10n);
-  return formatter.dateTime((conversation.startedAt ?? conversation.createdAt).toLocal());
+  return formatter.dateTime(at.toLocal());
 }
 
 /// A presentation-only title for a recording the server has not finished and has not named: when it

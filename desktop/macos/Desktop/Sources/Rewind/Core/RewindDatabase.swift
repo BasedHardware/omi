@@ -2443,6 +2443,7 @@ actor RewindDatabase {
         index: "idx_action_items_repeat_key", on: "action_items", columns: ["repeatKey"], options: .unique,
         condition: Column("repeatKey") != nil)
     }
+    Self.registerConversationTitleWithheldMigration(on: &migrator)
     SiriMemoryExpirySchema.registerMigration(on: &migrator)
     LocalEmbeddingStore.registerMigration(on: &migrator)
     ProactivityRetirementMigration.registerMigration(on: &migrator)
@@ -2520,6 +2521,13 @@ actor RewindDatabase {
   static func registerConversationCaptureGroupMigration(on migrator: inout DatabaseMigrator) {
     migrator.registerMigration("addConversationCaptureGroup") { db in
       try Self.addTranscriptionSessionColumnIfMissing(db, name: "captureGroupJson", type: .text)
+    }
+  }
+
+  /// A withheld name stays withheld when the row is read from the cache, before the server answers or offline.
+  static func registerConversationTitleWithheldMigration(on migrator: inout DatabaseMigrator) {
+    migrator.registerMigration("addConversationTitleWithheld") { db in
+      try Self.addTranscriptionSessionColumnIfMissing(db, name: "titleWithheld", type: .boolean)
     }
   }
 

@@ -45,8 +45,9 @@ struct ConversationStatusBadge: View {
         color: Ink.accent,
         help: ConversationProcessingProgress.untitledRecoverableBadgeHelp
       )
-    case .titled, .untitledEmpty, .unknown:
-      // Titled state — no badge needed. Empty-state untitled also stays
+    case .titled, .untitledEmpty, .unknown, .nameWithheld:
+      // Titled state — no badge needed. A withheld name is not a failure.
+      // Empty-state untitled also stays
       // quiet (probably ambient capture, no value in surfacing a pill).
       EmptyView()
     }

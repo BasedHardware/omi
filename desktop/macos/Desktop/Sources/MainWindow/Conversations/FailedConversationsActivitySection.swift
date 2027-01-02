@@ -75,7 +75,7 @@ struct FailureActivityPresentation: Equatable {
       when = OmiDateFormat.timestamp(start, now: now)
     } else {
       let isToday = Calendar.autoupdatingCurrent.isDate(start, inSameDayAs: now)
-      when = isToday ? nil : OmiDateFormat.dayHeader(start, now: now)
+      when = isToday || !conversation.hasIdentifyingTitle ? nil : OmiDateFormat.dayHeader(start, now: now)
     }
   }
 }

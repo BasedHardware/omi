@@ -34,6 +34,9 @@ enum ConversationDisplayState: Equatable {
   /// recoverable content — usually a silent LLM failure. Surface a reprocess
   /// affordance.
   case untitledRecoverable
+  /// The server withholds the name, for example because part of the recording was deleted. Nothing
+  /// failed and a retry cannot help, so the row shows its recording date.
+  case nameWithheld
   /// Empty/very short capture — genuinely nothing to title. No CTA.
   case untitledEmpty
   /// Pipeline reported failure. Reprocess affordance offered.
@@ -277,6 +280,7 @@ struct ServerConversation: Codable, Identifiable, Equatable {
       && lhs.audioTimelineVersion == rhs.audioTimelineVersion
       && lhs.createdFromSegments == rhs.createdFromSegments
       && lhs.meetingIdentity == rhs.meetingIdentity
+      && lhs.titleWithheld == rhs.titleWithheld
   }
 
   let id: String
@@ -335,6 +339,9 @@ struct ServerConversation: Codable, Identifiable, Equatable {
   let deferred: Bool
   /// Cross-surface event membership; nil for a conversation captured by one surface.
   var captureGroup: ServerCaptureGroup?
+  /// The server names every recording it finishes and says `summary_retryable` when that failed. One
+  /// that is finished, nameless and not retryable had its name withheld.
+  var titleWithheld = false
 
   enum CodingKeys: String, CodingKey {
     case id
@@ -363,6 +370,11 @@ struct ServerConversation: Codable, Identifiable, Equatable {
     case folderId = "folder_id"
     case inputDeviceName = "input_device_name"
     case deferred
+  }
+
+  /// Read from the response only; never written back.
+  private enum ServerOnlyKeys: String, CodingKey {
+    case v3Derived = "v3_derived"
   }
 
   init(from decoder: Decoder) throws {
@@ -425,6 +437,10 @@ struct ServerConversation: Codable, Identifiable, Equatable {
     tileState = wire.tileState
     deferred = wire.deferred ?? false
     captureGroup = wire.captureGroup.map(ServerCaptureGroup.init)
+    let serverOnly = try decoder.container(keyedBy: ServerOnlyKeys.self)
+    titleWithheld =
+      (try? serverOnly.decodeIfPresent(Bool.self, forKey: .v3Derived)) == true
+      && wire.summaryRetryable != true && status == .completed && structured.title.isEmpty
   }
 
   private static func parseDate(_ s: String, decoder: Decoder) throws -> Date {
@@ -489,7 +505,8 @@ struct ServerConversation: Codable, Identifiable, Equatable {
     inputDeviceName: String?,
     deferred: Bool = false,
     localSummary: ConversationLocalSummary? = nil,
-    captureGroup: ServerCaptureGroup? = nil
+    captureGroup: ServerCaptureGroup? = nil,
+    titleWithheld: Bool = false
   ) {
     self.id = id
     self.createdAt = createdAt
@@ -526,17 +543,12 @@ struct ServerConversation: Codable, Identifiable, Equatable {
     self.inputDeviceName = inputDeviceName
     self.deferred = deferred
     self.captureGroup = captureGroup
+    self.titleWithheld = titleWithheld
   }
 
-  /// Returns the title from structured data, or a fallback.
-  ///
-  /// Prefer ``displayTitle`` in UI surfaces — it disambiguates between "no
-  /// title because still processing", "no title because locked", and "no
-  /// title because the LLM gave up" instead of collapsing all three to a
-  /// flat "Untitled Conversation" string. This getter stays for callers
-  /// that need a single plain string (exports, log lines, copy-to-clipboard).
+  /// Preserve the original spelling for callers that work with the stored name.
   var title: String {
-    structured.title.isEmpty ? "Untitled Conversation" : structured.title
+    structured.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? recordingDateTitle : structured.title
   }
 
   /// What a row/header should actually render for this conversation's state.
@@ -546,10 +558,10 @@ struct ServerConversation: Codable, Identifiable, Equatable {
   /// 2. locked (subscription gating) → "Locked"
   /// 3. no transcript → `transcriptionWait`, ahead of `failed`: the server projects a late
   ///    transcript as a failed step, and there is nothing for the reader to retry.
-  /// 4. completed but empty title + non-trivial transcript → "Untitled" with
+  /// 4. completed but empty title + non-trivial transcript → date with
   ///    a reprocess affordance — the LLM didn't produce a title, usually a
   ///    transient processing failure that's recoverable.
-  /// 5. genuinely empty/short capture → "Untitled", no CTA (probably ambient
+  /// 5. genuinely empty/short capture → date, no CTA (probably ambient
   ///    noise; pushing reprocess would just burn tokens).
   var displayState: ConversationDisplayState {
     if isLocked {
@@ -569,6 +581,7 @@ struct ServerConversation: Codable, Identifiable, Equatable {
       return .failed
     case .completed:
       if let knownTitle { return .titled(knownTitle) }
+      if titleWithheld { return .nameWithheld }
       // Heuristic: a "real" conversation has at least one transcript segment
       // long enough to plausibly have content (≥ 5 words). Below that, it's
       // probably ambient/accidental capture and we shouldn't push reprocess.
@@ -611,26 +624,15 @@ struct ServerConversation: Codable, Identifiable, Equatable {
     return ["Listening", knownDuration].compactMap { $0 }.joined(separator: " · ")
   }
 
-  /// Identity for a row that has no LLM title yet: the first substantive
-  /// transcript line, or the recording time when the transcript is not loaded.
-  /// Never the pipeline status — that belongs in the badge.
-  var provisionalTitle: String {
-    ConversationProcessingProgress.provisionalTitle(from: transcriptSegments)
-      ?? "Recording at \(Self.provisionalTimeFormatter.string(from: startedAt ?? createdAt))"
-  }
+  /// A list, detail or offline row uses the same date even when different segments are loaded.
+  var recordingDateTitle: String { OmiDateFormat.range(startedAt ?? createdAt, nil) }
 
-  /// True when `provisionalTitle` quotes the transcript rather than the clock.
-  var hasTranscriptProvisionalTitle: Bool {
-    ConversationProcessingProgress.provisionalTitle(from: transcriptSegments) != nil
-  }
+  var hasIdentifyingTitle: Bool { knownTitle != nil }
 
-  /// True when `displayTitle` is the conversation's own words rather than the clock.
-  var hasIdentifyingTitle: Bool { knownTitle != nil || hasTranscriptProvisionalTitle }
-
-  /// True when `displayTitle` ends with the start time ("Recording at 7:02 AM", or the server's
-  /// "Recording · 7:02 AM"), so the line under it need not repeat it.
+  /// A server title can also include the recording time, e.g. "Recording · 7:02 AM".
   var titleSaysStartTime: Bool {
-    displayTitle.hasSuffix(" " + Self.provisionalTimeFormatter.string(from: startedAt ?? createdAt))
+    guard let knownTitle else { return !isLocked }
+    return knownTitle.hasSuffix(" " + Self.provisionalTimeFormatter.string(from: startedAt ?? createdAt))
   }
 
   private static let provisionalTimeFormatter: DateFormatter = {
@@ -691,16 +693,10 @@ struct ServerConversation: Codable, Identifiable, Equatable {
   var displayTitle: String {
     switch displayState {
     case .titled(let title): return title
-    // The badge names the state. A shared "Failed to process" or "Transcribing…" here would leave
-    // two recordings with one name.
-    case .processing, .awaitingFirstOpen, .awaitingTranscription, .failed, .unknown:
-      return knownTitle ?? provisionalTitle
-    // Matches the badge's waiting copy; rows/header that show the badge skip
-    // the title text so the pill is not duplicated beside itself. Plain-string
-    // callers (Spine tiles, link lists, accessibility) still get honest copy.
     case .locked: return "Waiting"
-    case .untitledEmpty where transcriptSegments.isEmpty: return provisionalTitle
-    case .untitledRecoverable, .untitledEmpty: return "Untitled"
+    case .processing, .awaitingFirstOpen, .awaitingTranscription, .failed, .unknown:
+      return knownTitle ?? recordingDateTitle
+    case .nameWithheld, .untitledRecoverable, .untitledEmpty: return recordingDateTitle
     }
   }
 

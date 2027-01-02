@@ -83,7 +83,7 @@ void main() {
     expect(title(_row('f', start: DateTime(2026, 12, 9, 6, 2))), '6:02 AM');
   });
 
-  testWidgets('a named, a worded or a finished row keeps its title', (tester) async {
+  testWidgets('named rows keep their name and nameless rows use timing even with words', (tester) async {
     await pump(tester);
     final start = DateTime(2026, 12, 9, 6, 2);
     expect(
@@ -105,7 +105,7 @@ void main() {
             translations: [])
       ],
     );
-    expect(title(worded), 'Call the dentist tomorrow.');
+    expect(title(worded), '6:02 AM · 2s');
     final finished = _row('i',
         start: start, length: const Duration(minutes: 9), homeStep: 'ready', status: ConversationStatus.completed);
     expect(title(finished), OmiDateFormat.of(context).dateTime(start).replaceAll('\u202f', ' '));

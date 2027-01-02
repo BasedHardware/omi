@@ -133,6 +133,7 @@ struct TranscriptionSessionRecord: Codable, FetchableRecord, PersistableRecord, 
   var sectionsJson: String?  // JSON-encoded [SummarySection]
   var localSummaryJson: String?  // Selected display attribution; never the upload/retry blob
   var captureGroupJson: String?  // Server-owned cross-surface event membership (ServerCaptureGroup)
+  var titleWithheld: Bool?  // The server withheld the name; an empty title is not a failed one
 
   // MARK: - Additional Conversation Data
   var geolocationJson: String?  // JSON-encoded Geolocation
@@ -188,6 +189,7 @@ struct TranscriptionSessionRecord: Codable, FetchableRecord, PersistableRecord, 
     sectionsJson: String? = nil,
     localSummaryJson: String? = nil,
     captureGroupJson: String? = nil,
+    titleWithheld: Bool? = nil,
     // Additional data
     geolocationJson: String? = nil,
     photosJson: String? = nil,
@@ -235,6 +237,7 @@ struct TranscriptionSessionRecord: Codable, FetchableRecord, PersistableRecord, 
     self.sectionsJson = sectionsJson
     self.localSummaryJson = localSummaryJson
     self.captureGroupJson = captureGroupJson
+    self.titleWithheld = titleWithheld
     // Additional data
     self.geolocationJson = geolocationJson
     self.photosJson = photosJson
@@ -501,6 +504,7 @@ extension TranscriptionSessionRecord {
       sectionsJson: sectionsJson,
       localSummaryJson: conversation.localSummary.flatMap { try? String(data: encoder.encode($0), encoding: .utf8) },
       captureGroupJson: conversation.captureGroup.flatMap { try? String(data: encoder.encode($0), encoding: .utf8) },
+      titleWithheld: conversation.titleWithheld,
       geolocationJson: geolocationJson,
       photosJson: photosJson,
       appsResultsJson: appsResultsJson,
@@ -536,6 +540,7 @@ extension TranscriptionSessionRecord {
     updateSummary(from: conversation)
     // Membership is server-owned and independent of the summary's projection rules.
     self.captureGroupJson = conversation.captureGroup.flatMap { try? String(data: encoder.encode($0), encoding: .utf8) }
+    self.titleWithheld = conversation.titleWithheld
 
     // Update additional data
     self.geolocationJson = try? String(data: encoder.encode(conversation.geolocation), encoding: .utf8)
@@ -643,7 +648,9 @@ extension TranscriptionSessionRecord {
 
   /// Older/unversioned snapshots cannot mix projected and canonical summaries. A genuinely
   /// empty, unversioned shell can still hydrate; a revision-bearing summary is authoritative.
+  /// A withheld summary was removed on purpose: an older answer must not bring it back.
   private func canHydrateSummary(from conversation: ServerConversation) -> Bool {
+    guard titleWithheld != true else { return false }
     guard localSummaryJson != nil || conversation.localSummary != nil else { return true }
     return serverUpdatedAt == nil && Self.isEmpty(title) && Self.isEmpty(overview) && Self.isDefaultCategory(category)
       && Self.isEmptyJsonCollection(sectionsJson) && Self.isEmptyJsonCollection(actionItemsJson)
@@ -809,7 +816,8 @@ extension TranscriptionSessionRecord {
       localSummary: localSummary,
       captureGroup: captureGroupJson?.data(using: .utf8).flatMap {
         try? decoder.decode(ServerCaptureGroup.self, from: $0)
-      }
+      },
+      titleWithheld: titleWithheld ?? false
     )
   }
 }

@@ -462,7 +462,7 @@ void main() {
     expect(find.text('Calendar fixture'), findsOneWidget);
   });
 
-  testWidgets('an untitled legacy conversation hints its transcript text instead of Untitled', (tester) async {
+  testWidgets('an untitled conversation with a transcript hints its recording date', (tester) async {
     final detail = _detail(_conversation(title: '', summaryRetryable: false));
     final folders = FolderProvider(foldersFetcher: () async => []);
     addTearDown(detail.dispose);
@@ -475,7 +475,8 @@ void main() {
       of: find.byType(ConversationTitleField),
       matching: find.byType(TextField),
     ));
-    expect(field.decoration!.hintText, 'Venue talk.');
+    final dates = OmiDateFormat.of(tester.element(find.byType(ConversationTitleField)));
+    expect(field.decoration!.hintText, dates.dateTime(DateTime(2026, 9, 30, 12)));
     expect(field.decoration!.hintText, isNot(l10n.untitledConversation));
   });
 

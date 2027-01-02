@@ -372,7 +372,7 @@ void main() {
     expect(_retryButton, findsNothing);
   });
 
-  testWidgets('a legacy untitled row shows transcript text, not Untitled, and no guessed retry', (tester) async {
+  testWidgets('an untitled row with a transcript shows the recording date and no guessed retry', (tester) async {
     await _pumpRow(
       tester,
       conversation: _conversation(
@@ -382,7 +382,9 @@ void main() {
       ),
     );
 
-    expect(find.text('one two three four five six seven'), findsOneWidget);
+    final dates = OmiDateFormat.of(tester.element(find.byType(ConversationListItem)));
+    expect(find.text(dates.dateTime(DateTime.utc(2020, 1, 1, 12).toLocal())), findsOneWidget);
+    expect(find.text('one two three four five six seven'), findsNothing);
     expect(find.text(_l10n(tester).untitledConversation), findsNothing);
     expect(_retryButton, findsNothing);
     expect(emitted, isEmpty);

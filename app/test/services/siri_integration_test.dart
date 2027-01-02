@@ -13,6 +13,9 @@ import 'package:omi/backend/http/api_result.dart';
 import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/backend/schema/memory.dart';
 import 'package:omi/backend/schema/structured.dart';
+import 'package:omi/backend/schema/transcript_segment.dart';
+import 'package:omi/ui/format/speaker_names.dart';
+import 'package:omi/utils/conversations/conversation_title.dart';
 import 'package:omi/gen/siri_pigeon.g.dart';
 import 'package:omi/services/siri_integration.dart';
 import 'package:omi/utils/analytics/analytics_manager.dart';
@@ -911,6 +914,40 @@ void main() {
     await siri.upsertConversations([conversation('newest', 1, status: ConversationStatus.processing)]);
     expect(host.deletedType, 'conversation');
     expect(host.deletedIds, ['newest']);
+  });
+
+  test('Siri updates the same entry with its date when the next list omits its name', () async {
+    final host = RecordingSiriHost();
+    final siri = SiriIntegration.forTest(host, 'owner-a');
+    final now = DateTime.now();
+    final loaded = ServerConversation(
+      id: 'one',
+      createdAt: now,
+      structured: Structured('Plans', ''),
+      status: ConversationStatus.completed,
+      transcriptSegments: [
+        TranscriptSegment(
+            id: 's',
+            text: 'Pack the blue blanket for the picnic.',
+            speaker: null,
+            isUser: false,
+            personId: null,
+            start: 0,
+            end: 1,
+            translations: []),
+      ],
+    );
+    await siri.upsertConversations([loaded]);
+    expect(host.conversations.single.title, 'Plans');
+    final row = ServerConversation(
+      id: loaded.id,
+      createdAt: now,
+      structured: Structured('', ''),
+      status: ConversationStatus.completed,
+    ).keepingTranscriptOf(loaded);
+    await siri.upsertConversations([row]);
+    expect(host.conversations.single.id, loaded.id);
+    expect(host.conversations.single.title, recordingFallbackTitle(row, SpeakerNames.contextFreeL10n()));
   });
 
   test('memory projection sorts newest and drops expired or deleted rows', () async {

@@ -51,7 +51,7 @@ struct ConversationRowView: View {
       if !conversation.titleSaysStartTime {
         formattedTimestamp
       } else {
-        showsFullTimestamp ? OmiDateFormat.dayHeader(displayDate) : nil
+        showsFullTimestamp && conversation.hasIdentifyingTitle ? OmiDateFormat.dayHeader(displayDate) : nil
       }
     return [when, conversation.knownDuration].compactMap { $0 }
   }
@@ -62,13 +62,11 @@ struct ConversationRowView: View {
     return folders.first(where: { $0.id == folderId })?.name
   }
 
-  /// Title color — dim placeholders (Locked / Untitled / clock-only
-  /// provisional titles) so they read as secondary text. A provisional title
-  /// quoted from the transcript is real content and reads as primary.
+  /// The recording date uses the secondary color.
   private var titleColor: Color {
     switch conversation.displayState {
     case .titled: return Ink.primary
-    case .processing, .awaitingFirstOpen, .awaitingTranscription, .failed, .unknown:
+    case .processing, .awaitingFirstOpen, .awaitingTranscription, .failed, .unknown, .nameWithheld:
       return conversation.hasIdentifyingTitle ? Ink.primary : Ink.secondary
     default: return Ink.secondary
     }

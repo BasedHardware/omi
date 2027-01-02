@@ -237,7 +237,8 @@ enum ConversationReconciliationPolicy {
       inputDeviceName: serverConversation.inputDeviceName,
       deferred: serverConversation.deferred,
       localSummary: serverConversation.localSummary,
-      captureGroup: serverConversation.captureGroup
+      captureGroup: serverConversation.captureGroup,
+      titleWithheld: serverConversation.titleWithheld
     )
   }
 

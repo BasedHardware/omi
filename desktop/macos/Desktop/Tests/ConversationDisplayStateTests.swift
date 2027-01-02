@@ -113,7 +113,7 @@ final class ConversationDisplayStateTests: XCTestCase {
       makeConversation(title: "Transcribing…", status: .processing, startedAt: try today(9, 5)),
       makeConversation(title: "Transcribing…", status: .processing, startedAt: try today(14, 30)),
     ]
-    XCTAssertEqual(rows.map(\.displayTitle), ["Recording at 9:05 AM", "Recording at 2:30 PM"])
+    XCTAssertEqual(rows.map(\.displayTitle), rows.map { OmiDateFormat.range($0.startedAt ?? $0.createdAt, nil) })
     XCTAssertTrue(rows.allSatisfy { $0.displayState == .awaitingTranscription(.transcribing) })
   }
 
@@ -122,7 +122,7 @@ final class ConversationDisplayStateTests: XCTestCase {
       makeConversation(homeStep: "failed", startedAt: try today(9, 5)),
       makeConversation(title: "Couldn't transcribe", homeStep: "failed", startedAt: try today(14, 30)),
     ]
-    XCTAssertEqual(rows.map(\.displayTitle), ["Recording at 9:05 AM", "Recording at 2:30 PM"])
+    XCTAssertEqual(rows.map(\.displayTitle), rows.map { OmiDateFormat.range($0.startedAt ?? $0.createdAt, nil) })
     XCTAssertEqual(makeConversation(title: "Kickoff", homeStep: "failed").displayTitle, "Kickoff")
   }
 
@@ -188,7 +188,7 @@ final class ConversationDisplayStateTests: XCTestCase {
   func test_unknownStatusClaimsNothingAndOffersNothing() throws {
     let conv = makeConversation(status: .unknown, startedAt: try today(9, 5))
     XCTAssertEqual(conv.displayState, .unknown)
-    XCTAssertEqual(conv.displayTitle, "Recording at 9:05 AM")
+    XCTAssertEqual(conv.displayTitle, OmiDateFormat.range(try today(9, 5), nil))
     XCTAssertFalse(conv.canReprocess)
     XCTAssertFalse(conv.canSummarizeWithApps)
     XCTAssertFalse(conv.showsSummaryProcessing)
@@ -199,11 +199,11 @@ final class ConversationDisplayStateTests: XCTestCase {
   /// A list row omits its transcript; only a detail can come back without one.
   func test_completedWithoutATranscript_isNamedByItsTimeAndOffersNoApps() throws {
     let row = makeConversation(startedAt: try today(9, 5))
-    XCTAssertEqual(row.displayTitle, "Recording at 9:05 AM")
+    XCTAssertEqual(row.displayTitle, OmiDateFormat.range(try today(9, 5), nil))
     XCTAssertTrue(row.canSummarizeWithApps)
     var detail = row
     detail.transcriptSegmentsIncluded = true
-    XCTAssertEqual(detail.displayTitle, "Recording at 9:05 AM")
+    XCTAssertEqual(detail.displayTitle, OmiDateFormat.range(try today(9, 5), nil))
     XCTAssertFalse(detail.canSummarizeWithApps)
     XCTAssertTrue(makeConversation(segments: [segment("hi there")]).canSummarizeWithApps)
     XCTAssertTrue(makeConversation(title: "Kickoff").canSummarizeWithApps)
@@ -256,18 +256,18 @@ final class ConversationDisplayStateTests: XCTestCase {
       return XCTFail("Calendar could not build the fixture date")
     }
     let conv = makeConversation(status: .processing, startedAt: started)
-    XCTAssertEqual(conv.displayTitle, "Recording at 11:12 PM")
-    XCTAssertFalse(conv.hasTranscriptProvisionalTitle)
+    XCTAssertEqual(conv.displayTitle, OmiDateFormat.range(started, nil))
+    XCTAssertFalse(conv.hasIdentifyingTitle)
     XCTAssertFalse(conv.displayTitle.localizedCaseInsensitiveContains("processing"))
   }
 
-  func test_processingTitle_quotesFirstSubstantiveTranscriptLine() {
+  func test_processingTitleUsesDateEvenWithTranscript() {
     let conv = makeConversation(
       status: .processing,
       segments: [segment("yeah"), segment("let's go over the launch timeline for next week")]
     )
-    XCTAssertEqual(conv.displayTitle, "Let's go over the launch timeline for next week")
-    XCTAssertTrue(conv.hasTranscriptProvisionalTitle)
+    XCTAssertEqual(conv.displayTitle, OmiDateFormat.range(conv.startedAt ?? conv.createdAt, nil))
+    XCTAssertFalse(conv.hasIdentifyingTitle)
     XCTAssertEqual(conv.displayState, .processing)
   }
 
@@ -282,8 +282,17 @@ final class ConversationDisplayStateTests: XCTestCase {
       deferred: true
     )
     XCTAssertEqual(conv.displayState, .awaitingFirstOpen)
-    XCTAssertEqual(conv.displayTitle, "We talked about the budget for the offsite")
+    XCTAssertEqual(conv.displayTitle, OmiDateFormat.range(conv.startedAt ?? conv.createdAt, nil))
     XCTAssertFalse(conv.canReprocess)
+  }
+
+  @MainActor
+  func testRenameDoesNotPrefillTheRecordingDate() {
+    let row = makeConversation(segments: [segment("What should we pack for the picnic?")])
+    let prompts = ConversationRowPrompts()
+    prompts.requestRename(row)
+    XCTAssertEqual(prompts.renameText, "")
+    XCTAssertEqual(row.displayTitle, OmiDateFormat.range(row.createdAt, nil))
   }
 
   func test_legacyTitleDebrisIsRepairedForDisplayOnly() {
@@ -375,7 +384,7 @@ final class ConversationDisplayStateTests: XCTestCase {
       segments: [segment("hello this is a longer transcript please title me")]
     )
     XCTAssertEqual(conv.displayState, .untitledRecoverable)
-    XCTAssertEqual(conv.displayTitle, "Untitled")
+    XCTAssertEqual(conv.displayTitle, OmiDateFormat.range(conv.startedAt ?? conv.createdAt, nil))
     XCTAssertTrue(conv.canReprocess, "Recoverable rows should expose the reprocess CTA")
   }
 
@@ -387,7 +396,7 @@ final class ConversationDisplayStateTests: XCTestCase {
       segments: [segment("hello there")]
     )
     XCTAssertEqual(conv.displayState, .untitledEmpty)
-    XCTAssertEqual(conv.displayTitle, "Untitled")
+    XCTAssertEqual(conv.displayTitle, OmiDateFormat.range(conv.startedAt ?? conv.createdAt, nil))
     XCTAssertFalse(conv.canReprocess, "Empty rows shouldn't offer reprocess")
   }
 

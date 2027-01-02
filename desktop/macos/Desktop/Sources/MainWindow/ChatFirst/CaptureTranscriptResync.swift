@@ -176,7 +176,7 @@ extension ServerConversation {
       transcriptionAdmission: transcriptionAdmission, discarded: discarded,
       deleted: deleted, isLocked: isLocked, visibility: visibility, starred: starred, folderId: folderId,
       inputDeviceName: inputDeviceName,
-      deferred: deferred, captureGroup: captureGroup)
+      deferred: deferred, captureGroup: captureGroup, titleWithheld: titleWithheld)
   }
 }
 

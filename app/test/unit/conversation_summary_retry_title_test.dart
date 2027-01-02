@@ -97,25 +97,25 @@ void main() {
     });
   });
 
-  group('transcriptFallbackTitle', () {
+  group('deterministicTranscriptTitle', () {
     // The full server-parity vectors live in contracts/parity/deterministic_title.json and run in
     // test/parity/parity_contracts_test.dart; these pin the reviewed defects directly.
     test('the first sentence spans segments', () {
       final conversation = _conversation(segments: [_segment('We'), _segment('agreed on Friday.'), _segment('Next.')]);
-      expect(transcriptFallbackTitle(conversation), 'We agreed on Friday.');
+      expect(deterministicTranscriptTitle(conversation), 'We agreed on Friday.');
     });
 
     test('long text is cut at a word boundary within the server budget, with no ellipsis', () {
       final words = List.filled(20, 'venue').join(' ');
-      final title = transcriptFallbackTitle(_conversation(segments: [_segment(words)]))!;
+      final title = deterministicTranscriptTitle(_conversation(segments: [_segment(words)]))!;
       expect(title.endsWith('…'), isFalse);
       expect(title.runes.length, lessThanOrEqualTo(conversationFallbackTitleMaxChars));
       expect(title.split(' ').every((word) => word == 'venue'), isTrue);
     });
 
     test('no transcript text is null', () {
-      expect(transcriptFallbackTitle(_conversation()), isNull);
-      expect(transcriptFallbackTitle(_conversation(segments: [_segment(' ')])), isNull);
+      expect(deterministicTranscriptTitle(_conversation()), isNull);
+      expect(deterministicTranscriptTitle(_conversation(segments: [_segment(' ')])), isNull);
     });
   });
 
@@ -143,13 +143,13 @@ void main() {
       expect(conversation.showsSummaryRetry, isFalse);
     });
 
-    test('an untitled legacy row falls back to transcript text and emits nothing', () {
+    test('an untitled row with a transcript shows its date without changing telemetry', () {
       final title = conversationDisplayTitle(
         _conversation(segments: [_segment('Lunch plans for Friday')]),
         l10n,
         surface: ConversationUntitledRenderedSurface.list,
       );
-      expect(title, 'Lunch plans for Friday');
+      expect(title, recordingFallbackTitle(_conversation(), l10n));
       expect(emitted, isEmpty);
     });
 
@@ -223,17 +223,36 @@ void main() {
 
     test('secondary surfaces fall back when the stored title was only debris', () {
       expect(presentableConversationTitleOrFallback(_conversation(title: 'Project [Q3]'), l10n), 'Project [Q3]');
-      expect(
-          presentableConversationTitleOrFallback(
-              _conversation(title: '[s01234]', segments: [_segment('Ship the beta on Friday.')]), l10n),
-          'Ship the beta on Friday.');
-      expect(presentableConversationTitleOrFallback(_conversation(), l10n), isEmpty);
+      final row = _conversation(title: '[s01234]', segments: [_segment('Ship the beta on Friday.')]);
+      expect(presentableConversationTitleOrFallback(row, l10n), recordingFallbackTitle(row, l10n));
+    });
+
+    test('secondary surfaces name an untitled conversation as its own page does', () {
+      final spoken = _conversation(segments: [_segment('Ship the beta on Friday.')]);
+      expect(presentableConversationTitleOrFallback(spoken, l10n), recordingFallbackTitle(spoken, l10n));
+      final silent = _conversation();
+      expect(presentableConversationTitleOrFallback(silent, l10n), recordingFallbackTitle(silent, l10n));
+      expect(recordingFallbackTitle(silent, l10n), isNotEmpty);
+      expect(recordingDateTitle(silent.startedAt ?? silent.createdAt, l10n), recordingFallbackTitle(silent, l10n));
+    });
+
+    test('a previously loaded transcript cannot name a list row, even after a cache round trip', () {
+      final loaded = _conversation(title: 'Plans', segments: [_segment('We should bring the blue blanket.')]);
+      final refreshed = _conversation().keepingTranscriptOf(loaded);
+      final restored = ServerConversation.fromJson(refreshed.toGenerated().toJson());
+      expect(refreshed.transcriptCarried, isTrue);
+      for (final row in [refreshed, restored]) {
+        final date = recordingFallbackTitle(row, l10n);
+        expect(presentableConversationTitleOrFallback(row, l10n), date);
+        expect(conversationDisplayTitle(row, l10n, surface: ConversationUntitledRenderedSurface.list), date);
+        expect(row.structured.title, isEmpty);
+      }
     });
 
     test('a title that is only debris falls back like an untitled one', () {
       final conversation = _conversation(title: '[s01234]', segments: [_segment('Ship the beta on Friday.')]);
       expect(conversationDisplayTitle(conversation, l10n, surface: ConversationUntitledRenderedSurface.values.first),
-          'Ship the beta on Friday.');
+          recordingFallbackTitle(conversation, l10n));
     });
   });
 }

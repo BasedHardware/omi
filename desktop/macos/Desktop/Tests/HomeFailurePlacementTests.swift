@@ -54,13 +54,13 @@ final class HomeFailurePlacementTests: XCTestCase {
     XCTAssertEqual(FailureActivityPresentation(failed).action, .tryAgain)
   }
 
-  /// "Recording at 7:02 AM" says when; only another day is worth adding to it.
+  /// A recording date in the title already identifies the day.
   func testActivityDoesNotRepeatATimeTheTitleGives() throws {
     let today = conversation("today", step: "failed", title: "", wait: "failed")
     let start = try XCTUnwrap(today.startedAt)
     let next = try XCTUnwrap(Calendar.current.date(byAdding: .day, value: 1, to: start))
     XCTAssertNil(FailureActivityPresentation(today, now: start).when)
-    XCTAssertEqual(FailureActivityPresentation(today, now: next).when, "Yesterday")
+    XCTAssertNil(FailureActivityPresentation(today, now: next).when)
     let named = FailureActivityPresentation(conversation("named", step: "failed"), now: next)
     XCTAssertEqual(named.when, OmiDateFormat.timestamp(start, now: next))
   }

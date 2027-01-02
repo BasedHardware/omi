@@ -113,8 +113,7 @@ final class SpineStore: ObservableObject {
     self.conversations = conversations
     let conversationTitles = Dictionary(
       lastWriteWins: conversations.map { conversation in
-        let title = conversation.structured.title.trimmingCharacters(in: .whitespacesAndNewlines)
-        return (conversation.id, title.isEmpty ? "Untitled conversation" : title)
+        (conversation.id, conversation.displayTitle)
       })
     self.memories = memories.map {
       SpineMemory(

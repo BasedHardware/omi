@@ -130,7 +130,6 @@ class ConversationDetailHeader extends StatelessWidget {
     return ValueListenableBuilder<Map<String, DateTime>>(
       valueListenable: TranscriptionPendingConversations.ids,
       builder: (context, _, __) {
-        final transcriptTitle = transcriptFallbackTitle(conversation);
         // An empty display shows the hint: "Listening" while the conversation awaits its name.
         String display(String stored) {
           final canonical = TranscriptionPendingConversations.replacesTitle(conversation, title: stored) ||
@@ -141,13 +140,12 @@ class ConversationDetailHeader extends StatelessWidget {
           return v3?.endTitleFor(conversation.id, canonicalTitle: canonical) ?? canonical;
         }
 
-        // While the summary is written, the first transcript words are no name, whether the server
-        // stored them as one or this page would fall back to them.
+        // While a summary is being written, recognize the server's temporary title.
         final naming = _isNaming(provider, conversation, v3: v3?.v3 ?? false);
         bool unnamed(String stored) {
           if (!naming || conversation.v3?.titleLocked == true) return false;
           final shown = display(stored);
-          return shown.isEmpty || shown == transcriptTitle;
+          return shown.isEmpty || shown == deterministicTranscriptTitle(conversation);
         }
 
         final early = provider.generatingTitle;
@@ -165,8 +163,7 @@ class ConversationDetailHeader extends StatelessWidget {
                   ? early ?? context.l10n.summaryGeneratingTitle
                   : conversation.structured.title.isNotEmpty && isUnnamedUnfinishedRecording(conversation)
                       ? unfinishedRecordingTitle(conversation, context.l10n, OmiDateFormat.of(context))
-                      : transcriptTitle ??
-                          recordingFallbackTitle(conversation, context.l10n, dates: OmiDateFormat.of(context)),
+                      : recordingFallbackTitle(conversation, context.l10n, dates: OmiDateFormat.of(context)),
         );
       },
     );
