@@ -493,13 +493,22 @@ or concurrency change, and no scrape difference outside dev.
 
 Pump-side stages: `pump_cycle` (one full maintain+flight pass), `maintenance`
 (expired-lease recovery, result_ready sweep, hold pages, leader lease),
-`pull` (the claim transaction), `admission` (compute-admission authorization),
+`pull` (one scheduler attempt including executor wait), `admission` (compute-admission authorization),
 `renew` (lease heartbeat rechecks), `publication` (every lease-fenced scheduler
 transition: defer/fail/complete/release), `ordered_merge` (per-owner commits),
 `projection` (pending projection and on-committed callbacks), and
 `worker_flight` (executor wait plus the whole GPU chain, including its CUDA
 quiescence `cuda_sync`). The pump's GPU-slot wait precedes `worker_flight`
 and is included only in its parent `pump_cycle`, not the worker timer.
+
+Each `pull` has nested timers. `pull_queue` ends when the executor thread
+starts the claim, including any saturation retries. `pull_firestore` or
+`pull_go` measures the scheduler call on that thread, including empty
+responses and exceptions. A fallback makes another attempt with its own
+queue wait. A stop observed on the thread can skip the call. Compare sums
+over the same interval. Adding the parent to the nested timers double
+counts the wait and scheduler time.
+
 Worker-chain leaves: `fetch_decode` (download+decrypt+decode of one unit),
 `vad`, `windows` (speech window assembly), `asr` (batched `transcribe_batch`),
 `asr_recovery` (the padded retry, including cap-dispatch callbacks),
@@ -557,6 +566,14 @@ playback, accounting, lineage and full-chain
 quality/capacity acceptance before expansion. Inspect per-class age, per-owner
 wait, throughput, GPU use, errors, duplicate/projected receipts and live latency.
 Multipart projection/deletion still requires rollout qualification.
+
+For GPU worker replacements, keep `maxUnavailable: 1` and verify that
+at most one worker is out of service. With runnable work, confirm that the
+replacement takes its first lease before proceeding to the next replacement.
+Use per-pod lease or processing evidence. Readiness and a successful empty
+pull alone do not prove a lease. Hold the rollout if capacity is unavailable
+or the new worker cannot take work. Check delivery again after recovery.
+
 Turning admission off returns new unowned uploads to legacy; existing batch
 claims drain through their recorded protocol. Never copy in-flight work into
 legacy or purge pending artifacts to roll back. Detailed RPC/index/operator

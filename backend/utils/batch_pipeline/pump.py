@@ -785,12 +785,17 @@ class Pump:
             else PoolCapacity(observed_at=now, available_slots=self.batch_size, reserved_fresh_slots=self.batch_size)
         )
 
+        queued = self.timings.phases()
+
         def claim():
+            queued.mark('pull_queue')
             if stop_event is not None and stop_event.is_set():
                 return []
-            if borrow_when_fresh_busy:
-                return self.scheduler.pull(time.time(), self.batch_size, capacity=snapshot, borrow_when_fresh_busy=True)
-            return self.scheduler.pull(time.time(), self.batch_size, capacity=snapshot)
+            scheduler = self.scheduler
+            with self.timings.measure('pull_firestore' if scheduler is self._local else 'pull_go'):
+                if borrow_when_fresh_busy:
+                    return scheduler.pull(time.time(), self.batch_size, capacity=snapshot, borrow_when_fresh_busy=True)
+                return scheduler.pull(time.time(), self.batch_size, capacity=snapshot)
 
         leases = await self._run_blocking('pull', db_executor, claim)
         if not leases:

@@ -5,6 +5,7 @@ from tests.unit.fixtures.cap_rollout import full_cap_dispatch_rollout  # noqa: F
 import asyncio
 from contextlib import contextmanager
 import threading
+from types import SimpleNamespace
 
 from prometheus_client import CollectorRegistry
 import pytest
@@ -119,6 +120,8 @@ async def test_real_pump_and_worker_export_one_cycle_with_nested_leaf_stages():
     for stage in [
         'pump_cycle',
         'pull',
+        'pull_queue',
+        'pull_firestore',
         'worker_flight_deep',  # The fixture's job is DEEP: idle-only work the HPA must not size on.
         'fetch_decode',
         'vad',
@@ -131,9 +134,44 @@ async def test_real_pump_and_worker_export_one_cycle_with_nested_leaf_stages():
         assert registry.get_sample_value('omi_batch_pipeline_stage_seconds_count', {'stage': stage}) == 1
     for stage in ['ordered_merge', 'maintenance']:
         assert registry.get_sample_value('omi_batch_pipeline_stage_seconds_count', {'stage': stage}) >= 1
-    for absent in ['worker_flight', 'asr_recovery', 'cuda_sync', 'flight_segment', 'flight_diarize']:
+    for absent in ['pull_go', 'worker_flight', 'asr_recovery', 'cuda_sync', 'flight_segment', 'flight_diarize']:
         assert not registry.get_sample_value('omi_batch_pipeline_stage_seconds_count', {'stage': absent})
     assert not [t for t in asyncio.all_tasks() if t is not asyncio.current_task() and not t.done()]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('go_error', [False, True])
+async def test_pull_separates_queue_and_each_empty_or_failed_attempt(monkeypatch, go_error):
+    from utils.batch_pipeline import pump as pump_module
+    from utils.batch_pipeline.remote_scheduler import MixedSchedulerPump
+
+    registry = CollectorRegistry()
+    _, queue, local = setup()
+    clock = SimpleNamespace(now=0.0)
+    monkeypatch.setattr(module, 'time', SimpleNamespace(perf_counter=lambda: clock.now))
+    run_blocking = pump_module.run_blocking
+
+    async def queued(*args, **kwargs):
+        clock.now += 2
+        return await run_blocking(*args, **kwargs)
+
+    def go_pull(*args, **kwargs):
+        clock.now += 3
+        if go_error:
+            raise OSError('unavailable')
+        return []
+
+    def local_pull(*args, **kwargs):
+        clock.now += 5
+        return []
+
+    monkeypatch.setattr(pump_module, 'run_blocking', queued)
+    monkeypatch.setattr(queue, 'pull', local_pull)
+    pump = MixedSchedulerPump(queue, local.worker, remote=SimpleNamespace(pull=go_pull), timings=StageTimings(registry))
+    assert await pump.run_once(maintain=False) == 0
+    for stage, count, seconds in [('pull_queue', 2, 4), ('pull_go', 1, 3), ('pull_firestore', 1, 5), ('pull', 2, 12)]:
+        assert registry.get_sample_value('omi_batch_pipeline_stage_seconds_count', {'stage': stage}) == count
+        assert registry.get_sample_value('omi_batch_pipeline_stage_seconds_sum', {'stage': stage}) == seconds
 
 
 def test_broken_telemetry_does_not_lose_persisted_result(monkeypatch):
