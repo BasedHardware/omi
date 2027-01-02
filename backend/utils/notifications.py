@@ -151,12 +151,16 @@ def _build_webpush_config(
         config_kwargs['notification'] = messaging.WebpushNotification(title=title, body=body, icon='/logo.png')
 
     if link and link.startswith('/') and not link.startswith('//'):
-        # Firebase can open this link directly, bypassing the service worker's recap translation.
-        route, _, recap_id = link[1:].partition('/')
+        # Firebase can open this link directly, bypassing the service worker's route translation.
+        route, _, tail = link[1:].partition('/')
         if route in ('daily-summary', 'recaps'):
-            link = '/conversations'
-            if recap_id:
-                link += f'?recap={quote(recap_id, safe="")}'
+            link = f'/conversations?recap={quote(tail, safe="")}' if tail else '/conversations'
+        elif route == 'tasks':
+            link = f'/tasks?highlight={quote(tail, safe="")}' if tail else '/tasks'
+        elif route == 'apps':
+            link = f'/apps?id={quote(tail, safe="")}' if tail else '/apps'
+        elif route == 'chat':
+            link = f'/home?chatApp={quote(tail, safe="")}' if tail else '/home'
         origin = os.getenv('WEB_APP_ORIGIN', 'https://app.omi.me').rstrip('/')
         link = f'{origin}{link}'
     if link and link.startswith('https://'):

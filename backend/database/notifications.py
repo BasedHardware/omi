@@ -22,9 +22,9 @@ from google.cloud import firestore
 from google.cloud.firestore import DELETE_FIELD
 from config.daily_summary_depth import VALID_DAILY_SUMMARY_DEPTHS, normalize_daily_summary_depth
 from config.plan_catalog import PAID_PLAN_IDS
-from ._client import db, get_firestore_client
+from ._client import db, get_firestore_client, run_transactional
 from database.account_deletion_marker import account_deletion_blocks_user_work
-from database.conversation_effect_fence import require_active_account
+from database.conversation_effect_fence import AccountUnavailable, require_active_account
 from database.live_account_writes import merge_user_row, set_for_account
 from .cache import get_memory_cache
 from .firestore_index_registry import DAILY_SUMMARY_RECIPIENTS_QUERY
@@ -512,41 +512,44 @@ def remove_bulk_tokens(refused: Mapping[str, str]) -> int:
         if count:
             batch.commit()
 
-        # The legacy field has no registration timestamp. Never clear a rotated token.
+        # The legacy field has no registration timestamp. Clear each profile under the
+        # account-deletion fence and re-check the stored value so a rotated token is kept.
         users = db.collection('users').where(filter=FieldFilter('fcm_token', 'in', chunk))
-        pending = []
         for doc in users.stream():
             legacy = _typed_doc(doc).get('fcm_token')
             if not isinstance(legacy, str) or not legacy or legacy not in refused:
                 continue
-            pending.append(doc)
-            if len(pending) == 500:
-                removed += _clear_legacy_tokens(pending)
-                pending = []
-        if pending:
-            removed += _clear_legacy_tokens(pending)
+            uid = getattr(doc, 'id', None) or getattr(getattr(doc, 'reference', None), 'id', None)
+            if not isinstance(uid, str) or not uid:
+                continue
+            if _clear_legacy_token(uid, legacy):
+                removed += 1
 
     return removed
 
 
-def _clear_legacy_tokens(profiles: List[Any]) -> int:
-    batch = db.batch()
-    patch = {'fcm_token': DELETE_FIELD}
-    for doc in profiles:
-        batch.update(doc.reference, patch, option=firestore.LastUpdateOption(doc.update_time))
+def _clear_legacy_token(uid: str, expected_token: str) -> bool:
+    ref = db.collection('users').document(uid)
+    cleared = False
+
+    @firestore.transactional
+    def write(transaction):
+        nonlocal cleared
+        cleared = False
+        require_active_account(transaction, db, uid)
+        snapshot = ref.get(transaction=transaction)
+        if not getattr(snapshot, 'exists', False):
+            return
+        if _typed_doc(snapshot).get('fcm_token') != expected_token:
+            return
+        transaction.update(ref, {'fcm_token': DELETE_FIELD})
+        cleared = True
+
     try:
-        batch.commit()
-        return len(profiles)
-    except (FailedPrecondition, NotFound):
-        # An atomic commit failed. Keep the version check on each independent retry.
-        removed = 0
-        for doc in profiles:
-            try:
-                doc.reference.update(patch, option=firestore.LastUpdateOption(doc.update_time))
-                removed += 1
-            except (FailedPrecondition, NotFound):
-                continue
-        return removed
+        run_transactional(db, write, transient=True)
+    except (AccountUnavailable, FailedPrecondition, NotFound):
+        return False
+    return cleared
 
 
 def get_users_token_in_timezones(timezones: list[str]) -> List[str]:

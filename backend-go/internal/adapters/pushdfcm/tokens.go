@@ -78,7 +78,8 @@ func (f FirestoreTokens) Remove(ctx context.Context, uid string, refused map[str
 			return scanErr
 		}
 		var profile map[string]any
-		if _, getErr := tx.Get(user, &profile); getErr != nil {
+		exists, getErr := tx.Get(user, &profile)
+		if getErr != nil {
 			return getErr
 		}
 		for _, row := range rows {
@@ -94,9 +95,10 @@ func (f FirestoreTokens) Remove(ctx context.Context, uid string, refused map[str
 				return delErr
 			}
 		}
-		legacy, _ := profile["fcm_token"].(string)
-		if _, listed := refused[legacy]; listed && legacy != "" {
-			return tx.Update(user, map[string]any{"fcm_token": docstore.DeleteField})
+		if legacy, ok := profile["fcm_token"].(string); exists && ok && legacy != "" {
+			if _, listed := refused[legacy]; listed {
+				return tx.Update(user, map[string]any{"fcm_token": docstore.DeleteField})
+			}
 		}
 		return nil
 	})

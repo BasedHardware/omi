@@ -2,7 +2,6 @@ from datetime import datetime, timedelta, timezone
 from unittest.mock import MagicMock
 
 import pytest
-from google.api_core.exceptions import FailedPrecondition
 
 import database.notifications as notification_db
 
@@ -70,25 +69,44 @@ def test_a_kept_token_does_not_return_to_the_account_it_was_taken_from(monkeypat
     db.collection.assert_called_once_with('users')
 
 
+def _run_fenced(monkeypatch, *, deleting: set[str] | None = None):
+    deleting_uids = deleting or set()
+    tx = MagicMock()
+
+    def fake_require(transaction, client, uid):
+        assert transaction is tx
+        if uid in deleting_uids:
+            raise notification_db.AccountUnavailable('account deleting', status='pending_deletion')
+
+    def fake_run(client, callback, **kwargs):
+        return callback(tx)
+
+    monkeypatch.setattr(notification_db, 'require_active_account', fake_require)
+    monkeypatch.setattr(notification_db, 'run_transactional', fake_run)
+    return tx
+
+
 def test_dead_legacy_token_is_removed_without_deleting_profile(monkeypatch):
     db = _database(monkeypatch)
+    tx = _run_fenced(monkeypatch)
     users = db.collection.return_value
-    profile = users.document.return_value.get.return_value
+    profile = MagicMock(id='u', exists=True)
     profile.to_dict.return_value = {'fcm_token': 'dead', 'name': 'kept'}
+    user_ref = users.document.return_value
+    user_ref.get.return_value = profile
     users.where.return_value.stream.return_value = [profile]
-    batch = db.batch.return_value
 
-    def commit():
-        assert batch.update.call_args.args == (profile.reference, {'fcm_token': notification_db.DELETE_FIELD})
-        assert batch.update.call_args.kwargs['option']._last_update_time == profile.update_time
+    def apply_update(ref, patch):
+        assert ref is user_ref
+        assert patch == {'fcm_token': notification_db.DELETE_FIELD}
         del profile.to_dict.return_value['fcm_token']
 
-    batch.commit.side_effect = commit
+    tx.update.side_effect = apply_update
     assert notification_db.get_all_tokens('u') == ['dead']
     assert notification_db.remove_bulk_tokens({'dead': 'UNREGISTERED'}) == 1
     assert notification_db.get_all_tokens('u') == []
     assert profile.to_dict() == {'name': 'kept'}
-    batch.delete.assert_not_called()
+    tx.delete.assert_not_called()
 
 
 def test_malformed_records_do_not_interrupt_cleanup(monkeypatch):
@@ -106,29 +124,37 @@ def test_malformed_records_do_not_interrupt_cleanup(monkeypatch):
     ]
 
 
-def test_parent_updates_are_batched(monkeypatch):
+def test_deleting_account_legacy_token_is_not_written(monkeypatch):
     db = _database(monkeypatch)
-    doc = MagicMock()
-    doc.to_dict.return_value = {'fcm_token': 'dead'}
-    db.collection.return_value.where.return_value.stream.return_value = [doc] * 501
-    devices, first, second = MagicMock(), MagicMock(), MagicMock()
-    db.batch.side_effect = [devices, first, second]
-    assert notification_db.remove_bulk_tokens({'dead': 'NOT_FOUND'}) == 501
-    assert first.update.call_count == 500
-    assert second.update.call_count == 1
-    first.commit.assert_called_once()
-    second.commit.assert_called_once()
+    tx = _run_fenced(monkeypatch, deleting={'deleting-u'})
+    deleting_doc = MagicMock(id='deleting-u', exists=True)
+    deleting_doc.to_dict.return_value = {'fcm_token': 'dead'}
+    active_doc = MagicMock(id='active-u', exists=True)
+    active_doc.to_dict.return_value = {'fcm_token': 'dead'}
+    refs = {'deleting-u': MagicMock(), 'active-u': MagicMock()}
+    refs['deleting-u'].get.return_value = deleting_doc
+    refs['active-u'].get.return_value = active_doc
+    db.collection.return_value.document.side_effect = lambda uid: refs[uid]
+    db.collection.return_value.where.return_value.stream.return_value = [deleting_doc, active_doc]
+
+    assert notification_db.remove_bulk_tokens({'dead': 'NOT_FOUND'}) == 1
+    tx.update.assert_called_once_with(refs['active-u'], {'fcm_token': notification_db.DELETE_FIELD})
 
 
 def test_rotated_profile_does_not_block_sibling_cleanup(monkeypatch):
     db = _database(monkeypatch)
-    rotated, stale = MagicMock(), MagicMock()
-    for doc in (rotated, stale):
-        doc.to_dict.return_value = {'fcm_token': 'dead'}
-    db.collection.return_value.where.return_value.stream.return_value = [rotated, stale]
-    db.batch.return_value.commit.side_effect = FailedPrecondition('changed')
-    rotated.reference.update.side_effect = FailedPrecondition('changed')
+    tx = _run_fenced(monkeypatch)
+    rotated_query_doc = MagicMock(id='u-rotated', exists=True)
+    rotated_query_doc.to_dict.return_value = {'fcm_token': 'dead'}
+    rotated_live_doc = MagicMock(id='u-rotated', exists=True)
+    rotated_live_doc.to_dict.return_value = {'fcm_token': 'newer-token'}
+    stale_doc = MagicMock(id='u-stale', exists=True)
+    stale_doc.to_dict.return_value = {'fcm_token': 'dead'}
+    refs = {'u-rotated': MagicMock(), 'u-stale': MagicMock()}
+    refs['u-rotated'].get.return_value = rotated_live_doc
+    refs['u-stale'].get.return_value = stale_doc
+    db.collection.return_value.document.side_effect = lambda uid: refs[uid]
+    db.collection.return_value.where.return_value.stream.return_value = [rotated_query_doc, stale_doc]
+
     assert notification_db.remove_bulk_tokens({'dead': 'NOT_FOUND'}) == 1
-    stale.reference.update.assert_called_once()
-    for doc in (rotated, stale):
-        assert doc.reference.update.call_args.kwargs['option']._last_update_time == doc.update_time
+    tx.update.assert_called_once_with(refs['u-stale'], {'fcm_token': notification_db.DELETE_FIELD})
