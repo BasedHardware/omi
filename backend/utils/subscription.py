@@ -1075,12 +1075,15 @@ def _check_stripe_checkout_lag(uid: str, target_price_id: Optional[str]) -> Tupl
     return True, "User can make payment"
 
 
-def find_active_paid_subscription_for_user(uid: str) -> Optional[Subscription]:
-    """Resolve the user's current active *paid* subscription straight from Stripe.
+def find_active_paid_subscription_for_user(uid: str, *, raise_on_error: bool = False) -> Optional[Subscription]:
+    """Resolve the user's current active or trialing *paid* subscription straight from Stripe.
 
-    Lists the customer's active subscriptions and returns the first one that
-    maps to a paid plan (matching this uid's metadata when present). Returns
-    None if there's no customer, no active paid sub, or Stripe is unreachable.
+    Lists the customer's active subscriptions (falling back to trialing when no
+    active paid subscription is found) and returns the first one that maps to a
+    paid plan (matching this uid's metadata when present). Returns None if
+    there's no customer, no active/trialing paid sub, or Stripe is unreachable
+    (unless ``raise_on_error=True``, which propagates Stripe errors so callers
+    such as webhook downgrade shields fail closed and trigger a retry).
 
     Used to (a) self-heal a Firestore record stuck on `basic` whose stored
     subscription id points at an old/canceled sub, and (b) stop an old
@@ -1089,32 +1092,41 @@ def find_active_paid_subscription_for_user(uid: str) -> Optional[Subscription]:
     different Stripe customer).
     """
     customer_id = users_db.get_stripe_customer_id(uid)
+    if raise_on_error:
+        return _find_active_paid_subscription_for_customer(uid, customer_id, raise_on_error=True)
     return _find_active_paid_subscription_for_customer(uid, customer_id)
 
 
 def _find_active_paid_subscription_for_customer(
-    uid: str, customer_id: str | None, *, verify_customer: bool = False
+    uid: str,
+    customer_id: str | None,
+    *,
+    verify_customer: bool = False,
+    raise_on_error: bool = False,
 ) -> Optional[Subscription]:
     if not customer_id:
         return None
-    try:
-        subs = stripe_read(
-            stripe.Subscription.list, 'subscriptions', 'list', customer=customer_id, status='active', limit=10
-        )
-    except Exception as e:
-        if request_read_budget.get() is not None:
-            raise
-        logger.error(f"[find_active_paid_subscription_for_user] Stripe lookup failed for uid={uid}: {e}")
-        return None
-    subscriptions = subs.data
-    if verify_customer:
-        subscriptions = [
-            sub
-            for sub in subscriptions
-            if sub.get('customer') == customer_id and not (sub.get('metadata') or {}).get('app_id')
-        ]
-    found = _first_active_paid(uid, subscriptions)
-    return found[0] if found else None
+    for status in ('active', 'trialing'):
+        try:
+            subs = stripe_read(
+                stripe.Subscription.list, 'subscriptions', 'list', customer=customer_id, status=status, limit=10
+            )
+        except Exception as e:
+            if raise_on_error or request_read_budget.get() is not None:
+                raise
+            logger.error(f"[find_active_paid_subscription_for_user] Stripe lookup failed for uid={uid}: {e}")
+            return None
+        subscriptions = subs.data
+        if verify_customer:
+            subscriptions = [
+                sub
+                for sub in subscriptions
+                if sub.get('customer') == customer_id and not (sub.get('metadata') or {}).get('app_id')
+            ]
+        found = _first_active_paid(uid, subscriptions)
+        if found:
+            return found[0]
+    return None
 
 
 def _find_active_paid_subscription_by_uid(uid: str) -> Optional[Tuple[Subscription, Any]]:

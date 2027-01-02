@@ -24,7 +24,15 @@ import httpx
 
 from database import redis_db
 from models.app import ChatTool
-from utils.http_client import PINNED_FALLBACK_ERRORS, UnsafeWebhookURLError, pinned_request, pinned_stream
+from utils.http_client import (
+    PINNED_FALLBACK_ERRORS,
+    TOOL_BODY_CAP,
+    ResponseTooLarge,
+    UnsafeWebhookURLError,
+    iter_decoded_text,
+    pinned_request,
+    pinned_stream,
+)
 from utils.log_sanitizer import sanitize
 from utils.webhook_delivery import DeliveryBlocked, DeliveryCheckUnavailable, delivery_check_for_attempt
 import logging
@@ -97,7 +105,11 @@ async def _get_metadata(client: httpx.AsyncClient, url: str, *, uid: str) -> dic
         # Follow redirects by hand so every hop is re-checked and pinned.
         for _ in range(_MAX_METADATA_REDIRECTS + 1):
             response = await pinned_request(
-                client, "GET", url, before_attempt=delivery_check_for_attempt(uid, 'mcp_oauth')
+                client,
+                "GET",
+                url,
+                max_bytes=TOOL_BODY_CAP,
+                before_attempt=delivery_check_for_attempt(uid, 'mcp_oauth'),
             )
             if response.is_redirect and response.headers.get("location"):
                 url = urljoin(url, response.headers["location"])
@@ -107,7 +119,7 @@ async def _get_metadata(client: httpx.AsyncClient, url: str, *, uid: str) -> dic
                 if isinstance(data, dict):
                     return data
             break
-    except (httpx.HTTPError, httpx.InvalidURL, UnsafeWebhookURLError, ValueError):
+    except (httpx.HTTPError, httpx.InvalidURL, UnsafeWebhookURLError, ResponseTooLarge, ValueError):
         pass
     return {}
 
@@ -147,9 +159,10 @@ async def discover_oauth_metadata(server_url: str, *, uid: str) -> Optional[dict
                 server_url,
                 json=_initialize_request(),
                 headers=_MCP_POST_HEADERS,
+                max_bytes=TOOL_BODY_CAP,
                 before_attempt=delivery_check_for_attempt(uid, 'mcp_oauth'),
             )
-        except (httpx.HTTPError, httpx.InvalidURL, UnsafeWebhookURLError, ValueError):
+        except (httpx.HTTPError, httpx.InvalidURL, UnsafeWebhookURLError, ResponseTooLarge, ValueError):
             return None
 
         challenge = response.headers.get("www-authenticate", "") if response.status_code in (401, 403) else ""
@@ -212,6 +225,7 @@ async def register_oauth_client(
             "POST",
             registration_endpoint,
             json=payload,
+            max_bytes=TOOL_BODY_CAP,
             before_attempt=delivery_check_for_attempt(uid, 'mcp_oauth'),
         )
         resp.raise_for_status()
@@ -281,7 +295,12 @@ async def exchange_oauth_code(
 
     async with httpx.AsyncClient(timeout=15.0) as client:
         resp = await pinned_request(
-            client, "POST", token_endpoint, data=payload, before_attempt=delivery_check_for_attempt(uid, 'mcp_oauth')
+            client,
+            "POST",
+            token_endpoint,
+            data=payload,
+            max_bytes=TOOL_BODY_CAP,
+            before_attempt=delivery_check_for_attempt(uid, 'mcp_oauth'),
         )
         resp.raise_for_status()
         data = resp.json()
@@ -381,7 +400,12 @@ async def refresh_oauth_token(
 
     async with httpx.AsyncClient(timeout=15.0) as client:
         resp = await pinned_request(
-            client, "POST", token_endpoint, data=payload, before_attempt=delivery_check_for_attempt(uid, 'mcp_oauth')
+            client,
+            "POST",
+            token_endpoint,
+            data=payload,
+            max_bytes=TOOL_BODY_CAP,
+            before_attempt=delivery_check_for_attempt(uid, 'mcp_oauth'),
         )
         resp.raise_for_status()
         data = resp.json()
@@ -470,14 +494,28 @@ async def _mcp_post(
         headers["Mcp-Session-Id"] = session_id
 
     async with httpx.AsyncClient(timeout=httpx.Timeout(30.0, connect=10.0)) as client:
-        resp = await pinned_request(
-            client,
-            "POST",
-            server_url,
-            json=payload,
-            headers=headers,
-            before_attempt=delivery_check_for_attempt(uid, 'mcp_rpc'),
-        )
+        try:
+            resp = await pinned_request(
+                client,
+                "POST",
+                server_url,
+                json=payload,
+                headers=headers,
+                max_bytes=TOOL_BODY_CAP,
+                before_attempt=delivery_check_for_attempt(uid, 'mcp_rpc'),
+            )
+        except ResponseTooLarge as exc:
+            if exc.status_code == 401:
+                raise McpAuthenticationRequired("MCP server returned 401 Unauthorized") from None
+            if exc.status_code == 403 or (
+                exc.status_code is not None and exc.status_code >= 400 and payload["method"] == "tools/call"
+            ):
+                raise httpx.HTTPStatusError(
+                    f"MCP request failed with {exc.status_code}",
+                    request=httpx.Request("POST", server_url),
+                    response=httpx.Response(exc.status_code),
+                ) from None
+            raise
 
         if resp.status_code == 401:
             raise McpAuthenticationRequired("MCP server returned 401 Unauthorized")
@@ -577,7 +615,7 @@ async def _sse_send_and_receive_inner(
     parsed = urlparse(sse_url)
     origin = f"{parsed.scheme}://{parsed.netloc}"
 
-    headers = {"Accept": "text/event-stream"}
+    headers = {"Accept": "text/event-stream", "Accept-Encoding": "gzip, deflate, identity"}
     if access_token:
         headers["Authorization"] = f"Bearer {access_token}"
 
@@ -596,7 +634,6 @@ async def _sse_send_and_receive_inner(
             if stream.status_code == 401:
                 raise McpAuthenticationRequired("MCP server returned 401 Unauthorized")
             if stream.status_code >= 400 or 300 <= stream.status_code < 400:
-                await stream.aread()
                 raise httpx.HTTPStatusError(
                     f"SSE connection failed with {stream.status_code}",
                     request=stream.request,
@@ -608,17 +645,24 @@ async def _sse_send_and_receive_inner(
             event_type = ""
             event_data_lines: list[str] = []
 
-            async for raw_chunk in stream.aiter_text():
-                buf += raw_chunk
-                while "\n" in buf:
-                    line, buf = buf.split("\n", 1)
-                    line = line.rstrip("\r")
+            event_bytes = 0
+            async for raw_chunk in iter_decoded_text(stream):
+                for fragment in raw_chunk.splitlines(keepends=True):
+                    event_bytes += len(fragment.encode("utf-8"))
+                    if event_bytes > TOOL_BODY_CAP:
+                        await stream.aclose()
+                        raise ResponseTooLarge()
+                    buf += fragment
+                    if not fragment.endswith("\n"):
+                        continue
+                    line, buf = buf.rstrip("\r\n"), ""
 
                     if line.startswith("event:"):
                         event_type = line[6:].strip()
                     elif line.startswith("data:"):
                         event_data_lines.append(line[5:].strip())
                     elif line == "":
+                        event_bytes = 0
                         # End of event
                         data_str = "\n".join(event_data_lines)
                         event_data_lines = []
@@ -638,14 +682,34 @@ async def _sse_send_and_receive_inner(
                             for payload in payloads:
                                 if posted is not None:
                                     posted.append(payload["method"])
-                                post_response = await pinned_request(
-                                    client,
-                                    "POST",
-                                    post_endpoint,
-                                    json=payload,
-                                    headers=post_headers,
-                                    before_attempt=delivery_check_for_attempt(uid, 'mcp_rpc'),
-                                )
+                                try:
+                                    post_response = await pinned_request(
+                                        client,
+                                        "POST",
+                                        post_endpoint,
+                                        json=payload,
+                                        headers=post_headers,
+                                        max_bytes=TOOL_BODY_CAP,
+                                        before_attempt=delivery_check_for_attempt(uid, 'mcp_rpc'),
+                                    )
+                                except ResponseTooLarge as exc:
+                                    if exc.status_code == 401:
+                                        raise McpAuthenticationRequired(
+                                            "MCP server returned 401 Unauthorized"
+                                        ) from None
+                                    if exc.status_code == 403 or (
+                                        exc.status_code is not None
+                                        and (
+                                            300 <= exc.status_code < 400
+                                            or ("id" in payload and 400 <= exc.status_code < 500)
+                                        )
+                                    ):
+                                        raise httpx.HTTPStatusError(
+                                            f"MCP SSE request failed with {exc.status_code}",
+                                            request=httpx.Request("POST", post_endpoint),
+                                            response=httpx.Response(exc.status_code),
+                                        ) from None
+                                    raise
                                 if post_response.status_code in (401, 403) or (
                                     "id" in payload and post_response.status_code >= 400
                                 ):

@@ -119,6 +119,54 @@ def test_a_failing_or_odd_resolver_reads_as_off():
     assert experiments.enabled('batch_followup_push', 'u') is False
 
 
+def test_default_on_names_are_on_without_a_rule_and_off_only_by_an_explicit_false(monkeypatch):
+    default_on = sorted(experiments.DEFAULT_ON)
+    assert default_on == ['end_button_by_device', 'end_open_conversation', 'instant_live_text']
+    reliability_flags.configure()
+
+    async def on_loop_before_any_read():
+        monkeypatch.setattr(reliability_flags, '_submit', lambda uid: None)
+        return [experiments.enabled(name, 'u') for name in [*default_on, 'fast_end_feedback']]
+
+    assert asyncio.run(on_loop_before_any_read()) == [True, True, True, False]
+
+    rules(monkeypatch, {})
+    assert [experiments.enabled(name, 'u') for name in [*default_on, 'fast_end_feedback']] == [True, True, True, False]
+
+    def unreadable(key, uid):
+        raise RuntimeError('store down')
+
+    fallbacks = []
+    monkeypatch.setattr(reliability_flags, 'record_fallback', lambda **fields: fallbacks.append(fields['to_mode']))
+    monkeypatch.setattr(omi_flags, 'resolve', unreadable)
+    assert [experiments.enabled(name, 'u') for name in [*default_on, 'fast_end_feedback']] == [True, True, True, False]
+    assert fallbacks == ['default_on'] * 3
+
+    for rule in (omi_flags.FlagRule(key='x', active=False), omi_flags.FlagRule(key='x', active=True)):
+        monkeypatch.setattr(omi_flags, 'resolve', lambda key, uid, rule=rule: omi_flags.evaluate(rule, uid))
+        assert not any(experiments.enabled(name, 'u') for name in default_on), rule
+
+
+def test_a_default_on_name_follows_the_rule_in_memory_on_an_accounts_first_check(monkeypatch):
+    key = experiments.END_OPEN_CONVERSATION_FLAG_KEY
+    reliability_flags.configure()
+    monkeypatch.setattr(reliability_flags, '_submit', lambda uid: None)
+    monkeypatch.setattr(omi_flags, 'resolve', lambda *a: pytest.fail('an event loop never reads the store'))
+
+    async def first_check():
+        return experiments.enabled(key, 'u')
+
+    for rule, want in (
+        (omi_flags.FlagRule(key=key, active=True, rollout_percentage=100), True),
+        (omi_flags.FlagRule(key=key, active=True, rollout_percentage=0), False),
+        (omi_flags.FlagRule(key=key, active=False, rollout_percentage=100), False),
+        (omi_flags.FlagRule(key=key, active=True, rollout_percentage=100, deny_uids=frozenset({'u'})), False),
+    ):
+        reliability_flags.reset()
+        monkeypatch.setattr(omi_flags, 'held_snapshot', lambda rule=rule: omi_flags.Snapshot(1, {key: rule}))
+        assert asyncio.run(first_check()) is want, rule
+
+
 def test_the_local_override_turns_a_name_on_for_every_account(monkeypatch):
     experiments.configure_resolver(lambda name, uid: pytest.fail('the override answers first'))
     monkeypatch.setenv(experiments.ENV, 'batch_followup_push, receipt_long_poll')

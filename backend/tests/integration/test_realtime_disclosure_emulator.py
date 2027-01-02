@@ -5,6 +5,7 @@ from unittest.mock import AsyncMock, Mock
 import httpx
 import pytest
 
+from testing.bounded_http import mock_post
 from tests.integration.test_merge_own_audio_firestore import world as world
 from tests.integration.test_recording_intervals_emulator import span
 from tests.integration.test_search_chat_disclosure_firestore import save
@@ -27,7 +28,8 @@ def delivery(monkeypatch):
     monkeypatch.setattr(app_integrations, 'account_deletion_blocks_user_work', lambda *_: False)
     monkeypatch.setattr(app_integrations, 'is_app_webhook_disabled', lambda *_: False)
     monkeypatch.setattr(app_integrations, 'safe_request_target', lambda _: target)
-    monkeypatch.setattr(app_integrations, 'get_webhook_client', lambda: client)
+    monkeypatch.setattr(app_integrations, 'get_pinned_delivery_client', lambda: client)
+    monkeypatch.setattr(app_integrations, 'send_bounded', mock_post)
     monkeypatch.setattr(app_integrations, 'record_app_webhook_success', Mock())
     monkeypatch.setattr(webhooks, 'user_webhook_status_db', lambda *_: True)
     monkeypatch.setattr(webhooks, 'get_user_webhook_db', lambda *_: URL)

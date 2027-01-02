@@ -61,3 +61,12 @@ tests/unit/test_live_shadow_replay.py
 # Whole-run stop/resume replays sit just over the 1.0 s fast-unit CPU guard.
 tests/unit/test_missing_target_release.py
 tests/unit/test_transcript_reference_owner.py
+
+# Whole-tree scans, vendor drills and long recording scenarios.
+tests/unit/test_batch_vendor_outage_drills.py
+tests/unit/test_batch_vendor_overflow_served_values_drills.py
+tests/unit/test_data_export_registry.py
+tests/unit/test_live_day_long_words.py
+tests/unit/test_merge_keeps_skipped_audio.py
+tests/unit/test_runtime_image_source_closures_half_a.py
+tests/unit/test_runtime_image_source_closures_half_b.py

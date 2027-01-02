@@ -6,9 +6,11 @@ from unittest.mock import AsyncMock, Mock, call
 
 import httpx
 import pytest
+
+from testing.bounded_http import mock_post
 from prometheus_client import REGISTRY
 
-from utils import app_integrations as apps, webhook_delivery
+from utils import app_integrations as apps, http_client, webhook_delivery
 
 URL = 'https://app.example/hook'
 
@@ -33,7 +35,8 @@ def delivery(monkeypatch):
     monkeypatch.setattr(apps, 'as_sent', lambda *a, **kw: conversation)
     monkeypatch.setattr(apps, '_delivery_payload', lambda conv: {})
     monkeypatch.setattr(apps, 'safe_request_target', lambda url: (url, {'headers': {}, 'extensions': {}}))
-    monkeypatch.setattr(apps, 'get_webhook_client', lambda: client)
+    monkeypatch.setattr(apps, 'send_bounded', mock_post)
+    monkeypatch.setattr(apps, 'get_pinned_delivery_client', lambda: client)
     monkeypatch.setattr(apps, 'get_webhook_circuit_breaker', lambda url: cb)
     monkeypatch.setattr(apps, 'get_webhook_semaphore', lambda: slot)
     monkeypatch.setattr(apps, 'record_app_webhook_failure', failure)
@@ -188,3 +191,34 @@ async def test_early_refusal_settles_durable_fanout(delivery):
     delivery.refused.assert_called_once_with()
     delivery.post.assert_not_awaited()
     delivery.check.assert_not_called()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('event', ['app_conversation', 'app_audio', 'app_transcript'])
+@pytest.mark.parametrize('registered', [False, True])
+async def test_oversized_delivery_uses_pinned_client(delivery, event, registered, monkeypatch):
+    transport = Mock(
+        capabilities=set(), delivery_headers=Mock(return_value={}), raw_delivery_headers=Mock(return_value={})
+    )
+    monkeypatch.setattr(apps, 'plugin_transport', lambda _: transport if registered else None)
+    monkeypatch.setattr(apps, 'send_bounded', http_client.send_bounded)
+    monkeypatch.setattr(apps, '_handle_webhook_health_action', Mock())
+    monkeypatch.setattr(http_client, 'get_webhook_client', lambda: pytest.fail('pooled webhook client used'))
+
+    cap = http_client.TOOL_BODY_CAP if event == 'app_transcript' else http_client.WEBHOOK_BODY_CAP
+
+    async def chunks():
+        yield b' ' * cap
+        yield b'x'
+        pytest.fail('consumed the tail')
+
+    response = httpx.Response(200, content=chunks())
+    async with httpx.AsyncClient(transport=httpx.MockTransport(lambda request: response)) as client:
+        pinned = Mock(return_value=client)
+        monkeypatch.setattr(apps, 'get_pinned_delivery_client', pinned)
+        await delivery.send(event)
+    pinned.assert_called_once_with()
+    assert response.is_closed
+    delivery.cb.record_failure.assert_called_once()
+    delivery.cb.record_success.assert_not_called()
+    delivery.failure.assert_called_once_with('app', 0, 'ResponseTooLarge')

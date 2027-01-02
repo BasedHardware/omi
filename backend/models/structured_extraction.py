@@ -55,6 +55,7 @@ def _usable_elements(values: Any, element_model: Type[BaseModel], field: str) ->
         return values
 
     usable: List[Any] = []
+    dropped = 0
     for element in values:
         if isinstance(element, element_model):
             usable.append(element)
@@ -62,6 +63,9 @@ def _usable_elements(values: Any, element_model: Type[BaseModel], field: str) ->
         try:
             usable.append(element_model.model_validate(element))
         except ValidationError as error:
+            dropped += 1
+            if field == 'action_items':
+                continue
             # `include_input=False` is what keeps the extractor's text -- the user's own words --
             # out of the log; location and error type are all that is needed to name the field.
             logger.warning(
@@ -72,6 +76,9 @@ def _usable_elements(values: Any, element_model: Type[BaseModel], field: str) ->
                     for item in error.errors(include_input=False)
                 ],
             )
+    if field == 'action_items' and dropped:
+        logger.warning('notes_action_items_rejected dropped=%d', dropped)
+        raise ValueError(f'notes_action_items_rejected dropped={dropped}')
     return usable
 
 

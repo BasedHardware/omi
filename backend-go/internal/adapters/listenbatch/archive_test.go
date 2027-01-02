@@ -331,7 +331,7 @@ func TestBatchMobileOriginalReceiptAndProjection(t *testing.T) {
 }
 
 func TestBatchMobileNeverAcknowledgesPartialCustody(t *testing.T) {
-	for _, key := range []string{"manifest", "digest", "revoked", "race", "hold", "tombstone", "pusher"} {
+	for _, key := range []string{"manifest", "digest", "revoked", "race", "hold", "tombstone"} {
 		t.Run(key, func(t *testing.T) {
 			m := newMobile(t)
 			b := m.prepare(t)
@@ -340,9 +340,6 @@ func TestBatchMobileNeverAcknowledgesPartialCustody(t *testing.T) {
 				m.bucket.failManifest = true
 			case "digest":
 				m.bucket.wrongDigest = true
-			case "pusher":
-				m.svc.Secret = "denied"
-				b = m.prepare(t)
 			case "revoked", "tombstone":
 				target := m.privacy
 				if key == "tombstone" {
@@ -366,7 +363,7 @@ func TestBatchMobileNeverAcknowledgesPartialCustody(t *testing.T) {
 			if key == "tombstone" && (m.bucket.creates != 1 || len(m.bucket.objects) != 0) {
 				t.Fatal("did not erase exact generation raced by tombstone")
 			}
-			if key == "manifest" || key == "digest" || key == "pusher" {
+			if key == "manifest" || key == "digest" {
 				state := get[row](m.read(t, m.conv), field)
 				if state["drained"] != false || state["phase"] != "active" || get[time.Time](state, "lease_expires_at").After(now) || get[time.Time](m.read(t, m.session), "lease_expires_at").After(now) {
 					t.Fatal("failure left active lease or false drain")

@@ -2,10 +2,12 @@ package pythonbatch
 
 import (
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/BasedHardware/omi/backend-go/internal/batchunit/shadow"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore/docstoretest"
 	"github.com/BasedHardware/omi/backend-go/internal/queue/queuetest"
@@ -66,7 +68,7 @@ func TestEmulatorLedgerScansOnlyTheScopedOwner(t *testing.T) {
 	first["usage_committed_seconds"] = 0.0
 	seed("users/u"+collection+"first", first)
 	a := queuetest.Admitting(t, "u")
-	rows, err := src.Ledger(t.Context(), a, "u", after, 10)
+	rows, err := src.Ledger(t.Context(), a, "u", shadow.LedgerCursor{At: after}, 10)
 	if err != nil || len(rows) != 2 {
 		t.Fatalf("ledger count = %d, err=%v", len(rows), err)
 	}
@@ -79,9 +81,39 @@ func TestEmulatorLedgerScansOnlyTheScopedOwner(t *testing.T) {
 	if rows[0].UsageCommittedSeconds == nil || *rows[0].UsageCommittedSeconds != 0 || rows[1].UsageCommittedSeconds != nil {
 		t.Fatal("ledger did not preserve measured zero and absent usage separately")
 	}
-	bounded, err := src.Ledger(t.Context(), a, "u", after, 1)
+	bounded, err := src.Ledger(t.Context(), a, "u", shadow.LedgerCursor{At: after}, 1)
 	if err != nil || len(bounded) != 1 || bounded[0].ContentKey != "first" {
 		t.Fatalf("bounded ledger count = %d, err=%v", len(bounded), err)
+	}
+}
+
+func TestEmulatorLedgerPagesThroughOneTimestamp(t *testing.T) {
+	t.Parallel()
+	src, seed := emulatorSource(t)
+	at := time.Unix(10, 123456000).UTC()
+	want := []string{"a", "b", "c", "d", "e", "later"}
+	for _, key := range want[:5] {
+		seed("users/u/sync_content_ledger/"+key, ledgerFields(at))
+	}
+	seed("users/u/sync_content_ledger/later", ledgerFields(at.Add(time.Microsecond)))
+	a := queuetest.Admitting(t, "u")
+	var got []string
+	cursor := shadow.LedgerCursor{At: at.Add(-time.Second)}
+	for {
+		rows, err := src.Ledger(t.Context(), a, "u", cursor, 2)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, row := range rows {
+			got = append(got, row.ContentKey)
+			cursor = shadow.LedgerCursor{At: row.CreatedAt, ContentKey: row.ContentKey}
+		}
+		if len(rows) < 2 || len(got) > len(want) {
+			break
+		}
+	}
+	if !slices.Equal(got, want) {
+		t.Fatalf("paged ledger = %v, want every row once in order", got)
 	}
 }
 
@@ -99,7 +131,7 @@ func TestEmulatorDevLedgerUsesPythonStageSuffix(t *testing.T) {
 	at := time.Unix(10, 0).UTC()
 	seed("users/u/sync_content_ledger/prod-row", ledgerFields(at))
 	seed("users/u/sync_content_ledger_dev/dev-row", ledgerFields(at))
-	rows, err := src.Ledger(t.Context(), queuetest.Admitting(t, "u"), "u", at.Add(-time.Second), 10)
+	rows, err := src.Ledger(t.Context(), queuetest.Admitting(t, "u"), "u", shadow.LedgerCursor{At: at.Add(-time.Second)}, 10)
 	if err != nil || len(rows) != 1 || rows[0].ContentKey != "dev-row" {
 		t.Fatalf("dev ledger = %+v, err=%v", rows, err)
 	}

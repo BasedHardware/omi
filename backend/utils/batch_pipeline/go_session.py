@@ -869,3 +869,12 @@ def sealed_receipts(uid, epoch, after, *, early=False):
 
 def recording_offer(uid, offer):
     return _session_call('/internal/batch/recording-offer', uid, offer)
+
+
+def recording_offer_shadow(uid, offer):
+    """The same plan with the reason of a refusal, without a receipt. Workerd answers it while custody is off."""
+    body = _json_bytes({**offer, 'shadow': True})
+    reply = _call('POST', '/internal/batch/recording-offer', uid, body, timeout=5, token_timeout=2)
+    if reply is None or reply.get('version') != 1:
+        raise GoAdmissionUnavailable('session route unavailable')
+    return reply

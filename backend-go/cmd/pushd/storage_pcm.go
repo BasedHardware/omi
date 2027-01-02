@@ -81,7 +81,11 @@ func (c *custodySession) storeWindow(ctx context.Context, sealed pushd.SealedWin
 	defer c.m.pcmInflight.Sub(float64(size))
 	defer c.pcm.settle(size)
 	defer c.m.observeWork("custody_commit")()
-	receipt, err := c.writer.Commit(ctx, c.uid, c.encrypted, sealed)
+	// The caller holds custodyMu and this window's PCM budget until Commit returns, and ctx
+	// lives as long as the process. A commit cut off here has an unknown outcome.
+	call, cancel := context.WithTimeout(ctx, commitDeadline)
+	defer cancel()
+	receipt, err := c.writer.Commit(call, c.uid, c.encrypted, sealed)
 	if err == nil {
 		c.m.audioCommitted.Inc()
 	} else {

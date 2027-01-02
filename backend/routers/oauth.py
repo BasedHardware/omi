@@ -14,7 +14,15 @@ from utils.apps import get_available_app_by_id
 from utils.executors import critical_executor, db_executor, run_blocking
 from utils.other.endpoints import enforce_account_deletion_http_access
 from utils.webhook_delivery import DeliveryBlocked, DeliveryCheckUnavailable, check_delivery
-from utils.http_client import safe_request_target, get_auth_client, get_pinned_delivery_client, UnsafeWebhookURLError
+from utils.http_client import (
+    WEBHOOK_BODY_CAP,
+    ResponseTooLarge,
+    safe_request_target,
+    get_auth_client,
+    get_pinned_delivery_client,
+    UnsafeWebhookURLError,
+    send_bounded,
+)
 from utils.plugin_transport import plugin_transport, replace_query_params
 from utils.request_validation import is_web_url
 from database.redis_db import enable_app
@@ -240,8 +248,11 @@ async def oauth_token(
                 pinned_url, pin_kwargs = await run_blocking(db_executor, safe_request_target, setup_url)
                 client = get_pinned_delivery_client() if transport else get_auth_client()
                 await check_delivery(uid, event_type='app_setup')
-                res = await client.get(
+                res = await send_bounded(
+                    client,
+                    'GET',
                     pinned_url,
+                    max_bytes=WEBHOOK_BODY_CAP,
                     headers=pin_kwargs['headers'],
                     extensions=pin_kwargs['extensions'],
                     follow_redirects=False,
@@ -267,7 +278,7 @@ async def oauth_token(
                     status_code=503,
                     detail=f'Failed to verify app setup completion. Please try again later or contact support.',
                 )
-            except ValueError:
+            except (ValueError, ResponseTooLarge):
                 raise HTTPException(
                     status_code=503,
                     detail='Could not verify app setup due to an invalid response from the app. Please contact app developer or support.',

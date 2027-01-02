@@ -46,12 +46,20 @@ type LedgerRow struct {
 	Status                string
 }
 
+// LedgerCursor is the position after a row in the ledger's order: its creation time, then its
+// content key. Without a key it is the position after every row of that time.
+type LedgerCursor struct {
+	At         time.Time
+	ContentKey string
+}
+
 // PythonState reads Python's batch state for one owner. Every method is read-only and
 // non-transactional, so it can never abort one of Python's transactions. Every call runs
 // inside queue.Store.Tenant for that owner (the queue.Admitting is the proof), so an erase of
 // the owner waits for reads in flight and no read starts after it.
 type PythonState interface {
-	Ledger(ctx context.Context, a queue.Admitting, owner string, after time.Time, limit int) ([]LedgerRow, error)
+	// Ledger returns rows in LedgerCursor order, starting after the cursor.
+	Ledger(ctx context.Context, a queue.Admitting, owner string, after LedgerCursor, limit int) ([]LedgerRow, error)
 	// Jobs and Results take at most 100 segments, all of a's owner.
 	Jobs(ctx context.Context, a queue.Admitting, segments []string) ([]PythonJob, error)
 	Results(ctx context.Context, a queue.Admitting, segments []string) ([]PythonResult, error)

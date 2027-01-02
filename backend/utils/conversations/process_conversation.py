@@ -76,12 +76,9 @@ from database.action_item_refresh import Rewrite
 import database.folders as folders_db
 import database.calendar_meetings as calendar_db
 import database.screen_activity as screen_activity_db
-from database.vector_db import (
-    upsert_action_item_vectors_batch,
-    delete_action_item_vectors_batch,
-)
+from database.vector_db import delete_action_item_vectors_batch, upsert_action_item_vectors_batch
 from database.apps import record_app_usage, get_omi_personas_by_uid_db
-from database.vector_db import upsert_vector2, update_vector_metadata, delete_vector
+from database.vector_db import upsert_vector2, update_vector_metadata, delete_vector, vector_index_available
 from utils.conversations import generation_disclosure, search_disclosure
 from models.pre_pairing_quarantine import is_pre_pairing_quarantined
 from models.app import App, UsageHistoryType
@@ -2465,9 +2462,9 @@ def _deliver_written_action_items(
     job = _date_then_sync if asking else _run_auto_sync
     if not after_vectors:
         submit_with_context(postprocess_executor, job)
-    upsert_action_item_vectors_batch(
-        uid, [{'action_item_id': item['id'], 'description': item['description']} for item in result.live]
-    )
+    live_vectors = [{'action_item_id': item['id'], 'description': item['description']} for item in result.live]
+    if upsert_action_item_vectors_batch(uid, live_vectors) == 0 and live_vectors and vector_index_available():
+        raise RuntimeError(f'Action item vector batch upsert failed for uid={uid} conversation={conversation.id}')
     if after_vectors:
         submit_with_context(postprocess_executor, job)
 

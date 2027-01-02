@@ -3,15 +3,14 @@ package pythonbatch
 import (
 	"context"
 	"strings"
-	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/batchunit/shadow"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
 )
 
-// Ledger reads a bounded page of one owner's content ledger after the requested timestamp.
-func (s Source) Ledger(ctx context.Context, a queue.Admitting, owner string, after time.Time, limit int) ([]shadow.LedgerRow, error) {
+// Ledger reads a bounded page of one owner's content ledger in creation order, ties by content key.
+func (s Source) Ledger(ctx context.Context, a queue.Admitting, owner string, after shadow.LedgerCursor, limit int) ([]shadow.LedgerRow, error) {
 	if err := checkOwner(a.Err(), a.Tenant(), owner); err != nil {
 		return nil, err
 	}
@@ -28,18 +27,25 @@ func (s Source) Ledger(ctx context.Context, a queue.Admitting, owner string, aft
 	if s.Namespace == "batch_pipeline_dev" {
 		collection += "_dev"
 	}
-	s.count("batchshadowd:scan_children")
-	rows, err := s.R.ScanChildren(ctx, parent, docstore.GroupScan{
+	prefix := "users/" + owner + "/" + collection + "/"
+	scan := docstore.GroupScan{
 		Collection: collection,
-		Filters:    []docstore.Filter{{Field: "created_at", Operator: ">", Value: after}},
+		Filters:    []docstore.Filter{{Field: "created_at", Operator: ">", Value: after.At}},
 		Orders:     []docstore.ScanOrder{{Field: "created_at"}},
 		Fields:     []string{"created_at", "job_id", "dispatch_protocol", "status", "batch_pipeline", "usage_committed_seconds"},
 		Limit:      limit,
-	})
+	}
+	if after.ContentKey != "" {
+		// Rows that share the cursor's timestamp are ordered by document name.
+		scan.Filters[0].Operator = ">="
+		scan.After, scan.AfterPath = []any{after.At}, prefix+after.ContentKey
+	}
+	s.count("batchshadowd:scan_children")
+	rows, err := s.R.ScanChildren(ctx, parent, scan)
 	if err != nil {
 		return nil, err
 	}
-	return ledgerRows("users/"+owner+"/"+collection+"/", rows)
+	return ledgerRows(prefix, rows)
 }
 
 func ledgerRows(prefix string, rows []docstore.ScanRow) ([]shadow.LedgerRow, error) {

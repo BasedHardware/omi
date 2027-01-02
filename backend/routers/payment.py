@@ -2161,7 +2161,7 @@ async def _restore_paid_cancel_grace(invoice: dict, subscription_obj: dict) -> N
             await run_blocking(db_executor, action_items_db.unlock_all_action_items, uid)
             await run_blocking(db_executor, set_credits_invalidation_signal, uid)
         return
-    active_paid = await run_blocking(stripe_executor, find_active_paid_subscription_for_user, uid)
+    active_paid = await run_blocking(stripe_executor, find_active_paid_subscription_for_user, uid, raise_on_error=True)
     if active_paid and active_paid.stripe_subscription_id != subscription_id:
         logger.info(f"Late payment for user {uid} adds no grace: active paid sub {active_paid.stripe_subscription_id}.")
         return
@@ -2293,7 +2293,7 @@ async def _end_refunded_cancel_grace(event: dict) -> dict:
         return {"status": "success"}
     if is_paid_plan(rebuilt.plan) and (rebuilt.current_period_end or 0) >= (current.current_period_end or 0):
         return {"status": "success"}
-    active_paid = await run_blocking(stripe_executor, find_active_paid_subscription_for_user, uid)
+    active_paid = await run_blocking(stripe_executor, find_active_paid_subscription_for_user, uid, raise_on_error=True)
     if active_paid and active_paid.stripe_subscription_id != subscription_obj.get('id'):
         logger.info(f"Refund for user {uid} leaves grace: active paid sub {active_paid.stripe_subscription_id} exists.")
         return {"status": "success"}
@@ -2728,9 +2728,15 @@ async def _handle_stripe_event(event: dict, background_tasks: BackgroundTasks | 
                             uid,
                             previous_customer,
                             verify_customer=True,
+                            raise_on_error=True,
                         )
                     else:
-                        active_paid = await run_blocking(stripe_executor, find_active_paid_subscription_for_user, uid)
+                        active_paid = await run_blocking(
+                            stripe_executor,
+                            find_active_paid_subscription_for_user,
+                            uid,
+                            raise_on_error=True,
+                        )
                     if (
                         guarded
                         and not active_paid

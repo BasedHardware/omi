@@ -2661,8 +2661,9 @@ def _read_user_subscription_and_promo_uncached(
     uid: str, *, firestore_client: Any | None = None, read_only: bool = False
 ) -> tuple[Subscription, Optional[dict]]:
     """Read subscription and normalized promotional fallback in one user snapshot."""
-    user_ref = (firestore_client or db).collection('users').document(uid)
-    user_doc = user_snapshot(uid, firestore_client or db, ['subscription', STRIPE_RENEWAL_FIELD, PROMO_FIELD])
+    client = firestore_client or db
+    user_ref = client.collection('users').document(uid)
+    user_doc = user_snapshot(uid, client, ['subscription', STRIPE_RENEWAL_FIELD, PROMO_FIELD])
     if user_doc.exists:
         user_data = user_doc.to_dict()
         promo = normalize_subscription_promo(user_data.get(PROMO_FIELD))
@@ -2682,8 +2683,29 @@ def _read_user_subscription_and_promo_uncached(
             subscription = parse_snapshot_strict(Subscription, user_doc, payload_from_snapshot=subscription_payload)
             # Handle migration for old 'free' plan identifier after validating the normalized payload.
             if legacy_free_plan and not read_only:
-                sub_data['plan'] = PlanType.basic.value
-                update_user_subscription(uid, sub_data)
+
+                @transactional
+                def _migrate_legacy_free(transaction) -> bool:
+                    try:
+                        require_active_account(transaction, client, uid)
+                    except ConversationEffectFenced:
+                        return False
+                    existing = user_ref.get(field_paths=['subscription'], transaction=transaction)
+                    if not existing.exists:
+                        return False
+                    existing_sub = (existing.to_dict() or {}).get('subscription')
+                    if not isinstance(existing_sub, dict) or existing_sub.get('plan') != 'free':
+                        return False
+                    updated = dict(existing_sub)
+                    updated['plan'] = PlanType.basic.value
+                    transaction.update(user_ref, {'subscription': updated})
+                    return True
+
+                with writing('subscription_cache', uid):
+                    written = run_transactional(client, _migrate_legacy_free, transient=True)
+                if written:
+                    observe_subscription(uid, subscription)
+                return subscription, promo
             observe_subscription(uid, subscription)
             return subscription, promo
     else:
@@ -2702,7 +2724,6 @@ def _read_user_subscription_and_promo_uncached(
     sub_to_store = default_subscription.model_dump()
     sub_to_store.pop('features', None)
     sub_to_store.pop('limits', None)
-    client = firestore_client or db
 
     @transactional
     def _provision_default(transaction) -> bool:

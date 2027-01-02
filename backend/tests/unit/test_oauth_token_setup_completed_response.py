@@ -11,6 +11,7 @@ missed.
 Drives the real `oauth_token` coroutine through the existing stub harness. No live services.
 """
 
+from contextlib import asynccontextmanager
 import asyncio
 from types import SimpleNamespace
 
@@ -40,8 +41,9 @@ def _install_pending_setup_app(oauth, body: bytes, content_type: str = 'applicat
             return True
 
     class _Client:
-        async def get(self, url, **_kwargs):
-            return httpx.Response(
+        @asynccontextmanager
+        async def stream(self, method, url, **_kwargs):
+            yield httpx.Response(
                 200,
                 content=body,
                 headers={'Content-Type': content_type},
@@ -119,13 +121,13 @@ def test_registered_plugin_gets_a_status_check_grant_and_a_setup_grant_on_redire
         _install_pending_setup_app(oauth, b'{"is_setup_completed": true}')
         requested = []
         client = oauth.get_auth_client()
-        original_get = client.get
+        original_stream = client.stream
 
-        async def recording_get(url, **kwargs):
+        def recording_stream(method, url, **kwargs):
             requested.append(url)
-            return await original_get(url, **kwargs)
+            return original_stream(method, url, **kwargs)
 
-        client.get = recording_get
+        client.stream = recording_stream
         oauth.get_pinned_delivery_client = lambda: client
 
         redirect = _exchange(oauth)['redirect_url']
@@ -138,3 +140,12 @@ def test_registered_plugin_gets_a_status_check_grant_and_a_setup_grant_on_redire
     query = parse_qs(parts.query)
     assert query['uid'] == ['user-1']
     assert transport.decode(query['omi_token'][0], 'setup')['sub'] == 'user-1'
+
+
+def test_oversized_completed_setup_is_invalid():
+    with _loaded_oauth_router() as (oauth, _firebase_auth, _apps_db):
+        _install_pending_setup_app(oauth, b'{"is_setup_completed": true}' + b' ' * 65536)
+        with pytest.raises(HTTPException) as exc:
+            _exchange(oauth)
+        assert exc.value.status_code == 503
+        assert 'invalid response' in exc.value.detail

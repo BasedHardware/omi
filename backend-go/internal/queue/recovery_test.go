@@ -101,3 +101,51 @@ func TestLateActivationPreservesInitializationRecovery(t *testing.T) {
 		t.Fatalf("bound job did not start fresh: %+v", work.job)
 	}
 }
+
+func TestUndecidedInitializationIsBoundedAndRedriveResumesIt(t *testing.T) {
+	ctx, s := testStore(t)
+	n := demo("binding", "owner")
+	n.Initializing = true
+	enqueue(t, ctx, s, n)
+	h := funcHandler{
+		work:      func(context.Context, *Run) Outcome { return Retry("transport", 0) },
+		exhausted: func(context.Context, *Reconcile) Resolution { return RecoverInitialization(false) },
+	}
+	step := func() Job {
+		due(t, ctx, s, n.Key)
+		r := claim(t, ctx, s)
+		r.handler = h
+		if err := r.step(ctx); err != nil {
+			t.Fatal(err)
+		}
+		j, err := s.Get(ctx, n.Key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return j
+	}
+	var j Job
+	for range s.cfg.MaxAttempts {
+		j = step()
+	}
+	for tries := 1; tries < s.cfg.ReconcileMax; tries++ {
+		var floor bool
+		if err := s.pool.QueryRow(ctx, `SELECT ready_at>clock_timestamp()+interval '20 seconds' FROM queue_jobs WHERE job_key=$1`, n.Key).Scan(&floor); err != nil {
+			t.Fatal(err)
+		}
+		if j.State != StateWaiting || j.ReconcileAttempts != tries || !j.Initializing || !floor {
+			t.Fatalf("undecided try %d: floor=%v %+v", tries, floor, j)
+		}
+		j = step()
+	}
+	if j.State != StateParked || j.Reason == nil || *j.Reason != CauseReconcileExhausted || !j.Initializing {
+		t.Fatalf("an undecided initialization must park for repair: %+v", j)
+	}
+	if err := s.Redrive(ctx, n.Key); err != nil {
+		t.Fatal(err)
+	}
+	h.exhausted = func(context.Context, *Reconcile) Resolution { return RecoverInitialization(true) }
+	if j = step(); j.State != StateReady || j.Initializing || j.ReconcileAttempts != 0 {
+		t.Fatalf("a redrive must resume the initialization decision: %+v", j)
+	}
+}

@@ -8,6 +8,7 @@
 DNS is mocked; no test makes a network call.
 """
 
+from contextlib import asynccontextmanager, contextmanager
 import asyncio
 import ipaddress
 import socket
@@ -107,9 +108,10 @@ def test_chat_tool_request_targets_the_checked_address(monkeypatch):
     seen = {}
 
     class _Client(_NoNetwork):
-        async def request(self, method, url, **kwargs):
+        @asynccontextmanager
+        async def stream(self, method, url, **kwargs):
             seen.update(method=method, url=url, **kwargs)
-            return httpx.Response(200, json={'result': 'ok'})
+            yield httpx.Response(200, request=httpx.Request(method, url), json={'result': 'ok'})
 
     monkeypatch.setattr(app_tools.httpx, 'AsyncClient', _Client)
 
@@ -137,11 +139,12 @@ def test_chat_tool_falls_back_to_the_next_checked_address(monkeypatch):
     tried = []
 
     class _Client(_NoNetwork):
-        async def request(self, method, url, **kwargs):
+        @asynccontextmanager
+        async def stream(self, method, url, **kwargs):
             tried.append(url)
             if '93.184.216.34' in url:
                 raise httpx.ConnectError('unreachable')
-            return httpx.Response(200, json={'result': 'ok'})
+            yield httpx.Response(200, request=httpx.Request(method, url), json={'result': 'ok'})
 
     monkeypatch.setattr(app_tools.httpx, 'AsyncClient', _Client)
 
@@ -209,16 +212,21 @@ def test_sync_pinned_request_targets_the_checked_address(monkeypatch):
         def __init__(self, *args, **kwargs):
             seen['client'] = kwargs
 
-        def request(self, method, url, **kwargs):
+        @contextmanager
+        def stream(self, method, url, **kwargs):
             seen.update(method=method, url=url, **kwargs)
-            return httpx.Response(200)
+            yield httpx.Response(200, request=httpx.Request(method, url))
 
     monkeypatch.setattr(apps_utils.httpx, 'Client', _Client)
 
     apps_utils._pinned_request('GET', 'https://manifest.example/m.json', headers={'Accept': 'application/json'})
 
     assert seen['url'] == 'https://93.184.216.34/m.json'
-    assert seen['headers'] == {'Accept': 'application/json', 'Host': 'manifest.example'}
+    assert seen['headers'] == {
+        'Accept': 'application/json',
+        'Accept-Encoding': 'gzip, deflate',
+        'Host': 'manifest.example',
+    }
     assert seen['extensions'] == {'sni_hostname': 'manifest.example'}
     assert seen['client']['follow_redirects'] is False
 
@@ -259,12 +267,13 @@ def test_oauth_metadata_redirect_to_private_address_is_not_followed(monkeypatch)
     requested = []
 
     class _Client(_NoNetwork):
-        async def request(self, method, url, **kwargs):
+        @asynccontextmanager
+        async def stream(self, method, url, **kwargs):
             requested.append(url)
-            return httpx.Response(
+            yield httpx.Response(
                 302,
                 headers={'location': 'http://internal.example/.well-known/oauth-authorization-server'},
-                request=httpx.Request('GET', url),
+                request=httpx.Request(method, url),
             )
 
     monkeypatch.setattr(mcp_client.httpx, 'AsyncClient', _Client)

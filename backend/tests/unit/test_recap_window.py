@@ -176,3 +176,57 @@ def test_regenerate_drops_a_recorded_row_that_was_quietly_repaired(rw, store):
     store.conversations[0]['v3_quiet_repair'] = True
 
     assert [r['id'] for r in rw.recorded_rows('u', store.recaps[0])] == ['b']
+
+
+@pytest.mark.parametrize('metadata', [True, False])
+@pytest.mark.parametrize('size', [3, 1001])
+def test_started_pages(rw, store, caplog, metadata, size):
+    store.conversations = [_row(str(i), 1) for i in range(size)]
+    read = MagicMock(side_effect=[store.conversations[:1000], store.conversations[1000:]])
+    rw.conversations_db.get_conversations = read
+    reader = rw.read_started_between if metadata else rw.read_full_started_between
+    assert reader('u', DAY_START, NOW) == store.conversations
+    assert read.call_count == (2 if size > 1000 else 1)
+    first = read.call_args_list[0].kwargs
+    assert 'offset' not in first
+    assert first.get('metadata_only', False) is metadata
+    assert caplog.text.count('recap_window_page_full') == int(size > 1000)
+    if size > 1000:
+        assert read.call_args.kwargs == {**first, 'offset': 1000}
+
+
+def test_full_filtered_page_does_not_hide_next_page(rw, store):
+    discarded = [dict(_row(str(i), 1), discarded=True) for i in range(1000)]
+    store.conversations = [_row('last', 1)]
+    rw.conversations_db.get_conversations = MagicMock(side_effect=[discarded, store.conversations])
+    assert (
+        rw.read_started_between('u', DAY_START, NOW, keep=lambda row: not row.get('discarded')) == store.conversations
+    )
+
+
+def test_repeating_full_page_stops_without_duplicates(rw, caplog):
+    page = [_row(str(i), 1) for i in range(1000)]
+    read = MagicMock(side_effect=[page, page])
+    rw.conversations_db.get_conversations = read
+    assert rw.read_full_started_between('u', DAY_START, NOW) == page
+    assert read.call_count == 2
+    assert 'recap_window_page_repeated' in caplog.text
+
+
+def test_full_read_continues_past_short_page_when_cursor_page_has_more(rw, caplog):
+    first_page = [_row('c1', 3), _row('c2', 2)]
+    second_page = [_row('c3', 1)]
+    seen_offsets = []
+
+    def paged(uid, *, limit=1000, offset=0, start_date=None, end_date=None, date_field='started_at', cursor_page=None):
+        seen_offsets.append(offset)
+        if offset == 0:
+            cursor_page.update(storage_rows=66, has_more=True)
+            return first_page
+        cursor_page.update(storage_rows=1, has_more=False)
+        return second_page
+
+    rw.conversations_db.get_conversations = paged
+    assert rw.read_full_started_between('u', DAY_START, NOW) == first_page + second_page
+    assert seen_offsets == [0, 66]
+    assert caplog.text.count('recap_window_page_full') == 1

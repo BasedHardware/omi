@@ -687,6 +687,7 @@ async def store_phone_hour(cid, start, shift, mismatch):
             batch = []
 
 
+@pytest.mark.slow
 @pytest.mark.parametrize('mismatch', [False, True])
 async def test_two_hour_long_phone_recordings_merge_only_with_exact_copies(world, caplog, monkeypatch, mismatch):
     monkeypatch.setenv('AUDIO_CUSTODY_PCM_COMPRESSION_ENABLED', 'false')

@@ -1,3 +1,4 @@
+from contextlib import asynccontextmanager
 import asyncio
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -19,9 +20,10 @@ class _RecordingClient:
     def __init__(self):
         self.urls = []
 
-    async def get(self, url, **_kwargs):
+    @asynccontextmanager
+    async def stream(self, method, url, **_kwargs):
         self.urls.append(url)
-        return httpx.Response(
+        yield httpx.Response(
             200,
             content=COMPLETED,
             headers={'Content-Type': 'application/json'},
@@ -146,10 +148,10 @@ def test_setup_url_replaces_every_stale_uid_before_dispatch(check, registered, m
 def test_setup_delivery_decision(check, decision):
     with (
         patch.object(webhook_delivery, 'account_deletion_blocks_user_work', side_effect=[decision]) as read,
-        patch.object(_RecordingClient, 'get') as send,
+        patch.object(_RecordingClient, 'stream') as send,
         pytest.raises(HTTPException) as error,
     ):
         check('https://provider.test/status')
     assert error.value.status_code == 503
     read.assert_called_once_with('user-1', fresh=True)
-    send.assert_not_awaited()
+    send.assert_not_called()

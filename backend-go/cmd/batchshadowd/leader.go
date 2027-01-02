@@ -43,7 +43,8 @@ func closeLeader(ctx context.Context, session *pgx.Conn) error {
 	return nil
 }
 
-func watchLeader(ctx context.Context, session *pgx.Conn, m *metrics) error {
+// watchLeader calls lost before it reports that the session is gone.
+func watchLeader(ctx context.Context, session *pgx.Conn, lost func(), m *metrics) error {
 	ticker := time.NewTicker(2 * time.Second)
 	defer ticker.Stop()
 	for {
@@ -55,7 +56,10 @@ func watchLeader(ctx context.Context, session *pgx.Conn, m *metrics) error {
 			m.postgresCall()
 			err := session.Ping(probe)
 			cancel()
-			if err != nil && ctx.Err() == nil {
+			// Only the end of ctx cancels the probe, so any other error is a lost session,
+			// even when ctx ended just after it.
+			if err != nil && !errors.Is(err, context.Canceled) {
+				lost()
 				return errLeadershipLost
 			}
 		}

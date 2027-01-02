@@ -519,7 +519,6 @@ def generate_comprehensive_daily_summary(
         summarized_conversations=len(non_discarded),
         watching_by_hour=watching_by_hour,
     )
-    conversation_refs = _conversation_refs(non_discarded)
 
     # A since-last-recap window can span parts of two days; tell the model which.
     period_text = (
@@ -530,8 +529,12 @@ def generate_comprehensive_daily_summary(
     # CONVERSATIONS_DAILY_SYNTHESIS_V2 (default on): one admitted-only synthesis call on the same daily_summary model.
     # None (off, nothing admitted, unusable reply) falls through to the legacy prompt below. The saved depth holds:
     # brief and normal pass their overview length; deep keeps the deep-reflection prompt (prior recaps and goals).
-    synthesized = (
-        daily_synthesis.summary_fields(
+    synthesized = None
+    if depth != 'deep' and daily_synthesis.daily_synthesis_enabled():
+        episodes, voice_work, capped_dropped = daily_synthesis.select_with_dropped(
+            non_discarded, stats_start_date_utc, stats_end_date_utc
+        )
+        synthesized = daily_synthesis.summary_fields(
             uid,
             non_discarded,
             tz=user_tz,
@@ -540,24 +543,27 @@ def generate_comprehensive_daily_summary(
             language_rule=language_rule,
             depth_rule=f'DETAIL LEVEL: {depth}. day_narrative: {overview_copy}',
             owner_name=user_name,
+            selected=(episodes, voice_work),
         )
-        if depth != 'deep'
-        else None
-    )
     if synthesized is not None:
+        # Fragments stay covered. Only admitted cards deferred by the cap should roll forward.
+        dropped_ids = {c.id for c in capped_dropped}
+        covered = [c for c in non_discarded if c.id not in dropped_ids]
+        stats_dict = stats.model_dump()
+        stats_dict['summarized_conversations'] = len(covered)
         return {
             "id": str(uuid.uuid4()),
             "date": date_str,
             "created_at": datetime.now(timezone.utc).isoformat(),
             **synthesized,
-            "stats": stats.model_dump(),
+            "stats": stats_dict,
             "action_items": actual_action_items,
             "memories_learned": learned_refs,
             "locations": locations,
             "read_contract_version": 2,
             "memories_learned_coverage": "bounded_review_selection_max_3_from_600_newest_updated; not all stored memories",
             "action_items_coverage": "created_in_window",
-            "conversation_refs": conversation_refs,
+            "conversation_refs": _conversation_refs(covered),
         }
 
     # Build conversation ID mapping for the LLM
@@ -704,33 +710,11 @@ Respond with ONLY valid JSON. Do not include any other text or comments."""
             "read_contract_version": 2,
             "memories_learned_coverage": "bounded_review_selection_max_3_from_600_newest_updated; not all stored memories",
             "action_items_coverage": "created_in_window",
-            "conversation_refs": conversation_refs,
+            "conversation_refs": _conversation_refs(non_discarded),
         }
     except json.JSONDecodeError as e:
         logger.error("Failed to decode daily summary payload JSON: %s", sanitize(str(e)))
-        return {
-            **_basic_daily_summary(
-                date_str,
-                total_conversations,
-                total_duration_minutes,
-                actual_action_items,
-                locations,
-                stats,
-                memories_learned=learned_refs,
-            ),
-            "conversation_refs": conversation_refs,
-        }
+        raise
     except ValidationError as e:
         logger.error("Failed to validate daily summary payload: %s", sanitize_validation_error(cast(Any, e)))
-        return {
-            **_basic_daily_summary(
-                date_str,
-                total_conversations,
-                total_duration_minutes,
-                actual_action_items,
-                locations,
-                stats,
-                memories_learned=learned_refs,
-            ),
-            "conversation_refs": conversation_refs,
-        }
+        raise
