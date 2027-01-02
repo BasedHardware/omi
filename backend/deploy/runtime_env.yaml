@@ -7598,11 +7598,11 @@ environments:
             SYNC_ASSIGNMENT_CONTENTION_RETRY_ENABLED: {value: 'true', category: rollout}
             BATCH_PIPELINE_TWO_RECOGNIZER_EMPTY_CLOSE_ENABLED: {value: 'true', category: rollout}
             BATCH_PIPELINE_LANGUAGE_GUARDED_EMPTY_CLOSE_ENABLED: {value: 'true', category: rollout}
-            BATCH_PIPELINE_PARKED_EMPTY_ASR_RECOVERY_ENABLED: {value: 'true', category: rollout}
+            BATCH_PIPELINE_PARKED_EMPTY_ASR_RECOVERY_ENABLED: {value: 'false', category: rollout}
             BATCH_PIPELINE_PARKED_EMPTY_ASR_RECOVERY_OWNERS: {value: '*', category: rollout}
             BATCH_PIPELINE_PARKED_EMPTY_ASR_RECOVERY_UNITS: {value: '', category: rollout}
             BATCH_PIPELINE_PARKED_EMPTY_ASR_RECOVERY_MAX_PER_HOUR: {value: '150', category: rollout}
-            BATCH_PIPELINE_PARKED_LANGUAGE_RECOVERY_ENABLED: {value: 'true', category: rollout}
+            BATCH_PIPELINE_PARKED_LANGUAGE_RECOVERY_ENABLED: {value: 'false', category: rollout}
             CONVERSATIONS_V3:
               value: 'on'
               category: ops_kill

@@ -61,7 +61,6 @@ HELD_CAUSES = {
     'provider_running': 'awaiting_transcription',
     'result_ready': 'transcript_held',
     'quarantined': 'quarantined',
-    'quarantine_parked': 'quarantined',
 }
 # These rows carry no capture time, so only the merge-pending owner index has them.
 _UNCAPTURED_STATES = frozenset({'record_pending', 'record_recovery_waiting'})

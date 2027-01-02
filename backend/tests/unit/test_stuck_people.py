@@ -242,6 +242,8 @@ async def test_each_person_counts_once_per_symptom_and_the_union_is_distinct(red
         [
             ('result_ready', both, NOW - 10 * DAY, None),
             ('quarantined', both, NOW - 40 * DAY, None),
+            ('quarantine_parked', 'bb', NOW - 40 * DAY, None),
+            ('quarantine_parked', held, NOW - 40 * DAY, None),
             ('provider_pending', held, NOW - 5 * DAY, None),
             ('ready', fresh, NOW - 3600, {'outcome': 'unattempted'}),
             ('ready', plan, NOW - 9 * DAY, {'outcome': 'held', 'reason': 'allowance_exhausted'}),
