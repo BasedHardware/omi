@@ -56,6 +56,7 @@ def test_no_shared_sdk_wrappers():
 
 @pytest.mark.parametrize('sdk', [firestore, firestore_v1])
 def test_concurrent_claims_isolate_transaction_ids(monkeypatch, sdk):
+    monkeypatch.setenv('OMI_ENV_STAGE', 'offline')
     client = StrictFirestore()
     ref = sync_ledger.sync_content_reference(client, 'user', 'content')
     ref.create({'status': 'processing', 'job_id': 'owner', 'updated_at': datetime.now(timezone.utc)})
