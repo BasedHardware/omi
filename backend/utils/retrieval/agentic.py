@@ -1506,6 +1506,7 @@ user chose not to send; acknowledge that rather than retrying.
     write_receipts = []
     channel_items = []
     configurable['channel_items'] = channel_items
+    configurable['stream_deadline_at'] = stream_started_at + AGENT_STREAM_MAX_DURATION_SECONDS
     if callback_data is not None:
         callback_data['action_receipts'] = write_receipts
         callback_data['channel_items'] = channel_items
@@ -1644,6 +1645,8 @@ user chose not to send; acknowledge that rather than retrying.
             yield chunk
 
         producer_failure = await task
+        if producer_failure == 'idle_timeout':
+            raise asyncio.TimeoutError
 
         held_back = followup_filter.flush()
         if held_back:

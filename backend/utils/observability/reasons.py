@@ -1574,6 +1574,7 @@ class ChatBudgetSynthesisReason(StrEnum):
     UNKNOWN = 'unknown'
     TURN_BUDGET = 'turn_budget'
     TOOL_BUDGET = 'tool_budget'
+    DEADLINE = 'deadline'
 
 
 class TranscriptRecallMissOutcome(StrEnum):

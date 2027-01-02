@@ -14,7 +14,7 @@ from utils.retrieval.tools import conversation_tools
 from utils.messaging.projection import surface_runtime
 from utils.observability.fallback import record_fallback
 from utils.observability.reasons import ChatBudgetSynthesisReason, ReasonFamily, reason_label
-from utils.llm.shaped_agent import Turn
+from utils.llm.shaped_agent import LoopResult, Turn
 from utils.llm.prompt_cache import chat_cache_options, has_cacheable_prefix, model_supports_explicit_cache
 from utils.retrieval.chat_mount import chat_request_messages
 from utils.retrieval.turn_refs import initialize_turn_refs, register_record_ref
@@ -38,6 +38,15 @@ BUDGET_SYNTHESIS_INSTRUCTION = (
     'and tool results already gathered above. If some requested information could not be fetched '
     'within the limit, state that clearly without guessing.'
 )
+# Ends the final answer just inside the stream's own deadline, so its outcome is still recorded.
+DEADLINE_SYNTHESIS_MARGIN_SECONDS = 1.0
+DEADLINE_SYNTHESIS_INSTRUCTION = (
+    'You have run out of time for this reply. Do not call any more tools. '
+    'Write a short, accurate final answer for the user using only the evidence and tool results '
+    'already gathered above, and say briefly that you ran out of time before checking everything. '
+    'Do not guess at what is missing. If the user asked for a change and no result above confirms it, '
+    'say you could not confirm whether it went through.'
+)
 SHAPED_CHAT_BUDGET_SYNTHESIS_TOTAL = Counter(
     'omi_chat_budget_synthesis_total',
     'Bounded final-response synthesis attempts after shaped chat agent budget exhaustion',
@@ -47,6 +56,14 @@ SHAPED_CHAT_BUDGET_SYNTHESIS_TOTAL = Counter(
 
 class _ShapedToolsStopped(Exception):
     pass
+
+
+def _gathered_results(turn_rows: list) -> bool:
+    """Whether a tool returned something this turn other than an error."""
+    return any(
+        row.get('role') == 'tool' and not str(row.get('content')).lstrip().lower().startswith('error')
+        for row in turn_rows
+    )
 
 
 async def hydrate_attachment(configurable: dict) -> str:
@@ -162,10 +179,16 @@ async def run_shaped_chat_stream(
             params['extra_body'] = {'prompt_cache_options': options}
         model = base_model.bind(**params)
         last_history: list[Any] = []
+        loop_started_at = asyncio.get_running_loop().time()
+        deadline_at = configurable.get('stream_deadline_at', loop_started_at + a.AGENT_STREAM_MAX_DURATION_SECONDS)
+        # Off until there is something to answer from; then it stops the loop while a final answer still fits.
+        gathering = asyncio.timeout(None)
 
         async def model_turn(shape, history):
             nonlocal last_history
             last_history = list(history)
+            if not shadow and not full_response and _gathered_results(history[current_turn:]):
+                gathering.reschedule(deadline_at - TURN_BUDGET_SYNTHESIS_TIMEOUT_SECONDS)
             history = live_history(history)
             chunks, text_parts = [], []
             # A later chunk can request transcript evidence even if text arrived first.
@@ -190,6 +213,8 @@ async def run_shaped_chat_stream(
                     text_parts = [await not_found_answer(base_model, configurable, a.openai_content_text)]
             elif text_parts and not calls and not shadow:
                 count_answer_after_miss(configurable)
+            if text_parts:
+                gathering.reschedule(None)
             if text_parts and full_response:
                 await a.put_answer_text(callback, full_response, '\n\n')
             for text in text_parts:
@@ -253,7 +278,12 @@ async def run_shaped_chat_stream(
             synth_model = base_model.bind(**synth_params)
             synthesis_history = [
                 *live_history(last_history),
-                {'role': 'system', 'content': BUDGET_SYNTHESIS_INSTRUCTION},
+                {
+                    'role': 'system',
+                    'content': (
+                        DEADLINE_SYNTHESIS_INSTRUCTION if reason == 'deadline' else BUDGET_SYNTHESIS_INSTRUCTION
+                    ),
+                },
             ]
             hold_unverified_recall = await transcript_recall_unverified(configurable)
             synth_parts: list[str] = []
@@ -311,8 +341,21 @@ async def run_shaped_chat_stream(
             )
             return True
 
-        loop_started_at = asyncio.get_running_loop().time()
-        result = await a.run_loop(mount, evidence, model_turn, execute_tools, explicit_cache=cache_enabled)
+        try:
+            async with gathering:
+                result = await a.run_loop(mount, evidence, model_turn, execute_tools, explicit_cache=cache_enabled)
+        except TimeoutError:
+            if not gathering.expired():
+                raise
+            rows = last_history[current_turn:]
+            turns = sum(row['role'] == 'assistant' for row in rows)
+            result = LoopResult(None, 'deadline', turns, sum(row['role'] == 'tool' for row in rows))
+        if result.reason == 'deadline':
+            remaining = deadline_at - DEADLINE_SYNTHESIS_MARGIN_SECONDS - asyncio.get_running_loop().time()
+            if await synthesize_bounded_final_answer('deadline', result.turns, result.tool_calls, remaining):
+                return await a.end_with_answer_guarantee(callback, full_response, 'shaped')
+            await callback.end()
+            return 'idle_timeout'
         if result.reason in ('turn_budget', 'tool_budget') and not shadow:
             remaining = max(
                 0.0, a.AGENT_STREAM_MAX_DURATION_SECONDS - (asyncio.get_running_loop().time() - loop_started_at)
