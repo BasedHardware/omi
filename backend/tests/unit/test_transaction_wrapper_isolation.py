@@ -23,24 +23,24 @@ def test_sdk_decorator_has_mutable_retry_state():
     assert hasattr(wrapper, 'retry_id')
 
 
-def test_no_module_scope_sdk_decorators():
+@pytest.mark.parametrize('source', sorted(DATABASE.glob('*.py')), ids=lambda source: source.name)
+def test_no_module_scope_sdk_decorators(source):
     violations = []
-    for source in sorted(DATABASE.glob('*.py')):
-        tree = ast.parse(source.read_text())
-        sdk_names = {
-            alias.asname or alias.name
-            for node in ast.walk(tree)
-            if isinstance(node, ast.ImportFrom) and (node.module or '').startswith('google.cloud.firestore')
-            for alias in node.names
-            if alias.name == 'transactional'
-        }
-        for node in tree.body:
-            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                for decorator in node.decorator_list:
-                    if (isinstance(decorator, ast.Attribute) and decorator.attr == 'transactional') or (
-                        isinstance(decorator, ast.Name) and decorator.id in sdk_names
-                    ):
-                        violations.append(f'{source.name}:{decorator.lineno}')
+    tree = ast.parse(source.read_text())
+    sdk_names = {
+        alias.asname or alias.name
+        for node in ast.walk(tree)
+        if isinstance(node, ast.ImportFrom) and (node.module or '').startswith('google.cloud.firestore')
+        for alias in node.names
+        if alias.name == 'transactional'
+    }
+    for node in tree.body:
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            for decorator in node.decorator_list:
+                if (isinstance(decorator, ast.Attribute) and decorator.attr == 'transactional') or (
+                    isinstance(decorator, ast.Name) and decorator.id in sdk_names
+                ):
+                    violations.append(f'{source.name}:{decorator.lineno}')
     assert not violations
 
 
