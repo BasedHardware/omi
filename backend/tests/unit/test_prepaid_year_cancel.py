@@ -306,6 +306,7 @@ def test_stripe_not_confirming_the_kept_end_is_reported(cancellation):
 
 
 def _webhook(monkeypatch, retrieve, modify, fence=None):
+    monkeypatch.setattr(payment, 'get_plan_type_from_price_id', Mock(return_value=PlanType.unlimited_v2))
     monkeypatch.setattr(payment, 'record_subscription_event', Mock())
     monkeypatch.setattr(payment, '_deletion_webhook_blocks_entitlement', AsyncMock(return_value=False))
     monkeypatch.setattr(payment, '_cancel_grace_window_open', Mock(return_value=False))

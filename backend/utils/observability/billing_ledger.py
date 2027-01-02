@@ -36,3 +36,8 @@ BINDING_KEPT = BINDING_DECISIONS.labels(result='kept_active', reason='none')
 BINDING_EMPTY = BINDING_DECISIONS.labels(result='retry', reason='empty')
 BINDING_UNAVAILABLE = BINDING_DECISIONS.labels(result='retry', reason='unavailable')
 BINDING_CHANGED = BINDING_DECISIONS.labels(result='retry', reason='changed')
+
+PLAN_EVENT_DEFERRED = Counter(
+    'omi_stripe_plan_event_deferred_total',
+    'Stripe deliveries postponed with HTTP 503 until plan identity is known. Includes retries.',
+)

@@ -489,12 +489,13 @@ def test_live_subscription_without_items_skips_the_write_instead_of_crashing(lan
 
 
 def test_event_without_items_is_skipped_before_any_live_read(lane, monkeypatch):
-    """No price on the delivered snapshot means nothing to project: the existing unknown-price skip
-    runs before the guard, so no Stripe read happens and nothing is written."""
+    """Defer an unidentified subscription before any live read or write."""
     reads = _count_retrieves(monkeypatch, lane)
     lane.stripe_obj = _paid_snapshot(source='live')
     lane.event = _delivery(_paid_snapshot(source='event', items={'data': []}))
-    assert run(lane) == {'status': 'success'}
+    with pytest.raises(HTTPException) as error:
+        run(lane)
+    assert error.value.status_code == 503
     assert reads == []
     assert lane.calls == []
 
@@ -698,7 +699,9 @@ def test_unknown_price_keeps_current_state(lane, status):
     lane.current = Subscription(plan=PlanType.operator)
     lane.event = event(EVENTS[1], status)
     lane.event['data']['object']['items']['data'][0]['price']['id'] = 'price_unknown'
-    assert run(lane) == {'status': 'success'}
+    with pytest.raises(HTTPException) as error:
+        run(lane)
+    assert error.value.status_code == 503
     assert lane.current.plan == PlanType.operator
     assert lane.calls == []
 
@@ -1231,13 +1234,12 @@ def test_creator_app_subscription_event_leaves_consumer_row_untouched(lane, monk
     assert lane.calls == []
 
 
-def test_creator_app_isolation_off_restores_consumer_write(lane, monkeypatch):
+def test_legacy_switch_cannot_enable_creator_plan_writes(lane, monkeypatch):
     monkeypatch.setenv('CREATOR_APP_SUBSCRIPTION_ISOLATION_ENABLED', 'false')
     lane.event = event(EVENTS[1], 'active', PlanType.unlimited_v2)
     lane.event['data']['object']['metadata']['app_id'] = 'creator-fixture'
     assert run(lane) == {'status': 'success'}
-    assert lane.current.plan == PlanType.unlimited_v2
-    assert 'write' in [name for name, _ in lane.calls]
+    assert lane.current is None and not lane.calls
 
 
 def test_invalid_signature_is_400_before_any_effect(lane, monkeypatch):
@@ -2736,3 +2738,94 @@ def test_prepaid_replay_does_not_cancel_newer_stored_survivor(lane, monkeypatch)
     state = lane.checkout_store.rows[('users', 'fixture-user')][stripe_checkout.FIELD]
     assert state['pending'] == ['sub-current', 'sub-newer']
     assert 'token' not in state
+
+
+def test_unclassified_deliveries_defer_without_changing_operator(lane):
+    from utils.observability import billing_ledger
+
+    attempts = billing_ledger.PLAN_EVENT_DEFERRED._value.get()
+    lane.current = Subscription(plan=PlanType.operator, stripe_subscription_id='sub-plan')
+    before = lane.current.model_dump()
+    for kind, status in [(EVENTS[1], 'past_due'), (EVENTS[2], 'canceled'), (EVENTS[2], 'canceled')]:
+        lane.event = event(kind, status, sub_id='sub-market')
+        obj = lane.event['data']['object']
+        obj['items']['data'][0]['price']['id'] = 'price_market'
+        obj['latest_invoice'] = {'status': 'open'}
+        lane.stripe_obj = obj
+        with pytest.raises(HTTPException) as error:
+            run(lane)
+        assert error.value.status_code == 503
+        assert lane.current.model_dump() == before and not lane.calls
+    assert billing_ledger.PLAN_EVENT_DEFERRED._value.get() == attempts + 3
+
+
+@pytest.mark.parametrize('metadata', [None, {}])
+@pytest.mark.parametrize(
+    'kind,status,plan',
+    [
+        (EVENTS[0], 'active', PlanType.plus),
+        (EVENTS[1], 'past_due', PlanType.basic),
+        (EVENTS[2], 'unpaid', PlanType.basic),
+    ],
+)
+def test_plan_price_and_customer_identify_unlabelled_plan(lane, monkeypatch, metadata, kind, status, plan):
+    from config.plan_catalog import RECOGNIZED_STRIPE_PRICE_PLAN_TYPES
+    from utils.subscription import get_plan_type_from_price_id
+
+    monkeypatch.setattr(payment, 'get_plan_type_from_price_id', get_plan_type_from_price_id)
+    lane.event = event(kind, status)
+    obj = lane.event['data']['object']
+    obj['items']['data'][0]['price']['id'] = next(
+        k for k, v in RECOGNIZED_STRIPE_PRICE_PLAN_TYPES.items() if v == PlanType.plus
+    )
+    obj['metadata'] = metadata
+    monkeypatch.setattr(payment.users_db, 'get_user_by_stripe_customer_id', lambda customer: {'uid': 'fixture-user'})
+    assert run(lane) == {'status': 'success'}
+    assert lane.current.plan == plan
+    assert lane.current.stripe_subscription_id == 'sub-current'
+
+
+def test_unlabelled_existing_plan_can_end_without_a_price(lane, monkeypatch):
+    lane.current = _live_paid()
+    lane.event = event(EVENTS[2], 'canceled')
+    lane.event['data']['object'].update(metadata={}, items={'data': []}, current_period_end=NOW - 1)
+    monkeypatch.setattr(payment.users_db, 'get_user_by_stripe_customer_id', lambda customer: {'uid': 'fixture-user'})
+    assert run(lane) == {'status': 'success'}
+    assert lane.current.plan == PlanType.basic
+
+
+def test_destination_subscription_without_app_metadata_is_not_a_plan(lane):
+    lane.event = event(EVENTS[2], 'unpaid')
+    lane.event['data']['object']['transfer_data'] = {'destination': 'acct_creator'}
+    assert run(lane) == {'status': 'success'}
+    assert not lane.calls
+
+
+def test_unlabelled_plan_retries_until_checkout_links_customer(lane, monkeypatch):
+    from utils.observability.billing_ledger import PLAN_EVENT_DEFERRED
+
+    attempts = PLAN_EVENT_DEFERRED._value.get()
+    lane.event = event(EVENTS[0], 'active')
+    lane.event['data']['object'].pop('metadata')
+    monkeypatch.setattr(payment.users_db, 'get_user_by_stripe_customer_id', lambda customer: None)
+    with pytest.raises(HTTPException) as error:
+        run(lane)
+    assert error.value.status_code == 503 and not lane.calls
+    monkeypatch.setattr(payment.users_db, 'get_user_by_stripe_customer_id', lambda customer: {'uid': 'fixture-user'})
+    assert run(lane) == {'status': 'success'}
+    assert lane.current.plan == PlanType.plus
+    assert PLAN_EVENT_DEFERRED._value.get() == attempts + 1
+
+
+@pytest.mark.parametrize('kind', ['canceled', 'completed', 'checkout'])
+def test_payment_link_and_schedule_do_not_replace_a_plan(lane, kind):
+    lane.current = Subscription(plan=PlanType.operator, stripe_subscription_id='sub-plan')
+    lane.stripe_obj = event(EVENTS[1], 'unpaid')['data']['object']
+    lane.stripe_obj['metadata'] = {'app_id': 'creator-fixture'}
+    if kind == 'checkout':
+        lane.event = _checkout_event()
+        lane.event['data']['object']['payment_link'] = 'plink-fixture'
+    else:
+        lane.event = _schedule_event(kind)
+    assert run(lane) == {'status': 'success'}
+    assert lane.current.plan == PlanType.operator and not lane.calls

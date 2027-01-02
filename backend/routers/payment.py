@@ -65,7 +65,6 @@ from utils.billing_currency import (
 from utils.storefront_copy import format_money
 from utils.stripe_uid_heal import stripe_binding_guard
 from utils.billing_flags import (
-    creator_app_subscription_isolation_enabled,
     payment_recovery_notification_enabled,
     stripe_dunning_grace_source,
     trial_decline_push_mode,
@@ -2278,6 +2277,38 @@ async def _write_cancel_grace_end(
     return {"status": "success"}
 
 
+def _creator_purchase(sub: Mapping) -> bool:
+    # Payment links route funds to the creator even when the metadata update failed.
+    return bool((sub.get('metadata') or {}).get('app_id') or (sub.get('transfer_data') or {}).get('destination'))
+
+
+def _defer_plan_event():
+    from utils.observability.billing_ledger import PLAN_EVENT_DEFERRED
+
+    PLAN_EVENT_DEFERRED.inc()
+    raise HTTPException(503, 'Subscription identity not confirmed')
+
+
+async def _require_plan_identity(uid: str, sub: Mapping) -> None:
+    # Inactive subscriptions become Basic even if their price is unknown. Prove
+    # which subscription this is before touching the renewal state or the plan.
+    items = (sub.get('items') or {}).get('data') or []
+    price = (items[0].get('price') or {}).get('id') if items else None
+    if not sub.get('id'):
+        _defer_plan_event()
+    if price:
+        try:
+            if is_paid_plan(get_plan_type_from_price_id(price)):
+                return
+        except ValueError:
+            pass
+    if sub.get('status') not in ('active', 'trialing'):
+        current = await run_blocking(db_executor, users_db.get_existing_user_subscription, uid)
+        if current and current.provider is None and current.stripe_subscription_id == sub['id']:
+            return
+    _defer_plan_event()
+
+
 @fresh_reader
 async def _handle_stripe_event(event: dict, background_tasks: BackgroundTasks | None = None):
     if event['type'] == 'customer.subscription.trial_will_end':
@@ -2354,6 +2385,12 @@ async def _handle_stripe_event(event: dict, background_tasks: BackgroundTasks | 
                 return {"status": "success"}
 
             incoming = session.get('subscription')
+            if incoming and (session.get('payment_link') or (client_reference_id or '').startswith('uid_')):
+                # An unlabelled payment link must not enter plan replacement.
+                linked = await run_blocking(stripe_executor, stripe.Subscription.retrieve, incoming)
+                if _creator_purchase(linked):
+                    return {"status": "success"}
+                await _require_plan_identity(uid, linked)
             token = uuid.uuid4().hex
             completed = None
             try:
@@ -2482,9 +2519,8 @@ async def _handle_stripe_event(event: dict, background_tasks: BackgroundTasks | 
             subscription_obj=subscription_obj,
             previous_attributes=(event.get('data') or {}).get('previous_attributes'),
         )
-        # A creator-app (marketplace) subscription is not the consumer plan: invoice.paid renews its
-        # app entitlement, and its snapshot must never read or write users/{uid}.subscription.
-        if creator_app_subscription_isolation_enabled() and (subscription_obj.get('metadata') or {}).get('app_id'):
+        # Creator purchases renew through invoice.paid. Skip them before looking up a plan owner.
+        if _creator_purchase(subscription_obj):
             return {"status": "success"}
         uid = (subscription_obj.get('metadata') or {}).get('uid')
 
@@ -2496,10 +2532,14 @@ async def _handle_stripe_event(event: dict, background_tasks: BackgroundTasks | 
             user = await run_blocking(db_executor, users_db.get_user_by_stripe_customer_id, customer_id)
             if user and user.get('uid'):
                 uid = user['uid']
+            else:
+                # Checkout can bind the customer after the first event arrives.
+                _defer_plan_event()
 
         if uid:
             if await _deletion_webhook_blocks_entitlement(uid, subscription_obj.get('id')):
                 return {"status": "success", "message": "Account deletion is in progress."}
+            await _require_plan_identity(uid, subscription_obj)
             # A portal or Support cancellation can cut short a prepaid year or discard a future discount.
             if event['type'] == 'customer.subscription.updated' and (
                 prepaid_year.scheduled_cancel(subscription_obj)
@@ -2915,6 +2955,9 @@ async def _handle_stripe_event(event: dict, background_tasks: BackgroundTasks | 
                             stripe_executor, lambda: stripe.Subscription.retrieve(new_subscription_id)
                         )
                         new_stripe_obj = new_stripe_sub.to_dict()
+                        if _creator_purchase(new_stripe_obj):
+                            return {"status": "success"}
+                        await _require_plan_identity(uid, new_stripe_obj)
                         new_subscription = _build_subscription_from_stripe_object(
                             new_stripe_obj, **await _schedule_cancel_grace(new_stripe_obj)
                         )
@@ -2959,6 +3002,9 @@ async def _handle_stripe_event(event: dict, background_tasks: BackgroundTasks | 
                             stripe_executor, lambda: stripe.Subscription.retrieve(subscription_id)
                         )
                         subscription_obj = stripe_sub.to_dict()
+                        if _creator_purchase(subscription_obj):
+                            return {"status": "success"}
+                        await _require_plan_identity(uid, subscription_obj)
 
                         new_subscription = _build_subscription_from_stripe_object(
                             subscription_obj, **await _schedule_cancel_grace(subscription_obj)
