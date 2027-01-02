@@ -242,7 +242,7 @@ def _plan(name, raw, deadline, *, uid, cid, sid, source, device, clock):
     ahead = phone_clock_ahead(clock)
     if ahead is None:
         raise _Stop('clock_untrusted')
-    edges = [edge - ahead for edge in phone_edges]
+    edges = [float(edge) - ahead for edge in phone_edges]
     if edges[-1] > clock[1] + 1:
         raise _Stop('clock_untrusted')
     store = FirestoreStore(f'batch_pipeline_{current_stage()}')
