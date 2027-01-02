@@ -7,6 +7,9 @@ keepProducerPodsRole: false
 GO_RECORDING_SHADOW: "false"
 SYNC_PART_CUSTODY: "false"
 SYNC_PART_TRANSCRIBE: "false"
+# The same incident hold as the pushd, pusher and batch-pipeline-worker charts. Enable it on all of them together:
+# a sealer without it seals the recordings the others are holding.
+recordRepairHold: {enabled: false, revision: "", secretName: ""}
 environment: dev
 image:
   digest: ""
