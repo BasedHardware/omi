@@ -10,6 +10,7 @@ import 'package:omi/core/app_shell.dart';
 import 'package:omi/services/chat_location_service.dart';
 import 'package:omi/services/auth_service.dart';
 import 'package:omi/services/experiments/pendant_absence.dart';
+import 'package:omi/services/notifications.dart';
 import 'package:omi/services/notifications/fcm_token_registration.dart' show fcmRegistrationOrderKey;
 import 'package:omi/ui/ui.dart';
 import 'package:omi/providers/auth_provider.dart';
@@ -96,6 +97,7 @@ Future<void> confirmAndSignOut(BuildContext context, {VoidCallback? onSignedOut}
 /// Stops this phone receiving the outgoing account's pushes. Call while that account is still signed
 /// in. Best effort: each step is bounded, so an offline sign-out still completes.
 Future<void> unregisterPushTokenForSignOut({
+  void Function()? stopRegistration,
   Future<String?> Function()? readToken,
   Future<bool> Function(String token) deleteOnServer = deleteFcmTokenServer,
   Future<void> Function()? deleteOnDevice,
@@ -109,6 +111,8 @@ Future<void> unregisterPushTokenForSignOut({
     }
   }
 
+  // First, or the refresh that deleteToken raises would register a new token to the outgoing account.
+  await attempt(() async => (stopRegistration ?? NotificationService.instance.stopTokenRegistration)());
   await attempt(() async {
     final token = await (readToken ?? FirebaseMessaging.instance.getToken)();
     if (token != null && token.isNotEmpty) await deleteOnServer(token);

@@ -135,6 +135,9 @@ def save_token(uid: str, data: Dict[str, Any], *, firestore_client: Any = None) 
     for doc in client.collection_group('fcm_tokens').where(filter=FieldFilter('token', '==', token)).stream():
         if doc.reference.path != token_ref.path:
             doc.reference.delete()
+    for doc in client.collection('users').where(filter=FieldFilter('fcm_token', '==', token)).stream():
+        if doc.id != uid:
+            _clear_legacy_token(doc.id, token, client=client)
     return True
 
 
@@ -525,15 +528,16 @@ def remove_bulk_tokens(refused: Mapping[str, str]) -> int:
     return removed
 
 
-def _clear_legacy_token(uid: str, expected_token: str) -> bool:
-    ref = db.collection('users').document(uid)
+def _clear_legacy_token(uid: str, expected_token: str, *, client: Any = None) -> bool:
+    client = client if client is not None else db
+    ref = client.collection('users').document(uid)
     cleared = False
 
     @firestore.transactional
     def write(transaction):
         nonlocal cleared
         cleared = False
-        require_active_account(transaction, db, uid)
+        require_active_account(transaction, client, uid)
         snapshot = ref.get(transaction=transaction)
         if not getattr(snapshot, 'exists', False):
             return
@@ -543,7 +547,7 @@ def _clear_legacy_token(uid: str, expected_token: str) -> bool:
         cleared = True
 
     try:
-        run_transactional(db, write, transient=True)
+        run_transactional(client, write, transient=True)
     except (AccountUnavailable, FailedPrecondition, NotFound):
         return False
     return cleared

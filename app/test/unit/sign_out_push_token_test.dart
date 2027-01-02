@@ -9,6 +9,7 @@ void main() {
     final calls = <String>[];
 
     await unregisterPushTokenForSignOut(
+      stopRegistration: () => calls.add('stop'),
       readToken: () async => 'token-a',
       deleteOnServer: (token) async {
         calls.add('server $token');
@@ -17,7 +18,7 @@ void main() {
       deleteOnDevice: () async => calls.add('device'),
     );
 
-    expect(calls, ['server token-a', 'device']);
+    expect(calls, ['stop', 'server token-a', 'device']);
   });
 
   test('a server that never answers or a failing SDK does not block sign-out', () async {

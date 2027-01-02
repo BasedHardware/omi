@@ -33,11 +33,13 @@ def test_a_token_taken_over_by_another_account_leaves_the_earlier_one(store, mon
     monkeypatch.setattr(notification_db, 'db', store)
     _save('uid-a', 'one-phone')
     _save('uid-a', 'tablet', device='ios_two')
+    store.collection('users').document('uid-c').set({'fcm_token': 'one-phone'})
 
     _save('uid-b', 'one-phone')
 
     assert notification_db.get_all_tokens('uid-a') == ['tablet']
     assert notification_db.get_all_tokens('uid-b') == ['one-phone']
+    assert notification_db.get_all_tokens('uid-c') == []
 
 
 def test_one_token_under_two_device_keys_is_sent_once_and_saving_keeps_the_new_key(store, monkeypatch):

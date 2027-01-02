@@ -260,6 +260,12 @@ class _FCMNotificationService with WidgetsBindingObserver implements Notificatio
   }
 
   @override
+  void stopTokenRegistration() {
+    _registrationReady = false;
+    _registration.invalidateSession();
+  }
+
+  @override
   Future<void> register() async {
     if (PhysicalQualification.enabled) return;
     // Existing sign-in/restored-shell/permission entry points admit the owner.
