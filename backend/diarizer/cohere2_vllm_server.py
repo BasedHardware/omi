@@ -47,8 +47,8 @@ def main():
         '--max-num-batched-tokens',
         '8192',
         '--gpu-memory-utilization',
-        # KV cache peaked at 0.6% over 10h prod; 0.48 reclaims ~1.85 GiB VRAM while keeping >3 GiB KV headroom.
-        '0.48',
+        # KV cache peaked at 4.5% during the 55 audio-h/h Asia peak (100% live); 0.36 reclaims ~2.7 GiB VRAM while keeping ~3.8 GiB (>12x peak) KV headroom.
+        '0.36',
         '--kernel-config',
         '{"ir_op_priority":{"rms_norm":["vllm_c","native"],"fused_add_rms_norm":["vllm_c","native"]}}',
         '--compilation-config',
