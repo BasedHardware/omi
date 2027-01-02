@@ -172,8 +172,33 @@ class TranscriptionService: @unchecked Sendable {
 
   // Reconnection (internal for @testable import)
   var socketOpenedAt: SuspendingClock.Instant?
+  private var disconnectedAt: Date?
+  var onExpiredAmbientConnection: (@MainActor (TranscriptionService, Date) async -> Void)?
+
+  /// A fresh client ID lets the app verify the server binding after the ambient
+  /// continuation window closes. An offline start has no prior socket to retire.
+  @MainActor
+  func rotateExpiredAmbientConnection(now: Date = Date()) async {
+    guard conversationRole == .ambient, shouldReconnect, !isConnected,
+      let disconnectedAt, now.timeIntervalSince(disconnectedAt) > 120,
+      accountIsCurrent()
+    else { return }
+    await onExpiredAmbientConnection?(self, disconnectedAt)
+  }
   var reconnectAttempts = 0
-  let maxReconnectAttempts = 10
+  static let maxReconnectAttempts = 10
+  static let connectTimeout: TimeInterval = 10
+
+  /// Exponential backoff before reconnect `attempt` (1-based), capped at 32 s.
+  static func reconnectBackoff(attempt: Int) -> TimeInterval {
+    min(pow(2.0, Double(attempt)), 32.0)
+  }
+
+  /// Longest the service keeps trying before it reports the connection lost: every backoff, plus
+  /// the first connect and each retry running to its timeout.
+  static let reconnectWindow: TimeInterval =
+    (1...maxReconnectAttempts).reduce(0) { $0 + reconnectBackoff(attempt: $1) }
+    + Double(maxReconnectAttempts + 1) * connectTimeout
   private var reconnectTask: Task<Void, Never>?
   /// Fetches the token and opens the socket for the current connection attempt.
   private(set) var connectTask: Task<Void, Never>?
@@ -192,13 +217,16 @@ class TranscriptionService: @unchecked Sendable {
 
   /// Reconnect replay buffer: PCM that arrived while the socket was down or still
   /// handshaking, sent in order on the next open before any live audio. Guarded by
-  /// `audioBufferLock`. Same byte cap as `RealtimeOmniService` (~120 s at 16 kHz s16le);
-  /// past it the oldest chunks are dropped so a long outage cannot grow memory unboundedly.
+  /// `audioBufferLock`. Holds the whole `reconnectWindow` (332 s of 16 kHz s16le, 10.6 MB), so audio
+  /// survives until the socket is back or the recording moves on-device. Past it the oldest
+  /// chunks are dropped so memory stays bounded.
   /// `handleDisconnection` / `cleanupAndReconnect` keep it; `stop(discardBufferedAudio: true)` clears it.
   private var pendingAudio: [Data] = []
   private var pendingAudioBytes = 0
   private var pendingAudioTruncatedBytes = 0
-  static let maxPendingAudioBytes = 3_840_000
+  static let maxPendingAudioBytes = Int(reconnectWindow) * 32_000
+  /// Started, but not yet connected: the first admitted audio opens the socket. Guarded by `audioBufferLock`.
+  private var connectsOnFirstAudio = false
   /// Replayed chunks are coalesced into frames of at most this size (1 s) so a long
   /// replay is a bounded number of socket sends.
   private static let pendingAudioFlushFrameBytes = 32_000
@@ -220,6 +248,7 @@ class TranscriptionService: @unchecked Sendable {
   /// so a late callback from a replaced socket can neither tear down its successor nor
   /// lose its frame.
   private var socketGeneration = 0
+  var hasOpenedSocket: Bool { audioBufferLock.withLock { socketGeneration > 0 } }
 
   /// Frames sent on one socket generation (both replay batches and live sends). A frame
   /// whose send fails goes back into `pendingAudio` at `restoredCount`, so failed frames
@@ -320,8 +349,11 @@ class TranscriptionService: @unchecked Sendable {
 
   // MARK: - Public Methods (Streaming)
 
-  /// Start the streaming transcription service (endpoint selected by `streamingMode`)
+  /// Start the streaming transcription service (endpoint selected by `streamingMode`).
+  /// With `connectOnFirstAudio`, no socket opens (and the backend creates no recording) until there
+  /// is audio to send: a queued replay prefix, or the first `sendAudio`.
   func start(
+    connectOnFirstAudio: Bool = false,
     onSegments: @escaping BackendSegmentsHandler,
     onEvent: @escaping ListenEventHandler,
     onError: ErrorHandler? = nil,
@@ -333,10 +365,13 @@ class TranscriptionService: @unchecked Sendable {
     self.onError = onError
     self.onConnected = onConnected
     self.onDisconnected = onDisconnected
-    audioBufferLock.withLock { shouldReconnect = true }
     self.reconnectAttempts = 0
-
-    connect()
+    let waitsForAudio = audioBufferLock.withLock {
+      shouldReconnect = true
+      connectsOnFirstAudio = connectOnFirstAudio && pendingAudio.isEmpty && audioBuffer.isEmpty
+      return connectsOnFirstAudio
+    }
+    if !waitsForAudio { connect() }
   }
 
   /// Stop the transcription service. Returns the PCM it could not send (WS-1): the
@@ -490,7 +525,16 @@ class TranscriptionService: @unchecked Sendable {
       // Socket down, reconnecting, or waiting for an older socket's replay to settle:
       // keep the audio for replay instead of dropping or reordering it.
       if shouldReconnect { deferAudioLocked(data) }
+      let opensSocket = shouldReconnect && connectsOnFirstAudio && !data.isEmpty
+      if opensSocket { connectsOnFirstAudio = false }
       audioBufferLock.unlock()
+      if opensSocket {
+        // Capture callbacks run off the main actor; `stop()` runs on it, so recheck there.
+        Task { @MainActor [weak self] in
+          guard let self, self.shouldReconnect else { return }
+          self.connect()
+        }
+      }
       return
     }
     audioBuffer.append(data)
@@ -749,6 +793,7 @@ class TranscriptionService: @unchecked Sendable {
       guard let self = self else { return }
       do {
         let authHeader = try await self.authHeaderForConnect()
+        await self.rotateExpiredAmbientConnection()
         await MainActor.run {
           // `stop()` also runs on the main actor, possibly while the token was being fetched.
           guard self.accountIsCurrent(), self.shouldReconnect else { return }
@@ -920,7 +965,7 @@ class TranscriptionService: @unchecked Sendable {
 
     // Connect timeout: if still not connected after 10s, force reconnect
     Task { [weak self, weak task] in
-      try? await Task.sleep(nanoseconds: 10_000_000_000)
+      try? await Task.sleep(for: .seconds(Self.connectTimeout))
       guard let self,
         WebSocketConnectionAttempt.matches(task, current: self.webSocketTask),
         !self.isConnected,
@@ -975,9 +1020,10 @@ class TranscriptionService: @unchecked Sendable {
     guard !isConnected, accountIsCurrent() else { return }
     // Preserve the backoff across short connections, but an open socket earns
     // another retry. Only consecutive failures to open can exhaust the budget.
-    reconnectAttempts = min(reconnectAttempts, maxReconnectAttempts - 1)
+    reconnectAttempts = min(reconnectAttempts, Self.maxReconnectAttempts - 1)
     let openedAt = SuspendingClock.now
     socketOpenedAt = openedAt
+    disconnectedAt = nil
     lastDataReceivedAt.withLock { $0 = openedAt }
     openAndFlushPendingAudio()
     log("TranscriptionService: WebSocket opened (handshake complete)")
@@ -1032,6 +1078,7 @@ class TranscriptionService: @unchecked Sendable {
       reconnectAttempts = 0
     }
     socketOpenedAt = nil
+    disconnectedAt = Date()
     isConnected = false
     Task { @MainActor [weak self] in self?.detachClientState() }
     watchdogTask?.cancel()
@@ -1043,13 +1090,13 @@ class TranscriptionService: @unchecked Sendable {
     onDisconnected?()
 
     // Attempt reconnection if enabled
-    if shouldReconnect && reconnectAttempts < maxReconnectAttempts {
+    if shouldReconnect && reconnectAttempts < Self.maxReconnectAttempts {
       reconnectAttempts += 1
-      let delay = min(pow(2.0, Double(reconnectAttempts)), 32.0)  // Exponential backoff, max 32s
+      let delay = Self.reconnectBackoff(attempt: reconnectAttempts)  // Exponential backoff, max 32s
       log("TranscriptionService: Reconnecting in \(delay)s (attempt \(reconnectAttempts))")
 
       scheduleReconnect(after: delay)
-    } else if reconnectAttempts >= maxReconnectAttempts {
+    } else if reconnectAttempts >= Self.maxReconnectAttempts {
       log(
         "TranscriptionService: Max reconnect attempts reached "
           + "(failure_class=ws_reconnect_exhausted recovery_action=surface_error recovery_result=exhausted)")
@@ -1072,8 +1119,8 @@ class TranscriptionService: @unchecked Sendable {
     urlSession = nil
     webSocketDelegate = nil
 
-    guard shouldReconnect, reconnectAttempts < maxReconnectAttempts else {
-      if reconnectAttempts >= maxReconnectAttempts {
+    guard shouldReconnect, reconnectAttempts < Self.maxReconnectAttempts else {
+      if reconnectAttempts >= Self.maxReconnectAttempts {
         log(
           "TranscriptionService: Max reconnect attempts reached (pre-connect) "
             + "(failure_class=ws_reconnect_exhausted recovery_action=surface_error recovery_result=exhausted)")
@@ -1087,7 +1134,7 @@ class TranscriptionService: @unchecked Sendable {
     }
 
     reconnectAttempts += 1
-    let delay = min(pow(2.0, Double(reconnectAttempts)), 32.0)
+    let delay = Self.reconnectBackoff(attempt: reconnectAttempts)
     log("TranscriptionService: Reconnecting in \(delay)s (attempt \(reconnectAttempts), pre-connect failure)")
 
     scheduleReconnect(after: delay)

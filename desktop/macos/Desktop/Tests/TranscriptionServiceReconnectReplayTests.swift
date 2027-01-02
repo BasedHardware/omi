@@ -109,10 +109,10 @@ import os
       service.socketOpenedAt = .now - .seconds(120)
       service.handleDisconnection()
       XCTAssertEqual(service.reconnectAttempts, 1)
-      for _ in 1...service.maxReconnectAttempts {
+      for _ in 1...TranscriptionService.maxReconnectAttempts {
         service.cleanupAndReconnect()
       }
-      XCTAssertEqual(service.reconnectAttempts, service.maxReconnectAttempts)
+      XCTAssertEqual(service.reconnectAttempts, TranscriptionService.maxReconnectAttempts)
       XCTAssertEqual(errors, 1)
       service.sendAudio(chunk(1))
       XCTAssertEqual(service.stop(), chunk(1))
@@ -135,7 +135,7 @@ import os
         service.sendAudio(chunk(drop))
         await service.reconnectTaskForTesting?.value
         XCTAssertEqual(calls.connects, drop + 1)
-        XCTAssertEqual(service.reconnectAttempts, min(drop, service.maxReconnectAttempts))
+        XCTAssertEqual(service.reconnectAttempts, min(drop, TranscriptionService.maxReconnectAttempts))
         XCTAssertTrue(service.shouldReconnect)
         XCTAssertEqual(calls.errors, 0)
       }
@@ -316,17 +316,95 @@ import os
       let service = try makeService(log)
       service.shouldReconnect = true
       service.isConnected = false
-      let chunkCount = 1300  // 130 s > 120 s cap
+      let keptChunks = TranscriptionService.maxPendingAudioBytes / 3200
+      let chunkCount = keptChunks + 100  // 10 s past the cap
       for i in 0..<chunkCount { service.sendAudio(chunk(i)) }
 
       service.handleWebSocketOpen()
 
-      let keptChunks = TranscriptionService.maxPendingAudioBytes / 3200
-      XCTAssertEqual(keptChunks, 1200)
       XCTAssertEqual(log.bytes.count, TranscriptionService.maxPendingAudioBytes)
       XCTAssertEqual(
         log.bytes, chunks((chunkCount - keptChunks)..<chunkCount),
         "only the oldest chunks are dropped; the rest stay in order")
+    }
+
+    func testReplayBufferHoldsTheWholeReconnectWindow() throws {
+      let backoff = (1...TranscriptionService.maxReconnectAttempts)
+        .reduce(0) { $0 + TranscriptionService.reconnectBackoff(attempt: $1) }
+      XCTAssertEqual(backoff, 222)
+      XCTAssertEqual(TranscriptionService.reconnectWindow, 332, "222 s of backoff and 11 connects of 10 s")
+      XCTAssertEqual(TranscriptionService.maxPendingAudioBytes, 10_624_000)
+
+      let log = FrameLog()
+      let service = try makeService(log)
+      service.shouldReconnect = true
+      service.isConnected = false
+      let outage = Int(TranscriptionService.reconnectWindow) * 10
+      for i in 0..<outage { service.sendAudio(chunk(i)) }
+      service.handleWebSocketOpen()
+
+      XCTAssertEqual(log.bytes, chunks(0..<outage), "nothing is dropped before the retries run out")
+    }
+
+    // MARK: - Capture before connect
+
+    /// An ambient recording's service, as `AppState.startTranscription` starts it.
+    private func startWaitingForAudio(_ service: TranscriptionService, _ calls: Calls) {
+      service.connectHookForTesting = { @Sendable in calls.connects += 1 }
+      service.reconnectDelayOverrideForTesting = 60
+      service.start(connectOnFirstAudio: true, onSegments: { _ in }, onEvent: { _ in })
+    }
+
+    @MainActor
+    func testNoAudioNeverConnects() async throws {
+      let service = try makeService(FrameLog())
+      let calls = Calls()
+      startWaitingForAudio(service, calls)
+      service.sendAudio(Data())
+      await Task.yield()
+      XCTAssertEqual(calls.connects, 0)
+      XCTAssertEqual(service.stop(), Data())
+    }
+
+    @MainActor
+    func testFirstAudioConnectsOnceAndOfflineAudioIsKept() async throws {
+      let log = FrameLog()
+      let service = try makeService(log)
+      let calls = Calls()
+      let connected = expectation(description: "first audio opens the socket")
+      startWaitingForAudio(service, calls)
+      service.connectHookForTesting = { @Sendable in
+        calls.connects += 1
+        connected.fulfill()
+      }
+      for i in 0..<50 { service.sendAudio(chunk(i)) }
+      await fulfillment(of: [connected], timeout: 5)
+      for i in 50..<100 { service.sendAudio(chunk(i)) }
+      await Task.yield()
+      XCTAssertEqual(calls.connects, 1, "later audio waits for the same connection")
+      XCTAssertTrue(log.frames.isEmpty)
+
+      service.handleWebSocketOpen()
+      XCTAssertEqual(log.bytes, chunks(0..<100), "the opening words are sent first")
+    }
+
+    @MainActor
+    func testStopBeforeTheFirstConnectKeepsTheSocketClosed() async throws {
+      let service = try makeService(FrameLog())
+      let calls = Calls()
+      startWaitingForAudio(service, calls)
+      service.sendAudio(chunk(0))
+      XCTAssertEqual(service.stop(), chunk(0))
+      await Task.yield()
+      XCTAssertEqual(calls.connects, 0)
+    }
+
+    func testHandedOverAudioConnectsAtOnce() throws {
+      let service = try makeService(FrameLog())
+      let calls = Calls()
+      service.enqueueReplayPrefix(chunk(0))
+      startWaitingForAudio(service, calls)
+      XCTAssertEqual(calls.connects, 1)
     }
 
     func testStopDiscardingBufferedAudioClearsReplay() throws {

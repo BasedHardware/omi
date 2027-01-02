@@ -646,6 +646,8 @@ class AppState: ObservableObject {
   var sessionCreationTask: Task<Int64?, Never>?
   /// Tests can exercise rotation without opening a microphone.
   var microphoneAuthorizationForTesting: AVAuthorizationStatus?
+  /// Tests only: replaces opening the audio devices when a recording starts.
+  var audioCaptureStartOverrideForTesting: (@MainActor () async -> Void)?
   /// Tests only: replaces the on-device re-arm (fresh Parakeet + CoreAudio
   /// rebuild) during conversation rotation, so a stop can land in that await.
   var localRotationRearmOverrideForTesting: (@MainActor () async -> Void)?
