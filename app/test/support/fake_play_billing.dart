@@ -70,7 +70,12 @@ List<GooglePlayProductDetails> omiProDetails({bool withTrial = true, String? tri
   );
 }
 
-PurchaseDetails playPurchase(PurchaseStatus status, {String token = 'purchase-token', String product = 'omi_pro'}) {
+PurchaseDetails playPurchase(
+  PurchaseStatus status, {
+  String token = 'purchase-token',
+  String product = 'omi_pro',
+  String transactionDate = '0',
+}) {
   final purchase = PurchaseDetails(
     productID: product,
     verificationData: PurchaseVerificationData(
@@ -78,7 +83,7 @@ PurchaseDetails playPurchase(PurchaseStatus status, {String token = 'purchase-to
       serverVerificationData: token,
       source: 'google_play',
     ),
-    transactionDate: '0',
+    transactionDate: transactionDate,
     status: status,
   );
   return purchase;

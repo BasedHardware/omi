@@ -1,6 +1,9 @@
 // The app shell opens before anyone signs in. The account's data must still load once they do.
 import 'dart:async';
 
+// The pinned app_links plugin provides its platform interface for tests.
+// ignore: depend_on_referenced_packages
+import 'package:app_links_platform_interface/app_links_platform_interface.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_core_platform_interface/test.dart';
 import 'package:firebase_messaging_platform_interface/firebase_messaging_platform_interface.dart';
@@ -12,6 +15,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:omi/backend/http/api/account_deletion.dart';
 import 'package:omi/backend/http/api_result.dart';
 import 'package:omi/backend/preferences.dart';
+import 'package:omi/backend/schema/app.dart';
 import 'package:omi/core/app_shell.dart';
 import 'package:omi/env/env.dart';
 import 'package:omi/l10n/app_localizations.dart';
@@ -160,6 +164,19 @@ void main() {
     });
   }
 
+  for (final signedIn in [true, false]) {
+    testWidgets('a cold-start app link ${signedIn ? 'opens once' : 'opens nothing while signed out'}', (tester) async {
+      final previous = AppLinksPlatform.instance;
+      addTearDown(() => AppLinksPlatform.instance = previous);
+      final links = _Links(Uri.parse('https://h.omi.me/apps/abc'));
+      AppLinksPlatform.instance = links;
+      if (signedIn) auth.signIn(Future.value(_active));
+      final calls = await show(tester, 0);
+      await steps(tester);
+      expect(calls['AppProvider.getAppFromId'], signedIn ? 1 : null);
+    });
+  }
+
   testWidgets('a launch already signed in still loads once', (tester) async {
     auth.signIn(Future.value(_active));
     final calls = await show(tester, 0);
@@ -264,6 +281,23 @@ class _Apps extends _Counting implements AppProvider {
   _Apps(super.calls);
   @override
   String get name => 'AppProvider';
+  @override
+  Future<App?> getAppFromId(String id) async {
+    calls.update('$name.getAppFromId', (n) => n + 1, ifAbsent: () => 1);
+    return null;
+  }
+}
+
+/// A cold start by [link]: the platform answers it and repeats it as the stream's first event.
+class _Links extends AppLinksPlatform {
+  _Links(this.link);
+  final Uri link;
+
+  @override
+  Future<Uri?> getInitialLink() async => link;
+
+  @override
+  Stream<Uri> get uriLinkStream => Stream.value(link);
 }
 
 class _Usage extends _Counting implements UsageProvider {

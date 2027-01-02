@@ -75,8 +75,10 @@ class _AppShellState extends State<AppShell> {
     // Handle initial link (cold start — app launched by deep link)
     final initialUri = await _appLinks.getInitialLink();
     // Android and iOS also emit the initial link on the stream. Submit a claim only there.
+    Uri? openedInitial;
     if (initialUri != null && initialUri.path != '/claim-pro') {
       Logger.debug('onInitialAppLink');
+      openedInitial = initialUri;
       openAppLink(initialUri);
     }
 
@@ -84,6 +86,10 @@ class _AppShellState extends State<AppShell> {
     _linkSubscription = _appLinks.uriLinkStream
         .distinct((previous, next) => next.path != '/claim-pro' && isRepeatedAppLink(previous, next))
         .listen((uri) {
+      // The stream's first event repeats a cold start's link: open it once.
+      final initial = openedInitial;
+      openedInitial = null;
+      if (initial != null && isRepeatedAppLink(initial, uri)) return;
       Logger.debug('onAppLink');
       openAppLink(uri);
     });
@@ -91,6 +97,9 @@ class _AppShellState extends State<AppShell> {
 
   /// The places Omi's own links open (see [openAppLink]).
   static const Set<String> _appLinkRoutes = {'action-items', 'capture', 'conversation', 'conversations', 'settings'};
+
+  /// Links that push a page of the signed-in app.
+  static const Set<String> _signedInLinks = {'apps', 'wrapped', 'unlimited'};
 
   void openAppLink(Uri uri) async {
     final auth = context.read<AuthenticationProvider>();
@@ -154,6 +163,7 @@ class _AppShellState extends State<AppShell> {
       Logger.debug('No path segments in URI');
       return;
     }
+    if (_signedInLinks.contains(uri.pathSegments.first) && !auth.isSignedIn()) return;
 
     if (uri.pathSegments.first == 'apps' && uri.pathSegments.length > 1) {
       if (mounted) {

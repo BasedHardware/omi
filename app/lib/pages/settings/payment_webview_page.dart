@@ -12,12 +12,23 @@ import 'package:omi/utils/logger.dart';
 class PaymentWebViewPage extends StatefulWidget {
   final String checkoutUrl;
   final String? title;
+
+  /// The account that opened this page; the page closes when another one takes over.
   final int? portalSession;
+
+  /// A checkout page, as opposed to the payment-settings portal.
+  final bool isCheckout;
   final VoidCallback? onLoaded;
   final VoidCallback? onPresented;
 
   const PaymentWebViewPage(
-      {super.key, required this.checkoutUrl, this.title, this.portalSession, this.onLoaded, this.onPresented});
+      {super.key,
+      required this.checkoutUrl,
+      this.title,
+      this.portalSession,
+      this.isCheckout = false,
+      this.onLoaded,
+      this.onPresented});
 
   @override
   State<PaymentWebViewPage> createState() => _PaymentWebViewPageState();
@@ -30,6 +41,8 @@ class _PaymentWebViewPageState extends State<PaymentWebViewPage> {
   bool _reportedLoaded = false;
   bool _reportedPresented = false;
   final _failedHttpUrls = <String>{};
+
+  bool get _isPortal => widget.portalSession != null && !widget.isCheckout;
 
   @override
   void initState() {
@@ -64,7 +77,7 @@ class _PaymentWebViewPageState extends State<PaymentWebViewPage> {
             final scheme = Uri.tryParse(url)?.scheme;
             if (!mounted || _hasError) return;
             if (_failedHttpUrls.contains(url)) {
-              if (widget.portalSession != null) setState(() => _hasError = true);
+              if (_isPortal) setState(() => _hasError = true);
               return;
             }
             if (_reportedLoaded) return;
@@ -154,9 +167,7 @@ class _PaymentWebViewPageState extends State<PaymentWebViewPage> {
               child: ColoredBox(
                 color: OmiColors.surface0,
                 child: OmiErrorState(
-                  message: widget.portalSession != null
-                      ? context.l10n.couldNotOpenPaymentSettings
-                      : context.l10n.couldNotLoadCheckout,
+                  message: _isPortal ? context.l10n.couldNotOpenPaymentSettings : context.l10n.couldNotLoadCheckout,
                   onRetry: _retry,
                 ),
               ),

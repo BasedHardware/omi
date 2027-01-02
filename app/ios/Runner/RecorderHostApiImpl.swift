@@ -26,11 +26,22 @@ class RecorderHostApiImpl: WatchRecorderHostAPI {
         )
     }
 
-    func refreshWatchAccountContext(method: String? = nil) {
+    /// `supersedingCommand` drops a queued recording command that a newer one replaces.
+    func refreshWatchAccountContext(method: String? = nil, supersedingCommand: Bool = false) {
         guard !suppressWatchTraffic() else { return }
-        var context: [String: Any] = ["omiOwnerUID": UserDefaults.standard.string(forKey: "flutter.uid") ?? ""]
-        if let method { context["method"] = method }
+        let previous = lastApplicationContext ?? session.applicationContext
+        let context = accountContext(method: method, previous: supersedingCommand ? nil : previous)
+        // A carried command was already handed to the system. Only a changed context is worth a wake.
+        if method == nil, context["method"] != nil, NSDictionary(dictionary: context).isEqual(to: previous) { return }
         pushContext(context)
+    }
+
+    private func accountContext(method: String?, previous: [String: Any]?) -> [String: Any] {
+        WatchSessionWakePolicy.accountContext(
+            owner: UserDefaults.standard.string(forKey: "flutter.uid") ?? "",
+            method: method,
+            previous: previous
+        )
     }
 
     /// Sends context only when the policy says it would wake the watch for a
@@ -47,7 +58,7 @@ class RecorderHostApiImpl: WatchRecorderHostAPI {
 
     func startRecording() {
         guard !suppressWatchTraffic() else { return }
-        refreshWatchAccountContext()
+        refreshWatchAccountContext(supersedingCommand: true)
 
         if session.isReachable {
             session.sendMessage(["method": "startRecording", "omiOwnerUID": UserDefaults.standard.string(forKey: "flutter.uid") ?? ""], replyHandler: nil, errorHandler: { error in
@@ -62,6 +73,7 @@ class RecorderHostApiImpl: WatchRecorderHostAPI {
         guard !suppressWatchTraffic() else { return }
 
         if session.isReachable {
+            refreshWatchAccountContext(supersedingCommand: true)
             session.sendMessage(["method": "stopRecording"], replyHandler: nil, errorHandler: { error in
                 self.refreshWatchAccountContext(method: "stopRecording")
             })
@@ -96,16 +108,22 @@ class RecorderHostApiImpl: WatchRecorderHostAPI {
     func requestWatchMicrophonePermission() {
         guard !suppressWatchTraffic() else { return }
         // The watch handles this method from a message, not from application
-        // context. The context payload stays the historical dictionary so a
-        // fallback does not change what the watch stores, and the next account
-        // refresh replaces it because the dictionaries differ.
-        let fallback = ["method": "requestMicrophonePermission"]
+        // context. The context fallback never replaces a queued recording
+        // command, and the next account refresh replaces it because the
+        // dictionaries differ.
+        let fallback = {
+            let context = self.accountContext(
+                method: "requestMicrophonePermission",
+                previous: self.lastApplicationContext ?? self.session.applicationContext
+            )
+            if context["method"] as? String == "requestMicrophonePermission" { self.pushContext(context) }
+        }
         if session.isReachable {
             session.sendMessage(["method": "requestMicrophonePermission"], replyHandler: nil, errorHandler: { error in
-                self.pushContext(fallback)
+                fallback()
             })
         } else {
-            pushContext(fallback)
+            fallback()
         }
     }
 

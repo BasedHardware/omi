@@ -60,7 +60,7 @@ class HomeWidgetsPublisher with WidgetsBindingObserver {
   }
 
   /// Writes what the widgets show now. Up next waits for the task list to load (an empty list
-  /// before then is not "All caught up"); Latest waits for a conversation to show.
+  /// before then is not "All caught up"); Latest clears only once the whole list has loaded empty.
   @visibleForTesting
   void publishNow() {
     _timer?.cancel();
@@ -86,9 +86,14 @@ class HomeWidgetsPublisher with WidgetsBindingObserver {
       );
     }
     final latest = HomeWidgetsPayload.latestOf(conversations.conversations);
-    if (latest != null) {
+    // A list still loading, or narrowed by a filter, says nothing about there being no conversation.
+    final loaded = conversations.lastConversationsSyncedAt != null &&
+        !conversations.isLoadingConversations &&
+        !conversations.hasActiveHomeFilter;
+    if (latest != null || loaded) {
       unawaited(
-        service.publish(HomeWidgetsService.latestKey, HomeWidgetsPayload.latest(latest, l10n(), dates: dates())),
+        service.publish(HomeWidgetsService.latestKey,
+            latest == null ? null : HomeWidgetsPayload.latest(latest, l10n(), dates: dates())),
       );
     }
   }
