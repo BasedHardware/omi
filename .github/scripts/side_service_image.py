@@ -9,20 +9,17 @@ import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
-import admit_producer_proof as proof
 import verify_backend_release_admission as release
-from worker_image_only import REPOSITORY, require
+from worker_image_only import require
 
 REPO = "BasedHardware/omi"
 WORKERS = "gcr.io/based-hardware/backend-workers"
-BATCH_FLOOR = "f3902ec5435809d95ac7c15f6be7e9f056564d3d"
-SEAL = "record-seal-image-only"
 MESSAGING = "messaging-image-only"
+WORKFLOW = ".github/workflows/gcp_backend.yml"
 
 
 @dataclass(frozen=True)
 class Roll:
-    seal: bool
     prior_sha: str
     target_sha: str
     prior: str
@@ -38,48 +35,31 @@ class Roll:
     def images(self):
         return (self.target, self.prior) if self.inverse else (self.prior, self.target)
 
-    @property
-    def workflow(self):
-        return ".github/workflows/gcp_diarizer.yml" if self.seal else ".github/workflows/gcp_backend.yml"
-
 
 def parse(inputs):
     mode = inputs["mode"]
-    require(mode in (SEAL, MESSAGING) and inputs["environment"] == "prod", "Expected a production image roll")
-    seal = mode == SEAL
-    sha_key = "branch" if seal else "release_sha"
-    defaults = {"break_glass_lock": "false"}
-    if seal:
-        require(inputs.get("service") == "batch-pipeline-worker", "Expected the batch lock")
-        defaults.update(
-            service="batch-pipeline-worker",
-            depth_operation="plan",
-            t4_operation="plan",
-            worker_dry_run="false",
-            preserve_live_worker="false",
-        )
-    else:
-        require(inputs.get("requested_by") == "deployer", "Expected the deployer")
-        defaults.update(
-            requested_by="deployer",
-            cloud_run_service="all",
-            deploy_targets="cloud-run-only",
-            deploy_gateway="false",
-            skip_eligibility_proof="false",
-        )
+    require(mode == MESSAGING and inputs["environment"] == "prod", "Expected a production image roll")
+    require(inputs.get("requested_by") == "deployer", "Expected the deployer")
+    defaults = {
+        "break_glass_lock": "false",
+        "requested_by": "deployer",
+        "cloud_run_service": "all",
+        "deploy_targets": "cloud-run-only",
+        "deploy_gateway": "false",
+        "skip_eligibility_proof": "false",
+    }
     for key, value in inputs.items():
-        if key not in ("mode", "environment", sha_key, "release_version"):
+        if key not in ("mode", "environment", "release_sha", "release_version"):
             require(value == defaults.get(key, ""), "Mixed modes and break-glass inputs are forbidden")
     prior_sha, prior, target, generation, run_id = inputs["release_version"].split(",")
-    target_sha = inputs[sha_key]
+    target_sha = inputs["release_sha"]
     for sha in (prior_sha, target_sha):
         release.require_full_sha(sha)
     for pin in (prior, target):
         require(re.fullmatch(r"sha256:[a-f0-9]{64}", pin), "Expected an immutable digest")
     require(prior_sha != target_sha and prior != target, "No change")
     require(re.fullmatch(r"[1-9][0-9]*", generation) and re.fullmatch(r"0|[1-9][0-9]*", run_id), "Invalid binding")
-    repo = REPOSITORY if seal else WORKERS
-    return Roll(seal, prior_sha, target_sha, f"{repo}@{prior}", f"{repo}@{target}", int(generation), run_id)
+    return Roll(prior_sha, target_sha, f"{WORKERS}@{prior}", f"{WORKERS}@{target}", int(generation), run_id)
 
 
 def dispatch():
@@ -87,7 +67,7 @@ def dispatch():
     require(
         os.environ["GITHUB_EVENT_NAME"] == "workflow_dispatch"
         and os.environ["GITHUB_REF"] == "refs/heads/main"
-        and os.environ["GITHUB_WORKFLOW_REF"] == f"{REPO}/{roll.workflow}@refs/heads/main"
+        and os.environ["GITHUB_WORKFLOW_REF"] == f"{REPO}/{WORKFLOW}@refs/heads/main"
         and os.environ["GITHUB_RUN_ATTEMPT"] == "1",
         "Only an original main dispatch is allowed",
     )
@@ -126,8 +106,6 @@ def admit(roll):
     require(os.environ["ENABLED"] == "true", "Production image lane disabled")
     command("git", "merge-base", "--is-ancestor", roll.prior_sha, roll.target_sha)
     command("git", "merge-base", "--is-ancestor", roll.target_sha, "origin/main")
-    if roll.seal:
-        command("git", "merge-base", "--is-ancestor", BATCH_FLOOR, roll.prior_sha)
     for sha in (roll.prior_sha, roll.target_sha):
         command("python3", ".github/scripts/verify_backend_release_floor.py", "--sha", sha)
         runs = api(
@@ -137,12 +115,11 @@ def admit(roll):
     if roll.inverse:
         # A rollout timeout can leave a failed run with a valid pre-write receipt.
         run = api(f"runs/{roll.run_id}")
-        require(trusted(run, roll.workflow) and run["run_attempt"] == 1, "Untrusted forward run")
+        require(trusted(run, WORKFLOW) and run["run_attempt"] == 1, "Untrusted forward run")
         receipt = artifact(roll.run_id, "side-service-inverse", "side-service.json")
         receipt_path().write_text(json.dumps(receipt))
     with open(os.environ["GITHUB_OUTPUT"], "a") as output:
         print(f"destination_sha={roll.prior_sha if roll.inverse else roll.target_sha}", file=output)
-        print(f"seal={str(roll.seal).lower()}", file=output)
         print(f"inverse={str(roll.inverse).lower()}", file=output)
 
 
@@ -160,24 +137,13 @@ def qualified_role(manifest, sha, image):
 
 def qualify(roll):
     pins = ((roll.prior_sha, roll.prior), (roll.target_sha, roll.target))
-    if roll.seal:
-        minimum = proof.load_floor(
-            Path("backend/charts/batch-pipeline-worker/producer-proof-floor.json"), required=True
-        )
-        for sha, image in pins:
-            require(proof.resolve(image)["revision"] == sha, "Attested batch revision mismatch")
-            proof.contract(
-                proof.probe_image(image, Path(".github/scripts/producer_proof_contract_probe.py")), image, minimum
-            )
-        return
-
     pending = dict(pins)
     for page in range(1, 11):
         runs = api(
             f"workflows/gcp_backend.yml/runs?branch=main&event=workflow_dispatch&status=success&per_page=100&page={page}"
         )["workflow_runs"]
         for run in runs:
-            if not trusted(run, roll.workflow) or run["conclusion"] != "success":
+            if not trusted(run, WORKFLOW) or run["conclusion"] != "success":
                 continue
             for sha, image in list(pending.items()):
                 title = f"Deploy Backend (prod build-only service=all source={sha} lock=build images=default eligibility=proof) by "

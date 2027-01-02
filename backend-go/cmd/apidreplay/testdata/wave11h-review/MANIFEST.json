@@ -1,0 +1,23 @@
+{
+  "cases": [
+    {
+      "id": "wave11h-review-changes",
+      "sha256": "97c95528100c2b0848f89099bdd83797aa49fcc183c81a2a746a583981fa0585"
+    },
+    {
+      "id": "wave11h-review-entities",
+      "sha256": "67f2b215a20eb2339777dcd88c1d4a1a31ecf5e79bcc3f88b247bf878e71f2dd"
+    }
+  ],
+  "python": {
+    "commit": "acb8165007bcb308dbd215ef0cdf7ca1725ce8e7",
+    "recorder": "port-goldens/1"
+  },
+  "python_sources": {
+    "backend/database/review_changes.py": "c24af538e085aea8cfb6af5747a97df5762e3547b627e3ce8e63d478f54cbc9d",
+    "backend/routers/review.py": "703500eb9013a0444f6b1c160d3fc71acd036e38ed642befb99426af2a3580fa",
+    "backend/utils/entity_pages.py": "c0832ac14f0bce5a6798ff36b6f90200e8a35e4c6fe481be5bfd4fa7d35f0b8a"
+  },
+  "schema": "parity-manifest/v1",
+  "unit": "wave11h-review"
+}

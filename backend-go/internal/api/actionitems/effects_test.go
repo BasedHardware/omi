@@ -33,7 +33,9 @@ func TestReadOnlyEffects(t *testing.T) {
 	for _, r := range writes.Routes {
 		key := r.Method + " " + r.Pattern
 		want, activity, reason := apix.EffectMutation, apix.AuthReadOnly, "Policy.Effect"
-		if r.Method == http.MethodGet {
+		if r.Pattern == "/v1/action-items/pending-sync" {
+			activity, reason = apix.AuthWithActivityHooks, "read-only mounting requires AuthReadOnly"
+		} else if r.Method == http.MethodGet {
 			want, activity, reason = apix.EffectPureRead, apix.AuthWithActivityHooks, "read-only mounting requires AuthReadOnly"
 			if r.Pattern == "/v1/action-items" {
 				want = apix.EffectReadWithCache

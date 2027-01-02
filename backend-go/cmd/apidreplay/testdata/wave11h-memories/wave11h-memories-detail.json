@@ -1,0 +1,67 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-01-02T03:04:05Z",
+    "env": {},
+    "firestore": {
+      "users/uid-test-w1/memory_review_queue/r": {
+        "fields": {
+          "status": {
+            "stringValue": "resolved"
+          }
+        }
+      }
+    },
+    "id_seed": 7,
+    "providers": [],
+    "redis": {}
+  },
+  "id": "wave11h-memories-detail",
+  "normalize": [],
+  "python": {
+    "commit": "4968db3b8e97e61c1ac416f8c98b1861764540f6",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "wave11h-memories.detail"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "review_id": "r",
+      "status": "resolved"
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 4,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "redis_changed": {
+      "rl:memories:review:uid-test-w1": {
+        "ttl": 3600,
+        "type": "string",
+        "value": "1"
+      }
+    },
+    "status": 200
+  },
+  "unit": "wave11h-memories",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-w1"
+      ]
+    ],
+    "method": "GET",
+    "path": "/v3/memories/review-queue/r",
+    "query": []
+  }
+}

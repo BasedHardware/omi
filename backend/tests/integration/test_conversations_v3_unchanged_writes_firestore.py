@@ -13,7 +13,8 @@ from google.cloud import firestore
 from google.cloud.firestore_v1.transaction import Transaction
 import pytest
 
-from database import conversations
+from database import batch_privacy_write_fence, conversations
+from database.batch_pipeline_privacy import privacy_owner_key
 from database import conversations_v3 as store, conversations_v3_leases as leases, firestore_write_probe
 from database.home_feed_writer import CONTROL
 from utils import cloud_tasks
@@ -554,3 +555,21 @@ def test_projection_writes_when_comparison_raises(owner, confirmed_paths, compar
 
     assert confirmed_paths.count(path) == (4 if comparison == 'same_outline_cache' else 1)
     assert metrics.EQUALITY_UNAVAILABLE._value.get() > baseline
+
+
+@pytest.mark.parametrize('skip', ['on', 'off'])
+def test_projecting_pending_source_preserves_privacy_token(owner, monkeypatch, skip):
+    client, user = owner
+    monkeypatch.setenv('CONVERSATIONS_V3_SKIP_UNCHANGED_WRITES', skip)
+    source = user.collection('conversations').document('recording')
+    source.set(
+        {'id': source.id, 'recording': True, 'status': 'completed', 'v3_pending': True, 'v3_audio_purge_pending': False}
+    )
+    token = client.collection('batch_pipeline_privacy').document(privacy_owner_key(user.id))
+    before = token.get()
+    assert before.get('memo_token')
+    with patch.object(batch_privacy_write_fence, 'invalidate_tokenless') as invalidate:
+        projection_pass(owner, [], [], (source.id,))
+        assert source.get().get('v3_pending') is False
+        assert token.get().update_time == before.update_time
+        invalidate.assert_not_called()

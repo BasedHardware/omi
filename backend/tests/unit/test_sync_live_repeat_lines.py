@@ -218,6 +218,7 @@ def served(conversation, monkeypatch, path='/v1/conversations/garden'):
     app = FastAPI()
     app.include_router(conversations.router)
     app.dependency_overrides[conversations.auth.get_current_user_uid] = lambda: 'synthetic-account'
+    monkeypatch.setattr(conversations.media_disclosure.copies, 'evidence', lambda *a, **kw: {})
     monkeypatch.setattr(conversations, '_get_valid_conversation_by_id', lambda *_a, **_k: deepcopy(conversation))
     monkeypatch.setattr(conversations, '_heal_locked_conversations_if_eligible', lambda *_a, **_k: None)
     monkeypatch.setattr(
@@ -272,6 +273,7 @@ def test_search_title_star_and_the_shared_page_show_each_line_once(monkeypatch):
     from fastapi import FastAPI
     from fastapi.testclient import TestClient
     from routers import conversations as router
+    from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
 
     monkeypatch.delenv('CONVERSATIONS_V3_SYNC_REPEAT_DEDUPE', raising=False)
     stored = stored_for_wire(visibility='shared')
@@ -283,6 +285,8 @@ def test_search_title_star_and_the_shared_page_show_each_line_once(monkeypatch):
         for needed in getattr(getattr(route, 'dependant', None), 'dependencies', []):
             if needed.name == 'uid':
                 app.dependency_overrides[needed.call] = lambda: 'synthetic-account'
+    monkeypatch.setattr(router.media_disclosure, 'get_firestore_client', StrictFirestore)
+    monkeypatch.setattr(router.media_disclosure.copies, 'evidence', lambda *a, **kw: {})
     monkeypatch.setattr(router, '_get_valid_conversation_by_id', lambda *_a, **_k: stored)
     monkeypatch.setattr(router, '_heal_locked_conversations_if_eligible', lambda *_a, **_k: None)
     monkeypatch.setattr(router.conversations_db, 'update_conversation_title', lambda *_a: None)

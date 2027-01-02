@@ -50,9 +50,12 @@ def store():
     def snapshot(key, data):
         return DocumentSnapshot(client.document(key), data, data is not None, None, None, None)
 
-    def get_all(refs, *, field_paths, retry, timeout):
+    def get_all(refs, *, field_paths=None, retry, timeout):
         assert retry is FIRESTORE_NO_RETRY and 0 < timeout <= 8
-        assert field_paths == ['id', 'kept_by_merge', 'sync_merged_into']
+        if all(ref.parent.id == 'conversations' for ref in refs):
+            assert field_paths is None
+        else:
+            assert field_paths == ['id', 'kept_by_merge', 'sync_merged_into']
         return [snapshot(ref.path, rows.get(ref.path)) for ref in refs]
 
     client.get_all = get_all
@@ -583,3 +586,48 @@ def test_prior_deadline_reserves_actions_time(monkeypatch):
     sections = context.collect(UID, MEMBERS, context.ReadBudget(time.monotonic() + 2), sources=fake)
     assert 0.9 <= seen[0] <= 1.0
     assert context.HEADINGS[3] in sections
+
+
+@pytest.mark.parametrize('field', ['is_locked', 'v3_text_erased', 'send_blocked_spans'])
+def test_hidden_prior_cannot_supply_notes_or_linked_action_text(store, monkeypatch, field):
+    client, rows, _ = store
+    populate(rows)
+    monkeypatch.setattr(sources, 'get_firestore_client', lambda: client)
+    rows[path('conversations', 'previous')][field] = [{'start': 0, 'end': 1}] if field == 'send_blocked_spans' else True
+    block = context.render(context.collect(UID, MEMBERS, budget(), sources=sources))
+    assert 'Avery proposed native plants.' not in block
+    assert 'Send the plan' not in block and 'planting costs' not in block
+    assert 'calendar entry' in block
+
+
+@pytest.mark.parametrize(
+    'field,value',
+    [
+        ('v3_recording_ids', ['recording']),
+        ('claims', [{'conversation_id': 'past'}]),
+        ('has_sync_speech', True),
+        ('sync_content_revision', 1),
+        ('sync_live_target', False),
+    ],
+)
+def test_prior_rechecks_people_after_hydrating_matching_receipt(store, monkeypatch, field, value, no_deletion_markers):
+    from database import conversations
+
+    client, rows, _ = store
+
+    def receipt(person):
+        return {'speakers': {'1': {'person_id': person, 'is_user': False}}}
+
+    prior = {'started_at': AT - timedelta(days=1), 'manual_speaker_assignments': receipt('p1'), field: value}
+    rows[path('conversations', 'prior')] = prior
+    fresh = dict(
+        id='prior',
+        started_at=prior['started_at'],
+        transcript_segments=[],
+        structured={'title': 'Latest'},
+        manual_speaker_assignments=receipt('p2'),
+    )
+    monkeypatch.setattr(conversations, 'get_conversation_raw_snapshot', lambda *a, **kw: fresh)
+    result = sources.prior(UID, MEMBERS, ['p1', 'p2'], budget(), firestore_client=client)
+    assert [(r['title'], r['shared_person_ids']) for r in result] == [('Latest', ['p2'])]
+    assert sources.prior(UID, MEMBERS, ['p1'], budget(), firestore_client=client) == []

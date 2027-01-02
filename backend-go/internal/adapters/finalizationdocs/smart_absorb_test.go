@@ -128,6 +128,12 @@ func TestAbsorbPreservesConversationBoundaries(t *testing.T) {
 		{"grouped survivor", document{"capture_group": document{"id": "group"}}, nil},
 		{"duplicate donor", nil, document{"external_data": document{"duplicate_capture_of": "other"}}},
 		{"duplicate survivor", document{"external_data": document{"duplicate_capture_of": "other"}}, nil},
+		{"donor with a removed part", nil, document{"deleted_spans": []any{document{"start": 1.0, "end": 2.0}}}},
+		{"survivor with a removed part", document{"deleted_spans": []any{document{"start": 1.0, "end": 2.0}}}, nil},
+		{"donor with a waiting cut", nil, document{"send_blocked_spans": []any{document{"start": 1.0, "end": 2.0}}}},
+		{"survivor with a waiting cut", document{"send_blocked_spans": []any{document{"start": 1.0, "end": 2.0}}}, nil},
+		{"unreadable removed parts", nil, document{"deleted_spans": "damaged"}},
+		{"wrong removed parts type", document{"send_blocked_spans": document{}}, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -149,6 +155,23 @@ func TestAbsorbPreservesConversationBoundaries(t *testing.T) {
 				t.Fatal("merged across a protected boundary")
 			}
 		})
+	}
+}
+
+func TestAbsorbAllowsEmptyCutLists(t *testing.T) {
+	t.Parallel()
+	store, bench, g, claim := admitted(t)
+	beginClaim(t, store, g, claim)
+	pair := seedAbsorbPair(t, store, bench, claim)
+	survivor := finalization.Ref{Owner: claim.Intent.Ref.Owner, ID: pair.SurvivorID}
+	for _, where := range []string{benchPath(survivor), conversationPath} {
+		row := read(t, bench, where)
+		row["deleted_spans"], row["send_blocked_spans"] = []any{}, nil
+		put(t, bench, where, row)
+	}
+	plan := readAbsorbPlan(t, bench, claim.Intent.Ref, survivor, 0)
+	if _, err := store.Absorb(t.Context(), g, claim, plan); err != nil {
+		t.Fatal(err)
 	}
 }
 

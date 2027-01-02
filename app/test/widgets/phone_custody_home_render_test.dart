@@ -11,6 +11,7 @@ import 'package:omi/env/env.dart';
 import 'package:omi/pages/conversations/widgets/recording_list_item.dart';
 import 'package:omi/providers/conversation_provider.dart';
 import 'package:omi/providers/local_recordings_provider.dart';
+import 'package:omi/services/sockets/listen_client_state.dart';
 import 'package:omi/services/wals/native_recording_intake.dart';
 import 'package:omi/services/wals/wal.dart';
 import 'package:omi/ui/ui.dart';
@@ -37,6 +38,9 @@ void main() {
     testWidgets('only explicit Transcribe Later recordings are rows, on Home while processing (processing=$processing)',
         (tester) async {
       debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+      final state = ListenClientState.instance;
+      final previous = state.value.foreground;
+      addTearDown(() => state.resetForTest(foreground: previous));
       tester.view.physicalSize = const Size(393, 852);
       tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.reset);
@@ -74,6 +78,10 @@ void main() {
           await ledger.persistRetryMetadata(manual);
         }
         view = LocalRecordingsProvider(ledger: ledger, initialize: false);
+        state.onLifecycle(AppLifecycleState.paused);
+        await view.refresh();
+        expect(view.recordings, isEmpty);
+        state.onLifecycle(AppLifecycleState.resumed);
         await view.refresh();
         expect((await ledger.getAllWals()).length, 15);
         expect(view.recordings.length, 1);

@@ -1,6 +1,6 @@
 """Conversation batch-purge switches (SCA-3897, SCA-7987) and delayed-pass limits. No IO at import.
 
-The two ``ops_kill`` switches are on unless explicitly off and read once per purge run.
+The ``ops_kill`` switches are on unless explicitly off and read once per purge run.
 """
 
 import os
@@ -9,11 +9,16 @@ import os
 ARTIFACT_UNION_SCAN = 'CONVERSATION_PURGE_ARTIFACT_UNION_SCAN_ENABLED'
 # A transient deletion of another kind holding the account gate is a busy hand-off, not an HTTP 500 retry.
 GATE_PEER_BUSY = 'CONVERSATION_PURGE_GATE_PEER_BUSY_ENABLED'
+REVIEW_HISTORY = 'CONVERSATION_REVIEW_HISTORY_CLEANUP_ENABLED'
 _OFF = frozenset({'false', '0', 'off', 'no'})
 
 
 def _on(name: str) -> bool:
     return os.getenv(name, 'true').strip().lower() not in _OFF
+
+
+def review_history_enabled() -> bool:
+    return _on(REVIEW_HISTORY)
 
 
 def artifact_union_scan_enabled() -> bool:

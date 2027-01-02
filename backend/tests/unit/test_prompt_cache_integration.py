@@ -137,6 +137,10 @@ for submodule in [
     mod = _stub_module(f"database.{submodule}")
     setattr(database_mod, submodule, mod)
 
+# Transcript recall imports the multipart reader. Prompt construction must never use its data plane.
+if not hasattr(database_mod._client, "get_data_plane_firestore_client"):
+    database_mod._client.get_data_plane_firestore_client = MagicMock(side_effect=AssertionError("Unexpected data read"))
+
 sys.modules["database.messaging"].MessagingStore = MagicMock()
 
 sys.modules["database.llm_usage"].record_llm_usage = MagicMock()
@@ -146,9 +150,7 @@ sys.modules["database.auth"].get_user_name = MagicMock(return_value="Alice")
 sys.modules["database.goals"].get_user_goal = MagicMock(return_value=None)
 sys.modules["database.goals"].get_user_goals = MagicMock(return_value=[])
 sys.modules["database.redis_db"].get_enabled_apps = MagicMock(return_value=[])
-sys.modules["database.redis_db"].get_cached_user_geolocation = MagicMock(return_value=None)
 sys.modules["database.redis_db"].r = MagicMock()
-sys.modules["database.users"].get_user_location_context_consent = MagicMock(return_value=None)
 sys.modules["database.conversations"].get_conversations = MagicMock(return_value=[])
 sys.modules["database.memories"].get_memories = MagicMock(return_value=[])
 sys.modules["database.vector_db"].query_vectors_enhanced = MagicMock(return_value=[])
@@ -1048,17 +1050,26 @@ def test_current_datetime_block_carries_live_time():
     assert "2024-01-19" in block, "Datetime block should contain the live date"
 
 
-def test_current_datetime_block_includes_city_without_coordinates():
+def test_current_datetime_block_includes_client_location_and_keeps_system_prefix_invariant():
     chat_mod = _get_chat_module()
     _set_user(chat_mod, "Alice", "America/New_York")
+    from models.chat import ChatLocationContext
 
-    block = chat_mod.get_current_datetime_block(
-        "uid_alice", tz="America/New_York", location="New York, New York, United States"
+    location = ChatLocationContext(
+        status="available",
+        latitude=40.71284,
+        longitude=-74.00604,
+        label="New York, New York, United States",
     )
+    block = chat_mod.get_current_datetime_block("uid_alice", tz="America/New_York", location=location)
 
-    assert "Current city-level location: New York, New York, United States" in block
-    assert "latitude" not in block.lower()
-    assert "longitude" not in block.lower()
+    assert "Current user location: New York, New York, United States (40.7128, -74.0060)" in block
+    assert (
+        chat_mod.get_current_datetime_block("uid_alice", tz="America/New_York", location=None).count(
+            "Current user location:"
+        )
+        == 0
+    )
 
 
 def test_datetime_injected_into_user_turn_not_system():

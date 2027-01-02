@@ -12,10 +12,10 @@ These rules apply to GitHub Actions workflows and custom actions under `.github/
   `.github/scripts/check-deployment-concurrency.py`; use
   `cancel-in-progress: false` so a newer run cannot interrupt a remote mutation
   or a staged validation/traffic promotion.
-- `deploy-backend-stack-<environment>` intentionally covers the three active backend
-  Cloud Run services, traffic repair, backend-listen, LLM gateway, and
-  backend-secrets. Those paths share mutable releases, while unrelated services
-  retain their own groups and may deploy in parallel.
+- Production backend Cloud Run deployments, traffic repair and config trains share
+  `deploy-backend-cloud-run-prod`. GKE releases touching shared backend secrets use
+  `deploy-gke-backend-prod`. Keep target-specific groups for independent releases
+  and `deploy-backend-stack-<environment>` for the shared nonproduction stack.
 - GitHub concurrency is serialization, not a FIFO queue: only one pending run is
   retained and ordering is not guaranteed. Deploy workflows must not assume
   that every intermediate commit will run.

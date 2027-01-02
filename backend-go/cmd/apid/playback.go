@@ -27,6 +27,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/cloudhttp"
+	"github.com/BasedHardware/omi/backend-go/internal/playback"
 )
 
 type audioClients struct {
@@ -98,7 +99,7 @@ func (b *batch) openPlayback(ctx context.Context, demand bool) error {
 	if err != nil {
 		return err
 	}
-	b.playback = synchttp.AudioPorts{CloseFastPath: captureconfig.DefaultOn(os.Getenv("PUSHER_RECORD_CLOSE_FAST_PATH_ENABLED")), Row: syncstore.PlaybackRow(b.docs, playbackwire.Allows), Dispatch: dispatcher.Dispatch, Clock: clock.System{}, Demand: demand}
+	b.playback = synchttp.AudioPorts{RecordingCuts: playback.RecordingCuts, CloseFastPath: captureconfig.DefaultOn(os.Getenv("PUSHER_RECORD_CLOSE_FAST_PATH_ENABLED")), Row: syncstore.PlaybackRow(b.docs, playbackwire.Allows, b.observeDamage), Dispatch: dispatcher.Dispatch, Clock: clock.System{}, Demand: demand}
 	return nil
 }
 

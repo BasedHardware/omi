@@ -389,8 +389,17 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'baselineMemory',
     'basicPlan',
     'battery',
+    'batteryAfterFirstCharge',
+    'batteryChargingFirstReading',
     'batteryDrainIncrease',
     'batteryDrainSignificantly',
+    'batteryFirstChargeFullLabel',
+    'batteryFirstChargeFullValue',
+    'batteryFirstChargeReliableLabel',
+    'batteryFirstChargeReliableValue',
+    'batteryFirstChargeSheetBody',
+    'batteryFirstChargeSheetTitle',
+    'batteryFirstChargeUnplugTip',
     'batteryFullyChargedBody',
     'batteryFullyChargedTitle',
     'batteryHistory',
@@ -491,6 +500,14 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'cancelConsequenceSpeakers',
     'cancelConsequencesSubtitle',
     'cancelOfferConfirmKeep',
+    'cancelPaidAcceptYear',
+    'cancelPaidFact',
+    'cancelPaidFactBody',
+    'cancelPaidFreeYear',
+    'cancelPaidSubtitle',
+    'cancelPaidTitleYear',
+    'cancelPaidUnitMonth',
+    'cancelPaidUnitYear',
     'cancelReasonAudioQuality',
     'cancelReasonBatteryDrain',
     'cancelReasonDetailHint',
@@ -509,6 +526,22 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'cancelSyncMessage',
     'cancelSyncQuestion',
     'cancelTransfer',
+    'cancelTrialAccept30',
+    'cancelTrialAccept45',
+    'cancelTrialBadge',
+    'cancelTrialFree30',
+    'cancelTrialFree45',
+    'cancelTrialReminder',
+    'cancelTrialReminderBody',
+    'cancelTrialSub30',
+    'cancelTrialSub45',
+    'cancelTrialTitle30',
+    'cancelTrialTitle45',
+    'cancelTrialToday',
+    'cancelTrialTodayBody',
+    'cancelTrialUnit',
+    'cancelTrialWas30',
+    'cancelTrialWas7',
     'cancelUpdate',
     'cancelled',
     'cancelling',
@@ -896,6 +929,8 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'connectDevice',
     'connectDeviceForOfflineSync',
     'connectDeviceMessage',
+    'connectDotSetUp',
+    'connectDotStepPaste',
     'connectExternalAiTools',
     'connectLater',
     'connectMacOsCalendar',
@@ -1244,6 +1279,7 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'developingLogic',
     'device',
     'deviceAlsoCatchingUp',
+    'deviceApproximateLocation',
     'deviceCalendarAccessOff',
     'deviceCalendarConnectBody',
     'deviceCalendarNoCalendars',
@@ -1266,6 +1302,8 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'deviceId',
     'deviceIdLabel',
     'deviceInfoSection',
+    'deviceLastKnownLocation',
+    'deviceLastSeenJustNow',
     'deviceLinkNotConnected',
     'deviceLinkNotNearbyHint',
     'deviceMayWarmUp',
@@ -1341,6 +1379,8 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'deviceRequirements',
     'deviceRightNow',
     'deviceSafeOnPhone',
+    'deviceSaveLastLocation',
+    'deviceSaveLastLocationDesc',
     'deviceSettings',
     'deviceStorageNearlyFull',
     'deviceStorageTitle',
@@ -1552,6 +1592,8 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'errorCopied',
     'errorLoadingAudio',
     'errorProcessingConversation',
+    'errorRequestingPermission',
+    'errorStartingRecording',
     'errorUpdatingAppStatus',
     'errorUpdatingConversationTitle',
     'errorUpdatingStripeDetails',
@@ -2765,6 +2807,7 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'openChatGpt',
     'openConversation',
     'openInGoogleCalendar',
+    'openInMaps',
     'openLoopAnswerDone',
     'openLoopAnswerDrop',
     'openLoopAnswerRemind',
@@ -2804,8 +2847,14 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'pairedToAnotherPhone',
     'pairingAddDevice',
     'pairingAddDeviceHint',
+    'pairingAndroidBluetoothOff',
     'pairingBluetoothOff',
+    'pairingBluetoothOffTitle',
     'pairingBluetoothPermission',
+    'pairingBluetoothUnavailable',
+    'pairingBluetoothUnavailableTitle',
+    'pairingBluetoothWaiting',
+    'pairingBluetoothWaitingTitle',
     'pairingBondRecovery',
     'pairingChooseDifferentDevice',
     'pairingClosedCheckCharge',
@@ -2832,6 +2881,10 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'pairingDeviceOptions',
     'pairingDeviceStillConnecting',
     'pairingDeviceTapToRetry',
+    'pairingEmptyBlue',
+    'pairingEmptyRed',
+    'pairingEmptyWake',
+    'pairingErrorTryAgain',
     'pairingHavingTrouble',
     'pairingHelpKeepClose',
     'pairingHelpLightBlinking',
@@ -2850,9 +2903,14 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'pairingHoldCloseTitle',
     'pairingHowTo',
     'pairingLocationPermission',
+    'pairingLocationReason',
+    'pairingLocationSettings',
     'pairingLookingForDevice',
     'pairingLookingForOmi',
+    'pairingNearbyDevices',
     'pairingNearbyPermission',
+    'pairingNearbyReason',
+    'pairingNearbySettings',
     'pairingNewDeviceHint',
     'pairingNotFoundOrDropped',
     'pairingPairNewDevice',
@@ -2878,6 +2936,7 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'pairingTitleOmiDevkit',
     'pairingTitleOmiGlass',
     'pairingTitlePlaudNote',
+    'pairingTurnBluetoothOn',
     'pairingWakeStepClose',
     'pairingWakeStepLight',
     'pairingWakeStepPress',
@@ -3678,6 +3737,7 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'setupAnswerAllQuestions',
     'setupCompleted',
     'setupCompletedUrl',
+    'setupGetOmiDevice',
     'setupInstructions',
     'setupOnDevice',
     'setupQuestionAge',
@@ -4372,6 +4432,8 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'useDifferentAccount',
     'useDifferentAccountMessage',
     'useFreePlan',
+    'useLocationInChat',
+    'useLocationInChatDesc',
     'useMcpApiKey',
     'useMobileAppToCapture',
     'useTemplateFrom',
@@ -4746,7 +4808,15 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'cancelOfferPerMonthNextYear': ['price'],
     'cancelOfferStayPerMonth': ['price'],
     'cancelOfferSwitchToYearly': ['amount', 'date', 'renewal'],
+    'cancelPaidAcceptMonth': ['price'],
+    'cancelPaidTermsMonth': ['price', 'date', 'renewal', 'renewalDate'],
+    'cancelPaidTermsYear': ['price', 'date', 'renewal', 'renewalDate'],
+    'cancelPaidTitleMonth': ['price'],
+    'cancelPaidTodayMonth': ['price', 'date'],
+    'cancelPaidTodayYear': ['date'],
     'cancelTrialNotice': ['date'],
+    'cancelTrialTermsMonth': ['date', 'price'],
+    'cancelTrialTermsYear': ['date', 'price'],
     'captureChunksPending': ['pending'],
     'captureOfflineBufferingFor': ['minutes'],
     'captureRecordedBy': ['devices'],
@@ -4852,9 +4922,11 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'deviceCatchingUpProgress': ['done', 'total'],
     'deviceDisconnectedBody': ['deviceName'],
     'deviceDisconnectedTitle': ['deviceName'],
+    'deviceLastSeenWhen': ['when'],
     'deviceLinkNotConnectedSince': ['time'],
     'deviceLinkNotNearby': ['device'],
     'deviceLiveEpisode': ['duration'],
+    'deviceLocationSavedWhen': ['when'],
     'deviceOfflineWakeHint': ['deviceName'],
     'deviceOnboardingAllSetReplayHint': ['settings', 'deviceSettings', 'deviceTutorial'],
     'deviceOnboardingVoiceReplyPreviewThroughDevice': ['device'],
@@ -4909,9 +4981,7 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'errorConnectingRayBanMeta': ['error'],
     'errorInstallingApp': ['appName', 'error'],
     'errorLabel': ['error'],
-    'errorRequestingPermission': ['error'],
     'errorSaving': ['error'],
-    'errorStartingRecording': ['error'],
     'errorSwitchingAudioDevice': ['error'],
     'errorWithMessage': ['error'],
     'estimatedHours': ['count'],
@@ -4961,6 +5031,9 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'heresWhatWeDiscussed': ['link'],
     'hints': ['text'],
     'homeBackgroundLine': ['items'],
+    'homeCouldNotRefreshUpdated': ['time'],
+    'homeLastUpdated': ['time'],
+    'homeOfflineUpdated': ['time'],
     'homeRowCouldNotFinish': ['title'],
     'importErrorGeneric': ['error'],
     'importErrorOpeningFilePicker': ['message'],
@@ -6787,12 +6860,48 @@ mixin RemoteCopyOverrides on AppLocalizations {
   String get battery => RemoteCopy.active?.text('battery', localeName) ?? super.battery;
 
   @override
+  String get batteryAfterFirstCharge =>
+      RemoteCopy.active?.text('batteryAfterFirstCharge', localeName) ?? super.batteryAfterFirstCharge;
+
+  @override
+  String get batteryChargingFirstReading =>
+      RemoteCopy.active?.text('batteryChargingFirstReading', localeName) ?? super.batteryChargingFirstReading;
+
+  @override
   String get batteryDrainIncrease =>
       RemoteCopy.active?.text('batteryDrainIncrease', localeName) ?? super.batteryDrainIncrease;
 
   @override
   String get batteryDrainSignificantly =>
       RemoteCopy.active?.text('batteryDrainSignificantly', localeName) ?? super.batteryDrainSignificantly;
+
+  @override
+  String get batteryFirstChargeFullLabel =>
+      RemoteCopy.active?.text('batteryFirstChargeFullLabel', localeName) ?? super.batteryFirstChargeFullLabel;
+
+  @override
+  String get batteryFirstChargeFullValue =>
+      RemoteCopy.active?.text('batteryFirstChargeFullValue', localeName) ?? super.batteryFirstChargeFullValue;
+
+  @override
+  String get batteryFirstChargeReliableLabel =>
+      RemoteCopy.active?.text('batteryFirstChargeReliableLabel', localeName) ?? super.batteryFirstChargeReliableLabel;
+
+  @override
+  String get batteryFirstChargeReliableValue =>
+      RemoteCopy.active?.text('batteryFirstChargeReliableValue', localeName) ?? super.batteryFirstChargeReliableValue;
+
+  @override
+  String get batteryFirstChargeSheetBody =>
+      RemoteCopy.active?.text('batteryFirstChargeSheetBody', localeName) ?? super.batteryFirstChargeSheetBody;
+
+  @override
+  String get batteryFirstChargeSheetTitle =>
+      RemoteCopy.active?.text('batteryFirstChargeSheetTitle', localeName) ?? super.batteryFirstChargeSheetTitle;
+
+  @override
+  String get batteryFirstChargeUnplugTip =>
+      RemoteCopy.active?.text('batteryFirstChargeUnplugTip', localeName) ?? super.batteryFirstChargeUnplugTip;
 
   @override
   String get batteryFullyChargedBody =>
@@ -7260,6 +7369,64 @@ mixin RemoteCopyOverrides on AppLocalizations {
       super.cancelOfferSwitchToYearly(amount, date, renewal);
 
   @override
+  String cancelPaidAcceptMonth(String price) =>
+      RemoteCopy.active?.format('cancelPaidAcceptMonth', localeName, [price]) ?? super.cancelPaidAcceptMonth(price);
+
+  @override
+  String get cancelPaidAcceptYear =>
+      RemoteCopy.active?.text('cancelPaidAcceptYear', localeName) ?? super.cancelPaidAcceptYear;
+
+  @override
+  String get cancelPaidFact => RemoteCopy.active?.text('cancelPaidFact', localeName) ?? super.cancelPaidFact;
+
+  @override
+  String get cancelPaidFactBody =>
+      RemoteCopy.active?.text('cancelPaidFactBody', localeName) ?? super.cancelPaidFactBody;
+
+  @override
+  String get cancelPaidFreeYear =>
+      RemoteCopy.active?.text('cancelPaidFreeYear', localeName) ?? super.cancelPaidFreeYear;
+
+  @override
+  String get cancelPaidSubtitle =>
+      RemoteCopy.active?.text('cancelPaidSubtitle', localeName) ?? super.cancelPaidSubtitle;
+
+  @override
+  String cancelPaidTermsMonth(String price, String date, String renewal, String renewalDate) =>
+      RemoteCopy.active?.format('cancelPaidTermsMonth', localeName, [price, date, renewal, renewalDate]) ??
+      super.cancelPaidTermsMonth(price, date, renewal, renewalDate);
+
+  @override
+  String cancelPaidTermsYear(String price, String date, String renewal, String renewalDate) =>
+      RemoteCopy.active?.format('cancelPaidTermsYear', localeName, [price, date, renewal, renewalDate]) ??
+      super.cancelPaidTermsYear(price, date, renewal, renewalDate);
+
+  @override
+  String cancelPaidTitleMonth(String price) =>
+      RemoteCopy.active?.format('cancelPaidTitleMonth', localeName, [price]) ?? super.cancelPaidTitleMonth(price);
+
+  @override
+  String get cancelPaidTitleYear =>
+      RemoteCopy.active?.text('cancelPaidTitleYear', localeName) ?? super.cancelPaidTitleYear;
+
+  @override
+  String cancelPaidTodayMonth(String price, String date) =>
+      RemoteCopy.active?.format('cancelPaidTodayMonth', localeName, [price, date]) ??
+      super.cancelPaidTodayMonth(price, date);
+
+  @override
+  String cancelPaidTodayYear(String date) =>
+      RemoteCopy.active?.format('cancelPaidTodayYear', localeName, [date]) ?? super.cancelPaidTodayYear(date);
+
+  @override
+  String get cancelPaidUnitMonth =>
+      RemoteCopy.active?.text('cancelPaidUnitMonth', localeName) ?? super.cancelPaidUnitMonth;
+
+  @override
+  String get cancelPaidUnitYear =>
+      RemoteCopy.active?.text('cancelPaidUnitYear', localeName) ?? super.cancelPaidUnitYear;
+
+  @override
   String get cancelReasonAudioQuality =>
       RemoteCopy.active?.text('cancelReasonAudioQuality', localeName) ?? super.cancelReasonAudioQuality;
 
@@ -7329,8 +7496,73 @@ mixin RemoteCopyOverrides on AppLocalizations {
   String get cancelTransfer => RemoteCopy.active?.text('cancelTransfer', localeName) ?? super.cancelTransfer;
 
   @override
+  String get cancelTrialAccept30 =>
+      RemoteCopy.active?.text('cancelTrialAccept30', localeName) ?? super.cancelTrialAccept30;
+
+  @override
+  String get cancelTrialAccept45 =>
+      RemoteCopy.active?.text('cancelTrialAccept45', localeName) ?? super.cancelTrialAccept45;
+
+  @override
+  String get cancelTrialBadge => RemoteCopy.active?.text('cancelTrialBadge', localeName) ?? super.cancelTrialBadge;
+
+  @override
+  String get cancelTrialFree30 => RemoteCopy.active?.text('cancelTrialFree30', localeName) ?? super.cancelTrialFree30;
+
+  @override
+  String get cancelTrialFree45 => RemoteCopy.active?.text('cancelTrialFree45', localeName) ?? super.cancelTrialFree45;
+
+  @override
   String cancelTrialNotice(String date) =>
       RemoteCopy.active?.format('cancelTrialNotice', localeName, [date]) ?? super.cancelTrialNotice(date);
+
+  @override
+  String get cancelTrialReminder =>
+      RemoteCopy.active?.text('cancelTrialReminder', localeName) ?? super.cancelTrialReminder;
+
+  @override
+  String get cancelTrialReminderBody =>
+      RemoteCopy.active?.text('cancelTrialReminderBody', localeName) ?? super.cancelTrialReminderBody;
+
+  @override
+  String get cancelTrialSub30 => RemoteCopy.active?.text('cancelTrialSub30', localeName) ?? super.cancelTrialSub30;
+
+  @override
+  String get cancelTrialSub45 => RemoteCopy.active?.text('cancelTrialSub45', localeName) ?? super.cancelTrialSub45;
+
+  @override
+  String cancelTrialTermsMonth(String date, String price) =>
+      RemoteCopy.active?.format('cancelTrialTermsMonth', localeName, [date, price]) ??
+      super.cancelTrialTermsMonth(date, price);
+
+  @override
+  String cancelTrialTermsYear(String date, String price) =>
+      RemoteCopy.active?.format('cancelTrialTermsYear', localeName, [date, price]) ??
+      super.cancelTrialTermsYear(date, price);
+
+  @override
+  String get cancelTrialTitle30 =>
+      RemoteCopy.active?.text('cancelTrialTitle30', localeName) ?? super.cancelTrialTitle30;
+
+  @override
+  String get cancelTrialTitle45 =>
+      RemoteCopy.active?.text('cancelTrialTitle45', localeName) ?? super.cancelTrialTitle45;
+
+  @override
+  String get cancelTrialToday => RemoteCopy.active?.text('cancelTrialToday', localeName) ?? super.cancelTrialToday;
+
+  @override
+  String get cancelTrialTodayBody =>
+      RemoteCopy.active?.text('cancelTrialTodayBody', localeName) ?? super.cancelTrialTodayBody;
+
+  @override
+  String get cancelTrialUnit => RemoteCopy.active?.text('cancelTrialUnit', localeName) ?? super.cancelTrialUnit;
+
+  @override
+  String get cancelTrialWas30 => RemoteCopy.active?.text('cancelTrialWas30', localeName) ?? super.cancelTrialWas30;
+
+  @override
+  String get cancelTrialWas7 => RemoteCopy.active?.text('cancelTrialWas7', localeName) ?? super.cancelTrialWas7;
 
   @override
   String get cancelUpdate => RemoteCopy.active?.text('cancelUpdate', localeName) ?? super.cancelUpdate;
@@ -9037,6 +9269,13 @@ mixin RemoteCopyOverrides on AppLocalizations {
       RemoteCopy.active?.text('connectDeviceMessage', localeName) ?? super.connectDeviceMessage;
 
   @override
+  String get connectDotSetUp => RemoteCopy.active?.text('connectDotSetUp', localeName) ?? super.connectDotSetUp;
+
+  @override
+  String get connectDotStepPaste =>
+      RemoteCopy.active?.text('connectDotStepPaste', localeName) ?? super.connectDotStepPaste;
+
+  @override
   String get connectExternalAiTools =>
       RemoteCopy.active?.text('connectExternalAiTools', localeName) ?? super.connectExternalAiTools;
 
@@ -10448,6 +10687,10 @@ mixin RemoteCopyOverrides on AppLocalizations {
       RemoteCopy.active?.text('deviceAlsoCatchingUp', localeName) ?? super.deviceAlsoCatchingUp;
 
   @override
+  String get deviceApproximateLocation =>
+      RemoteCopy.active?.text('deviceApproximateLocation', localeName) ?? super.deviceApproximateLocation;
+
+  @override
   String get deviceCalendarAccessOff =>
       RemoteCopy.active?.text('deviceCalendarAccessOff', localeName) ?? super.deviceCalendarAccessOff;
 
@@ -10546,6 +10789,18 @@ mixin RemoteCopyOverrides on AppLocalizations {
   String get deviceInfoSection => RemoteCopy.active?.text('deviceInfoSection', localeName) ?? super.deviceInfoSection;
 
   @override
+  String get deviceLastKnownLocation =>
+      RemoteCopy.active?.text('deviceLastKnownLocation', localeName) ?? super.deviceLastKnownLocation;
+
+  @override
+  String get deviceLastSeenJustNow =>
+      RemoteCopy.active?.text('deviceLastSeenJustNow', localeName) ?? super.deviceLastSeenJustNow;
+
+  @override
+  String deviceLastSeenWhen(String when) =>
+      RemoteCopy.active?.format('deviceLastSeenWhen', localeName, [when]) ?? super.deviceLastSeenWhen(when);
+
+  @override
   String get deviceLinkNotConnected =>
       RemoteCopy.active?.text('deviceLinkNotConnected', localeName) ?? super.deviceLinkNotConnected;
 
@@ -10565,6 +10820,10 @@ mixin RemoteCopyOverrides on AppLocalizations {
   @override
   String deviceLiveEpisode(String duration) =>
       RemoteCopy.active?.format('deviceLiveEpisode', localeName, [duration]) ?? super.deviceLiveEpisode(duration);
+
+  @override
+  String deviceLocationSavedWhen(String when) =>
+      RemoteCopy.active?.format('deviceLocationSavedWhen', localeName, [when]) ?? super.deviceLocationSavedWhen(when);
 
   @override
   String get deviceMayWarmUp => RemoteCopy.active?.text('deviceMayWarmUp', localeName) ?? super.deviceMayWarmUp;
@@ -10908,6 +11167,14 @@ mixin RemoteCopyOverrides on AppLocalizations {
 
   @override
   String get deviceSafeOnPhone => RemoteCopy.active?.text('deviceSafeOnPhone', localeName) ?? super.deviceSafeOnPhone;
+
+  @override
+  String get deviceSaveLastLocation =>
+      RemoteCopy.active?.text('deviceSaveLastLocation', localeName) ?? super.deviceSaveLastLocation;
+
+  @override
+  String get deviceSaveLastLocationDesc =>
+      RemoteCopy.active?.text('deviceSaveLastLocationDesc', localeName) ?? super.deviceSaveLastLocationDesc;
 
   @override
   String get deviceSettings => RemoteCopy.active?.text('deviceSettings', localeName) ?? super.deviceSettings;
@@ -11857,17 +12124,16 @@ mixin RemoteCopyOverrides on AppLocalizations {
       RemoteCopy.active?.text('errorProcessingConversation', localeName) ?? super.errorProcessingConversation;
 
   @override
-  String errorRequestingPermission(String error) =>
-      RemoteCopy.active?.format('errorRequestingPermission', localeName, [error]) ??
-      super.errorRequestingPermission(error);
+  String get errorRequestingPermission =>
+      RemoteCopy.active?.text('errorRequestingPermission', localeName) ?? super.errorRequestingPermission;
 
   @override
   String errorSaving(String error) =>
       RemoteCopy.active?.format('errorSaving', localeName, [error]) ?? super.errorSaving(error);
 
   @override
-  String errorStartingRecording(String error) =>
-      RemoteCopy.active?.format('errorStartingRecording', localeName, [error]) ?? super.errorStartingRecording(error);
+  String get errorStartingRecording =>
+      RemoteCopy.active?.text('errorStartingRecording', localeName) ?? super.errorStartingRecording;
 
   @override
   String errorSwitchingAudioDevice(String error) =>
@@ -13678,8 +13944,17 @@ mixin RemoteCopyOverrides on AppLocalizations {
       RemoteCopy.active?.format('homeBackgroundLine', localeName, [items]) ?? super.homeBackgroundLine(items);
 
   @override
+  String homeCouldNotRefreshUpdated(String time) =>
+      RemoteCopy.active?.format('homeCouldNotRefreshUpdated', localeName, [time]) ??
+      super.homeCouldNotRefreshUpdated(time);
+
+  @override
   String get homeFinishingOpensWhenReady =>
       RemoteCopy.active?.text('homeFinishingOpensWhenReady', localeName) ?? super.homeFinishingOpensWhenReady;
+
+  @override
+  String homeLastUpdated(String time) =>
+      RemoteCopy.active?.format('homeLastUpdated', localeName, [time]) ?? super.homeLastUpdated(time);
 
   @override
   String get homeListeningHintMessage =>
@@ -13698,6 +13973,10 @@ mixin RemoteCopyOverrides on AppLocalizations {
 
   @override
   String get homeNoiseFoldShow => RemoteCopy.active?.text('homeNoiseFoldShow', localeName) ?? super.homeNoiseFoldShow;
+
+  @override
+  String homeOfflineUpdated(String time) =>
+      RemoteCopy.active?.format('homeOfflineUpdated', localeName, [time]) ?? super.homeOfflineUpdated(time);
 
   @override
   String get homeOlderNotesSubtitle =>
@@ -16882,6 +17161,9 @@ mixin RemoteCopyOverrides on AppLocalizations {
       RemoteCopy.active?.text('openInGoogleCalendar', localeName) ?? super.openInGoogleCalendar;
 
   @override
+  String get openInMaps => RemoteCopy.active?.text('openInMaps', localeName) ?? super.openInMaps;
+
+  @override
   String get openLoopAnswerDone =>
       RemoteCopy.active?.text('openLoopAnswerDone', localeName) ?? super.openLoopAnswerDone;
 
@@ -17038,12 +17320,36 @@ mixin RemoteCopyOverrides on AppLocalizations {
       RemoteCopy.active?.text('pairingAddDeviceHint', localeName) ?? super.pairingAddDeviceHint;
 
   @override
+  String get pairingAndroidBluetoothOff =>
+      RemoteCopy.active?.text('pairingAndroidBluetoothOff', localeName) ?? super.pairingAndroidBluetoothOff;
+
+  @override
   String get pairingBluetoothOff =>
       RemoteCopy.active?.text('pairingBluetoothOff', localeName) ?? super.pairingBluetoothOff;
 
   @override
+  String get pairingBluetoothOffTitle =>
+      RemoteCopy.active?.text('pairingBluetoothOffTitle', localeName) ?? super.pairingBluetoothOffTitle;
+
+  @override
   String get pairingBluetoothPermission =>
       RemoteCopy.active?.text('pairingBluetoothPermission', localeName) ?? super.pairingBluetoothPermission;
+
+  @override
+  String get pairingBluetoothUnavailable =>
+      RemoteCopy.active?.text('pairingBluetoothUnavailable', localeName) ?? super.pairingBluetoothUnavailable;
+
+  @override
+  String get pairingBluetoothUnavailableTitle =>
+      RemoteCopy.active?.text('pairingBluetoothUnavailableTitle', localeName) ?? super.pairingBluetoothUnavailableTitle;
+
+  @override
+  String get pairingBluetoothWaiting =>
+      RemoteCopy.active?.text('pairingBluetoothWaiting', localeName) ?? super.pairingBluetoothWaiting;
+
+  @override
+  String get pairingBluetoothWaitingTitle =>
+      RemoteCopy.active?.text('pairingBluetoothWaitingTitle', localeName) ?? super.pairingBluetoothWaitingTitle;
 
   @override
   String get pairingBondRecovery =>
@@ -17144,6 +17450,19 @@ mixin RemoteCopyOverrides on AppLocalizations {
       RemoteCopy.active?.text('pairingDeviceTapToRetry', localeName) ?? super.pairingDeviceTapToRetry;
 
   @override
+  String get pairingEmptyBlue => RemoteCopy.active?.text('pairingEmptyBlue', localeName) ?? super.pairingEmptyBlue;
+
+  @override
+  String get pairingEmptyRed => RemoteCopy.active?.text('pairingEmptyRed', localeName) ?? super.pairingEmptyRed;
+
+  @override
+  String get pairingEmptyWake => RemoteCopy.active?.text('pairingEmptyWake', localeName) ?? super.pairingEmptyWake;
+
+  @override
+  String get pairingErrorTryAgain =>
+      RemoteCopy.active?.text('pairingErrorTryAgain', localeName) ?? super.pairingErrorTryAgain;
+
+  @override
   String get pairingHavingTrouble =>
       RemoteCopy.active?.text('pairingHavingTrouble', localeName) ?? super.pairingHavingTrouble;
 
@@ -17213,6 +17532,14 @@ mixin RemoteCopyOverrides on AppLocalizations {
       RemoteCopy.active?.text('pairingLocationPermission', localeName) ?? super.pairingLocationPermission;
 
   @override
+  String get pairingLocationReason =>
+      RemoteCopy.active?.text('pairingLocationReason', localeName) ?? super.pairingLocationReason;
+
+  @override
+  String get pairingLocationSettings =>
+      RemoteCopy.active?.text('pairingLocationSettings', localeName) ?? super.pairingLocationSettings;
+
+  @override
   String get pairingLookingForDevice =>
       RemoteCopy.active?.text('pairingLookingForDevice', localeName) ?? super.pairingLookingForDevice;
 
@@ -17221,8 +17548,20 @@ mixin RemoteCopyOverrides on AppLocalizations {
       RemoteCopy.active?.text('pairingLookingForOmi', localeName) ?? super.pairingLookingForOmi;
 
   @override
+  String get pairingNearbyDevices =>
+      RemoteCopy.active?.text('pairingNearbyDevices', localeName) ?? super.pairingNearbyDevices;
+
+  @override
   String get pairingNearbyPermission =>
       RemoteCopy.active?.text('pairingNearbyPermission', localeName) ?? super.pairingNearbyPermission;
+
+  @override
+  String get pairingNearbyReason =>
+      RemoteCopy.active?.text('pairingNearbyReason', localeName) ?? super.pairingNearbyReason;
+
+  @override
+  String get pairingNearbySettings =>
+      RemoteCopy.active?.text('pairingNearbySettings', localeName) ?? super.pairingNearbySettings;
 
   @override
   String get pairingNewDeviceHint =>
@@ -17323,6 +17662,10 @@ mixin RemoteCopyOverrides on AppLocalizations {
   @override
   String get pairingTitlePlaudNote =>
       RemoteCopy.active?.text('pairingTitlePlaudNote', localeName) ?? super.pairingTitlePlaudNote;
+
+  @override
+  String get pairingTurnBluetoothOn =>
+      RemoteCopy.active?.text('pairingTurnBluetoothOn', localeName) ?? super.pairingTurnBluetoothOn;
 
   @override
   String get pairingWakeStepClose =>
@@ -20628,6 +20971,9 @@ mixin RemoteCopyOverrides on AppLocalizations {
   String get setupCompletedUrl => RemoteCopy.active?.text('setupCompletedUrl', localeName) ?? super.setupCompletedUrl;
 
   @override
+  String get setupGetOmiDevice => RemoteCopy.active?.text('setupGetOmiDevice', localeName) ?? super.setupGetOmiDevice;
+
+  @override
   String get setupInstructions => RemoteCopy.active?.text('setupInstructions', localeName) ?? super.setupInstructions;
 
   @override
@@ -23530,6 +23876,13 @@ mixin RemoteCopyOverrides on AppLocalizations {
 
   @override
   String get useFreePlan => RemoteCopy.active?.text('useFreePlan', localeName) ?? super.useFreePlan;
+
+  @override
+  String get useLocationInChat => RemoteCopy.active?.text('useLocationInChat', localeName) ?? super.useLocationInChat;
+
+  @override
+  String get useLocationInChatDesc =>
+      RemoteCopy.active?.text('useLocationInChatDesc', localeName) ?? super.useLocationInChatDesc;
 
   @override
   String get useMcpApiKey => RemoteCopy.active?.text('useMcpApiKey', localeName) ?? super.useMcpApiKey;

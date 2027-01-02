@@ -25,12 +25,7 @@ from worker_image_only import (
 )
 
 DEPTH = "BATCH_PIPELINE_WORKER_PIPELINE_DEPTH"
-SIBLINGS = (
-    ("Deployment", f"{TARGET}-t4"),
-    ("Deployment", "record-seal-worker"),
-    ("CronJob", "record-seal-repair"),
-    ("CronJob", "record-seal-sweeper"),
-)
+SIBLINGS = (("Deployment", f"{TARGET}-t4"),)
 # Production rolls one worker at a time (prod values rollout.maxUnavailable 1): about 2-2.5 min per
 # step, 12 serial steps, with headroom for slow drains and HPA growth. The workflow step allows 95 min.
 ROLLOUT_TIMEOUT = 5400
@@ -76,7 +71,8 @@ def get_primary(run):
 def sibling_specs(run):
     resources = [f"{kind.lower()}/{name}" for kind, name in SIBLINGS]
     snapshot = {}
-    for obj in run("get", *resources, "-o", "json")["items"]:
+    result = run("get", *resources, "-o", "json")
+    for obj in result.get("items", [result]):  # kubectl returns a bare object for one named resource
         meta = obj["metadata"]
         key = (obj["kind"], meta["name"])
         require(

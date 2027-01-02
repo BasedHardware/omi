@@ -7,12 +7,13 @@ outcomes stay shared by origin and cache paths.
 
 import logging
 from database.conversation_markers import ConversationMarkersUnavailable
+from utils.conversations.retry_unreadable import retry_if_unreadable
 from utils.conversations.list_rows import decoded_transcript
 from utils.conversations.layer import read_product as read_product_conversation
 from fastapi import HTTPException
 from typing import Any, Callable
 from utils import external_polling_cache as polling_cache
-from utils.conversations import history_gate, media_disclosure, home_titles
+from utils.conversations import history_gate, media_disclosure, search_disclosure, home_titles
 from utils.conversations.structured_defaults import project_structured_defaults
 from utils.daily_summary_read_contract import redact_daily_summary_memories_dict
 
@@ -69,10 +70,24 @@ def read_conversation_item(
                 detail='Conversation ID not found or unknown conversation sub-route',
                 headers={'X-Omi-List-Cache': 'negative; max-age=10'},
             )
-        conversation = read_product_conversation(conversations_db.get_conversation, uid, conversation_id)
+        with retry_if_unreadable('conversation'):
+            conversation = read_product_conversation(
+                conversations_db.get_conversation, uid, conversation_id, include_transcript_decode_status=True
+            )
         if conversation is None and negative_key:
             polling_cache.remember_missing(cache_client(), negative_key)
-        cards = media_disclosure.visible_cards(uid, [conversation], owner=True) if conversation else []
+        with retry_if_unreadable('card_sources'):
+            cards = (
+                media_disclosure.visible_cards(
+                    uid, [conversation], owner=True, allow_claimed_sources=True, keep_cut_notes=False
+                )
+                if conversation
+                else []
+            )
+            if cards:
+                if cards[0].pop('_recovery_transcript_decoded', None) is False:
+                    raise media_disclosure.CardUnreadable
+                search_disclosure.evidence(cards[0])
         if not cards:
             status = 404
             returned_count = 0

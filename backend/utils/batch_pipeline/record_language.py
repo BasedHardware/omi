@@ -23,7 +23,13 @@ from utils.batch_pipeline.recovery_disposition import inspect_audio
 from utils.batch_pipeline.source_audio import MAGIC, materialize, read_reference
 from utils.other.storage import private_cloud_sync_bucket
 from utils.stt import batch_language, language_gate, server_text_send
-from utils.executors import db_executor, storage_executor, sync_executor, record_language_executor, run_blocking
+from utils.executors import (
+    batch_serving_executor,
+    db_executor,
+    record_language_executor,
+    run_blocking,
+    storage_executor,
+)
 
 
 async def authorize_record_language(store, artifacts, item, language, *, subscription_out=None):
@@ -62,7 +68,7 @@ def classify_probe(probe, guard):
 
 async def classify_wav(item, wav, guard):
     """Whole unit, no first-window inheritance; no ASR text or primary-language hint."""
-    pcm, _, spans = await run_blocking(sync_executor, inspect_audio, item, wav)
+    pcm, _, spans = await run_blocking(batch_serving_executor(), inspect_audio, item, wav)
     refused = {'stt_language': 'und', 'stt_language_evidence': 'unavailable', 'stt_language_confidence': 0.0}
     if not spans:
         return refused  # The worker owns the independent silence disposition.

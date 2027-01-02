@@ -136,14 +136,14 @@ def test_sidecars_attach_before_readiness_and_promotion_for_all_three_services(c
         assert '"backend-integration"' in exporter
 
 
-def test_integration_gmp_profile_adds_revision_attribution_and_batch_dispatch_counter():
+def test_integration_gmp_profile_preserves_revision_and_adds_batch_dispatch_counter():
     deploy = ROOT / 'backend' / 'deploy'
     shared = yaml.safe_load((deploy / 'cloud_run_gmp_sync.yaml').read_text())
     integration = yaml.safe_load((deploy / 'cloud_run_gmp_backend_integration.yaml').read_text())
-    assert shared['spec']['targetLabels']['metadata'] == ['service']
-    shared['spec']['targetLabels']['metadata'].append('revision')
+    assert shared['spec']['targetLabels']['metadata'] == ['service', 'revision']
     keep = shared['spec']['endpoints'][0]['metricRelabeling'][0]
     keep['regex'] = (
+        'omi_integration_event_loop_(lag_seconds_(bucket|sum|count)|stalls_total)|'
         'omi_mcp_get_conversations_(results|read_failures)_total|'
         'list_read_(requests_total|documents_total|seconds_(bucket|sum|count))|'
         # Only Integration trials the opt-in CPU sampler; the sync profiles drop it.

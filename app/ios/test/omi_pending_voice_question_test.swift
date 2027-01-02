@@ -14,11 +14,38 @@ struct OmiPendingVoiceQuestionTest {
         precondition(OmiPendingVoiceQuestion.isDoubleTap(doubleTap))
         precondition(!OmiPendingVoiceQuestion.isDoubleTap(Data([2, 0, 0])))
         precondition(!OmiPendingVoiceQuestion.isDoubleTap(Data([2, 1, 0, 0])))
-        for doubleTapAsks in [false, true] {
-            precondition(OmiPendingVoiceQuestion.isAskGesture(singleTap, doubleTapAsks: doubleTapAsks) == !doubleTapAsks)
-            precondition(OmiPendingVoiceQuestion.isAskGesture(doubleTap, doubleTapAsks: doubleTapAsks) == doubleTapAsks)
-            precondition(!OmiPendingVoiceQuestion.isAskGesture(Data([3, 0, 0, 0]), doubleTapAsks: doubleTapAsks))
-        }
+
+        let legacyDefault = OmiPendantButtonMapping.resolve(enabled: true, singleTapCode: nil, doubleTapCode: nil)
+        precondition(legacyDefault.isAskTrigger(singleTap))
+        precondition(!legacyDefault.isAskTrigger(doubleTap))
+        precondition(!legacyDefault.isAskTrigger(Data([3, 0, 0, 0])))
+
+        let legacyDoubleAsk = OmiPendantButtonMapping.resolve(enabled: true, singleTapCode: nil, doubleTapCode: 3)
+        precondition(!legacyDoubleAsk.isAskTrigger(singleTap))
+        precondition(legacyDoubleAsk.isAskTrigger(doubleTap))
+
+        let singleOffDoubleMute = OmiPendantButtonMapping.resolve(enabled: true, singleTapCode: 4, doubleTapCode: 1)
+        precondition(!singleOffDoubleMute.isAskTrigger(singleTap))
+        precondition(!singleOffDoubleMute.isAskTrigger(doubleTap))
+
+        let disabled = OmiPendantButtonMapping.resolve(enabled: false, singleTapCode: 3, doubleTapCode: 3)
+        precondition(!disabled.isAskTrigger(singleTap))
+        precondition(!disabled.isAskTrigger(doubleTap))
+
+        let suiteName = "omi.button.mapping.test.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        precondition(OmiPendantButtonMapping.fromUserDefaults(defaults).isAskTrigger(singleTap))
+        defaults.set(3, forKey: "flutter.doubleTapAction")
+        precondition(OmiPendantButtonMapping.fromUserDefaults(defaults).isAskTrigger(doubleTap))
+        precondition(!OmiPendantButtonMapping.fromUserDefaults(defaults).isAskTrigger(singleTap))
+        defaults.set(4, forKey: "flutter.singleTapAction")
+        defaults.set(1, forKey: "flutter.doubleTapAction")
+        precondition(!OmiPendantButtonMapping.fromUserDefaults(defaults).isAskTrigger(singleTap))
+        precondition(!OmiPendantButtonMapping.fromUserDefaults(defaults).isAskTrigger(doubleTap))
+        defaults.set(3, forKey: "flutter.singleTapAction")
+        defaults.set(false, forKey: "flutter.omiButtonActionsEnabled")
+        precondition(!OmiPendantButtonMapping.fromUserDefaults(defaults).isAskTrigger(singleTap))
 
         let started = Date(timeIntervalSince1970: 1_797_000_000.5)
         var question = OmiPendingVoiceQuestion(ownerUid: "owner", peripheralUuid: "PENDANT-1", startedAt: started)

@@ -1,7 +1,7 @@
 """Real preservation writer/transactions with synthetic task rows and fake integrations only."""
 
 import fakeredis
-from database import action_item_versions
+from database import action_item_versions, conversations
 
 from copy import deepcopy
 from datetime import datetime, timezone
@@ -125,6 +125,7 @@ def world(monkeypatch):
         }
     )
     monkeypatch.setattr(db, 'get_firestore_client', lambda: store)
+    monkeypatch.setattr(conversations, 'get_firestore_client', lambda: store)
     monkeypatch.setattr(db, 'bump_action_items_list_version', lambda uid: None)
     monkeypatch.setattr(db, 'run_transactional', lambda client, fn: fn(client.transaction()))
     monkeypatch.setattr(pc.conversation_capture, 'canonical_conversation_fields', lambda *a: {})

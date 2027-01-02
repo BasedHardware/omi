@@ -13,7 +13,7 @@ from tests.unit.test_staged_tasks_review_controls import _candidate
 
 
 @pytest.fixture
-def suggestion(monkeypatch):
+def suggestion(monkeypatch, intact_conversation_sources):
     """One pending suggestion, and nothing else to review."""
     candidate = _candidate('t')
     monkeypatch.setattr(review.speakers, 'get_prompts', lambda uid: SimpleNamespace(prompts=[]))
@@ -32,7 +32,7 @@ def suggestion(monkeypatch):
 )
 def test_a_remaining_source_keeps_the_suggestion(monkeypatch, suggestion, marked, merged, quoted):
     suggestion.evidence_refs = [EvidenceRef(kind='conversation', id=key, scope='canonical') for key in 'cd']
-    monkeypatch.setattr(review, '_task_item', lambda uid, item: [ref.id for ref in item.evidence_refs])
+    monkeypatch.setattr(review, '_task_item', lambda uid, item, status: [ref.id for ref in item.evidence_refs])
     found = merged
 
     def visibility(uid, keys, *, merged):
@@ -67,3 +67,14 @@ def test_review_headers(monkeypatch, version):
     response = routes.Response()
     assert endpoint(response=response, uid='u').model_dump()['incomplete'] is True
     assert response.headers['Cache-Control'] == 'no-store'
+
+
+@pytest.mark.parametrize('withheld', ['first', 'second'])
+def test_review_primary_evidence(monkeypatch, suggestion, withheld):
+    suggestion.evidence_refs = [
+        EvidenceRef(kind='conversation', id=key, scope='canonical') for key in ('first', 'second')
+    ]
+    monkeypatch.setattr(markers, 'list_visibility', lambda *args, **kw: (set(), set()))
+    monkeypatch.setattr(review.conversation_sources, 'withheld_sources', lambda *args, **kw: {withheld})
+    monkeypatch.setattr(review, '_task_item', lambda uid, item, status: [ref.id for ref in item.evidence_refs])
+    assert [item for item, _, _ in review._sources('u')] == ([] if withheld == 'first' else [['first']])

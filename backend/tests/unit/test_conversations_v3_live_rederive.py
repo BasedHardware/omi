@@ -230,8 +230,14 @@ def set_event_created(strict, monkeypatch):
         tx.update(ref, patch)
 
     monkeypatch.setattr(
-        StrictFirestoreDocument, 'update', lambda ref, patch: write(strict.transaction(), ref, patch), raising=False
+        StrictFirestoreDocument,
+        'update',
+        lambda ref, patch, option=None: write(strict.transaction(), ref, patch),
+        raising=False,
     )
+    monkeypatch.setattr(StrictFirestoreSnapshot, 'update_time', None, raising=False)
+    monkeypatch.setattr(strict, 'write_option', lambda *, last_update_time: last_update_time, raising=False)
+    monkeypatch.setattr(conversations_db, 'get_firestore_client', lambda: strict)
     monkeypatch.setattr(conversations_db, 'db', strict)
     monkeypatch.setattr(conversations_db, 'invalidate_people_stats_cache', lambda uid: None)
     monkeypatch.setattr(conversations_db, '_sync_conversation_search_index', lambda uid, cid: None)
@@ -561,20 +567,22 @@ def ledger(strict, monkeypatch):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize('set_aside', [False, True])
+@pytest.mark.parametrize('set_aside', [False, True, pytest.param(None, id='clean')])
 async def test_a_recording_its_owner_deleted_does_not_block_the_rebuild(owner, strict, set_aside):
     """Its words are in a card already. Once it is set aside, that card stays as it is."""
     sources, rows = lunch()
     sources[5].update({'v3_owner_deleted': True} if set_aside else {})
     owner(*sources, *rows)
-    strict.rows['users', UID, 'deleted_conversations', 'r5'] = {'client_session_id': 's'}
+    marked = set_aside is not None
+    if marked:
+        strict.rows['users', UID, 'deleted_conversations', 'r5'] = {'client_session_id': 's'}
     before = conversations(strict)
     outcome, report = await rederive()
     after = conversations(strict)
     assert outcome == 'committed' and after['c0']['v3_rederive_live_run'] == RUN
-    assert report.get('protected_source_blocked', 0) == set_aside
-    assert (after['c5'] == before['c5']) == set_aside
-    assert after['c0']['v3_recording_ids'] == [f'r{i}' for i in range(5 if set_aside else 6)]
+    assert report.get('protected_source_blocked', 0) == marked
+    assert (after['c5'] == before['c5']) == marked
+    assert after['c0']['v3_recording_ids'] == [f'r{i}' for i in range(5 if marked else 6)]
 
 
 @pytest.mark.asyncio

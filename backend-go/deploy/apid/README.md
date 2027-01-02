@@ -178,7 +178,7 @@ marks update-policy. A route graduates in the PR that deletes its handler, after
 - There is no inverse to Python. `wave_plan.py plan` and `canary.py plan` refuse
   `--to-weight` below 100 for a graduated route and for a wave that holds one. Roll back apid
   (the previous image), or revert the deletion and deploy `backend` before moving the map.
-- A wave is one URL-map rule, so waves 2A, 2B, 2C and 2E also lose the planner inverse for
+- A wave is one URL-map rule, so waves 2A, 2B, 2C, 2D and 2E also lose the planner inverse for
   their other routes until the graduated ones have a rule of their own. A `gate` `ROLLBACK`
   on those waves cannot be planned.
 - `wave_plan.py restore` (back to the pre-conversion map) refuses a saved map that would send
@@ -187,6 +187,34 @@ marks update-policy. A route graduates in the PR that deletes its handler, after
   change is made there and in Go.
 - The dev project's own Python backend and local Python return 404 or 405 for these routes.
   The public api.omiapi.com host forwards to the production load balancer.
+- Wave 2B `GET /v1/candidates/control` and `GET /v1/static-map` graduated on `2026-12-30`
+  (`SCA-10339` comment `01a2c867-16db-7574-a254-da002e67e9b9`): `6/6` ready `apid` pods serving
+  `1d988d65ba64` (`sha256:3368fcd9030b1df7a64cd9c35921ddef382a77c3e044364125e06df0257a47ed`,
+  including `#31632`) ran cleanly at 100% for over 4 hours (`2026-12-30T15:00Z`–`19:22Z`,
+  exceeding the 2 h Tier-1 window) with zero `5xx` responses (`p99 = 100 ms` on
+  `/v1/candidates/control`, `p99 = 900 ms` on `/v1/static-map`, well within Wave 2B's
+  `20000 ms` SLO) and zero matching `GET` requests on Cloud Run `backend`.
+- On 2026-12-31 (SCA-10339), four more GETs graduated. The live URL map sent them
+  directly to apid at priorities 110 and 190. Its last recorded change was 2026-12-26.
+  All six ready pods reported `sha256:901d1c5dfefcc605aeaf5fb85742fd8c21d1b9cbfb2155f55cb5ae4ccfd67414`
+  at 06:29 UTC. Cloud Run `backend` logged no matching GETs from 02:00 to 06:25 UTC.
+  For the 72 hours ending at 06:25 UTC, apid had no observed 5xx on these routes.
+  Wave 2B p99 was 49.75 ms for `/v1/goals/canonical/list` and 472.5 ms for
+  `/v1/daily-summaries/{summary_id}/shared` (20,000 ms cap). Wave 2E p99 was
+  92.5 ms for `/v1/goals/{goal_id}` and 49.65 ms for `/v2/chat-sessions/{session_id}`
+  (1,000 ms cap). Only the shared recap had a sample in the final four hours (p99 99.5 ms).
+- Wave 2D `POST /v1/action-items/restore-legacy-conversation-items` graduated on
+  `2026-12-31` (SCA-10339). The Go handler validates the query and returns the same inert
+  receipt. From `2026-12-28T05:45Z` to `2026-12-31T06:45Z`, apid recorded zero `5xx`
+  responses and p95/p99 of 5 ms (1,000 ms cap). Cloud Run recorded no matching requests
+  on `backend` or `desktop-backend`. At readback the rule sent 100% to apid, with 6/6
+  ready on `63253c49980f` (`sha256:901d1c5dfefcc605aeaf5fb85742fd8c21d1b9cbfb2155f55cb5ae4ccfd67414`).
+  The previous image (`1eff1700b5f5`) passed the live map's rollback guard.
+- Wave 2B `GET /v1/action-items/shared/{token}` (SCA-10339): the production URL map sent
+  the preview directly to apid. In the 72 hours ending `2026-12-31T07:00Z`, apid recorded
+  no `5xx` responses and p95/p99 were 160/232 ms (p99 limit 20000 ms). Cloud Logging
+  showed no matching Cloud Run `backend` GETs from `2026-12-28T06:00Z` through that cutoff.
+  Python still creates and accepts shares. The separate desktop deprecation handler returns 410.
 
 ## Domain-unit waves
 
@@ -417,7 +445,7 @@ Each wave lists its whole cumulative `canary.allowlist`, and has its own URL-map
 | user-migration | `user-migration` | 1 | route rules only, [POST over backend-sync](#user-migration) |
 | sync-upload | `synchttp-upload` | 1 | route rules only, [POST over backend-sync](#sync-upload), weight zero |
 | mcp-hosted | `mcp-hosted` | 7 | GET chat/wait without explicit wait_seconds, GET/HEAD/DELETE on /v1/mcp and /v1/mcp/sse over backend-integration, weight zero |
-| held-manifest | `synchttp-held-manifest` | 1 | [Exact GET only](#held-replay-manifest), weight zero |
+| held-manifest | `synchttp-held-manifest` | 1 | [Exact GET only](#held-replay-manifest), graduated |
 | mcp-read-post | no new unit | 2 | Exact POST on /v1/mcp and /v1/mcp/sse, weight zero |
 | developer-cards | `developer-cards` | 1 | GET /v1/dev/user/conversations, card pages only, blocked at zero pending read budget |
 
@@ -703,16 +731,26 @@ marker, a get.
 
 ### Held replay manifest
 
-The cumulative release includes the `held-manifest` wave at weight zero.
-Only GET on the exact `/v2/sync-local-files/held-audio` path is eligible. The status
-poll regex matches a different set of handles. Return this wave to zero independently
-to restore Python. WAV downloads, commit, preflight and all other methods stay there.
+The exact `GET /v2/sync-local-files/held-audio` graduated on 2027-01-01 (SCA-10339).
+At 21:03 UTC, rule 230 sent 100% to apid with 6/6 pods ready. The preceding 24 hours
+had zero Go 5xx responses and p95/p99 of 90/170 ms. Cloud Run recorded no matching
+GETs for over 27 hours. Roll back to the previous apid image. WAV downloads, commit,
+preflight and other methods remain on Python.
 
 Check the prod batch namespace and index, shared Redis UID counter and boost, deletion
-marker cache, CORS and activity coverage before shifting traffic. The read-only snapshot
+marker cache, CORS and activity coverage when changing the manifest. The read-only snapshot
 projects N matching jobs and checks the deletion marker once for nonempty pages,
 versus Python's N query hits and N job rereads. Both incur the same empty-query minimum
 and share admission. The manifest writes no documents and never opens audio objects.
+
+A job's optional `local_replay_refused_at` is Unix seconds. Skip the job for 24 hours
+after that time, tolerating one minute of clock skew. Continue from the last owned
+job read, including a skipped tail. Released phones stop on empty pages, so a full
+deferred page can trigger up to seven further page reads per request. At the limit
+return the cursor and increment `omi_held_replay_scan_limit_total`. Each nonempty
+page costs at most 101 reads. `omi_held_replay_deferred_units_total` counts repeated
+observations and `omi_held_replay_deferred_oldest_age_seconds` reports the oldest
+skipped capture in the latest request. Roll out the reader before the writer.
 
 ### Developer conversation cards
 
@@ -1173,3 +1211,61 @@ Only POST on `/v1/users/migration/batch-requests` splits between backend-sync an
 The original backend-sync rule remains below it for other methods and rollback. Observe
 against backend-sync at 10%, advance to 100% only after the gate passes, and plan to zero
 to remove just the POST rule.
+
+### Offline Go-default candidate (SCA-10339, R-20261230-02)
+
+Use the exact serving revisions. From the repo root, with a private scratch directory
+in `$D`, a fingerprinted Python-default URL map in `$D/saved.json`, and sanitized
+load balancer shapes in `$D/shapes.jsonl`. Active Go rules must already be method-scoped
+routeRules. A carried methodless Go path rule also takes OPTIONS, so re-plan those waves
+separately and take a fresh snapshot before attempting the inversion.
+
+```sh
+OMI_ROLE=all backend/.venv/bin/python backend-go/tools/routeburndown/python_routes.py > "$D/python.json"
+(cd backend-go && go run ./cmd/apid --dump-routes --mode=all) > "$D/go.json"
+cd backend-go/deploy/apid
+python3 wave_plan.py convert "$D/saved.json" --default-backend apid \
+  --apid "$D/go.json" --python "$D/python.json" > "$D/candidate.json"
+python3 wave_plan.py diff "$D/saved.json" "$D/candidate.json" --replay "$D/shapes.jsonl" \
+  --apid "$D/go.json" --python "$D/python.json"
+python3 graduate.py next --map "$D/saved.json" --apid "$D/go.json" --python "$D/python.json"
+```
+
+Each JSON line represents one distinct shape, e.g.
+`{"method":"GET","path":"/v1/conversations","query":"limit=1","headers":[["x-example","test"]]}`.
+Preserve routing-relevant query encoding, repeated fields and header presence. Use synthetic
+identifiers and no credentials. The replay compares weighted targets for the union of both dumps,
+rule boundaries, predicates and supplied shapes. Only an unknown path moving from the Python
+default to Go is exempt. Existing rules (including sync, integration, listen and Go slices)
+win first. One OPTIONS fallback protects preflights. Only dynamic siblings share a literal
+resource prefix, so unknown descendants of that prefix can still reach Python. Dark Go routes
+and other methods on known paths retain their old Python fallback. The generator refuses
+more than 90 templates, 900 rules or 900 predicates.
+
+This is an offline candidate only. Zero moves on samples cannot establish 24-hour coverage
+or HTTP 404 behavior. Release must verify complete 24-hour coverage, validate the map with
+Google, and retain the saved map for fingerprint-checked `restore`. Check the rendered release against the same inventories:
+
+```sh
+python3 wave_plan.py guard "$D/candidate.json" "$D/apid.yaml" --apid "$D/go.json" --python "$D/python.json"
+```
+
+For an apid default the guard regenerates the Python exceptions and checks routed units
+against the rendered allowlist. Missing dumps fail closed. Install and rollback dump routes from
+the candidate image and the admitted Python source. Do not apply this candidate or bypass the guard.
+Python backfills remain open.
+
+`graduate.py list` shows every route. The weight is the highest observed slice, including
+wave query predicates. It does not prove whole-route graduation. Supply `--revision SHA`
+and `--evidence FILE` for traffic ranking and qualification. The private JSON input is
+`{"revision":"SHA","routes":{"GET /v3/memories":{"oracleGreen":true,"goRequests":10,"pythonRequests":0,"qualifiedAt":null}}}`.
+Use the merged oracle result for that revision. Registration in `parity/port_goldens/units.json`
+alone proves nothing. A UTC `qualifiedAt` attests **all** R-20261222-01 item 2 conditions,
+including the declared sample, time, safety and rollback checks. Null means checked and
+not yet qualified. Omission means unknown. At 24 hours after qualification, cleanup takes
+precedence over any new port. Set `cleanupVerified` only with evidence that both the switch
+and Python fallback are gone. The tool recommends work and grants no ramp or deletion authority.
+
+`test_prod_env.py` runs in the shared local and CI check manifest. It compares Helm output
+against the composed production overlay for backend, sync and integration, including Secret
+Manager references and versions. Live-only values still need serving-revision checks.

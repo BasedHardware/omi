@@ -256,6 +256,7 @@ def delete_row(world, monkeypatch):  # noqa: F811
     monkeypatch.setattr(
         merge_conversations.conversations_v3_backfill_runs, 'purge_conversation_priors', lambda *a: None
     )
+    monkeypatch.setattr(merge_conversations, 'record_destination', lambda *a, **kw: None)
     monkeypatch.setattr(
         merge_conversations.conversations_db, 'delete_conversation', lambda uid, cid, **kwargs: deleted.append(cid)
     )

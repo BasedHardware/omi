@@ -23,6 +23,8 @@ import 'package:omi/services/wals/wal_interfaces.dart';
 import 'package:omi/utils/platform/platform_manager.dart';
 import 'package:omi/utils/wal_file_manager.dart';
 
+import 'invariants.dart';
+
 class _Env implements EnvFields {
   @override
   String get apiBaseUrl => 'http://127.0.0.1:1/';
@@ -78,6 +80,12 @@ class RealServer {
   final File _clock;
   final HttpClient _client = HttpClient();
 
+  /// What the server has said about the audio it was sent.
+  var audit = CustodyAudit();
+
+  /// The last answer to each uploaded file, by name.
+  final answered = <String, String>{};
+
   /// Moves every process at once. Must not truncate: the processes have the file mapped.
   void advance(Duration by) {
     final before = ByteData.sublistView(_clock.readAsBytesSync()).getInt64(0, Endian.little);
@@ -103,8 +111,17 @@ class RealServer {
     return (jsonDecode(body) as Map)['result'];
   }
 
-  Future<List<Seen>> log() async =>
-      [for (final row in await control('log') as List) Seen((row as Map).cast<String, dynamic>())];
+  Future<List<Seen>> log() async {
+    final rows = [for (final row in await control('log') as List) (row as Map).cast<String, dynamic>()];
+    rows.forEach(audit.heard);
+    final seen = rows.map(Seen.new).toList();
+    for (final upload in seen.where((s) => s.isUpload)) {
+      for (final file in upload.files) {
+        answered[file] = '${upload.status} ${upload.code}';
+      }
+    }
+    return seen;
+  }
 
   /// Every upload is answered in front of the app. [answer] null removes it.
   Future<void> edge(Map<String, Object?>? answer) => control('edge', answer ?? const {});
@@ -120,6 +137,7 @@ class Phone {
   final RealServer server;
   final Directory dir;
   final String uid;
+  final _files = <String, File>{};
   late LocalWalSyncImpl sync;
   late RecordingWaitDeferrals waits;
   int _seq = 0;
@@ -255,6 +273,8 @@ class Phone {
       out.add(Uint8List.sublistView(pcm, at, at + 3200));
     }
     await File('${dir.path}/${wal.filePath}').writeAsBytes(out.takeBytes(), flush: true);
+    _files[wal.filePath!] = File('${dir.path}/${wal.filePath}');
+    server.audit.look(_files.values);
     await sync.addExternalWal(wal, admittedGeneration: sync.sessionGeneration);
     return wal;
   }
@@ -264,6 +284,7 @@ class Phone {
     await server.log();
     _requests = 0;
     _limit = maxRequests;
+    server.audit.look(_files.values);
     await sync.reconcileUploadedWals();
     await sync.syncAll();
     _limit = null;
@@ -277,6 +298,25 @@ class Phone {
   bool parked(Wal wal) => waits.isParked(RecordingWaitDeferrals.key(filePath: wal.filePath));
 
   bool hasAudio(Wal wal) => File('${dir.path}/${wal.filePath}').existsSync();
+
+  /// The phone lost this file outside the app.
+  void loseFile(Wal wal) {
+    final file = _files.remove(wal.filePath)!..deleteSync();
+    server.audit.forget(file);
+  }
+
+  /// Why [wal] neither arrived nor asks the person for anything, or null.
+  String? stuck(Wal wal) {
+    final w = row(wal);
+    final why = stuckReason(w, parked: parked(wal), kept: sync.keptForAllowanceWals.contains(w));
+    return why == null ? null : '$why last=${server.answered[wal.filePath!.split('/').last]}';
+  }
+
+  /// Audio the app deleted without proof. Reads the last answers first.
+  Future<List<String>> lostAudio() async {
+    await server.log();
+    return server.audit.deletedWithoutProof();
+  }
 
   static Uint8List _fixture() {
     final wav = File('../backend/scripts/fixtures/parakeet_route_synthetic.wav').readAsBytesSync();

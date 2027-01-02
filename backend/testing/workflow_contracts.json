@@ -971,6 +971,7 @@
         ".github/workflows/grafana_sca6845_alert_recovery.yml",
         "backend/scripts/provision_sca6845_alerts.py",
         "backend/scripts/provision_grafana_dashboards.py",
+        "backend/scripts/cleanup_grafana_dashboards.py",
         "backend/scripts/provision_monitoring_alerts.py",
         "backend/scripts/restore_soniox_alert.py",
         "backend/scripts/provision_page_alarms.py",
@@ -986,6 +987,7 @@
       ],
       "tests": [
         "tests/unit/test_provision_grafana_dashboards.py",
+        "tests/unit/test_cleanup_grafana_dashboards.py",
         "tests/unit/test_provision_monitoring_alerts.py",
         "tests/unit/test_restore_soniox_alert.py",
         "tests/unit/test_provision_page_alarms.py",
@@ -1326,6 +1328,20 @@
       ]
     },
     {
+      "id": "ci_firestore_collection_budget_readers",
+      "risk": "high",
+      "sources": [
+        ".github/firestore-collection-budgets.json"
+      ],
+      "tests": [
+        "tests/unit/test_recording_purge_control.py"
+      ],
+      "checks": [],
+      "invariants": [
+        "a Firestore collection budget edit selects every backend unit test that reads the budgets in both PR and merge-group selection"
+      ]
+    },
+    {
       "id": "ci_file_readers_deploy_backend_stack",
       "risk": "high",
       "sources": [
@@ -1489,7 +1505,8 @@
         "tests/unit/test_auto_dev_backend_scope.py",
         "tests/unit/test_listen_pusher_stack_ci_wiring.py",
         "tests/unit/test_record_token_lease_ci.py",
-        "tests/unit/test_replay_harness.py"
+        "tests/unit/test_replay_harness.py",
+        "tests/unit/test_select_emulator_proofs.py"
       ],
       "checks": [],
       "invariants": [

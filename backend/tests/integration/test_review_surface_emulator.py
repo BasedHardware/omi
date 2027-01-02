@@ -632,7 +632,9 @@ def test_speaker_answer_delegates_existing_teaching(harness, monkeypatch):
         'structured': {'title': 'Meeting'},
         'transcript_segments': [{'id': 's', 'text': 'A useful quote', 'speaker_id': 0, 'start': 1}],
     }
-    monkeypatch.setattr(review.conversations, 'get_conversation', lambda *a: conversation)
+    monkeypatch.setattr(
+        review.conversations, 'get_conversation', lambda *a, include_transcript_decode_status=False: conversation
+    )
     teaching = Mock()
     monkeypatch.setattr(review.speakers, 'apply_answer', teaching)
     item = review._speaker_item(uid, prompt)

@@ -8,6 +8,7 @@ last learned on an event loop, which never reads the store inline.
 import asyncio
 import re
 import threading
+from datetime import datetime, timezone
 from pathlib import Path
 
 import pytest
@@ -52,7 +53,8 @@ def test_every_name_is_its_own_flag_key_and_is_registered_as_a_rollout():
     for key in keys:
         row = next((line for line in registry.splitlines() if re.search(rf'"key":\s*"{key}"', line)), None)
         assert row is not None, key
-        assert '"kind":"posthog"' in row.replace(' ', '') and '"lifecycle":"rollout"' in row.replace(' ', ''), key
+        assert '"kind":"posthog"' in row.replace(' ', ''), key
+        assert re.search(r'"lifecycle":"(rollout|experiment)"', row.replace(' ', '')), key
         assert '"backend"' in row, key
 
 
@@ -64,6 +66,41 @@ def test_off_without_a_resolver_an_account_or_a_rule(monkeypatch):
     assert experiments.enabled('commit_wake', 'u') is True
     with pytest.raises(KeyError):
         experiments.enabled('no_such_experiment', 'u')
+
+
+def test_an_expired_experiment_reads_off_though_its_rule_is_still_on(monkeypatch):
+    class Clock(datetime):
+        at = datetime(2027, 1, 12, 23, 59, 59, tzinfo=timezone.utc)
+
+        @classmethod
+        def now(cls, tz=None):
+            return cls.at
+
+    monkeypatch.setattr(experiments, 'datetime', Clock)
+    monkeypatch.setattr(experiments, 'EXPERIMENT_EXPIRES', {'commit_wake': '2027-01-13'})
+    experiments.configure_resolver(
+        lambda name, uid: True,
+        everyone=lambda name: True,
+        rule_active=lambda name: True,
+        everyone_payload=lambda name: '{}',
+    )
+
+    def reads(name):
+        return (
+            experiments.enabled(name, 'u'),
+            experiments.enabled_for_everyone(name),
+            experiments.running(name),
+            experiments.payload_for_everyone(name),
+        )
+
+    assert reads('commit_wake') == (True, True, True, '{}')
+    Clock.at = datetime(2027, 1, 13, tzinfo=timezone.utc)
+    assert reads('commit_wake') == (False, False, False, None)
+    assert reads('fast_end_feedback') == (True, True, True, '{}')
+
+
+def test_every_end_date_belongs_to_a_name_this_module_reads():
+    assert set(experiments.EXPERIMENT_EXPIRES) <= set(experiments.EXPERIMENTS)
 
 
 def test_a_rule_admits_its_accounts_only(monkeypatch):

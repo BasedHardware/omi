@@ -186,7 +186,7 @@ void main() {
                 'source_role': 'backend-sync',
                 'record_origin': false,
                 'job_id': 'bp_only_server',
-                'language': 'en',
+                'language': 'de',
               },
             ],
             'next_cursor': null,
@@ -227,8 +227,13 @@ void main() {
       conversations: ConversationApi(baseUrl: 'http://127.0.0.1:1/', send: fakeSend),
     );
 
+    final preparedLanguages = <String>[];
     final out1 = await replay.drain(
       controller: controller,
+      prepareTranscription: (language) async {
+        preparedLanguages.add(language);
+        return true;
+      },
       transcribeWav: (_, __) async => const OnDeviceBatchResult(
         engine: 'synthetic',
         text: 'Hello recovered world',
@@ -240,6 +245,7 @@ void main() {
       transcribeNow: true,
     );
 
+    expect(preparedLanguages, ['en', 'de']);
     expect(out1.error, isNull);
     expect(out1.committedConversations, 2);
     expect(out1.committedUnits, 2);
@@ -285,7 +291,7 @@ void main() {
 
     final outcome = await replay.drain(
       controller: controller,
-      prepareTranscription: () async => fail('Opened a recognizer without replay work'),
+      prepareTranscription: (_) async => fail('Opened a recognizer without replay work'),
       transcribeWav: (_, __) async => fail('Decoded without replay work'),
       publish: (_) => fail('Published without replay work'),
       shouldContinue: () => true,

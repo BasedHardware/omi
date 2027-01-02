@@ -101,9 +101,10 @@ func wantOutcomes(t *testing.T, totals map[string]any, want map[string]any) {
 // Whatever failed first, a rescued piece has one more vendor send. A second failure, a
 // restart or a higher limit never sends it again.
 func TestRecoverySendsOnceMore(t *testing.T) {
-	for first, second := range map[session.Route]session.Route{
-		session.Modulate: session.Soniox, session.Soniox: session.Modulate, session.GPU: session.Modulate,
+	for _, pair := range [][2]session.Route{
+		{session.Modulate, session.Soniox}, {session.Soniox, session.Modulate}, {session.GPU, session.Modulate},
 	} {
+		first, second := pair[0], pair[1]
 		t.Run(string(first), func(t *testing.T) {
 			f := newHandoverFixture(t)
 			f.failAsOldWorker(first)
@@ -403,11 +404,24 @@ func TestRecoveredVendorChunkReachesItsConversation(t *testing.T) {
 
 func TestChunkRecoverySetting(t *testing.T) {
 	settings := preflightFullEnv()
-	for raw, want := range map[string]chunkRecovery{"": {}, "off": {}, "count": {count: true}, "50": {limit: 50}, "5000": {limit: 5000}} {
+	cases := map[string]struct {
+		want chunkRecovery
+		on   bool
+		walk bool
+	}{
+		"":      {want: chunkRecovery{}, on: false, walk: false},
+		"off":   {want: chunkRecovery{}, on: false, walk: false},
+		"retry": {want: chunkRecovery{retry: true}, on: true, walk: false},
+		"count": {want: chunkRecovery{count: true}, on: true, walk: true},
+		"50":    {want: chunkRecovery{limit: 50}, on: true, walk: true},
+		"5000":  {want: chunkRecovery{limit: 5000}, on: true, walk: true},
+	}
+	for raw, tc := range cases {
 		settings["GO_BATCH_CHUNK_RECOVERY"] = raw
 		var cfg sessionConfig
-		if err := cfg.readAll(envLookup(settings)); err != nil || cfg.chunkRecovery != want {
-			t.Fatalf("%q: %+v %v", raw, cfg.chunkRecovery, err)
+		if err := cfg.readAll(envLookup(settings)); err != nil || cfg.chunkRecovery != tc.want ||
+			cfg.chunkRecovery.on() != tc.on || cfg.chunkRecovery.walk() != tc.walk {
+			t.Fatalf("%q: %+v on=%t walk=%t err=%v", raw, cfg.chunkRecovery, cfg.chunkRecovery.on(), cfg.chunkRecovery.walk(), err)
 		}
 	}
 	for _, raw := range []string{"on", "true", "0", "-1", "5001", "50 "} {
@@ -430,6 +444,8 @@ func TestRecoveryMissingCopy(t *testing.T) {
 	f.failAsOldWorker(session.Modulate)
 	f.gpu.store.Copies = oneCopy(session.CopyHeld) // A lock on a copy is no reason to give its audio up.
 	wantOutcomes(t, f.rescue(chunkRecovery{count: true}), map[string]any{"sendable": 1.0})
+	f.gpu.store.Copies = oneCopy(session.CopyBarred)
+	wantOutcomes(t, f.rescue(chunkRecovery{count: true}), map[string]any{"refused": 1.0})
 	f.gpu.store.Copies = oneCopy(session.NoCopy)
 	wantOutcomes(t, f.rescue(chunkRecovery{count: true}), map[string]any{"copy_gone": 1.0})
 	wantOutcomes(t, f.rescue(chunkRecovery{limit: 1}), map[string]any{"copy_gone": 1.0})

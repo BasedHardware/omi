@@ -1,7 +1,7 @@
 import 'dart:async';
 import 'dart:io';
-import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:omi/backend/http/api/conversations.dart';
@@ -34,6 +34,7 @@ import 'package:omi/services/on_device/on_device_tuning.dart';
 import 'package:omi/services/on_device/on_device_usage.dart';
 import 'package:omi/utils/analytics/registry/events.g.dart';
 import 'package:omi/utils/analytics/registry/typed_events.dart';
+import 'package:omi/services/sockets/listen_client_state.dart';
 import 'package:omi/services/wals/local_wal_sync.dart';
 import 'package:omi/services/wals/wal.dart';
 import 'package:omi/utils/audio/audio_transcoder.dart';
@@ -176,6 +177,7 @@ class OnDeviceRunner with WidgetsBindingObserver {
   bool _busy = false;
   Completer<void>? _runDone;
   bool _cancelled = false;
+  SherpaOnDeviceModel? _heldModel;
   bool _stoppedForHeat = false;
   final _published = <String>{};
   int? _publishedGeneration;
@@ -233,14 +235,15 @@ class OnDeviceRunner with WidgetsBindingObserver {
 
   Future<void> run({bool transcribeNow = false, bool forceOverflowScan = false}) async {
     if (!controller.runnerEnabled) return;
-    final backoff = _backoffUntil;
-    if (backoff != null && now().isBefore(backoff)) return;
     // Rechecked every run (cached for ten minutes), here and in the Android background worker.
     if (!await OnDeviceRunnerGate.enabled()) {
       await controller.deactivateForKill();
       return;
     }
     if (controller.phoneFirstActive) await controller.refreshPhoneFirst();
+    // Only after the refresh: a paused upload must not freeze what sync advertises.
+    final backoff = _backoffUntil;
+    if (backoff != null && now().isBefore(backoff)) return;
     if (_busy) {
       await _runDone?.future;
       return;
@@ -255,7 +258,12 @@ class OnDeviceRunner with WidgetsBindingObserver {
         controller.completedRecordingNames.clear();
         _publishedGeneration = generation;
       }
-      await intakeOnDeviceOverflow(sync, force: transcribeNow || forceOverflowScan, now: now);
+      // Native finalization and resume already trigger intake. A locked
+      // timer can still process indexed work without walking Documents.
+      final force = transcribeNow || forceOverflowScan;
+      if (force || defaultTargetPlatform != TargetPlatform.iOS || ListenClientState.instance.value.foreground) {
+        await intakeOnDeviceOverflow(sync, force: force, now: now);
+      }
       if (controller.settings.enabled || PhoneTranscriptionChoice.isPinned(SharedPreferencesUtil())) {
         await sync.reclaimAllowanceHeldForOnDevice(generation: generation);
       }
@@ -263,7 +271,23 @@ class OnDeviceRunner with WidgetsBindingObserver {
       for (final wal in all.where((w) => w.onDeviceConversation != null)) {
         if (generation != sync.sessionGeneration || _cancelled) return;
         if (wal.filePath != null) controller.completedRecordingNames.add(wal.filePath!);
-        final row = ServerConversation.fromJson(wal.onDeviceConversation!);
+        final saved = wal.onDeviceConversation!;
+        final id = saved['id'];
+        if (id is String && _published.contains(id)) {
+          // A later member can change the summary origin. Incomplete legacy
+          // metadata needs the normal parser to infer it from the transcript.
+          final origin = saved['on_device_provenance'];
+          final known = controller.provenanceFor(id);
+          if (known != null &&
+              origin is Map &&
+              origin['engine'] is String &&
+              origin['engine'] == known.engine &&
+              origin['summary'] == known.summary.name &&
+              origin['reason'] == known.reason.name) {
+            continue;
+          }
+        }
+        final row = ServerConversation.fromJson(saved);
         controller.recordProvenance(row.id, OnDeviceProvenance.fromConversation(row)!);
         if (_published.add(row.id)) publish(row);
       }
@@ -306,8 +330,18 @@ class OnDeviceRunner with WidgetsBindingObserver {
       final model = controller.model;
       if (model is SherpaOnDeviceModel) await model.refresh();
       final hasModel = controller.model.status.isInstalled;
-      if (!hasModel && (work.any((w) => w.keptForAllowance) || serverHeldEligible)) _setUpModelForKeptAudio();
-      if (!hasModel) return;
+      if (!hasModel) {
+        if (work.any((w) => w.keptForAllowance) || serverHeldEligible) {
+          final setup = _setUpModelForKeptAudio();
+          // A headless engine is destroyed as soon as this run returns.
+          if (controller.manageNativeCustody) {
+            unawaited(setup);
+          } else {
+            await setup;
+          }
+        }
+        return;
+      }
       final decision = await controller.evaluate(
         pendingAudio: Duration(seconds: pendingSeconds > 0 ? pendingSeconds : 1),
         transcribeNow: transcribeNow,
@@ -348,13 +382,15 @@ class OnDeviceRunner with WidgetsBindingObserver {
           // [_process] already gave the refused recording its own wait.
           groupError = error.runtimeType.toString();
         } on Exception catch (error) {
-          // A group whose own audio cannot be transcribed (no speech, unreadable or missing bytes)
-          // never blocks the rest: it waits 30 min, doubling to a day, with its audio untouched.
+          // A group whose own audio cannot be transcribed (no speech, unreadable or missing bytes,
+          // or a failed native engine call, such as iOS without the offline speech pack) never
+          // blocks the rest: it waits 30 min, doubling to a day, with its audio untouched.
           // Anything else (network, server, cancellation) ends the run as before.
           final quarantinedChunk = error is SherpaDecodeQuarantined && error.scope == SherpaQuarantineScope.chunk;
           if (error is! OnDeviceNoSpeech &&
               error is! FormatException &&
               error is! FileSystemException &&
+              !(error is PlatformException && error.code == 'ON_DEVICE_FAILED') &&
               !quarantinedChunk) {
             rethrow;
           }
@@ -428,10 +464,10 @@ class OnDeviceRunner with WidgetsBindingObserver {
 
   /// Phone-first: kept audio needs a speech engine nobody opted into. Start the same setup the
   /// settings page offers (Wi-Fi only unless the reader changed it); it is a no-op while one runs.
-  void _setUpModelForKeptAudio() {
+  Future<void> _setUpModelForKeptAudio() async {
     final phase = controller.model.status.phase;
     if (phase != OnDeviceModelPhase.notDownloaded && phase != OnDeviceModelPhase.waitingForWifi) return;
-    unawaited(controller.model.download(wifiOnly: controller.settings.wifiOnlyDownload).catchError((_) {}));
+    await controller.model.download(wifiOnly: controller.settings.wifiOnlyDownload).catchError((_) {});
   }
 
   Future<ServerHeldReplayOutcome> _drainServerHeldAudio(
@@ -473,15 +509,34 @@ class OnDeviceRunner with WidgetsBindingObserver {
       return await replay.drain(
         controller: controller,
         prepareTranscription: needsSherpa
-            ? () async {
-                sherpa = await (model as SherpaOnDeviceModel).openEngine(language: defaultLanguage);
-                return sherpa != null;
+            ? (language) async {
+                final code = normalizeAsrLanguage(language, deviceLocale: Platform.localeName);
+                if (sherpa?.supportsLanguage(code) == true) return true;
+                final selected = model as SherpaOnDeviceModel;
+                var source = selected;
+                if (selected.choice?.spec?.languages.contains(code) != true) {
+                  // Bound downloads to one additional pack per run. Other packs
+                  // wait for a future drain, without claiming their recordings.
+                  final replayModel = _heldModel ??= selected.forHeldReplay(code);
+                  if (replayModel == null) return false;
+                  source = replayModel;
+                  if (source.choice == null) {
+                    await source.download(wifiOnly: controller.settings.wifiOnlyDownload);
+                  }
+                  if (source.choice?.spec?.languages.contains(code) != true || !source.status.isInstalled) return false;
+                }
+                await sherpa?.close();
+                sherpa = null;
+                if (!stillActive()) return false;
+                sherpa = await source.openEngine(language: code);
+                return sherpa?.supportsLanguage(code) == true;
               }
             : null,
         transcribeWav: (wav, lang) => transcribeChunk != null
             ? transcribeChunk!(wav, lang)
             : sherpa != null
-                ? sherpa!.transcribe(wav, language: lang, allowLongAudio: true)
+                ? sherpa!.transcribe(wav,
+                    language: normalizeAsrLanguage(lang, deviceLocale: Platform.localeName), allowLongAudio: true)
                 : apple.transcribe(wav, language: lang.isEmpty ? 'en' : lang),
         publish: (conv) {
           if (_published.add(conv.id)) publish(conv);
@@ -495,7 +550,14 @@ class OnDeviceRunner with WidgetsBindingObserver {
         transcribeNow: transcribeNow,
       );
     } finally {
-      await sherpa?.close();
+      final held = _heldModel;
+      _heldModel = null;
+      try {
+        await sherpa?.close();
+        if (held != null && held.status.isInstalled) await held.remove();
+      } finally {
+        held?.dispose();
+      }
     }
   }
 
@@ -518,7 +580,7 @@ class OnDeviceRunner with WidgetsBindingObserver {
         for (final member in group)
           if (_DecodedRecording.restore(member, language) case final transcript?) member: transcript,
     };
-    // Android: one sherpa-onnx recognizer (the model chosen for this language) for the whole group.
+    // Android: one recognizer (the model chosen for this language) for the whole group.
     SherpaBatchEngine? sherpa;
     if (!Platform.isIOS && transcribeChunk == null && saved.length < group.length) {
       final model = controller.model;
@@ -571,7 +633,7 @@ class OnDeviceRunner with WidgetsBindingObserver {
                 segments.add(
                   TranscriptSegment(
                     id: '${segments.length}',
-                    text: group.map((w) => w.text.trim()).join(' '),
+                    text: joinOnDeviceWords(group),
                     speaker: 'SPEAKER_00',
                     isUser: false,
                     personId: null,
@@ -849,11 +911,14 @@ class OnDeviceRunner with WidgetsBindingObserver {
 
   Future<void> cancel() async {
     _cancelled = true;
+    _heldModel?.cancel();
+    if (!controller.manageNativeCustody) controller.model.cancel();
     if (Platform.isIOS) await AppleBatchEngine().cancel();
   }
 
   void dispose() {
     _cancelled = true;
+    _heldModel?.cancel();
     _timer?.cancel();
     controller.runPending = null;
     controller.deleteLocalConversation = null;

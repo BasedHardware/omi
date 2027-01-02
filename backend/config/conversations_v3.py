@@ -139,6 +139,10 @@ def released_audio_purge_paused() -> bool:
     return default_on('CONVERSATIONS_V3_AUDIO_PURGE_PAUSED')
 
 
+def controlled_recording_purge() -> bool:
+    return default_on('CONVERSATIONS_V3_AUDIO_PURGE_CONTROLLED_RESUME')
+
+
 def size_quarantine_enabled() -> bool:
     """A one-seed pass Firestore rejects for size sets the seed and the pending sources its rejected commit
     writes aside, so the rest of the backlog drains."""

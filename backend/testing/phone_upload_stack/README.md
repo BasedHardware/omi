@@ -8,7 +8,9 @@ recording never leaves the phone. `app/test/harness/phone_sync` alone models the
 # The permanent test. Needs flutter, redis-server, cc, Java and backend/.venv.
 backend/testing/phone_upload_stack/run.sh
 
-# Sweep of answers, clock changes, restarts and conversation changes. Prints ROW lines; asserts nothing.
+# Sweep of answers, clock changes, restarts and conversation changes. Prints ROW lines and fails on a broken
+# invariant: a recording still stuck 16 days after the trouble, or audio deleted without a stored receipt.
+# "life" and "go" cases only print a stuck recording, because their trouble may never end.
 PHONE_EXPLORE='503' backend/testing/phone_upload_stack/run.sh \
   --test test/harness/phone_sync/real_server_explore.dart
 
@@ -21,7 +23,10 @@ PHONE_EXPLORE='go ' backend/testing/phone_upload_stack/run.sh --go \
 puts every owner in its percent, so all cases run the way production does. Leave `PHONE_EXPLORE` out for the full sweep.
 `--show-log <pattern>` prints matching lines from each process log.
 
-`PHONE_EXPLORE` keeps cases whose name contains the text. `PHONE_FUZZ_SEED` moves the 200 random sequences.
+`PHONE_EXPLORE` keeps cases whose name contains the text. `PHONE_EXPLORE_SEED` replays one random
+sequence and `PHONE_EXPLORE_COUNT` sets how many run from that seed (200 from seed 1 by default). Each new kind of
+failure prints one `FAIL seed=…` line with the fewest steps that still cause it. `KNOWN` lines are states that
+`knownStuck` in `invariants.dart` lists until they are fixed. Add `--timeout` for a long run.
 The nightly run of the `journeys-hermetic` job (`.github/workflows/mobile-app-checks.yml`) runs the
 permanent cases. A plain `flutter test` skips them.
 

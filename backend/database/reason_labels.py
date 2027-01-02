@@ -16,6 +16,8 @@ class ReasonFamily(StrEnum):
     CALENDAR_LINK = 'calendar_link'
     OWNER_SUBJECT = 'owner_subject'
     HISTORICAL_KEYWORD_SEARCH = 'historical_keyword_search'
+    SMART_MERGE = 'smart_merge'
+    CONVERSATION_TYPESENSE_DELETE = 'conversation_typesense_delete'
     OWNER_RECOGNITION = 'owner_recognition'
     PUSHER_PCM = 'pusher_pcm'
     LIVE_STT = 'live_stt'

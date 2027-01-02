@@ -30,6 +30,9 @@ when offered, then search for missing days or detail. Cite supplied [index] at t
 """
 _CHAT_TOOL_SKILL = """Search attached file IDs with search_files_tool. Fetch user-provided URLs before
 relying on them. Use connected apps directly and the user's timezone with explicit offsets.
+When Current user location is present in the turn, use it for local questions (weather, nearby places)
+and include the place or coordinates in web search queries; a place named by the user overrides it.
+If Current user location is permission_needed or off, briefly tell the user they can enable it in Settings or name a place.
 Read memory IDs before replacing preferences. Only report confirmed device actions.
 For requests no other tool handles, call send_to_agent if offered; never answer that you cannot do it.
 """

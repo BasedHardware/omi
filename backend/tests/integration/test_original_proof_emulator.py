@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 from google.cloud import firestore
 
-from database import archive_links as links, audio_purge, conversation_tombstones as tombstones
+from database import archive_links as links, audio_purge, conversation_tombstones as tombstones, kept_originals
 from database import conversation_batch_purge_jobs as batch
 from database import legal_holds, privacy_check_metrics as metrics, session_audio_purge_jobs as jobs
 from database.privacy_check_metrics import ORIGINAL_DECISIONS
@@ -396,6 +396,9 @@ def test_joined_donor_must_reach_the_recorded_merge(plane, bucket, sent, monkeyp
     elif next_step == 'queued':
         _job(plane, 'a', 'm', status='queued')
     else:
+        card(plane, 'a')
+        kept_originals.leave(bucket, plane.uid, 'a', next_step)
+        plane.client.document(f'users/{plane.uid}/conversations/a').delete()
         _job(plane, 'a', next_step)
     follow.revisit_shared(plane.client, jobs._now())
     assert blob.exists()
@@ -754,7 +757,7 @@ def test_merged_age_requires_a_complete_review(plane, bucket, sent):
     jobs.owe_originals(plane.uid, 'a', 'shared')
     ref = jobs.originals_ref(plane.client, plane.uid, 'a')
     since = jobs._now() - timedelta(days=15)
-    ref.update({'original_merged_into': 'm', 'original_owed_at': since})
+    ref.update({'original_merged_into': 'm', 'original_claimants': [], 'original_owed_at': since})
     _pass(sent)
     assert metrics.ORIGINALS_OWED.labels('merged')._value.get() == 0
     follow.revisit_shared(plane.client, jobs._now())

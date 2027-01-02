@@ -239,6 +239,7 @@ func TestPaidReleaseCoversAHoldThatWasSentAgain(t *testing.T) {
 	f.mustSend(0, clipAt(handoverKeyStart))
 	f.expireHolds()
 	f.mustSend(0, clipAt(handoverKeyStart))
+	f.gpu.store.Plans.Docs = f.db.Store
 	now := time.Now().UTC()
 	f.tenant(func(a queue.Admitting) error {
 		out, err := f.gpu.store.ProcessHeld(t.Context(), a, "upgrade", sessionstore.AudioPlan{Plan: "unlimited", PaidUntil: now.Add(time.Hour).Unix(), Now: now})

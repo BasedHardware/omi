@@ -38,6 +38,9 @@ func TestStaticMapRendersOnceCachesTheResultAndReleasesTheLock(t *testing.T) {
 	if first.status != 200 || first.body != "png:rendered" || second.body != "png:rendered" {
 		t.Fatalf("first = %d %q, second = %d %q", first.status, first.body, second.status, second.body)
 	}
+	if second.status != 200 || first.header["Content-Type"] != "image/png" || second.header["Content-Type"] != "image/png" {
+		t.Fatalf("fresh and cached PNG responses: %v, %d %v", first.header, second.status, second.header)
+	}
 	if first.reason != ReasonMapRendered || second.reason != ReasonMapCacheHit {
 		t.Fatalf("render and repeat reasons = %s, %s", first.reason, second.reason)
 	}

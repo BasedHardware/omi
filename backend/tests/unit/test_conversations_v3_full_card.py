@@ -122,6 +122,7 @@ class World:
             )
 
         patch(StrictFirestoreCollection, 'where', where)
+        patch(service.recording_intervals, 'evidence', lambda *a, **kw: {})
         patch(service, 'run_blocking', blocking)
         patch(service, 'drain_processing', nothing)
         patch(service, 'enqueue', lambda uid, **kwargs: self.wakes.append(kwargs))

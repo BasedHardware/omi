@@ -81,6 +81,7 @@ class DeviceWaitingRoom extends StatelessWidget {
             label: l10n.waitingRoomArrived,
             expand: true,
             maxLines: null,
+            haptic: OmiHaptic.medium,
             onPressed: onHaveOmi,
           ),
           const SizedBox(height: OmiSpacing.xxs),
@@ -94,9 +95,10 @@ class DeviceWaitingRoom extends StatelessWidget {
         ] else ...[
           OmiButton(
             key: const Key('waiting_room_get_omi'),
-            label: l10n.getOmiDevice,
+            label: l10n.setupGetOmiDevice,
             expand: true,
             maxLines: null,
+            haptic: OmiHaptic.medium,
             onPressed: onGetOmi,
           ),
           const SizedBox(height: 10),
@@ -105,10 +107,8 @@ class DeviceWaitingRoom extends StatelessWidget {
             label: l10n.onboardingOmiOrdered,
             expand: true,
             maxLines: null,
-            onPressed: () {
-              OmiHaptics.selection();
-              onOrderedChanged(true);
-            },
+            haptic: OmiHaptic.rigid,
+            onPressed: () => onOrderedChanged(true),
           ),
           const SizedBox(height: OmiSpacing.xxs),
           OmiButton.tertiary(

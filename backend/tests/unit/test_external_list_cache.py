@@ -8,6 +8,7 @@ from types import SimpleNamespace
 import pytest
 from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.testclient import TestClient
+from database.conversation_markers import ConversationMarkersUnavailable
 from routers import metrics
 from utils import external_list_reads as cache
 from utils.metrics import metrics_response
@@ -407,8 +408,8 @@ def test_conversation_list_503_is_counted_once_with_bounded_reason(path, reason)
                     raise cache.MarkerReadUnavailable() from exc
             if reason == 'marker_read':
                 raise cache.MarkerReadUnavailable()
-            raise cache.ConversationMarkersUnavailable()
-        except cache.ConversationMarkersUnavailable as exc:
+            raise ConversationMarkersUnavailable()
+        except ConversationMarkersUnavailable as exc:
             raise HTTPException(503) from exc
 
     failures = CONVERSATION_LIST_503.labels(route=path, reason=reason)

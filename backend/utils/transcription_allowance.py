@@ -5,6 +5,7 @@ from typing import Any, Dict, Optional
 
 # Unlimited managed answer during the one 7-day window after an account's first pendant pairing.
 FIRST_PAIRING_WINDOW_REASON = 'first_pairing_window'
+PAID_RENEWAL_GRACE_REASON = 'paid_renewal_grace'
 
 
 @dataclass(frozen=True)

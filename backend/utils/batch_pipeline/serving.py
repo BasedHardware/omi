@@ -45,7 +45,8 @@ from utils.batch_pipeline.artifact_policy import artifacts_for
 from utils.batch_pipeline.live import drain_recordings
 from utils.batch_pipeline.projection import HELD_PARTIAL_PAGE, Projector, Walk, error_type
 from utils.batch_pipeline.projection_outbox import ProjectionOutbox
-from utils.executors import db_executor, run_blocking, start_background_task, sync_executor
+from utils.async_tasks import wait_for_event
+from utils.executors import batch_serving_executor, db_executor, run_blocking, start_background_task
 from utils.batch_pipeline.contracts import PoolCapacity, WorkResult
 from config.batch_pipeline_leader import UPLOAD_COALESCING_SCAN, UPLOAD_COALESCING_SCAN_TTL
 from utils.batch_pipeline.leader import (
@@ -55,6 +56,7 @@ from utils.batch_pipeline.leader import (
     SERVING_LEGACY_METRICS,
     SERVING_MAINTENANCE,
     SERVING_SWEEP,
+    STAGING_REAP,
     LeaderLease,
 )
 from utils.batch_pipeline.held_dead_letter import HeldDeadLetter, ProjectionHeldDeadLetter
@@ -227,9 +229,9 @@ class Serving:
         drain and, while it is held, returns ``claim_busy`` without draining.
         """
         if claim_first:
-            walk = await run_blocking(sync_executor, self._walk_settled, owner_id, origin, started, True)
+            walk = await run_blocking(batch_serving_executor(), self._walk_settled, owner_id, origin, started, True)
         else:
-            walk = await run_blocking(sync_executor, self._walk_settled, owner_id, origin, started)
+            walk = await run_blocking(batch_serving_executor(), self._walk_settled, owner_id, origin, started)
         if self.projector:
             if walk.followups:
                 await self.projector.start_followups(walk.followups, discover=False)
@@ -251,7 +253,7 @@ class Serving:
     ):
         owner_only = owner_only and recovery_owner_only_enabled()
         priority = await run_blocking(
-            sync_executor,
+            batch_serving_executor(),
             self.reconcile,
             recover_quarantine=recover_quarantine,
             periodic=periodic,
@@ -385,7 +387,7 @@ class Serving:
     async def tick_followup_recent(self) -> None:
         """Advance the leader's recent-commits follow-up read on its own lightweight cadence.
 
-        General maintenance (``reconcile``) can occupy ``sync_executor`` for minutes, which both
+        General maintenance (``reconcile``) can occupy its pool for minutes, which both
         outlives ``LEAD_FRESH_SECONDS`` and slows the 15-minute recent-commits lap below its
         target cadence. This tick runs on the event loop, borrows only ``db_executor`` for page
         reads, and does nothing while ``batch_followup_recent_read`` is off.
@@ -554,18 +556,18 @@ class Serving:
         recovery = self.recovery
         if recovery is None or not recovery_fresh_window_seconds():
             return None
-        if not await run_blocking(sync_executor, self._leads, True):
+        if not await run_blocking(batch_serving_executor(), self._leads, True):
             return None
         if not recovery.begin_window_pass():
             return {}  # The previous window pass of this instance is still dispatching.
         try:
-            candidates = await run_blocking(sync_executor, recovery.plan_windows)
+            candidates = await run_blocking(batch_serving_executor(), recovery.plan_windows)
             gate = asyncio.Semaphore(RECOVERY_WINDOW_DISPATCH_WORKERS)
 
             async def hand_over(candidate):
                 # Orchestrated here so no worker thread waits on another (executor rules).
                 async with gate:
-                    return await run_blocking(sync_executor, recovery.dispatch_candidate, candidate)
+                    return await run_blocking(batch_serving_executor(), recovery.dispatch_candidate, candidate)
 
             return recovery.tally(await asyncio.gather(*(hand_over(candidate) for candidate in candidates)))
         finally:
@@ -860,7 +862,7 @@ async def _supervise_backlog_heartbeat(stop):
 
 
 async def _supervise_fresh_guard(stop):
-    # General maintenance (and its sync executor) may be occupied for minutes.
+    # General maintenance (and its worker pool) may be occupied for minutes.
     # Keep the same lease as the serving loop, but borrow a DB thread only for
     # this bounded count pair. FreshGuard coalesces overlaps and enforces 60s spacing.
     while not stop.is_set():
@@ -878,7 +880,7 @@ async def _supervise_fresh_guard(stop):
 
 
 async def _supervise_followup_recent(stop):
-    # General maintenance (and its sync executor) may be occupied for minutes,
+    # General maintenance (and its worker pool) may be occupied for minutes,
     # starving both LEAD_FRESH_SECONDS (60 s) and the 15-minute recent-commits lap.
     # Drive the bounded recent-commits read on its own cadence via db_executor.
     while not stop.is_set():
@@ -904,8 +906,8 @@ async def _supervise_allowance_holds(stop):
     while not stop.is_set():
         started = time.monotonic()
         try:
-            service = await run_blocking(sync_executor, serving_for_stage, current_stage())
-            await run_blocking(sync_executor, service.tick_allowance_holds)
+            service = await run_blocking(batch_serving_executor(), serving_for_stage, current_stage())
+            await run_blocking(batch_serving_executor(), service.tick_allowance_holds)
         except Exception as error:
             logging.getLogger(__name__).warning(
                 'event=batch_allowance_hold outcome=retry exception_type=%s', type(error).__name__
@@ -918,6 +920,26 @@ async def _supervise_allowance_holds(stop):
                 pass
 
 
+async def _supervise_staging_reap(stop):
+    # Serving-on maintenance already runs this pass. Keep it alive without
+    # projection, admission or the artifact cleanup pace in residual mode.
+    leader = None
+    while not stop.is_set():
+        try:
+            service = await run_blocking(batch_serving_executor(), serving_for_stage, current_stage())
+            if leader is None:
+                leader = LeaderLease(service.store, STAGING_REAP, ttl_seconds=60)
+            reap = service.reap_staging
+            if reap is not None and await run_blocking(db_executor, leader.acquire):
+                with batch_privacy_attempt():
+                    await run_blocking(batch_serving_executor(), reap, service.store, datetime.now(timezone.utc))
+        except Exception as error:
+            logging.getLogger(__name__).error(
+                'event=batch_staging_reap outcome=retry exception_type=%s', type(error).__name__
+            )
+        await wait_for_event(stop, 20)
+
+
 async def _supervise_artifact_cleanup(stop):
     # SCA-8001: a cleanup pass every CLEANUP_TICK_SECONDS. Inside maintenance alone it ran once per 200-460 s
     # cycle with a budget of one tick, so it delivered about 2 rows/s whatever batch_cleanup_pace said. Each
@@ -926,9 +948,9 @@ async def _supervise_artifact_cleanup(stop):
     while not stop.is_set():
         started = time.monotonic()
         try:
-            service = await run_blocking(sync_executor, serving_for_stage, current_stage())
+            service = await run_blocking(batch_serving_executor(), serving_for_stage, current_stage())
             with batch_privacy_attempt():
-                await run_blocking(sync_executor, service.clean_artifacts)
+                await run_blocking(batch_serving_executor(), service.clean_artifacts)
         except Exception as error:
             logging.getLogger(__name__).error(
                 'event=batch_cleanup action=loop outcome=retry exception_type=%s', type(error).__name__
@@ -967,9 +989,9 @@ async def _supervise_archive_followup(stop):
             try:
                 if archive_followup.links.enabled():
                     if leader is None:
-                        service = await run_blocking(sync_executor, serving_for_stage, current_stage())
+                        service = await run_blocking(batch_serving_executor(), serving_for_stage, current_stage())
                         leader = LeaderLease(service.store, ARCHIVE_FOLLOWUP, ttl_seconds=30)
-                    if leader.seconds_left() > 10 or await run_blocking(sync_executor, leader.acquire):
+                    if leader.seconds_left() > 10 or await run_blocking(batch_serving_executor(), leader.acquire):
                         if await archive_followup.sweep(leader):
                             delay = 0.1
                     else:
@@ -1006,7 +1028,7 @@ def start_serving_from_env():
     async def supervise():
         while not stop.is_set():
             try:
-                service = await run_blocking(sync_executor, serving_for_stage, current_stage())
+                service = await run_blocking(batch_serving_executor(), serving_for_stage, current_stage())
                 recover_inline = recovery_dispatch_interval_seconds() == 0 or inline_quarantine_sweep_enabled()
                 # Publishes the custody rows this pass already read, by lane; reads nothing itself.
                 await observe_stock_pass(
@@ -1024,7 +1046,7 @@ def start_serving_from_env():
     async def supervise_projection_outbox():
         while not stop.is_set():
             try:
-                service = await run_blocking(sync_executor, serving_for_stage, current_stage())
+                service = await run_blocking(batch_serving_executor(), serving_for_stage, current_stage())
                 outbox = getattr(service, 'outbox', None)
                 if outbox is not None:
                     await outbox.run(stop)
@@ -1040,7 +1062,7 @@ def start_serving_from_env():
 
     @with_batch_privacy_attempt
     async def drain_tick():
-        service = await run_blocking(sync_executor, serving_for_stage, current_stage())
+        service = await run_blocking(batch_serving_executor(), serving_for_stage, current_stage())
         return await drain_recordings(
             service.store,
             provider_outbox_factory=lambda: outbox_for(OutboxKind.PROVIDER_STT),
@@ -1073,8 +1095,8 @@ def start_serving_from_env():
             interval = recovery_dispatch_interval_seconds()
             if interval > 0:
                 try:
-                    service = await run_blocking(sync_executor, serving_for_stage, current_stage())
-                    await run_blocking(sync_executor, service.dispatch_recovery)
+                    service = await run_blocking(batch_serving_executor(), serving_for_stage, current_stage())
+                    await run_blocking(batch_serving_executor(), service.dispatch_recovery)
                 except Exception as error:
                     logging.getLogger(__name__).error(
                         'event=batch_serving action=recovery_dispatch outcome=retry exception_type=%s',
@@ -1092,7 +1114,7 @@ def start_serving_from_env():
             interval = recovery_dispatch_interval_seconds()
             if interval > 0 and recovery_fresh_window_seconds():
                 try:
-                    service = await run_blocking(sync_executor, serving_for_stage, current_stage())
+                    service = await run_blocking(batch_serving_executor(), serving_for_stage, current_stage())
                     await service.dispatch_fresh_recovery()
                 except Exception as error:
                     logging.getLogger(__name__).error(
@@ -1115,7 +1137,7 @@ def start_serving_from_env():
 
         while not stop.is_set():
             try:
-                service = await run_blocking(sync_executor, serving_for_stage, current_stage())
+                service = await run_blocking(batch_serving_executor(), serving_for_stage, current_stage())
                 if leader is None:
                     leader = LeaderLease(service.store, UPLOAD_COALESCING_SCAN, ttl_seconds=UPLOAD_COALESCING_SCAN_TTL)
                 await drain_uploads(service.store, leader=leader)
@@ -1156,7 +1178,9 @@ def start_serving_from_env():
             set_recurring_sweep(None)
 
     async def serving_off_loops():
-        await asyncio.gather(drain(), _supervise_artifact_cleanup(stop), _supervise_archive_followup(stop))
+        await asyncio.gather(
+            drain(), _supervise_artifact_cleanup(stop), _supervise_archive_followup(stop), _supervise_staging_reap(stop)
+        )
 
     main = run() if serving_enabled else serving_off_loops()
     return stop, start_background_task(main, name='batch_pipeline_serving')

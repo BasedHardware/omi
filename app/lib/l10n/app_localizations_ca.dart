@@ -589,6 +589,35 @@ class AppLocalizationsCa extends AppLocalizations {
       'Això desvin cularà el dispositiu perquè es pugui connectar a un altre telèfon. Haureu d\'anar a Configuració > Bluetooth i oblidar el dispositiu per completar el procés.';
 
   @override
+  String get deviceLastKnownLocation => 'Última ubicació coneguda';
+
+  @override
+  String get deviceApproximateLocation => 'Última ubicació aproximada';
+
+  @override
+  String deviceLastSeenWhen(String when) {
+    return 'Vist per última vegada $when';
+  }
+
+  @override
+  String get deviceLastSeenJustNow => 'Vist per última vegada ara mateix';
+
+  @override
+  String deviceLocationSavedWhen(String when) {
+    return 'Ubicació desada $when, abans que es desconnectés';
+  }
+
+  @override
+  String get openInMaps => 'Obre a Mapes';
+
+  @override
+  String get deviceSaveLastLocation => 'Desa l\'última ubicació';
+
+  @override
+  String get deviceSaveLastLocationDesc =>
+      'Permet l\'accés a la ubicació per veure on es desconnectarà el dispositiu la propera vegada.';
+
+  @override
   String get deviceNotConnected => 'Dispositiu no connectat';
 
   @override
@@ -1707,14 +1736,14 @@ class AppLocalizationsCa extends AppLocalizations {
     String _temp0 = intl.Intl.pluralLogic(
       count,
       locale: localeName,
-      other: 'DISPOSITIUS',
-      one: 'DISPOSITIU',
+      other: 'dispositius',
+      one: 'dispositiu',
     );
-    return '$count $_temp0 TROBATS A PROP';
+    return '$count $_temp0 a prop';
   }
 
   @override
-  String get pairingSuccessful => 'VINCULACIÓ CORRECTA';
+  String get pairingSuccessful => 'Esteu connectats!';
 
   @override
   String errorConnectingAppleWatch(String error) {
@@ -1748,7 +1777,7 @@ class AppLocalizationsCa extends AppLocalizations {
 
   @override
   String get backgroundActivityDesc =>
-      'Perquè l\'Omi continuï capturant amb la pantalla apagada o quan canvies d\'app.';
+      'Omi pot continuar gravant quan teniu la pantalla apagada o feu servir una altra aplicació.';
 
   @override
   String get locationAccess => 'Accés a la ubicació';
@@ -1859,7 +1888,7 @@ class AppLocalizationsCa extends AppLocalizations {
   String get whatsYourName => 'Com et dius?';
 
   @override
-  String get speakTranscribeSummarize => 'Parlar. Transcriure. Resumir.';
+  String get speakTranscribeSummarize => 'Vosaltres parleu. Omi pren les notes.';
 
   @override
   String get signInWithApple => 'Iniciar sessió amb Apple';
@@ -1883,51 +1912,47 @@ class AppLocalizationsCa extends AppLocalizations {
   String get appleWatchSetup => 'Configuració de l\'Apple Watch';
 
   @override
-  String get permissionRequestedExclaim => 'Permís sol·licitat!';
+  String get permissionRequestedExclaim => 'Torneu al vostre Apple Watch';
 
   @override
-  String get microphonePermission => 'Permís del micròfon';
+  String get microphonePermission => 'Deixeu que Omi us escolti';
 
   @override
-  String get permissionGrantedNow =>
-      'Permís atorgat! Ara:\n\nObriu l\'aplicació Omi al vostre rellotge i toqueu \"Continuar\" a continuació';
+  String get permissionGrantedNow => 'Obriu Omi al vostre Apple Watch i després toqueu Continuar aquí.';
 
   @override
   String get needMicrophonePermission =>
-      'Necessitem permís del micròfon.\n\n1. Toqueu \"Atorgar permís\"\n2. Permeteu al vostre iPhone\n3. L\'aplicació del rellotge es tancarà\n4. Torneu a obrir-la i toqueu \"Continuar\"';
+      'Omi necessita accés al micròfon per gravar converses. Toqueu Continuar i després trieu si voleu permetre l\'accés al vostre iPhone. Si Omi es tanca al rellotge, torneu-lo a obrir.';
 
   @override
-  String get grantPermissionButton => 'Atorgar permís';
+  String get grantPermissionButton => 'Continuar';
 
   @override
   String get needHelp => 'Necessiteu ajuda?';
 
   @override
   String get troubleshootingSteps =>
-      'Resolució de problemes:\n\n1. Assegureu-vos que Omi està instal·lat al vostre rellotge\n2. Obriu l\'aplicació Omi al vostre rellotge\n3. Busqueu la finestra emergent de permisos\n4. Toqueu \"Permetre\" quan se us demani\n5. L\'aplicació al vostre rellotge es tancarà - torneu a obrir-la\n6. Torneu i toqueu \"Continuar\" al vostre iPhone';
+      'Instal·leu i obriu Omi al rellotge. Permeteu l\'accés al micròfon si voleu gravar. Si l\'aplicació es tanca, torneu-la a obrir. Després toqueu Continuar al vostre iPhone.';
 
   @override
   String get recordingStartedSuccessfully => 'Enregistrament iniciat correctament!';
 
   @override
   String get permissionNotGrantedYet =>
-      'Permís encara no atorgat. Assegureu-vos que heu permès l\'accés al micròfon i heu tornat a obrir l\'aplicació al vostre rellotge.';
+      'Omi encara necessita accés al micròfon. Comproveu la configuració i torneu a obrir Omi al rellotge.';
 
   @override
-  String errorRequestingPermission(String error) {
-    return 'Error en sol·licitar permís: $error';
-  }
+  String get errorRequestingPermission => 'No hem pogut sol·licitar l\'accés al micròfon. Torneu-ho a provar.';
 
   @override
-  String errorStartingRecording(String error) {
-    return 'Error en iniciar l\'enregistrament: $error';
-  }
+  String get errorStartingRecording =>
+      'No hem pogut comprovar la connexió amb el vostre Apple Watch. Torneu-ho a provar.';
 
   @override
   String get selectPrimaryLanguage => 'Seleccioneu el vostre idioma principal';
 
   @override
-  String get languageBenefits => 'Omi usa aquest idioma per a la transcripció, els resums i els records.';
+  String get languageBenefits => 'Omi anotarà el que dieu i crearà resums i records en aquest idioma.';
 
   @override
   String get whatsYourPrimaryLanguage => 'Quin és el vostre idioma principal?';
@@ -5027,14 +5052,14 @@ class AppLocalizationsCa extends AppLocalizations {
 
   @override
   String get unableToOpenWatchApp =>
-      'No s\'ha pogut obrir l\'aplicació Apple Watch. Obre manualment l\'aplicació Watch al teu Apple Watch i instal·la Omi des de la secció \"Aplicacions disponibles\".';
+      'Obriu l\'aplicació Watch al vostre iPhone. Trobeu Omi a «Aplicacions disponibles» i toqueu Instal·lar.';
 
   @override
   String get appleWatchConnectedSuccessfully => 'Apple Watch connectat correctament!';
 
   @override
   String get appleWatchNotReachable =>
-      'Apple Watch encara no és accessible. Assegura\'t que l\'aplicació Omi estigui oberta al teu rellotge.';
+      'No ens hem pogut connectar al vostre Apple Watch. Obriu Omi al rellotge i torneu-ho a provar.';
 
   @override
   String errorCheckingConnection(String error) {
@@ -9380,7 +9405,7 @@ class AppLocalizationsCa extends AppLocalizations {
       'Prem el botó una vegada, fes la pregunta i torna a prémer quan acabis';
 
   @override
-  String get deviceOnboardingProcessingQuestion => 'S\'està processant la pregunta…';
+  String get deviceOnboardingProcessingQuestion => 'Pensant…';
 
   @override
   String get deviceOnboardingListening => 'Escoltant…';
@@ -9423,7 +9448,7 @@ class AppLocalizationsCa extends AppLocalizations {
 
   @override
   String get deviceRecordingChoiceFailed =>
-      'No s’ha pogut confirmar l’estat de la gravació. Comprova la connexió i torna-ho a provar.';
+      'No hem pogut confirmar si Omi està gravant. Comproveu la connexió i torneu-ho a provar.';
 
   @override
   String get deviceRecordingChoiceTitle => 'Quan vols que gravi l’Omi?';
@@ -12195,7 +12220,7 @@ class AppLocalizationsCa extends AppLocalizations {
   }
 
   @override
-  String get findDeviceNoneTitle => 'No s\'ha trobat cap Omi';
+  String get findDeviceNoneTitle => 'No hem pogut trobar el vostre Omi';
 
   @override
   String get findDeviceNoneMessage => 'Engega\'l i mantén-lo a prop del telèfon.';
@@ -13273,7 +13298,7 @@ class AppLocalizationsCa extends AppLocalizations {
 
   @override
   String get pairingNotFoundOrDropped =>
-      'Couldn\'t reach your Omi. Make sure it\'s charged, close to your phone, and its light is blinking, then try again.';
+      'Comproveu que el vostre Omi estigui carregat i que la seva llum sigui vermella. Mantingueu-lo a prop del telèfon i torneu-ho a provar.';
 
   @override
   String get pairingBondRecovery => 'Forget Omi in your phone’s Bluetooth settings, then try pairing again.';
@@ -14463,7 +14488,7 @@ class AppLocalizationsCa extends AppLocalizations {
   }
 
   @override
-  String get pairingPowerOnTitle => 'Encén l\'Omi';
+  String get pairingPowerOnTitle => 'Engegueu el vostre Omi';
 
   @override
   String get pairingPowerOnSubtitle => 'Prem el botó un cop i mantén-lo a prop del mòbil.';
@@ -15957,7 +15982,7 @@ class AppLocalizationsCa extends AppLocalizations {
 
   @override
   String get permissionPrimingLocationBody =>
-      'Omi anota on ha tingut lloc cada conversa perquè després la puguis trobar per lloc. Pots canviar-ho en qualsevol moment a Configuració.';
+      'Omi utilitza la vostra ubicació per prendre nota d\'on han tingut lloc les converses i per donar respostes locals al xat (com el temps i llocs propers) amb IA i cerques web. Podeu canviar-ho en qualsevol moment a Configuració.';
 
   @override
   String get permissionPrimingLocationCta => 'Permet l\'accés a la ubicació';
@@ -15984,6 +16009,15 @@ class AppLocalizationsCa extends AppLocalizations {
   String get pairingConnected => 'Connectat';
 
   @override
+  String get pairingEmptyWake => 'No hi ha llum? Premeu el botó d\'Omi una vegada. Encara està apagat? Carregueu-lo.';
+
+  @override
+  String get pairingEmptyBlue => 'Llum blava? Desconnecteu Omi del vostre altre telèfon.';
+
+  @override
+  String get pairingEmptyRed => 'Vermell fix o parpellejant? Manteniu Omi a prop del vostre iPhone.';
+
+  @override
   String get pairingClosedCheckLight => 'No hi ha llum? Prem el botó un cop per encendre\'l.';
 
   @override
@@ -15993,7 +16027,7 @@ class AppLocalizationsCa extends AppLocalizations {
   String get pairingClosedCheckNear => 'Acosta el dispositiu al telèfon i torna-ho a provar.';
 
   @override
-  String get pairingPickerClosed => 'S\'ha tancat la finestra d\'aparellament.';
+  String get pairingPickerClosed => 'No s\'ha seleccionat cap dispositiu.';
 
   @override
   String get pairingReadyTitle => 'El teu Omi està a punt';
@@ -16044,8 +16078,7 @@ class AppLocalizationsCa extends AppLocalizations {
       'No s\'ha pogut connectar. Comprova que la llum sigui vermella i que el dispositiu sigui al costat del telèfon, o tria\'n un altre.';
 
   @override
-  String get pairingPickerUnavailable =>
-      'No s\'ha pogut obrir la finestra d\'aparellament. Torna-ho a provar d\'aquí a un moment.';
+  String get pairingPickerUnavailable => 'No hem pogut iniciar la connexió. Torneu-ho a provar d\'aquí a un moment.';
 
   @override
   String get pairingSetupFailed =>
@@ -16304,7 +16337,7 @@ class AppLocalizationsCa extends AppLocalizations {
       'Encara s\'està connectant… Comprova que la llum sigui vermella i que el dispositiu estigui just al costat del telèfon.';
 
   @override
-  String get pairingSwitchingDevice => 'S\'està aturant aquest dispositiu…';
+  String get pairingSwitchingDevice => 'S\'està finalitzant aquesta connexió…';
 
   @override
   String get pairingHelpTitle => 'Ajuda per enllaçar';
@@ -16475,7 +16508,7 @@ class AppLocalizationsCa extends AppLocalizations {
 
   @override
   String get pairingNewDeviceHint =>
-      'Els dispositius que ja estan configurats en aquest telèfon apareixen a la llista de sobre i no es mostraran quan en aparelleu un de nou. No surt a la llista? Enceneu-lo, mantingueu-lo a prop del telèfon i aparelleu-lo.';
+      'Ja l\'heu connectat abans? Trieu-lo a dalt. Per a un dispositiu nou, engegueu-lo i mantingueu-lo a prop del telèfon.';
 
   @override
   String get voiceSetupTitle => 'Ensenya a Omi a reconèixer les veus';
@@ -17506,6 +17539,118 @@ class AppLocalizationsCa extends AppLocalizations {
   String get cancelOfferConfirmKeep => 'Mantenir el meu pla';
 
   @override
+  String get cancelTrialTitle30 => '30 dies, gratis';
+
+  @override
+  String get cancelTrialTitle45 => '15 dies més, gratis';
+
+  @override
+  String get cancelTrialSub30 => 'Una setmana passa volant. Et convidem a tot el mes.';
+
+  @override
+  String get cancelTrialSub45 => 'Encara no ho tens clar? Pren-te el teu temps, convidem nosaltres.';
+
+  @override
+  String get cancelTrialBadge => 'Oferta única';
+
+  @override
+  String get cancelTrialWas7 => '7 dies';
+
+  @override
+  String get cancelTrialWas30 => '30 dies';
+
+  @override
+  String get cancelTrialFree30 => '30 dies\ngratis';
+
+  @override
+  String get cancelTrialFree45 => '45 dies\ngratis';
+
+  @override
+  String get cancelTrialUnit => 'd\'Omi Pro';
+
+  @override
+  String get cancelTrialToday => '\$0 avui';
+
+  @override
+  String get cancelTrialTodayBody => 'Tot el que inclou Pro continua disponible.';
+
+  @override
+  String get cancelTrialReminder => 'Sense sorpreses';
+
+  @override
+  String get cancelTrialReminderBody => 'T\'avisarem 3 dies abans que s\'acabi.';
+
+  @override
+  String cancelTrialTermsYear(String date, String price) {
+    return 'Gratis fins al $date, després $price l\'any. Cancel·la quan vulguis abans.';
+  }
+
+  @override
+  String cancelTrialTermsMonth(String date, String price) {
+    return 'Gratis fins al $date, després $price al mes. Cancel·la quan vulguis abans.';
+  }
+
+  @override
+  String get cancelTrialAccept30 => 'Aconsegueix 30 dies gratis';
+
+  @override
+  String get cancelTrialAccept45 => 'Aconsegueix 15 dies més gratis';
+
+  @override
+  String cancelPaidTitleMonth(String price) {
+    return 'El mes vinent per $price';
+  }
+
+  @override
+  String get cancelPaidTitleYear => 'Et paguem la meitat de l’any vinent';
+
+  @override
+  String get cancelPaidSubtitle => 'Continua amb Omi Pro i conserva tot el que tens.';
+
+  @override
+  String cancelPaidAcceptMonth(String price) {
+    return 'Aconsegueix un mes per $price';
+  }
+
+  @override
+  String get cancelPaidAcceptYear => 'Aconsegueix 6 mesos gratis';
+
+  @override
+  String get cancelPaidFreeYear => '6 mesos\ngratis';
+
+  @override
+  String get cancelPaidUnitYear => 'en la propera anualitat';
+
+  @override
+  String get cancelPaidUnitMonth => 'per un mes sencer d’Omi Pro';
+
+  @override
+  String cancelPaidTodayYear(String date) {
+    return 'Tens la subscripció coberta fins al $date.';
+  }
+
+  @override
+  String cancelPaidTodayMonth(String price, String date) {
+    return 'El teu mes per $price comença el $date.';
+  }
+
+  @override
+  String get cancelPaidFact => 'Tot continua disponible';
+
+  @override
+  String get cancelPaidFactBody => 'Conserva totes les funcions d’Omi Pro.';
+
+  @override
+  String cancelPaidTermsMonth(String price, String date, String renewal, String renewalDate) {
+    return '$price el $date, després $renewal al mes a partir del $renewalDate. Cancel·la quan vulguis.';
+  }
+
+  @override
+  String cancelPaidTermsYear(String price, String date, String renewal, String renewalDate) {
+    return '$price per tot l’any el $date, després $renewal l’any a partir del $renewalDate. Cancel·la quan vulguis.';
+  }
+
+  @override
   String get deviceCalendarTitle => 'Calendari del dispositiu';
 
   @override
@@ -18205,7 +18350,7 @@ class AppLocalizationsCa extends AppLocalizations {
   String get freshNotificationsOffTitle => 'Les notificacions estan desactivades';
 
   @override
-  String get freshNotificationsOffBody => 'No sabràs quan hi ha un resum o una tasca a punt.';
+  String get freshNotificationsOffBody => 'No rebreu alertes quan els resums o les tasques estiguin llestos.';
 
   @override
   String get freshLocationOffTitle => 'La ubicació està desactivada';
@@ -18217,7 +18362,7 @@ class AppLocalizationsCa extends AppLocalizations {
   String get freshTurnOnInSettings => 'Activa a Configuració';
 
   @override
-  String get freshContinueWithout => 'Continua sense';
+  String get freshContinueWithout => 'Continuar de totes maneres';
 
   @override
   String get freshMoreLanguages => 'Més idiomes';
@@ -18259,13 +18404,13 @@ class AppLocalizationsCa extends AppLocalizations {
   String get freshKickerPower => 'Engegar i apagar';
 
   @override
-  String get freshTurnOffTitle => 'T\'ensenyem a apagar el teu Omi';
+  String get freshTurnOffTitle => 'Apagueu el vostre Omi';
 
   @override
   String get freshTurnOffDetail => 'La llum s\'apaga i Omi també';
 
   @override
-  String get freshTurnOnTitle => 'T\'ensenyem a engegar el teu Omi';
+  String get freshTurnOnTitle => 'Torneu a engegar el vostre Omi';
 
   @override
   String get freshTurnOnPress => 'Prem el botó una vegada';
@@ -18570,5 +18715,107 @@ class AppLocalizationsCa extends AppLocalizations {
       'Omi no ha pogut pujar un fitxer en aquest format. Contacteu amb el suport per obtenir ajuda.';
 
   @override
-  String get transcriptReadUnavailable => 'We can\'t load this transcript right now.';
+  String get transcriptReadUnavailable => 'Ara mateix no podem carregar aquesta transcripció.';
+
+  @override
+  String get connectDotStepPaste => 'Enganxeu el missatge copiat al vostre Dot.';
+
+  @override
+  String get connectDotSetUp => 'Configurar al Dot';
+
+  @override
+  String homeOfflineUpdated(String time) {
+    return 'Fora de línia · Actualitzat $time';
+  }
+
+  @override
+  String homeCouldNotRefreshUpdated(String time) {
+    return 'No s\'ha pogut actualitzar · Actualitzat $time';
+  }
+
+  @override
+  String homeLastUpdated(String time) {
+    return 'Darrera actualització $time';
+  }
+
+  @override
+  String get batteryAfterFirstCharge => 'La bateria es mostra després de la primera càrrega (~20–30 min)';
+
+  @override
+  String get batteryChargingFirstReading => 'Carregant la bateria · lectura en ~20–30 min';
+
+  @override
+  String get batteryFirstChargeSheetTitle => 'Lectura de la bateria';
+
+  @override
+  String get batteryFirstChargeSheetBody =>
+      'El percentatge de bateria del vostre Omi es torna fiable després de la primera càrrega. Fins aleshores l\'ocultem perquè no vegeu una xifra inexacta.';
+
+  @override
+  String get batteryFirstChargeReliableLabel => 'Lectura fiable';
+
+  @override
+  String get batteryFirstChargeReliableValue => 'Uns 20–30 minuts al carregador';
+
+  @override
+  String get batteryFirstChargeFullLabel => 'Càrrega completa';
+
+  @override
+  String get batteryFirstChargeFullValue => 'Uns 45–60 minuts';
+
+  @override
+  String get batteryFirstChargeUnplugTip =>
+      'Mentre es carrega, la lectura pot romandre oculta fins que traieu l\'Omi del carregador un moment.';
+
+  @override
+  String get useLocationInChat => 'Utilitza la ubicació al xat';
+
+  @override
+  String get useLocationInChatDesc =>
+      'Compartiu la vostra ubicació amb el xat d\'Omi i la cerca web per obtenir respostes locals com el temps i llocs propers.';
+
+  @override
+  String get pairingTurnBluetoothOn => 'Activar el Bluetooth';
+
+  @override
+  String get pairingAndroidBluetoothOff => 'El Bluetooth està desactivat. Activeu-lo per trobar el vostre Omi.';
+
+  @override
+  String get pairingBluetoothWaiting => 'L\'Omi cercarà tan bon punt el Bluetooth estigui a punt.';
+
+  @override
+  String get pairingBluetoothUnavailable => 'Comproveu la configuració del Bluetooth del telèfon i torneu-ho a provar.';
+
+  @override
+  String get pairingNearbyDevices => 'Permet dispositius propers';
+
+  @override
+  String get pairingNearbyReason =>
+      'L\'Omi necessita aquest permís per trobar el vostre dispositiu portàtil i connectar-s\'hi.';
+
+  @override
+  String get pairingLocationReason =>
+      'Aquesta versió d\'Android necessita accés a la ubicació per trobar el vostre Omi.';
+
+  @override
+  String get pairingNearbySettings => 'A Configuració, toqueu Permisos i permeteu dispositius propers per a l\'Omi.';
+
+  @override
+  String get pairingLocationSettings =>
+      'A Configuració, toqueu Permisos i permeteu la ubicació per a l\'Omi mentre utilitzeu l\'aplicació.';
+
+  @override
+  String get pairingBluetoothOffTitle => 'Activa el Bluetooth';
+
+  @override
+  String get pairingBluetoothWaitingTitle => 'Esperant el Bluetooth';
+
+  @override
+  String get pairingBluetoothUnavailableTitle => 'Bluetooth no disponible';
+
+  @override
+  String get setupGetOmiDevice => 'Aconseguiu un Omi';
+
+  @override
+  String get pairingErrorTryAgain => 'No ens hem pogut connectar. Torneu-ho a provar.';
 }

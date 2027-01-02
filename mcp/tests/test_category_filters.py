@@ -39,7 +39,10 @@ SERVER_PATH = (
 def _fake_requests_module() -> types.ModuleType:
     module = types.ModuleType("requests")
 
-    class HTTPError(Exception):
+    class RequestException(OSError):
+        pass
+
+    class HTTPError(RequestException):
         def __init__(self, *args, response=None, **kwargs):
             super().__init__(*args)
             self.response = response
@@ -63,6 +66,7 @@ def _fake_requests_module() -> types.ModuleType:
     def _blocked(*args, **kwargs):
         raise AssertionError("requests stub: network access is not allowed in tests")
 
+    module.RequestException = RequestException
     module.HTTPError = HTTPError
     module.Response = Response
     module.get = _blocked

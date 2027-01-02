@@ -480,7 +480,7 @@ The separate `omi-go-session-audio-conflict` ticket reports that a save found no
 30 minutes, and clears when that window passes. The piece has no saved copy: check the
 [piece counts](../../../backend-go/deploy/workerd/README.md) before staging expires, and leave the stored
 objects intact. An upload that starts with the stored audio adds only the rest. Other audio from the same
-millisecond is saved whole, 1 to 5 ms further on. Neither counts.
+millisecond is saved whole, 1 to 50 ms further on. Neither counts.
 `omi_go_session_audio_sessions_total{outcome="gate_busy"}` counts saves refused by a busy deletion gate.
 They retry without acknowledging the save.
 
@@ -491,8 +491,9 @@ rebuilds the list. A list repair is requested too, but on 2026-12-24 nothing dra
 and rebuild its list by hand once the owner's sync is on again.
 
 `omi_go_session_audio_sessions_total{outcome="unlisted"}` counts saves that stored the audio but could not write the
-playback list, in ten tries or because it is over its size limit. The recording plays once its next save lists it.
-Expect only the few recordings over the limit.
+playback list in ten tries or because it is over its size limit. Check the [reader rollout and repair procedure](../listen_pusher_pipeline/changes/2026-12-28-playback-span-writer.md).
+A damaged compact list can be repaired with new packing disabled. A refused repair keeps its marker. Confirm the
+consumer is running and verify the recording's list and card wake before declaring recovery.
 
 Accepted risk: a delete erases its audio at once, about 1 hour later and about 24
 hours later. A write that was allowed before the delete and lands after the last of

@@ -63,8 +63,12 @@ func TestServeRequiresLiveAdaptersAndSufficientMemory(t *testing.T) {
 		"PUSHD_SPEAKER_LEARNING":             "live",
 		"SPEAKER_LEARNING_TASKS_INVOKER_SA":  "learning@example.iam.gserviceaccount.com",
 		"SPEAKER_LEARNING_TASKS_HANDLER_URL": "https://backend-sync.example/v1/speaker-learning-jobs/run",
-		"PUSHD_SPEAKER_LEARNING_READBACK":    "approved",
 	})
+	_, err = readConfig(liveEnv(base))
+	if err == nil || !strings.Contains(err.Error(), "approved backend-sync learning readback") {
+		t.Fatalf("live speaker learning without readback: %v", err)
+	}
+	base["PUSHD_SPEAKER_LEARNING_READBACK"] = "approved"
 	// Every adapter live is 28 MiB a socket: the default 1000 sockets overrun a 512 MiB pod.
 	_, err = readConfig(liveEnv(base))
 	if err == nil || !strings.Contains(err.Error(), "pod memory limit") {

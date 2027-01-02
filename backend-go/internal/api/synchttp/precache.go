@@ -15,6 +15,7 @@ const PrecacheName = "synchttp-audio-precache"
 
 // AudioPorts binds the conversation snapshot and the fixed audio queue.
 type AudioPorts struct {
+	RecordingCuts func(fields, string) ([][2]time.Time, bool)
 	History       func(context.Context, apix.Call, fields, string, string) bool
 	Artifacts     PlaybackArtifacts
 	Encode        func(any) ([]byte, error)
@@ -83,6 +84,12 @@ func audioFiles(row fields) []fields {
 	return files
 }
 
+// PlaybackRow expands every valid packed list. A remaining string is unreadable.
+func damaged(file fields) bool {
+	_, bad := file["chunk_spans"].(string)
+	return bad
+}
+
 func (p AudioPorts) precache(ctx context.Context, c apix.Call, id string, row fields) (output, error) {
 	files := audioFiles(row)
 	if len(files) == 0 {
@@ -94,7 +101,11 @@ func (p AudioPorts) precache(ctx context.Context, c apix.Call, id string, row fi
 			aliases = true
 		}
 	}
+	n := 0
 	for _, file := range files {
+		if damaged(file) {
+			continue
+		}
 		rid, source, record := id, file, row
 		if aliases {
 			owner, o, err := p.refresh(ctx, c, id)
@@ -106,9 +117,15 @@ func (p AudioPorts) precache(ctx context.Context, c apix.Call, id string, row fi
 				return o, err
 			}
 		}
+		if damaged(source) {
+			continue
+		}
+		n++
 		p.enqueue(ctx, c, rid, source, "precache_endpoint", plain(record["playback_eager_epoch"]), "")
 	}
-	n := len(files)
+	if n == 0 {
+		return playback(PlaybackRequest{Action: "precache"}, Playback{State: "unavailable", Message: "sound unavailable"}), nil
+	}
 	return playback(PlaybackRequest{Action: "precache"}, Playback{State: "started", Count: &n}), nil
 }
 
@@ -126,9 +143,17 @@ func (p AudioPorts) resolve(ctx context.Context, c apix.Call, owner, file fields
 	if rid == "" {
 		return id, file, owner, output{}, nil
 	}
-	record, err := p.Row(ctx, c, rid, trim)
-	if err != nil || !heldOrigin(record["recording"]) || heldOrigin(record["is_locked"]) || !claimedBy(record, id) {
+	// A source read checks every claimant, including for whole-file precache.
+	record, err := p.Row(ctx, c, rid, true)
+	if err != nil || heldOrigin(record["is_locked"]) || !claimedBy(record, id) ||
+		(record["v3_audio_erased"] != nil && record["v3_audio_erased"] != false) ||
+		(record["v3_audio_purge_pending"] != nil && record["v3_audio_purge_pending"] != false) {
 		return "", nil, nil, detail(404, "Audio file not found in conversation"), err
+	}
+	if !trim {
+		if cuts, valid := p.recordingCuts(record, ""); !valid || len(cuts) != 0 {
+			return "", nil, nil, detail(404, "Audio file not found in conversation"), nil
+		}
 	}
 	source := plain(file["recording_file_id"])
 	if source == "" {

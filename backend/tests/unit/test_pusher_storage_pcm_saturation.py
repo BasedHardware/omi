@@ -52,6 +52,57 @@ def configure(monkeypatch, limit):
     return budget
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize('limit', [0, LIMIT], ids=['unlimited', 'admitted'])
+async def test_gate_backoff_pauses_only_this_receiver_and_keeps_one_reservation(inline_session, monkeypatch, limit):
+    budget = configure(monkeypatch, limit)
+    monkeypatch.delenv('PUSHER_PCM_GATE_RETRY_ENABLED', raising=False)
+    monkeypatch.setattr(pusher, 'PRIVATE_CLOUD_CHUNK_DURATION', 0)
+    pcm = b'\x01\x00' * 160
+    sock = Socket(_audio_frames('conversation', [pcm, pcm]))
+    commit = pusher.commit_pcm_window
+    attempts = []
+    snapshots = []
+
+    def refuse_once(*args, **kwargs):
+        attempts.append(args[6])
+        if len(attempts) == 1:
+            raise pusher.DestructiveOperationInProgress('external data write blocked by destructive operation')
+        return commit(*args, **kwargs)
+
+    async def observe_wait(delay):
+        await asyncio.sleep(0)
+        snapshots.append((delay, len(sock.frames), len(sock.sent), budget.used))
+        if limit:
+            # Another live writer cannot spend the retained bytes. Tail space stays available.
+            assert not budget.admit(budget.live_limit)
+            assert budget.admit(limit - budget.live_limit, tail=True)
+            budget.settle(limit - budget.live_limit)
+
+    monkeypatch.setattr(pusher, 'commit_pcm_window', refuse_once)
+    monkeypatch.setattr(pusher, '_pcm_gate_sleep', observe_wait)
+    await pusher._websocket_util_trigger(sock, 'owner', 16000, audio_custody=1)
+    assert snapshots == [(0.5, 1, 0, len(pcm) if limit else 0)]
+    assert len(attempts) == 3 and attempts[0] == attempts[1] != attempts[2]
+    assert len(sock.sent) == 2
+    assert budget.used == 0
+
+
+@pytest.mark.asyncio
+async def test_disabled_pcm_gate_retry_fails_on_first_refusal(inline_session, monkeypatch, caplog):
+    budget = configure(monkeypatch, LIMIT)
+    monkeypatch.setenv('PUSHER_PCM_GATE_RETRY_ENABLED', 'off')
+    error = pusher.DestructiveOperationInProgress('external data write blocked by destructive operation')
+    commit = MagicMock(side_effect=error)
+    monkeypatch.setattr(pusher, 'commit_pcm_window', commit)
+    sock = Socket(_audio_frames('conversation', [b'\x01\x00' * 160]))
+    await pusher._websocket_util_trigger(sock, 'owner', 16000, audio_custody=1)
+    assert commit.call_count == 1
+    assert not sock.sent and sock.close_code == 1011
+    assert budget.used == 0
+    assert 'refusals=1 outcome=unresolved' in caplog.text
+
+
 class BufferedSocket:
     """One serial producer; only the real commit callback can trim its WAL copy."""
 

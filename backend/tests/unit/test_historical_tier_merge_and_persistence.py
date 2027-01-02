@@ -35,6 +35,7 @@ def _merged(monkeypatch, sources):
     monkeypatch.setattr(
         merge.conversations_db, 'get_conversation', lambda _uid, cid: next(c for c in sources if c['id'] == cid)
     )
+    monkeypatch.setattr(merge.conversation_tombstones, 'is_deleted', lambda *_a, **_k: False)
     _install(monkeypatch, chunks_by_conv={}, bucket=_FakeBucket())
     monkeypatch.setattr(merge, '_collect_all_photos', lambda *_a, **_k: [])
     monkeypatch.setattr(merge, 'is_audio_merge_dispatch_enabled', lambda: False)

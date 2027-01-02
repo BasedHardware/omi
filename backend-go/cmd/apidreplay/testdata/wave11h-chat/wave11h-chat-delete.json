@@ -1,0 +1,111 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-01-02T03:04:05Z",
+    "env": {},
+    "firestore": {
+      "users/uid-test-w1/chat_sessions/a": {
+        "fields": {
+          "created_at": {
+            "timestampValue": "2025-12-01T00:00:00Z"
+          },
+          "plugin_id": {
+            "nullValue": null
+          },
+          "starred": {
+            "booleanValue": true
+          },
+          "title": {
+            "stringValue": "Session a"
+          },
+          "updated_at": {
+            "timestampValue": "2025-12-01T00:00:00Z"
+          }
+        }
+      },
+      "users/uid-test-w1/chat_sessions/b": {
+        "fields": {
+          "created_at": {
+            "timestampValue": "2025-12-01T00:00:00Z"
+          },
+          "plugin_id": {
+            "nullValue": null
+          },
+          "starred": {
+            "booleanValue": false
+          },
+          "title": {
+            "stringValue": "Session b"
+          },
+          "updated_at": {
+            "timestampValue": "2025-12-02T00:00:00Z"
+          }
+        }
+      },
+      "users/uid-test-w1/chat_sessions/c": {
+        "fields": {
+          "created_at": {
+            "timestampValue": "2025-12-01T00:00:00Z"
+          },
+          "plugin_id": {
+            "nullValue": null
+          },
+          "starred": {
+            "booleanValue": false
+          },
+          "title": {
+            "stringValue": "Session c"
+          },
+          "updated_at": {
+            "timestampValue": "2025-12-03T00:00:00Z"
+          }
+        }
+      }
+    },
+    "id_seed": 7,
+    "providers": [],
+    "redis": {}
+  },
+  "id": "wave11h-chat-delete",
+  "normalize": [],
+  "python": {
+    "commit": "cdea2e4354169982b889781fed04b8c618ff1eba",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "wave11h-chat.delete"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "status": "ok"
+    },
+    "cost": {
+      "firestore_deletes": 1,
+      "firestore_reads": 6,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {
+      "users/uid-test-w1/chat_sessions/b": null
+    },
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 200
+  },
+  "unit": "wave11h-chat",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-w1"
+      ]
+    ],
+    "method": "DELETE",
+    "path": "/v2/chat-sessions/b",
+    "query": []
+  }
+}

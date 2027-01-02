@@ -18,7 +18,7 @@ PACKAGES = {"com.friend.ios", "com.friend.ios.dev"}
 # Since #23352 the sign-in screen is the first-run screen and the "Get Started"
 # welcome page no longer exists. The heading renders in every build profile,
 # unlike the local-dev-only sign-in button beside it.
-FIRST_RUN_SCREEN = "speak. transcribe. summarize."
+FIRST_RUN_SCREEN = "you talk. omi takes notes."
 
 
 def apk_identity(apk, aapt):

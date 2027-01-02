@@ -10,11 +10,13 @@ from collections import deque
 from collections.abc import Awaitable, Callable, Iterator
 from contextlib import nullcontext, suppress
 
+from config.playback_index import read_mode
 from config.refactor_modes import live_audio_hold_enabled, serving_for
 from config.audio_archive import admitted
 from config.audio_outbox import enabled as audio_outbox_enabled
 from config.audio_custody import framed_pack
 from config.batch_pipeline_projection_rebuild import enabled as projection_debt_enabled
+from utils.other.firestore_contention import failure_fields
 from database import conversation_merge_jobs, listen_audio_writers, record_projection_rebuild
 from utils.other.live_privacy_socket import SocketLease
 from utils.other.audio_frame_table import FRAME_SCHEMA, monotonic_frame_start
@@ -140,7 +142,11 @@ class LiveAudioArchive:
         except Exception as error:
             # A fresh generation can carry its token in the ordinary create.
             # An ambiguous commit on the old generation must keep blocking merge.
-            logger.warning('event=listen_audio_writer outcome=registration_uncertain type=%s', type(error).__name__)
+            logger.warning(
+                'event=listen_audio_writer outcome=registration_uncertain type=%s %s',
+                type(error).__name__,
+                failure_fields(error),
+            )
             record_fallback(
                 component='other',
                 from_mode='listen_resume',
@@ -182,7 +188,11 @@ class LiveAudioArchive:
                         outcome='recovered',
                     )
             except Exception as error:
-                logger.warning('event=listen_audio_writer outcome=settlement_uncertain type=%s', type(error).__name__)
+                logger.warning(
+                    'event=listen_audio_writer outcome=settlement_uncertain type=%s %s',
+                    type(error).__name__,
+                    failure_fields(error),
+                )
 
         # The hold registry owns this task. Generic shutdown cancels background work
         # even when its storage thread is still running.
@@ -1031,7 +1041,8 @@ class LiveAudioArchive:
                 # A later receipt may arrive while it is in flight.
                 window.stage = 'projection_due'
                 observed = self._unmarked.get(cid)
-                await run_blocking(db_executor, record_projection_rebuild.mark_due, request.uid, cid)
+                if read_mode() != 'serve':
+                    await run_blocking(db_executor, record_projection_rebuild.mark_due, request.uid, cid)
                 if observed is not None and self._unmarked.get(cid) is observed:
                     del self._unmarked[cid]
             if getattr(self.host, 'server_batch_only', False) is True and pack.conversation_id:

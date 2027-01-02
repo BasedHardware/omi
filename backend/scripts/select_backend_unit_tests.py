@@ -540,16 +540,19 @@ AREA_TESTS = (
     ),
     (
         (
-            'backend/database/users.py',
+            'backend/models/chat.py',
             'backend/models/geolocation.py',
-            'backend/models/users.py',
-            'backend/routers/developer.py',
-            'backend/routers/users.py',
+            'backend/utils/llm/chat.py',
             'backend/utils/retrieval/agentic.py',
             'backend/utils/retrieval/graph.py',
+            'backend/utils/retrieval/chat_mount.py',
         ),
         (),
-        ('tests/unit/test_location_context_consent.py', 'tests/unit/test_chat_async_offload.py'),
+        (
+            'tests/unit/test_city_prompt_context.py',
+            'tests/unit/test_chat_async_offload.py',
+            'tests/unit/test_prompt_metadata_safety.py',
+        ),
     ),
     (
         (

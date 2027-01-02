@@ -15,6 +15,7 @@ from scripts.diff_prod_adapter import (
     SCHEDULED_FLOOR_OFF_PEAK,
     SCHEDULED_FLOOR_PEAK,
     SCHEDULED_FLOOR_RULE,
+    SCHEDULED_FLOOR_RULE_AUTO,
     SCHEDULED_FLOOR_STATIC,
 )
 
@@ -90,7 +91,9 @@ def test_schedule_and_fail_safe_match_the_adapter_static_floor():
         assert window in _compact(expressions[name]), name
     assert expressions['omi:batch_gpu_auto_floor_peak'].endswith(f'or vector({SCHEDULED_FLOOR_PEAK})')
     assert expressions['omi:batch_gpu_auto_floor_offpeak'].endswith(f'or vector({SCHEDULED_FLOOR_OFF_PEAK})')
-    assert f'{FLOOR}[15m]' in SCHEDULED_FLOOR_RULE['metricsQuery']
+    # SCA-5987 holds the adapter auto-floor cutover until 2027-01-06T13:00Z (SCA-11838).
+    assert f'{FLOOR}[15m]' in SCHEDULED_FLOOR_RULE_AUTO['metricsQuery']
+    assert FLOOR not in SCHEDULED_FLOOR_RULE['metricsQuery']
 
 
 def test_demand_does_not_depend_on_the_replica_count(tmp_path):

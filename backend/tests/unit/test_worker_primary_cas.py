@@ -210,7 +210,7 @@ def test_connected_render_and_carrier_preview_never_print_live_allowlist(cluster
     assert all(expected[name] == live[name] for name in carrier.TARGETS if name != carrier.PRIMARY)
     assert carrier.compare(live, expected, expected)
     output = capsys.readouterr().out
-    assert output.count('literal) equal=true') == 3
+    assert output.count('literal) equal=true') == 2
     assert SYNTHETIC_UID not in output
 
     observed = deepcopy(expected)

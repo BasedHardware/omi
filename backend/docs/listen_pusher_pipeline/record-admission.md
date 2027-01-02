@@ -4,21 +4,9 @@ Part of the [Listen + Pusher pipeline](../listen_pusher_pipeline.mdx).
 
 ## Server batch-only capture by platform
 
-Real-upload batch shadow can send its ephemeral result to the CPU recovery role's private OIDC `shadow-project` endpoint, which runs the
-production partitioner and assignment transaction body through bounded read-only references and discarded write plans. It never publishes,
-enriches, meters or changes a conversation, and results stay absent from transcript storage, usage and customer records; normal projection
-rejects shadow jobs. Only a successful plan certifies recovered speech; planner refusal or failure settles a shadow error and never falls
-back to publication. Guarded shadow recognizers receive the same input-bound worker VAD evidence as serving recovery: words alone and
-unbound scalar estimates never prove speech. Shadow intake preserves serving's language inheritance, and every LID probe rechecks privacy
-generation, consent and funded dispatch; denial drops the shadow candidate before staging. Normal GPU evidence requires positive worker VAD
-and an explicit empty paid-provider list. See [shadow isolation and the proposed 25% window](../batch-pipeline-shadow.md) for runtime
-bounds, cost assumptions, rollback and activation.
-
-Idle offers yield to ready work, live leases, due retries (even with the attempt counter at its cap), and recording placeholders younger
-than 120 seconds. Future retries and expired leases do not occupy shadow capacity. A proven `allowance_exhausted` scheduler HOLD stays
-parked and does not occupy a GPU; a fresh allow, an unknown decision, another hold reason, or a live lease retains ordinary-work priority.
-The probes scan at most 500 held ready/retry rows each plus one sentinel and fail busy on an unmeasured tail. This shadow-only read changes
-no funding decision or job.
+Real uploads no longer create shadow jobs. The private Python worker routes retain
+their authenticated off responses for older callers. Serving schedulers and
+projectors still reject stored shadow rows, and retention and erasure still apply.
 
 Dedicated batch GPU capacity follows fresh admissible queued-unit counts, not raw queue age; allowance-held work cannot request GPUs.
 Capacity never bypasses funding/privacy or changes capture admission. The [worker capacity
@@ -92,8 +80,10 @@ custody if the first-run live-words decision changes between connections.
 Original audio commits through `LiveAudioArchive` -> `commit_capture` (immutable media plus manifest). Only after that commit does a
 transaction record monotonic capture bounds and `has_content`; empty cleanup also fences the reservation so zero live segments cannot delete
 it. Positive-sample frame intervals alone set batch bounds; zero-sample originals remain in custody without changing the decoded-audio
-obligation. Pusher opcode 101 still commits PCM through `_commit_durable_audio_window` -> `commit_pcm_window`, including silent frames. The
-lifecycle loop uses accepted local audio activity while capture continues, then flushes original custody before finalization. The raw-only
+obligation. Pusher opcode 101 still commits PCM through `_commit_durable_audio_window` -> `commit_pcm_window`, including silent frames.
+With `PUSHER_PCM_GATE_RETRY_ENABLED` on by default, a temporary gate pauses this socket's intake for up to 7.5 seconds
+of backoff. The same window keeps its byte reservation when admission is enabled. Set false to stop at the first refusal.
+The lifecycle loop uses accepted local audio activity while capture continues, then flushes original custody before finalization. The raw-only
 finalizer writes an idempotent `record_pending` job before completing the capture and its no-effects fanout receipt. Batch waits for
 `record_audio_closed`, verifies source generations, and derives work-unit bounds from persisted sample spans. It inherits the named language
 and retains ordinary privacy, compute/funding and language guardrails. Live transcription usage and live-transcript success metrics exclude
@@ -624,7 +614,20 @@ A record wait uses an HTTP-date plus per-recording `retry_after_seconds` so
 integer-only clients avoid an account-wide pause. One hour after capture end,
 existing authorized coverage and receipt paths still run. Unresolved ownership,
 missing prior receipts and unproven coverage return 409 `record_capture_conflict`
-with local retention. A [bounded exception](changes/2026-12-21-coverage-recovery-deadline.md)
+with local retention. On POST to `/v2/sync-local-files` or `/v2/capture-receipts/upload`,
+[older phones](changes/2026-12-29-legacy-conflict-wait.md) get a scoped wait for this conflict
+when `SYNC_LEGACY_CONFLICT_WAIT_ENABLED` is on (default). The request headers are
+`X-App-Platform` and `X-App-Build` (Android 1789, 1795, 1815, 1841, 1851 or
+iOS 1790, 1792, 1844, 1854, 1870, 1874). HTTP 503 carries
+`{"code":"record_capture_pending","detail":"Retain local audio","retry_after_seconds":1800}`,
+an HTTP-date `Retry-After` 30 minutes ahead and, with the standard retry mark enabled,
+`X-Omi-Record-Retry: missing-jobs-v1`. Keep every file pending and retry that recording
+after the wait. Other clients and flag-off keep HTTP 409
+`{"code":"record_capture_conflict","detail":"Retain local audio","retryable":false}`.
+Keep the originals and honor any existing daily retry. Neither response grants a
+receipt, changes the binding, or alters archive retention. Every retry rechecks admission.
+
+A [bounded exception](changes/2026-12-21-coverage-recovery-deadline.md)
 keeps a verified Python coverage miss retryable for recovery-capable uploads in
 a default-empty subset of the recovery cohort for up to three daily attempts.
 New canary custody stops before the oldest WAL or committed unit reaches 29 days.

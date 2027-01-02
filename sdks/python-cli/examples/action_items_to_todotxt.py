@@ -168,9 +168,10 @@ if __name__ == "__main__":
     parser.add_argument("--utc-offset", type=parse_offset, default=None,
                         help="use calendar dates at this offset (e.g. +09:00); default: this computer's time zone")
     args = parser.parse_args()
-    zone = args.utc_offset or datetime.now().astimezone().tzinfo
+    # None lets astimezone() apply this computer's offset in force at each
+    # timestamp, so a July deadline is never written with the winter offset.
     try:
-        written, undated = convert(args.source, args.destination, zone)
+        written, undated = convert(args.source, args.destination, args.utc_offset)
     except (OSError, ValueError) as exc:
         sys.exit(f"todo.txt export failed: {exc}")
     print(f"{written} task(s) written, {undated} without a due date")

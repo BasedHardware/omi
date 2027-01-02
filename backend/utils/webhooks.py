@@ -12,6 +12,7 @@ from weakref import WeakValueDictionary
 
 import httpx
 
+from database import lead_agent as lead_agent_db, voice_chat_wake
 from database.conversation_markers import ConversationMarkersUnavailable, InvalidConversationReference
 from database.conversation_sources import visible_records
 from database.redis_db import (
@@ -29,6 +30,7 @@ from database.webhook_health import (
 from models.conversation import Conversation
 from models.transcript_segment import transcript_segment_for_client
 from models.users import WebhookType, webhook_url_from_setting
+from utils import voice_inbox
 from utils.conversations.outgoing import as_sent, ask_again_if_unread
 from utils.conversations.render import populate_speaker_names, populate_folder_names
 from utils.conversations.render import conversation_to_dict, redact_conversation_for_integration
@@ -42,12 +44,15 @@ from utils.http_client import (
 )
 from utils.journey_metrics_contract import ClientKind, bounded_client_kind, resolve_client_kind
 from utils.observability.journeys import ClientJourneyAttempt
+from utils.mcp_scopes import effective_mcp_key_scopes
 from utils.notifications import send_notification
 from utils.webhook_delivery import DeliveryBlocked, DeliveryCheckUnavailable, check_delivery
 import logging
 
 logger = logging.getLogger(__name__)
 
+CONVERSATION_READY = 'conversation.ready'
+CONVERSATIONS_READ_SCOPE = 'conversations.read'
 _DEV_WEBHOOK_RETRY_DELAYS = (1.0, 5.0, 30.0)
 _DELIVERY_EVENTS = {
     'memory_created_webhook': 'dev_conversation',
@@ -506,6 +511,55 @@ async def conversation_created_webhook(uid, memory: Conversation):
         return
 
 
+def announce_conversation_ready(uid: str, conversation: Conversation) -> None:
+    """Wake every agent that asked for it when ``conversation`` can be read. Blocking, best effort, never raises.
+
+    It carries facts only. Which conversation belongs to a prompt is the agent's to decide, from the times.
+    """
+    if conversation.is_locked or conversation.discarded or getattr(conversation, 'v3_quiet_repair', False) is True:
+        return
+    try:
+        agents = [
+            voice_inbox.agent_from_key(uid, key)
+            for key in lead_agent_db.list_event_keys(uid, CONVERSATION_READY)
+            if CONVERSATIONS_READ_SCOPE in effective_mcp_key_scopes(key)
+        ]
+        # It may have been deleted or hidden while this waited for a worker.
+        current = as_sent(uid, conversation) if agents else None
+        if current is None:
+            return
+        for agent in agents:
+            if not agent.webhook_url:
+                voice_chat_wake.publish_conversation_ready(uid, agent.key_id, conversation.id)
+        hooks = [agent for agent in agents if agent.webhook_url]
+        if hooks:
+            asyncio.run(_post_conversation_ready(uid, hooks, current))
+    except Exception as e:
+        logger.warning('conversation ready event failed uid=%s error=%s', uid, type(e).__name__)
+
+
+async def _post_conversation_ready(uid: str, agents: List[voice_inbox.LeadAgent], conversation: Conversation) -> None:
+    times = {name: getattr(conversation, name, None) for name in ('started_at', 'finished_at', 'created_at')}
+    facts = {name: moment.isoformat() if moment else None for name, moment in times.items()}
+
+    async def still_readable() -> bool:
+        return await run_blocking(db_executor, as_sent, uid, conversation) is not None
+
+    async def post(agent: voice_inbox.LeadAgent) -> None:
+        sent = await voice_inbox.post_with_retries(
+            uid,
+            agent,
+            CONVERSATION_READY,
+            conversation.id,
+            facts,
+            event_type='conversation_ready',
+            still_wanted=still_readable,
+        )
+        await voice_inbox.record_outcome(uid, agent, CONVERSATION_READY, conversation.id, sent)
+
+    await asyncio.gather(*(post(agent) for agent in agents))
+
+
 async def day_summary_webhook(uid, summary: str, summary_json: Optional[dict] = None):
     """Send the daily summary to the developer webhook.
 
@@ -565,7 +619,14 @@ async def day_summary_webhook(uid, summary: str, summary_json: Optional[dict] = 
         return
 
 
-async def realtime_transcript_webhook(uid, segments: List[dict], *, client_kind: ClientKind = 'unknown'):
+async def realtime_transcript_webhook(
+    uid,
+    segments: List[dict],
+    *,
+    client_kind: ClientKind = 'unknown',
+    conversation_id: Optional[str] = None,
+    live_check=None,
+):
     logger.debug(f"realtime_transcript_webhook {uid}")
     toggled = await run_blocking(db_executor, user_webhook_status_db, uid, WebhookType.realtime_transcript)
 
@@ -573,6 +634,9 @@ async def realtime_transcript_webhook(uid, segments: List[dict], *, client_kind:
         webhook_url = await run_blocking(db_executor, get_user_webhook_db, uid, WebhookType.realtime_transcript)
         if not webhook_url:
             return
+        if live_check is not None and not await live_check():
+            return
+
         webhook_url = _append_query_params(webhook_url, {'uid': uid})
         journey_attempt = ClientJourneyAttempt('app_webhook_delivery', bounded_client_kind(client_kind))
         cb = get_webhook_circuit_breaker(webhook_url)
@@ -582,11 +646,15 @@ async def realtime_transcript_webhook(uid, segments: List[dict], *, client_kind:
                 f'realtime_transcript_webhook: circuit breaker open for {_redact_webhook_url(webhook_url)[:80]}'
             )
             return
+
+        def payload():
+            return {'segments': [transcript_segment_for_client(s) for s in segments], 'session_id': uid}
+
         try:
             response = await _post_dev_webhook(
                 'realtime_transcript_webhook',
                 webhook_url,
-                json={'segments': [transcript_segment_for_client(s) for s in segments], 'session_id': uid},
+                **({'build_json': payload} if conversation_id is not None else {'json': payload()}),
                 headers={'Content-Type': 'application/json'},
                 dlq_uid=uid,
                 live=True,

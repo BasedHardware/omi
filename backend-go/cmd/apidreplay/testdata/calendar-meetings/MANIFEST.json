@@ -1,0 +1,24 @@
+{
+  "cases": [
+    {
+      "id": "calendar-meetings-reconcile",
+      "sha256": "3a629b74a78115d7826c3b814360eaf4559a9c618a7f4a925b6d5dffe4ea4384"
+    },
+    {
+      "id": "calendar-meetings-store",
+      "sha256": "eddd1f63d41f6b6ab882748720cd86edd19f00e2b0120c554f4cfeb180d1bafb"
+    }
+  ],
+  "python": {
+    "commit": "dea4e815cfa15056fddbba212e40ba94f4e483f3",
+    "recorder": "port-goldens/1"
+  },
+  "python_sources": {
+    "backend/database/calendar_meetings.py": "544afc420a4c41af52e23bd176f803b349f744411fd40f6ec198e27bfc8145fb",
+    "backend/database/document_ids.py": "e7a8a4f11402a59543a23a9f4982f853fa57a5b7b1f5f25f1a69c743b0339524",
+    "backend/models/calendar_context.py": "535f7e91f0ef0ff9d9563f8a098b0fe686a449844354901604d1e4a4703a3edd",
+    "backend/routers/calendar_meetings.py": "94650da9551443f76979261c5e54ceba48ab3f4fef1144150c0016a3c0228ca8"
+  },
+  "schema": "parity-manifest/v1",
+  "unit": "calendar-meetings"
+}

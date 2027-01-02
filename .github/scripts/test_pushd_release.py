@@ -145,6 +145,10 @@ class PushdReleaseTest(unittest.TestCase):
 
         with patch.object(release, "get", side_effect=get):
             release.preflight(gate)
+            with patch.dict(pins, {name: "true" for name in pins}):
+                with self.assertRaises(SystemExit):
+                    release.preflight(gate)
+                release.preflight({**gate, "record_seal": True})
             with patch.dict(
                 slots,
                 {"prod-omi-backend-listen": {"spec": {"replicas": 1}, "status": {}, "metadata": {"generation": 1}}},

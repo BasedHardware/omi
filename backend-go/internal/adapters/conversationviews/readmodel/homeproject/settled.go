@@ -81,7 +81,14 @@ func exactNumber(v any) (float64, bool) {
 	return f, ok && finite(f)
 }
 
-// placeholderTitleWire is home_titles.placeholder_title_wire.
+// titleProject is home_titles.placeholder_title_wire: a Go recording checkpoint presents itself.
+func (p *projector) titleProject(row map[string]any, labelRecording bool) {
+	if !p.projectRecording(row) {
+		placeholderTitleWire(row, labelRecording)
+	}
+}
+
+// placeholderTitleWire is the title half of home_titles.placeholder_title_wire.
 func placeholderTitleWire(row map[string]any, labelRecording bool) {
 	structured, ok := asMap(row[keyStructured])
 	if !ok || !isFallbackTitle(structured[keyTitle]) || strNonBlank(row["user_title"]) || !notesPending(structured) {

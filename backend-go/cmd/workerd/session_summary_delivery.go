@@ -30,7 +30,8 @@ func readSummaryRevision(projection fs.FS, logger *slog.Logger) string {
 	return string(revision)
 }
 
-// This observation never changes dispatch custody, schedules work or creates a session.
+// A committed delivery can bring forward verification of existing words.
+// It never creates a session or attests that the card covers the latest revision.
 func (s sessionHTTP) summaryDelivery(w http.ResponseWriter, r *http.Request, uid string) {
 	var body struct {
 		Session      string    `json:"session_id"`
@@ -55,6 +56,12 @@ func (s sessionHTTP) summaryDelivery(w http.ResponseWriter, r *http.Request, uid
 		return s.queue.Tenant(ctx, uid, func(sc *queue.Scope) error {
 			var err error
 			recorded, err = s.store.RecordSummaryDelivery(ctx, sc.Admitting(), body.Session, body.Conversation, body.Committed)
+			if err == nil && recorded && s.recordingSeal {
+				// A lost hint is harmless. The ordinary deadline remains durable.
+				if wakeErr := s.store.WakeRecording(ctx, sc.Admitting(), body.Session, body.Conversation, body.Committed); wakeErr != nil {
+					slog.Warn("recording wake failed, retaining scheduled retry")
+				}
+			}
 			return err
 		})
 	})

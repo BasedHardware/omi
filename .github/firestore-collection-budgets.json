@@ -35,6 +35,50 @@
   },
   "budgets": [
     {
+      "collection": "recording_purge_receipts",
+      "owner": "Goal: Margin",
+      "unit": "one controlled recording attempt including proof and delayed checks",
+      "reads_per_unit_budget": 80,
+      "reads_per_day_budget": 56000,
+      "basis": "planning-bound",
+      "source": "Recording purge runbook. Receipt reads are independent of object count. Allow 80 reads for proof, settlement, retries and readbacks. Allow 100 attempts plus 48000 reads for planning and idle ticks per day.",
+      "retention": "Retained under the owner for reconciliation until recursive account wipe.",
+      "reviewed": "2027-01-01"
+    },
+    {
+      "collection": "rollout_controls",
+      "owner": "Goal: Margin",
+      "unit": "one controlled recording attempt including proof and delayed checks",
+      "reads_per_unit_budget": 208,
+      "reads_per_day_budget": 68800,
+      "basis": "planning-bound",
+      "source": "Recording purge runbook. One control read per version for 128 versions plus 80 for proof, settlement, retries and readbacks. Allow 100 attempts plus 48000 reads for planning and idle ticks per day.",
+      "retention": "Single overwritten aggregate control with persistent ceilings and failure history.",
+      "reviewed": "2027-01-01"
+    },
+    {
+      "collection": "batch_pipeline_prod_intakes",
+      "owner": "Goal: Margin",
+      "unit": "one controlled recording attempt including proof and delayed checks",
+      "reads_per_unit_budget": 4320,
+      "reads_per_day_budget": 480000,
+      "basis": "planning-bound",
+      "source": "Recording purge runbook. Up to 9 subjects per proof, 6 intake reads each, 80 proofs per recording independent of object count for selection, retries, claim, settlement and readbacks. Allow 100 attempts plus 48000 planning reads per day.",
+      "retention": "Existing intake lifecycle and account wipe. This proof creates no intake.",
+      "reviewed": "2027-01-01"
+    },
+    {
+      "collection": "batch_pipeline_dev_intakes",
+      "owner": "Goal: Margin",
+      "unit": "one controlled recording attempt including proof and delayed checks",
+      "reads_per_unit_budget": 4320,
+      "reads_per_day_budget": 480000,
+      "basis": "planning-bound",
+      "source": "Recording purge runbook. Up to 9 subjects per proof, 6 intake reads each, 80 proofs per recording independent of object count for selection, retries, claim, settlement and readbacks. Allow 100 attempts plus 48000 planning reads per day.",
+      "retention": "Existing intake lifecycle and account wipe. This proof creates no intake.",
+      "reviewed": "2027-01-01"
+    },
+    {
       "collection": "memory_search_attempts",
       "owner": "Memory",
       "unit": "one keyword refresh pass",
@@ -227,6 +271,17 @@
       "source": "Read path in database/conversation_tombstones.py: 1 in the commit of the deletion record and 1 when the request retires it. Only an interrupted delete is dispatched: due scan, claim, begin and finish, 4 more. Empty scans by the reconciler: 1,440/day. Volume: omi_listen_epoch_bump_total{writer=\"user_delete\",phase=\"pre\"} read at most 26,524 a day over the 11 days to 2026-12-23, an upper bound for all deletes, so 53,048 reads, 54,488 with the idle scans.",
       "retention": "No TTL: a row is an erasure still owed. The request that wrote it deletes it when it is done; otherwise the erasure runner does.",
       "reviewed": "2026-12-25"
+    },
+    {
+      "collection": "recording_part_jobs",
+      "owner": "Goal: Pipeline (SCA-11601)",
+      "unit": "recording custody offer, status poll, cancellation or review page",
+      "reads_per_unit_budget": 32,
+      "reads_per_day_budget": 306080,
+      "basis": "planning-bound",
+      "source": "backend/utils/batch_pipeline/recording_parts.py and backend/database/recording_part_reads.py. Per offer allow 2 manifest reads, up to 16 part checks, a reservation and a cancellation. Each status poll reads twice. Plan for 1,000 offers and 120 polls per offer per day (260,000 reads), plus 16 due rows and 16 point rechecks per minute at the default erasure cadence (46,080). These are planning assumptions before retries, with admission disabled in deployment.",
+      "retention": "Owner-scoped intents and receipts persist for replay and cancellation until account erasure. The seven-day review applies to proven duplicate audio, not the receipt.",
+      "reviewed": "2026-12-30"
     },
     {
       "collection": "session_audio_purge_jobs",
@@ -956,18 +1011,6 @@
       "reviewed": "2026-12-02"
     },
     {
-      "site": "backend/utils/batch_pipeline/record_seal_sweeper.py",
-      "expression": "f'{namespace}_control'",
-      "collection_pattern": "batch_pipeline_*_control",
-      "owner": "record seal sweeper discovery cursor (SCA-7909)",
-      "unit": "hourly sweeper run",
-      "reads_per_unit_budget": 1,
-      "reads_per_day_budget": 24,
-      "basis": "planning-bound",
-      "source": "backend/utils/batch_pipeline/record_seal_sweeper.py load_cursor: one get of the control/record_seal_sweeper_cursor document per run; the CronJob runs hourly with concurrencyPolicy Forbid (charts/batch-pipeline-worker/templates/record-seal-sweeper.yaml). One write per apply run.",
-      "reviewed": "2026-12-10"
-    },
-    {
       "site": "backend/utils/batch_pipeline/claimable_ready.py",
       "expression": "f'{namespace}_jobs'",
       "collection_pattern": "batch_pipeline_*_jobs",
@@ -1162,10 +1205,6 @@
     {
       "collection": "operational_hold_release_plan_shards",
       "reason": "Immutable fragments of a reviewed account-erasure approval. The erasure worker reads one exact hash-prefix document for each matching object lookup. This collection carries no queue, lease, retry, or progress state and is never polled."
-    },
-    {
-      "collection": "record_seal_repair_backlog_cursor_v1",
-      "reason": "Document ID in the existing batch_pipeline_prod_maintenance collection, not a new collection. The computed-name scanner over-approximates .collection(collection_name) sites. Shards append count/index to encrypted document frontiers; no account state or plaintext identifiers are stored. One point read per lane per run and checkpoint writes per attempted metadata page."
     },
     {
       "collection": "parakeet_batch",

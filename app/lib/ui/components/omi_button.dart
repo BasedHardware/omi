@@ -81,6 +81,7 @@ class OmiButton extends StatefulWidget {
     this.height,
     this.labelStyle,
     this.maxLines = 1,
+    this.haptic,
   });
 
   const OmiButton.secondary({
@@ -94,6 +95,7 @@ class OmiButton extends StatefulWidget {
     this.expand = false,
     this.pill = false,
     this.maxLines = 1,
+    this.haptic,
   })  : variant = OmiButtonVariant.secondary,
         colors = null,
         width = null,
@@ -111,6 +113,7 @@ class OmiButton extends StatefulWidget {
     this.expand = false,
     this.pill = false,
     this.maxLines = 1,
+    this.haptic,
   })  : variant = OmiButtonVariant.destructive,
         colors = null,
         width = null,
@@ -128,6 +131,7 @@ class OmiButton extends StatefulWidget {
     this.expand = false,
     this.pill = false,
     this.maxLines = 1,
+    this.haptic,
   })  : variant = OmiButtonVariant.tertiary,
         colors = null,
         width = null,
@@ -146,6 +150,7 @@ class OmiButton extends StatefulWidget {
     this.expand = false,
     this.pill = false,
     this.maxLines = 1,
+    this.haptic,
   })  : variant = OmiButtonVariant.toolbar,
         colors = null,
         width = null,
@@ -192,6 +197,10 @@ class OmiButton extends StatefulWidget {
   /// Lines before the label ellipsizes; null wraps the full label without truncation.
   final int? maxLines;
 
+  /// Haptic feedback played on tap. Defaults to [OmiHaptic.light] for [OmiButtonVariant.primary]
+  /// and [OmiHaptic.none] for all other variants so low-emphasis actions ("Skip", "Cancel") stay quiet.
+  final OmiHaptic? haptic;
+
   /// Reports [error] the same way a thrown [onPressed] future is reported.
   ///
   /// Use this when the handler must not return that future — a confirm dialog would
@@ -216,6 +225,8 @@ class _OmiButtonState extends State<OmiButton> {
 
   Future<void> _handlePressed() async {
     if (_loading) return;
+    final haptic = widget.haptic ?? (widget.variant == OmiButtonVariant.primary ? OmiHaptic.light : OmiHaptic.none);
+    if (haptic != OmiHaptic.none) unawaited(OmiHaptics.play(haptic));
     final FutureOr<void> result;
     try {
       result = widget.onPressed!();

@@ -396,6 +396,9 @@ func TestRecordFieldsEncodesPlannedTranscriptAndFailsClosedWithoutObligation(t *
 			if err != nil {
 				t.Fatalf("recordFields(%s): %v", level, err)
 			}
+			if _, written := fields["data_protection_level"]; written {
+				t.Error("record update repeated the stored protection level")
+			}
 			if fields[clientProcessingField] != docstore.DeleteField {
 				t.Fatalf("client_processing = %#v, want DeleteField", fields[clientProcessingField])
 			}

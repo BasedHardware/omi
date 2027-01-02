@@ -8,18 +8,27 @@ import sys
 
 try:
     import torch  # type: ignore[reportMissingImports]  # Optional GPU image dependency
-    import nemo.collections.asr as nemo_asr  # type: ignore[reportMissingImports]  # Optional GPU image dependency
+except ImportError:
+    torch = None
+
+try:
+    import nemo.collections.asr as nemo_asr  # type: ignore[reportMissingImports]  # Parakeet image only
+except ImportError:
+    nemo_asr = None
+
+try:
     from pyannote.audio import Pipeline  # type: ignore[reportMissingImports]  # Optional GPU image dependency
     from pyannote.audio.pipelines import VoiceActivityDetection  # type: ignore[reportMissingImports]
     from huggingface_hub import hf_hub_download
 except ImportError:
-    torch = None
-    nemo_asr = None
     Pipeline = None
     VoiceActivityDetection = None
     hf_hub_download = None
 
+from config.batch_pipeline_providers import provider_config
 from diarizer.batch_pipeline_models import create_local_worker
+from diarizer.cohere2_vllm import CohereVLLMWords
+from diarizer.cohere2_words import Cohere2Words
 from diarizer.worker_image import producing_image_digest
 from utils.batch_pipeline.session_objects import fetch_session_audio
 
@@ -111,6 +120,24 @@ def load_local_worker(artifacts, *, device='cpu', dtype='float32', model_batch_s
     The caller explicitly configures the dedicated-batch provider policy, just
     like serving; this helper does not mutate environment or storage policy.
     """
+    config = provider_config()
+    if config.words == 'cohere2':
+        if config.parakeet_phrase_boosting:
+            raise ValueError('Cohere requires Parakeet phrase boosting disabled')
+        if (device, dtype) != ('cuda:0', 'bfloat16') or torch is None:
+            raise RuntimeError('Cohere requires BF16 CUDA')
+        words = (
+            CohereVLLMWords() if 'BATCH_PIPELINE_COHERE2_VLLM_URL' in os.environ else Cohere2Words.load(torch, device)
+        )
+        diarizer, vad = load_pyannote_pair(model_batch_size, device=device)
+        return create_local_worker(
+            fetch_audio=partial(fetch_session_audio, artifacts),
+            persist_result=artifacts.persist_result,
+            vad_model=vad,
+            parakeet_model=None,
+            cohere_words=words,
+            pyannote_model=diarizer,
+        )
     asr, diarizer, vad = load_local_models(device=device, dtype=dtype, model_batch_size=model_batch_size)
     return create_local_worker(
         fetch_audio=partial(fetch_session_audio, artifacts),
@@ -123,7 +150,12 @@ def load_local_worker(artifacts, *, device='cpu', dtype='float32', model_batch_s
 
 def load_worker(artifacts):
     model_batch_size = _model_batch_size_override()
-    if torch is None or nemo_asr is None or Pipeline is None or VoiceActivityDetection is None:
+    if (
+        torch is None
+        or Pipeline is None
+        or VoiceActivityDetection is None
+        or (provider_config().words != 'cohere2' and nemo_asr is None)
+    ):
         raise RuntimeError('batch worker requires the joint GPU image')
     if hf_hub_download is None or not torch.cuda.is_available() or torch.cuda.device_count() != 1:
         raise RuntimeError('batch worker requires exactly one visible dedicated CUDA GPU')

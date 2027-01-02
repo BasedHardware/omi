@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel"
+	recording "github.com/BasedHardware/omi/backend-go/internal/recording/rules"
 )
 
 // Home steps (utils/conversations/home_step.py).
@@ -57,6 +58,7 @@ const (
 // because Python treats unset and empty differently.
 func ConfigKeys() []string {
 	return []string{
+		"GO_RECORDING_STATE_READS",
 		"HOME_STEP_PROJECTION",
 		"HOME_EMPTY_OUTPUT_NOISE",
 		"HOME_PROCESSING_MAX_AGE_SECONDS",
@@ -91,7 +93,7 @@ func ListRow(r readmodel.Row, in readmodel.ListRowInputs) (readmodel.Served, err
 	p := newProjector(in.Config, in.Now)
 	row := cloneMap(r)
 	p.homeStep(row, in.ShowHeld)
-	placeholderTitleWire(row, p.cfg.stepEnabled && row[keyHomeStep] == stepReady)
+	p.titleProject(row, p.cfg.stepEnabled && row[keyHomeStep] == stepReady)
 	p.historical(row)
 	p.redactForList(row)
 	if p.err != nil {
@@ -105,6 +107,9 @@ func ListRow(r readmodel.Row, in readmodel.ListRowInputs) (readmodel.Served, err
 
 // homeStep is home_step.project.
 func (p *projector) homeStep(row map[string]any, showHeld bool) {
+	if p.projectRecording(row) {
+		return
+	}
 	step := p.classify(row, showHeld)
 	if step == stepReady {
 		// home_latency.observe tests record_lane_owner against a set.
@@ -118,9 +123,11 @@ func (p *projector) homeStep(row map[string]any, showHeld bool) {
 
 // CardHold applies home_titles.placeholder_title_wire to a caller-owned card and its
 // structured map. Cards do not run detail history or load job admissions.
-func CardHold(row readmodel.Row, now time.Time) error {
+func CardHold(row readmodel.Row, now time.Time, cfg readmodel.HomeConfig) error {
+	// Cards only share the recording switch with the list and detail projections.
 	p := newProjector(nil, now)
-	placeholderTitleWire(row, false)
+	p.cfg.recordingReads = defaultOn(cfg, "GO_RECORDING_STATE_READS")
+	p.titleProject(row, false)
 	if p.err != nil {
 		return p.err
 	}
@@ -134,7 +141,7 @@ func DetailHold(
 ) (readmodel.Row, error) {
 	p := newProjector(cfg, now)
 	row := cloneMap(r)
-	placeholderTitleWire(row, false)
+	p.titleProject(row, false)
 	p.historical(row)
 	if p.err != nil {
 		return nil, p.err
@@ -145,6 +152,7 @@ func DetailHold(
 // config is HomeConfig parsed the way config/home.py, config/transcription_pending.py,
 // config/historical_tier.py, config/enrichment.py and config/summary_guarantee.py read it.
 type config struct {
+	recordingReads                                                               bool
 	stepEnabled, emptyOutputNoise, settledEmptyWire, presentationGate, queueHold bool
 	sealWait, pendingRetry, staleEmptyNoise, historicalOpen, firstWeek           bool
 	processingMaxAge, transcriptionMaxAge, deadlineSeconds                       int64
@@ -177,6 +185,7 @@ func StepEnabled(env readmodel.HomeConfig) bool {
 
 func parseConfig(env readmodel.HomeConfig) config {
 	return config{
+		recordingReads:      defaultOn(env, "GO_RECORDING_STATE_READS"),
 		stepEnabled:         StepEnabled(env),
 		emptyOutputNoise:    defaultOn(env, "HOME_EMPTY_OUTPUT_NOISE"),
 		settledEmptyWire:    defaultOn(env, "HOME_SETTLED_EMPTY_WIRE_ENABLED"),
@@ -250,6 +259,9 @@ func firstWeekEnabled(env readmodel.HomeConfig) bool {
 
 // classify is home_step.classify.
 func (p *projector) classify(row map[string]any, showHeld bool) string {
+	if state := p.checkpoint(row); state.Valid() {
+		return recording.HomeStep(recording.Row{State: state})
+	}
 	if !p.cfg.stepEnabled {
 		return ""
 	}
@@ -351,4 +363,33 @@ func FolderRow(row readmodel.Row, now time.Time) (readmodel.Served, error) {
 		return nil, p.err
 	}
 	return readmodel.Served(row), nil
+}
+
+func (p *projector) checkpoint(row map[string]any) recording.State {
+	if !p.cfg.recordingReads {
+		return ""
+	}
+	state, ok := row["go_recording_state"].(string)
+	if !ok {
+		return ""
+	}
+	return recording.State(state)
+}
+
+func (p *projector) projectRecording(row map[string]any) bool {
+	state := p.checkpoint(row)
+	if !state.Valid() {
+		return false
+	}
+	if step := recording.HomeStep(recording.Row{State: state}); step != "" {
+		row[keyHomeStep] = step
+		row["allowance_held"] = state == recording.Held
+		if state == recording.Held {
+			row["transcription_admission"] = "allowance_held"
+		}
+		if state == recording.Failed {
+			row[keyStatus], row["tile_state"] = statusCompleted, stepFailed
+		}
+	}
+	return true
 }

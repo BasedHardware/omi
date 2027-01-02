@@ -1,21 +1,50 @@
 package conversationviews
 
 import (
+	"errors"
 	"maps"
 	"math"
 	"strings"
 	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel"
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel/disclosure"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel/homeproject"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel/rowvisible"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 )
 
-// DeveloperCard applies the shared visibility and title decisions to a
+// DeveloperCards shares the MCP card-page disclosure rule. Only ranged
+// rows need a transcript reload, and no lines enter the Developer response.
+func (s *Store) DeveloperCards(tx docstore.TenantReadTx, uid string, now time.Time) func(docstore.ScanRow) (map[string]any, bool, error) {
+	list := s.newMCPList(tx, uid, &viewBudget{MaxDocuments: 500, ReadDeadline: now.Add(24 * time.Second), clk: clock.System{}})
+	return func(r docstore.ScanRow) (map[string]any, bool, error) {
+		if disclosure.StandaloneRanges(r.Fields) {
+			// The reduced view deliberately omits relevance, merge and
+			// protection fields. Check the original before reading speech.
+			if body, visible := s.list.cfg.developerCard(r, now); !visible || body == nil {
+				return nil, visible, nil
+			}
+			id := r.Path[strings.LastIndexByte(r.Path, '/')+1:]
+			view, err := list.project(r, id)
+			if errors.Is(err, disclosure.ErrHidden) || errors.Is(err, ErrMissing) || errors.Is(err, disclosure.ErrPairingUnknown) {
+				return nil, false, nil
+			}
+			if err != nil {
+				return nil, false, err
+			}
+			r.Fields = view
+		}
+		body, visible := s.list.cfg.developerCard(r, now)
+		return body, visible, nil
+	}
+}
+
+// developerCard applies the shared visibility and title decisions to a
 // transcript-free snapshot. Locked and malformed rows consume a visible
 // position before the Developer response model drops them.
-func DeveloperCard(r docstore.ScanRow, now time.Time) (map[string]any, bool) {
+func (cfg ListConfig) developerCard(r docstore.ScanRow, now time.Time) (map[string]any, bool) {
 	fields := r.Fields
 	visible, err := rowvisible.Visible(fields, readmodel.Visibility{Presentation: true, Now: now})
 	if err != nil || !visible || fields["status"] != "completed" {
@@ -36,9 +65,13 @@ func DeveloperCard(r docstore.ScanRow, now time.Time) (map[string]any, bool) {
 	note["title"] = noteTitle(row)
 	note["category"] = valueOr(category(note["category"]), "other")
 	body := maps.Clone(fields)
+	delete(body, "deleted_spans")
+	delete(body, "send_blocked_spans")
+	delete(body, "v3_recording_ids")
+	delete(body, "claims")
 	body["id"] = id
 	body["structured"] = note
-	if err := homeproject.CardHold(body, now); err != nil {
+	if err := homeproject.CardHold(body, now, cfg.Home); err != nil {
 		return nil, true
 	}
 	body["participants_included"] = false

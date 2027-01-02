@@ -83,6 +83,7 @@ def app(user, monkeypatch):
         'get_app_by_id_db',
         lambda _: dict(id='app', approved=True, private=False, external_integration=external),
     )
+    monkeypatch.setattr(integration.apps_utils.app_state, 'get_app_grants', lambda uid, ids: {})
     monkeypatch.setattr(integration.redis_db, 'get_enabled_apps', lambda uid: ['app'])
     found = dict(items=[dict(id=f'card{n:02}') for n in range(CARDS)], current_page=1, total_pages=1, per_page=CARDS)
     monkeypatch.setattr(integration, 'search_conversations', lambda **kwargs: found)

@@ -79,6 +79,9 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 {{- if not (has .Values.custody (list "off" "live")) -}}
 {{- fail "custody must be off or live" -}}
 {{- end -}}
+{{- if and (eq (toString .Values.GO_RECORD_SEAL) "true") (ne (toString .Values.GO_RECORDING_SHADOW) "true") -}}
+{{- fail "GO_RECORD_SEAL requires recording shadow" -}}
+{{- end -}}
 {{- if eq .Values.custody "live" -}}
 {{- if or (ne .Values.mode "serve") (ne .Values.settings "live") -}}
 {{- fail "live custody needs mode=serve and settings=live" -}}

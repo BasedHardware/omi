@@ -125,8 +125,9 @@ def commit_capture(
             if prior:
                 observation.stored = True
         identity = digest if framed or routed else None
-        if framed or routed:
-            validate_frames(frames, int(metadata['sample_rate']), allow_empty=not framed)
+        # Private readers can discover bare media by listing the prefix.
+        if framed and not routed:
+            validate_frames(frames, int(metadata['sample_rate']))
         if framed:
             metadata['custody_manifest_path'] = f'audio-outbox/{uid}/{name}/{identity}.bin{suffix}'
         destination = {'bucket': bucket} if routed else {}
@@ -142,6 +143,10 @@ def commit_capture(
         blob, generation = _load_version(bucket, path, prior['generation'] if prior else None)
         if (blob.metadata or {}).get('sha256') != digest:
             raise ValueError('audio custody media digest mismatch')
+        if routed:
+            # Regional readers require a published receipt. Keep the original on
+            # its pending route even if the table fails every Listen hold retry.
+            validate_frames(frames, int(metadata['sample_rate']), allow_empty=not framed)
         manifest = {
             'schema': 'audio_custody_v1',
             'media': {'bucket': bucket.name, 'path': path, 'generation': generation, 'sha256': digest},

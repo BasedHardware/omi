@@ -36,6 +36,9 @@ TARGET_KEYS = ('service', 'routeAction', 'urlRedirect')
 METHODS = ('GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS')
 # Quotas for a global external Application Load Balancer path matcher and URL map.
 LIMITS = {'rules': 1000, 'predicates': 1000, 'pathTemplateMatch': 100, 'tests': 100}
+PYTHON_FALLBACK = 'Python fallback'
+PYTHON_CORS = 'Python CORS'
+INVERTED_LIMITS = {'rules': 900, 'predicates': 900, 'pathTemplateMatch': 90}
 # Priority bands. apid's managed rules sit above every converted rule, so a more specific
 # apid rule always wins; the planners refuse an apid rule that would split another service's.
 CONVERTED_BASE, CONVERTED_STEP = 100_000, 10
@@ -388,9 +391,9 @@ def counts(matcher: dict) -> dict:
             'pathTemplateMatch': sum('pathTemplateMatch' in m for m in matches)}
 
 
-def check_limits(matcher: dict) -> dict:
+def check_limits(matcher: dict, limits=LIMITS) -> dict:
     c = counts(matcher)
-    over = [k for k, v in c.items() if v > LIMITS[k]]
+    over = [k for k, v in c.items() if v > limits[k]]
     if over:
         raise ValueError(f'path matcher over its limits: {over} ({c})')
     if mode(matcher) == 'route':
@@ -491,7 +494,14 @@ def tests(host: str, matcher: dict) -> list[dict]:
     """
     out = [{'description': 'api default', 'host': host, 'path': '/url-map-sample-default',
             'service': default_target(matcher)['service']}]
-    for path in dict.fromkeys(p for p in rule_samples(matcher) if isinstance(p, str) and '?' not in p):
+    source = matcher
+    if any(r.get('description') == PYTHON_CORS for r in matcher.get('routeRules', [])):
+        # The default depends on the method. Keep the explicit service tests,
+        # leaving the hundreds of generated fallbacks to the offline replay.
+        out = []
+        source = {**matcher, 'routeRules': [r for r in matcher['routeRules']
+                                           if r.get('description') not in (PYTHON_CORS, PYTHON_FALLBACK)]}
+    for path in dict.fromkeys(p for p in rule_samples(source) if isinstance(p, str) and '?' not in p):
         # a test holds a path, no query; headers would fix no method either
         found = [resolve(matcher, method, path) for method in METHODS]
         if 'service' in found[0] and all(t == found[0] for t in found):
@@ -616,7 +626,9 @@ def managed_weight(matcher: dict, routes: list[tuple[str, str]], priority: int, 
     clash, and any route that would not otherwise reach the backend incumbent. Guards
     (`guard_rule`) are not live rules of the wave; a weighted wave rule without them is refused."""
     url_paths = {p for _, p, *_ in routes}
-    mine = managed_rules(matcher, description, url_paths, incumbent if method_only else None)
+    # On an inverted map the incumbent's explicit fallback must survive a wave change.
+    inverted = matcher.get('defaultService') == apid
+    mine = managed_rules(matcher, description, url_paths, incumbent if method_only or inverted else None)
     guard_live = managed_guards(matcher, description)
     others = {**matcher, 'routeRules': [r for r in matcher['routeRules'] if r not in mine and r not in guard_live]}
     if guards and any(r['priority'] == guard_priority for r in others['routeRules']):
@@ -658,7 +670,9 @@ def managed_plan(matcher: dict, routes: list[tuple[str, str]], priority: int, de
     gives the rule weight puts the guards above it, and the inverse to 0 removes both together,
     so no request ever meets a weighted wave rule without its guards (`_check_guards`)."""
     url_paths = {p for _, p, *_ in routes}
-    mine = managed_rules(matcher, description, url_paths, incumbent if method_only else None)
+    # On an inverted map the incumbent's explicit fallback must survive a wave change.
+    inverted = matcher.get('defaultService') == apid
+    mine = managed_rules(matcher, description, url_paths, incumbent if method_only or inverted else None)
     out = deepcopy(matcher)
     out['routeRules'] = [r for r in out['routeRules'] if r not in mine and r not in managed_guards(matcher, description)]
     if to_weight:
@@ -668,7 +682,7 @@ def managed_plan(matcher: dict, routes: list[tuple[str, str]], priority: int, de
                 raise ValueError(f'{description}: guards need a priority above the wave rule ({priority})')
             added.append(guard_rule(guards, guard_priority, description, incumbent))
         out['routeRules'] = sorted([*out['routeRules'], *added], key=lambda r: r['priority'])
-    check_limits(out)
+    check_limits(out, INVERTED_LIMITS if inverted else LIMITS)
     _check_guards(out, routes, priority, description, guards, guard_priority, incumbent)
     # Any method of the managed paths may move (a carried method-agnostic rule moves them all);
     # nothing on another rule's paths may.

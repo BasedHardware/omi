@@ -20,12 +20,7 @@ import database.users as users_db
 import database.redis_db as redis_db
 from utils.other import endpoints as auth
 from utils.log_sanitizer import sanitize
-from utils.llm.gateway_error_contract import (
-    BYOK_QUOTA_ERROR_DETAIL,
-    BYOK_RATE_LIMIT_ERROR_DETAIL,
-    is_byok_quota_error,
-    is_byok_rate_limit_gateway_error,
-)
+from utils.llm.gateway_error_contract import BYOK_RATE_LIMIT_FAILURE_CLASS
 from utils.executors import run_blocking, db_executor, llm_executor
 from utils.integrations_registry import oauth_authorization_query, resolve_integration_provider, scope_consent_pending
 from utils.retrieval.tools.google_utils import (
@@ -283,13 +278,13 @@ async def synthesize_connector_data(
             ),
         )
     except Exception as e:
-        if is_byok_quota_error(e):
-            # The LLM error callback already logged the account-state warning.
-            raise HTTPException(status_code=429, detail=BYOK_QUOTA_ERROR_DETAIL) from None
-        if not is_byok_rate_limit_gateway_error(e):
+        detail = connector_synthesis.byok_error_detail(e)
+        if detail is None:
             raise
-        logger.warning('Connector synthesis halted because the configured BYOK provider is rate limited')
-        raise HTTPException(status_code=429, detail=BYOK_RATE_LIMIT_ERROR_DETAIL) from None
+        # The LLM callback already warned for quota and route exclusions.
+        if detail['code'] == BYOK_RATE_LIMIT_FAILURE_CLASS:
+            logger.warning('Connector synthesis halted because the configured BYOK provider is rate limited')
+        raise HTTPException(status_code=429, detail=detail) from None
     if synthesis is None:
         raise HTTPException(status_code=502, detail="connector_synthesis_failed")
     return ConnectorSynthesisResponse(

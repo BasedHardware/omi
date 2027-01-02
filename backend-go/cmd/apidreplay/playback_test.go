@@ -30,6 +30,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/api/synchttp"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/cloudhttp"
+	"github.com/BasedHardware/omi/backend-go/internal/playback"
 )
 
 type audioCase struct {
@@ -227,5 +228,5 @@ func audioPorts(t *testing.T, e env) synchttp.AudioPorts {
 		r := f.Given.Rule
 		return rules.FlagSnapshot{Loaded: true, Configured: true, Rules: []rules.FlagRule{{Key: "free-history-30d", Active: r.Active, Rollout: r.Rollout, Payload: r.Payload}}}
 	}}
-	return synchttp.AudioPorts{CloseFastPath: captureconfig.DefaultOn(v["PUSHER_RECORD_CLOSE_FAST_PATH_ENABLED"]), History: playbackwire.History(e.Docs, e.Clock, gate, ""), Artifacts: objects, Encode: syncstore.PlaybackJSON, Row: syncstore.PlaybackRow(e.Docs, playbackwire.Allows), Dispatch: d.Dispatch, Clock: e.Clock, Demand: demand}
+	return synchttp.AudioPorts{RecordingCuts: playback.RecordingCuts, CloseFastPath: captureconfig.DefaultOn(v["PUSHER_RECORD_CLOSE_FAST_PATH_ENABLED"]), History: playbackwire.History(e.Docs, e.Clock, gate, ""), Artifacts: objects, Encode: syncstore.PlaybackJSON, Row: syncstore.PlaybackRow(e.Docs, playbackwire.Allows, nil), Dispatch: d.Dispatch, Clock: e.Clock, Demand: demand}
 }

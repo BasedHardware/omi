@@ -589,6 +589,35 @@ class AppLocalizationsRo extends AppLocalizations {
       'Acest lucru va deperechia dispozitivul astfel încât să poată fi conectat la alt telefon. Va trebui să mergi la Setări > Bluetooth și să uiți dispozitivul pentru a finaliza procesul.';
 
   @override
+  String get deviceLastKnownLocation => 'Ultima locație cunoscută';
+
+  @override
+  String get deviceApproximateLocation => 'Ultima locație aproximativă';
+
+  @override
+  String deviceLastSeenWhen(String when) {
+    return 'Văzut ultima dată $when';
+  }
+
+  @override
+  String get deviceLastSeenJustNow => 'Văzut ultima dată chiar acum';
+
+  @override
+  String deviceLocationSavedWhen(String when) {
+    return 'Locație salvată $when, înainte de deconectare';
+  }
+
+  @override
+  String get openInMaps => 'Deschide în Hărți';
+
+  @override
+  String get deviceSaveLastLocation => 'Salvează ultima locație';
+
+  @override
+  String get deviceSaveLastLocationDesc =>
+      'Permite accesul la locație pentru a vedea unde se deconectează dispozitivul data viitoare.';
+
+  @override
   String get deviceNotConnected => 'Dispozitiv neconectat';
 
   @override
@@ -1706,14 +1735,14 @@ class AppLocalizationsRo extends AppLocalizations {
     String _temp0 = intl.Intl.pluralLogic(
       count,
       locale: localeName,
-      other: 'DISPOZITIVE',
-      one: 'DISPOZITIV',
+      other: 'dispozitive',
+      one: 'dispozitiv',
     );
-    return '$count $_temp0 GĂSIT(E) ÎN APROPIERE';
+    return '$count $_temp0 în apropiere';
   }
 
   @override
-  String get pairingSuccessful => 'ÎMPERECHERE REUȘITĂ';
+  String get pairingSuccessful => 'Conectare reușită!';
 
   @override
   String errorConnectingAppleWatch(String error) {
@@ -1746,7 +1775,8 @@ class AppLocalizationsRo extends AppLocalizations {
   String get backgroundActivity => 'Activitate în fundal';
 
   @override
-  String get backgroundActivityDesc => 'Ca Omi să continue înregistrarea cu ecranul stins sau când schimbi aplicația.';
+  String get backgroundActivityDesc =>
+      'Omi poate continua înregistrarea când ecranul este oprit sau când folosești o altă aplicație.';
 
   @override
   String get locationAccess => 'Acces la locație';
@@ -1856,7 +1886,7 @@ class AppLocalizationsRo extends AppLocalizations {
   String get whatsYourName => 'Cum te cheamă?';
 
   @override
-  String get speakTranscribeSummarize => 'Vorbește. Transcrie. Rezumă.';
+  String get speakTranscribeSummarize => 'Tu vorbești. Omi ia notițe.';
 
   @override
   String get signInWithApple => 'Conectare cu Apple';
@@ -1880,51 +1910,46 @@ class AppLocalizationsRo extends AppLocalizations {
   String get appleWatchSetup => 'Configurare Apple Watch';
 
   @override
-  String get permissionRequestedExclaim => 'Permisiune solicitată!';
+  String get permissionRequestedExclaim => 'Înapoi la Apple Watch-ul tău';
 
   @override
-  String get microphonePermission => 'Permisiune microfon';
+  String get microphonePermission => 'Lasă Omi să te audă';
 
   @override
-  String get permissionGrantedNow =>
-      'Permisiune acordată! Acum:\n\nDeschideți aplicația Omi pe ceas și apăsați „Continuare” mai jos';
+  String get permissionGrantedNow => 'Deschide Omi pe Apple Watch-ul tău, apoi atinge Continuă aici.';
 
   @override
   String get needMicrophonePermission =>
-      'Avem nevoie de permisiunea microfonului.\n\n1. Apasă \"Acordă permisiunea\"\n2. Permite pe iPhone\n3. Aplicația de ceas se va închide\n4. Redeschide și apasă \"Continuă\"';
+      'Omi are nevoie de acces la microfon pentru a înregistra conversațiile. Atinge Continuă, apoi alege dacă acorzi accesul pe iPhone. Dacă Omi se închide pe ceas, deschide-l din nou.';
 
   @override
-  String get grantPermissionButton => 'Acordă permisiunea';
+  String get grantPermissionButton => 'Continuă';
 
   @override
   String get needHelp => 'Ai nevoie de ajutor?';
 
   @override
   String get troubleshootingSteps =>
-      'Depanare:\n\n1. Asigurați-vă că Omi este instalat pe ceas\n2. Deschideți aplicația Omi pe ceas\n3. Căutați fereastra de permisiuni\n4. Apăsați „Permite” când vi se solicită\n5. Aplicația de pe ceas se va închide - redeschideți-o\n6. Reveniți și apăsați „Continuare” pe iPhone';
+      'Instalează și deschide Omi pe ceas. Permite accesul la microfon dacă vrei să înregistrezi. Dacă aplicația se închide, deschide-o din nou. Apoi atinge Continuă pe iPhone.';
 
   @override
   String get recordingStartedSuccessfully => 'Înregistrarea a început cu succes!';
 
   @override
   String get permissionNotGrantedYet =>
-      'Permisiunea nu a fost acordată încă. Te rugăm să te asiguri că ai permis accesul la microfon și ai redeschis aplicația pe ceas.';
+      'Omi încă are nevoie de acces la microfon. Verifică setările, apoi redeschide Omi pe ceas.';
 
   @override
-  String errorRequestingPermission(String error) {
-    return 'Eroare la solicitarea permisiunii: $error';
-  }
+  String get errorRequestingPermission => 'Nu am putut solicita accesul la microfon. Încearcă din nou.';
 
   @override
-  String errorStartingRecording(String error) {
-    return 'Eroare la pornirea înregistrării: $error';
-  }
+  String get errorStartingRecording => 'Nu am putut verifica conexiunea cu Apple Watch-ul tău. Încearcă din nou.';
 
   @override
   String get selectPrimaryLanguage => 'Selectează limba principală';
 
   @override
-  String get languageBenefits => 'Omi folosește această limbă pentru transcriere, rezumate și amintiri.';
+  String get languageBenefits => 'Omi va nota ce spui și va crea rezumate și amintiri în această limbă.';
 
   @override
   String get whatsYourPrimaryLanguage => 'Care este limba ta principală?';
@@ -5023,14 +5048,14 @@ class AppLocalizationsRo extends AppLocalizations {
 
   @override
   String get unableToOpenWatchApp =>
-      'Nu se poate deschide aplicația Apple Watch. Deschide manual aplicația Watch pe Apple Watch și instalează Omi din secțiunea \"Aplicații disponibile\".';
+      'Deschide aplicația Watch pe iPhone. Găsește Omi la Aplicații disponibile și atinge Instalează.';
 
   @override
   String get appleWatchConnectedSuccessfully => 'Apple Watch conectat cu succes!';
 
   @override
   String get appleWatchNotReachable =>
-      'Apple Watch încă nu este accesibil. Asigură-te că aplicația Omi este deschisă pe ceas.';
+      'Nu am reușit să ne conectăm la Apple Watch-ul tău. Deschide Omi pe ceas și încearcă din nou.';
 
   @override
   String errorCheckingConnection(String error) {
@@ -9374,7 +9399,7 @@ class AppLocalizationsRo extends AppLocalizations {
       'Apasă butonul o dată, rostește întrebarea, apoi apasă din nou când ai terminat';
 
   @override
-  String get deviceOnboardingProcessingQuestion => 'Se procesează întrebarea ta…';
+  String get deviceOnboardingProcessingQuestion => 'Se gândește…';
 
   @override
   String get deviceOnboardingListening => 'Ascultă…';
@@ -9418,7 +9443,7 @@ class AppLocalizationsRo extends AppLocalizations {
 
   @override
   String get deviceRecordingChoiceFailed =>
-      'Nu s-a putut confirma starea înregistrării. Verifică conexiunea și încearcă din nou.';
+      'Nu am putut confirma dacă Omi înregistrează. Verifică conexiunea și încearcă din nou.';
 
   @override
   String get deviceRecordingChoiceTitle => 'Când să înregistreze Omi?';
@@ -12187,7 +12212,7 @@ class AppLocalizationsRo extends AppLocalizations {
   }
 
   @override
-  String get findDeviceNoneTitle => 'Niciun Omi găsit';
+  String get findDeviceNoneTitle => 'Nu am putut găsi Omi-ul tău';
 
   @override
   String get findDeviceNoneMessage => 'Pornește-l și ține-l aproape de telefon.';
@@ -13262,7 +13287,7 @@ class AppLocalizationsRo extends AppLocalizations {
 
   @override
   String get pairingNotFoundOrDropped =>
-      'Couldn\'t reach your Omi. Make sure it\'s charged, close to your phone, and its light is blinking, then try again.';
+      'Verifică că Omi-ul tău este încărcat și că lumina este roșie. Ține-l aproape de telefon și încearcă din nou.';
 
   @override
   String get pairingBondRecovery => 'Forget Omi in your phone’s Bluetooth settings, then try pairing again.';
@@ -14454,7 +14479,7 @@ class AppLocalizationsRo extends AppLocalizations {
   }
 
   @override
-  String get pairingPowerOnTitle => 'Pornește Omi';
+  String get pairingPowerOnTitle => 'Pornește Omi-ul';
 
   @override
   String get pairingPowerOnSubtitle => 'Apasă butonul o dată și ține-l aproape de telefon.';
@@ -15945,7 +15970,7 @@ class AppLocalizationsRo extends AppLocalizations {
 
   @override
   String get permissionPrimingLocationBody =>
-      'Omi notează unde a avut loc fiecare conversație, ca să o poți găsi ulterior după loc. Poți schimba oricând această opțiune în Setări.';
+      'Omi folosește locația ta pentru a nota unde au avut loc conversațiile și pentru a oferi răspunsuri locale în chat (cum ar fi vremea și locurile din apropiere), folosind AI și căutarea pe web. Poți schimba acest lucru oricând în Setări.';
 
   @override
   String get permissionPrimingLocationCta => 'Permite accesul la locație';
@@ -15972,6 +15997,15 @@ class AppLocalizationsRo extends AppLocalizations {
   String get pairingConnected => 'Conectat';
 
   @override
+  String get pairingEmptyWake => 'Nicio lumină? Apasă o dată butonul lui Omi. Încă stins? Încarcă pandantivul.';
+
+  @override
+  String get pairingEmptyBlue => 'Lumină albastră? Deconectează Omi de la celălalt telefon.';
+
+  @override
+  String get pairingEmptyRed => 'Lumină roșie fixă sau intermitentă? Ține Omi aproape de iPhone-ul tău.';
+
+  @override
   String get pairingClosedCheckLight => 'Nicio lumină? Apasă butonul o dată ca să-l pornești.';
 
   @override
@@ -15981,7 +16015,7 @@ class AppLocalizationsRo extends AppLocalizations {
   String get pairingClosedCheckNear => 'Ține dispozitivul lângă telefon, apoi încearcă din nou.';
 
   @override
-  String get pairingPickerClosed => 'Fereastra de asociere a fost închisă.';
+  String get pairingPickerClosed => 'Niciun dispozitiv selectat.';
 
   @override
   String get pairingReadyTitle => 'Omi este gata';
@@ -16033,8 +16067,7 @@ class AppLocalizationsRo extends AppLocalizations {
       'Conectarea nu a reușit. Verifică dacă lumina este roșie și dacă dispozitivul este lângă telefon sau alege alt dispozitiv.';
 
   @override
-  String get pairingPickerUnavailable =>
-      'Fereastra de asociere nu s-a putut deschide. Încearcă din nou peste câteva momente.';
+  String get pairingPickerUnavailable => 'Nu am putut începe conectarea. Încearcă din nou puțin mai târziu.';
 
   @override
   String get pairingSetupFailed =>
@@ -16294,7 +16327,7 @@ class AppLocalizationsRo extends AppLocalizations {
       'Se conectează în continuare… Verifică dacă lumina este roșie și dacă dispozitivul este chiar lângă telefon.';
 
   @override
-  String get pairingSwitchingDevice => 'Se oprește conectarea la acest dispozitiv…';
+  String get pairingSwitchingDevice => 'Se încheie această conexiune…';
 
   @override
   String get pairingHelpTitle => 'Ajutor pentru asociere';
@@ -16465,7 +16498,7 @@ class AppLocalizationsRo extends AppLocalizations {
 
   @override
   String get pairingNewDeviceHint =>
-      'Dispozitivele deja configurate pe acest telefon sunt enumerate mai sus și nu vor apărea când asociezi unul nou. Nu apare în listă? Pornește-l, ține-l aproape de telefon, apoi asociază-l.';
+      'Deja conectat anterior? Alege-l de mai sus. Pentru un dispozitiv nou, pornește-l și ține-l aproape de telefon.';
 
   @override
   String get voiceSetupTitle => 'Învață-o pe Omi să recunoască vocile';
@@ -17488,6 +17521,118 @@ class AppLocalizationsRo extends AppLocalizations {
   String get cancelOfferConfirmKeep => 'Păstrează planul meu';
 
   @override
+  String get cancelTrialTitle30 => '30 de zile, gratuit';
+
+  @override
+  String get cancelTrialTitle45 => 'Încă 15 zile, gratuit';
+
+  @override
+  String get cancelTrialSub30 => 'O săptămână trece repede. Toată luna e din partea noastră.';
+
+  @override
+  String get cancelTrialSub45 => 'Nu ești încă sigur? Nu te grăbi, e din partea noastră.';
+
+  @override
+  String get cancelTrialBadge => 'Ofertă unică';
+
+  @override
+  String get cancelTrialWas7 => '7 zile';
+
+  @override
+  String get cancelTrialWas30 => '30 de zile';
+
+  @override
+  String get cancelTrialFree30 => '30 de zile\ngratuit';
+
+  @override
+  String get cancelTrialFree45 => '45 de zile\ngratuit';
+
+  @override
+  String get cancelTrialUnit => 'de Omi Pro';
+
+  @override
+  String get cancelTrialToday => '\$0 astăzi';
+
+  @override
+  String get cancelTrialTodayBody => 'Tot ce include Pro rămâne deblocat.';
+
+  @override
+  String get cancelTrialReminder => 'Fără surprize';
+
+  @override
+  String get cancelTrialReminderBody => 'Îți vom aminti cu 3 zile înainte de final.';
+
+  @override
+  String cancelTrialTermsYear(String date, String price) {
+    return 'Gratuit până pe $date, apoi $price pe an. Anulează oricând înainte.';
+  }
+
+  @override
+  String cancelTrialTermsMonth(String date, String price) {
+    return 'Gratuit până pe $date, apoi $price pe lună. Anulează oricând înainte.';
+  }
+
+  @override
+  String get cancelTrialAccept30 => 'Obține 30 de zile gratuite';
+
+  @override
+  String get cancelTrialAccept45 => 'Obține încă 15 zile gratuite';
+
+  @override
+  String cancelPaidTitleMonth(String price) {
+    return 'Luna viitoare la $price';
+  }
+
+  @override
+  String get cancelPaidTitleYear => 'Plătim jumătate din anul următor';
+
+  @override
+  String get cancelPaidSubtitle => 'Rămâi cu Omi Pro și păstrează toate beneficiile pe care le ai.';
+
+  @override
+  String cancelPaidAcceptMonth(String price) {
+    return 'Obține o lună la $price';
+  }
+
+  @override
+  String get cancelPaidAcceptYear => 'Obține 6 luni gratuite';
+
+  @override
+  String get cancelPaidFreeYear => '6 luni\ngratuite';
+
+  @override
+  String get cancelPaidUnitYear => 'în următorul an de abonament';
+
+  @override
+  String get cancelPaidUnitMonth => 'pentru o lună întreagă de Omi Pro';
+
+  @override
+  String cancelPaidTodayYear(String date) {
+    return 'Abonamentul tău este plătit până pe $date.';
+  }
+
+  @override
+  String cancelPaidTodayMonth(String price, String date) {
+    return 'Luna ta la $price începe pe $date.';
+  }
+
+  @override
+  String get cancelPaidFact => 'Totul rămâne disponibil';
+
+  @override
+  String get cancelPaidFactBody => 'Păstrează toate funcțiile Omi Pro.';
+
+  @override
+  String cancelPaidTermsMonth(String price, String date, String renewal, String renewalDate) {
+    return '$price pe $date, apoi $renewal pe lună începând cu $renewalDate. Poți anula oricând.';
+  }
+
+  @override
+  String cancelPaidTermsYear(String price, String date, String renewal, String renewalDate) {
+    return '$price pentru un an pe $date, apoi $renewal pe an începând cu $renewalDate. Poți anula oricând.';
+  }
+
+  @override
   String get deviceCalendarTitle => 'Calendarul dispozitivului';
 
   @override
@@ -18181,7 +18326,7 @@ class AppLocalizationsRo extends AppLocalizations {
   String get freshNotificationsOffTitle => 'Notificările sunt dezactivate';
 
   @override
-  String get freshNotificationsOffBody => 'Nu vei ști când este gata un rezumat sau o sarcină.';
+  String get freshNotificationsOffBody => 'Nu vei primi alerte când rezumatele sau sarcinile vor fi gata.';
 
   @override
   String get freshLocationOffTitle => 'Locația este dezactivată';
@@ -18193,7 +18338,7 @@ class AppLocalizationsRo extends AppLocalizations {
   String get freshTurnOnInSettings => 'Activează din Setări';
 
   @override
-  String get freshContinueWithout => 'Continuă fără';
+  String get freshContinueWithout => 'Continuă oricum';
 
   @override
   String get freshMoreLanguages => 'Mai multe limbi';
@@ -18235,13 +18380,13 @@ class AppLocalizationsRo extends AppLocalizations {
   String get freshKickerPower => 'Pornire și oprire';
 
   @override
-  String get freshTurnOffTitle => 'Hai să vezi cum oprești Omi';
+  String get freshTurnOffTitle => 'Oprește Omi-ul';
 
   @override
   String get freshTurnOffDetail => 'Lumina se stinge și Omi se oprește';
 
   @override
-  String get freshTurnOnTitle => 'Hai să vezi cum pornești Omi';
+  String get freshTurnOnTitle => 'Pornește Omi-ul din nou';
 
   @override
   String get freshTurnOnPress => 'Apasă butonul o dată';
@@ -18546,5 +18691,107 @@ class AppLocalizationsRo extends AppLocalizations {
       'Omi nu a putut încărca un fișier în acest format. Contactează echipa de suport pentru ajutor.';
 
   @override
-  String get transcriptReadUnavailable => 'We can\'t load this transcript right now.';
+  String get transcriptReadUnavailable => 'Nu putem încărca această transcriere momentan.';
+
+  @override
+  String get connectDotStepPaste => 'Lipește mesajul copiat în Dot-ul tău';
+
+  @override
+  String get connectDotSetUp => 'Configurează în Dot';
+
+  @override
+  String homeOfflineUpdated(String time) {
+    return 'Offline · Actualizat $time';
+  }
+
+  @override
+  String homeCouldNotRefreshUpdated(String time) {
+    return 'Nu s-a putut actualiza · Actualizat $time';
+  }
+
+  @override
+  String homeLastUpdated(String time) {
+    return 'Ultima actualizare $time';
+  }
+
+  @override
+  String get batteryAfterFirstCharge => 'Bateria apare după prima încărcare (~20–30 min)';
+
+  @override
+  String get batteryChargingFirstReading => 'Bateria se încarcă · citire în ~20–30 min';
+
+  @override
+  String get batteryFirstChargeSheetTitle => 'Citirea bateriei';
+
+  @override
+  String get batteryFirstChargeSheetBody =>
+      'Procentul bateriei Omi devine fiabil după prima încărcare. Până atunci, îl ascundem ca să nu vezi un număr inexact.';
+
+  @override
+  String get batteryFirstChargeReliableLabel => 'Citire fiabilă';
+
+  @override
+  String get batteryFirstChargeReliableValue => 'Aproximativ 20–30 minute în încărcător';
+
+  @override
+  String get batteryFirstChargeFullLabel => 'Încărcare completă';
+
+  @override
+  String get batteryFirstChargeFullValue => 'Aproximativ 45–60 minute';
+
+  @override
+  String get batteryFirstChargeUnplugTip =>
+      'În timpul încărcării, citirea poate rămâne ascunsă până când scoți Omi pentru scurt timp din încărcător.';
+
+  @override
+  String get useLocationInChat => 'Folosește locația în chat';
+
+  @override
+  String get useLocationInChatDesc =>
+      'Partajează locația ta cu chatul Omi și căutarea pe web pentru răspunsuri locale, precum vremea și locurile din apropiere.';
+
+  @override
+  String get pairingTurnBluetoothOn => 'Activează Bluetooth';
+
+  @override
+  String get pairingAndroidBluetoothOff => 'Bluetooth este dezactivat. Activează-l pentru a-ți găsi Omi.';
+
+  @override
+  String get pairingBluetoothWaiting => 'Omi va începe căutarea imediat ce Bluetooth este gata.';
+
+  @override
+  String get pairingBluetoothUnavailable => 'Verifică setările Bluetooth ale telefonului și încearcă din nou.';
+
+  @override
+  String get pairingNearbyDevices => 'Permite dispozitivele din apropiere';
+
+  @override
+  String get pairingNearbyReason =>
+      'Omi are nevoie de această permisiune pentru a găsi dispozitivul tău purtabil și a se conecta la acesta.';
+
+  @override
+  String get pairingLocationReason => 'Această versiune de Android necesită acces la locație pentru a-ți găsi Omi.';
+
+  @override
+  String get pairingNearbySettings =>
+      'În Setări, apasă pe Permisiuni și permite dispozitivele din apropiere pentru Omi.';
+
+  @override
+  String get pairingLocationSettings =>
+      'În Setări, apasă pe Permisiuni și permite accesul la locație pentru Omi cât timp folosești aplicația.';
+
+  @override
+  String get pairingBluetoothOffTitle => 'Activează Bluetooth';
+
+  @override
+  String get pairingBluetoothWaitingTitle => 'În așteptarea Bluetooth';
+
+  @override
+  String get pairingBluetoothUnavailableTitle => 'Bluetooth indisponibil';
+
+  @override
+  String get setupGetOmiDevice => 'Cumpără un Omi';
+
+  @override
+  String get pairingErrorTryAgain => 'Nu am reușit să ne conectăm. Hai să încercăm din nou.';
 }

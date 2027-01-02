@@ -12,6 +12,8 @@ abstract final class AgentLogos {
   static String get omi => Assets.agentLogos.omi.path;
   static String get chatGpt => Assets.agentLogos.chatgpt.path;
   static String get claude => Assets.agentLogos.claude.path;
+  static String get dot => Assets.agentLogos.dot.path;
+  static String get duet => Assets.agentLogos.duet.path;
   static String get muse => Assets.agentLogos.muse.path;
 
   /// Null for an agent the person named, which shows a terminal glyph.
@@ -27,6 +29,11 @@ abstract final class AgentLogos {
             null => null,
           },
       };
+
+  static String forGuest(GuestAgent guest) => switch (guest) {
+        GuestAgent.dot => dot,
+        GuestAgent.duet => duet,
+      };
 }
 
 /// An app's icon as a rounded square, or [icon] (a terminal glyph by default) on a neutral tile when
@@ -36,6 +43,9 @@ class AgentLogo extends StatelessWidget {
 
   AgentLogo.forAgent(ConnectableAgent agent, {Key? key, double size = 32})
       : this(AgentLogos.forAgent(agent), key: key, size: size);
+
+  AgentLogo.forGuest(GuestAgent guest, {Key? key, double size = 32})
+      : this(AgentLogos.forGuest(guest), key: key, size: size);
 
   final String? asset;
   final double size;
@@ -70,15 +80,17 @@ class AgentLogo extends StatelessWidget {
   }
 }
 
-/// The top of a setup sheet: Omi and [agent], and what the sheet does.
+/// The top of a setup sheet: Omi and [agent] (or [guest]), and what the sheet does.
 class AgentSetupHeader extends StatelessWidget {
-  const AgentSetupHeader({super.key, required this.agent, required this.title});
+  const AgentSetupHeader({super.key, required this.agent, this.guest, required this.title});
 
   final ConnectableAgent agent;
+  final GuestAgent? guest;
   final String title;
 
   @override
   Widget build(BuildContext context) {
+    final guest = this.guest;
     return Column(
       children: [
         const SizedBox(height: OmiSpacing.sm),
@@ -90,7 +102,7 @@ class AgentSetupHeader extends StatelessWidget {
               padding: EdgeInsets.symmetric(horizontal: OmiSpacing.md),
               child: Icon(Icons.sync_alt, semanticLabel: null),
             ),
-            AgentLogo.forAgent(agent, size: 56),
+            guest != null ? AgentLogo.forGuest(guest, size: 56) : AgentLogo.forAgent(agent, size: 56),
           ],
         ),
         const SizedBox(height: OmiSpacing.lg),

@@ -10,13 +10,11 @@
 // touches capture, the safety WAL or custody. Pacing ends at once when the app comes to the
 // foreground, the phone starts charging, or local storage may refuse new audio.
 //
-// The kill switch of the locked schedule ([LockedParkV2]) restores the earlier rule: pace only under
-// thermal pressure, for at most [BacklogPacing.maxDeferral]. That rule also covers a phone whose
-// charging state was never readable.
+// When the phone's charging state was never readable, thermal pacing still covers backlog
+// deferral for at most [BacklogPacing.maxDeferral].
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
-import 'package:omi/services/experiments/locked_park_v2.dart';
 import 'package:omi/utils/logger.dart';
 
 /// One `com.omi/phone_battery` `read` snapshot, or null when the platform could not provide one.
@@ -38,7 +36,7 @@ class BacklogPacing {
   BacklogPacing({PhoneBatteryReader? readBattery, DateTime Function()? clock, bool Function()? paceUnplugged})
       : _readBattery = readBattery ?? _readPhoneBattery,
         _clock = clock ?? DateTime.now,
-        _paceUnplugged = paceUnplugged ?? (() => LockedParkV2.enabled);
+        _paceUnplugged = paceUnplugged ?? (() => true);
 
   static final BacklogPacing instance = BacklogPacing();
 

@@ -66,12 +66,12 @@ def digest(value):
     return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
 
-# HorizontalPodAutoscalers own .spec.replicas on exactly these Deployments (chart-defined), so
-# identity hashes exclude that one field for them only, and only while the same read proves a live
-# HPA (minReplicas >= 1) targets each of them; the HPA objects are bound by UID and spec hash.
-# Every other workload, including the operator-scaled T4 fallback, keeps its replica count bound;
-# image, UID and any other spec change still refuses.
-HPA_DEPLOYMENTS = frozenset({TARGET, "record-seal-worker"})
+# For this Deployment the same read must prove a live HPA (minReplicas >= 1) owns
+# .spec.replicas. The HPA object is bound by UID and spec hash.
+HPA_DEPLOYMENTS = frozenset({TARGET})
+# Operators hand-scale the saver under an approved stop limit. Scaling it during a batch
+# roll changes neither the image nor the rest of the spec. T4 and the canary stay bound.
+PLAYBACK_SAVER = "go-playback-saver"
 # Fields the Job controller and API defaulting add to a CronJob-created Job, with their defaults.
 JOB_DEFAULTED = {
     "completionMode": "NonIndexed",
@@ -88,8 +88,10 @@ JOB_GENERATED_LABELS = frozenset(
 
 def identity_spec(obj):
     spec = copy.deepcopy(obj["spec"])
-    if obj["kind"] == "Deployment" and obj["metadata"].get("name") in HPA_DEPLOYMENTS:
-        spec.pop("replicas", None)
+    if obj["kind"] == "Deployment":
+        name = obj["metadata"].get("name")
+        if name in HPA_DEPLOYMENTS or name == PLAYBACK_SAVER:
+            spec.pop("replicas", None)
     return spec
 
 

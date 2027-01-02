@@ -19,10 +19,11 @@ import 'package:omi/utils/logger.dart';
 /// An agent once it is connected, or has a key it has not used: whether it answers the pendant button, what to
 /// try with it, and how to disconnect it.
 class AgentPage extends StatelessWidget {
-  const AgentPage({super.key, required this.agents, required this.agent});
+  const AgentPage({super.key, required this.agents, required this.agent, this.guest});
 
   final AgentsController agents;
   final ConnectableAgent agent;
+  final GuestAgent? guest;
 
   @override
   Widget build(BuildContext context) {
@@ -30,23 +31,35 @@ class AgentPage extends StatelessWidget {
       listenable: agents,
       builder: (context, _) {
         final agent = this.agent;
+        final guest = this.guest;
         final connections = agents.connections!;
         final link = connections.linkOf(agent);
         return Scaffold(
-          appBar: OmiPageBar(leading: const OmiBackButton(), title: Text(agent.displayName)),
+          appBar: OmiPageBar(leading: const OmiBackButton(), title: Text(guest?.displayName ?? agent.displayName)),
           body: ListView(
             padding: const EdgeInsets.fromLTRB(OmiSpacing.md, OmiSpacing.sm, OmiSpacing.md, OmiSpacing.xxl),
             children: [
-              _Status(agent: agent, link: link, lastUsedAt: _lastUsedAt(connections)),
+              _Status(agent: agent, guest: guest, link: link, lastUsedAt: _lastUsedAt(connections)),
               const SizedBox(height: OmiSpacing.xl),
               // An agent that has not used its key yet has nothing to take the button with.
               if (link == AgentLink.connected && _canTakeButton) ...[
-                _PendantButton(agents: agents, agent: agent),
+                _PendantButton(agents: agents, agent: agent, guest: guest),
                 const SizedBox(height: OmiSpacing.xl),
               ],
-              if (agent == HostedAgent.chatGpt) ...[
+              if (agent == HostedAgent.chatGpt && guest == null) ...[
                 const _ChatGptExamples(),
                 const SizedBox(height: OmiSpacing.xl),
+              ],
+              // Dot shares ChatGPT's connection, so someone who subscribed a Work chat earlier can point the
+              // button at their Dot from here.
+              if (guest == GuestAgent.dot && link == AgentLink.connected && connections.takesButton(agent)) ...[
+                OmiButton.secondary(
+                  key: const ValueKey('dot_setup_button'),
+                  label: context.l10n.connectDotSetUp,
+                  expand: true,
+                  onPressed: () => setUpAgent(context, agents, agent, guest: guest),
+                ),
+                const SizedBox(height: OmiSpacing.xs),
               ],
               // A key made elsewhere gets no new link, which would make a second agent under its name.
               if (agent is KeyAgent && !agent.isManual && connections.keyFor(agent) != null) ...[
@@ -80,15 +93,17 @@ class AgentPage extends StatelessWidget {
 }
 
 class _Status extends StatelessWidget {
-  const _Status({required this.agent, required this.link, required this.lastUsedAt});
+  const _Status({required this.agent, this.guest, required this.link, required this.lastUsedAt});
 
   final ConnectableAgent agent;
+  final GuestAgent? guest;
   final AgentLink link;
   final DateTime? lastUsedAt;
 
   @override
   Widget build(BuildContext context) {
     final l10n = context.l10n;
+    final guest = this.guest;
     final connected = link == AgentLink.connected;
     final color = connected ? OmiColors.success : OmiColors.textSecondary;
     final lastUsed = lastUsedAt;
@@ -103,13 +118,13 @@ class _Status extends StatelessWidget {
     };
     return Row(
       children: [
-        AgentLogo.forAgent(agent, size: 56),
+        guest != null ? AgentLogo.forGuest(guest, size: 56) : AgentLogo.forAgent(agent, size: 56),
         const SizedBox(width: OmiSpacing.md),
         Expanded(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text(agent.displayName, style: OmiType.title2),
+              Text(guest?.displayName ?? agent.displayName, style: OmiType.title2),
               const SizedBox(height: OmiSpacing.xs),
               Row(
                 children: [
@@ -130,10 +145,11 @@ class _Status extends StatelessWidget {
 
 /// Whether [agent] answers the pendant button, and a test while it does.
 class _PendantButton extends StatefulWidget {
-  const _PendantButton({required this.agents, required this.agent});
+  const _PendantButton({required this.agents, required this.agent, this.guest});
 
   final AgentsController agents;
   final ConnectableAgent agent;
+  final GuestAgent? guest;
 
   @override
   State<_PendantButton> createState() => _PendantButtonState();
@@ -149,7 +165,7 @@ class _PendantButtonState extends State<_PendantButton> {
   /// The person asked for this agent, so it gets the button even when another one was chosen before.
   Future<void> _setUp() async {
     final agents = widget.agents;
-    if (!await setUpAgent(context, agents, widget.agent) || !mounted) return;
+    if (!await setUpAgent(context, agents, widget.agent, guest: widget.guest) || !mounted) return;
     final connections = agents.connections!;
     if (!connections.hasButton(widget.agent)) {
       await setPendantButton(context, agents, connections.buttonIdOf(widget.agent));
@@ -226,7 +242,10 @@ class _PendantButtonState extends State<_PendantButton> {
   Widget build(BuildContext context) {
     final l10n = context.l10n;
     final connections = widget.agents.connections!;
-    final detail = l10n.pendantButtonPressOnce(widget.agent.displayName);
+    // Dot subscribes directly via MCP Events; Duet shares Claude's OAuth connection, while the button runs a Claude
+    // routine.
+    final buttonTarget = widget.guest == GuestAgent.dot ? widget.guest!.displayName : widget.agent.displayName;
+    final detail = l10n.pendantButtonPressOnce(buttonTarget);
     if (!connections.takesButton(widget.agent)) {
       return OmiSettingsGroup(
         children: [

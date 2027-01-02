@@ -4,10 +4,13 @@ import importlib.util
 from pathlib import Path
 import socket
 import sys
+import time
 from unittest.mock import patch
 
 import pytest
+import yaml
 
+from tests.unit.test_batch_pipeline_chart import by_name, render_prod
 from utils.batch_pipeline import record_producer_proof as proof_module
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -71,6 +74,24 @@ def test_probe_matches_expected_table_on_current_tree():
     assert admission.compare(result) == []
     assert result['contract'] == proof_module.PRODUCER_PROOF_CONTRACT == 2
     assert result['findings'] == [] and result['errors'] == {}
+
+
+@pytest.mark.parametrize('coverage', ['pusher', 'pusher,pushd'])
+def test_reader_queries_exactly_the_requested_populations(tmp_path, coverage):
+    dual = coverage == 'pusher,pushd'
+    started = time.time() - 600
+    items = [probe._pod('pusher-live', 'pusher', started)]
+    if dual:
+        items.append(probe._pod('pushd-live', 'pushd', started))
+    selector = 'app.kubernetes.io/name in (pusher,pushd)' if dual else 'app.kubernetes.io/name=pusher'
+    reader = probe.Harness(proof_module, None, tmp_path)
+    proof = reader.read(items, coverage=coverage)
+    assert [probe._selector(url) for url in reader.urls] == [('/api/v1/namespaces/prod-omi-backend/pods', selector)]
+    assert set(proof['pods']) == {item['metadata']['name'] for item in items}
+    assert proof['pushd_pods'] == (1 if dual else 0)
+    assert not reader.dead({'p': probe._token('pusher-live', started, engine='pusher')}, proof)
+    assert not reader.dead({'d': probe._token('pushd-live', started)}, proof)
+    assert reader.dead({'d': probe._token('pushd-gone', started)}, proof) == dual
 
 
 def test_probe_fails_always_held_fixture(monkeypatch):

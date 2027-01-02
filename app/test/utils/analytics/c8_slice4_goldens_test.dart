@@ -1,6 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/utils/analytics/analytics_manager.dart';
+import 'package:omi/utils/analytics/registry/events.g.dart';
 import 'package:omi/utils/platform/platform_service.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -97,7 +98,7 @@ void fireC8Slice4(AnalyticsManager analytics) {
   analytics.integrationsPageOpened();
   analytics.paymentsPageOpened();
   analytics.connectDevicePageOpened();
-  analytics.getOmiDeviceClicked();
+  analytics.getOmiDeviceClicked(source: GetOmiDeviceClickedSource.connectDevice);
   analytics.connectionGuideOpened();
   analytics.dataPrivacyPageOpened();
   analytics.aiAppGeneratorPageOpened();
@@ -415,7 +416,7 @@ List<List<Object>> c8Slice4Goldens(Map<String, Object> globals) => [
       ],
       [
         'Get Omi Device Clicked',
-        {...globals},
+        {...globals, 'source': 'connect_device'},
       ],
       [
         'Connection Guide Opened',

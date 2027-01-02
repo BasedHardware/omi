@@ -222,6 +222,7 @@ class _FakeLimitless implements LimitlessDeviceConnection {
   final List<Map<String, Object?>?> pages;
   int _extractIdx = 0;
   final acks = <int>[];
+  bool failAck = false;
   bool batchMode = false;
   bool realTimeMode = false;
 
@@ -242,13 +243,18 @@ class _FakeLimitless implements LimitlessDeviceConnection {
   int? get clockDriftOffsetMs => null;
 
   @override
+  Future<Map<String, int>?> getStorageStatus() async => null;
+
+  @override
   Map<String, Object?>? extractFramesWithSessionInfo() {
     if (_extractIdx >= pages.length) return null;
-    return pages[_extractIdx++];
+    final page = pages[_extractIdx++];
+    return page == null ? null : {'first_index': page['max_index'], ...page};
   }
 
   @override
   Future<void> acknowledgeProcessedData(int index) async {
+    if (failAck) throw StateError('write failed');
     acks.add(index);
   }
 
@@ -893,12 +899,15 @@ void main() {
       ],
     );
     final gate = Completer<void>();
-    final local = _FakeLocalSync()..addGate = gate.future;
+    final entered = Completer<void>();
+    final local = _FakeLocalSync()
+      ..addGate = gate.future
+      ..addEntered = entered;
     final wal = storageWal();
     final sync = storageSyncWith(local, card, wal);
 
     final future = sync.syncAll();
-    await Future.delayed(const Duration(milliseconds: 200));
+    await entered.future;
     sync.setDevice(BtDevice(id: 'devkit-2', name: 'Other', type: DeviceType.omi, rssi: -40));
     gate.complete();
     await future;
@@ -1109,6 +1118,68 @@ void main() {
       if (!timed) expect(persisted.filePath, contains('_clke${persisted.clockRun}_'));
       expect(card.acks.last, 1);
       expect(wal.timerStart, raw);
+    });
+  }
+
+  for (final mode in ['complete', 'partial', 'retry', 'replay']) {
+    test('Limitless keeps the saved prefix and resumes from the first outstanding page ($mode)', () async {
+      final complete = mode == 'complete';
+      final card = _FakeLimitless(pages: [
+        for (final index in [10, if (complete) 11, 12])
+          {
+            'max_index': index,
+            'timestamp_ms': 1794740000000,
+            'opus_frames': <List<int>>[
+              if (index != 11) [index]
+            ],
+          },
+      ]);
+      final wal = Wal(
+        timerStart: 1794740000,
+        codec: BleAudioCodec.opus,
+        seconds: 5,
+        status: WalStatus.miss,
+        storage: WalStorage.flashPage,
+        device: 'limitless-1',
+        fileNum: 0,
+        storageOffset: 10,
+        storageTotalBytes: 12,
+      );
+      final local = _FakeLocalSync();
+      final sync = FlashPageWalSyncImpl(_Listener())
+        ..testDevice = BtDevice(id: 'limitless-1', name: 'Limitless', type: DeviceType.limitless, rssi: -40)
+        ..testConnection = card
+        ..testWals = [wal]
+        ..setLocalSync(local);
+      addTearDown(sync.stop);
+      card.failAck = mode == 'retry';
+      if (complete) {
+        await sync.syncWal(wal: wal);
+        expect(wal.status, WalStatus.synced);
+        expect(card.acks.last, 12);
+      } else {
+        await expectLater(sync.syncWal(wal: wal), throwsException);
+        expect(wal.status, WalStatus.miss);
+        expect(wal.storageOffset, card.failAck ? 10 : 11);
+        expect(card.acks, card.failAck ? isEmpty : isNotEmpty);
+        expect(card.acks, everyElement(10));
+        card.failAck = false;
+        expect(local.added.single.totalFrames, 1);
+        card.pages.addAll([
+          for (final index in [if (mode != 'partial') 10, 11, 12])
+            {
+              'max_index': index,
+              'timestamp_ms': 1794740000000,
+              'opus_frames': <List<int>>[
+                if (index != 11) [index]
+              ],
+            },
+        ]);
+        await sync.syncWal(wal: wal);
+        expect(wal.status, WalStatus.synced);
+        expect(card.acks.last, 12);
+      }
+      expect(local.added.last.totalFrames, mode == 'partial' ? 1 : 2);
     });
   }
 

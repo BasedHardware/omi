@@ -8,6 +8,7 @@ table; a removed gap that still fails, or an improved row left xfailed, fails CI
 
 import ast
 import json
+import re
 from dataclasses import replace
 from functools import lru_cache
 from pathlib import Path
@@ -144,9 +145,16 @@ def scope_definitions(nodes):
             yield from scope_definitions(ast.iter_child_nodes(node))
 
 
+def go_source(path):
+    return (BACKEND.parent / path).read_text()
+
+
 @lru_cache(maxsize=None)
 def function_source(cite):
     module, _, function = cite.partition(':')
+    if module.endswith('.go'):
+        found = re.search(rf'^func (?:\([^)]*\) )?{re.escape(function)}\(.*?^}}', go_source(module), re.M | re.S)
+        return found.group() if found else ''
     source, node = module_source(module)
     if not function:
         return source
@@ -331,7 +339,8 @@ def assert_clause(row, clause):
         else:
             assert row.exit.kind in {'sweeper', 'decay', 'lease'}, row.exit.cite
             module, separator, function = row.exit.cite.partition(':')
-            assert separator and function and function_node(module_source(module)[0], function), row.exit.cite
+            assert separator and function, row.exit.cite
+            assert module.endswith('.go') or function_node(module_source(module)[0], function), row.exit.cite
             assert function_source(row.exit.cite), row.exit.cite
     elif clause == 'entry_deadline':
         if not row.terminal:
@@ -875,6 +884,24 @@ def test_terminal_success_alert_exemption_cannot_hide_debt():
     row = next(row for row in STATES if row.key == 'finalization:blocked_byok')
     with pytest.raises(AssertionError):
         assert_clause(replace(row, alert_required=False), 'dwell_alert')
+
+
+def test_go_recording_due_is_scheduled_and_clears_custody():
+    """The Go exit must be reached from a timer and must write the field it claims to release."""
+    runtime = 'backend-go/cmd/workerd/recording_runtime.go:startSessionLoops'
+    assert re.search(r's\.tick\(ctx, logger, "recording_due", [^)]*s\.recordingDue\)', function_source(runtime))
+    due = 'backend-go/cmd/workerd/recording_due.go'
+    assert 's.processDue(' in function_source(f'{due}:recordingDue')
+    assert 's.sealer.RecoverDue(' in function_source(f'{due}:processDue')
+    store = 'backend-go/internal/adapters/pushdrecord/due.go'
+    for caller, callee in (
+        ('RecoverDue', 's.recoverRecording('),
+        ('recoverRecording', 's.sealDue('),
+        ('sealDue', 's.duePatch('),
+        ('duePatch', 'updateSessions(f, patch, row{})'),
+    ):
+        assert callee in function_source(f'{store}:{caller}'), caller
+    assert function_source(f'{store}:Missing') == ''
 
 
 def test_capacity_abandonment_declares_conditional_exit_and_honest_repair_gaps():

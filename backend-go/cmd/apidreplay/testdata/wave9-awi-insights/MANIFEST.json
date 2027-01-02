@@ -1,0 +1,46 @@
+{
+  "cases": [
+    {
+      "id": "wave9-awi-insights-canonical",
+      "sha256": "0875a7f3488b91173da52296117003f1d3666e99a6e4bf9734a089d960762211"
+    },
+    {
+      "id": "wave9-awi-insights-clear",
+      "sha256": "63c8219d9842266bfea94349a54d2e8647df13943e10536f3b8ac40c1e102aac"
+    },
+    {
+      "id": "wave9-awi-insights-create",
+      "sha256": "71b62ec9916e6be54d2c164baf124dd4b3b4dc3513466543b384c3f8a15fe2d7"
+    },
+    {
+      "id": "wave9-awi-insights-delete",
+      "sha256": "ff76dad675b2c49587ef398a821fd356d8d6bac5abc0e4c8f77784ca74073adb"
+    },
+    {
+      "id": "wave9-awi-insights-graph",
+      "sha256": "ac5ea0d4172bcd1347fd854927c0f149aa9d8738d6741aa47fd59c25f5c8ff6b"
+    },
+    {
+      "id": "wave9-awi-insights-mark",
+      "sha256": "ce47c8b82e4f72f9ce3672c0a509dba34ce3dc6e5aa73b08d7c8551fa846c7cd"
+    },
+    {
+      "id": "wave9-awi-insights-update",
+      "sha256": "020d0f2f31c5dfeac7c69d0f54d732743d9b913df0698caa558629b48cb677b1"
+    }
+  ],
+  "python": {
+    "commit": "e665e03441fd11cc5bdb78440b37ef8b50c23a44",
+    "recorder": "port-goldens/1"
+  },
+  "python_sources": {
+    "backend/database/advice.py": "374d6d786f98d80373b0255b9664d31a6dca7d97925e906086af4a7d98d05c97",
+    "backend/database/knowledge_graph.py": "0fc997744f715f5dcc8fff037f4596c3f6c103eca75d85d9cf1050d2352f51e5",
+    "backend/models/advice.py": "bcab0d3d3a99f76383642e51bf3a517cdb2f1a2c0d5e23241c674ddb2d4fb111",
+    "backend/routers/advice.py": "81ba625d38577a55c1b8aa48db91e7a66781b7e4801fb761474ef18d86dee652",
+    "backend/routers/knowledge_graph.py": "5b89310a6854e00c2d050976e174c81d7056edaf6db631f67d08f73005bf3472",
+    "backend/utils/memory/canonical_graph.py": "f5618580a46fe189fc615f5f6172b30cf72e4074d2252e91f2297ca9435ffb16"
+  },
+  "schema": "parity-manifest/v1",
+  "unit": "wave9-awi-insights"
+}

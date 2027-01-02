@@ -17,12 +17,11 @@ from models.candidate import (
     CandidateResolutionRequest,
     SummaryTaskReference,
 )
-from models.task_intelligence import TaskWorkflowControl, TaskWorkflowMode
+from models.task_intelligence import TaskWorkflowMode
 from utils.action_item_visibility import visible_action_items
 from utils.other import endpoints as auth
 from utils.task_intelligence import candidate_service
 from utils.task_intelligence.chat_first_eligibility import resolve_task_intelligence_for_user
-from utils.task_intelligence import chat_first_e2e_fixture
 from utils.task_intelligence.task_links import TaskLinkValidationError
 from utils.task_intelligence.staged_migration import migrate_staged_tasks
 from utils.task_intelligence.summary_tasks import prepare_summary_task
@@ -105,43 +104,6 @@ def migrate_staged_candidates(
         control.model_copy(update={'workflow_mode': TaskWorkflowMode.read}),
         after_id=request.after_id,
         limit=request.limit,
-    )
-
-
-@router.get('/v1/candidates/control', response_model=TaskWorkflowControl, tags=['candidates'])
-def get_candidate_workflow_control(uid: str = Depends(auth.get_current_user_uid)) -> TaskWorkflowControl:
-    # The named E2E bundle exercises the real desktop transport failure path,
-    # rather than accepting a client-supplied capability override.  This is
-    # false for every non-local/offline account and unavailable in production.
-    if chat_first_e2e_fixture.is_control_unreachable(uid):
-        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail='Control temporarily unavailable')
-    try:
-        control = task_control_db.get_task_workflow_control(uid)
-    except Exception:
-        # This endpoint selects a shell. An unavailable control record must not
-        # expose a partial new experience or hide the legacy-safe response.
-        return TaskWorkflowControl()
-
-    try:
-        rollout = resolve_task_intelligence_for_user(
-            uid=uid,
-            workflow_mode=control.workflow_mode,
-            account_generation=control.account_generation,
-        )
-    except Exception:
-        # Control resolution is intentionally fail-closed: a backend outage or
-        # malformed generation fence keeps this user in the existing shell.
-        return control.model_copy(
-            update={
-                'workflow_mode': TaskWorkflowMode.off,
-            }
-        )
-
-    # Preserve the generation while projecting the server-owned product decision.
-    return control.model_copy(
-        update={
-            'workflow_mode': TaskWorkflowMode.read if rollout.intelligence_product_enabled else TaskWorkflowMode.off
-        }
     )
 
 

@@ -76,7 +76,7 @@ class RehearsalTest(unittest.TestCase):
         self.assertNotIn("do-not-print-this", raw)
         return result, json.loads(raw)
 
-    def test_five_forward_and_round_trip_patches_leave_live_objects_unchanged(self):
+    def test_forward_and_round_trip_patches_leave_live_objects_unchanged(self):
         original = copy.deepcopy(self.cluster.objects)
         result, receipt = self.rehearsal()
         self.assertEqual(result, 0)
@@ -88,8 +88,8 @@ class RehearsalTest(unittest.TestCase):
             self.assertNotEqual(evidence["forward"]["spec_sha256"], evidence["round_trip"]["spec_sha256"])
 
     def test_denials_and_unrelated_admission_changes_fail_closed(self):
-        self.cluster.denied = {"cronjobs.batch/record-seal-repair"}
-        self.cluster.mutate = {"deployments.apps/record-seal-worker"}
+        self.cluster.denied = {"deployments.apps/prod-omi-batch-pipeline-worker-t4"}
+        self.cluster.mutate = {"deployments.apps/prod-omi-batch-pipeline-worker"}
         result, receipt = self.rehearsal()
         self.assertEqual(result, 1)
         for direction in ("forward", "round_trip"):
@@ -97,10 +97,10 @@ class RehearsalTest(unittest.TestCase):
             self.assertFalse(receipt["workloads"][next(iter(self.cluster.mutate))][direction]["admitted"])
 
     def test_image_and_uid_drift_abort_before_patch(self):
-        target = "cronjobs.batch/record-seal-repair"
-        repair = self.cluster.objects[target]
-        original = copy.deepcopy(repair)
-        worker.pod_spec(repair)["containers"][0]["image"] = fixtures.THIRD
+        target = "deployments.apps/prod-omi-batch-pipeline-worker-t4"
+        workload = self.cluster.objects[target]
+        original = copy.deepcopy(workload)
+        worker.pod_spec(workload)["containers"][0]["image"] = fixtures.THIRD
         with self.assertRaisesRegex(ValueError, "baseline differs"):
             self.rehearsal()
         self.cluster.objects[target] = original

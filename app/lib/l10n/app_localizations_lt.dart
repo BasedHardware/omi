@@ -588,6 +588,35 @@ class AppLocalizationsLt extends AppLocalizations {
       'Taip atjungsite įrenginį, kad jį būtų galima prijungti prie kito telefono. Norėdami užbaigti procesą, turėsite eiti į Nustatymus > „Bluetooth\" ir pamiršti įrenginį.';
 
   @override
+  String get deviceLastKnownLocation => 'Paskutinė žinoma vieta';
+
+  @override
+  String get deviceApproximateLocation => 'Apytikslė paskutinė vieta';
+
+  @override
+  String deviceLastSeenWhen(String when) {
+    return 'Paskutinį kartą matyta $when';
+  }
+
+  @override
+  String get deviceLastSeenJustNow => 'Paskutinį kartą matyta ką tik';
+
+  @override
+  String deviceLocationSavedWhen(String when) {
+    return 'Vieta išsaugota $when, iki atsijungimo';
+  }
+
+  @override
+  String get openInMaps => 'Atidaryti žemėlapiuose';
+
+  @override
+  String get deviceSaveLastLocation => 'Išsaugoti paskutinę vietą';
+
+  @override
+  String get deviceSaveLastLocationDesc =>
+      'Leiskite prieigą prie vietos, kad pamatytumėte, kur jūsų įrenginys kitą kartą atsijungs.';
+
+  @override
   String get deviceNotConnected => 'Įrenginys neprijungtas';
 
   @override
@@ -1695,14 +1724,14 @@ class AppLocalizationsLt extends AppLocalizations {
     String _temp0 = intl.Intl.pluralLogic(
       count,
       locale: localeName,
-      other: 'ĮRENGINIAI',
-      one: 'ĮRENGINYS',
+      other: 'įrenginiai',
+      one: 'įrenginys',
     );
-    return 'RASTA $count $_temp0 NETOLIESE';
+    return '$count $_temp0 netoliese';
   }
 
   @override
-  String get pairingSuccessful => 'SUSIEJIMAS SĖKMINGAS';
+  String get pairingSuccessful => 'Ryšys užmegztas!';
 
   @override
   String errorConnectingAppleWatch(String error) {
@@ -1735,7 +1764,8 @@ class AppLocalizationsLt extends AppLocalizations {
   String get backgroundActivity => 'Foninė veikla';
 
   @override
-  String get backgroundActivityDesc => 'Kad Omi toliau įrašinėtų, kai ekranas išjungtas ar perjungiate programėlę.';
+  String get backgroundActivityDesc =>
+      'Omi gali toliau įrašinėti, kai ekranas išjungtas arba naudojate kitą programėlę.';
 
   @override
   String get locationAccess => 'Vietos prieiga';
@@ -1843,7 +1873,7 @@ class AppLocalizationsLt extends AppLocalizations {
   String get whatsYourName => 'Koks tavo vardas?';
 
   @override
-  String get speakTranscribeSummarize => 'Kalbėti. Transkribuoti. Apibendrinti.';
+  String get speakTranscribeSummarize => 'Jūs kalbate. Omi rašo pastabas.';
 
   @override
   String get signInWithApple => 'Prisijungti su Apple';
@@ -1867,51 +1897,46 @@ class AppLocalizationsLt extends AppLocalizations {
   String get appleWatchSetup => 'Apple Watch sąranka';
 
   @override
-  String get permissionRequestedExclaim => 'Leidimas paprašytas!';
+  String get permissionRequestedExclaim => 'Grįžkite prie savo Apple Watch';
 
   @override
-  String get microphonePermission => 'Mikrofono leidimas';
+  String get microphonePermission => 'Leiskite Omi girdėti jus';
 
   @override
-  String get permissionGrantedNow =>
-      'Leidimas suteiktas! Dabar:\n\nAtidarykite Omi programą savo laikrodyje ir paspauskite „Tęsti\" žemiau';
+  String get permissionGrantedNow => 'Atidarykite Omi savo Apple Watch, tada čia palieskite „Tęsti“.';
 
   @override
   String get needMicrophonePermission =>
-      'Mums reikia mikrofono leidimo.\n\n1. Paspauskite „Suteikti leidimą\"\n2. Leiskite savo iPhone\n3. Laikrodžio programėlė užsidarys\n4. Atidarykite iš naujo ir paspauskite „Tęsti\"';
+      'Omi reikia mikrofono prieigos, kad galėtų įrašinėti pokalbius. Palieskite „Tęsti“, tada savo iPhone pasirinkite, ar leisti prieigą. Jei Omi užsidaro laikrodyje, atidarykite jį dar kartą.';
 
   @override
-  String get grantPermissionButton => 'Suteikti leidimą';
+  String get grantPermissionButton => 'Tęsti';
 
   @override
   String get needHelp => 'Reikia pagalbos?';
 
   @override
   String get troubleshootingSteps =>
-      'Trikčių šalinimas:\n\n1. Įsitikinkite, kad Omi įdiegtas jūsų laikrodyje\n2. Atidarykite Omi programą savo laikrodyje\n3. Ieškokite leidimo iššokančio lango\n4. Paspauskite „Leisti\", kai bus paprašyta\n5. Programėlė jūsų laikrodyje užsidarys – atidarykite ją iš naujo\n6. Grįžkite ir paspauskite „Tęsti\" savo iPhone';
+      'Įdiekite ir atidarykite Omi laikrodyje. Jei norite įrašinėti, leiskite mikrofono prieigą. Jei programėlė užsidaro, atidarykite ją dar kartą. Tada savo iPhone palieskite „Tęsti“.';
 
   @override
   String get recordingStartedSuccessfully => 'Įrašymas pradėtas sėkmingai!';
 
   @override
   String get permissionNotGrantedYet =>
-      'Leidimas dar nesuteiktas. Įsitikinkite, kad leidote prieigą prie mikrofono ir iš naujo atidarėte programą savo laikrodyje.';
+      'Omi vis dar reikia mikrofono prieigos. Patikrinkite nustatymus, tada vėl atidarykite Omi laikrodyje.';
 
   @override
-  String errorRequestingPermission(String error) {
-    return 'Klaida prašant leidimo: $error';
-  }
+  String get errorRequestingPermission => 'Nepavyko paprašyti mikrofono prieigos. Bandykite dar kartą.';
 
   @override
-  String errorStartingRecording(String error) {
-    return 'Klaida pradedant įrašymą: $error';
-  }
+  String get errorStartingRecording => 'Nepavyko patikrinti jūsų Apple Watch ryšio. Bandykite dar kartą.';
 
   @override
   String get selectPrimaryLanguage => 'Pasirinkite savo pagrindinę kalbą';
 
   @override
-  String get languageBenefits => 'Omi naudoja šią kalbą transkribavimui, santraukoms ir prisiminimams.';
+  String get languageBenefits => 'Omi užrašys, ką sakote, ir sukurs santraukas bei prisiminimus šia kalba.';
 
   @override
   String get whatsYourPrimaryLanguage => 'Kokia jūsų pagrindinė kalba?';
@@ -4997,14 +5022,14 @@ class AppLocalizationsLt extends AppLocalizations {
 
   @override
   String get unableToOpenWatchApp =>
-      'Nepavyko atidaryti Apple Watch programos. Rankiniu būdu atidarykite Watch programą savo Apple Watch ir įdiekite Omi iš skyriaus \"Galimos programos\".';
+      'Savo iPhone atidarykite Watch programėlę. Raskite Omi skiltyje „Galimos programėlės“ ir palieskite „Įdiegti“.';
 
   @override
   String get appleWatchConnectedSuccessfully => 'Apple Watch sėkmingai prijungtas!';
 
   @override
   String get appleWatchNotReachable =>
-      'Apple Watch vis dar nepasiekiamas. Įsitikinkite, kad Omi programa atidaryta jūsų laikrodyje.';
+      'Nepavyko prisijungti prie jūsų Apple Watch. Atidarykite Omi laikrodyje ir bandykite dar kartą.';
 
   @override
   String errorCheckingConnection(String error) {
@@ -9341,7 +9366,7 @@ class AppLocalizationsLt extends AppLocalizations {
       'Vieną kartą paspauskite mygtuką, užduokite klausimą ir baigę paspauskite dar kartą';
 
   @override
-  String get deviceOnboardingProcessingQuestion => 'Apdorojamas jūsų klausimas…';
+  String get deviceOnboardingProcessingQuestion => 'Galvojama…';
 
   @override
   String get deviceOnboardingListening => 'Klausoma…';
@@ -9384,7 +9409,7 @@ class AppLocalizationsLt extends AppLocalizations {
 
   @override
   String get deviceRecordingChoiceFailed =>
-      'Nepavyko patvirtinti įrašymo būsenos. Patikrinkite ryšį ir bandykite dar kartą.';
+      'Nepavyko patvirtinti, ar Omi įrašinėja. Patikrinkite ryšį ir bandykite dar kartą.';
 
   @override
   String get deviceRecordingChoiceTitle => 'Kada „Omi“ turėtų įrašyti?';
@@ -12151,7 +12176,7 @@ class AppLocalizationsLt extends AppLocalizations {
   }
 
   @override
-  String get findDeviceNoneTitle => 'Omi nerastas';
+  String get findDeviceNoneTitle => 'Nepavyko rasti jūsų Omi';
 
   @override
   String get findDeviceNoneMessage => 'Įjunkite jį ir laikykite šalia telefono.';
@@ -13228,7 +13253,7 @@ class AppLocalizationsLt extends AppLocalizations {
 
   @override
   String get pairingNotFoundOrDropped =>
-      'Couldn\'t reach your Omi. Make sure it\'s charged, close to your phone, and its light is blinking, then try again.';
+      'Patikrinkite, ar jūsų Omi įkrautas ir ar jo lemputė raudona. Laikykite jį šalia telefono ir bandykite dar kartą.';
 
   @override
   String get pairingBondRecovery => 'Forget Omi in your phone’s Bluetooth settings, then try pairing again.';
@@ -14411,7 +14436,7 @@ class AppLocalizationsLt extends AppLocalizations {
   }
 
   @override
-  String get pairingPowerOnTitle => 'Įjunkite Omi';
+  String get pairingPowerOnTitle => 'Įjunkite savo Omi';
 
   @override
   String get pairingPowerOnSubtitle => 'Paspauskite mygtuką vieną kartą ir laikykite prie telefono.';
@@ -15900,7 +15925,7 @@ class AppLocalizationsLt extends AppLocalizations {
 
   @override
   String get permissionPrimingLocationBody =>
-      'Omi pažymi, kur vyko kiekvienas pokalbis, kad vėliau galėtumėte jį rasti pagal vietą. Tai bet kada galite pakeisti nustatymuose.';
+      'Omi naudoja jūsų vietovę, kad užfiksuotų, kur vyko pokalbiai, ir kad naudodama AI bei paiešką internete pateiktų vietinius atsakymus pokalbiuose (pavyzdžiui, apie orus ir netoliese esančias vietas). Tai bet kada galite pakeisti Nustatymuose.';
 
   @override
   String get permissionPrimingLocationCta => 'Leisti vietovės nustatymą';
@@ -15927,6 +15952,15 @@ class AppLocalizationsLt extends AppLocalizations {
   String get pairingConnected => 'Prijungta';
 
   @override
+  String get pairingEmptyWake => 'Nėra šviesos? Vieną kartą paspauskite Omi mygtuką. Vis tiek neįsijungia? Įkraukite.';
+
+  @override
+  String get pairingEmptyBlue => 'Mėlyna šviesa? Atjunkite Omi nuo kito telefono.';
+
+  @override
+  String get pairingEmptyRed => 'Nepertraukiama arba mirksinti raudona šviesa? Laikykite Omi arti savo iPhone.';
+
+  @override
   String get pairingClosedCheckLight => 'Nešviečia? Vieną kartą paspauskite mygtuką, kad įjungtumėte.';
 
   @override
@@ -15936,7 +15970,7 @@ class AppLocalizationsLt extends AppLocalizations {
   String get pairingClosedCheckNear => 'Priglauskite įrenginį prie telefono ir bandykite dar kartą.';
 
   @override
-  String get pairingPickerClosed => 'Susiejimo langas uždarytas.';
+  String get pairingPickerClosed => 'Įrenginys nepasirinktas.';
 
   @override
   String get pairingReadyTitle => 'Jūsų Omi paruošta';
@@ -15987,7 +16021,7 @@ class AppLocalizationsLt extends AppLocalizations {
       'Nepavyko prisijungti. Patikrinkite, ar lemputė raudona ir įrenginys yra šalia telefono, arba pasirinkite kitą įrenginį.';
 
   @override
-  String get pairingPickerUnavailable => 'Nepavyko atidaryti susiejimo lango. Po akimirkos bandykite dar kartą.';
+  String get pairingPickerUnavailable => 'Nepavyko pradėti jungimo. Pabandykite dar kartą po akimirkos.';
 
   @override
   String get pairingSetupFailed =>
@@ -16246,7 +16280,7 @@ class AppLocalizationsLt extends AppLocalizations {
       'Vis dar jungiama… Patikrinkite, ar lemputė raudona ir įrenginys yra visai šalia telefono.';
 
   @override
-  String get pairingSwitchingDevice => 'Atjungiama nuo šio įrenginio…';
+  String get pairingSwitchingDevice => 'Šis ryšys nutraukiamas…';
 
   @override
   String get pairingHelpTitle => 'Susiejimo pagalba';
@@ -16417,7 +16451,7 @@ class AppLocalizationsLt extends AppLocalizations {
 
   @override
   String get pairingNewDeviceHint =>
-      'Šiame telefone jau nustatyti įrenginiai yra aukščiau pateiktame sąraše ir neatsiras, kai susiesite naują įrenginį. Jo sąraše nėra? Įjunkite jį, laikykite arti savo telefono ir tada susiekite.';
+      'Jau prisijungėte anksčiau? Pasirinkite jį aukščiau. Naujam įrenginiui įjunkite jį ir laikykite šalia telefono.';
 
   @override
   String get voiceSetupTitle => 'Išmokykite Omi atpažinti balsus';
@@ -17436,6 +17470,118 @@ class AppLocalizationsLt extends AppLocalizations {
   String get cancelOfferConfirmKeep => 'Palikti mano planą';
 
   @override
+  String get cancelTrialTitle30 => 'Gaukite 30 dienų nemokamai';
+
+  @override
+  String get cancelTrialTitle45 => 'Gaukite dar 15 dienų nemokamai';
+
+  @override
+  String get cancelTrialSub30 => 'Savaitė prabėga greitai. Visas mėnuo – mūsų dovana.';
+
+  @override
+  String get cancelTrialSub45 => 'Dar nesate tikri? Neskubėkite, tai mūsų dovana.';
+
+  @override
+  String get cancelTrialBadge => 'Vienkartinis pasiūlymas';
+
+  @override
+  String get cancelTrialWas7 => '7 dienos';
+
+  @override
+  String get cancelTrialWas30 => '30 dienų';
+
+  @override
+  String get cancelTrialFree30 => '30 dienų\nnemokamai';
+
+  @override
+  String get cancelTrialFree45 => '45 dienos\nnemokamai';
+
+  @override
+  String get cancelTrialUnit => 'Omi Pro';
+
+  @override
+  String get cancelTrialToday => 'Šiandien \$0';
+
+  @override
+  String get cancelTrialTodayBody => 'Visos Pro funkcijos lieka atrakintos.';
+
+  @override
+  String get cancelTrialReminder => 'Jokių netikėtumų';
+
+  @override
+  String get cancelTrialReminderBody => 'Priminsime likus 3 dienoms iki pabaigos.';
+
+  @override
+  String cancelTrialTermsYear(String date, String price) {
+    return 'Nemokamai iki $date, vėliau $price per metus. Iki tol galite bet kada atšaukti.';
+  }
+
+  @override
+  String cancelTrialTermsMonth(String date, String price) {
+    return 'Nemokamai iki $date, vėliau $price per mėnesį. Iki tol galite bet kada atšaukti.';
+  }
+
+  @override
+  String get cancelTrialAccept30 => 'Gauti 30 nemokamų dienų';
+
+  @override
+  String get cancelTrialAccept45 => 'Gauti dar 15 nemokamų dienų';
+
+  @override
+  String cancelPaidTitleMonth(String price) {
+    return 'Kitas mėnuo už $price';
+  }
+
+  @override
+  String get cancelPaidTitleYear => 'Padengsime pusę kitų metų kainos';
+
+  @override
+  String get cancelPaidSubtitle => 'Likite su „Omi Pro“ ir išsaugokite visus turimus privalumus.';
+
+  @override
+  String cancelPaidAcceptMonth(String price) {
+    return 'Gauti mėnesį už $price';
+  }
+
+  @override
+  String get cancelPaidAcceptYear => 'Gauti 6 mėnesius nemokamai';
+
+  @override
+  String get cancelPaidFreeYear => '6 mėnesiai\nnemokamai';
+
+  @override
+  String get cancelPaidUnitYear => 'kitais prenumeratos metais';
+
+  @override
+  String get cancelPaidUnitMonth => 'už visą „Omi Pro“ mėnesį';
+
+  @override
+  String cancelPaidTodayYear(String date) {
+    return 'Prenumerata apmokėta iki $date.';
+  }
+
+  @override
+  String cancelPaidTodayMonth(String price, String date) {
+    return 'Jūsų mėnuo už $price prasidės $date.';
+  }
+
+  @override
+  String get cancelPaidFact => 'Viskas lieka prieinama';
+
+  @override
+  String get cancelPaidFactBody => 'Išsaugokite visas „Omi Pro“ funkcijas.';
+
+  @override
+  String cancelPaidTermsMonth(String price, String date, String renewal, String renewalDate) {
+    return '$price mokėsite $date, vėliau $renewal per mėnesį nuo $renewalDate. Galite bet kada atšaukti.';
+  }
+
+  @override
+  String cancelPaidTermsYear(String price, String date, String renewal, String renewalDate) {
+    return '$price už metus mokėsite $date, vėliau $renewal per metus nuo $renewalDate. Galite bet kada atšaukti.';
+  }
+
+  @override
   String get deviceCalendarTitle => 'Įrenginio kalendorius';
 
   @override
@@ -18130,7 +18276,7 @@ class AppLocalizationsLt extends AppLocalizations {
   String get freshNotificationsOffTitle => 'Pranešimai išjungti';
 
   @override
-  String get freshNotificationsOffBody => 'Nesužinosite, kada paruošta santrauka ar užduotis.';
+  String get freshNotificationsOffBody => 'Kai santraukos ar užduotys bus paruoštos, įspėjimų negausite.';
 
   @override
   String get freshLocationOffTitle => 'Vieta išjungta';
@@ -18142,7 +18288,7 @@ class AppLocalizationsLt extends AppLocalizations {
   String get freshTurnOnInSettings => 'Įjungti nustatymuose';
 
   @override
-  String get freshContinueWithout => 'Tęsti be leidimo';
+  String get freshContinueWithout => 'Vis tiek tęsti';
 
   @override
   String get freshMoreLanguages => 'Daugiau kalbų';
@@ -18184,13 +18330,13 @@ class AppLocalizationsLt extends AppLocalizations {
   String get freshKickerPower => 'Maitinimas';
 
   @override
-  String get freshTurnOffTitle => 'Išmokime išjungti Omi';
+  String get freshTurnOffTitle => 'Išjunkite savo Omi';
 
   @override
   String get freshTurnOffDetail => 'Lemputė užgęsta ir Omi išsijungia';
 
   @override
-  String get freshTurnOnTitle => 'Išmokime įjungti Omi';
+  String get freshTurnOnTitle => 'Vėl įjunkite savo Omi';
 
   @override
   String get freshTurnOnPress => 'Paspauskite mygtuką vieną kartą';
@@ -18496,5 +18642,108 @@ class AppLocalizationsLt extends AppLocalizations {
       'Omi nepavyko įkelti šio formato failo. Jei reikia pagalbos, susisiekite su pagalbos centru.';
 
   @override
-  String get transcriptReadUnavailable => 'We can\'t load this transcript right now.';
+  String get transcriptReadUnavailable => 'Šiuo metu nepavyksta įkelti šios transkripcijos.';
+
+  @override
+  String get connectDotStepPaste => 'Įklijuokite nukopijuotą pranešimą į savo Dot';
+
+  @override
+  String get connectDotSetUp => 'Nustatyti programoje Dot';
+
+  @override
+  String homeOfflineUpdated(String time) {
+    return 'Neprisijungus · Atnaujinta $time';
+  }
+
+  @override
+  String homeCouldNotRefreshUpdated(String time) {
+    return 'Nepavyko atnaujinti · Atnaujinta $time';
+  }
+
+  @override
+  String homeLastUpdated(String time) {
+    return 'Paskutinį kartą atnaujinta $time';
+  }
+
+  @override
+  String get batteryAfterFirstCharge => 'Baterija rodoma po pirmo įkrovimo (~20–30 min)';
+
+  @override
+  String get batteryChargingFirstReading => 'Baterija įkraunama · rodmenys po ~20–30 min';
+
+  @override
+  String get batteryFirstChargeSheetTitle => 'Baterijos rodmenys';
+
+  @override
+  String get batteryFirstChargeSheetBody =>
+      'Omi baterijos įkrovos lygio rodmuo tampa patikimas po pirmo įkrovimo. Iki tol jį slepiame, kad nematytumėte netikslaus skaičiaus.';
+
+  @override
+  String get batteryFirstChargeReliableLabel => 'Patikimi rodmenys';
+
+  @override
+  String get batteryFirstChargeReliableValue => 'Apie 20–30 minučių įkroviklyje';
+
+  @override
+  String get batteryFirstChargeFullLabel => 'Visiškas įkrovimas';
+
+  @override
+  String get batteryFirstChargeFullValue => 'Apie 45–60 minutes';
+
+  @override
+  String get batteryFirstChargeUnplugTip =>
+      'Kol įkraunama, rodmenys gali likti paslėpti, kol trumpam išimsite Omi iš įkroviklio.';
+
+  @override
+  String get useLocationInChat => 'Naudoti vietovę pokalbiuose';
+
+  @override
+  String get useLocationInChatDesc =>
+      'Bendrinkite savo vietovę su Omi pokalbiais ir paieška internete, kad gautumėte vietinius atsakymus, pavyzdžiui, apie orus ir netoliese esančias vietas.';
+
+  @override
+  String get pairingTurnBluetoothOn => 'Įjungti Bluetooth';
+
+  @override
+  String get pairingAndroidBluetoothOff => 'Bluetooth išjungtas. Įjunkite jį, kad rastumėte savo Omi.';
+
+  @override
+  String get pairingBluetoothWaiting => 'Kai tik Bluetooth bus paruoštas, Omi pradės ieškoti.';
+
+  @override
+  String get pairingBluetoothUnavailable => 'Patikrinkite telefono Bluetooth nustatymus ir bandykite dar kartą.';
+
+  @override
+  String get pairingNearbyDevices => 'Leisti netoliese esančius įrenginius';
+
+  @override
+  String get pairingNearbyReason =>
+      'Šis leidimas reikalingas, kad Omi galėtų rasti jūsų nešiojamą įrenginį ir prie jo prisijungti.';
+
+  @override
+  String get pairingLocationReason =>
+      'Ši „Android“ versija reikalauja prieigos prie vietos, kad galėtų rasti jūsų Omi.';
+
+  @override
+  String get pairingNearbySettings =>
+      'Nustatymuose palieskite „Leidimai“ ir leiskite Omi naudoti netoliese esančius įrenginius.';
+
+  @override
+  String get pairingLocationSettings =>
+      'Nustatymuose palieskite „Leidimai“ ir leiskite Omi naudoti vietą, kol naudojatės programa.';
+
+  @override
+  String get pairingBluetoothOffTitle => 'Įjunkite Bluetooth';
+
+  @override
+  String get pairingBluetoothWaitingTitle => 'Laukiama Bluetooth';
+
+  @override
+  String get pairingBluetoothUnavailableTitle => 'Bluetooth neprieinamas';
+
+  @override
+  String get setupGetOmiDevice => 'Įsigykite Omi';
+
+  @override
+  String get pairingErrorTryAgain => 'Nepavyko prisijungti. Bandykime dar kartą.';
 }

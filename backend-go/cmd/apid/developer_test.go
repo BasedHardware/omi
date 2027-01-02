@@ -324,3 +324,47 @@ func (c *cardBench) testBuckets(t *testing.T) {
 	c.request(t, "", c.token, 503)
 	c.redisDo(t, "DEL", route)
 }
+
+func TestDeveloperCardStandaloneRanges(t *testing.T) {
+	c, _ := openCards(t, false)
+	at := time.Unix(1000, 0).UTC()
+	for id, key := range map[string]string{"w": "send_blocked_spans", "u": "deleted_spans", "v": "send_blocked_spans"} {
+		ref := c.fs.Raw.Doc("users/" + c.owner + "/conversations/" + id)
+		snap, err := ref.Get(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		row := snap.Data()
+		row["started_at"] = at
+		row["structured"] = map[string]any{"title": "withheld"}
+		lines := []any{map[string]any{"start": 0., "end": 1., "text": "withheld"}}
+		if id == "u" {
+			row["dream_duplicate_of"] = "original"
+		}
+		if id == "v" || id == "u" {
+			lines = append(lines, map[string]any{"start": 1., "end": 2., "text": "kept line"})
+		}
+		row["transcript_segments"] = lines
+		row[key] = []any{map[string]any{"start": at, "end": at.Add(time.Second)}}
+		if _, err := ref.Set(t.Context(), row); err != nil {
+			t.Fatal(err)
+		}
+	}
+	res, _ := c.request(t, "", c.token, 200)
+	if strings.Contains(res.Body.String(), "withheld") || strings.Contains(res.Body.String(), "kept line") {
+		t.Fatal("developer card exposed stored content")
+	}
+	var rows []struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal(res.Body.Bytes(), &rows); err != nil {
+		t.Fatal(err)
+	}
+	var ids string
+	for _, row := range rows {
+		ids += row.ID
+	}
+	if ids != "zvr" {
+		t.Fatalf("got %q", ids)
+	}
+}

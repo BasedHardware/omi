@@ -37,7 +37,6 @@ from transcribe import (
 )
 from stream_handler import StreamSession, warmup_rnnt_decoder
 from admission import StreamAdmissionController
-from bounded_audio import submit_audio
 import language_gate
 
 # INFO/DEBUG to stdout, WARNING+ to stderr. Also quiets httpx/httpcore.
@@ -167,7 +166,6 @@ _diarize_pool = ThreadPoolExecutor(max_workers=4, thread_name_prefix="diarize")
 _io_pool = ThreadPoolExecutor(max_workers=4, thread_name_prefix="file-io")
 _lid_pool = ThreadPoolExecutor(max_workers=4, thread_name_prefix="language-id")
 _max_file_duration_sec = float(os.getenv("PARAKEET_MAX_FILE_DURATION", "0"))
-_packing_enabled = os.getenv('PARAKEET_PACKING_ENABLED', 'false').lower() == 'true'
 _LIVE_QUEUE_BUDGET_CAP_SECONDS = 8.0
 _TIMEOUT_HEADER = "X-Omi-STT-Timeout-Seconds"
 
@@ -236,7 +234,6 @@ async def lifespan(app: FastAPI):
             vram_bytes_per_t2=float(os.getenv("PARAKEET_VRAM_BYTES_PER_T2", "136.6")),
             starvation_timeout_sec=float(os.getenv("PARAKEET_STARVATION_TIMEOUT", "5.0")),
             max_inflight=int(os.getenv("PARAKEET_MAX_INFLIGHT", "2")),
-            packing=_packing_enabled,
             on_service_time=lambda lane, seconds, audio: (
                 SERVICE_RTF.labels(lane=lane).observe(seconds / audio) if audio > 0 else None
             ),
@@ -297,7 +294,7 @@ def _remove_file(path: str) -> None:
 @app.post("/v1/transcribe", response_model=None)
 async def transcribe(request: Request, file: UploadFile = File(...)) -> JSONResponse | Dict[str, Any]:
     surface = request.headers.get('X-Omi-STT-Surface')
-    lane = 'live' if surface == 'live-window' or (_packing_enabled and surface == 'live-stream') else 'backfill'
+    lane = 'live' if surface == 'live-window' else 'backfill'
     prerecorded = lane == 'backfill'
     request_start = time.monotonic()
     if gpu_worker is not None and not gpu_worker.is_ready:
@@ -357,11 +354,9 @@ async def transcribe(request: Request, file: UploadFile = File(...)) -> JSONResp
 
         if batch_engine is not None:
             submit_called = True
-            result = await submit_audio(
-                batch_engine,
+            result = await batch_engine.submit(
                 file_path,
-                _io_pool,
-                packing=_packing_enabled,
+                timestamps=True,
                 owns_file=True,
                 lane=lane,
                 queue_deadline=queue_deadline,
@@ -467,7 +462,7 @@ async def transcribe_v2(
 
         if batch_engine is not None:
             PENDING_REQUESTS.set(len(batch_engine._pending))  # type: ignore[reportPrivateUsage]  # batch_engine internal queue
-            gpu_result = await submit_audio(batch_engine, file_path, _io_pool, packing=_packing_enabled)
+            gpu_result = await batch_engine.submit(file_path, timestamps=True)
             PENDING_REQUESTS.set(len(batch_engine._pending))  # type: ignore[reportPrivateUsage]  # batch_engine internal queue
             result = cast(
                 Dict[str, Any],

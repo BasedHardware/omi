@@ -8,6 +8,7 @@ from typing import Any, Callable, Optional
 from config.home import home_neutral_minimum_titles_enabled
 from config.historical_tier import STAND_IN_TITLE_PROVENANCES, TITLE_PROVENANCE
 
+from utils.conversations import recording_state
 from utils.conversations.deterministic_minimum import fallback_title, first_sentence, truncate_on_word_boundary
 from utils.conversations.summary_delivery import field, present
 from utils.other.list_budget import ListReadBudget, ListReadBudgetExhausted
@@ -109,7 +110,10 @@ def placeholder_title_wire(row: dict[str, Any], *, label_recording: bool = False
 
     The legacy Home list first applies home_step.project. Other readers
     that do not project a step still serve a bare fallback as untitled.
+    A Go recording checkpoint presents itself and takes no placeholder rules.
     """
+    if recording_state.state(row) in recording_state.STEPS:
+        return recording_state.project(row)
     structured = row.get('structured')
     if not isinstance(structured, Mapping):
         return row
@@ -261,12 +265,12 @@ def project_home(
 
 # Indexed list reads omit the transcript. Its projection receipt is evidence
 # of landed text when only the list fields are available.
-READ_FIELDS = ('status', 'user_title', 'record_lane_owner', 'record_projection_revision', 'recording_state')
+READ_FIELDS = ('status', 'user_title', 'record_lane_owner', 'record_projection_revision', 'go_recording_state')
 
 
 def hidden_legacy_recording(row):
     if (
-        row.get('recording_state')
+        row.get('go_recording_state')
         or row.get('status') != 'completed'
         or row.get('record_lane_owner') not in ('batch_live_v1', 'batch_sync_v1')
     ):

@@ -1,0 +1,23 @@
+{
+  "cases": [
+    {
+      "id": "wave-goals-canonical",
+      "sha256": "856733257d946d8d18c7d521f046d7aaf14afa5169800b283c03c09fe31c53db"
+    },
+    {
+      "id": "wave-goals-detail",
+      "sha256": "e2a1a7a62d3548fd4e1a78fe4863b6efd0783c7d232afad0608edd37d63e6aa8"
+    }
+  ],
+  "python": {
+    "commit": "46befc51e642448825b9c97014a865368779cf0c",
+    "recorder": "port-goldens/1"
+  },
+  "python_sources": {
+    "backend/database/goals.py": "36c431ad26768619672e7f4234b47695a2f658d8e8b949546dd490bea14430c0",
+    "backend/models/goal.py": "e5ab4a2521e7b2a96111797a8b0a49c0797a195c39274b301ce96eb26c44eca8",
+    "backend/routers/goals.py": "0b44f4b3076bd5e7bf20f16aef01531698b4e9591aeae3ca7dbf88e965576315"
+  },
+  "schema": "parity-manifest/v1",
+  "unit": "wave-goals"
+}

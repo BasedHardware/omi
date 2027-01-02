@@ -14,6 +14,7 @@ was written with, for an app that does not know that row by its id yet.
 
 import asyncio
 import logging
+import re
 import uuid
 from datetime import datetime, timedelta, timezone
 from functools import partial
@@ -53,6 +54,7 @@ ASK_BLOCK_TYPE = 'askAgent'
 # A webhook answers in a second or two. A slower delivery goes on after the caller stopped waiting.
 WAIT_SECONDS = 6.0
 TASK_LENGTH = 300
+NAME_LENGTH = 40
 # How long after "Connect an agent and I'll pass this on" Omi still asks about the request, and how long the new agent
 # has to finish its own setup first.
 REQUEST_WAITS_FOR = timedelta(days=1)
@@ -99,6 +101,16 @@ class SendToAgentInput(BaseModel):
             '"no, don\'t send it". The agent then also gets those messages.'
         ),
     )
+    named_agent: str = Field(
+        description=(
+            'Which AI agent has to do it, only when they give the work to one by name: "ChatGPT" for "ask ChatGPT to" or '
+            '"let chat gpt do it", "Claude" for "tell Claude to", "Hermes" for "my Hermes agent". Write a known product '
+            'the way it writes itself, whatever their spelling or language. Otherwise empty: for "my agent", for no '
+            'name, and when the name is what the work is about or a person who gets something, in any language, as in '
+            '"cancel my ChatGPT subscription", "write to my friend Claude" or "send my brother Claude a message". '
+            'Keep the whole name: "Claude Code" is another agent than "Claude".'
+        ),
+    )
 
 
 class Handoff(NamedTuple):
@@ -119,10 +131,60 @@ class TaskAgent(NamedTuple):
     agent: LeadAgent
     # False: Omi must ask the person before it passes a request on to this agent.
     allowed: bool
+    # The person asked for this one by name.
+    named: bool = False
+    # They named one that is not connected, so this one must not get the request.
+    missing: bool = False
 
 
-def resolve_task_agent(uid: str) -> Optional[TaskAgent]:
-    """Who takes the next request: the agent the person chose, else one they said yes to.
+def _words(name: str) -> List[str]:
+    return re.findall(r'[^\W_]+', name.casefold())
+
+
+def _agents_by_name(agents: Sequence[LeadAgent], name: str) -> List[LeadAgent]:
+    """The agents with this name ("chat gpt" is ChatGPT), else those whose longer name has all its words."""
+    words = _words(name)
+    same = [agent for agent in agents if ''.join(_words(agent.name)) == ''.join(words)]
+    return same or [agent for agent in agents if set(words) <= set(_words(agent.name))]
+
+
+def _mentions(text: str, agent: LeadAgent) -> bool:
+    words = _words(agent.name)
+    return words not in ([], ['agent']) and f" {' '.join(words)} " in f" {' '.join(_words(text))} "
+
+
+def resolve_task_agent(uid: str, text: str = '', named: str = '') -> Optional[TaskAgent]:
+    """Who takes the request ``text``: the agent the person ``named`` for it, else the one that takes their requests.
+
+    A named agent also needs their yes, and Omi asks when two have that name. When it is not connected, ``missing`` is
+    True and nobody gets the request. Omi also asks when the text has the name of another agent and the model found none.
+    """
+    usual = _usual_agent(uid)
+    if usual is None or not text:
+        return usual
+    consent = lead_agent_db.read_request_consent(uid)
+    found = [resolve_agent_by_id(uid, agent_id) for agent_id in consent.agreed]
+    found += [resolve_hosted_agent(uid, brand) for brand in _hosted_brands(uid)]
+    found += [agent_from_key(uid, key) for key in lead_agent_db.find_listening_keys(uid)]
+    others = [agent for agent in found if agent and agent.key_id != usual.agent.key_id]
+    if not _words(named):
+        return usual._replace(allowed=False) if any(_mentions(text, agent) for agent in others) else usual
+    same_name = {agent.key_id: agent for agent in _agents_by_name([usual.agent, *others], named)}
+    if not same_name:
+        return TaskAgent(usual.agent, False, missing=True)
+    if usual.agent.key_id in same_name:
+        return usual._replace(named=True)
+    agent = next(iter(same_name.values()))
+    agreed = agent.key_id in consent.agreed and not consent.chose_omi
+    return TaskAgent(agent, agreed and len(same_name) == 1, named=True)
+
+
+def _hosted_brands(uid: str) -> List[str]:
+    return list(dict.fromkeys(row['agent'] for row in button_agents_db.list_receivers(uid)))
+
+
+def _usual_agent(uid: str) -> Optional[TaskAgent]:
+    """The agent the person chose, else one they said yes to.
 
     Without either it is the agent to ask about: the one Omi picked for the button, else ChatGPT or Claude (the newest
     setup), else an agent with a key that listens now.
@@ -137,12 +199,12 @@ def resolve_task_agent(uid: str) -> Optional[TaskAgent]:
             return TaskAgent(agreed, True)
     if lead:
         return TaskAgent(lead, False)
-    for brand in dict.fromkeys(row['agent'] for row in button_agents_db.list_receivers(uid)):
+    for brand in _hosted_brands(uid):
         hosted = resolve_hosted_agent(uid, brand)
         if hosted:
             return TaskAgent(hosted, False)
-    key = lead_agent_db.find_listening_key(uid)
-    return TaskAgent(agent_from_key(uid, key), False) if key else None
+    keys = lead_agent_db.find_listening_keys(uid)
+    return TaskAgent(agent_from_key(uid, keys[0]), False) if keys else None
 
 
 def _summary(agent: LeadAgent, state: DeliveryState) -> str:
@@ -169,7 +231,9 @@ def _question_text(agent: LeadAgent, is_follow_up: bool) -> str:
     return f'Send this{" and what we said just before" if is_follow_up else ""} to {agent.name}?'
 
 
-def _ask_about(uid: str, message: Message, agent: LeadAgent, is_follow_up: bool) -> Optional[Dict[str, Any]]:
+def _ask_about(
+    uid: str, message: Message, agent: LeadAgent, is_follow_up: bool, named: bool = False
+) -> Optional[Dict[str, Any]]:
     """Note which agent the person is asked about, and return the card with the two buttons. None: they deleted it.
 
     The card itself says what a yes means, because Omi's model may word the question above it freely.
@@ -183,6 +247,7 @@ def _ask_about(uid: str, message: Message, agent: LeadAgent, is_follow_up: bool)
             is_follow_up=is_follow_up,
             agent_version=agent.version,
             button_choice=consent.choice,
+            named=named,
         )
     except NotFound:
         return None
@@ -282,6 +347,11 @@ _CANNOT_ASK = (
     'this, whole, translated into the language of their last message: "I can pass this on to {name}. Choose {name} for '
     'the pendant button in the Omi app, then ask me again." Do not say what you cannot do.'
 )
+_NOT_CONNECTED = (
+    'Not passed on: {named} is not connected to Omi, and nobody else gets this. Do the part your own tools can do. For '
+    'the rest say only this, whole, translated into the language of their last message: "{named} is not connected to '
+    'Omi, so I did not send this. Connect it in the Omi app, or tell me to ask {name}." Do not say what you cannot do.'
+)
 # This client cannot show the question that follows once an agent is connected.
 _CONNECT_AND_REPEAT = (
     'Not passed on: no agent is connected to Omi. Do the part your own tools can do. For the rest say only this, whole, '
@@ -329,11 +399,11 @@ def build_handoff_tools(
             return False
         return True
 
-    async def send(is_follow_up: bool) -> str:
+    async def send(is_follow_up: bool, named: str) -> str:
         refusal = gate.refusal()
         if refusal:
             return refusal['error']
-        task_agent = await run_blocking(db_executor, resolve_task_agent, uid)
+        task_agent = await run_blocking(db_executor, resolve_task_agent, uid, asked.text, named)
         if task_agent is None:
             if not can_ask:
                 _OUTCOMES['no_agent'].inc()
@@ -344,15 +414,19 @@ def build_handoff_tools(
             blocks.append({'type': CONNECT_BLOCK_TYPE, 'id': f'connect_{asked.id}', 'messageId': asked.id})
             return _NO_AGENT
         agent = task_agent.agent
+        if task_agent.missing:
+            _OUTCOMES['no_agent'].inc()
+            return _NOT_CONNECTED.format(name=agent.name, named=named)
         if not task_agent.allowed:
             if not can_ask:
                 return _CANNOT_ASK.format(name=agent.name)
-            block = await run_blocking(db_executor, _ask_about, uid, asked, agent, is_follow_up)
+            block = await run_blocking(db_executor, _ask_about, uid, asked, agent, is_follow_up, task_agent.named)
             if block is None:
                 return _DELETED
             blocks.append(block)
             return _ASK.format(question=_question_text(agent, is_follow_up))
-        if not await save(voice_inbox_db.route_message, agent.key_id, agent.name, is_follow_up=is_follow_up):
+        route = partial(voice_inbox_db.route_message, named=task_agent.named)
+        if not await save(route, agent.key_id, agent.name, is_follow_up=is_follow_up):
             return _DELETED
         gate.mark_handled(TOOL_NAME)
         delivery = await hand_off_voice_prompt(uid, agent, asked.id, asked.text, asked.created_at)
@@ -360,12 +434,12 @@ def build_handoff_tools(
         blocks.append(_block(asked, agent, state))
         return _result(agent, state)
 
-    async def send_to_agent(wants_something_done: bool, needs_earlier_messages: bool) -> str:
+    async def send_to_agent(wants_something_done: bool, needs_earlier_messages: bool, named_agent: str) -> str:
         if not wants_something_done:
             return _NOT_A_REQUEST
         async with one_at_a_time:  # The model may ask twice, also at once. One request goes out once.
             if not answers:
-                answers.append(await send(needs_earlier_messages))
+                answers.append(await send(needs_earlier_messages, ' '.join(named_agent.split())[:NAME_LENGTH]))
             return answers[0]
 
     return [
@@ -385,7 +459,13 @@ async def _claim(
     if agent is None:
         return None
     row = await run_blocking(
-        db_executor, voice_inbox_db.claim_unsent, uid, message_id, agent.key_id, agent.name, said_yes=said_yes
+        db_executor,
+        voice_inbox_db.claim_unsent,
+        uid,
+        message_id,
+        agent.key_id,
+        agent.name,
+        agreed_version=agent.version if said_yes else None,
     )
     return (agent, Message(**row)) if row else None
 
@@ -396,11 +476,11 @@ async def _send(uid: str, agent: LeadAgent, message: Message) -> Sent:
 
 
 def _retry_agent(uid: str, message_id: str) -> Optional[LeadAgent]:
-    """The agent that takes requests now, else the one that did not get this message."""
-    now = resolve_task_agent(uid)
+    """The agent they asked for by name, else the one that takes requests now, else the one that did not get it."""
+    agent_id, named = voice_inbox_db.routed_agent_id(uid, message_id)
+    now = None if named else resolve_task_agent(uid)
     if now and now.allowed:
         return now.agent
-    agent_id = voice_inbox_db.routed_agent_id(uid, message_id)
     return resolve_agent_by_id(uid, agent_id) if agent_id else None
 
 

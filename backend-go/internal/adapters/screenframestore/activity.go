@@ -2,6 +2,8 @@ package screenframestore
 
 import (
 	"context"
+	"maps"
+	"slices"
 
 	"github.com/BasedHardware/omi/backend-go/internal/api/screenframes"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
@@ -15,8 +17,23 @@ func (s Store) WriteActivity(ctx context.Context, call apix.Call, rows map[strin
 	if len(rows) == 0 {
 		return nil
 	}
+	// Like Python's get_all, compare the batch before the fenced replacement.
+	// The caller still counts every distinct row in its receipt.
+	ids := slices.Sorted(maps.Keys(rows))
+	var stored []docstore.Snapshot
+	if err := s.Docs.ReadTenant(ctx, call, func(tx docstore.TenantReadTx) error {
+		var err error
+		stored, err = tx.GetMany(activityCollection, ids)
+		return err
+	}); err != nil {
+		return err
+	}
 	return s.write(ctx, call, func(tx *docstore.Tx, owner string) error {
-		for id, row := range rows {
+		for i, id := range ids {
+			row := rows[id]
+			if stored[i].Exists && sameActivity(stored[i].Fields, row) {
+				continue
+			}
 			ref, err := ownerRef(owner, activityCollection, id)
 			if err != nil {
 				return err
@@ -26,6 +43,17 @@ func (s Store) WriteActivity(ctx context.Context, call apix.Call, rows map[strin
 			}
 		}
 		return nil
+	})
+}
+
+// Only scalar values of the same Firestore type can be unchanged.
+func sameActivity(stored map[string]any, row screenframes.ActivityRow) bool {
+	return maps.EqualFunc(stored, row, func(a, b any) bool {
+		switch a.(type) {
+		case string, bool, int64, float64:
+			return a == b
+		}
+		return false
 	})
 }
 

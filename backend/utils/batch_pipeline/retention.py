@@ -1449,8 +1449,8 @@ def purge_batch_storage_owner(
 
 
 def purge_go_staging_owner(uid: str, namespace: str, *, storage_client: Any = None) -> None:
-    """Sweep only workerd's audio staging; artifacts under ``owners/`` stay with their receipts."""
-    _sweep_owner_prefix(uid, namespace, 'session-staging/owners', storage_client)
+    for root in ('session-staging/owners', 'session-held/owners'):
+        _sweep_owner_prefix(uid, namespace, root, storage_client)
 
 
 def _sweep_owner_prefix(uid: str, namespace: str, root: str, storage_client: Any = None) -> None:

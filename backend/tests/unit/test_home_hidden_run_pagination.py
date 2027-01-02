@@ -9,8 +9,10 @@ offset and stop below the page size) page past a hidden run.
 
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
+from functools import partial
 from hashlib import sha256
 import json
+import logging
 import re
 from threading import Event
 from types import SimpleNamespace
@@ -368,7 +370,7 @@ def test_slow_home_daily_alias(monkeypatch, caplog, timed_list):
     uid = 'synthetic-owner@example.invalid'
     (first,) = timed_list(uid=uid)
     assert re.fullmatch(
-        r'event=slow_home_first_page utc_day=2026-12-23 owner_alias=[0-9a-f]{32} hidden=0 scan_ms=\d+ marker_ms=0 total_ms=11000 status=200 read_queue_ms=0 finish_queue_ms=0 read_count=0 longest_ms=0 marker_retries=0 omitted=0 reads=-',
+        r'event=slow_home_first_page utc_day=2026-12-23 owner_alias=[0-9a-f]{32} hidden=0 scan_ms=\d+ marker_ms=0 total_ms=11000 status=200 limit=50 v1_projection=False reason=- docs=0 exhaustion=- sdk_deadline=- v1_refill_rows=0 v1_replay=False read_queue_ms=0 finish_queue_ms=0 read_count=0 longest_ms=0 marker_retries=0 omitted=0 reads=-',
         first,
     )
     assert uid not in caplog.text and 'synthetic-telemetry-secret' not in caplog.text
@@ -1376,6 +1378,65 @@ def test_marker_probe_error_retries_then_refuses_page(monkeypatch, routes, limit
     assert probes == [4.0, 4.0]
 
 
+@pytest.mark.parametrize('header,certified', [(False, True), (True, False), (True, True)])
+def test_slow_home_deadline_logs_actual_projection_before_first_row(monkeypatch, routes, caplog, header, certified):
+    stamp_compact_rows(monkeypatch, [], certified=certified)
+    monkeypatch.delenv(list_transcript.PERCENT_ENV, raising=False)
+    monkeypatch.setenv('OMI_LIST_PAGE_WALL_BUDGET_ENABLED', 'true')
+    monkeypatch.delenv('ENCRYPTION_SECRET', raising=False)
+    monkeypatch.setattr(db, 'db', CountingQuery([]))
+    now = 0
+    monkeypatch.setattr(routes, 'time', SimpleNamespace(monotonic=lambda: now))
+    meter = ListReadBudget(deadline_monotonic=24, started_monotonic=0, clock=lambda: now)
+    monkeypatch.setattr(routes, 'list_read_budget_for_request', lambda *a, **kw: meter)
+
+    def expire(query, *, budget, hydrate_fields, **kwargs):
+        nonlocal now
+        assert (hydrate_fields is not None) == (header and certified)
+        budget.used_deadline_queries = True
+        now = 24
+        raise db.ListReadBudgetExhausted('deadline')
+
+    monkeypatch.setattr(db, '_collect_visible_conversation_page', expire)
+    caplog.set_level('INFO', logger=list_telemetry.logger.name)
+    with pytest.raises(HTTPException) as error:
+        call_route(routes, request=home_request('legacy', compact=header), statuses='', limit=50)
+    assert error.value.status_code == 503 and error.value.headers == {'Retry-After': '10'}
+    (record,) = [r for r in caplog.records if r.getMessage().startswith('event=slow_home_first_page ')]
+    assert record.levelno == logging.WARNING
+    assert 'owner_alias=' not in record.getMessage()
+    assert (
+        f'total_ms=24000 status=503 limit=50 v1_projection={header and certified} reason=deadline_queries'
+        in record.getMessage()
+    )
+    assert 'exhaustion=deadline' in record.getMessage()
+
+
+def test_slow_home_503_survives_failed_diagnostics(monkeypatch, caplog):
+    def fail(*args):
+        raise RuntimeError('synthetic-private-detail')
+
+    monkeypatch.setenv('ENCRYPTION_SECRET', 'synthetic-only')
+    monkeypatch.setattr(list_telemetry, 'hmac', SimpleNamespace(digest=fail))
+    meter = budget()
+    meter.home_v1_projection = True
+    list_telemetry.record_slow_home_owner(
+        'synthetic-private-owner',
+        home=True,
+        paging='first',
+        total_ms=24000,
+        budget=meter,
+        hidden=None,
+        trace=SimpleNamespace(fields=fail),
+        status=503,
+        limit=50,
+        reason='deadline_queries',
+    )
+    assert caplog.text.count('event=slow_home_first_page') == 1
+    assert 'status=503 limit=50 v1_projection=True reason=deadline_queries timings=unavailable' in caplog.text
+    assert 'owner_alias=' not in caplog.text and 'synthetic' not in caplog.text
+
+
 def test_slow_unavailable_page_reports_one_event_with_its_retry(monkeypatch, routes, caplog):
     from fastapi import HTTPException
     from types import SimpleNamespace
@@ -1624,6 +1685,143 @@ def test_standard_home_marker_deadline_after_leading_gap(monkeypatch, routes, hy
         assert [row['id'] for row in resumed] == visible[51:]
     assert len(attempts) == 2
     assert meter.used_deadline_queries and meter.truncated
+
+
+@pytest.mark.parametrize(
+    'case', ['read', 'finish', 'empty_finish', 'noncompact', 'uncertified', 'unindexed', 'offset', 'marker_error']
+)
+def test_standard_home_wall_deadline_during_hidden_run_refill(monkeypatch, routes, caplog, case):
+    data, visible = owner(before=5, hidden=150, after=60)
+    stamp_compact_rows(monkeypatch, data, certified=case != 'uncertified')
+    if case == 'unindexed':
+        monkeypatch.setenv('OMI_INDEXED_LIST_READS_ENABLED', 'false')
+    monkeypatch.delenv(list_transcript.PERCENT_ENV, raising=False)
+    monkeypatch.setenv('FIRESTORE_READ_LEVERS', '{"conversation_list_cursor":100}')
+    monkeypatch.setenv('OMI_LIST_PAGE_WALL_BUDGET_ENABLED', 'true')
+    query = CountingQuery(data)
+    query.markers = {visible[1], visible[5]}
+    monkeypatch.setattr(db, 'db', query)
+    now = 0
+    meter = ListReadBudget(deadline_monotonic=24, started_monotonic=0, clock=lambda: now)
+    monkeypatch.setattr(routes, 'time', SimpleNamespace(monotonic=lambda: now))
+    monkeypatch.setattr(routes, 'list_read_budget_for_request', lambda *a, **kw: meter)
+
+    def scan(row):
+        nonlocal now
+        if row['id'] == visible[5]:
+            now = 22.5
+
+    query.on_read = scan
+    collection = query.collection
+
+    markers = collection('deleted_conversations')
+    where = markers.where
+
+    def check(*, filter):
+        nonlocal now
+        if filter.value[0].id == visible[5]:
+            if case == 'marker_error':
+                raise RuntimeError('marker failure')
+            now = 24
+        return where(filter=filter)
+
+    def redact(batch):
+        nonlocal now
+        row = batch[0]
+        if case == 'empty_finish' or (case == 'finish' and row['id'] == visible[3]):
+            now = 26
+        row['structured']['title'] = 'Redacted'
+
+    markers.where = check
+    monkeypatch.setattr(
+        query, 'collection', lambda name: markers if name == 'deleted_conversations' else collection(name)
+    )
+    monkeypatch.setattr(routes, 'redact_conversations_for_list', redact)
+    request = home_request('legacy', compact=case != 'noncompact')
+    if case not in {'read', 'finish'}:
+        with pytest.raises(HTTPException) as error:
+            call_route(routes, request=request, offset=1 if case == 'offset' else 0)
+        assert error.value.status_code == 503
+        assert meter.used_deadline_queries
+        assert 'conversation_list_wall_marker_prefix' not in caplog.text
+        return
+
+    body, response = call_route(routes, request=request)
+    assert meter.used_deadline_queries and meter.exhaustion_reason == 'deadline'
+    end = 3 if case == 'finish' else 5
+    assert [row['id'] for row in body] == visible[:1] + visible[2:end]
+    assert all(row['structured']['title'] == 'Redacted' for row in body)
+    assert response.status_code == 200
+    assert f'conversation_list_wall_marker_prefix rows={len(body)}' in caplog.text
+    assert response.headers['X-Omi-List-Truncated'] == 'true'
+    assert response.headers['X-Omi-Has-More'] == 'true'
+    assert response.headers['X-Omi-Conversation-Page-Size'] == str(end)
+    monkeypatch.setattr(query, 'collection', collection)
+    query.on_read = None
+    monkeypatch.setattr(routes, 'list_read_budget_for_request', lambda *a, **kw: budget())
+    resumed, _ = call_route(routes, request=request, cursor=response.headers['X-Omi-Next-Cursor'])
+    assert [row['id'] for row in resumed] == [key for key in visible[end:] if key not in query.markers][:PAGE]
+
+
+@pytest.mark.parametrize('case', ['source', 'source_timeout', 'source_no_documents', 'claims', 'marker_failure'])
+def test_standard_home_wall_deadline_rechecks_disclosure(monkeypatch, routes, case):
+    data, visible = owner(before=2, hidden=0, after=0)
+    stamp_compact_rows(monkeypatch, data)
+    source = case.startswith('source')
+    if source:
+        data[0].update(v3_recording_ids=['recording'], has_sync_speech=False, has_sync_speech_revision=None)
+    else:
+        data[0]['claims'] = [{'conversation_id': 'claimant'}]
+    monkeypatch.setenv('OMI_LIST_PAGE_WALL_BUDGET_ENABLED', 'true')
+    monkeypatch.setattr(db, 'db', CountingQuery(data))
+    now = 0
+    meter = ListReadBudget(deadline_monotonic=24, started_monotonic=0, clock=lambda: now)
+    monkeypatch.setattr(routes, 'time', SimpleNamespace(monotonic=lambda: now))
+    monkeypatch.setattr(routes, 'list_read_budget_for_request', lambda *a, **kw: meter)
+    read = db.get_conversations_without_photos
+
+    def expire(*args, **kwargs):
+        nonlocal now
+        result = read(*args, **kwargs)
+        if case == 'source_no_documents':
+            meter.set_document_limit(meter.docs_scanned)
+        meter.used_deadline_queries = True
+        now = 24.5  # Only 1.5 seconds remain before the absolute finish deadline.
+        return result
+
+    monkeypatch.setattr(db, 'get_conversations_without_photos', expire)
+    client = CountingQuery([])
+    timeouts = []
+
+    def disclose(refs, *, timeout, **kwargs):
+        timeouts.append(timeout)
+        if case == 'source_timeout':
+            raise DeadlineExceeded('source')
+        if case == 'marker_failure':
+            raise RuntimeError('marker failure')
+        if source:
+            return [SimpleNamespace(id='recording', exists=True, to_dict=lambda: {'recording': True})]
+        return [SimpleNamespace(id='claimant', exists=False)]
+
+    monkeypatch.setattr(client, 'get_all', disclose)
+    media = routes.media_disclosure
+    monkeypatch.setattr(media, 'get_firestore_client', lambda: client)
+    monkeypatch.setattr(media, 'deleted_ids', partial(media.deleted_ids, client=client))
+    request = home_request('legacy', compact=True)
+    if case in {'source_timeout', 'source_no_documents', 'marker_failure'}:
+        with pytest.raises(HTTPException) as error:
+            call_route(routes, request=request)
+        assert error.value.status_code == 503
+    else:
+        body, response = call_route(routes, request=request)
+        assert response.status_code == 200
+        assert response.headers['X-Omi-List-Truncated'] == 'true'
+        assert [row['id'] for row in body] == visible
+    if case == 'source_no_documents':
+        assert not timeouts
+    else:
+        assert timeouts and all(0 < timeout <= 1.5 for timeout in timeouts)
+    assert meter.exhaustion_reason == 'deadline'
 
 
 def test_incomplete_marker_response_in_indexed_tail_still_fails_closed(monkeypatch, routes, hybrid):

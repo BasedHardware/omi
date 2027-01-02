@@ -35,6 +35,7 @@ import time
 
 from prometheus_client import Counter, Histogram
 
+from utils.executors import batch_serving_executor, run_blocking
 from utils.batch_pipeline.commit_wake_sender import (
     EXPERIMENT,
     FAILURE_LOG_EVERY,
@@ -167,7 +168,6 @@ def _settle(walk) -> bool:
 
 async def _project_owner(owner_id: str) -> bool:
     from utils.batch_pipeline.serving import serving_for_stage
-    from utils.executors import run_blocking, sync_executor
     from utils.sync.stage import current_stage
 
     tries = _busy.get(owner_id, 0)
@@ -185,7 +185,7 @@ async def _project_owner(owner_id: str) -> bool:
             WAKE_START.observe(max(0.0, time.monotonic() - received))
 
     try:
-        service = await run_blocking(sync_executor, serving_for_stage, current_stage())
+        service = await run_blocking(batch_serving_executor(), serving_for_stage, current_stage())
         # A retry (the claim was busy) peeks the claim before the merge drain; the last try drains as before.
         options = {'claim_first': True} if 0 < tries < len(BUSY_RETRY_DELAYS) else {}
         walk = await service.drain_settled_async(owner_id, origin='wake', started=started, **options)

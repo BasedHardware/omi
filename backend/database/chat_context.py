@@ -10,6 +10,7 @@ from database.firestore_transaction_retry import run_with_transaction_contention
 from database import chat as chat_db
 from utils import encryption
 from database import chat_context_prefetch
+from database.conversation_sources import linked_conversations
 
 
 class ChatContextStore:
@@ -42,14 +43,12 @@ class ChatContextStore:
         # documents serially and could observe a session removed after its guard.
         row, user = self.assert_access(uid, session_id)
         version = user.get('chat_context_generation', 0)
-        state = json.loads(encryption.decrypt(row['shaped_context'], uid)) if row.get('shaped_context') else {}
-        if state.get('generation', 0) != version:
-            state = {}
+        state = chat_context_prefetch.safe_continuity(row, uid, version)
         return dict(state, generation=version, revision=row.get('shaped_context_revision', 0))
 
     def save(self, uid, session_id, state, expected_revision):
         ref = self.messaging.user(uid).collection('chat_sessions').document(session_id)
-        payload = encryption.encrypt(json.dumps(state), uid)
+        payload = encryption.encrypt(json.dumps(dict(state, excludes_linked_answers=True)), uid)
 
         @firestore.transactional
         def apply(tx):
@@ -95,6 +94,10 @@ class ChatContextStore:
             row = doc.to_dict() or {}
             if row.get('reported') is not True and not chat_db.is_automatic_chat_message(row):
                 row = chat_db.decrypt_message_payload(row, uid)
+                # A rolling summary cannot later retract one quote. Linked answers
+                # remain available through the separately verified history reader.
+                if linked_conversations(row):
+                    continue
                 text = row.get('text', '')
                 if row.get('files_id'):
                     text += '\n[Files attached: ' + ', '.join(row['files_id']) + ']'

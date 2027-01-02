@@ -279,10 +279,6 @@ INVENTORY: dict[str, Writer] = {
         'Commits the hard delete alongside the Go purge notice under the caller’s user-delete epoch.',
         'backend/database/conversations.py::delete_conversation',
     ),
-    'backend/database/conversations.py::delete_pipeline_ledger_row': _writer(
-        NOT_LIVE,
-        'Deletes users/{uid}/pipeline_ledger/{cid}, not the conversation (conversations.py:3667)',
-    ),
     'backend/database/conversations.py::get_public_shared_conversation_bounded': _writer(
         NOT_LIVE,
         'A read path. The dict is a response (conversations.py:2547-2550)',
@@ -573,6 +569,10 @@ INVENTORY: dict[str, Writer] = {
     'backend/routers/apps.py::create_app': _writer(
         NOT_LIVE,
         'Writes the review status through add_app_to_db to plugins_data/{app_id}, never to a conversation.',
+    ),
+    'backend/routers/conversations.py::_prepare_reprocess': _writer(
+        NOT_LIVE,
+        'The admission set is a ContextVar assignment. Processing persists through the lifecycle writer.',
     ),
     'backend/routers/conversations.py::delete_action_item': _writer(
         NOT_LIVE,

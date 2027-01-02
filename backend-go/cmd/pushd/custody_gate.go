@@ -23,6 +23,11 @@ func isTrue(v string) bool {
 
 // checkCustodyGates rejects unsupported custody settings.
 func (a *adapterConfig) checkCustodyGates(lookup lookupEnv) error {
+	if seal, _ := lookup("GO_RECORD_SEAL"); isTrue(seal) {
+		if shadow, _ := lookup("GO_RECORDING_SHADOW"); !isTrue(shadow) {
+			return errors.New("GO_RECORD_SEAL requires recording shadow")
+		}
+	}
 	var diverging []string
 	a.regionalBucket, a.regionalPercent = "", 0
 	const enabledKey = "AUDIO_CANONICAL_REGIONAL_RAW_LIVE_ENABLED"

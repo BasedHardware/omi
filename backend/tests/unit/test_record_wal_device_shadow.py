@@ -384,7 +384,7 @@ def test_only_an_expired_upload_whose_device_alone_differs_is_compared(phone, mo
         pytest.fail('not a changed device')
 
     monkeypatch.setattr(shadow, 'launch', unexpected)
-    assert phone.post().status_code == 409  # A session mismatch no longer replays an earlier upload.
+    assert phone.post().status_code == 202
     monkeypatch.setattr(live, 'record_wait_expired', lambda _: False)
     assert phone.post(headers=NEW_ID).status_code == 503
     monkeypatch.undo()

@@ -577,6 +577,34 @@ class AppLocalizationsJa extends AppLocalizations {
       'これにより、デバイスのペアリングが解除され、別の電話に接続できるようになります。プロセスを完了するには、設定 > Bluetoothに移動してデバイスを忘れる必要があります。';
 
   @override
+  String get deviceLastKnownLocation => '最後に確認できた位置情報';
+
+  @override
+  String get deviceApproximateLocation => '最後のおおよその位置情報';
+
+  @override
+  String deviceLastSeenWhen(String when) {
+    return '最終接続: $when';
+  }
+
+  @override
+  String get deviceLastSeenJustNow => '最終接続: たった今';
+
+  @override
+  String deviceLocationSavedWhen(String when) {
+    return '位置情報を $when に保存しました（切断前）';
+  }
+
+  @override
+  String get openInMaps => 'マップで開く';
+
+  @override
+  String get deviceSaveLastLocation => '最後の位置情報を保存';
+
+  @override
+  String get deviceSaveLastLocationDesc => '位置情報へのアクセスを許可すると、次回デバイスが切断された場所を確認できます。';
+
+  @override
   String get deviceNotConnected => 'デバイスが接続されていません';
 
   @override
@@ -1673,11 +1701,17 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String devicesFoundNearby(int count) {
-    return '$count台のデバイスが近くに見つかりました';
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '台のデバイス',
+      one: '台のデバイス',
+    );
+    return '$count $_temp0が近くに見つかりました';
   }
 
   @override
-  String get pairingSuccessful => 'ペアリング成功';
+  String get pairingSuccessful => '接続されました！';
 
   @override
   String errorConnectingAppleWatch(String error) {
@@ -1709,7 +1743,7 @@ class AppLocalizationsJa extends AppLocalizations {
   String get backgroundActivity => 'バックグラウンド活動';
 
   @override
-  String get backgroundActivityDesc => '画面がオフのときや他のアプリに切り替えたときもOmiが記録を続けられるようにします。';
+  String get backgroundActivityDesc => '画面がオフのときや他のアプリを使っているときも、Omiは録音を続けられます。';
 
   @override
   String get locationAccess => '位置情報アクセス';
@@ -1811,7 +1845,7 @@ class AppLocalizationsJa extends AppLocalizations {
   String get whatsYourName => 'お名前は何ですか？';
 
   @override
-  String get speakTranscribeSummarize => '話す。文字起こし。要約。';
+  String get speakTranscribeSummarize => '話すのはあなた、メモを取るのはOmi。';
 
   @override
   String get signInWithApple => 'Appleでサインイン';
@@ -1835,49 +1869,45 @@ class AppLocalizationsJa extends AppLocalizations {
   String get appleWatchSetup => 'Apple Watchのセットアップ';
 
   @override
-  String get permissionRequestedExclaim => '許可をリクエストしました！';
+  String get permissionRequestedExclaim => 'Apple Watchに戻る';
 
   @override
-  String get microphonePermission => 'マイクの許可';
+  String get microphonePermission => 'Omiにあなたの声を聞かせましょう';
 
   @override
-  String get permissionGrantedNow => '許可されました！次は：\n\nApple WatchでOmiアプリを開き、下の「続ける」をタップしてください';
+  String get permissionGrantedNow => 'Apple WatchでOmiを開いて、こちらで「続ける」をタップしてください。';
 
   @override
   String get needMicrophonePermission =>
-      'マイクの許可が必要です。\n\n1. 「許可する」をタップ\n2. iPhoneで許可を選択\n3. Watchアプリが閉じます\n4. 再度開いて「続ける」をタップ';
+      'Omiが会話を録音するには、マイクへのアクセスが必要です。「続ける」をタップして、iPhoneでアクセスを許可するかどうかを選択してください。Omiがウォッチで終了した場合は、もう一度開いてください。';
 
   @override
-  String get grantPermissionButton => '許可する';
+  String get grantPermissionButton => '続ける';
 
   @override
   String get needHelp => 'ヘルプ';
 
   @override
   String get troubleshootingSteps =>
-      'トラブルシューティング：\n\n1. WatchにOmiがインストールされているか確認\n2. WatchでOmiアプリを開く\n3. 許可のポップアップを探す\n4. 「許可」をタップ\n5. Watchアプリが閉じたら再度開く\n6. iPhoneに戻り「続ける」をタップ';
+      'ウォッチにOmiをインストールして開いてください。録音する場合は、マイクへのアクセスを許可してください。アプリが終了した場合は、もう一度開いてください。その後、iPhoneで「続ける」をタップしてください。';
 
   @override
   String get recordingStartedSuccessfully => '録音が正常に開始されました！';
 
   @override
-  String get permissionNotGrantedYet => '許可がまだ付与されていません。マイクアクセスを許可し、Watchでアプリを再度開いたことを確認してください。';
+  String get permissionNotGrantedYet => 'Omiにはまだマイクへのアクセスが必要です。設定を確認してから、ウォッチでOmiをもう一度開いてください。';
 
   @override
-  String errorRequestingPermission(String error) {
-    return '許可のリクエスト中にエラーが発生しました：$error';
-  }
+  String get errorRequestingPermission => 'マイクへのアクセスを要求できませんでした。もう一度お試しください。';
 
   @override
-  String errorStartingRecording(String error) {
-    return '録音の開始中にエラーが発生しました：$error';
-  }
+  String get errorStartingRecording => 'Apple Watchとの接続を確認できませんでした。もう一度お試しください。';
 
   @override
   String get selectPrimaryLanguage => '主要言語を選択';
 
   @override
-  String get languageBenefits => 'Omiは文字起こし、要約、記憶にこの言語を使用します。';
+  String get languageBenefits => 'Omiはあなたの発言を書き留め、この言語で要約とメモリーを作成します。';
 
   @override
   String get whatsYourPrimaryLanguage => '主要言語は何ですか？';
@@ -4912,14 +4942,13 @@ class AppLocalizationsJa extends AppLocalizations {
   String get iveInstalledAndOpenedTheApp => 'アプリをインストールして開きました';
 
   @override
-  String get unableToOpenWatchApp =>
-      'Apple Watchアプリを開けませんでした。Apple WatchのWatchアプリを手動で開き、「利用可能なApp」セクションからOmiをインストールしてください。';
+  String get unableToOpenWatchApp => 'iPhoneでWatchアプリを開いてください。「利用可能なApp」の下でOmiを見つけて、「インストール」をタップしてください。';
 
   @override
   String get appleWatchConnectedSuccessfully => 'Apple Watchが正常に接続されました！';
 
   @override
-  String get appleWatchNotReachable => 'Apple Watchにまだ接続できません。ウォッチでOmiアプリが開いていることを確認してください。';
+  String get appleWatchNotReachable => 'Apple Watchに接続できませんでした。ウォッチでOmiを開いて、もう一度お試しください。';
 
   @override
   String errorCheckingConnection(String error) {
@@ -9188,7 +9217,7 @@ class AppLocalizationsJa extends AppLocalizations {
   String get deviceOnboardingAskQuestionSubtitle => 'ボタンを1回押して質問を話し、終わったらもう一度押します';
 
   @override
-  String get deviceOnboardingProcessingQuestion => '質問を処理しています…';
+  String get deviceOnboardingProcessingQuestion => '考え中…';
 
   @override
   String get deviceOnboardingListening => '聞いています…';
@@ -9230,7 +9259,7 @@ class AppLocalizationsJa extends AppLocalizations {
   String get deviceRecordingAutomaticHint => 'Omi が自動で録音します。';
 
   @override
-  String get deviceRecordingChoiceFailed => '録音状態を確認できませんでした。接続を確認してもう一度お試しください。';
+  String get deviceRecordingChoiceFailed => 'Omiが録音中かどうか確認できませんでした。接続を確認して、もう一度お試しください。';
 
   @override
   String get deviceRecordingChoiceTitle => 'Omi が録音するタイミングは？';
@@ -11947,7 +11976,7 @@ class AppLocalizationsJa extends AppLocalizations {
   }
 
   @override
-  String get findDeviceNoneTitle => 'Omiが見つかりません';
+  String get findDeviceNoneTitle => 'お使いのOmiが見つかりませんでした';
 
   @override
   String get findDeviceNoneMessage => '電源を入れて、スマートフォンの近くに置いてください。';
@@ -13009,7 +13038,7 @@ class AppLocalizationsJa extends AppLocalizations {
   String get pairingLocationPermission => 'このスマートフォンがデバイスを見つけられるよう、設定で Omi の位置情報アクセスを許可して、もう一度お試しください。';
 
   @override
-  String get pairingNotFoundOrDropped => 'Omi に接続できませんでした。充電されていること、スマートフォンの近くにあること、ライトが点滅していることを確認して、もう一度お試しください。';
+  String get pairingNotFoundOrDropped => 'Omiが充電されていて、ライトが赤色になっているか確認してください。スマートフォンの近くに持ってきて、もう一度お試しください。';
 
   @override
   String get pairingBondRecovery => 'スマートフォンの Bluetooth 設定で Omi を削除してから、もう一度ペアリングしてください。';
@@ -14177,7 +14206,7 @@ class AppLocalizationsJa extends AppLocalizations {
   }
 
   @override
-  String get pairingPowerOnTitle => 'Omi の電源を入れてください';
+  String get pairingPowerOnTitle => 'Omiの電源を入れる';
 
   @override
   String get pairingPowerOnSubtitle => 'ボタンを1回押して、スマートフォンの近くに置いてください。';
@@ -15630,7 +15659,8 @@ class AppLocalizationsJa extends AppLocalizations {
   String get permissionPrimingLocationTitle => '出来事があった場所を記録';
 
   @override
-  String get permissionPrimingLocationBody => 'Omiは会話ごとに場所を記録するので、後から場所で検索できます。この設定はいつでも設定から変更できます。';
+  String get permissionPrimingLocationBody =>
+      'Omiは位置情報を使用して、会話が行われた場所を記録し、AIとウェブ検索を利用して、チャットで天気や近くの場所などの現地に合わせた回答を提供します。この設定はいつでも「設定」から変更できます。';
 
   @override
   String get permissionPrimingLocationCta => '位置情報を許可';
@@ -15657,6 +15687,15 @@ class AppLocalizationsJa extends AppLocalizations {
   String get pairingConnected => '接続済み';
 
   @override
+  String get pairingEmptyWake => 'ライトが点灯しない場合は、Omiのボタンを一度押してください。それでも点かない場合は、充電してください。';
+
+  @override
+  String get pairingEmptyBlue => '青いライトが点灯している場合は、Omiを別のスマートフォンから切断してください。';
+
+  @override
+  String get pairingEmptyRed => '赤いライトが点灯または点滅している場合は、OmiをiPhoneに近づけてください。';
+
+  @override
   String get pairingClosedCheckLight => 'ランプが点いていませんか？ボタンを1回押して電源を入れてください。';
 
   @override
@@ -15666,7 +15705,7 @@ class AppLocalizationsJa extends AppLocalizations {
   String get pairingClosedCheckNear => 'デバイスをスマートフォンの近くに置いて、もう一度お試しください。';
 
   @override
-  String get pairingPickerClosed => 'ペアリング画面が閉じられました。';
+  String get pairingPickerClosed => 'デバイスが選択されていません。';
 
   @override
   String get pairingReadyTitle => 'Omiの準備ができました';
@@ -15714,7 +15753,7 @@ class AppLocalizationsJa extends AppLocalizations {
   String get pairingConnectFailed => '接続できませんでした。ランプが赤色で、デバイスがスマートフォンのすぐそばにあることを確認するか、別のデバイスを選択してください。';
 
   @override
-  String get pairingPickerUnavailable => 'ペアリング画面を開けませんでした。少し待ってからもう一度お試しください。';
+  String get pairingPickerUnavailable => '接続を開始できませんでした。しばらくしてからもう一度お試しください。';
 
   @override
   String get pairingSetupFailed => '設定を完了できませんでした。デバイスをスマートフォンの近くに置いて、もう一度お試しください。';
@@ -15966,7 +16005,7 @@ class AppLocalizationsJa extends AppLocalizations {
   String get pairingStillConnecting => '接続中です… ランプが赤色で、スマートフォンのすぐそばにあることを確認してください。';
 
   @override
-  String get pairingSwitchingDevice => 'このデバイスの接続を解除しています…';
+  String get pairingSwitchingDevice => 'この接続を終了しています…';
 
   @override
   String get pairingHelpTitle => 'ペアリングのヘルプ';
@@ -16133,8 +16172,7 @@ class AppLocalizationsJa extends AppLocalizations {
   String get pairingPairNewDevice => '新しいデバイスをペアリング';
 
   @override
-  String get pairingNewDeviceHint =>
-      'この電話で設定済みのデバイスは上の一覧に表示されますが、新しいデバイスをペアリングする際には表示されません。一覧にない場合は、デバイスの電源を入れて電話に近づけ、ペアリングしてください。';
+  String get pairingNewDeviceHint => '以前に接続したことがある場合は、上部で選択してください。新しいデバイスは、電源を入れてスマートフォンの近くに持ってきてください。';
 
   @override
   String get voiceSetupTitle => 'Omiに声を覚えさせる';
@@ -17138,6 +17176,118 @@ class AppLocalizationsJa extends AppLocalizations {
   String get cancelOfferConfirmKeep => 'プランを継続する';
 
   @override
+  String get cancelTrialTitle30 => '30日間、無料で';
+
+  @override
+  String get cancelTrialTitle45 => 'さらに15日間、無料で';
+
+  @override
+  String get cancelTrialSub30 => '1週間はあっという間。まるまる1か月をプレゼントします。';
+
+  @override
+  String get cancelTrialSub45 => 'まだ迷っていますか？ゆっくりお試しください。無料です。';
+
+  @override
+  String get cancelTrialBadge => '一回限りの特典';
+
+  @override
+  String get cancelTrialWas7 => '7日間';
+
+  @override
+  String get cancelTrialWas30 => '30日間';
+
+  @override
+  String get cancelTrialFree30 => '30日間\n無料';
+
+  @override
+  String get cancelTrialFree45 => '45日間\n無料';
+
+  @override
+  String get cancelTrialUnit => 'Omi Pro';
+
+  @override
+  String get cancelTrialToday => '今日は\$0';
+
+  @override
+  String get cancelTrialTodayBody => 'Proの全機能をそのまま使えます。';
+
+  @override
+  String get cancelTrialReminder => '突然の請求なし';
+
+  @override
+  String get cancelTrialReminderBody => '終了の3日前にお知らせします。';
+
+  @override
+  String cancelTrialTermsYear(String date, String price) {
+    return '$dateまで無料、その後は年額$price。それまでいつでもキャンセルできます。';
+  }
+
+  @override
+  String cancelTrialTermsMonth(String date, String price) {
+    return '$dateまで無料、その後は月額$price。それまでいつでもキャンセルできます。';
+  }
+
+  @override
+  String get cancelTrialAccept30 => '30日間無料で使う';
+
+  @override
+  String get cancelTrialAccept45 => 'さらに15日間無料で使う';
+
+  @override
+  String cancelPaidTitleMonth(String price) {
+    return '次の1か月は$price';
+  }
+
+  @override
+  String get cancelPaidTitleYear => '次の1年は半年分をプレゼント';
+
+  @override
+  String get cancelPaidSubtitle => 'Omi Proを続けて、今の特典をすべてご利用ください。';
+
+  @override
+  String cancelPaidAcceptMonth(String price) {
+    return '$priceで1か月利用する';
+  }
+
+  @override
+  String get cancelPaidAcceptYear => '6か月分を無料で受け取る';
+
+  @override
+  String get cancelPaidFreeYear => '6か月分\n無料';
+
+  @override
+  String get cancelPaidUnitYear => '次の1年分の更新で';
+
+  @override
+  String get cancelPaidUnitMonth => 'Omi Proをまるごと1か月';
+
+  @override
+  String cancelPaidTodayYear(String date) {
+    return '$dateまでの料金はお支払い済みです。';
+  }
+
+  @override
+  String cancelPaidTodayMonth(String price, String date) {
+    return '$priceで利用できる1か月は$dateから始まります。';
+  }
+
+  @override
+  String get cancelPaidFact => 'すべての機能が引き続き使えます';
+
+  @override
+  String get cancelPaidFactBody => 'Omi Proの機能をそのままご利用ください。';
+
+  @override
+  String cancelPaidTermsMonth(String price, String date, String renewal, String renewalDate) {
+    return '初回は$priceを$dateに請求し、以降は月額$renewalを$renewalDateから請求します。いつでも解約できます。';
+  }
+
+  @override
+  String cancelPaidTermsYear(String price, String date, String renewal, String renewalDate) {
+    return '1年分の料金$priceを$dateに請求し、以降は年額$renewalを$renewalDateから請求します。いつでも解約できます。';
+  }
+
+  @override
   String get deviceCalendarTitle => 'デバイスカレンダー';
 
   @override
@@ -17810,7 +17960,7 @@ class AppLocalizationsJa extends AppLocalizations {
   String get freshNotificationsOffTitle => '通知がオフです';
 
   @override
-  String get freshNotificationsOffBody => '要約やタスクができても、お知らせが届きません。';
+  String get freshNotificationsOffBody => '要約やタスクが準備できても通知は届きません。';
 
   @override
   String get freshLocationOffTitle => '位置情報がオフです';
@@ -17822,7 +17972,7 @@ class AppLocalizationsJa extends AppLocalizations {
   String get freshTurnOnInSettings => '設定でオンにする';
 
   @override
-  String get freshContinueWithout => '許可せずに続ける';
+  String get freshContinueWithout => 'それでも続ける';
 
   @override
   String get freshMoreLanguages => 'その他の言語';
@@ -17864,13 +18014,13 @@ class AppLocalizationsJa extends AppLocalizations {
   String get freshKickerPower => '電源';
 
   @override
-  String get freshTurnOffTitle => 'Omiの電源の切り方を覚えましょう';
+  String get freshTurnOffTitle => 'Omiの電源を切る';
 
   @override
   String get freshTurnOffDetail => 'ランプが消え、Omiの電源が切れます';
 
   @override
-  String get freshTurnOnTitle => 'Omiの電源の入れ方を覚えましょう';
+  String get freshTurnOnTitle => 'Omiの電源をもう一度入れる';
 
   @override
   String get freshTurnOnPress => 'ボタンを1回押します';
@@ -18168,5 +18318,101 @@ class AppLocalizationsJa extends AppLocalizations {
   String get syncInvalidFile => 'Omiではこの形式のファイルをアップロードできませんでした。サポートにお問い合わせください。';
 
   @override
-  String get transcriptReadUnavailable => 'We can\'t load this transcript right now.';
+  String get transcriptReadUnavailable => 'ただいまこの文字起こしを読み込めません。';
+
+  @override
+  String get connectDotStepPaste => 'コピーしたメッセージをDotに貼り付けます';
+
+  @override
+  String get connectDotSetUp => 'Dotでセットアップ';
+
+  @override
+  String homeOfflineUpdated(String time) {
+    return 'オフライン · $timeに更新';
+  }
+
+  @override
+  String homeCouldNotRefreshUpdated(String time) {
+    return '更新できませんでした · $timeに更新';
+  }
+
+  @override
+  String homeLastUpdated(String time) {
+    return '最終更新 $time';
+  }
+
+  @override
+  String get batteryAfterFirstCharge => 'バッテリーは初回充電後に表示されます（約20〜30分）';
+
+  @override
+  String get batteryChargingFirstReading => 'バッテリー充電中 · 約20〜30分後に表示';
+
+  @override
+  String get batteryFirstChargeSheetTitle => 'バッテリーの測定値';
+
+  @override
+  String get batteryFirstChargeSheetBody => 'Omiのバッテリー残量（%）は、初回充電後に信頼できる値になります。それまでは、不正確な数値が表示されないように隠しています。';
+
+  @override
+  String get batteryFirstChargeReliableLabel => '信頼できる測定値';
+
+  @override
+  String get batteryFirstChargeReliableValue => '充電器に約20〜30分';
+
+  @override
+  String get batteryFirstChargeFullLabel => '満充電';
+
+  @override
+  String get batteryFirstChargeFullValue => '約45〜60分';
+
+  @override
+  String get batteryFirstChargeUnplugTip => '充電中は、Omiを一時的に充電器から外すまで、測定値が非表示のままになることがあります。';
+
+  @override
+  String get useLocationInChat => 'チャットで位置情報を使用';
+
+  @override
+  String get useLocationInChatDesc => 'Omiチャットやウェブ検索で位置情報を共有し、天気や近くの場所などの現地に合わせた回答を取得します。';
+
+  @override
+  String get pairingTurnBluetoothOn => 'Bluetoothをオンにする';
+
+  @override
+  String get pairingAndroidBluetoothOff => 'Bluetoothがオフです。オンにしてOmiを探してください。';
+
+  @override
+  String get pairingBluetoothWaiting => 'Bluetoothの準備ができ次第、Omiが検索を開始します。';
+
+  @override
+  String get pairingBluetoothUnavailable => 'スマートフォンのBluetooth設定を確認して、もう一度お試しください。';
+
+  @override
+  String get pairingNearbyDevices => '近くのデバイスを許可';
+
+  @override
+  String get pairingNearbyReason => 'Omiがウェアラブルを見つけて接続するには、この権限が必要です。';
+
+  @override
+  String get pairingLocationReason => 'このバージョンのAndroidでOmiを探すには、位置情報へのアクセスが必要です。';
+
+  @override
+  String get pairingNearbySettings => '設定で「権限」をタップし、Omiに対して「近くのデバイス」を許可してください。';
+
+  @override
+  String get pairingLocationSettings => '設定で「権限」をタップし、Omiに対してアプリの使用中のみ「位置情報」を許可してください。';
+
+  @override
+  String get pairingBluetoothOffTitle => 'Bluetoothをオンにする';
+
+  @override
+  String get pairingBluetoothWaitingTitle => 'Bluetoothを待っています';
+
+  @override
+  String get pairingBluetoothUnavailableTitle => 'Bluetoothを利用できません';
+
+  @override
+  String get setupGetOmiDevice => 'Omiを入手';
+
+  @override
+  String get pairingErrorTryAgain => '接続できませんでした。もう一度試しましょう。';
 }

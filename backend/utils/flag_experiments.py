@@ -9,7 +9,7 @@ with one ``omi_flags.py`` write and no app build:
         "payloads": {"test": {"title": "Wear Omi today"}},
         "audience": {"owner": true, "wore_within_days": 7, "first_connection_within_days": 7,
                      "plans": ["free", "trial", "paying"], "min_build": {"ios": 1800, "android": 1801},
-                     "outside_paywall_tests": {"hard_position": "2027-01-08T00:00:00Z"}},
+                     "outside_paywall_tests": {"hard_position": "<paid readout end in UTC>"}},
         "start": "2026-12-22T00:00:00Z",
         "overrides": {"<uid>": "test"}
     }}

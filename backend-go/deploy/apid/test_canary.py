@@ -84,6 +84,7 @@ def test_enabled_publishes_only_the_neg_and_declares_the_stage(weight):
     ]  # boost 1 is apid's default: no flag, so an image older than --rate-limit-boost still starts
     assert pod["serviceAccountName"] == "apid" and pod["automountServiceAccountToken"] is False
     assert env_of(objects) == {
+        "GO_RECORDING_STATE_READS": "false", "GO_OWNER_RETRY": "false",
         "GOMEMLIMIT": "640MiB", "OMI_ENV_STAGE": "dev", "REDIS_DB_HOST": REDIS_HOST, "REDIS_DB_PORT": "13151",
         "REDIS_DB_PASSWORD": REDIS_PASSWORD,
         "FIRESTORE_PROJECT": "based-hardware", "FIRESTORE_DATABASE_ID": "omi-uc1",
@@ -183,15 +184,16 @@ def test_prod_values_render_the_weight_zero_release():
     # Python's limits are base x RATE_LIMIT_BOOST (100 on the prod backend); apid applies the same.
     assert "--rate-limit-boost=100" in container["args"]
     assert env_of(objects) == {
+        "GO_RECORDING_STATE_READS": "true", "GO_OWNER_RETRY": "true",
         "GOMEMLIMIT": "640MiB", "OMI_ENV_STAGE": "prod", "REDIS_DB_HOST": REDIS_HOST, "REDIS_DB_PORT": "13151", "REDIS_DB_PASSWORD": REDIS_PASSWORD,
         "FIRESTORE_PROJECT": "based-hardware", "FIRESTORE_DATABASE_ID": "omi-uc1",
         "OMI_FLAGS_FIRESTORE_PROJECT": "based-hardware", "OMI_FLAGS_FIRESTORE_DATABASE": "omi-flags",
         "TYPESENSE_HOST": {"configMapKeyRef": {"name": "prod-omi-backend-config", "key": "TYPESENSE_HOST"}},
         "TYPESENSE_API_KEY": {"secretKeyRef": {"name": "prod-omi-backend-secrets", "key": "TYPESENSE_API_KEY"}},
-        # Keep the secret references fixed and match all literals through the hosted MCP waves.
+        # Keep the secret references fixed and match all literals through the loaded developer-cards wave.
         **{name: {"secretKeyRef": {"name": "prod-omi-backend-secrets", "key": name}}
            for name in ("GITHUB_TOKEN", "ADMIN_KEY", "GOOGLE_MAPS_API_KEY", "ENCRYPTION_SECRET", "GO_BATCH_SESSION_UID_ALLOWLIST", "MEMORY_V3_CURSOR_SECRET")},
-        **{e["name"]: e["value"] for e in wave_plan.wave("mcp-read-post")["env"]},
+        **{e["name"]: e["value"] for e in wave_plan.wave("developer-cards")["env"]},
     }
     # Rolls under live traffic: a new pod is Ready before an old one stops, and one always stays.
     assert deployment["spec"]["strategy"] == {"type": "RollingUpdate", "rollingUpdate": {"maxUnavailable": 0, "maxSurge": 1}}
@@ -234,6 +236,20 @@ def test_apid_install_pins_weight_zero_after_prod_values():
     assert f'assert docs["Deployment"]["spec"]["replicas"] == {replicas},' in job
     assert f'[[ "$ready" == {replicas}/{replicas} ]]' in job
     assert "RELEASE: prod-omi-apid" in job and "NAMESPACE: prod-omi-backend" in job
+
+
+def test_apid_install_and_rollback_guard_use_candidate_route_dumps():
+    workflow = yaml.safe_load((HERE.parents[2] / ".github/workflows/gcp_backend.yml").read_text())
+    steps = workflow["jobs"]["apid-helm"]["steps"]
+    guard, = [s for s in steps if s.get("name") == "Refuse a release that would drop a routed unit"]
+    assert "if" not in guard
+    script = guard["run"]
+    assert script.index('get manifest "$RELEASE" --revision') < script.index('apid_image="$(python3 - "$RUNNER_TEMP/apid.yaml"')
+    assert '--entrypoint /apid "$apid_image" --dump-routes --mode=all > "$RUNNER_TEMP/go.json"' in script
+    assert 'OMI_ROLE=all backend/scripts/openapi_runner.sh "$GITHUB_WORKSPACE/backend-go/tools/routeburndown/python_routes.py" > "$RUNNER_TEMP/python.json"' in script
+    command = script.split('wave_plan.py" guard ', 1)[1].split(')"', 1)[0]
+    assert '--apid "$RUNNER_TEMP/go.json" --python "$RUNNER_TEMP/python.json"' in command
+
 
 # --- URL-map plan ----------------------------------------------------------------------------
 
