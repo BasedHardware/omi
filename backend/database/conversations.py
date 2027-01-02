@@ -4097,6 +4097,7 @@ def update_conversation(
     expected_audio_files: list[dict] | None = None,
     saved_audio_files_out: list[dict] | None = None,
     only_if_folder_unassigned: bool = False,
+    allow_soft_deleted: bool = False,
 ) -> bool:
     """Return False for a gone owner or a refused write, including an already assigned or user-chosen folder.
 
@@ -4120,6 +4121,7 @@ def update_conversation(
                 expected_audio_files=expected_audio_files,
                 saved_audio_files_out=saved_audio_files_out,
                 only_if_folder_unassigned=only_if_folder_unassigned,
+                allow_soft_deleted=allow_soft_deleted,
             )
             break
         except _VisibilityPatchRaced:
@@ -4168,12 +4170,15 @@ def _update_conversation_once(
     expected_audio_files,
     only_if_folder_unassigned,
     saved_audio_files_out=None,
+    allow_soft_deleted=False,
 ):
     """One fenced attempt; returns the pre-write snapshot, or None when the row is gone."""
     doc_snapshot = doc_ref.get()
     if not doc_snapshot.exists:
         return None
     current = doc_snapshot.to_dict() or {}
+    if not allow_soft_deleted and is_soft_deleted(current):
+        return None
     generated = any(str(key).partition('.')[0] in {'structured', 'apps_results'} for key in update_data)
     if (generated or 'recording' in update_data) and recording_writes.recording_refused(current, 'patch'):
         return None
@@ -4216,16 +4221,15 @@ def _update_conversation_once(
         raise AudioFilesChanged('audio projection changed')
 
     if record_owner_out is not None:
-        owner = doc_snapshot.to_dict().get('record_lane_owner')
-        if owner in {'batch_live_v1', 'batch_sync_v1'}:
+        if (owner := current.get('record_lane_owner')) in {'batch_live_v1', 'batch_sync_v1'}:
             record_owner_out[conversation_id] = owner
     doc_level = current.get('data_protection_level', 'standard')
     if saved_audio_files_out is None and isinstance(update_data.get('audio_files'), list):
         update_data = {**update_data, 'audio_files': retain_aliases(update_data['audio_files'], stored)}
     prepared_data = _prepare_conversation_for_write(
-        update_data, uid, doc_level, conversation_id=conversation_id, conversation_state=doc_snapshot.to_dict()
+        update_data, uid, doc_level, conversation_id=conversation_id, conversation_state=current
     )
-    guard_match_score_size(prepared_data, doc_snapshot.to_dict(), getattr(doc_ref, 'path', None))
+    guard_match_score_size(prepared_data, current, getattr(doc_ref, 'path', None))
     # A created_at move can carry an unstamped row above an owner's Home index cutoff, so it
     # restamps (from the fenced snapshot) like a change to either source flag. Callers that
     # echo the stored created_at back keep the plain, unfenced write.
@@ -4233,7 +4237,7 @@ def _update_conversation_once(
         'created_at' in prepared_data and prepared_data['created_at'] != current.get('created_at')
     )
     if changes_visibility:
-        home_visibility_index.stamp(prepared_data, doc_snapshot.to_dict())
+        home_visibility_index.stamp(prepared_data, current)
     try:
         unchanged = bool(prepared_data) and firestore_write_equality.same_patch(current, prepared_data)
     except (ValueError, TypeError, OverflowError, RecursionError):

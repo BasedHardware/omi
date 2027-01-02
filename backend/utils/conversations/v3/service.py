@@ -3422,7 +3422,8 @@ async def _sweep_audio_purges(client, now):
         purges = await run_blocking(db_executor, lambda: list(query.stream()))
         for doc in purges:
             parts = doc.reference.path.split('/')
-            retry_at = (doc.to_dict() or {}).get('v3_audio_purge_retry_after')
+            doc_data = doc.to_dict() or {}
+            retry_at = doc_data.get('v3_audio_purge_retry_after')
             if len(parts) == 4 and parts[0] == 'users' and (not retry_at or retry_at <= now):
                 try:
                     await run_blocking(storage_executor, purge_audio, parts[1], parts[3])
@@ -3437,11 +3438,9 @@ async def _sweep_audio_purges(client, now):
                             {
                                 'v3_audio_purge_pending': True,
                                 'v3_audio_purge_retry_after': now + timedelta(minutes=5),
-                                'v3_audio_purge_attempts': int(
-                                    (doc.to_dict() or {}).get('v3_audio_purge_attempts') or 0
-                                )
-                                + 1,
+                                'v3_audio_purge_attempts': int(doc_data.get('v3_audio_purge_attempts') or 0) + 1,
                             },
+                            allow_soft_deleted=True,
                         )
                     except Exception as state_error:
                         # The original pending obligation still survives a failed retry-state write.
@@ -3688,7 +3687,7 @@ def purge_audio(uid, rid):
         done[store.AUDIO_PURGE_DONORS_FIELD] = []
     if claim.go_source_ids:
         done[store.AUDIO_PURGE_GO_SOURCES_FIELD] = []
-    conversations_db.update_conversation(uid, rid, done)
+    conversations_db.update_conversation(uid, rid, done, allow_soft_deleted=True)
     metrics.AUDIO_PURGES.labels('erased').inc()
 
 

@@ -168,7 +168,7 @@ def _purge_world(plane, monkeypatch):
     monkeypatch.delenv('BUCKET_CANONICAL_AUDIO', raising=False)
     monkeypatch.setattr(service.batch_go_privacy, 'close_conversation', lambda _uid, cid: closed.append(cid) or True)
     monkeypatch.setattr(
-        service.conversations_db, 'update_conversation', lambda _uid, cid, row: _row(plane, cid).update(row)
+        service.conversations_db, 'update_conversation', lambda _uid, cid, row, **_kw: _row(plane, cid).update(row)
     )
     return closed
 
