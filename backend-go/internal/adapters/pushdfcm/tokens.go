@@ -82,26 +82,42 @@ func (f FirestoreTokens) Remove(ctx context.Context, uid string, refused map[str
 		if getErr != nil {
 			return getErr
 		}
-		for _, row := range rows {
-			if !removable(row, refused, freshSince) {
-				continue
-			}
-			id := row.Path[strings.LastIndexByte(row.Path, '/')+1:]
-			ref, refErr := docstore.Doc("users", uid, tokensCollection, id)
-			if refErr != nil {
-				return refErr
-			}
-			if delErr := tx.Delete(ref); delErr != nil {
-				return delErr
-			}
+		if delErr := deleteRefusedDeviceTokens(tx, uid, rows, refused, freshSince); delErr != nil {
+			return delErr
 		}
-		if legacy, ok := profile["fcm_token"].(string); exists && ok && legacy != "" {
-			if _, listed := refused[legacy]; listed {
-				return tx.Update(user, map[string]any{"fcm_token": docstore.DeleteField})
-			}
-		}
-		return nil
+		return deleteRefusedLegacyToken(tx, user, profile, exists, refused)
 	})
+}
+
+func deleteRefusedDeviceTokens(tx *docstore.Tx, uid string, rows []docstore.ScanRow, refused map[string]string, freshSince time.Time) error {
+	for _, row := range rows {
+		if !removable(row, refused, freshSince) {
+			continue
+		}
+		id := row.Path[strings.LastIndexByte(row.Path, '/')+1:]
+		ref, refErr := docstore.Doc("users", uid, tokensCollection, id)
+		if refErr != nil {
+			return refErr
+		}
+		if delErr := tx.Delete(ref); delErr != nil {
+			return delErr
+		}
+	}
+	return nil
+}
+
+func deleteRefusedLegacyToken(tx *docstore.Tx, user docstore.Ref, profile map[string]any, exists bool, refused map[string]string) error {
+	if !exists {
+		return nil
+	}
+	legacy, ok := profile["fcm_token"].(string)
+	if !ok || legacy == "" {
+		return nil
+	}
+	if _, listed := refused[legacy]; !listed {
+		return nil
+	}
+	return tx.Update(user, map[string]any{"fcm_token": docstore.DeleteField})
 }
 
 // removable reports whether a token document holds a refused token that is not a fresh one
