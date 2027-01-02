@@ -10,6 +10,7 @@ import (
 )
 
 func TestMemoryReviewPython(t *testing.T) {
+	t.Parallel()
 	replay(t, unpackCases(t, "memory-review-writes"), func(_ *testing.T, e env) apix.Unit {
 		return memories.ReviewQueueUnit(memorystore.Queue{Store: memorystore.New(e.Docs), Clock: e.Clock})
 	}, func(d *apitest.Deps) {

@@ -39,6 +39,7 @@ func (f sessionAudioFixture) erase(privacy sessionprivacy.Store) {
 }
 
 func TestAPieceDueForErasureIsNotSavedOnceStorageIsOnAgain(t *testing.T) {
+	t.Parallel()
 	f := newSessionAudioFixture(t)
 	f.seed("owner", "bss_a", "conv-a", 3)
 	saved := f.unsaved()[0]
@@ -90,6 +91,7 @@ func TestAPieceDueForErasureIsNotSavedOnceStorageIsOnAgain(t *testing.T) {
 }
 
 func TestAudioFromBeforeStorageWentOffIsSavedOnceItIsOnAgain(t *testing.T) {
+	t.Parallel()
 	f := newSessionAudioFixture(t)
 	f.seed("owner", "bss_a", "conv-a", 2)
 	f.seed("other", "bss_b", "conv-b", 1)
@@ -156,6 +158,7 @@ func TestAudioFromBeforeStorageWentOffIsSavedOnceItIsOnAgain(t *testing.T) {
 
 // With the copies expired there is nothing left to wait for.
 func TestARefusedSaveOfExpiredAudioIsFinal(t *testing.T) {
+	t.Parallel()
 	f := newSessionAudioFixture(t)
 	f.seed("owner", "bss_a", "conv-a", 1)
 	keys := f.unsaved()
@@ -168,6 +171,7 @@ func TestARefusedSaveOfExpiredAudioIsFinal(t *testing.T) {
 
 // An erasure from before pieces were settled as sync_off leaves no state, only a piece without an object.
 func TestAPieceErasedWithoutAStateIsNeitherSavedNorOwned(t *testing.T) {
+	t.Parallel()
 	f := newSessionAudioFixture(t)
 	f.seed("owner", "bss_a", "conv-a", 2)
 	keys := f.unsaved()

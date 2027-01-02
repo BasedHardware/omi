@@ -8,6 +8,7 @@ import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 
 import 'package:omi/services/capture/finish_outcome.dart';
+import 'package:omi/services/experiments/default_on_flags.dart';
 import 'package:omi/services/experiments/experimental_design.dart';
 import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/pages/home/home_navigation.dart';
@@ -71,18 +72,18 @@ class LiveConversationEndButton extends StatefulWidget {
   }
 
   /// The server says the latest speech of the account's open conversation ([currentLiveId]) came from
-  /// this app install. Read only by reliability experiments (`end_button_by_device`, `instant_live_text`).
+  /// this app install.
   static bool latestSpeechFromThisDevice(ServerConversation conversation,
           {String? currentLiveId, String? liveCaptureDeviceId}) =>
       conversation.id == currentLiveId && liveCaptureDeviceId != null && liveCaptureDeviceId == ownDeviceId();
 
-  /// Reliability experiment `end_button_by_device`: [latestSpeechFromThisDevice] decides End.
+  /// [EndButtonByDevice]: [latestSpeechFromThisDevice] decides End.
   static bool fedByThisDevice(ServerConversation conversation, {String? currentLiveId, String? liveCaptureDeviceId}) =>
-      ReliabilityExperiments.enabled('end_button_by_device') &&
+      EndButtonByDevice.enabled &&
       latestSpeechFromThisDevice(conversation, currentLiveId: currentLiveId, liveCaptureDeviceId: liveCaptureDeviceId);
 
   /// Whether the current capture can finish this window. [liveCaptureDeviceId] is the live read's
-  /// device for [currentLiveId], read only by the experiment above.
+  /// device for [currentLiveId], read only by [fedByThisDevice].
   static bool phoneCaptures(ServerConversation conversation, CaptureProvider capture,
       {String? currentLiveId, String? liveCaptureDeviceId}) {
     // The device match needs no listening session: uploaded files carry the same device id.

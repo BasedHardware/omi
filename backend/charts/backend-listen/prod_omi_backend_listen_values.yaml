@@ -124,6 +124,10 @@ env:
     value: "true"
   - name: GO_RECORD_SEAL
     value: "true"
+  - name: GO_RECORD_SEAL_OWNER_ENABLED
+    value: "false"
+  - name: GO_RECORD_SEAL_OWNER_PERCENT
+    value: "0"
   - name: GO_RECORDING_SHADOW
     value: "true"
   - name: LISTEN_DRAIN_JITTER_SECONDS

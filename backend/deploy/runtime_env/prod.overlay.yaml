@@ -66,6 +66,8 @@ overlay:
         GO_RECORDING_STATE_READS: {value: 'true', category: ops_kill}
         GO_OWNER_RETRY: {value: 'true', category: ops_kill}
         GO_RECORD_SEAL: {value: 'true', category: ops_kill}
+        GO_RECORD_SEAL_OWNER_ENABLED: {value: 'false', category: rollout}
+        GO_RECORD_SEAL_OWNER_PERCENT: {value: '0', category: rollout}
         GO_RECORDING_SHADOW: {value: 'true', category: ops_kill}
         SYNC_PART_CUSTODY: {value: 'false', category: ops_kill}
         SYNC_PART_TRANSCRIBE: {value: 'false', category: ops_kill}

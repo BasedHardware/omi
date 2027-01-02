@@ -13,8 +13,6 @@ import 'package:omi/pages/conversations/home/home_sample_conversation.dart';
 import 'package:omi/pages/conversations/widgets/date_list_item.dart';
 import 'package:omi/providers/conversation_provider.dart';
 import 'package:omi/providers/home_provider.dart';
-import 'package:omi/services/experiments/home_empty_listening_hint.dart';
-import 'package:omi/services/experiments/home_sample_conversation_gate.dart';
 
 import '../../../integration_test/visual_audit/fakes.dart' show AuditDeviceProvider;
 import '../../../integration_test/visual_audit/scenarios/capture.dart' show AuditCaptureProvider, AuditLive;
@@ -32,10 +30,8 @@ void main() {
     await SharedPreferencesUtil.init();
     SharedPreferencesUtil().uid = 'render-uid';
     HomeSampleConversation.resetSession();
-    HomeSampleConversationGate.debugSetFlag(true);
     HomeSampleConversation.track = (_) {};
   });
-  tearDown(HomeSampleConversationGate.debugReset);
 
   final row = find.byKey(const ValueKey('home_sample_conversation_row'));
 
@@ -87,8 +83,6 @@ void main() {
     });
 
     testWidgets('Listening row, the hint line under it, then the sample ($theme)', (tester) async {
-      HomeEmptyListeningHint.debugSetFlag(true);
-      addTearDown(HomeEmptyListeningHint.debugReset);
       await pumpEmptyHome(tester, brightness: brightness, live: AuditLive.pendant);
       final hint = find.byKey(const Key('home_empty_listening_hint'));
       expect(hint, findsOneWidget);
@@ -101,9 +95,7 @@ void main() {
 
     for (final withSample in [true, false]) {
       testWidgets('Prompt, Listening, then the hint${withSample ? ', then the sample' : ''} ($theme)', (tester) async {
-        HomeEmptyListeningHint.debugSetFlag(true);
-        addTearDown(HomeEmptyListeningHint.debugReset);
-        if (!withSample) HomeSampleConversationGate.debugSetFlag(false);
+        if (!withSample) await SharedPreferencesUtil().retireHomeSampleConversation('render-uid');
         await pumpEmptyHome(tester, brightness: brightness, live: AuditLive.pendant, prompt: true);
         final hint = find.byKey(const Key('home_empty_listening_hint'));
         final prompt = find.byKey(const ValueKey('home-voice-setup'));

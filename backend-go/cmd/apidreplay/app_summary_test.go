@@ -19,6 +19,7 @@ import (
 )
 
 func TestAppSummaryPython(t *testing.T) {
+	t.Parallel()
 	admin, err := apix.NewAdminKey(apitest.TestAdminKey, false)
 	if err != nil {
 		t.Fatal(err)

@@ -18,6 +18,7 @@ import (
 // must not refuse the phone's retry of C, unless it sends the deleted B again. After deleting C's own conversation the
 // retry only confirms B, which its owner still has.
 func TestDeletingACoveredRecordingKeepsTheRetryOfTheNewAudio(t *testing.T) {
+	t.Parallel()
 	for name, tc := range map[string]struct {
 		deleted string
 		resend  bool
@@ -29,6 +30,7 @@ func TestDeletingACoveredRecordingKeepsTheRetryOfTheNewAudio(t *testing.T) {
 		"its own recording":                 {"conv-1010", false, http.StatusOK, 0},
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			ctx := t.Context()
 			store, privacy, pool, q := openSessionHTTPTestStores(t)
 			store.SecondTranscriber = true

@@ -12,7 +12,7 @@ import (
 
 func TestAppTasksPython(t *testing.T) {
 	auth := make(apix.Authenticators)
-	replay(t, unpackCases(t, "app-tasks"), func(_ *testing.T, e env) apix.Unit {
+	replaySerial(t, unpackCases(t, "app-tasks"), func(_ *testing.T, e env) apix.Unit {
 		store := appsstore.New(e.Docs, e.Redis, e.Clock)
 		auth[apix.AuthDevAPIKey] = appsstore.AppAuth{Store: store}
 

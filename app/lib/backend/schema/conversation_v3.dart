@@ -107,11 +107,11 @@ class ConversationV3Fields {
   /// the cache because unknown conversation statuses default to completed.
   final bool completedDerived;
 
-  /// Reliability experiment `end_button_by_device`: the app install (`{platform}_{hash}`) behind the
+  /// Default-on flag end_button_by_device: the app install (`{platform}_{hash}`) behind the
   /// open conversation's latest speech, on the live read only. Null when the server does not send it.
   final String? captureDeviceId;
 
-  /// Reliability experiment `end_open_conversation`: the End instant that closed this conversation,
+  /// Default-on flag end_open_conversation: the End instant that closed this conversation,
   /// equal to the time the app sent with that End. Null when the server does not send it.
   final DateTime? manualCutAt;
 

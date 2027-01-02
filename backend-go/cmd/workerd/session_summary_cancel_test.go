@@ -13,6 +13,7 @@ import (
 )
 
 func TestExternalSummaryAfterCancelledDeletion(t *testing.T) {
+	t.Parallel()
 	f := openRecordFixture(t, nil)
 	ctx := t.Context()
 	wire := recordAdmission(f.audio, sessionRecordWire{})

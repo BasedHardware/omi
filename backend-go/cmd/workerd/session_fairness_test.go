@@ -13,6 +13,7 @@ import (
 )
 
 func TestPublishPassSkipsParkedPrefixAndSweepsExpired(t *testing.T) {
+	t.Parallel()
 	b := openRecordBench(t, true)
 	ctx := t.Context()
 	// Empty, drained sessions publish by retiring their placeholder in Postgres.

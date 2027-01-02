@@ -5,6 +5,8 @@ import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/services/devices/connectors/plaud_connection.dart';
 import 'package:omi/services/devices/transports/device_transport.dart';
 
+import '../../../helpers/fake_time.dart';
+
 const _cmdStartRecord = 20;
 const _cmdStopRecord = 23;
 const _cmdSyncFileStart = 28;
@@ -83,7 +85,7 @@ Future<PlaudDeviceConnection> _connected(_PlaudTransport transport) async {
 }
 
 void main() {
-  test('a failed sync start retries by stopping the real session, not session 0', () async {
+  testFakeTime('a failed sync start retries by stopping the real session, not session 0', () async {
     final transport = _PlaudTransport()..failSyncStarts = 1;
     final connection = await _connected(transport);
 
@@ -92,9 +94,9 @@ void main() {
 
     expect(sub, isNotNull);
     expect(transport.stoppedSessions, [0, 0x1234]);
-  }, timeout: const Timeout(Duration(seconds: 60)));
+  });
 
-  test('a stop-sync failure on disconnect still stops the recording', () async {
+  testFakeTime('a stop-sync failure on disconnect still stops the recording', () async {
     final transport = _PlaudTransport();
     final connection = await _connected(transport);
     final sub = await connection.performGetBleAudioBytesListener(onAudioBytesReceived: (_) {});
@@ -105,5 +107,5 @@ void main() {
     await connection.disconnect();
 
     expect(transport.stoppedSessions, [0, 0x1234]);
-  }, timeout: const Timeout(Duration(seconds: 60)));
+  });
 }

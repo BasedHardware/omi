@@ -140,6 +140,7 @@ func (f repeatFixture) status(handle string) UploadStatus {
 // The phone sends A+B, loses the reply, then sends B alone and later B+C. A+B
 // has been transcribed and the edge proved B identical to it, so only C is.
 func TestRebundledFileIsNotTranscribedTwice(t *testing.T) {
+	t.Parallel()
 	f := newRepeatFixture(t)
 	whole := repeatChunk(t, repeatOwner, 1000, 1120, "A+B", nil)
 	first, err := f.admit(repeatContent("A+B"), []session.Chunk{whole})
@@ -174,6 +175,7 @@ func TestRebundledFileIsNotTranscribedTwice(t *testing.T) {
 
 // B arriving while A+B is still being transcribed is sent whole: both are transcribed.
 func TestRepeatOfAudioStillBeingTranscribedIsSentWhole(t *testing.T) {
+	t.Parallel()
 	f := newRepeatFixture(t)
 	whole := repeatChunk(t, repeatOwner, 1000, 1120, "A+B", nil)
 	if _, err := f.admit(repeatContent("A+B"), []session.Chunk{whole}); err != nil {
@@ -193,6 +195,7 @@ func TestRepeatOfAudioStillBeingTranscribedIsSentWhole(t *testing.T) {
 // Only transcribed audio is proof. Pending, reserved and allowance-held pieces,
 // and a piece a phone retry reopened, are never offered and cannot be covered.
 func TestOnlyTranscribedAudioIsCovered(t *testing.T) {
+	t.Parallel()
 	for name, change := range map[string]string{
 		"pending":        ``,
 		"reserved":       `state='reserved',reservation='r',reserved_at=clock_timestamp(),lease_until=clock_timestamp()+interval '1 hour'`,
@@ -200,6 +203,7 @@ func TestOnlyTranscribedAudioIsCovered(t *testing.T) {
 		"phone retry":    `state='complete',settled_at=clock_timestamp(),metadata=metadata||'{"phone_retry":true}'::jsonb`,
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			f := newRepeatFixture(t)
 			whole := repeatChunk(t, repeatOwner, 1000, 1120, "A+B", nil)
 			if _, err := f.admit(repeatContent("A+B"), []session.Chunk{whole}); err != nil {
@@ -225,6 +229,7 @@ func TestOnlyTranscribedAudioIsCovered(t *testing.T) {
 // account-wide purge, or a purge of the session's target conversation. A
 // refused owner's admission stops at the owner fence before the covered check.
 func TestHiddenSessionsAreNeverCovered(t *testing.T) {
+	t.Parallel()
 	refusal := map[string]error{"refused owner": queue.ErrErased}
 	for name, hide := range map[string]string{
 		"refused owner": `INSERT INTO session_owner_privacy(uid,revision,generation,memo_token,refused,deleting)
@@ -234,6 +239,7 @@ func TestHiddenSessionsAreNeverCovered(t *testing.T) {
 			INSERT INTO session_privacy_purges(uid,conversation_id) SELECT uid,'target' FROM s`,
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			f := newRepeatFixture(t)
 			whole := repeatChunk(t, repeatOwner, 1000, 1120, "A+B", nil)
 			if _, err := f.admit(repeatContent("A+B"), []session.Chunk{whole}); err != nil {
@@ -260,6 +266,7 @@ func TestHiddenSessionsAreNeverCovered(t *testing.T) {
 
 // Three groups in a chain: A+B, then B+C covering A+B, then C+D covering both.
 func TestRepeatChainCoversEachHeldPiece(t *testing.T) {
+	t.Parallel()
 	f := newRepeatFixture(t)
 	ab := repeatChunk(t, repeatOwner, 1000, 1060, "A+B", nil)
 	c := repeatChunk(t, repeatOwner, 1060, 1090, "C", nil)
@@ -290,6 +297,7 @@ func TestRepeatChainCoversEachHeldPiece(t *testing.T) {
 // Only the same owner, device, source, lock, generation and epoch, with a
 // trusted clock and no bound conversation, can be a proof.
 func TestRepeatCandidatesKeepTheirScope(t *testing.T) {
+	t.Parallel()
 	f := newRepeatFixture(t)
 	base := repeatChunk(t, repeatOwner, 1000, 1060, "base", nil)
 	others := []session.Chunk{
@@ -327,6 +335,7 @@ func TestRepeatCandidatesKeepTheirScope(t *testing.T) {
 
 // B+C covers B and its new audio C fails. The retry must cut B+C the same way, or its receipt refuses it for good.
 func TestRetryOfAFailedUploadIsCutByItsOwnReceipt(t *testing.T) {
+	t.Parallel()
 	f := newRepeatFixture(t)
 	f.s.SecondTranscriber = true
 	raw, err := os.ReadFile("../sessionprivacy/migrations/005_refused_staging.sql")
@@ -380,6 +389,7 @@ func TestRetryOfAFailedUploadIsCutByItsOwnReceipt(t *testing.T) {
 
 // Only a committed receipt fixes a cut. A piece that a purge removed has no times and is not waited for.
 func TestReceiptBeforeCommitAndAfterAPurge(t *testing.T) {
+	t.Parallel()
 	f := newRepeatFixture(t)
 	if receipt := f.receipt("A+B"); receipt != nil {
 		t.Fatalf("receipt before any attempt: %+v", receipt)
@@ -408,6 +418,7 @@ func TestReceiptBeforeCommitAndAfterAPurge(t *testing.T) {
 // A deleted recording is never a proof, and covering it neither revives it
 // nor issues a receipt; the edge then sends the audio again.
 func TestRepeatOfDeletedRecordingIsRefused(t *testing.T) {
+	t.Parallel()
 	f := newRepeatFixture(t)
 	whole := repeatChunk(t, repeatOwner, 1000, 1120, "A+B", nil)
 	if _, err := f.admit(repeatContent("A+B"), []session.Chunk{whole}); err != nil {
@@ -432,6 +443,7 @@ func TestRepeatOfDeletedRecordingIsRefused(t *testing.T) {
 // Two groups admitted at the same moment each saw nothing held: neither may
 // cover the other's chunk, which was not committed when it looked.
 func TestRepeatCannotCoverUncommittedAudio(t *testing.T) {
+	t.Parallel()
 	f := newRepeatFixture(t)
 	racing := repeatChunk(t, repeatOwner, 1000, 1120, "racing", nil)
 	if _, err := f.admit(repeatContent("B"), nil, racing.Key); !errors.Is(err, session.ErrCoveredChanged) {
@@ -444,6 +456,7 @@ func TestRepeatCannotCoverUncommittedAudio(t *testing.T) {
 
 // An exact retry of a covered upload returns the same receipt.
 func TestRepeatRetryKeepsItsReceipt(t *testing.T) {
+	t.Parallel()
 	f := newRepeatFixture(t)
 	whole := repeatChunk(t, repeatOwner, 1000, 1120, "A+B", nil)
 	if _, err := f.admit(repeatContent("A+B"), []session.Chunk{whole}); err != nil {

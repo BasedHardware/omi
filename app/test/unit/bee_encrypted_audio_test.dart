@@ -12,6 +12,8 @@ import 'package:omi/services/devices/connectors/bee_protocol.dart';
 import 'package:omi/services/devices/models.dart';
 import 'package:omi/services/devices/transports/device_transport.dart';
 
+import '../helpers/fake_time.dart';
+
 // Test vectors below were generated with Python's `cryptography` package
 // (AES-128 in CTR mode, counter = nonce(12) || sequence(4, big-endian)).
 // The NIST vector is SP 800-38A, F.5.1 (CTR-AES128.Encrypt), block 1.
@@ -667,7 +669,7 @@ void main() {
       expect(status(), BeeEncryptionStatus.needsFullToken);
     });
 
-    test('a link that drops mid-handshake sends nothing more and does not subscribe', () async {
+    testFakeTime('a link that drops mid-handshake sends nothing more and does not subscribe', () async {
       await BeeKeyStore.save(id, BeeKeyMaterial.fromBytes(vToken)!);
       connectTo(_FakeBeeTransport(sealed: false, dropOn: beeCmdGetSecureIds));
       expect(await run('0.6.1'), isFalse);
@@ -698,7 +700,7 @@ void main() {
       });
     });
 
-    test('a reconnect during the handshake stops the old run and starts a new one', () async {
+    testFakeTime('a reconnect during the handshake stops the old run and starts a new one', () async {
       await BeeKeyStore.save(id, BeeKeyMaterial.fromBytes(vToken)!);
       final t = _FakeBeeTransport(sealed: false, dropOn: beeCmdGetSecureIds);
       connectTo(t);
@@ -772,7 +774,7 @@ void main() {
       expect(status(), isNull);
     });
 
-    test('a forced reconnect through connect() runs one handshake, not two', () async {
+    testFakeTime('a forced reconnect through connect() runs one handshake, not two', () async {
       await BeeKeyStore.save(id, BeeKeyMaterial.fromBytes(vKey)!);
       final t = _FakeBeeTransport(sealed: true, upOnConnect: true);
       transport = t;
@@ -792,7 +794,7 @@ void main() {
       // Last frame held until the next header, so a fixed stream ends one short.
       expect(feed(vStreamPackets), vStreamFrames.sublist(0, vStreamFrames.length - 1));
       expect(status(), BeeEncryptionStatus.ready);
-    }, timeout: const Timeout(Duration(seconds: 60)));
+    });
 
     test('firmware before 0.6.1 skips the handshake', () async {
       connectTo(_FakeBeeTransport(sealed: false));

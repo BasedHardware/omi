@@ -10,6 +10,7 @@ import (
 )
 
 func TestOnlyUnboundedCloudStorage(t *testing.T) {
+	t.Parallel()
 	user := map[string]any{"private_cloud_sync_enabled": true, "data_protection_level": "standard"}
 	row := map[string]any{"private_cloud_sync_enabled": true}
 	if unboundedAudio(user, row) {
@@ -54,6 +55,7 @@ func (c *chunkCopier) CopyHeld(_ context.Context, _ queue.Admitting, k session.I
 }
 
 func TestHeldCopyHonorsStorageAndPurge(t *testing.T) {
+	t.Parallel()
 	s, _ := testStore(t)
 	b := docstoretest.Open(t)
 	s.NativeDocs = b.Store

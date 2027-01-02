@@ -23,6 +23,7 @@ import (
 )
 
 func TestDeviceDiagnosticsPython(t *testing.T) {
+	t.Parallel()
 	replay(t, unpackCases(t, "device-diagnostics"), func(t *testing.T, e env) apix.Unit {
 		t.Helper()
 		var record struct {

@@ -25,18 +25,21 @@ func taskCase(id string) bool {
 }
 
 func TestTaskAttributionPython(t *testing.T) {
+	t.Parallel()
 	replay(t, unpackCases(t, "task-attribution"), func(_ *testing.T, e env) apix.Unit {
 		return taskintegrations.AttributionUnit(taskintegrationsstore.New(e.Docs, taskintegrationsstore.Subjects{}, nil, nil), e.Clock)
 	})
 }
 
 func TestWorkstreamDetailPython(t *testing.T) {
+	t.Parallel()
 	replay(t, unpackCases(t, "workstream-detail"), func(_ *testing.T, e env) apix.Unit {
 		return workstreams.DetailUnit(workstreamstore.New(e.Docs, e.Clock, nil).Detail(goalstore.WorkstreamTasks))
 	})
 }
 
 func TestWorkIntentsPython(t *testing.T) {
+	t.Parallel()
 	replay(t, unpackCases(t, "work-intents"), func(_ *testing.T, e env) apix.Unit {
 		items := actionitemstore.New(e.Docs, e.Redis, nil, e.Clock, actionitemstore.Config{})
 		return workstreams.IntentUnit(workstreamstore.Intents{Store: workstreamstore.New(e.Docs, e.Clock, nil), Items: items.Invalidator()})
@@ -80,6 +83,7 @@ func promoter(t *testing.T, e env) stagedtaskstore.Promoter {
 }
 
 func TestTaskContextPython(t *testing.T) {
+	t.Parallel()
 	replay(t, unpackCases(t, "task-context"), func(t *testing.T, e env) apix.Unit {
 		t.Helper()
 		return taskintegrations.ContextUnit(taskintegrationsstore.New(e.Docs, taskintegrationsstore.Subjects{}, promoter(t, e), nil), e.Clock)
@@ -87,20 +91,25 @@ func TestTaskContextPython(t *testing.T) {
 }
 
 func TestCandidateReadsPython(t *testing.T) {
+	t.Parallel()
 	replay(t, unpackCases(t, "candidate-reads"), candidateReadsUnit)
 }
 
 func TestStagedWritesPython(t *testing.T) {
+	t.Parallel()
 	replay(t, unpackCases(t, "staged-writes"), func(t *testing.T, e env) apix.Unit { t.Helper(); return stagedtasks.WritesUnit(promoter(t, e)) })
 }
 
 func TestStagedPromotePython(t *testing.T) {
+	t.Parallel()
 	replay(t, unpackCases(t, "staged-promote"), func(t *testing.T, e env) apix.Unit { t.Helper(); return stagedtasks.PromotionUnit(promoter(t, e)) })
 }
 
 func TestCandidateCreatePython(t *testing.T) {
+	t.Parallel()
 	for _, name := range []string{"candidate-create", "candidate-summary", "candidate-accept", "candidate-retry", "candidate-validation", "candidate-fields", "candidate-wire", "candidate-due"} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			replay(t, unpackCases(t, name), func(t *testing.T, e env) apix.Unit {
 				t.Helper()
 				store := promoter(t, e)
@@ -113,6 +122,7 @@ func TestCandidateCreatePython(t *testing.T) {
 }
 
 func TestPendingWorkPython(t *testing.T) {
+	t.Parallel()
 	replay(t, unpackCases(t, "pending-work"), func(_ *testing.T, e env) apix.Unit {
 		vars := e.Variables
 		store := workstreamstore.New(e.Docs, e.Clock, nil).WithAttention(workstreamstore.AttentionConfig{ExpireNonRetryable: !strings.EqualFold(strings.TrimSpace(vars["PROCESSING_ATTENTION_NON_RETRYABLE_EXPIRY_ENABLED"]), "false")})
