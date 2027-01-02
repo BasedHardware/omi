@@ -124,7 +124,7 @@ spec:
       policies:
         - {type: Pods, value: 1, periodSeconds: 60}
     scaleDown:
-      stabilizationWindowSeconds: 1800
+      stabilizationWindowSeconds: {{ int $c.scaleDownStabilizationSeconds }}
       policies:
         - {type: Pods, value: 1, periodSeconds: 600}
   metrics:

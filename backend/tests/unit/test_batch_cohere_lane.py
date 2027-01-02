@@ -101,6 +101,7 @@ def test_prod_release_is_a_separate_one_to_two_gpu_pool():
     assert 'BATCH_PIPELINE_LIVE_EMBEDDING_PORT' not in env
     assert 'SONIOX_API_KEY' not in env
     assert env['BATCH_PIPELINE_STAGE_PROFILING_ENABLED'] == 'true'
+    assert env['PYTORCH_CUDA_ALLOC_CONF'] == 'expandable_segments:True'
     for key, value in {
         'COHERE2_CONCURRENCY': '4',
         'WORKER_PROCESSES': '3',
@@ -114,6 +115,7 @@ def test_prod_release_is_a_separate_one_to_two_gpu_pool():
         assert env['BATCH_PIPELINE_' + key] == value
     hpa = rendered['HorizontalPodAutoscaler']['spec']
     assert (hpa['minReplicas'], hpa['maxReplicas']) == (1, 2)
+    assert hpa['behavior']['scaleDown']['stabilizationWindowSeconds'] == 3600
 
 
 def test_engine_env_reaches_the_worker_but_cannot_point_it_at_parakeet():

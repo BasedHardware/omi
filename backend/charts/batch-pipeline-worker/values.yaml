@@ -487,9 +487,13 @@ cohereWorker:
   maxReplicas: 2
   targetQueueAgeSeconds: "60"
   targetGpuBusyPerWorker: "0.7"
+  # Hold the 2nd L4 across the 09:30-12:30Z Asia double-hump peak so HPA does not cold-start thrash and spill backlog.
+  scaleDownStabilizationSeconds: 3600
   env:
     BATCH_PIPELINE_COHERE2_VLLM_URL: "http://127.0.0.1:8000/v1/audio/transcriptions"
     BATCH_PIPELINE_COHERE2_CONCURRENCY: "4"
+    # Curb PyTorch CUDA caching-allocator segment growth during peak bursts (20.2 GiB observed without it).
+    PYTORCH_CUDA_ALLOC_CONF: "expandable_segments:True"
     # Both HPAs read the worker_flight histogram. Production defaults profiling off.
     BATCH_PIPELINE_STAGE_PROFILING_ENABLED: "true"
     BATCH_PIPELINE_WORKER_PROCESSES: "3"

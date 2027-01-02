@@ -22,8 +22,9 @@ const cohereFlag = "batch_cohere_lane"
 
 const (
 	cohereStateFresh = 5 * time.Second
+	cohereErrorGrace = 15 * time.Second
 	coherePullEvery  = 10 * time.Second
-	cohereReadLimit  = 500 * time.Millisecond
+	cohereReadLimit  = 1 * time.Second
 )
 
 // cohereLane moves vendor audio in the languages the Cohere GPU pool serves to that pool, and back to
@@ -37,6 +38,7 @@ type cohereLane struct {
 	mu       sync.Mutex
 	state    string
 	readAt   time.Time
+	goodAt   time.Time
 	pulledAt time.Time
 }
 
@@ -87,10 +89,19 @@ func (l *cohereLane) decide(ctx context.Context, uid string) string {
 	defer l.mu.Unlock()
 	if time.Since(l.readAt) >= cohereStateFresh {
 		state, err := l.store.CohereState(ctx)
+		now := time.Now()
 		if err != nil {
-			state = "error"
+			l.logger.WarnContext(ctx, "go_batch_cohere_lane", "operation", "state", "err", err)
+			// Keep an open cache across brief DB jitter instead of blackholing
+			// five seconds of admissions to vendors on a single transient timeout.
+			if !l.readAt.IsZero() && l.state == "open" && now.Sub(l.goodAt) < cohereErrorGrace {
+				l.readAt = now
+			} else {
+				l.state, l.readAt = "error", now
+			}
+		} else {
+			l.state, l.readAt, l.goodAt = state, now, now
 		}
-		l.state, l.readAt = state, time.Now()
 	}
 	if l.state == "open" {
 		return "cohere"
