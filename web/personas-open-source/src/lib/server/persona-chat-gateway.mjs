@@ -68,6 +68,7 @@ export async function requestPersonaChatStream({
   fetchImpl = fetch,
   gatewayUrl = process.env.OMI_LLM_GATEWAY_URL,
   gatewayToken = process.env.OMI_LLM_GATEWAY_SERVICE_TOKEN,
+  signal = AbortSignal.timeout(20_000),
 }) {
   if (!gatewayUrl?.trim() || !gatewayToken?.trim()) {
     throw new PersonaGatewayUnavailableError('The LLM gateway is not configured');
@@ -87,6 +88,7 @@ export async function requestPersonaChatStream({
     response = await fetchImpl(`${gatewayUrl.replace(/\/+$/, '')}/v1/chat/completions`, {
       method: 'POST',
       headers,
+      signal,
       body: JSON.stringify({
         model: lane,
         messages,
