@@ -753,3 +753,25 @@ def test_profile_history_requests_model_visibility(monkeypatch):
     monkeypatch.setattr(refresh.chat_db, 'get_messages', history)
     refresh._messages(UID)
     history.assert_called_once_with(UID, limit=refresh.MESSAGE_LIMIT, for_model=True)
+
+
+def test_stage2_prompt_drops_past_facts_the_new_profile_does_not_support(monkeypatch):
+    prompts: list[str] = []
+
+    def fake_invoke(uid, system_prompt, user_prompt):
+        prompts.append(system_prompt)
+        return '- Lives in Seattle'
+
+    monkeypatch.setattr(refresh.profile_llm, '_invoke', fake_invoke)
+    REAL_PROFILE_SYNTHESIZE(
+        UID,
+        refresh.profile_llm.ProfileSources(memories=['Lives in Seattle']),
+        past_profiles=['- Works at SecretCo'],
+        latest_past_user_edited=True,
+    )
+
+    stage2 = prompts[-1]
+    assert len(prompts) == 2
+    assert 'only if the NEW profile still supports it' in stage2
+    assert 'drop its lines the NEW profile does not support' in stage2
+    assert 'keep its statements' not in stage2
