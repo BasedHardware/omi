@@ -9,7 +9,7 @@ Observed during the `batch_cohere_lane` 25% ramp (`SCA-11838`, `2027-01-02T01:00
   `timed_words()` now checks exact NFKC alphanumeric parity between `rows` and `text` before
   marking a window `aligned=True`; unaligned and partially aligned outputs stay on the strict
   `min_span=24` detector, while fully aligned windows only trigger n-gram rejection when the
-  repeated run reaches `>= 60` chars (`>= 24` words) or `>= 40%` of the window (extreme
+  repeated run reaches `>= 36` chars (`>= 14` words) or `>= 40%` of the window (extreme
   compression `> 6.5` and runaway rate `> 18 letters/s` remain enforced regardless of alignment).
 - **Warmer retry ladder for sticky loops (`backend/diarizer/cohere2_vllm.py`):** Extended
   `RETRY_TEMPERATURES` from `('0', '0.2', '0.4')` to `('0', '0.2', '0.4', '0.6', '0.8')`. Attempt 0

@@ -178,12 +178,21 @@ def test_repetition_loops_rejected_even_when_aligned_while_normal_speech_passes(
         timed_words({'text': natural_rep, 'words': partial_rows}, 100.0)
     assert exc.value.reason == 'word_clock'
 
-    # Massive aligned runaway loop (>= 60 repeated chars) inside a longer window is still rejected.
-    big_aligned_loop = natural_rep + ('ありがとう。' * 12)
-    big_tokens = alignment_text(big_aligned_loop).split()
-    big_rows = [row(tok, i * 0.2, i * 0.2 + 0.15) for i, tok in enumerate(big_tokens)]
+    # Embedded aligned loop ('ありがとう。' * 8 = 48 chars >= 36) inside a long fully-aligned window is rejected.
+    embedded_aligned_loop = natural_rep + ('ありがとう。' * 8)
+    embedded_tokens = alignment_text(embedded_aligned_loop).split()
+    embedded_rows = [row(tok, i * 0.2, i * 0.2 + 0.15) for i, tok in enumerate(embedded_tokens)]
     with pytest.raises(BatchValidationError) as exc:
-        timed_words({'text': big_aligned_loop, 'words': big_rows}, 100.0)
+        timed_words({'text': embedded_aligned_loop, 'words': embedded_rows}, 100.0)
+    assert exc.value.reason == 'word_clock'
+
+    # Embedded aligned word loop (>= 14 repeated words) inside a long fully-aligned window is rejected.
+    word_prefix = 'we reviewed the release checklist and confirmed every deployment step works properly today '
+    embedded_word_loop = word_prefix + ('thank you ' * 7) + 'and then we closed the meeting cleanly.'
+    word_tokens = alignment_text(embedded_word_loop).split()
+    word_rows = [row(tok, i * 0.5, i * 0.5 + 0.4) for i, tok in enumerate(word_tokens)]
+    with pytest.raises(BatchValidationError) as exc:
+        timed_words({'text': embedded_word_loop, 'words': word_rows}, 100.0)
     assert exc.value.reason == 'word_clock'
 
 
