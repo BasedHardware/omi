@@ -54,6 +54,7 @@ logger = logging.getLogger(__name__)
 CONVERSATION_READY = 'conversation.ready'
 CONVERSATIONS_READ_SCOPE = 'conversations.read'
 _DEV_WEBHOOK_RETRY_DELAYS = (1.0, 5.0, 30.0)
+_LIVE_DEV_WEBHOOK_MAX_RETRY_DELAY = 0.25
 _DELIVERY_EVENTS = {
     'memory_created_webhook': 'dev_conversation',
     'day_summary_webhook': 'dev_day_summary',
@@ -180,6 +181,11 @@ def _get_dev_webhook_retry_delays() -> tuple[float, ...]:
         return _DEV_WEBHOOK_RETRY_DELAYS
 
 
+def _get_live_dev_webhook_retry_delays() -> tuple[float, ...]:
+    delays = _get_dev_webhook_retry_delays()
+    return (min(delays[0], _LIVE_DEV_WEBHOOK_MAX_RETRY_DELAY),) if delays else ()
+
+
 def _append_query_params(url: str, params: dict) -> str:
     parts = urlsplit(url)
     param_keys = {key for key, value in params.items() if value is not None}
@@ -225,7 +231,7 @@ async def _post_dev_webhook(
     """
     event_type = _DELIVERY_EVENTS.get(webhook_name, '')
     if retry_delays is None:
-        retry_delays = () if live else _get_dev_webhook_retry_delays()
+        retry_delays = _get_live_dev_webhook_retry_delays() if live else _get_dev_webhook_retry_delays()
 
     headers = dict(request_kwargs.pop('headers', {}) or {})
     headers.setdefault('Idempotency-Key', idempotency_key or str(uuid.uuid4()))
