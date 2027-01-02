@@ -1,10 +1,11 @@
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 from database import conversations as db
+from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
 from utils import ai_profile_refresh as profile
-from utils.conversations import meeting_context_pack as meetings
+from utils.conversations import media_disclosure, meeting_context_pack as meetings
 
 
 def test_generation_reads_project_before_stream_and_keep_disclosure_evidence(monkeypatch):
@@ -31,6 +32,8 @@ def test_generation_reads_project_before_stream_and_keep_disclosure_evidence(mon
             'created_at',
             'started_at',
             'finished_at',
+            'transcript_segments',
+            'transcript_segments_compressed',
             'arrival_at',
             'updated_at',
             'user_title',
@@ -51,9 +54,43 @@ def test_generation_reads_project_before_stream_and_keep_disclosure_evidence(mon
             *db.WITHDRAWAL_FIELDS,
             *db.PAIRING_FIELDS,
         } <= mask
-        assert mask.isdisjoint({'photos', 'audio_files', 'apps_results', 'plugins_results', 'geolocation'})
-    transcript = {'transcript_segments', 'transcript_segments_compressed'}
-    assert transcript <= meeting
-    assert refresh.isdisjoint(transcript)
+        assert mask.isdisjoint(
+            {'photos', 'audio_files', 'apps_results', 'plugins_results', 'geolocation', 'suggested_summarization_apps'}
+        )
     assert {'transcript_correction_overlay', 'manual_speaker_assignments', 'has_transcript_corrections'} <= meeting
     assert query.stream.call_count == 2
+
+
+def test_profile_refresh_keeps_certified_v3_title(monkeypatch):
+    now = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    start = now - timedelta(seconds=10)
+    row = dict(
+        id='card',
+        v3_recording_ids=['source'],
+        started_at=start,
+        finished_at=now,
+        updated_at=now,
+        structured={'title': 'Planning', 'overview': 'Review the itinerary'},
+        transcript_segments=[dict(id='line', text='Review the itinerary', start=0, end=9, is_user=True)],
+    )
+    store = StrictFirestore()
+    source = dict(
+        id='source',
+        recording=True,
+        started_at=start,
+        finished_at=now,
+        claims=[dict(conversation_id='card', start=start, end=now)],
+    )
+    store.rows[('users', 'u', 'conversations', 'source')] = source
+    monkeypatch.setattr(media_disclosure, 'get_firestore_client', lambda: store)
+    monkeypatch.setattr(profile.conversation_tombstones_db, 'is_deleted', lambda *args: False)
+    monkeypatch.setattr(
+        db,
+        'get_conversations_without_photos',
+        lambda uid, *, fields, **kw: [{k: v for k, v in row.items() if k in fields}],
+    )
+    lines, inputs = profile._conversations('u', now)
+    assert lines == ['Planning: Review the itinerary']
+    assert inputs == (profile.ProfileConversationInput('card', None, now),)
+    source['claims'] = []
+    assert profile._conversations('u', now) == ([], ())

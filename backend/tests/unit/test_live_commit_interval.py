@@ -5,17 +5,21 @@ from datetime import datetime, timezone
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
+import pytest
+
 from database import conversations as db
+from models.message_event import TranslationEvent
 from routers.listen import transcripts
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
 from tests.unit.test_audio_timeline_round3 import T0, UID, _processor, _seed_row, _v2_segment
 
 
-async def test_one_speech_and_translation_commit_per_live_tick_then_teardown(monkeypatch):
+@pytest.mark.parametrize('speaker_only', [False, True])
+async def test_one_commit_per_conversation_across_live_ticks_then_teardown(monkeypatch, speaker_only):
     monkeypatch.setenv('TRANSLATION_DEMAND_GATE_ENABLED', 'true')
     store = StrictFirestore()
     prior = [
-        dict(id=key, text=key, start=i, end=i + 0.3, speaker='SPEAKER_00', is_user=False)
+        dict(id=key, text=key.title() + '.', start=i, end=i + 0.3, speaker='SPEAKER_00', is_user=False)
         for i, key in enumerate(('one', 'two'))
     ]
     row = _seed_row(store, 'c', started_at=datetime.fromtimestamp(T0, timezone.utc), segments=prior)
@@ -29,16 +33,20 @@ async def test_one_speech_and_translation_commit_per_live_tick_then_teardown(mon
     host.translation_language = 'fr'
     processor.translation_lock = asyncio.Lock()
     processor._ready_translations = {}
-    processor.flush_speaker_assignments = AsyncMock()
+    processor._translation_retries = set()
+    processor._flush_backoff_until = 0
+    processor._flush_failures = 0
+    _seed_row(store, 'other', started_at=datetime.fromtimestamp(T0, timezone.utc), segments=prior)
     original = host.persistence.call
     now = 0.0
+    monkeypatch.setattr(transcripts, 'time', SimpleNamespace(monotonic=lambda: now, time=lambda: T0 + now))
     calls = []
     events = []
-    host.send_event = events.append
+    host.send_event = lambda event: events.append(event) if isinstance(event, TranslationEvent) else None
 
     async def persist(fn, *args, **kwargs):
         if fn in (db.update_conversation_segments, db.materialize_translations):
-            calls.append((now, fn))
+            calls.append((round(now, 3), args[1], fn))
         if fn is db.materialize_translations:
             before = len(store.transactions)
             result = fn(*args, **kwargs)
@@ -47,22 +55,48 @@ async def test_one_speech_and_translation_commit_per_live_tick_then_teardown(mon
             return result
         return await original(fn, *args, **kwargs)
 
+    waits = []
+
     async def wait(seconds):
         nonlocal now
-        assert seconds == 1.1 and now == 0
-        for i, (source, target) in enumerate((('one', 'un'), ('two', 'deux'))):
-            now = i * 0.4
-            processor.enqueue([_v2_segment(f'new-{i}', T0 + 3 + now, T0 + 3.2 + now, 'c', text='New speech.')])
-            assert await processor._on_translation_ready(source, target, 'en', 'c')
-        assert not calls
-        now = seconds
-        host.state.active = False
+        waits.append(round(seconds, 3))
+        now += seconds
+        if len(waits) == 1:
+            if speaker_only:
+                host.speakers.segment_assignments = {'one': 'person'}
+                host.state.speaker_map_dirty = True
+            else:
+                processor.enqueue([_v2_segment('new', T0 + 10, T0 + 10.2, 'c', text='New speech.')])
+            for source, target in (('one', 'un'), ('two', 'deux')):
+                assert await processor._on_translation_ready(source, target, 'en', 'c')
+            assert await processor._on_translation_ready('one', 'un', 'en', 'other')
+        elif len(waits) == 2:
+            assert list(processor._ready_translations) == ['c']
+            # Continuous speech must not starve the deferred translation batch.
+            processor.enqueue([_v2_segment('later', T0 + 15, T0 + 15.2, 'c', text='Later speech.')])
+        elif len(waits) == 3:
+            assert not processor._ready_translations
+            assert processor.segment_buffer[0]['id'] == 'later'
+        elif len(waits) == 5:
+            processor.enqueue([_v2_segment('idle', T0 + 19, T0 + 19.2, 'c', text='After silence.')])
+        elif len(waits) == 6:
+            host.state.active = False
+            host.speakers.segment_assignments.clear()
+            return True
+        assert len(waits) < 6
         return False
 
     host.wait = wait
     host.persistence.call = persist
     await processor.process_loop()
-    assert calls == [(1.1, db.materialize_translations), (1.1, db.update_conversation_segments)]
+    assert waits == [0.6, 1.1, 1.1, 1.1, 0.6, 1.1]
+    assert calls == [
+        (0.6, 'other', db.materialize_translations),
+        (0.6, 'c', db.update_conversation_segments),
+        (1.7, 'c', db.materialize_translations),
+        (2.8, 'c', db.update_conversation_segments),
+        (4.5, 'c', db.update_conversation_segments),
+    ]
     assert [s['translations'][0]['text'] for s in events[0].segments] == ['un', 'deux']
     assert not processor._has_unsaved_work()
 
@@ -73,11 +107,12 @@ async def test_one_speech_and_translation_commit_per_live_tick_then_teardown(mon
     host.state.active = False
     await processor.flush_translations()
     assert not processor._has_unsaved_work()
-    assert len(calls) == 3 and calls[-1][1] is db.materialize_translations
+    assert len(calls) == 6 and calls[-1][2] is db.materialize_translations
     assert [s['translations'][0]['text'] for s in events[-1].segments] == ['fin', 'fin']
 
 
-async def test_viewed_batch_holds_reservation_until_shutdown_commit(monkeypatch):
+@pytest.mark.parametrize('fail', [False, True])
+async def test_viewed_batch_releases_reservation_after_commit_or_bounded_failure(monkeypatch, fail):
     from config.translation import TranslationProvider
     from tests.unit.test_translation_coordinator_demand import flags, segment
     from tests.unit.translation_test_support import FakeProvider, build_service, translations
@@ -122,6 +157,8 @@ async def test_viewed_batch_holds_reservation_until_shutdown_commit(monkeypatch)
         return receipt
 
     async def persist(fn, *args, **kwargs):
+        if fail:
+            raise ConnectionError('store unavailable')
         return fn(*args, firestore_client=store, **kwargs)
 
     host.persistence = SimpleNamespace(call=persist)
@@ -131,9 +168,16 @@ async def test_viewed_batch_holds_reservation_until_shutdown_commit(monkeypatch)
     task = worker._spawn(worker._flush_batch(), 'provider')
     await asyncio.wait_for(queued.wait(), 3)
     assert not released and not state.committed_text
-    await asyncio.wait_for(processor.flush_translations(), 3)
-    assert task.done() and released == [token]
-    assert state.committed_text == segment().text and not processor._has_unsaved_work()
+    if fail:
+        await processor._drain_ready_translations()
+        assert not released and processor._has_unsaved_work()
+        await processor._drain_ready_translations()
+        await asyncio.wait_for(task, 3)
+        assert not state.committed_text
+    else:
+        await asyncio.wait_for(processor.flush_translations(), 3)
+        assert state.committed_text == segment().text
+    assert task.done() and released == [token] and not processor._has_unsaved_work()
 
 
 def test_stale_translation_cannot_block_another_segment(monkeypatch):

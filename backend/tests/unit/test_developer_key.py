@@ -221,3 +221,28 @@ def test_healthy_miss_stamps_once_and_hit_skips_firestore(monkeypatch):
     assert isinstance(doc.reference.update.call_args.args[0]["last_used_at"], datetime)
     doc.reference.update.side_effect = keys.NotFound("revoked")
     assert keys._get_api_key_auth_result("hash").context is None
+
+
+def test_failed_cache_fill_only_writes_metadata_repairs(monkeypatch):
+    from unittest.mock import MagicMock
+    from database import dev_api_key as keys
+
+    store = MagicMock()
+    doc = MagicMock(id="key")
+    data = {"id": "key", "app_id": keys.DEV_API_KEY_APP_ID, "user_id": "owner", "scopes": ["goals:read"]}
+    doc.to_dict.return_value = data
+    store.collection().where().limit().stream.return_value = [doc]
+    monkeypatch.setattr(keys, "_db", lambda: store)
+    monkeypatch.setattr(keys.api_key_cache, "is_revoked", lambda *args: False)
+    miss = SimpleNamespace(mode=keys.ApiKeyCacheReadMode.MISS)
+    monkeypatch.setattr(keys.redis_db, "read_cached_dev_api_key_data", lambda key: miss)
+    monkeypatch.setattr(keys.redis_db, "cache_dev_api_key", lambda *args, **kwargs: False)
+    for _ in range(2):
+        result = keys._get_api_key_auth_result("hash")
+        assert result.context["key_id"] == "key"
+        assert result.repairs == {keys.ApiKeyAuthRepair.CACHE_WRITE}
+    doc.reference.update.assert_not_called()
+
+    del data["app_id"]
+    assert keys._get_api_key_auth_result("hash").context
+    doc.reference.update.assert_called_once_with({"app_id": keys.DEV_API_KEY_APP_ID})

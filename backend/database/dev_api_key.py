@@ -312,10 +312,11 @@ def _get_api_key_auth_result(hashed_key: str, *, cache_available: bool = True) -
             app_id=app_id,
             auth_context_version=DEV_API_KEY_AUTH_CONTEXT_VERSION,
         )
-        if cache_written is not True:
+        if cache_written is True:
+            # Only a successful fill has a TTL to bound the stamp rate.
+            patch.update(id=key_id, last_used_at=datetime.now(timezone.utc), app_id=app_id, scopes=scopes)
+        else:
             repairs.add(ApiKeyAuthRepair.CACHE_WRITE)
-        # With no positive cache there is no TTL to bound the stamp rate. Only repairs are durable then.
-        patch.update(id=key_id, last_used_at=datetime.now(timezone.utc), app_id=app_id, scopes=scopes)
     if patch:
         try:
             key_doc.reference.update(patch)

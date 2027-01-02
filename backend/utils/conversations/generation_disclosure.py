@@ -30,6 +30,11 @@ CONTEXT_FIELDS = sorted(
         'source',
         'created_at',
         'updated_at',
+        # Linked cards require decoded lines and their recording window for read_card.
+        'started_at',
+        'finished_at',
+        'transcript_segments',
+        'transcript_segments_compressed',
         'structured',
         'user_title',
         'user_corrections',

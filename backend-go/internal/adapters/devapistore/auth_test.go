@@ -326,6 +326,18 @@ func TestDisappearingCredentialCannotCompleteLookup(t *testing.T) {
 	}
 }
 
+func TestFailedFillSkipsStamp(t *testing.T) {
+	t.Parallel()
+	b := openAuth(t)
+	b.seed(t, true, []any{"goals:read"})
+	b.probe.fault = func(args []string) bool { return args[0] == "EVAL" }
+	for range 2 {
+		principal, refusal := b.authenticate(t.Context())
+		expectScopes(t, principal.Scopes, []string{"goals:read"}, refusal)
+	}
+	b.expectCost(t, 10, 2, 2, 0)
+}
+
 // D6. A miss fills, then stamps last_used_at alone, as Python fills first. The stamp writes
 // no authorization field, so a document without id, app_id or scopes keeps them absent.
 func TestStampWritesOnlyLastUsedAtAfterTheFill(t *testing.T) {

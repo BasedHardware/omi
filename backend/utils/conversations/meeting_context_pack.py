@@ -42,8 +42,6 @@ PRIOR_MEETING_LOOKBACK_DAYS = 180
 PRIOR_CONVERSATION_PAGE = 60
 PRIOR_MEETING_FIELDS = [
     *generation_disclosure.CONTEXT_FIELDS,
-    'transcript_segments',
-    'transcript_segments_compressed',
     'transcript_correction_overlay',
     'translation_materializations',
     'manual_speaker_assignments',
