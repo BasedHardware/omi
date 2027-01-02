@@ -179,6 +179,7 @@ func Catalog() [][2]string {
 		{"lt", "Lithuanian"},
 		{"mk", "Macedonian"},
 		{"ms", "Malay"},
+		{"ml", "Malayalam"},
 		{"mr", "Marathi"},
 		{"no", "Norwegian"},
 		{"fa", "Persian"},
