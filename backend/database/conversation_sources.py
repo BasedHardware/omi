@@ -241,11 +241,11 @@ def _summary_sources(row):
 
 
 def sources_to_check(uid, ids, *, client=None, budget=None):
-    """Narrow a released memory or task page before checking its sources."""
+    """Narrow a released memory, task or recap page before checking its sources."""
     from database.generation_sources import sparse_sources
 
     # Check a single Firestore membership window directly. Larger lists of
-    # released memories and tasks rely on the generation invariant: in the
+    # released derivatives rely on the generation invariant: in the
     # absence of markers or withdrawals their original source links remain
     # valid. This does not establish structural integrity of each recording.
     # Card pages always verify their own reciprocal claims.
@@ -267,13 +267,22 @@ def visible_records(uid: str, rows: list[T], *, client, budget=None, summaries: 
     if not ids:
         return rows
     with diagnostics.observe(budget):
-        if not summaries:
+        # Only apply the generation invariant to the owner recap list. Detail
+        # and external summary reads still check every linked card.
+        recap_page = summaries and isinstance(budget, ListReadBudget) and budget.route == 'daily_summaries'
+        if not summaries or recap_page:
             ids = sources_to_check(uid, ids, client=client, budget=budget)
         if not ids:
             return rows
         removed = deleted_ids(uid, ids, client=client, budget=budget, compact=len(ids) >= 10)
         remaining = ids & set().union(*(group for group in refs if removed.isdisjoint(group)))
-        removed = removed | withheld_sources(uid, remaining, client=client, budget=budget)
+        try:
+            removed = removed | withheld_sources(uid, remaining, client=client, budget=budget)
+        except ConversationMarkersUnavailable as exc:
+            if recap_page and exc.operation == 'source_batch_get':
+                # Batch errors can contain document paths. Report only the underlying error class.
+                logger.warning('recap recording batch unavailable cause=%s', type(exc.__cause__).__name__)
+            raise
     return [row for row, linked in zip(rows, refs) if linked.isdisjoint(removed)]
 
 

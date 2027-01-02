@@ -2011,8 +2011,11 @@ _add(
 _add(
     DriverEntry(
         'database.conversation_markers.deleted_ids',
-        base={'uid': UID, 'ids': [f'card-{i}' for i in range(12)]},
-        domains={'compact': [False, True]},
+        base={'uid': UID, 'ids': [f'card-{i}' for i in range(50)]},
+        domains={
+            'compact': [False, True],
+            'budget': [None, ListReadBudget(route='daily_summaries', deadline_monotonic=12.0, clock=lambda: 0.0)],
+        },
         setup=lambda client, combo, trial: client.queue_results(
             [client.snapshot(f'users/{UID}/deleted_conversations/card-1', {'id': 'card-1'})]
         ),
@@ -2024,7 +2027,6 @@ _add(
             'query_retry_timeout_limit': (None, 'only changes the timeout on a retried ID query'),
             'read_deadline': (None, 'bounds transcript RPCs only'),
             'batch_get': (False, 'point reads need no query index'),
-            'budget': (None, 'timeout and accounting only'),
             'client': (None, 'defaults to the shared Firestore client'),
         },
     )
