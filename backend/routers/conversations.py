@@ -198,6 +198,7 @@ from utils.llm.output_language import capture_output_language
 from utils.llm.gateway_error_contract import (
     BYOK_INVALID_KEY_ERROR_DETAIL,
     BYOK_QUOTA_ERROR_DETAIL,
+    BYOK_RATE_LIMIT_ERROR_DETAIL,
     reprocess_not_completed_http_exception,
     reprocess_request_budget_http_exception,
 )
@@ -4276,6 +4277,8 @@ async def generate_conversation_topic_endpoint(
         )
     except conversation_topic_llm.ConversationTopicByokInvalidKeyError:
         raise HTTPException(status_code=429, detail=BYOK_INVALID_KEY_ERROR_DETAIL) from None
+    except conversation_topic_llm.ConversationTopicByokRateLimitError:
+        raise HTTPException(status_code=429, detail=BYOK_RATE_LIMIT_ERROR_DETAIL) from None
     except conversation_topic_llm.ConversationTopicByokQuotaError:
         raise HTTPException(status_code=429, detail=BYOK_QUOTA_ERROR_DETAIL) from None
     if topic is None:
