@@ -18412,7 +18412,7 @@ class AppLocalizationsDa extends AppLocalizations {
   String get freshTrialReminder => 'Vi minder dig om det, før din prøveperiode slutter.';
 
   @override
-  String get singleTap => 'Single Tap';
+  String get singleTap => 'Enkelttryk';
 
   @override
   String get doubleTapAskOmi => 'Spørg Omi (enkelttryk slået fra)';

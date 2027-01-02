@@ -18459,7 +18459,7 @@ class AppLocalizationsMs extends AppLocalizations {
   String get freshTrialReminder => 'Kami akan mengingatkan anda sebelum percubaan anda tamat.';
 
   @override
-  String get singleTap => 'Single Tap';
+  String get singleTap => 'Ketukan Tunggal';
 
   @override
   String get doubleTapAskOmi => 'Tanya Omi (ketukan tunggal dimatikan)';

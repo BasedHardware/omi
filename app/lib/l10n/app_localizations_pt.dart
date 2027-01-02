@@ -18460,7 +18460,7 @@ class AppLocalizationsPt extends AppLocalizations {
   String get freshTrialReminder => 'Vamos te avisar antes que seu teste termine.';
 
   @override
-  String get singleTap => 'Single Tap';
+  String get singleTap => 'Toque único';
 
   @override
   String get doubleTapAskOmi => 'Perguntar ao Omi (toque único desativado)';

@@ -18480,7 +18480,7 @@ class AppLocalizationsHu extends AppLocalizations {
   String get freshTrialReminder => 'Emlékeztetünk, mielőtt lejár a próbaidőszakod.';
 
   @override
-  String get singleTap => 'Single Tap';
+  String get singleTap => 'Egyszeri koppintás';
 
   @override
   String get doubleTapAskOmi => 'Kérdezd meg Omit (egyszeri koppintás kikapcsolva)';

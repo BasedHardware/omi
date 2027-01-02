@@ -18428,7 +18428,7 @@ class AppLocalizationsSv extends AppLocalizations {
   String get freshTrialReminder => 'Vi påminner dig innan provperioden tar slut.';
 
   @override
-  String get singleTap => 'Single Tap';
+  String get singleTap => 'Enkeltryck';
 
   @override
   String get doubleTapAskOmi => 'Fråga Omi (enkeltryck inaktiverat)';

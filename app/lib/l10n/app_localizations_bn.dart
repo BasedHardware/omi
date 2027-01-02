@@ -18388,7 +18388,7 @@ class AppLocalizationsBn extends AppLocalizations {
   String get freshTrialReminder => 'আপনার ট্রায়াল শেষ হওয়ার আগে আমরা আপনাকে মনে করিয়ে দেব।';
 
   @override
-  String get singleTap => 'Single Tap';
+  String get singleTap => 'একক ট্যাপ';
 
   @override
   String get doubleTapAskOmi => 'Omi-কে জিজ্ঞাসা করুন (একক ট্যাপ বন্ধ)';

@@ -18430,7 +18430,7 @@ class AppLocalizationsSl extends AppLocalizations {
   String get freshTrialReminder => 'Opomnili vas bomo, preden se preizkusno obdobje konča.';
 
   @override
-  String get singleTap => 'Single Tap';
+  String get singleTap => 'Enojni tap';
 
   @override
   String get doubleTapAskOmi => 'Vprašaj Omi (enojni tap izklopljen)';
