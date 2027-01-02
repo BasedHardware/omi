@@ -178,8 +178,8 @@ definition is not evidence that production Grafana has imported it.
    critical-failure pages admitted alongside these rules.
 
 `omi-batch-unit-unpublished-2h` is page tier with human audience and no agent mute interval: it uses the existing
-Telegram receiver. The stale and truncated-scan diagnostics remain agent tier. The independent queue-safety blind
-rule is page tier. The single lateness rule combines the new-cohort delivery legs with all-epoch active
+Telegram receiver. The stale-sample rule is also page tier, because a lost sample silences the lateness pages; the
+truncated-scan diagnostic remains agent tier. The independent queue-safety blind rule is page tier. The single lateness rule combines the new-cohort delivery legs with all-epoch active
 compute commitments. Each source has its own freshness gate; no separate queue lateness UID duplicates it.
 No contact point, secret or notification-policy tree is changed.
 
