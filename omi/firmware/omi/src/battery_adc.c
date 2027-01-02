@@ -16,13 +16,14 @@ static const struct adc_channel_cfg channel = {
     .input_positive = NRF_SAADC_INPUT_AIN0,
 };
 
+#define CALIBRATION_ROUNDS 8
+
 /* A timed-out Zephyr async read can still own its buffer and signal. Keep
  * both alive and do not submit another conversion until completion. Only
  * battery.c's serialized sampler calls this boundary. */
 static struct k_poll_signal done;
 static bool pending;
 static int16_t samples[6];
-static int64_t next_calibration;
 
 int battery_adc_init(void)
 {
@@ -60,6 +61,21 @@ static int convert(struct adc_sequence *seq)
     return done.result;
 }
 
+/* Discard the first conversion; take the median of the next five. */
+static int16_t burst_median(void)
+{
+    for (size_t i = 2; i < ARRAY_SIZE(samples); i++) {
+        int16_t value = samples[i];
+        size_t j = i;
+        while (j > 1 && samples[j - 1] > value) {
+            samples[j] = samples[j - 1];
+            j--;
+        }
+        samples[j] = value;
+    }
+    return samples[3];
+}
+
 int battery_adc_read(uint16_t *mv)
 {
     int rc = gpio_pin_configure_dt(&enable, GPIO_OUTPUT_LOW);
@@ -76,35 +92,29 @@ int battery_adc_read(uint16_t *mv)
         .buffer_size = sizeof(samples),
         .resolution = 12,
     };
-    if (k_uptime_get() >= next_calibration) {
-        /* NCS 2.9 nrfx services CALIBRATEDONE. Calibrate one throwaway
-         * conversion, not every extra sampling in the median burst. */
+    /* One offset calibration lands anywhere in a ~30 mV VBAT window, so a
+     * single one shifts every later reading. Calibrate before each burst and
+     * average the bursts instead of trusting one offset. */
+    int32_t sum = 0;
+    for (size_t round = 0; !rc && round < CALIBRATION_ROUNDS; round++) {
+        /* Calibrate one throwaway conversion, not every extra sampling. */
         seq.calibrate = true;
+        seq.options = NULL;
         rc = convert(&seq);
         if (!rc) {
-            next_calibration = k_uptime_get() + 600000;
+            seq.calibrate = false;
+            seq.options = &burst;
+            rc = convert(&seq);
         }
-    }
-    if (!rc) {
-        seq.calibrate = false;
-        seq.options = &burst;
-        rc = convert(&seq);
+        if (!rc) {
+            sum += burst_median();
+        }
     }
     int restore = gpio_pin_configure_dt(&enable, GPIO_DISCONNECTED);
     if (rc || restore) {
         return rc ? rc : restore;
     }
-    /* Discard the first conversion; take the median of the next five. */
-    for (size_t i = 2; i < ARRAY_SIZE(samples); i++) {
-        int16_t value = samples[i];
-        size_t j = i;
-        while (j > 1 && samples[j - 1] > value) {
-            samples[j] = samples[j - 1];
-            j--;
-        }
-        samples[j] = value;
-    }
-    int32_t pin_mv = samples[3];
+    int32_t pin_mv = (sum + CALIBRATION_ROUNDS / 2) / CALIBRATION_ROUNDS;
     rc = adc_raw_to_millivolts(adc_ref_internal(adc), ADC_GAIN_1_3, 12, &pin_mv);
     if (!rc) {
         *mv = (MAX(pin_mv, 0) * 1499 + 249) / 499;

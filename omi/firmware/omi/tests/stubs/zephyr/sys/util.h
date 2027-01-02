@@ -15,6 +15,7 @@
 #endif
 #ifndef ARG_UNUSED
 #define ARG_UNUSED(x) ((void) (x))
+#define compiler_barrier() __asm__ __volatile__("" ::: "memory")
 #endif
 #ifndef BIT64
 #define BIT64(n) (1ULL << (n))

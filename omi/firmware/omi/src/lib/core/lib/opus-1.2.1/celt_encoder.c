@@ -34,6 +34,9 @@
 #define CELT_ENCODER_C
 
 #include "cpu_support.h"
+#if defined(FIXED_POINT) && defined(__ARM_FEATURE_DSP)
+#include <arm_acle.h>
+#endif
 #include "os_support.h"
 #include "mdct.h"
 #include <math.h>
@@ -224,6 +227,23 @@ void opus_custom_encoder_destroy(CELTEncoder *st)
 #endif /* CUSTOM_MODES */
 
 
+/* Table of 6*64/x, trained on real data to minimize the average error */
+static const unsigned char inv_table[128] = {
+      255,255,156,110, 86, 70, 59, 51, 45, 40, 37, 33, 31, 28, 26, 25,
+       23, 22, 21, 20, 19, 18, 17, 16, 16, 15, 15, 14, 13, 13, 12, 12,
+       12, 12, 11, 11, 11, 10, 10, 10,  9,  9,  9,  9,  9,  9,  8,  8,
+        8,  8,  8,  7,  7,  7,  7,  7,  7,  6,  6,  6,  6,  6,  6,  6,
+        6,  6,  6,  6,  6,  6,  6,  6,  6,  5,  5,  5,  5,  5,  5,  5,
+        5,  5,  5,  5,  5,  4,  4,  4,  4,  4,  4,  4,  4,  4,  4,  4,
+        4,  4,  4,  4,  4,  4,  4,  4,  4,  4,  4,  4,  4,  4,  3,  3,
+        3,  3,  3,  3,  3,  3,  3,  3,  3,  3,  3,  3,  3,  3,  3,  2,
+};
+
+#if defined(FIXED_POINT) && !defined(CUSTOM_MODES)
+#include "celt_16k.h"
+#define CELT_16K
+#endif
+
 static int transient_analysis(const opus_val32 * OPUS_RESTRICT in, int len, int C,
                               opus_val16 *tf_estimate, int *tf_chan, int allow_weak_transients,
                               int *weak_transient)
@@ -242,17 +262,6 @@ static int transient_analysis(const opus_val32 * OPUS_RESTRICT in, int len, int 
 #else
    opus_val16 forward_decay = QCONST16(.0625f,15);
 #endif
-   /* Table of 6*64/x, trained on real data to minimize the average error */
-   static const unsigned char inv_table[128] = {
-         255,255,156,110, 86, 70, 59, 51, 45, 40, 37, 33, 31, 28, 26, 25,
-          23, 22, 21, 20, 19, 18, 17, 16, 16, 15, 15, 14, 13, 13, 12, 12,
-          12, 12, 11, 11, 11, 10, 10, 10,  9,  9,  9,  9,  9,  9,  8,  8,
-           8,  8,  8,  7,  7,  7,  7,  7,  7,  6,  6,  6,  6,  6,  6,  6,
-           6,  6,  6,  6,  6,  6,  6,  6,  6,  5,  5,  5,  5,  5,  5,  5,
-           5,  5,  5,  5,  5,  4,  4,  4,  4,  4,  4,  4,  4,  4,  4,  4,
-           4,  4,  4,  4,  4,  4,  4,  4,  4,  4,  4,  4,  4,  4,  3,  3,
-           3,  3,  3,  3,  3,  3,  3,  3,  3,  3,  3,  3,  3,  3,  3,  2,
-   };
    SAVE_STACK;
    ALLOC(tmp, len, opus_val16);
 
@@ -279,6 +288,42 @@ static int transient_analysis(const opus_val32 * OPUS_RESTRICT in, int len, int 
       mem0=0;
       mem1=0;
       /* High-pass filter: (1 - 2*z^-1 + z^-2) / (1 - z^-1 + .5*z^-2) */
+#if defined(FIXED_POINT) && defined(__ARM_FEATURE_DSP)
+      /* Same result as the generic code below with fewer passes: the peak is
+         tracked while filtering and the normalization is folded into the energy.
+         Only the top bit of the peak matters, so OR-ing magnitudes is enough. */
+      {
+         int shift;
+         opus_int32 peak = 1;
+         for (i=0;i<len;i++)
+         {
+            opus_val32 x,y,t;
+            x = SHR32(in[i+c*len],SIG_SHIFT);
+            y = ADD32(mem0, x);
+            mem0 = mem1 + y - SHL32(x,1);
+            mem1 = x - SHR32(y,1);
+            t = SROUND16(y, 2);
+            /* First few samples are bad because we don't propagate the memory */
+            if (i<12)
+               t = 0;
+            tmp[i] = t;
+            peak |= ABS32(t);
+         }
+         shift = 2*(14-celt_ilog2(peak));
+         mean=0;
+         mem0=0;
+         for (i=0;i<len2;i++)
+         {
+            int32_t pair;
+            opus_val16 x2;
+            __builtin_memcpy(&pair, &tmp[2*i], sizeof(pair));
+            x2 = PSHR32(SHL32(__smuad(pair, pair), shift),16);
+            mean += x2;
+            tmp[i] = mem0 + PSHR32(x2-mem0,forward_shift);
+            mem0 = tmp[i];
+         }
+      }
+#else
       for (i=0;i<len;i++)
       {
          opus_val32 x,y;
@@ -327,6 +372,7 @@ static int transient_analysis(const opus_val32 * OPUS_RESTRICT in, int len, int 
 #endif
          mem0 = tmp[i];
       }
+#endif
 
       mem0=0;
       maxE=0;
@@ -366,7 +412,8 @@ static int transient_analysis(const opus_val32 * OPUS_RESTRICT in, int len, int 
       {
          int id;
 #ifdef FIXED_POINT
-         id = MAX32(0,MIN32(127,MULT16_32_Q15(tmp[i]+EPSILON,norm))); /* Do not round to nearest */
+         id = MULT16_32_Q15(tmp[i]+EPSILON,norm); /* Do not round to nearest */
+         id = MAX32(0,MIN32(127,id));
 #else
          id = (int)MAX32(0,MIN32(127,floor(64*norm*(tmp[i]+EPSILON)))); /* Do not round to nearest */
 #endif
@@ -567,7 +614,17 @@ static opus_val32 l1_metric(const celt_norm *tmp, int N, int LM, opus_val16 bias
    int i;
    opus_val32 L1;
    L1 = 0;
-   for (i=0;i<N;i++)
+   i = 0;
+#if defined(FIXED_POINT) && defined(__ARM_FEATURE_DSP)
+   for (;i<N-1;i+=2)
+   {
+      int32_t pair, neg;
+      __builtin_memcpy(&pair, &tmp[i], sizeof(pair));
+      neg = __ssub16(0, pair);
+      L1 = __smlad(__sel(neg, pair), 0x00010001, L1);
+   }
+#endif
+   for (;i<N;i++)
       L1 += EXTEND32(ABS16(tmp[i]));
    /* When in doubt, prefer good freq resolution */
    L1 = MAC16_32_Q15(L1, LM*bias, L1);
@@ -1414,6 +1471,9 @@ int celt_encode_with_ec(CELTEncoder * OPUS_RESTRICT st, const opus_val16 * pcm, 
    opus_int32 equiv_rate;
    int hybrid;
    int weak_transient = 0;
+#ifdef CELT_16K
+   int front_16k;
+#endif
    VARDECL(opus_val16, surround_dynalloc);
    ALLOC_STACK;
 
@@ -1551,7 +1611,15 @@ int celt_encode_with_ec(CELTEncoder * OPUS_RESTRICT st, const opus_val16 * pcm, 
    if (effEnd > mode->effEBands)
       effEnd = mode->effEBands;
 
+#ifdef CELT_16K
+   /* Mono 16 kHz, 20 ms, low complexity: see celt_16k.h. The prefilter never runs
+      below complexity 5, so its memory is free for the 16 kHz history. */
+   front_16k = st->upsample==UPSAMPLE16 && CC==1 && C==1 && LM==3 && !hybrid && !st->lfe
+         && st->complexity>=1 && st->complexity<5;
+   ALLOC(in, front_16k ? N16+OVERLAP16 : CC*(N+overlap), celt_sig);
+#else
    ALLOC(in, CC*(N+overlap), celt_sig);
+#endif
 
    sample_max=MAX32(st->overlap_max, celt_maxabs16(pcm, C*(N-overlap)/st->upsample));
    st->overlap_max=celt_maxabs16(pcm+C*(N-overlap)/st->upsample, C*overlap/st->upsample);
@@ -1584,7 +1652,13 @@ int celt_encode_with_ec(CELTEncoder * OPUS_RESTRICT st, const opus_val16 * pcm, 
       tell = nbCompressedBytes*8;
       enc->nbits_total+=tell-ec_tell(enc);
    }
-   c=0; do {
+   c=0;
+#ifdef CELT_16K
+   if (front_16k)
+      front_end_16k(pcm, in, mode->preemph[0], (celt_16k_mem*)prefilter_mem, &tf_estimate, &isTransient);
+   else
+#endif
+   do {
       int need_clip=0;
 #ifndef FIXED_POINT
       need_clip = st->clip && sample_max>65536.f;
@@ -1601,6 +1675,11 @@ int celt_encode_with_ec(CELTEncoder * OPUS_RESTRICT st, const opus_val16 * pcm, 
             && st->complexity >= 5;
 
       prefilter_tapset = st->tapset_decision;
+#ifdef CELT_16K
+      if (front_16k)
+         pf_on = 0;
+      else
+#endif
       pf_on = run_prefilter(st, in, prefilter_mem, CC, N, prefilter_tapset, &pitch_index, &gain1, &qg, enabled, nbAvailableBytes);
       if ((gain1 > QCONST16(.4f,15) || st->prefilter_gain > QCONST16(.4f,15)) && (!st->analysis.valid || st->analysis.tonality > .3f)
             && (pitch_index > 1.26f*st->prefilter_period || pitch_index < .79f*st->prefilter_period))
@@ -1624,8 +1703,10 @@ int celt_encode_with_ec(CELTEncoder * OPUS_RESTRICT st, const opus_val16 * pcm, 
       }
    }
 
-   isTransient = 0;
    shortBlocks = 0;
+#ifdef CELT_16K
+   if (!front_16k)
+#endif
    if (st->complexity >= 1 && !st->lfe)
    {
       /* Reduces the likelihood of energy instability on fricatives at low bitrate
@@ -1659,6 +1740,11 @@ int celt_encode_with_ec(CELTEncoder * OPUS_RESTRICT st, const opus_val16 * pcm, 
          bandLogE2[i] += HALF16(SHL16(LM, DB_SHIFT));
    }
 
+#ifdef CELT_16K
+   if (front_16k)
+      compute_mdcts_16k(shortBlocks, in, freq, st->arch);
+   else
+#endif
    compute_mdcts(mode, shortBlocks, in, freq, C, CC, LM, st->upsample, st->arch);
    if (CC==2&&C==1)
       tf_chan = 0;

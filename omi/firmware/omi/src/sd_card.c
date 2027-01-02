@@ -54,14 +54,12 @@ LOG_MODULE_REGISTER(sd_card, CONFIG_LOG_DEFAULT_LEVEL);
 #define RAW_BATCH_BYTES (RAW_BATCH_SECTORS * DISK_SECTOR_SIZE)
 #define RAW_BATCH_HEADER_BYTES 32U
 #define RAW_PACKETS_PER_BATCH ((RAW_BATCH_BYTES - RAW_BATCH_HEADER_BYTES) / RAW_AUDIO_PACKET_BYTES)
-/* Longest a record that exists only on the pendant waits in RAM before it is
- * written to the card. */
-#define RAW_FLUSH_INTERVAL_MS 1000
-/* A partly filled batch whose records were all delivered to the phone live is a
- * second copy, so it may wait this long for more audio. A full batch is still
- * written at once: at speech rate that is one write about every four seconds
- * instead of the whole 16 KiB batch being rewritten every second. */
-#define RAW_LIVE_FLUSH_INTERVAL_MS 4000
+/* Longest a record waits in RAM before it is written to the card. A full batch
+ * is written at once: at speech rate that is one write about every four seconds.
+ * Every write rewrites the whole 16 KiB batch and a journal sector and keeps the
+ * card busy for about 58 ms, so writing each second cost more than the encoder.
+ * struct retained_batch keeps the waiting records across a reset. */
+#define RAW_FLUSH_INTERVAL_MS 4000
 
 #define RAW_META_MAGIC 0x4F4D4952U
 #define RAW_BATCH_MAGIC 0x4F4D4942U
@@ -211,6 +209,11 @@ static const struct gpio_dt_spec sd_en = GPIO_DT_SPEC_GET_OR(DT_NODELABEL(sdcard
 
 K_MSGQ_DEFINE(sd_msgq, sizeof(sd_req_t), SD_REQ_QUEUE_MSGS, 4);
 K_MSGQ_DEFINE(sd_prio_msgq, sizeof(sd_req_t), SD_PRIO_QUEUE_MSGS, 4);
+#define SD_IDLE_CHECK_MS 250
+static struct k_poll_event sd_queue_events[] = {
+    K_POLL_EVENT_STATIC_INITIALIZER(K_POLL_TYPE_MSGQ_DATA_AVAILABLE, K_POLL_MODE_NOTIFY_ONLY, &sd_prio_msgq, 0),
+    K_POLL_EVENT_STATIC_INITIALIZER(K_POLL_TYPE_MSGQ_DATA_AVAILABLE, K_POLL_MODE_NOTIFY_ONLY, &sd_msgq, 0),
+};
 
 #define SD_WORKER_STACK_SIZE 8192
 #define SD_WORKER_PRIORITY 7
@@ -257,9 +260,26 @@ static uint64_t first_undated_seq = UINT64_MAX;
 static bool current_batch_dirty;
 static bool cached_read_batch_valid;
 static int64_t batch_dirty_since_ms;
-/* The dirty batch holds a record the phone was never sent, and since when. */
-static bool batch_sole_copy_pending;
-static int64_t batch_sole_copy_since_ms;
+
+/* Copy of the open batch in RAM that neither MCUboot nor the C runtime touches,
+ * so a watchdog reset or a crash loses none of the records still waiting for the
+ * card. The header is sealed after each record, and a batch that does not match
+ * the ring on the card is ignored. */
+#define RETAINED_BATCH_MAGIC 0x4F4D4254U
+struct retained_batch {
+    uint32_t magic;
+    uint32_t packets;
+    uint64_t data_id;
+    uint64_t base_seq;
+    uint32_t payload_crc;
+    uint32_t header_crc;
+    uint8_t payload[RAW_PACKETS_PER_BATCH * RAW_AUDIO_PACKET_BYTES];
+};
+#ifdef CONFIG_SOC_NRF5340_CPUAPP
+static struct retained_batch retained_batch __attribute__((section(".omi_retained_batch")));
+#else
+static struct retained_batch retained_batch;
+#endif
 static uint8_t writing_error_counter;
 static uint32_t sd_write_drop_count;
 
@@ -343,27 +363,72 @@ static void start_empty_batch(uint64_t base_seq)
     current_batch_packets = 0;
     current_batch_loaded = true;
     current_batch_dirty = false;
-    batch_sole_copy_pending = false;
 }
 
-/* Whether the dirty batch has waited long enough to be written without filling
- * up. Audio that exists only on the pendant keeps the one-second bound; a batch
- * of records the phone is receiving live may wait for more audio.
- *
- * The longer wait needs a link. A record is marked live when the stack accepts
- * it, not when the phone has it, and one queued just before a disconnect can
- * reach the batch after the disconnect flush has already run. With no link,
- * every record is back on the one-second bound. */
 static bool timed_flush_due(int64_t now_ms)
 {
-    if (!current_batch_dirty) {
-        return false;
+    return current_batch_dirty && (now_ms - batch_dirty_since_ms) >= RAW_FLUSH_INTERVAL_MS;
+}
+
+static uint32_t retained_batch_header_crc(void)
+{
+    return crc32_ieee((const uint8_t *) &retained_batch, offsetof(struct retained_batch, header_crc));
+}
+
+/* Called after a record joins current_batch. */
+static void retain_batch(void)
+{
+    uint32_t have = current_batch_packets - 1U;
+    uint32_t crc = retained_batch.payload_crc;
+
+    if (retained_batch.magic != RETAINED_BATCH_MAGIC || retained_batch.data_id != ring_data_id ||
+        retained_batch.base_seq != current_batch_base_seq || retained_batch.packets != have || have == 0U) {
+        have = 0U;
+        crc = 0U;
+        retained_batch.magic = 0U;
     }
-    if (batch_sole_copy_pending && (now_ms - batch_sole_copy_since_ms) >= RAW_FLUSH_INTERVAL_MS) {
-        return true;
+
+    size_t offset = have * RAW_AUDIO_PACKET_BYTES;
+    size_t len = (current_batch_packets - have) * RAW_AUDIO_PACKET_BYTES;
+    memcpy(retained_batch.payload + offset, current_batch + RAW_BATCH_HEADER_BYTES + offset, len);
+
+    /* The old header stays valid for the earlier records until it is replaced, so
+     * the slow part comes first: a reset during it costs one record, not all. */
+    crc = crc32_ieee_update(crc, retained_batch.payload + offset, len);
+    compiler_barrier();
+    retained_batch.packets = current_batch_packets;
+    retained_batch.data_id = ring_data_id;
+    retained_batch.base_seq = current_batch_base_seq;
+    retained_batch.payload_crc = crc;
+    retained_batch.magic = RETAINED_BATCH_MAGIC;
+    retained_batch.header_crc = retained_batch_header_crc();
+}
+
+/* After the tail batch is loaded: add back records a reset caught in RAM. */
+static void restore_retained_batch(void)
+{
+    if (retained_batch.magic != RETAINED_BATCH_MAGIC || retained_batch.header_crc != retained_batch_header_crc() ||
+        retained_batch.data_id != ring_data_id || retained_batch.base_seq != current_batch_base_seq ||
+        retained_batch.packets <= current_batch_packets || retained_batch.packets > RAW_PACKETS_PER_BATCH ||
+        retained_batch.payload_crc !=
+            crc32_ieee(retained_batch.payload, retained_batch.packets * RAW_AUDIO_PACKET_BYTES) ||
+        memcmp(retained_batch.payload,
+               current_batch + RAW_BATCH_HEADER_BYTES,
+               current_batch_packets * RAW_AUDIO_PACKET_BYTES) != 0) {
+        return;
     }
-    int64_t limit_ms = ble_connected ? RAW_LIVE_FLUSH_INTERVAL_MS : RAW_FLUSH_INTERVAL_MS;
-    return (now_ms - batch_dirty_since_ms) >= limit_ms;
+
+    LOG_WRN("restoring %u records kept across a reset", retained_batch.packets - current_batch_packets);
+    memcpy(current_batch + RAW_BATCH_HEADER_BYTES,
+           retained_batch.payload,
+           retained_batch.packets * RAW_AUDIO_PACKET_BYTES);
+    for (uint32_t i = current_batch_packets; i < retained_batch.packets; i++) {
+        batch_live_session[i] = 0U;
+        batch_live_index[i] = 0U;
+    }
+    current_batch_packets = (uint16_t) retained_batch.packets;
+    batch_dirty_since_ms = k_uptime_get();
+    current_batch_dirty = true;
 }
 
 /* Worker-owned. All routes to a mounted card share the deadline, including
@@ -564,7 +629,6 @@ static int resolve_pending_commit(void)
 
     if (finalize_batch) {
         current_batch_dirty = false;
-        batch_sole_copy_pending = false;
         invalidate_read_batch_cache();
         writing_error_counter = 0;
         sd_write_blocked = false;
@@ -861,7 +925,6 @@ static int restore_tail_batch(void)
         current_batch_packets = (uint16_t) partial_packets;
         current_batch_loaded = true;
         current_batch_dirty = false;
-        batch_sole_copy_pending = false;
         invalidate_read_batch_cache();
         return 0;
     }
@@ -887,7 +950,6 @@ static int restore_tail_batch(void)
     current_batch_packets = header.packet_count;
     current_batch_loaded = true;
     current_batch_dirty = false;
-    batch_sole_copy_pending = false;
     return 0;
 }
 
@@ -1093,7 +1155,6 @@ static int flush_current_batch(bool sync_requested)
     }
 
     current_batch_dirty = false;
-    batch_sole_copy_pending = false;
     invalidate_read_batch_cache();
     writing_error_counter = 0;
     /* A committed batch proves the card programs again; resume accepting records. */
@@ -1389,15 +1450,11 @@ static void process_write_data_req(const sd_req_t *req)
     batch_live_session[current_batch_packets] = req->u.write.live_session;
     batch_live_index[current_batch_packets] = req->u.write.live_index;
     current_batch_packets++;
-    int64_t now_ms = k_uptime_get();
     if (!current_batch_dirty) {
-        batch_dirty_since_ms = now_ms;
-    }
-    if (req->u.write.live_session == 0U && !batch_sole_copy_pending) {
-        batch_sole_copy_pending = true;
-        batch_sole_copy_since_ms = now_ms;
+        batch_dirty_since_ms = k_uptime_get();
     }
     current_batch_dirty = true;
+    retain_batch();
     format_timestamp_name(timestamp, compat_current_name, sizeof(compat_current_name));
 
     /* Only flush when the batch is full; flushing partial batches under high
@@ -1606,6 +1663,7 @@ static int sd_mount(void)
         sd_enable_power(false);
         return ret;
     }
+    restore_retained_batch();
 
     reset_write_retry();
     is_mounted = true;
@@ -1829,9 +1887,8 @@ void sd_worker_thread(void)
             sd_set_io_low_power(true);
         }
 
-        k_timeout_t write_wait = ble_connected ? K_MSEC(50) : K_MSEC(250);
         if (pending_commit_valid || batch_blocks_writes()) {
-            k_sleep(write_wait);
+            k_sleep(ble_connected ? K_MSEC(50) : K_MSEC(250));
             continue;
         }
 
@@ -1842,7 +1899,11 @@ void sd_worker_thread(void)
             goto handle_req;
         }
 
-        if (k_msgq_get(&sd_msgq, &req, write_wait) != 0) {
+        if (k_msgq_get(&sd_msgq, &req, K_NO_WAIT) != 0) {
+            /* Wakes at once for either queue; the timeout only paces the checks above. */
+            (void) k_poll(sd_queue_events, ARRAY_SIZE(sd_queue_events), K_MSEC(SD_IDLE_CHECK_MS));
+            sd_queue_events[0].state = K_POLL_STATE_NOT_READY;
+            sd_queue_events[1].state = K_POLL_STATE_NOT_READY;
             continue;
         }
 
@@ -2218,7 +2279,7 @@ void sd_notify_ble_state(bool connected)
     /* Connect: publish buffered audio before the app first asks for the ring.
      * Disconnect: records marked as sent live may never have reached the phone,
      * so write what is buffered now. Records still queued behind this request
-     * are caught by timed_flush_due(), which allows one second without a link. */
+     * are caught by timed_flush_due() within one batch. */
     if (connected != ble_connected) {
         sd_req_t req = {0};
         req.type = REQ_FLUSH;

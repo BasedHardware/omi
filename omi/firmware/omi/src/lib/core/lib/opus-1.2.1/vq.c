@@ -158,6 +158,13 @@ static unsigned extract_collapse_mask(int *iy, int N, int B)
    return collapse_mask;
 }
 
+#if defined(FIXED_POINT) && defined(__ARM_FEATURE_DSP)
+#include <arm_acle.h>
+/* ACLE has no intrinsic for PKHBT. */
+#define __pkhbt(lo, hi, shift) (__extension__({ int32_t r_; \
+   __asm__("pkhbt %0, %1, %2, lsl %3" : "=r"(r_) : "r"(lo), "r"(hi), "I"(shift)); r_; }))
+#endif
+
 opus_val16 op_pvq_search_c(celt_norm *X, int *iy, int K, int N, int arch)
 {
    VARDECL(celt_norm, y);
@@ -263,6 +270,27 @@ opus_val16 op_pvq_search_c(celt_norm *X, int *iy, int K, int N, int arch)
          add it outside the loop */
       yy = ADD16(yy, 1);
 
+#if defined(FIXED_POINT) && defined(__ARM_FEATURE_DSP)
+      /* Same search as below with (Ryy, Rxy) packed as (low, high) halves, so one
+         dual multiply compares best_den*Rxy with Ryy*best_num. */
+      {
+         opus_val32 best;
+         (void)Rxy; (void)Ryy; (void)best_num; (void)best_den;
+         Rxy = EXTRACT16(SHR32(ADD32(xy, EXTEND32(X[0])),rshift));
+         best = __pkhbt(yy + y[0], MULT16_16(Rxy,Rxy), 1);
+         for (j=1;j<N;j++)
+         {
+            opus_val32 cand;
+            opus_val32 r = SHR32(ADD32(xy, X[j]),rshift);
+            cand = __pkhbt(yy + y[j], MULT16_16(EXTRACT16(r),EXTRACT16(r)), 1);
+            if (opus_unlikely(__smusdx(best, cand) > 0))
+            {
+               best = cand;
+               best_id = j;
+            }
+         }
+      }
+#else
       /* Calculations for position 0 are out of the loop, in part to reduce
          mispredicted branches (since the if condition is usually false)
          in the loop. */
@@ -299,6 +327,7 @@ opus_val16 op_pvq_search_c(celt_norm *X, int *iy, int K, int N, int arch)
             best_id = j;
          }
       } while (++j<N);
+#endif
 
       /* Updating the sums of the new pulse(s) */
       xy = ADD32(xy, EXTEND32(X[best_id]));

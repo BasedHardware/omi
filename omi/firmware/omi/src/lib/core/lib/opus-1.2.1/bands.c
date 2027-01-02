@@ -36,6 +36,9 @@
 #include "modes.h"
 #include "vq.h"
 #include "cwrs.h"
+#if defined(FIXED_POINT) && defined(__ARM_FEATURE_DSP)
+#include <arm_acle.h>
+#endif
 #include "stack_alloc.h"
 #include "os_support.h"
 #include "mathops.h"
@@ -633,6 +636,20 @@ void haar1(celt_norm *X, int N0, int stride)
 {
    int i, j;
    N0 >>= 1;
+#if defined(FIXED_POINT) && defined(__ARM_FEATURE_DSP)
+   if (stride==1)
+   {
+      const int32_t half = 0x5A825A82; /* sqrt(.5) in Q15, twice */
+      for (j=0;j<N0;j++)
+      {
+         int32_t pair;
+         __builtin_memcpy(&pair, &X[2*j], sizeof(pair));
+         X[2*j] = __smlad(pair, half, 16384) >> 15;
+         X[2*j+1] = __smlsd(pair, half, 16384) >> 15;
+      }
+      return;
+   }
+#endif
    for (i=0;i<stride;i++)
       for (j=0;j<N0;j++)
       {

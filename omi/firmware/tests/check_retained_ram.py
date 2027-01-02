@@ -9,6 +9,7 @@ from pathlib import Path
 import re
 
 START, END = 0x2006FF00, 0x2006FF40
+BATCH_START, BATCH_END = 0x2006B000, 0x2006F000
 
 
 def check(path, app=False):
@@ -23,12 +24,16 @@ def check(path, app=False):
             continue
         if app and name == ".omi_retained":
             assert address == START and address + size <= END
+        elif app and name == ".omi_retained_batch":
+            assert address == BATCH_START and address + size <= BATCH_END
         else:
-            assert address + size <= START or address >= END, f"{path}: {name} overlaps retained RAM"
+            for start, end in ((START, END), (BATCH_START, BATCH_END)):
+                assert address + size <= start or address >= end, f"{path}: {name} overlaps retained RAM"
             spans.append((address, address + size))
     assert spans, f"{path}: no SRAM allocations found; wrong/unsupported map"
     if app:
         assert re.search(r"^\.omi_retained\s+0x0*2006ff00\b", text, re.M), "retained section missing"
+        assert re.search(r"^\.omi_retained_batch\s+0x0*2006b000\b", text, re.M), "retained batch section missing"
     return {"map": str(path), "sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
             "max_other_sram_end": hex(max(end for _, end in spans))}
 
@@ -51,7 +56,7 @@ def main():
         return symbols
     baseline_rtt = rtt_symbols(args.baseline_app_map)
     assert rtt_symbols(args.app_map) == baseline_rtt, "baseline RTT symbol addresses changed"
-    print(json.dumps({"baseline_rtt_symbols": baseline_rtt, "reserved": [hex(START), hex(END)],
+    print(json.dumps({"baseline_rtt_symbols": baseline_rtt, "reserved": [hex(START), hex(END), hex(BATCH_START), hex(BATCH_END)],
                       "mcuboot": check(args.mcuboot_map), "app": check(args.app_map, True)}, indent=2))
 
 

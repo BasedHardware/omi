@@ -289,7 +289,8 @@ static void disk_reset(void)
     z_sector_count = FAKE_SECTORS;
 }
 
-static void ram_reset(void)
+/* A watchdog reset or crash: RAM is initialized again except the retained batch. */
+static void warm_reset(void)
 {
     is_mounted = false;
     pending_commit_valid = false;
@@ -297,12 +298,18 @@ static void ram_reset(void)
     current_batch_packets = 0;
     first_undated_seq = UINT64_MAX;
     current_batch_dirty = false;
-    batch_sole_copy_pending = false;
     cached_read_batch_valid = false;
     live_eval_count = 0;
     omi_live_mark_reset(&live_mark_state);
     sd_write_blocked = false;
     ring_state.capacity_packets = 0;
+}
+
+/* Power loss: nothing in RAM survives. */
+static void ram_reset(void)
+{
+    warm_reset();
+    memset(&retained_batch, 0xA5, sizeof(retained_batch));
 }
 
 static void write_v1_meta(uint32_t slot, uint64_t gen, uint64_t read_seq, uint64_t write_seq)
@@ -1231,7 +1238,7 @@ static void test_dirty_batch_backoff(void)
                 failures++;
                 break;
             }
-            CHECK(current_batch_dirty && batch_sole_copy_pending && current_batch_packets == RAW_PACKETS_PER_BATCH);
+            CHECK(current_batch_dirty && current_batch_packets == RAW_PACKETS_PER_BATCH);
             CHECK(ring_state.write_seq == 0 && pending_commit_valid == (stage == 3));
         }
         if (stage == 3) {
@@ -1345,93 +1352,164 @@ static void test_retry_during_power_off(void)
     printf("retry_during_power_off ok\n");
 }
 
-/* A part-filled batch of records the phone already received live waits for
- * more audio; a record that exists only on the pendant keeps the one-second
- * bound, measured from when it was queued. */
+/* A part-filled batch waits for more audio, measured from its first record. */
 static void test_timed_flush_policy(void)
 {
     disk_reset();
     ram_reset();
     CHECK(sd_mount() == 0);
-    ble_connected = true;
 
     z_stub_now_ms = 100000;
     CHECK(!timed_flush_due(z_stub_now_ms));
 
-    push_records(9, 0x31, 7, 9); /* delivered live */
-    CHECK(!timed_flush_due(z_stub_now_ms + RAW_FLUSH_INTERVAL_MS));
-    CHECK(!timed_flush_due(z_stub_now_ms + RAW_LIVE_FLUSH_INTERVAL_MS - 1));
-    CHECK(timed_flush_due(z_stub_now_ms + RAW_LIVE_FLUSH_INTERVAL_MS));
-
-    /* A sole-copy record joins half a second later: due one second after it. */
-    z_stub_now_ms += 500;
-    push_records(1, 0x32, 0, 10);
+    push_records(9, 0x31, 0, 0);
     CHECK(!timed_flush_due(z_stub_now_ms + RAW_FLUSH_INTERVAL_MS - 1));
     CHECK(timed_flush_due(z_stub_now_ms + RAW_FLUSH_INTERVAL_MS));
 
-    /* Later sole-copy records do not push that deadline out. */
+    /* Later records do not push that deadline out. */
     z_stub_now_ms += 900;
-    push_records(1, 0x33, 0, 11);
-    CHECK(timed_flush_due(z_stub_now_ms + 100));
+    push_records(1, 0x32, 7, 11);
+    CHECK(timed_flush_due(z_stub_now_ms + RAW_FLUSH_INTERVAL_MS - 900));
 
-    /* Committing clears both clocks. */
     CHECK(flush_current_batch(false) == 0);
-    CHECK(!current_batch_dirty && !batch_sole_copy_pending);
+    CHECK(!current_batch_dirty);
     CHECK(!timed_flush_due(z_stub_now_ms + 60000));
-
-    /* The same batch keeps filling; a live-only top-up waits the long interval again. */
-    z_stub_now_ms += 10;
-    push_records(3, 0x34, 7, 14);
-    CHECK(!timed_flush_due(z_stub_now_ms + RAW_FLUSH_INTERVAL_MS));
-    CHECK(timed_flush_due(z_stub_now_ms + RAW_LIVE_FLUSH_INTERVAL_MS));
-
-    /* Offline recording (no live session) is unchanged: one second. */
-    CHECK(flush_current_batch(false) == 0);
-    z_stub_now_ms += 10;
-    push_records(2, 0x35, 0, 0);
-    CHECK(!timed_flush_due(z_stub_now_ms + RAW_FLUSH_INTERVAL_MS - 1));
-    CHECK(timed_flush_due(z_stub_now_ms + RAW_FLUSH_INTERVAL_MS));
-    ble_connected = false;
     printf("timed_flush ok\n");
 }
 
-/* A record is marked live when the stack accepts it, not when the phone has it.
- * One queued just before a disconnect reaches the batch after the disconnect
- * flush has run; with no link it must not sit on the four-second interval. */
-static void test_live_record_after_link_loss_keeps_one_second_bound(void)
+static void check_ring_records(uint32_t first, uint32_t count, uint8_t byte)
+{
+    static uint8_t out[RAW_PACKETS_PER_BATCH * RAW_AUDIO_PACKET_BYTES];
+    uint32_t bytes = 0;
+    uint32_t packets = 0;
+    CHECK(count <= RAW_PACKETS_PER_BATCH);
+    CHECK(read_packets_internal(first, out, count * RAW_AUDIO_PACKET_BYTES, &bytes, &packets) == 0);
+    CHECK(packets == count);
+    for (uint32_t i = 0; i < count; i++) {
+        CHECK(out[i * RAW_AUDIO_PACKET_BYTES + RAW_AUDIO_TIMESTAMP_BYTES] == byte);
+        CHECK(out[(i + 1) * RAW_AUDIO_PACKET_BYTES - 1] == byte);
+    }
+}
+
+/* Records still waiting for the card come back after a reset that keeps RAM. */
+static void test_retained_batch_survives_reset(void)
 {
     disk_reset();
     ram_reset();
     CHECK(sd_mount() == 0);
-    sd_prio_msgq.head = sd_prio_msgq.used = 0;
-    z_stub_now_ms = 200000;
 
-    ble_connected = true;
-    push_records(4, 0x71, 9, 4);
-    sd_notify_ble_state(false);
-    /* The worker serves the disconnect flush from the priority queue first. */
-    sd_req_t req;
-    CHECK(k_msgq_get(&sd_prio_msgq, &req, K_NO_WAIT) == 0 && req.type == REQ_FLUSH);
-    CHECK(flush_current_batch(true) == 0);
-    CHECK(!current_batch_dirty);
+    /* Nothing of this batch is on the card yet. */
+    push_records(5, 0x41, 0, 0);
+    CHECK(ring_state.write_seq == 0);
+    warm_reset();
+    CHECK(sd_mount() == 0);
+    CHECK(current_batch_dirty && current_batch_packets == 5);
+    CHECK(flush_current_batch(false) == 0 && ring_state.write_seq == 5);
+    check_ring_records(0, 5, 0x41);
 
-    /* Then the record that was still waiting in the write queue. */
-    z_stub_now_ms += 5;
-    push_records(1, 0x72, 9, 5);
-    CHECK(current_batch_dirty && !batch_sole_copy_pending);
-    CHECK(!timed_flush_due(z_stub_now_ms + RAW_FLUSH_INTERVAL_MS - 1));
-    CHECK(timed_flush_due(z_stub_now_ms + RAW_FLUSH_INTERVAL_MS));
+    /* Part of the batch is committed; the restored batch keeps filling and
+     * survives a second reset. */
+    push_records(4, 0x42, 9, 3);
+    warm_reset();
+    CHECK(sd_mount() == 0);
+    CHECK(current_batch_dirty && current_batch_packets == 9 && batch_live_session[8] == 0U);
+    push_records(2, 0x43, 0, 0);
+    warm_reset();
+    CHECK(sd_mount() == 0);
+    CHECK(current_batch_packets == 11);
+    CHECK(flush_current_batch(false) == 0 && ring_state.write_seq == 11);
+    check_ring_records(0, 5, 0x41);
+    check_ring_records(5, 4, 0x42);
+    check_ring_records(9, 2, 0x43);
 
-    /* Reconnected and receiving again: the longer wait applies again. */
-    CHECK(flush_current_batch(false) == 0);
-    sd_notify_ble_state(true);
-    z_stub_now_ms += 5;
-    push_records(1, 0x73, 10, 6);
-    CHECK(!timed_flush_due(z_stub_now_ms + RAW_FLUSH_INTERVAL_MS));
-    CHECK(timed_flush_due(z_stub_now_ms + RAW_LIVE_FLUSH_INTERVAL_MS));
-    ble_connected = false;
-    sd_prio_msgq.head = sd_prio_msgq.used = 0;
-    printf("link_loss_flush ok\n");
+    /* Everything is committed: a reset adds nothing. */
+    warm_reset();
+    CHECK(sd_mount() == 0);
+    CHECK(!current_batch_dirty && current_batch_packets == 11 && ring_state.write_seq == 11);
+
+    /* A reset part way through a record keeps the records before it. */
+    push_records(1, 0x44, 0, 0);
+    memset(retained_batch.payload + 12 * RAW_AUDIO_PACKET_BYTES, 0xEE, 100);
+    warm_reset();
+    CHECK(sd_mount() == 0);
+    CHECK(current_batch_dirty && current_batch_packets == 12);
+
+    /* A full batch whose write never landed is written after the reset. */
+    z_data_write_fail_remaining = 1;
+    push_records(RAW_PACKETS_PER_BATCH - 12, 0x45, 0, 0);
+    CHECK(current_batch_dirty && current_batch_packets == RAW_PACKETS_PER_BATCH);
+    warm_reset();
+    CHECK(sd_mount() == 0);
+    CHECK(flush_current_batch(false) == 0 && ring_state.write_seq == RAW_PACKETS_PER_BATCH);
+    check_ring_records(12, RAW_PACKETS_PER_BATCH - 12, 0x45);
+    warm_reset();
+    CHECK(sd_mount() == 0);
+    CHECK(!current_batch_dirty && current_batch_packets == 0);
+    printf("retained_batch ok\n");
+}
+
+static struct retained_batch retained_mid_update;
+static void snapshot_retained(void)
+{
+    retained_mid_update = retained_batch;
+}
+
+/* A reset while a record is being added keeps the records before it. */
+static void test_retained_batch_reset_mid_update(void)
+{
+    disk_reset();
+    ram_reset();
+    CHECK(sd_mount() == 0);
+    push_records(5, 0x55, 0, 0);
+    z_crc_update_hook = snapshot_retained;
+    push_records(1, 0x56, 0, 0);
+    CHECK(z_crc_update_hook == NULL && retained_mid_update.packets == 5);
+    retained_batch = retained_mid_update;
+    warm_reset();
+    CHECK(sd_mount() == 0);
+    CHECK(current_batch_dirty && current_batch_packets == 5);
+    printf("retained_batch_mid_update ok\n");
+}
+
+static void test_retained_batch_rejects_foreign_data(void)
+{
+    /* Damaged payload, damaged header, power loss, or records an older image wrote
+     * in the meantime: only the card counts. */
+    for (int damage = 0; damage < 4; damage++) {
+        disk_reset();
+        ram_reset();
+        CHECK(sd_mount() == 0);
+        push_records(3, 0x51, 0, 0);
+        CHECK(flush_current_batch(false) == 0);
+        push_records(2, 0x52, 0, 0);
+        if (damage == 0) {
+            retained_batch.payload[4 * RAW_AUDIO_PACKET_BYTES] ^= 1U;
+        } else if (damage == 1) {
+            retained_batch.packets = 5000;
+        } else if (damage == 3) {
+            retained_batch.payload[0] ^= 1U;
+            retained_batch.payload_crc = crc32_ieee(retained_batch.payload, 5 * RAW_AUDIO_PACKET_BYTES);
+            retained_batch.header_crc = retained_batch_header_crc();
+        }
+        if (damage == 2) {
+            ram_reset();
+        } else {
+            warm_reset();
+        }
+        CHECK(sd_mount() == 0);
+        CHECK(!current_batch_dirty && current_batch_packets == 3 && ring_state.write_seq == 3);
+    }
+
+    /* The user cleared the ring: old records must not come back. */
+    disk_reset();
+    ram_reset();
+    CHECK(sd_mount() == 0);
+    push_records(3, 0x53, 0, 0);
+    CHECK(clear_ring_internal(true) == 0);
+    warm_reset();
+    CHECK(sd_mount() == 0);
+    CHECK(!current_batch_dirty && current_batch_packets == 0 && ring_state.write_seq == 0);
+    printf("retained_batch_rejects ok\n");
 }
 
 /* A full batch is written exactly once, whatever the timers say. */
@@ -1638,7 +1716,9 @@ int main(void)
     test_mixed_factory_unconfirmed_and_confirmed();
     test_advance_rules();
     test_timed_flush_policy();
-    test_live_record_after_link_loss_keeps_one_second_bound();
+    test_retained_batch_survives_reset();
+    test_retained_batch_reset_mid_update();
+    test_retained_batch_rejects_foreign_data();
     test_full_live_batch_single_write();
     test_peek_info_never_writes();
     test_peek_info_clamps_to_capacity();

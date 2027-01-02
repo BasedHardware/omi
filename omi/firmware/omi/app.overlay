@@ -8,8 +8,17 @@
             compatible = "zephyr,retained-ram";
             reg = <0x2006ff00 0x40>;
         };
+        /* Above every MCUboot allocation, see src/safe_mode.ld. */
+        retained_batch_ram: memory@2006b000 {
+            compatible = "zephyr,retained-ram";
+            reg = <0x2006b000 0x4000>;
+        };
     };
 };
+
+/* The factory fixture reads BLE_ADDR and UNIT_ID. Keep TX without running
+ * the unused UARTE receiver throughout capture and microphone sleep. */
+&uart0 { disable-rx; };
 
 /* Application only. Recovery never invokes these devices' init functions. */
 &pdm0 { zephyr,deferred-init; };
@@ -36,5 +45,17 @@
         compatible = "nordic,gpio-pins";
         gpios = <&gpio1 6 GPIO_ACTIVE_HIGH>;
         status = "okay";
+    };
+};
+
+/* led.c dims the status LEDs from RTC0, so PWM0 must not own their pins. */
+&pwm0 { status = "disabled"; };
+
+/ {
+    led_pins {
+        compatible = "gpio-leds";
+        led_red_pin: led_red_pin { gpios = <&gpio0 22 GPIO_ACTIVE_LOW>; };
+        led_green_pin: led_green_pin { gpios = <&gpio0 21 GPIO_ACTIVE_LOW>; };
+        led_blue_pin: led_blue_pin { gpios = <&gpio0 20 GPIO_ACTIVE_LOW>; };
     };
 };

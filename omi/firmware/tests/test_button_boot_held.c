@@ -66,6 +66,9 @@ bool is_off;
 
 static int k_work_schedule(struct k_work_delayable *dwork, k_timeout_t delay)
 {
+    if (dwork->scheduled) {
+        return 0;
+    }
     dwork->due_ms = z_stub_now_ms + delay.ticks;
     dwork->scheduled = true;
     return 1;
@@ -332,6 +335,68 @@ static void test_init_states_pressed_vs_released(void)
     CHECK(button_gesture_fsm.state == OMI_BTN_IDLE);
 }
 
+/* Run the queued samples up to a deadline, the way the workqueue would. */
+static void run_button_until(int64_t until_ms)
+{
+    while (button_work.scheduled && button_work.due_ms <= until_ms) {
+        z_stub_now_ms = button_work.due_ms;
+        button_work.scheduled = false;
+        check_button_level(&button_work.work);
+    }
+    z_stub_now_ms = until_ms;
+}
+
+static void set_button(int level)
+{
+    sim_btn_pin = level;
+    button_cb_data.handler(NULL, &button_cb_data, 0);
+}
+
+/* Gestures driven only by edges, with no sampling in between them. */
+static void test_edges_drive_gestures(void)
+{
+    reset_env(0, false);
+    CHECK(button_init() == 0);
+    activate_button_work();
+    run_button_until(5000);
+    CHECK(!button_work.scheduled);
+
+    set_button(1);
+    run_button_until(5100);
+    set_button(0);
+    run_button_until(7000);
+    CHECK(notify_count == 1 && last_notify_code == SINGLE_TAP);
+    CHECK(!button_work.scheduled);
+
+    set_button(1);
+    run_button_until(7100);
+    set_button(0);
+    run_button_until(7300);
+    set_button(1);
+    run_button_until(7400);
+    set_button(0);
+    run_button_until(9000);
+    CHECK(tap_work.scheduled && final_button_state[0] == DOUBLE_TAP);
+    CHECK(!button_work.scheduled);
+
+    /* A press whose edge got lost is still seen by the once-a-second check. */
+    sim_btn_pin = 1;
+    run_button_until(10000);
+    CHECK(power_off_requests == 0);
+    button_poll();
+    run_button_until(13500);
+    CHECK(power_off_requests == 1);
+
+    /* Nothing is sampled once the pendant is shutting down. */
+    set_button(0);
+    run_button_until(15000);
+    is_off = true;
+    set_button(1);
+    button_poll();
+    CHECK(!button_work.scheduled);
+    is_off = false;
+}
+
 static void test_jammed_boot_hold_then_release_and_gestures(bool on_charger)
 {
     reset_env(1, on_charger);
@@ -354,6 +419,9 @@ static void test_jammed_boot_hold_then_release_and_gestures(bool on_charger)
     CHECK(button_gesture_fsm.state == OMI_BTN_IDLE);
     CHECK(notify_count == 0);
     CHECK(power_off_requests == 0);
+    /* Idle and released: no more sampling until an edge. */
+    CHECK(!button_work.scheduled);
+    CHECK(work_reschedules == 300);
 
     /* Stay released for 1 s: still no spurious tap or release event. */
     for (int i = 0; i < 25; i++) {
@@ -436,6 +504,7 @@ static void test_released_at_boot_long_press_works_immediately(void)
 
 int main(void)
 {
+    test_edges_drive_gestures();
     test_init_states_pressed_vs_released();
     test_jammed_boot_hold_then_release_and_gestures(false);
     test_jammed_boot_hold_then_release_and_gestures(true);

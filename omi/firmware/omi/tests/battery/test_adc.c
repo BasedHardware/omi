@@ -30,7 +30,7 @@ struct k_poll_event {
 };
 #define K_POLL_EVENT_INITIALIZER(t, m, s) {.signal = (s)}
 int64_t test_now;
-static int fixture_mv = 1265, submissions, calibrations, completion_error;
+static int fixture_mv = 1265, offset_step, submissions, calibrations, completion_error;
 static bool stall;
 static int device_init(const struct device *d)
 {
@@ -74,7 +74,9 @@ static int adc_read_async(const struct device *d, const struct adc_sequence *seq
         ++calibrations;
     } else {
         assert(seq->options && seq->options->extra_samplings == 5);
-        int16_t raw[] = {4095, fixture_mv + 4, fixture_mv - 17, fixture_mv + 8, fixture_mv, fixture_mv - 1};
+        /* Each calibration leaves a different offset; together they cancel. */
+        int mv = fixture_mv + (calibrations % 2 ? offset_step : -offset_step);
+        int16_t raw[] = {4095, mv + 4, mv - 17, mv + 8, mv, mv - 1};
         assert(seq->buffer_size == sizeof(raw));
         for (int i = 0; i < 6; i++)
             seq->buffer[i] = raw[i];
@@ -94,19 +96,19 @@ int main(void)
 {
     uint16_t mv = 0;
     assert(battery_adc_init() == 0 && battery_adc_read(&mv) == 0);
-    assert(mv == 3800 && calibrations == 1 && submissions == 2 && test_now == 2);
+    assert(mv == 3800 && calibrations == 8 && submissions == 16 && test_now == 2);
     fixture_mv = 1398;
-    assert(battery_adc_read(&mv) == 0 && mv == 4200 && calibrations == 1);
-    test_now += 600000;
+    offset_step = 5;
+    assert(battery_adc_read(&mv) == 0 && mv == 4200 && calibrations == 16);
     stall = true;
-    assert(battery_adc_read(&mv) == -ETIMEDOUT && calibrations == 2);
+    assert(battery_adc_read(&mv) == -ETIMEDOUT && calibrations == 17);
     int previous = submissions;
     assert(battery_adc_read(&mv) == -ETIMEDOUT && submissions == previous);
     done.raised = 1;
     stall = false;
     completion_error = -EIO;
-    assert(battery_adc_read(&mv) == -EIO && calibrations == 3);
+    assert(battery_adc_read(&mv) == -EIO && calibrations == 18);
     completion_error = 0;
-    assert(battery_adc_read(&mv) == 0 && calibrations == 4);
-    puts("SAADC setup, divider scale, median, calibration cadence, late completion and retry passed");
+    assert(battery_adc_read(&mv) == 0 && mv == 4200 && calibrations == 26);
+    puts("SAADC setup, divider scale, median, calibration averaging, late completion and retry passed");
 }

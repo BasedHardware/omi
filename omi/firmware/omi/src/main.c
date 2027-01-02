@@ -46,6 +46,12 @@ bool is_connected = false;
 bool is_off = false;
 bool blink_toggle = false;
 
+/* The connection light stays on for a minute after the link changes, charging
+ * ends or the button is pressed, then becomes a short flash every other second. */
+#define LED_STEADY_MS 60000
+#define LED_FLASH_MS 80
+static uint32_t led_steady_from_ms;
+
 static void codec_handler(uint8_t *data, size_t len, uint32_t frame)
 {
 #ifdef CONFIG_OMI_ENABLE_MONITOR
@@ -74,12 +80,30 @@ static void mic_handler(int16_t *buffer, uint32_t frame)
     }
 }
 
-void set_led_state()
+static bool status_led_steady(void)
+{
+    static bool last_connected;
+    static uint32_t last_press_ms;
+    if (is_connected != last_connected) {
+        last_connected = is_connected;
+        led_steady_from_ms = k_uptime_get_32();
+    }
+#ifdef CONFIG_OMI_ENABLE_BUTTON
+    if (button_last_press_ms() != last_press_ms) {
+        last_press_ms = button_last_press_ms();
+        led_steady_from_ms = k_uptime_get_32();
+    }
+#endif
+    return k_uptime_get_32() - led_steady_from_ms < LED_STEADY_MS;
+}
+
+/* Returns true when the light is only a flash: the caller turns it off again. */
+static bool set_led_state(void)
 {
     // If device is off, turn off all LEDs immediately
     if (is_off) {
         led_off();
-        return;
+        return false;
     }
 
     bool charging_light = false;
@@ -94,15 +118,19 @@ void set_led_state()
         set_led_blue(!blink_toggle && is_connected);
         set_led_red(blink_toggle);
         blink_toggle = !blink_toggle;
-        return;
+        led_steady_from_ms = k_uptime_get_32();
+        return false;
     }
 #endif
 
     bool green = false;
     bool blue = false;
     bool red = false;
+    bool flash = false;
+    bool steady = status_led_steady();
 
     if (charging_light) {
+        led_steady_from_ms = k_uptime_get_32();
 #ifdef CONFIG_OMI_ENABLE_BATTERY
         // Solid green if battery is full (>= BATTERY_FULL_THRESHOLD_PERCENT)
         if (battery_percentage >= BATTERY_FULL_THRESHOLD_PERCENT) {
@@ -116,13 +144,17 @@ void set_led_state()
             blink_toggle = !blink_toggle;
         }
     } else {
-        blue = is_connected;
-        red = !is_connected;
+        bool lit = steady || blink_toggle;
+        flash = !steady && lit;
+        blink_toggle = !blink_toggle;
+        blue = lit && is_connected;
+        red = lit && !is_connected;
     }
 
     set_led_green(green);
     set_led_blue(blue);
     set_led_red(red);
+    return flash;
 }
 
 static int suspend_unused_modules(void)
@@ -360,8 +392,17 @@ int main(void)
         monitor_log_metrics();
 #endif
 
-        set_led_state();
-        k_msleep(1000);
+#ifdef CONFIG_OMI_ENABLE_BUTTON
+        button_poll();
+#endif
+        if (set_led_state()) {
+            k_msleep(LED_FLASH_MS);
+            set_led_blue(false);
+            set_led_red(false);
+            k_msleep(1000 - LED_FLASH_MS);
+        } else {
+            k_msleep(1000);
+        }
     }
 
     printk("Exiting omi...");

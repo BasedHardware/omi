@@ -26,6 +26,10 @@ typedef struct {
 
 extern int64_t z_stub_now_ms;
 
+static inline uint32_t k_uptime_get_32(void)
+{
+    return (uint32_t) z_stub_now_ms;
+}
 static inline int64_t k_uptime_get(void)
 {
     return z_stub_now_ms;
@@ -134,6 +138,25 @@ static inline int k_msgq_get(struct k_msgq *q, void *data, k_timeout_t timeout)
 static inline uint32_t k_msgq_num_used_get(struct k_msgq *q)
 {
     return q->used;
+}
+
+struct k_poll_event {
+    struct k_msgq *msgq;
+    uint32_t state;
+};
+#define K_POLL_STATE_NOT_READY 0
+#define K_POLL_EVENT_STATIC_INITIALIZER(type, mode, obj, tag) {.msgq = (obj)}
+static inline int k_poll(struct k_poll_event *events, int count, k_timeout_t timeout)
+{
+    for (int i = 0; i < count; i++) {
+        if (events[i].msgq->used) {
+            return 0;
+        }
+    }
+    if (timeout.ticks > 0) {
+        z_stub_now_ms += timeout.ticks;
+    }
+    return -EAGAIN;
 }
 
 typedef void (*k_thread_entry_t)(void *, void *, void *);
