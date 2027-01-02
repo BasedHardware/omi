@@ -117,6 +117,10 @@ env:
     value: "false"
   - name: GO_RECORD_SEAL
     value: "false"
+  - name: GO_RECORD_SEAL_OWNER_ENABLED
+    value: "false"
+  - name: GO_RECORD_SEAL_OWNER_PERCENT
+    value: "0"
   - name: GO_RECORDING_SHADOW
     value: "false"
   # SCA-6184 cutover (matches the runtime_env overlay). Rollback: set "(default)", never delete.

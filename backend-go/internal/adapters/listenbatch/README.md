@@ -15,6 +15,12 @@ Store the conversation, root session, active producer, quiet wake and Home
 invalidation together. The app's UUID names all three recording identities.
 The indexed job survives a crash before the first lifecycle event.
 
+A fresh capture of an owner in the seal cohort carries `record_seal_engine="go"`,
+unless a legal hold or stopped builder would make workerd refuse it. The pusher
+registers its audio and queues the seal. listend reads the same four settings as
+`backend/config/record_seal_owner.py`. Give it the values backend-listen has
+before raising `LISTEND_DIRECT_PERCENT`.
+
 ## Implicit state
 
 The conversation and recording session share one random producer token.
@@ -23,7 +29,7 @@ privacy generation, legal-hold gate, tombstone, both rows, the original
 recording pointer and the indexed quiet check. Admission reads one flag
 and up to nine documents for reconnects. Fresh discovery and claim each
 read ten documents and run a one-result meeting query (plus index entries).
-Fresh claim writes five documents. The first packet marks receipt of input
+Fresh claim writes five documents and, for the seal cohort, reads two more. The first packet marks receipt of input
 with eight reads and one write before buffering, even if decode fails. Producer checks read up to nine documents
 per attempt, with two writes for claim or renewal and three for disconnect.
 Each pack uses two route transactions (up to ten reads each), two pre-write
@@ -100,6 +106,7 @@ reversal of an existing producer token is required.
 | --- | --- |
 | Fresh capture, regional receipt, epoch and real Python handoff agree. | `TestBatchFreshMobileAndPythonResume` |
 | A drop after the initial quiet timeout retains grace in Go and Python. | `TestBatchFreshLongSessionRetainsReconnectGrace` |
+| Python and Go select the same owners and never mark an account workerd refuses. | `TestSealOwnersMatchPython`, `TestBatchFreshSealOwner` |
 | Racing creators cannot split the binding, producer, quiet job or Home state. | `TestBatchFreshAtomicClaim` |
 | Only a sealed no-input exit can assert emptiness. | `TestBatchFreshNoInputAndUncertainExit` |
 | Recheck privacy, calendar, policy, profile and absence at commit. | `TestBatchFreshRefusesChangesBeforeClaim`, `TestBatchFreshRampDenialOverridesSnapshot` |

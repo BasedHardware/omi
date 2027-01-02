@@ -22,6 +22,7 @@ import utils.conversations.mcp_transcript_search as mcp_transcript_search  # noq
 from fastapi import FastAPI  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 from models.conversation import SearchRequest  # noqa: E402
+from tests.support.skipped_sleep import SkippedSleep  # noqa: E402
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore  # noqa: E402
 from utils.conversations.mcp_transcript_search import search_transcript_conversation_ids  # noqa: E402
 from utils.conversations.search import ConversationSearchUnavailableError  # noqa: E402
@@ -622,9 +623,10 @@ def test_injected_typesense_timeout_keeps_503_contract_and_emits_attribution(mon
     monkeypatch.setattr(vector_db, 'index', None)
 
     fake_client = MagicMock()
+    stalled_read = SkippedSleep(monkeypatch)
 
     def timeout_after_one_read(*_args, **_kwargs):
-        time.sleep(5.05)
+        stalled_read.sleep(5.05)
         raise TimeoutError('injected read timeout')
 
     fake_client.collections['conversations'].documents.search.side_effect = timeout_after_one_read

@@ -14,6 +14,8 @@ from types import SimpleNamespace
 
 import pytest
 
+from tests.support.ast_scan import SHARED_IMPORT_TREES, ImportTreesByPath, cyclic_gc_paused
+
 BACKEND_DIR = Path(__file__).resolve().parents[2]
 SCRIPT_PATH = BACKEND_DIR / 'scripts' / 'runtime_image_contracts.py'
 
@@ -46,9 +48,10 @@ def dependencies_module():
 def checkout_graph_cache(contracts_module):
     # Parse the immutable real checkout once. Mutation tests do not use these
     # caches: they continue exercising fresh scans after each source change.
-    trees, dependency_trees = {}, {}
+    trees = SHARED_IMPORT_TREES
+    dependency_trees = ImportTreesByPath(contracts_module._import_tree)
     cached = {}
-    with pytest.MonkeyPatch.context() as patch:
+    with pytest.MonkeyPatch.context() as patch, cyclic_gc_paused():
         for name in ('_module_path', '_find_module_source', '_module_or_namespace_exists', '_imported_modules'):
             cached[name] = lru_cache(maxsize=None)(getattr(contracts_module, name))
             patch.setattr(contracts_module, name, cached[name])

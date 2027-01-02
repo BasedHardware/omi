@@ -1435,9 +1435,9 @@
     "reason": "Product and derived readers must apply is_visible_conversation or the validated by-id boundary; home_hidden is not a general visibility filter."
   },
   "backend/utils/speaker_auto_enroll.py:get_conversation": {
-    "policy": "conversations",
+    "policy": "both",
     "disclosure": "shared_read_rule",
-    "reason": "Product and derived readers must apply is_visible_conversation or the validated by-id boundary; home_hidden is not a general visibility filter."
+    "reason": "Person teaching rejects quarantined rows and routes recordings to verified audio before reading cached vectors. Audio teaching checks surviving speech and deletion at publication."
   },
   "backend/utils/conversations/teaching_placement.py:get_conversation": {
     "policy": "both",
