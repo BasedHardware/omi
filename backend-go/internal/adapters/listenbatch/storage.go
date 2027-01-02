@@ -23,6 +23,15 @@ import (
 
 const maxManifest = 4 << 20
 
+// The work after an upload outlives its caller. At worst it adds 7.2 seconds to the
+// 12 that flush allows for storage, which fits the 24-second seal budget.
+const (
+	checkBudget   = 2 * time.Second
+	eraseBudget   = time.Second
+	eraseAttempts = 3
+	retryPause    = 100 * time.Millisecond
+)
+
 type route struct {
 	ref                     docstore.Ref
 	bucket, media, manifest string
@@ -265,49 +274,64 @@ func (a *archive) create(ctx context.Context, bucket, path string, raw []byte, m
 	if err != nil || result.Generation <= 0 {
 		return 0, errCustody
 	}
-	key := objectKey(bucket, path)
-	if created {
-		if a.uncommitted == nil {
-			a.uncommitted = make(map[string]int64)
-		}
-		a.uncommitted[key] = result.Generation
-	}
 	// A purge can pass the prefix while the upload is in flight. Only undo this
-	// archive's own insertion, on a positive tombstone, destructive gate or account
-	// deletion. A failed check or delete leaves it for the retry, which reads 412.
-	post, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
-	defer cancel()
-	deleted, err := a.svc.CheckCommitted(post, b.Owner, b.Conversation)
-	ownerDeleting := errors.Is(err, docstore.ErrOwnerDeleting)
-	if err != nil && !ownerDeleting {
+	// insertion on a positive tombstone, destructive gate or account deletion.
+	deletion, err := a.raced(ctx, created)
+	if err != nil {
 		return 0, err
 	}
-	if deleted || ownerDeleting {
-		if err := a.erase(post, bucket, path, result.Generation); err != nil {
-			return 0, err
+	if deletion != nil {
+		if created {
+			if err := a.erase(ctx, bucket, path, result.Generation); err != nil {
+				return 0, err
+			}
 		}
-		if ownerDeleting {
-			return 0, listen.ErrOwnerDeleting
-		}
-		return 0, listen.ErrBatchFenced
+		return 0, deletion
 	}
-	delete(a.uncommitted, key)
 	return result.Generation, nil
 }
 
-func objectKey(bucket, path string) string { return bucket + "\x00" + path }
+// raced names the deletion that an upload crossed, or nil. The socket ends with a
+// failed pack and no later one knows its path, so a new object gets a second read
+// when the first one fails. err means that neither read could tell.
+func (a *archive) raced(ctx context.Context, created bool) (deletion, err error) {
+	b := a.p.binding
+	read := func() (bool, error) {
+		call, cancel := context.WithTimeout(context.WithoutCancel(ctx), checkBudget)
+		defer cancel()
+		return a.svc.CheckCommitted(call, b.Owner, b.Conversation)
+	}
+	deleted, err := read()
+	if created && err != nil && !errors.Is(err, docstore.ErrOwnerDeleting) {
+		<-a.svc.Clock.After(retryPause)
+		deleted, err = read()
+	}
+	switch {
+	case errors.Is(err, docstore.ErrOwnerDeleting):
+		return listen.ErrOwnerDeleting, nil
+	case err != nil:
+		return nil, err
+	case deleted:
+		return listen.ErrBatchFenced, nil
+	}
+	return nil, nil
+}
 
-// erase removes this generation if the archive created it and no check has cleared
-// it since. A purge that removed it first did the same.
+// erase removes one exact generation on its own time, whatever the check spent.
+// A purge that removed it first did the same.
 func (a *archive) erase(ctx context.Context, bucket, path string, generation int64) error {
-	key := objectKey(bucket, path)
-	if a.uncommitted[key] != generation {
-		return nil
+	remove := func() error {
+		call, cancel := context.WithTimeout(context.WithoutCancel(ctx), eraseBudget)
+		defer cancel()
+		return a.svc.Objects.Delete(bucket, path).Generation(generation).IfGenerationMatch(generation).Context(call).Do()
 	}
-	err := a.svc.Objects.Delete(bucket, path).Generation(generation).IfGenerationMatch(generation).Context(ctx).Do()
-	if err != nil && status(err) != http.StatusNotFound {
-		return errCustody
+	for attempt := range eraseAttempts {
+		if attempt > 0 {
+			<-a.svc.Clock.After(retryPause)
+		}
+		if err := remove(); err == nil || status(err) == http.StatusNotFound {
+			return nil
+		}
 	}
-	delete(a.uncommitted, key)
-	return nil
+	return errCustody
 }

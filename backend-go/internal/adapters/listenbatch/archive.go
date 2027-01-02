@@ -75,9 +75,6 @@ type archive struct {
 	accepted, samples uint64
 	events            [][]byte
 	relay             pusher
-	// Generations this socket created that no deletion check has cleared yet,
-	// by object key. A retry finds them already stored and can still erase them.
-	uncommitted map[string]int64
 }
 
 func (a *archive) markFirst(ctx context.Context) error {

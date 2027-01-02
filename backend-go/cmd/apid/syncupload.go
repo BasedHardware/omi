@@ -125,6 +125,9 @@ func (b *batch) uploadUnit(received clock.Clock) (apix.Unit, error) {
 	return synchttp.UploadUnit(ports, intake, userstail.BYOKHeaders())
 }
 
+// Submit refuses every upload when the staged objects lack one of these methods.
+var _ syncintake.Originals = batchobjects.SessionObjects{}
+
 func (b *batch) uploadParts(received clock.Clock) (*syncintake.Store, synchttp.Ports, error) {
 	stage, err := syncStage()
 	if err != nil || b.uploadPool == nil || b.audioPool == nil || b.jobs == nil || b.uploadObjects == nil || b.redis == nil || b.secret == "" {

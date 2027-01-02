@@ -1,22 +1,20 @@
-# Go: erase uncommitted pack uploads on retry, and reuse an interrupted phone retry's copy
+# Go: erase raced pack uploads in the same call, and reuse an interrupted phone retry's copy
 
 These changes are in `backend-go` only. There is no flag, schema or payload change.
 
-## Uncommitted pack uploads (`listenbatch`)
+## Raced pack uploads (`listenbatch`)
 
 After each upload `listend` checks for a deletion and erases the generation it just created.
-If that check or the erase failed, the error lost track of the generation. A retry of the same pack
-found the object already stored, took it for an earlier one and left it after the deletion.
+One failed check, or one failed erase, left the audio behind: the socket ends with the pack, and a
+reconnect writes to a new path. The erase also shared the check's two seconds, so a slow check
+could use them up. The contract is in
+[Original audio](../../../../backend-go/internal/adapters/listenbatch/README.md#original-audio).
 
-- The archive now remembers each generation it created until a deletion check clears it. A retry
-  that finds a deletion erases that exact generation.
-- A generation that a check has cleared is never erased here. A cancelled account deletion or an
-  in-flight legal-hold gate keeps it. A check that cannot be read still erases nothing.
+- For an object this upload created, a failed check is read once more, with a new two-second limit.
+- The erase has its own time limit and up to three attempts.
 - If the erase answers 404, the purge was first. The result is the deletion, not a custody error.
-
-The record lives in the archive's memory, one per socket. Today the session ends the socket when a pack
-fails, and a reconnect uses a new capture root and so a new path. An object left at that point still
-depends on the account or conversation purge.
+- An earlier generation is never erased. If the authority stays unreadable, or every erase fails,
+  the object is left to the account or conversation purge, as before.
 
 ## Interrupted phone retries (`syncintake`)
 
@@ -24,9 +22,12 @@ A [phone retry after a missing GPU upload](../../../../backend-go/internal/adapt
 could stage its audio and stop before the commit and the cleanup. Every later retry then answered
 503 until the staging bucket expired the copy after seven days.
 
-A retry now reuses that copy if it reads back byte for byte. Different bytes, or the failed
-chunk's own generation, are still refused. A retry that fails later does not delete a copy it
-only reused.
+A retry now reuses that copy if it reads back byte for byte and is at most an hour old or under a
+hold. The bucket deletes copies by age, so an older one could disappear before the queued work
+reads it. An older copy still answers 503 until the bucket expires it. Different bytes, or the
+failed chunk's own generation, are also refused. A retry that fails later does not delete a copy
+it only reused.
 
-Tests: `TestRetryErasesUncommittedGeneration` and `TestPurgedGenerationCountsAsErased` in
-`listenbatch`, and `TestMissingRetryReusesInterruptedStage` in `cmd/apid`.
+Tests: `TestSocketErasesUploadRacedByDeletion`, `TestSocketKeepsUploadAfterCheckBlip` and
+`TestCreateBoundsItsRetries` in `listenbatch`, `TestRetryReusableNeedsRemainingLifetime` in
+`batchobjects`, and `TestMissingRetryReusesInterruptedStage` in `cmd/apid`.

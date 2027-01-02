@@ -47,6 +47,9 @@ type originalObjects struct {
 	beforeChunk func()
 	// failDelete keeps every staged object, like a crash before the cleanup.
 	failDelete bool
+	// stagedAt is when the newest copy was written. held keeps copies past their age.
+	stagedAt time.Time
+	held     bool
 }
 
 func (o *originalObjects) Stage(ctx context.Context, a queue.Admitting, k session.IdempotencyKey, b []byte) (session.ObjectRef, error) {
@@ -77,12 +80,18 @@ func (o *originalObjects) StageCreated(_ context.Context, a queue.Admitting, k s
 	}
 	_, exists := o.staged[k]
 	if !exists {
-		o.staged[k] = bytes.Clone(b)
+		o.staged[k], o.stagedAt = bytes.Clone(b), time.Now()
 	}
 	if bytes.HasPrefix(b, []byte("WAL1")) && o.afterOriginal != nil {
 		o.afterOriginal()
 	}
 	return session.ObjectRef{URI: "gs://fixture/" + string(k), Generation: 7}, !exists, nil
+}
+
+func (o *originalObjects) RetryReusable(_ context.Context, _ queue.Admitting, _ session.IdempotencyKey, r session.ObjectRef, now time.Time, maxAge time.Duration) (bool, error) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return r.Generation == 7 && (o.held || now.Sub(o.stagedAt) <= maxAge), nil
 }
 
 func (o *originalObjects) Open(_ context.Context, _ queue.Admitting, k session.IdempotencyKey, r session.ObjectRef) ([]byte, error) {

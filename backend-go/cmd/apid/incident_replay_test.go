@@ -238,7 +238,7 @@ func TestMissingRetryFences(t *testing.T) {
 
 // An interrupted retry leaves its copy staged at a generation that no row names.
 func TestMissingRetryReusesInterruptedStage(t *testing.T) {
-	for _, name := range []string{"reused", "late_refusal", "corrupt", "old_generation"} {
+	for _, name := range []string{"reused", "late_refusal", "aging", "aging_held", "corrupt", "old_generation"} {
 		t.Run(name, func(t *testing.T) {
 			f, item, handle := missingUpload(t, "pcm")
 			gate := func(open bool) {
@@ -256,6 +256,11 @@ func TestMissingRetryReusesInterruptedStage(t *testing.T) {
 			switch name {
 			case "reused":
 				state, generation = "pending", 7
+			case "aging":
+				f.objects.stagedAt = time.Now().Add(-6 * 24 * time.Hour)
+			case "aging_held":
+				f.objects.stagedAt, f.objects.held = time.Now().Add(-6*24*time.Hour), true
+				state, generation = "pending", 7
 			case "late_refusal":
 				f.objects.beforeChunk = stop
 			case "corrupt":
@@ -269,7 +274,7 @@ func TestMissingRetryReusesInterruptedStage(t *testing.T) {
 				}
 			}
 			r := f.post(t, item, "")
-			if name == "reused" {
+			if state == "pending" {
 				if got := jobOf(t, r, "queued"); got != handle {
 					t.Fatalf("job %s, want %s", got, handle)
 				}
