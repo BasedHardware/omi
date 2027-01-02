@@ -3131,13 +3131,13 @@
           "from": 600,
           "to": 0
         },
-        "datasourceUid": "prometheus",
+        "datasourceUid": "gmp-cloud-run",
         "model": {
           "datasource": {
             "type": "prometheus",
-            "uid": "prometheus"
+            "uid": "gmp-cloud-run"
           },
-          "expr": "sum(rate(omi_sync_dispatch_attempts_total{mode=\"enqueue_uncertain\"}[10m])) / clamp_min(sum(rate(omi_sync_dispatch_attempts_total[10m])), 1e-9)",
+          "expr": "sum(rate(omi_sync_dispatch_attempts_total{project_id=\"based-hardware\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-sync\",mode=\"enqueue_uncertain\"}[10m])) / (sum(rate(omi_sync_dispatch_attempts_total{project_id=\"based-hardware\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-sync\"}[10m])) > 0)",
           "instant": true,
           "intervalMs": 1000,
           "maxDataPoints": 43200,
@@ -3210,20 +3210,20 @@
       }
     ],
     "updated": "2026-07-08T21:00:00Z",
-    "noDataState": "OK",
-    "execErrState": "Error",
+    "noDataState": "NoData",
+    "execErrState": "KeepLast",
     "for": "10m",
     "keep_firing_for": "0s",
     "annotations": {
       "runbook": "backend/docs/runbooks/sync-dispatch-fallback.md",
-      "summary": "Paused: backend-sync metrics not scraped by GKE Prometheus — use Cloud Logging",
+      "summary": "More than 20% of sync v2 session dispatches lack a reliable acknowledgement.",
       "threshold": "0.2 (20% enqueue uncertainty)",
       "__dashboardUid__": "omi-resilience-fallbacks",
       "__panelId__": "3",
-      "user_impact": "Users may see this Omi capability fail, slow down, or become unavailable.",
-      "scope": "The Omi API production service path.",
-      "verification": "Verify the condition in the linked Grafana panel and correlate it with production traffic before intervention.",
-      "safe_next_action": "Inspect the linked dashboard and service readiness; use the documented rollback or capacity path only after verification."
+      "user_impact": "Uploads may remain pending while the service resolves whether workerd accepted the audio.",
+      "scope": "Cloud Run backend-sync session admissions to workerd.",
+      "verification": "Check admission volume and uncertain receipts in GMP. NoData means there is no measurable share.",
+      "safe_next_action": "Check workerd availability and receipt errors before retrying any upload. Preserve staged audio and ownership."
     },
     "isPaused": false,
     "notification_settings": {

@@ -186,16 +186,9 @@ marker, and a job-level content claim is released whenever any required
 segment fails. This is what makes re-upload after `partial_failure` or `failed`
 safe without duplicating successful conversation mutations.
 
-Cloud Tasks enqueue is acknowledgement-sensitive. After GCS staging succeeds,
-admission retries the deterministic task name once; `AlreadyExists` is a
-successful enqueue. If acknowledgement remains uncertain, admission returns
-the pollable job as `queued` but retains its GCS blobs, Redis job, and Firestore
-claim. It never launches an inline fallback, terminalizes the job, or deletes
-staged blobs, because the first request may already have created a runnable
-task. Operators investigate `event=sync_dispatch outcome=enqueue_uncertain`
-and `omi_sync_dispatch_attempts_total{mode="enqueue_uncertain"}`. A staging
-failure before any enqueue removes partial blobs, marks the job failed, and
-returns 503 for a normal WAL retry.
+The legacy Cloud Tasks transcription dispatcher has been removed. For current
+sync v2 session admission acknowledgements and recovery checks, see
+[sync dispatch uncertainty](./sync-dispatch-fallback.md).
 
 ## Failure telemetry
 

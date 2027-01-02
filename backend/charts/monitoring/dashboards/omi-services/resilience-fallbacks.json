@@ -34,7 +34,7 @@
           "showLineNumbers": false,
           "showMiniMap": false
         },
-        "content": "**Paging SLOs (Phase 1):** page only on `outcome=exhausted`, pusher degraded-session ratio. `outcome=recovered` heals are dashboard-only — do not page.\n\n**Noise budget:** ≤2 new PAGE alerts in the first 2 weeks after deploy (pusher degraded ratio). Sync enqueue uncertainty is observable in Cloud Logging until Cloud Run custom metrics reach Prometheus — see the sync-dispatch runbook. LLM gateway fallback is ticket-tier.\n\nRunbooks: `backend/docs/runbooks/resilience-dashboards.md`.",
+        "content": "**Paging SLOs (Phase 1):** page only on `outcome=exhausted`, pusher degraded-session ratio. `outcome=recovered` heals are dashboard-only — do not page.\n\n**Noise budget:** ≤2 new PAGE alerts in the first 2 weeks after deploy (pusher degraded ratio). Sync enqueue uncertainty uses the Cloud Run GMP datasource — see the sync-dispatch runbook. LLM gateway fallback is ticket-tier.\n\nRunbooks: `backend/docs/runbooks/resilience-dashboards.md`.",
         "mode": "markdown"
       },
       "pluginVersion": "12.1.0",
@@ -140,7 +140,7 @@
     {
       "datasource": {
         "type": "prometheus",
-        "uid": "prometheus"
+        "uid": "gmp-cloud-run"
       },
       "fieldConfig": {
         "defaults": {
@@ -227,17 +227,17 @@
         {
           "datasource": {
             "type": "prometheus",
-            "uid": "prometheus"
+            "uid": "gmp-cloud-run"
           },
           "editorMode": "code",
-          "expr": "sum(rate(omi_sync_dispatch_attempts_total{mode=\"enqueue_uncertain\"}[10m])) / clamp_min(sum(rate(omi_sync_dispatch_attempts_total[10m])), 1e-9)",
+          "expr": "sum(rate(omi_sync_dispatch_attempts_total{project_id=\"based-hardware\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-sync\",mode=\"enqueue_uncertain\"}[10m])) / (sum(rate(omi_sync_dispatch_attempts_total{project_id=\"based-hardware\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-sync\"}[10m])) > 0)",
           "legendFormat": "enqueue uncertainty share",
           "range": true,
           "refId": "A"
         }
       ],
-      "title": "Sync dispatch — enqueue uncertainty share (PAGE SLO)",
-      "description": "**Scrape gap:** Metric definitions and emit sites live in-repo (`utils/metrics.py` + `routers/sync.py` on Cloud Run `backend-sync`), but GKE Prometheus only scrapes backend-listen and pusher — so this panel may be empty until Cloud Run custom metrics are exported. Until then, use Cloud Logging for `event=sync_dispatch outcome=enqueue_uncertain`.",
+      "title": "Sync dispatch — enqueue uncertainty share",
+      "description": "Share of backend-sync session admission requests with an uncertain workerd acknowledgement over 10 minutes. A gap means missing samples or no dispatches. See backend/docs/runbooks/sync-dispatch-fallback.md.",
       "type": "timeseries"
     },
     {
