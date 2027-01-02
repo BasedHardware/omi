@@ -13,8 +13,9 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/session"
 )
 
+// The tests here and the others with transcripts large enough for parts run serially: a publication
+// has 4 seconds, which several of them at once can use up in a busy emulator.
 func TestNativePublicationIntoParts(t *testing.T) {
-	t.Parallel()
 	f := openRecordFixture(t, nil)
 	ctx := t.Context()
 	if code := f.admit(sessionRecordWire{Kind: session.NativeRecord, RecordRanges: f.ranges, Finish: &f.finish}); code != http.StatusOK {
@@ -74,7 +75,6 @@ func TestNativePublicationIntoParts(t *testing.T) {
 
 // The native replacement also starts parts, so it must refuse the same rows as a session does.
 func TestAudioCleanupKeepsANativeRecordingOutOfParts(t *testing.T) {
-	t.Parallel()
 	lines := make([]any, 620)
 	rng := rand.New(rand.NewPCG(7, 9))
 	for i := range lines {
@@ -91,7 +91,6 @@ func TestAudioCleanupKeepsANativeRecordingOutOfParts(t *testing.T) {
 	}
 	for _, mark := range []string{"", "v3_audio_purge_pending", "v3_audio_erased"} {
 		t.Run("mark "+mark, func(t *testing.T) {
-			t.Parallel()
 			f := openRecordFixture(t, nil)
 			ctx := t.Context()
 			f.runtime.records.writer.PartsEnabled = func(string) bool { return true }
