@@ -234,8 +234,18 @@ func (s *ReleaseLists) recheckLive(ctx context.Context, feed updates.Feed) (raw 
 }
 
 // A waiter never publishes the last good list over the holder's in-flight refresh.
-// If lastGood is already present, serve it immediately instead of sleeping for the holder.
+// Recheck cancellation and live cache first; if lastGood is present, serve it
+// immediately instead of sleeping for the holder.
 func (s *ReleaseLists) waitForFill(ctx context.Context, live interface{ Err() error }, feed updates.Feed) (Loaded, bool) {
+	if live.Err() != nil || ctx.Err() != nil {
+		return Loaded{}, false
+	}
+	if raw, _ := s.recheckLive(ctx, feed); raw != nil {
+		return s.loaded(feed, raw, rules.ListFresh), true
+	}
+	if live.Err() != nil || ctx.Err() != nil {
+		return Loaded{}, false
+	}
 	if raw, ok := s.read(ctx, feed, feedPath(feed)+":lkg"); ok && len(raw) > 0 {
 		return s.serveLastGood(ctx, feed, raw, rules.CauseNone), true
 	}

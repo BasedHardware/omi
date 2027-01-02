@@ -358,12 +358,22 @@ func (c *countingClock) After(d time.Duration) <-chan time.Time {
 	return c.Fixed.After(d)
 }
 
+type hookLive struct {
+	calls int
+	on    func(int) error
+}
+
+func (h *hookLive) Err() error {
+	h.calls++
+	return h.on(h.calls)
+}
+
 func TestFillWaiterServesLastGoodImmediatelyWithoutSleeping(t *testing.T) {
 	b := newBench(t)
 	b.seed("github_releases_desktop:fill", "other")
 	b.seed("github_releases_desktop:lkg", "["+string(release("v0.11.299+11299-macos"))+"]")
 	b.seed("github_releases_desktop:lkg:at", `"2026-12-10T18:30:00Z"`)
-	clk := &countingClock{Fixed: clock.Fixed{T: now}}
+	clk := &countingClock{Fixed: fixed}
 	lists, err := updatesstore.NewReleaseLists(b.redis, b.github, clk, b.namespace, func(_ updates.Feed, e updatesstore.Event) {
 		b.events.add(e)
 	})
@@ -384,6 +394,57 @@ func TestFillWaiterServesLastGoodImmediatelyWithoutSleeping(t *testing.T) {
 	if owner, _ := b.value("github_releases_desktop:fill"); owner != "other" {
 		t.Fatalf("waiter changed claim to %q", owner)
 	}
+}
+
+func TestFillWaiterRechecksLiveAndCancellationBeforeLastGood(t *testing.T) {
+	t.Run("prefers fresh live published after miss", func(t *testing.T) {
+		b := newBench(t)
+		b.seed("github_releases_desktop:fill", "other")
+		b.seed("github_releases_desktop:lkg", "["+string(release("v0.11.299+11299-macos"))+"]")
+		clk := &countingClock{Fixed: fixed}
+		lists, err := updatesstore.NewReleaseLists(b.redis, b.github, clk, b.namespace, func(_ updates.Feed, e updatesstore.Event) {
+			b.events.add(e)
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		req := &hookLive{on: func(call int) error {
+			if call == 2 {
+				b.seed("github_releases_desktop", "["+string(release("v0.12.001+12001-macos"))+"]")
+			}
+			return nil
+		}}
+		got, err := lists.Read(t.Context(), req, updates.FeedDesktop)
+		if err != nil || got.Source != rules.ListFresh || !sameTags(got.Releases, "v0.12.001+12001-macos") {
+			t.Fatalf("Read = %+v, %v", got, err)
+		}
+		if clk.ticks != 0 || b.github.asks() != 0 || b.events.count(updatesstore.EventLastGoodServed) != 0 {
+			t.Fatalf("ticks %d, asks %d, lkg events %d", clk.ticks, b.github.asks(), b.events.count(updatesstore.EventLastGoodServed))
+		}
+	})
+
+	t.Run("returns cancellation instead of serving lkg", func(t *testing.T) {
+		b := newBench(t)
+		b.seed("github_releases_desktop:fill", "other")
+		b.seed("github_releases_desktop:lkg", "["+string(release("v0.11.299+11299-macos"))+"]")
+		clk := &countingClock{Fixed: fixed}
+		lists, err := updatesstore.NewReleaseLists(b.redis, b.github, clk, b.namespace, func(_ updates.Feed, e updatesstore.Event) {
+			b.events.add(e)
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		req := &hookLive{on: func(call int) error {
+			if call >= 2 {
+				return context.Canceled
+			}
+			return nil
+		}}
+		_, err = lists.Read(t.Context(), req, updates.FeedDesktop)
+		if !errors.Is(err, context.Canceled) || clk.ticks != 0 || b.github.asks() != 0 || b.events.count(updatesstore.EventLastGoodServed) != 0 {
+			t.Fatalf("err=%v, ticks %d, asks %d, lkg events %d", err, clk.ticks, b.github.asks(), b.events.count(updatesstore.EventLastGoodServed))
+		}
+	})
 }
 
 func TestFillWaiterWithoutLastGoodRefreshesOnce(t *testing.T) {

@@ -154,3 +154,14 @@ def test_a_rebuild_that_read_firestore_before_a_wipe_is_not_cached(stores, monke
 
     assert fake.get(KEY) is None
     assert 0 < fake.ttl("plugins:app-1:reviews:erasing") <= redis_db.APP_REVIEWS_ERASURE_FENCE_SECONDS
+
+
+def test_cache_fill_failure_still_returns_firestore_reviews(stores, monkeypatch):
+    def fail_fill(_app_id, _reviews):
+        raise ConnectionError("redis down")
+
+    monkeypatch.setattr(apps_utils, "fill_app_reviews_cache", fail_fill)
+
+    reviews = apps_utils.get_app_reviews("app-1")
+
+    assert set(reviews) == {"uid-a", "uid-b"}

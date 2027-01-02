@@ -854,7 +854,10 @@ def set_app_review(app_id: str, uid: str, review: Dict[str, Any]) -> Dict[str, s
 # as {} too, so catalog builds do not re-read every review-less app.
 def _load_app_reviews(app_id: str) -> Dict[str, Any]:
     reviews: Dict[str, Any] = get_app_reviews_from_db(app_id)
-    fill_app_reviews_cache(app_id, reviews)
+    try:
+        fill_app_reviews_cache(app_id, reviews)
+    except Exception:
+        logger.warning('Failed to cache app reviews', exc_info=True)
     return reviews
 
 
