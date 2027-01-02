@@ -1,0 +1,1 @@
+{"change": "Fixed chat drafts and replies carrying over after signing out, deleted chats and conversations reappearing, and a message vanishing when chat is paused at your limit", "platforms": ["ios", "android"]}

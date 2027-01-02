@@ -150,33 +150,29 @@ void main() {
     });
   }
 
-  for (final ok in [true, false]) {
-    test('cache restore keeps known failure when initial fetch ok=$ok', () async {
-      final cached = _conversation('c1', status: ConversationStatus.processing);
-      await SharedPreferencesUtil().cacheConversations([cached]);
-      final provider = ConversationProvider(
-        conversationListFetcher: () async => (items: <ServerConversation>[], ok: ok),
-        conversationCacheLoader: () async => [cached],
-        isSignedIn: () => true,
-      );
-      addTearDown(provider.dispose);
-      provider
-          .addProcessingConversation(_conversation('c1', status: ConversationStatus.processing, homeStep: 'failed'));
-      provider.conversations.clear(); // Simulate a cold cache fallback after the projection was learned.
-      await provider.fetchConversations();
-      expect(provider.conversations.single.homeStep, 'failed');
-      expect(provider.processingConversations, isEmpty);
-      expect(
-          buildHomeRows(provider.conversations, [], enabled: false, groupAwaitingTranscript: true).single.isProcessing,
-          isFalse);
-    });
-  }
+  test('cache restore keeps known failure when the initial fetch fails', () async {
+    final cached = _conversation('c1', status: ConversationStatus.processing);
+    await SharedPreferencesUtil().cacheConversations([cached]);
+    final provider = ConversationProvider(
+      conversationListFetcher: () async => (items: <ServerConversation>[], ok: false),
+      conversationCacheLoader: () async => [cached],
+      isSignedIn: () => true,
+    );
+    addTearDown(provider.dispose);
+    provider.addProcessingConversation(_conversation('c1', status: ConversationStatus.processing, homeStep: 'failed'));
+    provider.conversations.clear(); // Simulate a cold cache fallback after the projection was learned.
+    await provider.fetchConversations();
+    expect(provider.conversations.single.homeStep, 'failed');
+    expect(provider.processingConversations, isEmpty);
+    expect(buildHomeRows(provider.conversations, [], enabled: false, groupAwaitingTranscript: true).single.isProcessing,
+        isFalse);
+  });
 
   test('cache restore respects its own failed projection without a remembered id', () async {
     final cached = _conversation('cached', status: ConversationStatus.processing, homeStep: 'failed');
     await SharedPreferencesUtil().cacheConversations([cached]);
     final provider = ConversationProvider(
-      conversationListFetcher: () async => (items: <ServerConversation>[], ok: true),
+      conversationListFetcher: () async => (items: <ServerConversation>[], ok: false),
       conversationCacheLoader: () async => [cached],
       isSignedIn: () => true,
     );

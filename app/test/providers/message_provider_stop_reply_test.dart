@@ -8,11 +8,23 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'package:omi/backend/http/api/chat_sessions.dart';
+import 'package:omi/backend/http/api_result.dart';
 import 'package:omi/backend/preferences.dart';
+import 'package:omi/backend/schema/chat_session.dart';
 import 'package:omi/backend/schema/message.dart';
 import 'package:omi/providers/message_provider.dart';
 
 import '../helpers/fake_time.dart';
+
+class _PendingCreate extends ChatSessionsApi {
+  _PendingCreate(this.result);
+
+  final Future<ApiResult<ChatSessionSummary>> result;
+
+  @override
+  Future<ApiResult<ChatSessionSummary>> create() => result;
+}
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -141,6 +153,55 @@ void main() {
     final provider = MessageProvider();
     expect(provider.canStopReply, isFalse);
     await provider.stopReply();
+    expect(provider.messages, isEmpty);
+  });
+
+  testFakeTime('sign-out during a reply leaves the next account untouched', () async {
+    final release = Completer<void>();
+    final provider = MessageProvider()
+      ..replyStreamOverride = (text, {appId, filesId, context, chatSessionId}) async* {
+        yield ServerMessageChunk('r', 'first account words', MessageChunkType.data);
+        await release.future;
+        yield ServerMessageChunk('r', '', MessageChunkType.done,
+            message: ServerMessage('r', DateTime.utc(2026), 'first account words', MessageSender.ai, MessageType.text,
+                null, false, [], [], []));
+      };
+    SharedPreferencesUtil().chatMessageDraft = 'first account draft';
+
+    final turn = provider.sendMessageStreamToServer('hi');
+    await Future<void>.delayed(const Duration(milliseconds: 150));
+    provider.clearUserData();
+    final next = ServerMessage.empty();
+    provider.messages.add(next);
+    release.complete();
+    await turn;
+
+    expect(provider.messages, [same(next)]);
+    expect(next.text, isEmpty);
+    expect(provider.isReplyFailed(next), isFalse);
+    expect(provider.sendingMessage, isFalse);
+    expect(provider.showTypingIndicator, isFalse);
+    expect(provider.canStopReply, isFalse);
+    expect(SharedPreferencesUtil().chatMessageDraft, isEmpty);
+    expect(SharedPreferencesUtil().cachedMessages, isEmpty);
+  });
+
+  test('sign-out before the reply request starts sends nothing', () async {
+    final sent = <String>[];
+    final created = Completer<ApiResult<ChatSessionSummary>>();
+    final provider = MessageProvider(sessionsApi: _PendingCreate(created.future))
+      ..replyStreamOverride = (text, {appId, filesId, context, chatSessionId}) async* {
+        sent.add(text);
+      };
+    provider.startFreshChat();
+
+    final turn = provider.sendMessageStreamToServer('first account words');
+    await pumpEventQueue();
+    provider.clearUserData();
+    created.complete(const ApiFailure(ApiProblem(ApiProblemKind.server)));
+    await turn;
+
+    expect(sent, isEmpty);
     expect(provider.messages, isEmpty);
   });
 }

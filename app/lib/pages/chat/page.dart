@@ -143,12 +143,16 @@ class ChatPageState extends State<ChatPage> with AutomaticKeepAliveClientMixin, 
   bool get _conversationThread => widget.initialChatContext?.conversationSessionId != null;
   ChatPageContext? _chatScope;
   Timer? _draftSaveTimer;
+  // The account this composer was opened for. Its draft is never saved under any other.
+  late final String _ownerUid;
+  bool get _ownsDraft => prefs.uid.isNotEmpty && prefs.uid == _ownerUid;
 
   @override
   bool get wantKeepAlive => true;
 
   @override
   void initState() {
+    _ownerUid = prefs.uid;
     WidgetsBinding.instance.addObserver(this);
     unawaited(ChatLocationService.instance.refreshIfNeeded());
     _chatScope = widget.initialChatContext;
@@ -249,7 +253,7 @@ class ChatPageState extends State<ChatPage> with AutomaticKeepAliveClientMixin, 
   }
 
   void _persistDraft() {
-    if (!mounted) return;
+    if (!mounted || !_ownsDraft) return;
     prefs.chatMessageDraft = textController.text;
   }
 
@@ -839,7 +843,9 @@ class ChatPageState extends State<ChatPage> with AutomaticKeepAliveClientMixin, 
                               if (!hasText || (provider.sendingMessage && !provider.canStopReply)) {
                                 return const SizedBox.shrink();
                               }
-                              final canSend = !provider.isUploadingFiles && connectivityProvider.isConnected;
+                              final canSend = !provider.isUploadingFiles &&
+                                  connectivityProvider.isConnected &&
+                                  provider.chatAtCap == null;
                               return ChatComposerRoundButton(
                                 buttonKey: const ValueKey('omi.chat.send'),
                                 icon: const FaIcon(FontAwesomeIcons.arrowUp),
@@ -949,6 +955,8 @@ class ChatPageState extends State<ChatPage> with AutomaticKeepAliveClientMixin, 
 
   _sendMessageUtil(String text) async {
     var provider = context.read<MessageProvider>();
+    // A paused chat sends nothing, so nothing may be consumed or shown as sent.
+    if (provider.chatAtCap != null) return;
     // A new message while Omi is still answering stops that reply first. The
     // earlier message stays in the thread, so the next reply sees both.
     if (provider.canStopReply && !provider.isUploadingFiles) {
@@ -981,7 +989,7 @@ class ChatPageState extends State<ChatPage> with AutomaticKeepAliveClientMixin, 
     // so the post-send decision below can compare against it exactly.
     final draftText = textController.text;
     _draftSaveTimer?.cancel();
-    if (!_conversationThread) prefs.chatMessageDraft = draftText;
+    if (!_conversationThread && _ownsDraft) prefs.chatMessageDraft = draftText;
     if (currentContext != null) {
       text = 'Context: "$currentContext"\n\n$text';
     }
@@ -1003,7 +1011,7 @@ class ChatPageState extends State<ChatPage> with AutomaticKeepAliveClientMixin, 
     if (turn != _sendTurn) return;
     provider.clearSelectedFiles();
     provider.setSendingMessage(false);
-    if (_conversationThread) return;
+    if (_conversationThread || !_ownsDraft) return;
     // The persisted draft is cleared only once the server accepted the send: a
     // reply that arrived and did not fail. A failed reply, a quota refusal (no
     // reply at all) or an interrupted send keeps the draft so the text
