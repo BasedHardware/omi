@@ -4796,8 +4796,6 @@
     "deleteRecordingKeepsConversation": "При удалении здесь копия удаляется с телефона. Разговоры по уже расшифрованным записям сохраняются.",
     "batteryRestartToRefresh": "Перезапустите Omi, чтобы обновить данные",
     "transcriptHoldLineHint": "Нажмите и удерживайте строку, чтобы указать, кто говорит.",
-    "experimentalDesign": "Экспериментальный дизайн",
-    "experimentalDesignDescription": "Попробуйте новый дизайн до выпуска.",
     "endConversationShort": "Завершить",
     "storageUploadedTitle": "Уже загружено",
     "storageUploadedSubtitle": "Расшифровано. Удалив копию с телефона, вы ничего не потеряете.",

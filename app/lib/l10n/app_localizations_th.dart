@@ -15705,12 +15705,6 @@ class AppLocalizationsTh extends AppLocalizations {
   String get transcriptHoldLineHint => 'แตะบรรทัดค้างไว้เพื่อตั้งชื่อผู้พูด';
 
   @override
-  String get experimentalDesign => 'ดีไซน์ทดลอง';
-
-  @override
-  String get experimentalDesignDescription => 'ลองใช้ดีไซน์ใหม่ก่อนเปิดตัว';
-
-  @override
   String get endConversationShort => 'จบ';
 
   @override

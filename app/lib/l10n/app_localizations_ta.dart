@@ -15893,12 +15893,6 @@ class AppLocalizationsTa extends AppLocalizations {
   String get transcriptHoldLineHint => 'யார் பேசுகிறார் என்று பெயரிட ஒரு வரியை அழுத்திப் பிடிக்கவும்.';
 
   @override
-  String get experimentalDesign => 'சோதனை வடிவமைப்பு';
-
-  @override
-  String get experimentalDesignDescription => 'வெளியீட்டுக்கு முன் புதிய வடிவமைப்பை முயற்சிக்கவும்.';
-
-  @override
   String get endConversationShort => 'முடி';
 
   @override

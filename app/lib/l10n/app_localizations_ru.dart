@@ -15828,12 +15828,6 @@ class AppLocalizationsRu extends AppLocalizations {
   String get transcriptHoldLineHint => 'Нажмите и удерживайте строку, чтобы указать, кто говорит.';
 
   @override
-  String get experimentalDesign => 'Экспериментальный дизайн';
-
-  @override
-  String get experimentalDesignDescription => 'Попробуйте новый дизайн до выпуска.';
-
-  @override
   String get endConversationShort => 'Завершить';
 
   @override

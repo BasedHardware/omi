@@ -19,6 +19,7 @@ import 'package:omi/backend/schema/transcript_segment.dart';
 import 'package:omi/l10n/app_localizations.dart';
 import 'package:omi/pages/conversation_detail/conversation_detail_provider.dart';
 import 'package:omi/providers/conversation_provider.dart' show conversationLocalDayKey;
+import 'package:omi/services/experiments/experimental_design.dart';
 import 'package:omi/ui/ui.dart' show OmiRadius;
 import 'package:omi/utils/audio/audio_timeline_mapper.dart';
 import 'package:omi/utils/audio/conversation_playback_controller.dart';
@@ -261,6 +262,10 @@ List<double> _seeks(List<String> calls) => [
 final _lines = [for (var i = 0; i < 12; i++) _segment('seg$i', i * 10.0, i * 10.0 + 8)];
 
 void main() {
+  // Exercise the earlier layout selected by the remote off switch.
+  setUp(() => ExperimentalDesign.debugOverride = false);
+  tearDown(() => ExperimentalDesign.debugOverride = null);
+
   setUpAll(() {
     TestWidgetsFlutterBinding.ensureInitialized();
     PlatformManager.initializeForLocalHarness();

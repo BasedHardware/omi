@@ -194,8 +194,8 @@ final speakerLabelScenarios = <AuditScenario>[
       ]);
       await _pumpTranscript(a, conversation);
       await _scrollToTop(a);
-      await a.tap(find.byKey(const Key('transcript_select_lines')));
-      await a.tap(find.byKey(const ValueKey('transcript_select_s0')));
+      await a.longPress(find.byKey(const ValueKey('transcript_hold_s0')));
+      await a.tap(find.byKey(const Key('transcript_line_menu_select')));
       await a.shot('Select one line in Transcript', step: 'selected');
       await a.tap(find.byKey(const Key('speaker_labeling_assign')));
       expect(find.byKey(const ValueKey('speaker_preview_s2')), findsNothing);

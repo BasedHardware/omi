@@ -15910,12 +15910,6 @@ class AppLocalizationsTl extends AppLocalizations {
       'Pindutin nang matagal ang isang linya para pangalanan kung sino ang nagsasalita.';
 
   @override
-  String get experimentalDesign => 'Eksperimental na disenyo';
-
-  @override
-  String get experimentalDesignDescription => 'Subukan ang bagong disenyo bago ito ilabas.';
-
-  @override
   String get endConversationShort => 'Tapusin';
 
   @override

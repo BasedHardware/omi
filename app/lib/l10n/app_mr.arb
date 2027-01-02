@@ -12235,8 +12235,6 @@
     "deleteRecordingKeepsConversation": "इथून हटवल्यावर फोनवरील प्रत हटते. ज्या रेकॉर्डिंगचे लिप्यंतरण झाले आहे, त्यांची संभाषणे कायम राहतात.",
     "batteryRestartToRefresh": "रिफ्रेश करण्यासाठी Omi पुनः सुरू करा",
     "transcriptHoldLineHint": "कोण बोलत आहे त्याला नाव देण्यासाठी ओळ दाबून धरा.",
-    "experimentalDesign": "प्रायोगिक डिझाइन",
-    "experimentalDesignDescription": "प्रकाशनापूर्वी नवीन डिझाइन वापरून पहा.",
     "endConversationShort": "समाप्त",
     "storageUploadedTitle": "आधीच अपलोड झाले",
     "storageUploadedSubtitle": "प्रतिलेखन झाले आहे. फोनवरील प्रत काढली तरी काही हरवत नाही.",

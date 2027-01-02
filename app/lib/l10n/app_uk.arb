@@ -4761,8 +4761,6 @@
     "deleteRecordingKeepsConversation": "Видалення тут прибирає копію з телефона. Розмови з уже транскрибованих записів залишаються.",
     "batteryRestartToRefresh": "Перезавантажте Omi, щоб оновити",
     "transcriptHoldLineHint": "Натисніть і утримуйте рядок, щоб указати, хто говорить.",
-    "experimentalDesign": "Експериментальний дизайн",
-    "experimentalDesignDescription": "Спробуйте новий дизайн до випуску.",
     "endConversationShort": "Завершити",
     "storageUploadedTitle": "Уже завантажено",
     "storageUploadedSubtitle": "Розшифровано. Видаливши копію з телефону, ви нічого не втратите.",

@@ -4796,8 +4796,6 @@
     "deleteRecordingKeepsConversation": "La suppression retire la copie du téléphone. Les conversations des enregistrements déjà transcrits sont conservées.",
     "batteryRestartToRefresh": "Redémarrez Omi pour actualiser",
     "transcriptHoldLineHint": "Maintenez une ligne appuyée pour nommer la personne qui parle.",
-    "experimentalDesign": "Design expérimental",
-    "experimentalDesignDescription": "Essayez le nouveau design avant sa sortie.",
     "endConversationShort": "Terminer",
     "storageUploadedTitle": "Déjà envoyé",
     "storageUploadedSubtitle": "Transcrit. Supprimer la copie du téléphone ne fait rien perdre.",

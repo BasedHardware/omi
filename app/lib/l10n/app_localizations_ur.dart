@@ -15796,12 +15796,6 @@ class AppLocalizationsUr extends AppLocalizations {
   String get transcriptHoldLineHint => 'بولنے والے کا نام رکھنے کے لیے کسی سطر کو دبا کر رکھیں۔';
 
   @override
-  String get experimentalDesign => 'تجرباتی ڈیزائن';
-
-  @override
-  String get experimentalDesignDescription => 'ریلیز سے پہلے نیا ڈیزائن آزمائیں۔';
-
-  @override
   String get endConversationShort => 'ختم';
 
   @override

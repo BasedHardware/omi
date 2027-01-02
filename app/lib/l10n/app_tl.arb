@@ -12235,8 +12235,6 @@
     "deleteRecordingKeepsConversation": "Aalisin ng pagbura rito ang kopya sa telepono. Mananatili ang mga pag-uusap para sa mga recording na na-transcribe na.",
     "batteryRestartToRefresh": "I-restart ang Omi upang i-refresh",
     "transcriptHoldLineHint": "Pindutin nang matagal ang isang linya para pangalanan kung sino ang nagsasalita.",
-    "experimentalDesign": "Eksperimental na disenyo",
-    "experimentalDesignDescription": "Subukan ang bagong disenyo bago ito ilabas.",
     "endConversationShort": "Tapusin",
     "storageUploadedTitle": "Na-upload na",
     "storageUploadedSubtitle": "Na-transcribe na. Walang mawawala kapag tinanggal ang kopya sa telepono.",

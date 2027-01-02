@@ -4761,8 +4761,6 @@
     "deleteRecordingKeepsConversation": "Smazáním zde odstraníte kopii z telefonu. Konverzace již přepsaných záznamů zůstanou zachovány.",
     "batteryRestartToRefresh": "Restartujte Omi pro obnovení údaje",
     "transcriptHoldLineHint": "Podržením řádku pojmenujete, kdo mluví.",
-    "experimentalDesign": "Experimentální design",
-    "experimentalDesignDescription": "Vyzkoušejte nový design před vydáním.",
     "endConversationShort": "Ukončit",
     "storageUploadedTitle": "Již nahráno",
     "storageUploadedSubtitle": "Již přepsáno. Smazáním kopie v telefonu nic neztratíte.",

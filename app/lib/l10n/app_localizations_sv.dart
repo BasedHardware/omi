@@ -15795,12 +15795,6 @@ class AppLocalizationsSv extends AppLocalizations {
   String get transcriptHoldLineHint => 'Tryck och håll på en rad för att namnge den som talar.';
 
   @override
-  String get experimentalDesign => 'Experimentell design';
-
-  @override
-  String get experimentalDesignDescription => 'Testa den nya designen innan den släpps.';
-
-  @override
   String get endConversationShort => 'Avsluta';
 
   @override

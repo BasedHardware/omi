@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:omi/pages/episodes/live_preview_transcript.dart';
+import 'package:omi/services/experiments/experimental_design.dart';
 import 'package:omi/services/live_preview/live_preview_engine.dart';
 import 'package:omi/services/sockets/listen_client_state.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -63,6 +64,10 @@ class FakeCapture extends ChangeNotifier implements LiveWordsCapture {
 }
 
 void main() {
+  // Exercise the earlier layout selected by the remote off switch.
+  setUp(() => ExperimentalDesign.debugOverride = false);
+  tearDown(() => ExperimentalDesign.debugOverride = null);
+
   TestWidgetsFlutterBinding.ensureInitialized();
 
   late FakeCapture capture;

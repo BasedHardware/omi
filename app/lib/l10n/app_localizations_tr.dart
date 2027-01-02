@@ -15795,12 +15795,6 @@ class AppLocalizationsTr extends AppLocalizations {
   String get transcriptHoldLineHint => 'Kimin konuştuğunu adlandırmak için bir satıra basılı tutun.';
 
   @override
-  String get experimentalDesign => 'Deneysel tasarım';
-
-  @override
-  String get experimentalDesignDescription => 'Yeni tasarımı yayınlanmadan önce deneyin.';
-
-  @override
   String get endConversationShort => 'Bitir';
 
   @override

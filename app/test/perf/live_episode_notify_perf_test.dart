@@ -266,6 +266,11 @@ void main() {
     await _pump(tester, const LiveEpisodePage(), capture: capture, episodes: episodes, device: device);
 
     expect(find.byKey(const Key('live_episode_page')), findsOneWidget);
+    // The first tick starts the slide from Transcript to Summary. Finish it before counting rebuilds.
+    await tester.tap(find.byKey(const Key('conversation_tab_summary')));
+    await tester.pump();
+    await tester.pump(kTabScrollDuration);
+    await tester.pump();
     expect(find.text('Rollout planning'), findsOneWidget);
     expect(find.byKey(const Key('live_episode_so_far')), findsOneWidget);
 

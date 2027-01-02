@@ -15781,12 +15781,6 @@ class AppLocalizationsVi extends AppLocalizations {
   String get transcriptHoldLineHint => 'Nhấn và giữ một dòng để đặt tên cho người đang nói.';
 
   @override
-  String get experimentalDesign => 'Thiết kế thử nghiệm';
-
-  @override
-  String get experimentalDesignDescription => 'Dùng thử thiết kế mới trước khi phát hành.';
-
-  @override
   String get endConversationShort => 'Kết thúc';
 
   @override

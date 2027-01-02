@@ -15788,12 +15788,6 @@ class AppLocalizationsMr extends AppLocalizations {
   String get transcriptHoldLineHint => 'कोण बोलत आहे त्याला नाव देण्यासाठी ओळ दाबून धरा.';
 
   @override
-  String get experimentalDesign => 'प्रायोगिक डिझाइन';
-
-  @override
-  String get experimentalDesignDescription => 'प्रकाशनापूर्वी नवीन डिझाइन वापरून पहा.';
-
-  @override
   String get endConversationShort => 'समाप्त';
 
   @override

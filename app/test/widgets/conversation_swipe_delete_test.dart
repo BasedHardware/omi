@@ -78,7 +78,7 @@ void main() {
   testWidgets('a short swipe leaves the row open on the delete button; a tap on the card closes it', (tester) async {
     await pumpRow(tester);
     final rest = tester.getRect(card);
-    expect(buttonOpacity(tester), 0, reason: 'nothing shows at rest');
+    expect(button, findsNothing, reason: 'a closed row does not build a hidden delete button');
 
     await swipe(tester, -100);
     final open = tester.getRect(card);

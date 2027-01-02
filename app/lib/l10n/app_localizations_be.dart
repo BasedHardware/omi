@@ -15814,12 +15814,6 @@ class AppLocalizationsBe extends AppLocalizations {
   String get transcriptHoldLineHint => 'Націсніце і ўтрымлівайце радок, каб назваць таго, хто гаворыць.';
 
   @override
-  String get experimentalDesign => 'Эксперыментальны дызайн';
-
-  @override
-  String get experimentalDesignDescription => 'Паспрабуйце новы дызайн да выхаду.';
-
-  @override
   String get endConversationShort => 'Завяршыць';
 
   @override

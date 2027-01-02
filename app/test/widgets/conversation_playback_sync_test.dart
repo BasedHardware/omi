@@ -1430,7 +1430,8 @@ void main() {
     expect(fetches, 1);
 
     // Playing, the bar grows to two rows over the standard motion duration; let it finish so the
-    // waveform row is on screen.
+    // waveform row is on screen. The frosted surface follows with its own short animation.
+    await tester.pump(const Duration(milliseconds: 300));
     await tester.pump(const Duration(milliseconds: 300));
     final box = tester.getRect(find.byKey(const Key('detail_audio_waveform')));
     await tester.tapAt(Offset(box.left + box.width / 2, box.center.dy));

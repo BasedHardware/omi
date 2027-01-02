@@ -4761,8 +4761,6 @@
     "deleteRecordingKeepsConversation": "Hvis du sletter her, fjernes kopien fra telefonen. Samtaler fra opptak som allerede er transkribert, beholdes.",
     "batteryRestartToRefresh": "Start Omi på nytt for å oppdatere verdien",
     "transcriptHoldLineHint": "Trykk og hold på en linje for å gi navn til den som snakker.",
-    "experimentalDesign": "Eksperimentelt design",
-    "experimentalDesignDescription": "Prøv det nye designet før det lanseres.",
     "endConversationShort": "Avslutt",
     "storageUploadedTitle": "Allerede lastet opp",
     "storageUploadedSubtitle": "Transkribert. Du mister ingenting ved å fjerne kopien på telefonen.",

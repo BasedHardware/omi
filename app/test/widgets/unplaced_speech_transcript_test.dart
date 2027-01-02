@@ -36,6 +36,7 @@ import 'package:omi/providers/usage_provider.dart';
 import 'package:omi/services/capture/capture_external_actions.dart';
 import 'package:omi/services/capture/capture_seams.dart';
 import 'package:omi/services/capture/local_segment_store.dart';
+import 'package:omi/services/experiments/experimental_design.dart';
 import 'package:omi/services/sockets/transcription_service.dart';
 import 'package:omi/services/wals/wal_interfaces.dart';
 import 'package:omi/ui/ui.dart';
@@ -185,6 +186,10 @@ List<(String, Offset)> _namesAt(WidgetTester tester) => [
 List<String> _names(WidgetTester tester) => [for (final name in _namesAt(tester)) name.$1];
 
 void main() {
+  // Exercise the earlier layout selected by the remote off switch.
+  setUp(() => ExperimentalDesign.debugOverride = false);
+  tearDown(() => ExperimentalDesign.debugOverride = null);
+
   setUpAll(() => Env.init(RecordingSpeakerFixtureEnv()));
   setUp(() async {
     SharedPreferences.setMockInitialValues({});

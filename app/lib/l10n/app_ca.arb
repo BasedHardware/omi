@@ -4761,8 +4761,6 @@
     "deleteRecordingKeepsConversation": "Si suprimeixes aquí, s’elimina la còpia del telèfon. Es conserven les converses de les gravacions ja transcrites.",
     "batteryRestartToRefresh": "Reinicieu Omi per actualitzar el valor",
     "transcriptHoldLineHint": "Mantén premuda una línia per posar nom a qui parla.",
-    "experimentalDesign": "Disseny experimental",
-    "experimentalDesignDescription": "Prova el nou disseny abans que es publiqui.",
     "endConversationShort": "Finalitza",
     "storageUploadedTitle": "Ja està pujat",
     "storageUploadedSubtitle": "Transcrit. En eliminar la còpia del telèfon no es perd res.",

@@ -4761,8 +4761,6 @@
     "deleteRecordingKeepsConversation": "ここで削除すると、スマートフォン上のコピーが消去されます。文字起こし済みの録音の会話は残ります。",
     "batteryRestartToRefresh": "Omiを再起動して更新",
     "transcriptHoldLineHint": "行を長押しすると、話している人に名前を付けられます。",
-    "experimentalDesign": "試験的デザイン",
-    "experimentalDesignDescription": "新しいデザインをリリース前に試せます。",
     "endConversationShort": "終了",
     "storageUploadedTitle": "アップロード済み",
     "storageUploadedSubtitle": "文字起こし済みです。スマホのコピーを削除しても何も失われません。",

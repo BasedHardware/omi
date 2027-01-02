@@ -22,6 +22,7 @@ import 'package:omi/providers/conversation_provider.dart';
 import 'package:omi/providers/conversations_v3_provider.dart';
 import 'package:omi/providers/device_provider.dart';
 import 'package:omi/services/agent_connect/agent_card_gate.dart';
+import 'package:omi/services/experiments/experimental_design.dart';
 import 'package:omi/utils/platform/platform_manager.dart';
 import 'package:omi/widgets/transcript.dart';
 
@@ -173,6 +174,10 @@ Future<ConversationsV3Provider> _home(WidgetTester tester, ServerConversation it
 }
 
 void main() {
+  // Exercise the earlier layout selected by the remote off switch.
+  setUp(() => ExperimentalDesign.debugOverride = false);
+  tearDown(() => ExperimentalDesign.debugOverride = null);
+
   TestWidgetsFlutterBinding.ensureInitialized();
   setUpAll(() async {
     Env.init(HomeFixtureEnv());

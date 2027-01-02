@@ -28,6 +28,7 @@ import 'package:omi/services/capture/capture_mute_source.dart';
 import 'package:omi/services/capture/capture_seams.dart';
 
 import 'package:omi/services/capture/local_segment_store.dart';
+import 'package:omi/services/experiments/experimental_design.dart';
 import 'package:omi/services/sockets/local_stt_failure.dart';
 import 'package:omi/services/live_preview/live_preview_controller.dart';
 import 'package:omi/services/wals/wal_interfaces.dart';
@@ -277,6 +278,10 @@ Future<void> _unmount(WidgetTester tester) async {
 }
 
 void main() {
+  // Exercise the earlier layout selected by the remote off switch.
+  setUp(() => ExperimentalDesign.debugOverride = false);
+  tearDown(() => ExperimentalDesign.debugOverride = null);
+
   setUp(() async {
     SharedPreferences.setMockInitialValues({});
     await SharedPreferencesUtil.init();

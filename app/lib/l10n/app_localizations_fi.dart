@@ -15783,12 +15783,6 @@ class AppLocalizationsFi extends AppLocalizations {
   String get transcriptHoldLineHint => 'Paina riviä pitkään nimetäksesi puhujan.';
 
   @override
-  String get experimentalDesign => 'Kokeellinen ulkoasu';
-
-  @override
-  String get experimentalDesignDescription => 'Kokeile uutta ulkoasua ennen julkaisua.';
-
-  @override
   String get endConversationShort => 'Lopeta';
 
   @override

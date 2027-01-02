@@ -466,7 +466,6 @@
   "mobile-chat-apps": "rollout",
   "mobile-chat-apps-all-channels": "config_switch",
   "mobile-contextual-upsells": "rollout",
-  "mobile-experimental-design": "rollout",
   "mobile-home-ai-card": "experiment",
   "mobile-home-mac-card": "experiment",
   "mobile-home-quiet-owner-row-v2": "experiment",

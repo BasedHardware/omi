@@ -27,7 +27,8 @@ class TopBarGlass extends StatelessWidget {
         highlightColor: Colors.transparent,
         hoverColor: Colors.transparent,
       ),
-      child: _build(context),
+      // Keep the buttons' display list while the content behind the blur scrolls.
+      child: RepaintBoundary(child: _build(context)),
     );
   }
 

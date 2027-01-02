@@ -899,6 +899,10 @@ final _gallerySaved = [
 ];
 
 void main() {
+  // Exercise the earlier layout selected by the remote off switch.
+  setUp(() => ExperimentalDesign.debugOverride = false);
+  tearDown(() => ExperimentalDesign.debugOverride = null);
+
   late RecordingAnalytics analytics;
   TestWidgetsFlutterBinding.ensureInitialized();
   setUp(() async {

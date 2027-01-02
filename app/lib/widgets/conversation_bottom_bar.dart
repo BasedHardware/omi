@@ -1263,7 +1263,7 @@ class _ConversationBottomBarState extends State<ConversationBottomBar> {
     if (widget.mode == ConversationBottomBarMode.recording) {
       return _buildRecordingBar();
     }
-    return _buildDetailBar(context);
+    return RepaintBoundary(child: _buildDetailBar(context));
   }
 
   Widget _buildRecordingBar() {

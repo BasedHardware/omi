@@ -1915,19 +1915,23 @@ class ConversationDetailPageState extends State<ConversationDetailPage>
     // Experimental design: one capsule in the footer's style holds the three.
     return Padding(
       // The capsule ends on the page's 16pt margin.
-      padding: EdgeInsets.only(right: glass ? OmiSpacing.md : OmiSpacing.xxs),
+      padding: EdgeInsetsDirectional.only(end: glass ? OmiSpacing.md : OmiSpacing.xxs),
       child: glass
           ? Center(
               child: TopBarGlass(
                 dimmed: _arrivalDim,
                 children: [
-                  // A disabled glyph is drawn at 0.38 (OmiIconButton): the same, fading out.
+                  // Only a handoff from Listening fades the glyphs in. Even at full
+                  // strength AnimatedOpacity keeps a composited layer per button.
                   for (final button in buttons)
-                    AnimatedOpacity(
-                      opacity: _arrivalDim ? 0.38 : 1,
-                      duration: GlassStyle.dimFade,
-                      child: IgnorePointer(ignoring: _arrivalDim, child: button),
-                    ),
+                    if (!widget.revealTabs && !widget.chromeDimmed)
+                      button
+                    else
+                      AnimatedOpacity(
+                        opacity: _arrivalDim ? 0.38 : 1,
+                        duration: GlassStyle.dimFade,
+                        child: IgnorePointer(ignoring: _arrivalDim, child: button),
+                      ),
                 ],
               ),
             )
@@ -2184,8 +2188,17 @@ class ConversationDetailPageState extends State<ConversationDetailPage>
                   final scrolls = experimental || isLargeText(context) || MediaQuery.sizeOf(context).height < 520;
                   final summaryHidden = experimental && !_endKeepsPage && _hidesSummaryTab(conversation);
                   _followSummaryTab(summaryHidden);
+                  final tabsFirst = experimental && ConversationDetailTabs.beforeTitle(context);
+                  final tabControls = <Widget>[
+                    if (summaryHidden)
+                      const SizedBox.shrink()
+                    else
+                      ConversationDetailTabs(controller: _controller!, onTap: _onDetailTabTap)
+                          .revealWith(_tabsAnimate ? _tabsRevealCurve : null),
+                    ConversationActivityStrip(visibleTab: selectedTab),
+                  ];
                   final header = <Widget>[
-                    // Title and facts, shared by both tabs (#17297), then the tab row (v3).
+                    if (tabsFirst) ...tabControls,
                     ConversationDetailHeader(
                         onOpenRecordings: _openRecordings,
                         ended: _endKeepsPage,
@@ -2207,22 +2220,7 @@ class ConversationDetailPageState extends State<ConversationDetailPage>
                       LivePreviewSetupRow(active: _showsOpenConversationThisPhoneFeeds(conversation, capture)),
                     if (conversation.processingDeferred)
                       const Padding(padding: EdgeInsets.all(OmiSpacing.xs), child: ProcessingDeferredMarker()),
-                    // Only a page that replaced the Listening layout animates its tabs in; any
-                    // other draws them plainly (no transition layers on a saved conversation).
-                    if (summaryHidden)
-                      const SizedBox.shrink()
-                    else if (_tabsAnimate)
-                      SizeTransition(
-                        sizeFactor: _tabsRevealCurve,
-                        alignment: Alignment.topCenter,
-                        child: FadeTransition(
-                          opacity: _tabsRevealCurve,
-                          child: ConversationDetailTabs(controller: _controller!, onTap: _onDetailTabTap),
-                        ),
-                      )
-                    else
-                      ConversationDetailTabs(controller: _controller!, onTap: _onDetailTabTap),
-                    ConversationActivityStrip(visibleTab: selectedTab),
+                    if (!tabsFirst) ...tabControls,
                   ];
                   // Each tab owns the page's side margin, so a section can scroll edge to edge
                   // (the Summary tab's screenshot strip) instead of clipping at the margin.
@@ -2232,6 +2230,8 @@ class ConversationDetailPageState extends State<ConversationDetailPage>
                     onNotification: _onDetailTabScroll,
                     child: TabBarView(
                       controller: _controller,
+                      // The scrolling header clips the entire stack at the same bounds.
+                      clipBehavior: scrolls ? Clip.none : Clip.hardEdge,
                       // No sideways swipe to a tab the page does not offer.
                       physics: summaryHidden ? const NeverScrollableScrollPhysics() : null,
                       children: [

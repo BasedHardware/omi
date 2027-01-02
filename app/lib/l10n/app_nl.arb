@@ -4761,8 +4761,6 @@
     "deleteRecordingKeepsConversation": "Als je hier verwijdert, verdwijnt de kopie van je telefoon. Gesprekken van opnamen die al zijn getranscribeerd, blijven bewaard.",
     "batteryRestartToRefresh": "Start Omi opnieuw op om te vernieuwen",
     "transcriptHoldLineHint": "Houd een regel ingedrukt om de spreker een naam te geven.",
-    "experimentalDesign": "Experimenteel ontwerp",
-    "experimentalDesignDescription": "Probeer het nieuwe ontwerp voordat het wordt uitgebracht.",
     "endConversationShort": "Beëindig",
     "storageUploadedTitle": "Al geüpload",
     "storageUploadedSubtitle": "Getranscribeerd. Je verliest niets als je de telefoonkopie verwijdert.",

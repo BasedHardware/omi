@@ -1610,31 +1610,28 @@ class _TranscriptWidgetState extends State<TranscriptWidget> {
           ),
         ),
       );
-    } else if (seek != null) {
-      line = Semantics(
-        hint: context.l10n.playFromHere,
-        child: GestureDetector(
-          key: ValueKey('transcript_seek_${data.id}'),
-          behavior: HitTestBehavior.opaque,
-          onTap: play,
-          child: line,
-        ),
-      );
-    }
-    if (hold != null) {
+    } else if (seek != null || hold != null) {
+      // A line has one hit target for both play and the hold menu. The inner
+      // detector on the words still handles double-tap editing.
       line = GestureDetector(
-        key: ValueKey('transcript_hold_${data.id}'),
+        key: hold == null ? null : ValueKey('transcript_hold_${data.id}'),
         behavior: HitTestBehavior.opaque,
-        onLongPressStart: (details) {
-          HapticFeedback.mediumImpact();
-          final box = _segmentKeys[data.id]?.currentContext?.findRenderObject();
-          final rect = box is RenderBox && box.hasSize
-              ? box.localToGlobal(Offset.zero) & box.size
-              : Rect.fromCenter(center: details.globalPosition, width: 1, height: 1);
-          hold(data, details.globalPosition, rect);
-        },
+        onTap: seek == null ? null : play,
+        onLongPressStart: hold == null
+            ? null
+            : (details) {
+                HapticFeedback.mediumImpact();
+                final box = _segmentKeys[data.id]?.currentContext?.findRenderObject();
+                final rect = box is RenderBox && box.hasSize
+                    ? box.localToGlobal(Offset.zero) & box.size
+                    : Rect.fromCenter(center: details.globalPosition, width: 1, height: 1);
+                hold(data, details.globalPosition, rect);
+              },
         child: line,
       );
+      if (seek != null) {
+        line = Semantics(key: ValueKey('transcript_seek_${data.id}'), hint: context.l10n.playFromHere, child: line);
+      }
     }
     // Reserve the same inset on every line. Moving the playhead must not reflow the transcript.
     line = Padding(padding: const EdgeInsets.symmetric(horizontal: OmiSpacing.sm), child: line);
@@ -1647,9 +1644,10 @@ class _TranscriptWidgetState extends State<TranscriptWidget> {
         ),
       );
     }
-    return Container(
+    if (!widget.horizontalMargin) return KeyedSubtree(key: _segmentKeys[data.id], child: line);
+    return Padding(
       key: _segmentKeys[data.id],
-      padding: EdgeInsets.symmetric(horizontal: widget.horizontalMargin ? 16 - OmiSpacing.sm : 0),
+      padding: const EdgeInsets.symmetric(horizontal: 16 - OmiSpacing.sm),
       child: line,
     );
   }

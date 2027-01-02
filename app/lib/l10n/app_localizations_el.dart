@@ -15888,12 +15888,6 @@ class AppLocalizationsEl extends AppLocalizations {
   String get transcriptHoldLineHint => 'Πατήστε παρατεταμένα μια γραμμή για να ονομάσετε ποιος μιλάει.';
 
   @override
-  String get experimentalDesign => 'Πειραματικός σχεδιασμός';
-
-  @override
-  String get experimentalDesignDescription => 'Δοκιμάστε τη νέα σχεδίαση πριν κυκλοφορήσει.';
-
-  @override
   String get endConversationShort => 'Τέλος';
 
   @override

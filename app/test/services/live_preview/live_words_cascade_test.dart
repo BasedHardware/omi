@@ -674,6 +674,9 @@ void main() {
     });
 
     test('an End returns the tail, cuts the list and tells the server between two frames', () async {
+      // The earlier look cuts at the tap; the new design waits for the server, below.
+      ExperimentalDesign.debugOverride = false;
+      addTearDown(() => ExperimentalDesign.debugOverride = null);
       capture.set(state: RecordingState.deviceRecord);
       await pumpEventQueue();
       speak(50);

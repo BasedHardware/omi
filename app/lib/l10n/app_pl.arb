@@ -4796,8 +4796,6 @@
     "deleteRecordingKeepsConversation": "Usunięcie w tym miejscu usuwa kopię z telefonu. Rozmowy z nagrań, które już przepisano, pozostaną dostępne.",
     "batteryRestartToRefresh": "Uruchom ponownie Omi, aby odświeżyć odczyt",
     "transcriptHoldLineHint": "Przytrzymaj wiersz, aby nazwać osobę, która mówi.",
-    "experimentalDesign": "Eksperymentalny wygląd",
-    "experimentalDesignDescription": "Wypróbuj nowy wygląd przed wydaniem.",
     "endConversationShort": "Zakończ",
     "storageUploadedTitle": "Już przesłane",
     "storageUploadedSubtitle": "Transkrypcja gotowa. Po usunięciu kopii z telefonu niczego nie stracisz.",

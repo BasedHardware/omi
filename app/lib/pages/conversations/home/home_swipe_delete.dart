@@ -133,30 +133,34 @@ class HomeSwipeDeleteState extends State<HomeSwipeDelete> with SingleTickerProvi
                     alignment: AlignmentDirectional.centerEnd,
                     child: Padding(
                       padding: const EdgeInsetsDirectional.only(end: _inset),
-                      child: AnimatedBuilder(
-                        animation: _offset,
-                        builder: (context, child) {
-                          final t = Curves.easeOut.transform((_offset.value / _open).clamp(0.0, 1.0));
-                          return Opacity(
-                            opacity: t,
-                            child: Transform.scale(scale: 0.6 + 0.4 * t, child: child),
-                          );
-                        },
-                        child: Semantics(
-                          button: true,
-                          label: context.l10n.delete,
-                          child: GestureDetector(
-                            key: _buttonKey,
-                            behavior: HitTestBehavior.opaque,
-                            onTap: _ask,
-                            child: Container(
-                              key: const ValueKey('conversation_swipe_delete'),
-                              width: _button,
-                              height: _button,
-                              // Without it the glyph sits in the circle's top-left corner.
-                              alignment: Alignment.center,
-                              decoration: BoxDecoration(color: OmiColors.danger, shape: BoxShape.circle),
-                              child: const FaIcon(FontAwesomeIcons.trashCan, size: 17, color: Colors.white),
+                      // Keep the anchor laid out for a long swipe that ends before the next
+                      // frame. Only mount the button (and its gesture recognizer) when revealed.
+                      child: SizedBox.square(
+                        key: _buttonKey,
+                        dimension: _button,
+                        child: AnimatedBuilder(
+                          animation: _offset,
+                          builder: (context, child) {
+                            if (_offset.value == 0) return const SizedBox.shrink();
+                            final t = Curves.easeOut.transform((_offset.value / _open).clamp(0.0, 1.0));
+                            return Opacity(
+                              opacity: t,
+                              child: Transform.scale(scale: 0.6 + 0.4 * t, child: child),
+                            );
+                          },
+                          child: Semantics(
+                            button: true,
+                            label: context.l10n.delete,
+                            child: GestureDetector(
+                              behavior: HitTestBehavior.opaque,
+                              onTap: _ask,
+                              child: Container(
+                                key: const ValueKey('conversation_swipe_delete'),
+                                // Without it the glyph sits in the circle's top-left corner.
+                                alignment: Alignment.center,
+                                decoration: BoxDecoration(color: OmiColors.danger, shape: BoxShape.circle),
+                                child: const FaIcon(FontAwesomeIcons.trashCan, size: 17, color: Colors.white),
+                              ),
                             ),
                           ),
                         ),

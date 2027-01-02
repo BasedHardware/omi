@@ -4761,8 +4761,6 @@
     "deleteRecordingKeepsConversation": "Siin kustutades eemaldad koopia telefonist. Juba transkribeeritud salvestiste vestlused jäävad alles.",
     "batteryRestartToRefresh": "Taaskäivitage Omi värskendamiseks",
     "transcriptHoldLineHint": "Vajuta ja hoia rida, et anda kõnelejale nimi.",
-    "experimentalDesign": "Eksperimentaalne kujundus",
-    "experimentalDesignDescription": "Proovi uut kujundust enne selle avaldamist.",
     "endConversationShort": "Lõpeta",
     "storageUploadedTitle": "Juba üles laaditud",
     "storageUploadedSubtitle": "Transkribeeritud. Telefoni koopia kustutamine ei kaota midagi.",

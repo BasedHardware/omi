@@ -4761,8 +4761,6 @@
     "deleteRecordingKeepsConversation": "Xóa tại đây sẽ xóa bản sao trên điện thoại. Cuộc trò chuyện của những bản ghi đã được chép lời vẫn được giữ lại.",
     "batteryRestartToRefresh": "Khởi động lại Omi để làm mới",
     "transcriptHoldLineHint": "Nhấn và giữ một dòng để đặt tên cho người đang nói.",
-    "experimentalDesign": "Thiết kế thử nghiệm",
-    "experimentalDesignDescription": "Dùng thử thiết kế mới trước khi phát hành.",
     "endConversationShort": "Kết thúc",
     "storageUploadedTitle": "Đã tải lên",
     "storageUploadedSubtitle": "Đã chuyển thành văn bản. Xóa bản sao trên điện thoại sẽ không mất gì.",
