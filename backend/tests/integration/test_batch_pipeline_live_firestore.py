@@ -388,8 +388,7 @@ async def test_allowance_held_recording_releases_and_publishes_one_transcript(la
             listed = client.get('/v1/conversations')
             detail = client.get(f"/v1/conversations/{live['id']}")
         assert listed.status_code == detail.status_code == 200, (listed.text, detail.text)
-        [home] = listed.json()
-        return home, detail.json()
+        return listed.json(), detail.json()
 
     # The object transport is synthetic. The artifact store encrypts, registers,
     # generation-pins and authorizes each read.
@@ -458,11 +457,10 @@ async def test_allowance_held_recording_releases_and_publishes_one_transcript(la
     assert held_job['compute_decision']['reason'] == 'allowance_exhausted'
     assert held_job['attempt'] == worker.calls == 0
     assert objects.objects[source_key] == source_object
-    for row in read_wire():
-        assert row['id'] == live['id']
-        assert row['transcription_admission'] == 'allowance_held'
-        assert row['transcription_wait'] == 'overdue'
-        assert not row.get('transcript_segments')
+    # A recording without a Go checkpoint stays off Home until its words publish.
+    listed, detail = read_wire()
+    assert listed == [] and detail['id'] == live['id']
+    assert not detail.get('transcript_segments')
     assert await pump.run_once() == 0
 
     # Skip the polling interval while preserving the real owner-generation
@@ -474,12 +472,8 @@ async def test_allowance_held_recording_releases_and_publishes_one_transcript(la
     assert controller.tick(time.time()) == 1
     assert read_job()['state'] == 'ready'
     assert read_job()['audio_uri'] == item.audio_uri
-    home, detail = read_wire()
-    assert home['home_step'] == 'transcribing'
-    for row in (home, detail):
-        assert row['transcription_admission'] == 'processing'
-        assert row['status'] == 'processing'
-        assert row.get('transcription_wait') is None
+    listed, detail = read_wire()
+    assert listed == [] and not detail.get('transcript_segments')
     assert controller.tick(time.time()) == 0
     assert await pump.run_once() == 1
     assert worker.calls == 1 and read_job()['attempt'] == 1
@@ -498,7 +492,7 @@ async def test_allowance_held_recording_releases_and_publishes_one_transcript(la
     assert row['id'] == live['id'] and row['record_projection_revision'] == 1
     assert [entry['text'] for entry in row['transcript_segments']] == ['We discussed the project.']
     assert projector.status(lane.uid, binding.content_id)['status'] == 'completed'
-    home, detail = read_wire()
+    [home], detail = read_wire()
     for view in (home, detail):
         assert view['id'] == live['id']
         assert view.get('transcription_admission') is None
@@ -508,7 +502,7 @@ async def test_allowance_held_recording_releases_and_publishes_one_transcript(la
     [replayed] = active_rows(lane)
     assert replayed['record_projection_revision'] == 1
     assert replayed['transcript_segments'] == row['transcript_segments']
-    assert read_wire() == (home, detail)
+    assert read_wire() == ([home], detail)
     # The completion signal can be redelivered, with the same result.
     assert all(published == result for published in lane.published)
     assert worker.calls == 1
