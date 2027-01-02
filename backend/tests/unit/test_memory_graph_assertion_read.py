@@ -609,3 +609,35 @@ def test_load_fenced_assertions_ignores_miskeyed_memory_item_documents():
         )
         == []
     )
+
+
+def test_hard_deleted_canonical_item_fences_legacy_graph_before_projection_prune():
+    memory_id = "mem-hard-deleted-before-kg-prune"
+    db = _FakeDb(
+        {
+            f"users/{UID}/memory_state/apply_control": {
+                "uid": UID,
+                "head_commit_id": "commit-delete",
+                "account_generation": 1,
+                "source_generation": 1,
+                "commit_sequence": 9,
+            },
+            f"users/{UID}/knowledge_nodes/private-deleted-node": {
+                "id": "private-deleted-node",
+                "label": "Deleted private fact",
+                "node_type": "concept",
+                "memory_ids": [memory_id],
+            },
+            f"users/{UID}/knowledge_edges/private-deleted-edge": {
+                "id": "private-deleted-edge",
+                "source_id": "private-deleted-node",
+                "target_id": "private-deleted-node",
+                "label": "about",
+                "memory_ids": [memory_id],
+            },
+        }
+    )
+
+    graph = kg_db.get_knowledge_graph(UID, db_client=db)
+
+    assert graph["nodes"] == [] and graph["edges"] == []

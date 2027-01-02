@@ -213,7 +213,7 @@ def _record_index_fallback(exc: BaseException) -> None:
 # Long enough for a brief index stall to pass before the first retry.
 _FIRST_RETRY_SECONDS = 60
 
-# The index refuses this document as written, so the retry worker does not send it again.
+# The index refuses this document as written; the retry row stays and backs off.
 _REFUSED_DOCUMENT_ERRORS = frozenset({"RequestMalformed", "ObjectUnprocessable", "InvalidParameter"})
 
 
@@ -596,8 +596,8 @@ def repair_conversation_index(
 
     An upsert is followed by a second read. Between the first read and the
     upsert the conversation can be edited or deleted and that change indexed,
-    and the upsert then overwrites it. A deletion is repeated here; an edit
-    raises ``ConversationChanged``.
+    and the upsert then overwrites it. The newer state is applied at once;
+    ``ConversationChanged`` is raised only if it changes again.
     """
 
     def indexable() -> tuple[dict[str, Any] | None, str]:
@@ -606,7 +606,9 @@ def repair_conversation_index(
         return _searchable(_fetch_index_projection(uid, conversation_id, firestore_client=firestore_client))
 
     data, reason = indexable()
-    if data is not None:
+    for _ in range(2):
+        if data is None:
+            break
         # The write flag stops upserts only; removals below still run.
         if not conversation_index_writes_enabled():
             count_index_event("skipped_disabled")
@@ -618,11 +620,13 @@ def repair_conversation_index(
                 raise
             count_index_event("retry_refused")
             logger.error("conversation Typesense document refused error=%s", type(exc).__name__)
+            raise IndexRepairDeferred from exc
         current, reason = indexable()
-        if current is not None:
-            if current != data:
-                raise ConversationChanged
+        if current == data:
             return
+        data = current
+    if data is not None:
+        raise ConversationChanged
     _delete_index_entry(uid, conversation_id, reason=reason)
 
 

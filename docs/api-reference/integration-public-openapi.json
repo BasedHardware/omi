@@ -1971,7 +1971,7 @@
                 "type": "null"
               }
             ],
-            "default": true,
+            "default": false,
             "title": "Include Discarded"
           },
           "page": {
