@@ -197,6 +197,7 @@ type Conversation struct {
 
 // Result carries settled recognition output and usage evidence.
 type Result struct {
+	GPUHeard bool // Acoustic evidence only, never billable seconds.
 	// SilenceProved requires a validated zero-speech recognition result.
 	SilenceProved        bool
 	SpeechDetectedNoText bool
