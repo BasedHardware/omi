@@ -11,7 +11,7 @@ import pytest
 from google.api_core.exceptions import ServiceUnavailable
 from google.auth.credentials import AnonymousCredentials
 from google.cloud import firestore
-from google.cloud.firestore_v1.types import BatchGetDocumentsResponse, Document, RunQueryResponse, Value
+from google.cloud.firestore_v1.types import BatchGetDocumentsResponse, Document, Value
 
 from database import chat as chat_db
 from database.chat_context import ChatContextStore
@@ -267,33 +267,3 @@ def test_initial_empty_records_keep_the_existing_access_rejection(sdk, path):
     sdk.rows[path] = {}
     with pytest.raises(PermissionError):
         sdk.store.load_for_turn('u', 's')
-
-
-def test_foreground_dropped_span_reads_are_bounded_and_never_retried(sdk, monkeypatch):
-    rpcs = []
-
-    def get_document(*, request, retry, timeout, **kwargs):
-        raise AssertionError('Unexpected unbatched RPC')
-
-    def run_query(*, request, retry, timeout, **kwargs):
-        rpcs.append((retry, timeout))
-        query = request['structured_query']
-        name = request['parent'] + '/messages/boundary'
-        fields = {'chat_session_id': Value(string_value='s'), 'created_at': Value(timestamp_value=sdk.epoch)}
-        if 'order_by' in query:
-            return iter([])
-        return iter([RunQueryResponse(document=Document(name=name, fields=fields), read_time=sdk.epoch)])
-
-    sdk.client._firestore_api.run_query.side_effect = run_query
-    sdk.client._firestore_api.get_document.side_effect = get_document
-    monkeypatch.setattr(context, 'record_fallback', lambda **kw: pytest.fail('dropped span degraded'))
-    stale = {'summary': 'Earlier facts', 'digest': 'd', 'anchor': '0', 'cursor': None}
-
-    assert asyncio.run(context.cover_dropped_span(stale, 'u', 's', ['8'], store=sdk.store)) == stale
-
-    # Access check (projected session read + one BatchGet), then the boundary and page queries.
-    assert len(sdk.calls) == 2 and len(rpcs) == 2
-    for retry, timeout in [(retry, timeout) for _, retry, timeout in sdk.calls] + rpcs:
-        assert retry is snapshots.no_retry()
-        assert 0 < timeout <= context.PREFETCH_SECONDS
-    sdk.client._firestore_api.begin_transaction.assert_not_called()

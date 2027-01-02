@@ -281,7 +281,7 @@ class TestVadIsEmptyFallback:
         client = MagicMock()
         client.post = AsyncMock(side_effect=httpx.ConnectTimeout('unreachable'))
         with (
-            patch.object(vad, 'get_stt_client', return_value=client),
+            patch.object(vad, 'get_stt_aux_client', return_value=client),
             patch.object(vad, '_run_file_vad', return_value=[]) as mock_local,
         ):
             assert await vad.async_vad_is_empty(wav_path) is True

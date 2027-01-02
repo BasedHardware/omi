@@ -19,6 +19,7 @@ from utils.http_client import (
     safe_request_target,
     UnsafeWebhookURLError,
     get_pinned_delivery_client,
+    get_pinned_keepalive_client,
     TOOL_BODY_CAP,
     WEBHOOK_BODY_CAP,
     ResponseTooLarge,
@@ -925,7 +926,7 @@ async def _async_trigger_realtime_audio_bytes(uid: str, sample_rate: int, data: 
                     return  # Check again after acquiring semaphore
                 if transport:
                     headers.update(transport.raw_delivery_headers(uid, url, body))
-                client = get_pinned_delivery_client()
+                client = get_pinned_keepalive_client(pin_kwargs['extensions'].get('sni_hostname', ''))
                 await check_delivery(uid, event_type='app_audio', fresh=False)
                 response = await send_bounded(
                     client,
@@ -1038,7 +1039,7 @@ async def _async_trigger_realtime_integrations(
             async with get_webhook_semaphore():
                 if transport:
                     headers.update(transport.delivery_headers(uid, url, payload))
-                client = get_pinned_delivery_client()
+                client = get_pinned_keepalive_client(pin_kwargs['extensions'].get('sni_hostname', ''))
                 if ownership is not None:
                     await ownership.check()
                     if not await ownership.begin(webhook_effect):

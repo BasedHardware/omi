@@ -264,6 +264,7 @@ import asyncio as _asyncio
 _http_mod = sys.modules.get("utils.http_client")
 if _http_mod is not None and not hasattr(_http_mod, '__file__'):
     _http_mod.get_pinned_delivery_client = MagicMock()
+    _http_mod.get_pinned_keepalive_client = MagicMock()
     _http_mod.WEBHOOK_BODY_CAP = 65536
     _http_mod.TOOL_BODY_CAP = 512 * 1024
     _http_mod.ResponseTooLarge = RuntimeError
@@ -381,7 +382,7 @@ class TestRealtimeIntegrationsOffload:
 
         with patch.object(app_integrations, "run_blocking", tracking), patch.object(
             app_integrations, "get_available_apps", MagicMock(return_value=[app1])
-        ), patch.object(app_integrations, "get_pinned_delivery_client", return_value=mock_client), patch.object(
+        ), patch.object(app_integrations, "get_pinned_keepalive_client", return_value=mock_client), patch.object(
             app_integrations, "record_app_usage", record_usage
         ):
             await app_integrations.trigger_realtime_integrations("uid-1", [{"text": "hi"}], "conv-1")

@@ -1,7 +1,6 @@
 """Encrypted, versioned shaped-context state and owner-scoped summary source pages."""
 
 import json
-import time
 from datetime import datetime
 
 from google.cloud import firestore
@@ -66,30 +65,13 @@ class ChatContextStore:
 
         run_with_transaction_contention_retry(self.messaging.db.transaction, apply, operation_name='shaped_context')
 
-    def source_page(self, uid, session_id, before_id, cursor=None, limit=40, *, timeout=None):
-        """Read one page of dropped history.
-
-        ``timeout`` is for foreground turns: one shared deadline, no retries.
-        """
-        deadline = None if timeout is None else time.monotonic() + timeout
-
-        def stream(query):
-            if deadline is None:
-                return list(query.stream())
-            remaining = deadline - time.monotonic()
-            if remaining <= 0:
-                raise TimeoutError()
-            return list(query.stream(timeout=remaining, retry=chat_context_prefetch.no_retry()))
-
-        if deadline is None:
-            self.assert_access(uid, session_id)
-        else:
-            chat_context_prefetch.check_access(self.messaging, uid, session_id, deadline)
+    def source_page(self, uid, session_id, before_id, cursor=None, limit=40):
+        self.assert_access(uid, session_id)
         collection = self.messaging.user(uid).collection('messages')
         # App add_message uses Firestore .add(): its document ID is independent
         # of Message.id. Channels happen to use matching IDs. Resolve the wire
         # identity in the owner's collection, then use the actual snapshot cursor.
-        boundaries = stream(collection.where(filter=FieldFilter('id', '==', before_id)).limit(2))
+        boundaries = list(collection.where(filter=FieldFilter('id', '==', before_id)).limit(2).stream())
         if len(boundaries) != 1:
             raise PermissionError('Context boundary missing or ambiguous')
         boundary = boundaries[0]
@@ -106,7 +88,7 @@ class ChatContextStore:
             query = query.start_after(
                 {'created_at': datetime.fromisoformat(cursor['at']), '__name__': collection.document(cursor['id'])}
             )
-        documents = stream(query.limit(limit))
+        documents = list(query.limit(limit).stream())
         messages = []
         for doc in documents:
             row = doc.to_dict() or {}

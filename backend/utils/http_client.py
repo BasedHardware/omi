@@ -26,6 +26,14 @@ from urllib.parse import urlparse
 
 import httpx
 
+try:
+    import brotli as _brotli  # type: ignore[import-not-found]
+except ImportError:
+    try:
+        import brotlicffi as _brotli  # type: ignore[import-not-found]
+    except ImportError:
+        _brotli = None
+
 logger = logging.getLogger(__name__)
 
 
@@ -56,6 +64,8 @@ def _response_encoding(response: httpx.Response) -> str:
         return ''
     if len(codings) == 1 and codings[0] in ('gzip', 'x-gzip', 'deflate'):
         return codings[0]
+    if len(codings) == 1 and codings[0] == 'br':
+        return 'br' if _brotli is not None else ''
     raise httpx.DecodingError(f'Unsupported Content-Encoding: {raw!r}')
 
 
@@ -74,6 +84,73 @@ def _exceeds_declared_length(response: httpx.Response, limit: int, encoding: str
         return False
 
 
+class _StreamDecompressor:
+    """Incremental content-encoding decompressor shared by sync/async bounded reads and text streams."""
+
+    def __init__(self, encoding: str):
+        self._mode = encoding
+        self._saw_bytes = False
+        self._decompressor: Any = None
+        if encoding in ('gzip', 'x-gzip'):
+            self._decompressor = zlib.decompressobj(16 + zlib.MAX_WBITS)
+        elif encoding == 'deflate':
+            self._decompressor = zlib.decompressobj(zlib.MAX_WBITS)
+        elif encoding == 'br' and _brotli is not None:
+            self._decompressor = _brotli.Decompressor()
+
+    @property
+    def is_identity(self) -> bool:
+        return self._decompressor is None
+
+    @property
+    def unconsumed_tail(self) -> bytes:
+        if self._decompressor is None or self._mode == 'br':
+            return b''
+        return self._decompressor.unconsumed_tail
+
+    def decompress(self, raw_chunk: bytes, max_length: int) -> bytes:
+        if self._decompressor is None:
+            return raw_chunk
+        if self._mode == 'br':
+            try:
+                decoded = self._decompressor.process(raw_chunk, output_buffer_limit=max_length)
+            except TypeError:
+                decoded = self._decompressor.process(raw_chunk)
+            except Exception as exc:
+                raise httpx.DecodingError(str(exc)) from exc
+            self._saw_bytes = True
+            return decoded
+        try:
+            decoded = self._decompressor.decompress(raw_chunk, max_length)
+        except zlib.error as exc:
+            if self._mode == 'deflate' and not self._saw_bytes:
+                self._decompressor = zlib.decompressobj(-zlib.MAX_WBITS)
+                try:
+                    decoded = self._decompressor.decompress(raw_chunk, max_length)
+                except zlib.error as retry_exc:
+                    raise httpx.DecodingError(str(retry_exc)) from retry_exc
+            else:
+                raise httpx.DecodingError(str(exc)) from exc
+        self._saw_bytes = True
+        return decoded
+
+    def flush(self) -> bytes:
+        if self._decompressor is None:
+            return b''
+        if self._mode == 'br':
+            finish = getattr(self._decompressor, 'finish', None)
+            if callable(finish):
+                try:
+                    return finish() or b''
+                except Exception as exc:
+                    raise httpx.DecodingError(str(exc)) from exc
+            return b''
+        try:
+            return self._decompressor.flush()
+        except zlib.error as exc:
+            raise httpx.DecodingError(str(exc)) from exc
+
+
 class _BoundedBodyDecoder:
     """Decode wire chunks up to `limit` bytes without expanding compression bombs."""
 
@@ -81,88 +158,73 @@ class _BoundedBodyDecoder:
         self._limit = limit
         self._status_code = status_code
         self._body = bytearray()
-        self._mode = encoding
-        self._decompressor: Any = None
-        if encoding in ('gzip', 'x-gzip'):
-            self._decompressor = zlib.decompressobj(16 + zlib.MAX_WBITS)
-        elif encoding == 'deflate':
-            self._decompressor = zlib.decompressobj(zlib.MAX_WBITS)
+        self._stream = _StreamDecompressor(encoding)
 
     def feed(self, raw_chunk: bytes) -> None:
         if not raw_chunk:
             return
         remaining = self._limit - len(self._body)
-        if self._decompressor is None:
+        if self._stream.is_identity:
             if len(raw_chunk) > remaining:
                 raise ResponseTooLarge(self._status_code)
             self._body.extend(raw_chunk)
             return
-        try:
-            decoded = self._decompressor.decompress(raw_chunk, remaining + 1)
-        except zlib.error as exc:
-            if self._mode == 'deflate' and not self._body:
-                self._decompressor = zlib.decompressobj(-zlib.MAX_WBITS)
-                try:
-                    decoded = self._decompressor.decompress(raw_chunk, remaining + 1)
-                except zlib.error as retry_exc:
-                    raise httpx.DecodingError(str(retry_exc)) from retry_exc
-            else:
-                raise httpx.DecodingError(str(exc)) from exc
-        if len(decoded) > remaining or self._decompressor.unconsumed_tail:
+        decoded = self._stream.decompress(raw_chunk, remaining + 1)
+        if len(decoded) > remaining or self._stream.unconsumed_tail:
             raise ResponseTooLarge(self._status_code)
         self._body.extend(decoded)
 
     def finish(self) -> bytes:
-        if self._decompressor is not None and self._decompressor.unconsumed_tail:
+        if self._stream.unconsumed_tail:
             raise ResponseTooLarge(self._status_code)
+        flushed = self._stream.flush()
+        if len(flushed) > self._limit - len(self._body):
+            raise ResponseTooLarge(self._status_code)
+        self._body.extend(flushed)
         return bytes(self._body)
 
 
-async def read_bounded(response: httpx.Response, limit: int) -> bytes:
+def _prepare_bounded_read(response: httpx.Response, limit: int) -> tuple[bytes | None, _BoundedBodyDecoder | None]:
     if getattr(response, 'is_stream_consumed', False):
         content = response.content
         if len(content) > limit:
             raise ResponseTooLarge(response.status_code)
-        return content
-    try:
-        encoding = _response_encoding(response)
-    except httpx.DecodingError:
-        await response.aclose()
-        raise
+        return content, None
+    encoding = _response_encoding(response)
     if _exceeds_declared_length(response, limit, encoding):
-        await response.aclose()
         raise ResponseTooLarge(response.status_code)
-    decoder = _BoundedBodyDecoder(encoding, limit, response.status_code)
+    return None, _BoundedBodyDecoder(encoding, limit, response.status_code)
+
+
+async def read_bounded(response: httpx.Response, limit: int) -> bytes:
+    already_consumed = getattr(response, 'is_stream_consumed', False)
     try:
+        cached, decoder = _prepare_bounded_read(response, limit)
+        if decoder is None:
+            assert cached is not None
+            return cached
         async for raw_chunk in response.aiter_raw():
             decoder.feed(raw_chunk)
         return decoder.finish()
     except (ResponseTooLarge, httpx.DecodingError):
-        await response.aclose()
+        if not already_consumed:
+            await response.aclose()
         raise
 
 
 def read_bounded_sync(response: httpx.Response, limit: int) -> bytes:
-    if getattr(response, 'is_stream_consumed', False):
-        content = response.content
-        if len(content) > limit:
-            raise ResponseTooLarge(response.status_code)
-        return content
+    already_consumed = getattr(response, 'is_stream_consumed', False)
     try:
-        encoding = _response_encoding(response)
-    except httpx.DecodingError:
-        response.close()
-        raise
-    if _exceeds_declared_length(response, limit, encoding):
-        response.close()
-        raise ResponseTooLarge(response.status_code)
-    decoder = _BoundedBodyDecoder(encoding, limit, response.status_code)
-    try:
+        cached, decoder = _prepare_bounded_read(response, limit)
+        if decoder is None:
+            assert cached is not None
+            return cached
         for raw_chunk in response.iter_raw():
             decoder.feed(raw_chunk)
         return decoder.finish()
     except (ResponseTooLarge, httpx.DecodingError):
-        response.close()
+        if not already_consumed:
+            response.close()
         raise
 
 
@@ -179,16 +241,11 @@ async def iter_decoded_text(response: httpx.Response, chunk_limit: int = 16 * 10
     except httpx.DecodingError:
         await response.aclose()
         raise
-    decompressor: Any = None
-    if encoding in ('gzip', 'x-gzip'):
-        decompressor = zlib.decompressobj(16 + zlib.MAX_WBITS)
-    elif encoding == 'deflate':
-        decompressor = zlib.decompressobj(zlib.MAX_WBITS)
-    saw_bytes = False
+    decompressor = _StreamDecompressor(encoding)
     async for raw_chunk in response.aiter_raw():
         if not raw_chunk:
             continue
-        if decompressor is None:
+        if decompressor.is_identity:
             for start in range(0, len(raw_chunk), chunk_limit):
                 yield utf8.decode(raw_chunk[start : start + chunk_limit])
             continue
@@ -196,21 +253,20 @@ async def iter_decoded_text(response: httpx.Response, chunk_limit: int = 16 * 10
         while pending:
             try:
                 decoded = decompressor.decompress(pending, chunk_limit)
-            except zlib.error as exc:
-                if encoding == 'deflate' and not saw_bytes:
-                    decompressor = zlib.decompressobj(-zlib.MAX_WBITS)
-                    try:
-                        decoded = decompressor.decompress(pending, chunk_limit)
-                    except zlib.error as retry_exc:
-                        await response.aclose()
-                        raise httpx.DecodingError(str(retry_exc)) from retry_exc
-                else:
-                    await response.aclose()
-                    raise httpx.DecodingError(str(exc)) from exc
-            saw_bytes = True
+            except httpx.DecodingError:
+                await response.aclose()
+                raise
             if decoded:
                 yield utf8.decode(decoded)
             pending = decompressor.unconsumed_tail
+    try:
+        flushed = decompressor.flush()
+    except httpx.DecodingError:
+        await response.aclose()
+        raise
+    if flushed:
+        for start in range(0, len(flushed), chunk_limit):
+            yield utf8.decode(flushed[start : start + chunk_limit])
     final = utf8.decode(b'', final=True)
     if final:
         yield final
@@ -708,6 +764,11 @@ def get_webhook_semaphore() -> asyncio.Semaphore:
     return _get_semaphore('webhook', 64)
 
 
+def get_chat_tool_semaphore() -> asyncio.Semaphore:
+    """Dedicated semaphore for 120s chat tool calls so they cannot starve 1Hz webhooks."""
+    return _get_semaphore('chat_tool', 32)
+
+
 def get_maps_semaphore() -> asyncio.Semaphore:
     return _get_semaphore('maps', 8)
 
@@ -723,6 +784,11 @@ def get_messaging_media_semaphore() -> asyncio.Semaphore:
 
 def get_stt_semaphore() -> asyncio.Semaphore:
     return _get_semaphore('stt', 8)
+
+
+def get_stt_aux_semaphore() -> asyncio.Semaphore:
+    """Dedicated semaphore for background VAD & speaker-embedding calls, isolated from live streaming STT."""
+    return _get_semaphore('stt_aux', 16)
 
 
 # Batch provider-STT vendor calls (Velma batch POST, Soniox async submit+poll). Above the
@@ -802,6 +868,8 @@ def _get_client(name: str, factory: Callable[[], httpx.AsyncClient]) -> httpx.As
             for cached_id, (cached_loop, _) in list(_clients.items()):
                 if cached_loop.is_closed():
                     del _clients[cached_id]
+                    for key in [k for k in _pinned_keepalive_last_used if k[0] == cached_id]:
+                        del _pinned_keepalive_last_used[key]
             entry = (loop, {})
             _clients[id(loop)] = entry
         by_name = entry[1]
@@ -850,6 +918,54 @@ def get_pinned_delivery_client() -> httpx.AsyncClient:
         lambda: httpx.AsyncClient(
             timeout=httpx.Timeout(30.0, connect=2.0),
             limits=_connection_limits(max_connections=64, max_keepalive_connections=0),
+            trust_env=False,
+        ),
+    )
+
+
+_PINNED_KEEPALIVE_PREFIX = 'webhook_pinned_host:'
+_PINNED_KEEPALIVE_MAX_HOSTS = 64
+_PINNED_KEEPALIVE_IDLE_TTL = 90.0  # > keepalive_expiry (30s) + read timeout (30s)
+_pinned_keepalive_last_used: dict[tuple[int, str], float] = {}
+
+
+def get_pinned_keepalive_client(hostname: str) -> httpx.AsyncClient:
+    """Return a hostname-scoped pooled client for high-frequency pinned webhooks.
+
+    Scoping each pool to one verified TLS SNI hostname restores TCP/TLS keep-alive
+    for 1Hz realtime audio/transcript webhooks while making cross-host TLS socket
+    reuse structurally impossible even when two apps share an edge IP.
+    """
+    host = (hostname or '').strip().lower()
+    if not host:
+        return get_pinned_delivery_client()
+    try:
+        loop_id = id(asyncio.get_running_loop())
+    except RuntimeError:
+        return get_pinned_delivery_client()
+
+    client_key = f'{_PINNED_KEEPALIVE_PREFIX}{host}'
+    now = time.monotonic()
+    entry = _clients.get(loop_id)
+    by_name = entry[1] if entry is not None else {}
+
+    if client_key not in by_name:
+        host_keys = [k for k in by_name if k.startswith(_PINNED_KEEPALIVE_PREFIX)]
+        if len(host_keys) >= _PINNED_KEEPALIVE_MAX_HOSTS:
+            for stale_key in host_keys:
+                if now - _pinned_keepalive_last_used.get((loop_id, stale_key), 0.0) > _PINNED_KEEPALIVE_IDLE_TTL:
+                    by_name.pop(stale_key, None)
+                    _pinned_keepalive_last_used.pop((loop_id, stale_key), None)
+            host_keys = [k for k in by_name if k.startswith(_PINNED_KEEPALIVE_PREFIX)]
+            if len(host_keys) >= _PINNED_KEEPALIVE_MAX_HOSTS:
+                return get_pinned_delivery_client()
+
+    _pinned_keepalive_last_used[(loop_id, client_key)] = now
+    return _get_client(
+        client_key,
+        lambda: httpx.AsyncClient(
+            timeout=httpx.Timeout(30.0, connect=2.0),
+            limits=httpx.Limits(max_connections=16, max_keepalive_connections=8, keepalive_expiry=30.0),
             trust_env=False,
         ),
     )
@@ -912,6 +1028,17 @@ def get_stt_client() -> httpx.AsyncClient:
     )
 
 
+def get_stt_aux_client() -> httpx.AsyncClient:
+    """Return a dedicated async HTTP client for background VAD & speaker-embedding calls."""
+    return _get_client(
+        'stt_aux',
+        lambda: httpx.AsyncClient(
+            timeout=httpx.Timeout(connect=5.0, read=60.0, write=30.0, pool=5.0),
+            limits=_connection_limits(max_connections=16, max_keepalive_connections=8),
+        ),
+    )
+
+
 _sync_clients_lock = threading.Lock()
 _stt_sync_client: httpx.Client | None = None
 
@@ -926,7 +1053,7 @@ def get_stt_sync_client() -> httpx.Client:
         if _stt_sync_client is None or _stt_sync_client.is_closed:
             _stt_sync_client = httpx.Client(
                 timeout=httpx.Timeout(connect=5.0, read=60.0, write=30.0, pool=5.0),
-                limits=_connection_limits(max_connections=4, max_keepalive_connections=4),
+                limits=_connection_limits(max_connections=16, max_keepalive_connections=8),
             )
         return _stt_sync_client
 
@@ -1065,6 +1192,7 @@ async def close_all_clients():
             logger.warning(f"Error closing HTTP client: {e}")
     _clients.clear()
     _loopless_clients.clear()
+    _pinned_keepalive_last_used.clear()
     global _stt_sync_client
     with _sync_clients_lock:
         sync_client = _stt_sync_client

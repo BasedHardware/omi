@@ -540,6 +540,7 @@ class TestSttClientTimeoutsAndSemaphores:
         first = hc.get_stt_sync_client()
         second = hc.get_stt_sync_client()
         assert first is second
+        assert first._transport._pool._max_connections >= 16
         assert (first.timeout.connect, first.timeout.read, first.timeout.write, first.timeout.pool) == (
             5.0,
             60.0,
@@ -599,12 +600,12 @@ class TestSttClientTimeoutsAndSemaphores:
         ]
 
     @pytest.mark.asyncio
-    async def test_async_speaker_embedding_acquires_stt_semaphore(self, monkeypatch):
+    async def test_async_speaker_embedding_acquires_stt_aux_semaphore_not_live_stt(self, monkeypatch):
         import io
         import wave
         from types import SimpleNamespace
 
-        from utils.http_client import close_all_clients, get_stt_semaphore
+        from utils.http_client import close_all_clients, get_stt_aux_semaphore, get_stt_semaphore
         from utils.stt import speaker_embedding
 
         buf = io.BytesIO()
@@ -623,13 +624,17 @@ class TestSttClientTimeoutsAndSemaphores:
                 return SimpleNamespace(raise_for_status=lambda: None, json=lambda: [0.5, 0.5])
 
         monkeypatch.setenv('HOSTED_SPEAKER_EMBEDDING_API_URL', 'http://embedding.test')
-        monkeypatch.setattr(speaker_embedding, 'get_stt_client', lambda: _FakeAsyncClient())
+        monkeypatch.setattr(speaker_embedding, 'get_stt_aux_client', lambda: _FakeAsyncClient())
         monkeypatch.setattr(speaker_embedding, '_cached', lambda *a, **k: (None, None))
 
-        sem = get_stt_semaphore()
-        for _ in range(8):
+        sem = get_stt_aux_semaphore()
+        live_sem = get_stt_semaphore()
+        assert sem is not live_sem
+        for _ in range(16):
             await sem.acquire()
         try:
+            # Saturating aux semaphore must not block live streaming STT permits.
+            assert not live_sem.locked()
             task = asyncio.create_task(speaker_embedding.async_extract_embedding_from_bytes(wav_bytes))
             await asyncio.sleep(0.05)
             assert not post_started.is_set()
@@ -637,15 +642,15 @@ class TestSttClientTimeoutsAndSemaphores:
             await asyncio.wait_for(task, timeout=2.0)
             assert post_started.is_set()
         finally:
-            for _ in range(7):
+            for _ in range(15):
                 sem.release()
             await close_all_clients()
 
     @pytest.mark.asyncio
-    async def test_async_vad_acquires_stt_semaphore(self, monkeypatch):
+    async def test_async_vad_acquires_stt_aux_semaphore_not_live_stt(self, monkeypatch):
         from types import SimpleNamespace
 
-        from utils.http_client import close_all_clients, get_stt_semaphore
+        from utils.http_client import close_all_clients, get_stt_aux_semaphore, get_stt_semaphore
         from utils.stt import vad
 
         post_started = asyncio.Event()
@@ -658,12 +663,15 @@ class TestSttClientTimeoutsAndSemaphores:
         monkeypatch.setenv('STT_GPU_FLEET_OFF', 'false')
         monkeypatch.setenv('HOSTED_VAD_API_URL', 'http://vad.test/vad')
         monkeypatch.setattr(vad, '_read_file', lambda _path: b'RIFF....')
-        monkeypatch.setattr(vad, 'get_stt_client', lambda: _FakeAsyncClient())
+        monkeypatch.setattr(vad, 'get_stt_aux_client', lambda: _FakeAsyncClient())
 
-        sem = get_stt_semaphore()
-        for _ in range(8):
+        sem = get_stt_aux_semaphore()
+        live_sem = get_stt_semaphore()
+        assert sem is not live_sem
+        for _ in range(16):
             await sem.acquire()
         try:
+            assert not live_sem.locked()
             task = asyncio.create_task(vad.async_vad_is_empty('/tmp/fake.wav', return_segments=True, cache=False))
             await asyncio.sleep(0.05)
             assert not post_started.is_set()
@@ -672,9 +680,76 @@ class TestSttClientTimeoutsAndSemaphores:
             assert post_started.is_set()
             assert result == [{'start': 0.0, 'end': 1.0}]
         finally:
-            for _ in range(7):
+            for _ in range(15):
                 sem.release()
             await close_all_clients()
+
+    @pytest.mark.asyncio
+    async def test_pinned_keepalive_client_reuses_same_host_and_isolates_distinct_hosts_on_same_ip(self):
+        import ssl
+        import utils.http_client as hc
+
+        class _Network:
+            def __init__(self):
+                self.connects = []
+                self.tls_names = []
+
+            async def connect_tcp(self, **kwargs):
+                self.connects.append((kwargs['host'], kwargs['port']))
+                return _Stream(self)
+
+        class _Stream:
+            def __init__(self, network):
+                self.network = network
+
+            async def read(self, max_bytes, timeout=None):
+                return b'HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n'
+
+            async def write(self, buffer, timeout=None):
+                pass
+
+            async def aclose(self):
+                pass
+
+            async def start_tls(self, ssl_context, server_hostname=None, timeout=None):
+                assert ssl_context.check_hostname is True
+                assert ssl_context.verify_mode == ssl.CERT_REQUIRED
+                self.network.tls_names.append(server_hostname)
+                return self
+
+            def get_extra_info(self, info):
+                return None
+
+        network = _Network()
+        try:
+            client_a = hc.get_pinned_keepalive_client('first.example')
+            client_a_again = hc.get_pinned_keepalive_client('FIRST.EXAMPLE')
+            client_b = hc.get_pinned_keepalive_client('second.example')
+            assert client_a is client_a_again
+            assert client_a is not client_b
+            client_a._transport._pool._network_backend = network
+            client_b._transport._pool._network_backend = network
+
+            for _ in range(2):
+                resp = await client_a.post(
+                    'https://8.8.8.8/hook',
+                    headers={'Host': 'first.example'},
+                    extensions={'sni_hostname': 'first.example'},
+                )
+                assert resp.status_code == 200
+
+            resp_b = await client_b.post(
+                'https://8.8.8.8/hook',
+                headers={'Host': 'second.example'},
+                extensions={'sni_hostname': 'second.example'},
+            )
+            assert resp_b.status_code == 200
+
+            # Same host reused keep-alive (1 connect); second host on same IP opened its own TLS session.
+            assert network.connects == [('8.8.8.8', 443), ('8.8.8.8', 443)]
+            assert network.tls_names == ['first.example', 'second.example']
+        finally:
+            await hc.close_all_clients()
 
     def test_finished_loops_do_not_accumulate_clients(self):
         import utils.http_client as hc

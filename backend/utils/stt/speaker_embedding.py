@@ -14,7 +14,7 @@ from utils.speakers import embedding_cache
 from utils.stt import server_text_send
 
 from utils.executors import storage_executor, run_blocking
-from utils.http_client import get_stt_client, get_stt_semaphore, get_stt_sync_client
+from utils.http_client import get_stt_aux_client, get_stt_aux_semaphore, get_stt_sync_client
 from utils.log_sanitizer import sanitize_provider_error
 from utils.observability.fallback import record_fallback
 from utils.selfheal_pilot_accounting import configured_rate, cost_row_active, record_paid_call_cost
@@ -224,7 +224,7 @@ def _read_file(path: str) -> bytes:
 async def async_extract_embedding(audio_path: str) -> np.ndarray[Any, Any]:
     """Async version of extract_embedding using httpx.AsyncClient."""
     api_url = _get_api_url()
-    client = get_stt_client()
+    client = get_stt_aux_client()
 
     file_data = await run_blocking(storage_executor, _read_file, audio_path)
 
@@ -234,7 +234,7 @@ async def async_extract_embedding(audio_path: str) -> np.ndarray[Any, Any]:
     files = {'file': (os.path.basename(audio_path), file_data, 'audio/wav')}
     try:
         _record_pilot_embedding_call()
-        async with get_stt_semaphore():
+        async with get_stt_aux_semaphore():
             response = await client.post(f"{api_url}/v2/embedding", files=files)
         response.raise_for_status()
     except Exception as e:
@@ -261,7 +261,7 @@ async def async_extract_embedding_from_bytes(audio_data: bytes, filename: str = 
         raise ValueError(f"Audio too short for speaker embedding: {duration:.3f}s < {MIN_EMBEDDING_AUDIO_DURATION}s")
 
     api_url = _get_api_url()
-    client = get_stt_client()
+    client = get_stt_aux_client()
 
     cache_key, cached = _cached(audio_data, api_url)
     if cached is not None:
@@ -269,7 +269,7 @@ async def async_extract_embedding_from_bytes(audio_data: bytes, filename: str = 
     files = {'file': (filename, audio_data, 'audio/wav')}
     try:
         _record_pilot_embedding_call()
-        async with get_stt_semaphore():
+        async with get_stt_aux_semaphore():
             response = await client.post(f"{api_url}/v2/embedding", files=files)
         response.raise_for_status()
     except Exception as e:

@@ -17,7 +17,7 @@ from utils.stt.local_vad import (
 )
 from database import redis_db
 from utils.executors import db_executor, storage_executor, sync_executor, run_blocking
-from utils.http_client import get_stt_client, get_stt_semaphore
+from utils.http_client import get_stt_aux_client, get_stt_aux_semaphore
 from utils.log_sanitizer import sanitize_provider_error
 from utils.observability.fallback import record_fallback
 
@@ -288,8 +288,8 @@ async def async_vad_is_empty(
         try:
             file_data = await run_blocking(storage_executor, _read_file, file_path)
             files = {'file': (file_path.split('/')[-1], file_data, 'audio/wav')}
-            client = get_stt_client()
-            async with get_stt_semaphore():
+            client = get_stt_aux_client()
+            async with get_stt_aux_semaphore():
                 response = await client.post(hosted_vad_url, files=files, timeout=_hosted_vad_httpx_timeout())
             response.raise_for_status()
             segments = response.json()  # untyped external JSON response

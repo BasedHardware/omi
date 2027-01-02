@@ -39,8 +39,8 @@ from utils.http_client import (
     TOOL_BODY_CAP,
     ResponseTooLarge,
     UnsafeWebhookURLError,
+    get_chat_tool_semaphore,
     get_webhook_circuit_breaker,
-    get_webhook_semaphore,
     pinned_request,
 )
 from utils.executors import db_executor, run_blocking
@@ -650,7 +650,7 @@ async def _call_tool_endpoint(
                 request_kwargs['headers_for_attempt'] = sign_attempt
 
             # Pin the completed URL. Each address attempt receives a fresh delivery grant.
-            async with get_webhook_semaphore():
+            async with get_chat_tool_semaphore():
                 response = await pinned_request(
                     client,
                     method,
