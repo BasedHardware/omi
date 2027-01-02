@@ -348,14 +348,34 @@ func TestConcurrentMissAsksGitHubOnce(t *testing.T) {
 	}
 }
 
-func TestFillWaiterServesLastGoodWithoutPublishingIt(t *testing.T) {
+type countingClock struct {
+	clock.Fixed
+	ticks int
+}
+
+func (c *countingClock) After(d time.Duration) <-chan time.Time {
+	c.ticks++
+	return c.Fixed.After(d)
+}
+
+func TestFillWaiterServesLastGoodImmediatelyWithoutSleeping(t *testing.T) {
 	b := newBench(t)
 	b.seed("github_releases_desktop:fill", "other")
 	b.seed("github_releases_desktop:lkg", "["+string(release("v0.11.299+11299-macos"))+"]")
 	b.seed("github_releases_desktop:lkg:at", `"2026-12-10T18:30:00Z"`)
-	got, err := b.load(updates.FeedDesktop)
+	clk := &countingClock{Fixed: clock.Fixed{T: now}}
+	lists, err := updatesstore.NewReleaseLists(b.redis, b.github, clk, b.namespace, func(_ updates.Feed, e updatesstore.Event) {
+		b.events.add(e)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := lists.Read(t.Context(), live{}, updates.FeedDesktop)
 	if err != nil || got.Source != rules.ListLastGood || !sameTags(got.Releases, "v0.11.299+11299-macos") {
 		t.Fatalf("Read = %+v, %v", got, err)
+	}
+	if clk.ticks != 0 {
+		t.Fatalf("waiter slept %d ticks despite :lkg being present", clk.ticks)
 	}
 	if !got.AgeKnown || got.LastGoodAge != 150*time.Minute || b.events.count(updatesstore.EventLastGoodServed) != 1 || b.github.asks() != 0 {
 		t.Fatalf("age %v known %t, events %d, GitHub asks %d", got.LastGoodAge, got.AgeKnown, b.events.count(updatesstore.EventLastGoodServed), b.github.asks())
@@ -406,7 +426,6 @@ func (c cancelOnTick) After(d time.Duration) <-chan time.Time {
 func TestFillWaiterStopsWhenRequestEnds(t *testing.T) {
 	b := newBench(t)
 	b.seed("github_releases_omi:fill", "other")
-	b.seed("github_releases_omi:lkg", "["+string(release("Omi_CV1_v3.0.21"))+"]")
 	for _, endCall := range []bool{false, true} {
 		ended, cancel := context.WithCancel(t.Context())
 		ctx, call := ended, t.Context()

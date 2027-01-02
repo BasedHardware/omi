@@ -207,48 +207,16 @@ func (w *Webhooks) Audio(ctx context.Context, uid string, item pushd.AudioItem) 
 		return err
 	}
 	defer unlock()
-	return w.sendAudioChunks(ctx, uid, target, item)
-}
-
-func (w *Webhooks) sendAudioChunks(ctx context.Context, uid, target string, item pushd.AudioItem) error {
 	chunk := max(item.SampleRate, 1) * 2
-	hadFailure := false
-	anySucceeded := false
+	var resp response
 	for start := 0; start < len(item.Data); start += chunk {
-		if start > 0 && !w.breakers.Allow(target) {
-			w.obs.Delivery(AudioBytes, BreakerOpen)
-			hadFailure = true
+		resp, err = w.post(ctx, delivery{hook: AudioBytes, uid: uid, target: target,
+			body: item.Data[start:min(start+chunk, len(item.Data))], contentType: "application/octet-stream"})
+		if err != nil || !success(resp.status) {
 			break
 		}
-		resp, err := w.post(ctx, delivery{hook: AudioBytes, uid: uid, target: target,
-			body: item.Data[start:min(start+chunk, len(item.Data))], contentType: "application/octet-stream"})
-		if ctx.Err() != nil {
-			w.breakers.Release(target)
-			w.obs.Delivery(AudioBytes, Cancelled)
-			return ctx.Err()
-		}
-		if err != nil {
-			return w.settle(ctx, AudioBytes, uid, target, resp, err)
-		}
-		if !success(resp.status) {
-			hadFailure = true
-			w.breakers.Failure(target)
-			w.obs.Delivery(AudioBytes, Rejected)
-			if w.recordFailure(ctx, uid, AudioBytes, resp.status, "HTTP "+strconv.Itoa(resp.status)) {
-				return w.disable(ctx, uid, AudioBytes)
-			}
-			continue
-		}
-		anySucceeded = true
 	}
-	if anySucceeded {
-		w.breakers.Success(target)
-	}
-	if !hadFailure {
-		w.recordSuccess(ctx, uid, AudioBytes)
-		w.obs.Delivery(AudioBytes, Delivered)
-	}
-	return nil
+	return w.settle(ctx, AudioBytes, uid, target, resp, err)
 }
 
 // target reads the webhook's toggle and stored setting from Redis. A non-empty outcome means

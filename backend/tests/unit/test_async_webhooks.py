@@ -718,11 +718,10 @@ async def test_live_webhooks_use_bounded_single_retry_and_skip_4xx(monkeypatch, 
 
 
 @pytest.mark.asyncio
-async def test_audio_webhook_retries_transient_chunk_and_continues_remaining_chunks(monkeypatch):
+async def test_audio_webhook_stops_at_first_failed_chunk(monkeypatch):
     client, sleep = AsyncMock(), AsyncMock()
-    # Chunk 1 fails both attempts (503, 503); chunk 2 recovers on its single bounded retry (503, 200).
+    # Chunk 1 fails both attempts (503, 503); chunk 2 must not be sent while holding the per-uid lock.
     client.post.side_effect = [
-        MagicMock(status_code=503),
         MagicMock(status_code=503),
         MagicMock(status_code=503),
         MagicMock(status_code=200),
@@ -739,7 +738,7 @@ async def test_audio_webhook_retries_transient_chunk_and_continues_remaining_chu
     payload = bytearray(b'\x11' * chunk_size + b'\x22' * 100)
     await send_audio_bytes_developer_webhook('owner', sample_rate, payload)
 
-    assert client.post.await_count == 4
-    assert [c.args[0] for c in sleep.await_args_list] == [0.25, 0.25]
+    assert client.post.await_count == 2
+    assert [c.args[0] for c in sleep.await_args_list] == [0.25]
     assert breaker.record_failure.call_count == 1
-    assert breaker.record_success.call_count == 1
+    assert breaker.record_success.call_count == 0

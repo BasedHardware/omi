@@ -164,7 +164,7 @@ def get_conversations(
     limit: int = Query(default=20, ge=1),
     offset: int = Query(default=0, ge=0),
     include_transcript: bool = Query(default=True),
-    uid: str = Depends(with_rate_limit(get_current_user_uid, "tools:search", fail_closed=True)),
+    uid: str = Depends(with_rate_limit(get_current_user_uid, "tools:search")),
 ):
     # Clamp server-side rather than rejecting with 422 so released desktop builds
     # that forward model-chosen limits/offsets remain compatible.
@@ -282,7 +282,7 @@ def get_memories(
         default='useful_now', description='Temporal memory view; history is an explicit dated recall request'
     ),
     as_of: Optional[datetime] = Query(default=None, description='Optional timezone-aware traversal anchor'),
-    uid: str = Depends(with_rate_limit(get_current_user_uid, "tools:search", fail_closed=True)),
+    uid: str = Depends(with_rate_limit(get_current_user_uid, "tools:search")),
 ):
     # Clamp server-side rather than rejecting with 422 so released desktop builds
     # that forward model-chosen limits/offsets remain compatible.
