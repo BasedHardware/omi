@@ -79,7 +79,7 @@ def query(uid: str) -> str:
     return f"metadata['uid']:'{escaped}'"
 
 
-def search_active(uid: str, *, all_pages: bool = False) -> list[Any]:
+def search_active(uid: str, *, all_pages: bool = False, statuses: tuple[str, ...] = LIVE_STATUSES) -> list[Any]:
     """Filter marketplace and terminal hits. Charge every page to the caller's read budget."""
     result = []
     params: dict[str, Any] = {'query': query(uid), 'limit': SEARCH_LIMIT}
@@ -87,9 +87,7 @@ def search_active(uid: str, *, all_pages: bool = False) -> list[Any]:
     while True:
         page = stripe_read(stripe.Subscription.search, 'subscriptions', 'search', **params)
         result.extend(
-            sub
-            for sub in page.data
-            if sub.get('status') in LIVE_STATUSES and not (sub.get('metadata') or {}).get('app_id')
+            sub for sub in page.data if sub.get('status') in statuses and not (sub.get('metadata') or {}).get('app_id')
         )
         if not all_pages or not getattr(page, 'has_more', False):
             return result
@@ -100,9 +98,11 @@ def search_active(uid: str, *, all_pages: bool = False) -> list[Any]:
         params['page'] = token
 
 
-def verified_candidates(uid: str, old_id: str | None = None) -> Iterator[Any]:
+def verified_candidates(
+    uid: str, old_id: str | None = None, statuses: tuple[str, ...] = LIVE_STATUSES
+) -> Iterator[Any]:
     """Search may return canceled or transferred subscriptions. Verify again by ID."""
-    for hit in search_active(uid, all_pages=True):
+    for hit in search_active(uid, all_pages=True, statuses=statuses):
         sid = hit.get('id')
         if not sid or sid == old_id or not hit.get('customer') or (hit.get('metadata') or {}).get('uid') != uid:
             continue
@@ -116,7 +116,7 @@ def verified_candidates(uid: str, old_id: str | None = None) -> Iterator[Any]:
         if (
             live.get('id') == sid
             and live.get('customer') == hit.get('customer')
-            and live.get('status') in LIVE_STATUSES
+            and live.get('status') in statuses
             and metadata.get('uid') == uid
             and not metadata.get('app_id')
         ):

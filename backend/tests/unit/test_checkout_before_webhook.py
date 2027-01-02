@@ -297,8 +297,14 @@ def test_contending_offers_or_customer_timeout_cannot_open_two_attempts(buyer, m
             raise stripe.APIConnectionError('customer timeout')
         return buyer.customer.return_value
 
+    terms = []
+
     def create(**kwargs):
-        if meet.wait(timeout=4) == 0 and different_offer:
+        terms.append(kwargs['subscription_data'].get('trial_period_days'))
+        if len(terms) <= 2:
+            meet.wait(timeout=4)
+        # The first request's terms own the key. Stripe refuses others on every attempt.
+        if terms[0] != kwargs['subscription_data'].get('trial_period_days'):
             raise stripe.IdempotencyError('different request parameters')
         return buyer.create.return_value
 

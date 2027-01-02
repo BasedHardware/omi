@@ -19,6 +19,11 @@ UNCERTAIN = Counter('omi_checkout_expiry_unconfirmed_total', 'Previous checkout 
 PAYMENTS = Counter(
     'omi_checkout_completion_total', 'Completed subscription checkout webhooks', ['lane', 'payment', 'receipt']
 )
+PLAN_CHECKS = Counter(
+    'omi_checkout_plan_check_total', 'Later searches for a second plan after a checkout-time failure', ['result']
+)
+for _result in ('clear', 'duplicate', 'unavailable'):
+    PLAN_CHECKS.labels(_result)
 _state: ContextVar[dict[str, str] | None] = ContextVar('checkout_observation', default=None)
 
 
