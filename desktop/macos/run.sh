@@ -1271,8 +1271,10 @@ else
 fi
 
 if [ "$FAST_BUNDLE" = "1" ]; then
+    # Every package is public. Without --disable-keychain, SwiftPM asks the login
+    # keychain for download credentials and hangs on a prompt no headless run can answer.
     step "Building Swift app (swift build -c debug)..."
-    xcrun swift build -c debug --package-path Desktop -Xswiftc -emit-const-values
+    xcrun swift build -c debug --disable-keychain --package-path Desktop -Xswiftc -emit-const-values
 
     step "Patching installed app executable..."
     PATCHED_BINARY="$(mktemp "$APP_PATH/Contents/MacOS/.omi-fast-executable.XXXXXX")"
@@ -1328,7 +1330,7 @@ if [ -f scripts/check_schema_docs.sh ]; then
 fi
 
 step "Building Swift app (swift build -c debug)..."
-xcrun swift build -c debug --package-path Desktop -Xswiftc -emit-const-values
+xcrun swift build -c debug --disable-keychain --package-path Desktop -Xswiftc -emit-const-values
 
 step "Creating app bundle..."
 substep "Removing prior bundle (if any)"
