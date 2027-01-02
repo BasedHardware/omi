@@ -944,7 +944,11 @@ async def test_worker_acknowledges_owner_contention_without_spending_retry_budge
 
 
 @pytest.mark.anyio
-async def test_worker_retries_processing_failure_before_final_attempt(monkeypatch):
+@pytest.mark.parametrize(
+    'cause, failure_code',
+    [(None, 'deterministic_processing_failed'), (TimeoutError(), 'transient_processing_failed')],
+)
+async def test_worker_retries_processing_failure_before_final_attempt(monkeypatch, cause, failure_code):
     monkeypatch.setattr(finalization_router, 'run_blocking', _inline_run_blocking)
     monkeypatch.setattr(finalization_router, 'try_acquire_job_run_lock', lambda key: 'lock-token')
     monkeypatch.setattr(finalization_router, 'release_job_run_lock', lambda key, token: None)
@@ -954,11 +958,9 @@ async def test_worker_retries_processing_failure_before_final_attempt(monkeypatc
     monkeypatch.setattr(
         jobs_db, 'get_finalization_job', lambda job_id: {'uid': 'uid-1', 'conversation_id': 'conversation-1'}
     )
-    monkeypatch.setattr(
-        finalization_router,
-        'finalize_persisted_conversation',
-        AsyncMock(side_effect=ConversationFinalizationError('processing_failed')),
-    )
+    error = ConversationFinalizationError('processing_failed')
+    error.__cause__ = cause
+    monkeypatch.setattr(finalization_router, 'finalize_persisted_conversation', AsyncMock(side_effect=error))
     retryable = MagicMock(return_value=True)
     monkeypatch.setattr(jobs_db, 'mark_finalization_retryable', retryable)
     monkeypatch.setattr(finalization_router, 'get_listen_finalization_tasks_max_attempts_for_worker', lambda: 3)
@@ -969,7 +971,7 @@ async def test_worker_retries_processing_failure_before_final_attempt(monkeypatc
 
     assert response.status_code == 500
     assert json.loads(response.body) == {'status': 'retry'}
-    retryable.assert_called_once_with('job-1', 1, 1, 'deterministic_processing_failed')
+    retryable.assert_called_once_with('job-1', 1, 1, failure_code)
 
 
 @pytest.mark.anyio
@@ -1957,7 +1959,9 @@ def _stub_real_finalizer_over_failing_webhook(monkeypatch, status_code):
     client.post = AsyncMock(return_value=response)
 
     monkeypatch.setattr(persisted_finalizer, 'run_blocking', inline_run_blocking)
+    monkeypatch.setattr(persisted_finalizer, 'refresh_primary_notes', MagicMock())
     monkeypatch.setattr(app_integrations, 'run_blocking', inline_run_blocking)
+    monkeypatch.setattr(app_integrations.redis_db, 'is_app_delivery_settled', MagicMock(return_value=False))
     monkeypatch.setattr(
         persisted_finalizer.conversations_db,
         'get_conversation',
@@ -2077,16 +2081,18 @@ async def test_a_webhook_answering_503_for_the_whole_budget_drops_on_the_deliver
         finalization_router, 'get_listen_finalization_tasks_max_attempts_for_worker', lambda: max_attempts
     )
 
-    statuses = []
+    responses = []
     with caplog.at_level(logging.INFO, logger=app_integrations.logger.name):
         for delivery in range(max_attempts):
             response = await finalization_router.run_listen_finalization_job(
                 _Request({'job_id': 'job-1', 'dispatch_generation': 2 + (delivery if generation_handoff else 0)}),
                 task_retry_count=0 if generation_handoff else delivery,
             )
-            statuses.append((response.status_code, json.loads(response.body)['status']))
+            responses.append((response.status_code, json.loads(response.body)))
 
-    assert statuses == [(500, 'retry')] * (max_attempts - 1) + [(200, 'done')]
+    retry = (409, {'status': 'retry', 'reason': 'dependency_warming'})
+    assert responses == [retry] * (max_attempts - 1) + [(200, {'status': 'done'})]
+    assert state['attempt_count'] == max_attempts - 1
     dead_letter.assert_not_called()
     job_completed.assert_called_once()
     fanout_completed.assert_called_once()
