@@ -1661,6 +1661,18 @@ def _stub_wipe_steps_after_billing(monkeypatch):
     monkeypatch.setattr(account_deletion.time, 'sleep', lambda *_: None)
 
 
+def test_background_wipe_defers_t0_until_session_cleanup_is_verified(monkeypatch):
+    _stub_wipe_steps_after_billing(monkeypatch)
+    monkeypatch.setattr(account_deletion.users_db, 'get_existing_user_subscription', MagicMock(return_value=None))
+    account_deletion.users_db.mark_user_deletion_wipe_completed.return_value = False
+    t0 = MagicMock()
+    monkeypatch.setattr(account_deletion.account_deletion_recheck, 'run_t0_check', t0)
+
+    assert account_deletion.background_wipe_user_data('uid1') is False
+    account_deletion.users_db.mark_user_deletion_wipe_completed.assert_called_once_with('uid1')
+    t0.assert_not_called()
+
+
 def test_background_wipe_finishes_the_rest_and_reports_chat_files_left_at_the_provider(monkeypatch):
     _stub_wipe_steps_after_billing(monkeypatch)
     monkeypatch.setattr(account_deletion.users_db, 'get_existing_user_subscription', MagicMock(return_value=None))

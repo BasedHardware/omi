@@ -168,6 +168,24 @@ def _send(target: tuple[str, str], body: dict, *, read_timeout: float = 2) -> No
                 raise NoticeRejected(response.status_code)
 
 
+def account_session_erased(uid: str) -> bool | None:
+    """Return None when the worker or its verification route is unavailable during rollout."""
+    target = _target()
+    if target is None:
+        return None
+    url, audience = target
+    try:
+        _send((url + '/account-erased', audience), {'uid': uid})
+    except NoticeRejected as exc:
+        if exc.status_code == 409:
+            return False
+        if exc.status_code == 404:
+            logger.warning('Workerd account-erased route unavailable (404), skipping session verification')
+            return None
+        raise
+    return True
+
+
 def fence_record_retention(uid: str, conversation_id: str, operation_at: str, version: str, *, action: str) -> None:
     """The operator must receive a positive ack from the existing privacy authority."""
     target = _target()

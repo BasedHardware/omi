@@ -80,6 +80,7 @@ from database.firestore_cache import CachePolicy, get_or_fetch, invalidate
 from database.firestore_retry import FIRESTORE_NO_RETRY
 from database.batch_privacy_masked_writes import masked_writes_enabled
 from database.batch_go_privacy import (
+    account_session_erased,
     legacy_projection_enabled,
     push_owner_privacy,
 )
@@ -680,13 +681,12 @@ def mark_user_deletion_wipe_started(uid: str, wipe_job_id: str) -> bool:
 @cache_writer('deletion_marker_cache')
 def mark_user_deletion_wipe_completed(uid: str) -> bool:
     """Complete the wipe only if no provider cleanup remains outstanding."""
-    from services.users.go_queue_erase import remaining_go_session_rows
-
     client = account_deletion_firestore_client()
+    pending = False
     try:
         if legacy_projection_enabled():
             push_owner_privacy(client, uid, require_deleting_ack=True)
-        pending = remaining_go_session_rows(uid) != 0
+            pending = account_session_erased(uid) is False
     except Exception as error:
         logger.warning('Go session wipe verification failed (%s)', type(error).__name__)
         pending = True

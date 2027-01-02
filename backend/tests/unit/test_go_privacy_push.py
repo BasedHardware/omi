@@ -362,10 +362,10 @@ def test_prod_privacy_uses_the_durable_custody_marker_with_the_writer_off(destin
     assert send.call_args.args[1] == {'uid': 'prior-owner', 'conversation_id': 'go-conversation'}
 
 
-@pytest.mark.parametrize('failure', ['disabled', 'audience', 'send', 'revision', 'not_deleting', 'rows', 'query', None])
+@pytest.mark.parametrize(
+    'failure', ['disabled', 'audience', 'send', 'revision', 'not_deleting', 409, 404, 503, 403, 'timeout', None]
+)
 def test_wipe_completion_requires_deletion_ack_and_empty_sessions(destination, monkeypatch, failure):
-    from services.users import go_queue_erase
-
     client = MagicMock()
     row = {'go_deleting': failure != 'not_deleting'}
     if failure != 'revision':
@@ -375,23 +375,28 @@ def test_wipe_completion_requires_deletion_ack_and_empty_sessions(destination, m
         monkeypatch.setenv('BATCH_GO_PRIVACY_PUSH_ENABLED', 'false')
     if failure == 'audience':
         monkeypatch.delenv('GO_BATCH_WORKERD_AUDIENCE')
-    send = MagicMock(side_effect=TimeoutError if failure == 'send' else None)
-    count = MagicMock(return_value=int(failure == 'rows'), side_effect=TimeoutError if failure == 'query' else None)
+    probe_error = batch_go_privacy.NoticeRejected(failure) if isinstance(failure, int) else None
+    if failure == 'timeout':
+        probe_error = TimeoutError()
+    send = MagicMock(side_effect=[TimeoutError if failure == 'send' else None, probe_error])
     complete, failed = MagicMock(return_value=True), MagicMock()
     monkeypatch.setattr(batch_go_privacy, '_send', send)
-    monkeypatch.setattr(go_queue_erase, 'remaining_go_session_rows', count)
     monkeypatch.setattr(users, 'account_deletion_firestore_client', lambda: client)
     monkeypatch.setattr(users, 'account_deletion_document', MagicMock())
     monkeypatch.setattr(users, '_mark_user_deletion_wipe_completed_txn', complete)
     monkeypatch.setattr(users, 'mark_user_deletion_wipe_failed', failed)
 
-    assert users.mark_user_deletion_wipe_completed('fixture') is (failure is None)
-    if failure:
+    accepted = failure in (None, 404)
+    assert users.mark_user_deletion_wipe_completed('fixture') is accepted
+    if failure in (None, 404, 409, 503, 403, 'timeout'):
+        assert send.call_args_list[0].args[1]['deleting'] is True
+        send.assert_called_with(
+            ('https://fixture.invalid/internal/batch/privacy/account-erased', 'fixture-audience'), {'uid': 'fixture'}
+        )
+    if not accepted:
         complete.assert_not_called()
         failed.assert_called_once_with('fixture')
     else:
-        assert send.call_args.args[1]['deleting'] is True
-        count.assert_called_once_with('fixture')
         complete.assert_called_once()
         failed.assert_not_called()
 
@@ -402,3 +407,17 @@ def test_unconfigured_worker_needs_no_deletion_ack(monkeypatch):
     client = MagicMock()
     batch_go_privacy.push_owner_privacy(client, 'fixture', require_deleting_ack=True)
     client.collection.assert_not_called()
+    assert batch_go_privacy.account_session_erased('fixture') is None
+
+
+@pytest.mark.parametrize(('status', 'expected'), [(204, True), (409, False), (404, None)])
+def test_account_session_erased(destination, monkeypatch, caplog, status, expected):
+    monkeypatch.setattr(id_token, 'fetch_id_token', lambda *_: 'token')
+    response = requests.Response()
+    response.status_code = status
+    response.raw = io.BytesIO()
+    monkeypatch.setattr(requests.Session, 'post', lambda *_a, **_kw: response)
+    assert batch_go_privacy.account_session_erased('fixture') is expected
+    assert ('account-erased route unavailable' in caplog.text) is (status == 404)
+    monkeypatch.setenv('BATCH_GO_PRIVACY_PUSH_ENABLED', 'false')
+    assert batch_go_privacy.account_session_erased('fixture') is None

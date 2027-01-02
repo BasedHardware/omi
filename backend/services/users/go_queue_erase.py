@@ -231,7 +231,7 @@ async def _recover_erase(dsn: str, schema: str, uid: str, expires: datetime, exp
         raise EraseUnavailable('Go queue erase recovery unavailable') from None
 
 
-def _recovery_target() -> tuple[str, str, str] | None:
+def _erase_at_postgres(uid: str, expires: datetime) -> str | None:
     dsn = os.getenv('GO_QUEUE_ERASE_RECOVERY_DATABASE_URL', '')
     expected_queue_id = os.getenv('GO_QUEUE_ERASE_RECOVERY_QUEUE_ID', '')
     if not dsn or not expected_queue_id:
@@ -254,48 +254,7 @@ def _recovery_target() -> tuple[str, str, str] | None:
         ip_address(hostaddr)
     except (ProgrammingError, ValueError):
         raise EraseRejected('Go queue erase recovery requires a TLS host and numeric hostaddr') from None
-    return dsn, schema, expected_queue_id
-
-
-def _erase_at_postgres(uid: str, expires: datetime) -> str | None:
-    target = _recovery_target()
-    if target is None:
-        return None
-    dsn, schema, expected_queue_id = target
     return asyncio.run(_recover_erase(dsn, schema, uid, expires, expected_queue_id))
-
-
-def remaining_go_session_rows(uid: str) -> int:
-    """Count residual data and unfinished purges on the same pinned writer as erase recovery."""
-    if not os.getenv('GO_QUEUE_ERASE_RECOVERY_DATABASE_URL'):
-        return 0
-    target = _recovery_target()
-    if target is None:
-        raise EraseRejected('Go session verification requires a queue fingerprint')
-    dsn, schema, expected_queue_id = target
-    import psycopg
-    from psycopg import sql
-
-    with psycopg.connect(
-        dsn,
-        sslmode='verify-full',
-        connect_timeout=3,
-        options=(
-            '-c search_path=pg_catalog -c statement_timeout=5000 -c lock_timeout=4000 '
-            '-c default_transaction_read_only=on'
-        ),
-    ) as connection:
-        if connection.execute(RECOVERY_QUEUE_ID_SQL, (schema,)).fetchone() != (expected_queue_id,):
-            raise EraseRejected('Go session verification target does not match the intended queue')
-        query = sql.SQL(
-            'SELECT (SELECT count(*) FROM {schema}.session_chunks WHERE uid = %s) + '
-            '(SELECT count(*) FROM {schema}.sessions WHERE uid = %s) + '
-            '(SELECT count(*) FROM {schema}.session_privacy_purges WHERE uid = %s AND finished_at IS NULL)'
-        ).format(schema=sql.Identifier(schema))
-        counts = connection.execute(query, (uid, uid, uid)).fetchone()
-        if counts is None:
-            raise EraseUnavailable('Go session verification returned no count')
-        return counts[0]
 
 
 def require_committed_erase(

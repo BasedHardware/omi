@@ -20,6 +20,11 @@ type privacyWire struct {
 	PurgeStaging bool      `json:"purge_staging"`
 }
 
+type privacyAccountWire struct {
+	batchWireVersion
+	UID string `json:"uid"`
+}
+
 type privacyConversationWire struct {
 	batchWireVersion
 	UID            string `json:"uid"`
@@ -70,6 +75,22 @@ func registerSessionPrivacy(mux intakeRoutes, auth batchComputeEndpoint, store s
 		case err != nil:
 			batchComputeError(w, http.StatusServiceUnavailable)
 		case !closed:
+			batchComputeError(w, http.StatusConflict)
+		default:
+			w.Header().Set("Cache-Control", "no-store")
+			w.WriteHeader(http.StatusNoContent)
+		}
+	})))
+	mux.HandleFunc("POST "+sessionPrivacyPath+"/account-erased", auth.authenticate(batchRequest(func(w http.ResponseWriter, r *http.Request, body *privacyAccountWire) {
+		if !sessionprivacy.ValidID(body.UID) {
+			batchComputeError(w, http.StatusBadRequest)
+			return
+		}
+		erased, err := store.AccountErased(r.Context(), body.UID)
+		switch {
+		case err != nil:
+			batchComputeError(w, http.StatusServiceUnavailable)
+		case !erased:
 			batchComputeError(w, http.StatusConflict)
 		default:
 			w.Header().Set("Cache-Control", "no-store")

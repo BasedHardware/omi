@@ -14,7 +14,7 @@ import redis
 
 from database import account_deletion_recheck as recheck_db
 from database import account_deletion_transitions as transitions
-from database import redis_db
+from database import batch_go_privacy, redis_db
 from database.pinecone_partition_state import PartitionKey
 from services.users import account_deletion_recheck as recheck
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
@@ -36,6 +36,7 @@ CLEAN = {
     'vector_nonempty_namespaces': [],
     'search_nonempty_indexes': [],
     'redis_keys': [],
+    'go_session_residual': False,
     'probe_errors': [],
 }
 
@@ -1017,17 +1018,26 @@ def test_a_wipe_is_handed_back_once_so_a_stuck_leftover_stays_residual(monkeypat
     assert len(writes) == 1
 
 
-@pytest.mark.parametrize('rows', [0, 4, None])
-def test_session_recheck_distinguishes_residual_and_unreadable(stores, monkeypatch, rows):
-    def count(uid):
-        assert uid == UID
-        if rows is None:
+@pytest.mark.parametrize(
+    ('status', 'errors'),
+    [(204, []), (409, []), (404, []), (503, ['go_session:NoticeRejected']), (None, ['go_session:TimeoutError'])],
+)
+def test_session_recheck_distinguishes_residual_and_unreadable(stores, monkeypatch, status, errors):
+    def send(target, body):
+        assert body == {'uid': UID}
+        if status is None:
             raise TimeoutError
-        return rows
+        if status != 204:
+            raise batch_go_privacy.NoticeRejected(status)
 
-    monkeypatch.setattr(recheck, 'remaining_go_session_rows', count)
+    monkeypatch.setattr(recheck, 'legacy_projection_enabled', lambda: True)
+    monkeypatch.setattr(batch_go_privacy, '_target', lambda: ('https://fixture.invalid', 'audience'))
+    monkeypatch.setattr(batch_go_privacy, '_send', send)
     result = recheck.verify_account_deletion(UID, firestore_client=_UserTree())
-    assert result['go_session_rows'] == rows
-    assert result['clean'] is (rows == 0)
-    assert result['residual'] is bool(rows)
-    assert result['probe_errors'] == (['go_session_rows:TimeoutError'] if rows is None else [])
+    assert result['go_session_residual'] is (status == 409)
+    assert result['clean'] is (status in (204, 404))
+    assert result['residual'] is (status == 409)
+    assert result['probe_errors'] == errors
+    db = StrictFirestore({('account_deletions', UID): {'wipe_status': 'completed'}})
+    assert recheck_db.record_t0_recheck(UID, result, firestore_client=db, now=NOW)
+    assert db.rows[('account_deletions', UID)]['post_delete_t0_check'] == result
