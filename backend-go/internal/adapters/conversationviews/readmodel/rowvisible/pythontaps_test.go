@@ -72,8 +72,6 @@ func checkVisibleTap(t *testing.T, tap readmodeltest.Tap) {
 	case "utils.sync.bridge_pending:hidden_from_default_detail":
 		row := fieldsOf(in["row"])
 		got = bridgeHidden(row, now) || completedRuleDiscard(row)
-	case "utils.conversations.transcribing_hold:applies":
-		got, err = transcribingHold(fieldsOf(in["row"]), opt("stored"))
 	default:
 		t.Fatalf("unhandled oracle %s", tap.Oracle)
 	}

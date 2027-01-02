@@ -126,15 +126,6 @@ func renderLifecycle(body map[string]any, row Detail) {
 	if row.SummaryRetryable != nil {
 		body["summary_retryable"] = *row.SummaryRetryable
 	}
-	if row.Admission != "" {
-		body["transcription_admission"] = string(row.Admission)
-	}
-	if row.Overdue {
-		body["transcription_wait"] = "overdue"
-	}
-	if row.Transcribing || row.Overdue || row.Admission != "" {
-		body["summary_retryable"] = false
-	}
 }
 
 func wireTimePtr(stamp *time.Time) any {

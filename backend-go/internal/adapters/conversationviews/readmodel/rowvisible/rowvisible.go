@@ -4,18 +4,18 @@
 //
 // Oracle (BasedHardware/omi backend, origin/main): database/conversations.py
 // is_visible_conversation and _Scout.hidden; utils/conversations/fragment_visibility.py;
-// utils/sync/bridge_pending.py; utils/conversations/transcribing_hold.py applies(stored=True);
+// utils/sync/bridge_pending.py; utils/conversations/home_titles.py hidden_legacy_recording;
 // routers/conversations.py _assert_detail_visible.
 //
-// Python reads four default-on kill switches here: HOME_HIDE_BELOW_FLOOR_ROWS,
-// HOME_TRANSCRIPTION_PRESENTATION_GATE, HOME_TRANSCRIPTION_SEAL_WAIT_ENABLED and
-// HOME_TRANSCRIPTION_QUEUE_HOLD_ENABLED. backend/deploy/runtime_env.yaml sets none of them off,
-// so this port holds all four on. A switch turned off in Python makes the two disagree.
+// Python reads one default-on kill switch here, HOME_HIDE_BELOW_FLOOR_ROWS.
+// backend/deploy/runtime_env.yaml does not set it off, so this port holds it on. Turned off in
+// Python, the two disagree.
 package rowvisible
 
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel"
@@ -52,21 +52,14 @@ func Visible(fields map[string]any, o readmodel.Visibility) (bool, error) {
 	if truthy(fields["dream_duplicate_of"]) || bridgeHidden(fields, now) {
 		return false, nil
 	}
-	hidden, err := settlingHidden(fields, now, o)
+	if o.Presentation && hiddenLegacyRecording(fields) {
+		return false, nil
+	}
+	hidden, err := settlingFragment(fields, now, o.ShowHeld)
 	if err != nil || hidden {
 		return false, err
 	}
 	return !truthy(fields["discarded"]) && !completedRuleDiscard(fields), nil
-}
-
-// settlingHidden is `is_settling_fragment(...) and not (presentation and transcribing_hold.applies(...))`.
-func settlingHidden(fields map[string]any, now float64, o readmodel.Visibility) (bool, error) {
-	settling, err := settlingFragment(fields, now, o.ShowHeld)
-	if err != nil || !settling || !o.Presentation {
-		return settling, err
-	}
-	held, err := transcribingHold(fields, true)
-	return !held, err
 }
 
 // ScoutHidden is _Scout.hidden: the stored-flag clauses a lean refill reads before a full row.
@@ -235,38 +228,26 @@ func settlingFragment(d map[string]any, now float64, showHeld bool) (bool, error
 	return serverMinimum || batchShort, nil
 }
 
-// --- transcribing_hold.applies(stored=...) ---
+// --- home_titles.hidden_legacy_recording ---
 
-// transcribingHold is applies(row, stored=stored). The read path calls it with stored=True,
-// where only a non-empty list counts as a transcript; stored=False counts any truthy value.
-func transcribingHold(row map[string]any, stored bool) (bool, error) {
-	segments, isList := row["transcript_segments"].([]any)
-	hasTranscript := isList && len(segments) > 0
-	if !stored {
-		hasTranscript = truthy(row["transcript_segments"])
+// hiddenLegacyRecording reports a completed batch recording from before Go checkpoints
+// that has no title, notes, projection or words. Nothing will ever fill it in.
+func hiddenLegacyRecording(row map[string]any) bool {
+	owner := row["record_lane_owner"]
+	if truthy(row["go_recording_state"]) || row["status"] != "completed" ||
+		(owner != any("batch_live_v1") && owner != any("batch_sync_v1")) ||
+		strNonBlank(row["user_title"]) || truthy(row["record_projection_revision"]) {
+		return false
 	}
-	// home_transcription_presentation_gate_enabled(): held on.
-	if row["status"] != "completed" {
-		return false, nil
+	if structured, ok := row["structured"].(map[string]any); ok &&
+		(strNonBlank(structured["title"]) || strNonBlank(structured["overview"])) {
+		return false
 	}
-	owner, err := batchRecordOwner(row["record_lane_owner"])
-	if err != nil || !owner || truthy(row["record_projection_revision"]) || hasTranscript {
-		return false, err
-	}
-	_, home := row["home_transcription_deadline_at"].(time.Time)
-	// seal_wait_enabled() and home_transcription_queue_hold_enabled(): held on.
-	_, episode := row["episode_transcription_deadline_at"].(time.Time)
-	if !home && !episode {
-		return false, nil
-	}
-	if strNonBlank(row["user_title"]) {
-		return false, nil
-	}
-	structured := row["structured"]
-	if !truthy(structured) {
-		structured = map[string]any{}
-	}
-	return untitledPending(structured), nil
+	segments, _ := row["transcript_segments"].([]any)
+	return !slices.ContainsFunc(segments, func(item any) bool {
+		segment, ok := item.(map[string]any)
+		return ok && strNonBlank(segment["text"])
+	})
 }
 
 // --- Python value semantics ---

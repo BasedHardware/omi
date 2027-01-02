@@ -105,7 +105,7 @@ func (a *page) hydrate(s *Store, p *projection, keys map[string]bool) error {
 		"pre_pairing_quarantined", "home_hidden_reason", "relevance_decision", "sync_relevance_user_kept",
 		"has_photos", "starred", "folder_user_set", "created_at", "started_at", "finished_at",
 		"record_lane_owner", "record_projection_revision", "record_upload_failed", "is_locked", "user_title",
-		"structured.title", "structured.overview", "home_transcription_deadline_at", "episode_transcription_deadline_at",
+		"structured.title", "structured.overview", "go_recording_state",
 	})
 	if err != nil {
 		return err

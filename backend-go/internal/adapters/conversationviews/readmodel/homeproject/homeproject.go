@@ -137,7 +137,7 @@ func CardHold(row readmodel.Row, now time.Time, cfg readmodel.HomeConfig) error 
 // DetailHold is the detail route's placeholder title and historical projection. It returns
 // a *RaiseError where Python raises.
 func DetailHold(
-	r readmodel.Row, a *readmodel.Admission, now time.Time, cfg readmodel.HomeConfig,
+	r readmodel.Row, now time.Time, cfg readmodel.HomeConfig,
 ) (readmodel.Row, error) {
 	p := newProjector(cfg, now)
 	row := cloneMap(r)

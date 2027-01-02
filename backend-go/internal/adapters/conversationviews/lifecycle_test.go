@@ -108,13 +108,10 @@ func TestLifecycleOwnerViews(t *testing.T) {
 				if !ok || r["capture_coverage"] != "incomplete" || (r["client_processing"] != nil) != (r["id"] == "local") || note["title"] != "" {
 					t.Errorf("display %v", r)
 				}
-			case "active":
-				if r["status"] != "processing" {
-					t.Errorf("active %v", r)
-				}
-			case "overdue":
-				if r["transcription_wait"] != "overdue" || r["summary_retryable"] != false {
-					t.Errorf("overdue %v", r)
+			case "active", "overdue":
+				// The retired transcription clock no longer changes the card.
+				if r["status"] != "completed" || r["transcription_wait"] != nil || r["summary_retryable"] != nil {
+					t.Errorf("clock still shown %v", r)
 				}
 			}
 		}

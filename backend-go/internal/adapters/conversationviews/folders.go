@@ -72,7 +72,6 @@ func pageScan(scan docstore.GroupScan) docstore.GroupScan {
 type pageOptions struct {
 	cards             *disclosure.Cards
 	budget            *viewBudget
-	pending           map[string]string
 	now               time.Time
 	archive, hideHome bool
 	folder            *folderPage
@@ -93,16 +92,11 @@ func (s *Store) readPage(ctx context.Context, call apix.Call, scan docstore.Grou
 	var result conversations.Page
 	err := s.docs.ReadTenant(ctx, call, func(tx docstore.TenantReadTx) error {
 		result = conversations.Page{Rows: make([]Detail, 0, scan.Limit)}
-		opts.pending = make(map[string]string)
 		opts.cards = disclosure.OwnerPage(speechReader{tx, budget, pageMarkers{}}, owner).WithClaimedSources()
 		if opts.folder != nil {
 			opts.folder.reset(s, tx, owner, budget)
 		}
-		if err := s.fillPage(ctx, tx, owner, scan, opts, &result); err != nil {
-			return err
-		}
-		s.admissions(tx, result.Rows, opts.pending, opts.now)
-		return nil
+		return s.fillPage(ctx, tx, owner, scan, opts, &result)
 	})
 	if err != nil {
 		return conversations.Page{}, err
@@ -295,11 +289,9 @@ func (s *Store) listCandidate(tx docstore.TenantReadTx, owner string, candidate 
 	if enhanced {
 		row.Transcript, row.Compressed, row.Protection = s.openEnhanced(owner, row), false, ""
 	}
-	wait := row.wait
-	row.wait = captureWait{}
 	detail, err := s.decodeListRow(owner, row, candidate.UpdateTime, opts.archive)
 	if err == nil {
-		row.ownerFields(&detail, wait)
+		row.ownerFields(&detail)
 	}
 	if enhanced {
 		detail.Protection = "enhanced"
@@ -311,8 +303,8 @@ func (s *Store) listCandidate(tx docstore.TenantReadTx, owner string, candidate 
 	if err == nil {
 		detail.Stored, err = storedWire(fields)
 	}
-	if err == nil && wait.present(&detail, row, opts.now) {
-		opts.pending[id] = row.UserTitle
+	if err == nil {
+		applyHoldTitle(&detail, row)
 	}
 	return detail, err
 }
@@ -369,7 +361,7 @@ func storedProjection(fields map[string]any) (storedDetail, error) {
 		assignments: fields["manual_speaker_assignments"], assignmentsCompressed: fields["manual_speaker_assignments_compressed"],
 		Transcript: fields["transcript_segments"], Compressed: flag("transcript_segments_compressed"),
 		BridgePending: object("sync_bridge_pending"), RelevanceDecision: object("relevance_decision"),
-		wait:     readWait(fields),
+		failed:   captureFailed(fields),
 		UserKept: flag("sync_relevance_user_kept"), FolderUserSet: flag("folder_user_set"),
 		retryable: projectedField[bool](fields, "summary_retryable", &valid),
 		coverage:  publicCoverage(fields), client: fields["client_processing"],

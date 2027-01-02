@@ -205,15 +205,11 @@ type PageResult struct {
 	Truncated   bool         // X-Omi-List-Truncated
 }
 
-// Admission is a transcribing-hold admission state.
-type Admission string // "allowance_held" | "processing"
-
 // ListRowInputs are the inputs to one served list row's projection.
 type ListRowInputs struct {
-	ShowHeld  bool
-	Admission *Admission
-	Now       time.Time
-	Config    HomeConfig // env read once per process by the integration
+	ShowHeld bool
+	Now      time.Time
+	Config   HomeConfig // env read once per process by the integration
 }
 
 // HomeConfig is the Home projection's environment, read once per process.
