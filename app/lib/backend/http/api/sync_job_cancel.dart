@@ -54,14 +54,11 @@ SyncJobCancelResult decodeSyncJobCancel(String body) {
   };
 }
 
-/// Every [ApiResult] maps to one phone action. Only an explicit server answer settles a tombstone;
-/// an unreadable success, an outage or a 409 `sync_job_processing` keeps it for a later pass.
+/// Only a decoded success can report `not_found`. A 403 or 404 can come from
+/// outside the cancel route, so the tombstone must survive either response.
 SyncJobCancelResult syncJobCancelResultFrom(ApiResult<SyncJobCancelResult> result) => switch (result) {
       ApiSuccess(:final data) => data,
       ApiFailure(:final problem) => switch (problem.kind) {
-          ApiProblemKind.notFound ||
-          ApiProblemKind.forbidden =>
-            const SyncJobCancelResult(SyncJobCancelOutcome.notFound),
           ApiProblemKind.rejected when problem.statusCode == 409 && problem.detail == 'sync_job_not_cancellable' =>
             const SyncJobCancelResult(SyncJobCancelOutcome.notCancellable),
           ApiProblemKind.server when problem.statusCode == 503 && problem.detail == 'sync_job_cancel_disabled' =>
@@ -69,6 +66,8 @@ SyncJobCancelResult syncJobCancelResultFrom(ApiResult<SyncJobCancelResult> resul
           ApiProblemKind.transport ||
           ApiProblemKind.authTerminal ||
           ApiProblemKind.authTransient ||
+          ApiProblemKind.notFound ||
+          ApiProblemKind.forbidden ||
           ApiProblemKind.paymentRequired ||
           ApiProblemKind.unprocessable ||
           ApiProblemKind.rateLimited ||
