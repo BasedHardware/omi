@@ -331,7 +331,7 @@ func (s Store) renewToken(tx *docstore.Tx, ref docstore.Ref, uid, cid, token str
 		}
 	}
 	updateSessions(fields, patch, sessions)
-	return closed || partial || elapsed || !exists, updateRecording(tx, ref, uid, cid, patch)
+	return closed || partial || elapsed || !exists, s.persistBegin(tx, ref, uid, cid, fields, patch)
 }
 
 // Clear releases this producer after a successful drain. A missing exact

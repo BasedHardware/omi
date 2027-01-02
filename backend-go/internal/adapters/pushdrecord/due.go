@@ -314,6 +314,9 @@ func (s Store) duePatch(tx *docstore.Tx, uid, cid string, f row, result string, 
 		updateSessions(f, patch, row{})
 		if !truthy(f[closedField]) {
 			patch["record_sealed_at"] = epoch(now)
+			if f["record_admitted_at"] == nil && result == "sealed" {
+				patch["record_admitted_at"] = epoch(now)
+			}
 		}
 		switch result {
 		case "sealed":

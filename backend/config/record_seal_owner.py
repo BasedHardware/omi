@@ -59,6 +59,11 @@ def sealable(row: Mapping) -> bool:
     )
 
 
+def go_owns(row: Mapping | None) -> bool:
+    """Go's turn starts with the first registered upload. Before that it has nothing to seal from."""
+    return bool(row) and row.get(FIELD) == 'go' and bool(row.get('record_upload_revision'))
+
+
 def go_unsealed(row: Mapping | None) -> bool:
     """Go still owes this recording a seal."""
-    return bool(row) and row.get(FIELD) == 'go' and row.get('record_audio_closed') is not True
+    return go_owns(row) and row.get('record_audio_closed') is not True

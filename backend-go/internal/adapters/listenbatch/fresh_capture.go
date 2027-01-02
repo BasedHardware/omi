@@ -65,10 +65,6 @@ func (p *Producer) emptyCapture(user row, now time.Time) (row, error) {
 		capture["recording"], capture["terminal_no_derived_effects"] = true, true
 		capture["v3_pending"], capture["v3_pending_since"], capture["v3_speech_landed_at"] = true, now, now
 	}
-	// Every field above already meets config.record_seal_owner.sealable.
-	if i.svc.Fresh.goSeals(b.Owner) {
-		capture["record_seal_engine"] = "go"
-	}
 	stampFirstWeek(capture, user, now, i.svc.Fresh.FirstWeek)
 	return capture, nil
 }

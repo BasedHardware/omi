@@ -11,7 +11,7 @@ from __future__ import annotations
 from utils.conversations.index_delete_reason import delete_for
 from utils.observability.sync_phases import sync_phase
 from config.batch_pipeline import live_record_enabled_for, record_capture_eligible
-from config import listen_reconnect, record_partial, record_seal_owner, server_batch
+from config import listen_reconnect, record_partial, server_batch
 from config.refactor_modes import default_on
 from config.home import home_transcription_deadline_seconds
 from config.policy import resolve_batch_policy
@@ -32,7 +32,7 @@ from utils.conversations import merge_conversations_job
 
 from database import conversations as conversations_db
 from database import no_speech_terminal as no_speech_terminal_db
-from database import pipeline_ledger, recording_facts, sync_cap_recovery
+from database import pipeline_ledger, record_seal_account, recording_facts, sync_cap_recovery
 from database._client import get_firestore_client
 from utils.conversations.no_speech_restore import restore_no_speech_capture as restore_no_speech_capture
 from database import oversized_conversation_terminal as oversized_terminal_db
@@ -157,8 +157,7 @@ def _reserve_batch_live_capture(
         and ramp_admission_policy(uid, policy).live_record_enabled
     ):
         conversation_data['record_lane_owner'] = 'batch_live_v1'
-    if record_seal_owner.sealable(conversation_data) and record_seal_owner.selected(uid):
-        conversation_data[record_seal_owner.FIELD] = 'go'
+    record_seal_account.choose(uid, conversation_data)
 
 
 def create_in_progress_conversation(

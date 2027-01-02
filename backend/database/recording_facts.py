@@ -39,9 +39,9 @@ def emit_for_owner(transaction, user, cid: str, state: str, *, origin_id: str = 
     )
 
 
-def opened(transaction, conversation_ref, row: Optional[Mapping[str, Any]]) -> None:
-    """Queue the seal Go owes. Workerd claims only Go facts, whichever pusher holds the audio."""
-    if go_unsealed(row):
+def reopened(transaction, conversation_ref, row: Mapping[str, Any], patch: Mapping[str, Any]) -> None:
+    """Queue the seal Go owes for new audio. Workerd claims only Go facts, whichever producer holds it."""
+    if patch.get('record_audio_closed') is False and go_unsealed({**row, **patch}):
         emit(transaction, conversation_ref, 'open', engine='go')
 
 

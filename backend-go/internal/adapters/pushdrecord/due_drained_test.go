@@ -35,7 +35,7 @@ func TestDueDrainedBatchRecording(t *testing.T) {
 	}
 	seal(t, s, ProducerPending)
 	check("sealed")
-	if f := read(t, b, conversation); f[closedField] != true || f["status"] != "completed" {
+	if f := read(t, b, conversation); f[closedField] != true || f["status"] != "completed" || f["record_admitted_at"] == nil {
 		t.Fatalf("not sealed: %v", f)
 	}
 }

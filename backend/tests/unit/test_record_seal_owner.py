@@ -8,7 +8,8 @@ import pytest
 
 from config import record_seal_owner as owner
 from database import conversations as conversations_db
-from database import record_audio, recording_facts
+from database import record_audio, record_seal_account, recording_facts
+from database.batch_pipeline_privacy import privacy_owner_key
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
 from tests.unit.test_conversation_revision_contract import _ConversationRef, _existing_write, _Firestore, _Snapshot
 from utils.batch_pipeline.record_seal_repair import seal_refusal
@@ -58,6 +59,7 @@ def create(monkeypatch):
     monkeypatch.setenv('BATCH_PIPELINE_ENABLED', 'true')
     monkeypatch.setenv('BATCH_PIPELINE_PERCENT', '100')
     monkeypatch.setenv('BATCH_PIPELINE_LIVE_ADMISSION_ENABLED', 'true')
+    monkeypatch.setattr(record_seal_account, 'blocked', lambda uid, firestore_client=None: False)
     stored = []
     monkeypatch.setattr(
         conversations_db,
@@ -168,19 +170,61 @@ def test_a_later_write_never_changes_the_sealer(monkeypatch, stored):
     assert owner.FIELD not in _existing_write(ref)
 
 
+PROFILE, BUILDER = ('users', 'owner'), ('users', 'owner', 'conversation_v3_leases', 'builder')
+HOLD, PRIVACY = ('legal_holds', 'owner'), ('batch_pipeline_privacy', privacy_owner_key('owner'))
+
+
 @pytest.mark.parametrize(
-    'writer', ['upsert_conversation_with_lifecycle', 'create_conversation_if_absent_with_lifecycle']
+    'rows,marked',
+    [
+        ({}, True),
+        ({HOLD: {'active': False}, PRIVACY: {'generation': 3}, BUILDER: {'paused': False}}, True),
+        ({PROFILE: None}, False),
+        ({PROFILE: {'private_cloud_sync_enabled': False}}, False),
+        ({PROFILE: {'data_protection_level': 'private'}}, False),
+        ({PROFILE: {'migration_status': 'running'}}, False),
+        ({HOLD: {'active': True}}, False),
+        ({HOLD: {}}, False),
+        ({PRIVACY: {'blocked': True}}, False),
+        ({PRIVACY: {'purging': True}}, False),
+        *(({BUILDER: {key: True}}, False) for key in record_seal_account._BUILDER_STOPS),
+    ],
+    ids=str,
 )
-@pytest.mark.parametrize('marked', [True, False])
-def test_creation_queues_the_seal_go_owes(monkeypatch, writer, marked):
-    ref = _ConversationRef(_Snapshot(None, exists=False))
-    monkeypatch.setattr(conversations_db, 'db', _Firestore(ref))
-    monkeypatch.setattr(conversations_db.firestore, 'transactional', lambda function: function)
-    emitted = []
-    monkeypatch.setattr(recording_facts, 'emit', lambda tx, ref, state, **kw: emitted.append((state, kw)))
-    row = {'id': 'record', 'transcript_segments': [], 'data_protection_level': 'standard'}
-    getattr(conversations_db, writer)('user-1', {**row, **({owner.FIELD: 'go'} if marked else {})})
-    assert emitted == ([('open', {'engine': 'go'})] if marked else [])
+def test_accounts_go_refuses_stay_with_python(settings, rows, marked):
+    turn_on(settings)
+    stored = {PROFILE: {'private_cloud_sync_enabled': True}, **rows}
+    client = StrictFirestore({key: value for key, value in stored.items() if value is not None})
+    row = capture(record_lane_owner='batch_live_v1')
+    record_seal_account.choose('owner', row, firestore_client=client)
+    assert (row.get(owner.FIELD) == 'go') is marked
+
+
+def test_an_unread_account_stays_with_python_and_an_unselected_one_is_not_read(settings, monkeypatch):
+    def unread(uid, firestore_client=None):
+        raise TimeoutError
+
+    monkeypatch.setattr(record_seal_account, 'blocked', unread)
+    turn_on(settings)
+    row = capture(record_lane_owner='batch_live_v1')
+    record_seal_account.choose('owner', row)
+    assert owner.FIELD not in row
+    reads = []
+    monkeypatch.setattr(record_seal_account, 'blocked', lambda uid, firestore_client=None: reads.append(uid))
+    settings(GO_RECORD_SEAL_OWNER_PERCENT='0')
+    record_seal_account.choose('owner', row)
+    assert not reads
+
+
+def test_python_seals_a_marked_recording_that_never_registered_audio(monkeypatch):
+    monkeypatch.setenv('OMI_ENV_STAGE', 'prod')
+    client = StrictFirestore({PATH: capture(record_lane_owner='batch_live_v1', record_seal_engine='go')})
+    assert record_audio.seal_record_audio('owner', 'record', firestore_client=client) is None
+    assert client.rows[PATH]['record_audio_closed'] is True
+    # Late audio hands it to Go.
+    assert record_audio.set_record_upload_pending('owner', 'record', 'socket', True, firestore_client=client)
+    assert ('open', 'go') in facts(client)
+    assert record_audio.seal_record_audio('owner', 'record', firestore_client=client) == 'not_batch_owner'
 
 
 def facts(client):
@@ -208,6 +252,7 @@ def test_python_words_do_not_retire_an_open_go_seal():
         'status': 'in_progress',
         'transcript_segments': [{'text': 'synthetic'}],
         'record_audio_closed': False,
+        'record_upload_revision': 1,
     }
     for closed, want in ((False, 0), (True, 2)):
         client = StrictFirestore()
@@ -224,9 +269,12 @@ def test_python_words_do_not_retire_an_open_go_seal():
 
 
 def test_failed_upload_keeps_its_python_repair():
-    row = capture(status='completed', record_lane_owner='batch_live_v1', record_seal_engine='go')
+    row = capture(
+        status='completed', record_lane_owner='batch_live_v1', record_seal_engine='go', record_upload_revision=1
+    )
     job = {'state': 'record_pending', 'record_content_id': 'content'}
     assert seal_refusal(job, row) == 'go_owned'
     failed = {**row, 'record_upload_failed': True}
     assert seal_refusal(job, failed) == 'upload_failed'
     assert seal_refusal(job, failed, repair_upload_failed=True) is None
+    assert seal_refusal(job, {**row, 'record_upload_revision': None}) is None  # Nothing was ever registered with Go.

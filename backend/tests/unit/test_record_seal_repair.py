@@ -709,7 +709,7 @@ def test_paused_repair_seals_once_despite_metric_failure(source, monkeypatch):
 def test_go_ownership_fences_plan_and_commit(source):
     store, client, _ = source
     approved = plan(source)
-    client.rows[PATH]['record_seal_engine'] = 'go'
+    client.rows[PATH].update(record_seal_engine='go', record_upload_revision=1)
     assert repair.plan_summary(plan(source))['dispositions'] == {'go_owned': 1}
     assert repair.apply_seals(store, approved, approved['plan_sha256']) == {'go_owned': 1}
     assert not client.rows[PATH].get('record_audio_closed')
