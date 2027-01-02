@@ -8,6 +8,7 @@ import android.bluetooth.BluetoothGattCallback
 import android.content.Context
 import android.content.Intent
 import android.os.Looper
+import com.friend.ios.BleService
 import java.time.Duration
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -114,9 +115,13 @@ class DartReconnectStuckAutoConnectTest {
         val afterEstablishedDrop = manager.connectedGatts.getValue(address)
         assertNotSame(gatt, afterEstablishedDrop)
 
-        // Successful GATT discovery resets retryCount immediately without waiting 60 s.
+        // Successful non-empty GATT discovery resets retryCount immediately without waiting 60 s.
         listener.onGattConnected(address, afterEstablishedDrop)
-        listener.onGattServicesDiscovered(address, afterEstablishedDrop, emptyList())
+        listener.onGattServicesDiscovered(
+            address,
+            afterEstablishedDrop,
+            listOf(BleService(uuid = "19b10000-e8f2-537e-4f6c-d104768a1214", characteristicUuids = emptyList())),
+        )
         listener.onGattDisconnected(address, afterEstablishedDrop.hashCode(), 133)
         main.idleFor(Duration.ofSeconds(3))
         assertNotSame(afterEstablishedDrop, manager.connectedGatts.getValue(address))

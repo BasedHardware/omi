@@ -328,10 +328,11 @@ class OmiBleForegroundService : Service() {
             val managed = managedDevices[addr] ?: return
 
             Log.i(TAG, "onGattServicesDiscovered: $addr (${services.size} services)")
-            managed.retryCount = 0
 
             if (services.isEmpty()) {
                 Log.w(TAG, "No services discovered for $addr")
+            } else {
+                managed.retryCount = 0
             }
             val readDiagnostics = { readFirmwareDiagnosticsIfDue(addr) }
 
