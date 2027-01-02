@@ -164,6 +164,7 @@ class Commands(unittest.TestCase):
         targets = {command[command.index("--target") + 1] for command in commands}
         self.assertEqual({image["target"] for image in REGISTRY["images"] if image["dockerfile"] == "backend/Dockerfile.roles"}, targets)
         for command in commands:
+            self.assertIn(f"PYTHON_BASE_IMAGE={BASE}", command)
             self.assertIn(f"{images.PRIVATE_PYTHON_BASE}=docker-image://{BASE}", command)
 
     def test_the_root_ignore_file_builds_every_cpu_image_and_no_gpu_image(self):
