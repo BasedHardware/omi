@@ -3,6 +3,15 @@ import XCTest
 @testable import Omi_Computer
 
 final class OmiFlagStoreTests: XCTestCase {
+  func testUnavailableSnapshotKeepsAnswersUntilVersionedEmptySnapshot() throws {
+    let store = OmiFlagStore()
+    store.apply([OmiFlag(key: "k", enabled: true)], generation: 0)
+    XCTAssertThrowsError(try store.apply(APIClient.availableFlags(.init(flags: [], version: nil)), generation: 0))
+    XCTAssertEqual(store.flag("k")?.enabled, true)
+    store.apply(try APIClient.availableFlags(.init(flags: [], version: 2)), generation: 0)
+    XCTAssertNil(store.flag("k"))
+  }
+
   func testUnlistedKeysRemainUnknownForCallerDefaults() {
     let store = OmiFlagStore()
     store.apply([OmiFlag(key: "screen_task_jev_gate", enabled: false)], generation: 0)

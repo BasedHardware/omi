@@ -41,29 +41,36 @@ abstract final class ExperimentalDesign {
   }
 
   /// Called once at startup, after preferences have loaded. Reads the saved choice and follows the
-  /// account's flag from then on: read again whenever the analytics identity settles or changes.
+  /// account's flag from then on: read again whenever the flag identity changes.
   static void start() {
     _sync();
     if (_started) return;
     _started = true;
-    AnalyticsManager.settledIdentity.addListener(_readFlag);
-    _readFlag();
+    AnalyticsManager.flagIdentity.addListener(_identityChanged);
+    AppLifecycleListener(onResume: () {
+      if (_retry) _readFlag();
+    });
+    _identityChanged();
   }
 
   static int _read = 0;
+  static bool _retry = false;
+
+  static void _identityChanged() {
+    _flag = false;
+    _sync();
+    _readFlag();
+  }
 
   static Future<void> _readFlag() async {
     final read = ++_read;
-    var flag = false;
-    if (AnalyticsManager.settledIdentity.value != null) {
-      try {
-        flag = await AnalyticsManager().refreshBooleanFeatureFlag(enabledFlag);
-      } catch (_) {
-        flag = false;
-      }
-    }
+    _retry = false;
+    if (AnalyticsManager.flagIdentity.value == null) return;
+    final manager = AnalyticsManager();
+    final refreshed = await manager.reloadFeatureFlags();
     if (read != _read) return;
-    _flag = flag;
+    _retry = !refreshed;
+    _flag = manager.isBooleanFeatureEnabledCached(enabledFlag);
     _sync();
   }
 

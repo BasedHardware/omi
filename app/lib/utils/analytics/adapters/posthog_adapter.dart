@@ -12,21 +12,95 @@ import 'package:omi/utils/platform/platform_service.dart';
 /// One flag answered by Omi's own flag store (`GET /v1/flags`).
 typedef OmiFlag = ({bool enabled, String? variant, String? payloadJson});
 
-class PostHogAnalyticsAdapter
-    implements
-        AnalyticsResolvedFlagAdapter,
-        AnalyticsAdapter,
-        AnalyticsDeliveryAdapter,
-        AnalyticsIdentityAdapter,
-        AnalyticsFeatureFlagAdapter,
-        AnalyticsBooleanFlagAdapter {
+/// Account-local flag reads without SDK initialization, identity or exposure tracking.
+class OmiFlagReader implements AnalyticsResolvedFlagAdapter, AnalyticsFeatureFlagAdapter, AnalyticsBooleanFlagAdapter {
+  OmiFlagReader({this.omiFlags});
+
+  int _identityGeneration = 0;
+
+  /// Omi is the only flag authority. A failed refresh keeps this account's last
+  /// answer; a missing key is unknown and each caller applies its own default.
+  final Future<Map<String, OmiFlag>?> Function()? omiFlags;
+  Map<String, OmiFlag> _omi = const {};
+
+  void _didRefresh(Map<String, OmiFlag> flags) {}
+
+  bool? cachedBoolean(String key) {
+    final flag = _omi[key];
+    return flag?.variant == null ? flag?.enabled : null;
+  }
+
+  @override
+  bool isBooleanFeatureEnabledCached(String key) {
+    final omi = _omi[key];
+    if (omi != null) return omi.enabled && omi.variant == null;
+    return false;
+  }
+
+  @override
+  Future<bool> isBooleanFeatureEnabled(String key) async {
+    final omi = _omi[key];
+    if (omi != null) return omi.enabled && omi.variant == null;
+    return false;
+  }
+
+  @override
+  Future<bool?> resolvedFeatureEnabled(String key) async => _omi[key]?.enabled;
+
+  @override
+  Future<bool> isFeatureEnabled(String key) async => _omi[key]?.enabled ?? false;
+
+  @override
+  Future<String?> getFeatureFlagVariant(String key) async {
+    final omi = _omi[key];
+    return omi?.enabled == true ? omi?.variant : null;
+  }
+
+  /// Refreshes only Omi's store. Analytics capture and identity stay in PostHog.
+  @override
+  Future<bool> reloadFeatureFlags() => _reloadOmiFlags();
+
+  /// A failed or superseded fetch keeps the previous Omi answer for this identity.
+  Future<bool> _reloadOmiFlags() async {
+    final fetch = omiFlags;
+    if (fetch == null) return false;
+    final generation = _identityGeneration;
+    try {
+      final flags = await fetch();
+      if (flags == null || generation != _identityGeneration) return false;
+      _omi = Map.unmodifiable(flags);
+      _didRefresh(_omi);
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  @override
+  Future<Object?> getFeatureFlagPayload(String key) async {
+    final omi = _omi[key];
+    if (omi != null) {
+      final raw = omi.payloadJson;
+      if (!omi.enabled || raw == null) return null;
+      try {
+        return jsonDecode(raw);
+      } on FormatException {
+        return raw;
+      }
+    }
+    return null;
+  }
+}
+
+class PostHogAnalyticsAdapter extends OmiFlagReader
+    implements AnalyticsAdapter, AnalyticsDeliveryAdapter, AnalyticsIdentityAdapter {
   PostHogAnalyticsAdapter({
     required this.apiKey,
     this.host = 'https://us.i.posthog.com',
     // SDK default is `true`; we track lifecycle ourselves at meaningful boundaries.
     this.captureLifecycleEvents = false,
     this.debug = false,
-    this.omiFlags,
+    super.omiFlags,
     this.exposedFlags = const {},
     DateTime Function()? clock,
     MethodChannel? installReferrerChannel,
@@ -87,11 +161,6 @@ class PostHogAnalyticsAdapter
     return false;
   }
 
-  /// Omi is the only flag authority. A failed refresh keeps this account's last
-  /// answer; a missing key is unknown and each caller applies its own default.
-  final Future<Map<String, OmiFlag>?> Function()? omiFlags;
-  Map<String, OmiFlag> _omi = const {};
-
   /// Flag keys whose answer rides on every event as `$feature/<key>`, the property PostHog attaches
   /// for its own flags. Omi's store answers these flags, so PostHog never learns who has one on;
   /// with it a product metric can be compared between the accounts a rollout admits and the rest.
@@ -123,7 +192,6 @@ class PostHogAnalyticsAdapter
 
   /// Bumped on every identity change; a reload commits its answer only if the generation it started
   /// in is still current, so a slow response for account A cannot land after B took over.
-  int _identityGeneration = 0;
   String? _flagIdentity;
 
   void _identityChanged(String? identity, {bool reset = false}) {
@@ -332,71 +400,8 @@ class PostHogAnalyticsAdapter
 
   Map<String, Object> _captureProperties(Map<String, Object>? properties) => {...?properties};
 
-  bool? cachedBoolean(String key) {
-    final flag = _omi[key];
-    return flag?.variant == null ? flag?.enabled : null;
-  }
-
   @override
-  bool isBooleanFeatureEnabledCached(String key) {
-    final omi = _omi[key];
-    if (omi != null) return omi.enabled && omi.variant == null;
-    return false;
-  }
-
-  @override
-  Future<bool> isBooleanFeatureEnabled(String key) async {
-    final omi = _omi[key];
-    if (omi != null) return omi.enabled && omi.variant == null;
-    return false;
-  }
-
-  @override
-  Future<bool?> resolvedFeatureEnabled(String key) async => _omi[key]?.enabled;
-
-  @override
-  Future<bool> isFeatureEnabled(String key) async => _omi[key]?.enabled ?? false;
-
-  @override
-  Future<String?> getFeatureFlagVariant(String key) async {
-    final omi = _omi[key];
-    return omi?.enabled == true ? omi?.variant : null;
-  }
-
-  /// Refreshes only Omi's store. Analytics capture and identity stay in PostHog.
-  @override
-  Future<bool> reloadFeatureFlags() => _reloadOmiFlags();
-
-  /// A failed or superseded fetch keeps the previous Omi answer for this identity.
-  Future<bool> _reloadOmiFlags() async {
-    final fetch = omiFlags;
-    if (fetch == null) return false;
-    final generation = _identityGeneration;
-    try {
-      final flags = await fetch();
-      if (flags == null || generation != _identityGeneration) return false;
-      _omi = Map.unmodifiable(flags);
-      _stampExposure(_omi);
-      return true;
-    } catch (_) {
-      return false;
-    }
-  }
-
-  @override
-  Future<Object?> getFeatureFlagPayload(String key) async {
-    final omi = _omi[key];
-    if (omi != null) {
-      final raw = omi.payloadJson;
-      if (!omi.enabled || raw == null) return null;
-      try {
-        return jsonDecode(raw);
-      } on FormatException {
-        return raw;
-      }
-    }
-    return null;
-  }
+  void _didRefresh(Map<String, OmiFlag> flags) => _stampExposure(flags);
 
   @override
   Future<String> settleIdentity(String? identity, {required bool reset}) async {

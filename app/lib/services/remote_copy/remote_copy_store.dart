@@ -15,7 +15,7 @@ import 'package:omi/utils/analytics/analytics_manager.dart';
 ///
 /// The payload is read from the flag snapshot whenever it refreshes and kept on this phone for the
 /// next launch. A lookup never waits on the network: until a payload is known, and for everything a
-/// payload does not name, the built-in message shows. Another account or analytics turned off clears it.
+/// payload does not name, the built-in message shows. Changing accounts clears it.
 abstract final class RemoteCopyStore {
   static const cacheKey = 'remoteCopyPayloadV1';
 
@@ -30,6 +30,7 @@ abstract final class RemoteCopyStore {
   static String? _cacheOwner;
   static String? _cachedText;
   static String? _askedFor;
+  static AppLifecycleListener? _lifecycle;
 
   /// Called once at startup, after preferences have loaded.
   static void start() {
@@ -41,18 +42,20 @@ abstract final class RemoteCopyStore {
     }
     RemoteCopy.onExposure = _recordExposure;
     _restore(SharedPreferencesUtil().uid);
-    AnalyticsManager.settledIdentity.addListener(_identityChanged);
+    AnalyticsManager.flagIdentity.addListener(_identityChanged);
     AnalyticsManager().featureFlagRefreshes.addListener(_flagsRefreshed);
-    AppLifecycleListener(onResume: _askOnce); // the binding keeps it for the life of the process
+    _lifecycle = AppLifecycleListener(onResume: _askOnce);
     _identityChanged();
   }
 
   @visibleForTesting
   static void debugReset() {
     if (_started) {
-      AnalyticsManager.settledIdentity.removeListener(_identityChanged);
+      AnalyticsManager.flagIdentity.removeListener(_identityChanged);
       AnalyticsManager().featureFlagRefreshes.removeListener(_flagsRefreshed);
     }
+    _lifecycle?.dispose();
+    _lifecycle = null;
     _started = false;
     _cacheOwner = _cachedText = _askedFor = null;
     RemoteCopy.active = null;
@@ -86,10 +89,10 @@ abstract final class RemoteCopyStore {
   }
 
   static void _identityChanged() {
-    final identity = AnalyticsManager.settledIdentity.value;
+    final identity = AnalyticsManager.flagIdentity.value;
     if (identity == null) {
       // Signed out, switching account or analytics off. At launch nothing was settled yet and this does not fire.
-      if (_askedFor != null || !AnalyticsManager.trackingEnabled) RemoteCopy.active = null;
+      if (AnalyticsManager.identityKnown || !AnalyticsManager.trackingEnabled) RemoteCopy.active = null;
       if (!AnalyticsManager.trackingEnabled) _forget();
       _askedFor = null;
       return;
@@ -100,20 +103,22 @@ abstract final class RemoteCopyStore {
     _askOnce();
   }
 
-  /// One flag refresh per account per launch, and only with the app open, so a background launch adds no request.
-  static void _askOnce() {
-    final identity = AnalyticsManager.settledIdentity.value;
+  /// One successful flag refresh per account per launch, and only with the app open, so a background launch adds no request.
+  static Future<void> _askOnce() async {
+    final identity = AnalyticsManager.flagIdentity.value;
     if (identity == null || identity != SharedPreferencesUtil().uid || _askedFor == identity) return;
     if (WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed) return;
     _askedFor = identity;
-    unawaited(AnalyticsManager().reloadFeatureFlags());
+    final epoch = AnalyticsManager.identityEpoch;
+    final refreshed = await AnalyticsManager().reloadFeatureFlags();
+    if (!refreshed && epoch == AnalyticsManager.identityEpoch) _askedFor = null;
   }
 
   static Future<void> _flagsRefreshed() async {
-    final identity = AnalyticsManager.settledIdentity.value;
+    final identity = AnalyticsManager.flagIdentity.value;
     if (identity == null || identity != SharedPreferencesUtil().uid) return;
     final payload = await AnalyticsManager().getFeatureFlagPayload('mobile-remote-copy');
-    if (AnalyticsManager.settledIdentity.value != identity) return;
+    if (AnalyticsManager.flagIdentity.value != identity) return;
     if (payload == null) {
       RemoteCopy.active = null;
       if (_cacheOwner != null) _forget();

@@ -23,6 +23,24 @@ describe('omiFlags', () => {
     expect(load).toHaveBeenCalledTimes(1);
   });
 
+  it('keeps same-account answers on null version and retries until a versioned empty snapshot', async () => {
+    const load = vi
+      .fn()
+      .mockResolvedValueOnce(response)
+      .mockResolvedValueOnce({ version: null, flags: [] })
+      .mockResolvedValueOnce({ version: 4, flags: [] });
+    const good = await loadOmiFlags(load);
+    expect(await loadOmiFlags(load, { refresh: true })).toBe(good);
+    expect(await loadOmiFlags(load)).toEqual(new Map());
+    expect(load).toHaveBeenCalledTimes(3);
+  });
+
+  it('does not reuse another account’s answers when the store is unavailable', async () => {
+    await loadOmiFlags(async () => response);
+    resetOmiFlags();
+    expect(await loadOmiFlags(async () => ({ version: null, flags: [] }))).toBeNull();
+  });
+
   it('a failed fetch reads as unknown and the next read retries', async () => {
     const load = vi
       .fn()
