@@ -9,7 +9,7 @@ import typer
 from rich.markup import escape
 
 from omi_cli.client import path_segment
-from omi_cli.datetime_options import ISO_DATETIME_FORMATS, as_utc
+from omi_cli.datetime_options import ISO_DATETIME_FORMATS, EndDate, as_utc
 from omi_cli.errors import UsageError
 from omi_cli.output import shorten
 from omi_cli.validation import bounded_text
@@ -37,7 +37,7 @@ def list_action_items(
     completed: Optional[bool] = typer.Option(None, "--completed/--open", help="Filter by completion."),
     conversation_id: Optional[str] = typer.Option(None, "--conversation-id"),
     start_date: Optional[datetime] = typer.Option(None, "--start-date", formats=ISO_DATETIME_FORMATS),
-    end_date: Optional[datetime] = typer.Option(None, "--end-date", formats=ISO_DATETIME_FORMATS),
+    end_date: Optional[datetime] = typer.Option(None, "--end-date", click_type=EndDate()),
     limit: int = typer.Option(100, "--limit", min=1, max=500),
     offset: int = typer.Option(0, "--offset", min=0),
 ) -> None:

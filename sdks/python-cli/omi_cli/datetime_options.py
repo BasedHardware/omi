@@ -1,6 +1,8 @@
 """Shared datetime input formats for the CLI's API-facing options."""
 
-from datetime import datetime, timezone
+from datetime import datetime, time, timezone
+
+import click
 
 # Keep Typer's original date/naive formats and accept API timestamps with
 # fractions and UTC offsets. strptime's %z also accepts the UTC designator Z.
@@ -15,6 +17,22 @@ ISO_DATETIME_FORMATS = [
     "%Y-%m-%d %H:%M:%S.%f%z",
     "%Y-%m-%d %H:%M:%S.%f",
 ]
+
+
+class EndDate(click.DateTime):
+    """An upper bound where a date without a time covers that whole day."""
+
+    def __init__(self) -> None:
+        super().__init__(formats=ISO_DATETIME_FORMATS)
+
+    def convert(self, value, param, ctx):
+        moment = super().convert(value, param, ctx)
+        if isinstance(value, str):
+            try:
+                return datetime.combine(datetime.strptime(value, "%Y-%m-%d"), time.max)
+            except ValueError:
+                pass
+        return moment
 
 
 def as_utc(value: datetime) -> datetime:
