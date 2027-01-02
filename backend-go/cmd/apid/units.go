@@ -164,18 +164,27 @@ func (b *batch) review() (apix.Unit, error) {
 	return u, nil
 }
 
-// chats signs chat file thumbnails from Python's signed URL cache only: apid has no signer
-// (its identity lacks signBlob and the chat-files bucket), so a cache miss refuses the page
-// (503), counted from startup.
+// chats signs chat file thumbnails from Python's signed URL cache, and signs the rest itself
+// only when chatSigning is on. A thumbnail neither can answer refuses the page (503), counted
+// from startup.
 func (b *batch) chats() (apix.Unit, error) {
 	codec := crypt.New(b.secret)
-	thumbs := &chatsessionstore.Thumbnails{Bucket: os.Getenv("BUCKET_CHAT_FILES")}
+	signing, err := chatSigningConfig(os.Getenv)
+	if err != nil {
+		return apix.Unit{}, err
+	}
+	thumbs := &chatsessionstore.Thumbnails{Bucket: signing.Bucket, RefuseFailed: true}
+	if signing.Enabled {
+		if thumbs.Sign, err = b.chatSigner(signing); err != nil {
+			return apix.Unit{}, err
+		}
+	}
 	if b.redis != nil {
 		thumbs.Cache = chatsessionstore.RedisURLCache{Redis: b.redis}
 	}
 	if b.metrics != nil {
 		refused := prometheus.NewCounter(prometheus.CounterOpts{Name: "omi_apid_chat_thumbnail_unsigned_total",
-			Help: "Chat history pages apid refused (503) holding a thumbnail Python's signed URL cache could not answer."})
+			Help: "Chat history pages apid refused (503) holding a thumbnail neither Python's signed URL cache nor apid's own signer could answer."})
 		if err := b.metrics.Register(refused); err != nil {
 			return apix.Unit{}, err
 		}

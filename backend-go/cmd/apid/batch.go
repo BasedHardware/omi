@@ -18,6 +18,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/prometheus/client_golang/prometheus"
 	"golang.org/x/oauth2"
+	"google.golang.org/api/option"
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/actionitemstore"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/adminopstailstore"
@@ -90,6 +91,7 @@ type batch struct {
 	probes            map[string]func(context.Context) error // readiness of mounted units
 	loginTokens       oauth2.TokenSource                     // IAM database login; nil until opened (tests preset it)
 	iamLogin          bool
+	iamOptions        []option.ClientOption // the chat thumbnail signer's IAM client; tests point it at a stub
 }
 
 func (b *batch) close() error {

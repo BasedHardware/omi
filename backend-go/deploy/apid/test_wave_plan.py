@@ -293,6 +293,47 @@ def test_chart_refuses_unreviewed_units_or_env(tmp_path, changes):
     assert refuses(*PROD_INSTALL[:2], *wave_values(tmp_path, "2A", **changes), *PROD_INSTALL[2:])
 
 
+SIGNING = {"BUCKET_CHAT_FILES": "chat-files-test", "CHAT_THUMBNAIL_SIGNING_ENABLED": "true",
+           "CHAT_THUMBNAIL_SIGNER_EMAIL": "apid-test@sample-project.iam.gserviceaccount.com"}
+
+
+def signing_values(tmp_path, names):
+    env = [*wave_plan.wave("2A")["env"], *({"name": n, "value": v} for n, v in names.items())]
+    return [*PROD_INSTALL[:2], *wave_values(tmp_path, "2A", env=env), *PROD_INSTALL[2:]]
+
+
+@pytest.mark.parametrize("names", [
+    {},
+    {"BUCKET_CHAT_FILES": "chat-files-test"},  # Python's cached URLs only
+    {"CHAT_THUMBNAIL_SIGNING_ENABLED": "false"},
+    SIGNING,
+])
+def test_chart_renders_thumbnail_signing_only_as_given(tmp_path, names):
+    env = {e["name"]: e.get("value") for e in container(render(*signing_values(tmp_path, names)))["env"]}
+    assert {n: env[n] for n in SIGNING if n in env} == names
+
+
+@pytest.mark.parametrize("change", [
+    {"BUCKET_CHAT_FILES": ""},
+    {"CHAT_THUMBNAIL_SIGNER_EMAIL": ""},
+    {"CHAT_THUMBNAIL_SIGNER_EMAIL": "someone@example.invalid"},
+    {"CHAT_THUMBNAIL_SIGNING_ENABLED": "false"},  # a signer that would sit unused
+    {"CHAT_THUMBNAIL_SIGNING_ENABLED": "yes"},
+])
+def test_chart_refuses_half_a_thumbnail_signer(tmp_path, change):
+    options = signing_values(tmp_path, {**SIGNING, **change})
+    out = subprocess.run(["helm", "template", "dark", HERE, *options], capture_output=True, text=True)
+    assert out.returncode != 0 and re.search(r"CHAT_THUMBNAIL_SIGN\w+(=true)? (must|requires)", out.stderr)
+
+
+def test_no_committed_values_turn_thumbnail_signing_on():
+    for values in HERE.glob("values*.yaml"):
+        env = yaml.safe_load(values.read_text()).get("canary", {}).get("env", [])
+        assert not {e["name"] for e in env} & set(SIGNING), values.name
+    for w in wave_plan.CONTRACT["waves"]:
+        assert not {e["name"] for e in w["env"]} & set(SIGNING), w["name"]
+
+
 # --- Audit against route dumps ---------------------------------------------------------------
 
 def dumps():
@@ -1245,7 +1286,7 @@ def test_the_backend_read_carries_only_plain_drift_list_names(monkeypatch):
 
 
 def test_a_blocked_route_never_plans_forward(monkeypatch):
-    # apid has no thumbnail signer: reconcile serves only Python-cached URLs, which age out.
+    # apid's thumbnail signer waits on IAM: until then reconcile serves only Python-cached URLs, which age out.
     w = {**deepcopy(wave_plan.wave("2C")), "name": "R1",
          "routes": [{"unit": "chat-sessions", "method": "GET", "pattern": "/v2/desktop/messages/reconcile"}]}
     monkeypatch.setitem(wave_plan.WAVES, "R1", w)

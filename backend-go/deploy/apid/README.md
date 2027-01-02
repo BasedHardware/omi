@@ -483,10 +483,20 @@ once Go fills the page as Python does.
 `GET /v2/desktop/messages/reconcile` left 2C on the same day: Go answered 503 `history_gated`
 for a message with `files`, `memories`, `evidence`, `chart_data` or metadata thumbnails, which
 Python serves. Go now projects those as Python does (`chatsessionstore/rich.go`,
-`TestReconcileReplay`) and signs thumbnails from Python's signed URL cache. apid has no signer
-(its identity lacks `signBlob` and the chat-files bucket), so a cache miss answers 503
-`chat_thumbnail_unsigned`, counted by `omi_apid_chat_thumbnail_unsigned_total`; it returns under
-`routePreconditions["msg-reconcile"]`.
+`TestReconcileReplay`) and signs thumbnails from Python's signed URL cache. A cache miss answers
+503 `chat_thumbnail_unsigned`, counted by `omi_apid_chat_thumbnail_unsigned_total`, unless apid's
+own signer is on. It returns under `routePreconditions["msg-reconcile"]`.
+
+The signer (`cmd/apid/chat_signing.go`) is off by default. Turn it on in this order:
+1. Grant the service account apid signs as (`prod-omi-apid`'s Google identity)
+   `iam.serviceAccounts.signBlob` on itself and `storage.objects.get` on the chat-files bucket.
+   Both come first: with `signBlob` alone apid signs URLs that answer 403 and puts them in the
+   Redis cache Python also serves from, for up to four days.
+2. Set `BUCKET_CHAT_FILES` (the backend's value), `CHAT_THUMBNAIL_SIGNER_EMAIL` and
+   `CHAT_THUMBNAIL_SIGNING_ENABLED: "true"` in `canary.env`. The chart and apid refuse a partial set.
+
+A failed signature refuses the page (the same counted 503). Python serves it with a blank
+thumbnail, which would hide a missing grant.
 
 `GET /v1/review/open-loops` is out of 2C. apid dates cards by the noon split and always serves
 the route (`reviewstore/open_loops.go`; `cmd/apid/units.go:126-132` builds it on, without the
@@ -541,7 +551,7 @@ announcement lists. 2E's guards keep `GET /v1/goals/suggest`, `/v1/goals/advice`
 on Python. `audit` now reports such a literal unless an earlier wave or a guard takes it.
 
 The six held out:
-- `GET /v2/desktop/messages` signs thumbnails like reconcile (`msg-reconcile`) and has no signer.
+- `GET /v2/desktop/messages` signs thumbnails like reconcile (`msg-reconcile`), with apid's signer off.
 - `GET /v1/knowledge-graph` reads through `loadAtlas`, whose 5,000-row stop took canonical out of 2B.
 - `GET /v1/folders/{folder_id}/conversations` projects conversations without the
   `conversation-reads` backend-env precondition.

@@ -38,6 +38,9 @@ type Thumbnails struct {
 	// Sign returns a V4 GET URL for bucket/path. Nil means this process cannot sign: a
 	// thumbnail the cache cannot answer refuses the page rather than answer it differently.
 	Sign func(ctx context.Context, bucket, path string) (string, error)
+	// RefuseFailed refuses the page when Sign fails. Otherwise the thumbnail is blanked, as
+	// Python does: a signer without its IAM grant would then blank every one unnoticed.
+	RefuseFailed bool
 	// Refused counts each refusal; nil counts nothing.
 	Refused func()
 }
@@ -180,7 +183,8 @@ func (t *Thumbnails) signRecord(ctx context.Context, owner string, record *pyObj
 	return changed, nil
 }
 
-// sign is sign_chat_file_thumbnail. Its only error is a refusal: apid cannot sign.
+// sign is sign_chat_file_thumbnail. Its only error is a refusal: apid cannot sign, or a
+// signature failed under RefuseFailed.
 func (t *Thumbnails) sign(ctx context.Context, owner, raw string) (string, error) {
 	if strings.TrimSpace(t.Bucket) == "" {
 		// Python's bucket is set in every deployment; apid without it cannot classify.
@@ -205,24 +209,22 @@ func (t *Thumbnails) sign(ctx context.Context, owner, raw string) (string, error
 	if t.Sign == nil {
 		return "", t.unsigned()
 	}
-	url := t.signOrEmpty(ctx, bucket, target)
-	if url != "" && t.Cache != nil {
+	url, err := t.Sign(ctx, bucket, target)
+	if err != nil || url == "" {
+		if t.RefuseFailed {
+			slog.WarnContext(ctx, "chat thumbnail signing failed", "error", err)
+			return "", t.unsigned()
+		}
+		// Python degrades a failed signature to "" (record_fallback chat_files_signed_url).
+		return "", nil
+	}
+	if t.Cache != nil {
 		if err := t.Cache.Put(ctx, key, url, signedURLLifetime); err != nil {
 			// cache_signed_url fails open (_cache_set_fail_open).
 			slog.WarnContext(ctx, "chat thumbnail signed URL cache write failed", "error", err)
 		}
 	}
 	return url, nil
-}
-
-// signOrEmpty degrades a failed signature to "", as Python does (record_fallback
-// chat_files_signed_url).
-func (t *Thumbnails) signOrEmpty(ctx context.Context, bucket, path string) string {
-	url, err := t.Sign(ctx, bucket, path)
-	if err != nil {
-		return ""
-	}
-	return url
 }
 
 type thumbnailAction int

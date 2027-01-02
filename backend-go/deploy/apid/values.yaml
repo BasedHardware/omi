@@ -64,6 +64,8 @@ canary:
   allowlist: [desktop, updates]
   # Extra env for the loaded units when enabled, only from fixed name sets:
   # secretEnv references an existing Secret key ({name, secret, key}); env is literal ({name, value}).
+  # Chat thumbnail signing is off unless CHAT_THUMBNAIL_SIGNING_ENABLED is "true" with
+  # BUCKET_CHAT_FILES and CHAT_THUMBNAIL_SIGNER_EMAIL. Grant both IAM permissions first (README.md).
   secretEnv: []
   env:
     - {name: GO_RECORDING_STATE_READS, value: "false"}
