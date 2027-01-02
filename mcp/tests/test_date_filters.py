@@ -333,6 +333,12 @@ class ToolDispatchDateFilterTests(unittest.TestCase):
         self.assertIn("tomorrow", str(caught.exception))
         self.assertEqual(fake_requests.get_calls, [])
 
+    def test_get_conversations_tool_uses_the_default_limit_its_schema_advertises(self):
+        fake_requests = _RecordingRequests()
+        with mock.patch.object(server, "requests", fake_requests):
+            _run_tool(server.OmiTools.GET_CONVERSATIONS, {"api_key": "key"})
+        self.assertEqual(fake_requests.get_calls[0]["params"]["limit"], 100)
+
 
 if __name__ == "__main__":
     unittest.main()

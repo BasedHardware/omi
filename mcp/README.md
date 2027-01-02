@@ -56,7 +56,7 @@ changes beyond this notice and a startup warning.
    - Retrieve a list of user conversations
    - Inputs:
      - `include_discarded` (boolean, optional): Whether to include discarded conversations (default: false)
-     - `limit` (number, optional): Maximum number of conversations to retrieve (default: 25)
+     - `limit` (number, optional): Maximum number of conversations to retrieve (default: 100)
    - Returns: List of conversation objects containing transcripts, timestamps, geolocation and structured summaries
 
 ## Configuration
