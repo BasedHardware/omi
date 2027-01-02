@@ -82,20 +82,9 @@ class OmiClient:
     """Thin wrapper around :class:`httpx.Client`. One per CLI invocation."""
 
     def __init__(self, profile: Profile, *, timeout: Optional[httpx.Timeout] = None, verbose: bool = False) -> None:
-        # Pre-flight: if this is an OAuth profile and the cached Firebase ID
-        # token is expired (or close to it), refresh before we build the bearer
-        # header so the very first request goes out with a fresh token.
-        # ``omi_cli.auth.oauth`` is imported lazily because it pulls in
-        # ``http.server`` / ``socketserver`` which we don't need for the more
-        # common API-key path.
-        if profile.auth_method == "oauth":
-            from omi_cli.auth import oauth as oauth_auth  # local to avoid import cost on api_key path
-
-            if oauth_auth.needs_refresh(profile):
-                new_id_token = oauth_auth.refresh_id_token(profile.name)
-                # Mutate the in-memory profile so _build_headers picks up the
-                # new token without re-reading the config file.
-                profile.id_token = new_id_token
+        self._id_token_checked = profile.auth_method != "oauth"
+        if not (profile.api_key and profile.id_token):
+            self._refresh_id_token(profile)
 
         self._profile = profile
         self._verbose = verbose
@@ -105,6 +94,26 @@ class OmiClient:
             timeout=timeout or DEFAULT_TIMEOUT,
             follow_redirects=False,
         )
+
+    def _refresh_id_token(self, profile: Profile) -> bool:
+        """Refresh an expired Firebase ID token once per client; True when it changed.
+
+        A browser-login profile also holds a dev key, so its refresh waits for the
+        first request that cannot use that key.
+        """
+        if self._id_token_checked:
+            return False
+        from omi_cli.auth import oauth as oauth_auth  # local to avoid import cost on api_key path
+
+        refreshed = oauth_auth.needs_refresh(profile)
+        if refreshed:
+            profile.id_token = oauth_auth.refresh_id_token(profile.name)
+        self._id_token_checked = True
+        return refreshed
+
+    def _ensure_id_token(self) -> None:
+        if self._refresh_id_token(self._profile):
+            self._http.headers["Authorization"] = f"Bearer {self._profile.id_token}"
 
     # ------------------------------------------------------------------
     # Lifecycle
@@ -227,6 +236,7 @@ class OmiClient:
         Unlike ordinary reads, retrying after a stream disconnect could send the
         user's message twice. The caller owns parsing the application protocol.
         """
+        self._ensure_id_token()
         try:
             with self._http.stream(
                 "POST", path, json=json_body, headers=headers, timeout=CHAT_STREAM_TIMEOUT
@@ -266,6 +276,7 @@ class OmiClient:
         # Filter ``None`` out of params so callers can pass optional fields
         # without sentinel checks.
         cleaned_params = {k: v for k, v in (params or {}).items() if v is not None} or None
+        bearer_headers = self._bearer_headers_for(path)
 
         retrying = Retrying(
             reraise=True,
@@ -281,7 +292,7 @@ class OmiClient:
                 with attempt:
                     response = self._http.request(
                         method, path, params=cleaned_params, json=json_body,
-                        headers=self._bearer_headers_for(path))
+                        headers=bearer_headers)
                     self._maybe_log(method, path, response)
                     if response.status_code >= 500:
                         retry_after = _parse_retry_after(response.headers.get("Retry-After"))
@@ -395,6 +406,7 @@ class OmiClient:
         p = self._profile
         if p.auth_method == "oauth" and p.api_key and (path.startswith("/v1/dev/user") or path == "/v1/dev/key"):
             return {"Authorization": f"Bearer {p.api_key}"}
+        self._ensure_id_token()
         return None
 
 

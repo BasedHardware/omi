@@ -13,6 +13,7 @@ import pytest
 from omi_cli import config as cfg
 from omi_cli.auth import oauth
 from omi_cli.auth.store import store_oauth_tokens
+from omi_cli.client import OmiClient
 from omi_cli.errors import AuthError, UsageError
 from omi_cli.main import app
 
@@ -473,3 +474,68 @@ def test_refresh_rotation_preserves_stored_dev_key(config_path, monkeypatch) -> 
     assert reloaded.id_token == "new_id"
     assert reloaded.refresh_token == "refr_rotated"
     assert reloaded.api_key == "omi_dev_keepme"  # the minted key survived rotation
+
+
+@pytest.fixture
+def expired_browser_login(config_path, monkeypatch):
+    store_oauth_tokens(
+        "default",
+        id_token="old_id",
+        refresh_token="refr",
+        expires_at=time.time() - 10,
+        api_base="https://api.test.omi.local",
+        api_key="omi_dev_key",
+    )
+    sent = []
+
+    def fake_send(self, request, **kwargs):  # noqa: ANN001
+        sent.append((request.url.path, request.headers["Authorization"]))
+        return httpx.Response(200, json=[], request=request)
+
+    monkeypatch.setattr(httpx.Client, "send", fake_send)
+    return sent
+
+
+def test_dev_key_routes_work_when_the_token_refresh_fails(expired_browser_login, monkeypatch) -> None:
+    def refused(_name):  # noqa: ANN001
+        raise AuthError(message="Firebase refresh failed (400)")
+
+    monkeypatch.setattr(oauth, "refresh_id_token", refused)
+    with OmiClient(cfg.load().get_profile("default")) as client:
+        assert client.get("/v1/dev/user/memories") == []
+        with pytest.raises(AuthError):
+            client.get("/v2/messages")
+        with pytest.raises(AuthError):
+            list(client.stream_post_lines("/v2/messages", json_body={"text": "hi"}))
+    assert expired_browser_login == [("/v1/dev/user/memories", "Bearer omi_dev_key")]
+
+
+def test_expired_token_is_refreshed_once_for_the_routes_that_need_it(expired_browser_login, monkeypatch) -> None:
+    refreshes = []
+    monkeypatch.setattr(oauth, "refresh_id_token", lambda name: refreshes.append(name) or "new_id")
+    with OmiClient(cfg.load().get_profile("default")) as client:
+        client.get("/v1/dev/user/memories")
+        assert refreshes == []
+        client.get("/v2/messages")
+        list(client.stream_post_lines("/v2/messages", json_body={"text": "hi"}))
+    assert refreshes == ["default"]
+    assert expired_browser_login == [
+        ("/v1/dev/user/memories", "Bearer omi_dev_key"),
+        ("/v2/messages", "Bearer new_id"),
+        ("/v2/messages", "Bearer new_id"),
+    ]
+
+
+def test_a_refresh_timeout_is_not_reported_as_a_sent_write(expired_browser_login, monkeypatch) -> None:
+    refreshes = []
+
+    def timed_out(name):  # noqa: ANN001
+        refreshes.append(name)
+        raise httpx.ReadTimeout("timed out")
+
+    monkeypatch.setattr(oauth, "refresh_id_token", timed_out)
+    with OmiClient(cfg.load().get_profile("default")) as client:
+        with pytest.raises(httpx.ReadTimeout):
+            client.post("/v1/action-items", json_body={"description": "call"})
+    assert refreshes == ["default"]
+    assert expired_browser_login == []
