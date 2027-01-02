@@ -69,8 +69,14 @@ func OpenDatabase(tb testing.TB, getenv func(string) string, number string) *red
 // loses its reply.
 func Lossy(tb testing.TB, getenv func(string) string, match string) (client *redisx.Client, lost func() int) {
 	tb.Helper()
+	return LossyTimes(tb, getenv, match, 1)
+}
+
+// LossyTimes is Lossy for the first times commands containing match.
+func LossyTimes(tb testing.TB, getenv func(string) string, match string, times int) (client *redisx.Client, lost func() int) {
+	tb.Helper()
 	cfg := Config(tb, getenv)
-	cfg.Addr, lost = lostreply.Proxy(tb, cfg.Addr, match)
+	cfg.Addr, lost = lostreply.ProxyTimes(tb, cfg.Addr, match, times)
 	client, err := redisx.New(cfg)
 	if err != nil {
 		tb.Fatal(err)

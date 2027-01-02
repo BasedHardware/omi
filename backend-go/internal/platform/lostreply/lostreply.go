@@ -22,12 +22,18 @@ const settle = 250 * time.Millisecond
 // reaches the store; its reply is dropped and the connection closed. lost counts such requests.
 func Proxy(tb testing.TB, addr, match string) (proxyAddr string, lost func() int) {
 	tb.Helper()
+	return ProxyTimes(tb, addr, match, 1)
+}
+
+// ProxyTimes is Proxy for the first times matching requests.
+func ProxyTimes(tb testing.TB, addr, match string, times int) (proxyAddr string, lost func() int) {
+	tb.Helper()
 	var config net.ListenConfig
 	listener, err := config.Listen(tb.Context(), "tcp", "127.0.0.1:0")
 	if err != nil {
 		tb.Fatal(err)
 	}
-	p := &proxy{addr: addr, match: []byte(match), conns: map[net.Conn]struct{}{}}
+	p := &proxy{addr: addr, match: []byte(match), times: times, conns: map[net.Conn]struct{}{}}
 	p.group.Go(func() { p.accept(tb.Context(), listener) })
 	tb.Cleanup(func() {
 		if err := listener.Close(); err != nil {
@@ -42,6 +48,7 @@ func Proxy(tb testing.TB, addr, match string) (proxyAddr string, lost func() int
 type proxy struct {
 	addr  string
 	match []byte
+	times int
 	lost  atomic.Int32
 	group sync.WaitGroup
 	mu    sync.Mutex
@@ -100,7 +107,7 @@ func (p *proxy) requests(client, server net.Conn, cut *atomic.Bool) {
 		n, err := client.Read(buffer)
 		if n > 0 {
 			seen = append(seen, buffer[:n]...)
-			hit := bytes.Contains(seen, p.match) && p.lost.CompareAndSwap(0, 1)
+			hit := bytes.Contains(seen, p.match) && p.lose()
 			if hit {
 				cut.Store(true)
 			}
@@ -117,6 +124,17 @@ func (p *proxy) requests(client, server net.Conn, cut *atomic.Bool) {
 			return
 		}
 	}
+}
+
+// lose reports whether the reply to this matching request is to be lost.
+func (p *proxy) lose() bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if int(p.lost.Load()) >= p.times {
+		return false
+	}
+	p.lost.Add(1)
+	return true
 }
 
 func (p *proxy) replies(client, server net.Conn, cut *atomic.Bool) {
