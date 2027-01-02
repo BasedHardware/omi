@@ -130,7 +130,7 @@ temporary copy at the checkout — never hand-edit its paths. Detail and manual 
 
 ### Screen activity sync rollout
 
-- Durable per-row delivery, five-minute `(app, window)` compaction and bounded embedding recovery are on for every bundle. `screen_activity_lossless_sync_kill` turns them off in production bundles, `OMI_FORCE_LOSSLESS_SCREEN_SYNC=0` in development ones.
+- Durable per-row delivery and five-minute `(app, window)` compaction are on for every bundle. `screen_activity_lossless_sync_kill` turns them off in production bundles, `OMI_FORCE_LOSSLESS_SCREEN_SYNC=0` in development ones. Bounded embedding recovery runs either way.
 - OCR-bearing rows sync independently from embeddings. Embeddings are an optional later projection and must never gate capture, OCR, or text delivery.
 - Firestore screen-activity timestamps use the lexicographically sortable UTC form `yyyy-MM-dd HH:mm:ss.SSS`. The backend normalizes ISO-8601 input before storage.
 - Local embeddings: [ARCHITECTURE.md](Desktop/Sources/LocalInference/ARCHITECTURE.md).

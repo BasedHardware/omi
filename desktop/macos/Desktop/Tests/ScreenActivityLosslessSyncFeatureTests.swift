@@ -6,7 +6,7 @@ final class ScreenActivityLosslessSyncFeatureTests: XCTestCase {
   func testProductionIsOnUnlessKilled() {
     XCTAssertTrue(
       ScreenActivityLosslessSyncFeature.isEnabled(
-        isNonProduction: false, localOverrideValue: nil, isKilled: false))
+        isNonProduction: false, localOverrideValue: "0", isKilled: false))
     XCTAssertFalse(
       ScreenActivityLosslessSyncFeature.isEnabled(
         isNonProduction: false, localOverrideValue: nil, isKilled: true))
