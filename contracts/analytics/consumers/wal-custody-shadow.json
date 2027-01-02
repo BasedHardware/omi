@@ -1,0 +1,12 @@
+{
+  "id": "wal-custody-shadow",
+  "kind": "question",
+  "owner": "Goal: Pipeline",
+  "events": [
+    "walCustodyShadowDaily"
+  ],
+  "namespace_property": "$app_namespace",
+  "question": "How often does the custody state machine (SCA-9544) disagree with the legacy recording fields, and between which states? Divide the sum of mismatch_count by the sum of checked_count within one build. unsafe_release_count is the part where the phone deleted audio the machine had not seen proved.",
+  "zero_policy": "At most one event per phone and UTC day, a minute after an app launch, with the sums since the previous event. Missing events are unknown because delivery, consent, sampling and app activity affect coverage. An absent pendant_unread_records means no fresh ring reading, never an empty pendant. While unprojected_rows is above zero the minute totals are incomplete.",
+  "query": "contracts/analytics/consumers/wal-custody-shadow.sql"
+}

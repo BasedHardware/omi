@@ -1,0 +1,4 @@
+{
+  "kind": "none",
+  "reason": "The recording index gains shadow custody columns and a pendant range table that no screen, upload, retry or deletion reads; mobile-custody-shadow-off stops writing them."
+}

@@ -16,6 +16,7 @@ import 'package:omi/services/wals/live_wal_receipt.dart';
 import 'package:omi/services/wals/mobile_batch_buffer.dart';
 import 'package:omi/services/wals/wal_cold_history.dart';
 import 'package:omi/services/wals/wal_history_summary.dart';
+import 'package:omi/services/wals/custody_shadow.dart';
 import 'package:omi/services/wals/wal_sqlite_index.dart';
 import 'package:omi/services/wals/wal_sqlite_mode.dart';
 import 'package:omi/services/wals/wal_sqlite_store.dart';
@@ -249,7 +250,12 @@ class WalFileManager {
   /// Reads the kill switch once per process, and once more after start-up so a
   /// flip that analytics had not resolved yet applies at the next launch.
   static Future<bool> _readSqliteStoreGate() {
-    unawaited(Future<void>.delayed(const Duration(minutes: 1), WalSqliteStoreGate.remember));
+    unawaited(Future<void>.delayed(const Duration(minutes: 1), () async {
+      await WalSqliteStoreGate.remember();
+      await CustodyShadow.run(({on, required takeCounts}) async => _sqlitePath == null
+          ? null
+          : _sqliteIsolate(WalSqliteOp.custodyShadow, _sqlitePath!, CustodyShadow.arguments(on, takeCounts)));
+    }));
     return WalSqliteStoreGate.sqliteStoreAllowed();
   }
 

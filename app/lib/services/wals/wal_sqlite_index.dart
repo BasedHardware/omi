@@ -98,6 +98,7 @@ enum WalSqliteOp {
   commit,
   replaceAll,
   ownerStamp,
+  custodyShadow,
   // Read-only cold-history ops: WalFileManager runs these on its second
   // (reader) worker, so a long history summary never delays a commit.
   coldRows,
@@ -176,6 +177,9 @@ Object? walSqliteWorkerHandle(Object? message) {
     case WalSqliteOp.ownerStamp:
       return withWalSqliteStore(
           path, (store) => store.stampOwnerlessCold(m[2] as int?, m[3] as String, exclude: _strings(m[4]).toSet()));
+    case WalSqliteOp.custodyShadow:
+      return walSqliteCustodyShadowSync(path,
+          on: m[2] as bool?, owner: m[3] as String?, pairedDevices: _strings(m[4]).toSet(), takeCounts: m[5] as bool);
     case WalSqliteOp.batchJournals:
       return walBatchJournals(m[2] as String);
     case WalSqliteOp.coldRows:
@@ -271,6 +275,19 @@ WalSqliteCommit walSqliteCommitSync(String path, List<Object?> changePairs, List
         requireAuthority: true,
       ),
     );
+
+/// One custody shadow pass (SCA-9544); null when the store is not the index or the shadow is off.
+CustodyShadowReport? walSqliteCustodyShadowSync(String path,
+    {required bool? on, required String? owner, required Set<String> pairedDevices, required bool takeCounts}) {
+  // omi-perf-allow: sync-file-io -- runs in a wal_sqlite isolate.
+  if (!File(path).existsSync()) return null;
+  return withWalSqliteStore(path, (store) {
+    if (!store.authoritative) return null;
+    if (on != null) store.setCustodyShadow(on: on);
+    if (!store.custodyShadowOn) return null;
+    return store.custodyShadowPass(owner: owner, pairedDevices: pairedDevices, takeCounts: takeCounts);
+  });
+}
 
 /// The isolate exits after returning the list, transferring it without a
 /// second deep copy. No connection or conversation cache survives the load.

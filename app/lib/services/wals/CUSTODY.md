@@ -245,6 +245,32 @@ checkpoints (`pendant_custody_checkpoints`, SCA-7213). `wals.json`, `wals_backup
   rollback without the flip leaves an older build reading the pre-import `wals.json`. Turning the
   flag back off imports the JSON index again in full.
 
+### Custody state machine (shadow, SCA-9544 Stage 1)
+
+`custody_state_machine.dart` is a pure `transition(row, event)` over 11 states: `capturing`, `queued`,
+`sending`, `serverProcessing`, `waitingServer`, `needsUser`, `phoneOnly`, `settledUnproved`,
+`serverConfirmed`, `reclaimed`, `lost`. It runs beside the legacy fields and **authorizes nothing**: no
+screen, upload, retry, deletion, notification or firmware decision reads it. `payload_json` and the
+legacy columns stay complete and authoritative.
+
+- **Schema v2** adds nullable columns (`id`, `custody_state`, `custody_reason`, `route`, `next_attempt_at`,
+  `attempts`, `lease_owner`, `lease_until`, `job_id`, `proof_digest`; times in unix seconds) and
+  `pendant_ranges`. A v1 build still opens, reads and writes the file; rows it writes lose their shadow
+  columns and a later pass fills them in. A file with a newer or unreadable
+  `schema_version` is refused before any write (`WalSqliteNewerSchema`) and reads as unknown authority,
+  never as absent.
+- **Invariants.** A proof digest survives every event but `AudioChanged`. Automatic deletion is legal only
+  from `serverConfirmed` with the same SHA-256 as the file now. A legacy `synced` row without
+  `server_audio` evidence and a full digest is `settledUnproved`.
+- **Writes.** Each commit replays its legacy change as events in the same transaction. The legacy reading
+  always wins; a disagreement is only counted. A shadow failure leaves null columns and never fails the
+  commit. Legacy rows do not record an upload in flight, so the shadow never stores `sending`.
+- **Ranges.** Every pendant checkpoint save rewrites that device's `pendant_ranges`; null `proof` is audio
+  only the pendant holds. `AudioBacklog` reports an unseen or stale (15 min) pendant as unknown, never zero.
+- **Pass.** A minute after launch `CustodyShadow.run` applies the kill switch, reads at most 500 unseen rows
+  per commit while the app is in the foreground, and emits `WAL Custody Shadow Daily` at most once a day.
+- **Kill switch `mobile-custody-shadow-off`.** True stops the writes; the answer is kept in the store.
+
 Coverage retry timing lives in `Documents/wal_coverage_waits/` as a per-owner
 `walCoverageWaitsV1.<ownerHash>.json` snapshot and a matching `.jsonl` delta log.
 These files carry no authority to delete audio. Sign-out and account reset clear
