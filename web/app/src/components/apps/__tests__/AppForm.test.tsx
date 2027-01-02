@@ -234,6 +234,9 @@ describe('AppForm integration settings', () => {
     auth_steps: [{ name: 'Connect', url: 'https://a.test/oauth' }],
     actions: [{ action: 'create_conversation' }],
     chat_tools_manifest_url: 'https://a.test/.well-known/omi-tools.json',
+    chat_messages_enabled: true,
+    chat_messages_target: 'main',
+    chat_messages_notify: false,
   };
   const integrationApp = {
     ...app,
@@ -258,13 +261,52 @@ describe('AppForm integration settings', () => {
   }
 
   it('keeps the settings it does not show when the description is edited', async () => {
-    render(<AppForm mode="edit" app={integrationApp} />);
+    const edited = { ...integrationApp, capabilities: ['external_integration'] };
+    render(<AppForm mode="edit" app={edited} />);
     fireEvent.change(await screen.findByDisplayValue('Does a thing'), {
       target: { value: 'Does two things' },
     });
     const edit = await save();
+    expect(edit.description).toBe('Does two things');
     expect(edit.external_integration).toEqual(integration);
-    expect(edit.proactive_notification).toEqual({ scopes: ['user_name'] });
+  });
+
+  it('does not send the defaults the server fills in', async () => {
+    const shown = { triggers_on: 'memory_creation', webhook_url: 'https://a.test/hook' };
+    const edited = {
+      ...integrationApp,
+      capabilities: ['external_integration'],
+      external_integration: {
+        ...shown,
+        setup_completed_url: null,
+        setup_instructions_file_path: null,
+        is_instructions_url: true,
+        auth_steps: [],
+        app_home_url: null,
+        actions: [],
+        chat_tools_manifest_url: null,
+        chat_messages_enabled: false,
+        chat_messages_target: 'app',
+        chat_messages_notify: false,
+        mcp_server_url: null,
+        mcp_sign_in_required: false,
+      },
+    } as unknown as App;
+    render(<AppForm mode="edit" app={edited} />);
+    await screen.findByDisplayValue('Does a thing');
+    expect((await save()).external_integration).toEqual(shown);
+  });
+
+  it('does not send notification scopes that were not changed', async () => {
+    const scopes = ['user_name', 'user_context'];
+    render(
+      <AppForm
+        mode="edit"
+        app={{ ...integrationApp, proactive_notification: { scopes } }}
+      />,
+    );
+    await screen.findByDisplayValue('Does a thing');
+    expect(await save()).not.toHaveProperty('proactive_notification');
   });
 
   it('saves a cleared address and an added scope', async () => {
