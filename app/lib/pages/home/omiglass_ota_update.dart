@@ -382,7 +382,6 @@ class _OmiGlassOtaUpdateState extends State<OmiGlassOtaUpdate> {
       final connection = await _connect();
       if (!identical(_revisionDeadline, deadline) || !deadline.isActive) return;
       if (connection is! OmiGlassConnection) {
-        _sawRebootDisconnect = true;
         scheduleRetry();
         return;
       }
