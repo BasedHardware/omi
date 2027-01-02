@@ -39,37 +39,65 @@ const maxMergeHops = 16
 // go when that row is deleted, so the redirect alone is not a deletion. The deletion of the
 // surviving row queues its own notice for every absorbed ID.
 func (t *Tx) ConversationDeleted(uid, id string) (bool, error) {
+	deleted, missing, err := t.conversationDeletion(uid, id, false)
+	return deleted || missing, err
+}
+
+// VerifyConversationDeletion distinguishes absence from an accepted deletion for
+// inferred cleanup. Publication must still refuse either outcome.
+func (t *Tx) VerifyConversationDeletion(uid, id string) (deleted, missing bool, err error) {
+	return t.conversationDeletion(uid, id, true)
+}
+
+type deletionLink struct {
+	Deleted     bool   `firestore:"deleted"`
+	MergedInto  string `firestore:"sync_merged_into"`
+	KeptByMerge bool   `firestore:"kept_by_merge"`
+}
+
+func (t *Tx) conversationDeletion(uid, id string, verify bool) (deleted, missing bool, err error) {
 	for hop := range maxMergeHops {
-		if hop > 0 {
-			// Accepting a deletion writes this before the row is removed.
-			tombstone, err := Doc("users", uid, ConversationTombstones, id)
-			if err != nil {
-				return false, err
-			}
-			if gone, err := t.Get(tombstone, &struct{}{}); err != nil || gone {
-				return gone, err
-			}
-		}
-		ref, err := Doc("users", uid, "conversations", id)
+		link, exists, err := t.deletionLink(uid, id, verify, hop)
 		if err != nil {
-			return false, err
+			return false, false, err
 		}
-		var data struct {
-			Deleted    bool   `firestore:"deleted"`
-			MergedInto string `firestore:"sync_merged_into"`
+		if !exists {
+			return false, true, nil
 		}
-		exists, err := t.Get(ref, &data)
-		if err != nil {
-			return false, err
+		if !link.Deleted || link.MergedInto == "" {
+			return link.Deleted, false, nil
 		}
-		if !exists || (data.Deleted && data.MergedInto == "") {
-			return true, nil
-		}
-		if !data.Deleted {
-			return false, nil
-		}
-		id = data.MergedInto
+		id = link.MergedInto
 	}
 	// A loop shows no deletion, so keep the words.
-	return false, nil
+	return false, false, nil
+}
+
+func (t *Tx) deletionLink(uid, id string, verify bool, hop int) (deletionLink, bool, error) {
+	var link deletionLink
+	if verify || hop > 0 {
+		ref, err := Doc("users", uid, ConversationTombstones, id)
+		if err != nil {
+			return link, false, err
+		}
+		if exists, err := t.Get(ref, &link); err != nil || exists {
+			// A legacy merge donor marker can lack the survivor's ID.
+			if verify && link.KeptByMerge && link.MergedInto == "" {
+				return link, false, err
+			}
+			// A marker left by a merge redirects cleanup to the survivor.
+			// Publication retains its existing refusal on any survivor marker.
+			link.Deleted = true
+			if !verify {
+				link.MergedInto = ""
+			}
+			return link, exists, err
+		}
+	}
+	ref, err := Doc("users", uid, "conversations", id)
+	if err != nil {
+		return link, false, err
+	}
+	exists, err := t.Get(ref, &link)
+	return link, exists, err
 }

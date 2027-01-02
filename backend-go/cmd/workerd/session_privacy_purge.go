@@ -24,11 +24,13 @@ type sessionPurger struct {
 }
 
 type purgeMetrics struct {
-	age      prometheus.Gauge
-	byKind   *prometheus.GaugeVec
-	rows     *prometheus.GaugeVec
-	waiting  *prometheus.GaugeVec
-	failures *prometheus.CounterVec
+	age            prometheus.Gauge
+	byKind         *prometheus.GaugeVec
+	rows           *prometheus.GaugeVec
+	waiting        *prometheus.GaugeVec
+	failures       *prometheus.CounterVec
+	missing        prometheus.Counter
+	missingResults prometheus.Gauge
 }
 
 func newPurgeMetrics(reg *prometheus.Registry) purgeMetrics {
@@ -49,12 +51,20 @@ func newPurgeMetrics(reg *prometheus.Registry) purgeMetrics {
 			Name: "omi_session_privacy_waiting_age_seconds",
 			Help: "Oldest unfinished cleanup by kind and by the reason it waits, zero when empty.",
 		}, []string{"kind", "reason"}),
+		missingResults: prometheus.NewGauge(prometheus.GaugeOpts{
+			Name: "omi_session_privacy_missing_results_over_week",
+			Help: "Chunk rows with results in missing conversation purges enqueued over seven days ago.",
+		}),
+		missing: prometheus.NewCounter(prometheus.CounterOpts{
+			Name: "omi_session_privacy_missing_waits_total",
+			Help: "Inferred purges entering a wait for a missing card without deletion evidence.",
+		}),
 		failures: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "omi_session_privacy_purge_failures_total",
 			Help: "Failed cleanup attempts, including age read errors. Legal holds and open account deletions are not failures.",
 		}, []string{"stage", "cause"}),
 	}
-	reg.MustRegister(m.age, m.byKind, m.rows, m.waiting, m.failures)
+	reg.MustRegister(m.age, m.byKind, m.rows, m.waiting, m.failures, m.missing, m.missingResults)
 	return m
 }
 
@@ -71,10 +81,13 @@ func (m purgeMetrics) observe(backlog []sessionprivacy.Waiting) {
 			m.waiting.WithLabelValues(kind, string(reason)).Set(0)
 		}
 	}
+	var missingResults int64
 	for _, group := range backlog {
+		missingResults += group.MissingResults
 		m.rows.WithLabelValues(group.Kind, string(group.Reason)).Set(float64(group.Rows))
 		m.waiting.WithLabelValues(group.Kind, string(group.Reason)).Set(group.Oldest.Seconds())
 	}
+	m.missingResults.Set(float64(missingResults))
 }
 
 // A failed gauge read does not stop the cleanup, and a failed row does not stop the rows after it.
@@ -92,9 +105,11 @@ func (p sessionPurger) pass(ctx context.Context) error {
 
 func (p sessionPurger) eraser() sessionprivacy.Eraser {
 	return sessionprivacy.Eraser{
-		Begin:  p.gate,
-		Verify: p.verify,
-		Remove: p.remove,
+		Begin:   p.gate,
+		Verify:  p.verify,
+		Remove:  p.remove,
+		Expired: p.objects.StagingExpired,
+		Missing: func() { p.missing.Inc() },
 		Failed: func(err error) {
 			p.failures.WithLabelValues("cleanup", sessionFailureCause(err)).Inc()
 		},
@@ -122,10 +137,10 @@ func eraseGate(docs *docstore.Store) func(context.Context, string) (bool, func(c
 
 // verify checks an inferred purge. A merged conversation counts as deleted only when its survivor is.
 func (p sessionPurger) verify(ctx context.Context, uid, id string) (sessionprivacy.Verdict, error) {
-	var deleted bool
+	var deleted, missing bool
 	err := p.queue.Tenant(ctx, uid, func(scope *queue.Scope) error {
 		return p.docs.Fenced(ctx, scope.Admitting(), uid, func(tx *docstore.Tx) (err error) {
-			deleted, err = tx.ConversationDeleted(uid, id)
+			deleted, missing, err = tx.VerifyConversationDeletion(uid, id)
 			return err
 		})
 	})
@@ -137,6 +152,8 @@ func (p sessionPurger) verify(ctx context.Context, uid, id string) (sessionpriva
 		return sessionprivacy.VerdictDeleted, nil
 	case err != nil:
 		return sessionprivacy.VerdictUnknown, err
+	case missing:
+		return sessionprivacy.VerdictMissing, nil
 	case deleted:
 		return sessionprivacy.VerdictDeleted, nil
 	}

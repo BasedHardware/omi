@@ -21,6 +21,8 @@ const (
 	WaitOwnerDeleting WaitReason = "owner_deleting"
 	// WaitRestore is a live conversation. Its session still has to be returned to work.
 	WaitRestore WaitReason = "restore"
+	// WaitMissing means neither a card nor proof of deletion was found.
+	WaitMissing WaitReason = "missing"
 	// WaitStorage is a failed object listing or delete.
 	WaitStorage WaitReason = "storage_error"
 	// WaitUnknown is any other failure.
@@ -29,7 +31,7 @@ const (
 
 // WaitReasons lists every reason a backlog row can carry.
 func WaitReasons() []WaitReason {
-	return []WaitReason{WaitPending, WaitHeld, WaitOwnerDeleting, WaitRestore, WaitStorage, WaitUnknown}
+	return []WaitReason{WaitPending, WaitHeld, WaitOwnerDeleting, WaitRestore, WaitMissing, WaitStorage, WaitUnknown}
 }
 
 // Verdict is the current state of the conversation behind an inferred purge.
@@ -42,6 +44,8 @@ const (
 	VerdictDeleted
 	// VerdictLive means the conversation exists and is not deleted.
 	VerdictLive
+	// VerdictMissing is absence without a deletion marker.
+	VerdictMissing
 	// VerdictOwnerDeleting means an account deletion hides the conversation's state.
 	VerdictOwnerDeleting
 )
@@ -56,6 +60,10 @@ type Eraser struct {
 	// Remove deletes staged objects. A blank chunk key is the owner's whole staging prefix. It stops
 	// with ErrMore once SliceSpent(ctx) and objects are left.
 	Remove func(ctx context.Context, uid, chunk string) error
+	// Expired reports whether the bucket has removed every version of a staged chunk.
+	Expired func(ctx context.Context, uid, chunk string) (bool, error)
+	// Missing observes a committed transition to waiting for a missing card.
+	Missing func()
 	// Failed observes each failed row, after the row has been backed off.
 	Failed func(error)
 }
@@ -80,9 +88,10 @@ const (
 type slice struct {
 	Eraser
 
-	cancel  context.CancelFunc
-	release func(context.Context) error
-	unknown bool
+	cancel     context.CancelFunc
+	release    func(context.Context) error
+	unknown    bool
+	expiryOnly bool
 }
 
 func (e Eraser) slice(ctx context.Context) (context.Context, *slice) {
@@ -115,7 +124,7 @@ func (w *slice) permit(ctx context.Context, uid string) error {
 
 func (w *slice) remove(ctx context.Context, uid, chunk string) error {
 	err := w.Remove(ctx, uid, chunk)
-	if err == nil || errors.Is(err, ErrMore) {
+	if err == nil || errors.Is(err, ErrMore) || errors.Is(err, errMissing) {
 		return err
 	}
 	w.unknown = true
@@ -142,6 +151,8 @@ func waitReason(err error) WaitReason {
 		return WaitHeld
 	case errors.Is(err, errOwnerDeleting):
 		return WaitOwnerDeleting
+	case errors.Is(err, errMissing):
+		return WaitMissing
 	case errors.Is(err, errRestore):
 		return WaitRestore
 	case errors.Is(err, ErrMore), errors.Is(err, docstore.ErrEraseGateBusy):
@@ -154,16 +165,18 @@ func waitReason(err error) WaitReason {
 
 var errOwnerDeleting = errors.New("account deletion is not final")
 
+var errMissing = errors.New("waiting for staging lifecycle")
+
 var errRestore = errors.New("live conversation waits for its restore")
 
 // Expected reports a wait that is correct behaviour rather than a failure or a delay.
 func (r WaitReason) Expected() bool {
-	return r == WaitHeld || r == WaitOwnerDeleting || r == WaitRestore
+	return r == WaitHeld || r == WaitOwnerDeleting || r == WaitRestore || r == WaitMissing
 }
 
 // backoffSQL delays a waiting row. An expected wait lasts days, so check hourly. A failure waits a tenth of its age, between 30 seconds and 15 minutes.
 func backoffSQL(since string) string {
-	return `clock_timestamp()+CASE WHEN $1 IN ('held','owner_deleting','restore') THEN interval '1 hour'
+	return `clock_timestamp()+CASE WHEN $1 IN ('held','owner_deleting','restore','missing') THEN interval '1 hour'
 		WHEN $1='pending' THEN interval '30 seconds'
 		ELSE LEAST(GREATEST((clock_timestamp()-` + since + `)/10,interval '30 seconds'),interval '15 minutes') END`
 }
