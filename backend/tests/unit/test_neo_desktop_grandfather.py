@@ -179,13 +179,15 @@ class TestWebhookBuilderPopulatesPeriodStart:
     def test_reconcile_paths_set_current_period_start(self):
         with open('utils/subscription.py', encoding='utf-8') as f:
             src = f.read()
-        # find_active_paid_subscription_for_user + reconcile_basic_plan_with_stripe.
+        # _first_active_paid feeds find_active_paid_subscription_for_user + reconcile_basic_plan_with_stripe.
         assert (
             "current_period_start=d.get('current_period_start')" in src
         ), "find_active_paid_subscription_for_user must set current_period_start"
+        reconcile_idx = src.find('async def reconcile_basic_plan_with_stripe(')
+        assert reconcile_idx != -1, "reconcile_basic_plan_with_stripe not found"
         assert (
-            "subscription.current_period_start = stripe_sub_dict.get('current_period_start')" in src
-        ), "reconcile_basic_plan_with_stripe must set current_period_start"
+            '_first_active_paid(' in src[reconcile_idx:]
+        ), "reconcile_basic_plan_with_stripe must populate Subscription via _first_active_paid"
 
 
 class TestPolicyDocstring:

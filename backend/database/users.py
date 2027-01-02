@@ -57,6 +57,7 @@ from database.conversation_effect_fence import (
     ConversationEffectSource,
     ProfileConversationInput,
     require_active_account,
+    require_account_not_erasing,
 )
 from database.live_account_writes import merge_user_row, set_for_account, write_projected_user_row
 from database.account_deletion_policy import (
@@ -2315,7 +2316,8 @@ def update_user_subscription(
             current.stripe_subscription_id != expected_stripe_grace.stripe_subscription_id
             or current.provider is not None
             or current.status != SubscriptionStatus.active
-            or current.plan.value not in PAID_PLAN_IDS
+            # Late payment can restore the exact Basic term left by a dunning cancel.
+            or (current.plan.value not in PAID_PLAN_IDS and expected_stripe_grace.plan != PlanType.basic)
         ):
             return 'obsolete'
         # A new term needs a fresh Stripe decision. Display fields can change without changing entitlement.
@@ -3283,16 +3285,7 @@ def set_default_task_integration(uid: str, app_key: str) -> None:
 
 
 def get_integration(uid: str, app_key: str) -> Optional[dict]:
-    """
-    Get a specific integration connection.
-
-    Args:
-        uid: User ID
-        app_key: Integration app key (e.g., 'google_calendar', 'whoop')
-
-    Returns:
-        Connection details or None if not found
-    """
+    """Return the stored integration, or None when disconnected."""
     user_ref = db.collection('users').document(uid)
     integration_ref = user_ref.collection('integrations').document(app_key)
     doc = integration_ref.get()
@@ -3303,15 +3296,7 @@ def get_integration(uid: str, app_key: str) -> Optional[dict]:
 
 
 def set_integration(uid: str, app_key: str, data: dict, *, during_grace: bool = False) -> None:
-    """
-    Save or update an integration connection.
-
-    Args:
-        uid: User ID
-        app_key: Integration app key (e.g., 'google_calendar', 'whoop')
-        data: Connection details to save
-        during_grace: Keep a refreshed token of an existing connection while the owner can still cancel a deletion
-    """
+    """Merge connection data at sign-in. Token refreshes use update_integration_tokens."""
     user_ref = db.collection('users').document(uid)
     integration_ref = user_ref.collection('integrations').document(app_key)
 
@@ -3327,17 +3312,31 @@ def set_integration(uid: str, app_key: str, data: dict, *, during_grace: bool = 
     )
 
 
+def update_integration_tokens(
+    uid: str, app_key: str, expected_refresh_token: Optional[str], updates: dict, *, during_grace: bool = False
+) -> bool:
+    """Only refresh the grant we read. A disconnect or reconnect wins the race."""
+    client = get_firestore_client()
+    ref = client.collection('users').document(uid).collection('integrations').document(app_key)
+    check = require_account_not_erasing if during_grace else require_active_account
+
+    @transactional
+    def apply(transaction):
+        check(transaction, client, uid)
+        doc = ref.get(transaction=transaction)
+        if not doc.exists:
+            return False
+        token = doc.to_dict().get('refresh_token')
+        if token != expected_refresh_token and (expected_refresh_token is not None or token):
+            return False
+        transaction.update(ref, {**updates, 'updated_at': datetime.now(timezone.utc)})
+        return True
+
+    return run_transactional(client, apply, transient=True)
+
+
 def delete_integration(uid: str, app_key: str) -> bool:
-    """
-    Delete an integration connection.
-
-    Args:
-        uid: User ID
-        app_key: Integration app key
-
-    Returns:
-        True if deleted, False if not found
-    """
+    """Delete a connection, returning False if it was already absent."""
     user_ref = db.collection('users').document(uid)
     integration_ref = user_ref.collection('integrations').document(app_key)
 

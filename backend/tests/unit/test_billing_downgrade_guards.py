@@ -253,7 +253,7 @@ def test_subscription_deleted_webhook_preserves_trialing_sub_on_same_customer(mo
         monkeypatch,
         _deleted_sub_event(),
         [
-            (payment, 'stripe_binding_guard', lambda uid: guarded),
+            (payment, 'stripe_binding_guard_state', lambda uid: 'verified' if guarded else 'legacy'),
             (payment.users_db, 'get_user_profile', lambda uid: {'uid': uid}),
             (payment.users_db, 'get_existing_user_subscription', lambda uid: stored),
             (
@@ -295,7 +295,7 @@ def test_subscription_deleted_webhook_fails_closed_on_stripe_list_error(monkeypa
         monkeypatch,
         _deleted_sub_event(),
         [
-            (payment, 'stripe_binding_guard', lambda uid: guarded),
+            (payment, 'stripe_binding_guard_state', lambda uid: 'verified' if guarded else 'legacy'),
             (payment.users_db, 'get_user_profile', lambda uid: {'uid': uid}),
             (payment.users_db, 'get_existing_user_subscription', lambda uid: stored),
             (

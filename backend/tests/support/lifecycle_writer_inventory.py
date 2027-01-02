@@ -4876,7 +4876,6 @@ FIELD_SITES = {
         ('score_recording', 'status', "'NOT_EVALUATED'", ('reference_words', 'status')),
     ],
     'utils/stt/streaming.py': [('ProviderAccountRejection.__init__', 'status', 'status', ('status',))],
-    'utils/subscription.py': [('reconcile_basic_plan_with_stripe', 'status', 'SubscriptionStatus.active', ('status',))],
     'utils/subscription_schedule_discounts.py': [
         (
             'schedule_to_dict',
