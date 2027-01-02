@@ -51,6 +51,19 @@ func TestF18QuietArmKeepsEarlierWakeAndKeyEvidence(t *testing.T) {
 	}
 }
 
+// Python arms desktop rows too; a source Go refuses here would retire their checks.
+func TestF18QuietArmsDesktopRecordings(t *testing.T) {
+	t.Parallel()
+	store, bench, ref := quietFixture(t)
+	row := read(t, bench, conversationPath)
+	row["source"] = "desktop"
+	put(t, bench, conversationPath, row)
+	armed, err := store.ArmQuiet(t.Context(), queuetest.Admitting(t, ref.Owner), ref, 120, false)
+	if err != nil || armed.Generation != 1 || !armed.Due.Equal(store.Clock.Now().Add(120*time.Second)) {
+		t.Fatalf("desktop check: %+v %v", armed, err)
+	}
+}
+
 func TestF19QuietSuccessorBeforeAdmissionAndReconnectFence(t *testing.T) {
 	t.Parallel()
 	store, bench, ref := quietFixture(t)

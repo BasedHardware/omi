@@ -1,4 +1,4 @@
-"""Ship-on durable pendant/phone disconnect and crash recovery."""
+"""Ship-on durable pendant/phone/desktop disconnect and crash recovery."""
 
 from __future__ import annotations
 

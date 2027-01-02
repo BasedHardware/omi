@@ -42,7 +42,7 @@ from utils.conversations.lifecycle_clocks import speech_clock
 
 QUIET_CHECK_KIND = 'listen_quiet_check'
 QUIET_CHECK_STATUS = 'waiting_quiet'
-QUIET_SOURCES = frozenset({'omi', 'phone'})
+QUIET_SOURCES = frozenset({'omi', 'phone', 'desktop'})
 
 ARM_OUTCOMES = Counter('listen_quiet_check_arm_total', 'Quiet-check arm attempts by durable outcome', ['outcome'])
 ARM_METRICS = {
@@ -211,11 +211,23 @@ def arm_quiet_check(
     return result
 
 
+def _unregistered_desktop(row: dict[str, Any]) -> bool:
+    """A live desktop row that never registered audio, so no recording owner will close it."""
+    return (
+        row.get('source') == 'desktop'
+        and row.get('record_lane_owner') is None
+        and 'record_upload_revision' not in row
+        and not row.get('record_upload_sessions')
+        and not row.get('record_upload_failed')
+        and not row.get('server_batch_audio_received')
+    )
+
+
 def quiet_empty_candidate(row: dict[str, Any]) -> bool:
     """Metadata fence; storage emptiness and lease expiry are separate proofs."""
     return bool(
         RETAINED_AT not in row
-        and proven_empty(row)
+        and (proven_empty(row) or _unregistered_desktop(row))
         and not row.get('has_content')
         and not row.get('audio_files')
         and not row.get('record_audio_partial')

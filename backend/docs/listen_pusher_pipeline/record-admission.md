@@ -106,8 +106,8 @@ protected even after archive closure when no committed span exists.
 
 `QUIET_EMPTY_EXIT_ENABLED` defaults off. When explicitly true, expired quiet
 checks may return `empty_ready` outside V2 only for exact batch-live-owned,
-proven-empty captures with no pointers/tokens/failure and an empty raw/archive
-storage proof. Cleanup repeats that proof in the expired-lease transaction.
+proven-empty captures with no pointers/tokens/failure, or desktop rows that never
+registered audio. Both need an empty raw/archive storage proof. Cleanup repeats that proof in the expired-lease transaction.
 Other shapes follow base admission; unbounded refusals retire the check with a
 named repair/operator-review exit while preserving the row.
 Due times, dispatch and recording lease durations are unchanged.
@@ -823,7 +823,7 @@ A scope-only correction that changes Speaker A/A to A/B therefore cannot keep a
 stale client projection. Owner and bound-person segments do not contribute to
 this unnamed-voice scope guard.
 
-`LISTEN_QUIET_FINALIZATION_ENABLED=true` is the default. Mono `omi` and `phone`
+`LISTEN_QUIET_FINALIZATION_ENABLED=true` is the default. Mono `omi`, `phone` and `desktop`
 recordings arm one opaque `quiet-*` check in `conversation_finalization_jobs`
 on session setup and every socket exit (including drain/network failure).
 Arming on setup covers process death before teardown, including rows that gain
@@ -840,8 +840,8 @@ through the normal transactional `SERVER_RECOVERY` lifecycle path with
 `require_cloud_tasks=True`. That admission rechecks status, content, protected
 output, locks, discard/deletion, quiet time and the live lease. A reconnect
 between evaluation and admission therefore wins; a reconnect with a new
-conversation identity does not suppress the old row's obligation. Desktop
-clean-close and multichannel processing keep their existing paths. Their
+conversation identity does not suppress the old row's obligation. A desktop
+1000 close with content, a desktop batch capture and multichannel processing still finalize at teardown. Their
 existing job bindings also fence any quiet check of the same row.
 
 An at-ceiling row can never commit admission: the finalization binding grows the document, so a document at Firestore's 1 MiB limit fails
