@@ -2448,6 +2448,11 @@ actor RewindDatabase {
     ProactivityRetirementMigration.registerMigration(on: &migrator)
     migrator = addingSpeakerLabelSourceMigration(migrator)
     RewindHotPathSchema.registerMigrations(on: &migrator)
+    migrator.registerMigration("protectLocalUploadWords") { db in
+      try db.alter(table: "transcription_sessions") { t in
+        t.add(column: "localUploadGuard", .text)
+      }
+    }
     return migrator
   }
 

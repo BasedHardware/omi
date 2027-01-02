@@ -31,19 +31,40 @@ extension TranscriptionStorage {
     cacheScope: ConversationCacheWriteScope? = nil,
     cacheGeneration: Int? = nil
   ) async throws {
-    guard !conversation.transcriptSegments.isEmpty else { return }
+    guard conversation.transcriptSegmentsIncluded || conversation.isLocked else { return }
 
     let db = try await ensureInitialized()
 
     try await db.write { database in
       try withConversationCacheScope(cacheScope, generation: cacheGeneration) {
-        guard let session = try TranscriptionSessionRecord.fetchOne(database, key: sessionId), !session.deleted else {
+        guard var session = try TranscriptionSessionRecord.fetchOne(database, key: sessionId), !session.deleted else {
           return
         }
+        if session.localUploadGuard == .recovered {
+          guard session.backendId == conversation.id, !conversation.isFromCache else { return }
+          if let cached = session.serverUpdatedAt, let incoming = conversation.updatedAt, incoming < cached { return }
+          // A verified copy follows later server corrections. Its guard only silences meeting alerts.
+          if conversation.isLocked || conversation.transcriptSegments.isEmpty {
+            try database.execute(sql: "DELETE FROM transcription_segments WHERE sessionId = ?", arguments: [sessionId])
+            return
+          }
+        }
+        guard !conversation.transcriptSegments.isEmpty else { return }
         let existingSegments =
           try TranscriptionSegmentRecord
           .filter(Column("sessionId") == sessionId)
+          .order(Column("segmentOrder").asc)
           .fetchAll(database)
+        if session.protectsLocalWords {
+          guard session.backendSynced, session.backendId == conversation.id,
+            LocalUploadReceipt.covers(existingSegments, with: conversation)
+          else { return }
+          // Release protection only in the transaction that installs a complete server copy.
+          if session.localUploadGuard == .awaitingWords {
+            session.localUploadGuard = nil
+            try session.update(database)
+          }
+        }
         var existingBySegmentId: [String: TranscriptionSegmentRecord] = [:]
         var existingByOrder: [Int: TranscriptionSegmentRecord] = [:]
         for segment in existingSegments {

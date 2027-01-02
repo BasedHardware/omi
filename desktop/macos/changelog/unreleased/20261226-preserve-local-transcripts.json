@@ -1,0 +1,3 @@
+{
+  "change": "Fixed an issue where syncing a recording could replace its transcript on this Mac with an incomplete copy"
+}

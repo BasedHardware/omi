@@ -730,10 +730,12 @@ extension APIClient {
     let status: String
     let discarded: Bool
     let meetingTreatmentEligible: Bool
+    let recoveredFromSessionID: String?
 
     enum CodingKeys: String, CodingKey {
       case id
       case status
+      case recoveredFromSessionID = "recovered_from_session_id"
       case discarded
       case meetingTreatmentEligible = "meeting_treatment_eligible"
     }
@@ -743,6 +745,7 @@ extension APIClient {
       id = try container.decode(String.self, forKey: .id)
       status = try container.decodeIfPresent(String.self, forKey: .status) ?? ConversationStatus.processing.rawValue
       discarded = try container.decodeIfPresent(Bool.self, forKey: .discarded) ?? false
+      recoveredFromSessionID = try container.decodeIfPresent(String.self, forKey: .recoveredFromSessionID)
       meetingTreatmentEligible = try container.decodeIfPresent(Bool.self, forKey: .meetingTreatmentEligible) ?? false
     }
   }

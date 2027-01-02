@@ -87,6 +87,8 @@ private final class FinalizationRecoveryURLStub: URLProtocol {
       ))
 
     let path = url.path
+    let fallbackID = ConversationDeletionIdentity.fromSegmentsID(
+      uid: RewindDatabase.currentUserId ?? "", clientSessionID: "client-fallback-id")
     if path == "/v1/conversations/from-segments" {
       guard let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil) else {
         return
@@ -94,9 +96,9 @@ private final class FinalizationRecoveryURLStub: URLProtocol {
       client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
       client?.urlProtocol(
         self,
-        didLoad: Data(#"{"id":"local-fallback-conversation","status":"processing","discarded":false}"#.utf8)
+        didLoad: Data(#"{"id":"\#(fallbackID)","status":"processing","discarded":false}"#.utf8)
       )
-    } else if path == "/v1/conversations/local-fallback-conversation" {
+    } else if path == "/v1/conversations/\(fallbackID)" {
       guard let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil) else {
         return
       }
@@ -106,7 +108,8 @@ private final class FinalizationRecoveryURLStub: URLProtocol {
         didLoad: Data(
           """
           {
-            "id": "local-fallback-conversation",
+            "id": "\(fallbackID)",
+            "transcript_segments": [{"text":"saved transcript for recovery","is_user":false,"speaker":"SPEAKER_00","start":0,"end":1}],
             "created_at": "2026-07-07T10:00:00Z",
             "started_at": "2026-07-07T10:00:00Z",
             "finished_at": "2026-07-07T10:01:00Z",
@@ -657,7 +660,9 @@ final class TranscriptionFinalizationStateMachineTests: XCTestCase {
     let storedSession = try await TranscriptionStorage.shared.getSession(id: sessionId)
     let session = try XCTUnwrap(storedSession)
     XCTAssertEqual(session.status, .completed)
-    XCTAssertEqual(session.backendId, "local-fallback-conversation")
+    let fallbackID = ConversationDeletionIdentity.fromSegmentsID(
+      uid: RewindDatabase.currentUserId ?? "", clientSessionID: "client-fallback-id")
+    XCTAssertEqual(session.backendId, fallbackID)
     XCTAssertTrue(session.backendSynced)
     XCTAssertEqual(session.title, "Hydrated local fallback")
     XCTAssertEqual(session.overview, "Hydrated overview")
@@ -669,12 +674,12 @@ final class TranscriptionFinalizationStateMachineTests: XCTestCase {
     XCTAssertEqual(postRequests.first?.url.path, "/v1/conversations/from-segments")
     XCTAssertEqual(
       getRequests.filter { !$0.url.path.hasSuffix("/finalization") }.map(\.url.path),
-      ["/v1/conversations/client-fallback-id", "/v1/conversations/local-fallback-conversation"],
+      ["/v1/conversations/client-fallback-id", "/v1/conversations/\(fallbackID)"],
       "the server is asked for its own copy before the saved text goes up"
     )
     XCTAssertEqual(
       getRequests.filter { $0.url.path.hasSuffix("/finalization") }.map(\.url.path),
-      ["/v1/conversations/local-fallback-conversation/finalization"]
+      ["/v1/conversations/\(fallbackID)/finalization"]
     )
 
     let body = try XCTUnwrap(postRequests.first?.body)
@@ -1179,7 +1184,7 @@ final class TranscriptionFinalizationStateMachineTests: XCTestCase {
     XCTAssertNil(session)
   }
 
-  func testFromSegmentsSuccessWithCompletionConflictMarksRetryableFailure() async throws {
+  func testFromSegmentsSuccessWithUnverifiedAlternateIDStopsWithoutReadingIt() async throws {
     FinalizationRecoveryURLStub.reset()
     setenv("OMI_PYTHON_API_URL", "https://finalization-recovery.test/", 1)
     let config = URLSessionConfiguration.ephemeral
@@ -1217,7 +1222,9 @@ final class TranscriptionFinalizationStateMachineTests: XCTestCase {
     let storedSession = try await TranscriptionStorage.shared.getSession(id: sessionId)
     let session = try XCTUnwrap(storedSession)
     XCTAssertEqual(session.status, .failed)
-    XCTAssertEqual(session.retryCount, 1)
+    XCTAssertEqual(session.retryCount, 0)
+    XCTAssertEqual(session.localUploadGuard, .held)
+    XCTAssertFalse(session.canRetry)
     XCTAssertEqual(session.backendId, "existing-backend-id")
     XCTAssertFalse(session.backendSynced)
     let segmentCount = try await TranscriptionStorage.shared.getSegmentCount(sessionId: sessionId)

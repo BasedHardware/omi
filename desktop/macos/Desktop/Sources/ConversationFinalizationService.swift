@@ -149,6 +149,7 @@ actor ConversationFinalizationService {
   static func isDueForRecovery(
     _ session: TranscriptionSessionRecord, now: Date, maxRetries: Int, maxLocalFallbackRetries: Int = 3
   ) -> Bool {
+    guard session.localUploadGuard != .held else { return false }
     guard session.status == .failed else { return true }
     if now.timeIntervalSince(session.updatedAt) >= session.retryBackoffSeconds {
       return true
@@ -214,6 +215,8 @@ actor ConversationFinalizationService {
   /// match it and would store the conversation twice. Only a definite "not here", or a copy that
   /// can't get its words any more, allows the upload; an outage throws, and the next attempt asks again.
   private func completeFromServerCopy(session: TranscriptionSessionRecord) async throws -> Bool {
+    // Once a fallback has been posted, only its receipt can retire that upload.
+    guard session.localUploadGuard != .fallback else { return false }
     let serverIds = [session.clientConversationId, session.backendId].compactMap { $0 }.filter { !$0.isEmpty }
     guard let sessionId = session.id, let serverId = serverIds.first else { return false }
     let copy: ServerConversation
@@ -342,6 +345,7 @@ actor ConversationFinalizationService {
   }
 
   private func uploadLocalSegments(sessionId: Int64, allowBackendIdOverride: Bool = false) async throws -> Bool {
+    let owner = RecordingOwnerScope.binding
     let uploadGeneration = await RewindDatabase.shared.poolGeneration()
     guard let bundle = try await TranscriptionStorage.shared.getSessionWithSegments(id: sessionId) else {
       throw TranscriptionStorageError.sessionNotFound
@@ -398,36 +402,56 @@ actor ConversationFinalizationService {
       client_processing: clientProcessing,
       captureEvidence: nil
     )
+    if bundle.session.effectiveFinalizationStrategy == .cloudReconcile {
+      try await TranscriptionStorage.shared.protectFallback(bundle, generation: uploadGeneration)
+    }
+    try RecordingOwnerScope.requireCurrentOwner()
+    try RecordingOwnerScope.requireAuthorization()
+    guard owner == RecordingOwnerScope.binding else { throw CancellationError() }
     let response = try await apiClient.createConversationFromSegments(request)
-    if response.status == "deleted" {
+    try RecordingOwnerScope.requireCurrentOwner()
+    try RecordingOwnerScope.requireAuthorization()
+    let canonical = LocalUploadReceipt.matchesCanonicalUpload(bundle.session, conversationID: response.id, uid: owner)
+    if response.status == "deleted", response.recoveredFromSessionID == nil, canonical {
       // A terminal deletion ack resolves this exact upload; never hydrate or retry it.
-      try await TranscriptionStorage.shared.deleteSession(id: sessionId, expectedGeneration: uploadGeneration)
+      try await TranscriptionStorage.shared.deleteSession(
+        id: sessionId, expectedGeneration: uploadGeneration, expectedIdentity: response.id, expectedUpload: bundle)
       return false
     }
-    let status = LocalConversationStatus(rawValue: response.status) ?? .processing
+    // A background receipt check must not start first-open processing.
+    let detail: ServerConversation?
+    let acceptsIdentity =
+      canonical && (allowBackendIdOverride || bundle.session.canAcceptCompletion(backendId: response.id))
+    let matchesRecovery = response.recoveredFromSessionID == request.client_conversation_id
+    if response.status == "deleted" || response.id.isEmpty
+      || !(response.recoveredFromSessionID == nil ? acceptsIdentity : matchesRecovery)
+    {
+      detail = nil
+    } else {
+      detail = try? await apiClient.getConversation(id: response.id, polling: true)
+    }
+    let upload = LocalUploadReceipt(
+      generation: uploadGeneration, sent: bundle, clientSessionID: request.client_conversation_id, response: response,
+      detail: detail,
+      cloudFallback: allowBackendIdOverride, owner: owner)
     let completed = try await TranscriptionStorage.shared.markSessionCompleted(
       id: sessionId,
       backendId: response.id,
-      conversationStatus: status,
-      allowBackendIdOverride: allowBackendIdOverride
+      conversationStatus: LocalConversationStatus(rawValue: response.status) ?? .processing,
+      allowBackendIdOverride: allowBackendIdOverride,
+      upload: upload
     )
-    guard completed else {
-      if let latest = try await TranscriptionStorage.shared.getSession(id: sessionId),
-        latest.status == .completed,
-        latest.backendSynced
-      {
-        return response.meetingTreatmentEligible
-      }
-      throw TranscriptionStorageError.invalidState(
-        "from-segments returned \(response.id) but local completion was rejected"
-      )
+    guard completed, let detail, detail.id == response.id else { return false }
+    do {
+      _ = try await TranscriptionStorage.shared.syncServerConversation(detail)
+    } catch {
+      logError("ConversationFinalization: Failed to cache verified upload", error: error)
+      return false
     }
-    let hydrated = await hydrateUploadedLocalConversation(id: response.id)
-    if bundle.session.conversationRole == .meeting, let hydrated {
-      // Notes are already written by `/from-segments`; adjudicate now so the screenshots exist on
-      // every surface before anyone opens the note. Nothing waits for it.
+    guard upload.protection == nil else { return false }
+    if bundle.session.conversationRole == .meeting {
       let pass = screenEvidencePass
-      Task { _ = await pass.afterCreation(conversation: hydrated) }
+      Task { _ = await pass.afterCreation(conversation: detail) }
     }
     log("ConversationFinalization: Uploaded local session \(sessionId) -> backend conversation \(response.id)")
     return response.meetingTreatmentEligible
@@ -481,22 +505,6 @@ actor ConversationFinalizationService {
       runtime: LocalInferenceRuntime.makeDefault(),
       store: GRDBLocalProjectionStore(queue: queue)
     )
-  }
-
-  @discardableResult
-  private func hydrateUploadedLocalConversation(id conversationId: String) async -> ServerConversation? {
-    do {
-      let conversation = try await apiClient.getConversation(id: conversationId)
-      _ = try await TranscriptionStorage.shared.syncServerConversation(conversation)
-      log("ConversationFinalization: Hydrated uploaded local conversation \(conversationId)")
-      return conversation
-    } catch {
-      logError(
-        "ConversationFinalization: Failed to hydrate uploaded local conversation \(conversationId)",
-        error: error
-      )
-      return nil
-    }
   }
 
   static func captureInterval(of session: TranscriptionSessionRecord) -> DateInterval {
@@ -1014,7 +1022,8 @@ actor ConversationFinalizationService {
     }
     do {
       guard let completed = try await TranscriptionStorage.shared.getSession(id: sessionId),
-        completed.status == .completed, completed.backendSynced, completed.backendId?.isEmpty == false
+        completed.status == .completed, completed.backendSynced, completed.backendId?.isEmpty == false,
+        completed.localUploadGuard == nil
       else { return }
       guard let conversationID = completed.backendId else { return }
       // `meetingTreatmentEligible` is deliberately NOT consulted here. It can originate
