@@ -339,6 +339,24 @@ func TestCohereStateErrorGraceAndRecovery(t *testing.T) {
 	if got := lane.choose(t.Context(), "owner", session.Soniox, &meta); got != session.Cohere {
 		t.Fatalf("recovered DB choose = %s, want cohere", got)
 	}
+
+	// Already-closed states (e.g. breaker) do not get grace on DB error; they surface "error".
+	f.exec("UPDATE cohere_lane SET closed_until=now()+interval '1 minute'")
+	lane.readAt = time.Now().Add(-cohereStateFresh - time.Millisecond)
+	meta = session.Metadata{Language: "ja"}
+	if got := lane.choose(t.Context(), "owner", session.Soniox, &meta); got != session.Soniox || lane.state != "breaker" {
+		t.Fatalf("breaker choose = %s state=%s", got, lane.state)
+	}
+	f.exec("ALTER TABLE cohere_lane RENAME TO gone")
+	lane.readAt = time.Now().Add(-cohereStateFresh - time.Millisecond)
+	beforeClosedErr := counted(t, lane.decisions.WithLabelValues("error"))
+	meta = session.Metadata{Language: "ja"}
+	if got := lane.choose(t.Context(), "owner", session.Soniox, &meta); got != session.Soniox || lane.state != "error" {
+		t.Fatalf("closed-state DB error = %s state=%s, want soniox/error", got, lane.state)
+	}
+	if counted(t, lane.decisions.WithLabelValues("error"))-beforeClosedErr != 1 {
+		t.Fatalf("expected error decision counter increment for closed-state DB error")
+	}
 }
 
 func TestCohereBreakerOpensAfterConsecutiveFailures(t *testing.T) {

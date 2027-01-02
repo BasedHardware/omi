@@ -7,5 +7,9 @@
 - **Changes:**
   - `backend/diarizer/cohere2_vllm_server.py`: lower `--gpu-memory-utilization` from `0.48` to `0.36` (reclaims `~2.7 GiB` unused KV cache while retaining `~3.8 GiB`, `>12x` peak).
   - `backend/charts/batch-pipeline-worker/values.yaml` & `templates/cohere-worker.yaml`: set `PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True` on `cohere-worker` and raise `cohereWorker.scaleDownStabilizationSeconds` from `1800` to `3600`.
-  - `backend-go/cmd/workerd/cohere_lane.go`: raise `cohereReadLimit` (`500ms` -> `1s`), log `CohereState` errors, and keep the last known-good state for up to `15s` (`cohereErrorGrace`) across single transient DB hiccups while still backing off probes by `5s`.
+  - `backend-go/cmd/workerd/cohere_lane.go`: raise `cohereReadLimit` (`500ms` -> `1s`), log `CohereState` errors, and keep an `"open"` cache for up to `15s` (`cohereErrorGrace`) across single transient DB hiccups while still backing off probes by `5s` (already-closed states surface `"error"` immediately).
+- **Owning contracts & runbooks:**
+  - [Cohere GPU lane runbook](../../runbooks/batch-vendor-routing-capacity.md#cohere-gpu-lane)
+  - [workerd Cohere lane contract](../../../../backend-go/cmd/workerd/README.md#cohere-gpu-lane)
+- **Verification:** `backend/tests/unit/test_batch_cohere_lane.py`, `backend/tests/unit/test_cohere2_vllm.py`, and `backend-go/cmd/workerd` `TestCohere*` (including `TestCohereStateErrorGraceAndRecovery`).
 - **Refs:** `SCA-11819`, `SCA-11838`.

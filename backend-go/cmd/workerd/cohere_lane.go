@@ -87,14 +87,14 @@ func (l *cohereLane) decide(ctx context.Context, uid string) string {
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	now := time.Now()
-	if now.Sub(l.readAt) >= cohereStateFresh {
+	if time.Since(l.readAt) >= cohereStateFresh {
 		state, err := l.store.CohereState(ctx)
+		now := time.Now()
 		if err != nil {
 			l.logger.WarnContext(ctx, "go_batch_cohere_lane", "operation", "state", "err", err)
-			// Keep the last known-good state across brief DB jitter instead of blackholing
+			// Keep an open cache across brief DB jitter instead of blackholing
 			// five seconds of admissions to vendors on a single transient timeout.
-			if !l.readAt.IsZero() && l.state != "" && l.state != "error" && now.Sub(l.goodAt) < cohereErrorGrace {
+			if !l.readAt.IsZero() && l.state == "open" && now.Sub(l.goodAt) < cohereErrorGrace {
 				l.readAt = now
 			} else {
 				l.state, l.readAt = "error", now
