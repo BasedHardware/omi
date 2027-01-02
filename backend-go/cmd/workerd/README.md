@@ -349,14 +349,14 @@ registry still requires the complete set of serving ports.
 ## Session publication
 
 Each workerd pass groups eligible sessions by time from capture end to latest
-intake. Zero through ten minutes is fresh. Other sessions catch up. Each
-group gets 16 attempts, with unused slots available to the other group.
+intake. Zero through ten minutes is fresh. Other sessions catch up. The two
+groups alternate across the slots left in the 32-attempt pass. Either group
+can borrow the other’s unused turns.
 Owners take turns within each group. At most four distinct sessions run at
-once. A failed attempt waits 30 seconds before this replica tries again, and
+once. An ordinary failure waits 30 seconds before this replica tries again, and
 the wait doubles with each failure in a row, to 15 minutes at most (10 to 15, spread by session). Success or
-new text resets it. Retries run after first attempts, at most four a pass and
-the longest overdue first, so failing sessions add at most one attempt to a
-pass. A session another replica is publishing is skipped, not waited for.
+new text resets it. Known failures retry last, at most four per pass,
+longest overdue first. A session another replica is publishing is skipped.
 The recording rollover delay remains ten minutes.
 
 Discovery checks four windows of up to 128 sessions each. Two cover recent
@@ -583,9 +583,24 @@ Firestore document or field size rejection. Each failed attempt also logs
 it read, and how many revisions the conversation lags, never an identifier or
 text (`TestPublicationFailureLogNamesCauseAndSizeOnly`, `TestFailedFlushReportsItsSize`).
 
-An oversized transcript keeps its place in the retry schedule when more words
-arrive, since they cannot make it smaller. Other failures start again with new words
-(`TestPublicationHoldEndsWithNewText`, `TestOversizedHoldOutlastsNewText`).
+A size rejection waits 1, 2, 4, then 8 hours, plus up to 15 minutes spread by
+session and replica from the first retry. Appending words preserves the wait.
+A new dirty window after a successful flush starts over. Conversation purges
+and removal of unflushed text on a protection refusal run independently of
+publication holds (`TestSizeHoldDoesNotDelayErasure`). Deleting a card cuts
+its interval in the Firestore tombstone transaction. If the recording is
+full, the card is hidden and the erasure job still owes the cut
+(`test_card_delete_atomic_firestore.py`). Neither path needs a size retry.
+
+After a restart, a session with a prior flush attempt and at least 15 minutes
+of dirty time gets up to a minute of jitter. Delivery lag measures freshness
+at intake. A fresh append keeps the same wait, while a new dirty window
+starts in the ordinary lanes (`TestRestartRecoveryDirtyWindow`). A prior flush
+may have succeeded. Recovery therefore gets up to 12 attempts per pass after
+ordinary work, ordered by the original deadline. Only confirmed size failures
+share one retry per replica every 10 seconds. At least 16 slots remain available
+for ordinary work (`TestRestartDrainsOrdinaryBacklog`,
+`TestRecoveryKeepsOriginalOrderAndSizeBudget`, `TestSizeRetriesSpreadAcrossReplicas`).
 
 `omi_go_batch_capture_to_text_seconds` measures the end of the sound to its first
 words in the conversation, with Python's `omi_batch_pipeline_capture_to_text_seconds`

@@ -18,6 +18,8 @@ type PublicationCandidate struct {
 	Since time.Time
 	// Revision is the session's text revision when it was selected.
 	Revision int64
+	// Retrying marks a prior flush attempt with at least 15 minutes of dirty time, regardless of delivery lag.
+	Retrying bool
 }
 
 // PublicationCursor walks the full key space, unsummarized sessions and
@@ -54,7 +56,7 @@ const publicationEligibility = `WHERE s.deleted_at IS NULL AND s.empty_at IS NUL
       )`
 
 const publicationFields = `uid,session_id,conversation_id,deleted_at,empty_at,revision,dirty_since,
-	last_result_at,last_chunk_at,capture_end_s,finish`
+	last_result_at,last_chunk_at,capture_end_s,finish,first_flush_started_at`
 
 const dirtySessions = `SELECT ` + publicationFields + ` FROM sessions
 	WHERE deleted_at IS NULL AND dirty_since IS NOT NULL AND dirty_since<=$8`
@@ -87,15 +89,17 @@ const publicationPageSQL = `WITH walk AS MATERIALIZED (
 	UNION SELECT ` + publicationFields + ` FROM dirty
 ), eligible AS (
 	SELECT s.uid,s.session_id,EXTRACT(EPOCH FROM s.last_chunk_at)-s.capture_end_s BETWEEN 0 AND 600 AS fresh,
-		COALESCE(s.dirty_since,s.last_chunk_at) AS since,s.revision
+		COALESCE(s.dirty_since,s.last_chunk_at) AS since,s.revision,
+		s.first_flush_started_at IS NOT NULL AND s.dirty_since IS NOT NULL
+			AND s.dirty_since <= as_of - interval '15 minutes' AS retrying
 	FROM candidates s JOIN queue_tenants q ON q.uid=s.uid COLLATE "default" CROSS JOIN (SELECT $1::timestamptz AS as_of) t
 	` + publicationEligibility + `
 )
-SELECT uid,session_id,fresh,since,revision,'',NULL::timestamptz FROM eligible
-UNION ALL (SELECT uid,session_id,false,$1::timestamptz,0,'walk',NULL FROM walk ORDER BY uid DESC,session_id DESC LIMIT 1)
-UNION ALL (SELECT '','',false,last_chunk_at,0,'idle',NULL FROM idle ORDER BY last_chunk_at DESC LIMIT 1)
+SELECT uid,session_id,fresh,since,revision,retrying,'',NULL::timestamptz FROM eligible
+UNION ALL (SELECT uid,session_id,false,$1::timestamptz,0,false,'walk',NULL FROM walk ORDER BY uid DESC,session_id DESC LIMIT 1)
+UNION ALL (SELECT '','',false,last_chunk_at,0,false,'idle',NULL FROM idle ORDER BY last_chunk_at DESC LIMIT 1)
 -- A short dirty page wraps immediately, keeping small backlogs visible on every pass.
-UNION ALL (SELECT uid,session_id,false,dirty_since,0,'dirty',last_result_at FROM dirty ORDER BY dirty_since,last_result_at OFFSET 127)`
+UNION ALL (SELECT uid,session_id,false,dirty_since,0,false,'dirty',last_result_at FROM dirty ORDER BY dirty_since,last_result_at OFFSET 127)`
 
 // Freeze each sweep so sustained intake cannot keep extending the tail.
 func (c PublicationCursor) args(now time.Time) []any {
@@ -115,7 +119,7 @@ func (s Store) PublicationPage(ctx context.Context, now time.Time, after Publica
 	var row PublicationCandidate
 	var cursor string
 	var result *time.Time
-	_, err = pgx.ForEachRow(rows, []any{&row.UID, &row.ID, &row.Fresh, &row.Since, &row.Revision, &cursor, &result}, func() error {
+	_, err = pgx.ForEachRow(rows, []any{&row.UID, &row.ID, &row.Fresh, &row.Since, &row.Revision, &row.Retrying, &cursor, &result}, func() error {
 		switch cursor {
 		case "walk":
 			next.PublicationTarget = row.PublicationTarget
