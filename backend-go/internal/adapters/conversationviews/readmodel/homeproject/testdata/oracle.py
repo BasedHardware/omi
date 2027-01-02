@@ -593,6 +593,17 @@ LIST_CASES = [
         None,
         {},
     ),
+    ('empty-capture-sync-owner', stale_capture(record_lane_owner='batch_sync_v1'), None, {}),
+    ('empty-capture-go-transcribing', stale_capture(go_recording_state='transcribing'), None, {}),
+    ('empty-capture-go-open', stale_capture(go_recording_state='open'), None, {}),
+    (
+        'empty-capture-go-reads-off',
+        stale_capture(go_recording_state='transcribing'),
+        None,
+        {'GO_RECORDING_STATE_READS': 'false'},
+    ),
+    ('empty-capture-longer-bound', stale_capture(), None, {'HOME_TRANSCRIPTION_DEADLINE_SECONDS': '14400'}),
+    ('empty-capture-structured-string', stale_capture(structured='x'), None, {}),
     ('empty-capture-switch-off', stale_capture(), None, {'HOME_STALE_EMPTY_CAPTURE_NOISE_ENABLED': 'false'}),
     (
         'historical-on-open',
@@ -832,6 +843,7 @@ DETAIL_CASES = [
         {},
     ),
     ('detail-empty-capture-stale', stale_capture(), None, {}),
+    ('detail-empty-capture-go-transcribing', stale_capture(go_recording_state='transcribing'), None, {}),
     (
         'detail-historical',
         done(processing_tier='historical', structured={'title': 'Recording · 3:14 PM'}),

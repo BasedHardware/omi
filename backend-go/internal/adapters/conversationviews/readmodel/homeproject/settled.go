@@ -1,5 +1,32 @@
 package homeproject
 
+import (
+	"time"
+
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel/rowvisible"
+)
+
+// settleLegacyPlaceholder is home_titles.settle_legacy_placeholder where
+// expired_legacy_placeholder holds. It reports whether it rewrote the row.
+func (p *projector) settleLegacyPlaceholder(row map[string]any) bool {
+	if !p.cfg.staleEmptyNoise || !rowvisible.ExpiredLegacyPlaceholder(row, p.now, rowvisible.WaitBounds{
+		Closed: time.Duration(p.cfg.deadlineSeconds) * time.Second,
+		Open:   time.Duration(p.cfg.transcriptionMaxAge) * time.Second,
+	}) {
+		return false
+	}
+	row[keyStatus] = statusCompleted
+	if p.cfg.stepEnabled {
+		row[keyHomeStep] = stepNoise
+	}
+	row[keySummaryRetryable] = false
+	if _, ok := asMap(row[keyStructured]); !ok {
+		row[keyStructured] = map[string]any{}
+	}
+	p.setTitle(row, noSummaryTitle)
+	return true
+}
+
 // legacyEmptyWire is legacy_empty_wire.project.
 func (p *projector) legacyEmptyWire(row map[string]any, noise bool) {
 	if !noise || !p.cfg.settledEmptyWire || !p.emptyTerminalResult(row) {
@@ -83,7 +110,7 @@ func exactNumber(v any) (float64, bool) {
 
 // titleProject is home_titles.placeholder_title_wire: a Go recording checkpoint presents itself.
 func (p *projector) titleProject(row map[string]any, labelRecording bool) {
-	if !p.projectRecording(row) {
+	if !p.projectRecording(row) && !p.settleLegacyPlaceholder(row) {
 		placeholderTitleWire(row, labelRecording)
 	}
 }

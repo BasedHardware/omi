@@ -1,12 +1,18 @@
 """Presentation-only replacement of transcript-echo minimum titles."""
 
 import re
-from datetime import datetime
+from datetime import datetime, timezone
 from collections.abc import Mapping
 from typing import Any, Callable, Optional
 
-from config.home import home_neutral_minimum_titles_enabled
+from config.home import (
+    home_neutral_minimum_titles_enabled,
+    home_step_projection_enabled,
+    home_transcription_deadline_seconds,
+    home_transcription_max_age_seconds,
+)
 from config.historical_tier import STAND_IN_TITLE_PROVENANCES, TITLE_PROVENANCE
+from config.transcription_pending import stale_empty_noise_enabled
 
 from utils.conversations import recording_state
 from utils.conversations.deterministic_minimum import fallback_title, first_sentence, truncate_on_word_boundary
@@ -115,6 +121,8 @@ def placeholder_title_wire(row: dict[str, Any], *, label_recording: bool = False
     """
     if recording_state.state(row) in recording_state.STEPS:
         return recording_state.project(row)
+    if expired_legacy_placeholder(row):
+        return settle_legacy_placeholder(row)
     structured = row.get('structured')
     if not isinstance(structured, Mapping):
         return row
@@ -283,15 +291,97 @@ READ_FIELDS = (
     'home_transcription_pending_at',
     'episode_transcription_pending_at',
     'server_batch_audio_closed',
+    # The rest of expired_legacy_placeholder's evidence. A field missing from a mask reads as absent work.
+    'home_transcription_deadline_at',
+    'episode_transcription_deadline_at',
+    'home_transcription_queue_observed_at',
+    'server_batch_audio_received',
+    'server_batch_audio_start',
+    'server_batch_audio_end',
+    'record_audio_partial',
+    'record_upload_sessions',
+    'summary_due_at',
+    'summary_output_present',
+    'summary_completed_at',
+)
+
+_LEGACY_BATCH_OWNERS = ('batch_live_v1', 'batch_sync_v1')
+_LEGACY_WORK_FIELDS = (
+    'transcript_segments',
+    'record_projection_revision',
+    'record_audio_partial',
+    'record_upload_failed',
+    'record_upload_sessions',
+    'record_admitted_at',
+    'home_transcription_queue_observed_at',
+    'deleted',
+    'discarded',
+    'is_locked',
+    'sync_merged_into',
+    'summary_output_present',
+    'summary_completed_at',
+    'sync_content_revision',
 )
 
 
+def _legacy_clocks(row, suffix):
+    values = (row.get(f'{prefix}_transcription_{suffix}') for prefix in ('home', 'episode'))
+    return [
+        value.replace(tzinfo=timezone.utc) if value.tzinfo is None else value
+        for value in values
+        if isinstance(value, datetime)
+    ]
+
+
+def expired_legacy_placeholder(row, *, now=None):
+    """An in-progress batch row from before Go checkpoints whose audio never came and whose wait has run out.
+
+    Presentation only: the row and any audio stay. A Go checkpoint, content, or a later wait releases it.
+    """
+    if (
+        not stale_empty_noise_enabled()
+        or row.get('go_recording_state') is not None
+        or row.get('status') != 'in_progress'
+        or row.get('record_lane_owner') not in _LEGACY_BATCH_OWNERS
+        or row.get('has_content') is not False
+        or row.get('finalization_status') == 'dead_letter'
+        or any(row.get(key) is not None for key in ('server_batch_audio_start', 'server_batch_audio_end'))
+        or any(row.get(key) for key in _LEGACY_WORK_FIELDS)
+        or is_user_curated(row)
+        or summary_owed(row)
+        or not notes_pending(row.get('structured'))
+    ):
+        return False
+    current = now or datetime.now(timezone.utc)
+    started = _legacy_clocks(row, 'pending_at')
+    if not started or any(deadline > current for deadline in _legacy_clocks(row, 'deadline_at')):
+        return False
+    # Received audio that never closed could still commit at teardown, so it waits the full age bound.
+    open_audio = row.get('server_batch_audio_received') is True and row.get('server_batch_audio_closed') is not True
+    bound = home_transcription_max_age_seconds() if open_audio else home_transcription_deadline_seconds()
+    return (current - max(started)).total_seconds() >= bound
+
+
+def settle_legacy_placeholder(row):
+    """The settled wire copy, for reads that still return the row (detail, discarded included)."""
+    structured = row.get('structured')
+    return {
+        **row,
+        'status': 'completed',
+        **({'home_step': 'noise'} if home_step_projection_enabled() else {}),
+        'summary_retryable': False,
+        'structured': {**(structured if isinstance(structured, Mapping) else {}), 'title': 'No summary'},
+    }
+
+
 def hidden_legacy_recording(row):
-    """A completed batch recording from before Go checkpoints, with no words or notes and nothing its owner kept."""
+    """A batch recording from before Go checkpoints, with no words or notes and nothing its owner kept."""
+    if expired_legacy_placeholder(row):
+        return True
     if (
         row.get('go_recording_state')
         or row.get('status') != 'completed'
-        or row.get('record_lane_owner') not in ('batch_live_v1', 'batch_sync_v1')
+        or row.get('record_lane_owner') not in _LEGACY_BATCH_OWNERS
         or row.get('record_projection_revision')
         or is_user_curated(row)
     ):
