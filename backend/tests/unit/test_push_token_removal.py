@@ -76,11 +76,23 @@ def test_repeat_save_with_unchanged_token_skips_global_scans(store, monkeypatch)
     assert _tokens(store, 'uid-a') == ['same-token']
 
 
-def test_cross_account_cleanup_error_is_fail_soft(store, monkeypatch):
+def test_cross_account_cleanup_error_is_fail_soft_and_retries_on_next_save(store, monkeypatch):
+    monkeypatch.setattr(notification_db, 'db', store)
+    _save('uid-old', 'shared-token', device='ios_one')
+
+    real_collection_group = store.collection_group
     monkeypatch.setattr(store, 'collection_group', lambda _name: (_ for _ in ()).throw(RuntimeError('transient')))
 
-    _save('uid-a', 'new-token', device='ios_one')
-    assert _tokens(store, 'uid-a') == ['new-token']
+    # First save fails cleanup transiently -> fail-soft (succeeds), keeps token on uid-new.
+    _save('uid-new', 'shared-token', device='ios_one')
+    assert _tokens(store, 'uid-new') == ['shared-token']
+    assert _tokens(store, 'uid-old') == ['shared-token']
+
+    # Once Firestore recovers, a repeat save with the SAME token retries cleanup and removes uid-old.
+    monkeypatch.setattr(store, 'collection_group', real_collection_group)
+    _save('uid-new', 'shared-token', device='ios_one')
+    assert _tokens(store, 'uid-new') == ['shared-token']
+    assert _tokens(store, 'uid-old') == []
 
 
 def test_cross_account_takeover_respects_account_deletion_write_fence(store, monkeypatch):

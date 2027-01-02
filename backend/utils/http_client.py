@@ -103,6 +103,15 @@ class _StreamDecompressor:
         return self._decompressor is None
 
     @property
+    def has_pending_output(self) -> bool:
+        if self._decompressor is None:
+            return False
+        if self._mode == 'br':
+            can_accept = getattr(self._decompressor, 'can_accept_more_data', None)
+            return bool(callable(can_accept) and not can_accept())
+        return bool(self._decompressor.unconsumed_tail)
+
+    @property
     def unconsumed_tail(self) -> bytes:
         if self._decompressor is None or self._mode == 'br':
             return b''
@@ -114,8 +123,8 @@ class _StreamDecompressor:
         if self._mode == 'br':
             try:
                 decoded = self._decompressor.process(raw_chunk, output_buffer_limit=max_length)
-            except TypeError:
-                decoded = self._decompressor.process(raw_chunk)
+            except TypeError as exc:
+                raise httpx.DecodingError('Bounded brotli decompression unsupported by installed library') from exc
             except Exception as exc:
                 raise httpx.DecodingError(str(exc)) from exc
             self._saw_bytes = True
@@ -170,12 +179,12 @@ class _BoundedBodyDecoder:
             self._body.extend(raw_chunk)
             return
         decoded = self._stream.decompress(raw_chunk, remaining + 1)
-        if len(decoded) > remaining or self._stream.unconsumed_tail:
+        if len(decoded) > remaining or self._stream.has_pending_output:
             raise ResponseTooLarge(self._status_code)
         self._body.extend(decoded)
 
     def finish(self) -> bytes:
-        if self._stream.unconsumed_tail:
+        if self._stream.has_pending_output:
             raise ResponseTooLarge(self._status_code)
         flushed = self._stream.flush()
         if len(flushed) > self._limit - len(self._body):
@@ -250,7 +259,7 @@ async def iter_decoded_text(response: httpx.Response, chunk_limit: int = 16 * 10
                 yield utf8.decode(raw_chunk[start : start + chunk_limit])
             continue
         pending = raw_chunk
-        while pending:
+        while pending or decompressor.has_pending_output:
             try:
                 decoded = decompressor.decompress(pending, chunk_limit)
             except httpx.DecodingError:
@@ -259,6 +268,9 @@ async def iter_decoded_text(response: httpx.Response, chunk_limit: int = 16 * 10
             if decoded:
                 yield utf8.decode(decoded)
             pending = decompressor.unconsumed_tail
+            if not pending and decompressor.has_pending_output and not decoded:
+                await response.aclose()
+                raise httpx.DecodingError('Stalled compressed stream')
     try:
         flushed = decompressor.flush()
     except httpx.DecodingError:
