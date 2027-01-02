@@ -34,6 +34,20 @@ class ConversationDetailTabs extends StatelessWidget {
   /// The saved conversation's "Shared" label; a live episode has no saved conversation to share yet.
   final bool showVisibility;
 
+  /// On a short phone enlarged title and fact lines can push the tabs under the
+  /// footer. Put the controls first without shrinking the reader's text.
+  static bool beforeTitle(BuildContext context) => isLargeText(context) && MediaQuery.sizeOf(context).height < 640;
+
+  /// Only a page replacing Listening needs transition layers on the tabs.
+  Widget revealWith(Animation<double>? animation) {
+    if (animation == null) return this;
+    return SizeTransition(
+      sizeFactor: animation,
+      alignment: Alignment.topCenter,
+      child: FadeTransition(opacity: animation, child: this),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final l10n = context.l10n;

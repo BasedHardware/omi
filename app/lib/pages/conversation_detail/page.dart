@@ -2188,25 +2188,13 @@ class ConversationDetailPageState extends State<ConversationDetailPage>
                   final scrolls = experimental || isLargeText(context) || MediaQuery.sizeOf(context).height < 520;
                   final summaryHidden = experimental && !_endKeepsPage && _hidesSummaryTab(conversation);
                   _followSummaryTab(summaryHidden);
-                  // On a short phone enlarged title and fact lines can push the tabs under
-                  // the footer. Put the controls first without shrinking the reader's text.
-                  final tabsFirst = experimental && isLargeText(context) && MediaQuery.sizeOf(context).height < 640;
+                  final tabsFirst = experimental && ConversationDetailTabs.beforeTitle(context);
                   final tabControls = <Widget>[
-                    // Only a page that replaced the Listening layout animates its tabs in; any
-                    // other draws them plainly (no transition layers on a saved conversation).
                     if (summaryHidden)
                       const SizedBox.shrink()
-                    else if (_tabsAnimate)
-                      SizeTransition(
-                        sizeFactor: _tabsRevealCurve,
-                        alignment: Alignment.topCenter,
-                        child: FadeTransition(
-                          opacity: _tabsRevealCurve,
-                          child: ConversationDetailTabs(controller: _controller!, onTap: _onDetailTabTap),
-                        ),
-                      )
                     else
-                      ConversationDetailTabs(controller: _controller!, onTap: _onDetailTabTap),
+                      ConversationDetailTabs(controller: _controller!, onTap: _onDetailTabTap)
+                          .revealWith(_tabsAnimate ? _tabsRevealCurve : null),
                     ConversationActivityStrip(visibleTab: selectedTab),
                   ];
                   final header = <Widget>[
