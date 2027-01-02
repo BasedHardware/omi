@@ -133,6 +133,7 @@ func (f *holdFixture) finishes() {
 }
 
 func TestGracePurgeThenCancelKeepsEverything(t *testing.T) {
+	t.Parallel()
 	f := openGraceFixture(t)
 	f.waits(sessionprivacy.WaitOwnerDeleting)
 	f.db.Mark(t, "owner", map[string]any{"wipe_status": "cancelled"})
@@ -147,6 +148,7 @@ func TestGracePurgeThenCancelKeepsEverything(t *testing.T) {
 }
 
 func TestGracePurgeThenWipeErases(t *testing.T) {
+	t.Parallel()
 	for name, wipe := range map[string]func(*holdFixture){
 		"account notice": func(f *holdFixture) {
 			notice := sessionprivacy.Notice{UID: "owner", Revision: time.Unix(1234, 0), Refused: true, Deleting: true}
@@ -161,6 +163,7 @@ func TestGracePurgeThenWipeErases(t *testing.T) {
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			f := openGraceFixture(t)
 			f.waits(sessionprivacy.WaitOwnerDeleting)
 			wipe(f)
@@ -170,6 +173,7 @@ func TestGracePurgeThenWipeErases(t *testing.T) {
 }
 
 func TestErasedQueueFinishesTheRemainingPurge(t *testing.T) {
+	t.Parallel()
 	f := openGraceFixture(t)
 	if err := f.purger.queue.EraseQueue(t.Context(), "owner"); err != nil {
 		t.Fatal(err)
@@ -187,6 +191,7 @@ func TestErasedQueueFinishesTheRemainingPurge(t *testing.T) {
 
 // One owner's failing storage and another's hold must not stop later rows or later cleanups.
 func TestStuckPurgeDoesNotStopLaterCleanup(t *testing.T) {
+	t.Parallel()
 	f := openHoldFixture(t)
 	f.hold(holdDocument(true))
 	broken, later := graceKey("b"), graceKey("c")
@@ -228,6 +233,7 @@ func TestStuckPurgeDoesNotStopLaterCleanup(t *testing.T) {
 
 // Transcribed chunks can keep their source audio. Every kind of erase must reach it.
 func TestCompletedChunkAudioIsErasedAfterARefusal(t *testing.T) {
+	t.Parallel()
 	f := openHoldFixture(t)
 	f.exec("DELETE FROM session_privacy_purges; UPDATE sessions SET deleted_at=NULL")
 	f.hold(holdDocument(true))

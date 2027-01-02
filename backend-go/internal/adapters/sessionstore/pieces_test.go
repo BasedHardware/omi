@@ -31,6 +31,7 @@ func (n readNode) read(relation string) (rows float64) {
 // sessions before that, another device with three long sessions at a time that have no conversation yet, and,
 // at the very start, 300 sessions at a time.
 func TestPiecesReadABoundedPartOfALargeOwner(t *testing.T) {
+	t.Parallel()
 	s, q := testStore(t)
 	ctx := t.Context()
 	if _, err := s.pool.Exec(ctx, `

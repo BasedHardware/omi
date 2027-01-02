@@ -9,6 +9,7 @@ import (
 )
 
 func TestPlaybackSample(t *testing.T) {
+	t.Parallel()
 	f := newSessionAudioFixture(t)
 	f.now = time.Date(2026, 12, 28, 12, 0, 0, 0, time.UTC)
 	for _, id := range []string{"unmarked", "marked", "saved", "erased", "expired", "unpublished", "old", "before"} {

@@ -13,6 +13,7 @@ import (
 )
 
 func TestSourceCrashMissingAndResume(t *testing.T) {
+	t.Parallel()
 	f := openRecordFixture(t, nil)
 	owner := f.uid
 	f.edge.recordSlots = make(chan struct{}, recordReadSlots)

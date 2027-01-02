@@ -769,7 +769,7 @@ async def test_close_capability_requires_opt_in_and_kill_switch(records, monkeyp
 
 def test_dark_seal_emits_one_fact_and_respects_go_ownership(records, monkeypatch):
     monkeypatch.setenv('GO_RECORDING_SHADOW', 'true')
-    records.rows[PATH]['record_seal_engine'] = 'go'
+    records.rows[PATH].update(record_seal_engine='go', record_upload_revision=1)
     assert seal_record_audio('uid-at', 'record') == 'not_batch_owner'
     assert not records.rows[PATH].get('record_audio_closed')
     records.rows[PATH]['record_seal_engine'] = 'python'

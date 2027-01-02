@@ -41,6 +41,33 @@
 | Tombstoning a deleted session settles its unclaimable pending chunks and expired unauthorized reservations, `Release` settles chunks of already-deleted sessions directly to `failed`, and `SealEpoch` settles any pre-existing orphaned deleted-session chunks while still waiting on active/authorized leases and unfinished privacy purges. | `TestSealEpochSettlesOrphanedDeletedSessionChunks` |
 | `SealEpochEarly` reports the receipts final without waiting for chunks, sessions or summaries, which finish in the sealed epoch. An unfinished purge still holds them back. A recording-policy refusal may seal; a deletion may not. | `TestEarlySealHandsOverReceiptsWhileTheEpochFinishes`, `TestEarlySealKeepsPrivacyRefusals`, `TestEarlySealReportsAFinishedDeletion` in workerd |
 | The file speech an owner has waiting to be counted is read through a partial index, however long the owner's history. | `TestDueSpeechPlan` |
+| A chunk row goes only when it is old, its audio state is final, no deletion, hold, purge, recording or debit still needs it, and its whole session is published and quiet. It counts as purged on its receipt. | `TestPruneChunksKeepsWhateverIsStillNeeded`, `TestPruneChunksAgeBoundaries`, `TestPrunableAudioStatesAreFinal`, `TestPrunedChunksKeepTheirReceipt` |
+| One retention batch reads a fixed part of the table, deletes at most its row limit, waits for no lock and checks every row again once it holds them. A dry run changes nothing. | `TestPruneChunksPlan`, `TestPruneChunksIsBoundedAndEnds`, `TestPruneChunksSkipsLockedRows`, `TestPruneRechecksUnderTheLock`, `TestPruneChunksTimesOutCleanly` |
+
+## Chunk retention
+
+`PruneChunks` (`chunk_retention.go`) counts settled `session_chunks` rows, and deletes them only for
+`workerd session-chunks-retention --execute`. See [workerd](../../../cmd/workerd/README.md#session-chunk-retention).
+
+`staging_purge_at` is when a deletion of the stored copy is **due**, not when it happened. A purge clears it
+together with `object_uri`, so a row that still has it is never deleted. Neither is a row with a held or
+coldline copy, which only the row can find.
+
+A row also stays for as long as the bucket may keep its copy or the phone's original file: 22 days until
+January 28, 2027, whatever the setting says, then 8. Audio from the locked hours of December 2026 stays 62 days.
+
+These rows are never deleted: silent pieces, failed pieces and everything else in their session, native
+recordings, and finished pieces that no save has settled.
+
+Once a row is gone:
+
+- The conversation keeps its words, and the session row stays, so a later deletion still fences its time.
+- An upload's status no longer counts the piece, and is absent when it was the last one.
+- A phone that sends the same upload again is refused, as after a purge. If it cuts the same old audio into a
+  **different** upload, the repeat check can no longer recognize it, and it is transcribed again.
+- `session-pieces` no longer lists the piece, so a repair of a recording older than the window sees a gap.
+
+Deleting rows makes their space reusable. It does not shrink the table's files.
 
 ## Playable audio
 
@@ -51,7 +78,8 @@ that never answers is asked for again after 15 minutes. Which pieces a save gets
 included. NULL is a piece no save has settled. A conflict is not retried on a timer: comparing the same two pieces
 again gives the same answer.
 
-In pull mode, `ClaimAudio` walks `session_audio_age` from the oldest write the bucket can still hold.
+In pull mode, `ClaimAudio` walks `session_audio_age_cover` from the oldest write the bucket can still hold.
+While that index is missing or not valid, it walks `session_audio_age` instead.
 Settlement deleted most staged copies until December 23, 2026 at 04:29 UTC but left their names. Some
 still exist and the row cannot tell which, so they keep their place in write order. The saver checks
 each object once and settles a missing one for good.

@@ -24,13 +24,17 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/crypt"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
-	"github.com/BasedHardware/omi/backend-go/internal/platform/redisx/redistest"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore/docstoretest"
 )
 
 func TestWave9TSP(t *testing.T) {
+	t.Parallel()
 	records := pythonRecords(t)
 	for _, name := range []string{"batch", "feedback", "fleet"} {
-		t.Run("ingest/"+name, func(t *testing.T) { tspIngest(t, name) })
+		t.Run("ingest/"+name, func(t *testing.T) {
+			t.Parallel()
+			tspIngest(t, name)
+		})
 	}
 	for _, tc := range []struct {
 		name  string
@@ -47,6 +51,7 @@ func TestWave9TSP(t *testing.T) {
 		{"phone", tspPhoneUnit},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			replay(t, "testdata/wave9-tsp-"+tc.name, tc.mount, func(d *apitest.Deps) { d.RecordsActivity = records })
 		})
 	}
@@ -93,11 +98,11 @@ func tspEmailUnit(t *testing.T, e env) apix.Unit {
 }
 
 // Batch shard keys and feedback IDs hash the owner together with the event.
-// Keep the recorded principal intact and isolate its Redis keys in a separate
-// test database. Compare the actual IDs, including the shard map, verbatim.
+// Keep the recorded principal intact: the test has a Redis database of its own.
+// Compare the actual IDs, including the shard map, verbatim.
 func tspIngest(t *testing.T, name string) {
 	t.Helper()
-	host := os.Getenv("FIRESTORE_EMULATOR_HOST")
+	host := docstoretest.Host()
 	if host == "" {
 		if os.Getenv("TEST_FIRESTORE_REQUIRED") == "1" {
 			t.Fatal("missing Firestore emulator")
@@ -113,7 +118,7 @@ func tspIngest(t *testing.T, name string) {
 		t.Fatalf("expected a Python recording without overrides: %v", err)
 	}
 	ctx := t.Context()
-	rdb := redistest.OpenDatabase(t, os.Getenv, "2")
+	rdb := leaseRedis(t)
 	project := "demo-tsp-" + strings.ToLower(rand.Text()[:10])
 	docs, err := docstore.Open(ctx, docstore.Config{Project: project, Emulator: host}, memoryCosts(t, c, raw)...)
 	if err != nil {

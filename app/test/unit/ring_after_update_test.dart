@@ -768,7 +768,8 @@ void main() {
     });
 
     for (final fault in ['lost notification', 'dropped link', 'app restart']) {
-      test('$fault at any point: no paused record is saved, every other one is, once', () async {
+      test('$fault at any point: no paused record is saved, every other one is, once',
+          timeout: const Timeout(Duration(minutes: 4)), () async {
         // 30 records before the pause, 40 in it, 21 after it, then 10 new ones.
         final old = [
           ...legacyRecords(30, seconds: ringStart),

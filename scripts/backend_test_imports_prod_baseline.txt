@@ -159,7 +159,6 @@ test_google_calendar_async_boundary.py
 test_google_calendar_auth_recovery.py
 test_gpu_worker_submit_lock.py
 test_grafana_soniox_workflow.py
-test_grafana_stats_proxy.py
 test_hand_built_stub_import_contract.py
 test_hermetic_network.py
 test_hermetic_network_cloudsql.py

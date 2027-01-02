@@ -14,9 +14,13 @@ import (
 )
 
 func TestOwnerPeopleWrites(t *testing.T) {
+	t.Parallel()
 	replay(t, unpackCases(t, "owner-people-writes"), ownerWrites)
 }
-func TestOwnerRecapWrites(t *testing.T) { replay(t, unpackCases(t, "owner-recap-writes"), ownerWrites) }
+func TestOwnerRecapWrites(t *testing.T) {
+	t.Parallel()
+	replay(t, unpackCases(t, "owner-recap-writes"), ownerWrites)
+}
 
 func ownerWrites(t *testing.T, e env) apix.Unit {
 	t.Helper()

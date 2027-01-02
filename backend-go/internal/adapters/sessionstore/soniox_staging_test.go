@@ -9,6 +9,7 @@ import (
 // vendor path out of the sweep for the grace, hands each due path to one
 // sweeper per grace, and refuses anything but a Soniox object path.
 func TestSonioxStagingWaitsForItsPassThenRetriesUntilForgotten(t *testing.T) {
+	t.Parallel()
 	s, _ := testStore(t)
 	ctx := t.Context()
 	const file = "/files/0b8a1c1e-58c7-4d65-9d44-8f1b0f0e6d11"

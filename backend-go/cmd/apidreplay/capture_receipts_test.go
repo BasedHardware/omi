@@ -102,6 +102,7 @@ func (f receiptCase) server(t *testing.T, onMedia func()) *httptest.Server {
 }
 
 func TestCaptureReceipts(t *testing.T) {
+	t.Parallel()
 	replay(t, unpackCases(t, "capture-receipts"), func(t *testing.T, e env) apix.Unit {
 		t.Helper()
 		reader := receiptReader(t, e)

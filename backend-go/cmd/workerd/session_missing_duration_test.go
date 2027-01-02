@@ -8,6 +8,7 @@ import (
 
 // Even two clean empty replies are inconclusive without evidence of decoding.
 func TestQuietVendorMissingDurations(t *testing.T) {
+	t.Parallel()
 	f := newHandoverFixture(t)
 	f.admitVendor(session.Modulate)
 	f.exec(`UPDATE session_chunks SET metadata='{"engine_epoch":1,"vendor_spans":[{"start":0,"end":1.9}]}'`)

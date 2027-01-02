@@ -54,6 +54,7 @@ func TestSingleLanguageAnswersFromTheLastAttempt(t *testing.T) {
 // Only an explicit true is single-language evidence, and a deleting owner's preference
 // is not read.
 func TestSingleLanguageNeedsExplicitTrue(t *testing.T) {
+	t.Parallel()
 	b := docstoretest.Open(t)
 	for uid, fields := range map[string]map[string]any{
 		"single":   {"transcription_preferences": map[string]any{"single_language_mode": true}},

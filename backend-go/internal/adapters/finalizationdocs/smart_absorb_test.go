@@ -117,6 +117,9 @@ func TestAbsorbPreservesConversationBoundaries(t *testing.T) {
 	}{
 		{"v3 donor", nil, document{"v3_derived": true}},
 		{"v3 survivor", document{"v3_derived": true}, nil},
+		{"withdrawn donor", nil, document{"v3_owner_deleted": true}},
+		{"withdrawn survivor", document{"v3_owner_deleted": time.Now()}, nil},
+		{"erased donor", nil, document{"v3_text_erased": true}},
 		{"recording donor", nil, document{"recording": true}},
 		{"recording survivor", document{"recording": true}, nil},
 		{"explicit stop", document{"relevance_decision": document{"trigger": "client_finalize"}}, nil},

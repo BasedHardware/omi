@@ -112,6 +112,7 @@ func (f *recordFixture) checkPurged(id string) {
 }
 
 func TestNamedPurgeAfterLostInitialize(t *testing.T) {
+	t.Parallel()
 	f, wire := closedUpload(t, true)
 	ctx := t.Context()
 	refs := f.db.Raw.Collection("users").Doc(f.uid).Collection("conversations")
@@ -196,6 +197,7 @@ func TestNamedPurgeAfterLostInitialize(t *testing.T) {
 }
 
 func TestStandaloneDeletedBeforeInitializeAcknowledgement(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name          string
 		named, notice bool
@@ -203,6 +205,7 @@ func TestStandaloneDeletedBeforeInitializeAcknowledgement(t *testing.T) {
 		{"named", true, true}, {"device", false, true}, {"named tombstone", true, false}, {"device tombstone", false, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			f, wire := closedUpload(t, tc.named)
 			ctx := t.Context()
 			id := f.loseInitialize(wire)
@@ -237,6 +240,7 @@ func TestStandaloneDeletedBeforeInitializeAcknowledgement(t *testing.T) {
 }
 
 func TestDeferredExternalInitializeRetriesAsFirstAttempt(t *testing.T) {
+	t.Parallel()
 	f, wire := closedUpload(t, true)
 	ctx := t.Context()
 	if code := f.post(f.uid, wire); code != http.StatusOK {
@@ -300,12 +304,14 @@ func (f *recordFixture) checkUnresolved(chunks int) {
 }
 
 func TestExternalInitializePolicyRefusal(t *testing.T) {
+	t.Parallel()
 	for _, downgrade := range []bool{false, true} {
 		name := "migration"
 		if downgrade {
 			name = "downgrade"
 		}
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			f, wire := closedUpload(t, true)
 			ctx := t.Context()
 			user := f.db.Raw.Collection("users").Doc(f.uid)
@@ -359,6 +365,7 @@ func TestExternalInitializePolicyRefusal(t *testing.T) {
 }
 
 func TestNamedStandaloneReplayAfterLostReply(t *testing.T) {
+	t.Parallel()
 	f, first := closedUpload(t, true)
 	second := first
 	second.Chunks = append([]sessionAudioWire(nil), first.Chunks...)
@@ -408,8 +415,10 @@ func TestNamedStandaloneReplayAfterLostReply(t *testing.T) {
 }
 
 func TestLostInitializeDeletionIdentity(t *testing.T) {
+	t.Parallel()
 	for _, name := range []string{"named tombstone", "deleted placeholder", "intact binding"} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			f, wire := closedUpload(t, true)
 			ctx := t.Context()
 			id := f.loseInitialize(wire)

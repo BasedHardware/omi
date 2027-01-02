@@ -50,6 +50,7 @@ func canonicalJSON(t *testing.T, raw []byte) string {
 
 // Python reads exactly this answer: see backend/tests/unit/test_go_units.py.
 func TestSessionEvidenceMatchesTheAnswerPythonReads(t *testing.T) {
+	t.Parallel()
 	raw, err := os.ReadFile("../../../backend/tests/fixtures/go_unit_evidence.json")
 	if err != nil {
 		t.Fatal(err)
@@ -90,6 +91,7 @@ func TestSessionEvidenceMatchesTheAnswerPythonReads(t *testing.T) {
 }
 
 func TestSessionEvidenceShowsOnlyWhatItsOwnerMayStillUse(t *testing.T) {
+	t.Parallel()
 	for name, c := range map[string]struct {
 		uid, change, state string
 	}{
@@ -109,6 +111,7 @@ func TestSessionEvidenceShowsOnlyWhatItsOwnerMayStillUse(t *testing.T) {
 		"audio deletion conditional": {"owner", "UPDATE session_chunks SET staging_purge_if_refused_at=now()", "expired"},
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			f := newSessionAudioFixture(t)
 			f.seed("owner", "bss_a", "conv-a", 1)
 			f.exec("INSERT INTO queue_tenants(uid) VALUES ('other')")
@@ -134,6 +137,7 @@ func TestSessionEvidenceShowsOnlyWhatItsOwnerMayStillUse(t *testing.T) {
 }
 
 func TestSessionEvidenceBoundsQuestionAndAnswer(t *testing.T) {
+	t.Parallel()
 	f := newSessionAudioFixture(t)
 	f.seed("owner", "bss_a", "conv-a", 3)
 	keys := f.keys("bss_a")

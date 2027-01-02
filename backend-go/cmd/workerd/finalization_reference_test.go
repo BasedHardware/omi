@@ -25,7 +25,7 @@ import (
 func TestSyncFinalizationHandlerRunsOnlySeededGoWork(t *testing.T) {
 	t.Parallel()
 	bench := docstoretest.Open(t)
-	h := queuetest.Open(t, queuetest.Policy(), workerdKinds()...)
+	h := queuetest.OpenCopy(t, queueSchema, queuetest.Policy(), workerdKinds()...)
 	var mu sync.Mutex
 	steps := make(map[string]int)
 	const response = `{"title":"Fixture","overview":"Recorded agenda","sections":[{"heading":"Agenda","body_markdown":"Decide next steps","kind":"main","source_segment_ids":["segment-1","invented"]}]}`

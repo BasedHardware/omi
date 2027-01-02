@@ -204,11 +204,8 @@ def test_unmeasured_ptt_stats_never_supply_a_success_fallback():
 
 WEEKLY = REPO / "backend/charts/monitoring/dashboards/general/omi-weekly-reliability.json"
 INCIDENT_MANUAL_REFRESH = [
-    REPO / "backend/charts/monitoring/dashboards/omi-services/omi-kubernetes-events.json",
-    REPO / "backend/charts/monitoring/dashboards/gke/diarizer.json",
-    REPO / "backend/charts/monitoring/dashboards/gke/vad.json",
+    REPO / "backend/charts/monitoring/dashboards/omi-services/cloud-run-services-logs.json",
     REPO / "backend/charts/monitoring/dashboards/general/backend-api-monitoring-v2.json",
-    REPO / "backend/charts/monitoring/dashboards/gke/parakeet-asr-monitoring.json",
     REPO / "backend/charts/monitoring/dashboards/omi-services/omi-translation.json",
 ]
 

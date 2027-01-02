@@ -46,7 +46,7 @@ def rules(monkeypatch, admitted):
     return reads
 
 
-def test_every_name_is_its_own_flag_key_and_is_registered_as_a_rollout():
+def test_every_name_is_its_own_flag_key_and_is_registered_with_a_live_lifecycle():
     keys = {value for name, value in vars(experiments).items() if name.endswith('_FLAG_KEY')}
     assert keys == set(experiments.EXPERIMENTS)
     registry = (ROOT / 'config/feature-flags.yaml').read_text()
@@ -54,7 +54,7 @@ def test_every_name_is_its_own_flag_key_and_is_registered_as_a_rollout():
         row = next((line for line in registry.splitlines() if re.search(rf'"key":\s*"{key}"', line)), None)
         assert row is not None, key
         assert '"kind":"posthog"' in row.replace(' ', ''), key
-        assert re.search(r'"lifecycle":"(rollout|experiment)"', row.replace(' ', '')), key
+        assert re.search(r'"lifecycle":"(rollout|experiment|ops_kill)"', row.replace(' ', '')), key
         assert '"backend"' in row, key
 
 

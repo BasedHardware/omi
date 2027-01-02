@@ -19,6 +19,7 @@ import (
 // last digit selects pending (0-2), reserved (3) or settled (4-9). Arrival
 // lag varies independently of the fresh flag within each batch.
 func TestSessionPollPlans(t *testing.T) {
+	t.Parallel()
 	s, _ := testStore(t)
 	ctx := t.Context()
 	// Include the privacy indexes and the actual publication function.
