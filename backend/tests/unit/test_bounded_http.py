@@ -104,9 +104,34 @@ async def test_realtime_oversize_finishes_ownership_effect(monkeypatch):
     monkeypatch.setattr(app_integrations, '_handle_webhook_health_action', lambda *a, **k: None)
 
     seg = TranscriptSegment(text='hi', speaker='SPEAKER_00', is_user=True, start=0.0, end=1.0)
-    await app_integrations._async_trigger_realtime_integrations('user-1', [seg], ownership=Ownership())
+    await app_integrations._async_trigger_realtime_integrations('user-1', [seg], None, ownership=Ownership())
     assert ('begin', 'app:app-1:webhook') in events
     assert ('finish', 'app:app-1:webhook') in events
+
+
+@pytest.mark.asyncio
+async def test_gzip_bomb_aborts_without_full_decompression():
+    bomb = gzip.compress(b'A' * (4 * 1024 * 1024))
+    stream = Chunks(bomb, b'tail', expect_abort=True)
+    with pytest.raises(http.ResponseTooLarge) as exc_info:
+        await http.read_bounded(httpx.Response(200, headers={'content-encoding': 'gzip'}, stream=stream), 1024)
+    assert exc_info.value.status_code == 200
+    assert stream.closed
+
+
+@pytest.mark.asyncio
+async def test_mcp_oversize_401_triggers_auth_required(monkeypatch):
+    stream = Chunks(b'x' * (http.TOOL_BODY_CAP + 1), expect_abort=True)
+    wire = httpx.MockTransport(lambda request: httpx.Response(401, stream=stream))
+    client = httpx.AsyncClient
+    monkeypatch.setattr(httpx, 'AsyncClient', lambda **kw: client(transport=wire, **kw))
+    monkeypatch.setattr(
+        http, 'safe_request_targets_async', AsyncMock(return_value=[http.pin_to_resolved_ip(URL, '8.8.8.8')])
+    )
+    monkeypatch.setattr(webhook_delivery, 'account_deletion_blocks_user_work', lambda *args, **kw: False)
+    with pytest.raises(mcp_client.McpAuthenticationRequired):
+        await mcp_client._mcp_post(URL, {'id': 1, 'method': 'tools/call'}, uid='u')
+    assert stream.closed
 
 
 @pytest.mark.asyncio

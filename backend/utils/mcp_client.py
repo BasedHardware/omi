@@ -477,15 +477,28 @@ async def _mcp_post(
         headers["Mcp-Session-Id"] = session_id
 
     async with httpx.AsyncClient(timeout=httpx.Timeout(30.0, connect=10.0)) as client:
-        resp = await pinned_request(
-            client,
-            "POST",
-            server_url,
-            json=payload,
-            headers=headers,
-            max_bytes=TOOL_BODY_CAP,
-            before_attempt=delivery_check_for_attempt(uid, 'mcp_rpc'),
-        )
+        try:
+            resp = await pinned_request(
+                client,
+                "POST",
+                server_url,
+                json=payload,
+                headers=headers,
+                max_bytes=TOOL_BODY_CAP,
+                before_attempt=delivery_check_for_attempt(uid, 'mcp_rpc'),
+            )
+        except ResponseTooLarge as exc:
+            if exc.status_code == 401:
+                raise McpAuthenticationRequired("MCP server returned 401 Unauthorized") from None
+            if exc.status_code == 403 or (
+                exc.status_code is not None and exc.status_code >= 400 and payload["method"] == "tools/call"
+            ):
+                raise httpx.HTTPStatusError(
+                    f"MCP request failed with {exc.status_code}",
+                    request=httpx.Request("POST", server_url),
+                    response=httpx.Response(exc.status_code),
+                ) from None
+            raise
 
         if resp.status_code == 401:
             raise McpAuthenticationRequired("MCP server returned 401 Unauthorized")

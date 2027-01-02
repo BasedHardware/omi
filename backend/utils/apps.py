@@ -204,7 +204,7 @@ def _pinned_request(
     headers: Optional[Dict[str, str]] = None,
     timeout: float = 10.0,
     follow_redirects: bool = False,
-    max_bytes: int | None = None,
+    max_bytes: int | None = WEBHOOK_BODY_CAP,
     **kwargs: Any,
 ) -> httpx.Response:
     """Send one request to a developer-controlled URL through the public-address guard.
@@ -303,6 +303,11 @@ def validate_app_endpoints_for_reenable(app_dict: Dict[str, Any], update_dict: D
         except httpx.ConnectError:
             raise HTTPException(
                 status_code=400, detail=f'Cannot connect to {label} endpoint. Fix it before re-enabling.'
+            )
+        except ResponseTooLarge:
+            raise HTTPException(
+                status_code=400,
+                detail=f'{label.capitalize()} endpoint response exceeded the size limit. Fix it before re-enabling.',
             )
         except UnsafeWebhookURLError:
             raise HTTPException(

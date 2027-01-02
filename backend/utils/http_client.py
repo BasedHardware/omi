@@ -17,6 +17,7 @@ import json
 import logging
 import socket
 import time
+import zlib
 from collections import defaultdict
 from collections.abc import Awaitable, Callable
 from typing import Any
@@ -29,15 +30,22 @@ logger = logging.getLogger(__name__)
 
 WEBHOOK_BODY_CAP = 64 * 1024
 TOOL_BODY_CAP = 512 * 1024
-_BOUNDED_CHUNK_SIZE = 16 * 1024
 
 
 class ResponseTooLarge(Exception):
     """The decoded response exceeded the caller's byte budget."""
 
+    def __init__(self, status_code: int | None = None):
+        self.status_code = status_code
+        super().__init__('Response body exceeded size limit')
+
+
+def _response_encoding(response: httpx.Response) -> str:
+    return (response.headers.get('content-encoding') or '').strip().lower()
+
 
 def _exceeds_declared_length(response: httpx.Response, limit: int) -> bool:
-    encoding = (response.headers.get('content-encoding') or '').strip().lower()
+    encoding = _response_encoding(response)
     if encoding and encoding != 'identity':
         return False
     raw_length = response.headers.get('content-length')
@@ -49,16 +57,70 @@ def _exceeds_declared_length(response: httpx.Response, limit: int) -> bool:
         return False
 
 
+class _BoundedBodyDecoder:
+    """Decode wire chunks up to `limit` bytes without expanding compression bombs."""
+
+    def __init__(self, encoding: str, limit: int, status_code: int | None = None):
+        self._limit = limit
+        self._status_code = status_code
+        self._body = bytearray()
+        self._mode = encoding
+        self._decompressor: Any = None
+        if encoding in ('gzip', 'x-gzip'):
+            self._decompressor = zlib.decompressobj(16 + zlib.MAX_WBITS)
+        elif encoding == 'deflate':
+            self._decompressor = zlib.decompressobj(zlib.MAX_WBITS)
+
+    def feed(self, raw_chunk: bytes) -> None:
+        if not raw_chunk:
+            return
+        remaining = self._limit - len(self._body)
+        if self._decompressor is None:
+            if len(raw_chunk) > remaining:
+                raise ResponseTooLarge(self._status_code)
+            self._body.extend(raw_chunk)
+            return
+        try:
+            decoded = self._decompressor.decompress(raw_chunk, remaining + 1)
+        except zlib.error:
+            if self._mode == 'deflate' and not self._body:
+                self._decompressor = zlib.decompressobj(-zlib.MAX_WBITS)
+                decoded = self._decompressor.decompress(raw_chunk, remaining + 1)
+            else:
+                raise
+        if len(decoded) > remaining or self._decompressor.unconsumed_tail:
+            raise ResponseTooLarge(self._status_code)
+        self._body.extend(decoded)
+
+    def finish(self) -> bytes:
+        if self._decompressor is not None:
+            remaining = self._limit - len(self._body)
+            tail = self._decompressor.flush(remaining + 1)
+            if len(tail) > remaining:
+                raise ResponseTooLarge(self._status_code)
+            self._body.extend(tail)
+        return bytes(self._body)
+
+
 async def read_bounded(response: httpx.Response, limit: int) -> bytes:
     if _exceeds_declared_length(response, limit):
         await response.aclose()
-        raise ResponseTooLarge()
-    chunk_size = min(_BOUNDED_CHUNK_SIZE, max(limit, 1))
+        raise ResponseTooLarge(response.status_code)
+    encoding = _response_encoding(response)
+    if encoding in ('', 'identity', 'gzip', 'x-gzip', 'deflate'):
+        decoder = _BoundedBodyDecoder(encoding, limit, response.status_code)
+        try:
+            async for raw_chunk in response.aiter_raw():
+                decoder.feed(raw_chunk)
+            return decoder.finish()
+        except ResponseTooLarge:
+            await response.aclose()
+            raise
     body = bytearray()
-    async for chunk in response.aiter_bytes(chunk_size=chunk_size):
+    async for chunk in response.aiter_bytes():
         if len(body) + len(chunk) > limit:
             await response.aclose()
-            raise ResponseTooLarge()
+            raise ResponseTooLarge(response.status_code)
         body.extend(chunk)
     return bytes(body)
 
@@ -66,13 +128,22 @@ async def read_bounded(response: httpx.Response, limit: int) -> bytes:
 def read_bounded_sync(response: httpx.Response, limit: int) -> bytes:
     if _exceeds_declared_length(response, limit):
         response.close()
-        raise ResponseTooLarge()
-    chunk_size = min(_BOUNDED_CHUNK_SIZE, max(limit, 1))
+        raise ResponseTooLarge(response.status_code)
+    encoding = _response_encoding(response)
+    if encoding in ('', 'identity', 'gzip', 'x-gzip', 'deflate'):
+        decoder = _BoundedBodyDecoder(encoding, limit, response.status_code)
+        try:
+            for raw_chunk in response.iter_raw():
+                decoder.feed(raw_chunk)
+            return decoder.finish()
+        except ResponseTooLarge:
+            response.close()
+            raise
     body = bytearray()
-    for chunk in response.iter_bytes(chunk_size=chunk_size):
+    for chunk in response.iter_bytes():
         if len(body) + len(chunk) > limit:
             response.close()
-            raise ResponseTooLarge()
+            raise ResponseTooLarge(response.status_code)
         body.extend(chunk)
     return bytes(body)
 
