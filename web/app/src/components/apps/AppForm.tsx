@@ -25,6 +25,7 @@ import type {
   NotificationScope,
   PaymentPlan,
   CreateAppRequest,
+  ExternalIntegration,
   ThumbnailUploadResponse,
 } from '@/types/apps';
 import { PageHeader } from '@/components/layout/PageHeader';
@@ -139,6 +140,22 @@ const inputClass =
   'w-full px-4 py-3 rounded-xl bg-bg-tertiary border border-bg-quaternary text-text-primary placeholder:text-text-tertiary focus:outline-none focus:ring-2 focus:ring-white/50';
 const textareaClass =
   'w-full px-4 py-3 rounded-xl resize-none bg-bg-tertiary border border-bg-quaternary text-text-primary placeholder:text-text-tertiary focus:outline-none focus:ring-2 focus:ring-white/50';
+
+/** Saved settings the form does not show. Defaults stay out, or every save would ask for a new review. */
+function hiddenSettings(saved: ExternalIntegration = {}): ExternalIntegration {
+  const settings: ExternalIntegration = {
+    setup_instructions_file_path: saved.setup_instructions_file_path || undefined,
+    auth_steps: saved.auth_steps?.length ? saved.auth_steps : undefined,
+    actions: saved.actions?.length ? saved.actions : undefined,
+  };
+  if (saved.chat_tools_manifest_url) {
+    settings.chat_tools_manifest_url = saved.chat_tools_manifest_url;
+    settings.chat_messages_enabled = saved.chat_messages_enabled;
+    settings.chat_messages_target = saved.chat_messages_target;
+    settings.chat_messages_notify = saved.chat_messages_notify;
+  }
+  return settings;
+}
 
 export function AppForm({ mode, app }: AppFormProps) {
   const router = useRouter();
@@ -298,6 +315,7 @@ export function AppForm({ mode, app }: AppFormProps) {
         setSetupCompletedUrl(app.external_integration.setup_completed_url || '');
         setAppHomeUrl(app.external_integration.app_home_url || '');
       }
+      setSelectedScopes(app.proactive_notification?.scopes || []);
 
       if (app.thumbnail_urls) {
         setThumbnails(
@@ -489,14 +507,21 @@ export function AppForm({ mode, app }: AppFormProps) {
       }
       if (hasExternalIntegration) {
         data.external_integration = {
+          ...hiddenSettings(app?.external_integration),
           triggers_on: triggerEvent || undefined,
           webhook_url: webhookUrl.trim(),
           setup_completed_url: setupCompletedUrl.trim() || undefined,
           app_home_url: appHomeUrl.trim() || undefined,
         };
       }
-      if (hasProactiveNotification) {
-        data.proactive_notification_scopes = selectedScopes;
+      // The server keeps them in its own order, so an unchanged list would look like an edit.
+      const savedScopes = app?.proactive_notification?.scopes || [];
+      if (
+        hasProactiveNotification &&
+        (selectedScopes.length !== savedScopes.length ||
+          selectedScopes.some((scope) => !savedScopes.includes(scope)))
+      ) {
+        data.proactive_notification = { scopes: selectedScopes };
       }
       if ((hasExternalIntegration || hasProactiveNotification) && sourceCodeUrl.trim()) {
         data.source_code_url = sourceCodeUrl.trim();

@@ -23,6 +23,11 @@ export interface ExternalIntegration {
   is_instructions_url?: boolean;
   auth_steps?: AuthStep[];
   app_home_url?: string;
+  actions?: { action: string }[];
+  chat_tools_manifest_url?: string;
+  chat_messages_enabled?: boolean;
+  chat_messages_target?: 'main' | 'app';
+  chat_messages_notify?: boolean;
 }
 
 export interface ChatTool {
@@ -61,6 +66,7 @@ export interface App {
   chat_prompt?: string;
   persona_prompt?: string;
   external_integration?: ExternalIntegration;
+  proactive_notification?: { scopes: string[] };
   chat_tools?: ChatTool[];
   thumbnails?: string[];
   thumbnail_urls?: string[];
@@ -226,16 +232,8 @@ export interface CreateAppRequest {
   chat_prompt?: string;
   memory_prompt?: string;
   persona_prompt?: string;
-  external_integration?: {
-    triggers_on?: string;
-    webhook_url?: string;
-    setup_completed_url?: string;
-    setup_instructions_file_path?: string;
-    is_instructions_url?: boolean;
-    app_home_url?: string;
-    auth_steps?: AuthStep[];
-  };
-  proactive_notification_scopes?: string[];
+  external_integration?: ExternalIntegration;
+  proactive_notification?: { scopes: string[] };
   source_code_url?: string;
   thumbnails?: string[];
 }

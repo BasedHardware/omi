@@ -2,12 +2,12 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { AppForm } from '@/components/apps/AppForm';
 import type { PersonaSources } from '@/lib/omiApi.generated';
-import type { App } from '@/types/apps';
+import type { App, NotificationScope } from '@/types/apps';
 
 const api = vi.hoisted(() => ({
   getAppCategories: vi.fn(async () => [{ id: 'productivity', title: 'Productivity' }]),
   getAppCapabilities: vi.fn(async () => [{ id: 'chat', title: 'Chat' }]),
-  getNotificationScopes: vi.fn(async () => []),
+  getNotificationScopes: vi.fn(async (): Promise<NotificationScope[]> => []),
   getPersonaSources: vi.fn(async (): Promise<PersonaSources[]> => []),
   getPaymentPlans: vi.fn(async () => []),
   createApp: vi.fn(async () => ({ app_id: 'app-2' })),
@@ -221,5 +221,105 @@ describe('AppForm persona prompt', () => {
       { ...sources, id: 'another', prompt_locked: true },
     ]);
     expect(await save('Be Ada.')).toHaveProperty('persona_prompt', 'Be Ada.');
+  });
+});
+
+describe('AppForm integration settings', () => {
+  const integration = {
+    triggers_on: 'memory_creation',
+    webhook_url: 'https://a.test/hook',
+    setup_completed_url: 'https://a.test/done',
+    app_home_url: 'https://a.test',
+    setup_instructions_file_path: 'Open the site and sign in',
+    auth_steps: [{ name: 'Connect', url: 'https://a.test/oauth' }],
+    actions: [{ action: 'create_conversation' }],
+    chat_tools_manifest_url: 'https://a.test/.well-known/omi-tools.json',
+    chat_messages_enabled: true,
+    chat_messages_target: 'main',
+    chat_messages_notify: false,
+  };
+  const integrationApp = {
+    ...app,
+    capabilities: ['external_integration', 'proactive_notification'],
+    source_code_url: 'https://github.com/a/b',
+    external_integration: integration,
+    proactive_notification: { scopes: ['user_name'] },
+  } as unknown as App;
+
+  beforeEach(() => {
+    api.updateApp.mockClear();
+    api.getNotificationScopes.mockResolvedValue([
+      { id: 'user_name', title: 'User Name' },
+      { id: 'user_context', title: 'User Context' },
+    ]);
+  });
+
+  async function save() {
+    fireEvent.click(screen.getByRole('button', { name: 'Save Changes' }));
+    await waitFor(() => expect(api.updateApp).toHaveBeenCalled());
+    return JSON.parse(JSON.stringify(api.updateApp.mock.calls[0][1]));
+  }
+
+  it('keeps the settings it does not show when the description is edited', async () => {
+    const edited = { ...integrationApp, capabilities: ['external_integration'] };
+    render(<AppForm mode="edit" app={edited} />);
+    fireEvent.change(await screen.findByDisplayValue('Does a thing'), {
+      target: { value: 'Does two things' },
+    });
+    const edit = await save();
+    expect(edit.description).toBe('Does two things');
+    expect(edit.external_integration).toEqual(integration);
+  });
+
+  it('does not send the defaults the server fills in', async () => {
+    const shown = { triggers_on: 'memory_creation', webhook_url: 'https://a.test/hook' };
+    const edited = {
+      ...integrationApp,
+      capabilities: ['external_integration'],
+      external_integration: {
+        ...shown,
+        setup_completed_url: null,
+        setup_instructions_file_path: null,
+        is_instructions_url: true,
+        auth_steps: [],
+        app_home_url: null,
+        actions: [],
+        chat_tools_manifest_url: null,
+        chat_messages_enabled: false,
+        chat_messages_target: 'app',
+        chat_messages_notify: false,
+        mcp_server_url: null,
+        mcp_sign_in_required: false,
+      },
+    } as unknown as App;
+    render(<AppForm mode="edit" app={edited} />);
+    await screen.findByDisplayValue('Does a thing');
+    expect((await save()).external_integration).toEqual(shown);
+  });
+
+  it('does not send notification scopes that were not changed', async () => {
+    const scopes = ['user_name', 'user_context'];
+    render(
+      <AppForm
+        mode="edit"
+        app={{ ...integrationApp, proactive_notification: { scopes } }}
+      />,
+    );
+    await screen.findByDisplayValue('Does a thing');
+    expect(await save()).not.toHaveProperty('proactive_notification');
+  });
+
+  it('saves a cleared address and an added scope', async () => {
+    render(<AppForm mode="edit" app={integrationApp} />);
+    fireEvent.change(await screen.findByDisplayValue('https://a.test/done'), {
+      target: { value: '' },
+    });
+    fireEvent.click(screen.getByText('User Context'));
+    const edit = await save();
+    expect(edit.external_integration).not.toHaveProperty('setup_completed_url');
+    expect(edit.external_integration.actions).toEqual(integration.actions);
+    expect(edit.proactive_notification).toEqual({
+      scopes: ['user_name', 'user_context'],
+    });
   });
 });
