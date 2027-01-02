@@ -409,10 +409,21 @@ class WorkflowTests(unittest.TestCase):
             self.assertIn('id-token:', text)
             self.assertIn('--provision-missing', text)
 
+    def test_build_workflows_cancel_superseded_pull_requests_only(self):
+        for filename in ("role_images.yml", "backend-edge.yml", "sdk-dart.yml"):
+            with self.subTest(workflow=filename):
+                text = (WORKFLOWS / filename).read_text()
+                self.assertNotIn("cancel-in-progress: true", text)
+                self.assertIn("  cancel-in-progress: ${{ github.event_name == 'pull_request' }}\n", text)
+                if filename != "sdk-dart.yml":
+                    self.assertIn("(github.event_name == 'workflow_dispatch' && format('run-{0}', github.run_id))", text)
+
     def test_nightly_does_not_implement_tests_or_inherit_secrets(self):
         self.assertIn("cron: '7 11 * * *'", self.nightly)
         self.assertIn("  workflow_dispatch:", self.nightly)
+        self.assertIn("  group: main-nightly-full-${{ github.event_name }}-${{ github.ref }}\n", self.nightly)
         self.assertIn("  cancel-in-progress: true", self.nightly)
+        self.assertIn("!cancelled()", jobs(self.nightly)["report"])
         self.assertNotIn("secrets:", self.nightly)
         self.assertNotIn("secrets.", self.nightly)
         self.assertIn("          ref: main", self.nightly)

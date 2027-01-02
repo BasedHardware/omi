@@ -20,7 +20,7 @@ permissions:
   pull-requests: read
 
 concurrency:
-  group: main-nightly-full-${{ github.ref }}
+  group: main-nightly-full-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: true
 
 env:
