@@ -231,6 +231,16 @@ async def _request_arxiv(params: dict[str, Any]) -> str:
     return response.text
 
 
+def _author_query(author: str) -> str:
+    names = re.split(r"\s+and\s+|[,&;]", author.replace('"', " "), flags=re.IGNORECASE)
+    names = [name for name in map(_clean_text, names) if name] or [author]
+    return " AND ".join(f'au:"{name}"' if " " in name else f"au:{name}" for name in names)
+
+
+def _words_query(field: str, value: str, combined: bool) -> str:
+    return f"{field}:({value})" if combined and " " in value else f"{field}:{value}"
+
+
 def _build_search_query(payload: Union[SearchPapersRequest, dict[str, Any], None]) -> Optional[str]:
     # httpx form-encodes request params itself, so this must return an
     # unencoded string. Pre-encoding here (e.g. with quote_plus) makes httpx
@@ -250,12 +260,13 @@ def _build_search_query(payload: Union[SearchPapersRequest, dict[str, Any], None
     author = _clean_text(data.get("author"))
     category = _safe_category(data.get("category"))
     parts = []
+    combined = len([value for value in (query, title, author, category) if value]) > 1
     if query:
-        parts.append(f"all:{query}")
+        parts.append(_words_query("all", query, combined))
     if title:
-        parts.append(f"ti:{title}")
+        parts.append(_words_query("ti", title, combined))
     if author:
-        parts.append(f"au:{author}")
+        parts.append(_author_query(author))
     if category:
         parts.append(f"cat:{category}")
     return " AND ".join(parts) if parts else None
@@ -467,7 +478,7 @@ async def search_author(payload: Union[SearchAuthorRequest, dict[str, Any], None
         entries = _parse_entries(
             await _request_arxiv(
                 {
-                    "search_query": f"au:{author}",
+                    "search_query": _author_query(author),
                     "start": 0,
                     "max_results": limit,
                     "sortBy": "submittedDate",
