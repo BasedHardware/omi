@@ -326,16 +326,21 @@ extension SBOnboardingModel {
 
   /// Skip on the mic step is a durable off for the automatic listening path: write
   /// `.off` so launch/restore never tries to start (and prompt) again. Allowing
-  /// undoes an earlier skip so a user who goes Back and grants isn't left dark —
+  /// undoes an earlier skip so a user who goes Back and grants isn't left dark. It
+  /// does not undo an off that was there before this setup —
   /// the capture step's explicit answer remains the final word either way.
   func answerMic() {
     let allowed = micState == .on
+    let settings = AssistantSettings.shared
+    let defaults = UserDefaults.standard
     if allowed {
-      if AssistantSettings.shared.audioRecordingMode == .off {
-        AssistantSettings.shared.audioRecordingMode = .onlyMeetings
+      if settings.audioRecordingMode == .off, defaults.bool(forKey: .onboardingMicTurnedRecordingOff) {
+        settings.audioRecordingMode = settings.audioRecordingModeWhenEnabled
       }
-    } else {
-      AssistantSettings.shared.audioRecordingMode = .off
+      defaults.removeObject(forKey: .onboardingMicTurnedRecordingOff)
+    } else if settings.audioRecordingMode != .off {
+      settings.audioRecordingMode = .off
+      defaults.set(true, forKey: .onboardingMicTurnedRecordingOff)
     }
     advance(userAnswer: allowed ? "Allowed" : "Skip", to: .systemAudio)
   }

@@ -38,19 +38,19 @@ struct SBOnboardingWidgetShape: Equatable {
 /// `SBOnboardingModel+Steps.swift`.
 @MainActor
 final class SBOnboardingModel: ObservableObject {
-  enum CaptureSelection: Equatable {
-    case onlyMeetings
-    case always
-
-    var audioRecordingMode: AssistantSettings.AudioRecordingMode {
-      switch self {
-      case .onlyMeetings: .onlyMeetings
-      case .always: .always
-      }
-    }
+  /// What the capture step offers, the default first. An account that signed in again keeps the
+  /// mode it had unless it picks another one.
+  static func captureChoices(
+    kept: AssistantSettings.AudioRecordingMode?
+  ) -> [AssistantSettings.AudioRecordingMode] {
+    let offered: [AssistantSettings.AudioRecordingMode] = [.onlyMeetings, .always]
+    guard let kept else { return offered }
+    return [kept] + offered.filter { $0 != kept }
   }
 
-  static let defaultCaptureSelection: CaptureSelection = .onlyMeetings
+  var keptRecordingMode: AssistantSettings.AudioRecordingMode? {
+    AssistantSettings.shared.keptAudioRecordingMode(of: RuntimeOwnerIdentity.currentOwnerId())
+  }
 
   enum Step: Int, CaseIterable {
     case promise, name, howHeard, language, role
@@ -773,8 +773,8 @@ final class SBOnboardingModel: ObservableObject {
 
   // MARK: capture choice → completes onboarding
 
-  func capture(_ selection: CaptureSelection) {
-    AssistantSettings.shared.audioRecordingMode = selection.audioRecordingMode
+  func capture(_ mode: AssistantSettings.AudioRecordingMode) {
+    AssistantSettings.shared.audioRecordingMode = mode
     complete()
   }
 
@@ -824,10 +824,19 @@ final class SBOnboardingModel: ObservableObject {
     // The journal is genuinely async and genuinely optional. Completion is neither.
     OnboardingFlow.markCompleted(for: RuntimeOwnerIdentity.currentOwnerId())
     appState.hasCompletedOnboarding = true
+    forgetKeptRecordingMode()
     onComplete?()
     Task { [chatProvider] in
       await chatProvider.finishOnboardingJournal()
     }
+  }
+
+  /// From here on the mode in place is the account's choice. The one it came back with would only
+  /// be offered again, out of date, when setup is reset later.
+  func forgetKeptRecordingMode() {
+    UserDefaults.standard.removeObject(forKey: .onboardingMicTurnedRecordingOff)
+    guard let owner = RuntimeOwnerIdentity.currentOwnerId() else { return }
+    AssistantSettings.shared.forgetAudioRecordingMode(of: owner)
   }
 
   /// Skip the rest of onboarding: mark it complete and drop straight to the Chat
@@ -836,6 +845,9 @@ final class SBOnboardingModel: ObservableObject {
   func skip() {
     recordStepExit(skipped: true)
     finishOnboardingHandoff(clearOnboardingChatFlag: false)
+    // The question about recording was not answered, and an earlier step may have turned recording
+    // off. So the app says which mode applies, as soon as its window can be read.
+    OmiToastCenter.shared.owesRecordingMode = true
   }
 
   /// Replicates the essential real side-effects of the legacy handleOnboardingComplete().

@@ -2567,8 +2567,7 @@ class AuthService {
     // screenAnalysisEnabled: Don't removeObject here — SettingsSyncManager overwrites
     // it from the server within ~200ms of sign-in. Instead, onboarding force-starts
     // monitoring regardless of this setting.
-    UserDefaults.standard.removeObject(forKey: AssistantSettings.audioRecordingModeDefaultsKey)
-    UserDefaults.standard.removeObject(forKey: AssistantSettings.lastEnabledAudioRecordingModeDefaultsKey)
+    // The recording mode was put aside for this account by the owner transition above.
 
     if acceptedAccountDeletion {
       UserDefaults.standard.removeObject(forKey: .acceptedAccountDeletionOwnerId)

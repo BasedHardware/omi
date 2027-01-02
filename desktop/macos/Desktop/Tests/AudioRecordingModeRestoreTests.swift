@@ -63,7 +63,7 @@ final class AudioRecordingModeRestoreTests: XCTestCase {
     XCTAssertEqual(settings.audioRecordingModeWhenEnabled, .always)
   }
 
-  /// Sign-out removes both keys, so the next account starts from Only Meetings.
+  /// An account without a mode of its own starts from Only Meetings.
   func testNothingRememberedMeansOnlyMeetings() {
     settings.audioRecordingMode = .always
     settings.audioRecordingMode = .off

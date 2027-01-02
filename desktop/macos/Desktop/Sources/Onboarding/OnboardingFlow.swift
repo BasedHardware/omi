@@ -80,9 +80,19 @@ enum OnboardingFlow {
     }
     guard completedOwnerID != currentOwnerID else { return .unchanged }
 
+    // Who finished setup is known for the last time, and a recording mode from an earlier version is theirs.
+    if defaults.string(forKey: AssistantSettings.recordingModeHolderDefaultsKey) == nil {
+      defaults.set(completedOwnerID, forKey: AssistantSettings.recordingModeHolderDefaultsKey)
+    }
     clearPersistedState(in: defaults)
     defaults.removeObject(forKey: DefaultsKey.hasCompletedOnboarding.rawValue)
     return .resetForDifferentOwner
+  }
+
+  /// The account that finished onboarding on this Mac and has not signed out since.
+  static func completionOwner(in defaults: UserDefaults = .standard) -> String? {
+    defaults.bool(forKey: DefaultsKey.hasCompletedOnboarding.rawValue)
+      ? defaults.string(forKey: completionOwnerKey) : nil
   }
 
   static func markCompleted(for ownerID: String?, defaults: UserDefaults = .standard) {
@@ -274,6 +284,7 @@ enum OnboardingFlow {
     "sbOnboardingShortcutsCompleted",
     "onboardingRole",
     DefaultsKey.onboardingSystemAudioSkipped.rawValue,
+    DefaultsKey.onboardingMicTurnedRecordingOff.rawValue,
     "onboardingGoalDraft",
     "onboardingJustCompleted",
     completionOwnerKey,

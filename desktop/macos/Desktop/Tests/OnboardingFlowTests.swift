@@ -359,21 +359,10 @@ final class OnboardingFlowTests: XCTestCase {
   func testSecondBrainCaptureDefaultsToMeetingsWithoutShortcutReminder() throws {
     // omi-test-quality: source-inspection -- static contract: verifies the SwiftUI capture-choice hierarchy and copy
     let secondBrainSource = try desktopSourceFile("Onboarding/SecondBrain/SBOnboardingView.swift")
-    let defaultChoice = try XCTUnwrap(
-      secondBrainSource.range(of: "model.capture(SBOnboardingModel.defaultCaptureSelection)"))
-    let continuousChoice = try XCTUnwrap(secondBrainSource.range(of: "model.capture(.always)"))
-
-    XCTAssertLessThan(
-      defaultChoice.lowerBound,
-      continuousChoice.lowerBound,
-      "Meeting-only recording must be the first capture choice")
     XCTAssertTrue(
-      secondBrainSource[defaultChoice.lowerBound..<continuousChoice.lowerBound]
-        .contains(".keyboardShortcut(.defaultAction)"),
-      "Return must choose the meeting-only capture default")
+      secondBrainSource.contains(".keyboardShortcut(isDefault ? .defaultAction : nil)"),
+      "Return must choose the first capture choice; SBOnboardingCaptureSelectionTests covers the order")
     XCTAssertFalse(secondBrainSource.contains("reaches me anytime"))
-    XCTAssertTrue(secondBrainSource.contains("Text(\"Only Meetings\")"))
-    XCTAssertTrue(secondBrainSource.contains("Text(\"Always On\")"))
     XCTAssertFalse(secondBrainSource.contains("from my calendar"))
   }
 
