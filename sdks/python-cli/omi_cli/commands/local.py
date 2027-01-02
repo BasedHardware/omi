@@ -300,6 +300,8 @@ def _normalize_sql_result(result: Any) -> Any:
 
     if result == "No results":
         return {"rows": [], "columns": [], "row_count": 0}
+    if len(non_empty) == 1 and result.startswith("No results. "):
+        return {"rows": [], "columns": [], "row_count": 0, "text": result}
     # Column labels can start with status prefixes too. Prefer a complete,
     # validated table; use the status interpretation only for non-table text.
     fallback: dict[str, Any] = {"text": result}

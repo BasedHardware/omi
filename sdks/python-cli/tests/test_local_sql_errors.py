@@ -70,6 +70,20 @@ def test_local_sql_empty_result_still_succeeds(local_profile, monkeypatch, capsy
         assert "No results" in captured.out
 
 
+def test_empty_screenshots_query_returns_an_empty_table(local_profile, monkeypatch, capsys):
+    answer = (
+        "No results. For recent-work or document/page/file location, "
+        "call get_work_context before another screenshots query."
+    )
+    monkeypatch.setattr("sys.argv", ["omi", "--json", "local", "sql", "SELECT id FROM screenshots WHERE id = -1"])
+    envelope = {"ok": True, "name": "execute_sql", "content_type": "text/plain", "result": answer}
+    with respx.mock(base_url=LOCAL_URL, assert_all_called=True) as router:
+        router.post("/v1/local/tool").mock(return_value=httpx.Response(200, json=envelope))
+        main()
+
+    assert json.loads(capsys.readouterr().out) == {"rows": [], "columns": [], "row_count": 0, "text": answer}
+
+
 def test_other_tool_can_return_sql_error_text_as_data(local_profile, monkeypatch, capsys):
     monkeypatch.setattr("sys.argv", ["omi", "--json", "local", "call", "get_daily_recap"])
     envelope = {"ok": True, "name": "get_daily_recap", "content_type": "text/plain", "result": SQL_ERROR}
