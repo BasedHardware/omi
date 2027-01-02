@@ -103,20 +103,11 @@ later pages are unexplored.
   `omi_listen_audio_outcome_total{outcome="no_audio_teardown"}`; the
   phone-specific outcome still fires exactly once where it did before.
 
-## Operator runbook (manual, not deployed here)
+## Operator runbook (retired)
 
-The sweep entrypoint `backend/modal/conversation_selfheal_job.py` ships inside
-the immutable existing backend image (`backend/Dockerfile` already copies
-`backend/`). An operator runs it as a Cloud Run Job with:
-
-```
-python -m modal.conversation_selfheal_job
-```
-
-**No Scheduler or Cloud Run Job deployment was made in this change.** To
-schedule it, an operator manually provisions a Cloud Scheduler job invoking
-the job every 15 minutes (UTC) — e.g. cron `*/15 * * * *` — against the
-deployed job resource. Until then the code paths are inert:
-`SELFHEAL_MODE` defaults to `off`, and `SELFHEAL_MODE=nudge` or `heal` must
-only be set after explicit approval — `detect` is the intended first mode
-because it performs no user-data mutation and sends no pushes.
+The standalone Cloud Run Job entrypoint `backend/modal/conversation_selfheal_job.py`
+was deleted. The repository never gave it a Scheduler entry or deploy workflow.
+It was the only caller that resolved the sweep mode from `SELFHEAL_MODE`, so
+setting that variable now runs nothing. Backend reconciliation still calls
+`run_selfheal_tick` with an explicit mode
+(`backend/services/conversation_finalization.py`).
