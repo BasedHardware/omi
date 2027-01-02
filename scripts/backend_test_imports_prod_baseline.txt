@@ -452,7 +452,6 @@ test_verify_shared_config_migration.py
 test_verify_token_admin_and_local_dev_gating.py
 test_voice_message_language.py
 test_voice_message_soniox_metadata.py
-test_voice_message_syncing_cleanup.py
 test_voice_message_transcribe_async.py
 test_voice_provider_probe.py
 test_voice_terminal_notification.py

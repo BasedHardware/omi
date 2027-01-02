@@ -37,7 +37,9 @@ def cleanup_temp_voice_wavs(paths: list[str], uid: str) -> None:
     if not is_sync_path_segment(uid):
         return
     sync_dir = Path('syncing', uid).absolute()
-    for path in paths:
+    # A decode that failed halfway leaves the WAV beside its upload.
+    decoded = [os.path.splitext(path)[0] + '.wav' for path in paths if path.endswith('.bin')]
+    for path in dict.fromkeys([*paths, *decoded]):
         candidate = Path(path).absolute()
         # Direct uploads are named <uid>_<uuid>.<extension>. UIDs can contain underscores.
         in_tmp = candidate.parent == Path('/tmp') and candidate.name.rpartition('_')[0] == uid

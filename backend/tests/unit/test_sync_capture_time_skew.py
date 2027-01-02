@@ -842,7 +842,8 @@ def test_v1_staging_rejects_any_future_capture_time(tmp_path, monkeypatch):
     assert 'invalid timestamp' in exc_info.value.detail
 
     past = _filename(-3600)
-    assert retrieve_file_paths([_Upload(past)], 'u1') == [f'syncing/u1/{past}']
+    [staged] = retrieve_file_paths([_Upload(past)], 'u1')
+    assert staged.startswith('syncing/u1/') and staged.endswith(f'_{past}')
 
 
 # --- fix round 2: the lineage planner compares on the server clock ---

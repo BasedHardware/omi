@@ -11,8 +11,8 @@ Design:
 - Fail-open on Redis errors (consistent with existing rate limiting).
 - Separate namespace from fair_use.py DG budget (different purpose/scope).
 - WebSocket PTT sessions atomically reserve up to MAX_SESSION_DURATION_S at
-  connect (force=2), then settle to actual duration at end (refund unused).
-  Probe-only admission + force-record at end is unsafe under concurrency.
+  connect (mode=2), then settle to actual duration at end (refund unused).
+  Probe-only admission + recording at end is unsafe under concurrency.
 
 Constants:
 - MAX_SESSION_DURATION_S: 120 seconds per request/session.
@@ -21,6 +21,7 @@ Constants:
 
 import logging
 import time
+import uuid
 from typing import Any, Dict, Optional
 
 import av
@@ -41,18 +42,18 @@ _WINDOW_S = 86400  # 24 hours in seconds
 # ARGV[2] = window size (seconds)
 # ARGV[3] = budget limit (ms)
 # ARGV[4] = duration to consume (ms)
-# ARGV[5] = force mode:
+# ARGV[5] = mode:
 #   0 = consume-or-reject (REST)
-#   1 = force-record / settle delta (may be negative for refunds)
+#   1 = settle: the charge ARGV[6] becomes the duration, at its own time
 #   2 = reserve-up-to (WS connect): consume min(request, remaining)
+# ARGV[6] = charge id
 #
 # Returns:
-#   force 0/1: [allowed (0/1), used_ms, remaining_ms]
-#   force 2:   [allowed (0/1), reserved_ms, used_ms, remaining_ms]
+#   mode 0/1: [allowed (0/1), used_ms, remaining_ms]
+#   mode 2:   [allowed (0/1), reserved_ms, used_ms, remaining_ms]
 #
-# The sorted set stores (score=timestamp, member=timestamp:random) with value
-# encoded in the member as "timestamp_ms:duration_ms".  We use the score for
-# range pruning and parse the member for summing.
+# A charge is one member "timestamp_ms:duration_ms:charge_id" with score=timestamp.
+# We use the score for range pruning and parse the member for summing.
 # ---------------------------------------------------------------------------
 _CONSUME_LUA_SRC = """
 local key       = KEYS[1]
@@ -60,7 +61,14 @@ local now       = tonumber(ARGV[1])
 local window    = tonumber(ARGV[2])
 local budget    = tonumber(ARGV[3])
 local request   = tonumber(ARGV[4])
-local force     = tonumber(ARGV[5] or 0)
+local mode      = tonumber(ARGV[5] or 0)
+local charge_id = ARGV[6]
+
+local function charge(at, ms)
+    redis.call('ZADD', key, at, tostring(math.floor(at * 1000)) .. ':' .. tostring(ms) .. ':' .. charge_id)
+    -- Set TTL = window + 1h buffer so the key self-cleans
+    redis.call('EXPIRE', key, window + 3600)
+end
 
 -- 1. Prune entries older than the rolling window
 local cutoff = now - window
@@ -69,62 +77,51 @@ redis.call('ZREMRANGEBYSCORE', key, '-inf', cutoff)
 -- 2. Sum consumed ms from remaining entries
 local entries = redis.call('ZRANGE', key, 0, -1)
 local used = 0
+local at = now
 for _, member in ipairs(entries) do
-    -- member format: "timestamp_ms:duration_ms:nonce"
-    local sep1 = string.find(member, ':', 1, true)
-    if sep1 then
-        local sep2 = string.find(member, ':', sep1 + 1, true)
-        local dur_str
-        if sep2 then
-            dur_str = string.sub(member, sep1 + 1, sep2 - 1)
-        else
-            dur_str = string.sub(member, sep1 + 1)
-        end
+    local dur_str, id = string.match(member, '^[^:]*:([^:]*):?(.*)$')
+    if mode == 1 and id == charge_id then
+        at = tonumber(redis.call('ZSCORE', key, member))
+        redis.call('ZREM', key, member)
+    elseif dur_str then
         used = used + tonumber(dur_str)
     end
 end
 
--- force=2: atomically reserve up to `request` ms from remaining budget.
+-- mode=1: always succeeds, may be repeated, and never outlives the charge it corrects.
+if mode == 1 then
+    if request > 0 then
+        charge(at, request)
+    end
+    return {1, used + request, math.max(0, budget - used - request)}
+end
+
+-- mode=2: atomically reserve up to `request` ms from remaining budget.
 -- Returns 4-tuple so the caller knows how much was reserved.
-if force == 2 then
+if mode == 2 then
     local remaining = math.max(0, budget - used)
     if remaining <= 0 then
         return {0, 0, used, 0}
     end
     local take = math.min(request, remaining)
     if take > 0 then
-        local counter = redis.call('INCR', key .. ':seq')
-        local member = tostring(math.floor(now * 1000)) .. ':' .. tostring(take) .. ':' .. tostring(counter)
-        redis.call('ZADD', key, now, member)
-        redis.call('EXPIRE', key, window + 3600)
-        redis.call('EXPIRE', key .. ':seq', window + 3600)
+        charge(now, take)
     end
     return {1, take, used + take, math.max(0, budget - used - take)}
 end
 
 -- 3. Check budget (> so users can consume the full allowance)
--- Skip check when force=1 (post-session recording / settle must always succeed)
-if force ~= 1 then
-    if used + request > budget and request > 0 then
-        return {0, used, math.max(0, budget - used)}
-    end
-    -- Probe-only (request==0): reject only when already over budget
-    if request == 0 and used > budget then
-        return {0, used, 0}
-    end
+if used + request > budget and request > 0 then
+    return {0, used, math.max(0, budget - used)}
+end
+-- Probe-only (request==0): reject only when already over budget
+if request == 0 and used > budget then
+    return {0, used, 0}
 end
 
 -- 4. Record consumption (skip if request is zero — probe-only call).
--- force=1 may pass a negative request to refund unused WS reservation.
 if request ~= 0 then
-    -- Use INCR counter as nonce to guarantee unique members even within
-    -- the same millisecond (prevents ZADD overwrite under concurrency).
-    local counter = redis.call('INCR', key .. ':seq')
-    local member = tostring(math.floor(now * 1000)) .. ':' .. tostring(request) .. ':' .. tostring(counter)
-    redis.call('ZADD', key, now, member)
-    -- Set TTL = window + 1h buffer so the key self-cleans
-    redis.call('EXPIRE', key, window + 3600)
-    redis.call('EXPIRE', key .. ':seq', window + 3600)
+    charge(now, request)
 end
 
 return {1, used + request, math.max(0, budget - used - request)}
@@ -141,12 +138,13 @@ def _budget_key(uid: str) -> str:
     return f'voice_duration:{uid}'
 
 
-def try_consume_budget(uid: str, duration_ms: int) -> tuple[bool, int, int]:
+def try_consume_budget(uid: str, duration_ms: int, charge_id: Optional[str] = None) -> tuple[bool, int, int]:
     """Atomically try to consume duration_ms from the user's rolling 24h budget.
 
     Args:
         uid: User ID.
         duration_ms: Duration to consume in milliseconds.
+        charge_id: Unique; settle_reserved_duration() finds the charge by it.
 
     Returns:
         (allowed, used_ms, remaining_ms).
@@ -161,7 +159,7 @@ def try_consume_budget(uid: str, duration_ms: int) -> tuple[bool, int, int]:
     try:
         result = _consume_lua(
             keys=[_budget_key(uid)],
-            args=[time.time(), _WINDOW_S, DAILY_BUDGET_MS, duration_ms],
+            args=[time.time(), _WINDOW_S, DAILY_BUDGET_MS, duration_ms, 0, charge_id or uuid.uuid4().hex],
         )
         allowed = bool(result[0])
         used_ms = int(result[1])
@@ -182,7 +180,7 @@ def check_budget(uid: str) -> tuple[bool, int, int]:
     return try_consume_budget(uid, 0)
 
 
-def try_reserve_session_budget(uid: str, max_ms: int) -> tuple[bool, int, int, int]:
+def try_reserve_session_budget(uid: str, max_ms: int, charge_id: Optional[str] = None) -> tuple[bool, int, int, int]:
     """Atomically reserve up to max_ms of remaining budget for a WS session.
 
     Unlike try_consume_budget (all-or-nothing), this consumes min(max_ms, remaining)
@@ -202,7 +200,7 @@ def try_reserve_session_budget(uid: str, max_ms: int) -> tuple[bool, int, int, i
     try:
         result = _consume_lua(
             keys=[_budget_key(uid)],
-            args=[time.time(), _WINDOW_S, DAILY_BUDGET_MS, max_ms, 2],  # force=2 reserve-up-to
+            args=[time.time(), _WINDOW_S, DAILY_BUDGET_MS, max_ms, 2, charge_id or uuid.uuid4().hex],
         )
         allowed = bool(result[0])
         reserved_ms = int(result[1])
@@ -214,43 +212,21 @@ def try_reserve_session_budget(uid: str, max_ms: int) -> tuple[bool, int, int, i
         return True, 0, 0, DAILY_BUDGET_MS
 
 
-def record_actual_duration(uid: str, duration_ms: int) -> bool:
-    """Force-record a duration delta (positive charge or negative refund).
+def settle_reserved_duration(uid: str, charge_id: str, actual_ms: int) -> None:
+    """Set the charge to what was really used; 0 gives all of it back. Safe to repeat.
 
-    Used by settle_reserved_duration and by fail-open WS paths that never
-    reserved. force=1 always persists so overspend stays visible to later
-    requests; it is not a substitute for atomic admission.
-
-    Returns True on success, False on error (but still fail-open).
+    It keeps the time of the charge, so a refund never outlives what it gives back. A charge that Redis did not take is
+    recorded now, and there is nothing to give back for it.
     """
-    if duration_ms == 0:
-        return True
-
     if _consume_lua is None:
-        return True
-
+        return
     try:
         _consume_lua(
             keys=[_budget_key(uid)],
-            args=[time.time(), _WINDOW_S, DAILY_BUDGET_MS, duration_ms, 1],  # force=1
+            args=[time.time(), _WINDOW_S, DAILY_BUDGET_MS, max(0, actual_ms), 1, charge_id],
         )
-        return True
     except Exception as e:
-        logger.error(f'voice_duration_limiter: Redis error recording duration for uid={uid}: {e}')
-        return True  # Fail-open
-
-
-def settle_reserved_duration(uid: str, reserved_ms: int, actual_ms: int) -> bool:
-    """Reconcile a WS reservation with the audio actually accepted by the provider.
-
-    Charges only the delta: refunds unused reservation (negative force-record)
-    or force-records a rare excess past the reserved cap.
-    """
-    if reserved_ms < 0:
-        reserved_ms = 0
-    if actual_ms < 0:
-        actual_ms = 0
-    return record_actual_duration(uid, actual_ms - reserved_ms)
+        logger.error(f'voice_duration_limiter: Redis error settling a charge for uid={uid}: {e}')
 
 
 def get_budget_status(uid: str) -> Dict[str, Any]:

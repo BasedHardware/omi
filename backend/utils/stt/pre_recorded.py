@@ -40,6 +40,7 @@ from config.stt_provider_policy import (
     soniox_accepts_language_hint,
 )
 from models.transcript_segment import TranscriptSegment
+from utils.batch_pipeline.vendor_admission import own_client_options, stop_if_nobody_waits
 from utils.conversations.v3.word_floor import main_unspaced_language
 from utils.log_sanitizer import sanitize_provider_error
 from utils.observability.fallback import record_fallback
@@ -939,6 +940,7 @@ def modulate_prerecorded(
         # (its own single transient retry is bounded to 2 Modulate POSTs).
         audio_bytes = b''
         for download_attempt in (0, 1):
+            stop_if_nobody_waits()
             try:
                 with httpx.Client(timeout=_MODULATE_TIMEOUT) as client:
                     resp = client.get(audio_url)
@@ -962,6 +964,7 @@ def modulate_prerecorded(
             language=language,
             provider_served=provider_served,
         )
+    stop_if_nobody_waits()
     try:
         with httpx.Client(timeout=_MODULATE_TIMEOUT) as client:
             resp = client.get(audio_url)
@@ -1156,7 +1159,7 @@ def parakeet_prerecorded_from_bytes(
             url = api_url.rstrip('/') + '/v1/transcribe'
             data = {}
 
-        with httpx.Client(timeout=_verification_timeout(_PARAKEET_TIMEOUT)) as client:
+        with httpx.Client(timeout=_verification_timeout(_PARAKEET_TIMEOUT), **own_client_options()) as client:
             with observe_parakeet_request('v2' if use_v2 else 'v1'):
                 record_vendor_payload('parakeet', 'v2' if use_v2 else 'v1', len(audio_bytes))
                 observe_request('prerecorded', 'parakeet', audio_seconds)
@@ -1257,6 +1260,7 @@ def parakeet_prerecorded(
     language: Optional[str] = None,
 ) -> Union[List[Dict[str, Any]], Tuple[List[Dict[str, Any]], str]]:
     logger.info(f'parakeet_prerecorded url_len={len(audio_url)} {speakers_count} {attempts}')
+    stop_if_nobody_waits()
     try:
         with sync_phase_timer('gcs'), httpx.Client(timeout=_PARAKEET_URL_DOWNLOAD_TIMEOUT) as client:
             with client.stream('GET', audio_url) as resp:

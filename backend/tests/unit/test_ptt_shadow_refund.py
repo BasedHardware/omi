@@ -2,7 +2,7 @@
 
 import asyncio
 import io
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import ANY, AsyncMock, Mock
 
 import pytest
 
@@ -42,10 +42,7 @@ async def test_failed_ptt_settles_shadow_zero_after_daily_refund(monkeypatch, pt
 
     await chat.transcribe_voice_message_stream(socket, uid='synthetic', x_app_platform='desktop')
 
-    if reserved_ms:
-        refund.assert_called_once_with('synthetic', reserved_ms, 0)
-    else:
-        refund.assert_not_called()
+    refund.assert_called_once_with('synthetic', ANY, 0)  # Also when the answer about the hold was lost.
     billed.assert_called_once_with(0)
     if failure == 'connect':
         socket.close.assert_awaited_once_with(code=1011, reason='Transcription service unavailable')
@@ -83,7 +80,7 @@ async def test_failed_provider_is_closed_before_cancelled_shadow_refund(monkeypa
         with pytest.raises(asyncio.CancelledError):
             await task
         provider.finish.assert_called_once_with()
-        refund.assert_called_once_with('synthetic', 30_000, 0)
+        refund.assert_called_once_with('synthetic', ANY, 0)
     finally:
         task.cancel()
         await asyncio.gather(task, return_exceptions=True)
@@ -112,7 +109,7 @@ async def test_cancelled_provider_cleanup_still_refunds_daily_reservation(monkey
     )
     with pytest.raises(asyncio.CancelledError):
         await chat.transcribe_voice_message_stream(socket, uid='synthetic', x_app_platform='desktop')
-    refund.assert_called_once_with('synthetic', 30_000, 0)
+    refund.assert_called_once_with('synthetic', ANY, 0)
     billed.assert_called_once_with(0)
 
 
@@ -169,7 +166,7 @@ async def test_a_route_cancelled_during_the_final_drain_refunds_and_drops_the_su
             route.cancel()
             done, _ = await asyncio.wait({route}, timeout=8)
             assert done and route.cancelled()
-            refund.assert_called_once_with('synthetic', 30_000, 0)
+            refund.assert_called_once_with('synthetic', ANY, 0)
             billed.assert_called_once_with(0)
             assert supplier._send_task.done() and not ws.open
         finally:
@@ -240,7 +237,7 @@ async def test_a_sent_recording_that_failed_costs_no_allowance(monkeypatch, ptt_
     chat, Operation, _, _ = ptt_modules
     monkeypatch.setattr(chat, 'resolve_voice_message_language', lambda *a: 'en')
     monkeypatch.setattr(chat, 'get_prerecorded_service', lambda *a: ('modulate', 'en', 'test'))
-    monkeypatch.setattr(chat, 'try_consume_budget', lambda uid, ms: (True, ms, 0))
+    monkeypatch.setattr(chat, 'try_consume_budget', lambda uid, ms, charge_id: (True, ms, 0))
     monkeypatch.setattr(chat, 'read_wav_duration_ms', lambda path: 2_000)
     settle, billed = Mock(), Mock()
     monkeypatch.setattr(chat, 'settle_reserved_duration', settle)
@@ -258,7 +255,7 @@ async def test_a_sent_recording_that_failed_costs_no_allowance(monkeypatch, ptt_
     if failed:
         with pytest.raises(chat.HTTPException):
             await route
-        settle.assert_called_once_with('synthetic', 2_000, 0)
+        settle.assert_called_once_with('synthetic', ANY, 0)
     else:
         assert (await route)['transcript'] == 'hello'
         settle.assert_not_called()

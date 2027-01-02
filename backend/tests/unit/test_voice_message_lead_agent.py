@@ -159,6 +159,31 @@ def test_silent_pendant_prompt_saves_and_sends_nothing(voice):
     assert llm_calls == []
 
 
+def test_a_question_whose_saving_got_no_answer_is_saved_and_sent_once(voice):
+    """It was saved, yet the person was asked to repeat it, and the agent had both."""
+    post, _, _, chat_db, wake, _, _ = voice
+    chat_db.add_message.side_effect = [TimeoutError, None, None]
+    frames = post(source='pendant')
+    assert [name for name, _ in frames] == ['message', 'routed']
+    writes = [(write.kwargs['document_id'], write.args[1]['id']) for write in chat_db.add_message.call_args_list[:2]]
+    assert writes == [(_decode(frames[0][1])['id'],) * 2] * 2  # Its own id, so no second question.
+    wake.publish_voice_inbox_message.assert_awaited_once()
+
+
+def test_a_question_that_cannot_be_saved_is_no_failure_of_the_recognition(voice):
+    post, router_module, _, chat_db, wake, _, _ = voice
+    attempt = MagicMock(finished=False)
+    attempt.finish.side_effect = lambda _outcome: setattr(attempt, 'finished', True)
+    router_module.TranscriptionAttempt = lambda **_: attempt
+    router_module.settle_reserved_duration.reset_mock()
+    chat_db.add_message.side_effect = TimeoutError
+    [(name, payload)] = post(source='pendant')
+    assert name == 'error' and json.loads(payload)['error'] == 'stt_upstream_error'
+    attempt.finish.assert_called_once_with(router_module.TranscriptionOutcome.SUCCESS)
+    router_module.settle_reserved_duration.assert_called_once()
+    wake.publish_voice_inbox_message.assert_not_awaited()
+
+
 @pytest.mark.parametrize('data, has_lead', [({}, True), ({'source': 'app'}, True), ({'source': 'pendant'}, False)])
 def test_other_uploads_still_get_the_omi_answer(voice, data, has_lead):
     post, router_module, _, chat_db, wake, _, llm_calls = voice
@@ -171,4 +196,5 @@ def test_other_uploads_still_get_the_omi_answer(voice, data, has_lead):
     router_module.enforce_chat_quota.assert_called_once()
     router_module.llm_usage_db.record_chat_quota_question.assert_called_once()
     wake.publish_voice_inbox_message.assert_not_awaited()
-    assert chat_db.add_message.call_args_list[0].kwargs['voice_upload'] is True
+    question = chat_db.add_message.call_args_list[0]
+    assert question.kwargs == {'voice_upload': True, 'document_id': question.args[1]['id']}

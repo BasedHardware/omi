@@ -5,9 +5,11 @@ single-use tickets. Never refund an uncertain send. The ledger outlives policy c
 """
 
 import math
+import threading
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
+from time import monotonic
 from typing import Any
 from uuid import uuid4
 
@@ -15,9 +17,11 @@ import httpx
 from prometheus_client import Gauge
 
 from config.batch_pipeline_vendor_health import settings
+from utils.stt.server_text_send import SourceUnavailable
 from utils.stt.vendor_guard import QUOTA_HTTP_STATUSES
 
 MAXIMUM = {'modulate': 64, 'soniox': 20}
+PIECE_BYTES = 64 * 1024  # The most sound that leaves after one check.
 DAY_MICROS = 100_000_000
 UNBILLED_STATUSES = QUOTA_HTTP_STATUSES | {429}
 NEVER_CONNECTED = (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout)
@@ -146,7 +150,7 @@ def ticket_key(service, token):
     return PREFIX + service + ':ticket:' + token
 
 
-_dispatch_check = ContextVar('batch_stt_dispatch_check', default=None)
+_dispatch_check: ContextVar[Any] = ContextVar('batch_stt_dispatch_check', default=None)
 _attempt = ContextVar('paid_vendor_attempt', default=None)
 
 
@@ -163,6 +167,52 @@ def attempt(token, *, dispatch_check=None):
 
 class AdmissionRefused(RuntimeError):
     """No HTTP submission was made."""
+
+
+class StopSending(threading.Event):
+    """A question somebody waits for, and the dispatch check for its sound.
+
+    Once it is set or its seconds are over, no recogniser gets more. The worker reads the clock itself: a busy
+    event loop runs its own timer late. It is asked again before every piece of a body, because connecting can
+    outlast the wait. A piece that is already with the socket may still go out.
+    """
+
+    def __init__(self, seconds: float = math.inf):
+        super().__init__()
+        self._until = monotonic() + seconds
+        self.ended_in_time = False
+
+    def _over(self) -> bool:
+        return self.is_set() or monotonic() >= self._until
+
+    def __call__(self, _billable=None):
+        if self._over():
+            raise SourceUnavailable()
+        self.ended_in_time = False  # Another recogniser is asked.
+
+    def recognition_ended(self) -> None:
+        """From its worker, before anything else it has to do: what it has now is not late."""
+        if not self._over():
+            self.ended_in_time = True
+
+
+def _question() -> StopSending | None:
+    check = _dispatch_check.get()
+    return check if isinstance(check, StopSending) else None
+
+
+def stop_if_nobody_waits():
+    """For steps that send no sound (the speech check, downloads): end the work of a question that is over."""
+    question = _question()
+    if question is not None:
+        question()
+
+
+def recognition_ended():
+    """Before the removals at a recogniser. They take as long as they did before questions had a limit."""
+    question = _question()
+    if question is not None:
+        question.recognition_ended()
 
 
 class AudioDispatch(httpx.Auth):
@@ -196,6 +246,8 @@ class AudioDispatch(httpx.Auth):
 
     def sync_auth_flow(self, request):
         self._authorize()
+        if isinstance(self.check, StopSending):
+            request.stream = _CheckedBody(self, request.stream)
         self._answered((yield request))
 
     async def async_auth_flow(self, request):
@@ -209,6 +261,25 @@ class AudioDispatch(httpx.Auth):
         if isinstance(error, NEVER_CONNECTED):
             self._unbilled()
         return self.check is not None and not self.started
+
+
+class _CheckedBody(httpx.SyncByteStream):
+    def __init__(self, dispatch, body):
+        self.dispatch, self.body = dispatch, body
+
+    def __iter__(self):
+        self.dispatch.started = False  # Stopped before the first piece, the vendor has nothing to bill.
+        for part in self.body:
+            for start in range(0, len(part), PIECE_BYTES):  # A multipart field can hold the whole clip.
+                self.dispatch.check()
+                self.dispatch.started = True
+                yield part[start : start + PIECE_BYTES]
+
+
+def own_client_options() -> dict[str, Any]:
+    """For Omi's own recognisers, which no admission covers: only ``StopSending`` holds their requests back."""
+    dispatch = AudioDispatch(billable=False)
+    return dispatch.options() if isinstance(dispatch.check, StopSending) else {}
 
 
 def before_post(service, seconds, post_number=1):

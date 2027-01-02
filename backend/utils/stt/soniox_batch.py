@@ -15,10 +15,18 @@ from uuid import UUID
 
 import httpx
 
-from utils.batch_pipeline.vendor_admission import AdmissionRefused, before_post, before_post_async, AudioDispatch
+from utils.batch_pipeline.vendor_admission import (
+    AdmissionRefused,
+    AudioDispatch,
+    before_post,
+    before_post_async,
+    recognition_ended,
+)
 from config.batch_language_recovery import MAX_AUDIO_SECONDS, allowed
 from config.batch_pipeline import second_multilingual_enabled
 from config.prerecorded_stt import SONIOX_HELD_RECOVERY_MODEL, require_provider_environment
+from database import soniox_leftovers
+from utils.executors import db_executor, run_blocking
 from utils.http_client import get_stt_client, get_stt_semaphore
 from utils.stt import long_finish_metrics, server_text_send
 
@@ -35,12 +43,14 @@ MODEL = SONIOX_HELD_RECOVERY_MODEL
 DEADLINE_SECONDS = 120
 MAX_HTTP_ATTEMPTS = 3
 MAX_BOUNDED_UNIT_SECONDS = 7200
-# A refused transcription DELETE (429, or still processing at the deadline) is
-# retried by later calls. Ids are never persisted, so a leaked transcription is
-# an orphan that counts toward Soniox's 2,000 stored-transcription cap; at the
-# cap every create is refused with 429 (2026-11-13).
+# What Soniox accepted is written to Redis at once and leaves it after a confirmed
+# DELETE, so a refused one (429, or still processing at the deadline) and one that
+# a shutdown prevented are retried by later calls on any server. A leaked
+# transcription counts toward Soniox's 2,000 stored-transcription cap; at the cap
+# every create is refused with 429 (2026-11-13). This queue is for a Redis failure.
 DEFERRED_CLEANUP_PER_CALL = 3
 _DEFERRED_CLEANUP: deque[str] = deque(maxlen=2000)
+DELETED = frozenset({200, 204, 404})
 
 
 ERROR_KINDS = frozenset(
@@ -91,8 +101,26 @@ def _typed(error: BaseException, submitted: bool) -> SonioxBatchError:
     return SonioxBatchError('error', submitted=submitted)
 
 
-def _cleanup_paths(transcription_id, file_id) -> list[str]:
-    paths = [
+def _remember(path: str, *seconds: int) -> bool:
+    try:
+        soniox_leftovers.remember(path, *seconds)
+        return True
+    except Exception as error:
+        logger.warning('event=soniox_batch_cleanup outcome=not_recorded type=%s', type(error).__name__)
+        return False
+
+
+async def _off_loop(work, *args):
+    """The words of a call never depend on this bookkeeping, nor on a free thread for it."""
+    try:
+        return await run_blocking(db_executor, work, *args)
+    except Exception as error:
+        logger.warning('event=soniox_batch_cleanup outcome=not_run type=%s', type(error).__name__)
+        return None
+
+
+def _own_paths(transcription_id, file_id) -> list[str]:
+    return [
         path
         for path in (
             f'/transcriptions/{transcription_id}' if transcription_id else None,
@@ -100,18 +128,33 @@ def _cleanup_paths(transcription_id, file_id) -> list[str]:
         )
         if path
     ]
-    for _ in range(DEFERRED_CLEANUP_PER_CALL):
+
+
+def _older_paths() -> list[str]:
+    older: list[str] = []
+    while _DEFERRED_CLEANUP and len(older) < DEFERRED_CLEANUP_PER_CALL:
         try:
-            paths.append(_DEFERRED_CLEANUP.popleft())
+            older.append(_DEFERRED_CLEANUP.popleft())
         except IndexError:
             break
-    return paths
+    try:
+        older += soniox_leftovers.take(DEFERRED_CLEANUP_PER_CALL - len(older))
+    except Exception as error:
+        logger.warning('event=soniox_batch_cleanup outcome=not_read type=%s', type(error).__name__)
+    return older
 
 
-def _cleanup_failed(path: str, status_code: int | None) -> None:
-    logger.warning('event=soniox_batch_cleanup outcome=failed http_status=%s', status_code)
-    if path.startswith('/transcriptions/'):
-        _DEFERRED_CLEANUP.append(path)
+def _cleanup_ended(answers: dict[str, int | None]) -> None:
+    """``answers`` holds the status of each DELETE, or None without one."""
+    for path, status_code in answers.items():
+        if status_code not in DELETED:
+            logger.warning('event=soniox_batch_cleanup outcome=failed http_status=%s', status_code)
+            if not _remember(path, soniox_leftovers.RETRY_SECONDS):
+                _DEFERRED_CLEANUP.append(path)
+    try:
+        soniox_leftovers.forget(path for path, status_code in answers.items() if status_code in DELETED)
+    except Exception as error:  # The next DELETE of these answers 404.
+        logger.warning('event=soniox_batch_cleanup outcome=not_forgotten type=%s', type(error).__name__)
 
 
 def request_retry_delay(error, method, path, attempt, remaining):
@@ -343,12 +386,14 @@ def transcribe(
 
         try:
             file_id = resource_id(request('POST', '/files', files={'file': ('recovery.wav', audio, 'audio/wav')})['id'])
+            _remember(f'/files/{file_id}')
             body = transcription_body(file_id, language, diarize=diarize)
             from utils.stt.allowance_watch import observe_request
 
             observe_request('prerecorded', 'soniox', duration)
             created = request('POST', '/transcriptions', json=body)
             transcription_id = resource_id(created['id'])
+            _remember(f'/transcriptions/{transcription_id}')
             state = created
             for _ in range(60):
                 status = state['status']
@@ -379,13 +424,14 @@ def transcribe(
         finally:
             # Remove only this call's temporary vendor resources. Original Omi
             # artifacts stay in custody. Cleanup cannot authorize another POST.
-            for path in _cleanup_paths(transcription_id, file_id):
+            recognition_ended()
+            answers: dict[str, int | None] = {}
+            for path in _own_paths(transcription_id, file_id) + _older_paths():
                 try:
-                    response = client.request('DELETE', BASE_URL + path, timeout=5)
-                    if response.status_code not in {200, 204, 404}:
-                        _cleanup_failed(path, response.status_code)
+                    answers[path] = client.request('DELETE', BASE_URL + path, timeout=5).status_code
                 except Exception:
-                    _cleanup_failed(path, None)
+                    answers[path] = None
+            _cleanup_ended(answers)
 
 
 async def transcribe_async(
@@ -473,6 +519,7 @@ async def transcribe_async(
         file_id = resource_id(
             (await request('POST', '/files', files={'file': ('recovery.wav', audio, 'audio/wav')}))['id']
         )
+        await _off_loop(_remember, f'/files/{file_id}')
         body = transcription_body(file_id, language)
         from utils.stt.allowance_watch import observe_async
         from utils.byok import get_byok_uid
@@ -481,6 +528,7 @@ async def transcribe_async(
         # request() alone sets ``submitted``: on a 2xx, on a 5xx, or once the POST was started.
         state = await request('POST', '/transcriptions', json=body)
         transcription_id = resource_id(state['id'])
+        await _off_loop(_remember, f'/transcriptions/{transcription_id}')
         while True:  # Bounded by the deadline, not an iteration cap.
             if state['status'] == 'completed':
                 return transcript_words(
@@ -498,14 +546,15 @@ async def transcribe_async(
     except Exception as error:
         raise final_failure(error, submitted) from None
     finally:
-        for path in _cleanup_paths(transcription_id, file_id):
+        answers: dict[str, int | None] = {}
+        for path in _own_paths(transcription_id, file_id) + (await _off_loop(_older_paths) or []):
             try:
                 async with asyncio.timeout(5):
                     async with semaphore:
                         response = await client.request(
                             'DELETE', BASE_URL + path, headers=headers, timeout=5, follow_redirects=False
                         )
-                if response.status_code not in {200, 204, 404}:
-                    _cleanup_failed(path, response.status_code)
+                answers[path] = response.status_code
             except Exception:
-                _cleanup_failed(path, None)
+                answers[path] = None
+        await _off_loop(_cleanup_ended, answers)

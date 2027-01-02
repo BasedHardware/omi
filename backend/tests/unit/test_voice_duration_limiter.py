@@ -3,7 +3,7 @@
 Covers:
 - PCM duration computation (compute_pcm_duration_ms, compute_max_pcm_bytes)
 - WAV header duration reader (read_wav_duration_ms)
-- Rolling daily budget (try_consume_budget, check_budget, record_actual_duration)
+- Rolling daily budget (try_consume_budget, check_budget, settle_reserved_duration)
 - Shared budget across endpoints (single pool per UID)
 - Edge cases: concurrent requests, zero duration, Redis failure (fail-open)
 """
@@ -12,6 +12,7 @@ import os
 import struct
 import tempfile
 from fractions import Fraction
+from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -347,36 +348,6 @@ class TestCheckBudget:
         assert has_budget is False
 
 
-class TestRecordActualDuration:
-    """Test record_actual_duration (used by WS on session end)."""
-
-    def test_record_positive(self, mock_redis):
-        _, mock_script = mock_redis
-        mock_script.return_value = [1, 60000, 7140000]
-
-        with patch('utils.voice_duration_limiter._consume_lua', mock_script):
-            from utils.voice_duration_limiter import record_actual_duration
-
-            result = record_actual_duration('uid123', 60000)
-
-        assert result is True
-        mock_script.assert_called_once()
-        # Verify force=1 is passed as 5th arg
-        call_args = mock_script.call_args
-        assert call_args[1]['args'][4] == 1
-
-    def test_record_zero_skips_redis(self, mock_redis):
-        _, mock_script = mock_redis
-
-        with patch('utils.voice_duration_limiter._consume_lua', mock_script):
-            from utils.voice_duration_limiter import record_actual_duration
-
-            result = record_actual_duration('uid123', 0)
-
-        assert result is True
-        mock_script.assert_not_called()
-
-
 class TestGetBudgetStatus:
     """Test get_budget_status dict output."""
 
@@ -453,21 +424,6 @@ class TestBudgetBoundary:
         assert allowed is True
         assert remaining == 1
 
-    def test_record_actual_duration_force_records(self, mock_redis):
-        """record_actual_duration should always record (force=1), even over budget."""
-        _, mock_script = mock_redis
-        mock_script.return_value = [1, 7260000, 0]  # force-recorded over budget
-
-        with patch('utils.voice_duration_limiter._consume_lua', mock_script):
-            from utils.voice_duration_limiter import record_actual_duration
-
-            result = record_actual_duration('uid123', 60000)
-
-        assert result is True
-        # Verify force=1 was passed as 5th arg
-        call_args = mock_script.call_args
-        assert call_args[1]['args'][4] == 1  # force flag
-
 
 # ===========================================================================
 # Shared budget verification (all endpoints deduct from same pool)
@@ -502,62 +458,70 @@ class TestConstants:
 
 
 # ===========================================================================
-# Concurrent WS admission (real Lua via fakeredis)
+# Charges and their settlement (real Lua via fakeredis)
 # ===========================================================================
 
 
-class TestConcurrentSessionReservation:
-    """Prove probe+force overspend and that reserve-up-to prevents it."""
+class TestCharges:
+    """The real script on fakeredis, with a clock."""
 
-    def _bind_lua(self):
+    @pytest.fixture
+    def limiter(self, monkeypatch):
         import fakeredis
         import utils.voice_duration_limiter as limiter
 
-        fake = fakeredis.FakeRedis(decode_responses=True)
-        script = fake.register_script(limiter._CONSUME_LUA_SRC)
-        return limiter, script
+        self.clock = [1_700_000_000.0]
+        self.redis = fakeredis.FakeRedis(decode_responses=True)
+        monkeypatch.setattr(limiter, 'time', SimpleNamespace(time=lambda: self.clock[0]))
+        monkeypatch.setattr(limiter, '_consume_lua', self.redis.register_script(limiter._CONSUME_LUA_SRC))
+        return limiter
 
-    def test_legacy_probe_and_force_overspends_under_concurrency(self):
-        """Pre-fix failure class: two probe admits + two force-records past budget."""
-        limiter, script = self._bind_lua()
-        key = 'voice_duration:concurrent_probe'
-        now = 1_700_000_000.0
-        # Seed: 60s remaining
-        script(keys=[key], args=[now, 86400, limiter.DAILY_BUDGET_MS, limiter.DAILY_BUDGET_MS - 60_000, 1])
+    def _used(self, limiter):
+        return limiter.get_budget_status('u')['used_ms']
 
-        a = script(keys=[key], args=[now, 86400, limiter.DAILY_BUDGET_MS, 0, 0])
-        b = script(keys=[key], args=[now, 86400, limiter.DAILY_BUDGET_MS, 0, 0])
-        assert int(a[0]) == 1 and int(b[0]) == 1
-        assert int(a[2]) == 60_000 and int(b[2]) == 60_000
+    def test_two_sessions_cannot_hold_the_same_last_minute(self, limiter):
+        limiter.try_consume_budget('u', limiter.DAILY_BUDGET_MS - 60_000)
+        assert limiter.try_reserve_session_budget('u', 120_000) == (True, 60_000, limiter.DAILY_BUDGET_MS, 0)
+        assert limiter.try_reserve_session_budget('u', 120_000)[:2] == (False, 0)
 
-        script(keys=[key], args=[now, 86400, limiter.DAILY_BUDGET_MS, 60_000, 1])
-        final = script(keys=[key], args=[now, 86400, limiter.DAILY_BUDGET_MS, 60_000, 1])
-        assert int(final[1]) == limiter.DAILY_BUDGET_MS + 60_000
+    def test_a_refund_never_outlives_its_charge(self, limiter):
+        """A day later the charge had expired and its refund had not: one more minute than the limit."""
+        limiter.try_consume_budget('u', 60_000, 'question')
+        self.clock[0] += 45
+        limiter.settle_reserved_duration('u', 'question', 0)
+        self.clock[0] += 15
+        assert limiter.try_consume_budget('u', limiter.DAILY_BUDGET_MS - 60_000)[0]
+        self.clock[0] = 1_700_000_000.0 + 86_401
+        assert self._used(limiter) == limiter.DAILY_BUDGET_MS - 60_000
+        assert limiter.try_consume_budget('u', 60_000)[0] and not limiter.try_consume_budget('u', 60_000)[0]
 
-    def test_reserve_up_to_admits_only_remaining_under_concurrency(self):
-        """Two concurrent reserve-up-to calls cannot both take the same remaining slice."""
-        limiter, script = self._bind_lua()
-        key = 'voice_duration:concurrent_reserve'
-        now = 1_700_000_000.0
-        script(keys=[key], args=[now, 86400, limiter.DAILY_BUDGET_MS, limiter.DAILY_BUDGET_MS - 60_000, 1])
+    def test_a_settled_charge_leaves_with_its_first_second(self, limiter):
+        limiter.try_reserve_session_budget('u', 120_000, 'live')
+        self.clock[0] += 100
+        for _ in range(2):  # Its answer was lost, so it comes again.
+            limiter.settle_reserved_duration('u', 'live', 7_000)
+            assert self._used(limiter) == 7_000
+        self.clock[0] = 1_700_000_000.0 + 86_399
+        assert self._used(limiter) == 7_000
+        self.clock[0] += 1
+        assert self._used(limiter) == 0
 
-        a = script(keys=[key], args=[now, 86400, limiter.DAILY_BUDGET_MS, 120_000, 2])
-        b = script(keys=[key], args=[now, 86400, limiter.DAILY_BUDGET_MS, 120_000, 2])
-        assert int(a[0]) == 1 and int(a[1]) == 60_000
-        assert int(b[0]) == 0 and int(b[1]) == 0
-        assert int(a[2]) == limiter.DAILY_BUDGET_MS
+    def test_only_its_own_charge_comes_back_and_only_once(self, limiter):
+        self.redis.zadd('voice_duration:u', {'1699999000000:30000:17': 1_699_999_000})  # From before this change.
+        for charge in ('a', 'b'):
+            limiter.try_consume_budget('u', 60_000, charge)
+        for _ in range(2):
+            limiter.settle_reserved_duration('u', 'a', 0)
+            assert self._used(limiter) == 90_000
 
-    def test_settle_refunds_unused_reservation(self):
-        limiter, script = self._bind_lua()
-        with patch('utils.voice_duration_limiter._consume_lua', script):
-            with patch('utils.voice_duration_limiter._budget_key', return_value='voice_duration:settle'):
-                allowed, reserved, used, remaining = limiter.try_reserve_session_budget('settle', 120_000)
-                assert allowed is True
-                assert reserved == 120_000
-                assert used == 120_000
-                assert remaining == limiter.DAILY_BUDGET_MS - 120_000
+    def test_a_charge_that_redis_did_not_take(self, limiter):
+        """Nothing to give back. What a live session really used is counted, also over the limit."""
+        limiter.settle_reserved_duration('u', 'lost', 0)
+        assert self._used(limiter) == 0
+        limiter.try_consume_budget('u', limiter.DAILY_BUDGET_MS)
+        limiter.settle_reserved_duration('u', 'live', 60_000)
+        assert self._used(limiter) == limiter.DAILY_BUDGET_MS + 60_000
 
-                assert limiter.settle_reserved_duration('settle', reserved, 1_000) is True
-                status = limiter.get_budget_status('settle')
-                assert status['used_ms'] == 1_000
-                assert status['remaining_ms'] == limiter.DAILY_BUDGET_MS - 1_000
+    def test_a_redis_error_does_not_reach_the_caller(self, monkeypatch, limiter):
+        monkeypatch.setattr(limiter, '_consume_lua', MagicMock(side_effect=ConnectionError))
+        limiter.settle_reserved_duration('u', 'a', 0)
