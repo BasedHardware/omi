@@ -2698,13 +2698,14 @@ async def mcp_oauth_callback(code: str, state: str):
     await run_blocking(db_executor, invalidate_popular_apps_cache)
 
     latest_app = await run_blocking(db_executor, get_app_by_id_db, app_id) or app_data
-    if latest_app.get('disabled'):
-        app = _safe_app_from_dict(latest_app)
+    disabled_record = latest_app if latest_app.get('disabled') else app_data
+    if disabled_record.get('disabled'):
+        app = _safe_app_from_dict(disabled_record)
         detail = disabled_app_install_detail(app, uid) if app else 'This app is disabled.'
         return HTMLResponse(f'<html><body><h1>App disabled</h1><p>{escape(detail)}</p></body></html>', status_code=400)
 
     # Auto-enable the app for the user
-    await run_blocking(db_executor, enable_app, uid, app_id, access=requested_access(latest_app))
+    await run_blocking(db_executor, enable_app, uid, app_id, access=requested_access(app_data))
 
     tool_count = len(tools)
     tool_names = ', '.join(escape(t.name) for t in tools)
