@@ -95,19 +95,24 @@ def test_admin_read_requires_key(monkeypatch):
 
 
 def test_private_storage_round_trip_and_owner_path(monkeypatch):
+    from google.api_core.exceptions import NotFound
+
     objects = {}
     custom_times = {}
 
     class Blob:
         def __init__(self, name):
             self.name = name
+            self.custom_time = None
 
         def upload_from_string(self, data, content_type=None):
             custom_times[self.name] = self.custom_time
             objects[self.name] = data.encode() if isinstance(data, str) else data
 
-        def exists(self):
-            return self.name in objects
+        def reload(self):
+            if self.name not in objects:
+                raise NotFound(self.name)
+            self.custom_time = custom_times.get(self.name)
 
         def download_as_bytes(self):
             return objects[self.name]
@@ -131,3 +136,6 @@ def test_private_storage_round_trip_and_owner_path(monkeypatch):
     assert all(before <= value <= after for value in custom_times.values())
     assert device_diagnostics_storage.read_bundle(ticket) == {'schema_version': 2}
     assert device_diagnostics_storage.read_bundle('FFFFFFFFFFFF') is None
+    # Expired bundles are unreadable immediately, even before GCS lifecycle sweeps them.
+    custom_times['diagnostics/owner/ABCDEF123456.json'] = datetime.now(timezone.utc) - timedelta(seconds=1)
+    assert device_diagnostics_storage.read_bundle(ticket) is None

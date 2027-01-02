@@ -161,12 +161,12 @@ class TestExtensionHelpers:
         assert storage_mod._strip_extension("file.unknown") == "file"
 
 
-def test_legacy_e2ee_chunk_verifies_the_pinned_plaintext(monkeypatch):
+def test_legacy_enhanced_chunk_verifies_the_pinned_plaintext(monkeypatch):
     blob = MagicMock(generation=17, metadata={})
     blob.download_as_bytes.return_value = b'ciphertext'
     decrypt = MagicMock(return_value=(b'opus', 0))
     monkeypatch.setattr(storage_mod.encryption, 'decrypt_audio_chunk', decrypt)
-    assert storage_mod._stored_chunk_generation(blob, 'uid', 'e2ee', b'opus', strict=True) == 17
+    assert storage_mod._stored_chunk_generation(blob, 'uid', 'enhanced', b'opus', strict=True) == 17
     blob.download_as_bytes.assert_called_once_with(if_generation_match=17)
     decrypt.assert_called_once_with(b'ciphertext', 'uid')
 

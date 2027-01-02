@@ -990,7 +990,7 @@ def _stored_chunk_generation(
         digest = (blob.metadata or {}).get('sha256')
         if digest is None:
             stored = blob.download_as_bytes(if_generation_match=generation)
-            if protection_level in ('enhanced', 'e2ee'):
+            if protection_level == 'enhanced':
                 stored = encryption.decrypt_audio_chunk(stored, uid)[0]
             digest = hashlib.sha256(stored).hexdigest()
         return generation if digest == expected else None
