@@ -220,7 +220,6 @@ LISTEN_ONLY_ALLOWED: dict[str, frozenset[str]] = {
             "SYNC_BRIDGE_CONTAINED_DONOR_MERGE_ENABLED",
             "ACCOUNT_CUTOVER_ENFORCEMENT",
             # Legacy mobile HTTP TTS rollback; pusher mounts no TTS router.
-            "ELEVENLABS_API_KEY",
             "FAIR_USE_3DAY_SPEECH_MS",
             "FAIR_USE_BUCKET_SECONDS",
             "FAIR_USE_CHECK_INTERVAL_SECONDS",
@@ -261,8 +260,6 @@ LISTEN_ONLY_ALLOWED: dict[str, frozenset[str]] = {
             "PUBLIC_SHARED_CONVERSATION_CHAT_MODE",
             "RAPID_API_KEY",
             "TRANSLATION_SERVICE_MODELS",
-            # HTTP read-aloud routers mount only on backend-listen, not pusher.
-            "TTS_PROVIDER",
             "TWILIO_API_KEY_SECRET",
             "TWILIO_AUTH_TOKEN",
             "USE_VERTEX_AI",
@@ -379,7 +376,6 @@ LISTEN_ONLY_ALLOWED: dict[str, frozenset[str]] = {
             "CONVERSATION_ERASURE_TASKS_QUEUE",
             "BETA_PROMOTION_TOKEN",
             # Legacy mobile HTTP TTS rollback; pusher mounts no TTS router.
-            "ELEVENLABS_API_KEY",
             "FAIR_USE_3DAY_SPEECH_MS",
             "FAIR_USE_BUCKET_SECONDS",
             "FAIR_USE_CHECK_INTERVAL_SECONDS",
@@ -418,8 +414,6 @@ LISTEN_ONLY_ALLOWED: dict[str, frozenset[str]] = {
             "PUBLIC_SHARED_CONVERSATION_CHAT_FRONTEND_INVOKER_SA",
             "PUBLIC_SHARED_CONVERSATION_CHAT_MODE",
             "TRANSLATION_SERVICE_MODELS",
-            # HTTP read-aloud routers mount only on backend-listen, not pusher.
-            "TTS_PROVIDER",
             "TWILIO_API_KEY_SECRET",
             "TWILIO_AUTH_TOKEN",
             "USE_VERTEX_AI",

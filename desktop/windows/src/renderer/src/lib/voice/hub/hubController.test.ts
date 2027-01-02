@@ -16,9 +16,11 @@ vi.mock('../pcmPlayer', () => ({
 vi.mock('../../analytics', () => ({ trackEvent: vi.fn() }))
 
 import { trackEvent } from '../../analytics'
-import { MintError } from '../tokenMint'
+import { MintError, type MintedToken } from '../tokenMint'
 import { HubController, type HubControllerEvents } from './hubController'
 import { HUB_IDLE_TEARDOWN_THRESHOLD_MS } from './hubClose'
+
+type Minted = Pick<MintedToken, 'token' | 'model'>
 
 /** A provider-scoped mint failure (unconfigured / quota / auth / outage) — the class
  *  that warrants trying the OTHER realtime provider. */
@@ -124,7 +126,7 @@ type Harness = {
 function harness(opts?: {
   provider?: VoiceProvider
   instructions?: string
-  mintToken?: (provider: VoiceProvider) => Promise<string>
+  mintToken?: (provider: VoiceProvider) => Promise<Minted>
   fetchTools?: () => Promise<
     { name: string; description: string; parameters: Record<string, unknown> }[]
   >
@@ -141,7 +143,9 @@ function harness(opts?: {
     onCascadeHandoff: vi.fn()
   }
   let session: FakeSession | undefined
-  const mintToken = vi.fn(opts?.mintToken ?? (async (_p: VoiceProvider) => 'ek_token'))
+  const mintToken = vi.fn(
+    opts?.mintToken ?? (async (_p: VoiceProvider) => ({ token: 'ek_token', model: 'test-model' }))
+  )
   const createSession = vi.fn((spec: { provider: VoiceProvider; events: HubSessionEvents }) => {
     session = new FakeSession(SID, spec.events)
     return session
@@ -221,6 +225,7 @@ describe('HubController — ensureWarm (A8 provider + A9 instructions)', () => {
     expect(h.createSession.mock.calls[0][0]).toMatchObject({
       provider: 'gemini',
       token: 'ek_token',
+      model: 'test-model',
       instructions: 'PERSONA + <about_user>…'
     })
     expect(sid).toBe(SID)
@@ -464,9 +469,9 @@ describe('HubController — requestSessionRefresh (A7c wake / zombie-session ref
 
 describe('HubController — ensureWarm teardown race (M1: cancelable warm)', () => {
   it('a teardownSession while the token is minting discards the warm — no orphaned session is installed', async () => {
-    let resolveMint: (t: string) => void = () => {}
+    let resolveMint: (m: Minted) => void = () => {}
     const mintToken = vi.fn(
-      (_p: VoiceProvider) => new Promise<string>((res) => (resolveMint = res))
+      (_p: VoiceProvider) => new Promise<Minted>((res) => (resolveMint = res))
     )
     const h = harness({ mintToken })
 
@@ -479,7 +484,7 @@ describe('HubController — ensureWarm teardown race (M1: cancelable warm)', () 
     // minting and this.session is null (so teardown cannot cancel the not-yet-built one).
     h.controller.teardownSession()
 
-    resolveMint('ek_token') // the in-flight mint finally resolves…
+    resolveMint({ token: 'ek_token', model: 'test-model' }) // the in-flight mint finally resolves…
     await tick()
 
     // …and the warm bails BEFORE constructing a session: no orphaned socket to re-warm.
@@ -865,10 +870,10 @@ describe('HubController — circuit recovery (cooldown re-warm)', () => {
 
 describe('HubController — A7c cross-provider failover (D: mint-based)', () => {
   /** A mint that rejects for `openai` (provider-scoped) but succeeds for `gemini`. */
-  const openaiDownMint = (): ((p: VoiceProvider) => Promise<string>) =>
+  const openaiDownMint = (): ((p: VoiceProvider) => Promise<Minted>) =>
     vi.fn(async (p: VoiceProvider) => {
       if (p === 'openai') throw providerDownMint('openai down')
-      return 'ek_gemini'
+      return { token: 'ek_gemini', model: 'test-model' }
     })
 
   it('fails over to the alternate provider when the primary mint fails provider-scoped', async () => {
@@ -966,7 +971,10 @@ describe('HubController — A7c cross-provider failover (D: mint-based)', () => 
 
     // The primary recovers; the alternate socket survives past the idle window, then
     // closes → the proven-good signal returns us to the primary on the next warm.
-    vi.mocked(mint).mockImplementation(async (_p: VoiceProvider) => 'ek_ok')
+    vi.mocked(mint).mockImplementation(async (_p: VoiceProvider) => ({
+      token: 'ek_ok',
+      model: 'test-model'
+    }))
     h.now.value = 1_000 + HUB_IDLE_TEARDOWN_THRESHOLD_MS + 1
     h.getSession().fail('websocket closed (1008)', true, 1008)
     expect(h.pendingReconnect()).toBe(true)

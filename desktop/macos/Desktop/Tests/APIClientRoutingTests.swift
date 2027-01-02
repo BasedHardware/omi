@@ -546,7 +546,7 @@ final class APIClientRoutingTests: XCTestCase {
     XCTAssertNotEqual(base, rust)
   }
 
-  func testRealtimeMintStructuredFailurePreservesDiagnostics() async throws {
+  func testRealtimeMintPreservesFailureDiagnosticsAndReturnsTheServerNamedModel() async throws {
     let previousOwner = UserDefaults.standard.object(forKey: .authUserId)
     let previousOverride = UserDefaults.standard.object(forKey: .automationOwnerOverride)
     UserDefaults.standard.set("realtime-routing-owner", forKey: .authUserId)
@@ -594,6 +594,27 @@ final class APIClientRoutingTests: XCTestCase {
       XCTAssertTrue(error.localizedDescription.contains("reason: provider_quota_exceeded"))
       XCTAssertTrue(error.localizedDescription.contains("code: insufficient_quota"))
     }
+
+    URLCapture.setResponse(
+      statusCode: 200,
+      body: Data(#"{"provider":"openai","token":"ek_test","model":"gpt-realtime-next"}"#.utf8))
+    let minted = try await client.mintRealtimeToken(
+      provider: "openai",
+      expectedOwnerID: "realtime-routing-owner")
+    XCTAssertEqual(minted, RealtimeMintedToken(token: "ek_test", model: "gpt-realtime-next"))
+    let sentBody = try XCTUnwrap(URLCapture.capturedRequests.last?.body)
+    let sent = try XCTUnwrap(JSONSerialization.jsonObject(with: sentBody) as? [String: Any])
+    XCTAssertEqual(sent["provider"] as? String, "openai")
+    XCTAssertEqual(sent["server_model"] as? Bool, true)
+  }
+
+  func testRealtimeModelFollowsTheServerAndOtherwiseDependsOnTheCredential() {
+    XCTAssertEqual(
+      HubAuth.ephemeral("ek_test", model: "gpt-realtime-next").openAIRealtimeURL?.absoluteString,
+      "wss://api.openai.com/v1/realtime?model=gpt-realtime-next")
+    XCTAssertEqual(HubAuth.ephemeral("ek_test").modelID(for: .openai), "gpt-realtime-2")
+    XCTAssertEqual(
+      HubAuth.byokKey("sk-test").modelID(for: .openai), RealtimeHubProvider.openai.modelID)
   }
 
   func testAssignConversationSpeakerRoutesToPython() async throws {

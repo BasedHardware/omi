@@ -7,6 +7,7 @@ import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:web_socket_channel/io.dart';
 import 'package:web_socket_channel/web_socket_channel.dart';
 
+import 'package:omi/models/stt_provider.dart';
 import 'package:omi/models/stt_response_schema.dart';
 import 'package:omi/models/stt_result.dart';
 import 'package:omi/services/custom_stt_log_service.dart';
@@ -166,7 +167,7 @@ class GeminiStreamingSttSocket implements IPureSocket {
 
   GeminiStreamingSttSocket({
     required this.apiKey,
-    this.model = 'gemini-2.5-flash-native-audio-preview-12-2025',
+    this.model = GeminiLiveTranscribe.model,
     this.language = 'en',
     this.sampleRate = 16000,
     this.transcoder,
@@ -178,8 +179,7 @@ class GeminiStreamingSttSocket implements IPureSocket {
     _listener = listener;
   }
 
-  String get _wsUrl =>
-      'wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1alpha.GenerativeService.BidiGenerateContent?key=$apiKey';
+  String get _wsUrl => GeminiLiveTranscribe.url(apiKey);
 
   @override
   Future<bool> connect() async {
@@ -311,10 +311,9 @@ class GeminiStreamingSttSocket implements IPureSocket {
       final serverContent = json['serverContent'];
       if (serverContent == null) return;
 
-      // Check for turn complete
+      // One event can carry both the end of a turn and transcribed text, so keep reading.
       if (serverContent['turnComplete'] == true) {
         CustomSttLogService.instance.info('GeminiStreaming', 'Turn complete');
-        return;
       }
 
       // Extract input transcription (the new response format)
@@ -392,9 +391,7 @@ class GeminiStreamingSttSocket implements IPureSocket {
 
     final realtimeInput = {
       'realtimeInput': {
-        'mediaChunks': [
-          {'mimeType': 'audio/pcm;rate=$sampleRate', 'data': base64Encode(pcmData)},
-        ],
+        'audio': {'mimeType': 'audio/pcm;rate=$sampleRate', 'data': base64Encode(pcmData)},
       },
     };
 

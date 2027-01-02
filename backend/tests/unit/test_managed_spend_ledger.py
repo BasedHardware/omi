@@ -695,7 +695,7 @@ async def test_synthetic_relay_turn_lands_in_the_per_uid_per_feature_query(monke
     # The relay still relayed: both frames reached the client, the setup reached the provider.
     assert len(socket.sent) == 2
     assert len(upstream.sent) == 1
-    assert upstream.url == 'wss://api.openai.com/v1/realtime?model=gpt-realtime-2'
+    assert upstream.url == 'wss://api.openai.com/v1/realtime?model=gpt-realtime-2.1'
 
     rows = ledger_client.spend_rows(uid=UID, feature=DESKTOP_REALTIME_FEATURE)
     assert len(rows) == 1
@@ -703,7 +703,7 @@ async def test_synthetic_relay_turn_lands_in_the_per_uid_per_feature_query(monke
     assert row['caller'] == OMNI_RELAY_CALLER
     assert row['payer'] == 'omi'
     assert row['provider'] == 'openai'
-    assert row['configured_model'] == 'gpt-realtime-2'
+    assert row['configured_model'] == 'gpt-realtime-2.1'
     assert row['api_surface'] == 'openai_realtime_websocket'
     assert row['provider_response_id'] == 'resp_1'
     assert (row['prompt_tokens'], row['cached_input_tokens'], row['output_tokens']) == (300, 50, 120)
@@ -904,6 +904,14 @@ async def test_managed_relay_rejects_unknown_or_wrong_provider_model(monkeypatch
     )
     assert socket.closed == {'code': 1008, 'reason': 'unsupported_model'}
     assert upstream.url is None
+
+
+@pytest.mark.asyncio
+async def test_managed_relay_still_serves_the_model_installed_apps_name(monkeypatch):
+    _, upstream = await _run_relay(
+        monkeypatch, provider='openai', model='gpt-realtime-2', client_frames=[], upstream_frames=[]
+    )
+    assert upstream.url.endswith('?model=gpt-realtime-2')
 
 
 @pytest.mark.asyncio

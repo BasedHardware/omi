@@ -46,7 +46,12 @@ async def test_openai_mint_returns_ephemeral_token_and_persists_no_secret(monkey
     response = await desktop_realtime.mint_session(desktop_realtime.MintRequest(provider="openai"), "user-1")
 
     assert response.status_code == 200
-    assert json.loads(response.body) == {"provider": "openai", "token": "ek_secret", "expires_at": "123"}
+    assert json.loads(response.body) == {
+        "provider": "openai",
+        "token": "ek_secret",
+        "model": "gpt-realtime-2",
+        "expires_at": "123",
+    }
     assert persisted["args"] == ("user-1", "ek_secret", "openai", "gpt-realtime-2", "123")
 
 
@@ -248,3 +253,103 @@ async def test_usage_blocks_quota_before_recording(monkeypatch):
         )
 
     assert error.value.status_code == 402
+
+
+@pytest.fixture
+def mint_over_http(monkeypatch):
+    """POST /v2/realtime/session with provider calls faked; returns (response, models sent to OpenAI)."""
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    client_class = httpx.AsyncClient
+    minted = []
+
+    def handle(request):
+        if request.url.host == "api.openai.com":
+            minted.append(json.loads(request.content)["session"]["model"])
+            return httpx.Response(200, json={"value": "ek_x", "expires_at": 1})
+        return httpx.Response(200, json={"name": "auth_tokens/x"})
+
+    async def run(_executor, function, *_args, **_kwargs):
+        return None
+
+    monkeypatch.setenv("OPENAI_API_KEY", "synthetic")
+    monkeypatch.setenv("GEMINI_API_KEY", "synthetic")
+    monkeypatch.delenv("OPENAI_VOICE_MIN_MACOS_VERSION", raising=False)
+    monkeypatch.delenv("OPENAI_VOICE_MIN_WINDOWS_VERSION", raising=False)
+    monkeypatch.setattr(desktop_realtime, "generated_compute_configured", lambda: False)
+    monkeypatch.setattr(desktop_realtime, "run_blocking", run)
+    monkeypatch.setattr(
+        desktop_realtime.httpx,
+        "AsyncClient",
+        lambda **kwargs: client_class(transport=httpx.MockTransport(handle), **kwargs),
+    )
+    monkeypatch.setattr(auth, "check_rate_limit", lambda *args: (True, 1, 0))
+    app = FastAPI()
+    app.include_router(desktop_realtime.router)
+    app.dependency_overrides[desktop_realtime.get_current_user_uid] = lambda: "synthetic-owner"
+
+    def post(body, platform=None, version=None):
+        headers = {"X-App-Platform": platform, "X-App-Version": version}
+        with TestClient(app) as client:
+            return client.post(
+                "/v2/realtime/session", json=body, headers={k: v for k, v in headers.items() if v is not None}
+            )
+
+    return post, minted
+
+
+def test_response_names_the_model_the_secret_was_minted_for(mint_over_http):
+    post, minted = mint_over_http
+
+    named = post({"provider": "openai", "server_model": True}).json()["model"]
+    built_in = post({"provider": "openai"}).json()["model"]
+
+    assert minted == [named, built_in]
+    assert named == "gpt-realtime-2.1"
+    # Released apps dial this name whatever the response says.
+    assert built_in == "gpt-realtime-2"
+    assert post({"provider": "gemini"}).json()["model"] == "gemini-3.1-flash-live-preview"
+
+
+@pytest.mark.parametrize(
+    "platform, version, status",
+    [
+        ("macos", "0.12.499", 503),
+        ("macos", "0.12.499+12499", 503),
+        ("macOS", "0.9.0", 503),
+        ("macos", None, 503),
+        ("macos", "unknown", 503),
+        ("macos", "0.12.500", 200),
+        ("macos", "0.13.0", 200),
+        ("windows", "0.0.1", 200),
+        ("ios", "0.0.1", 200),
+        (None, None, 200),
+    ],
+)
+def test_minimum_version_refuses_openai_to_older_apps(mint_over_http, monkeypatch, platform, version, status):
+    post, _ = mint_over_http
+    monkeypatch.setenv("OPENAI_VOICE_MIN_MACOS_VERSION", "0.12.500")
+
+    response = post({"provider": "openai"}, platform, version)
+
+    assert response.status_code == status
+    if status == 503:
+        # Released apps switch to Gemini voice on exactly this answer.
+        assert response.json() == {
+            "error": "OpenAI realtime is not configured",
+            "reason": "provider_not_configured",
+            "backend_route": "/v2/realtime/session",
+            "retryable": True,
+            "provider": "OpenAI",
+        }
+    assert post({"provider": "gemini"}, platform, version).status_code == 200
+    assert post({"provider": "openai", "server_model": True}, platform, version).status_code == 200
+
+
+@pytest.mark.parametrize("minimum", ["", "soon"])
+def test_without_a_readable_minimum_no_app_is_refused(mint_over_http, monkeypatch, minimum):
+    post, _ = mint_over_http
+    monkeypatch.setenv("OPENAI_VOICE_MIN_WINDOWS_VERSION", minimum)
+
+    assert post({"provider": "openai"}, "windows", "0.0.1").status_code == 200

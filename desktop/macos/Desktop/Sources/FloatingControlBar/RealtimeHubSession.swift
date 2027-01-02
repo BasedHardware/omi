@@ -11,7 +11,7 @@ import VoiceTurnDomain
 // Two providers, normalized to ONE internal stream surface
 // (RealtimeHubSessionDelegate):
 //
-//   • OpenAI  — wss://api.openai.com/v1/realtime?model=gpt-realtime-2
+//   • OpenAI  — wss://api.openai.com/v1/realtime?model=<server-named>
 //               Bearer = BYOK OpenAI key, NO `OpenAI-Beta` header (GA).
 //               Native spoken audio out (24 kHz PCM) + function calling.
 //               Transport: URLSession WebSocket (HTTP/1.1-friendly endpoint).
@@ -34,17 +34,17 @@ private struct PendingOpenAIResponseIdentity {
 
 /// How the client authenticates to the realtime provider:
 ///   • byokKey   — the user's own provider key (Phase 1, client-direct, no backend)
-///   • ephemeral — a short-lived token minted by the omi backend (Phase 2, managed)
+///   • ephemeral — a short-lived managed token from the omi backend, and the model it named
 /// OpenAI takes either as the `Authorization: Bearer` value. Gemini differs: a BYOK
 /// key uses `?key=` on the normal BidiGenerateContent endpoint; an ephemeral token
 /// uses `?access_token=` on the BidiGenerateContentConstrained endpoint (v1alpha).
 enum HubAuth {
   case byokKey(String)
-  case ephemeral(String)
+  case ephemeral(String, model: String? = nil)
   var value: String {
     switch self {
     case .byokKey(let k): return k
-    case .ephemeral(let t): return t
+    case .ephemeral(let t, _): return t
     }
   }
   var isEphemeral: Bool { if case .ephemeral = self { return true } else { return false } }
@@ -212,7 +212,8 @@ final class RealtimeHubSession: NSObject, @unchecked Sendable {
 
   /// Log prefix that names the provider + model on every line, so it's always
   /// clear which model produced which event.
-  private var tag: String { "RealtimeHub[\(provider == .openai ? "openai" : "gemini"):\(provider.modelID)]" }
+  private var tag: String { "RealtimeHub[\(provider == .openai ? "openai" : "gemini"):\(modelID)]" }
+  private var modelID: String { auth.modelID(for: provider) }
 
   init(
     provider: RealtimeHubProvider,
@@ -1141,8 +1142,7 @@ final class RealtimeHubSession: NSObject, @unchecked Sendable {
     case .openai:
       // BYOK key and ephemeral token both ride the Bearer header (verified). GA: no
       // OpenAI-Beta header. Same endpoint either way.
-      guard let url = URL(string: "wss://api.openai.com/v1/realtime?model=\(provider.modelID)")
-      else { return nil }
+      guard let url = auth.openAIRealtimeURL else { return nil }
       var r = URLRequest(url: url)
       r.setValue("Bearer \(auth.value)", forHTTPHeaderField: "Authorization")
       return r
@@ -1226,7 +1226,7 @@ final class RealtimeHubSession: NSObject, @unchecked Sendable {
       // an optional bubble; inputAudioTranscription gives the user's STT.
       send(json: [
         "setup": [
-          "model": "models/\(provider.modelID)",
+          "model": "models/\(modelID)",
           // Low temperature → tool-choice routing is consistent for identical inputs
           // (default ~1.0 made the same request flip between answering and escalating).
           // mediaResolution HIGH so a screenshot frame isn't downsampled to a generic blur.
@@ -1483,7 +1483,7 @@ final class RealtimeHubSession: NSObject, @unchecked Sendable {
     resetTurnUsage()
     guard auth.isEphemeral, it + ia + ic + ot + oa > 0 else { return }
     let providerName = provider == .gemini ? "gemini" : "openai"
-    let model = provider.modelID
+    let model = modelID
     Task {
       await APIClient.shared.reportRealtimeUsage(
         provider: providerName, model: model,

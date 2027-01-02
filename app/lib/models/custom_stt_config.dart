@@ -188,7 +188,7 @@ class CustomSttConfig {
       return null;
     }
 
-    return _movedOffRetiredOpenAiModels(CustomSttConfig(
+    return _movedOffRetiredGeminiModel(_movedOffRetiredOpenAiModels(CustomSttConfig(
       provider: SttProvider.fromString(json['provider'] ?? 'omi'),
       apiKey: json['api_key'],
       language: json['language'],
@@ -202,7 +202,7 @@ class CustomSttConfig {
       audioFieldName: json['audio_field_name'],
       schemaJson: json['schema'] != null ? Map<String, dynamic>.from(json['schema']) : null,
       sendRawAudioToOmi: json['send_raw_audio_to_omi'] != false,
-    ));
+    )));
   }
 
   /// Whether this config sends its audio to OpenAI's own transcription endpoint. A saved URL
@@ -245,6 +245,19 @@ class CustomSttConfig {
       schemaJson: diarize ? null : saved.schemaJson,
       sendRawAudioToOmi: saved.sendRawAudioToOmi,
       identity: saved.identity,
+    );
+  }
+
+  /// A Google Live config saved with a model Google has retired moves to the current one.
+  static CustomSttConfig _movedOffRetiredGeminiModel(CustomSttConfig saved) {
+    if (saved.provider != SttProvider.geminiLive) return saved;
+    final params = saved.params;
+    final modelRetired = GeminiLiveTranscribe.isRetiredModel(saved.model);
+    final paramsRetired = GeminiLiveTranscribe.isRetiredModel(params?['model']);
+    if (!modelRetired && !paramsRetired) return saved;
+    return saved.copyWith(
+      model: modelRetired ? GeminiLiveTranscribe.model : null,
+      params: paramsRetired ? {...params!, 'model': GeminiLiveTranscribe.model} : null,
     );
   }
 

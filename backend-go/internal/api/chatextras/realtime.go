@@ -5,10 +5,22 @@ import (
 	"context"
 	"encoding/json"
 	"math"
+	"regexp"
+	"slices"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
+)
+
+const (
+	// openAIRealtimeModel is given to clients that take the model name from the response.
+	openAIRealtimeModel = "gpt-realtime-2.1"
+	// openAIBuiltInModel is compiled into apps released before the response named a model.
+	// OpenAI binds a client secret to a model, so theirs must keep matching what they dial.
+	openAIBuiltInModel = "gpt-realtime-2"
+	geminiLiveModel    = "models/gemini-3.1-flash-live-preview"
 )
 
 // MintRequest carries server-selected constraints only.
@@ -76,9 +88,53 @@ func authenticationFailure(s string) bool {
 	return false
 }
 
+var appVersion = regexp.MustCompile(`^v?(\d{1,9})\.(\d{1,9})\.(\d{1,9})(?:\+(\d{1,9}))?(?:[-+].*)?$`)
+
+// parseAppVersion is Python's parse_app_version: major, minor, patch and build (0 when
+// absent), or nil for anything that is not clearly a version.
+func parseAppVersion(text string) []int {
+	m := appVersion.FindStringSubmatch(strings.TrimSpace(text))
+	if m == nil {
+		return nil
+	}
+	out := make([]int, 0, 4)
+	for _, part := range m[1:] {
+		n, err := strconv.Atoi(part)
+		if err != nil {
+			n = 0 // only an absent build fails to parse
+		}
+		out = append(out, n)
+	}
+	return out
+}
+
+// tooOldForOpenAI reports an app below the minimum for OpenAI voice. One that sends no
+// readable version is; a minimum that is unset or unreadable refuses no one.
+func (p Ports) tooOldForOpenAI(in apix.Input) bool {
+	minimum := parseAppVersion(p.OpenAIVoiceMinimum[strings.ToLower(strings.TrimSpace(in.Header("X-App-Platform")))])
+	return minimum != nil && slices.Compare(parseAppVersion(in.Header("X-App-Version")), minimum) < 0
+}
+
+// openAIModel is the model to mint for this app, or "" to refuse it OpenAI voice. Installed
+// apps answer that refusal by switching to Gemini voice. Apps that take the model from the
+// response are all newer than the ones the minimum is for.
+func (p Ports) openAIModel(in apix.Input, serverModel bool) string {
+	switch {
+	case !p.OpenAI:
+		return ""
+	case serverModel:
+		return openAIRealtimeModel
+	case p.tooOldForOpenAI(in):
+		return ""
+	}
+	return openAIBuiltInModel
+}
+
 func (p Ports) session(ctx context.Context, c apix.Call, in apix.Input) (apix.Output, error) {
 	var req struct {
 		Provider *string `json:"provider"`
+		// ServerModel is true from apps that connect to the model named in the response.
+		ServerModel bool `json:"server_model"`
 	}
 	if !decode(in.Body, &req, false) || req.Provider == nil {
 		return realtimeInvalid(in.Body), nil
@@ -91,15 +147,15 @@ func (p Ports) session(ctx context.Context, c apix.Call, in apix.Input) (apix.Ou
 	missing := "openai mint: no client secret in response"
 	switch r.Provider {
 	case "openai":
-		if !p.OpenAI {
+		r.Model = p.openAIModel(in, req.ServerModel)
+		if r.Model == "" {
 			return response(problem(503, "provider_not_configured", "OpenAI realtime is not configured", "OpenAI", true))
 		}
-		r.Model = "gpt-realtime-2"
 	case "gemini":
 		if !p.Gemini {
 			return response(problem(503, "provider_not_configured", "Gemini realtime is not configured", "Gemini", true))
 		}
-		r.Model = "models/gemini-3.1-flash-live-preview"
+		r.Model = geminiLiveModel
 		r.StartBy = now.Add(2 * time.Minute).Format(time.RFC3339)
 		r.Expires = now.Add(30 * time.Minute).Format(time.RFC3339)
 		r.Uses = 1
@@ -117,7 +173,7 @@ func (p Ports) session(ctx context.Context, c apix.Call, in apix.Input) (apix.Ou
 	if s.Token == nil {
 		return response(problem(502, "provider_mint_transport_error", missing, "", true))
 	}
-	body := object{"provider": r.Provider, "token": *s.Token}
+	body := object{"provider": r.Provider, "token": *s.Token, "model": strings.TrimPrefix(r.Model, "models/")}
 	if r.Provider == "openai" && s.Expiry != nil {
 		raw, e := json.Marshal(s.Expiry)
 		if e != nil {

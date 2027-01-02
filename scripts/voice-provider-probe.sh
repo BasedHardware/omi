@@ -28,7 +28,9 @@ from pathlib import Path
 from typing import Any, Sequence
 
 MINT_PATH = "/v2/realtime/session"
-OPENAI_URL = "wss://api.openai.com/v1/realtime?model=gpt-realtime-2"
+OPENAI_URL = "wss://api.openai.com/v1/realtime"
+# What a server too old to name its model in the mint response minted for.
+UNNAMED_MINT_MODELS = {"openai": "gpt-realtime-2", "gemini": "gemini-3.1-flash-live-preview"}
 GEMINI_URL_PREFIX = "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1alpha.GenerativeService.BidiGenerateContentConstrained"
 OPENAI_TOKEN_PREFIX = "ek_"
 GEMINI_TOKEN_PREFIX = "auth_tokens/"
@@ -109,10 +111,11 @@ def _classify_http_error(status_code: int) -> ProbeFailure:
     return ProbeFailure("mint_http_unexpected")
 
 
-def _mint_provider_token(config: ProbeConfig) -> str:
+def _mint_provider_token(config: ProbeConfig) -> tuple[str, str]:
+    """The provider credential and the model the server named for it."""
     if not config.base_url or not config.bearer_token:
         raise ProbeFailure("configuration")
-    body = json.dumps({"provider": config.provider}, separators=(",", ":")).encode("utf-8")
+    body = json.dumps({"provider": config.provider, "server_model": True}, separators=(",", ":")).encode("utf-8")
     request = urllib.request.Request(
         f"{config.base_url}{MINT_PATH}",
         data=body,
@@ -151,7 +154,10 @@ def _mint_provider_token(config: ProbeConfig) -> str:
     valid = payload.get("provider") == config.provider and isinstance(token, str) and token.startswith(expected_prefix)
     if not valid or len(token) > MAX_TOKEN_CHARS:
         raise ProbeFailure("mint_schema")
-    return token
+    model = payload.get("model") or UNNAMED_MINT_MODELS[config.provider]
+    if not isinstance(model, str):
+        raise ProbeFailure("mint_schema")
+    return token, model
 
 
 class ProviderWebSocket:
@@ -361,9 +367,9 @@ def _receive_until(websocket: ProviderWebSocket, timeout_seconds: float, matcher
             return
 
 
-def _openai_websocket(token: str, timeout_seconds: float) -> ProviderWebSocket:
+def _openai_websocket(token: str, model: str, timeout_seconds: float) -> ProviderWebSocket:
     websocket = ProviderWebSocket(
-        OPENAI_URL,
+        f"{OPENAI_URL}?{urllib.parse.urlencode({'model': model})}",
         {"Authorization": f"Bearer {token}"},
         timeout_seconds,
     )
@@ -386,7 +392,7 @@ def _openai_websocket(token: str, timeout_seconds: float) -> ProviderWebSocket:
         raise
 
 
-def _gemini_websocket(token: str, timeout_seconds: float) -> ProviderWebSocket:
+def _gemini_websocket(token: str, model: str, timeout_seconds: float) -> ProviderWebSocket:
     query = urllib.parse.urlencode({"access_token": token})
     websocket = ProviderWebSocket(f"{GEMINI_URL_PREFIX}?{query}", {}, timeout_seconds)
     try:
@@ -394,7 +400,7 @@ def _gemini_websocket(token: str, timeout_seconds: float) -> ProviderWebSocket:
         websocket.send_json(
             {
                 "setup": {
-                    "model": "models/gemini-3.1-flash-live-preview",
+                    "model": f"models/{model}",
                     "generationConfig": {"responseModalities": ["AUDIO"], "temperature": 0.0},
                     "systemInstruction": {"parts": [{"text": "Return the requested deterministic response."}]},
                 }
@@ -415,11 +421,11 @@ def run_probe(config: ProbeConfig) -> int:
     provider_token = ""
     current_step = "mint"
     try:
-        provider_token = _mint_provider_token(config)
+        provider_token, model = _mint_provider_token(config)
         _emit(config.provider, "mint", "PASS", "none")
         if config.provider == "openai":
             current_step = "connect"
-            websocket = _openai_websocket(provider_token, config.timeout_seconds)
+            websocket = _openai_websocket(provider_token, model, config.timeout_seconds)
             _emit(config.provider, "connect", "PASS", "none")
             try:
                 current_step = "commit"
@@ -451,7 +457,7 @@ def run_probe(config: ProbeConfig) -> int:
                 websocket.close()
         else:
             current_step = "connect"
-            websocket = _gemini_websocket(provider_token, config.timeout_seconds)
+            websocket = _gemini_websocket(provider_token, model, config.timeout_seconds)
             _emit(config.provider, "connect", "PASS", "none")
             try:
                 current_step = "commit"

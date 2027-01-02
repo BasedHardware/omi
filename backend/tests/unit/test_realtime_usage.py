@@ -1053,10 +1053,11 @@ def test_constructor_rejects_unknown_provider() -> None:
     'provider, model, numerator',
     [
         (OPENAI_REALTIME_PROVIDER, 'gpt-realtime-2', _OPENAI_PRICED_NUMERATOR),
+        (OPENAI_REALTIME_PROVIDER, 'gpt-realtime-2.1', _OPENAI_PRICED_NUMERATOR),
         (GEMINI_LIVE_PROVIDER, 'gemini-3.1-flash-live-preview', _GEMINI_31_PRICED_NUMERATOR),
         (GEMINI_LIVE_PROVIDER, 'gemini-2.5-flash-native-audio-preview-12-2025', _GEMINI_25_PRICED_NUMERATOR),
     ],
-    ids=['openai_gpt_realtime_2', 'gemini_31_flash_live', 'gemini_25_native_audio'],
+    ids=['openai_gpt_realtime_2', 'openai_gpt_realtime_2_1', 'gemini_31_flash_live', 'gemini_25_native_audio'],
 )
 def test_realtime_turn_cost_micro_usd_matches_hand_computed_cached_subset_and_reasoning(
     provider: str, model: str, numerator: int

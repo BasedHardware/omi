@@ -66,16 +66,6 @@ async def _collect(iterator):
     return b''.join([chunk async for chunk in iterator])
 
 
-def test_provider_switch_defaults_to_gemini_and_supports_legacy(monkeypatch):
-    monkeypatch.delenv('TTS_PROVIDER', raising=False)
-    assert tts.get_tts_provider() == 'gemini'
-    monkeypatch.setenv('TTS_PROVIDER', 'legacy')
-    assert tts.get_tts_provider() == 'legacy'
-    monkeypatch.setenv('TTS_PROVIDER', 'other')
-    with pytest.raises(tts.TtsConfigurationError):
-        tts.get_tts_provider()
-
-
 def test_request_keeps_verbatim_text_separate_from_style_and_selects_audio():
     request = tts.build_gemini_request(text='Read only these words.', voice='Kore', style='speak slowly')
     part = request['contents'][0]['parts'][0]

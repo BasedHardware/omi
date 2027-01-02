@@ -6,15 +6,16 @@ from datetime import datetime, timedelta, timezone
 from typing import Any
 
 import httpx
-from fastapi import APIRouter, Depends, Response
+from fastapi import APIRouter, Depends, Header, Response
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, StrictInt, StrictStr
+from pydantic import BaseModel, StrictBool, StrictInt, StrictStr
 
+from config.app_version import parse_app_version
 from database._client import get_customer_firestore_client
 from database import llm_usage as llm_usage_db
 from utils.executors import db_executor, run_blocking
 from utils.generated_compute import require_generated_compute, generated_compute_configured
-from utils.llm.realtime_usage import client_reported_cost_usd, client_reported_turn
+from utils.llm.realtime_usage import canonical_realtime_model, client_reported_cost_usd, client_reported_turn
 from utils.other.endpoints import get_current_user_uid, with_rate_limit
 from utils.stt import server_text
 from utils.subscription import enforce_desktop_chat_quota
@@ -26,7 +27,18 @@ _OPENAI_CLIENT_SECRETS_URL = "https://api.openai.com/v1/realtime/client_secrets"
 # Leftover AI Studio Live token mint. Vertex Live is not wired here; this is
 # not the $1k/day Flash text bill. See backend/docs/vertex-pt-flash.md.
 _GEMINI_AUTH_TOKENS_URL = "https://generativelanguage.googleapis.com/v1alpha/auth_tokens"
-_OPENAI_REALTIME_MODEL = "gpt-realtime-2"
+# The model a client that takes its name from this response is given.
+_OPENAI_REALTIME_MODEL = "gpt-realtime-2.1"
+# The model apps released before the response named one have built in. OpenAI
+# binds a client secret to a model, so theirs must keep matching what they dial.
+_OPENAI_BUILT_IN_MODEL = "gpt-realtime-2"
+# Oldest Mac and Windows app still given OpenAI voice. Unset (the default) refuses
+# no one. Set them before 2027-02-26: apps with ``whisper-1`` built in end an
+# OpenAI voice session on the error it returns from that day.
+_OPENAI_MIN_VERSION_ENV = {
+    "macos": "OPENAI_VOICE_MIN_MACOS_VERSION",
+    "windows": "OPENAI_VOICE_MIN_WINDOWS_VERSION",
+}
 _GEMINI_LIVE_MODEL = "models/gemini-3.1-flash-live-preview"
 _SESSION_START_WINDOW_MIN = 2
 _SESSION_MAX_MIN = 30
@@ -34,6 +46,8 @@ _SESSION_MAX_MIN = 30
 
 class MintRequest(BaseModel):
     provider: StrictStr
+    # True from apps that connect to the ``model`` named in the response.
+    server_model: StrictBool = False
 
 
 class UsageReport(BaseModel):
@@ -52,6 +66,20 @@ class UsageReport(BaseModel):
     stable_cache_identity: StrictStr = ""
     dynamic_context_identity: StrictStr = ""
     context_cache_replaced: bool = False
+
+
+def _too_old_for_openai(platform: str | None, version: str | None) -> bool:
+    """Whether this app is below the minimum for OpenAI voice; one that sends no readable version is."""
+    setting = _OPENAI_MIN_VERSION_ENV.get(platform.strip().lower()) if isinstance(platform, str) else None
+    configured = os.getenv(setting, "").strip() if setting else ""
+    if not configured:
+        return False
+    minimum = parse_app_version(configured)
+    if minimum is None:
+        logger.error("%s is not a version; no app is refused OpenAI voice", setting)
+        return False
+    actual = parse_app_version(version)
+    return actual is None or actual < minimum
 
 
 def _error(
@@ -179,6 +207,8 @@ async def _persist_session(uid: str, token: str, provider: str, model: str, expi
 async def mint_session(
     request: MintRequest,
     uid: str = Depends(with_rate_limit(get_current_user_uid, "realtime:session", fail_closed=True)),
+    x_app_platform: str | None = Header(None),
+    x_app_version: str | None = Header(None),
 ) -> JSONResponse:
     if await server_text.refused_async(uid):
         return _error(503, 'server_transcription_off', server_text.OFF_MESSAGE)
@@ -188,14 +218,18 @@ async def mint_session(
     if generated_compute_configured():
         await run_blocking(db_executor, require_generated_compute, uid, 'desktop_chat_realtime', allow_byok=False)
     if request.provider == "openai":
+        model = _OPENAI_REALTIME_MODEL if request.server_model else _OPENAI_BUILT_IN_MODEL
         key = os.getenv("OPENAI_API_KEY", "").strip()
-        if not key:
+        # Apps that take the model from the response are all newer than the ones
+        # the minimum is for. The refusal is the one installed apps already
+        # answer by switching to Gemini voice.
+        if not key or (not request.server_model and _too_old_for_openai(x_app_platform, x_app_version)):
             return _error(503, "provider_not_configured", "OpenAI realtime is not configured", "OpenAI", retryable=True)
         data, error = await _post_json(
             _OPENAI_CLIENT_SECRETS_URL,
             "openai",
             {"Authorization": f"Bearer {key}"},
-            {"session": {"type": "realtime", "model": _OPENAI_REALTIME_MODEL}},
+            {"session": {"type": "realtime", "model": model}},
         )
         if error:
             return error
@@ -205,9 +239,14 @@ async def mint_session(
                 502, "provider_mint_transport_error", "openai mint: no client secret in response", retryable=True
             )
         expires_at = json.dumps(data["expires_at"], separators=(",", ":")) if data and "expires_at" in data else None
-        await _persist_session(uid, token, "openai", _OPENAI_REALTIME_MODEL, expires_at or "")
+        await _persist_session(uid, token, "openai", model, expires_at or "")
         return JSONResponse(
-            {"provider": "openai", "token": token, **({"expires_at": expires_at} if expires_at is not None else {})}
+            {
+                "provider": "openai",
+                "token": token,
+                "model": model,
+                **({"expires_at": expires_at} if expires_at is not None else {}),
+            }
         )
     if request.provider == "gemini":
         key = os.getenv("GEMINI_API_KEY", "").strip()
@@ -230,7 +269,14 @@ async def mint_session(
                 502, "provider_mint_transport_error", "gemini mint: no token name in response", retryable=True
             )
         await _persist_session(uid, token, "gemini", _GEMINI_LIVE_MODEL, expires_at)
-        return JSONResponse({"provider": "gemini", "token": token, "expires_at": expires_at})
+        return JSONResponse(
+            {
+                "provider": "gemini",
+                "token": token,
+                "model": canonical_realtime_model(_GEMINI_LIVE_MODEL),
+                "expires_at": expires_at,
+            }
+        )
     return _error(400, "bad_provider", 'provider must be "openai" or "gemini"')
 
 
@@ -297,8 +343,8 @@ def _record_usage(
 def _usage_cost(report: UsageReport) -> float:
     # One rate table for every realtime route: the relay prices the turns it
     # observes on the wire with the same module (utils/llm/realtime_usage.py).
-    # The client cannot choose the rate card: mint_session issued one fixed
-    # model per provider and only that server-selected model is authoritative.
+    # The client cannot choose the rate card: mint_session selected the model.
+    # The OpenAI models it can have issued share one set of list rates.
     turn = client_reported_turn(
         report.provider,
         input_text_tokens=report.input_text_tokens,

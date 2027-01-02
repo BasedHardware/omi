@@ -94,6 +94,11 @@ def _funding(funding: str, *, rate_card_version: str) -> dict[str, Any] | None:
     return None
 
 
+# Models the vendor lists at exactly another model's prices. The cards are
+# immutable, so a same-price successor is read through its predecessor's entry.
+_SAME_LIST_PRICES = {'openai:gpt-realtime-2.1': 'openai:gpt-realtime-2'}
+
+
 def price_llm_attempt(event: Mapping[str, Any], *, rate_card_version: str | None = None) -> dict[str, Any]:
     """Price reported quantities at pinned list rates, never Flex/reservation rates."""
     version = _resolve_rate_card_version(rate_card_version)
@@ -104,7 +109,7 @@ def price_llm_attempt(event: Mapping[str, Any], *, rate_card_version: str | None
         return _result(Decimal(0), 'missing', 'provider_usage_not_confirmed', rate_card_version=version)
     tool_reasons = ['tool_use_prompt_tokens_unpriced'] if _d(event.get('tool_use_prompt_tokens', 0)) else []
     key = f"{event.get('provider')}:{event.get('configured_model')}"
-    rt = _card(version)['realtime_models'].get(key)
+    rt = _card(version)['realtime_models'].get(_SAME_LIST_PRICES.get(key, key))
     if rt:
         modalities = event.get('modality_tokens')
         if isinstance(modalities, Mapping):

@@ -358,6 +358,19 @@ def test_self_hosted_deepgram_retains_unknown_compute_proxy():
     assert get_rate_card()['transcription']['deepgram']['micro_usd_per_hour'] == 468000
 
 
+@pytest.mark.parametrize('version', ['v1', 'v2'])
+def test_gpt_realtime_21_is_metered_at_the_prices_it_shares_with_its_predecessor(version):
+    modality_tokens = {'input_audio': 100, 'output_audio': 50, 'input_text': 40, 'cached_text': 10}
+    old, new = (
+        price_llm_attempt(
+            event(provider='openai', configured_model=model, modality_tokens=modality_tokens), rate_card_version=version
+        )
+        for model in ('gpt-realtime-2', 'gpt-realtime-2.1')
+    )
+    assert new == old
+    assert new['micro_units'] > 0
+
+
 def test_recording_v2_identity_and_detached_copy():
     from config.rate_card import recording_rate_card
     from config.rate_card_versions import RATE_CARD_SHA256

@@ -13,9 +13,24 @@ describe('mintRealtimeToken — request shape', () => {
     await mintRealtimeToken('openai')
     expect(desktopApi.post).toHaveBeenCalledWith(
       '/v2/realtime/session',
-      { provider: 'openai' },
+      { provider: 'openai', server_model: true },
       expect.objectContaining({ __sessionPreserving: true })
     )
+  })
+})
+
+describe('mintRealtimeToken — model', () => {
+  it('returns the model the server named', async () => {
+    vi.mocked(desktopApi.post).mockResolvedValue({
+      data: { provider: 'openai', token: 'ek_x', model: 'gpt-realtime-next' }
+    })
+    expect((await mintRealtimeToken('openai')).model).toBe('gpt-realtime-next')
+  })
+
+  it('a server too old to name one minted for the model it always used', async () => {
+    vi.mocked(desktopApi.post).mockResolvedValue({ data: { token: 't' } })
+    expect((await mintRealtimeToken('openai')).model).toBe('gpt-realtime-2')
+    expect((await mintRealtimeToken('gemini')).model).toBe('gemini-3.1-flash-live-preview')
   })
 })
 
