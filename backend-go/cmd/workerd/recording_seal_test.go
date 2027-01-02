@@ -43,6 +43,9 @@ func TestInvalidRepairHoldStopsSealingLoudly(t *testing.T) {
 			if loud := strings.Contains(logs.String(), "level=ERROR"); loud != (tc.invalid == 1) {
 				t.Fatalf("error logged=%t: %s", loud, logs)
 			}
+			if tc.invalid == 1 && !strings.Contains(logs.String(), "restore the approved matching repair hold revision and manifest") {
+				t.Fatal("missing instructions to restore the approved hold")
+			}
 			if strings.Contains(logs.String(), "private-uid") {
 				t.Fatal("the log names a held owner")
 			}

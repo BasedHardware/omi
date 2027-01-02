@@ -27,7 +27,7 @@ func newRecordingSealer(cfg config, docs *docstore.Store, registry *prometheus.R
 	held, err := pushdrecord.ParseRepairMembership(os.Getenv("RECORD_REPAIR_HOLD_REVISION"), os.Getenv("RECORD_REPAIR_HOLD_MANIFEST_JSON"))
 	if err != nil {
 		invalidHold.Set(1)
-		logger.Error("recording seal stopped: fix or unset the record repair hold, then restart",
+		logger.Error("recording seal stopped: restore the approved matching repair hold revision and manifest, then restart",
 			"env", "RECORD_REPAIR_HOLD_REVISION,RECORD_REPAIR_HOLD_MANIFEST_JSON", "error", err)
 		return nil
 	}

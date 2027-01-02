@@ -1452,6 +1452,7 @@ EXTERNAL_ALERT_METRICS = {
     "omi_go_batch_cohere_fallback_total": "backend-go/internal/adapters/sessionstore/cohere.go",
     "omi_go_batch_extra_try_total": "backend-go/internal/adapters/sessionstore/second_error.go",
     "omi_go_batch_gpu_handover_total": "backend-go/internal/adapters/sessionstore/routes.go",
+    "omi_go_batch_record_repair_hold_invalid": "backend-go/cmd/workerd/recording_seal.go",
     "omi_go_batch_route_chunks_total": "backend-go/internal/adapters/sessionstore/routes.go",
     "omi_go_batch_route_oldest_runnable_age_seconds": "backend-go/cmd/workerd/session_routes.go",
     "omi_go_batch_session_audio_oldest_owed_seconds": "backend-go/cmd/workerd/session_audio.go",
