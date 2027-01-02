@@ -197,7 +197,13 @@ async def cover_dropped_span(context, uid, session_id, message_ids, *, store=Non
             # The isolated zero-queue pool: a read abandoned on timeout cannot starve turn setup.
             reader = store or await run_blocking(get_context_executor(), ChatContextStore)
             return await run_blocking(
-                get_context_executor(), reader.source_page, uid, session_id, message_ids[0], context.get('cursor')
+                get_context_executor(),
+                reader.source_page,
+                uid,
+                session_id,
+                message_ids[0],
+                context.get('cursor'),
+                timeout=PREFETCH_SECONDS,
             )
 
         rows, _, more = await measured('dropped_span', read(), timeout=PREFETCH_SECONDS)
@@ -210,6 +216,10 @@ async def cover_dropped_span(context, uid, session_id, message_ids, *, store=Non
         if summary:
             span = summary[: max(SUMMARY_CHARS - len(span) - 1, 0)] + '\n' + span
         return dict(context, summary=span[:SUMMARY_CHARS])
+    except PermissionError as error:
+        # Access ended after the prepared context was sampled: inject none of it.
+        degraded(error, phase='dropped_span')
+        return {'summary': '', 'digest': ''}
     except Exception as error:
         degraded(error, phase='dropped_span')
         return context

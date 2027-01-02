@@ -197,10 +197,11 @@ def test_activity_is_bounded_and_not_an_event_log_append(monkeypatch):
 
 class SpanStore:
     def __init__(self, *, more=False, failure=None):
-        self.more, self.failure, self.calls = more, failure, []
+        self.more, self.failure, self.calls, self.timeouts = more, failure, [], []
 
-    def source_page(self, uid, session, before, cursor=None):
+    def source_page(self, uid, session, before, cursor=None, *, timeout=None):
         self.calls.append((before, cursor))
+        self.timeouts.append(timeout)
         if self.failure:
             raise self.failure
         return rows(8), {'id': '7'}, self.more
@@ -226,6 +227,7 @@ def test_dropped_span_reads_from_the_stored_cursor():
     cursor = {'id': 'prev', 'at': '2026-01-01T00:00:00+00:00'}
     asyncio.run(context_module.cover_dropped_span(dict(STALE, cursor=cursor), 'u', 's', ['8'], store=store))
     assert store.calls == [('8', cursor)]
+    assert store.timeouts == [context_module.PREFETCH_SECONDS]
 
 
 @pytest.mark.parametrize(
@@ -235,6 +237,7 @@ def test_dropped_span_reads_from_the_stored_cursor():
         (None, SpanStore(), 0),
         ('0', SpanStore(more=True), 1),
         ('0', SpanStore(failure=RuntimeError('synthetic')), 1),
+        ('0', SpanStore(failure=TimeoutError('synthetic')), 1),
     ],
 )
 def test_dropped_span_leaves_context_unchanged(monkeypatch, anchor, store, reads):
@@ -242,6 +245,15 @@ def test_dropped_span_leaves_context_unchanged(monkeypatch, anchor, store, reads
     stale = dict(STALE, anchor=anchor)
     assert asyncio.run(context_module.cover_dropped_span(stale, 'u', 's', ['8'], store=store)) == stale
     assert len(store.calls) == reads
+
+
+def test_dropped_span_discards_all_context_when_access_ends(monkeypatch):
+    fallbacks = []
+    monkeypatch.setattr(context_module, 'record_fallback', lambda **kw: fallbacks.append(kw['reason']))
+    store = SpanStore(failure=PermissionError('synthetic'))
+    result = asyncio.run(context_module.cover_dropped_span(STALE, 'u', 's', ['8'], store=store))
+    assert result == {'summary': '', 'digest': ''}
+    assert fallbacks == ['auth_error']
 
 
 def test_prepared_context_exposes_boundary_only_when_stored(monkeypatch):

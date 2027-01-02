@@ -11,6 +11,7 @@ from prometheus_client import Counter
 from utils.chat_followup import split_followup_tail
 from utils.executors import db_executor, run_blocking
 from utils.retrieval.tools import conversation_tools
+from utils.messaging.context import cover_dropped_span
 from utils.messaging.projection import surface_runtime
 from utils.observability.fallback import record_fallback
 from utils.observability.reasons import ChatBudgetSynthesisReason, ReasonFamily, reason_label
@@ -96,7 +97,6 @@ async def run_shaped_chat_stream(
 ) -> Optional[str]:
     from utils.retrieval import agentic as a
     from utils.messaging.context import prepare as prepare_context, assemble, schedule_refresh, degraded, take_prepared
-    from utils.messaging.context import cover_dropped_span
 
     if 'turn_refs' not in configurable:
         initialize_turn_refs(configurable)
