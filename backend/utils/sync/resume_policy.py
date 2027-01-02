@@ -1,12 +1,16 @@
 """Recheck a parked file's policy without receiving audio or issuing a receipt."""
 
+from datetime import datetime, timedelta, timezone
+from math import isfinite
 from typing import TYPE_CHECKING, TypeGuard
 
 from prometheus_client import Counter
-from pydantic import BaseModel, ConfigDict, StrictBool, field_validator
+from pydantic import BaseModel, ConfigDict, StrictBool, StrictInt, field_validator, model_validator
 
 from config.capture_retention import RETAINED_AT
 from config.record_wal_duplicate import MERGE_PLAN_FIELD, has_duplicate_custody
+from config.recorded_time_tolerances import CLOCK_SKEW_SECONDS
+from database import late_rollover_reads, record_repair_hold, record_resume_reads
 from database.batch_engine_pin import requires_python_byok
 from database.batch_pipeline_privacy import BatchPrivacyBlocked, read_batch_owner_snapshot
 
@@ -34,10 +38,27 @@ def _valid(key: object) -> TypeGuard[str]:
 
 class ResumeCheck(BaseModel):
     model_config = ConfigDict(extra='forbid')
-    conversation_id: str
+    # Only legacy waits with no stored reason may omit the card. Explicit invalid IDs still fail validation.
+    conversation_id: str = ''
     recording_session_id: str
     # The app parked this file under a build that kept no reason. Never sent for a known privacy refusal.
     no_stored_reason: StrictBool = False
+    audio_start_ms: StrictInt | None = None
+    audio_end_ms: StrictInt | None = None
+
+    @model_validator(mode='after')
+    def require_target(self):
+        if self.conversation_id:
+            if self.audio_start_ms is not None or self.audio_end_ms is not None:
+                raise ValueError('Unexpected interval')
+        elif not (
+            self.no_stored_reason
+            and self.audio_start_ms is not None
+            and self.audio_end_ms is not None
+            and 0 < self.audio_start_ms < self.audio_end_ms < 253402300800000
+        ):
+            raise ValueError('Missing recording interval')
+        return self
 
     @field_validator('conversation_id', 'recording_session_id')
     @classmethod
@@ -104,9 +125,83 @@ def may_resume(view: 'FirestoreTransaction', uid: str, body: ResumeCheck) -> boo
     return result.startswith('allowed')
 
 
+def _sealed_end(uid: str, cid: str, card: dict) -> float | None:
+    """A provisional end or an old seal while another upload is pending cannot establish separation."""
+    if (
+        card.get('status') != 'completed'
+        or card.get('record_audio_closed') is not True
+        or 'record_sealed_at' not in card
+        or RETAINED_AT in card
+        or record_repair_hold.suppress_transition(uid, cid)
+        or any(card.get(key) for key in record_resume_reads.UNSETTLED_FIELDS)
+    ):
+        return None
+    finish = card.get('finished_at')
+    if not isinstance(finish, datetime) or not finish.tzinfo or finish.timestamp() <= 0:
+        return None
+    latest = finish.timestamp()
+    for field in record_resume_reads.AUDIO_END_FIELDS:
+        if field not in card:
+            continue
+        value = card[field]
+        if isinstance(value, datetime) and value.tzinfo:
+            value = value.timestamp()
+        if (type(value) is not int and type(value) is not float) or not isfinite(value) or value <= 0:
+            return None
+        if field == 'record_sealed_at' and value < finish.timestamp():
+            return None
+        latest = max(latest, value)
+    return latest
+
+
+def _isolated_interval(view: 'FirestoreTransaction', uid: str, first: str, row: dict, body: ResumeCheck) -> bool:
+    """A closed first card can have an overstated end. Rule out its neighbours in the same snapshot."""
+    start, end = row.get('started_at'), row.get('finished_at')
+    if not isinstance(start, datetime) or not isinstance(end, datetime) or not start.tzinfo or not end.tzinfo:
+        return False
+    if body.audio_start_ms is None or body.audio_end_ms is None or view.read_budget is None:
+        return False
+    epoch = datetime(1970, 1, 1, tzinfo=timezone.utc)
+    left = epoch + timedelta(milliseconds=body.audio_start_ms)
+    right = epoch + timedelta(milliseconds=body.audio_end_ms)
+    if not start < left < right < end:
+        return False
+    margin = timedelta(seconds=CLOCK_SKEW_SECONDS)
+    low, high = left - margin, right + margin
+    args = view.client, view.transaction, uid
+    timeout = view.read_budget.timeout
+    if record_resume_reads.touching_cards(*args, low, high, timeout(2)) != [first]:
+        return False
+    # Include open cards back to the longest phone recording, as in late_rollover.compare.
+    nearby = record_resume_reads.nearby_cards(*args, low - timedelta(hours=12), high, timeout(2))
+    if len(nearby) >= record_resume_reads.NEARBY_LIMIT:
+        return False
+    for cid, card in nearby:
+        if cid == first:
+            continue
+        latest = _sealed_end(uid, cid, card)
+        if latest is None or latest >= low.timestamp():
+            return False
+    markers = late_rollover_reads.deletions_since(
+        view.client, uid, low, transaction=view.transaction, timeout=timeout(2)
+    )
+    # A marker has no reliable end. Only a known later start can rule it out.
+    return markers is not None and all(
+        not marker.get('has_merged_sources')
+        and isinstance(marker.get('started_at'), datetime)
+        and marker['started_at'] > high
+        for marker in markers
+    )
+
+
 def _decide(view: 'FirestoreTransaction', uid: str, body: ResumeCheck) -> str:
     sid, cid = body.recording_session_id, body.conversation_id
     first = _binding(view, uid, sid)
+    if not cid:
+        # Never guess a target from the time of the audio. A missing binding is inconclusive, not a denial.
+        if not first:
+            raise LookupError('Recording binding unavailable')
+        cid = first
     if not first:
         return 'refused'
     authority = {}
@@ -136,9 +231,17 @@ def _decide(view: 'FirestoreTransaction', uid: str, body: ResumeCheck) -> str:
     ):
         return 'refused'
     rows = authority['conversations']
+    if not body.conversation_id and _sealed_end(uid, first, rows[first]) is None:
+        raise LookupError('Recording seal unavailable')
     if not all(_eligible(rows[key], uid, key) for key in {first, cid}):
         return 'refused'
     origin, target = rows[first], rows[cid]
+    if not body.conversation_id and any(
+        origin.get(key) for key in ('deleted_spans', 'send_blocked_spans', 'v3_audio_erased', 'v3_audio_purge_pending')
+    ):
+        return 'refused'
+    if not body.conversation_id and not _isolated_interval(view, uid, first, origin, body):
+        raise LookupError('Recording interval is ambiguous')
     initial = origin.get('external_data') or {}
     current = target.get('external_data') or {}
     if not isinstance(initial, dict) or not isinstance(current, dict) or initial.get('recording_session_id') != sid:
