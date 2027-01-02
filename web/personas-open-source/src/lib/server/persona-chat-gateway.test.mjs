@@ -140,3 +140,40 @@ test('personaLaneForIdentity returns the correct lane for valid and null identit
     PERSONA_CHAT_LANES.authenticated,
   );
 });
+
+test('header timeout aborts stalled gateway requests without aborting established streams', async () => {
+  let receivedSignal;
+  await assert.rejects(
+    requestPersonaChatStream({
+      identity: null,
+      messages: [{ role: 'user', content: 'hello' }],
+      gatewayUrl: 'http://gateway.internal',
+      gatewayToken: 'service-token',
+      timeoutMs: 25,
+      fetchImpl: (_url, init) =>
+        new Promise((_resolve, reject) => {
+          receivedSignal = init.signal;
+          init.signal.addEventListener('abort', () => reject(init.signal.reason), {
+            once: true,
+          });
+        }),
+    }),
+    PersonaGatewayUnavailableError,
+  );
+  assert.equal(receivedSignal.aborted, true);
+
+  let streamSignal;
+  await requestPersonaChatStream({
+    identity: null,
+    messages: [{ role: 'user', content: 'hello' }],
+    gatewayUrl: 'http://gateway.internal',
+    gatewayToken: 'service-token',
+    timeoutMs: 25,
+    fetchImpl: async (_url, init) => {
+      streamSignal = init.signal;
+      return okStreamResponse();
+    },
+  });
+  await new Promise((resolve) => setTimeout(resolve, 60));
+  assert.equal(streamSignal.aborted, false);
+});
