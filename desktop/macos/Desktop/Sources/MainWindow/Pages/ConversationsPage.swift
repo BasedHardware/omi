@@ -551,6 +551,11 @@ struct ConversationsPage: View {
         }
       }
 
+      if searchQuery.isEmpty, !appState.hasActiveConversationFilters, !isMultiSelectMode {
+        SignedOutRecordingSection { await appState.refreshConversations() }
+          .padding(.horizontal, QueryShellLayout.panelPaddingHorizontal)
+      }
+
       conversationListSection
     }
     .omiAnimation(.easeInOut(duration: 0.25), value: appState.isLiveCapturing)

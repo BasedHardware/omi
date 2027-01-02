@@ -81,13 +81,13 @@ enum RecordingOwnerScope {
     return Task.detached(priority: priority) { await $authorization.withValue(session) { await operation() } }
   }
 
-  /// Start main-actor work bound to `binding`.
+  /// Start main-actor work bound to this account, otherwise to `binding`.
   @MainActor
   @discardableResult
   static func task<Value: Sendable>(
-    _ operation: @escaping @MainActor () async -> Value
+    for owner: String? = nil, _ operation: @escaping @MainActor () async -> Value
   ) -> Task<Value, Never> {
-    $ownerID.withValue(binding) { Task { await operation() } }
+    $ownerID.withValue(owner ?? binding) { Task { await operation() } }
   }
 
   /// Run a capture callback in the scope its recording started in, or not at all

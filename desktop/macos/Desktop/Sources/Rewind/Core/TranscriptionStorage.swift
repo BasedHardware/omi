@@ -71,7 +71,8 @@ actor TranscriptionStorage {
       clientConversationId: clientConversationId,
       conversationRole: conversationRole,
       finalizationStrategy: finalizationStrategy,
-      captureAttemptId: captureAttemptId
+      captureAttemptId: captureAttemptId,
+      signedOutStretch: SignInHistory().markForRecording()
     )
 
     let record = try await db.write { database in
@@ -299,6 +300,12 @@ actor TranscriptionStorage {
 
       guard record.status != .completed && !record.backendSynced else {
         log("TranscriptionStorage: Skipping markSessionUploading for completed backend-synced session \(id)")
+        return false
+      }
+
+      // The one claim every upload goes through.
+      if try Self.waitsForAnswer(id, in: database) {
+        log("TranscriptionStorage: Session \(id) was recorded while signed out and waits for an answer")
         return false
       }
 
@@ -842,10 +849,12 @@ actor TranscriptionStorage {
   {
     let db = try await ensureInitialized()
     let uploadingCutoff = Date().addingTimeInterval(-seconds)
+    let barred = SignedOutRecordings.barred()
 
     return try await db.read { database in
       try TranscriptionSessionRecord
         .filter(Column("backendSynced") == false)
+        .filter(sql: "NOT (\(barred.sql))", arguments: barred.arguments)
         .filter(
           sql: """
             status = ?
@@ -883,10 +892,12 @@ actor TranscriptionStorage {
   /// include rows an older build gave up on.
   func getExhaustedCloudSessionsWithLocalSegments(maxRetries: Int = 5) async throws -> [TranscriptionSessionRecord] {
     let db = try await ensureInitialized()
+    let barred = SignedOutRecordings.barred()
 
     return try await db.read { database in
       try TranscriptionSessionRecord
         .filter(Column("backendSynced") == false)
+        .filter(sql: "NOT (\(barred.sql))", arguments: barred.arguments)
         .filter(Column("status") == TranscriptionSessionStatus.failed.rawValue)
         .filter(Column("retryCount") >= maxRetries)
         .filter(

@@ -631,7 +631,7 @@ enum RuntimeOwnerIdentity {
             || (hadOverride && currentAuthUserId == override)
             || (!hadOverride && currentAuthUserId != backup)
           if shouldHealAuthUserId {
-            defaults.set(backup, forKey: .authUserId)
+            defaults.storeAccount(backup, signedIn: defaults.bool(forKey: .authIsSignedIn))
           }
           defaults.removeObject(forKey: .automationOwnerABackup)
           return (true, defaults.string(forKey: .authUserId) ?? backup)

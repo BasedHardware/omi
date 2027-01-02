@@ -65,16 +65,20 @@ struct STTSessionState: Equatable {
   /// A `language` no on-device model covers (`STTLanguageCapability`) always resolves to cloud,
   /// even after a cloud→local fallback: a model without the language's tokens emits fluent
   /// text in the wrong language, which is worse than a cloud outage.
+  ///
+  /// After a login has ended only this Mac can transcribe, so preferences for the cloud wait.
   func resolveMode(
     audioSource: AudioSource,
     isAppleSilicon: Bool,
     debugForceCloud: Bool,
     wakeWordNeedsRecognizableName: Bool = false,
     preferLocalOnBasic: Bool = false,
+    loginHasEnded: Bool = false,
     language: STTLanguageCapability.Selection = .english
   ) -> ResolvedMode {
     let forceCloud =
-      !sessionForceLocal && (debugForceCloud || appRunForceCloud || wakeWordNeedsRecognizableName)
+      !sessionForceLocal
+      && (appRunForceCloud || (!loginHasEnded && (debugForceCloud || wakeWordNeedsRecognizableName)))
     if !isAppleSilicon || forceCloud || !language.isCoveredOnDevice {
       return .cloud
     }
@@ -90,6 +94,7 @@ struct STTSessionState: Equatable {
     debugForceCloud: Bool,
     wakeWordNeedsRecognizableName: Bool = false,
     preferLocalOnBasic: Bool = false,
+    loginHasEnded: Bool = false,
     language: STTLanguageCapability.Selection = .english
   ) {
     activeLanguage = language
@@ -99,6 +104,7 @@ struct STTSessionState: Equatable {
       debugForceCloud: debugForceCloud,
       wakeWordNeedsRecognizableName: wakeWordNeedsRecognizableName,
       preferLocalOnBasic: preferLocalOnBasic,
+      loginHasEnded: loginHasEnded,
       language: language
     )
   }

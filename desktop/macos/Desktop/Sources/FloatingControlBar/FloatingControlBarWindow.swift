@@ -3896,6 +3896,17 @@ class FloatingControlBarManager {
     dismissNotificationAndAdvanceQueue(trackDismissal: true, kind: kind)
   }
 
+  /// Takes back a card whose reason is gone, whether it is showing or still waiting.
+  func withdrawNotification(_ notificationID: UUID) {
+    pendingNotifications.removeAll { $0.id == notificationID }
+    if isCurrentNotification(notificationID) {
+      cancelNotificationDismissTimer()
+      dismissNotificationAndAdvanceQueue(trackDismissal: false, kind: .replaced)
+    }
+    notificationPresentationCallbacks.removeValue(forKey: notificationID)?.onDropped()
+    notificationAuthorizationSnapshots.removeValue(forKey: notificationID)
+  }
+
   private func cancelNotificationDismissTimer() {
     notificationDismissWorkItem?.cancel()
     notificationDismissWorkItem = nil
@@ -4638,6 +4649,9 @@ class FloatingControlBarManager {
       return
     case .contextReminder:
       break
+    case .openSignIn:
+      SignedOutRecordingNotice.openSignIn()
+      return
     case nil:
       // A card that never journals has no stored message for the fallthrough to
       // resolve. Every such kind owes its tap an explicit action case above (the

@@ -122,6 +122,8 @@ struct TranscriptionSessionRecord: Codable, FetchableRecord, PersistableRecord, 
   /// `CaptureAttemptOutcomeState`). Nullable: pre-instrumentation rows and the
   /// hermetic automation session have no attempt identity.
   var captureAttemptId: String?
+  /// Set when nobody was signed in while this was recorded: the `SignInHistory` stretch it was made in.
+  var signedOutStretch: String?
 
   // MARK: - Structured Data (from ServerConversation.Structured)
   var title: String?
@@ -178,6 +180,7 @@ struct TranscriptionSessionRecord: Codable, FetchableRecord, PersistableRecord, 
     finalizationStartedAt: Date? = nil,
     finalizationCompletedAt: Date? = nil,
     captureAttemptId: String? = nil,
+    signedOutStretch: String? = nil,
     // Structured data
     title: String? = nil,
     overview: String? = nil,
@@ -225,6 +228,7 @@ struct TranscriptionSessionRecord: Codable, FetchableRecord, PersistableRecord, 
     self.finalizationStartedAt = finalizationStartedAt
     self.finalizationCompletedAt = finalizationCompletedAt
     self.captureAttemptId = captureAttemptId
+    self.signedOutStretch = signedOutStretch
     // Structured data
     self.title = title
     self.overview = overview

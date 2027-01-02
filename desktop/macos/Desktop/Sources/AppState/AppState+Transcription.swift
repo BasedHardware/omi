@@ -156,8 +156,15 @@ extension AppState {
         debugForceCloud: debugForceCloud,
         wakeWordNeedsRecognizableName: AssistantSettings.shared.wakeWordNeedsRecognizableName,
         preferLocalOnBasic: preferLocalOnBasic,
+        loginHasEnded: Self.loginHasEnded,
         language: languageSelection
       )
+      guard sttSession.useLocalSTT || !Self.loginHasEnded else {
+        log("Transcription: start ignored — this recording needs the server and nobody is signed in")
+        sttSession.endRecording()
+        SignedOutRecordingNotice.shared.check()
+        return
+      }
       let clientConversationId = UUID().uuidString.lowercased()
       currentClientConversationId = sttSession.useLocalSTT ? nil : clientConversationId
 
@@ -654,6 +661,8 @@ extension AppState {
         recordSilentMicDiagnostic(detection: nil, phase: "armed_retry", result: "idle_meeting")
         armedMicrophoneRecovery.cancel()
       }
+    } else {
+      SignInHistory().markForRecording(listening: true)
     }
 
     guard meetingStateReady else {
@@ -1121,12 +1130,9 @@ extension AppState {
   /// or we've already tried this once this session.
   @MainActor
   func handleCloudSTTReconnectFailure() {
+    let source = currentConversationSource.rawValue
     guard
-      sttSession.canBeginCloudToLocalFallback(
-        isTranscribing: isTranscribing,
-        audioSource: audioSource,
-        isAppleSilicon: Self.isAppleSilicon
-      )
+      continueCloudRecordingOnDevice(finalizationReason: .sttFallback, fallbackReason: "cloud_stt_reconnect_failed")
     else {
       // Could not fail open (no local STT): record the exhausted cloud→stopped rotation.
       DesktopDiagnosticsManager.shared.recordFallback(
@@ -1149,28 +1155,42 @@ extension AppState {
       }
       return
     }
+    AnalyticsManager.shared.recordingError(
+      error: "cloud_stt_reconnect_failed_fallback_local",
+      reason: "cloud_stt_reconnect_failed",
+      source: source,
+      stage: "fallback"
+    )
+  }
+
+  /// Close the server connection and go on with the same recording on this Mac. False when this
+  /// Mac cannot transcribe it.
+  func continueCloudRecordingOnDevice(
+    finalizationReason: TranscriptionFinalizationReason, fallbackReason: String
+  ) -> Bool {
+    guard
+      sttSession.canBeginCloudToLocalFallback(
+        isTranscribing: isTranscribing,
+        audioSource: audioSource,
+        isAppleSilicon: Self.isAppleSilicon
+      )
+    else { return false }
     sttSession.beginCloudToLocalFallback()
-    log("Transcription: cloud STT unreachable (reconnects exhausted) — falling back to on-device Parakeet")
+    log("Transcription: \(fallbackReason) — going on with on-device Parakeet")
     // Fail-open cloud → on-device Parakeet switch: shared fallback telemetry (AGENTS.md).
     DesktopDiagnosticsManager.shared.recordFallback(
       area: "cloud_stt",
       from: "cloud",
       to: "local",
-      reason: "cloud_stt_reconnect_failed",
+      reason: fallbackReason,
       outcome: .recovered,
       extra: ["source": currentConversationSource.rawValue])
-    AnalyticsManager.shared.recordingError(
-      error: "cloud_stt_reconnect_failed_fallback_local",
-      reason: "cloud_stt_reconnect_failed",
-      source: currentConversationSource.rawValue,
-      stage: "fallback"
-    )
     let source = audioSource
     let conversationRole = currentConversationRole
-    captureAttempt?.noteErrorTerminal()
-    // The cloud replay buffer holds the audio of the outage; hand it to Parakeet.
+    if finalizationReason.isForcedTermination { captureAttempt?.noteErrorTerminal() }
+    // The cloud replay buffer holds what the server never got; hand it to Parakeet.
     var replay = Data()
-    stopTranscription(finalizationReason: .sttFallback, handoffUnsentPCM: { replay = $0 })
+    stopTranscription(finalizationReason: finalizationReason, handoffUnsentPCM: { replay = $0 })
     RecordingOwnerScope.task { [weak self] in
       guard let self else { return }
       for _ in 0..<20 {
@@ -1181,6 +1201,7 @@ extension AppState {
         source: source, conversationRole: conversationRole, userInitiated: false, replayPCM: replay)
       self.sttSession.completeFallback()
     }
+    return true
   }
 
   func rotateConversation(

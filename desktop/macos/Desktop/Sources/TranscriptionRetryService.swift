@@ -268,6 +268,7 @@ final class TranscriptionRetryService {
 
   /// Process the retry queue (called periodically by timer).
   func processRetryQueue() async {
+    SignedOutRecordingNotice.shared.check()
     await RecordingOwnerScope.withSignedInOwner { await processSignedInQueue() }
   }
 
@@ -294,6 +295,7 @@ final class TranscriptionRetryService {
       _ = try await TranscriptionStorage.shared.getStats()
       if consecutiveDBFailures > 0 { log("TranscriptionRetryService: DB healthy again") }
       consecutiveDBFailures = 0
+      try await TranscriptionStorage.shared.setAsideSignedOutRecordings()
       try await recoverOpenAccount()
       try RecordingOwnerScope.requireAuthorization()
       let left = try await TranscriptionStorage.shared.getStats()

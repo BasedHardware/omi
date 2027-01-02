@@ -113,9 +113,8 @@ extension AuthService {
             AuthState.shared.userEmail = nil
             AuthState.shared.transition(to: phase)
             let defaults = UserDefaults.standard
-            defaults.set(false, forKey: .authIsSignedIn)
+            defaults.storeAccount(nil, signedIn: false)
             defaults.removeObject(forKey: .authUserEmail)
-            defaults.removeObject(forKey: .authUserId)
             defaults.synchronize()
             return true
           } ?? false
@@ -149,7 +148,7 @@ extension AuthService {
             self.clearTokens()
             AuthState.shared.userEmail = preservedEmail
             AuthState.shared.transition(to: .needsReauth)
-            defaults.set(false, forKey: .authIsSignedIn)
+            defaults.storeAccount(defaults.string(forKey: .authUserId), signedIn: false)
             defaults.synchronize()
             return true
           } ?? false
@@ -174,9 +173,8 @@ extension AuthService {
         },
         { defaults in
           attemptFence.commitIfCurrent(attempt) {
-            defaults.set(isSignedIn, forKey: .authIsSignedIn)
+            defaults.storeAccount(userId, signedIn: isSignedIn)
             defaults.set(email, forKey: .authUserEmail)
-            defaults.set(userId, forKey: .authUserId)
             defaults.synchronize()
             return true
           } ?? false
@@ -198,9 +196,8 @@ extension AuthService {
         },
         { defaults in
           attemptFence.commitIfCurrent(attempt) {
-            defaults.removeObject(forKey: .authIsSignedIn)
+            defaults.storeAccount(nil, signedIn: false)
             defaults.removeObject(forKey: .authUserEmail)
-            defaults.removeObject(forKey: .authUserId)
             defaults.removeObject(forKey: .authIdToken)
             defaults.removeObject(forKey: .authRefreshToken)
             defaults.removeObject(forKey: .authTokenExpiry)
@@ -228,11 +225,7 @@ extension AuthService {
         },
         { defaults in
           attemptFence.commitIfCurrent(attempt) {
-            if let userId {
-              defaults.set(userId, forKey: .authUserId)
-            } else {
-              defaults.removeObject(forKey: .authUserId)
-            }
+            defaults.storeAccount(userId, signedIn: defaults.bool(forKey: .authIsSignedIn))
             return true
           } ?? false
         })

@@ -154,8 +154,14 @@ final class RecordingOwnerBoundaryTests: XCTestCase {
   private var ownerB = ""
   private lazy var state = AppState()
   private var client = APIClient()
+  // omi-test-quality: shared-defaults -- integration: a new recording reads who is signed in from standard defaults
+  private let defaults = UserDefaults.standard
+  private var wasSignedIn: Any?
 
   override func setUp() async throws {
+    wasSignedIn = defaults.object(forKey: .authIsSignedIn)
+    defaults.set(true, forKey: .authIsSignedIn)
+    defaults.removeObject(forKey: .signInHistory)
     ownerA = "recording-owner-a-\(UUID().uuidString)"
     ownerB = "recording-owner-b-\(UUID().uuidString)"
     UploadStub.reset()
@@ -183,6 +189,7 @@ final class RecordingOwnerBoundaryTests: XCTestCase {
     await RewindDatabase.shared.close()
     await fixture.restore()
     RewindDatabase.currentUserId = nil
+    defaults.set(wasSignedIn, forKey: .authIsSignedIn)
     for owner in [ownerA, ownerB] {
       try? FileManager.default.removeItem(at: RewindStorageTestIsolation.userDirectory(for: owner))
     }
@@ -784,6 +791,32 @@ final class RecordingOwnerBoundaryTests: XCTestCase {
       let words = try await TranscriptionStorage.shared.getSegments(sessionId: row)
       XCTAssertEqual(words.map(\.text), ["last words"])
       XCTAssertTrue(AppState.pendingCaptureStops.isEmpty)
+    }
+
+    /// Nobody was signed in, then B came and went, all before the model for A's words was ready.
+    func testARecordingThatWaitsForAnAnswerIsNotMovedBeforeItsModelLoads() async throws {
+      let history = SignInHistory()
+      history.noteSignedIn(ownerA)
+      history.noteLoginEnded(ownerID: ownerA)
+      defaults.set(false, forKey: .authIsSignedIn)
+      let row = try await beginRecording()
+      let model = holdModel()
+      history.noteSignedIn(ownerB)
+      defaults.set(true, forKey: .authIsSignedIn)
+      let writes = try await changeOwnerDuringStop(to: ownerB)
+      history.noteSignedIn(ownerA)
+      try await changeOwner(to: ownerA, captureDeadline: 0.2)
+      try await TranscriptionStorage.shared.setAsideSignedOutRecordings()
+      let running = try await TranscriptionStorage.shared.getSession(id: row)
+      XCTAssertEqual(running?.status, .recording)
+
+      await model.open()
+      await writes.value
+      let items = try await TranscriptionStorage.shared.signedOutRecordings()
+      XCTAssertEqual(items.count, 1)
+      let kept = try await TranscriptionStorage.shared.keepSignedOutRecording(try XCTUnwrap(items.first).id)
+      let words = try await TranscriptionStorage.shared.getSegments(sessionId: kept)
+      XCTAssertEqual(words.map(\.text), ["last words"])
     }
 
     func testModelLoadingAfterAnAccountChangeLeavesTheNewRecordingAlone() async throws {

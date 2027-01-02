@@ -478,9 +478,8 @@ class AuthService {
               expiresIn: tokens.expiresIn,
               userId: tokens.localId)
             let defaults = UserDefaults.standard
-            defaults.set(true, forKey: .authIsSignedIn)
+            defaults.storeAccount(tokens.localId, signedIn: true)
             defaults.set(email, forKey: .authUserEmail)
-            defaults.set(tokens.localId, forKey: .authUserId)
             defaults.synchronize()
             return true
           } ?? false

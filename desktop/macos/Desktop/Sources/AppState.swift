@@ -649,6 +649,8 @@ class AppState: ObservableObject {
   /// Tests only: replaces the on-device re-arm (fresh Parakeet + CoreAudio
   /// rebuild) during conversation rotation, so a stop can land in that await.
   var localRotationRearmOverrideForTesting: (@MainActor () async -> Void)?
+  /// Between two tries to cut a recording at the end of a login.
+  var waitBeforeNextCut: @MainActor () async -> Void = { try? await Task.sleep(for: .milliseconds(100)) }
   /// True while a bridge-owned hermetic capture session is active (T2 E2E only).
   var automationCaptureTestSessionActive = false
   var currentBackendConversationId: String?
@@ -717,6 +719,7 @@ class AppState: ObservableObject {
   }
 
   nonisolated(unsafe) private var ownerChangeObserver: NSObjectProtocol?
+  nonisolated(unsafe) private var loginEndObserver: NSObjectProtocol?
 
   /// Bumped on every in-place account switch. Owner-scoped loads capture it
   /// before awaiting and drop their result if it moved — a previous account's
@@ -763,6 +766,7 @@ class AppState: ObservableObject {
         self?.resetOwnerScopedContent()
       }
     }
+    loginEndObserver = observeLoginEnd()
     conversationRepository.activeLocalCaptureIds = { [weak self] in
       guard let self, self.isLiveCapturing, self.currentSessionId != nil,
         let id = self.currentBackendConversationId, !id.isEmpty
@@ -1177,6 +1181,9 @@ class AppState: ObservableObject {
     servicesCoordinator.removeLifecycleObservers()
     if let ownerChangeObserver {
       NotificationCenter.default.removeObserver(ownerChangeObserver)
+    }
+    if let loginEndObserver {
+      NotificationCenter.default.removeObserver(loginEndObserver)
     }
   }
 }
