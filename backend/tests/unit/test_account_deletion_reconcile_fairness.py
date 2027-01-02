@@ -135,7 +135,8 @@ def flood(monkeypatch):
             raise RuntimeError('claim contention')
         return uid
 
-    def immediate_steps(_uid):
+    def immediate_steps(_uid, *, restorable):
+        assert restorable
         raise RuntimeError('billing provider down')
 
     def record_failure(uid, attempts, overdue):

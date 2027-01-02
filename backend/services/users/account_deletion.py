@@ -889,7 +889,7 @@ def purge_user_conversation_index(uid: str) -> None:
     purge(uid, raise_on_failure=True)
 
 
-def _run_immediate_deletion_steps(uid: str) -> None:
+def _run_immediate_deletion_steps(uid: str, *, restorable: bool = False) -> None:
     """Run admission actions, leaving protected credential deletion to the wipe."""
     failures: list[Exception] = []
     try:
@@ -902,7 +902,7 @@ def _run_immediate_deletion_steps(uid: str) -> None:
         logger.info('delete_account immediate revocation observed Firebase Auth user already absent')
     except Exception as error:
         failures.append(error)
-    if not go_queue_erase_required():
+    if not restorable and not go_queue_erase_required():
         try:
             delete_account_credentials(uid)
         except Exception as error:
@@ -993,7 +993,7 @@ def start_account_deletion(
             # Firebase Auth remains enabled so sign-in continues to resolve to
             # this uid; all ordinary requests receive the pending-deletion
             # fence while the status and restore routes remain available.
-            _run_immediate_deletion_steps(uid)
+            _run_immediate_deletion_steps(uid, restorable=True)
             if deletion_grace_db.mark_user_deletion_grace_actions_complete(uid, wipe_job_id) is False:
                 marker = deletion_marker_db.read_account_deletion_marker(uid) or {}
                 if marker.get('wipe_status') != 'cancelled':
@@ -1063,7 +1063,7 @@ def restore_account_deletion(uid: str) -> dict[str, Any]:
     if marker.get('wipe_status') != 'pending_deletion':
         return {'status': 'not_pending', 'restored': False}
     if marker.get('grace_actions_complete') is not True:
-        _run_immediate_deletion_steps(uid)
+        _run_immediate_deletion_steps(uid, restorable=True)
         deletion_grace_db.mark_user_deletion_grace_actions_complete(uid, str(marker.get('wipe_job_id') or ''))
     outcome = deletion_grace_db.restore_user_deletion(uid)
     return {
@@ -1134,7 +1134,7 @@ def _reconcile_deletion_record(record: dict, tally: Tally) -> bool:
                 tally['skipped'] += 1
                 return False
             try:
-                _run_immediate_deletion_steps(uid)
+                _run_immediate_deletion_steps(uid, restorable=True)
                 actions_completed = deletion_grace_db.mark_user_deletion_grace_actions_complete(uid, job_id)
             except Exception as error:
                 _report_grace_actions_failure(uid, record, error)
