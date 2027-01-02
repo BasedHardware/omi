@@ -33,6 +33,7 @@ not count each query on the queue's internal connection pool.
 | Postgres always uses the dedicated shadow database, with TLS required outside loopback | `TestDatabaseURLAlwaysRequiresTheDedicatedDatabase` |
 | Polling, retention and read caps use validated bounds and ingest defaults on | `TestShadowLimitsFailClosed`, `TestShadowConfigDefaultsAndDisabledIngest` |
 | Only one live Postgres session holds leadership, and terminating it stops the leader | `TestAdvisoryLeadershipIsExclusiveAndReleasedWithTheSession`, `TestLeaderWatchFailsAfterPostgresTerminatesTheSession` |
+| A shutdown signal stops claims and lets a running handler finish for 20 s, then cancels it and returns its lease with the attempt. Lost leadership gives no grace | `TestShutdownLetsARunningHandlerFinish`, `TestShutdownReturnsTheLeaseOfAHandlerItCancels` |
 | The budget survives a replacement leader and keeps its hourly limit across the daily reset | `TestReadBudgetSurvivesRestartAndResetsAtUTCMidnight` |
 | Health and readiness have distinct meanings, and readiness waits for worker startup | `TestHealthAndReadinessHaveDistinctSemantics`, `TestReadinessWaitsForWorkersToStart` |
 | G3 reports only Firestore reads and Postgres, and Reader metrics label the caller | `TestMetricsExposeOnlyShadowDestinationsAndReaderCallers` |

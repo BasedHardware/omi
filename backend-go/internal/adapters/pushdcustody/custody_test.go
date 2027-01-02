@@ -253,6 +253,31 @@ func TestStorageFailuresCarryNoOwnerIDAndInvalidInputWritesNothing(t *testing.T)
 	}
 }
 
+// deadlineFence finds the tombstone just as the caller's deadline passes.
+type deadlineFence struct {
+	*fence
+	expire context.CancelFunc
+}
+
+func (f deadlineFence) CheckCommitted(ctx context.Context, uid, cid string) (bool, error) {
+	defer f.expire()
+	return f.fence.CheckCommitted(ctx, uid, cid)
+}
+
+func TestTombstonedMediaIsErasedAfterTheCallersDeadline(t *testing.T) {
+	t.Parallel()
+	store, w := writer(t, &fence{})
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	w.Fence = deadlineFence{&fence{tombstoned: true}, cancel}
+	if _, err := w.Commit(ctx, "uid-1", false, window(t, "conv-1")); !errors.Is(err, ErrDeleted) || errors.Is(err, ErrStorage) {
+		t.Fatalf("Commit() = %v, want ErrDeleted alone", err)
+	}
+	if inserts, deletes, objects := store.counts(); inserts != 1 || deletes != 1 || objects != 0 {
+		t.Fatalf("inserts=%d deletes=%d objects=%d; want the media erased", inserts, deletes, objects)
+	}
+}
+
 // storageProbe is a GCS endpoint that counts every request and fails it.
 func storageProbe(t *testing.T) (*gcs.ObjectsService, *atomic.Int64) {
 	t.Helper()

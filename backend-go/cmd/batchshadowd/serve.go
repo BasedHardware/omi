@@ -113,26 +113,49 @@ func (rt runtime) runActive(ctx context.Context, started chan<- struct{}) (err e
 		Queue: rt.store, Python: source, Sink: rt.sink, Units: units, Clock: rt.clock, Budget: passLimit,
 		Config: shadow.Config{Cohort: cfg.cohort, Namespace: cfg.namespace, MaxUnitsPerPass: cfg.maxUnits},
 	}
-	workers, err := queue.Start(ctx, rt.store, map[string]queue.Handler{
+	return runWorkers(ctx, rt.store, map[string]queue.Handler{
 		batchunit.Kind: cohortHandler{units: units, cohort: cfg.cohort, budget: rt.budget},
-	}, func(error) { slog.Warn("shadow queue operation failed") })
+	}, drainTime, func() {
+		close(started)
+		rt.poll(ctx, passLimit, func(ctx context.Context) error {
+			_, err := loops.Poll(ctx)
+			return err
+		}, func(ctx context.Context) error {
+			rt.m.postgresCall()
+			return rt.store.CheckEntitlements(ctx, func(ctx context.Context, a queue.Admitting, owner string) (queue.EntitlementSnapshot, error) {
+				if !slices.Contains(cfg.cohort, owner) {
+					return queue.EntitlementSnapshot{}, queue.ErrErased
+				}
+				return units.Entitlement(ctx, a, owner)
+			})
+		})
+	})
+}
+
+// drainTime leaves room in the pod's 35 s termination grace for the claim release (3 s)
+// and for closing the reader and the leader session (3 s).
+const drainTime = 20 * time.Second
+
+// runWorkers runs workers while poll does. The end of ctx ends poll, never a running
+// handler: Drain stops intake, gives handlers the grace, then cancels them and returns
+// their leases. A replica that lost leadership gets no grace, as another may now lead.
+func runWorkers(ctx context.Context, store *queue.Store, handlers map[string]queue.Handler, grace time.Duration, poll func()) error {
+	parent, cancelWorkers := context.WithCancel(context.WithoutCancel(ctx))
+	defer cancelWorkers()
+	workers, err := queue.Start(parent, store, handlers, func(error) { slog.Warn("shadow queue operation failed") })
 	if err != nil {
 		return errors.New("shadow worker registration failed")
 	}
 	defer workers.Stop()
-	close(started)
-	rt.poll(ctx, passLimit, func(ctx context.Context) error {
-		_, err := loops.Poll(ctx)
-		return err
-	}, func(ctx context.Context) error {
-		rt.m.postgresCall()
-		return rt.store.CheckEntitlements(ctx, func(ctx context.Context, a queue.Admitting, owner string) (queue.EntitlementSnapshot, error) {
-			if !slices.Contains(cfg.cohort, owner) {
-				return queue.EntitlementSnapshot{}, queue.ErrErased
-			}
-			return units.Entitlement(ctx, a, owner)
-		})
-	})
+	poll()
+	if errors.Is(context.Cause(ctx), errLeadershipLost) {
+		grace = 0
+	}
+	drain, cancelDrain := context.WithTimeout(parent, grace)
+	defer cancelDrain()
+	if workers.Drain(drain) != nil {
+		return errors.New("shadow worker drain failed")
+	}
 	return nil
 }
 

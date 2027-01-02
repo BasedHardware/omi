@@ -24,6 +24,11 @@ import (
 
 const sonioxOrigin = "https://api.soniox.com/v1"
 
+// sonioxStepTimeout bounds one poll, transcript read or DELETE, so a hung reply
+// leaves the rest of the call's budget for another try. Uploads and the paid
+// create have only the caller's deadline and the transport's stage limits.
+const sonioxStepTimeout = 20 * time.Second
+
 // SonioxStaging durably holds each remote Soniox path until its DELETE is
 // confirmed, so a crash or database outage cannot strand the vendor copy.
 type SonioxStaging interface {
@@ -50,7 +55,7 @@ type ReservedSoniox struct {
 // NewReservedSoniox constructs a Soniox client for reserved calls.
 func NewReservedSoniox(key string, clk clock.Clock, logger *slog.Logger, staging SonioxStaging, observe429 func()) *ReservedSoniox {
 	return &ReservedSoniox{origin: sonioxOrigin, key: key, clock: clk, logger: logger, staging: staging, observe429: observe429, http: &http.Client{
-		Timeout:       20 * time.Second,
+		Transport:     modulateTransport(),
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}}
 }
@@ -293,7 +298,13 @@ func lostReply(ctx context.Context) error {
 }
 
 func (s *ReservedSoniox) call(ctx context.Context, method, path, contentType string, body io.Reader, dst any) error {
-	req, err := http.NewRequestWithContext(ctx, method, s.origin+path, body)
+	step := ctx
+	if method != http.MethodPost {
+		var cancel context.CancelFunc
+		step, cancel = context.WithTimeout(ctx, sonioxStepTimeout)
+		defer cancel()
+	}
+	req, err := http.NewRequestWithContext(step, method, s.origin+path, body)
 	if err != nil {
 		return failure(CauseInput)
 	}

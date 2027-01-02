@@ -118,7 +118,11 @@ func serve(ctx context.Context, cfg config, store *queue.Store, kit *kitstore.St
 		Queue: store, Speech: wire.BatchSpeech{Client: client, Inputs: kit}, Results: wire.BatchResults{Store: kit},
 		Accounts: wire.BatchAccounts{Client: client}, Observer: wire.BatchObserver{Client: client}, Keys: wire.BatchKey,
 	}
-	workers, err := queue.Start(ctx, store, map[string]queue.Handler{
+	// The signal must not cancel running handlers. Drain stops intake, lets them
+	// finish, then cancels them and returns their leases.
+	workerCtx, cancelWorkers := context.WithCancel(context.WithoutCancel(ctx))
+	defer cancelWorkers()
+	workers, err := queue.Start(workerCtx, store, map[string]queue.Handler{
 		finalization.Kind: final, batchunit.Kind: units,
 	}, reportQueueError)
 	if err != nil {
@@ -140,23 +144,41 @@ func serve(ctx context.Context, cfg config, store *queue.Store, kit *kitstore.St
 	}
 	stopped := make(chan error, 1)
 	go func() { stopped <- server.Serve(ln) }()
+	var serveErr error
 	select {
 	case err := <-stopped:
 		if !errors.Is(err, http.ErrServerClosed) {
-			return errors.New("HTTP server failed")
+			serveErr = errors.New("HTTP server failed")
 		}
+		return errors.Join(serveErr, drainWorkers(ctx, workers))
 	case <-ctx.Done():
-		// The root context is already cancelled; shutdown gets its own deadline.
-		shutdown, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
-		defer cancel()
-		if server.Shutdown(shutdown) != nil {
-			if err := server.Close(); err != nil {
-				slog.Warn("forced server close failed")
-			}
+	}
+	// Workers stop claiming at once, while open requests finish.
+	drained := make(chan error, 1)
+	go func() { drained <- drainWorkers(ctx, workers) }()
+	// The root context is already cancelled; shutdown gets its own deadline.
+	shutdown, cancel := context.WithTimeout(context.WithoutCancel(ctx), shutdownTime)
+	defer cancel()
+	if server.Shutdown(shutdown) != nil {
+		if err := server.Close(); err != nil {
+			slog.Warn("forced server close failed")
 		}
-		if err := <-stopped; !errors.Is(err, http.ErrServerClosed) {
-			return errors.New("HTTP server failed")
-		}
+	}
+	if err := <-stopped; !errors.Is(err, http.ErrServerClosed) {
+		serveErr = errors.New("HTTP server failed")
+	}
+	return errors.Join(serveErr, <-drained)
+}
+
+// shutdownTime is how long open requests and running handlers each get to finish.
+const shutdownTime = 10 * time.Second
+
+// drainWorkers waits for running handlers, then cancels those left and returns their leases.
+func drainWorkers(ctx context.Context, workers *queue.Workers) error {
+	grace, cancel := context.WithTimeout(context.WithoutCancel(ctx), shutdownTime)
+	defer cancel()
+	if err := workers.Drain(grace); err != nil {
+		return errors.New("queue worker drain failed")
 	}
 	return nil
 }

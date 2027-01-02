@@ -221,7 +221,8 @@ func (w Writer) archive(ctx context.Context, o object) (committed, error) {
 		return committed{}, err
 	}
 	if deleted {
-		return committed{}, errors.Join(ErrDeleted, w.erase(ctx, path, generation))
+		// The caller's deadline must not leave a deleted conversation's audio behind.
+		return committed{}, errors.Join(ErrDeleted, w.erase(context.WithoutCancel(ctx), path, generation))
 	}
 	return committed{path: path, generation: strconv.FormatInt(generation, 10), digest: digest}, nil
 }
