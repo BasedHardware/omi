@@ -141,7 +141,9 @@ class FakePlayServer {
   final List<String> received = [];
   PlayVerifyResult Function(String token, String product) answer = (_, __) => const PlayVerifyResult('active');
 
-  Future<PlayVerifyResult> call(String token, String product) async {
+  final offers = <Map<String, Object>?>[];
+  Future<PlayVerifyResult> call(String token, String product, {Map<String, Object>? trialOffer}) async {
+    offers.add(trialOffer);
     received.add('$product:$token');
     return answer(token, product);
   }

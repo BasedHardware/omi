@@ -13216,6 +13216,9 @@
               }
             ],
             "title": "Trial Days"
+          },
+          "trial_offer": {
+            "title": "Trial Offer"
           }
         },
         "required": [
@@ -30182,6 +30185,9 @@
             "minLength": 1,
             "title": "Purchase Token",
             "type": "string"
+          },
+          "trial_offer": {
+            "title": "Trial Offer"
           }
         },
         "required": [

@@ -64,6 +64,7 @@ def _install_stub_modules() -> None:
         "database.locked_content",
         "database.stripe_checkout",
         "database.users",
+        "database.trial_offers",
         "database.conversations",
         "database.memories",
         "database.action_items",
@@ -186,6 +187,7 @@ def _install_stub_modules() -> None:
 
     exec_mod = sys.modules["utils.executors"]
     exec_mod.db_executor = _shared_mock()
+    exec_mod.submit_with_context = _shared_mock()
     exec_mod.stripe_executor = _shared_mock()
     exec_mod.run_blocking = _shared_mock()
     exec_mod.start_background_task = _shared_mock()

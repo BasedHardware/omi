@@ -33,6 +33,7 @@ const _offer = PaywallOffer(
 /// Records what each checkout request said and answers with a Stripe Checkout session.
 class _Usage extends UsageProvider {
   final markers = <bool>[];
+  Map<String, Object>? submittedOffer;
   bool catalogLoads = true;
 
   @override
@@ -47,9 +48,11 @@ class _Usage extends UsageProvider {
     String? promotionCode,
     int? trialDays,
     String? currency,
+    Map<String, Object>? trialOffer,
     bool superwallPaywall = false,
   }) async {
     markers.add(superwallPaywall);
+    submittedOffer = trialOffer;
     return {'url': 'https://checkout.stripe.com/c/pay/cs_test_1', 'session_id': 'cs_test_1'};
   }
 }
@@ -153,7 +156,7 @@ Future<void> _pumpSuperwallPage(WidgetTester tester, _Usage usage) async {
     ),
   );
   await _settle(tester);
-  callbacks.onPresent(101, 202);
+  callbacks.onPresent(101, 202, configurationBuild: 'build-10', paywall: 'trial');
   await tester.pump();
 }
 
@@ -194,6 +197,20 @@ void main() {
     await _settle(tester);
     expect(find.byType(PaymentWebViewPage), findsOneWidget);
     expect(usage.markers, [true]);
+    const build = String.fromEnvironment('OMI_BUILD_NUMBER');
+    if (const bool.fromEnvironment('OMI_TRIAL_OFFER_RECORDS') && build.isNotEmpty) {
+      final report = usage.submittedOffer!;
+      expect(report, containsPair('variant', 'superwall'));
+      expect(report, containsPair('configuration_build', 'build-10'));
+      expect(report, containsPair('paywall', 'trial'));
+      expect(report, containsPair('experiment', 101));
+      expect(report, containsPair('assignment', 202));
+      expect(report, isNot(contains('price_terms')));
+      expect(report, isNot(contains('action')));
+      expect(DateTime.parse(report['device_reported_tap_at']! as String).isUtc, isTrue);
+    } else {
+      expect(usage.submittedOffer, isNull);
+    }
 
     await finishCheckout(tester, 'success');
     expect(await purchase, isA<sw.PurchaseResultPurchased>());

@@ -28,6 +28,7 @@ from database.account_deletion_marker import account_deletion_blocks_user_work
 from models.users import PlanType, Subscription, SubscriptionStatus
 from utils.fair_use import clear_fair_use_on_upgrade
 from utils.play_publisher import GooglePublisher, PublisherClient, PurchaseNotFound, default_publisher
+from utils.observability import trial_offers
 from utils.observability.fallback import record_fallback
 from utils.notification_dispatch import (
     NotificationDispatchStatus,
@@ -575,7 +576,37 @@ def _ownership_refusal(state: PlayState, token: str, uid: str, now: int) -> Play
     return error
 
 
-def verify_and_bind(uid: str, purchase_token: str, product_id: str, publisher: Optional[PublisherClient] = None):
+def _observe_trial(token_key: str, state: PlayState, offer: dict[str, Any] | None, *, fresh: bool) -> None:
+    if trial_offers.retention() is None or not state.expiry:
+        return
+    try:
+        if fresh and state.offer_phase == 'freeTrial' and offer is None:
+            trial_offers.miss('play_missing')
+        if offer and (
+            state.offer_phase != 'freeTrial'
+            or state.offer_id != config.trial_offer_id()
+            or state.start is None
+            or not state.obfuscated_account_id
+            or not state.base_plan_id
+            or config.base_plans().get(state.base_plan_id) != offer['interval']
+            or offer['plan'] != PLAY_PLAN.value
+            or not 0 <= state.start - int(datetime.fromisoformat(offer['device_reported_tap_at']).timestamp()) <= 3600
+        ):
+            trial_offers.miss('play')
+            offer = None
+        trial_offers.verified_store('play', token_key, state.expiry, offer)
+    except Exception:
+        trial_offers.miss('play')
+
+
+def verify_and_bind(
+    uid: str,
+    purchase_token: str,
+    product_id: str,
+    publisher: Optional[PublisherClient] = None,
+    *,
+    trial_offer: dict[str, Any] | None = None,
+):
     """Validate a client-reported purchase, bind it to ``uid`` and grant Omi Pro when Google says it is paid."""
     publisher = publisher or get_publisher()
     if product_id in config.LEGACY_PRODUCT_IDS:
@@ -621,6 +652,7 @@ def verify_and_bind(uid: str, purchase_token: str, product_id: str, publisher: O
         raise _ownership_refusal(state, purchase_token, uid, now)
     outcome = _settle(uid, token_hash, state, purchase_token, publisher, fresh=fresh)
     if outcome == 'active':
+        _observe_trial(token_hash, state, trial_offer, fresh=fresh)
         return VerifyResult('active', play_subscription(replace(state, acknowledged=True), now))
     if outcome == 'pending':
         return VerifyResult('pending', None)
@@ -714,7 +746,10 @@ def apply_token(
     if revoked or not paid_after_refund(state, through):
         _clear_pending(uid, token_hash)
         return 'revoked' if _revoke(uid, token_hash) else 'inactive'
-    return _settle(uid, token_hash, state, purchase_token, publisher, fresh=fresh)
+    outcome = _settle(uid, token_hash, state, purchase_token, publisher, fresh=fresh)
+    if outcome == 'active' and state.expiry:
+        trial_offers.verified_store('play', token_hash, state.expiry)
+    return outcome
 
 
 def reconcile_due(publisher: Optional[PublisherClient] = None, limit: int = 200) -> dict[str, int]:

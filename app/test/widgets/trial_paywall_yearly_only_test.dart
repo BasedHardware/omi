@@ -6,7 +6,7 @@ import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:omi/backend/preferences.dart';
-import 'package:omi/backend/http/api/payment.dart' show onboardingPaywallTestsFromResponse;
+import 'package:omi/backend/http/api/payment.dart' show checkoutSessionBody, onboardingPaywallTestsFromResponse;
 import 'package:omi/backend/schema/gen/payments_wire.g.dart' as wire;
 import 'package:omi/models/subscription.dart';
 import 'package:omi/pages/paywall/paywall_checkout.dart';
@@ -46,6 +46,7 @@ class _Usage extends UsageProvider {
   }
 
   final sessions = <(String, int?, bool)>[];
+  Map<String, Object>? submittedOffer;
 
   @override
   Future<Map<String, dynamic>?> createUserCheckoutSession({
@@ -53,8 +54,10 @@ class _Usage extends UsageProvider {
     String? promotionCode,
     int? trialDays,
     String? currency,
+    Map<String, Object>? trialOffer,
     bool superwallPaywall = false,
   }) async {
+    submittedOffer = trialOffer;
     sessions.add((priceId, trialDays, superwallPaywall));
     return null;
   }
@@ -175,6 +178,36 @@ void main() {
     await tester.tap(find.byKey(const Key('trial_paywall_cta')));
     await settleRenderFrames(tester, frames: 12);
   }
+
+  testWidgets('the checkout observation uses the dated text actually rendered at the tap', (tester) async {
+    serverSays(TrialTerms.control);
+    final usage = _Usage();
+    await open(tester, null, usage: usage);
+    final price = terms(tester);
+    final date = tester.widget<Text>(find.byKey(const Key('trial_paywall_first_charge_date'))).data;
+    final before = DateTime.now().toUtc();
+    await tapCta(tester);
+    final body = checkoutSessionBody(priceId: 'price_year', trialDays: 7, trialOffer: usage.submittedOffer);
+    expect(usage.sessions, [('price_year', 7, false)]);
+    const build = String.fromEnvironment('OMI_BUILD_NUMBER');
+    if (!const bool.fromEnvironment('OMI_TRIAL_OFFER_RECORDS') || build.isEmpty) {
+      expect(body.containsKey('trial_offer'), isFalse);
+      return;
+    }
+    final offer = body['trial_offer'] as Map<String, Object>;
+    final tapped = DateTime.parse(offer['device_reported_tap_at']! as String);
+    expect(tapped.isUtc, isTrue);
+    expect(tapped.isBefore(before), isFalse);
+    expect(tapped.isAfter(DateTime.now().toUtc()), isFalse);
+    expect(offer, containsPair('price_terms', price));
+    expect(offer, containsPair('first_charge', date));
+    expect(offer, containsPair('renewal_terms', 'Cancel anytime. No fees, no penalties.'));
+    expect(offer, containsPair('action', 'Try for US\$0.00'));
+    expect(offer, containsPair('variant', 'control'));
+    expect(offer, containsPair('build', build));
+    expect(offer, containsPair('amount_minor', 26991));
+    expect(offer, containsPair('currency', 'usd'));
+  });
 
   testWidgets('control: today\'s page on both plans, exposed as control', (tester) async {
     serverSays(TrialTerms.control);

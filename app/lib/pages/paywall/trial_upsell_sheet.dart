@@ -65,6 +65,7 @@ class TrialUpsellContent extends StatefulWidget {
     required this.price,
     required this.source,
     this.checkout,
+    this.onOutcome,
     this.downsell = true,
   });
 
@@ -75,6 +76,7 @@ class TrialUpsellContent extends StatefulWidget {
   /// False when the same sheet is a decline-moment arm (`PaywallDeclineExperiment`), which has its own
   /// events: the downsell's `Trial Upsell Claimed` then stays the downsell's alone.
   final bool downsell;
+  final ValueChanged<PaywallCheckoutOutcome>? onOutcome;
 
   /// Hermetic preview/test seam; production uses the shared checkout.
   final Future<PaywallCheckoutOutcome> Function(BuildContext, PaywallPrice, String)? checkout;
@@ -87,7 +89,7 @@ class TrialUpsellContentState extends State<TrialUpsellContent> {
   bool _busy = false;
   bool _closed = false;
 
-  Future<void> _claim() async {
+  Future<void> _claim(Map<String, Object>? trialOffer) async {
     if (_busy) return;
     setState(() => _busy = true);
     if (widget.downsell) {
@@ -103,8 +105,10 @@ class TrialUpsellContentState extends State<TrialUpsellContent> {
               interval: widget.price.interval,
               source: widget.source,
               trialDays: TrialUpsellSheet.trialDays,
+              trialOffer: trialOffer,
               currency: widget.price.currency,
             );
+      widget.onOutcome?.call(outcome);
       if (!mounted) return;
       if (_closed) return;
       if (outcome == PaywallCheckoutOutcome.purchased || outcome == PaywallCheckoutOutcome.alreadyPaid) {
@@ -195,7 +199,18 @@ class TrialUpsellContentState extends State<TrialUpsellContent> {
                     OmiButton(
                       key: const Key('trial_upsell_claim'),
                       label: _busy ? l10n.pleaseWait : claimLabel,
-                      onPressed: _busy ? () {} : () => unawaited(_claim()),
+                      onPressed: _busy
+                          ? () {}
+                          : () => unawaited(_claim(widget.price.trialOfferAtTap(
+                                context,
+                                variant: widget.downsell ? 'upsell' : 'long_trial',
+                                plan: widget.offer.tierId,
+                                days: TrialUpsellSheet.trialDays,
+                                priceTerms: priceLine,
+                                action: claimLabel,
+                                renewalTerms: terms,
+                                billingNote: l10n.trialUpsellCardNote,
+                              ))),
                       expand: true,
                       pill: true,
                       maxLines: null,

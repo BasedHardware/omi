@@ -343,7 +343,7 @@ void main() {
       billing = PlayBilling(
         platform: () => platform,
         store: MemoryTokenStore(),
-        verify: (token, product) async {
+        verify: (token, product, {trialOffer}) async {
           final held = verifyGate;
           final result = held == null ? const PlayVerifyResult('active') : await held.future;
           server.answer = pro; // the server grants the plan when verify commits

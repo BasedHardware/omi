@@ -110,3 +110,46 @@ increase above 0.5 percentage points or a p95 increase above one second.
   webhooks. Use `receipt="ledger"` for deduplicated events. With the event
   ledger off, `receipt="delivery"` includes retries and cannot prove unique
   purchases. These counts exclude renewals and creator-app payments.
+
+## Optional trial offer record
+
+Disabled by default. **Security review is required before enablement.** Confirm server-only
+access, review untrusted localized text handling, approve the dispute and legal retention
+window, and verify Firestore TTL on `trial_offer_records.expires_at` first. The registry
+alone does not activate deletion. The backend requires both `TRIAL_OFFER_RECORDS_ENABLED=true`
+and a positive `TRIAL_OFFER_RETENTION_DAYS`. Flutter requires the separate
+`OMI_TRIAL_OFFER_RECORDS` build define and a build number. No rollout is configured here.
+
+Schema version 1 records the app's reported text and `device_reported_tap_at` on the
+existing trial action. The server computes a separate `copy-` version from the reported
+strings, locale, variant and terms. Repeated taps and app builds with identical text and
+terms share this version. The record itself retains the app build.
+`server_received_at` is when the payment handler received the report.
+Neither establishes what a provider rendered or when a purchase occurred. Missing or
+malformed reports leave payment unchanged. The shared fallback counter uses
+`trial_offer_*` source labels with no identifiers or text.
+
+Stripe receives only the new version, device timestamp and random key on the
+subscription. The existing identity and attribution fields remain unchanged. A new
+Checkout stages the exact submit message and offer under a digest of its session ID.
+A verified expiry removes the pending row. Abandoned rows expire at Stripe's deadline.
+A verified completion checks the session, subscription key, customer, price and currency,
+then atomically replaces the pending row with the payment record. The next invoice
+preview includes hosted discounts and is distinct from an actual charge. A re-delivery
+can retry a missed join without changing an already recorded offer.
+
+Google Play captures only Omi's copy on a new purchase and ties retries to that token.
+The server checks the verified account, trial phase, plan and timing before recording.
+Restores do not supply a tap. The internal store adapter also accepts a verified Apple
+transaction key, but this tree has no native App Store subscription verifier, so it
+cannot create records from native purchases. The Superwall purchase callback on iOS
+opens Stripe. For hosted offers the SDK provides a configuration build and paywall ID,
+not the displayed copy. Store these alongside the experiment, assignment (zero means
+unknown), tap and requested terms, with a distinct `config-` version. Never infer the
+hosted screen's text or any store confirmation from those identifiers.
+
+The payment collection has no account index, UID, customer name, email, raw store token,
+or conversation reference. Account erasure leaves only this decoupled payment minimum.
+Verified renewal periods can extend expiry to the provider period end plus the approved
+window. They cannot recreate a deleted record. Writes and post-response enrichment are
+best effort. An outage or process exit can leave a gap. Never backfill a missing tap.

@@ -11,7 +11,7 @@ import stripe
 
 from database import checkout_intents
 from utils.observability.fallback import record_fallback
-from utils.observability import checkout as metrics
+from utils.observability import checkout as metrics, trial_offers
 
 logger = logging.getLogger(__name__)
 T = TypeVar('T')
@@ -214,8 +214,21 @@ def _guarded(uid: str, params: dict[str, Any], lane: str) -> tuple[stripe.checko
         if customer:
             params.update(customer=customer, customer_update={'name': 'auto', 'address': 'auto'})
         params['metadata'].update(omi_offer=offer, omi_attempt=attempt, omi_guard_lane=lane)
-        session = _create_once(stripe.checkout.Session.create, idempotency_key=f'omi-checkout-{attempt}', **params)
-        outcome = 'created'
+        try:
+            session = _create_once(stripe.checkout.Session.create, idempotency_key=f'omi-checkout-{attempt}', **params)
+            outcome = 'created'
+        except checkout_intents.AccountChanged as error:
+            # Two taps can race under one guard key with different observation timestamps.
+            # Recover only the winner of this same attempt and offer. Never create a second session.
+            if (
+                not isinstance(error.__cause__, stripe.IdempotencyError)
+                or not params['subscription_data'].get('trial_period_days')
+                or trial_offers.retention() is None
+            ):
+                raise
+            session = _replace(uid, pending, lane, attempt, offer, billing_customer)
+            if session is None or session.get('status') != 'open' or session.get('expires_at', 0) <= time.time():
+                raise
     checkout_intents.intent(
         uid,
         billing_customer,
@@ -228,7 +241,7 @@ def _guarded(uid: str, params: dict[str, Any], lane: str) -> tuple[stripe.checko
     return session, outcome
 
 
-def create(uid: str, params: dict[str, Any]) -> stripe.checkout.Session:
+def create(uid: str, params: dict[str, Any], *, pending: dict[str, Any] | None = None) -> stripe.checkout.Session:
     try:
         lane = checkout_intents.rollout(uid)
     except Exception as error:
@@ -244,6 +257,7 @@ def create(uid: str, params: dict[str, Any]) -> stripe.checkout.Session:
     metrics.mark(lane, 'error')
     if lane == 'legacy':
         session = stripe.checkout.Session.create(idempotency_key=str(uuid4()), **params)
+        trial_offers.stage(pending, session, params)
         metrics.mark(lane, 'created')
         return session
     try:
@@ -254,5 +268,7 @@ def create(uid: str, params: dict[str, Any]) -> stripe.checkout.Session:
     except checkout_intents.AccountChanged:
         metrics.mark(lane, 'guard_409')
         raise
+    if outcome == 'created':
+        trial_offers.stage(pending, session, params)
     metrics.mark(lane, outcome)
     return session

@@ -156,6 +156,7 @@ firestore_collections:
   selfheal_pilot_runs: {"retention_class": "user_data", "owner": "code"}
   shopify_prepaid_grants: {"retention_class": "user_data", "owner": "unreviewed", "notes": "Declared from code; retention and erasure not yet reviewed"}
   space_keys: {"retention_class": "user_data", "owner": "unreviewed", "notes": "Declared from code; retention and erasure not yet reviewed"}
+  trial_offer_records: {"retention_class": "user_data", "owner": "none", "notes": "Unlinked payment minimum only. Pending expires at Checkout expiry. Verified expires after the provider period plus the approved dispute/legal window. Requires expires_at TTL before enablement. See docs/checkout-admission.md."}
   stripe_webhook_events: {"retention_class": "user_data", "owner": "unreviewed", "notes": "Declared from code; retention and erasure not yet reviewed"}
   stripe_webhook_subscription_order: {"retention_class": "user_data", "owner": "unreviewed", "notes": "Declared from code; retention and erasure not yet reviewed"}
   stuck_backfill_runs: {"retention_class": "user_data", "owner": "unreviewed", "notes": "Declared from code; retention and erasure not yet reviewed"}

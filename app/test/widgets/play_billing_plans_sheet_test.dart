@@ -103,6 +103,7 @@ class _Usage extends UsageProvider {
     String? promotionCode,
     int? trialDays,
     String? currency,
+    Map<String, Object>? trialOffer,
     bool superwallPaywall = false,
   }) async {
     checkoutSessions++;
@@ -353,6 +354,16 @@ void main() {
     expect(world.platform.launched.single.offerToken, 'token-yearly-trial');
     expect(world.platform.launched.single.applicationUserName, 'acct-hash');
     expect(world.server.received, ['omi_pro:purchase-token']);
+    if (const bool.fromEnvironment('OMI_TRIAL_OFFER_RECORDS') &&
+        const String.fromEnvironment('OMI_BUILD_NUMBER') != '') {
+      final offer = world.server.offers.single!;
+      expect(offer['price_terms'], '7 days free, then ₹22,500.00/year');
+      expect(offer['currency'], 'inr');
+      expect(offer['variant'], 'play_plans');
+      expect(offer['renewal_terms'], contains('Google Play'));
+    } else {
+      expect(world.server.offers.single, isNull);
+    }
     expect(world.usage.checkoutSessions, 0);
     expect(find.byType(PaymentWebViewPage), findsNothing);
     expect(world.usage.subscription!.subscription.billedByPlay, isTrue);

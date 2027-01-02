@@ -272,8 +272,9 @@ class _TrialPaywallPageState extends State<TrialPaywallPage> with WidgetsBinding
   bool get _canCheckout => context.read<UsageProvider>().subscription?.trialEligible == true;
 
   /// The CTA. A reader back from the yearly checkout without buying is offered monthly, once.
-  Future<void> _checkout(PaywallOffer offer, PaywallPrice price, _TrialTerms displayedTerms) async {
-    final outcome = await _purchase(offer, price, displayedTerms);
+  Future<void> _checkout(
+      PaywallOffer offer, PaywallPrice price, _TrialTerms displayedTerms, Map<String, Object>? trialOffer) async {
+    final outcome = await _purchase(offer, price, displayedTerms, trialOffer);
     if (price.interval == 'year' &&
         outcome == PaywallCheckoutOutcome.cancelled &&
         mounted &&
@@ -283,7 +284,8 @@ class _TrialPaywallPageState extends State<TrialPaywallPage> with WidgetsBinding
   }
 
   /// The selected plan's checkout; null when none opened.
-  Future<PaywallCheckoutOutcome?> _purchase(PaywallOffer offer, PaywallPrice price, _TrialTerms displayedTerms) async {
+  Future<PaywallCheckoutOutcome?> _purchase(
+      PaywallOffer offer, PaywallPrice price, _TrialTerms displayedTerms, Map<String, Object>? trialOffer) async {
     final usage = context.read<UsageProvider>();
     final terms = _termsFor(price, usage);
     if (_locked ||
@@ -313,6 +315,7 @@ class _TrialPaywallPageState extends State<TrialPaywallPage> with WidgetsBinding
                 interval: price.interval,
                 source: widget.source,
                 trialDays: trialDays,
+                trialOffer: trialOffer,
                 currency: price.currency,
               );
       final outcome = await start(context, price, offer.tierId);
@@ -405,13 +408,15 @@ class _TrialPaywallPageState extends State<TrialPaywallPage> with WidgetsBinding
     if (control) const TypedEvents().emit(const PaywallDeclineOfferShown(arm: PaywallDeclineOfferShownArm.control));
     final trial = usage.subscription?.trialEligible == true;
     const TypedEvents().emit(PaywallMonthlyFallbackShown(trial: trial));
+    Map<String, Object>? trialOffer;
     final accepted = await showOmiSurfaceSheet<bool>(
       context: context,
       surface: () => _Paper.card,
       builder: (_) => OmiSheetScaffold(
         showCloseButton: false,
         padding: EdgeInsets.zero,
-        child: _MonthlyOffer(price: monthly, trialDays: trialDays),
+        child: _MonthlyOffer(
+            price: monthly, trialDays: trialDays, plan: offer.tierId, onTap: (value) => trialOffer = value),
       ),
     );
     if (accepted != true) {
@@ -424,7 +429,7 @@ class _TrialPaywallPageState extends State<TrialPaywallPage> with WidgetsBinding
     PaywallCheckoutOutcome? outcome;
     if (mounted && !_locked) {
       setState(() => _yearly = false);
-      outcome = await _purchase(offer, monthly, _TrialTerms.freeTrial);
+      outcome = await _purchase(offer, monthly, _TrialTerms.freeTrial, trialOffer);
     }
     // After the checkout settles, so the event carries what happened, not just the tap.
     const TypedEvents().emit(PaywallMonthlyFallbackAccepted(
@@ -475,16 +480,8 @@ class _TrialPaywallPageState extends State<TrialPaywallPage> with WidgetsBinding
         price: offer.yearly!,
         source: widget.source,
         downsell: false,
-        checkout: (context, price, tierId) async => outcome = await (widget.checkout ??
-            (BuildContext context, PaywallPrice price, String tierId) => PaywallCheckout.start(
-                  context,
-                  priceId: price.priceId,
-                  plan: tierId,
-                  interval: price.interval,
-                  source: widget.source,
-                  trialDays: TrialUpsellSheet.trialDays,
-                  currency: price.currency,
-                ))(context, price, tierId),
+        checkout: widget.checkout,
+        onOutcome: (value) => outcome = value,
       ),
     );
     _declineAnswered(PaywallDeclineArm.longTrial, outcome, bought: started == true);
@@ -786,6 +783,30 @@ class _TrialPaywallPageState extends State<TrialPaywallPage> with WidgetsBinding
                 // see Play's own strings only, so nothing is computed next to them.
                 final perMonth = !usage.playBilledPurchaser;
                 final yearlySavingPercent = perMonth ? offer?.yearlySavingPercent : null;
+                final monthlyEquivalent = perMonth && selected?.interval == 'year' && !notesScroll
+                    ? l10n.paywallTrialPerMonth(selected!.formattedPerMonth)
+                    : null;
+                final firstCharge = selected != null &&
+                        terms == _TrialTerms.freeTrial &&
+                        !playTrialUnknown &&
+                        usage.subscription?.trialEligible == true
+                    ? l10n.paywallTrialFirstChargeOn(onDay(trialDays))
+                    : null;
+                final priceTerms = selected == null
+                    ? null
+                    : switch (terms) {
+                        _TrialTerms.unknown => _readingArms ? selected.recurringLabel(context) : l10n.unableToLoadPlans,
+                        _TrialTerms.chargedToday => l10n.paywallTrialChargedToday(selected.recurringLabel(context)),
+                        _TrialTerms.freeTrial => selected.trialLabel(context, trialDays),
+                      };
+                final action = switch (terms) {
+                  _TrialTerms.unknown => _readingArms ? l10n.loading : l10n.tryAgain,
+                  _TrialTerms.chargedToday => l10n.subscribe,
+                  _TrialTerms.freeTrial when !usage.playBilledPurchaser => l10n.paywallTrialCta(zero),
+                  _TrialTerms.freeTrial =>
+                    selected?.trialDisplay != null ? l10n.paywallTrialCta(selected!.trialDisplay!) : l10n.subscribe,
+                };
+                final variant = playBilled ? 'trial' : _arms?.trialTerms ?? 'trial';
                 return Column(
                   children: [
                     Padding(
@@ -964,23 +985,17 @@ class _TrialPaywallPageState extends State<TrialPaywallPage> with WidgetsBinding
                       offer: [
                         if (selected != null) ...[
                           Text(
-                            switch (terms) {
-                              _TrialTerms.unknown =>
-                                _readingArms ? selected.recurringLabel(context) : l10n.unableToLoadPlans,
-                              _TrialTerms.chargedToday =>
-                                l10n.paywallTrialChargedToday(selected.recurringLabel(context)),
-                              _TrialTerms.freeTrial => selected.trialLabel(context, trialDays),
-                            },
+                            priceTerms!,
                             key: const Key('trial_paywall_price_terms'),
                             textAlign: TextAlign.center,
                             style: OmiType.subhead.copyWith(color: _Paper.text, fontWeight: FontWeight.w600),
                           ),
                           // The yearly per-month equivalent, smaller, under the charge. At accessibility sizes
                           // the yearly card carries it so the price line and the button keep the first screen.
-                          if (perMonth && selected.interval == 'year' && !notesScroll) ...[
+                          if (monthlyEquivalent != null) ...[
                             const SizedBox(height: 2),
                             Text(
-                              l10n.paywallTrialPerMonth(selected.formattedPerMonth),
+                              monthlyEquivalent,
                               key: const Key('trial_paywall_price_per_month'),
                               textAlign: TextAlign.center,
                               style: _Paper.body(size: 12, color: _Paper.textSecondary),
@@ -990,11 +1005,9 @@ class _TrialPaywallPageState extends State<TrialPaywallPage> with WidgetsBinding
                           // most phones (and scrolls away at accessibility sizes): the first charge's date stays
                           // beside the button at every text size. It is an estimate for a trial started today (the
                           // timeline's own date), shown only while the reader can still start the trial.
-                          if (terms == _TrialTerms.freeTrial &&
-                              !playTrialUnknown &&
-                              usage.subscription?.trialEligible == true) ...[
+                          if (firstCharge != null) ...[
                             Text(
-                              l10n.paywallTrialFirstChargeOn(onDay(trialDays)),
+                              firstCharge,
                               key: const Key('trial_paywall_first_charge_date'),
                               textAlign: TextAlign.center,
                               style: _Paper.body(size: 12, color: _Paper.textSecondary, height: 1.2),
@@ -1005,20 +1018,31 @@ class _TrialPaywallPageState extends State<TrialPaywallPage> with WidgetsBinding
                         _Button(
                           key: const Key('trial_paywall_cta'),
                           // Google Play readers: Play's own trial-phase string, never an app-formatted zero.
-                          label: switch (terms) {
-                            _TrialTerms.unknown => _readingArms ? l10n.loading : l10n.tryAgain,
-                            _TrialTerms.chargedToday => l10n.subscribe,
-                            _TrialTerms.freeTrial when !usage.playBilledPurchaser => l10n.paywallTrialCta(zero),
-                            _TrialTerms.freeTrial => selected?.trialDisplay != null
-                                ? l10n.paywallTrialCta(selected!.trialDisplay!)
-                                : l10n.subscribe,
-                          },
+                          label: action,
                           busy: _busy,
                           onPressed: offer == null || selected == null || _locked
                               ? null
                               : termsUnknown
                                   ? (_readingArms ? null : _readArms)
-                                  : () => _checkout(offer, selected, terms),
+                                  : () => _checkout(
+                                      offer,
+                                      selected,
+                                      terms,
+                                      terms != _TrialTerms.freeTrial
+                                          ? null
+                                          : selected.trialOfferAtTap(
+                                              context,
+                                              variant: variant,
+                                              plan: offer.tierId,
+                                              days: trialDays,
+                                              priceTerms: priceTerms!,
+                                              action: action,
+                                              firstCharge: firstCharge,
+                                              monthlyEquivalent: monthlyEquivalent,
+                                              renewalTerms:
+                                                  playBilled ? l10n.playRenewalTerms : l10n.paywallTrialCancelNote,
+                                              billingNote: playBilled ? l10n.playBilledByGoogle : null,
+                                            )),
                         ),
                         if (!notesScroll) ...[const SizedBox(height: 10), ...notes],
                       ],
@@ -1865,7 +1889,10 @@ class _Button extends StatelessWidget {
 
 /// The sheet for a trial-eligible reader who left the yearly checkout, at the monthly catalog price.
 class _MonthlyOffer extends StatelessWidget {
-  const _MonthlyOffer({required this.price, required this.trialDays});
+  const _MonthlyOffer({required this.price, required this.trialDays, required this.plan, required this.onTap});
+
+  final String plan;
+  final ValueChanged<Map<String, Object>?> onTap;
 
   final PaywallPrice price;
   final int trialDays;
@@ -1873,6 +1900,8 @@ class _MonthlyOffer extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final l10n = context.l10n;
+    final priceTerms = l10n.paywallMonthlyFallbackTrialBody(trialDays, price.formatted);
+    final action = l10n.paywallMonthlyFallbackTrialCta;
     return SingleChildScrollView(
       padding: const EdgeInsets.fromLTRB(OmiSpacing.xl, 0, OmiSpacing.xl, OmiSpacing.xl),
       child: Column(
@@ -1882,15 +1911,19 @@ class _MonthlyOffer extends StatelessWidget {
           Text(l10n.paywallMonthlyFallbackTitle, style: _Paper.headline(26)),
           const SizedBox(height: OmiSpacing.xs),
           Text(
-            l10n.paywallMonthlyFallbackTrialBody(trialDays, price.formatted),
+            priceTerms,
             key: const Key('trial_paywall_monthly_offer_terms'),
             style: _Paper.body(size: 17, height: 1.3),
           ),
           const SizedBox(height: OmiSpacing.xxl),
           _Button(
             key: const Key('trial_paywall_monthly_offer_accept'),
-            label: l10n.paywallMonthlyFallbackTrialCta,
-            onPressed: () => Navigator.of(context).pop(true),
+            label: action,
+            onPressed: () {
+              onTap(price.trialOfferAtTap(context,
+                  variant: 'monthly_fallback', plan: plan, days: trialDays, priceTerms: priceTerms, action: action));
+              Navigator.of(context).pop(true);
+            },
           ),
           const SizedBox(height: OmiSpacing.xs),
           TextButton(

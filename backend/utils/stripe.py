@@ -13,6 +13,7 @@ from database import redis_db
 from database.checkout_intents import AccountChanged
 from utils.checkout_guard import AlreadySubscribed, create as guarded_checkout
 from utils import local_currency, subscription_schedule_discounts
+from utils.observability import trial_offers
 from utils.trial_reminder import checkout_trial_terms
 import logging
 
@@ -227,6 +228,7 @@ def create_subscription_checkout_session(
     coupon_id: Optional[str] = None,
     superwall_metadata: Optional[Mapping[str, str]] = None,
     checkout_platform: Optional[str] = None,
+    trial_offer: Optional[dict[str, Any]] = None,
 ):
     """Create a Stripe Checkout session for a subscription.
 
@@ -301,10 +303,10 @@ def create_subscription_checkout_session(
         }
 
         submit_lines = []
+        recurring = getattr(price, 'recurring', None)
         if trial_period_days:
             session_params['subscription_data']['trial_period_days'] = trial_period_days
             # The first charge is the most-disputed moment: say when and how much, above the button.
-            recurring = getattr(price, 'recurring', None)
             submit_lines.append(
                 checkout_trial_terms(
                     trial_period_days,
@@ -336,7 +338,15 @@ def create_subscription_checkout_session(
 
         if idempotency_key:
             return stripe.checkout.Session.create(idempotency_key=idempotency_key, **session_params)
-        return guarded_checkout(uid, session_params)
+        pending = None
+        if trial_offer and trial_period_days:
+            pending = trial_offers.attach(
+                trial_offer,
+                session_params,
+                getattr(price, 'unit_amount', None) if local_amount is None else local_amount,
+                recurring.get('interval') if recurring else None,
+            )
+        return guarded_checkout(uid, session_params, pending=pending)
     except (AlreadySubscribed, AccountChanged):
         raise
     except stripe.error.InvalidRequestError:  # type: ignore[reportAttributeAccessIssue,reportUnknownMemberType]  # stripe.error exposed dynamically at runtime

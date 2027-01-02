@@ -15,6 +15,7 @@ import 'package:omi/utils/analytics/registry/events.g.dart' show CheckoutOpenedP
 import 'package:omi/providers/usage_provider.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/pages/settings/widgets/plans/plan_display_name.dart';
+import 'package:omi/utils/build_provenance.dart';
 import 'package:omi/utils/cancel_pending_purchase.dart';
 import 'package:omi/utils/billing_price.dart';
 import 'package:omi/utils/l10n_extensions.dart';
@@ -45,6 +46,7 @@ abstract final class PaywallCheckout {
     required String source,
     void Function(String message)? surface,
     int? trialDays,
+    Map<String, Object>? trialOffer,
     String? currency,
     String? promotionCode,
     bool superwallPaywall = false,
@@ -82,7 +84,8 @@ abstract final class PaywallCheckout {
     if (provider.playBilledPurchaser) {
       // A Stripe discount means nothing to Google Play: that offer is never sold there.
       if (promotionCode != null) return PaywallCheckoutOutcome.failed;
-      return _startPlay(context, plan: plan, interval: interval, source: source, report: report, trialDays: trialDays);
+      return _startPlay(context,
+          plan: plan, interval: interval, source: source, report: report, trialDays: trialDays, trialOffer: trialOffer);
     }
     // A build that sells through Google Play starts no Stripe Checkout. A paid Stripe reader (a paywall still
     // open when Play setup or the plan arrived) may only reactivate the same price while its cancel is pending.
@@ -102,6 +105,7 @@ abstract final class PaywallCheckout {
       final session = await provider.createUserCheckoutSession(
           priceId: priceId,
           trialDays: trialDays,
+          trialOffer: trialOffer,
           currency: currency,
           promotionCode: promotionCode,
           superwallPaywall: superwallPaywall);
@@ -225,6 +229,7 @@ Future<PaywallCheckoutOutcome> _startPlay(
   required String source,
   required void Function(String message, {required bool error}) report,
   int? trialDays,
+  Map<String, Object>? trialOffer,
 }) async {
   final provider = context.read<UsageProvider>();
   final l10n = context.l10n;
@@ -242,6 +247,7 @@ Future<PaywallCheckoutOutcome> _startPlay(
   final result = await provider.playBillingService.purchase(
     offer: offer,
     withTrial: withTrial,
+    trialOffer: withTrial ? trialOffer : null,
     obfuscatedAccountId: config.obfuscatedAccountId,
     onLaunched: () => analytics.checkoutOpened(
       plan: plan,
@@ -315,17 +321,7 @@ class PaywallOffer {
   }
 
   static PaywallOffer? fromPlay(PlayOffers offers) {
-    PaywallPrice? price(PlayPlanOffer? plan) => plan == null
-        ? null
-        : PaywallPrice(
-            priceId: 'play:${plan.basePlanId}',
-            interval: plan.interval,
-            amountMinor: playMinorUnits(plan.priceMicros, plan.currencyCode),
-            currency: plan.currencyCode.toLowerCase(),
-            display: plan.formattedPrice,
-            trialDisplay: plan.trialFormattedPrice,
-            trialDays: plan.trialFormattedPrice == null ? null : plan.trialDays,
-          );
+    PaywallPrice? price(PlayPlanOffer? plan) => plan == null ? null : PaywallPrice.fromPlay(plan);
     final offer = PaywallOffer(tierId: 'unlimited_v2', monthly: price(offers.monthly), yearly: price(offers.yearly));
     return offer.monthly == null && offer.yearly == null ? null : offer;
   }
@@ -413,6 +409,16 @@ class PaywallPrice {
     this.trialDays,
   });
 
+  factory PaywallPrice.fromPlay(PlayPlanOffer plan) => PaywallPrice(
+        priceId: 'play:${plan.basePlanId}',
+        interval: plan.interval,
+        amountMinor: playMinorUnits(plan.priceMicros, plan.currencyCode),
+        currency: plan.currencyCode.toLowerCase(),
+        display: plan.formattedPrice,
+        trialDisplay: plan.trialFormattedPrice,
+        trialDays: plan.trialFormattedPrice == null ? null : plan.trialDays,
+      );
+
   final String priceId;
   final String interval;
   final int amountMinor;
@@ -434,6 +440,67 @@ class PaywallPrice {
   String recurringLabel(BuildContext context) => context.l10n.billingRecurringPrice(formatted, interval);
 
   String trialLabel(BuildContext context, int days) => context.l10n.billingTrialPrice(days, formatted, interval);
+
+  /// Called by the existing button with its rendered copy. Never reconstruct a tap on redirect or restore.
+  Map<String, Object>? trialOfferAtTap(
+    BuildContext context, {
+    required String variant,
+    required String plan,
+    required int days,
+    required String priceTerms,
+    required String action,
+    String? renewalTerms,
+    String? firstCharge,
+    String? billingNote,
+    String? monthlyEquivalent,
+  }) =>
+      _reportAtTap(context, variant, plan, days, {
+        'price_terms': priceTerms,
+        'action': action,
+        if (renewalTerms != null) 'renewal_terms': renewalTerms,
+        if (firstCharge != null) 'first_charge': firstCharge,
+        if (billingNote != null) 'billing_note': billingNote,
+        if (monthlyEquivalent != null) 'monthly_equivalent': monthlyEquivalent,
+      });
+
+  /// A hosted paywall identifies its configuration, but does not expose its rendered copy.
+  Map<String, Object>? hostedTrialAtTap(
+    BuildContext context, {
+    required String plan,
+    required int days,
+    required String? configurationBuild,
+    required String? paywall,
+    required int experiment,
+    required int assignment,
+  }) {
+    if (configurationBuild == null || paywall == null) return null;
+    return _reportAtTap(context, 'superwall', plan, days, {
+      'configuration_build': configurationBuild,
+      'paywall': paywall,
+      'experiment': experiment,
+      'assignment': assignment,
+    });
+  }
+
+  Map<String, Object>? _reportAtTap(
+      BuildContext context, String variant, String plan, int days, Map<String, Object> evidence) {
+    if (!const bool.fromEnvironment('OMI_TRIAL_OFFER_RECORDS')) return null;
+    final build = BuildProvenance.fromEnvironment().buildNumber;
+    if (build == 'unknown') return null;
+    return {
+      'version': 1,
+      'device_reported_tap_at': DateTime.now().toUtc().toIso8601String(),
+      'language': Localizations.localeOf(context).toLanguageTag(),
+      'build': build,
+      'variant': variant,
+      'plan': plan,
+      'interval': interval,
+      'amount_minor': amountMinor,
+      'currency': currency,
+      'trial_days': days,
+      ...evidence,
+    };
+  }
 
   /// Per-month equivalent in minor units (a yearly price divided by twelve).
   int get perMonthMinor => interval == 'year' ? (amountMinor / 12).round() : amountMinor;

@@ -2019,6 +2019,7 @@ export interface CreateCheckoutRequest {
   promotion_code?: string | null;
   superwall_paywall?: boolean | null;
   trial_days?: number | null;
+  trial_offer?: unknown;
 }
 
 export interface CreateConversationCalendarMeeting {
@@ -4768,6 +4769,7 @@ export interface PlayBillingErrorResponse {
 export interface PlayPurchaseRequest {
   product_id: string;
   purchase_token: string;
+  trial_offer?: unknown;
 }
 
 export interface PlayPurchaseResponse {

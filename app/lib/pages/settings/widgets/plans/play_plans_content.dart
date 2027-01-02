@@ -133,7 +133,7 @@ class _PlayPlansContentState extends State<PlayPlansContent> {
 
   PlayUrlOpener get _open => widget.openUrl ?? _openExternal;
 
-  Future<void> _subscribe(PlayPlanOffer offer, int? trialDays) async {
+  Future<void> _subscribe(PlayPlanOffer offer, int? trialDays, Map<String, Object>? trialOffer) async {
     setState(() => _busy = true);
     try {
       final outcome = await PaywallCheckout.start(
@@ -143,6 +143,7 @@ class _PlayPlansContentState extends State<PlayPlansContent> {
         interval: offer.interval,
         source: widget.analyticsSource,
         trialDays: trialDays,
+        trialOffer: trialOffer,
       );
       if (!mounted) return;
       if (outcome == PaywallCheckoutOutcome.pending) setState(() => _pending = true);
@@ -295,6 +296,9 @@ class _PlayPlansContentState extends State<PlayPlansContent> {
     final plans = [offers.yearly, offers.monthly].whereType<PlayPlanOffer>().toList();
     final selected = offers.forInterval(_interval) ?? plans.first;
     final trialDays = trialEligible ? selected.trialDays : null;
+    final priceTerms = trialDays != null && trialDays > 0
+        ? l10n.billingTrialPrice(trialDays, selected.formattedPrice, selected.interval)
+        : null;
     return [
       ...header,
       for (final plan in plans) ...[
@@ -308,9 +312,7 @@ class _PlayPlansContentState extends State<PlayPlansContent> {
         ),
         const SizedBox(height: OmiSpacing.md),
       ],
-      if (trialDays != null && trialDays > 0)
-        Text(l10n.billingTrialPrice(trialDays, selected.formattedPrice, selected.interval),
-            textAlign: TextAlign.center, style: OmiType.subhead),
+      if (priceTerms != null) Text(priceTerms, textAlign: TextAlign.center, style: OmiType.subhead),
       if (_pending)
         Padding(
           padding: const EdgeInsets.only(top: OmiSpacing.sm),
@@ -323,7 +325,23 @@ class _PlayPlansContentState extends State<PlayPlansContent> {
         label: l10n.subscribe,
         expand: true,
         isLoading: _busy,
-        onPressed: _busy || _pending ? null : () => _subscribe(selected, trialDays),
+        onPressed: _busy || _pending
+            ? null
+            : () => _subscribe(
+                selected,
+                trialDays,
+                priceTerms == null
+                    ? null
+                    : PaywallPrice.fromPlay(selected).trialOfferAtTap(
+                        context,
+                        variant: 'play_plans',
+                        plan: 'unlimited_v2',
+                        days: trialDays!,
+                        priceTerms: priceTerms,
+                        action: l10n.subscribe,
+                        renewalTerms: l10n.playRenewalTerms,
+                        billingNote: l10n.playBilledByGoogle,
+                      )),
       ),
       const SizedBox(height: OmiSpacing.sm),
       TextButton(
