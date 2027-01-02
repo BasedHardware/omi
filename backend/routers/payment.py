@@ -140,7 +140,7 @@ from utils.overage import (
 from utils.executors import db_executor, stripe_executor, run_blocking, start_background_task
 from utils.log_sanitizer import sanitize
 from utils import monthly_coupon, monthly_switch, subscription_mutation, yearly_switch, yearly_switch_price_test
-from utils import auto_monthly_runner
+from utils import auto_monthly_runner, promotion_lookup
 from utils import omi_flags
 from utils import onboarding_paywall_tests as paywall_tests
 from utils import superwall_revenue
@@ -1142,12 +1142,11 @@ def create_checkout_session_endpoint(
     resolved_checkout_promo_id = None
     resolved_checkout_attribution = None
     if request.promotion_code and new_owner_coupon_id is None:
-        promo_list = stripe.PromotionCode.list(
-            code=request.promotion_code, active=True, limit=1, expand=['data.coupon']
-        )
-        if not promo_list.data:
+        with promotion_lookup.typed_code_lookup():
+            found = stripe.PromotionCode.list(code=request.promotion_code, active=True, limit=1, expand=['data.coupon'])
+        if not found.data:
             raise HTTPException(status_code=400, detail="Invalid or expired promotion code.")
-        resolved_promotion = promo_list.data[0]
+        resolved_promotion = found.data[0]
         if monthly_coupon.requires_monthly_pro(resolved_promotion):
             try:
                 price = stripe.Price.retrieve(request.price_id)
@@ -1485,7 +1484,8 @@ def _change_plan(
         monthly_target = target_plan == PlanType.unlimited_v2 and monthly_coupon.is_monthly(target_price)
         resolved_promo_id = None
         if request.promotion_code:
-            promo_list = stripe.PromotionCode.list(code=request.promotion_code, active=True, limit=1)
+            with promotion_lookup.typed_code_lookup():
+                promo_list = stripe.PromotionCode.list(code=request.promotion_code, active=True, limit=1)
             if not promo_list.data:
                 raise HTTPException(status_code=400, detail="Invalid or expired promotion code.")
             if not monthly_target and monthly_coupon.requires_monthly_pro(promo_list.data[0]):
