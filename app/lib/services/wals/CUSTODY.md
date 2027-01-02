@@ -263,6 +263,19 @@ a playback copy, a batch hold or unconfirmed) plus the newest 200 terminal rows
 The boundary is fixed per load (`WalFileManager.sqliteColdBefore`); the JSON index (kill switch)
 always loads every row. `wal_working_set.dart` owns it.
 
+- **A launch reads in parts.** Someone whose recordings never leave the phone can have a hundred
+  thousand resident rows. `visitRows` decodes one row at a time and the load asks for
+  `WalFileManager.ledgerPartRows` rows per message, so their text, the decoded rows and the copies
+  between isolates are never all in memory. Parts are one load only while the store's generation
+  stays unchanged. A concurrent commit or saved conversation before the last page switches to
+  a snapshot so equal texts can share immutable data within each owner. One read-only SQLite
+  transaction then reads the same bounded pages on a separate isolate. Later commits remain
+  visible to the next load. The isolate transfers the final list on exit without copying it.
+- **An unreadable row still reserves its file.** Before loading a page, check the indexed paths
+  across all owners and history, including old container paths. If any row sharing the file cannot
+  be decoded or lacks a reliable owner or time, keep all its rows and bytes. Withhold the whole file
+  from display, playback, sync and cleanup. Other files still load. Full and warm snapshot saves
+  preserve those rows. The orphan census stops on unreadable data.
 - **Nothing is lost by not loading.** Deltas only write rows the ledger changed or removed, so a
   cold row is never rewritten or deleted by a save. A full-snapshot writer replaces only the
   working set (`replaceWarm`).
@@ -288,10 +301,9 @@ always loads every row. `wal_working_set.dart` owns it.
 - **Sign-out.** Ownerless cold rows are stamped with the signed-in account in SQLite, as the
   ledger stamps the rows it holds at sign-out (native batch receipts excepted, as at load): first
   when that account's ledger loads, so an interrupted sign-out leaves none, and again at sign-out. The next load and
-  every cold read wait for that write, so the next account never lists them. A row whose stamped
-  identity is taken is a twin of that account's row (same file or device slot): the twin's row is
-  dropped and its file stays with the owning row, so no later stamp, load or export can re-key it to
-  another account. Sign-out records the outgoing uid in `wal_owner_stamp_pending_uid` unless an
+  every cold read wait for that write, so the next account never lists them. A shared file with an
+  unknown owner keeps both rows unstamped or under their original owner. An existing device slot
+  without a file can still absorb a duplicate. Sign-out records the outgoing uid in `wal_owner_stamp_pending_uid` unless an
   earlier stamp is pending. Settings sign-out and onboarding's "Use a Different Account" both
   leave that key on disk throughout the reset. Only a committed stamp clears it.
   While it is pending, a load stamps with that uid, never the signed-in one, and cold reads list
@@ -311,7 +323,8 @@ always loads every row. `wal_working_set.dart` owns it.
   lazily, when a screen shows totals. A new recording (started at or after the boundary) never
   needs a cold lookup; native intake still reads cold rows for files the ledger does not hold.
 - **Row keys.** Each row keeps its `walRowKey`, rebuilt only when an identity field changes; the
-  working-set load and cold reads build it on the SQLite worker. The shadow-key set is rebuilt
+  working-set load (for rows before the boundary, the only ones that shadow cold rows) and cold reads
+  build it on the SQLite worker. The shadow-key set is rebuilt
   only when a row joins, leaves or changes.
 - **Readers.** The read-only worker returns Offline Sync history and eligible playback files
   in detached, read-only pages of at most 100, ordered by descending start and row key. Playback

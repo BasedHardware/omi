@@ -194,7 +194,11 @@ extension _WalServerCancel on LocalWalSyncImpl {
 
         if (selected.isEmpty || !_isCurrent(generation)) return false;
         final tombstones = await _serverCancelStore.load();
-        if (!unchanged()) return false;
+        if (!_isCurrent(generation)) return false;
+        final blocked = await WalFileManager.reservedFiles();
+        if (!unchanged() || selected.keys.any((w) => blocked.contains(walStoredFileKey(w.fileBasename)))) {
+          return false;
+        }
         final prior = tombstones.where((t) => t.jobId == jobId).firstOrNull;
         final ownerUid = _currentWalOwnerUid();
         if (prior?.ownerUid != null && prior!.ownerUid != 'legacy' && prior.ownerUid != ownerUid) return false;

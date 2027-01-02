@@ -746,6 +746,22 @@ class WalFileManager {
     ]);
   }
 
+  /// Recheck detached actions against the durable references, including cold rows.
+  static Future<Set<String>> reservedFiles() async {
+    final sqlite = _sqlitePath;
+    if (sqlite == null) return const {};
+    return _sqliteIsolate<Set<String>>(WalSqliteOp.reservedFiles, sqlite);
+  }
+
+  /// Whether a stored row of any owner holds sound that came from the storage of [device].
+  static Future<bool> hasStorageAudioFrom(String device) => _withIndex(() async {
+        final sqlite = _sqlitePath;
+        if (sqlite != null) return _sqliteIsolate<bool>(WalSqliteOp.storageAudioFrom, sqlite, [device]);
+        return (await _loadIndexedWals()).any((w) =>
+            w.device.toUpperCase() == device.toUpperCase() &&
+            (w.originalStorage == WalStorage.sdcard || w.downloadRingId != null));
+      });
+
   /// Cold reads requested in this process (history, references, summaries).
   @visibleForTesting
   static int coldReadsForTesting = 0;
@@ -1052,9 +1068,9 @@ class WalFileManager {
     // this file reads cross back.
     final custody = identical(project, CustodyIndex.new);
     assert(custody || identical(project, _identity), 'SQLite reads project to List<Wal> or CustodyIndex only');
-    final read = warmTerminal != null && !custody
-        ? await compute(loadWalSnapshot, (path, warmTerminal), debugLabel: 'wal_launch_snapshot')
-        : await _sqliteIsolate<WalSqliteRead>(WalSqliteOp.read, path, [custody, warmTerminal]);
+    final read = warmTerminal == null
+        ? await _sqliteIsolate<WalSqliteRead>(WalSqliteOp.read, path, [custody, null])
+        : await _readLedgerParts(path, warmTerminal);
     if (warmTerminal != null) _coldBefore = read.coldBefore;
     if (read.skipped > 0) Logger.debug('WalFileManager: ${read.skipped} undecodable SQLite index rows left in place');
     final value = read.value as T;
@@ -1067,6 +1083,39 @@ class WalFileManager {
     }
     return value;
   }
+
+  /// Rows per part of a ledger load. Someone whose recordings never leave the phone can have a hundred
+  /// thousand: read at once, their text, the decoded rows and the copy sent here are in memory together.
+  @visibleForTesting
+  static int ledgerPartRows = 2000;
+
+  /// The normal load reuses the worker. On the first concurrent commit,
+  /// discard those pages and finish in one snapshot, still in bounded parts.
+  static Future<WalSqliteRead> _readLedgerParts(String path, int warmTerminal) async {
+    final limit = ledgerPartRows;
+    final rows = <Wal>[];
+    WalSqliteRead? read;
+    var skipped = 0;
+    do {
+      final part = await _sqliteIsolate<WalSqliteRead>(
+          WalSqliteOp.read, path, [false, warmTerminal, read?.next, read?.coldBefore, rows.length, limit]);
+      // A shared conversation must be decoded only once across page boundaries.
+      // Keep that cache on the snapshot isolate, never on the UI or a persistent worker.
+      final page = part.value as List<Wal>;
+      if ((read != null && part.generation != read.generation) ||
+          (part.next != null && page.any((wal) => wal.onDeviceConversation != null))) {
+        rows.clear();
+        return compute(_pinnedLoad, (path, warmTerminal, limit), debugLabel: 'wal_launch_snapshot');
+      }
+      read = part;
+      skipped += part.skipped;
+      rows.addAll(page);
+    } while (read.next != null);
+    return (generation: read.generation, value: rows, skipped: skipped, coldBefore: read.coldBefore, next: null);
+  }
+
+  // Only the path and page settings cross to the retry isolate.
+  static WalSqliteRead _pinnedLoad((String, int, int) args) => walSqlitePinnedLoad(args.$1, args.$2, args.$3);
 
   static Future<T?> _loadIndex<T>(
     File file,

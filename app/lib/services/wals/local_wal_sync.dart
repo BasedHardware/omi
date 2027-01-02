@@ -2923,6 +2923,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
       }
       return (removed: removed.length, bytes: bytes);
     }
+    final blocked = await WalFileManager.reservedFiles();
     final names = doomed.map(nameOf).toSet();
     final gone = HashSet<Wal>.identity();
     var bytes = 0;
@@ -2941,6 +2942,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
     /// Unlinks the row's file, or only retires its live-write receipt when another row still names
     /// the file. True when the row may go.
     Future<bool> release(Wal wal, {required bool shared}) async {
+      if (blocked.contains(nameOf(wal))) return false;
       final filePath = wal.filePath;
       if (filePath == null || filePath.isEmpty) return true;
       final fullPath = wal.playbackCopy
@@ -4592,6 +4594,19 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
       final first = turn.where(selected).firstOrNull;
       if (first == null) break;
       var batch = drain.batch(first, batchNowSeconds, pending, selected, holdLabel);
+      if (batch.isNotEmpty && WalFileManager.sqliteIndexActive) {
+        final blocked = await WalFileManager.reservedFiles();
+        if (!current() || passCancelled()) break;
+        final withheld = batch.where((w) => blocked.contains(walStoredFileKey(w.fileBasename))).toList();
+        for (final wal in withheld) {
+          attemptedBaseIds.add(wal.id);
+          attemptedWalIds.add(walAttemptKey(wal));
+        }
+        if (withheld.isNotEmpty) {
+          forceRescan = true;
+          continue;
+        }
+      }
       if (batch.isEmpty) break;
       // Between scans only the chosen batch re-runs the wait lookups: catches
       // new coverage/recording waits or a WAL stamped into another recording
@@ -5202,6 +5217,10 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
       return null;
     }
     final walToSync = matches.first;
+    if (WalFileManager.sqliteIndexActive &&
+        (await WalFileManager.reservedFiles()).contains(walStoredFileKey(walToSync.fileBasename))) {
+      return null;
+    }
     await syncWalCoverageReady();
     if (!_isCurrent(generation)) return null;
     if (!SyncRateLimiter.instance.isLimited && _isRecordingWaiting(walToSync)) throw const SyncRecordingWaitException();

@@ -47,9 +47,11 @@ WalCleanupResult? runWalCleanup(
         path,
         (store) => store.transaction(() {
               if (!store.authoritative || store.generation != generation) return null;
+              final blocked = store.reservedFiles;
               final removed = <int>[], receipts = <int>[];
               for (final (i, row) in rows.indexed) {
                 final fullPath = row[0] as String?;
+                if (WalFileReservations.reserved(blocked, fullPath ?? row[1])) continue;
                 final writeId = row[2] as String?;
                 // Retention rows carry the wall time of submission after the digest.
                 // A queued batch can outlive a clock correction on the phone.

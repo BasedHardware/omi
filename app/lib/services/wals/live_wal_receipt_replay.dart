@@ -17,6 +17,7 @@ extension _LiveWalReceiptReplay on LocalWalSyncImpl {
     SharedPreferences? prefs;
     String? after;
     LiveWalReplay replay;
+    final blocked = <String>{};
     try {
       final documents = await getApplicationDocumentsDirectory();
       if (!await LiveWalReceipt.directory(documents).exists() || !_isCurrent(generation)) return;
@@ -31,8 +32,11 @@ extension _LiveWalReceiptReplay on LocalWalSyncImpl {
         prefs = await SharedPreferences.getInstance();
         after = prefs.getString(_scanCursorKey);
       } catch (_) {/* A missing cursor starts at the first page. */}
+      blocked.addAll((await WalFileManager.reservedFiles()).map((name) => name.toLowerCase()));
       replay = await LiveWalReceipt.recover(documents,
-          knownBasenames: _liveWalReservedNames(), deletedOwners: await readErasableAccountUids(), after: after);
+          knownBasenames: _liveWalReservedNames()..addAll(blocked),
+          deletedOwners: await readErasableAccountUids(),
+          after: after);
     } catch (_) {
       _emitLiveWalReceipt(WalWriteReceiptResult.scanUnavailable);
       return;
@@ -59,7 +63,7 @@ extension _LiveWalReceiptReplay on LocalWalSyncImpl {
 
     // A flush may have published a receipt or finished writing its file
     // during the scan. Give that producer sole ownership of its transaction.
-    final reserved = _liveWalReservedNames();
+    final reserved = _liveWalReservedNames()..addAll(blocked);
     final staged = <({Wal wal, List<Wal> bucket})>[];
     for (final wal in replay.rows) {
       if (!reserved.add(wal.filePath!.toLowerCase())) continue;

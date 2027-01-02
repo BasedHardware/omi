@@ -89,7 +89,6 @@ enum WalSqliteOp {
   import,
   projections,
   basenames,
-  read,
   retainedCopies,
   retentionFence,
   cleanupPlan,
@@ -101,6 +100,7 @@ enum WalSqliteOp {
   // Read-only cold-history ops: WalFileManager runs these on its second
   // (reader) worker, so a long history summary never delays a commit.
   coldRows,
+  read,
   batchJournals,
   coldSummary,
   coldPage,
@@ -108,7 +108,9 @@ enum WalSqliteOp {
   coldPlayback,
   coldReferences,
   fileKnown,
-  singleOwner;
+  singleOwner,
+  reservedFiles,
+  storageAudioFrom;
 
   bool get readOnly => index >= coldRows.index;
 }
@@ -147,7 +149,13 @@ Object? walSqliteWorkerHandle(Object? message) {
     case WalSqliteOp.basenames:
       return walSqliteReferencedBasenamesSync(path, exceptOwners: (m[2] as List<Object?>).cast<String>().toSet());
     case WalSqliteOp.read:
-      return walSqliteReadSync(path, custody: m[2] as bool, warmTerminal: m[3] as int?);
+      return walSqliteReadSync(path,
+          custody: m[2] as bool,
+          skipUnreadable: !(m[2] as bool),
+          warmTerminal: m[3] as int?,
+          part: m.length < 5
+              ? null
+              : (after: m[4] as WalRowPlace?, coldBefore: m[5] as int?, token: m[6] as int, limit: m[7] as int));
     case WalSqliteOp.retainedCopies:
       return withWalSqliteStore(
           path,
@@ -201,6 +209,10 @@ Object? walSqliteWorkerHandle(Object? message) {
       return withWalSqliteStore(path, (store) => store.authoritative && store.onlyRecordingOwner(m[2] as String));
     case WalSqliteOp.fileKnown:
       return withWalSqliteStore(path, (store) => _strings(m[2]).any((name) => store.namesFile(name)));
+    case WalSqliteOp.reservedFiles:
+      return withWalSqliteStore(path, (store) => store.snapshot(() => store.reservedFiles));
+    case WalSqliteOp.storageAudioFrom:
+      return withWalSqliteStore(path, (store) => store.snapshot(() => store.hasStorageAudioFrom(m[2] as String)));
   }
 }
 
@@ -241,12 +253,12 @@ Object _coldView(String path, List<Object?> m) {
 
   return withWalSqliteStore(
       path,
-      (store) => store.withPayloads(project,
+      (store) => store.snapshot(() => store.withPayloads(project,
           coldBefore: m[2] as int,
           where: m[3] as String,
           args: m[4] as List<Object?>,
           exclude: _strings(m[6]),
-          keys: playback));
+          keys: playback)));
 }
 
 /// The commit message's changed rows, as `[row, original]` pairs.
@@ -272,12 +284,20 @@ WalSqliteCommit walSqliteCommitSync(String path, List<Object?> changePairs, List
       ),
     );
 
-/// The isolate exits after returning the list, transferring it without a
-/// second deep copy. No connection or conversation cache survives the load.
-typedef WalSqliteRead = ({int generation, Object value, int skipped, int? coldBefore});
+typedef WalSqliteRead = ({int generation, Object value, int skipped, int? coldBefore, WalRowPlace? next});
+typedef WalSqlitePart = ({WalRowPlace? after, int? coldBefore, int token, int limit});
 
-WalSqliteRead loadWalSnapshot((String, int) request) =>
-    walSqliteReadSync(request.$1, custody: false, warmTerminal: request.$2);
+/// Every row's JSON brings its own copy of the account, the device and the recording it belongs to.
+Map<String, dynamic> _shareStrings(Map<String, dynamic> row, Map<String, String> shared) {
+  for (final field in const [
+    'owner_uid', 'device', 'device_model', 'live_device_id', 'conversation_id', 'recording_session_id', //
+    'capture_root', 'batch_live_session', 'clock_run',
+  ]) {
+    final value = row[field];
+    if (value is String) row[field] = shared[value] ??= value;
+  }
+  return row;
+}
 
 Object? _immutableJson(Object? value) {
   if (value is Map<String, dynamic>) {
@@ -287,50 +307,91 @@ Object? _immutableJson(Object? value) {
   return value;
 }
 
-/// Never key by conversation ID: two members can have different saved edits.
-WalSqliteRead walSqliteReadSync(String path, {required bool custody, int? warmTerminal}) {
+/// A standalone read never upgrades the schema. The worker reuses its read-only connection.
+WalSqliteRead walSqliteReadSync(String path,
+    {required bool custody, int? warmTerminal, WalSqlitePart? part, bool skipUnreadable = false}) {
+  WalSqliteRead read(WalSqliteStore store) => store.snapshot(() {
+        final boundary = part?.after != null
+            ? part!.coldBefore
+            : warmTerminal == null
+                ? null
+                : store.coldBefore(warmTerminal);
+        return _readRows(store, path, custody, boundary, part, {}, skipUnreadable: skipUnreadable);
+      });
+  if (_workerConnection case final connection?) return connection.use(path, read, create: false);
+  final store = WalSqliteStore.openReader(path);
+  try {
+    return read(store);
+  } finally {
+    store.dispose();
+  }
+}
+
+WalSqliteRead _readRows(WalSqliteStore store, String path, bool custody, int? coldBefore, WalSqlitePart? part,
+    Map<(String, String), Map<String, dynamic>> conversations,
+    {required bool skipUnreadable}) {
+  final wals = <Wal>[];
+  var skipped = 0;
+  final shared = <String, String>{};
+  final next = store.visitRows((row, text) {
+    // SQLite removes the first occurrence. For duplicate keys keep Dart's last value.
+    // An ID alone cannot distinguish revisions or owners.
+    if (text != null && !row.containsKey('on_device_conversation')) {
+      final owner = row['owner_uid'];
+      Map<String, dynamic> decode() => _immutableJson(jsonDecode(text)) as Map<String, dynamic>;
+      row['on_device_conversation'] = owner is String && owner.trim().isNotEmpty && owner != 'legacy'
+          ? conversations.putIfAbsent((owner, text), decode)
+          : decode();
+    }
+    try {
+      final wal = decodeWalIndexRow(_shareStrings(row, shared))
+        ..loadedIndexToken = (part?.token ?? 0) + wals.length
+        ..loadedIndexSource = path;
+      if (coldBefore != null && wal.timerStart < coldBefore) walRowKey(wal);
+      wals.add(wal);
+    } catch (_) {
+      skipped++;
+    }
+  },
+      coldBefore: coldBefore,
+      after: part?.after,
+      limit: part?.limit,
+      onPage: (_, __) => shared.clear(),
+      onSkipped: skipUnreadable ? () => skipped++ : null);
+  return (
+    generation: store.generation,
+    value: custody ? CustodyIndex(wals) : wals,
+    skipped: skipped,
+    coldBefore: coldBefore,
+    next: next,
+  );
+}
+
+/// A writer overtook the paged load. Pin one read-only snapshot so writers can
+/// keep committing without invalidating another page. Run on a fresh isolate
+/// so its final list transfers to the caller without a second full copy.
+WalSqliteRead walSqlitePinnedLoad(String path, int warmTerminal, int limit, {void Function(int)? onPage}) {
+  if (limit <= 0) throw ArgumentError.value(limit, 'limit');
   final store = WalSqliteStore.openReader(path);
   try {
     return store.snapshot(() {
-      final wals = <Wal>[];
-      final conversations = <(String, String), Map<String, dynamic>>{};
-      final strings = <String, String>{};
+      final generation = store.generation;
+      final boundary = store.coldBefore(warmTerminal);
+      final rows = <Wal>[];
       var skipped = 0;
-      final coldBefore = warmTerminal == null ? null : store.coldBefore(warmTerminal);
-      store.visitRows(
-        (row, text) {
-          for (final field in const ['owner_uid', 'device', 'device_model', 'recording_session_id', 'live_device_id']) {
-            final value = row[field];
-            if (value is String) row[field] = strings[value] ??= value;
-          }
-          // SQLite extracts and removes the first occurrence. If the key
-          // remains, Dart already decoded its last value (including null).
-          if (text != null && !row.containsKey('on_device_conversation')) {
-            final owner = row['owner_uid'];
-            Map<String, dynamic> decode() => _immutableJson(jsonDecode(text)) as Map<String, dynamic>;
-            row['on_device_conversation'] = owner is String && owner.trim().isNotEmpty && owner != 'legacy'
-                ? conversations.putIfAbsent((owner, text), decode)
-                : decode();
-          }
-          try {
-            final wal = decodeWalIndexRow(row)
-              ..loadedIndexToken = wals.length
-              ..loadedIndexSource = path;
-            if (coldBefore != null && wal.timerStart < coldBefore) walRowKey(wal);
-            wals.add(wal);
-          } catch (_) {
-            skipped++;
-          }
-        },
-        coldBefore: coldBefore,
-        onPage: (_, __) => strings.clear(),
-      );
-      return (
-        generation: store.generation,
-        value: custody ? CustodyIndex(wals) : wals,
-        skipped: skipped,
-        coldBefore: coldBefore,
-      );
+      final conversations = <(String, String), Map<String, dynamic>>{};
+      WalRowPlace? after;
+      do {
+        final part = _readRows(store, path, false, boundary,
+            (after: after, coldBefore: boundary, token: rows.length, limit: limit), conversations,
+            skipUnreadable: true);
+        final page = part.value as List<Wal>;
+        rows.addAll(page);
+        skipped += part.skipped;
+        after = part.next;
+        onPage?.call(page.length);
+      } while (after != null);
+      return (generation: generation, value: rows, skipped: skipped, coldBefore: boundary, next: null);
     });
   } finally {
     store.dispose();
@@ -429,9 +490,12 @@ WalSqliteProjections walSqliteProjectionsSync(String path) => withWalSqliteStore
       return store.snapshot(() {
         final keys = <String>[];
         final rows = <WalRowProjection>[];
+        final blocked = store.reservedFiles;
         store.visitKeyedRows((key, row) {
           keys.add(key);
-          rows.add(projectWalSqliteRow(row));
+          rows.add(WalFileReservations.reserved(blocked, row['file_path'])
+              ? (custody: null, receipt: null)
+              : projectWalSqliteRow(row));
         });
         return (generation: store.generation, keys: keys, rows: rows);
       });
@@ -440,7 +504,7 @@ WalSqliteProjections walSqliteProjectionsSync(String path) => withWalSqliteStore
 /// Basenames every row names, as [LiveWalReceipt.indexedBasenames] reads them
 /// from the JSON generations.
 Set<String> walSqliteReferencedBasenamesSync(String path, {Set<String> exceptOwners = const {}}) =>
-    withWalSqliteStore(path, (store) => store.referencedBasenames(exceptOwners: exceptOwners));
+    withWalSqliteStore(path, (store) => store.snapshot(() => store.referencedBasenames(exceptOwners: exceptOwners)));
 
 /// Result of a pendant checkpoint operation against the store: [handled] false
 /// means the store is not authoritative and the caller uses the JSON file.

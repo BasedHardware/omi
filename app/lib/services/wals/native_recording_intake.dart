@@ -16,6 +16,7 @@ import 'package:omi/services/wals/watch_live_coverage.dart';
 import 'package:omi/services/experiments/watch_copy_dedupe.dart';
 import 'package:omi/utils/batch_recording.dart';
 import 'package:omi/utils/off_ui_isolate.dart';
+import 'package:omi/services/wals/wal_sqlite_store.dart';
 import 'package:omi/utils/wal_file_manager.dart';
 import 'android_recording_publication.dart';
 import 'legacy_recording_owners.dart';
@@ -275,8 +276,14 @@ class NativeRecordingIntake {
         if (ledger.nativeWalForFileName(name) == null) name,
     ]);
     if (generation != ledger.sessionGeneration || uid != SharedPreferencesUtil().uid) return;
+    final blocked = listed.isEmpty && jobs.isEmpty ? const <String>{} : await WalFileManager.reservedFiles();
+    if (generation != ledger.sessionGeneration || uid != SharedPreferencesUtil().uid) return;
     var historyRead = ledger.coldHistoryRevision;
     for (final name in listed) {
+      if (blocked.contains(walStoredFileKey(_finalName(name)))) {
+        complete = false;
+        continue;
+      }
       final entry = File('${dir.path}/$name');
       if (name.startsWith(_parkPrefix) && (name.endsWith('.bin') || name.endsWith('.bin.part'))) {
         final finalName = _finalName(name);
@@ -323,6 +330,10 @@ class NativeRecordingIntake {
     // A missing local file with a queued job still belongs to the shared poller.
     for (final name in jobs.keys) {
       if (name.startsWith(_parkPrefix)) continue;
+      if (blocked.contains(walStoredFileKey(name))) {
+        complete = false;
+        continue;
+      }
       files.putIfAbsent(name, () => File('${dir.path}/$name'));
     }
     var watchCheckpointed = false;

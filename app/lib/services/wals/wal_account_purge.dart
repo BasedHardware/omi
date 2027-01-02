@@ -206,6 +206,7 @@ extension _WalAccountPurge on LocalWalSyncImpl {
     var removed = 0;
     try {
       final indexed = {for (final wal in _ledgerRows) walStoredFileKey(wal.fileBasename)};
+      indexed.addAll(await WalFileManager.reservedFiles());
       final documents = await getApplicationDocumentsDirectory();
       await for (final entry in documents.list(followLinks: false)) {
         if (!_isCurrent(generation)) break;

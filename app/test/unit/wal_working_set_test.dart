@@ -1562,13 +1562,14 @@ void main() {
       SharedPreferencesUtil().uid = 'owner-b';
       await sync.rehydrateForCurrentUser();
       expect((await sync.coldHistoryPage(limit: 1000)).rows, isEmpty);
-      expect(store((s) => s.byFilePath(twin.filePath!)).map((r) => r['owner_uid']), [_owner],
-          reason: 'the twin row folds into the row that owns its file');
+      expect(store((s) => s.byFilePath(twin.filePath!)).map((r) => r['owner_uid']), unorderedEquals([null, _owner]),
+          reason: 'a sign-out stamp cannot prove ownership of a shared file');
 
       SharedPreferencesUtil().uid = _owner;
       await sync.rehydrateForCurrentUser();
       final asA = (await sync.coldHistoryPage(limit: 1000)).rows;
-      expect(asA.where((w) => w.filePath == twin.filePath).map((w) => w.ownerUid), [_owner]);
+      expect(asA.where((w) => w.filePath == twin.filePath), isEmpty);
+      expect(asA, isNotEmpty, reason: 'unrelated legacy recordings still get their stamp');
       expect(asA.any((w) => w.ownerUid == null), isFalse);
 
       // A fresh launch as B: its load stamp must not re-key the twin to B (F2).

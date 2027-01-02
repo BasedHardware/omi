@@ -50,6 +50,10 @@ extension _WalCleanup on LocalWalSyncImpl {
         pendingReceiptlessName ?? (recordedFilePath != null && recordedFilePath.isNotEmpty ? recordedFilePath : null);
     if (filePath != null && filePath.isNotEmpty) {
       try {
+        if (WalFileManager.sqliteIndexActive &&
+            WalFileReservations.reserved(await WalFileManager.reservedFiles(), filePath)) {
+          return false;
+        }
         final fullPath = await Wal.getFilePath(filePath);
         if (fullPath == null) return false;
         if (!_isCurrent(generation) || !_isTrackedWal(wal)) return false;
