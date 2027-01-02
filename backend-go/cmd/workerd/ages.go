@@ -26,16 +26,22 @@ type ageCollector struct {
 	samples     *prometheus.CounterVec
 	unpublished *prometheus.GaugeVec
 
-	mu       sync.Mutex
-	playback playbackCollector
-	last     sessionstore.Ages
-	observed time.Time
+	mu          sync.Mutex
+	playback    playbackCollector
+	retryCount  int64
+	retrySample time.Time
+	retries     *prometheus.Desc
+	retryTime   *prometheus.Desc
+	last        sessionstore.Ages
+	observed    time.Time
 
 	age, held, truncated, observedAt *prometheus.Desc
 }
 
 func newAgeCollector(store *sessionstore.Store, l *leader, gpuAttempts int) *ageCollector {
 	return &ageCollector{playback: newPlaybackCollector(), store: store, leader: l, now: time.Now, gpuAttempts: gpuAttempts,
+		retries:   prometheus.NewDesc("omi_go_batch_summary_retry_sessions", "Distinct published first-summary retries due from five minutes ago through 305 seconds ahead.", nil, nil),
+		retryTime: prometheus.NewDesc("omi_go_batch_summary_retry_observed_seconds", "Unix time of the last successful summary retry sample.", nil, nil),
 		unpublished: prometheus.NewGaugeVec(prometheus.GaugeOpts{Name: "omi_go_batch_unpublished_sessions_over_1h",
 			Help: "Sessions whose finished text has waited over an hour to reach a conversation, by owed step."}, []string{"step"}),
 		samples: prometheus.NewCounterVec(prometheus.CounterOpts{Name: "omi_go_batch_age_samples_total",
@@ -74,6 +80,8 @@ func (c *ageCollector) Describe(ch chan<- *prometheus.Desc) {
 	ch <- c.playback.expiry
 	ch <- c.playback.waiting
 	ch <- c.playback.notKept
+	ch <- c.retries
+	ch <- c.retryTime
 	ch <- c.age
 	ch <- c.held
 	ch <- c.truncated
@@ -84,6 +92,7 @@ func (c *ageCollector) Describe(ch chan<- *prometheus.Desc) {
 func (c *ageCollector) Collect(ch chan<- prometheus.Metric) {
 	c.samples.Collect(ch)
 	c.mu.Lock()
+	retryCount, retrySample := c.retryCount, c.retrySample
 	v, observed, playback := c.last, c.observed, c.playback
 	c.mu.Unlock()
 	if !c.leader.Leading() {
@@ -91,6 +100,10 @@ func (c *ageCollector) Collect(ch chan<- prometheus.Metric) {
 	}
 	now := c.now()
 	playback.collect(ch, now)
+	if !retrySample.IsZero() && now.Sub(retrySample) <= ageFresh {
+		ch <- prometheus.MustNewConstMetric(c.retries, prometheus.GaugeValue, float64(retryCount))
+		ch <- prometheus.MustNewConstMetric(c.retryTime, prometheus.GaugeValue, float64(retrySample.Unix()))
+	}
 	if observed.IsZero() || now.Sub(observed) > ageFresh {
 		return
 	}
@@ -104,6 +117,22 @@ func (c *ageCollector) Collect(ch chan<- prometheus.Metric) {
 	ch <- prometheus.MustNewConstMetric(c.held, prometheus.GaugeValue, v.HeldAudioSeconds)
 	ch <- prometheus.MustNewConstMetric(c.truncated, prometheus.GaugeValue, truncated)
 	ch <- prometheus.MustNewConstMetric(c.observedAt, prometheus.GaugeValue, float64(observed.Unix()))
+}
+
+func (c *ageCollector) refreshSummaryRetries(ctx context.Context) error {
+	if !c.leader.Acquire(ctx) {
+		return nil
+	}
+	pass, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	n, err := c.store.SummaryRetrySessions(pass)
+	if err != nil {
+		return err
+	}
+	c.mu.Lock()
+	c.retryCount, c.retrySample = n, c.now()
+	c.mu.Unlock()
+	return nil
 }
 
 func (c *ageCollector) refreshUnpublished(ctx context.Context) error {

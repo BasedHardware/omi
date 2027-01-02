@@ -117,6 +117,34 @@ func TestSessionPollPlans(t *testing.T) {
 	pgtest.CheckPlan(t, s.pool, "summary", summaryTargetsSQL, now.Add(-rules.SummaryIdle), now, 32)
 	pgtest.CheckPlan(t, s.pool, "publication", publicationTargetsSQL, now, 32)
 
+	t.Run("summaryRetryRange", func(t *testing.T) {
+		// Exercise both active and old retries. A full walk of the partial
+		// index passes a simple no-sequential-scan check.
+		_, err := s.pool.Exec(t.Context(), `UPDATE sessions SET summary_retry_at=
+			CASE WHEN session_id::int <= 100 THEN now() ELSE now()-interval '1 day' END
+			WHERE revision=flushed AND revision>0 AND summary_at IS NULL;
+			ANALYZE sessions`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		rows, err := s.pool.Query(t.Context(), "EXPLAIN (ANALYZE, BUFFERS) "+summaryRetrySessionsSQL)
+		if err != nil {
+			t.Fatal(err)
+		}
+		lines, err := pgx.CollectRows(rows, pgx.RowTo[string])
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Log(strings.Join(lines, "\n"))
+		for _, line := range lines {
+			if strings.Contains(line, "Index Cond:") && strings.Count(line, "COALESCE") >= 2 &&
+				strings.Contains(line, ">=") && strings.Contains(line, "<=") {
+				return
+			}
+		}
+		t.Fatal("summary retry count needs lower and upper index bounds")
+	})
+
 	// Production shape: the oldest pending chunks are parked. The age probe must not walk them.
 	_, err = s.pool.Exec(ctx, `UPDATE session_chunks SET allowance_deadline=now()+interval '6 days'
  WHERE state='pending' AND received_at<to_timestamp(3000); ANALYZE session_chunks`)

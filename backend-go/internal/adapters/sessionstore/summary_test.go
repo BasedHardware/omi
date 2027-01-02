@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
 	"github.com/BasedHardware/omi/backend-go/internal/session"
 )
@@ -142,5 +143,58 @@ func TestSummaryTargetsRotateDeferredBatch(t *testing.T) {
 	}
 	if rows := targets(now.Add(summaryBackoff)); len(rows) != 32 {
 		t.Fatalf("retries: %v", rows)
+	}
+}
+
+func TestSummaryRetrySessions(t *testing.T) {
+	s, _ := testStore(t)
+	ctx := t.Context()
+	if _, err := s.pool.Exec(ctx, `INSERT INTO queue_tenants(uid) VALUES ('a'),('b')`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.pool.Exec(ctx, `INSERT INTO sessions(uid,session_id,conversation_id,capture_start_s,capture_end_s,revision,flushed,summary_retry_at,summary_disposition,summary_committed_retries)
+ VALUES ('a','same','one',1,2,1,1,now(),'deferred',300),
+ ('b','same','two',1,2,1,1,now()+interval '5 minutes',NULL,NULL),
+ ('a','late','three',1,2,1,1,now(),'reopened',NULL),
+ ('a','old','five',1,2,1,1,now()-interval '6 minutes','deferred',10),
+ ('a','future','six',1,2,1,1,now()+interval '1 hour','deferred',1),
+ ('a','new','four',1,2,1,1,NULL,NULL,NULL)`); err != nil {
+		t.Fatal(err)
+	}
+	check := func(want int64) {
+		t.Helper()
+		if n, err := s.SummaryRetrySessions(ctx); err != nil || n != want {
+			t.Fatalf("retry sessions = %d, %v, want %d", n, err, want)
+		}
+	}
+	check(2)
+	if _, err := s.pool.Exec(ctx, `UPDATE sessions SET summary_retry_at=NULL,summary_at=now() WHERE session_id='same'`); err != nil {
+		t.Fatal(err)
+	}
+	check(0)
+}
+
+func TestReopenedSummaryDeletionGrace(t *testing.T) {
+	b := newLateBench(t)
+	b.s.SummaryRevision = "first"
+	b.words("late", 2)
+	b.publish(b.now, nil)
+	now := b.now.Add(time.Hour)
+	targets, err := b.s.SummaryTargets(t.Context(), now, 10)
+	if err != nil || len(targets) != 1 {
+		t.Fatalf("expected one reopened summary: %v %v", targets, err)
+	}
+	b.scope(func(a queue.Admitting) error {
+		err := b.s.Summarize(t.Context(), a, targets[0], now, summaryResult{session.SummaryDeferred, docstore.ErrOwnerPendingDeletion})
+		if !errors.Is(err, docstore.ErrOwnerDeleting) {
+			t.Fatalf("expected deletion fence: %v", err)
+		}
+		return nil
+	})
+	if got := b.state(); got.mark != "reopened" || got.late != 0 || got.asked || got.retry == nil {
+		t.Fatalf("lost reopened obligation: %+v", got)
+	}
+	if b.poll(now.Add(5*time.Minute-time.Second)) != 0 || b.poll(now.Add(5*time.Minute)) != 1 || b.poll(now.Add(6*time.Minute)) != 0 {
+		t.Fatal("expected one late request at the end of the grace retry delay")
 	}
 }

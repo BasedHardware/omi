@@ -121,6 +121,9 @@ func TestFencedRefusesAnOwnerWithADeletionMarker(t *testing.T) {
 			ran = true
 			return tx.Set(ref(t, "users", owner, "notes", "n1"), note{Text: "late"})
 		})
+		if errors.Is(err, docstore.ErrOwnerPendingDeletion) != (owner == "grace") {
+			t.Errorf("%s: unexpected grace classification: %v", owner, err)
+		}
 		if !errors.Is(err, docstore.ErrOwnerDeleting) || ran {
 			t.Errorf("%s: err=%v ran=%v, want ErrOwnerDeleting before the callback", owner, err, ran)
 		}

@@ -9,6 +9,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/pg"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
 	"github.com/BasedHardware/omi/backend-go/internal/session"
@@ -17,6 +18,9 @@ import (
 
 const (
 	summaryBackoff = time.Minute
+	// Restoration does not wake the summary poller. Bound the added wait
+	// while avoiding a Firestore transaction every minute during grace.
+	deletionGraceBackoff = 5 * time.Minute
 	// Late words can rebuild one conversation's notes this often, and no closer together. The gap runs between late requests, not from the first notes; a run that waits for the daily limit does not move it.
 	lateSummaryLimit = 5
 	lateSummaryGap   = 30 * time.Minute
@@ -157,16 +161,20 @@ func (s *Store) dispatchSummary(ctx context.Context, tx pgx.Tx, a queue.Admittin
 		ctx, cancel = pg.Cleanup(ctx, 3*time.Second)
 		defer cancel()
 	}
+	retryAt := now.Add(summaryBackoff)
+	if kind, _ := row.Kind.Normalize(); kind == session.ExternalUpload && errors.Is(dispatchErr, docstore.ErrOwnerPendingDeletion) {
+		retryAt = now.Add(deletionGraceBackoff)
+	}
 	switch {
 	case measure:
-		err = recordFirstDispatch(ctx, tx, a.Tenant(), id, now, disposition)
+		err = recordFirstDispatch(ctx, tx, a.Tenant(), id, retryAt, disposition)
 	case disposition.Terminal():
 		_, err = tx.Exec(ctx, `UPDATE sessions SET summary_at=clock_timestamp(), summary_retry_at=NULL,
 			summary_attempts=CASE WHEN $3 THEN COALESCE(summary_attempts,0)+1 ELSE summary_attempts END
 			WHERE uid=$1 AND session_id=$2`, a.Tenant(), id, row.SummaryReopened && disposition != session.SummaryParked)
 	default:
 		_, err = tx.Exec(ctx, `UPDATE sessions SET summary_retry_at=$3
-			WHERE uid=$1 AND session_id=$2`, a.Tenant(), id, now.Add(summaryBackoff))
+			WHERE uid=$1 AND session_id=$2`, a.Tenant(), id, retryAt)
 	}
 	// Commit the retry window before surfacing a failed dispatch to the poller.
 	if err == nil {
@@ -180,7 +188,7 @@ func (s *Store) dispatchSummary(ctx context.Context, tx pgx.Tx, a queue.Admittin
 
 // Every first-summary attempt commits either a retry or one final disposition.
 // Leave summary_attempts to the late rebuild limit, including across rollback.
-func recordFirstDispatch(ctx context.Context, tx pgx.Tx, uid, id string, now time.Time, disposition session.SummaryDisposition) error {
+func recordFirstDispatch(ctx context.Context, tx pgx.Tx, uid, id string, retryAt time.Time, disposition session.SummaryDisposition) error {
 	state := "deferred"
 	if disposition == session.SummaryParked {
 		state = "parked"
@@ -192,6 +200,25 @@ func recordFirstDispatch(ctx context.Context, tx pgx.Tx, uid, id string, now tim
 		summary_retry_at=CASE WHEN NOT $3 THEN $4::timestamptz END,
 		summary_committed_retries=COALESCE(summary_committed_retries,0)+CASE WHEN $3 THEN 0 ELSE 1 END,
 		summary_disposition=$5
-		WHERE uid=$1 AND session_id=$2`, uid, id, disposition.Terminal(), now.Add(summaryBackoff), state)
+		WHERE uid=$1 AND session_id=$2`, uid, id, disposition.Terminal(), retryAt, state)
 	return err
+}
+
+// Bound both ends of the leading session_summary_ready key. Filtering only
+// on summary_retry_at would walk the entire partial index. Cover the full
+// deletionGraceBackoff plus five seconds of worker/database clock skew.
+const summaryRetrySessionsSQL = `SELECT count(*) FROM sessions
+	WHERE deleted_at IS NULL AND conversation_id IS NOT NULL AND summary_at IS NULL
+	AND revision=flushed AND revision>0 AND summary_retry_at IS NOT NULL
+	AND COALESCE(summary_retry_at,last_chunk_at)
+		BETWEEN now()-interval '5 minutes' AND now()+interval '305 seconds'
+	AND summary_disposition IS DISTINCT FROM 'reopened'`
+
+// SummaryRetrySessions counts distinct sessions in active first-summary retry.
+// Reopened summaries use retry_at for normal quiet time. Retries more than
+// five minutes overdue are outside this activity sample.
+func (s *Store) SummaryRetrySessions(ctx context.Context) (int64, error) {
+	var n int64
+	err := s.pool.QueryRow(ctx, summaryRetrySessionsSQL).Scan(&n)
+	return n, err
 }
