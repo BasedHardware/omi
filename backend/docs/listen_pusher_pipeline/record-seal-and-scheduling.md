@@ -213,11 +213,11 @@ words outrank `open`. Words landing on a reopened row await the seal. Python sti
 registered audio and repairs failed uploads.
 
 Every 5s workerd claims up to 8×16 due rows, active (`reason=''`) first; `held`/`missing` back off 15m/1h/6h, `partial`
-6h, non-Go 24h (new facts reset). Stopped `batch_live_v1` rows with no content, readable empty transcript and no
-[audio/batch evidence](changes/2027-01-02-go-sealer-queue-no-audio-and-held-backoff.md) (empty `record_upload_sessions`,
-even with `record_upload_revision`) end `no_audio` (`completed`, `has_content: false`, `record_transcription_empty:
-true`, `deadline_at` NULL; V3 recognizes it); else without a tail they stay `missing`. Mid-recording blocks hold
-unsealed (Python never retakes); deletion ends `erased`.
+6h, non-Go 24h (new facts reset). Stopped `batch_live_v1` rows with no content, absent or readable empty transcript and
+no [audio/batch evidence](changes/2027-01-02-go-sealer-queue-no-audio-and-held-backoff.md) (empty
+`record_upload_sessions`, even with `record_upload_revision`) end `no_audio` (`completed`, `has_content: false`,
+`record_transcription_empty: true`, `deadline_at` NULL; V3 recognizes it); else without a tail they stay `missing`.
+Mid-recording blocks hold unsealed (Python never retakes); deletion ends `erased`.
 
 ## Record drain pacing
 

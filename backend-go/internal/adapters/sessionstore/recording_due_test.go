@@ -164,9 +164,9 @@ func TestActiveOverdueRecordings(t *testing.T) {
 	}
 	insert := func(id, engine, state, reason string, words int64, deadline *time.Time) {
 		t.Helper()
-		if _, err := s.pool.Exec(ctx, `INSERT INTO recordings(uid,span_id,origin_id,conversation_id,engine,state,reason,words_rev,observed_at,deadline_at)
- VALUES('owner',$1,$1,$1,$2,$3,$4,$5,$6,$7)`, id, engine, state, reason, words, now, deadline); err != nil {
-			t.Fatal(err)
+		if _, e := s.pool.Exec(ctx, `INSERT INTO recordings(uid,span_id,origin_id,conversation_id,engine,state,reason,words_rev,observed_at,deadline_at)
+ VALUES('owner',$1,$1,$1,$2,$3,$4,$5,$6,$7)`, id, engine, state, reason, words, now, deadline); e != nil {
+			t.Fatal(e)
 		}
 	}
 	at := func(d time.Duration) *time.Time { v := now.Add(d); return &v }

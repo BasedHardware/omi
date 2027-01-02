@@ -22,20 +22,26 @@ type DueRecording struct {
 	Reason                         string // Why an earlier pass deferred the row. Empty when it is active.
 }
 
-// RecordingDueSample counts active overdue Go recordings and the age of the oldest one.
+// RecordingDueSampleCap bounds the active-overdue count scan so a large backlog still reports the exact oldest age.
+const RecordingDueSampleCap = 10000
+
+// RecordingDueSample counts active overdue Go recordings (up to RecordingDueSampleCap) and the age of the oldest one.
 type RecordingDueSample struct {
 	ActiveOverdue int64
 	OldestSeconds float64
 }
 
-// ActiveOverdueRecordings counts active overdue Go rows (reason=”) and the age in seconds
-// since deadline_at of the oldest one (0 when none is overdue). Uses recordings_due.
+// ActiveOverdueRecordings counts active overdue Go rows (reason=”) up to RecordingDueSampleCap and
+// the elapsed seconds since deadline_at of the oldest one (0 when none is overdue). Uses recordings_due.
 func (s *Store) ActiveOverdueRecordings(ctx context.Context, now time.Time) (RecordingDueSample, error) {
 	var sample RecordingDueSample
 	err := s.pool.QueryRow(ctx, `SELECT count(*), COALESCE(GREATEST(extract(epoch FROM $1::timestamptz-min(deadline_at)),0),0)::float8
- FROM recordings
- WHERE deadline_at IS NOT NULL AND deadline_at<=$1
- AND engine='go' AND state IN ('open','sealed','words_saved') AND reason=''`, now).Scan(&sample.ActiveOverdue, &sample.OldestSeconds)
+ FROM (
+  SELECT deadline_at FROM recordings
+  WHERE deadline_at IS NOT NULL AND deadline_at<=$1
+  AND engine='go' AND state IN ('open','sealed','words_saved') AND reason=''
+  ORDER BY deadline_at,uid,span_id LIMIT $2
+ ) due`, now, RecordingDueSampleCap).Scan(&sample.ActiveOverdue, &sample.OldestSeconds)
 	return sample, err
 }
 

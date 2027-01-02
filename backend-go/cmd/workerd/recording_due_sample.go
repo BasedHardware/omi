@@ -23,12 +23,12 @@ func newRecordingDueCollector() recordingDueCollector {
 	return recordingDueCollector{
 		overdue: prometheus.NewDesc(
 			"omi_go_batch_recordings_active_overdue",
-			"Active overdue Go recordings waiting to be claimed by workerd (engine='go', reason=''), from the leader replica only.",
+			"Active overdue Go recordings waiting to be claimed by workerd (engine='go', state IN ('open','sealed','words_saved'), reason='', capped at 10000), from the leader replica only.",
 			nil, nil,
 		),
 		age: prometheus.NewDesc(
 			"omi_go_batch_recordings_active_overdue_oldest_seconds",
-			"Age in seconds since deadline_at of the oldest active overdue Go recording (0 when none), from the leader replica only.",
+			"Elapsed seconds since deadline_at of the oldest active overdue Go recording (engine='go', state IN ('open','sealed','words_saved'), reason=''; 0 when none), from the leader replica only.",
 			nil, nil,
 		),
 	}
@@ -36,6 +36,10 @@ func newRecordingDueCollector() recordingDueCollector {
 
 func (c *ageCollector) refreshRecordingDue(ctx context.Context) error {
 	if !c.leader.Acquire(ctx) {
+		c.mu.Lock()
+		c.recordingDue.last = sessionstore.RecordingDueSample{}
+		c.recordingDue.observed = time.Time{}
+		c.mu.Unlock()
 		return nil
 	}
 	pass, cancel := context.WithTimeout(ctx, 5*time.Second)

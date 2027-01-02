@@ -370,4 +370,18 @@ func TestRecordingDueOverdueGaugesLeaderOnly(t *testing.T) {
 	if stale := scrapeSample(lead); strings.Contains(stale, "omi_go_batch_recordings_active_overdue") {
 		t.Fatalf("stale leader still emitted recording overdue gauges:\n%s", stale)
 	}
+	// Losing leadership clears the cached sample so reacquiring later cannot expose stale values.
+	lead.leader.Close(t.Context())
+	if err := other.refreshRecordingDue(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if err := lead.refreshRecordingDue(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	lead.mu.Lock()
+	cleared := lead.recordingDue.observed.IsZero()
+	lead.mu.Unlock()
+	if !cleared {
+		t.Fatal("lost leadership did not clear recording-due sample")
+	}
 }

@@ -731,6 +731,6 @@ a Go term.
 | `omi_go_batch_age_observed_at_seconds`, `omi_go_batch_age_samples_total{outcome}` | | Leader only. Time of the last good age sample, and attempts. The age series disappear after three minutes without a sample. |
 | `omi_go_batch_sampler_leader` | none | 1 on the one replica holding the Postgres advisory lock (keys 1651733353, 1) that runs the publication and age samples. |
 | `omi_go_batch_unpublished_sessions_over_1h` | `step` (create, update) | Sessions waiting over an hour for publication. |
-| `omi_go_batch_recordings_active_overdue`, `omi_go_batch_recordings_active_overdue_oldest_seconds` | none | Leader only. Count of active overdue Go recordings (`engine='go'`, `reason=''`, `deadline_at <= now()`) and age in seconds of the oldest one (0 when none). Disappear after three minutes without a sample. |
+| `omi_go_batch_recordings_active_overdue`, `omi_go_batch_recordings_active_overdue_oldest_seconds` | none | Leader only. Count of active overdue Go recordings (`engine='go'`, `state IN ('open','sealed','words_saved')`, excluding `transcribing`/`held`, `reason=''`, `deadline_at <= now()`, capped at 10,000) and elapsed seconds since `deadline_at` of the oldest one (0 when none). Disappear after three minutes without a sample. |
 
 The age queries are index range reads that stop at their first match.
