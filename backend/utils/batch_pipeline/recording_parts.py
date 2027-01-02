@@ -2,12 +2,17 @@
 
 from datetime import datetime, timedelta, timezone
 import hashlib
+import logging
 import math
 import time
 
 from config.refactor_modes import default_on
 from database.recording_part_reads import COLLECTION, deletion_markers, due_reviews
 from models.sync_job_status import RECORDING_PART_PREFIX as PREFIX
+
+logger = logging.getLogger(__name__)
+REVIEW_RETRY = timedelta(hours=1)
+MAX_REVIEW_RETRY = timedelta(days=1)
 
 
 def _job(client, uid, handle):
@@ -47,6 +52,16 @@ def split(uid, handle, frames, cuts, speech):
     return parts, payloads
 
 
+# The owner removed audio of a conversation, or never allowed it. This holds for a merge's sources too.
+AUDIO_WITHHELD = (
+    'record_audio_removal_pending',
+    'v3_audio_erased',
+    'v3_audio_purge_pending',
+    'deleted_spans',
+    'uses_custom_stt',
+)
+
+
 class _RecordingChanged(ValueError):
     """The planned conversation set can no longer authorize the staged audio."""
 
@@ -81,6 +96,29 @@ def _touching(client, tx, uid, start, end):
     )
 
 
+class CloudSyncOff(ValueError):
+    """The account no longer lets the server keep this audio."""
+
+
+def _check_account(user):
+    if user.get('private_cloud_sync_enabled') is not True or user.get('data_protection_level', 'enhanced') not in (
+        'enhanced',
+        'standard',
+    ):
+        raise CloudSyncOff('cloud sync unavailable')
+
+
+def _same_recording(row, context):
+    external = row.get('external_data') or {}
+    return (
+        row.get('private_cloud_sync_enabled') is True
+        and row.get('source') == context['source']
+        and row.get('client_device_id') == context['device']
+        and context['sid']
+        in (external.get('recording_origin_id'), external.get('recording_session_id'), row.get('recording_session_id'))
+    )
+
+
 def _authority(client, tx, uid, context):
     from database.batch_pipeline_privacy import read_batch_owner_snapshot
     from database.late_rollover_reads import DELETION_PAGE
@@ -99,28 +137,15 @@ def _authority(client, tx, uid, context):
         snapshots=snapshots,
         read_budget=None,
     )
-    user = snapshots['user']
-    if user.get('private_cloud_sync_enabled') is not True or user.get('data_protection_level', 'enhanced') not in (
-        'enhanced',
-        'standard',
-    ):
-        raise ValueError('cloud sync unavailable')
+    _check_account(snapshots['user'])
     windows = []
     for cid in ids:
         row = snapshots['conversations'][cid]
         if (
             not is_closed_live(row)
-            or row.get('private_cloud_sync_enabled') is not True
-            or row.get('source') != context['source']
-            or row.get('client_device_id') != context['device']
+            or not _same_recording(row, context)
             or any(row.get(k) for k in (*RESTRICTED, 'deleted', 'sync_merged_into', 'deleted_spans', 'uses_custom_stt'))
             or (row.get('external_data') or {}).get('merge_metadata')
-            or context['sid']
-            not in (
-                (row.get('external_data') or {}).get('recording_origin_id'),
-                (row.get('external_data') or {}).get('recording_session_id'),
-                row.get('recording_session_id'),
-            )
         ):
             raise _RecordingChanged('unproven conversation')
         windows.append(recording_window(cid, row))
@@ -133,6 +158,104 @@ def _authority(client, tx, uid, context):
     ):
         raise _RecordingChanged('recording erased')
     return dict(generation=generation, windows=windows, deleted=deleted)
+
+
+def _merged_into(client, tx, uid, cid):
+    """The living conversation that holds ``cid`` now: itself, or where merges took it. Any other state refuses."""
+    from database import archive_links
+    from database.conversation_tombstones import marked_as_merge
+    from database.go_conversation_purge import MAX_MERGE_HOPS
+
+    user = client.collection('users').document(uid)
+    seen = set()
+    while cid not in seen and len(seen) <= MAX_MERGE_HOPS:
+        seen.add(cid)
+        mark = user.collection('deleted_conversations').document(cid).get(transaction=tx).to_dict()
+        # The owner's own deletion always wins over a redirect.
+        if mark is not None and not marked_as_merge(mark):
+            raise _RecordingChanged('recording erased')
+        row = user.collection('conversations').document(cid).get(transaction=tx).to_dict()
+        if any((row or {}).get(field) for field in AUDIO_WITHHELD):
+            raise _RecordingChanged('restricted conversation')
+        if row and not row.get('deleted'):
+            return cid, row
+        target = (row or {}).get('sync_merged_into') or (mark or {}).get('sync_merged_into')
+        if not target:
+            # A manual merge removes the source row. Only its settled job names the destination.
+            try:
+                target = archive_links.manual_target(client, uid, cid, tx, sure=True)
+            except archive_links.UnresolvedRedirect:
+                target = None
+        if not isinstance(target, str) or not target or '/' in target:
+            raise _RecordingChanged('recording erased')
+        cid = target
+    raise _RecordingChanged('unresolved merge')
+
+
+def _merged_authority(client, tx, uid, context):
+    """Ownership of an already stored receipt after a merge moved or widened some of its conversations.
+
+    The objects keep their original links, and a delete of the destination erases them too. So every destination must
+    be alive and readable, and no deletion may touch the receipt's time.
+    """
+    from database.batch_pipeline_privacy import read_batch_owner_snapshot
+    from database.conversation_tombstones import marked_as_merge
+    from database.late_rollover_reads import DELETION_PAGE
+
+    targets, merged = set(), False
+    for cid in context['ids']:
+        target, row = _merged_into(client, tx, uid, cid)
+        targets.add(target)
+        joined = bool(row.get('sync_merged_from') or (row.get('external_data') or {}).get('merge_metadata'))
+        merged = merged or target != cid or joined
+        if target == cid and not (
+            _same_recording(row, context) and (joined or recording_window(cid, row) in context['windows'])
+        ):
+            raise _RecordingChanged('unproven conversation')
+    if not merged:
+        raise _RecordingChanged('recording changed')
+    snapshots = {}
+    read_batch_owner_snapshot(
+        client,
+        tx,
+        uid,
+        conversation_ids=targets,
+        expected_generation=context['generation'],
+        snapshots=snapshots,
+        read_budget=None,
+    )
+    _check_account(snapshots['user'])
+    for target in targets:
+        row = snapshots['conversations'][target]
+        if row.get('private_cloud_sync_enabled') is False or row.get('discarded') or row.get('is_locked'):
+            raise _RecordingChanged('restricted conversation')
+    markers = deletion_markers(client, uid, datetime.fromtimestamp(context['start'], timezone.utc), tx)
+    if len(markers) >= DELETION_PAGE:
+        raise _RecordingChanged('recording erased')
+    for marker in markers:
+        mark = marker.to_dict()
+        if marked_as_merge(mark):
+            continue
+        try:
+            deleted = recording_window(marker.id, mark)
+        except (KeyError, AttributeError):
+            raise _RecordingChanged('unknown deleted interval') from None
+        if deleted['start'] < context['end'] and deleted['end'] > context['start']:
+            raise _RecordingChanged('recording erased')
+
+
+def _stored_authority(client, tx, uid, context):
+    from database.batch_pipeline_privacy import BatchPrivacyBlocked, BatchPrivacyReason
+
+    try:
+        _authority(client, tx, uid, context)
+    except (_RecordingChanged, KeyError, AttributeError):  # the last two: a merge's mark without an interval
+        _merged_authority(client, tx, uid, context)
+    except BatchPrivacyBlocked as error:
+        # The strict walk cannot tell a merge's mark from the owner's deletion. Every other refusal stands.
+        if error.reason is not BatchPrivacyReason.CONVERSATION_DELETED:
+            raise
+        _merged_authority(client, tx, uid, context)
 
 
 def persist(parts, payloads, prepare, write, commit):
@@ -270,6 +393,8 @@ def take(store, uid, cid, sid, source, device, clock, content_id, paths):
 
 
 def status(uid, handle):
+    """The stored receipt, or None once its audio or its owner's permission is gone."""
+    from google.api_core.exceptions import NotFound
     from database._client import get_firestore_client, run_in_transaction
     from utils.other.recording_part_storage import read_recording_part
 
@@ -278,19 +403,22 @@ def status(uid, handle):
     row = ref.get().to_dict()
     if not row or row['state'] != 'stored' or row.get('expired'):
         return None
-    run_in_transaction(client, lambda tx: _authority(client, tx, uid, row['context']))
-    for part in row['parts']:
-        if 'path' in part:
-            read_recording_part(uid, part)
 
     def verify(tx):
         current = ref.get(transaction=tx).to_dict()
         if not current or current['state'] != 'stored' or current.get('expired') or current['parts'] != row['parts']:
             return None
-        _authority(client, tx, uid, row['context'])
+        _stored_authority(client, tx, uid, row['context'])
         return disposition(handle, row['parts'])
 
-    return run_in_transaction(client, verify)
+    try:
+        run_in_transaction(client, lambda tx: _stored_authority(client, tx, uid, row['context']))
+        for part in row['parts']:
+            if 'path' in part:
+                read_recording_part(uid, part)
+        return run_in_transaction(client, verify)
+    except (_RecordingChanged, CloudSyncOff, NotFound):
+        return None
 
 
 def remove(uid, part, client):
@@ -342,11 +470,17 @@ def cancel(uid, handle):
 
 def coverage(store, uid, part):
     """Only committed source runs count. A conversation envelope can contain holes."""
-    from utils.batch_pipeline.recording_coverage import touching_units, sound_spans, uncovered
+    from utils.batch_pipeline.recording_coverage import uncovered
+
+    return uncovered(part['start'], part['end'], held_spans(store, uid, part) or [], minimum=0)
+
+
+def held_spans(store, uid, part, deadline=None):
+    """When finished units have sound near this part. None: the conversation has no units, so time proves nothing."""
+    from utils.batch_pipeline.recording_coverage import touching_units, sound_spans
 
     units = store.run_read_only(lambda tx: touching_units(tx, uid, part['id'], part['start'], part['end']))
-    spans = sound_spans(store, units or [], time.monotonic() + 10, {})
-    return uncovered(part['start'], part['end'], spans, minimum=0)
+    return None if units is None else sound_spans(store, units, deadline or time.monotonic() + 10, {})
 
 
 def reserve(client, uid, handle, seconds):
@@ -422,6 +556,53 @@ def review(parts, proof, now, covered, erase):
     return remaining
 
 
+def _review_row(client, store, snapshot, now, expired):
+    from config.conversations_v3 import released_audio_purge_paused
+    from database import legal_holds
+    from google.cloud import firestore
+
+    uid = snapshot.reference.parent.parent.id
+    with legal_holds.destructive_operation_gate(uid, kind=legal_holds.AUDIO_GATE_KIND, firestore_client=client):
+        row = snapshot.reference.get().to_dict()
+        if not row or row['state'] != 'stored':
+            return
+        expired.update(row.get('expired', []))
+
+        def erase(part):
+            if released_audio_purge_paused():
+                raise ValueError('audio purge paused')
+            remove(uid, part, client)
+            expired.add(part['id'])
+
+        pending = [p for p in row['parts'] if p['id'] in row['covered_ids'] and p['id'] not in expired]
+        proof = review(pending, row.get('proof', {}), now, lambda p: not coverage(store, uid, p), erase)
+        due = now + REVIEW_RETRY if any(p['id'] not in expired for p in pending) else firestore.DELETE_FIELD
+        snapshot.reference.update(
+            dict(proof=proof, expired=sorted(expired), review_at=due, review_failures=firestore.DELETE_FIELD)
+        )
+
+
+def _defer_review(client, ref, now, expired):
+    """Move a row that could not be reviewed out of the way. It keeps its audio and its proof.
+
+    ``expired`` names parts erased before the failure. Record them, or a poll would promise audio that is gone.
+    """
+    from database._client import run_in_transaction
+
+    def write(tx):
+        row = ref.get(transaction=tx).to_dict()
+        if not row or row.get('state') != 'stored' or row.get('review_at') is None:
+            return  # cancelled or settled meanwhile
+        failures = int(row.get('review_failures') or 0) + 1
+        delay = min(REVIEW_RETRY * 2 ** min(failures - 1, 5), MAX_REVIEW_RETRY)
+        fields = dict(review_at=now + delay, review_failures=failures)
+        if expired:
+            fields['expired'] = sorted(expired.union(row.get('expired', [])))
+        tx.update(ref, fields)
+
+    run_in_transaction(client, write)
+
+
 def sweep(client=None, now=None):
     from config.conversations_v3 import released_audio_purge_paused
     from database import legal_holds
@@ -434,22 +615,15 @@ def sweep(client=None, now=None):
     now = now or datetime.now(timezone.utc)
     store = FirestoreStore(f'batch_pipeline_{current_stage()}', firestore_client=client)
     for snapshot in due_reviews(client, now):
-        uid = snapshot.reference.parent.parent.id
-        with legal_holds.destructive_operation_gate(uid, kind=legal_holds.AUDIO_GATE_KIND, firestore_client=client):
-            row = snapshot.reference.get().to_dict()
-            if not row or row['state'] != 'stored':
-                continue
-            expired = set(row.get('expired', []))
-
-            def erase(part):
-                if released_audio_purge_paused():
-                    raise ValueError('audio purge paused')
-                remove(uid, part, client)
-                expired.add(part['id'])
-
-            pending = [p for p in row['parts'] if p['id'] in row['covered_ids'] and p['id'] not in expired]
-            proof = review(pending, row.get('proof', {}), now, lambda p: not coverage(store, uid, p), erase)
-            from google.cloud import firestore
-
-            due = now + timedelta(hours=1) if any(p['id'] not in expired for p in pending) else firestore.DELETE_FIELD
-            snapshot.reference.update(dict(proof=proof, expired=sorted(expired), review_at=due))
+        if released_audio_purge_paused():
+            return
+        expired = set()
+        try:
+            _review_row(client, store, snapshot, now, expired)
+        except Exception as error:
+            # One unreadable or held row must not keep the audio of every row behind it.
+            logger.warning('event=recording_part_review outcome=deferred error_type=%s', type(error).__name__)
+            try:
+                _defer_review(client, snapshot.reference, now, expired)
+            except Exception as failure:
+                logger.warning('event=recording_part_review outcome=not_deferred error_type=%s', type(failure).__name__)

@@ -158,9 +158,10 @@ def test_gated_expiry(upload, monkeypatch):
     assert len(list(bucket.list_blobs())) == 3
     monkeypatch.setattr(conversations_v3, 'released_audio_purge_paused', lambda: False)
     legal_holds.place_legal_hold(uid, issuer='admin', firestore_client=client)
-    with pytest.raises(legal_holds.LegalHoldActive):
-        parts.sweep(client, now)
+    parts.sweep(client, now)
     assert len(list(bucket.list_blobs())) == 3
+    assert ref.get().to_dict()['review_at'] == now + timedelta(hours=1)
+    ref.update({'review_at': now})
     legal_holds.place_legal_hold(uid, issuer='admin', active=False, firestore_client=client)
     parts.sweep(client, now)
     assert not list(bucket.list_blobs())
@@ -240,3 +241,55 @@ def test_untrusted_clock_never_stages(upload, ahead):
         post(ahead=ahead)
     assert not list(user.collection(parts.COLLECTION).stream())
     assert not list(bucket.list_blobs())
+
+
+def test_poison_row_does_not_stall_expiry(upload, monkeypatch):
+    from datetime import timedelta
+    from config import conversations_v3
+
+    uid, user, bucket, post = upload
+    monkeypatch.setattr(parts, 'coverage', lambda *a: [])
+    handle = post()['job_id']
+    now = datetime.now(timezone.utc)
+    jobs = user.collection(parts.COLLECTION)
+    due = {'review_at': now, 'proof': {str(i): now - timedelta(days=8) for i in range(3)}}
+    jobs.document(handle).update(due)
+    poison = user._client.collection('users').document('0-first').collection(parts.COLLECTION).document(handle)
+    poison.set(dict(jobs.document(handle).get().to_dict(), review_at=now - timedelta(days=1)))
+
+    def coverage(store, owner, part):
+        if owner != uid:
+            raise RuntimeError('unreadable manifest')
+        return []
+
+    monkeypatch.setattr(parts, 'coverage', coverage)
+    monkeypatch.setenv('SYNC_PART_CUSTODY', 'true')
+    monkeypatch.setattr(conversations_v3, 'released_audio_purge_paused', lambda: False)
+    parts.sweep(user._client, now)
+    assert not list(bucket.list_blobs())
+    assert poison.get().to_dict()['review_at'] == now + timedelta(hours=1)
+    assert not poison.get().to_dict().get('expired')
+
+
+def test_status_follows_a_merge_until_its_result_is_deleted(upload):
+    uid, user, bucket, post = upload
+    receipt = post()
+    rows = user.collection('conversations')
+    rows.document('0').set({'deleted': True, 'discarded': True, 'sync_merged_into': '1'})
+    rows.document('1').update({'sync_merged_from': ['0'], 'started_at': rows.document('1').get().get('created_at')})
+    assert parts.status(uid, receipt['job_id']) == receipt
+
+    # A manual merge removes the rest. Its marks name the result.
+    user.collection('conversations').document('m').set(
+        dict(rows.document('1').get().to_dict(), external_data={'merge_metadata': {}}, sync_merged_from=['1', '2'])
+    )
+    marks = user.collection('deleted_conversations')
+    for cid in '12':
+        rows.document(cid).delete()
+        marks.document(cid).set(dict(deleted_at=datetime.now(timezone.utc), kept_by_merge=True, sync_merged_into='m'))
+    assert parts.status(uid, receipt['job_id']) == receipt
+
+    rows.document('m').delete()
+    marks.document('m').set(dict(deleted_at=datetime.now(timezone.utc), has_merged_sources=True))
+    assert parts.status(uid, receipt['job_id']) is None
+    assert len(list(bucket.list_blobs())) == 3  # status only reads

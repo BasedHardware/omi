@@ -7,6 +7,7 @@ GO_RECORD_SEAL: "true"
 GO_RECORDING_SHADOW: "true"
 SYNC_PART_CUSTODY: "false"
 SYNC_PART_TRANSCRIBE: "false"
+SYNC_PART_CUSTODY_SHADOW_SAMPLE_PCT: "0"
 serviceAccount:
   create: false
   name: prod-omi-backend-listen

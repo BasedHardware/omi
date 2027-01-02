@@ -4,6 +4,7 @@ GO_RECORD_SEAL: "false"
 GO_RECORDING_SHADOW: "false"
 SYNC_PART_CUSTODY: "false"
 SYNC_PART_TRANSCRIBE: "false"
+SYNC_PART_CUSTODY_SHADOW_SAMPLE_PCT: "0"
 # Rendering defaults creates no resources. Enabling this release only drains
 # durable admitted work; the lead separately controls backend admission cohorts.
 enabled: false
