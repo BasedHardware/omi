@@ -170,11 +170,16 @@ def test_manifest_aborts_oversize_stream(monkeypatch):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize('kind', ['post', 'line', 'event'])
+@pytest.mark.parametrize('kind', ['post', 'line', 'event', 'gzip_sse'])
 async def test_mcp_aborts_oversize_response(monkeypatch, kind):
-    chunks = [b'x' * 524288, b'x'] if kind != 'event' else [b'data: ' + b'x' * 262144 + b'\n'] * 2
+    if kind == 'gzip_sse':
+        chunks = [gzip.compress(b'data: ' + b'x' * (2 * 1024 * 1024) + b'\n\n'), b'tail']
+        headers = {'content-encoding': 'gzip'}
+    else:
+        chunks = [b'x' * 524288, b'x'] if kind != 'event' else [b'data: ' + b'x' * 262144 + b'\n'] * 2
+        headers = {}
     stream = Chunks(*chunks, expect_abort=True)
-    wire = httpx.MockTransport(lambda request: httpx.Response(200, stream=stream))
+    wire = httpx.MockTransport(lambda request: httpx.Response(200, headers=headers, stream=stream))
     client = httpx.AsyncClient
     monkeypatch.setattr(httpx, 'AsyncClient', lambda **kw: client(transport=wire, **kw))
     monkeypatch.setattr(

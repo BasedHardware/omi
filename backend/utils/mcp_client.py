@@ -29,6 +29,7 @@ from utils.http_client import (
     TOOL_BODY_CAP,
     ResponseTooLarge,
     UnsafeWebhookURLError,
+    iter_decoded_text,
     pinned_request,
     pinned_stream,
 )
@@ -598,7 +599,7 @@ async def _sse_send_and_receive_inner(
     parsed = urlparse(sse_url)
     origin = f"{parsed.scheme}://{parsed.netloc}"
 
-    headers = {"Accept": "text/event-stream"}
+    headers = {"Accept": "text/event-stream", "Accept-Encoding": "gzip, deflate, identity"}
     if access_token:
         headers["Authorization"] = f"Bearer {access_token}"
 
@@ -629,7 +630,7 @@ async def _sse_send_and_receive_inner(
             event_data_lines: list[str] = []
 
             event_bytes = 0
-            async for raw_chunk in stream.aiter_text():
+            async for raw_chunk in iter_decoded_text(stream):
                 for fragment in raw_chunk.splitlines(keepends=True):
                     event_bytes += len(fragment.encode("utf-8"))
                     if event_bytes > TOOL_BODY_CAP:

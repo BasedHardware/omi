@@ -11,6 +11,7 @@ at application shutdown via ``close_all_clients()``.
 """
 
 import asyncio
+import codecs
 import contextlib
 import ipaddress
 import json
@@ -19,7 +20,7 @@ import socket
 import time
 import zlib
 from collections import defaultdict
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
 from typing import Any
 from urllib.parse import urlparse
 
@@ -156,6 +157,57 @@ def read_bounded_sync(response: httpx.Response, limit: int) -> bytes:
             raise ResponseTooLarge(response.status_code)
         body.extend(chunk)
     return bytes(body)
+
+
+async def iter_decoded_text(response: httpx.Response, chunk_limit: int = 16 * 1024) -> AsyncIterator[str]:
+    """Yield UTF-8 text chunks while bounding compressed stream expansion per step."""
+    utf8 = codecs.getincrementaldecoder('utf-8')(errors='replace')
+    if getattr(response, 'is_stream_consumed', False):
+        text = utf8.decode(response.content, final=True)
+        if text:
+            yield text
+        return
+    encoding = _response_encoding(response)
+    if encoding in ('', 'identity', 'gzip', 'x-gzip', 'deflate'):
+        decompressor: Any = None
+        if encoding in ('gzip', 'x-gzip'):
+            decompressor = zlib.decompressobj(16 + zlib.MAX_WBITS)
+        elif encoding == 'deflate':
+            decompressor = zlib.decompressobj(zlib.MAX_WBITS)
+        saw_bytes = False
+        async for raw_chunk in response.aiter_raw():
+            if not raw_chunk:
+                continue
+            if decompressor is None:
+                for start in range(0, len(raw_chunk), chunk_limit):
+                    yield utf8.decode(raw_chunk[start : start + chunk_limit])
+                continue
+            pending = raw_chunk
+            while pending:
+                try:
+                    decoded = decompressor.decompress(pending, chunk_limit)
+                except zlib.error:
+                    if encoding == 'deflate' and not saw_bytes:
+                        decompressor = zlib.decompressobj(-zlib.MAX_WBITS)
+                        decoded = decompressor.decompress(pending, chunk_limit)
+                    else:
+                        raise
+                saw_bytes = True
+                if decoded:
+                    yield utf8.decode(decoded)
+                pending = decompressor.unconsumed_tail
+        if decompressor is not None:
+            while True:
+                tail = decompressor.flush(chunk_limit)
+                if not tail:
+                    break
+                yield utf8.decode(tail)
+        final = utf8.decode(b'', final=True)
+        if final:
+            yield final
+        return
+    async for text in response.aiter_text():
+        yield text
 
 
 def json_bounded(raw: bytes) -> Any:
