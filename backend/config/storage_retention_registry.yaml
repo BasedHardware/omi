@@ -26,6 +26,7 @@ firestore_collections:
   messages: {"retention_class": "user_data", "notes": "User chat messages"}
   chat_sessions: {"retention_class": "user_data", "notes": "User chat sessions"}
   action_items: {"retention_class": "user_data", "notes": "User action items"}
+  action_item_deletions: {"retention_class": "user_data", "notes": "Fallback deletion receipts for user action items when conversation receipt exceeds Firestore doc size limit"}
   memories: {"retention_class": "user_data", "notes": "Legacy user memories"}
   memory_items: {"retention_class": "user_data", "notes": "Canonical user memory items"}
   folders: {"retention_class": "user_data", "notes": "User conversation folders"}

@@ -897,6 +897,8 @@ def get_action_items(
         total_docs += docs
         lower = _coerce_item_datetime(due_start_date, None)
         upper = _coerce_item_datetime(due_end_date, None)
+        created_lower = _coerce_item_datetime(start_date, None)
+        created_upper = _coerce_item_datetime(end_date, None)
         seen_ids = {row.get('id') for row in action_items if row.get('id') is not None}
         for row in rows:
             row_id = row.get('id')
@@ -905,6 +907,14 @@ def get_action_items(
             bounds = task_day_bounds(row.get('due'))
             if not bounds or (completed is None and not fill_with_completed and row.get('completed')):
                 continue
+            if created_lower is not None or created_upper is not None:
+                created_at = _coerce_item_datetime(row.get('created_at'), None)
+                if created_at is None:
+                    continue
+                if created_lower is not None and created_at < created_lower:
+                    continue
+                if created_upper is not None and created_at > created_upper:
+                    continue
             if (lower is None or bounds[1] > lower) and (upper is None or bounds[0] <= upper):
                 action_items.append(row)
                 if row_id is not None:
