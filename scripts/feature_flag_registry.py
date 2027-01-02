@@ -473,6 +473,15 @@ def _iso_date(value: object) -> date | None:
         return None
 
 
+def _extended(entry: dict[str, Any], key: str, due: date | None, as_of: date) -> date | None:
+    """Apply the row's one extension to a deadline, but only when that extension is valid."""
+    invalid: list[str] = []
+    _validate_extension(entry, key, invalid, as_of)
+    if due is None or invalid or "extension" not in entry:
+        return due
+    return max(due, date.fromisoformat(entry["extension"]["until"]))
+
+
 def _intent_errors(entry: dict[str, Any], key: str, as_of: date, touched: bool) -> list[str]:
     """Typed human intent: who asked for this default-off path, where, and until when."""
     errors: list[str] = []
@@ -503,10 +512,13 @@ def _intent_errors(entry: dict[str, Any], key: str, as_of: date, touched: bool) 
     if intent in INTENTS and not ref_ok and not cohort_ok and "approval_ref" not in entry:
         need = "approval_ref or a cohort targeting rule" if intent in COHORT_INTENTS else "approval_ref"
         errors.append(f"{key}: intent {intent} requires {need} as verifiable human approval")
-    dates = {field: entry[field] for field in ("review_by", "expires_at") if field in entry}
-    if "expires_at" in dates and _iso_date(dates["expires_at"]) is None:
+    expires_at = _iso_date(entry.get("expires_at"))
+    if "expires_at" in entry and expires_at is None:
         errors.append(f"{key}: expires_at must be an ISO date")
-    parsed = [d for d in map(_iso_date, dates.values()) if d is not None]
+    # check_diff_rules forbids moving review_by later, so the extension is its only way forward.
+    # expires_at is a hard end that no extension moves.
+    review_by = _extended(entry, key, _iso_date(entry.get("review_by")), as_of)
+    parsed = [d for d in (review_by, expires_at) if d is not None]
     if not parsed:
         errors.append(f"{key}: intent requires review_by or expires_at")
     elif touched and min(parsed) < as_of:
@@ -530,6 +542,7 @@ def _activation_errors(entry: dict[str, Any], key: str, as_of: date, touched: bo
             f"{key}: fail: closed rollout outside {ADMISSION_BASELINE_PATH} lacks {', '.join(missing)}; "
             f"a prose ramp is not an activation. Use {DEFAULT_OFF_HELP}"
         ]
+    done_by = _extended(entry, key, done_by, as_of)
     if touched and done_by is not None and done_by < as_of:
         return [f"{key}: ramp.done_by {done_by} is in the past; ramp or retire"]
     return []
