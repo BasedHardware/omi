@@ -11140,7 +11140,7 @@ class AppLocalizationsJa extends AppLocalizations {
   String get usageNow => '現在';
 
   @override
-  String get usageChatThisMonth => '今月のチャット';
+  String get usageChatThisMonth => '今月のチャット使用量';
 
   @override
   String get appearance => '外観';
@@ -11174,7 +11174,7 @@ class AppLocalizationsJa extends AppLocalizations {
       '以下の診断 JSON を確認してください。デバイス識別子、接続履歴、バッテリーの測定値、ファームウェア診断、BLE イベントが含まれます。音声や文字起こしは含まれません。';
 
   @override
-  String get deviceDiagnosticsTicket => 'サポートチケットコード';
+  String get deviceDiagnosticsTicket => 'サポート受付番号';
 
   @override
   String get deviceDiagnosticsUploadFailed => '診断情報をサポートに送信できませんでした。もう一度お試しください。';
@@ -12948,7 +12948,7 @@ class AppLocalizationsJa extends AppLocalizations {
   String get paywallTryAgain => 'もう一度試す';
 
   @override
-  String get paywallManageBilling => '請求を管理';
+  String get paywallManageBilling => 'お支払いを管理';
 
   @override
   String get paywallLoadError => 'プランを読み込めませんでした。接続を確認して、もう一度お試しください。';
@@ -18132,7 +18132,7 @@ class AppLocalizationsJa extends AppLocalizations {
   }
 
   @override
-  String get chooseAList => 'Choose a list';
+  String get chooseAList => 'リストを選択';
 
   @override
   String otaUnconfirmed(Object deviceName) {
