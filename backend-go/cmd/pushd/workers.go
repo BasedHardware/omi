@@ -8,17 +8,11 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/pushd"
 )
 
-// Consumer cadences from backend/routers/pusher.py.
-const (
-	transcriptFlushInterval = time.Second
-	audioWakeInterval       = time.Second
-)
-
 // transcripts waits a second after each batch, then drains in order. Each item goes to
 // every transcript sink concurrently; one sink's failure never blocks the others. After the
 // socket closes it keeps going until the queue is empty.
 func (c *connection) transcripts(ctx context.Context, stop <-chan struct{}) {
-	tick := time.NewTimer(transcriptFlushInterval)
+	tick := time.NewTimer(c.srv.consumerInterval())
 	defer tick.Stop()
 	for {
 		stopped := wait(ctx, stop, tick.C, nil)
@@ -28,7 +22,7 @@ func (c *connection) transcripts(ctx context.Context, stop <-chan struct{}) {
 		if stopped || ctx.Err() != nil {
 			return
 		}
-		tick.Reset(transcriptFlushInterval)
+		tick.Reset(c.srv.consumerInterval())
 	}
 }
 
@@ -50,7 +44,7 @@ func (c *connection) dispatchTranscript(ctx context.Context, item pushd.Transcri
 // audio wakes as soon as an optional audio batch is queued and dispatches each in order,
 // releasing its bytes from the connection budget whatever the outcome.
 func (c *connection) audio(ctx context.Context, stop <-chan struct{}) {
-	tick := time.NewTicker(audioWakeInterval)
+	tick := time.NewTicker(c.srv.consumerInterval())
 	defer tick.Stop()
 	s := c.srv
 	for {

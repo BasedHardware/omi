@@ -38,6 +38,17 @@ func NewHub(redis *redisx.Client, stage string, c clock.Clock) *Hub {
 	return &Hub{redis: redis, prefix: Waiter{Stage: stage}.key("sync_receipt_ready:"), clock: c, waits: map[string]map[*hubWait]struct{}{}}
 }
 
+// Waiting reports the number of active waits across all owners.
+func (h *Hub) Waiting() int {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	total := 0
+	for _, waits := range h.waits {
+		total += len(waits)
+	}
+	return total
+}
+
 // Subscribed reports whether the hub holds its subscription now.
 func (h *Hub) Subscribed() bool {
 	h.mu.Lock()
