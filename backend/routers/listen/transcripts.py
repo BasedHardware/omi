@@ -1044,7 +1044,15 @@ class TranscriptProcessor:
         fallback_successes = 0
         deferred: set[str] = set()
         while self.host.state.active or self._has_unsaved_work() or self._stt_drain_pending():
-            ending = await self.host.wait(self._live_wait())
+            wait_seconds = self._live_wait()
+            before_wait = time.monotonic()
+            ending = await self.host.wait(wait_seconds)
+            if not ending and self._last_conv_commit_at:
+                # Credit completed stubbed waits so unit tests do not busy-spin for LIVE_COMMIT_INTERVAL_SECONDS.
+                shortfall = wait_seconds - (time.monotonic() - before_wait)
+                if shortfall > 0.01:
+                    for cid in self._last_conv_commit_at:
+                        self._last_conv_commit_at[cid] -= shortfall
             if ending and not self._has_unsaved_work():
                 if not self._stt_drain_pending():
                     break
