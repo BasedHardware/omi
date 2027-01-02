@@ -95,7 +95,8 @@ func (s stores) reset(ctx context.Context, docs apiddiff.Documents, keys map[str
 	return s.write(ctx, docs)
 }
 
-func (s stores) snapshot(ctx context.Context, keys []string) (apiddiff.Snapshot, error) {
+// snapshot reads every document, and the named Redis keys or with allRedis every key too.
+func (s stores) snapshot(ctx context.Context, keys []string, allRedis bool) (apiddiff.Snapshot, error) {
 	out := apiddiff.Snapshot{Firestore: map[string]any{}, Redis: map[string]any{}}
 	var rows []struct {
 		Document *struct {
@@ -113,6 +114,16 @@ func (s stores) snapshot(ctx context.Context, keys []string) (apiddiff.Snapshot,
 		}
 		if _, path, _ := strings.Cut(row.Document.Name, "/documents/"); !apiddiff.MatchesAny(s.ignored, path) {
 			out.Firestore[path] = map[string]any{"fields": row.Document.Fields}
+		}
+	}
+	if allRedis {
+		stored, err := s.redis.Do(ctx, "KEYS", "*")
+		if err != nil {
+			return out, err
+		}
+		keys = slices.Clone(keys)
+		for _, item := range stored.Items {
+			keys = append(keys, item.Str)
 		}
 	}
 	for _, key := range keys {

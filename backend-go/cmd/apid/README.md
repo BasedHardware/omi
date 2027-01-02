@@ -86,6 +86,9 @@ unit table below against the same rows. After adding or changing a route, run
 added on another branch then touches other lines. Totals are not written down: count them
 from the file.
 
+`--dump-routes --stubs` adds `stubs` to each row: the providers that do nothing behind that route
+(`stubs.go`). The [oracle gate](../../internal/apiddiff/README.md#oracle-gate) refuses such a route.
+
 `auth_activity` is Go's admission policy for the route, not a statement about Python.
 `python_activity` is what Python does: `records` where its auth dependency
 (`get_current_user_uid` or `get_current_user_uid_no_byok_validation`) writes `users/{uid}`

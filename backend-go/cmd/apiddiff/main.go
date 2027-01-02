@@ -75,7 +75,7 @@ func run(ctx context.Context, args []string, in io.Reader, out, stderr io.Writer
 		}
 		return 2
 	}
-	if report.Failed != 0 || c.requireCoverage && report.Uncovered > 0 {
+	if report.Failed != 0 || report.Refused || c.requireCoverage && report.Uncovered > 0 {
 		return 1
 	}
 	return 0
@@ -224,7 +224,35 @@ func writeReport(out io.Writer, file string, r apiddiff.Report) error {
 			return err
 		}
 	}
-	return w.Flush()
+	if err := w.Flush(); err != nil {
+		return err
+	}
+	return writeVerdicts(out, r)
+}
+
+// writeVerdicts prints the oracle gate's verdict on each route that has cases.
+func writeVerdicts(out io.Writer, r apiddiff.Report) error {
+	for _, s := range r.Routes {
+		if s.Oracle == nil || s.Cases == 0 {
+			continue
+		}
+		verdict := "oracle_green"
+		if !s.Oracle.Green {
+			verdict = "oracle_green REFUSED"
+		}
+		if s.Oracle.Exemption != "" {
+			verdict += " (exempted: " + s.Oracle.Exemption + ")"
+		}
+		if _, err := fmt.Fprintf(out, "%s %s: %s\n", s.Method, s.Path, verdict); err != nil {
+			return err
+		}
+		for _, reason := range s.Oracle.Refusals {
+			if _, err := fmt.Fprintf(out, "  - %s\n", reason); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 func coverage(routes []apiddiff.Route, cases []requestCase) apiddiff.Report {
