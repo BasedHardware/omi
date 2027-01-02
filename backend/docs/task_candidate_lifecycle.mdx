@@ -102,7 +102,10 @@ development secret `OMI_TASK_INTELLIGENCE_SMOKE_UID`; provisioning or changing t
 not part of a code merge.
 
 Task acceptance uses a Firestore transaction and a deterministic task ID, so concurrent retries create or mutate
-one task and return the same receipt. Reusing an idempotency key with a different proposal is a conflict.
+one task and return the same receipt. Reusing an idempotency key with a different proposal is refused:
+`POST /v1/candidates` returns `422`, because the same request can never succeed and released Mac apps retry a `409`
+without end. A stale account generation still returns `409`, and so do conflicts on `/accept`, `/reject`, `/expire`
+and `/from-conversation`.
 `POST /v1/candidates/{candidate_id}/accept` returns `409` for a pending task or workstream
 Candidate at or past `expires_at` (or `created_at + SUGGESTION_TTL` for legacy rows without it).
 Both resolvers check the stored Candidate inside each transaction attempt, using the shared
