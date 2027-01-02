@@ -194,6 +194,30 @@ func TestSessionAndQuota(t *testing.T) {
 		t.Fatal(a.stub.mint)
 	}
 	a.check(t, session, `{"provider":"other"}`, 400, "bad_provider")
+	a.p.OpenAIVoiceMinimum = map[string]string{"macos": "0.12.500"}
+	for _, tc := range []struct {
+		platform, version, body string
+		status                  int
+	}{
+		{"macos", "0.12.499", body, 503},
+		{"macos", "0.12.499+12499", body, 503},
+		{"macos", "", body, 503},
+		{"macos", "unknown", body, 503},
+		{"macos", "0.12.500", body, 200},
+		{"macos", "v0.13.0+13000-macos", body, 200},
+		{"macos", "0.12.499", `{"provider":"gemini"}`, 200},
+		{"macos", "", `{"provider":"openai","server_model":true}`, 200},
+		{"windows", "0.0.1", body, 200},
+		{"", "", body, 200},
+	} {
+		a.headers = map[string]string{"X-App-Platform": tc.platform, "X-App-Version": tc.version}
+		want := `"token":"ephemeral"`
+		if tc.status == 503 {
+			want = "provider_not_configured"
+		}
+		a.check(t, session, tc.body, tc.status, want)
+	}
+	a.headers = nil
 	a.p.Gemini = false
 	a.check(t, session, `{"provider":"gemini"}`, 503, "provider_not_configured")
 	a.stub.secret = cx.Secret{Status: 429, Code: "quota", Message: "slow"}

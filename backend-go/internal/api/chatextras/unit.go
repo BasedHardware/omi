@@ -30,6 +30,9 @@ type Ports struct {
 	Limits         map[string]int64
 	Shadow         bool
 	OpenAI, Gemini bool
+	// OpenAIVoiceMinimum maps "macos" and "windows" to the oldest app version still given
+	// OpenAI voice. A platform without an entry refuses no one.
+	OpenAIVoiceMinimum map[string]string
 }
 
 // Store owns counters and fenced writes.
@@ -65,6 +68,7 @@ func Unit(p Ports) apix.Unit {
 			rate = apix.RateLimit{
 				Name: "realtime:session", Subject: apix.SubjectUID, Max: 360, Window: time.Hour, Outage: apix.OutageRefuse,
 			}
+			headers = []string{"X-App-Platform", "X-App-Version"}
 		case "/v2/files/video":
 			headers = []string{"Content-Type"}
 		case "/v1/screen-task/gate", "/v1/screen-task/admission":

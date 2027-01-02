@@ -72,7 +72,9 @@ rate-limited handlers spend Redis counters, to preserve the order below.
   classification and audit sampling. Stopped admission disables the lease.
 * Mint names the model in its response. OpenAI requests with server_model=true
   get the current model; the rest get gpt-realtime-2, which released apps dial
-  by name. Gemini uses models/gemini-3.1-flash-live-preview. Gemini has
+  by name. Of those, a Mac or Windows app below OpenAIVoiceMinimum (Python:
+  OPENAI_VOICE_MIN_MACOS_VERSION, OPENAI_VOICE_MIN_WINDOWS_VERSION) gets the
+  provider_not_configured 503 and switches to Gemini voice. Gemini uses models/gemini-3.1-flash-live-preview. Gemini has
   one use, a two-minute start window and a thirty-minute lifetime. OpenAI expiry
   is compact JSON rendered as a string. Only SHA-256(token) identifies the
   session document (routers/desktop_realtime.py:56–102,126–145).

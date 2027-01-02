@@ -5,6 +5,9 @@ import (
 	"context"
 	"encoding/json"
 	"math"
+	"regexp"
+	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -85,6 +88,48 @@ func authenticationFailure(s string) bool {
 	return false
 }
 
+var appVersion = regexp.MustCompile(`^v?(\d{1,9})\.(\d{1,9})\.(\d{1,9})(?:\+(\d{1,9}))?(?:[-+].*)?$`)
+
+// parseAppVersion is Python's parse_app_version: major, minor, patch and build (0 when
+// absent), or nil for anything that is not clearly a version.
+func parseAppVersion(text string) []int {
+	m := appVersion.FindStringSubmatch(strings.TrimSpace(text))
+	if m == nil {
+		return nil
+	}
+	out := make([]int, 0, 4)
+	for _, part := range m[1:] {
+		n, err := strconv.Atoi(part)
+		if err != nil {
+			n = 0 // only an absent build fails to parse
+		}
+		out = append(out, n)
+	}
+	return out
+}
+
+// tooOldForOpenAI reports an app below the minimum for OpenAI voice. One that sends no
+// readable version is; a minimum that is unset or unreadable refuses no one.
+func (p Ports) tooOldForOpenAI(in apix.Input) bool {
+	minimum := parseAppVersion(p.OpenAIVoiceMinimum[strings.ToLower(strings.TrimSpace(in.Header("X-App-Platform")))])
+	return minimum != nil && slices.Compare(parseAppVersion(in.Header("X-App-Version")), minimum) < 0
+}
+
+// openAIModel is the model to mint for this app, or "" to refuse it OpenAI voice. Installed
+// apps answer that refusal by switching to Gemini voice. Apps that take the model from the
+// response are all newer than the ones the minimum is for.
+func (p Ports) openAIModel(in apix.Input, serverModel bool) string {
+	switch {
+	case !p.OpenAI:
+		return ""
+	case serverModel:
+		return openAIRealtimeModel
+	case p.tooOldForOpenAI(in):
+		return ""
+	}
+	return openAIBuiltInModel
+}
+
 func (p Ports) session(ctx context.Context, c apix.Call, in apix.Input) (apix.Output, error) {
 	var req struct {
 		Provider *string `json:"provider"`
@@ -102,12 +147,9 @@ func (p Ports) session(ctx context.Context, c apix.Call, in apix.Input) (apix.Ou
 	missing := "openai mint: no client secret in response"
 	switch r.Provider {
 	case "openai":
-		if !p.OpenAI {
+		r.Model = p.openAIModel(in, req.ServerModel)
+		if r.Model == "" {
 			return response(problem(503, "provider_not_configured", "OpenAI realtime is not configured", "OpenAI", true))
-		}
-		r.Model = openAIBuiltInModel
-		if req.ServerModel {
-			r.Model = openAIRealtimeModel
 		}
 	case "gemini":
 		if !p.Gemini {
