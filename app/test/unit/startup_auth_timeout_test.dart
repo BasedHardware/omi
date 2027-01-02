@@ -1,10 +1,35 @@
 import 'dart:async';
 
+import 'package:fake_async/fake_async.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:omi/startup_auth.dart';
 
 void main() {
   group('resolveStartupAuth', () {
+    test('a successful refresh cancels its launch deadline timer', () {
+      fakeAsync((clock) {
+        bool? authenticated;
+        resolveStartupAuth(() => Future<String>.value('token')).then((value) => authenticated = value);
+        clock.flushMicrotasks();
+        expect(authenticated, isTrue);
+        expect(clock.nonPeriodicTimerCount, 0, reason: 'completed launch must not retain a ten-second wakeup');
+      });
+    });
+
+    test('timeout of a concrete Future<String> fails closed and consumes late errors', () {
+      fakeAsync((clock) {
+        final token = Completer<String>();
+        bool? authenticated;
+        resolveStartupAuth(() => token.future).then((value) => authenticated = value);
+        clock.elapse(startupAuthTimeout);
+        expect(authenticated, isFalse);
+        token.completeError(StateError('late fixture failure'));
+        clock.flushMicrotasks();
+        expect(authenticated, isFalse);
+        expect(clock.nonPeriodicTimerCount, 0);
+      });
+    });
+
     test('a refresh that never returns does not block startup', () async {
       // The regression this guards. On iPhone 17 Pro / iOS 27.0 against a
       // Firebase Auth emulator on a non-loopback host, FirebaseAuth's forced

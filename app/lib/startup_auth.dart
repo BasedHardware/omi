@@ -31,13 +31,9 @@ Duration startupTimeLeft(Stopwatch waiting) {
 /// Not test-only: called from [main] to gate the first frame, and directly by
 /// startup_auth_timeout_test.dart.
 Future<bool> resolveStartupAuth(Future<String?> Function() getIdToken, {Duration timeout = startupAuthTimeout}) async {
-  // A race rather than Future.timeout(onTimeout:). `onTimeout` must return the
-  // *concrete* future's type, so if the supplied callback happens to produce a
-  // Future<String> rather than Future<String?>, `() => null` throws a TypeError
-  // at runtime — turning a hang-guard into a new startup crash. Racing sidesteps
-  // the variance entirely.
-  return await Future.any<bool>([
-    getIdToken().then((token) => token != null),
-    Future<bool>.delayed(timeout, () => false),
-  ]);
+  // Map to a concrete Future<bool> before applying the deadline: a callback
+  // returning Future<String> must not receive a null timeout result. Unlike a
+  // Future.any race with Future.delayed, timeout cancels its timer on success.
+  // Token validation, the ten-second bound and fail-closed result are unchanged.
+  return getIdToken().then<bool>((token) => token != null).timeout(timeout, onTimeout: () => false);
 }
