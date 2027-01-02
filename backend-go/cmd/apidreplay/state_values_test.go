@@ -64,8 +64,9 @@ func sameRedisEntry(t *testing.T, a, b any) bool {
 	return sameRedisEntryAfter(t, a, b, 0)
 }
 
-// A key written early in the request can age until the Redis snapshot.
-// Elapsed time cannot explain a TTL higher than the recording.
+// SCA-12118 (Release, 2027-01-02) allows a lower TTL to differ by ttlSlack
+// plus the request-to-snapshot time. A key can age that long, though a slow
+// replay can also mask a shorter initial TTL. Higher TTLs get only ttlSlack.
 func sameRedisEntryAfter(t *testing.T, a, b any, elapsed time.Duration) bool {
 	t.Helper()
 	ga, gok := a.(map[string]any)
@@ -95,12 +96,17 @@ func TestRedisEntryTTL(t *testing.T) {
 		elapsed time.Duration
 		match   bool
 	}{
+		{598, 0, true},
 		{597, 0, false},
+		// A three-second shortfall needs one full second beyond the two-second slack.
+		{597, 999 * time.Millisecond, false},
+		{597, time.Second, true},
 		{597, slow, true},
-		{603, 0, false},
-		{603, slow, false},
+		{596, slow, true},
 		{595, slow, false},
 		{602, slow, true},
+		{603, 0, false},
+		{603, slow, false},
 	} {
 		if got := sameRedisEntryAfter(t, entry(tc.ttl), entry(600), tc.elapsed); got != tc.match {
 			t.Errorf("TTL %v vs 600 after %v: got %t, want %t", tc.ttl, tc.elapsed, got, tc.match)
