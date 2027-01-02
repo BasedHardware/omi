@@ -133,6 +133,7 @@ PINNED: dict[str, dict[str, str]] = {
         # notes-19 adds the one-shot output-language script mismatch retry (CONVERSATION_NOTES_LANGUAGE_RETRY_ENABLED).
         'notes-19': '4d5ee19f10145b7e743725ac10d6897a7045556f2d71c343648a659be60a0abd',
         'notes-20': '011927d0049c54b7e739ad5165e3be2c99f50dd0ce24c4eea3703929fa75602e',
+        'notes-21': '33b25788dfab649d7c38066a6c7730a031f25ab2e08b6cde78e756071175856f',
     },
     # SCA-6066 changes model dispatch authorization. Admitted calls use the
     # same prompt inputs and output schema, so existing L1 checkpoints remain reusable.
