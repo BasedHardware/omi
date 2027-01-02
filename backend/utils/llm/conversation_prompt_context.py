@@ -345,15 +345,18 @@ def build_conversation_prompt_prefix(
     # the surrounding evidence before selecting turns, without parsing user text.
     context = '\n\n'.join(context_parts)
     turns = getattr(speaker_map, 'compact_turns', None)
-    if len(context) > LLM_TEXT_LIMIT and turns and transcript == render_turns(turns):
+    turns_match_transcript = bool(turns) and transcript == render_turns(turns)
+    context_selected_turns = None
+    if len(context) > LLM_TEXT_LIMIT and turns_match_transcript:
         metadata = bound_llm_text(context_parts[0], LLM_TEXT_LIMIT // 4)
         photos_block = bound_llm_text('\n\n'.join(context_parts[2:]), LLM_TEXT_LIMIT // 4)
         before = metadata + '\n\nFULL TRANSCRIPT\n'
         after = '\n\n' + photos_block if photos_block else ''
-        selected = bounded_turns(turns, LLM_TEXT_LIMIT - len(before) - len(after))
-        context = before + render_turns(selected) + after
+        context_selected_turns = bounded_turns(turns, LLM_TEXT_LIMIT - len(before) - len(after))
+        context = before + render_turns(context_selected_turns) + after
 
     shaped_context = None
+    shaped_selected_turns = None
     if uid is not None and route_for_uid(uid) != 'old':
         # Build from the original map, never the roster/calendar-bound copy above.
         # Calendar invitees are expected; screen listings are observed UI data.
@@ -391,10 +394,33 @@ def build_conversation_prompt_prefix(
                     source_context['notes'] = bound_llm_text(source_context['notes'])
                 source_context['participants'] = [participant.model_dump(mode='json') for participant in participants]
                 evidence[key] = source_context
-        shaped_context = json.dumps(evidence, ensure_ascii=False) + f'\nFULL TRANSCRIPT\n{transcript.strip()}'
+        shaped_transcript = transcript.strip()
+        shaped_header = json.dumps(evidence, ensure_ascii=False) + '\nFULL TRANSCRIPT\n'
+        shaped_context = shaped_header + shaped_transcript
+        if len(shaped_context) > LLM_TEXT_LIMIT:
+            if evidence.get('photo_descriptions'):
+                evidence['photo_descriptions'] = bound_llm_text(evidence['photo_descriptions'], LLM_TEXT_LIMIT // 4)
+            for key in ('expected_calendar', 'observed_screen_listing'):
+                source_context = evidence.get(key)
+                if isinstance(source_context, dict) and source_context.get('notes'):
+                    source_context['notes'] = bound_llm_text(source_context['notes'], LLM_TEXT_LIMIT // 8)
+            shaped_header = json.dumps(evidence, ensure_ascii=False) + '\nFULL TRANSCRIPT\n'
+            transcript_budget = LLM_TEXT_LIMIT - len(shaped_header)
+            if turns_match_transcript and transcript_budget > 0:
+                shaped_selected_turns = bounded_turns(turns, transcript_budget)
+                shaped_transcript = render_turns(shaped_selected_turns)
+                shaped_context = shaped_header + shaped_transcript
+            elif transcript_budget > 0:
+                shaped_context = shaped_header + bound_llm_text(shaped_transcript, transcript_budget)
+            else:
+                shaped_context = bound_llm_text(shaped_header + shaped_transcript, LLM_TEXT_LIMIT)
 
     source_ids = frozenset(segment_id for segment_id in (transcript_segment_ids or ()) if segment_id)
     rendered_ids = getattr(speaker_map, 'source_segment_ids', None)
+    if shaped_selected_turns is not None:
+        rendered_ids = frozenset(turn.source_id for turn in shaped_selected_turns)
+    elif context_selected_turns is not None:
+        rendered_ids = frozenset(turn.source_id for turn in context_selected_turns)
     if rendered_ids is not None:
         source_ids = source_ids & rendered_ids
     # Rich meeting notes name people through their roster rules instead.

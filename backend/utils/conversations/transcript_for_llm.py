@@ -395,16 +395,21 @@ def conversation_transcript_and_speaker_map(
         segment_id = getattr(segment, 'id', None)
         if not segment_id:
             continue
-        segment_id = str(segment_id)
+        raw_segment_id = str(segment_id)
+        segment_id = raw_segment_id
         marker = f'{WAKE_WORD_MARKER} ' if segment_id in wake_word_segment_ids else ''
         segment_text = segment.text.strip()
         if mark_wake_words:
             segment_id = escape_spoken_wake_word_marker(segment_id)
             segment_text = escape_spoken_wake_word_marker(segment_text)
-        turns.append(CompactTurn(segment_id, display.for_segment(segment).key, marker + segment_text))
+        turns.append(
+            CompactTurn(
+                segment_id, display.for_segment(segment).key, marker + segment_text, raw_segment_id=raw_segment_id
+            )
+        )
     selected = bounded_turns(turns)
     if len(selected) != len(turns):
-        speaker_map.source_segment_ids = frozenset(turn.segment_id for turn in selected)
+        speaker_map.source_segment_ids = frozenset(turn.source_id for turn in selected)
     speaker_map.compact_turns = selected
     return render_turns(selected), speaker_map
 

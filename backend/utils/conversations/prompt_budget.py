@@ -26,6 +26,11 @@ class CompactTurn(NamedTuple):
     display_key: str
     body: str
     restart: bool = False
+    raw_segment_id: str | None = None
+
+    @property
+    def source_id(self) -> str:
+        return self.raw_segment_id if self.raw_segment_id is not None else self.segment_id
 
     def line(self, previous: str | None = None) -> str:
         key = '' if not self.restart and self.display_key == previous else f' {self.display_key}'
