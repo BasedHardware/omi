@@ -142,9 +142,7 @@ func encodeList(list appList) apix.Output {
 	out := make([]baseWire, 0, len(list.views))
 	for _, v := range list.views {
 		wire := base(v)
-		if list.hideLinks && wire.PaymentLink != nil && *wire.PaymentLink != "" {
-			wire.PaymentLink = nil
-		}
+		wire.PaymentLink = rules.PaymentLink(wire.PaymentLink, list.hideLinks, list.viewer)
 		out = append(out, wire)
 	}
 	return apix.Output{Body: out}

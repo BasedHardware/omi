@@ -1218,6 +1218,10 @@ def test_creator_app_subscription_event_leaves_consumer_row_untouched(lane, monk
     monkeypatch.setattr(
         payment.users_db, 'get_user_by_stripe_customer_id', lambda *_: pytest.fail('no customer lookup expected')
     )
+    revoked = []
+    monkeypatch.setattr(payment.apps_db, 'get_paid_app_subscription_ids', lambda *_: [])
+    monkeypatch.setattr(payment.stripe_utils, 'find_app_subscription_ids', lambda *_: [])
+    monkeypatch.setattr(payment, 'delete_user_paid_app', lambda app_id, uid, **_: revoked.append((app_id, uid)))
     lane.current = _live_paid()
     before = lane.current.model_dump_json()
     lane.event = event(kind, status)
@@ -1225,9 +1229,13 @@ def test_creator_app_subscription_event_leaves_consumer_row_untouched(lane, monk
     if not with_uid:
         del lane.event['data']['object']['metadata']['uid']
     lane.event['data']['object']['latest_invoice'] = 'in-creator'
+    expected_uid = lane.event['data']['object']['metadata'].get('uid')
     assert run(lane) == {'status': 'success'}
     assert lane.current.model_dump_json() == before
     assert lane.calls == []
+    assert revoked == (
+        [('creator-fixture', expected_uid)] if expected_uid and kind == 'customer.subscription.deleted' else []
+    )
 
 
 def test_creator_app_isolation_off_restores_consumer_write(lane, monkeypatch):

@@ -106,7 +106,7 @@ def _loaded_notifications(*, real_backoff=False) -> Iterator[Tuple[ModuleType, M
         'utils.notifications': _module(
             'utils.notifications',
             send_bulk_notification=no_async_work,
-            send_notification_result=lambda *_a, **_k: 1,
+            send_notification_detailed=lambda *_a, **_k: (["tok1"], [], []),
         ),
         'utils.webhooks': _module('utils.webhooks', day_summary_webhook=no_async_work),
         # The first-week silence pass reads its experiment rule there; the real module loads the Firestore SDK.

@@ -19,7 +19,7 @@ from functools import partial
 import httpx
 import jwt
 from typing import Annotated, Any, List, Literal, Mapping, Optional
-from urllib.parse import urlparse
+from urllib.parse import parse_qs, urlencode, urlparse
 from redis.exceptions import RedisError
 from pydantic import BaseModel as PydanticBaseModel, ConfigDict, Field, TypeAdapter, ValidationError
 from ulid import ULID
@@ -161,6 +161,7 @@ from utils.apps import (
     add_app_access_for_tester,
     remove_app_access_for_tester,
     upsert_app_payment_link,
+    retire_app_payment_link,
     get_is_user_paid_app,
     is_permit_payment_plan_get,
     generate_persona_prompt,
@@ -735,11 +736,23 @@ def _get_categories():
 
 
 def _project_payment_links(items: list[dict], http_request: Optional[Request], uid: Optional[str]) -> list[dict]:
-    """A Google Play build gets no Stripe payment link for any app; every other client gets today's bytes."""
-    if http_request and play_billing_config.hide_payment_links(http_request.headers, uid):
-        for item in items:
-            if item.get('payment_link'):
+    """Hide links for Play and attribute other signed-in purchases to their viewer."""
+    hidden = http_request and play_billing_config.hide_payment_links(http_request.headers, uid)
+    for item in items:
+        link = item.get('payment_link')
+        if not link:
+            continue
+        if hidden:
+            item['payment_link'] = None
+        elif uid:
+            try:
+                parsed = urlparse(link)
+            except ValueError:
                 item['payment_link'] = None
+                continue
+            if 'client_reference_id' not in parse_qs(parsed.query, keep_blank_values=True):
+                reference = urlencode({'client_reference_id': f'uid_{uid}'})
+                item['payment_link'] = parsed._replace(query='&'.join(filter(None, (parsed.query, reference)))).geturl()
     return items
 
 
@@ -1093,7 +1106,7 @@ def get_approved_apps(
     apps = get_approved_available_apps(include_reviews=include_reviews)
     # Always exclude persona type apps
     filtered_apps = [app for app in apps if not app.is_a_persona()]
-    return _project_payment_links([app_list_item(app, viewer_uid) for app in filtered_apps], http_request, None)
+    return _project_payment_links([app_list_item(app, viewer_uid) for app in filtered_apps], http_request, viewer_uid)
 
 
 @router.get('/v1/apps/popular', tags=['v1'], response_model=List[AppBaseModel])
@@ -1533,6 +1546,15 @@ def update_app(
 
     _prepare_catalog_tool_review(app, update_dict)
     _unlist_private_popular(app, update_dict)
+    upsert_app_payment_link(
+        app_id,
+        update_dict.get('is_paid', app.get('is_paid', False)),
+        update_dict.get('price', app.get('price')),
+        update_dict.get('payment_plan', app.get('payment_plan')),
+        uid,
+        previous_price=app.get('price') if app.get('is_paid') else None,
+        pending_patch=update_dict,
+    )
     if is_persona(app):
         saved = _save_owner_edit(app_id, uid, update_dict, requested=requested_sources, asked_at=asked_at)
         if saved is None:
@@ -1545,14 +1567,8 @@ def update_app(
     if new_logo and is_persona(app):
         _delete_replaced_logo(app.get('image'), new_logo)
     try:
-        upsert_app_payment_link(
-            app_id,
-            data.get('is_paid', False),
-            data.get('price'),
-            data.get('payment_plan'),
-            uid,
-            previous_price=app.get("price", 0),
-        )
+        if 'payment_link_id' in update_dict:
+            retire_app_payment_link(app.get('payment_link_id'))
     finally:
         _invalidate_catalog_update(app, update_dict)
 

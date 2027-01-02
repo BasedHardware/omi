@@ -3,6 +3,7 @@ from utils.generated_compute import generated_compute_allowed, require_generated
 # async-blockers: no-import-scope
 # async-blockers: no-changed-range-scope  # pre-existing patterns surfaced by type-annotation import changes
 import asyncio
+import hashlib
 import os
 from collections import deque
 from dataclasses import dataclass, field
@@ -32,7 +33,7 @@ from utils.conversations.relevance_content import exclude_from_derived
 from utils.llm.external_integrations import generate_comprehensive_daily_summary
 from utils.llm.background_flex import daily_recap_flex
 from utils.memory.learned_today import memories_learned_payload, memory_review_card_block
-from utils.notifications import send_bulk_notification, send_notification_result
+from utils.notifications import send_bulk_notification, send_notification_detailed
 from utils.other import daily_summary_metrics
 from utils.other import daily_summary_budget as summary_budget
 from utils.other import daily_summary_paged
@@ -88,18 +89,18 @@ def local_day_bounds_utc(display_date, tz_name: Optional[str]):
 
 
 def _display_date_for_now(tz_name: Optional[str], at: Optional[datetime] = None):
-    """Calendar day the cron summarizes at this instant (noon split, then UTC fallback)."""
+    """Calendar day the cron summarizes at this instant (22:00 split, then UTC fallback)."""
     if tz_name:
         try:
             user_tz = pytz.timezone(tz_name)
             now_in_user_tz = at.astimezone(user_tz) if at is not None else datetime.now(user_tz)
-            if now_in_user_tz.hour < 12:
+            if now_in_user_tz.hour < 22:
                 return now_in_user_tz.date() - timedelta(days=1)
             return now_in_user_tz.date()
         except Exception as e:
             logger.error(e)
     now_utc = at.astimezone(pytz.utc) if at is not None else datetime.now(pytz.utc)
-    if now_utc.hour < 12:
+    if now_utc.hour < 22:
         return now_utc.date() - timedelta(days=1)
     return now_utc.date()
 
@@ -210,7 +211,7 @@ def _generate_and_store_daily_summary(
         # The current day's recap takes every finished conversation no earlier recap covered
         # (utils.other.recap_window). Resolved after the lock: a loser reads nothing.
         if current:
-            end_date_utc = datetime.now(pytz.utc)
+            end_date_utc = min(datetime.now(pytz.utc), end_date_utc)
             start_date_utc, conversations_data = recap_window.uncovered_inputs(
                 uid, date_str, start_date_utc, end_date_utc
             )
@@ -845,6 +846,10 @@ def _get_timezones_grouped_by_hour(at: Optional[datetime] = None) -> Dict[int, L
     return timezones_by_hour
 
 
+def _token_hash(token: str) -> str:
+    return hashlib.sha256(token.encode()).hexdigest()
+
+
 def _deliver_current_day_summary(uid, date_str: str, summary_data: dict, tokens) -> None:
     """Push + webhook for a newly generated *current* day. Backfilled days never call this."""
     summary_id = str(summary_data.get('id') or '')
@@ -876,11 +881,22 @@ def _deliver_current_day_summary(uid, date_str: str, summary_data: dict, tokens)
     )
 
     if tokens:
-        delivered = send_notification_result(
+        succeeded, _, transient = send_notification_detailed(
             uid, daily_summary_title, summary_body, NotificationMessage.get_message_as_dict(ai_message), tokens=tokens
         )
-        if delivered == 0:
-            raise RuntimeError('daily summary push delivered to no devices')
+        if transient:
+            if succeeded:
+                try:
+                    daily_summaries_db.record_daily_summary_pushes(uid, summary_id, [_token_hash(t) for t in succeeded])
+                except Exception as exc:
+                    logger.warning(
+                        'daily summary push receipt write failed uid=%s summary_id=%s error_type=%s; skipping retry to avoid duplicate notification',
+                        uid,
+                        summary_id,
+                        type(exc).__name__,
+                    )
+                    return
+            raise DailySummaryDeliveryError('daily summary push has unacknowledged devices')
     else:
         logger.info(f"Skipping daily summary push for uid={uid}: no FCM tokens")
 
@@ -1120,7 +1136,7 @@ def _send_summary_notification(user_data: Tuple[Any, ...]) -> Optional[Tuple[str
     retry_attempt = bool(user_data[5]) if len(user_data) > 5 else False
     delivery_completed: Optional[Event] = user_data[6] if len(user_data) > 6 else None
 
-    def prepare_delivery() -> None:
+    def prepare_delivery(summary=None) -> None:
         nonlocal tokens
         if isinstance(tokens, summary_budget.DeferredTokens):
             tokens = notification_db.get_all_tokens(uid, legacy_token=tokens.legacy_token, user_document_loaded=True)
@@ -1128,6 +1144,10 @@ def _send_summary_notification(user_data: Tuple[Any, ...]) -> Optional[Tuple[str
         elif tokens is None:
             tokens = notification_db.get_all_tokens(uid)
             logger.info('daily_summary_delivery_token_read owners=1 tokens=%d', len(tokens))
+
+        if summary and summary.get('notification_delivered_hashes'):
+            known = set(summary['notification_delivered_hashes'])
+            tokens = [token for token in tokens if _token_hash(token) not in known]
 
     with daily_recap_flex():  # cron only; on-demand recaps stay Standard
         summary_data, created, declined = _generate_and_store_daily_summary(
@@ -1163,7 +1183,7 @@ def _send_summary_notification(user_data: Tuple[Any, ...]) -> Optional[Tuple[str
             delivery_completed.set()
     elif (created or retry_delivery) and summary_data:
         try:
-            prepare_delivery()
+            prepare_delivery(summary_data)
             _deliver_current_day_summary(uid, date_str, summary_data, tokens)
         except Exception as exc:
             release_daily_summary_lock(uid, date_str)

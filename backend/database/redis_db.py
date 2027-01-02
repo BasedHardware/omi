@@ -502,6 +502,15 @@ def set_user_paid_app(app_id: str, uid: str, ttl: int) -> None:
     r.set(f'users:{uid}:paid_apps:{app_id}', app_id, ex=ttl)
 
 
+def delete_user_paid_app(app_id: str, uid: str, *, raise_on_error: bool = False) -> None:
+    try:
+        r.delete(f'users:{uid}:paid_apps:{app_id}')
+    except Exception:
+        if raise_on_error:
+            raise
+        logger.warning('Could not delete paid app key')
+
+
 def get_user_paid_app(app_id: str, uid: str) -> Optional[str]:
     val = r.get(f'users:{uid}:paid_apps:{app_id}')
     if not val:

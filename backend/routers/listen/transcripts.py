@@ -51,7 +51,8 @@ from models.transcript_segment import (
 )
 from routers.listen import translation_persistence
 from routers.listen.persistence import ConversationCache
-from routers.listen.contracts import persisted_started_seconds
+from routers.listen.contracts import WS_WRITE_TIMEOUT_SECONDS, persisted_started_seconds
+from routers.listen.producer_wait import early_packets_pending
 from utils.app_integrations import trigger_realtime_integrations
 from utils.enrichment import outbox as enrichment, tail_repair
 from utils.audio_timeline import UNPLACED_SEGMENT_OFFSET
@@ -905,10 +906,15 @@ class TranscriptProcessor:
         still owes the session its final speaker-assignment flush.
         """
         try:
-            await self.host.request.websocket.send_json(
-                [transcript_segment_for_client(segment) for segment in client_segments]
-            )
+            async with asyncio.timeout(WS_WRITE_TIMEOUT_SECONDS):
+                await self.host.request.websocket.send_json(
+                    [transcript_segment_for_client(segment) for segment in client_segments]
+                )
             return True
+        except asyncio.TimeoutError:
+            if not early_packets_pending(self.host):
+                self.host.state.active = False
+            logger.warning('Listen segment delivery timed out')
         except WebSocketDisconnect:
             self.host.state.active = False
         except RuntimeError as error:

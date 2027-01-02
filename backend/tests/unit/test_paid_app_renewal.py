@@ -140,8 +140,10 @@ def test_a_renewal_keeps_the_entitlement_through_a_31_day_period(monkeypatch):
 
 def test_a_purchase_keeps_the_entitlement_through_a_31_day_first_period(monkeypatch):
     period_end = int(time.time()) + 31 * _DAY
+    monkeypatch.setattr(payment.users_db, 'get_user_profile', lambda uid: {'uid': uid})
     session = {
         'id': 'cs_1',
+        'payment_status': 'paid',
         'client_reference_id': 'uid_user-1',
         'metadata': {'app_id': 'app-1'},
         'subscription': 'sub_1',

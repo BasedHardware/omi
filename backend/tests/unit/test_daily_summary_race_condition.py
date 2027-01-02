@@ -167,12 +167,12 @@ def notification_harness() -> Iterator[SimpleNamespace]:
         'utils.llm.external_integrations',
         generate_comprehensive_daily_summary=generate_summary,
     )
-    send_notification = MagicMock()
+    send_notification = MagicMock(return_value=(["tok1"], [], []))
     notifications = _module(
         'utils.notifications',
         send_bulk_notification=MagicMock(),
         send_notification=send_notification,
-        send_notification_result=send_notification,
+        send_notification_detailed=send_notification,
     )
     notification_message = MagicMock()
     notification_message.get_message_as_dict = MagicMock(return_value={})
