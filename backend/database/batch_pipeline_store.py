@@ -1556,6 +1556,7 @@ def timeliness_sample(
     sla: float,
     *,
     terminal_empty_processed: bool = False,
+    walk_cursors: dict | None = None,
 ) -> dict[str, Any]:
     """Unpublished units by wait leg: oldest ``enqueued_at`` at or after ``epoch``, counts past ``sla`` for the
     new cohort, and backlog counts before ``epoch``. With ``batch_timeliness_leader`` on, each backlog
@@ -1637,37 +1638,89 @@ def timeliness_sample(
             query = query.limit(TIMELINESS_BACKLOG_COUNT_LIMIT)
         return count(query)
 
-    def walk(query, field):
-        docs = [doc.to_dict() for doc in query.order_by(field).limit(TIMELINESS_HOLD_SCAN_LIMIT).stream()]
+    # Keep the oldest prefix on every tick. Only the elected sampler supplies
+    # cursors. A second bounded page probes beyond it without replacing the
+    # age signal with a younger page. Snapshot cursors include the name tie
+    # breaker, and still work when the boundary document has disappeared.
+    next_cursors = {}
+    coverage_key = (namespace, epoch, 'covered')
+    covered = set(walk_cursors.get(coverage_key, ())) if walk_cursors is not None else set()
+
+    def pages(query, field, limit, priority=None):
+        ordered = query.order_by(field)
+        head = list(ordered.limit(limit).stream())
+        key = (namespace, epoch, field, priority)
+        if len(head) < limit or walk_cursors is None:
+            covered.discard(key)
+            return head, len(head) == limit, None
+        previous = walk_cursors.get(key)
+        next_cursors[key] = head[-1]
+        if previous is None:
+            return head, True, None
+        tail = list(ordered.start_after(previous).limit(limit).stream())
+        # An advancing full page still leaves unseen rows. A short page
+        # completes this stream for the current round, even if it starts
+        # another pass while a different stream is still catching up.
+        if len(tail) == limit:
+            next_cursors[key] = tail[-1]
+        else:
+            covered.add(key)
+        stalled = bool(tail and tail[-1].id == previous.id)
+        seen = {row.id for row in head}
+        rows = head + [row for row in tail if row.id not in seen]
+
+        # Recheck two late candidates outside the always-read head. If the
+        # oldest clears, a second breach must survive the alert pending window.
+        # Snapshot bounds include the document name and retain all filters.
+        pin = (*key, 'oldest')
+        current = {row.id for row in rows}
+        for candidate in walk_cursors.get(pin, ()):
+            if candidate.id not in current:
+                rows.extend(ordered.start_at(candidate).end_at(candidate).limit(1).stream())
+        return rows, stalled or key not in covered, (pin, seen)
+
+    def minimum(admitted, pin):
+        if not admitted:
+            return None
+        if pin is not None:
+            key, head_ids = pin
+            outside = [(stamp, row) for stamp, row in admitted if row.id not in head_ids]
+            next_cursors[key] = tuple(row for _, row in sorted(outside, key=lambda pair: pair[0])[:2])
+        return min(stamp for stamp, _ in admitted)
+
+    def walk(query, field, priority=None):
+        rows, blind, pin = pages(query, field, TIMELINESS_HOLD_SCAN_LIMIT, priority)
         admitted = [
-            job['enqueued_at'] for job in docs if job['enqueued_at'] >= epoch and not is_timeliness_hold(job, now)
+            (job['enqueued_at'], row)
+            for row in rows
+            for job in [row.to_dict()]
+            if job['enqueued_at'] >= epoch and not is_timeliness_hold(job, now)
         ]
-        full = len(docs) == TIMELINESS_HOLD_SCAN_LIMIT
-        # Ordered by admission, the first unheld row is the oldest. Ordered by any other clock, a full page
-        # may hide an older admission behind it.
-        return min(admitted, default=None), full and (not admitted or field != 'enqueued_at')
+        return minimum(admitted, pin), blind and (not admitted or field != 'enqueued_at')
 
     def committed_walk(query):
-        rows = list(
-            query.where('committed_at', '>=', epoch)
-            .order_by('committed_at')
-            .limit(TIMELINESS_PROJECTION_SCAN_LIMIT)
-            .stream()
+        rows, blind, pin = pages(
+            query.where('committed_at', '>=', epoch), 'committed_at', TIMELINESS_PROJECTION_SCAN_LIMIT
         )
-        refs = [jobs.document(row.id) for row in rows]
+        by_id = {row.id: row for row in rows}
+        refs = [jobs.document(row_id) for row_id in by_id]
         admitted = [
-            started
+            (started, by_id[snapshot.id])
             for snapshot in (client.get_all(refs, field_paths=['enqueued_at']) if refs else [])
             for started in [(snapshot.to_dict() or {}).get('enqueued_at')]
             if isinstance(started, (int, float)) and started >= epoch
         ]
-        return min(admitted, default=None), len(rows) == TIMELINESS_PROJECTION_SCAN_LIMIT
+        return minimum(admitted, pin), blind
 
     walks = [
         walk(
             jobs.where('state', 'in', list(TIMELINESS_ACTIVE_STATES)).where('enqueued_at', '>=', epoch), 'enqueued_at'
         ),
-        walk(jobs.where('state', '==', 'vendor_held').where('enqueued_at', '>=', epoch), 'enqueued_at'),
+        walk(
+            jobs.where('state', '==', 'vendor_held').where('enqueued_at', '>=', epoch),
+            'enqueued_at',
+            'vendor',
+        ),
     ]
     for priority in (0, 1, 2):
         ready = (
@@ -1677,9 +1730,13 @@ def timeliness_sample(
             .where('compute_decision.outcome', 'in', ['unattempted', 'allowed'])
             .where('available_at', '>=', epoch)
         )
-        walks.append(walk(ready, 'available_at'))
+        walks.append(walk(ready, 'available_at', priority))
         walks.append(
-            walk(jobs.where('priority', '==', priority).where('retry_started_at', '>=', epoch), 'retry_started_at')
+            walk(
+                jobs.where('priority', '==', priority).where('retry_started_at', '>=', epoch),
+                'retry_started_at',
+                priority,
+            )
         )
     projection = results.where('projection_state', 'in', list(PROJECTION_DISCOVERY_STATES))
     projected, projection_truncated = committed_walk(projection)
@@ -1815,6 +1872,15 @@ def timeliness_sample(
             'staged_input': bool(unclocked_staged_inputs) or staged_stream_missing,
         },
     }
+    if walk_cursors is not None:
+        # Grafana takes the maximum across legs. Reset the round once every
+        # bounded walk has established coverage, without requiring simultaneous
+        # wraps. Keep advancing all cursors and checking pinned rows throughout.
+        if projection_truncated or sample['truncated']['uncommitted']:
+            next_cursors[coverage_key] = covered
+        # Commit all boundaries together only after every required query succeeded.
+        walk_cursors.clear()
+        walk_cursors.update(next_cursors)
     return sample
 
 

@@ -30,7 +30,7 @@ class _Count:
 class _Doc:
     def __init__(self, data, fields=None):
         self.id = data['id']
-        self._data = data if fields is None else {key: data[key] for key in fields if key in data}
+        self._data = dict(data) if fields is None else {key: data[key] for key in fields if key in data}
 
     def to_dict(self):
         return dict(self._data)
@@ -62,6 +62,12 @@ class _Query:
 
     def start_after(self, doc):
         return _Query(self.rows, self.filters, self.order, self._limit, doc.id, self.fields)
+
+    def start_at(self, doc):
+        return self.where('id', '==', doc.id).where(self.order, '==', doc.to_dict()[self.order])
+
+    def end_at(self, doc):
+        return self.where('id', '==', doc.id)
 
     def document(self, doc_id):
         return _Ref(self.rows, doc_id)
@@ -1154,3 +1160,140 @@ def test_write_paths_stamp_and_clear_input_age_deleted():
     row['audio_uri'] = kept_uri
     sync_input_age_deleted(row)
     assert INPUT_AGE_DELETED_FIELD not in row
+
+
+def test_elected_walk_advances_past_full_retry_prefix_and_wraps():
+    jobs = [
+        {'state': 'retry', 'priority': 0, 'enqueued_at': NOW - 600, 'retry_started_at': NOW - 300}
+        for _ in range(2 * TIMELINESS_HOLD_SCAN_LIMIT)
+    ]
+    jobs.append({'state': 'retry', 'priority': 0, 'enqueued_at': EPOCH, 'retry_started_at': NOW - 60})
+    client = _Client(jobs)
+    cursors = {}
+
+    def tick():
+        return timeliness_sample(client, 'ns', EPOCH, NOW, SLA, walk_cursors=cursors)
+
+    assert tick()['truncated']['uncommitted']
+    assert tick()['truncated']['uncommitted']
+    last = tick()
+    assert not last['truncated']['uncommitted']
+    assert last['new_oldest']['uncommitted'] == EPOCH
+    wrapped = tick()
+    assert wrapped['truncated']['uncommitted']
+    assert wrapped['new_oldest']['uncommitted'] == EPOCH
+    client.tables['ns_jobs'][-1].pop('retry_started_at')
+    assert tick()['new_oldest']['uncommitted'] == NOW - 600
+
+
+def test_projection_continues_without_losing_the_head():
+    jobs = [{'id': str(i), 'state': 'committed', 'enqueued_at': NOW - 600} for i in range(101)]
+    jobs[0]['enqueued_at'] = EPOCH + 1
+    jobs[-1]['enqueued_at'] = EPOCH
+    results = [{'id': str(i), 'projection_state': 'pending', 'committed_at': NOW - 200 + i} for i in range(101)]
+    client = _Client(jobs, results)
+    cursors = {}
+    samples = [timeliness_sample(client, 'ns', EPOCH, NOW, SLA, walk_cursors=cursors) for _ in range(3)]
+    assert [s['new_oldest']['projection'] for s in samples] == [EPOCH + 1, EPOCH + 1, EPOCH]
+    assert [s['truncated']['projection'] for s in samples] == [True, True, False]
+    assert timeliness_sample(client, 'ns', EPOCH, NOW, SLA, walk_cursors=cursors)['new_oldest']['projection'] == EPOCH
+
+
+def test_full_continuations_warn_before_hidden_admission_is_reached():
+    jobs = [
+        {'state': 'retry', 'priority': 0, 'enqueued_at': NOW - 600, 'retry_started_at': NOW - 600 + i}
+        for i in range(501)
+    ]
+    jobs[-1]['enqueued_at'] = EPOCH
+    client = _Client(jobs)
+    cursors = {}
+    samples = [timeliness_sample(client, 'ns', EPOCH, NOW + 300 * i, SLA, walk_cursors=cursors) for i in range(26)]
+    # At 20 rows per tick the first 25 samples cover only 500 rows. The
+    # 30-minute alert must stay pending through tick 6 and fire before row 501.
+    assert all(sample['truncated']['uncommitted'] for sample in samples[:25])
+    assert samples[6]['new_oldest']['uncommitted'] == NOW - 600
+    assert samples[25]['new_oldest']['uncommitted'] == EPOCH
+    assert not samples[25]['truncated']['uncommitted']
+
+
+def test_exactly_full_prefix_clears_on_empty_tail():
+    hold = {'state': 'vendor_held', 'compute_decision': {'outcome': 'held', 'reason': 'vendor'}}
+    client = _Client([{**hold, 'enqueued_at': EPOCH + i} for i in range(TIMELINESS_HOLD_SCAN_LIMIT)])
+    cursors = {}
+    samples = [timeliness_sample(client, 'ns', EPOCH, NOW + 300 * i, SLA, walk_cursors=cursors) for i in range(9)]
+    assert [sample['truncated']['uncommitted'] for sample in samples] == [True] + [False] * 8
+
+
+def test_staggered_full_pages_clear_after_each_stream_has_wrapped():
+    jobs = [
+        {'state': 'retry', 'priority': 0, 'enqueued_at': NOW - 600, 'retry_started_at': NOW - 300}
+        for _ in range(2 * TIMELINESS_HOLD_SCAN_LIMIT + 1)
+    ]
+    client = _Client(jobs)
+    cursors = {}
+
+    def blind(tick):
+        return timeliness_sample(client, 'ns', EPOCH, NOW + tick * 300, SLA, walk_cursors=cursors)['truncated'][
+            'uncommitted'
+        ]
+
+    assert blind(0)
+    client.tables['ns_jobs'].extend(dict(row, priority=1, id=f'extra-{i}') for i, row in enumerate(jobs))
+    # Each continuation alternates full and short. They never finish on the same tick.
+    flags = [blind(tick) for tick in range(1, 14)]
+    assert flags[:3] == [True, True, False]
+    assert all(not all(flags[i : i + 3]) for i in range(len(flags) - 2))
+
+
+def test_only_late_projection_survives_wrap_until_resolved():
+    jobs = [{'id': str(i), 'state': 'committed', 'enqueued_at': NOW - 60} for i in range(101)]
+    jobs[-1]['enqueued_at'] = EPOCH
+    results = [{'id': str(i), 'projection_state': 'pending', 'committed_at': NOW - 200 + i} for i in range(101)]
+    client = _Client(jobs, results)
+    cursors = {}
+
+    def age(tick):
+        sample = timeliness_sample(client, 'ns', EPOCH, NOW + tick * 60, SLA, walk_cursors=cursors)
+        return sample['new_oldest']['projection']
+
+    assert [age(t) for t in range(10)] == [NOW - 60] * 2 + [EPOCH] * 8
+    client.tables['ns_results'][-1]['projection_state'] = 'published'
+    assert age(10) == NOW - 60
+
+
+def test_staggered_full_retry_walks_wrap_without_false_blindness(monkeypatch):
+    jobs = [
+        {'state': 'retry', 'priority': 0, 'enqueued_at': NOW - 600, 'retry_started_at': NOW - 300}
+        for _ in range(TIMELINESS_HOLD_SCAN_LIMIT + 1)
+    ]
+    client = _Client(jobs)
+    cursors = {}
+
+    def blind():
+        return timeliness_sample(client, 'ns', EPOCH, NOW, SLA, walk_cursors=cursors)['truncated']['uncommitted']
+
+    assert blind()
+    client.tables['ns_jobs'].extend(dict(row, priority=1, id=f'extra-{i}') for i, row in enumerate(jobs))
+    assert blind()
+    assert not any(blind() for _ in range(8))
+    monkeypatch.setattr(_Query, 'start_after', lambda query, doc: query)
+    assert blind()
+
+
+def test_second_late_projection_survives_first_publication_and_clears():
+    jobs = [{'id': str(i), 'state': 'committed', 'enqueued_at': NOW - 60} for i in range(201)]
+    jobs[100]['enqueued_at'] = EPOCH
+    jobs[101]['enqueued_at'] = EPOCH + 1
+    results = [{'id': str(i), 'projection_state': 'pending', 'committed_at': NOW - 300 + i} for i in range(201)]
+    client = _Client(jobs, results)
+    cursors = {}
+
+    def oldest(tick):
+        sample = timeliness_sample(client, 'ns', EPOCH, NOW + tick * 60, SLA, walk_cursors=cursors)
+        return sample['new_oldest']['projection']
+
+    assert [oldest(t) for t in range(3)] == [NOW - 60, NOW - 60, EPOCH]
+    client.tables['ns_results'][100]['projection_state'] = 'published'
+    assert [oldest(t) for t in range(3, 9)] == [EPOCH + 1] * 6
+    client.tables['ns_results'][101]['projection_state'] = 'published'
+    assert oldest(9) == NOW - 60
