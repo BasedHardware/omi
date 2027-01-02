@@ -1,3 +1,6 @@
+// Owns the content-free counts of how the audio-receipt audit judged recordings in the
+// custody release cohort. Counting must never delay, change or block a WAL release.
+
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
