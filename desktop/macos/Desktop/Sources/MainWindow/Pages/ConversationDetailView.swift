@@ -358,8 +358,10 @@ struct ConversationDetailView: View {
       detailReadyConversationID = nil
       isLoadingConversation = true
       isEnrichingDeferred = false
-      loadedConversation = nil
-      if previous.conversationID != current.conversationID {
+      if previous.conversationID == current.conversationID {
+        loadedConversation = loadedConversation.map { _ in keepingWords(conversation) }
+      } else {
+        loadedConversation = nil
         captureFocusGeneration &+= 1
         showTranscriptDrawer = ConversationDetailAutomationState.shared.syncPresentedDetail(
           conversationId: current.conversationID,
@@ -420,11 +422,13 @@ struct ConversationDetailView: View {
           guard isCurrentDetailRequest(requestGeneration), let appState = AppState.current else { return nil }
           let readOnly = polling || detailOpenAdmission.isReadOnly(for: requestedConversation.id)
           let fetched = await appState.loadConversationDetail(
-            requestedConversation, polling: readOnly, userOpen: userOpen && !readOnly
-          ) { cached in
-            guard isCurrentDetailRequest(requestGeneration) else { return }
-            applyLoadedConversation(cached)
-          }
+            requestedConversation, polling: readOnly, userOpen: userOpen && !readOnly,
+            onCached: { cached in
+              guard isCurrentDetailRequest(requestGeneration) else { return }
+              applyLoadedConversation(cached)
+            },
+            onUnavailable: { closeUnavailable(requestGeneration) }
+          )
           return isCurrentDetailRequest(requestGeneration) ? fetched : nil
         },
         onResponse: { fetched, isProcessing in
@@ -636,7 +640,7 @@ struct ConversationDetailView: View {
     Task { @MainActor in
       let member = await CaptureGroupPresentation.resolveMember(
         id: recording.id, loaded: appState.conversations, fetch: { await appState.loadConversation(id: $0) })
-      if let member { onOpenConversation(member) }
+      if let member { onOpenConversation(member) } else { OmiToastCenter.shared.conversationUnavailable() }
     }
   }
 
@@ -647,7 +651,8 @@ struct ConversationDetailView: View {
     Task { @MainActor in
       await separation.separate(recordingID: recording.id) {
         guard isCurrentDetailRequest(requestGeneration), let appState = AppState.current else { return }
-        let refreshed = await appState.loadConversationDetail(displayConversation)
+        let refreshed = await appState.loadConversationDetail(
+          displayConversation, onUnavailable: { closeUnavailable(requestGeneration) })
         guard isCurrentDetailRequest(requestGeneration) else { return }
         applyLoadedConversation(refreshed)
         onCaptureGroupChanged?()
@@ -710,7 +715,7 @@ struct ConversationDetailView: View {
       defer { isRefreshingTranscript = false }
       var raw = displayConversation
       if let appState = AppState.current {
-        raw = await appState.loadConversationDetail(raw) { _ in }
+        raw = await appState.loadConversationDetail(raw, onUnavailable: { closeUnavailable(requestGeneration) })
         guard isCurrentDetailRequest(requestGeneration) else { return }
       }
       applyLoadedConversation(raw)
@@ -731,6 +736,13 @@ struct ConversationDetailView: View {
       transcriptOnMediaClock = true
       capturePlayback.setTranscriptOnMediaClock(true)
     }
+  }
+
+  /// The server doesn't find this conversation, so what it said must not stay open here.
+  private func closeUnavailable(_ requestGeneration: Int) {
+    guard isCurrentDetailRequest(requestGeneration) else { return }
+    OmiToastCenter.shared.conversationUnavailable()
+    onBack()
   }
 
   private func toggleStar() {
@@ -754,7 +766,8 @@ struct ConversationDetailView: View {
     Task { @MainActor in
       await move(conversation.id, folderId)
       guard isCurrentDetailRequest(requestGeneration), let appState = AppState.current else { return }
-      let refreshed = await appState.loadConversationDetail(displayConversation)
+      let refreshed = await appState.loadConversationDetail(
+        displayConversation, onUnavailable: { closeUnavailable(requestGeneration) })
       guard isCurrentDetailRequest(requestGeneration) else { return }
       applyLoadedConversation(refreshed)
     }
@@ -1046,7 +1059,7 @@ struct ConversationDetailView: View {
       } else if displayConversation.transcriptSegments.isEmpty && !isLoadingConversation && !isEnrichingDeferred {
         GlassEmptyState(
           systemImage: "text.quote", title: "No transcript",
-          message: "Nothing was transcribed for this conversation.")
+          message: "This conversation doesn't have a transcript.")
       } else if displayConversation.transcriptSegments.isEmpty {
         VStack(spacing: OmiSpacing.md) {
           ProgressView()
@@ -1370,6 +1383,11 @@ struct ConversationDetailView: View {
 
   // MARK: - Reprocess
 
+  /// An answer without words doesn't prove that there are none, so the ones on screen stay.
+  private func keepingWords(_ answer: ServerConversation) -> ServerConversation {
+    ConversationReconciliationPolicy.retainingLoadedTranscript(server: answer, current: displayConversation)
+  }
+
   private func restoreConversation() async {
     guard displayConversation.discarded, !isReprocessing, let appState = AppState.current else { return }
     let generation = detailLoadGeneration
@@ -1378,7 +1396,7 @@ struct ConversationDetailView: View {
     do {
       let restored = try await appState.restoreConversation(conversation.id)
       guard isCurrentDetailRequest(generation) else { return }
-      loadedConversation = restored
+      loadedConversation = keepingWords(restored)
       OmiToastCenter.shared.confirm("Conversation restored")
     } catch is CancellationError {
       // The account changed before the response arrived.
@@ -1412,13 +1430,14 @@ struct ConversationDetailView: View {
     do {
       // The route returns the updated conversation; adopting it repaints the
       // summary pane with the selected app as primary.
-      let updated = try await APIClient.shared.reprocessConversation(
+      let answer = try await APIClient.shared.reprocessConversation(
         conversationId: conversation.id,
         appId: app.id
       )
       guard isCurrentDetailRequest(requestGeneration) else { return }
-      loadedConversation = updated
-      AppState.current?.replaceConversation(updated)
+      loadedConversation = keepingWords(answer)
+      // The words on screen can carry the audio's clock. The list keeps its own.
+      AppState.current?.replaceConversation(answer)
     } catch {
       AppState.current?.processingWatcher.reprocessFailed(conversation.id, error: error)
       logError("Failed to reprocess conversation", error: error)

@@ -68,6 +68,10 @@ enum ConversationRestoreError: LocalizedError {
   var errorDescription: String? { "This conversation couldn't be restored. Try again." }
 }
 
+/// The server no longer finds a conversation it sent before. The copy on this Mac stays on disk: a 404
+/// doesn't say whether somebody deleted it.
+struct ConversationUnavailableError: Error {}
+
 struct ConversationRepositorySnapshot: Equatable {
   let conversations: [ServerConversation]
   let count: Int?
@@ -538,7 +542,8 @@ final class ConversationRepository {
   ) async throws -> ServerConversation {
     let session = cacheWriteScope.capture()
     let projection = conversations.first { $0.id == id } ?? seed
-    if let cached = try? await local.detail(id: id) {
+    let cached = try? await local.detail(id: id)
+    if let cached {
       try ensureCurrentSession(session)
       onCached?(
         ConversationReconciliationPolicy.retainingLoadedTranscript(
@@ -554,15 +559,21 @@ final class ConversationRepository {
         current: conversations.first { $0.id == id } ?? projection)
       await storeInBackground([server], session: session)
       try ensureCurrentSession(session)
+      let loaded = conversations.first { $0.id == id && !$0.transcriptSegments.isEmpty }
+      let shown = ConversationReconciliationPolicy.retainingLoadedTranscript(server: server, current: loaded ?? cached)
       if pendingMutations[id] != nil {
-        updateMutationBaseline(id: id, canonical: server)
+        updateMutationBaseline(id: id, canonical: shown)
       }
-      replaceVisible(server)
+      replaceVisible(shown)
       applyPending(id: id)
       emit(.server)
-      return server
+      return shown
     } catch is CancellationError {
       throw CancellationError()
+    } catch APIError.httpError(statusCode: 404, detail: _) where hasComeFromServer(projection ?? cached) {
+      try ensureCurrentSession(session)
+      remove(id: id)
+      throw ConversationUnavailableError()
     } catch {
       try ensureCurrentSession(session)
       if let cached = try? await local.detail(id: id) {
@@ -578,6 +589,11 @@ final class ConversationRepository {
       }
       return current
     }
+  }
+
+  /// A recording that hasn't reached the server yet is missing there too, and that must not hide it.
+  private func hasComeFromServer(_ row: ServerConversation?) -> Bool {
+    row?.updatedAt != nil && row?.status != .inProgress
   }
 
   func setStarred(id: String, starred: Bool) async throws {
@@ -879,10 +895,11 @@ final class ConversationRepository {
     {
       return
     }
-    conversations[index] =
+    let row =
       preserveHomeFailure
       ? ConversationReconciliationPolicy.retainingHomeFailure(server: conversation, current: existing)
       : conversation
+    conversations[index] = ConversationReconciliationPolicy.retainingLoadedTranscript(server: row, current: existing)
   }
 
   private func matchesCurrentQuery(_ conversation: ServerConversation) -> Bool {
