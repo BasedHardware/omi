@@ -183,6 +183,11 @@ func (a app) write(w http.ResponseWriter, owner, id, title string) {
 		next["updated_at"] = row["updated_at"]
 	}
 	audit := map[string]any{"title": title}
+	if a.broken == "background write" {
+		if err := a.docs.commit(map[string]map[string]any{"sweeps/last": {"ran": true}}); err != nil {
+			a.t.Error(err)
+		}
+	}
 	if a.broken == "wrong stored value" {
 		audit["title"] = title + "!"
 	}
@@ -221,6 +226,7 @@ type rig struct {
 	on        bool
 	redis     *redisx.Client
 	redisAddr string
+	ignore    string
 	files     map[string]string // extra flag name to file content
 }
 
@@ -264,6 +270,9 @@ func (g rig) run(t *testing.T, cases string, want int) apiddiff.Report {
 		"--firestore-emulator", emulatorHost, "--firestore-proxy", proxy, "--firestore-project", project}
 	if g.redisAddr != "" {
 		args = append(args, "--redis", g.redisAddr)
+	}
+	if g.ignore != "" {
+		args = append(args, "--ignore-documents", g.ignore)
 	}
 	out := filepath.Join(dir, "report")
 	args = append(args, "--json-out", out)

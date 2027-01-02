@@ -24,6 +24,7 @@ import (
 type sharedConfig struct {
 	enabled                                          bool
 	emulator, proxy, project, redis, serverEnv, base string
+	ignore                                           string
 	settle, wait                                     time.Duration
 }
 
@@ -35,13 +36,14 @@ func (s *sharedConfig) register(f *flag.FlagSet) {
 	f.StringVar(&s.redis, "redis", "", "shared state: loopback host:port of an empty Redis, erased before every request (password in REDIS_DB_PASSWORD)")
 	f.StringVar(&s.serverEnv, "server-env", "", "shared state: JSON object of the variables both servers were started with")
 	f.StringVar(&s.base, "baseline", "", "shared state: JSON documents stored before the servers start and under every case")
+	f.StringVar(&s.ignore, "ignore-documents", "", "shared state: comma-separated document patterns that background jobs write, never users or account_deletions")
 	f.DurationVar(&s.settle, "settle", 250*time.Millisecond, "shared state: quiet time that ends a request's Firestore work")
 	f.DurationVar(&s.wait, "wait-servers", 2*time.Minute, "shared state: how long to wait for both servers to listen")
 }
 
 // check refuses flags that the chosen mode would ignore.
 func (s *sharedConfig) check(f *flag.FlagSet) error {
-	shared := []string{"firestore-emulator", "firestore-proxy", "firestore-project", "redis", "server-env", "baseline", "settle", "wait-servers"}
+	shared := []string{"firestore-emulator", "firestore-proxy", "firestore-project", "redis", "server-env", "baseline", "ignore-documents", "settle", "wait-servers"}
 	readOnly := []string{"concurrency", "require-coverage", "coverage-only"}
 	var bad []string
 	f.Visit(func(set *flag.Flag) {
@@ -58,6 +60,11 @@ func (s *sharedConfig) check(f *flag.FlagSet) error {
 	if !projectName.MatchString(s.project) || s.settle <= 0 || s.wait <= 0 {
 		return errors.New("--shared-state needs a demo-* --firestore-project and positive waits")
 	}
+	for _, pattern := range s.ignored() {
+		if collection, _, _ := strings.Cut(pattern, "/"); !apiddiff.ValidDocument(pattern) || slices.Contains([]string{"*", "users", "account_deletions"}, collection) {
+			return fmt.Errorf("--ignore-documents cannot name %q", pattern)
+		}
+	}
 	addresses := []string{s.emulator, s.proxy}
 	if s.redis != "" {
 		addresses = append(addresses, s.redis)
@@ -68,6 +75,13 @@ func (s *sharedConfig) check(f *flag.FlagSet) error {
 		}
 	}
 	return nil
+}
+
+func (s *sharedConfig) ignored() []string {
+	if s.ignore == "" {
+		return nil
+	}
+	return strings.Split(s.ignore, ",")
 }
 
 var projectName = regexp.MustCompile(`^demo-[a-z0-9-]+$`)
@@ -229,7 +243,7 @@ func (r *runner) open(ctx context.Context, c sharedConfig, base apiddiff.Documen
 	if err != nil {
 		return nil, err
 	}
-	r.stores = stores{client: localClient(30 * time.Second), base: "http://" + emulator, project: c.project}
+	r.stores = stores{client: localClient(30 * time.Second), base: "http://" + emulator, project: c.project, ignored: c.ignored()}
 	closers := []func() error{}
 	closeAll := func() error {
 		var failed error

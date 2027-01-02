@@ -43,7 +43,8 @@ extra=()
 "$out/apiddiff" --shared-state --manifest "$out/manifest" --cases "$cases" --json-out "$out/report.json" \
     --python-base "http://127.0.0.1:$python_port" --go-base "http://127.0.0.1:$go_port" --timeout 30s \
     --firestore-emulator "$FIRESTORE_EMULATOR_HOST" --firestore-proxy "127.0.0.1:$proxy" \
-    --firestore-project demo-parity-shared --redis "$REDIS_TEST_ADDR" ${extra[@]+"${extra[@]}"} >"$out/routes.txt" &
+    --firestore-project demo-parity-shared --redis "$REDIS_TEST_ADDR" \
+    --ignore-documents 'conversation_recovery_state/*,lifecycle_alarm_scan/*' ${extra[@]+"${extra[@]}"} >"$out/routes.txt" &
 harness=$!
 pids+=("$harness")
 until (echo >/dev/tcp/127.0.0.1/"$proxy") 2>/dev/null; do
@@ -53,7 +54,7 @@ done
 
 export FIRESTORE_EMULATOR_HOST="127.0.0.1:$proxy" FIRESTORE_PROJECT=demo-parity-shared
 export GOOGLE_CLOUD_PROJECT=$FIRESTORE_PROJECT GCLOUD_PROJECT=$FIRESTORE_PROJECT FIREBASE_PROJECT_ID=$FIRESTORE_PROJECT
-export ADMIN_KEY=demo-admin-parity-only ENCRYPTION_SECRET=synthetic-fallback-secret-0123456789abcdef
+export ADMIN_KEY=demo-admin-parity-only ADMIN_KEY_AUTH_ENABLED=true ENCRYPTION_SECRET=synthetic-fallback-secret-0123456789abcdef
 export APID_DATABASE_URL="$TEST_DATABASE_URL" STT_SERVICE_MODELS=parakeet
 export GCE_METADATA_HOST=127.0.0.1:1 GCE_METADATA_IP=127.0.0.1:1
 export HTTP_PROXY=http://127.0.0.1:1 HTTPS_PROXY=http://127.0.0.1:1 NO_PROXY=127.0.0.1,localhost

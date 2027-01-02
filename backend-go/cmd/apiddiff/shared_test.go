@@ -113,6 +113,16 @@ func TestSharedStateIsNotVacuous(t *testing.T) {
 	}
 }
 
+func TestSharedStateIgnoresNamedBackgroundDocuments(t *testing.T) {
+	requireEmulator(t)
+	cases := `{` + patchRow + `,` + state("") + `,"python_status":200}`
+	r := rig{on: true, broken: "background write"}.run(t, cases, 1)
+	if got := r.Results[0].Differences; len(got) != 1 || got[0] != "state/firestore/sweeps~1last: missing vs object" {
+		t.Fatal(got)
+	}
+	rig{on: true, broken: "background write", ignore: "sweeps/*"}.run(t, cases, 0)
+}
+
 // TestSharedStateRedis needs a server of its own, because the harness erases the database.
 func TestSharedStateRedis(t *testing.T) {
 	address := privateRedis(t)
@@ -248,6 +258,8 @@ func TestSharedStateRefusals(t *testing.T) {
 		})
 	}
 	refuse(t, good, "demo-*", "--firestore-project", "ordinary")
+	refuse(t, good, "--ignore-documents", "--ignore-documents", "users/*")
+	refuse(t, good, "--ignore-documents", "--ignore-documents", "sweeps/*,*/*")
 	refuse(t, good, "--concurrency", "--concurrency", "1")
 	refuse(t, good, "--require-coverage", "--require-coverage")
 	if calls.Load() != 0 {
@@ -269,7 +281,7 @@ func TestReadOnlyModeRefusesSharedState(t *testing.T) {
 	} {
 		invoke(t, s.URL, s.URL, bad, 2)
 	}
-	for _, flag := range []string{"--firestore-emulator", "--firestore-proxy", "--firestore-project", "--redis", "--server-env", "--baseline"} {
+	for _, flag := range []string{"--firestore-emulator", "--firestore-proxy", "--firestore-project", "--redis", "--server-env", "--baseline", "--ignore-documents"} {
 		invoke(t, s.URL, s.URL, one, 2, flag, "x")
 	}
 	if calls.Load() != 0 {

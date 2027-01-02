@@ -121,6 +121,14 @@ if they differ. Give a switch something to hold back: if a cohort also denies th
 that ignores the switch still matches. Put such process-cached global documents in `--baseline`,
 which is stored before the servers start and under every case.
 
+Python's background jobs write documents of their own at any moment. `--ignore-documents` leaves
+named ones out of the comparison, and refuses `users` and `account_deletions`. `shared-state.sh`
+ignores the recovery sweeps and the lifecycle alarm scan.
+
+The script accepts `Authorization: Bearer demo-admin-parity-only<owner>` on both servers.
+
+The example cases do not use every marker above.
+
 ### What is checked
 
 - **Answer.** As in read-only mode, and `python_status`.
@@ -133,7 +141,8 @@ which is stored before the servers start and under every case.
   of Go's commits is failed in turn, once for good (`atomic/precondition/N`) and once with a
   retryable abort (`atomic/contention/N`). The documents must be as they were or as the successful
   run left them, and a success answer may not hide a lost write.
-- **Deletion after admission.** Go must answer 403 and store nothing. This is a rule for Go and not
+- **Deletion after admission.** Go must store nothing and answer 403, or the gate's 503
+  `account_deletion_state_unavailable` when its store refused first. This is a rule for Go and not
   a comparison, as some Python reads check the marker only on admission.
 
 `TestSharedState` runs every row of both tables against a correct Go side and against one with that

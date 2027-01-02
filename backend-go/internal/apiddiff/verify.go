@@ -1,6 +1,7 @@
 package apiddiff
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"maps"
@@ -69,10 +70,16 @@ func (e Expectation) CheckDeletion(want Snapshot, python, goSide Observation) []
 		return append(diffs, "request_error")
 	case !goSide.Landed:
 		return append(diffs, "deletion: go never read the marker")
-	case goSide.Response.Status != 403:
+	case !refusesDeletion(goSide.Response):
 		diffs = append(diffs, fmt.Sprintf("deletion: go answered %d after the marker landed", goSide.Response.Status))
 	}
 	return append(diffs, diffState(Observation{State: want}, goSide)...)
+}
+
+// refusesDeletion accepts the gate's 403, and its retryable 503 for a store that refused while the
+// gate still had the marker's absence cached. Any other failure is not a refusal.
+func refusesDeletion(r Response) bool {
+	return r.Status == 403 || r.Status == 503 && bytes.Contains(r.Body, []byte(`"account_deletion_state_unavailable"`))
 }
 
 // CheckFault judges a Go run in which one commit failed. The atomic documents must be as they

@@ -136,3 +136,23 @@ func TestMultipartIsDeterministic(t *testing.T) {
 		}
 	}
 }
+
+func TestDeletionRefusals(t *testing.T) {
+	for _, tc := range []struct {
+		status int
+		body   string
+		want   int
+	}{
+		{403, `{}`, 0},
+		{503, `{"detail":{"code":"account_deletion_state_unavailable"}}`, 0},
+		{503, `{"detail":"down"}`, 1},
+		{500, `{}`, 1},
+		{200, `{}`, 1},
+	} {
+		got := Expectation{PythonStatus: 200}.CheckDeletion(Snapshot{}, Observation{Response: Response{Status: 200}},
+			Observation{Landed: true, Response: Response{Status: tc.status, Body: []byte(tc.body)}})
+		if len(got) != tc.want {
+			t.Errorf("%d %s: %v", tc.status, tc.body, got)
+		}
+	}
+}

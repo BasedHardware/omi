@@ -23,6 +23,7 @@ type stores struct {
 	base    string
 	project string
 	redis   *redisx.Client
+	ignored []string // document patterns left out of snapshots
 }
 
 func (s stores) documents() string {
@@ -107,8 +108,10 @@ func (s stores) snapshot(ctx context.Context, keys []string) (apiddiff.Snapshot,
 		return out, err
 	}
 	for _, row := range rows {
-		if row.Document != nil {
-			_, path, _ := strings.Cut(row.Document.Name, "/documents/")
+		if row.Document == nil {
+			continue
+		}
+		if _, path, _ := strings.Cut(row.Document.Name, "/documents/"); !apiddiff.MatchesAny(s.ignored, path) {
 			out.Firestore[path] = map[string]any{"fields": row.Document.Fields}
 		}
 	}
