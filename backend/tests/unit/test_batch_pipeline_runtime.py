@@ -372,10 +372,10 @@ def test_drain_deadline_fits_inside_the_chart_termination_grace():
 
 
 def test_kubelet_probe_timeout_outlasts_the_supervisor_child_probe():
-    template = (
-        Path(__file__).resolve().parents[2] / 'charts/batch-pipeline-worker/templates/deployment.yaml'
-    ).read_text()
-    assert template.count('\n            timeoutSeconds: 6\n') == 3
+    templates = Path(__file__).resolve().parents[2] / 'charts/batch-pipeline-worker/templates'
+    for name in ('deployment.yaml', 'cohere-worker.yaml'):
+        template = (templates / name).read_text()
+        assert template.count('\n            timeoutSeconds: 6\n') == 3, name
     assert runtime.CHILD_PROBE_SECONDS == 5
     assert runtime.CHILD_PROBE_SECONDS < 6
 
