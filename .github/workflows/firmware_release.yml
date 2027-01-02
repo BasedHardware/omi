@@ -131,8 +131,11 @@ jobs:
         if: ${{ inputs.publish != 'publish' }}
         uses: actions/cache@v6
         with:
-          path: omi/firmware/v2.9.0
-          key: ncs-v2.9.0-${{ runner.os }}
+          path: |
+            omi/firmware/v2.9.0
+            !omi/firmware/v2.9.0/build
+            !omi/firmware/v2.9.0/build-*
+          key: ncs-7787b264984022cda64d9629278942053e6462a5-${{ runner.os }}
 
       - name: Build firmware (Docker)
         if: ${{ inputs.publish != 'publish' }}

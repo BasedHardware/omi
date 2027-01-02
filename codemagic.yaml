@@ -71,17 +71,9 @@ workflows:
 
       - name: Set up App .env
         script: |
-          echo OPENAI_API_KEY=$OPENAI_API_KEY >> .env
-          echo INSTABUG_API_KEY=$INSTABUG_API_KEY >> .env
-          echo ONESIGNAL_APP_ID=$ONESIGNAL_APP_ID >> .env
+          set -euo pipefail
+          bash scripts/write_app_env.sh ios
           echo API_BASE_URL=https://api.omi.me/ >> .env
-          echo GROWTHBOOK_API_KEY=$GROWTHBOOK_API_KEY >> .env
-          echo GOOGLE_MAPS_API_KEY=$GOOGLE_MAPS_API_KEY >> .env
-          echo INTERCOM_APP_ID=$INTERCOM_APP_ID >> .env
-          echo INTERCOM_IOS_API_KEY=$INTERCOM_IOS_API_KEY >> .env
-          echo POSTHOG_API_KEY=$POSTHOG_API_KEY >> .env
-          echo GOOGLE_CLIENT_ID=$GOOGLE_CLIENT_ID >> .env
-          echo GOOGLE_CLIENT_SECRET=$GOOGLE_CLIENT_SECRET >> .env
 
       - name: Set up Google Service Info
         script: |
@@ -306,17 +298,9 @@ workflows:
 
       - name: Set up App .env
         script: |
-          echo OPENAI_API_KEY=$OPENAI_API_KEY >> .env
-          echo INSTABUG_API_KEY=$INSTABUG_API_KEY >> .env
-          echo ONESIGNAL_APP_ID=$ONESIGNAL_APP_ID >> .env
+          set -euo pipefail
+          bash scripts/write_app_env.sh android
           echo API_BASE_URL=https://api.omi.me/ >> .env
-          echo GROWTHBOOK_API_KEY=$GROWTHBOOK_API_KEY >> .env
-          echo GOOGLE_MAPS_API_KEY=$GOOGLE_MAPS_API_KEY >> .env
-          echo INTERCOM_APP_ID=$INTERCOM_APP_ID >> .env
-          echo INTERCOM_ANDROID_API_KEY=$INTERCOM_ANDROID_API_KEY >> .env
-          echo POSTHOG_API_KEY=$POSTHOG_API_KEY >> .env
-          echo GOOGLE_CLIENT_ID=$GOOGLE_CLIENT_ID >> .env
-          echo GOOGLE_CLIENT_SECRET=$GOOGLE_CLIENT_SECRET >> .env
 
       - name: Get Flutter packages
         script: |
@@ -515,17 +499,9 @@ workflows:
 
       - name: Set up App .env
         script: |
-          echo OPENAI_API_KEY=$OPENAI_API_KEY >> .env
-          echo INSTABUG_API_KEY=$INSTABUG_API_KEY >> .env
-          echo ONESIGNAL_APP_ID=$ONESIGNAL_APP_ID >> .env
+          set -euo pipefail
+          bash scripts/write_app_env.sh ios
           echo API_BASE_URL=https://api.omi.me/ >> .env
-          echo GROWTHBOOK_API_KEY=$GROWTHBOOK_API_KEY >> .env
-          echo GOOGLE_MAPS_API_KEY=$GOOGLE_MAPS_API_KEY >> .env
-          echo INTERCOM_APP_ID=$INTERCOM_APP_ID >> .env
-          echo INTERCOM_IOS_API_KEY=$INTERCOM_IOS_API_KEY >> .env
-          echo POSTHOG_API_KEY=$POSTHOG_API_KEY >> .env
-          echo GOOGLE_CLIENT_ID=$GOOGLE_CLIENT_ID >> .env
-          echo GOOGLE_CLIENT_SECRET=$GOOGLE_CLIENT_SECRET >> .env
 
       - name: Set up Google Service Info
         script: |
@@ -724,17 +700,9 @@ workflows:
 
       - name: Set up App .env
         script: |
-          echo OPENAI_API_KEY=$OPENAI_API_KEY >> .env
-          echo INSTABUG_API_KEY=$INSTABUG_API_KEY >> .env
-          echo ONESIGNAL_APP_ID=$ONESIGNAL_APP_ID >> .env
+          set -euo pipefail
+          bash scripts/write_app_env.sh macos
           echo API_BASE_URL=https://api.omi.me/ >> .env
-          echo GROWTHBOOK_API_KEY=$GROWTHBOOK_API_KEY >> .env
-          echo GOOGLE_MAPS_API_KEY=$GOOGLE_MAPS_API_KEY >> .env
-          echo INTERCOM_APP_ID=$INTERCOM_APP_ID >> .env
-          echo INTERCOM_IOS_API_KEY=$INTERCOM_IOS_API_KEY >> .env
-          echo POSTHOG_API_KEY=$POSTHOG_API_KEY >> .env
-          echo GOOGLE_CLIENT_ID=$GOOGLE_CLIENT_ID >> .env
-          echo GOOGLE_CLIENT_SECRET=$GOOGLE_CLIENT_SECRET >> .env
 
       - name: Get Flutter packages
         script: |
@@ -940,17 +908,9 @@ workflows:
 
       - name: Set up App .env
         script: |
-          echo OPENAI_API_KEY=$OPENAI_API_KEY >> .env
-          echo INSTABUG_API_KEY=$INSTABUG_API_KEY >> .env
-          echo ONESIGNAL_APP_ID=$ONESIGNAL_APP_ID >> .env
+          set -euo pipefail
+          bash scripts/write_app_env.sh android
           echo API_BASE_URL=https://api.omi.me/ >> .env
-          echo GROWTHBOOK_API_KEY=$GROWTHBOOK_API_KEY >> .env
-          echo GOOGLE_MAPS_API_KEY=$GOOGLE_MAPS_API_KEY >> .env
-          echo INTERCOM_APP_ID=$INTERCOM_APP_ID >> .env
-          echo INTERCOM_ANDROID_API_KEY=$INTERCOM_ANDROID_API_KEY >> .env
-          echo POSTHOG_API_KEY=$POSTHOG_API_KEY >> .env
-          echo GOOGLE_CLIENT_ID=$GOOGLE_CLIENT_ID >> .env
-          echo GOOGLE_CLIENT_SECRET=$GOOGLE_CLIENT_SECRET >> .env
 
       - name: Get Flutter packages
         script: |
@@ -1152,17 +1112,9 @@ workflows:
 
       - name: Set up App .env
         script: |
-          echo OPENAI_API_KEY=$OPENAI_API_KEY >> .env
-          echo INSTABUG_API_KEY=$INSTABUG_API_KEY >> .env
-          echo ONESIGNAL_APP_ID=$ONESIGNAL_APP_ID >> .env
+          set -euo pipefail
+          bash scripts/write_app_env.sh ios
           echo API_BASE_URL=https://api.omi.me/ >> .env
-          echo GROWTHBOOK_API_KEY=$GROWTHBOOK_API_KEY >> .env
-          echo GOOGLE_MAPS_API_KEY=$GOOGLE_MAPS_API_KEY >> .env
-          echo INTERCOM_APP_ID=$INTERCOM_APP_ID >> .env
-          echo INTERCOM_IOS_API_KEY=$INTERCOM_IOS_API_KEY >> .env
-          echo POSTHOG_API_KEY=$POSTHOG_API_KEY >> .env
-          echo GOOGLE_CLIENT_ID=$GOOGLE_CLIENT_ID >> .env
-          echo GOOGLE_CLIENT_SECRET=$GOOGLE_CLIENT_SECRET >> .env
 
       - name: Set up Google Service Info
         script: |
@@ -1263,17 +1215,8 @@ workflows:
 
       - name: Set up App .env
         script: |
-          echo OPENAI_API_KEY=$OPENAI_API_KEY >> .env
-          echo INSTABUG_API_KEY=$INSTABUG_API_KEY >> .env
-          echo ONESIGNAL_APP_ID=$ONESIGNAL_APP_ID >> .env
-          echo GROWTHBOOK_API_KEY=$GROWTHBOOK_API_KEY >> .env
-          echo GOOGLE_MAPS_API_KEY=$GOOGLE_MAPS_API_KEY >> .env
-          echo INTERCOM_APP_ID=$INTERCOM_APP_ID >> .env
-          echo INTERCOM_IOS_API_KEY=$INTERCOM_IOS_API_KEY >> .env
-          echo POSTHOG_API_KEY=$POSTHOG_API_KEY >> .env
-          echo GOOGLE_CLIENT_ID=$GOOGLE_CLIENT_ID >> .env
-          echo GOOGLE_CLIENT_SECRET=$GOOGLE_CLIENT_SECRET >> .env
-          echo GEMINI_API_KEY=$GEMINI_API_KEY >> .env
+          set -euo pipefail
+          bash scripts/write_app_env.sh macos
 
       - name: Extract version (from tag or auto-increment)
         script: |
@@ -1827,17 +1770,9 @@ workflows:
 
       - name: Set up App .env
         script: |
-          echo OPENAI_API_KEY=$OPENAI_API_KEY >> .env
-          echo INSTABUG_API_KEY=$INSTABUG_API_KEY >> .env
-          echo ONESIGNAL_APP_ID=$ONESIGNAL_APP_ID >> .env
+          set -euo pipefail
+          bash scripts/write_app_env.sh android
           echo API_BASE_URL=https://api.omi.me/ >> .env
-          echo GROWTHBOOK_API_KEY=$GROWTHBOOK_API_KEY >> .env
-          echo GOOGLE_MAPS_API_KEY=$GOOGLE_MAPS_API_KEY >> .env
-          echo INTERCOM_APP_ID=$INTERCOM_APP_ID >> .env
-          echo INTERCOM_ANDROID_API_KEY=$INTERCOM_ANDROID_API_KEY >> .env
-          echo POSTHOG_API_KEY=$POSTHOG_API_KEY >> .env
-          echo GOOGLE_CLIENT_ID=$GOOGLE_CLIENT_ID >> .env
-          echo GOOGLE_CLIENT_SECRET=$GOOGLE_CLIENT_SECRET >> .env
 
       - name: Get Flutter packages
         script: |
