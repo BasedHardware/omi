@@ -1,11 +1,16 @@
 import hashlib
+import logging
+import math
 from typing import Any, Dict, List, Optional
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
 from database.serving_query_reads import list_active_desktop_prompt_snapshots
+from utils.log_sanitizer import sanitize
 from utils.other import endpoints as auth
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(tags=['desktop-prompts'])
 
@@ -43,17 +48,50 @@ def rollout_bucket(uid: str, prompt_id: str) -> int:
 
 
 def prompt_matches_audience(doc: Dict[str, Any], uid: str, channel: str, build: int) -> bool:
-    audience = doc.get('audience') or {}
-    channels = audience.get('channels') or []
+    audience = doc.get('audience')
+    if audience is None:
+        audience = {}
+    elif not isinstance(audience, dict):
+        return False
+
+    channels = audience.get('channels')
+    if channels is None:
+        channels = []
+    elif not isinstance(channels, (list, tuple)):
+        return False
     if channels and channel not in channels:
         return False
-    min_build = audience.get('min_build') or 0
-    if build and min_build and build < min_build:
+
+    raw_min = audience.get('min_build')
+    if raw_min is None:
+        min_build = 0.0
+    elif isinstance(raw_min, bool):
         return False
-    rollout_pct = audience.get('rollout_pct')
-    if rollout_pct is None:
+    else:
+        try:
+            min_build = float(raw_min)
+        except (ValueError, TypeError, OverflowError):
+            return False
+        if not math.isfinite(min_build):
+            return False
+
+    if build and min_build and float(build) < min_build:
+        return False
+
+    raw_rollout = audience.get('rollout_pct')
+    if raw_rollout is None:
         rollout_pct = 100
-    return rollout_bucket(uid, str(doc.get('id'))) < int(rollout_pct)
+    elif isinstance(raw_rollout, bool):
+        return False
+    else:
+        try:
+            rollout_pct = int(raw_rollout)
+        except (ValueError, TypeError, OverflowError):
+            return False
+        if not 0 <= rollout_pct <= 100:
+            return False
+
+    return rollout_bucket(uid, str(doc.get('id'))) < rollout_pct
 
 
 def spec_from_doc(doc: Dict[str, Any]) -> Optional[DesktopPromptSpec]:
@@ -62,18 +100,43 @@ def spec_from_doc(doc: Dict[str, Any]) -> Optional[DesktopPromptSpec]:
     prompt_id = doc.get('id')
     if not prompt_id or prompt_type not in ALLOWED_TYPES or not question:
         return None
+
     trigger = doc.get('trigger') or {}
+    if not isinstance(trigger, dict):
+        trigger = {}
     cta = doc.get('cta') or {}
+    if not isinstance(cta, dict):
+        cta = {}
+
+    raw_options = doc.get('options')
+    if isinstance(raw_options, (list, tuple)):
+        options = [str(o) for o in raw_options][:6]
+    else:
+        options = []
+
+    try:
+        trigger_count = int(trigger.get('count') or 0)
+    except (ValueError, TypeError, OverflowError):
+        trigger_count = 0
+
+    try:
+        max_per_day = int(doc.get('max_per_day') or 1)
+    except (ValueError, TypeError, OverflowError):
+        max_per_day = 1
+
+    cta_label = cta.get('label')
+    cta_url = cta.get('url')
+
     return DesktopPromptSpec(
         id=str(prompt_id),
-        type=prompt_type,
+        type=str(prompt_type),
         question=str(question),
-        options=[str(o) for o in (doc.get('options') or [])][:6],
-        cta_label=cta.get('label'),
-        cta_url=cta.get('url'),
+        options=options,
+        cta_label=cta_label if isinstance(cta_label, str) else None,
+        cta_url=cta_url if isinstance(cta_url, str) else None,
         trigger_kind=str(trigger.get('kind') or 'app_launch'),
-        trigger_count=int(trigger.get('count') or 0),
-        max_per_day=int(doc.get('max_per_day') or 1),
+        trigger_count=trigger_count,
+        max_per_day=max_per_day,
     )
 
 
@@ -83,14 +146,34 @@ def get_desktop_prompts(
     build: int = 0,
     uid: str = Depends(auth.get_current_user_uid),
 ) -> DesktopPromptsResponse:
+    if build < 0:
+        raise HTTPException(status_code=400, detail='build must be non-negative')
+    if not channel or len(channel) > 64:
+        raise HTTPException(status_code=400, detail='channel parameter is invalid')
+
+    try:
+        snapshots = list_active_desktop_prompt_snapshots()
+    except Exception as e:
+        logger.error('Failed to list active desktop prompt snapshots: %s', sanitize(e))
+        raise HTTPException(status_code=500, detail='Failed to retrieve desktop prompts')
+
     prompts: List[DesktopPromptSpec] = []
-    for snapshot in list_active_desktop_prompt_snapshots():
-        doc = snapshot.to_dict() or {}
-        doc.setdefault('id', snapshot.id)
-        if not prompt_matches_audience(doc, uid, channel, build):
+    for snapshot in snapshots:
+        try:
+            doc = snapshot.to_dict() or {}
+            doc.setdefault('id', snapshot.id)
+            if not prompt_matches_audience(doc, uid, channel, build):
+                continue
+            spec = spec_from_doc(doc)
+            if spec is not None:
+                prompts.append(spec)
+        except Exception as e:
+            logger.warning(
+                'Skipping malformed desktop prompt snapshot %s: %s',
+                sanitize(snapshot.id),
+                sanitize(e),
+            )
             continue
-        spec = spec_from_doc(doc)
-        if spec is not None:
-            prompts.append(spec)
+
     prompts.sort(key=lambda p: p.id)
     return DesktopPromptsResponse(prompts=prompts)
