@@ -1,14 +1,17 @@
 """Lead Agent selection, the agent-facing voice inbox, and signed webhook delivery."""
 
 import asyncio
+import contextlib
 import hashlib
 import hmac
 import io
 import json
 import os
+import pathlib
 import socket
 import subprocess
 import threading
+import urllib.error
 from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from types import SimpleNamespace
@@ -34,7 +37,7 @@ from tests.unit.fixtures.generic_firestore_fake import FakeDocumentReference, Fa
 from utils import http_client, voice_inbox, webhook_delivery, webhooks
 from utils.enrichment import admission
 from utils.other import endpoints as auth_endpoints
-from utils.voice_inbox_guide import HOOK_SCRIPT, LONG_POLL_LISTENER, VOICE_INBOX_GUIDE
+from utils.voice_inbox_guide import CHAT_LISTENER, HOOK_SCRIPT, LONG_POLL_LISTENER, VOICE_INBOX_GUIDE
 
 UID = 'user-a'
 KEY = 'key-1'
@@ -375,6 +378,404 @@ def test_example_listener_passes_the_self_test_to_its_handler(monkeypatch):
     with pytest.raises(Stop):
         exec(compile(LONG_POLL_LISTENER, 'omi_listener.py', 'exec'), {})
     assert 'conv-1' in commands[1][-1]
+
+
+def test_example_listener_gives_a_failing_agent_a_minute(monkeypatch):
+    """An agent at its usage limit would otherwise be started again every five seconds."""
+
+    class Stop(BaseException):
+        pass
+
+    pauses = []
+
+    def run(command, check):
+        raise subprocess.CalledProcessError(1, command)
+
+    def sleep(seconds):
+        pauses.append(seconds)
+        raise Stop
+
+    monkeypatch.setenv('OMI_API_KEY', 'omi_mcp_test')
+    wake = json.dumps({'cursor': '1-0', 'message_ids': ['test_123']}).encode()
+    monkeypatch.setattr('urllib.request.urlopen', lambda *_a, **_k: io.BytesIO(wake))
+    monkeypatch.setattr('subprocess.run', run)
+    monkeypatch.setattr('time.sleep', sleep)
+    with pytest.raises(Stop):
+        exec(compile(LONG_POLL_LISTENER, 'omi_listener.py', 'exec'), {})
+    assert pauses == [60]
+
+
+def test_example_listener_waits_before_it_asks_a_busy_server_again(monkeypatch):
+    class Stop(BaseException):
+        pass
+
+    pauses = []
+    replies = [{}, {'Retry-After': '7'}, {'Retry-After': '0'}]
+
+    def busy(*_a, **_k):
+        if not replies:
+            raise Stop
+        raise urllib.error.HTTPError('', 429, 'busy', replies.pop(0), io.BytesIO(b''))
+
+    monkeypatch.setenv('OMI_API_KEY', 'omi_mcp_test')
+    monkeypatch.setattr('urllib.request.urlopen', busy)
+    monkeypatch.setattr('time.sleep', pauses.append)
+    with pytest.raises(Stop):
+        exec(compile(LONG_POLL_LISTENER, 'omi_listener.py', 'exec'), {})
+    assert pauses == [30, 7, 5]
+
+
+class _ChatListener:
+    """Runs the chat listener against a small copy of the voice inbox."""
+
+    def __init__(self, monkeypatch, capsys):
+        self.calls, self.pauses, self.timeouts, self.pending, self.waits, self.faults = [], [], {}, [], [], []
+        self._monkeypatch, self._capsys = monkeypatch, capsys
+
+    def _omi(self, request, timeout):
+        path = request.full_url.removeprefix('https://api.omi.me/v1/mcp/voice-inbox')
+        call = f'{request.get_method()} {path}'
+        self.calls.append(call)
+        self.timeouts[path.split('?')[0]] = timeout
+        if self.faults:
+            fault = self.faults.pop(0)
+            if fault is not None:
+                raise fault
+        if request.get_method() == 'POST':
+            message_id = path.removeprefix('/').removesuffix('/ack')
+            known = [item for item in self.pending if item['id'] == message_id]
+            if not known:
+                raise _refusal(404, b'{"detail":"Voice prompt not found"}')
+            self.pending.remove(known[0])
+            return io.BytesIO(b'{}')
+        if 'status=pending' in path:
+            return io.BytesIO(json.dumps({'items': self.pending}).encode())
+        if not self.waits:
+            pytest.fail('it waits for more than this test has')
+        return io.BytesIO(json.dumps(self.waits.pop(0)).encode())
+
+    def say(self, *message_ids):
+        """Newest first, as Omi lists them."""
+        for message_id in message_ids:
+            self.pending.insert(0, {'id': message_id, 'text': f'say {message_id}', 'created_at': f'at {message_id}'})
+
+    def run(self, *answered):
+        self.calls.clear()
+        self._monkeypatch.setattr('sys.argv', ['omi_chat_listener.py', *answered])
+        script = {}
+        try:
+            exec(compile(CHAT_LISTENER, 'omi_chat_listener.py', 'exec'), script)
+        finally:
+            if 'lock' in script:
+                script['lock'].close()  # As when its process ends.
+            printed = self._capsys.readouterr()
+            self.notes = printed.err.splitlines()
+        return json.loads(printed.out)['said']
+
+
+def _refusal(code, body, **headers):
+    return urllib.error.HTTPError('', code, 'no', headers, io.BytesIO(body))
+
+
+def _said(*message_ids):
+    return [{'id': i, 'text': f'say {i}', 'spoken_at': f'at {i}'} for i in message_ids]
+
+
+def _kept(name, key='omi_mcp_test'):
+    """A file that the chat listener keeps for this key."""
+    folder = pathlib.Path.home() / '.omi_chat_listener' / hashlib.sha256(key.encode()).hexdigest()[:12]
+    folder.mkdir(parents=True, exist_ok=True)
+    return folder / name
+
+
+@pytest.fixture
+def chat_listener(monkeypatch, tmp_path, capsys):
+    listener = _ChatListener(monkeypatch, capsys)
+    monkeypatch.setenv('OMI_API_KEY', 'omi_mcp_test')
+    monkeypatch.setenv('HOME', str(tmp_path))
+    monkeypatch.setattr('urllib.request.urlopen', listener._omi)
+    monkeypatch.setattr('time.sleep', listener.pauses.append)
+    return listener
+
+
+def test_example_chat_listener_ends_with_what_was_said(chat_listener):
+    chat_listener.waits = [{'cursor': '2-0', 'message_ids': []}, {'cursor': '3-0', 'message_ids': ['test_9']}]
+    assert chat_listener.run() == [{'test_id': 'test_9'}]
+    assert chat_listener.calls[:2] == ['GET ?status=pending&limit=50', 'GET /wait?after=0-1&wait_seconds=50']
+    assert chat_listener.notes == ['waiting'], 'said once, however long the wait'
+    assert chat_listener.timeouts['/wait'] > 50, 'the wait may last as long as Omi holds it'
+
+    chat_listener.say('m1', 'm2')
+    assert chat_listener.run('test_9') == _said('m1', 'm2'), 'oldest first'
+    assert chat_listener.calls == ['GET ?status=pending&limit=50'], 'a test id is not a prompt to acknowledge'
+    assert chat_listener.run() == _said('m1', 'm2'), 'unanswered prompts come first after a restart'
+
+    assert chat_listener.run('m1') == _said('m2')
+    chat_listener.waits = [{'cursor': '5-0', 'message_ids': ['test_10']}]
+    assert chat_listener.run('m2', 'm2') == [{'test_id': 'test_10'}]
+    assert chat_listener.calls == [
+        'POST /m2/ack',
+        'GET ?status=pending&limit=50',
+        'GET /wait?after=3-0&wait_seconds=50',
+    ]
+    assert chat_listener.pauses == []
+
+
+@pytest.mark.parametrize('stopped_at', [0, 1])
+def test_a_stopped_chat_listener_still_acknowledges_what_was_answered(chat_listener, monkeypatch, stopped_at):
+    class Stop(BaseException):
+        pass
+
+    def stop(_seconds):
+        raise Stop
+
+    chat_listener.say('m1', 'm2')
+    chat_listener.faults = [None] * stopped_at + [ConnectionError()]
+    with monkeypatch.context() as patched:
+        patched.setattr('time.sleep', stop)
+        with pytest.raises(Stop):
+            chat_listener.run('m1', 'm2')
+    assert [item['id'] for item in chat_listener.pending] == ['m2', 'm1'][: 2 - stopped_at]
+
+    chat_listener.say('m3')
+    assert chat_listener.run() == _said('m3'), 'restarted without any id'
+    owed = ['POST /m1/ack', 'POST /m2/ack'][stopped_at:]
+    assert chat_listener.calls == [*owed, 'GET ?status=pending&limit=50']
+
+
+class _Killed(BaseException):
+    pass
+
+
+@contextlib.contextmanager
+def _killed_while_saving(monkeypatch, name, moment, save):
+    saves = []
+    real_open = io.open
+
+    def opened(file, mode='r', *args, **kwargs):
+        opening = real_open(file, mode, *args, **kwargs)  # Opening for writing has already emptied the file.
+        if 'w' in mode and pathlib.Path(file).name.startswith(name):
+            saves.append(file)
+            if moment == 'new file written' and len(saves) == save:
+                opening.close()
+                raise _Killed
+        return opening
+
+    def replaced(source, target):
+        if len(saves) == save:
+            raise _Killed
+        real_replace(source, target)
+
+    real_replace = os.replace
+    with monkeypatch.context() as patched:
+        patched.setattr('io.open', opened)
+        if moment == 'about to replace':
+            patched.setattr('os.replace', replaced)
+        with pytest.raises(_Killed):
+            yield
+    assert len(saves) == save
+
+
+_MOMENTS = pytest.mark.parametrize('moment', ['new file written', 'about to replace'])
+
+
+@_MOMENTS
+@pytest.mark.parametrize('save', [1, 2], ids=['at the start', 'after an acknowledgment'])
+def test_a_chat_listener_killed_while_it_saves_keeps_every_answered_id(chat_listener, monkeypatch, moment, save):
+    """Only new questions come after the restart, whatever the kill interrupted."""
+    chat_listener.say('m1', 'm2')
+    _kept('answered').write_text('m1\nm2')
+    with _killed_while_saving(monkeypatch, 'answered', moment, save):
+        chat_listener.run()
+
+    chat_listener.say('m3')
+    assert chat_listener.run() == _said('m3')
+
+
+@_MOMENTS
+@pytest.mark.parametrize('before', ['', 'm1'])
+def test_answered_ids_count_as_kept_only_once_the_chat_listener_says_so(chat_listener, monkeypatch, moment, before):
+    chat_listener.say('m1', 'm2')
+    _kept('answered').write_text(before)
+    with _killed_while_saving(monkeypatch, 'answered', moment, save=1):
+        chat_listener.run('m1', 'm2')
+    assert not any(note.startswith('saved') for note in chat_listener.notes), 'so the chat gives them again'
+
+    chat_listener.say('m3')
+    assert chat_listener.run('m1', 'm2') == _said('m3')
+    assert chat_listener.notes == ['saved m1 m2']
+
+
+@_MOMENTS
+def test_a_chat_listener_killed_while_it_moves_its_bookmark_keeps_the_old_one(chat_listener, monkeypatch, moment):
+    _kept('cursor').write_text('3-0')
+    chat_listener.waits = [{'cursor': '4-0', 'message_ids': []}, {'cursor': '5-0', 'message_ids': ['test_9']}]
+    with _killed_while_saving(monkeypatch, 'cursor', moment, save=1):
+        chat_listener.run()
+    assert chat_listener.run() == [{'test_id': 'test_9'}]
+    assert chat_listener.calls[-1] == 'GET /wait?after=3-0&wait_seconds=50'
+
+
+@pytest.mark.parametrize('saved_by', ['this version', 'an earlier version'])
+def test_two_agents_on_one_computer_keep_their_answered_prompts_apart(chat_listener, monkeypatch, capsys, saved_by):
+    other = _ChatListener(monkeypatch, capsys)
+
+    def run(listener, key, *answered):
+        monkeypatch.setenv('OMI_API_KEY', key)
+        monkeypatch.setattr('urllib.request.urlopen', listener._omi)
+        return listener.run(*answered)
+
+    chat_listener.say('a1', 'a2')
+    other.say('b1')
+    if saved_by == 'this version':
+        chat_listener.faults = [_refusal(401, b'')]
+        with pytest.raises(SystemExit):
+            run(chat_listener, 'omi_mcp_a', 'a1', 'a2')
+    else:
+        (pathlib.Path.home() / '.omi_chat_answered').write_text('a1\na2')
+        (pathlib.Path.home() / '.omi_chat_cursor').write_text('7-0')
+    assert run(other, 'omi_mcp_b') == _said('b1')
+    assert (other.notes == []) is (saved_by == 'this version'), 'only an old file names prompts of another key'
+
+    chat_listener.say('a3')
+    assert run(chat_listener, 'omi_mcp_a') == _said('a3'), 'neither lost nor repeated'
+    assert run(other, 'omi_mcp_b') == _said('b1')
+    assert other.calls == ['GET ?status=pending&limit=50'], 'the old file is read once'
+    other.waits = [{'cursor': '9-0', 'message_ids': ['test_9']}]
+    run(other, 'omi_mcp_b', 'b1')
+    assert other.calls[-1] == f'GET /wait?after={"0-1" if saved_by == "this version" else "7-0"}&wait_seconds=50'
+    assert not any('omi_mcp' in str(path) for path in pathlib.Path.home().rglob('*'))
+
+
+@pytest.mark.parametrize('ids, again', [(['m1'], []), ([], ['m1'])], ids=['as the guide says', 'without ids'])
+def test_a_new_key_needs_the_last_answered_ids_once(chat_listener, monkeypatch, ids, again):
+    chat_listener.say('m1')
+    chat_listener.faults = [_refusal(401, b'')]
+    with pytest.raises(SystemExit):
+        chat_listener.run('m1')
+    assert chat_listener.notes[0] == 'saved m1', 'saved for the old key, but Omi does not have it'
+    chat_listener.say('m2')
+
+    monkeypatch.setenv('OMI_API_KEY', 'omi_mcp_new')
+
+    assert chat_listener.run(*ids) == _said(*again, 'm2')
+
+
+def test_only_one_chat_listener_runs_for_a_key(chat_listener, monkeypatch, capsys):
+    chat_listener.waits = [{'cursor': '2-0', 'message_ids': ['test_9']}]
+    second = _ChatListener(monkeypatch, capsys)
+
+    def start_a_second_one(request, timeout):
+        if '/wait' in request.full_url:
+            with pytest.raises(SystemExit, match='another listener with this key already runs'):
+                second.run('m1')
+            assert second.calls == [] and second.notes[-1:] != ['saved m1']
+            monkeypatch.setenv('OMI_API_KEY', 'omi_mcp_other')
+            second.say('b1')
+            monkeypatch.setattr('urllib.request.urlopen', second._omi)
+            assert second.run() == _said('b1'), 'another key has its own'
+        return chat_listener._omi(request, timeout)
+
+    monkeypatch.setattr('urllib.request.urlopen', start_a_second_one)
+    assert chat_listener.run() == [{'test_id': 'test_9'}]
+
+
+def test_a_question_that_ends_the_wait_is_read_from_the_list(chat_listener, monkeypatch):
+    chat_listener.waits = [{'cursor': '2-0', 'message_ids': ['m1']}]
+    answer = chat_listener._omi
+
+    def said_while_waiting(request, timeout):
+        reply = answer(request, timeout)
+        if '/wait' in request.full_url:
+            chat_listener.say('m1')
+        return reply
+
+    monkeypatch.setattr('urllib.request.urlopen', said_while_waiting)
+    assert chat_listener.run() == _said('m1')
+    assert chat_listener.calls == [
+        'GET ?status=pending&limit=50',
+        'GET /wait?after=0-1&wait_seconds=50',
+        'GET ?status=pending&limit=50',
+    ]
+
+
+def test_one_prompt_that_omi_no_longer_has_does_not_hold_up_the_others(chat_listener):
+    chat_listener.say('second', 'third')
+    assert chat_listener.run('gone', 'second') == _said('third')
+    assert chat_listener.calls == ['POST /gone/ack', 'POST /second/ack', 'GET ?status=pending&limit=50']
+    assert chat_listener.notes == ['saved gone second', 'gone is no longer in Omi']
+    assert chat_listener.run() == _said('third')
+    assert chat_listener.calls == ['GET ?status=pending&limit=50'], 'the missing one is not asked about again'
+
+
+@pytest.mark.parametrize('code', [400, 401, 403, 404])
+def test_chat_listener_does_not_keep_asking_when_omi_refuses_the_list(chat_listener, code):
+    chat_listener.faults = [_refusal(code, b'omi_mcp_x')]
+    with pytest.raises(SystemExit, match=str(code)) as ended:
+        chat_listener.run()
+    assert 'omi_mcp_x' not in str(ended.value), 'an answer may name the key'
+    assert len(chat_listener.calls) == 1
+
+
+@pytest.mark.parametrize('code, body', [(401, b'omi_mcp_x'), (403, b'omi_mcp_x'), (404, b'omi_mcp_x'), (400, b'')])
+def test_chat_listener_ends_when_omi_refuses_it(chat_listener, code, body):
+    chat_listener.say('m1')
+    chat_listener.faults = [_refusal(code, body)]
+    with pytest.raises(SystemExit, match=str(code)) as ended:
+        chat_listener.run('m1')
+    assert 'omi_mcp_x' not in str(ended.value), 'an answer may name the key'
+    chat_listener.say('m2')
+    assert chat_listener.run() == _said('m2'), 'the answered one is acknowledged once Omi takes the key again'
+
+
+@pytest.mark.parametrize(
+    'fault, pause',
+    [
+        (_refusal(429, b''), 30),
+        (_refusal(503, b'', **{'Retry-After': '7'}), 7),
+        (_refusal(429, b'', **{'Retry-After': '0'}), 5),
+        (ConnectionError(), 5),
+    ],
+)
+def test_chat_listener_waits_before_it_tries_again(chat_listener, fault, pause):
+    chat_listener.say('m1')
+    chat_listener.faults = [fault]
+    assert chat_listener.run() == _said('m1')
+    assert chat_listener.pauses == [pause]
+
+
+@pytest.mark.parametrize('stored', ['', 'garbage'])
+def test_chat_listener_starts_over_from_a_broken_bookmark(chat_listener, stored):
+    _kept('cursor').write_text(stored)
+    chat_listener.waits = [{'cursor': '3-0', 'message_ids': ['test_9']}]
+    assert chat_listener.run() == [{'test_id': 'test_9'}]
+    assert chat_listener.calls[-1] == 'GET /wait?after=0-1&wait_seconds=50'
+
+
+def test_guide_says_how_to_run_the_chat_listener():
+    section = VOICE_INBOX_GUIDE.split('## 2d.')[1].split('## 3.')[0]
+    assert CHAT_LISTENER in section
+    assert '`python3 ./omi_chat_listener.py <id> <id>`' in section
+    assert 'also the ones you skipped' in section
+    assert 'Remember these ids until it prints `saved` with them.' in section
+    assert 'with the ids it did not print `saved` for' in section
+    assert 'already runs with this key, stop and remove it first' in section
+    assert (
+        'new API key, give its first start the ids of the last prompts you answered, also the saved\n   ones.'
+        in section
+    )
+    assert 'When it first prints `waiting`, do sections 3 and 4.' in section
+
+
+def test_guide_calls_the_button_connected_only_for_the_lead_agent():
+    """The self-test reaches every key, also while another agent answers the button."""
+    test = VOICE_INBOX_GUIDE.split('## 4. Test it')[1].split('## Security')[0]
+    assert 'real prompts will not arrive until the user selects you' in test
+    assert '`is_lead_agent` is `true`' in test and 'If `is_lead_agent` is `false`, go back to section 3.' in test
+    lead = VOICE_INBOX_GUIDE.split('## 3.')[1].split('## 4.')[0]
+    assert '`active_lead_agent_name` answers their pendant button now' in lead
+    assert 'do sections 3 and 4' in VOICE_INBOX_GUIDE.split('## 2c.')[1].split('## 2d.')[0]
+    assert 'button is connected' not in VOICE_INBOX_GUIDE
 
 
 def test_example_hook_wakes_the_agent_only_for_new_words(tmp_path):
