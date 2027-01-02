@@ -3,6 +3,7 @@ package docstore_test
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"testing"
@@ -23,6 +24,7 @@ func TestSourceStates(t *testing.T) {
 		"cut": {"deleted_spans": []any{map[string]any{"start": 1}}}, "moved-claims": {"v3_claims_transferred_to": "live"},
 		"foreign-row": {"owner_uid": "other"}, "owned": {"owner_uid": "owner", "id": "owned"},
 		"alias-live": {"id": "old-live"}, "alias-gone": {"id": "old-gone"}, "alias-invalid": {"id": "a/b"},
+		"undecoded": {"_recovery_transcript_decoded": false}, "decoded": {"_recovery_transcript_decoded": true},
 		// A merge keeps its own deleted flag. The state is that of the conversation that holds the words.
 		"to-live": {"deleted": true, "sync_merged_into": "live"}, "to-to-live": {"deleted": true, "sync_merged_into": "to-live"},
 		"to-locked": {"deleted": true, "sync_merged_into": "locked"}, "locked-to-live": {"is_locked": true, "sync_merged_into": "live"},
@@ -47,36 +49,53 @@ func TestSourceStates(t *testing.T) {
 	}
 	b.SetAll(t, documents)
 	want := map[string]string{
-		"live": "", "missing": "", "owned": "", "alias-live": "", "to-live": "", "to-to-live": "", "hop-02": "",
+		"live": "", "missing": "", "owned": "", "alias-live": "", "to-live": "", "to-to-live": "", "hop-02": "", "decoded": "",
 		"gone": "removed hidden", "held-off": "removed hidden", "kept": "removed", "into": "removed", "a/b": "removed hidden", "": "removed hidden",
 		"locked": "hidden restricted", "to-locked": "hidden restricted", "locked-to-live": "hidden restricted",
 	}
 	for _, id := range []string{"held", "deleted-row", "cut", "moved-claims", "foreign-row", "alias-gone", "alias-invalid",
-		"to-held", "held-to-live", "to-marked", "to-missing", "loop-a", "loop-b", "hop-01"} {
+		"undecoded", "to-held", "held-to-live", "to-marked", "to-missing", "loop-a", "loop-b", "hop-01"} {
 		want[id] = "hidden restricted"
 	}
-	// Each chain needs its own check, or the hops of a longer one would be seen already.
-	for id, expected := range want {
-		err := b.Store.ReadTenant(t.Context(), &alive{tenant: "owner"}, func(tx docstore.TenantReadTx) error {
-			states, err := tx.SourceStates([]string{id, id}, sourceRule())
-			var got []string
-			for name, set := range map[string]bool{"removed": states.Removed(id), "hidden": states.Hidden(id), "restricted": states.Restricted(id)} {
-				if set {
-					got = append(got, name)
+	checkStates(t, b.Store, want)
+}
+
+// checkStates asks for every conversation alone and then for all at once: what else is in a call
+// must not change an answer.
+func checkStates(t *testing.T, store *docstore.Store, want map[string]string) {
+	t.Helper()
+	all := slices.Collect(maps.Keys(want))
+	calls := [][]string{all}
+	for _, id := range all {
+		calls = append(calls, []string{id, id})
+	}
+	for _, ids := range calls {
+		if err := store.ReadTenant(t.Context(), &alive{tenant: "owner"}, func(tx docstore.TenantReadTx) error {
+			states, err := tx.SourceStates(ids, sourceRule())
+			for _, id := range ids {
+				if got := stateText(states, id); err == nil && got != want[id] {
+					t.Errorf("%q among %d = %q, want %q", id, len(ids), got, want[id])
 				}
 			}
-			slices.SortFunc(got, func(a, b string) int {
-				return strings.Index("removed hidden restricted", a) - strings.Index("removed hidden restricted", b)
-			})
-			if text := strings.Join(got, " "); text != expected {
-				t.Errorf("%q = %q, want %q", id, text, expected)
-			}
 			return err
-		})
-		if err != nil {
-			t.Fatal(id, err)
+		}); err != nil {
+			t.Fatal(ids, err)
 		}
 	}
+}
+
+func stateText(states docstore.SourceStates, id string) string {
+	var set []string
+	if states.Removed(id) {
+		set = append(set, "removed")
+	}
+	if states.Hidden(id) {
+		set = append(set, "hidden")
+	}
+	if states.Restricted(id) {
+		set = append(set, "restricted")
+	}
+	return strings.Join(set, " ")
 }
 
 func TestSourceStatesFailClosed(t *testing.T) {
@@ -119,6 +138,37 @@ func TestSourceStatesReadsEachConversationOnce(t *testing.T) {
 		total += n
 	}
 	if total != 1+66+65 {
+		t.Errorf("%d reads: %v", total, reads)
+	}
+}
+
+// Each conversation of a chain is also asked for itself, so its merge target is already read.
+func TestSourceStatesReadsAMergeChainOnce(t *testing.T) {
+	b := open(t)
+	store, reads := meteredStore(t, b)
+	b.SetAll(t, map[string]map[string]any{
+		"users/owner/conversations/a": {"deleted": true, "sync_merged_into": "b"},
+		"users/owner/conversations/b": {"deleted": true, "sync_merged_into": "c"},
+		"users/owner/conversations/c": {"deleted": true, "sync_merged_into": "d"},
+		"users/owner/conversations/d": {"title": "x"},
+	})
+	if err := store.ReadTenant(t.Context(), &alive{tenant: "owner"}, func(tx docstore.TenantReadTx) error {
+		ids := []string{"a", "b", "c", "d"}
+		states, err := tx.SourceStates(ids, sourceRule())
+		for _, id := range ids {
+			if got := stateText(states, id); got != "" {
+				t.Errorf("%s = %q", id, got)
+			}
+		}
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	total := 0
+	for _, n := range reads {
+		total += n
+	}
+	if total != 1+4+4 { // The owner's fence, four markers and four conversations.
 		t.Errorf("%d reads: %v", total, reads)
 	}
 }

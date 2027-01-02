@@ -171,6 +171,7 @@ func TestSuggestedHidesDeletedSourcesAndKeepsAnswers(t *testing.T) {
 	b.candidate(t, "gone", 1, nil, "deleted")
 	b.candidate(t, "mixed", 2, nil, "deleted", "live")
 	b.candidate(t, "unsourced", 3, nil)
+	b.candidate(t, "kept", 3, nil, "merged")
 	// A hidden suggestion does not take the place of the same one from a live conversation.
 	b.candidate(t, "twin-gone", 4, same("Twin"), "deleted-too")
 	b.candidate(t, "twin-live", 5, same("Twin"), "live")
@@ -187,8 +188,8 @@ func TestSuggestedHidesDeletedSourcesAndKeepsAnswers(t *testing.T) {
 		"account_generation": 0, "expires_at": b.now.Add(time.Hour), "dedupe_key": "candidate_" + hex.EncodeToString(digest[:16]),
 	})
 
-	// Three markers: deleted, live and deleted-too. Closed suggestions cost no read.
-	b.list(t, "surface=suggested", 3, false, "mixed", "unsourced", "twin-live")
+	// Four markers: deleted, live, merged and deleted-too. Closed suggestions cost no read.
+	b.list(t, "surface=suggested", 4, false, "mixed", "kept", "unsourced", "twin-live")
 }
 
 func TestStagedTasksHideRowsFromDeletedConversations(t *testing.T) {

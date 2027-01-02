@@ -46,8 +46,9 @@ func onScreen(row stagedtasks.Document) bool {
 }
 
 // gone reports whether the staged-task list hides a Candidate: the conversation it quotes, which
-// is the first it cites, is withheld or locked, or none of its sources is left. A historical row
-// whose conversation cannot be checked is still a source.
+// is the first it cites, is withheld or locked, or all its sources were deleted (task_visible in
+// backend/utils/action_item_visibility.py). A later source that is only withheld or locked is
+// still left. So is a historical row whose conversation cannot be checked.
 func (l legacySources) gone(row stagedtasks.Document, states docstore.SourceStates) bool {
 	cited := docstore.TaskSources(row)
 	if len(cited) > 0 && states.Restricted(cited[0]) {
@@ -65,7 +66,8 @@ func (l legacySources) gone(row stagedtasks.Document, states docstore.SourceStat
 			cited = append(cited, conversation)
 		}
 	}
-	return len(cited) > 0 && !slices.ContainsFunc(cited, func(id string) bool { return !states.Hidden(id) })
+	// A Candidate that cites nothing itself quotes the first historical row it stands for.
+	return len(cited) > 0 && (states.Restricted(cited[0]) || !states.Shown(cited))
 }
 
 // goneRecord is gone for the routes that answer the stored Candidate with all its evidence, as

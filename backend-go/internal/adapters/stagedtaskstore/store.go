@@ -177,12 +177,12 @@ func scanAll(tx docstore.TenantReadTx, scan docstore.GroupScan, budget int, visi
 	}
 }
 
-// Projection reads historical and compatibility rows under one generation snapshot. Python ranks
-// both whole collections, so a long history of closed rows must not refuse the open ones. Each
-// query is one page and the request deadline bounds the number of pages.
+// Projection reads historical and compatibility rows under one generation snapshot. The route has
+// no rate limit, so each collection stops at maxScanRows. Python has no such limit. A longer
+// collection answers 503, because a partial one could rank wrongly or show a superseded row.
 func (s *Store) Projection(ctx context.Context, call apix.Call) (legacy, candidates []stagedtasks.Document, err error) {
 	err = s.read(ctx, call, func(tx docstore.TenantReadTx, generation int64) error {
-		if e := projectionRows(tx, generation, &legacy, &candidates); e != nil {
+		if e := projectionRows(tx, generation, &legacy, &candidates, maxScanRows); e != nil {
 			return e
 		}
 		return closeDeletedRows(tx, legacy, candidates)
@@ -253,13 +253,16 @@ func overrideScan(generation int64, now time.Time) docstore.GroupScan {
 	}
 }
 
-func projectionRows(tx docstore.TenantReadTx, generation int64, legacy, candidates *[]stagedtasks.Document) error {
+// projectionRows reads both collections, each up to budget rows, or to its end when budget is 0.
+// Neither query can leave closed rows out. Old staged rows have no completed field, which an
+// equality filter would drop, and a closed Candidate still suppresses the rows it stands for.
+func projectionRows(tx docstore.TenantReadTx, generation int64, legacy, candidates *[]stagedtasks.Document, budget int) error {
 	scan := docstore.GroupScan{Collection: "staged_tasks", Fields: []string{
 		"description", "completed", "created_at", "updated_at", "due_at", "source",
 		"priority", "metadata", "category", "relevance_score", "conversation_id",
 		"is_locked", "source_conversation_id", "provenance", "evidence_refs",
 	}}
-	if scanErr := scanAll(tx, scan, 0, func(row docstore.ScanRow) {
+	if scanErr := scanAll(tx, scan, budget, func(row docstore.ScanRow) {
 		id := path.Base(row.Path)
 		if pyvalue.Truthy(row.Fields["completed"]) {
 			// A closed row only names the conversation of a Candidate that stands for it.
@@ -270,7 +273,7 @@ func projectionRows(tx docstore.TenantReadTx, generation int64, legacy, candidat
 	}); scanErr != nil {
 		return scanErr
 	}
-	if scanErr := scanAll(tx, candidateScan(generation), 0, func(row docstore.ScanRow) {
+	if scanErr := scanAll(tx, candidateScan(generation), budget, func(row docstore.ScanRow) {
 		if data := candidateDocument(row.Fields, generation); stagedtasks.Compatible(data) {
 			*candidates = append(*candidates, data)
 		}

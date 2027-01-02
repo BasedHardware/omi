@@ -85,7 +85,10 @@ func TestCandidateVisibilityFollowsItsConversations(t *testing.T) {
 		{"deleted-then-live", []string{"deleted", "live"}, false, true, true},
 		{"live-then-deleted", []string{"live", "deleted"}, false, true, true},
 		{"deleted-and-screen", []string{"deleted"}, true, true, true},
-		{"deleted-then-quarantined", []string{"deleted", "quarantined"}, false, false, false},
+		{"deleted-then-quarantined", []string{"deleted", "quarantined"}, false, true, false},
+		{"deleted-then-locked", []string{"deleted", "locked"}, false, true, false},
+		{"deleted-then-withdrawn", []string{"deleted", "withdrawn"}, false, true, false},
+		{"deleted-then-hold", []string{"deleted", "hold"}, false, false, false},
 		// The staged-task list answers no evidence, so a later source does not hide the task.
 		{"live-then-quarantined", []string{"live", "quarantined"}, false, true, false},
 		{"live-then-locked", []string{"live", "locked"}, false, true, false},
@@ -168,29 +171,37 @@ func TestStagedReadsFailWhenAConversationCannotBeRead(t *testing.T) {
 
 func TestStagedReadsAtTheRowLimit(t *testing.T) {
 	const limit = 5000
-	b := openSources(t)
 	user := "users/" + sourceOwner + "/"
-	rows := map[string]map[string]any{user + "staged_tasks/zz-open": {"description": "Open", "created_at": b.now}}
-	for i := range limit - 1 {
-		id := fmt.Sprintf("row-%04d", i)
-		rows[user+"staged_tasks/"+id] = map[string]any{"completed": true}
-		rows[user+"candidates/"+id] = map[string]any{"account_generation": 0, "created_at": b.now.Add(time.Duration(i) * time.Second)}
+	for _, collection := range []string{"staged_tasks", "candidates"} {
+		t.Run(collection, func(t *testing.T) {
+			b := openSources(t)
+			rows := map[string]map[string]any{}
+			closed := func(i int) map[string]any {
+				return map[string]any{"completed": true, "account_generation": 0, "created_at": b.now.Add(time.Duration(i) * time.Second)}
+			}
+			for i := range limit - 1 {
+				rows[fmt.Sprintf("%s%s/row-%04d", user, collection, i)] = closed(i)
+			}
+			b.raw.SetAll(t, rows)
+			open := "zz-open"
+			if collection == "candidates" {
+				b.candidate(t, open, 60, map[string]any{"source_surface": "legacy_staged"})
+			} else {
+				b.seed(t, user+"staged_tasks/"+open, map[string]any{"description": "Open", "created_at": b.now})
+			}
+			// Exactly the limit: the collection ends there, so nothing is missing.
+			if got := b.items(t); got[open] == "" || len(got) != 1 {
+				t.Errorf("at the limit = %v", got)
+			}
+			if collection == "candidates" {
+				b.list(t, "limit=1&offset=4999", 0, false, open)
+			}
+			// One row more could hide or reorder an open one, so the read refuses instead of answering a part.
+			b.seed(t, user+collection+"/0", closed(limit))
+			b.ask(t, "/v1/staged-tasks", http.StatusServiceUnavailable)
+			if collection == "candidates" {
+				b.ask(t, "/v1/candidates?limit=1&offset=5000", http.StatusServiceUnavailable)
+			}
+		})
 	}
-	b.raw.SetAll(t, rows)
-	b.candidate(t, "oldest", 60, nil)
-	// Exactly the limit: the collection ends there, so nothing is missing.
-	if got := b.items(t); got["zz-open"] != "Open" || len(got) != 1 {
-		t.Errorf("at the limit = %v", got)
-	}
-	b.list(t, "limit=1&offset=4999", 0, false, "oldest")
-
-	// Python ranks a whole history. A longer one must not hide the open row behind a 503.
-	b.raw.SetAll(t, map[string]map[string]any{
-		user + "staged_tasks/0":        {"completed": true},
-		user + "candidates/0-just-now": {"account_generation": 0, "created_at": b.now},
-	})
-	if got := b.items(t); got["zz-open"] != "Open" || len(got) != 1 {
-		t.Errorf("past the limit = %v", got)
-	}
-	b.ask(t, "/v1/candidates?limit=1&offset=5000", http.StatusServiceUnavailable)
 }

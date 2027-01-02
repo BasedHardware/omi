@@ -109,7 +109,7 @@ func (p Promoter) Promote(ctx context.Context, c apix.Call) (stagedtasks.Documen
 			return stagedtasks.ErrNoTask
 		}
 		var rows, candidates []stagedtasks.Document
-		if e := projectionRows(tx, gen, &rows, &candidates); e != nil {
+		if e := projectionRows(tx, gen, &rows, &candidates, 0); e != nil {
 			return e
 		}
 		var visibilityErr error
