@@ -66,7 +66,7 @@ func (e Expectation) CompareShared(python, goSide Observation) []string {
 func (e Expectation) CheckDeletion(want Snapshot, python, goSide Observation) []string {
 	diffs := e.status(python.Response)
 	switch {
-	case goSide.Response.Error != "":
+	case python.Response.Error != "" || goSide.Response.Error != "":
 		return append(diffs, "request_error")
 	case !goSide.Landed:
 		return append(diffs, "deletion: go never read the marker")

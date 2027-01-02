@@ -85,9 +85,10 @@ Start both servers with `FIRESTORE_EMULATOR_HOST` set to the **proxy** address. 
 commits and injects faults. A server that reaches the emulator directly fails every `atomic` and
 `after_admission` case.
 
-**The project and the Redis database are erased before every request.** Only loopback addresses, a
-`demo-*` project and a Redis database that starts empty are accepted
-(`TestSharedStateRefusals`, `TestSharedStateRedis`).
+**The project and the Redis database are erased before every request.** Only loopback addresses, and a
+`demo-*` project and a Redis database that both start empty, are accepted
+(`TestSharedStateRefusals`, `TestSharedStateRefusesUsedProject`, `TestSharedStateRedis`). A run
+leaves its last case behind, so give the next run a new project name.
 
 ### Cases
 
@@ -136,7 +137,7 @@ The example cases do not use every marker above.
   observed Redis keys, as `state/redis/...`, Python first. Redis expiries may differ by five seconds.
 - **Times.** An instant produced during the request matches one produced during the other. Its
   precision and offset form must still match, except in a `timestampValue`. A time the server failed
-  to update does not match. List a time it computes ahead, such as an expiry, in `volatile`.
+  to update does not match, provided the case seeds a fixed time in the past. List a time it computes ahead, such as an expiry, in `volatile`.
 - **Atomicity.** Go must write the `atomic` documents in one commit. Python may use more. Then each
   of Go's commits is failed in turn, once for good (`atomic/precondition/N`) and once with a
   retryable abort (`atomic/contention/N`). The documents must be as they were or as the successful

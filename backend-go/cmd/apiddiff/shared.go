@@ -258,7 +258,15 @@ func (r *runner) open(ctx context.Context, c sharedConfig, base apiddiff.Documen
 		}
 		closers = append(closers, r.stores.redis.Close)
 	}
-	if err = r.stores.reset(ctx, base, nil); err != nil {
+	// The ignored documents count here: nothing that exists may be erased.
+	found, err := stores{client: r.stores.client, base: r.stores.base, project: c.project}.snapshot(ctx, nil)
+	if err == nil && len(found.Firestore) > 0 {
+		err = errors.New("refusing to erase a Firestore project that is not empty")
+	}
+	if err == nil {
+		err = r.stores.reset(ctx, base, nil)
+	}
+	if err != nil {
 		return nil, errors.Join(err, closeAll())
 	}
 	if r.proxy, err = startProxy(ctx, listen, emulator); err != nil {

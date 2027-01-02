@@ -194,8 +194,8 @@ func pump(in grpc.ServerStream, out grpc.ClientStream) {
 	}
 }
 
-// replies forwards the answer. before runs once, after the first message arrives and before the
-// client sees it.
+// replies forwards the answer. before runs once the read has an answer, which may be "not found"
+// or an empty stream, and before the client sees it.
 func replies(in grpc.ServerStream, out grpc.ClientStream, before func()) error {
 	var message []byte
 	err := out.RecvMsg(&message)
@@ -204,7 +204,8 @@ func replies(in grpc.ServerStream, out grpc.ClientStream, before func()) error {
 			return sendErr
 		}
 	}
-	if err == nil && before != nil {
+	answered := err == nil || errors.Is(err, io.EOF) || status.Code(err) == codes.NotFound
+	if answered && before != nil {
 		before()
 	}
 	for err == nil {

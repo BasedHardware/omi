@@ -155,4 +155,9 @@ func TestDeletionRefusals(t *testing.T) {
 			t.Errorf("%d %s: %v", tc.status, tc.body, got)
 		}
 	}
+	got := Expectation{PythonStatus: 200}.CheckDeletion(Snapshot{}, Observation{Response: Response{Error: "timeout"}},
+		Observation{Landed: true, Response: Response{Status: 403}})
+	if !slices.Equal(got, []string{"request_error"}) {
+		t.Errorf("python never answered: %v", got)
+	}
 }

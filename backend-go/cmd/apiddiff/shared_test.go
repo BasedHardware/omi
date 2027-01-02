@@ -2,8 +2,10 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"io"
 	"net"
 	"net/http"
@@ -16,6 +18,13 @@ import (
 	"testing"
 	"time"
 
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/credentials/insecure"
+	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/encoding/protowire"
+
+	"github.com/BasedHardware/omi/backend-go/internal/apiddiff"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/redisx"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/redisx/redistest"
 )
@@ -121,6 +130,74 @@ func TestSharedStateIgnoresNamedBackgroundDocuments(t *testing.T) {
 		t.Fatal(got)
 	}
 	rig{on: true, broken: "background write", ignore: "sweeps/*"}.run(t, cases, 0)
+}
+
+func TestSharedStateRefusesUsedProject(t *testing.T) {
+	requireEmulator(t)
+	s := stores{client: localClient(10 * time.Second), base: "http://" + emulatorHost, project: redistest.Unique(t, "demo-used-"), ignored: []string{"keep/*"}}
+	if err := s.write(t.Context(), apiddiff.Documents{"keep/me": {}}); err != nil {
+		t.Fatal(err)
+	}
+	_, err := new(runner).open(t.Context(), sharedConfig{emulator: emulatorHost, proxy: freeAddress(t), project: s.project, ignore: "keep/*"}, nil)
+	if err == nil || !strings.Contains(err.Error(), "not empty") {
+		t.Fatal(err)
+	}
+	s.ignored = nil
+	if left, err := s.snapshot(t.Context(), nil); err != nil || len(left.Firestore) != 1 {
+		t.Fatal("the document was erased", left, err)
+	}
+}
+
+// Firestore answers a marker read with a message, a NOT_FOUND status or an empty stream.
+func TestMarkerLandsOnEveryAnswer(t *testing.T) {
+	requireEmulator(t)
+	name := "projects/demo-marker/databases/(default)/documents/account_deletions/u1"
+	for _, method := range []string{"BatchGetDocuments", "GetDocument"} {
+		t.Run(method, func(t *testing.T) {
+			address := freeAddress(t)
+			p, err := startProxy(t.Context(), address, emulatorHost)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() {
+				if closeErr := p.Close(); closeErr != nil {
+					t.Error(closeErr)
+				}
+			}()
+			p.arm(plan{marker: "account_deletions/u1", land: func(context.Context) error { return nil }})
+			conn, err := grpc.NewClient(address, grpc.WithTransportCredentials(insecure.NewCredentials()))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() {
+				if closeErr := conn.Close(); closeErr != nil {
+					t.Error(closeErr)
+				}
+			}()
+			// GetDocument names the document in field 1, BatchGetDocuments the database there and
+			// the documents in field 2.
+			request := protowire.AppendString(protowire.AppendTag(nil, 1, protowire.BytesType), name)
+			if method == "BatchGetDocuments" {
+				request = protowire.AppendString(protowire.AppendTag(nil, 1, protowire.BytesType), "projects/demo-marker/databases/(default)")
+				request = protowire.AppendString(protowire.AppendTag(request, 2, protowire.BytesType), name)
+			}
+			stream, err := conn.NewStream(t.Context(), &grpc.StreamDesc{ServerStreams: true}, "/google.firestore.v1.Firestore/"+method, grpc.ForceCodecV2(frames{}))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err = errors.Join(stream.SendMsg(&request), stream.CloseSend()); err != nil {
+				t.Fatal(err)
+			}
+			var reply []byte
+			err = stream.RecvMsg(&reply)
+			if method == "GetDocument" && status.Code(err) != codes.NotFound || method != "GetDocument" && err != nil {
+				t.Fatal(err)
+			}
+			if _, landed, recordErr := p.record(); !landed || recordErr != nil {
+				t.Fatal("the marker did not land", recordErr)
+			}
+		})
+	}
 }
 
 // TestSharedStateRedis needs a server of its own, because the harness erases the database.
