@@ -54,6 +54,8 @@
 * [`action_items_org.md`](action_items_org.md) — turn an action-item export
   into an Org-mode file with TODO/DONE headings and agenda DEADLINEs.
 * [`action_items_opml.md`](action_items_opml.md) — convert an action-item JSON export to OPML 2.0 for OmniFocus, Workflowy, and Logseq.
+* [`action_items_digest.md`](action_items_digest.md) — summarise action-item
+  exports into a digest: completion rate, overdue items and upcoming deadlines.
 * [`goals_markdown.md`](goals_markdown.md) — export goals and milestones to structured
   Markdown checklist trees for Obsidian & Notion.
 * [`memories_markdown.pt.md`](memories_markdown.pt.md) — exportar memórias e conhecimento do Omi para Markdown (Portuguese recipe).
