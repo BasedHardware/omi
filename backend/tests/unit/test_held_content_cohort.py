@@ -173,7 +173,7 @@ def test_writer_dry_run_tier_guard_and_schema(monkeypatch):
     monkeypatch.setenv('GCP_AGENT_TIER', 'dev-operator')
     monkeypatch.setenv('GOOGLE_APPLICATION_CREDENTIALS', '/synthetic/credentials')
     assert command.main(args + ['--apply'], client_factory=factory) == 0
-    factory.assert_called_once_with(project='based-hardware-dev')
+    factory.assert_called_once_with(project='based-hardware-dev', database='(default)')
     factory.return_value.collection.return_value.document.return_value.set.assert_called_once_with(
         {'environment': 'dev', 'tokens': 'pct:5'}, timeout=3.0, retry=None
     )
@@ -186,6 +186,7 @@ def test_writer_deny_and_all(monkeypatch, choice, tokens):
     factory = Mock()
     args = ['--project', 'based-hardware', '--environment', 'prod', *choice, '--apply']
     assert command.main(args, client_factory=factory) == 0
+    factory.assert_called_once_with(project='based-hardware', database='omi-uc1')  # never the nonexistent (default)
     factory.return_value.collection.return_value.document.return_value.set.assert_called_once_with(
         {'environment': 'prod', 'tokens': tokens}, timeout=3.0, retry=None
     )
