@@ -419,7 +419,8 @@ final class ScreenTaskRampBoundaryTests: XCTestCase {
   }
 
   func testPrivateBrowserTitlesCannotPassAllowedKeywordAdmission() {
-    for app in TaskAssistantSettings.browserApps {
+    // Safari has its own rule, covered by SafariWindowPrivacyTests.
+    for app in TaskAssistantSettings.browserApps where app != "Safari" {
       for marker in [
         "Incognito", "Private Browsing", "InPrivate", "Private Window", "Private Tab", "(Private)",
         "navigation privée", "navegación privada", "privates fenster", "ẩn danh", "инкогнито", "无痕", "シークレット", "비공개",
@@ -433,7 +434,7 @@ final class ScreenTaskRampBoundaryTests: XCTestCase {
   func testFallbackResolutionRejectsPrivateWindowAndBindsResolvedAppBeforeCapture() throws {
     var boundApps: [String] = []
     XCTAssertNil(
-      ScreenTaskCaptureResolution.resolve(app: "Safari", title: "Gmail Private Browsing", window: 42) { app, _ in
+      ScreenTaskCaptureResolution.resolve(app: "Safari", title: "Gmail, Private Browsing", window: 42) { app, _ in
         boundApps.append(app)
         return nil
       })

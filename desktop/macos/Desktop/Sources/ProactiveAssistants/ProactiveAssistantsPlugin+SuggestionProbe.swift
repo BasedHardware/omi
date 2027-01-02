@@ -38,12 +38,12 @@ extension ProactiveAssistantsPlugin {
         captureTime: latest.captureTime,
         screenshotId: latest.screenshotId
       )
-    } else if let fallback = await captureActiveWindowRespectingExclusions(
+    } else if let fallback = await Self.captureActiveWindowRespectingExclusions(
       appOverride: appOverride,
       windowTitleOverride: windowTitleOverride
     ) {
       frame = fallback
-    } else if activeAppIsExcluded {
+    } else if Self.activeAppIsExcluded {
       // Refuse rather than fall through to "no frame": the two are different answers and
       // conflating them would read as a capture hiccup instead of a privacy decision.
       return ["outcome": "skipped_excluded_app"]
@@ -57,7 +57,7 @@ extension ProactiveAssistantsPlugin {
   }
 
   /// Whether the frontmost app is one the user has excluded from capture.
-  private var activeAppIsExcluded: Bool {
+  private static var activeAppIsExcluded: Bool {
     guard let app = NSWorkspace.shared.frontmostApplication?.localizedName else { return false }
     return SuggestionProbePrivacy.isExcluded(app)
   }
@@ -70,29 +70,34 @@ extension ProactiveAssistantsPlugin {
   /// capture gate refuses those. Without this check the probe would reach for the shutter
   /// exactly in the apps the user asked Omi never to look at, and send the result to a
   /// model. The excluded case must be decided before anything is captured, not filtered
-  /// afterwards.
-  private func captureActiveWindowRespectingExclusions(
+  /// afterwards. Private windows are refused the same way.
+  static func captureActiveWindowRespectingExclusions(
     appOverride: String?,
-    windowTitleOverride: String?
+    windowTitleOverride: String?,
+    activeWindow: @MainActor () async -> (appName: String?, windowTitle: String?, windowID: CGWindowID?) = {
+      await WindowMonitor.getActiveWindowInfoAsync()
+    },
+    takePicture: @MainActor (CGWindowID) async -> Data? = { windowID in
+      let service = ScreenCaptureService()
+      guard case .success(let image) = await service.captureWindowCGImage(windowID: windowID) else { return nil }
+      return service.encodeJPEG(from: image)
+    }
   ) async -> CapturedFrame? {
-    let (beforeApp, beforeTitle, beforeWindowID) = await WindowMonitor.getActiveWindowInfoAsync()
+    let (beforeApp, beforeTitle, beforeWindowID) = await activeWindow()
     if let beforeApp, SuggestionProbePrivacy.isExcluded(beforeApp) { return nil }
     if activeAppIsExcluded { return nil }
+    if let beforeApp, ScreenTaskPrivacy.isPrivateWindow(app: beforeApp, title: beforeTitle) { return nil }
 
     // Capture *this* window, not "whatever is active when the shutter opens".
     // `captureActiveWindowAsync()` re-resolves the frontmost window internally, so an
     // allowed → excluded → allowed flicker around the call photographs the excluded app
     // while a before/after app comparison sees "allowed" at both ends. Binding the capture
     // to the window ID that was authorised removes the race rather than narrowing it.
-    guard let windowID = beforeWindowID else { return nil }
-    let service = ScreenCaptureService()
-    guard case .success(let image) = await service.captureWindowCGImage(windowID: windowID),
-      let jpeg = service.encodeJPEG(from: image)
-    else { return nil }
+    guard let windowID = beforeWindowID, let jpeg = await takePicture(windowID) else { return nil }
 
     // Belt and braces: the window ID binds the pixels, and this rejects the case where the
     // app that owns it became excluded while the capture ran.
-    let (afterApp, afterTitle, _) = await WindowMonitor.getActiveWindowInfoAsync()
+    let (afterApp, afterTitle, _) = await activeWindow()
     guard
       SuggestionProbePrivacy.allowsCapture(
         before: beforeApp,

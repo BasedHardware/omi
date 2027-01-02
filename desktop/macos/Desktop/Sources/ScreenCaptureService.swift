@@ -827,7 +827,14 @@ final class ScreenCaptureService: Sendable {
     let maxArea = appWindows.map(\.area).max()!
     let frontmost = appWindows.first(where: { $0.area == maxArea })!
 
-    return (appName, frontmost.title, frontmost.windowID)
+    let title = windowTitle(bundleID: bundleID, accessibility: nil, windowList: frontmost.title)
+    return (appName, title, frontmost.windowID)
+  }
+
+  /// Safari marks a private window only in its Accessibility title. Its window-list title is the bare
+  /// page title, so it is dropped rather than read as an ordinary window.
+  static func windowTitle(bundleID: String, accessibility: String?, windowList: String?) -> String? {
+    accessibility ?? (bundleID == SafariWindowPrivacy.bundleID ? nil : windowList)
   }
 
   /// Private API: get CGWindowID directly from an AXUIElement (avoids fragile position/size matching)
@@ -840,6 +847,9 @@ final class ScreenCaptureService: Sendable {
     pid: pid_t, bundleID: String, windowList: [[String: Any]]
   ) -> (title: String?, windowID: CGWindowID)? {
     let appElement = AXUIElementCreateApplication(pid)
+    // Safari is never suppressed below, because it is not captured without this title. A busy
+    // Safari gets a short limit instead.
+    if bundleID == SafariWindowPrivacy.bundleID { AXUIElementSetMessagingTimeout(appElement, 0.2) }
 
     // Get the focused window
     var focusedWindow: CFTypeRef?
@@ -861,7 +871,7 @@ final class ScreenCaptureService: Sendable {
             "ACCESSIBILITY_AX: apiDisabled (\(focusResult.rawValue)) — disabling AX attempts until next launch"
           )
         }
-      } else if focusResult == .cannotComplete {
+      } else if focusResult == .cannotComplete, bundleID != SafariWindowPrivacy.bundleID {
         // App-specific failure (Qt, OpenGL, Python-based apps often don't implement AX).
         // Track per bundle ID and suppress logs after the threshold to avoid spam.
         let count = axStateLock.withLock {
@@ -954,7 +964,8 @@ final class ScreenCaptureService: Sendable {
       if abs(x - position.x) < tolerance && abs(y - position.y) < tolerance
         && abs(width - size.width) < tolerance && abs(height - size.height) < tolerance
       {
-        let title = axTitle ?? (window[kCGWindowName as String] as? String)
+        let title = windowTitle(
+          bundleID: bundleID, accessibility: axTitle, windowList: window[kCGWindowName as String] as? String)
         return (title: title, windowID: windowNumber)
       }
     }

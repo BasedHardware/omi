@@ -374,6 +374,9 @@ struct ProactiveCaptureTrigger {
     forceHeartbeatCapture: Bool = false,
     idleThresholdOverride: TimeInterval? = nil
   ) -> Decision {
+    // No picture of a private window, not even a preview.
+    if ScreenTaskPrivacy.isPrivateWindow(app: app, title: windowTitle) { return .skip }
+
     // The override exists for Maximum notification level, whose 300s window would
     // otherwise be defeated by this trigger's own 60s check.
     if idleSeconds >= (idleThresholdOverride ?? idleThreshold) {

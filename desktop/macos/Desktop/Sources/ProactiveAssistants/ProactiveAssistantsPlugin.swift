@@ -1022,8 +1022,8 @@ public class ProactiveAssistantsPlugin: NSObject {
       return
     }
 
-    // Event-driven capture trigger: skip when idle, capture on context change,
-    // and heartbeat only when the user is active.
+    // Event-driven capture trigger: skip private windows and idle time, capture on
+    // context change, and heartbeat only when the user is active.
     switch captureTrigger.nextDecision(
       app: appName ?? "",
       windowTitle: currentWindowTitle,
@@ -1069,7 +1069,6 @@ public class ProactiveAssistantsPlugin: NSObject {
 
     // Bind before the capture suspension; a later account/privacy transition cannot rebind pixels.
     var taskBinding = appName.flatMap { ScreenTaskFrameBinding.capture(app: $0, title: currentWindowTitle) }
-    if let appName, ScreenTaskPrivacy.isPrivateWindow(app: appName, title: currentWindowTitle) { return }
 
     // Always capture frames (other features may need them)
     // macOS 14+: capture CGImage directly, encode JPEG once for assistants,
