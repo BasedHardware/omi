@@ -348,6 +348,11 @@ async def get_valid_access_token(uid: str) -> Optional[str]:
                 emit_auth_refresh_succeeded(context)
                 return tokens['access_token']
             except Exception as exc:
+                # A sibling worker may have consumed the single-use refresh token and saved a fresh one.
+                reread = _fresh_token(await read())
+                if reread:
+                    emit_auth_refresh_succeeded(context)
+                    return reread
                 logger.warning('X token refresh failed (error_type=%s)', type(exc).__name__)
                 emit_auth_refresh_failed(context, exc)
                 return None
@@ -540,7 +545,7 @@ def _save_sync_state(uid: str, fields: Dict[str, Any]) -> None:
 def _x_connection_active(uid: str, expected_gen: int) -> bool:
     """True while X has not been disconnected or rotated past ``expected_gen``."""
     current = users_db.get_integration(uid, INTEGRATION_KEY) or {}
-    if current.get('connected') is False:
+    if not current or current.get('connected') is False:
         return False
     return int(current.get('connection_generation') or 0) == expected_gen
 
@@ -874,8 +879,12 @@ def connection_status(uid: str) -> Dict:
     }
 
 
-def disconnect(uid: str) -> None:
-    """Stop X ingestion immediately, fence in-flight syncs, then purge ns_x vectors."""
+def disconnect(uid: str, *, revoke: bool = True) -> str:
+    """Stop X ingestion immediately, fence in-flight syncs, then purge ns_x vectors.
+
+    Returns the previous refresh token (empty string if none) so HTTP routes can
+    revoke it off the request path when calling with ``revoke=False``.
+    """
     client = get_firestore_client()
     ref = client.collection('users').document(uid).collection('integrations').document(INTEGRATION_KEY)
 
@@ -904,7 +913,7 @@ def disconnect(uid: str) -> None:
         return refresh
 
     refresh = run_transactional(client, clear, transient=True)
-    if refresh:
+    if revoke and refresh:
         _revoke(refresh)
     _unregister_user(uid)
     try:
@@ -915,8 +924,9 @@ def disconnect(uid: str) -> None:
             uid,
             type(e).__name__,
         )
-        return
+        return refresh
     users_db.set_integration(uid, INTEGRATION_KEY, {'ns_x_cleanup_pending': False})
+    return refresh
 
 
 # ----------------------------------------------------------------------------

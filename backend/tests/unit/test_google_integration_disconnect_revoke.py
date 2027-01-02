@@ -41,15 +41,19 @@ def test_google_revoke_runs_in_background_after_local_delete(monkeypatch, app_ke
     ]
 
 
-def test_x_revoke_runs_in_background_after_local_delete(monkeypatch):
+def test_x_revoke_runs_in_background_after_fenced_disconnect(monkeypatch):
     events = []
-    monkeypatch.setattr(integrations.users_db, 'get_integration', lambda *_: {'refresh_token': 'x-refresh'})
     monkeypatch.setattr(
-        integrations.users_db, 'delete_integration', lambda *args: events.append(('delete', args)) or True
+        integrations.users_db, 'get_integration', lambda *_: {'connected': True, 'refresh_token': 'x-refresh'}
+    )
+    monkeypatch.setattr(
+        integrations.x_connector,
+        'disconnect',
+        lambda uid, *, revoke=True: events.append(('disconnect', uid, revoke)) or 'x-refresh',
     )
     monkeypatch.setattr(integrations.x_connector, '_revoke', lambda token: events.append(('revoke_x', token)))
 
     bg = BackgroundTasks()
     integrations.delete_integration('x', bg, 'user')
-    assert events == [('delete', ('user', 'x'))]
+    assert events == [('disconnect', 'user', False)]
     assert len(bg.tasks) == 1

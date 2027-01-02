@@ -112,6 +112,8 @@ def _is_https_url(url: str) -> bool:
 
 
 async def _get_metadata(client: httpx.AsyncClient, url: str, *, uid: str) -> dict[str, Any]:
+    if not _is_https_url(url):
+        return {}
     try:
         # Follow valid HTTPS redirects by hand so every hop is re-checked and IP-pinned.
         for _ in range(_MAX_METADATA_REDIRECTS + 1):

@@ -377,8 +377,17 @@ def delete_integration(
     if app_key in DERIVED_INTEGRATIONS:
         app_key = DERIVED_INTEGRATIONS[app_key][0]
 
+    if app_key == x_connector.INTEGRATION_KEY:
+        integration = users_db.get_integration(uid, app_key)
+        if not integration:
+            raise HTTPException(status_code=404, detail="Integration not found")
+        refresh_token = x_connector.disconnect(uid, revoke=False)
+        if refresh_token:
+            background_tasks.add_task(x_connector._revoke, refresh_token)
+        return None
+
     refresh_token = None
-    if app_key in (GOOGLE_INTEGRATION_KEY, x_connector.INTEGRATION_KEY):
+    if app_key == GOOGLE_INTEGRATION_KEY:
         integration = users_db.get_integration(uid, app_key) or {}
         refresh_token = integration.get('refresh_token')
 
@@ -388,10 +397,7 @@ def delete_integration(
         raise HTTPException(status_code=404, detail="Integration not found")
 
     if refresh_token:
-        if app_key == GOOGLE_INTEGRATION_KEY:
-            background_tasks.add_task(_revoke_google_token, refresh_token)
-        elif app_key == x_connector.INTEGRATION_KEY:
-            background_tasks.add_task(x_connector._revoke, refresh_token)
+        background_tasks.add_task(_revoke_google_token, refresh_token)
 
     return None
 

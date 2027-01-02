@@ -127,12 +127,18 @@ def test_http_authorization_server_metadata_is_not_fetched(monkeypatch):
         fetched.append((method, url))
         if url == f'https://mcp.example{RESOURCE_PATH}/mcp':
             return httpx.Response(200, json={'authorization_servers': ['http://accounts.example']})
+        if url == 'https://downgrade.example/mcp':
+            return httpx.Response(
+                401,
+                headers={'www-authenticate': 'Bearer resource_metadata="http://attacker.example/resource"'},
+            )
         return httpx.Response(404)
 
     monkeypatch.setattr(mcp_client, 'pinned_request', request)
     assert asyncio.run(mcp_client.discover_oauth_metadata('https://mcp.example/mcp', uid='owner')) is None
     assert asyncio.run(mcp_client.discover_oauth_metadata('http://good.example/mcp', uid='owner')) is None
-    assert not any(url.startswith('http://') and AS_PATH in url for _, url in fetched)
+    assert asyncio.run(mcp_client.discover_oauth_metadata('https://downgrade.example/mcp', uid='owner')) is None
+    assert not any(url.startswith('http://') and (AS_PATH in url or 'attacker.example' in url) for _, url in fetched)
 
 
 def test_reauthorization_allows_distinct_https_authorize_and_token_hosts(route):

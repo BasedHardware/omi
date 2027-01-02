@@ -67,6 +67,22 @@ async def test_redis_unavailable_does_not_block_refresh(grant, monkeypatch):
     assert grant[KEY]['refresh_token'] == 'R2'
 
 
+async def test_cross_worker_refresh_failure_rereads_committed_fresh_token(grant, monkeypatch):
+    from datetime import datetime, timedelta, timezone
+
+    async def stale_refresh(_refresh_token):
+        # Simulate another worker rotating and persisting a fresh token before our call fails.
+        grant[KEY].update(
+            access_token='from-other-worker',
+            refresh_token='R2',
+            expires_at=(datetime.now(timezone.utc) + timedelta(hours=1)).isoformat(),
+        )
+        raise RuntimeError('invalid_grant')
+
+    monkeypatch.setattr(x, '_refresh', AsyncMock(side_effect=stale_refresh))
+    assert await x.get_valid_access_token('u') == 'from-other-worker'
+
+
 async def test_disconnect_rejects_rotation(grant, monkeypatch):
     async def rotate(_):
         x.disconnect('u')
