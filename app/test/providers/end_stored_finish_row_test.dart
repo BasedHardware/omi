@@ -8,7 +8,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/providers/conversations_v3_provider.dart';
 import 'package:omi/services/capture/optimistic_processing.dart';
-import 'package:omi/utils/reliability_experiments.dart';
 
 final firstEnd = DateTime.utc(2026, 11, 26, 0, 36, 27, 759);
 final secondEnd = DateTime.utc(2026, 11, 26, 0, 36, 48, 954);
