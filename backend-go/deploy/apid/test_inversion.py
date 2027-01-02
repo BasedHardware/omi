@@ -58,17 +58,17 @@ def test_python_promotion_stops_until_live_map_covers_candidate(tmp_path, capsys
     snapshot, dump = tmp_path / 'live.json', tmp_path / 'python.json'
     args = ['guard-python', str(snapshot), str(dump)]
     dump.write_text(json.dumps(candidate))
-    snapshot.write_text(json.dumps(wave_plan.go_default(staged(), GO, PYTHON)))
+    snapshot.write_text(json.dumps(wave_plan.go_default(wave_plan.convert(live()), GO, PYTHON)))
     with pytest.raises(SystemExit) as stop:
         wave_plan.main(args)
     assert stop.value.code != 0
     assert 'POST /v1/telemetry/auth-storage-starts' in capsys.readouterr().err
-    snapshot.write_text(json.dumps(wave_plan.go_default(staged(), GO, candidate)))
+    snapshot.write_text(json.dumps(wave_plan.go_default(wave_plan.convert(live()), GO, candidate)))
     assert wave_plan.main(args) == 0
 
 
 def test_python_fallback_checks_entire_template_and_ignores_conditional_rules():
-    snapshot = wave_plan.go_default(staged(), GO, PYTHON)
+    snapshot = wave_plan.go_default(wave_plan.convert(live()), GO, PYTHON)
     inversion.guard_python(snapshot, PYTHON + [{'method': 'POST', 'path': '/v1/things/new'}])
     with pytest.raises(ValueError, match='Uncovered routes'):
         inversion.guard_python(snapshot, [{'method': 'GET', 'path': '/v1/{resource}/latest'}])
@@ -79,6 +79,37 @@ def test_python_fallback_checks_entire_template_and_ignores_conditional_rules():
         inversion.guard_python(snapshot, PYTHON)
     with pytest.raises(ValueError, match='empty'):
         inversion.guard_python(snapshot, [])
+
+
+def test_python_promotion_respects_wave_priority_method_and_reviewed_pattern():
+    source = wave_plan.convert(live())
+    wave = wave_plan.wave('2B')
+    rule = urlmap.managed_rule(wave_plan.routes(wave), wave_plan.priority('2B'), wave_plan.description('2B'),
+                               100, canary.INCUMBENT, canary.TARGET)
+    canary._matcher(source)['routeRules'].append(rule)
+    path = '/v1/action-items/shared/{token}/copy'
+    reviewed = '/v1/frame-requests/temporary/{token}/image'
+    snapshot = wave_plan.go_default(source, GO, PYTHON)
+    matcher = canary._matcher(snapshot)
+    contracts = wave_plan.python_wave_contracts()
+    assert urlmap.resolve(matcher, 'GET', path.replace('{token}', 'abc')) == {'service': canary.TARGET}
+    candidate = [{'method': 'GET', 'path': path}]
+    with pytest.raises(ValueError, match='GET /v1/action-items/shared'):
+        inversion.guard_python(snapshot, candidate, contracts)
+    inversion.guard_python(snapshot, [{'method': 'POST', 'path': path}, {'method': 'GET', 'path': reviewed}], contracts)
+    # A higher-priority Python guard wins even when the JSON array is unsorted.
+    matcher['routeRules'].append({'priority': 99, 'service': canary.INCUMBENT,
+                                  'matchRules': urlmap.native_matches([('GET', path)])})
+    inversion.guard_python(snapshot, candidate, contracts)
+
+
+def test_python_catch_all_covers_nested_templates():
+    proxy = [{'method': 'POST', 'path': '/v1/proxy/gemini/{rest:path}'}]
+    snapshot = wave_plan.go_default(wave_plan.convert(live()), GO, proxy)
+    inversion.guard_python(snapshot, proxy + [{'method': 'GET', 'path': '/v1/proxy/gemini/{model}/status'}])
+    assert inversion.template_covers('/a/{id=*}', '/a/*')
+    assert not inversion.template_covers('/a/{id=*}', '/a/**')
+    assert not inversion.template_covers('/a/**', '/ab/*')
 
 
 def test_diff_cli_binds_candidate_and_replays_query(tmp_path, capsys):

@@ -568,6 +568,15 @@ def plan(snapshot: dict, name: str, from_weight: int, to_weight: int, low_traffi
     return {'fingerprint': snapshot['fingerprint'], 'pathMatchers': matchers}
 
 
+def python_wave_contracts():
+    """Bind live ALB matches to the narrower route patterns approved for Go."""
+    contracts = {canary.PRIORITY: (canary.DESCRIPTION, urlmap.native_matches(canary.ROUTES), canary.ROUTES)}
+    for name, w in WAVES.items():
+        keys = {(r['method'], inversion.pattern(r['pattern'])) for r in w['routes'] if not r.get('graduated')}
+        contracts[priority(name)] = (description(name), urlmap.native_matches(routes(w)), keys)
+    return contracts
+
+
 def routed_units(snapshot: dict, apid=(), python=()) -> set[str]:
     """The units that live URL-map rules send traffic to. Refuses an apid rule it cannot attribute."""
     matcher = canary._matcher(snapshot)
@@ -1099,7 +1108,7 @@ def main(argv: list[str]) -> int:
             else:
                 result = convert(snapshot)
         elif args.command == 'guard-python':
-            result = inversion.guard_python(load(args.snapshot), load(args.python_routes))
+            result = inversion.guard_python(load(args.snapshot), load(args.python_routes), python_wave_contracts())
         elif args.command == 'guard':
             manifest = args.manifest.read_text()
             result = guard(json.loads(args.snapshot.read_text()), manifest_allowlist(manifest), manifest,

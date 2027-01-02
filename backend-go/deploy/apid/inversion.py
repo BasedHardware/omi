@@ -125,7 +125,7 @@ def overlaps(path, match):
     if key == 'prefixMatch':
         value = value.rsplit('/', 1)[0] + '/**'  # include partial-segment prefixes
     if key == 'pathTemplateMatch':
-        value = re.sub(r'\{[^}]+\}', '*', value)
+        value = canonical_template(value)
     left, right = path.split('/'), value.split('/')
     for a, b in zip(left, right):
         if '**' in (a, b):
@@ -155,12 +155,28 @@ def may_route_to_go(rules, method, path):
     return False
 
 
-def guard_python(snapshot, python):
-    """Prove fallback coverage, allowing extra exceptions during staggered rolls.
+def canonical_template(template):
+    return re.sub(r'\{[^}=]+(?:=(\*\*?))?\}', lambda m: m[1] or '*', template)
 
-    As in invert(), method/query/header waves don't count as fallbacks. An
-    unconditional service split (sync, listen, integration) already owns its path.
-    """
+
+def template_covers(template, path):
+    """Containment for whole-segment ALB templates, including a trailing catch-all."""
+    parts = path.split('/')
+    segments = canonical_template(template).split('/')
+    for i, segment in enumerate(segments):
+        if i >= len(parts):
+            return False
+        if segment == '**':
+            return i == len(segments) - 1
+        if segment == '*' and parts[i] not in ('', '**'):
+            continue
+        if segment != parts[i]:
+            return False
+    return len(segments) == len(parts)
+
+
+def guard_python(snapshot, python, reviewed=None):
+    """Require a fallback and reject unreviewed interception before that fallback."""
     if not python:
         raise ValueError('empty Python route dump')
     matcher = canary._matcher(snapshot)
@@ -170,29 +186,48 @@ def guard_python(snapshot, python):
     if default != {'service': canary.TARGET} or urlmap.mode(matcher) != 'route':
         raise ValueError('unexpected api.omi.me default or matcher mode')
 
-    exact, prefixes, templates = set(), set(), set()
-    for rule in matcher['routeRules']:
-        if not rule.get('service') or canary._to_apid(rule):
-            continue
-        for match in rule['matchRules']:
-            if set(match) == {'fullPathMatch'}:
-                exact.add(match['fullPathMatch'])
-            elif set(match) == {'prefixMatch'}:
-                prefixes.add(match['prefixMatch'])
-            elif set(match) == {'pathTemplateMatch'} and rule['service'] == canary.INCUMBENT:
-                templates.add(match['pathTemplateMatch'])
+    # A reviewed wave owns specific method/pattern pairs, never its entire prefix.
+    # Only grant those exceptions when its deployed predicates match the contract.
+    rules = sorted(matcher['routeRules'], key=lambda r: r['priority'])
+    approved = set()
+    active = set()
+    for rule in rules:
+        contract = (reviewed or {}).get(rule['priority'])
+        if contract and canary._to_apid(rule):
+            description, matches, keys = contract
+            if rule.get('description') == description and rule['matchRules'] == matches:
+                approved.update(keys)
+                active.add(rule['priority'])
 
-    def covered(path):
-        # Only the literal stem is guaranteed for every parameter value.
-        if path.partition('*')[0].startswith(tuple(prefixes)):
-            return True
-        if '*' in path:
-            return path in templates
-        return path in exact or any(urlmap._template_regex(t).fullmatch(path) for t in templates)
+    def covered(method, path):
+        for rule in rules:
+            if canary._to_apid(rule):
+                # Reviewed routes can also contain a more specific reviewed Go route.
+                if rule['priority'] in active and (method, path) in approved:
+                    continue
+                for match in rule['matchRules']:
+                    methods = urlmap._methods(match)
+                    if (methods is None or method in methods) and overlaps(path, match):
+                        return False
+            elif rule.get('service'):
+                # A method guard can protect a literal from a later Go template.
+                # Query and other header guards leave some requests exposed.
+                for match in rule['matchRules']:
+                    methods = urlmap._methods(match)
+                    if (methods is not None and method not in methods) or urlmap._value_predicates(match):
+                        continue
+                    if match.get('fullPathMatch') == path and '*' not in path:
+                        return True
+                    if 'prefixMatch' in match and path.partition('*')[0].startswith(match['prefixMatch']):
+                        return True
+                    if 'pathTemplateMatch' in match and template_covers(match['pathTemplateMatch'], path):
+                        return True
+        return False
 
-    missing = sorted({f"{r['method']} {r['path']}" for r in python if not covered(pattern(r['path']))})
+    missing = sorted({f"{r['method']} {r['path']}" for r in python
+                      if not covered(r['method'], pattern(r['path']))})
     if missing:
-        raise ValueError('Release must regenerate api.omi.me Python exceptions before promotion. '
+        raise ValueError('Release must check apid waves and Python exceptions before promotion. '
                          'Uncovered routes: ' + ', '.join(missing))
     return {'default': 'apid', 'checked': len(python)}
 

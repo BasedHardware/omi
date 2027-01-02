@@ -1266,7 +1266,9 @@ python3 wave_plan.py guard "$D/candidate.json" "$D/apid.yaml" --apid "$D/go.json
 ```
 
 Before production Cloud Run promotion, `guard-python MAP.json PYTHON.json` checks
-the admitted backend's routes against a fresh global map description. On a missing
+the admitted backend's routes against a fresh global map description. If a Go
+wave intercepts a new route, narrow the wave or add a reviewed higher-priority
+Python guard first. A lower-priority fallback cannot override it. On a missing
 fallback, hold promotion. Release should restore the saved Python-default matcher
 onto the fresh snapshot **offline**, confirm the carried waves still match live
 (re-plan from a newer source if they changed), then convert with fresh dumps and
