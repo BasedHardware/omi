@@ -109,7 +109,7 @@ func (p Promoter) Promote(ctx context.Context, c apix.Call) (stagedtasks.Documen
 			return stagedtasks.ErrNoTask
 		}
 		var rows, candidates []stagedtasks.Document
-		if e := projectionRows(tx, gen, &rows, &candidates, 0); e != nil {
+		if e := projectionRows(tx, gen, &rows, &candidates); e != nil {
 			return e
 		}
 		var visibilityErr error
@@ -142,52 +142,6 @@ func (p Promoter) Promote(ctx context.Context, c apix.Call) (stagedtasks.Documen
 		return nil, stagedtasks.ErrNoTask
 	}
 	return p.promoteSelected(ctx, c, gen, id, candidate, legacy)
-}
-
-// Only the first visible row is promoted. Check its sources first, then work
-// through bounded batches if deleted rows lead the ranking. Keep the same
-// snapshot and legacy evidence rules as the list.
-func firstVisible(tx docstore.TenantReadTx, rows, candidates []stagedtasks.Document) (string, error) {
-	legacy := legacySources{}
-	for _, row := range rows {
-		legacy[stringField(row, "id")] = stringField(row, "conversation_id")
-	}
-	pending := map[string]stagedtasks.Document{}
-	for _, row := range candidates {
-		if row["status"] == "pending" && stagedtasks.Compatible(row) {
-			pending[stringField(row, "candidate_id")] = row
-		}
-	}
-	return legacy.firstVisibleID(tx, stagedtasks.PromotionOrder(rows, candidates), pending)
-}
-
-func (legacy legacySources) firstVisibleID(tx docstore.TenantReadTx, order []string, pending map[string]stagedtasks.Document) (string, error) {
-	for size := 1; len(order) > 0; size = 100 {
-		batch := order[:min(size, len(order))]
-		order = order[len(batch):]
-		var ids []string
-		for _, id := range batch {
-			if row := pending[id]; row != nil {
-				ids = append(ids, legacy.conversations(row)...)
-			} else {
-				ids = append(ids, legacy[id])
-			}
-		}
-		deleted, err := tx.DeletedConversations(ids)
-		if err != nil {
-			return "", err
-		}
-		for _, id := range batch {
-			gone := deleted[legacy[id]]
-			if row := pending[id]; row != nil {
-				gone = legacy.gone(row, deleted)
-			}
-			if !gone {
-				return id, nil
-			}
-		}
-	}
-	return "", nil
 }
 
 func (p Promoter) promoteSelected(ctx context.Context, c apix.Call, gen int64, id string, candidate, legacy document) (stagedtasks.Document, error) {

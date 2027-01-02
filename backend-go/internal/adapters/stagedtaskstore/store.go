@@ -11,6 +11,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/api/stagedtasks"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/pyvalue"
 )
 
 // Bound physical rows per collection. A partial projection would give the
@@ -77,73 +78,6 @@ func (s *Store) Candidate(ctx context.Context, call apix.Call, id string) (row s
 	return row, err
 }
 
-// legacySources maps each stored historical row to its conversation, or to "" when it names none.
-type legacySources map[string]string
-
-func stringField(row map[string]any, name string) string {
-	if value, ok := row[name].(string); ok {
-		return value
-	}
-	return ""
-}
-
-// conversations lists where a Candidate comes from: the conversations it cites, and those of the
-// historical rows it stands for.
-func (l legacySources) conversations(row stagedtasks.Document) []string {
-	ids := stagedtasks.ConversationEvidence(row)
-	for _, id := range stagedtasks.LegacyIDs(row) {
-		ids = append(ids, l[id])
-	}
-	return ids
-}
-
-// onScreen reports whether the owner's screen showed the task too. That capture is a source of its own.
-func onScreen(row stagedtasks.Document) bool {
-	refs, ok := row["evidence_refs"].([]any)
-	return ok && slices.ContainsFunc(refs, func(ref any) bool { return object(ref)["kind"] == "local_screen" })
-}
-
-// gone reports whether a conversation of the Candidate is deleted and none of its sources is left.
-// A historical row whose conversation cannot be checked is still a source.
-func (l legacySources) gone(row stagedtasks.Document, deleted docstore.DeletedSet) bool {
-	return deleted.All(l.conversations(row)) && !onScreen(row) && !slices.ContainsFunc(stagedtasks.LegacyIDs(row), func(id string) bool {
-		conversation, stored := l[id]
-		return stored && !deleted[conversation]
-	})
-}
-
-// sourcesDeleted reads the historical rows that these Candidates stand for and the deletion markers
-// of all their conversations. It returns which Candidates are gone.
-func sourcesDeleted(tx docstore.TenantReadTx, rows ...stagedtasks.Document) (gone func(stagedtasks.Document) bool, err error) {
-	var ids []string
-	for _, row := range rows {
-		ids = append(ids, stagedtasks.LegacyIDs(row)...)
-	}
-	slices.Sort(ids)
-	ids = slices.DeleteFunc(slices.Compact(ids), func(id string) bool { return !docstore.StorableID(id) })
-	if len(ids) > maxScanRows {
-		return nil, scanLimit()
-	}
-	legacy := legacySources{}
-	for chunk := range slices.Chunk(ids, 100) {
-		found, readErr := tx.GetMany("staged_tasks", chunk)
-		if readErr != nil {
-			return nil, errors.Join(docstore.ErrDeletionsUnread, readErr) // The row names the conversation to check.
-		}
-		for i, row := range found {
-			if row.Exists {
-				legacy[chunk[i]] = stringField(row.Fields, "conversation_id")
-			}
-		}
-	}
-	var conversations []string
-	for _, row := range rows {
-		conversations = append(conversations, legacy.conversations(row)...)
-	}
-	deleted, err := tx.DeletedConversations(conversations)
-	return func(row stagedtasks.Document) bool { return legacy.gone(row, deleted) }, err
-}
-
 func candidateScan(generation int64) docstore.GroupScan {
 	return docstore.GroupScan{
 		Collection: "candidates", FullDocument: true,
@@ -171,13 +105,14 @@ func candidatePage(tx docstore.TenantReadTx, scan docstore.GroupScan, generation
 	offset -= scan.Offset
 	budget := maxScanRows - scan.Offset
 	for remaining > 0 {
-		if budget == 0 {
-			return scanLimit()
-		}
-		scan.Limit = min(500, budget, min(500, offset)+remaining)
+		// One row past the budget tells a longer collection from one that ends here.
+		scan.Limit = min(500, budget+1, min(500, offset)+remaining)
 		page, err := tx.ScanChildren(nil, scan)
 		if err != nil {
 			return err
+		}
+		if len(page) > budget {
+			return scanLimit()
 		}
 		budget -= len(page)
 		start := min(offset, len(page))
@@ -207,29 +142,33 @@ func candidatePage(tx docstore.TenantReadTx, scan docstore.GroupScan, generation
 	return nil
 }
 
+// scanAll visits every row, a page at a time. A positive budget is the most rows a caller accepts:
+// one more row refuses the read, because a partial projection must never be returned.
 func scanAll(tx docstore.TenantReadTx, scan docstore.GroupScan, budget int, visit func(docstore.ScanRow)) error {
-	// Compatibility ranks across the whole collection. Other callers impose
-	// a row budget and must never receive a partial projection.
+	bounded := budget > 0
 	for {
 		scan.Limit = 500
-		if budget > 0 {
-			scan.Limit = min(scan.Limit, budget)
+		if bounded {
+			// The extra row tells a collection that fills the budget from one that exceeds it.
+			scan.Limit = min(scan.Limit, budget+1)
 		}
 		page, err := tx.ScanChildren(nil, scan)
 		if err != nil {
 			return err
 		}
-		for _, row := range page {
+		rows := page
+		if bounded {
+			rows = page[:min(budget, len(page))]
+			budget -= len(rows)
+		}
+		for _, row := range rows {
 			visit(row)
+		}
+		if len(rows) < len(page) {
+			return scanLimit()
 		}
 		if len(page) < scan.Limit {
 			return nil
-		}
-		if budget > 0 {
-			budget -= len(page)
-			if budget == 0 {
-				return scanLimit()
-			}
 		}
 		scan, err = scan.AfterRow(page[len(page)-1])
 		if err != nil {
@@ -238,51 +177,17 @@ func scanAll(tx docstore.TenantReadTx, scan docstore.GroupScan, budget int, visi
 	}
 }
 
-// Projection reads historical and compatibility rows under one generation snapshot.
+// Projection reads historical and compatibility rows under one generation snapshot. Python ranks
+// both whole collections, so a long history of closed rows must not refuse the open ones. Each
+// query is one page and the request deadline bounds the number of pages.
 func (s *Store) Projection(ctx context.Context, call apix.Call) (legacy, candidates []stagedtasks.Document, err error) {
 	err = s.read(ctx, call, func(tx docstore.TenantReadTx, generation int64) error {
-		if e := projectionRows(tx, generation, &legacy, &candidates, maxScanRows); e != nil {
+		if e := projectionRows(tx, generation, &legacy, &candidates); e != nil {
 			return e
 		}
 		return closeDeletedRows(tx, legacy, candidates)
 	})
 	return legacy, candidates, err
-}
-
-// closeDeletedRows closes, in this read only, the open historical rows whose conversation is
-// deleted and the open Candidates with no source left.
-func closeDeletedRows(tx docstore.TenantReadTx, rows, candidates []stagedtasks.Document) error {
-	legacy := legacySources{}
-	var open []stagedtasks.Document
-	var conversations []string
-	for _, row := range rows {
-		conversation := stringField(row, "conversation_id")
-		legacy[stringField(row, "id")] = conversation
-		if row["completed"] != true {
-			conversations = append(conversations, conversation)
-		}
-	}
-	for _, row := range candidates {
-		if row["status"] == "pending" && stagedtasks.Compatible(row) {
-			open = append(open, row)
-			conversations = append(conversations, legacy.conversations(row)...)
-		}
-	}
-	deleted, err := tx.DeletedConversations(conversations)
-	if err != nil {
-		return err
-	}
-	for _, row := range rows {
-		if deleted[stringField(row, "conversation_id")] {
-			row["completed"] = true
-		}
-	}
-	for _, row := range open {
-		if legacy.gone(row, deleted) {
-			row["status"] = "expired"
-		}
-	}
-	return nil
 }
 
 // Inventory returns only the ordered historical IDs needed by the dry-run report.
@@ -337,27 +242,6 @@ func (s *Store) Suggested(ctx context.Context, call apix.Call, now time.Time) ([
 	return rows, keys, err
 }
 
-// expireDeletedSources closes, in this read only, the open suggestions whose conversations are
-// all deleted. The rows stay in the sample, so a mute on one still covers its duplicates.
-func expireDeletedSources(tx docstore.TenantReadTx, rows []stagedtasks.Document, now time.Time) error {
-	var open []stagedtasks.Document
-	for _, row := range rows {
-		if stagedtasks.OpenSuggestion(row, now) {
-			open = append(open, row)
-		}
-	}
-	gone, err := sourcesDeleted(tx, open...)
-	if err != nil {
-		return err
-	}
-	for _, row := range open {
-		if gone(row) {
-			row["status"] = "expired"
-		}
-	}
-	return nil
-}
-
 func overrideScan(generation int64, now time.Time) docstore.GroupScan {
 	return docstore.GroupScan{
 		Collection: "task_attention_overrides", Fields: []string{"dedupe_key", "expires_at"},
@@ -369,19 +253,25 @@ func overrideScan(generation int64, now time.Time) docstore.GroupScan {
 	}
 }
 
-func projectionRows(tx docstore.TenantReadTx, generation int64, legacy, candidates *[]stagedtasks.Document, budget int) error {
+func projectionRows(tx docstore.TenantReadTx, generation int64, legacy, candidates *[]stagedtasks.Document) error {
 	scan := docstore.GroupScan{Collection: "staged_tasks", Fields: []string{
 		"description", "completed", "created_at", "updated_at", "due_at", "source",
 		"priority", "metadata", "category", "relevance_score", "conversation_id",
+		"is_locked", "source_conversation_id", "provenance", "evidence_refs",
 	}}
-	if scanErr := scanAll(tx, scan, budget, func(row docstore.ScanRow) {
-		row.Fields["id"] = path.Base(row.Path)
+	if scanErr := scanAll(tx, scan, 0, func(row docstore.ScanRow) {
+		id := path.Base(row.Path)
+		if pyvalue.Truthy(row.Fields["completed"]) {
+			// A closed row only names the conversation of a Candidate that stands for it.
+			row.Fields = map[string]any{"completed": true, "conversation_id": row.Fields["conversation_id"]}
+		}
+		row.Fields["id"] = id
 		*legacy = append(*legacy, row.Fields)
 	}); scanErr != nil {
 		return scanErr
 	}
-	if scanErr := scanAll(tx, candidateScan(generation), budget, func(row docstore.ScanRow) {
-		if data := candidateDocument(row.Fields, generation); data != nil {
+	if scanErr := scanAll(tx, candidateScan(generation), 0, func(row docstore.ScanRow) {
+		if data := candidateDocument(row.Fields, generation); stagedtasks.Compatible(data) {
 			*candidates = append(*candidates, data)
 		}
 	}); scanErr != nil {

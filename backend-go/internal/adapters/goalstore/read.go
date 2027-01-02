@@ -14,6 +14,7 @@ import (
 	pydantic "github.com/BasedHardware/omi/backend-go/internal/api/mcprest/rules"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
+	"github.com/BasedHardware/omi/backend-go/internal/playback"
 )
 
 func (s *Store) Read(ctx context.Context, call apix.Call, req goals.Read) (any, error) {
@@ -172,7 +173,7 @@ func events(tx docstore.TenantReadTx, ref []string, limit int) ([]goals.Document
 		}
 		out = append(out, eventWire(f))
 	}
-	return out, nil
+	return visibleEvents(tx, out)
 }
 
 func detail(tx docstore.TenantReadTx, ref []string, id string, g goals.Document) (goals.Document, error) {
@@ -210,7 +211,7 @@ func detail(tx docstore.TenantReadTx, ref []string, id string, g goals.Document)
 // hiddenTask is what no route lists or counts: a removed task or one with a mark of its own.
 func hiddenTask(f map[string]any) bool { return truth(f["deleted"]) || rules.Fields(f).Hidden() }
 
-// WorkstreamTasks follows the workstream reader's deleted and pre-pairing filters.
+// WorkstreamTasks follows the workstream reader's deleted, pre-pairing and source filters.
 func WorkstreamTasks(tx docstore.TenantReadTx, id string) ([]goals.Document, error) {
 	return linkedTasks(tx, "workstream_id", id)
 }
@@ -220,9 +221,16 @@ func linkedTasks(tx docstore.TenantReadTx, field, id string) ([]goals.Document, 
 		"owner", "due", "due_at", "due_confidence", "source", "provenance", "priority", "sort_order", "indent_level", "recurrence_rule",
 		"recurrence_parent_id", "created_at", "updated_at", "completed_at", "superseded_by", "conversation_id", "is_locked",
 		"exported", "export_date", "export_platform", "apple_reminder_id"}
+	scanned := append(append(rules.HiddenReadFields(), "deleted", "candidate_id", "source_conversation_id", "evidence_refs"), keys...)
 	rows, err := scanAll(tx.ScanChildren, nil, docstore.GroupScan{Collection: "action_items", Filters: []docstore.Filter{equal(field, id)},
-		Fields: append(append(rules.HiddenReadFields(), "deleted"), keys...)})
+		Fields: scanned})
 	if err != nil {
+		return nil, err
+	}
+	rows = slices.DeleteFunc(rows, func(row docstore.ScanRow) bool {
+		return truth(row.Fields["deleted"]) || playback.Quarantined(row.Fields)
+	})
+	if rows, err = visibleTasks(tx, rows); err != nil {
 		return nil, err
 	}
 	if field == "workstream_id" {
