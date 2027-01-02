@@ -10,7 +10,7 @@ this store owns documents only -- list-shaping policy lives at the callers
 from __future__ import annotations
 
 from copy import deepcopy
-from models.task_due import task_day_bounds
+from config.action_item_reminder_policy import task_day_bounds
 from config.action_item_reminder_policy import effective_due_at
 from time import time_ns
 from config.action_item_identity import action_item_refresh_preserve_enabled

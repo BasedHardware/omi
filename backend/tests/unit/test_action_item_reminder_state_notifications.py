@@ -156,8 +156,7 @@ def test_only_writes_to_armed_fields_reconcile_the_reminder(update_data, expecte
 
 
 def test_date_due_arms_at_local_midnight_across_dst():
-    from config.action_item_reminder_policy import effective_due_at
-    from models.task_due import task_day_bounds
+    from config.action_item_reminder_policy import effective_due_at, task_day_bounds
     from datetime import datetime, timezone, timedelta
 
     due = {'kind': 'date', 'date': '2026-03-08', 'timezone': 'America/New_York'}
