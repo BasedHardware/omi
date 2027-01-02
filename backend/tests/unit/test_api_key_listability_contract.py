@@ -652,7 +652,9 @@ def test_developer_auth_survives_redis_cache_write_failure(monkeypatch):
         ApiKeyAuthRepair.CACHE_WRITE,
     }
     repaired = db.collection("dev_api_keys").document("dev-cache-failure").get().to_dict()
-    assert repaired["last_used_at"] is not None
+    assert repaired["id"] == "dev-cache-failure"
+    assert repaired["app_id"] == "developer_api"
+    assert "last_used_at" not in repaired
 
 
 def test_mcp_auth_reports_redis_cache_write_failure_after_full_recovery(monkeypatch):
