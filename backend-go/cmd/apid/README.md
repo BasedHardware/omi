@@ -183,6 +183,7 @@ allowlist before any client opens.
 | staged-promote | 1 | 0 | 0 | 0 | 0 |
 | staged-tasks | 10 | 8 | 4 | 8 | 4 |
 | staged-writes | 4 | 0 | 0 | 0 | 0 |
+| support-chat | 1 | 1 | 0 | 0 | 0 |
 | synchttp-audio-file | 1 | 0 | 0 | 0 | 0 |
 | synchttp-audio-precache | 1 | 0 | 0 | 0 | 0 |
 | synchttp-audio-urls | 1 | 0 | 0 | 0 | 0 |

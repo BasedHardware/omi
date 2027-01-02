@@ -369,6 +369,9 @@ gateway-policy:
   - backend/utils/llm/model_config.py
   - backend/utils/llm/vertex_pt_routing.py
   - backend/utils/llm/vertex_reservation_state.py
+support-chat:
+  - backend/routers/support_chat.py
+  - backend/utils/support_chat_token.py
 userstail:
   - backend/models/users.py
   - backend/routers/users.py

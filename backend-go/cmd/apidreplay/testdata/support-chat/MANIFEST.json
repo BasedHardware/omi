@@ -1,0 +1,22 @@
+{
+  "cases": [
+    {
+      "id": "support-chat-no-secret",
+      "sha256": "311f75d3f990b94aaf84e6422e5169cd0cb42df5efa0de97ab61a4028732e6ed"
+    },
+    {
+      "id": "support-chat-token",
+      "sha256": "5440f9ebfd30d7e76a8c7e1f03e2d1c35383369af990ca7ca0904e2c2273fe35"
+    }
+  ],
+  "python": {
+    "commit": "b8353e87c9625b0fc9dbc8192eb305ca77acfa2b",
+    "recorder": "port-goldens/1"
+  },
+  "python_sources": {
+    "backend/routers/support_chat.py": "3a9d07cc0d3d62741a6c97e17a8e88c1ef28573b6041b6011808c520c351f972",
+    "backend/utils/support_chat_token.py": "0812fbdac4fc999c0cb39348482fddb386a89c8792730019bb9c98339ec34066"
+  },
+  "schema": "parity-manifest/v1",
+  "unit": "support-chat"
+}
