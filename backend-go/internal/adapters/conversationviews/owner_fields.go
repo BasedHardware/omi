@@ -11,7 +11,7 @@ import (
 )
 
 // Only authenticated owner reads may carry a local display projection.
-func (row storedDetail) ownerFields(d *Detail, wait captureWait) {
+func (row storedDetail) ownerFields(d *Detail) {
 	if d.Locked {
 		return
 	}
@@ -20,7 +20,7 @@ func (row storedDetail) ownerFields(d *Detail, wait captureWait) {
 	}
 	d.CaptureCoverage = row.coverage
 	d.SummaryRetryable = row.retryable
-	d.SummaryFailed = !row.curated() && (wait.failed || row.retryable != nil && *row.retryable)
+	d.SummaryFailed = !row.curated() && (row.failed || row.retryable != nil && *row.retryable)
 	if row.client != nil && d.Protection != "enhanced" {
 		d.ClientProcessing = clientProjection(row.client, d.Segments)
 	}

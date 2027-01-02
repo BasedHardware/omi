@@ -631,29 +631,13 @@ def service_scope_errors(
     """Guard serving selection in the existing runtime-image check, before merge."""
     by_name = {c.name: c for c in contracts}
     services = dict(payload["services"])
-    parent = "batch-pipeline-worker"
-    child = "record-seal-worker"
-    derived = payload.get("derived_services", {})
-    if (
-        set(derived) != {child}
-        or set(derived[child]) != {"parent", "deploy_policy", "installed", "source_paths"}
-        or derived[child].get("parent") != parent
-        or parent not in services
-        or child in services
-    ):
-        return ["record-seal-worker must derive from batch-pipeline-worker"]
-    services[child] = {**services[parent], **derived[child]}
-    # Role images separate the fat image's gateway and API. Split the two shared
-    # roles by actual command. The seal worker also spawns the repair job.
     selectors = {
         "backend-api": ("main", "backend_server"),
         "backend-workers": ("main", "backend_server"),
         "backend-realtime": ("main", "backend_server"),
-        parent: tuple(e for e in by_name[parent].entrypoints if e != "scripts.record_seal_worker"),
     }
     commands = {
         "messaging-maintenance": ("utils.messaging.maintenance",),
-        child: ("scripts.record_seal_worker", "scripts.record_seal_repair_job"),
     }
     if trees is None:
         trees = {}

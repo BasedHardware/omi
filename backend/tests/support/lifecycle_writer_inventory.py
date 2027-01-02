@@ -2981,9 +2981,7 @@ FIELD_SITES = {
             ('content', 'redaction_status', 'soft_pruned_at', 'status'),
         ),
     ],
-    'database/stale_conversation_recovery.py': [
-        ('get_stale_recovery_page', 'status', "'in_progress'", ('cutoff', 'status'))
-    ],
+    'database/listen_reconnect_page.py': [('get_stale_recovery_page', 'status', "'in_progress'", ('cutoff', 'status'))],
     'database/pipeline_ledger_census.py': [
         # Read-only aggregate: the coverage status is a response field, not a write.
         (
@@ -3679,17 +3677,6 @@ FIELD_SITES = {
                 'vendor_overflow',
             ),
         )
-    ],
-    'utils/batch_pipeline/record_seal_nojob.py': [
-        ('apply_backfill.commit', 'record_audio_closed', 'True', ('record_audio_closed', 'record_upload_sessions')),
-        ('apply_backfill.commit', 'record_upload_failed', 'False', ('record_upload_failed',)),
-        ('apply_backfill.commit', 'record_upload_sessions', '{}', ('record_audio_closed', 'record_upload_sessions')),
-        ('refusal', 'state', "'record_pending'", ('owner_id', 'record_content_id', 'state')),
-    ],
-    'utils/batch_pipeline/record_seal_repair.py': [
-        ('apply_seals.commit', 'record_audio_closed', 'True', ('record_audio_closed',)),
-        ('apply_seals.commit', 'record_upload_failed', 'False', ('record_upload_failed',)),
-        ('apply_seals.commit', 'record_upload_sessions', '{}', ('record_upload_sessions',)),
     ],
     # Original custody states only. No processing job or conversation status changes.
     'utils/batch_pipeline/record_wal_cleanup.py': [
@@ -5071,17 +5058,6 @@ FIELD_SITES = {
     ],
     'utils/workers/consumer.py': [('http_response', 'status', 'result.outcome.value', ('reason', 'status'))],
     'utils/workers/retry.py': [('retry_response', 'status', "'retry'", ('reason', 'status'))],
-    'utils/conversations/transcribing_hold.py': [
-        ('project', 'status', "'completed' if status == 'failed' else status", ('status', 'structured')),
-        # Current same-owner job evidence changes only the list/detail wire copy.
-        ('project', 'status', "'processing'", ('status', 'structured', 'summary_retryable', 'transcription_admission')),
-        # API response only; never sent to a lifecycle persistence helper.
-        ('retry_wire', 'status', "'processing'", ('home_step', 'status', 'structured', 'summary_retryable')),
-    ],
-    'utils/conversations/empty_capture.py': [
-        # Expired-placeholder wire copy, not a stored terminal transition.
-        ('project', 'status', "'completed'", ('status', 'structured', 'summary_retryable')),
-    ],
     'utils/conversations/pre_pairing_quarantine.py': [
         # Pre-pairing quarantine settles a V3-derived row in one pass with zero derived effects.
         ('stamp_quarantine', 'status', "'completed'", ('status',)),

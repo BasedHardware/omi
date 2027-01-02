@@ -503,7 +503,6 @@ BATCH_PIPELINE_JOB_FIELD_EXEMPTIONS: tuple[tuple[str, str], ...] = (
             'capture_source_conversation_id',
             'claim_token',
             'client_result',
-            'journal_generation',
             'language_receipt_enabled',
             'lease_token',
             'live_receipt_overlap_samples',

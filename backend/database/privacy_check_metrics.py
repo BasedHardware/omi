@@ -435,7 +435,6 @@ _INELIGIBLE_CALLERS = frozenset(
         'database.jobstore.postgres_store',
         'database.outbox_provider_stt',
         'services.summary_debt_repair',
-        'utils.batch_pipeline.record_seal_repair',
         'utils.batch_pipeline.retention',
         'utils.enrichment.custody',
         'utils.enrichment.redrive',

@@ -240,20 +240,6 @@ DEADLINE_ENTRIES = {
             FAIR_USE_THROTTLE_DECAY_ENABLED=True,
         ),
     ),
-    'visibility:transcribing_hold': (
-        entry(
-            'database/conversation_finalization_jobs.py',
-            '_complete_server_batch_capture_txn',
-            'home_transcription_pending_at',
-        ),
-        # Both recovery paths stamp the same bounded Home hold in its
-        # canonical registration transaction, without finalization fanout.
-        entry(
-            'utils/conversations/lifecycle.py',
-            '_finish_registered_capture',
-            'home_transcription_pending_at',
-        ),
-    ),
     'visibility:bridge_pending': (
         entry(
             'utils/sync/assignment.py',
@@ -323,7 +309,9 @@ BATCH = Exit('sweeper', 'utils/batch_pipeline/serving.py:start_serving_from_env.
 LEASE = Exit('lease', 'utils/batch_pipeline/scheduler.py:Scheduler.recover')
 DECAY = Exit('decay', 'utils/fair_use.py:normalize_expired_restriction_state')
 SUMMARY = Exit('sweeper', 'services/summary_debt_repair.py:tick')
-RECORD_REPAIR = Exit('sweeper', 'utils/batch_pipeline/record_seal_worker.py:Worker.tick')
+# workerd's 30-second recording_due tick. It acts only on rows with record_seal_engine == 'go' and only
+# once a complete pod list proves every producer pod gone.
+GO_RECORDING_DUE = Exit('sweeper', 'backend-go/internal/adapters/pushdrecord/due.go:RecoverDue')
 ABANDON_RECORD_PRODUCER = Writer('database/record_audio.py', 'abandon_record_upload_session.commit')
 PHASE_FIELDS = (
     'status',
@@ -464,21 +452,13 @@ STATES = (
                 Writer('database/record_audio.py', 'set_record_upload_pending.commit'),
                 Writer('database/record_audio.py', 'renew_record_token_lease.commit'),
             ),
-            exit=Exit(
-                'sweeper',
-                'utils/batch_pipeline/record_seal_repair.py:apply_seals',
-                (
-                    Writer('utils/batch_pipeline/record_seal_repair.py', 'apply_seals.commit'),
-                    Writer('database/record_partial.py', 'finish_partial.commit'),
-                    Writer('database/record_audio.py', 'renew_record_token_lease.commit'),
-                ),
-            ),
+            exit=GO_RECORDING_DUE,
             derived=True,
             metric='omi_record_token_lease_active',
             alert=Alert('omi-record-token-lease-late-append', 'page'),
             deadline_exemption='Computed from nested lease clocks; never persisted as expiry state',
-            note='Named exits: seal via apply_seals after retained-tail proof; partial finish via finish_partial '
-            'clears token map and re-arms hourly inventory; late frames re-activate via renew_record_token_lease. '
+            note='Named exits: Go RecoverDue seals and clears the token map after the producer pod is gone; '
+            'late frames re-activate via renew_record_token_lease. '
             'Custody uploads first fence via record_custody_append.begin, then bump record_upload_revision '
             'only after durable acceptance in finish, including after rollback. A lost accepted fence recovers via '
             'record_custody_append.recover_committed with an exact-request durable receipt and partial continuation. '
@@ -493,25 +473,20 @@ STATES = (
             ('record_seal_refused_at',),
             entry_writers=(Writer('database/record_audio.py', 'seal_record_audio.commit'),),
             exit=Exit('callback-only', 'database/record_audio.py:seal_record_audio'),
-            metric='omi_record_seal_refused_age_seconds',
-            alert=Alert('omi-record-seal-refused-age', 'agent'),
             note='First producer-pending refusal clock, meaningful only while record_audio_closed is false. '
             'Normal successful seal after exact-token finish clears it; repair/nojob seals may retain a stale stamp. '
-            'Closed stamped rows are excluded from sweeper classification and refusal count/age gauges. '
-            'Age is not a deadline or seal authority. Metrics cover the existing bounded record_pending job page; '
-            'the alert is a declaration, not a deployed rule. No-job visibility remains outside phase 1.',
+            'Age is not a deadline or seal authority. The retired sweeper was the only sampler of its age.',
         ),
         row(
             'record_audio',
             'abandoned',
             ('record_upload_sessions',),
             entry_writers=(ABANDON_RECORD_PRODUCER,),
-            exit=Exit('sweeper', 'utils/batch_pipeline/record_seal_sweeper.py:sweep'),
+            exit=GO_RECORDING_DUE,
             note='Conditional per-token view: a conversation can also have live reconnect tokens. '
             'Producer token gains abandoned_at, not a successful-drain clear. '
-            'record_producer_proof.producer_tokens_dead accepts finite abandoned_at >= process_started_at; '
-            'seal repair still requires archive discovery, retained-tail/finish proof and the privacy transaction '
-            'before clearing the exact producer map and sealing. abandoned_at is an age anchor, not a deadline. '
+            'Go RecoverDue ignores abandoned_at: it waits for the producer pod to go, then requires the saved tail '
+            'and the privacy transaction before clearing the producer map and sealing. abandoned_at is an age anchor, not a deadline. '
             'The 30-second metadata admission deadline and bounded 1-60 second retry backoff are attempt bounds, '
             'not an end-to-end exit deadline; waiting for worker/future settlement and durable-tail repair is unbounded. '
             'outcome=abandoned is an event, not an authoritative dwell gauge or alert; those remain declared gaps',
@@ -520,7 +495,7 @@ STATES = (
             'record_audio_orphan',
             'capturing',
             ('record_upload_sessions',),
-            exit=Exit('sweeper', 'utils/batch_pipeline/record_seal_sweeper.py:sweep'),
+            exit=GO_RECORDING_DUE,
             deadline_exemption='No producer TTL: proven-dead repair needs scoped producer and retained-tail evidence; lead2 9d457c / 4bf62d',
             note='Conditional orphan view, not a new persisted phase: producer proven dead, complete retained-tail evidence, job-backed repair',
         ),
@@ -537,8 +512,9 @@ STATES = (
             'record_audio',
             'record_upload_failed',
             ('record_upload_failed',),
-            exit=RECORD_REPAIR,
-            note='Worker proof repair can clear the bit; reconnect-only retry remains a freshtitles fix, no PR yet',
+            exit=Exit('callback-only', 'database/record_audio.py:mark_record_upload_failed'),
+            note='UNRESOLVED: the retired Python repair worker was the only automatic exit. Go RecoverDue holds these '
+            'rows (TestDueTokenExits), so automatic_exit fails until Go recovers them.',
         ),
         row(
             'record_audio',
@@ -674,15 +650,6 @@ STATES = (
             deadline='expires_at',
             stamped=True,
             note='600-second nonrenewable visibility bound',
-        ),
-        row(
-            'visibility',
-            'transcribing_hold',
-            ('home_transcription_pending_at', 'home_transcription_deadline_at'),
-            exit=Exit('decay', 'utils/conversations/transcribing_hold.py:project'),
-            deadline='home_transcription_deadline_at',
-            stamped=True,
-            note='Reader-enforced expiry keeps overdue rows visible; no dedicated dwell gauge/alert yet (homegate phase 1).',
         ),
         row(
             'visibility',

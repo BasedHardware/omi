@@ -110,6 +110,7 @@ def pending_row(**overrides):
 def cohort(monkeypatch):
     monkeypatch.setenv('GO_BATCH_NATIVE_RECORD_ROUTE', 'on')
     monkeypatch.setenv('GO_BATCH_NATIVE_RECORD_UID_ALLOWLIST', OWNER)
+    monkeypatch.setenv('GO_BATCH_NATIVE_RECORD_DECLARED_SERVER_BATCH_ENABLED', 'true')
     monkeypatch.setattr(go_native_record, 'session_log_configured', lambda: True)
     monkeypatch.setattr(go_native_record, '_recording_allowed', lambda store, uid, *, external, byok: True)
     monkeypatch.setattr(go_session_intake, 'owner_pin', lambda uid, store=None: EnginePin('go', 9))
@@ -148,13 +149,43 @@ def store_with(pending=None, fence=None):
     return store
 
 
+TAIL = {'inventory': 'i' * 64, 'strict_overlap': False, 'snapshot': 102, 'current': 102}
+
+
+def prepared(source):
+    """Workerd's read-only manifest: one key and range for each retained part."""
+    revision = source['revision']
+    return {
+        'source_digest': 'd' * 64,
+        'chunk_keys': [hashlib.sha256(f'{revision}-{part}'.encode()).hexdigest() for part in range(2)],
+        'record_ranges': [{'start': 100 + part, 'end': 101 + part, 'revision': revision} for part in range(2)],
+    }
+
+
+def wire_of(body):
+    wire = json.loads(body)
+    return wire, prepared(wire['record_source']) if wire['record_source'].get('prepare') else None
+
+
+def prepare_only(message):
+    """Answer the read-only manifest pass; any admission fails the test."""
+
+    def call(method, path, uid, body=None, **kwargs):
+        reply = wire_of(body)[1] if body else None
+        return reply or pytest.fail(message)
+
+    return call
+
+
 def workerd(posts, *, admit=None, status=None, grants=None):
     def call(method, path, uid, body=None, *, byok=None, send_by=None, grant=None):
         assert uid == OWNER
         if method == 'POST' and path == go_session.ADMISSION_PATH:
             assert body is not None
-            end = body.index(b',"chunks":[')
-            envelope = json.loads(body[:end] + b'}')
+            envelope = json.loads(body)
+            source = envelope['record_source']
+            if source.get('prepare'):
+                return prepared(source)
             posts.append(envelope)
             if grants is not None:
                 grants.append(grant)
@@ -164,7 +195,7 @@ def workerd(posts, *, admit=None, status=None, grants=None):
             return {
                 'version': 1,
                 'disposition': 'accepted',
-                'upload_id': 'bp_go_' + hashlib.sha256(''.join(keys).encode()).hexdigest(),
+                'upload_id': go_session.upload_handle(sorted(keys)),
             }
         assert method == 'GET' and path.startswith('/internal/batch/session-status/')
         handle = path.rsplit('/', 1)[1]
@@ -209,38 +240,6 @@ def test_cohort_needs_the_switch_and_an_explicit_listing(monkeypatch):
     assert not go_batch.native_record_cohort_contains('unlisted')
 
 
-def test_unit_wav_keeps_the_capture_clock_and_reads_each_source_once():
-    calls = []
-    wav = go_native_record.unit_wav(reader(calls), units()[0][2])
-    with wave.open(io.BytesIO(wav)) as audio:
-        assert (audio.getframerate(), audio.getnchannels(), audio.getsampwidth()) == (16000, 1, 2)
-        frames = audio.readframes(audio.getnframes())
-    assert frames == SOURCE_A + bytes(4000 * 2) + SOURCE_B
-    assert calls == ['a', 'b']
-
-
-@pytest.mark.parametrize(
-    'refs',
-    [
-        [ref(SOURCE_A, 'a', 0, 0, 16000), ref(SOURCE_B, 'b', 100, 0, 10)],  # overlap
-        [{**ref(SOURCE_A, 'a', 0, 0, 10), 'pcm_sha256': '0' * 64}],  # changed source
-        [ref(SOURCE_A, 'a', 0, 15990, 20)],  # past the source end
-        [{**ref(SOURCE_A, 'a', 0, 0, 10), 'sample_rate': 8000}],
-    ],
-)
-def test_unit_wav_refuses_audio_it_cannot_prove(refs):
-    with pytest.raises(ValueError):
-        go_native_record.unit_wav(reader(), refs)
-
-
-def test_ranges_end_with_the_audio_and_never_overlap_the_next_unit():
-    ranges = go_native_record.record_ranges([(100.0, 1, []), (100.5, 1, [])], [16000, 8000], 3)
-    assert ranges == [
-        {'start': 100.0, 'end': 100.5, 'revision': 3},
-        {'start': 100.5, 'end': 101.0, 'revision': 3},
-    ]
-
-
 def test_finish_evidence_binds_job_revision_and_seal():
     assert go_native_record.finish_evidence(conversation(), 3) == {
         'job_id': 'finalization-job',
@@ -262,20 +261,13 @@ def test_finish_evidence_binds_job_revision_and_seal():
         ({'deleted': True}, {}, 'discarded'),
         ({'uses_custom_stt': True}, {}, 'byok'),
         ({}, {'policy': {'provider_reason': 'byok'}}, 'byok'),
-        ({'record_wal_handoff_present': True}, {}, 'wal_present'),
         ({'record_upload_revision': 0}, {}, 'revision'),
         ({'record_lane_owner': 'batch_sync_v1'}, {}, 'not_native'),
         ({'server_batch_only': True, 'language': 'ja'}, {}, 'server_batch_only_declared'),
-        ({'server_batch_only': True, 'language': 'multi'}, {}, 'server_batch_only_auto'),
     ],
 )
 def test_ineligible_recordings_stay_on_python(overrides, pending, reason):
-    assert go_native_record.ineligible(pending_row(**pending), conversation(**overrides), units()) == reason
-
-
-def test_long_recordings_stay_whole_on_python():
-    long = [(0.0, go_native_record.MAX_ROUTE_SECONDS + 1, [])]
-    assert go_native_record.ineligible(pending_row(), conversation(), long) == 'too_long'
+    assert go_native_record.ineligible(pending_row(**pending), conversation(**overrides)) == reason
 
 
 def test_off_does_no_io(monkeypatch):
@@ -289,7 +281,10 @@ def test_off_does_no_io(monkeypatch):
     assert asyncio.run(go_native_record.resume(NoStore(), pending_row(), conversation(), now=NOW)) is None
     skipped = go_native_record._SKIPPED.labels('recheck')
     before = skipped._value.get()
-    assert asyncio.run(go_native_record.route(NoStore(), pending_row(), conversation(), units(), None, now=NOW)) is None
+    assert (
+        asyncio.run(go_native_record.route(NoStore(), pending_row(), conversation(), retained_tail=TAIL, now=NOW))
+        is None
+    )
     assert skipped._value.get() == before + 1
 
 
@@ -300,14 +295,14 @@ def test_paid_vendor_snapshot_stays_on_python_unless_go_already_owns_it(cohort, 
     store = store_with(pending)
     assert (
         asyncio.run(
-            go_native_record.route(store, pending, conversation(), units(), reader(), now=NOW, paid_vendor=True)
+            go_native_record.route(store, pending, conversation(), retained_tail=TAIL, now=NOW, paid_vendor=True)
         )
         is None
     )
     assert FENCE not in store.rows
     store.rows[FENCE] = go_fence(H1, T2, state='submitting', lease=NOW + go_native_record.SUBMIT_LEASE_SECONDS)
     assert asyncio.run(
-        go_native_record.route(store, pending, conversation(), units(), reader(), now=NOW, paid_vendor=True)
+        go_native_record.route(store, pending, conversation(), retained_tail=TAIL, now=NOW, paid_vendor=True)
     ) == {'outcome': 'go_held'}
     assert not posts
 
@@ -322,20 +317,20 @@ def test_accepted_route_fences_python_before_one_record_request(cohort, monkeypa
         return {
             'version': 1,
             'disposition': 'accepted',
-            'upload_id': 'bp_go_' + hashlib.sha256(''.join(keys).encode()).hexdigest(),
+            'upload_id': go_session.upload_handle(sorted(keys)),
         }
 
     monkeypatch.setattr(go_session, '_call', workerd(posts, admit=admit))
     current = conversation(transcript_segments=[])
-    outcome = asyncio.run(go_native_record.route(store, pending_row(), current, units(), reader(), now=NOW))
+    outcome = asyncio.run(go_native_record.route(store, pending_row(), current, retained_tail=TAIL, now=NOW))
 
     assert outcome is not None and outcome['outcome'] == 'go'
     assert len(posts) == 1
     envelope = posts[0]
     assert envelope['kind'] == 'native_record'
     assert envelope['record_ranges'] == [
-        {'start': 100.0, 'end': 101.75, 'revision': 3},
-        {'start': 101.75, 'end': 102.25, 'revision': 3},
+        {'start': 100, 'end': 101, 'revision': 3},
+        {'start': 101, 'end': 102, 'revision': 3},
     ]
     assert envelope['finish'] == {
         'job_id': 'finalization-job',
@@ -344,7 +339,7 @@ def test_accepted_route_fences_python_before_one_record_request(cohort, monkeypa
         'sealed_at': SEALED.timestamp(),
     }
     assert 'content_id' not in envelope
-    # The fence was durable before workerd saw any audio, and marked in flight.
+    # The fence was durable before workerd could admit any audio, and marked in flight.
     at_post = fences_at_post[0]
     assert at_post['engine'] == 'go' and at_post['job_id'] == outcome['job_id']
     assert at_post['submit_state'] == 'submitting'
@@ -366,7 +361,7 @@ def test_a_recording_of_an_owner_with_minutes_left_is_not_held(cohort, monkeypat
     allow(monkeypatch, name)
     monkeypatch.setattr(go_session, '_call', workerd(posts, grants=grants))
     outcome = asyncio.run(
-        go_native_record.route(store_with(), pending_row(), conversation(), units(), reader(), now=NOW)
+        go_native_record.route(store_with(), pending_row(), conversation(), retained_tail=TAIL, now=NOW)
     )
     assert outcome and outcome['outcome'] == 'go'
     # Seconds would be charged to the month twice: Python debits recordings itself.
@@ -377,7 +372,9 @@ def test_a_recording_stays_on_python_while_the_allowance_is_unknown(cohort, monk
     posts, store = [], store_with()
     allow(monkeypatch, 'unknown')
     monkeypatch.setattr(go_session, '_call', workerd(posts))
-    assert asyncio.run(go_native_record.route(store, pending_row(), conversation(), units(), reader(), now=NOW)) is None
+    assert (
+        asyncio.run(go_native_record.route(store, pending_row(), conversation(), retained_tail=TAIL, now=NOW)) is None
+    )
     assert posts == [] and FENCE not in store.rows
 
 
@@ -388,7 +385,7 @@ def test_python_admit_is_fenced_by_the_go_receipt(cohort, monkeypatch):
 
     monkeypatch.setattr(go_session, '_call', workerd([]))
     store = store_with()
-    asyncio.run(go_native_record.route(store, pending_row(), conversation(), units(), reader(), now=NOW))
+    asyncio.run(go_native_record.route(store, pending_row(), conversation(), retained_tail=TAIL, now=NOW))
     item = WorkItem(
         SEGMENT, OWNER, 100.0, 'record:pending', 1.0, Priority.FRESH, conversation_id=CID, privacy_generation=4
     )
@@ -408,7 +405,7 @@ def test_retention_after_discovery_blocks_both_admission_transactions(cohort, mo
     store.rows[TARGET]['retained_without_transcription_at'] = False
     posts = []
     monkeypatch.setattr(go_session, '_call', workerd(posts))
-    outcome = asyncio.run(go_native_record.route(store, pending_row(), conversation(), units(), reader(), now=NOW))
+    outcome = asyncio.run(go_native_record.route(store, pending_row(), conversation(), retained_tail=TAIL, now=NOW))
     assert outcome == {'outcome': 'go_held'}
     assert not posts and not store.rows.get(FENCE)
 
@@ -440,7 +437,7 @@ def test_definitive_refusal_hands_back_to_python_in_the_same_pass(cohort, monkey
 
     store.rows[TARGET][custody.EXPOSED] = True
     before = routed('fallback_refused')
-    outcome = asyncio.run(go_native_record.route(store, pending_row(), conversation(), units(), reader(), now=NOW))
+    outcome = asyncio.run(go_native_record.route(store, pending_row(), conversation(), retained_tail=TAIL, now=NOW))
     assert store.rows[JOB][custody.EXPOSED] and custody.OUTCOME not in store.rows[JOB]
     assert outcome is None
     assert store.rows[FENCE] == {}
@@ -458,7 +455,7 @@ def test_ambiguous_admission_stays_go_owned_and_is_not_polled_in_the_same_pass(c
 
     monkeypatch.setattr(go_session, '_call', workerd([], admit=admit, status=lambda handle: pytest.fail('no poll')))
     store = store_with()
-    outcome = asyncio.run(go_native_record.route(store, pending_row(), conversation(), units(), reader(), now=NOW))
+    outcome = asyncio.run(go_native_record.route(store, pending_row(), conversation(), retained_tail=TAIL, now=NOW))
     assert outcome is not None and outcome['outcome'] == 'go_pending'
     assert go_native_record.go_owned(store.rows[FENCE])
     # Never "submitted": workerd may still commit an ambiguous request.
@@ -469,7 +466,9 @@ def test_ambiguous_admission_stays_go_owned_and_is_not_polled_in_the_same_pass(c
 def test_a_python_owned_recording_never_moves(cohort, monkeypatch):
     monkeypatch.setattr(go_session, '_call', lambda *args, **kwargs: pytest.fail('no workerd call'))
     store = store_with(fence={'dispatch_protocol': 'batch_v1', 'job_id': 'bp_' + CONTENT})
-    assert asyncio.run(go_native_record.route(store, pending_row(), conversation(), units(), reader(), now=NOW)) is None
+    assert (
+        asyncio.run(go_native_record.route(store, pending_row(), conversation(), retained_tail=TAIL, now=NOW)) is None
+    )
 
 
 def test_forward_handoff_admits_native_records(cohort, monkeypatch):
@@ -478,7 +477,7 @@ def test_forward_handoff_admits_native_records(cohort, monkeypatch):
     monkeypatch.setattr(go_session_intake, 'owner_pin', lambda uid, store=None: EnginePin('to_go', 9))
     posts = []
     monkeypatch.setattr(go_session, '_call', workerd(posts))
-    result = asyncio.run(go_native_record.route(store, pending_row(), conversation(), units(), reader(), now=NOW))
+    result = asyncio.run(go_native_record.route(store, pending_row(), conversation(), retained_tail=TAIL, now=NOW))
     assert result and result['outcome'] == 'go'
     assert len(posts) == 1 and store.rows[FENCE]['engine_epoch'] == 9
 
@@ -488,18 +487,10 @@ def test_reverse_pin_does_not_route(cohort, monkeypatch, engine):
     monkeypatch.setattr(go_session_intake, 'owner_pin', lambda uid, store=None: EnginePin(engine, 9))
     monkeypatch.setattr(go_session, '_call', lambda *args, **kwargs: pytest.fail('no workerd call'))
     store = store_with()
-    assert asyncio.run(go_native_record.route(store, pending_row(), conversation(), units(), reader(), now=NOW)) is None
+    assert (
+        asyncio.run(go_native_record.route(store, pending_row(), conversation(), retained_tail=TAIL, now=NOW)) is None
+    )
     assert FENCE not in store.rows
-
-
-def test_oversized_record_is_never_split(cohort, monkeypatch):
-    monkeypatch.setattr(go_session, 'MAX_ADMISSION_BYTES', 70_000)
-    posts = []
-    monkeypatch.setattr(go_session, '_call', workerd(posts, status=lambda handle: None))
-    store = store_with()
-    assert asyncio.run(go_native_record.route(store, pending_row(), conversation(), units(), reader(), now=NOW)) is None
-    assert posts == []
-    assert store.rows[FENCE] == {}
 
 
 H1, H2 = 'bp_go_' + 'a' * 64, 'bp_go_' + 'b' * 64
@@ -598,8 +589,7 @@ def test_reseal_of_a_go_owned_recording_routes_the_new_revision_to_go(cohort, mo
             store,
             store.rows[JOB],
             current,
-            units(),
-            reader(),
+            retained_tail=TAIL,
             verified_terminal_handle=proven['verified_terminal_handle'],
             verified_terminal_token=proven['verified_terminal_token'],
             now=NOW,
@@ -613,14 +603,13 @@ def test_reseal_of_a_go_owned_recording_routes_the_new_revision_to_go(cohort, mo
 def test_ineligible_reseal_of_a_go_owned_recording_is_held_not_split(cohort, monkeypatch):
     monkeypatch.setattr(go_session, '_call', lambda *args, **kwargs: pytest.fail('no workerd call'))
     store, _ = go_owned_store()
-    current = conversation(record_upload_revision=4, record_wal_handoff_present=True)
+    current = conversation(record_upload_revision=4, discarded=True)
     outcome = asyncio.run(
         go_native_record.route(
             store,
             store.rows[JOB],
             current,
-            units(),
-            reader(),
+            retained_tail=TAIL,
             verified_terminal_handle=H1,
             verified_terminal_token=T1,
             now=NOW,
@@ -739,8 +728,6 @@ def test_partial_reseal_of_a_go_owned_recording_is_held_before_partial_drain(coh
         (True, 'en', 'profile_distrust'),
         (True, 'multi', 'profile_distrust'),
         (False, 'ja', 'server_batch_only_declared'),
-        (False, 'auto', 'server_batch_only_auto'),
-        (False, None, 'server_batch_only_auto'),
     ],
 )
 def test_language_decline_counts_only_the_first_gate(cohort, profile, language, reason):
@@ -748,7 +735,9 @@ def test_language_decline_counts_only_the_first_gate(cohort, profile, language, 
     store = store_with(pending)
     before = routed('ineligible')
     counts = {key: counter._value.get() for key, counter in go_native_record._DECLINES.items()}
-    result = asyncio.run(go_native_record.route(store, pending, conversation(), units(), None, untrusted_pin=profile))
+    result = asyncio.run(
+        go_native_record.route(store, pending, conversation(), retained_tail=TAIL, untrusted_pin=profile)
+    )
     assert result is None and not store.rows.get(FENCE)
     assert routed('ineligible') == before + 1
     for key, counter in go_native_record._DECLINES.items():
@@ -756,7 +745,7 @@ def test_language_decline_counts_only_the_first_gate(cohort, profile, language, 
 
 
 def test_untrusted_language_pin_stays_on_python():
-    assert go_native_record.ineligible(pending_row(), conversation(), units(), untrusted_pin=True) == 'profile_distrust'
+    assert go_native_record.ineligible(pending_row(), conversation(), untrusted_pin=True) == 'profile_distrust'
 
 
 def test_attribution_failure_does_not_block_python_fallback(cohort, monkeypatch):
@@ -766,7 +755,7 @@ def test_attribution_failure_does_not_block_python_fallback(cohort, monkeypatch)
     monkeypatch.setattr(go_native_record._DECLINES['profile_distrust'], 'inc', broken)
     store = store_with()
     result = asyncio.run(
-        go_native_record.route(store, pending_row(), conversation(), units(), None, untrusted_pin=True)
+        go_native_record.route(store, pending_row(), conversation(), retained_tail=TAIL, untrusted_pin=True)
     )
     assert result is None and not store.rows.get(FENCE)
 
@@ -824,19 +813,21 @@ def test_route_hands_the_send_deadline_to_the_admission(cohort, monkeypatch):
     store = store_with()
 
     def call(method, path, uid, body=None, *, byok=None, send_by=None, grant=None):
+        wire, manifest = wire_of(body)
+        if manifest:
+            return manifest
         seen.append(send_by)
         fences.append(dict(store.rows[FENCE]))
-        assert body is not None
-        keys = json.loads(body[: body.index(b',"chunks":[')] + b'}')['chunk_keys']
+        keys = wire['chunk_keys']
         return {
             'version': 1,
             'disposition': 'accepted',
-            'upload_id': 'bp_go_' + hashlib.sha256(''.join(keys).encode()).hexdigest(),
+            'upload_id': go_session.upload_handle(sorted(keys)),
         }
 
     monkeypatch.setattr(go_session, '_call', call)
     monkeypatch.setattr(go_native_record, 'time', SimpleNamespace(time=lambda: 5_000.0))
-    asyncio.run(go_native_record.route(store, pending_row(), conversation(), units(), reader(), now=NOW))
+    asyncio.run(go_native_record.route(store, pending_row(), conversation(), retained_tail=TAIL, now=NOW))
     lease = fences[0]['submit_lease_until']
     assert lease == NOW + go_native_record.SUBMIT_LEASE_SECONDS
     assert seen == [lease - go_native_record.SUBMIT_HANDOFF_MARGIN_SECONDS]
@@ -887,7 +878,7 @@ def test_interleaving_a_route_never_replaces_a_fence_claimed_after_resume(cohort
     store.rows[FENCE] = drain2
     store.rows[JOB] = {**store.rows[JOB], go_native_record.MARKER: {'handle': H1, 'claim_token': T2}}
     before = routed('held_live_fence')
-    outcome = asyncio.run(go_native_record.route(store, pending, conversation(), units(), reader(), now=NOW + 1))
+    outcome = asyncio.run(go_native_record.route(store, pending, conversation(), retained_tail=TAIL, now=NOW + 1))
     assert outcome == {'outcome': 'go_held'}
     assert posts == []
     assert store.rows[FENCE] == drain2
@@ -908,7 +899,7 @@ def test_interleaving_a_claim_racing_inside_route_fails_closed(cohort, monkeypat
         return real_claim(*args, **kwargs)
 
     monkeypatch.setattr(go_native_record, '_claim', raced)
-    outcome = asyncio.run(go_native_record.route(store, pending, conversation(), units(), reader(), now=NOW))
+    outcome = asyncio.run(go_native_record.route(store, pending, conversation(), retained_tail=TAIL, now=NOW))
     assert outcome == {'outcome': 'go_held'}
     assert posts == []
     assert store.rows[FENCE] == drain2
@@ -956,11 +947,11 @@ def test_interleaving_b_owner_still_completes_after_a_held_resume(cohort, monkey
         return {
             'version': 1,
             'disposition': 'accepted',
-            'upload_id': 'bp_go_' + hashlib.sha256(''.join(keys).encode()).hexdigest(),
+            'upload_id': go_session.upload_handle(sorted(keys)),
         }
 
     monkeypatch.setattr(go_session, '_call', workerd([], admit=admit, status=lambda handle: None))
-    outcome = asyncio.run(go_native_record.route(store, pending_row(), conversation(), units(), reader(), now=NOW))
+    outcome = asyncio.run(go_native_record.route(store, pending_row(), conversation(), retained_tail=TAIL, now=NOW))
     assert holds == [{'outcome': 'go_held'}]
     assert outcome is not None and outcome['outcome'] == 'go'
     assert store.rows[FENCE]['submit_state'] == 'submitted'
@@ -1007,8 +998,7 @@ def test_verified_terminal_replacement_needs_the_ledger_to_still_hold_it(cohort,
             store,
             dict(store.rows[JOB]),
             current,
-            units(),
-            reader(),
+            retained_tail=TAIL,
             verified_terminal_handle=proven['verified_terminal_handle'],
             verified_terminal_token=proven['verified_terminal_token'],
             now=NOW + 1,
@@ -1042,8 +1032,7 @@ def test_verified_terminal_replacement_fails_closed_when_replaced_inside_route(c
             store,
             dict(store.rows[JOB]),
             conversation(record_upload_revision=4),
-            units(),
-            reader(),
+            retained_tail=TAIL,
             verified_terminal_handle=H1,
             verified_terminal_token=T1,
             now=NOW,
@@ -1074,7 +1063,7 @@ def accept(envelope):
     return {
         'version': 1,
         'disposition': 'accepted',
-        'upload_id': 'bp_go_' + hashlib.sha256(''.join(keys).encode()).hexdigest(),
+        'upload_id': go_session.upload_handle(sorted(keys)),
     }
 
 
@@ -1085,29 +1074,51 @@ def test_race_b_slow_preparation_mints_the_lease_after_it_and_binds_the_cutoff_t
     clock = Clock(NOW)
     monkeypatch.setattr(go_native_record, 'time', clock)
     monkeypatch.setattr(go_session, 'time', clock)
-    read = reader()
-
-    def slow_read(target):
-        clock.now += 1_000  # Each source read takes longer than the whole lease.
-        return read(target)
-
     seen, fences = [], []
     store = store_with()
 
     def call(method, path, uid, body=None, *, byok=None, send_by=None, grant=None):
+        wire, manifest = wire_of(body)
+        if manifest:
+            clock.now += 3_000  # The manifest read takes longer than the whole lease.
+            return manifest
         seen.append(send_by)
         fences.append(dict(store.rows[FENCE]))
-        assert body is not None and send_by is not None and clock.now < send_by
-        end = body.index(b',"chunks":[')
-        return accept(json.loads(body[:end] + b'}'))
+        assert send_by is not None and clock.now < send_by
+        return accept(wire)
 
     monkeypatch.setattr(go_session, '_call', call)
     # The drain's ``now`` was read before preparation; the claim still mints a fresh lease.
-    outcome = asyncio.run(go_native_record.route(store, pending_row(), conversation(), units(), slow_read, now=NOW))
+    outcome = asyncio.run(go_native_record.route(store, pending_row(), conversation(), retained_tail=TAIL, now=NOW))
     assert outcome is not None and outcome['outcome'] == 'go'
     lease = fences[0]['submit_lease_until']
-    assert lease == NOW + 3_000 + go_native_record.SUBMIT_LEASE_SECONDS  # Three source reads.
+    assert lease == NOW + 3_000 + go_native_record.SUBMIT_LEASE_SECONDS
     assert seen == [lease - go_native_record.SUBMIT_HANDOFF_MARGIN_SECONDS]
+
+
+def retained_transport(monkeypatch):
+    """Run the real ``_call``: answer each pass at the HTTP layer and return the passes that opened."""
+    from contextlib import nullcontext
+
+    import httpx
+
+    monkeypatch.setattr(go_session, 'workerd_endpoint', lambda: ('https://worker.invalid', 'worker'))
+    monkeypatch.setattr(go_session, 'session_edge_key', lambda: 's' * 32)
+    monkeypatch.setattr(go_session, 'fetch_id_token', lambda *a: 'test')
+    posts = []
+
+    def stream(method, url, *, content, **kwargs):
+        source = json.loads(content if isinstance(content, bytes) else b''.join(content))['record_source']
+        posts.append('prepare' if source.get('prepare') else 'commit')
+        reply = {
+            'source_digest': 'd' * 64,
+            'chunk_keys': ['a' * 64],
+            'record_ranges': [{'start': 0, 'end': 1, 'revision': source['revision']}],
+        }
+        return nullcontext(httpx.Response(200, json=reply))
+
+    monkeypatch.setattr(go_session.httpx, 'stream', stream)
+    return posts
 
 
 @pytest.mark.parametrize('pause', [go_native_record.SUBMIT_HANDOFF_MARGIN_SECONDS, 10**4])
@@ -1115,7 +1126,7 @@ def test_race_b_a_pause_past_the_cutoff_aborts_before_any_byte_and_hands_back(co
     clock = Clock(NOW)
     monkeypatch.setattr(go_native_record, 'time', clock)
     monkeypatch.setattr(go_session, 'time', clock)
-    monkeypatch.setattr(go_session, '_call', lambda *args, **kwargs: pytest.fail('no byte after the cutoff'))
+    posts = retained_transport(monkeypatch)
     store = store_with()
     real_claim = getattr(go_native_record, '_claim')
     stored = []
@@ -1129,8 +1140,9 @@ def test_race_b_a_pause_past_the_cutoff_aborts_before_any_byte_and_hands_back(co
 
     monkeypatch.setattr(go_native_record, '_claim', claim_then_pause)
     before = routed('fallback_refused')
-    outcome = asyncio.run(go_native_record.route(store, pending_row(), conversation(), units(), reader(), now=NOW))
+    outcome = asyncio.run(go_native_record.route(store, pending_row(), conversation(), retained_tail=TAIL, now=NOW))
     assert outcome is None
+    assert posts == ['prepare']  # no byte after the cutoff
     assert stored == [NOW + go_native_record.SUBMIT_LEASE_SECONDS]
     assert store.rows[FENCE] == {}
     assert go_native_record.MARKER not in store.rows[JOB]
@@ -1169,7 +1181,7 @@ def test_race_b_a_send_cut_mid_body_stays_go_owned_past_the_lease(cohort, monkey
         raise GoAdmissionUnavailable('admission send deadline passed')
 
     monkeypatch.setattr(go_session, '_call', workerd([], admit=admit, status=lambda handle: None))
-    outcome = asyncio.run(go_native_record.route(store, pending_row(), conversation(), units(), reader(), now=NOW))
+    outcome = asyncio.run(go_native_record.route(store, pending_row(), conversation(), retained_tail=TAIL, now=NOW))
     assert outcome is not None and outcome['outcome'] == 'go_pending'
     after_lease = store.rows[FENCE]['submit_lease_until'] + 1
     result = asyncio.run(go_native_record.resume(store, dict(store.rows[JOB]), conversation(), now=after_lease))
@@ -1190,7 +1202,7 @@ def test_race_b_absent_after_an_ambiguous_reply_never_hands_back(cohort, monkeyp
 
     monkeypatch.setattr(go_session, '_call', workerd([], admit=admit, status=lambda handle: None))
     store = store_with()
-    outcome = asyncio.run(go_native_record.route(store, pending_row(), conversation(), units(), reader(), now=NOW))
+    outcome = asyncio.run(go_native_record.route(store, pending_row(), conversation(), retained_tail=TAIL, now=NOW))
     assert outcome is not None and outcome['outcome'] == 'go_pending'
     fence = dict(store.rows[FENCE])
     assert fence['submit_state'] == 'ambiguous'
@@ -1282,7 +1294,7 @@ def crash_after_send(monkeypatch, posts, status):
 
     monkeypatch.setattr(go_session, '_call', workerd(posts, admit=admit, status=status))
     with pytest.raises(Crash):
-        asyncio.run(go_native_record.route(store, pending_row(), conversation(), units(), reader(), now=NOW))
+        asyncio.run(go_native_record.route(store, pending_row(), conversation(), retained_tail=TAIL, now=NOW))
     fence = dict(store.rows[FENCE])
     assert fence['submit_state'] == 'submitting' and fence['submit_lease_until'] == LEASE
     assert len(posts) == 1
@@ -1302,7 +1314,7 @@ def test_race_b_crash_after_send_absent_never_hands_back(cohort, monkeypatch, po
     assert routed(outcome) == before + 1
     # Another drain's route() on the same revision never resubmits over the exact fence.
     again = asyncio.run(
-        go_native_record.route(store, dict(store.rows[JOB]), conversation(), units(), reader(), now=poll_at)
+        go_native_record.route(store, dict(store.rows[JOB]), conversation(), retained_tail=TAIL, now=poll_at)
     )
     assert again == {'outcome': 'go_held'}
     assert len(posts) == 1
@@ -1382,8 +1394,10 @@ def test_race_b_only_the_owners_submit_path_may_hand_back_a_submitting_fence(mon
 def test_external_pin_never_claims_native_audio_even_if_listed(cohort, monkeypatch, engine):
     store = store_with()
     store.rows[PIN].update(batch_engine=engine, go_batch_external=True)
-    monkeypatch.setattr(go_session, '_call', lambda *args, **kwargs: pytest.fail('external native submit'))
-    assert asyncio.run(go_native_record.route(store, pending_row(), conversation(), units(), reader(), now=NOW)) is None
+    monkeypatch.setattr(go_session, '_call', prepare_only('external native submit'))
+    assert (
+        asyncio.run(go_native_record.route(store, pending_row(), conversation(), retained_tail=TAIL, now=NOW)) is None
+    )
     assert FENCE not in store.rows and go_native_record.MARKER not in store.rows[JOB]
 
 
@@ -1391,8 +1405,10 @@ def test_external_pin_never_claims_native_audio_even_if_listed(cohort, monkeypat
 def test_pin_changes_during_preparation_prevent_stale_claim(cohort, monkeypatch, engine, epoch):
     store = store_with()
     store.rows[PIN] = {'batch_engine': engine, 'batch_engine_epoch': epoch}
-    monkeypatch.setattr(go_session, '_call', lambda *args, **kwargs: pytest.fail('stale Go submit'))
-    assert asyncio.run(go_native_record.route(store, pending_row(), conversation(), units(), reader(), now=NOW)) is None
+    monkeypatch.setattr(go_session, '_call', prepare_only('stale Go submit'))
+    assert (
+        asyncio.run(go_native_record.route(store, pending_row(), conversation(), retained_tail=TAIL, now=NOW)) is None
+    )
     assert FENCE not in store.rows and go_native_record.MARKER not in store.rows[JOB]
 
 
@@ -1485,8 +1501,14 @@ def test_external_record_caller_awaits_fresh_grant_after_audio(
     live, store, pending = _serving_off_admission(monkeypatch, external_record.rows[TARGET], external_record)
     _stub_record_audio(monkeypatch, live)
     monkeypatch.setattr(live, 'read_reference', lambda client, ref, *a, **kw: reader()(ref))
-    # Serving off needs a cold grant before I/O. Either way, preparation can outlive the grant.
-    monkeypatch.setattr(live, 'validate_record_tail', lambda *args: rp._cache.invalidate())
+    chunks = live.list_audio_chunks()
+
+    def list_then_expire(*args, **kwargs):
+        rp._cache.invalidate()
+        return chunks
+
+    # Serving off needs a cold grant before I/O. Either way, the listing can outlive the grant.
+    monkeypatch.setattr(live, 'list_audio_chunks', list_then_expire)
     posts = []
     monkeypatch.setattr(go_session, '_call', workerd(posts))
     outcome = asyncio.run(
@@ -1558,7 +1580,7 @@ def test_external_record_caller_remains_closed_without_grant(external_record, re
 
 def external_submit(store):
     return asyncio.run(
-        go_native_record.route(store, store.rows[JOB], conversation(), units(), reader(), now=SEALED.timestamp() + 1)
+        go_native_record.route(store, store.rows[JOB], conversation(), retained_tail=TAIL, now=SEALED.timestamp() + 1)
     )
 
 
@@ -1643,11 +1665,11 @@ def test_external_record_claim_rechecks_authority(external_record, monkeypatch, 
         monkeypatch.setattr(go_batch, 'go_intake_open', lambda: True)
     elif case == 'prior':
         store.rows[FENCE] = {'job_id': 'prior'}
-    monkeypatch.setattr(go_session, '_call', lambda *a, **kw: pytest.fail('no submission'))
+    monkeypatch.setattr(go_session, '_call', prepare_only('no submission'))
     pending = pending_row(record_snapshot={'language': 'en'})
     assert (
         asyncio.run(
-            go_native_record.route(store, pending, conversation(), units(), reader(), now=SEALED.timestamp() + 1)
+            go_native_record.route(store, pending, conversation(), retained_tail=TAIL, now=SEALED.timestamp() + 1)
         )
         is None
     )
@@ -1672,6 +1694,8 @@ def test_external_record_only_hands_back_on_proven_epoch_refusal(external_record
     monkeypatch.setattr(go_session, 'fetch_id_token', lambda request, audience: 'synthetic-oidc')
 
     def reject(request):
+        if manifest := wire_of(request.read())[1]:
+            return httpx.Response(200, json=manifest)
         return httpx.Response(503, headers={'X-Omi-Session-Rejection': reason})
 
     with httpx.Client(transport=httpx.MockTransport(reject)) as client:
@@ -1688,17 +1712,15 @@ def test_external_record_only_hands_back_on_proven_epoch_refusal(external_record
 @pytest.mark.parametrize('updated', [{}, {'byok': {'active': True}}, {'byok': None}])
 def test_external_record_funding_changes_while_building_audio(external_record, monkeypatch, updated):
     store = external_record
-    read = reader()
+    manifest = prepare_only('platform-funded submit')
 
-    def activate_during_read(ref):
+    def activate_during_prepare(*args, **kwargs):
         store.rows['users', OWNER] = updated
-        return read(ref)
+        return manifest(*args, **kwargs)
 
-    monkeypatch.setattr(go_session, '_call', lambda *a, **kw: pytest.fail('platform-funded submit'))
+    monkeypatch.setattr(go_session, '_call', activate_during_prepare)
     result = asyncio.run(
-        go_native_record.route(
-            store, store.rows[JOB], conversation(), units(), activate_during_read, now=SEALED.timestamp() + 1
-        )
+        go_native_record.route(store, store.rows[JOB], conversation(), retained_tail=TAIL, now=SEALED.timestamp() + 1)
     )
     assert result is None
     assert FENCE not in store.rows and go_native_record.MARKER not in store.rows[JOB]
@@ -1728,18 +1750,22 @@ def test_first_live_only_capture_enrolls_with_one_record_claim(live_only, monkey
             assert path == '/internal/batch/session-native-ready'
             assert store.rows[PIN] == {'revision': 42}
             return {'version': 1, 'native_record': True}
+        wire, manifest = wire_of(body)
+        assert wire['record_source']['meta']['engine_epoch'] == 1
+        if manifest:
+            assert store.rows[PIN] == {'revision': 42}  # Preparation never takes custody.
+            return manifest
         assert store.rows[PIN]['revision'] == 42
         assert store.rows[PIN]['batch_engine'] == 'to_go'
         assert store.rows[PIN]['go_batch_external'] is True
         assert store.rows['go_custody', PIN[1]] == {'go_batch_custody': True}
         assert store.rows[FENCE]['engine_epoch'] == store.rows[PIN]['batch_engine_epoch'] == 1
-        assert all(c['meta']['engine_epoch'] == 1 for c in json.loads(body)['chunks'])
         return workerd([])(method, path, uid, body)
 
     monkeypatch.setattr(go_session, '_call', call)
     result = external_submit(store)
     assert result and result['outcome'] == 'go'
-    assert requests == ['/internal/batch/session-native-ready', go_session.ADMISSION_PATH]
+    assert requests == ['/internal/batch/session-native-ready', go_session.ADMISSION_PATH, go_session.ADMISSION_PATH]
 
 
 @pytest.mark.parametrize(
@@ -1834,7 +1860,7 @@ def test_declared_server_batch_routes_to_go_and_settles_usage_once(external_reco
     monkeypatch.setattr(go_session, '_call', fake_workerd)
     conv = conversation(server_batch_only=True, external_data={'server_batch_only': True})
     result = asyncio.run(
-        go_native_record.route(store, store.rows[JOB], conv, units(), reader(), now=SEALED.timestamp() + 1)
+        go_native_record.route(store, store.rows[JOB], conv, retained_tail=TAIL, now=SEALED.timestamp() + 1)
     )
     assert result and result['outcome'] == 'go'
     assert len(posts) == 1 and store.rows[FENCE]['server_batch_only'] is True
@@ -1863,7 +1889,7 @@ def test_declared_record_requires_exact_opt_in(monkeypatch, raw):
         monkeypatch.setenv(key, raw)
     assert not go_batch.declared_server_batch_native_record_enabled()
     pending = pending_row(record_snapshot={'language': 'en', 'server_batch_only': True})
-    assert go_native_record.ineligible(pending, conversation(), units()) == 'server_batch_only_declared'
+    assert go_native_record.ineligible(pending, conversation()) == 'server_batch_only_declared'
 
 
 def test_declared_server_batch_kill_switch_and_readiness_fence(external_record, monkeypatch):
@@ -1876,7 +1902,9 @@ def test_declared_server_batch_kill_switch_and_readiness_fence(external_record, 
     monkeypatch.setenv('GO_BATCH_NATIVE_RECORD_DECLARED_SERVER_BATCH_ENABLED', 'false')
     monkeypatch.setattr(go_session, '_call', lambda *a, **kw: pytest.fail('kill switch off must not call workerd'))
     assert (
-        asyncio.run(go_native_record.route(store, store.rows[JOB], conv, units(), reader(), now=SEALED.timestamp() + 1))
+        asyncio.run(
+            go_native_record.route(store, store.rows[JOB], conv, retained_tail=TAIL, now=SEALED.timestamp() + 1)
+        )
         is None
     )
     assert FENCE not in store.rows
@@ -1885,7 +1913,9 @@ def test_declared_server_batch_kill_switch_and_readiness_fence(external_record, 
     monkeypatch.setenv('GO_BATCH_NATIVE_RECORD_DECLARED_SERVER_BATCH_ENABLED', 'true')
     monkeypatch.setattr(go_session, '_call', lambda method, path, *a, **kw: {'version': 1, 'native_record': True})
     assert (
-        asyncio.run(go_native_record.route(store, store.rows[JOB], conv, units(), reader(), now=SEALED.timestamp() + 1))
+        asyncio.run(
+            go_native_record.route(store, store.rows[JOB], conv, retained_tail=TAIL, now=SEALED.timestamp() + 1)
+        )
         is None
     )
     assert FENCE not in store.rows
@@ -1907,7 +1937,7 @@ def test_declared_server_batch_holds_if_speech_seconds_missing(external_record, 
 
     monkeypatch.setattr(go_session, '_call', fake_workerd)
     result = asyncio.run(
-        go_native_record.route(store, store.rows[JOB], conv, units(), reader(), now=SEALED.timestamp() + 1)
+        go_native_record.route(store, store.rows[JOB], conv, retained_tail=TAIL, now=SEALED.timestamp() + 1)
     )
     assert result and result['outcome'] == 'go'
     resumed = asyncio.run(go_native_record.resume(store, store.rows[JOB], conv, now=NOW))
@@ -2190,8 +2220,7 @@ def test_partial_before_reseal_debits_once_and_keeps_handback(cohort, monkeypatc
             store,
             store.rows[JOB],
             current,
-            units(),
-            reader(),
+            retained_tail=TAIL,
             verified_terminal_handle=H1,
             verified_terminal_token=T1,
             now=NOW + 10,
@@ -2423,6 +2452,8 @@ def test_lookup_refusal_preserves_privacy_and_releases_before_staging(external_r
     def call(method, path, uid, body=None, **kwargs):
         if method == 'GET':
             return {'version': 1, 'native_record': True, 'declared_server_batch': True}
+        if manifest := wire_of(body)[1]:
+            return manifest
         assert store.rows[FENCE]['submit_state'] == 'submitting'
         raise GoAdmissionRefused('403')
 
@@ -2433,7 +2464,7 @@ def test_lookup_refusal_preserves_privacy_and_releases_before_staging(external_r
     assert (
         asyncio.run(
             go_native_record.route(
-                store, store.rows[JOB], store.rows[TARGET], units(), reader(), now=SEALED.timestamp() + 1
+                store, store.rows[JOB], store.rows[TARGET], retained_tail=TAIL, now=SEALED.timestamp() + 1
             )
         )
         is None
@@ -2458,16 +2489,17 @@ def test_lookup_claim_privacy_revoked_before_send(external_record, monkeypatch):
     def denied(*args):
         raise BatchPrivacyBlocked('account_deleted')
 
-    def call(method, path, uid, **kwargs):
-        assert method == 'GET'
-        return {'version': 1, 'native_record': True, 'declared_server_batch': True}
+    def call(method, path, uid, body=None, **kwargs):
+        if method == 'GET':
+            return {'version': 1, 'native_record': True, 'declared_server_batch': True}
+        return wire_of(body)[1] or pytest.fail('no submission')
 
     monkeypatch.setattr(MemoryTransaction, 'check_privacy', denied)
     monkeypatch.setattr(go_session, '_call', call)
     with pytest.raises(BatchPrivacyBlocked):
         asyncio.run(
             go_native_record.route(
-                store, store.rows[JOB], store.rows[TARGET], units(), reader(), now=SEALED.timestamp() + 1
+                store, store.rows[JOB], store.rows[TARGET], retained_tail=TAIL, now=SEALED.timestamp() + 1
             )
         )
     assert FENCE not in store.rows
@@ -2661,8 +2693,7 @@ def test_route_asks_with_go_owns_for_a_proven_reseal_and_obeys_the_answer(cohort
             store,
             store.rows[JOB],
             current,
-            units(),
-            reader(),
+            retained_tail=TAIL,
             verified_terminal_handle=proven['verified_terminal_handle'],
             verified_terminal_token=proven['verified_terminal_token'],
             now=NOW,
@@ -2676,13 +2707,14 @@ def test_a_fresh_route_asks_as_a_new_claim(cohort, monkeypatch):
     decision = Decision(False)
     monkeypatch.setattr(go_native_record, 'native_record_cohort_contains', decision.cohort)
     store, _ = go_owned_store()
-    asyncio.run(go_native_record.route(store, store.rows[JOB], conversation(), units(), reader(), now=NOW))
+    asyncio.run(go_native_record.route(store, store.rows[JOB], conversation(), retained_tail=TAIL, now=NOW))
     assert decision.asked == [('cohort', False)]
 
 
 def test_a_claim_on_an_existing_go_pin_asks_with_go_owns(external_record, monkeypatch):
     decision = Decision(True)
     monkeypatch.setattr(go_native_record, 'external_native_record_enabled', decision.external)
+    monkeypatch.setattr(go_session, '_call', workerd([]))
     external_submit(external_record)
     assert ('external', True) in decision.asked  # the non-enrolling claim of an owner already on Go
 
@@ -2727,8 +2759,6 @@ def test_retained_record_claim_orders(external_record, monkeypatch, language, wa
             store,
             store.rows[JOB],
             dict(store.rows[TARGET]),
-            None,
-            None,
             retained_tail={'snapshot': 7200, 'current': 7200},
             now=SEALED.timestamp() + 1,
         )

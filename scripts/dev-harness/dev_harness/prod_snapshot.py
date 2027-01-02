@@ -60,7 +60,6 @@ GKE = {
     "prod-omi-backend-listen": "backend-listen",
     "prod-omi-pusher": "pusher",
     "prod-omi-batch-pipeline-worker": "batch-worker",
-    "record-seal-worker": "record-seal-worker",
 }
 
 

@@ -86,7 +86,7 @@ from utils.mcp_server.handlers import conversations as mcp_conversation_handlers
 from utils.mcp_server.handlers import memories as mcp_memory_handlers
 from utils.mcp_server.handlers import other as mcp_other_handlers
 from utils.mcp_server.handlers import sync as mcp_sync_handlers
-from utils.conversations import transcribing_hold
+from utils.conversations import home_titles
 from utils.mcp_server.helpers import bounded_transcript_segments, conversation_card, public_transcript_timing
 from utils.mcp_server.registry import TOOL_REQUIRED_SCOPE, spec_for_tool
 import logging
@@ -153,7 +153,7 @@ MCP_REST_SCOPE_EXEMPTIONS = {
 
 # REST detail/list reads project one extra card field beyond the hosted tool
 # reads: the released desktop client consumes apps_results off the card.
-_REST_CONVERSATION_EXTRA_FIELD_PATHS = ["apps_results", *transcribing_hold.READ_FIELDS]
+_REST_CONVERSATION_EXTRA_FIELD_PATHS = ["apps_results", *home_titles.READ_FIELDS]
 
 # Detail additionally fetches the manual speaker-assignment receipt so the
 # shared prepare-for-read seam can decode it exactly like the legacy full-doc
@@ -733,7 +733,7 @@ def _card_list_payload(page: List[Dict[str, Any]], zone: Any) -> List[SimpleConv
     """Project admitted cards onto the released wire shape (no transcripts)."""
     valid_conversations = []
     for conv in page:
-        card = conversation_card(transcribing_hold.project(conv))
+        card = conversation_card(home_titles.placeholder_title_wire(conv))
         card["apps_results"] = conv.get("apps_results") or []
         try:
             valid_conversations.append(SimpleConversation.model_validate(card))
@@ -821,7 +821,7 @@ def _conversations_with_transcripts(
         # admitted, so return them with an explicit transcript error and keep the
         # page's post-card cursor instead of discarding them at the request cursor.
         if budget.truncated:
-            card = conversation_card(transcribing_hold.project(conv))
+            card = conversation_card(home_titles.placeholder_title_wire(conv))
             card["apps_results"] = conv.get("apps_results") or []
             card["transcript_error"] = "read_budget_exhausted"
         else:
@@ -956,7 +956,7 @@ def search_conversations(
 
     # conversation_card() applies redact_conversation_for_list in place, so a
     # locked row reaches the snippet attacher already stripped of transcript.
-    cards = [conversation_card(transcribing_hold.project(conv)) for conv in conversations]
+    cards = [conversation_card(home_titles.placeholder_title_wire(conv)) for conv in conversations]
     # Snippets after redaction so locked list rows never leak transcript evidence (#6621).
     conversations = attach_match_snippets_to_conversations(conversations, query)
     for conv, card in zip(conversations, cards):
@@ -1033,7 +1033,7 @@ def _conversation_detail_payload(uid: str, conversation_id: str, budget: ListRea
         max_chars=MCP_REST_CONVERSATION_MAX_CHARS,
         extra_keys=("speaker_name",),
     )
-    payload = conversation_card(transcribing_hold.project(conversation))
+    payload = conversation_card(home_titles.placeholder_title_wire(conversation))
     payload["apps_results"] = conversation.get("apps_results") or []
     payload["transcript_segments"] = transcript_segments
     payload["truncated"] = truncated

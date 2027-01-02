@@ -135,9 +135,11 @@ def runtime_roster(
     scoped = 'derived_services' in inventory or any(
         'source_paths' in spec or 'deploy_policy' in spec for spec in services.values()
     )
-    if scoped and (parent not in services or child in services or set(inventory['derived_services']) != {child}):
+    if scoped and (
+        parent not in services or child in services or set(inventory['derived_services']) not in (set(), {child})
+    ):
         raise ValueError('missing or ambiguous record-seal owner')
-    if parent in services and child not in services:
+    if parent in services and child not in services and (not scoped or child in inventory['derived_services']):
         seal = dict(services[parent])
         seal.pop('deployed_as', None)
         if scoped:

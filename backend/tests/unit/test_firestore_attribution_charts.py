@@ -52,27 +52,12 @@ def test_workload_service_labels_render_and_are_exported(helm, stage, chart, suf
     monitors = [doc for doc in docs if doc['kind'] == 'PodMonitoring']
     for deployment in deployments:
         pod = deployment['spec']['template']
-        service = 'record-seal-worker' if deployment['metadata']['name'] == 'record-seal-worker' else chart
-        assert pod['metadata']['labels']['service_name'] == service
+        assert pod['metadata']['labels']['service_name'] == chart
         monitor = next(
             m for m in monitors if m['spec']['selector']['matchLabels'].items() <= pod['metadata']['labels'].items()
         )
         assert {'from': 'service_name', 'to': 'service_name'} in monitor['spec']['targetLabels']['fromPod']
-    jobs = [doc for doc in docs if doc['kind'] == 'CronJob']
-    if chart == 'batch-pipeline-worker' and stage == 'prod':
-        assert {j['metadata']['name'] for j in jobs} == {
-            'record-seal-repair',
-            'record-seal-sweeper',
-        }
-        for job in jobs:
-            labels = job['spec']['jobTemplate']['spec']['template']['metadata']['labels']
-            assert labels['service_name'] == job['metadata']['name']
-        seal = next(d for d in deployments if d['metadata']['name'] == 'record-seal-worker')
-        env = {entry['name']: entry.get('value') for entry in seal['spec']['template']['spec']['containers'][0]['env']}
-        # This configuration intentionally serves an idle metrics endpoint.
-        assert env['RECORD_SEAL_REPAIR_ENABLED'] == 'false'
-    else:
-        assert not jobs
+    assert not [doc for doc in docs if doc['kind'] == 'CronJob']
 
 
 @pytest.mark.parametrize('labels', [None, {}])

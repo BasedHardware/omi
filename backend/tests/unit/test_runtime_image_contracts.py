@@ -799,22 +799,17 @@ def test_service_sources_reject_incomplete_scopes(contracts_module, checkout_gra
     contracts = contracts_module.load_contracts()
     registry = _registry()
     registry['services']['llm-gateway']['source_paths'].remove('backend/database')
-    registry['derived_services']['record-seal-worker']['source_paths'].remove(
-        'backend/scripts/record_seal_repair_job.py'
-    )
     registry['services']['listen-edge']['source_paths'] = ['backend/edge']
     registry['services']['diarizer']['source_paths'].remove('backend/utils/stt/diarization_turns.py')
     registry['services']['pusher']['source_paths'] = ['backend/../backend']
     errors = contracts_module.service_scope_errors(contracts, registry, trees=trees)
     assert {e.split(':')[0] for e in errors} == {
         'llm-gateway',
-        'record-seal-worker',
         'listen-edge',
         'pusher',
         'diarizer',
     }
     assert any('backend/database/' in error for error in errors)
-    assert any('record_seal_repair_job.py' in error for error in errors)
 
 
 def test_role_map_is_complete(contracts_module):
@@ -1187,10 +1182,6 @@ def test_gpu_batch_retry_cap_does_not_reach_cloud_tasks(contracts_module, checko
         module.startswith('google.cloud.tasks')
         for module in contracts_module.third_party_dependency_modules(gpu_contract, _trees=dependency_trees)
     )
-    sweeper = contracts_module.first_party_import_closure(contract, ('scripts.record_seal_sweep',), _import_trees=trees)
-    assert 'utils.batch_pipeline.record_seal_repair' in sweeper
-    assert 'diarizer.batch_pipeline_runtime' not in sweeper
-    assert 'diarizer.batch_pipeline_models' not in sweeper
 
 
 def _third_party_contract(contracts_module, tmp_path, *, dockerfile_text, entrypoint_text, files):

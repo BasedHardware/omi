@@ -138,9 +138,7 @@ def test_marker_guard_sees_every_known_writer():
         'database/record_audio.py',
         'database/record_custody_append.py',
         'database/record_partial.py',
-        'utils/batch_pipeline/record_seal_nojob.py',
-        'utils/batch_pipeline/record_seal_repair.py',
     ):
         if _writes(ast.parse((BACKEND / rel).read_text())):
             seen.add(rel)
-    assert len(seen) == 5
+    assert len(seen) == 3

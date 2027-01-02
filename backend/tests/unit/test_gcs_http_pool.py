@@ -369,7 +369,6 @@ def test_regional_metadata_attempts_have_fixed_purposes(monkeypatch, module, pur
     'consumer,purpose',
     [
         ('utils.batch_pipeline.live', 'admission'),
-        ('utils.batch_pipeline.record_seal_repair', 'repair'),
         ('utils.batch_pipeline.record_lease_append', 'repair'),
     ],
 )

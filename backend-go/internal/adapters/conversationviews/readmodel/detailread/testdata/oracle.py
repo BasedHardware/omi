@@ -31,7 +31,7 @@ import routers.conversations as router
 from config import conversations_v3 as v3_config
 from database import conversations as conversations_db
 from database import conversations_v3_processing as processing
-from utils.conversations import historical_projection, paid_lock_recovery, transcribing_hold
+from utils.conversations import historical_projection, paid_lock_recovery, home_titles
 from utils.conversations.render import present_generated_note_sections, redact_legacy_live_recap_sections
 from utils.conversations.v3 import policy
 from utils.encryption import encrypt
@@ -167,7 +167,7 @@ def live_block(row, live_recap):
 
 def hold(row):
     """get_conversation_by_id lines 1925-1927 with no admission: homeproject.DetailHold's oracle."""
-    return historical_projection.project(transcribing_hold.project(copy.deepcopy(row), admission=None))
+    return historical_projection.project(home_titles.placeholder_title_wire(copy.deepcopy(row)))
 
 
 def order_case(name, row, diverges):
@@ -201,7 +201,11 @@ def order_cases():
         v3_derived=True,
         v3_notes_written=True,
         transcript_segments=[segment(U1, 0, 1.5, 'Old words')],
-        structured={'title': 'Kept title', 'overview': '', 'sections': [{'heading': 'Notes', 'body_markdown': f'({U1})'}]},
+        structured={
+            'title': 'Kept title',
+            'overview': '',
+            'sections': [{'heading': 'Notes', 'body_markdown': f'({U1})'}],
+        },
     )
     return [
         order_case('detailread-order-fallback-title-redacted', fallback, 'single_after'),
@@ -216,7 +220,11 @@ def detail_cases():
     return [
         ('detailread-missing', {'rows': [live]}, {'id': 'c-absent'}),
         ('detailread-served', {'rows': [live]}, {'id': 'c-live'}),
-        ('detailread-recording', {'rows': [conversation('c-rec', recording=True, status='in_progress')]}, {'id': 'c-rec'}),
+        (
+            'detailread-recording',
+            {'rows': [conversation('c-rec', recording=True, status='in_progress')]},
+            {'id': 'c-rec'},
+        ),
         ('detailread-soft-deleted-no-bridge', {'rows': [conversation('c-del', deleted=True)]}, {'id': 'c-del'}),
         ('detailread-bridge-live-target', {'rows': [deleted_bridge, live]}, {'id': 'c-donor'}),
         (
@@ -236,14 +244,26 @@ def detail_cases():
             {'id': 'c-donor'},
         ),
         ('detailread-bridge-missing-target', {'rows': [deleted_bridge]}, {'id': 'c-donor'}),
-        ('detailread-bridge-tombstoned-target', {'rows': [deleted_bridge, live], 'tombstones': ['c-live']}, {'id': 'c-donor'}),
-        ('detailread-bridge-tombstoned-donor', {'rows': [deleted_bridge, live], 'tombstones': ['c-donor']}, {'id': 'c-donor'}),
+        (
+            'detailread-bridge-tombstoned-target',
+            {'rows': [deleted_bridge, live], 'tombstones': ['c-live']},
+            {'id': 'c-donor'},
+        ),
+        (
+            'detailread-bridge-tombstoned-donor',
+            {'rows': [deleted_bridge, live], 'tombstones': ['c-donor']},
+            {'id': 'c-donor'},
+        ),
         (
             'detailread-bridge-foreign-owner',
             {'rows': [deleted_bridge, conversation('c-live', owner_uid=OTHER)]},
             {'id': 'c-donor'},
         ),
-        ('detailread-bridge-id-mismatch', {'rows': [deleted_bridge, {**conversation('c-live', id='c-other'), '$doc': 'c-live'}]}, {'id': 'c-donor'}),
+        (
+            'detailread-bridge-id-mismatch',
+            {'rows': [deleted_bridge, {**conversation('c-live', id='c-other'), '$doc': 'c-live'}]},
+            {'id': 'c-donor'},
+        ),
         (
             'detailread-bridge-cycle',
             {
@@ -264,8 +284,16 @@ def detail_cases():
             {'rows': [deleted_bridge, {'$doc': 'c-live', **{k: v for k, v in live.items() if k != 'id'}}]},
             {'id': 'c-donor'},
         ),
-        ('detailread-locked-unpaid', {'rows': [conversation('c-lock', is_locked=True)], 'subscription': 'unpaid'}, {'id': 'c-lock'}),
-        ('detailread-locked-paid', {'rows': [conversation('c-lock', is_locked=True)], 'subscription': 'paid'}, {'id': 'c-lock'}),
+        (
+            'detailread-locked-unpaid',
+            {'rows': [conversation('c-lock', is_locked=True)], 'subscription': 'unpaid'},
+            {'id': 'c-lock'},
+        ),
+        (
+            'detailread-locked-paid',
+            {'rows': [conversation('c-lock', is_locked=True)], 'subscription': 'paid'},
+            {'id': 'c-lock'},
+        ),
         (
             'detailread-locked-subscription-error',
             {'rows': [conversation('c-lock', is_locked=True)], 'subscription': 'error'},
@@ -277,7 +305,11 @@ def detail_cases():
             {'id': 'c-lock'},
         ),
         ('detailread-source-omi-match', {'rows': [live]}, {'id': 'c-live', 'source': 'omi'}),
-        ('detailread-source-omi-mismatch', {'rows': [conversation('c-live', source='phone')]}, {'id': 'c-live', 'source': 'omi'}),
+        (
+            'detailread-source-omi-mismatch',
+            {'rows': [conversation('c-live', source='phone')]},
+            {'id': 'c-live', 'source': 'omi'},
+        ),
         ('detailread-source-other', {'rows': [live]}, {'id': 'c-live', 'source': 'phone'}),
         ('detailread-source-other-missing', {'rows': [live]}, {'id': 'c-absent', 'source': 'phone'}),
         (
@@ -352,7 +384,11 @@ def finish_cases():
         {**base, 'v3_live_summary': cached_summary(base, 3, good, recording_count=1)},
         True,
     )
-    add('detailread-live-recap-bad-recording-count', {**base, 'v3_live_summary': {**cached_summary(base, 3, good), 'recording_count': 3}}, True)
+    add(
+        'detailread-live-recap-bad-recording-count',
+        {**base, 'v3_live_summary': {**cached_summary(base, 3, good), 'recording_count': 3}},
+        True,
+    )
     add(
         'detailread-live-recap-strict-append',
         {**base, 'v3_live_summary': cached_summary(base, 2, good, coverage=early)},
@@ -367,21 +403,53 @@ def finish_cases():
     add('detailread-live-recap-append-same-finish', {**base, 'v3_live_summary': cached_summary(base, 2, good)}, True)
     add(
         'detailread-live-recap-coverage-after-finish',
-        {**base, 'v3_live_summary': cached_summary(base, 3, good, coverage=base['finished_at'] + timedelta(microseconds=1))},
+        {
+            **base,
+            'v3_live_summary': cached_summary(base, 3, good, coverage=base['finished_at'] + timedelta(microseconds=1)),
+        },
         True,
     )
-    add('detailread-live-recap-stale-input', {**base, 'v3_live_summary': cached_summary(base, 3, good, input_override='0' * 64)}, True)
-    add('detailread-live-recap-corrupt-ciphertext', {**base, 'v3_live_summary': cached_summary(base, 3, 'bm90LWEtcmVhbC1lbnZlbG9wZQ==')}, True)
-    add('detailread-live-recap-not-present', {**base, 'v3_live_summary': cached_summary(base, 3, {'title': 'x', 'overview': '  '})}, True)
+    add(
+        'detailread-live-recap-stale-input',
+        {**base, 'v3_live_summary': cached_summary(base, 3, good, input_override='0' * 64)},
+        True,
+    )
+    add(
+        'detailread-live-recap-corrupt-ciphertext',
+        {**base, 'v3_live_summary': cached_summary(base, 3, 'bm90LWEtcmVhbC1lbnZlbG9wZQ==')},
+        True,
+    )
+    add(
+        'detailread-live-recap-not-present',
+        {**base, 'v3_live_summary': cached_summary(base, 3, {'title': 'x', 'overview': '  '})},
+        True,
+    )
     add('detailread-live-recap-not-dict', {**base, 'v3_live_summary': cached_summary(base, 3, ['overview'])}, True)
-    add('detailread-live-recap-locked', {**live_row(is_locked=True), 'v3_live_summary': cached_summary(base, 3, good)}, True)
-    add('detailread-live-recap-count-too-big', {**base, 'v3_live_summary': {**cached_summary(base, 3, good), 'segments': 4}}, True)
-    add('detailread-live-recap-count-float', {**base, 'v3_live_summary': {**cached_summary(base, 3, good), 'segments': 3.0}}, True)
+    add(
+        'detailread-live-recap-locked',
+        {**live_row(is_locked=True), 'v3_live_summary': cached_summary(base, 3, good)},
+        True,
+    )
+    add(
+        'detailread-live-recap-count-too-big',
+        {**base, 'v3_live_summary': {**cached_summary(base, 3, good), 'segments': 4}},
+        True,
+    )
+    add(
+        'detailread-live-recap-count-float',
+        {**base, 'v3_live_summary': {**cached_summary(base, 3, good), 'segments': 3.0}},
+        True,
+    )
     binding = live_row(v3_native_manual_binding={'recording_id': 'r1', 'stop': True}, manual_end=True, kind=None)
     add('detailread-live-recap-binding', {**binding, 'v3_live_summary': cached_summary(binding, 3, good)}, True)
     legacy = live_row(
         summary_covers_through=T0,
-        structured={'title': 'Live', 'overview': 'Edited', 'sections': [{'heading': 'H', 'body_markdown': 'B'}], 'note_claims': []},
+        structured={
+            'title': 'Live',
+            'overview': 'Edited',
+            'sections': [{'heading': 'H', 'body_markdown': 'B'}],
+            'note_claims': [],
+        },
     )
     add('detailread-legacy-recap-redaction', legacy, False)
     add('detailread-legacy-recap-member-kept', legacy, True)
@@ -423,7 +491,13 @@ def notes_cases():
     segments = [segment(U1, 0, 1, 'a'), segment(U2, 1, 2, 'b'), segment(U3, 2, 3, 'c'), {'id': 5}, 'not-a-dict']
     cases = []
     for name, body in notes_bodies():
-        sections = [{'heading': 'Decisions', 'body_markdown': body, 'source_segment_ids': [U3, U2] if 'existing' in name else []}]
+        sections = [
+            {
+                'heading': 'Decisions',
+                'body_markdown': body,
+                'source_segment_ids': [U3, U2] if 'existing' in name else [],
+            }
+        ]
         sections.append({'heading': '', 'body_markdown': f'Side ({U3})', 'kind': 'side_notes'})
         overview = router.render_sections_markdown(sections) if hasattr(router, 'render_sections_markdown') else None
         if overview is None:
@@ -460,8 +534,27 @@ def cohort_cases():
 
 
 def dumps_cases():
-    floats = [1.0, 1.5, 1e16, 1e15, 9999999999999998.0, 123456789012345678.0, 1e-05, 0.0001, 0.00012, 0.30000000000000004,
-              -0.0, 0.0, 5e-324, 1.7976931348623157e308, 2.5e-07, 100.0, -1234.5678, 1e22, 1.2345e-100]
+    floats = [
+        1.0,
+        1.5,
+        1e16,
+        1e15,
+        9999999999999998.0,
+        123456789012345678.0,
+        1e-05,
+        0.0001,
+        0.00012,
+        0.30000000000000004,
+        -0.0,
+        0.0,
+        5e-324,
+        1.7976931348623157e308,
+        2.5e-07,
+        100.0,
+        -1234.5678,
+        1e22,
+        1.2345e-100,
+    ]
     return [
         ('floats', floats),
         ('ints', [0, -1, 2**53 + 1, -(2**62)]),
@@ -487,21 +580,41 @@ def encode(value):
 def main():
     if not os.getenv('ENCRYPTION_SECRET', '').startswith('omi-synthetic-'):
         sys.exit('use the synthetic ENCRYPTION_SECRET from the docstring')
-    out = {'secret': os.environ['ENCRYPTION_SECRET'], 'owner': UID, 'detail': [], 'finish': [], 'cohort': [], 'notes': []}
+    out = {
+        'secret': os.environ['ENCRYPTION_SECRET'],
+        'owner': UID,
+        'detail': [],
+        'finish': [],
+        'cohort': [],
+        'notes': [],
+    }
     for name, given, query in detail_cases():
         case = {'name': name, 'given': given, 'query': query}
         out['detail'].append({**encode(case), 'then': encode(run_detail(case))})
     os.environ['CONVERSATIONS_V3_LIVE_RECAP_COHORT'] = f'uid:{UID}'
     for name, row, live_recap in finish_cases():
-        out['finish'].append({'name': name, 'row': encode(row), 'live_recap': live_recap, 'then': encode(finish(row, live_recap))})
+        out['finish'].append(
+            {'name': name, 'row': encode(row), 'live_recap': live_recap, 'then': encode(finish(row, live_recap))}
+        )
     out['order'] = order_cases()
     for name, row in notes_cases():
         out['notes'].append({'name': name, 'row': encode(row), 'then': encode(finish(row, False))})
     for name, uid, raw in cohort_cases():
         os.environ['CONVERSATIONS_V3_LIVE_RECAP_COHORT'] = raw
-        out['cohort'].append({'name': 'detailread-cohort-' + name, 'owner': uid, 'cohort': raw, 'then': v3_config.live_recap_enabled(uid)})
+        out['cohort'].append(
+            {
+                'name': 'detailread-cohort-' + name,
+                'owner': uid,
+                'cohort': raw,
+                'then': v3_config.live_recap_enabled(uid),
+            }
+        )
     out['dumps'] = [
-        {'name': 'detailread-dumps-' + name, 'value': encode(value), 'then': json.dumps(value, sort_keys=True, default=str)}
+        {
+            'name': 'detailread-dumps-' + name,
+            'value': encode(value),
+            'then': json.dumps(value, sort_keys=True, default=str),
+        }
         for name, value in dumps_cases()
     ]
     path = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'oracle.json')

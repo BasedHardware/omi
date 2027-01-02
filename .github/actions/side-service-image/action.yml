@@ -55,13 +55,6 @@ runs:
         gcloud auth configure-docker gcr.io --quiet
         python3 .github/scripts/side_service_image.py qualify
 
-    - uses: google-github-actions/get-gke-credentials@v3
-      if: steps.admission.outputs.seal == 'true'
-      with:
-        project_id: based-hardware
-        location: us-central1
-        cluster_name: prod-omi-gke
-
     - name: Validate both projections and prepare a configuration fingerprint
       shell: bash
       run: |
@@ -80,7 +73,3 @@ runs:
         set -euo pipefail
         sdk="$(gcloud info --format='value(installation.sdk_root)')"
         PYTHONPATH="backend/scripts:$sdk/lib/third_party" python3 .github/scripts/side_service_roll.py apply
-    - name: Check batch health after record seal
-      if: steps.admission.outputs.seal == 'true'
-      shell: bash
-      run: timeout 120 python3 backend/scripts/deploy_status_report.py --env prod --include-gke --gke-service batch-pipeline-worker

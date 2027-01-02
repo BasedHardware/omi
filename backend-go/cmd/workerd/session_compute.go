@@ -95,9 +95,7 @@ func deliverSessionLeases(packed []sessionstore.Lease) (leases []batchLeaseWire,
 		if err := json.Unmarshal(chunk.Metadata, &meta); err != nil {
 			return nil, chunk.Key, err
 		}
-		if meta.JournalGeneration != nil {
-			return nil, chunk.Key, session.ErrInvalid
-		}
+
 		if meta.EngineEpoch < 1 {
 			meta.EngineEpoch = 1
 		}
@@ -292,9 +290,7 @@ func (s sessionGPU) handover(ctx context.Context, a queue.Admitting, key session
 	if len(chunk.Metadata) > 0 && json.Unmarshal(chunk.Metadata, &meta) != nil {
 		return false, session.ErrInvalid
 	}
-	if meta.JournalGeneration != nil {
-		return false, session.ErrInvalid
-	}
+
 	duration := chunk.CaptureEnd - chunk.CaptureStart
 	if speech != nil && !(*speech >= 0 && *speech <= duration+0.1) {
 		speech = nil
@@ -375,9 +371,7 @@ func (s sessionGPU) complete(ctx context.Context, a queue.Admitting, key session
 	if len(chunk.Metadata) > 0 && json.Unmarshal(chunk.Metadata, &meta) != nil {
 		return session.ErrInvalid
 	}
-	if meta.JournalGeneration != nil {
-		return session.ErrInvalid
-	}
+
 	unit := sessionUnit(chunk, report.Lease.Key, session.Metadata{})
 	hash := fmt.Sprintf("%x", sha256.Sum256([]byte(chunk.Object.URI)))
 	if wire.Operation != queue.OperationID(report.Lease.JobKey, "session-transcribe") ||

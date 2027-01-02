@@ -259,12 +259,8 @@ def test_environment_values_render_worker_identity_and_gpu_pool(
     pod = deployment['spec']['template']['spec']
     if environment == 'prod':
         # Borrowing stays off in prod so Parakeet's freed L4s go back to GCE; the
-        # T4 sibling ships at zero replicas next to the CPU record-seal worker.
-        assert sorted(d['metadata']['name'] for d in deployments) == [
-            'record-seal-worker',
-            'synthetic-worker',
-            'synthetic-worker-t4',
-        ]
+        # T4 sibling ships at zero replicas.
+        assert sorted(d['metadata']['name'] for d in deployments) == ['synthetic-worker', 'synthetic-worker-t4']
         assert deployment['spec']['replicas'] == 3  # Preserve the approved live floor for HPA.
         hpa = next(
             doc['spec']
@@ -476,8 +472,9 @@ def render_prod(*extra):
 def test_chart_source_commit_only_adds_workload_and_pod_annotations():
     source = '1' * 40
     key = 'omi.ai/chart-source-commit'
-    original = render_prod()
-    stamped = render_prod('--set-string', f'chartSourceCommit={source}')
+    projection = ('-f', str(CHART / 'prod_projection_jobs_values.yaml'))
+    original = render_prod(*projection)
+    stamped = render_prod(*projection, '--set-string', f'chartSourceCommit={source}')
     assert original.returncode == stamped.returncode == 0, stamped.stderr
     docs = list(yaml.safe_load_all(stamped.stdout))
     names = set()
@@ -491,7 +488,7 @@ def test_chart_source_commit_only_adds_workload_and_pod_annotations():
             assert metadata['annotations'].pop(key) == source
             if not metadata['annotations']:
                 del metadata['annotations']
-    assert {'synthetic-worker', 'synthetic-worker-t4', 'record-seal-worker', 'record-seal-repair'} <= names
+    assert {'synthetic-worker', 'synthetic-worker-t4', 'record-projection-consume'} <= names
     assert docs == list(yaml.safe_load_all(original.stdout))
 
 
@@ -523,7 +520,7 @@ def test_every_batch_container_names_the_private_archive_bucket():
         '--set-string',
         'image.digest=sha256:' + 'b' * 64,
     )
-    for result, expected in ((render_prod(*projection), 7), (render(*dev), 1)):
+    for result, expected in ((render_prod(*projection), 4), (render(*dev), 1)):
         assert result.returncode == 0, result.stderr
         checked = 0
         for doc in yaml.safe_load_all(result.stdout):
@@ -744,8 +741,10 @@ def test_rollback_value_returns_every_workload_to_the_default_database():
 
 
 def test_cutover_moves_every_data_plane_workload_to_the_regional_database():
-    # One value moves the pump workers, the record-seal worker and both record-seal CronJobs together.
-    result = render_prod('--set-string', 'firestoreDatabaseId=omi-uc1')
+    # One value moves the pump workers and the projection CronJobs together.
+    result = render_prod(
+        '-f', str(CHART / 'prod_projection_jobs_values.yaml'), '--set-string', 'firestoreDatabaseId=omi-uc1'
+    )
     assert result.returncode == 0, result.stderr
     found = firestore_database_by_workload(result)
     assert {kind for kind, _ in found} == {'Deployment', 'CronJob'}
@@ -830,8 +829,8 @@ def test_borrowing_off_renders_exactly_the_od_worker():
     assert result.returncode == 0, result.stderr
     off = [doc for doc in yaml.safe_load_all(result.stdout) if doc]
     assert not [d for d in off if d['kind'] == 'PriorityClass']
-    assert set(by_name(off, 'Deployment')) == {'synthetic-worker', 'synthetic-worker-t4', 'record-seal-worker'}
-    assert set(by_name(off, 'HorizontalPodAutoscaler')) == {'synthetic-worker', 'record-seal-worker'}
+    assert set(by_name(off, 'Deployment')) == {'synthetic-worker', 'synthetic-worker-t4'}
+    assert set(by_name(off, 'HorizontalPodAutoscaler')) == {'synthetic-worker'}
     assert by_name(off, 'Deployment')['synthetic-worker'] == by_name(on, 'Deployment')['synthetic-worker']
 
 

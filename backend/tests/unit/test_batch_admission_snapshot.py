@@ -125,7 +125,7 @@ async def test_blocked_stale_and_missing_intake_are_isolated(snapshot):
     assert ('batch_pipeline_dev_intakes/shared', 'batch_pipeline_dev_intakes/gone') in snapshot.calls
 
 
-@pytest.mark.parametrize('change', ['deletion', 'generation', 'source', 'token', 'expiry', 'hold', 'journal'])
+@pytest.mark.parametrize('change', ['deletion', 'generation', 'source', 'token', 'expiry', 'hold'])
 async def test_policy_wait_cannot_hide_revocation_or_lease_loss(snapshot, monkeypatch, change):
     lease = snapshot.lease('a')
 
@@ -143,7 +143,6 @@ async def test_policy_wait_cannot_hide_revocation_or_lease_loss(snapshot, monkey
                     'expiry': {'lease_until': 1},
                     'token': {'token': 'lost'},
                     'hold': {'last_policy_hold': {}},
-                    'journal': {'journal_generation': 1},
                 }[change]
             )
         return True, 'entitled'
@@ -215,7 +214,6 @@ async def test_slow_owner_preserves_completed_receipt(snapshot, monkeypatch):
         {'compute_admission_token': 'old'},
         {'compute_decision': None},
         {'last_policy_hold': None},
-        {'journal_generation': 1},
         {'privacy_generation': None},
         {'compute_decision': {'outcome': 'allowed', 'reason': 'old'}},
         {'compute_decision': {'outcome': 'held', 'reason': 'scope_disabled'}},
@@ -294,8 +292,6 @@ def _scenario(snapshot, name):
         rows['batch_pipeline_dev_jobs/c']['token'] = 'replaced'
     elif name == 'expired_lease':
         rows['batch_pipeline_dev_jobs/a']['lease_until'] = 0.5
-    elif name == 'journal':
-        rows['batch_pipeline_dev_jobs/d']['journal_generation'] = 1
     elif name == 'missing_intake':
         rows['batch_pipeline_dev_jobs/b']['projection_binding'] = {'job_id': 'gone'}
         rows['batch_pipeline_dev_jobs/b']['duration_seconds'] = 0
@@ -304,9 +300,7 @@ def _scenario(snapshot, name):
     return leases
 
 
-@pytest.mark.parametrize(
-    'name', ['clean', 'blocked_identity', 'lost_lease', 'expired_lease', 'journal', 'missing_intake', 'hold']
-)
+@pytest.mark.parametrize('name', ['clean', 'blocked_identity', 'lost_lease', 'expired_lease', 'missing_intake', 'hold'])
 async def test_batched_and_per_lease_paths_decide_identically(snapshot, monkeypatch, name):
     """Stable, successful reads inside the deadline: identical receipts and per-lease observations."""
     results = {}

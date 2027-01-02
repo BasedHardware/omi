@@ -59,7 +59,7 @@ The binary requires live developer webhooks to serve and refuses them until it c
 delivery before each POST. Keep `LISTEN_PUSHD_ROUTE_MODE=off`. Live settings read Redis as the Python pusher
 does: host from `<env>-omi-backend-config`, port 13151, password from `redisSecret`. Live
 custody adds `BUCKET_PRIVATE_CLOUD_SYNC`, `ENCRYPTION_SECRET` (from `encryptionSecret`),
-`OMI_ENV_STAGE`, `RECORD_PRODUCER_PROOF_COVERAGE`, the `RECORD_TOKEN_LEASE_*` settings from the
+`OMI_ENV_STAGE`, the `RECORD_TOKEN_LEASE_*` settings from the
 backend ConfigMap, and `AUDIO_CANONICAL_REGIONAL_RAW_LIVE_ENABLED` (`regionalRawLive`). The overlay
 pairs it with `regionalRawLiveOptIn` to set `PUSHD_REGIONAL_RAW_LIVE=on` only for live custody.
 Check the canonical and derived buckets and the new-reservation percent against Python before serving.
@@ -114,8 +114,7 @@ Release binds the evidence in the prod environment variable
 `PUSHD_SERVE_APPROVAL` as JSON, with these required fields. No credentials belong here.
 
 - `source` and `digest` match the admitted SHA and published workerd digest.
-  `listen_image` is the exact deployed image reference. `proof_images` maps
-  `record-seal-repair` and `record-seal-sweeper` to their exact image references.
+  `listen_image` is the exact deployed image reference. Preflight checks that the retired repair CronJobs are absent.
   Set `learning_invoker` to the approved service account email.
 - Supply integer `expires_unix`, `max_percent`, `python_min_ready` and measured
   `c0_minutes` (≥120), `matched` (≥500), `opcode103` (≥50), `reconnects` (≥13),

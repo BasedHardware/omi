@@ -12,9 +12,9 @@ from database._client import run_transactional
 from database.batch_pipeline_privacy import BatchPrivacyBlocked
 from database.batch_pipeline_store import FirestoreTransaction
 from database.conversation_epoch import EpochWriter, bump_conversation_epoch
-from database.record_seal_worker import conversation_ref
-from utils.batch_pipeline.record_orphan_repair import RegistrationReads, row_state
-from utils.batch_pipeline.record_seal_nojob import registration
+from database.record_job import conversation_ref
+from utils.batch_pipeline.record_registration import RegistrationReads, row_state
+from utils.batch_pipeline.record_registration import registration
 from utils.conversations.lifecycle import complete_retry_partial
 
 

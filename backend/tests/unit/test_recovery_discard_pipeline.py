@@ -21,7 +21,7 @@ from tests.unit.fixtures.strict_firestore_transaction import (
     StrictFirestoreTransaction,
 )
 from utils import encryption
-from utils.conversations import finalizer, lifecycle, transcribing_hold
+from utils.conversations import finalizer, lifecycle, home_titles
 from utils.conversations.processing_trigger import ProcessingTrigger
 from utils.conversations.recovery import raw_transcript_bytes
 from utils.conversations.terminal_relevance import valid_decision
@@ -463,8 +463,7 @@ async def test_server_batch_stub_hands_off_to_batch_and_verifies(pipeline, monke
     assert job['finalization_outcome'] == 'server_batch_capture'
     assert row['finalization_status'] == 'completed'
     assert row['discarded'] is False and row['home_transcription_pending_at'] == NOW
-    wire = transcribing_hold.project({**row, 'structured': {}, 'transcript_segments': []}, now=NOW)
-    assert wire['status'] == 'processing' and wire['structured']['title'] == 'Transcribing…'
+    assert home_titles.hidden_legacy_recording({**row, 'structured': {}, 'transcript_segments': []})
     register.assert_called_once()
     assert counters == {'verified': 1, 'refused': 0, 'errors': 0, 'skipped': 0}
     pipeline.paid_notes.assert_not_called()

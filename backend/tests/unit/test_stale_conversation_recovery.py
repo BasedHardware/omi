@@ -7,7 +7,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from database import stale_conversation_recovery as recovery
+from database import listen_reconnect_page as recovery
 from routers.listen import conversations as live
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
 from utils.observability.stale_recovery import STALE_RECOVERY_OUTCOME_TOTAL, record_stale_recovery_outcome

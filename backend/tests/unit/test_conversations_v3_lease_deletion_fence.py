@@ -335,7 +335,6 @@ def test_run_external_boundaries_handle_account_deletion_cleanly(monkeypatch, no
     monkeypatch.setattr(conversations_router, '_get_valid_conversation_by_id', lambda _uid, _cid: {'id': 'c1'})
     monkeypatch.setattr(conversations_router.conversations_db, 'is_soft_deleted', lambda _row: False)
     monkeypatch.setattr(conversations_router, 'python_owns_finalization', lambda _row: True)
-    monkeypatch.setattr(conversations_router.transcribing_hold, 'retry_pending', lambda _row: False)
     monkeypatch.setattr(conversations_router.historical_projection, 'admit_reprocess', lambda *_args, **_kwargs: [])
     monkeypatch.setattr(
         conversations_router, 'deserialize_conversation', lambda _row: SimpleNamespace(id='c1', language='en')

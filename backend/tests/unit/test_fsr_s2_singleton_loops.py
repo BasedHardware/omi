@@ -483,8 +483,6 @@ def _main_loop_functions():
         '_periodic_durable_queue_age_publish',
         '_drain_listen_finalization_jobs',
         '_drain_pending_deletion_wipes',
-        '_drain_stale_processing_conversations',
-        '_drain_stale_in_progress_conversations',
         '_drain_abandoned_byok_finalization_jobs',
         '_drain_conversation_batch_purges',
         '_reconcile_batch_erasure',
@@ -576,8 +574,6 @@ def test_real_startup_and_periodic_bodies_are_leased_and_attributed(fleet, monke
             for function in (
                 '_drain_pending_deletion_wipes',
                 '_drain_listen_finalization_jobs',
-                '_drain_stale_processing_conversations',
-                '_drain_stale_in_progress_conversations',
                 '_drain_abandoned_byok_finalization_jobs',
                 '_drain_conversation_batch_purges',
             ):

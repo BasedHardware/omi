@@ -35,7 +35,9 @@ from utils.audio_timeline import windows_covered
 from utils.batch_pipeline import record_wal_packet_diff as packets
 from utils.batch_pipeline.artifact_reads import ArtifactReadBudget, ArtifactReadLimit
 from utils.batch_pipeline.record_wal_alignment import CLOCK_RATE
-from utils.batch_pipeline.record_wal_rollover import lifecycle_blocked
+from config.capture_retention import RETAINED_AT
+from config.record_wal_duplicate import MERGE_PLAN_FIELD, has_duplicate_custody
+from database import record_wal_handoff as receipts
 from utils.executor_marks import no_provider_call
 from utils.executors import submit_with_context, sync_executor
 from utils.other import storage
@@ -79,6 +81,34 @@ for _result in _ANSWERS.values():
 _slot = threading.BoundedSemaphore(1)
 # Under ``syncing/``: a hard link cannot cross filesystems.
 _LINKS = Path('syncing') / '.device-shadow'
+
+
+def lifecycle_blocked(row) -> bool:
+    """Merge, deletion, retention or lock state under which a record may not release an upload's phone copy."""
+    return (
+        RETAINED_AT in row
+        or receipts.original_blocked(row)
+        or has_duplicate_custody(row)
+        or any(
+            row.get(k)
+            for k in (
+                'deleted',
+                'discarded',
+                'smart_merge',
+                'is_locked',
+                'deferred',
+                'uses_custom_stt',
+                'record_audio_removal_pending',
+                'v3_audio_purge_pending',
+                'v3_audio_purge_intakes',
+                'sync_merged_into',
+                'sync_merged_from',
+                'merge_job_id',
+                'v3_claims_transferred_to',
+                MERGE_PLAN_FIELD,
+            )
+        )
+    )
 
 
 def same_platform(stored, sent) -> bool:

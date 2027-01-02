@@ -280,20 +280,6 @@ def test_dual_parser_refuses_an_unlisted_engine_and_legacy_parser_stays_pusher_o
     assert 'coverage' not in load([])
 
 
-@pytest.mark.parametrize(
-    'value, coverage',
-    [('', proof.DEFAULT_COVERAGE), ('pusher', proof.DEFAULT_COVERAGE), (' pusher , pushd ', proof.DUAL_COVERAGE)],
-)
-def test_coverage_key_parses_only_the_two_staged_values(value, coverage):
-    assert proof.producer_proof_coverage(value) == coverage
-
-
-@pytest.mark.parametrize('value', ['pushd', 'pusher,pushd,other', 'all'])
-def test_coverage_key_typo_refuses(value):
-    with pytest.raises(ValueError):
-        proof.producer_proof_coverage(value)
-
-
 def test_selector_is_todays_query_by_default_and_one_dual_list_otherwise():
     assert proof.pod_selector(proof.DEFAULT_COVERAGE) == 'app.kubernetes.io/name=pusher'
     assert proof.pod_selector(proof.DUAL_COVERAGE) == 'app.kubernetes.io/name in (pusher,pushd)'

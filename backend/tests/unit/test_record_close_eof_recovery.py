@@ -12,10 +12,8 @@ from fastapi.websockets import WebSocketDisconnect
 
 from routers import pusher
 from tests.unit.test_audio_durable_outbox import Socket, _audio_frames, inline_session, remote
-from tests.unit.test_record_seal_repair import source, PATH as REPAIR_PATH
 from tests.unit.utils.test_listen_pusher_session import make_session
 from utils import executors, pusher_record_barrier as barriers, pusher_record_finish as finish
-from utils.batch_pipeline import record_seal_repair as repair
 from utils.batch_pipeline.record_producer_proof import producer_tokens_dead
 from utils.pusher_record_close import PendingClose
 
@@ -107,31 +105,6 @@ async def end_socket(socket, task, owners):
     await asyncio.wait_for(task, 2)
     if owners:
         await asyncio.wait_for(asyncio.gather(*owners), 2)
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize('durable_tail', [False, True])
-async def test_prepared_eof_settled_token_needs_repair_tail_proof(recovery, source, monkeypatch, durable_tail):
-    socket, task = await start_prepared()
-    token = recovery.barriers[0].upload_sessions['conversation']
-    admission_before = barriers._CLOSE_REFUSAL_COUNTERS['admission']._value.get()
-    await end_socket(socket, task, recovery.owners)
-    tokens = recovery.client.rows[recovery.path]['record_upload_sessions']
-    assert list(tokens) == [token]
-    assert 'abandoned_at' in tokens[token]
-    assert producer_tokens_dead(tokens, None)
-    assert not recovery.client.rows[recovery.path].get('record_audio_closed')
-    assert not finish._closed_record_drains
-    assert barriers._CLOSE_REFUSAL_COUNTERS['admission']._value.get() == admission_before
-    store, client, artifacts = source
-    client.rows[REPAIR_PATH]['record_upload_sessions'] = tokens
-    if not durable_tail:
-        monkeypatch.setattr(repair, 'retained_record_units', lambda *args, **kwargs: iter([(100, 1, [])]))
-    planned = repair.plan_seals(store, ['pending'], object(), artifacts)
-    assert planned['entries'][0]['disposition'] == ('eligible' if durable_tail else 'proof_refused')
-    assert repair.apply_seals(store, planned, planned['plan_sha256']) == (
-        {'sealed': 1} if durable_tail else {'proof_refused': 1}
-    )
 
 
 @pytest.mark.asyncio

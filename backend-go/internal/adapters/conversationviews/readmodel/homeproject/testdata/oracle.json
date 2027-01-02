@@ -3152,7 +3152,7 @@
     "finished_at": {
      "$dt": "2026-12-14T11:00:00+00:00"
     },
-    "home_step": "transcribing",
+    "home_step": "noise",
     "home_transcription_deadline_at": {
      "$dt": "2026-12-14T13:00:00+00:00"
     },
@@ -3164,12 +3164,11 @@
     "started_at": {
      "$dt": "2026-12-14T10:40:00+00:00"
     },
-    "status": "processing",
+    "status": "completed",
     "structured": {
      "overview": "",
-     "title": "Transcribing…"
+     "title": ""
     },
-    "summary_retryable": false,
     "transcript_segments": []
    },
    "row": {
@@ -3211,7 +3210,7 @@
     "finished_at": {
      "$dt": "2026-12-14T11:00:00+00:00"
     },
-    "home_step": "transcribing",
+    "home_step": "noise",
     "home_transcription_deadline_at": {
      "$dt": "2026-12-14T13:00:00+00:00"
     },
@@ -3223,12 +3222,11 @@
     "started_at": {
      "$dt": "2026-12-14T10:40:00+00:00"
     },
-    "status": "processing",
+    "status": "completed",
     "structured": {
      "overview": "",
-     "title": "Transcribing…"
+     "title": ""
     },
-    "summary_retryable": false,
     "transcript_segments": []
    },
    "row": {
@@ -3270,7 +3268,7 @@
     "finished_at": {
      "$dt": "2026-12-14T11:00:00+00:00"
     },
-    "home_step": "failed",
+    "home_step": "noise",
     "home_transcription_deadline_at": {
      "$dt": "2026-12-13T08:00:00+00:00"
     },
@@ -3285,11 +3283,9 @@
     "status": "completed",
     "structured": {
      "overview": "",
-     "title": "Couldn't transcribe"
+     "title": ""
     },
-    "summary_retryable": false,
-    "transcript_segments": [],
-    "transcription_wait": "overdue"
+    "transcript_segments": []
    },
    "row": {
     "created_at": {
@@ -3330,7 +3326,7 @@
     "finished_at": {
      "$dt": "2026-12-14T11:00:00+00:00"
     },
-    "home_step": "failed",
+    "home_step": "noise",
     "home_transcription_deadline_at": {
      "$dt": "2026-12-13T08:00:00+00:00"
     },
@@ -3345,11 +3341,9 @@
     "status": "completed",
     "structured": {
      "overview": "",
-     "title": "Couldn't transcribe"
+     "title": ""
     },
-    "summary_retryable": false,
-    "transcript_segments": [],
-    "transcription_wait": "overdue"
+    "transcript_segments": []
    },
    "row": {
     "created_at": {
@@ -3406,10 +3400,9 @@
     "status": "completed",
     "structured": {
      "overview": "",
-     "title": "Couldn't transcribe"
+     "title": ""
     },
-    "transcript_segments": [],
-    "transcription_wait": "failed"
+    "transcript_segments": []
    },
    "row": {
     "created_at": {
@@ -3467,10 +3460,9 @@
     "status": "completed",
     "structured": {
      "overview": "",
-     "title": "Couldn't transcribe"
+     "title": ""
     },
-    "transcript_segments": [],
-    "transcription_wait": "failed"
+    "transcript_segments": []
    },
    "row": {
     "created_at": {
@@ -3528,10 +3520,9 @@
     "status": "completed",
     "structured": {
      "overview": "",
-     "title": "Couldn't transcribe"
+     "title": ""
     },
-    "transcript_segments": [],
-    "transcription_wait": "failed"
+    "transcript_segments": []
    },
    "row": {
     "created_at": {
@@ -3589,10 +3580,9 @@
     "status": "completed",
     "structured": {
      "overview": "",
-     "title": "Couldn't transcribe"
+     "title": ""
     },
-    "transcript_segments": [],
-    "transcription_wait": "failed"
+    "transcript_segments": []
    },
    "row": {
     "created_at": {
@@ -3634,7 +3624,7 @@
     "finished_at": {
      "$dt": "2026-12-14T11:00:00+00:00"
     },
-    "home_step": "transcribing",
+    "home_step": "noise",
     "home_transcription_deadline_at": {
      "$dt": "2026-12-14T13:00:00+00:00"
     },
@@ -3647,12 +3637,11 @@
     "started_at": {
      "$dt": "2026-12-14T10:40:00+00:00"
     },
-    "status": "processing",
+    "status": "completed",
     "structured": {
      "overview": "",
-     "title": "Transcribing…"
+     "title": ""
     },
-    "summary_retryable": false,
     "transcript_segments": []
    },
    "row": {
@@ -3695,7 +3684,7 @@
     "finished_at": {
      "$dt": "2026-12-14T11:00:00+00:00"
     },
-    "home_step": "transcribing",
+    "home_step": "noise",
     "home_transcription_deadline_at": {
      "$dt": "2026-12-14T13:00:00+00:00"
     },
@@ -3708,12 +3697,11 @@
     "started_at": {
      "$dt": "2026-12-14T10:40:00+00:00"
     },
-    "status": "processing",
+    "status": "completed",
     "structured": {
      "overview": "",
-     "title": "Transcribing…"
+     "title": ""
     },
-    "summary_retryable": false,
     "transcript_segments": []
    },
    "row": {
@@ -3762,7 +3750,7 @@
     "finished_at": {
      "$dt": "2026-12-14T11:00:00+00:00"
     },
-    "home_step": "transcribing",
+    "home_step": "noise",
     "home_transcription_deadline_at": null,
     "home_transcription_pending_at": null,
     "id": "conv-batch",
@@ -3770,12 +3758,11 @@
     "started_at": {
      "$dt": "2026-12-14T10:40:00+00:00"
     },
-    "status": "processing",
+    "status": "completed",
     "structured": {
      "overview": "",
-     "title": "Transcribing…"
+     "title": ""
     },
-    "summary_retryable": false,
     "transcript_segments": []
    },
    "row": {
@@ -3825,7 +3812,7 @@
     "finished_at": {
      "$dt": "2026-12-14T11:00:00+00:00"
     },
-    "home_step": "transcribing",
+    "home_step": "noise",
     "home_transcription_deadline_at": null,
     "home_transcription_pending_at": null,
     "id": "conv-batch",
@@ -3833,12 +3820,11 @@
     "started_at": {
      "$dt": "2026-12-14T10:40:00+00:00"
     },
-    "status": "processing",
+    "status": "completed",
     "structured": {
      "overview": "",
-     "title": "Transcribing…"
+     "title": ""
     },
-    "summary_retryable": false,
     "transcript_segments": []
    },
    "row": {
@@ -3882,7 +3868,7 @@
     "finished_at": {
      "$dt": "2026-12-14T11:00:00+00:00"
     },
-    "home_step": "failed",
+    "home_step": "noise",
     "home_transcription_deadline_at": {
      "$dt": "2026-12-14T13:00:00+00:00"
     },
@@ -3895,11 +3881,9 @@
     "status": "completed",
     "structured": {
      "overview": "",
-     "title": "Couldn't transcribe"
+     "title": ""
     },
-    "summary_retryable": false,
-    "transcript_segments": [],
-    "transcription_wait": "overdue"
+    "transcript_segments": []
    },
    "row": {
     "created_at": {
@@ -3938,7 +3922,7 @@
     "finished_at": {
      "$dt": "2026-12-14T11:00:00+00:00"
     },
-    "home_step": "failed",
+    "home_step": "noise",
     "home_transcription_deadline_at": {
      "$dt": "2026-12-14T13:00:00+00:00"
     },
@@ -3951,11 +3935,9 @@
     "status": "completed",
     "structured": {
      "overview": "",
-     "title": "Couldn't transcribe"
+     "title": ""
     },
-    "summary_retryable": false,
-    "transcript_segments": [],
-    "transcription_wait": "overdue"
+    "transcript_segments": []
    },
    "row": {
     "created_at": {
@@ -3996,7 +3978,7 @@
     "finished_at": {
      "$dt": "2026-12-14T11:00:00+00:00"
     },
-    "home_step": "failed",
+    "home_step": "noise",
     "home_transcription_deadline_at": {
      "$dt": "2026-12-14T11:59:00+00:00"
     },
@@ -4011,10 +3993,9 @@
     "status": "completed",
     "structured": {
      "overview": "",
-     "title": "Couldn't transcribe"
+     "title": ""
     },
-    "transcript_segments": [],
-    "transcription_wait": "overdue"
+    "transcript_segments": []
    },
    "row": {
     "created_at": {
@@ -4057,7 +4038,7 @@
     "finished_at": {
      "$dt": "2026-12-14T11:00:00+00:00"
     },
-    "home_step": "failed",
+    "home_step": "noise",
     "home_transcription_deadline_at": {
      "$dt": "2026-12-14T11:59:00+00:00"
     },
@@ -4072,10 +4053,9 @@
     "status": "completed",
     "structured": {
      "overview": "",
-     "title": "Couldn't transcribe"
+     "title": ""
     },
-    "transcript_segments": [],
-    "transcription_wait": "overdue"
+    "transcript_segments": []
    },
    "row": {
     "created_at": {
@@ -4118,7 +4098,7 @@
     "finished_at": {
      "$dt": "2026-12-14T11:00:00+00:00"
     },
-    "home_step": "transcribing",
+    "home_step": "noise",
     "home_transcription_deadline_at": {
      "$dt": "2026-12-14T13:00:00+00:00"
     },
@@ -4178,7 +4158,7 @@
     "finished_at": {
      "$dt": "2026-12-14T11:00:00+00:00"
     },
-    "home_step": "transcribing",
+    "home_step": "noise",
     "home_transcription_deadline_at": {
      "$dt": "2026-12-14T13:00:00+00:00"
     },
@@ -4236,7 +4216,7 @@
     "finished_at": {
      "$dt": "2026-12-14T11:00:00+00:00"
     },
-    "home_step": "transcribing",
+    "home_step": "ready",
     "home_transcription_deadline_at": {
      "$dt": "2026-12-14T13:00:00+00:00"
     },
@@ -4248,12 +4228,11 @@
     "started_at": {
      "$dt": "2026-12-14T10:40:00+00:00"
     },
-    "status": "processing",
+    "status": "completed",
     "structured": {
      "overview": "",
-     "title": "Transcribing…"
+     "title": "Processing…"
     },
-    "summary_retryable": false,
     "transcript_segments": []
    },
    "row": {
@@ -4295,7 +4274,7 @@
     "finished_at": {
      "$dt": "2026-12-14T11:00:00+00:00"
     },
-    "home_step": "transcribing",
+    "home_step": "ready",
     "home_transcription_deadline_at": {
      "$dt": "2026-12-14T13:00:00+00:00"
     },
@@ -4307,12 +4286,11 @@
     "started_at": {
      "$dt": "2026-12-14T10:40:00+00:00"
     },
-    "status": "processing",
+    "status": "completed",
     "structured": {
      "overview": "",
-     "title": "Transcribing…"
+     "title": "Processing…"
     },
-    "summary_retryable": false,
     "transcript_segments": []
    },
    "row": {
@@ -7439,7 +7417,7 @@
     "created_at": {
      "$dt": "2026-12-14T09:00:00+00:00"
     },
-    "home_step": "transcribing",
+    "home_step": "noise",
     "home_transcription_pending_at": {
      "$dt": "2026-12-14T09:00:00+00:00"
     },
@@ -7521,7 +7499,7 @@
     "created_at": {
      "$dt": "2026-12-14T09:00:00+00:00"
     },
-    "home_step": "transcribing",
+    "home_step": "noise",
     "home_transcription_pending_at": {
      "$dt": "2026-12-14T09:00:00+00:00"
     },
@@ -7604,7 +7582,7 @@
     "finished_at": {
      "$dt": "2026-12-14T11:00:00+00:00"
     },
-    "home_step": "transcribing",
+    "home_step": "noise",
     "id": "c",
     "status": "completed",
     "structured": {}
@@ -7634,7 +7612,7 @@
     "finished_at": {
      "$dt": "2026-12-14T11:00:00+00:00"
     },
-    "home_step": "transcribing",
+    "home_step": "noise",
     "id": "c",
     "status": "completed",
     "structured": {}
@@ -7664,7 +7642,7 @@
     "finished_at": {
      "$dt": "2026-12-12T12:00:00+00:00"
     },
-    "home_step": "failed",
+    "home_step": "noise",
     "id": "c",
     "status": "completed",
     "structured": {}
@@ -7694,7 +7672,7 @@
     "finished_at": {
      "$dt": "2026-12-12T12:00:00+00:00"
     },
-    "home_step": "failed",
+    "home_step": "noise",
     "id": "c",
     "status": "completed",
     "structured": {}
@@ -7726,7 +7704,7 @@
     "finished_at": {
      "$dt": "2026-12-14T09:00:00+00:00"
     },
-    "home_step": "failed",
+    "home_step": "noise",
     "id": "c",
     "status": "completed",
     "structured": {}
@@ -7758,7 +7736,7 @@
     "finished_at": {
      "$dt": "2026-12-14T09:00:00+00:00"
     },
-    "home_step": "failed",
+    "home_step": "noise",
     "id": "c",
     "status": "completed",
     "structured": {}
@@ -7965,6 +7943,570 @@
      "overview": "",
      "title": ""
     }
+   },
+   "show_held": true
+  },
+  {
+   "admission": null,
+   "case": "empty-capture-sync-owner/show_held=false",
+   "env": {},
+   "kind": "list",
+   "out": {
+    "created_at": {
+     "$dt": "2026-12-14T09:00:00+00:00"
+    },
+    "has_content": false,
+    "home_step": "noise",
+    "home_transcription_deadline_at": {
+     "$dt": "2026-12-14T11:00:00+00:00"
+    },
+    "home_transcription_pending_at": {
+     "$dt": "2026-12-14T09:00:00+00:00"
+    },
+    "id": "conv-stale",
+    "record_lane_owner": "batch_sync_v1",
+    "status": "completed",
+    "structured": {
+     "overview": "",
+     "title": "No summary"
+    },
+    "summary_retryable": false
+   },
+   "row": {
+    "created_at": {
+     "$dt": "2026-12-14T09:00:00+00:00"
+    },
+    "has_content": false,
+    "home_transcription_deadline_at": {
+     "$dt": "2026-12-14T11:00:00+00:00"
+    },
+    "home_transcription_pending_at": {
+     "$dt": "2026-12-14T09:00:00+00:00"
+    },
+    "id": "conv-stale",
+    "record_lane_owner": "batch_sync_v1",
+    "status": "in_progress",
+    "structured": {
+     "overview": "",
+     "title": ""
+    }
+   },
+   "show_held": false
+  },
+  {
+   "admission": null,
+   "case": "empty-capture-sync-owner/show_held=true",
+   "env": {},
+   "kind": "list",
+   "out": {
+    "created_at": {
+     "$dt": "2026-12-14T09:00:00+00:00"
+    },
+    "has_content": false,
+    "home_step": "noise",
+    "home_transcription_deadline_at": {
+     "$dt": "2026-12-14T11:00:00+00:00"
+    },
+    "home_transcription_pending_at": {
+     "$dt": "2026-12-14T09:00:00+00:00"
+    },
+    "id": "conv-stale",
+    "record_lane_owner": "batch_sync_v1",
+    "status": "completed",
+    "structured": {
+     "overview": "",
+     "title": "No summary"
+    },
+    "summary_retryable": false
+   },
+   "row": {
+    "created_at": {
+     "$dt": "2026-12-14T09:00:00+00:00"
+    },
+    "has_content": false,
+    "home_transcription_deadline_at": {
+     "$dt": "2026-12-14T11:00:00+00:00"
+    },
+    "home_transcription_pending_at": {
+     "$dt": "2026-12-14T09:00:00+00:00"
+    },
+    "id": "conv-stale",
+    "record_lane_owner": "batch_sync_v1",
+    "status": "in_progress",
+    "structured": {
+     "overview": "",
+     "title": ""
+    }
+   },
+   "show_held": true
+  },
+  {
+   "admission": null,
+   "case": "empty-capture-go-transcribing/show_held=false",
+   "env": {},
+   "kind": "list",
+   "out": {
+    "allowance_held": false,
+    "created_at": {
+     "$dt": "2026-12-14T09:00:00+00:00"
+    },
+    "go_recording_state": "transcribing",
+    "has_content": false,
+    "home_step": "transcribing",
+    "home_transcription_deadline_at": {
+     "$dt": "2026-12-14T11:00:00+00:00"
+    },
+    "home_transcription_pending_at": {
+     "$dt": "2026-12-14T09:00:00+00:00"
+    },
+    "id": "conv-stale",
+    "record_lane_owner": "batch_live_v1",
+    "status": "in_progress",
+    "structured": {
+     "overview": "",
+     "title": ""
+    }
+   },
+   "row": {
+    "created_at": {
+     "$dt": "2026-12-14T09:00:00+00:00"
+    },
+    "go_recording_state": "transcribing",
+    "has_content": false,
+    "home_transcription_deadline_at": {
+     "$dt": "2026-12-14T11:00:00+00:00"
+    },
+    "home_transcription_pending_at": {
+     "$dt": "2026-12-14T09:00:00+00:00"
+    },
+    "id": "conv-stale",
+    "record_lane_owner": "batch_live_v1",
+    "status": "in_progress",
+    "structured": {
+     "overview": "",
+     "title": ""
+    }
+   },
+   "show_held": false
+  },
+  {
+   "admission": null,
+   "case": "empty-capture-go-transcribing/show_held=true",
+   "env": {},
+   "kind": "list",
+   "out": {
+    "allowance_held": false,
+    "created_at": {
+     "$dt": "2026-12-14T09:00:00+00:00"
+    },
+    "go_recording_state": "transcribing",
+    "has_content": false,
+    "home_step": "transcribing",
+    "home_transcription_deadline_at": {
+     "$dt": "2026-12-14T11:00:00+00:00"
+    },
+    "home_transcription_pending_at": {
+     "$dt": "2026-12-14T09:00:00+00:00"
+    },
+    "id": "conv-stale",
+    "record_lane_owner": "batch_live_v1",
+    "status": "in_progress",
+    "structured": {
+     "overview": "",
+     "title": ""
+    }
+   },
+   "row": {
+    "created_at": {
+     "$dt": "2026-12-14T09:00:00+00:00"
+    },
+    "go_recording_state": "transcribing",
+    "has_content": false,
+    "home_transcription_deadline_at": {
+     "$dt": "2026-12-14T11:00:00+00:00"
+    },
+    "home_transcription_pending_at": {
+     "$dt": "2026-12-14T09:00:00+00:00"
+    },
+    "id": "conv-stale",
+    "record_lane_owner": "batch_live_v1",
+    "status": "in_progress",
+    "structured": {
+     "overview": "",
+     "title": ""
+    }
+   },
+   "show_held": true
+  },
+  {
+   "admission": null,
+   "case": "empty-capture-go-open/show_held=false",
+   "env": {},
+   "kind": "list",
+   "out": {
+    "created_at": {
+     "$dt": "2026-12-14T09:00:00+00:00"
+    },
+    "go_recording_state": "open",
+    "has_content": false,
+    "home_transcription_deadline_at": {
+     "$dt": "2026-12-14T11:00:00+00:00"
+    },
+    "home_transcription_pending_at": {
+     "$dt": "2026-12-14T09:00:00+00:00"
+    },
+    "id": "conv-stale",
+    "record_lane_owner": "batch_live_v1",
+    "status": "in_progress",
+    "structured": {
+     "overview": "",
+     "title": ""
+    }
+   },
+   "row": {
+    "created_at": {
+     "$dt": "2026-12-14T09:00:00+00:00"
+    },
+    "go_recording_state": "open",
+    "has_content": false,
+    "home_transcription_deadline_at": {
+     "$dt": "2026-12-14T11:00:00+00:00"
+    },
+    "home_transcription_pending_at": {
+     "$dt": "2026-12-14T09:00:00+00:00"
+    },
+    "id": "conv-stale",
+    "record_lane_owner": "batch_live_v1",
+    "status": "in_progress",
+    "structured": {
+     "overview": "",
+     "title": ""
+    }
+   },
+   "show_held": false
+  },
+  {
+   "admission": null,
+   "case": "empty-capture-go-open/show_held=true",
+   "env": {},
+   "kind": "list",
+   "out": {
+    "created_at": {
+     "$dt": "2026-12-14T09:00:00+00:00"
+    },
+    "go_recording_state": "open",
+    "has_content": false,
+    "home_transcription_deadline_at": {
+     "$dt": "2026-12-14T11:00:00+00:00"
+    },
+    "home_transcription_pending_at": {
+     "$dt": "2026-12-14T09:00:00+00:00"
+    },
+    "id": "conv-stale",
+    "record_lane_owner": "batch_live_v1",
+    "status": "in_progress",
+    "structured": {
+     "overview": "",
+     "title": ""
+    }
+   },
+   "row": {
+    "created_at": {
+     "$dt": "2026-12-14T09:00:00+00:00"
+    },
+    "go_recording_state": "open",
+    "has_content": false,
+    "home_transcription_deadline_at": {
+     "$dt": "2026-12-14T11:00:00+00:00"
+    },
+    "home_transcription_pending_at": {
+     "$dt": "2026-12-14T09:00:00+00:00"
+    },
+    "id": "conv-stale",
+    "record_lane_owner": "batch_live_v1",
+    "status": "in_progress",
+    "structured": {
+     "overview": "",
+     "title": ""
+    }
+   },
+   "show_held": true
+  },
+  {
+   "admission": null,
+   "case": "empty-capture-go-reads-off/show_held=false",
+   "env": {
+    "GO_RECORDING_STATE_READS": "false"
+   },
+   "kind": "list",
+   "out": {
+    "created_at": {
+     "$dt": "2026-12-14T09:00:00+00:00"
+    },
+    "go_recording_state": "transcribing",
+    "has_content": false,
+    "home_transcription_deadline_at": {
+     "$dt": "2026-12-14T11:00:00+00:00"
+    },
+    "home_transcription_pending_at": {
+     "$dt": "2026-12-14T09:00:00+00:00"
+    },
+    "id": "conv-stale",
+    "record_lane_owner": "batch_live_v1",
+    "status": "in_progress",
+    "structured": {
+     "overview": "",
+     "title": ""
+    }
+   },
+   "row": {
+    "created_at": {
+     "$dt": "2026-12-14T09:00:00+00:00"
+    },
+    "go_recording_state": "transcribing",
+    "has_content": false,
+    "home_transcription_deadline_at": {
+     "$dt": "2026-12-14T11:00:00+00:00"
+    },
+    "home_transcription_pending_at": {
+     "$dt": "2026-12-14T09:00:00+00:00"
+    },
+    "id": "conv-stale",
+    "record_lane_owner": "batch_live_v1",
+    "status": "in_progress",
+    "structured": {
+     "overview": "",
+     "title": ""
+    }
+   },
+   "show_held": false
+  },
+  {
+   "admission": null,
+   "case": "empty-capture-go-reads-off/show_held=true",
+   "env": {
+    "GO_RECORDING_STATE_READS": "false"
+   },
+   "kind": "list",
+   "out": {
+    "created_at": {
+     "$dt": "2026-12-14T09:00:00+00:00"
+    },
+    "go_recording_state": "transcribing",
+    "has_content": false,
+    "home_transcription_deadline_at": {
+     "$dt": "2026-12-14T11:00:00+00:00"
+    },
+    "home_transcription_pending_at": {
+     "$dt": "2026-12-14T09:00:00+00:00"
+    },
+    "id": "conv-stale",
+    "record_lane_owner": "batch_live_v1",
+    "status": "in_progress",
+    "structured": {
+     "overview": "",
+     "title": ""
+    }
+   },
+   "row": {
+    "created_at": {
+     "$dt": "2026-12-14T09:00:00+00:00"
+    },
+    "go_recording_state": "transcribing",
+    "has_content": false,
+    "home_transcription_deadline_at": {
+     "$dt": "2026-12-14T11:00:00+00:00"
+    },
+    "home_transcription_pending_at": {
+     "$dt": "2026-12-14T09:00:00+00:00"
+    },
+    "id": "conv-stale",
+    "record_lane_owner": "batch_live_v1",
+    "status": "in_progress",
+    "structured": {
+     "overview": "",
+     "title": ""
+    }
+   },
+   "show_held": true
+  },
+  {
+   "admission": null,
+   "case": "empty-capture-longer-bound/show_held=false",
+   "env": {
+    "HOME_TRANSCRIPTION_DEADLINE_SECONDS": "14400"
+   },
+   "kind": "list",
+   "out": {
+    "created_at": {
+     "$dt": "2026-12-14T09:00:00+00:00"
+    },
+    "has_content": false,
+    "home_transcription_deadline_at": {
+     "$dt": "2026-12-14T11:00:00+00:00"
+    },
+    "home_transcription_pending_at": {
+     "$dt": "2026-12-14T09:00:00+00:00"
+    },
+    "id": "conv-stale",
+    "record_lane_owner": "batch_live_v1",
+    "status": "in_progress",
+    "structured": {
+     "overview": "",
+     "title": ""
+    }
+   },
+   "row": {
+    "created_at": {
+     "$dt": "2026-12-14T09:00:00+00:00"
+    },
+    "has_content": false,
+    "home_transcription_deadline_at": {
+     "$dt": "2026-12-14T11:00:00+00:00"
+    },
+    "home_transcription_pending_at": {
+     "$dt": "2026-12-14T09:00:00+00:00"
+    },
+    "id": "conv-stale",
+    "record_lane_owner": "batch_live_v1",
+    "status": "in_progress",
+    "structured": {
+     "overview": "",
+     "title": ""
+    }
+   },
+   "show_held": false
+  },
+  {
+   "admission": null,
+   "case": "empty-capture-longer-bound/show_held=true",
+   "env": {
+    "HOME_TRANSCRIPTION_DEADLINE_SECONDS": "14400"
+   },
+   "kind": "list",
+   "out": {
+    "created_at": {
+     "$dt": "2026-12-14T09:00:00+00:00"
+    },
+    "has_content": false,
+    "home_transcription_deadline_at": {
+     "$dt": "2026-12-14T11:00:00+00:00"
+    },
+    "home_transcription_pending_at": {
+     "$dt": "2026-12-14T09:00:00+00:00"
+    },
+    "id": "conv-stale",
+    "record_lane_owner": "batch_live_v1",
+    "status": "in_progress",
+    "structured": {
+     "overview": "",
+     "title": ""
+    }
+   },
+   "row": {
+    "created_at": {
+     "$dt": "2026-12-14T09:00:00+00:00"
+    },
+    "has_content": false,
+    "home_transcription_deadline_at": {
+     "$dt": "2026-12-14T11:00:00+00:00"
+    },
+    "home_transcription_pending_at": {
+     "$dt": "2026-12-14T09:00:00+00:00"
+    },
+    "id": "conv-stale",
+    "record_lane_owner": "batch_live_v1",
+    "status": "in_progress",
+    "structured": {
+     "overview": "",
+     "title": ""
+    }
+   },
+   "show_held": true
+  },
+  {
+   "admission": null,
+   "case": "empty-capture-structured-string/show_held=false",
+   "env": {},
+   "kind": "list",
+   "out": {
+    "created_at": {
+     "$dt": "2026-12-14T09:00:00+00:00"
+    },
+    "has_content": false,
+    "home_step": "noise",
+    "home_transcription_deadline_at": {
+     "$dt": "2026-12-14T11:00:00+00:00"
+    },
+    "home_transcription_pending_at": {
+     "$dt": "2026-12-14T09:00:00+00:00"
+    },
+    "id": "conv-stale",
+    "record_lane_owner": "batch_live_v1",
+    "status": "completed",
+    "structured": {
+     "title": "No summary"
+    },
+    "summary_retryable": false
+   },
+   "row": {
+    "created_at": {
+     "$dt": "2026-12-14T09:00:00+00:00"
+    },
+    "has_content": false,
+    "home_transcription_deadline_at": {
+     "$dt": "2026-12-14T11:00:00+00:00"
+    },
+    "home_transcription_pending_at": {
+     "$dt": "2026-12-14T09:00:00+00:00"
+    },
+    "id": "conv-stale",
+    "record_lane_owner": "batch_live_v1",
+    "status": "in_progress",
+    "structured": "x"
+   },
+   "show_held": false
+  },
+  {
+   "admission": null,
+   "case": "empty-capture-structured-string/show_held=true",
+   "env": {},
+   "kind": "list",
+   "out": {
+    "created_at": {
+     "$dt": "2026-12-14T09:00:00+00:00"
+    },
+    "has_content": false,
+    "home_step": "noise",
+    "home_transcription_deadline_at": {
+     "$dt": "2026-12-14T11:00:00+00:00"
+    },
+    "home_transcription_pending_at": {
+     "$dt": "2026-12-14T09:00:00+00:00"
+    },
+    "id": "conv-stale",
+    "record_lane_owner": "batch_live_v1",
+    "status": "completed",
+    "structured": {
+     "title": "No summary"
+    },
+    "summary_retryable": false
+   },
+   "row": {
+    "created_at": {
+     "$dt": "2026-12-14T09:00:00+00:00"
+    },
+    "has_content": false,
+    "home_transcription_deadline_at": {
+     "$dt": "2026-12-14T11:00:00+00:00"
+    },
+    "home_transcription_pending_at": {
+     "$dt": "2026-12-14T09:00:00+00:00"
+    },
+    "id": "conv-stale",
+    "record_lane_owner": "batch_live_v1",
+    "status": "in_progress",
+    "structured": "x"
    },
    "show_held": true
   },
@@ -8858,7 +9400,7 @@
     "finished_at": {
      "$dt": "2026-12-14T11:00:00+00:00"
     },
-    "home_step": "transcribing",
+    "home_step": "noise",
     "home_transcription_deadline_at": {
      "$dt": "2026-12-14T13:00:00+00:00"
     },
@@ -8870,14 +9412,12 @@
     "started_at": {
      "$dt": "2026-12-14T10:40:00+00:00"
     },
-    "status": "processing",
+    "status": "completed",
     "structured": {
      "overview": "",
-     "title": "Transcribing…"
+     "title": ""
     },
-    "summary_retryable": false,
-    "transcript_segments": [],
-    "transcription_admission": "processing"
+    "transcript_segments": []
    },
    "row": {
     "created_at": {
@@ -8918,7 +9458,7 @@
     "finished_at": {
      "$dt": "2026-12-14T11:00:00+00:00"
     },
-    "home_step": "transcribing",
+    "home_step": "noise",
     "home_transcription_deadline_at": {
      "$dt": "2026-12-14T13:00:00+00:00"
     },
@@ -8930,14 +9470,12 @@
     "started_at": {
      "$dt": "2026-12-14T10:40:00+00:00"
     },
-    "status": "processing",
+    "status": "completed",
     "structured": {
      "overview": "",
-     "title": "Transcribing…"
+     "title": ""
     },
-    "summary_retryable": false,
-    "transcript_segments": [],
-    "transcription_admission": "processing"
+    "transcript_segments": []
    },
    "row": {
     "created_at": {
@@ -8978,7 +9516,7 @@
     "finished_at": {
      "$dt": "2026-12-14T11:00:00+00:00"
     },
-    "home_step": "transcribing",
+    "home_step": "ready",
     "home_transcription_deadline_at": {
      "$dt": "2026-12-14T13:00:00+00:00"
     },
@@ -8990,14 +9528,12 @@
     "started_at": {
      "$dt": "2026-12-14T10:40:00+00:00"
     },
-    "status": "processing",
+    "status": "completed",
     "structured": {
      "overview": "",
-     "title": "Standup"
+     "title": ""
     },
-    "summary_retryable": false,
     "transcript_segments": [],
-    "transcription_admission": "processing",
     "user_title": "Standup"
    },
    "row": {
@@ -9040,7 +9576,7 @@
     "finished_at": {
      "$dt": "2026-12-14T11:00:00+00:00"
     },
-    "home_step": "transcribing",
+    "home_step": "ready",
     "home_transcription_deadline_at": {
      "$dt": "2026-12-14T13:00:00+00:00"
     },
@@ -9052,14 +9588,12 @@
     "started_at": {
      "$dt": "2026-12-14T10:40:00+00:00"
     },
-    "status": "processing",
+    "status": "completed",
     "structured": {
      "overview": "",
-     "title": "Standup"
+     "title": ""
     },
-    "summary_retryable": false,
     "transcript_segments": [],
-    "transcription_admission": "processing",
     "user_title": "Standup"
    },
    "row": {
@@ -9102,7 +9636,7 @@
     "finished_at": {
      "$dt": "2026-12-14T11:00:00+00:00"
     },
-    "home_step": "transcribing",
+    "home_step": "noise",
     "home_transcription_deadline_at": null,
     "home_transcription_pending_at": null,
     "id": "conv-batch",
@@ -9116,9 +9650,7 @@
      "overview": "",
      "title": ""
     },
-    "summary_retryable": false,
-    "transcript_segments": [],
-    "transcription_admission": "allowance_held"
+    "transcript_segments": []
    },
    "row": {
     "created_at": {
@@ -9156,7 +9688,7 @@
     "finished_at": {
      "$dt": "2026-12-14T11:00:00+00:00"
     },
-    "home_step": "transcribing",
+    "home_step": "noise",
     "home_transcription_deadline_at": null,
     "home_transcription_pending_at": null,
     "id": "conv-batch",
@@ -9170,9 +9702,7 @@
      "overview": "",
      "title": ""
     },
-    "summary_retryable": false,
-    "transcript_segments": [],
-    "transcription_admission": "allowance_held"
+    "transcript_segments": []
    },
    "row": {
     "created_at": {
@@ -9210,7 +9740,7 @@
     "finished_at": {
      "$dt": "2026-12-14T11:00:00+00:00"
     },
-    "home_step": "transcribing",
+    "home_step": "noise",
     "home_transcription_deadline_at": {
      "$dt": "2026-12-14T13:00:00+00:00"
     },
@@ -9222,15 +9752,14 @@
     "started_at": {
      "$dt": "2026-12-14T10:40:00+00:00"
     },
-    "status": "processing",
+    "status": "completed",
     "structured": {
      "overview": "",
-     "title": "Transcribing…"
+     "title": ""
     },
     "summary_completed_at": {
      "$dt": "2026-12-14T11:59:00+00:00"
     },
-    "summary_retryable": false,
     "transcript_segments": []
    },
    "row": {
@@ -9275,7 +9804,7 @@
     "finished_at": {
      "$dt": "2026-12-14T11:00:00+00:00"
     },
-    "home_step": "transcribing",
+    "home_step": "noise",
     "home_transcription_deadline_at": {
      "$dt": "2026-12-14T13:00:00+00:00"
     },
@@ -9287,15 +9816,14 @@
     "started_at": {
      "$dt": "2026-12-14T10:40:00+00:00"
     },
-    "status": "processing",
+    "status": "completed",
     "structured": {
      "overview": "",
-     "title": "Transcribing…"
+     "title": ""
     },
     "summary_completed_at": {
      "$dt": "2026-12-14T11:59:00+00:00"
     },
-    "summary_retryable": false,
     "transcript_segments": []
    },
    "row": {
@@ -9602,7 +10130,7 @@
     "finished_at": {
      "$dt": "2026-12-14T11:00:00+00:00"
     },
-    "home_step": "transcribing",
+    "home_step": "ready",
     "home_transcription_deadline_at": {
      "$dt": "2026-12-14T13:00:00+00:00"
     },
@@ -9614,12 +10142,11 @@
     "started_at": {
      "$dt": "2026-12-14T10:40:00+00:00"
     },
-    "status": "processing",
+    "status": "completed",
     "structured": {
      "overview": "",
-     "title": "Transcribing…"
+     "title": "東京 the speaker discusses lunch"
     },
-    "summary_retryable": false,
     "transcript_segments": []
    },
    "row": {
@@ -9661,7 +10188,7 @@
     "finished_at": {
      "$dt": "2026-12-14T11:00:00+00:00"
     },
-    "home_step": "transcribing",
+    "home_step": "ready",
     "home_transcription_deadline_at": {
      "$dt": "2026-12-14T13:00:00+00:00"
     },
@@ -9673,12 +10200,11 @@
     "started_at": {
      "$dt": "2026-12-14T10:40:00+00:00"
     },
-    "status": "processing",
+    "status": "completed",
     "structured": {
      "overview": "",
-     "title": "Transcribing…"
+     "title": "東京 the speaker discusses lunch"
     },
-    "summary_retryable": false,
     "transcript_segments": []
    },
    "row": {
@@ -9720,7 +10246,7 @@
     "finished_at": {
      "$dt": "2026-12-14T11:00:00+00:00"
     },
-    "home_step": "transcribing",
+    "home_step": "ready",
     "home_transcription_deadline_at": {
      "$dt": "2026-12-14T13:00:00+00:00"
     },
@@ -9732,12 +10258,11 @@
     "started_at": {
      "$dt": "2026-12-14T10:40:00+00:00"
     },
-    "status": "processing",
+    "status": "completed",
     "structured": {
      "overview": "",
-     "title": "Transcribing…"
+     "title": "éthe speaker discusses lunch"
     },
-    "summary_retryable": false,
     "transcript_segments": []
    },
    "row": {
@@ -9779,7 +10304,7 @@
     "finished_at": {
      "$dt": "2026-12-14T11:00:00+00:00"
     },
-    "home_step": "transcribing",
+    "home_step": "ready",
     "home_transcription_deadline_at": {
      "$dt": "2026-12-14T13:00:00+00:00"
     },
@@ -9791,12 +10316,11 @@
     "started_at": {
      "$dt": "2026-12-14T10:40:00+00:00"
     },
-    "status": "processing",
+    "status": "completed",
     "structured": {
      "overview": "",
-     "title": "Transcribing…"
+     "title": "éthe speaker discusses lunch"
     },
-    "summary_retryable": false,
     "transcript_segments": []
    },
    "row": {
@@ -9838,7 +10362,7 @@
     "finished_at": {
      "$dt": "2026-12-14T11:00:00+00:00"
     },
-    "home_step": "transcribing",
+    "home_step": "ready",
     "home_transcription_deadline_at": {
      "$dt": "2026-12-14T13:00:00+00:00"
     },
@@ -9850,12 +10374,11 @@
     "started_at": {
      "$dt": "2026-12-14T10:40:00+00:00"
     },
-    "status": "processing",
+    "status": "completed",
     "structured": {
      "overview": "",
-     "title": "Transcribing…"
+     "title": "no transcript to summarize東"
     },
-    "summary_retryable": false,
     "transcript_segments": []
    },
    "row": {
@@ -9897,7 +10420,7 @@
     "finished_at": {
      "$dt": "2026-12-14T11:00:00+00:00"
     },
-    "home_step": "transcribing",
+    "home_step": "ready",
     "home_transcription_deadline_at": {
      "$dt": "2026-12-14T13:00:00+00:00"
     },
@@ -9909,12 +10432,11 @@
     "started_at": {
      "$dt": "2026-12-14T10:40:00+00:00"
     },
-    "status": "processing",
+    "status": "completed",
     "structured": {
      "overview": "",
-     "title": "Transcribing…"
+     "title": "no transcript to summarize東"
     },
-    "summary_retryable": false,
     "transcript_segments": []
    },
    "row": {
@@ -10169,12 +10691,11 @@
     "started_at": {
      "$dt": "2026-12-14T10:40:00+00:00"
     },
-    "status": "processing",
+    "status": "completed",
     "structured": {
      "overview": "",
-     "title": "Transcribing…"
+     "title": ""
     },
-    "summary_retryable": false,
     "transcript_segments": []
    },
    "row": {
@@ -10229,12 +10750,11 @@
     "started_at": {
      "$dt": "2026-12-14T10:40:00+00:00"
     },
-    "status": "processing",
+    "status": "completed",
     "structured": {
      "overview": "",
-     "title": "Transcribing…"
+     "title": ""
     },
-    "summary_retryable": false,
     "transcript_segments": []
    },
    "row": {
@@ -10276,7 +10796,7 @@
     "finished_at": {
      "$dt": "2026-12-14T11:00:00+00:00"
     },
-    "home_step": "transcribing",
+    "home_step": "ready",
     "home_transcription_deadline_at": {
      "$dt": "2026-12-14T13:00:00+00:00"
     },
@@ -10288,12 +10808,11 @@
     "started_at": {
      "$dt": "2026-12-14T10:40:00+00:00"
     },
-    "status": "processing",
+    "status": "completed",
     "structured": {
      "overview": "",
-     "title": "Transcribing…"
+     "title": "Transcript unavailable."
     },
-    "summary_retryable": false,
     "transcript_segments": []
    },
    "row": {
@@ -10335,7 +10854,7 @@
     "finished_at": {
      "$dt": "2026-12-14T11:00:00+00:00"
     },
-    "home_step": "transcribing",
+    "home_step": "ready",
     "home_transcription_deadline_at": {
      "$dt": "2026-12-14T13:00:00+00:00"
     },
@@ -10347,12 +10866,11 @@
     "started_at": {
      "$dt": "2026-12-14T10:40:00+00:00"
     },
-    "status": "processing",
+    "status": "completed",
     "structured": {
      "overview": "",
-     "title": "Transcribing…"
+     "title": "Transcript unavailable."
     },
-    "summary_retryable": false,
     "transcript_segments": []
    },
    "row": {
@@ -12004,7 +12522,28 @@
    },
    "kind": "list",
    "out": {
-    "$raises": "TypeError"
+    "created_at": {
+     "$dt": "2026-12-14T11:00:00+00:00"
+    },
+    "finished_at": {
+     "$dt": "2026-12-14T11:00:00+00:00"
+    },
+    "home_transcription_deadline_at": {
+     "$dt": "2026-12-14T13:00:00+00:00"
+    },
+    "home_transcription_pending_at": {
+     "$dt": "2026-12-14T11:00:00+00:00"
+    },
+    "id": "conv-batch",
+    "record_lane_owner": "batch_sync_v1",
+    "started_at": {
+     "$dt": "2026-12-14T10:40:00+00:00"
+    },
+    "status": "completed",
+    "structured": [
+     "x"
+    ],
+    "transcript_segments": []
    },
    "row": {
     "created_at": {
@@ -12040,7 +12579,28 @@
    },
    "kind": "list",
    "out": {
-    "$raises": "TypeError"
+    "created_at": {
+     "$dt": "2026-12-14T11:00:00+00:00"
+    },
+    "finished_at": {
+     "$dt": "2026-12-14T11:00:00+00:00"
+    },
+    "home_transcription_deadline_at": {
+     "$dt": "2026-12-14T13:00:00+00:00"
+    },
+    "home_transcription_pending_at": {
+     "$dt": "2026-12-14T11:00:00+00:00"
+    },
+    "id": "conv-batch",
+    "record_lane_owner": "batch_sync_v1",
+    "started_at": {
+     "$dt": "2026-12-14T10:40:00+00:00"
+    },
+    "status": "completed",
+    "structured": [
+     "x"
+    ],
+    "transcript_segments": []
    },
    "row": {
     "created_at": {
@@ -12360,7 +12920,32 @@
    "env": {},
    "kind": "list",
    "out": {
-    "$raises": "TypeError"
+    "created_at": {
+     "$dt": "2026-12-14T11:00:00+00:00"
+    },
+    "finished_at": {
+     "$dt": "2026-12-14T11:00:00+00:00"
+    },
+    "home_transcription_deadline_at": {
+     "$dt": "2026-12-14T13:00:00+00:00"
+    },
+    "home_transcription_pending_at": {
+     "$dt": "2026-12-14T11:00:00+00:00"
+    },
+    "id": "conv-batch",
+    "record_lane_owner": "batch_sync_v1",
+    "record_upload_failed": true,
+    "started_at": {
+     "$dt": "2026-12-14T10:40:00+00:00"
+    },
+    "status": {
+     "s": 1
+    },
+    "structured": {
+     "overview": "",
+     "title": ""
+    },
+    "transcript_segments": []
    },
    "row": {
     "created_at": {
@@ -12398,7 +12983,32 @@
    "env": {},
    "kind": "list",
    "out": {
-    "$raises": "TypeError"
+    "created_at": {
+     "$dt": "2026-12-14T11:00:00+00:00"
+    },
+    "finished_at": {
+     "$dt": "2026-12-14T11:00:00+00:00"
+    },
+    "home_transcription_deadline_at": {
+     "$dt": "2026-12-14T13:00:00+00:00"
+    },
+    "home_transcription_pending_at": {
+     "$dt": "2026-12-14T11:00:00+00:00"
+    },
+    "id": "conv-batch",
+    "record_lane_owner": "batch_sync_v1",
+    "record_upload_failed": true,
+    "started_at": {
+     "$dt": "2026-12-14T10:40:00+00:00"
+    },
+    "status": {
+     "s": 1
+    },
+    "structured": {
+     "overview": "",
+     "title": ""
+    },
+    "transcript_segments": []
    },
    "row": {
     "created_at": {
@@ -12580,7 +13190,30 @@
    },
    "kind": "list",
    "out": {
-    "$raises": "OverflowError"
+    "created_at": {
+     "$dt": "2026-12-14T11:00:00+00:00"
+    },
+    "finished_at": {
+     "$dt": "2026-12-14T11:00:00+00:00"
+    },
+    "home_step": "noise",
+    "home_transcription_deadline_at": {
+     "$dt": "2026-12-14T13:00:00+00:00"
+    },
+    "home_transcription_pending_at": {
+     "$dt": "2026-12-14T11:00:00+00:00"
+    },
+    "id": "conv-batch",
+    "record_lane_owner": "batch_sync_v1",
+    "started_at": {
+     "$dt": "2026-12-14T10:40:00+00:00"
+    },
+    "status": "completed",
+    "structured": {
+     "overview": "",
+     "title": ""
+    },
+    "transcript_segments": []
    },
    "row": {
     "created_at": {
@@ -12617,7 +13250,30 @@
    },
    "kind": "list",
    "out": {
-    "$raises": "OverflowError"
+    "created_at": {
+     "$dt": "2026-12-14T11:00:00+00:00"
+    },
+    "finished_at": {
+     "$dt": "2026-12-14T11:00:00+00:00"
+    },
+    "home_step": "noise",
+    "home_transcription_deadline_at": {
+     "$dt": "2026-12-14T13:00:00+00:00"
+    },
+    "home_transcription_pending_at": {
+     "$dt": "2026-12-14T11:00:00+00:00"
+    },
+    "id": "conv-batch",
+    "record_lane_owner": "batch_sync_v1",
+    "started_at": {
+     "$dt": "2026-12-14T10:40:00+00:00"
+    },
+    "status": "completed",
+    "structured": {
+     "overview": "",
+     "title": ""
+    },
+    "transcript_segments": []
    },
    "row": {
     "created_at": {
@@ -12654,7 +13310,31 @@
    },
    "kind": "list",
    "out": {
-    "$raises": "OverflowError"
+    "created_at": {
+     "$dt": "2026-12-14T11:00:00+00:00"
+    },
+    "finished_at": {
+     "$dt": "2026-12-14T11:00:00+00:00"
+    },
+    "home_step": "failed",
+    "home_transcription_deadline_at": {
+     "$dt": "2026-12-14T13:00:00+00:00"
+    },
+    "home_transcription_pending_at": {
+     "$dt": "2026-12-14T11:00:00+00:00"
+    },
+    "id": "conv-batch",
+    "record_lane_owner": "batch_sync_v1",
+    "record_upload_failed": true,
+    "started_at": {
+     "$dt": "2026-12-14T10:40:00+00:00"
+    },
+    "status": "completed",
+    "structured": {
+     "overview": "",
+     "title": ""
+    },
+    "transcript_segments": []
    },
    "row": {
     "created_at": {
@@ -12692,7 +13372,31 @@
    },
    "kind": "list",
    "out": {
-    "$raises": "OverflowError"
+    "created_at": {
+     "$dt": "2026-12-14T11:00:00+00:00"
+    },
+    "finished_at": {
+     "$dt": "2026-12-14T11:00:00+00:00"
+    },
+    "home_step": "failed",
+    "home_transcription_deadline_at": {
+     "$dt": "2026-12-14T13:00:00+00:00"
+    },
+    "home_transcription_pending_at": {
+     "$dt": "2026-12-14T11:00:00+00:00"
+    },
+    "id": "conv-batch",
+    "record_lane_owner": "batch_sync_v1",
+    "record_upload_failed": true,
+    "started_at": {
+     "$dt": "2026-12-14T10:40:00+00:00"
+    },
+    "status": "completed",
+    "structured": {
+     "overview": "",
+     "title": ""
+    },
+    "transcript_segments": []
    },
    "row": {
     "created_at": {
@@ -12730,7 +13434,28 @@
    },
    "kind": "list",
    "out": {
-    "$raises": "OverflowError"
+    "created_at": {
+     "$dt": "2026-12-14T11:00:00+00:00"
+    },
+    "finished_at": {
+     "$dt": "2026-12-14T11:00:00+00:00"
+    },
+    "home_step": "noise",
+    "home_transcription_deadline_at": {
+     "$dt": "2026-12-14T13:00:00+00:00"
+    },
+    "home_transcription_pending_at": null,
+    "id": "conv-batch",
+    "record_lane_owner": "batch_sync_v1",
+    "started_at": {
+     "$dt": "2026-12-14T10:40:00+00:00"
+    },
+    "status": "completed",
+    "structured": {
+     "overview": "",
+     "title": ""
+    },
+    "transcript_segments": []
    },
    "row": {
     "created_at": {
@@ -12765,7 +13490,28 @@
    },
    "kind": "list",
    "out": {
-    "$raises": "OverflowError"
+    "created_at": {
+     "$dt": "2026-12-14T11:00:00+00:00"
+    },
+    "finished_at": {
+     "$dt": "2026-12-14T11:00:00+00:00"
+    },
+    "home_step": "noise",
+    "home_transcription_deadline_at": {
+     "$dt": "2026-12-14T13:00:00+00:00"
+    },
+    "home_transcription_pending_at": null,
+    "id": "conv-batch",
+    "record_lane_owner": "batch_sync_v1",
+    "started_at": {
+     "$dt": "2026-12-14T10:40:00+00:00"
+    },
+    "status": "completed",
+    "structured": {
+     "overview": "",
+     "title": ""
+    },
+    "transcript_segments": []
    },
    "row": {
     "created_at": {
@@ -12798,7 +13544,30 @@
    "env": {},
    "kind": "list",
    "out": {
-    "$raises": "OverflowError"
+    "created_at": {
+     "$dt": "2026-12-14T11:00:00+00:00"
+    },
+    "finished_at": {
+     "$dt": "2026-12-14T11:00:00+00:00"
+    },
+    "home_step": "noise",
+    "home_transcription_deadline_at": {
+     "$dt": "2026-12-14T13:00:00+00:00"
+    },
+    "home_transcription_pending_at": {
+     "$dt": "9999-12-31T12:00:00+00:00"
+    },
+    "id": "conv-batch",
+    "record_lane_owner": "batch_sync_v1",
+    "started_at": {
+     "$dt": "2026-12-14T10:40:00+00:00"
+    },
+    "status": "completed",
+    "structured": {
+     "overview": "",
+     "title": ""
+    },
+    "transcript_segments": []
    },
    "row": {
     "created_at": {
@@ -12833,7 +13602,30 @@
    "env": {},
    "kind": "list",
    "out": {
-    "$raises": "OverflowError"
+    "created_at": {
+     "$dt": "2026-12-14T11:00:00+00:00"
+    },
+    "finished_at": {
+     "$dt": "2026-12-14T11:00:00+00:00"
+    },
+    "home_step": "noise",
+    "home_transcription_deadline_at": {
+     "$dt": "2026-12-14T13:00:00+00:00"
+    },
+    "home_transcription_pending_at": {
+     "$dt": "9999-12-31T12:00:00+00:00"
+    },
+    "id": "conv-batch",
+    "record_lane_owner": "batch_sync_v1",
+    "started_at": {
+     "$dt": "2026-12-14T10:40:00+00:00"
+    },
+    "status": "completed",
+    "structured": {
+     "overview": "",
+     "title": ""
+    },
+    "transcript_segments": []
    },
    "row": {
     "created_at": {
@@ -12920,7 +13712,28 @@
    "env": {},
    "kind": "detail",
    "out": {
-    "$raises": "TypeError"
+    "created_at": {
+     "$dt": "2026-12-14T11:00:00+00:00"
+    },
+    "finished_at": {
+     "$dt": "2026-12-14T11:00:00+00:00"
+    },
+    "home_transcription_deadline_at": {
+     "$dt": "2026-12-14T13:00:00+00:00"
+    },
+    "home_transcription_pending_at": {
+     "$dt": "2026-12-14T11:00:00+00:00"
+    },
+    "id": "conv-batch",
+    "record_lane_owner": "batch_sync_v1",
+    "started_at": {
+     "$dt": "2026-12-14T10:40:00+00:00"
+    },
+    "status": "completed",
+    "structured": [
+     "x"
+    ],
+    "transcript_segments": []
    },
    "row": {
     "created_at": {
@@ -12954,7 +13767,32 @@
    "env": {},
    "kind": "detail",
    "out": {
-    "$raises": "TypeError"
+    "created_at": {
+     "$dt": "2026-12-14T11:00:00+00:00"
+    },
+    "finished_at": {
+     "$dt": "2026-12-14T11:00:00+00:00"
+    },
+    "home_transcription_deadline_at": {
+     "$dt": "2026-12-14T13:00:00+00:00"
+    },
+    "home_transcription_pending_at": {
+     "$dt": "2026-12-14T11:00:00+00:00"
+    },
+    "id": "conv-batch",
+    "record_lane_owner": "batch_sync_v1",
+    "record_upload_failed": true,
+    "started_at": {
+     "$dt": "2026-12-14T10:40:00+00:00"
+    },
+    "status": {
+     "s": 1
+    },
+    "structured": {
+     "overview": "",
+     "title": ""
+    },
+    "transcript_segments": []
    },
    "row": {
     "created_at": {
@@ -12994,7 +13832,29 @@
    },
    "kind": "detail",
    "out": {
-    "$raises": "OverflowError"
+    "created_at": {
+     "$dt": "2026-12-14T11:00:00+00:00"
+    },
+    "finished_at": {
+     "$dt": "2026-12-14T11:00:00+00:00"
+    },
+    "home_transcription_deadline_at": {
+     "$dt": "2026-12-14T13:00:00+00:00"
+    },
+    "home_transcription_pending_at": {
+     "$dt": "2026-12-14T11:00:00+00:00"
+    },
+    "id": "conv-batch",
+    "record_lane_owner": "batch_sync_v1",
+    "started_at": {
+     "$dt": "2026-12-14T10:40:00+00:00"
+    },
+    "status": "completed",
+    "structured": {
+     "overview": "",
+     "title": ""
+    },
+    "transcript_segments": []
    },
    "row": {
     "created_at": {
@@ -13029,7 +13889,29 @@
    "env": {},
    "kind": "detail",
    "out": {
-    "$raises": "OverflowError"
+    "created_at": {
+     "$dt": "2026-12-14T11:00:00+00:00"
+    },
+    "finished_at": {
+     "$dt": "2026-12-14T11:00:00+00:00"
+    },
+    "home_transcription_deadline_at": {
+     "$dt": "2026-12-14T13:00:00+00:00"
+    },
+    "home_transcription_pending_at": {
+     "$dt": "9999-12-31T12:00:00+00:00"
+    },
+    "id": "conv-batch",
+    "record_lane_owner": "batch_sync_v1",
+    "started_at": {
+     "$dt": "2026-12-14T10:40:00+00:00"
+    },
+    "status": "completed",
+    "structured": {
+     "overview": "",
+     "title": ""
+    },
+    "transcript_segments": []
    },
    "row": {
     "created_at": {
@@ -13066,7 +13948,30 @@
    },
    "kind": "detail",
    "out": {
-    "$raises": "OverflowError"
+    "created_at": {
+     "$dt": "2026-12-14T11:00:00+00:00"
+    },
+    "finished_at": {
+     "$dt": "2026-12-14T11:00:00+00:00"
+    },
+    "home_transcription_deadline_at": {
+     "$dt": "2026-12-14T13:00:00+00:00"
+    },
+    "home_transcription_pending_at": {
+     "$dt": "2026-12-14T11:00:00+00:00"
+    },
+    "id": "conv-batch",
+    "record_lane_owner": "batch_sync_v1",
+    "record_upload_failed": true,
+    "started_at": {
+     "$dt": "2026-12-14T10:40:00+00:00"
+    },
+    "status": "completed",
+    "structured": {
+     "overview": "",
+     "title": ""
+    },
+    "transcript_segments": []
    },
    "row": {
     "created_at": {
@@ -13448,12 +14353,11 @@
     "started_at": {
      "$dt": "2026-12-14T10:40:00+00:00"
     },
-    "status": "processing",
+    "status": "completed",
     "structured": {
      "overview": "",
-     "title": "Transcribing…"
+     "title": ""
     },
-    "summary_retryable": false,
     "transcript_segments": []
    },
    "row": {
@@ -13509,11 +14413,9 @@
     "status": "completed",
     "structured": {
      "overview": "",
-     "title": "Couldn't transcribe"
+     "title": ""
     },
-    "summary_retryable": false,
-    "transcript_segments": [],
-    "transcription_wait": "overdue"
+    "transcript_segments": []
    },
    "row": {
     "created_at": {
@@ -13569,10 +14471,9 @@
     "status": "completed",
     "structured": {
      "overview": "",
-     "title": "Couldn't transcribe"
+     "title": ""
     },
-    "transcript_segments": [],
-    "transcription_wait": "failed"
+    "transcript_segments": []
    },
    "row": {
     "created_at": {
@@ -13625,14 +14526,12 @@
     "started_at": {
      "$dt": "2026-12-14T10:40:00+00:00"
     },
-    "status": "processing",
+    "status": "completed",
     "structured": {
      "overview": "",
-     "title": "Transcribing…"
+     "title": ""
     },
-    "summary_retryable": false,
-    "transcript_segments": [],
-    "transcription_admission": "processing"
+    "transcript_segments": []
    },
    "row": {
     "created_at": {
@@ -13686,9 +14585,7 @@
      "overview": "",
      "title": ""
     },
-    "summary_retryable": false,
-    "transcript_segments": [],
-    "transcription_admission": "allowance_held"
+    "transcript_segments": []
    },
    "row": {
     "created_at": {
@@ -13809,6 +14706,55 @@
     "created_at": {
      "$dt": "2026-12-14T09:00:00+00:00"
     },
+    "has_content": false,
+    "home_transcription_deadline_at": {
+     "$dt": "2026-12-14T11:00:00+00:00"
+    },
+    "home_transcription_pending_at": {
+     "$dt": "2026-12-14T09:00:00+00:00"
+    },
+    "id": "conv-stale",
+    "record_lane_owner": "batch_live_v1",
+    "status": "in_progress",
+    "structured": {
+     "overview": "",
+     "title": ""
+    }
+   },
+   "show_held": false
+  },
+  {
+   "admission": null,
+   "case": "detail-empty-capture-go-transcribing",
+   "env": {},
+   "kind": "detail",
+   "out": {
+    "allowance_held": false,
+    "created_at": {
+     "$dt": "2026-12-14T09:00:00+00:00"
+    },
+    "go_recording_state": "transcribing",
+    "has_content": false,
+    "home_step": "transcribing",
+    "home_transcription_deadline_at": {
+     "$dt": "2026-12-14T11:00:00+00:00"
+    },
+    "home_transcription_pending_at": {
+     "$dt": "2026-12-14T09:00:00+00:00"
+    },
+    "id": "conv-stale",
+    "record_lane_owner": "batch_live_v1",
+    "status": "in_progress",
+    "structured": {
+     "overview": "",
+     "title": ""
+    }
+   },
+   "row": {
+    "created_at": {
+     "$dt": "2026-12-14T09:00:00+00:00"
+    },
+    "go_recording_state": "transcribing",
     "has_content": false,
     "home_transcription_deadline_at": {
      "$dt": "2026-12-14T11:00:00+00:00"

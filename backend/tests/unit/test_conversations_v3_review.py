@@ -17,7 +17,6 @@ from database import conversations_v3_backfill_runs as runs
 from routers import conversations as conversation_routes
 from routers import conversations_v3_tasks as task_routes
 from utils.conversations.v3 import service, triggers
-from utils.conversations import process_conversation as process_pipeline
 from utils.conversations import media_disclosure
 from utils.conversations import merge_conversations as merger
 from utils import entity_pages
@@ -172,7 +171,7 @@ async def test_detail_open_recovers_terminal_flex_outline_with_summary_gating_of
     )
     monkeypatch.setattr(conversation_routes, 'require_generated_compute', Mock())
     monkeypatch.setattr(conversation_routes, 'live_recap_enabled', lambda uid: False)
-    monkeypatch.setattr(conversation_routes.transcribing_hold, 'read_admissions', lambda *a: {})
+    monkeypatch.setattr(conversation_routes.home_step, 'project', lambda *a: {})
     monkeypatch.setattr(conversations_db, 'get_mcp_conversations_by_id', lambda *a, **kw: [deepcopy(fallback)])
     claimed = {
         **recording,

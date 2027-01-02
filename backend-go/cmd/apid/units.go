@@ -207,7 +207,7 @@ func (b *batch) conversations() (apix.Unit, error) {
 	}
 	list := b.listConfig()
 	list.Redis = homemode.RedisExists(b.redis)
-	views := conversationviews.New(b.docs, crypt.New(b.secret)).WithBatchStage(strings.ToLower(strings.TrimSpace(os.Getenv("OMI_ENV_STAGE"))), slog.Default()).WithList(list, clock.System{}, b.conversationReads)
+	views := conversationviews.New(b.docs, crypt.New(b.secret)).WithBatchStage(strings.ToLower(strings.TrimSpace(os.Getenv("OMI_ENV_STAGE")))).WithList(list, clock.System{}, b.conversationReads)
 	views.ObserveDamage = b.observeDamage
 	return conversations.Unit(views, clock.System{}), nil
 }

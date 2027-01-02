@@ -376,23 +376,18 @@ def test_staging_age_scan_fails_sample_instead_of_publishing_false_zero():
         )
 
 
-@pytest.mark.parametrize('queue_hold', ['true', 'false'])
 @pytest.mark.parametrize('clock', [None, 'created_at', 'home_transcription_pending_at'])
-def test_existing_record_conversation_failure_presentation_at_terminal_day(monkeypatch, queue_hold, clock):
+def test_existing_record_conversation_settles_as_noise_at_terminal_day(monkeypatch, clock):
+    """A legacy row with no words and no Go checkpoint never waits on a clock."""
     from utils.conversations import home_step
 
     monkeypatch.setattr(home_step, 'home_step_projection_enabled', lambda: True)
-    monkeypatch.setenv('HOME_TRANSCRIPTION_QUEUE_HOLD_ENABLED', queue_hold)
     arrived = datetime.now(timezone.utc) - timedelta(days=29)
-    server_clock = {clock: arrived} if clock else {}
-    assert home_step.classify(
-        {
-            'status': 'completed',
-            'record_lane_owner': 'batch_sync_v1',
-            'finished_at': datetime.now(timezone.utc) - timedelta(days=29),
-            **server_clock,
-        }
-    ) == ('transcribing' if queue_hold == 'true' and clock is None else 'failed')
+    row = {'status': 'completed', 'record_lane_owner': 'batch_sync_v1', 'finished_at': arrived}
+    if clock:
+        row[clock] = arrived
+    assert home_step.classify(row) == 'noise'
+    assert home_step.classify({**row, 'go_recording_state': 'failed'}) == 'failed'
 
 
 def test_digest_requires_exact_approval_before_any_writer_and_binds_whole_snapshot(setup, monkeypatch):

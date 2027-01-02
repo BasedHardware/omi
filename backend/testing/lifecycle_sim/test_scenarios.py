@@ -33,7 +33,7 @@ from tests.integration.test_batch_projection_held_dead_letter_firestore import (
 from tests.support.lifecycle_state_table import durable_titling_rearm
 from testing.listen_pusher_stack.run import Stack, _wait_for_port
 from utils.batch_pipeline import live
-from utils.batch_pipeline import record_producer_proof, record_seal_sweeper
+from utils.batch_pipeline import record_producer_proof
 from utils.conversations.phase import ConversationPhase
 from utils.conversations import process_conversation as processing
 from utils.enrichment import outbox
@@ -164,80 +164,6 @@ async def test_sealed_record_pending_admitted_within_budget(lifecycle_sim, monke
 
 
 @pytest.mark.asyncio
-@pytest.mark.xfail(
-    strict=True, raises=LifecycleInvariantError, reason='waits on freshtitles no-batch-job-after-seal fix, no PR yet'
-)
-async def test_sealed_no_job_registered_recovered(lifecycle_sim):
-    sim = lifecycle_sim
-    sim.seed()
-    assert sim.seal() is None
-    sim.fault = BoundaryFault('register', sim.uid, sim.cid)
-    with pytest.raises(InjectedLifecycleFault):
-        sim.register()
-    assert sim.fault.fired and not sim.job()
-    sim.fault = None
-    for _ in range(3):
-        sim.sweep()
-        sim.recover_nojob()
-        await sim.tick()
-    invariant(sim.job(), 'sealed capture has no registration after sweeper and no-job recovery')
-    invariant(
-        sim.phase in {ConversationPhase.TRANSCRIBED, ConversationPhase.COMPLETE, ConversationPhase.SETTLED},
-        'recovered no-job capture missed transcription budget',
-    )
-
-
-@pytest.mark.asyncio
-@pytest.mark.xfail(
-    strict=True, raises=LifecycleInvariantError, reason='waits on freshtitles failed-upload retry fix, no PR yet'
-)
-async def test_upload_failed_gets_retried(lifecycle_sim):
-    sim = lifecycle_sim
-    sim.seed()
-    assert sim.register()
-    assert record_audio.mark_record_upload_failed(sim.uid, sim.cid, firestore_client=sim.stack.firestore)
-    assert sim.row()['record_upload_failed']
-    assert record_audio.set_record_upload_pending(sim.uid, sim.cid, 'retry', True, firestore_client=sim.stack.firestore)
-    sim.reupload()
-    # Only the new producer's token is cleared; no fixture edits the sticky bit.
-    assert record_audio.set_record_upload_pending(
-        sim.uid, sim.cid, 'retry', False, firestore_client=sim.stack.firestore
-    )
-    sim.seal()
-    sim.age()
-    for _ in range(3):
-        sim.sweep()
-        await sim.tick()
-        sim.age(61)
-    invariant(
-        sim.phase in {ConversationPhase.TRANSCRIBED, ConversationPhase.COMPLETE, ConversationPhase.SETTLED},
-        'successful re-upload remains failed and outside custody',
-    )
-
-
-@pytest.mark.asyncio
-async def test_open_sessions_dead_producer_sealed_within_budget(lifecycle_sim, monkeypatch):
-    sim = lifecycle_sim
-    sim.seed()
-    await sim.start_pusher_with_live_token()
-    assert sim.register()
-    sim.age()
-    assert sim.seal() == 'producer_pending'
-    sim.kill_pusher()
-    assert sim.row()['record_upload_sessions'], 'process death unexpectedly removed its durable tokens'
-    # Cross the integer process-start safety margin with fake proof time. No
-    # token timestamps or custody fields are edited and no sleep is needed.
-    sim.proof_time = time.time() + 3
-    monkeypatch.setattr(record_producer_proof, 'time', SimpleNamespace(time=lambda: sim.proof_time))
-    for _ in range(3):
-        sim.sweep()
-        await sim.tick()
-        sim.age(61)
-    assert sim.row().get('record_audio_closed'), 'dead-producer capture missed seal budget'
-    assert sim.phase in {ConversationPhase.TRANSCRIBED, ConversationPhase.COMPLETE, ConversationPhase.SETTLED}
-
-
-@pytest.mark.asyncio
 async def test_refusal_clock_survives_pod_death_and_reconnect(lifecycle_sim, monkeypatch):
     sim = lifecycle_sim
     sim.seed()
@@ -263,10 +189,6 @@ async def test_refusal_clock_survives_pod_death_and_reconnect(lifecycle_sim, mon
         )
     assert response.status_code == 200 and response.json() == {'refusal': 'producer_pending'}
     assert sim.row()['record_seal_refused_at'] == first
-    monkeypatch.setattr(record_seal_sweeper, 'time', SimpleNamespace(time=lambda: first + 61))
-    report = sim.sweep(live_producer=True)
-    assert report['omi_record_seal_refused_count'] == 1
-    assert report['omi_record_seal_refused_age_seconds'] >= 60
     assert all(sim.row()['record_upload_sessions'].get(token) == value for token, value in tokens.items())
     # Only exact-token successful drains release custody; the clock grants no authority.
     for token in sim.row()['record_upload_sessions']:

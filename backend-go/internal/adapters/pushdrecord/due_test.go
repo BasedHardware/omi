@@ -107,6 +107,46 @@ func TestDueBatchRegistrationAndLateFrame(t *testing.T) {
 	}
 }
 
+// The lifecycle contract (backend/tests/support/lifecycle_state_table.py) names RecoverDue as
+// the automatic exit for these tokens.
+func TestDueTokenExits(t *testing.T) {
+	lapsed := row{"pod": "gone", "process_started_at": int64(1), "last_signal_at": int64(100), "lease_expires_at": int64(200)}
+	abandoned := row{"pod": "gone", "process_started_at": int64(1), "abandoned_at": int64(100)}
+	orphan := row{"pod": "gone", "process_started_at": int64(1)}
+	for name, c := range map[string]struct {
+		token  row
+		pods   []string
+		failed bool
+		want   string
+	}{
+		"lease lapsed":             {lapsed, nil, false, "sealed"},
+		"abandoned":                {abandoned, nil, false, "sealed"},
+		"orphan":                   {orphan, nil, false, "sealed"},
+		"lapsed with pod alive":    {lapsed, []string{"gone"}, false, "live"},
+		"abandoned with pod alive": {abandoned, []string{"gone"}, false, "live"},
+		"upload failed stays held": {orphan, nil, true, "held"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			b, s := recordBench(t)
+			write(t, b, "users/owner", row{"private_cloud_sync_enabled": true})
+			file := row{"id": "audio", "uid": "owner", "conversation_id": "capture", "chunk_spans": []any{row{"start": int64(10), "end": int64(100)}}}
+			write(t, b, conversation, row{"status": "in_progress", "record_seal_engine": "go", "record_lane_owner": "batch_live_v1", "private_cloud_sync_enabled": true, "started_at": time.Unix(10, 0), "finished_at": time.Unix(100, 0), "audio_files": []any{file}, sessionsField: row{"token": c.token}, "record_upload_failed": c.failed})
+			p := PodProof{s.Clock.Now(), map[string]bool{"worker": true}}
+			for _, pod := range c.pods {
+				p.Present[pod] = true
+			}
+			got, e := s.RecoverDue(t.Context(), "owner", "capture", 1, p, false)
+			if e != nil || got != c.want {
+				t.Fatalf("outcome %s want %s err %v", got, c.want, e)
+			}
+			after := read(t, b, conversation)
+			if sealed := after[closedField] == true && !truthy(after[sessionsField]); sealed != (c.want == "sealed") {
+				t.Fatalf("custody after %s: %v", got, after)
+			}
+		})
+	}
+}
+
 func TestDueStreamSessionAndDeletionSpan(t *testing.T) {
 	b, s := recordBench(t)
 	write(t, b, "users/owner", row{"private_cloud_sync_enabled": true})

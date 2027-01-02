@@ -8,6 +8,7 @@ table; a removed gap that still fails, or an improved row left xfailed, fails CI
 
 import ast
 import json
+import re
 from dataclasses import replace
 from functools import lru_cache
 from pathlib import Path
@@ -144,9 +145,16 @@ def scope_definitions(nodes):
             yield from scope_definitions(ast.iter_child_nodes(node))
 
 
+def go_source(path):
+    return (BACKEND.parent / path).read_text()
+
+
 @lru_cache(maxsize=None)
 def function_source(cite):
     module, _, function = cite.partition(':')
+    if module.endswith('.go'):
+        found = re.search(rf'^func (?:\([^)]*\) )?{re.escape(function)}\(.*?^}}', go_source(module), re.M | re.S)
+        return found.group() if found else ''
     source, node = module_source(module)
     if not function:
         return source
@@ -331,7 +339,8 @@ def assert_clause(row, clause):
         else:
             assert row.exit.kind in {'sweeper', 'decay', 'lease'}, row.exit.cite
             module, separator, function = row.exit.cite.partition(':')
-            assert separator and function and function_node(module_source(module)[0], function), row.exit.cite
+            assert separator and function, row.exit.cite
+            assert module.endswith('.go') or function_node(module_source(module)[0], function), row.exit.cite
             assert function_source(row.exit.cite), row.exit.cite
     elif clause == 'entry_deadline':
         if not row.terminal:
@@ -393,14 +402,10 @@ KNOWN_GAPS = {
     'automatic requeue is phase 4; ANX lcphase1-first-refusal-clock',
     ('record_audio:seal_refused', 'entry_deadline'): 'First-refusal clock is an age anchor, not a custody deadline; '
     'phase 4 owns requeue; ANX lcphase1-first-refusal-clock',
-    ('record_audio:seal_refused', 'dwell_metric'): 'Phase 1 emits bounded job-page age/count in the sweeper summary; '
-    'authoritative fleet Gauge including no-job rows remains outside scope; ANX lcphase1-first-refusal-clock',
-    ('record_audio:seal_refused', 'dwell_alert'): 'Phase 1 declares the agent alert identity; committed monitoring '
-    'rule is outside named file scope; ANX lcphase1-first-refusal-clock',
-    ('visibility:transcribing_hold', 'dwell_metric'): 'No dedicated transcription presentation dwell gauge; '
-    'homegate phase 1; ANX lcinv-lifecycle-invariants',
-    ('visibility:transcribing_hold', 'dwell_alert'): 'No dedicated transcription presentation stock alert; '
-    'homegate phase 1; ANX lcinv-lifecycle-invariants',
+    ('record_audio:seal_refused', 'dwell_metric'): 'No fleet gauge: the retired sweeper sampled one bounded job page; '
+    'ANX lcphase1-first-refusal-clock',
+    ('record_audio:seal_refused', 'dwell_alert'): 'No committed rule was ever deployed for this clock; '
+    'ANX lcphase1-first-refusal-clock',
     ('batch:committed', 'dwell_metric'): 'batch:committed: missing authoritative dwell/stock gauge; phase contract '
     'follow-up; no fix PR yet; ANX lcinv-lifecycle-invariants',
     ('batch:partial_retired', 'dwell_alert'): 'batch:partial_retired: missing committed dwell/stock alert; phase '
@@ -607,7 +612,7 @@ def test_required_legacy_machines_are_present():
         },
         'summary_debt': {'pending', 'completed'},
         'fair_use': {'warning', 'throttle', 'restrict'},
-        'visibility': {'bridge_pending', 'settling_hold', 'transcribing_hold'},
+        'visibility': {'bridge_pending', 'settling_hold'},
     }
     for machine, states in required.items():
         assert states <= {row.state for row in STATES if row.machine == machine}
@@ -624,8 +629,6 @@ def test_resolved_plan_gaps_do_not_regress():
         ('finalization:dead_letter', 'dwell_alert'),
         ('batch:leased', 'entry_deadline'),
         ('visibility:bridge_pending', 'entry_deadline'),
-        ('visibility:transcribing_hold', 'entry_deadline'),
-        ('visibility:transcribing_hold', 'automatic_exit'),
     ):
         assert (key, clause) not in KNOWN_GAPS
         assert_clause(rows[key], clause)
@@ -883,11 +886,22 @@ def test_terminal_success_alert_exemption_cannot_hide_debt():
         assert_clause(replace(row, alert_required=False), 'dwell_alert')
 
 
-def test_automatic_upload_failure_repair_is_a_green_source_control():
-    row = next(row for row in STATES if row.key == 'record_audio:record_upload_failed')
-    assert_clause(row, 'automatic_exit')
-    repair = function_source('utils/batch_pipeline/record_seal_cluster_repair.py:repair_one')
-    assert 'repair_upload_failed=True' in repair
+def test_go_recording_due_is_scheduled_and_clears_custody():
+    """The Go exit must be reached from a timer and must write the field it claims to release."""
+    runtime = 'backend-go/cmd/workerd/recording_runtime.go:startSessionLoops'
+    assert re.search(r's\.tick\(ctx, logger, "recording_due", [^)]*s\.recordingDue\)', function_source(runtime))
+    due = 'backend-go/cmd/workerd/recording_due.go'
+    assert 's.processDue(' in function_source(f'{due}:recordingDue')
+    assert 's.sealer.RecoverDue(' in function_source(f'{due}:processDue')
+    store = 'backend-go/internal/adapters/pushdrecord/due.go'
+    for caller, callee in (
+        ('RecoverDue', 's.recoverRecording('),
+        ('recoverRecording', 's.sealDue('),
+        ('sealDue', 's.duePatch('),
+        ('duePatch', 'updateSessions(f, patch, row{})'),
+    ):
+        assert callee in function_source(f'{store}:{caller}'), caller
+    assert function_source(f'{store}:Missing') == ''
 
 
 def test_capacity_abandonment_declares_conditional_exit_and_honest_repair_gaps():

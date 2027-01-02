@@ -31,13 +31,13 @@ from database import no_speech_terminal as terminal_db
 from database.batch_pipeline_privacy import BatchPrivacyBlocked
 from utils import encryption
 from utils.batch_pipeline.live import record_identity
-from utils.batch_pipeline.record_orphan_repair import (
+from utils.batch_pipeline.record_registration import (
     candidate_refusal,
     privacy_read,
     row_state,
 )
-from utils.batch_pipeline.record_seal_nojob import conversation_path
-from utils.batch_pipeline.record_seal_repair import plan_digest
+from utils.batch_pipeline.record_registration import conversation_path
+from utils.batch_pipeline.record_registration import plan_digest
 from utils.batch_pipeline.source_audio import read_reference
 from utils.batch_pipeline.no_speech_coverage import CoverageIncomplete, capture_bounds, covered_pcm, source_start
 from utils.conversations import lifecycle

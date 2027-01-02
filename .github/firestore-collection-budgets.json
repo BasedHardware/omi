@@ -1011,18 +1011,6 @@
       "reviewed": "2026-12-02"
     },
     {
-      "site": "backend/utils/batch_pipeline/record_seal_sweeper.py",
-      "expression": "f'{namespace}_control'",
-      "collection_pattern": "batch_pipeline_*_control",
-      "owner": "record seal sweeper discovery cursor (SCA-7909)",
-      "unit": "hourly sweeper run",
-      "reads_per_unit_budget": 1,
-      "reads_per_day_budget": 24,
-      "basis": "planning-bound",
-      "source": "backend/utils/batch_pipeline/record_seal_sweeper.py load_cursor: one get of the control/record_seal_sweeper_cursor document per run; the CronJob runs hourly with concurrencyPolicy Forbid (charts/batch-pipeline-worker/templates/record-seal-sweeper.yaml). One write per apply run.",
-      "reviewed": "2026-12-10"
-    },
-    {
       "site": "backend/utils/batch_pipeline/claimable_ready.py",
       "expression": "f'{namespace}_jobs'",
       "collection_pattern": "batch_pipeline_*_jobs",
@@ -1217,10 +1205,6 @@
     {
       "collection": "operational_hold_release_plan_shards",
       "reason": "Immutable fragments of a reviewed account-erasure approval. The erasure worker reads one exact hash-prefix document for each matching object lookup. This collection carries no queue, lease, retry, or progress state and is never polled."
-    },
-    {
-      "collection": "record_seal_repair_backlog_cursor_v1",
-      "reason": "Document ID in the existing batch_pipeline_prod_maintenance collection, not a new collection. The computed-name scanner over-approximates .collection(collection_name) sites. Shards append count/index to encrypted document frontiers; no account state or plaintext identifiers are stored. One point read per lane per run and checkpoint writes per attempted metadata page."
     },
     {
       "collection": "parakeet_batch",

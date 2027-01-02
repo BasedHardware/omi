@@ -255,44 +255,12 @@ recordProducerProof:
   coverage: "pusher,pushd"
 # Seal repair runs in prod (lead2 2026-11-04 3b814c; omi-b3 c089a2). Committed here so a CI worker roll
 # keeps it on: the chart default (suspend: true, empty serverFlags) re-suspended repair on every roll.
-# serverFlags is the complete serving-role policy env (empty or invalid refuses IO). UID allowlists stay out of
-# git on purpose: batch is 100% and the final-pass allowlist only scopes one account's repair-time policy.
-# Rollback: recordSealRepair.suspend: true.
 recordSealRepair:
-  playbackIndexReadDerive: "shadow"
-  # The separate projection rollout owns the queue consumer.
-  projectionStandalone: true
-  suspend: false
-  mode: apply
-  rowSeconds: 270
-  # Match live: eight row processes per pod. More processes in one 4-CPU pod regressed.
-  workers: 8
-  # SCA-3664: one pod. Five shards with hostname anti-affinity held 5 n2-standard-4 api-pool nodes
-  # ($22.4/d vs $4.5/d). Rollback: shards: 5 (restores the per-hostname spread).
-  shards: 1
-  # CPU-only pool can autoscale from zero; no GPU contention.
   nodePool: api-pool
   tolerations: []
-  cpuRequest: "3"
-  serverFlags:
-    K_SERVICE: backend
-    BATCH_PIPELINE_ENABLED: 'true'
-    BATCH_PIPELINE_LIVE_ADMISSION_ENABLED: 'false'
-    BATCH_PIPELINE_PERCENT: '100'
-    BATCH_LIVE_STT_RETIRE_PERCENT: '0'
-    TRANSCRIPTION_FINAL_PASS_AUTHORITATIVE: 'true'
-    TRANSCRIPTION_FINAL_PASS_DIARIZER: pyannote_shadow
-    TRANSCRIPTION_FINAL_PASS_PERCENT: '5'
-# recordSealWorker.serverFlags stays at the chart default {} (worker IO refused, as in live release r71). Running the
-# worker AND repair with IO would let both pick the same pending row: the transactional seal prevents a double seal,
-# but both would do the proof and audio reads (Luna r1 P2 on #24643). Enable one IO path at a time after measuring.
 recordTokenLease:
   mode: shadow
   deployedAt: "1795662310"
-recordSealWorker:
-  # Serve /metrics idle; an enabled runtime with the refused policy exits before readiness.
-  runtimeEnabled: false
-  preserveLiveFreshEnv: true
 
 # Projection jobs use the separate prod_projection_jobs_values.yaml overlay.
 recordProjectionRebuild:

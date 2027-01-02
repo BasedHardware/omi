@@ -394,7 +394,6 @@ def _reprocess(monkeypatch, gates):
 
     monkeypatch.setattr(conv_router, '_get_valid_conversation_by_id', lambda uid, cid: dict(gates.row))
     monkeypatch.setattr(conv_router.conversations_db, 'is_soft_deleted', lambda row: False)
-    monkeypatch.setattr(conv_router.transcribing_hold, 'retry_pending', lambda row: False)
     monkeypatch.setattr(conv_router, 'deserialize_conversation', lambda row: SimpleNamespace(language='en', id='c1'))
     monkeypatch.setattr(processing_attention, 'claim', gates.claim)
     monkeypatch.setattr(processing_attention, 'owns_live_claim', lambda *a: True)

@@ -14,7 +14,7 @@
 {{- end }}
 {{- $primary := .Release.Name }}
 {{- $deployments := dict }}
-{{- range $name, $containerName := dict $primary "worker" (printf "%s-t4" $primary) "worker" "record-seal-worker" "seal" }}
+{{- range $name, $containerName := dict $primary "worker" (printf "%s-t4" $primary) "worker" }}
   {{- $current := lookup "apps/v1" "Deployment" $.Release.Namespace $name }}
   {{- if not $current }}
     {{- fail (printf "primary-only preview requires the existing Deployment %s" $name) }}

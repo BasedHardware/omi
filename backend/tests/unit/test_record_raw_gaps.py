@@ -13,7 +13,7 @@ from database.batch_pipeline_privacy import BatchPrivacyBlocked
 from database.batch_pipeline_record_dead_letter import requeue_record
 from tests.unit.test_record_partial import FLAGS, NOW, ROW, audio, pending, source  # noqa: F401
 from utils.batch_pipeline import live, record_language, record_partial, record_raw_gaps
-from utils.batch_pipeline.record_seal_nojob import registration
+from utils.batch_pipeline.record_registration import registration
 from utils.other import raw_audio_read
 
 START, END = 100, 110  # The recording. Two packs are readable, the one between them is not.

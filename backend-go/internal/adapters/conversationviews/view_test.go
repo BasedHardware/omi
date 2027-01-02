@@ -101,7 +101,6 @@ func TestRenderCommittedRefusesUnopenedRows(t *testing.T) {
 		{"is_locked", true, ErrLocked},
 		{"has_photos", true, ErrUnsupported},
 		{"data_protection_level", "enhanced", crypt.ErrUnreadable},
-		{"home_transcription_deadline_at", time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC), ErrUnsupported},
 	} {
 		t.Run(tc.field, func(t *testing.T) {
 			t.Parallel()

@@ -192,8 +192,7 @@ async def test_late_upload_pipeline(closed, bucket, tmp_path, monkeypatch, mode,
             loaded_conversation=snapshot if (snapshot or {}).get('record_lane_owner') else None,
             audio_end_seconds=END.timestamp(),
             before_coverage=archive,
-            late_funded=mode != 'unfunded',
-            rollover_skip='skip_routing' if mode == 'claimed' else None,
+            late_funded=mode not in ('unfunded', 'claimed'),  # The route withholds funding from a claimed upload.
             policy=SimpleNamespace(live_admission_enabled=True, live_record_enabled=True),
         )
 

@@ -460,7 +460,6 @@ def retained_record_units(
     diagnostics=None,
     partial=False,
     decoded_tail=None,
-    sweep_downloads=None,
     record_source_proof=False,
     unit_seconds=3600,
 ) -> Generator[tuple[float, float, list[dict[str, Any]]], None, None]:
@@ -537,9 +536,6 @@ def retained_record_units(
                     and default_on('BATCH_COLDLINE_DECODE_REUSE_ENABLED')
                 ):
                     fragment_memo = ReadMemo(max_bytes=4 * 1024 * 1024)
-                options = {'frames': frames_table} if frames_table is not None else {}
-                if sweep_downloads is not None:
-                    options['pending_download'] = sweep_downloads.take(index, private_cloud_sync_bucket, allowed)
                 pcm = read_reference(
                     client,
                     ref,
@@ -552,7 +548,7 @@ def retained_record_units(
                     fragment_memo=fragment_memo,
                     record_source_proof=record_source_proof,
                     record_raw_sha256=True,
-                    **options,
+                    **({'frames': frames_table} if frames_table is not None else {}),
                 )
                 if decoded_tail is not None and chunk is chunks[-1]:
                     decoded_tail.update(chunk=chunk, ref=dict(ref), pcm=pcm)
@@ -970,8 +966,6 @@ async def admit_recording(store, pending, *, now=None, provider_outbox_factory=N
             store,
             pending,
             current,
-            None,
-            None,
             retained_tail={
                 'inventory': go_native_record.inventory_digest(chunks, private_cloud_sync_bucket),
                 'strict_overlap': not overlap_trim_enabled(),
@@ -986,6 +980,10 @@ async def admit_recording(store, pending, *, now=None, provider_outbox_factory=N
         )
         if go_outcome is not None:
             return go_outcome
+    else:
+        go_native_record.observe_caller_skip()
+    if not python_admission:
+        raise ValueError(PYTHON_SERVING_OFF)
     tail_fingerprint = _tail_refusal_fingerprint(chunks, *finishes, *raw_gaps)
     if default_on('RECORD_READ_CUT_ENABLED') and not raw_gaps:
         _admission_stage.set('tail')
@@ -1051,30 +1049,6 @@ async def admit_recording(store, pending, *, now=None, provider_outbox_factory=N
             raise record_raw_gaps.refusal(raw_gaps, code=refused)
         record_raw_gaps.admitted(raw_gaps)
         return {'outcome': 'partial'}
-    if not direct and handback is None and await _native_record_cohort_contains(uid, go_owns=bool(go_terminal)):
-        allowed = {private_cloud_sync_bucket, derived_audio_bucket(), canonical_regional_bucket()}
-        owner_key_bytes = artifacts.key_for_owner(uid)
-        _admission_stage.set('native')
-        go_outcome = await go_native_record.route(
-            store,
-            pending,
-            current,
-            units,
-            lambda ref: read_reference(
-                client, ref, uid, conversation_id, allowed, owner_key_bytes, source_metadata=True
-            ),
-            untrusted_pin=untrusted_pin,
-            now=now,
-            provider_finish=finish_route is not None,
-            paid_vendor=paid_vendor_language(row.get('language'), tier),
-            **go_terminal,
-        )
-        if go_outcome is not None:
-            return go_outcome
-    else:
-        go_native_record.observe_caller_skip()
-    if not python_admission:
-        raise ValueError(PYTHON_SERVING_OFF)
     from utils.batch_pipeline.language_receipt import auto_language_cohort
 
     receipt_enabled = untrusted_pin or auto_language_cohort(

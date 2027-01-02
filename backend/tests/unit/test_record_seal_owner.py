@@ -12,7 +12,6 @@ from database import record_audio, record_seal_account, recording_facts
 from database.batch_pipeline_privacy import privacy_owner_key
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
 from tests.unit.test_conversation_revision_contract import _ConversationRef, _existing_write, _Firestore, _Snapshot
-from utils.batch_pipeline.record_seal_repair import seal_refusal
 from utils.conversations import lifecycle
 
 CASES = Path(__file__).resolve().parents[3] / 'backend-go/internal/adapters/listenbatch/testdata/seal_owner.json'
@@ -327,15 +326,3 @@ def test_python_words_do_not_retire_an_open_go_seal():
     assert len(tx.creates) == 3
     recording_facts.project(tx, ref, row, 'builder', 1, 450, previous=dict(row))
     assert len(tx.creates) == 3
-
-
-def test_failed_upload_keeps_its_python_repair():
-    row = capture(
-        status='completed', record_lane_owner='batch_live_v1', record_seal_engine='go', record_upload_revision=1
-    )
-    job = {'state': 'record_pending', 'record_content_id': 'content'}
-    assert seal_refusal(job, row) == 'go_owned'
-    failed = {**row, 'record_upload_failed': True}
-    assert seal_refusal(job, failed) == 'upload_failed'
-    assert seal_refusal(job, failed, repair_upload_failed=True) is None
-    assert seal_refusal(job, {**row, 'record_upload_revision': None}) is None  # Nothing was ever registered with Go.

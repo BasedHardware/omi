@@ -1,9 +1,8 @@
-"""Transcript retry and pending responses for conversation reprocessing."""
+"""Transcript retry and pending refusals for conversation reprocessing."""
 
 from fastapi import HTTPException
 
 from config.refactor_modes import default_on
-from utils.conversations import transcribing_hold
 from utils.conversations.v3 import policy as v3_policy
 
 
@@ -40,16 +39,11 @@ def retry_recording(uid, conversation_id, conversation, release_slot):
 
 
 def pending_transcript(conversation):
-    awaiting_end_transcript = v3_policy.awaiting_end_transcript(conversation)
-    if awaiting_end_transcript or transcribing_hold.retry_pending(conversation):
-        pending = None if awaiting_end_transcript else transcribing_hold.retry_wire(conversation)
-        if pending is None:
-            raise HTTPException(
-                status_code=409,
-                detail={
-                    'code': 'transcription_pending',
-                    'message': 'Audio is awaiting transcription; summary retry cannot transcribe it',
-                },
-            )
-        return pending
-    return None
+    if v3_policy.awaiting_end_transcript(conversation):
+        raise HTTPException(
+            status_code=409,
+            detail={
+                'code': 'transcription_pending',
+                'message': 'Audio is awaiting transcription; summary retry cannot transcribe it',
+            },
+        )

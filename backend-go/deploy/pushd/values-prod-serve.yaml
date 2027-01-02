@@ -21,7 +21,6 @@ privateCloudBucket: omi-private-cloud-sync
 encryptionSecret: prod-omi-backend-secrets
 # Set to "pusher,pushd" only after record seal repair lists pushd pods (C0 SERVING, its approved C0
 # readback and the permanent floor); live custody refuses to render before then.
-recordProducerProofCoverage: "pusher"
 # Serve-only parity with backend/charts/pusher/prod_omi_pusher_values.yaml.
 # A zero percent stops new reservations but must still read earlier routes.
 regionalRawLive: true

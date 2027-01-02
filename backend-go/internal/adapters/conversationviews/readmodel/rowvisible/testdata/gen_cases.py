@@ -6,8 +6,9 @@ Run from backend/ of a BasedHardware/omi checkout, with no credentials and a syn
   GOOGLE_APPLICATION_CREDENTIALS=/nonexistent .venv/bin/python \
   ../backend-go/internal/adapters/conversationviews/readmodel/rowvisible/testdata/gen_cases.py
 
-Every row is synthetic. The oracle's two clock reads (settling and bridge expiry) are pinned to NOW. The four default-on
-kill switches the oracle reads are unset, as in every deploy config, so they read on.
+Every row is synthetic. The oracle's three clock reads (settling, bridge expiry and the legacy
+placeholder wait) are pinned to NOW. The default-on kill switches and wait bounds it reads are unset, so they
+read their defaults.
 """
 
 import base64
@@ -18,9 +19,9 @@ from datetime import datetime, timedelta, timezone
 
 for name in (
     'HOME_HIDE_BELOW_FLOOR_ROWS',
-    'HOME_TRANSCRIPTION_PRESENTATION_GATE',
-    'HOME_TRANSCRIPTION_SEAL_WAIT_ENABLED',
-    'HOME_TRANSCRIPTION_QUEUE_HOLD_ENABLED',
+    'HOME_STALE_EMPTY_CAPTURE_NOISE_ENABLED',
+    'HOME_TRANSCRIPTION_DEADLINE_SECONDS',
+    'HOME_TRANSCRIPTION_MAX_AGE_SECONDS',
 ):
     os.environ.pop(name, None)
 sys.path.insert(0, os.getcwd())
@@ -30,6 +31,7 @@ from fastapi import HTTPException  # noqa: E402
 import database.conversations as conversations_db  # noqa: E402
 import routers.conversations as router  # noqa: E402
 import utils.conversations.fragment_visibility as fragment_visibility  # noqa: E402
+import utils.conversations.home_titles as home_titles  # noqa: E402
 import utils.sync.bridge_pending as bridge_pending  # noqa: E402
 
 NOW = datetime(2026, 12, 15, 4, 0, 0, 123456, tzinfo=timezone.utc)
@@ -39,6 +41,8 @@ conversations_db.is_settling_fragment = lambda data, *, now=None, show_held=Fals
     data, now=NOW.timestamp() if now is None else now, show_held=show_held
 )
 bridge_pending.current_time = lambda: NOW.timestamp()
+_expired = home_titles.expired_legacy_placeholder
+home_titles.expired_legacy_placeholder = lambda row, *, now=None: _expired(row, now=now or NOW)
 
 
 def ago(**kw):
@@ -230,6 +234,10 @@ TITLES = {
 }
 for key, structured in TITLES.items():
     EXTRAS[f'transcribing-title-{key}'] = {**TRANSCRIBING, 'structured': structured}
+EXTRAS['transcribing-go-checkpoint'] = {**TRANSCRIBING, 'finished_at': ago(hours=3), 'go_recording_state': 'transcribing'}
+EXTRAS['transcribing-blank-words'] = {**TRANSCRIBING, 'transcript_segments': [{'text': ' '}, 'x']}
+EXTRAS['transcribing-projected'] = {**TRANSCRIBING, 'record_projection_revision': 1}
+EXTRAS['transcribing-uniterable-transcript'] = {**TRANSCRIBING, 'transcript_segments': 7}
 EXTRAS['transcribing-user-title-blank'] = {**TRANSCRIBING, 'user_title': ' '}
 EXTRAS['truthy-recording-zero'] = {'recording': 0}
 EXTRAS['truthy-recording-empty-string'] = {'recording': ''}
@@ -244,6 +252,86 @@ EXTRAS['raise-provenance-dict'] = {**SETTLING_MINIMUM, 'structured': {'title_pro
 EXTRAS['raise-provenance-list'] = {**SETTLING_MINIMUM, 'structured': {'title_provenance': ['server_minimum']}}
 EXTRAS['raise-owner-batch'] = {**SETTLING_BATCH, 'record_lane_owner': UNHASHABLE}
 EXTRAS['raise-owner-beside-minimum'] = {**SETTLING_MINIMUM, 'record_lane_owner': UNHASHABLE}
+# home_titles.hidden_legacy_recording: batch rows from before Go checkpoints, long past settling.
+for name, overlay in {
+    'empty': {'structured': {}},
+    'placeholder-title': {'structured': {'title': 'Discussion notes'}},
+    'real-title': {'structured': {'title': 'Garden plans'}},
+    'overview': {'structured': {'overview': 'We planned the garden.'}},
+    'tasks-only': {'structured': {'action_items': [{'description': 'Buy seeds'}]}},
+    'blank-words': {'structured': {}, 'transcript_segments': [{'text': ' '}]},
+    'words': {'structured': {}, 'transcript_segments': [{'text': 'hello'}]},
+    'projected': {'structured': {}, 'record_projection_revision': 1},
+    'checkpoint': {'structured': {}, 'go_recording_state': 'transcribing'},
+    'starred': {'structured': {}, 'starred': True},
+    'photos': {'structured': {}, 'has_photos': True},
+    'folder': {'structured': {}, 'folder_user_set': True},
+    'in-progress': {'structured': {}, 'status': 'in_progress'},
+}.items():
+    EXTRAS[f'legacy-recording-{name}'] = {
+        'record_lane_owner': 'batch_live_v1',
+        'started_at': ago(days=3, minutes=5),
+        'finished_at': ago(days=3),
+        **overlay,
+    }
+# home_titles.expired_legacy_placeholder: still in progress, and the audio never came.
+PLACEHOLDER = {
+    'status': 'in_progress',
+    'record_lane_owner': 'batch_live_v1',
+    'has_content': False,
+    'structured': {'title': '', 'overview': ''},
+    'transcript_segments': [],
+    'server_batch_audio_received': True,
+    'episode_transcription_pending_at': ago(hours=25),
+    'episode_transcription_deadline_at': ago(hours=23),
+}
+for name, overlay in {
+    'expired': {},
+    'sync-owner': {'record_lane_owner': 'batch_sync_v1'},
+    'stream-owner': {'record_lane_owner': 'stream_v1'},
+    'go-open': {'go_recording_state': 'open'},
+    'go-transcribing': {'go_recording_state': 'transcribing'},
+    'go-empty-state': {'go_recording_state': ''},
+    'has-content': {'has_content': True},
+    'unknown-content': {'has_content': None},
+    'words': {'transcript_segments': [{'text': 'late speech'}]},
+    'sealed-transcript': {'transcript_segments': b'\x78\x9c'},
+    'title': {'structured': {'title': 'Garden plans'}},
+    'placeholder-title': {'structured': {'title': 'Discussion notes'}},
+    'structured-absent': {'structured': None},
+    'starred': {'starred': True},
+    'folder': {'folder_user_set': True},
+    'photos': {'has_photos': True},
+    'user-title': {'user_title': 'Keep'},
+    'kept': {'sync_relevance_user_kept': True},
+    'projected': {'record_projection_revision': 1},
+    'partial': {'record_audio_partial': {'reason': 'tail'}},
+    'upload-failed': {'record_upload_failed': True},
+    'upload-sessions': {'record_upload_sessions': {'producer': {}}},
+    'admitted': {'record_admitted_at': NOW.timestamp()},
+    'queued': {'home_transcription_queue_observed_at': NOW.timestamp()},
+    'locked': {'is_locked': True},
+    'merged': {'sync_merged_into': 'survivor'},
+    'revision': {'sync_content_revision': 1},
+    'audio-start': {'server_batch_audio_start': 0},
+    'audio-end': {'server_batch_audio_end': 0},
+    'dead-letter': {'finalization_status': 'dead_letter'},
+    'summary-owed': {'summary_due_at': NOW.timestamp()},
+    'summary-output': {'summary_output_present': True},
+    'summary-completed': {'summary_completed_at': ago(hours=1)},
+    'no-clock': {'episode_transcription_pending_at': None},
+    'newer-wait': {'home_transcription_pending_at': ago(hours=1)},
+    'future-deadline': {'home_transcription_deadline_at': later(minutes=1)},
+    'open-at-bound': {'episode_transcription_pending_at': ago(hours=24)},
+    'open-under-bound': {'episode_transcription_pending_at': ago(hours=24) + timedelta(microseconds=1)},
+    'closed-at-bound': {'server_batch_audio_closed': True, 'episode_transcription_pending_at': ago(hours=2)},
+    'closed-under-bound': {
+        'server_batch_audio_closed': True,
+        'episode_transcription_pending_at': ago(hours=2) + timedelta(microseconds=1),
+    },
+    'never-received': {'server_batch_audio_received': False, 'episode_transcription_pending_at': ago(hours=3)},
+}.items():
+    EXTRAS[f'placeholder-{name}'] = {**PLACEHOLDER, **overlay}
 EXTRAS['raise-owner-in-hold'] = {
     **SETTLING_MINIMUM,
     'started_at': None,

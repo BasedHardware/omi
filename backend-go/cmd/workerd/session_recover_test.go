@@ -182,7 +182,6 @@ func TestRecoveryRespectsEveryFence(t *testing.T) {
 		"purge pending":              "UPDATE session_chunks SET staging_purge_at=now()",
 		"parked":                     "UPDATE session_chunks SET ready_at='infinity'",
 		"expired hold":               "UPDATE session_chunks SET allowance_deadline=now()",
-		"journal session":            "UPDATE sessions SET journal_generation=1",
 		"deleting owner":             "INSERT INTO session_owner_privacy(uid,revision,generation,memo_token,refused,deleting) VALUES ('owner',now(),0,'',true,true)",
 		"owner purge":                "INSERT INTO session_privacy_purges(uid,conversation_id) VALUES ('owner','')",
 		"retained":                   "INSERT INTO session_record_retention(uid,conversation_id,blocked) SELECT uid,session_id,true FROM sessions",

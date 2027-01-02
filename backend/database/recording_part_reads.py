@@ -4,8 +4,7 @@ from datetime import datetime
 
 from google.cloud.firestore_v1 import FieldFilter
 
-from database.late_rollover_reads import DELETION_PAGE
-
+DELETION_PAGE = 64
 COLLECTION = 'recording_part_jobs'
 
 

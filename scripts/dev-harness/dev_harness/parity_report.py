@@ -168,7 +168,6 @@ def build(cfg: config.HarnessConfig) -> tuple[str, int]:
         findings += 1
     selected = os.environ.get(local_scheduler.JOBS_ENV, "").strip().lower()
     if snapshot is None:
-        lines.append("  record seal worker: not started (its settings are only in a production snapshot)")
         lines.append(
             "  scheduled jobs: "
             + (
@@ -178,11 +177,6 @@ def build(cfg: config.HarnessConfig) -> tuple[str, int]:
             )
         )
     else:
-        seal = snapshot.services.get("record-seal-worker")
-        if seal is not None:
-            repairing = seal.values.get("RECORD_SEAL_REPAIR_ENABLED", "").lower() == "true"
-            state = "repairing" if repairing else "deployed with repair switched off"
-            lines.append(f"  record seal worker: {state} in production; runs here with the same settings")
         live_jobs = {job["name"] for job in snapshot.scheduler_jobs if job.get("state") == "ENABLED"}
         local_jobs = live_jobs if selected == "all" else live_jobs & set(local_scheduler.RECORDING_JOBS)
         lines.append(

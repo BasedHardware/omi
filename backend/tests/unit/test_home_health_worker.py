@@ -80,7 +80,7 @@ def test_legacy_review_treats_a_kept_sync_piece_held_for_notes_as_pending(now):
         ('in_progress', {}, 'capture_not_completed'),
         (
             'completed',
-            {'record_projection_revision': 0, 'structured': {}, 'home_transcription_deadline_at': timedelta(hours=-30)},
+            {'record_projection_revision': 0, 'structured': {}, 'go_recording_state': 'failed'},
             'transcript_wait_expired',
         ),
         ('completed', {'summary_due_at': -1}, 'notes_overdue'),
@@ -627,7 +627,8 @@ def test_completed_scan_reads_only_curation_evidence_before_fetching_visible_car
         call([visible, curated], field_paths=review.CARD_FIELDS, transaction=transaction),
     ]
     assert 'hidden_by_design' in review.inspect_row(rows[1][2], now=now)[0]
-    assert 'display_unknown' in review.inspect_row(rows[5][2], now=now)[0]
+    # A wordless legacy row no longer waits on its clock: it settles as hidden noise.
+    assert 'hidden_by_design' in review.inspect_row(rows[5][2], now=now)[0]
 
 
 def test_review_mask_preserves_partial_audio_visibility(now, monkeypatch):

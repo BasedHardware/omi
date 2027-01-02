@@ -31,7 +31,7 @@ from testing.listen_pusher_stack.run import Stack, PYTHON, _wait_for_port
 from testing.listen_pusher_stack.finalizer_leaves import install_finalizer_leaves
 from testing.pipeline_sim.clock import VirtualClock, run_virtual
 from testing.pipeline_sim.stt import FakeSTT, PlannedWords, SimSamples, SPEECH, STTProfile, vad_spans
-from utils.batch_pipeline import admission, live, record_seal_nojob, record_seal_sweeper
+from utils.batch_pipeline import admission, live
 from utils.batch_pipeline.artifact_policy import create_artifact_store
 from utils.batch_pipeline.contracts import PoolCapacity, WorkResult
 from utils.batch_pipeline.projection import Projector
@@ -186,40 +186,6 @@ class LifecycleSim:
             'pods': pods if live_producer else {},
             'file_sha256': '0' * 64,
         }
-
-    def sweep(self, *, live_producer=False):
-        report = record_seal_sweeper.sweep(
-            self.store,
-            self.storage,
-            self.artifacts,
-            inventory=lambda: self.proof(live_producer=live_producer),
-        )
-        assert report['outcome'] == 'ok', 'fixture sweep failed before lifecycle classification'
-        self.reports.append(report)
-        return report
-
-    def recover_nojob(self):
-        plan = record_seal_nojob.plan_backfill(
-            self.store,
-            [self.ref.path],
-            self.storage,
-            self.artifacts,
-            server_flags=SERVER_FLAGS,
-            producer_proof=self.proof(),
-        )
-        dispositions = [entry['disposition'] for entry in plan['entries']]
-        assert not set(dispositions) & {
-            'read_error',
-            'unavailable',
-            'proof_refused',
-            'privacy_refused',
-            'not_batch_owned',
-            'not_completed',
-            'upload_pending',
-        }, 'fixture no-job proof or authority failed'
-        result = record_seal_nojob.apply_backfill(self.store, plan, plan['plan_sha256'])
-        assert not result.get('write_error'), 'fixture no-job transaction failed'
-        return result
 
     async def drain(self):
         self._boundary('admit')

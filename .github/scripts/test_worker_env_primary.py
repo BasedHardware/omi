@@ -117,7 +117,8 @@ class Cluster:
                 self.t4_admission[self.t4_reads](self.t4)
             return copy.deepcopy(self.t4)
         if args[0] == "get":
-            return {"items": copy.deepcopy(self.siblings)}
+            # kubectl returns a bare object, not a List, when one named resource is requested.
+            return copy.deepcopy(self.siblings[0]) if len(self.siblings) == 1 else {"items": copy.deepcopy(self.siblings)}
         assert args[:5] == ("patch", "deployment", env.TARGET, "--type=json", "-p"), args
         ops = json.loads(args[5])
         preview = "--dry-run=server" in args
@@ -218,7 +219,7 @@ class WorkerEnvPrimaryTest(unittest.TestCase):
         self.assertEqual(receipt["inverse_dispatch"]["expected_worker_uid"], UID)
         self.assertEqual(receipt["inverse_dispatch"]["expected_worker_digest"], DIGEST)
         self.assertEqual(receipt["t4_untouched"]["generation"], 9)
-        self.assertEqual(len(receipt["preserved_sibling_templates"]), 4)
+        self.assertEqual(receipt["preserved_sibling_templates"], [f"Deployment/{env.T4}"])
         self.assertNoT4Write(cluster)
 
     def test_active_phrase_boost_canary_refuses_before_any_dry_run(self):

@@ -25,13 +25,12 @@ from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
 from tests.unit.test_batch_pipeline_artifacts import ObjectClient
 from tests.unit.test_batch_pipeline_worker import setup_worker
 from utils.batch_pipeline import live, record_partial, record_producer_proof
-from utils.batch_pipeline import record_seal_cluster_repair as cluster, record_seal_repair as repair
 from utils.batch_pipeline.record_seal_budget import SweepBudget
 from utils.batch_pipeline.artifact_policy import create_artifact_store
 from utils.batch_pipeline.record_partial_audio import missing_units, union
 from utils.batch_pipeline.source_audio import MAGIC, materialize
 from utils.batch_pipeline.live_projection import replace_record
-from utils.batch_pipeline.record_seal_nojob import registration
+from utils.batch_pipeline.record_registration import registration
 from diarizer.batch_pipeline_models import decode_pcm16_wav
 
 ROW = ('users', 'synthetic', 'conversations', 'record')
@@ -129,7 +128,6 @@ def test_partial_is_distinct_from_complete_and_api_exposes_it(source):
     assert pending(source)['enqueued_at'] == NOW
     assert pending(source)['partial_reason'] == 'tail_lagging'
     assert finish(source) == 'already_partial'
-    assert repair.seal_refusal(pending(source), row) == 'already_partial'
 
 
 @pytest.mark.parametrize('age', [1799, 1800])
@@ -223,21 +221,7 @@ def test_late_refresh_keeps_the_original_closed_metric_reason(source):
     )
     set_record_upload_pending('synthetic', 'record', 'late', True, firestore_client=source[1])
     set_record_upload_pending('synthetic', 'record', 'late', False, firestore_client=source[1])
-    details = {}
-    assert (
-        cluster.repair_one(
-            source[0],
-            None,
-            None,
-            '/'.join(ROW),
-            flags=FLAGS,
-            inventory=lambda: source[2],
-            budget=SweepBudget(240),
-            reason_out=details,
-        )
-        == 'partial_finished'
-    )
-    assert details['partial_reason'] == 'budget_limit'
+    assert finish(source) == 'partial_finished'
     assert pending(source)['partial_reason'] == 'budget_limit'
 
 
@@ -384,46 +368,6 @@ def test_partial_finish_preserves_existing_admission_even_when_undated(source, e
     source[0].run(lambda tx: tx.put('jobs', job['segment_id'], job))
     assert finish(source) == 'partial_finished'
     assert pending(source)['enqueued_at'] == enqueued_at
-
-
-@pytest.mark.parametrize('state', ['record_pending', 'partial_retired'])
-def test_real_repair_skips_unchanged_partial_inventory_but_rearms_upload_revision(source, state):
-    assert finish(source) == 'partial_finished'
-    job_id = record_identity('synthetic', 'record')[1]
-    job = pending(source)
-    job.update(state=state, partial_run={'retired_at': NOW, 'coverage': [{'start': 1600000, 'end': 1616000}]})
-    source[0].run(lambda tx: tx.put('jobs', job_id, job))
-    before = deepcopy(source[1].rows)
-    inventory = Mock(return_value=source[2])
-
-    def sweep():
-        return cluster.repair_one(
-            source[0],
-            object(),
-            object(),
-            '/'.join(ROW),
-            flags=FLAGS,
-            inventory=inventory,
-            budget=SweepBudget(240),
-        )
-
-    # One day's five-minute repair attempts, using the real per-row repair path.
-    for _ in range(288):
-        assert sweep() == 'already_partial'
-    inventory.assert_not_called()
-    assert source[1].rows == before
-    set_record_upload_pending('synthetic', 'record', 'late', True, firestore_client=source[1])
-    set_record_upload_pending('synthetic', 'record', 'late', False, firestore_client=source[1])
-    assert sweep() == 'partial_finished'
-    assert inventory.call_count == 1
-    assert pending(source)['state'] == 'record_pending'
-    assert 'retired_at' not in pending(source)['partial_run']
-    assert pending(source)['partial_run']['coverage'] == job['partial_run']['coverage']
-    assert source[1].rows[ROW]['record_audio_closed'] is False
-    assert source[1].rows[ROW]['transcript_segments'] == before[ROW]['transcript_segments']
-    for _ in range(288):
-        assert sweep() == 'already_partial'
-    assert inventory.call_count == 1
 
 
 def set_byok(source):
@@ -576,18 +520,7 @@ async def test_completed_coordinator_polls_hourly_and_retires_after_24h_without_
     set_record_upload_pending('synthetic', 'record', 'late', False, firestore_client=source[1])
     monkeypatch.setattr(record_producer_proof.time, 'time', lambda: NOW + 90000)
     source[2]['captured_at'] = NOW + 89999
-    assert (
-        cluster.repair_one(
-            source[0],
-            audio.artifacts.client,
-            audio.artifacts,
-            '/'.join(ROW),
-            flags=FLAGS,
-            inventory=lambda: source[2],
-            budget=SweepBudget(240),
-        )
-        == 'partial_finished'
-    )
+    assert finish(source) == 'partial_finished'
     assert pending(source)['state'] == 'record_pending'
     assert 'retired_at' not in pending(source)['partial_run']
     await audio.drain(now=NOW + 90000)
@@ -970,28 +903,6 @@ def test_more_than_4096_references_split_without_weakening_complete_proof(source
     )
     assert sum(len(refs) for _, _, refs in units) == 4097
     assert max(len(refs) for _, _, refs in units) <= 256
-
-
-@pytest.mark.parametrize('preview,enabled', [(False, True), (True, True), (False, False)])
-def test_real_repair_composes_partial_after_tail_refusal(source, audio, monkeypatch, preview, enabled):
-    audio.add(100)
-    monkeypatch.setenv('RECORD_AUDIO_PARTIAL_ENABLED', 'true' if enabled else 'false')
-    monkeypatch.setattr(repair, 'list_audio_chunks', lambda *args, **kwargs: list(audio.chunks))
-    details = {}
-    result = cluster.repair_one(
-        source[0],
-        audio.artifacts.client,
-        audio.artifacts,
-        '/'.join(ROW),
-        flags=FLAGS,
-        inventory=lambda: source[2],
-        budget=SweepBudget(240),
-        mode='plan' if preview else 'apply',
-        reason_out=details,
-    )
-    assert result == ('proof_refused' if not enabled else 'partial_eligible' if preview else 'partial_finished')
-    assert bool(source[1].rows[ROW].get('record_audio_partial')) == (enabled and not preview)
-    assert audio.pcm[audio.chunks[0]['path']] == b'\x01\x00' * 16000
 
 
 async def test_producer_starts_during_staging_prevents_intake_commit(source, audio, monkeypatch):

@@ -18,13 +18,12 @@ import (
 
 // oracleCase is one call recorded from the Python oracle by testdata/oracle.py.
 type oracleCase struct {
-	Case      string            `json:"case"`
-	Kind      string            `json:"kind"`
-	ShowHeld  bool              `json:"show_held"`
-	Admission *string           `json:"admission"`
-	Env       map[string]string `json:"env"`
-	Row       json.RawMessage   `json:"row"`
-	Out       json.RawMessage   `json:"out"`
+	Case     string            `json:"case"`
+	Kind     string            `json:"kind"`
+	ShowHeld bool              `json:"show_held"`
+	Env      map[string]string `json:"env"`
+	Row      json.RawMessage   `json:"row"`
+	Out      json.RawMessage   `json:"out"`
 }
 
 type oracleFile struct {
@@ -33,7 +32,7 @@ type oracleFile struct {
 }
 
 // minRaiseCases is how many recorded calls Python raises on: each raising input, list and detail.
-const minRaiseCases = 35
+const minRaiseCases = 18 // The other 17 exercised retired wait clocks and admission reads.
 
 // minListTaps is the lane's done-check floor for homeproject list rows.
 const minListTaps = 35
@@ -162,16 +161,11 @@ func diff(path string, want, got any) string {
 func run(t *testing.T, now time.Time, c oracleCase) (out map[string]any, row readmodel.Row, err error) {
 	t.Helper()
 	row = readmodel.Row(decode(t, c.Row))
-	var adm *readmodel.Admission
-	if c.Admission != nil {
-		a := readmodel.Admission(*c.Admission)
-		adm = &a
-	}
 	cfg := readmodel.HomeConfig(c.Env)
 	if c.Kind == "detail" {
-		out, err = DetailHold(row, adm, now, cfg)
+		out, err = DetailHold(row, now, cfg)
 	} else {
-		out, err = ListRow(row, readmodel.ListRowInputs{ShowHeld: c.ShowHeld, Admission: adm, Now: now, Config: cfg})
+		out, err = ListRow(row, readmodel.ListRowInputs{ShowHeld: c.ShowHeld, Now: now, Config: cfg})
 	}
 	return out, row, err
 }

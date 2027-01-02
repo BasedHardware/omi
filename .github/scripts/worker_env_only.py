@@ -25,14 +25,8 @@ CONTEXT = "gke_based-hardware_us-central1_prod-omi-gke"
 TARGETS = {
     "deployments.apps/prod-omi-batch-pipeline-worker": ("apps/v1", "Deployment", "worker"),
     "deployments.apps/prod-omi-batch-pipeline-worker-t4": ("apps/v1", "Deployment", "worker"),
-    "deployments.apps/record-seal-worker": ("apps/v1", "Deployment", "seal"),
-    "cronjobs.batch/record-seal-repair": ("batch/v1", "CronJob", "repair"),
-    "cronjobs.batch/record-seal-sweeper": ("batch/v1", "CronJob", "sweeper"),
 }
-HPAS = (
-    "horizontalpodautoscalers.autoscaling/prod-omi-batch-pipeline-worker",
-    "horizontalpodautoscalers.autoscaling/record-seal-worker",
-)
+HPAS = ("horizontalpodautoscalers.autoscaling/prod-omi-batch-pipeline-worker",)
 SETTINGS = {
     "BUCKET_AUDIO_CANONICAL_REGIONAL": "omi-audio-canonical-uc1",
     "AUDIO_CANONICAL_REGIONAL_WAL_PERCENT": "0",

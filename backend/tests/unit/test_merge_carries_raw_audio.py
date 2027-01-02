@@ -30,7 +30,7 @@ from tests.unit.test_audio_custody_frames import frame
 from database import raw_live_route_writes
 from database.legal_holds import DestructiveOperationInProgress
 from utils import encryption
-from utils.batch_pipeline import record_orphan_repair
+from utils.batch_pipeline import record_registration
 from utils.conversations import merge_carried_audio, merge_conversations as merge, merge_skipped_audio as skipped_audio
 from utils.other import audio_outbox, storage
 from utils.other.raw_audio import decode_capture
@@ -326,8 +326,8 @@ def test_no_repair_job_takes_up_a_merged_recording(world, monkeypatch, caplog):
     row = created.call_args.args[1]
     assert not [key for key in row if key.startswith('record_') and row[key]]
     later = row['created_at'] + timedelta(days=1)
-    assert record_orphan_repair.candidate_refusal(row, later) == 'not_candidate'
-    assert record_orphan_repair.candidate_refusal({**row, 'status': 'in_progress'}, later) == 'not_candidate'
+    assert record_registration.candidate_refusal(row, later) == 'not_candidate'
+    assert record_registration.candidate_refusal({**row, 'status': 'in_progress'}, later) == 'not_candidate'
 
 
 def counted():

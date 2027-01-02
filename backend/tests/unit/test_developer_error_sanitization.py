@@ -174,7 +174,7 @@ class DeveloperErrorSanitizationTests(unittest.TestCase):
                 'source',
                 'geolocation',
                 'folder_id',
-                *developer.transcribing_hold.READ_FIELDS,
+                *developer.home_titles.READ_FIELDS,
             ],
         )
 

@@ -66,9 +66,9 @@ def digest(value):
     return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
 
-# For these Deployments the same read must prove a live HPA (minReplicas >= 1) owns
-# .spec.replicas. The HPA objects are bound by UID and spec hash.
-HPA_DEPLOYMENTS = frozenset({TARGET, "record-seal-worker"})
+# For this Deployment the same read must prove a live HPA (minReplicas >= 1) owns
+# .spec.replicas. The HPA object is bound by UID and spec hash.
+HPA_DEPLOYMENTS = frozenset({TARGET})
 # Operators hand-scale the saver under an approved stop limit. Scaling it during a batch
 # roll changes neither the image nor the rest of the spec. T4 and the canary stay bound.
 PLAYBACK_SAVER = "go-playback-saver"

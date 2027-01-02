@@ -19,7 +19,6 @@ from database.batch_pipeline_staging import artifact_id
 from routers import conversations as conversations_router
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
 from utils.batch_pipeline import live
-from utils.batch_pipeline.record_seal_repair import seal_refusal
 from utils.conversations import lifecycle
 
 UID, CID = 'synthetic', 'capture'
@@ -108,7 +107,6 @@ def test_metadata_failure_leaves_one_parked_obligation_and_retry_reuses_it(resto
             lifecycle.restore_discarded(UID, CID)
         assert restore_store.rows[ROW_PATH] == before
         assert sum(path[0] == 'batch_pipeline_dev_jobs' for path in restore_store.rows) == 1
-        assert seal_refusal(restore_store.rows[JOB_PATH], before, repair_closed=True) == 'privacy_refused'
     obligation = deepcopy(restore_store.rows[JOB_PATH])
     monkeypatch.setattr(conversations_db, 'restore_conversation_from_discarded', original)
     assert lifecycle.restore_discarded(UID, CID) is True
@@ -235,7 +233,6 @@ def test_restore_then_discard_refuses_further_registration(restore_store):
     restore_store.rows[ROW_PATH]['discarded'] = True
     assert live.register_recording(UID, restore_store.rows[ROW_PATH]) is False
     assert restore_store.rows[JOB_PATH] == obligation
-    assert seal_refusal(obligation, restore_store.rows[ROW_PATH], repair_closed=True) == 'privacy_refused'
 
 
 def test_registration_refusal_does_not_attempt_restore_metadata(restore_store, monkeypatch):

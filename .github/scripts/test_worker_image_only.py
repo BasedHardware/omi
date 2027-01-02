@@ -107,9 +107,9 @@ class Cluster:
 
     def __init__(self):
         self.target = deployment()
-        self.siblings = [deployment("record-seal-worker"), deployment(worker.TARGET + "-t4")]
+        self.siblings = [deployment("sibling-worker"), deployment(worker.TARGET + "-t4")]
         self.siblings[-1]["spec"]["replicas"] = 0
-        self.hpas = [hpa(worker.TARGET), hpa("record-seal-worker")]
+        self.hpas = [hpa(worker.TARGET)]
         self.pods = []
         self.admission_mutates_on_write = False
         self.rescale_before_write = None
@@ -442,7 +442,7 @@ class PreservationTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "active T4"):
             self.deploy()
         self.cluster.siblings[-1]["spec"]["replicas"] = 0
-        self.cluster.target["metadata"]["annotations"] = {"omi.ai/required-companion-deployment": "record-seal-worker"}
+        self.cluster.target["metadata"]["annotations"] = {"omi.ai/required-companion-deployment": "sibling-worker"}
         self.baseline = worker.snapshot(self.cluster)[1]
         with self.assertRaisesRegex(ValueError, "required companion"):
             self.deploy()
@@ -518,10 +518,9 @@ class PreservationTests(unittest.TestCase):
         self.assertEqual(self.cluster.target["spec"]["replicas"], 7)
         worker.verify(receipt, self.cluster)
 
-    def test_verify_and_rollback_tolerate_hpa_replica_changes_on_target_and_siblings(self):
+    def test_verify_and_rollback_tolerate_hpa_replica_changes_on_target(self):
         receipt = self.deploy()
         self.cluster.target["spec"]["replicas"] = 14
-        self.cluster.siblings[0]["spec"]["replicas"] = 3  # record-seal-worker has its own HPA
         worker.verify(receipt, self.cluster)
         self.cluster.target["spec"]["replicas"] = 16
         baseline = worker.snapshot(self.cluster)[1]
@@ -747,7 +746,7 @@ class PreservationTests(unittest.TestCase):
         for mutate in (
             lambda c: c.hpas.pop(0),
             lambda c: c.hpas[0]["spec"]["scaleTargetRef"].update(name="elsewhere"),
-            lambda c: c.hpas[1]["spec"].update(minReplicas=0),
+            lambda c: c.hpas[0]["spec"].update(minReplicas=0),
             lambda c: c.hpas.append(hpa(worker.TARGET)),
         ):
             with self.subTest(mutate=mutate):
@@ -762,7 +761,7 @@ class PreservationTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "drift"):
             worker.verify(receipt, self.cluster)
         self.cluster.hpas[0]["spec"]["maxReplicas"] = 16
-        self.cluster.hpas[1]["metadata"]["uid"] = "recreated"
+        self.cluster.hpas[0]["metadata"]["uid"] = "recreated"
         with self.assertRaisesRegex(ValueError, "drift"):
             worker.verify(receipt, self.cluster)
 
@@ -821,7 +820,7 @@ class PreservationTests(unittest.TestCase):
             worker.snapshot(self.cluster)
 
     def test_terminating_hpa_is_not_proof(self):
-        self.cluster.hpas[1]["metadata"]["deletionTimestamp"] = "2026-11-19T00:00:00Z"
+        self.cluster.hpas[0]["metadata"]["deletionTimestamp"] = "2026-11-19T00:00:00Z"
         with self.assertRaisesRegex(ValueError, "HPA"):
             worker.snapshot(self.cluster)
 
@@ -844,7 +843,7 @@ class PreservationTests(unittest.TestCase):
         chart = Path(__file__).parents[2] / "backend/charts/batch-pipeline-worker/prod_omi_batch-pipeline-worker_values.yaml"
         values = yaml.safe_load(chart.read_text())
         self.assertFalse((values.get("borrowedNodePools") or {}).get("enabled", False))
-        self.assertEqual(worker.HPA_DEPLOYMENTS, frozenset({worker.TARGET, "record-seal-worker"}))
+        self.assertEqual(worker.HPA_DEPLOYMENTS, frozenset({worker.TARGET}))
 
     def test_admission_change_on_the_real_write_only_escalates(self):
         self.cluster.admission_mutates_on_write = True
@@ -854,7 +853,7 @@ class PreservationTests(unittest.TestCase):
     def test_replay_2026_11_14_post_roll_drift_shape_now_verifies(self):
         # Run 43619755069 (2026-11-14): image moved, then verify refused with
         # "post-roll runtime/consumer drift". Its receipt bound two CronJobs, the T4 and
-        # record-seal-worker Deployments and seven CronJob-owned Jobs; the target is HPA-scaled.
+        # sibling-worker Deployments and seven CronJob-owned Jobs; the target is HPA-scaled.
         repair, sweeper = cronjob("record-seal-repair"), cronjob("record-seal-sweeper")
         self.cluster.siblings += [repair, sweeper]
         for name in ("29910915", "29911010", "29911230", "29911260"):
@@ -919,7 +918,7 @@ class PreservationTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "drift|rollback baseline"):  # the Job is still listed
             with contextlib.redirect_stdout(io.StringIO()):
                 worker.deploy(baseline, OLD, self.receipt_path, self.cluster, rollback_receipt=receipt)
-        trimmed = [b for b in baseline["consumers"] if b["kind"] != "Deployment" or b["name"] != "record-seal-worker"]
+        trimmed = [b for b in baseline["consumers"] if b["kind"] != "Deployment" or b["name"] != "sibling-worker"]
         with self.assertRaisesRegex(ValueError, "rollback baseline"):  # only Jobs may be missing
             worker.deploy({**baseline, "consumers": trimmed}, OLD, self.receipt_path, self.cluster, rollback_receipt=receipt)
         self.assertEqual(self.cluster.writes, 1)
@@ -1161,7 +1160,7 @@ class DryRunTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "inverse would refuse"):
             self.dry_run(NEW)
         self.cluster = Cluster()
-        self.cluster.target["metadata"]["annotations"] = {"omi.ai/required-companion-deployment": "record-seal-worker"}
+        self.cluster.target["metadata"]["annotations"] = {"omi.ai/required-companion-deployment": "sibling-worker"}
         worker.pod_spec(self.cluster.siblings[0])["containers"][0]["image"] = NEW
         self.baseline = worker.snapshot(self.cluster)[1]
         with self.assertRaisesRegex(ValueError, "inverse would refuse"):
@@ -1169,7 +1168,7 @@ class DryRunTests(unittest.TestCase):
         self.assertEqual(self.cluster.writes, 0)
 
     def test_dry_run_applies_the_required_companion_gate(self):
-        self.cluster.target["metadata"]["annotations"] = {"omi.ai/required-companion-deployment": "record-seal-worker"}
+        self.cluster.target["metadata"]["annotations"] = {"omi.ai/required-companion-deployment": "sibling-worker"}
         self.baseline = worker.snapshot(self.cluster)[1]
         with self.assertRaisesRegex(ValueError, "required companion"):
             self.dry_run(NEW)
@@ -1805,13 +1804,11 @@ print(json.dumps({"items": snapshots[index].get(resource, [])}))
         # No always(), continue-on-error, or second job can route around a failed gate.
         self.assertNotIn("continue-on-error", writer)
         self.assertEqual(set(self.workflow["jobs"]), {
-            "deploy", "worker-env-rehearsal", "batch-worker-provenance", "record-seal-image-only", "record-seal-cronjob-plan",
+            "deploy", "worker-env-rehearsal", "batch-worker-provenance",
         })
-        self.assertEqual(self.workflow["jobs"]["record-seal-image-only"]["if"],
-                         "inputs.mode == 'record-seal-image-only' && inputs.worker_dry_run != true")
         self.assertEqual(
             self.workflow["jobs"]["deploy"]["if"],
-            "inputs.mode != 'record-seal-image-only' && inputs.mode != 'record-seal-cronjob-plan' && !cancelled() && inputs.mode != 'worker-env-only' && inputs.mode != 'worker-env-fixture-inverse' "
+            "!cancelled() && inputs.mode != 'worker-env-only' && inputs.mode != 'worker-env-fixture-inverse' "
             "&& (needs.batch-worker-provenance.result == 'success' "
             "|| needs.batch-worker-provenance.result == 'skipped')",
         )
@@ -2183,9 +2180,6 @@ print(json.dumps({"items": snapshots[index].get(resource, [])}))
     # sha256 of its exact script. A new or moved step, or any edit to one of these scripts, fails here until it
     # is reviewed for writes (fail closed), whatever it calls.
     DRY_RUN_REACHABLE_RUN_STEPS = {
-        ('record-seal-cronjob-plan', 6, 'Verify pinned build and rehearse three templates'): "060ee195bfd884b0833725c3e15d9c05e249bd013946fe3eced2df579f65fa61",
-        ('record-seal-cronjob-plan', 4, None): "b914bbfd98dbac5efb026d300ac824e7487aa56f30746335509e00c330da7fef",
-        ('record-seal-cronjob-plan', 1, 'Require reviewed plan and live Release controls'): "5da95176c8b9cf6fa6aef70f7ca2caa1c59177b037673becd8c9aefcaa0d5a66",
         ('worker-env-rehearsal', 0, 'Validate production rehearsal inputs'): "4d08f5a323522624a1df7a77d9888b0d4767fba19fd02762962790d53129cbf2",
         ('worker-env-rehearsal', 4, 'Rehearse forward and round-trip env patches'): "33459ca849b925ab24d10ada83a624bbdf0b6108de3f4b3a6da819318254539a",
         ('worker-env-rehearsal', 5, 'Rehearse standalone inverse on isolated fixtures'): "e993745d9cc2eec7292be9c8d8b5aa433dce51f576f7a76896daad23da7b54f4",
@@ -2210,7 +2204,7 @@ print(json.dumps({"items": snapshots[index].get(resource, [])}))
 
     # Workflow- and job-level execution context (env, defaults, permissions, container, environment) that
     # applies to every dry-run-reachable step; any edit fails here until reviewed.
-    DRY_RUN_CONTEXT_DIGEST = "df985a3f656c6c73e86fade73436c8164d35dd9e77e6a7d49a554f8961fcb466"
+    DRY_RUN_CONTEXT_DIGEST = "5b9703a39bd24a53fbb6fb80808df240f36ddf2dfd11f90dbaf8d4ed71799f89"
 
     def context_digest(self):
         context = {
@@ -2233,10 +2227,6 @@ print(json.dumps({"items": snapshots[index].get(resource, [])}))
     # Every uses: step reachable in dry-run mode, pinned by position and the sha256 of its uses, with, env, if
     # and id, so an input edit (a checkout ref, credentials target) fails here until reviewed.
     DRY_RUN_REACHABLE_USES_STEPS = {
-        ('record-seal-cronjob-plan', 5, 'google-github-actions/get-gke-credentials@v3'): "c1dc1460c63d046f396131565e5bed86793d6ebd77cdd0e0c60dc5ec979b4eb7",
-        ('record-seal-cronjob-plan', 3, 'google-github-actions/setup-gcloud@v3'): "81788bbf5c63a19208a6c40180026073562ec37f254843f07dfeae9348f616c9",
-        ('record-seal-cronjob-plan', 2, 'google-github-actions/auth@v3'): "fdb0ab63e80305f3db43f54439d92eaeb648463deee32dc76e4e759e228c40c2",
-        ('record-seal-cronjob-plan', 0, 'actions/checkout@v7'): "dc2dbdc2f35d60c780cdf66f1d2154b83dd3a0ebf0f2c561045568bd569e8006",
         ('worker-env-rehearsal', 1, 'actions/checkout@v7'): "72df2f15d2faa3a06324fbf3f4ef95390dc42b3b30f0677c28a46f8e60daa0b5",
         ('worker-env-rehearsal', 2, 'google-github-actions/auth@v3'): "fdb0ab63e80305f3db43f54439d92eaeb648463deee32dc76e4e759e228c40c2",
         ('worker-env-rehearsal', 3, 'google-github-actions/get-gke-credentials@v3'): "c1dc1460c63d046f396131565e5bed86793d6ebd77cdd0e0c60dc5ec979b4eb7",
@@ -2359,7 +2349,7 @@ print(json.dumps({"items": snapshots[index].get(resource, [])}))
             self.assertLess(names.index(gate), names.index(step["name"]))
         self.assertNotIn("continue-on-error", step)
 
-    INPUTS_DIGEST = "fec04ce059141d8a9d4fc97ada52471d10d72022bf7ffdb3d43a9eb1f633a83f"
+    INPUTS_DIGEST = "87fdf5721e0fa3d2c2d35d1b7e70562aa8eccaf05905992a2e18c856fb6602d0"
 
     def test_registry_read_reachable_in_dry_run_is_time_bounded(self):
         # The mode holds prod-train; a hung registry read must not hold it for the whole job cap.

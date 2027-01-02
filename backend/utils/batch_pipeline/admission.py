@@ -387,7 +387,6 @@ async def authorize(
                     and (idle or legacy is None or stamped_period(row) is not None)
                     # flush() stamps missing generations and checks a separate journal fence.
                     and row.get('privacy_generation') is not None
-                    and row.get('journal_generation') is None
                 )
 
             def recheck(tx, checked=None):

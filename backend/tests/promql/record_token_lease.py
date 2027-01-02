@@ -12,26 +12,17 @@ ALERT = 'RecordTokenLeaseBacklog'
 
 
 def scenarios():
-    def series(ages, *, releases=True):
-        rows = [
+    def series(**outcomes):
+        labels = 'job="{job}",phase="{phase}",outcome="{outcome}",instance="pod"'
+        return [
             {
-                'series': 'omi_record_seal_oldest_age_seconds{job="record-seal-worker",instance="idle"}',
-                'values': ' '.join(['NaN'] * 121),
+                'series': 'omi_go_batch_session_steps_total{'
+                + labels.format(job='prod-omi-workerd', phase='recording_due', outcome=outcome)
+                + '}',
+                'values': values,
             }
+            for outcome, values in outcomes.items()
         ]
-        for index, age in enumerate(ages):
-            prefix = f'_x{index * 30 - 1} ' if index else ''
-            labels = f'{{job="record-seal-repair",instance="pod-{index}"}}'
-            rows.extend(
-                [
-                    {'series': 'omi_record_seal_oldest_age_seconds' + labels, 'values': prefix + f'{age}x24 stale'},
-                    {
-                        'series': 'omi_record_token_lease_expired_sealed_total' + labels,
-                        'values': prefix + ('0+1x24 stale' if releases else '0x24 stale'),
-                    },
-                ]
-            )
-        return rows
 
     def case(name, rows, firing):
         return {
@@ -47,26 +38,26 @@ def scenarios():
             ],
         }
 
+    other_phase = [dict(row, series=row['series'].replace('recording_due', 'seal')) for row in series(held='0+1x120')]
+    restarted = [
+        {'series': row['series'].replace('"pod"', f'"pod-{i}"'), 'values': values}
+        for i, values in enumerate(('0+1x40 stale', '_x40 0+1x79'))
+        for row in series(held='')
+    ]
     return [
-        case('flat backlog survives pod gaps and idle NaN', series([86400] * 3), True),
-        # A positive legacy epoch-pinned sample is indistinguishable from a
-        # real stalled backlog here. Reject invalid clocks at the producer.
-        case('legacy epoch-pinned sample demonstrates producer validation requirement', series([1794191453] * 3), True),
-        case('corrected producer clears a legacy epoch-pinned series', series([1794191453, 0, 0]), False),
-        case('all invalid enqueue clocks export zero and stay quiet', series([0] * 3), False),
-        case('falling backlog across replacement pods stays quiet', series([86400, 82000, 78000]), False),
-        case('no recent lease release stays quiet', series([86400] * 3, releases=False), False),
+        case('due rows stay held and nothing closes', series(held='0+1x120'), True),
+        case('held rows across a pod replacement still fire', restarted, True),
+        case('rows that lost their audio pointer count as stuck', series(missing='0+1x120'), True),
+        case('one close an hour shows the owner works', series(held='0+1x120', sealed='0+1x120'), False),
         case(
-            'idle NaN is not a valid repair age',
-            [
-                {
-                    'series': 'omi_record_seal_oldest_age_seconds{job="record-seal-worker"}',
-                    'values': ' '.join(['NaN'] * 121),
-                },
-                {'series': 'omi_record_token_lease_expired_sealed_total', 'values': '0+1x120'},
-            ],
-            False,
+            'a close that stopped over an hour ago no longer hides the stall',
+            series(held='0+1x120', sealed='5x120'),
+            True,
         ),
+        case('partial saves count as a close', series(held='0+1x120', partial='0+1x120'), False),
+        case('live recordings alone stay quiet', series(live='0+1x120'), False),
+        case('no due rows stays quiet', [], False),
+        case('another phase never counts', other_phase, False),
     ]
 
 

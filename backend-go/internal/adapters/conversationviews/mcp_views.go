@@ -12,6 +12,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel/rowfacts"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel/rowprep"
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel/rowvisible"
 	"github.com/BasedHardware/omi/backend-go/internal/api/mcpoauth"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
@@ -27,7 +28,7 @@ func (s *Store) prepareMCPDetail(tx docstore.TenantReadTx, uid string, q mcpoaut
 	if err != nil {
 		return storedDetail{}, nil, err
 	}
-	if row.ID != "" && row.ID != q.ID || !mcpVisibleRow(row, q.Now) || playback.Quarantined(r.Fields) || playback.Withdrawn(r.Fields) {
+	if row.ID != "" && row.ID != q.ID || !mcpVisibleRow(row, q.Now) || playback.Quarantined(r.Fields) || playback.Withdrawn(r.Fields) || rowvisible.HiddenLegacyRecording(r.Fields, q.Now) {
 		return storedDetail{}, nil, ErrMissing
 	}
 	if row.Locked {
@@ -260,7 +261,7 @@ func (s *Store) batchDetails(tx docstore.TenantReadTx, uid string, q mcpoauth.Re
 
 func batchVisible(r docstore.ScanRow, id string, q mcpoauth.ReadQuery) bool {
 	row, err := storedProjection(r.Fields)
-	return err == nil && (row.ID == "" || row.ID == id) && !playback.Quarantined(r.Fields) && !playback.Withdrawn(r.Fields) && mcpVisibleRow(row, q.Now)
+	return err == nil && (row.ID == "" || row.ID == id) && !playback.Quarantined(r.Fields) && !playback.Withdrawn(r.Fields) && !rowvisible.HiddenLegacyRecording(r.Fields, q.Now) && mcpVisibleRow(row, q.Now)
 }
 
 func (s *Store) batchDetail(tx docstore.TenantReadTx, uid string, q mcpoauth.ReadQuery, r docstore.ScanRow, budget *viewBudget) (mcpDoc, error) {

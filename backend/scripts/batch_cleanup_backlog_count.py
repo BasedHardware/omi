@@ -175,7 +175,7 @@ def job_table(reader: Reader, namespace: str, now: float) -> list[tuple]:
         ('batch_retry_recovery', [('state', 'retry'), ('available_at', now)]),
         ('batch_lease_recovery', [('state', 'leased'), ('lease_until', now)]),
         ('record_recovery_promotion', [('state', 'record_recovery_waiting'), ('available_at', now)]),
-        ('record_seal_sweeper (record_pending)', [('state', 'record_pending')]),
+        ('record_pending', [('state', 'record_pending')]),
         (
             'vendor_overflow_pump',
             [('state', 'ready'), ('compute_decision.outcome', 'unattempted'), ('overflow_due_at', now)],

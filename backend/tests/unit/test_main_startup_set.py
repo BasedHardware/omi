@@ -29,8 +29,6 @@ FULL_TASKS = [
     'startup_deletion_wipe_reconcile',
     'periodic_deletion_wipe_reconcile',
     'startup_listen_finalization_reconcile',
-    'startup_stale_processing_reconcile',
-    'startup_stale_in_progress_reconcile',
     'startup_byok_abandonment_reconcile',
     'periodic_listen_finalization_reconcile',
     'auto_monthly_reconcile',
@@ -102,7 +100,7 @@ def test_startup_starts_todays_full_set_in_order(startup):
     assert startup.run() == FULL_TASKS
     for name, call in startup.calls.items():
         assert call.called, name
-    assert startup.calls['run_blocking'].call_count == 6
+    assert startup.calls['run_blocking'].call_count == 4
     assert main.app.state.batch_pipeline_serving is None
     assert main.app.state.messaging_runtime is None
 

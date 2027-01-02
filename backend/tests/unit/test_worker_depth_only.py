@@ -92,7 +92,10 @@ class Cluster:
             self.sibling_reads += 1
             if self.sibling_reads in self.sibling_admission:
                 self.sibling_admission[self.sibling_reads](self.siblings)
-            return {"items": copy.deepcopy(self.siblings)}
+            # kubectl returns a bare object, not a List, when one named resource is requested.
+            return (
+                copy.deepcopy(self.siblings[0]) if len(self.siblings) == 1 else {"items": copy.deepcopy(self.siblings)}
+            )
         assert args[:5] == ("patch", "deployment", depth.TARGET, "--type=json", "-p")
         ops = json.loads(args[5])
         requests = self.previews if "--dry-run=server" in args else self.writes
@@ -162,7 +165,10 @@ class WorkerDepthOnlyTest(unittest.TestCase):
         self.assertNotIn("rollout wait", cluster.commands)
         self.assertEqual(depth_binding(cluster.primary)["value"], "3")
         self.assertNotIn(PRIVATE, json.dumps([cluster.receipts, cluster.previews]))
-        self.assertEqual(len(cluster.receipts[0]["preserved_sibling_templates"]), 4)
+        self.assertEqual(
+            cluster.receipts[0]["preserved_sibling_templates"], [f"{kind}/{name}" for kind, name in depth.SIBLINGS]
+        )
+        self.assertEqual(depth.SIBLINGS, (("Deployment", f"{depth.TARGET}-t4"),))
 
     def test_apply_and_inverse_use_identical_forward_preview_and_write(self):
         for current, target in (("3", "4"), ("4", "3")):

@@ -2,12 +2,31 @@
 
 from datetime import datetime, timedelta, timezone
 import hashlib
+import logging
 import math
 import time
 
 from config.refactor_modes import default_on
-from database.recording_part_reads import COLLECTION, deletion_markers, due_reviews
+from config.record_wal_duplicate import MERGE_TARGET_FIELD
+from database.recording_part_reads import COLLECTION, DELETION_PAGE, deletion_markers, due_reviews
 from models.sync_job_status import RECORDING_PART_PREFIX as PREFIX
+
+logger = logging.getLogger(__name__)
+
+RESTRICTED = (
+    'discarded',
+    'is_locked',
+    'sync_merged_from',
+    'smart_merge',
+    MERGE_TARGET_FIELD,
+    'record_audio_removal_pending',
+    'v3_audio_erased',
+    'v3_audio_purge_pending',
+)
+
+
+def is_closed_live(row: dict) -> bool:
+    return row.get('record_lane_owner') == 'batch_live_v1' and bool(row.get('record_audio_closed'))
 
 
 def _job(client, uid, handle):
@@ -83,8 +102,6 @@ def _touching(client, tx, uid, start, end):
 
 def _authority(client, tx, uid, context):
     from database.batch_pipeline_privacy import read_batch_owner_snapshot
-    from database.late_rollover_reads import DELETION_PAGE
-    from utils.batch_pipeline.late_rollover import RESTRICTED, is_closed_live
 
     ids = _touching(client, tx, uid, context['start'], context['end'])
     if not ids or len(ids) > 16 or ids != context.get('ids', ids):
@@ -453,3 +470,52 @@ def sweep(client=None, now=None):
 
             due = now + timedelta(hours=1) if any(p['id'] not in expired for p in pending) else firestore.DELETE_FIELD
             snapshot.reference.update(dict(proof=proof, expired=sorted(expired), review_at=due))
+
+
+async def accept_parts(store, uid, cid, sid, source, device, clock, content_id, paths, pin, admit):
+    """A refusal stays a refusal on any missed fence or readback."""
+    from fastapi.responses import JSONResponse
+    from utils.batch_pipeline.audio import audio_unit
+    from utils.executors import db_executor, run_blocking, storage_executor, sync_executor
+    from utils.sync.record_token_lease import handoff_committed
+
+    try:
+        receipt, transcribe, manifest, payloads = await run_blocking(
+            storage_executor, take, store, uid, cid, sid, source, device, clock, content_id, paths
+        )
+    except Exception as error:
+        logger.info('event=recording_parts_refused error_type=%s', type(error).__name__)
+        return None
+    if transcribe and default_on('SYNC_PART_TRANSCRIBE') and admit and pin and pin.admits_go:
+        try:
+            cuts = await run_blocking(sync_executor, speech_cuts, store, uid, manifest, payloads, source, device)
+            cost = sum(math.ceil(len(pcm) / 32000) for _, pcm in cuts)
+            if cuts and await run_blocking(db_executor, reserve, store.client, uid, receipt['job_id'], cost):
+
+                def decode(maximum):
+                    if not status(uid, receipt['job_id']):
+                        raise ValueError('deleted')
+                    for at, pcm in cuts:
+                        unit = audio_unit(at, pcm)
+                        if unit.duration_seconds > maximum:
+                            raise ValueError('too_large')
+                        yield unit
+
+                job_id = receipt['job_id']
+                if not isinstance(job_id, str):
+                    raise ValueError('invalid_job_id')
+                await admit(
+                    content_id=hashlib.sha256(job_id.encode()).hexdigest(),
+                    decode=decode,
+                    routing_pin=pin,
+                    v3_required=True,
+                )
+        except Exception as error:
+            logger.warning('event=recording_parts_transcription_failed error_type=%s', type(error).__name__)
+        try:
+            if await run_blocking(storage_executor, status, uid, receipt['job_id']) != receipt:
+                return None
+        except Exception:
+            return None
+    handoff_committed()
+    return JSONResponse(status_code=202, content=receipt)

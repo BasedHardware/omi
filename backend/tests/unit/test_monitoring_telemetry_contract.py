@@ -27,11 +27,11 @@ from scripts.redis_pager_route import (
     QUEUE_TARGET,
 )
 from scripts.redis_pager_route import REDIS_PAGER_RECEIVER, REDIS_PAGER_TARGET, REDIS_PAGER_UID
-from tests.unit.test_record_seal_cluster_repair_deploy import documents as repair_documents
 from utils.conversations.v3 import metrics as v3_metrics
 
 REPO = Path(__file__).resolve().parents[3]
 MONITORING = REPO / 'backend/charts/monitoring'
+WORKERD = REPO / 'backend-go/deploy/workerd'
 INVENTORY_PATH = MONITORING / 'expected-targets.prod.yaml'
 PROD_VALUES = MONITORING / 'kube-prometheus-stack' / 'prod_omi_monitoring_values.yaml'
 ALERT_RULES = MONITORING / 'alert-rules.json'
@@ -93,8 +93,7 @@ def test_every_record_token_alert_metric_survives_its_producer_scrape_filters(en
     )
     producers = {
         'omi_record_token_late_append_total': {'sync', 'pusher'},
-        'omi_record_token_lease_expired_sealed_total': {'repair'},
-        'omi_record_seal_oldest_age_seconds': {'repair'},
+        'omi_go_batch_session_steps_total': {'workerd'},
     }
     assert queried == set(producers), 'new alert metrics require their actual producer ingestion path'
 
@@ -147,11 +146,30 @@ def test_every_record_token_alert_metric_survives_its_producer_scrape_filters(en
     pusher_monitors = [doc for doc in yaml.safe_load_all(result.stdout) if doc and doc['kind'] == 'PodMonitoring']
     assert {m['metadata']['name'] for m in pusher_monitors} == {'prod-omi-pusher', 'prod-omi-pusher-bulk'}
     primary_monitor = next(m for m in pusher_monitors if m['metadata']['name'] == 'prod-omi-pusher')
-    repair = repair_documents()['PodMonitoring', 'record-seal-repair']
+    workerd = subprocess.run(
+        [
+            'helm',
+            'template',
+            'prod-omi-workerd',
+            str(WORKERD),
+            '-n',
+            'prod-omi-backend',
+            '-f',
+            str(WORKERD / 'values-prod.yaml'),
+        ]
+        + ['--set-string', 'image.digest=sha256:' + 'a' * 64, '--show-only', 'templates/podmonitoring.yaml'],
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    assert workerd.returncode == 0, workerd.stderr
+    workerd_monitor = yaml.safe_load(workerd.stdout)
+    # The alert selects this job, which GMP derives from the PodMonitoring name.
+    assert workerd_monitor['metadata']['name'] == 'prod-omi-workerd'
     paths = {
         'sync': sync_relabels,
         'pusher': primary_monitor['spec']['endpoints'][0].get('metricRelabeling', []),
-        'repair': repair['spec']['endpoints'][0].get('metricRelabeling', []),
+        'workerd': workerd_monitor['spec']['endpoints'][0].get('metricRelabeling', []),
     }
     for metric in queried:
         for producer in producers[metric]:

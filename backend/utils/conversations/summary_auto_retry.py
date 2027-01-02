@@ -27,7 +27,7 @@ from database.conversations_v3_processing import processing_hash
 from database.guarded_scan import GuardedScan, Outcome, ScanPass
 from models.finalization_owner import python_owns_finalization
 from utils.async_tasks import gather_safe
-from utils.conversations import media_disclosure, speaker_budget, transcribing_hold
+from utils.conversations import media_disclosure, speaker_budget
 from utils.conversations.layer import read_product
 from utils.executors import db_executor, postprocess_executor, run_blocking
 from utils.llm.usage_tracker import meter_tokens
@@ -81,8 +81,6 @@ def product_skip_reason(product: dict[str, Any] | None) -> str | None:
         return 'skipped_privacy'
     if historical_tier.is_historical(product):
         return 'skipped_historical'
-    if transcribing_hold.retry_pending(product):
-        return 'skipped_transcription_pending'  # Summary retry cannot transcribe; no STT here.
     if not product.get('transcript_segments'):
         return 'skipped_no_speech'
     return None

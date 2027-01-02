@@ -20,8 +20,8 @@ RECEIPT_STATES = frozenset({'persisted', 'ready', 'quarantined'})
 
 
 def stale_orphan(case, environment, row):
-    from database.stale_conversation_recovery import get_stale_recovery_page
-    from services.conversation_finalization import STALE_AFTER
+    from database.listen_reconnect_page import get_stale_recovery_page
+    from services.conversation_selfheal import STALE_AFTER
 
     if row.get('finalization_job_id') or not row.get('transcript_segments'):
         return False

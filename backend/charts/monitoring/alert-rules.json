@@ -31357,13 +31357,13 @@
       "dashboard_url": "https://monitor.omi.me/d/omi-core-features",
       "summary": "Record token lease closed during uploader activity",
       "user_impact": "Audio remains retained; record closure must not race an active uploader.",
-      "scope": "Server-observed custody appends/frame batches only. Backlog warning requires recent lease-based release activity.",
-      "verification": "Inspect late-append rate, signal-gap histogram and oldest unsealed age. No user-data reads required.",
+      "scope": "Server-observed custody appends/frame batches, plus workerd recording_due outcomes. The backlog warning requires due rows that stay held.",
+      "verification": "Inspect late-append rate, signal-gap histogram and recording_due outcomes. No user-data reads required.",
       "safe_next_action": "P4 auto-revert RECORD_TOKEN_LEASE_MODE to shadow/off; retain all raw audio; lead2 go before the next step.",
       "runbook": "backend/docs/listen_pusher_pipeline/changes/2026-11-09-record-token-lease.md",
-      "threshold": "Any late append pages immediately; non-falling backlog age warns during lease release activity.",
-      "evaluated_bad": "Synthetic late-append counter increases, or positive age slope with lease releases.",
-      "evaluated_good": "Synthetic zero late-appends and falling oldest-unsealed age."
+      "threshold": "Any late append pages immediately; an hour of held due recordings with no close warns.",
+      "evaluated_bad": "Synthetic late-append counter increases, or held recording_due outcomes with no exit.",
+      "evaluated_good": "Synthetic zero late-appends and at least one recording_due exit an hour."
     },
     "labels": {
       "alert_identity": "omi-record-token-lease-late-append",
@@ -31393,7 +31393,7 @@
     "orgID": 1,
     "folderUID": "betdycdziadc0e",
     "ruleGroup": "Record token lease",
-    "title": "Record token lease backlog age is not falling",
+    "title": "Go recording recovery claims rows but closes none",
     "condition": "B",
     "data": [
       {
@@ -31409,7 +31409,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "(deriv((last_over_time((max(omi_record_seal_oldest_age_seconds >= 0))[10m:]))[30m:]) >= bool 0) and on() (last_over_time((max(omi_record_seal_oldest_age_seconds >= 0))[10m:]) > 0) and on() (sum(increase(omi_record_token_lease_expired_sealed_total[1h])) > 0) or vector(0)",
+          "expr": "(sum(increase(omi_go_batch_session_steps_total{job=\"prod-omi-workerd\",phase=\"recording_due\",outcome=~\"held|missing|waiting\"}[1h])) > 0) unless on() (sum(increase(omi_go_batch_session_steps_total{job=\"prod-omi-workerd\",phase=\"recording_due\",outcome=~\"sealed|partial|words_saved|no_audio|visible|erased\"}[1h])) > 0) or vector(0)",
           "instant": true,
           "intervalMs": 1000,
           "maxDataPoints": 43200,
@@ -31460,15 +31460,15 @@
     "keep_firing_for": "0s",
     "annotations": {
       "dashboard_url": "https://monitor.omi.me/d/omi-core-features",
-      "summary": "Record token lease backlog age is not falling",
+      "summary": "Go recording recovery claims rows but closes none",
       "user_impact": "Audio remains retained; record closure must not race an active uploader.",
-      "scope": "Server-observed custody appends/frame batches only. Backlog warning requires recent lease-based release activity.",
-      "verification": "Inspect late-append rate, signal-gap histogram and oldest unsealed age. No user-data reads required.",
+      "scope": "Server-observed custody appends/frame batches, plus workerd recording_due outcomes. The backlog warning requires due rows that stay held.",
+      "verification": "Inspect late-append rate, signal-gap histogram and recording_due outcomes. No user-data reads required.",
       "safe_next_action": "P4 auto-revert RECORD_TOKEN_LEASE_MODE to shadow/off; retain all raw audio; lead2 go before the next step.",
       "runbook": "backend/docs/listen_pusher_pipeline/changes/2026-11-09-record-token-lease.md",
-      "threshold": "Any late append pages immediately; non-falling backlog age warns during lease release activity.",
-      "evaluated_bad": "Synthetic late-append counter increases, or positive age slope with lease releases.",
-      "evaluated_good": "Synthetic zero late-appends and falling oldest-unsealed age."
+      "threshold": "Any late append pages immediately; an hour of held due recordings with no close warns.",
+      "evaluated_bad": "Synthetic late-append counter increases, or held recording_due outcomes with no exit.",
+      "evaluated_good": "Synthetic zero late-appends and at least one recording_due exit an hour."
     },
     "labels": {
       "alert_identity": "omi-record-token-lease-backlog",

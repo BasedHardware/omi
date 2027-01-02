@@ -7,23 +7,6 @@ import (
 	"testing"
 )
 
-func TestLiveCustodyIsRefusedUntilProducerProofCoversPushd(t *testing.T) {
-	t.Parallel()
-	for _, coverage := range []string{"", "pusher", "pushd", "pusher,pushd,other", "pusher pushd"} {
-		var a adapterConfig
-		err := a.readCustody(env(custodyEnv(map[string]string{producerProofCoverageKey: coverage})))
-		if err == nil || !strings.Contains(err.Error(), producerProofCoverageKey) {
-			t.Errorf("coverage %q: %v", coverage, err)
-		}
-	}
-	for _, coverage := range []string{"pusher,pushd", " pushd , pusher "} {
-		var a adapterConfig
-		if err := a.readCustody(env(custodyEnv(map[string]string{producerProofCoverageKey: coverage}))); err != nil {
-			t.Errorf("coverage %q: %v", coverage, err)
-		}
-	}
-}
-
 func TestLiveCustodyRefusesPythonCustodyFlagsItDoesNotPort(t *testing.T) {
 	t.Parallel()
 	for key, value := range map[string]string{
@@ -47,14 +30,6 @@ func TestLiveCustodyRefusesPythonCustodyFlagsItDoesNotPort(t *testing.T) {
 
 }
 
-func TestShadowAndCustodyOffNeverReadTheCoverageKey(t *testing.T) {
-	t.Parallel()
-	// The coverage key gates only live custody: shadow pods and custody-off pods start without it.
-	if _, err := readConfig(env(map[string]string{producerProofCoverageKey: "nonsense"})); err != nil {
-		t.Fatalf("shadow refused on coverage key: %v", err)
-	}
-}
-
 func TestRegionalRawLiveOptInLiftsOnlyItsOwnGate(t *testing.T) {
 	t.Parallel()
 	values := custodyEnv(map[string]string{
@@ -74,7 +49,6 @@ func TestRegionalRawLiveOptInLiftsOnlyItsOwnGate(t *testing.T) {
 		"BUCKET_AUDIO_CANONICAL_REGIONAL": "private",
 		"BUCKET_AUDIO_DERIVED":            "regional",
 		"PUSHD_REGIONAL_RAW_LIVE":         "off",
-		producerProofCoverageKey:          "pusher",
 		"LIVE_PRIVACY_LEASE":              "serve",
 	} {
 		old := values[key]
