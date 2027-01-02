@@ -14,7 +14,7 @@ export default function Footer() {
             className="h-auto w-[70px]"
           />
           <p className="mt-1 text-gray-500">Made in San Fransisco</p>
-          <a href={'mailto:team@basedhardware.com>'} className="hover:underline">
+          <a href="mailto:team@basedhardware.com" className="hover:underline">
             team@basedhardware.com
           </a>
           <div className="mt-3 flex items-center gap-3">
@@ -101,16 +101,6 @@ export default function Footer() {
             <li className="font-bold">Other</li>
             <li>
               <a
-                href="https://airtable.com/appyGfrqMxoUaD1mg/shrswR2uD1LRoFkFX"
-                target={'_blank'}
-                rel={'noreferrer'}
-                className="text-zinc-400 hover:text-white hover:underline md:text-base"
-              >
-                Residency
-              </a>
-            </li>
-            <li>
-              <a
                 href="https://affiliate.basedhardware.com/"
                 target={'_blank'}
                 rel={'noreferrer'}
@@ -162,7 +152,7 @@ export default function Footer() {
             </li>
             <li>
               <a
-                href={'https://airtable.com/appyGfrqMxoUaD1mg/shrkALjXdq7mJMM1W'}
+                href={'https://www.omi.me/pages/invest'}
                 className="text-zinc-400 hover:text-white hover:underline md:text-base"
               >
                 Invest

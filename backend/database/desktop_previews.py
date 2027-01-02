@@ -13,9 +13,8 @@ import re
 from typing import Any, cast
 from urllib.parse import urlparse
 
-from google.cloud.firestore import transactional
 
-from database._client import get_firestore_client
+from database._client import get_firestore_client, transactional
 
 PREVIEW_MANIFESTS_COLLECTION = "desktop_preview_manifests"
 PREVIEW_POINTERS_COLLECTION = "desktop_preview_pointers"
@@ -30,8 +29,28 @@ URL_SCHEME_RE = re.compile(r"^omi-preview-[a-z0-9-]{1,63}$")
 MAX_NOTES_LENGTH = 2_000
 
 
-def _required_string(data: dict[str, Any], key: str, *, max_length: int = 512) -> str:
-    value = data.get(key)
+# Callers may hand these validators untyped Firestore or request payloads, so
+# they accept ``object`` and keep the runtime type checks as the contract.
+def _payload(value: object, message: str) -> dict[str, Any]:
+    if not isinstance(value, dict):
+        raise ValueError(message)
+    return cast(dict[str, Any], value)
+
+
+def _string(value: object, name: str) -> str:
+    if not isinstance(value, str):
+        raise ValueError(f"{name} must be a string")
+    return value
+
+
+def _expected_generation(value: object) -> int:
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+        raise ValueError("expected_generation must be a non-negative integer")
+    return value
+
+
+def _required_string(data: object, key: str, *, max_length: int = 512) -> str:
+    value = _payload(data, "data payload must be a dictionary").get(key)
     if not isinstance(value, str) or not value.strip():
         raise ValueError(f"{key} is required")
     normalized = value.strip()
@@ -40,8 +59,8 @@ def _required_string(data: dict[str, Any], key: str, *, max_length: int = 512) -
     return normalized
 
 
-def _optional_string(data: dict[str, Any], key: str, *, max_length: int = 512) -> str | None:
-    value = data.get(key)
+def _optional_string(data: object, key: str, *, max_length: int = 512) -> str | None:
+    value = _payload(data, "data payload must be a dictionary").get(key)
     if value is None:
         return None
     if not isinstance(value, str):
@@ -52,29 +71,32 @@ def _optional_string(data: dict[str, Any], key: str, *, max_length: int = 512) -
     return normalized or None
 
 
-def _slug(value: str) -> str:
-    if not PREVIEW_SLUG_RE.fullmatch(value):
+def _slug(value: object) -> str:
+    normalized = _string(value, "slug").strip()
+    if not PREVIEW_SLUG_RE.fullmatch(normalized):
         raise ValueError("slug must use lowercase letters, digits, and path-safe hyphens")
-    return value
+    return normalized
 
 
-def _source_sha(value: str) -> str:
-    if not SHA40_RE.fullmatch(value):
+def _source_sha(value: object) -> str:
+    normalized = _string(value, "source_sha").strip()
+    if not SHA40_RE.fullmatch(normalized):
         raise ValueError("source_sha must be a full 40-character commit SHA")
-    return value.lower()
+    return normalized.lower()
 
 
-def _sha256(value: str) -> str:
-    if not SHA256_RE.fullmatch(value):
+def _sha256(value: object) -> str:
+    normalized = _string(value, "dmg_sha256").strip()
+    if not SHA256_RE.fullmatch(normalized):
         raise ValueError("dmg_sha256 must be a SHA-256 digest")
-    return value.lower()
+    return normalized.lower()
 
 
 def _timestamp(data: dict[str, Any], key: str) -> str:
     value = _required_string(data, key, max_length=64)
     try:
         datetime.fromisoformat(value.replace("Z", "+00:00"))
-    except ValueError as exc:
+    except (ValueError, TypeError) as exc:
         raise ValueError(f"{key} must be an ISO-8601 timestamp") from exc
     return value
 
@@ -124,6 +146,7 @@ def _generation(value: object) -> int:
 
 def normalize_preview_manifest(data: dict[str, Any]) -> dict[str, Any]:
     """Validate and narrow a preview's immutable artifact metadata."""
+    data = _payload(data, "preview manifest must be a dictionary")
     slug = _slug(_required_string(data, "slug", max_length=63))
     source_sha = _source_sha(_required_string(data, "source_sha", max_length=40))
     app_name = _required_string(data, "app_name", max_length=128)
@@ -164,17 +187,32 @@ def _build_preview_pointer(
     expected_generation: int | None,
     updated_at: datetime | None = None,
 ) -> dict[str, Any]:
+    current = _payload(current, "current pointer must be a dictionary")
+    manifest = _payload(manifest, "manifest must be a dictionary")
     current_generation = _generation(current.get("generation", 0))
-    if expected_generation is not None and expected_generation != current_generation:
-        raise ValueError(f"generation mismatch: expected {expected_generation}, current {current_generation}")
+    if expected_generation is not None:
+        if _expected_generation(expected_generation) != current_generation:
+            raise ValueError(f"generation mismatch: expected {expected_generation}, current {current_generation}")
     if current.get("source_sha") == manifest["source_sha"]:
         return current
+    if updated_at is not None:
+        updated_at = _datetime(updated_at)
+        if updated_at.tzinfo is None or updated_at.utcoffset() is None:
+            updated_at = updated_at.replace(tzinfo=timezone.utc)
+        else:
+            updated_at = updated_at.astimezone(timezone.utc)
     return {
         "slug": manifest["slug"],
         "source_sha": manifest["source_sha"],
         "generation": current_generation + 1,
-        "updated_at": updated_at or datetime.now(timezone.utc),
+        "updated_at": updated_at if updated_at is not None else datetime.now(timezone.utc),
     }
+
+
+def _datetime(value: object) -> datetime:
+    if not isinstance(value, datetime):
+        raise ValueError("updated_at must be a datetime")
+    return value
 
 
 def _build_preview_delisting(current: dict[str, Any], *, slug: str, expected_generation: int) -> dict[str, Any]:
@@ -199,6 +237,7 @@ def _publish_preview_transaction(
     expected_generation: int | None,
 ) -> dict[str, Any]:
     manifest_snapshot = manifest_ref.get(transaction=transaction)
+    pointer_snapshot = pointer_ref.get(transaction=transaction)
     if getattr(manifest_snapshot, "exists", False):
         raw_existing: object = manifest_snapshot.to_dict()
         existing_data = cast(dict[str, Any], raw_existing) if isinstance(raw_existing, dict) else {}
@@ -208,7 +247,6 @@ def _publish_preview_transaction(
     else:
         transaction.create(manifest_ref, {**manifest, "created_at": datetime.now(timezone.utc)})
 
-    pointer_snapshot = pointer_ref.get(transaction=transaction)
     raw_current: object = pointer_snapshot.to_dict() if getattr(pointer_snapshot, "exists", False) else {}
     current = cast(dict[str, Any], raw_current) if isinstance(raw_current, dict) else {}
     pointer = _build_preview_pointer(current, manifest, expected_generation=expected_generation)
@@ -224,8 +262,8 @@ def publish_preview(
     firestore_client: Any = None,
 ) -> dict[str, Any]:
     """Atomically register an immutable preview and advance only its slug pointer."""
-    if expected_generation is not None and (isinstance(expected_generation, bool) or expected_generation < 0):
-        raise ValueError("expected_generation must be a non-negative integer")
+    if expected_generation is not None:
+        _expected_generation(expected_generation)
     manifest = normalize_preview_manifest(data)
     client = firestore_client if firestore_client is not None else get_firestore_client()
     manifest_ref = client.collection(PREVIEW_MANIFESTS_COLLECTION).document(
@@ -267,9 +305,8 @@ def delist_preview(
     firestore_client: Any = None,
 ) -> dict[str, Any]:
     """Atomically delist one mutable preview pointer, retaining immutable artifacts."""
-    normalized_slug = _slug(slug.strip())
-    if isinstance(expected_generation, bool) or expected_generation < 0:
-        raise ValueError("expected_generation must be a non-negative integer")
+    normalized_slug = _slug(_string(slug, "slug").strip())
+    _expected_generation(expected_generation)
     client = firestore_client if firestore_client is not None else get_firestore_client()
     pointer_ref = client.collection(PREVIEW_POINTERS_COLLECTION).document(normalized_slug)
     transaction = client.transaction()
@@ -279,50 +316,3 @@ def delist_preview(
         slug=normalized_slug,
         expected_generation=expected_generation,
     )
-
-
-def _get_manifest(slug: str, source_sha: str, *, firestore_client: Any) -> dict[str, Any] | None:
-    snapshot = firestore_client.collection(PREVIEW_MANIFESTS_COLLECTION).document(_manifest_id(slug, source_sha)).get()
-    if not getattr(snapshot, "exists", False):
-        return None
-    raw_manifest: object = snapshot.to_dict()
-    manifest_data = cast(dict[str, Any], raw_manifest) if isinstance(raw_manifest, dict) else {}
-    manifest = normalize_preview_manifest(manifest_data)
-    if manifest["slug"] != slug or manifest["source_sha"] != source_sha:
-        raise ValueError("preview manifest identity does not match its registry key")
-    return manifest
-
-
-def get_preview_manifest(slug: str, source_sha: str, *, firestore_client: Any = None) -> dict[str, Any] | None:
-    """Resolve one immutable preview artifact by its slug and full source SHA."""
-    normalized_slug = _slug(slug.strip())
-    normalized_sha = _source_sha(source_sha.strip())
-    client = firestore_client if firestore_client is not None else get_firestore_client()
-    return _get_manifest(normalized_slug, normalized_sha, firestore_client=client)
-
-
-def get_current_preview(slug: str, *, firestore_client: Any = None) -> dict[str, Any] | None:
-    """Resolve a slug's current pointer and its immutable preview artifact."""
-    normalized_slug = _slug(slug.strip())
-    client = firestore_client if firestore_client is not None else get_firestore_client()
-    pointer_snapshot = client.collection(PREVIEW_POINTERS_COLLECTION).document(normalized_slug).get()
-    if not getattr(pointer_snapshot, "exists", False):
-        return None
-    raw_pointer: object = pointer_snapshot.to_dict()
-    pointer_data = cast(dict[str, Any], raw_pointer) if isinstance(raw_pointer, dict) else {}
-    source_sha_raw = pointer_data.get("source_sha")
-    if pointer_data.get("slug") != normalized_slug or not isinstance(source_sha_raw, str):
-        raise ValueError("preview pointer is malformed")
-    source_sha = _source_sha(source_sha_raw)
-    manifest = _get_manifest(normalized_slug, source_sha, firestore_client=client)
-    if manifest is None:
-        raise ValueError("preview pointer references a missing manifest")
-    return {
-        "pointer": {
-            "slug": normalized_slug,
-            "source_sha": source_sha,
-            "generation": _generation(pointer_data.get("generation", 0)),
-            "updated_at": pointer_data.get("updated_at"),
-        },
-        "manifest": manifest,
-    }

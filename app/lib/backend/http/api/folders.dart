@@ -8,7 +8,7 @@ import 'package:omi/utils/logger.dart';
 
 Future<List<Folder>> getFolders() async {
   var response = await makeApiCall(url: '${Env.apiBaseUrl}v1/folders', headers: {}, method: 'GET', body: '');
-  if (response == null) return [];
+  if (response == null) throw Exception('Failed to load folders');
   if (response.statusCode == 200) {
     var body = utf8.decode(response.bodyBytes);
     var folders = (jsonDecode(body) as List<dynamic>)
@@ -20,7 +20,7 @@ Future<List<Folder>> getFolders() async {
   } else {
     Logger.debug('getFolders error ${response.statusCode}');
   }
-  return [];
+  throw Exception('Failed to load folders');
 }
 
 /// Create a new custom folder.
@@ -29,6 +29,8 @@ Future<Folder?> createFolderApi({required String name, String? description, Stri
     url: '${Env.apiBaseUrl}v1/folders',
     headers: {},
     method: 'POST',
+    // This route has no idempotency key: resending after a lost answer adds a second folder.
+    retries: 0,
     body: jsonEncode({
       'name': name,
       if (description != null) 'description': description,
@@ -37,7 +39,7 @@ Future<Folder?> createFolderApi({required String name, String? description, Stri
     }),
   );
   if (response == null) return null;
-  Logger.debug('createFolderApi: ${response.body}');
+  Logger.debug('createFolderApi: ${response.statusCode}');
   if (response.statusCode == 200) {
     final generated = wire.GeneratedFolder.fromJson(jsonDecode(response.body) as Map<String, dynamic>);
     return Folder.fromGenerated(generated);
@@ -68,7 +70,7 @@ Future<Folder?> updateFolderApi(
     body: jsonEncode(body),
   );
   if (response == null) return null;
-  Logger.debug('updateFolderApi: ${response.body}');
+  Logger.debug('updateFolderApi: ${response.statusCode}');
   if (response.statusCode == 200) {
     final generated = wire.GeneratedFolder.fromJson(jsonDecode(response.body) as Map<String, dynamic>);
     return Folder.fromGenerated(generated);

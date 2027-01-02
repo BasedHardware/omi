@@ -30,33 +30,21 @@ taken after this document was first written:
 Since P1 was withdrawn it no longer reports any Stripe import either: `validate_publishable_catalog` now checks
 open decisions and cost-accounting completeness only, so **M1 is the sole remaining publishable gap**.
 
-One consequence of the B1 sentinel ruling is load-bearing and easy to get wrong. The rule is narrow and
-deliberately so: **retiring the sentinel must not silently reinterpret configuration that is already
-deployed.** It says nothing about configuration nobody has deployed.
+The catalog supplies transcription seconds for both plan display and admission. Words and insights
+are usage statistics. Released clients still require their integer limit fields, where zero means unlimited.
+The typed catalog uses `None` for unlimited and treats finite zero as zero.
 
-Only the **Basic** family is bridged, via `_legacy_overlay` in `backend/utils/subscription.py`, which maps a
-legacy `0` to unlimited. That is because production actually ships
-`BASIC_TIER_WORDS_TRANSCRIBED_LIMIT_PER_MONTH=0` and `BASIC_TIER_INSIGHTS_GAINED_LIMIT_PER_MONTH=0` on the old
-meaning; reading those as a finite zero would hand every Free user a zero allowance. The Basic minutes overlay
-is bridged too — charts set `300`, so the zero branch is latent, but a deployed `0` there would make
-`has_transcription_credits` false for every Free user.
-
-The **chat overlays** (`FREE/NEO/OPERATOR_CHAT_QUESTIONS_PER_MONTH`, `ARCHITECT_CHAT_COST_USD_PER_MONTH`) and
-the **Plus transcription overlay** are deliberately **not** bridged: no chart or deploy file sets any of them,
-so there is no deployed configuration to protect, and under David's ruling a finite `0` means zero. That is
-pinned by `TestChatLimitZeroSemantics` in `backend/tests/unit/test_overage_catalog.py`. If one of those vars is
-ever set to `0` in a deploy, bridge it first or the meaning inverts silently.
-
-The catalog's own values always use the typed representation. D2 deletes the overlays and this bridge together.
+The deployment manifest forbids retired Basic quota settings. The chart and workflow checks in
+`backend/tests/unit/test_plan_quota_env_retirement.py` also verify that stale Basic or Plus settings
+cannot change the advertised or enforced transcription allowance. Chat quotas remain independent.
 
 ## Why a repository catalog
 
 The backend enum is the closest existing root, but even it has two shapes: six `PlanType` values and a four-value
 `Subscription.plan` schema (`backend/models/users.py`, origin/main lines 82-95 and 129-133). The backend then rebuilds
 paid, mobile, and desktop sets (`backend/utils/subscription.py`, lines 28-37), plan cards and price environment keys
-(lines 426-494), display names (lines 872-880), and limits (lines 1059-1118). Desktop proactivity is another
-independent table (`backend/routers/desktop_proactivity.py`, lines 41-54). This is not an ownership graph; it is a
-collection of peers.
+(lines 426-494), display names (lines 872-880), and limits (lines 1059-1118). Legacy desktop proactivity also had an independent quota table; it was retired on 2026-10-03.
+The v2 budget now projects the catalog through `backend/config/proactivity_v2.py`.
 
 Stripe cannot be selected as the intended-price authority merely because it is currently the only place an amount
 can be observed. The repository creates subscription Checkout sessions, but its only product/price creation helpers
@@ -138,10 +126,12 @@ subscriber-affecting bug with no code review, and leave no audit trail.
   field, the `--bindings` / `--stripe-snapshot` flags, and their tests.
 - Work item **P1** (import current Stripe amounts) is **withdrawn** -- there is nothing to
   import. Work item **P2** (publication automation) is **withdrawn**.
-- `validate_stripe_price_ids()` at startup becomes the meaningful Stripe check: with amounts
+- `validate_stripe_price_ids()` becomes the meaningful Stripe check: with amounts
   live, the only thing that can break is a configured price id that does not resolve. It is
-  currently existence-only, non-fatal, and skipped in dev -- worth hardening, and that is now
-  the whole of the Stripe-side guard.
+  existence-only, non-fatal, and skipped in dev. It no longer runs at container startup
+  (2026-12-09): one `stripe.Price.retrieve` per price per booting instance exhausted the
+  shared Stripe rate limit during fleet rollouts. Harden it as an on-demand or deploy-time
+  check, never an import-time one.
 - The Q4 acceptance guard loses its price-drift half by construction and reduces to
   identity, quota, and entitlement drift, which are still real.
 
@@ -268,7 +258,7 @@ Retirement sequence:
 
 | Finding | Foundation now | Target resolution |
 |---|---|---|
-| B1: five Free transcription values | **DECIDED (P9/P10): 300 minutes = 18,000s, and the `0 == unlimited` sentinel is retired.** The catalog records the finite value in seconds. Backend defaults derive from it, but existing env overlays remain effective, so no policy changes in this PR. | David selects one value. Generated service/client projections replace Helm, Cloud Run, web, and localization literals; every service reports catalog SHA plus effective value. The publishable guard rejects the open decision and undeclared override. |
+| B1: five Free transcription values | **DECIDED (P9/P10): 300 minutes = 18,000s, and the `0 == unlimited` sentinel is retired.** The catalog records the finite value in seconds. Backend display and admission use that value and ignore retired transcription overrides. | David selects one value. Generated service/client projections replace Helm, Cloud Run, web, and localization literals; every service reports catalog SHA plus effective value. The publishable guard rejects the open decision and undeclared override. |
 | B2: split dev Architect IDs | Both monthly IDs and the shared annual ID are in the append-only ledger and resolve to Architect without a live Stripe lookup, so either service's existing subscriber remains recognized. | Read-only import verifies both objects. One environment binding becomes purchasable; the other becomes retained. All services consume the same generated binding, making a split impossible. |
 | B3: two overage predicates and false prose | `enforce_chat_quota` and `utils.overage.is_overage_plan` now call one catalog predicate. Plus/Unlimited-v2 retain hard-cap behavior through explicit open decision B3. | David selects `hard_cap` or `overage` once in the catalog. Enforcement, reporting, UI, and billing projections derive from that field and its typed unit. |
 | B4: paid plans disappear | Paid-plan IDs and telemetry allowlists are generated; the support scanner and sync rate-limit telemetry consume them. Plus and Unlimited-v2 have behavioral coverage. | Remaining consumers may use only the generated set. The consumer registry rejects a new manual predicate. |
@@ -336,7 +326,7 @@ dependencies land without changing a decision. “Judgment” means one owner mu
    - D3b transcription/fair use: `backend/utils/subscription.py`, `backend/utils/fair_use.py`, listen/sync admission,
      and their tests. Depends on D1 for B1. Acceptance: plan selection and defaults contain no manual plan table;
      operational anti-abuse switches remain feature-owned and cannot change a plan entitlement silently.
-   - D3c desktop/phone: `backend/routers/desktop_proactivity.py`, `backend/database/phone_call_config.py`, and
+   - D3c desktop/phone: `backend/config/proactivity_v2.py`, `backend/database/phone_call_config.py`, and
      `backend/utils/phone_calls.py`. Acceptance: Firestore overrides are surfaced as declared effective overlays with
      telemetry; defaults and plan membership are catalog-only.
 

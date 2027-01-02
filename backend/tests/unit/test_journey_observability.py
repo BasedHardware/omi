@@ -4,6 +4,7 @@ from pathlib import Path
 from unittest.mock import MagicMock
 
 import pytest
+from prometheus_client import CollectorRegistry, generate_latest as generate_registry_latest
 
 from services import conversation_finalization
 from utils import metrics
@@ -61,6 +62,11 @@ def test_terminal_finalization_failure_records_once_after_dead_letter(monkeypatc
     dead_letter = MagicMock(return_value=True)
     accepted_at = datetime.now(timezone.utc) - timedelta(seconds=12)
     terminal = MagicMock()
+    monkeypatch.setattr(
+        conversation_finalization.jobs_db,
+        'grant_finalization_budget_requeue',
+        MagicMock(return_value='already_requeued'),
+    )
     monkeypatch.setattr(conversation_finalization.jobs_db, 'mark_finalization_dead_letter', dead_letter)
     monkeypatch.setattr(
         conversation_finalization.jobs_db,
@@ -70,40 +76,50 @@ def test_terminal_finalization_failure_records_once_after_dead_letter(monkeypatc
     monkeypatch.setattr(conversation_finalization, 'LISTEN_FINALIZATION_DEAD_LETTER_TOTAL', MagicMock())
     monkeypatch.setattr(conversation_finalization, 'record_capture_finalization_terminal', terminal)
 
-    assert conversation_finalization.final_attempt_failed('job-1', 2, 3, 4) is True
+    assert conversation_finalization.final_attempt_failed('job-1', 2, 3, 4) == 'dead_letter'
 
     dead_letter.assert_called_once_with('job-1', 2, 3, 4, firestore_client=None)
     terminal.assert_called_once_with('failure', accepted_at)
 
 
 def test_listener_projects_the_closed_durable_finalization_states(monkeypatch):
+    # A process that never ran a summary must not export 0 waits.
+    assert b'listen_finalization_archive_waits' not in metrics.generate_latest()
+    assert b'listen_finalization_oldest_archive_wait_age_seconds' not in metrics.generate_latest()
+
+    registry = CollectorRegistry()
+    monkeypatch.setattr(metrics, 'REGISTRY', registry)
+    monkeypatch.setattr(metrics, '_listen_finalization_summary_metrics_registered', False)
+    assert generate_registry_latest(registry) == b''
+
     durable = MagicMock()
     durable.labels.return_value = MagicMock()
     backlog = MagicMock()
     backlog.labels.return_value = MagicMock()
-    monkeypatch.setattr(
-        conversation_finalization.jobs_db,
-        'get_finalization_job_summary',
-        MagicMock(
-            return_value={
-                'accepted': 9,
-                'success': 3,
-                'failure': 1,
-                'stale': 2,
-                'nonterminal': 1,
-                'blocked_byok': 1,
-                'terminal_unknown': 1,
-                'queued': 1,
-                'leased': 0,
-                'dead_letter': 1,
-                'oldest_nonterminal_age_seconds': 12.5,
-            }
-        ),
-    )
+    summary = {
+        'accepted': 9,
+        'success': 3,
+        'failure': 1,
+        'stale': 2,
+        'nonterminal': 1,
+        'blocked_byok': 1,
+        'terminal_unknown': 1,
+        'queued': 1,
+        'leased': 0,
+        'dead_letter': 1,
+        'byok_abandoned_last_24h': 3,
+        'oldest_nonterminal_age_seconds': 12.5,
+        'oldest_blocked_byok_age_seconds': 42.0,
+        'oldest_dead_letter_age_seconds': 604801.0,
+        'archive_waits': 4,
+        'oldest_archive_wait_age_seconds': 259200.0,
+    }
+    get_summary = MagicMock(side_effect=[RuntimeError('Firestore unavailable'), summary])
+    monkeypatch.setattr(conversation_finalization.jobs_db, 'get_finalization_job_summary', get_summary)
     monkeypatch.setattr(conversation_finalization, 'LISTEN_FINALIZATION_DURABLE_JOBS', durable)
     monkeypatch.setattr(conversation_finalization, 'LISTEN_FINALIZATION_JOB_STATUS', backlog)
-    monkeypatch.setattr(conversation_finalization, 'LISTEN_FINALIZATION_OLDEST_NONTERMINAL_AGE_SECONDS', MagicMock())
-
+    conversation_finalization._publish_job_metrics()
+    assert generate_registry_latest(registry) == b''
     conversation_finalization._publish_job_metrics()
 
     assert {call.kwargs['state'] for call in durable.labels.call_args_list} == {
@@ -115,6 +131,22 @@ def test_listener_projects_the_closed_durable_finalization_states(monkeypatch):
         'blocked_byok',
         'terminal_unknown',
     }
+    exported = generate_registry_latest(registry).decode()
+    assert 'listen_finalization_oldest_nonterminal_age_seconds 12.5' in exported
+    assert 'listen_finalization_oldest_blocked_byok_age_seconds 42.0' in exported
+    assert 'listen_finalization_oldest_dead_letter_age_seconds 604801.0' in exported
+    assert 'listen_finalization_byok_session_abandoned_last_24h 3.0' in exported
+    assert 'listen_finalization_archive_waits 4.0' in exported
+    assert 'listen_finalization_oldest_archive_wait_age_seconds 259200.0' in exported
+    backlog.labels.assert_any_call(status='dead_letter')
+    backlog.labels.return_value.set.assert_any_call(1.0)
+    assert 'listen_finalization_summary_last_success_timestamp_seconds ' in exported
+
+    # Both alerts trust this timestamp: a later failed read must not make the old numbers look new.
+    get_summary.side_effect = RuntimeError('Firestore unavailable')
+    monkeypatch.setattr(conversation_finalization.time, 'time', lambda: 4e9)
+    conversation_finalization._publish_job_metrics()
+    assert generate_registry_latest(registry).decode() == exported
 
 
 def test_idle_metrics_and_monitoring_contract_distinguish_traffic_from_a_missing_scrape_source():
@@ -131,7 +163,11 @@ def test_idle_metrics_and_monitoring_contract_distinguish_traffic_from_a_missing
     assert 'listen_finalization_stale_processing_reconciliations_total{outcome="migrated"}' in exported
 
     monitoring = REPO / 'backend/charts/monitoring'
-    split_alerts = json.loads((monitoring / 'alerts/resilience.json').read_text(encoding='utf-8'))
+    split_alerts = [
+        rule
+        for export in ('resilience.json', 'pusher-finalization.json')
+        for rule in json.loads((monitoring / 'alerts' / export).read_text(encoding='utf-8'))
+    ]
     combined_alerts = json.loads((monitoring / 'alert-rules.json').read_text(encoding='utf-8'))
     expected_ids = {
         'omi-journey-chat-fail',
@@ -203,6 +239,15 @@ def test_idle_metrics_and_monitoring_contract_distinguish_traffic_from_a_missing
     lkg_panel = next(panel for panel in dashboard['panels'] if panel['id'] == 11)
     assert 'route_serving_class="lkg"' in lkg_panel['targets'][0]['expr']
     assert 'fallback_used' not in lkg_panel['targets'][0]['expr']
+    chain_panel = next(panel for panel in dashboard['panels'] if panel['id'] == 15)
+    assert chain_panel['title'].startswith('Live STT chain exhaustion')
+    assert 'omi_fallback_total' in chain_panel['targets'][0]['expr']
+    assert 'omi_listen_accepted_total' in chain_panel['targets'][0]['expr']
+    leg_panel = next(panel for panel in dashboard['panels'] if panel['id'] == 16)
+    assert 'to_mode' in leg_panel['targets'][0]['expr']
+    intake_panel = next(panel for panel in dashboard['panels'] if panel['id'] == 17)
+    assert 'omi_sync_intake_total' in intake_panel['targets'][0]['expr']
+    assert 'Scrape gap' in intake_panel['description']
 
 
 def test_omi_queue_family_is_not_zero_initialised():

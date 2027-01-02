@@ -16,6 +16,7 @@ from the session's current conversation so the load goes through persistence rat
 
 from types import SimpleNamespace
 
+from database.live_producer import LiveProducer
 from routers.listen.transcripts import TranscriptProcessor
 from utils.transcribe_store import conversations_db
 
@@ -25,6 +26,7 @@ class _Persistence:
         self._conversation = conversation
         self._fail_update = fail_update
         self.updates: list[tuple] = []
+        self.producers = []
 
     async def call(self, fn, *args, **kwargs):
         if fn is conversations_db.get_conversation:
@@ -32,8 +34,15 @@ class _Persistence:
         if fn is conversations_db.update_conversation_segments:
             if self._fail_update:
                 raise ConnectionError('firestore unavailable')
+            self.producers.append(kwargs.get('live_producer'))
             self.updates.append(args)
             return None
+        if fn is conversations_db.materialize_translations:
+            if self._fail_update:
+                raise ConnectionError('firestore unavailable')
+            self.producers.append(kwargs.get('live_producer'))
+            self.updates.append(args)
+            return {i: {'id': entry.segment_id} for i, entry in enumerate(args[2])}
         return None
 
 
@@ -60,6 +69,11 @@ async def test_persist_failure_does_not_escape_the_callback():
     # Must not raise. _flush_batch only catches (RuntimeError, ValueError), so an escaping error
     # aborts the batch loop and drops the remaining segments' translations.
     await processor._on_translation_ready('seg-1', 'hola', 'es', 'conv-1')
+    await processor._drain_ready_translations()
+    assert processor._has_unsaved_work()
+    host.persistence._fail_update = False
+    await processor.flush_translations()
+    assert len(host.persistence.updates) == 1 and not processor._has_unsaved_work()
 
 
 async def test_successful_persist_still_writes_the_translation():
@@ -67,8 +81,27 @@ async def test_successful_persist_still_writes_the_translation():
     processor = TranscriptProcessor(host)
 
     await processor._on_translation_ready('seg-1', 'hola', 'es', 'conv-1')
+    await processor._drain_ready_translations()
 
     assert host.persistence.updates, 'the translation should have been persisted'
-    persisted_segments = host.persistence.updates[0][2]
-    assert persisted_segments[0]['translations'][0]['text'] == 'hola'
-    assert persisted_segments[0]['translations'][0]['lang'] == 'es'
+    materialization = host.persistence.updates[0]
+    assert materialization[:2] == ('uid-1', 'conv-1')
+    (entry,) = materialization[2]
+    assert (entry.segment_id, entry.target, entry.translated_text) == ('seg-1', 'es', 'hola')
+
+
+def test_processor_forwards_existing_spoken_language_profile():
+    host = _host(_conversation(), fail_update=False)
+    host.language_profile = SimpleNamespace(expected=('pt', 'en'))
+    processor = TranscriptProcessor(host)
+    assert processor.translation_coordinator.expected_languages == ('pt', 'en')
+    assert processor.translation_coordinator.target_language == 'es'
+
+
+async def test_live_translation_keeps_socket_authority():
+    host = _host(_conversation(), fail_update=False)
+    producer = LiveProducer('uid-1', 'conv-1', 'recording')
+    processor = TranscriptProcessor(host, live_producer=producer)
+    await processor._on_translation_ready('seg-1', 'hola', 'es', 'conv-1')
+    await processor._drain_ready_translations()
+    assert host.persistence.producers == [producer]

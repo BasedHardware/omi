@@ -182,7 +182,7 @@ enum DashboardTaskRefreshService {
     let sevenDaysAgo = calendar.date(byAdding: .day, value: -7, to: now) ?? now
     let limit = DashboardTaskRefreshPolicy.serverFetchLimit
 
-    async let dueWindowItems = fetchDashboardWindowPages(limit: limit) { offset in
+    async let dueWindowItems = fetchDashboardWindowPages { offset in
       try await APIClient.shared.getActionItems(
         limit: limit,
         offset: offset,
@@ -193,7 +193,7 @@ enum DashboardTaskRefreshService {
         authorizationSnapshot: authorizationSnapshot
       )
     }
-    async let recentItems = fetchDashboardWindowPages(limit: limit) { offset in
+    async let recentItems = fetchDashboardWindowPages { offset in
       try await APIClient.shared.getActionItems(
         limit: limit,
         offset: offset,
@@ -208,15 +208,16 @@ enum DashboardTaskRefreshService {
     return dueWindow + recent
   }
 
-  private static func fetchDashboardWindowPages(
-    limit: Int,
+  static func fetchDashboardWindowPages(
     fetch: (Int) async throws -> ActionItemsListResponse
   ) async throws -> [TaskActionItem] {
     var items: [TaskActionItem] = []
-    for page in 0..<DashboardTaskRefreshPolicy.maxServerFetchPages {
-      let response = try await fetch(page * limit)
+    for _ in 0..<DashboardTaskRefreshPolicy.maxServerFetchPages {
+      let response = try await fetch(items.count)
       items.append(contentsOf: response.items)
-      if !response.hasMore || response.items.count < limit { break }
+      // These rows are additions only. Even a truncated page can make progress,
+      // but an empty one cannot advance the offset. Only exact reads confirm removals.
+      if !response.hasMore || response.items.isEmpty { break }
     }
     return items
   }

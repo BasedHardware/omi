@@ -15,7 +15,7 @@ ELSE (pure cache miss, expected soft path with no mode change):
 
 | Field | Values |
 |-------|--------|
-| `component` / `area` | closed enum (`sync_dispatch`, `pusher`, `realtime_hub`, `ptt_cascade`, …) → else `other` |
+| `component` / `area` | closed enum (`sync_dispatch`, `pusher`, `stt_selection`, `stt_live_session`, `realtime_hub`, `ptt_cascade`, …) → else `other` |
 | `from` / `to` | closed enums or `none` |
 | `reason` | shared bounded set (`enqueue_failed`, `circuit_open`, `byok`, …) → else `other` |
 | `outcome` | `recovered` (full UX restored) \| `degraded` (continues with hit) \| `exhausted` (no path left) |
@@ -25,6 +25,7 @@ Emitters:
 - Python: `utils.observability.fallback.record_fallback` → `omi_fallback_total`
 - Swift: `DesktopDiagnosticsManager.recordFallback` → `desktop_health_event`/`fallback_triggered`
 - Rust: `fallback::record_fallback` → fixed-field `tracing` (`event=fallback`)
+- Flutter: `recordFallback` (`app/lib/backend/http/api_fallback.dart`) → `fallback_triggered`; API paths send `other`, the daily device-health row sends `device_health`, a refused retention tuning payload sends `remote_tuning`
 
 Legacy metrics (`llm_gateway_*`, `pusher_sessions_degraded`) stay — do not copy their fat label sets onto new sites. Alert on rates with denominators or dwell gauges; never page on raw absolute counts or successful `recovered` heals.
 

@@ -8,8 +8,63 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:omi/backend/http/api/goals.dart';
 import 'package:omi/backend/preferences.dart';
 
+typedef GoalsFetcher = Future<List<Goal>?> Function();
+
+/// The goal writes, replaceable in tests. A null (or false) answer is a failed write.
+class GoalWrites {
+  const GoalWrites();
+
+  Future<Goal?> create(
+          {required String title,
+          required String goalType,
+          required double targetValue,
+          double currentValue = 0,
+          double minValue = 0,
+          double maxValue = 10,
+          String? unit}) =>
+      createGoalApi(
+          title: title,
+          goalType: goalType,
+          targetValue: targetValue,
+          currentValue: currentValue,
+          minValue: minValue,
+          maxValue: maxValue,
+          unit: unit);
+
+  Future<Goal?> update(String goalId,
+          {String? title,
+          double? targetValue,
+          double? currentValue,
+          double? minValue,
+          double? maxValue,
+          String? unit}) =>
+      updateGoalApi(goalId,
+          title: title,
+          targetValue: targetValue,
+          currentValue: currentValue,
+          minValue: minValue,
+          maxValue: maxValue,
+          unit: unit);
+
+  Future<Goal?> progress(String goalId, double currentValue) => updateGoalProgressApi(goalId, currentValue);
+
+  Future<bool> delete(String goalId) => deleteGoalApi(goalId);
+}
+
 class GoalsProvider extends ChangeNotifier {
   static const String _legacyGoalsStorageKey = 'goals_tracker_local_goals';
+
+  GoalsProvider({GoalsFetcher? goalsFetcher, GoalWrites writes = const GoalWrites()})
+      : _goalsFetcher = goalsFetcher ?? getAllGoals,
+        _writes = writes;
+
+  final GoalsFetcher _goalsFetcher;
+  final GoalWrites _writes;
+
+  /// The last read from the server failed (offline, a server error). With no goals kept locally
+  /// the page shows an error with Try Again, never the empty "Add goal" state (ux-contract §17.2).
+  bool _loadFailed = false;
+  bool get loadFailed => _loadFailed;
 
   List<Goal> _goals = [];
   bool _isLoading = true;
@@ -17,6 +72,9 @@ class GoalsProvider extends ChangeNotifier {
   // Track last goal deletion to prevent API sync from resurrecting deleted goals
   DateTime? _lastGoalDeletion;
   int _sessionGeneration = 0;
+
+  // Deletes waiting for their Undo toast to close (docs/ux-contract.md §4).
+  final Map<String, ({Goal goal, int index})> _stagedDeletes = {};
 
   List<Goal> get goals => _goals;
   bool get isLoading => _isLoading;
@@ -45,7 +103,10 @@ class GoalsProvider extends ChangeNotifier {
   }
 
   void _notifyAfterFrame() {
-    SchedulerBinding.instance.addPostFrameCallback((_) => notifyListeners());
+    final generation = _sessionGeneration;
+    SchedulerBinding.instance.addPostFrameCallback((_) {
+      if (generation == _sessionGeneration) notifyListeners();
+    });
   }
 
   Future<void> _loadFromLocalStorage(int generation) async {
@@ -72,14 +133,18 @@ class GoalsProvider extends ChangeNotifier {
     if (skipApiSync) return;
 
     try {
-      final goals = await getAllGoals();
+      final goals = await _goalsFetcher();
       if (generation != _sessionGeneration) return;
-      if (goals.isNotEmpty) {
-        _goals = goals;
+      _loadFailed = goals == null;
+      if (goals != null) {
+        // A goal waiting on its Undo toast stays hidden until the delete commits or is undone.
+        _goals = goals.where((g) => !_stagedDeletes.containsKey(g.id)).toList();
         await _saveToLocalStorage();
-        _notifyAfterFrame();
+        if (generation == _sessionGeneration) _notifyAfterFrame();
       }
-    } catch (_) {}
+    } catch (_) {
+      if (generation == _sessionGeneration) _loadFailed = true;
+    }
   }
 
   Future<void> _saveToLocalStorage() async {
@@ -97,12 +162,11 @@ class GoalsProvider extends ChangeNotifier {
     return ownerUid.isEmpty ? null : '$_legacyGoalsStorageKey:$ownerUid';
   }
 
-  void clearUserData() {
+  @override
+  void dispose() {
     _sessionGeneration++;
-    _goals = [];
-    _isLoading = false;
-    _lastGoalDeletion = null;
-    notifyListeners();
+    _stagedDeletes.clear();
+    super.dispose();
   }
 
   /// Create a new goal
@@ -116,7 +180,7 @@ class GoalsProvider extends ChangeNotifier {
     String? unit,
   }) async {
     final generation = _sessionGeneration;
-    final goal = await createGoalApi(
+    final goal = await _writes.create(
       title: title,
       goalType: goalType,
       targetValue: targetValue,
@@ -130,7 +194,7 @@ class GoalsProvider extends ChangeNotifier {
     if (goal != null) {
       _goals.add(goal);
       await _saveToLocalStorage();
-      notifyListeners();
+      if (generation == _sessionGeneration) notifyListeners();
     }
 
     return goal;
@@ -147,7 +211,7 @@ class GoalsProvider extends ChangeNotifier {
     String? unit,
   }) async {
     final generation = _sessionGeneration;
-    final updatedGoal = await updateGoalApi(
+    final updatedGoal = await _writes.update(
       goalId,
       title: title,
       targetValue: targetValue,
@@ -163,7 +227,7 @@ class GoalsProvider extends ChangeNotifier {
       if (index != -1) {
         _goals[index] = updatedGoal;
         await _saveToLocalStorage();
-        notifyListeners();
+        if (generation == _sessionGeneration) notifyListeners();
       }
     }
 
@@ -173,7 +237,7 @@ class GoalsProvider extends ChangeNotifier {
   /// Update goal progress only
   Future<Goal?> updateGoalProgress(String goalId, double currentValue) async {
     final generation = _sessionGeneration;
-    final updatedGoal = await updateGoalProgressApi(goalId, currentValue);
+    final updatedGoal = await _writes.progress(goalId, currentValue);
     if (generation != _sessionGeneration) return null;
 
     if (updatedGoal != null) {
@@ -181,7 +245,7 @@ class GoalsProvider extends ChangeNotifier {
       if (index != -1) {
         _goals[index] = updatedGoal;
         await _saveToLocalStorage();
-        notifyListeners();
+        if (generation == _sessionGeneration) notifyListeners();
       }
     }
 
@@ -190,17 +254,67 @@ class GoalsProvider extends ChangeNotifier {
 
   /// Delete a goal
   Future<bool> deleteGoal(String goalId) async {
+    final generation = _sessionGeneration;
     _lastGoalDeletion = DateTime.now();
 
     // Remove from local state immediately (optimistic update)
-    _goals.removeWhere((g) => g.id == goalId);
+    final index = _goals.indexWhere((g) => g.id == goalId);
+    final removed = index == -1 ? null : _goals.removeAt(index);
     await _saveToLocalStorage();
+    if (generation != _sessionGeneration) return false;
     notifyListeners();
 
     // Then delete from server
-    final success = await deleteGoalApi(goalId);
+    bool success;
+    try {
+      success = await _writes.delete(goalId);
+    } catch (_) {
+      success = false; // a malformed answer is a failed delete: the goal comes back (G4)
+    }
+    if (!success && removed != null && generation == _sessionGeneration && !_goals.any((g) => g.id == goalId)) {
+      _goals.insert(index.clamp(0, _goals.length), removed);
+      await _saveToLocalStorage();
+      if (generation == _sessionGeneration) notifyListeners();
+    }
     return success;
   }
+
+  /// Hides the goal now and holds its server delete until [commitStagedGoalDelete];
+  /// [undoStagedGoalDelete] puts it back. Swipe and sheet deletes go through this so they can offer
+  /// Undo (D5) — see `deleteGoalWithUndo`.
+  void stageDeleteGoal(String goalId) {
+    if (_stagedDeletes.containsKey(goalId)) return;
+    final index = _goals.indexWhere((g) => g.id == goalId);
+    if (index == -1) return;
+    _stagedDeletes[goalId] = (goal: _goals.removeAt(index), index: index);
+    notifyListeners();
+  }
+
+  /// Restores a goal hidden by [stageDeleteGoal]. False when it was not staged.
+  bool undoStagedGoalDelete(String goalId) {
+    final staged = _stagedDeletes.remove(goalId);
+    if (staged == null) return false;
+    if (!_goals.any((g) => g.id == goalId)) {
+      _goals.insert(staged.index.clamp(0, _goals.length), staged.goal);
+    }
+    notifyListeners();
+    return true;
+  }
+
+  /// Deletes a goal hidden by [stageDeleteGoal] on the server; on failure it comes back.
+  Future<bool> commitStagedGoalDelete(String goalId) async {
+    final staged = _stagedDeletes.remove(goalId);
+    if (staged == null) return false;
+    // Put it back for one frame's worth of bookkeeping, then run the ordinary delete (optimistic
+    // removal, local storage, server call, rollback on failure).
+    if (!_goals.any((g) => g.id == goalId)) {
+      _goals.insert(staged.index.clamp(0, _goals.length), staged.goal);
+    }
+    return deleteGoal(goalId);
+  }
+
+  @visibleForTesting
+  bool isGoalDeleteStaged(String goalId) => _stagedDeletes.containsKey(goalId);
 
   /// Refresh goals from API
   Future<void> refresh() async {

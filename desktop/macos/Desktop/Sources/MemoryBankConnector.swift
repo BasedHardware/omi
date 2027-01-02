@@ -214,6 +214,23 @@ enum MemoryBankConnector {
 
     let codexHome = home.appendingPathComponent(".codex", isDirectory: true)
     try FileManager.default.createDirectory(at: codexHome, withIntermediateDirectories: true, attributes: nil)
+    let config = codexHome.appendingPathComponent("config.toml")
+    // In-memory rollback point (never logged — it holds the key material).
+    // An existing-but-unreadable file fails closed here, before any mutation.
+    let snapshot = try codexConfigSnapshot(at: config)
+    // `codex mcp add` refuses an existing server name, so an owned entry must be
+    // removed first; a remove failure must not be followed by a blind add.
+    if snapshot.hasOmiEntry {
+      do {
+        _ = try runProcess(
+          executable: cliPath,
+          arguments: ["mcp", "remove", "omi-memory"],
+          environment: processEnvironment(extra: ["CODEX_HOME": codexHome.path]))
+      } catch {
+        throw ConnectError.invalidConfig(
+          "Codex refused to remove the existing Omi entry: \(sanitizeCommandError(error.localizedDescription))")
+      }
+    }
     do {
       _ = try runProcess(
         executable: cliPath,
@@ -224,8 +241,16 @@ enum MemoryBankConnector {
         ],
         environment: processEnvironment(extra: ["CODEX_HOME": codexHome.path]))
     } catch {
+      let addMessage = sanitizeCommandError(error.localizedDescription)
+      do {
+        try restoreCodexConfig(snapshot, at: config)
+      } catch {
+        throw ConnectError.invalidConfig(
+          "Codex rejected the connection update (\(addMessage)), and restoring the previous config failed: \(sanitizeCommandError(error.localizedDescription))"
+        )
+      }
       throw ConnectError.invalidConfig(
-        "Codex rejected the connection update: \(sanitizeCommandError(error.localizedDescription))")
+        "Codex rejected the connection update: \(addMessage)")
     }
 
     guard MemoryExportConnectionDetector.hasExistingConnection(for: .codex, matchingKey: key) else {
@@ -233,6 +258,68 @@ enum MemoryBankConnector {
         "Codex was updated, but Omi could not verify the connection.")
     }
     return "Codex is now connected."
+  }
+
+  private struct CodexConfigSnapshot {
+    /// Original config.toml bytes (nil when the file didn't exist) — held only
+    /// in memory, never written to a backup file or logged.
+    let data: Data?
+    let posixPermissions: NSNumber?
+    /// Whether the file declared an owned `[mcp_servers.omi-memory]` table —
+    /// decides whether `codex mcp remove` must run before `add`.
+    let hasOmiEntry: Bool
+  }
+
+  private static func codexConfigSnapshot(at url: URL) throws -> CodexConfigSnapshot {
+    let fm = FileManager.default
+    var isDirectory: ObjCBool = false
+    // fileExists misses a broken symlink; checking the link itself keeps an
+    // unreadable-but-present path from being misclassified as absent.
+    let isSymlink = (try? fm.destinationOfSymbolicLink(atPath: url.path)) != nil
+    let exists = fm.fileExists(atPath: url.path, isDirectory: &isDirectory) || isSymlink
+    let data: Data?
+    if exists {
+      guard let read = try? Data(contentsOf: url) else {
+        throw ConnectError.invalidConfig(
+          "Codex config exists but could not be read: \(displayPath(for: url)). Fix it, then try again.")
+      }
+      data = read
+    } else {
+      data = nil
+    }
+    let mode = (try? fm.attributesOfItem(atPath: url.path))?[.posixPermissions] as? NSNumber
+    return CodexConfigSnapshot(
+      data: data,
+      posixPermissions: mode,
+      hasOmiEntry: data.map(codexConfigContainsOmiEntry) ?? false)
+  }
+
+  private static func codexConfigContainsOmiEntry(_ data: Data) -> Bool {
+    guard let content = String(data: data, encoding: .utf8) else { return false }
+    for rawLine in content.components(separatedBy: .newlines) {
+      let line = rawLine.trimmingCharacters(in: .whitespaces)
+      guard !line.hasPrefix("#") else { continue }
+      if line.range(
+        of: #"^\[mcp_servers\.(omi-memory|"omi-memory"|'omi-memory')\]"#,
+        options: .regularExpression) != nil
+      {
+        return true
+      }
+    }
+    return false
+  }
+
+  private static func restoreCodexConfig(_ snapshot: CodexConfigSnapshot, at url: URL) throws {
+    let fm = FileManager.default
+    if let data = snapshot.data {
+      let target = url.resolvingSymlinksInPath()
+      try data.write(to: target, options: [.atomic])
+      if let mode = snapshot.posixPermissions {
+        try fm.setAttributes([.posixPermissions: mode], ofItemAtPath: target.path)
+      }
+    } else if fm.fileExists(atPath: url.path) {
+      try fm.removeItem(at: url)
+    }
   }
 
   // MARK: - OpenClaw (mcp.servers + workspace SOUL.md)
@@ -568,7 +655,7 @@ enum MemoryBankConnector {
   @discardableResult
   private static func ensureOpenClawSoulNote(workspace: URL) throws -> Bool {
     let url = workspace.appendingPathComponent("SOUL.md")
-    var soul = (try? String(contentsOf: url, encoding: .utf8)) ?? ""
+    var soul = try readIfPresent(url)
     if soul.contains(marker) { return false }
     if !soul.isEmpty && !soul.hasSuffix("\n") { soul += "\n" }
     soul += "\n" + openClawSoulBlock() + "\n"
@@ -609,11 +696,16 @@ enum MemoryBankConnector {
 
     // 1. Wire the Omi memory MCP into config.yaml (idempotent).
     let cfg = hermesDir.appendingPathComponent("config.yaml")
-    var content = (try? String(contentsOf: cfg, encoding: .utf8)) ?? ""
-    let alreadyWired = hermesEntryIsCurrent(content: content, key: key)
+    let content = try readIfPresent(cfg)
+    let updated = try upsertHermesEntry(content: content, key: key, configURL: cfg)
+    let alreadyWired = updated == content
     if !alreadyWired {
-      content = try upsertHermesEntry(content: content, key: key, configURL: cfg)
-      try content.write(to: cfg, atomically: true, encoding: .utf8)
+      if fm.fileExists(atPath: cfg.path) {
+        let backup = hermesDir.appendingPathComponent("config.yaml.omi-backup")
+        try? fm.removeItem(at: backup)
+        try fm.copyItem(at: cfg, to: backup)
+      }
+      try updated.write(to: cfg, atomically: true, encoding: .utf8)
     }
 
     // 2. Tell the agent to *use* it — append a "search Omi first" note to the
@@ -665,7 +757,7 @@ enum MemoryBankConnector {
   private static func ensureHermesSoulNote(hermesDir: URL) throws -> Bool {
     let fm = FileManager.default
     let url = hermesDir.appendingPathComponent("SOUL.md")
-    var soul = (try? String(contentsOf: url, encoding: .utf8)) ?? ""
+    var soul = try readIfPresent(url)
     if soul.contains(marker) { return false }
     if !soul.isEmpty && !soul.hasSuffix("\n") { soul += "\n" }
     soul += "\n" + hermesSoulBlock() + "\n"
@@ -683,42 +775,74 @@ enum MemoryBankConnector {
     """
   }
 
-  private static func hermesEntry(key: String) -> String {
-    """
-      omi-memory:
-        command: npx
-        args: ["-y", "mcp-remote", "\(mcpURL)", "--header", "Authorization: Bearer \(key)"]
-    """
+  /// A file that exists but cannot be read must stop the connect, never count as empty.
+  private static func readIfPresent(_ url: URL) throws -> String {
+    guard FileManager.default.fileExists(atPath: url.path) else { return "" }
+    do {
+      return try String(contentsOf: url, encoding: .utf8)
+    } catch {
+      throw ConnectError.invalidConfig("Omi couldn't read \(displayPath(for: url)), so nothing was changed.")
+    }
   }
 
-  private static func hermesEntryIsCurrent(content: String, key: String) -> Bool {
-    content.contains(hermesEntry(key: key))
+  private static func hermesEntry(key: String, indent: String = "  ") -> [String] {
+    [
+      "\(indent)omi-memory:",
+      "\(indent)  command: npx",
+      "\(indent)  args: [\"-y\", \"mcp-remote\", \"\(mcpURL)\", \"--header\", \"Authorization: Bearer \(key)\"]",
+    ]
+  }
+
+  private static func indentWidth(_ line: String) -> Int { line.prefix { $0 == " " }.count }
+
+  /// Lines of the entry that starts at `start`, without the blank lines after it. An entry
+  /// Omi once wrote less indented than its neighbours swallowed them; stop at the first
+  /// one, which reads as a bare key with deeper lines below it.
+  private static func hermesEntryRange(_ lines: [String], from start: Int, to limit: Int) -> Range<Int> {
+    var end = start + 1
+    var index = start + 1
+    while index < limit {
+      let line = lines[index]
+      let trimmed = line.trimmingCharacters(in: .whitespaces)
+      if !trimmed.isEmpty {
+        guard indentWidth(line) > indentWidth(lines[start]) else { break }
+        if indentWidth(line) == indentWidth(lines[start + 1]), trimmed.hasSuffix(":"),
+          !["args:", "env:", "headers:", "tools:", "sampling:"].contains(trimmed),
+          index + 1 < limit, indentWidth(lines[index + 1]) > indentWidth(line)
+        {
+          break
+        }
+        end = index + 1
+      }
+      index += 1
+    }
+    return start..<end
   }
 
   private static func upsertHermesEntry(content: String, key: String, configURL: URL) throws -> String {
-    let entry = hermesEntry(key: key)
     var lines = content.components(separatedBy: "\n")
     let hadTrailingNewline = content.hasSuffix("\n")
 
     if let sectionIndex = lines.firstIndex(where: { isTopLevelYAMLKey($0, named: "mcp_servers") }) {
-      let nextTopLevelIndex =
+      var nextTopLevelIndex =
         lines[(sectionIndex + 1)...]
         .firstIndex(where: { !$0.isEmpty && !$0.hasPrefix(" ") && !$0.hasPrefix("\t") }) ?? lines.endIndex
-      if let existingIndex = lines[(sectionIndex + 1)..<nextTopLevelIndex].firstIndex(where: { $0 == "  omi-memory:" })
-      {
-        var endIndex = existingIndex + 1
-        while endIndex < nextTopLevelIndex {
-          let line = lines[endIndex]
-          if line.hasPrefix("    ") || line.isEmpty {
-            endIndex += 1
-          } else {
-            break
-          }
-        }
-        lines.replaceSubrange(existingIndex..<endIndex, with: entry.components(separatedBy: "\n"))
-      } else {
-        lines.insert(contentsOf: entry.components(separatedBy: "\n"), at: sectionIndex + 1)
+      var insertIndex = sectionIndex + 1
+      if let existingIndex = lines[insertIndex..<nextTopLevelIndex].firstIndex(where: {
+        $0.trimmingCharacters(in: .whitespaces) == "omi-memory:"
+      }) {
+        let existing = hermesEntryRange(lines, from: existingIndex, to: nextTopLevelIndex)
+        lines.removeSubrange(existing)
+        nextTopLevelIndex -= existing.count
+        insertIndex = existingIndex
       }
+      // Entries of one YAML mapping must share their indentation.
+      let neighbour = lines[(sectionIndex + 1)..<nextTopLevelIndex].first {
+        let trimmed = $0.trimmingCharacters(in: .whitespaces)
+        return !trimmed.isEmpty && !trimmed.hasPrefix("#")
+      }
+      let indent = neighbour.map { String($0.prefix { $0 == " " }) } ?? "  "
+      lines.insert(contentsOf: hermesEntry(key: key, indent: indent), at: insertIndex)
       var updated = lines.joined(separator: "\n")
       if hadTrailingNewline && !updated.hasSuffix("\n") { updated += "\n" }
       return updated
@@ -732,7 +856,7 @@ enum MemoryBankConnector {
 
     var updated = content
     if !updated.isEmpty && !updated.hasSuffix("\n") { updated += "\n" }
-    updated += "\nmcp_servers:\n" + entry
+    updated += "\nmcp_servers:\n" + hermesEntry(key: key).joined(separator: "\n")
     if hadTrailingNewline || content.isEmpty { updated += "\n" }
     return updated
   }

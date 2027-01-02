@@ -1,3 +1,4 @@
+import Combine
 import OmiTheme
 import SwiftUI
 
@@ -13,6 +14,7 @@ enum ConversationSearchResultFilter {
     starredOnly: Bool,
     date: Date?,
     folderId: String?,
+    includeDiscarded: Bool = false,
     calendar: Calendar = .current
   ) -> [ServerConversation] {
     let dateRange: (start: Date, end: Date)? = date.flatMap { selectedDate in
@@ -22,6 +24,9 @@ enum ConversationSearchResultFilter {
     }
 
     return conversations.filter { conversation in
+      if conversation.status == .inProgress || conversation.deleted || (!includeDiscarded && conversation.discarded) {
+        return false
+      }
       if starredOnly && !conversation.starred { return false }
       if let folderId, conversation.folderId != folderId { return false }
       if let dateRange {
@@ -39,14 +44,26 @@ enum ConversationSearchResultFilter {
 
 struct ConversationsPage: View {
   @ObservedObject var appState: AppState
+  @ObservedObject private var failurePlacement = HomeFailurePlacementStore.shared
+  @ObservedObject private var placementAuth = AuthState.shared
   @Binding var selectedConversation: ServerConversation?
+  @State private var userOpenedID: String?
+  @StateObject var liveRecording = LiveRecordingPreview()
+  @State private var windowVisible = false
   var brainDestination: MemoryHubDestination? = nil
   var onSelectBrainDestination: ((MemoryHubDestination) -> Void)? = nil
+  /// Where the open detail was opened from. Back returns there and names it.
+  var detailOrigin: MemoryHubDestination? = nil
   var initialCaptureMomentTimestamp: TimeInterval? = nil
   var onCaptureFocusResolved: ((Bool) -> Void)? = nil
   var onDiscussInChat: ((ServerConversation) -> Void)? = nil
   var onOpenLinkedTask: ((String) -> Void)? = nil
   @ObservedObject private var automation = ConversationDetailAutomationState.shared
+  @AppStorage(DefaultsKey.meetingMemoryBriefsEnabled.rawValue) private var meetingMemoryBriefsEnabled = false
+  @AppStorage(DefaultsKey.meetingMemoryBriefDismissedKey.rawValue) private var dismissedMeetingBriefKey = ""
+  @State private var meetingBrief: MeetingMemoryBrief?
+  @State private var meetingBriefOwner: RuntimeOwnerAuthorizationSnapshot?
+  @State private var meetingBriefLoadGeneration = 0
 
   /// When true, renders without internal ScrollViews (for embedding in an outer ScrollView)
   var embedded: Bool = false
@@ -68,6 +85,7 @@ struct ConversationsPage: View {
   @State private var isSearching: Bool = false
   @State private var searchError: String? = nil
   @StateObject private var searchCoordinator = DebouncedSearchCoordinator()
+  @StateObject private var rowPrompts = ConversationRowPrompts()
 
   // Date picker state
   @State private var showDatePicker: Bool = false
@@ -91,11 +109,99 @@ struct ConversationsPage: View {
   // Full-screen live transcript overlay
   @State private var isLiveTranscriptExpanded: Bool = false
 
+  /// Whether a refreshed list row should replace the open detail's row value.
+  ///
+  /// Every list publish lands here, including background refreshes that
+  /// replaced the row struct without changing anything the detail renders.
+  /// Re-assigning unconditionally re-inits the detail and — whenever the row's
+  /// `updatedAt` moved — restarted its load task mid-read, dropping the loaded
+  /// summary and re-laying-out the seed row underneath the reader
+  /// (FC-selection-overlay-layout-loop class). The detail request identity is
+  /// the single definition of "the detail must see this": replace only when it
+  /// moved.
+  static func shouldReplaceSelectedConversation(
+    _ current: ServerConversation,
+    with refreshed: ServerConversation
+  ) -> Bool {
+    ConversationDetailRequestToken(conversation: refreshed)
+      != ConversationDetailRequestToken(conversation: current)
+  }
+
+  /// Whether a restore should re-run the active text search rather than patch
+  /// the restored row in place.
+  ///
+  /// Restoring a discarded conversation can reprocess its summary/title, so
+  /// patching the row's fields without revalidating the query can leave a row
+  /// that no longer matches stuck in the result list until the next search.
+  /// A local substring check can't stand in for the server's match semantics,
+  /// so this only decides *whether* to re-ask the server, never what matches.
+  static func shouldRefreshSearchAfterRestore(
+    searchResults: [ServerConversation],
+    searchQuery: String,
+    restoredId: String
+  ) -> Bool {
+    guard !searchQuery.isEmpty else { return false }
+    return searchResults.contains(where: { $0.id == restoredId })
+  }
+
   var body: some View {
+    let selection = mergeSelection
     pageSurface
+      .task(id: placementAuth.userId) {
+        let owner = placementAuth.userId
+        await failurePlacement.refresh()
+        failurePlacement.remember(appState.conversations, for: owner)
+      }
+      .onReceive(appState.$conversations) { rows in
+        liveRecording.observe(rows)
+        failurePlacement.remember(rows, for: placementAuth.userId)
+      }
+      .onReceive(NotificationCenter.default.publisher(for: .runtimeOwnerDidChange)) { _ in
+        liveRecording.reset()
+        failurePlacement.reset()
+        Task { await failurePlacement.refresh() }
+      }
+      .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+        Task { await failurePlacement.refresh() }
+      }
       .frame(maxWidth: .infinity, maxHeight: .infinity)
       .glassContent()
+      .conversationRowPrompts(rowPrompts, appState: appState)
+      .shellConfirmation(
+        isPresented: $showMergeConfirmation,
+        title: "Merge \(selection.mergeableSelectedIds.count) Conversations?",
+        message: "They become one conversation and the originals are deleted. This can't be undone.",
+        confirmTitle: "Merge"
+      ) {
+        Task { await performMerge(confirmedIds: selection.mergeableSelectedIds) }
+      }
+      .onChange(of: selection.mergeableSelectedIds) { _, _ in
+        // A refresh can change the target even when the count stays the same.
+        if showMergeConfirmation { showMergeConfirmation = false }
+      }
+      // Esc on the list peels its own layers — selection mode, then the search — before the shell
+      // gets it. The open detail handles its own Esc.
+      .onEscapeKey(priority: .content) {
+        guard selectedConversation == nil else { return false }
+        if isMultiSelectMode {
+          exitMultiSelect()
+          return true
+        }
+        if !searchQuery.isEmpty {
+          searchQuery = ""
+          return true
+        }
+        return false
+      }
+      .onChange(of: mergeError) { _, error in
+        guard let error else { return }
+        OmiToastCenter.shared.notice(error, systemImage: "exclamationmark.triangle")
+        mergeError = nil
+      }
       .onAppear {
+        if let pendingSearch = SiriPendingConversationSearch.take() {
+          searchQuery = pendingSearch
+        }
         // Load conversations when view appears
         if appState.conversations.isEmpty {
           Task {
@@ -113,6 +219,15 @@ struct ConversationsPage: View {
         }
         consumePendingAutomationOpenConversation()
       }
+      .task(id: meetingMemoryBriefsEnabled) {
+        await refreshMeetingBrief()
+      }
+      .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+        Task { await refreshMeetingBrief() }
+      }
+      .onReceive(Timer.publish(every: 300, on: .main, in: .common).autoconnect()) { _ in
+        Task { await refreshMeetingBrief() }
+      }
       .onReceive(automation.$pendingOpenRequest.compactMap { $0 }) { _ in
         consumePendingAutomationOpenConversation()
       }
@@ -123,13 +238,17 @@ struct ConversationsPage: View {
       .onReceive(
         NotificationCenter.default.publisher(for: .desktopAutomationSetConversationsSearchRequested)
       ) { notification in
-        searchQuery = (notification.userInfo?["query"] as? String) ?? ""
+        searchQuery =
+          SiriPendingConversationSearch.take()
+          ?? (notification.userInfo?["query"] as? String) ?? ""
       }
       // Owner fencing: an in-place account switch posts only .runtimeOwnerDidChange;
       // this page's local state (active search results, multi-select/merge state,
       // folder sheets) otherwise keeps rendering the previous account's rows even
       // after AppState and the repository reset.
       .onReceive(NotificationCenter.default.publisher(for: .runtimeOwnerDidChange)) { _ in
+        SiriPendingConversationSearch.clear()
+        userOpenedID = nil
         selectedConversation = nil
         searchQuery = ""
         searchResults = []
@@ -147,12 +266,31 @@ struct ConversationsPage: View {
         isMerging = false
         mergeError = nil
         isLiveTranscriptExpanded = false
+        meetingBriefLoadGeneration += 1
+        meetingBrief = nil
+        meetingBriefOwner = nil
       }
       .onReceive(appState.$conversations) { conversations in
         guard let selectedConversation,
           let refreshed = conversations.first(where: { $0.id == selectedConversation.id })
         else { return }
+        guard Self.shouldReplaceSelectedConversation(selectedConversation, with: refreshed) else { return }
         self.selectedConversation = refreshed
+      }
+      .onReceive(appState.conversationRestored) { restored in
+        guard
+          Self.shouldRefreshSearchAfterRestore(
+            searchResults: searchResults, searchQuery: searchQuery, restoredId: restored.id)
+        else { return }
+        searchResults = []
+        performSearch(query: searchQuery)
+      }
+      .onReceive(appState.conversationChanged) { change in
+        if change.deleted {
+          searchResults.removeAll { $0.id == change.id }
+        } else if searchResults.contains(where: { $0.id == change.id }) {
+          Task { await refreshSearchResults() }
+        }
       }
       .dismissableSheet(isPresented: $showCreateFolderSheet) {
         FolderFormSheet(folder: nil, onDismiss: { showCreateFolderSheet = false })
@@ -177,15 +315,16 @@ struct ConversationsPage: View {
       BrainSectionPageLayout(
         selected: brainDestination,
         onSelect: onSelectBrainDestination,
+        showsSearch: selectedConversation == nil,
+        onReselect: returnToList,
         search: {
           QuerySearchBar(
             text: $searchQuery,
             accessibilityID: "conversations-search-field",
-            placeholder: "Search conversations…",
+            placeholder: "Search conversations",
             searchSurface: .conversations
           )
           .onChange(of: searchQuery) { _, newValue in
-            if !newValue.isEmpty { selectedConversation = nil }
             submitSearch(newValue)
           }
         },
@@ -202,7 +341,8 @@ struct ConversationsPage: View {
       // Detail view for selected conversation
       ConversationDetailView(
         conversation: selected,
-        onBack: { selectedConversation = nil },
+        onBack: closeDetail,
+        backTitle: detailBackTitle,
         folders: appState.folders,
         onMoveToFolder: { conversationId, folderId in
           await appState.moveConversationToFolder(conversationId, folderId: folderId)
@@ -221,14 +361,53 @@ struct ConversationsPage: View {
             }
           }
         },
+        userOpen: userOpenedID == selected.id,
         initialCaptureMomentTimestamp: initialCaptureMomentTimestamp,
         onCaptureFocusResolved: onCaptureFocusResolved,
         onDiscussInChat: selected.source == .omi ? { onDiscussInChat?(selected) } : nil,
-        onOpenLinkedTask: onOpenLinkedTask
+        onOpenLinkedTask: onOpenLinkedTask,
+        onOpenConversation: openFromUserAction,
+        onCaptureGroupChanged: {
+          // The list refresh is AppState's; an open search holds its own results.
+          if !searchQuery.isEmpty { performSearch(query: searchQuery) }
+        }
       )
     } else {
       // Main view with recording header and conversation list
       mainConversationsView
+    }
+  }
+
+  private var returnsToOrigin: Bool {
+    guard let detailOrigin else { return false }
+    return detailOrigin != .conversations && onSelectBrainDestination != nil
+  }
+
+  private var detailBackTitle: String {
+    returnsToOrigin ? (detailOrigin?.title ?? "Conversations") : "Conversations"
+  }
+
+  private func openFromUserAction(_ row: ServerConversation) {
+    userOpenedID = row.id
+    selectedConversation = row
+  }
+
+  /// Back from the detail: to the page it was opened from, else to the list.
+  private func closeDetail() {
+    userOpenedID = nil
+    selectedConversation = nil
+    if returnsToOrigin, let detailOrigin {
+      onSelectBrainDestination?(detailOrigin)
+    }
+  }
+
+  /// Re-clicking the Conversations chip: close any open detail, then clear the search.
+  private func returnToList() {
+    if selectedConversation != nil {
+      userOpenedID = nil
+      selectedConversation = nil
+    } else if !searchQuery.isEmpty {
+      searchQuery = ""
     }
   }
 
@@ -240,6 +419,7 @@ struct ConversationsPage: View {
   private func handleAutomationOpenConversation(conversationId: String) {
 
     func present(_ conversation: ServerConversation) {
+      userOpenedID = nil
       selectedConversation = conversation
     }
 
@@ -286,6 +466,15 @@ struct ConversationsPage: View {
       if !isLive {
         isLiveTranscriptExpanded = false
       }
+    }
+    .onChange(of: appState.showDiscardedConversations) { _, _ in
+      searchResults = []
+      if !searchQuery.isEmpty { performSearch(query: searchQuery) }
+    }
+    // A row that becomes hidden behind its event's row must not stay selected for
+    // a merge or delete the user can no longer see.
+    .onChange(of: collapsedAwayConversationIds) { _, hidden in
+      selectedConversationIds.subtract(hidden)
     }
   }
 
@@ -339,6 +528,29 @@ struct ConversationsPage: View {
           .transition(.opacity)
       }
 
+      if let meetingBrief, meetingMemoryBriefsEnabled, !appState.isLiveCapturing,
+        !appState.isFinalizingCapture, searchQuery.isEmpty, !appState.hasActiveConversationFilters,
+        !isMultiSelectMode
+      {
+        TimelineView(.periodic(from: .now, by: 30)) { context in
+          if meetingBrief.startsAt > context.date,
+            let owner = meetingBriefOwner, RuntimeOwnerIdentity.isAuthorizationCurrent(owner),
+            dismissedMeetingBriefKey != meetingBriefDismissalKey(meetingBrief, ownerID: owner.ownerID)
+          {
+            MeetingMemoryBriefCard(
+              brief: meetingBrief,
+              onOpenSource: { fact in Task { await openMeetingBriefSource(fact) } },
+              onDismiss: {
+                dismissedMeetingBriefKey = meetingBriefDismissalKey(meetingBrief, ownerID: owner.ownerID)
+              }
+            )
+            .padding(.horizontal, QueryShellLayout.panelPaddingHorizontal)
+            .padding(.top, OmiSpacing.md)
+            .padding(.bottom, OmiSpacing.md)
+          }
+        }
+      }
+
       conversationListSection
     }
     .omiAnimation(.easeInOut(duration: 0.25), value: appState.isLiveCapturing)
@@ -353,14 +565,87 @@ struct ConversationsPage: View {
       GeometryReader { geo in
         ScrollView {
           content
+            // Clear the floating load-more / merge bar so it never covers the last row.
+            .padding(.bottom, floatingBarClearance)
             .frame(maxWidth: .infinity, minHeight: geo.size.height, alignment: .top)
-        }
-        .refreshable {
-          await appState.refreshConversations()
         }
         .glassScrollFade()
       }
     }
+  }
+
+  private func meetingBriefDismissalKey(_ brief: MeetingMemoryBrief, ownerID: String) -> String {
+    "\(ownerID)|\(brief.eventID)|\(brief.startsAt.timeIntervalSince1970)|\(brief.sourceConversationID)"
+  }
+
+  @MainActor
+  private func refreshMeetingBrief() async {
+    meetingBriefLoadGeneration += 1
+    let generation = meetingBriefLoadGeneration
+    guard meetingMemoryBriefsEnabled,
+      let owner = RuntimeOwnerIdentity.captureAuthorizationSnapshot()
+    else {
+      meetingBrief = nil
+      meetingBriefOwner = nil
+      return
+    }
+
+    let now = Date()
+    let events = await SystemCalendarMeetingContextService.shared.upcomingAuthorizedEvents(
+      now: now, horizon: MeetingMemoryBriefComposer.leadWindow)
+    guard generation == meetingBriefLoadGeneration, RuntimeOwnerIdentity.isAuthorizationCurrent(owner),
+      !events.isEmpty
+    else {
+      if generation == meetingBriefLoadGeneration {
+        meetingBrief = nil
+        meetingBriefOwner = nil
+      }
+      return
+    }
+
+    do {
+      let conversations = try await APIClient.shared.getConversations(
+        limit: 100, statuses: [.completed],
+        startDate: now.addingTimeInterval(-MeetingMemoryBriefComposer.lookback), endDate: now,
+        authorizationSnapshot: owner)
+      guard generation == meetingBriefLoadGeneration,
+        RuntimeOwnerIdentity.isAuthorizationCurrent(owner), meetingMemoryBriefsEnabled
+      else { return }
+      meetingBrief = MeetingMemoryBriefComposer.compose(events: events, conversations: conversations, now: now)
+      meetingBriefOwner = meetingBrief == nil ? nil : owner
+    } catch {
+      // This is optional context, not a reason to interrupt the user or block Conversations.
+      guard generation == meetingBriefLoadGeneration else { return }
+      log("Meeting brief unavailable: \(type(of: error))")
+    }
+  }
+
+  @MainActor
+  private func openMeetingBriefSource(_ fact: MeetingMemoryBriefFact) async {
+    let conversationID = fact.sourceConversationID
+    guard let owner = meetingBriefOwner, RuntimeOwnerIdentity.isAuthorizationCurrent(owner),
+      meetingBrief?.sourceConversationID == conversationID, !fact.sourceSegmentIDs.isEmpty
+    else { return }
+    do {
+      let conversation = try await APIClient.shared.getConversation(
+        id: conversationID, authorizationSnapshot: owner)
+      guard RuntimeOwnerIdentity.isAuthorizationCurrent(owner), !conversation.isLocked,
+        !conversation.discarded && !conversation.deleted
+      else { return }
+      automation.prepareCitationFocus(
+        conversationId: conversationID, transcriptSegmentIds: fact.sourceSegmentIDs)
+      openFromUserAction(conversation)
+    } catch {
+      guard RuntimeOwnerIdentity.isAuthorizationCurrent(owner) else { return }
+      OmiToastCenter.shared.notice(
+        "Couldn't open the source conversation. Try again from Conversations.",
+        systemImage: "exclamationmark.triangle")
+    }
+  }
+
+  private var floatingBarClearance: CGFloat {
+    let showsLoadMore = searchQuery.isEmpty && appState.canLoadMoreConversations
+    return showsLoadMore || mergeSelection.showsActionBar ? 34 + OmiSpacing.lg * 2 : 0
   }
 
   /// Bottom-pinned floating controls that overlay the scroll (they must not
@@ -368,9 +653,8 @@ struct ConversationsPage: View {
   /// merge bar applies to both list and search results.
   @ViewBuilder private var floatingActionBars: some View {
     if !embedded {
-      if searchQuery.isEmpty && appState.canLoadMoreConversations
-        && !(isMultiSelectMode && !selectedConversationIds.isEmpty)
-      {
+      let selection = mergeSelection
+      if searchQuery.isEmpty && appState.canLoadMoreConversations && !selection.showsActionBar {
         Button {
           Task {
             await appState.loadMoreConversations()
@@ -388,29 +672,98 @@ struct ConversationsPage: View {
         .accessibilityIdentifier("conversations-load-more")
       }
 
-      if isMultiSelectMode && !selectedConversationIds.isEmpty {
-        mergeActionBar
+      if selection.showsActionBar {
+        mergeActionBar(selection)
           .transition(.move(edge: .bottom).combined(with: .opacity))
       }
     }
   }
 
-  /// IDs of the conversations currently shown to the user — search results while
-  /// a search is active, otherwise the full list. Used to scope "Select All".
+  private var homeConversations: [ServerConversation] {
+    ConversationFailurePlacement.home(
+      appState.conversations.filter { $0.status != .inProgress },
+      confirmed: failurePlacement.enabled, stillWorking: failurePlacement.stillWorking)
+  }
+
+  private var showsPreview: Bool {
+    searchQuery.isEmpty && !appState.hasActiveConversationFilters && !isMultiSelectMode
+  }
+
+  private var previewSession: RuntimeOwnerAuthorizationSnapshot? {
+    guard showsPreview, windowVisible, placementAuth.isSignedIn else { return nil }
+    return RuntimeOwnerIdentity.captureAuthorizationSnapshot()
+  }
+
+  private func updateVisibility() {
+    let window = ShellSummon.shellWindow()
+    windowVisible =
+      window?.isVisible == true && window?.isMiniaturized == false
+      && window?.occlusionState.contains(.visible) == true && !NSApp.isHidden
+  }
+
+  private func pollPreview() async {
+    guard let session = previewSession else { return }
+    while !Task.isCancelled && previewSession == session {
+      await liveRecording.refresh(for: session) {
+        // /live itself registers capture capability, even for an ordinary GET.
+        try await APIClient.shared.get(
+          "v1/conversations/live/preview", includeBYOK: false, authorizationSnapshot: session)
+      } refreshList: {
+        await appState.refreshConversations()
+      }
+      // The list may already have received this ID before the first preview answered.
+      guard !Task.isCancelled, RuntimeOwnerIdentity.isAuthorizationCurrent(session) else { return }
+      liveRecording.observe(appState.conversations)
+      do { try await Task.sleep(for: .seconds(60)) } catch { return }
+    }
+  }
+
+  private var listRows: [ServerConversation] {
+    guard showsPreview else { return homeConversations }
+    return liveRecording.rows(
+      over: homeConversations, capturing: appState.isLiveCapturing,
+      localIDs: [
+        appState.currentBackendConversationId, appState.pendingBackendConversationId,
+        appState.currentClientConversationId,
+      ]
+      .compactMap { $0 }.filter { !$0.isEmpty },
+      finalizing: appState.isFinalizingCapture)
+  }
+
+  /// Match the list's search branch, including the states that replace old hits with a message.
+  private var selectionRows: [ServerConversation] {
+    guard DebouncedSearchCoordinator.isActive(searchQuery) else { return homeConversations }
+    return isSearching || searchError != nil ? [] : visibleSearchResults
+  }
+
+  /// Loaded rows hidden behind their capture group's representative.
+  private var collapsedAwayConversationIds: Set<String> {
+    let rows = selectionRows
+    return Set(rows.map(\.id)).subtracting(CaptureGroupPresentation.collapse(rows).map(\.id))
+  }
+
   private var displayedConversationIds: [String] {
-    searchQuery.isEmpty ? appState.conversations.map { $0.id } : visibleSearchResults.map { $0.id }
+    CaptureGroupPresentation.collapse(selectionRows).map(\.id)
+  }
+
+  private var mergeSelection: ConversationMergeSelection {
+    let current = isMultiSelectMode ? selectedConversationIds : []
+    return ConversationMergeSelection(
+      displayedIds: current.isEmpty ? [] : displayedConversationIds, current: current, isMerging: isMerging)
   }
 
   /// Search is text-only at the API boundary. Apply the same local refinements
   /// to the returned rows so search and list queries have identical AND
   /// semantics without inventing a second backend endpoint.
   private var visibleSearchResults: [ServerConversation] {
-    ConversationSearchResultFilter.apply(
-      searchResults,
-      starredOnly: appState.showStarredOnly,
-      date: appState.selectedDateFilter,
-      folderId: appState.selectedFolderId
-    )
+    ConversationFailurePlacement.home(
+      ConversationSearchResultFilter.apply(
+        searchResults,
+        starredOnly: appState.showStarredOnly,
+        date: appState.selectedDateFilter,
+        folderId: appState.selectedFolderId,
+        includeDiscarded: appState.showDiscardedConversations
+      ), confirmed: failurePlacement.enabled, stillWorking: failurePlacement.stillWorking)
   }
 
   /// Entry point for the multi-select / merge feature. Without this the whole
@@ -418,12 +771,10 @@ struct ConversationsPage: View {
   /// because `isMultiSelectMode` was never set true anywhere.
   private var selectModeButton: some View {
     Button {
-      OmiMotion.withGated(.easeInOut(duration: 0.2)) {
-        isMultiSelectMode.toggle()
-        if !isMultiSelectMode {
-          selectedConversationIds.removeAll()
-          showMergeConfirmation = false
-        }
+      if isMultiSelectMode {
+        exitMultiSelect()
+      } else {
+        OmiMotion.withGated(.easeInOut(duration: 0.2)) { isMultiSelectMode = true }
       }
     } label: {
       HStack(spacing: OmiSpacing.xs) {
@@ -438,8 +789,16 @@ struct ConversationsPage: View {
       .glassChip(isActive: isMultiSelectMode)
     }
     .buttonStyle(.plain)
-    .help(isMultiSelectMode ? "Exit selection" : "Select conversations to merge")
+    .help(isMultiSelectMode ? "Exit selection (Esc)" : "Select conversations to merge")
     .accessibilityIdentifier("conversations-select-toggle")
+  }
+
+  private func exitMultiSelect() {
+    OmiMotion.withGated(.easeInOut(duration: 0.2)) {
+      isMultiSelectMode = false
+      selectedConversationIds.removeAll()
+      showMergeConfirmation = false
+    }
   }
 
   // MARK: - Conversation List Section
@@ -471,20 +830,24 @@ struct ConversationsPage: View {
         // A successful filtered request with no rows is different from an
         // account with no conversations. Keep the recovery action beside the
         // state that caused the empty result instead of suggesting recording.
-        if appState.hasActiveConversationFilters && !appState.isLoadingConversations
+        if failurePlacement.enabled && !appState.conversations.isEmpty && listRows.isEmpty
+          && !appState.isLoadingConversations && appState.conversationsError == nil
+        {
+          HomeFailuresMovedState { onSelectBrainDestination?(.activity) }
+        } else if appState.hasActiveConversationFilters && !appState.isLoadingConversations
           && appState.conversationsError == nil && appState.conversations.isEmpty
         {
           filteredConversationsEmptyView
         } else {
           ConversationListView(
-            conversations: appState.conversations,
+            conversations: listRows,
             isLoading: appState.isLoadingConversations,
             error: appState.conversationsError,
             folders: appState.folders,
             isCompactView: isCompactView,
             onSelect: { conversation in
               AnalyticsManager.shared.memoryListItemClicked(conversationId: conversation.id)
-              selectedConversation = conversation
+              openFromUserAction(conversation)
             },
             onRefresh: {
               Task {
@@ -509,6 +872,11 @@ struct ConversationsPage: View {
         }
       }
     }
+    .onAppear { updateVisibility() }
+    .onReceive(NotificationCenter.default.publisher(for: NSWindow.didChangeOcclusionStateNotification)) { _ in
+      updateVisibility()
+    }
+    .task(id: previewSession) { await pollPreview() }
   }
 
   // MARK: - Search Results View
@@ -518,7 +886,7 @@ struct ConversationsPage: View {
       if isSearching {
         VStack(spacing: OmiSpacing.md) {
           ProgressView()
-          Text("Searching...")
+          Text("Searching…")
             .scaledFont(size: OmiType.body)
             .foregroundColor(Ink.secondary)
         }
@@ -564,7 +932,7 @@ struct ConversationsPage: View {
   @ViewBuilder
   private var searchResultsContent: some View {
     LazyVStack(spacing: OmiSpacing.sm) {
-      ForEach(visibleSearchResults) { conversation in
+      ForEach(CaptureGroupPresentation.collapse(visibleSearchResults)) { conversation in
         ConversationRowView(
           conversation: conversation,
           onTap: {
@@ -574,13 +942,14 @@ struct ConversationsPage: View {
               resultIndex: visibleSearchResults.firstIndex(where: { $0.id == conversation.id }),
               searchIsActive: true
             )
-            selectedConversation = conversation
+            openFromUserAction(conversation)
           },
           folders: appState.folders,
           onMoveToFolder: { conversationId, folderId in
             await appState.moveConversationToFolder(conversationId, folderId: folderId)
           },
           isCompactView: isCompactView,
+          showsFullTimestamp: true,
           isMultiSelectMode: isMultiSelectMode,
           isSelected: selectedConversationIds.contains(conversation.id),
           onToggleSelection: {
@@ -596,7 +965,7 @@ struct ConversationsPage: View {
     }
     .padding(.horizontal, PagePanelVerticalRhythm.horizontalPadding)
     .padding(.top, PagePanelVerticalRhythm.contentGap)
-    .padding(.bottom, isMultiSelectMode && !selectedConversationIds.isEmpty ? 80 : OmiSpacing.lg)
+    .padding(.bottom, mergeSelection.showsActionBar ? 80 : OmiSpacing.lg)
   }
 
   // MARK: - Search
@@ -605,6 +974,17 @@ struct ConversationsPage: View {
     searchCoordinator.submit(query) { submittedQuery in
       performSearch(query: submittedQuery)
     }
+  }
+
+  /// Re-reads the rows on screen after one of them changed, without the loading state.
+  private func refreshSearchResults() async {
+    let query = searchQuery
+    // A search already on its way owns the list; starting another would cancel it.
+    guard !query.isEmpty, !isSearching,
+      let refreshed = try? await appState.searchConversations(query),
+      query == searchQuery
+    else { return }
+    searchResults = refreshed
   }
 
   private func performSearch(query: String) {
@@ -618,13 +998,15 @@ struct ConversationsPage: View {
 
     isSearching = true
     searchError = nil
-    log("Search: Starting search for '\(query)'")
+    log("Search: Starting search")
+    let searchOwner = AuthState.shared.userId
 
     Task {
       do {
         let result = try await appState.searchConversations(query)
         log("Search: Found \(result.count) results")
         searchResults = result
+        failurePlacement.remember(result, for: searchOwner)
         isSearching = false
         SearchAnalytics.queryEntered(surface: .conversations, query: query, resultsCount: result.count)
       } catch is CancellationError {
@@ -703,6 +1085,13 @@ struct ConversationsPage: View {
 
       Section("Refine") {
         Button {
+          Task { await appState.toggleDiscardedConversations() }
+        } label: {
+          Text(appState.showDiscardedConversations ? "Hide Discarded" : "Show Discarded")
+        }
+        .accessibilityIdentifier("conversations-show-discarded")
+
+        Button {
           Task {
             isFilteringStarred = true
             await appState.toggleStarredFilter()
@@ -755,19 +1144,19 @@ struct ConversationsPage: View {
     .popover(isPresented: $showDatePicker) {
       datePickerPopover
     }
-    .help("Filter conversations by collection, starred status, or date")
+    .help("Filter conversations by collection, starred status, date, or show discarded")
     .accessibilityIdentifier("conversations-filter-menu")
   }
 
   private var conversationMoreMenu: some View {
-    Menu {
+    PageMoreMenu(help: "More conversation actions", accessibilityIdentifier: "conversations-more-actions") {
       if !appState.conversations.isEmpty {
         Button {
           OmiMotion.withGated(.easeInOut(duration: 0.2)) {
             isMultiSelectMode = true
           }
         } label: {
-          Label("Select conversations…", systemImage: "checkmark.circle")
+          Label("Select Conversations", systemImage: "checkmark.circle")
         }
       }
 
@@ -775,22 +1164,21 @@ struct ConversationsPage: View {
         Button {
           appState.startTranscription()
         } label: {
-          Label("Start recording", systemImage: "mic.fill")
+          Label("Start Recording", systemImage: "mic.fill")
         }
       }
-    } label: {
-      PageQueryActionLabel(icon: "ellipsis", title: "More")
     }
-    .menuStyle(.borderlessButton)
-    .menuIndicator(.hidden)
-    .fixedSize()
-    .help("More conversation actions")
-    .accessibilityLabel("More conversation actions")
-    .accessibilityIdentifier("conversations-more-actions")
   }
 
   private var activeConversationFilters: [PageActiveFilter] {
     var filters: [PageActiveFilter] = []
+
+    if appState.showDiscardedConversations {
+      filters.append(
+        PageActiveFilter(id: "discarded", title: "Including discarded") {
+          Task { await appState.toggleDiscardedConversations() }
+        })
+    }
 
     if appState.showStarredOnly {
       filters.append(
@@ -818,6 +1206,7 @@ struct ConversationsPage: View {
 
   private var activeConversationFilterCount: Int {
     (appState.showStarredOnly ? 1 : 0)
+      + (appState.showDiscardedConversations ? 1 : 0)
       + (appState.selectedDateFilter == nil ? 0 : 1)
       + (appState.selectedFolderId == nil ? 0 : 1)
   }
@@ -903,10 +1292,10 @@ struct ConversationsPage: View {
 
   // MARK: - Merge Action Bar
 
-  private var mergeActionBar: some View {
+  private func mergeActionBar(_ selection: ConversationMergeSelection) -> some View {
     HStack(spacing: OmiSpacing.lg) {
       // Selection count
-      Text("\(selectedConversationIds.count) selected")
+      Text("\(selection.mergeableSelectedIds.count) selected")
         .scaledFont(size: OmiType.body, weight: .medium)
         .foregroundColor(Ink.secondary)
 
@@ -950,62 +1339,38 @@ struct ConversationsPage: View {
             .scaledFont(size: OmiType.body, weight: .semibold)
         }
         .foregroundColor(
-          selectedConversationIds.count >= 2 ? Ink.surface : Ink.secondary
+          selection.canMerge ? Ink.surface : Ink.secondary
         )
         .padding(.horizontal, OmiSpacing.lg)
         .padding(.vertical, OmiSpacing.sm)
         .background(
           Capsule()
-            .fill(selectedConversationIds.count >= 2 ? Ink.primary : Ink.rowFillHover)
+            .fill(selection.canMerge ? Ink.primary : Ink.rowFillHover)
         )
         .overlay(
           Capsule()
             .strokeBorder(
-              selectedConversationIds.count >= 2 ? Color.clear : Ink.separator, lineWidth: 1)
+              selection.canMerge ? Color.clear : Ink.separator, lineWidth: 1)
         )
       }
       .buttonStyle(.plain)
-      .disabled(selectedConversationIds.count < 2 || isMerging)
+      .disabled(!selection.canMerge)
     }
     .padding(.horizontal, OmiSpacing.lg)
     .padding(.vertical, OmiSpacing.md)
     .glassFloatingBar()
     .padding(.horizontal, OmiSpacing.lg)
     .padding(.bottom, OmiSpacing.lg)
-    .alert("Merge Conversations", isPresented: $showMergeConfirmation) {
-      Button("Cancel", role: .cancel) {}
-      Button("Merge") {
-        Task {
-          await performMerge()
-        }
-      }
-    } message: {
-      Text(
-        "Are you sure you want to merge \(selectedConversationIds.count) conversations? This will combine them into a single conversation and delete the originals. This action cannot be undone."
-      )
-    }
-    .alert(
-      "Merge Failed",
-      isPresented: .init(
-        get: { mergeError != nil },
-        set: { if !$0 { mergeError = nil } }
-      )
-    ) {
-      Button("OK", role: .cancel) {}
-    } message: {
-      Text(mergeError ?? "Failed to merge conversations. Please try again.")
-    }
   }
 
-  private func performMerge() async {
-    guard selectedConversationIds.count >= 2 else { return }
+  private func performMerge(confirmedIds: [String]) async {
+    guard mergeSelection.canConfirm(confirmedIds) else { return }
 
     isMerging = true
     mergeError = nil
 
     do {
-      let ids = Array(selectedConversationIds)
-      let response = try await APIClient.shared.mergeConversations(ids: ids)
+      let response = try await APIClient.shared.mergeConversations(ids: confirmedIds)
 
       log("Merge completed: \(response.message)")
 
@@ -1016,6 +1381,7 @@ struct ConversationsPage: View {
 
       // Refresh conversations to show the merged one
       await appState.refreshConversations()
+      await refreshSearchResults()
 
       // Exit multi-select mode
       OmiMotion.withGated(.easeInOut(duration: 0.2)) {
@@ -1037,7 +1403,22 @@ struct ConversationsPage: View {
 /// Pure selection logic for the conversation multi-select / merge feature.
 /// Kept free of view state so it is unit-testable and so "Select All" is always
 /// scoped to the list the user is actually looking at.
-enum ConversationMergeSelection {
+struct ConversationMergeSelection {
+  let mergeableSelectedIds: [String]
+  let canMerge: Bool
+  var showsActionBar: Bool { !mergeableSelectedIds.isEmpty }
+
+  init(displayedIds: [String], current: Set<String>, isMerging: Bool = false) {
+    // Keep selections from other scopes intact, but count each visible ID only once.
+    var remaining = current
+    mergeableSelectedIds = displayedIds.filter { remaining.remove($0) != nil }
+    canMerge = mergeableSelectedIds.count >= 2 && !isMerging
+  }
+
+  func canConfirm(_ ids: [String]) -> Bool {
+    canMerge && mergeableSelectedIds == ids
+  }
+
   /// Toggle "select all" over the currently displayed list. If every displayed
   /// id is already selected, deselect just those (leaving any selections from
   /// another view intact); otherwise add all displayed ids to the selection.

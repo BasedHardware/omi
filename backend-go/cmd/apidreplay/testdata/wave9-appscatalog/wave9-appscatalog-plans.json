@@ -1,0 +1,53 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-01-02T03:04:05Z",
+    "firestore": {},
+    "id_seed": 7,
+    "providers": [],
+    "redis": {}
+  },
+  "id": "wave9-appscatalog-plans",
+  "normalize": [],
+  "python": {
+    "commit": "483c30ee4c3f919e8d36f4c632aa348c1e11b6ab",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "wave9-appscatalog.plans"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": [
+      {
+        "id": "monthly_recurring",
+        "title": "Monthly Recurring"
+      }
+    ],
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 3,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 200
+  },
+  "unit": "wave9-appscatalog",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-w1"
+      ]
+    ],
+    "method": "GET",
+    "path": "/v1/app/plans",
+    "query": []
+  }
+}

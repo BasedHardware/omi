@@ -11,14 +11,23 @@
         "app/lib/pages/action_items/action_items_page.dart",
         "app/lib/pages/action_items/services/action_item_export_service.dart",
         "app/lib/pages/action_items/widgets/action_item_form_sheet.dart",
+        "app/lib/pages/action_items/widgets/task_projects_sheet.dart",
         "app/lib/pages/conversation_detail/widgets.dart",
+        "app/lib/pages/conversation_detail/widgets/conversation_action_items_section.dart",
         "app/lib/pages/conversations/widgets/goals_widget.dart",
-        "backend/routers/action_items.py"
+        "backend/routers/action_items.py",
+        "backend/utils/open_loops/service.py",
+        "backend/utils/retrieval/tool_services/action_items.py"
       ],
       "test_adapter": "direct_command_contract",
       "writer_anchors": [
         {
-          "path": "backend/routers/action_items.py",
+          "path": "app/lib/pages/action_items/widgets/task_projects_sheet.dart",
+          "symbol": "client.createActionItem",
+          "discover": true
+        },
+        {
+          "path": "backend/utils/retrieval/tool_services/action_items.py",
           "symbol": "action_items_db.create_action_item",
           "discover": true
         },
@@ -39,17 +48,22 @@
         },
         {
           "path": "backend/routers/action_items.py",
-          "symbol": "action_items_db.delete_action_items_for_conversation",
-          "discover": true
-        },
-        {
-          "path": "backend/routers/action_items.py",
           "symbol": "action_items_db.mark_action_item_completed",
           "discover": true
         },
         {
           "path": "backend/routers/action_items.py",
           "symbol": "action_items_db.update_action_item",
+          "discover": true
+        },
+        {
+          "path": "backend/utils/open_loops/service.py",
+          "symbol": "action_items_db.mark_action_item_completed",
+          "discover": true
+        },
+        {
+          "path": "backend/utils/retrieval/tool_services/action_items.py",
+          "symbol": "action_items_db.create_action_items_batch",
           "discover": true
         }
       ]
@@ -59,21 +73,24 @@
       "policy_class": "direct_command",
       "owner_paths": [
         "desktop/macos/Desktop/Sources/Stores/TasksStore.swift",
+        "desktop/macos/Desktop/Sources/Stores/UnsyncedTaskCreateProjection.swift",
+        "desktop/macos/Desktop/Sources/MainWindow/Pages/ConversationDetailSections.swift",
         "desktop/macos/Desktop/Sources/Automation/DesktopAutomationActivationActions.swift",
-        "desktop/macos/Desktop/Sources/MainWindow/Pages/ConversationDetailView.swift",
         "desktop/macos/Desktop/Sources/APIClient.swift",
         "desktop/macos/Desktop/Sources/MainWindow/Pages/TasksPage.swift",
         "desktop/macos/Desktop/Sources/Onboarding/OnboardingPagedIntroCoordinator.swift",
         "desktop/macos/Desktop/Sources/Onboarding/SecondBrain/SBOnboardingModel.swift",
         "desktop/macos/Desktop/Sources/FloatingControlBar/NotchMomentsCoordinator.swift",
         "desktop/macos/Desktop/Sources/ProactiveAssistants/ContextReminders/ContextReminderCoordinator.swift",
-        "backend/routers/desktop_core.py"
+        "desktop/macos/Desktop/Sources/SiriIntegration/SiriIndexHooks.swift",
+        "desktop/macos/Desktop/Sources/SiriIntegration/SiriIntentService.swift",
+        "desktop/macos/Desktop/Sources/SiriIntegration/SiriIntents.swift"
       ],
       "test_adapter": "direct_command_contract",
       "writer_anchors": [
         {
-          "path": "desktop/macos/Desktop/Sources/MainWindow/Pages/ConversationDetailView.swift",
-          "symbol": "client.createTask",
+          "path": "desktop/macos/Desktop/Sources/Stores/UnsyncedTaskCreateProjection.swift",
+          "symbol": "client.createActionItem",
           "discover": true
         },
         {
@@ -87,8 +104,23 @@
           "discover": true
         },
         {
-          "path": "backend/routers/desktop_core.py",
-          "symbol": "action_items_db.create_action_item",
+          "path": "desktop/macos/Desktop/Sources/SiriIntegration/SiriIndexHooks.swift",
+          "symbol": "client.deleteTask",
+          "discover": true
+        },
+        {
+          "path": "desktop/macos/Desktop/Sources/SiriIntegration/SiriIntentService.swift",
+          "symbol": "client.createActionItem",
+          "discover": true
+        },
+        {
+          "path": "desktop/macos/Desktop/Sources/SiriIntegration/SiriIntentService.swift",
+          "symbol": "client.updateActionItem",
+          "discover": true
+        },
+        {
+          "path": "desktop/macos/Desktop/Sources/SiriIntegration/SiriIntents.swift",
+          "symbol": "client.createTask",
           "discover": true
         }
       ]
@@ -111,11 +143,6 @@
         {
           "path": "backend/utils/retrieval/tool_services/action_items.py",
           "symbol": "action_items_db.update_action_item",
-          "discover": true
-        },
-        {
-          "path": "backend/utils/retrieval/tools/action_item_tools.py",
-          "symbol": "action_items_db.create_action_item",
           "discover": true
         },
         {
@@ -213,6 +240,8 @@
       "owner_paths": [
         "backend/utils/conversations/process_conversation.py",
         "backend/utils/conversations/merge_conversations.py",
+        "backend/utils/task_intelligence/conversation_capture.py",
+        "backend/utils/task_intelligence/reminder_policy.py",
         "backend/routers/conversations.py"
       ],
       "test_adapter": "transcript_capture_v2",
@@ -254,12 +283,7 @@
       "writer_anchors": [
         {
           "path": "backend/utils/conversations/process_conversation.py",
-          "symbol": "action_items_db.create_action_items_batch",
-          "discover": true
-        },
-        {
-          "path": "backend/utils/conversations/process_conversation.py",
-          "symbol": "action_items_db.delete_action_items_for_conversation",
+          "symbol": "action_item_refresh_db.replace",
           "discover": true
         }
       ]
@@ -298,12 +322,18 @@
         "backend/routers/task_integrations.py",
         "backend/utils/task_sync.py",
         "app/lib/providers/task_integration_provider.dart",
+        "app/lib/services/integrations/automatic_apple_reminders_export.dart",
         "desktop/macos/Desktop/Sources/CalendarReaderService.swift",
         "desktop/macos/Desktop/Sources/GmailReaderService.swift",
         "desktop/macos/Desktop/Sources/MemoryExportExecutor.swift"
       ],
       "test_adapter": "direct_command_contract",
       "writer_anchors": [
+        {
+          "path": "app/lib/services/integrations/automatic_apple_reminders_export.dart",
+          "symbol": "client.updateActionItem",
+          "discover": true
+        },
         {
           "path": "backend/utils/task_sync.py",
           "symbol": "action_items_db.update_action_item",
@@ -373,6 +403,7 @@
       "policy_class": "shared_capture_policy",
       "owner_paths": [
         "backend/utils/llm/goals.py",
+        "desktop/macos/Desktop/Sources/ProactiveAssistants/Assistants/Goals/GoalGenerationService.swift",
         "desktop/macos/Desktop/Sources/ProactiveAssistants/Assistants/Goals/GoalsAIService.swift"
       ],
       "test_adapter": "transcript_capture_v2",
@@ -380,6 +411,11 @@
         {
           "path": "backend/utils/llm/goals.py",
           "symbol": "goals_db.update_goal_progress",
+          "discover": true
+        },
+        {
+          "path": "desktop/macos/Desktop/Sources/ProactiveAssistants/Assistants/Goals/GoalGenerationService.swift",
+          "symbol": "client.deleteGoal",
           "discover": true
         }
       ]
@@ -412,10 +448,19 @@
         "backend/database/candidates.py",
         "backend/database/task_recommendations.py",
         "backend/routers/candidates.py",
-        "backend/utils/task_intelligence/candidate_service.py"
+        "backend/utils/task_intelligence/candidate_service.py",
+        "backend/utils/task_intelligence/candidate_integration_sweeper.py",
+        "backend/utils/task_intelligence/summary_tasks.py",
+        "backend/database/summary_task_links.py",
+        "desktop/macos/Desktop/Sources/MainWindow/Conversations/ConversationSummaryTaskPromoter.swift"
       ],
       "test_adapter": "direct_command_contract",
       "writer_anchors": [
+        {
+          "path": "backend/utils/task_intelligence/candidate_integration_sweeper.py",
+          "symbol": "action_items_db.update_action_item",
+          "discover": true
+        },
         {
           "path": "backend/database/candidates.py",
           "symbol": "canonical_firestore.action_items",

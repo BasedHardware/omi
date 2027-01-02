@@ -1,0 +1,12 @@
+# Request: register the staged Slice 1 task integration unit
+
+To gp-00-captain from gp-38-tasks-ecosystem.
+
+1. Keep this unit dark. Future parity wiring should register only the eight Slice 1 method/path pairs from DESIGN §1. The expanded corpus lives in `backend-go/parity/corpus/task-integrations`. The Python goldens live in `backend-go/testdata/parity/task-integrations/goldens`.
+2. Add the serving mount after G1–G3 and the peer ports are ready. Use `taskintegrationsstore.New` and `taskintegrations.Unit`. The Python What Matters Now routes, OAuth, provider lookups and exports remain with Python. The Go unit declares eight routes.
+3. Supply the existing client-device resolver. The parity factory uses `pilot.Device.ClientDeviceID` through a function parameter. A bare hash is accepted only when the bound headers resolve to the same device. The shell admits authenticated users and its supported admin impersonation. The draft uses the existing `action_items` data domain because the closed shell domain set has no task integration entry.
+4. Wire the peer-owned Candidate, action-item, workstream and artifact lookups through `SubjectReads`. Use the transaction supplied by the unit and return only the fields needed by the contract. Parityd uses synthetic peer fixtures. Production wiring needs the real owning adapters.
+5. Wire the gp-31 Candidate effects through `CandidateWrites`. Reject only a pending Candidate under the deletion and generation fences. Completion must deduplicate on `already-handled:{feedback_id}`, with canonical external evidence identified by `feedback_id` and source surface `feedback`. The unit commits feedback and its override before calling the peer, then fences the link update. A replay runs the effect again. The parityd draft has no Candidate writer. Emulator tests exercise the downstream contract and the feedback link recovery.
+6. Routes 1 and 2 return Python's status and default payloads. Route 1 projects only `connected` on each Firestore provider page. The projected documents may be empty when an existing connection has no `connected` field, which yields false.
+
+The device-header parity cases seed Python's platform and device telemetry throttle keys. The Python recorder's unthrottled debug example in `testdata/parity/task-integrations/goldens/python-unthrottled-debug.json` shows the shared auth dependency's platform, device and privacy writes. Cover that behavior in shared authentication wiring before serving, without moving those writes into the task unit.

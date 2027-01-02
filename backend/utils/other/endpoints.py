@@ -10,17 +10,28 @@ from starlette.websockets import WebSocket
 from firebase_admin import auth
 from firebase_admin.auth import CertificateFetchError, ExpiredIdTokenError, InvalidIdTokenError, RevokedIdTokenError
 import logging
+
+from database.directory import router as directory_router
+from config import directory_routing
+from config.rollout_cohorts import load_rollout_cohorts
 import redis as redis_pkg
 
 from database.redis_db import check_rate_limit, try_acquire_listen_lock
 from database import users as users_db
-from database.account_deletion_policy import account_deletion_blocks_access
+from database.firestore_tier_context import bind_request_owner
+from database.account_deletion_policy import (
+    ACCOUNT_DELETION_GRACE_STATUS,
+    account_deletion_blocks_access,
+    account_deletion_refusal,
+)
 from database.users import record_client_device, record_user_platform
 from utils.account_cutover.access import (
     cutover_enforcement_enabled,
     enforce_account_cutover_http_access,
     enforce_account_cutover_ws_access,
+    is_cutover_control_path,
 )
+from utils.admin_key import log_admin_key_use
 from utils.api_key_families import FIREBASE_FAMILY, wrong_key_family_detail
 from utils.client_device import resolve_client_device
 from utils.byok import (
@@ -29,9 +40,16 @@ from utils.byok import (
     validate_byok_request,
     validate_byok_websocket_keys,
 )
-from utils.executors import critical_executor, db_executor, run_blocking
+from utils.executors import ExecutorSaturatedError, critical_executor, db_executor, run_blocking
 from utils.rate_limit_config import RATE_POLICIES, RATE_LIMIT_SHADOW, get_effective_limit
-from utils.jit_qa_admission import JITQAAdmissionError, enforce_jit_qa_uid
+from utils.other.raise_site import tag_raise_site
+from utils.other.request_deadline import (
+    RequestDeadlineExceeded,
+    await_within_request_deadline,
+    call_within_request_deadline,
+    request_deadline_exceeded,
+)
+from database.fsr_read_cache import request_read_scope
 
 logger = logging.getLogger(__name__)
 
@@ -41,41 +59,81 @@ WS_AUTH_CODE_ACCOUNT_DELETION = 4005
 WS_AUTH_CODE_ACCOUNT_CUTOVER = 4006
 
 
+def _resolve_request_plane_or_503(uid, *, request=None, signup_platform=None, signup_os=None) -> None:
+    if is_cutover_control_path(getattr(getattr(request, 'url', None), 'path', '')):
+        return
+    try:
+        if not directory_router.routing_active():
+            return
+        directory_router.resolve(uid, signup_platform=signup_platform, signup_os=signup_os)
+    except (directory_router.DirectoryRoutingUnavailable, ValueError) as exc:
+        raise tag_raise_site(
+            HTTPException(status_code=503, detail={'code': 'directory_routing_unavailable', 'retryable': True}),
+            'directory_routing_unavailable',
+        ) from exc
+
+
+def _resolve_request_plane_ws(uid: str) -> None:
+    try:
+        _resolve_request_plane_or_503(uid)
+    except HTTPException as exc:
+        raise WebSocketException(code=1013, reason='directory_routing_unavailable') from exc
+
+
+def _executor_saturated_http_exception(error: ExecutorSaturatedError) -> HTTPException:
+    """Return the retryable HTTP response for bounded critical-work overload."""
+    return tag_raise_site(
+        HTTPException(
+            status_code=503,
+            detail='Service temporarily unavailable. Try again shortly.',
+            headers={'Retry-After': '1'},
+        ),
+        'executor_saturated',
+    )
+
+
+async def run_critical_ws(fn: Callable[..., Any], *args: Any) -> Any:
+    """Run critical WebSocket work and turn overload into a retryable close frame."""
+    try:
+        return await run_blocking(critical_executor, fn, *args)
+    except ExecutorSaturatedError as error:
+        raise WebSocketException(code=1013, reason='Service temporarily unavailable; retry shortly.') from error
+
+
 def get_user_deletion_wipe_status(uid: str) -> str | None:
-    """Read the durable deletion authority without a cache or fail-open shim."""
+    """Read deletion state; Redis faults always fall back to the durable authority."""
     return cast(Callable[[str], str | None], users_db.get_user_deletion_wipe_status)(uid)
 
 
 def _account_deletion_status(uid: str) -> str | None:
-    """Read the uncached deletion authority, failing closed if it is unavailable."""
+    """Read deletion state, failing closed if the durable authority is unavailable."""
     try:
         return get_user_deletion_wipe_status(uid)
     except Exception as error:
         logger.error(
-            'Account-deletion auth fence unavailable for uid=%s error_type=%s',
-            uid,
+            'Account-deletion auth fence unavailable error_type=%s',
             type(error).__name__,
         )
-        raise HTTPException(
-            status_code=503,
-            detail={'code': 'account_deletion_state_unavailable', 'retryable': True},
+        raise tag_raise_site(
+            HTTPException(
+                status_code=503,
+                detail={'code': 'account_deletion_state_unavailable', 'retryable': True},
+            ),
+            'account_deletion_state_unavailable',
         ) from error
 
 
-def enforce_account_deletion_http_access(uid: str) -> None:
+def enforce_account_deletion_http_access(uid: str, *, allow_grace_erase_now: bool = False) -> None:
+    bind_request_owner(uid)
     status = _account_deletion_status(uid)
+    if allow_grace_erase_now and status == ACCOUNT_DELETION_GRACE_STATUS:
+        return
     if account_deletion_blocks_access(status):
-        raise HTTPException(
-            status_code=403,
-            detail={
-                'code': 'account_deletion_in_progress',
-                'status': status,
-                'retryable': False,
-            },
-        )
+        raise HTTPException(status_code=403, detail=account_deletion_refusal(status))
 
 
 def enforce_account_deletion_ws_access(uid: str) -> None:
+    bind_request_owner(uid)
     try:
         status = _account_deletion_status(uid)
     except HTTPException as error:
@@ -94,12 +152,14 @@ def get_user(uid: str) -> Any:
     return auth.get_user(uid)  # type: ignore[reportUnknownVariableType,reportUnknownMemberType]  # firebase_admin auth untyped
 
 
-def verify_token(token: str) -> str:
+def verify_token(token: str, *, request: Any = None) -> str:
     """
     Verify a Firebase token or ADMIN_KEY and return the uid.
 
     Args:
         token: The token to verify (Firebase ID token or ADMIN_KEY format)
+        request: The FastAPI Request or WebSocket, when there is one, for the
+            ADMIN_KEY audit record's caller attribution
 
     Returns:
         The user's uid
@@ -125,12 +185,20 @@ def verify_token(token: str) -> str:
         candidate = token[: len(admin_key)].encode()
         if hmac.compare_digest(candidate, admin_key.encode()) and len(token) > len(admin_key):
             impersonated_uid = token[len(admin_key) :]
-            logger.warning('ADMIN_KEY auth used to impersonate uid=%s', impersonated_uid)
+            log_admin_key_use(
+                admin_key,
+                auth_surface='bearer_token',
+                request=request,
+                impersonated_uid=impersonated_uid,
+                audit_logger=logger,
+            )
             return impersonated_uid
 
     # Verify Firebase token
     try:
         decoded_token = cast(Any, auth.verify_id_token(token))  # type: ignore[reportUnknownMemberType]  # firebase_admin auth untyped
+        if request is not None:
+            request.state.signed_in_uid = decoded_token['uid']
         return decoded_token['uid']
     except InvalidIdTokenError:
         # Only honored when no real Firebase credential is configured — every
@@ -140,14 +208,53 @@ def verify_token(token: str) -> str:
         # main.py's firebase_admin.initialize_app branches). This keeps the
         # bypass inert the moment real credentials are present, without
         # requiring test paths to change what they already do.
+        # A keyless deployment has no credential variable at all; its
+        # customer-data project pin marks it as real just the same.
         no_real_credential = not (
             os.getenv('SERVICE_ACCOUNT_JSON')
             or os.getenv('GOOGLE_APPLICATION_CREDENTIALS')
             or os.getenv('FIREBASE_AUTH_CREDENTIALS_PATH')
+            or os.getenv('OMI_CUSTOMER_DATA_PROJECT')
         )
         if os.getenv('LOCAL_DEVELOPMENT') == 'true' and no_real_credential:
             return '123'
         raise
+
+
+def is_signed_in_owner(request: Any, uid: str) -> bool:
+    """True only when this request carried the owner's own verified login, never ADMIN_KEY."""
+    return bool(uid) and getattr(getattr(request, 'state', None), 'signed_in_uid', None) == uid
+
+
+def get_current_user_uid_for_deletion_status(
+    authorization: str = Header(None),
+    _x_app_platform: str = Header(None, alias='X-App-Platform'),
+    _x_device_id_hash: str = Header(None, alias='X-Device-Id-Hash'),
+    _x_app_version: str = Header(None, alias='X-App-Version'),
+    _read_scope: Any = Depends(request_read_scope),
+    request: Request = None,  # pyright: ignore[reportArgumentType]  # FastAPI injects Request; direct callers omit it
+) -> str:
+    """Authenticate the owner without opening ordinary account access.
+
+    Used by the account-deletion status, restore, and erase-now endpoints,
+    which must remain reachable while the normal auth fence blocks a
+    pending-deletion account. The optional client headers preserve the
+    released delete-account contract without running registration, device,
+    BYOK, or content-recovery side effects.
+    """
+    if not authorization:
+        raise HTTPException(status_code=401, detail='Authorization header not found')
+    if len(str(authorization).split(' ')) != 2:
+        raise HTTPException(status_code=401, detail='Invalid authorization token')
+    token = authorization.split(' ')[1]
+    key_family_mismatch = wrong_key_family_detail(token, FIREBASE_FAMILY)
+    if key_family_mismatch:
+        raise HTTPException(status_code=401, detail=key_family_mismatch)
+    try:
+        return verify_token(token, request=request)
+    except InvalidIdTokenError as error:
+        logger.error(error)
+        raise HTTPException(status_code=401, detail='Invalid authorization token') from error
 
 
 def _enforce_cutover_http_if_request(uid: str, request: Request | None) -> None:
@@ -168,22 +275,90 @@ def _enforce_cutover_http_if_request(uid: str, request: Request | None) -> None:
     )
 
 
+def _recover_locked_content_if_request(uid: str, request: Request | None) -> None:
+    if request is not None and request.method in {'GET', 'POST', 'PATCH', 'PUT'}:
+        from utils.locked_content_recovery import recover_locked_content
+
+        recover_locked_content(uid)
+
+
+def _auth_deadline_exceeded_exception() -> HTTPException:
+    """The tagged retryable 503 for a spent auth budget."""
+    return tag_raise_site(
+        HTTPException(
+            status_code=503,
+            detail={'code': 'auth_deadline_exceeded', 'retryable': True},
+            headers={'Retry-After': '1'},
+        ),
+        'auth_deadline_exceeded',
+    )
+
+
+def _enforce_auth_deadline() -> None:
+    """Answer a retryable 503 once the request's auth budget is spent.
+
+    Only the from-segments route sets a budget (``utils.other.request_deadline``);
+    every other caller is a no-op. The check runs between auth steps, so a chain
+    of slow Firestore reads cannot hold the request past the client's own pool
+    deadline. The whole chain is also bounded by
+    ``call_within_request_deadline``, which abandons a single in-flight call that
+    outlives the budget.
+    """
+    if not request_deadline_exceeded():
+        return
+    raise _auth_deadline_exceeded_exception()
+
+
+def get_current_user_uid_readonly(
+    authorization: str = Header(None),
+    request: Request = None,  # pyright: ignore[reportArgumentType]  # FastAPI injects Request
+    _read_scope: Any = Depends(request_read_scope),
+) -> str:
+    """Verify owner and security fences without device/platform/recovery writes."""
+    uid = get_current_user_uid_for_deletion_status(
+        authorization=authorization, _read_scope=_read_scope, request=request
+    )
+    enforce_account_deletion_http_access(uid)
+    _enforce_cutover_http_if_request(uid, request)
+    _resolve_request_plane_or_503(uid, request=request)
+    validate_byok_request(uid)
+    return uid
+
+
 def get_current_user_uid(
     authorization: str = Header(None),
     x_app_platform: str = Header(None, alias='X-App-Platform'),
     x_device_id_hash: str = Header(None, alias='X-Device-Id-Hash'),
     x_app_version: str = Header(None, alias='X-App-Version'),
     request: Request = None,  # pyright: ignore[reportArgumentType]  # FastAPI injects Request; direct callers omit it
+    _read_scope: Any = Depends(request_read_scope),
 ) -> str:
-    """FastAPI dependency for HTTP endpoints with Authorization header.
+    """Authenticate, enforce account fences and BYOK, then optional registration/recovery.
 
-    Side-effect: records the signup/last-active platform for the user via
-    `record_user_platform`, which is throttled via Redis to one Firestore
-    write per (uid, platform) every 10 minutes. Failures here never fail the
-    request — it's telemetry, not auth.
-
-    Also validates BYOK headers against Firestore enrollment (if applicable).
+    The whole chain runs inside the request deadline when the route sets one, so
+    a single stalled identity or Firestore call cannot hold the request past the
+    client's own pool deadline. Every other caller has no budget and runs inline.
     """
+    try:
+        return call_within_request_deadline(
+            _resolve_current_user_uid,
+            authorization,
+            x_app_platform,
+            x_device_id_hash,
+            x_app_version,
+            request,
+        )
+    except RequestDeadlineExceeded as error:
+        raise _auth_deadline_exceeded_exception() from error
+
+
+def _resolve_current_user_uid(
+    authorization: str | None,
+    x_app_platform: str | None,
+    x_device_id_hash: str | None,
+    x_app_version: str | None,
+    request: Request | None,
+) -> str:
     if not authorization:
         raise HTTPException(status_code=401, detail="Authorization header not found")
     elif len(str(authorization).split(' ')) != 2:
@@ -195,24 +370,27 @@ def get_current_user_uid(
         raise HTTPException(status_code=401, detail=key_family_mismatch)
 
     try:
-        uid = verify_token(token)
+        uid = verify_token(token, request=request)
     except InvalidIdTokenError as e:
         logger.error(e)
         raise HTTPException(status_code=401, detail="Invalid authorization token")
-    try:
-        # This runs immediately after Firebase verification, before any
-        # account-deletion, platform, device, BYOK, Redis, or model work.
-        enforce_jit_qa_uid(uid)
-    except JITQAAdmissionError as error:
-        raise HTTPException(status_code=403, detail="account is not admitted to the isolated JIT QA plane") from error
-
     enforce_account_deletion_http_access(uid)
     _enforce_cutover_http_if_request(uid, request)
+    _resolve_request_plane_or_503(uid, request=request, signup_platform=x_app_platform)
+    _enforce_auth_deadline()
 
+    # Content-free telemetry and surface intent avoid customer-store
+    # registration/recovery writes; security fences above and BYOK still apply.
+    if getattr(getattr(request, 'url', None), 'path', None) in {'/v1/telemetry/fleet', '/v1/users/client-state'}:
+        validate_byok_request(uid)
+        return uid
+
+    _enforce_auth_deadline()
     try:
         record_user_platform(uid, x_app_platform)
     except Exception as e:  # noqa: BLE001 — telemetry must never fail the request
         logger.debug("record_user_platform swallowed error for uid=%s: %s", uid, e)
+    _enforce_auth_deadline()
 
     try:
         device_ctx = resolve_client_device(
@@ -220,21 +398,30 @@ def get_current_user_uid(
             x_device_id_hash=x_device_id_hash,
             x_app_version=x_app_version,
         )
-        record_client_device(
-            uid,
-            client_device_id=device_ctx.client_device_id,
-            platform=device_ctx.platform,
-            app_version=device_ctx.app_version,
-        )
     except Exception as e:  # noqa: BLE001 — telemetry must never fail the request
         logger.debug("record_client_device swallowed error for uid=%s: %s", uid, e)
+    else:
+        _enforce_auth_deadline()
+        try:
+            record_client_device(
+                uid,
+                client_device_id=device_ctx.client_device_id,
+                platform=device_ctx.platform,
+                app_version=device_ctx.app_version,
+            )
+        except Exception as e:  # noqa: BLE001 — telemetry must never fail the request
+            logger.debug("record_client_device swallowed error for uid=%s: %s", uid, e)
+    _enforce_auth_deadline()
 
-    # Validate BYOK keys against Firestore enrollment for ALL authenticated
-    # HTTP endpoints.  Runs after auth so we have the uid.  Lightweight: uses
-    # a 30-second TTL cache for Firestore state, and is a no-op when no BYOK
-    # headers are present.
+    # BYOK enrollment is cached; requests without BYOK headers do no work.
     validate_byok_request(uid)
+    _enforce_auth_deadline()
 
+    _recover_locked_content_if_request(uid, request)
+    _enforce_auth_deadline()
+
+    load_rollout_cohorts(uid)
+    _enforce_auth_deadline()
     return uid
 
 
@@ -244,6 +431,7 @@ def get_current_user_uid_no_byok_validation(
     x_device_id_hash: str = Header(None, alias='X-Device-Id-Hash'),
     x_app_version: str = Header(None, alias='X-App-Version'),
     request: Request = None,  # pyright: ignore[reportArgumentType]  # FastAPI injects Request; direct callers omit it
+    _read_scope: Any = Depends(request_read_scope),
 ) -> str:
     """Auth dependency that skips BYOK fingerprint validation.
 
@@ -262,17 +450,13 @@ def get_current_user_uid_no_byok_validation(
         raise HTTPException(status_code=401, detail=key_family_mismatch)
 
     try:
-        uid = verify_token(token)
+        uid = verify_token(token, request=request)
     except InvalidIdTokenError as e:
         logger.error(e)
         raise HTTPException(status_code=401, detail="Invalid authorization token")
-    try:
-        enforce_jit_qa_uid(uid)
-    except JITQAAdmissionError as error:
-        raise HTTPException(status_code=403, detail="account is not admitted to the isolated JIT QA plane") from error
-
     enforce_account_deletion_http_access(uid)
     _enforce_cutover_http_if_request(uid, request)
+    _resolve_request_plane_or_503(uid, request=request, signup_platform=x_app_platform)
 
     try:
         record_user_platform(uid, x_app_platform)
@@ -297,7 +481,11 @@ def get_current_user_uid_no_byok_validation(
     return uid
 
 
-def _verify_ws_auth(authorization: str) -> str:
+class _WebSocketTokenRejected(WebSocketException):
+    """The auth boundary rejected the supplied credentials."""
+
+
+def _verify_ws_auth(authorization: str, websocket: WebSocket | None = None) -> str:
     """Common WebSocket auth — verifies token, returns uid.
 
     Raises WebSocketException instead of HTTPException(401) so the ASGI server
@@ -306,20 +494,19 @@ def _verify_ws_auth(authorization: str) -> str:
     4004 when it should force re-login.
     """
     if not authorization:
-        raise WebSocketException(code=1008, reason="Authorization header not found")
+        raise _WebSocketTokenRejected(code=1008, reason="Authorization header not found")
     elif len(str(authorization).split(' ')) != 2:
-        raise WebSocketException(code=1008, reason="Invalid authorization token")
+        raise _WebSocketTokenRejected(code=1008, reason="Invalid authorization token")
 
     try:
         token = authorization.split(' ')[1]
-        uid = verify_token(token)
-        enforce_jit_qa_uid(uid)
+        uid = verify_token(token, request=websocket)
         return uid
-    except JITQAAdmissionError as e:
-        raise WebSocketException(code=1008, reason="Account is not admitted to isolated JIT QA") from e
     except (InvalidIdTokenError, CertificateFetchError) as e:
         close_code, reason = _get_ws_auth_close(e)
         _log_ws_auth_rejection(close_code, e)
+        if not isinstance(e, CertificateFetchError):
+            raise _WebSocketTokenRejected(code=close_code, reason=reason) from e
         raise WebSocketException(code=close_code, reason=reason)
     except WebSocketException:
         raise
@@ -393,11 +580,21 @@ async def get_current_user_uid_ws_listen(
     the mutation in the handler's context; the blocking Firebase and
     Firestore calls are offloaded via ``run_blocking``.
     """
-    uid = await run_blocking(critical_executor, _verify_ws_auth, authorization)
+    if websocket is not None:  # pyright: ignore[reportUnnecessaryComparison]  # Direct callers may omit WebSocket.
+        from utils.product_telemetry import bind_websocket_telemetry_context
+
+        bind_websocket_telemetry_context(websocket.headers)
     try:
-        enforce_jit_qa_uid(uid)
-    except JITQAAdmissionError as error:
-        raise WebSocketException(code=1008, reason="Account is not admitted to isolated JIT QA") from error
+        uid = await run_critical_ws(_verify_ws_auth, authorization, websocket)
+    except _WebSocketTokenRejected as error:
+        if (
+            websocket is not None  # pyright: ignore[reportUnnecessaryComparison]
+            and websocket.url.path == '/v4/listen'
+            and websocket.headers.get('x-omi-edge-auth-shadow') == '1'
+            and 'websocket.http.response' in websocket.scope.get('extensions', {})
+        ):
+            raise HTTPException(status_code=403, headers={'X-Omi-Edge-Auth-Verdict': 'rejected'}) from error
+        raise
     await run_blocking(db_executor, enforce_account_deletion_ws_access, uid)
     if cutover_enforcement_enabled() and websocket is not None:  # pyright: ignore[reportUnnecessaryComparison]
         await run_blocking(
@@ -408,10 +605,13 @@ async def get_current_user_uid_ws_listen(
             headers=websocket.headers,
         )
 
+    if not directory_routing.routing_off():
+        await run_blocking(db_executor, _resolve_request_plane_ws, uid)
+
     # Extract BYOK headers from the WS upgrade request and validate.
     if websocket is not None:  # pyright: ignore[reportUnnecessaryComparison]  # websocket is None outside WS context
-        validated_byok_keys, error = await run_blocking(
-            critical_executor, validate_byok_websocket_keys, uid, extract_byok_from_websocket(websocket)
+        validated_byok_keys, error = await run_critical_ws(
+            validate_byok_websocket_keys, uid, extract_byok_from_websocket(websocket)
         )
         if error:
             raise WebSocketException(code=4003, reason=error)
@@ -428,11 +628,7 @@ def get_current_user_uid_ws(
 
     Use for WebSocket endpoints that need retry-storm protection.
     """
-    uid = _verify_ws_auth(authorization)
-    try:
-        enforce_jit_qa_uid(uid)
-    except JITQAAdmissionError as error:
-        raise WebSocketException(code=1008, reason="Account is not admitted to isolated JIT QA") from error
+    uid = _verify_ws_auth(authorization, websocket)
     enforce_account_deletion_ws_access(uid)
     if cutover_enforcement_enabled() and websocket is not None:  # pyright: ignore[reportUnnecessaryComparison]
         enforce_account_cutover_ws_access(
@@ -440,6 +636,8 @@ def get_current_user_uid_ws(
             path=websocket.url.path,
             headers=websocket.headers,
         )
+
+    _resolve_request_plane_ws(uid)
 
     # Fail-open on Redis errors to avoid reintroducing handshake crashes
     try:
@@ -454,7 +652,7 @@ def get_current_user_uid_ws(
     return uid
 
 
-def _verify_user_uid_from_ws_message(message: Dict[str, Any]) -> str:
+def _verify_user_uid_from_ws_message(message: Dict[str, Any], websocket: WebSocket | None = None) -> str:
     """
     Get user uid from WebSocket first-message auth.
 
@@ -488,8 +686,7 @@ def _verify_user_uid_from_ws_message(message: Dict[str, Any]) -> str:
     if not token:
         raise ValueError("Missing token")
 
-    uid = verify_token(token)
-    enforce_jit_qa_uid(uid)
+    uid = verify_token(token, request=websocket)
     return uid
 
 
@@ -503,10 +700,7 @@ async def get_current_user_uid_from_ws_message(
     Pass ``websocket`` so account-cutover enforcement can fence product surfaces
     such as ``/v4/web/listen`` the same way header-auth listen does.
     """
-    try:
-        uid = await run_blocking(critical_executor, _verify_user_uid_from_ws_message, message)
-    except JITQAAdmissionError as error:
-        raise WebSocketException(code=1008, reason="Account is not admitted to isolated JIT QA") from error
+    uid = await run_critical_ws(_verify_user_uid_from_ws_message, message, websocket)
     await run_blocking(db_executor, enforce_account_deletion_ws_access, uid)
     if cutover_enforcement_enabled() and websocket is not None:
         await run_blocking(
@@ -516,6 +710,8 @@ async def get_current_user_uid_from_ws_message(
             path=websocket.url.path,
             headers=websocket.headers,
         )
+    if not directory_routing.routing_off():
+        await run_blocking(db_executor, _resolve_request_plane_ws, uid)
     return uid
 
 
@@ -587,24 +783,34 @@ def rate_limit_dependency(
     return rate_limit
 
 
-def _enforce_rate_limit(key: str, policy_name: str, *, fail_closed: bool = False) -> None:
+def _enforce_rate_limit(
+    key: str, policy_name: str, *, fail_closed: bool = False, refundable: bool = False
+) -> int | None:
     """Shared rate limit enforcement. Raises HTTPException(429) or logs in shadow mode.
 
     One Redis round-trip per call (Lua script). Fail-open on Redis errors.
     """
     max_requests, window = get_effective_limit(policy_name)
+    expires_at_ms = None
     try:
-        allowed, _remaining, retry_after = check_rate_limit(key, policy_name, max_requests, window)
+        if refundable:
+            from database.redis_db import reserve_rate_limit_slot
+
+            allowed, retry_after, expires_at_ms = reserve_rate_limit_slot(key, policy_name, max_requests, window)
+        else:
+            allowed, _remaining, retry_after = check_rate_limit(key, policy_name, max_requests, window)
     except redis_pkg.exceptions.RedisError as e:  # type: ignore[reportAttributeAccessIssue]  # redis pkg exposes exceptions at runtime
         logger.error(f"Rate limit Redis error policy={policy_name} key={key}: {e}")
         if fail_closed:
-            raise HTTPException(status_code=503, detail="Rate limiter unavailable")
-        return
+            raise tag_raise_site(
+                HTTPException(status_code=503, detail="Rate limiter unavailable"), 'rate_limiter_unavailable'
+            )
+        return None
 
     if not allowed:
         if RATE_LIMIT_SHADOW:
             logger.warning(f"[shadow] rate_limit_exceeded policy={policy_name} key={key} retry_after={retry_after}")
-            return
+            return None
         raise HTTPException(
             status_code=429,
             detail=f"Rate limit exceeded. Try again in {retry_after}s.",
@@ -614,6 +820,7 @@ def _enforce_rate_limit(key: str, policy_name: str, *, fail_closed: bool = False
                 "Retry-After": str(retry_after),
             },
         )
+    return expires_at_ms
 
 
 def rate_limit_key_for_context(auth_context: Any) -> str:
@@ -644,7 +851,9 @@ def check_api_key_rate_limit(
     _enforce_rate_limit(key, policy_name, fail_closed=True)
 
 
-def with_rate_limit(auth_dependency: Callable[..., Any], policy_name: str) -> Callable[..., Any]:
+def with_rate_limit(
+    auth_dependency: Callable[..., Any], policy_name: str, *, fail_closed: bool = False
+) -> Callable[..., Any]:
     """Wrap an auth dependency with per-UID rate limiting.
 
     After auth succeeds, checks the rate limit for that UID.
@@ -653,12 +862,20 @@ def with_rate_limit(auth_dependency: Callable[..., Any], policy_name: str) -> Ca
     Args:
         auth_dependency: FastAPI dependency that returns a UID string.
         policy_name: Key in RATE_POLICIES (utils/rate_limit_config.py).
+        fail_closed: Reject requests when Redis is unavailable (default: False).
     """
     if policy_name not in RATE_POLICIES:
         raise ValueError(f"Unknown rate limit policy: {policy_name}")
 
     async def dependency(uid: str = Depends(auth_dependency)) -> str:
-        await run_blocking(critical_executor, _enforce_rate_limit, uid, policy_name)
+        try:
+            await await_within_request_deadline(
+                lambda: run_blocking(critical_executor, _enforce_rate_limit, uid, policy_name, fail_closed=fail_closed)
+            )
+        except ExecutorSaturatedError as error:
+            raise _executor_saturated_http_exception(error) from error
+        except RequestDeadlineExceeded as error:
+            raise _auth_deadline_exceeded_exception() from error
         return uid
 
     return dependency
@@ -681,7 +898,10 @@ def with_rate_limit_context(auth_context_dependency: Callable[..., Any], policy_
 
     async def dependency(auth_context: Any = Depends(auth_context_dependency)) -> Any:
         key = rate_limit_key_for_context(auth_context)
-        await run_blocking(critical_executor, _enforce_rate_limit, key, policy_name, fail_closed=True)
+        try:
+            await run_blocking(critical_executor, _enforce_rate_limit, key, policy_name, fail_closed=True)
+        except ExecutorSaturatedError as error:
+            raise _executor_saturated_http_exception(error) from error
         return auth_context
 
     return dependency
@@ -692,12 +912,20 @@ def check_rate_limit_context(auth_context: Any, policy_name: str) -> None:
     _enforce_rate_limit(rate_limit_key_for_context(auth_context), policy_name, fail_closed=True)
 
 
-def check_rate_limit_inline(key: str, policy_name: str) -> None:
+def check_rate_limit_inline(key: str, policy_name: str, *, fail_closed: bool = False) -> None:
     """Check rate limit inline (for endpoints with custom auth).
 
     Use when auth is not a standard Depends() pattern (e.g., MCP, integration).
     """
-    _enforce_rate_limit(key, policy_name)
+    if fail_closed:
+        _enforce_rate_limit(key, policy_name, fail_closed=True)
+    else:
+        _enforce_rate_limit(key, policy_name)
+
+
+def reserve_rate_limit_inline(key: str, policy_name: str) -> int | None:
+    """Return a refundable bucket expiry only when a slot was reserved."""
+    return _enforce_rate_limit(key, policy_name, refundable=True)
 
 
 F = TypeVar("F", bound=Callable[..., Any])

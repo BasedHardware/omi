@@ -9,12 +9,11 @@ final class ChatFirstShellTests: XCTestCase {
   private func enabledControl(generation: Int = 7) -> OmiAPI.TaskWorkflowControl {
     OmiAPI.TaskWorkflowControl(
       accountGeneration: generation,
-      chatFirstUi: true,
       workflowMode: .read
     )
   }
 
-  private func conversation(id: String) -> ServerConversation {
+  private func conversation(id: String, overview: String = "Overview") -> ServerConversation {
     ServerConversation(
       id: id,
       createdAt: Date(timeIntervalSince1970: 1_000),
@@ -23,7 +22,7 @@ final class ChatFirstShellTests: XCTestCase {
       finishedAt: Date(timeIntervalSince1970: 1_060),
       structured: Structured(
         title: "Meeting notes",
-        overview: "Overview",
+        overview: overview,
         emoji: "",
         category: "other",
         actionItems: [],
@@ -59,24 +58,20 @@ final class ChatFirstShellTests: XCTestCase {
     XCTAssertTrue(sample.isResolved)
 
     sample.resolve(
-      control: OmiAPI.TaskWorkflowControl(accountGeneration: 8, chatFirstUi: false, workflowMode: .off),
+      control: OmiAPI.TaskWorkflowControl(accountGeneration: 8, workflowMode: .off),
       requestedOwnerID: "owner-a",
       ownerIsStillCurrent: true
     )
     XCTAssertEqual(sample.projection?.controlGeneration, 7)
   }
 
-  func testLegacyWorkflowMetadataCannotSuppressDerivedChatFirstCapability() throws {
+  func testOffWorkflowMetadataDoesNotGrantChatFirstCapability() throws {
     let control = OmiAPI.TaskWorkflowControl(
       accountGeneration: 9,
-      chatFirstUi: true,
       workflowMode: .off
     )
 
-    let projection = try XCTUnwrap(ChatFirstCapabilityProjection(control: control))
-
-    XCTAssertTrue(projection.chatFirstUi)
-    XCTAssertEqual(projection.controlGeneration, 9)
+    XCTAssertNil(ChatFirstCapabilityProjection(control: control))
   }
 
   func testMissingStaleAndOwnerChangedSamplesFailClosedToCapabilityOff() {
@@ -255,6 +250,8 @@ final class ChatFirstShellTests: XCTestCase {
     XCTAssertNil(navigation.visibleRoute)
     navigation.markRouteVisible(.goals)
     XCTAssertEqual(navigation.visibleRoute, .goals)
+    navigation.markRouteVisible(.goals)
+    XCTAssertEqual(navigation.visibleRoute, .goals)
 
     navigation.open(focus: .task(id: "task-1"))
     XCTAssertEqual(navigation.route, .tasks)
@@ -391,6 +388,50 @@ final class ChatFirstShellTests: XCTestCase {
     XCTAssertEqual(navigation.route, .goals)
     XCTAssertEqual(navigation.pendingFocus, .goal(id: "goal-new"))
     XCTAssertEqual(events, [.routeEntered(route: .goals, origin: .chatDeeplink)])
+  }
+
+  func testSpineClickResolvesWritingOncePerClickAndRestoreDoesNotReplay() async throws {
+    let suiteName = "ChatFirstShellTests.spine.\(UUID().uuidString)"
+    let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+    defer { defaults.removePersistentDomain(forName: suiteName) }
+    let navigation = ChatFirstShellNavigation(defaults: defaults)
+    let outline = conversation(id: "meeting", overview: "")
+    var saved = conversation(id: outline.id, overview: "Saved notes")
+    saved.tileState = "done"
+    var requests: [String] = []
+    var reads: [Bool] = []
+    for state in ["writing", "done"] {
+      await navigation.openSpineConversation(outline) { id in
+        requests.append(id)
+        var detail = state == "writing" ? outline : saved
+        detail.tileState = state
+        return detail
+      }
+      let pending = try XCTUnwrap(navigation.pendingConversation)
+      XCTAssertEqual(pending.tileState, state)
+      XCTAssertEqual(navigation.route, .memories)
+      var notes: [String] = []
+      await ProcessingConversationWatcher.followDetail(
+        fetch: { polling in
+          reads.append(polling)
+          return polling ? saved : pending
+        },
+        onResponse: { row, _ in notes.append(row.structured.overview) },
+        sleeper: { _ in }
+      )
+      XCTAssertEqual(notes, state == "writing" ? ["", "Saved notes"] : ["Saved notes"])
+      XCTAssertNil(ChatFirstShellNavigation(defaults: defaults).pendingConversation)
+      navigation.selectPrimary(.chat)
+    }
+    XCTAssertEqual(requests, ["meeting", "meeting"])
+    XCTAssertEqual(reads, [false, true, false])
+
+    await navigation.openSpineConversation(outline) { _ in
+      navigation.selectPrimary(.tasks)
+      return outline
+    }
+    XCTAssertNil(navigation.pendingConversation)
+    XCTAssertEqual(navigation.route, .tasks)
   }
 
   func testNewerConversationLinkResolutionPreventsAStaleCompletionFromNavigating() throws {

@@ -18,6 +18,30 @@ import sys
 from pathlib import Path
 
 INVARIANT_DIR = Path("product/invariants")
+
+_HEAD_TREE_CACHE: dict[Path, frozenset[str] | None] = {}
+
+
+def tracked_at_head(root: Path) -> frozenset[str] | None:
+    """Repo paths tracked at HEAD, or None outside a usable git repo.
+
+    Cone-mode sparse checkouts do not materialise out-of-cone paths, and this
+    check names guards across every surface, so existence is judged against
+    the working tree OR the HEAD tree; a guard in neither still fails.
+    """
+    key = root.resolve()
+    if key not in _HEAD_TREE_CACHE:
+        try:
+            out = subprocess.run(
+                ["git", "-C", str(key), "ls-tree", "-r", "--name-only", "-z", "HEAD"],
+                stdout=subprocess.PIPE,
+                stderr=subprocess.DEVNULL,
+                check=True,
+            ).stdout
+            _HEAD_TREE_CACHE[key] = frozenset(p.decode("utf-8") for p in out.split(b"\0") if p)
+        except (OSError, subprocess.CalledProcessError):
+            _HEAD_TREE_CACHE[key] = None
+    return _HEAD_TREE_CACHE[key]
 ID_RE = re.compile(r"^#\s+(INV-[A-Z0-9]+(?:-\*|(?:-\d+)+))", re.MULTILINE)
 STATUS_RE = re.compile(r"^\*\*Status:\*\*\s*(\w+)", re.MULTILINE | re.IGNORECASE)
 # A glob may carry a trailing note, e.g. ``path/**`` (retired: ...).
@@ -67,9 +91,14 @@ def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "--changed-files",
-        required=True,
-        help="Path to a file listing changed paths (one per line).",
+        help="Path to a file listing changed paths (one per line). Ignored when --base is set.",
     )
+    parser.add_argument(
+        "--base",
+        help="Live PR base ref or SHA. When set, changed paths come from the three-dot "
+        "diff base...head (merge-base vs head), never first-parent or HEAD~.",
+    )
+    parser.add_argument("--head", default="HEAD", help="PR head ref (default: HEAD).")
     parser.add_argument(
         "--pr-body",
         default="",
@@ -336,7 +365,11 @@ def audit_registry(root: Path) -> list[str]:
             # A guard may be named as a pytest node id (file.py::TestCase).
             guard_file = guard.split("::", 1)[0]
             if not (root / guard_file).exists():
-                problems.append(f"{name}: {inv['id']} is locked but names a guard that does not exist: {guard_file}")
+                tracked = tracked_at_head(root)
+                if tracked is None or guard_file not in tracked:
+                    problems.append(
+                        f"{name}: {inv['id']} is locked but names a guard that does not exist: {guard_file}"
+                    )
             elif CHECK_SCRIPT_RE.match(guard_file) and guard_file not in scripts:
                 problems.append(
                     f"{name}: {inv['id']} names guard script {guard_file}, which no checks-manifest entry runs"
@@ -432,11 +465,50 @@ def missing_invariant_hits(hits: list[dict], pr_body: str) -> list[dict]:
     return still_missing
 
 
+def load_changed_paths(args: argparse.Namespace, root: Path) -> list[str]:
+    """Return the PR change set.
+
+    `--base` is the source of truth: `git diff base...head` (three-dot). A
+    two-dot `base head` list, or a first-parent rewrite of a merge commit,
+    disagrees between the branch head and GitHub's pull_request merge ref.
+    `--changed-files` remains for hermetic unit tests that do not have git.
+    """
+    if args.base:
+        result = subprocess.run(
+            [
+                "git",
+                "diff",
+                "--name-only",
+                "--no-renames",
+                "--diff-filter=ACMRTD",
+                f"{args.base}...{args.head}",
+            ],
+            cwd=root,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if result.returncode:
+            detail = (result.stderr or result.stdout).strip()
+            raise RuntimeError(f"git diff {args.base}...{args.head} failed: {detail}")
+        return [line for line in result.stdout.splitlines() if line.strip()]
+    if not args.changed_files:
+        raise RuntimeError("provide --base (three-dot PR diff) or --changed-files")
+    return [
+        line.strip()
+        for line in Path(args.changed_files).read_text(encoding="utf-8").splitlines()
+        if line.strip()
+    ]
+
+
 def main() -> int:
     args = parse_args()
     root = Path(args.root).resolve()
-    changed_path = Path(args.changed_files)
-    changed = [line.strip() for line in changed_path.read_text(encoding="utf-8").splitlines() if line.strip()]
+    try:
+        changed = load_changed_paths(args, root)
+    except (OSError, RuntimeError) as exc:
+        print(f"FAIL: {exc}", file=sys.stderr)
+        return 2
     audit_problems = audit_registry(root)
     invariants = load_locked_invariants(root)
     hits = matched_invariants(changed, invariants)

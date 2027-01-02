@@ -3,12 +3,12 @@
 Covers input validation (voice_id, text length, empty text) by importing the
 pure helpers directly.
 
-End-to-end wiring (Redis rate-limit + ElevenLabs upstream) is exercised via
-integration tests — the unit layer here is intentionally scoped to the bits
-that are easy to regress by accident when someone edits the router.
+Network behavior is mocked here; shared request construction and real FFmpeg
+transcoding are covered by ``test_tts_synthesis.py``.
 """
 
 import pytest
+from fastapi import HTTPException
 from pydantic import ValidationError
 
 from models.tts import (
@@ -17,7 +17,9 @@ from models.tts import (
     DEFAULT_VOICE_ID,
     TtsSynthesizeRequest,
 )
+from database import voice_preferences
 from routers import tts as tts_router
+from utils.tts import TtsUpstreamError
 
 
 # ---------------------------------------------------------------------------
@@ -97,3 +99,84 @@ def test_request_model_applies_defaults():
 def test_request_model_rejects_empty_text():
     with pytest.raises(ValidationError):
         TtsSynthesizeRequest(text="")
+
+
+async def _audio_chunks():
+    yield b'mp3'
+
+
+async def _allow_rate_limit(_executor, function, *_args, **_kwargs):
+    if function is voice_preferences.get_assistant_voice:
+        return 'Charon'
+    return 0, None
+
+
+@pytest.mark.asyncio
+async def test_route_uses_shared_gemini_stream_and_preserves_audio_mpeg(monkeypatch):
+    calls = []
+
+    async def open_stream(**kwargs):
+        calls.append(kwargs)
+        return _audio_chunks()
+
+    monkeypatch.setattr(tts_router, 'run_blocking', _allow_rate_limit)
+    monkeypatch.setattr(tts_router, 'get_tts_provider', lambda: 'gemini')
+    monkeypatch.setattr(tts_router, 'open_gemini_mp3_stream', open_stream)
+
+    response = await tts_router.tts_synthesize(TtsSynthesizeRequest(text='hello', voice_id='UnknownVoice1'), uid='u')
+    body = b''.join([chunk async for chunk in response.body_iterator])
+
+    assert response.media_type == 'audio/mpeg'
+    assert body == b'mp3'
+    assert calls == [{'text': 'hello', 'voice_id': 'UnknownVoice1', 'client': 'mobile'}]
+
+
+@pytest.mark.asyncio
+async def test_route_preserves_gemini_upstream_status_for_client_fallback(monkeypatch):
+    async def fail_stream(**_kwargs):
+        raise TtsUpstreamError(429)
+
+    monkeypatch.setattr(tts_router, 'run_blocking', _allow_rate_limit)
+    monkeypatch.setattr(tts_router, 'get_tts_provider', lambda: 'gemini')
+    monkeypatch.setattr(tts_router, 'open_gemini_mp3_stream', fail_stream)
+
+    with pytest.raises(HTTPException) as exc_info:
+        await tts_router.tts_synthesize(TtsSynthesizeRequest(text='hello'), uid='u')
+    assert exc_info.value.status_code == 429
+
+
+@pytest.mark.asyncio
+async def test_route_legacy_rollback_requires_elevenlabs_key(monkeypatch):
+    monkeypatch.setattr(tts_router, 'run_blocking', _allow_rate_limit)
+    monkeypatch.setenv('TTS_PROVIDER', 'legacy')
+    monkeypatch.delenv('ELEVENLABS_API_KEY', raising=False)
+
+    with pytest.raises(HTTPException) as exc_info:
+        await tts_router.tts_synthesize(TtsSynthesizeRequest(text='hello'), uid='u')
+    assert exc_info.value.status_code == 503
+
+
+@pytest.mark.parametrize('limiter', ['request', 'character'])
+def test_rate_limit_outage_refuses_mobile_synthesis(monkeypatch, limiter):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from redis.exceptions import RedisError
+    from unittest.mock import Mock
+
+    from database import redis_db
+
+    app = FastAPI()
+    app.include_router(tts_router.router)
+    app.dependency_overrides[tts_router.auth.get_current_user_uid] = lambda: 'synthetic-owner'
+    monkeypatch.setattr(tts_router, 'generated_compute_configured', lambda: False)
+    monkeypatch.setattr(tts_router, 'get_tts_provider', Mock(side_effect=AssertionError('provider selected')))
+    monkeypatch.setattr(redis_db, 'check_tts_rate_limit_for_user', lambda *a, **kw: (-1, 0))
+    rate_limit = Mock(return_value=(True, 1, 0))
+    if limiter == 'request':
+        rate_limit.side_effect = RedisError('synthetic outage')
+    monkeypatch.setattr(tts_router.auth, 'check_rate_limit', rate_limit)
+
+    with TestClient(app) as client:
+        response = client.post('/v2/tts/synthesize', json={'text': 'hello', 'voice_id': 'Charon'})
+    assert response.status_code == 503, response.text
+    tts_router.get_tts_provider.assert_not_called()

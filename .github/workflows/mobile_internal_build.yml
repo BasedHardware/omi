@@ -1,6 +1,6 @@
 name: Mobile internal builds
 
-# App changes land on main in bursts, so a Codemagic build per merge is mostly superseded minutes
+# App changes land on main in bursts, so an internal build per merge is mostly superseded minutes
 # later. Codemagic's own triggering has no rate limit, so the push trigger is replaced by this:
 # a three-hourly batch that builds only when app code changed, plus an immediate build for an
 # allowlisted author who needs their own change on a device now. Anyone else can still start a
@@ -21,14 +21,29 @@ concurrency:
 permissions:
   contents: read
 
+env:
+  # Abort a git HTTP transfer that stays under 1 KB/s for 60 s, so actions/checkout
+  # retries instead of hanging 7-10 min until the TCP reset (#22890).
+  GIT_HTTP_LOW_SPEED_LIMIT: "1000"
+  GIT_HTTP_LOW_SPEED_TIME: "60"
+
 jobs:
   dispatch:
+    # Runs from main only (push branches [main], schedule, dispatch);
+    # CODEMAGIC_API_TOKEN lives in the release environment, not at repo level.
+    environment: release
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: write
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           # The schedule run compares main against the last commit Codemagic built.
           fetch-depth: 0
+          persist-credentials: false
+          # Keep the checkout bound to the event's immutable source while main may advance.
+          ref: ${{ github.sha }}
 
       - name: Collect commit authors
         id: authors
@@ -44,16 +59,24 @@ jobs:
 
       - name: Decide and dispatch
         env:
+          ANDROID_INTERNAL_BUILD_PAUSED: ${{ vars.ANDROID_INTERNAL_BUILD_PAUSED || 'false' }}
+          ANDROID_INTERNAL_BUILD_DIRECT_GHA: ${{ vars.ANDROID_INTERNAL_BUILD_DIRECT_GHA || 'false' }}
+          GITHUB_TOKEN: ${{ github.ref == 'refs/heads/main' && vars.ANDROID_INTERNAL_BUILD_DIRECT_GHA == 'true' && github.token || '' }}
+          APP_STORE_CONNECT_ISSUER_ID: ${{ github.event_name == 'schedule' && github.ref == 'refs/heads/main' && secrets.APP_STORE_CONNECT_ISSUER_ID || '' }}
+          APP_STORE_CONNECT_KEY_ID: ${{ github.event_name == 'schedule' && github.ref == 'refs/heads/main' && secrets.APP_STORE_CONNECT_KEY_ID || '' }}
+          APP_STORE_CONNECT_PRIVATE_KEY: ${{ github.event_name == 'schedule' && github.ref == 'refs/heads/main' && secrets.APP_STORE_CONNECT_PRIVATE_KEY || '' }}
           CODEMAGIC_API_TOKEN: ${{ secrets.CODEMAGIC_API_TOKEN }}
           CODEMAGIC_APP_ID: ${{ vars.CODEMAGIC_APP_ID || '66c95e6ec76853c447b8bcbb' }}
           MOBILE_INSTANT_BUILD_ACTORS: ${{ vars.MOBILE_INSTANT_BUILD_ACTORS || 'mdmohsin7' }}
         run: |
+          set -euo pipefail
           python3 .github/scripts/dispatch_mobile_internal_builds.py \
             --event "${{ github.event_name }}" \
             --actor "${{ github.actor }}" \
             --commit-authors "${{ steps.authors.outputs.authors }}" \
             --app-id "$CODEMAGIC_APP_ID" \
-            --branch main | tee "$RUNNER_TEMP/dispatch.txt"
+            --branch main \
+            --source-sha "$GITHUB_SHA" | tee "$RUNNER_TEMP/dispatch.txt"
           {
             echo "### Mobile internal builds"
             echo

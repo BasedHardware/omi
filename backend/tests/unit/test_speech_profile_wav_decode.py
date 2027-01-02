@@ -148,7 +148,10 @@ class TestUploadProfileWavDecodeGuard:
 
         assert exc_info.value.status_code == 400
         assert exc_info.value.detail == "Audio is empty"
-        mock_vad.assert_called_once_with("_temp/test-uid/speech_profile.wav", return_segments=True)
+        mock_vad.assert_called_once()
+        staged_path = mock_vad.call_args.args[0]
+        assert staged_path.startswith("_temp/speech_profile/") and staged_path.endswith(".wav")
+        assert mock_vad.call_args.kwargs == {"return_segments": True}
         mock_upload.assert_not_called()
 
     def test_onboarding_length_recording_accepted(self):
@@ -167,6 +170,8 @@ class TestUploadProfileWavDecodeGuard:
                 mod, "upload_profile_audio", return_value="https://example.com/profile.wav"
             ) as mock_upload, patch.object(
                 mod, "extract_embedding"
+            ), patch.object(
+                mod, "set_user_speaker_embedding"
             ):
                 mock_os.makedirs.return_value = None
                 mock_aseg.from_wav.return_value = MagicMock(frame_rate=16000, duration_seconds=duration)

@@ -4,6 +4,31 @@ This package owns the compact/notch presentation, Push-to-Talk coordination, and
 the realtime voice transport. UI views render `FloatingControlBarState`; they do
 not own a second chat provider or make semantic routing decisions.
 
+## Passive presentation and focus (#24782)
+
+`FloatingBarPresentationPolicy` distinguishes an explicit user request from a
+background reveal. Only the explicit request may acquire key-window or text-input
+focus, including deferred input focus; an already-open composer grants no passive
+focus authority. Snooze expiry, temporary tool overlays, and notification surfaces
+order the nonactivating panel forward without making it key. Notification previews
+remain independent from the durable bar setting. A temporary notification must
+re-hide after its queue drains when the bar is disabled or snoozed; closing a
+conversation follows the same durable visibility policy.
+
+`ShellSummon` separately repairs stranded main-window geometry after display
+changes. Inactive-app repair must not order the shell forward or move keyboard
+focus; explicit opens keep their normal destination and activation behavior.
+
+Verification checklist:
+- Exercise the production presenter with an open composer and background requests
+  (`FloatingBarPassiveFocusTests`), plus launch/visibility and ShellSummon tests.
+- In a named QA bundle, keep another app focused while exercising launch reveal,
+  snooze expiry, temporary overlays, notification chrome and frame recovery.
+- Verify explicit opens still accept input and hidden/snoozed surfaces re-hide.
+- `probe_passive_window` is a local-only automation action for these probes. Its
+  notification fixture renders chrome directly; it does not prove server delivery,
+  notification preferences, or create an account notification/chat record.
+
 ## Push-to-talk entry points
 
 `PushToTalkManager` owns the one microphone and turn lifecycle. Every ingress
@@ -68,11 +93,13 @@ The fuller recovery, insertion, and notch contract lives in
      offline even if a path comes back mid-hold. A route that already
      produced a backend transcript (omni STT, batch STT after a warm-wait)
      hands it in as `knownTranscript` so the audio is not transcribed twice.
-     Every fallback is recorded (`area=voice_typing`). The 12 s cap (and the
-     polisher's 6 s) is enforced at the boundary by `DeadlinedOperation`: a
-     request stuck before its first cancellation check is abandoned at the
-     cap, not waited for. Cancelling the turn cancels the transcription and
-     tries no fallback.
+     Every fallback is recorded (`area=voice_typing`). Both recognizers have a
+     12 s cap (and the polisher has 6 s), enforced at the boundary by
+     `DeadlinedOperation`: a request or first model load stuck before its first
+     cancellation check is abandoned at the cap, not waited for. Cancelling the
+     turn cancels the transcription and tries no fallback. The automation
+     result names `on_device_transcription_timeout` so a cold signed-out slot
+     finishes with a typed unavailable result instead of holding its client.
   2. **No chat corrector.** `PTTTranscriptContextualCorrector` is not run on
      a dictation. Its greeting rule respells the first word of "<word>, …"
      from on-screen text; live it turned "So, this is a test" into "Sil, …"
@@ -219,6 +246,23 @@ The controller may call the kernel-facing manager for typed context and durable
 journal operations, but it must not reach directly into `ChatProvider` or make
 agent-routing decisions. Provider tools remain untrusted until the kernel
 returns an authorized command.
+
+Automatic / idle / launch warming of a **managed** (ephemeral) session consults
+`SubscriptionEntitlement.decision` via `ManagedPlanGateLatch` (shared with
+LiveNotes). Identified basic without a **usable** realtime BYOK key skips
+keep-warm. A stored voice key whose fingerprint `canUseBYOK` rejects is not an
+exemption unless failover can still reach a usable alternate — that reconnect
+is client-direct at $0. Only when no usable route exists does the known-bad
+path fall through to managed mint, which the gate skips. Unknown plans fail
+open. Warming is governed by `resolvedRealtimeWarmCredential()` (Voice Model
+key + credential health + one failover), not text-lane
+`APIKeyService.isByokActive`. `ensureWarm(userInitiated: true)` (PTT) still
+attempts. Launch uses `PushToTalkManager.warmHubOnLaunchIfNeeded` →
+`prepareAutomaticWarm()` so an existing away deferral cannot block an entitled
+re-entrant `setup`. A typed server `plan_gated` denial latches automatic retries
+for ten minutes (one bounded re-drive) or until the decision becomes allow / the
+owner changes. Entitlement refresh is owner-fenced and time-bounded so a hung
+fetch cannot stick `entitlementRefreshInFlight`.
 
 ## Verification
 

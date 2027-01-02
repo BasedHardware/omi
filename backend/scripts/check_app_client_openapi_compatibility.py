@@ -15,6 +15,7 @@ fields, and response fields are additive and therefore allowed.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import subprocess
 import sys
@@ -43,8 +44,82 @@ DELIBERATELY_REMOVED_ENDPOINTS: frozenset[str] = frozenset(
         # Desktop Crisp client removed in macOS 0.12.162+; endpoint had no other
         # callers. Screen-activity sync stays on the same router (#11429).
         '/v1/crisp/unread',
+        # Pocket-match hardware referral campaign retired before launch: the
+        # campaign flag was never on in prod, no referral_* documents exist, and
+        # the mobile referral page now opens the GoAffPro affiliate site.
+        '/v2/users/me/referral/campaign',
+        '/v2/users/me/referral/campaign/attribution',
+        '/v2/users/me/referral/campaign/claim',
+        # Desktop Pro-month referral (omi_pro_month_v1) retired with the macOS
+        # referral page; claimed trials keep their stored subscription.
+        '/v1/users/me/referral',
+        '/v1/users/me/referral/claim',
+        # Server-side chat location consent retired: zero client callers ever
+        # wired this route; chat location is now sent per request by the mobile
+        # client alongside time_zone.
+        '/v1/users/location-context-consent',
     }
 )
+
+# GET /v2/payments/plans schema_version 1 landed on main in #21367 behind
+# STOREFRONT_LADDER_V1_ENABLED (default off) and never reached a released
+# decoder. The first consumer is #21363, which accepts only schema_version 2
+# on this same route. The predicate below ignores response drift only for that
+# 1→2 replacement. Once main serves schema 2, any later response break on this
+# route fails the gate again. Do not widen this to other routes.
+UNRELEASED_STOREFRONT_V1_ROUTE = '/v2/payments/plans'
+
+# Released-client status restorations. The merge-base spec is normally the
+# released-clients truth, but a spec-only wire-contract regression can ship to
+# main without clients being rebuilt: e22938ac78 (2026-07-04) flipped
+# DELETE /v1/conversations/{conversation_id} from the released 204 No Content
+# to 200 + StatusResponse, while every released mobile client still gates
+# delete success on exactly 204
+# (app/lib/backend/http/api/conversations.dart::deleteConversationServer,
+# #10446 recurrence). An entry here records (route, method, status) whose
+# released-client contract is the pre-regression status, so restoring that
+# status is not flagged as a brand-new success status. Each entry must cite
+# the restoring change and the released-client evidence; never add
+# speculatively.
+RELEASED_STATUS_RESTORES: frozenset[tuple[str, str, str]] = frozenset(
+    {
+        # Restored by "fix(backend): restore the released 204 delete contract
+        # for conversation deletion" (this branch). Evidence: the released
+        # client decoder returns `response.statusCode == 204` for this call.
+        ('/v1/conversations/{conversation_id}', 'delete', '204'),
+    }
+)
+
+
+# Spec-only corrections for an operation whose published contract documented an
+# unreachable (shadowed) handler. FastAPI serves the first-mounted route, so a
+# later duplicate (method, path) is dead code while the export still describes
+# it. Removing the dead handler moves the spec to the handler clients actually
+# reach, with zero wire change. An entry skips request-body and response
+# comparison only for that exact transition: the base must still carry the
+# shadowed operationId, and the head must carry the served operationId with a
+# request body and responses whose fully resolved form hashes to the recorded
+# digest. Any other drift on the route is compared as usual, and the entry
+# expires once the corrected spec is the base. Security and parameters are
+# always compared. Each entry must cite the approving decision; never add
+# speculatively.
+@dataclass(frozen=True)
+class ShadowedCorrection:
+    base_operation_id: str
+    head_operation_id: str
+    head_contract_sha256: str
+
+
+SHADOWED_OPERATION_CORRECTIONS: dict[tuple[str, str], ShadowedCorrection] = {
+    # conversations.delete_action_item is mounted before action_items
+    # (app_roles.py), so action_items.delete_conversation_action_items never
+    # served a request. Approved by David Zhang, ANX ev-42888036e38b2549a229.
+    ('/v1/conversations/{conversation_id}/action-items', 'delete'): ShadowedCorrection(
+        base_operation_id='delete_conversation_action_items_v1_conversations__conversation_id__action_items_delete',
+        head_operation_id='delete_action_item_v1_conversations__conversation_id__action_items_delete',
+        head_contract_sha256='bfcafc4bda636687c266562610b874858f0416a54bb5007a23fa91e137d46e93',
+    ),
+}
 
 
 class OpenAPICompatibilityError(RuntimeError):
@@ -127,12 +202,33 @@ class CompatibilityChecker:
                     head_operation,
                     operation_path,
                 )
+                if self._shadowed_operation_correction(route, method, base_operation, head_operation):
+                    continue
                 self._check_request_body(base_operation, head_operation, operation_path)
-                self._check_responses(base_operation, head_operation, operation_path)
+                if not self._unreleased_storefront_v1_to_v2(route, method, base_operation, head_operation):
+                    self._check_responses(base_operation, head_operation, operation_path)
         return sorted(set(self.issues))
 
     def _issue(self, path: str, message: str) -> None:
         self.issues.append(CompatibilityIssue(path, message))
+
+    def _shadowed_operation_correction(self, route: str, method: str, base_op: Schema, head_op: Schema) -> bool:
+        """True only for the recorded shadowed-to-served transition, exactly."""
+        correction = SHADOWED_OPERATION_CORRECTIONS.get((route, method))
+        return (
+            correction is not None
+            and base_op.get('operationId') == correction.base_operation_id
+            and head_op.get('operationId') == correction.head_operation_id
+            and operation_contract_digest(self.head_refs, head_op) == correction.head_contract_sha256
+        )
+
+    def _unreleased_storefront_v1_to_v2(self, route: str, method: str, base_op: Schema, head_op: Schema) -> bool:
+        """True only while this route's published response moves from schema 1 to 2."""
+        if route != UNRELEASED_STOREFRONT_V1_ROUTE or method != 'get':
+            return False
+        return (
+            _schema_version_const(base_op, self.base_refs) == 1 and _schema_version_const(head_op, self.head_refs) == 2
+        )
 
     def _check_security(self, base_op: Schema, head_op: Schema, path: str) -> None:
         if 'security' not in head_op:
@@ -263,6 +359,13 @@ class CompatibilityChecker:
             response_path = f'{path}.responses.{status}'
             old_match = _matching_response_key(old_responses, str(status), include_default=True)
             if old_match is None:
+                # A recorded restoration means the released clients were built
+                # against this exact status and a later spec-only regression
+                # removed it from the merge-base baseline; restoring it is not
+                # a new client-visible surface (see RELEASED_STATUS_RESTORES).
+                route, _, method = path.rpartition('.')
+                if (route.removeprefix('paths.'), method, str(status)) in RELEASED_STATUS_RESTORES:
+                    continue
                 self._issue(response_path, 'new success response status is not modeled by the released client')
                 continue
             self._compare_response_content(
@@ -491,7 +594,11 @@ class CompatibilityChecker:
             for name in sorted(old_properties):
                 property_path = f'{path}.properties.{name}'
                 if name not in new_properties:
-                    self._issue(property_path, 'released request property was removed')
+                    additional = new.get('additionalProperties', True)
+                    if additional is False:
+                        self._issue(property_path, 'released request property was removed')
+                    elif isinstance(additional, dict):
+                        self._compare_schema(old_properties[name], additional, direction, property_path, seen)
                 else:
                     self._compare_schema(old_properties[name], new_properties[name], direction, property_path, seen)
             for name in sorted(new_required - old_required):
@@ -578,6 +685,20 @@ def _mapping(value: object) -> Schema:
     return cast(Schema, value) if isinstance(value, dict) else {}
 
 
+def _schema_version_const(operation: Schema, resolver: LocalReferenceResolver) -> object:
+    """Return the 200 JSON body's schema_version const, or None when it is absent."""
+    response = _mapping(_mapping(operation.get('responses')).get('200'))
+    media = _mapping(_mapping(response.get('content')).get('application/json'))
+    schema = media.get('schema')
+    if schema is None:
+        return None
+    resolved = _mapping(resolver.resolve(schema))
+    version = _mapping(resolved.get('properties')).get('schema_version')
+    if version is None:
+        return None
+    return _mapping(resolver.resolve(version)).get('const')
+
+
 def _list(value: object) -> list[Any]:
     return cast(list[Any], value) if isinstance(value, list) else []
 
@@ -615,6 +736,28 @@ def _schema_types(schema: Schema) -> set[str] | None:
     if schema.get('nullable') is True:
         result.add('null')
     return result
+
+
+def operation_contract_digest(resolver: 'LocalReferenceResolver', operation: Schema) -> str:
+    """SHA-256 of an operation's fully resolved request body and responses."""
+    contract = {
+        'requestBody': _deep_resolve(resolver, operation.get('requestBody')),
+        'responses': _deep_resolve(resolver, operation.get('responses')),
+    }
+    return hashlib.sha256(json.dumps(contract, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
+
+
+def _deep_resolve(resolver: 'LocalReferenceResolver', value: object, stack: tuple[str, ...] = ()) -> object:
+    if isinstance(value, dict):
+        ref = value.get('$ref')
+        if isinstance(ref, str):
+            if ref in stack:
+                return {'$ref': ref}
+            return _deep_resolve(resolver, resolver.resolve(value), (*stack, ref))
+        return {key: _deep_resolve(resolver, item, stack) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_deep_resolve(resolver, item, stack) for item in value]
+    return value
 
 
 def _type_is_subset(actual: str, accepted: str) -> bool:
@@ -698,6 +841,7 @@ def main(argv: list[str] | None = None) -> int:
     source.add_argument('--base-spec', type=Path, help='released/base app-client OpenAPI JSON')
     source.add_argument('--base-ref', help='git ref whose merge-base with HEAD contains the released contract')
     parser.add_argument('--head-spec', type=Path, default=DEFAULT_SPEC, help='candidate app-client OpenAPI JSON')
+    parser.add_argument('--label', default='App-client', help='contract name used in messages')
     args = parser.parse_args(argv)
 
     try:
@@ -715,15 +859,15 @@ def main(argv: list[str] | None = None) -> int:
 
     if issues:
         print(
-            f'App-client OpenAPI compatibility failed: {len(issues)} breaking change(s) relative to {base_label}.',
+            f'{args.label} OpenAPI compatibility failed: {len(issues)} breaking change(s) relative to {base_label}.',
             file=sys.stderr,
         )
         for issue in issues:
             print(f'  BREAKING {issue}', file=sys.stderr)
-        print('Version the endpoint instead of breaking a released app-client contract.', file=sys.stderr)
+        print(f'Version the endpoint instead of breaking a released {args.label} contract.', file=sys.stderr)
         return 1
 
-    print(f'App-client OpenAPI compatibility passed against {base_label}.')
+    print(f'{args.label} OpenAPI compatibility passed against {base_label}.')
     return 0
 
 

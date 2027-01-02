@@ -75,7 +75,7 @@ class _CountingDb:
 
 @pytest.fixture
 def service_mod(monkeypatch):
-    monkeypatch.setenv("MEMORY_MODE", "read")
+    monkeypatch.setenv("MEMORY_ENABLED", "on")
     module = _load_memory_service(monkeypatch)
     monkeypatch.setattr(
         module.HistoricalMemoryAdapter,
@@ -149,7 +149,9 @@ def test_fully_suppressed_offset_read_stays_within_a_bounded_scan_cost(service_m
     assert stats["hydrated"] <= HYDRATED_DOCUMENT_BUDGET
     # Canonical status is a stable read within one request, so a repeated
     # prefix must not be re-queried: previously 30 batch gets / 3,000 documents.
-    assert db.get_all_calls <= 8
+    # Override docs are a second batch only for the missing-item subset; this
+    # fully-suppressed fixture has no items, so each chunk is two get_all calls.
+    assert db.get_all_calls <= 16
     assert len(db.read_paths) == len(set(db.read_paths))
 
 
@@ -234,6 +236,7 @@ def test_high_offset_read_hydrates_only_the_emitted_page(service_mod, monkeypatc
     )
     # Visible historical: skip tombstone overrides so the page is hydrated.
     service.db_client.docs.clear()
+    monkeypatch.setattr(service_mod, "has_markers", lambda *args, **kwargs: False)
     service.canonical_statuses = MagicMock(return_value={})
 
     page = service.read(uid, limit=10, offset=250)

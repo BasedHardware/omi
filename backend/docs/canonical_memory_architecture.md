@@ -105,8 +105,9 @@ first mutation.
 
 ## Maintenance and Long-term admission
 
-The dedicated `memory-maintenance-job` inventories bounded canonical pending
-work, not users from an allowlist and not an unbounded account scan. Each pass:
+`memory-maintenance-job` (dev-only, never deployed to production) was retired on
+2026-10-26 together with its cron coordinator, dev schedule and deploy workflows.
+Its former pass, preserved here as the historical contract:
 
 1. prioritizes UIDs with items in the final 24 hours of the Short-term TTL via
    a lifecycle-metadata-only query, independently of the registry cursor and
@@ -118,6 +119,14 @@ work, not users from an allowlist and not an unbounded account scan. Each pass:
    promote, archive, review, or reject;
 6. commits each route through canonical apply and drains new outbox work.
 
+Current ownership after the retirement: required submissions normalize inline at
+write time and Dream's scheduled sweep retries pending items and folds in the
+backlog (lane memreq; wiring lands with its PR — merge it with or before this
+retirement, and until then pending items wait as production always has). Steps 1,
+2, 4 and 6 (deterministic TTL settling and committed outbox drains) currently
+have no scheduled owner in any environment; that gap is tracked as follow-up work
+and this section documents the contract they held.
+
 Only consolidation can issue the promotion receipt required for a new
 Short-term to Long-term transition. Invalid/partial model output mutates
 nothing. Revision-scoped attempts, leases, bounded retries, review quarantine,
@@ -127,15 +136,10 @@ default-readable until canonical apply records a terminal disposition. This
 prevents a missed maintenance pass from silently deleting memory while the
 expiry queue continues to prioritize it.
 
-Knowledge-ledger account cutover is not part of this serial maintenance pass.
-`knowledge-ledger-drain-job` reads at most 20 canonical apply-control documents
-per hourly execution with its own generation-fenced cursor, rechecks the shared
-JIT rollout authority before every account and row mutation, and publishes the
-cutover only after the complete-union proof succeeds. A maintenance timeout
-therefore cannot starve writer-mode convergence, and a killed drain execution
-or any account-level failure does not advance its page cursor. The deploy lane
-grants the scheduler service account `run.invoker` on the drain job before it
-creates or resumes the hourly trigger.
+The knowledge-ledger drain and JIT rollout authority were retired on
+2026-10-18. Existing ledger rows remain in storage and continue to follow the
+normal read, export, deletion, and retention contracts; no migration or cleanup
+is performed by this retirement.
 
 The text-free `canonical_memory_decision_path.v1` log joins capture regime and
 grounded attribution to later applied or blocked routes by UID and memory ID.
@@ -168,7 +172,9 @@ deterministic row identity make the same request UUID an exact retry/readback.
 `projection_sync` and `vector_sync` outbox events are the retry authority.
 Restricted items are delete-only. `memory_graph_assertions/{memory_id}` is the
 graph authority; retained historical graph data is a bounded read overlay and
-cannot admit or mutate a memory.
+cannot admit or mutate a memory. Canonical apply owns assertion creation and
+deletion together with the item transition; generic projection cleanup must
+not delete an assertion selected before a concurrent promotion.
 
 ## Privacy, export, and deletion
 
@@ -179,9 +185,25 @@ immediately; external provider cleanup may finish asynchronously. Export emits
 each live logical item once. Account-generation fences prevent old leases from
 resurrecting a recreated account.
 
+Account deletion grace defers projection delivery without exhausting its retry
+budget. After irreversible erasure, the surviving deletion marker authorizes
+delete-only provider compensation even when canonical state and the outbox row
+are gone. An upsert timeout or failure is ambiguous and must take this cleanup
+path before returning; it cannot assume an erased event will retry. The marker
+also remains authoritative when an operational hold parks an Auth-deleted wipe.
+
+Verification checklist for this boundary:
+- [x] Preserve a concurrently promoted graph assertion through grace and restore.
+- [x] Compensate both search and vector upserts after lost acknowledgements,
+  without recreating erased Firestore documents.
+- [x] Preserve restorable and explicitly access-allowed accounts; allow cleanup
+  for an irreversible wipe parked by an operational hold.
+- [ ] Verify provider settlement and erasure against staging before enabling
+  scheduled outbox dispatch; local provider fixtures are not staging evidence.
+
 ## Operational boundary
 
-`MEMORY_MODE`, maintenance/consolidation switches, and cursor settings are
+`MEMORY_ENABLED`, maintenance/consolidation switches, and cursor settings are
 global readiness, incident, cost, and integrity controls. There is no
 `MEMORY_ENABLED_USERS` runtime binding and no product enrollment command.
 
@@ -198,8 +220,8 @@ separate evidence-backed approval.
 | Canonical adapter | `backend/utils/memory/canonical_memory_adapter.py` |
 | Historical override paths | `backend/database/memory_collections.py` |
 | Atomic persistence | `backend/database/memory_apply_store.py` |
-| Required processing | `backend/utils/memory/canonical_required_processing.py` |
+| Required processing (inline + Dream retry) | `backend/utils/memory/canonical_required_processing.py` |
 | Terminal routing | `backend/utils/memory/canonical_consolidation.py` |
-| Scheduled orchestration | `backend/utils/memory/canonical_short_term_maintenance_cron.py` |
+| Scheduled retry/backlog owner | Dream agent sweep (`backend/docs/runbooks/dream-agent.md`) |
 | Outbox delivery | `backend/database/memory_outbox_worker.py` |
 | Public API | `backend/routers/memories.py` |

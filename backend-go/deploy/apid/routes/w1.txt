@@ -1,0 +1,8 @@
+# Wave W1 (SCA-9189): the routes apid serves writable with --mode=routes --routes=<this file>.
+# One exact "METHOD pattern" per line, as the unit declares it. cmd/apid tests pin this list.
+POST /v1/telemetry/home-rows
+GET /v1/csat/config
+GET /v1/announcements/pending
+POST /v1/users/desktop-usage/daily
+PATCH /v1/users/geolocation
+PATCH /v1/users/onboarding

@@ -1,0 +1,72 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-01-02T03:04:05Z",
+    "firestore": {},
+    "id_seed": 7,
+    "providers": [],
+    "redis": {
+      "cache:Z2l0aHViX3JlbGVhc2VzX29taQ==": "[{\"assets\":[{\"browser_download_url\":\"https://example.com/Omi_CV1_v3.0.15.zip\",\"name\":\"omi-ota.zip\"}],\"body\":\"notes\\n<!-- KEY_VALUE_START\\nrelease_firmware_version: 3.0.15\\nKEY_VALUE_END -->\",\"draft\":false,\"prerelease\":false,\"published_at\":\"2026-11-03T00:00:00Z\",\"tag_name\":\"Omi_CV1_v3.0.15\"}]"
+    }
+  },
+  "id": "wave11n-firmware-latest",
+  "normalize": [],
+  "python": {
+    "commit": "3d8ee14833a80bf5e0a96030a7cac2c83851ed73",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "wave11n-firmware.latest"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "changelog": "",
+      "draft": false,
+      "is_legacy_secure_dfu": true,
+      "min_app_version": null,
+      "min_app_version_code": null,
+      "min_version": null,
+      "ota_update_steps": [],
+      "version": "3.0.15",
+      "zip_url": "https://example.com/Omi_CV1_v3.0.15.zip"
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 0,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 200
+  },
+  "unit": "wave11n-firmware",
+  "when": {
+    "headers": [],
+    "method": "GET",
+    "path": "/v2/firmware/latest",
+    "query": [
+      [
+        "device_model",
+        "Omi CV 1"
+      ],
+      [
+        "firmware_revision",
+        "3.0.10"
+      ],
+      [
+        "hardware_revision",
+        "rev"
+      ],
+      [
+        "manufacturer_name",
+        "Omi"
+      ]
+    ]
+  }
+}

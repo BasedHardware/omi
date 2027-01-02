@@ -3,6 +3,19 @@ import XCTest
 @testable import Omi_Computer
 
 final class ConversationReconciliationPolicyTests: XCTestCase {
+  func testPendingMutationPreservesUnrecognizedVisibilityForSiriScope() {
+    let server = makeConversation(id: "hidden", visibility: "hidden")
+    var mutation = ConversationPendingMutation()
+    mutation.setTitle("Changed title")
+    let result = ConversationReconciliationPolicy.apply(mutation: mutation, to: server)
+    XCTAssertEqual(result.visibility, "hidden")
+  }
+
+  func testAudioClockCopyPreservesUnrecognizedVisibilityForSiriScope() {
+    let server = makeConversation(id: "hidden", visibility: "hidden")
+    XCTAssertEqual(server.onAudioClock(segments: [], startedAt: server.createdAt).visibility, "hidden")
+  }
+
   func testServerStatusAndSummaryWinOverStaleCache() {
     let local = makeConversation(
       id: "c1",
@@ -55,6 +68,38 @@ final class ConversationReconciliationPolicyTests: XCTestCase {
 
     let result = ConversationReconciliationPolicy.mergeList(server: [server], current: [local])
     XCTAssertTrue(result.conversations[0].transcriptSegments.isEmpty, "An included empty transcript is authoritative")
+  }
+
+  func testDetailWithoutAHomeStepKeepsTheTranscriptionStepUntilATranscriptArrives() {
+    var row = makeConversation(id: "remote", title: "", status: .processing)
+    row.homeStep = "transcribing"
+    var detail = makeConversation(id: "remote", title: "", status: .processing)
+    detail.transcriptSegmentsIncluded = true
+    let kept = ConversationReconciliationPolicy.retainingHomeFailure(server: detail, current: row)
+    XCTAssertEqual(kept.displayState, .awaitingTranscription(.transcribing))
+
+    detail.transcriptSegments = [
+      TranscriptSegment(id: "s1", text: "Hello", speaker: nil, isUser: true, personId: nil, start: 0, end: 1)
+    ]
+    let transcribed = ConversationReconciliationPolicy.retainingHomeFailure(server: detail, current: row)
+    XCTAssertEqual(transcribed.displayState, .processing)
+  }
+
+  func testPendingEditKeepsTheTranscriptionWait() {
+    let late = ServerConversation(
+      id: "late", createdAt: Date(timeIntervalSince1970: 1_000), startedAt: nil, finishedAt: nil,
+      structured: Structured(title: "", overview: "", emoji: "", category: "", actionItems: [], events: []),
+      transcriptSegments: [], transcriptSegmentsIncluded: false, geolocation: nil, photos: [], appsResults: [],
+      source: nil, language: nil, status: .completed, homeStep: "failed", tileState: "transcribing",
+      transcriptionWaitState: "overdue", transcriptionAdmission: "allowance_held", discarded: false,
+      deleted: false, isLocked: false, starred: false, folderId: nil, inputDeviceName: nil)
+    var mutation = ConversationPendingMutation()
+    mutation.setTitle("Mine")
+    let edited = ConversationReconciliationPolicy.apply(mutation: mutation, to: late)
+    XCTAssertEqual(edited.transcriptionWait, .held)
+    XCTAssertEqual(edited.transcriptionWaitState, "overdue")
+    XCTAssertEqual(edited.tileState, "transcribing")
+    XCTAssertEqual(edited.displayTitle, "Mine")
   }
 
   func testStaleLocalTitleDoesNotMaskServerWithoutPendingMutation() {
@@ -237,10 +282,24 @@ final class ConversationReconciliationPolicyTests: XCTestCase {
 
     let result = ConversationReconciliationPolicy.mergeList(
       server: [server],
-      current: [localRecording]
+      current: [localRecording],
+      activeLocalCaptureIds: [localRecording.id]
     )
 
     XCTAssertEqual(result.conversations.map(\.id), ["server-conversation", "local-live"])
+  }
+
+  func testCachedInProgressRowMissingFromServerIsDroppedWithoutActiveCapture() {
+    let row = makeConversation(id: "old-capture", status: .inProgress)
+    let result = ConversationReconciliationPolicy.mergeList(server: [], current: [row])
+    XCTAssertTrue(result.conversations.isEmpty)
+  }
+
+  func testUnrelatedActiveCaptureDoesNotPreserveStaleRow() {
+    let row = makeConversation(id: "old-capture", status: .inProgress)
+    let result = ConversationReconciliationPolicy.mergeList(
+      server: [], current: [row], activeLocalCaptureIds: ["new-capture"])
+    XCTAssertTrue(result.conversations.isEmpty)
   }
 
   private func makeConversation(
@@ -249,6 +308,7 @@ final class ConversationReconciliationPolicyTests: XCTestCase {
     overview: String = "Overview",
     status: ConversationStatus = .completed,
     starred: Bool = false,
+    visibility: String = "private",
     folderId: String? = nil,
     createdAt: Date = Date(timeIntervalSince1970: 1_000)
   ) -> ServerConversation {
@@ -276,6 +336,7 @@ final class ConversationReconciliationPolicyTests: XCTestCase {
       discarded: false,
       deleted: false,
       isLocked: false,
+      visibility: visibility,
       starred: starred,
       folderId: folderId,
       inputDeviceName: nil,

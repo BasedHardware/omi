@@ -174,6 +174,26 @@ final class ChatToolExecutorCreateMemoryTests: XCTestCase {
     )
   }
 
+  func testRuntimeClockPreambleDoesNotMaskExplicitMemorySaveIntent() {
+    let preamble = "# Current Time\n2026-09-16T17:58:58+07:00 (Asia/Ho_Chi_Minh)\n\n"
+    XCTAssertTrue(
+      ChatToolExecutor.isExplicitMemorySaveIntent(
+        userText: "remember that my favorite color is red",
+        surfaceKind: "main_chat"))
+    XCTAssertTrue(
+      ChatToolExecutor.isExplicitMemorySaveIntent(
+        userText: preamble + "remember that my favorite color is red",
+        surfaceKind: "main_chat"))
+    XCTAssertFalse(
+      ChatToolExecutor.isExplicitMemorySaveIntent(
+        userText: preamble + "my favorite color is red",
+        surfaceKind: "main_chat"))
+    XCTAssertFalse(
+      ChatToolExecutor.isExplicitMemorySaveIntent(
+        userText: preamble,
+        surfaceKind: "main_chat"))
+  }
+
   func testMemorySaveIntentCorpusMatchesRuntimePolicy() throws {
     let corpus = try Self.loadMemorySaveIntentCorpus()
     for prompt in corpus.authorized {
@@ -189,6 +209,17 @@ final class ChatToolExecutorCreateMemoryTests: XCTestCase {
         ChatToolExecutor.isExplicitMemorySaveIntent(userText: prompt, surfaceKind: "main_chat"),
         "expected unauthorized save intent: \(prompt)")
     }
+    for entry in corpus.authorizedWithContent {
+      XCTAssertTrue(
+        ChatToolExecutor.isExplicitMemorySaveIntent(userText: entry.prompt, surfaceKind: "main_chat"),
+        "expected authorized save intent: \(entry.prompt)")
+      XCTAssertTrue(
+        ChatToolExecutor.isMemoryContentGroundedInUserRequest(content: entry.content, userText: entry.prompt),
+        "expected '\(entry.content)' to be grounded in: \(entry.prompt)")
+    }
+    XCTAssertFalse(
+      ChatToolExecutor.isMemoryContentGroundedInUserRequest(
+        content: "私はコーヒーが嫌いです", userText: "私がナッツアレルギーだと覚えておいて"))
   }
 
   func testExecutorRejectsInferredMemoryWithoutCallingBackend() async {
@@ -425,8 +456,13 @@ final class ChatToolExecutorCreateMemoryTests: XCTestCase {
   }
 
   private struct MemorySaveIntentCorpus: Decodable {
+    struct Entry: Decodable {
+      let prompt: String
+      let content: String
+    }
     let authorized: [String]
     let unauthorized: [String]
+    let authorizedWithContent: [Entry]
   }
 
   private static func loadMemorySaveIntentCorpus() throws -> MemorySaveIntentCorpus {

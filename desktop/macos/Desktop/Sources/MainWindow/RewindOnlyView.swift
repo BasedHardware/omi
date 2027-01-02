@@ -93,7 +93,7 @@ struct RewindOnlyView: View {
       Button {
         openFullApp()
       } label: {
-        Label("Open Full omi App", systemImage: "square.grid.2x2")
+        Label("Open Full Omi App", systemImage: "square.grid.2x2")
       }
 
       Divider()
@@ -218,8 +218,17 @@ struct RewindSettingsView: View {
           title: "Screen Capture",
           subtitle: "Capture screenshots for Rewind timeline"
         ) {
-          Toggle("", isOn: $screenAnalysisEnabled)
-            .toggleStyle(OmiToggleStyle())
+          Toggle(
+            "",
+            isOn: Binding(
+              get: { screenAnalysisEnabled },
+              set: { enabled in
+                screenAnalysisEnabled = enabled
+                SettingsSyncManager.shared.setUserScreenAnalysisEnabled(enabled)
+              }
+            )
+          )
+          .toggleStyle(OmiToggleStyle())
         }
 
         // Retention Period

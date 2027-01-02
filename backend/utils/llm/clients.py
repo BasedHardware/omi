@@ -1,14 +1,31 @@
 # ruff: noqa: F401
+"""LLM client construction and re-export seam: Luna/OpenAI instances, the
+desktop Anthropic path, and OpenRouter, with shared prompt-cache and usage
+callback wiring.
+
+The broad re-export surface (hence the noqa above) is deliberate -- feature
+modules construct clients through here so provider routing, caching and usage
+accounting stay one decision instead of per-feature copies
+(backend/utils/llm/ARCHITECTURE.md).
+"""
+
+from __future__ import annotations
+
 import hashlib
 import logging
 import os
+import re
 from functools import lru_cache
-from typing import Any, Callable, Dict, List, Optional
+from typing import TYPE_CHECKING, Any, Callable, Dict, List, Optional
 
-import anthropic
 import httpx
 from cachetools import TTLCache
-from langchain_anthropic import ChatAnthropic
+
+if TYPE_CHECKING:
+    # Runtime imports of the Anthropic bindings are deferred through the
+    # materialization helpers below; they exist statically for type checking.
+    import anthropic
+    from langchain_anthropic import ChatAnthropic
 
 try:
     from langchain_core.callbacks import BaseCallbackHandler
@@ -25,9 +42,11 @@ import tiktoken
 
 from models.structured_extraction import StructuredExtraction
 from utils.byok import get_byok_key
-from utils.llm.byok_errors import handle_llm_error
+from utils.llm.byok_errors import handle_llm_error, handle_llm_error_async
 from utils.observability.fallback import record_fallback
 from utils.llm.model_config import (
+    BYOK_GEMINI_MODEL,
+    BYOK_OPENAI_MODEL,
     MODEL_QOS_PROFILES,
     _ANTHROPIC_ONLY_FEATURES,
     _OPENROUTER_TEMPERATURES,
@@ -52,16 +71,64 @@ from utils.llm.model_config import (
     is_structured_output_feature,
     supports_cache_retention,
     supports_prompt_cache,
+    uses_explicit_cache_and_chat_sanitizer,
     _get_model_config,
 )  # noqa: F401 - legacy clients-module QoS re-exports
+from utils.llm.model_constants import LUNA_MODEL
 from utils.llm.providers import (
-    ChatGoogleGenerativeAI,
     GEMINI_OPENAI_BASE_URL,
     get_default_client,
     get_or_create_gemini_llm as _get_or_create_gemini_llm,
     get_or_create_openai_compatible_llm,
     _llm_cache,
 )  # noqa: F401 - legacy clients-module provider re-exports
+
+
+# The Anthropic bindings and the providers-module Gemini re-export are resolved
+# on first use: importing them eagerly drags the Anthropic SDK and the google
+# gRPC stack into every process that imports this module, and the backend unit
+# suite pays that once per isolated test file. Only constructing those clients
+# needs the classes. Resolution goes through these helpers (and module
+# ``__getattr__`` for external attribute access), so ``mock.patch`` of
+# ``utils.llm.clients.ChatAnthropic`` still sees the patched object.
+def _anthropic_module():
+    module = globals().get('anthropic')
+    if module is None:
+        import anthropic as _anthropic_sdk
+
+        module = globals()['anthropic'] = _anthropic_sdk
+    return module
+
+
+def _chat_anthropic_cls():
+    cls = globals().get('ChatAnthropic')
+    if cls is None:
+        from langchain_anthropic import ChatAnthropic as _chat_anthropic
+
+        cls = globals()['ChatAnthropic'] = _chat_anthropic
+    return cls
+
+
+def _chat_google_generative_ai_cls():
+    cls = globals().get('ChatGoogleGenerativeAI')
+    if cls is None:
+        from utils.llm.providers import ChatGoogleGenerativeAI as _chat_google_generative_ai
+
+        cls = globals()['ChatGoogleGenerativeAI'] = _chat_google_generative_ai
+    return cls
+
+
+def __getattr__(name: str) -> object:
+    if name == 'anthropic':
+        return _anthropic_module()
+    if name == 'ChatAnthropic':
+        return _chat_anthropic_cls()
+    if name == 'ChatGoogleGenerativeAI':
+        return _chat_google_generative_ai_cls()
+    if name == 'get_gateway_anthropic_client':
+        return _resolve_gateway_anthropic_client()
+    raise AttributeError(f'module {__name__!r} has no attribute {name!r}')
+
 
 try:
     from utils.llm.providers import get_or_create_omi_gateway_llm
@@ -83,6 +150,7 @@ try:
         invoke_openai_embeddings_gateway,
         is_gateway_route_absent,
         raise_if_gateway_feature_mode_blocks_direct_model_surface,
+        should_route_company_paid_features_through_gateway,
         should_route_chat_agent_through_gateway,
         should_route_features_through_gateway,
     )
@@ -98,6 +166,9 @@ except ImportError as exc:
 
     def should_route_features_through_gateway() -> bool:
         return False
+
+    def should_route_company_paid_features_through_gateway() -> bool:
+        return True
 
     def should_route_chat_agent_through_gateway() -> bool:
         return False
@@ -126,30 +197,37 @@ except ImportError:
         raise RuntimeError('BYOK gateway LangChain client is unavailable')
 
 
-try:
-    from utils.llm.gateway_anthropic import get_gateway_anthropic_client
-except ImportError:
+# The gateway Anthropic client is resolved on first use through the module
+# ``__getattr__`` hook: importing it eagerly pulls the Anthropic SDK into
+# every process that imports this module, once per isolated test file.
+def _fallback_get_gateway_anthropic_client(*, byok_api_key=None):
+    raise RuntimeError('Omi gateway Anthropic client is unavailable')
 
-    def get_gateway_anthropic_client(*, byok_api_key=None):
-        raise RuntimeError('Omi gateway Anthropic client is unavailable')
 
-
-try:
-    from utils.llm.gateway_shadow import maybe_wrap_dev_gateway_shadow
-except ImportError as exc:
-    if exc.name != 'utils.llm.gateway_shadow':
-        raise
-
-    def maybe_wrap_dev_gateway_shadow(*, legacy_model, **_kwargs):
-        return legacy_model
+def _resolve_gateway_anthropic_client():
+    try:
+        from utils.llm.gateway_anthropic import get_gateway_anthropic_client as _gateway_anthropic_client
+    except ImportError:
+        _gateway_anthropic_client = _fallback_get_gateway_anthropic_client
+    globals()['get_gateway_anthropic_client'] = _gateway_anthropic_client
+    return _gateway_anthropic_client
 
 
 from utils.llm.usage_tracker import get_usage_callback
+from utils.generated_compute import require_current_generated_compute, generated_compute_configured
+from utils.executors import db_executor, run_blocking
 
 logger = logging.getLogger(__name__)
 
 _usage_callback = get_usage_callback()
 _GEMINI_OPENAI_BASE_URL = GEMINI_OPENAI_BASE_URL
+
+
+def _require_client_budget(
+    feature: str, *, provider: str | None = None, allow_byok: bool = True, uid: str | None = None
+) -> None:
+    """Last budget guard for every client factory, including new feature names."""
+    require_current_generated_compute(feature, uid=uid, provider=provider, allow_byok=allow_byok)
 
 
 class _LLMErrorCallback(BaseCallbackHandler):
@@ -162,7 +240,9 @@ class _LLMErrorCallback(BaseCallbackHandler):
 
     def on_llm_error(self, error: BaseException, **kwargs) -> None:
         if isinstance(error, Exception):
-            handle_llm_error(error, self.provider, feature=self.feature, model=self.model)
+            handle_llm_error(
+                error, self.provider, feature=self.feature, model=self.model, tags=kwargs.get('tags') or ()
+            )
 
 
 _llm_error_callbacks = {}
@@ -208,18 +288,19 @@ class _AnthropicClientProxy:
     def _default_client(self) -> anthropic.AsyncAnthropic:
         default = self._default
         if default is None:
-            default = anthropic.AsyncAnthropic(timeout=120.0, max_retries=1)
+            default = _anthropic_module().AsyncAnthropic(timeout=120.0, max_retries=1)
             object.__setattr__(self, '_default', default)
         return default
 
     def _resolve(self) -> anthropic.AsyncAnthropic:
+        _require_client_budget('chat_agent', provider='anthropic')
         byok = get_byok_key('anthropic')
         # Only pin Anthropic Messages through the gateway when agentic chat is
         # itself on the gateway route. FEATURE_MODE alone must not force the
         # Anthropic Messages client onto omi:auto:chat-agent (surface mismatch
         # with the Luna/OpenAI lane).
         if should_route_chat_agent_through_gateway():
-            return get_gateway_anthropic_client(byok_api_key=byok)
+            return _resolve_gateway_anthropic_client()(byok_api_key=byok)
         if byok:
             return _cached_anthropic(byok)
         return self._default_client()
@@ -235,6 +316,7 @@ def get_direct_anthropic_client(*, byok_api_key: str | None = None) -> anthropic
     requests. Calling the module-level proxy there would re-enter the managed
     gateway whenever the global feature flag is enabled.
     """
+    _require_client_budget('chat_agent', provider='anthropic', allow_byok=bool(byok_api_key))
     if byok_api_key:
         return _cached_anthropic(byok_api_key)
     return anthropic_client._default_client()
@@ -287,6 +369,7 @@ class _OpenAIEmbeddingsProxy:
         object.__setattr__(self, '_ctor_kwargs', ctor_kwargs)
 
     def _default_client(self) -> OpenAIEmbeddings:
+        _require_client_budget('openai_embeddings', allow_byok=False)
         default = self._default
         if default is None:
             default = OpenAIEmbeddings(model=self._model, **self._ctor_kwargs)
@@ -306,28 +389,33 @@ class _OpenAIEmbeddingsProxy:
 
     @staticmethod
     def _is_key_failure(e: Exception) -> bool:
-        # A user's BYOK OpenAI key being out of quota / invalid / rate-limited must not
-        # silently break memory search (it would return empty). Detect those and fall
-        # back to Omi's key instead. Heuristic on the error text — embeddings have no
-        # typed error here, and a false positive only means one extra default-key call.
-        s = str(e).lower()
-        return any(
-            k in s
-            for k in (
-                'insufficient_quota',
-                'exceeded your current quota',
-                'invalid_api_key',
-                'incorrect api key',
-                'invalid api key',
-                'model_not_found',
-                'does not have access to model',
-                'permissiondeniederror',
-                'permission denied',
-                '403 forbidden',
-                'error code: 403',
-                'rate_limit',
-                ' 429',
-                ' 401',
+        # A quota refusal must never transfer the charge to the platform, even
+        # when the provider also mentions key permissions in its explanation.
+        status = getattr(e, 'status_code', None)
+        message = f"{getattr(e, 'code', '')} {e}".lower()
+        if isinstance(e, httpx.HTTPStatusError):
+            status = e.response.status_code
+            # raise_for_status omits the provider's error code from str(e).
+            if isinstance(e.response, httpx.Response) and e.response.is_stream_consumed:
+                message += ' ' + e.response.text.lower()
+        if status == 429 or re.search(
+            r'\b429\b|rate[_ ]?limit|insufficient_quota|exceeded your current quota', message
+        ):
+            return False
+        return (
+            status in (401, 403)
+            or bool(re.search(r'\b(?:401|403)\b', message))
+            or any(
+                marker in message
+                for marker in (
+                    'invalid_api_key',
+                    'incorrect api key',
+                    'invalid api key',
+                    'model_not_found',
+                    'does not have access to model',
+                    'permissiondeniederror',
+                    'permission denied',
+                )
             )
         )
 
@@ -342,11 +430,6 @@ class _OpenAIEmbeddingsProxy:
             return should_route_features_through_gateway()
         except RuntimeError:
             return False
-
-    def _is_gateway_key_failure(self, error: Exception) -> bool:
-        if isinstance(error, httpx.HTTPStatusError) and error.response.status_code in {401, 403, 429}:
-            return True
-        return self._is_key_failure(error)
 
     def _reraise_unless_route_absent(self, error: Exception, operation: str) -> None:
         """Swallow only "this gateway has no embeddings route" so the caller
@@ -364,38 +447,45 @@ class _OpenAIEmbeddingsProxy:
             raise error
         _warn_gateway_embeddings_route_absent(operation)
 
-    def _gateway_embed_texts(self, texts: List[str]) -> List[List[float]]:
+    def _gateway_embed_texts(self, texts: List[str], *, retry_connect: bool = True) -> List[List[float]]:
         byok = get_byok_key('openai')
         try:
-            return invoke_openai_embeddings_gateway(texts, byok_api_key=byok)
+            return invoke_openai_embeddings_gateway(texts, byok_api_key=byok, retry_connect=retry_connect)
         except Exception as e:
             if byok:
                 handle_llm_error(e, 'openai', feature='embeddings', model=self._model, operation='embed_documents')
-                if self._is_gateway_key_failure(e):
+                if self._is_key_failure(e):
                     logger.warning(
                         "BYOK gateway OpenAI embeddings failed (%s); falling back to Omi key", type(e).__name__
                     )
-                    return invoke_openai_embeddings_gateway(texts)
+                    _require_client_budget('openai_embeddings', allow_byok=False)
+                    return invoke_openai_embeddings_gateway(texts, retry_connect=retry_connect)
             raise
 
-    async def _agateway_embed_texts(self, texts: List[str]) -> List[List[float]]:
+    async def _agateway_embed_texts(self, texts: List[str], *, retry_connect: bool = True) -> List[List[float]]:
         byok = get_byok_key('openai')
         try:
-            return await ainvoke_openai_embeddings_gateway(texts, byok_api_key=byok)
+            return await ainvoke_openai_embeddings_gateway(texts, byok_api_key=byok, retry_connect=retry_connect)
         except Exception as e:
             if byok:
-                handle_llm_error(e, 'openai', feature='embeddings', model=self._model, operation='aembed_documents')
-                if self._is_gateway_key_failure(e):
+                await handle_llm_error_async(
+                    e, 'openai', feature='embeddings', model=self._model, operation='aembed_documents'
+                )
+                if self._is_key_failure(e):
                     logger.warning(
                         "BYOK gateway OpenAI embeddings failed (%s); falling back to Omi key", type(e).__name__
                     )
-                    return await ainvoke_openai_embeddings_gateway(texts)
+                    if generated_compute_configured():
+                        await run_blocking(db_executor, _require_client_budget, 'openai_embeddings', allow_byok=False)
+                    return await ainvoke_openai_embeddings_gateway(texts, retry_connect=retry_connect)
             raise
 
     def embed_query(self, text: str) -> List[float]:
+        _require_client_budget('openai_embeddings', provider='openai')
         if self._gateway_mode():
             try:
-                return self._gateway_embed_texts([text])[0]
+                # Query callers do not pass a request deadline.
+                return self._gateway_embed_texts([text], retry_connect=False)[0]
             except Exception as e:
                 self._reraise_unless_route_absent(e, 'embed_query')
         inst = self._resolve()
@@ -410,6 +500,7 @@ class _OpenAIEmbeddingsProxy:
             raise
 
     def embed_documents(self, texts: List[str]) -> List[List[float]]:
+        _require_client_budget('openai_embeddings', provider='openai')
         if self._gateway_mode():
             try:
                 return self._gateway_embed_texts(texts)
@@ -427,37 +518,55 @@ class _OpenAIEmbeddingsProxy:
             raise
 
     async def aembed_query(self, text: str) -> List[float]:
+        if generated_compute_configured():
+            await run_blocking(db_executor, _require_client_budget, 'openai_embeddings', provider='openai')
         if self._gateway_mode():
             try:
-                return (await self._agateway_embed_texts([text]))[0]
+                return (await self._agateway_embed_texts([text], retry_connect=False))[0]
             except Exception as e:
                 self._reraise_unless_route_absent(e, 'aembed_query')
-        inst = self._resolve()
+        inst = await run_blocking(db_executor, self._resolve) if generated_compute_configured() else self._resolve()
         try:
             return await inst.aembed_query(text)
         except Exception as e:
             if inst is not self._default:
-                handle_llm_error(e, 'openai', feature='embeddings', model=self._model, operation='aembed_query')
+                await handle_llm_error_async(
+                    e, 'openai', feature='embeddings', model=self._model, operation='aembed_query'
+                )
                 if self._is_key_failure(e):
                     logger.warning("BYOK OpenAI embeddings failed (%s); falling back to Omi key", type(e).__name__)
-                    return await self._default_client().aembed_query(text)
+                    client = (
+                        await run_blocking(db_executor, self._default_client)
+                        if generated_compute_configured()
+                        else self._default_client()
+                    )
+                    return await client.aembed_query(text)
             raise
 
     async def aembed_documents(self, texts: List[str]) -> List[List[float]]:
+        if generated_compute_configured():
+            await run_blocking(db_executor, _require_client_budget, 'openai_embeddings', provider='openai')
         if self._gateway_mode():
             try:
                 return await self._agateway_embed_texts(texts)
             except Exception as e:
                 self._reraise_unless_route_absent(e, 'aembed_documents')
-        inst = self._resolve()
+        inst = await run_blocking(db_executor, self._resolve) if generated_compute_configured() else self._resolve()
         try:
             return await inst.aembed_documents(texts)
         except Exception as e:
             if inst is not self._default:
-                handle_llm_error(e, 'openai', feature='embeddings', model=self._model, operation='aembed_documents')
+                await handle_llm_error_async(
+                    e, 'openai', feature='embeddings', model=self._model, operation='aembed_documents'
+                )
                 if self._is_key_failure(e):
                     logger.warning("BYOK OpenAI embeddings failed (%s); falling back to Omi key", type(e).__name__)
-                    return await self._default_client().aembed_documents(texts)
+                    client = (
+                        await run_blocking(db_executor, self._default_client)
+                        if generated_compute_configured()
+                        else self._default_client()
+                    )
+                    return await client.aembed_documents(texts)
             raise
 
     def __getattr__(self, name: str):
@@ -472,7 +581,9 @@ class _OpenAIEmbeddingsProxy:
                     return await attr(*args, **kwargs)
                 except Exception as e:
                     if inst is not self._default:
-                        handle_llm_error(e, 'openai', feature='embeddings', model=self._model, operation=name)
+                        await handle_llm_error_async(
+                            e, 'openai', feature='embeddings', model=self._model, operation=name
+                        )
                         if self._is_key_failure(e):
                             logger.warning(
                                 "BYOK OpenAI embeddings failed (%s); falling back to Omi key", type(e).__name__
@@ -522,7 +633,7 @@ def _cached_anthropic(api_key: str) -> anthropic.AsyncAnthropic:
     cache_key = _hash_key(api_key)
     inst = _anthropic_cache.get(cache_key)
     if inst is None:
-        inst = anthropic.AsyncAnthropic(api_key=api_key, timeout=120.0, max_retries=1)
+        inst = _anthropic_module().AsyncAnthropic(api_key=api_key, timeout=120.0, max_retries=1)
         _anthropic_cache[cache_key] = inst
     return inst
 
@@ -531,18 +642,36 @@ def _cached_anthropic_chat(model: str, api_key: str, ctor_kwargs: Dict[str, Any]
     cache_key = f"{model}:{_hash_key(api_key)}:{hash(frozenset((k, repr(v)) for k, v in ctor_kwargs.items()))}"
     inst = _anthropic_chat_cache.get(cache_key)
     if inst is None:
-        inst = ChatAnthropic(model=model, api_key=api_key, **ctor_kwargs)
+        inst = _chat_anthropic_cls()(model=model, api_key=api_key, **ctor_kwargs)
         _anthropic_chat_cache[cache_key] = inst
     return inst
 
 
 def _create_byok_client(
-    model: str, provider: str, byok_key: str, streaming: bool = False, feature: str = ''
+    model: str,
+    provider: str,
+    byok_key: str,
+    streaming: bool = False,
+    feature: str = '',
+    request_timeout: float | None = None,
+    max_retries: int | None = None,
 ) -> Optional[BaseChatModel]:
-    """Create a ChatOpenAI using the user's BYOK key. Returns None if BYOK not supported for this provider."""
+    """Create a ChatOpenAI using the user's BYOK key. Returns None if BYOK not supported for this provider.
+
+    Callers that need a bounded transport deadline (e.g. viewed-lane translation)
+    pass request_timeout/max_retries explicitly; these override the chat-agent
+    defaults. The cache key includes ctor kwargs, so bounded and default clients
+    never collide.
+    """
     callback_provider = _effective_byok_provider(model, provider)
     kwargs: Dict[str, Any] = _with_llm_callbacks(
-        {'request_timeout': 120, 'max_retries': 1}, callback_provider, model=model, feature=feature
+        {
+            'request_timeout': 120 if request_timeout is None else request_timeout,
+            'max_retries': 1 if max_retries is None else max_retries,
+        },
+        callback_provider,
+        model=model,
+        feature=feature,
     )
     if supports_cache_retention(model):
         kwargs['extra_body'] = {"prompt_cache_retention": "24h"}
@@ -551,6 +680,9 @@ def _create_byok_client(
         kwargs['stream_options'] = {"include_usage": True}
 
     if provider == 'openai':
+        if model == LUNA_MODEL:
+            # Keep direct BYOK chat compatible with function tools and short output caps.
+            kwargs['reasoning_effort'] = 'none'
         return _cached_openai_chat(model, byok_key, kwargs)
 
     if provider == 'gemini':
@@ -587,6 +719,7 @@ anthropic_client = _AnthropicClientProxy()
 
 def get_openai_chat(model: str, **kwargs) -> ChatOpenAI:
     """Explicit factory; equivalent to using the module-level proxies."""
+    _require_client_budget('chat', provider='openai')
     kwargs = _with_llm_callbacks(kwargs, 'openai', model=model)
     byok = get_byok_key('openai')
     if byok:
@@ -606,8 +739,10 @@ def _effective_byok_provider(model: str, provider: str) -> str:
 
 def _byok_fallback_model(provider: str) -> str:
     if provider == 'openai':
-        return 'gpt-4o-mini'
-    if provider in {'gemini', 'openrouter'}:
+        return BYOK_OPENAI_MODEL
+    if provider == 'gemini':
+        return BYOK_GEMINI_MODEL
+    if provider == 'openrouter':
         return 'gemini-2.5-flash-lite'
     if provider == 'anthropic':
         return 'claude-sonnet-4-6'
@@ -632,6 +767,18 @@ def _get_or_create_openrouter_llm(
     return get_or_create_openai_compatible_llm('openrouter', model_name, streaming, options)
 
 
+_OPENAI_COMPLETION_LIMITS = {
+    'conv_structure': 1500,
+    'conv_action_items': 2000,
+    'conv_app_result': 2000,
+    'memories': 1500,
+    'memory_l1': 1500,
+    'knowledge_graph': 1500,
+    'external_structure': 1500,
+    'chat_extraction': 800,
+}
+
+
 def get_llm(
     feature: str,
     streaming: bool = False,
@@ -639,6 +786,8 @@ def get_llm(
     prompt_cache_options: Optional[dict[str, str]] = None,
     request_timeout: float | None = None,
     max_retries: int | None = None,
+    *,
+    uid: str | None = None,
 ) -> BaseChatModel:
     """Get the LLM client for a feature based on the active Model QoS profile.
 
@@ -646,23 +795,6 @@ def get_llm(
     providers. Returns a BaseChatModel. For Anthropic/Perplexity, use
     get_model(feature) to get the model string and the provider-specific client.
     """
-    gateway_feature_mode = should_route_features_through_gateway()
-    # Chat-agent has its own kill switch. FEATURE_MODE=gateway plus
-    # CHAT_AGENT_ROUTE=direct must stay on direct OpenAI/Luna, not the gateway lane
-    # and not a leftover Anthropic Messages client.
-    route_through_gateway = (
-        should_route_chat_agent_through_gateway() if feature == 'chat_agent' else gateway_feature_mode
-    )
-
-    if is_anthropic_only_feature(feature) and not gateway_feature_mode:
-        raise ValueError(
-            f"Feature '{feature}' is Anthropic — use get_model('{feature}') with anthropic_client instead of get_llm()"
-        )
-    if is_perplexity_only_feature(feature) and not gateway_feature_mode:
-        raise ValueError(
-            f"Feature '{feature}' is Perplexity — use get_model('{feature}') with the Perplexity HTTP client instead of get_llm()"
-        )
-
     if request_timeout is None:
         # The deadline is a property of the feature, not of the call site: a feature that
         # summarizes a whole conversation while a user waits cannot answer inside the
@@ -671,6 +803,14 @@ def get_llm(
         request_timeout = feature_request_timeout(feature)
 
     model, provider = _get_model_config(feature)
+    if is_anthropic_only_feature(feature) or provider == 'anthropic':
+        raise ValueError(
+            f"Feature '{feature}' is Anthropic — use get_model('{feature}') with anthropic_client instead of get_llm()"
+        )
+    if is_perplexity_only_feature(feature) or provider == 'perplexity':
+        raise ValueError(
+            f"Feature '{feature}' is Perplexity — use get_model('{feature}') with the Perplexity HTTP client instead of get_llm()"
+        )
     # The feature lane (feature_auto_lane_id) is pinned to the feature's
     # resolved provider. When BYOK selection below switches providers, the
     # gateway lane for this feature still routes to the original provider, so a
@@ -678,15 +818,6 @@ def get_llm(
     # direct client — the gateway would otherwise reject the forwarded key
     # with missing_byok_key. Keep the pre-selection provider to detect the switch.
     lane_provider = _effective_byok_provider(model, provider)
-
-    if provider == 'anthropic' and not gateway_feature_mode:
-        raise ValueError(
-            f"Feature '{feature}' resolved to Anthropic model '{model}' — use get_model() with anthropic_client"
-        )
-    if provider == 'perplexity' and not gateway_feature_mode:
-        raise ValueError(
-            f"Feature '{feature}' resolved to Perplexity model '{model}' — use get_model() with Perplexity HTTP client"
-        )
 
     if is_structured_output_feature(feature) and provider == 'gemini':
         logger.debug(
@@ -750,7 +881,28 @@ def get_llm(
             model, provider = byok_model, byok_prov
             byok_key = byok_key_for_profile
 
+    _require_client_budget(feature, uid=uid, provider=provider, allow_byok=bool(byok_key))
+
+    # Managed generation never consults the rollout switches: it is always
+    # dispatched through the gateway. Preserve optional gateway routing for
+    # user-paid BYOK, but evaluate its legacy switches only after resolving the
+    # user's key so a stale/invalid managed rollout setting cannot reject a
+    # BYOK request. Invalid optional settings leave BYOK on its direct provider.
+    byok_route_through_gateway = False
+    if byok_key:
+        try:
+            byok_route_through_gateway = (
+                should_route_chat_agent_through_gateway()
+                if feature == 'chat_agent'
+                else should_route_features_through_gateway()
+            )
+        except RuntimeError:
+            byok_route_through_gateway = False
+
     effective_provider = _effective_byok_provider(model, provider)
+    route_through_gateway = (should_route_company_paid_features_through_gateway() and not byok_key) or (
+        bool(byok_key) and byok_route_through_gateway
+    )
     # VertexGeminiProvider._reject_byok() — Gemini BYOK must use the direct
     # OpenAI-compatible client, not the gateway lane.
     gateway_accepts_byok = effective_provider != "gemini"
@@ -772,7 +924,9 @@ def get_llm(
             feature=feature,
         )
     elif byok_key:
-        byok_client = _create_byok_client(model, provider, byok_key, streaming, feature)
+        byok_client = _create_byok_client(
+            model, provider, byok_key, streaming, feature, request_timeout=request_timeout, max_retries=max_retries
+        )
         result = (
             byok_client
             if byok_client is not None
@@ -795,25 +949,31 @@ def get_llm(
             route_options = {**route_options, "max_retries": max_retries}
         result = get_default_client(model, provider, streaming, route_options)
 
-    result = maybe_wrap_dev_gateway_shadow(
-        feature=feature,
-        model=model,
-        provider=provider,
-        streaming=streaming,
-        legacy_model=result,
-    )
-
-    cache_params: Dict[str, Any] = {}
+    # Preserve the final route identity per invocation without mutating a cached
+    # SDK client. Gateway model_name is only an auto-lane ID; prompt callers need
+    # the post-profile, post-key-fallback model to decide content compatibility.
+    request_params: Dict[str, Any] = {}
+    cap = _OPENAI_COMPLETION_LIMITS.get(feature) if provider == 'openai' else None
+    if isinstance(result, BaseChatModel):
+        updates: Dict[str, Any] = {'metadata': {**(result.metadata or {}), 'omi_resolved_model': model}}
+        if feature == 'conv_structure' and cap is not None:
+            # Notes eligibility and loop-local transport require the concrete SDK
+            # class. ChatOpenAI serializes max_tokens as max_completion_tokens.
+            updates['max_tokens'] = cap
+            cap = None
+        result = result.model_copy(update=updates)
+    if cap is not None:
+        request_params['max_completion_tokens'] = cap
     if cache_key and supports_prompt_cache(model):
-        cache_params['prompt_cache_key'] = cache_key
-    if prompt_cache_options and model.startswith('gpt-5.6'):
+        request_params['prompt_cache_key'] = cache_key
+    if prompt_cache_options and uses_explicit_cache_and_chat_sanitizer(model):
         # This is a provider request field, not a ChatOpenAI constructor field.
         # extra_body lets the OpenAI client merge it into the wire payload. It
         # must be sent even without a cache key: explicit mode with no
         # breakpoint is how unique prompts opt out of billable cache writes.
-        cache_params['extra_body'] = {'prompt_cache_options': prompt_cache_options}
-    if cache_params:
-        return result.bind(**cache_params)
+        request_params['extra_body'] = {'prompt_cache_options': prompt_cache_options}
+    if request_params:
+        return result.bind(**request_params)
     return result
 
 
@@ -824,12 +984,12 @@ def get_llm_gateway_chat_structured(
 ) -> BaseChatModel:
     """Return the gateway chat-structured lane as a LangChain chat model.
 
-    Use this for shadow/eval comparisons that must preserve the existing
-    LangChain prompt and parser chain shape. Live feature routing should still
-    go through ``get_llm(feature)`` until an explicit rollout promotes the
-    gateway provider for that feature.
+    Use this for shadow/eval comparisons that need the shared structured lane.
+    Company-paid live feature calls use ``get_llm(feature)`` and their own
+    mandatory feature lane.
     """
 
+    _require_client_budget('chat_extraction', allow_byok=False)
     result = get_or_create_omi_gateway_llm(
         CHAT_STRUCTURED_AUTO_LANE_ID,
         streaming,
@@ -896,6 +1056,7 @@ class _LazyClientProxy:
         object.__setattr__(self, '_instance', None)
 
     def _resolve(self) -> Any:
+        _require_client_budget('learnings', allow_byok=False)
         instance = self._instance
         if instance is None:
             instance = self._factory()
@@ -962,6 +1123,7 @@ def gemini_embed_query(text: str) -> List[float]:
     key keeps the thin direct AI Studio path — the gateway Vertex adapter
     fail-closes BYOK — and FEATURE_MODE=off keeps the legacy direct path.
     """
+    _require_client_budget('gemini_embeddings', provider='gemini')
     byok_key = get_byok_key('gemini')
     if _embeddings_gateway_mode() and not byok_key:
         try:

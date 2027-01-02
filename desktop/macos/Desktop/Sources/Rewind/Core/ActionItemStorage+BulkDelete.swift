@@ -7,7 +7,8 @@ extension ActionItemStorage {
   /// expose a partially deleted cache to refresh observers.
   func deleteActionItemsByBackendIds(
     _ backendIds: [String],
-    authorization: LocalMutationAuthorization
+    authorization: LocalMutationAuthorization,
+    indexDeletion: @Sendable ([String]) async -> Void = SiriIndexHooks.tasksDeleted
   ) async throws {
     try authorization.require()
     guard !backendIds.isEmpty else { return }
@@ -17,13 +18,15 @@ extension ActionItemStorage {
       try await db.write { database in
         try authorization.require()
         for surfacedID in backendIds {
-          if let record = try Self.fetchRecord(database, surfacedId: surfacedID) {
+          if var record = try Self.fetchRecord(database, surfacedId: surfacedID) {
+            try Self.settleFinishOfDeleted(&record, in: database)
             try record.delete(database)
           }
         }
         try authorization.require()
       }
     }
+    await indexDeletion(backendIds)
 
     HomeKnowledgeCountInvalidation.post(
       logMessage: "ActionItemStorage: Hard-deleted \(backendIds.count) selected action items")

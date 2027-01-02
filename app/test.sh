@@ -3,9 +3,24 @@ set -euo pipefail
 
 "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/scripts/validate_mobile_build_config_test.sh"
 "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/scripts/mobile_build_wrapper_test.sh"
+"$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/scripts/build_provenance_dart_defines_test.sh"
+"$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/scripts/check_hermetic_test_env_test.sh"
+"$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/scripts/install_release_firebase_config_test.sh"
+"$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/test/shell/l10n_tool_test.sh"
 
 ROOT_DIR="$(cd "$(dirname "$0")" && pwd)"
 cd "$ROOT_DIR"
+
+PATH="$(bash "$ROOT_DIR/scripts/use_flutter.sh" "$ROOT_DIR")"
+export PATH
+
+# INV-PERF-1 / #23400: never test a stale copy of production app wrappers.
+python3 tool/perf_shell.py --check
+python3 tool/test_perf_gate.py
+
+# Always refuse a stale .dev.env / pairing, even when generated files exist so
+# the bootstrap below is skipped. Never rewrite the file.
+bash "$ROOT_DIR/scripts/check_hermetic_test_env.sh" --app-dir "$ROOT_DIR"
 
 missing_files=()
 required_files=(
@@ -42,7 +57,8 @@ if [[ ${#missing_files[@]} -gt 0 ]]; then
   if [[ -n "${OMI_APP_TEST_API_BASE_URL:-}" ]]; then
     echo "API_BASE_URL=${OMI_APP_TEST_API_BASE_URL}" > .dev.env
   elif [[ "${OMI_APP_TEST_USE_PROD_API_DEFAULT:-}" == "1" ]]; then
-    echo "API_BASE_URL=https://api.omiapi.com/" > .dev.env
+    echo "ERROR: OMI_APP_TEST_USE_PROD_API_DEFAULT=1 is not allowed for hermetic app/test.sh." >&2
+    exit 1
   else
     echo "API_BASE_URL=" > .dev.env
   fi
@@ -53,4 +69,14 @@ if [[ ${#missing_files[@]} -gt 0 ]]; then
   flutter pub run build_runner build --delete-conflicting-outputs
 fi
 
+bash "$ROOT_DIR/scripts/check_hermetic_test_env.sh" --app-dir "$ROOT_DIR"
+
+# Exercise the pinned native resource-error paths before Dart mocks.
+python3 scripts/test_whisper_cleanup.py
+python3 scripts/test_mcumgr_ios_init.py
+
+# Execute registration with the real compile-time opt-in in a separate isolate.
+# Keep the ordinary suite (including the pinned fail-closed guard) unopted-in.
+flutter test --dart-define=OMI_DEV_CONTROLS=1 test/spine
+bash tool/test_wal_receipt_restart.sh
 flutter test "$@"

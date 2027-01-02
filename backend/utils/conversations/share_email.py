@@ -16,13 +16,13 @@ addresses.
 import hashlib
 import logging
 import os
-import re
 from typing import Any, Dict, List, Optional
 
 import httpx
 
 from database.auth import get_user_from_uid
 from utils.conversations.overview_markdown import overview_to_email_html
+from utils.conversations.summary_selection import select_primary_summary
 from utils.share_links import build_share_url
 
 logger = logging.getLogger(__name__)
@@ -55,14 +55,22 @@ DAILY_SEND_QUOTA = 30
 RESEND_API_URL = 'https://api.resend.com/emails'
 SHARE_EMAIL_FROM_ADDRESS = os.getenv('SHARE_EMAIL_FROM_ADDRESS', 'notes@mail.omi.me')
 
-_EMAIL_RE = re.compile(r'^[^@\s]+@[^@\s]+\.[^@\s]+$')
-
 
 def _normalized_email(value: Any) -> Optional[str]:
     if not isinstance(value, str):
         return None
     email = value.strip().lower()
-    if not _EMAIL_RE.match(email):
+    local, at, domain = email.partition('@')
+    # Linear shape check (CodeQL flags backtracking quantifier chains): exactly
+    # one '@' with a non-empty local part, no whitespace, and a domain that has
+    # a dot with a non-empty head and tail. Same accept set as the previous
+    # regex, verified by differential fuzzing.
+    if not at or not local or not domain or '@' in domain:
+        return None
+    if any(ch.isspace() for ch in email):
+        return None
+    dot = domain.find('.', 1)
+    if dot == -1 or dot > len(domain) - 2:
         return None
     return email
 
@@ -335,6 +343,11 @@ def publish_then_send(
         raise
 
 
+def has_summary(conversation: Dict[str, Any]) -> bool:
+    title = (conversation.get('structured') or {}).get('title')
+    return bool((title or '').strip() or select_primary_summary(conversation).content)
+
+
 def send_summary_email(
     *,
     uid: str,
@@ -360,7 +373,7 @@ def send_summary_email(
     sender_name = _sender_display_name(owner)
     structured = conversation.get('structured') or {}
     title = (structured.get('title') or '').strip()
-    overview = (structured.get('overview') or '').strip()
+    overview = select_primary_summary(conversation).content
     share_url = build_share_url(f"/conversations/{conversation.get('id')}")
 
     content = build_summary_email(

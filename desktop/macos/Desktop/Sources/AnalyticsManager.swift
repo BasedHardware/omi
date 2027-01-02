@@ -1,6 +1,6 @@
 import AppKit
 import Foundation
-import Sentry
+import PostHog
 
 /// Closed reason a presented notification left the screen. Auto-hide and explicit
 /// close must not share a single "dismissed" bucket — that made engagement
@@ -62,12 +62,8 @@ class AnalyticsManager {
   /// at the same production boundary as PostHog so tests can assert the real
   /// event payload without initializing analytics or exposing a mutable global.
   private var suggestionAssistantTelemetryCaptureForTests: (@MainActor (String, [String: Any]) -> Void)?
-  private var insightAssistantTelemetryCaptureForTests: (@MainActor (String, [String: Any]) -> Void)?
   /// Delivery callbacks can race (for example a floating-bar enqueue and a system-banner
   /// completion). Keep one terminal outcome per opaque advice delivery ID at this boundary.
-  private var recordedInsightDeliveryIDSet: Set<UUID> = []
-  private var recordedInsightDeliveryIDOrder: [UUID] = []
-  private static let maxRecordedInsightDeliveryIDs = 512
 
   func setSuggestionAssistantTelemetryCaptureForTests(
     _ capture: (@MainActor (String, [String: Any]) -> Void)?
@@ -81,19 +77,6 @@ class AnalyticsManager {
 
   /// Scoped observation of Advice delivery telemetry. Tests install a capture at the same
   /// production boundary as PostHog; production leaves it nil.
-  func setInsightAssistantTelemetryCaptureForTests(
-    _ capture: (@MainActor (String, [String: Any]) -> Void)?
-  ) {
-    if capture != nil {
-      recordedInsightDeliveryIDSet.removeAll()
-      recordedInsightDeliveryIDOrder.removeAll()
-    }
-    insightAssistantTelemetryCaptureForTests = capture
-  }
-
-  private func captureInsightAssistantTelemetryForTests(_ event: String, properties: [String: Any]) {
-    insightAssistantTelemetryCaptureForTests?(event, properties)
-  }
 
   /// Test observer for integration-connect telemetry. Mirrors the
   /// MemoryAssistant seam: nil in production; tests install a scoped capture
@@ -132,6 +115,21 @@ class AnalyticsManager {
   /// it drops a notification for lack of authorization.
   private var notificationDeliveryTelemetryCaptureForTests: (@MainActor (String, [String: Any]) -> Void)?
 
+  /// Capture-attempt outcome seam: nil in production; tests install a scoped
+  /// capture to observe the real event/payload the ambient-capture lifecycle
+  /// emits at `AnalyticsManager`'s PostHog boundary.
+  private var captureAttemptTelemetryCaptureForTests: (@MainActor (String, [String: Any]) -> Void)?
+
+  func setCaptureAttemptTelemetryCaptureForTests(
+    _ capture: (@MainActor (String, [String: Any]) -> Void)?
+  ) {
+    captureAttemptTelemetryCaptureForTests = capture
+  }
+
+  private func captureCaptureAttemptTelemetryForTests(_ event: String, properties: [String: Any]) {
+    captureAttemptTelemetryCaptureForTests?(event, properties)
+  }
+
   func setNotificationDeliveryTelemetryCaptureForTests(
     _ capture: (@MainActor (String, [String: Any]) -> Void)?
   ) {
@@ -167,6 +165,9 @@ class AnalyticsManager {
   var questionTelemetryCaptureForTests: (@MainActor (String, [String: Any]) -> Void)?
   /// Test seam for search events; emitters live in `Analytics/AnalyticsManager+Search.swift`.
   var searchTelemetryCaptureForTests: (@MainActor (String, [String: Any]) -> Void)?
+  /// Scoped observation of floating-bar PTT terminal telemetry. Nil in
+  /// production; tests install a capture at the same boundary as PostHog.
+  private var floatingBarPTTTelemetryCaptureForTests: (@MainActor (String, [String: Any]) -> Void)?
 
   func setFloatingBarQueryTelemetryCaptureForTests(
     _ capture: (@MainActor (String, [String: Any]) -> Void)?
@@ -178,6 +179,12 @@ class AnalyticsManager {
     _ capture: (@MainActor (String, [String: Any]) -> Void)?
   ) {
     searchTelemetryCaptureForTests = capture
+  }
+
+  func setFloatingBarPTTTelemetryCaptureForTests(
+    _ capture: (@MainActor (String, [String: Any]) -> Void)?
+  ) {
+    floatingBarPTTTelemetryCaptureForTests = capture
   }
 
   // MARK: - Initialization
@@ -199,6 +206,11 @@ class AnalyticsManager {
 
   func reset() {
     PostHogManager.shared.reset()
+  }
+
+  @discardableResult
+  func forgetPerson(unless uid: String? = nil) -> Bool {
+    PostHogManager.shared.forgetPerson(unless: uid)
   }
 
   // MARK: - Opt In/Out
@@ -443,17 +455,40 @@ class AnalyticsManager {
 
   // MARK: - Recording Events
 
-  func transcriptionStarted() {
+  func transcriptionStarted(attemptId: String? = nil, mode: String? = nil, intent: String? = nil) {
     // Debounce: skip if called within 5 seconds (catches rapid wake/reconnect double-fires)
     if let last = lastTranscriptionStartedAt, Date().timeIntervalSince(last) < 5 {
       return
     }
     lastTranscriptionStartedAt = Date()
-    PostHogManager.shared.transcriptionStarted()
+    PostHogManager.shared.transcriptionStarted(attemptId: attemptId, mode: mode, intent: intent)
   }
 
-  func transcriptionStopped(wordCount: Int) {
-    PostHogManager.shared.transcriptionStopped(wordCount: wordCount)
+  func transcriptionStopped(wordCount: Int, attemptId: String? = nil, reason: String? = nil) {
+    PostHogManager.shared.transcriptionStopped(wordCount: wordCount, attemptId: attemptId, reason: reason)
+  }
+
+  /// Terminal outcome of one armed ambient-capture attempt. Observes the
+  /// acceptance registry first so `conversation_accepted` reflects every
+  /// accepted conversation of this attempt observed before emission.
+  func captureAttemptOutcome(
+    _ attempt: inout CaptureAttemptOutcomeState,
+    finalizationReason: TranscriptionFinalizationReason
+  ) {
+    if CaptureAttemptAcceptanceRegistry.consumeAccepted(attempt.attemptId) {
+      attempt.noteConversationAccepted()
+    }
+    let properties = PostHogManager.captureAttemptOutcomeProperties(attempt, finalizationReason: finalizationReason)
+    captureCaptureAttemptTelemetryForTests(PostHogManager.captureAttemptOutcomeEventName, properties: properties)
+    PostHogManager.shared.captureAttemptOutcome(properties: properties)
+  }
+
+  /// Mid-flight process death discovered by next-run crash recovery: only the
+  /// persisted join key is knowable, so the payload is deliberately minimal.
+  func captureAttemptPendingOutcome(attemptId: String) {
+    let properties = PostHogManager.captureAttemptPendingProperties(attemptId: attemptId)
+    captureCaptureAttemptTelemetryForTests(PostHogManager.captureAttemptOutcomeEventName, properties: properties)
+    PostHogManager.shared.captureAttemptOutcome(properties: properties)
   }
 
   func recordingError(
@@ -593,13 +628,7 @@ class AnalyticsManager {
   /// Report when ScreenCaptureKit broken state is detected (TCC granted but capture failing).
   func screenCaptureBrokenDetected() {
     guard !Self.isDevBuild else { return }
-    let breadcrumb = Breadcrumb(level: .warning, category: "screen_capture")
-    breadcrumb.message = "Screen Capture Broken Detected"
-    SentrySDK.addBreadcrumb(breadcrumb)
-    SentrySDK.capture(message: "Screen Capture Broken Detected") { scope in
-      scope.setLevel(.warning)
-      scope.setTag(value: "screen_capture_broken", key: "diagnostic")
-    }
+    log("Analytics: Screen Capture Broken Detected")
   }
 
   /// Track when user clicks reset button or notification to reset screen capture
@@ -656,32 +685,9 @@ class AnalyticsManager {
 
     if hadPreviousSession && !lastCleanExit {
       log("Analytics: Previous session did not exit cleanly — reporting crash")
-      let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "unknown"
-      let attachmentURL = DesktopDiagnosticsManager.shared.writeIncidentDiagnosticsAttachment(
-        area: "crash",
-        failureClass: "unknown",
-        phase: "startup")
-      defer {
-        if let attachmentURL {
-          try? FileManager.default.removeItem(at: attachmentURL)
-        }
-      }
-      SentrySDK.capture(message: "App Crash Detected") { scope in
-        scope.setLevel(.warning)
-        scope.setTag(value: "app_crash_detected", key: "diagnostic")
-        scope.setContext(
-          value: [
-            "app_version": version,
-            "os_version": ProcessInfo.processInfo.operatingSystemVersionString,
-          ], key: "crash")
-        if let attachmentURL {
-          scope.addAttachment(
-            Attachment(
-              path: attachmentURL.path,
-              filename: "desktop-incident-diagnostics.json",
-              contentType: "application/json"))
-        }
-      }
+      log(
+        "Analytics: App Crash Detected; version \(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "unknown")"
+      )
     }
   }
 
@@ -721,14 +727,6 @@ class AnalyticsManager {
     if let timeToInteractiveMs {
       properties["time_to_interactive_ms"] = round(timeToInteractiveMs)
     }
-
-    // Also a Sentry breadcrumb so the numbers stay attached to a same-session
-    // crash report. Sentry is a per-issue view; it cannot answer "is startup
-    // getting slower across the fleet", which is why this is in PostHog too.
-    let breadcrumb = Breadcrumb(level: .info, category: "app.startup")
-    breadcrumb.message = "App Startup Timing"
-    breadcrumb.data = properties
-    SentrySDK.addBreadcrumb(breadcrumb)
 
     PostHogManager.shared.track("App Startup Timing", properties: properties)
   }
@@ -824,9 +822,17 @@ class AnalyticsManager {
   // Note: The event is named "Memory Created" in analytics for historical reasons,
   // but it actually tracks when a conversation/recording is created, not a "memory".
 
-  func conversationCreated(conversationId: String, source: String, durationSeconds: Int? = nil) {
+  func conversationCreated(
+    conversationId: String,
+    source: String,
+    durationSeconds: Int? = nil,
+    attemptId: String? = nil
+  ) {
+    if let attemptId {
+      CaptureAttemptAcceptanceRegistry.noteAccepted(attemptId)
+    }
     PostHogManager.shared.conversationCreated(
-      conversationId: conversationId, source: source, durationSeconds: durationSeconds)
+      conversationId: conversationId, source: source, durationSeconds: durationSeconds, attemptId: attemptId)
   }
 
   func memoryDeleted(conversationId: String) {
@@ -930,14 +936,6 @@ class AnalyticsManager {
     PostHogManager.shared.chatCleared()
   }
 
-  func chatSessionCreated() {
-    PostHogManager.shared.track("chat_session_created", properties: [:])
-  }
-
-  func chatSessionDeleted() {
-    PostHogManager.shared.track("chat_session_deleted", properties: [:])
-  }
-
   func messageRated(rating: Int, surface: String = "text") {
     let ratingString = rating == 1 ? "thumbs_up" : "thumbs_down"
     // `source` splits the admin thumbs-ratio chart: "text" = main-window
@@ -945,22 +943,6 @@ class AnalyticsManager {
     // existed chart as the combined series only.
     PostHogManager.shared.track(
       "message_rated", properties: ["rating": ratingString, "source": surface])
-  }
-
-  func initialMessageGenerated(hasApp: Bool) {
-    PostHogManager.shared.track("initial_message_generated", properties: ["has_app": hasApp])
-  }
-
-  func sessionTitleGenerated() {
-    PostHogManager.shared.track("session_title_generated", properties: [:])
-  }
-
-  func chatStarredFilterToggled(enabled: Bool) {
-    PostHogManager.shared.track("chat_starred_filter_toggled", properties: ["enabled": enabled])
-  }
-
-  func sessionRenamed() {
-    PostHogManager.shared.track("session_renamed", properties: [:])
   }
 
   // MARK: - Claude Agent Events
@@ -979,6 +961,7 @@ class AnalyticsManager {
   func chatQueryTelemetry(_ event: ChatQueryTelemetryEvent) {
     let payload = event.analyticsPayload
     PostHogManager.shared.track(payload.eventName, properties: payload.properties)
+    ClientTelemetryShadow.captureFloatingVoice(event)
     questionAnswered(forChatEvent: event)
     if case .failed(_, _, let errorClass, _, _, _) = event {
       DesktopDiagnosticsManager.shared.recordChatFailure(errorClass: errorClass.rawValue)
@@ -1167,6 +1150,7 @@ class AnalyticsManager {
     guard !Self.isDevBuild else { return }
     var props = properties
     props["health_event"] = name
+    if !PostHogSDK.shared.isOptOut() { ClientTelemetryShadow.captureDesktopHealth() }
     PostHogManager.shared.track("desktop_health_event", properties: props)
   }
 
@@ -1257,6 +1241,7 @@ class AnalyticsManager {
   }
 
   func suggestionAssistantGateOutcome(_ outcome: SuggestionAssistantTelemetry.GateOutcome) {
+    guard outcome.emitsAnalytics else { return }
     let payload = SuggestionAssistantTelemetry.gateOutcomePayload(outcome)
     captureSuggestionAssistantTelemetryForTests(
       SuggestionAssistantTelemetry.gateOutcomeEventName,
@@ -1337,53 +1322,8 @@ class AnalyticsManager {
     PostHogManager.shared.suggestionAssistantDeliveryOutcome(outcome, identity: identity)
   }
 
-  func insightGenerated(category: String?, deliveryID: UUID? = nil) {
-    let properties: [String: Any] = {
-      var value: [String: Any] = [:]
-      if let category = InsightAssistantTelemetry.boundedCategory(category) {
-        value["category"] = category
-      }
-      if let deliveryID {
-        value["delivery_id"] = deliveryID.uuidString
-      }
-      return value
-    }()
-    captureInsightAssistantTelemetryForTests("Advice Generated", properties: properties)
-    PostHogManager.shared.insightGenerated(category: category, deliveryID: deliveryID)
-  }
-
   /// Record one terminal outcome for a generated Advice item. The bounded recent-ID window
   /// absorbs racing presentation callbacks without allowing process-lifetime growth.
-  func insightAssistantDeliveryOutcome(
-    _ outcome: InsightAssistantTelemetry.Outcome,
-    reason: InsightAssistantTelemetry.Reason,
-    deliveryID: UUID,
-    surface: InsightAssistantTelemetry.Surface? = nil
-  ) {
-    guard recordedInsightDeliveryIDSet.insert(deliveryID).inserted else { return }
-    recordedInsightDeliveryIDOrder.append(deliveryID)
-    if recordedInsightDeliveryIDOrder.count > Self.maxRecordedInsightDeliveryIDs {
-      let evicted = recordedInsightDeliveryIDOrder.removeFirst()
-      recordedInsightDeliveryIDSet.remove(evicted)
-    }
-    let identity = InsightAssistantTelemetry.DeliveryIdentity(deliveryID: deliveryID)
-    let payload = InsightAssistantTelemetry.deliveryOutcomePayload(
-      outcome,
-      reason: reason,
-      identity: identity,
-      surface: surface
-    )
-    captureInsightAssistantTelemetryForTests(
-      InsightAssistantTelemetry.deliveryOutcomeEventName,
-      properties: payload
-    )
-    PostHogManager.shared.insightAssistantDeliveryOutcome(
-      outcome,
-      reason: reason,
-      deliveryID: deliveryID,
-      surface: surface
-    )
-  }
 
   // MARK: - Apps Events
 
@@ -1493,15 +1433,11 @@ class AnalyticsManager {
     assistantId: String,
     surface: String,
     dismissalKind: NotificationDismissalKind,
-    suggestionIdentity: SuggestionAssistantTelemetry.NotificationIdentity? = nil,
-    attention: InterjectAttention? = nil
+    suggestionIdentity: SuggestionAssistantTelemetry.NotificationIdentity? = nil
   ) {
     if let suggestionIdentity {
       var properties = SuggestionAssistantTelemetry.notificationPayload(suggestionIdentity)
       properties["dismissal_kind"] = dismissalKind.rawValue
-      if let attention {
-        properties["attention"] = attention.rawValue
-      }
       captureSuggestionAssistantTelemetryForTests(
         "Notification Dismissed",
         properties: properties
@@ -1513,62 +1449,8 @@ class AnalyticsManager {
       assistantId: assistantId,
       surface: surface,
       dismissalKind: dismissalKind,
-      suggestionIdentity: suggestionIdentity,
-      attention: attention
-    )
-  }
-
-  func notificationHovered(
-    notificationId: String,
-    assistantId: String,
-    suggestionIdentity: SuggestionAssistantTelemetry.NotificationIdentity? = nil
-  ) {
-    if let suggestionIdentity {
-      captureSuggestionAssistantTelemetryForTests(
-        "Notification Hovered",
-        properties: SuggestionAssistantTelemetry.notificationPayload(suggestionIdentity)
-      )
-    }
-    PostHogManager.shared.notificationHovered(
-      notificationId: notificationId,
-      assistantId: assistantId,
       suggestionIdentity: suggestionIdentity
     )
-  }
-
-  func suggestionFeedbackRecorded(
-    verb: String,
-    suggestionIdentity: SuggestionAssistantTelemetry.NotificationIdentity? = nil,
-    provenance: InterjectFeedbackProvenance? = nil
-  ) {
-    if let suggestionIdentity {
-      var properties = SuggestionAssistantTelemetry.notificationPayload(suggestionIdentity)
-      properties["verb"] = verb
-      appendInterjectFeedbackProvenance(provenance, to: &properties)
-      captureSuggestionAssistantTelemetryForTests(
-        "Suggestion Feedback Recorded",
-        properties: properties
-      )
-    }
-    PostHogManager.shared.suggestionFeedbackRecorded(
-      verb: verb,
-      suggestionIdentity: suggestionIdentity,
-      provenance: provenance
-    )
-  }
-
-  private func appendInterjectFeedbackProvenance(
-    _ provenance: InterjectFeedbackProvenance?,
-    to properties: inout [String: Any]
-  ) {
-    guard let provenance else { return }
-    // Owner identity remains in the local owner fence and is never sent as an
-    // analytics property. The opaque delivery/candidate joins are enough to
-    // correlate the event with the bounded JIT receipt.
-    properties["feedback_lane"] = provenance.lane
-    properties["feedback_delivery_id"] = provenance.deliveryID
-    properties["feedback_candidate_id"] = provenance.candidateID
-    properties["feedback_account_generation"] = provenance.accountGeneration
   }
 
   func notificationWillPresent(notificationId: String, title: String) {
@@ -1662,14 +1544,44 @@ class AnalyticsManager {
   ///
   /// The wire property names are deliberately unchanged: existing dashboards and
   /// the PTT quality baseline join on them.
-  func floatingBarPTTEnded(mode: String, committed: Bool, transcriptLength: Int?) {
+  ///
+  /// `turn_kind` classifies the terminal by user intent, not route mechanics:
+  /// `dictation` (the voice-typing pipeline ran, paste succeeded or not),
+  /// `question` (committed or attempted agent answer), or `unknown`
+  /// (cancelled / too-short / silent discard before intent was knowable).
+  /// Deliberately absent from `floating_bar_ptt_started`: a dictation is only
+  /// recognized mid-hold. Optional bounded extras follow the same rule —
+  /// `audioSeconds` collapses into the closed `audio_seconds_bucket` when the
+  /// site already knows the length, and `dictationTranscriber` is the dictation
+  /// pipeline's bounded transcriber id (`route` when the STT route already
+  /// produced the transcript; otherwise `backend_batch_stt` / `on_device_asr`
+  /// from `DictationTranscriber.Source`). No deeper provider split here.
+  func floatingBarPTTEnded(
+    mode: String,
+    committed: Bool,
+    transcriptLength: Int?,
+    turnKind: PTTAttemptLifecycleRecorder.TurnKind = .unknown,
+    audioSeconds: Double? = nil,
+    dictationTranscriber: String? = nil
+  ) {
     var props: [String: Any] = [
       "mode": mode,
       "had_transcript": committed,
+      "turn_kind": turnKind.rawValue,
     ]
     if let transcriptLength {
       props["transcript_length"] = transcriptLength
     }
+    if let audioSecondsBucket = PTTAttemptLifecycleRecorder.AudioSecondsBucket.bucket(fromSeconds: audioSeconds) {
+      props["audio_seconds_bucket"] = audioSecondsBucket.rawValue
+    }
+    if turnKind == .dictation,
+      let dictationTranscriber,
+      ["route", "backend_batch_stt", "on_device_asr"].contains(dictationTranscriber)
+    {
+      props["dictation_transcriber"] = dictationTranscriber
+    }
+    floatingBarPTTTelemetryCaptureForTests?("floating_bar_ptt_ended", props)
     PostHogManager.shared.track("floating_bar_ptt_ended", properties: props)
   }
 
@@ -1707,4 +1619,109 @@ class AnalyticsManager {
     PostHogManager.shared.track("knowledge_graph_build_failed", properties: props)
   }
 
+  // MARK: - Subscription funnel
+  //
+  // Same wire names as mobile. `Upgrade Succeeded` stays property-less because
+  // that released registry id cannot gain properties; tier and interval are on
+  // `Upgrade Succeeded Attributed`, emitted with it.
+
+  func paywallOpened(source: String, currentPlan: String) {
+    PostHogManager.shared.track(
+      "Paywall Opened",
+      properties: SubscriptionFunnelWire.paywallProperties(source: source, currentPlan: currentPlan))
+  }
+
+  func upgradePlanSelected(plan: String, billingInterval: String, source: String) {
+    PostHogManager.shared.track(
+      "Upgrade Plan Selected",
+      properties: SubscriptionFunnelWire.planSelectedProperties(
+        plan: plan, billingInterval: billingInterval, source: source))
+  }
+
+  enum CheckoutSource: String {
+    case settings = "macos_settings_view"
+    case chat = "macos_chat"
+  }
+
+  func checkoutOpened(plan: String, billingInterval: String, source: CheckoutSource) {
+    PostHogManager.shared.track(
+      "Checkout Opened",
+      properties: [
+        "plan": SubscriptionFunnelWire.plan(plan),
+        "billing_interval": SubscriptionFunnelWire.interval(billingInterval),
+        "source": source.rawValue,
+        "provider": "stripe",
+      ])
+  }
+
+  func upgradeSucceeded(plan: String, billingInterval: String) {
+    let properties = SubscriptionFunnelWire.upgradeSucceededProperties(plan: plan, billingInterval: billingInterval)
+    PostHogManager.shared.track("Upgrade Succeeded Attributed", properties: properties)
+    PostHogManager.shared.track("Upgrade Succeeded")
+  }
+
+  func upgradeCancelled() {
+    PostHogManager.shared.track("Upgrade Cancelled")
+  }
+
+}
+
+enum SubscriptionFunnelWire {
+  static func plan(_ raw: String?) -> String {
+    switch raw?.trimmingCharacters(in: .whitespacesAndNewlines) {
+    case "free":
+      return "basic"
+    case "pro":
+      return "unknown"
+    case "basic", "plus", "unlimited", "unlimited_v2", "operator", "architect", "unknown":
+      return (raw ?? "unknown").trimmingCharacters(in: .whitespacesAndNewlines)
+    default:
+      return "unknown"
+    }
+  }
+
+  static func interval(_ raw: String?) -> String {
+    switch raw?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+    case "month", "monthly":
+      return "month"
+    case "year", "yearly", "annual":
+      return "year"
+    default:
+      return "unknown"
+    }
+  }
+
+  static func source(_ raw: String) -> String {
+    switch raw {
+    case "chat_quota_exceeded", "freemium_switch", "locked_conversation", "locked_memory", "chat_apps",
+      "usage_page", "transcription_settings", "unlimited_deeplink", "macos_billing", "macos_usage_limit",
+      "macos_chat_quota_banner", "windows_billing", "windows_usage_limit", "web_plans",
+      "macos_settings_view", "windows_settings_view", "unknown":
+      return raw
+    default:
+      return "unknown"
+    }
+  }
+
+  static func paywallProperties(source: String, currentPlan: String) -> [String: String] {
+    [
+      "source": self.source(source),
+      "current_plan": plan(currentPlan),
+    ]
+  }
+
+  static func planSelectedProperties(plan: String, billingInterval: String, source: String) -> [String: String] {
+    [
+      "plan": self.plan(plan),
+      "billing_interval": interval(billingInterval),
+      "source": self.source(source),
+    ]
+  }
+
+  static func upgradeSucceededProperties(plan: String, billingInterval: String) -> [String: String] {
+    [
+      "plan": self.plan(plan),
+      "billing_interval": interval(billingInterval),
+    ]
+  }
 }

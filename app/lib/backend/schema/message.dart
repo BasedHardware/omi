@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:collection/collection.dart';
+import 'package:omi/backend/schema/agent_delivery.dart';
 import 'package:omi/backend/schema/chat_content_block.dart';
 import 'package:omi/backend/schema/gen/messages_wire.g.dart' as wire;
 import 'package:omi/backend/schema/memory_review.dart';
@@ -78,7 +79,16 @@ class MessageFile {
   String mimeType;
   DateTime createdAt;
 
-  MessageFile(this.openaiFileId, this.thumbnail, this.name, this.mimeType, this.id, this.createdAt, this.thumbnailName);
+  /// Set for a video attachment (the server stores it as sampled stills).
+  double? videoDurationSeconds;
+
+  /// A poster frame on this device, shown until the server thumbnail is used.
+  String? localPreviewPath;
+
+  MessageFile(this.openaiFileId, this.thumbnail, this.name, this.mimeType, this.id, this.createdAt, this.thumbnailName,
+      {this.videoDurationSeconds, this.localPreviewPath});
+
+  bool get isVideo => videoDurationSeconds != null;
 
   static MessageFile fromJson(Map<String, dynamic> json) {
     return MessageFile.fromGenerated(wire.GeneratedFileChat.fromJson(json));
@@ -93,6 +103,7 @@ class MessageFile {
       generated.id,
       generated.createdAt,
       generated.thumbName,
+      videoDurationSeconds: generated.video?.durationSeconds,
     );
   }
 
@@ -105,13 +116,16 @@ class MessageFile {
       openaiFileId: openaiFileId,
       thumbName: thumbnailName,
       thumbnail: thumbnail,
+      video: videoDurationSeconds == null ? null : wire.GeneratedChatFileVideo(durationSeconds: videoDurationSeconds!),
     );
   }
 
   Map<String, dynamic> toJson() => toGenerated().toJson();
 
   String mimeTypeToFileType() {
-    if (mimeType.contains('image')) {
+    if (isVideo) {
+      return 'video';
+    } else if (mimeType.contains('image')) {
       return 'image';
     } else {
       return 'file';
@@ -233,6 +247,9 @@ class ServerMessage {
   MessageType type;
 
   String? appId;
+  String? messageSource;
+  String? metadata;
+  String? wireType;
   bool fromIntegration;
 
   List<MessageFile> files;
@@ -249,6 +266,34 @@ class ServerMessage {
   Map<String, dynamic>? rawChartData;
   List<Map<String, dynamic>> contentBlocks;
 
+  /// The Lead Agent a pendant voice question was sent to instead of Omi, and whether it has it yet.
+  String? routedToAgentKeyId;
+  String? routedToAgentName;
+
+  /// `pending` until the agent receives the question, then `delivered`.
+  String? deliveryStatus;
+  DateTime? deliveredAt;
+
+  /// Why a `pending` question stays undelivered; see [delivery].
+  String? deliveryError;
+
+  /// The person said no to "Send this to ChatGPT?".
+  bool get declinedHandoff => deliveryError == 'declined';
+
+  /// The person never answered about this request, and then its words went to the agent with a later one.
+  bool get includedHandoff => deliveryError == 'included';
+
+  /// Null for a message that went to no agent.
+  AgentDelivery? get delivery => AgentDelivery.from(
+        agentId: routedToAgentKeyId,
+        agentName: routedToAgentName,
+        status: deliveryStatus,
+        error: deliveryError,
+      );
+
+  /// Receipt for a successful memory write in this streamed reply.
+  String? memoryAction;
+
   /// Optional supplemental references. Text remains authoritative when this
   /// envelope is absent, malformed, unavailable, or from a future version.
   ChatEvidenceReferenceEnvelope? evidenceEnvelope;
@@ -264,6 +309,9 @@ class ServerMessage {
     this.files,
     this.filesId,
     this.memories, {
+    this.messageSource,
+    this.metadata,
+    this.wireType,
     this.askForNps = true,
     this.rating,
     this.chartData,
@@ -284,7 +332,12 @@ class ServerMessage {
     // `List<Map>` reader rejects outright.
     final generatedJson = Map<String, dynamic>.from(json)
       ..remove('evidence')
-      ..remove('content_blocks');
+      ..remove('content_blocks')
+      ..remove('routed_to_agent_key_id')
+      ..remove('routed_to_agent_name')
+      ..remove('delivery_status')
+      ..remove('delivered_at')
+      ..remove('delivery_error');
     final generated = wire.GeneratedMessage.fromJson(generatedJson);
     final fromIntegration = (json['from_integration'] as bool?) ?? generated.fromExternalIntegration;
     return ServerMessage.fromGenerated(
@@ -292,13 +345,18 @@ class ServerMessage {
       fromIntegration: fromIntegration,
       contentBlocks: _decodeContentBlocks(json['content_blocks'], generated.metadata),
       evidenceEnvelope: _decodeEvidenceEnvelope(json, generated.metadata),
-    );
+    ).._readAgentRouting(json);
   }
 
   static ServerMessage fromResponseJson(Map<String, dynamic> json) {
     final generatedJson = Map<String, dynamic>.from(json)
       ..remove('evidence')
-      ..remove('content_blocks');
+      ..remove('content_blocks')
+      ..remove('routed_to_agent_key_id')
+      ..remove('routed_to_agent_name')
+      ..remove('delivery_status')
+      ..remove('delivered_at')
+      ..remove('delivery_error');
     final generated = wire.GeneratedResponseMessage.fromJson(generatedJson);
     final fromIntegration = (json['from_integration'] as bool?) ?? generated.fromExternalIntegration;
     return ServerMessage.fromGeneratedResponse(
@@ -306,7 +364,17 @@ class ServerMessage {
       fromIntegration: fromIntegration,
       contentBlocks: _decodeContentBlocks(json['content_blocks'], generated.metadata),
       evidenceEnvelope: _decodeEvidenceEnvelope(json, generated.metadata),
-    );
+    ).._readAgentRouting(json);
+  }
+
+  /// Status chrome: a missing or malformed value reads as absent and never costs the message.
+  void _readAgentRouting(Map<String, dynamic> json) {
+    String? text(String key) => json[key] is String && (json[key] as String).isNotEmpty ? json[key] as String : null;
+    routedToAgentKeyId = text('routed_to_agent_key_id');
+    routedToAgentName = text('routed_to_agent_name');
+    deliveryStatus = text('delivery_status');
+    deliveredAt = DateTime.tryParse(text('delivered_at') ?? '');
+    deliveryError = text('delivery_error');
   }
 
   factory ServerMessage.fromGenerated(
@@ -330,6 +398,9 @@ class ServerMessage {
       generated.files.map(MessageFile.fromGenerated).toList(),
       generated.filesId,
       generated.memories.map(MessageConversation.fromGenerated).toList(),
+      messageSource: generated.messageSource,
+      metadata: generated.metadata,
+      wireType: generated.type,
       askForNps: askForNps,
       rating: generated.rating,
       chartData: parsedChartData,
@@ -359,6 +430,9 @@ class ServerMessage {
       generated.files.map(MessageFile.fromGenerated).toList(),
       generated.filesId,
       generated.memories.map(MessageConversation.fromGenerated).toList(),
+      messageSource: generated.messageSource,
+      metadata: generated.metadata,
+      wireType: generated.type,
       askForNps: generated.askForNps ?? false,
       rating: generated.rating,
       chartData: parsedChartData,
@@ -379,7 +453,9 @@ class ServerMessage {
       'created_at': createdAt.toUtc().toIso8601String(),
       'text': text,
       'sender': sender.toString().split('.').last,
-      'type': type.toString().split('.').last,
+      'type': wireType ?? type.value,
+      if (messageSource != null) 'message_source': messageSource,
+      if (metadata != null) 'metadata': metadata,
       'plugin_id': appId,
       'from_integration': fromIntegration,
       'memories': memories.map((m) => m.toJson()).toList(),
@@ -389,6 +465,11 @@ class ServerMessage {
       'chart_data': chartJson,
       'content_blocks': contentBlocks,
       if (evidenceEnvelope != null) 'evidence': evidenceEnvelope!.toJson(),
+      if (routedToAgentKeyId != null) 'routed_to_agent_key_id': routedToAgentKeyId,
+      if (routedToAgentName != null) 'routed_to_agent_name': routedToAgentName,
+      if (deliveryStatus != null) 'delivery_status': deliveryStatus,
+      if (deliveredAt != null) 'delivered_at': deliveredAt!.toUtc().toIso8601String(),
+      if (deliveryError != null) 'delivery_error': deliveryError,
     };
   }
 
@@ -548,12 +629,8 @@ class ServerMessage {
       case 'memory_review_card':
       case 'followUp':
       case 'follow_up':
-        // Both render natively on mobile — MemoryReviewCard draws its own
-        // "Things I learned today" heading, and ChatFollowUpChip draws the
-        // question. Inventing the same words as fallback prose says them
-        // twice; and when the block is malformed enough that no card renders
-        // (MemoryReviewCardBlock.tryFromBlock returns null for an item-less
-        // block), a bare heading over nothing is worse than no heading.
+        // Memory review renders its own heading. Historical follow-up blocks
+        // are intentionally silent, including in fallback text.
         return '';
       case 'taskCard':
       case 'task_card':
@@ -570,6 +647,10 @@ class ServerMessage {
       case 'memoryLink':
       case 'memory_link':
         return labelled('Memory', [value('summary')]);
+      case 'editReceipt':
+      case 'edit_receipt':
+        // The summary already reads as a sentence ("Renamed the task to …").
+        return value('summary').isEmpty ? 'Change' : value('summary');
       case 'citation':
         return labelled('Source', [value('title'), value('preview')]);
       case 'evidence':
@@ -583,6 +664,15 @@ class ServerMessage {
       case 'agentCompletion':
       case 'agent_completion':
         return labelled('Agent completed', [value('title'), value('output')]);
+      case 'agentHandoff':
+      case 'agent_handoff':
+        // The whole text of a line the server wrote about a request, so the card replaces that line.
+        return value('summary');
+      case 'askAgent':
+      case 'ask_agent':
+      case 'connectAgent':
+      case 'connect_agent':
+        return '';
       default:
         return labelled('Chat item', [value('title'), value('summary'), value('text')]);
     }
@@ -616,15 +706,40 @@ class ServerMessage {
     );
   }
 
+  /// Automatic journal entries are hidden on history, cache, and push replay.
+  /// A user reply can contain any of these same rich block types.
+  bool get isAutomaticChatEntry {
+    final decoded = metadata == null ? null : _tryDecodeJson(metadata!);
+    final origin = decoded is Map ? decoded : const {};
+    return origin['chatFirstIntentId'] != null ||
+        origin['chatFirstIntentSource'] != null ||
+        origin['origin'] == 'proactive_notification' ||
+        messageSource == 'proactive_notification' ||
+        (sender == MessageSender.ai &&
+            origin['continuityKey'] is String &&
+            (origin['continuityKey'] as String).startsWith('notification:')) ||
+        (type == MessageType.daySummary || const {'task', 'goal', 'question'}.contains(wireType)) ||
+        contentBlocks.any((block) => block['coldStartSequence'] != null || block['cold_start_sequence'] != null);
+  }
+
   bool get isEmpty => id == '0000';
 }
 
 enum MessageChunkType {
   think('think'),
+  memory('memory'),
   data('data'),
   done('done'),
   error('error'),
-  message('message');
+  message('message'),
+
+  /// The server is asking this client to run a tool that only exists on the
+  /// device. The turn stays open while the user answers.
+  tool('tool'),
+
+  /// The question went to the Lead Agent, which replies in its own chat. Ends the stream; the
+  /// chunk's text is the agent's name and its message is Omi's line about it, once there is one.
+  routedToAgent('routed');
 
   final String value;
 
@@ -636,8 +751,12 @@ class ServerMessageChunk {
   MessageChunkType type;
   String text;
   ServerMessage? message;
+  String? errorCode;
 
-  ServerMessageChunk(this.messageId, this.text, this.type, {this.message});
+  /// With [MessageChunkType.routedToAgent]: what became of the question so far.
+  AgentDelivery? delivery;
+
+  ServerMessageChunk(this.messageId, this.text, this.type, {this.message, this.errorCode, this.delivery});
 
   static ServerMessageChunk failedMessage() {
     return ServerMessageChunk(

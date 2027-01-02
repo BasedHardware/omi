@@ -1,0 +1,17 @@
+{
+  "cases": [
+    {
+      "id": "wave11c-users-usage-quota",
+      "sha256": "5a02f6f351803fac9e92c76e16fd381f7e0201547b3e6d6e542c9a8b2227151b"
+    }
+  ],
+  "python": {
+    "commit": "c5aaf17f1c777608f42286b9d09a7d4afafb9e25",
+    "recorder": "port-goldens/1"
+  },
+  "python_sources": {
+    "backend/routers/users.py": "741dd6eb1c5a8baeb08251eeb232edf6b2404e84c1f7ae45feddc2050664824f"
+  },
+  "schema": "parity-manifest/v1",
+  "unit": "wave11c-users"
+}

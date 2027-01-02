@@ -1,3 +1,10 @@
+// The proactive-assistants plugin: scheduled screen-capture ticks, plugin
+// lifecycle, and the capture/resume gating policy.
+//
+// ProactiveCapturePolicy is a pure enum so the precondition -- a tick may run
+// only while monitoring and neither recovering nor background-polling -- stays
+// unit-testable; if stopMonitoring fails to clear its flags, every later tick
+// is gated off, and only a test can pin that contract.
 import Cocoa
 import CoreGraphics
 @preconcurrency import UserNotifications
@@ -50,7 +57,6 @@ public class ProactiveAssistantsPlugin: NSObject {
   private var screenCaptureService: ScreenCaptureService?
   private var windowMonitor: WindowMonitor?
   private var taskAssistant: TaskAssistant?
-  private var insightAssistant: InsightAssistant?
   private var memoryAssistant: MemoryAssistant?
   private var suggestionAssistant: SuggestionAssistant?
   private var captureTimer: Timer?
@@ -64,13 +70,6 @@ public class ProactiveAssistantsPlugin: NSObject {
   private var monitoringSessionTracker = MonitoringSessionTracker()
   private let monitoringSessionStore: MonitoringSessionPersisting = MonitoringSessionDefaultsStore.shared
   private var monitoringHeartbeatTimer: Timer?
-  // Content-refresh dwell tracking (see ContextDwellRefreshPolicy): anchored at
-  // the last real context switch or fired refresh, reset on real switches.
-  private var dwellContextAnchor: Date?
-  private var dwellRefreshCount = 0
-  private var dwellGeneration = 0
-  private var lastQuestionRescueBurstStamp: Date?
-
   private(set) var isMonitoring = false
   private var isStartingMonitoring = false  // Prevents race condition with async startMonitoring
   private var _hasScreenRecordingPermission: Bool?  // Cached permission state
@@ -236,16 +235,6 @@ public class ProactiveAssistantsPlugin: NSObject {
     // Set up system event observers for sleep/wake/lock recovery
     setupSystemEventObservers()
 
-    // A silent evaluation with no forced lookup right after typing gets ONE
-    // re-extraction: the extraction model stochastically omits the typed
-    // question, and this is the deterministic second chance (see
-    // ContextDwellRefreshPolicy.questionRescueGrant).
-    NotificationCenter.default.addObserver(
-      forName: Self.contextEvalSilentWithoutLookup, object: nil, queue: .main
-    ) { [weak self] _ in
-      Task { @MainActor in self?.grantQuestionRescueIfEarned() }
-    }
-
     // Listen for CLI-triggered test notifications
     setupTestNotificationListeners()
 
@@ -258,8 +247,6 @@ public class ProactiveAssistantsPlugin: NSObject {
     switch identifier {
     case "task-extraction":
       TaskAssistantSettings.shared.isEnabled = enabled
-    case "insight":
-      InsightAssistantSettings.shared.isEnabled = enabled
     case "memory-extraction":
       MemoryAssistantSettings.shared.isEnabled = enabled
     default:
@@ -309,13 +296,22 @@ public class ProactiveAssistantsPlugin: NSObject {
       // enable flows request permission before calling this; the retry loop
       // below picks up out-of-band grants without prompting.
       if retryCount < maxRetries {
+        guard let authorization = RuntimeOwnerIdentity.captureAuthorizationSnapshot() else {
+          isStartingMonitoring = false
+          completion(false, "Screen recording owner is unavailable")
+          return
+        }
         let delay = retryDelays[retryCount]
         log(
           "Screen recording permission not yet granted, retrying in \(delay)s (attempt \(retryCount + 1)/\(maxRetries))"
         )
         isStartingMonitoring = false
         DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
-          self?.startMonitoring(retryCount: retryCount + 1, completion: completion)
+          Self.retryMonitoringAfterPermissionDelay(
+            authorizationIsCurrent: RuntimeOwnerIdentity.isAuthorizationCurrent(authorization),
+            screenAnalysisEnabled: AssistantSettings.shared.screenAnalysisEnabled,
+            restart: { self?.startMonitoring(retryCount: retryCount + 1, completion: completion) },
+            completion: completion)
         }
         return
       }
@@ -330,6 +326,22 @@ public class ProactiveAssistantsPlugin: NSObject {
     // run without system banners, and must never turn launch/wake into a consent
     // request.
     continueStartMonitoring(completion: completion)
+  }
+
+  /// Recheck both the owner and the latest capture preference at the time of the retry.
+  static func retryMonitoringAfterPermissionDelay(
+    authorizationIsCurrent: Bool,
+    screenAnalysisEnabled: Bool,
+    restart: () -> Void,
+    completion: (Bool, String?) -> Void
+  ) {
+    // A former owner's completion can also mutate settings, so drop it with the retry.
+    guard authorizationIsCurrent else { return }
+    guard screenAnalysisEnabled else {
+      completion(false, "Screen recording is disabled")
+      return
+    }
+    restart()
   }
 
   /// Repair LaunchServices registration when notification authorization fails with "not allowed".
@@ -348,10 +360,6 @@ public class ProactiveAssistantsPlugin: NSObject {
     // Report resources before starting heavy monitoring
     ResourceMonitor.shared.reportResourcesNow(context: "before_monitoring_start")
 
-    // Resolve the persistent-stream rollout flag while we are on the main actor
-    // (PostHog is MainActor-bound; the capture path is not and reads the cache).
-    ScreenCaptureStreamFeature.resolveAndCache()
-
     // Initialize services
     screenCaptureService = ScreenCaptureService()
 
@@ -365,12 +373,6 @@ public class ProactiveAssistantsPlugin: NSObject {
       Task { await TaskDeduplicationService.shared.start() }
       Task { await TaskPrioritizationService.shared.start() }
       Task { await TaskPromotionService.shared.start() }
-
-      insightAssistant = try InsightAssistant()
-
-      if let insight = insightAssistant {
-        AssistantCoordinator.shared.register(insight)
-      }
 
       memoryAssistant = try MemoryAssistant()
 
@@ -491,7 +493,7 @@ public class ProactiveAssistantsPlugin: NSObject {
   /// 60-second repeating write-only heartbeat for monitoring-duration
   /// recovery: refreshes `lastHeartbeatAt` on the persisted
   /// `MonitoringSessionRecord` so a crash has an upper bound on how long the
-  /// session actually ran. Modeled on `startSentryHeartbeat()`
+  /// session actually ran.
   /// (`OmiApp.swift`), but deliberately NOT invalidated by
   /// `pauseCaptureForSystemInterruption()` — the whole point is to keep
   /// ticking through sleep/screen-lock, which is exactly what that function
@@ -553,9 +555,6 @@ public class ProactiveAssistantsPlugin: NSObject {
     isInDelayPeriod = false
     backgroundPollTimer?.invalidate()
     backgroundPollTimer = nil
-    // The persistent stream keeps the OS screen-recording indicator lit; release it
-    // whenever the display is unavailable. Resume rebuilds it on the first tick.
-    ScreenCaptureService.suspendPersistentCaptureStream(reason: "system interruption")
   }
 
   private func resumeCaptureAfterSystemInterruption(reason: String) {
@@ -615,30 +614,17 @@ public class ProactiveAssistantsPlugin: NSObject {
     windowMonitor?.stop()
     windowMonitor = nil
 
-    if let task = taskAssistant {
-      Task {
-        await task.stop()
-      }
-    }
+    let running: [(any ProactiveAssistant)?] = [taskAssistant, memoryAssistant, suggestionAssistant]
+    for case let assistant? in running { Task { await assistant.stop() } }
     Task { await TaskDeduplicationService.shared.stop() }
     Task { await TaskPromotionService.shared.stop() }
-    if let insight = insightAssistant {
-      Task {
-        await insight.stop()
-      }
-    }
-    if let memory = memoryAssistant {
-      Task {
-        await memory.stop()
-      }
-    }
+    AssistantCoordinator.shared.reset()
     _ = RewindShutdownFlush.flush(timeout: 5, context: "ProactiveAssistantsPlugin")
 
     taskAssistant = nil
-    insightAssistant = nil
     memoryAssistant = nil
+    suggestionAssistant = nil
     screenCaptureService = nil
-    ScreenCaptureService.suspendPersistentCaptureStream(reason: "monitoring stopped")
 
     isMonitoring = false
     isStartingMonitoring = false  // Reset in case stop was called during startup
@@ -718,163 +704,6 @@ public class ProactiveAssistantsPlugin: NSObject {
     } else {
       log("CaptureGate: capture ticks flowing")
     }
-  }
-
-  /// Seconds since the last key-down in this login session. The dwell-refresh
-  /// trigger (ContextDwellRefreshPolicy) keys on typing because typed text is
-  /// invisible to pixel-similarity signals. `combinedSessionState` on purpose:
-  /// it counts what actually reaches the focused app — hardware keys and
-  /// assistive/automation input alike — where `hidSystemState` counts only raw
-  /// hardware and reads accessibility users' typing as idleness.
-  private static func keyboardIdleSeconds() -> TimeInterval {
-    CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: .keyDown)
-  }
-
-  /// Posted by the engine when an evaluation ends in model-chosen silence with
-  /// no forced lookup armed — the signature of an extraction that missed the
-  /// typed question.
-  public static let contextEvalSilentWithoutLookup = Notification.Name(
-    "OmiContextEvalSilentWithoutLookup")
-
-  private func grantQuestionRescueIfEarned() {
-    let idle = Self.keyboardIdleSeconds()
-    let burstStamp = Date().addingTimeInterval(-idle)
-    guard
-      ContextDwellRefreshPolicy.questionRescueGrant(
-        lastRescueBurstStamp: lastQuestionRescueBurstStamp,
-        currentBurstStamp: burstStamp,
-        keyboardIdleSeconds: idle)
-    else { return }
-    lastQuestionRescueBurstStamp = burstStamp
-    dwellContextAnchor = ContextDwellRefreshPolicy.retryAnchor(now: Date())
-    log("Context dwell refresh: silent evaluation after typing; granting one re-extraction")
-  }
-
-  /// SCShareableContent resolution inside captureWindowCGImage can stall for
-  /// tens of seconds under capture-pipeline contention; a dwell refresh that
-  /// waits that long delivers its answer a minute late. Bound the wait — a
-  /// timed-out capture aborts the refresh through the ordinary retry path
-  /// (anchor backdate, ~10s), which beats blocking the whole chain.
-  @available(macOS 14.0, *)
-  private func dwellCaptureWithTimeout(
-    windowID: CGWindowID, seconds: TimeInterval
-  ) async -> ScreenCaptureService.WindowCaptureResult? {
-    guard let service = screenCaptureService else { return nil }
-    return await AsyncFirstResolved.run(
-      { await service.captureWindowCGImage(windowID: windowID) },
-      {
-        try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
-        return nil
-      }
-    )
-  }
-
-  /// A dwell refresh must capture its own frame: the preview-skip path starves
-  /// full captures while the user types, so the freshest tracked frame would
-  /// otherwise predate the very content this refresh exists to evaluate.
-  private func captureFrameThenRefreshActiveContext(
-    windowID: CGWindowID, appName: String, windowTitle: String?, launchGeneration: Int
-  ) async {
-    // Capture BEFORE the transition so the departing extraction sees the typed
-    // content even when the preview-skip path starved full captures. Skip the
-    // whole refresh if the user already switched away: tracking the old app's
-    // frame after a switch would contaminate the new context's bucket.
-    log("Context dwell refresh chain: started")
-    guard AssistantCoordinator.shared.isTracking(app: appName, windowTitle: windowTitle) else {
-      // The slot must not die silently: backdate the anchor exactly like a
-      // failed capture so the next settled tick can retry, and say why. SPA
-      // titles (compose drafts) shift underneath the tick, so this guard
-      // fires in normal use, not only on real app switches.
-      if let anchor = ContextDwellRefreshPolicy.retryAnchor(
-        now: Date(), launchGeneration: launchGeneration, currentGeneration: dwellGeneration)
-      {
-        dwellContextAnchor = anchor
-      }
-      log("Context dwell refresh aborted: context no longer tracked; retrying shortly")
-      return
-    }
-    // The fresh pre-transition capture is REQUIRED: transitioning without it
-    // would extract a stale frame that predates the typed content, spending
-    // the refresh (and its cooldown) on nothing. On failure — or on macOS 13,
-    // which has no window-image capture path here — the anchor is backdated so
-    // the refresh retries in ~10s instead of waiting out the full cooldown.
-    var capturedFreshFrame = false
-    if #available(macOS 14.0, *) {
-      let result = await dwellCaptureWithTimeout(windowID: windowID, seconds: 5)
-      // A declined consent must NOT fall through to the retry-anchor path below: that
-      // backdates the anchor and re-attempts in ~10 s, which is another timer-cadence
-      // capture session and another chance to re-arm the consent dialog. Same contract
-      // as the capture tick and the recovery polls — terminal, not retried.
-      if case .permissionDeclined = result {
-        log("Context dwell refresh aborted: consent declined — stopping capture, no retry")
-        handleCaptureConsentDeclined()
-        return
-      }
-      if case .success(let image) = result,
-        AssistantCoordinator.shared.isTracking(app: appName, windowTitle: windowTitle)
-      {
-        frameCount += 1
-        AssistantCoordinator.shared.trackFrame(
-          CapturedFrame(
-            cgImage: image,
-            jpegQuality: 0.8,
-            appName: appName,
-            windowTitle: windowTitle,
-            frameNumber: frameCount,
-            captureTime: Date()
-          ))
-        capturedFreshFrame = true
-      }
-    }
-    guard capturedFreshFrame else {
-      if let anchor = ContextDwellRefreshPolicy.retryAnchor(
-        now: Date(), launchGeneration: launchGeneration, currentGeneration: dwellGeneration)
-      {
-        dwellContextAnchor = anchor
-      }
-      log("Context dwell refresh aborted: fresh capture failed; retrying shortly")
-      return
-    }
-    log("Context dwell refresh chain: fresh frame captured")
-    guard
-      let arrivingFence = await AssistantCoordinator.shared.refreshActiveContextForDwell(
-        expectedApp: appName, expectedWindowTitle: windowTitle)
-    else {
-      if let anchor = ContextDwellRefreshPolicy.retryAnchor(
-        now: Date(), launchGeneration: launchGeneration, currentGeneration: dwellGeneration)
-      {
-        dwellContextAnchor = anchor
-      }
-      log("Context dwell refresh aborted: coordinator refused the transition; retrying shortly")
-      return
-    }
-    // Capture AGAIN after the visit opened: the entry evaluation only grounds
-    // on frames captured at or after the visit began, and a static screen may
-    // never produce another full frame through the preview-skip path.
-    if #available(macOS 14.0, *) {
-      let result = await dwellCaptureWithTimeout(windowID: windowID, seconds: 5)
-      if case .permissionDeclined = result {
-        log("Context dwell refresh: consent declined on the post-visit capture — stopping capture")
-        handleCaptureConsentDeclined()
-        return
-      }
-      if case .success(let image) = result,
-        AssistantCoordinator.shared.isTracking(app: appName, windowTitle: windowTitle)
-      {
-        frameCount += 1
-        AssistantCoordinator.shared.trackFrame(
-          CapturedFrame(
-            cgImage: image,
-            jpegQuality: 0.8,
-            appName: appName,
-            windowTitle: windowTitle,
-            frameNumber: frameCount,
-            captureTime: Date()
-          ))
-      }
-    }
-    log("Context dwell refresh chain: transitioned; entering evaluation")
-    await ContextProactivityEngine.shared.contextEntered(arrivingFence)
   }
 
   private func handleCaptureTargetUnavailable() {
@@ -1047,17 +876,32 @@ public class ProactiveAssistantsPlugin: NSObject {
       _hasScreenRecordingPermission = permissionGranted
       if !permissionGranted {
         log("ProactiveAssistantsPlugin: Screen recording permission revoked — stopping monitoring")
-        // Send user-visible notification about lost permission
         sendEvent(type: "permissionLost", data: ["permission": "screenRecording"])
-        stopMonitoring(reason: .permissionRevoked)
+        stopForLostPermission(ownerID: RuntimeOwnerIdentity.currentOwnerId())
         return
       }
     }
 
+    // Idle first: a local read, while the gates below query the window server. Two exemptions compose:
+    // media playback exempts HID idleness at every level (a movie viewer types nothing
+    // for an hour but is still watching — MediaPlaybackIdlePolicy), and Maximum
+    // notification level additionally extends the window to 300s for HID-idle WITHOUT
+    // media (reading a static feed). Calmer levels keep the 60s threshold.
+    let idleThreshold = SuggestionPacing.captureIdleThreshold(
+      frequencyLevel: NotificationService.currentFrequencyLevel(),
+      base: captureTrigger.idleThreshold
+    )
+    let idleSeconds = mediaPlaybackDetector.effectiveIdleSeconds(
+      hidIdleSeconds: systemIdleSeconds(),
+      threshold: idleThreshold)
+    if idleSeconds >= idleThreshold {
+      logCaptureGate("idle")
+      return
+    }
+
     // The two `NSWorkspace` reads stay here: they are main-thread API and cost nothing measurable.
-    // The two window-server scans they feed do not — see `ProactiveCaptureSystemProbe`, which takes
-    // both off the main actor in one hop so this once-a-second tick stops blocking the run loop for
-    // longer than a frame.
+    // The window-server scan they feed does — see `ProactiveCaptureSystemProbe`, which takes it off
+    // the main actor so this once-a-second tick stops blocking the run loop for longer than a frame.
     let dockIsFrontmost =
       NSWorkspace.shared.frontmostApplication?.bundleIdentifier == "com.apple.dock"
     let screenshotAppFrontmost = isScreenshotAppFrontmost()
@@ -1086,22 +930,6 @@ public class ProactiveAssistantsPlugin: NSObject {
       return
     }
 
-    // Cheap early exits before resolving the active window. Two exemptions compose:
-    // media playback exempts HID idleness at every level (a movie viewer types nothing
-    // for an hour but is still watching — MediaPlaybackIdlePolicy), and Maximum
-    // notification level additionally extends the window to 300s for HID-idle WITHOUT
-    // media (reading a static feed). Calmer levels keep the 60s threshold.
-    let idleThreshold = SuggestionPacing.captureIdleThreshold(
-      frequencyLevel: NotificationService.currentFrequencyLevel(),
-      base: captureTrigger.idleThreshold
-    )
-    let idleSeconds = mediaPlaybackDetector.effectiveIdleSeconds(
-      hidIdleSeconds: systemIdleSeconds(),
-      threshold: idleThreshold)
-    if idleSeconds >= idleThreshold {
-      logCaptureGate("idle")
-      return
-    }
     if let currentApp = currentApp, RewindSettings.shared.isAppExcluded(currentApp) {
       logCaptureGate("excluded_app")
       return
@@ -1109,6 +937,7 @@ public class ProactiveAssistantsPlugin: NSObject {
 
     // Get current window info (use real app name, not cached)
     let (realAppName, windowTitle, windowID) = await WindowMonitor.getActiveWindowInfoAsync()
+    guard self.screenCaptureService === screenCaptureService else { return }
     guard !ScreenCaptureTargetPolicy.shouldWaitForUserWindow(appName: realAppName) else {
       logCaptureGate("waiting_for_user_window")
       return
@@ -1151,40 +980,6 @@ public class ProactiveAssistantsPlugin: NSObject {
         newApp: appForCheck,
         newWindowTitle: windowTitle
       )
-      // Content-refresh dwell tracking (see ContextDwellRefreshPolicy). This
-      // sits BEFORE the capture decision on purpose: typed text moves almost
-      // no preview pixels, so the preview-skip path starves full captures
-      // during exactly the dwells this exists to re-evaluate.
-      if ContextBucketsFeature.isDwellRefreshEnabled,
-        !RewindSettings.shared.isAppExcluded(appForCheck)
-      {
-        let tickTime = Date()
-        if switched || dwellContextAnchor == nil {
-          dwellContextAnchor = tickTime
-          dwellRefreshCount = 0
-          dwellGeneration += 1
-        } else if let anchor = dwellContextAnchor,
-          ContextDwellRefreshPolicy.shouldRefresh(
-            secondsSinceAnchor: tickTime.timeIntervalSince(anchor),
-            firedRefreshesThisContext: dwellRefreshCount,
-            keyboardIdleSeconds: Self.keyboardIdleSeconds())
-        {
-          dwellContextAnchor = tickTime
-          dwellRefreshCount += 1
-          log(
-            "Context dwell refresh #\(dwellRefreshCount): typed content settled; re-evaluating active context"
-          )
-          let refreshApp = appForCheck
-          let refreshTitle = windowTitle
-          let refreshWindowID = windowID
-          let launchGeneration = dwellGeneration
-          Task { [weak self] in
-            await self?.captureFrameThenRefreshActiveContext(
-              windowID: refreshWindowID, appName: refreshApp, windowTitle: refreshTitle,
-              launchGeneration: launchGeneration)
-          }
-        }
-      }
       if switched && !isInDelayPeriod {
         let delaySeconds = AssistantSettings.shared.analysisDelay
         if delaySeconds > 0 {
@@ -1272,6 +1067,10 @@ public class ProactiveAssistantsPlugin: NSObject {
       break
     }
 
+    // Bind before the capture suspension; a later account/privacy transition cannot rebind pixels.
+    var taskBinding = appName.flatMap { ScreenTaskFrameBinding.capture(app: $0, title: currentWindowTitle) }
+    if let appName, ScreenTaskPrivacy.isPrivateWindow(app: appName, title: currentWindowTitle) { return }
+
     // Always capture frames (other features may need them)
     // macOS 14+: capture CGImage directly, encode JPEG once for assistants,
     // pass CGImage to RewindIndexer (avoids redundant encode/decode round-trips)
@@ -1284,15 +1083,16 @@ public class ProactiveAssistantsPlugin: NSObject {
         // The target disappeared or ScreenCaptureKit does not expose it. Retry
         // once after a fresh resolution, then treat a second unavailable target
         // as a normal paused tick rather than an engine failure.
-        captureResult = await screenCaptureService.captureActiveWindowCGImage()
-        // Privacy: re-resolve app name since captureActiveWindowCGImage captures
-        // whatever is currently active, which may differ from the earlier resolution.
-        let (fallbackApp, fallbackTitle, _) = await WindowMonitor.getActiveWindowInfoAsync()
-        if let fallbackApp = fallbackApp {
-          appName = fallbackApp
-          currentWindowTitle = fallbackTitle
-          isRewindExcluded = RewindSettings.shared.isAppExcluded(fallbackApp)
-        }
+        let (fallbackApp, fallbackTitle, fallbackWindow) = await WindowMonitor.getActiveWindowInfoAsync()
+        guard
+          let resolved = ScreenTaskCaptureResolution.resolve(
+            app: fallbackApp, title: fallbackTitle, window: fallbackWindow)
+        else { return }
+        appName = resolved.app
+        currentWindowTitle = resolved.title
+        isRewindExcluded = RewindSettings.shared.isAppExcluded(resolved.app)
+        taskBinding = resolved.binding
+        captureResult = await screenCaptureService.captureWindowCGImage(windowID: resolved.window)
       }
       switch captureResult {
       case .success(let image):
@@ -1327,12 +1127,15 @@ public class ProactiveAssistantsPlugin: NSObject {
 
         frameCount += 1
         let captureTime = Date()
+        let capturedUptime = ProcessInfo.processInfo.systemUptime
         // Off the main actor on purpose: `CGImage` is immutable and the hash is a pure function.
         // Hashed at preview scale: this enters the same history the ≤80px preview grabs are
         // compared against, and a full-resolution dHash aliases differently (see previewScaleDHash).
         let fullHash = await Task.detached(priority: .userInitiated) {
           RewindOCRService.previewScaleDHash(of: cgImage)
         }.value
+        // Monitoring ended while this frame was being taken, so nothing follows it any more.
+        guard self.screenCaptureService === screenCaptureService else { return }
         captureTrigger.markCaptured(
           app: appName, windowTitle: currentWindowTitle, at: captureTime, frameHash: fullHash)
 
@@ -1349,7 +1152,9 @@ public class ProactiveAssistantsPlugin: NSObject {
             appName: appName,
             windowTitle: currentWindowTitle,
             frameNumber: frameCount,
-            captureTime: captureTime
+            captureTime: captureTime,
+            capturedUptime: capturedUptime,
+            taskBinding: taskBinding
           )
           AssistantCoordinator.shared.trackFrame(frame)
           if !isInDelayPeriod {
@@ -1395,11 +1200,15 @@ public class ProactiveAssistantsPlugin: NSObject {
       // whatever is currently active, which may differ from the earlier resolution.
       var resolvedApp = appName
       let (freshApp, freshTitle, _) = await WindowMonitor.getActiveWindowInfoAsync()
+      guard self.screenCaptureService === screenCaptureService else { return }
       if let freshApp = freshApp {
         resolvedApp = freshApp
         currentWindowTitle = freshTitle
         isRewindExcluded = RewindSettings.shared.isAppExcluded(freshApp)
       }
+      // The old JPEG API does not identify its captured window. Keep task admission
+      // only when fresh resolution matches the original capture binding.
+      guard !ScreenTaskPrivacy.isPrivateWindow(app: resolvedApp, title: currentWindowTitle) else { return }
 
       let recoveredAfterFailures = screenCaptureFailureTracker.recordCaptureSuccess()
       if !lastCaptureSucceeded {
@@ -1418,7 +1227,8 @@ public class ProactiveAssistantsPlugin: NSObject {
         appName: resolvedApp,
         windowTitle: currentWindowTitle,
         frameNumber: frameCount,
-        captureTime: captureTime
+        captureTime: captureTime,
+        taskBinding: taskBinding
       )
 
       // Privacy gate: skip ALL assistant paths for Rewind-excluded apps
@@ -1548,30 +1358,16 @@ public class ProactiveAssistantsPlugin: NSObject {
     // Distributed notifications may arrive on the posting thread, so entering a selector on this
     // MainActor-isolated plugin can trap before a Task-based actor hop executes.
     let observers = [
-      ProactiveTestNotificationObserver(name: NSNotification.Name("com.omi.test.insight")) {
-        [weak self] payload in
-        self?.handleInsightTestNotification(payload)
-      },
       ProactiveTestNotificationObserver(name: NSNotification.Name("com.omi.test.notification")) {
         [weak self] payload in
         self?.handleNotificationTestNotification(payload)
-      },
+      }
     ]
     for observer in observers {
       observer.register(in: DistributedNotificationCenter.default())
     }
     testNotificationObservers = observers
-    log("InsightTestCLI: Notification observer registered")
     log("NotificationTestCLI: Notification observer registered")
-  }
-
-  private func handleInsightTestNotification(_ payload: ProactiveTestNotificationPayload) {
-    Task { @MainActor in
-      let hours = payload["hours"].flatMap { Double($0) } ?? 1.0
-      let count = payload["count"].flatMap { Int($0) } ?? 10
-      log("InsightTestCLI: Received test trigger (hours=\(hours), count=\(count))")
-      await InsightTestRunner.runCLITest(lookbackHours: hours, maxScreenshots: count)
-    }
   }
 
   private func handleNotificationTestNotification(_ payload: ProactiveTestNotificationPayload) {
@@ -1633,7 +1429,6 @@ public class ProactiveAssistantsPlugin: NSObject {
         self?.pauseCaptureForSystemInterruption()
         self?.monitoringSessionTracker.pause(at: Date(), source: .systemSleep)
         self?.persistMonitoringSessionIfActive()
-        ContextVisitCoordinator.interruptForSleepIfEnabled()
       }
     }
     systemEventObservers.append(sleepObserver)
@@ -1673,7 +1468,6 @@ public class ProactiveAssistantsPlugin: NSObject {
       queue: .main
     ) { [weak self] _ in
       Task { @MainActor in
-        ContextVisitCoordinator.interruptForSleepIfEnabled()
         self?.handleScreenLock()
       }
     }
@@ -1707,14 +1501,8 @@ public class ProactiveAssistantsPlugin: NSObject {
     screenCaptureFailureTracker.reset()
     lastCaptureSucceeded = true
 
-    let shouldRearmVisit = ContextVisitSystemResumePolicy.shouldRearmContextVisit(
-      bucketsEnabled: ContextBucketsFeature.isEnabled,
-      wasMonitoringBeforeEvent: wasMonitoringBeforeSleep,
-      isMonitoring: isMonitoring,
-      appName: currentApp,
-      isAppExcluded: currentApp.map { RewindSettings.shared.isAppExcluded($0) } ?? true,
-      displayAvailable: !isScreenLocked
-    )
+    // A setting turned off during sleep (e.g. by settings sync) wins over resuming.
+    stopMonitoringIfSettingOffAfterInterruption(reason: "wake")
 
     // If we were monitoring before sleep, reinitialize capture service and restart timer
     if wasMonitoringBeforeSleep && isMonitoring && !isScreenLocked {
@@ -1729,14 +1517,12 @@ public class ProactiveAssistantsPlugin: NSObject {
       // Restart capture timer after a brief delay to let the system settle
       pauseCaptureForSystemInterruption()
       DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
-        guard let self = self, self.isMonitoring, !self.isScreenLocked else { return }
+        guard let self = self, self.isMonitoring, !self.isScreenLocked,
+          AssistantSettings.shared.screenAnalysisEnabled
+        else { return }
         self.resumeCaptureAfterSystemInterruption(reason: "system wake")
         log("ProactiveAssistantsPlugin: Capture scheduling resumed after wake")
       }
-    }
-
-    if shouldRearmVisit {
-      rearmContextVisitAfterSystemResume(reason: "system wake")
     }
 
     wasMonitoringBeforeSleep = false
@@ -1752,6 +1538,31 @@ public class ProactiveAssistantsPlugin: NSObject {
     pauseCaptureForSystemInterruption()
     monitoringSessionTracker.pause(at: Date(), source: .screenLock)
     persistMonitoringSessionIfActive()
+  }
+
+  /// Lock and sleep only pause timers, so monitoring can still be "on" at unlock or
+  /// wake after the setting was turned off. That case stops instead of resuming.
+  nonisolated static func shouldStopMonitoringAfterInterruption(
+    isMonitoring: Bool, screenAnalysisEnabled: Bool
+  ) -> Bool {
+    isMonitoring && !screenAnalysisEnabled
+  }
+
+  private func stopMonitoringIfSettingOffAfterInterruption(reason: String) {
+    guard
+      Self.shouldStopMonitoringAfterInterruption(
+        isMonitoring: isMonitoring,
+        screenAnalysisEnabled: AssistantSettings.shared.screenAnalysisEnabled)
+    else { return }
+    log("ProactiveAssistantsPlugin: Screen analysis is off - stopping instead of resuming after \(reason)")
+    stopMonitoring(reason: .settingsSync)
+  }
+
+  /// A setting turned off during the lock (e.g. by settings sync) must not be overridden.
+  nonisolated static func shouldRestartMonitoringAfterUnlock(
+    wasMonitoringBeforeLock: Bool, isMonitoring: Bool, screenAnalysisEnabled: Bool
+  ) -> Bool {
+    wasMonitoringBeforeLock && !isMonitoring && screenAnalysisEnabled
   }
 
   /// Handle screen unlock - resume capture
@@ -1777,13 +1588,7 @@ public class ProactiveAssistantsPlugin: NSObject {
     screenCaptureFailureTracker.reset()
     lastCaptureSucceeded = true
 
-    let shouldRearmVisit = ContextVisitSystemResumePolicy.shouldRearmContextVisit(
-      bucketsEnabled: ContextBucketsFeature.isEnabled,
-      wasMonitoringBeforeEvent: wasMonitoringBeforeLock,
-      isMonitoring: isMonitoring,
-      appName: currentApp,
-      isAppExcluded: currentApp.map { RewindSettings.shared.isAppExcluded($0) } ?? true
-    )
+    stopMonitoringIfSettingOffAfterInterruption(reason: "unlock")
 
     if wasMonitoringBeforeLock && isMonitoring {
       log("ProactiveAssistantsPlugin: Restarting capture timer after unlock")
@@ -1792,7 +1597,10 @@ public class ProactiveAssistantsPlugin: NSObject {
       screenCaptureService = ScreenCaptureService()
 
       resumeCaptureAfterSystemInterruption(reason: "screen unlock")
-    } else if wasMonitoringBeforeLock && !isMonitoring {
+    } else if Self.shouldRestartMonitoringAfterUnlock(
+      wasMonitoringBeforeLock: wasMonitoringBeforeLock, isMonitoring: isMonitoring,
+      screenAnalysisEnabled: AssistantSettings.shared.screenAnalysisEnabled)
+    {
       // We stopped monitoring while locked, restart it
       log("ProactiveAssistantsPlugin: Restarting monitoring after unlock")
       startMonitoring { success, error in
@@ -1802,30 +1610,12 @@ public class ProactiveAssistantsPlugin: NSObject {
       }
     }
 
-    if shouldRearmVisit {
-      rearmContextVisitAfterSystemResume(reason: "screen unlock")
-    }
-
     wasMonitoringBeforeLock = false
   }
 
   /// Sleep/lock finalizes the active visit. The next capture tick often sees the
   /// same app/title, so context-switch detection will not open a new visit unless
   /// we rearm explicitly for the still-frontmost context.
-  private func rearmContextVisitAfterSystemResume(reason: String) {
-    guard let appName = currentApp, !appName.isEmpty else { return }
-    let windowTitle = currentWindowTitle
-    Task {
-      do {
-        let fence = try await ContextVisitCoordinator.shared.rearmAfterSystemResume(
-          appName: appName, windowTitle: windowTitle)
-        await ContextProactivityEngine.shared.contextEntered(fence)
-        log("ProactiveAssistantsPlugin: Rearmed context visit after \(reason)")
-      } catch {
-        logError("ProactiveAssistantsPlugin: Failed to rearm context visit after \(reason)", error: error)
-      }
-    }
-  }
 
   /// Handle repeated capture failures (likely permission issue)
   private func handleRepeatedCaptureFailures() {
@@ -1875,24 +1665,23 @@ public class ProactiveAssistantsPlugin: NSObject {
       }
 
       log("ProactiveAssistantsPlugin: Screen recording permission lost (confirmed by second test)")
+      self.stopForLostPermission(ownerID: ownerID)
+    }
+  }
 
-      // Post notification for AppState to update UI
-      NotificationCenter.default.post(name: .screenCapturePermissionLost, object: nil)
-
-      // Stop monitoring since we can't capture
-      self.stopMonitoring(reason: .permissionRevoked)
-
-      // Send user notification
-      if let ownerID {
-        NotificationService.shared.sendNotification(
-          ownerID: ownerID,
-          title: "Screen Recording Permission Required",
-          message:
-            "omi needs screen recording permission to continue monitoring. Please re-enable it in System Settings.",
-          deliverSystemBanner: true,
-          respectFrequency: false
-        )
-      }
+  /// Stop capturing and say why: update the app's own status and notify the user.
+  private func stopForLostPermission(ownerID: String?) {
+    NotificationCenter.default.post(name: .screenCapturePermissionLost, object: nil)
+    stopMonitoring(reason: .permissionRevoked)
+    if let ownerID {
+      NotificationService.shared.sendNotification(
+        ownerID: ownerID,
+        title: "Screen Recording Permission Required",
+        message:
+          "omi needs screen recording permission to continue monitoring. Please re-enable it in System Settings.",
+        deliverSystemBanner: true,
+        respectFrequency: false
+      )
     }
   }
 

@@ -6,6 +6,7 @@ Verifies:
 """
 
 import importlib.util
+from contextlib import ExitStack
 import os
 import shutil as _shutil
 import sys
@@ -24,6 +25,10 @@ from starlette.websockets import WebSocketDisconnect
 # ``models.message_event`` can only build its models against the real
 # ``Conversation`` class.
 import utils.stt.live_failure  # noqa: F401  (import-order dependency)
+import utils.stt.allowance_session  # noqa: F401 - load real ledger before legacy google package stubs
+import utils.conversations.v3.word_floor  # noqa: F401 - real counter for pre_recorded, before utils.conversations is stubbed
+import utils.stt.allowance_watch  # noqa: F401 - retain metric owners across per-case module restoration
+import utils.stt_cap_dispatch  # noqa: F401 - retain metric owners across per-case module restoration
 
 # ---------------------------------------------------------------------------
 # Module-level stubs (same pattern as test_sync_transcription_prefs.py)
@@ -84,6 +89,12 @@ def _restore_package_paths():
     notifications = sys.modules.get('utils.notifications')
     if notifications is not None and not hasattr(notifications, 'send_notification'):
         notifications.send_notification = MagicMock()
+    if notifications is not None and not hasattr(notifications, 'send_client_displayed_notification'):
+        notifications.send_client_displayed_notification = MagicMock()
+    if notifications is not None and not hasattr(notifications, 'send_client_displayed_notification_async'):
+        from unittest.mock import AsyncMock
+
+        notifications.send_client_displayed_notification_async = AsyncMock()
     redis_db = sys.modules.get('database.redis_db')
     if redis_db is not None:
         redis_db.check_rate_limit = MagicMock(return_value=(True, 99, 0))
@@ -114,6 +125,24 @@ def _desktop_transcribe_isolation():
     # ``stub_modules`` teardown: evict new keys AND restore swapped values.
     _saved_modules = dict(_sys.modules)
     _saved_keys = set(_saved_modules)
+    # The real auth/timeit module now depends on directory routing. Keep this
+    # transcription-only harness off that persistence plane, just like its
+    # existing Firestore/provider collaborators.
+    directory = ModuleType('database.directory')
+    directory.__path__ = []
+    directory_router = ModuleType('database.directory.router')
+    directory_router.routing_active = lambda: False
+    directory_router.cached_plane = lambda _uid: 'firestore'
+    directory_router.DirectoryRoutingUnavailable = RuntimeError
+    directory_scope = ExitStack()
+    directory_scope.enter_context(
+        stub_modules(
+            {
+                'database.directory': directory,
+                'database.directory.router': directory_router,
+            }
+        )
+    )
     try:
         _restore_package_paths()
 
@@ -145,6 +174,7 @@ def _desktop_transcribe_isolation():
             'announcements',
             'apps',
             'auth',
+            'button_agents',
             'cache',
             'cache_manager',
             'calendar_meetings',
@@ -158,6 +188,7 @@ def _desktop_transcribe_isolation():
             'helpers',
             'import_jobs',
             'knowledge_graph',
+            'live_account_writes',
             'llm_usage',
             'mcp_api_key',
             'mem_db',
@@ -318,6 +349,7 @@ def _desktop_transcribe_isolation():
         _speaker_embedding.compare_embeddings = MagicMock(return_value=0.0)
         _speaker_embedding.extract_embedding_from_bytes = MagicMock()
         _speaker_embedding.async_extract_embedding_from_bytes = AsyncMock(return_value=None)
+        _speaker_embedding.speaker_embedding_configured = lambda: True
         sys.modules['utils.stt.speaker_embedding'] = _speaker_embedding
         _attach_existing_module('utils.stt.speaker_embedding')
 
@@ -333,6 +365,7 @@ def _desktop_transcribe_isolation():
         _api_core_exceptions = _install_module('google.api_core.exceptions')
         _api_core_exceptions.AlreadyExists = type('AlreadyExists', (Exception,), {})
         _api_core_exceptions.Conflict = type('Conflict', (Exception,), {})
+        _api_core_exceptions.FailedPrecondition = type('FailedPrecondition', (Exception,), {})
         _api_core_exceptions.NotFound = type('NotFound', (Exception,), {})
         _gcs = _install_module('google.cloud.storage')
         _gcs.Client = MagicMock
@@ -369,6 +402,9 @@ def _desktop_transcribe_isolation():
             'utils.llm.usage_tracker',
             'utils.llm.gateway_client',
             'utils.llm.gateway_observability',
+            # The shared chat turn imports app awareness at module load. Keep
+            # its persistence adapter isolated in this router harness.
+            'utils.messaging.app_awareness',
             'utils.conversations.process_conversation',
             'utils.notifications',
             'utils.other.storage',
@@ -435,157 +471,11 @@ def _desktop_transcribe_isolation():
             _cur = _sys2.modules.get(_k)
             if _cur is not None and _cur is not _orig:
                 _sys2.modules[_k] = _orig
+        directory_scope.close()
 
 
 # ---------------------------------------------------------------------------
 # deepgram_prerecorded_from_bytes: encoding/language/model options
-# ---------------------------------------------------------------------------
-
-
-class TestDeepgramPrerecordedFromBytesPCM:
-    """Verify raw PCM options are forwarded correctly to Deepgram."""
-
-    @patch('utils.stt.pre_recorded._deepgram_client')
-    def test_pcm_encoding_passed_to_options(self, mock_client):
-        """When encoding='linear16', options should include encoding, sample_rate, channels."""
-        mock_response = MagicMock()
-        mock_response.to_dict.return_value = {
-            'results': {
-                'channels': [
-                    {
-                        'alternatives': [
-                            {
-                                'words': [
-                                    {
-                                        'word': 'hello',
-                                        'start': 0.0,
-                                        'end': 0.5,
-                                        'speaker': 0,
-                                        'punctuated_word': 'Hello',
-                                    }
-                                ]
-                            }
-                        ]
-                    }
-                ]
-            }
-        }
-        mock_client.listen.rest.v.return_value.transcribe_file.return_value = mock_response
-
-        pcm_bytes = b'\x00' * 3200  # 100ms of 16kHz 16-bit mono
-        deepgram_prerecorded_from_bytes(pcm_bytes, encoding='linear16', sample_rate=16000, channels=1)
-
-        call_args = mock_client.listen.rest.v.return_value.transcribe_file.call_args
-        source = call_args[0][0]
-        options = call_args[0][1]
-
-        assert source['mimetype'] == 'audio/raw'
-        assert options['encoding'] == 'linear16'
-        assert options['sample_rate'] == 16000
-        assert options['channels'] == 1
-
-    @patch('utils.stt.pre_recorded._deepgram_client')
-    def test_wav_no_encoding_options(self, mock_client):
-        """When encoding=None (WAV mode), encoding/sample_rate/channels should NOT be in options."""
-        mock_response = MagicMock()
-        mock_response.to_dict.return_value = {'results': {'channels': [{'alternatives': [{'words': []}]}]}}
-        mock_client.listen.rest.v.return_value.transcribe_file.return_value = mock_response
-
-        deepgram_prerecorded_from_bytes(b'\x00' * 1000, encoding=None)
-
-        call_args = mock_client.listen.rest.v.return_value.transcribe_file.call_args
-        source = call_args[0][0]
-        options = call_args[0][1]
-
-        assert source['mimetype'] == 'audio/wav'
-        assert 'encoding' not in options
-        assert 'sample_rate' not in options
-        assert 'channels' not in options
-
-    @patch('utils.stt.pre_recorded._deepgram_client')
-    def test_language_passed_to_options(self, mock_client):
-        """When language is specified (not multi), it should be in options."""
-        mock_response = MagicMock()
-        mock_response.to_dict.return_value = {'results': {'channels': [{'alternatives': [{'words': []}]}]}}
-        mock_client.listen.rest.v.return_value.transcribe_file.return_value = mock_response
-
-        deepgram_prerecorded_from_bytes(b'\x00' * 100, language='es', model='nova-3')
-
-        call_args = mock_client.listen.rest.v.return_value.transcribe_file.call_args
-        options = call_args[0][1]
-
-        assert options['language'] == 'es'
-        assert options['model'] == 'nova-3'
-        assert options['detect_language'] is False
-
-    @patch('utils.stt.pre_recorded._deepgram_client')
-    def test_multi_language_enables_detection(self, mock_client):
-        """When language='multi', detect_language should be True and no language set."""
-        mock_response = MagicMock()
-        mock_response.to_dict.return_value = {'results': {'channels': [{'alternatives': [{'words': []}]}]}}
-        mock_client.listen.rest.v.return_value.transcribe_file.return_value = mock_response
-
-        deepgram_prerecorded_from_bytes(b'\x00' * 100, language='multi')
-
-        call_args = mock_client.listen.rest.v.return_value.transcribe_file.call_args
-        options = call_args[0][1]
-
-        assert options['detect_language'] is True
-        assert 'language' not in options
-
-    @patch('utils.stt.pre_recorded._deepgram_client')
-    def test_model_param_forwarded(self, mock_client):
-        """Custom model name should be forwarded to Deepgram options."""
-        mock_response = MagicMock()
-        mock_response.to_dict.return_value = {'results': {'channels': [{'alternatives': [{'words': []}]}]}}
-        mock_client.listen.rest.v.return_value.transcribe_file.return_value = mock_response
-
-        deepgram_prerecorded_from_bytes(b'\x00' * 100, model='nova-3', language='zh')
-
-        call_args = mock_client.listen.rest.v.return_value.transcribe_file.call_args
-        options = call_args[0][1]
-
-        assert options['model'] == 'nova-3'
-        assert options['language'] == 'zh'
-
-    @patch('utils.stt.pre_recorded._deepgram_client')
-    def test_return_language_extracts_detected_lang(self, mock_client):
-        """return_language=True should return (words, detected_language) tuple."""
-        mock_response = MagicMock()
-        mock_response.to_dict.return_value = {
-            'results': {
-                'channels': [
-                    {
-                        'detected_language': 'es-ES',
-                        'alternatives': [
-                            {
-                                'words': [
-                                    {
-                                        'word': 'hola',
-                                        'start': 0.0,
-                                        'end': 0.5,
-                                        'speaker': 0,
-                                        'punctuated_word': 'Hola',
-                                    }
-                                ]
-                            }
-                        ],
-                    }
-                ]
-            }
-        }
-        mock_client.listen.rest.v.return_value.transcribe_file.return_value = mock_response
-
-        result = deepgram_prerecorded_from_bytes(b'\x00' * 100, language='multi', return_language=True)
-
-        assert isinstance(result, tuple)
-        words, detected_lang = result
-        assert len(words) == 1
-        assert detected_lang == 'es'  # normalized from es-ES
-
-
-# ---------------------------------------------------------------------------
-# transcribe_pcm_bytes: language selection and error propagation
 # ---------------------------------------------------------------------------
 
 
@@ -770,59 +660,6 @@ class TestTranscribePcmBytes:
 # ---------------------------------------------------------------------------
 
 
-class TestDeepgramPrerecordedFromBytesEdgeCases:
-    """Verify retry logic, return_language with empty words, and error paths."""
-
-    @patch('utils.stt.pre_recorded._deepgram_client')
-    def test_retry_raises_after_max_attempts(self, mock_client):
-        """After the configured retry is exhausted, should raise RuntimeError."""
-        mock_client.listen.rest.v.return_value.transcribe_file.side_effect = Exception('connection timeout')
-
-        with pytest.raises(RuntimeError, match='Deepgram transcription failed after 2 attempts'):
-            deepgram_prerecorded_from_bytes(b'\x00' * 100, encoding='linear16')
-
-        # Should have been called twice (initial attempt + one retry)
-        assert mock_client.listen.rest.v.return_value.transcribe_file.call_count == 2
-
-    @patch('utils.stt.pre_recorded._deepgram_client')
-    def test_return_language_empty_words_returns_detected_lang(self, mock_client):
-        """return_language=True with no words should return ([], detected_language)."""
-        mock_response = MagicMock()
-        mock_response.to_dict.return_value = {
-            'results': {'channels': [{'detected_language': 'ja', 'alternatives': [{'words': []}]}]}
-        }
-        mock_client.listen.rest.v.return_value.transcribe_file.return_value = mock_response
-
-        result = deepgram_prerecorded_from_bytes(b'\x00' * 100, language='multi', return_language=True)
-
-        assert isinstance(result, tuple)
-        words, lang = result
-        assert words == []
-        assert lang == 'ja'
-
-    @patch('utils.stt.pre_recorded._deepgram_client')
-    def test_no_channels_raises_and_retries(self, mock_client):
-        """Empty channels in response should trigger retry."""
-        mock_response = MagicMock()
-        mock_response.to_dict.return_value = {'results': {'channels': []}}
-        mock_client.listen.rest.v.return_value.transcribe_file.return_value = mock_response
-
-        with pytest.raises(RuntimeError, match='Deepgram transcription failed after 2 attempts'):
-            deepgram_prerecorded_from_bytes(b'\x00' * 100)
-
-        assert mock_client.listen.rest.v.return_value.transcribe_file.call_count == 2
-
-
-# ---------------------------------------------------------------------------
-# connect_to_deepgram: start() failure guard (#6302)
-# ---------------------------------------------------------------------------
-
-
-# ---------------------------------------------------------------------------
-# Router-level endpoint tests: content-type dispatch and validation
-# ---------------------------------------------------------------------------
-
-
 def _stub_router_deps():
     """Stub all transitive dependencies needed to import routers.chat via importlib."""
     extra_models = [
@@ -871,7 +708,6 @@ def _stub_router_deps():
     sys.modules['utils.voice_duration_limiter'] = limiter_stub
     subscription_stub = sys.modules.setdefault('utils.subscription', MagicMock())
     subscription_stub.enforce_chat_quota = MagicMock()
-    subscription_stub.is_trial_paywalled = MagicMock(return_value=False)
     # Ensure redis_db.check_rate_limit returns (True, 99, 0)
     rdb = sys.modules.get('database.redis_db')
     if rdb:
@@ -883,6 +719,9 @@ def _install_sync_router_stub():
     sync_router_stub.retrieve_file_paths = MagicMock(return_value=[])
     sync_router_stub.decode_files_to_wav = MagicMock(return_value=[])
     sys.modules['routers.sync'] = sync_router_stub
+    playback_demand_stub = ModuleType('utils.sync.playback_index_demand')
+    playback_demand_stub.derive_on_open = MagicMock(return_value=None)
+    sys.modules['utils.sync.playback_index_demand'] = playback_demand_stub
 
 
 def _make_chat_client():
@@ -1252,6 +1091,37 @@ class TestTranscribeStreamWebSocket:
         finally:
             _cleanup_chat_client(saved)
 
+    def test_ws_stops_when_the_owner_is_put_on_the_no_server_text_list(self):
+        """What was not sent yet stays unsent; the peer is told why."""
+        client, module, saved = _make_chat_client()
+        try:
+            provider = MagicMock(is_connection_dead=False, death_reason=None)
+            provider.send = MagicMock(return_value=True)
+            listed = MagicMock(side_effect=[False, True])
+
+            async def connect(_stream_transcript, **_kwargs):
+                return provider
+
+            with patch.object(
+                module, 'try_reserve_session_budget', return_value=(True, 120000, 120000, 7080000)
+            ), patch.object(
+                module, 'get_stt_service_for_language', return_value=(module.STTService.parakeet, 'en', 'parakeet')
+            ), patch.object(
+                module, 'process_audio_parakeet', side_effect=connect
+            ), patch.object(
+                module.server_text, 'refused', listed
+            ):
+                with client.websocket_connect(
+                    '/v2/voice-message/transcribe-stream?language=en&sample_rate=16000'
+                ) as ws:
+                    ws.send_bytes(b'\x01' * 1000)
+                    ws.send_bytes(b'\x02' * 960)
+                    closed = ws.receive()
+            assert (closed['code'], closed['reason']) == (1008, module.server_text.OFF_MESSAGE)
+            assert b''.join(call.args[0] for call in provider.send.call_args_list) == b'\x01' * 960
+        finally:
+            _cleanup_chat_client(saved)
+
     def test_ws_provider_connection_failure_closes_1011(self):
         """If both serving provider connections fail, WebSocket should close with 1011."""
         client, module, saved = _make_chat_client()
@@ -1404,7 +1274,7 @@ class TestTranscribeStreamWebSocket:
             attempt.fail.side_effect = lambda _issue: setattr(attempt, 'finished', True)
             attempt.cancel.side_effect = lambda: setattr(attempt, 'finished', True)
 
-            dying_socket = MagicMock()
+            dying_socket = MagicMock(leg_outcome=None)
             dying_socket.is_connection_dead = False
             dying_socket.death_reason = 'stream error'
 
@@ -1416,7 +1286,7 @@ class TestTranscribeStreamWebSocket:
             dying_socket.finalize = MagicMock()
             dying_socket.finish = MagicMock()
 
-            replacement_socket = MagicMock()
+            replacement_socket = MagicMock(leg_outcome=None)
             replacement_socket.is_connection_dead = False
             replacement_socket.death_reason = None
             replacement_accept_order = []
@@ -1503,7 +1373,7 @@ class TestTranscribeStreamWebSocket:
             attempt.fail.side_effect = lambda _issue: setattr(attempt, 'finished', True)
             attempt.cancel.side_effect = lambda: setattr(attempt, 'finished', True)
 
-            dying_socket = MagicMock()
+            dying_socket = MagicMock(leg_outcome=None)
             dying_socket.is_connection_dead = False
             dying_socket.death_reason = 'stream error'
 
@@ -1515,7 +1385,7 @@ class TestTranscribeStreamWebSocket:
             dying_socket.finalize = MagicMock()
             dying_socket.finish = MagicMock()
 
-            rejected_socket = MagicMock()
+            rejected_socket = MagicMock(leg_outcome=None)
             rejected_socket.is_connection_dead = True
             rejected_socket.death_reason = 'capacity_full'
             rejected_socket.finish = MagicMock()
@@ -1916,6 +1786,66 @@ class TestDurationBudgetEnforcement:
                     assert 'budget exhausted' in resp.json()['detail']
         finally:
             _cleanup_chat_client(saved)
+
+
+class TestFailedTranscriptionGivesTheTimeBack:
+    """A failed transcription returns no text, so it must not use up the daily limit."""
+
+    @staticmethod
+    def _run(send, *, used_ms=90_000, charged_ms=60_000, result=RuntimeError('provider down')):
+        client, module, saved = _make_chat_client()
+        outcome = {'side_effect': result} if isinstance(result, Exception) else {'return_value': result}
+
+        async def stream(*args, **kwargs):
+            if isinstance(result, Exception):
+                raise result
+            yield 'message: e30=\n\n'
+
+        try:
+            with patch.object(module, 'try_consume_budget', return_value=(True, used_ms, 1)), patch.object(
+                module, 'read_wav_duration_ms', return_value=charged_ms
+            ), patch.object(module, 'compute_pcm_duration_ms', return_value=charged_ms), patch.object(
+                module, 'retrieve_file_paths', return_value=['/tmp/test_vm.bin']
+            ), patch.object(
+                module, 'decode_files_to_wav', return_value=['/tmp/test_vm.wav']
+            ), patch.object(
+                module, 'transcribe_pcm_bytes', **outcome
+            ), patch.object(
+                module, 'transcribe_voice_message_segment', **outcome
+            ), patch.object(
+                module, 'process_voice_message_segment_stream', stream
+            ), patch.object(
+                module, 'settle_reserved_duration'
+            ) as settle:
+                send(client)
+                return [call.args[1:] for call in settle.call_args_list]
+        finally:
+            _cleanup_chat_client(saved)
+
+    @staticmethod
+    def _pcm(client):
+        headers = {'Content-Type': 'application/octet-stream'}
+        client.post('/v2/voice-message/transcribe', content=b'\x00' * 3200, headers=headers)
+
+    @staticmethod
+    def _multipart(client):
+        client.post('/v2/voice-message/transcribe', files={'files': ('a.webm', b'audio', 'audio/webm')})
+
+    @staticmethod
+    def _chat(client):
+        client.post('/v2/voice-messages', files=[('files', ('test.wav', b'\x00' * 100, 'audio/wav'))]).read()
+
+    @pytest.mark.parametrize('route', ['_pcm', '_multipart', '_chat'])
+    def test_provider_failure_refunds_exactly_what_was_charged(self, route):
+        assert self._run(getattr(self, route)) == [(60_000, 0)]
+
+    @pytest.mark.parametrize('route', ['_pcm', '_multipart', '_chat'])
+    def test_nothing_is_refunded_when_redis_recorded_no_charge(self, route):
+        assert self._run(getattr(self, route), used_ms=0) == [(0, 0)]
+
+    @pytest.mark.parametrize('route', ['_pcm', '_multipart', '_chat'])
+    def test_success_keeps_the_charge(self, route):
+        assert self._run(getattr(self, route), result=('Hello', 'en')) == []
 
 
 class TestVoiceMessagesEndpointBudget:

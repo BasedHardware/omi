@@ -122,7 +122,8 @@ final class MeetingActionItemBannerService {
         // notch as a persistent share card (Copy link / Send to … / close);
         // it never journals a Chat row — the durable Chat surface is the
         // conversation-link card the backend materializes.
-        guard let snapshot = RuntimeOwnerIdentity.captureAuthorizationSnapshot() else { return }
+        // The account the meeting was fetched for; a replaced one is refused by `sendNotification`.
+        guard let snapshot = RecordingOwnerScope.session else { return }
         NotificationService.shared.sendNotification(
           ownerID: snapshot.ownerID,
           title: title,
@@ -202,8 +203,8 @@ final class MeetingActionItemBannerService {
       let recipients = (try? await fetchShareRecipients(conversationID)) ?? []
       presentBanner(MeetingActionItemBannerPolicy.bannerTitle, body, conversationID, recipients)
     } catch {
-      // Silent by design: the meeting-notes card in Chat is the durable
-      // surface; the banner is an opportunistic recommendation on top.
+      // The banner is optional; the saved conversation and notes remain
+      // accessible from the conversations list if this fetch fails.
       log("MeetingActionItemBanner: skipped for \(conversationID) (fetch failed)")
     }
   }

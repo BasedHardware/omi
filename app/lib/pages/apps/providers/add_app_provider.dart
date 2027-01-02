@@ -22,7 +22,23 @@ import 'package:omi/utils/l10n_extensions.dart';
 import 'package:omi/utils/logger.dart';
 import 'package:omi/widgets/extensions/string.dart';
 
+/// The form shows only the first setup step's address, and the server stores the list as sent: keep
+/// that step's name and every other step the app already has.
+@visibleForTesting
+List<Map<String, dynamic>> authStepsToSend(List<AuthStep> loaded, {required String url, required String appName}) => [
+      if (url.isNotEmpty) {'url': url, 'name': loaded.isEmpty ? 'Setup $appName' : loaded.first.name},
+      for (final step in loaded.skip(1)) {'url': step.url, 'name': step.name},
+    ];
+
 class AddAppProvider extends ChangeNotifier {
+  final Future<bool> Function(String appId, String keyId) _deleteApiKeyServer;
+  final Future<List<AppApiKey>> Function(String appId) _listApiKeysServer;
+
+  AddAppProvider({
+    Future<bool> Function(String appId, String keyId)? deleteApiKeyServerFn,
+    Future<List<AppApiKey>> Function(String appId)? listApiKeysServerFn,
+  })  : _deleteApiKeyServer = deleteApiKeyServerFn ?? deleteApiKeyServer,
+        _listApiKeysServer = listApiKeysServerFn ?? listApiKeysServer;
   AppProvider? appProvider;
 
   GlobalKey<FormState> formKey = GlobalKey<FormState>();
@@ -75,6 +91,9 @@ class AddAppProvider extends ChangeNotifier {
 
   bool isLoading = false;
   bool isUpdating = false;
+
+  /// What the edit form is built from did not load; the form would drop the app's own settings.
+  bool prepareFailed = false;
   bool isSubmitting = false;
   bool isValid = false;
   bool hasChanges = false;
@@ -89,6 +108,7 @@ class AddAppProvider extends ChangeNotifier {
   // API Keys
   List<AppApiKey> apiKeys = [];
   bool isLoadingApiKeys = false;
+  bool apiKeysFailed = false;
 
   void setAppProvider(AppProvider provider) {
     appProvider = provider;
@@ -133,7 +153,44 @@ class AddAppProvider extends ChangeNotifier {
       checkValidity();
     }
 
+    _createBaseline = _createFingerprint();
     setIsLoading(false);
+  }
+
+  /// What the create form held once it was set up (presets included), so leaving it asks only
+  /// after the reader changed something.
+  String? _createBaseline;
+
+  String _createFingerprint() => [
+        for (final controller in [
+          appNameController,
+          appDescriptionController,
+          chatPromptController,
+          conversationPromptController,
+          webhookUrlController,
+          setupCompletedController,
+          instructionsController,
+          authUrlController,
+          appHomeUrlController,
+          chatToolsManifestUrlController,
+          sourceCodeUrlController,
+          priceController,
+        ])
+          controller.text,
+        imageFile?.path ?? '',
+        appCategory ?? '',
+        selectedCapabilities.map((c) => c.id).join(','),
+        thumbnailIds.join(','),
+        '$isPaid',
+      ].join('\u0000');
+
+  /// Whether leaving the create or edit form now would lose what the reader entered
+  /// (ux-contract §2): the edit form against the app it opened, the create form against its presets.
+  bool get hasUnsavedInput {
+    if (isLoading || isSubmitting || isUpdating) return false;
+    if (_originalApp != null) return hasChanges;
+    final baseline = _createBaseline;
+    return baseline != null && _createFingerprint() != baseline;
   }
 
   void setIsLoading(bool loading) {
@@ -162,6 +219,7 @@ class AddAppProvider extends ChangeNotifier {
   }
 
   Future prepareUpdate(App app) async {
+    prepareFailed = false;
     setIsLoading(true);
     // Reset all form state first. The provider is reused across the add/update flows,
     // and prepareUpdate only seeds optional fields (integration, scopes, prompts) when
@@ -175,6 +233,11 @@ class AddAppProvider extends ChangeNotifier {
     }
     if (paymentPlans.isEmpty) {
       await getPaymentPlans();
+    }
+    if (capabilities.isEmpty || categories.isEmpty || (app.paymentPlan != null && paymentPlans.isEmpty)) {
+      prepareFailed = true;
+      setIsLoading(false);
+      return;
     }
     setAppCategory(app.category);
     setPaymentPlan(app.paymentPlan);
@@ -265,6 +328,7 @@ class AddAppProvider extends ChangeNotifier {
     thumbnailIds = [];
     actions.clear();
     _originalApp = null;
+    _createBaseline = null;
     hasChanges = false;
   }
 
@@ -435,40 +499,44 @@ class AddAppProvider extends ChangeNotifier {
 
   void checkValidity() {
     isValid = isFormValid();
+    missingBasics = !isValid &&
+        !(capabilitySelected() &&
+            (imageFile != null || imageUrl != null) &&
+            appCategory != null &&
+            (metadataKey.currentState?.validate() ?? false));
     hasChanges = _originalApp != null && hasDataChanged(_originalApp!, _originalApp!.category);
     notifyListeners();
   }
 
+  /// True while a base field (capability, image, category, or the metadata form) is missing, so
+  /// the disabled Submit can name what it waits for (A2); otherwise a capability or pricing detail is.
+  bool missingBasics = true;
+
   bool isFormValid() {
     if (capabilitySelected() && (imageFile != null || imageUrl != null) && appCategory != null) {
       if (metadataKey.currentState != null && metadataKey.currentState!.validate()) {
-        bool isValid = false;
+        // Every chosen capability must be complete, in whatever order they were chosen.
+        bool isValid = true;
         for (var capability in selectedCapabilities) {
           if (capability.id == 'external_integration') {
-            isValid = true;
-            if (triggerEvent == null && actions.isEmpty) {
-              isValid = false;
-            } else if (triggerEvent != null) {
-              isValid = true;
-              if (externalIntegrationKey.currentState != null) {
-                isValid = externalIntegrationKey.currentState!.validate();
-              } else {
-                isValid = false;
-              }
+            if (triggerEvent != null) {
+              isValid &= externalIntegrationKey.currentState?.validate() ?? false;
+            } else {
+              isValid &= !_integrationDoesNothing;
             }
           }
           if (capability.id == 'chat') {
-            isValid = chatPromptController.text.isNotEmpty;
+            isValid &= chatPromptController.text.isNotEmpty;
           }
           if (capability.id == 'memories') {
-            isValid = conversationPromptController.text.isNotEmpty;
+            isValid &= conversationPromptController.text.isNotEmpty;
           }
           if (capability.id == 'proactive_notification') {
-            isValid = selectedScopes.isNotEmpty && selectedCapabilities.length > 1;
+            isValid &= selectedScopes.isNotEmpty && selectedCapabilities.length > 1;
           }
         }
         if (isPaid) {
-          isValid = formKey.currentState!.validate() && selectePaymentPlan != null;
+          isValid &= formKey.currentState!.validate() && selectePaymentPlan != null;
         }
         return isValid;
       } else {
@@ -478,6 +546,13 @@ class AddAppProvider extends ChangeNotifier {
       return false;
     }
   }
+
+  /// No trigger and no action, which the server refuses for a new app. An app that already runs on
+  /// its chat tools alone can still be edited.
+  bool get _integrationDoesNothing =>
+      triggerEvent == null &&
+      actions.isEmpty &&
+      (_originalApp == null || chatToolsManifestUrlController.text.trim().isEmpty);
 
   bool validateForm() {
     if (formKey.currentState!.validate()) {
@@ -520,24 +595,24 @@ class AddAppProvider extends ChangeNotifier {
         return false;
       }
       for (var capability in selectedCapabilities) {
-        if (capability.title == 'chat') {
+        if (capability.id == 'chat') {
           if (chatPromptController.text.isEmpty) {
             AppSnackbar.showSnackbarError(globalNavigatorKey.currentContext!.l10n.addAppEnterChatPrompt);
             return false;
           }
         }
-        if (capability.title == 'memories') {
+        if (capability.id == 'memories') {
           if (conversationPromptController.text.isEmpty) {
             AppSnackbar.showSnackbarError(globalNavigatorKey.currentContext!.l10n.addAppEnterConversationPrompt);
             return false;
           }
         }
-        if (capability.title == 'external_integration') {
-          if (triggerEvent == null) {
+        if (capability.id == 'external_integration') {
+          if (_integrationDoesNothing) {
             AppSnackbar.showSnackbarError(globalNavigatorKey.currentContext!.l10n.addAppSelectTriggerEvent);
             return false;
           }
-          if (webhookUrlController.text.isEmpty) {
+          if (triggerEvent != null && webhookUrlController.text.isEmpty) {
             AppSnackbar.showSnackbarError(globalNavigatorKey.currentContext!.l10n.addAppEnterWebhookUrl);
             return false;
           }
@@ -553,7 +628,7 @@ class AddAppProvider extends ChangeNotifier {
         (cap) => cap.id == 'external_integration' || cap.id == 'proactive_notification',
       );
       if (needsSourceCode && sourceCodeUrlController.text.trim().isEmpty) {
-        AppSnackbar.showSnackbarError('GitHub repository URL is required for this app type');
+        AppSnackbar.showSnackbarError(globalNavigatorKey.currentContext!.l10n.githubRepositoryUrlRequired);
         return false;
       }
       return true;
@@ -591,15 +666,12 @@ class AddAppProvider extends ChangeNotifier {
           'setup_instructions_file_path': instructionsController.text.trim(),
           'app_home_url': appHomeUrlController.text.trim(),
           'chat_tools_manifest_url': chatToolsManifestUrlController.text.trim(),
-          'auth_steps': [],
+          'auth_steps': authStepsToSend(
+            _originalApp?.externalIntegration?.authSteps ?? const [],
+            url: authUrlController.text,
+            appName: appNameController.text,
+          ),
         };
-        if (authUrlController.text.isNotEmpty) {
-          data['external_integration']['auth_steps'] = [];
-          data['external_integration']['auth_steps'].add({
-            'url': authUrlController.text,
-            'name': 'Setup ${appNameController.text}',
-          });
-        }
 
         // Add actions if they exist
         if (actions.isNotEmpty) {
@@ -651,8 +723,9 @@ class AddAppProvider extends ChangeNotifier {
   }
 
   Future<bool> refreshManifest() async {
+    final l10n = globalNavigatorKey.currentContext?.l10n;
     if (updateAppId == null) {
-      AppSnackbar.showSnackbarError('App ID not found');
+      AppSnackbar.showSnackbarError(l10n?.appIdNotFoundError ?? 'App ID not found');
       return false;
     }
 
@@ -662,10 +735,10 @@ class AddAppProvider extends ChangeNotifier {
       var app = await getAppDetailsServer(updateAppId!);
       if (app != null) {
         appProvider!.updateLocalApp(App.fromJson(app));
-        AppSnackbar.showSnackbarSuccess('Manifest refreshed successfully');
+        AppSnackbar.showSnackbarSuccess(l10n?.manifestRefreshedSuccess ?? 'Manifest refreshed successfully');
       }
     } else {
-      AppSnackbar.showSnackbarError('Failed to refresh manifest');
+      AppSnackbar.showSnackbarError(l10n?.manifestRefreshFailed ?? 'Failed to refresh manifest');
     }
     setIsRefreshingManifest(false);
     return success;
@@ -698,15 +771,12 @@ class AddAppProvider extends ChangeNotifier {
           'setup_instructions_file_path': instructionsController.text.trim(),
           'app_home_url': appHomeUrlController.text.trim(),
           'chat_tools_manifest_url': chatToolsManifestUrlController.text.trim(),
-          'auth_steps': [],
+          'auth_steps': authStepsToSend(
+            _originalApp?.externalIntegration?.authSteps ?? const [],
+            url: authUrlController.text,
+            appName: appNameController.text,
+          ),
         };
-        if (authUrlController.text.isNotEmpty) {
-          data['external_integration']['auth_steps'] = [];
-          data['external_integration']['auth_steps'].add({
-            'url': authUrlController.text,
-            'name': 'Setup ${appNameController.text}',
-          });
-        }
 
         // Add actions if they exist
         if (actions.isNotEmpty) {
@@ -752,7 +822,7 @@ class AddAppProvider extends ChangeNotifier {
             type: FileType.custom,
             allowedExtensions: ['jpg', 'jpeg', 'png', 'gif', 'bmp', 'webp'],
             allowMultiple: false,
-            dialogTitle: 'Select an image file',
+            dialogTitle: globalNavigatorKey.currentContext!.l10n.selectImageFileTitle,
             withData: false,
             withReadStream: false,
           );
@@ -819,7 +889,7 @@ class AddAppProvider extends ChangeNotifier {
             type: FileType.custom,
             allowedExtensions: ['jpg', 'jpeg', 'png', 'gif', 'bmp', 'webp'],
             allowMultiple: false,
-            dialogTitle: 'Select a thumbnail image',
+            dialogTitle: globalNavigatorKey.currentContext!.l10n.selectThumbnailImageTitle,
             withData: false,
             withReadStream: false,
           );
@@ -867,6 +937,8 @@ class AddAppProvider extends ChangeNotifier {
         thumbnailIds.add(result['thumbnail_id']!);
         checkValidity();
         Logger.debug('🖼️ Thumbnail uploaded successfully');
+      } else {
+        AppSnackbar.showSnackbarError(globalNavigatorKey.currentContext!.l10n.addAppErrorSelectingThumbnailRetry);
       }
       setIsUploadingThumbnail(false);
     } on PlatformException catch (e) {
@@ -907,7 +979,7 @@ class AddAppProvider extends ChangeNotifier {
           type: FileType.custom,
           allowedExtensions: ['jpg', 'jpeg', 'png', 'gif', 'bmp', 'webp'],
           allowMultiple: false,
-          dialogTitle: 'Select an image file',
+          dialogTitle: globalNavigatorKey.currentContext!.l10n.selectImageFileTitle,
           withData: false,
           withReadStream: false,
         );
@@ -1040,7 +1112,9 @@ class AddAppProvider extends ChangeNotifier {
   Future<void> generateDescription() async {
     setIsGenratingDescription(true);
     var res = await getGenratedDescription(appNameController.text, appDescriptionController.text);
-    appDescriptionController.text = res.decodeString;
+    if (res.isNotEmpty) {
+      appDescriptionController.text = res.decodeString;
+    }
     checkValidity();
     setIsGenratingDescription(false);
     notifyListeners();
@@ -1056,9 +1130,11 @@ class AddAppProvider extends ChangeNotifier {
     notifyListeners();
 
     try {
-      apiKeys = await listApiKeysServer(appId);
+      apiKeys = await _listApiKeysServer(appId);
+      apiKeysFailed = false;
     } catch (e) {
-      print('Error loading provider API keys: $e');
+      apiKeysFailed = true;
+      Logger.debug('Error loading provider API keys: $e');
     } finally {
       isLoadingApiKeys = false;
       notifyListeners();
@@ -1072,7 +1148,10 @@ class AddAppProvider extends ChangeNotifier {
   }
 
   Future<void> deleteApiKey(String appId, String keyId) async {
-    await deleteApiKeyServer(appId, keyId);
+    final deleted = await _deleteApiKeyServer(appId, keyId);
+    if (!deleted) {
+      throw Exception('API key revocation was rejected by the server');
+    }
     await loadApiKeys(appId);
   }
 }

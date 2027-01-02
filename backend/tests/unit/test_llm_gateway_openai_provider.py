@@ -196,6 +196,7 @@ async def test_openai_compatible_provider_maps_transport_error(monkeypatch):
         (401, FailureClass.INVALID_CONFIG),
         (403, FailureClass.INVALID_CONFIG),
         (408, FailureClass.TIMEOUT_BEFORE_OUTPUT),
+        (402, FailureClass.PROVIDER_402_OMI_PAID),
         (429, FailureClass.PROVIDER_429_OMI_PAID),
         (500, FailureClass.PROVIDER_5XX_OMI_PAID),
     ],
@@ -219,6 +220,39 @@ async def test_openai_compatible_provider_maps_status_without_leaking_body(monke
 
     assert exc_info.value.failure_class == failure_class
     assert raw_body not in str(exc_info.value)
+    assert exc_info.value.retry_after_seconds is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ('header', 'expected'),
+    [
+        ('12', 12.0),
+        ('0', 0.0),
+        ('Wed, 21 Oct 2015 07:28:00 GMT', None),
+        (None, None),
+    ],
+)
+async def test_openai_compatible_provider_keeps_seconds_form_retry_after(monkeypatch, header, expected):
+    monkeypatch.setenv('OPENAI_API_KEY', 'test-key')
+    headers = {} if header is None else {'Retry-After': header}
+    provider = OpenAICompatibleChatCompletionProvider(
+        http_client=httpx.AsyncClient(
+            transport=httpx.MockTransport(lambda request: httpx.Response(429, headers=headers, text='slow down'))
+        ),
+    )
+
+    with pytest.raises(ProviderFailure) as exc_info:
+        await provider.create_chat_completion(
+            {'model': 'gpt-4.1-mini', 'messages': [{'role': 'user', 'content': 'secret'}], 'stream': False},
+            provider_ref=ProviderRef(provider='openai', model='gpt-4.1-mini'),
+            credentials=build_omi_managed_credential_context(ServiceCaller(name='backend')),
+            timeout_ms=8000,
+        )
+
+    assert exc_info.value.failure_class == FailureClass.PROVIDER_429_OMI_PAID
+    assert exc_info.value.retry_after_seconds == expected
+    assert 'slow down' not in str(exc_info.value)
 
 
 @pytest.mark.asyncio
@@ -251,6 +285,15 @@ async def test_openai_compatible_provider_maps_status_without_leaking_body(monke
             },
             FailureClass.PROVIDER_INVALID_REQUEST,
             ProviderRejection.INVALID_OTHER,
+        ),
+        (
+            {
+                'code': 'invalid_value',
+                'param': 'messages[0].content[1].file.file_id',
+                'message': 'private provider detail',
+            },
+            FailureClass.PROVIDER_INVALID_REQUEST,
+            ProviderRejection.INVALID_ATTACHMENT,
         ),
     ],
 )
@@ -370,10 +413,11 @@ async def test_openai_compatible_provider_uses_byok_key_and_succeeds(monkeypatch
     [
         (401, FailureClass.BYOK_AUTH),
         (403, FailureClass.BYOK_AUTH),
+        (402, FailureClass.BYOK_QUOTA),
         (429, FailureClass.BYOK_RATE_LIMIT),
     ],
 )
-async def test_openai_compatible_provider_maps_byok_auth_and_rate_limit(monkeypatch, status_code, failure_class):
+async def test_openai_compatible_provider_maps_byok_credential_failures(monkeypatch, status_code, failure_class):
     monkeypatch.setenv('OPENAI_API_KEY', 'omi-paid-key')
     provider = OpenAICompatibleChatCompletionProvider(
         http_client=httpx.AsyncClient(
@@ -477,3 +521,40 @@ def test_no_provider_normalizer_hardcodes_created():
         if match.start() < fake_start
     ]
     assert offenders == [], f'hardcoded chat.completion `created` outside the test double at line(s): {offenders}'
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    'body',
+    [
+        b'{"error":{"code":"private-text"}}',
+        b'{"error":{"code":[]}}',
+        b'{"error":',
+        pytest.param(b'{"error":{"code":"\xff"}}', id='invalid-utf8'),
+    ],
+)
+async def test_flex_429_diagnostics_drop_unsafe_values(monkeypatch, body):
+    monkeypatch.setenv('OPENAI_API_KEY', 'test-key')
+
+    def handler(request):
+        return httpx.Response(
+            429,
+            content=body,
+            headers={'x-ratelimit-reset-tokens': 'private-text', 'x-ratelimit-limit-requests': '1' * 80},
+        )
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        provider = OpenAICompatibleChatCompletionProvider(http_client=client)
+        with pytest.raises(ProviderFailure) as caught:
+            await provider.create_chat_completion(
+                {'model': 'gpt-4.1-mini', 'messages': [], 'service_tier': 'flex'},
+                provider_ref=ProviderRef(provider='openai', model='gpt-4.1-mini'),
+                credentials=build_omi_managed_credential_context(ServiceCaller(name='backend')),
+                timeout_ms=8000,
+            )
+    assert caught.value.failure_class == FailureClass.PROVIDER_429_OMI_PAID
+    assert caught.value.flex_429_diagnostics == (
+        'code=unknown limit_requests=invalid remaining_requests=missing reset_requests=missing '
+        'limit_tokens=missing remaining_tokens=missing reset_tokens=invalid '
+        'retry_after=missing retry_after_ms=missing should_retry=missing'
+    )

@@ -32,11 +32,22 @@ D3). Do not extend it; migrate its consumers to the mechanisms here.
 from __future__ import annotations
 
 import sys
+import sysconfig
 from contextlib import contextmanager
+from importlib.machinery import ExtensionFileLoader
+from itertools import compress, repeat
+from operator import is_, is_not
 from pathlib import Path
 from types import ModuleType
-from typing import Iterable, Iterator
+from typing import Any, Iterable, Iterator, Mapping
 from unittest.mock import MagicMock
+
+# Stdlib modules that ``stub_modules`` keeps once loaded; see the eviction step.
+_ZONEINFO_FAMILY = ("_zoneinfo", "zoneinfo", "zoneinfo._common", "zoneinfo._tzpath")
+_STDLIB_DIRS = tuple({Path(sysconfig.get_path(key)).resolve() for key in ("stdlib", "platstdlib")})
+_STUB_TYPE_NAMES = frozenset({"AutoMockModule", "MagicMock", "Mock", "AsyncMock", "NonCallableMagicMock"})
+# Production synthetic modules with no backing file (incl. cryptography's _openssl/_openssl.lib).
+_PRODUCTION_SYNTHETIC_MODULES = frozenset({"utils._async_tasks_metric_cache", "_openssl", "_openssl.lib"})
 
 
 class AutoMockModule(ModuleType):
@@ -56,6 +67,174 @@ class AutoMockModule(ModuleType):
         return mock
 
 
+def _has_existing_file_origin(module: ModuleType | None) -> bool:
+    spec = getattr(module, "__spec__", None)
+    origin = getattr(spec, "origin", None) if spec else None
+    return isinstance(origin, str) and Path(origin).is_file()
+
+
+def _is_real_stdlib_module(module: ModuleType | None) -> bool:
+    """True for a module the interpreter loaded from its own stdlib; fakes carry no such spec."""
+    spec = getattr(module, "__spec__", None)
+    origin = getattr(spec, "origin", None) if spec else None
+    if origin == "built-in":
+        return True
+    if not (isinstance(origin, str) and Path(origin).is_file()):
+        return False
+    resolved = Path(origin).resolve()
+    return any(resolved.is_relative_to(stdlib_dir) for stdlib_dir in _STDLIB_DIRS)
+
+
+def _is_existing_extension_module(module: ModuleType | None) -> bool:
+    spec = getattr(module, "__spec__", None)
+    loader = getattr(spec, "loader", None) if spec else None
+    return isinstance(loader, ExtensionFileLoader) and _has_existing_file_origin(module)
+
+
+def _is_real_package(module: ModuleType) -> bool:
+    pkg_path = getattr(module, "__path__", None)
+    if pkg_path is None:
+        return False
+    try:
+        entries = list(pkg_path)
+    except (TypeError, KeyError, AttributeError):
+        return False
+    return bool(entries) and any(isinstance(entry, str) and Path(entry).is_dir() for entry in entries)
+
+
+def _is_fake_module_entry(name: str, module: object) -> bool:
+    """True when a newly-added ``sys.modules`` entry looks like a test stub rather than a real import."""
+    if type(module).__name__ in _STUB_TYPE_NAMES:
+        return True
+    if name in _PRODUCTION_SYNTHETIC_MODULES:
+        return False
+    if not isinstance(module, ModuleType):
+        return True
+    if _has_existing_file_origin(module) or _is_real_stdlib_module(module) or _is_real_package(module):
+        return False
+    # Modules loaded through an import spec/loader (e.g. built-ins, frozen modules,
+    # meta_path synthetic importers such as six.moves) are real imports, not test stubs.
+    if getattr(module, "__spec__", None) is not None or getattr(module, "__loader__", None) is not None:
+        return False
+    return True
+
+
+_MISSING = object()
+
+
+def same_module_entries(left: Mapping[str, Any], right: Mapping[str, Any]) -> bool:
+    """True when two ``sys.modules`` copies hold the same names, in order, bound to the same objects."""
+    return len(left) == len(right) and list(left) == list(right) and all(map(is_, left.values(), right.values()))
+
+
+class _ParentAttrs:
+    """Where each ``pkg.child`` module of one ``sys.modules`` snapshot is bound on its package.
+
+    The bindings are read again for every test, so a rebinding is never missed; only the
+    list of places to look is reused while ``sys.modules`` is unchanged. A plain module's
+    attribute lives in its ``__dict__``, so ``map`` reads those without a Python-level loop.
+    """
+
+    def __init__(self, modules: dict[str, Any]) -> None:
+        self.modules = modules
+        self.plain: list[tuple[ModuleType, str]] = []
+        self.other: list[tuple[ModuleType, str]] = []
+        for name in modules:
+            parent_name, dot, child_name = name.rpartition(".")
+            parent = modules.get(parent_name) if dot else None
+            if isinstance(parent, ModuleType):
+                (self.plain if type(parent) is ModuleType else self.other).append((parent, child_name))
+        self._dicts = [vars(parent) for parent, _ in self.plain]
+        self._names = [child_name for _, child_name in self.plain]
+
+    def read_plain(self) -> list[Any]:
+        return list(map(dict.get, self._dicts, self._names, repeat(_MISSING)))
+
+    def read_other(self, plain: list[Any]) -> list[tuple[ModuleType, str, Any]]:
+        """Bindings only ``getattr`` can see: module subclasses and module ``__getattr__``."""
+        places = [*self.other, *compress(self.plain, map(is_, plain, repeat(_MISSING)))]
+        found = ((parent, child_name, getattr(parent, child_name, _MISSING)) for parent, child_name in places)
+        return [entry for entry in found if entry[2] is not _MISSING]
+
+
+_parent_attrs = _ParentAttrs({})
+
+
+@contextmanager
+def restore_sys_modules_snapshot() -> Iterator[None]:
+    """Snapshot ``sys.modules`` before a test and undo unrestored mutations on teardown.
+
+    Unlike :func:`stub_modules`, cleanly-imported real modules added during the test
+    stay cached (avoiding duplicate Prometheus registrations and protobuf/C-extension
+    re-execution). Any pre-existing entry that was replaced or deleted is restored,
+    any newly-added fake/stub module is evicted, and parent-package attributes are
+    restored to the exact object bound at entry (preserving packages such as
+    ``email_validator`` where ``pkg.child`` intentionally shadows a submodule with a
+    callable).
+    """
+    global _parent_attrs
+    saved_modules: dict[str, Any] = dict(sys.modules)
+    saved_meta_path = list(sys.meta_path)
+    if not same_module_entries(_parent_attrs.modules, saved_modules):
+        _parent_attrs = _ParentAttrs(saved_modules)
+    parent_attrs = _parent_attrs
+    saved_plain = parent_attrs.read_plain()
+    saved_other = parent_attrs.read_other(saved_plain)
+    try:
+        yield
+    finally:
+        if sys.meta_path != saved_meta_path:
+            sys.meta_path[:] = saved_meta_path
+
+        current_modules = dict(sys.modules)
+        if not same_module_entries(current_modules, saved_modules):
+            for extra in current_modules.keys() - saved_modules.keys():
+                current = sys.modules.get(extra)
+                if _is_fake_module_entry(extra, current):
+                    if "." in extra:
+                        parent_name, child_name = extra.rsplit(".", 1)
+                        parent = sys.modules.get(parent_name)
+                        if isinstance(parent, ModuleType) and getattr(parent, child_name, None) is current:
+                            try:
+                                delattr(parent, child_name)
+                            except AttributeError:
+                                pass
+                    sys.modules.pop(extra, None)
+
+            for name, original in saved_modules.items():
+                if sys.modules.get(name) is not original:
+                    sys.modules[name] = original
+
+        # Restore parent-package attributes to their exact pre-test bindings after
+        # every module object is back in sys.modules (handles child-before-parent
+        # swaps, tests whose own teardown restored sys.modules but left a fake on
+        # the parent, and packages where parent.child intentionally shadows the
+        # submodule with a callable).
+        changed = map(is_not, parent_attrs.read_plain(), saved_plain)
+        saved_changed = [
+            (parent, child_name, original)
+            for (parent, child_name), original in compress(zip(parent_attrs.plain, saved_plain), changed)
+            if original is not _MISSING
+        ]
+        for parent, child_name, original in saved_changed + saved_other:
+            if getattr(parent, child_name, _MISSING) is not original:
+                setattr(parent, child_name, original)
+
+
+def install_auto_mock_modules(names: Iterable[str]) -> None:
+    """Stub each top-level dependency with an ``AutoMockModule`` before an import.
+
+    Module-import-time companion to :func:`stub_modules` for the residual case where
+    the module under test imports optional dependencies eagerly and the stub must be
+    present before that import runs. Prefer ``stub_modules`` (fixture scope) when the
+    import does not need the fakes up front; the static checker bans direct
+    module-scope ``sys.modules`` writes in test files, so route through here instead.
+    """
+    for name in names:
+        if name not in sys.modules or not isinstance(sys.modules[name], AutoMockModule):
+            sys.modules[name] = AutoMockModule(name)
+
+
 def _set_parent_attr(name: str, module: ModuleType | None) -> None:
     if "." not in name:
         return
@@ -69,6 +248,53 @@ def _set_parent_attr(name: str, module: ModuleType | None) -> None:
             setattr(parent, child_name, module)
 
 
+def _snapshot_prometheus_collectors() -> tuple[Any, set[int]] | None:
+    """Return ``(registry, set_of_collector_ids)`` when ``prometheus_client`` is loaded."""
+    prom = sys.modules.get("prometheus_client")
+    registry = getattr(prom, "REGISTRY", None) if prom is not None else None
+    if registry is None:
+        return None
+    collector_map = getattr(registry, "_collector_to_names", None)
+    if isinstance(collector_map, dict):
+        return (registry, {id(c) for c in collector_map})
+    name_map = getattr(registry, "_names_to_collectors", None)
+    if isinstance(name_map, dict):
+        return (registry, {id(c) for c in name_map.values()})
+    return None
+
+
+def _unregister_added_prometheus_collectors(
+    before: tuple[Any, set[int]] | None,
+    registry_after: Any,
+) -> None:
+    """Unregister Prometheus collectors added during a ``stub_modules`` block.
+
+    ``stub_modules`` evicts every newly-imported module on teardown. Without
+    unregistering collectors added during the block (including anonymous parent
+    metrics whose ``.labels(...)`` child is what the module stores), the next
+    test in the same chunk fails with ``ValueError: Duplicated timeseries in
+    CollectorRegistry`` when it re-imports the module.
+    """
+    registry = before[0] if before is not None else registry_after
+    if registry is None:
+        return
+    prior_ids = before[1] if before is not None else set()
+    collector_map = getattr(registry, "_collector_to_names", None)
+    if isinstance(collector_map, dict):
+        to_remove = [collector for collector in list(collector_map) if id(collector) not in prior_ids]
+        for collector in to_remove:
+            try:
+                registry.unregister(collector)
+            except KeyError:
+                pass
+        return
+    name_map = getattr(registry, "_names_to_collectors", None)
+    if isinstance(name_map, dict):
+        for metric_name, collector in list(name_map.items()):
+            if id(collector) not in prior_ids:
+                name_map.pop(metric_name, None)
+
+
 @contextmanager
 def stub_modules(mapping: dict[str, ModuleType | None]) -> Iterator[None]:
     """Temporarily install fake modules into ``sys.modules`` and restore on exit.
@@ -78,11 +304,12 @@ def stub_modules(mapping: dict[str, ModuleType | None]) -> Iterator[None]:
     including deleting entries that were absent before and repairing parent attrs.
 
     It ALSO snapshots the FULL ``sys.modules`` mapping (key -> object) at entry and
-    restores it on teardown: newly-added keys are evicted AND existing keys whose
-    object was swapped (e.g. by ``load_module_fresh`` re-exec'ing a module against
-    the fakes) are restored to the original object. This is what makes a fixture
-    hermetic: subsequent test files always see the *real* module, never a stub-fed
-    fresh copy left behind.
+    restores it on teardown: newly-added keys are evicted except for exact names in
+    the explicit import-safety allowlist, and existing keys whose object was swapped
+    (e.g. by ``load_module_fresh`` re-exec'ing a module against the fakes) are
+    restored to the original object. Explicit fakes are restored and backend-owned
+    modules are always evicted, so a stub-fed backend copy never leaks to later
+    test files.
 
     Use ONLY inside a function/fixture scope (never at module scope in a test file —
     the static checker bans that). For most test seams prefer ``monkeypatch.setattr``
@@ -100,6 +327,7 @@ def stub_modules(mapping: dict[str, ModuleType | None]) -> Iterator[None]:
     # place (load_module_fresh) — not just absent keys.
     saved_modules: dict[str, ModuleType] = dict(sys.modules)
     saved_keys: set[str] = set(saved_modules)
+    saved_prometheus = _snapshot_prometheus_collectors()
     # Parent-attr values for every submodule present at entry, so that attrs added
     # during the block (for keys absent at entry) can be distinguished and cleared.
     saved_submodule_attrs: dict[str, ModuleType | None] = {
@@ -132,22 +360,77 @@ def stub_modules(mapping: dict[str, ModuleType | None]) -> Iterator[None]:
         # 2. Evict any module keys that appeared during the block (e.g. a module
         #    exec'd via load_module_fresh against the fakes) and clear the parent
         #    attribute each one set, so a stub-fed version never leaks to later files.
-        #    Skip C extension / spec-less modules outside the backend namespace
-        #    (e.g. ``_openssl``) that cannot be safely re-imported once evicted —
-        #    evicting them corrupts the crypto stack for all subsequent test files.
-        #    Backend-owned modules (database.*, utils.*, etc.) are always evicted
-        #    because they may be stubs that must not leak.
-        _backend_prefixes = ("database.", "utils.", "models.", "routers.", "jobs.", "dependencies")
-        for extra in list(sys.modules.keys() - saved_keys):
-            extra_mod = sys.modules.get(extra)
-            if extra_mod is not None:
-                spec = getattr(extra_mod, "__spec__", None)
-                origin = getattr(spec, "origin", None) if spec else None
-                is_backend = any(extra == p.rstrip(".") or extra.startswith(p) for p in _backend_prefixes)
-                if not is_backend and (spec is None or (origin and origin.endswith((".so", ".pyd")))):
+        # Preserve only these exact families. Jiter's source package must remain
+        # paired with its extension because its initializer binds the child module;
+        # the listed Google modules register descriptors in protobuf's global pool.
+        # Add future native families explicitly rather than discovering .so files.
+        _extension_family_companions = {
+            "google": (
+                "google._upb._message",
+                "proto",
+                "google.ai.generativelanguage_v1beta.types.cache_service",
+                "google.ai.generativelanguage_v1beta.types.cached_content",
+                "google.ai.generativelanguage_v1beta.types.citation",
+                "google.ai.generativelanguage_v1beta.types.content",
+                "google.ai.generativelanguage_v1beta.types.discuss_service",
+                "google.ai.generativelanguage_v1beta.types.file",
+                "google.ai.generativelanguage_v1beta.types.file_service",
+                "google.ai.generativelanguage_v1beta.types.generative_service",
+                "google.ai.generativelanguage_v1beta.types.model",
+                "google.ai.generativelanguage_v1beta.types.model_service",
+                "google.ai.generativelanguage_v1beta.types.permission",
+                "google.ai.generativelanguage_v1beta.types.permission_service",
+                "google.ai.generativelanguage_v1beta.types.prediction_service",
+                "google.ai.generativelanguage_v1beta.types.retriever",
+                "google.ai.generativelanguage_v1beta.types.retriever_service",
+                "google.ai.generativelanguage_v1beta.types.safety",
+                "google.ai.generativelanguage_v1beta.types.text_service",
+                "google.ai.generativelanguage_v1beta.types.tuned_model",
+            ),
+            "jiter": ("jiter", "jiter.jiter"),
+        }
+        extra_names = list(sys.modules.keys() - saved_keys)
+        preserve_for_import_safety: set[str] = set()
+        extra_name_set = set(extra_names)
+        google_extension_loaded = _is_existing_extension_module(sys.modules.get("google._upb._message"))
+        jiter_extension_loaded = _is_existing_extension_module(sys.modules.get("jiter.jiter"))
+        if google_extension_loaded:
+            for companion_name in _extension_family_companions["google"]:
+                if companion_name in extra_name_set and _has_existing_file_origin(sys.modules.get(companion_name)):
+                    preserve_for_import_safety.add(companion_name)
+        if jiter_extension_loaded:
+            for companion_name in _extension_family_companions["jiter"]:
+                if companion_name not in extra_name_set:
                     continue
+                companion = sys.modules.get(companion_name)
+                if companion_name == "jiter.jiter":
+                    if _is_existing_extension_module(companion):
+                        preserve_for_import_safety.add(companion_name)
+                elif _has_existing_file_origin(companion):
+                    preserve_for_import_safety.add(companion_name)
+        # CPython 3.11's _zoneinfo frees its module globals when its module object is
+        # collected, but the static ZoneInfo type lives on in every module that imported
+        # it. An evicted copy collected after a later re-import nulls the globals under
+        # the live type, and ZoneInfo(...) raises "null argument to internal routine".
+        preserve_for_import_safety.update(
+            name
+            for name in _ZONEINFO_FAMILY
+            if name in extra_name_set and _is_real_stdlib_module(sys.modules.get(name))
+        )
+        preserve_for_import_safety.update(
+            name
+            for name in _PRODUCTION_SYNTHETIC_MODULES
+            if name in extra_name_set and type(sys.modules.get(name)).__name__ not in _STUB_TYPE_NAMES
+        )
+        prom_after = sys.modules.get("prometheus_client")
+        registry_after = getattr(prom_after, "REGISTRY", None) if prom_after is not None else None
+        for extra in extra_names:
+            if extra in preserve_for_import_safety:
+                continue
             _clear_parent_attr_if_added(extra, saved_submodule_attrs)
             sys.modules.pop(extra, None)
+        if extra_names:
+            _unregister_added_prometheus_collectors(saved_prometheus, registry_after)
         # 3. Restore existing keys whose object was swapped in place (load_module_fresh
         #    overwrites sys.modules[name] for a key that already existed at entry).
         for name, original in saved_modules.items():
@@ -204,6 +487,62 @@ def _clear_parent_attr_if_added(name: str, saved_submodule_attrs: dict[str, Modu
         pass
 
 
+def _is_hand_built_stub(module: object) -> bool:
+    """A plain ModuleType stub: unknown names raise, and no __path__ means no submodules."""
+    return type(module) is ModuleType
+
+
+def _top_level_import_froms(body: list) -> Iterator:
+    import ast
+
+    for node in body:
+        if isinstance(node, ast.ImportFrom):
+            yield node
+        elif isinstance(node, (ast.If, ast.Try)):
+            yield from _top_level_import_froms(node.body)
+            yield from _top_level_import_froms(node.orelse)
+            for handler in getattr(node, 'handlers', []):
+                yield from _top_level_import_froms(handler.body)
+            yield from _top_level_import_froms(getattr(node, 'finalbody', []))
+
+
+def stub_import_gaps(name: str, path: str, mapping: Mapping[str, object]) -> list[str]:
+    """Top-level ``from X import n`` lines in ``path`` that a hand-built stub in ``mapping`` cannot serve.
+
+    Guard for FC-hand-built-module-stub-misses-new-import. Covers a name missing from a plain
+    ModuleType stub, and a submodule of a stub that has no ``__path__``. Auto-attribute stubs
+    (AutoMockModule, MagicMock) serve any name and are skipped. Call it with the same mapping
+    the suite passes to stub_modules() and load_module_fresh(), before loading.
+    """
+    import ast
+
+    tree = ast.parse(Path(path).read_text(), filename=path)
+    package = name.rpartition('.')[0]
+    gaps: list[str] = []
+    for node in _top_level_import_froms(tree.body):
+        if node.level:
+            base = package.split('.') if package else []
+            base = base[: len(base) - (node.level - 1)] if node.level > 1 else base
+            target = '.'.join([*base, node.module] if node.module else base)
+        else:
+            target = node.module or ''
+        stub = mapping.get(target)
+        if stub is not None:
+            if _is_hand_built_stub(stub):
+                for alias in node.names:
+                    if alias.name != '*' and not hasattr(stub, alias.name) and f'{target}.{alias.name}' not in mapping:
+                        gaps.append(f'{target}.{alias.name}')
+            continue
+        parts = target.split('.')
+        for end in range(len(parts) - 1, 0, -1):
+            parent = mapping.get('.'.join(parts[:end]))
+            if parent is not None:
+                if _is_hand_built_stub(parent) and not hasattr(parent, '__path__'):
+                    gaps.append(f'{target} (stub parent {".".join(parts[:end])} is not a package)')
+                break
+    return gaps
+
+
 def load_module_fresh(name: str, path: str) -> ModuleType:
     """Execute a module from ``path`` into ``sys.modules[name]`` fresh.
 
@@ -219,6 +558,13 @@ def load_module_fresh(name: str, path: str) -> ModuleType:
     """
     import importlib.util
 
+    if name == "utils.llm.goals" and "models.goal" not in sys.modules:
+        models_pkg = sys.modules.get("models")
+        if isinstance(models_pkg, ModuleType) and getattr(models_pkg, "__path__", None) == []:
+            goal_path = Path(path).resolve().parents[2] / "models" / "goal.py"
+            if goal_path.is_file():
+                models_pkg.__path__ = [str(goal_path.parent)]  # type: ignore[attr-defined]
+
     sys.modules.pop(name, None)
     # Do NOT pass submodule_search_locations: passing it (even []) marks the module
     # as a package, which corrupts ``__package__`` and breaks relative imports
@@ -229,6 +575,26 @@ def load_module_fresh(name: str, path: str) -> ModuleType:
     sys.modules[name] = module
     spec.loader.exec_module(module)
     return module
+
+
+# Stdlib-only relevance policy that sync intake and the pipeline import at module
+# scope. Harnesses that replace ``utils.conversations`` with a stub register the
+# real files so the policy under test is production's, never a copy.
+PURE_RELEVANCE_MODULES = (
+    'utils.conversations.processing_trigger',
+    'utils.conversations.relevance_circuit',
+    'utils.conversations.relevance_rules',
+    'utils.conversations.relevance',
+    'utils.conversations.fragment_visibility',
+)
+
+
+def register_pure_relevance_modules(saved_modules: dict[str, ModuleType | None]) -> None:
+    """Exec the real relevance modules into ``sys.modules``, saving priors for restore."""
+    backend = Path(__file__).resolve().parents[1]
+    for name in PURE_RELEVANCE_MODULES:
+        saved_modules.setdefault(name, sys.modules.get(name))
+        load_module_fresh(name, str(backend.joinpath(*name.split('.')).with_suffix('.py')))
 
 
 def fake_firestore_transactional(func):
@@ -380,10 +746,55 @@ def package_submodule_stubs(
     return stubs
 
 
+def install_package_submodule_stubs(
+    package: str,
+    saved_modules: dict[str, Any],
+    *,
+    overrides: Mapping[str, ModuleType] | None = None,
+    directory: Path | None = None,
+) -> None:
+    """Bind every on-disk submodule under a package stub whose ``__path__`` is empty.
+
+    An empty ``__path__`` stops the import system from reading the real tree, so a
+    hand-listed child set drifts: the next module added to ``package`` raises
+    ``ModuleNotFoundError`` at collection. Membership comes from
+    ``package_submodule_stubs``. ``overrides`` replace the auto-mock (harness spies).
+    A child already loaded from a real file stays in ``sys.modules`` and is attached
+    to the parent, so telemetry retained before the package stub survives.
+
+    The parent must already sit in ``sys.modules``. Each name this function writes
+    is recorded with ``setdefault``, so a caller that snapshotted the name earlier
+    keeps that original for restore.
+    """
+
+    parent = sys.modules.get(package)
+    if not isinstance(parent, ModuleType):
+        raise LookupError(f"install_package_submodule_stubs: {package!r} is not an installed module")
+
+    chosen = dict(overrides or {})
+    for name in chosen:
+        if not name.startswith(package + "."):
+            raise LookupError(f"install_package_submodule_stubs: {name!r} is not a child of {package!r}")
+
+    modules = package_submodule_stubs(package, include_package=False, directory=directory)
+    modules.update(chosen)
+    for name, module in modules.items():
+        if name not in chosen:
+            existing = sys.modules.get(name)
+            if _has_existing_file_origin(existing):
+                _set_parent_attr(name, existing)
+                continue
+        saved_modules.setdefault(name, sys.modules.get(name))
+        sys.modules[name] = module
+        _set_parent_attr(name, module)
+
+
 __all__ = [
     "AutoMockModule",
     "stub_modules",
+    "restore_sys_modules_snapshot",
     "load_module_fresh",
     "fake_firestore_transactional",
     "package_submodule_stubs",
+    "install_package_submodule_stubs",
 ]

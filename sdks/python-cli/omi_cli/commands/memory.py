@@ -6,8 +6,10 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Optional
 
 import typer
+from rich.markup import escape
 
-from omi_cli.errors import NotFoundError, UsageError
+from omi_cli.client import path_segment
+from omi_cli.errors import UsageError
 from omi_cli.models import MemoryCategory, MemoryVisibility
 from omi_cli.output import shorten
 
@@ -70,18 +72,20 @@ def list_memories(
 ) -> None:
     ctx = _ctx(typer_ctx)
     with ctx.make_client() as client:
-        items = client.get(
+        items, unfinished = client.list_rows(
             "/v1/dev/user/memories",
-            params={"limit": limit, "offset": offset, "categories": categories},
+            {"limit": limit, "offset": offset, "categories": categories},
         )
     if ctx.renderer.json_mode:
         ctx.renderer.emit(items)
+        if unfinished:
+            raise unfinished
         return
     rows = []
     for m in items or []:
         rows.append(
             {
-                "id": shorten(m.get("id"), 14),
+                "id": m.get("id"),
                 "category": m.get("category"),
                 "visibility": m.get("visibility"),
                 "content": shorten(m.get("content"), 60),
@@ -90,6 +94,8 @@ def list_memories(
             }
         )
     ctx.renderer.emit(rows, columns=_LIST_COLUMNS, title=f"memories (limit={limit})")
+    if unfinished:
+        raise unfinished
 
 
 @app.command("get", help="Fetch a single memory by ID.")
@@ -99,25 +105,11 @@ def get_memory(
 ) -> None:
     ctx = _ctx(typer_ctx)
     with ctx.make_client() as client:
-        # The dev API exposes list+search but no single-resource read for memories;
-        # implement get-by-id by listing with a filter and matching client-side.
-        # We page in chunks until we find it or exhaust the user's memories.
-        page_size = 100
-        offset = 0
-        while True:
-            page = client.get("/v1/dev/user/memories", params={"limit": page_size, "offset": offset})
-            if not page:
-                # Exit code 5 — preserves the documented "not found" agent contract
-                # whether the resource is missing server-side (HTTP 404) or absent
-                # from the client-side scan we do here.
-                raise NotFoundError(message=f"Memory not found: {memory_id}")
-            for item in page:
-                if item.get("id") == memory_id:
-                    ctx.renderer.emit(item, title="memory")
-                    return
-            if len(page) < page_size:
-                raise NotFoundError(message=f"Memory not found: {memory_id}")
-            offset += page_size
+        # The developer API rejects offset + limit above 5,000.
+        item = client.find_by_id(
+            "/v1/dev/user/memories", memory_id, "Memory", page_size=100, max_pages=50
+        )
+    ctx.renderer.emit(item, title="memory")
 
 
 @app.command("create", help="Create a new memory.")
@@ -143,7 +135,7 @@ def create_memory(
         body["category"] = category.value
     with ctx.make_client() as client:
         result = client.post("/v1/dev/user/memories", json_body=body)
-    ctx.renderer.success(f"Memory created: [bold]{result.get('id')}[/bold]")
+    ctx.renderer.success(f"Memory created: [bold]{escape(str(result.get('id')))}[/bold]")
     ctx.renderer.emit(result, title="memory")
 
 
@@ -171,8 +163,8 @@ def update_memory(
             message="No fields to update", detail="Provide at least one of --content/--category/--visibility/--tag."
         )
     with ctx.make_client() as client:
-        result = client.patch(f"/v1/dev/user/memories/{memory_id}", json_body=body)
-    ctx.renderer.success(f"Memory updated: [bold]{memory_id}[/bold]")
+        result = client.patch(f"/v1/dev/user/memories/{path_segment(memory_id)}", json_body=body)
+    ctx.renderer.success(f"Memory updated: [bold]{escape(memory_id)}[/bold]")
     ctx.renderer.emit(result, title="memory")
 
 
@@ -184,9 +176,9 @@ def delete_memory(
 ) -> None:
     ctx = _ctx(typer_ctx)
     if not confirm:
-        typer.confirm(f"Delete memory {memory_id}?", abort=True)
+        typer.confirm(f"Delete memory {memory_id}?", abort=True, err=ctx.renderer.json_mode)
     with ctx.make_client() as client:
-        result = client.delete(f"/v1/dev/user/memories/{memory_id}")
+        result = client.delete(f"/v1/dev/user/memories/{path_segment(memory_id)}")
     if ctx.renderer.json_mode:
         ctx.renderer.emit(result)
-    ctx.renderer.success(f"Deleted memory [bold]{memory_id}[/bold].")
+    ctx.renderer.success(f"Deleted memory [bold]{escape(memory_id)}[/bold].")

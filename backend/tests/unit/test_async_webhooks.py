@@ -8,12 +8,15 @@ import ast
 import asyncio
 import os
 import re
+import socket
+import sys
 from unittest.mock import MagicMock, AsyncMock, patch
 
 import pytest
 
 import utils.webhooks as webhooks_module
 from models.users import WebhookType
+from testing.bounded_http import mock_post
 from utils.webhooks import realtime_transcript_webhook, send_audio_bytes_developer_webhook, day_summary_webhook
 
 
@@ -24,12 +27,18 @@ def _stub_webhook_db_helpers(monkeypatch):
     Replaces the former module-scope ``sys.modules`` stubs of ``database.redis_db``
     etc. Individual tests override specific names via ``with patch(...)`` as needed.
     """
+    monkeypatch.setattr(socket, "getaddrinfo", lambda *_: [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("8.8.8.8", 0))])
+    monkeypatch.setattr(webhooks_module, "as_sent", lambda uid, conversation: conversation)
+    monkeypatch.setattr(webhooks_module, "enqueue_dev_webhook_dlq", MagicMock())
     monkeypatch.setattr(webhooks_module, "user_webhook_status_db", MagicMock(return_value=True))
     monkeypatch.setattr(webhooks_module, "get_user_webhook_db", MagicMock(return_value="https://example.com/webhook"))
     monkeypatch.setattr(webhooks_module, "disable_user_webhook_db", MagicMock())
-    monkeypatch.setattr(webhooks_module, "enable_user_webhook_db", MagicMock())
+    monkeypatch.setattr(
+        webhooks_module, "initialize_user_webhook_status_db", MagicMock(side_effect=lambda uid, kind, enabled: enabled)
+    )
     monkeypatch.setattr(webhooks_module, "record_dev_webhook_success", MagicMock())
     monkeypatch.setattr(webhooks_module, "record_dev_webhook_failure", MagicMock(return_value=False))
+    monkeypatch.setattr(webhooks_module, "send_bounded", mock_post)
 
 
 class TestRealtimeTranscriptWebhook:
@@ -45,7 +54,7 @@ class TestRealtimeTranscriptWebhook:
         mock_client = AsyncMock()
         mock_client.post = AsyncMock(return_value=mock_response)
 
-        with patch("utils.webhooks.get_webhook_client", return_value=mock_client):
+        with patch("utils.webhooks.get_pinned_delivery_client", return_value=mock_client):
             await realtime_transcript_webhook("uid-1", [{"text": "hello"}])
 
         mock_client.post.assert_called_once()
@@ -62,7 +71,7 @@ class TestRealtimeTranscriptWebhook:
         mock_client = AsyncMock()
         mock_client.post = AsyncMock(return_value=mock_response)
 
-        with patch("utils.webhooks.get_webhook_client", return_value=mock_client), patch(
+        with patch("utils.webhooks.get_pinned_delivery_client", return_value=mock_client), patch(
             "utils.webhooks.send_webhook_notification"
         ) as mock_notify:
             await realtime_transcript_webhook("uid-1", [{"text": "hello"}])
@@ -78,7 +87,7 @@ class TestRealtimeTranscriptWebhook:
         mock_client = AsyncMock()
         mock_client.post = AsyncMock(return_value=mock_response)
 
-        with patch("utils.webhooks.get_webhook_client", return_value=mock_client), patch(
+        with patch("utils.webhooks.get_pinned_delivery_client", return_value=mock_client), patch(
             "utils.webhooks.send_webhook_notification"
         ) as mock_notify:
             await realtime_transcript_webhook("uid-1", [{"text": "hello"}])
@@ -90,7 +99,7 @@ class TestRealtimeTranscriptWebhook:
         mock_client = AsyncMock()
 
         with patch("utils.webhooks.user_webhook_status_db", return_value=False), patch(
-            "utils.webhooks.get_webhook_client", return_value=mock_client
+            "utils.webhooks.get_pinned_delivery_client", return_value=mock_client
         ):
             await realtime_transcript_webhook("uid-1", [{"text": "hello"}])
             mock_client.post.assert_not_called()
@@ -103,7 +112,7 @@ class TestRealtimeTranscriptWebhook:
         mock_client = AsyncMock()
         mock_client.post = AsyncMock(side_effect=httpx.TimeoutException("connect timeout"))
 
-        with patch("utils.webhooks.get_webhook_client", return_value=mock_client), patch(
+        with patch("utils.webhooks.get_pinned_delivery_client", return_value=mock_client), patch(
             "utils.webhooks._get_dev_webhook_retry_delays", return_value=()
         ):
             # Should not raise
@@ -122,7 +131,7 @@ class TestSendAudioBytesDeveloperWebhook:
         mock_client = AsyncMock()
         mock_client.post = AsyncMock(return_value=mock_response)
 
-        with patch("utils.webhooks.get_webhook_client", return_value=mock_client):
+        with patch("utils.webhooks.get_pinned_delivery_client", return_value=mock_client):
             await send_audio_bytes_developer_webhook("uid-1", 8000, bytearray(b'\x00' * 100))
 
         mock_client.post.assert_called_once()
@@ -138,7 +147,7 @@ class TestSendAudioBytesDeveloperWebhook:
         mock_client = AsyncMock()
         mock_client.post = AsyncMock(return_value=mock_response)
 
-        with patch("utils.webhooks.get_webhook_client", return_value=mock_client):
+        with patch("utils.webhooks.get_pinned_delivery_client", return_value=mock_client):
             await send_audio_bytes_developer_webhook("uid-1", 8000, bytearray(b'\xab\xcd'))
 
         call_args = mock_client.post.call_args
@@ -156,12 +165,13 @@ class TestSendAudioBytesDeveloperWebhook:
         mock_client.post = AsyncMock(return_value=mock_response)
 
         with patch("utils.webhooks.get_user_webhook_db", return_value="https://example.com/audio,10"), patch(
-            "utils.webhooks.get_webhook_client", return_value=mock_client
+            "utils.webhooks.get_pinned_delivery_client", return_value=mock_client
         ):
             await send_audio_bytes_developer_webhook("uid-1", 8000, bytearray(b'\x00'))
 
         call_url = mock_client.post.call_args[0][0]
-        assert "https://example.com/audio" in call_url
+        assert call_url.startswith("https://8.8.8.8/audio")
+        assert mock_client.post.call_args.kwargs["headers"]["Host"] == "example.com"
         assert ",10" not in call_url
 
     @pytest.mark.asyncio
@@ -170,7 +180,7 @@ class TestSendAudioBytesDeveloperWebhook:
         mock_client = AsyncMock()
 
         with patch("utils.webhooks.user_webhook_status_db", return_value=False), patch(
-            "utils.webhooks.get_webhook_client", return_value=mock_client
+            "utils.webhooks.get_pinned_delivery_client", return_value=mock_client
         ):
             await send_audio_bytes_developer_webhook("uid-1", 8000, bytearray(b'\x00'))
             mock_client.post.assert_not_called()
@@ -180,7 +190,7 @@ class TestSendAudioBytesDeveloperWebhook:
         mock_client = AsyncMock()
 
         with patch("utils.webhooks.get_user_webhook_db", return_value="ftp://evil.example/audio,5"), patch(
-            "utils.webhooks.get_webhook_client", return_value=mock_client
+            "utils.webhooks.get_pinned_delivery_client", return_value=mock_client
         ):
             await send_audio_bytes_developer_webhook("uid-1", 8000, bytearray(b'\x00' * 100))
             mock_client.post.assert_not_called()
@@ -189,7 +199,7 @@ class TestSendAudioBytesDeveloperWebhook:
     async def test_invalid_sample_rate_skips(self):
         mock_client = AsyncMock()
 
-        with patch("utils.webhooks.get_webhook_client", return_value=mock_client):
+        with patch("utils.webhooks.get_pinned_delivery_client", return_value=mock_client):
             await send_audio_bytes_developer_webhook("uid-1", 12, bytearray(b'\x00' * 100))
             mock_client.post.assert_not_called()
 
@@ -205,7 +215,7 @@ class TestSendAudioBytesDeveloperWebhook:
         chunk_size = sample_rate * 2  # 1s of PCM16 mono
         payload = bytearray(b'\x11' * (chunk_size + 100))
 
-        with patch("utils.webhooks.get_webhook_client", return_value=mock_client):
+        with patch("utils.webhooks.get_pinned_delivery_client", return_value=mock_client):
             await send_audio_bytes_developer_webhook("uid-1", sample_rate, payload)
 
         assert mock_client.post.call_count == 2
@@ -234,7 +244,7 @@ class TestSendAudioBytesDeveloperWebhook:
         mock_client = AsyncMock()
         mock_client.post = AsyncMock(side_effect=slow_then_fast_post)
 
-        with patch("utils.webhooks.get_webhook_client", return_value=mock_client), patch(
+        with patch("utils.webhooks.get_pinned_delivery_client", return_value=mock_client), patch(
             "utils.webhooks._get_dev_webhook_retry_delays", return_value=()
         ):
             first = asyncio.create_task(send_audio_bytes_developer_webhook("uid-lock", 8000, bytearray(b'\x01')))
@@ -296,11 +306,11 @@ class TestConversationAndSummaryWebhooksStructural:
         ), "utils/webhooks.py must not import the blocking 'requests' library — use httpx.AsyncClient"
 
     def test_webhooks_uses_httpx_client(self):
-        """utils/webhooks.py must use the shared httpx client (get_webhook_client)."""
+        """utils/webhooks.py must use the shared pinned-delivery httpx client."""
         source = self._read_webhooks_source()
         assert (
-            'get_webhook_client' in source
-        ), "webhooks.py must use get_webhook_client() (shared httpx.AsyncClient) for HTTP calls"
+            'get_pinned_delivery_client' in source
+        ), "webhooks.py must use get_pinned_delivery_client() (shared httpx.AsyncClient) for HTTP calls"
 
     def test_conversation_created_webhook_uses_await_post(self):
         """conversation_created_webhook must await an async HTTP post, not call requests.post."""
@@ -370,7 +380,7 @@ class TestDaySummaryWebhookJsonField:
 
         legacy_summary_str = str(self._SAMPLE_SUMMARY_JSON)
 
-        with patch("utils.webhooks.get_webhook_client", return_value=mock_client):
+        with patch("utils.webhooks.get_pinned_delivery_client", return_value=mock_client):
             await day_summary_webhook("uid-1", legacy_summary_str, self._SAMPLE_SUMMARY_JSON)
 
         mock_client.post.assert_called_once()
@@ -396,7 +406,7 @@ class TestDaySummaryWebhookJsonField:
         mock_client = AsyncMock()
         mock_client.post = AsyncMock(return_value=mock_response)
 
-        with patch("utils.webhooks.get_webhook_client", return_value=mock_client):
+        with patch("utils.webhooks.get_pinned_delivery_client", return_value=mock_client):
             await day_summary_webhook("uid-1", "{'legacy': 'repr'}")
 
         payload = mock_client.post.call_args.kwargs["json"]
@@ -435,7 +445,7 @@ class TestCircuitBreakerIntegration:
         mock_client = AsyncMock()
 
         with patch("utils.webhooks.get_webhook_circuit_breaker", return_value=mock_cb), patch(
-            "utils.webhooks.get_webhook_client", return_value=mock_client
+            "utils.webhooks.get_pinned_delivery_client", return_value=mock_client
         ):
             await realtime_transcript_webhook("uid-1", [{"text": "hello"}])
             mock_client.post.assert_not_called()
@@ -455,7 +465,7 @@ class TestCircuitBreakerIntegration:
         attempt = MagicMock()
 
         with patch("utils.webhooks.get_webhook_circuit_breaker", return_value=mock_cb), patch(
-            "utils.webhooks.get_webhook_client", return_value=mock_client
+            "utils.webhooks.get_pinned_delivery_client", return_value=mock_client
         ), patch("utils.webhooks.ClientJourneyAttempt", return_value=attempt) as journey_factory:
             await realtime_transcript_webhook("uid-1", [{"text": "hello"}], client_kind='mobile_android')
             mock_cb.record_success.assert_called_once()
@@ -474,7 +484,7 @@ class TestCircuitBreakerIntegration:
         attempt = MagicMock()
 
         with patch("utils.webhooks.get_webhook_circuit_breaker", return_value=mock_cb), patch(
-            "utils.webhooks.get_webhook_client", return_value=mock_client
+            "utils.webhooks.get_pinned_delivery_client", return_value=mock_client
         ), patch("utils.webhooks._get_dev_webhook_retry_delays", return_value=()), patch(
             "utils.webhooks.ClientJourneyAttempt", return_value=attempt
         ):
@@ -492,10 +502,120 @@ class TestCircuitBreakerIntegration:
         mock_client = AsyncMock()
 
         with patch("utils.webhooks.get_webhook_circuit_breaker", return_value=mock_cb), patch(
-            "utils.webhooks.get_webhook_client", return_value=mock_client
+            "utils.webhooks.get_pinned_delivery_client", return_value=mock_client
         ):
             await send_audio_bytes_developer_webhook("uid-1", 8000, bytearray(b'\x00' * 100))
             mock_client.post.assert_not_called()
+
+
+class TestConversationCreatedCircuitOpenDlq:
+    """An open breaker must park memory_created deliveries in the DLQ, not drop them."""
+
+    @staticmethod
+    def _memory():
+        memory = MagicMock()
+        memory.is_locked = False
+        memory.client_platform = None
+        return memory
+
+    @pytest.mark.asyncio
+    async def test_circuit_open_enqueues_payload_to_dlq(self):
+        mock_cb = MagicMock()
+        mock_cb.allow_request.return_value = False
+        mock_client = AsyncMock()
+        payload = {"id": "conversation-1"}
+
+        with patch("utils.webhooks.get_webhook_circuit_breaker", return_value=mock_cb), patch(
+            "utils.webhooks.get_pinned_delivery_client", return_value=mock_client
+        ), patch("utils.webhooks._build_conversation_webhook_payload_sync", return_value=payload):
+            await webhooks_module.conversation_created_webhook("uid-1", self._memory())
+
+        mock_client.post.assert_not_called()
+        webhooks_module.enqueue_dev_webhook_dlq.assert_called_once()
+        kwargs = webhooks_module.enqueue_dev_webhook_dlq.call_args.kwargs
+        assert kwargs["webhook_name"] == "memory_created_webhook"
+        assert kwargs["webhook_url"] == "https://example.com/webhook?uid=uid-1"
+        assert kwargs["status_code"] == 0
+        assert kwargs["error"] == "circuit_open"
+        assert kwargs["uid"] == "uid-1"
+        assert kwargs["payload"] == payload
+        assert kwargs["idempotency_key"]
+        mock_cb.record_failure.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_circuit_open_privacy_block_skips_dlq(self):
+        mock_cb = MagicMock()
+        mock_cb.allow_request.return_value = False
+
+        with patch("utils.webhooks.get_webhook_circuit_breaker", return_value=mock_cb), patch(
+            "utils.webhooks._build_conversation_webhook_payload_sync", side_effect=RuntimeError("blocked")
+        ), patch("utils.webhooks._is_privacy_blocked", return_value=True):
+            await webhooks_module.conversation_created_webhook("uid-1", self._memory())
+
+        webhooks_module.enqueue_dev_webhook_dlq.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_circuit_open_refused_dispatch_permit_skips_dlq(self, monkeypatch):
+        """A payload stored instead of sent must pass the same privacy dispatch check."""
+        import types
+
+        blocked = type('BatchPrivacyBlocked', (Exception,), {})
+        permit = MagicMock()
+        permit.at_dispatch_async = AsyncMock(side_effect=blocked('refused'))
+        dispatch = MagicMock()
+        dispatch.get.return_value = permit
+        cert = types.ModuleType('database.batch_privacy_cert')
+        cert._DISPATCH = dispatch
+        cert.BatchPrivacyBlocked = blocked
+        monkeypatch.setitem(sys.modules, 'database.batch_privacy_cert', cert)
+        build = MagicMock(return_value={"id": "conversation-1"})
+        mock_cb = MagicMock()
+        mock_cb.allow_request.return_value = False
+
+        with patch("utils.webhooks.get_webhook_circuit_breaker", return_value=mock_cb), patch(
+            "utils.webhooks._build_conversation_webhook_payload_sync", build
+        ):
+            await webhooks_module.conversation_created_webhook("uid-1", self._memory())
+
+        permit.at_dispatch_async.assert_awaited_once()
+        build.assert_not_called()
+        webhooks_module.enqueue_dev_webhook_dlq.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_circuit_open_allowed_dispatch_permit_enqueues_and_releases_hold(self, monkeypatch):
+        import types
+
+        hold = MagicMock()
+        permit = MagicMock()
+        permit.at_dispatch_async = AsyncMock(return_value=hold)
+        dispatch = MagicMock()
+        dispatch.get.return_value = permit
+        cert = types.ModuleType('database.batch_privacy_cert')
+        cert._DISPATCH = dispatch
+        cert.BatchPrivacyBlocked = type('BatchPrivacyBlocked', (Exception,), {})
+        monkeypatch.setitem(sys.modules, 'database.batch_privacy_cert', cert)
+        mock_cb = MagicMock()
+        mock_cb.allow_request.return_value = False
+
+        with patch("utils.webhooks.get_webhook_circuit_breaker", return_value=mock_cb), patch(
+            "utils.webhooks._build_conversation_webhook_payload_sync", return_value={"id": "conversation-1"}
+        ):
+            await webhooks_module.conversation_created_webhook("uid-1", self._memory())
+
+        hold.close.assert_called_once_with()
+        webhooks_module.enqueue_dev_webhook_dlq.assert_called_once()
+
+    @pytest.mark.asyncio
+    async def test_circuit_open_payload_build_failure_does_not_raise(self):
+        mock_cb = MagicMock()
+        mock_cb.allow_request.return_value = False
+
+        with patch("utils.webhooks.get_webhook_circuit_breaker", return_value=mock_cb), patch(
+            "utils.webhooks._build_conversation_webhook_payload_sync", side_effect=RuntimeError("firestore down")
+        ):
+            await webhooks_module.conversation_created_webhook("uid-1", self._memory())
+
+        webhooks_module.enqueue_dev_webhook_dlq.assert_not_called()
 
 
 class TestWebhookFirstTimeSetup:
@@ -505,15 +625,121 @@ class TestWebhookFirstTimeSetup:
         """'<url>,<seconds>' with the URL cleared has nowhere to deliver to."""
         with patch.object(webhooks_module, "get_user_webhook_db", return_value=",5"):
             assert webhooks_module.webhook_first_time_setup("uid-1", WebhookType.audio_bytes) is False
-            webhooks_module.disable_user_webhook_db.assert_called_once_with("uid-1", WebhookType.audio_bytes)
-            webhooks_module.enable_user_webhook_db.assert_not_called()
+            webhooks_module.initialize_user_webhook_status_db.assert_called_once_with(
+                "uid-1", WebhookType.audio_bytes, False
+            )
 
     def test_configured_audio_bytes_setting_enables(self):
         with patch.object(webhooks_module, "get_user_webhook_db", return_value="https://example.com/audio,5"):
             assert webhooks_module.webhook_first_time_setup("uid-1", WebhookType.audio_bytes) is True
-            webhooks_module.enable_user_webhook_db.assert_called_once_with("uid-1", WebhookType.audio_bytes)
+            webhooks_module.initialize_user_webhook_status_db.assert_called_once_with(
+                "uid-1", WebhookType.audio_bytes, True
+            )
 
     def test_blank_url_stays_disabled(self):
         with patch.object(webhooks_module, "get_user_webhook_db", return_value="   "):
             assert webhooks_module.webhook_first_time_setup("uid-1", WebhookType.memory_created) is False
-            webhooks_module.disable_user_webhook_db.assert_called_once_with("uid-1", WebhookType.memory_created)
+            webhooks_module.initialize_user_webhook_status_db.assert_called_once_with(
+                "uid-1", WebhookType.memory_created, False
+            )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('offline', [False, True])
+async def test_webhook_denial_never_claims_half_open_probe(monkeypatch, offline):
+    from database.conversation_markers import ConversationMarkersUnavailable
+
+    monkeypatch.setattr(webhooks_module, 'run_blocking', AsyncMock(side_effect=[True, 'https://example.invalid']))
+    breaker = MagicMock()
+    journey = MagicMock()
+    monkeypatch.setattr(webhooks_module, 'get_webhook_circuit_breaker', breaker)
+    monkeypatch.setattr(webhooks_module, 'ClientJourneyAttempt', journey)
+    gate = AsyncMock(return_value=False, side_effect=ConversationMarkersUnavailable if offline else None)
+    if offline:
+        with pytest.raises(ConversationMarkersUnavailable):
+            await webhooks_module.realtime_transcript_webhook('owner', [], live_check=gate)
+    else:
+        await webhooks_module.realtime_transcript_webhook('owner', [], live_check=gate)
+    breaker.assert_not_called()
+    journey.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_live_checks_survive_one_sink_cancellation(monkeypatch):
+    from utils import executors
+    from utils.conversations import outgoing
+
+    started, finish = asyncio.Event(), asyncio.Event()
+
+    async def wait_for_source(*args):
+        started.set()
+        await finish.wait()
+        return True
+
+    monkeypatch.setattr(executors, 'run_blocking', wait_for_source)
+    allowed = outgoing.live_batch_check('owner', 'note', [])
+    first = asyncio.create_task(allowed())
+    await started.wait()
+    second = asyncio.create_task(allowed())
+    first.cancel()
+    finish.set()
+    with pytest.raises(asyncio.CancelledError):
+        await first
+    assert await second
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('kind', ['audio', 'transcript', 'button'])
+@pytest.mark.parametrize('status', [400, 503])
+async def test_live_webhooks_use_bounded_single_retry_and_skip_4xx(monkeypatch, kind, status):
+    client, sleep = AsyncMock(), AsyncMock()
+    client.post.return_value = MagicMock(status_code=status)
+    monkeypatch.setattr(webhooks_module, 'get_pinned_delivery_client', lambda: client)
+    monkeypatch.setattr(webhooks_module, 'get_webhook_circuit_breaker', lambda url: MagicMock())
+    monkeypatch.setattr(webhooks_module, '_get_dev_webhook_retry_delays', lambda: (1, 5, 30))
+    monkeypatch.setattr(asyncio, 'sleep', sleep)
+    if kind == 'audio':
+        await send_audio_bytes_developer_webhook('owner', 8000, bytearray(b'abc'))
+    elif kind == 'transcript':
+        await realtime_transcript_webhook('owner', [{'text': 'hello'}])
+    else:
+        await webhooks_module.button_event_webhook(
+            'owner', button_event='single', device_id='device', event_id='event', timestamp='2026-10-03T00:00:00Z'
+        )
+    if status == 400:
+        assert client.post.await_count == 1
+        assert sleep.await_args_list == []
+    elif kind == 'button':
+        assert client.post.await_count == 4
+        assert [c.args[0] for c in sleep.await_args_list] == [1, 5, 30]
+    else:
+        assert client.post.await_count == 2
+        assert [c.args[0] for c in sleep.await_args_list] == [0.25]
+
+
+@pytest.mark.asyncio
+async def test_audio_webhook_retries_transient_chunk_and_continues_remaining_chunks(monkeypatch):
+    client, sleep = AsyncMock(), AsyncMock()
+    # Chunk 1 fails both attempts (503, 503); chunk 2 recovers on its single bounded retry (503, 200).
+    client.post.side_effect = [
+        MagicMock(status_code=503),
+        MagicMock(status_code=503),
+        MagicMock(status_code=503),
+        MagicMock(status_code=200),
+    ]
+    breaker = MagicMock()
+    breaker.allow_request.return_value = True
+    monkeypatch.setattr(webhooks_module, 'get_pinned_delivery_client', lambda: client)
+    monkeypatch.setattr(webhooks_module, 'get_webhook_circuit_breaker', lambda url: breaker)
+    monkeypatch.setattr(webhooks_module, '_get_dev_webhook_retry_delays', lambda: (1, 5, 30))
+    monkeypatch.setattr(asyncio, 'sleep', sleep)
+
+    sample_rate = 8000
+    chunk_size = sample_rate * 2
+    payload = bytearray(b'\x11' * chunk_size + b'\x22' * 100)
+    await send_audio_bytes_developer_webhook('owner', sample_rate, payload)
+
+    assert client.post.await_count == 4
+    assert [c.args[0] for c in sleep.await_args_list] == [0.25, 0.25]
+    assert breaker.record_failure.call_count == 1
+    assert breaker.record_success.call_count == 1

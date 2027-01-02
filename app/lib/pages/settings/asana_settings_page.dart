@@ -2,20 +2,27 @@ import 'package:flutter/material.dart';
 
 import 'package:provider/provider.dart';
 
+import 'package:omi/pages/settings/connection_row.dart';
+import 'package:omi/pages/settings/integration_selection_card.dart';
 import 'package:omi/pages/settings/integration_settings_page.dart';
+import 'package:omi/pages/settings/task_integrations_page.dart';
 import 'package:omi/providers/task_integration_provider.dart';
 import 'package:omi/services/integrations/asana_service.dart';
+import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 
 class AsanaSettingsPage extends StatefulWidget {
-  const AsanaSettingsPage({super.key});
+  const AsanaSettingsPage({super.key, this.service});
+
+  /// Injected in tests; defaults to the app-wide [AsanaService].
+  final AsanaService? service;
 
   @override
   State<AsanaSettingsPage> createState() => _AsanaSettingsPageState();
 }
 
 class _AsanaSettingsPageState extends State<AsanaSettingsPage> {
-  final AsanaService _asanaService = AsanaService();
+  late final AsanaService _asanaService = widget.service ?? AsanaService();
   List<Map<String, dynamic>> _workspaces = [];
   List<Map<String, dynamic>> _projects = [];
   bool _isLoadingWorkspaces = true;
@@ -30,126 +37,79 @@ class _AsanaSettingsPageState extends State<AsanaSettingsPage> {
   }
 
   Future<void> _initializeAsana() async {
-    // Load workspaces (user info is in Firebase)
-    await _loadWorkspaces();
-  }
-
-  Future<void> _loadWorkspaces() async {
     setState(() => _isLoadingWorkspaces = true);
-
-    final workspaces = await _asanaService.getWorkspaces();
-
+    final provider = context.read<TaskIntegrationProvider>();
+    final (workspaces, _) = await (_asanaService.getWorkspaces(), provider.loadFromBackend(silent: true)).wait;
     if (!mounted) return;
 
-    // Get saved workspace from Firebase (via provider)
-    final provider = context.read<TaskIntegrationProvider>();
-    final asanaDetails = provider.getConnectionDetails('asana');
-    final savedWorkspaceGid = asanaDetails?['workspace_gid'] as String?;
-
+    final saved = provider.getConnectionDetails(TaskIntegrationApp.asana.key);
     setState(() {
       _workspaces = workspaces;
       _isLoadingWorkspaces = false;
-      _selectedWorkspaceGid = savedWorkspaceGid;
+      _selectedWorkspaceGid = saved?['workspace_gid'] as String?;
+      _selectedProjectGid = saved?['project_gid'] as String?;
     });
 
-    // Load projects if workspace is selected
     if (_selectedWorkspaceGid != null) {
       await _loadProjects(_selectedWorkspaceGid!);
-    } else if (workspaces.isNotEmpty) {
-      // Auto-select first workspace
-      _selectWorkspace(workspaces.first);
+    } else if (workspaces.length == 1 && provider.statusOf(TaskIntegrationApp.asana) == ConnectionStatus.chooseList) {
+      await _selectWorkspace(workspaces.single);
+    } else if (workspaces.isEmpty) {
+      // Reading the workspaces may be what showed that Asana refuses the sign-in.
+      await provider.refresh();
     }
   }
 
   Future<void> _loadProjects(String workspaceGid) async {
     setState(() => _isLoadingProjects = true);
-
     final projects = await _asanaService.getProjects(workspaceGid);
-
-    if (!mounted) return;
-
-    // Get saved project from Firebase (via provider)
-    final provider = context.read<TaskIntegrationProvider>();
-    final asanaDetails = provider.getConnectionDetails('asana');
-    final savedProjectGid = asanaDetails?['project_gid'] as String?;
-
+    if (!mounted || _selectedWorkspaceGid != workspaceGid) return;
     setState(() {
       _projects = projects;
       _isLoadingProjects = false;
-      _selectedProjectGid = savedProjectGid;
     });
   }
 
-  void _selectWorkspace(Map<String, dynamic> workspace) async {
+  Future<void> _selectWorkspace(Map<String, dynamic> workspace) async {
     final workspaceGid = workspace['gid'] as String;
-    final workspaceName = workspace['name'] as String;
-
-    setState(() {
-      _selectedWorkspaceGid = workspaceGid;
-      _selectedProjectGid = null; // Clear project when workspace changes
-    });
-
-    // Get current integration details and update with new workspace
-    final provider = context.read<TaskIntegrationProvider>();
-    final currentDetails = provider.getConnectionDetails('asana') ?? {};
-
-    await provider.saveConnectionDetails('asana', {
-      ...currentDetails,
-      'connected': true,
+    if (workspaceGid == _selectedWorkspaceGid) return;
+    final saved = await _save(workspaceGid, null, {
       'workspace_gid': workspaceGid,
-      'workspace_name': workspaceName,
+      'workspace_name': workspace['name'] as String,
       'project_gid': null,
       'project_name': null,
     });
-
-    if (!mounted) return;
-
-    await _loadProjects(workspaceGid);
+    if (saved && mounted) await _loadProjects(workspaceGid);
   }
 
-  void _selectProject(Map<String, dynamic> project) async {
-    final projectGid = project['gid'] as String;
-    final projectName = project['name'] as String;
+  Future<void> _selectProject(Map<String, dynamic>? project) => _save(
+        _selectedWorkspaceGid,
+        project?['gid'] as String?,
+        {'project_gid': project?['gid'], 'project_name': project?['name']},
+      );
 
-    setState(() {
-      _selectedProjectGid = projectGid;
-    });
-
-    // Get current integration details and update with new project
-    final provider = context.read<TaskIntegrationProvider>();
-    final currentDetails = provider.getConnectionDetails('asana') ?? {};
-
-    await provider.saveConnectionDetails('asana', {
-      ...currentDetails,
-      'connected': true,
-      'project_gid': projectGid,
-      'project_name': projectName,
-    });
-  }
-
-  void _clearProject() async {
-    setState(() {
-      _selectedProjectGid = null;
-    });
-
-    // Get current integration details and clear project
-    final provider = context.read<TaskIntegrationProvider>();
-    final currentDetails = provider.getConnectionDetails('asana') ?? {};
-
-    await provider.saveConnectionDetails('asana', {
-      ...currentDetails,
-      'connected': true,
-      'project_gid': null,
-      'project_name': null,
-    });
+  /// Shows the choice at once and takes it back if the server does not keep it.
+  Future<bool> _save(String? workspaceGid, String? projectGid, Map<String, dynamic> destination) async {
+    void show(String? workspace, String? project) => setState(() {
+          _selectedWorkspaceGid = workspace;
+          _selectedProjectGid = project;
+        });
+    final (previousWorkspace, previousProject) = (_selectedWorkspaceGid, _selectedProjectGid);
+    show(workspaceGid, projectGid);
+    final saved = await saveTaskDestination(context, TaskIntegrationApp.asana, destination);
+    if (!saved && mounted && _selectedWorkspaceGid == workspaceGid && _selectedProjectGid == projectGid) {
+      show(previousWorkspace, previousProject);
+    }
+    return saved;
   }
 
   @override
   Widget build(BuildContext context) {
     if (_isLoadingWorkspaces) {
-      return const Scaffold(
-        backgroundColor: Color(0xFF000000),
-        body: Center(child: CircularProgressIndicator()),
+      // Give the first load the same header as the loaded page, so it can always be left.
+      return Scaffold(
+        appBar: OmiPageBar(leading: const OmiBackButton(), title: Text(context.l10n.appSettings('Asana'))),
+        body: const OmiLoadingState(),
       );
     }
 
@@ -160,118 +120,52 @@ class _AsanaSettingsPageState extends State<AsanaSettingsPage> {
       showRefresh: true,
       onRefresh: _initializeAsana,
       children: [
-        if (_asanaService.currentUserGid != null)
-          Container(
-            padding: const EdgeInsets.all(12),
-            margin: const EdgeInsets.only(bottom: 16),
-            decoration: BoxDecoration(
-              color: Colors.green.withValues(alpha: 0.1),
-              borderRadius: BorderRadius.circular(8),
-              border: Border.all(color: Colors.green.withValues(alpha: 0.3)),
-            ),
-            child: Row(
-              children: [
-                const Icon(Icons.check_circle, color: Colors.green, size: 16),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Text(
-                    context.l10n.connectedAsUser(_asanaService.currentUserGid!),
-                    style: const TextStyle(color: Colors.green, fontSize: 12),
-                  ),
-                ),
-              ],
-            ),
-          ),
         Text(
           context.l10n.defaultWorkspace,
-          style: const TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.w600),
+          style: OmiType.title3,
         ),
-        const SizedBox(height: 8),
-        Text(context.l10n.tasksCreatedInWorkspace, style: const TextStyle(color: Color(0xFF8E8E93), fontSize: 14)),
-        const SizedBox(height: 16),
+        const SizedBox(height: OmiSpacing.xs),
+        Text(context.l10n.tasksCreatedInWorkspace, style: OmiType.subhead.copyWith(color: OmiColors.textTertiary)),
+        const SizedBox(height: OmiSpacing.md),
         ..._workspaces.map((workspace) {
           final workspaceGid = workspace['gid'] as String;
           final workspaceName = workspace['name'] as String;
           final isSelected = _selectedWorkspaceGid == workspaceGid;
-          return GestureDetector(
+          return IntegrationSelectionCard(
+            label: workspaceName,
+            isSelected: isSelected,
             onTap: () => _selectWorkspace(workspace),
-            child: Container(
-              margin: const EdgeInsets.only(bottom: 12),
-              padding: const EdgeInsets.all(16),
-              decoration: BoxDecoration(
-                color: const Color(0xFF1C1C1E),
-                borderRadius: BorderRadius.circular(12),
-                border: isSelected ? Border.all(color: Colors.white, width: 2) : null,
-              ),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: Text(workspaceName, style: const TextStyle(color: Colors.white, fontSize: 16)),
-                  ),
-                  if (isSelected) const Icon(Icons.check_circle, color: Colors.white, size: 24),
-                ],
-              ),
-            ),
           );
         }),
-        const SizedBox(height: 32),
+        const SizedBox(height: OmiSpacing.xxl),
         if (_selectedWorkspaceGid != null) ...[
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              Text(
-                context.l10n.defaultProjectOptional,
-                style: const TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.w600),
-              ),
+              Expanded(child: Text(context.l10n.defaultProjectOptional, style: OmiType.title3)),
               if (_selectedProjectGid != null)
-                TextButton(
-                  onPressed: _clearProject,
-                  child: Text(context.l10n.clear, style: const TextStyle(color: Colors.red)),
-                ),
+                OmiButton.tertiary(
+                    label: context.l10n.clear, onPressed: () => _selectProject(null), size: OmiButtonSize.compact),
             ],
           ),
-          const SizedBox(height: 8),
-          Text(context.l10n.leaveUnselectedTasks, style: const TextStyle(color: Color(0xFF8E8E93), fontSize: 14)),
-          const SizedBox(height: 16),
+          const SizedBox(height: OmiSpacing.xs),
+          Text(context.l10n.leaveUnselectedTasks, style: OmiType.subhead.copyWith(color: OmiColors.textTertiary)),
+          const SizedBox(height: OmiSpacing.md),
           if (_isLoadingProjects)
             const Center(
-              child: Padding(padding: EdgeInsets.all(20), child: CircularProgressIndicator()),
+              child: Padding(padding: EdgeInsets.all(OmiSpacing.lg), child: OmiSpinner()),
             )
           else if (_projects.isEmpty)
-            Container(
-              padding: const EdgeInsets.all(20),
-              decoration: BoxDecoration(color: const Color(0xFF1C1C1E), borderRadius: BorderRadius.circular(12)),
-              child: Center(
-                child: Text(
-                  context.l10n.noProjectsInWorkspace,
-                  style: const TextStyle(color: Color(0xFF8E8E93), fontSize: 14),
-                ),
-              ),
-            )
+            IntegrationSelectionEmpty(context.l10n.noProjectsInWorkspace)
           else
             ..._projects.map((project) {
               final projectGid = project['gid'] as String;
               final projectName = project['name'] as String;
               final isSelected = _selectedProjectGid == projectGid;
-              return GestureDetector(
+              return IntegrationSelectionCard(
+                label: projectName,
+                isSelected: isSelected,
                 onTap: () => _selectProject(project),
-                child: Container(
-                  margin: const EdgeInsets.only(bottom: 12),
-                  padding: const EdgeInsets.all(16),
-                  decoration: BoxDecoration(
-                    color: const Color(0xFF1C1C1E),
-                    borderRadius: BorderRadius.circular(12),
-                    border: isSelected ? Border.all(color: Colors.white, width: 2) : null,
-                  ),
-                  child: Row(
-                    children: [
-                      Expanded(
-                        child: Text(projectName, style: const TextStyle(color: Colors.white, fontSize: 16)),
-                      ),
-                      if (isSelected) const Icon(Icons.check_circle, color: Colors.white, size: 24),
-                    ],
-                  ),
-                ),
               );
             }),
         ],

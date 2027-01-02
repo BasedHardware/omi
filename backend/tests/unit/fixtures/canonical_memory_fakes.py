@@ -78,7 +78,7 @@ class _DocRef:
         self._db = db
         self.path = path
 
-    def get(self, transaction=None):
+    def get(self, transaction=None, **_kwargs):
         doc_id = self.path.rsplit("/", 1)[-1]
         if self.path not in self._db.docs:
             return _Snapshot(None, exists=False, doc_id=doc_id, reference=self)
@@ -158,8 +158,21 @@ class _CollectionRef:
             cursor=self._cursor,
         )
 
+    def select(self, field_paths):
+        clone = self.__class__(
+            self._db,
+            self.path,
+            filters=self._filters,
+            order_fields=self._order_fields,
+            limit_count=self._limit_count,
+            cursor=self._cursor,
+        )
+        clone._selected_fields = tuple(field_paths)
+        return clone
+
     def stream(self):
         prefix = f"{self.path}/"
+        selected = getattr(self, "_selected_fields", None)
         rows = []
         for path, data in sorted(self._db.docs.items()):
             if not path.startswith(prefix) or "/" in path[len(prefix) :]:
@@ -177,7 +190,7 @@ class _CollectionRef:
             rows = rows[: self._limit_count]
         return [
             _Snapshot(
-                data,
+                data if selected is None else {k: data[k] for k in selected if k in data},
                 exists=True,
                 doc_id=doc_id,
                 reference=_DocRef(self._db, f"{self.path}/{doc_id}"),
@@ -203,6 +216,8 @@ class _CollectionRef:
             return actual in expected
         if operator == "array_contains":
             return isinstance(actual, list) and expected in actual
+        if operator == "array_contains_any":
+            return isinstance(actual, list) and any(value in actual for value in expected)
         raise AssertionError(f"unsupported fake Firestore operator {operator}")
 
     def _sort_key(self, data, doc_id):

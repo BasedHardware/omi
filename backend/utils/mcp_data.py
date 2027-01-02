@@ -35,25 +35,12 @@ def end_of_day_utc(dt: datetime) -> datetime:
     return dt.replace(hour=23, minute=59, second=59, microsecond=999999)
 
 
-def date_only_to_utc_epoch(value: str, *, end_of_day: bool = False) -> float:
-    """Parse a YYYY-MM-DD string into a UTC epoch seconds boundary.
-
-    Returns the UTC start-of-day (or inclusive end-of-day when ``end_of_day`` is
-    true) as epoch seconds, for comparison against the vector index's UTC epoch
-    ``created_at``.
-    """
-    parsed = parse_date_only_utc(value)
-    if end_of_day:
-        parsed = end_of_day_utc(parsed)
-    return parsed.timestamp()
-
-
 def clean_action_item(item: Dict[str, Any]) -> Dict[str, Any]:
     """Shape an action_item doc for MCP output (locked descriptions truncated)."""
     description = item.get("description", "") or ""
     if item.get("is_locked", False) and len(description) > 70:
         description = description[:70] + "..."
-    return {
+    result = {
         "id": item.get("id", ""),
         "description": description,
         "completed": bool(item.get("completed", False)),
@@ -61,33 +48,44 @@ def clean_action_item(item: Dict[str, Any]) -> Dict[str, Any]:
         "due_at": item.get("due_at"),
         "completed_at": item.get("completed_at"),
         "conversation_id": item.get("conversation_id"),
+        "source": action_item_source(item),
+        "owner": item.get("owner") if isinstance(item.get("owner"), str) else None,
     }
+    for field in ("due", "reminder_origin", "creation_receipt"):
+        if item.get(field) is not None:
+            result[field] = item[field]
+    return result
 
 
 def clean_chat_message(message: Dict[str, Any]) -> Dict[str, Any]:
     """Shape a chat message doc (drops file/conversation join noise)."""
-    return {
+    result = {
         "id": message.get("id", ""),
         "text": message.get("text", "") or "",
         "sender": message.get("sender", ""),
         "type": message.get("type"),
         "created_at": message.get("created_at"),
     }
+    if (
+        message.get("server_input_source") == "voice_upload"
+        and message.get("sender") == "human"
+        and not message.get("from_external_integration")
+    ):
+        result["input_source"] = "voice_upload"
+    return result
 
 
-def clean_person(person: Dict[str, Any]) -> Dict[str, Any]:
+def clean_person(person: Dict[str, Any], *, allow_sample: bool = False) -> Dict[str, Any]:
     """Shape a person/contact doc.
 
-    Drops raw speech-sample audio URLs and speaker embeddings (not useful to an
-    AI and high-sensitivity); keeps a capped sample of transcripts so the model
-    can recognize how the person speaks.
+    Only include a quote when the caller verified its source.
     """
     transcripts: List[str] = person.get("speech_sample_transcripts") or []
     return {
         "id": person.get("id", ""),
         "name": person.get("name", ""),
         "created_at": person.get("created_at"),
-        "speech_sample_transcripts": transcripts[:5],
+        "speech_sample_transcripts": transcripts[:5] if allow_sample else [],
     }
 
 
@@ -100,3 +98,16 @@ def clean_screen_activity_row(row: Dict[str, Any]) -> Dict[str, Any]:
         "window_title": row.get("windowTitle"),
         "ocr_text": row.get("ocrText"),
     }
+
+
+def action_item_source(item: Dict[str, Any]) -> str:
+    source = item.get('source')
+    if isinstance(source, str) and source.strip():
+        return source
+    if item.get('conversation_id'):
+        return 'conversation'
+    if item.get('chat_session_id') or item.get('message_id'):
+        return 'chat'
+    if item.get('manually_added') is True:
+        return 'manual'
+    return 'unknown'

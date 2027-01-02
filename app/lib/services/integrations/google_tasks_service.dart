@@ -1,4 +1,4 @@
-import 'package:url_launcher/url_launcher.dart';
+import 'package:omi/services/integrations/integration_oauth.dart';
 
 import 'package:omi/backend/http/api/task_integrations.dart';
 import 'package:omi/utils/logger.dart';
@@ -18,31 +18,8 @@ class GoogleTasksService {
   }
 
   /// Start OAuth authentication flow (get URL from backend)
-  Future<bool> authenticate() async {
-    try {
-      final authUrl = await getOAuthUrl('google_tasks');
-      if (authUrl == null) {
-        Logger.debug('Failed to get Google Tasks OAuth URL from backend');
-        return false;
-      }
-
-      final authUri = Uri.parse(authUrl);
-      Logger.debug('Opening Google Tasks auth URL');
-
-      final canLaunch = await canLaunchUrl(authUri);
-      if (!canLaunch) {
-        Logger.debug('Cannot launch auth URL');
-        return false;
-      }
-
-      await launchUrl(authUri, mode: LaunchMode.externalApplication);
-
-      return true;
-    } catch (e) {
-      Logger.debug('Error starting Google Tasks authentication: $e');
-      return false;
-    }
-  }
+  Future<bool> authenticate({bool Function()? isCurrent}) =>
+      launchIntegrationOAuth(() => getOAuthUrl('google_tasks'), isCurrent: isCurrent);
 
   /// Handle OAuth callback (tokens stored in backend Firebase)
   Future<bool> handleCallback() async {
@@ -70,13 +47,16 @@ class GoogleTasksService {
   }
 
   /// Disconnect from Google Tasks (remove from Firebase)
-  Future<void> disconnect() async {
+  /// False when the account is still connected.
+  Future<bool> disconnect() async {
     try {
-      await deleteTaskIntegration('google_tasks');
+      if (!await deleteTaskIntegration('google_tasks')) return false;
       _isAuthenticated = false;
       Logger.debug('✓ Disconnected from Google Tasks');
+      return true;
     } catch (e) {
       Logger.debug('Error disconnecting from Google Tasks: $e');
+      return false;
     }
   }
 }

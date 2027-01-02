@@ -1,6 +1,7 @@
 import 'package:fl_chart/fl_chart.dart';
 import 'package:flutter/material.dart';
 import 'package:omi/backend/schema/message.dart';
+import 'package:omi/ui/ui.dart';
 
 class ChartMessageWidget extends StatelessWidget {
   final ChartData chartData;
@@ -8,7 +9,8 @@ class ChartMessageWidget extends StatelessWidget {
   const ChartMessageWidget({super.key, required this.chartData});
 
   Color _parseColor(String? hex) {
-    if (hex == null || hex.isEmpty) return const Color(0xFF448AFF);
+    // A series without a colour is drawn in the neutral accent (INV-UI-1), not a default blue.
+    if (hex == null || hex.isEmpty) return OmiColors.accent;
     hex = hex.replaceFirst('#', '');
     if (hex.length == 6) hex = 'FF$hex';
     return Color(int.parse(hex, radix: 16));
@@ -16,7 +18,8 @@ class ChartMessageWidget extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    if (chartData.datasets.isEmpty || chartData.datasets.first.dataPoints.isEmpty) {
+    final datasets = chartData.datasets.where((d) => d.dataPoints.isNotEmpty).toList();
+    if (datasets.isEmpty) {
       return const SizedBox.shrink();
     }
 
@@ -24,19 +27,26 @@ class ChartMessageWidget extends StatelessWidget {
       margin: const EdgeInsets.symmetric(vertical: 8),
       padding: const EdgeInsets.fromLTRB(12, 16, 16, 12),
       decoration: BoxDecoration(
-        color: const Color(0xFF1A1A20),
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: Colors.white.withValues(alpha: 0.06)),
+        color: OmiColors.surface1,
+        borderRadius: OmiRadius.lgAll,
+        border: Border.all(color: OmiColors.textPrimary.withValues(alpha: 0.06)),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(
             chartData.title,
-            style: const TextStyle(color: Colors.white, fontSize: 15, fontWeight: FontWeight.w600),
+            style: OmiType.subhead.copyWith(fontWeight: FontWeight.w600),
           ),
-          const SizedBox(height: 20),
-          SizedBox(height: 200, child: chartData.chartType == 'bar' ? _buildBarChart() : _buildLineChart()),
+          for (final dataset in datasets) ...[
+            const SizedBox(height: 20),
+            if (chartData.datasets.length > 1 && dataset.label.isNotEmpty)
+              Padding(
+                  padding: const EdgeInsets.only(bottom: OmiSpacing.sm),
+                  child: Text(dataset.label, style: OmiType.footnote)),
+            SizedBox(
+                height: 200, child: chartData.chartType == 'bar' ? _buildBarChart(dataset) : _buildLineChart(dataset)),
+          ],
         ],
       ),
     );
@@ -62,7 +72,7 @@ class ChartMessageWidget extends StatelessWidget {
         padding: const EdgeInsets.only(top: 8),
         child: Text(
           text,
-          style: TextStyle(color: Colors.grey.shade500, fontSize: 10),
+          style: OmiType.caption.copyWith(color: OmiColors.textTertiary),
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
           textAlign: TextAlign.center,
@@ -71,8 +81,7 @@ class ChartMessageWidget extends StatelessWidget {
     );
   }
 
-  Widget _buildLineChart() {
-    final dataset = chartData.datasets.first;
+  Widget _buildLineChart(ChartDataset dataset) {
     final color = _parseColor(dataset.color);
     final points = dataset.dataPoints;
 
@@ -80,7 +89,7 @@ class ChartMessageWidget extends StatelessWidget {
     double maxY = points.map((p) => p.value).reduce((a, b) => a > b ? a : b);
     double padding = (maxY - minY) * 0.15;
     if (padding == 0) padding = 1;
-    minY = (minY - padding).clamp(0, double.infinity);
+    minY = minY < 0 ? minY - padding : (minY - padding).clamp(0, double.infinity);
     maxY = maxY + padding;
 
     return LineChart(
@@ -91,7 +100,8 @@ class ChartMessageWidget extends StatelessWidget {
           show: true,
           drawVerticalLine: false,
           horizontalInterval: _niceInterval(minY, maxY),
-          getDrawingHorizontalLine: (value) => FlLine(color: Colors.white.withValues(alpha: 0.06), strokeWidth: 1),
+          getDrawingHorizontalLine: (value) =>
+              FlLine(color: OmiColors.textPrimary.withValues(alpha: 0.06), strokeWidth: 1),
         ),
         titlesData: FlTitlesData(
           topTitles: const AxisTitles(sideTitles: SideTitles(showTitles: false)),
@@ -115,7 +125,7 @@ class ChartMessageWidget extends StatelessWidget {
               interval: _niceInterval(minY, maxY),
               getTitlesWidget: (value, meta) {
                 if (value == meta.max || value == meta.min) return const SizedBox.shrink();
-                return Text(_formatValue(value), style: TextStyle(color: Colors.grey.shade500, fontSize: 11));
+                return Text(_formatValue(value), style: OmiType.caption.copyWith(color: OmiColors.textTertiary));
               },
             ),
           ),
@@ -123,15 +133,15 @@ class ChartMessageWidget extends StatelessWidget {
         borderData: FlBorderData(show: false),
         lineTouchData: LineTouchData(
           touchTooltipData: LineTouchTooltipData(
-            getTooltipColor: (_) => const Color(0xFF2C2C34),
-            tooltipRoundedRadius: 8,
+            getTooltipColor: (_) => OmiColors.surface2,
+            tooltipRoundedRadius: OmiRadius.sm,
             getTooltipItems: (spots) {
               return spots.map((spot) {
                 int idx = spot.x.toInt();
                 String label = idx >= 0 && idx < points.length ? points[idx].label : '';
                 return LineTooltipItem(
                   '$label\n${_formatValue(spot.y)}',
-                  const TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.w500),
+                  OmiType.footnote.copyWith(fontWeight: FontWeight.w500),
                 );
               }).toList();
             },
@@ -164,24 +174,30 @@ class ChartMessageWidget extends StatelessWidget {
     );
   }
 
-  Widget _buildBarChart() {
-    final dataset = chartData.datasets.first;
+  Widget _buildBarChart(ChartDataset dataset) {
     final color = _parseColor(dataset.color);
     final points = dataset.dataPoints;
 
-    double maxY = points.map((p) => p.value).reduce((a, b) => a > b ? a : b);
-    double padding = maxY * 0.15;
-    if (padding == 0) padding = 1;
-    maxY = maxY + padding;
+    final low = points.fold(0.0, (min, p) => p.value < min ? p.value : min);
+    final high = points.fold(0.0, (max, p) => p.value > max ? p.value : max);
+    final padding = (high - low) * 0.15;
+    final minY = low < 0 ? low - padding : 0.0;
+    final maxY = padding == 0
+        ? 1.0
+        : high > 0
+            ? high + padding
+            : 0.0;
 
     return BarChart(
       BarChartData(
+        minY: minY,
         maxY: maxY,
         gridData: FlGridData(
           show: true,
           drawVerticalLine: false,
-          horizontalInterval: _niceInterval(0, maxY),
-          getDrawingHorizontalLine: (value) => FlLine(color: Colors.white.withValues(alpha: 0.06), strokeWidth: 1),
+          horizontalInterval: _niceInterval(minY, maxY),
+          getDrawingHorizontalLine: (value) =>
+              FlLine(color: OmiColors.textPrimary.withValues(alpha: 0.06), strokeWidth: 1),
         ),
         titlesData: FlTitlesData(
           topTitles: const AxisTitles(sideTitles: SideTitles(showTitles: false)),
@@ -201,10 +217,10 @@ class ChartMessageWidget extends StatelessWidget {
             sideTitles: SideTitles(
               showTitles: true,
               reservedSize: 42,
-              interval: _niceInterval(0, maxY),
+              interval: _niceInterval(minY, maxY),
               getTitlesWidget: (value, meta) {
                 if (value == meta.max || value == meta.min) return const SizedBox.shrink();
-                return Text(_formatValue(value), style: TextStyle(color: Colors.grey.shade500, fontSize: 11));
+                return Text(_formatValue(value), style: OmiType.caption.copyWith(color: OmiColors.textTertiary));
               },
             ),
           ),
@@ -212,14 +228,14 @@ class ChartMessageWidget extends StatelessWidget {
         borderData: FlBorderData(show: false),
         barTouchData: BarTouchData(
           touchTooltipData: BarTouchTooltipData(
-            getTooltipColor: (_) => const Color(0xFF2C2C34),
-            tooltipRoundedRadius: 8,
+            getTooltipColor: (_) => OmiColors.surface2,
+            tooltipRoundedRadius: OmiRadius.sm,
             getTooltipItem: (group, groupIndex, rod, rodIndex) {
               int idx = group.x;
               String label = idx >= 0 && idx < points.length ? points[idx].label : '';
               return BarTooltipItem(
                 '$label\n${_formatValue(rod.toY)}',
-                const TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.w500),
+                OmiType.footnote.copyWith(fontWeight: FontWeight.w500),
               );
             },
           ),

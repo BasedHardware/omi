@@ -1,0 +1,10 @@
+# Build from the repo root. This is the offline ASR base of the single-GPU worker.
+FROM vllm/vllm-openai@sha256:e9017cae8e0c7ef40f68fe4dd811b355a327fb88bf5d0449b9e6d5f4b3480901
+WORKDIR /app
+RUN python3 -c "from huggingface_hub import snapshot_download; snapshot_download('CohereLabs/cohere-transcribe-2.0-vllm', revision='faabecdb2427a8a7d2ea1715927cb8cf8caf4f25', local_dir='/opt/cohere-model')"
+COPY backend/omi_logging.py ./omi_logging.py
+COPY backend/utils/batch_pipeline/cohere_text.py ./utils/batch_pipeline/
+COPY backend/diarizer/cohere2_vllm_server.py ./diarizer/
+ENV VLLM_NO_USAGE_STATS=1 VLLM_USE_V2_MODEL_RUNNER=1 VLLM_MAX_AUDIO_PREPROCESS_WORKERS=3
+ENTRYPOINT []
+CMD ["python3", "-m", "diarizer.cohere2_vllm_server"]

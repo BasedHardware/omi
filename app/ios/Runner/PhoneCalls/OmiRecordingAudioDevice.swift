@@ -21,8 +21,19 @@ final class OmiRecordingAudioDevice: NSObject {
     let channelCount: Int = 1
     let sampleSize: Int = 2  // 16-bit
     let framesPerBuffer: UInt32 = 1024
+    /// Largest quantum the mic path accepts. Core Audio can grant more than the
+    /// nominal size (Bluetooth / HFP routes); 4096 frames is ~85ms at 48kHz.
+    static let maxCaptureFrames: UInt32 = 4096
 
     var bytesPerFrame: Int { sampleSize * channelCount }
+
+    /// Splits a Core Audio slice into (offset, length) pieces no larger than the
+    /// buffer size Twilio's AudioFormat advertises.
+    static func forEachTwilioChunk(totalBytes: Int, maxChunkBytes: Int, _ body: (Int, Int) -> Void) {
+        for offset in stride(from: 0, to: totalBytes, by: maxChunkBytes) {
+            body(offset, min(maxChunkBytes, totalBytes - offset))
+        }
+    }
 
     // MARK: - Thread-Safe Audio State
 
@@ -115,12 +126,7 @@ final class OmiRecordingAudioDevice: NSObject {
     }
 
     deinit {
-        if let unit = _audioUnit {
-            AudioOutputUnitStop(unit)
-            AudioUnitUninitialize(unit)
-            AudioComponentInstanceDispose(unit)
-        }
-        cleanupCallbacks()
+        disposeAudioUnit()
     }
 
     // MARK: - Bridge Methods (thread-safe access for C callbacks)
@@ -133,14 +139,7 @@ final class OmiRecordingAudioDevice: NSObject {
     // MARK: - Core Audio Setup
 
     private func setupAudioUnit() -> Bool {
-        // Dispose existing
-        if let unit = _audioUnit {
-            AudioOutputUnitStop(unit)
-            AudioUnitUninitialize(unit)
-            AudioComponentInstanceDispose(unit)
-            _audioUnit = nil
-        }
-        cleanupCallbacks()
+        disposeAudioUnit()
 
         // Find VoiceProcessingIO
         var desc = AudioComponentDescription(
@@ -172,6 +171,7 @@ final class OmiRecordingAudioDevice: NSObject {
                                       &enableInput, UInt32(MemoryLayout<UInt32>.size))
         guard status == noErr else {
             print("OmiAudioDevice: enable input failed: \(status)")
+            disposeAudioUnit()
             return false
         }
 
@@ -182,6 +182,7 @@ final class OmiRecordingAudioDevice: NSObject {
                                       &enableOutput, UInt32(MemoryLayout<UInt32>.size))
         guard status == noErr else {
             print("OmiAudioDevice: enable output failed: \(status)")
+            disposeAudioUnit()
             return false
         }
 
@@ -204,6 +205,7 @@ final class OmiRecordingAudioDevice: NSObject {
                                       &format, UInt32(MemoryLayout<AudioStreamBasicDescription>.size))
         guard status == noErr else {
             print("OmiAudioDevice: set input format failed: \(status)")
+            disposeAudioUnit()
             return false
         }
 
@@ -213,7 +215,17 @@ final class OmiRecordingAudioDevice: NSObject {
                                       &format, UInt32(MemoryLayout<AudioStreamBasicDescription>.size))
         guard status == noErr else {
             print("OmiAudioDevice: set output format failed: \(status)")
+            disposeAudioUnit()
             return false
+        }
+
+        // Cap each render slice at what the capture buffer holds.
+        var maxFramesPerSlice = Self.maxCaptureFrames
+        status = AudioUnitSetProperty(unit, kAudioUnitProperty_MaximumFramesPerSlice,
+                                      kAudioUnitScope_Global, 0,
+                                      &maxFramesPerSlice, UInt32(MemoryLayout<UInt32>.size))
+        if status != noErr {
+            print("OmiAudioDevice: set maximum frames per slice failed: \(status)")
         }
 
         // Setup callbacks
@@ -229,6 +241,7 @@ final class OmiRecordingAudioDevice: NSObject {
                                       &renderCB, UInt32(MemoryLayout<AURenderCallbackStruct>.size))
         guard status == noErr else {
             print("OmiAudioDevice: set render callback failed: \(status)")
+            disposeAudioUnit()
             return false
         }
 
@@ -242,6 +255,7 @@ final class OmiRecordingAudioDevice: NSObject {
                                       &inputCB, UInt32(MemoryLayout<AURenderCallbackStruct>.size))
         guard status == noErr else {
             print("OmiAudioDevice: set input callback failed: \(status)")
+            disposeAudioUnit()
             return false
         }
 
@@ -249,17 +263,40 @@ final class OmiRecordingAudioDevice: NSObject {
         status = AudioUnitInitialize(unit)
         guard status == noErr else {
             print("OmiAudioDevice: initialize failed: \(status)")
+            disposeAudioUnit()
             return false
         }
 
         status = AudioOutputUnitStart(unit)
         guard status == noErr else {
             print("OmiAudioDevice: start failed: \(status)")
+            disposeAudioUnit()
             return false
         }
 
         print("OmiAudioDevice: audio unit setup complete (48kHz mono 16-bit)")
         return true
+    }
+
+    /// Stops and disposes the unit, then drops the callbacks' retain of self.
+    /// The retain is released only after the unit is stopped and disposed, so a
+    /// Core Audio callback can never run against a released refCon.
+    private func disposeAudioUnit() {
+        if let unit = _audioUnit {
+            AudioOutputUnitStop(unit)
+            _audioUnit = nil
+            AudioUnitUninitialize(unit)
+            AudioComponentInstanceDispose(unit)
+        }
+        cleanupCallbacks()
+    }
+
+    /// Ends the call's audio I/O: the VoiceProcessingIO unit is disposed (it would
+    /// otherwise stay armed for the process lifetime, since the callbacks' retain
+    /// of self keeps deinit from ever running). The next call re-creates it.
+    func teardown() {
+        _pendingStartRequested = false
+        disposeAudioUnit()
     }
 
     private func cleanupCallbacks() {
@@ -365,12 +402,14 @@ extension OmiRecordingAudioDevice: AudioDeviceCapturer {
     }
 
     func startCapturing(_ context: AudioDeviceContext) -> Bool {
+        // A previous call's teardown() disposed the unit; re-create it for this call.
+        if _audioUnit == nil, !setupAudioUnit() { return false }
         guard let unit = _audioUnit else { return false }
         // Pre-allocate buffer here — never on the audio thread
         _capturingContext = CapturingContext(
             deviceContext: context,
             audioUnit: unit,
-            maxFrames: framesPerBuffer,
+            maxFrames: Self.maxCaptureFrames,
             bytesPerFrame: bytesPerFrame
         )
         retryDeferredStart(site: "startCapturing")
@@ -411,9 +450,15 @@ private func omiAudioPlayoutCallback(
 
     // Pull audio from Twilio
     let buf = UnsafeMutableAudioBufferListPointer(ioData)
+    guard !buf.isEmpty else { return noErr }
     if let data = buf[0].mData {
         let size = Int(inNumberFrames * UInt32(device.bytesPerFrame))
-        AudioDeviceReadRenderData(context: context.deviceContext, data: data, sizeInBytes: size)
+        OmiRecordingAudioDevice.forEachTwilioChunk(
+            totalBytes: size, maxChunkBytes: Int(device.framesPerBuffer) * device.bytesPerFrame
+        ) { offset, length in
+            AudioDeviceReadRenderData(context: context.deviceContext, data: data.advanced(by: offset),
+                                      sizeInBytes: length)
+        }
 
         // Stream remote audio to Flutter (channel 2)
         if let callback = device.onAudioData {
@@ -439,7 +484,7 @@ private func omiAudioRecordCallback(
     guard let context = device.getCapturingContext(),
           let audioUnit = device.getAudioUnit() else { return noErr }
 
-    // Use pre-allocated buffer. If frame count exceeds our buffer, fill with silence.
+    // Use pre-allocated buffer. A frame count beyond it is dropped, never overflowed.
     let needed = inNumberFrames * UInt32(device.bytesPerFrame)
     if needed > context.bufferSizeBytes {
         print("OmiAudioDevice: frame count \(inNumberFrames) exceeds buffer capacity")
@@ -467,7 +512,12 @@ private func omiAudioRecordCallback(
     }
 
     // Send to Twilio
-    AudioDeviceWriteCaptureData(context: context.deviceContext, data: data, sizeInBytes: size)
+    OmiRecordingAudioDevice.forEachTwilioChunk(
+        totalBytes: size, maxChunkBytes: Int(device.framesPerBuffer) * device.bytesPerFrame
+    ) { offset, length in
+        AudioDeviceWriteCaptureData(context: context.deviceContext, data: data.advanced(by: offset),
+                                    sizeInBytes: length)
+    }
 
     return status
 }

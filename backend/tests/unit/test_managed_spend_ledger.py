@@ -1,11 +1,4 @@
-"""Spend attribution for the two surfaces that bypass the LLM gateway.
-
-Shard S0 of the local-models free tier: a synthetic direct desktop-proxy call
-and a synthetic realtime relay turn must land in the gateway's own
-``llm_gateway_attempts`` ledger and be answerable per uid, per feature. Each
-test here pins one link of that chain; the two end-to-end tests are the
-shard's proof run hermetically against a fake Firestore.
-"""
+"""Spend attribution for desktop gateway calls and realtime relay turns."""
 
 from __future__ import annotations
 
@@ -17,6 +10,7 @@ import re
 from pathlib import Path
 from datetime import datetime, timezone
 from typing import Any
+from unittest.mock import AsyncMock
 
 import httpx
 import pytest
@@ -27,8 +21,10 @@ os.environ.setdefault('ENCRYPTION_SECRET', 'omi_ZwB2ZNqB2HHpMK6wStk7sTpavJiPTFg7
 
 import database._client as firestore_client_module
 from database.llm_gateway_accounting import ATTEMPTS_COLLECTION
+from llm_gateway.gateway import accounting
 from llm_gateway.gateway.accounting import CostStatus, PricedUsage, ProviderResponseMetadata, ProviderUsage, UsageStatus
 from routers import desktop_proxy, omni_relay
+from utils.llm import desktop_gemini_telemetry
 from utils.llm import managed_spend_ledger as ledger
 from utils.llm.managed_spend_ledger import (
     DESKTOP_PROXY_CALLER,
@@ -63,8 +59,16 @@ class _FakeDocument:
             raise AlreadyExists('attempt already exists')
         self._documents[self._id] = dict(data)
 
-    def get(self, _fields: list[str] | None = None) -> _FakeSnapshot:
+    def get(self, _fields: list[str] | None = None, transaction: Any = None) -> _FakeSnapshot:
         return _FakeSnapshot(self._documents.get(self._id))
+
+    def set(self, data: dict[str, Any], merge: bool = False) -> None:
+        current = self._documents.get(self._id, {})
+        stored = dict(current) if merge else {}
+        from tests.unit.fixtures.shadow_usage_firestore import merge as merge_fields
+
+        merge_fields(stored, data)
+        self._documents[self._id] = stored
 
 
 class _FakeCollection:
@@ -75,6 +79,29 @@ class _FakeCollection:
         return _FakeDocument(self.documents, document_id)
 
 
+class _FakeTransaction:
+    _max_attempts = 1
+    _read_only = False
+
+    def _clean_up(self) -> None:
+        pass
+
+    def _begin(self, retry_id=None) -> None:
+        self._id = retry_id or 'fake-transaction'
+
+    def _commit(self) -> None:
+        pass
+
+    def _rollback(self) -> None:
+        pass
+
+    def create(self, document: _FakeDocument, data: dict[str, Any]) -> None:
+        document.create(data)
+
+    def set(self, document: _FakeDocument, data: dict[str, Any], merge: bool = False) -> None:
+        document.set(data, merge=merge)
+
+
 class _FakeFirestoreClient:
     def __init__(self, *, subscription_plan: str | None = 'basic') -> None:
         users = {UID: {'subscription': {'plan': subscription_plan}}} if subscription_plan else {}
@@ -82,6 +109,9 @@ class _FakeFirestoreClient:
 
     def collection(self, name: str) -> _FakeCollection:
         return _FakeCollection(self.collections.setdefault(name, {}))
+
+    def transaction(self) -> _FakeTransaction:
+        return _FakeTransaction()
 
     def spend_rows(self, *, uid: str, feature: str, date: str = TODAY) -> list[dict[str, Any]]:
         """The per-uid-per-feature query the proofs run (three equality filters)."""
@@ -136,7 +166,24 @@ def test_event_carries_attribution_and_groups_by_invocation_ordinal() -> None:
     assert event.cost_status == CostStatus.UNPRICED
 
 
-def test_reported_usage_is_priced_on_the_gateway_rate_card() -> None:
+@pytest.mark.parametrize(
+    'frozen, expected_card_id, expected_cost_micro_usd',
+    [
+        (datetime(2026, 10, 17, tzinfo=timezone.utc), 'vertex.gemini-2.5-flash.2026-10-15', 540_000),
+        (datetime(2026, 10, 18, tzinfo=timezone.utc), 'vertex.gemini-2.5-flash.2026-10-18', 300_000),
+    ],
+)
+def test_reported_usage_is_priced_on_the_gateway_rate_card(
+    monkeypatch, frozen, expected_card_id, expected_cost_micro_usd
+) -> None:
+    class FrozenDateTime(datetime):
+        _now = frozen
+
+        @classmethod
+        def now(cls, tz=None):
+            return cls._now.astimezone(tz) if tz else cls._now.replace(tzinfo=None)
+
+    monkeypatch.setattr(accounting, 'datetime', FrozenDateTime)
     usage = ProviderUsage(
         prompt_tokens=1_000_000, uncached_input_tokens=1_000_000, output_tokens=0, total_tokens=1_000_000
     )
@@ -144,8 +191,8 @@ def test_reported_usage_is_priced_on_the_gateway_rate_card() -> None:
 
     assert event.usage_status == UsageStatus.CONFIRMED
     assert event.cost_status == CostStatus.ESTIMATED
-    assert event.rate_card_id == 'vertex.gemini-2.5-flash.2026-07-17'
-    assert event.estimated_cost_micro_usd and event.estimated_cost_micro_usd > 0
+    assert event.rate_card_id == expected_card_id
+    assert event.estimated_cost_micro_usd == expected_cost_micro_usd
 
 
 def test_caller_priced_usage_replaces_a_missing_rate_card() -> None:
@@ -192,6 +239,15 @@ def test_record_writes_one_immutable_row_with_the_tier_snapshot(ledger_client) -
     assert rows[0]['subscription_tier'] == 'basic'
     assert rows[0]['plan_id'] == 'basic'
     assert rows[0]['caller'] == 'desktop_proxy'
+
+
+def test_record_managed_attempt_enables_account_deletion_fence(monkeypatch, ledger_client) -> None:
+    captured: list[dict[str, Any]] = []
+    monkeypatch.setattr(ledger, 'record_llm_gateway_attempt', lambda _event, **kwargs: captured.append(kwargs) or True)
+
+    assert ledger.record_managed_attempt(_attempt())
+
+    assert captured[0]['fence_account_deletion'] is True
 
 
 def test_schedule_is_inert_when_accounting_is_off(monkeypatch) -> None:
@@ -249,7 +305,6 @@ async def test_shutdown_drains_and_closes_the_pool_but_allows_a_later_lifespan(m
     assert ledger._ledger_executor is None
 
 
-@pytest.mark.slow
 @pytest.mark.asyncio
 async def test_the_pending_cap_counts_writes_until_firestore_actually_returns(monkeypatch) -> None:
     import threading
@@ -271,6 +326,8 @@ async def test_the_pending_cap_counts_writes_until_firestore_actually_returns(mo
         assert ledger.schedule_managed_attempt(_attempt(request_id='c')) is False  # cap holds
     finally:
         release.set()
+        # The short timeout above shows it does not free a slot; the drain must outlast a loaded runner.
+        monkeypatch.setenv(ledger.ACCOUNTING_WRITE_TIMEOUT_SECONDS_ENV_VAR, '5')
         await ledger.drain_pending_writes()
     assert not ledger._pending_writes
 
@@ -295,7 +352,7 @@ def _request(body: bytes = b'{"contents":[{"parts":[{"text":"hello"}]}]}') -> Re
             'method': 'POST',
             'path': '/v1/proxy/gemini/models/gemini-2.5-flash:generateContent',
             'query_string': b'',
-            'headers': [(b'x-omi-request-id', b'request-12345678')],
+            'headers': [(b'x-omi-request-id', b'b87d6cf8-c82d-48d3-90d3-c0350a7c9d19')],
         },
         receive,
     )
@@ -327,7 +384,9 @@ def _telemetry(provider: str, *, uid: str | None = UID, payer: str = 'omi') -> d
 @pytest.fixture
 def scheduled(monkeypatch) -> list[ManagedAttempt]:
     calls: list[ManagedAttempt] = []
-    monkeypatch.setattr(desktop_proxy, 'schedule_managed_attempt', lambda attempt: calls.append(attempt) or True)
+    monkeypatch.setattr(
+        desktop_gemini_telemetry, 'schedule_managed_attempt', lambda attempt: calls.append(attempt) or True
+    )
     monkeypatch.setattr(desktop_proxy.sys, 'stdout', io.StringIO())
     return calls
 
@@ -351,7 +410,7 @@ def test_direct_routes_write_one_ledger_attempt_at_the_terminal_point(scheduled,
     assert attempt.configured_model == 'gemini-2.5-flash'
     assert attempt.api_surface == 'gemini_generateContent'
     assert attempt.route_artifact_id == f'desktop_proxy.{provider}'
-    assert attempt.request_id == 'request-12345678'
+    assert attempt.request_id == 'b87d6cf8-c82d-48d3-90d3-c0350a7c9d19'
     assert (attempt.invocation_id, attempt.ordinal, attempt.retry_ordinal, attempt.fallback_reason) == (
         telemetry.invocation_id,
         1,
@@ -430,117 +489,34 @@ def test_streaming_usage_observer_stops_at_a_bounded_buffer() -> None:
 
 
 @pytest.mark.asyncio
-async def test_synthetic_direct_proxy_call_lands_in_the_per_uid_per_feature_query(monkeypatch, ledger_client) -> None:
-    """S0 proof, proxy half: one company-paid Vertex call → one queryable ledger row."""
+async def test_company_paid_proxy_uses_gateway_without_direct_provider_fallback(monkeypatch) -> None:
+    """The gateway owns managed Gemini routing, reservation retries, and attempt accounting."""
+    from fastapi.responses import Response
 
-    class VertexClient:
-        async def post(self, url, *, params, content, headers):
-            return httpx.Response(
-                200,
-                request=httpx.Request('POST', url),
-                json={
-                    'candidates': [{'content': {'parts': [{'text': 'hi'}]}, 'finishReason': 'STOP'}],
-                    'usageMetadata': {
-                        'promptTokenCount': 120,
-                        'cachedContentTokenCount': 80,
-                        'candidatesTokenCount': 14,
-                    },
-                    'modelVersion': 'gemini-2.5-flash-001',
-                    'trafficType': 'PROVISIONED_THROUGHPUT',
-                },
-            )
-
-    async def route(path, _model, _action, _query):
-        return desktop_proxy.UpstreamRoute('https://provider.invalid', {}, {}, 'vertex_ai', 'adc', 'us-central1')
+    captured = {}
 
     async def meter(_uid, path, _model, _action):
         return path
 
-    monkeypatch.setattr(desktop_proxy.sys, 'stdout', io.StringIO())
-    monkeypatch.setattr(desktop_proxy, '_wait_for_disconnect', _never_disconnects)
-    monkeypatch.setattr(desktop_proxy, 'get_byok_key', lambda _: None)
-    monkeypatch.setattr(desktop_proxy, '_meter_server_request', meter)
-    monkeypatch.setattr(desktop_proxy, '_upstream', route)
-    monkeypatch.setattr(desktop_proxy, 'get_desktop_gemini_client', lambda: VertexClient())
-    monkeypatch.setattr(desktop_proxy, 'get_desktop_gemini_semaphore', lambda: asyncio.Semaphore(1))
-    monkeypatch.setattr(desktop_proxy.desktop_gemini_gateway, 'should_route_features_through_gateway', lambda: False)
-
-    response = await desktop_proxy._proxy(_request(), 'models/gemini-2.5-flash:generateContent', False, UID)
-    await ledger.drain_pending_writes()
-
-    assert response.status_code == 200
-    rows = ledger_client.spend_rows(uid=UID, feature='desktop_proactivity')
-    assert len(rows) == 1
-    row = rows[0]
-    assert row['caller'] == 'desktop_proxy'
-    assert row['payer'] == 'omi'
-    assert row['provider'] == 'gemini'
-    assert row['actual_model_version'] == 'gemini-2.5-flash-001'
-    assert row['traffic_type'] == 'PROVISIONED_THROUGHPUT'
-    assert (row['prompt_tokens'], row['cached_input_tokens'], row['output_tokens']) == (120, 80, 14)
-    assert row['cost_status'] == 'estimated'
-    assert row['estimated_cost_micro_usd'] > 0
-    assert row['cost_attribution_status'] == 'complete'
-    assert row['subscription_tier'] == 'basic'
-    assert ledger_client.spend_rows(uid='someone-else', feature='desktop_proactivity') == []
-
-
-@pytest.mark.asyncio
-async def test_a_saturated_reservation_leaves_one_row_per_dispatch(monkeypatch, ledger_client) -> None:
-    """Attempt 1 (PT reservation) comes back full, attempt 2 (shared capacity) succeeds: two rows, one invocation."""
-    statuses = iter([429, 200])
-
-    class Client:
-        async def post(self, url, *, params, content, headers):
-            status = next(statuses)
-            if status == 429:
-                return httpx.Response(
-                    429,
-                    request=httpx.Request('POST', url),
-                    json={
-                        'error': {
-                            'code': 429,
-                            'status': 'RESOURCE_EXHAUSTED',
-                            'message': 'Provisioned throughput exhausted',
-                        }
-                    },
-                )
-            return httpx.Response(
-                200,
-                request=httpx.Request('POST', url),
-                json={
-                    'candidates': [{'finishReason': 'STOP'}],
-                    'usageMetadata': {'promptTokenCount': 9, 'candidatesTokenCount': 3},
-                },
-            )
-
-    async def route(path, model, _action, _query, request_type=None):
-        return desktop_proxy.UpstreamRoute('https://provider.invalid', {}, {}, 'vertex_ai', 'adc', 'us-central1')
-
-    async def meter(_uid, path, _model, _action):
-        return path
+    async def gateway(request, body, *, model, action, streaming, uid, telemetry):
+        captured.update(model=model, action=action, streaming=streaming, uid=uid, body=body)
+        telemetry.provider = 'llm_gateway'
+        telemetry.complete(outcome='success', status_code=200, retryable=False, phase='gateway')
+        return Response(b'{"candidates":[{"content":{"parts":[{"text":"hi"}]}}]}', media_type='application/json')
 
     monkeypatch.setattr(desktop_proxy.sys, 'stdout', io.StringIO())
-    monkeypatch.setattr(desktop_proxy, '_wait_for_disconnect', _never_disconnects)
     monkeypatch.setattr(desktop_proxy, 'get_byok_key', lambda _: None)
     monkeypatch.setattr(desktop_proxy, '_meter_server_request', meter)
-    monkeypatch.setattr(desktop_proxy, '_upstream', route)
-    monkeypatch.setattr(desktop_proxy, '_recovery_plan', lambda *_: [('gemini-2.5-flash', 'shared')])
-    monkeypatch.setattr(desktop_proxy, 'get_desktop_gemini_client', lambda: Client())
-    monkeypatch.setattr(desktop_proxy, 'get_desktop_gemini_semaphore', lambda: asyncio.Semaphore(1))
-    monkeypatch.setattr(desktop_proxy.desktop_gemini_gateway, 'should_route_features_through_gateway', lambda: False)
+    monkeypatch.setattr(desktop_proxy, '_proxy_via_gateway', gateway)
+    monkeypatch.setattr(desktop_proxy, '_upstream', lambda *_args, **_kwargs: pytest.fail('direct provider path used'))
 
     response = await desktop_proxy._proxy(_request(), 'models/gemini-2.5-flash:generateContent', False, UID)
-    await ledger.drain_pending_writes()
 
     assert response.status_code == 200
-    rows = sorted(ledger_client.spend_rows(uid=UID, feature='desktop_proactivity'), key=lambda r: r['retry_ordinal'])
-    assert [(r['retry_ordinal'], r['outcome'], r['error_class'], r['fallback_reason']) for r in rows] == [
-        (1, 'error', 'provider_capacity', None),
-        (2, 'success', 'none', 'overflow_recovery'),
-    ]
-    assert {r['invocation_id'] for r in rows} == {rows[0]['invocation_id']}
-    assert rows[0]['usage_status'] == 'not_reported' and rows[1]['prompt_tokens'] == 9
+    assert captured['model'] == 'gemini-2.5-flash'
+    assert captured['action'] == 'generateContent'
+    assert captured['streaming'] is False
+    assert captured['uid'] == UID
 
 
 # --- omni relay: one row per observed provider turn ---------------------------------------
@@ -551,6 +527,7 @@ class _FakeUpstream:
 
     def __init__(self, frames: list[str | bytes], drained: asyncio.Event) -> None:
         self.frames = frames
+        self.url: str | None = None
         self.sent: list[str | bytes] = []
         self._drained = drained
 
@@ -582,7 +559,7 @@ def _client_socket(
     provider: str,
     *,
     model: str | None,
-    client_frames: list[str],
+    client_frames: list[str | bytes],
     drained: asyncio.Event,
     fail_downstream_send: bool = False,
 ):
@@ -592,14 +569,15 @@ def _client_socket(
 
         def __init__(self) -> None:
             self.sent: list[Any] = []
+            self.closed = {}
             self._pending = list(client_frames)
             self._fail_downstream_send = fail_downstream_send
 
         async def accept(self) -> None:
             return None
 
-        async def close(self, **_: Any) -> None:
-            return None
+        async def close(self, **kwargs: Any) -> None:
+            self.closed = kwargs
 
         async def send_text(self, text: str) -> None:
             if self._fail_downstream_send:
@@ -613,7 +591,8 @@ def _client_socket(
 
         async def receive(self) -> dict[str, Any]:
             if self._pending:
-                return {'type': 'websocket.receive', 'text': self._pending.pop(0)}
+                frame = self._pending.pop(0)
+                return {'type': 'websocket.receive', 'text' if isinstance(frame, str) else 'bytes': frame}
             await drained.wait()
             return {'type': 'websocket.disconnect'}
 
@@ -629,7 +608,7 @@ async def _run_relay(
     *,
     provider: str,
     model: str | None,
-    client_frames: list[str],
+    client_frames: list[str | bytes],
     upstream_frames: list[str | bytes],
     byok: bool = False,
     byok_enrolled: bool | None = None,
@@ -642,11 +621,9 @@ async def _run_relay(
     validated = {provider: 'sk-user'} if byok else {}
     monkeypatch.setattr(omni_relay, 'raise_if_gateway_feature_mode_blocks_direct_model_surface', lambda _surface: None)
     monkeypatch.setattr(omni_relay, 'run_blocking', _passthrough)
-    monkeypatch.setattr(omni_relay, '_verify_ws_auth', lambda _authz: UID)
-    monkeypatch.setattr(omni_relay, 'extract_byok_from_websocket', lambda _ws: dict(validated))
-    monkeypatch.setattr(omni_relay, 'validate_byok_websocket_keys', lambda _uid, keys: (dict(keys), None))
-    monkeypatch.setattr(omni_relay, 'set_validated_byok_keys', lambda _keys, _uid: None)
-    monkeypatch.setattr(omni_relay, 'is_trial_paywalled', lambda *_a, **_k: False)
+    monkeypatch.setattr(omni_relay, 'get_current_user_uid_ws_listen', AsyncMock(return_value=UID))
+    monkeypatch.setattr(omni_relay, 'enforce_account_deletion_ws_access', lambda _uid: None)
+    monkeypatch.setattr(omni_relay, 'get_byok_keys', lambda: dict(validated))
     monkeypatch.setattr(
         omni_relay.users_db, 'is_byok_active', lambda _uid: byok if byok_enrolled is None else byok_enrolled
     )
@@ -661,8 +638,15 @@ async def _run_relay(
         '_count_relay_response',
         lambda _uid: (0, {'plan': PlanType.basic, 'allowed': True, 'unit': 'questions', 'used': 0.0, 'limit': 30.0}),
     )
-    monkeypatch.setattr(omni_relay, '_upstream', lambda _provider, _model: (('wss://upstream.invalid', {}), None))
-    monkeypatch.setattr(omni_relay.websockets, 'connect', lambda *_a, **_k: _FakeConnect(upstream))
+    monkeypatch.setattr(omni_relay, 'get_byok_key', validated.get)
+    monkeypatch.setenv('OPENAI_API_KEY', 'test-platform')
+    monkeypatch.setenv('GEMINI_API_KEY', 'test-platform')
+
+    def connect(url, **kwargs):
+        upstream.url = url
+        return _FakeConnect(upstream)
+
+    monkeypatch.setattr(omni_relay.websockets, 'connect', connect)
     socket = _client_socket(
         provider,
         model=model,
@@ -711,6 +695,7 @@ async def test_synthetic_relay_turn_lands_in_the_per_uid_per_feature_query(monke
     # The relay still relayed: both frames reached the client, the setup reached the provider.
     assert len(socket.sent) == 2
     assert len(upstream.sent) == 1
+    assert upstream.url == 'wss://api.openai.com/v1/realtime?model=gpt-realtime-2'
 
     rows = ledger_client.spend_rows(uid=UID, feature=DESKTOP_REALTIME_FEATURE)
     assert len(rows) == 1
@@ -912,15 +897,104 @@ async def test_a_turn_without_usage_stays_unpriced(monkeypatch, ledger_client) -
 
 
 @pytest.mark.asyncio
-async def test_an_unknown_model_stays_unpriced_but_attributed(monkeypatch, ledger_client) -> None:
+@pytest.mark.parametrize('provider, model', [('openai', 'gpt-realtime-mini'), ('gemini', 'gpt-realtime-2')])
+async def test_managed_relay_rejects_unknown_or_wrong_provider_model(monkeypatch, provider, model):
+    socket, upstream = await _run_relay(
+        monkeypatch, provider=provider, model=model, client_frames=[], upstream_frames=[]
+    )
+    assert socket.closed == {'code': 1008, 'reason': 'unsupported_model'}
+    assert upstream.url is None
+
+
+@pytest.mark.asyncio
+async def test_byok_keeps_custom_model(monkeypatch, ledger_client):
+    _, upstream = await _run_relay(
+        monkeypatch,
+        provider='openai',
+        model='gpt-realtime-mini',
+        byok=True,
+        client_frames=[],
+        upstream_frames=[_OPENAI_DONE],
+    )
+    assert upstream.url.endswith('?model=gpt-realtime-mini')
+    await ledger.drain_pending_writes()
+    rows = ledger_client.spend_rows(uid=UID, feature=DESKTOP_REALTIME_FEATURE)
+    assert [(r['configured_model'], r['cost_status']) for r in rows] == [('gpt-realtime-mini', 'not_omi_cost')]
+
+
+@pytest.mark.asyncio
+async def test_managed_relay_uses_url_model_for_pricing(monkeypatch, ledger_client):
     await _run_relay(
-        monkeypatch, provider='openai', model='gpt-realtime-mini', client_frames=[], upstream_frames=[_OPENAI_DONE]
+        monkeypatch,
+        provider='openai',
+        model='gpt-realtime-2',
+        client_frames=[json.dumps({'session': {'model': 'unrelated'}})],
+        upstream_frames=[_OPENAI_DONE],
+    )
+    await ledger.drain_pending_writes()
+    rows = ledger_client.spend_rows(uid=UID, feature=DESKTOP_REALTIME_FEATURE)
+    assert [(r['configured_model'], r['cost_status']) for r in rows] == [('gpt-realtime-2', 'estimated')]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    'frame',
+    [
+        '{"setup":{"model":"models/other"}}',
+        b'{"setup":{"model":"models/gemini-2.5-flash-native-audio-preview-12-2025"}}',
+        'not json',
+    ],
+)
+async def test_managed_gemini_rejects_invalid_or_mismatched_setup_before_forwarding(monkeypatch, frame):
+    socket, upstream = await _run_relay(
+        monkeypatch,
+        provider='gemini',
+        model='gemini-3.1-flash-live-preview',
+        client_frames=[frame],
+        upstream_frames=[],
+    )
+    assert socket.closed == {'code': 1008, 'reason': 'unsupported_model'}
+    assert upstream.sent == []
+
+
+@pytest.mark.asyncio
+async def test_managed_gemini_uses_binary_setup_model_when_query_omitted(monkeypatch, ledger_client):
+    model = 'gemini-2.5-flash-native-audio-preview-12-2025'
+    setup = {'setup': {'model': f'models/{model}'}}
+    _, upstream = await _run_relay(
+        monkeypatch,
+        provider='gemini',
+        model=None,
+        client_frames=[json.dumps(setup).encode()],
+        upstream_frames=[
+            json.dumps(
+                {
+                    'serverContent': {'turnComplete': True},
+                    'usageMetadata': {
+                        'promptTokenCount': 12,
+                        'promptTokensDetails': [{'modality': 'AUDIO', 'tokenCount': 12}],
+                    },
+                }
+            )
+        ],
+    )
+    assert json.loads(upstream.sent[0]) == setup
+    await ledger.drain_pending_writes()
+    rows = ledger_client.spend_rows(uid=UID, feature=DESKTOP_REALTIME_FEATURE)
+    assert [(r['configured_model'], r['cost_status']) for r in rows] == [(model, 'estimated')]
+
+
+@pytest.mark.asyncio
+async def test_a_missing_rate_stays_unpriced_but_attributed(monkeypatch, ledger_client) -> None:
+    monkeypatch.setattr(omni_relay, 'price_realtime_turn', lambda *_: None)
+    await _run_relay(
+        monkeypatch, provider='openai', model='gpt-realtime-2', client_frames=[], upstream_frames=[_OPENAI_DONE]
     )
     await ledger.drain_pending_writes()
 
     rows = ledger_client.spend_rows(uid=UID, feature=DESKTOP_REALTIME_FEATURE)
     assert [(r['configured_model'], r['usage_status'], r['cost_status'], r['prompt_tokens']) for r in rows] == [
-        ('gpt-realtime-mini', 'confirmed', 'unpriced', 300)
+        ('gpt-realtime-2', 'confirmed', 'unpriced', 300)
     ]
 
 
@@ -953,7 +1027,6 @@ async def test_relay_frames_without_a_turn_write_nothing(monkeypatch, ledger_cli
 # --- deploy contract ------------------------------------------------------------------
 
 
-@pytest.mark.slow
 def test_the_accounting_switch_reaches_every_serving_identity_of_both_surfaces() -> None:
     """The manifest declares the flag; these are the files that actually put it on the pod/revision."""
     backend = Path(__file__).resolve().parents[2]
@@ -989,3 +1062,11 @@ async def test_two_open_responses_at_disconnect_are_two_distinct_rows(monkeypatc
         ('1', 'resp_a', 'cancelled'),
         ('2', 'resp_b', 'cancelled'),
     ]
+
+
+@pytest.fixture(autouse=True)
+def held_discovery_leases_for_request_matrix(monkeypatch):
+    """Keep synthetic discovery separate from customer-attempt/accounting fixtures."""
+    from utils.llm import vertex_reservation_state
+
+    monkeypatch.setattr(vertex_reservation_state, 'discovery_models', lambda _: frozenset())

@@ -51,6 +51,67 @@ private actor SystemCalendarUploaderStub: DesktopMeetingUploading {
 final class SystemCalendarMeetingContextServiceTests: XCTestCase {
   private let referenceDate = Date(timeIntervalSince1970: 1_750_000_000)
 
+  func testContinuityReadsOnlyActiveAuthorizedEventsCoveringBothSidesAndNeverUploads() async {
+    let provider = SystemCalendarProviderStub(
+      state: .allowed,
+      snapshots: [
+        snapshot(
+          id: "same", title: "Call", start: referenceDate.addingTimeInterval(-600),
+          end: referenceDate.addingTimeInterval(10)),
+        snapshot(
+          id: "next", title: "Next", start: referenceDate.addingTimeInterval(-10),
+          end: referenceDate.addingTimeInterval(600)),
+        snapshot(
+          id: "all-day", title: "Day", start: referenceDate.addingTimeInterval(-600),
+          end: referenceDate.addingTimeInterval(600), isAllDay: true),
+        snapshot(
+          id: "canceled", title: "Canceled", start: referenceDate.addingTimeInterval(-600),
+          end: referenceDate.addingTimeInterval(600), isCanceled: true),
+      ])
+    let uploader = SystemCalendarUploaderStub()
+    let service = SystemCalendarMeetingContextService(provider: provider, uploader: uploader)
+    let ids = await service.activeEventIDs(now: referenceDate, covering: referenceDate.addingTimeInterval(-150))
+    XCTAssertEqual(ids, ["same"])
+    let expired = await service.activeEventIDs(
+      now: referenceDate.addingTimeInterval(10),
+      covering: referenceDate.addingTimeInterval(-150))
+    XCTAssertEqual(expired, [], "cached events still expire at their actual end")
+    let counts = await provider.counts()
+    let uploads = await uploader.uploadedPayloads()
+    XCTAssertEqual(counts.requests, 0)
+    XCTAssertEqual(counts.reads, 1)
+    XCTAssertTrue(uploads.isEmpty)
+    for state in [SystemCalendarAuthorizationState.notDetermined, .unavailable] {
+      let blocked = SystemCalendarProviderStub(state: state)
+      let service = SystemCalendarMeetingContextService(provider: blocked, uploader: uploader)
+      let ids = await service.activeEventIDs(now: referenceDate)
+      let counts = await blocked.counts()
+      XCTAssertTrue(ids.isEmpty)
+      XCTAssertEqual(counts.requests, 0)
+      XCTAssertEqual(counts.reads, 0)
+    }
+  }
+
+  @MainActor
+  func testEachAccountGetsItsOwnCopyOfAnEvent() async {
+    let owners = RuntimeOwnerAuthorityTestFixture()
+    let provider = SystemCalendarProviderStub(
+      state: .allowed,
+      snapshots: [
+        snapshot(id: "event", title: "Call", start: referenceDate, end: referenceDate.addingTimeInterval(600))
+      ])
+    let uploader = SystemCalendarUploaderStub()
+    let service = SystemCalendarMeetingContextService(provider: provider, uploader: uploader)
+    let recording = DateInterval(start: referenceDate, duration: 600)
+    for (owner, total) in [("alice", 1), ("alice", 1), ("bob", 2), ("alice", 2)] {
+      await owners.establish(authOwnerID: owner)
+      await service.syncAuthorizedEvents(overlapping: recording)
+      let uploads = await uploader.uploadedPayloads()
+      XCTAssertEqual(uploads.count, total, owner)
+    }
+    await owners.restore()
+  }
+
   func testPayloadSelectionIsBoundedDeduplicatedAndPrivacyScoped() throws {
     let interval = DateInterval(
       start: referenceDate.addingTimeInterval(-1_800),
@@ -124,7 +185,10 @@ final class SystemCalendarMeetingContextServiceTests: XCTestCase {
     XCTAssertEqual(teams?.platform, "Teams")
   }
 
+  @MainActor
   func testDeniedPermissionDoesNotPromptAgainOrReadEvents() async {
+    let owners = RuntimeOwnerAuthorityTestFixture()
+    await owners.establish(authOwnerID: "calendar-test")
     let provider = SystemCalendarProviderStub(state: .notDetermined, grantsAccess: false)
     let uploader = SystemCalendarUploaderStub()
     let service = SystemCalendarMeetingContextService(provider: provider, uploader: uploader)
@@ -139,9 +203,13 @@ final class SystemCalendarMeetingContextServiceTests: XCTestCase {
     XCTAssertEqual(counts.requests, 1)
     XCTAssertEqual(counts.reads, 0)
     XCTAssertTrue(uploaded.isEmpty)
+    await owners.restore()
   }
 
+  @MainActor
   func testAuthorizedSyncUploadsEachEventIdentifierOnlyOnce() async {
+    let owners = RuntimeOwnerAuthorityTestFixture()
+    await owners.establish(authOwnerID: "calendar-test")
     let event = snapshot(
       id: "event-1",
       title: "Weekly sync",
@@ -161,37 +229,34 @@ final class SystemCalendarMeetingContextServiceTests: XCTestCase {
     let counts = await provider.counts()
     XCTAssertEqual(uploaded.map(\.calendarEventID), ["event-1"])
     XCTAssertEqual(counts.reads, 2)
+    await owners.restore()
   }
 
-  func testTriggerObservationUsesExistingGrantWithoutPromptOrUploadAndCapsAt32() async {
-    let events = (0..<40).map { index in
-      snapshot(
-        id: "event-\(index)", title: "Planning \(index)",
-        start: referenceDate.addingTimeInterval(-60),
-        end: referenceDate.addingTimeInterval(60))
-    }
-    let provider = SystemCalendarProviderStub(state: .allowed, snapshots: events)
+  func testMeetingBriefReadNeverPromptsOrUploads() async {
+    let event = snapshot(
+      id: "upcoming", title: "Design sync",
+      start: referenceDate.addingTimeInterval(900), end: referenceDate.addingTimeInterval(1800))
+    let provider = SystemCalendarProviderStub(state: .allowed, snapshots: [event])
     let uploader = SystemCalendarUploaderStub()
     let service = SystemCalendarMeetingContextService(provider: provider, uploader: uploader)
 
-    let observed = await service.authorizedTriggerEvents(around: referenceDate)
+    let events = await service.upcomingAuthorizedEvents(now: referenceDate, horizon: 3600)
 
-    XCTAssertEqual(observed.count, 32)
-    XCTAssertTrue(observed.allSatisfy { $0.eventType == "meeting" })
+    XCTAssertEqual(events.map(\.calendarEventID), ["upcoming"])
     let counts = await provider.counts()
-    let uploaded = await uploader.uploadedPayloads()
     XCTAssertEqual(counts.requests, 0)
     XCTAssertEqual(counts.reads, 1)
+    let uploaded = await uploader.uploadedPayloads()
     XCTAssertTrue(uploaded.isEmpty)
   }
 
-  func testTriggerObservationWithoutGrantIsNoMatchInputAndNeverPrompts() async {
+  func testMeetingBriefReadWithoutGrantIsSilent() async {
     let provider = SystemCalendarProviderStub(state: .notDetermined)
-    let service = SystemCalendarMeetingContextService(
-      provider: provider, uploader: SystemCalendarUploaderStub())
+    let service = SystemCalendarMeetingContextService(provider: provider, uploader: SystemCalendarUploaderStub())
 
-    let observed = await service.authorizedTriggerEvents(around: referenceDate)
-    XCTAssertTrue(observed.isEmpty)
+    let events = await service.upcomingAuthorizedEvents(now: referenceDate, horizon: 3600)
+
+    XCTAssertTrue(events.isEmpty)
     let counts = await provider.counts()
     XCTAssertEqual(counts.requests, 0)
     XCTAssertEqual(counts.reads, 0)

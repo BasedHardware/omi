@@ -3,8 +3,8 @@ Tests for HIGH priority LLM usage tracking (issue #4619).
 
 Verifies that track_usage context managers are properly placed around LLM calls in:
 - goals.py (suggest_goal, get_goal_advice, extract_and_update_goal_progress)
-- knowledge_graph.py (extract_knowledge_from_memory, rebuild_knowledge_graph.process_memory)
-- external_integrations.py (get_conversation_summary, generate_comprehensive_daily_summary)
+- knowledge_graph.py (extract_kg_from_text, rebuild_knowledge_graph.process_memory)
+- external_integrations.py (generate_comprehensive_daily_summary)
 - notifications.py (generate_notification_message, generate_credit_limit_notification)
 """
 
@@ -156,8 +156,9 @@ if pytz_stubbed:
 # Use _stub_module which only creates if not already loaded
 database_mod = _stub_module("database")
 if not hasattr(database_mod, '__path__'):
-    database_mod.__path__ = []
+    database_mod.__path__ = [str(BACKEND_DIR / "database")]
 for submodule in [
+    "auth",
     "redis_db",
     "memories",
     "conversations",
@@ -175,6 +176,7 @@ for submodule in [
     "goals",
     "knowledge_graph",
     "daily_summaries",
+    "screen_activity",
     "mem_db",
     "notifications",
 ]:
@@ -182,6 +184,7 @@ for submodule in [
     setattr(database_mod, submodule, mod)
 
 # Set needed attributes on db stubs
+sys.modules["database.auth"].get_user_name = MagicMock(return_value="User")
 # utils.conversations.location (imported by external_integrations for daily-summary
 # address fill) does `from database.redis_db import r`; the stub must provide it.
 sys.modules["database.redis_db"].r = MagicMock()
@@ -203,9 +206,16 @@ sys.modules["database.users"].get_user_profile = MagicMock(return_value={'time_z
 sys.modules["database.users"].get_user_language_preference = MagicMock(return_value='en')
 sys.modules["database.users"].get_people_by_ids = MagicMock(return_value=[])
 sys.modules["database.action_items"].get_action_items = MagicMock(return_value=[])
-sys.modules["database.daily_summaries"].create_daily_summary = MagicMock(return_value="summary-1")
+sys.modules["database.daily_summaries"].create_daily_summary_if_absent = MagicMock(return_value=("summary-1", True, {}))
 sys.modules["database.notifications"].get_user_time_zone = MagicMock(return_value="UTC")
 sys.modules["database.notifications"].get_token_only = MagicMock(return_value=None)
+client_mod = sys.modules["database._client"]
+client_mod.transactional = lambda fn: fn
+client_mod.db = MagicMock()
+client_mod.get_firestore_client = MagicMock(return_value=client_mod.db)
+if not hasattr(client_mod, "get_data_plane_firestore_client"):
+    client_mod.get_data_plane_firestore_client = MagicMock(side_effect=AssertionError("Unexpected data read"))
+client_mod.is_expired_transaction_error = MagicMock(return_value=False)
 
 # --- Don't stub models — it's a real package on disk ---
 # Only add missing attributes if the real modules can't be loaded
@@ -216,6 +226,33 @@ if not hasattr(llms_mod, '__path__'):
     llms_mod.__path__ = []
 _stub_module("utils.llms.memory")
 sys.modules["utils.llms.memory"].get_prompt_memories = MagicMock(return_value=("TestUser", "some memories"))
+
+
+# --- Stub utils.memory.memory_service.MemoryService (canonical memory read path) ---
+class _StubMemoryRecord:
+    def __init__(self, content, is_locked=False):
+        self.content = content
+        self.is_locked = is_locked
+
+    def dict(self):
+        return {'content': self.content, 'is_locked': self.is_locked}
+
+
+class _StubMemoryService:
+    records = []
+
+    def __init__(self, *args, **kwargs):
+        pass
+
+    def read(self, uid, *, limit=100, offset=0, **kwargs):
+        return list(_StubMemoryService.records)
+
+
+memory_pkg_mod = _stub_module("utils.memory")
+if not hasattr(memory_pkg_mod, '__path__'):
+    memory_pkg_mod.__path__ = []
+memory_service_mod = _stub_module("utils.memory.memory_service")
+memory_service_mod.MemoryService = _StubMemoryService
 
 # --- Import real usage_tracker ---
 _restore_usage_tracker_import_path()
@@ -321,7 +358,7 @@ class TestGoalsTracking:
 
         mock_llm_mini.invoke = capturing_invoke
         # Provide memories so suggest_goal doesn't return early with default
-        sys.modules["database.memories"].get_memories = MagicMock(return_value=[{'content': 'User is learning Python'}])
+        _StubMemoryService.records = [_StubMemoryRecord('User is learning Python')]
         try:
             from utils.llm.goals import suggest_goal
 
@@ -330,6 +367,7 @@ class TestGoalsTracking:
             assert captured_ctx.get('uid') == "test-uid-123"
         finally:
             mock_llm_mini.invoke = original_invoke
+            _StubMemoryService.records = []
 
     def test_get_goal_advice_sets_context(self):
         """Verify get_goal_advice sets the usage context during LLM call."""
@@ -350,9 +388,11 @@ class TestGoalsTracking:
             'current_value': 5,
             'target_value': 20,
             'goal_type': 'numeric',
+            'is_active': True,
         }
         sys.modules["database.goals"].get_user_goal = MagicMock(return_value=_goal)
         sys.modules["database.goals"].get_user_goals = MagicMock(return_value=[_goal])
+        sys.modules["database.goals"].get_goal_by_id = MagicMock(return_value=_goal)
         try:
             from utils.llm.goals import get_goal_advice
 
@@ -407,7 +447,7 @@ class TestKnowledgeGraphTracking:
         assert count == 2, f"Expected 2 track_usage(KNOWLEDGE_GRAPH) wrappers, found {count}"
 
     def test_extract_knowledge_sets_context(self):
-        """Verify extract_knowledge_from_memory sets context during LLM call."""
+        """Verify extract_kg_from_text sets context during LLM call."""
         captured_ctx = {}
         original_invoke = mock_llm_mini.invoke
 
@@ -420,9 +460,9 @@ class TestKnowledgeGraphTracking:
 
         mock_llm_mini.invoke = capturing_invoke
         try:
-            from utils.llm.knowledge_graph import extract_knowledge_from_memory
+            from utils.llm.knowledge_graph import extract_kg_from_text
 
-            extract_knowledge_from_memory("test-uid-kg", "User likes pizza", "mem-1", "TestUser")
+            extract_kg_from_text("test-uid-kg", "User likes pizza", user_name="TestUser")
             assert captured_ctx.get('feature') == Features.KNOWLEDGE_GRAPH
             assert captured_ctx.get('uid') == "test-uid-kg"
         finally:
@@ -432,36 +472,9 @@ class TestKnowledgeGraphTracking:
 class TestExternalIntegrationsTracking:
     """Verify track_usage wraps LLM calls in external_integrations.py."""
 
-    def test_get_conversation_summary_has_tracking(self):
+    def test_daily_summary_has_tracking(self):
         source = _read_source("utils/llm/external_integrations.py")
         assert "with track_usage(uid, Features.DAILY_SUMMARY):" in source
-
-    def test_both_daily_summary_calls_tracked(self):
-        source = _read_source("utils/llm/external_integrations.py")
-        count = source.count("with track_usage(uid, Features.DAILY_SUMMARY):")
-        assert count == 2, f"Expected 2 track_usage(DAILY_SUMMARY) wrappers, found {count}"
-
-    def test_get_conversation_summary_sets_context(self):
-        """Verify get_conversation_summary sets context during LLM call."""
-        captured_ctx = {}
-        original_invoke = mock_llm_mini.invoke
-
-        def capturing_invoke(prompt):
-            ctx = _usage_context.get()
-            if ctx:
-                captured_ctx['uid'] = ctx.uid
-                captured_ctx['feature'] = ctx.feature
-            return MagicMock(content="Summary: Do X, Y, Z")
-
-        mock_llm_mini.invoke = capturing_invoke
-        try:
-            from utils.llm.external_integrations import get_conversation_summary
-
-            get_conversation_summary("test-uid-summary", [])
-            assert captured_ctx.get('feature') == Features.DAILY_SUMMARY
-            assert captured_ctx.get('uid') == "test-uid-summary"
-        finally:
-            mock_llm_mini.invoke = original_invoke
 
 
 class TestNotificationsTracking:

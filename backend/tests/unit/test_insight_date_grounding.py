@@ -4,8 +4,8 @@ The proactive insight notifications and the memory extractors asked the model to
 about whether dated content is upcoming or in the future, but never told it what "today"
 is. With no anchor the model fell back to its training-cutoff year and flagged correctly
 recorded future-year dates as wrong ("your clock is wrong", "this date is in the future").
-These tests cover the fix: a shared current-date helper, the date injected into the four
-proactive prompts, and the two memory-extraction templates now requiring a current_date.
+These tests cover the fix: a shared current-date helper and the two memory-extraction
+templates now requiring a current_date.
 """
 
 import importlib.util
@@ -18,6 +18,7 @@ from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import pytest
+from utils.llm.model_config import LUNA_MODEL
 
 BACKEND_DIR = Path(__file__).resolve().parent.parent.parent
 
@@ -59,9 +60,22 @@ _nb = _mod("database.notifications")
 _nb.get_user_time_zone = MagicMock(return_value="UTC")
 _clients = _mod("utils.llm.clients")
 _clients.get_llm = MagicMock(return_value=MagicMock())
+_byok = _mod("utils.byok")
+_byok.has_byok_keys = MagicMock(return_value=False)
+_gw = _mod("utils.llm.gateway_client")
+_gw.should_route_features_through_gateway = MagicMock(return_value=False)
+_mc = _mod("utils.llm.model_config")
+_mc.get_model_config = MagicMock(return_value=(LUNA_MODEL, "openai"))
+_mc.uses_explicit_cache_and_chat_sanitizer = lambda model: bool(model) and (
+    str(model).startswith("gpt-5.6") or model == LUNA_MODEL
+)
+_pc = _mod("utils.llm.prompt_cache")
+_pc.EXPLICIT_CACHE_BREAKPOINT = {"mode": "explicit"}
+_pc.EXPLICIT_CACHE_OPTIONS = {"mode": "explicit", "ttl": "30m"}
+_pc.has_cacheable_prefix = MagicMock(return_value=False)
+_pc.bind_explicit_cache = MagicMock(side_effect=lambda runnable, **_: runnable)
 
 temporal = _load("utils.llm.temporal", "utils/llm/temporal.py")
-proactive = _load("utils.llm.proactive_notification", "utils/llm/proactive_notification.py")
 prompts = _load("utils.prompts", "utils/prompts.py")
 
 _FIXED = datetime(2026, 5, 21, 12, 0)
@@ -116,87 +130,6 @@ class TestDateInTz:
     def test_invalid_tz_falls_back_to_utc(self):
         dt = datetime(2026, 5, 21, 12, 0, tzinfo=timezone.utc)
         assert temporal.date_in_tz(dt, "Not/AZone") == "2026-05-21"
-
-
-def _capture_prompt(fn, **kwargs):
-    """Run a proactive builder with the LLM mocked and return the prompt string it built."""
-    captured = {}
-    structured = MagicMock()
-    structured.invoke.side_effect = lambda p: captured.__setitem__("prompt", p) or MagicMock()
-    llm = MagicMock()
-    llm.with_structured_output.return_value = structured
-    with patch.object(proactive, "get_llm", return_value=llm):
-        fn(**kwargs)
-    return captured["prompt"]
-
-
-class TestProactivePromptsGrounded:
-    def test_gate_prompt_states_today(self):
-        prompt = _capture_prompt(
-            proactive.evaluate_relevance,
-            user_name="Zach",
-            user_facts="",
-            goals=[],
-            current_messages=[],
-            recent_notifications=[],
-            current_date="2026-05-21",
-        )
-        assert "Today is 2026-05-21" in prompt
-
-    def test_generate_prompt_states_today(self):
-        prompt = _capture_prompt(
-            proactive.generate_notification,
-            user_name="Zach",
-            user_facts="",
-            goals=[],
-            past_conversations_str="",
-            current_messages=[],
-            recent_notifications=[],
-            frequency=3,
-            gate_reasoning="something",
-            current_date="2026-05-21",
-        )
-        assert "Today is 2026-05-21" in prompt
-
-    def test_critic_prompt_rejects_wrong_clock_claims(self):
-        prompt = _capture_prompt(
-            proactive.validate_notification,
-            user_name="Zach",
-            notification_text="Your system clock is wrong",
-            draft_reasoning="date looks like the future",
-            current_messages=[],
-            goals=[],
-            current_date="2026-05-21",
-        )
-        assert "2026-05-21" in prompt
-        # The critic must be told to reject the exact bug class.
-        assert "REJECT" in prompt and "clock" in prompt
-
-    def test_legacy_template_states_today(self):
-        prompt = _capture_prompt(
-            proactive.evaluate_proactive_notification,
-            user_name="Zach",
-            user_facts="",
-            goals=[],
-            past_conversations_str="",
-            current_messages=[],
-            recent_notifications=[],
-            frequency=3,
-            current_date="2026-05-21",
-        )
-        assert "Today is 2026-05-21" in prompt
-
-    def test_date_is_grounded_even_without_explicit_value(self):
-        # When the caller passes no date, the builder still injects a real one (UTC fallback).
-        prompt = _capture_prompt(
-            proactive.evaluate_relevance,
-            user_name="Zach",
-            user_facts="",
-            goals=[],
-            current_messages=[],
-            recent_notifications=[],
-        )
-        assert re.search(r"Today is \d{4}-\d{2}-\d{2}", prompt)
 
 
 class TestMemoryPromptsRequireDate:

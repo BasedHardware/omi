@@ -2,8 +2,31 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+	<key>UIApplicationSceneManifest</key>
+	<dict>
+		<key>UIApplicationSupportsMultipleScenes</key>
+		<false/>
+		<key>UISceneConfigurations</key>
+		<dict>
+			<key>UIWindowSceneSessionRoleApplication</key>
+			<array>
+				<dict>
+					<key>UISceneClassName</key>
+					<string>UIWindowScene</string>
+					<key>UISceneDelegateClassName</key>
+					<string>$(PRODUCT_MODULE_NAME).OmiSceneDelegate</string>
+					<key>UISceneConfigurationName</key>
+					<string>flutter</string>
+					<key>UISceneStoryboardFile</key>
+					<string>Main</string>
+				</dict>
+			</array>
+		</dict>
+	</dict>
 	<key>BGTaskSchedulerPermittedIdentifiers</key>
 	<array>
+		<string>com.omi.recording-sync.refresh</string>
+		<string>com.omi.on-device.processing</string>
 		<string>daily-summary</string>
 		<string>com.friend-app-with-wearable.ios12.daily-summary</string>
 		<string>dev.flutter.background.refresh</string>
@@ -13,6 +36,19 @@
 	<true/>
 	<key>CFBundleDevelopmentRegion</key>
 	<string>$(DEVELOPMENT_LANGUAGE)</string>
+	<key>INAlternativeAppNames</key>
+	<array>
+		<dict>
+			<key>INAlternativeAppName</key>
+			<string>Omi AI</string>
+			<key>INAlternativeAppNamePronunciationHint</key>
+			<string>oh me A I</string>
+		</dict>
+		<dict>
+			<key>INAlternativeAppName</key>
+			<string>Omi app</string>
+		</dict>
+	</array>
 	<key>CFBundleDisplayName</key>
 	<string>$(BUNDLE_DISPLAY_NAME)</string>
 	<key>CFBundleExecutable</key>
@@ -129,6 +165,30 @@
 		<key>DAMEnabled</key>
 		<true/>
 	</dict>
+	<key>NSAccessorySetupKitSupports</key>
+	<array>
+		<string>Bluetooth</string>
+	</array>
+	<key>NSAccessorySetupBluetoothServices</key>
+	<array>
+		<string>19B10000-E8F2-537E-4F6C-D104768A1214</string>
+		<string>632DE001-604C-446B-A80F-7963E950F3FB</string>
+		<string>1910</string>
+		<string>00001910-0000-1000-8000-00805F9B34FB</string>
+		<string>03D5D5C4-A86C-11EE-9D89-8F2089A49E7E</string>
+		<string>D5C4</string>
+		<string>4FAFC201-1FB5-459E-8FCC-C5C9C331914B</string>
+		<string>1A3FD0E7-B1F3-AC9E-2E49-B647B2C4F8DA</string>
+	</array>
+	<key>NSAccessorySetupBluetoothCompanyIdentifiers</key>
+	<array>
+		<string>005D</string>
+		<string>FFFF</string>
+	</array>
+	<key>NSAccessorySetupBluetoothNames</key>
+	<array>
+		<string>Pendant</string>
+	</array>
 	<key>NSBluetoothAlwaysUsageDescription</key>
 	<string>Omi uses Bluetooth to connect to your Omi wearable and stream its microphone audio to your phone — for example, to transcribe your meetings into notes and check the device's battery.</string>
 	<key>NSBluetoothPeripheralUsageDescription</key>
@@ -146,13 +206,13 @@
 	<key>NSHealthUpdateUsageDescription</key>
 	<string>Omi does not write any data to Apple Health. This string is only present because iOS requires it when the HealthKit framework is linked.</string>
 	<key>NSLocationAlwaysAndWhenInUseUsageDescription</key>
-	<string>When creating your memories, we use your location for determining where they were created.</string>
+	<string>Omi uses your location to record where your memories are created, show where your Omi device was last connected if you misplace it, and answer location-based questions in chat (such as weather and nearby places) using AI and web search.</string>
 	<key>NSLocationUsageDescription</key>
-	<string>When creating your memories, we use your location for determining where they were created.</string>
+	<string>Omi uses your location to record where your memories are created, show where your Omi device was last connected if you misplace it, and answer location-based questions in chat (such as weather and nearby places) using AI and web search.</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
-	<string>When creating your memories, we use your location for determining where they were created.</string>
+	<string>Omi uses your location to record where your memories are created, show where your Omi device was last connected if you misplace it, and answer location-based questions in chat (such as weather and nearby places) using AI and web search.</string>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>We need access to your microphone so you can share audio explanations of Bugs you find, and for voice commands.</string>
+	<string>Omi uses your microphone when you choose to record a conversation, dictate a message, use voice commands, or include audio in a bug report.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>We need access to your photo library to allow you to upload and share photos through Instabug.</string>
 	<key>NSRemindersFullAccessUsageDescription</key>
@@ -164,6 +224,8 @@
 	<key>PermissionGroupNotification</key>
 	<string>You need to enable notifications to receive your pro-active feedback.</string>
 	<key>UIApplicationSupportsIndirectInputEvents</key>
+	<true/>
+	<key>NSSupportsLiveActivities</key>
 	<true/>
 	<key>UIBackgroundModes</key>
 	<array>
@@ -183,8 +245,6 @@
 	<string>LaunchScreen</string>
 	<key>UIMainStoryboardFile</key>
 	<string>Main</string>
-	<key>UIRequiresFullScreen</key>
-	<true/>
 	<key>UIStatusBarHidden</key>
 	<false/>
 	<key>UISupportedExternalAccessoryProtocols</key>
@@ -194,6 +254,8 @@
 	<key>UISupportedInterfaceOrientations</key>
 	<array>
 		<string>UIInterfaceOrientationPortrait</string>
+		<string>UIInterfaceOrientationLandscapeLeft</string>
+		<string>UIInterfaceOrientationLandscapeRight</string>
 	</array>
 	<key>UISupportedInterfaceOrientations~ipad</key>
 	<array>
@@ -207,5 +269,11 @@
 	<string>$(PRODUCT_BUNDLE_IDENTIFIER)</string>
 	<key>com.posthog.posthog.AUTO_INIT</key>
 	<false/>
+	<key>klaviyo_automatic_push_token_forwarding</key>
+	<false/>
+	<key>NSUserActivityTypes</key>
+	<array>
+		<string>com.omi.siri.viewing</string>
+	</array>
 </dict>
 </plist>

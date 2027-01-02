@@ -491,15 +491,24 @@ package struct VoiceTurnTerminalRecord: Equatable, Sendable {
   package let turnID: VoiceTurnID
   package let reason: VoiceTurnTerminalReason
   package let route: VoiceTurnRoute
+  /// Whether the provider's full answer text had finished when the turn
+  /// terminalized. A turn cut mid-stream has complete playback semantics for
+  /// delivery, but its journaled content is a fragment; a turn terminalized
+  /// after the response finished produced complete text even when spoken
+  /// delivery was cut short. The journal surfaces this so later turns do not
+  /// re-deliver a finished answer out of context.
+  package let answerTextCompleted: Bool
 
   package init(
     turnID: VoiceTurnID,
     reason: VoiceTurnTerminalReason,
-    route: VoiceTurnRoute = .undecided
+    route: VoiceTurnRoute = .undecided,
+    answerTextCompleted: Bool = false
   ) {
     self.turnID = turnID
     self.reason = reason
     self.route = route
+    self.answerTextCompleted = answerTextCompleted
   }
 }
 
@@ -2192,8 +2201,11 @@ struct VoiceTurnReducer {
       return turn.phase == .awaitingResponse
     case .pendingTools, .screenEvidenceProtocol:
       return turn.phase == .awaitingTools
-    case .deferredCommit, .bargeInReplacement:
+    case .deferredCommit:
       return turn.phase == .awaitingResponse && turn.hubCommitPending
+    case .bargeInReplacement:
+      return (turn.phase == .awaitingResponse && turn.hubCommitPending)
+        || replacementOwnsCapturedInput(turn)
     case .playbackDrain:
       if case .playing = turn.phase { return true }
       return false
@@ -2207,6 +2219,16 @@ struct VoiceTurnReducer {
     case .hintVisibility:
       return true
     }
+  }
+
+  /// A replacement started while the user still holds (or has just released)
+  /// PTT owns the captured input until it is ready or its bounded window
+  /// expires. `.hubWarm` defers to it during recording, so its deadline must
+  /// stay admissible here; otherwise the fence is dropped as stale and a later
+  /// release waits on a replacement that never arrives.
+  private func replacementOwnsCapturedInput(_ turn: VoiceTurn) -> Bool {
+    guard case .replacing = turn.providerConnection else { return false }
+    return turn.phase.isRecording || turn.phase == .finalizing
   }
 
   /// A physical PTT release remains `.finalizing` until the reducer has
@@ -2396,7 +2418,11 @@ struct VoiceTurnReducer {
       model.duplicateTerminalCount += 1
       return
     }
-    let record = VoiceTurnTerminalRecord(turnID: turn.id, reason: reason, route: turn.route)
+    let record = VoiceTurnTerminalRecord(
+      turnID: turn.id,
+      reason: reason,
+      route: turn.route,
+      answerTextCompleted: turn.providerFinished)
     if turn.captureID != nil || turn.phase.isRecording || turn.phase == .finalizing {
       effects.append(.stopCapture(turnID: turn.id, captureID: turn.captureID))
     }

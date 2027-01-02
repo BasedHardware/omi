@@ -13,7 +13,7 @@ import pytest
 
 from llm_gateway.gateway.config_loader import feature_lane_id, load_gateway_config, load_generated_route_overrides
 from llm_gateway.gateway.schemas import Surface
-from utils.llm.model_config import get_all_configured_features, get_route_options, get_model, get_provider
+from utils.llm.model_config import LUNA_MODEL, get_all_configured_features, get_route_options, get_model, get_provider
 
 BACKEND_DIR = Path(__file__).resolve().parents[2]
 INVENTORY_PATH = BACKEND_DIR / 'docs' / 'llm' / 'model_endpoint_inventory.yaml'
@@ -57,20 +57,23 @@ DIRECT_PROVIDER_ALLOWLIST = {
     DirectUse('llm_gateway/routers/health.py', 'ANTHROPIC_API_KEY'),
     DirectUse('llm_gateway/routers/health.py', 'OPENAI_API_KEY'),
     DirectUse('llm_gateway/routers/health.py', 'PERPLEXITY_API_KEY'),
+    DirectUse('llm_gateway/routers/health.py', 'OPENROUTER_API_KEY'),
     DirectUse('routers/desktop_proxy.py', 'GEMINI_API_KEY'),
     DirectUse('routers/desktop_realtime.py', 'GEMINI_API_KEY'),
     DirectUse('routers/desktop_realtime.py', 'OPENAI_API_KEY'),
     DirectUse('routers/desktop_tts_updates.py', 'OPENAI_API_KEY'),
-    DirectUse('utils/llm/providers.py', 'ChatGoogleGenerativeAI'),
+    # utils/llm/providers.py ChatGoogleGenerativeAI and utils/llm/clients.py
+    # AsyncAnthropic / ChatAnthropic constructions moved behind lazy SDK
+    # materializers inside the same gateway seam files (deferred heavy imports),
+    # so the scanner no longer sees them as direct uses; the seam itself still
+    # owns every provider client construction.
     DirectUse('utils/llm/providers.py', 'ChatOpenAI'),
     DirectUse('utils/llm/providers.py', 'GEMINI_API_KEY'),
-    DirectUse('utils/llm/clients.py', 'AsyncAnthropic'),
     DirectUse('utils/llm/gateway_anthropic.py', 'AsyncAnthropic'),
-    DirectUse('utils/llm/clients.py', 'ChatAnthropic'),
     DirectUse('utils/llm/clients.py', 'ChatOpenAI'),
     DirectUse('utils/llm/clients.py', 'GEMINI_API_KEY'),
     DirectUse('utils/llm/clients.py', 'OpenAIEmbeddings'),
-    DirectUse('utils/memory_ingestion/export_runner.py', 'OPENAI_API_KEY'),
+    DirectUse('utils/tts.py', 'GEMINI_API_KEY'),
     DirectUse('utils/other/chat_file.py', 'AsyncOpenAI'),
     DirectUse('utils/other/chat_file.py', 'openai.chat.completions'),
     DirectUse('utils/other/chat_file.py', 'openai.files'),
@@ -78,12 +81,20 @@ DIRECT_PROVIDER_ALLOWLIST = {
     # (OpenAI-compatible surface); these never reach a provider directly.
     DirectUse('utils/llm/gateway_client.py', 'AsyncOpenAI'),
     DirectUse('utils/llm/gateway_client.py', 'OpenAI'),
-    DirectUse('utils/retrieval/agentic.py', 'anthropic_client.messages'),
+    # summary_embeddings.py is the single bounded embedding request the episode
+    # composer makes for owner-memory retrieval. It enforces the generated-compute
+    # budget and resolves the BYOK key before any IO, and routes through the
+    # gateway whenever gateway feature mode is on (production). The direct client
+    # is the non-gateway (dev/local) branch only: same provider, key custody and
+    # model as clients.py OpenAIEmbeddings, with SDK retries off and the caller's
+    # absolute deadline. It lives outside clients.py so the notes routing digest
+    # and paid checkpoints stay unchanged (#25340). Both branches are exercised by
+    # tests/unit/test_episode_summary_provider_bounds.py.
+    DirectUse('utils/llm/summary_embeddings.py', 'AsyncOpenAI'),
     DirectUse('routers/omni_relay.py', 'GEMINI_API_KEY'),
     DirectUse('routers/omni_relay.py', 'OPENAI_API_KEY'),
 }
 INVENTORIED_DIRECT_EXCEPTION_FILES = {
-    'routers/desktop_proactivity.py',
     'routers/omni_relay.py',
 }
 
@@ -105,7 +116,6 @@ KNOWN_DYNAMIC_FEATURE_SITES = frozenset(
         ('llm_gateway/gateway/config_loader.py', 'get_model', 'feature'),
         ('llm_gateway/gateway/config_loader.py', 'get_provider', 'feature'),
         ('utils/llm/clients.py', '_get_model_config', 'feature'),
-        ('utils/memory/belief_backfill.py', 'get_llm', 'BELIEF_BACKFILL_LLM_FEATURE'),
         ('utils/llm/clients.py', '_get_model_config', 'f'),
         ('utils/screen_frames/judge.py', 'get_llm', 'model_feature'),
         ('utils/managed_compute.py', 'get_provider', 'feature'),
@@ -241,11 +251,13 @@ def test_generated_gateway_lanes_apply_only_declared_gateway_route_overrides():
         assert route.provider_options == expected_options
 
 
-def test_persona_auth_tiers_resolve_to_fixed_gateway_models():
+def test_persona_auth_tiers_keep_distinct_reasoning_efforts():
     overrides = load_generated_route_overrides()
 
-    assert overrides['persona_chat'].primary.model == 'gpt-5-nano'
-    assert overrides['persona_chat_premium'].primary.model == 'gpt-5.6-luna'
+    assert overrides['persona_chat'].primary.model == LUNA_MODEL
+    assert overrides['persona_chat'].provider_options['reasoning_effort'] == 'low'
+    assert overrides['persona_chat_premium'].primary.model == LUNA_MODEL
+    assert overrides['persona_chat_premium'].provider_options['reasoning_effort'] == 'medium'
 
 
 def test_every_gpt5_generated_lane_pins_an_explicit_reasoning_effort():
@@ -254,7 +266,7 @@ def test_every_gpt5_generated_lane_pins_an_explicit_reasoning_effort():
     File chat ran unpinned with a 2048-token output cap, and the provider
     default can spend a capped completion budget on hidden reasoning before
     any answer text — the truncation failure desktop proactivity hit on its
-    direct path. Every OpenAI GPT-5 lane must name its effort explicitly.
+    direct path.     Every OpenAI GPT-5 lane, and gpt-x-luna, must name its effort explicitly.
     """
     overrides = load_generated_route_overrides()
 
@@ -262,7 +274,7 @@ def test_every_gpt5_generated_lane_pins_an_explicit_reasoning_effort():
         override = overrides.get(feature)
         model = override.primary.model if override is not None else get_model(feature)
         provider = override.primary.provider if override is not None else get_provider(feature)
-        if provider != 'openai' or not model.startswith('gpt-5'):
+        if provider != 'openai' or not (model.startswith('gpt-5') or model == LUNA_MODEL):
             continue
         options = get_route_options(feature, model, provider)
         if override is not None:
@@ -273,8 +285,6 @@ def test_every_gpt5_generated_lane_pins_an_explicit_reasoning_effort():
 def test_only_background_flex_routes_allow_the_documented_flex_timeout():
     config = load_gateway_config(prod_mode=True)
 
-    assert config.route_artifacts['route.memory_conflict.model_config.001'].timeouts.request_ms == 120_000
-    assert config.route_artifacts['route.memory_conflict_flex.model_config.001'].timeouts.request_ms == 900_000
     assert config.route_artifacts['route.memory_l2_flex.model_config.001'].timeouts.request_ms == 900_000
     assert config.route_artifacts['route.x_memory_extraction_flex.model_config.001'].timeouts.request_ms == 900_000
 
@@ -476,8 +486,7 @@ def test_managed_site_scan_sees_get_llm_literals():
     assert sites == {('utils/wrapped/probe.py', 'feature:wrapped_analysis')}
 
 
-@pytest.mark.slow
-def test_managed_call_sites_absent_from_the_inventory_fail_ci():
+def test_managed_call_sites_absent_from_the_inventory_fail_ci(managed_call_sites):
     """A managed get_llm or LLM REST host not listed on a surface row fails CI.
 
     This is the S7 automatic-or-dead check. Exact-set pin: new sites fail until
@@ -486,14 +495,13 @@ def test_managed_call_sites_absent_from_the_inventory_fail_ci():
     they spend through process_conversation, which is pinned on langchain /
     conversation_processing files.
 
-    Slow-marked per tests/README.md: it is a full-backend codebase scan, and
-    codebase greps leave the PR unit-test lane via ``@pytest.mark.slow`` rather
-    than the fast-unit duration allowlist.
+    Runs on pull requests: the selector adds this file to every backend Python
+    change, because it scans the source tree.
 
     red-proof: delete a known call_site from model_endpoint_inventory.yaml
     (the real file) and this assertion goes red.
     """
-    discovered = _scan_managed_call_sites()
+    discovered = managed_call_sites
     inventoried = _inventory_call_sites()
     missing = sorted(discovered - inventoried)
     stale = sorted(inventoried - discovered)
@@ -541,7 +549,6 @@ def test_direct_exception_files_follow_their_declared_gateway_policy():
 
     assert all(len(policies) == 1 for policies in policies_by_file.values())
     policy_by_file = {rel_path: next(iter(policies)) for rel_path, policies in policies_by_file.items()}
-    assert policy_by_file['routers/desktop_proactivity.py'] == 'acknowledged'
     assert policy_by_file['routers/omni_relay.py'] == 'blocked'
 
     for rel_path, policy in policy_by_file.items():
@@ -708,7 +715,7 @@ def test_resolver_scan_unfollowable_alias_is_dynamic():
     assert dynamic == {('snippet.py', 'get_llm', "{'x': get_llm}")}
 
 
-def test_resolver_feature_literals_are_configured_and_dynamic_sites_are_reviewed():
+def test_resolver_feature_literals_are_configured_and_dynamic_sites_are_reviewed(backend_sources):
     """Every literal feature must be mapped; new dynamic sites need review.
 
     Fail closed: never a silent fall-through to luna for an unmapped feature.
@@ -717,11 +724,9 @@ def test_resolver_feature_literals_are_configured_and_dynamic_sites_are_reviewed
     unknown_literals: list[str] = []
     dynamic_sites: set[tuple[str, str, str]] = set()
     started = time.perf_counter()
-    for path in _iter_backend_py_files():
-        rel = path.relative_to(BACKEND_DIR).as_posix()
+    for rel, source in backend_sources.items():
         if rel == _RESOLVER_DEFINITION_FILE:
             continue
-        source = path.read_text(encoding='utf-8')
         file_unknown, file_dynamic = scan_resolver_feature_calls(rel, source, configured)
         unknown_literals.extend(file_unknown)
         dynamic_sites.update(file_dynamic)
@@ -732,6 +737,12 @@ def test_resolver_feature_literals_are_configured_and_dynamic_sites_are_reviewed
         unknown_literals
     )
     assert dynamic_sites == KNOWN_DYNAMIC_FEATURE_SITES
+
+
+def test_dedupe_checkpoint_route_choices_are_configured():
+    # The reviewed conditional above is a dynamic site to the AST scanner;
+    # both possible literal routes must still be configured, without fallback.
+    assert {'conv_structure', 'memory_l1'} <= get_all_configured_features()
 
 
 def test_file_chat_completions_hop_the_gateway_in_feature_mode():
@@ -786,14 +797,17 @@ def _duplicate_inventory_call_sites() -> list[str]:
     return duplicates
 
 
-def _scan_managed_call_sites() -> set[tuple[str, str]]:
+@pytest.fixture(scope='module')
+def managed_call_sites(backend_sources: dict[str, str]) -> set[tuple[str, str]]:
+    """Scanned in setup: about 1 s of parsing, which leaves the per-test CPU limit no room on a slow runner."""
     sites: set[tuple[str, str]] = set()
-    extra_skip = {'charts', 'deploy', 'parakeet', 'diarizer', 'nllb_translation', 'modal'}
-    for path in _iter_backend_py_files():
-        rel = path.relative_to(BACKEND_DIR).as_posix()
+    extra_skip = {'charts', 'deploy', 'parakeet', 'diarizer', 'modal'}
+    for rel, source in backend_sources.items():
         if _is_skipped_path(rel) or rel.split('/', 1)[0] in extra_skip:
             continue
-        source = path.read_text(encoding='utf-8')
+        # A site needs ``get_llm`` or a vendor host in the text; parse only files that can have one.
+        if 'get_llm' not in source and not any(host in source for host in LLM_REST_HOSTS):
+            continue
         try:
             tree = ast.parse(source)
         except SyntaxError:
@@ -873,6 +887,9 @@ def _vendor_host_sites(
                     if host in sub.value:
                         found.add(host)
         return found
+
+    if not _hosts_in(tree):
+        return sites
 
     def _record(node: ast.AST) -> None:
         for host in _hosts_in(node):
@@ -1113,6 +1130,14 @@ def _direct_exception_policy(migration_status: str) -> str:
     if 'blocked during OMI_LLM_GATEWAY_FEATURE_MODE=gateway' in migration_status:
         return 'blocked'
     raise AssertionError(f'direct exception surface has no declared gateway policy: {migration_status!r}')
+
+
+@pytest.fixture(scope='module')
+def backend_sources() -> dict[str, str]:
+    """Every backend source by relative path, read once for the tests that scan the tree."""
+    return {
+        path.relative_to(BACKEND_DIR).as_posix(): path.read_text(encoding='utf-8') for path in _iter_backend_py_files()
+    }
 
 
 def _iter_backend_py_files():

@@ -9,19 +9,19 @@ lifecycle events and expected noise **cannot** be read as a customer-visible
 regression. It is the long form of the "Product analytics integrity" and "Fallback /
 resilience telemetry" sections of `desktop/macos/AGENTS.md`.
 
-Release identity is uniform across surfaces (Sentry + PostHog):
+Release identity is uniform across PostHog surfaces:
 
-| Dimension | PostHog key | Sentry | Source |
-|-----------|-------------|--------|--------|
-| App version | `app_version` | `release` (`v{ver}+{build}-macos`) | `CFBundleShortVersionString` |
-| App build | `app_build` | `release` (same tag) | `CFBundleVersion` |
-| Release channel | `update_channel` (`stable`/`beta`) | `dist` + `update_channel` tag | `AppBuild.currentUpdateChannel` |
-| Bundle id | — | `bundle_id` tag | `AppBuild.bundleIdentifier` |
+| Dimension | PostHog key | Source |
+|-----------|-------------|--------|
+| App version | `app_version` | `CFBundleShortVersionString` |
+| App build | `app_build` | `CFBundleVersion` |
+| Release channel | `update_channel` (`stable`/`beta`) | `AppBuild.currentUpdateChannel` |
 
 PostHog `app_version`/`app_build`/`update_channel` are registered as super-properties
 (`PostHogManager.register`) so **every** event — including `floating_bar_ptt_ended` —
-carries release identity. Sentry native crash/app-hang/watchdog events are
-build-attributable via `options.releaseName`/`options.dist` set at `SentrySDK.start`.
+carries release identity. Sentry was removed from the macOS client (2026-10); there is
+no native crash/app-hang telemetry source, so crash-free sessions has no authoritative
+signal until a replacement is deliberately chosen.
 
 ## Cross-cutting rules
 
@@ -39,7 +39,7 @@ build-attributable via `options.releaseName`/`options.dist` set at `SentrySDK.st
   minimum sample and the direction is adverse for the outcome of interest.
 - **Privacy.** Custom metric payloads use bounded dimensions only. No transcript,
   audio, prompt, custom device identifier, or free-form local error text is emitted
-  in PostHog properties or Sentry tags (enforced by `DesktopDiagnosticsManagerTests` /
+  in PostHog properties (enforced by `DesktopDiagnosticsManagerTests` /
   `TelemetryPrivacyBoundaryTests`).
 
 ## Metrics
@@ -51,7 +51,7 @@ the release-evidence layer (`#9523`) will consume.
 ### PTT terminal-outcome funnel — `ptt_audio_capture_lifecycle`
 
 - **Source event:** `desktop_health_event` with `event = ptt_audio_capture_lifecycle`
-  (`telemetry_schema_version >= 2`).
+  (`telemetry_schema_version >= 2`; `turn_kind` from version 3).
 - **Denominator (attempts):** all `ptt_audio_capture_lifecycle` events in the window,
   grouped by `failure_class`. Every terminal disposition — including success — is
   emitted remotely, so the denominator is queryable.
@@ -132,16 +132,13 @@ the release-evidence layer (`#9523`) will consume.
   `ptt_cascade`, …) keep known paths out of `other`.
 - **Window:** PT24H. **Minimum cohort:** 50 fallback-emitting users per build.
 
-### Crash-free sessions — doctor metric `crash_free_sessions`
+### Crash-free sessions — doctor metric `crash_free_sessions` (RETIRED)
 
-- **Source:** Sentry release health (auto session tracking) keyed by
-  `releaseName`/`dist`.
-- **Numerator:** sessions with a hard crash. **Denominator:** total started sessions
-  for the release. Filter by `release` (version+build) and `update_channel`; native
-  crashes are now build-attributable via `options.releaseName`/`options.dist`.
-- **Window:** PT24H. **Minimum cohort:** 100 sessions per build.
-- **Privacy:** native events carry only `update_channel`/`bundle_id` tags +
-  `diagnostic_area`/`failure_class`; no user content.
+- **Status:** retired with the Sentry removal. The previous authoritative source was
+  Sentry release health (auto session tracking) keyed by `releaseName`/`dist`; no
+  current surface measures hard crashes. Do not read PostHog `App Crash Detected`
+  (also removed) or absence of crash events as a crash-free rate. Reinstate this
+  metric only together with a deliberately chosen replacement crash reporter.
 
 ### Proactive advice delivery — doctor metric `proactive_delivery`
 
@@ -153,13 +150,18 @@ the release-evidence layer (`#9523`) will consume.
   With at least 10 eligible outcomes, exact-zero delivered outcomes is unhealthy.
 - **Alarm:** exact-zero advice users with at least 50 macOS DAU, or exact-zero
   delivered eligible outcomes, is unhealthy. Fewer than 50 DAU or fewer than 10
-  eligible delivery outcomes is `unknown`, never success or failure. The scheduled
-  `desktop_release_doctor.yml` job runs hourly, keeps one durable GitHub issue
-  open while unhealthy, closes it after measured recovery, and treats a broken
-  PostHog query as an alarm rather than silently passing.
-- **Monitor credentials:** the scheduled job reads the repository Actions secret
+  eligible delivery outcomes is `unknown`, never success or failure. The
+  `desktop_release_doctor.yml` hourly schedule is paused while the stale Beta
+  candidate tracked in issue #26838 is recovered. Re-enable the schedule when
+  that issue resolves; use manual dispatch while it is paused. Its `proactive-health`
+  job is schedule-only, so proactive-delivery measurements and durable alarms are also
+  paused; the workflow remains available for manual beta-freshness checks. When
+  scheduled again, it keeps one durable GitHub issue open while unhealthy,
+  closes it after measured recovery, and treats a broken PostHog query as an
+  alarm rather than silently passing.
+- **Monitor credentials:** when its schedule is active, the job reads the repository Actions secret
   `POSTHOG_PERSONAL_API_KEY` and Actions variables `POSTHOG_PROJECT_ID` and `POSTHOG_HOST`. It deliberately
-  does not use the approval-protected `prod` environment, which would leave hourly
+  does not use the approval-protected `prod` environment, which would leave scheduled
   checks waiting for a human. Missing configuration produces a neutral `unconfigured`
   result and no health alarm because no measurement occurred. A configured query that
   fails produces `monitor_error` and opens the durable issue; neither state turns the metric green.

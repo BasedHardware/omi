@@ -6,10 +6,12 @@ Messages are persistence-only writes (no LLM streaming) — they use
 streams AI responses.
 """
 
+from utils.generated_compute import require_generated_compute
+
 import logging
 from typing import Any, Callable, List, cast
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Query
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 
 import database.chat as chat_db
@@ -30,7 +32,11 @@ from utils.chat import initial_message_util
 from utils.chat_rating_triage import extract_rating_triage_fields
 from utils.llm.clients import get_llm
 from utils.llm.usage_tracker import Features, track_usage
-from utils.other import endpoints as auth
+from utils.other import chat_file_thumbnails, endpoints as auth
+from utils.other.chat_file import delete_session_files
+from utils.product_metrics import record_product_event
+from utils import feature_activity
+from config.on_demand_gates import CHAT
 
 logger = logging.getLogger(__name__)
 
@@ -109,10 +115,6 @@ class GenerateTitleRequest(BaseModel):
     messages: List[TitleMessageInput] = Field(..., min_length=1, max_length=50)
 
 
-class ChatMessageCountResponse(BaseModel):
-    count: int
-
-
 class DesktopMessageReconcilePageResponse(BaseModel):
     messages: list[Message]
     next_cursor: str | None
@@ -143,17 +145,6 @@ def get_chat_sessions(
     return chat_db.get_chat_sessions(uid, app_id=app_id, limit=limit, offset=offset, starred=starred)
 
 
-@router.get('/v2/chat-sessions/{session_id}', tags=['chat-sessions'], response_model=ChatSessionResponse)
-def get_chat_session(
-    session_id: str,
-    uid: str = Depends(auth.get_current_user_uid),
-):
-    result = chat_db.get_chat_session_by_id(uid, session_id)
-    if result is None:
-        raise HTTPException(status_code=404, detail='Chat session not found')
-    return result
-
-
 @router.patch('/v2/chat-sessions/{session_id}', tags=['chat-sessions'], response_model=ChatSessionResponse)
 def update_chat_session(
     session_id: str,
@@ -171,6 +162,7 @@ def delete_chat_session(
     session_id: str,
     uid: str = Depends(auth.get_current_user_uid),
 ):
+    delete_session_files(uid, session_id)
     chat_db.delete_chat_session(uid, session_id, cascade_messages=True)
     return {'status': 'ok'}
 
@@ -185,6 +177,7 @@ def delete_chat_session(
 @router.post('/v2/desktop/messages', tags=['chat-sessions'], response_model=SaveMessageResponse)
 def save_message(
     request: SaveMessageRequest,
+    http_request: Request,
     x_app_platform: str | None = Header(None),
     uid: str = Depends(auth.get_current_user_uid),
 ):
@@ -202,19 +195,11 @@ def save_message(
             journal_revision=request.journal_revision,
         )
     except chat_db.ClientMessageIdPayloadConflict as exc:
+        record_product_event('chat_message_sent', request=http_request, uid=uid, outcome='error')
         raise HTTPException(status_code=409, detail='client_message_id payload conflict') from exc
-    if request.sender == 'human' and request.message_source == 'desktop_chat':
-        try:
-            llm_usage_db.record_chat_quota_question(
-                uid,
-                idempotency_key=f'desktop_messages:{saved["id"]}',
-                source='desktop_messages',
-                message_id=saved['id'],
-                chat_session_id=saved.get('session_id'),
-                platform=x_app_platform,
-            )
-        except Exception:
-            logger.exception('Failed to record desktop chat quota question uid=%s message_id=%s', uid, saved['id'])
+    record_product_event('chat_message_sent', request=http_request, uid=uid, outcome='ok')
+    if request.sender == 'human':
+        feature_activity.note(uid, CHAT)
     return saved
 
 
@@ -226,7 +211,20 @@ def get_messages(
     offset: int = Query(0, ge=0),
     uid: str = Depends(auth.get_current_user_uid),
 ):
-    return chat_db.get_messages(uid, app_id=app_id, chat_session_id=session_id, limit=limit, offset=offset)
+    messages = chat_file_thumbnails.sign_message_chat_thumbnails(
+        uid,
+        chat_db.get_messages(uid, app_id=app_id, chat_session_id=session_id, limit=limit, offset=offset),
+    )
+    # One malformed/legacy stored row must not 500 the whole desktop history page.
+    return Message.deserialize_many_safe(
+        messages,
+        on_error=lambda record, exc: logger.warning(
+            'Skipping malformed desktop chat message %s for uid=%s: %s',
+            record.get('id') if isinstance(record, dict) else None,
+            uid,
+            type(exc).__name__,
+        ),
+    )
 
 
 @router.get(
@@ -251,8 +249,20 @@ def reconcile_messages(
         )
     except chat_db.MessageReconcileCursorError as exc:
         raise HTTPException(status_code=400, detail='invalid message reconciliation cursor') from exc
+    messages = chat_file_thumbnails.sign_message_chat_thumbnails(uid, messages)
+    # One malformed/legacy stored row must not 500 the reconcile page — guard it
+    # the same way the sibling /v2/desktop/messages list does, so the desktop can
+    # resume syncing past a poisoned row on the next page.
     return {
-        'messages': messages,
+        'messages': Message.deserialize_many_safe(
+            messages,
+            on_error=lambda record, exc: logger.warning(
+                'Skipping malformed desktop reconcile message %s for uid=%s: %s',
+                record.get('id') if isinstance(record, dict) else None,
+                uid,
+                type(exc).__name__,
+            ),
+        ),
         'next_cursor': next_cursor,
         'has_more': has_more,
     }
@@ -264,6 +274,8 @@ def delete_messages(
     session_id: str | None = Query(None),
     uid: str = Depends(auth.get_current_user_uid),
 ):
+    for owner_session_id in [session_id] if session_id else chat_db.get_session_ids_with_files(uid, app_id):
+        delete_session_files(uid, owner_session_id)
     count = chat_db.delete_messages(uid, app_id=app_id, session_id=session_id)
     return {'status': 'ok', 'deleted_count': count}
 
@@ -336,6 +348,11 @@ def generate_session_title(
     ),
 ):
     """Generate a title for a chat session based on its messages."""
+    # Same contract as /v2/chat/initial-message and PATCH /v2/chat-sessions/{id}: an unknown
+    # session is a 404, checked before spending an LLM call on a title that has nowhere to go.
+    if chat_db.get_chat_session_by_id(uid, request.session_id) is None:
+        raise HTTPException(status_code=404, detail='Chat session not found')
+    require_generated_compute(uid, 'session_titles')
     conversation = '\n'.join(f"{m.sender}: {m.text}" for m in request.messages[:10])
     prompt = (
         "Generate a short, descriptive title (max 6 words) for this chat conversation. "
@@ -353,12 +370,3 @@ def generate_session_title(
 
     chat_db.update_chat_session(uid, request.session_id, title=title)
     return {'title': title}
-
-
-@router.get('/v1/users/stats/chat-messages', tags=['chat-sessions'], response_model=ChatMessageCountResponse)
-def get_chat_message_count(
-    uid: str = Depends(auth.get_current_user_uid),
-):
-    """Get total count of chat messages for the user."""
-    count = chat_db.get_message_count(uid)
-    return {'count': count}

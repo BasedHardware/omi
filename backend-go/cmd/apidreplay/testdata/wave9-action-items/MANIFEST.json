@@ -1,0 +1,19 @@
+{
+  "cases": [
+    {
+      "id": "wave9-action-items-shared",
+      "sha256": "3db7803f6c283d18fd9722189e302d78f7237d5a75cdc2d3df078e6261972d51"
+    }
+  ],
+  "python": {
+    "commit": "483c30ee4c3f919e8d36f4c632aa348c1e11b6ab",
+    "recorder": "port-goldens/1"
+  },
+  "python_sources": {
+    "backend/database/action_items.py": "79446ec81a4d6ddb0fcf771926746fb809f670f3ef02b5a6557775ea488abc5e",
+    "backend/database/redis_db.py": "c6b9608a34b1be4cc9bb1480cbf20fbe3bb6df7b18cd99bcec78d4e4f50af3f2",
+    "backend/routers/action_items.py": "9edebf4cb198f2b43e580b286cc7548beaced014992f17b1d751f3c7f7496ab3"
+  },
+  "schema": "parity-manifest/v1",
+  "unit": "wave9-action-items"
+}

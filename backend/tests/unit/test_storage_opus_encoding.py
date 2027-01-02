@@ -10,14 +10,24 @@ Verifies:
 - Download decodes Opus back to PCM
 """
 
+import hashlib
 import struct
 from unittest.mock import MagicMock, patch
 
 import pytest
 
-from utils.other import storage as storage_mod
+from utils.encryption import uses_at_rest_encryption
+from utils.other import audio_opus, storage as storage_mod
 
-requires_native_opus = pytest.mark.skipif(storage_mod.opuslib is None, reason="native libopus is not installed")
+requires_native_opus = pytest.mark.usefixtures('native_opus')
+
+
+@pytest.fixture(scope='module')
+def native_opus():
+    try:
+        audio_opus._get_opuslib()
+    except RuntimeError:
+        pytest.skip('native libopus is not installed')
 
 
 @pytest.fixture(autouse=True)
@@ -39,6 +49,12 @@ class TestOpusEncodeDecode:
         opus_data = storage_mod.encode_pcm_to_opus(pcm_data)
         decoded = storage_mod.decode_opus_to_pcm(opus_data)
         assert len(decoded) == len(pcm_data)
+
+    def test_lower_effort_is_applied_and_decodes_to_the_same_length(self):
+        pcm_data = b''.join(struct.pack('<h', (i * i // 40) % 16000 - 8000) for i in range(16000))
+        fast = storage_mod.encode_pcm_to_opus(pcm_data, complexity=0)
+        assert fast != storage_mod.encode_pcm_to_opus(pcm_data)
+        assert len(storage_mod.decode_opus_to_pcm(fast)) == len(pcm_data)
 
     def test_compression_ratio(self):
         """Opus should achieve at least 5x compression on 5s PCM chunks."""
@@ -146,6 +162,16 @@ class TestExtensionHelpers:
         assert storage_mod._strip_extension("file.unknown") == "file"
 
 
+def test_legacy_enhanced_chunk_verifies_the_pinned_plaintext(monkeypatch):
+    blob = MagicMock(generation=17, metadata={})
+    blob.download_as_bytes.return_value = b'ciphertext'
+    decrypt = MagicMock(return_value=(b'opus', 0))
+    monkeypatch.setattr(storage_mod.encryption, 'decrypt_audio_chunk', decrypt)
+    assert storage_mod._stored_chunk_generation(blob, 'uid', 'enhanced', b'opus', strict=True) == 17
+    blob.download_as_bytes.assert_called_once_with(if_generation_match=17)
+    decrypt.assert_called_once_with(b'ciphertext', 'uid')
+
+
 @requires_native_opus
 class TestUploadOpusEncoding:
     """Tests for upload_audio_chunk with always-on Opus encoding."""
@@ -153,6 +179,7 @@ class TestUploadOpusEncoding:
     def _setup_mock_bucket(self):
         mock_bucket = MagicMock()
         mock_blob = MagicMock()
+        mock_blob.generation = 17
         mock_bucket.blob.return_value = mock_blob
         storage_mod.storage_client.bucket.return_value = mock_bucket
         return mock_bucket, mock_blob
@@ -209,6 +236,264 @@ class TestUploadOpusEncoding:
         # The data passed to encrypt should be Opus-encoded (much smaller than 160000)
         call_args = mock_encryption.encrypt_audio_chunk.call_args[0]
         assert len(call_args[0]) < len(pcm_data)
+
+    @patch.object(storage_mod, 'users_db')
+    def test_upload_is_create_only(self, mock_users_db):
+        """Fresh chunk uploads carry the create-only generation precondition."""
+        _, mock_blob = self._setup_mock_bucket()
+
+        storage_mod.upload_audio_chunk(
+            chunk_data=b'\x00' * 640,
+            uid='test-uid',
+            conversation_id='conv-1',
+            timestamp=1234567890.123,
+            data_protection_level='standard',
+        )
+
+        assert mock_blob.upload_from_string.call_args.kwargs.get('if_generation_match') == 0
+
+    @patch.object(storage_mod, 'users_db')
+    def test_identical_retry_does_not_overwrite(self, mock_users_db):
+        """A precondition collision with identical plaintext is a no-op, not a new generation."""
+        _, mock_blob = self._setup_mock_bucket()
+        recorded = {}
+
+        def upload(data, **kwargs):
+            if 'payload' not in recorded:
+                recorded['payload'] = data
+                raise storage_mod.PreconditionFailed('generation precondition failed')
+            recorded['overwrite'] = True
+
+        mock_blob.upload_from_string.side_effect = upload
+        mock_blob.reload.side_effect = lambda **kwargs: setattr(
+            mock_blob, 'metadata', {'sha256': hashlib.sha256(recorded['payload']).hexdigest()}
+        )
+
+        path = storage_mod.upload_audio_chunk(
+            chunk_data=b'\x00' * 640,
+            uid='test-uid',
+            conversation_id='conv-1',
+            timestamp=1234567890.123,
+            data_protection_level='standard',
+        )
+
+        assert path.endswith('.opus')
+        mock_blob.download_as_bytes.assert_not_called()
+        assert 'overwrite' not in recorded, 'identical retry must not overwrite the committed generation'
+
+    @patch.object(storage_mod, 'users_db')
+    def test_divergent_retry_overwrites_like_before(self, mock_users_db):
+        """A collision with genuinely different bytes keeps the historical update-in-place semantics."""
+        _, mock_blob = self._setup_mock_bucket()
+        attempts = []
+
+        def upload(data, **kwargs):
+            attempts.append(kwargs.get('if_generation_match'))
+            if len(attempts) == 1:
+                raise storage_mod.PreconditionFailed('generation precondition failed')
+
+        mock_blob.upload_from_string.side_effect = upload
+        mock_blob.reload.side_effect = lambda **kwargs: setattr(mock_blob, 'metadata', {})
+        mock_blob.download_as_bytes.return_value = b'different rendition bytes'
+
+        path = storage_mod.upload_audio_chunk(
+            chunk_data=b'\x00' * 640,
+            uid='test-uid',
+            conversation_id='conv-1',
+            timestamp=1234567890.123,
+            data_protection_level='standard',
+        )
+
+        assert path.endswith('.opus')
+        mock_blob.download_as_bytes.assert_called_once_with(if_generation_match=17)
+        assert attempts == [0, None], 'divergent bytes fall back to an unpinned overwrite'
+
+    @patch.object(storage_mod.audio_archive, 'admitted', lambda uid, phase: True)
+    @patch.object(storage_mod, 'users_db')
+    def test_identical_retry_backfills_span_metadata_on_legacy_object(self, mock_users_db):
+        """An identical retry against a pre-admission object repairs its span metadata in place."""
+        _, mock_blob = self._setup_mock_bucket()
+        recorded = {}
+
+        def upload(data, **kwargs):
+            if 'payload' not in recorded:
+                recorded['payload'] = data
+                raise storage_mod.PreconditionFailed('generation precondition failed')
+            recorded['overwrite'] = True
+
+        mock_blob.upload_from_string.side_effect = upload
+        mock_blob.download_as_bytes.side_effect = lambda **kwargs: recorded['payload']
+
+        # The stored generation predates SYNC admission: reload surfaces its
+        # metadata, which carries no span keys.
+        def reload(**kwargs):
+            mock_blob.metadata = {'legacy': '1'}
+
+        mock_blob.reload.side_effect = reload
+        # The stored generation predates SYNC admission and carries no span keys.
+
+        path = storage_mod.upload_audio_chunk(
+            chunk_data=b'\x00' * 640,
+            uid='test-uid',
+            conversation_id='conv-1',
+            timestamp=1234567890.123,
+            data_protection_level='standard',
+        )
+
+        assert path.endswith('.opus')
+        assert 'overwrite' not in recorded
+        mock_blob.patch.assert_called_once()
+        patched = mock_blob.patch.call_args_list[0]
+        assert mock_blob.metadata.get('v2_start') is not None or 'start' in str(mock_blob.metadata)
+
+    @pytest.mark.parametrize('protection', ['standard', 'enhanced'])
+    @patch.object(storage_mod, 'encryption')
+    @patch.object(storage_mod, 'users_db')
+    def test_upload_audio_chunk_stamps_plaintext_opus_sha256_metadata(self, mock_users_db, mock_encryption, protection):
+        """Both .opus and .opus.enc stamp metadata['sha256'] for the plaintext Opus bytes."""
+        _, mock_blob = self._setup_mock_bucket()
+        mock_encryption.uses_at_rest_encryption = uses_at_rest_encryption
+        mock_encryption.encrypt_audio_chunk.side_effect = lambda data, uid: b'CIPHERTEXT:' + data
+
+        pcm_data = b'\x11\x22' * 640
+        expected_opus = storage_mod.encode_pcm_to_opus(pcm_data)
+        expected_sha256 = hashlib.sha256(expected_opus).hexdigest()
+
+        path = storage_mod.upload_audio_chunk(
+            chunk_data=pcm_data,
+            uid='test-uid',
+            conversation_id='conv-1',
+            timestamp=1234567890.123,
+            data_protection_level=protection,
+        )
+
+        assert path.endswith('.opus.enc' if protection == 'enhanced' else '.opus')
+        assert mock_blob.metadata['sha256'] == expected_sha256
+        uploaded_payload = mock_blob.upload_from_string.call_args.args[0]
+        if protection == 'enhanced':
+            assert hashlib.sha256(uploaded_payload).hexdigest() != expected_sha256
+        else:
+            assert hashlib.sha256(uploaded_payload).hexdigest() == expected_sha256
+
+    @pytest.mark.parametrize('protection', ['standard', 'enhanced'])
+    @patch.object(storage_mod, 'encryption')
+    @patch.object(storage_mod, 'users_db')
+    def test_identical_retry_backfills_sha256_metadata_on_legacy_object(
+        self, mock_users_db, mock_encryption, protection
+    ):
+        """Verified PreconditionFailed retry patches missing metadata['sha256'] onto the committed generation."""
+        _, mock_blob = self._setup_mock_bucket()
+        mock_encryption.uses_at_rest_encryption = uses_at_rest_encryption
+        mock_encryption.encrypt_audio_chunk.side_effect = lambda data, uid: b'ENC:' + data
+        mock_encryption.decrypt_audio_chunk.side_effect = lambda data, uid: (data[len(b'ENC:') :], False)
+
+        pcm_data = b'\x05\x00' * 640
+        expected_opus = storage_mod.encode_pcm_to_opus(pcm_data)
+        expected_sha256 = hashlib.sha256(expected_opus).hexdigest()
+        recorded = {}
+
+        def upload(data, **kwargs):
+            if 'payload' not in recorded:
+                recorded['payload'] = data
+                raise storage_mod.PreconditionFailed('generation precondition failed')
+            recorded['overwrite'] = True
+
+        mock_blob.upload_from_string.side_effect = upload
+        mock_blob.download_as_bytes.side_effect = lambda **kwargs: recorded['payload']
+
+        def reload(**kwargs):
+            mock_blob.metadata = {'codec': 'opus', 'rendition': 'sync-pcm-reencode'}
+
+        mock_blob.reload.side_effect = reload
+
+        path = storage_mod.upload_audio_chunk(
+            chunk_data=pcm_data,
+            uid='test-uid',
+            conversation_id='conv-1',
+            timestamp=1234567890.123,
+            data_protection_level=protection,
+        )
+
+        assert path.endswith('.opus.enc' if protection == 'enhanced' else '.opus')
+        assert 'overwrite' not in recorded
+        mock_blob.patch.assert_called_once_with(if_generation_match=17, retry=None, timeout=10)
+        assert mock_blob.metadata['sha256'] == expected_sha256
+
+    @patch.object(storage_mod, 'users_db')
+    def test_divergent_retry_overwrite_updates_sha256_to_new_payload(self, mock_users_db):
+        """A divergent PreconditionFailed overwrite must not retain the old object's reloaded sha256."""
+        _, mock_blob = self._setup_mock_bucket()
+        pcm_data = b'\x33\x00' * 640
+        expected_sha256 = hashlib.sha256(storage_mod.encode_pcm_to_opus(pcm_data)).hexdigest()
+        attempts = []
+
+        def upload(data, **kwargs):
+            attempts.append(kwargs.get('if_generation_match'))
+            if len(attempts) == 1:
+                raise storage_mod.PreconditionFailed('generation precondition failed')
+
+        def reload(**kwargs):
+            mock_blob.metadata = {'sha256': '0' * 64}
+
+        mock_blob.upload_from_string.side_effect = upload
+        mock_blob.reload.side_effect = reload
+        mock_blob.download_as_bytes.return_value = b'different rendition bytes'
+
+        storage_mod.upload_audio_chunk(
+            chunk_data=pcm_data,
+            uid='test-uid',
+            conversation_id='conv-1',
+            timestamp=1234567890.123,
+            data_protection_level='standard',
+        )
+
+        assert attempts == [0, None]
+        mock_blob.download_as_bytes.assert_not_called()
+        assert mock_blob.metadata['sha256'] == expected_sha256
+
+
+@requires_native_opus
+@pytest.mark.parametrize('protection', ['standard', 'enhanced'])
+def test_sync_upload_stamps_exact_pcm_extent_when_archive_routing_off(monkeypatch, protection):
+    from database import conversations as conversations_db
+    from utils.conversations.audio_placement import prepare_audio_coverage
+
+    bucket, blob = MagicMock(), MagicMock()
+    bucket.blob.return_value = blob
+    storage_mod.storage_client.bucket.return_value = bucket
+    monkeypatch.setattr(storage_mod.audio_archive, 'admitted', lambda *a: False)
+    monkeypatch.setattr(storage_mod.encryption, 'encrypt_audio_chunk', lambda data, uid: data)
+    timestamp = 1700000000.123456
+    samples = 37591  # Includes a partial final Opus frame.
+    path = storage_mod.upload_audio_chunk(
+        b'\x00\x00' * samples, 'synthetic-owner', 'synthetic-conversation', timestamp, protection
+    )
+    span = storage_mod.parse_span_blob_metadata(blob.metadata)
+    assert span == {'start': timestamp, 'samples': samples, 'sample_rate': 16000}
+    assert storage_mod.storage_client.bucket.call_args.args == (storage_mod.private_cloud_sync_bucket,)
+    decoded = storage_mod.decode_opus_to_pcm(blob.upload_from_string.call_args.args[0])
+    assert len(decoded) == samples * 2
+    assert f'{timestamp:.3f}' in path
+    # Exercise the actual listing -> manifest writer -> resolver validator seam,
+    # not merely the uploader's metadata dictionary. Missing spans on any file
+    # are the fleet's dominant first-pass manifest refusal.
+    blob.name = path
+    blob.size = len(blob.upload_from_string.call_args.args[0])
+    blob.generation = 7
+    blob.md5_hash = blob.crc32c = None
+    blob.bucket.name = storage_mod.private_cloud_sync_bucket
+    bucket.list_blobs.return_value = [blob]
+    monkeypatch.delenv('BUCKET_AUDIO_DERIVED', raising=False)
+    files = conversations_db.create_audio_files_from_chunks('synthetic-owner', 'synthetic-conversation')
+    manifest = [file.model_dump() for file in files]
+    coverage = prepare_audio_coverage(manifest)
+    assert coverage.validated
+    assert coverage.covers(timestamp, timestamp + samples / 16000)
+    # Legacy metadata produces a real but unproven manifest; never guess spans
+    # from compressed byte size to make that historical record look resolved.
+    blob.metadata = {}
+    legacy = conversations_db.create_audio_files_from_chunks('synthetic-owner', 'synthetic-conversation')
+    assert not prepare_audio_coverage([file.model_dump() for file in legacy]).validated
 
 
 class TestListAudioChunksExtensions:
@@ -296,6 +581,9 @@ class _FakeNotFound(Exception):
 class TestDownloadFallbackPath:
     """Tests for download_audio_chunks_and_merge fallback behavior."""
 
+    def _listing(self, *extensions):
+        return [{'path': f'chunks/uid/conv/1000.000.{ext}', 'timestamp': 1000.0} for ext in extensions]
+
     def _blob_factory(self, ext_data_map):
         """Return a blob factory. ext_data_map: dict of ext -> bytes.
         Missing extensions raise _FakeNotFound."""
@@ -327,7 +615,9 @@ class TestDownloadFallbackPath:
         storage_mod.storage_client.bucket.return_value = mock_bucket
         mock_encryption.decrypt_audio_file.side_effect = Exception("decrypt failed")
 
-        result = storage_mod.download_audio_chunks_and_merge('uid', 'conv', [1000.0], fill_gaps=False)
+        result = storage_mod.download_audio_chunks_and_merge(
+            'uid', 'conv', [1000.0], fill_gaps=False, listed_chunks=self._listing('opus.enc', 'bin')
+        )
         assert result == pcm_data
 
     @patch.object(storage_mod, 'NotFound', _FakeNotFound)
@@ -358,7 +648,9 @@ class TestDownloadFallbackPath:
         mock_bucket.blob.side_effect = tracking_factory
         storage_mod.storage_client.bucket.return_value = mock_bucket
 
-        result = storage_mod.download_audio_chunks_and_merge('uid', 'conv', [1000.0], fill_gaps=False)
+        result = storage_mod.download_audio_chunks_and_merge(
+            'uid', 'conv', [1000.0], fill_gaps=False, listed_chunks=self._listing('opus', 'bin')
+        )
         assert len(result) == len(pcm_data)
         # Should NOT have tried .bin after .opus succeeded
         assert not any(p.endswith('.bin') for p in call_log)
@@ -378,7 +670,9 @@ class TestDownloadFallbackPath:
         )
         storage_mod.storage_client.bucket.return_value = mock_bucket
 
-        result = storage_mod.download_audio_chunks_and_merge('uid', 'conv', [1000.0], fill_gaps=False)
+        result = storage_mod.download_audio_chunks_and_merge(
+            'uid', 'conv', [1000.0], fill_gaps=False, listed_chunks=self._listing('opus', 'bin')
+        )
         assert result == pcm_data
 
 
@@ -564,9 +858,11 @@ class TestDownloadBatchBlobs:
 
         def blob_factory(path):
             b = MagicMock()
-            download_calls.append(path)
             if path == 'chunks/uid/conv/1000.000-1010.000.batch.bin':
-                b.download_as_bytes.return_value = pcm_data
+                b.download_as_bytes.side_effect = lambda **kwargs: (
+                    download_calls.append(path),
+                    pcm_data,
+                )[1]
             else:
                 b.download_as_bytes.side_effect = storage_mod.NotFound('not found')
             return b
@@ -577,6 +873,8 @@ class TestDownloadBatchBlobs:
         result = storage_mod.download_audio_chunks_and_merge('uid', 'conv', [1000.0, 1005.0, 1010.0], fill_gaps=False)
 
         assert result == pcm_data
+        # The default-on READ phase may open a metadata handle before the data
+        # read; the batch payload itself must still be fetched exactly once.
         batch_downloads = [p for p in download_calls if 'batch' in p]
         assert len(batch_downloads) == 1
 

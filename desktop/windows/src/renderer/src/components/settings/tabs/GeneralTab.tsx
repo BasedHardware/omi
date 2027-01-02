@@ -277,8 +277,6 @@ function MeetingDetectionRow(): React.JSX.Element {
     />
   )
 }
-
-// Reflects and controls the OS "start Omi when I sign in" setting. Reads the real
 // state from main on mount; the toggle writes it through and updates optimistically.
 function LaunchAtLoginRow(): React.JSX.Element {
   const [openAtLogin, setOpenAtLogin] = useState<boolean | null>(null)

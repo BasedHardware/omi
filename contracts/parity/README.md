@@ -15,38 +15,32 @@ cross-platform decision instead of a single-platform drive-by.
 
 ## Fixture files
 
-| File | Rule under contract |
-|---|---|
-| `task_due_buckets.json` | Task due-date bucketing (Today / Tomorrow / Later / No deadline, and the overdue handling models) |
-| `day_keys.json` | Local-calendar-day identity of a UTC instant (conversation day grouping) |
-| `wire_action_item.json` | Action item wire decode: due_at instant equality across ISO offset forms, and the null / missing / unparseable agreement set |
-| `section_labels.json` | Relative day labels (Today / Yesterday / Tomorrow) as calendar-day relationships, including DST transition days |
-| `jit_runtime_contract_matrix.json` | Additive JIT ledger/evidence compatibility across legacy, v1, and future-version payloads |
-| `conversation_duration.json` | The one duration a conversation reports: transcript span when segments exist, wall window only for transcript-free records |
+| File                               | Rule under contract                                                                                                          |
+| ---------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| `proactivity_v2.json` | Generated feed/outcome decode, mentor conversation and follow-up action-item targets, identity-only mentor push |
+| `task_due_buckets.json`            | Task due-date bucketing (Today / Tomorrow / Later / No deadline, and the overdue handling models)                            |
+| `day_keys.json`                    | Local-calendar-day identity of a UTC instant (conversation day grouping)                                                     |
+| `wire_action_item.json`            | Action item wire decode: due_at instant equality across ISO offset forms, and the null / missing / unparseable agreement set |
+| `section_labels.json`              | Relative day labels (Today / Yesterday / Tomorrow) as calendar-day relationships, including DST transition days              |
+| `conversation_duration.json`       | The one duration a conversation reports: transcript span when segments exist, wall window only for transcript-free records   |
+| `capture_group_collapse.json`      | One list row per recorded event: which loaded member represents a capture group, and that a lone loaded member is never hidden |
+| `deterministic_title.json`         | The model-free title: first sentence of the joined transcript, 60 code points cut on a word boundary (the clients' last-resort title for an untitled legacy row) |
+| `ble_audio_framing.json`          | BLE audio wire framing per device family (CV1 codec 21 and DevKit codec 20 `[u16 index][u8 fragment][opus]`, Plaud 80-byte, Fieldy 40-byte) and the u32le WAL container with its 65536-byte frame cap. Suites: macOS `BleAudioProcessorTests.swift`, Flutter `app/test/parity/ble_audio_framing_test.dart`, backend `test_parity_contracts.py` |
+
+The [conversation summary contract](conversation-summary.md) and `conversation_summary.json`
+define one primary body across backend, Flutter, macOS, and web, including edited overviews,
+section projections, and unattributed app results.
 
 ## Conformance suites
 
-| Platform | Suite | Runs |
-|---|---|---|
-| Backend/API and standalone MCP | `backend/tests/unit/test_parity_contracts.py`, `backend/testing/contracts/test_jit_runtime_contract_matrix.py` | Backend unit suite and Desktop Backend Contracts CI |
-| Flutter app | `app/test/parity/parity_contracts_test.dart` | `app/test.sh`, CI Flutter tests |
-| Windows desktop | `desktop/windows/src/renderer/src/lib/parityContracts.test.ts`, `desktop/windows/src/shared/knowledgeLedger.test.ts` | `npm test` in `desktop/windows`, CI Desktop Windows tests |
-| macOS desktop | JIT matrix: `desktop/macos/Desktop/Tests/ServerMemoryV17DecodingTests.swift`. Duration: `desktop/macos/Desktop/Tests/ConversationDurationTests.swift`. Task/day adapter remains pending. | Desktop Swift CI |
-| Web app | `web/app/src/lib/__tests__/knowledgeLedger.test.ts` | `web/app/test.sh`, CI Web App checks |
-
-The JIT runtime matrix is additionally consumed by the shipped mobile, macOS,
-Windows, and web adapters plus the backend and standalone MCP suites. It proves
-that a mixed response keeps all authoritative text readable, grants ledger
-authority only to `knowledge_ledger.v1`, and makes future evidence inert by
-mapping its semantics to `unknown` or omitting its references. It does not
-activate JIT retrieval, trigger evaluation, frame requests, or any production
-rollout gate.
-
-The macOS adapter exercises both sides of that boundary: `ServerMemory` keeps
-all text while recognizing only the v1 ledger authority, and `ChatMessageDB`
-keeps chat text while ignoring the unrecognized evidence envelope rather than
-projecting it into metadata or content blocks. This proves inert compatibility;
-it does not claim that macOS renders structured chat evidence.
+| Platform                       | Suite                                                                                                                                                                                    | Runs                                                      |
+| ------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------- |
+| Backend/API and standalone MCP | `backend/tests/unit/test_parity_contracts.py`                                                                                                                                             | Backend unit suite and Desktop Backend Contracts CI       |
+| Flutter app                    | `app/test/parity/parity_contracts_test.dart`                                                                                                                                             | `app/test.sh`, CI Flutter tests                           |
+| pCloud backup plugin           | `plugins/omi-pcloud-app/test_app.py` (`conversation_summary.json` only; the plugin is a standalone service, so `presentation.py` ports the backend selector) | `scripts/run-plugin-pcloud-tests.sh` |
+| Windows desktop                | `desktop/windows/src/renderer/src/lib/parityContracts.test.ts`, `desktop/windows/src/shared/knowledgeLedger.test.ts`                                                                     | `npm test` in `desktop/windows`, CI Desktop Windows tests |
+| macOS desktop                  | JIT matrix: `desktop/macos/Desktop/Tests/ServerMemoryV17DecodingTests.swift`. Duration: `desktop/macos/Desktop/Tests/ConversationDurationTests.swift`. Task/day adapter and the capture-group collapse adapter (`CaptureGroupPresentationTests.swift` pins the same cases inline) remain pending. | Desktop Swift CI                                          |
+| Web app                        | `web/app/src/lib/__tests__/knowledgeLedger.test.ts`                                                                                                                                      | `web/app/test.sh`, CI Web App checks                      |
 
 The backend suite validates every fixture file structurally (parseable, complete
 expectations, self-consistent day-key arithmetic) so a malformed fixture cannot pass
@@ -85,15 +79,11 @@ in the same PR.
    sits on the strict side (it refuses to accept these forms, so it can never
    re-emit them); the `expected_by_model` cases in `wire_action_item.json` pin
    both client behaviors until the platforms converge.
-5. JIT empty watchlist. macOS (`KnowledgeLedgerTriggerWatchlistRuntime`,
-   `desktop/macos/Desktop/Sources/ProactiveAssistants/Core/KnowledgeLedgerTriggerRuntime.swift`)
-   routes a complete *empty* watchlist to the bounded ambient lane (owner decision
-   2026-09-01: an account with no standing trigger must not go silent). Windows
-   (`desktop/windows/src/shared/jitTriggerRuntime.ts`, `desktop/windows/src/main/jit/jitRuntime.ts`)
-   still returns `none` and suppresses `empty_watchlist`; its ambient lane is
-   caller-controlled and not wired. The beta cohort is macOS-only and the Windows JIT
-   client floor is unmet, so the losing platform is Windows and must adopt the macOS
-   behavior before any Windows cohort activates (JIT decision 19).
+5. JIT proactivity watchlist/ambient parity was retired in the 2026-10-03
+   desktop cleanup. The remaining JIT routes and rollout runtime were removed
+   on 2026-10-18; they no longer return a static 410. Canonical mirrors and
+   export/deletion handling for stored data remain.
+
 6. Malformed duration inputs. `conversation_duration.json` pins only well-formed
    vectors. The backend helper (`backend/utils/conversations/duration.py`) and macOS
    (`ServerConversation.durationInSeconds`) validate each segment — empty text,
@@ -103,6 +93,12 @@ in the same PR.
    segment and returns a negative wall duration unclamped. The losing platform is
    Flutter; converging it means changing `app/lib/backend/schema/conversation.dart`
    and adding the malformed vectors to the fixture in the same PR.
+
+7. BLE packet fragments and gaps. `ble_audio_framing.json` pins fragment-0 packets with
+   no index gap, the only form CV1 and DevKit firmware send at a normal MTU. macOS
+   (`BlePacketReassembler`) joins fragments 1..n and drops the pending packet on an index
+   gap; the Flutter `BleDeviceSource` takes each notification as one packet. A
+   fragmented or gapped vector belongs here once both sides agree on it.
 
 ## Adding or changing a case
 

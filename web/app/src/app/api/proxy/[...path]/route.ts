@@ -2,6 +2,27 @@ import { moonshineJson } from '@tschk/moonshine-next/server';
 
 const API_BASE_URL = process.env.NEXT_PUBLIC_API_BASE_URL || 'https://api.omi.me';
 
+const FORWARDED_RESPONSE_HEADERS = [
+  'X-Omi-Memory-Canonical-Lifecycle-Exposed',
+  'X-Omi-Memory-Default-Delete-Supported',
+  'X-Omi-Memory-Device-Scope-Supported',
+  'X-Omi-Memory-Next-Cursor',
+  'X-Omi-List-Truncated',
+  'X-Omi-Conversation-Page-Size',
+  'X-Omi-Has-More',
+];
+
+function forwardedResponseHeaders(response: Response, initial?: HeadersInit): Headers {
+  const headers = new Headers(initial);
+  for (const name of FORWARDED_RESPONSE_HEADERS) {
+    const value = response.headers.get(name);
+    if (value !== null) {
+      headers.set(name, value);
+    }
+  }
+  return headers;
+}
+
 /**
  * API Proxy to avoid CORS issues during development
  * Forwards requests from /api/proxy/* to https://api.omi.me/*
@@ -11,6 +32,10 @@ export async function GET(request: Request) {
 }
 
 export async function POST(request: Request) {
+  return handleRequest(request);
+}
+
+export async function PUT(request: Request) {
   return handleRequest(request);
 }
 
@@ -45,6 +70,15 @@ async function handleRequest(request: Request) {
       Authorization: authHeader,
     };
 
+    if (
+      request.method === 'GET' &&
+      /^v1\/conversations\/[^/]+$/.test(path) &&
+      !requestUrl.searchParams.has('status_poll') &&
+      request.headers.get('X-Omi-Recording-Detail') === '1'
+    ) {
+      headers['X-Omi-Recording-Detail'] = '1';
+    }
+
     // Forward custom headers for FCM token registration and create retries
     const appPlatform = request.headers.get('X-App-Platform');
     const deviceIdHash = request.headers.get('X-Device-Id-Hash');
@@ -68,9 +102,10 @@ async function handleRequest(request: Request) {
       headers,
     };
 
-    // Include body for POST/PATCH/DELETE requests
+    // Include body for POST/PUT/PATCH/DELETE requests
     if (
       request.method === 'POST' ||
+      request.method === 'PUT' ||
       request.method === 'PATCH' ||
       request.method === 'DELETE'
     ) {
@@ -86,7 +121,22 @@ async function handleRequest(request: Request) {
       }
     }
 
-    const response = await fetch(url, fetchOptions);
+    const response = await fetch(url, fetchOptions).catch((error: unknown) => {
+      // Search is a read despite using POST. Only replay its buffered request
+      // when Bun reports a reset before the upstream response headers arrived.
+      if (
+        path === 'v1/conversations/search' &&
+        request.method === 'POST' &&
+        typeof fetchOptions.body === 'string' &&
+        !request.signal.aborted &&
+        error instanceof Error &&
+        'code' in error &&
+        error.code === 'ECONNRESET'
+      ) {
+        return fetch(url, fetchOptions);
+      }
+      throw error;
+    });
 
     // Handle 204 No Content responses (common for DELETE)
     if (response.status === 204) {
@@ -96,29 +146,31 @@ async function handleRequest(request: Request) {
     // Get response data
     const responseContentType = response.headers.get('content-type');
 
-    // Handle streaming responses (for chat)
-    if (
-      responseContentType?.includes('text/event-stream') ||
-      responseContentType?.includes('text/plain')
-    ) {
-      const text = await response.text();
-      return new Response(text, {
-        status: response.status,
-        headers: {
-          'Content-Type': responseContentType || 'text/plain',
-        },
-      });
-    }
-
     // Handle download/streaming responses (e.g., data export) — pass body through without buffering
     const contentDisposition = response.headers.get('content-disposition');
     if (contentDisposition) {
+      const downloadHeaders = forwardedResponseHeaders(response, {
+        'Content-Type': responseContentType || 'application/octet-stream',
+        'Content-Disposition': contentDisposition,
+      });
+      if (
+        path.startsWith('v1/sync/audio/') &&
+        response.headers.get('cache-control') === 'private, no-store'
+      ) {
+        downloadHeaders.set('Cache-Control', 'private, no-store');
+      }
+      if (
+        path === 'v1/users/export' &&
+        requestUrl.searchParams.get('stream') === 'true'
+      ) {
+        for (const name of ['Cache-Control', 'X-Accel-Buffering']) {
+          const value = response.headers.get(name);
+          if (value !== null) downloadHeaders.set(name, value);
+        }
+      }
       return new Response(response.body, {
         status: response.status,
-        headers: {
-          'Content-Type': responseContentType || 'application/octet-stream',
-          'Content-Disposition': contentDisposition,
-        },
+        headers: downloadHeaders,
       });
     }
 
@@ -140,17 +192,22 @@ async function handleRequest(request: Request) {
 
       return moonshineJson(data, {
         status: response.status,
-        headers: cacheHeaders,
+        headers: forwardedResponseHeaders(response, cacheHeaders),
       });
     }
 
-    // Default: return as text
-    const data = await response.text();
-    return new Response(data, {
+    // Default: stream the body through untouched. Reading it as text would
+    // decode binary payloads (e.g. /v1/static-map PNGs) as UTF-8 and corrupt them.
+    const passthroughHeaders: HeadersInit = {
+      'Content-Type': responseContentType || 'text/plain',
+    };
+    const cacheControl = response.headers.get('cache-control');
+    if (cacheControl) {
+      passthroughHeaders['Cache-Control'] = cacheControl;
+    }
+    return new Response(response.body, {
       status: response.status,
-      headers: {
-        'Content-Type': responseContentType || 'text/plain',
-      },
+      headers: forwardedResponseHeaders(response, passthroughHeaders),
     });
   } catch (error) {
     console.error('Proxy error:', error);

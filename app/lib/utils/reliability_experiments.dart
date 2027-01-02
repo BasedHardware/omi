@@ -1,0 +1,166 @@
+// Reliability experiments: candidate behaviour changes that stay off unless switched on.
+//
+// The released app's behaviour is the baseline. A proposed change to it lives
+// in the same function it changes, behind `ReliabilityExperiments.enabled`,
+// and does nothing until it is switched on. Mirrors
+// backend/config/reliability_experiments.py, with which it shares names.
+//
+// Two sources switch a name on:
+//  - the account's remote flags (services/experiments/reliability_flags.dart), in every build;
+//  - a local selection (a compile-time define or a file in the app's Documents directory), only in
+//    a debug build or a `local_dev` profile build. A released build ignores both.
+import 'dart:io';
+
+import 'package:flutter/foundation.dart';
+import 'package:path_provider/path_provider.dart';
+
+import 'package:omi/services/experiments/reliability_flags.dart';
+
+class ReliabilityExperiments {
+  ReliabilityExperiments._();
+
+  /// Selects every registered experiment.
+  static const all = 'all';
+
+  /// Optional file in the app's Documents directory: comma or newline
+  /// separated names. When present it replaces the compile-time selection; an
+  /// empty file selects nothing. Read only where [localSelectionAllowed].
+  static const fileName = 'reliability_experiments.txt';
+
+  /// `--dart-define=OMI_RELIABILITY_EXPERIMENTS=name,other` (or `all`).
+  static const compileTimeValue = String.fromEnvironment('OMI_RELIABILITY_EXPERIMENTS');
+
+  /// A local selection applies to a debug build and to a `local_dev` profile build (the build a
+  /// developer installs against a local stack, which has no flag snapshot). Never to a released build.
+  static const localSelectionAllowed = kDebugMode || String.fromEnvironment('OMI_APP_PROFILE') == 'local_dev';
+
+  /// name -> what turning it on changes. Register here before using a name.
+  static const Map<String, String> registered = {
+    'shared_capture_receipts': 'For positioned mono WALs, reconcile durable Listen packs before multipart upload.',
+    'receipt_long_poll': 'In the foreground, wait for the 16 newest uploaded jobs using completion notes and '
+        'poll outstanding jobs once a minute as a backstop, honoring longer server hints. Off: paced GETs only.',
+    'receipt_check_during_drain': 'While one upload or drain is in flight, accepted jobs are status-checked every '
+        '20 s. Off: no status check until the drain ends.',
+    'status_fetch_failure_isolated': 'An exception from one job status GET becomes a transient (or throttled) '
+        'result and the pass continues. Off: the exception ends the reconcile pass.',
+    'end_checkpoint': 'Every way of ending a conversation (End Conversation, Finish, Wrap Up, a pendant double-tap) is a '
+        'barrier in the audio: the phone waits up to 1.5 s for the closing pendant packet (the pendant names it in '
+        'its double-tap event, else the last packet received plus 300 ms), then sends an end_checkpoint frame right '
+        'after it on the live socket, or seals, tags and uploads the batch file that holds it. The End request '
+        'carries X-Omi-End-Id and X-Omi-End-Lane, and the server finalizes once that audio is transcribed (bounded). '
+        'Also stamps X-Omi-Ended-At. Off: the End finalizes with whatever the server already has.',
+    'fast_end_feedback': 'After a conversation is ended (End Conversation, Finish, Wrap Up, the record button\'s '
+        'stop or a pendant double-tap), two waiting requests (waitForConversationSummary) return it the moment it is '
+        'committed with its outline and the moment its summary is stored; Home, the open conversation page and the '
+        'processing page apply each answer. Off: they learn of both from their existing polls, and the endpoint is '
+        'never called. No layout change.',
+    'vendor_recognizer_on_opened_app': 'Live words do not depend on one recogniser. While capture is active and '
+        'the app is in front, (1) the phone\'s own speech recogniser runs whether or not the server granted the '
+        'on-phone preview (audio routing and the local_preview declaration are unchanged), (2) a copy of the audio '
+        'from the capture taps goes on a separate display-only connection (/v4/live-words) to the vendor recogniser, '
+        'on every screen, with the last 3 s sent first, and (3) every screen that shows the phone\'s live words shows '
+        'one merged list: the phone\'s own lines, plus the vendor\'s words only for stretches where the phone\'s '
+        'recogniser returned nothing. The connection closes when the app leaves the front or capture is paused or '
+        'stopped. A recogniser that claims to stream while the vendor hears about 10 s of speech is restarted, at most '
+        'once in 3 minutes. Home\'s Listening row comes back on merged words spoken after an End; coming to the '
+        'front and opening the Listening page seal the phone file being written. Nothing is stored: batch stays the '
+        'transcript. Off: the recogniser starts only on the server\'s grant and no display connection is opened.',
+    'phone_recogniser_mute': 'Test only. The phone\'s own speech recogniser runs as usual and its results are '
+        'dropped before display, so the vendor words of vendor_recognizer_on_opened_app can be seen on a phone '
+        'whose recogniser works. Off: its results show.',
+    'live_words_cascade': 'Needs vendor_recognizer_on_opened_app; alone it does nothing. Parts 2 and 3 also need '
+        'end_open_conversation (the End instant comes from it). (1) The merged live words '
+        'put the vendor first: per stretch of audio time the list shows the vendor\'s words where it has them and '
+        'the phone\'s own recogniser\'s words only where the vendor has none (stored text still replaces both). The '
+        'phone\'s recogniser is not started when the account\'s language is multi-language or outside its list, so '
+        'those accounts see the vendor\'s words only. The local counters report words the vendor replaced, words '
+        'only the phone\'s recogniser had, and seconds of sent audio with words from neither. (2) Ending a '
+        'conversation cuts the live words at the End instant (the X-Omi-Ended-At time), per word: Home\'s Listening '
+        'row, the Listening page and the open conversation\'s grey lines show only words spoken after it, and the '
+        'display connection is told, so the vendor line in progress is broken there. (3) The End request carries '
+        'the vendor\'s live words for the conversation being ended (live_tail: plain words with times, newest 600 '
+        'words; never the phone\'s own recogniser\'s), for its first summary and, when no stored text has landed '
+        'yet, for the server to write the ended conversation at once (end_open_conversation). '
+        '(4) A grey word stays until a stored line covers its moment of audio '
+        '(within 2 s) or, where stored text exists to compare with, until it is five minutes old; this replaces '
+        'the rule that dropped every live line older than the last stored line minus 10 s. A conversation that '
+        'has ended keeps the live words of its own time range on its page by the same rule, and a silence as long '
+        'as a conversation restarts the Listening row\'s stretch without wiping the earlier words. (5) The '
+        'phone\'s recogniser\'s phrases are joined into one paragraph of the draft (a new one after a 3 s pause or '
+        '600 characters) instead of one line per phrase. Off: the phone\'s recogniser comes first and the vendor fills its holes, an '
+        'End leaves the live words as they are, and the End request carries no words.',
+    'wal_index_journal': 'The index of recorded audio files (wals.json) is saved by appending. Each save adds one '
+        'checksummed record with the changed rows to wals.journal and flushes it, instead of writing the whole index. '
+        'The whole index is written only at a checkpoint: after the first save for snapshots up to 4 MiB, or when the '
+        'journal reaches 2,000 records or 4 MiB; the backup copy is refreshed there. wals.json keeps its format. '
+        'Loading replays the journal on top of the snapshot it names and stops at the first record that does not '
+        'check; this replay runs whether or not the experiment is on. Off: every save writes the whole index, as '
+        'before, and the first such save removes a journal left from when it was on.',
+  };
+
+  static Set<String> _selected = localSelectionAllowed ? parse(compileTimeValue) : const {};
+  static Set<String>? _override;
+  static bool Function(String name) _remote = ReliabilityFlags.enabled;
+
+  /// Names currently selected, including `all` and names this build does not know.
+  static Set<String> get selected => Set.unmodifiable(_override ?? _selected);
+
+  /// Selected names no code reads: a typo would otherwise silently run the baseline.
+  static Set<String> get unknown => selected.where((name) => name != all && !registered.containsKey(name)).toSet();
+
+  static bool enabled(String name) {
+    if (!registered.containsKey(name)) {
+      throw ArgumentError.value(name, 'name', 'Unregistered reliability experiment');
+    }
+    final names = _override ?? _selected;
+    if (names.contains(name) || names.contains(all)) return true;
+    // A test's selection is exact; otherwise the account's remote flag decides.
+    return _override == null && _remote(name);
+  }
+
+  static Set<String> parse(String text) =>
+      text.split(RegExp(r'[,\r\n]')).map((item) => item.trim()).where((item) => item.isNotEmpty).toSet();
+
+  /// Reads the local selection once at start-up. Never throws: any failure leaves
+  /// the compile-time selection in place. A released build reads nothing and returns at once.
+  static Future<void> load({
+    Future<Directory> Function() documentsDirectory = getApplicationDocumentsDirectory,
+    String compileTime = compileTimeValue,
+    bool allowed = localSelectionAllowed,
+  }) async {
+    if (!allowed) {
+      _selected = const {};
+      return;
+    }
+    var names = <String>{};
+    try {
+      names = parse(compileTime);
+      final file = await (() async {
+        final candidate = File('${(await documentsDirectory()).path}/$fileName');
+        return await candidate.exists() ? await candidate.readAsString() : null;
+      })()
+          .timeout(const Duration(seconds: 2));
+      if (file != null) names = parse(file);
+    } catch (error) {
+      debugPrint('ReliabilityExperiments: selection file unavailable: ${error.runtimeType}');
+    }
+    _selected = names;
+    final unread = unknown;
+    if (unread.isNotEmpty) debugPrint('ReliabilityExperiments: unknown names ignored: ${unread.join(', ')}');
+  }
+
+  /// Replaces the remote flag read in a test; `null` restores the account's flags.
+  @visibleForTesting
+  static void remoteForTesting(bool Function(String name)? read) => _remote = read ?? ReliabilityFlags.enabled;
+
+  /// Replaces the selection in a test; `null` restores the loaded one.
+  @visibleForTesting
+  static void overrideForTesting(Set<String>? names) {
+    for (final name in names ?? const <String>{}) {
+      if (name != all && !registered.containsKey(name)) {
+        throw ArgumentError.value(name, 'names', 'Unregistered reliability experiment');
+      }
+    }
+    _override = names == null ? null : Set.of(names);
+  }
+}

@@ -123,7 +123,7 @@ def _historical(service_mod, memory_id, *, content=None):
 
 @pytest.fixture
 def service_mod(monkeypatch):
-    monkeypatch.setenv("MEMORY_MODE", "read")
+    monkeypatch.setenv("MEMORY_ENABLED", "on")
     module = _load_memory_service(monkeypatch)
 
     @contextmanager
@@ -131,6 +131,7 @@ def service_mod(monkeypatch):
         yield "test-gate-token"
 
     monkeypatch.setattr(module, "destructive_operation_gate", permitted_gate)
+    monkeypatch.setattr(module, "assert_destructive_gate_still_ours", lambda *_args, **_kwargs: None)
     monkeypatch.setattr(module, "purge_canonical_memory_projections", lambda *_args, **_kwargs: None)
     monkeypatch.setattr(module, "purge_source_replacement_receipts_for_memories", lambda *_args, **_kwargs: [])
     try:
@@ -152,7 +153,7 @@ def test_global_write_pause_blocks_intake_but_not_reads_or_privacy_delete(servic
     review_cleanup = MagicMock()
     monkeypatch.setattr(service_mod, "purge_stale_review_conflicts_for_memories", review_cleanup)
     monkeypatch.setattr(service_mod.HistoricalMemoryAdapter, "cleanup", MagicMock())
-    monkeypatch.setenv("MEMORY_MODE", "off")
+    monkeypatch.setenv("MEMORY_ENABLED", "off")
 
     assert service.read("uid-test") == []
     with pytest.raises(service_mod.HTTPException) as exc_info:
@@ -170,6 +171,7 @@ def test_global_write_pause_blocks_intake_but_not_reads_or_privacy_delete(servic
         reason="explicit_memory_delete",
         db_client=service.db_client,
         include_legacy_commits=True,
+        revalidate_gate=True,
     )
 
 
@@ -306,7 +308,7 @@ def test_read_ledger_history_is_explicit_bounded_and_preserves_tri_state(service
     )
 
     service = service_mod.MemoryService(db_client=_Db())
-    rows = service.read_ledger_history("uid-test", limit=10)
+    rows = service.read_ledger_history_page("uid-test", limit=10).memories
 
     assert [row.id for row in rows] == ["rejected", "invalidated", "superseded", "legacy-generated"]
     assert rows[0].user_review is False
@@ -314,9 +316,9 @@ def test_read_ledger_history_is_explicit_bounded_and_preserves_tri_state(service
     assert rows[1].invalid_at == invalidated.valid_to
     assert rows[2].invalid_at == superseded.valid_to
     assert rows[2].superseded_by == "replacement"
-    assert service.read_ledger_history("uid-test", limit=1, offset=1)[0].id == "invalidated"
+    assert service.read_ledger_history_page("uid-test", limit=1, offset=1).memories[0].id == "invalidated"
     with pytest.raises(service_mod.HTTPException) as exc_info:
-        service.read_ledger_history("uid-test", limit=500, offset=5000)
+        service.read_ledger_history_page("uid-test", limit=500, offset=5000)
     assert exc_info.value.status_code == 413
 
 
@@ -363,6 +365,76 @@ def test_ledger_history_page_reports_partial_provider_window_and_filters_privacy
     assert complete.truncated is False
 
 
+def test_ledger_history_page_sentinel_row_is_not_skipped_by_continuation(service_mod, monkeypatch):
+    """A full 501-row provider window must sign the continuation BEFORE the
+    sentinel row. A cursor after the sentinel would skip that row forever:
+    the next keyset page starts strictly after it."""
+    now = datetime(2026, 8, 23, tzinfo=timezone.utc)
+    rows = [_ledger_item(service_mod, f"row-{index:03d}", updated_at=now, user_review=False) for index in range(502)]
+    calls = {}
+
+    def provider(uid, *, limit, **kwargs):
+        calls["start_after"] = kwargs.get("start_after")
+        start = 0
+        if calls["start_after"] is not None:
+            start = int(calls["start_after"][1].split("-")[1]) + 1
+        return iter(rows[start : start + limit])
+
+    monkeypatch.setattr(service_mod, "iter_authoritative_product_memory_items_newest_first", provider)
+
+    first = service_mod.MemoryService(db_client=_Db()).read_ledger_history_page("uid-test", limit=500)
+
+    assert first.truncated is True
+    assert first.scanned_count == 501
+    assert len(first.memories) == 500
+    assert first.next_start_after == (now, "row-499")
+
+    second = service_mod.MemoryService(db_client=_Db()).read_ledger_history_page(
+        "uid-test", limit=500, start_after=first.next_start_after
+    )
+
+    assert calls["start_after"] == (now, "row-499")
+    assert [memory.id for memory in second.memories] == ["row-500", "row-501"]
+    assert second.truncated is False
+
+
+def test_ledger_history_small_pages_walk_every_history_row_once(service_mod, monkeypatch):
+    """A page smaller than the 500-row provider window must resume after its
+    last returned row. Resuming after the scanned window skipped the window's
+    remaining history rows, and a page cut inside the last, complete window
+    ended the walk with no continuation."""
+    now = datetime(2026, 8, 23, tzinfo=timezone.utc)
+    # Every third provider row is current (not history), so provider keys and
+    # history positions differ.
+    rows = [
+        _ledger_item(service_mod, f"row-{index:04d}", updated_at=now, user_review=None if index % 3 == 0 else False)
+        for index in range(1200)
+    ]
+
+    def provider(uid, *, limit, **kwargs):
+        start_after = kwargs.get("start_after")
+        start = 0
+        if start_after is not None:
+            start = int(start_after[1].split("-")[1]) + 1
+        return iter(rows[start : start + limit])
+
+    monkeypatch.setattr(service_mod, "iter_authoritative_product_memory_items_newest_first", provider)
+    service = service_mod.MemoryService(db_client=_Db())
+
+    # Walk like a client of GET /v3/memories/ledger-history at its default
+    # limit: the router signs ``next_start_after`` only for truncated pages.
+    pages = [service.read_ledger_history_page("uid-test", limit=100)]
+    while pages[-1].truncated and len(pages) < 20:
+        pages.append(service.read_ledger_history_page("uid-test", limit=100, start_after=pages[-1].next_start_after))
+
+    walked = [memory.id for page in pages for memory in page.memories]
+    assert len(walked) == len(set(walked)), "a history row was returned twice"
+    assert walked == [f"row-{index:04d}" for index in range(1200) if index % 3 != 0]
+    assert all(len(page.memories) <= 100 for page in pages)
+    assert pages[0].next_start_after == (now, "row-0149")
+    assert pages[-1].truncated is False
+
+
 def test_ledger_history_excludes_locked_rows(service_mod, monkeypatch):
     now = datetime(2026, 8, 23, tzinfo=timezone.utc)
     locked = _ledger_item(service_mod, "locked", updated_at=now, user_review=False)
@@ -377,128 +449,6 @@ def test_ledger_history_excludes_locked_rows(service_mod, monkeypatch):
 
     assert page.memories == ()
     assert page.truncated is False
-
-
-def test_historical_ledger_search_is_deterministic_and_does_not_fallback_to_legacy(service_mod, monkeypatch):
-    now = datetime(2026, 8, 23, tzinfo=timezone.utc)
-    older = _ledger_item(
-        service_mod,
-        "older",
-        updated_at=now - timedelta(minutes=1),
-        valid_to=now - timedelta(minutes=1),
-    )
-    newer = _ledger_item(service_mod, "newer", updated_at=now, valid_to=now)
-    monkeypatch.setattr(
-        service_mod,
-        "iter_authoritative_product_memory_items_newest_first",
-        lambda *args, **kwargs: iter([older, newer]),
-    )
-    service = service_mod.MemoryService(db_client=_Db())
-    service.history.search = MagicMock()
-    first = service.search_ledger_history_page("uid-test", "home city", limit=10)
-    second = service.search_ledger_history_page("uid-test", "home city", limit=10)
-
-    assert [match.memory.id for match in first.matches] == ["newer", "older"]
-    assert first.matches == second.matches
-    assert first.truncated is False
-    assert first.scanned_count == 2
-    service.history.search.assert_not_called()
-
-    with pytest.raises(ValueError):
-        service.search_ledger_history_page("uid-test", "")
-    with pytest.raises(ValueError):
-        service.search_ledger_history_page("uid-test", "!")
-
-
-def test_historical_ledger_search_discloses_result_limit_truncation(service_mod, monkeypatch):
-    now = datetime(2026, 8, 23, tzinfo=timezone.utc)
-    rows = [
-        _ledger_item(
-            service_mod,
-            f"home-city-{index}",
-            updated_at=now - timedelta(seconds=index),
-            valid_to=now - timedelta(seconds=index),
-        )
-        for index in range(9)
-    ]
-    monkeypatch.setattr(
-        service_mod,
-        "iter_authoritative_product_memory_items_newest_first",
-        lambda *args, **kwargs: iter(rows),
-    )
-
-    page = service_mod.MemoryService(db_client=_Db()).search_ledger_history_page(
-        "uid-test",
-        "home city",
-        limit=8,
-    )
-
-    assert len(page.matches) == 8
-    assert page.truncated is True
-    assert page.scanned_count == 9
-    assert page.next_offset == 8
-
-    second_page = service_mod.MemoryService(db_client=_Db()).search_ledger_history_page(
-        "uid-test",
-        "home city",
-        limit=8,
-        offset=8,
-    )
-    assert [match.memory.id for match in second_page.matches] == ["home-city-8"]
-    assert second_page.next_offset is None
-
-
-def test_historical_ledger_search_breaks_same_timestamp_ties_by_memory_id(service_mod, monkeypatch):
-    now = datetime(2026, 8, 23, tzinfo=timezone.utc)
-    first = _ledger_item(service_mod, "a-memory", updated_at=now, valid_to=now)
-    second = _ledger_item(service_mod, "z-memory", updated_at=now, valid_to=now)
-    monkeypatch.setattr(
-        service_mod,
-        "iter_authoritative_product_memory_items_newest_first",
-        lambda *args, **kwargs: iter([second, first]),
-    )
-
-    page = service_mod.MemoryService(db_client=_Db()).search_ledger_history_page("uid-test", "home_city")
-
-    assert [match.memory.id for match in page.matches] == ["a-memory", "z-memory"]
-
-
-def test_historical_ledger_search_excludes_rejected_unless_audit_is_explicit(service_mod, monkeypatch):
-    now = datetime(2026, 8, 23, tzinfo=timezone.utc)
-    rejected = _ledger_item(service_mod, "rejected", updated_at=now, user_review=False)
-    closed = _ledger_item(service_mod, "closed", updated_at=now - timedelta(seconds=1), valid_to=now)
-    monkeypatch.setattr(
-        service_mod,
-        "iter_authoritative_product_memory_items_newest_first",
-        lambda *args, **kwargs: iter([rejected, closed]),
-    )
-    service = service_mod.MemoryService(db_client=_Db())
-
-    ordinary = service.search_ledger_history_page("uid-test", "home city")
-    audit = service.search_ledger_history_page("uid-test", "home city", include_rejected=True)
-
-    assert [match.memory.id for match in ordinary.matches] == ["closed"]
-    assert [match.memory.id for match in audit.matches] == ["rejected", "closed"]
-
-
-def test_historical_ledger_search_admits_only_provenance_fenced_migrated_legacy(service_mod, monkeypatch):
-    now = datetime(2026, 8, 23, tzinfo=timezone.utc)
-    migrated = _ledger_item(service_mod, "migrated", updated_at=now)
-    migrated = migrated.model_copy(update={"intent_backed": False, "write_reason": LedgerWriteReason.legacy_migration})
-    passive = _ledger_item(service_mod, "passive", updated_at=now - timedelta(seconds=1))
-    passive = passive.model_copy(update={"intent_backed": False, "write_reason": None})
-    monkeypatch.setattr(
-        service_mod,
-        "iter_authoritative_product_memory_items_newest_first",
-        lambda *args, **kwargs: iter([migrated, passive]),
-    )
-
-    page = service_mod.MemoryService(db_client=_Db()).search_ledger_history_page(
-        "uid-test",
-        "home city",
-    )
-
-    assert [match.memory.id for match in page.matches] == ["migrated"]
 
 
 def test_historical_adapter_uses_injected_firestore_client(service_mod, monkeypatch):
@@ -568,10 +518,16 @@ def test_mixed_read_does_not_hydrate_canonical_identity_from_historical_stub(ser
 def test_canonical_read_preserves_lock_and_returns_only_a_preview(service_mod, monkeypatch):
     backend = service_mod.CanonicalMemoryBackend(db_client=_Db())
     secret = "LOCKED_SECRET_CONTENT_" * 10
+    locked = _locked_memory(service_mod, content=secret)
+
+    def _forbid_full_fetch(*_args, **_kwargs):
+        raise AssertionError("offset read must not full-fetch canonical memories")
+
+    monkeypatch.setattr(service_mod, "read_canonical_memories", _forbid_full_fetch)
     monkeypatch.setattr(
         service_mod,
-        "read_canonical_memories",
-        lambda *args, **kwargs: [_locked_memory(service_mod, content=secret)],
+        "read_canonical_scan_page",
+        lambda *args, **kwargs: ([(locked, (locked.updated_at, locked.id))], True),
     )
 
     result = backend.read("uid-test")
@@ -666,6 +622,46 @@ def test_locked_canonical_memory_rejects_every_mutation(service_mod, monkeypatch
     service._write_historical_overrides.assert_not_called()
 
 
+def test_delete_batch_limit_error_sanitizes_detail_and_preserves_413(service_mod, monkeypatch):
+    """The 413 detail must not disclose internal ids or data-layer limits.
+
+    The internal reason stays server-side: masked into the log line and chained
+    as the cause, while the client keeps the released 413 status with a static
+    message.
+    """
+    service = service_mod.MemoryService(db_client=_Db())
+    monkeypatch.setattr(service_mod, "read_canonical_memory_item", lambda *args, **kwargs: object())
+    monkeypatch.setattr(
+        service_mod,
+        "memory_item_to_memorydb",
+        lambda _item: _memory(service_mod, "mem-1"),
+    )
+    service._write_historical_overrides = MagicMock()
+    internal_marker = "uid-secret-memory-987654321"
+    service._canonical.delete_batch = MagicMock(
+        side_effect=service_mod.CanonicalBatchMutationLimitError(
+            f"canonical memory {internal_marker} alone exceeds Firestore's 500-mutation transaction limit"
+        )
+    )
+    logged = MagicMock()
+    monkeypatch.setattr(service_mod, "logger", logged)
+
+    with pytest.raises(service_mod.HTTPException) as exc_info:
+        service.delete_batch("uid-test", ["mem-1"])
+
+    error = exc_info.value
+    assert error.status_code == 413
+    assert error.detail == "Memory batch exceeds the supported size limit"
+    assert internal_marker not in error.detail
+    assert "Firestore" not in error.detail
+    assert isinstance(error.__cause__, service_mod.CanonicalBatchMutationLimitError)
+    logged.error.assert_called_once()
+    assert logged.error.call_args.kwargs["exc_info"] is True
+    logged_reason = logged.error.call_args.args[1]
+    assert internal_marker not in logged_reason
+    assert "***" in logged_reason
+
+
 def test_mixed_read_batches_canonical_suppression_status_lookups(service_mod, monkeypatch):
     db = _BatchStatusDb()
     service = service_mod.MemoryService(db_client=db)
@@ -677,13 +673,100 @@ def test_mixed_read_batches_canonical_suppression_status_lookups(service_mod, mo
     result = service.read("uid-test", limit=10)
 
     assert {item.id for item in result} == {"legacy-a", "legacy-b"}
-    assert len(db.get_all_calls) == 1
-    assert db.get_all_calls[0] == [
-        "users/uid-test/memory_items/legacy-a",
-        "users/uid-test/memory_items/legacy-b",
-        "users/uid-test/memory_historical_overrides/legacy-a",
-        "users/uid-test/memory_historical_overrides/legacy-b",
+    assert db.get_all_calls == [
+        [
+            "users/uid-test/memory_items/legacy-a",
+            "users/uid-test/memory_items/legacy-b",
+        ],
+        [
+            "users/uid-test/memory_historical_overrides/legacy-a",
+            "users/uid-test/memory_historical_overrides/legacy-b",
+        ],
     ]
+
+
+def test_canonical_statuses_skips_override_when_item_has_valid_status(service_mod):
+    db = _BatchStatusDb(
+        {
+            "users/uid-test/memory_items/live": {"status": "active"},
+            "users/uid-test/memory_historical_overrides/live": {"status": "tombstoned"},
+        }
+    )
+    service = service_mod.MemoryService(db_client=db)
+
+    statuses = service.canonical_statuses("uid-test", ["live"])
+
+    assert statuses["live"] == service_mod.MemoryItemStatus.active
+    assert db.get_all_calls == [["users/uid-test/memory_items/live"]]
+
+
+def test_canonical_statuses_reads_override_only_for_missing_items(service_mod):
+    """Live and tombstoned item docs suppress without a historical_overrides read.
+
+    A missing canonical row still consults the override once. That single
+    lookup is the suppression triad; it is not repeated for rows that already
+    have a status.
+    """
+
+    db = _BatchStatusDb(
+        {
+            "users/uid-test/memory_items/live": {"status": "active"},
+            "users/uid-test/memory_items/dead": {"status": "tombstoned"},
+            "users/uid-test/memory_historical_overrides/live": {"status": "tombstoned"},
+            "users/uid-test/memory_historical_overrides/dead": {"status": "active"},
+        }
+    )
+    service = service_mod.MemoryService(db_client=db)
+
+    statuses = service.canonical_statuses("uid-test", ["live", "dead", "ghost"])
+
+    assert statuses["live"] == service_mod.MemoryItemStatus.active
+    assert statuses["dead"] == service_mod.MemoryItemStatus.tombstoned
+    assert "ghost" not in statuses
+    assert db.get_all_calls == [
+        [
+            "users/uid-test/memory_items/live",
+            "users/uid-test/memory_items/dead",
+            "users/uid-test/memory_items/ghost",
+        ],
+        ["users/uid-test/memory_historical_overrides/ghost"],
+    ]
+
+
+def test_canonical_statuses_override_only_tombstone_is_suppressed_not_503(service_mod):
+    db = _BatchStatusDb({"users/uid-test/memory_historical_overrides/gone": {"status": "tombstoned"}})
+    service = service_mod.MemoryService(db_client=db)
+
+    statuses = service.canonical_statuses("uid-test", ["gone"])
+
+    assert statuses["gone"] == service_mod.MemoryItemStatus.tombstoned
+    assert db.get_all_calls == [
+        ["users/uid-test/memory_items/gone"],
+        ["users/uid-test/memory_historical_overrides/gone"],
+    ]
+
+
+def test_canonical_statuses_malformed_item_is_503_even_with_valid_override(service_mod):
+    db = _BatchStatusDb(
+        {
+            "users/uid-test/memory_items/bad": {"status": "not-a-status"},
+            "users/uid-test/memory_historical_overrides/bad": {"status": "tombstoned"},
+        }
+    )
+    service = service_mod.MemoryService(db_client=db)
+
+    with pytest.raises(service_mod.HTTPException) as exc_info:
+        service.canonical_statuses("uid-test", ["bad"])
+
+    assert exc_info.value.status_code == 503
+    assert db.get_all_calls == [["users/uid-test/memory_items/bad"]]
+
+
+def test_canonical_statuses_both_absent_admits_historical(service_mod):
+    db = _BatchStatusDb()
+    service = service_mod.MemoryService(db_client=db)
+
+    assert service.canonical_statuses("uid-test", ["ghost"]) == {}
 
 
 def test_mixed_read_maps_unordered_batch_snapshots_by_reference_path(service_mod):
@@ -736,12 +819,43 @@ def test_default_product_search_includes_historical_rows_without_materializing(s
     assert result["total_count"] == 2
     service.read.assert_called_once_with(
         "uid-test",
+        authoritative=True,
         limit=service_mod.HistoricalMemoryAdapter.MAX_COMPATIBILITY_WINDOW,
         offset=0,
         include_pending_processing=False,
         now=None,
     )
     service._canonical.write.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("query", "expected_ids"),
+    [
+        ("AI", ["ai"]),
+        ("ux", ["ux"]),
+        ("中文", ["chinese"]),
+        ("...", []),
+        ("", ["ai", "ux", "chinese"]),
+    ],
+)
+def test_default_product_search_filters_queries_made_only_of_short_words(service_mod, query, expected_ids):
+    from models.product_memory import MemoryAccessPolicy
+
+    service = service_mod.MemoryService(db_client=_Db())
+    service.read = MagicMock(
+        return_value=[
+            _memory(service_mod, "ai", content="Works on AI agents"),
+            _memory(service_mod, "ux", content="Reviews UX copy every Friday"),
+            _memory(service_mod, "chinese", content="正在学习中文"),
+        ]
+    )
+
+    result = service.default_product_search("uid-test", query, policy=MemoryAccessPolicy.for_omi_chat())
+
+    # Only a blank query lists every memory; short words still filter and a query
+    # with no searchable word matches nothing.
+    assert [item["memory_id"] for item in result["items"]] == expected_ids
+    assert result["total_count"] == len(expected_ids)
 
 
 def test_offset_merge_fetches_a_complete_bounded_prefix(service_mod):
@@ -1821,6 +1935,7 @@ def test_delete_all_commits_historical_fence_before_cleanup_then_purges_it(servi
         reason="canonical_memory_delete_all_retry",
         db_client=service.db_client,
         include_legacy_commits=True,
+        revalidate_gate=True,
     )
 
 
@@ -1847,6 +1962,7 @@ def test_delete_default_retries_required_review_scrub_for_canonical_and_historic
         reason="canonical_memory_delete_default_retry",
         db_client=service.db_client,
         include_legacy_commits=True,
+        revalidate_gate=True,
     )
     service._canonical.delete_default.assert_called_once_with("uid-test")
     service.history.cleanup_all.assert_called_once_with(
@@ -1856,7 +1972,27 @@ def test_delete_default_retries_required_review_scrub_for_canonical_and_historic
     )
 
 
-def test_search_deduplicates_canonical_and_historical_candidates(service_mod):
+def test_default_search_preserves_empty_history_merge_order(service_mod, monkeypatch):
+    service = service_mod.MemoryService(db_client=_Db())
+    canonical = [
+        service_mod.MemorySearchMatch(_memory(service_mod, memory_id), score)
+        for memory_id, score in [("z", 0.5), ("b", 0.7), ("a", 0.7)]
+    ]
+    service._canonical.search = MagicMock(return_value=canonical)
+    service.history.search = MagicMock(return_value=[])
+    monkeypatch.setenv("MEMORY_HISTORICAL_SEARCH_ENABLED", "on")
+    expected = service.search("uid-test", "query", limit=2)
+    assert [match.memory.id for match in expected] == ["a", "b"]
+    service.history.search.assert_called_once()
+
+    monkeypatch.delenv("MEMORY_HISTORICAL_SEARCH_ENABLED")
+    service.history.search.reset_mock()
+    assert service.search("uid-test", "query", limit=2) == expected
+    service.history.search.assert_not_called()
+
+
+def test_search_deduplicates_canonical_and_historical_candidates(service_mod, monkeypatch):
+    monkeypatch.setenv("MEMORY_HISTORICAL_SEARCH_ENABLED", "on")
     db = _Db()
     service = service_mod.MemoryService(db_client=db)
     service._canonical.search = MagicMock(
@@ -1875,7 +2011,30 @@ def test_search_deduplicates_canonical_and_historical_candidates(service_mod):
     service.history.search.assert_called_once()
 
 
-def test_search_applies_result_filter_before_final_limit(service_mod):
+def test_search_batches_historical_suppression_lookups(service_mod, monkeypatch):
+    monkeypatch.setenv("MEMORY_HISTORICAL_SEARCH_ENABLED", "on")
+    db = _BatchStatusDb()
+    service = service_mod.MemoryService(db_client=db)
+    service._canonical.search = MagicMock(return_value=[])
+    service.history.search = MagicMock(
+        return_value=[
+            service_mod.MemorySearchMatch(_memory(service_mod, "legacy-a"), 0.8),
+            service_mod.MemorySearchMatch(_memory(service_mod, "legacy-b"), 0.7),
+        ]
+    )
+
+    result = service.search("uid-test", "query", limit=10)
+
+    assert [match.memory.id for match in result] == ["legacy-a", "legacy-b"]
+    assert db.get_all_calls[0] == [
+        "users/uid-test/memory_items/legacy-a",
+        "users/uid-test/memory_items/legacy-b",
+    ]
+    assert all("memory_historical_overrides" not in path for path in db.get_all_calls[0])
+
+
+def test_search_applies_result_filter_before_final_limit(service_mod, monkeypatch):
+    monkeypatch.setenv("MEMORY_HISTORICAL_SEARCH_ENABLED", "on")
     service = service_mod.MemoryService(db_client=_Db())
     service._canonical.search = MagicMock(
         return_value=[service_mod.MemorySearchMatch(_memory(service_mod, "ledger-document"), 0.5)]
@@ -1896,7 +2055,8 @@ def test_search_applies_result_filter_before_final_limit(service_mod):
     assert service._canonical.search.call_args.kwargs["item_filter"] is not None
 
 
-def test_ledger_search_never_merges_stamped_legacy_rows(service_mod):
+def test_ledger_search_never_merges_stamped_legacy_rows(service_mod, monkeypatch):
+    monkeypatch.setenv("MEMORY_HISTORICAL_SEARCH_ENABLED", "on")
     service = service_mod.MemoryService(db_client=_Db())
     canonical = _memory(service_mod, "canonical-ledger").model_copy(
         update={
@@ -1933,7 +2093,8 @@ def test_ledger_search_never_merges_stamped_legacy_rows(service_mod):
     service.history.search.assert_not_called()
 
 
-def test_ledger_search_survives_legacy_provider_outage(service_mod):
+def test_ledger_search_survives_legacy_provider_outage(service_mod, monkeypatch):
+    monkeypatch.setenv("MEMORY_HISTORICAL_SEARCH_ENABLED", "on")
     service = service_mod.MemoryService(db_client=_Db())
     canonical = _memory(service_mod, "canonical-ledger").model_copy(
         update={
@@ -2154,6 +2315,7 @@ def test_delete_batch_tombstones_historical_without_materializing_then_cleans(se
         reason="canonical_memory_delete_batch_retry",
         db_client=service.db_client,
         include_legacy_commits=True,
+        revalidate_gate=True,
     )
 
 
@@ -2186,6 +2348,7 @@ def test_delete_batch_retries_already_tombstoned_historical_identity(service_mod
         reason="canonical_memory_delete_batch_retry",
         db_client=service.db_client,
         include_legacy_commits=True,
+        revalidate_gate=True,
     )
     assert cleanup.call_args_list == [
         (("uid-test", "legacy"), {"db_client": service.db_client, "required": True}),
@@ -2209,24 +2372,32 @@ def test_required_historical_cleanup_keeps_content_when_vector_delete_fails(serv
     delete_content.assert_not_called()
 
 
-def test_required_historical_cleanup_requires_initialized_vector_authority(service_mod, monkeypatch):
+def test_required_historical_cleanup_completes_when_vector_store_unconfigured(service_mod, monkeypatch):
+    """Deletion must stay available on deployments with no vector store.
+
+    ``delete_memory_vector`` no-ops when Pinecone is not configured, so there is
+    no vector copy to purge and the desired absence is trivially confirmed. The
+    production backend and prod desktop-backend deployments run without
+    ``PINECONE_API_KEY`` (see ``backend/deploy/runtime_env.yaml`` and
+    ``desktop_backend_prod.yml``'s ``--remove-secrets=PINECONE_API_KEY``), so
+    requiring an initialized index here made every explicit delete 503 forever
+    (#10446 recurrence: desktop delete errors, mobile silently re-adds).
+    """
     delete_content = MagicMock()
-    delete_vector = MagicMock()
     monkeypatch.setattr(service_mod.vector_db, "index", None)
+    delete_vector = MagicMock()
     monkeypatch.setattr(service_mod, "delete_memory_vector", delete_vector)
     monkeypatch.setattr(service_mod.memories_db, "delete_memory", delete_content)
 
-    with pytest.raises(service_mod.HTTPException) as exc_info:
-        service_mod.HistoricalMemoryAdapter.cleanup(
-            "uid-test",
-            "legacy",
-            db_client=_Db(),
-            required=True,
-        )
+    service_mod.HistoricalMemoryAdapter.cleanup(
+        "uid-test",
+        "legacy",
+        db_client=_Db(),
+        required=True,
+    )
 
-    assert exc_info.value.status_code == 503
-    delete_vector.assert_not_called()
-    delete_content.assert_not_called()
+    delete_vector.assert_called_once()
+    delete_content.assert_called_once()
 
 
 def test_required_historical_cleanup_deletes_vector_before_content(service_mod, monkeypatch):
@@ -2270,6 +2441,7 @@ def test_single_delete_retries_cleanup_after_canonical_tombstone(service_mod, mo
         reason="canonical_memory_delete_retry",
         db_client=service.db_client,
         include_legacy_commits=True,
+        revalidate_gate=True,
     )
     cleanup.assert_called_once_with("uid-test", "legacy", db_client=service.db_client, required=True)
 
@@ -2304,6 +2476,7 @@ def test_retract_conversation_suppresses_and_cleans_historical_memories(service_
         reason="conversation_memory_retraction",
         db_client=service.db_client,
         include_legacy_commits=True,
+        revalidate_gate=True,
         preserve_source_replacement_receipts=True,
     )
     cleanup.assert_called_once_with("uid-test", "legacy", db_client=service.db_client, required=True)
@@ -2383,3 +2556,34 @@ def test_retract_irreversible_callback_still_fires_when_later_suppression_fails(
 
     assert exc_info.value.status_code == 503
     assert events == ["callback", "suppress_failed"]
+
+
+def test_override_batches_abort_takeover_with_409_after_first_commit(service_mod, monkeypatch):
+    commits = []
+
+    class Batch:
+        def set(self, *args, **kwargs):
+            pass
+
+        def commit(self):
+            commits.append("committed")
+
+    db = MagicMock()
+    db.batch.side_effect = Batch
+    service = service_mod.MemoryService(db_client=db)
+
+    def check(*args, **kwargs):
+        if commits:
+            raise service_mod.DestructiveGateTakeover("peer finished")
+
+    monkeypatch.setattr(service_mod, "assert_destructive_gate_still_ours", check)
+
+    @service_mod._legal_hold_gated_deletion
+    def delete_chunks(self, uid):
+        self._write_historical_overrides(uid, ["a", "b"], service_mod.MemoryItemStatus.tombstoned, batch_size=1)
+
+    with pytest.raises(service_mod.HTTPException) as caught:
+        delete_chunks(service, "uid-test")
+    assert caught.value.status_code == 409
+    assert caught.value.headers["Retry-After"] == "2"
+    assert commits == ["committed"]

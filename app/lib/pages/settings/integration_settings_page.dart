@@ -1,17 +1,57 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import 'package:provider/provider.dart';
 
+import 'package:omi/pages/settings/connection_row.dart';
 import 'package:omi/pages/settings/task_integrations_page.dart';
 import 'package:omi/providers/task_integration_provider.dart';
+import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 import 'package:omi/utils/logger.dart';
 import 'package:omi/utils/platform/platform_service.dart';
 
+/// Saves the list or workspace a person picked. The first pick finishes connecting the app.
+Future<bool> saveTaskDestination(BuildContext context, TaskIntegrationApp app, Map<String, dynamic> destination) async {
+  final provider = context.read<TaskIntegrationProvider>();
+  final finishing = !provider.isAppConnected(app) || provider.owesDefault(app);
+  final saved = await provider.saveDestination(app, destination);
+  if (!context.mounted) return saved;
+  if (!saved) {
+    OmiFeedback.error(context, context.l10n.connectionErrorDesc);
+  } else if (finishing) {
+    _confirmDefault(context, provider, app);
+  }
+  return saved;
+}
+
+/// Says whether [app] now gets the tasks. When only that part failed, the list stays chosen and one
+/// tap tries again.
+void _confirmDefault(BuildContext context, TaskIntegrationProvider provider, TaskIntegrationApp app) {
+  if (!provider.owesDefault(app)) {
+    if (!provider.isAppConnected(app)) return; // Removed while the choice was on its way.
+    OmiFeedback.confirm(context, context.l10n.connectedToApp(app.displayName));
+    return;
+  }
+  OmiFeedback.error(
+    context,
+    context.l10n.taskAppNotDefault(app.displayName),
+    actionLabel: context.l10n.tryAgain,
+    onAction: () => unawaited(() async {
+      final isDefault = await provider.retryDefault(app);
+      // Another app was chosen since: this one no longer waits for anything.
+      if (context.mounted && (isDefault || provider.owesDefault(app))) _confirmDefault(context, provider, app);
+    }()),
+  );
+}
+
 class IntegrationSettingsPage extends StatefulWidget {
   final String appName;
   final String appKey;
-  final Future<void> Function() disconnectService;
+
+  /// Resolves false when the account is still connected.
+  final Future<bool> Function() disconnectService;
   final List<Widget> children;
   final bool showRefresh;
   final VoidCallback? onRefresh;
@@ -33,40 +73,29 @@ class IntegrationSettingsPage extends StatefulWidget {
 }
 
 class _IntegrationSettingsPageState extends State<IntegrationSettingsPage> {
+  bool _disconnecting = false;
+
+  /// Confirms first, then shows the button's spinner only while the disconnect itself runs.
   Future<void> _disconnect() async {
-    final provider = context.read<TaskIntegrationProvider>();
-    final navigator = Navigator.of(context);
-    final scaffoldMessenger = ScaffoldMessenger.of(context);
     final l10n = context.l10n;
-
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (BuildContext context) {
-        return AlertDialog(
-          backgroundColor: const Color(0xFF1C1C1E),
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-          title: Text(context.l10n.disconnectFromApp(widget.appName), style: const TextStyle(color: Colors.white)),
-          content: Text(
-            context.l10n.disconnectFromAppDesc(widget.appName),
-            style: const TextStyle(color: Color(0xFF8E8E93)),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(context).pop(false),
-              child: Text(context.l10n.cancel, style: const TextStyle(color: Color(0xFF8E8E93))),
-            ),
-            TextButton(
-              onPressed: () => Navigator.of(context).pop(true),
-              child: Text(context.l10n.disconnect, style: const TextStyle(color: Colors.red)),
-            ),
-          ],
-        );
-      },
+    final confirmed = await showOmiConfirm(
+      context,
+      title: l10n.disconnectFromApp(widget.appName),
+      message: l10n.disconnectFromAppDesc(widget.appName),
+      confirmLabel: l10n.disconnect,
+      destructive: true,
     );
+    if (!confirmed || !mounted) return;
 
-    if (confirmed == true) {
-      await widget.disconnectService();
+    final provider = context.read<TaskIntegrationProvider>();
+    setState(() => _disconnecting = true);
+    try {
+      final disconnected = await widget.disconnectService();
       if (!mounted) return;
+      if (!disconnected) {
+        OmiFeedback.error(context, l10n.failedToDisconnect);
+        return;
+      }
       await provider.deleteConnection(widget.appKey);
       if (provider.selectedApp.key == widget.appKey) {
         final candidates = TaskIntegrationApp.values.where((app) {
@@ -84,106 +113,59 @@ class _IntegrationSettingsPageState extends State<IntegrationSettingsPage> {
         }
       }
       provider.refresh();
-      scaffoldMessenger.showSnackBar(
-        SnackBar(content: Text(l10n.disconnectedFrom(widget.appName)), duration: const Duration(seconds: 2)),
-      );
-      navigator.pop();
+      if (!mounted) return;
+      OmiFeedback.confirm(context, l10n.disconnectedFrom(widget.appName));
+      omiPop(context);
+    } finally {
+      if (mounted) setState(() => _disconnecting = false);
     }
   }
 
   @override
   Widget build(BuildContext context) {
+    final app = TaskIntegrationApp.values.firstWhere((app) => app.key == widget.appKey);
+    final status = context.watch<TaskIntegrationProvider>().statusOf(app);
     return Scaffold(
-      backgroundColor: const Color(0xFF000000),
-      appBar: AppBar(
-        backgroundColor: const Color(0xFF000000),
-        elevation: 0,
-        leading: IconButton(
-          icon: const Icon(Icons.arrow_back, color: Colors.white),
-          onPressed: () => Navigator.pop(context),
-        ),
-        title: Text(
-          context.l10n.appSettings(widget.appName),
-          style: const TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.w600),
-        ),
-        centerTitle: true,
+      appBar: OmiPageBar(
+        leading: const OmiBackButton(),
+        title: Text(context.l10n.appSettings(widget.appName)),
         actions: [
           if (widget.showRefresh)
-            IconButton(
-              icon: const Icon(Icons.refresh, color: Colors.white),
-              onPressed: widget.onRefresh,
-              tooltip: context.l10n.refresh,
-            ),
+            OmiIconButton(icon: const Icon(Icons.refresh), label: context.l10n.refresh, onPressed: widget.onRefresh),
         ],
       ),
       body: SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.all(20),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Container(
-                padding: const EdgeInsets.all(12),
-                margin: const EdgeInsets.only(bottom: 24),
-                decoration: BoxDecoration(
-                  color: Colors.green.withValues(alpha: 0.1),
-                  borderRadius: BorderRadius.circular(8),
-                  border: Border.all(color: Colors.green.withValues(alpha: 0.3)),
+        child: ListView(
+          padding: const EdgeInsets.all(OmiSpacing.lg),
+          children: [
+            // Status and what the connection does, in one row; Disconnect follows the content
+            // instead of sitting at the bottom of an otherwise empty screen.
+            OmiSettingsGroup(
+              children: [
+                OmiSettingsRow(
+                  title: widget.appName,
+                  status: ConnectionStatusLabel(status),
+                  subtitle: status == ConnectionStatus.connected
+                      ? widget.infoText ?? context.l10n.actionItemsSyncedTo(widget.appName)
+                      : null,
                 ),
-                child: Row(
-                  children: [
-                    const Icon(Icons.check_circle, color: Colors.green, size: 16),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: Text(
-                        context.l10n.connectedToApp(widget.appName),
-                        style: const TextStyle(color: Colors.green, fontSize: 14),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              Text(
-                context.l10n.account,
-                style: const TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.w600),
-              ),
-              const SizedBox(height: 8),
-              Text(
-                widget.infoText ?? context.l10n.actionItemsSyncedTo(widget.appName),
-                style: const TextStyle(color: Color(0xFF8E8E93), fontSize: 14),
-              ),
-              const SizedBox(height: 32),
-              // Wrap children in Expanded with SingleChildScrollView to handle overflow
-              Expanded(
-                child: SingleChildScrollView(
-                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: widget.children),
-                ),
-              ),
-              const SizedBox(height: 16),
-              GestureDetector(
-                onTap: _disconnect,
-                child: Container(
-                  padding: const EdgeInsets.all(16),
-                  decoration: BoxDecoration(
-                    color: Colors.red.withValues(alpha: 0.1),
-                    borderRadius: BorderRadius.circular(12),
-                    border: Border.all(color: Colors.red.withValues(alpha: 0.3)),
-                  ),
-                  child: Row(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      const Icon(Icons.logout, color: Colors.red, size: 20),
-                      const SizedBox(width: 12),
-                      Text(
-                        context.l10n.disconnectFromApp(widget.appName).replaceAll('?', ''),
-                        style: const TextStyle(color: Colors.red, fontSize: 16, fontWeight: FontWeight.w500),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
+              ],
+            ),
+            if (widget.children.isNotEmpty) ...[
+              const SizedBox(height: OmiSpacing.xl),
+              Column(crossAxisAlignment: CrossAxisAlignment.start, children: widget.children),
             ],
-          ),
+            const SizedBox(height: OmiSpacing.xl),
+            OmiButton.destructive(
+              label: context.l10n.disconnect,
+              icon: Icons.logout,
+              // Not the future: the button spins only while the disconnect runs, not while the
+              // confirm dialog is open.
+              onPressed: () => unawaited(_disconnect()),
+              isLoading: _disconnecting,
+              expand: true,
+            ),
+          ],
         ),
       ),
     );

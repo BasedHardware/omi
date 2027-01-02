@@ -25,7 +25,7 @@ extension RewindPage {
 
         if isTogglingMonitoring {
           ProgressView()
-            .scaleEffect(0.5)
+            .controlSize(.small)
         }
       }
     }
@@ -57,7 +57,7 @@ extension RewindPage {
     AnalyticsManager.shared.settingToggled(setting: "monitoring", enabled: enabled)
 
     screenAnalysisEnabled = enabled
-    AssistantSettings.shared.screenAnalysisEnabled = enabled
+    SettingsSyncManager.shared.setUserScreenAnalysisEnabled(enabled)
 
     if enabled {
       ProactiveAssistantsPlugin.shared.startMonitoring { success, _ in

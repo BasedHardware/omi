@@ -4,10 +4,10 @@ from pydantic import BaseModel
 
 from models.chat import Message
 from models.conversation import Conversation
+from models.transcript_segment import transcript_segment_for_client
 
 # Freemium action constants
 FREEMIUM_ACTION_SETUP_ON_DEVICE_STT = "setup_on_device_stt"
-FREEMIUM_ACTION_NONE = "none"
 
 
 class MessageEvent(BaseModel):
@@ -18,6 +18,28 @@ class MessageEvent(BaseModel):
         j["type"] = self.event_type
         del j["event_type"]
         return j
+
+
+class AudioCustodyEvent(MessageEvent):
+    """Audio-only immutable custody, independent of transcript coverage.
+
+    An absent/unknown source mapping never authorizes release of a device WAL.
+    """
+
+    capture_root: str
+    channel: str
+    frames: List[dict]
+    receipt: dict
+    client_session_id: Optional[str] = None
+    recording_session_id: Optional[str] = None
+
+    def to_json(self):
+        wire = super().to_json()
+        if self.client_session_id is None:
+            wire.pop('client_session_id')
+        if self.recording_session_id is None:
+            wire.pop('recording_session_id')
+        return wire
 
 
 class ConversationEvent(MessageEvent):
@@ -96,6 +118,21 @@ class MessageServiceStatusEvent(MessageEvent):
     provider: Optional[str] = None
     retryable: Optional[bool] = None
     reason: Optional[str] = None
+    retry_after: Optional[int] = None
+
+    # Echo the socket's negotiated text keepalive version only on ready.
+    idle_heartbeat: Optional[str] = None
+    # Additive capability: absent on old servers means live-only on new clients.
+    mobile_standard_batch: Optional[bool] = None
+    # Explicit server custody mode; provider-less deferred streams are not batch-only.
+    server_batch_only: Optional[bool] = None
+    # Mobile local-preview lane: journal ALL pendant audio for batch (visible or
+    # not) and render the on-device preview. Absent means today's live transcript.
+    local_preview: Optional[bool] = None
+    live_words_fallback: Optional[bool] = None
+    # Seconds without speech after which the phone may declare a silence end
+    # of the recording. Absent means the phone sends no silence end.
+    end_silence_seconds: Optional[int] = None
 
     def to_json(self):
         # The outcome fields are an additive terminal-failure contract, not
@@ -151,6 +188,8 @@ class TranslationEvent(MessageEvent):
         j = self.model_dump(mode="json")
         j["type"] = self.event_type
         del j["event_type"]
+        # Callers pass stored segment dicts; storage-only placement evidence stays server-side.
+        j["segments"] = [transcript_segment_for_client(segment) for segment in j.get("segments") or []]
         return j
 
 
@@ -185,6 +224,30 @@ class SpeakerLabelSuggestionEvent(MessageEvent):
     person_id: str
     person_name: str
     segment_id: str
+    is_user: bool = False
+    # Set only with an empty person_id: a pinned person this voice nearly matched (a question, never a label).
+    suggested_person_id: Optional[str] = None
+    retracted: bool = False
+
+    def to_json(self):
+        j = self.model_dump(mode="json")
+        j["type"] = self.event_type
+        del j["event_type"]
+        if j.get("suggested_person_id") is None:
+            j.pop("suggested_person_id", None)
+        if not self.retracted:
+            j.pop("retracted", None)
+        return j
+
+
+class SttCapLiveHeldEvent(MessageEvent):
+    """Session-scoped UI receipt. Seconds count only durably held live PCM."""
+
+    event_type: str = "stt_cap_live_held"
+    session_id: str
+    held_seconds: int
+    paused: bool
+    reset_at: int
 
     def to_json(self):
         j = self.model_dump(mode="json")
@@ -227,4 +290,18 @@ class ProactiveMessageEvent(MessageEvent):
         j = self.model_dump(mode="json", exclude_none=True)
         j["type"] = self.event_type
         del j["event_type"]
+        return j
+
+
+class ProactivityV2Event(MessageEvent):
+    """Identity-only wakeup; clients fetch authenticated feed content."""
+
+    event_type: str = "proactivity_v2"
+    item_id: str
+    target_kind: str
+    target_id: str
+
+    def to_json(self):
+        j = self.model_dump(mode="json")
+        j["type"] = j.pop("event_type")
         return j

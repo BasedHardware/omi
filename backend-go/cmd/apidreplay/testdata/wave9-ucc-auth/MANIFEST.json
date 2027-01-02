@@ -1,0 +1,34 @@
+{
+  "cases": [
+    {
+      "id": "wave9-ucc-auth-cancel-apple",
+      "sha256": "30d4a553edf6f668642123aa59af52fdc0ddc85699deef6339422728ca7d5802"
+    },
+    {
+      "id": "wave9-ucc-auth-cancel-google",
+      "sha256": "e0b96fb94076e4af6f24f44bf0be05335a6d78e2b4bd8b067fb6e0b2c80e4545"
+    },
+    {
+      "id": "wave9-ucc-auth-disabled",
+      "sha256": "9512277b56316cc92e8082b314a612c4aa8acb0d1e4ea425f0c943dd607d0309"
+    },
+    {
+      "id": "wave9-ucc-auth-expired-code",
+      "sha256": "147c96405f297710c815794b1a4326dab21bc65a76137988957669df1eb04ccb"
+    },
+    {
+      "id": "wave9-ucc-auth-unsupported-provider",
+      "sha256": "85119270433642e12bb8023db64891b1b1de7db91831c195244ca3fc4b5d90f5"
+    }
+  ],
+  "python": {
+    "commit": "483c30ee4c3f919e8d36f4c632aa348c1e11b6ab",
+    "recorder": "port-goldens/1"
+  },
+  "python_sources": {
+    "backend/database/redis_db.py": "c6b9608a34b1be4cc9bb1480cbf20fbe3bb6df7b18cd99bcec78d4e4f50af3f2",
+    "backend/routers/auth.py": "bc8eed4d1ad7d4547e30ba2e7fe15f275b0d0b2a6108e9e69bf1bad2304811fa"
+  },
+  "schema": "parity-manifest/v1",
+  "unit": "wave9-ucc-auth"
+}

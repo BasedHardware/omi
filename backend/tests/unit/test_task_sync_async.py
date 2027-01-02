@@ -21,6 +21,8 @@ BLOCKING_CALLS = (
     'get_task_integration',
     'batch_set_sync_requested',
     'update_action_item',
+    'claim_action_item_export',
+    'release_action_item_export_claim',
 )
 
 

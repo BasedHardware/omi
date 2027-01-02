@@ -1,12 +1,16 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { HomePage } from '@/components/home/HomePage';
+import { useChat as useChatContext } from '@/components/chat/ChatContext';
+import { getMessages, sendMessageStream } from '@/lib/api';
 import type { MessageFile } from '@/types/conversation';
 
 const sendMessage = vi.fn(async () => undefined);
 const loadHistory = vi.fn(async () => undefined);
 const appendRealtimeExchange = vi.fn(async () => undefined);
 const startLive = vi.fn(async () => undefined);
+let tasksCompleteError: string | null = null;
+const refreshTasks = vi.fn();
 
 vi.mock('@tschk/moonshine-next/image', () => ({
   default: ({ alt }: React.ComponentProps<'img'>) => <img alt={alt} />,
@@ -14,11 +18,13 @@ vi.mock('@tschk/moonshine-next/image', () => ({
 vi.mock('@/components/auth/AuthProvider', () => ({
   useAuth: () => ({ user: { displayName: 'Ada Lovelace' } }),
 }));
+vi.mock('@/lib/api', () => ({ getMessages: vi.fn(), sendMessageStream: vi.fn() }));
 vi.mock('@/components/chat/ChatContext', () => ({
-  useChat: () => ({
+  useChat: vi.fn(() => ({
     selectedAppId: null,
     selectedChatSessionId: null,
     chat: {
+      historyLength: 2,
       messages: [
         {
           id: 'human-1',
@@ -42,7 +48,7 @@ vi.mock('@/components/chat/ChatContext', () => ({
       loadHistory,
       appendRealtimeExchange,
     },
-  }),
+  })),
 }));
 vi.mock('@/hooks/useGeminiLive', () => ({
   useGeminiLive: () => ({
@@ -76,6 +82,8 @@ vi.mock('@/hooks/useHomeTasks', () => ({
     items: [{ id: 'task-1', description: 'Review the launch plan' }],
     loading: false,
     error: null,
+    refresh: refreshTasks,
+    completeError: tasksCompleteError,
     complete: vi.fn(),
   }),
 }));
@@ -118,6 +126,8 @@ vi.mock('@/components/chat/RecordingStage', () => ({ RecordingStage: () => null 
 
 beforeEach(() => {
   vi.clearAllMocks();
+  vi.mocked(useChatContext).mockReset();
+  tasksCompleteError = null;
   loadHistory.mockReset();
   loadHistory.mockResolvedValue(undefined);
   Element.prototype.scrollIntoView = vi.fn();
@@ -155,6 +165,53 @@ describe('Home Currents ordering', () => {
     expect(sendMessage).toHaveBeenCalledWith('New question', [], undefined, []);
   });
 
+  it('keeps recovered history above a turn sent after the first read failed', async () => {
+    const actual = await vi.importActual<typeof import('@/components/chat/ChatContext')>(
+      '@/components/chat/ChatContext',
+    );
+    const question = {
+      id: 'saved',
+      sender: 'human' as const,
+      text: 'New question',
+      created_at: '2026-08-11T00:00:00Z',
+      type: 'text' as const,
+      from_external_integration: false,
+      files: [],
+      memories: [],
+    };
+    const reply = { ...question, id: 'reply', sender: 'ai' as const, text: 'Answer' };
+    vi.mocked(getMessages)
+      .mockResolvedValueOnce({ items: [], status: 'unavailable' })
+      .mockResolvedValueOnce({
+        items: [reply, question, { ...question, id: 'older' }],
+        status: 'more',
+      });
+    vi.mocked(sendMessageStream).mockImplementationOnce(async (_, emit) => {
+      emit({ type: 'done', text: '', message: reply });
+    });
+    await vi.mocked(useChatContext).withImplementation(actual.useChat, async () => {
+      render(
+        <actual.ChatProvider>
+          <HomePage />
+        </actual.ChatProvider>,
+      );
+      const retry = await screen.findByRole('button', { name: 'Retry' });
+      fireEvent.click(screen.getByRole('button', { name: 'Send test' }));
+      await screen.findByText('reply');
+      fireEvent.click(retry);
+      await screen.findByText('older');
+      const history = within(screen.getByRole('region', { name: 'Chat history' }));
+      const current = within(screen.getByRole('region', { name: 'Current chat' }));
+      expect(history.getByText('older')).toBeInTheDocument();
+      expect(
+        history.getByRole('button', { name: 'Show older messages' }),
+      ).toBeInTheDocument();
+      expect(current.queryByText('older')).toBeNull();
+      expect(current.getByText('saved')).toBeInTheDocument();
+      expect(current.getByText('reply')).toBeInTheDocument();
+    });
+  });
+
   it('routes the composer live control through Gemini Live', () => {
     render(<HomePage />);
 
@@ -189,5 +246,26 @@ describe('Home Currents ordering', () => {
 
     await waitFor(() => expect(loadHistory).toHaveBeenCalledTimes(1));
     expect(scrollIntoView).not.toHaveBeenCalled();
+  });
+});
+
+describe('Home Currents tasks', () => {
+  it('says why a ticked task came back when completing it failed', () => {
+    tasksCompleteError = 'API error: 500 Internal Server Error';
+
+    render(<HomePage />);
+
+    const currents = screen.getByRole('region', { name: 'Currents' });
+    expect(within(currents).getByRole('alert')).toHaveTextContent(
+      'API error: 500 Internal Server Error',
+    );
+    expect(within(currents).getByText('Review the launch plan')).toBeInTheDocument();
+  });
+
+  it('shows no failure while every tick has saved', () => {
+    render(<HomePage />);
+
+    const currents = screen.getByRole('region', { name: 'Currents' });
+    expect(within(currents).queryByRole('alert')).not.toBeInTheDocument();
   });
 });

@@ -1,0 +1,3 @@
+{
+  "change": "Download all in Activity shows its progress, names files by when they were recorded, checks for free space first, and no longer leaves a copy taking up storage"
+}

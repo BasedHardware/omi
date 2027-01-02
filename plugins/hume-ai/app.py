@@ -237,7 +237,7 @@ async def send_omi_notification(
             response = await client.post(url, headers=headers, timeout=30.0)
 
         if response.status_code >= 200 and response.status_code < 300:
-            print(f"✓ Sent Omi notification to user {uid}: {message}")
+            print(f"✓ Sent Omi notification to user {uid} ({len(message)} chars)")
             return {"success": True, "message": message}
         else:
             error_msg = f"Omi API error: {response.status_code} - {response.text}"
@@ -270,7 +270,11 @@ async def create_omi_memory(
         }
 
     try:
-        url = f"https://api.omi.me/v1/integrations/{app_id}/memories?uid={uid}"
+        # The backend only serves the v2 integration import route
+        # (POST /v2/integrations/{app_id}/user/memories); the old
+        # /v1/integrations/{app_id}/memories path 404s, so every
+        # emotion memory was silently dropped.
+        url = f"https://api.omi.me/v2/integrations/{app_id}/user/memories?uid={uid}"
 
         headers = {
             "Authorization": f"Bearer {api_key}",

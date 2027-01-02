@@ -1,3 +1,6 @@
+import 'dart:async';
+
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import 'package:collection/collection.dart';
@@ -7,39 +10,85 @@ import 'package:provider/provider.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/gen/pigeon_communicator.g.dart';
-import 'package:omi/pages/onboarding/apple_watch_permission_page.dart';
+import 'package:omi/pages/capture/apple_watch_connect.dart';
 import 'package:omi/providers/device_provider.dart';
 import 'package:omi/providers/onboarding_provider.dart';
-import 'package:omi/services/devices/connectors/apple_watch_connection.dart';
+import 'package:omi/services/devices/bee_key_store.dart';
+import 'package:omi/services/devices/bluetooth_readiness.dart';
+import 'package:omi/services/devices/connectors/device_connection.dart';
 import 'package:omi/services/devices/discovery/rayban_meta_discoverer.dart';
 import 'package:omi/utils/error_message.dart';
 import 'package:omi/widgets/rayban_meta_setup_sheet.dart';
 import 'package:omi/services/services.dart';
 import 'package:omi/utils/device.dart';
+import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 import 'package:omi/utils/logger.dart';
-import 'package:omi/widgets/apple_watch_setup_bottom_sheet.dart';
-import 'package:omi/widgets/confirmation_dialog.dart';
 
 class FoundDevices extends StatefulWidget {
   final bool isFromOnboarding;
   final VoidCallback goNext;
 
-  const FoundDevices({super.key, required this.goNext, required this.isFromOnboarding});
+  const FoundDevices({
+    super.key,
+    required this.goNext,
+    required this.isFromOnboarding,
+    this.onRescan,
+    this.showStatus = true,
+    this.failure,
+  });
+
+  /// Draws the "Searching for devices" / "N devices found" line. Off once a scan has ended with
+  /// nothing found, where the page shows its own empty state instead.
+  final bool showStatus;
+  final Widget? failure;
+
+  /// Scans again; offered by the pairing failure card's retry.
+  final Future<void> Function()? onRescan;
 
   @override
   State<FoundDevices> createState() => _FoundDevicesState();
 }
 
-class _FoundDevicesState extends State<FoundDevices> {
+class _FoundDevicesState extends State<FoundDevices> with WidgetsBindingObserver {
   @override
   void initState() {
     super.initState();
-    WidgetsBinding.instance.addPostFrameCallback((_) async {
-      if (mounted) {
-        context.read<DeviceProvider>().initiateConnection('FoundDevices');
-      }
-    });
+    WidgetsBinding.instance.addObserver(this);
+    if (defaultTargetPlatform == TargetPlatform.android) {
+      // The page starts the Android scan once, after the permission and radio checks.
+      BluetoothReadiness.instance.addListener(_adapterChanged);
+    } else {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) context.read<DeviceProvider>().initiateConnection('FoundDevices');
+      });
+    }
+  }
+
+  @override
+  void dispose() {
+    BluetoothReadiness.instance.removeListener(_adapterChanged);
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  void _adapterChanged() {
+    final pairing = context.read<OnboardingProvider>();
+    final blocked = pairing.pairingAdapterState;
+    if (blocked == null || pairing.isConnected || pairing.isClicked || blocked == BluetoothReadiness.instance.state) {
+      return;
+    }
+    // onRescan clears the block synchronously, including when resume and the native callback overlap.
+    unawaited(widget.onRescan?.call());
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state != AppLifecycleState.resumed) return;
+    unawaited(() async {
+      if (!await context.read<OnboardingProvider>().recheckPairingBlock() || !mounted) return;
+      await widget.onRescan?.call();
+    }());
   }
 
   Future<void> _handleRayBanMetaOnboarding(BtDevice device, OnboardingProvider provider) async {
@@ -71,7 +120,18 @@ class _FoundDevicesState extends State<FoundDevices> {
         final real = provider.deviceList.firstWhereOrNull(
           (d) => d.type == DeviceType.raybanMeta && d.id != RayBanMetaDiscoverer.setupPlaceholderId,
         );
-        if (real == null) return;
+        if (real == null) {
+          // The setup finished but the glasses did not show up: say so, with Try Again (D8).
+          if (mounted) {
+            OmiFeedback.error(
+              context,
+              context.l10n.rayBanMetaNotFoundAfterSetup,
+              actionLabel: context.l10n.tryAgain,
+              onAction: () => ServiceManager.instance().device.discover(timeout: 5),
+            );
+          }
+          return;
+        }
         target = real;
       }
 
@@ -79,124 +139,17 @@ class _FoundDevicesState extends State<FoundDevices> {
     } catch (e) {
       Logger.debug('Error handling Ray-Ban Meta onboarding: $e');
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(context.l10n.errorConnectingRayBanMeta(readableError(e))), backgroundColor: Colors.red),
-      );
-    }
-  }
-
-  Future<void> _handleAppleWatchOnboarding(BtDevice device, OnboardingProvider provider) async {
-    try {
-      // First check if the watch is reachable
-      final hostAPI = WatchRecorderHostAPI();
-      final bool isReachable = await hostAPI.isWatchReachable();
-
-      if (!isReachable) {
-        // Watch is not reachable - show bottom sheet to install/open app
-        await _showWatchNotReachableBottomSheet(device.id);
-        return;
-      }
-
-      // Watch is reachable - connect and check permissions
-      await ServiceManager.instance().device.ensureConnection(device.id, force: true);
-      final connection = await ServiceManager.instance().device.ensureConnection(device.id);
-
-      if (connection is! AppleWatchDeviceConnection) {
-        Logger.debug('Device is not an Apple Watch connection');
-        return;
-      }
-
-      // Check permission and try to start recording immediately
-      final bool recordingStarted = await connection.checkPermissionAndStartRecording();
-
-      if (!recordingStarted) {
-        await _showMicrophonePermissionPage(connection);
-        if (!mounted) return;
-      } else {
-        await _completeAppleWatchOnboarding(device, provider);
-        if (!mounted) return;
-      }
-    } catch (e) {
-      Logger.debug('Error handling Apple Watch onboarding: $e');
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(context.l10n.errorConnectingAppleWatch(readableError(e))), backgroundColor: Colors.red),
-      );
-    }
-  }
-
-  /// Show bottom sheet when Apple Watch is not reachable
-  Future<void> _showWatchNotReachableBottomSheet(String deviceId) async {
-    final provider = Provider.of<OnboardingProvider>(context, listen: false);
-    final device = provider.deviceList.firstWhereOrNull((d) => d.id == deviceId);
-    if (device == null) {
-      Logger.debug('Device with id $deviceId not found in provider list.');
-      return;
-    }
-
-    await showModalBottomSheet(
-      context: context,
-      backgroundColor: Colors.transparent,
-      isScrollControlled: true,
-      builder: (context) => AppleWatchSetupBottomSheet(
-        deviceId: deviceId,
-        onConnected: () async {
-          await _handleAppleWatchOnboarding(device, provider);
-        },
-      ),
-    );
-  }
-
-  Future<void> _showMicrophonePermissionPage(AppleWatchDeviceConnection connection) async {
-    final provider = Provider.of<OnboardingProvider>(context, listen: false);
-    final device = provider.deviceList.firstWhereOrNull((d) => d.id == connection.device.id);
-    if (device == null) {
-      Logger.debug('Device with id ${connection.device.id} not found in provider list.');
-      return;
-    }
-
-    await Navigator.of(context).push(
-      MaterialPageRoute(
-        builder: (context) => AppleWatchPermissionPage(
-          connection: connection,
-          onPermissionGranted: () async {
-            await _completeAppleWatchOnboarding(device, provider);
-          },
-        ),
-      ),
-    );
-    if (!mounted) return;
-  }
-
-  Future<void> _completeAppleWatchOnboarding(BtDevice device, OnboardingProvider provider) async {
-    try {
-      provider.deviceId = device.id;
-      provider.deviceName = device.name;
-      provider.isConnected = true;
-      provider.isClicked = false;
-      provider.connectingToDeviceId = null;
-
-      await provider.deviceProvider?.scanAndConnectToDevice();
-
-      if (!mounted) return;
-
-      // Show firmware warning if needed
-      await _showFirmwareWarningIfNeeded(device);
-
-      if (!mounted) return;
-
-      if (widget.isFromOnboarding) {
-        widget.goNext();
-      } else {
-        if (mounted) Navigator.pop(context);
-      }
-    } catch (e) {
-      Logger.debug('Error completing Apple Watch onboarding: $e');
+      OmiFeedback.error(context, context.l10n.errorConnectingRayBanMeta(readableError(e)));
     }
   }
 
   Future<void> _showFirmwareWarningIfNeeded(BtDevice device) async {
-    final warningMessage = device.getFirmwareWarningMessage();
+    // The Bee firmware gate reads this bracelet's cached "key imported" flag; make sure it is loaded.
+    if (device.type == DeviceType.bee) await BeeKeyStore.warmUp(device.id);
+    if (!mounted) return;
+    final warningMessage = device.type == DeviceType.bee && device.isBeeFirmwareUnsupported
+        ? context.l10n.beeFirmwareNeedsKey(device.name, device.firmwareRevision)
+        : device.getFirmwareWarningMessage();
     if (warningMessage.isEmpty) {
       return; // No warning needed for this device type
     }
@@ -206,53 +159,89 @@ class _FoundDevicesState extends State<FoundDevices> {
     final isCritical = device.type == DeviceType.bee && device.isBeeFirmwareUnsupported;
 
     if (!isCritical) {
-      final prefKey = 'firmware_warning_acknowledged_${device.type.toString()}';
+      final prefKey = device.firmwareWarningAcknowledgedKey;
       final alreadyAcknowledged = SharedPreferencesUtil().getBool(prefKey);
       if (alreadyAcknowledged) {
         return; // User already acknowledged this warning
       }
     }
 
-    bool dontShowAgain = false;
-
     if (!mounted) return;
 
-    await showDialog(
-      context: context,
-      barrierDismissible: false, // Must click button
-      builder: (dialogContext) => ConfirmationDialog(
+    // Acknowledge-only: one "I Understand". A critical warning cannot be silenced; a compatibility
+    // note offers "Don't show again".
+    if (isCritical) {
+      await showOmiAlert(
+        context,
         title: device.getFirmwareWarningTitle(),
-        description: warningMessage,
-        checkboxText: isCritical ? null : context.l10n.dontShowAgain,
-        checkboxValue: dontShowAgain,
-        onCheckboxChanged: isCritical
-            ? null
-            : (value) {
-                dontShowAgain = value;
+        message: warningMessage,
+        okLabel: context.l10n.iUnderstand,
+        barrierDismissible: false,
+      );
+      return;
+    }
+
+    var dontShowAgain = false;
+    await showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (dialogContext, setDialogState) => OmiDialogCard(
+          title: device.getFirmwareWarningTitle(),
+          message: warningMessage,
+          content: OmiCheckboxRow(
+            label: dialogContext.l10n.dontShowAgain,
+            value: dontShowAgain,
+            onChanged: (value) => setDialogState(() => dontShowAgain = value),
+          ),
+          actions: [
+            OmiDialogAction(
+              label: dialogContext.l10n.iUnderstand,
+              isDefault: true,
+              onPressed: () {
+                if (dontShowAgain) {
+                  final prefKey = device.firmwareWarningAcknowledgedKey;
+                  SharedPreferencesUtil().saveBool(prefKey, true);
+                }
+                Navigator.pop(dialogContext);
               },
-        confirmText: context.l10n.iUnderstand,
-        onConfirm: () {
-          if (!isCritical && dontShowAgain) {
-            final prefKey = 'firmware_warning_acknowledged_${device.type.toString()}';
-            SharedPreferencesUtil().saveBool(prefKey, true);
-          }
-          Navigator.pop(dialogContext);
-        },
-        onCancel: () {
-          // Not used, but required by ConfirmationDialog
-        },
+            ),
+          ],
+        ),
       ),
     );
   }
 
   @override
   Widget build(BuildContext context) {
+    final (liveDeviceId, liveType, liveBattery, charging) =
+        context.select<DeviceProvider, (String?, DeviceType?, int, bool?)>(
+      (device) {
+        final connected = device.connectedDevice;
+        if (!device.isConnected || connected == null) return (null, null, -1, null);
+        final identity = device.capabilityNormalizedDevice ?? connected;
+        final type = DeviceConnectionFactory.resolveDeviceType(identity);
+        return (
+          connected.id,
+          type,
+          type == DeviceType.openglass ? device.batteryLevel : -1,
+          type == DeviceType.omi ? device.observedChargingStatus : null,
+        );
+      },
+    );
     return Consumer<OnboardingProvider>(
       builder: (context, provider, child) {
         final visibleDevices = provider.visibleDeviceList;
+        final isLiveDevice = liveDeviceId != null && liveDeviceId == provider.deviceId;
+        final pairingType = isLiveDevice ? liveType : provider.deviceType;
+        final showOmiStatus = isLiveDevice && pairingType == DeviceType.omi;
+        final batteryPercentage = provider.isConnected && pairingType != DeviceType.omi
+            ? (isLiveDevice && liveType == DeviceType.openglass ? liveBattery : provider.batteryPercentage)
+            : -1;
         return MessageListener<OnboardingProvider>(
           showError: (error) {
-            ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(error), backgroundColor: Colors.red));
+            // The pairing UI owns connect-failure recovery and its shown event.
+            if (error != 'DEVICE_CONNECT_FAILED') OmiFeedback.error(context, error);
           },
           showInfo: (info) {
             if (info == "DEVICE_CONNECTED") {
@@ -264,24 +253,25 @@ class _FoundDevicesState extends State<FoundDevices> {
               // );
               if (mounted) Navigator.pop(context);
             } else {
-              ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(info), backgroundColor: Colors.green));
+              OmiFeedback.info(context, info);
             }
           },
           child: Column(
             mainAxisAlignment: MainAxisAlignment.start,
             crossAxisAlignment: CrossAxisAlignment.center,
             children: [
-              !provider.isConnected
-                  ? Text(
-                      provider.nearbyDeviceCount == 0
-                          ? context.l10n.searchingForDevices
-                          : context.l10n.devicesFoundNearby(provider.nearbyDeviceCount),
-                      style: const TextStyle(fontWeight: FontWeight.w400, fontSize: 14, color: Color(0x66FFFFFF)),
-                    )
-                  : Text(
-                      context.l10n.pairingSuccessful,
-                      style: const TextStyle(fontWeight: FontWeight.w400, fontSize: 12, color: Color(0x66FFFFFF)),
-                    ),
+              if (!widget.showStatus && !provider.isConnected)
+                const SizedBox.shrink()
+              else if (!provider.isConnected)
+                Text(
+                  provider.nearbyDeviceCount == 0
+                      ? context.l10n.searchingForDevices
+                      : context.l10n.devicesFoundNearby(provider.nearbyDeviceCount),
+                  style: OmiType.subhead.copyWith(color: OmiColors.textSecondary),
+                )
+              else if (!showOmiStatus)
+                Text(context.l10n.pairingSuccessful, style: OmiType.footnote.copyWith(color: OmiColors.textSecondary)),
+              if (widget.failure != null) Padding(padding: const EdgeInsets.all(OmiSpacing.lg), child: widget.failure),
               if (visibleDevices.isNotEmpty) const SizedBox(height: 16),
               if (!provider.isConnected) ..._devicesList(provider),
               if (provider.isConnected)
@@ -293,22 +283,41 @@ class _FoundDevicesState extends State<FoundDevices> {
                         : provider.deviceName;
                   }(),
                   textAlign: TextAlign.center,
-                  style: const TextStyle(fontWeight: FontWeight.w500, fontSize: 18, color: Color(0xCCFFFFFF)),
+                  style: OmiType.body.copyWith(fontWeight: FontWeight.w500),
                 ),
-              if (provider.isConnected && provider.batteryPercentage > 0)
+              if (provider.isConnected && showOmiStatus)
+                Semantics(
+                  liveRegion: true,
+                  child: Text(
+                    switch (charging) {
+                      true => context.l10n.charging,
+                      false => context.l10n.deviceReadyToUse,
+                      null => context.l10n.connected,
+                    },
+                    textAlign: TextAlign.center,
+                    style: OmiType.footnote.copyWith(color: OmiColors.textSecondary),
+                  ),
+                ),
+              if (batteryPercentage > 0)
                 Padding(
                   padding: const EdgeInsets.symmetric(vertical: 10),
-                  child: Text(
-                    '🔋 ${provider.batteryPercentage}%',
-                    textAlign: TextAlign.center,
-                    style: TextStyle(
-                      fontWeight: FontWeight.w500,
-                      fontSize: 18,
-                      color: provider.batteryPercentage <= 25
-                          ? Colors.red
-                          : provider.batteryPercentage <= 50
-                              ? Colors.orange
-                              : Colors.green,
+                  child: Semantics(
+                    label: context.l10n.batteryLevelSemantics(batteryPercentage),
+                    excludeSemantics: true,
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          batteryPercentage <= 25 ? Icons.battery_alert : Icons.battery_std,
+                          size: 20,
+                          color: batteryPercentage <= 25 ? OmiColors.danger : OmiColors.textSecondary,
+                        ),
+                        const SizedBox(width: OmiSpacing.xxs),
+                        Text(
+                          '$batteryPercentage%',
+                          style: OmiType.body.copyWith(fontWeight: FontWeight.w500),
+                        ),
+                      ],
                     ),
                   ),
                 ),
@@ -322,108 +331,134 @@ class _FoundDevicesState extends State<FoundDevices> {
   _devicesList(OnboardingProvider provider) {
     return (provider.visibleDeviceList.mapIndexed((index, device) {
       bool isConnecting = provider.connectingToDeviceId == device.id;
-      final isOfflineSavedDevice = provider.isSavedDevice(device) && !provider.isDeviceOnline(device);
 
-      return GestureDetector(
-        onTap: !provider.isClicked
-            ? () async {
-                if (isOfflineSavedDevice) {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    SnackBar(
-                      content: Text(context.l10n.offline),
-                      action: SnackBarAction(label: context.l10n.retry, onPressed: () {}),
-                    ),
-                  );
-                  return;
-                }
-                if (device.type == DeviceType.appleWatch) {
-                  await _handleAppleWatchOnboarding(device, provider);
-                } else if (device.type == DeviceType.raybanMeta) {
-                  await _handleRayBanMetaOnboarding(device, provider);
-                } else {
-                  // Handle other devices
-                  await provider.handleTap(
-                    device: device,
-                    isFromOnboarding: widget.isFromOnboarding,
-                    goNext: widget.goNext,
-                  );
+      final label = () {
+        final sameNameCount = provider.visibleDeviceList.where((d) => d.name == device.name).length;
+        return sameNameCount > 1 ? '${device.name} (${device.getShortId()})' : device.name;
+      }();
+      final onTap = !provider.isClicked
+          ? () async {
+              OmiHaptics.rigid();
+              if (device.type == DeviceType.appleWatch) {
+                await connectAppleWatch(
+                  context,
+                  device: device,
+                  onConnected: () => widget.isFromOnboarding ? widget.goNext() : Navigator.pop(context),
+                );
+              } else if (device.type == DeviceType.raybanMeta) {
+                await _handleRayBanMetaOnboarding(device, provider);
+              } else {
+                // Handle other devices
+                await provider.handleTap(
+                  device: device,
+                  isFromOnboarding: widget.isFromOnboarding,
+                  goNext: widget.goNext,
+                );
 
-                  if (!mounted) return;
+                if (!mounted) return;
 
-                  // Show firmware warning after successful connection
-                  if (provider.isConnected) {
-                    final connectedDevice = provider.deviceProvider?.connectedDevice ?? device;
-                    await _showFirmwareWarningIfNeeded(connectedDevice);
-                  }
+                // Show firmware warning after successful connection
+                if (provider.isConnected) {
+                  final connectedDevice = provider.deviceProvider?.connectedDevice ?? device;
+                  await _showFirmwareWarningIfNeeded(connectedDevice);
                 }
               }
-            : null,
-        child: Container(
-          margin: const EdgeInsets.symmetric(horizontal: 24, vertical: 8),
-          decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(18)),
-          child: Row(
-            children: [
-              // Device icon
-              Padding(
-                padding: const EdgeInsets.all(16.0),
-                child: Image.asset(
-                  DeviceUtils.getDeviceImagePath(
-                    deviceType: device.type,
-                    modelNumber: device.modelNumber,
-                    deviceName: device.name,
-                  ),
-                  width: 32,
-                  height: 32,
+            }
+          : null;
+      if (OmiFreshScope.of(context)) {
+        return Padding(
+          padding: const EdgeInsets.only(bottom: 10),
+          child: OmiFreshCard(
+            child: OmiFreshRow(
+              leading: Image.asset(
+                DeviceUtils.getDeviceImagePath(
+                  deviceType: device.type,
+                  modelNumber: device.modelNumber,
+                  deviceName: device.name,
                 ),
+                width: 40,
+                height: 40,
               ),
-              // Device name and info
-              Expanded(
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 16.0),
-                  child: Row(
-                    children: [
-                      Expanded(
-                        child: Text(
-                          () {
-                            final sameNameCount = provider.visibleDeviceList.where((d) => d.name == device.name).length;
-                            return sameNameCount > 1 ? '${device.name} (${device.getShortId()})' : device.name;
-                          }(),
-                          textAlign: TextAlign.left,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(fontWeight: FontWeight.w500, fontSize: 18, color: Colors.black),
-                        ),
+              title: label,
+              detail: provider.isSavedDevice(device) ? context.l10n.saved : null,
+              trailing: isConnecting ? const OmiSpinner(size: OmiSpinnerSize.small) : null,
+              // Stays a button while another device connects; the tap is ignored then.
+              onTap: onTap ?? () {},
+            ),
+          ),
+        );
+      }
+      return Padding(
+        padding: const EdgeInsets.symmetric(horizontal: OmiSpacing.xl, vertical: OmiSpacing.xs),
+        child: Semantics(
+          button: true,
+          enabled: onTap != null,
+          label: label,
+          excludeSemantics: true,
+          child: Material(
+            color: OmiColors.accent,
+            shape: const RoundedRectangleBorder(borderRadius: OmiRadius.lgAll),
+            clipBehavior: Clip.antiAlias,
+            child: InkWell(
+              onTap: onTap,
+              child: Row(
+                children: [
+                  // Device icon
+                  Padding(
+                    padding: const EdgeInsets.all(16.0),
+                    child: Image.asset(
+                      DeviceUtils.getDeviceImagePath(
+                        deviceType: device.type,
+                        modelNumber: device.modelNumber,
+                        deviceName: device.name,
                       ),
-                      if (provider.isSavedDevice(device))
-                        Container(
-                          margin: const EdgeInsets.only(left: 8, right: 12),
-                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                          decoration: BoxDecoration(
-                            color: const Color(0xFFEFEFEF),
-                            borderRadius: BorderRadius.circular(8),
+                      width: 32,
+                      height: 32,
+                    ),
+                  ),
+                  // Device name and info
+                  Expanded(
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 16.0),
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              label,
+                              textAlign: TextAlign.left,
+                              overflow: TextOverflow.ellipsis,
+                              style: OmiType.body.copyWith(fontWeight: FontWeight.w500, color: OmiColors.onAccent),
+                            ),
                           ),
-                          child: Text(
-                            isOfflineSavedDevice ? context.l10n.offline : context.l10n.saved,
-                            style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 12, color: Colors.black54),
-                          ),
-                        ),
-                      Padding(
-                        padding: const EdgeInsets.only(right: 16.0),
-                        child: isConnecting
-                            ? const SizedBox(
-                                height: 20,
-                                width: 20,
-                                child: CircularProgressIndicator(
-                                  strokeWidth: 2,
-                                  valueColor: AlwaysStoppedAnimation<Color>(Colors.black),
+                          if (provider.isSavedDevice(device))
+                            Container(
+                              margin: const EdgeInsets.only(left: 8, right: 12),
+                              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                              decoration: BoxDecoration(
+                                color: OmiColors.onAccent.withValues(alpha: 0.08),
+                                borderRadius: OmiRadius.smAll,
+                              ),
+                              child: Text(
+                                context.l10n.saved,
+                                style: OmiType.footnote.copyWith(
+                                  fontWeight: FontWeight.w600,
+                                  color: OmiColors.onAccent.withValues(alpha: 0.6),
                                 ),
-                              )
-                            : const SizedBox.shrink(),
+                              ),
+                            ),
+                          Padding(
+                            padding: const EdgeInsets.only(right: 16.0),
+                            child: isConnecting
+                                ? OmiSpinner(size: OmiSpinnerSize.small, color: OmiColors.onAccent)
+                                : const SizedBox.shrink(),
+                          ),
+                        ],
                       ),
-                    ],
+                    ),
                   ),
-                ),
+                ],
               ),
-            ],
+            ),
           ),
         ),
       );

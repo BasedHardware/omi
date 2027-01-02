@@ -1,0 +1,3 @@
+{
+  "change": "Fixed up to a second of speech missing from the cloud transcript when the microphone or the system audio stopped delivering sound"
+}

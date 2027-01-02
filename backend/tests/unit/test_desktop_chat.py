@@ -30,6 +30,7 @@ def test_request_translates_openai_tool_history_and_alias():
             'max_completion_tokens': 20_000,
             'messages': [
                 {'role': 'developer', 'content': 'be concise'},
+                {'role': 'user', 'content': 'weather in NYC?'},
                 {
                     'role': 'assistant',
                     'tool_calls': [
@@ -53,8 +54,275 @@ def test_request_translates_openai_tool_history_and_alias():
     assert payload['model'] == 'claude-sonnet-4-6'
     assert payload['max_tokens'] == 16_384
     assert payload['system'] == 'be concise'
-    assert payload['messages'][1]['content'][0]['tool_use_id'] == 'call_1'
+    assert payload['messages'][2]['content'][0]['tool_use_id'] == 'call_1'
     assert payload['tool_choice'] == {'type': 'auto'}
+
+
+def test_request_drops_assistant_turn_with_no_text_or_tool_calls():
+    # Anthropic rejects an empty text block with 400 invalid_request_error, so a
+    # replayed assistant turn that carried nothing must not reach the wire as one.
+    _, payload = _authorized_request(
+        {
+            'model': 'omi-sonnet',
+            'messages': [
+                {'role': 'user', 'content': 'first'},
+                {'role': 'assistant', 'content': ''},
+                {'role': 'assistant', 'content': None, 'tool_calls': []},
+                {'role': 'user', 'content': 'second'},
+            ],
+        }
+    )
+    assert [message['role'] for message in payload['messages']] == ['user', 'user']
+    assert [message['content'] for message in payload['messages']] == ['first', 'second']
+
+
+def test_request_rejects_messages_with_no_sendable_turn():
+    with pytest.raises(desktop_chat._RequestValidationError):
+        _authorized_request({'model': 'omi-sonnet', 'messages': [{'role': 'assistant', 'content': ''}]})
+
+
+def test_request_drops_user_turn_with_no_text_or_images():
+    # Anthropic rejects empty content and empty text blocks with 400
+    # invalid_request_error, so a replayed user turn that carried nothing must
+    # not reach the wire as one.
+    _, payload = _authorized_request(
+        {
+            'model': 'omi-sonnet',
+            'messages': [
+                {'role': 'user', 'content': 'first'},
+                {'role': 'user', 'content': ''},
+                {'role': 'user', 'content': None},
+                {'role': 'user', 'content': [{'type': 'text', 'text': ''}]},
+                {'role': 'assistant', 'content': 'hello'},
+                {'role': 'user', 'content': 'question'},
+            ],
+        }
+    )
+    assert payload['messages'] == [
+        {'role': 'user', 'content': 'first'},
+        {'role': 'assistant', 'content': [{'type': 'text', 'text': 'hello'}]},
+        {'role': 'user', 'content': 'question'},
+    ]
+
+
+def test_request_keeps_image_when_empty_text_block_precedes_it():
+    _, payload = _authorized_request(
+        {
+            'model': 'omi-sonnet',
+            'messages': [
+                {
+                    'role': 'user',
+                    'content': [
+                        {'type': 'text', 'text': ''},
+                        {'type': 'image_url', 'image_url': {'url': 'data:image/png;base64,aGVsbG8='}},
+                    ],
+                },
+            ],
+        }
+    )
+    assert payload['messages'] == [
+        {
+            'role': 'user',
+            'content': [{'type': 'image', 'source': {'type': 'base64', 'media_type': 'image/png', 'data': 'aGVsbG8='}}],
+        }
+    ]
+
+
+def test_request_rejects_user_only_history_left_empty():
+    with pytest.raises(desktop_chat._RequestValidationError):
+        _authorized_request({'model': 'omi-sonnet', 'messages': [{'role': 'user', 'content': ''}]})
+
+
+def test_request_drops_leading_assistant_turn(monkeypatch):
+    # OpenAI-format histories may open with an assistant turn; Anthropic
+    # rejects a first message that is not role user (400 invalid_request_error).
+    fallbacks = []
+    monkeypatch.setattr(desktop_chat, 'record_fallback', lambda **fields: fallbacks.append(fields))
+    _, payload = _authorized_request(
+        {
+            'model': 'omi-sonnet',
+            'messages': [
+                {'role': 'assistant', 'content': 'Hi, I am Omi.'},
+                {'role': 'user', 'content': 'hello'},
+            ],
+        }
+    )
+    assert payload['messages'] == [{'role': 'user', 'content': 'hello'}]
+    assert fallbacks == [
+        {
+            'component': 'other',
+            'from_mode': 'assistant_turn',
+            'to_mode': 'none',
+            'reason': 'local_heal',
+            'outcome': 'degraded',
+        }
+    ]
+
+
+def test_request_drops_leading_assistant_tool_round_with_its_results(monkeypatch):
+    # A leading assistant tool round cannot be repaired by keeping the results:
+    # Anthropic would reject them as orphaned once their tool_use is gone.
+    fallbacks = []
+    monkeypatch.setattr(desktop_chat, 'record_fallback', lambda **fields: fallbacks.append(fields))
+    with pytest.raises(desktop_chat._RequestValidationError):
+        _authorized_request(
+            {
+                'model': 'omi-sonnet',
+                'messages': [
+                    {
+                        'role': 'assistant',
+                        'tool_calls': [
+                            {'id': 'call_1', 'type': 'function', 'function': {'name': 'w', 'arguments': '{}'}}
+                        ],
+                    },
+                    {'role': 'tool', 'tool_call_id': 'call_1', 'content': 'sunny'},
+                ],
+            }
+        )
+    assert fallbacks == [
+        {
+            'component': 'other',
+            'from_mode': 'assistant_tool_round',
+            'to_mode': 'none',
+            'reason': 'local_heal',
+            'outcome': 'degraded',
+        }
+    ]
+
+
+def test_request_drops_tool_result_without_preceding_tool_use(monkeypatch):
+    # Anthropic rejects a tool_result that answers no tool_use in the
+    # immediately preceding assistant turn (400 invalid_request_error); a
+    # client-side history trim can start the window on a tool message.
+    fallbacks = []
+    monkeypatch.setattr(desktop_chat, 'record_fallback', lambda **fields: fallbacks.append(fields))
+    _, payload = _authorized_request(
+        {
+            'model': 'omi-sonnet',
+            'messages': [
+                {'role': 'user', 'content': 'question'},
+                {'role': 'tool', 'tool_call_id': 'call_9', 'content': 'orphaned'},
+                {'role': 'assistant', 'content': 'answer'},
+            ],
+        }
+    )
+    assert payload['messages'] == [
+        {'role': 'user', 'content': 'question'},
+        {'role': 'assistant', 'content': [{'type': 'text', 'text': 'answer'}]},
+    ]
+    assert fallbacks == [
+        {
+            'component': 'other',
+            'from_mode': 'tool_result',
+            'to_mode': 'none',
+            'reason': 'malformed',
+            'outcome': 'degraded',
+        }
+    ]
+
+
+def test_request_strips_tool_use_whose_result_never_arrived(monkeypatch):
+    # A trim that keeps the assistant tool-call turn but cuts its tool result
+    # would leave an unanswered tool_use on the wire; the turn's text survives.
+    fallbacks = []
+    monkeypatch.setattr(desktop_chat, 'record_fallback', lambda **fields: fallbacks.append(fields))
+    _, payload = _authorized_request(
+        {
+            'model': 'omi-sonnet',
+            'messages': [
+                {'role': 'user', 'content': 'check the weather'},
+                {
+                    'role': 'assistant',
+                    'content': 'Let me check.',
+                    'tool_calls': [{'id': 'call_1', 'type': 'function', 'function': {'name': 'w', 'arguments': '{}'}}],
+                },
+                {'role': 'user', 'content': 'any luck?'},
+            ],
+        }
+    )
+    assert payload['messages'] == [
+        {'role': 'user', 'content': 'check the weather'},
+        {'role': 'assistant', 'content': [{'type': 'text', 'text': 'Let me check.'}]},
+        {'role': 'user', 'content': 'any luck?'},
+    ]
+    assert fallbacks == [
+        {
+            'component': 'other',
+            'from_mode': 'tool_use',
+            'to_mode': 'none',
+            'reason': 'malformed',
+            'outcome': 'degraded',
+        }
+    ]
+
+
+def test_request_strips_only_unanswered_tool_use_in_partial_round(monkeypatch):
+    # When one of two tool calls lost its result, the answered half of the
+    # round stays intact and the unanswered half is removed.
+    fallbacks = []
+    monkeypatch.setattr(desktop_chat, 'record_fallback', lambda **fields: fallbacks.append(fields))
+    _, payload = _authorized_request(
+        {
+            'model': 'omi-sonnet',
+            'messages': [
+                {'role': 'user', 'content': 'weather and news'},
+                {
+                    'role': 'assistant',
+                    'tool_calls': [
+                        {'id': 'call_1', 'type': 'function', 'function': {'name': 'w', 'arguments': '{}'}},
+                        {'id': 'call_2', 'type': 'function', 'function': {'name': 'n', 'arguments': '{}'}},
+                    ],
+                },
+                {'role': 'tool', 'tool_call_id': 'call_1', 'content': 'sunny'},
+                {'role': 'assistant', 'content': 'It is sunny.'},
+            ],
+        }
+    )
+    assert [message['role'] for message in payload['messages']] == ['user', 'assistant', 'user', 'assistant']
+    assert [block['id'] for block in payload['messages'][1]['content'] if block['type'] == 'tool_use'] == ['call_1']
+    assert payload['messages'][2]['content'][0]['tool_use_id'] == 'call_1'
+    assert payload['messages'][3]['content'] == [{'type': 'text', 'text': 'It is sunny.'}]
+    assert fallbacks == [
+        {
+            'component': 'other',
+            'from_mode': 'tool_use',
+            'to_mode': 'none',
+            'reason': 'malformed',
+            'outcome': 'degraded',
+        }
+    ]
+
+
+def test_request_drops_duplicate_tool_result(monkeypatch):
+    fallbacks = []
+    monkeypatch.setattr(desktop_chat, 'record_fallback', lambda **fields: fallbacks.append(fields))
+    _, payload = _authorized_request(
+        {
+            'model': 'omi-sonnet',
+            'messages': [
+                {'role': 'user', 'content': 'weather?'},
+                {
+                    'role': 'assistant',
+                    'tool_calls': [{'id': 'call_1', 'type': 'function', 'function': {'name': 'w', 'arguments': '{}'}}],
+                },
+                {'role': 'tool', 'tool_call_id': 'call_1', 'content': 'sunny'},
+                {'role': 'tool', 'tool_call_id': 'call_1', 'content': 'sunny again'},
+                {'role': 'assistant', 'content': 'It is sunny.'},
+            ],
+        }
+    )
+    tool_results = [message for message in payload['messages'] if message['role'] == 'user'][1:]
+    assert len(tool_results) == 1
+    assert tool_results[0]['content'][0]['content'] == 'sunny'
+    assert fallbacks == [
+        {
+            'component': 'other',
+            'from_mode': 'tool_result',
+            'to_mode': 'none',
+            'reason': 'malformed',
+            'outcome': 'degraded',
+        }
+    ]
 
 
 def test_request_injects_web_search_for_desktop_opt_in():
@@ -397,7 +665,6 @@ def test_request_reports_web_search_capability_fallback(monkeypatch):
     assert fallbacks == []
 
 
-@pytest.mark.asyncio
 async def test_record_usage_charges_web_search_requests(monkeypatch):
     calls = []
 
@@ -417,7 +684,6 @@ async def test_record_usage_charges_web_search_requests(monkeypatch):
     assert calls[0][1][-1] == 0.03
 
 
-@pytest.mark.asyncio
 async def test_record_usage_skips_byok_requests(monkeypatch):
     calls = []
     exclusions = []
@@ -1088,79 +1354,6 @@ async def test_chat_completions_records_usage_when_pause_turn_limit_is_exhausted
 
 
 @pytest.mark.asyncio
-async def test_chat_completions_gateway_mode_uses_luna_auto_lane(monkeypatch):
-    monkeypatch.setattr(desktop_chat, 'llm_stub_enabled', lambda: False)
-    monkeypatch.setattr(desktop_chat, 'enforce_desktop_chat_quota', lambda *_args, **_kwargs: None)
-    monkeypatch.setattr(desktop_chat, '_meter_server_request', lambda *_args, **_kwargs: _done())
-    monkeypatch.setattr(desktop_chat, 'run_blocking', lambda *_args, **_kwargs: _done())
-    monkeypatch.setattr(desktop_chat, 'should_route_chat_agent_through_gateway', lambda: True)
-    monkeypatch.setenv('OMI_JIT_PROACTIVITY_BUDGET_CONTRACT', 'jit-cloud-qa-v1')
-    monkeypatch.setattr(
-        desktop_chat,
-        'get_byok_key',
-        lambda provider: 'sk-openai' if provider == 'openai' else None,
-    )
-    monkeypatch.setattr(desktop_chat, 'get_llm_gateway_base_url', lambda: 'http://gateway.test')
-    recorded = []
-
-    async def record_usage(uid, usage):
-        recorded.append((uid, usage))
-
-    monkeypatch.setattr(desktop_chat, '_record_usage', record_usage)
-
-    class GatewayClient:
-        def __init__(self):
-            self.calls = []
-
-        async def post(self, url, *, headers, json):
-            self.calls.append({'url': url, 'headers': headers, 'json': json})
-            assert headers.get('X-Omi-User-Uid') == 'user-1'
-            assert headers.get('X-Omi-LLM-Feature') == 'chat_agent'
-            return httpx.Response(
-                200,
-                json={
-                    'id': 'chat-1',
-                    'choices': [{'message': {'content': 'hello'}}],
-                    'usage': {'prompt_tokens': 3, 'completion_tokens': 2, 'total_tokens': 5},
-                },
-                headers={'x-omi-jit-gateway-receipt': 'trusted-receipt'},
-                request=httpx.Request('POST', url),
-            )
-
-    client = GatewayClient()
-    monkeypatch.setattr(desktop_chat, 'get_llm_gateway_client', lambda: client)
-
-    response = await desktop_chat.chat_completions(
-        {'messages': [{'role': 'user', 'content': 'hello'}]},
-        uid='user-1',
-        x_app_platform=None,
-        x_omi_chat_contract_version=None,
-        x_omi_request_id=None,
-        x_omi_jit_contract_version='jit-cloud-qa-v1',
-        x_omi_jit_run_id='jit-relay-run-1',
-        x_omi_jit_max_attempts='3',
-        x_omi_jit_max_output_tokens='2048',
-        x_omi_jit_max_input_tokens='32768',
-        x_omi_jit_max_spend_micro_usd='50000',
-    )
-
-    assert b'"id":"chat-1"' in response.body
-    assert client.calls[0]['url'] == 'http://gateway.test/v1/chat/completions'
-    assert client.calls[0]['headers']['X-Omi-Request-ID']
-    assert client.calls[0]['headers']['X-Omi-Jit-Contract-Version'] == 'jit-cloud-qa-v1'
-    assert client.calls[0]['headers']['X-Omi-Jit-Run-Id'] == 'jit-relay-run-1'
-    assert client.calls[0]['headers']['X-Omi-Jit-Max-Attempts'] == '3'
-    assert client.calls[0]['headers']['X-Omi-Jit-Max-Output-Tokens'] == '2048'
-    assert client.calls[0]['headers']['X-Omi-Jit-Max-Input-Tokens'] == '32768'
-    assert client.calls[0]['headers']['X-Omi-Jit-Max-Spend-Micro-Usd'] == '50000'
-    assert response.headers['X-Omi-Jit-Gateway-Receipt'] == 'trusted-receipt'
-    assert client.calls[0]['json']['model'] == 'omi:auto:chat-agent'
-    assert recorded and recorded[0][0] == 'user-1'
-    assert recorded[0][1].input_tokens == 3
-    assert recorded[0][1].output_tokens == 2
-
-
-@pytest.mark.asyncio
 async def test_gateway_rejection_does_not_record_quota_question(monkeypatch):
     monkeypatch.setattr(desktop_chat, 'llm_stub_enabled', lambda: False)
     monkeypatch.setattr(desktop_chat, 'enforce_desktop_chat_quota', lambda *_args, **_kwargs: None)
@@ -1295,7 +1488,10 @@ async def test_direct_stream_records_one_quota_question_when_upstream_accepts(mo
     body = await _drain(response)
 
     assert 'hi' in body
-    assert [call[0] for call in quota_calls] == [('user-1', 'request-1', 'windows')]
+    assert len(quota_calls) == 1
+    (uid, execution_id, platform), _ = quota_calls[0]
+    assert (uid, platform) == ('user-1', 'windows')
+    assert execution_id != response.headers['X-Request-Id'] == 'request-1'
 
 
 @pytest.mark.asyncio
@@ -1596,7 +1792,12 @@ async def test_stream_gateway_emits_sse_error_on_http_failure(monkeypatch):
     monkeypatch.setattr(desktop_chat, 'llm_gateway_headers', lambda **_kwargs: {})
     monkeypatch.setattr(desktop_chat.gateway_circuit, 'reset', lambda: None)
 
-    events = [chunk async for chunk in desktop_chat._stream_gateway({'model': 'x', 'messages': []}, 'user-1')]
+    events = [
+        chunk
+        async for chunk in desktop_chat._stream_gateway(
+            {'model': 'x', 'messages': []}, 'user-1', execution_id='server-execution'
+        )
+    ]
     assert b'Upstream provider error' in events[0]
     assert events[-1] == b'data: [DONE]\n\n'
 
@@ -1627,7 +1828,8 @@ async def test_stream_gateway_records_usage_from_sse(monkeypatch):
 
     recorded = []
 
-    async def record_usage(uid, usage):
+    async def record_usage(uid, usage, *, byok_exempt):
+        assert byok_exempt is False
         recorded.append((uid, usage))
 
     monkeypatch.setattr(desktop_chat, 'get_llm_gateway_client', lambda: GatewayClient())
@@ -1637,7 +1839,12 @@ async def test_stream_gateway_records_usage_from_sse(monkeypatch):
     monkeypatch.setattr(desktop_chat, '_record_chat_quota_question', lambda *_args, **_kwargs: _done())
     monkeypatch.setattr(desktop_chat, '_record_usage', record_usage)
 
-    events = [chunk async for chunk in desktop_chat._stream_gateway({'model': 'x', 'messages': []}, 'user-1')]
+    events = [
+        chunk
+        async for chunk in desktop_chat._stream_gateway(
+            {'model': 'x', 'messages': []}, 'user-1', execution_id='server-execution'
+        )
+    ]
     assert any(b'"content":"hi"' in chunk for chunk in events)
     assert recorded and recorded[0][0] == 'user-1'
     assert recorded[0][1].input_tokens == 6
@@ -1706,82 +1913,6 @@ async def test_chat_completions_gateway_mode_disabled_for_byok(monkeypatch):
             'outcome': 'recovered',
         }
     ]
-
-
-@pytest.mark.asyncio
-async def test_chat_completions_jit_stays_on_gateway_when_anthropic_byok_exists(monkeypatch):
-    monkeypatch.setattr(desktop_chat, 'llm_stub_enabled', lambda: False)
-    monkeypatch.setattr(desktop_chat, 'enforce_desktop_chat_quota', lambda *_args, **_kwargs: None)
-    monkeypatch.setattr(desktop_chat, '_meter_server_request', lambda *_args, **_kwargs: _done())
-    monkeypatch.setattr(desktop_chat, 'run_blocking', lambda *_args, **_kwargs: _done())
-    monkeypatch.setattr(desktop_chat, 'should_route_chat_agent_through_gateway', lambda: True)
-    monkeypatch.setenv('OMI_JIT_PROACTIVITY_BUDGET_CONTRACT', 'jit-cloud-qa-v1')
-    monkeypatch.setattr(
-        desktop_chat, 'get_byok_key', lambda provider: 'sk-anthropic' if provider == 'anthropic' else None
-    )
-    monkeypatch.setattr(desktop_chat, '_record_usage', lambda *_args, **_kwargs: _done())
-    monkeypatch.setattr(
-        desktop_chat,
-        'get_direct_anthropic_client',
-        _fail_direct_anthropic('qualified JIT must not construct a direct Anthropic client'),
-    )
-    monkeypatch.setattr(desktop_chat, 'get_llm_gateway_base_url', lambda: 'http://gateway.test')
-
-    class GatewayClient:
-        def __init__(self):
-            self.calls = []
-
-        async def post(self, url, *, headers, json):
-            self.calls.append((url, headers, json))
-            return httpx.Response(
-                200,
-                json={'id': 'jit', 'choices': [{'message': {'content': 'gateway'}}], 'usage': {}},
-                request=httpx.Request('POST', url),
-            )
-
-    client = GatewayClient()
-    monkeypatch.setattr(desktop_chat, 'get_llm_gateway_client', lambda: client)
-    response = await desktop_chat.chat_completions(
-        {'messages': [{'role': 'user', 'content': 'hello'}]},
-        uid='user-1',
-        x_app_platform=None,
-        x_omi_chat_contract_version=None,
-        x_omi_request_id=None,
-        x_omi_jit_contract_version='jit-cloud-qa-v1',
-        x_omi_jit_run_id='jit-byok-run',
-        x_omi_jit_max_attempts='3',
-        x_omi_jit_max_output_tokens='2048',
-        x_omi_jit_max_input_tokens='32768',
-        x_omi_jit_max_spend_micro_usd='50000',
-    )
-
-    assert response.body and b'gateway' in response.body
-    assert len(client.calls) == 1
-    assert client.calls[0][1]['X-Omi-Jit-Run-Id'] == 'jit-byok-run'
-
-
-@pytest.mark.asyncio
-async def test_chat_completions_jit_rejects_direct_mode(monkeypatch):
-    monkeypatch.setattr(desktop_chat, 'llm_stub_enabled', lambda: False)
-    monkeypatch.setattr(desktop_chat, 'should_route_chat_agent_through_gateway', lambda: False)
-    monkeypatch.setenv('OMI_JIT_PROACTIVITY_BUDGET_CONTRACT', 'jit-cloud-qa-v1')
-
-    with pytest.raises(desktop_chat.HTTPException) as error:
-        await desktop_chat.chat_completions(
-            {'messages': [{'role': 'user', 'content': 'hello'}]},
-            uid='user-1',
-            x_app_platform=None,
-            x_omi_chat_contract_version=None,
-            x_omi_request_id=None,
-            x_omi_jit_contract_version='jit-cloud-qa-v1',
-            x_omi_jit_run_id='jit-direct-run',
-            x_omi_jit_max_attempts='3',
-            x_omi_jit_max_output_tokens='2048',
-            x_omi_jit_max_input_tokens='32768',
-            x_omi_jit_max_spend_micro_usd='50000',
-        )
-
-    assert error.value.status_code == 503
 
 
 @pytest.mark.asyncio
@@ -1885,6 +2016,72 @@ async def test_chat_completions_routes_legacy_opus_alias_through_managed_gateway
 
 
 @pytest.mark.asyncio
+async def test_managed_chat_uses_server_accounting_identity_and_funding(monkeypatch):
+    from fastapi import FastAPI
+
+    app = FastAPI()
+    app.include_router(desktop_chat.router)
+    app.dependency_overrides[desktop_chat.auth.get_current_user_uid] = lambda: 'synthetic-owner'
+    monkeypatch.setattr(desktop_chat, 'llm_stub_enabled', lambda: False)
+    monkeypatch.setattr(desktop_chat, 'should_route_chat_agent_through_gateway', lambda: True)
+    monkeypatch.setattr(
+        desktop_chat, 'get_byok_key', lambda provider: 'synthetic-key' if provider == 'anthropic' else None
+    )
+    monkeypatch.setattr(desktop_chat, 'get_customer_firestore_client', lambda: object())
+    monkeypatch.setattr(desktop_chat, 'get_llm_gateway_base_url', lambda: 'http://gateway.test')
+    monkeypatch.setattr(desktop_chat.gateway_circuit, 'allow_request', lambda: True)
+    monkeypatch.setattr(desktop_chat.gateway_circuit, 'record_transport_success', lambda: None)
+    quota_checks, rate_checks, questions, usage = [], [], [], []
+    monkeypatch.setattr(
+        desktop_chat, 'enforce_desktop_chat_quota', lambda uid, **kw: quota_checks.append((uid, kw['byok_exempt']))
+    )
+    monkeypatch.setattr(
+        desktop_chat.redis_db, 'check_rate_limit', lambda *args: rate_checks.append(args) or (True, 1, 0)
+    )
+    monkeypatch.setattr(
+        desktop_chat.llm_usage_db, 'record_chat_quota_question', lambda uid, key, *a, **kw: questions.append((uid, key))
+    )
+    monkeypatch.setattr(desktop_chat.llm_usage_db, 'record_llm_usage_bucket', lambda *args, **kw: usage.append(args))
+    monkeypatch.setattr(
+        desktop_chat.llm_usage_db, 'record_llm_cost_exclusion', lambda *a, **kw: pytest.fail('excluded managed usage')
+    )
+
+    async def inline(_executor, fn, *args, **kwargs):
+        return fn(*args, **kwargs)
+
+    class GatewayClient:
+        async def post(self, url, *, headers, json):
+            return httpx.Response(
+                200,
+                json={
+                    'choices': [{'message': {'content': 'answer'}}],
+                    'usage': {'prompt_tokens': 3, 'completion_tokens': 2, 'total_tokens': 5},
+                },
+                request=httpx.Request('POST', url),
+            )
+
+    monkeypatch.setattr(desktop_chat, 'run_blocking', inline)
+    monkeypatch.setattr(desktop_chat, 'get_llm_gateway_client', GatewayClient)
+    body = {'model': 'omi-luna-think', 'messages': [{'role': 'user', 'content': 'hello'}]}
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='http://test') as client:
+        for _ in range(2):
+            response = await client.post(
+                '/v2/chat/completions', headers={'X-Omi-Request-Id': 'client-trace'}, json=body
+            )
+            assert response.status_code == 200, response.text
+            assert response.headers['X-Request-Id'] == 'client-trace'
+
+    assert quota_checks == [('synthetic-owner', False)] * 2
+    assert [check[:2] for check in rate_checks] == [('synthetic-owner', 'desktop_chat')] * 2
+    assert len(usage) == 2
+    assert len(questions) == 2
+    assert {uid for uid, _ in questions} == {'synthetic-owner'}
+    keys = {key for _, key in questions}
+    assert len(keys) == 2
+    assert 'desktop_chat_completions:client-trace' not in keys
+
+
+@pytest.mark.asyncio
 async def test_chat_completions_gateway_config_error_is_http_503(monkeypatch):
     monkeypatch.setattr(desktop_chat, 'llm_stub_enabled', lambda: False)
 
@@ -1923,6 +2120,75 @@ async def test_server_metering_fails_closed_and_byok_bypasses(monkeypatch):
 
     monkeypatch.setattr(desktop_chat, 'get_byok_key', lambda _: 'key')
     await desktop_chat._meter_server_request('user')
+
+
+def _desktop_chat_unavailable_events(stdout: str) -> list[dict]:
+    events = []
+    for line in stdout.splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            payload = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(payload, dict) and payload.get('event') == 'desktop_chat_unavailable':
+            events.append(payload)
+    return events
+
+
+@pytest.mark.asyncio
+async def test_desktop_chat_503_logs_coded_reason_without_live_redis(monkeypatch, capsys):
+    async def run_blocking(_, function, *args):
+        return function(*args)
+
+    monkeypatch.setattr(desktop_chat, 'run_blocking', run_blocking)
+    monkeypatch.setattr(desktop_chat, 'get_byok_key', lambda _: None)
+    monkeypatch.setattr(
+        desktop_chat.redis_db,
+        'check_rate_limit',
+        lambda *_: (_ for _ in ()).throw(RuntimeError('redis down')),
+    )
+
+    with pytest.raises(desktop_chat.HTTPException) as error:
+        await desktop_chat._meter_server_request('user', request_id='req-metering')
+    assert error.value.status_code == 503
+    events = _desktop_chat_unavailable_events(capsys.readouterr().out)
+    assert events == [
+        {
+            'event': 'desktop_chat_unavailable',
+            'message': 'desktop_chat_unavailable',
+            'reason': 'metering_unavailable',
+            'request_id': 'req-metering',
+            'severity': 'WARNING',
+        }
+    ]
+    serialized = json.dumps(events)
+    assert 'redis' not in serialized.lower()
+    assert 'user' not in serialized
+
+
+@pytest.mark.asyncio
+async def test_nonstream_circuit_open_logs_coded_503(monkeypatch, capsys):
+    monkeypatch.setattr(desktop_chat, 'llm_stub_enabled', lambda: False)
+    monkeypatch.setattr(desktop_chat, 'enforce_desktop_chat_quota', lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(desktop_chat, '_meter_server_request', lambda *_args, **_kwargs: _done())
+    monkeypatch.setattr(desktop_chat, 'should_route_chat_agent_through_gateway', lambda: True)
+    monkeypatch.setattr(desktop_chat, 'get_byok_key', lambda _: None)
+    monkeypatch.setattr(desktop_chat.gateway_circuit, 'allow_request', lambda: False)
+
+    with pytest.raises(desktop_chat.HTTPException) as error:
+        await desktop_chat.chat_completions(
+            {'messages': [{'role': 'user', 'content': 'hello'}]},
+            uid='user-1',
+            x_app_platform=None,
+            x_omi_chat_contract_version=None,
+            x_omi_request_id='req-circuit',
+        )
+
+    assert error.value.status_code == 503
+    events = _desktop_chat_unavailable_events(capsys.readouterr().out)
+    assert [(event['reason'], event['request_id']) for event in events] == [('circuit_open', 'req-circuit')]
 
 
 @pytest.mark.asyncio
@@ -2257,26 +2523,6 @@ def test_gateway_request_headers_omit_app_platform_when_client_sent_none():
     assert 'X-Omi-App-Platform' not in headers
 
 
-def test_jit_qualification_headers_forward_only_versioned_bounded_contract(monkeypatch):
-    monkeypatch.setenv('OMI_JIT_PROACTIVITY_BUDGET_CONTRACT', 'jit-cloud-qa-v1')
-    headers = desktop_chat._jit_headers_for_forward('jit-cloud-qa-v1', 'a' * 64, '3', '2048', '32768', '50000')
-    assert headers['X-Omi-Jit-Run-Id'] == 'a' * 64
-    assert headers['X-Omi-Jit-Max-Attempts'] == '3'
-    assert headers['X-Omi-Jit-Max-Output-Tokens'] == '2048'
-    assert headers['X-Omi-Jit-Max-Input-Tokens'] == '32768'
-    assert headers['X-Omi-Jit-Max-Spend-Micro-Usd'] == '50000'
-    for values in (
-        ('4', '2048', '32768', '50000'),
-        ('3', '2049', '32768', '50000'),
-        ('3', '2048', '32769', '50000'),
-        ('3', '2048', '32768', '50001'),
-    ):
-        with pytest.raises(ValueError):
-            desktop_chat._jit_headers_for_forward('jit-cloud-qa-v1', 'a' * 64, *values)
-    monkeypatch.delenv('OMI_JIT_PROACTIVITY_BUDGET_CONTRACT')
-    assert desktop_chat._jit_headers_for_forward(None, None, None, None, None, None) == {}
-
-
 def _count_cache_control(value):
     """Count cache_control keys in a payload. Nested markers would split or
     duplicate the automatic breakpoint and silently miss the shared prefix."""
@@ -2477,7 +2723,7 @@ def test_thinking_escalation_routes_managed_and_drops_tools():
     assert result['model'] == desktop_chat.CHAT_AGENT_AUTO_LANE_ID
     assert result['reasoning_effort'] == 'high'
     # OpenAI rejects function tools combined with a non-none effort on
-    # gpt-5.6-luna, so the escalation lane never carries client tools.
+    # gpt-x-luna, so the escalation lane never carries client tools.
     assert 'tools' not in result
     assert 'tool_choice' not in result
 
@@ -2544,12 +2790,12 @@ def _capture_client_journeys(monkeypatch):
     monkeypatch.setattr(
         journeys,
         'record_client_journey_accepted',
-        lambda journey, client_kind: accepted.append((journey, client_kind)),
+        lambda journey, client_kind, app_build='unknown': accepted.append((journey, client_kind)),
     )
     monkeypatch.setattr(
         journeys,
         'record_client_journey_terminal',
-        lambda journey, client_kind, outcome, _elapsed, *, issue_class=None: terminal.append(
+        lambda journey, client_kind, outcome, _elapsed, *, issue_class=None, app_build='unknown': terminal.append(
             (journey, client_kind, outcome, issue_class)
         ),
     )

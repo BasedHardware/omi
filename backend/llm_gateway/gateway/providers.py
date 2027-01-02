@@ -1,13 +1,16 @@
 from __future__ import annotations
 
 import asyncio
+from contextlib import asynccontextmanager
+from contextvars import ContextVar
 from collections import deque
-from collections.abc import Awaitable, Callable, Mapping
-from dataclasses import dataclass
+from collections.abc import AsyncGenerator, Awaitable, Callable, Mapping
+from dataclasses import asdict, dataclass, replace
 import json
 import os
 import time
 import logging
+import math
 from typing import Any, Protocol, cast
 
 import google.auth
@@ -21,11 +24,31 @@ from llm_gateway.gateway.accounting import (
     cache_requested_for_anthropic_request,
     cache_write_ttl_for_anthropic_request,
     cache_requested_for_openai_request,
+    complete_openai_billable_usage,
+    complete_openai_embedding_usage,
     openai_usage_from_response,
     vertex_usage_from_response,
 )
+from llm_gateway.gateway.cache_policy import (
+    INTERNAL_POLICY,
+    OUTLINE_LANE,
+    cache_owner_scope,
+    provider_cache_request,
+    shared_outline_request,
+)
+from llm_gateway.gateway.vertex_cache import CacheReceipt, VertexContentCache, scoped_cache_stream, validated_stream
 from llm_gateway.gateway.credentials import CredentialContext
-from llm_gateway.gateway.schemas import CredentialMode, FailureClass, ProviderRef, ProviderRejection
+from llm_gateway.gateway.vertex_embedding_cache import VertexEmbeddingRunner
+from llm_gateway.gateway.schemas import (
+    CredentialMode,
+    FailureClass,
+    ProviderRef,
+    ProviderRejection as ProviderRejection,
+)
+from llm_gateway.gateway.provider_diagnostics import (
+    flex_429_diagnostics as _flex_429_diagnostics,
+    provider_rejection as _provider_rejection,
+)
 from llm_gateway.gateway.provider_types import (  # noqa: F401 — re-exported provider contract
     GENERIC_PROVIDER_FAILURE_MESSAGE,
     ProviderFailure,
@@ -41,7 +64,6 @@ from llm_gateway.gateway.vertex_wire import (  # noqa: F401 — re-exported wire
     _openai_sse_done,  # pyright: ignore[reportPrivateUsage, reportUnusedImport]
     _text_content,  # pyright: ignore[reportPrivateUsage, reportUnusedImport]
     _validate_embeddings_response_shape,  # pyright: ignore[reportPrivateUsage]
-    _vertex_embedding_predict_request,  # pyright: ignore[reportPrivateUsage]
     _vertex_headers,  # pyright: ignore[reportPrivateUsage]
     _vertex_predict_to_openai_embeddings,  # pyright: ignore[reportPrivateUsage]
     _vertex_request,  # pyright: ignore[reportPrivateUsage]
@@ -50,7 +72,11 @@ from llm_gateway.gateway.vertex_wire import (  # noqa: F401 — re-exported wire
 )
 from llm_gateway.gateway.sse import SSEEventDecoder
 from utils.executors import critical_executor, run_blocking
+from utils.llm.vertex_reservation_state import ReservationState
+from utils.llm.vertex_reservation_probe import probe_reservation
+from config.vertex_reservations import State
 from utils.llm import vertex_pt_routing as ptr
+from utils.llm.vertex_reservation_response import ReservationResponseEvidence, completed_provisioned_traffic
 from utils.log_sanitizer import sanitize
 
 logger = logging.getLogger(__name__)
@@ -88,6 +114,58 @@ class EmbeddingProvider(Protocol):
     ) -> 'ProviderResponse': ...
 
 
+class SystemOneProvider(Protocol):
+    async def create_systemone(
+        self,
+        request: Mapping[str, Any],
+        *,
+        provider_ref: ProviderRef,
+        credentials: CredentialContext,
+        timeout_ms: int,
+    ) -> 'ProviderResponse': ...
+
+
+def _chat_cache_request(
+    request: Mapping[str, Any], provider_ref: ProviderRef, credentials: CredentialContext
+) -> tuple[dict[str, Any], str]:
+    policy = request.get(INTERNAL_POLICY, {})
+    owner = cache_owner_scope(credentials.caller)
+    body = provider_cache_request(request, owner=owner)
+    if (
+        owner
+        and credentials.mode == CredentialMode.OMI_PAID
+        and provider_ref.provider == 'openai'
+        and provider_ref.model == body.get('model')
+        and policy.get('lane') == OUTLINE_LANE
+        and policy.get('mode') == 'explicit'
+    ):
+        shared = shared_outline_request(body)
+        if shared is not None:
+            return shared, 'shared_outline'
+    if not body.get('prompt_cache_options'):
+        return body, 'implicit'
+    return body, 'explicit' if cache_requested_for_openai_request(body) else 'none'
+
+
+def response_metadata(
+    response: Mapping[str, Any], request: Mapping[str, Any], credentials: CredentialContext
+) -> ProviderResponseMetadata:
+    policy = request.get(INTERNAL_POLICY, {})
+    cache_requested = bool(credentials.caller.user_uid) and cache_requested_for_openai_request(
+        {**request, 'messages': request.get('input')}
+    )
+    metadata = openai_usage_from_response(response, cache_requested=cache_requested)
+    return replace(
+        metadata,
+        lane_id=policy.get('lane', 'unknown'),
+        cache_mode=('explicit' if cache_requested else 'none') if request.get('prompt_cache_options') else 'implicit',
+        cacheable_prefix_tokens=policy.get('prefix_tokens', 0),
+        traffic_type=(
+            metadata.traffic_type if metadata.traffic_type in ('default', 'standard', 'priority', 'flex') else None
+        ),
+    )
+
+
 class OpenAICompatibleChatCompletionProvider:
     def __init__(
         self,
@@ -111,6 +189,8 @@ class OpenAICompatibleChatCompletionProvider:
         credentials: CredentialContext,
         timeout_ms: int,
     ) -> ProviderResponse:
+        cache_policy = request.get(INTERNAL_POLICY, {})
+        request, cache_mode = _chat_cache_request(request, provider_ref, credentials)
         api_key = _resolve_provider_api_key(
             credentials=credentials,
             provider_ref=provider_ref,
@@ -137,7 +217,17 @@ class OpenAICompatibleChatCompletionProvider:
                     # body is never surfaced unless LLM_GATEWAY_EXPOSE_PROVIDER_ERROR_DETAILS
                     # is explicitly enabled.
                     error_preview = await _read_bounded_preview(response, max_bytes=PROVIDER_ERROR_DETAIL_BYTES)
-                    _raise_for_status(status_code, error_preview, credential_mode=credentials.mode)
+                    _raise_for_status(
+                        status_code,
+                        error_preview,
+                        credential_mode=credentials.mode,
+                        retry_after_header=response.headers.get('retry-after'),
+                        flex_headers=(
+                            response.headers
+                            if provider_ref.provider == 'openai' and request.get('service_tier') == 'flex'
+                            else None
+                        ),
+                    )
                 body = await _read_limited_response(response, max_bytes=_configured_max_response_bytes())
                 parsed = _parse_limited_json_response(body)
         except httpx.TimeoutException as exc:
@@ -148,7 +238,12 @@ class OpenAICompatibleChatCompletionProvider:
         _validate_chat_completion_response_shape(parsed)
         return ProviderResponse(
             response=parsed,
-            accounting=openai_usage_from_response(parsed, cache_requested=cache_requested_for_openai_request(request)),
+            accounting=replace(
+                openai_usage_from_response(parsed, cache_requested=cache_requested_for_openai_request(request)),
+                lane_id=cache_policy.get('lane', 'unknown'),
+                cache_mode=cache_mode,
+                cacheable_prefix_tokens=cache_policy.get('prefix_tokens', 0),
+            ),
         )
 
     async def stream_chat_completion(
@@ -159,6 +254,8 @@ class OpenAICompatibleChatCompletionProvider:
         credentials: CredentialContext,
         timeout_ms: int,
     ):
+        cache_policy = request.get(INTERNAL_POLICY, {})
+        request, cache_mode = _chat_cache_request(request, provider_ref, credentials)
         api_key = _resolve_provider_api_key(
             credentials=credentials,
             provider_ref=provider_ref,
@@ -179,14 +276,93 @@ class OpenAICompatibleChatCompletionProvider:
             ) as response:
                 if response.status_code >= 400:
                     error_preview = await _read_bounded_preview(response, max_bytes=PROVIDER_ERROR_DETAIL_BYTES)
-                    _raise_for_status(response.status_code, error_preview, credential_mode=credentials.mode)
+                    _raise_for_status(
+                        response.status_code,
+                        error_preview,
+                        credential_mode=credentials.mode,
+                        retry_after_header=response.headers.get('retry-after'),
+                    )
+                decoder = SSEEventDecoder()
                 async for chunk in response.aiter_bytes():
-                    if chunk:
-                        yield chunk
+                    if not cache_policy:
+                        if chunk:
+                            yield chunk
+                        continue
+                    for event in decoder.feed(chunk):
+                        try:
+                            data = json.loads(event.data)
+                        except (ValueError, TypeError):
+                            yield f'data: {event.data}\n\n'.encode()
+                            continue
+                        if isinstance(data, dict) and isinstance(data.get('usage'), Mapping):
+                            data['_gateway_cache_receipt'] = {
+                                'lane': cache_policy.get('lane', 'unknown'),
+                                'mode': cache_mode,
+                                'prefix_tokens': cache_policy.get('prefix_tokens', 0),
+                            }
+                        yield f'data: {json.dumps(data, separators=(",", ":"))}\n\n'.encode()
         except httpx.TimeoutException as exc:
             raise ProviderFailure(FailureClass.TIMEOUT_BEFORE_OUTPUT) from exc
         except httpx.HTTPError as exc:
             raise ProviderFailure(FailureClass.PROVIDER_5XX_OMI_PAID) from exc
+
+    @asynccontextmanager
+    async def _responses_http(
+        self, request: Mapping[str, Any], provider_ref: ProviderRef, credentials: CredentialContext, timeout_ms: int
+    ) -> AsyncGenerator[httpx.Response, None]:
+        api_key = _resolve_provider_api_key(
+            credentials=credentials, provider_ref=provider_ref, api_key_env=self._api_key_env
+        )
+        try:
+            async with self._http_client.stream(
+                'POST',
+                f'{self._base_url}/responses',
+                json=provider_cache_request(request, owner=cache_owner_scope(credentials.caller)),
+                headers={
+                    'Authorization': f'Bearer {api_key}',
+                    'Content-Type': 'application/json',
+                    **self._default_headers,
+                },
+                timeout=timeout_ms / 1000.0,
+            ) as response:
+                if response.status_code >= 400:
+                    preview = await _read_bounded_preview(response, max_bytes=PROVIDER_ERROR_DETAIL_BYTES)
+                    _raise_for_status(
+                        response.status_code,
+                        preview,
+                        credential_mode=credentials.mode,
+                        retry_after_header=response.headers.get('retry-after'),
+                    )
+                yield response
+        except httpx.TimeoutException as exc:
+            raise ProviderFailure(FailureClass.TIMEOUT_BEFORE_OUTPUT) from exc
+        except httpx.HTTPError as exc:
+            raise ProviderFailure(FailureClass.PROVIDER_5XX_OMI_PAID) from exc
+
+    async def create_response(
+        self, request: Mapping[str, Any], *, provider_ref: ProviderRef, credentials: CredentialContext, timeout_ms: int
+    ) -> ProviderResponse:
+        async with self._responses_http(request, provider_ref, credentials, timeout_ms) as response:
+            parsed = _parse_limited_json_response(
+                await _read_limited_response(response, max_bytes=_configured_max_response_bytes())
+            )
+        if (
+            parsed.get('object') != 'response'
+            or not isinstance(parsed.get('id'), str)
+            or not parsed['id']
+            or parsed.get('status') not in ('completed', 'failed', 'incomplete')
+            or not isinstance(parsed.get('output'), list)
+        ):
+            raise ProviderFailure(FailureClass.PROVIDER_5XX_OMI_PAID)
+        return ProviderResponse(parsed, response_metadata(parsed, request, credentials))
+
+    async def stream_response(
+        self, request: Mapping[str, Any], *, provider_ref: ProviderRef, credentials: CredentialContext, timeout_ms: int
+    ) -> AsyncGenerator[bytes, None]:
+        async with self._responses_http(request, provider_ref, credentials, timeout_ms) as response:
+            async for chunk in response.aiter_bytes():
+                if chunk:
+                    yield chunk
 
     async def create_embedding(
         self,
@@ -216,7 +392,12 @@ class OpenAICompatibleChatCompletionProvider:
             ) as response:
                 if response.status_code >= 400:
                     error_preview = await _read_bounded_preview(response, max_bytes=PROVIDER_ERROR_DETAIL_BYTES)
-                    _raise_for_status(response.status_code, error_preview, credential_mode=credentials.mode)
+                    _raise_for_status(
+                        response.status_code,
+                        error_preview,
+                        credential_mode=credentials.mode,
+                        retry_after_header=response.headers.get('retry-after'),
+                    )
                 parsed = _parse_limited_json_response(
                     await _read_limited_response(response, max_bytes=_configured_max_response_bytes())
                 )
@@ -235,11 +416,85 @@ class OpenAICompatibleChatCompletionProvider:
         return ProviderResponse(
             response=parsed,
             accounting=ProviderResponseMetadata(
+                token_usage_complete=complete_openai_embedding_usage(usage_raw),
                 usage=ProviderUsage(
                     prompt_tokens=prompt_tokens,
                     uncached_input_tokens=prompt_tokens,
                     total_tokens=total_tokens,
+                ),
+            ),
+        )
+
+    async def create_systemone(
+        self,
+        request: Mapping[str, Any],
+        *,
+        provider_ref: ProviderRef,
+        credentials: CredentialContext,
+        timeout_ms: int,
+    ) -> ProviderResponse:
+        """POST a decision-model request to ``<base_url>/systemone`` (OpenRouter).
+
+        The answer body is typed (``answers.<name>.noul`` / ``choice`` /
+        ``score``); only its shape is checked here. Callers interpret it.
+        """
+        api_key = _resolve_provider_api_key(
+            credentials=credentials,
+            provider_ref=provider_ref,
+            api_key_env=self._api_key_env,
+        )
+        payload = {
+            'model': provider_ref.model,
+            'state': request['state'],
+            'questions': request['questions'],
+        }
+        try:
+            async with self._http_client.stream(
+                'POST',
+                f'{self._base_url}/systemone',
+                json=payload,
+                headers={
+                    'Authorization': f'Bearer {api_key}',
+                    'Content-Type': 'application/json',
+                    **self._default_headers,
+                },
+                timeout=timeout_ms / 1000.0,
+            ) as response:
+                if response.status_code >= 400:
+                    error_preview = await _read_bounded_preview(response, max_bytes=PROVIDER_ERROR_DETAIL_BYTES)
+                    _raise_for_status(response.status_code, error_preview, credential_mode=credentials.mode)
+                parsed = _parse_limited_json_response(
+                    await _read_limited_response(response, max_bytes=_configured_max_response_bytes())
                 )
+        except ProviderFailure:
+            raise
+        except httpx.TimeoutException as exc:
+            raise ProviderFailure(FailureClass.TIMEOUT_BEFORE_OUTPUT) from exc
+        except httpx.HTTPError as exc:
+            raise ProviderFailure(FailureClass.PROVIDER_5XX_OMI_PAID) from exc
+
+        answers = parsed.get('answers')
+        if not isinstance(answers, Mapping) or not answers:
+            raise ProviderFailure(FailureClass.PROVIDER_5XX_OMI_PAID)
+        raw_usage = parsed.get('usage')
+        usage_raw = raw_usage if isinstance(raw_usage, Mapping) else {}
+        raw_input = usage_raw.get('input_tokens', usage_raw.get('prompt_tokens'))
+        input_tokens = _nonnegative_int_or_zero(raw_input)
+        output_tokens = _nonnegative_int_or_zero(usage_raw.get('output_tokens', usage_raw.get('completion_tokens')))
+        return ProviderResponse(
+            response=parsed,
+            accounting=ProviderResponseMetadata(
+                billable_usage_complete=complete_openai_billable_usage(usage_raw),
+                usage=(
+                    ProviderUsage(
+                        prompt_tokens=input_tokens,
+                        uncached_input_tokens=input_tokens,
+                        output_tokens=output_tokens,
+                        total_tokens=input_tokens + output_tokens,
+                    )
+                    if isinstance(raw_input, int) and not isinstance(raw_input, bool) and raw_input >= 0
+                    else None
+                ),
             ),
         )
 
@@ -327,18 +582,27 @@ class VertexGeminiProvider(VertexPTPolicyMixin):
         self._overflow_enabled_env = overflow_enabled_env
         self._probe_ttl_seconds = probe_ttl_seconds
         self._now = now
-        # PT probe TTL is monotonic; ADC expiry is wall-clock. Do not share
+        # Reachability TTL is monotonic; ADC expiry is wall-clock. Do not share
         # the PT clock with the token supplier or tokens never refresh
         # (`monotonic() < expiry.timestamp()` stays true forever).
         token_supplier = VertexAccessTokenSupplier()
         self._access_token_supplier = access_token_supplier or token_supplier.get_access_token
-        # PT promotion latch and learned reachability, moved from the desktop
-        # proxy: positive observations latch for the process, negative ones
-        # expire on the probe TTL, and nothing is probed at startup — traffic
-        # teaches both tables (see backend/docs/vertex-pt-flash.md).
-        self._pt_target_ready = False
-        self._pt_target_probed_at: float | None = None
+        # Capacity evidence is shared; each concurrent request gets its own snapshot.
+        self._reservation_state_context: ContextVar[dict[str, State]] = ContextVar(
+            'gateway_vertex_reservations', default={}
+        )
+        self._thinking_budget_context: ContextVar[int | None] = ContextVar(
+            'gateway_dream_thinking_budget', default=None
+        )
+        self._content_cache = VertexContentCache(self._http_client, now=now)
+        self._cache_context: ContextVar[tuple[Mapping[str, Any], str | None, CacheReceipt] | None] = ContextVar(
+            'vertex_cache_request', default=None
+        )
+        self._reservations = ReservationState()
         self._model_unavailable_at: dict[str, float] = {}
+        self._embeddings = VertexEmbeddingRunner(
+            create_instance=self._create_embedding_instance, access_token=self._vertex_access_token, now=now
+        )
 
     async def create_chat_completion(
         self,
@@ -349,14 +613,27 @@ class VertexGeminiProvider(VertexPTPolicyMixin):
         timeout_ms: int,
     ) -> ProviderResponse:
         self._reject_byok(credentials)
+        request = self._with_product_policy(request, credentials)
         payload = _vertex_request(request)
-        parsed = await self._generate_content(
-            payload,
-            anchor=provider_ref.model,
-            credentials=credentials,
-            timeout_ms=timeout_ms,
-        )
-        accounting = vertex_usage_from_response(parsed)
+        receipt = CacheReceipt()
+        cache_token = self._cache_context.set((request, cache_owner_scope(credentials.caller), receipt))
+        token = self._thinking_budget_context.set(request.get('_dream_thinking_budget'))
+        try:
+            origin_model = '' if self._dream_mode is not None else ptr.overflow_origin_from_request(request)
+            parsed = await self._generate_content(
+                payload,
+                anchor=provider_ref.model,
+                credentials=credentials,
+                timeout_ms=timeout_ms,
+                origin_model=origin_model,
+            )
+        except ProviderFailure as exc:
+            exc.accounting = exc.accounting or receipt.accounting()
+            raise
+        finally:
+            self._thinking_budget_context.reset(token)
+            self._cache_context.reset(cache_token)
+        accounting = receipt.accounting(vertex_usage_from_response(parsed))
         normalized = _vertex_to_openai_response(
             parsed,
             requested_model=provider_ref.model,
@@ -374,56 +651,183 @@ class VertexGeminiProvider(VertexPTPolicyMixin):
         timeout_ms: int,
     ):
         self._reject_byok(credentials)
-        payload = _vertex_request(request)
-        deadline = self._now() + max(timeout_ms, 0) / 1000.0
-        attempts = self._attempt_plan(provider_ref.model)
-        decoder = SSEEventDecoder()
-        while attempts:
-            model, capacity = attempts.pop(0)
-            remaining_ms = int((deadline - self._now()) * 1000)
-            if remaining_ms <= 0:
-                raise ProviderFailure(FailureClass.TIMEOUT_BEFORE_OUTPUT)
-            try:
-                endpoint = self._endpoint(model, method='streamGenerateContent')
-                headers = _vertex_headers(await self._vertex_access_token(), capacity)
-                async with self._http_client.stream(
-                    'POST',
-                    endpoint,
-                    params={'alt': 'sse'},
-                    json=payload,
-                    headers=headers,
-                    timeout=remaining_ms / 1000.0,
-                ) as response:
-                    if response.status_code >= 400:
-                        error_preview = await _read_bounded_preview(response, max_bytes=PROVIDER_ERROR_DETAIL_BYTES)
-                        self._observe_attempt(model, capacity, response.status_code, error_preview)
-                        recovery = self._recovery_attempts(model, response.status_code, error_preview)
-                        if recovery:
-                            attempts = recovery
-                            continue
-                        _raise_for_status(response.status_code, error_preview, credential_mode=credentials.mode)
-                    self._record_model_available(model)
-                    async for chunk in response.aiter_bytes():
-                        for event in decoder.feed(chunk):
-                            event_data = event.data.strip()
-                            if not event_data or event_data == '[DONE]':
-                                continue
-                            event_parsed = _parse_limited_json_response(event_data.encode('utf-8'))
-                            translated, _ = _vertex_to_openai_stream_chunk(
-                                event_parsed,
-                                requested_model=provider_ref.model,
-                                usage=vertex_usage_from_response(event_parsed).usage,
-                            )
-                            if translated is not None:
-                                yield translated
+        request = self._with_product_policy(request, credentials)
+        receipt = CacheReceipt()
+        stream = self._stream_chat_completion_in_scope(
+            request, provider_ref=provider_ref, credentials=credentials, timeout_ms=timeout_ms, receipt=receipt
+        )
+        async for chunk in scoped_cache_stream(
+            self._cache_context, (request, cache_owner_scope(credentials.caller), receipt), stream
+        ):
+            yield chunk
+
+    async def _stream_chat_completion_in_scope(
+        self,
+        request: Mapping[str, Any],
+        *,
+        provider_ref: ProviderRef,
+        credentials: CredentialContext,
+        timeout_ms: int,
+        receipt: CacheReceipt,
+    ) -> AsyncGenerator[bytes, None]:
+        try:
+            origin_model = '' if self._dream_mode is not None else ptr.overflow_origin_from_request(request)
+            payload = _vertex_request(request)
+            if self._dream_mode is None:
+                await self._refresh_reservations(max(timeout_ms, 0) / 4000.0)
+            deadline = self._now() + max(timeout_ms, 0) / 1000.0
+            attempts = self._attempt_plan(provider_ref.model, origin_model=origin_model)
+            while attempts:
+                model, capacity = attempts.pop(0)
+                remaining_ms = int((deadline - self._now()) * 1000)
+                if remaining_ms <= 0:
+                    raise ProviderFailure(FailureClass.TIMEOUT_BEFORE_OUTPUT)
+                try:
+                    async for chunk in validated_stream(
+                        self._stream_content_once(
+                            payload,
+                            model=model,
+                            capacity=capacity,
+                            requested_model=provider_ref.model,
+                            timeout_ms=remaining_ms,
+                        ),
+                        enabled=self._hold_retiring_stream(model),
+                        max_bytes=_configured_max_response_bytes,
+                    ):
+                        yield chunk
                     yield _openai_sse_done()
                     return
-            except ProviderFailure:
-                raise
-            except httpx.TimeoutException as exc:
-                raise ProviderFailure(FailureClass.TIMEOUT_BEFORE_OUTPUT) from exc
-            except httpx.HTTPError as exc:
-                raise ProviderFailure(FailureClass.PROVIDER_5XX_OMI_PAID) from exc
+                except _VertexHttpError as error:
+                    await self._reservations.record(model, capacity, error.status_code, None)
+                    self._observe_attempt(model, capacity, error.status_code, error.preview)
+                    recovery = self._recovery_attempts(
+                        model, error.status_code, error.preview, origin_model=origin_model, capacity=capacity
+                    )
+                    if recovery:
+                        attempts = recovery
+                        continue
+                    _raise_for_status(
+                        error.status_code,
+                        error.preview,
+                        credential_mode=credentials.mode,
+                        retry_after_header=error.retry_after_header,
+                    )
+                except Exception as exc:
+                    if isinstance(exc, httpx.TimeoutException):
+                        raise ProviderFailure(FailureClass.TIMEOUT_BEFORE_OUTPUT) from exc
+                    if isinstance(exc, httpx.HTTPError):
+                        raise ProviderFailure(FailureClass.PROVIDER_5XX_OMI_PAID) from exc
+                    raise
+
+        except ProviderFailure as exc:
+            exc.accounting = exc.accounting or receipt.accounting()
+            raise
+
+    async def _stream_content_once(
+        self, payload, *, model, capacity, requested_model, timeout_ms
+    ) -> AsyncGenerator[bytes, None]:
+        context = self._cache_context.get()
+        if context is None:
+            async for chunk in self._stream_content_uncached_once(
+                payload, model=model, capacity=capacity, requested_model=requested_model, timeout_ms=timeout_ms
+            ):
+                yield chunk
+            return
+        request, owner, receipt = context
+        receipt.resolved_model = model
+        receipt.traffic_type = 'PROVISIONED_THROUGHPUT' if capacity == ptr.REQUEST_TYPE_DEDICATED else 'ON_DEMAND'
+        for retry in range(1 if self._dream_mode is not None else 3):
+            body, key = (
+                (dict(payload), None)
+                if retry == 2
+                else await self._content_cache.prepare(
+                    payload,
+                    request=request,
+                    owner=owner,
+                    receipt=receipt,
+                    endpoint=self._endpoint(model, method='streamGenerateContent', capacity=capacity),
+                    model=model,
+                    headers=_vertex_headers(await self._vertex_access_token(), capacity),
+                    recreate=retry > 0,
+                )
+            )
+            if retry == 2:
+                receipt.mode = 'implicit'
+            emitted = False
+            try:
+                async for chunk in self._stream_content_uncached_once(
+                    body, model=model, capacity=capacity, requested_model=requested_model, timeout_ms=timeout_ms
+                ):
+                    emitted = True
+                    yield chunk
+                return
+            except _VertexHttpError as error:
+                if emitted or not key or error.status_code not in {400, 404, 412}:
+                    raise
+                self._content_cache.invalidate(key)
+                if self._dream_mode is not None:
+                    raise
+
+    async def _stream_content_uncached_once(
+        self,
+        payload: Mapping[str, Any],
+        *,
+        model: str,
+        capacity: str,
+        requested_model: str,
+        timeout_ms: int,
+    ):
+        observation_deadline = self._now() + max(timeout_ms, 0) / 1000
+        self._reservations.note_request(model, capacity, self._reservation_states.get(model, State.UNKNOWN))
+        if capacity != ptr.REQUEST_TYPE_DEDICATED and not (
+            capacity == ptr.REQUEST_TYPE_SHARED and self._dream_on_demand()
+        ):
+            raise ProviderFailure(FailureClass.INVALID_CONFIG)
+        endpoint = self._endpoint(model, method='streamGenerateContent', capacity=capacity)
+        headers = _vertex_headers(await self._vertex_access_token(), capacity)
+        decoder = SSEEventDecoder()
+        evidence = ReservationResponseEvidence()
+        reported_paygo = False
+        self._observe_managed_dispatch(model, capacity)
+        async with self._http_client.stream(
+            'POST',
+            endpoint,
+            params={'alt': 'sse'},
+            json=dict(payload) if self._dream_mode is not None else ptr.model_payload(payload, model),
+            headers=headers,
+            timeout=timeout_ms / 1000.0,
+        ) as response:
+            if response.status_code >= 400:
+                preview = await _read_bounded_preview(response, max_bytes=PROVIDER_ERROR_DETAIL_BYTES)
+                raise _VertexHttpError(response.status_code, preview, response.headers.get('retry-after'))
+            self._record_model_available(model)
+            async for chunk in response.aiter_bytes():
+                evidence.feed(chunk)
+                for event in decoder.feed(chunk):
+                    data = event.data.strip()
+                    if not data or data == '[DONE]':
+                        continue
+                    parsed = _parse_limited_json_response(data.encode('utf-8'))
+                    reported_paygo = self._observe_stream_traffic(model, parsed, reported_paygo)
+                    context = self._cache_context.get()
+                    if context is not None:
+                        parsed = {**parsed, '_gateway_cache_receipt': asdict(context[2])}
+                    translated, _ = _vertex_to_openai_stream_chunk(
+                        parsed,
+                        requested_model=requested_model,
+                        usage=vertex_usage_from_response(parsed).usage,
+                    )
+                    if translated is not None:
+                        yield translated
+        traffic_type = evidence.traffic_type()
+        self._observe_attempt(model, capacity, response.status_code, b'', traffic_type=traffic_type)
+        await self._reservations.record(
+            model,
+            capacity,
+            response.status_code,
+            traffic_type,
+            timeout_seconds=max(0, (observation_deadline - self._now()) / 4),
+        )
 
     async def create_embedding(
         self,
@@ -434,41 +838,73 @@ class VertexGeminiProvider(VertexPTPolicyMixin):
         timeout_ms: int,
     ) -> ProviderResponse:
         self._reject_byok(credentials)
-        endpoint = self._endpoint(provider_ref.model, method='predict')
-        payload = _vertex_embedding_predict_request(request)
-        parsed: Mapping[str, Any] | None = None
+        return await self._embeddings.create_embedding(
+            request,
+            endpoint=self._endpoint(provider_ref.model, method='predict'),
+            model=provider_ref.model,
+            credentials=credentials,
+            timeout_ms=timeout_ms,
+        )
+
+    async def _create_embedding_instance(
+        self,
+        endpoint: str,
+        instance: Mapping[str, Any],
+        *,
+        headers: dict[str, str],
+        credentials: CredentialContext,
+        model: str,
+        timeout_ms: int,
+    ) -> list[float]:
+        upstream_status: int | None = None
         try:
-            headers = _vertex_headers(await self._vertex_access_token(), self._capacity_for(provider_ref.model))
             async with self._http_client.stream(
                 'POST',
                 endpoint,
-                json=payload,
+                json={'instances': [instance]},
                 headers=headers,
                 timeout=timeout_ms / 1000.0,
             ) as response:
+                upstream_status = response.status_code
                 if response.status_code >= 400:
                     error_preview = await _read_bounded_preview(response, max_bytes=PROVIDER_ERROR_DETAIL_BYTES)
-                    _raise_for_status(response.status_code, error_preview, credential_mode=credentials.mode)
+                    _raise_for_status(
+                        response.status_code,
+                        error_preview,
+                        credential_mode=credentials.mode,
+                        retry_after_header=response.headers.get('retry-after'),
+                    )
                 parsed = _parse_limited_json_response(
                     await _read_limited_response(response, max_bytes=_configured_max_response_bytes())
                 )
-        except ProviderFailure:
+                normalized = _vertex_predict_to_openai_embeddings(parsed, model=model)
+                _validate_embeddings_response_shape(normalized)
+                data = normalized['data']
+                if (
+                    len(data) != 1
+                    or not data[0]['embedding']
+                    or not all(math.isfinite(v) for v in data[0]['embedding'])
+                ):
+                    raise ProviderFailure(FailureClass.PROVIDER_5XX_OMI_PAID)
+                return data[0]['embedding']
+        except ProviderFailure as exc:
+            exc.upstream_http_status = upstream_status
             raise
         except httpx.TimeoutException as exc:
-            raise ProviderFailure(FailureClass.TIMEOUT_BEFORE_OUTPUT) from exc
+            raise ProviderFailure(FailureClass.TIMEOUT_BEFORE_OUTPUT, upstream_http_status=upstream_status) from exc
         except httpx.HTTPError as exc:
-            raise ProviderFailure(FailureClass.PROVIDER_5XX_OMI_PAID) from exc
-
-        normalized = _vertex_predict_to_openai_embeddings(parsed or {}, model=provider_ref.model)
-        _validate_embeddings_response_shape(normalized)
-        # Vertex :predict reports billable characters, not tokens; the ledger
-        # row records the request while usage stays NOT_REPORTED rather than
-        # fabricating token counts.
-        return ProviderResponse(response=normalized, accounting=ProviderResponseMetadata(usage=None))
+            raise ProviderFailure(FailureClass.PROVIDER_5XX_OMI_PAID, upstream_http_status=upstream_status) from exc
+        except (TypeError, ValueError, OverflowError) as exc:
+            raise ProviderFailure(FailureClass.PROVIDER_5XX_OMI_PAID, upstream_http_status=upstream_status) from exc
 
     async def aclose(self) -> None:
+        self._embeddings.clear()
+        await self._reservations.aclose()
         if self._owns_http_client:
             await self._http_client.aclose()
+
+    def _dream_on_demand(self) -> bool:
+        return self._dream_mode == 'on_demand'
 
     async def _generate_content(
         self,
@@ -477,10 +913,14 @@ class VertexGeminiProvider(VertexPTPolicyMixin):
         anchor: str,
         credentials: CredentialContext,
         timeout_ms: int,
+        origin_model: str = '',
     ) -> Mapping[str, Any]:
         """Run generateContent through the PT ladder: pin, overflow, fallback."""
+        # Dream admission is upstream; no desktop reservation probe or remap here.
+        if self._dream_mode is None:
+            await self._refresh_reservations(max(timeout_ms, 0) / 4000.0)
         deadline = self._now() + max(timeout_ms, 0) / 1000.0
-        attempts = self._attempt_plan(anchor)
+        attempts = self._attempt_plan(anchor, origin_model=origin_model)
         last_error: _VertexHttpError | None = None
         parsed: Mapping[str, Any] | None = None
         while attempts:
@@ -497,21 +937,61 @@ class VertexGeminiProvider(VertexPTPolicyMixin):
                     timeout_ms=remaining_ms,
                 )
             except _VertexHttpError as error:
+                await self._reservations.record(model, capacity, error.status_code, None)
                 last_error = error
                 self._observe_attempt(model, capacity, error.status_code, error.preview)
-                recovery = self._recovery_attempts(model, error.status_code, error.preview)
+                recovery = self._recovery_attempts(
+                    model, error.status_code, error.preview, origin_model=origin_model, capacity=capacity
+                )
                 if recovery:
                     attempts = recovery
                     continue
-                _raise_for_status(error.status_code, error.preview, credential_mode=credentials.mode)
+                _raise_for_status(
+                    error.status_code,
+                    error.preview,
+                    credential_mode=credentials.mode,
+                    retry_after_header=error.retry_after_header,
+                )
             self._record_model_available(model)
             assert parsed is not None
             return parsed
         assert last_error is not None
-        _raise_for_status(last_error.status_code, last_error.preview, credential_mode=credentials.mode)
+        _raise_for_status(
+            last_error.status_code,
+            last_error.preview,
+            credential_mode=credentials.mode,
+            retry_after_header=last_error.retry_after_header,
+        )
         raise AssertionError('unreachable: _raise_for_status always raises')
 
-    async def _generate_content_once(
+    async def _generate_content_once(self, *, model, capacity, payload, credentials, timeout_ms):
+        context = self._cache_context.get()
+        if context is None:
+            return await self._generate_content_uncached_once(
+                model=model, capacity=capacity, payload=payload, credentials=credentials, timeout_ms=timeout_ms
+            )
+        request, owner, receipt = context
+        receipt.resolved_model = model
+        receipt.traffic_type = 'PROVISIONED_THROUGHPUT' if capacity == ptr.REQUEST_TYPE_DEDICATED else 'ON_DEMAND'
+
+        async def send(body):
+            return await self._generate_content_uncached_once(
+                model=model, capacity=capacity, payload=body, credentials=credentials, timeout_ms=timeout_ms
+            )
+
+        return await self._content_cache.generate(
+            send,
+            payload,
+            request=request,
+            owner=owner,
+            receipt=receipt,
+            endpoint=self._endpoint(model, method='generateContent', capacity=capacity),
+            model=model,
+            headers=_vertex_headers(await self._vertex_access_token(), capacity),
+            allow_recreate=self._dream_mode is None,
+        )
+
+    async def _generate_content_uncached_once(
         self,
         *,
         model: str,
@@ -520,22 +1000,56 @@ class VertexGeminiProvider(VertexPTPolicyMixin):
         credentials: CredentialContext,
         timeout_ms: int,
     ) -> Mapping[str, Any]:
-        endpoint = self._endpoint(model, method='generateContent')
+        observation_deadline = self._now() + max(timeout_ms, 0) / 1000
+        self._reservations.note_request(model, capacity, self._reservation_states.get(model, State.UNKNOWN))
+        if capacity != ptr.REQUEST_TYPE_DEDICATED and not (
+            capacity == ptr.REQUEST_TYPE_SHARED and self._dream_on_demand()
+        ):
+            raise ProviderFailure(FailureClass.INVALID_CONFIG)
+        endpoint = self._endpoint(model, method='generateContent', capacity=capacity)
+        adapted = dict(payload) if self._dream_mode is not None else ptr.model_payload(payload, model)
+        thinking_budget = self._thinking_budget_context.get()
+        if thinking_budget is not None:
+            generation_config = adapted.get('generationConfig', {})
+            config = dict(generation_config) if isinstance(generation_config, Mapping) else {}
+            config['thinkingConfig'] = (
+                {'thinkingLevel': 'high'}
+                if ptr.RESERVATIONS[model].thinking_level
+                else {'thinkingBudget': thinking_budget}
+            )
+            adapted['generationConfig'] = config
         try:
             headers = _vertex_headers(await self._vertex_access_token(), capacity)
+            self._observe_managed_dispatch(model, capacity)
             async with self._http_client.stream(
                 'POST',
                 endpoint,
-                json=payload,
+                json=adapted,
                 headers=headers,
                 timeout=timeout_ms / 1000.0,
             ) as response:
                 if response.status_code >= 400:
                     error_preview = await _read_bounded_preview(response, max_bytes=PROVIDER_ERROR_DETAIL_BYTES)
-                    raise _VertexHttpError(response.status_code, error_preview)
-                return _parse_limited_json_response(
+                    raise _VertexHttpError(
+                        response.status_code,
+                        error_preview,
+                        response.headers.get('retry-after'),
+                    )
+                parsed = _parse_limited_json_response(
                     await _read_limited_response(response, max_bytes=_configured_max_response_bytes())
                 )
+            traffic_type = completed_provisioned_traffic(parsed)
+            self._observe_managed_traffic(model, vertex_usage_from_response(parsed).traffic_type)
+            self._reject_managed_on_demand(model, parsed)
+            self._observe_attempt(model, capacity, response.status_code, b'', traffic_type=traffic_type)
+            await self._reservations.record(
+                model,
+                capacity,
+                response.status_code,
+                traffic_type,
+                timeout_seconds=max(0, (observation_deadline - self._now()) / 4),
+            )
+            return parsed
         except _VertexHttpError:
             raise
         except ProviderFailure:
@@ -544,6 +1058,14 @@ class VertexGeminiProvider(VertexPTPolicyMixin):
             raise ProviderFailure(FailureClass.TIMEOUT_BEFORE_OUTPUT) from exc
         except httpx.HTTPError as exc:
             raise ProviderFailure(FailureClass.PROVIDER_5XX_OMI_PAID) from exc
+
+    async def _refresh_reservations(self, budget_seconds: float):
+        async def probe(model: str, location: str) -> str:
+            return await probe_reservation(self._http_client, self._vertex_access_token, model, location)
+
+        self._reservation_states = await self._reservations.refresh(
+            probe, timeout_seconds=min(1.6, budget_seconds), apply_overrides=False
+        )
 
     async def _vertex_access_token(self) -> str:
         try:
@@ -607,6 +1129,7 @@ class AnthropicMessagesProvider:
                     response.status_code,
                     response.content[:PROVIDER_ERROR_DETAIL_BYTES],
                     credential_mode=credentials.mode,
+                    retry_after_header=response.headers.get('retry-after'),
                 )
             parsed = response.json()
         except httpx.TimeoutException as exc:
@@ -801,30 +1324,62 @@ def _default_fake_response(provider_ref: ProviderRef) -> dict[str, Any]:
     return fake_success_response(provider_ref)
 
 
+def parse_retry_after_seconds(value: str | None) -> float | None:
+    """Return a Retry-After delay when it is a non-negative integer number of seconds.
+
+    HTTP-date values and anything else are ignored so the executor falls back
+    to jittered exponential backoff.
+    """
+    if value is None:
+        return None
+    text = str(value).strip()
+    if not text.isdigit():
+        return None
+    return float(int(text))
+
+
 def _raise_for_status(
     status_code: int,
     body: bytes = b'',
     *,
     credential_mode: CredentialMode = CredentialMode.OMI_PAID,
+    retry_after_header: str | None = None,
+    flex_headers: httpx.Headers | None = None,
 ) -> None:
     byok = credential_mode == CredentialMode.BYOK
     if status_code in {401, 403}:
         raise ProviderFailure(
             FailureClass.BYOK_AUTH if byok else FailureClass.INVALID_CONFIG,
             safe_message=_provider_error_message(status_code, body),
+            upstream_http_status=status_code,
         )
     if status_code == 408:
         raise ProviderFailure(
-            FailureClass.TIMEOUT_BEFORE_OUTPUT, safe_message=_provider_error_message(status_code, body)
+            FailureClass.TIMEOUT_BEFORE_OUTPUT,
+            safe_message=_provider_error_message(status_code, body),
+            upstream_http_status=status_code,
+        )
+    if status_code == 402:
+        raise ProviderFailure(
+            FailureClass.BYOK_QUOTA if byok else FailureClass.PROVIDER_402_OMI_PAID,
+            safe_message=_provider_error_message(status_code, body),
+            upstream_http_status=status_code,
         )
     if status_code == 429:
         raise ProviderFailure(
             FailureClass.BYOK_RATE_LIMIT if byok else FailureClass.PROVIDER_429_OMI_PAID,
             safe_message=_provider_error_message(status_code, body),
+            retry_after_seconds=parse_retry_after_seconds(retry_after_header),
+            flex_429_diagnostics=(
+                _flex_429_diagnostics(body, flex_headers) if flex_headers is not None and not byok else None
+            ),
+            upstream_http_status=status_code,
         )
     if status_code >= 500:
         raise ProviderFailure(
-            FailureClass.PROVIDER_5XX_OMI_PAID, safe_message=_provider_error_message(status_code, body)
+            FailureClass.PROVIDER_5XX_OMI_PAID,
+            safe_message=_provider_error_message(status_code, body),
+            upstream_http_status=status_code,
         )
     if status_code >= 400:
         provider_rejection = _provider_rejection(body)
@@ -837,56 +1392,8 @@ def _raise_for_status(
             failure_class,
             safe_message=_provider_error_message(status_code, body),
             provider_rejection=provider_rejection,
+            upstream_http_status=status_code,
         )
-
-
-_PROVIDER_REJECTION_PARAMS = {
-    'model': 'model',
-    'messages': 'messages',
-    'response_format': 'response_format',
-    'reasoning_effort': 'reasoning_effort',
-    'temperature': 'temperature',
-    'max_tokens': 'output_limit',
-    'max_completion_tokens': 'output_limit',
-    'prompt_cache_key': 'prompt_cache',
-    'prompt_cache_options': 'prompt_cache',
-    'tools': 'tools',
-    'tool_choice': 'tools',
-    'stream': 'stream',
-    'stream_options': 'stream',
-}
-
-
-def _provider_rejection(body: bytes) -> ProviderRejection:
-    """Extract only allowlisted provider error semantics from a bounded body preview."""
-    try:
-        parsed = json.loads(body)
-    except (UnicodeDecodeError, json.JSONDecodeError):
-        return ProviderRejection.OTHER_4XX
-    if not isinstance(parsed, Mapping):
-        return ProviderRejection.OTHER_4XX
-    error = parsed.get('error')
-    if not isinstance(error, Mapping):
-        return ProviderRejection.OTHER_4XX
-
-    code = error.get('code')
-    if code == 'context_length_exceeded':
-        return ProviderRejection.CONTEXT_LENGTH_EXCEEDED
-    if code == 'model_not_found':
-        return ProviderRejection.MODEL_NOT_FOUND
-
-    prefix = 'unsupported' if code == 'unsupported_parameter' else None
-    if code in {'invalid_parameter', 'invalid_value', 'invalid_type'}:
-        prefix = 'invalid'
-    if prefix is not None:
-        raw_param = error.get('param')
-        root_param = raw_param.split('[', 1)[0].split('.', 1)[0] if isinstance(raw_param, str) else ''
-        bounded_param = _PROVIDER_REJECTION_PARAMS.get(root_param, 'other')
-        return ProviderRejection(f'{prefix}_{bounded_param}')
-
-    if error.get('type') == 'invalid_request_error':
-        return ProviderRejection.INVALID_REQUEST
-    return ProviderRejection.OTHER_4XX
 
 
 def _provider_error_message(status_code: int, body: bytes) -> str:

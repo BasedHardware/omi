@@ -48,8 +48,24 @@ class SystemAudioCaptureService: @unchecked Sendable {
 
   private var tapID: AudioObjectID = kAudioObjectUnknown
   private var aggregateDeviceID: AudioObjectID = kAudioObjectUnknown
+  private var streamFormat: AudioStreamBasicDescription?
   private var ioProcID: AudioDeviceIOProcID?
   private var isCapturing = false
+  private let streamActivity = CaptureStreamActivity()
+  /// Polls `streamActivity` while capturing; owned by `audioQueue`.
+  private var stallWatchdog: DispatchSourceTimer?
+  private var stallReported = false
+  /// Fires once per start, on the main queue, when the tap has delivered no PCM for
+  /// `CaptureStreamActivity.freshnessWindow`. A process tap delivers silence as PCM, so no
+  /// frames at all means the tap died (route change, sleep) — not that the room is quiet.
+  /// `capturing` stays true, which is why the owner never rebuilt it (SCA-8953).
+  /// Locked: the owner assigns it on main while the watchdog reads it on audioQueue.
+  var onStreamStalled: (@Sendable () -> Void)? {
+    get { stallHandlerLock.withLock { stallHandler } }
+    set { stallHandlerLock.withLock { stallHandler = newValue } }
+  }
+  private let stallHandlerLock = NSLock()
+  private var stallHandler: (@Sendable () -> Void)?
   private var onAudioChunk: AudioChunkHandler?
   private var onAudioLevel: AudioLevelHandler?
 
@@ -209,6 +225,7 @@ class SystemAudioCaptureService: @unchecked Sendable {
       log("SystemAudioCapture: Already capturing")
       return
     }
+    streamActivity.reset()
 
     // All CoreAudio HAL calls (CreateTap, CreateAggregateDevice, AudioDeviceStart) are
     // synchronous IPC to coreaudiod via mach_msg. After wake from sleep the daemon can
@@ -237,6 +254,9 @@ class SystemAudioCaptureService: @unchecked Sendable {
 
   /// Performs all blocking CoreAudio HAL setup. Must be called on audioQueue, not the main thread.
   private func startCaptureOnQueue() throws {
+    // A stopped IOProc can finish after startCapture's caller-side reset.
+    // Clear its evidence again after the serial queue has drained that stop.
+    streamActivity.reset()
     // 1. Create tap description for all system audio
     let tapDescription = CATapDescription(stereoGlobalTapButExcludeProcesses: [])
     tapDescription.uuid = tapUUID
@@ -283,11 +303,12 @@ class SystemAudioCaptureService: @unchecked Sendable {
     log("SystemAudioCapture: Created aggregate device with ID \(aggregateDeviceID)")
 
     // 4. Get audio format from the tap
-    guard let format = getStreamFormat(for: aggregateDeviceID) else {
+    guard let format = AudioInputStream.getStreamFormat(for: aggregateDeviceID) else {
       cleanup()
       throw SystemAudioCaptureError.formatError
     }
 
+    streamFormat = format
     sourceSampleRate = format.mSampleRate
     log(
       "SystemAudioCapture: Source format - \(format.mSampleRate)Hz, \(format.mChannelsPerFrame) channels, \(format.mBitsPerChannel) bits"
@@ -338,13 +359,17 @@ class SystemAudioCaptureService: @unchecked Sendable {
     }
 
     isCapturing = true
+    streamActivity.arm()
+    startStallWatchdog()
     log("SystemAudioCapture: Started capturing system audio")
   }
 
   /// Stop capturing system audio
   func stopCapture() {
+    streamActivity.reset()
     guard isCapturing else { return }
     isCapturing = false
+    audioQueue.async { [weak self] in self?.cancelStallWatchdog() }
 
     // Capture values for background cleanup to avoid blocking main thread
     let procID = self.ioProcID
@@ -379,6 +404,7 @@ class SystemAudioCaptureService: @unchecked Sendable {
       self.onAudioChunk = nil
       self.onAudioLevel = nil
       self.audioConverter = nil
+      self.streamFormat = nil
       self.inputFormat = nil
       self.targetFormat = nil
       self.sourceSampleRate = 0.0
@@ -392,30 +418,37 @@ class SystemAudioCaptureService: @unchecked Sendable {
     return isCapturing
   }
 
-  // MARK: - Private Methods
+  /// A started tap alone is not proof that system audio survived a route failure.
+  var hasRecentAudioFrames: Bool { capturing && streamActivity.hasRecentFrames }
 
-  /// Get stream format for a device
-  private func getStreamFormat(for deviceID: AudioObjectID) -> AudioStreamBasicDescription? {
-    var address = AudioObjectPropertyAddress(
-      mSelector: kAudioDevicePropertyStreamFormat,
-      mScope: kAudioDevicePropertyScopeInput,
-      mElement: kAudioObjectPropertyElementMain
-    )
-
-    var format = AudioStreamBasicDescription()
-    var size = UInt32(MemoryLayout<AudioStreamBasicDescription>.size)
-
-    let status = AudioObjectGetPropertyData(
-      deviceID,
-      &address,
-      0,
-      nil,
-      &size,
-      &format
-    )
-
-    return status == noErr ? format : nil
+  /// Must run on audioQueue.
+  private func startStallWatchdog() {
+    cancelStallWatchdog()
+    stallReported = false
+    let timer = DispatchSource.makeTimerSource(queue: audioQueue)
+    timer.schedule(deadline: .now() + 1, repeating: 1, leeway: .milliseconds(250))
+    timer.setEventHandler { [weak self] in
+      guard let self, self.isCapturing else { return }
+      let stalled = self.streamActivity.isStalled
+      // PCM resumed after a report the owner kept: re-arm, so a later death is reported too.
+      if !stalled { self.stallReported = false }
+      guard stalled, !self.stallReported else { return }
+      self.stallReported = true
+      log("SystemAudioCapture: no PCM for \(Int(CaptureStreamActivity.freshnessWindow))s — tap stalled")
+      let handler = self.onStreamStalled
+      DispatchQueue.main.async { handler?() }
+    }
+    stallWatchdog = timer
+    timer.resume()
   }
+
+  /// Must run on audioQueue.
+  private func cancelStallWatchdog() {
+    stallWatchdog?.cancel()
+    stallWatchdog = nil
+  }
+
+  // MARK: - Private Methods
 
   /// Builds the converter input format. It is ALWAYS mono: `handleAudioInput`
   /// down-mixes stereo source frames into a single channel (channel 0) and never
@@ -443,59 +476,24 @@ class SystemAudioCaptureService: @unchecked Sendable {
     frameCount: AVAudioFrameCount, sourceSampleRate: Double, targetSampleRate: Double
   ) -> AVAudioFrameCount {
     guard frameCount > 0, sourceSampleRate > 0, targetSampleRate > 0 else { return 0 }
-    return AVAudioFrameCount(ceil(Double(frameCount) * targetSampleRate / sourceSampleRate))
+    // Allow one extra frame for fractional resampler carry between callbacks.
+    return AVAudioFrameCount(exactly: ceil(Double(frameCount) * targetSampleRate / sourceSampleRate) + 1) ?? 0
   }
 
   /// Handle incoming audio data from the tap
   private func handleAudioInput(_ inputData: UnsafePointer<AudioBufferList>?, timestamp: UnsafePointer<AudioTimeStamp>?)
   {
     guard isCapturing,
-      let bufferList = inputData?.pointee,
-      let converter = audioConverter,
-      let targetFmt = targetFormat
+      let inputData, let streamFormat,
+      let converter = audioConverter, let targetFmt = targetFormat, let inputFmt = inputFormat,
+      let decoder = AudioPCMDecoder(inputData, format: streamFormat),
+      let inputBuffer = AVAudioPCMBuffer(pcmFormat: inputFmt, frameCapacity: decoder.frameCount),
+      let mono = inputBuffer.floatChannelData?[0]
     else { return }
-
-    // Get the first buffer (interleaved or first channel)
-    let buffer = bufferList.mBuffers
-
-    guard let data = buffer.mData, buffer.mDataByteSize > 0 else { return }
-
-    // Calculate frame count
-    let bytesPerFrame = UInt32(MemoryLayout<Float32>.size) * buffer.mNumberChannels
-    guard bytesPerFrame > 0 else { return }
-    let frameCount = buffer.mDataByteSize / bytesPerFrame
-
-    guard frameCount > 0 else { return }
-
-    // Create input AVAudioPCMBuffer
-    guard let inputFmt = inputFormat,
-      let inputBuffer = AVAudioPCMBuffer(pcmFormat: inputFmt, frameCapacity: frameCount)
-    else { return }
-
+    let frameCount = decoder.frameCount
     inputBuffer.frameLength = frameCount
+    decoder.decodeMono(into: mono)
 
-    // Copy data to input buffer
-    // System audio is typically interleaved stereo Float32
-    let srcPtr = data.assumingMemoryBound(to: Float32.self)
-    let channelCount = Int(buffer.mNumberChannels)
-
-    if channelCount >= 2 {
-      // Mix stereo to mono by averaging channels
-      guard let floatData = inputBuffer.floatChannelData else { return }
-      let monoPtr = floatData[0]
-
-      for i in 0..<Int(frameCount) {
-        let left = srcPtr[i * channelCount]
-        let right = srcPtr[i * channelCount + 1]
-        monoPtr[i] = (left + right) / 2.0
-      }
-    } else {
-      // Already mono, just copy
-      guard let floatData = inputBuffer.floatChannelData else { return }
-      memcpy(floatData[0], srcPtr, Int(buffer.mDataByteSize))
-    }
-
-    // Calculate output frame count based on sample rate conversion
     let outputFrameCapacity = Self.resampledFrameCapacity(
       frameCount: frameCount, sourceSampleRate: sourceSampleRate, targetSampleRate: targetSampleRate)
     guard outputFrameCapacity > 0,
@@ -516,10 +514,11 @@ class SystemAudioCaptureService: @unchecked Sendable {
       return inputBuffer
     }
 
-    converter.convert(to: outputBuffer, error: &error, withInputFrom: inputBlock)
+    let conversion = converter.convert(to: outputBuffer, error: &error, withInputFrom: inputBlock)
 
-    if let error = error {
-      logError("SystemAudioCapture: Conversion error", error: error)
+    if conversion == .error || error != nil {
+      converter.reset()
+      if let error { logError("SystemAudioCapture: Conversion error", error: error) }
       return
     }
 
@@ -531,7 +530,7 @@ class SystemAudioCaptureService: @unchecked Sendable {
     pcmData.reserveCapacity(processedFrameLength)
 
     for i in 0..<processedFrameLength {
-      let sample = channelData[i]
+      let sample = channelData[i].isFinite ? channelData[i] : 0
       // Clamp and convert to Int16 range (-32768 to 32767)
       let pcmSample = Int16(max(-32768, min(32767, sample * 32767)))
       pcmData.append(pcmSample)
@@ -557,6 +556,7 @@ class SystemAudioCaptureService: @unchecked Sendable {
     }
 
     // Send to callback
+    streamActivity.notePCM(byteCount: byteData.count)
     onAudioChunk?(byteData)
   }
 
@@ -583,6 +583,7 @@ class SystemAudioCaptureService: @unchecked Sendable {
 
     cleanupTap()
 
+    streamFormat = nil
     audioConverter = nil
     inputFormat = nil
     targetFormat = nil
@@ -598,6 +599,7 @@ class SystemAudioCaptureService: @unchecked Sendable {
     // remaining references, so no concurrent audioQueue work can touch it, and
     // these HAL calls are thread-safe — a direct call completes cleanup before
     // deallocation (which `audioQueue.async` could not guarantee).
+    stallWatchdog?.cancel()
     let procID = self.ioProcID
     let aggDevID = self.aggregateDeviceID
     let tID = self.tapID

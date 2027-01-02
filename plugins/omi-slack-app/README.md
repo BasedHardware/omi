@@ -107,6 +107,17 @@ SLACK_CLIENT_SECRET=your_client_secret
 # OAuth Redirect URL
 OAUTH_REDIRECT_URL=http://localhost:8000/auth/callback
 
+# Secret used to sign the omi_slack_settings cookie (required for settings writes)
+SLACK_SETTINGS_SECRET=your_random_secret
+
+# Backend-signed calls (omi_plugin_auth.py): this app's Omi app ID and the 32+ byte key
+# registered for it in the backend's OMI_PLUGIN_TRANSPORT_JSON. Unset, /webhook and the
+# /api/* chat tools fail closed.
+OMI_PLUGIN_APP_ID=your_omi_app_id
+OMI_PLUGIN_VERIFY_KEYS= # Environment-specific public keyring
+OMI_PLUGIN_COOKIE_SECRET= # Base64url-encoded 32 random bytes, shared by replicas
+OMI_PLUGIN_REPLAY_REDIS_URL= # Shared nonce store, or set OMI_PLUGIN_REPLAY_DB_PATH
+
 # OpenAI API Key (for AI channel matching & message extraction)
 OPENAI_API_KEY=your_openai_key
 
@@ -335,7 +346,7 @@ slack/
 | `/` | GET | Homepage with channel selection (mobile-first) |
 | `/auth` | GET | Start Slack OAuth flow |
 | `/auth/callback` | GET | OAuth callback handler |
-| `/setup-completed` | GET | Check if user authenticated |
+| `/setup-completed` | GET | Check if user authenticated (needs the status grant Omi sends) |
 | `/webhook` | POST | Real-time transcript processor |
 | `/update-channel` | POST | Update selected default channel |
 | `/refresh-channels` | POST | Refresh channel list |
@@ -378,3 +389,28 @@ Built for the [OMI](https://omi.me) ecosystem.
 - 🔐 Secure Slack OAuth integration
 - ⚡ Real-time processing with Railway deployment
 
+
+### Search scope and offline regression checks
+
+An explicit channel name must resolve before message search proceeds. If channel
+listing fails or the name has no match, search returns
+`channel_not_found_or_unavailable` (the chat tool returns HTTP 400), instead of
+searching the whole workspace. The existing channel-list API returns an empty
+list on lookup errors, so this error intentionally does not distinguish an
+unavailable lookup from a missing channel. Direct channel IDs remain usable;
+omitting the channel still allows workspace-wide search. Recent-message history
+and its search fallback preserve the resolved channel scope.
+
+Run the hermetic client and chat-handler regression from the repository root:
+
+```sh
+python3 plugins/omi-slack-app/test_slack_search.py
+```
+
+The test executes the complete production modules with SDK, storage and framework
+boundary doubles; it needs no Slack credentials or third-party packages. It does
+not test HTTP transport or a live Slack workspace. The check is registered in
+`.github/checks-manifest.yaml` for both local preflight and CI.
+
+Deployment requires a stable `OMI_PLUGIN_COOKIE_SECRET` and one replay store.
+See [Plugin Transport v2](../../backend/docs/plugin-transport.md) for configuration.

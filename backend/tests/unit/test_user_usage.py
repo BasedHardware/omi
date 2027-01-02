@@ -21,7 +21,6 @@ os.environ.setdefault(
 
 from database import user_usage  # noqa: E402
 from database.firestore_read_metrics import FirestoreReadFamily, FirestoreReadMode  # noqa: E402
-from routers import users as users_router  # noqa: E402
 
 
 @pytest.fixture
@@ -227,20 +226,23 @@ def test_monthly_usage_since_observes_every_scanned_hourly_document(mock_db, mon
 
 
 def test_hourly_transcription_writer_keeps_plan_and_missing_cost_explicit(mock_db, monkeypatch):
+    from tests.unit.fixtures.shadow_usage_firestore import Store
+
     monkeypatch.setattr(user_usage, 'resolve_usage_plan_id', lambda *_args, **_kwargs: 'plus')
-    hourly_ref = MagicMock()
-    mock_db.collection.return_value.document.return_value.collection.return_value.document.return_value = hourly_ref
+    store = Store({'users/uid': {'synthetic': True}})
 
     user_usage.update_hourly_usage(
         'uid',
         datetime(2026, 6, 23, 10, tzinfo=timezone.utc),
         {'transcription_seconds': 12},
+        firestore_client=store,
     )
 
-    update = hourly_ref.set.call_args.args[0]
-    assert getattr(update['plan_usage.plus.transcription_seconds'], '_value', None) == 12
-    assert getattr(update['plan_usage.plus._metadata.cost_status_counts.missing'], '_value', None) == 1
-    assert all('cost_usd' not in key for key in update)
+    update = store.docs['users/uid/hourly_usage/2026-06-23-10']
+    assert store.writes == 2 and store.reads == 3
+    assert update['plan_usage']['plus']['transcription_seconds'] == 12
+    assert update['plan_usage']['plus']['_metadata']['cost_status_counts']['missing'] == 1
+    assert 'cost_usd' not in update['plan_usage']['plus']
 
 
 def test_usage_by_plan_joins_chat_and_hourly_rows_without_cost_zero(monkeypatch):
@@ -317,7 +319,14 @@ class _HourlyQuery:
 
     def stream(self):
         def _match(doc):
-            return all(doc.get(f.field_path) == f.value for f in self._filters)
+            for f in self._filters:
+                value = doc.get(f.field_path)
+                if f.op_string == '>=':
+                    if value < f.value:
+                        return False
+                elif f.op_string != '==' or value != f.value:
+                    return False
+            return True
 
         return iter([_Snap(d) for d in self._docs if _match(d)])
 
@@ -362,34 +371,206 @@ def test_today_usage_without_timezone_still_falls_back_to_utc_day(mock_db):
     assert result['today']['transcription_seconds'] == 300, result['today']
 
 
-def test_usage_endpoint_serves_the_users_local_day_not_the_utc_day(mock_db, monkeypatch):
-    """Behavioural proof through the route the app actually calls.
-
-    The two tests above exercise the helper directly and so can only be written against the
-    tz-aware signature. This one goes through GET /v1/users/me/usage, which is the surface the
-    Flutter usage page hits, and therefore fails on unfixed source with a wrong total rather
-    than a signature error: the handler there never consults the stored timezone at all.
-
-    `routers.users` is imported at module scope like the other router-level unit tests. The
-    router graph is a heavy import, and paying it inside the test body charges ~26s of CPU to
-    this one test and trips the fast-unit duration guard.
-    """
-
+def test_today_history_covers_the_same_local_day_as_the_total(mock_db):
     _setup_hourly_docs(mock_db, _LA_HOURLY_DOCS)
-    monkeypatch.setattr(users_router.notification_db, 'get_user_time_zone', lambda uid: 'America/Los_Angeles')
 
-    class _FrozenDatetime(datetime):
-        @classmethod
-        def now(cls, tz=None):
-            return _LA_EVENING_NOW if tz is not None else _LA_EVENING_NOW.replace(tzinfo=None)
+    result = user_usage.get_current_user_usage('uid', 'today', tz_name='America/Los_Angeles', now=_LA_EVENING_NOW)
 
-    monkeypatch.setattr(user_usage, 'datetime', _FrozenDatetime)
+    assert [(point['date'], point['transcription_seconds']) for point in result['history']] == [
+        ('2026-06-23T14:00:00Z', 600),
+        ('2026-06-24T01:00:00Z', 300),
+    ]
 
-    result = users_router.get_user_usage_stats_endpoint(uid='uid')
 
-    # 600 (7am local, filed under the previous UTC date) + 300 (6pm local, filed under today's
-    # UTC date). Serving the UTC day alone finds only the 300.
-    assert result['today']['transcription_seconds'] == 900, result['today']
+def test_today_history_leaves_out_last_night_for_user_west_of_utc(mock_db):
+    _setup_hourly_docs(mock_db, _LA_HOURLY_DOCS[0:1] + _LA_HOURLY_DOCS[2:])
+    la_morning = datetime(2026, 6, 23, 17, 0, tzinfo=timezone.utc)
+
+    result = user_usage.get_current_user_usage('uid', 'today', tz_name='America/Los_Angeles', now=la_morning)
+
+    assert [point['date'] for point in result['history']] == ['2026-06-23T14:00:00Z']
+    assert result['today']['transcription_seconds'] == 600
+
+
+@pytest.mark.parametrize(
+    'period,now,docs,expected',
+    [
+        (
+            'monthly',
+            datetime(2026, 7, 1, 3, tzinfo=timezone.utc),
+            [
+                {'year': 2026, 'month': 6, 'day': 1, 'hour': 6, 'words_transcribed': 10},
+                {'year': 2026, 'month': 7, 'day': 1, 'hour': 2, 'words_transcribed': 20},
+                {'year': 2026, 'month': 7, 'day': 1, 'hour': 7, 'words_transcribed': 99},
+            ],
+            [('2026-05-31', 10), ('2026-06-30', 20)],
+        ),
+        (
+            'yearly',
+            datetime(2027, 1, 1, 3, tzinfo=timezone.utc),
+            [
+                {'year': 2026, 'month': 1, 'day': 1, 'hour': 6, 'words_transcribed': 10},
+                {'year': 2027, 'month': 1, 'day': 1, 'hour': 2, 'words_transcribed': 20},
+                {'year': 2027, 'month': 1, 'day': 1, 'hour': 8, 'words_transcribed': 99},
+            ],
+            [('2025-12-01', 10), ('2026-12-01', 20)],
+        ),
+    ],
+)
+def test_local_period_buckets_and_totals_match(mock_db, period, now, docs, expected):
+    _setup_hourly_docs(mock_db, docs)
+    result = user_usage.get_current_user_usage('uid', period, tz_name='America/Los_Angeles', now=now)
+    # The first document is outside the local period. Only the second is in it.
+    assert result[period]['words_transcribed'] == 20
+    assert [(row['date'], row['words_transcribed']) for row in result['history']] == [expected[1]]
+
+
+@pytest.mark.parametrize(
+    'zone,period,now,hours,expected',
+    [
+        (
+            'Asia/Tokyo',
+            'monthly',
+            datetime(2026, 1, 20, tzinfo=timezone.utc),
+            [
+                ('2025-12-31T14:00:00', 99),
+                ('2025-12-31T15:00:00', 10),
+                ('2026-01-19T15:00:00', 20),
+                ('2026-01-31T15:00:00', 99),
+            ],
+            [('2026-01-01', 10), ('2026-01-20', 20)],
+        ),
+        (
+            'Asia/Kolkata',
+            'monthly',
+            datetime(2026, 1, 20, tzinfo=timezone.utc),
+            [
+                ('2025-12-31T18:00:00', 99),
+                ('2025-12-31T19:00:00', 10),
+                ('2026-01-19T19:00:00', 20),
+                ('2026-01-31T19:00:00', 99),
+            ],
+            [('2026-01-01', 10), ('2026-01-20', 20)],
+        ),
+        (
+            'Asia/Tokyo',
+            'yearly',
+            datetime(2026, 6, 1, tzinfo=timezone.utc),
+            [
+                ('2025-12-31T14:00:00', 99),
+                ('2025-12-31T15:00:00', 10),
+                ('2026-12-31T14:00:00', 20),
+                ('2026-12-31T15:00:00', 99),
+            ],
+            [('2026-01-01', 10), ('2026-12-01', 20)],
+        ),
+        (
+            'Asia/Kolkata',
+            'yearly',
+            datetime(2026, 6, 1, tzinfo=timezone.utc),
+            [
+                ('2025-12-31T18:00:00', 99),
+                ('2025-12-31T19:00:00', 10),
+                ('2026-12-31T18:00:00', 20),
+                ('2026-12-31T19:00:00', 99),
+            ],
+            [('2026-01-01', 10), ('2026-12-01', 20)],
+        ),
+        (
+            'America/Los_Angeles',
+            'monthly',
+            datetime(2026, 3, 20, tzinfo=timezone.utc),
+            [
+                ('2026-03-01T07:00:00', 99),
+                ('2026-03-01T08:00:00', 10),
+                ('2026-03-08T09:00:00', 20),
+                ('2026-03-08T10:00:00', 30),
+                ('2026-04-01T06:00:00', 40),
+                ('2026-04-01T07:00:00', 99),
+            ],
+            [('2026-03-01', 10), ('2026-03-08', 50), ('2026-03-31', 40)],
+        ),
+        (
+            'America/Los_Angeles',
+            'monthly',
+            datetime(2026, 11, 20, tzinfo=timezone.utc),
+            [
+                ('2026-11-01T06:00:00', 99),
+                ('2026-11-01T07:00:00', 10),
+                ('2026-11-01T08:00:00', 20),
+                ('2026-11-01T09:00:00', 30),
+                ('2026-12-01T07:00:00', 40),
+                ('2026-12-01T08:00:00', 99),
+            ],
+            [('2026-11-01', 60), ('2026-11-30', 40)],
+        ),
+    ],
+)
+def test_local_period_edges_and_dst_are_counted_once(mock_db, zone, period, now, hours, expected):
+    docs = []
+    for timestamp, words in hours:
+        hour = datetime.fromisoformat(timestamp)
+        docs.append(
+            {'year': hour.year, 'month': hour.month, 'day': hour.day, 'hour': hour.hour, 'words_transcribed': words}
+        )
+    _setup_hourly_docs(mock_db, docs)
+
+    result = user_usage.get_current_user_usage('uid', period, tz_name=zone, now=now)
+
+    actual = [(row['date'], row['words_transcribed']) for row in result['history']]
+    assert actual == expected
+    assert result[period]['words_transcribed'] == sum(value for _, value in expected)
+    assert result[period]['words_transcribed'] == sum(value for _, value in actual)
+
+
+@pytest.mark.parametrize(
+    'zone,local_boundary,expected_utc,now,hours,expected_date',
+    [
+        (
+            'America/Havana',
+            datetime(2026, 11, 1),
+            datetime(2026, 11, 1, 4, tzinfo=timezone.utc),
+            datetime(2026, 11, 1, 12, tzinfo=timezone.utc),
+            [('2026-11-01T03:00:00', 99), ('2026-11-01T04:00:00', 10), ('2026-11-01T05:00:00', 20)],
+            '2026-11-01',
+        ),
+        (
+            'Africa/Cairo',
+            datetime(2014, 8, 1),
+            datetime(2014, 7, 31, 22, tzinfo=timezone.utc),
+            datetime(2014, 7, 31, 23, tzinfo=timezone.utc),
+            [('2014-07-31T21:00:00', 99), ('2014-07-31T22:00:00', 10), ('2014-07-31T23:00:00', 20)],
+            '2014-08-01',
+        ),
+    ],
+)
+def test_midnight_transition_month_and_today_boundaries(
+    mock_db, zone, local_boundary, expected_utc, now, hours, expected_date
+):
+    assert user_usage._local_boundary_utc(user_usage.pytz.timezone(zone), local_boundary) == expected_utc
+    docs = []
+    for timestamp, words in hours:
+        hour = datetime.fromisoformat(timestamp)
+        docs.append(
+            {'year': hour.year, 'month': hour.month, 'day': hour.day, 'hour': hour.hour, 'words_transcribed': words}
+        )
+    _setup_hourly_docs(mock_db, docs)
+
+    monthly = user_usage.get_current_user_usage('uid', 'monthly', tz_name=zone, now=now)
+    today = user_usage.get_current_user_usage('uid', 'today', tz_name=zone, now=now)
+
+    assert monthly['monthly']['words_transcribed'] == 30
+    assert [(row['date'], row['words_transcribed']) for row in monthly['history']] == [(expected_date, 30)]
+    assert today['today']['words_transcribed'] == 30
+    assert [row['words_transcribed'] for row in today['history']] == [10, 20]
+
+
+@pytest.mark.parametrize('period', ['monthly', 'yearly'])
+def test_invalid_timezone_keeps_utc_period_buckets(mock_db, period):
+    _setup_hourly_docs(mock_db, _LA_HOURLY_DOCS)
+    now = datetime(2026, 6, 24, 3, tzinfo=timezone.utc)
+    result = user_usage.get_current_user_usage('uid', period, tz_name='Not/AZone', now=now)
+    assert result[period]['transcription_seconds'] == 13245
 
 
 def test_all_time_usage_builds_totals_and_history_from_one_stream(mock_db, monkeypatch):
@@ -479,3 +660,41 @@ def test_mixed_document_attributes_only_the_unaccounted_residual(mock_db):
     assert by_plan["operator"]["questions"] == 2
     assert by_plan["_unattributed"]["questions"] == 3, "only the 3 unaccounted questions"
     assert sum(r["questions"] for r in by_plan.values()) == usage["questions"] == 5
+
+
+def test_tokyo_year_shows_closed_month_idle_work_without_spending_december_allowance(mock_db, monkeypatch):
+    import pytz
+    from database.batch_pipeline_projection_usage import usage_stamp
+
+    now = datetime(2026, 12, 2, tzinfo=timezone.utc)
+    stamp = usage_stamp(now, '2026-11')
+
+    def hourly(at, seconds):
+        return dict(
+            year=at.year,
+            month=at.month,
+            day=at.day,
+            hour=at.hour,
+            id=at.strftime('%Y-%m-%d-%H'),
+            transcription_seconds=seconds,
+        )
+
+    docs = [hourly(now, 120)]
+    _setup_hourly_docs(mock_db, docs)
+    monkeypatch.setattr(user_usage.monthly_usage_totals, 'read_monthly_totals', lambda *a, **k: None)
+
+    def meter(month):
+        return user_usage.get_monthly_usage_stats_since.__wrapped__(
+            'u', month, datetime(2026, 1, 1, tzinfo=timezone.utc)
+        )['transcription_seconds']
+
+    def local_december():
+        _, history = user_usage._local_period_usage('u', now, pytz.timezone('Asia/Tokyo'), 'yearly')
+        return next(row['transcription_seconds'] for row in history if row['date'] == '2026-12-01')
+
+    assert meter(now) == local_december() == 120
+    docs.append(hourly(stamp, 600))
+    assert stamp.strftime('%Y-%m-%d %H') == '2026-11-30 23'
+    assert meter(stamp) == 600
+    assert meter(now) == 120
+    assert local_december() == 720

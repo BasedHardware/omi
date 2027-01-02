@@ -109,6 +109,7 @@ enum ConversationReconciliationPolicy {
   static func mergeList(
     server: [ServerConversation],
     current: [ServerConversation],
+    activeLocalCaptureIds: Set<String> = [],
     pendingMutations: [String: ConversationPendingMutation] = [:],
     now: Date = Date(),
     pendingMutationTTL: TimeInterval = 120
@@ -137,7 +138,8 @@ enum ConversationReconciliationPolicy {
     // backend yet. Synced cache rows missing from the server response are not
     // retained, because doing so masks filtered/deleted/backend-updated state.
     let localOnly = current.filter { conversation in
-      !serverIds.contains(conversation.id) && shouldPreserveLocalOnly(conversation)
+      !serverIds.contains(conversation.id)
+        && shouldPreserveLocalOnly(conversation, activeLocalCaptureIds: activeLocalCaptureIds)
     }
     merged.append(contentsOf: localOnly)
 
@@ -145,6 +147,26 @@ enum ConversationReconciliationPolicy {
       conversations: merged,
       pendingMutations: nextPending
     )
+  }
+
+  /// Detail endpoints on older servers omit the list-only Home projection.
+  /// Keep that failure while the pipeline is still active; terminal status or
+  /// an explicit projection can acknowledge recovery. A transcription step is
+  /// kept until the detail brings a transcript, or the row would read as a
+  /// summary that is stuck.
+  static func retainingHomeFailure(
+    server: ServerConversation,
+    current: ServerConversation?
+  ) -> ServerConversation {
+    guard server.homeStep == nil, let current, current.id == server.id,
+      [.inProgress, .processing, .merging].contains(server.status),
+      current.homeStep == "failed"
+        || (current.homeStep == "transcribing" && server.transcriptSegmentsIncluded
+          && server.transcriptSegments.isEmpty)
+    else { return server }
+    var retained = server
+    retained.homeStep = current.homeStep
+    return retained
   }
 
   /// List responses omit `transcript_segments`; that means "not loaded", not
@@ -158,9 +180,17 @@ enum ConversationReconciliationPolicy {
     guard !server.transcriptSegmentsIncluded, let current, !current.transcriptSegments.isEmpty else {
       return server
     }
+    // A projected list row is bound to the server's current transcript. Do not attach a
+    // previously loaded transcript unless its verified projection names the same bytes.
+    if let projection = server.localSummary {
+      guard current.localSummary?.transcriptVerified == true,
+        current.localSummary?.transcriptSha256 == projection.transcriptSha256
+      else { return server }
+    }
     var retained = server
     retained.transcriptSegments = current.transcriptSegments
     retained.transcriptSegmentsIncluded = true
+    retained.localSummary?.transcriptVerified = true
     return retained
   }
 
@@ -183,6 +213,8 @@ enum ConversationReconciliationPolicy {
       updatedAt: serverConversation.updatedAt,
       startedAt: serverConversation.startedAt,
       finishedAt: serverConversation.finishedAt,
+      arrivalAt: serverConversation.arrivalAt,
+      isFromCache: serverConversation.isFromCache,
       structured: structured,
       transcriptSegments: serverConversation.transcriptSegments,
       transcriptSegmentsIncluded: serverConversation.transcriptSegmentsIncluded,
@@ -192,17 +224,27 @@ enum ConversationReconciliationPolicy {
       source: serverConversation.source,
       language: serverConversation.language,
       status: serverConversation.status,
+      homeStep: serverConversation.homeStep,
+      tileState: serverConversation.tileState,
+      transcriptionWaitState: serverConversation.transcriptionWaitState,
+      transcriptionAdmission: serverConversation.transcriptionAdmission,
       discarded: serverConversation.discarded,
       deleted: serverConversation.deleted,
       isLocked: serverConversation.isLocked,
+      visibility: serverConversation.visibility,
       starred: mutation.starred ?? serverConversation.starred,
       folderId: mutation.hasFolderIdMutation ? mutation.folderId : serverConversation.folderId,
       inputDeviceName: serverConversation.inputDeviceName,
-      deferred: serverConversation.deferred
+      deferred: serverConversation.deferred,
+      localSummary: serverConversation.localSummary,
+      captureGroup: serverConversation.captureGroup
     )
   }
 
-  private static func shouldPreserveLocalOnly(_ conversation: ServerConversation) -> Bool {
-    conversation.status == .inProgress && !conversation.deleted && !conversation.discarded
+  private static func shouldPreserveLocalOnly(
+    _ conversation: ServerConversation, activeLocalCaptureIds: Set<String>
+  ) -> Bool {
+    activeLocalCaptureIds.contains(conversation.id)
+      && conversation.status == .inProgress && !conversation.deleted && !conversation.discarded
   }
 }

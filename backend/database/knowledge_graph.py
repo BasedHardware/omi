@@ -1,6 +1,7 @@
 from datetime import datetime, timezone
 from typing import Any, Dict, Iterable, List, Optional, Tuple, TypedDict, cast
 import uuid
+import logging
 
 from google.cloud.firestore_v1 import FieldFilter
 
@@ -8,8 +9,18 @@ from models.memory_contracts import deterministic_contract_id
 from models.memory_promotion import PROMOTION_GRAPH_ASSERTION_V2_VERSION, MemoryGraphAssertion
 from models.product_memory import RESTRICTED_SENSITIVITY_LABELS
 
-from ._client import db
+from ._client import db, run_transactional, transactional
+from .conversation_effect_fence import ConversationEffectFenced
+from .conversation_effect_fence import require_active_account  # type: ignore[reportUnknownVariableType]
 from .read_boundary import parse_snapshot_or_none
+from config.firestore_quick_reads import kg_citation_index_enabled, indexed_string_value_safe
+from config.on_demand_gates import kg_prune_enabled
+from database.firestore_read_origin import read_origin
+from google.api_core.exceptions import FailedPrecondition
+from utils.observability.fallback import record_fallback
+from utils.other.list_budget import ListReadBudget, budgeted_document_get, budgeted_stream_list
+
+logger = logging.getLogger(__name__)
 
 users_collection = 'users'
 knowledge_nodes_collection = 'knowledge_nodes'
@@ -155,6 +166,8 @@ def get_knowledge_nodes(
     uid: str,
     *,
     db_client: Any = None,
+    budget: Optional[ListReadBudget] = None,
+    node_cache: Optional[dict[str, dict]] = None,
     limit: int = MAX_KNOWLEDGE_GRAPH_NODES,
 ) -> List[Dict[str, Any]]:
     client = _firestore_client(db_client)
@@ -165,14 +178,22 @@ def get_knowledge_nodes(
     if capped == 0:
         return []
     query = nodes_ref.order_by(KNOWLEDGE_GRAPH_DOCUMENT_ORDER).limit(capped)
-    return [_typed_doc(doc) for doc in query.stream()]
+    nodes = []
+    for doc in budgeted_stream_list(query, budget):
+        node = _typed_doc(doc)
+        if node_cache is not None:
+            node_cache.setdefault(doc.id, node)
+        nodes.append(node)
+    return nodes
 
 
-def get_knowledge_node(uid: str, node_id: str, *, db_client: Any = None) -> Optional[Dict[str, Any]]:
+def get_knowledge_node(
+    uid: str, node_id: str, *, db_client: Any = None, budget: Optional[ListReadBudget] = None
+) -> Optional[Dict[str, Any]]:
     client = _firestore_client(db_client)
     user_ref = client.collection(users_collection).document(uid)
     node_ref = user_ref.collection(knowledge_nodes_collection).document(node_id)
-    doc = node_ref.get()
+    doc = budgeted_document_get(node_ref, budget)
     if not doc.exists:
         return None
     return _typed_doc(doc)
@@ -255,6 +276,7 @@ def get_knowledge_edges(
     uid: str,
     *,
     db_client: Any = None,
+    budget: Optional[ListReadBudget] = None,
     limit: int = MAX_KNOWLEDGE_GRAPH_EDGES,
 ) -> List[Dict[str, Any]]:
     client = _firestore_client(db_client)
@@ -264,7 +286,7 @@ def get_knowledge_edges(
     if capped == 0:
         return []
     query = edges_ref.order_by(KNOWLEDGE_GRAPH_DOCUMENT_ORDER).limit(capped)
-    return [_typed_doc(doc) for doc in query.stream()]
+    return [_typed_doc(doc) for doc in budgeted_stream_list(query, budget)]
 
 
 def upsert_knowledge_edge(uid: str, edge_data: Dict[str, Any], *, db_client: Any = None) -> Dict[str, Any]:
@@ -464,23 +486,19 @@ def _load_active_memory_graph_assertions(
     uid: str,
     *,
     db_client: Any = None,
-    scan_limit: Optional[int] = None,
+    scan_limit: int,
 ) -> Tuple[List[MemoryGraphAssertion], bool]:
-    """Load fenced assertions with an optional bounded Firestore scan."""
+    """Load fenced assertions with a required bounded Firestore scan."""
     client = _firestore_client(db_client)
     user_ref = client.collection(users_collection).document(uid)
     assertions_ref = user_ref.collection(memory_graph_assertions_collection)
     candidates: Dict[str, MemoryGraphAssertion] = {}
 
-    if scan_limit is None:
-        snapshots = list(assertions_ref.stream())
-        truncated = False
-    else:
-        bounded_limit = max(0, int(scan_limit))
-        query = assertions_ref.order_by(KNOWLEDGE_GRAPH_DOCUMENT_ORDER).limit(bounded_limit + 1)
-        snapshots = list(query.stream())
-        truncated = len(snapshots) > bounded_limit
-        snapshots = snapshots[:bounded_limit]
+    bounded_limit = max(0, int(scan_limit))
+    query = assertions_ref.order_by(KNOWLEDGE_GRAPH_DOCUMENT_ORDER).limit(bounded_limit + 1)
+    snapshots = list(query.stream())
+    truncated = len(snapshots) > bounded_limit
+    snapshots = snapshots[:bounded_limit]
 
     for snapshot in snapshots:
         assertion = _parse_assertion_snapshot(uid, snapshot)
@@ -519,7 +537,11 @@ def get_active_memory_graph_assertions(
     db_client: Any = None,
 ) -> List[MemoryGraphAssertion]:
     """Load only assertions fenced to their current active Long-term memory item."""
-    assertions, _ = _load_active_memory_graph_assertions(uid, db_client=db_client)
+    assertions, _ = _load_active_memory_graph_assertions(
+        uid,
+        db_client=db_client,
+        scan_limit=MAX_KNOWLEDGE_GRAPH_ASSERTIONS,
+    )
     return assertions
 
 
@@ -530,12 +552,15 @@ def _authoritative_legacy_citation_ids(
     legacy_edges: Iterable[Dict[str, Any]],
     db_client: Any,
 ) -> Tuple[set[str], bool]:
-    """Fence legacy citations that already belong to canonical item state.
+    """Fence legacy citations that belong to canonical state or were hard-deleted.
 
-    Projection cleanup is asynchronous. A tombstoned canonical item therefore
-    has to suppress its old shared-graph citation at read time, before the
-    retryable prune succeeds. Legacy-only users avoid the citation probes
-    entirely because they have no canonical apply-control document.
+    Projection cleanup is asynchronous. A tombstoned canonical item or a
+    hard-deleted memory (absent from both ``memory_items`` and legacy
+    ``memories``) therefore suppresses its old shared-graph citation at read
+    time, before retryable prune succeeds. Unmigrated live legacy memories on
+    mixed accounts (still present and not deleted in ``memories``) stay visible.
+    Legacy-only users avoid the citation probes entirely because they have no
+    canonical apply-control document.
     """
 
     cited_ids = sorted(
@@ -561,11 +586,24 @@ def _authoritative_legacy_citation_ids(
     if not bounded_ids:
         return authoritative_ids, bool(authoritative_ids)
     item_refs = [user_ref.collection(memory_items_collection).document(memory_id) for memory_id in bounded_ids]
-    for snapshot in db_client.get_all(item_refs):
+    missing_canonical_ids: List[str] = []
+    for memory_id, snapshot in zip(bounded_ids, db_client.get_all(item_refs)):
         if getattr(snapshot, 'exists', False):
             snapshot_id = getattr(snapshot, 'id', None)
-            if isinstance(snapshot_id, str) and snapshot_id:
-                authoritative_ids.add(snapshot_id)
+            authoritative_ids.add(snapshot_id if isinstance(snapshot_id, str) and snapshot_id else memory_id)
+        else:
+            missing_canonical_ids.append(memory_id)
+
+    if missing_canonical_ids:
+        legacy_refs = [user_ref.collection('memories').document(memory_id) for memory_id in missing_canonical_ids]
+        for memory_id, snapshot in zip(missing_canonical_ids, db_client.get_all(legacy_refs)):
+            if not getattr(snapshot, 'exists', False):
+                authoritative_ids.add(memory_id)
+                continue
+            payload = snapshot.to_dict() if hasattr(snapshot, 'to_dict') else {}
+            if isinstance(payload, dict) and payload.get('deleted'):
+                authoritative_ids.add(memory_id)
+
     return authoritative_ids, len(cited_ids) > len(bounded_ids)
 
 
@@ -861,9 +899,104 @@ def delete_knowledge_graph(uid: str, *, db_client: Any = None) -> None:
     _batch_delete(edges_ref)
 
 
+def _citation_nodes(nodes_ref: Any, memory_ids: List[str]) -> List[Any]:
+    """Use Firestore's writer-maintained reverse index, including historical rows.
+
+    Native array indexes cover every successful write and are backfilled by
+    Firestore before READY. Never infer coverage from an empty side collection.
+    Materialize all queries before mutations, so fallback cannot repeat writes.
+    """
+    if not kg_citation_index_enabled():
+        return list(nodes_ref.select(['memory_ids']).stream())
+    ids = set(memory_ids)
+    # A node can match every chunk of a large retraction. Keep the original
+    # single scan for bulk work rather than multiply billed reads for it.
+    if len(ids) > 30 or not all(indexed_string_value_safe(value) for value in ids):
+        return list(nodes_ref.select(['memory_ids']).stream())
+    try:
+        query = nodes_ref.where(filter=FieldFilter('memory_ids', 'array_contains_any', sorted(ids)))
+        return list(query.select(['memory_ids']).stream())
+    except FailedPrecondition as error:
+        if 'index' not in str(error).lower():
+            raise
+        record_fallback(
+            component='other',
+            from_mode='indexed_query',
+            to_mode='legacy_query',
+            reason='unavailable',
+            outcome='recovered',
+            log=logger,
+        )
+        return list(nodes_ref.select(['memory_ids']).stream())
+
+
+@transactional
+def _prune_citations_from_row(
+    transaction: Any,
+    client: Any,
+    uid: str,
+    row_ref: Any,
+    retracted: set[str],
+    *,
+    nodes_ref: Any = None,
+) -> bool:
+    """Use live write authority after discovering a node or edge candidate."""
+    try:
+        require_active_account(transaction, client, uid)
+    except ConversationEffectFenced:
+        return False
+
+    from database import legal_holds
+
+    if legal_holds.destructive_gate_active(uid, kind='explicit_memory_deletion'):
+        legal_holds.assert_destructive_operation_transaction(
+            transaction,
+            client,
+            uid=uid,
+            kind='explicit_memory_deletion',
+            token=legal_holds.current_destructive_operation_token(uid, kind='explicit_memory_deletion'),
+        )
+    else:
+        legal_holds.assert_legal_hold_inactive_transaction(transaction, client, uid=uid)
+    current = row_ref.get(transaction=transaction)
+    if not current.exists:
+        return False
+    row = _typed_doc(current)
+    if nodes_ref is not None and any(
+        not isinstance(node_id, str)
+        or not node_id
+        or "/" in node_id
+        or not nodes_ref.document(node_id).get(transaction=transaction).exists
+        for node_id in (row.get("source_id"), row.get("target_id"))
+    ):
+        transaction.delete(row_ref)
+        return True
+
+    citations = set(row.get("memory_ids") or [])
+    if citations.isdisjoint(retracted):
+        return False
+    remaining = sorted(citations - retracted)
+    if not remaining:
+        transaction.delete(row_ref)
+    else:
+        update: Dict[str, Any] = {"memory_ids": remaining}
+        if nodes_ref is None:
+            update["updated_at"] = datetime.now(timezone.utc)
+        transaction.update(row_ref, update)
+    return True
+
+
+@read_origin('task:kg_citation_prune')
 def prune_memory_citations_from_kg(uid: str, memory_ids: List[str], *, db_client: Any = None) -> int:
-    """Remove memory_ids from KG nodes/edges; delete entities with no remaining citations."""
+    """Remove memory_ids from KG nodes/edges; delete entities with no remaining citations.
+
+    ``OMI_KG_PRUNE_ENABLED=false`` (config.on_demand_gates) pauses it: the node and
+    edge sweeps below read the owner's whole graph on every retraction.
+    """
     if not memory_ids:
+        return 0
+    if not kg_prune_enabled():
+        logger.info('kg_citation_prune skipped reason=disabled retracted_memory_count=%d', len(memory_ids))
         return 0
     retracted = set(memory_ids)
     client = _firestore_client(db_client)
@@ -872,38 +1005,24 @@ def prune_memory_citations_from_kg(uid: str, memory_ids: List[str], *, db_client
     edges_ref = user_ref.collection(knowledge_edges_collection)
     pruned = 0
 
-    for doc in nodes_ref.stream():
+    for doc in _citation_nodes(nodes_ref, memory_ids):
         node_doc: KnowledgeNodeDoc = cast(KnowledgeNodeDoc, _typed_doc(doc))
-        existing_ids = set(node_doc.get("memory_ids") or [])
-        if not existing_ids.intersection(retracted):
-            continue
-        remaining = sorted(existing_ids - retracted)
-        if remaining:
-            doc.reference.set(
-                {**node_doc, "memory_ids": remaining, "updated_at": datetime.now(timezone.utc)}, merge=True
-            )
-        else:
-            doc.reference.delete()
-        pruned += 1
+        if not retracted.isdisjoint(node_doc.get("memory_ids") or []):
+            pruned += run_transactional(client, _prune_citations_from_row, client, uid, doc.reference, retracted)
 
-    surviving_node_ids: set[str] = {cast(str, doc.id) for doc in nodes_ref.stream()}
+    surviving_node_ids: set[str] = {cast(str, doc.id) for doc in nodes_ref.select([]).stream()}
 
-    for doc in edges_ref.stream():
+    for doc in edges_ref.select(['source_id', 'target_id', 'memory_ids']).stream():
         edge_doc: KnowledgeEdgeDoc = cast(KnowledgeEdgeDoc, _typed_doc(doc))
         source_id = edge_doc.get("source_id")
         target_id = edge_doc.get("target_id")
-        if source_id not in surviving_node_ids or target_id not in surviving_node_ids:
-            doc.reference.delete()
-            pruned += 1
-            continue
-        existing_ids = set(edge_doc.get("memory_ids") or [])
-        if not existing_ids.intersection(retracted):
-            continue
-        remaining = sorted(existing_ids - retracted)
-        if remaining:
-            doc.reference.set({**edge_doc, "memory_ids": remaining}, merge=True)
-        else:
-            doc.reference.delete()
-        pruned += 1
+        if (
+            source_id not in surviving_node_ids
+            or target_id not in surviving_node_ids
+            or not retracted.isdisjoint(edge_doc.get("memory_ids") or [])
+        ):
+            pruned += run_transactional(
+                client, _prune_citations_from_row, client, uid, doc.reference, retracted, nodes_ref=nodes_ref
+            )
 
     return pruned

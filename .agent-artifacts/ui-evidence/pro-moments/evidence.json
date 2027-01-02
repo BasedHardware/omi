@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-mobile-ios-pro-moments.png",
+      "platform": "mobile-ios",
+      "description": "Ten columns, one per moment: before the tap, the Omi Pro paywall after it, and the screen after closing it. Rendered from the app code at d58065283b5.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "002-mobile-android-pro-moments.png",
+      "platform": "mobile-android",
+      "description": "Ten columns, one per moment: before the tap, the Omi Pro paywall after it, and the screen after closing it. Rendered from the app code at d58065283b5.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    }
+  ]
+}

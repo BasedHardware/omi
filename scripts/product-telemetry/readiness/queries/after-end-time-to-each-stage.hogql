@@ -1,0 +1,9 @@
+SELECT toDate(toTimeZone(toDateTime(start_epoch), 'America/New_York')) AS period,
+    round(max(if(stage_order = 1, @@stat@@, NULL)) / 60.0, 3) AS ready_minutes,
+    round(max(if(stage_order = 2, @@stat@@, NULL)) / 60.0, 3) AS title_minutes,
+    round(max(if(stage_order = 3, @@stat@@, NULL)) / 60.0, 3) AS summary_minutes,
+    round(max(if(stage_order = 4, @@stat@@, NULL)) / 60.0, 3) AS delivered_minutes
+FROM conversation_user_end_latency
+WHERE window_kind = @@timeline_grain@@ AND observed > 0 AND {filters(toDateTime(start_epoch) AS timestamp)}
+GROUP BY period
+ORDER BY period LIMIT 1000

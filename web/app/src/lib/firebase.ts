@@ -1,14 +1,19 @@
 import { initializeApp, getApps } from 'firebase/app';
+import { firebaseAuthDomain } from './firebaseAuthDomain';
 import {
   getAuth,
   GoogleAuthProvider,
   OAuthProvider,
   signInWithPopup,
+  signInWithRedirect,
+  getRedirectResult,
   signOut,
   onAuthStateChanged,
   User,
+  AuthProvider as FirebaseAuthProvider,
 } from 'firebase/auth';
 import {
+  deleteToken,
   getMessaging,
   getToken,
   onMessage,
@@ -20,7 +25,10 @@ import {
 // Firebase configuration from environment variables
 const firebaseConfig = {
   apiKey: process.env.NEXT_PUBLIC_FIREBASE_API_KEY,
-  authDomain: process.env.NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN,
+  authDomain: firebaseAuthDomain(
+    process.env.NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN,
+    typeof window === 'undefined' ? '' : window.location.hostname,
+  ),
   projectId: process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID,
   storageBucket: process.env.NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET,
   messagingSenderId: process.env.NEXT_PUBLIC_FIREBASE_MESSAGING_SENDER_ID,
@@ -31,11 +39,11 @@ const firebaseConfig = {
 export const isFirebaseAuthConfigured =
   Boolean(
     firebaseConfig.apiKey &&
-    firebaseConfig.authDomain &&
-    firebaseConfig.projectId &&
-    firebaseConfig.storageBucket &&
-    firebaseConfig.messagingSenderId &&
-    firebaseConfig.appId,
+      firebaseConfig.authDomain &&
+      firebaseConfig.projectId &&
+      firebaseConfig.storageBucket &&
+      firebaseConfig.messagingSenderId &&
+      firebaseConfig.appId,
   ) &&
   firebaseConfig.apiKey !== 'preview' &&
   firebaseConfig.authDomain !== 'preview.local';
@@ -45,8 +53,8 @@ const app =
   typeof window === 'undefined' || !isFirebaseAuthConfigured
     ? null
     : getApps().length === 0
-      ? initializeApp(firebaseConfig)
-      : getApps()[0];
+    ? initializeApp(firebaseConfig)
+    : getApps()[0];
 
 // Initialize Firebase Auth
 export const auth = app ? getAuth(app) : (null as unknown as ReturnType<typeof getAuth>);
@@ -63,9 +71,27 @@ appleProvider.addScope('email');
 appleProvider.addScope('name');
 
 /**
- * Sign in with Google
+ * Phones cannot do popups. iOS Safari and Android Chrome open the popup in a
+ * separate window that the user has to leave the page to complete, and the
+ * sign-in SDK reports that as `auth/popup-closed-by-user` — the same code it
+ * uses when someone really does close the window. Mobile sign-in is therefore a
+ * full-page redirect, which comes back through `completeRedirectSignIn`.
+ *
+ * iPadOS reports itself as a Mac, so a device that cannot hover and points
+ * coarsely is treated as mobile too.
  */
-export const signInWithGoogle = async (): Promise<User | null> => {
+export function requiresRedirectSignIn(): boolean {
+  if (typeof window === 'undefined') return false;
+  if (/Android|iPhone|iPad|iPod|IEMobile|Opera Mini|Mobile/i.test(navigator.userAgent)) {
+    return true;
+  }
+  return window.matchMedia?.('(hover: none) and (pointer: coarse)').matches ?? false;
+}
+
+async function signInWithProvider(
+  provider: FirebaseAuthProvider,
+  name: 'Google' | 'Apple',
+): Promise<User | null> {
   try {
     if (!isFirebaseAuthConfigured) {
       throw Object.assign(new Error('Firebase sign-in is not configured'), {
@@ -73,31 +99,42 @@ export const signInWithGoogle = async (): Promise<User | null> => {
       });
     }
     if (!app) throw new Error('Firebase auth is only available in a browser');
-    const result = await signInWithPopup(auth, googleProvider);
+    if (requiresRedirectSignIn()) {
+      // Navigates away; the session is picked up by `completeRedirectSignIn`
+      // when the provider sends the user back to this page.
+      await signInWithRedirect(auth, provider);
+      return null;
+    }
+    const result = await signInWithPopup(auth, provider);
     return result.user;
   } catch (error) {
-    console.error('Google sign-in error:', error);
+    console.error(`${name} sign-in error:`, error);
     throw error;
   }
-};
+}
+
+/**
+ * Sign in with Google
+ */
+export const signInWithGoogle = async (): Promise<User | null> =>
+  signInWithProvider(googleProvider, 'Google');
 
 /**
  * Sign in with Apple
  */
-export const signInWithApple = async (): Promise<User | null> => {
-  try {
-    if (!isFirebaseAuthConfigured) {
-      throw Object.assign(new Error('Firebase sign-in is not configured'), {
-        code: 'auth/configuration-not-found',
-      });
-    }
-    if (!app) throw new Error('Firebase auth is only available in a browser');
-    const result = await signInWithPopup(auth, appleProvider);
-    return result.user;
-  } catch (error) {
-    console.error('Apple sign-in error:', error);
-    throw error;
-  }
+export const signInWithApple = async (): Promise<User | null> =>
+  signInWithProvider(appleProvider, 'Apple');
+
+/**
+ * Read the result of a redirect sign-in. Resolves with the user when this page
+ * load is the tail of a redirect, and with null on any other load. Rejects with
+ * the provider's error, which is the only report a cancelled or refused
+ * redirect sign-in ever produces.
+ */
+export const completeRedirectSignIn = async (): Promise<User | null> => {
+  if (!app) return null;
+  const result = await getRedirectResult(auth);
+  return result?.user ?? null;
 };
 
 /**
@@ -117,9 +154,9 @@ export const signOutUser = async (): Promise<void> => {
  * Get the current user's ID token for API calls
  * Always call this fresh before API requests (don't cache)
  */
-export const getIdToken = async (): Promise<string | null> => {
+export const getIdToken = async (ownerId?: string | null): Promise<string | null> => {
   const user = auth.currentUser;
-  if (!user) return null;
+  if (!user || (ownerId && user.uid !== ownerId)) return null;
 
   try {
     // Force refresh if token is expired
@@ -196,6 +233,34 @@ export const getMessagingInstance = async (): Promise<Messaging | null> => {
 };
 
 /**
+ * Wait for a service worker to activate. Rejects if it is discarded or stalls.
+ */
+export function waitUntilActive(
+  worker: ServiceWorker,
+  timeoutMs = 10_000,
+): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const settle = (error?: Error) => {
+      clearTimeout(timer);
+      worker.removeEventListener('statechange', check);
+      if (error) reject(error);
+      else resolve();
+    };
+    const check = () => {
+      if (worker.state === 'activated') settle();
+      else if (worker.state === 'redundant')
+        settle(new Error('service worker redundant'));
+    };
+    const timer = setTimeout(
+      () => settle(new Error('service worker activation timed out')),
+      timeoutMs,
+    );
+    worker.addEventListener('statechange', check);
+    check();
+  });
+}
+
+/**
  * Register the service worker for FCM and wait for it to be active
  */
 const registerServiceWorker = async (): Promise<ServiceWorkerRegistration | null> => {
@@ -208,32 +273,8 @@ const registerServiceWorker = async (): Promise<ServiceWorkerRegistration | null
       '/firebase-messaging-sw.js',
     );
 
-    // Wait for the service worker to be active
-    const installingWorker = registration.installing;
-    if (installingWorker) {
-      await new Promise<void>((resolve) => {
-        const handler = (e: Event) => {
-          if ((e.target as ServiceWorker).state === 'activated') {
-            installingWorker.removeEventListener('statechange', handler);
-            resolve();
-          }
-        };
-        installingWorker.addEventListener('statechange', handler);
-      });
-    } else {
-      const waitingWorker = registration.waiting;
-      if (waitingWorker) {
-        await new Promise<void>((resolve) => {
-          const handler = (e: Event) => {
-            if ((e.target as ServiceWorker).state === 'activated') {
-              waitingWorker.removeEventListener('statechange', handler);
-              resolve();
-            }
-          };
-          waitingWorker.addEventListener('statechange', handler);
-        });
-      }
-    }
+    const pendingWorker = registration.installing || registration.waiting;
+    if (pendingWorker) await waitUntilActive(pendingWorker);
 
     // Also ensure the service worker is ready
     await navigator.serviceWorker.ready;
@@ -330,6 +371,36 @@ export const getCurrentFCMToken = async (): Promise<string | null> => {
   } catch (error) {
     console.error('Failed to get current FCM token:', error);
     return null;
+  }
+};
+
+/**
+ * End this browser's push subscription, close the notifications it has shown and
+ * delete its token. Without the subscription nothing sent to the token is
+ * delivered, so a token that could not be deleted does not fail the call; the next
+ * getToken replaces it.
+ */
+export const deleteFCMToken = async (): Promise<void> => {
+  const registration = await navigator.serviceWorker?.getRegistration();
+  const closeShown = async () => {
+    const shown = await registration?.getNotifications?.().catch(() => []);
+    shown?.forEach((notification) => notification.close());
+  };
+  await closeShown();
+  try {
+    await (await registration?.pushManager?.getSubscription())?.unsubscribe();
+    // Asked again, because unsubscribe() also answers false when another tab was first
+    if (await registration?.pushManager?.getSubscription()) {
+      throw new Error('Push subscription is still active');
+    }
+  } finally {
+    await closeShown(); // what a push added meanwhile
+  }
+  try {
+    const messaging = await getMessagingInstance();
+    if (messaging) await deleteToken(messaging);
+  } catch (error) {
+    console.warn('Failed to delete FCM token:', error);
   }
 };
 

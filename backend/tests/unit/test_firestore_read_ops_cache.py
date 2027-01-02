@@ -631,7 +631,7 @@ class TestWebhookInvalidationCoverage:
     def test_payment_imports_invalidation_signal(self):
         """payment.py must import set_credits_invalidation_signal."""
         source = self._read_source(self.PAYMENT_SOURCE_FILE)
-        assert 'from database.redis_db import set_credits_invalidation_signal' in source
+        assert re.search(r'^from database\.redis_db import .*\bset_credits_invalidation_signal\b', source, re.MULTILINE)
 
     def test_checkout_completed_calls_invalidation(self):
         """checkout.session.completed path must call set_credits_invalidation_signal."""
@@ -671,19 +671,21 @@ class TestWebhookInvalidationCoverage:
         source = self._read_source(self.PAYMENT_SOURCE_FILE)
         schedule_idx = source.find("'subscription_schedule.completed'")
         assert schedule_idx > 0, "subscription_schedule handler not found"
-        canceled_idx = source.find("elif schedule_obj.get('status') == 'canceled'", schedule_idx)
-        assert canceled_idx > schedule_idx, "subscription_schedule canceled branch not found"
-        section = source[schedule_idx:canceled_idx]
+        next_idx = source.find("'invoice.payment_failed'", schedule_idx)
+        assert next_idx > schedule_idx, "next webhook handler after subscription_schedule not found"
+        section = source[schedule_idx:next_idx]
+        assert "schedule_obj.get('status') in ('completed', 'canceled')" in section
         assert self._find_invalidation_call(section)
 
     def test_schedule_canceled_calls_invalidation(self):
         """subscription_schedule.canceled must call set_credits_invalidation_signal."""
         source = self._read_source(self.PAYMENT_SOURCE_FILE)
-        idx_canceled = source.find("Subscription schedule canceled for user")
-        assert idx_canceled > 0
-        branch_idx = source.rfind("elif schedule_obj.get('status') == 'canceled'", 0, idx_canceled)
-        assert branch_idx > 0, "subscription_schedule canceled branch not found"
-        section = source[branch_idx:idx_canceled]
+        schedule_idx = source.find("'subscription_schedule.canceled'")
+        assert schedule_idx > 0, "subscription_schedule.canceled handler not found"
+        next_idx = source.find("'invoice.payment_failed'", schedule_idx)
+        assert next_idx > schedule_idx, "next webhook handler after subscription_schedule not found"
+        section = source[schedule_idx:next_idx]
+        assert "schedule_obj.get('status') in ('completed', 'canceled')" in section
         assert self._find_invalidation_call(section)
 
     def test_listen_runtime_imports_invalidation_check(self):

@@ -12,10 +12,13 @@ import 'package:url_launcher/url_launcher.dart';
 
 import 'package:omi/services/account_cutover/account_cutover_gate.dart';
 import 'package:omi/services/account_cutover/account_cutover_runtime.dart';
+import 'package:omi/services/connectivity_service.dart';
+import 'package:omi/startup/launch_shell.dart';
+import 'package:omi/startup_auth.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 
 class AccountCutoverBlockingGate extends StatefulWidget {
-  const AccountCutoverBlockingGate({super.key, this.productBuilder, this.child})
+  const AccountCutoverBlockingGate({super.key, this.productBuilder, this.child, this.connectionChanges})
       : assert(productBuilder != null || child != null, 'productBuilder or child is required');
 
   /// Preferred: built only while product traffic is allowed.
@@ -23,6 +26,7 @@ class AccountCutoverBlockingGate extends StatefulWidget {
 
   /// Legacy child slot; still only mounted while product traffic is allowed.
   final Widget? child;
+  final Stream<bool>? connectionChanges;
 
   static final Uri _appStoreUrl = Uri.parse('https://apps.apple.com/app/id6502156163');
   static final Uri _playStoreUrl = Uri.parse('https://play.google.com/store/apps/details?id=com.friend.ios');
@@ -32,23 +36,35 @@ class AccountCutoverBlockingGate extends StatefulWidget {
 }
 
 class _AccountCutoverBlockingGateState extends State<AccountCutoverBlockingGate> {
+  late StreamSubscription<bool> _connectionSubscription;
+
   // While a fence is on screen, nothing else in the app re-fetches the cutover
-  // control (product traffic is blocked), so without this timer the fence
-  // could only ever clear on an app lifecycle event. Poll so a fence caused by
+  // control (product traffic is blocked). Poll even without a connectivity
+  // or lifecycle event so a fence caused by
   // a transient control-plane outage lifts on its own — and a real migration
   // fence lifts as soon as the migration completes.
   Timer? _fenceRefreshTimer;
   bool _refreshInFlight = false;
+  bool _pendingReconnectRefresh = false;
 
   static const _fenceRefreshInterval = Duration(seconds: 30);
 
   Future<void> _refreshFence() async {
-    if (_refreshInFlight) return;
+    if (_refreshInFlight) {
+      _pendingReconnectRefresh = true;
+      return;
+    }
     _refreshInFlight = true;
     try {
       await AccountCutoverRuntime.instance.refresh();
     } finally {
       _refreshInFlight = false;
+      if (_pendingReconnectRefresh) {
+        _pendingReconnectRefresh = false;
+        if (mounted && AccountCutoverRuntime.instance.decision != AccountCutoverGateDecision.allowProductTraffic) {
+          unawaited(_refreshFence());
+        }
+      }
     }
   }
 
@@ -62,7 +78,44 @@ class _AccountCutoverBlockingGateState extends State<AccountCutoverBlockingGate>
   }
 
   @override
+  void initState() {
+    super.initState();
+    AccountCutoverRuntime.instance.addListener(_uncoverConfirmedFence);
+    _listenForReconnect();
+  }
+
+  @override
+  void didUpdateWidget(AccountCutoverBlockingGate oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.connectionChanges != oldWidget.connectionChanges) {
+      unawaited(_connectionSubscription.cancel());
+      _listenForReconnect();
+    }
+  }
+
+  void _listenForReconnect() {
+    _connectionSubscription =
+        (widget.connectionChanges ?? ConnectivityService().onConnectionChange).listen((connected) {
+      if (connected && AccountCutoverRuntime.instance.decision != AccountCutoverGateDecision.allowProductTraffic) {
+        unawaited(_refreshFence());
+      }
+    });
+  }
+
+  /// A page opened over the product would cover the server's own fence. One this client made up for a
+  /// lost answer clears by itself, so what the reader has open stays.
+  void _uncoverConfirmedFence() {
+    final reason = AccountCutoverRuntime.instance.blockingReason;
+    if (reason == AccountCutoverBlockingReason.confirmedMigration ||
+        reason == AccountCutoverBlockingReason.forceUpgrade) {
+      Navigator.maybeOf(context)?.popUntil((route) => route.isFirst);
+    }
+  }
+
+  @override
   void dispose() {
+    unawaited(_connectionSubscription.cancel());
+    AccountCutoverRuntime.instance.removeListener(_uncoverConfirmedFence);
     _fenceRefreshTimer?.cancel();
     super.dispose();
   }
@@ -78,6 +131,14 @@ class _AccountCutoverBlockingGateState extends State<AccountCutoverBlockingGate>
         _syncFenceRefreshTimer(fenceVisible);
         if (!fenceVisible) {
           return widget.productBuilder?.call(context) ?? widget.child!;
+        }
+
+        if (runtime.blockingReason == AccountCutoverBlockingReason.checkingStatus) {
+          // Asks anew even while an earlier question is still out: the newest answer decides. It replaces
+          // that question, so it needs the same limit.
+          return LaunchWaiting(
+            onRetry: () => unawaited(AccountCutoverRuntime.instance.refresh(waitAtMost: startupAuthTimeout)),
+          );
         }
 
         return AccountCutoverBlockingView(

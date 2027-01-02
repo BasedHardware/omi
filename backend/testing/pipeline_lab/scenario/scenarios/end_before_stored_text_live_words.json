@@ -1,0 +1,87 @@
+{
+  "name": "end_before_stored_text_live_words",
+  "description": "The owner presses End 10 s into a capture and sends 20 live words. The ended conversation appears on Home while waiting for transcription. When the transcript lands 150 s later, it joins the same conversation and that row gets its first notes and memory pass.",
+  "env": {
+    "OMI_RELIABILITY_EXPERIMENTS": "end_open_conversation,vendor_recognizer_on_opened_app,live_words_cascade"
+  },
+  "origins": [
+    {
+      "id": "O",
+      "source": "omi"
+    }
+  ],
+  "recordings": [
+    {
+      "id": "A",
+      "origin": "O",
+      "session": "S1",
+      "audio": [
+        0,
+        130
+      ],
+      "transcript_at": 160,
+      "speech": [
+        {
+          "fill": [
+            1,
+            9
+          ],
+          "every": 2,
+          "words": 6,
+          "speakers": [
+            "SPEAKER_00",
+            "SPEAKER_01"
+          ]
+        }
+      ]
+    }
+  ],
+  "end": {
+    "at": 10,
+    "live_words": {
+      "from": 1,
+      "to": 9,
+      "words": 20
+    }
+  },
+  "expect": [
+    {
+      "at": 40,
+      "label": "conversation_visible_without_notes_while_transcribing",
+      "conversation_of": "@end",
+      "holders": 1,
+      "visible": true,
+      "manual_end": true,
+      "has_notes": false,
+      "summary_owed": false,
+      "max_words": 0
+    },
+    {
+      "at": 40,
+      "label": "no_other_conversation_yet",
+      "conversation_of": "A",
+      "holders": 0
+    },
+    {
+      "label": "stored_text_joined_the_same_conversation",
+      "conversation_of": "@end",
+      "holders": 1,
+      "recordings": [
+        "A"
+      ],
+      "visible": true,
+      "manual_end": true,
+      "titled": true,
+      "has_notes": true,
+      "summary_owed": false,
+      "rewrites": 0,
+      "min_words": 20,
+      "memory_final": true
+    },
+    {
+      "label": "one_conversation_holds_the_recording",
+      "conversation_of": "A",
+      "holders": 1
+    }
+  ]
+}

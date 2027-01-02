@@ -114,46 +114,51 @@ extension APIClient {
     expectedOwnerId: String? = nil,
     authorizationSnapshot: RuntimeOwnerAuthorizationSnapshot? = nil
   ) async throws -> DatedActionItemsScanResult {
+    try await Self.scanDatedPages(pageLimit: pageLimit) { offset, dueStart in
+      try await getDatedActionItems(
+        limit: pageLimit,
+        offset: offset,
+        completed: completed,
+        dueStartDate: dueStart,
+        expectedOwnerId: expectedOwnerId,
+        authorizationSnapshot: authorizationSnapshot
+      )
+    }
+  }
+
+  static func scanDatedPages(
+    pageLimit: Int,
+    isolation: isolated (any Actor)? = #isolation,
+    fetch: (Int, Date) async throws -> ActionItemsListResponse
+  ) async throws -> DatedActionItemsScanResult {
     var items: [TaskActionItem] = []
     var seenIDs = Set<String>()
     var dueStart = Self.earliestActionItemDueDate
     var boundaryOffset = 0
 
-    while true {
-      var pageOffset = 0
-      var chunkHasMore = false
-      var lastChunkDueAt: Date?
-
-      while true {
-        let page = try await getDatedActionItems(
-          limit: pageLimit,
-          offset: pageOffset,
-          completed: completed,
-          dueStartDate: dueStart,
-          expectedOwnerId: expectedOwnerId,
-          authorizationSnapshot: authorizationSnapshot
-        )
-        chunkHasMore = page.hasMore
-        boundaryOffset += page.items.count
-        lastChunkDueAt = page.items.compactMap(\.dueAt).max() ?? lastChunkDueAt
-
-        for item in page.items where !seenIDs.contains(item.id) {
-          seenIDs.insert(item.id)
-          items.append(item)
-        }
-
-        if page.items.isEmpty || !page.hasMore { break }
-        pageOffset += page.items.count
-        if pageOffset + pageLimit > Self.actionItemsListHardMax { break }
+    // Bound the entire scan, including keyset restarts and unexpectedly short pages.
+    // At the normal page size this allows five full 2,000-row windows.
+    var pageOffset = 0
+    for _ in 0..<20 {
+      let page = try await fetch(pageOffset, dueStart)
+      guard !page.truncated, !page.items.isEmpty || !page.hasMore else { throw APIError.invalidResponse }
+      boundaryOffset += page.items.count
+      for item in page.items where seenIDs.insert(item.id).inserted {
+        items.append(item)
       }
-
-      if !chunkHasMore { break }
-      guard let nextDueStart = lastChunkDueAt?.addingTimeInterval(0.001) else { break }
-      if nextDueStart <= dueStart { break }
-      dueStart = nextDueStart
+      if !page.hasMore {
+        return DatedActionItemsScanResult(items: items, boundaryOffset: boundaryOffset)
+      }
+      pageOffset += page.items.count
+      if pageOffset + pageLimit > Self.actionItemsListHardMax {
+        guard let next = page.items.compactMap(\.dueAt).max()?.addingTimeInterval(0.001),
+          next > dueStart
+        else { throw APIError.invalidResponse }
+        dueStart = next
+        pageOffset = 0
+      }
     }
-
-    return DatedActionItemsScanResult(items: items, boundaryOffset: boundaryOffset)
+    throw APIError.invalidResponse
   }
 
   /// Fetch one No Deadline page from the general action-item ordering.
@@ -194,11 +199,26 @@ extension APIClient {
     authorizationSnapshot: RuntimeOwnerAuthorizationSnapshot? = nil
   ) async throws -> [String] {
     let endpoint = completed.map { "v1/action-items/ids?completed=\($0)" } ?? "v1/action-items/ids"
-    let response: ActionItemIdsResponse = try await get(
-      endpoint,
-      expectedOwnerId: expectedOwnerId,
-      authorizationSnapshot: authorizationSnapshot
-    )
+    guard let url = URL(string: baseURL + endpoint) else { throw APIError.invalidResponse }
+    let authPolicy = try resolvedRequestAuthPolicy(
+      expectedOwnerId: expectedOwnerId, authorizationSnapshot: authorizationSnapshot)
+    try validateExpectedOwner(authPolicy)
+    var request = URLRequest(url: url)
+    request.allHTTPHeaderFields = try await buildHeaders(
+      requireAuth: true, expectedAuthOwnerId: authPolicy.expectedAuthOwnerId)
+    try validateExpectedOwner(authPolicy)
+    let (data, httpResponse) = try await performAuthenticatedData(for: request, authPolicy: authPolicy)
+    guard (200...299).contains(httpResponse.statusCode) else {
+      throw APIError.httpError(
+        statusCode: httpResponse.statusCode, detail: OmiHTTPTransport.extractErrorDetail(from: data))
+    }
+    // Callers remove or act on tasks by absence from this list, so a cut-short
+    // list is no answer at all.
+    guard httpResponse.value(forHTTPHeaderField: Self.listTruncatedHeader) != "true" else {
+      throw APIError.invalidResponse
+    }
+    let response = try decoder.decode(ActionItemIdsResponse.self, from: data)
+    try validateExpectedOwner(authPolicy)
     if let completed, response.completedScope != completed {
       // Older backend revisions ignore the unknown query parameter and return
       // every account ID. Never treat that unscoped response as proof of the
@@ -284,26 +304,6 @@ extension APIClient {
       expectedOwnerId: expectedOwnerId,
       authorizationSnapshot: authorizationSnapshot
     )
-  }
-
-  func batchUpdateScores(
-    _ scores: [(id: String, score: Int)],
-    expectedOwnerId: String? = nil,
-    authorizationSnapshot: RuntimeOwnerAuthorizationSnapshot? = nil
-  ) async throws {
-    struct ScoreUpdate: Encodable {
-      let id: String
-      let relevance_score: Int
-    }
-    struct BatchRequest: Encodable { let scores: [ScoreUpdate] }
-    struct StatusResponse: Decodable { let status: String }
-    let request = BatchRequest(
-      scores: scores.map { ScoreUpdate(id: $0.id, relevance_score: $0.score) })
-    let _: StatusResponse = try await patch(
-      "v1/action-items/batch-scores",
-      body: request,
-      expectedOwnerId: expectedOwnerId,
-      authorizationSnapshot: authorizationSnapshot)
   }
 
   func batchUpdateSortOrders(

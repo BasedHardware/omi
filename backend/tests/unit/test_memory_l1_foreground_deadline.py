@@ -151,8 +151,13 @@ def test_foreground_deadline_exceeds_what_the_provider_needs():
 def test_the_foreground_family_stays_closed_over_its_members():
     """The class guard: every whole-transcript lane that runs while a user waits."""
     assert model_config._FOREGROUND_TIMEOUT_FEATURES == frozenset(
-        {"conv_structure", "conv_app_result", "daily_summary", "memory_l1"}
+        {"conv_structure", "conv_app_result", "daily_summary", "memory_l1", "external_structure"}
     )
+
+
+def test_external_structure_declares_the_foreground_deadline():
+    """Sixth instance (SCA-7415): the dev text-source create path timed out at 15s -> retryable 503."""
+    assert model_config.feature_request_timeout("external_structure") == model_config.FOREGROUND_REQUEST_TIMEOUT_SECONDS
 
 
 def test_a_background_feature_keeps_the_default_deadline():
@@ -175,7 +180,7 @@ def _capturing_gateway(monkeypatch, captured):
 
     def fake_gateway(lane_id, streaming=False, options=None, *, feature=None):
         captured.update(lane_id=lane_id, streaming=streaming, options=dict(options or {}), feature=feature)
-        return object()
+        return RunnableLambda(lambda _messages, **options: options)
 
     monkeypatch.setattr(clients, "get_or_create_omi_gateway_llm", fake_gateway)
 
@@ -185,33 +190,30 @@ def test_get_llm_gateway_mode_passes_memory_l1_the_foreground_deadline(monkeypat
     _capturing_gateway(monkeypatch, captured)
     monkeypatch.setattr("utils.llm.clients.should_route_features_through_gateway", lambda: True)
     monkeypatch.setattr("utils.llm.clients.get_byok_key", lambda *_a, **_k: None)
-    monkeypatch.setattr("utils.llm.clients.maybe_wrap_dev_gateway_shadow", lambda **_k: _k["legacy_model"])
 
     import utils.llm.clients as clients
 
-    clients.get_llm("memory_l1")
+    model = clients.get_llm("memory_l1")
+    assert model.invoke([])["max_completion_tokens"] == 1500
 
     assert captured["options"]["request_timeout"] == model_config.FOREGROUND_REQUEST_TIMEOUT_SECONDS
     assert captured["feature"] == "memory_l1"
 
 
-def test_get_llm_direct_route_carries_the_foreground_deadline(monkeypatch):
+def test_get_llm_managed_route_carries_the_foreground_deadline_even_when_optional_gateway_is_off(monkeypatch):
+    captured: dict = {}
+    _capturing_gateway(monkeypatch, captured)
+    monkeypatch.setattr("utils.llm.clients.should_route_features_through_gateway", lambda: False)
+    monkeypatch.setattr("utils.llm.clients.should_route_company_paid_features_through_gateway", lambda: True)
+    monkeypatch.setattr("utils.llm.clients.get_byok_key", lambda *_a, **_k: None)
+
     import utils.llm.clients as clients
 
-    monkeypatch.setattr("utils.llm.clients.should_route_features_through_gateway", lambda: False)
-    monkeypatch.setattr("utils.llm.clients.get_byok_key", lambda *_a, **_k: None)
-    captured: dict = {}
-
-    def fake_default_client(model, provider, streaming, options=None):
-        captured.update(model=model, provider=provider, options=dict(options or {}))
-        return object()
-
-    monkeypatch.setattr(clients, "get_default_client", fake_default_client)
-    monkeypatch.setattr(clients, "maybe_wrap_dev_gateway_shadow", lambda **_k: _k["legacy_model"])
-
-    clients.get_llm("memory_l1")
+    model = clients.get_llm("memory_l1")
+    assert model.invoke([])["max_completion_tokens"] == 1500
 
     assert captured["options"]["request_timeout"] == model_config.FOREGROUND_REQUEST_TIMEOUT_SECONDS
+    assert captured["feature"] == "memory_l1"
 
 
 def test_get_llm_byok_gateway_branch_carries_the_foreground_deadline(monkeypatch):
@@ -226,12 +228,12 @@ def test_get_llm_byok_gateway_branch_carries_the_foreground_deadline(monkeypatch
         captured.update(
             lane_id=lane_id, provider=provider, api_key=api_key, options=dict(options or {}), feature=feature
         )
-        return object()
+        return RunnableLambda(lambda _messages, **options: options)
 
     monkeypatch.setattr(clients, "get_or_create_omi_gateway_llm_for_byok", fake_byok_gateway)
-    monkeypatch.setattr(clients, "maybe_wrap_dev_gateway_shadow", lambda **_k: _k["legacy_model"])
 
-    clients.get_llm("memory_l1")
+    model = clients.get_llm("memory_l1")
+    assert model.invoke([])["max_completion_tokens"] == 1500
 
     assert captured["options"]["request_timeout"] == model_config.FOREGROUND_REQUEST_TIMEOUT_SECONDS
 
@@ -241,7 +243,6 @@ def test_get_llm_background_feature_stays_on_the_gateway_transport_deadline(monk
     _capturing_gateway(monkeypatch, captured)
     monkeypatch.setattr("utils.llm.clients.should_route_features_through_gateway", lambda: True)
     monkeypatch.setattr("utils.llm.clients.get_byok_key", lambda *_a, **_k: None)
-    monkeypatch.setattr("utils.llm.clients.maybe_wrap_dev_gateway_shadow", lambda **_k: _k["legacy_model"])
 
     import utils.llm.clients as clients
 
@@ -255,7 +256,6 @@ def test_an_explicit_request_timeout_still_wins_over_the_route(monkeypatch):
     _capturing_gateway(monkeypatch, captured)
     monkeypatch.setattr("utils.llm.clients.should_route_features_through_gateway", lambda: True)
     monkeypatch.setattr("utils.llm.clients.get_byok_key", lambda *_a, **_k: None)
-    monkeypatch.setattr("utils.llm.clients.maybe_wrap_dev_gateway_shadow", lambda **_k: _k["legacy_model"])
 
     import utils.llm.clients as clients
 

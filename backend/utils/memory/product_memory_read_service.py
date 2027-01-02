@@ -5,12 +5,14 @@ Neutral ``product_memory_read_service`` is the source of truth. Legacy ``product
 
 from __future__ import annotations
 
+import os
 from datetime import datetime
 from typing import Any, Dict, Iterable, Iterator, List, Optional, cast
 
 from google.cloud import firestore
 from google.cloud.firestore_v1 import FieldFilter
 
+from database.conversation_sources import visible_records
 from database.firestore_index_registry import (
     CONVERSATION_SOURCE_MEMORY_QUERY,
     SUPERSEDED_MEMORY_BY_CANONICAL_TARGET_QUERY,
@@ -20,13 +22,32 @@ from database.firestore_index_registry import (
 from database.memory_collections import MemoryCollections
 from models.product_memory import MemoryAccessPolicy, MemoryItem, MemoryItemStatus
 from utils.memory.memory_read_api import query_archive_product_memory_items
-from utils.other.list_budget import ListReadBudget
+from utils.other.list_budget import (
+    ListReadBudget,
+    ListReadBudgetExhausted,
+    budgeted_document_get,
+    budgeted_get_all,
+    budgeted_stream_iter,
+)
 
 DEFAULT_PRODUCT_MEMORY_READ_LIMIT = 100
 MAX_PRODUCT_MEMORY_READ_LIMIT = 500
 SOURCE_REPLACEMENT_QUERY_PAGE_LIMIT = 100
 FIRESTORE_IN_QUERY_MAX_VALUES = 30
 MAX_ORDERED_PRODUCT_MEMORY_SCAN_LIMIT = MAX_PRODUCT_MEMORY_READ_LIMIT + 1
+MEMORY_SEARCH_MAX_SCAN_ROWS_ENV = 'OMI_MEMORY_SEARCH_MAX_SCAN_ROWS'
+
+
+def resolve_memory_search_max_scan_rows() -> Optional[int]:
+    """Return the optional server-side scan ceiling for default product search."""
+    raw = os.environ.get(MEMORY_SEARCH_MAX_SCAN_ROWS_ENV)
+    if raw is None or not raw.strip():
+        return None
+    try:
+        value = int(raw)
+    except (TypeError, ValueError):
+        return None
+    return value if value > 0 else None
 
 
 def fetch_default_product_memory_search(
@@ -38,6 +59,10 @@ def fetch_default_product_memory_search(
     now: Optional[datetime] = None,
     limit: int = DEFAULT_PRODUCT_MEMORY_READ_LIMIT,
     offset: int = 0,
+    view: str = 'released',
+    as_of: Optional[datetime] = None,
+    budget: Optional[ListReadBudget] = None,
+    max_scan_rows: Optional[int] = None,
 ) -> Dict[str, Any]:
     """Return the universal default-memory product view.
 
@@ -48,6 +73,7 @@ def fetch_default_product_memory_search(
     """
     bounded_limit = _validate_limit(limit)
     bounded_offset = _validate_offset(offset)
+    scan_cap = max_scan_rows if max_scan_rows is not None else resolve_memory_search_max_scan_rows()
     from utils.memory.memory_service import MemoryService
 
     return MemoryService(db_client=db_client).default_product_search(
@@ -57,6 +83,10 @@ def fetch_default_product_memory_search(
         now=now,
         limit=bounded_limit,
         offset=bounded_offset,
+        view='released',
+        as_of=as_of,
+        budget=budget,
+        max_scan_rows=scan_cap,
     )
 
 
@@ -69,6 +99,8 @@ def fetch_archive_product_memory_search(
     now: Optional[datetime] = None,
     limit: int = DEFAULT_PRODUCT_MEMORY_READ_LIMIT,
     offset: int = 0,
+    view: str = 'history',
+    as_of: Optional[datetime] = None,
 ) -> Dict[str, Any]:
     """Fetch authoritative memory `memory_items` and return explicit archive search results.
 
@@ -80,7 +112,8 @@ def fetch_archive_product_memory_search(
     bounded_limit = _validate_limit(limit)
     bounded_offset = _validate_offset(offset)
     items = fetch_authoritative_product_memory_items(uid=uid, db_client=db_client)
-    results = query_archive_product_memory_items(query, items, policy=policy, now=now)
+    results = query_archive_product_memory_items(query, items, policy=policy, now=as_of or now)
+    results = visible_records(uid, results, client=db_client)
     total_count = len(results)
     paged_items = results[bounded_offset : bounded_offset + bounded_limit]
     return {
@@ -109,18 +142,7 @@ def iter_authoritative_product_memory_items(
     timeout and each fetched row is charged (#11831).
     """
     collection_path = MemoryCollections(uid=uid).memory_items
-    if budget is None:
-        snapshots: Iterator[Any] = db_client.collection(collection_path).stream()
-    else:
-        timeout = budget.rpc_timeout()
-        try:
-            snapshots = db_client.collection(collection_path).stream(timeout=timeout)
-        except TypeError:
-            # Test fakes predating the budget seam.
-            snapshots = db_client.collection(collection_path).stream()
-    for snapshot in snapshots:
-        if budget is not None:
-            budget.charge(1)
+    for snapshot in budgeted_stream_iter(db_client.collection(collection_path), budget):
         raw_payload: object = snapshot.to_dict()
         payload = cast(Dict[str, Any], raw_payload) if isinstance(raw_payload, dict) else {}
         item = MemoryItem.model_validate(payload)
@@ -134,6 +156,7 @@ def iter_authoritative_product_memory_items_newest_first(
     *,
     db_client: Any,
     limit: int,
+    start_after: Optional[tuple[datetime, str]] = None,
     budget: Optional["ListReadBudget"] = None,
 ) -> Iterator[MemoryItem]:
     """Read a bounded authoritative page in stable newest-first order.
@@ -154,7 +177,18 @@ def iter_authoritative_product_memory_items_newest_first(
         {},
         field_filter_factory=FieldFilter,
     )
-    query = query.order_by('updated_at', direction=firestore.Query.DESCENDING).order_by('__name__').limit(limit)
+    query = query.order_by('updated_at', direction=firestore.Query.DESCENDING).order_by('__name__')
+    if start_after is not None:
+        updated_at, memory_id = start_after
+        if not memory_id.strip() or '/' in memory_id:
+            raise ValueError('history cursor memory_id is invalid')
+        query = query.start_after(
+            {
+                'updated_at': updated_at,
+                '__name__': collection.document(memory_id),
+            }
+        )
+    query = query.limit(limit)
     if budget is None:
         snapshots: Iterator[Any] = query.stream()
     else:
@@ -198,6 +232,7 @@ def fetch_authoritative_product_memory_items_by_ids(
     memory_ids: Iterable[str],
     *,
     db_client: Any,
+    budget: Optional[ListReadBudget] = None,
 ) -> List[MemoryItem]:
     """Load a bounded, owner- and document-id-checked canonical subset.
 
@@ -216,18 +251,23 @@ def fetch_authoritative_product_memory_items_by_ids(
         raise ValueError(f"memory_ids must contain at most {MAX_PRODUCT_MEMORY_READ_LIMIT} entries")
     if not normalized_ids:
         return []
+    if budget is not None:
+        budget.check()
+        if len(normalized_ids) > budget.remaining_documents:
+            budget.mark_exhausted('documents')
+            raise ListReadBudgetExhausted('documents')
 
     collection_path = MemoryCollections(uid=uid).memory_items
     refs = [db_client.document(f"{collection_path}/{memory_id}") for memory_id in normalized_ids]
     get_all = getattr(db_client, "get_all", None)
     snapshots: Iterable[Any]
     if callable(get_all):
-        snapshots = cast(Iterable[Any], get_all(refs))
+        snapshots = cast(Iterable[Any], get_all(refs) if budget is None else budgeted_get_all(db_client, refs, budget))
     else:
         # A point-read-capable fake/client may not expose get_all. Keep the
         # same bounded identity fence without falling back to a collection
         # scan; production Firestore uses the batch path above.
-        snapshots = (ref.get() for ref in refs)
+        snapshots = (budgeted_document_get(ref, budget) for ref in refs)
 
     expected_ids = set(normalized_ids)
     items: List[MemoryItem] = []

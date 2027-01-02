@@ -1,11 +1,13 @@
+import base64
 import json
 from datetime import datetime, timezone
 from io import StringIO
-from unittest.mock import MagicMock, call
+from unittest.mock import ANY, MagicMock
 
 import pytest
 
 from services.users import data_export
+from services.users import data_export_registry as registry
 
 _REAL_ITER_USER_NESTED_SUBCOLLECTION = data_export._iter_user_nested_subcollection
 
@@ -19,14 +21,22 @@ def _isolate_firestore_collection_iterators(monkeypatch):
     retry logic and hanging only when the service was imported with production
     dependencies in the full backend suite.
     """
+    monkeypatch.setattr(data_export.conversations_db, "export_deleted_ids", lambda uid, ids: set())
     monkeypatch.setattr(data_export, "_iter_user_subcollection", MagicMock(return_value=iter([])))
     monkeypatch.setattr(data_export, "_iter_user_nested_subcollection", MagicMock(return_value=iter([])))
+    monkeypatch.setattr(data_export, "_list_user_collections", lambda _uid: [])
+    monkeypatch.setattr(data_export, "_iter_user_child_collections", lambda *_args, **_kwargs: iter(()))
     monkeypatch.setattr(data_export.conversations_db, "iter_all_conversation_photos", MagicMock(return_value=[]))
+    monkeypatch.setattr(data_export, "export_plugin_user_state", MagicMock(return_value={}))
 
 
 def test_iter_user_data_export_streams_all_top_level_sections(monkeypatch):
     now = datetime(2026, 1, 2, 3, 4, 5, tzinfo=timezone.utc)
-    monkeypatch.setattr(data_export, "get_user_profile", MagicMock(return_value={"created_at": now}))
+    monkeypatch.setattr(
+        data_export,
+        "get_user_profile",
+        MagicMock(return_value={"created_at": now, "language": "en", "agentVm": {"auth_token": "private"}}),
+    )
     memory_service = MagicMock()
     memory_service.export_memories.return_value = [MagicMock(model_dump=MagicMock(return_value={"id": "mem1"}))]
     memory_service.iter_portability_export_memories.return_value = iter(
@@ -36,7 +46,7 @@ def test_iter_user_data_export_streams_all_top_level_sections(monkeypatch):
     monkeypatch.setattr(data_export, "get_people", MagicMock(return_value=[{"id": "person1"}]))
     monkeypatch.setattr(
         data_export,
-        "get_standalone_action_items",
+        "iter_all_action_items",
         MagicMock(return_value=[{"id": "task1"}]),
     )
     monkeypatch.setattr(
@@ -66,29 +76,40 @@ def test_iter_user_data_export_streams_all_top_level_sections(monkeypatch):
     payload = json.loads(body)
 
     assert payload == {
-        "profile": {"created_at": "2026-01-02T03:04:05+00:00"},
+        "profile": {"created_at": "2026-01-02T03:04:05+00:00", "language": "en"},
         "conversations": [{"id": "conv1", "is_locked": True}, {"id": "conv2"}],
         "memories": [{"id": "mem1"}],
-        "memory_review_data": {name: [{"id": f"{name}-1"}] for name in data_export.MEMORY_REVIEW_EXPORT_COLLECTIONS},
-        "memory_ledger_data": {name: [{"id": f"{name}-1"}] for name in data_export.MEMORY_LEDGER_EXPORT_COLLECTIONS},
-        "jit_data": {name: [{"id": f"{name}-1"}] for name in data_export.JIT_EXPORT_COLLECTIONS},
+        "memory_review_data": {name: [{"id": f"{name}-1"}] for name in registry.section("memory_review_data")},
+        "memory_ledger_data": {name: [{"id": f"{name}-1"}] for name in registry.section("memory_ledger_data")},
+        "jit_data": {name: [{"id": f"{name}-1"}] for name in registry.section("jit_data")},
         "people": [{"id": "person1"}],
+        "plugin_integrations": {},
         "action_items": [{"id": "task1"}],
         "frame_vision_receipts": [{"id": "frame_vision_receipts-1"}],
         "conversation_keyframe_jobs": [{"id": "conversation_keyframe_jobs-1"}],
         "task_data": {
-            **{name: [{"id": f"{name}-1"}] for name in data_export.TASK_EXPORT_COLLECTIONS},
-            **{name: [{"id": f"{name}-1"}] for name in data_export.MEMORY_SWEEP_EXPORT_COLLECTIONS},
-            **{
-                export_name: [{"id": f"{parent}-{child}-1", "parent_id": f"{parent}-1"}]
-                for export_name, parent, child in data_export.TASK_NESTED_EXPORT_COLLECTIONS
-            },
+            key: (
+                [{"id": f"{path.replace('/', '-')}-1", "parent_id": f"{path.split('/')[0]}-1"}]
+                if "/" in path
+                else [{"id": f"{path}-1"}]
+            )
+            for key, path in registry.section("task_data").items()
         },
+        "other_data": {
+            **{key: [{"id": f"{path}-1"}] for key, path in registry.section("other_data").items()},
+            "transcript_corrections": [],  # its id names no exported conversation
+            "memory_graph_assertions": [],  # names no exported memory
+            "dream_vocabulary": [{"id": "dream_vocabulary-1", "source": []}],
+        },
+        "nested_records": [],
+        "export_manifest": {"about": registry.ABOUT, "left_out": {}, "undeclared": []},
         "chat_messages": [{"id": "msg1", "created_at": "2026-01-02T03:04:05+00:00"}],
     }
     memory_service.iter_portability_export_memories.assert_called_once_with("uid1", include_archive=True)
-    data_export.get_standalone_action_items.assert_called_once_with("uid1", limit=1000, offset=0)
-    data_export.conversations_db.iter_all_conversations.assert_called_once_with("uid1", include_discarded=True)
+    data_export.iter_all_action_items.assert_called_once_with("uid1")
+    data_export.conversations_db.iter_all_conversations.assert_called_once_with(
+        "uid1", include_discarded=True, include_recordings=True, on_read=ANY
+    )
     data_export.chat_db.iter_all_messages.assert_called_once_with("uid1")
 
 
@@ -100,18 +121,18 @@ def test_iter_user_data_export_includes_all_jit_history_collections(monkeypatch)
         MagicMock(return_value=MagicMock(iter_portability_export_memories=MagicMock(return_value=iter([])))),
     )
     monkeypatch.setattr(data_export, "get_people", MagicMock(return_value=[]))
-    monkeypatch.setattr(data_export, "get_standalone_action_items", MagicMock(return_value=[]))
+    monkeypatch.setattr(data_export, "iter_all_action_items", MagicMock(return_value=[]))
     monkeypatch.setattr(data_export.conversations_db, "iter_all_conversations", MagicMock(return_value=iter([])))
     monkeypatch.setattr(data_export.chat_db, "iter_all_messages", MagicMock(return_value=iter([])))
     monkeypatch.setattr(
         data_export,
         "_iter_user_subcollection",
-        lambda _uid, name: iter([{"id": f"{name}-1"}]) if name in data_export.JIT_EXPORT_COLLECTIONS else iter([]),
+        lambda _uid, name: iter([{"id": f"{name}-1"}]) if name in registry.section("jit_data") else iter([]),
     )
 
     payload = json.loads("".join(data_export.iter_user_data_export("uid1")))
 
-    assert set(payload["jit_data"]) == set(data_export.JIT_EXPORT_COLLECTIONS)
+    assert set(payload["jit_data"]) == set(registry.section("jit_data"))
     assert payload["jit_data"]["jit_trigger_feedback"] == [{"id": "jit_trigger_feedback-1"}]
 
 
@@ -123,23 +144,24 @@ def test_iter_user_data_export_includes_review_and_correction_history(monkeypatc
         MagicMock(return_value=MagicMock(iter_portability_export_memories=MagicMock(return_value=iter([])))),
     )
     monkeypatch.setattr(data_export, "get_people", MagicMock(return_value=[]))
-    monkeypatch.setattr(data_export, "get_standalone_action_items", MagicMock(return_value=[]))
+    monkeypatch.setattr(data_export, "iter_all_action_items", MagicMock(return_value=[]))
     monkeypatch.setattr(data_export.conversations_db, "iter_all_conversations", MagicMock(return_value=iter([])))
     monkeypatch.setattr(data_export.chat_db, "iter_all_messages", MagicMock(return_value=iter([])))
     monkeypatch.setattr(
         data_export,
         "_iter_user_subcollection",
         lambda _uid, name: (
-            iter([{"id": f"{name}-1", "candidate": {"content": "portable"}}])
-            if name in data_export.MEMORY_REVIEW_EXPORT_COLLECTIONS
+            iter([{"id": f"{name}-1", "status": "expired", "candidate": {"content": "portable"}}])
+            if name in registry.section("memory_review_data")
             else iter([])
         ),
     )
 
     payload = json.loads("".join(data_export.iter_user_data_export("uid1")))
 
-    assert set(payload["memory_review_data"]) == set(data_export.MEMORY_REVIEW_EXPORT_COLLECTIONS)
+    assert set(payload["memory_review_data"]) == set(registry.section("memory_review_data"))
     assert payload["memory_review_data"]["memory_review_queue"][0]["candidate"]["content"] == "portable"
+    assert payload["memory_review_data"]["memory_review_queue"][0]["status"] == "expired"
 
 
 def test_iter_user_data_export_includes_retained_ledger_history(monkeypatch):
@@ -150,20 +172,20 @@ def test_iter_user_data_export_includes_retained_ledger_history(monkeypatch):
         MagicMock(return_value=MagicMock(iter_portability_export_memories=MagicMock(return_value=iter([])))),
     )
     monkeypatch.setattr(data_export, "get_people", MagicMock(return_value=[]))
-    monkeypatch.setattr(data_export, "get_standalone_action_items", MagicMock(return_value=[]))
+    monkeypatch.setattr(data_export, "iter_all_action_items", MagicMock(return_value=[]))
     monkeypatch.setattr(data_export.conversations_db, "iter_all_conversations", MagicMock(return_value=iter([])))
     monkeypatch.setattr(data_export.chat_db, "iter_all_messages", MagicMock(return_value=iter([])))
     monkeypatch.setattr(
         data_export,
         "_iter_user_subcollection",
         lambda _uid, name: (
-            iter([{"id": f"{name}-1"}]) if name in data_export.MEMORY_LEDGER_EXPORT_COLLECTIONS else iter([])
+            iter([{"id": f"{name}-1"}]) if name in registry.section("memory_ledger_data") else iter([])
         ),
     )
 
     payload = json.loads("".join(data_export.iter_user_data_export("uid1")))
 
-    assert set(payload["memory_ledger_data"]) == set(data_export.MEMORY_LEDGER_EXPORT_COLLECTIONS)
+    assert set(payload["memory_ledger_data"]) == set(registry.section("memory_ledger_data"))
     assert payload["memory_ledger_data"]["memory_commits"] == [{"id": "memory_commits-1"}]
 
 
@@ -175,7 +197,7 @@ def test_iter_user_data_export_uses_empty_profile_object(monkeypatch):
         MagicMock(return_value=MagicMock(iter_portability_export_memories=MagicMock(return_value=iter([])))),
     )
     monkeypatch.setattr(data_export, "get_people", MagicMock(return_value=[]))
-    monkeypatch.setattr(data_export, "get_standalone_action_items", MagicMock(return_value=[]))
+    monkeypatch.setattr(data_export, "iter_all_action_items", MagicMock(return_value=[]))
     monkeypatch.setattr(data_export, "_iter_user_subcollection", MagicMock(return_value=iter([])))
     monkeypatch.setattr(
         data_export.conversations_db,
@@ -197,7 +219,7 @@ def test_iter_user_data_export_includes_frame_metadata_and_photo_bytes(monkeypat
         MagicMock(return_value=MagicMock(iter_export_memories=MagicMock(return_value=iter([])))),
     )
     monkeypatch.setattr(data_export, "get_people", MagicMock(return_value=[]))
-    monkeypatch.setattr(data_export, "get_standalone_action_items", MagicMock(return_value=[]))
+    monkeypatch.setattr(data_export, "iter_all_action_items", MagicMock(return_value=[]))
     monkeypatch.setattr(
         data_export,
         "_iter_user_subcollection",
@@ -350,7 +372,7 @@ def test_referenced_image_failure_is_raised_before_export_stream_is_returned(mon
         MagicMock(return_value=MagicMock(iter_portability_export_memories=MagicMock(return_value=iter([])))),
     )
     monkeypatch.setattr(data_export, "get_people", MagicMock(return_value=[]))
-    monkeypatch.setattr(data_export, "get_standalone_action_items", MagicMock(return_value=[]))
+    monkeypatch.setattr(data_export, "iter_all_action_items", MagicMock(return_value=[]))
     monkeypatch.setattr(data_export.conversations_db, "iter_all_conversations", MagicMock(return_value=iter([])))
     monkeypatch.setattr(data_export.chat_db, "iter_all_messages", MagicMock(return_value=iter([])))
     monkeypatch.setattr(
@@ -381,7 +403,7 @@ def test_retained_frame_without_storage_reference_fails_before_stream(monkeypatc
         MagicMock(return_value=MagicMock(iter_portability_export_memories=MagicMock(return_value=iter([])))),
     )
     monkeypatch.setattr(data_export, "get_people", MagicMock(return_value=[]))
-    monkeypatch.setattr(data_export, "get_standalone_action_items", MagicMock(return_value=[]))
+    monkeypatch.setattr(data_export, "iter_all_action_items", MagicMock(return_value=[]))
     monkeypatch.setattr(data_export.conversations_db, "iter_all_conversations", MagicMock(return_value=iter([])))
     monkeypatch.setattr(data_export.chat_db, "iter_all_messages", MagicMock(return_value=iter([])))
     monkeypatch.setattr(
@@ -406,7 +428,7 @@ def test_terminal_frame_with_converged_cleanup_exports_metadata_despite_audit_st
         MagicMock(return_value=MagicMock(iter_portability_export_memories=MagicMock(return_value=iter([])))),
     )
     monkeypatch.setattr(data_export, "get_people", MagicMock(return_value=[]))
-    monkeypatch.setattr(data_export, "get_standalone_action_items", MagicMock(return_value=[]))
+    monkeypatch.setattr(data_export, "iter_all_action_items", MagicMock(return_value=[]))
     monkeypatch.setattr(data_export.conversations_db, "iter_all_conversations", MagicMock(return_value=iter([])))
     monkeypatch.setattr(data_export.chat_db, "iter_all_messages", MagicMock(return_value=iter([])))
     monkeypatch.setattr(
@@ -449,7 +471,7 @@ def test_iter_user_data_export_includes_legacy_photo_subcollection_without_marke
         MagicMock(return_value=MagicMock(iter_export_memories=MagicMock(return_value=iter([])))),
     )
     monkeypatch.setattr(data_export, "get_people", MagicMock(return_value=[]))
-    monkeypatch.setattr(data_export, "get_standalone_action_items", MagicMock(return_value=[]))
+    monkeypatch.setattr(data_export, "iter_all_action_items", MagicMock(return_value=[]))
     monkeypatch.setattr(
         data_export.conversations_db,
         "iter_all_conversations",
@@ -479,7 +501,7 @@ def test_iter_user_data_export_preflights_heavy_reads_before_streaming(monkeypat
         MagicMock(return_value=MagicMock(iter_portability_export_memories=MagicMock(return_value=iter([])))),
     )
     monkeypatch.setattr(data_export, "get_people", MagicMock(return_value=[]))
-    monkeypatch.setattr(data_export, "get_standalone_action_items", MagicMock(return_value=[]))
+    monkeypatch.setattr(data_export, "iter_all_action_items", MagicMock(return_value=[]))
     monkeypatch.setattr(
         data_export.conversations_db,
         "iter_all_conversations",
@@ -498,11 +520,102 @@ def test_json_default_raises_type_error_for_unsupported_types():
         data_export._json_default(set())
 
 
+@pytest.mark.parametrize("value", [b"\x00\x01\xff", bytearray(b"\x00\x01\xff"), memoryview(b"\x00\x01\xff")])
+def test_json_default_encodes_bytes_losslessly_with_marker(value):
+    encoded = data_export._json_default(value)
+
+    assert encoded == {"$bytes_base64": "AAH/"}
+    assert base64.b64decode(encoded["$bytes_base64"]) == b"\x00\x01\xff"
+
+
+def test_iter_user_data_export_completes_for_bytes_valued_conversation_field(monkeypatch):
+    """A legacy bytes-valued conversation field must not abort the export."""
+    raw_segments = b'[{"text": "legacy segments"}]'
+    monkeypatch.setattr(data_export, "get_user_profile", MagicMock(return_value={}))
+    monkeypatch.setattr(
+        data_export,
+        "MemoryService",
+        MagicMock(return_value=MagicMock(iter_portability_export_memories=MagicMock(return_value=iter([])))),
+    )
+    monkeypatch.setattr(data_export, "get_people", MagicMock(return_value=[]))
+    monkeypatch.setattr(data_export, "iter_all_action_items", MagicMock(return_value=[]))
+    monkeypatch.setattr(
+        data_export.conversations_db,
+        "iter_all_conversations",
+        MagicMock(return_value=iter([{"id": "conv-bytes", "transcript_segments": raw_segments}, {"id": "conv-next"}])),
+    )
+    monkeypatch.setattr(data_export.chat_db, "iter_all_messages", MagicMock(return_value=iter([])))
+
+    payload = json.loads("".join(data_export.iter_user_data_export("uid1")))
+
+    first, second = payload["conversations"]
+    assert first["id"] == "conv-bytes"
+    marked = first["transcript_segments"]
+    assert isinstance(marked["$bytes_base64"], str)
+    assert base64.b64decode(marked["$bytes_base64"]) == raw_segments
+    assert second == {"id": "conv-next"}
+
+
+def test_iter_user_data_export_marks_unencodable_field_without_aborting_later_records(monkeypatch):
+    """One record with a structurally unencodable value must not fail the export."""
+    monkeypatch.setattr(data_export, "get_user_profile", MagicMock(return_value={}))
+    monkeypatch.setattr(
+        data_export,
+        "MemoryService",
+        MagicMock(return_value=MagicMock(iter_portability_export_memories=MagicMock(return_value=iter([])))),
+    )
+    monkeypatch.setattr(data_export, "get_people", MagicMock(return_value=[]))
+    monkeypatch.setattr(data_export, "iter_all_action_items", MagicMock(return_value=[]))
+    monkeypatch.setattr(
+        data_export.conversations_db,
+        "iter_all_conversations",
+        MagicMock(return_value=iter([{"id": "conv-opaque", "tags": {"alpha", "beta"}}, {"id": "conv-next"}])),
+    )
+    monkeypatch.setattr(data_export.chat_db, "iter_all_messages", MagicMock(return_value=iter([])))
+
+    payload = json.loads("".join(data_export.iter_user_data_export("uid1")))
+
+    first, second = payload["conversations"]
+    assert first["tags"] == {"$unserializable_type": "set"}
+    assert second == {"id": "conv-next"}
+
+
+@pytest.mark.parametrize("value", [float("nan"), float("inf"), float("-inf")])
+def test_dumps_aborts_instead_of_emitting_invalid_json_token(value):
+    with pytest.raises(data_export.PortabilityExportIncomplete, match="non-finite numeric value"):
+        data_export._dumps({"score": value})
+
+
+@pytest.mark.parametrize("value", [float("nan"), float("inf"), float("-inf")])
+def test_dump_aborts_instead_of_emitting_invalid_json_token(value):
+    with pytest.raises(data_export.PortabilityExportIncomplete, match="non-finite numeric value"):
+        data_export._dump({"score": value}, StringIO())
+
+
+def test_iter_user_data_export_aborts_before_streaming_on_non_finite_conversation_field(monkeypatch):
+    """A NaN/Infinity value anywhere in exported data must fail the export before
+    any bytes are returned, not silently produce a corrupt JSON download."""
+    monkeypatch.setattr(data_export, "get_user_profile", MagicMock(return_value={}))
+    monkeypatch.setattr(
+        data_export,
+        "MemoryService",
+        MagicMock(return_value=MagicMock(iter_portability_export_memories=MagicMock(return_value=iter([])))),
+    )
+    monkeypatch.setattr(
+        data_export.conversations_db,
+        "iter_all_conversations",
+        MagicMock(return_value=iter([{"id": "conv1", "score": float("nan")}])),
+    )
+
+    with pytest.raises(data_export.PortabilityExportIncomplete, match="non-finite numeric value"):
+        data_export.iter_user_data_export("uid1")
+
+
 def test_iter_user_data_export_does_not_call_list_export(monkeypatch):
     """Large-account export must use the portability stream, not list materialization."""
     monkeypatch.setattr(data_export, "get_user_profile", MagicMock(return_value={}))
     monkeypatch.setattr(data_export, "get_people", MagicMock(return_value=[]))
-    monkeypatch.setattr(data_export, "get_standalone_action_items", MagicMock(return_value=[]))
+    monkeypatch.setattr(data_export, "iter_all_action_items", MagicMock(return_value=[]))
     monkeypatch.setattr(
         data_export.conversations_db,
         "iter_all_conversations",
@@ -540,7 +653,7 @@ def test_nested_task_export_carries_owning_parent_id(monkeypatch):
     users_collection.document.return_value = user_document
     mock_db = MagicMock()
     mock_db.collection.return_value = users_collection
-    monkeypatch.setattr(data_export.database_client, 'db', mock_db)
+    monkeypatch.setattr(data_export.database_client, 'get_firestore_client', lambda: mock_db)
 
     records = list(_REAL_ITER_USER_NESTED_SUBCOLLECTION('uid1', 'workstreams', 'events'))
 
@@ -559,7 +672,7 @@ def test_iter_user_data_export_skips_none_conversations_and_formats_arrays(monke
         MagicMock(return_value=MagicMock(iter_portability_export_memories=MagicMock(return_value=iter([])))),
     )
     monkeypatch.setattr(data_export, "get_people", MagicMock(return_value=[]))
-    monkeypatch.setattr(data_export, "get_standalone_action_items", MagicMock(return_value=[]))
+    monkeypatch.setattr(data_export, "iter_all_action_items", MagicMock(return_value=[]))
     monkeypatch.setattr(
         data_export.conversations_db,
         "iter_all_conversations",
@@ -581,7 +694,7 @@ def test_iter_user_data_export_skips_none_conversations_and_formats_arrays(monke
 def test_iter_user_data_export_does_not_emit_partial_memories_on_iteration_failure(monkeypatch):
     monkeypatch.setattr(data_export, "get_user_profile", MagicMock(return_value={}))
     monkeypatch.setattr(data_export, "get_people", MagicMock(return_value=[]))
-    monkeypatch.setattr(data_export, "get_standalone_action_items", MagicMock(return_value=[]))
+    monkeypatch.setattr(data_export, "iter_all_action_items", MagicMock(return_value=[]))
     monkeypatch.setattr(
         data_export.conversations_db,
         "iter_all_conversations",
@@ -605,7 +718,7 @@ def test_iter_user_data_export_does_not_emit_partial_memories_on_iteration_failu
 
 
 def test_iter_user_data_export_closes_completed_memory_spool(monkeypatch):
-    spool = StringIO("[]")
+    spool = StringIO("")
     monkeypatch.setattr(data_export, "_spool_export_memories_json", MagicMock(return_value=spool))
     monkeypatch.setattr(
         data_export,
@@ -619,9 +732,21 @@ def test_iter_user_data_export_closes_completed_memory_spool(monkeypatch):
     assert "".join(stream) == "export-body"
 
 
-def test_memory_spool_is_streamed_in_bounded_chunks(monkeypatch):
-    large_content = "x" * (140 * 1024)
-    memory = MagicMock(model_dump=MagicMock(return_value={"id": "large", "content": large_content}))
+def test_memory_spool_holds_one_memory_per_line(monkeypatch):
+    rows = [{"id": "lines", "content": "first\nsecond\u2028third"}, {"id": "large", "content": "x" * (140 * 1024)}]
+    memories = [MagicMock(model_dump=MagicMock(return_value=row)) for row in rows]
+    monkeypatch.setattr(
+        data_export,
+        "MemoryService",
+        MagicMock(return_value=MagicMock(iter_portability_export_memories=MagicMock(return_value=iter(memories)))),
+    )
+
+    with data_export._spool_export_memories_json("uid1") as spool:
+        assert [json.loads(line) for line in spool] == rows
+
+
+def test_memory_spool_encodes_bytes_from_python_values(monkeypatch):
+    memory = MagicMock(model_dump=MagicMock(return_value={"id": "mem-bytes", "arguments": {"raw": b"\xff"}}))
     monkeypatch.setattr(
         data_export,
         "MemoryService",
@@ -630,20 +755,26 @@ def test_memory_spool_is_streamed_in_bounded_chunks(monkeypatch):
 
     spool = data_export._spool_export_memories_json("uid1")
     try:
-        chunks = []
-        while chunk := spool.read(64 * 1024):
-            chunks.append(chunk)
+        payload = json.loads(spool.read())
     finally:
         spool.close()
 
-    assert len(chunks) >= 3
-    assert max(map(len, chunks)) <= 64 * 1024
-    assert json.loads("".join(chunks)) == [{"id": "large", "content": large_content}]
+    memory.model_dump.assert_called_once_with(mode="python")
+    assert payload == {"id": "mem-bytes", "arguments": {"raw": {"$bytes_base64": "/w=="}}}
 
 
 def test_frame_export_pulls_incrementally_instead_of_materializing_collection(monkeypatch):
     monkeypatch.setattr(data_export, "get_user_profile", MagicMock(return_value={}))
+    monkeypatch.setattr(data_export, "get_people", MagicMock(return_value=[]))
+    monkeypatch.setattr(data_export, "iter_all_action_items", MagicMock(return_value=iter([])))
+    monkeypatch.setattr(
+        data_export,
+        "MemoryService",
+        MagicMock(return_value=MagicMock(iter_portability_export_memories=MagicMock(return_value=iter([])))),
+    )
     monkeypatch.setattr(data_export.conversations_db, "iter_all_conversations", MagicMock(return_value=iter([])))
+    monkeypatch.setattr(data_export.conversations_db, "iter_all_conversation_photos", MagicMock(return_value=iter([])))
+    monkeypatch.setattr(data_export.chat_db, "iter_all_messages", MagicMock(return_value=iter([])))
     pulled = 0
 
     def rows(_uid, name):
@@ -660,7 +791,7 @@ def test_frame_export_pulls_incrementally_instead_of_materializing_collection(mo
         return generate()
 
     monkeypatch.setattr(data_export, "_iter_user_subcollection", rows)
-    stream = data_export._iter_user_data_export_from_spool("uid1", StringIO("[]"))
+    stream = data_export._iter_user_data_export_from_spool("uid1", StringIO(""))
 
     for chunk in stream:
         if '"frame_requests"' in chunk:
@@ -674,7 +805,7 @@ def test_frame_export_pulls_incrementally_instead_of_materializing_collection(mo
 def test_conversation_photo_manifest_spills_to_disk_instead_of_accumulating(monkeypatch):
     monkeypatch.setattr(data_export, "get_user_profile", MagicMock(return_value={}))
     monkeypatch.setattr(data_export, "get_people", MagicMock(return_value=[]))
-    monkeypatch.setattr(data_export, "get_standalone_action_items", MagicMock(return_value=[]))
+    monkeypatch.setattr(data_export, "iter_all_action_items", MagicMock(return_value=[]))
     monkeypatch.setattr(
         data_export.conversations_db, "iter_all_conversations", MagicMock(return_value=iter([{"id": "conv-1"}]))
     )
@@ -705,7 +836,7 @@ def test_conversation_photo_manifest_spills_to_disk_instead_of_accumulating(monk
 
     monkeypatch.setattr(data_export.tempfile, "SpooledTemporaryFile", tiny_spool)
 
-    payload = json.loads("".join(data_export._iter_user_data_export_from_spool("uid1", StringIO("[]"))))
+    payload = json.loads("".join(data_export._iter_user_data_export_from_spool("uid1", StringIO(""))))
 
     assert (
         payload["conversation_photo_manifest"][0]["bytes_base64"]
@@ -726,14 +857,11 @@ def test_iter_user_data_export_paginates_complete_collections(monkeypatch):
     monkeypatch.setattr(data_export.chat_db, "iter_all_messages", MagicMock(return_value=iter([])))
 
     exported_memories = [MagicMock(model_dump=MagicMock(return_value={"id": f"mem-{i}"})) for i in range(1001)]
-    action_item_pages = [
-        [{"id": f"task-{i}"} for i in range(1000)],
-        [{"id": "task-1000"}],
-    ]
+    exported_action_items = [{"id": f"task-{i}"} for i in range(1001)]
     memory_service = MagicMock(iter_portability_export_memories=MagicMock(return_value=iter(exported_memories)))
-    get_action_items = MagicMock(side_effect=action_item_pages)
+    iter_all_action_items = MagicMock(return_value=iter(exported_action_items))
     monkeypatch.setattr(data_export, "MemoryService", MagicMock(return_value=memory_service))
-    monkeypatch.setattr(data_export, "get_standalone_action_items", get_action_items)
+    monkeypatch.setattr(data_export, "iter_all_action_items", iter_all_action_items)
 
     payload = json.loads("".join(data_export.iter_user_data_export("uid1")))
 
@@ -742,10 +870,7 @@ def test_iter_user_data_export_paginates_complete_collections(monkeypatch):
     assert len(payload["action_items"]) == 1001
     assert payload["action_items"][-1] == {"id": "task-1000"}
     memory_service.iter_portability_export_memories.assert_called_once_with("uid1", include_archive=True)
-    assert get_action_items.call_args_list == [
-        call("uid1", limit=1000, offset=0),
-        call("uid1", limit=1000, offset=1000),
-    ]
+    iter_all_action_items.assert_called_once_with("uid1")
 
 
 def test_legacy_conversation_photo_without_any_bytes_reference_exports_metadata():

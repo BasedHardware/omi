@@ -62,21 +62,24 @@ echo ""
 echo "Running e2e tests..."
 echo "================================"
 
-# The suite exercises normal universal memory CRUD. Production manifests keep
-# MEMORY_MODE=off until the operator completes the rollout proof, while this
-# hermetic harness must explicitly opt into the enabled mode. Preserve an
-# explicit `E2E_MEMORY_MODE=off` override so incident-fence tests can still run
-# with intake paused
-# without inheriting a production-oriented shell environment accidentally.
-export MEMORY_MODE="${E2E_MEMORY_MODE:-read}"
+# The suite exercises normal universal memory CRUD. The product intake fence
+# fails closed when unset, so this hermetic harness explicitly enables it.
+# E2E_MEMORY_ENABLED=off still exercises incident-fence behavior without
+# inheriting a production-oriented shell environment accidentally.
+export MEMORY_ENABLED="${E2E_MEMORY_ENABLED:-on}"
 
 if [ "$#" -eq 0 ]; then
     set -- -v --tb=short
 fi
 
 # WebSocket/provider-seam regressions should fail instead of hanging forever.
-# Override with E2E_PYTEST_TIMEOUT=300s when deliberately debugging a slow run.
-PYTEST_TIMEOUT="${E2E_PYTEST_TIMEOUT:-120s}"
+# This budget covers the whole pytest process: interpreter start + backend
+# import during collection, the test session, pytest's exit path, and C-level
+# interpreter teardown. It must also outlast the worst case where a regression
+# drops relay frames for all 19 listen-to-pusher parametrizations, each waiting
+# its 10s WIRE_WAIT_TIMEOUT_SECONDS deadline before pytest reports the failure
+# summary instead of being SIGTERMed.
+PYTEST_TIMEOUT="${E2E_PYTEST_TIMEOUT:-300s}"
 TIMEOUT_BIN=""
 if command -v timeout >/dev/null 2>&1; then
     TIMEOUT_BIN="$(command -v timeout)"

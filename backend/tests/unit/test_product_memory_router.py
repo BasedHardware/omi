@@ -2,6 +2,7 @@ import os
 import sys
 import types
 from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 os.environ.setdefault(
@@ -103,6 +104,9 @@ class _Snapshot:
 
 
 class _CollectionRef:
+    def document(self, key):
+        return _DocumentRef(self._db_client, f'{self.path}/{key}')
+
     def __init__(self, db_client, path):
         self._db_client = db_client
         self.path = path
@@ -117,6 +121,9 @@ class _CollectionRef:
 
 
 class _FirestoreFake:
+    def get_all(self, refs, **kwargs):
+        return [SimpleNamespace(id=ref.path.rsplit('/', 1)[-1], exists=ref.path in self.docs) for ref in refs]
+
     def __init__(self, docs=None):
         self.docs = docs or {}
         self.collection_paths = []
@@ -132,6 +139,9 @@ class _FirestoreFake:
 
 
 class _DocumentRef:
+    def collection(self, name):
+        return _CollectionRef(self._db_client, f'{self.path}/{name}')
+
     def __init__(self, db_client, path):
         self._db_client = db_client
         self.path = path
@@ -236,9 +246,24 @@ def test_main_registers_neutral_product_memory_router():
     main_py = os.path.join(os.path.dirname(__file__), "..", "..", "main.py")
     with open(main_py, encoding="utf-8") as handle:
         contents = handle.read()
+    role_map_py = os.path.join(os.path.dirname(__file__), "..", "..", "app_roles.py")
+    with open(role_map_py, encoding="utf-8") as handle:
+        role_map = handle.read()
 
-    assert "memory_product" in contents
-    assert "app.include_router(memory_product.router)" in contents
+    # main.py mounts through the B8 role map: the router must be a ROUTER_MOUNTS row (AST, not an
+    # import: importing app_roles loads every router, too slow for a fast unit test).
+    import ast
+
+    mounted = {
+        node.args[0].id
+        for node in ast.walk(ast.parse(role_map))
+        if isinstance(node, ast.Call)
+        and getattr(node.func, "id", None) == "Mount"
+        and node.args
+        and isinstance(node.args[0], ast.Name)
+    }
+    assert "memory_product" in mounted
+    assert "mount_routers(app" in contents
     legacy_router_import = "v" + "17_memory_product"
     assert legacy_router_import not in contents
 
@@ -284,7 +309,7 @@ def test_product_search_endpoint_keeps_expired_unadjudicated_short_term_and_excl
     response = memory_product.search_product_memory(query='coffee', limit=25, offset=0, uid='u1')
 
     assert db_client.document_paths == [_global_read_gate_path(), 'users/u1/memory_control/state']
-    assert db_client.collection_paths == ['users/u1/memory_items']
+    assert db_client.collection_paths == ['users/u1/memory_items', 'users', 'users']
     assert [item['memory_id'] for item in response['items']] == [
         'fresh-short-term',
         'long-term',
@@ -570,7 +595,7 @@ def test_archive_search_endpoint_requires_explicit_intent_and_server_capability_
     response = memory_product.search_archive_memory(query='coffee', limit=25, offset=0, include_archive=True, uid='u1')
 
     assert db_client.document_paths == [_global_read_gate_path(), 'users/u1/memory_control/state']
-    assert db_client.collection_paths == ['users/u1/memory_items']
+    assert db_client.collection_paths == ['users/u1/memory_items', 'users', 'users']
     assert [item['memory_id'] for item in response['items']] == ['archive']
     assert response['policy']['consumer'] == 'omi_chat'
     assert response['policy']['archive_capability'] is True

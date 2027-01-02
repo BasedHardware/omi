@@ -22,6 +22,8 @@ extension SettingsContentView {
     VStack(spacing: OmiSpacing.xxl) {
       advancedCategoryHeader(title: "AI Setup", icon: "cpu")
       aiSetupSubsection
+      advancedCategoryHeader(title: "Connect an Agent", icon: "point.3.connected.trianglepath.dotted")
+      connectAgentSubsection
       // HIDDEN DELIBERATELY (Nik, 2026-08-25): the Task/Insight/Memory Assistant panes are
       // intentionally not rendered. This is product direction, not dead code — do NOT re-wire
       // them the way 73c7f85fbc ("give the three proactive assistants a pane you can reach")
@@ -52,7 +54,7 @@ extension SettingsContentView {
             advancedCategoryHeader(title: "Beta Diagnostics", icon: "waveform.path.ecg")
             betaDiagnosticsSubsection
           }
-          advancedCategoryHeader(title: "Developer API Keys", icon: "key")
+          advancedCategoryHeader(title: "Model Provider Keys", icon: "key")
           developerKeysSubsection
 
           if devModeEnabled {
@@ -237,28 +239,9 @@ extension SettingsContentView {
             }
           }
 
-          if chatBridgeMode == "claudeCode" && chatProvider?.isClaudeConnected == true {
+          if chatBridgeMode == "claudeCode" {
             GlassSeparator()
-
-            HStack {
-              Image(systemName: "checkmark.circle.fill")
-                .foregroundColor(Ink.listeningGreen)
-                .scaledFont(size: OmiType.caption)
-              Text("Connected to Claude")
-                .scaledFont(size: OmiType.caption)
-                .foregroundColor(Ink.secondary)
-
-              Spacer()
-
-              Button("Disconnect") {
-                Task {
-                  await chatProvider?.disconnectClaude()
-                }
-              }
-              .buttonStyle(.plain)
-              .scaledFont(size: OmiType.caption, weight: .medium)
-              .foregroundColor(Ink.errorRed)
-            }
+            claudeConnectionRow
           }
         }
       }
@@ -276,7 +259,7 @@ extension SettingsContentView {
 
             Spacer()
 
-            Button("Browse...") {
+            Button("Browse…") {
               let panel = NSOpenPanel()
               panel.canChooseFiles = false
               panel.canChooseDirectories = true
@@ -286,9 +269,8 @@ extension SettingsContentView {
                 aiChatWorkingDirectory = url.path
                 chatProvider?.aiChatWorkingDirectory = url.path
                 Task { await chatProvider?.discoverClaudeConfig() }
-                if chatProvider?.workingDirectory == nil {
-                  chatProvider?.workingDirectory = url.path
-                }
+                // Unconditional, as in the AI Chat pane: a second choice must replace the first.
+                chatProvider?.workingDirectory = url.path
               }
             }
             .buttonStyle(OmiButtonStyle(.primary, size: .compact))
@@ -395,13 +377,13 @@ extension SettingsContentView {
                   UserDefaults.standard.set("", forKey: "playwrightExtensionToken")
                 }) {
                   HStack(spacing: OmiSpacing.xxs) {
-                    Image(systemName: "xmark")
+                    Image(systemName: "arrow.counterclockwise")
                       .scaledFont(size: OmiType.caption)
                     Text("Reset")
                       .scaledFont(size: OmiType.caption)
                   }
                 }
-                .buttonStyle(OmiButtonStyle(.primary, size: .compact))
+                .buttonStyle(OmiButtonStyle(.secondary, size: .compact))
               }
             }
           }
@@ -433,6 +415,69 @@ extension SettingsContentView {
           Text("Let the AI modify the app's source code, rebuild it, and add custom features.")
             .scaledFont(size: OmiType.caption)
             .foregroundColor(Ink.secondary)
+        }
+      }
+
+      settingsCard(settingId: "aichat.meetingbriefs") {
+        VStack(alignment: .leading, spacing: OmiSpacing.md) {
+          HStack(spacing: OmiSpacing.md) {
+            Image(systemName: "calendar.badge.clock")
+              .scaledFont(size: OmiType.subheading)
+              .foregroundColor(Ink.secondary)
+
+            Text("Meeting Briefs")
+              .scaledFont(size: OmiType.subheading, weight: .semibold)
+              .foregroundColor(Ink.primary)
+
+            Spacer()
+
+            Toggle(
+              "",
+              isOn: Binding(
+                get: { meetingMemoryBriefsEnabled },
+                set: { enabled in
+                  meetingBriefAccessRequestGeneration += 1
+                  let generation = meetingBriefAccessRequestGeneration
+                  if !enabled {
+                    meetingMemoryBriefsEnabled = false
+                    meetingBriefCalendarAccessUnavailable = false
+                    return
+                  }
+                  Task {
+                    let allowed = await SystemCalendarMeetingContextService.shared.requestBriefAccess()
+                    guard generation == meetingBriefAccessRequestGeneration else { return }
+                    if allowed {
+                      meetingMemoryBriefsEnabled = true
+                      meetingBriefCalendarAccessUnavailable = false
+                    } else {
+                      meetingBriefCalendarAccessUnavailable = true
+                      OmiToastCenter.shared.notice(
+                        "Allow Calendar access in macOS System Settings to see meeting briefs.",
+                        systemImage: "calendar.badge.exclamationmark")
+                    }
+                  }
+                }
+              )
+            )
+            .toggleStyle(OmiToggleStyle())
+            .labelsHidden()
+            .accessibilityLabel("Meeting Briefs")
+          }
+
+          Text(
+            "Quiet, source-linked context up to two hours before a matching meeting. Uses this Mac's calendar; nothing is posted to Chat or sent automatically."
+          )
+          .scaledFont(size: OmiType.caption)
+          .foregroundColor(Ink.secondary)
+
+          if meetingBriefCalendarAccessUnavailable {
+            Text(
+              "Calendar access is off. Open System Settings → Privacy & Security → Calendars, allow this app, then turn Meeting Briefs on again."
+            )
+            .scaledFont(size: OmiType.caption)
+            .foregroundColor(Ink.secondary)
+            .accessibilityIdentifier("meeting-brief-calendar-access-help")
+          }
         }
       }
     }
@@ -470,6 +515,14 @@ extension SettingsContentView {
 
       if showProfileAndStats {
         aiUserProfileSubsection
+          .shellConfirmation(
+            isPresented: $isConfirmingAIProfileDelete,
+            title: "Delete AI User Profile?",
+            message: "Omi forgets this profile. A new one is generated automatically, or with Generate Now.",
+            confirmTitle: "Delete"
+          ) {
+            deleteCurrentAIProfile()
+          }
         statsSubsection
       }
     }
@@ -506,6 +559,13 @@ extension SettingsContentView {
 
           GlassSeparator()
 
+          if let aiProfileError {
+            Text(aiProfileError)
+              .scaledFont(size: OmiType.caption)
+              .foregroundColor(Ink.errorRed)
+              .accessibilityIdentifier("advanced-aiuserprofile-error")
+          }
+
           if let text = aiProfileText {
             if isEditingAIProfile {
               TextEditor(text: $aiProfileEditText)
@@ -517,25 +577,12 @@ extension SettingsContentView {
               HStack {
                 Button("Cancel") {
                   isEditingAIProfile = false
+                  aiProfileError = nil
                 }
                 .buttonStyle(OmiButtonStyle(.primary, size: .compact))
 
                 Button("Save") {
-                  if let id = aiProfileId {
-                    Task {
-                      let success = await AIUserProfileService.shared.updateProfileText(
-                        id: id, newText: aiProfileEditText
-                      )
-                      if success {
-                        aiProfileText = aiProfileEditText
-                        isEditingAIProfile = false
-                      }
-                      // A rejected save used to close the editor anyway, which
-                      // threw the edit away and looked exactly like a save that
-                      // worked. Leave the editor open with the text intact so
-                      // the edit survives and can be retried.
-                    }
-                  }
+                  saveAIProfileEdit()
                 }
                 .buttonStyle(OmiButtonStyle(.primary, size: .compact))
 
@@ -567,30 +614,19 @@ extension SettingsContentView {
                     .foregroundColor(Ink.secondary)
                 }
 
-                Button(action: {
+                OmiIconButton("pencil", help: "Edit Profile", size: .compact) {
                   aiProfileEditText = text
                   isEditingAIProfile = true
-                }) {
-                  Image(systemName: "pencil")
-                    .scaledFont(size: OmiType.caption)
                 }
-                .buttonStyle(.borderless)
-                .help("Edit profile")
 
-                Button(action: {
-                  deleteCurrentAIProfile()
-                }) {
-                  Image(systemName: "trash")
-                    .scaledFont(size: OmiType.caption)
-                    .foregroundColor(Ink.errorRed)
+                OmiIconButton("trash", help: "Delete Profile…", size: .compact, isDestructive: true) {
+                  isConfirmingAIProfileDelete = true
                 }
-                .buttonStyle(.borderless)
-                .help("Delete this profile")
               }
             }
           } else if !isGeneratingAIProfile {
             Text(
-              "Your AI user profile will be generated automatically on next launch, or click \"Generate Now\" to create it now."
+              "Your AI user profile is generated automatically, or click \"Generate Now\" to create it now."
             )
             .scaledFont(size: OmiType.body)
             .foregroundColor(Ink.secondary)
@@ -599,7 +635,7 @@ extension SettingsContentView {
               Spacer()
               VStack(spacing: OmiSpacing.sm) {
                 ProgressView()
-                Text("Generating profile...")
+                Text("Generating profile…")
                   .scaledFont(size: OmiType.body)
                   .foregroundColor(Ink.secondary)
               }
@@ -611,22 +647,16 @@ extension SettingsContentView {
       }
     }
     .task {
-      // Try loading immediately (covers all restarts after first generation)
-      if let profile = await AIUserProfileService.shared.getLatestProfile() {
-        aiProfileId = profile.id
-        aiProfileText = profile.profileText
-        aiProfileGeneratedAt = profile.generatedAt
-        aiProfileDataSourcesUsed = profile.dataSourcesUsed
+      // Read the backend's current profile each time the card opens.
+      if let profile = await AIUserProfileService.shared.fetchProfile() {
+        showAIProfile(profile)
         return
       }
-      // No profile yet — first-ever generation may be in progress, poll briefly
+      // No profile yet. The read asks the backend to generate one, so poll briefly.
       for _ in 0..<6 {
         try? await Task.sleep(nanoseconds: 5_000_000_000)
-        if let profile = await AIUserProfileService.shared.getLatestProfile() {
-          aiProfileId = profile.id
-          aiProfileText = profile.profileText
-          aiProfileGeneratedAt = profile.generatedAt
-          aiProfileDataSourcesUsed = profile.dataSourcesUsed
+        if let profile = await AIUserProfileService.shared.fetchProfile() {
+          showAIProfile(profile)
           return
         }
       }

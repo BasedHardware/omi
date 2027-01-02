@@ -43,6 +43,12 @@ defaults:
   run:
     working-directory: sdks/python-cli
 
+env:
+  # Abort a git HTTP transfer that stays under 1 KB/s for 60 s, so actions/checkout
+  # retries instead of hanging 7-10 min until the TCP reset (#22890).
+  GIT_HTTP_LOW_SPEED_LIMIT: "1000"
+  GIT_HTTP_LOW_SPEED_TIME: "60"
+
 jobs:
   build:
     name: Build & verify
@@ -86,6 +92,9 @@ jobs:
       - name: Check distribution metadata
         run: python -m twine check dist/*
 
+      - name: Verify clean install of the built wheel
+        run: bash verify-clean-install.sh dist
+
       - name: Upload dist artifact
         uses: actions/upload-artifact@v7
         with:
@@ -106,13 +115,13 @@ jobs:
       id-token: write  # the ONLY elevated permission, scoped to this job
     steps:
       - name: Download dist artifact
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: omi-cli-dist
           path: dist/
 
       - name: Publish to PyPI
-        uses: pypa/gh-action-pypi-publish@release/v1
+        uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # release/v1
         with:
           packages-dir: dist/
           print-hash: true

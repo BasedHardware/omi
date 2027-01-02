@@ -86,11 +86,7 @@ struct ChatPrompts {
 
     -- Daily totals only (for counts/time breakdowns; use get_work_context for "what was I doing" — use -1 day for yesterday, -7 day for past week):
     -- Q1: App usage
-    SELECT appName, COUNT(*) as count, ROUND(COUNT(*) * 10.0 / 60, 1) as minutes,
-    MIN(timestamp) AS firstSeenAt, MAX(timestamp) AS lastSeenAt
-    FROM screenshots WHERE timestamp >= datetime('now', 'localtime', 'start of day', '-1 day', 'utc')
-    AND timestamp < datetime('now', 'localtime', 'start of day', 'utc')
-    AND appName IS NOT NULL AND appName != '' GROUP BY appName ORDER BY count DESC
+    \(DesktopChatTimestampFormat.appUsageSQL(from: "datetime('now', 'localtime', 'start of day', '-1 day', 'utc')", to: "datetime('now', 'localtime', 'start of day', 'utc')"))
     -- Q2: Conversations
     SELECT title, overview, emoji, startedAt, finishedAt,
     ROUND((julianday(finishedAt) - julianday(startedAt)) * 1440, 1) as duration_min
@@ -109,7 +105,7 @@ struct ChatPrompts {
     ORDER BY timestamp DESC LIMIT 20
 
     -- Active tasks:
-    SELECT id, description, priority, dueAt, createdAt FROM action_items
+    SELECT COALESCE(backendId, 'local_' || id) AS task_id, description, priority, dueAt, createdAt FROM action_items
     WHERE completed = 0 AND deleted = 0 ORDER BY createdAt DESC
 
     -- Create a task:
@@ -493,21 +489,17 @@ struct ChatPrompts {
     "action_items": "tasks (bidirectional sync with backend)",
     "transcription_sessions": "voice recordings / conversations",
     "transcription_segments": "transcript text with speaker/timing",
-    "proactive_extractions": "memories, advice, tasks extracted from screenshots",
+    "proactive_extractions": "memories and tasks extracted from screenshots",
     "focus_sessions": "focus tracking",
     "live_notes": "AI-generated notes during recording",
     "memories":
       "user facts, preferences, personal details (age, relationships, habits, interests) — PRIMARY source for personal questions",
-    "ai_user_profiles": "daily AI-generated user profile summaries",
     "indexed_files":
       "file metadata index from ~/Downloads, ~/Documents, ~/Desktop — path, filename, extension, fileType (document/code/image/video/audio/spreadsheet/presentation/archive/data/other), sizeBytes, folder, depth, timestamps",
     "goals": "user goals with progress tracking",
     "staged_tasks": "AI-extracted task candidates pending user review",
     "task_chat_messages": "Claude Code agent ↔ user chat history, one thread per task (action item)",
     "observations": "per-screenshot AI observations used to detect tasks and activities",
-    "context_visits":
-      "durable recent-work visits; handlesJson contains URL/file addresses and is the preferred SQL source for work aggregates",
-    "context_buckets": "durable document/page/file work destinations rolled up across visits",
     "local_kg_nodes":
       "knowledge graph nodes — entities (people, orgs, places, things, concepts) extracted from user files",
     "local_kg_edges": "knowledge graph edges — relationships between entities",
@@ -527,19 +519,6 @@ struct ChatPrompts {
         "Legacy flag for screenshots captured before battery mode switched to adaptive capture cadence",
       "deviceName": "Computer name that captured this screenshot (optional; absent when provenance is unknown)",
       "clientDeviceId": "Stable capture-device identifier used for canonical memory provenance",
-    ],
-    "context_visits": [
-      "handlesJson": "JSON array of durable URL/file handles for the visited work source",
-      "bucketID": "FK to context_buckets",
-      "startedAt": "When this work visit started",
-      "endedAt": "When this work visit ended",
-      "outcome": "active | completed | discarded",
-    ],
-    "context_buckets": [
-      "subjectKind": "Kind of durable work destination",
-      "subjectID": "Stable destination identity, commonly derived from a URL or file",
-      "lastVisitedAt": "Most recent completed visit",
-      "visitCount": "Number of visits rolled into this destination",
     ],
     "action_items": [
       "description": "The task text shown to the user",
@@ -614,6 +593,8 @@ struct ChatPrompts {
       "category": "AI-assigned topic category",
       "actionItemsJson": "JSON array of tasks extracted by backend",
       "eventsJson": "JSON array of calendar events detected",
+      "sectionsJson": "JSON array of headed summary sections with transcript evidence ids",
+      "captureGroupJson": "JSON event membership: other devices' recordings of this same conversation",
       "geolocationJson": "Location data if available",
       "photosJson": "Referenced photo metadata",
       "appsResultsJson": "App integrations results",
@@ -711,11 +692,6 @@ struct ChatPrompts {
       "relevanceScore": "AI relevance score 0–100",
       "scoredAt": "When relevanceScore was computed",
     ],
-    "ai_user_profiles": [
-      "profileText": "Full AI-generated profile summary text",
-      "dataSourcesUsed": "Bitmask of data sources used to generate the profile",
-      "generatedAt": "When this profile was generated",
-    ],
     "indexed_files": [
       "path": "File path relative to home directory",
       "filename": "File name with extension",
@@ -733,8 +709,11 @@ struct ChatPrompts {
   /// Tables to exclude from the schema prompt (internal/GRDB tables)
   static let excludedTablePrefixes = ["sqlite_", "grdb_"]
   /// Any table whose name contains "_fts" is an FTS virtual or internal table — exclude all.
-  /// Specific infra tables also excluded.
-  static let excludedTables: Set<String> = ["migration_status", "task_dedup_log"]
+  /// Specific infra tables also excluded, plus the retired local profile history, which stays on
+  /// disk only until its newest row is reconciled with the backend-owned profile.
+  static let excludedTables: Set<String> = [
+    "migration_status", "task_dedup_log", LocalProfileHistoryRetirement.table,
+  ]
 
   /// Infrastructure columns to strip from schema — file paths, binary blobs, sync state, internal flags.
   /// New migrations are still picked up automatically; only these specific names are hidden.

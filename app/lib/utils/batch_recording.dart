@@ -23,46 +23,6 @@ const String phoneBatchRecordingDevice = 'omibatchphone';
 /// suffix that flags it for silent auto-upload once connectivity returns.
 const String phoneBatchAutoRecordingDevice = 'omibatchphoneauto';
 
-/// True if [fileName] is an automatic offline-fallback phone-mic recording
-/// (as opposed to an explicit Transcribe Later one). Only these are eligible for
-/// silent auto-upload; every other recording stays manual.
-bool isAutoPhoneBatchRecording(String fileName) => fileName.startsWith('audio_${phoneBatchAutoRecordingDevice}_');
-
-/// Per-file auto-upload failure cap: after this many consecutive failures for a
-/// file we stop retrying it until the app relaunches (the count lives in memory).
-const int autoPhoneUploadMaxFailures = 3;
-
-/// Whether the silent auto-upload of offline-fallback recordings may run right
-/// now. Mirrors the gates in `SyncProvider._autoUploadPendingPhoneFiles`:
-/// custom-STT users sync manually (with confirmation), the auto-sync opt-out is
-/// respected, and a second upload never starts while one is already in flight.
-bool canAutoUploadPhoneRecordings({
-  required bool useCustomStt,
-  required bool autoSyncOfflineRecordings,
-  required bool isUploading,
-}) =>
-    !useCustomStt && autoSyncOfflineRecordings && !isUploading;
-
-/// The next offline-fallback recording to auto-upload from [fileNames], or null
-/// when none is eligible. Only auto-marker files qualify (explicit Transcribe
-/// Later recordings stay manual); [busyNames] (uploading or processing) are
-/// skipped, and a file at/over its [failureCounts] cap is skipped until the next
-/// app launch. Pure so the selection/backoff rules are unit testable without the
-/// provider's heavy singletons.
-String? selectNextAutoPhoneUpload(
-  List<String> fileNames, {
-  required Set<String> busyNames,
-  required Map<String, int> failureCounts,
-}) {
-  for (final name in fileNames) {
-    if (!isAutoPhoneBatchRecording(name)) continue;
-    if (busyNames.contains(name)) continue;
-    if ((failureCounts[name] ?? 0) >= autoPhoneUploadMaxFailures) continue;
-    return name;
-  }
-  return null;
-}
-
 /// Which capture mode a phone-mic session starts in. Fixed for the whole
 /// session at streamRecording(); there is no mid-session switching.
 enum PhoneMicSessionMode { live, batchExplicit, batchAuto }
@@ -85,20 +45,26 @@ PhoneMicSessionMode selectPhoneMicSessionMode({
 
 /// Metadata parsed from a batch recording filename written by the native layer:
 ///
-///   audio_{device}_{codec}_{sampleRate}_{channel}_fs{frameSize}_{timestamp}.bin
+///   audio_{device}_{codec}_{sampleRate}_{channel}_fs{frameSize}_[{timestamp}_{cutId}_]{timestamp}.bin
 ///
-/// Mirrors how the backend `/v2/sync-local-files` pipeline interprets the name:
+/// Mirrors how the backend `custody upload` pipeline interprets the name:
 /// codec is detected from the `_pcm16_`/`_pcm8_` markers (otherwise opus), the
 /// frame size from `_fs<n>`, and the timestamp from the trailing segment
 /// (milliseconds are normalized to seconds). Kept pure so it can be unit tested.
 class BatchRecordingInfo {
   /// Recording start time, unix seconds.
+  final String marker;
+  bool get isWatch => marker.startsWith("omibatchwatch");
+  bool get isOverflow => marker == "omibatchoverflow";
+  bool get holdForUser => marker == batchRecordingDevice || marker == phoneBatchRecordingDevice;
+
   final int timerStart;
   final BleAudioCodec codec;
   final int frameSize;
   final int sampleRate;
 
   const BatchRecordingInfo({
+    this.marker = batchRecordingDevice,
     required this.timerStart,
     required this.codec,
     required this.frameSize,
@@ -118,7 +84,7 @@ class BatchRecordingInfo {
     final fsMatch = RegExp(r'_fs(\d+)').firstMatch(name);
     final frameSize = fsMatch != null ? int.parse(fsMatch.group(1)!) : 160;
 
-    final srMatch = RegExp(r'_(\d+)_\d+_fs\d+_\d+\.bin$').firstMatch(name);
+    final srMatch = RegExp(r'_(\d+)_\d+_fs\d+_(?:\d+_[0-9a-fA-F]{32}_)?\d+\.bin$').firstMatch(name);
     final sampleRate = srMatch != null ? int.parse(srMatch.group(1)!) : 16000;
 
     final BleAudioCodec codec;
@@ -130,7 +96,8 @@ class BatchRecordingInfo {
       codec = frameSize == 320 ? BleAudioCodec.opusFS320 : BleAudioCodec.opus;
     }
 
-    return BatchRecordingInfo(timerStart: timerStart, codec: codec, frameSize: frameSize, sampleRate: sampleRate);
+    return BatchRecordingInfo(
+        marker: name.split('_')[1], timerStart: timerStart, codec: codec, frameSize: frameSize, sampleRate: sampleRate);
   }
 
   /// Exact duration in seconds from the decoded frame count. Each length-prefixed

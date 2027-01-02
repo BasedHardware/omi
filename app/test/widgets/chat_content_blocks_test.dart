@@ -1,12 +1,16 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
+import 'package:omi/backend/http/api/goals.dart';
 import 'package:omi/backend/http/api/messages.dart';
+import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/action_item.dart';
 import 'package:omi/backend/schema/gen/action_items_folders_wire.g.dart' as wire;
 import 'package:omi/backend/schema/memory.dart';
 import 'package:omi/backend/schema/message.dart';
+import 'package:omi/env/env.dart';
 import 'package:omi/l10n/app_localizations.dart';
 import 'package:omi/pages/chat/widgets/ai_message.dart';
 import 'package:omi/providers/action_items_provider.dart';
@@ -15,6 +19,7 @@ import 'package:omi/providers/conversation_provider.dart';
 import 'package:omi/providers/goals_provider.dart';
 import 'package:omi/providers/memories_provider.dart';
 import 'package:omi/providers/message_provider.dart';
+import 'package:omi/utils/platform/platform_manager.dart';
 
 /// Records the single task-mutation path instead of hitting the network.
 class _RecordingActionItemsProvider extends ActionItemsProvider {
@@ -27,6 +32,8 @@ class _RecordingActionItemsProvider extends ActionItemsProvider {
             String? conversationId,
             DateTime? startDate,
             DateTime? endDate,
+            DateTime? dueStartDate,
+            DateTime? dueEndDate,
           }) async =>
               const wire.GeneratedActionItemsResponse(actionItems: []),
         );
@@ -44,9 +51,10 @@ class _RecordingActionItemsProvider extends ActionItemsProvider {
   Future<void> ensureLoaded({bool showShimmer = false}) async {}
 
   @override
-  Future<void> updateActionItemState(ActionItemWithMetadata item, bool newState) async {
+  Future<bool> updateActionItemState(ActionItemWithMetadata item, bool newState) async {
     updates.add((item.id, newState));
     notifyListeners();
+    return true;
   }
 }
 
@@ -76,17 +84,26 @@ class _StubMemoriesProvider extends MemoriesProvider {
 }
 
 class _StubGoalsProvider extends GoalsProvider {
+  _StubGoalsProvider() : super(goalsFetcher: _noGoals);
+
+  static Future<List<Goal>?> _noGoals() async => const [];
+
   @override
   bool get isLoading => false;
 }
 
 void main() {
+  setUp(() async {
+    PlatformManager.initializeForLocalHarness();
+    // Cards whose item is not loaded ask the server: a dead loopback port answers with a failure.
+    Env.overrideApiBaseUrl('http://127.0.0.1:9/');
+    SharedPreferences.setMockInitialValues({});
+    await SharedPreferencesUtil.init();
+  });
+  tearDown(Env.clearApiBaseUrlOverrideForTesting);
+
   ActionItemWithMetadata task({required String id, bool completed = false}) {
-    return wire.GeneratedActionItemResponse(
-      id: id,
-      description: 'Send the launch email',
-      completed: completed,
-    );
+    return wire.GeneratedActionItemResponse(id: id, description: 'Send the launch email', completed: completed);
   }
 
   ServerMessage messageWithBlocks({String? selectedOptionId}) {
@@ -105,12 +122,7 @@ void main() {
         {'type': 'text', 'id': 'block-text', 'text': 'Here is what I found.'},
         {'type': 'taskCard', 'id': 'block-task', 'taskId': 'task-1'},
         {'type': 'goalLink', 'id': 'block-goal', 'goalId': 'goal-1', 'summary': 'Ship the release'},
-        {
-          'type': 'captureLink',
-          'id': 'block-capture',
-          'conversationId': 'conversation-1',
-          'summary': 'Monday standup',
-        },
+        {'type': 'captureLink', 'id': 'block-capture', 'conversationId': 'conversation-1', 'summary': 'Monday standup'},
         {
           'type': 'conversationLink',
           'id': 'block-conversation',
@@ -137,11 +149,7 @@ void main() {
     );
   }
 
-  Future<
-      (
-        _RecordingActionItemsProvider,
-        _RecordingMessageProvider,
-      )> pumpBlocks(
+  Future<(_RecordingActionItemsProvider, _RecordingMessageProvider)> pumpBlocks(
     WidgetTester tester, {
     required ServerMessage message,
     List<ActionItemWithMetadata> tasks = const [],
@@ -190,6 +198,7 @@ void main() {
       message: messageWithBlocks(),
       tasks: [task(id: 'task-1')],
     );
+    await tester.pumpAndSettle();
 
     expect(find.byKey(const Key('chat-block-taskCard-block-task')), findsOneWidget);
     expect(find.byKey(const Key('chat-block-taskCard-block-task-toggle')), findsOneWidget);
@@ -200,7 +209,7 @@ void main() {
     expect(find.byKey(const Key('chat-block-captureLink-block-capture-open')), findsOneWidget);
     expect(find.byKey(const Key('chat-block-conversationLink-block-conversation')), findsOneWidget);
     expect(find.byKey(const Key('chat-block-conversationLink-block-conversation-open')), findsOneWidget);
-    expect(find.byKey(const Key('chat-block-memoryLink-block-memory-unavailable')), findsOneWidget);
+    expect(find.byKey(const Key('chat-block-memoryLink-block-memory-open')), findsOneWidget);
     expect(find.byKey(const Key('chat-block-questionCard-block-question')), findsOneWidget);
 
     // Message text is preserved beside the components.
@@ -211,11 +220,23 @@ void main() {
     expect(find.text('Send the launch email'), findsOneWidget);
   });
 
-  testWidgets('an unresolved task shows the unavailable state', (tester) async {
+  testWidgets('a task the server could not be asked about offers another try, never "gone"', (tester) async {
     await pumpBlocks(tester, message: messageWithBlocks());
+    await tester.pumpAndSettle();
 
-    expect(find.byKey(const Key('chat-block-taskCard-block-task-unavailable')), findsOneWidget);
+    expect(find.byKey(const Key('chat-block-taskCard-block-task-retry')), findsOneWidget);
+    expect(find.byKey(const Key('chat-block-taskCard-block-task-unavailable')), findsNothing);
     expect(find.byKey(const Key('chat-block-taskCard-block-task-toggle')), findsNothing);
+
+    // A retry shows refresh; a card that opens something shows the arrow.
+    for (final (button, icon) in [
+      ('taskCard-block-task-retry', Icons.refresh),
+      ('memoryLink-block-memory-open', Icons.chevron_right),
+      ('captureLink-block-capture-open', Icons.chevron_right),
+    ]) {
+      final shown = find.descendant(of: find.byKey(Key('chat-block-$button')), matching: find.byType(Icon));
+      expect(tester.widgetList<Icon>(shown).last.icon, icon, reason: button);
+    }
   });
 
   testWidgets('tapping the task checkbox toggles it through the tasks provider', (tester) async {
@@ -256,10 +277,7 @@ void main() {
   });
 
   testWidgets('an answered question keeps only the chosen option, disabled', (tester) async {
-    final (_, messages) = await pumpBlocks(
-      tester,
-      message: messageWithBlocks(selectedOptionId: 'ship'),
-    );
+    final (_, messages) = await pumpBlocks(tester, message: messageWithBlocks(selectedOptionId: 'ship'));
 
     expect(find.byKey(const Key('chat-block-questionCard-block-question-option-later')), findsNothing);
     final chosen = find.byKey(const Key('chat-block-questionCard-block-question-option-ship'));
@@ -281,7 +299,11 @@ void main() {
       ],
     });
 
-    await pumpBlocks(tester, message: message, tasks: [task(id: 'task-1')]);
+    await pumpBlocks(
+      tester,
+      message: message,
+      tasks: [task(id: 'task-1')],
+    );
 
     expect(find.byKey(const Key('chat-block-taskCard-block-task')), findsOneWidget);
     expect(find.textContaining('Goal - Ship the release'), findsNothing);

@@ -4,6 +4,7 @@ import com.friend.ios.ble.OmiBleManager
 
 import android.content.Context
 import java.io.File
+import java.util.UUID
 import kotlin.math.abs
 
 /**
@@ -49,15 +50,10 @@ class LimitlessBatchAudioWriter(context: Context) : BaseBatchAudioWriter(context
         val now = System.currentTimeMillis()
 
         synchronized(lock) {
-            // Pendant clock sanity: pages recorded before the first msg6 time-sync carry
-            // a bogus epoch. Inside an open session inherit the last valid timestamp so a
-            // bogus page can't fake a session gap; otherwise fall back to drain wall-clock.
-            val ts = when {
-                pageTimestampMs > MIN_VALID_TS_MS -> pageTimestampMs
-                lastPageTimestampMs > 0 -> lastPageTimestampMs
-                else -> now
-            }
-            if (isOpenLocked && lastPageTimestampMs > 0 && abs(ts - lastPageTimestampMs) > SESSION_GAP_MS) {
+            // Keep pages with unknown capture times separate. A download time
+            // cannot establish who recorded them.
+            val ts = if (pageTimestampMs > MIN_VALID_TS_MS) pageTimestampMs else 0L
+            if (isOpenLocked && abs(ts - lastPageTimestampMs) > SESSION_GAP_MS) {
                 closeCurrentLocked("session_gap")
             }
             if (isOpenLocked && currentFrames >= MAX_AUDIO_SECONDS * FRAMES_PER_SECOND) {
@@ -67,12 +63,12 @@ class LimitlessBatchAudioWriter(context: Context) : BaseBatchAudioWriter(context
             if (!isOpenLocked) {
                 val dir = stringPref("batchAudioDir")
                 if (dir.isEmpty()) return false
-                var startSec = ts / 1000
-                // A finalize replaces an existing same-name .bin — never reuse a taken name.
-                while (File(dir, "audio_${DEVICE_MARKER}_opus_fs320_16000_1_fs320_${startSec}.bin").exists()) {
-                    startSec++
+                val startSec = ts / 1000
+                val stem = "audio_${DEVICE_MARKER}_opus_fs320_16000_1_fs320"
+                var name = "${stem}_$startSec.bin$PART_SUFFIX"
+                if (File(dir, name).exists() || File(dir, "${stem}_$startSec.bin").exists()) {
+                    name = "${stem}_${UUID.randomUUID()}_$startSec.bin$PART_SUFFIX"
                 }
-                val name = "audio_${DEVICE_MARKER}_opus_fs320_16000_1_fs320_${startSec}.bin$PART_SUFFIX"
                 if (!openLocked(dir, name, startSec, now)) return false // storage full or open failed
             }
 

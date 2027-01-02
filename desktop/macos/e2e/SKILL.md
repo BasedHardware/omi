@@ -35,6 +35,18 @@ The app runs a local HTTP control bridge (`DesktopAutomationBridge.swift`) that 
 ```
 Disable with `OMI_DISABLE_LOCAL_AUTOMATION=1` to run a dev build "clean". Running several named bundles at once? Give each its own `OMI_AUTOMATION_PORT` (default 47777).
 
+Before treating evidence as belonging to the current checkout, inspect the
+running artifact itself:
+```bash
+./scripts/omi-ctl health | python3 -c 'import json,sys; print(json.load(sys.stdin)["sourceIdentity"])'
+# {"schemaVersion": 1, "revision": "<40-char commit>", "workingTreeState": "clean"|"dirty"}
+```
+`unknown` means the bundle predates (or has malformed) generated metadata and
+must not support a source-specific verification claim. The tiered desktop
+harness compares this receipt with its checkout and fails on a stale revision
+or mismatched dirty state; it never substitutes the review checkout's SHA for
+the running bundle's identity.
+
 **Headless, with full permissions:** a fresh named bundle has no TCC grants and no agent can click the dialogs. Lease a pre-authorized pool slot instead — `./scripts/omi-e2e-pool acquire && eval "$(./scripts/omi-e2e-pool env)"` then `./run.sh --yolo --fast-only`; `./scripts/omi-e2e-pool check` fails fast on a missing grant; `release` when done. `run.sh` refuses to build a slot you do not hold. Setup and lease semantics: [`../docs/e2e-bundle-pool.md`](../docs/e2e-bundle-pool.md).
 
 ### 2a. Desktop core E2E harness (tiered)
@@ -56,6 +68,10 @@ deterministic equivalent of the Flutter app's Marionette driver). Prefer these o
 ./scripts/omi-ctl action refresh_all_data          # same as Cmd+R
 ./scripts/omi-ctl action toggle_transcription enabled=false
 ```
+Action parameters are string-valued `key=value` arguments. Quote each argument
+for your shell; the CLI JSON-encodes quotes, backslashes, Unicode, and newlines
+without changing the value (for example, `'query=Find "release notes"'`).
+
 `omi-ctl actions` returns descriptors with `category`, `surfaces`, `safety`,
 `sideEffects`, `examples`, and `preferSemantic`. Scan those fields before using
 `agent-swift`: prefer actions whose `surfaces` match the screen and whose
@@ -240,28 +256,28 @@ path arms; `requery_fires_without_suppress=true` confirms the injected push *wou
 have requeried without the drag guard. Non-production bundles only.
 
 ### 2g. Inspect the feedback payload without submitting (SET-02)
-`FeedbackView.submitFeedback()` always fires a real Sentry event and attaches the app log
-plus a `desktop_diagnostics.json`, so there's no way to verify the payload is token-free
-without spamming Sentry. `dump_feedback_payload_dryrun` (non-prod only) assembles the
+`FeedbackView.submitFeedback()` records the report title plus a `desktop_diagnostics.json`
+diagnostics bundle locally, so the dry-run below is how a harness verifies the payload
+is token-free without touching the user's machine state. `dump_feedback_payload_dryrun` (non-prod only) assembles the
 **same** payload — the report title (`feedbackReportTitle`) and the diagnostics JSON
-(`writeDiagnosticsAttachment`, the exact builder the real submit uses) — and returns it
-**without** calling `SentrySDK`, so the diagnostics JSON can be secret-scanned.
+(`writeIncidentDiagnosticsAttachment`, the same builder the real submit embeds) — and returns it
+**without** submitting anywhere, so the diagnostics JSON can be secret-scanned.
 
 ```bash
 cd desktop/macos
 ./scripts/omi-ctl action dump_feedback_payload_dryrun message="mic dropped mid-call" \
   | python3 -c 'import json,sys,re; d=json.load(sys.stdin)["result"]["detail"]; \
-assert d["sentry_capture_invoked"]=="false" and d["would_submit_to_sentry"]=="false"; \
+assert d["cloud_submission_invoked"]=="false" and d["would_submit_to_cloud"]=="false"; \
 dj=d["diagnostics_json"]; \
 pats=[r"eyJ[A-Za-z0-9_-]{10,}",r"AIza[0-9A-Za-z_-]{10,}",r"omi_(auto|mcp)_[0-9a-f]{8,}",r"AMf-[A-Za-z0-9_-]{10,}",r"[Bb]earer\s+\S{12,}",r"(?i)_API_KEY\s*[=:]\s*\S+"]; \
 hits=[p for p in pats if re.search(p,dj)]; \
-print("title:", d["sentry_message"]); print("secret hits:", hits or "NONE")'
+print("title:", d["report_title"]); print("secret hits:", hits or "NONE")'
 ```
-Assert `sentry_capture_invoked=false`, `would_submit_to_sentry=false`, and **no secret
-hits** in `diagnostics_json`. Empty `message` yields the "User Report (logs only)" title.
-The action returns the log only as **metadata** (`log_attachment_filename`/`_exists`/`_bytes`) —
-never its contents — so the bridge response itself can't leak the raw log. To confirm no
-Sentry event fired, check the app log has no "User report submitted to Sentry" line.
+Assert `cloud_submission_invoked=false`, `would_submit_to_cloud=false`, and **no secret
+hits** in `diagnostics_json`. Empty `message` yields the "User Report" title.
+The action returns the diagnostics JSON inline so the harness can scan it; the raw log
+is never attached. To confirm no cloud submission happened, check the app log has no
+upload line for the report.
 
 ### 2h. Prove /state survives a wedged main thread (bridge responsiveness)
 `GET /state` refreshes live UI fields on the MainActor. If the main thread is wedged
@@ -535,7 +551,6 @@ Reference flows in `desktop/macos/e2e/flows/*.yaml` describe the app's key user 
 | `flows/language.yaml` | Settings → Transcription language config | 5 | Language mode toggle, voice assistant languages |
 | `flows/screen-recording-permission.yaml` | Rewind permission flow | 7 | Grant Permission button, Capture status |
 | `flows/audio-recording.yaml` | Audio capture, mic source, transcription | 7 | Start/Stop Recording, BT/mic selection |
-| `flows/refer-external.yaml` | Refer a Friend | 3 | Top bar + Settings → copy unique link |
 | `flows/recording-finalization.yaml` | Recording lifecycle | 7 | Transcription storage, conversation detail |
 
 When you modify a Swift file, check if any flow's `covers:` includes it. That flow describes the user journey your change affects.

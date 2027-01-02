@@ -42,6 +42,14 @@ const PERMISSION_TYPES: ReadonlyArray<{ type: string; phrases: readonly string[]
   { type: "accessibility", phrases: ["accessibility permission", "accessibility access"] },
   { type: "automation", phrases: ["automation permission", "automation access"] },
   { type: "full_disk_access", phrases: ["full disk access"] },
+  // The device tool surface advertises these four in request_permission and
+  // names them in its failure hints. Without an entry here the request is
+  // rejected as permission_route_rejected before it reaches Swift, so the
+  // recovery path the tools point the model at could never be taken.
+  { type: "contacts", phrases: ["contacts permission", "contacts access", "address book"] },
+  { type: "calendars", phrases: ["calendar permission", "calendars permission", "calendar access"] },
+  { type: "reminders", phrases: ["reminders permission", "reminders access"] },
+  { type: "photos", phrases: ["photos permission", "photo library", "photos access"] },
 ];
 
 const PERMISSION_CAPABILITY_SUBJECTS = new Set([
@@ -72,7 +80,28 @@ const PERMISSION_CAPABILITY_SUBJECTS = new Set([
   "automation access",
   "full disk access",
   "full disk access permission",
+  "contacts",
+  "contacts permission",
+  "contacts access",
+  "address book",
+  "calendars",
+  "calendar permission",
+  "calendars permission",
+  "calendar access",
+  "reminders",
+  "reminders permission",
+  "reminders access",
+  "photos",
+  "photo library",
+  "photos permission",
+  "photos access",
 ]);
+
+const PERMISSION_PHRASE_PATTERN = PERMISSION_TYPES
+  .flatMap(({ phrases }) => phrases)
+  .sort((left, right) => right.length - left.length)
+  .map((phrase) => phrase.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))
+  .join("|");
 
 const DIRECTED_PROVIDER_TARGETS = [
   { provider: "openclaw" as const, pattern: "(?:open\\s*claw|open\\s*cloud)" },
@@ -159,7 +188,7 @@ export function routeExternalSurfaceTool(
       return {
         action: "reject",
         code: "memory_content_not_in_user_request",
-        message: "Memory content must be grounded in the current user request; inferred or unrelated content is not authorized",
+        message: "Memory content must be grounded in the current user request, in the language the user wrote; inferred or unrelated content is not authorized",
       };
     }
   }
@@ -355,15 +384,74 @@ const MEMORY_GROUNDING_STOP_WORDS = new Set([
   "keep", "remember", "save", "store",
 ]);
 
+/**
+ * The desktop chat runtime prefixes every run input with a machine-generated
+ * clock preamble (ChatPrompts.currentTimePrompt: "# Current Time\n<iso>
+ * (<tz>)\n\n"). Authorization must judge the raw current user turn that
+ * follows it, so strip exactly that prefix and nothing else; any other
+ * leading text is treated as user text.
+ */
+const RUNTIME_CLOCK_PREAMBLE_PATTERN = /^# Current Time\n[^\n]*\n\n/;
+
+/**
+ * Remember-commands outside English. Several of these languages have no word
+ * boundaries a regex can see, so each command is anchored to the start or the
+ * end of a sentence. Keep identical to ChatToolExecutor+MemoryCreation.swift.
+ */
+const FOREIGN_COMMAND_PREFIX = [
+  "recuerda|recuerde|recordá|acuérdate|no (?:te )?olvides|no (?:se )?olvide",
+  "lembra|lembre|lembra-te|lembre-se|não (?:se )?esqueça|não esquece",
+  "souviens-toi|souvenez-vous|rappelle-toi|retiens|retenez|n'oublie pas|n'oubliez pas",
+  "merke? dir|merken sie sich|denke? daran|vergiss nicht",
+  "ricorda|ricordati|non dimenticare|onthoud|vergeet niet",
+  "запомни|запомните|не забудь|не забудьте|запам'ятай|запам'ятайте",
+  "zapamiętaj|pamiętaj|nie zapomnij|hãy nhớ|ghi nhớ|nhớ rằng|nhớ là|đừng quên|ingat|ingatlah|jangan lupa|تذكر|لا تنس",
+].join("|");
+const FOREIGN_COMMAND_SUFFIX = [
+  "(?:覚えて|記憶して)(?:おいて)?(?:ください|下さい)?[ねよ]?|覚えといて[ねよ]?",
+  "기억해(?:\\s*(?:줘|줘요|주세요|둬|두세요))?|잊지\\s*마(?:세요)?|unutma|hatırla|याद रख(?:ना|ो|ें|िए)",
+].join("|");
+const FOREIGN_POLITE = "(?:(?:por favor|s'il te plaît|s'il vous plaît|bitte|per favore|alsjeblieft|пожалуйста|будь ласка|proszę|tolong|من فضلك),?\\s+)?";
+const CHINESE_COMMAND = "(?:请|請|帮我|幫我)*(?:记住|記住|记下|記下|别忘了|別忘了)";
+const FOREIGN_DEICTIC = "esto|eso|isto|isso|ça|cela|das|questo|dit|это|це|to|điều này|ini|这个|這個|这件事|這件事|هذا";
+const FOREIGN_COMMAND_PATTERN = new RegExp(
+  `(?:^|[.!;,。،、\\n]\\s*)(?:${FOREIGN_POLITE}(?:${FOREIGN_COMMAND_PREFIX})(?=[\\s,:]|$)|${CHINESE_COMMAND})`
+    + `|(?:${FOREIGN_COMMAND_SUFFIX})[\\s.!。]*$`,
+);
+const FOREIGN_ANAPHORIC_ONLY_PATTERN = new RegExp(
+  `^(?:${FOREIGN_POLITE}(?:${FOREIGN_COMMAND_PREFIX})|${CHINESE_COMMAND})[\\s,:]*(?:${FOREIGN_DEICTIC})?[\\s.!。]*$`
+    + `|^(?:(?:これ|それ|이거|이것|그거|bunu|इसे|यह)[をは을를]?\\s*)?(?:${FOREIGN_COMMAND_SUFFIX})[\\s.!。]*$`,
+);
+
+/** "Remember (that) <fact>" opening the message; words inside the fact are not judged. */
+const LEADING_FACT_PATTERN =
+  /^(?:hey\s+)?(?:omi[,\s]+)?(?:please\s+)?remember\s+(?!(?:this|it|when|how|if|why|what|where|who)\b)(?!that\s*[,;:])[^.!?]+(?=[.!]|$)/;
+const REFUSED_SAVE_PATTERN =
+  /\b(?:don't|do not|never|not to)\s+(?:\w+\s+)?(?:remember|save|store|keep)\s+(?:this|that|it)\b/;
+
+function memoryCommandText(prompt: string): string {
+  return prompt.replace(RUNTIME_CLOCK_PREAMBLE_PATTERN, "")
+    .normalize("NFKC")
+    .replace(/[‘’]/g, "'")
+    .toLowerCase()
+    .trim()
+    .replace(/\b(?:don't|do not|never) forget\b(?!\s+to\b)/g, "remember");
+}
+
 export function hasExplicitMemorySaveIntent(prompt: string): boolean {
-  const text = prompt.toLowerCase().trim();
+  const text = memoryCommandText(prompt);
   if (!text) return false;
 
   // Keep these patterns identical to ChatToolExecutor.isExplicitMemorySaveIntent.
   // Shared cases live in tests/fixtures/memory-save-intent-corpus.json.
   const negativePattern =
     /(?:\b(?:don't|do not|never|no longer|without|not to)\b[^.!?]{0,96}\b(?:remember|save|store|keep)\b|\b(?:remember|save|store|keep)\b[^.!?]{0,96}\b(?:not|never)\b)/;
+  const leadingFact = text.match(LEADING_FACT_PATTERN)?.[0];
+  if (leadingFact && !REFUSED_SAVE_PATTERN.test(text) && !negativePattern.test(text.slice(leadingFact.length))) {
+    return true;
+  }
   if (negativePattern.test(text)) return false;
+  if (!text.includes("?") && FOREIGN_COMMAND_PATTERN.test(text)) return true;
 
   if (text.includes("?")) {
     const politeCommand = /\bplease\b[^.!?]*\b(?:remember|save|store|keep)\b/.test(text)
@@ -424,7 +512,8 @@ export function hasMemoryContentGroundedInUserRequest(
 }
 
 function isAnaphoricOnlyMemoryCommand(prompt: string): boolean {
-  const text = prompt.toLowerCase().trim();
+  const text = memoryCommandText(prompt);
+  if (FOREIGN_ANAPHORIC_ONLY_PATTERN.test(text)) return true;
   const hasDeicticCommand = /\b(?:remember|save|store|keep)\s+(?:this|that|it)\b/.test(text)
     || /\b(?:add this to memory|make this a memory)\b/.test(text);
   if (!hasDeicticCommand) return false;
@@ -446,7 +535,15 @@ function stripMemoryCommandPhrases(text: string): string {
 function memoryGroundingTokens(value: string): string[] {
   return normalizeMemoryText(value)
     .split(" ")
+    .flatMap(splitUnspacedToken)
     .filter((token) => token.length > 1 && !MEMORY_GROUNDING_STOP_WORDS.has(token));
+}
+
+/** Chinese, Japanese and Thai write no spaces, so such a run is compared in pairs of characters. */
+function splitUnspacedToken(token: string): string[] {
+  const characters = [...token];
+  if (characters.length < 3 || !/[\u0e00-\u0e7f\u3040-\u30ff\u4e00-\u9fff]/.test(token)) return [token];
+  return characters.slice(1).map((character, index) => characters[index] + character);
 }
 
 function normalizeMemoryText(value: string): string {
@@ -485,10 +582,10 @@ function hasExplicitExternalPermissionTarget(
   for (const narrative of [originatingPrompt, objective]) {
     const normalized = narrative.toLowerCase();
     const candidates = [
-      ...captures(normalized, /\b([a-z0-9._-]+(?:\s+[a-z0-9._-]+)?)['’]s\s+(?:screen recording|screen[- ]share(?:ing)?|microphone|mic|notifications?|accessibility|automation|full disk access)\b/g),
-      ...captures(normalized, /\b([a-z0-9._-]+(?:\s+[a-z0-9._-]+)?)\s+needs\s+(?:screen recording|screen[- ]share(?:ing)?|microphone|mic|notifications?|accessibility|automation|full disk access)\b/g),
-      ...captures(normalized, /\b(?:screen recording|screen[- ]share(?:ing)?|microphone|mic|notifications?|accessibility|automation|full disk access)(?:\s+permissions?|\s+access)?\s+for\s+([a-z0-9._ -]+?)(?:[?.!,]|$)/g),
-      ...captures(normalized, /\b(?:grant|allow|enable|give|check)\s+([a-z0-9._-]+(?:\s+[a-z0-9._-]+)?)\s+(?:screen recording|screen[- ]share(?:ing)?|microphone|mic|notifications?|accessibility|automation|full disk access)\b/g),
+      ...captures(normalized, new RegExp(`\\b([a-z0-9._-]+(?:\\s+[a-z0-9._-]+)?)['’]s\\s+(?:${PERMISSION_PHRASE_PATTERN})\\b`, "g")),
+      ...captures(normalized, new RegExp(`\\b([a-z0-9._-]+(?:\\s+[a-z0-9._-]+)?)\\s+needs\\s+(?:${PERMISSION_PHRASE_PATTERN})\\b`, "g")),
+      ...captures(normalized, new RegExp(`\\b(?:${PERMISSION_PHRASE_PATTERN})(?:\\s+permissions?|\\s+access)?\\s+for\\s+([a-z0-9._ -]+?)(?:[?.!,]|$)`, "g")),
+      ...captures(normalized, new RegExp(`\\b(?:grant|allow|enable|give|check)\\s+([a-z0-9._-]+(?:\\s+[a-z0-9._-]+)?)\\s+(?:${PERMISSION_PHRASE_PATTERN})\\b`, "g")),
     ];
     for (const candidate of candidates) {
       const cleaned = normalizeTarget(candidate);

@@ -1,14 +1,20 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
+import inspect
 import json
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import Mock
 import tracemalloc
 import zlib
 
 import httpx
+import fakeredis
 import pytest
 import yaml
+from google.auth.credentials import AnonymousCredentials
+from google.cloud.firestore import Client
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
@@ -16,6 +22,7 @@ from pydantic import ValidationError
 import database.conversations as conversations_db
 from models.conversation import SharedConversationChatRequest
 from routers import public_shared_conversation_chat as shared_chat_router
+import utils.conversations.shared_chat as shared_chat_module
 from llm_gateway.gateway.auth import ServiceCaller
 from llm_gateway.gateway.config_loader import load_gateway_config
 from llm_gateway.gateway.credentials import build_omi_managed_credential_context
@@ -27,6 +34,7 @@ from utils.llm.gateway_client import (
     PublicSharedConversationChatGatewayUnavailable,
     invoke_public_shared_conversation_chat_gateway,
 )
+from utils.conversations.media_disclosure import CardUnreadable
 from utils.conversations.shared_chat import (
     PublicSharedChatRateLimited,
     PublicSharedChatRateLimiterUnavailable,
@@ -35,9 +43,18 @@ from utils.conversations.shared_chat import (
     check_public_shared_chat_rate_limits,
     resolve_shared_public_conversation,
 )
+import utils.conversations.shared_chat as shared_chat_limits
 
 BACKEND_DIR = Path(__file__).resolve().parents[2]
 _TRANSCRIPT_TRUNCATION_MARKER_TEXT = '[... transcript truncated at segment boundaries ...]'
+
+
+@pytest.fixture(autouse=True)
+def _stub_route_daily_budgets(monkeypatch):
+    # Route tests stay hermetic; rolling Redis admission is exercised separately.
+    monkeypatch.setattr(shared_chat_router, 'check_anonymous_shared_chat_daily_limits', lambda *_args: 2)
+    monkeypatch.setattr(shared_chat_router, 'check_signed_shared_chat_daily_limits', lambda *_args: 'test-reservation')
+    monkeypatch.setattr(shared_chat_router, 'release_signed_shared_chat_daily_limits', lambda *_args: None)
 
 
 def _valid_request() -> dict[str, object]:
@@ -138,10 +155,42 @@ def test_shared_resolver_accepts_only_shared_or_public_visibility(visibility: st
         'conversation-1',
         owner_lookup=lambda _conversation_id: 'owner-1',
         conversation_lookup=lambda _uid, _conversation_id: conversation,
+        tombstone_lookup=lambda _uid, _conversation_id: False,
     )
 
     assert resolved.uid == 'owner-1'
     assert resolved.conversation is conversation
+
+
+def test_shared_resolver_refuses_a_deleted_conversation_that_is_still_shared():
+    checked = []
+
+    def lookup_tombstone(uid: str, conversation_id: str) -> bool:
+        checked.append((uid, conversation_id))
+        return True
+
+    with pytest.raises(SharedConversationUnavailable):
+        resolve_shared_public_conversation(
+            'conversation-1',
+            owner_lookup=lambda _conversation_id: 'owner-1',
+            conversation_lookup=lambda _uid, _conversation_id: {'visibility': 'shared', 'is_locked': False},
+            tombstone_lookup=lookup_tombstone,
+        )
+
+    assert checked == [('owner-1', 'conversation-1')]
+
+
+def test_shared_resolver_propagates_a_tombstone_read_failure():
+    def lookup_tombstone(_uid: str, _conversation_id: str) -> bool:
+        raise RuntimeError('firestore unavailable')
+
+    with pytest.raises(RuntimeError, match='firestore unavailable'):
+        resolve_shared_public_conversation(
+            'conversation-1',
+            owner_lookup=lambda _conversation_id: 'owner-1',
+            conversation_lookup=lambda _uid, _conversation_id: {'visibility': 'shared', 'is_locked': False},
+            tombstone_lookup=lookup_tombstone,
+        )
 
 
 def test_shared_resolver_default_never_uses_the_normal_unbounded_conversation_read(monkeypatch):
@@ -162,6 +211,7 @@ def test_shared_resolver_default_never_uses_the_normal_unbounded_conversation_re
         lambda _uid, _conversation_id: conversation,
         raising=False,
     )
+    monkeypatch.setattr('utils.conversations.shared_chat.conversation_tombstones.is_deleted', lambda _uid, _id: False)
 
     resolved = resolve_shared_public_conversation('conversation-1')
 
@@ -287,36 +337,46 @@ def test_public_transcript_decoder_bounds_then_decrypts_enhanced_storage(monkeyp
     assert segments == [{'text': 'bounded encrypted text', 'is_user': False}]
 
 
-class _PublicConversationSnapshot:
-    exists = True
+def _public_chat_store(data, marker=None):
+    client = Mock(wraps=Client(project='demo-public-chat', credentials=AnonymousCredentials()))
 
-    def __init__(self, data: dict[str, object]) -> None:
-        self._data = data
+    def get_batch(refs, *, field_paths):
+        conversation_ref, marker_ref = refs
+        assert marker_ref.path == 'account_deletions/owner-1'
+        assert conversation_ref.path == 'users/owner-1/conversations/conversation-1'
+        return [
+            SimpleNamespace(reference=marker_ref, exists=marker is not None, to_dict=lambda: marker),
+            SimpleNamespace(reference=conversation_ref, exists=True, to_dict=lambda: data),
+        ]
 
-    def to_dict(self):
-        return self._data
-
-
-class _PublicConversationFirestore:
-    def __init__(self, data: dict[str, object]) -> None:
-        self.snapshot = _PublicConversationSnapshot(data)
-        self.path: list[str] = []
-        self.field_paths: list[str] | None = None
-
-    def collection(self, name: str):
-        self.path.append(name)
-        return self
-
-    def document(self, name: str):
-        self.path.append(name)
-        return self
-
-    def get(self, *, field_paths: list[str]):
-        self.field_paths = field_paths
-        return self.snapshot
+    client.get_all.side_effect = get_batch
+    return client
 
 
-def test_public_conversation_read_uses_a_field_mask_and_returns_only_bounded_safe_segments():
+@pytest.mark.parametrize('marker', [{}, {'wipe_status': 'pending_deletion'}, {'wipe_status': 'unknown'}])
+def test_public_chat_deletion_fence_precedes_transcript_decode(marker, monkeypatch):
+    store = _public_chat_store({'visibility': 'shared'}, marker=marker)
+    decode = Mock()
+    monkeypatch.setattr(conversations_db, '_decode_public_transcript_segments_bounded', decode)
+    assert (
+        conversations_db.get_public_shared_conversation_bounded('owner-1', 'conversation-1', firestore_client=store)
+        is None
+    )
+    store.get_all.assert_called_once()
+    decode.assert_not_called()
+
+
+def test_public_chat_missing_batch_result_fails_closed():
+    store = _public_chat_store({'visibility': 'shared'})
+    store.get_all.side_effect = lambda refs, **kwargs: [
+        SimpleNamespace(reference=refs[0], exists=True, to_dict=lambda: {'visibility': 'shared'})
+    ]
+    with pytest.raises(KeyError):
+        conversations_db.get_public_shared_conversation_bounded('owner-1', 'conversation-1', firestore_client=store)
+
+
+@pytest.mark.parametrize('marker', [None, {'wipe_status': 'cancelled'}, {'wipe_status': 'billing_failed'}])
+def test_public_conversation_read_uses_a_field_mask_and_returns_only_bounded_safe_segments(marker):
     raw_segments = zlib.compress(
         json.dumps(
             [
@@ -329,14 +389,15 @@ def test_public_conversation_read_uses_a_field_mask_and_returns_only_bounded_saf
             ]
         ).encode('utf-8')
     )
-    firestore = _PublicConversationFirestore(
+    firestore = _public_chat_store(
         {
             'visibility': 'shared',
             'is_locked': False,
             'transcript_segments_compressed': True,
             'transcript_segments': raw_segments,
             'structured': {'overview': 'must not be loaded by the field mask'},
-        }
+        },
+        marker=marker,
     )
 
     conversation = conversations_db.get_public_shared_conversation_bounded(
@@ -345,12 +406,46 @@ def test_public_conversation_read_uses_a_field_mask_and_returns_only_bounded_saf
         firestore_client=firestore,
     )
 
-    assert firestore.path == ['users', 'owner-1', 'conversations', 'conversation-1']
-    assert firestore.field_paths == [
+    firestore.get_all.assert_called_once()
+    assert firestore.get_all.call_args.kwargs['field_paths'] == [
         'visibility',
+        'recording',
+        'deleted',
         'is_locked',
+        'pre_pairing_quarantined',
+        'home_hidden_reason',
+        'capture_time_trust',
+        'v3_derived',
+        'manual_end',
+        'client_device_id',
+        'device_key',
+        'capture_device_key',
+        'started_at',
+        'finished_at',
+        'early_recording_opened',
+        'v3_recording_ids',
+        'started_at',
+        'finished_at',
+        'claims',
+        'deleted_spans',
+        'send_blocked_spans',
+        'is_deleted',
+        'v3_owner_deleted',
+        'v3_recording_text_erased',
+        'v3_text_erased',
+        'v3_audio_erased',
+        'v3_audio_purge_pending',
+        'v3_derived',
+        'record_lane_owner',
+        'sync_content_revision',
+        'sync_live_target',
+        'sync_merged_from',
+        'external_data.merge_metadata',
+        'merge_target_job_id',
         'transcript_segments_compressed',
         'transcript_segments',
+        'has_transcript_corrections',
+        'wipe_status',
     ]
     assert conversation == {
         'visibility': 'shared',
@@ -383,10 +478,13 @@ def test_transcript_prompt_is_deterministic_bounded_and_keeps_segment_boundaries
     assert 'segment-1-' in first
     assert 'segment-8-' in first
     assert '[... transcript truncated at segment boundaries ...]' in first
+    dense: dict[int, str] = {}
     for segment in segments:
-        rendered = (
-            f"Owner: {segment['text']}" if segment['is_user'] else f"Speaker {segment['speaker_id']}: {segment['text']}"
-        )
+        if segment['is_user']:
+            rendered = f"You: {segment['text']}"
+        else:
+            label = dense.setdefault(segment['speaker_id'], chr(ord('A') + len(dense)))
+            rendered = f"Speaker {label}: {segment['text']}"
         assert rendered in first or segment['text'] not in first
 
 
@@ -436,7 +534,7 @@ def test_transcript_builder_does_not_copy_an_oversized_segment():
     finally:
         tracemalloc.stop()
 
-    assert transcript == ('Owner: head\n' '[... transcript truncated at segment boundaries ...]\n' 'Speaker 3: tail')
+    assert transcript == ('You: head\n' '[... transcript truncated at segment boundaries ...]\n' 'Speaker B: tail')
     assert peak_bytes < 500_000
 
 
@@ -543,10 +641,7 @@ async def test_gateway_failure_is_typed_unavailable_without_direct_fallback(monk
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize('caller_supplies_cap', [True, False])
-async def test_public_lane_provider_contract_enforces_output_cap_from_caller_and_route_policy(
-    monkeypatch, caller_supplies_cap: bool
-):
-    monkeypatch.setenv('OMI_LLM_GATEWAY_OUTPUT_BUDGET_EXPERIMENTS', 'public_shared_conversation_chat')
+async def test_public_lane_provider_contract_preserves_caller_output_cap(monkeypatch, caller_supplies_cap: bool):
     config = load_gateway_config(prod_mode=True)
     request: dict[str, object] = {
         'model': PUBLIC_SHARED_CONVERSATION_CHAT_AUTO_LANE_ID,
@@ -567,7 +662,10 @@ async def test_public_lane_provider_contract_enforces_output_cap_from_caller_and
     )
 
     provider_request = provider.calls[0].request
-    assert provider_request['max_completion_tokens'] == 600
+    if caller_supplies_cap:
+        assert provider_request['max_completion_tokens'] == 600
+    else:
+        assert 'max_completion_tokens' not in provider_request
     assert provider_request['stream'] is False
     assert 'tools' not in provider_request
     assert 'retrieval' not in provider_request
@@ -817,6 +915,7 @@ async def test_route_rejects_streamed_oversized_body_without_content_length_befo
     [
         (SharedConversationUnavailable(), 404),
         (ConnectionError('firestore unavailable'), 503),
+        (CardUnreadable(), 503),
     ],
 )
 def test_route_maps_indistinguishable_visibility_and_backend_faults(monkeypatch, conversation_error, expected_status):
@@ -837,6 +936,45 @@ def test_route_maps_indistinguishable_visibility_and_backend_faults(monkeypatch,
     assert response.headers['Cache-Control'] == 'no-store'
     if expected_status == 404:
         assert response.json() == {'detail': 'Shared conversation not found'}
+
+
+@pytest.mark.parametrize(
+    ('tombstone', 'expected_status'),
+    [(True, 404), (RuntimeError('firestore unavailable'), 503)],
+)
+def test_route_refuses_a_tombstoned_conversation_through_the_real_resolver(monkeypatch, tombstone, expected_status):
+    gateway_calls = []
+
+    def is_deleted(_uid: str, _conversation_id: str) -> bool:
+        if isinstance(tombstone, Exception):
+            raise tombstone
+        return tombstone
+
+    async def invoke(messages):
+        gateway_calls.append(messages)
+        return 'An answer that must not be sent.'
+
+    monkeypatch.setenv('PUBLIC_SHARED_CONVERSATION_CHAT_MODE', 'gateway')
+    monkeypatch.setattr(shared_chat_router, 'check_public_shared_chat_rate_limits', lambda _subject: None)
+    monkeypatch.setattr(shared_chat_module.redis_db, 'get_conversation_uid', lambda _conversation_id: 'owner-1')
+    monkeypatch.setattr(
+        shared_chat_module.conversations_db,
+        'get_public_shared_conversation_bounded',
+        lambda _uid, _conversation_id: {'visibility': 'shared', 'is_locked': False, 'transcript_segments': []},
+    )
+    monkeypatch.setattr(shared_chat_module.conversation_tombstones, 'is_deleted', is_deleted)
+    monkeypatch.setattr(shared_chat_router, 'invoke_public_shared_conversation_chat_gateway', invoke)
+    app = FastAPI()
+    app.include_router(shared_chat_router.router)
+    app.dependency_overrides[shared_chat_router.require_trusted_frontend_subject] = lambda: 'a' * 64
+
+    response = TestClient(app).post('/v1/conversations/shared/chat', json=_valid_request())
+
+    assert response.status_code == expected_status
+    assert response.headers['Cache-Control'] == 'no-store'
+    if expected_status == 404:
+        assert response.json() == {'detail': 'Shared conversation not found'}
+    assert gateway_calls == []
 
 
 def test_route_builds_context_server_side_and_sends_no_tools_or_persistence(monkeypatch):
@@ -866,7 +1004,7 @@ def test_route_builds_context_server_side_and_sends_no_tools_or_persistence(monk
     response = TestClient(app).post('/v1/conversations/shared/chat', json=_valid_request())
 
     assert response.status_code == 200
-    assert response.json() == {'message': 'A server-owned answer.'}
+    assert response.json() == {'message': 'A server-owned answer.', 'remaining_free_questions': 2}
     assert response.headers['Cache-Control'] == 'no-store'
     messages = captured['messages']
     assert isinstance(messages, list)
@@ -919,13 +1057,12 @@ def test_gateway_config_inventory_and_promotion_contract():
     assert lane.capabilities.streaming is False
     assert lane.capabilities.tools is False
     assert route.primary.provider == 'openai'
-    assert route.primary.model == 'gpt-5-nano'
+    assert route.primary.model == 'gpt-6-luna'
+    assert route.provider_options.get('reasoning_effort') == 'none'
     assert route.artifact_digest == route.content_digest
     assert route.fallbacks == []
     assert route.retry.max_attempts == 1
-    assert route.output_budget is not None
-    assert route.output_budget.experiment == 'public_shared_conversation_chat'
-    assert route.output_budget.max_completion_tokens == 600
+    assert route.output_budget is None
     assert bundle.lane_id == PUBLIC_SHARED_CONVERSATION_CHAT_AUTO_LANE_ID
     assert bundle.promotion_gates['frontend_service_auth'] == 'cloud_run_oidc_and_opaque_ip_hmac'
 
@@ -940,12 +1077,14 @@ def test_gateway_config_inventory_and_promotion_contract():
         ) as handle:
             gateway_values = yaml.safe_load(handle)
         gateway_env = {entry['name']: entry.get('value') for entry in gateway_values['env']}
-        assert gateway_env['OMI_LLM_GATEWAY_OUTPUT_BUDGET_EXPERIMENTS'] == 'public_shared_conversation_chat'
+        assert 'OMI_LLM_GATEWAY_OUTPUT_BUDGET_EXPERIMENTS' not in gateway_env
 
 
 def test_public_shared_chat_route_policy_and_openapi_contract_are_explicit():
+    # CSafeLoader: the manifest is ~4.7k lines and pure-Python safe_load costs
+    # ~0.4s CPU, over the fast-unit 0.30s per-test budget on a loaded runner.
     with (BACKEND_DIR / 'route_policy_manifest.yaml').open(encoding='utf-8') as handle:
-        manifest = yaml.safe_load(handle)
+        manifest = yaml.load(handle, Loader=yaml.CSafeLoader)
     route = next(
         entry
         for entry in manifest['routes']
@@ -956,21 +1095,41 @@ def test_public_shared_chat_route_policy_and_openapi_contract_are_explicit():
     assert route['policy']['rate_limit']['policy_name'] == 'public_shared_conversation_chat'
     assert route['policy']['visibility'] == 'public_undocumented'
 
-    app = FastAPI()
-    app.include_router(shared_chat_router.router)
-    assert '/v1/conversations/shared/chat' not in app.openapi()['paths']
+    # The route must stay off the OpenAPI schema: the source route declares
+    # include_in_schema=False, so assert the declaration instead of building a
+    # full FastAPI app + generating the schema (which blew the per-test CPU
+    # budget under the loaded pre-push runner).
+    source = inspect.getsource(shared_chat_router)
+    assert 'include_in_schema=False' in source
+    assert "'/v1/conversations/shared/chat'" in source
 
 
-def test_public_shared_chat_runtime_mode_is_explicitly_off_on_every_backend_surface():
+@pytest.fixture(scope='module')
+def _runtime_surface_configs():
     with (BACKEND_DIR / 'deploy/runtime_env.yaml').open(encoding='utf-8') as handle:
         manifest = yaml.safe_load(handle)
+    charts = {}
+    for environment in ('dev', 'prod'):
+        chart_path = BACKEND_DIR / 'charts' / 'backend-listen' / f'{environment}_omi_backend_listen_values.yaml'
+        with chart_path.open(encoding='utf-8') as handle:
+            charts[environment] = yaml.safe_load(handle)
+    return manifest, charts
+
+
+def test_public_shared_chat_runtime_mode_per_backend_surface(_runtime_surface_configs):
+    # Dev enables every surface. Prod enables the Cloud Run services only: the
+    # prod load balancer sends /v1/conversations/shared/chat to Cloud Run
+    # `backend`, never to GKE backend-listen, which stays off (no Helm roll).
+    manifest, charts = _runtime_surface_configs
 
     for environment in ('dev', 'prod'):
         listener_env = manifest['environments'][environment]['gke']['backend-listen']['env']
-        assert listener_env['PUBLIC_SHARED_CONVERSATION_CHAT_MODE']['value'] == 'off'
+        assert listener_env['PUBLIC_SHARED_CONVERSATION_CHAT_MODE']['value'] == (
+            'gateway' if environment == 'dev' else 'off'
+        )
         services = manifest['environments'][environment]['cloud_run']['services']
         for service in services.values():
-            assert service['env']['PUBLIC_SHARED_CONVERSATION_CHAT_MODE']['value'] == 'off'
+            assert service['env']['PUBLIC_SHARED_CONVERSATION_CHAT_MODE']['value'] == 'gateway'
         backend_env = services['backend']['env']
         assert backend_env['PUBLIC_SHARED_CONVERSATION_CHAT_FRONTEND_AUDIENCE']['env_var'] == (
             'PUBLIC_SHARED_CONVERSATION_CHAT_FRONTEND_AUDIENCE'
@@ -978,3 +1137,218 @@ def test_public_shared_chat_runtime_mode_is_explicitly_off_on_every_backend_surf
         assert backend_env['PUBLIC_SHARED_CONVERSATION_CHAT_FRONTEND_INVOKER_SA']['env_var'] == (
             'PUBLIC_SHARED_CONVERSATION_CHAT_FRONTEND_INVOKER_SA'
         )
+
+        chart_env = {item['name']: item.get('value') for item in charts[environment]['env']}
+        assert (
+            chart_env['PUBLIC_SHARED_CONVERSATION_CHAT_FRONTEND_INVOKER_SA']
+            == {
+                'dev': '1031333818730-compute@developer.gserviceaccount.com',
+                'prod': '208440318997-compute@developer.gserviceaccount.com',
+            }[environment]
+        )
+        assert (
+            chart_env['PUBLIC_SHARED_CONVERSATION_CHAT_FRONTEND_AUDIENCE']
+            == {
+                'dev': 'https://backend-dt5lrfkkoa-uc.a.run.app',
+                'prod': 'https://api.omi.me',
+            }[environment]
+        )
+
+
+def test_rolling_anonymous_budgets_are_atomic_and_report_every_reason(monkeypatch):
+    fake_redis = fakeredis.FakeRedis()
+    monkeypatch.setattr(
+        shared_chat_limits,
+        '_ROLLING_LIMIT_LUA',
+        fake_redis.register_script(shared_chat_limits._ROLLING_LIMIT_LUA.script),
+    )
+    subject = 'a' * 64
+    for remaining in (2, 1, 0):
+        assert shared_chat_limits.check_anonymous_shared_chat_daily_limits(subject, 'conversation-1') == remaining
+    with pytest.raises(PublicSharedChatRateLimited) as exc:
+        shared_chat_limits.check_anonymous_shared_chat_daily_limits(subject, 'conversation-1')
+    assert exc.value.reason == 'free_questions_exhausted'
+    assert exc.value.retry_after > 0
+
+    monkeypatch.setattr(shared_chat_limits, 'CONVERSATION_DAILY_LIMIT', 3)
+    with pytest.raises(PublicSharedChatRateLimited) as exc:
+        shared_chat_limits.check_anonymous_shared_chat_daily_limits('b' * 64, 'conversation-1')
+    assert exc.value.reason == 'conversation_daily'
+
+    monkeypatch.setattr(shared_chat_limits, 'ANONYMOUS_GLOBAL_DAILY_LIMIT', 3)
+    with pytest.raises(PublicSharedChatRateLimited) as exc:
+        shared_chat_limits.check_anonymous_shared_chat_daily_limits('c' * 64, 'conversation-2')
+    assert exc.value.reason == 'global_daily'
+    # A rejection must not spend the free budget for the new conversation.
+    assert fake_redis.zcard('public_shared_chat:v2:free:' + 'c' * 64 + ':conversation-2') == 0
+
+
+def test_signed_budgets_are_separate_and_report_both_reasons(monkeypatch):
+    fake_redis = fakeredis.FakeRedis()
+    monkeypatch.setattr(
+        shared_chat_limits,
+        '_ROLLING_LIMIT_LUA',
+        fake_redis.register_script(shared_chat_limits._ROLLING_LIMIT_LUA.script),
+    )
+    monkeypatch.setattr(shared_chat_limits, 'SIGNED_USER_DAILY_LIMIT', 2)
+    monkeypatch.setattr(shared_chat_limits, 'SIGNED_GLOBAL_DAILY_LIMIT', 2)
+    shared_chat_limits.check_signed_shared_chat_daily_limits('uid-1')
+    shared_chat_limits.check_signed_shared_chat_daily_limits('uid-1')
+    with pytest.raises(PublicSharedChatRateLimited) as exc:
+        shared_chat_limits.check_signed_shared_chat_daily_limits('uid-1')
+    assert exc.value.reason == 'signed_user_daily'
+    with pytest.raises(PublicSharedChatRateLimited) as exc:
+        shared_chat_limits.check_signed_shared_chat_daily_limits('uid-2')
+    assert exc.value.reason == 'signed_global_daily'
+    assert fake_redis.zcard('public_shared_chat:v2:signed:uid-2') == 0
+
+
+@pytest.mark.parametrize(
+    'policy,reason',
+    [
+        ('public_shared_conversation_chat:per_ip', 'subject_minute'),
+        ('public_shared_conversation_chat:global', 'global_minute'),
+    ],
+)
+def test_minute_limits_report_reason(policy, reason):
+    def check(_key, current_policy, limit, _window):
+        return (False, 0, 13) if current_policy == policy else (True, limit - 1, 0)
+
+    with pytest.raises(PublicSharedChatRateLimited) as exc:
+        check_public_shared_chat_rate_limits('a' * 64, rate_limit_check=check)
+    assert (exc.value.reason, exc.value.retry_after) == (reason, 13)
+
+
+def test_signed_route_verifies_token_and_uses_only_signed_budget(monkeypatch):
+    calls = []
+    monkeypatch.setenv('PUBLIC_SHARED_CONVERSATION_CHAT_MODE', 'gateway')
+    monkeypatch.setattr(
+        shared_chat_router.firebase_admin.auth,
+        'verify_id_token',
+        lambda token, check_revoked: {'uid': 'omi-user'} if token == 'valid' and check_revoked else {},
+    )
+    monkeypatch.setattr(shared_chat_router.users_db, 'is_exists_user', lambda uid: calls.append(('user', uid)) or True)
+    monkeypatch.setattr(
+        shared_chat_router,
+        'check_signed_shared_chat_daily_limits',
+        lambda uid: calls.append(('signed_budget', uid)) or 'test-reservation',
+    )
+    monkeypatch.setattr(
+        shared_chat_router,
+        'check_public_shared_chat_rate_limits',
+        lambda _subject: (_ for _ in ()).throw(AssertionError('anonymous budget used')),
+    )
+    monkeypatch.setattr(
+        shared_chat_router,
+        'resolve_shared_public_conversation',
+        lambda _id: type('Resolved', (), {'conversation': {'transcript_segments': []}})(),
+    )
+
+    async def answer(_messages):
+        calls.append(('gateway',))
+        return 'Signed answer.'
+
+    monkeypatch.setattr(shared_chat_router, 'invoke_public_shared_conversation_chat_gateway', answer)
+    app = FastAPI()
+    app.include_router(shared_chat_router.router)
+    app.dependency_overrides[shared_chat_router.require_trusted_frontend_subject] = lambda: 'a' * 64
+    response = TestClient(app).post(
+        '/v1/conversations/shared/chat', headers={'X-Omi-User-Id-Token': 'valid'}, json=_valid_request()
+    )
+    assert response.status_code == 200
+    assert response.json() == {'message': 'Signed answer.', 'remaining_free_questions': None}
+    assert calls == [('signed_budget', 'omi-user'), ('user', 'omi-user'), ('gateway',)]
+
+
+def test_non_omi_and_invalid_token_never_reach_gateway(monkeypatch):
+    monkeypatch.setenv('PUBLIC_SHARED_CONVERSATION_CHAT_MODE', 'gateway')
+    monkeypatch.setattr(
+        shared_chat_router.firebase_admin.auth,
+        'verify_id_token',
+        lambda token, check_revoked: {'uid': 'new-user'} if token == 'valid' else (_ for _ in ()).throw(ValueError()),
+    )
+    monkeypatch.setattr(shared_chat_router.users_db, 'is_exists_user', lambda _uid: False)
+    monkeypatch.setattr(
+        shared_chat_router,
+        'resolve_shared_public_conversation',
+        lambda _id: (_ for _ in ()).throw(AssertionError('Firestore conversation read')),
+    )
+    releases = []
+    monkeypatch.setattr(
+        shared_chat_router,
+        'release_signed_shared_chat_daily_limits',
+        lambda uid, reservation: releases.append((uid, reservation)),
+    )
+    app = FastAPI()
+    app.include_router(shared_chat_router.router)
+    app.dependency_overrides[shared_chat_router.require_trusted_frontend_subject] = lambda: 'a' * 64
+    client = TestClient(app)
+    for token, status, reason in [('invalid', 401, 'invalid_token'), ('valid', 403, 'no_omi_account')]:
+        response = client.post(
+            '/v1/conversations/shared/chat', headers={'X-Omi-User-Id-Token': token}, json=_valid_request()
+        )
+        assert response.status_code == status
+        assert response.json()['reason'] == reason
+    assert releases == [('new-user', 'test-reservation')]
+
+
+@pytest.mark.parametrize('reason', ['free_questions_exhausted', 'conversation_daily', 'global_daily'])
+def test_anonymous_daily_rejections_skip_firestore_and_gateway(monkeypatch, reason):
+    monkeypatch.setenv('PUBLIC_SHARED_CONVERSATION_CHAT_MODE', 'gateway')
+    monkeypatch.setattr(shared_chat_router, 'check_public_shared_chat_rate_limits', lambda _subject: None)
+    monkeypatch.setattr(
+        shared_chat_router,
+        'check_anonymous_shared_chat_daily_limits',
+        lambda *_args: (_ for _ in ()).throw(PublicSharedChatRateLimited(42, reason)),
+    )
+    monkeypatch.setattr(
+        shared_chat_router,
+        'resolve_shared_public_conversation',
+        lambda _id: (_ for _ in ()).throw(AssertionError('Firestore read')),
+    )
+    app = FastAPI()
+    app.include_router(shared_chat_router.router)
+    app.dependency_overrides[shared_chat_router.require_trusted_frontend_subject] = lambda: 'a' * 64
+    response = TestClient(app).post('/v1/conversations/shared/chat', json=_valid_request())
+    assert response.status_code == 429
+    assert response.json() == {'reason': reason, 'retry_after': 42}
+    assert response.headers['Retry-After'] == '42'
+
+
+@pytest.mark.parametrize('reason', ['signed_user_daily', 'signed_global_daily'])
+def test_signed_limit_rejection_skips_firestore_and_gateway(monkeypatch, reason):
+    monkeypatch.setenv('PUBLIC_SHARED_CONVERSATION_CHAT_MODE', 'gateway')
+    monkeypatch.setattr(
+        shared_chat_router.firebase_admin.auth,
+        'verify_id_token',
+        lambda _token, check_revoked: {'uid': 'omi-user'} if check_revoked else {},
+    )
+    monkeypatch.setattr(
+        shared_chat_router,
+        'check_signed_shared_chat_daily_limits',
+        lambda _uid: (_ for _ in ()).throw(PublicSharedChatRateLimited(18, reason)),
+    )
+    monkeypatch.setattr(
+        shared_chat_router.users_db,
+        'is_exists_user',
+        lambda _uid: (_ for _ in ()).throw(AssertionError('Firestore user read')),
+    )
+    app = FastAPI()
+    app.include_router(shared_chat_router.router)
+    app.dependency_overrides[shared_chat_router.require_trusted_frontend_subject] = lambda: 'a' * 64
+    response = TestClient(app).post(
+        '/v1/conversations/shared/chat', headers={'X-Omi-User-Id-Token': 'valid'}, json=_valid_request()
+    )
+    assert response.status_code == 429
+    assert response.json() == {'reason': reason, 'retry_after': 18}
+
+
+def test_shared_chat_cost_limits_are_pinned():
+    assert shared_chat_limits.SUBJECT_MINUTE_LIMIT == 8
+    assert shared_chat_limits.ANONYMOUS_FREE_QUESTIONS == 3
+    assert shared_chat_limits.CONVERSATION_DAILY_LIMIT == 60
+    assert shared_chat_limits.ANONYMOUS_GLOBAL_MINUTE_LIMIT == 20
+    assert shared_chat_limits.ANONYMOUS_GLOBAL_DAILY_LIMIT == 3_000
+    assert shared_chat_limits.SIGNED_USER_DAILY_LIMIT == 30
+    assert shared_chat_limits.SIGNED_GLOBAL_DAILY_LIMIT == 2_000
+    assert shared_chat_limits.DAY_SECONDS == 86_400

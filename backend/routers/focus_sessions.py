@@ -1,17 +1,22 @@
 """Focus sessions — focus/distraction tracking and statistics."""
 
-from datetime import datetime
-from typing import Dict, List, Optional
+from datetime import datetime, tzinfo
+import logging
+from typing import Any, Dict, List, Mapping, Optional
+from zoneinfo import ZoneInfo
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 
 from models.focus_session import FocusSession, FocusStats
+from models.screen_activity import ScreenActivityCoverage
 from models.shared import StatusResponse
 import database.focus_sessions as focus_sessions_db
 import database.screen_activity as screen_activity_db
 from utils.other import endpoints as auth
 from utils.request_validation import validate_calendar_date
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter()
 
@@ -27,6 +32,20 @@ class CreateFocusSessionRequest(BaseModel):
     description: str = Field(..., min_length=1, max_length=5000)
     message: str | None = Field(None, max_length=5000)
     duration_seconds: int | None = Field(None, ge=0, le=86400)
+
+
+def _user_zone(uid: str) -> tzinfo:
+    """The zone whose calendar day the user's focus sessions are bucketed in.
+
+    Resolved lazily: ``database.notifications`` pulls Firestore symbols at
+    import time. Falls back to UTC when the stored zone is missing or unusable.
+    """
+    from database.notifications import resolve_user_timezone
+
+    try:
+        return ZoneInfo(resolve_user_timezone(uid))
+    except Exception:
+        return ZoneInfo('UTC')
 
 
 # ============================================================================
@@ -57,7 +76,26 @@ def get_focus_sessions(
     uid: str = Depends(auth.get_current_user_uid),
 ):
     date = validate_calendar_date(date)
-    return focus_sessions_db.get_focus_sessions(uid, limit=limit, offset=offset, date=date)
+    # Only a dated read needs the zone; an undated list keeps its existing
+    # behavior and skips the user lookup entirely.
+    zone = _user_zone(uid) if date else None
+    raw_sessions = focus_sessions_db.get_focus_sessions(uid, limit=limit, offset=offset, date=date, tz=zone)
+
+    def _log_skipped_session(record: Any, exc: Exception) -> None:
+        doc_id = 'unknown'
+        try:
+            if isinstance(record, (dict, Mapping)):
+                raw_id = record.get('id')
+                if raw_id is not None:
+                    doc_id = str(raw_id)
+        except Exception:
+            doc_id = 'unknown'
+        try:
+            logger.warning("Skipping malformed focus session %s: %s", doc_id, type(exc).__name__)
+        except Exception:
+            pass
+
+    return FocusSession.deserialize_many_safe(raw_sessions, on_error=_log_skipped_session)
 
 
 @router.delete('/v1/focus-sessions/{session_id}', tags=['focus-sessions'], response_model=StatusResponse)
@@ -65,7 +103,9 @@ def delete_focus_session(
     session_id: str,
     uid: str = Depends(auth.get_current_user_uid),
 ):
-    focus_sessions_db.delete_focus_session(uid, session_id)
+    deleted = focus_sessions_db.delete_focus_session(uid, session_id)
+    if not deleted:
+        raise HTTPException(status_code=404, detail='Focus session not found')
     return {'status': 'ok'}
 
 
@@ -75,7 +115,7 @@ def get_focus_stats(
     uid: str = Depends(auth.get_current_user_uid),
 ):
     date = validate_calendar_date(date)
-    return focus_sessions_db.get_focus_stats(uid, date=date)
+    return focus_sessions_db.get_focus_stats(uid, date=date, tz=_user_zone(uid))
 
 
 class ScreenActivityRow(BaseModel):
@@ -100,6 +140,7 @@ class ScreenActivityAppSummary(BaseModel):
 class ScreenActivitySummaryResponse(BaseModel):
     apps: Dict[str, ScreenActivityAppSummary]
     total_screenshots: int
+    coverage: Optional[ScreenActivityCoverage] = None
 
 
 @router.get('/v1/screen-activity', tags=['screen-activity'], response_model=List[ScreenActivityRow])
