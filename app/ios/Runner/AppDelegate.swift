@@ -113,6 +113,7 @@ final class QuickActionsIconPatcher: NSObject {
       end: { [weak self] in
           self?.endNativeSyncTransferBackgroundTask()
       },
+      seal: { OmiBatchAudioWriter.shared.finishForTermination() },
       notifyExpired: { [weak self] reason in
           self?.syncTransferChannel?.invokeMethod("expired", arguments: ["reason": reason])
       }
