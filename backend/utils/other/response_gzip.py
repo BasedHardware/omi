@@ -108,8 +108,8 @@ class GatedGZipMiddleware:
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope['type'] == 'http':
             path = scope.get('path', '')
-            # GET /v2/messages is the buffered history read; only the POST reply streams.
-            if _is_exempt(path) and not (path == '/v2/messages' and scope.get('method') == 'GET'):
+            # Only the POST /v2/messages reply streams; history reads and deletes are buffered.
+            if _is_exempt(path) and (path != '/v2/messages' or scope.get('method') == 'POST'):
                 await self.app(scope, receive, send)
                 return
             accept_encoding = _header(scope, 'accept-encoding')

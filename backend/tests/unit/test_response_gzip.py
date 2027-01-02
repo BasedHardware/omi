@@ -37,6 +37,10 @@ def _build_app() -> FastAPI:
     async def history():
         return BIG_BODY
 
+    @app.delete('/v2/messages')
+    async def clear():
+        return BIG_BODY
+
     @app.post('/v2/chat/completions')
     async def completions():
         return StreamingResponse(iter([b'{"tok": "' + b'x' * 8000 + b'"}']), media_type='application/json')
@@ -112,6 +116,11 @@ def test_mobile_chat_stream_not_compressed():
 
 def test_mobile_chat_history_stays_compressed():
     r = client.get('/v2/messages', headers={'Accept-Encoding': 'gzip'})
+    assert r.headers.get('content-encoding') == 'gzip'
+
+
+def test_mobile_chat_delete_stays_compressed():
+    r = client.delete('/v2/messages', headers={'Accept-Encoding': 'gzip'})
     assert r.headers.get('content-encoding') == 'gzip'
 
 

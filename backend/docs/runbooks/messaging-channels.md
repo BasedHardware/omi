@@ -431,7 +431,7 @@ The model samples ready results, then checks fresh session/account/deletion/link
 generation/revision/incarnation fences in one projected BatchGet (150 ms maximum).
 A failed, late or saturated check discards both components; cap exhaustion is
 `summary_pending`. A pending/failed digest preserves a freshly validated summary.
-After the history window start moves, one bounded source page carries the dropped span until the refresh covers it. Direct runner callers without the router retain the 150 ms bounded prepare
+After the history window start moves, one bounded source page is added only when it contains the entire dropped span; longer backlogs remain for background refresh. Direct runner callers without the router retain the 150 ms bounded prepare
 seam. Summarization only runs
 after the turn in tracked background tasks, at most 8 per process, one per session,
 and 60 seconds per job. Failed/missing indexes, model errors, CAS conflicts and timeouts are logged

@@ -221,6 +221,13 @@ def test_dropped_span_is_carried_until_refresh(summary):
     assert stale['summary'] == summary and result['digest'] == 'd'
 
 
+def test_dropped_span_reads_from_the_stored_cursor():
+    store = SpanStore()
+    cursor = {'id': 'prev', 'at': '2026-01-01T00:00:00+00:00'}
+    asyncio.run(context_module.cover_dropped_span(dict(STALE, cursor=cursor), 'u', 's', ['8'], store=store))
+    assert store.calls == [('8', cursor)]
+
+
 @pytest.mark.parametrize(
     'anchor,store,reads',
     [

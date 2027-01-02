@@ -174,7 +174,7 @@ def _prepared_result(state, digest, *, pending=False):
         )
     )
     CONTEXT_TURNS.labels(context_surface(), outcome).inc()
-    result = {
+    result: dict[str, Any] = {
         'summary': summary[:SUMMARY_CHARS] if isinstance(summary, str) else '',
         'digest': digest if readable and isinstance(digest, str) else '',
     }
