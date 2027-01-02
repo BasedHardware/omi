@@ -446,7 +446,7 @@ func TestVendorDispatchConcurrencyAndShutdown(t *testing.T) {
 			select {
 			case <-vendor.started:
 			case <-t.Context().Done():
-				t.Fatal("a freed slot did not refill immediately")
+				t.Fatal("a freed slot did not refill")
 			}
 			cancel()
 			select {
@@ -483,5 +483,4 @@ func TestVendorDispatchIdle(t *testing.T) {
 			t.Fatal("vendor did not park")
 		}
 	}
-
 }

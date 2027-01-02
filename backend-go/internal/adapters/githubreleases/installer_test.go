@@ -41,9 +41,10 @@ func TestInstallerProgress(t *testing.T) {
 		if body == nil {
 			t.Fatal("installer unavailable")
 		}
-		defer body.Close()
-		if n, err := io.Copy(io.Discard, body); err == nil {
-			t.Fatalf("downloaded %d bytes without timing out", n)
+		n, err := io.Copy(io.Discard, body)
+		timeout, ok := errors.AsType[net.Error](err)
+		if closeErr := body.Close(); closeErr != nil || !ok || !timeout.Timeout() {
+			t.Fatalf("expected idle timeout after %d bytes: %v, close: %v", n, err, closeErr)
 		}
 	})
 }
