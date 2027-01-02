@@ -504,8 +504,8 @@ class WorkerProcess:
 LIVE_EMBEDDING_PORT_ENV = 'BATCH_PIPELINE_LIVE_EMBEDDING_PORT'
 LIVE_EMBEDDING_MEMORY_ENV = 'BATCH_PIPELINE_LIVE_EMBEDDING_MEMORY_LIMIT'
 # Serve on after SIGTERM: NEG detach took 11.8-12.5s (apid, 2026-12-15) and this pod has no preStop,
-# so match apid's 25s sleep to avoid Gateway 502s on rolls and preemptions (25 + 30 fits the 480s grace).
-LIVE_EMBEDDING_DRAIN_SECONDS = 25.0
+# so keep a 16s drain window to outlast detach without adding idle roll drag (16 + 30 fits the 480s grace).
+LIVE_EMBEDDING_DRAIN_SECONDS = 16.0
 
 
 def live_embedding_config() -> tuple[int, str, float] | None:

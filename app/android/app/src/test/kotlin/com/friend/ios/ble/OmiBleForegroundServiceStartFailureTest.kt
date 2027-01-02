@@ -15,9 +15,11 @@ import android.os.Handler
 import android.os.Looper
 import com.friend.ios.R
 import java.time.Duration
+import org.junit.After
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
@@ -26,13 +28,17 @@ import org.robolectric.annotation.Implementation
 import org.robolectric.annotation.Implements
 import org.robolectric.shadow.api.Shadow
 import org.robolectric.shadows.ShadowNetwork
+import org.robolectric.util.ReflectionHelpers
 
 /** Simulate Android refusing a foreground start or a default-network callback. */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], application = Application::class)
 class OmiBleForegroundServiceStartFailureTest {
     private val app = RuntimeEnvironment.getApplication()
-    private val handler = Handler(Looper.getMainLooper())
+
+    @After fun tearDown() {
+        ReflectionHelpers.setStaticField(OmiBleManager::class.java, "_instance", null)
+    }
 
     @Test fun refusedUpdateRestorePostsReconnectNoticeUnlessDisconnected() {
         val address = "AA:BB:CC:DD:EE:FF"
@@ -90,41 +96,37 @@ class OmiBleForegroundServiceStartFailureTest {
 
     @Test
     @Config(shadows = [RefusingConnectivity::class])
-    fun offlineSnapshotSurvivesRefusalAndRetryRestoresLossCallback() {
+    fun networkCallbackRefusalKeepsOfflineSnapshotWithoutSpeculativeRetry() {
         val manager = app.getSystemService(ConnectivityManager::class.java)
         val fake = Shadow.extract<RefusingConnectivity>(manager)
-        val changes = mutableListOf<Boolean>()
-        val watch = BleNetworkWatch(manager, handler) { changes.add(it) }
-        watch.start()
-        assertFalse(watch.online)
+        val controller = Robolectric.buildService(OmiBleForegroundService::class.java).create()
+        val service = controller.get()
+        val onlineField = OmiBleForegroundService::class.java.getDeclaredField("online").apply { isAccessible = true }
+        assertFalse(onlineField.getBoolean(service))
         assertEquals(1, fake.attempts)
-        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(6))
-        assertEquals(2, fake.attempts)
-        val network = ShadowNetwork.newInstance(42)
-        fake.callback!!.onAvailable(network)
-        assertTrue(watch.online)
-        fake.callback!!.onLost(network)
-        assertFalse(watch.online)
-        assertEquals(listOf(true, false), changes)
-        watch.stop()
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMinutes(1))
+        assertEquals(1, fake.attempts)
+        controller.destroy()
         assertNull(fake.callback)
     }
 
     @Test
     @Config(shadows = [RefusingConnectivity::class])
-    fun registrationRetriesOnlyOnceAndStopCancelsPendingRetry() {
+    fun registeredNetworkCallbackTracksAvailabilityAndUnregistersOnDestroy() {
         val manager = app.getSystemService(ConnectivityManager::class.java)
         val fake = Shadow.extract<RefusingConnectivity>(manager)
-        fake.failures = 10
-        val watch = BleNetworkWatch(manager, handler) {}
-        watch.start()
-        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMinutes(1))
-        assertEquals(2, fake.attempts)
-        assertFalse(watch.online)
-        watch.stop()
-        BleNetworkWatch(manager, handler) {}.apply { start(); stop() }
-        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMinutes(1))
-        assertEquals(3, fake.attempts)
-        assertFalse(BleNetworkWatch(null, handler) {}.apply { start() }.online)
+        fake.failures = 0
+        val controller = Robolectric.buildService(OmiBleForegroundService::class.java).create()
+        val service = controller.get()
+        val onlineField = OmiBleForegroundService::class.java.getDeclaredField("online").apply { isAccessible = true }
+        assertFalse(onlineField.getBoolean(service))
+        assertNotNull(fake.callback)
+        val network = ShadowNetwork.newInstance(42)
+        fake.callback!!.onAvailable(network)
+        assertTrue(onlineField.getBoolean(service))
+        fake.callback!!.onLost(network)
+        assertFalse(onlineField.getBoolean(service))
+        controller.destroy()
+        assertNull(fake.callback)
     }
 }

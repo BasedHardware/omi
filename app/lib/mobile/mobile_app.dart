@@ -87,7 +87,8 @@ class _MobileAppState extends State<MobileApp> {
             },
             productBuilder: (context) => AccountCutoverBlockingGate(
               // Re-read local consent and completion on auth rebuilds too.
-              productBuilder: (_) => SignedInLanding(opensHome: MobileApp.opensHome()),
+              // ignore: prefer_const_constructors
+              productBuilder: (_) => SignedInLanding(),
             ),
           );
         } else {
@@ -103,13 +104,10 @@ class _MobileAppState extends State<MobileApp> {
 class SignedInLanding extends StatefulWidget {
   const SignedInLanding({
     super.key,
-    this.opensHome,
     this.home = const HomePageWrapper(),
     this.onboarding = const OnboardingWrapper(),
   });
 
-  /// Snapshot passed by [MobileApp] so auth-driven rebuilds re-evaluate landing state.
-  final bool? opensHome;
   final Widget home;
   final Widget onboarding;
 

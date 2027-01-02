@@ -12,7 +12,17 @@ class DiscoveryReconnectPolicyTest {
         val attempts = listOf(1, 2, 3, 4, 5, 6, 7, 40)
         assertEquals(
             listOf(3_000L, 3_000L, 4_000L, 8_000L, 16_000L, 32_000L, 60_000L, 60_000L),
-            attempts.map(p::ordinaryDelayMs),
+            attempts.map { p.ordinaryDelayMs(it) },
+        )
+        // Established drops (non-133) keep the 3 s re-park delay regardless of retry count.
+        assertEquals(
+            List(attempts.size) { 3_000L },
+            attempts.map { p.ordinaryDelayMs(it, established = true, status = 8) },
+        )
+        // Status 133 still backs off even after a brief established connection.
+        assertEquals(
+            listOf(3_000L, 3_000L, 4_000L, 8_000L, 16_000L, 32_000L, 60_000L, 60_000L),
+            attempts.map { p.ordinaryDelayMs(it, established = true, status = 133) },
         )
         assertNull(p.consumeRetirementBackoffMs("A"))
         p.onDiscoveryRetirement("A")
