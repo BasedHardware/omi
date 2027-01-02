@@ -299,18 +299,18 @@ def test_recording_shadow_is_dark_until_reader_and_retention_are_live(key):
     assert yaml.load(slot.read_text(), Loader=SAFE_LOADER)[key] == slot_expected
 
 
-def test_part_custody_shadow_is_off_in_every_manifest():
-    key, off = 'SYNC_PART_CUSTODY_SHADOW_SAMPLE_PCT', {'value': '0', 'category': 'telemetry'}
+def test_part_custody_shadow_samples_one_percent_in_every_manifest():
+    key, sampled = 'SYNC_PART_CUSTODY_SHADOW_SAMPLE_PCT', {'value': '1', 'category': 'ops_kill'}
     for stage, env in COMPOSER['compose_manifest']()['environments'].items():
         cloud = env['cloud_run']
         for service in (env['desktop_backend'], *cloud['services'].values(), *cloud['jobs'].values()):
-            assert service['env'][key] == off
+            assert service['env'][key] == sampled
         for chart in ('backend-listen', 'pusher'):
-            assert env['gke'][chart]['env'][key] == off
+            assert env['gke'][chart]['env'][key] == sampled
             for filename in ('values.yaml', f"{stage}_omi_{chart.replace('-', '_')}_values.yaml"):
                 values = yaml.load((ROOT / 'backend/charts' / chart / filename).read_text(), Loader=SAFE_LOADER)
-                assert [item['value'] for item in values['env'] if item['name'] == key] == ['0']
+                assert [item['value'] for item in values['env'] if item['name'] == key] == ['1']
     worker = ROOT / 'backend/charts/batch-pipeline-worker'
     slot = ROOT / 'backend/deploy/listen-canary-slot-b.values.yaml'
     for manifest in (worker / 'values.yaml', *worker.glob('*prod*.yaml'), slot):
-        assert yaml.load(manifest.read_text(), Loader=SAFE_LOADER)[key] == '0', manifest
+        assert yaml.load(manifest.read_text(), Loader=SAFE_LOADER)[key] == '1', manifest

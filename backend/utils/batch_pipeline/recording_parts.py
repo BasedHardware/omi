@@ -595,7 +595,7 @@ def _defer_review(client, ref, now, expired):
             return  # cancelled or settled meanwhile
         failures = int(row.get('review_failures') or 0) + 1
         delay = min(REVIEW_RETRY * 2 ** min(failures - 1, 5), MAX_REVIEW_RETRY)
-        fields = dict(review_at=now + delay, review_failures=failures)
+        fields: dict[str, object] = dict(review_at=now + delay, review_failures=failures)
         if expired:
             fields['expired'] = sorted(expired.union(row.get('expired', [])))
         tx.update(ref, fields)

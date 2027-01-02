@@ -124,12 +124,14 @@ def pack(raw=None, **fields):
     )
 
 
-@pytest.mark.parametrize('value', [None, '', '0', '0.0', '-1', '101', 'nan', 'inf', 'true', 'yes'])
-def test_only_a_percentage_turns_it_on(monkeypatch, world, value):
-    if value is None:
-        monkeypatch.delenv('SYNC_PART_CUSTODY_SHADOW_SAMPLE_PCT')
-    else:
-        monkeypatch.setenv('SYNC_PART_CUSTODY_SHADOW_SAMPLE_PCT', value)
+def test_unset_samples_one_percent(monkeypatch):
+    monkeypatch.delenv('SYNC_PART_CUSTODY_SHADOW_SAMPLE_PCT', raising=False)
+    assert part_shadow_percent() == 1
+
+
+@pytest.mark.parametrize('value', ['', '0', '0.0', '-1', '101', 'nan', 'inf', 'false', 'off'])
+def test_zero_or_no_percentage_kills_it(monkeypatch, world, value):
+    monkeypatch.setenv('SYNC_PART_CUSTODY_SHADOW_SAMPLE_PCT', value)
     assert part_shadow_percent() == 0
     assert observe() == {}
     assert asyncio.run(shadow.keep_staged(['/does/not/exist'])) is None

@@ -1,9 +1,10 @@
 """Count what parts custody (``recording_parts.take``) would do with refused late uploads (SCA-11601). Temporary.
 
-Off unless ``SYNC_PART_CUSTODY_SHADOW_SAMPLE_PCT`` is above 0. For that share of ``session_mismatch`` and
-``audio_coverage_unproven`` refusals it copies one file's bytes into memory and, after the answer is decided, runs the
-same ownership checks, cutter and coverage check as ``take``. It never changes the answer and never writes a receipt,
-an object or a row. One upload at a time per process; anything over a limit is dropped.
+``SYNC_PART_CUSTODY_SHADOW_SAMPLE_PCT`` is the share of refusals sampled, and the kill switch: 1 by default, 0 is off.
+For that share of ``session_mismatch`` and ``audio_coverage_unproven`` refusals it copies one file's bytes into memory
+and, after the answer is decided, runs the same ownership checks, cutter and coverage check as ``take``. It never changes the
+answer and never writes a receipt, an object or a row. One upload at a time per process; anything over a limit is
+dropped.
 
 Metrics carry only a branch, an outcome and a length bucket. Nothing here can raise into the request.
 """
@@ -239,6 +240,8 @@ def _plan(name, raw, deadline, *, uid, cid, sid, source, device, clock):
         raise _Stop('budget_skipped')
     entry, body, offsets, phone_edges, decoded = frames
     ahead = phone_clock_ahead(clock)
+    if ahead is None:
+        raise _Stop('clock_untrusted')
     edges = [edge - ahead for edge in phone_edges]
     if edges[-1] > clock[1] + 1:
         raise _Stop('clock_untrusted')

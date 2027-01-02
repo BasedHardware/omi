@@ -112,7 +112,7 @@ env:
   - name: SYNC_PART_TRANSCRIBE
     value: "false"
   - name: SYNC_PART_CUSTODY_SHADOW_SAMPLE_PCT
-    value: "0"
+    value: "1"
   - name: GO_RECORDING_STATE_READS
     value: "false"
   - name: GO_OWNER_RETRY
