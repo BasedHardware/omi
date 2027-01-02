@@ -313,6 +313,7 @@
 {"method": "DELETE", "path": "/v1/staged-tasks/{task_id}", "python": "served", "records": "get_current_user_uid"}
 {"method": "PATCH", "path": "/v1/staged-tasks/batch-scores", "python": "served", "records": "get_current_user_uid"}
 {"method": "POST", "path": "/v1/staged-tasks", "python": "served", "records": "get_current_user_uid"}
+{"method": "POST", "path": "/v1/users/support-chat-token", "python": "served", "records": "get_current_user_uid_no_byok_validation"}
 {"method": "GET", "path": "/v1/sync/audio/{conversation_id}/{audio_file_id}", "python": "served", "records": "get_current_user_uid"}
 {"method": "POST", "path": "/v1/sync/audio/{conversation_id}/precache", "python": "served", "records": "get_current_user_uid"}
 {"method": "GET", "path": "/v1/sync/audio/{conversation_id}/urls", "python": "served", "records": "get_current_user_uid"}

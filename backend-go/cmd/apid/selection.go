@@ -115,6 +115,7 @@ func registeredUnits() registry {
 		readUnit(transcribehttp.AvailabilityDeclaration(), (*batch).sttAvailability),
 		full((*batch).promoteStaged),
 		mixed((*batch).tasks, "/v1/staged-tasks"), full((*batch).staging),
+		full((*batch).supportChat),
 		full((*batch).audioFile), full((*batch).precache), full((*batch).audioURLs),
 		full((*batch).captureEnd), full((*batch).captureManifest),
 		full((*batch).captureReceipts), full((*batch).captureUpload),

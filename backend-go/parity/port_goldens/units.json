@@ -2131,6 +2131,15 @@
         "POST /v1/calendar/meetings/reconcile"
       ]
     },
+    "support-chat": {
+      "python_sources": [
+        "backend/routers/support_chat.py",
+        "backend/utils/support_chat_token.py"
+      ],
+      "routes": [
+        "POST /v1/users/support-chat-token"
+      ]
+    },
     "flag-experiments": {
       "python_sources": [
         "backend/routers/flag_experiments.py",

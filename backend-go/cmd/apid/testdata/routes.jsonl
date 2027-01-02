@@ -313,6 +313,7 @@
 {"unit":"staged-writes","method":"DELETE","path":"/v1/staged-tasks/{task_id}","effect":"mutation","auth_activity":"with_activity_hooks","python_activity":"records","mountable_in_mode":false}
 {"unit":"staged-writes","method":"PATCH","path":"/v1/staged-tasks/batch-scores","effect":"mutation","auth_activity":"with_activity_hooks","python_activity":"records","mountable_in_mode":false}
 {"unit":"staged-writes","method":"POST","path":"/v1/staged-tasks","effect":"mutation","auth_activity":"with_activity_hooks","python_activity":"records","mountable_in_mode":false}
+{"unit":"support-chat","method":"POST","path":"/v1/users/support-chat-token","effect":"pure_read","auth_activity":"with_activity_hooks","python_activity":"records","mountable_in_mode":false}
 {"unit":"synchttp-audio-file","method":"GET","path":"/v1/sync/audio/{conversation_id}/{audio_file_id}","effect":"mutation","auth_activity":"with_activity_hooks","python_activity":"records","mountable_in_mode":false}
 {"unit":"synchttp-audio-precache","method":"POST","path":"/v1/sync/audio/{conversation_id}/precache","effect":"mutation","auth_activity":"with_activity_hooks","python_activity":"records","mountable_in_mode":false}
 {"unit":"synchttp-audio-urls","method":"GET","path":"/v1/sync/audio/{conversation_id}/urls","effect":"mutation","auth_activity":"with_activity_hooks","python_activity":"records","mountable_in_mode":false}
