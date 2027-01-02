@@ -96,6 +96,21 @@ def test_resource_can_delegate_to_another_authorization_server(monkeypatch):
     assert metadata['authorization_endpoint'] == METADATA['authorization_endpoint']
 
 
+def test_http_authorization_server_metadata_is_not_fetched(monkeypatch):
+    fetched = []
+
+    async def request(client, method, url, **kwargs):
+        fetched.append((method, url))
+        if url == f'https://mcp.example{RESOURCE_PATH}/mcp':
+            return httpx.Response(200, json={'authorization_servers': ['http://accounts.example']})
+        return httpx.Response(404)
+
+    monkeypatch.setattr(mcp_client, 'pinned_request', request)
+    assert asyncio.run(mcp_client.discover_oauth_metadata('https://mcp.example/mcp', uid='owner')) is None
+    assert asyncio.run(mcp_client.discover_oauth_metadata('http://good.example/mcp', uid='owner')) is None
+    assert not any(url.startswith('http://') and AS_PATH in url for _, url in fetched)
+
+
 def test_reauthorization_must_match_stored_token_origin(route):
     tokens = route['app']['external_integration']['mcp_oauth_tokens']
     tokens['token_endpoint'] = METADATA['token_endpoint']

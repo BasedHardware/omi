@@ -154,6 +154,9 @@ async def _get_metadata(client: httpx.AsyncClient, url: str, *, uid: str) -> dic
 async def _get_authorization_server_metadata(
     client: httpx.AsyncClient, url: str, *, uid: str
 ) -> Optional[dict[str, Any]]:
+    origin = _url_origin_key(url)
+    if origin is None or origin[0] != 'https':
+        return None
     data = await _get_metadata(client, url, uid=uid)
     for key in ("authorization_endpoint", "token_endpoint"):
         if not isinstance(data.get(key), str) or not data[key]:
