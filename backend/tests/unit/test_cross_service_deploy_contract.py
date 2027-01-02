@@ -19,7 +19,7 @@ import shutil
 import subprocess
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import Callable
+from typing import Callable, Iterator
 
 import pytest
 import yaml
@@ -255,10 +255,13 @@ def _policy_reads_once_per_module(read_rows):
 
 
 @pytest.fixture(scope='module')
-def results(tmp_path_factory: pytest.TempPathFactory) -> Results:
+def results(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Results]:
     with pytest.MonkeyPatch.context() as patch, cyclic_gc_paused(), module_walks_reused():
         patch.setattr(contract, 'policy_env_reads', _policy_reads_once_per_module(contract.policy_env_reads))
-        return _evaluate_all(tmp_path_factory)
+        evaluated = _evaluate_all(tmp_path_factory)
+    yield evaluated
+    # Thousands of indexed syntax trees: free them here, not by a slow collection at interpreter exit.
+    contract._INDEX_CACHE.clear()
 
 
 def _evaluate_all(tmp_path_factory: pytest.TempPathFactory) -> Results:
