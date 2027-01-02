@@ -1471,6 +1471,9 @@ def _declared_backend_metric_names() -> set[str]:
             continue
         source = path.read_text(encoding="utf-8", errors="ignore")
         names |= set(_METRIC_DECLARATION.findall(source))
+        if path == REPO / 'backend/utils/translation_core/metrics.py':
+            # Translation creates or reuses registered counters through this helper.
+            names.update(re.findall(r"_counter\(\s*['\"]([a-zA-Z0-9_:]+)['\"]", source))
         # Resolve the bounded lifecycle helper's literal prefixes through its
         # real collector, rather than allowlisting names no producer emits.
         for prefix in re.findall(r"PhaseMetrics\(\s*['\"]([a-zA-Z0-9_:]+)['\"]", source):
