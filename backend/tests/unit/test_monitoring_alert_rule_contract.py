@@ -1,9 +1,13 @@
 """Static contracts for Grafana alert rules."""
 
 import json
+import os
 import re
+import shutil
+import subprocess
 from pathlib import Path
 
+import pytest
 import yaml
 from prometheus_client import CollectorRegistry
 from prometheus_client.parser import text_string_to_metric_families
@@ -134,7 +138,7 @@ COUNTER_FN_ON_GAUGE_DEBT = {
     #
     # These are NOT being rewritten here. Their thresholds were calibrated
     # empirically against the wrong values, so a mechanical rewrite would silently
-    # re-tune 12 rules, 5 of which page. That needs its own change with a human
+    # re-tune these rules. That needs its own change with a human
     # deciding each threshold. This set is a RATCHET: it may shrink, never grow.
     "cew923rcn3ncwb",
     "aew926uoh6o00c",  # critical, pages
@@ -143,9 +147,6 @@ COUNTER_FN_ON_GAUGE_DEBT = {
     "few9anlyv16v4a",  # critical, pages
     "bew9aeqgx2w3kf",
     "eew9ai0vlsyrke",
-    "bevzeigrns5xca",
-    "cevzen5b94z5sb",  # critical, pages
-    "tz_backend_listen_lb_zero",  # critical, pages
 }
 
 
@@ -447,6 +448,107 @@ def test_llm_gateway_alerts_cover_client_black_holes_and_ready_endpoints():
     assert 'or vector(0)' in endpoint_rule["data"][0]["model"]["expr"]
 
 
+LISTEND = "custom-domains-api-omi-me-listend-49a4-be"
+INCUMBENT = "custom-domains-api-omi-me-backend-listen-49a4-be"
+
+
+def test_listen_lb_panels_and_alerts_track_the_serving_backend():
+    dashboard = json.loads((MONITORING / "dashboards/gke/backend-listen.json").read_text())
+    panels = {p["title"]: p for p in dashboard["panels"]}
+    for title in ("Request count (RPS)", "Request latency", "Error rate", "Response code"):
+        for target in panels[title]["targets"]:
+            if target["queryType"] == "promQL":
+                assert f'"backend_target_name"="{LISTEND}"' in target["promQLQuery"]["expr"]
+            else:
+                filters = target["timeSeriesList"]["filters"]
+                i = filters.index("resource.label.backend_target_name")
+                assert filters[i + 1 : i + 3] == ["=", LISTEND]
+
+    rules = _split_rules()
+    for uid, op, threshold in (
+        ("bevzeigrns5xca", "gt", 8),
+        ("cevzen5b94z5sb", "gt", 1),
+        ("tz_backend_listen_lb_zero", "lt", 0.001),
+    ):
+        rule = rules[uid]
+        expr = rule["data"][0]["model"]["expr"]
+        assert 'backend_target_name=~"custom-domains-api-omi-me-(backend-listen|listend)-49a4-be"' in expr
+        assert "or vector(0)" not in expr
+        assert rule["noDataState"] in ("Alerting", "NoData")
+        assert rule["data"][-1]["model"]["conditions"][0]["evaluator"] == {"type": op, "params": [threshold]}
+
+
+def test_listen_lb_queries_on_minute_deltas(tmp_path):
+    """Exercise the exported queries with steady DELTA gauges and missing series."""
+    promtool = os.environ.get("PROMTOOL_BIN") or shutil.which("promtool")
+    if not promtool:
+        pytest.skip("local PromQL execution requires promtool")
+    rules = _rules(MONITORING / "alert-rules.json")
+    four, five, traffic, zone = (
+        rules[uid]["data"][0]["model"]["expr"]
+        for uid in ("bevzeigrns5xca", "cevzen5b94z5sb", "tz_backend_listen_lb_zero", "omi-listen-neg-zone-no-traffic")
+    )
+
+    def series(name, value):
+        return {"series": name, "values": f"{value}x12"}
+
+    def requests(target, code, count, scope="a"):
+        return series(
+            "stackdriver_https_lb_rule_loadbalancing_googleapis_com_https_backend_request_count"
+            f'{{backend_target_name="{target}",response_code_class="{code}",backend_scope="us-central1-{scope}",'
+            'backend_type="NETWORK_ENDPOINT_GROUP",backend_scope_type="ZONE"}',
+            count,
+        )
+
+    def check(expr, value=None):
+        samples = [] if value is None else [{"labels": "{}", "value": value}]
+        return {"expr": expr, "eval_time": "12m", "exp_samples": samples}
+
+    def case(inputs, *checks):
+        return {"interval": "1m", "input_series": inputs, "promql_expr_test": checks}
+
+    healthy = requests(LISTEND, 200, 60)
+    cases = [case([requests(target, 500, 120)], check(five, 2)) for target in (LISTEND, INCUMBENT)] + [
+        case([requests(LISTEND, 500, 42), requests(INCUMBENT, 500, 48)], check(five, 1.5)),
+        case([requests(LISTEND, 400, 540)], check(four, 9), check(five, 0)),
+        case([healthy], check(traffic, 1), check(four, 0), check(five, 0)),
+        case([requests(LISTEND, 200, 0)], check(traffic, 0)),
+        case([requests(INCUMBENT, 200, 60)], check(traffic), check(four), check(five)),
+    ]
+
+    pods = []
+    for suffix in ("a", "b"):
+        pod = f'namespace="prod-omi-backend",pod="prod-omi-listend-abc123-aaaa{suffix}"'
+        pods.extend(
+            [
+                series(f'kube_pod_status_ready{{{pod},condition="true"}}', 1),
+                series(f'kube_pod_info{{{pod},node="{suffix}"}}', 1),
+                series(
+                    f'kube_node_info{{job="kube-state-metrics",node="{suffix}",provider_id="gce://p/us-central1-{suffix}/n"}}',
+                    1,
+                ),
+            ]
+        )
+    for target, missing in ((LISTEND, 0), (INCUMBENT, 1)):
+        cases.append(
+            case(
+                pods + [healthy, requests(target, 200, 60, "b")],
+                {
+                    "expr": zone,
+                    "eval_time": "12m",
+                    "exp_samples": [
+                        {"labels": '{zone="us-central1-a"}', "value": 0},
+                        {"labels": '{zone="us-central1-b"}', "value": missing},
+                    ],
+                },
+            )
+        )
+    cases.append(case(pods, check(zone)))
+    fixture = tmp_path / "listen.yaml"
+    fixture.write_text(yaml.safe_dump({"tests": cases}))
+    subprocess.run([promtool, "test", "rules", str(fixture)], check=True, timeout=15)
+
+
 def test_backend_listen_neg_zone_coverage_and_socket_skew_alerts():
     split = _rules(ALERT_SOURCES / "transcription-services.json")
     combined = _rules(MONITORING / "alert-rules.json")
@@ -461,14 +563,11 @@ def test_backend_listen_neg_zone_coverage_and_socket_skew_alerts():
 
     missing_zone = split["omi-listen-neg-zone-no-traffic"]
     missing_expr = missing_zone["data"][0]["model"]["expr"]
-    assert "sum by (zone, listen_slot) (omi_listen_lb_ready_pods)" in missing_expr
-    assert 'backend_scope' in missing_expr
-    assert 'backend_name="prod-backend-listen-neg"' in missing_expr
-    assert 'backend_name="prod-backend-listen-slot-b-neg"' in missing_expr
-    assert 'avg_over_time(avg without (instance)' in missing_expr
-    assert 'rate(stackdriver_' not in missing_expr
-    assert "unless on (zone, listen_slot)" in missing_expr
-    assert "and on (listen_slot) (omi_listen_lb_routed == 1)" in missing_expr
+    assert 'kube_pod_status_ready' in missing_expr and 'pod=~"prod-omi-listend-' in missing_expr
+    assert f'backend_target_name="{LISTEND}"' in missing_expr
+    assert 'backend_type="NETWORK_ENDPOINT_GROUP"' in missing_expr
+    assert 'backend_scope_type="ZONE"' in missing_expr and '"backend_scope"' in missing_expr
+    assert "unless on (zone)" in missing_expr
     assert missing_zone["noDataState"] == "Alerting"
     assert missing_zone["labels"]["severity"] == "critical"
 
