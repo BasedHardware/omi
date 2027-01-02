@@ -97,7 +97,7 @@ class _PhoneCallsPageState extends State<PhoneCallsPage> with SingleTickerProvid
       } else {
         _filteredContacts = _contacts.where((c) {
           return (c.displayName ?? '').toLowerCase().contains(query.toLowerCase()) ||
-              c.phones.any((p) => p.number.contains(query));
+              c.phones.any((p) => phoneNumberMatches(p.number, query));
         }).toList();
       }
     });

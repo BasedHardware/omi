@@ -94,6 +94,15 @@ String? dialableNumber(String raw, {required String callerE164}) {
   return cleaned.startsWith('+') && cleaned.length > 1 ? cleaned : null;
 }
 
+/// Whether a contact's saved [number] contains [query], however either of them is punctuated.
+bool phoneNumberMatches(String number, String query) {
+  if (number.contains(query)) return true;
+  if (!RegExp(r'^[0-9+\s\-().]+$').hasMatch(query)) return false;
+  final punctuation = RegExp(r'[^0-9+]');
+  final digits = query.replaceAll(punctuation, '');
+  return digits.isNotEmpty && number.replaceAll(punctuation, '').contains(digits);
+}
+
 PhoneNumber? _tryParse(PhoneNumber Function() attempt) {
   try {
     return attempt();

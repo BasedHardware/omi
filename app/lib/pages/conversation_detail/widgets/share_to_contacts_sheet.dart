@@ -13,6 +13,7 @@ import 'package:omi/backend/http/api/conversations.dart';
 import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/pages/conversation_detail/conversation_detail_provider.dart';
 import 'package:omi/utils/l10n_extensions.dart';
+import 'package:omi/utils/phone_number_input.dart';
 import 'package:omi/utils/share_links.dart';
 import 'package:omi/ui/ui.dart';
 
@@ -145,7 +146,7 @@ class _ShareToContactsBottomSheetState extends State<ShareToContactsBottomSheet>
     final lowerQuery = query.toLowerCase();
     setState(() {
       _filteredContacts = _contacts.where((contact) {
-        return contact.displayName.toLowerCase().contains(lowerQuery) || contact.phoneNumber.contains(query);
+        return contact.displayName.toLowerCase().contains(lowerQuery) || phoneNumberMatches(contact.phoneNumber, query);
       }).toList();
     });
   }
