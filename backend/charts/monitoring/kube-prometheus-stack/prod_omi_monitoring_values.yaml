@@ -64,6 +64,9 @@ grafana:
   podAnnotations:
     # Recreate the sidecar volume after removal of the bundled dashboard ConfigMaps.
     omi-rollout: sca-11888-dashboard-files
+    # sha256 of nginx.conf + view_counter.py in extraManifests.grafanaViewTrackingConfig:
+    # neither sidecar reloads its file, so a changed one must roll the pod.
+    omi-view-tracking-sha256: 43c08d1cf948183259d04b74d25e40f7a9183613310a2ab7d7e6d72ae56f76e8
   # Canvas raw SVG field icons require 13.x; match the board owner's tested host.
   image:
     tag: 13.1.3
@@ -93,6 +96,12 @@ grafana:
   service:
     annotations:
       cloud.google.com/backend-config: '{"default":"grafana-private-embed"}'
+    # Dashboard view tracking. Load balancer request logs stay off because JWT login puts
+    # short-lived bearer tokens in the URL, so the view-proxy sidecar counts views instead.
+    # 1. Dark soak: 3000 sends traffic straight to Grafana while the sidecars run unused.
+    # 2. Cutover: once both sidecars are healthy, set 3001 to route through view-proxy.
+    # 3. Rollback: set 3000 again. Each step restarts the Grafana pod.
+    targetPort: 3000
   envFromConfigMaps:
     - name: grafana-business-runtime
   datasources:
@@ -142,6 +151,76 @@ grafana:
             command: [python, -c, "import socket; socket.create_connection(('127.0.0.1',8899),2).close()"]
           periodSeconds: 15
           timeoutSeconds: 3
+      # nginx:1.30.9-alpine-slim
+      - name: view-proxy
+        image: nginx@sha256:2192246648c6f5e77d39051cc572201eca0eb006a4bad0347eeab4768415b682
+        command: [nginx, -c, /etc/omi-view-tracking/nginx.conf, -g, "daemon off;"]
+        ports:
+          - name: view-proxy
+            containerPort: 3001
+        securityContext:
+          runAsNonRoot: true
+          runAsUser: 101
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: true
+          capabilities:
+            drop: [ALL]
+        resources:
+          requests:
+            cpu: 25m
+            memory: 32Mi
+          limits:
+            cpu: 500m
+            memory: 128Mi
+        volumeMounts:
+          - name: view-tracking
+            mountPath: /etc/omi-view-tracking
+            readOnly: true
+          - name: view-proxy-tmp
+            mountPath: /tmp
+        readinessProbe:
+          httpGet:
+            path: /api/health
+            port: 3001
+          periodSeconds: 10
+          timeoutSeconds: 3
+      # Liveness only: a readiness probe here would take Grafana offline over a lost metric.
+      - name: view-counter
+        image: python:3.13.12-slim-bookworm@sha256:a58daefb915e1e03ad48f3ca4df8832065412c5c35cacb9d39f4229184de12b6
+        command: [python, -B, /etc/omi-view-tracking/view_counter.py]
+        ports:
+          - name: view-metrics
+            containerPort: 9464
+        securityContext:
+          runAsNonRoot: true
+          runAsUser: 65532
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: true
+          capabilities:
+            drop: [ALL]
+        resources:
+          requests:
+            cpu: 10m
+            memory: 32Mi
+          limits:
+            cpu: 100m
+            memory: 96Mi
+        volumeMounts:
+          - name: view-tracking
+            mountPath: /etc/omi-view-tracking
+            readOnly: true
+        livenessProbe:
+          httpGet:
+            path: /metrics
+            port: 9464
+          periodSeconds: 30
+          timeoutSeconds: 5
+  extraContainerVolumes:
+    - name: view-tracking
+      configMap:
+        name: grafana-view-tracking
+    - name: view-proxy-tmp
+      emptyDir: {}
   sidecar:
     datasources:
       alertmanager:
@@ -764,6 +843,171 @@ extraManifests:
       selector:
         app.kubernetes.io/name: prometheus
         operator.prometheus.io/name: {{ template "kube-prometheus-stack.prometheus.crname" . }}
+
+  # Helm owns this ConfigMap, so the sidecars never wait on a hand-applied one.
+  grafanaViewTrackingConfig:
+    apiVersion: v1
+    kind: ConfigMap
+    metadata:
+      name: grafana-view-tracking
+      namespace: prod-omi-monitoring
+    data:
+      nginx.conf: |
+        worker_processes 1;
+        pid /tmp/nginx.pid;
+        # Error lines quote the raw request line and referer, which can hold auth_token.
+        error_log /dev/null emerg;
+        events { worker_connections 4096; }
+        http {
+          access_log off;
+          server_tokens off;
+          client_body_temp_path /tmp/client_body;
+          proxy_temp_path /tmp/proxy;
+          fastcgi_temp_path /tmp/fastcgi;
+          uwsgi_temp_path /tmp/uwsgi;
+          scgi_temp_path /tmp/scgi;
+          large_client_header_buffers 8 32k;
+          client_max_body_size 0;
+          # Outlive the load balancer's 600s idle connections, or it reuses a closed one and returns 502.
+          keepalive_timeout 650s;
+          map $http_upgrade $connection_upgrade { default upgrade; "" close; }
+          # Grafana 13 fetches a dashboard from /dto once per view. Counting /d/<uid> too would
+          # double-count a hard load. $uri is the decoded path and never holds the query string.
+          map $uri $view {
+            default "";
+            "~^/apis/dashboard\.grafana\.app/[a-z0-9]+/namespaces/(?<view_ns>default|org-[1-9][0-9]{0,5})/dashboards/(?<view_uid>[A-Za-z0-9_-]{1,64})/dto$" "$view_ns $view_uid";
+          }
+          # Presence only, first match wins from the last map up. No value is ever emitted.
+          map $cookie_grafana_session $caller_session { default browser; "" other; }
+          map $http_user_agent $caller_agent { default $caller_session; "~*headless|playwright|puppeteer|electron" automation; }
+          map $http_referer $caller_kiosk { default $caller_agent; "~[?&]kiosk" kiosk; }
+          map $http_x_omi_grafana_jwt $caller_embed { default embed; "" $caller_kiosk; }
+          map $http_authorization $caller_api { default api; "" $caller_embed; }
+          map $cookie_renderKey $caller { default renderer; "" $caller_api; }
+          map "$request_method $status $view" $counted { default 0; "~^GET 200 ." 1; }
+          log_format view "$view $caller";
+          server {
+            listen 3001;
+            access_log syslog:server=127.0.0.1:5514,nohostname,tag=v view if=$counted;
+            location / {
+              proxy_pass http://127.0.0.1:3000;
+              proxy_redirect off;
+              proxy_http_version 1.1;
+              proxy_set_header Host $http_host;
+              proxy_set_header Upgrade $http_upgrade;
+              proxy_set_header Connection $connection_upgrade;
+              proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+              proxy_buffering off;
+              proxy_buffer_size 32k;
+              proxy_buffers 8 32k;
+              proxy_request_buffering off;
+              proxy_read_timeout 480s;
+              proxy_send_timeout 480s;
+              send_timeout 480s;
+            }
+          }
+        }
+      # Exact copy of backend/charts/monitoring/grafana/view_counter.py; a test compares them.
+      view_counter.py: |
+        """Count Grafana dashboard views from the view-proxy sidecar's loopback datagrams.
+
+        Each datagram carries only a namespace, a dashboard uid and a caller class. Anything
+        that fails the strict pattern is dropped, and no datagram is ever logged.
+
+        kube-prometheus-stack/prod_omi_monitoring_values.yaml embeds this file in a ConfigMap
+        that Helm templates, so it must not contain a double opening brace.
+        """
+
+        import re
+        import socket
+        import threading
+        import time
+        from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+        CALLERS = ("renderer", "api", "embed", "kiosk", "automation", "browser", "other")
+        VIEW = re.compile(
+            rb"<[0-9]{1,3}>[A-Za-z]{3} [ 0-9]{2} [0-9:]{8} v: "
+            rb"(default|org-[1-9][0-9]{0,5}) ([A-Za-z0-9_-]{1,64}) (" + "|".join(CALLERS).encode() + rb")"
+        )
+        MAX_SERIES = 1000
+        # increase() cannot see a series that is born at 1, so a new one reads 0 for two 60s scrapes.
+        ZERO_SECONDS = 150
+
+
+        class ViewCounter:
+            def __init__(self):
+                self.lock = threading.Lock()
+                self.views = {}  # (uid, org, caller_type) -> [first seen, count]
+
+            def record(self, datagram, now):
+                match = VIEW.fullmatch(datagram)
+                if not match:
+                    return
+                namespace, uid, caller = (part.decode("ascii") for part in match.groups())
+                key = (uid, "1" if namespace == "default" else namespace.removeprefix("org-"), caller)
+                with self.lock:
+                    # Keep room for one overflow series per caller, so MAX_SERIES is a hard cap.
+                    if key not in self.views and len(self.views) >= MAX_SERIES - len(CALLERS):
+                        key = ("_overflow", "0", caller)
+                    self.views.setdefault(key, [now, 0])[1] += 1
+
+            def render(self, now):
+                lines = [
+                    "# HELP omi_grafana_dashboard_views_total Dashboard definitions served to a caller.",
+                    "# TYPE omi_grafana_dashboard_views_total counter",
+                ]
+                with self.lock:
+                    for (uid, org, caller), (born, count) in sorted(self.views.items()):
+                        shown = count if now - born >= ZERO_SECONDS else 0
+                        labels = f'uid="{uid}",org="{org}",caller_type="{caller}"'
+                        lines.append("omi_grafana_dashboard_views_total{" + labels + "} " + str(shown))
+                return ("\n".join(lines) + "\n").encode()
+
+
+        class Handler(BaseHTTPRequestHandler):
+            counter = ViewCounter()
+            timeout = 5
+
+            def log_message(self, *_args):
+                pass
+
+            def do_GET(self):
+                found = self.path == "/metrics"
+                body = self.counter.render(time.monotonic()) if found else b""
+                self.send_response(200 if found else 404)
+                self.send_header("Content-Type", "text/plain; version=0.0.4")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+
+        if __name__ == "__main__":
+            listener = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            listener.bind(("127.0.0.1", 5514))
+            server = ThreadingHTTPServer(("0.0.0.0", 9464), Handler)
+            threading.Thread(target=server.serve_forever, daemon=True).start()
+            # The listener owns the main thread: if it fails, the container restarts.
+            while True:
+                Handler.counter.record(listener.recv(512), time.monotonic())
+
+  grafanaViewsPodMonitor:
+    apiVersion: monitoring.coreos.com/v1
+    kind: PodMonitor
+    metadata:
+      name: prod-omi-grafana-views
+      namespace: prod-omi-monitoring
+      labels:
+        # Prometheus selects PodMonitors by this label and silently ignores the rest.
+        release: prod-omi-kube-prometheus-stack
+    spec:
+      selector:
+        matchLabels:
+          app.kubernetes.io/name: grafana
+          app.kubernetes.io/instance: prod-omi-kube-prometheus-stack
+      podMetricsEndpoints:
+        - port: view-metrics
+          path: /metrics
+          interval: 60s
 
 # Self-adjusting batch L4 floor (SCA-5987; David, anx event:ev-879da04e1736ae72d5ec).
 # These rules record series only and change no alert. The adapter's
