@@ -748,6 +748,16 @@ async def test_open_circuit_day_summary_is_not_queued_when_dispatch_is_privacy_b
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize('exc', [webhooks._SourceRemoved(), webhooks.ConversationMarkersUnavailable()])
+async def test_open_circuit_day_summary_is_not_queued_when_source_is_hidden_or_unavailable(delivery, monkeypatch, exc):
+    monkeypatch.setattr(webhooks, '_check_summary_source', MagicMock(side_effect=exc))
+
+    redis = await _open_circuit_day_summary(delivery, monkeypatch, {'id': 'sum-1'})
+
+    redis.lpush.assert_not_called()
+
+
+@pytest.mark.asyncio
 async def test_closed_circuit_day_summary_success_is_not_queued(delivery):
     _, _, cb = delivery
 

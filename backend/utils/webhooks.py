@@ -580,11 +580,15 @@ async def day_summary_webhook(uid, summary: str, summary_json: Optional[dict] = 
             summary_id = summary_json.get('id') if isinstance(summary_json, dict) else None
             try:
                 await _authorize_unsent_dispatch()
+                if isinstance(summary_json, dict) and summary_json:
+                    await run_blocking(db_executor, _check_summary_source, uid, summary_json)
                 await _check_before_queueing(uid, 'dev_day_summary')
             except Exception as e:
-                if not _is_privacy_blocked(e):
+                if not (
+                    _is_privacy_blocked(e) or isinstance(e, (ConversationMarkersUnavailable, DeliveryCheckUnavailable))
+                ):
                     raise
-                logger.info(f'day_summary_webhook: skipped by privacy authority ({type(e).__name__})')
+                logger.info(f'day_summary_webhook: skipped open-circuit DLQ ({type(e).__name__})')
                 return
             await run_blocking(
                 db_executor,
