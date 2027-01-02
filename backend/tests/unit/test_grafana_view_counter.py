@@ -24,7 +24,8 @@ PREFIX = b"<190>Jan  2 02:27:05 v: "
 def script(request):
     if request.param == "checked-in":
         return view_counter
-    manifest = yaml.safe_load(VALUES.read_text())["extraManifests"]["grafanaViewTrackingConfig"]
+    with VALUES.open() as values:
+        manifest = yaml.safe_load(values)["extraManifests"]["grafanaViewTrackingConfig"]
     deployed = types.ModuleType("deployed_view_counter")
     exec(manifest["data"]["view_counter.py"], deployed.__dict__)
     return deployed
