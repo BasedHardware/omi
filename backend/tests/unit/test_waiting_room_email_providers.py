@@ -49,6 +49,13 @@ def test_klaviyo_requires_explicit_unsuppressed_consent(monkeypatch):
     assert not mail._subscribed(email)
     marketing['consent'] = 'SUBSCRIBED'
     assert mail._subscribed(email)
+    for field in ('suppression', 'list_suppressions'):
+        marketing[field] = [{'reason': 'UNSUBSCRIBE'}]
+        assert not mail._subscribed(email)
+        del marketing[field]
+    marketing['consent'] = 'UNSUBSCRIBED'
+    assert not mail._subscribed(email)
+    marketing['consent'] = 'SUBSCRIBED'
     marketing['can_receive_email_marketing'] = False
     assert not mail._subscribed(email)
 

@@ -163,6 +163,10 @@ def dispatch(uid: str, now: datetime, *, firestore_client: Any) -> str:
     if not assignment.is_treatment:
         return 'holdout'
     content = message(lifecycle.unsubscribe_url(uid))
+    # Consent can change during Shopify lookup and enrollment. Provider errors
+    # abort this consumed opportunity in the job's per-account error handler.
+    if not _subscribed(email):
+        return 'no_consent'
     if not lifecycle.claim_lifecycle_send(uid, CAMPAIGN, firestore_client=firestore_client):
         return 'unclaimed'
     lifecycle.send_lifecycle_email(

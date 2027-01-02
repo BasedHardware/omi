@@ -139,6 +139,24 @@ def test_live_suppressions(client, reason):
     lifecycle.send_lifecycle_email.assert_not_called()
 
 
+@pytest.mark.parametrize('final_consent', [False, TimeoutError()])
+def test_consent_lost_after_shopify_never_claims_or_sends(client, monkeypatch, final_consent):
+    def lookup(email):
+        mail._subscribed.side_effect = [final_consent]
+        return True
+
+    mail._confirmed_nonbuyer.side_effect = lookup
+    monkeypatch.setattr(lifecycle, 'claim_lifecycle_send', Mock())
+    if isinstance(final_consent, Exception):
+        with pytest.raises(TimeoutError):
+            mail.dispatch(TREATMENT, NOW, firestore_client=client)
+    else:
+        assert mail.dispatch(TREATMENT, NOW, firestore_client=client) == 'no_consent'
+    assert mail._subscribed.call_count == 2
+    lifecycle.claim_lifecycle_send.assert_not_called()
+    lifecycle.send_lifecycle_email.assert_not_called()
+
+
 def test_stable_twenty_percent_holdout_and_both_arms_persisted(client):
     draws = [mail.arm(str(i)) for i in range(10000)]
     assert draws == [mail.arm(str(i)) for i in range(10000)]
