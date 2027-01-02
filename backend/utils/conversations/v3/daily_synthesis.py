@@ -124,6 +124,14 @@ def clock_anomaly(conversation: Any, start: datetime | None, end: datetime | Non
 
 def select(conversations: Sequence[Any], start: datetime | None, end: datetime | None) -> tuple[list[Any], list[Any]]:
     """``(episodes, voice_work)``: admitted owner episodes in time order, and admitted voice-work cards apart."""
+    episodes, voice_work, _ = select_with_dropped(conversations, start, end)
+    return episodes, voice_work
+
+
+def select_with_dropped(
+    conversations: Sequence[Any], start: datetime | None, end: datetime | None
+) -> tuple[list[Any], list[Any], list[Any]]:
+    """Return the selected cards and only those excluded by the per-kind caps."""
     episodes, voice_work = [], []
     for conversation in conversations:
         if _field(conversation, 'discarded') or not admission.admit_to_life_graph(conversation):
@@ -135,7 +143,20 @@ def select(conversations: Sequence[Any], start: datetime | None, end: datetime |
         (voice_work if _field(conversation, 'kind') == 'voice_work' else episodes).append(conversation)
     order = lambda row: _utc(_field(row, 'started_at')) or datetime.min.replace(tzinfo=timezone.utc)
     # The newest MAX_EPISODES, still in time order (as ``daily_summary_budget`` keeps them).
-    return sorted(episodes, key=order)[-MAX_EPISODES:], sorted(voice_work, key=order)[-MAX_EPISODES:]
+    dropped = []
+    for kind, rows in (('episodes', episodes), ('voice_work', voice_work)):
+        rows.sort(key=order)
+        if len(rows) > MAX_EPISODES:
+            logger.warning(
+                'event=daily_synthesis_capped kind=%s total=%d kept=%d dropped=%d',
+                kind,
+                len(rows),
+                MAX_EPISODES,
+                len(rows) - MAX_EPISODES,
+            )
+            dropped.extend(rows[:-MAX_EPISODES])
+            del rows[:-MAX_EPISODES]
+    return episodes, voice_work, dropped
 
 
 def _structured(conversation: Any, name: str) -> Any:
@@ -409,13 +430,14 @@ def summary_fields(
     language_rule: str = '',
     depth_rule: str = '',
     owner_name: str | None = None,
+    selected: tuple[list[Any], list[Any]] | None = None,
     invoke: Callable[[Sequence[tuple[str, str]]], str] | None = None,
 ) -> dict[str, Any] | None:
     """The synthesized DailySummary fields, or None for the legacy generator (off, nothing admitted, a bad reply or
     any provider error: timeout, 5xx, rate limit)."""
     if not daily_synthesis_enabled():
         return None
-    episodes, voice_work = select(conversations, start, end)
+    episodes, voice_work = select(conversations, start, end) if selected is None else selected
     if not episodes and not voice_work:
         return None
     prompt = messages(

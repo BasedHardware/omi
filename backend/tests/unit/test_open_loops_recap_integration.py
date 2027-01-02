@@ -81,7 +81,9 @@ def recap_env(monkeypatch):
         'update_daily_summary',
         lambda uid, summary_id, payload: payload.get('id') or summary_id,
     )
-    monkeypatch.setattr(notif.daily_summaries_db, 'create_daily_summary', lambda uid, payload: payload['id'])
+    monkeypatch.setattr(
+        notif.daily_summaries_db, 'create_daily_summary_if_absent', lambda uid, payload: (payload['id'], True, payload)
+    )
     monkeypatch.setattr(notif.daily_summaries_db, 'mark_daily_summary_delivery_completed', Mock())
 
     conversation = SimpleNamespace(

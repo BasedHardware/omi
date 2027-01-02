@@ -81,8 +81,8 @@ def _install_generation_fakes(monkeypatch, *, existing_by_date=None, tokens_unus
     monkeypatch.setattr(notif, 'generate_comprehensive_daily_summary', _generate)
     monkeypatch.setattr(
         notif.daily_summaries_db,
-        'create_daily_summary',
-        lambda uid, payload: created.append(payload) or payload.get('id'),
+        'create_daily_summary_if_absent',
+        lambda uid, payload: created.append(payload) or (payload.get('id'), True, payload),
     )
     monkeypatch.setattr(notif.daily_summaries_db, 'mark_daily_summary_delivery_completed', lambda *_a: None)
     # Without this stub the scheduled path reaches the real MemoryService and issues a
@@ -824,14 +824,14 @@ def test_timeout_after_persistence_retries_uncertain_push_and_honors_late_receip
     def create(_uid, payload):
         created.append(payload)
         stored.update(payload)
-        return payload['id']
+        return payload['id'], True, payload
 
     def acknowledge(_uid, summary_id):
         assert summary_id == stored['id']
         stored['notification_delivery_completed'] = True
         receipts.append(summary_id)
 
-    monkeypatch.setattr(notif.daily_summaries_db, 'create_daily_summary', create)
+    monkeypatch.setattr(notif.daily_summaries_db, 'create_daily_summary_if_absent', create)
     monkeypatch.setattr(notif.daily_summaries_db, 'mark_daily_summary_delivery_completed', acknowledge)
     monkeypatch.setattr(notif, 'DAILY_SUMMARY_USER_BUDGET_SECONDS', 0.05)
     entered_push, release_push, worker_finished = threading.Event(), threading.Event(), threading.Event()
@@ -950,3 +950,13 @@ def test_generation_failure_persists_failed_status(monkeypatch):
     with pytest.raises(RuntimeError, match='synthetic failure'):
         notif._generate_and_store_daily_summary('synthetic-owner', '2026-10-20', None, None)
     assert notif.daily_summaries_db.set_daily_summary_generation_status.call_args.args[-1] == 'failed'
+
+
+def test_transaction_loser_does_not_push(monkeypatch):
+    generated, _, sent, _, _ = _install_generation_fakes(monkeypatch)
+    winner = {'id': 'winner', 'headline': 'Saved', 'date': '2026-08-20'}
+    create = MagicMock(return_value=('winner', False, winner))
+    monkeypatch.setattr(notif.daily_summaries_db, 'create_daily_summary_if_absent', create)
+    notif._send_summary_notification(('u1', ['tok1'], 'UTC'))
+    assert generated and create.called
+    assert sent == []

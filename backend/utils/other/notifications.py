@@ -215,14 +215,7 @@ def _generate_and_store_daily_summary(
                 uid, date_str, start_date_utc, end_date_utc
             )
         else:
-            conversations_data = conversations_db.get_conversations(
-                uid,
-                limit=recap_window.MAX_ROWS,
-                start_date=start_date_utc,
-                end_date=end_date_utc,
-                date_field='started_at',
-            )
-            conversations_data = recap_window.as_shown(uid, conversations_data or [])
+            conversations_data = recap_window.read_full_started_between(uid, start_date_utc, end_date_utc)
         if not conversations_data:
             release_daily_summary_lock(uid, date_str)
             return None, False, _DECLINE_NO_CONVERSATIONS
@@ -292,7 +285,9 @@ def _generate_and_store_daily_summary(
             )
             daily_summaries_db.update_daily_summary(uid, summary_id, summary_data)
         else:
-            summary_id = daily_summaries_db.create_daily_summary(uid, summary_data)
+            summary_id, created, stored = daily_summaries_db.create_daily_summary_if_absent(uid, summary_data)
+            if not created:
+                return stored, False, None
         # The stored id rides on the returned record so the delivery step can build the
         # `/daily-summary/{id}` deep link without a second read.
         return {**summary_data, 'id': summary_id}, True, None

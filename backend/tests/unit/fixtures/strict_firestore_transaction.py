@@ -968,8 +968,17 @@ class StrictFirestoreIdQuery:
             return []
         if retry is not None or timeout is not None:
             raise UnsupportedFirestoreOperationError('unexpected query options')
-        # A rewrite of a conversation's tasks reads them whole, in its transaction.
-        whole = transaction is not None and self._path[-1] == 'action_items' and self._projection is None
+        # Task rewrites and the legacy recap lookup read whole documents in a transaction.
+        recap_lookup = (
+            self._path[-1] == 'daily_summaries'
+            and self._limit == 5
+            and len(self._filters) == 1
+            and self._filters[0][:2] == ('date', '==')
+            and self._any is None
+        )
+        whole = (
+            transaction is not None and (self._path[-1] == 'action_items' or recap_lookup) and self._projection is None
+        )
         if not (self._filters or self._any) or (self._projection is None and not whole) or self._limit is None:
             raise UnsupportedFirestoreOperationError(f'StrictFirestore supports only {_SUPPORTED_OPERATIONS}')
         if transaction is not None:
@@ -1061,7 +1070,13 @@ class StrictFirestoreTransaction:
                 len(ref.path) == 4
                 and ref.path[0] == 'users'
                 and ref.path[2]
-                in ('memory_historical_overrides', 'summary_auto_retry', 'processing_backlog', 'stt_cap_live_storage')
+                in (
+                    'daily_summary_generation',
+                    'memory_historical_overrides',
+                    'summary_auto_retry',
+                    'processing_backlog',
+                    'stt_cap_live_storage',
+                )
             ):
                 # App-review persists a complete top-level config snapshot with
                 # merge=True, preserving fields owned by other writers. A legal

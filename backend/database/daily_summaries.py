@@ -42,7 +42,8 @@ from database.conversation_sources import visible_records
 from database.live_account_writes import set_for_account
 from models.pre_pairing_quarantine import QUARANTINE_FIELD, QUARANTINE_REASON, is_pre_pairing_quarantined, utc_datetime
 import logging
-from ._client import db, get_firestore_client
+from database.conversation_effect_fence import require_account_not_erasing
+from ._client import db, get_firestore_client, run_transactional
 from . import redis_db
 
 DAILY_SUMMARIES_COLLECTION = 'daily_summaries'
@@ -128,20 +129,49 @@ def get_desktop_daily_usage(uid: str, date: str) -> Dict[str, int]:
 
 
 def create_daily_summary(uid: str, summary_data: Dict[str, Any]) -> str:
-    """
-    Create a new daily summary document.
+    return create_daily_summary_if_absent(uid, summary_data)[0]
 
-    Args:
-        uid: User ID
-        summary_data: Dictionary containing the summary data
 
-    Returns:
-        The summary ID
-    """
-    user_ref = db.collection('users').document(uid)
-    summary_ref = user_ref.collection(DAILY_SUMMARIES_COLLECTION).document(summary_data['id'])
-    set_for_account(uid, summary_ref, summary_data, client=db, during_grace=True)
-    return summary_data['id']
+def create_daily_summary_if_absent(
+    uid: str, summary_data: Dict[str, Any], *, firestore_client: Any = None
+) -> tuple[str, bool, Dict[str, Any]]:
+    """Serialize creators on the date marker while preserving UUID deep links."""
+    client = firestore_client if firestore_client is not None else get_firestore_client()
+    user_ref = client.collection('users').document(uid)
+    summaries = user_ref.collection(DAILY_SUMMARIES_COLLECTION)
+    summary_ref = summaries.document(summary_data['id'])
+    date_str = summary_data.get('date')
+
+    @firestore.transactional
+    def write(transaction):
+        require_account_not_erasing(transaction, client, uid)
+        if date_str:
+            anchor = user_ref.collection('daily_summary_generation').document(date_str)
+            marker = anchor.get(transaction=transaction)
+            if marker.exists and (existing_id := (marker.to_dict() or {}).get('summary_id')):
+                existing = summaries.document(str(existing_id)).get(transaction=transaction)
+                if existing.exists:
+                    raw = existing.to_dict()
+                    if isinstance(raw, dict) and not _is_hidden_daily_summary(raw):
+                        return str(raw.get('id') or existing_id), False, raw
+
+            # Recaps written before the date marker was introduced.
+            query = summaries.where(filter=FieldFilter('date', '==', date_str)).limit(5)
+            for doc in query.stream(transaction=transaction):
+                raw = doc.to_dict()
+                if isinstance(raw, dict) and not _is_hidden_daily_summary(raw):
+                    return str(raw.get('id') or doc.id), False, raw
+
+        transaction.set(summary_ref, summary_data)
+        if date_str:
+            transaction.set(
+                anchor,
+                {'summary_id': summary_data['id'], 'date': date_str, 'updated_at': datetime.now(timezone.utc)},
+                merge=True,
+            )
+        return summary_data['id'], True, summary_data
+
+    return run_transactional(client, write, attempts=3, transient=True)
 
 
 def get_daily_summary(uid: str, summary_id: str, *, for_delete: bool = False) -> Optional[Dict[str, Any]]:

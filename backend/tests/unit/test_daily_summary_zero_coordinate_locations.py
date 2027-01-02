@@ -9,8 +9,8 @@ geolocation presence only.
 
 The module under test pulls heavy backend deps at import time, so we stub the
 leaf modules it imports (keeping the parent packages on their real paths so the
-module itself still resolves from disk) and force the LLM to return non-JSON so
-the function returns via _basic_daily_summary, which carries `locations`.
+module itself still resolves from disk) and use a minimal valid reply to
+exercise location extraction.
 
 utils.llm.external_integrations binds its heavy dependencies at import time
 (``from utils.llm.clients import get_llm, parser``, ``import database.users as
@@ -156,9 +156,8 @@ def _configure(ext):
     ext.record_fallback.reset_mock()
     ext.get_google_maps_location = MagicMock(return_value=None)
     ext.conversations_to_string = MagicMock(return_value="history")
-    # Non-JSON LLM output -> JSONDecodeError -> _basic_daily_summary(..., locations)
     mock_llm = MagicMock()
-    mock_llm.invoke.return_value.content = "not json at all"
+    mock_llm.invoke.return_value.content = '{"headline":"Test Day","overview":"Summary.","day_emoji":"📅"}'
     ext.get_llm = MagicMock(return_value=mock_llm)
 
 
