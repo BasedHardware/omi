@@ -2190,6 +2190,30 @@ class AdmissionGate(unittest.TestCase):
         self.assertIn("DARK_ENABLED: intent review_by/expires_at 2026-12-17 is in the past", errors)
         self.assertNotIn("NEW_ROUTE_ENABLED", errors)
 
+    def test_experiment_intent_row_cannot_replace_its_lapsed_extension(self) -> None:
+        first = extension(granted="2026-12-03", until="2026-12-17")
+        row = admitted("DARK_ENABLED", lifecycle="experiment", intent="experiment", approval_ref="R-20261218-01",
+                       created="2026-12-01", review_by="2026-12-03", extension=first, prereg="docs/prereg.md")
+        self.write("docs/prereg.md", "# readout\n")
+        row.pop("ramp")
+        row.pop("auto_action")
+        self.rows.append(row)
+        self.reads.append("DARK_ENABLED")
+        self.save()
+        base = self.commit_fixture()
+        subprocess.run(["git", "update-ref", "refs/remotes/origin/main", base], cwd=self.root, check=True)
+        self.assertEqual("", self.errors())
+        refused = "DARK_ENABLED: second extension refused: ramp or retire"
+        second = extension(granted="2026-12-18", until="2027-01-01")
+        self.assertEqual(refused, self.touch_lapsed_rows(extension=second))
+        # Moving only the grant date is a new grant too, and settling the row does not buy one.
+        self.assertIn(refused, self.touch_lapsed_rows(extension=dict(first, granted="2026-12-04")))
+        self.assertIn(refused, self.touch_lapsed_rows(extension=second, decision="kill", terminal="off"))
+        # Removing it would let a later PR add a fresh one; only a settled row may drop it.
+        row.pop("extension")
+        self.assertNotIn(refused, self.touch_lapsed_rows())
+        self.assertIn(refused, self.touch_lapsed_rows(decision="pending", terminal="on"))
+
     # --- legitimate launches: each must pass ---
 
     def test_default_on_ops_kill_passes(self) -> None:
