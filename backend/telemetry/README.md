@@ -332,3 +332,16 @@ as a whole. Use the existing
 app-attributed measurements. Keep native BLE/sync changes common to both arms
 and exclude MetricKit days spanning a journal switch. Older builds cannot supply
 these release events.
+
+### Windows auth storage starts
+
+`POST /v1/telemetry/auth-storage-starts` adds one each time the main window
+loads with the default auth storage. The request has no sign-in and its body is
+`windows` or `other`; anything else is refused. Redis keeps one all-time total per
+word. We store nothing about the sender. The limit of 10 requests an hour per address lives in
+the memory of each process, as hashes under a key that is replaced every hour.
+
+Read the total with `max by (platform) (max_over_time(omi_auth_storage_starts[30d]))`.
+It counts loads of the main window, so a reload counts again. It does not count people or installs. A failed call is never repeated, and older
+builds do not report, so zero does not mean nobody. Anyone can send the request, so
+treat a sudden jump as unproven.

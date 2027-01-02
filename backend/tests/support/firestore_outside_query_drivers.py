@@ -22,6 +22,7 @@ DRIVERS: dict[str, DriverEntry] = {}
 COVERED_BY: dict[str, CoveredByEntry] = {}
 SKIPS: dict[str, SkipEntry] = {}
 BODY_DIGEST = {
+    'routers.auth_storage_starts._read_platform': '1d9dcff59db58e417102fb3933cd5d5c2dc9210760a63e6dfd41ac240e4d9658',
     'routers.fleet_telemetry.read_summary': '3152b3a9ec2e644280e6b176d02ed8174772586d713f314944dd5e305d0942d6',
     'routers.speaker_learning_tasks._read_payload': 'c4a13d32770bee296676edb8c8266b8d540850d2451db80cfc1fa985acdefb98',
     'parakeet.stream_handler._NemoRNNTStreamingDecoder.decode_pcm': '37cecadaf2adcc0650d318d4ac7adb316dade33610927e6ac663f9d386c9edd6',
@@ -525,6 +526,7 @@ COVERED_BY['utils.memory.canonical_graph._build_canonical_graph_items_query'] = 
     body_digest=BODY_DIGEST['utils.memory.canonical_graph._build_canonical_graph_items_query'],
 )
 for key, reason in {
+    'routers.auth_storage_starts._read_platform': 'AST false positive: Request.stream reads the one-word HTTP body',
     'routers.fleet_telemetry.read_summary': 'AST false positive: Request.stream reads the incoming fleet HTTP body',
     'routers.speaker_learning_tasks._read_payload': 'AST false positive: Request.stream reads the bounded Cloud Tasks HTTP body',
     'parakeet.stream_handler._NemoRNNTStreamingDecoder.decode_pcm': 'AST false positive: torch.where selects tensor elements, not a Firestore query',
