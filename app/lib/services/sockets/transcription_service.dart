@@ -446,12 +446,12 @@ class TranscriptSegmentSocketService implements IPureSocketListener {
     dynamic jsonEvent;
     try {
       jsonEvent = jsonDecode(event);
-    } on FormatException catch (e) {
-      Logger.debug(e.toString());
-      DebugLogManager.logWarning('transcription_socket_parse_error', {'error': e.toString()});
+    } on FormatException {
+      // The exception quotes the frame, which can be transcript text.
+      DebugLogManager.logWarning('transcription_socket_parse_error', {if (event is String) 'length': event.length});
     }
     if (jsonEvent == null) {
-      Logger.debug("Can not decode message event json $event");
+      Logger.debug('transcription_socket_parse_error${event is String ? ' (length=${event.length})' : ''}');
       return;
     }
 
@@ -488,8 +488,13 @@ class TranscriptSegmentSocketService implements IPureSocketListener {
       return;
     }
 
-    Logger.debug(event.toString());
-    DebugLogManager.logInfo('transcription_socket_unhandled_message: ${event.toString()}');
+    // Key names and type only: the values can be transcript text.
+    final shape = <String, Object?>{
+      'type': jsonEvent.runtimeType.toString(),
+      if (jsonEvent is Map) 'keys': jsonEvent.keys.map((k) => k.toString()).toList()..sort(),
+    };
+    Logger.debug('transcription_socket_unhandled_message: $shape');
+    DebugLogManager.logInfo('transcription_socket_unhandled_message', shape);
   }
 
   void _dispatchCustodyReceipt(MessageEvent event) {

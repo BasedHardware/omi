@@ -13,6 +13,7 @@ import 'package:omi/services/custom_stt_log_service.dart';
 import 'package:omi/services/sockets/pure_socket.dart';
 import 'package:omi/utils/audio/audio_transcoder.dart';
 import 'package:omi/utils/debug_log_manager.dart';
+import 'package:omi/utils/debugging/non_fatal_reporter.dart';
 import 'package:omi/utils/logger.dart';
 
 /// Opens the WebSocket for a streaming STT socket. Tests inject a fake channel.
@@ -240,18 +241,18 @@ class GeminiStreamingSttSocket implements IPureSocket {
 
       onConnected();
       return true;
-    } on TimeoutException catch (e) {
-      CustomSttLogService.instance.error('GeminiStreaming', 'Connection timeout: $e');
-      DebugLogManager.logWarning('gemini_streaming_connect_timeout', {'error': e.toString()});
-    } on SocketException catch (e) {
-      CustomSttLogService.instance.error('GeminiStreaming', 'Socket error: $e');
-      DebugLogManager.logWarning('gemini_streaming_socket_error', {'error': e.toString()});
-    } on WebSocketChannelException catch (e) {
-      CustomSttLogService.instance.error('GeminiStreaming', 'WebSocket error: $e');
-      DebugLogManager.logWarning('gemini_streaming_websocket_error', {'error': e.toString()});
-    } catch (e) {
-      CustomSttLogService.instance.error('GeminiStreaming', 'Connection error: $e');
-      DebugLogManager.logWarning('gemini_streaming_connect_error', {'error': e.toString()});
+    } on TimeoutException {
+      CustomSttLogService.instance.error('GeminiStreaming', 'timeout');
+      DebugLogManager.logWarning('gemini_streaming_connect_timeout', {'error': 'timeout'});
+    } on SocketException {
+      CustomSttLogService.instance.error('GeminiStreaming', 'socket');
+      DebugLogManager.logWarning('gemini_streaming_socket_error', {'error': 'socket'});
+    } on WebSocketChannelException {
+      CustomSttLogService.instance.error('GeminiStreaming', 'websocket');
+      DebugLogManager.logWarning('gemini_streaming_websocket_error', {'error': 'websocket'});
+    } catch (_) {
+      CustomSttLogService.instance.error('GeminiStreaming', 'connect');
+      DebugLogManager.logWarning('gemini_streaming_connect_error', {'error': 'connect'});
     }
 
     if (generation == _generation) {
@@ -349,8 +350,9 @@ class GeminiStreamingSttSocket implements IPureSocket {
         onMessage(jsonEncode([segment]));
       }
     } catch (e, trace) {
-      CustomSttLogService.instance.error('GeminiStreaming', 'Parse error: $e');
-      Logger.handle(e, trace, message: 'GeminiStreaming parse error');
+      // A FormatException quotes the frame: log only its type and the frame length.
+      CustomSttLogService.instance.error('GeminiStreaming', 'parse_error (length=${messageStr.length})');
+      Logger.handle(crashDiagnostic(e), trace, message: 'GeminiStreaming parse error');
     }
   }
 
@@ -586,27 +588,19 @@ class PureStreamingSttSocket implements IPureSocket {
       _startKeepAlive();
 
       return true;
-    } on TimeoutException catch (e) {
-      CustomSttLogService.instance.error(config.serviceId, 'Connection timeout: $e');
-      DebugLogManager.logWarning('streaming_stt_connect_timeout', {
-        'service_id': config.serviceId,
-        'error': e.toString(),
-      });
-    } on SocketException catch (e) {
-      CustomSttLogService.instance.error(config.serviceId, 'Socket error: $e');
-      DebugLogManager.logWarning('streaming_stt_socket_error', {'service_id': config.serviceId, 'error': e.toString()});
-    } on WebSocketChannelException catch (e) {
-      CustomSttLogService.instance.error(config.serviceId, 'WebSocket error: $e');
-      DebugLogManager.logWarning('streaming_stt_websocket_error', {
-        'service_id': config.serviceId,
-        'error': e.toString(),
-      });
-    } catch (e) {
-      CustomSttLogService.instance.error(config.serviceId, 'Connection error: $e');
-      DebugLogManager.logWarning('streaming_stt_connect_error', {
-        'service_id': config.serviceId,
-        'error': e.toString(),
-      });
+    } on TimeoutException {
+      CustomSttLogService.instance.error(config.serviceId, 'timeout');
+      DebugLogManager.logWarning('streaming_stt_connect_timeout', {'service_id': config.serviceId, 'error': 'timeout'});
+    } on SocketException {
+      CustomSttLogService.instance.error(config.serviceId, 'socket');
+      DebugLogManager.logWarning('streaming_stt_socket_error', {'service_id': config.serviceId, 'error': 'socket'});
+    } on WebSocketChannelException {
+      CustomSttLogService.instance.error(config.serviceId, 'websocket');
+      DebugLogManager.logWarning(
+          'streaming_stt_websocket_error', {'service_id': config.serviceId, 'error': 'websocket'});
+    } catch (_) {
+      CustomSttLogService.instance.error(config.serviceId, 'connect');
+      DebugLogManager.logWarning('streaming_stt_connect_error', {'service_id': config.serviceId, 'error': 'connect'});
     }
 
     if (generation == _generation) {
@@ -666,8 +660,9 @@ class PureStreamingSttSocket implements IPureSocket {
         }
       }
     } catch (e, trace) {
-      CustomSttLogService.instance.error(config.serviceId, 'Parse error: $e');
-      Logger.handle(e, trace, message: '${config.serviceId} parse error');
+      // A FormatException quotes the frame: log only its type and the frame length.
+      CustomSttLogService.instance.error(config.serviceId, 'parse_error (length=${message.length})');
+      Logger.handle(crashDiagnostic(e), trace, message: '${config.serviceId} parse error');
     }
   }
 
