@@ -16,6 +16,7 @@ from routers import action_items, memories, users
 from tests.unit.test_external_list_nested_budget import Snapshot, Store
 from utils.log_sanitizer import hash_log_identifier
 from utils.memory import read_resilience
+from utils.other import object_lake
 from utils.other.account_gate_app import register_account_gate_handlers
 from utils.other.list_budget import ListReadBudget
 
@@ -133,10 +134,61 @@ def test_owner_pages_retry_a_slow_batch_and_only_serve_verified_rows(store, api,
     else:
         keys = [row['id'] for row in body]
     assert sorted(keys) == [f'c{i:03}' for i in range(4, count)]
-    assert store.batches[0] == store.batches[1]
-    assert max(map(len, store.batches)) <= 50
+    if path == IDS:
+        assert list(map(len, store.batches)) == [99, 50, 49]
+        assert store.batches[0] == store.batches[1] + store.batches[2]
+    else:
+        assert store.batches[0] == store.batches[1]
+        assert max(map(len, store.batches)) <= 50
     assert len(store.batches) <= 11
     assert not diagnostics(caplog)
+
+
+def test_task_id_census_withholds_clocked_source_with_bad_inline_speech(store, api):
+    store.failure = None
+    store.rows['users/owner/conversations/c099'].update(
+        transcript_segments=b'broken', transcript_segments_compressed=True
+    )
+    response = api.get(IDS)
+    assert response.status_code == 200
+    assert response.json()['ids'] == [f'c{i:03}' for i in range(4, 99)]
+
+
+def test_task_id_census_refuses_missing_clocked_transcript_object(store, api, monkeypatch, caplog):
+    store.failure = None
+    monkeypatch.setenv('OBJECT_LAKE_READ_ENABLED', 'true')
+    monkeypatch.setenv('BUCKET_OBJECT_LAKE', 'test-transcripts')
+    digest = 'a' * 64
+    pointer = object_lake.LakeObjectRef(
+        'test-transcripts', f'v1/spaces/owner/transcript/c099/{digest}', digest, 512, 'transcript', 1
+    )
+    store.rows['users/owner/conversations/c099']['transcript_segments'] = pointer.to_pointer_dict()
+    fetch = Mock(side_effect=object_lake.LakeObjectAbsent('private provider message'))
+    monkeypatch.setattr(object_lake, 'get_space_object', fetch)
+    response = api.get(IDS)
+    assert response.status_code == 503
+    assert 'ids' not in response.json()
+    fetch.assert_called_once_with(pointer)
+    assert 'reason=TranscriptBlobAbsent' in caplog.text
+    assert 'private provider message' not in caplog.text and 'c099' not in caplog.text
+
+
+def test_task_id_census_logs_when_marker_spends_last_document(store, api, monkeypatch, caplog):
+    store.rows = {
+        'users/owner/action_items/one': dict(completed=False, conversation_id='c005'),
+        'users/owner/conversations/c005': dict(id='c005', transcript_segments=[]),
+    }
+    budget = ListReadBudget.for_request(None, route='action-item-ids', max_documents=2, clock=lambda: 0)
+    monkeypatch.setattr(ListReadBudget, 'for_request', lambda *args, **kwargs: budget)
+    response = api.get(IDS)
+    assert response.status_code == 503
+    assert not store.batches
+    assert (
+        caplog.messages.count(
+            'action item ID verification failed phase=markers sources=1 documents=2 elapsed=0.00 reason=documents'
+        )
+        == 1
+    )
 
 
 def test_task_id_census_keeps_slow_transcripts_inside_the_deadline(store, api, monkeypatch):
@@ -163,7 +215,9 @@ def test_task_id_census_keeps_slow_transcripts_inside_the_deadline(store, api, m
     response = api.get(IDS)
     assert response.status_code == 200
     assert response.json()['ids'] == [f'c{i:03}' for i in range(4, 999)]
-    assert sorted(store.transcript_reads) == [f'users/owner/conversations/c{i:03}' for i in (1, 2, 3, 999)]
+    assert sorted(store.transcript_reads) == [f'users/owner/conversations/c{i:03}' for i in range(1, 1000)]
+    assert list(map(len, store.batches)) == [100] * 9 + [99]
+    assert budget.elapsed_seconds == 12.5
     assert not budget.truncated
 
 
@@ -261,8 +315,8 @@ def test_retry_charged_and_bounded_by_the_same_clock(store, monkeypatch, caplog)
     with pytest.raises(ConversationMarkersUnavailable):
         conversation_sources.withheld_sources('owner', {f'c{i:03}' for i in range(100)}, client=store, budget=budget)
     assert timeouts == [2, 0.5]
-    assert budget.docs_scanned == 100
-    assert 'action item ID verification failed phase=metadata sources=100 documents=100 elapsed=2.50' in caplog.text
+    assert budget.docs_scanned == 150  # First 100, then time ran out on the first half of the retry.
+    assert 'action item ID verification failed phase=transcripts sources=100 documents=150 elapsed=2.50' in caplog.text
 
 
 @pytest.mark.parametrize('path', [MEMORIES + '8', MEMORIES + '5000', SUMMARIES, IDS])
