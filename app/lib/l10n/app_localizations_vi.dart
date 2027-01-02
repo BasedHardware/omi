@@ -17148,6 +17148,15 @@ class AppLocalizationsVi extends AppLocalizations {
   }
 
   @override
+  String get connectYourAi => 'Kết nối AI của bạn';
+
+  @override
+  String get chatAgentOfferTitle => 'Hỏi về ngày của bạn trong ChatGPT hoặc Claude';
+
+  @override
+  String get chatAgentOfferSubtitle => 'Chỉ cần kết nối với Omi một lần';
+
+  @override
   String get connectAgentIntroTitle => 'Kết nối Omi với các agent AI của bạn';
 
   @override

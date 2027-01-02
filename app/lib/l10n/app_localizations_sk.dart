@@ -17137,6 +17137,15 @@ class AppLocalizationsSk extends AppLocalizations {
   }
 
   @override
+  String get connectYourAi => 'Pripojte svoju AI';
+
+  @override
+  String get chatAgentOfferTitle => 'Pýtajte sa na svoj deň v ChatGPT alebo Claude';
+
+  @override
+  String get chatAgentOfferSubtitle => 'Stačí raz pripojiť k Omi';
+
+  @override
   String get connectAgentIntroTitle => 'Prepojte Omi so svojimi AI agentmi';
 
   @override

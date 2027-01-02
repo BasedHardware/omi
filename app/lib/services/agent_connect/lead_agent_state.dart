@@ -17,7 +17,10 @@ class LeadAgentState {
   final Future<String?> Function() _load;
   int _revision = 0;
 
-  bool get isActive => keyIdFor(SharedPreferencesUtil().uid) != null;
+  bool get isActive => keyId != null;
+
+  /// The id last known to be the signed-in account's Lead Agent.
+  String? get keyId => keyIdFor(SharedPreferencesUtil().uid);
 
   /// The id last known to be [uid]'s Lead Agent: an MCP key's, or a hosted agent's.
   String? keyIdFor(String uid) {

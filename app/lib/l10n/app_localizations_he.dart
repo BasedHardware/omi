@@ -17009,6 +17009,15 @@ class AppLocalizationsHe extends AppLocalizations {
   }
 
   @override
+  String get connectYourAi => 'חברו את ה-AI שלכם';
+
+  @override
+  String get chatAgentOfferTitle => 'שאלו על היום שלכם ב-ChatGPT או ב-Claude';
+
+  @override
+  String get chatAgentOfferSubtitle => 'חברו ל-Omi פעם אחת';
+
+  @override
   String get connectAgentIntroTitle => 'חיבור Omi לסוכני ה-AI שלך';
 
   @override

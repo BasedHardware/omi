@@ -17197,6 +17197,15 @@ class AppLocalizationsKn extends AppLocalizations {
   }
 
   @override
+  String get connectYourAi => 'ನಿಮ್ಮ AI ಸಂಪರ್ಕಿಸಿ';
+
+  @override
+  String get chatAgentOfferTitle => 'ChatGPT ಅಥವಾ Claude ನಲ್ಲಿ ನಿಮ್ಮ ದಿನದ ಬಗ್ಗೆ ಕೇಳಿ';
+
+  @override
+  String get chatAgentOfferSubtitle => 'ಒಮ್ಮೆ Omi ಗೆ ಸಂಪರ್ಕಿಸಿ';
+
+  @override
   String get connectAgentIntroTitle => 'ನಿಮ್ಮ AI ಏಜೆಂಟ್‌ಗಳಿಗೆ Omi ಅನ್ನು ಸಂಪರ್ಕಿಸಿ';
 
   @override

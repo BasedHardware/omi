@@ -17176,6 +17176,15 @@ class AppLocalizationsLv extends AppLocalizations {
   }
 
   @override
+  String get connectYourAi => 'Savienojiet savu MI';
+
+  @override
+  String get chatAgentOfferTitle => 'Jautājiet par savu dienu ChatGPT vai Claude';
+
+  @override
+  String get chatAgentOfferSubtitle => 'Savienojiet ar Omi vienu reizi';
+
+  @override
   String get connectAgentIntroTitle => 'Savienojiet Omi ar saviem MI aģentiem';
 
   @override

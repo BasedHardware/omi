@@ -691,14 +691,14 @@ class AgentConnectService {
   String voiceSetupPrompt(KeyAgent agent, {String? keyPrefix}) =>
       buildVoiceControlAddonPrompt(mcpServerUrl, agentName: agent.name, keyPrefix: keyPrefix);
 
-  /// Whether anything at all reaches Omi over MCP: a live OAuth grant from any app, or any MCP key
-  /// (including keys made on the web or desktop). Throws when either list cannot load, so a caller
-  /// never mistakes "offline" for "nothing connected".
+  /// Whether anything at all reaches Omi over MCP: a live OAuth grant from any app, or an MCP key that was
+  /// used (including keys made on the web or desktop). A key nobody used is a setup that stopped halfway.
+  /// Throws when either list cannot load, so a caller never mistakes "offline" for "nothing connected".
   Future<bool> hasAnyConnection() async {
     final results = await Future.wait([_loadGrants(), _loadKeys()]);
     final grants = (results[0] as McpOauthGrants).grants;
     final keys = results[1] as List<McpApiKey>;
-    return keys.isNotEmpty || grants.any(isLiveGrant);
+    return keys.any((key) => key.lastUsedAt != null) || grants.any(isLiveGrant);
   }
 
   /// Takes back everything [agent] was given: what it can read, its keys, and the pendant button. The

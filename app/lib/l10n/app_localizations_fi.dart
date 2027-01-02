@@ -17142,6 +17142,15 @@ class AppLocalizationsFi extends AppLocalizations {
   }
 
   @override
+  String get connectYourAi => 'Yhdistä tekoälysi';
+
+  @override
+  String get chatAgentOfferTitle => 'Kysy päivästäsi ChatGPT:ssä tai Claudessa';
+
+  @override
+  String get chatAgentOfferSubtitle => 'Yhdistä se Omiin kerran';
+
+  @override
   String get connectAgentIntroTitle => 'Yhdistä Omi tekoälyagentteihisi';
 
   @override

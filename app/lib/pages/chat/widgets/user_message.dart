@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import 'package:omi/backend/schema/agent_delivery.dart';
 import 'package:omi/backend/schema/message.dart';
 import 'package:omi/pages/chat/widgets/files_handler_widget.dart';
 import 'package:omi/providers/message_provider.dart';
@@ -81,7 +82,7 @@ class HumanMessage extends StatelessWidget {
             if (!context.select<MessageProvider?, bool>((chat) => chat?.hasHandoffCard(message.id) ?? false))
               Padding(
                 padding: const EdgeInsets.only(top: OmiSpacing.xs),
-                child: _SentToAgentLabel(agent: agent, deliveryStatus: message.deliveryStatus),
+                child: _SentToAgentLabel(key: ValueKey(message.id), agent: agent, message: message),
               ),
         ],
       ),
@@ -90,15 +91,33 @@ class HumanMessage extends StatelessWidget {
 }
 
 /// Which agent a pendant voice question went to, and whether it has it yet.
-class _SentToAgentLabel extends StatelessWidget {
-  const _SentToAgentLabel({required this.agent, required this.deliveryStatus});
+class _SentToAgentLabel extends StatefulWidget {
+  const _SentToAgentLabel({super.key, required this.agent, required this.message});
 
   final String agent;
-  final String? deliveryStatus;
+  final ServerMessage message;
+
+  @override
+  State<_SentToAgentLabel> createState() => _SentToAgentLabelState();
+}
+
+class _SentToAgentLabelState extends State<_SentToAgentLabel> {
+  @override
+  void initState() {
+    super.initState();
+    // The chat keeps its loaded messages, so without a new look a taken question would stay "Queued".
+    if (widget.message.deliveryStatus == 'pending') {
+      context.read<MessageProvider?>()?.followHandoff(widget.message.id, untilCard: false);
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
     final l10n = context.l10n;
+    final agent = widget.agent;
+    final delivered = context.select<MessageProvider?, bool>(
+        (chat) => chat?.deliveryOf(widget.message.id)?.state == AgentDeliveryState.delivered);
+    final deliveryStatus = delivered ? 'delivered' : widget.message.deliveryStatus;
     return Container(
       key: const ValueKey('sent_to_agent'),
       padding: const EdgeInsets.symmetric(horizontal: OmiSpacing.sm, vertical: OmiSpacing.xxs),

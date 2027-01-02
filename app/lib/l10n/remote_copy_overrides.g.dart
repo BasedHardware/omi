@@ -637,6 +637,8 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'chargingIssues',
     'chat',
     'chatAddAttachment',
+    'chatAgentOfferSubtitle',
+    'chatAgentOfferTitle',
     'chatAppsAddToContacts',
     'chatAppsChannelPlanRequired',
     'chatAppsChannelsTitle',
@@ -948,6 +950,7 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'connectRayBanMeta',
     'connectStripeOrPayPal',
     'connectTaskAppToExport',
+    'connectYourAi',
     'connected',
     'connectedKnowledgeData',
     'connectedStatus',
@@ -7952,6 +7955,14 @@ mixin RemoteCopyOverrides on AppLocalizations {
   String get chatAddAttachment => RemoteCopy.active?.text('chatAddAttachment', localeName) ?? super.chatAddAttachment;
 
   @override
+  String get chatAgentOfferSubtitle =>
+      RemoteCopy.active?.text('chatAgentOfferSubtitle', localeName) ?? super.chatAgentOfferSubtitle;
+
+  @override
+  String get chatAgentOfferTitle =>
+      RemoteCopy.active?.text('chatAgentOfferTitle', localeName) ?? super.chatAgentOfferTitle;
+
+  @override
   String get chatAppsAddToContacts =>
       RemoteCopy.active?.text('chatAppsAddToContacts', localeName) ?? super.chatAppsAddToContacts;
 
@@ -9350,6 +9361,9 @@ mixin RemoteCopyOverrides on AppLocalizations {
   String connectToDeviceName(String deviceName) =>
       RemoteCopy.active?.format('connectToDeviceName', localeName, [deviceName]) ??
       super.connectToDeviceName(deviceName);
+
+  @override
+  String get connectYourAi => RemoteCopy.active?.text('connectYourAi', localeName) ?? super.connectYourAi;
 
   @override
   String get connected => RemoteCopy.active?.text('connected', localeName) ?? super.connected;

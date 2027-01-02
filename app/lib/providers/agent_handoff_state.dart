@@ -122,22 +122,28 @@ mixin AgentHandoffState on ChatHistoryState {
   Future<void> savePendantButton(String? id) => AgentConnectService(saveLeadAgent: buttonSaver).setLeadAgent(id);
 
   /// Looks again until the request in [messageId] arrived or failed and the chat says so, for about two minutes.
-  void followHandoff(String messageId) {
+  /// A pendant question may never get a card: with [untilCard] false its label is enough.
+  void followHandoff(String messageId, {bool untilCard = true}) {
     if (_handoffsDisposed || _checks.containsKey(messageId)) return;
-    _checkLater(messageId, 0);
+    _checkLater(messageId, 0, untilCard);
   }
 
-  void _checkLater(String messageId, int attempt) {
-    final epoch = historyEpoch;
-    _checks[messageId] = Timer(_checkAfter[attempt], () async {
-      await _check(messageId);
-      if (_handoffsDisposed || epoch != historyEpoch) return;
+  void _checkLater(String messageId, int attempt, bool untilCard) {
+    bool settled() {
       final state = deliveryOf(messageId)?.state;
-      final settled = state != null && state != AgentDeliveryState.queued && hasHandoffCard(messageId);
-      if (settled || attempt + 1 == _checkAfter.length) {
+      return state != null && state != AgentDeliveryState.queued && (!untilCard || hasHandoffCard(messageId));
+    }
+
+    late final Timer check;
+    check = _checks[messageId] = Timer(_checkAfter[attempt], () async {
+      // The look for another request may have answered for this one.
+      if (!settled()) await _check(messageId);
+      // Gone after a sign-out. Another message moves [historyEpoch] on too, and must not end this.
+      if (_handoffsDisposed || !identical(_checks[messageId], check)) return;
+      if (settled() || attempt + 1 == _checkAfter.length) {
         _checks.remove(messageId);
       } else {
-        _checkLater(messageId, attempt + 1);
+        _checkLater(messageId, attempt + 1, untilCard);
       }
     });
   }
@@ -168,7 +174,9 @@ mixin AgentHandoffState on ChatHistoryState {
     _declined.addAll(loaded.where((message) => message.declinedHandoff).map((message) => message.id));
     _included.addAll(loaded.where((message) => message.includedHandoff).map((message) => message.id));
     notifyListeners();
-    recordDelivery(messageId, loaded.firstWhereOrNull((message) => message.id == messageId)?.delivery);
+    for (final message in loaded) {
+      if (message.id == messageId || _checks.containsKey(message.id)) recordDelivery(message.id, message.delivery);
+    }
     // A turn in flight holds the last row for its answer.
     if (chatMutationInProgress || hasHandoffCard(messageId)) return;
     final line = loaded.firstWhereOrNull((message) => _isCardFor(message, messageId));

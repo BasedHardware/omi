@@ -17056,6 +17056,15 @@ class AppLocalizationsTh extends AppLocalizations {
   }
 
   @override
+  String get connectYourAi => 'เชื่อมต่อ AI ของคุณ';
+
+  @override
+  String get chatAgentOfferTitle => 'ถามเรื่องวันของคุณใน ChatGPT หรือ Claude';
+
+  @override
+  String get chatAgentOfferSubtitle => 'เชื่อมต่อกับ Omi เพียงครั้งเดียว';
+
+  @override
   String get connectAgentIntroTitle => 'เชื่อมต่อ Omi กับเอเจนต์ AI ของคุณ';
 
   @override

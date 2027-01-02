@@ -17291,6 +17291,15 @@ class AppLocalizationsFr extends AppLocalizations {
   }
 
   @override
+  String get connectYourAi => 'Connecter votre IA';
+
+  @override
+  String get chatAgentOfferTitle => 'Parlez de votre journée dans ChatGPT ou Claude';
+
+  @override
+  String get chatAgentOfferSubtitle => 'Connectez-le à Omi une seule fois';
+
+  @override
   String get connectAgentIntroTitle => 'Connectez Omi à vos agents IA';
 
   @override

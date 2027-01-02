@@ -17165,6 +17165,15 @@ class AppLocalizationsLt extends AppLocalizations {
   }
 
   @override
+  String get connectYourAi => 'Prijunkite savo DI';
+
+  @override
+  String get chatAgentOfferTitle => 'Klauskite apie savo dieną „ChatGPT“ arba „Claude“';
+
+  @override
+  String get chatAgentOfferSubtitle => 'Prijunkite prie „Omi“ vieną kartą';
+
+  @override
   String get connectAgentIntroTitle => 'Prijunkite Omi prie savo DI agentų';
 
   @override

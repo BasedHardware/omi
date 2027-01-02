@@ -16878,6 +16878,15 @@ class AppLocalizationsJa extends AppLocalizations {
   }
 
   @override
+  String get connectYourAi => 'AIを接続';
+
+  @override
+  String get chatAgentOfferTitle => 'ChatGPTやClaudeで今日のことを質問';
+
+  @override
+  String get chatAgentOfferSubtitle => 'Omiに一度接続するだけ';
+
+  @override
   String get connectAgentIntroTitle => 'OmiをAIエージェントに接続';
 
   @override

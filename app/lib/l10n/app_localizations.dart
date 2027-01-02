@@ -29967,6 +29967,24 @@ abstract class AppLocalizations {
   /// **'{count, plural, =1{+1 more} other{+{count} more}}'**
   String activityLogMoreChanges(int count);
 
+  /// Chip in the chat composer while no AI agent is connected; opens Integrations
+  ///
+  /// In en, this message translates to:
+  /// **'Connect Your AI'**
+  String get connectYourAi;
+
+  /// Offer under an answer in chat, to connect ChatGPT or Claude to Omi
+  ///
+  /// In en, this message translates to:
+  /// **'Ask about your day in ChatGPT or Claude'**
+  String get chatAgentOfferTitle;
+
+  /// Second line of chatAgentOfferTitle; 'it' is ChatGPT or Claude
+  ///
+  /// In en, this message translates to:
+  /// **'Connect it to Omi once'**
+  String get chatAgentOfferSubtitle;
+
   /// Onboarding heading introducing the option to connect Omi with a personal AI agent.
   ///
   /// In en, this message translates to:

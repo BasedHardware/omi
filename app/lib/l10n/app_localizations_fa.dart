@@ -17136,6 +17136,15 @@ class AppLocalizationsFa extends AppLocalizations {
   }
 
   @override
+  String get connectYourAi => 'هوش مصنوعی خود را وصل کنید';
+
+  @override
+  String get chatAgentOfferTitle => 'در ChatGPT یا Claude دربارهٔ روزتان بپرسید';
+
+  @override
+  String get chatAgentOfferSubtitle => 'یک بار به Omi وصلش کنید';
+
+  @override
   String get connectAgentIntroTitle => 'Omi را به عامل‌های هوش مصنوعی خود وصل کنید';
 
   @override

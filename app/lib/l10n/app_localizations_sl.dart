@@ -17168,6 +17168,15 @@ class AppLocalizationsSl extends AppLocalizations {
   }
 
   @override
+  String get connectYourAi => 'Povežite svoj UI';
+
+  @override
+  String get chatAgentOfferTitle => 'Vprašajte o svojem dnevu v ChatGPT ali Claude';
+
+  @override
+  String get chatAgentOfferSubtitle => 'Povežite ga z Omi enkrat';
+
+  @override
   String get connectAgentIntroTitle => 'Povežite Omi s svojimi agenti umetne inteligence';
 
   @override

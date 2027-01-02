@@ -1,5 +1,7 @@
 // The card under a request that went to the person's agent, in every state, and the one that asks to connect an
 // agent. Images: --dart-define=OMI_RENDER_OUTPUT=<dir>.
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
@@ -489,6 +491,46 @@ void main() {
     await tester.pump(const Duration(minutes: 5));
     expect(loads, 2, reason: 'it stops looking once the request arrived');
     expect(provider.messages, hasLength(2));
+    await close(tester);
+  });
+
+  testWidgets('a queued request is still followed after the person sends another message', (tester) async {
+    var loads = 0;
+    final asked = _asked('m1', 'Fix the login bug', agentId: 'key-1', agent: 'Hermes', status: 'pending');
+    final done = _asked('m1', 'Fix the login bug', agentId: 'key-1', agent: 'Hermes', status: 'delivered');
+    final provider = MessageProvider()
+      ..legacyMessagesLoader = (({appId, dropdownSelected = false}) async => [++loads < 2 ? asked : done]);
+    final line = _line('m1', 'Fix the login bug', agentId: 'key-1', agent: 'Hermes', status: 'pending')
+      ..createdAt = DateTime.now();
+    await pump(tester, [asked, line], provider: provider);
+    expect(find.text('Queued'), findsOneWidget);
+    provider.beginChatTurn();
+    await tester.pump(const Duration(seconds: 3));
+    await tester.pump(const Duration(seconds: 5));
+    await tester.pump();
+    expect(find.text('Delivered'), findsOneWidget);
+    await close(tester);
+  });
+
+  testWidgets('a look that is under way at sign-out is the last one', (tester) async {
+    var loads = 0;
+    final answer = Completer<List<ServerMessage>>();
+    final asked = _asked('m1', 'Fix the login bug', agentId: 'key-1', agent: 'Hermes', status: 'pending');
+    final provider = MessageProvider()
+      ..legacyMessagesLoader = (({appId, dropdownSelected = false}) {
+        loads++;
+        return answer.future;
+      });
+    final line = _line('m1', 'Fix the login bug', agentId: 'key-1', agent: 'Hermes', status: 'pending')
+      ..createdAt = DateTime.now();
+    await pump(tester, [asked, line], provider: provider);
+    await tester.pump(const Duration(seconds: 3));
+    expect(loads, 1);
+    provider.clearUserData();
+    answer.complete([asked]);
+    await tester.pump(const Duration(minutes: 5));
+    expect(loads, 1);
+    expect(provider.messages, isEmpty);
     await close(tester);
   });
 

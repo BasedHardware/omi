@@ -13,6 +13,7 @@ instance or bottom navigation bar.
 | `page.dart` | Focus, editable draft, conversation context and existing send/voice behavior. |
 | `widgets/chat_entrance.dart` | One disposable entrance timeline per popup. |
 | `widgets/chat_starters.dart` | Localized greeting and editable question chips. |
+| `widgets/chat_agent_offer.dart` | The composer's chip about the connected agent, and the offer to connect one under an answer. |
 | `widgets/chat_chrome.dart` | Close, centered dismissal handle, selected app and loading feedback. |
 | `providers/chat_history_state.dart` | Existing current-thread loading and cache; shared session compatibility. |
 
@@ -26,7 +27,12 @@ The mobile popup has no Past chats or New Chat controls.
 
 Existing server sessions and stored messages remain intact. Shared session APIs stay available
 for their other consumers; this change does not merge or delete previously saved sessions.
-Selected chat apps retain their existing scoped behavior. The composer microphone keeps
+Selected chat apps retain their existing scoped behavior. The composer has no app chooser: its chip
+connects an agent while nothing is connected, and then says what a press of the pendant does. It
+stays empty when Omi could not find out. Only a chat with an app shows that app there, which opens
+the chat apps drawer and the way back to Omi. Clear Chat is the last item of the attach menu.
+After an answer, chat offers to connect ChatGPT or Claude at most once a day, and not for two weeks
+after a dismissal here or on Home. The composer microphone keeps
 Stop → transcribe → edit, direct Send and Discard. Clear Chat still requires the existing
 destructive confirmation.
 
@@ -84,6 +90,8 @@ This presentation does not change memory writes, lifecycle or MCP access policy.
   replay, reduced motion, small-screen large text, and popup/history return navigation.
 - `test/widgets/chat_greeting_count_test.dart`: exact text and stagger timing, count-up easing,
   stable post-animation geometry, provider updates, discarded/local-day filtering and reduced motion.
+- `test/pages/chat/chat_agent_offer_test.dart`: what the chip says in each state, when the offer shows,
+  Clear Chat in the attach menu, and a queued pendant question that turns to delivered.
 - Existing voice controls, microphone arbitration, late-result discard, failed-reply, citations,
   message layout and seeded journeys remain required regression coverage.
 

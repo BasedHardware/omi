@@ -28,11 +28,13 @@ import 'package:omi/backend/http/api/messages.dart';
 import 'package:omi/services/chat_location_service.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/app.dart';
+import 'package:omi/backend/schema/chat_content_block.dart';
 import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/backend/schema/message.dart';
 import 'package:omi/pages/apps/widgets/capability_apps_page.dart';
 import 'package:omi/pages/chat/chat_scroll_policy.dart';
 import 'package:omi/pages/chat/widgets/ai_message.dart';
+import 'package:omi/pages/chat/widgets/chat_agent_offer.dart';
 import 'package:omi/pages/chat/widgets/jump_to_latest_button.dart';
 import 'package:omi/pages/paywall/paywall_router.dart';
 import 'package:omi/pages/settings/widgets/plans_sheet.dart';
@@ -48,6 +50,7 @@ import 'package:omi/providers/memories_provider.dart';
 import 'package:omi/pages/chat/widgets/chat_starters.dart';
 import 'package:omi/providers/usage_provider.dart';
 import 'package:omi/providers/voice_recorder_provider.dart';
+import 'package:omi/services/agent_connect/agent_card_gate.dart';
 import 'package:omi/services/integrations/apple_health_service.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 import 'package:omi/utils/other/temp.dart';
@@ -138,6 +141,9 @@ class ChatPageState extends State<ChatPage> with AutomaticKeepAliveClientMixin, 
   final ValueNotifier<double> _composerHeight = ValueNotifier<double>(0);
 
   String? _selectedContext;
+
+  /// The answer that carries the offer to connect an agent. It is gone once another message follows.
+  final ValueNotifier<String?> _agentOfferUnder = ValueNotifier<String?>(null);
   bool _quotaSheetShown = false;
   // Removing the About chip relaxes retrieval only. The sheet keeps its thread.
   bool get _conversationThread => widget.initialChatContext?.conversationSessionId != null;
@@ -299,6 +305,7 @@ class ChatPageState extends State<ChatPage> with AutomaticKeepAliveClientMixin, 
     scrollController.dispose();
     textFieldFocusNode.dispose();
     _composerHeight.dispose();
+    _agentOfferUnder.dispose();
     super.dispose();
   }
 
@@ -406,6 +413,8 @@ class ChatPageState extends State<ChatPage> with AutomaticKeepAliveClientMixin, 
                 key: scaffoldKey,
                 backgroundColor: Colors.transparent,
                 appBar: ChatHeader(provider: provider, docked: docked, closable: !widget.resting, rail: rail),
+                // Only the chip of a chat with an app opens it.
+                endDrawerEnableOpenDragGesture: false,
                 endDrawer: ChatAppsDrawer(
                   onSelectApp:
                       _conversationThread ? null : (id) => _handleAppSelection(id, context.read<AppProvider>()),
@@ -609,6 +618,7 @@ class ChatPageState extends State<ChatPage> with AutomaticKeepAliveClientMixin, 
                               context.read<ConversationProvider>().updateConversation(conversation);
                             },
                             onRetry: _retryReply,
+                            agentOfferUnder: _agentOfferUnder,
                           );
                         },
                       ),
@@ -620,7 +630,7 @@ class ChatPageState extends State<ChatPage> with AutomaticKeepAliveClientMixin, 
                   if (_hasDayScope)
                     Padding(
                         padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-                        child: _ComposerChip(
+                        child: ChatScopeChip(
                             label: context.l10n.chatScopeAbout(_chatScope!.title ?? context.l10n.yourDaysTitle),
                             onRemove: () => setState(() => _chatScope = null))),
                 ]),
@@ -663,7 +673,7 @@ class ChatPageState extends State<ChatPage> with AutomaticKeepAliveClientMixin, 
                   // Never wider than the page: a long title ends in an ellipsis, before the remove control.
                   child: Align(
                     alignment: AlignmentDirectional.centerStart,
-                    child: _ComposerChip(
+                    child: ChatScopeChip(
                       label: l10n.chatScopeAbout(scope!.title ?? l10n.conversationTab),
                       onRemove: () => setState(() => _chatScope = null),
                     ),
@@ -711,7 +721,7 @@ class ChatPageState extends State<ChatPage> with AutomaticKeepAliveClientMixin, 
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     if (_selectedContext != null && !voiceActive)
-                      _SelectedTextChip(
+                      ChatSelectedTextChip(
                         text: _selectedContext!,
                         onRemove: () => setState(() => _selectedContext = null),
                       ),
@@ -785,9 +795,17 @@ class ChatPageState extends State<ChatPage> with AutomaticKeepAliveClientMixin, 
                                 )
                               : _buildAttachButton(context, provider),
                         ),
-                        if (!voiceActive)
-                          Transform.translate(offset: const Offset(-10, 0), child: _buildAppChip(context, provider)),
-                        const Spacer(),
+                        Expanded(
+                          child: voiceActive
+                              ? const SizedBox.shrink()
+                              : Transform.translate(
+                                  offset: const Offset(-10, 0),
+                                  child: Align(
+                                    alignment: AlignmentDirectional.centerStart,
+                                    child: _buildChip(context, provider),
+                                  ),
+                                ),
+                        ),
                         // Stop fills the draft; Send transcribes and sends.
                         if (recording)
                           ChatComposerRoundButton(
@@ -912,6 +930,15 @@ class ChatPageState extends State<ChatPage> with AutomaticKeepAliveClientMixin, 
             unawaited(_attach((messages) => messages.selectFile()));
           },
         ),
+        if (provider.messages.isNotEmpty) ...[
+          const PullDownMenuDivider.large(),
+          PullDownMenuItem(
+            title: context.l10n.clearChat,
+            isDestructive: true,
+            iconWidget: const FaIcon(FontAwesomeIcons.trashCan, size: 16),
+            onTap: _showClearChatDialog,
+          ),
+        ],
       ],
       position: PullDownMenuPosition.automatic,
       buttonBuilder: (context, showMenu) => ChatComposerSideButton(
@@ -934,14 +961,18 @@ class ChatPageState extends State<ChatPage> with AutomaticKeepAliveClientMixin, 
     );
   }
 
-  /// Omi, or the chat app picked for this thread; opens the chat apps drawer.
-  Widget _buildAppChip(BuildContext context, MessageProvider provider) {
+  /// The person's connected agent. In a chat with an app it is that app, which opens the way back to Omi.
+  Widget _buildChip(BuildContext context, MessageProvider provider) {
     return Consumer<AppProvider>(
       builder: (context, appProvider, _) {
         final selectedApp = provider.chatApps.firstWhereOrNull((app) => app.id == appProvider.selectedChatAppId);
-        return ChatAppChip(
-          name: selectedApp != null ? selectedApp.getName() : context.l10n.omiAppName,
-          avatar: selectedApp != null ? ChatAppAvatar(app: selectedApp) : const ChatOmiAvatar(),
+        if (selectedApp == null) return const ChatAgentChip();
+        return ChatComposerChip(
+          key: const ValueKey('chat_app_chip'),
+          semanticsLabel: context.l10n.chatAppsTitle,
+          label: selectedApp.getName(),
+          leading: SizedBox.square(dimension: 20, child: FittedBox(child: ChatAppAvatar(app: selectedApp))),
+          opensList: true,
           onPressed: () {
             OmiHaptics.selection();
             // Dismiss the keyboard before opening the drawer, once the scaffold has settled.
@@ -1018,6 +1049,7 @@ class ChatPageState extends State<ChatPage> with AutomaticKeepAliveClientMixin, 
     // survives a kill and is restored on reopen.
     final reply = provider.messages.length > messageCountBeforeReply ? provider.messages.last : null;
     final accepted = reply != null && !provider.isReplyFailed(reply) && !provider.isChatQuotaExceeded;
+    if (accepted) unawaited(_offerAgent(reply));
     _draftSaveTimer?.cancel();
     // Never clobber a newer draft the user typed while this reply streamed:
     // the persisted copy is only replaced when it still holds this send's
@@ -1028,6 +1060,15 @@ class ChatPageState extends State<ChatPage> with AutomaticKeepAliveClientMixin, 
     } else if (persisted.isEmpty && !accepted) {
       prefs.chatMessageDraft = draftText;
     }
+  }
+
+  /// Offers to connect an agent under [reply], unless the reply itself is about an agent.
+  Future<void> _offerAgent(ServerMessage reply) async {
+    final aboutAgent = reply.typedContentBlocks.any((block) =>
+        block is ConnectAgentContentBlock || block is AskAgentContentBlock || block is AgentHandoffContentBlock);
+    if (aboutAgent || reply.appId != null || !await AgentCardGate.instance.takeChatOffer() || !mounted) return;
+    _agentOfferUnder.value = reply.id;
+    _schedulePostFrameModeAwareScroll(animated: true);
   }
 
   /// Sends the message behind a failed reply again (the reply's Try Again).
@@ -1379,99 +1420,6 @@ class _OfflineHint extends StatelessWidget {
   }
 }
 
-/// A small chip above or inside the composer with a remove control (the conversation scope).
-class _ComposerChip extends StatelessWidget {
-  const _ComposerChip({required this.label, required this.onRemove});
-
-  final String label;
-  final VoidCallback onRemove;
-
-  @override
-  Widget build(BuildContext context) {
-    return Semantics(
-      button: true,
-      label: label,
-      hint: MaterialLocalizations.of(context).deleteButtonTooltip,
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTap: onRemove,
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(minHeight: kOmiMinTapTarget),
-          child: Center(
-            widthFactor: 1,
-            heightFactor: 1,
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: OmiSpacing.sm, vertical: 6),
-              decoration: BoxDecoration(
-                color: OmiColors.surface2,
-                borderRadius: OmiRadius.lgAll,
-                border: Border.all(color: OmiColors.textTertiary),
-              ),
-              child: ExcludeSemantics(
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Flexible(
-                      child: Text(
-                        label,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: OmiType.footnote.copyWith(fontWeight: FontWeight.w500),
-                      ),
-                    ),
-                    const SizedBox(width: 6),
-                    Icon(Icons.close, size: 14, color: OmiColors.textSecondary),
-                  ],
-                ),
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-/// The quoted text the next message asks about ("Ask Omi" on a selection), with a remove control.
-class _SelectedTextChip extends StatelessWidget {
-  const _SelectedTextChip({required this.text, required this.onRemove});
-
-  final String text;
-  final VoidCallback onRemove;
-
-  @override
-  Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.only(top: OmiSpacing.xxs, left: 2),
-      child: Container(
-        decoration: BoxDecoration(color: OmiColors.surface2, borderRadius: OmiRadius.lgAll),
-        padding: const EdgeInsets.only(left: OmiSpacing.sm),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            ExcludeSemantics(child: Icon(Icons.subdirectory_arrow_right, size: 14, color: OmiColors.textSecondary)),
-            const SizedBox(width: OmiSpacing.xs),
-            Flexible(
-              child: Text(
-                text,
-                style: OmiType.subhead.copyWith(color: OmiColors.textSecondary, fontWeight: FontWeight.w500),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-              ),
-            ),
-            OmiIconButton(
-              icon: const Icon(Icons.close, size: 16),
-              label: context.l10n.chatRemoveSelectedText,
-              color: OmiColors.textSecondary,
-              onPressed: onRemove,
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
 class _PlansSheetWrapper extends StatefulWidget {
   const _PlansSheetWrapper({this.analyticsSource = 'chat_quota_exceeded'});
 
@@ -1565,9 +1513,11 @@ class _ChatMessageSlot extends StatelessWidget {
     required this.onAskOmi,
     required this.updateConversation,
     required this.onRetry,
+    required this.agentOfferUnder,
   });
 
   final int index;
+  final ValueNotifier<String?> agentOfferUnder;
   final Function(String) sendMessage;
   final Function(String)? onAskOmi;
   final Function(ServerConversation) updateConversation;
@@ -1609,7 +1559,23 @@ class _ChatMessageSlot extends StatelessWidget {
       child: Padding(
         key: _chatMessageRowKey(message),
         padding: EdgeInsets.only(bottom: index == 0 ? 16 : 0, top: last ? 8 : 16),
-        child: messageBody,
+        child: !last || message.sender != MessageSender.ai
+            ? messageBody
+            : Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  messageBody,
+                  ValueListenableBuilder<String?>(
+                    valueListenable: agentOfferUnder,
+                    builder: (context, under, _) => under != message.id
+                        ? const SizedBox.shrink()
+                        : Padding(
+                            padding: const EdgeInsets.only(top: OmiSpacing.sm),
+                            child: ChatAgentOffer(onDone: () => agentOfferUnder.value = null),
+                          ),
+                  ),
+                ],
+              ),
       ),
     );
   }

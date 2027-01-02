@@ -17279,6 +17279,15 @@ class AppLocalizationsTa extends AppLocalizations {
   }
 
   @override
+  String get connectYourAi => 'உங்கள் AI-ஐ இணைக்கவும்';
+
+  @override
+  String get chatAgentOfferTitle => 'ChatGPT அல்லது Claude-இல் உங்கள் நாளைப் பற்றி கேளுங்கள்';
+
+  @override
+  String get chatAgentOfferSubtitle => 'ஒருமுறை Omi உடன் இணைக்கவும்';
+
+  @override
   String get connectAgentIntroTitle => 'உங்கள் AI ஏஜென்ட்களுடன் Omi-ஐ இணைக்கவும்';
 
   @override
