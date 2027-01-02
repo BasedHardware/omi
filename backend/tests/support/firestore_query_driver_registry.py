@@ -2630,10 +2630,21 @@ _add(
         'database.focus_sessions.get_focus_sessions',
         base={'uid': UID},
         domains={'date': [None, '2026-01-01']},
-        neutrals={'limit': _LIMIT, 'offset': _OFFSET},
+        neutrals={
+            'limit': _LIMIT,
+            'offset': _OFFSET,
+            'tz': (ZoneInfo('America/Los_Angeles'), 'user zone; shifts window bounds, not the query shape'),
+        },
     )
 )
-_add(DriverEntry('database.focus_sessions.get_focus_stats', base={'uid': UID}, domains={'date': [None, '2026-01-01']}))
+_add(
+    DriverEntry(
+        'database.focus_sessions.get_focus_stats',
+        base={'uid': UID},
+        domains={'date': [None, '2026-01-01']},
+        neutrals={'tz': (ZoneInfo('America/Los_Angeles'), 'user zone; shifts window bounds, not the query shape')},
+    )
+)
 
 _add(
     DriverEntry(
