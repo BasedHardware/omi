@@ -132,12 +132,13 @@ def save_token(uid: str, data: Dict[str, Any], *, firestore_client: Any = None) 
         _update_summary_schedule(uid, schedule_patch, firestore_client=client)
 
     # A token names one app install: drop every other copy, under this account or an earlier one.
-    for doc in client.collection_group('fcm_tokens').where(filter=FieldFilter('token', '==', token)).stream():
-        if doc.reference.path != token_ref.path:
-            doc.reference.delete()
-    for doc in client.collection('users').where(filter=FieldFilter('fcm_token', '==', token)).stream():
-        if doc.id != uid:
-            _clear_legacy_token(doc.id, token, client=client)
+    if isinstance(token, str) and token:
+        for doc in client.collection_group('fcm_tokens').where(filter=FieldFilter('token', '==', token)).stream():
+            if doc.reference.path != token_ref.path:
+                doc.reference.delete()
+        for doc in client.collection('users').where(filter=FieldFilter('fcm_token', '==', token)).stream():
+            if doc.id != uid:
+                _clear_legacy_token(doc.id, token, client=client)
     return True
 
 
