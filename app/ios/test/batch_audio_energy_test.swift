@@ -5,12 +5,13 @@ struct FlutterStandardTypedData { let bytes: Data }
 
 final class OmiBleManager {
     var commands = [Data]()
+    var rejectAck = false
     func subscribeCharacteristic(peripheralUuid: String, serviceUuid: String, characteristicUuid: String,
                                  completion: (Result<Bool, Error>) -> Void) { fatalError("unexpected subscription") }
     func writeCharacteristic(peripheralUuid: String, serviceUuid: String, characteristicUuid: String,
-                             data: FlutterStandardTypedData, completion: (Result<Bool, Error>) -> Void) {
+                             data: FlutterStandardTypedData, completion: (Result<Void, Error>) -> Void) {
         commands.append(data.bytes)
-        completion(.success(true))
+        completion(rejectAck && commands.count == 2 ? .failure(CocoaError(.fileWriteUnknown)) : .success(()))
     }
 
     static let shared = OmiBleManager()
@@ -73,6 +74,7 @@ struct BatchAudioEnergyTests {
     static func main() throws {
         try LimitlessFlashDrainEngine.checkTransfer(complete: true)
         try LimitlessFlashDrainEngine.checkTransfer(complete: false)
+        try LimitlessFlashDrainEngine.checkTransfer(complete: true, rejectAck: true)
         try testLockedPark()
         for overflow in [false, true] {
             try testSeparateCuts(overflow: overflow, failWrite: false)
@@ -1017,7 +1019,7 @@ struct BatchAudioEnergyTests {
 }
 
 extension LimitlessFlashDrainEngine {
-    static func checkTransfer(complete: Bool) throws {
+    static func checkTransfer(complete: Bool, rejectAck: Bool = false) throws {
         let dir = try BatchAudioEnergyTests.directory()
         let defaults = UserDefaults.standard
         defaults.set(dir.path, forKey: "flutter.batchAudioDir")
@@ -1030,6 +1032,8 @@ extension LimitlessFlashDrainEngine {
         let engine = LimitlessFlashDrainEngine()
         let ble = OmiBleManager.shared
         ble.commands.removeAll()
+        ble.rejectAck = rejectAck
+        defer { ble.rejectAck = false }
         engine.queue.sync {
             engine.deviceUuid = "test"
             engine.phase = .awaitingStatus
@@ -1040,6 +1044,7 @@ extension LimitlessFlashDrainEngine {
                                               opusFrames: [Data([UInt8(index)])]))
             }
             engine.finishDrain("test")
+            precondition(engine.lastAckedPageIndex == -1 && engine.pendingAck != nil)
             engine.writer.stop("test")
             engine.writer.queue.sync {}
         }
@@ -1050,5 +1055,10 @@ extension LimitlessFlashDrainEngine {
         let ack = LimitlessProtocol.encodeAcknowledgeProcessedData(
             messageIndex: 1, requestId: 2, upToIndex: complete ? 12 : 10)
         precondition(ble.commands.count == 2 && ble.commands.last == ack)
+        engine.queue.sync {
+            let expected = rejectAck ? -1 : (complete ? 12 : 10)
+            precondition(engine.lastAckedPageIndex == expected && engine.lastAppendedPageIndex == expected)
+            precondition(engine.phase == .idle && engine.pendingAck == nil)
+        }
     }
 }

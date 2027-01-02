@@ -61,6 +61,24 @@ class CccdWriteCoordinatorTest {
     }
 
     @Test
+    fun cleanupOfQueuedPeripheralPreservesActiveDescriptorAndTimer() {
+        val h = Harness()
+        val active = Any()
+        val descriptor = Any()
+        h.connected.add(active)
+        h.enqueue(active, descriptor, "active")
+        h.start()
+        val removed = h.enqueue(Any(), Any(), "removed")
+        h.queue.remove(removed)
+        h.coordinator.failCommands(setOf(removed), Exception("disconnect"))
+        assertTrue(h.results.getValue("removed").single().isFailure)
+        assertEquals(1, h.timers.size)
+        h.ack(active, descriptor)
+        assertTrue(h.results.getValue("active").single().isSuccess)
+        assertEquals(1, h.releases)
+    }
+
+    @Test
     fun `failed descriptor ACK does not replenish recovery budget`() {
         val h = Harness()
         val gatt = Any()

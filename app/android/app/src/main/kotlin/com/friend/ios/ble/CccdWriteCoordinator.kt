@@ -79,6 +79,10 @@ internal class CccdWriteCoordinator<G : Any, D : Any>(
         fail(writes.filter { it.gatt === gatt }, error)
     }
 
+    fun failCommands(commands: Set<Runnable>, error: Exception) {
+        fail(writes.filter { it.command in commands }, error)
+    }
+
     fun failAll(error: Exception) {
         fail(writes.toList(), error)
     }

@@ -160,6 +160,7 @@ class OmiBleForegroundService : Service() {
     }
 
     private var stopRequested = false
+    private var lastStartId = 0
 
     // ── Per-device state ──
 
@@ -555,16 +556,15 @@ class OmiBleForegroundService : Service() {
         bleManager.disconnectGatt(addr)
         bleManager.closeGatt(addr)
 
-        getSharedPreferences(PREFS_NAME, MODE_PRIVATE).edit()
-            .putBoolean(PREFS_USER_DISCONNECTED, true)
-            .apply()
-
         bleManager.mainHandler.post {
             bleManager.flutterApi?.onPeripheralDisconnected(addr, "unmanaged") {}
         }
 
-        stopRequested = true
-        stopSelf()
+        if (managedDevices.isEmpty()) {
+            setUserDisconnected(this, true)
+            stopRequested = true
+            stopSelfResult(lastStartId)
+        }
     }
 
     // ── Connection ──
@@ -980,6 +980,8 @@ class OmiBleForegroundService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        lastStartId = startId
+        if (intent?.getStringExtra("caller") == "Dart") stopRequested = false
         // On Android 12+ startForeground() throws ForegroundServiceStartNotAllowedException when the
         // service is (re)started while the app is in the background — e.g. START_STICKY redelivery after
         // a process kill with the screen locked, or a CompanionDeviceService callback. On Android 14+
