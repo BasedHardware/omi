@@ -14,7 +14,6 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionprivacy"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionstore"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"

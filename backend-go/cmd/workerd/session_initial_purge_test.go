@@ -205,6 +205,7 @@ func TestStandaloneDeletedBeforeInitializeAcknowledgement(t *testing.T) {
 		{"named", true, true}, {"device", false, true}, {"named tombstone", true, false}, {"device tombstone", false, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			f, wire := closedUpload(t, tc.named)
 			ctx := t.Context()
 			id := f.loseInitialize(wire)
@@ -310,6 +311,7 @@ func TestExternalInitializePolicyRefusal(t *testing.T) {
 			name = "downgrade"
 		}
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			f, wire := closedUpload(t, true)
 			ctx := t.Context()
 			user := f.db.Raw.Collection("users").Doc(f.uid)
@@ -416,6 +418,7 @@ func TestLostInitializeDeletionIdentity(t *testing.T) {
 	t.Parallel()
 	for _, name := range []string{"named tombstone", "deleted placeholder", "intact binding"} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			f, wire := closedUpload(t, true)
 			ctx := t.Context()
 			id := f.loseInitialize(wire)

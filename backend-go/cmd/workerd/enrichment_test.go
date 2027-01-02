@@ -29,7 +29,6 @@ import (
 
 // Exercise the actual folded admission path and preserve v1 checkpoint coverage.
 func TestEnrichmentManagedNotesRecovery(t *testing.T) {
-	t.Parallel()
 	t.Run("legacy", func(t *testing.T) { runManagedNotes(t, false, true) })
 	t.Run("v2", func(t *testing.T) { runManagedNotes(t, true, false) })
 	t.Run("v2_recovery", func(t *testing.T) { runManagedNotes(t, true, true) })

@@ -127,6 +127,7 @@ func TestSealBetweenExternalPartsNeverCommitsPartialCustody(t *testing.T) {
 			name = "committed_manifest_survives_seal"
 		}
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			s, q := testStore(t)
 			const uid = "external-owner"
 			key := session.Key(uid, 100, sha256.Sum256([]byte("one")))
@@ -333,7 +334,6 @@ func TestPostFenceStallHoldsOnlyAnAdmissionThatPassedTheFence(t *testing.T) {
 }
 
 func TestCaptureGapBinding(t *testing.T) {
-	t.Parallel()
 	s, q := testStore(t)
 	ctx := t.Context()
 	const (

@@ -88,6 +88,7 @@ func TestHeldAudioIsReleasedInTheMonthOfTheDecision(t *testing.T) {
 	before, after := time.Date(2026, 12, 31, 23, 58, 0, 0, time.UTC), time.Date(2027, 1, 1, 0, 1, 0, 0, time.UTC)
 	for name, settled := range map[string]bool{"an upload after midnight": false, "a settlement after midnight": true} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			f := newCoverFixture(t)
 			f.Plans.Clock = clock.Fixed{T: before}
 			admitWithMetadata(t, f.Store, "owner", 2000, 30, iPhoneClip, &session.AllowanceClaim{Period: "2026-12"})

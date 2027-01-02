@@ -23,6 +23,7 @@ func (deletedInitWriter) Flush(context.Context, queue.Admitting, session.Session
 func TestSealEpochSettlesOrphanedDeletedSessionChunks(t *testing.T) {
 	t.Parallel()
 	t.Run("initialize_deleted_settles_pending_chunk", func(t *testing.T) {
+		t.Parallel()
 		s, q := testStore(t)
 		ctx := t.Context()
 		const uid = "init-deleted"
@@ -58,6 +59,7 @@ func TestSealEpochSettlesOrphanedDeletedSessionChunks(t *testing.T) {
 	})
 
 	t.Run("legacy_orphaned_deleted_chunks_settled_on_seal", func(t *testing.T) {
+		t.Parallel()
 		s, q := testStore(t)
 		ctx := t.Context()
 		const uid = "legacy-deleted"
@@ -98,6 +100,7 @@ func TestSealEpochSettlesOrphanedDeletedSessionChunks(t *testing.T) {
 	})
 
 	t.Run("active_and_authorized_reservations_gate_seal_and_release_fails_deleted", func(t *testing.T) {
+		t.Parallel()
 		s, q := testStore(t)
 		ctx := t.Context()
 		const uid = "active-deleted"
@@ -168,6 +171,7 @@ func TestSealEpochSettlesOrphanedDeletedSessionChunks(t *testing.T) {
 	})
 
 	t.Run("unfinished_privacy_purge_gates_seal", func(t *testing.T) {
+		t.Parallel()
 		s, _ := testStore(t)
 		ctx := t.Context()
 		const uid = "purging-owner"
@@ -189,6 +193,7 @@ func TestSealEpochSettlesOrphanedDeletedSessionChunks(t *testing.T) {
 	})
 
 	t.Run("release_on_live_session_still_reopens_pending", func(t *testing.T) {
+		t.Parallel()
 		s, q := testStore(t)
 		ctx := t.Context()
 		const uid = "live-release"

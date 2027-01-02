@@ -92,6 +92,7 @@ func TestUnprovenFilesCountOnceInAdmissionMonth(t *testing.T) {
 		"other source":       with(recording(900, span{900, 1100}), "source", "phone"),
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			f := newCoverFixture(t)
 			if row != nil {
 				f.conversation("live", row)
@@ -139,6 +140,7 @@ func TestImmediateSettlementStaysCountedOnNewPod(t *testing.T) {
 		"undated":    `{"client_device_id":"ios_0123abcd","untrusted_capture":true}`,
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			f := newCoverFixture(t)
 			f.DisableRepeatCheck = name == "switch off"
 			settlePhone(t, f, metadata)

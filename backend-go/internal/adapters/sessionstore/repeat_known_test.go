@@ -17,6 +17,7 @@ func TestTrimmedUploadIsRefusedWhenItsNewPieceIsAlreadyKnown(t *testing.T) {
 		"blocked": `state='complete',settled_at=clock_timestamp(),metadata=metadata||'{"phone_retry":true,"phone_retry_blocked":true}'::jsonb`,
 	} {
 		t.Run(state, func(t *testing.T) {
+			t.Parallel()
 			f := newRepeatFixture(t)
 			whole := repeatChunk(t, repeatOwner, 1000, 1120, "A+B", nil)
 			tail := repeatChunk(t, repeatOwner, 1120, 1180, "C", nil)

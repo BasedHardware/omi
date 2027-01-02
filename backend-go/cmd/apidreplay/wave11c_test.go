@@ -19,6 +19,7 @@ import (
 )
 
 func TestWave11C(t *testing.T) {
+	t.Parallel()
 	records := pythonRecords(t)
 	for _, tc := range []struct {
 		name  string
@@ -70,6 +71,7 @@ func TestWave11C(t *testing.T) {
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			replay(t, "testdata/wave11c-"+tc.name, tc.mount, func(d *apitest.Deps) { d.RecordsActivity = records })
 		})
 	}

@@ -163,6 +163,7 @@ func TestGracePurgeThenWipeErases(t *testing.T) {
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			f := openGraceFixture(t)
 			f.waits(sessionprivacy.WaitOwnerDeleting)
 			wipe(f)

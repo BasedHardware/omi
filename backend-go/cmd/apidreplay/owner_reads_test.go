@@ -17,10 +17,12 @@ import (
 )
 
 func TestOwnerRecaps(t *testing.T) {
+	t.Parallel()
 	replay(t, unpackCases(t, "owner-recaps"), ownerReads)
 }
 
 func TestOwnerPeople(t *testing.T) {
+	t.Parallel()
 	replay(t, unpackCases(t, "owner-people"), ownerReads)
 }
 

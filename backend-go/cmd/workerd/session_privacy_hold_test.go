@@ -144,6 +144,7 @@ func TestPurgeWaitsForLegalHoldAndFinishesAfterRelease(t *testing.T) {
 	t.Parallel()
 	for name, fenceFirst := range map[string]bool{"held before the purge": false, "held after the purge was fenced": true} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			f := openHoldFixture(t)
 			if fenceFirst {
 				f.exec("UPDATE session_privacy_purges SET fenced_at=clock_timestamp()")

@@ -46,6 +46,7 @@ func TestServerTextOffHoldsEveryRecogniser(t *testing.T) {
 	t.Parallel()
 	for _, route := range []session.Route{session.GPU, session.Modulate, session.Soniox} {
 		t.Run(string(route), func(t *testing.T) {
+			t.Parallel()
 			f := newHandoverFixture(t)
 			reg := prometheus.NewRegistry()
 			f.gpu.store.ObserveServerText = newServerTextMetrics(reg)
@@ -89,6 +90,7 @@ func TestUnreadableServerTextListSendsNothing(t *testing.T) {
 	t.Parallel()
 	for _, route := range []session.Route{session.GPU, session.Modulate} {
 		t.Run(string(route), func(t *testing.T) {
+			t.Parallel()
 			f := newHandoverFixture(t)
 			vendor := &countingVendor{words: heardWords()}
 			if route == session.GPU {
@@ -144,6 +146,7 @@ func TestServerTextOffDuringAVendorCall(t *testing.T) {
 	t.Parallel()
 	for _, when := range []string{"before_post", "after_post"} {
 		t.Run(when, func(t *testing.T) {
+			t.Parallel()
 			f := newHandoverFixture(t)
 			f.admitVendor(session.Soniox)
 			f.exec("UPDATE sessions SET conversation_id='bound'")

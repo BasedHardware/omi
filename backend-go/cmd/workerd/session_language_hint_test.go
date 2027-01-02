@@ -63,6 +63,7 @@ func TestLanguageGateMirrorsPythonSingleLanguageHint(t *testing.T) {
 		{"owner deleting", session.Modulate, "he", fakePrefs{single: true, err: fmt.Errorf("synthetic read: %w", docstore.ErrOwnerDeleting)}, "", 1, "", docstore.ErrOwnerDeleting},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			prefs := tc.prefs
 			gate := newLanguageGate(&prefs, prometheus.NewRegistry())
 			got, err := gate.hint(t.Context(), a, tc.route, tc.language)
@@ -128,6 +129,7 @@ func TestVendorSendsGatedLanguageHint(t *testing.T) {
 		{"single english", "en", true, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			ctx := t.Context()
 			store, _, pool, q := openSessionHTTPTestStores(t)
 			gpu := sessionGPU{store: store, queue: q, logger: slog.New(slog.DiscardHandler),

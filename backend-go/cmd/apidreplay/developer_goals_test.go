@@ -18,7 +18,7 @@ import (
 
 func TestDeveloperGoals(t *testing.T) {
 	auth := make(apix.Authenticators)
-	replay(t, unpackCases(t, "developer-goals"), func(t *testing.T, e env) apix.Unit {
+	replaySerial(t, unpackCases(t, "developer-goals"), func(t *testing.T, e env) apix.Unit {
 		t.Helper()
 		verify, err := devapistore.NewAuthenticator(e.Docs, devapistore.NewCache(e.Redis), e.Clock, e.Docs.TouchDeveloperCredential)
 		if err != nil {

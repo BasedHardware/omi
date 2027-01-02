@@ -77,6 +77,7 @@ func TestUploadLeavesAnEditedNativeRecording(t *testing.T) {
 		"starred, no words": {map[string]any{"starred": true, "has_content": false, "transcript_segments": []any{}}, false},
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			f := publishedNative(t)
 			ctx := t.Context()
 			f.edit("recording", map[string]any{"recording": true, "client_device_id": "ios_01234567"})

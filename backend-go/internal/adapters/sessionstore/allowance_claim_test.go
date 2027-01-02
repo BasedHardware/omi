@@ -354,6 +354,7 @@ func TestWhatIsLeftIsTheSameWithPublishingOnAndOff(t *testing.T) {
 	t.Parallel()
 	for name, signed := range map[string]int64{"off": 100, "on": 160} { // on: 60 published seconds added back
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			s := claimStore(t, map[string]map[string]any{"o": {}})
 			admitClaimed(t, s, "o", 1000, 60, metered(100))   // Go admitted 60 earlier; its settled seconds may be published since
 			admitClaimed(t, s, "o", 2000, 1, metered(signed)) // the next decision: on, it adds those 60 back

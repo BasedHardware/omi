@@ -183,6 +183,7 @@ func TestOnlyNewWordsReopenNotes(t *testing.T) {
 		}},
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			b := newLateBench(t)
 			tc.change(b)
 			b.publish(b.now, tc.result)
@@ -192,6 +193,7 @@ func TestOnlyNewWordsReopenNotes(t *testing.T) {
 		})
 	}
 	t.Run("failed flush", func(t *testing.T) {
+		t.Parallel()
 		b := newLateBench(t)
 		b.words("second", 2)
 		b.scope(func(a queue.Admitting) error {
@@ -210,6 +212,7 @@ func TestOnlyNewWordsReopenNotes(t *testing.T) {
 		}
 	})
 	t.Run("first notes still owed", func(t *testing.T) {
+		t.Parallel()
 		b := newLateBench(t)
 		b.exec(`UPDATE sessions SET summary_at=NULL`)
 		b.words("second", 2)

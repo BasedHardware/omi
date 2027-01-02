@@ -106,6 +106,7 @@ func TestLateWordsReachTheNotes(t *testing.T) {
 		"title-only short clip": {"structured": map[string]any{"title": "Clip", "title_provenance": "server_minimum"}, "summary_title_provenance": "server_minimum", "summary_due_at": nil},
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			q := finishedNotes(t, card)
 			if err := q.publishExternal(q.runtime.writer); err != nil {
 				t.Fatal(err)

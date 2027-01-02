@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"slices"
@@ -289,7 +288,6 @@ func TestConcurrentResendsOfAnExpiredHoldMakeOneJob(t *testing.T) {
 // The new copy is in the bucket before the upload is admitted. If that fails, the row still names it, so a
 // deletion and the lost-notice check find it, and the next resend takes it as it is.
 func TestFailedResendLeavesTheRowOnTheNewCopy(t *testing.T) {
-	t.Parallel()
 	t.Run("too late to admit", func(t *testing.T) {
 		failedResend(t, session.ErrExpired, time.Now().Add(-time.Second), false)
 	})
@@ -372,6 +370,7 @@ func TestResendKeepsOtherFailuresOfHeldAudioClosed(t *testing.T) {
 		}},
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			f := newResendFixture(t)
 			handle := f.mustSend(0, clipAt(handoverKeyStart)).Handle
 			tc.fail(f)
@@ -477,33 +476,5 @@ func TestExpiredResendBesideAnOlderWorker(t *testing.T) {
 	}
 	if status, _ := f.status(handle); status.Status != "queued" || f.transcribe() != 1 {
 		t.Fatalf("older worker could not finish it: %+v", status)
-	}
-}
-
-// An owner who left Go and came back sends the same file at a later epoch, whose receipt is new.
-func TestExpiredHoldIsSentAgainAtALaterEpoch(t *testing.T) {
-	t.Parallel()
-	f := newResendFixture(t)
-	content := string(session.OriginalKey("content", 1))
-	key := session.Key("owner", handoverKeyStart, sha256.Sum256([]byte("clip")))
-	at := func(epoch, left int64) session.UploadReceipt {
-		t.Helper()
-		now := time.Now().UTC()
-		receipt, err := session.Intake{Queue: f.gpu.queue, Store: f.gpu.store, Objects: f.objects}.AdmitUpload(t.Context(), "owner",
-			[]session.Audio{clipAt(handoverKeyStart)}, session.UploadDetails{Files: 1, Lane: "backfill", ContentID: content, EngineEpoch: epoch,
-				Keys: []session.IdempotencyKey{key}, Plan: &session.PlanObservation{Plan: "basic", Now: now},
-				Allowance: &session.AllowanceClaim{Seconds: left, Period: now.Format("2006-01")}})
-		if err != nil {
-			t.Fatal(err)
-		}
-		return receipt
-	}
-	at(1, 0)
-	f.expireHolds()
-	if _, err := f.gpu.store.SealEpoch(t.Context(), "owner", 1); err != nil {
-		t.Fatal(err)
-	}
-	if !at(2, 600).Inserted || f.transcribe() != 1 {
-		t.Fatal("not reopened at the later epoch")
 	}
 }

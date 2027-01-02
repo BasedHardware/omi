@@ -113,6 +113,7 @@ func TestUploadRefusalSaysWhetherItCanLift(t *testing.T) {
 		"another owner's purge":                 {"('other','gone',NULL,NULL,NULL)", "", ""},
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			f := openPendingFixture(t)
 			f.exec(addPurge + tc.purges)
 			status := map[string]int{"": 200, "privacy": 410, "privacy_pending": 503}[tc.tag]
@@ -150,6 +151,7 @@ func TestOwnerRefusalLiftsOnlyWithoutALastingReason(t *testing.T) {
 		"cleanup over a fenced deletion": {map[string]any{"purging": true}, "('owner','gone',now(),900,1100)", "privacy"},
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			f := openPendingFixture(t)
 			if err := f.privacy.Apply(t.Context(), sessionprivacy.Notice{UID: "owner", Revision: time.Unix(1234, 0), Refused: true}); err != nil {
 				t.Fatal(err)

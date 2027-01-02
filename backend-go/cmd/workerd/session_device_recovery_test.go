@@ -67,6 +67,7 @@ func TestDeviceDeletionAfterLostInitialize(t *testing.T) {
 	t.Parallel()
 	for _, mode := range []string{"soft", "hard", "finished notice", "notice only"} {
 		t.Run(mode, func(t *testing.T) {
+			t.Parallel()
 			f, wire := lostDeviceBinding(t)
 			ctx := t.Context()
 			user := f.db.Raw.Collection("users").Doc(f.uid)
@@ -176,6 +177,7 @@ func TestCancelledOwnerDeletion(t *testing.T) {
 	t.Parallel()
 	for _, stage := range []string{"initialize", "recover", "flush", "delete before recovery"} {
 		t.Run(stage, func(t *testing.T) {
+			t.Parallel()
 			setup := lostDeviceBinding
 			if stage == "initialize" {
 				setup = openDeviceUpload

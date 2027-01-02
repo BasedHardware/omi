@@ -233,6 +233,7 @@ func TestAmbientClaimKeepsLateChunksOutOfForegroundPack(t *testing.T) {
 	t.Parallel()
 	for _, route := range []session.Route{session.GPU, session.Modulate} {
 		t.Run(string(route), func(t *testing.T) {
+			t.Parallel()
 			s, q := testStore(t)
 			ctx := t.Context()
 			err := q.Tenant(ctx, "owner", func(sc *queue.Scope) error {

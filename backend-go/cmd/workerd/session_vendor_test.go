@@ -101,6 +101,7 @@ func TestVendorSettlementRacesExpiry(t *testing.T) {
 		{"expired", session.Modulate, vendorLease + time.Second},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			ctx := t.Context()
 			store, _, pool, q := openSessionHTTPTestStores(t)
 			gpu := sessionGPU{store: store, queue: q, lease: time.Minute}

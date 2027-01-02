@@ -209,6 +209,7 @@ func TestSessionPiecesKeepUncertainAudioApart(t *testing.T) {
 		"the same from another device":          {heard("rematched", other), ""},
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			f := newSessionAudioFixture(t)
 			f.session("owner", "bound", "card", "", 3)
 			f.session("owner", "aimed", "", "card", 0)
@@ -241,6 +242,7 @@ func TestSessionPiecesKeepUncertainAudioApart(t *testing.T) {
 		})
 	}
 	t.Run("a record without a device", func(t *testing.T) {
+		t.Parallel()
 		f := newSessionAudioFixture(t)
 		f.exec("INSERT INTO queue_tenants(uid) VALUES ('owner')")
 		for name, metadata := range map[string]string{"phone": phone, "nameless": nameless} {

@@ -113,6 +113,7 @@ func TestCloudSyncOffPublishesAcceptedRecordingAndKeepsItsAudio(t *testing.T) {
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			f, wire := closedUpload(t, false)
 			if code := f.post(f.uid, wire); code != http.StatusOK {
 				t.Fatalf("admit: %d", code)
@@ -163,6 +164,7 @@ func TestCloudSyncOffErasesOnlyAudioThatArrivedLater(t *testing.T) {
 	} {
 		for when, switched := range map[string]time.Time{"arrived later": time.Unix(1234, 0), "from before": time.Now().Add(time.Hour).Truncate(time.Microsecond)} {
 			t.Run(name+" "+when, func(t *testing.T) {
+				t.Parallel()
 				k := newKeptAudio(t, true)
 				tc.finish(k, func() {
 					if err := k.privacy.Apply(t.Context(), sessionprivacy.Notice{UID: "owner", Revision: switched, PurgeStaging: true}); err != nil {
@@ -255,6 +257,7 @@ func TestProtectionStillRefusesAcceptedWords(t *testing.T) {
 		"protection change":     {"data_protection_level": "standard", "private_cloud_sync_enabled": false, "migration_status": "running"},
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			f, wire := closedUpload(t, false)
 			if code := f.post(f.uid, wire); code != http.StatusOK {
 				t.Fatalf("admit: %d", code)

@@ -103,6 +103,7 @@ func TestVendorAudioCountsEachBilledSendOnce(t *testing.T) {
 		}, map[string]float64{"modulate/ok": 10}},
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			f := newHandoverFixture(t)
 			reg := prometheus.NewRegistry()
 			if err := f.gpu.store.RegisterAudioEvents(reg); err != nil {
@@ -148,6 +149,7 @@ func TestCompletedAudioCountsGPUChunksOnly(t *testing.T) {
 		"":                      {Paid: true, Failed: true},
 	} {
 		t.Run("gpu/"+want, func(t *testing.T) {
+			t.Parallel()
 			f := newHandoverFixture(t)
 			reg := prometheus.NewRegistry()
 			if err := f.gpu.store.RegisterAudioEvents(reg); err != nil {
@@ -174,6 +176,7 @@ func TestCompletedAudioCountsGPUChunksOnly(t *testing.T) {
 		})
 	}
 	t.Run("handed to a vendor", func(t *testing.T) {
+		t.Parallel()
 		f := newHandoverFixture(t)
 		reg := prometheus.NewRegistry()
 		if err := f.gpu.store.RegisterAudioEvents(reg); err != nil {

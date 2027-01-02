@@ -27,7 +27,6 @@ func (r summaryResult) EnqueueSession(context.Context, queue.Admitting, session.
 }
 
 func TestSummaryDispositionGatesEpochSeal(t *testing.T) {
-	t.Parallel()
 	s, q := testStore(t)
 	for _, tc := range []struct {
 		name     string

@@ -91,6 +91,7 @@ func TestReuploadKeepsOtherFailuresClosed(t *testing.T) {
 		"vendor":    `UPDATE session_chunks SET route='modulate',settled_at=now(),metadata='{"gpu_handover":[{"start":0,"end":6}]}'`,
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			f := newHandoverFixture(t)
 			f.gpu.store.SecondTranscriber = false
 			f.admit()

@@ -13,6 +13,7 @@ import (
 )
 
 func TestAppReauthorizePython(t *testing.T) {
+	t.Parallel()
 	replay(t, unpackCases(t, "app-reauthorize"), func(_ *testing.T, e env) apix.Unit {
 		var entropy [96]byte
 		for i := range entropy {

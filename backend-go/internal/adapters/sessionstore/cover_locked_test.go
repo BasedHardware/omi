@@ -43,6 +43,7 @@ func TestALockedCopyOutlivesTheAgeRule(t *testing.T) {
 		"on the last day":      {age: 59*day + time.Hour, want: none},
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			f := newCoverFixture(t)
 			admitRecording(t, f.Store, "owner", 1000, 40)
 			f.expire("owner")
@@ -127,6 +128,7 @@ func TestLockedAudioComesFirstWhenItsLockEnds(t *testing.T) {
 		waits float64
 	}{"before the last week": {52*day - time.Hour, 1000}, "in the last week": {52*day + time.Hour, 2000}} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			f := newCoverFixture(t)
 			admitRecording(t, f.Store, "owner", 1000, 40)
 			admitRecording(t, f.Store, "owner", 2000, 40)
@@ -150,6 +152,7 @@ func TestTheReviewListsLockedAudioByWhenItsLockEnds(t *testing.T) {
 		want []string
 	}{"weeks to go": {20 * day, []string{"neighbour", "owner"}}, "the last days": {58 * day, []string{"owner", "neighbour"}}} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			f := newCoverFixture(t)
 			for _, uid := range []string{"owner", "neighbour"} {
 				admitRecording(t, f.Store, uid, 1000, 40)
@@ -184,6 +187,7 @@ func (f coverFixture) batch(n int) {
 func TestLockedAudioBehindManyCopies(t *testing.T) {
 	t.Parallel()
 	t.Run("many without a lock", func(t *testing.T) {
+		t.Parallel()
 		f := newCoverFixture(t)
 		admitRecording(t, f.Store, "owner", 1000, 1)
 		f.expire("owner")
@@ -196,6 +200,7 @@ func TestLockedAudioBehindManyCopies(t *testing.T) {
 		}
 	})
 	t.Run("many locked before one that goes by its age", func(t *testing.T) {
+		t.Parallel()
 		f := newCoverFixture(t)
 		admitRecording(t, f.Store, "owner", 1000, 1)
 		admitRecording(t, f.Store, "owner", 9000, 1)

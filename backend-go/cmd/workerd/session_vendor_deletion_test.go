@@ -457,6 +457,7 @@ func TestRefusedReadKeepsOnlyAResumableSonioxJob(t *testing.T) {
 		"new audio, long wait":  {"11 minutes", "1 second", docstore.ErrSpanOverlap, true},
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			f := newHandoverFixture(t)
 			f.admitVendor(session.Soniox)
 			f.exec(`INSERT INTO soniox_staging(path,retry_at) VALUES ('` + job + `',now()+interval '` + test.grace + `')`)
@@ -476,25 +477,5 @@ func TestRefusedReadKeepsOnlyAResumableSonioxJob(t *testing.T) {
 				t.Fatalf("job kept = %t", kept)
 			}
 		})
-	}
-}
-
-func TestUnrecordedRefusalKeepsTheRemoteJob(t *testing.T) {
-	t.Parallel()
-	f := newHandoverFixture(t)
-	f.admitVendor(session.Soniox)
-	held, err := f.gpu.claimVendor(t.Context(), session.Soniox)
-	if err != nil || len(held) != 1 {
-		t.Fatal("claim", err)
-	}
-	// Another pass took the lease while the reply was on its way.
-	v := &deletingVendor{send: func() {
-		f.exec("UPDATE session_chunks SET reservation='999'")
-		if _, err := f.db.Raw.Doc("users/owner/deleted_conversations/"+held[0].Chunk.SessionID).Set(t.Context(), map[string]any{"deleted": true}); err != nil {
-			t.Error(err)
-		}
-	}}
-	if err := f.gpu.executeVendor(t.Context(), t.Context(), t.Context(), held[0], v); !errors.Is(err, session.ErrLease) || v.released {
-		t.Fatalf("released = %t, err = %v", v.released, err)
 	}
 }

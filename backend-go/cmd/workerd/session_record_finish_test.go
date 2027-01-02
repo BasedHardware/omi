@@ -24,6 +24,7 @@ func TestSealedRecordingPublishesFinish(t *testing.T) {
 		{name: "silent request", silent: true}, {name: "spoken request"}, {name: "plain request", plain: true}, {name: "silent window", silent: true, window: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			f := openRecordFixture(t, nil)
 			ctx := t.Context()
 			wakes := 0

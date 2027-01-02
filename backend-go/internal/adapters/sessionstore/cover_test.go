@@ -249,6 +249,7 @@ func TestExpiredAudioWithoutItsCopyStaysClosed(t *testing.T) {
 	t.Parallel()
 	for name, current := range map[string]int64{"deleted": 0, "replaced by another copy": 2} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			f := newCoverFixture(t)
 			for _, start := range []float64{1000, 2000, 3000, 4000} {
 				admitRecording(t, f.Store, "owner", start, 40)
@@ -317,6 +318,7 @@ func TestExpiredAudioIsCheckedAgainUnderTheLock(t *testing.T) {
 		"conversation deleted": {`UPDATE sessions SET deleted_at=clock_timestamp()`, PaidRelease{State: "none"}},
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			f := newCoverFixture(t)
 			admitRecording(t, f.Store, "owner", 1000, 40)
 			f.expire("owner")
@@ -401,6 +403,7 @@ func TestAudioStaysClosedBehindEveryFence(t *testing.T) {
 		"own key":               {fence: `UPDATE session_chunks SET metadata=COALESCE(metadata,'{}')||'{"funding":"byok"}'`, held: true},
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			for _, audio := range []string{"expired", "locked", "held"} {
 				expired := audio != "held"
 				if !expired && !c.held {

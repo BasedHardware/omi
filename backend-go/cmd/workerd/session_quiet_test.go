@@ -61,6 +61,7 @@ func TestQuietVendorReply(t *testing.T) {
 		{"first-error", 1.9, false}, {"second-error", 1.9, false}, {"invalid", 1.9, false}, {"unknown", 1.9, false}, {"resumed", 1.9, false}, {"timeout", 1.9, false}, {"deletion", 1.9, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			f := newHandoverFixture(t)
 			reg := prometheus.NewRegistry()
 			f.gpu.observeQuiet = quietUploads(reg)
@@ -290,6 +291,7 @@ func TestQuietVendorResumesAfterWriteFailure(t *testing.T) {
 	t.Parallel()
 	for _, write := range []string{"FailVendor", "Settle"} {
 		t.Run(write, func(t *testing.T) {
+			t.Parallel()
 			f := newHandoverFixture(t)
 			ctx := t.Context()
 			first := session.Soniox

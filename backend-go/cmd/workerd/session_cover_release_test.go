@@ -40,6 +40,7 @@ func TestReleasedDeviceUploadReachesAConversation(t *testing.T) {
 		"expired before it was saved or closed": {matches: true, expired: true},
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			ctx := t.Context()
 			f, wire := closedUpload(t, false)
 			now := time.Now()

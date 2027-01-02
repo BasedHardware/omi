@@ -85,6 +85,7 @@ func TestLateWordsLeaveAConversationThatTakesNoMore(t *testing.T) {
 		"corrected": {"has_transcript_corrections": true},
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			var before map[string]any
 			f := lateWords(t, func(f *recordFixture) {
 				if fields == nil {

@@ -21,6 +21,7 @@ import (
 )
 
 func TestVoiceMatches(t *testing.T) {
+	t.Parallel()
 	replay(t, unpackCases(t, "speakers-matches"), func(t *testing.T, e env) apix.Unit {
 		t.Helper()
 		s := replayMetadata(e)
@@ -58,6 +59,7 @@ func TestVoiceMatches(t *testing.T) {
 }
 
 func TestVoiceSettings(t *testing.T) {
+	t.Parallel()
 	replay(t, unpackCases(t, "speakers-settings"), func(t *testing.T, e env) apix.Unit {
 		t.Helper()
 		s := replayMetadata(e)

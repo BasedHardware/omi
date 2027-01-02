@@ -34,6 +34,7 @@ func TestRepairApplyRefusesUnsafeTargetsBeforeOpeningStores(t *testing.T) {
 		{"remote emulator", "dev", "demo-test", local, "remote.example:8080", "cannot open recording store"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			env := map[string]string{
 				"OMI_ENV_STAGE": tc.stage, "FIRESTORE_PROJECT": tc.project, "DATABASE_URL": tc.database, "FIRESTORE_EMULATOR_HOST": tc.host,
 				"GO_RECORD_SEAL": "true", "GO_RECORDING_SHADOW": "true",

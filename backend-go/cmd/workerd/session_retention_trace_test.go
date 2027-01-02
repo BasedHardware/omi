@@ -282,6 +282,7 @@ func TestRetentionFinishTrace(t *testing.T) {
 	t.Parallel()
 	for _, mode := range []string{"control", "runtime", "direct", "both", "persistent", "race-runtime", "race-direct"} {
 		t.Run(mode, func(t *testing.T) {
+			t.Parallel()
 			p := newRetentionProbe(t)
 			defer p.cost(mode)
 			p.settle()
@@ -356,6 +357,7 @@ func TestRetentionFinishTrace(t *testing.T) {
 	}
 	for _, mode := range []string{"granted-before", "granted-after", "active-direct-race"} {
 		t.Run(mode, func(t *testing.T) {
+			t.Parallel()
 			p := newRetentionProbe(t)
 			defer p.cost(mode)
 			ctx := t.Context()

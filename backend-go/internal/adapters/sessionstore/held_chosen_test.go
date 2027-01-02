@@ -221,7 +221,6 @@ func TestAPaidReleaseWithoutADecisionSkipsRepeatsAndLosesNothing(t *testing.T) {
 
 // More audio than one call compares: what was not compared stays held, and each call gets further.
 func TestAudioPastTheLimitOfOneComparisonStaysHeld(t *testing.T) {
-	t.Parallel()
 	const day, n = 86400.0, recordedWindows + 2
 	first, second, last := day, 2*day, n*day
 	crowded := func(t *testing.T) chosenFixture {

@@ -136,7 +136,6 @@ func batchSource(now time.Time, lane string) map[string]any {
 }
 
 func TestBatchEnrichment(t *testing.T) {
-	t.Parallel()
 	if (&sessionRuntime{}).summaryOutbox(nil).Submit != nil {
 		t.Fatal("installed native session route")
 	}

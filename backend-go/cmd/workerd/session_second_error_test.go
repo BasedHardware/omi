@@ -79,6 +79,7 @@ func TestSecondErrorEligibility(t *testing.T) {
 			"empty then lost": {&countingVendor{}, nil, false},
 		} {
 			t.Run(string(first)+"/"+name, func(t *testing.T) {
+				t.Parallel()
 				f := newHandoverFixture(t)
 				f.gpu.store.SecondError = true
 				f.admitVendor(first)
@@ -109,6 +110,7 @@ func TestSecondErrorFinalOutcomes(t *testing.T) {
 	t.Parallel()
 	for _, outcome := range []string{"words", "no_words", "failed_again", "expiry", "job_pending"} {
 		t.Run(outcome, func(t *testing.T) {
+			t.Parallel()
 			f := twoErrors(t)
 			reg := prometheus.NewRegistry()
 			f.gpu.store.RegisterFinalTry(reg)
@@ -201,6 +203,7 @@ func TestSecondErrorLiveFences(t *testing.T) {
 				name += "/before-send"
 			}
 			t.Run(name, func(t *testing.T) {
+				t.Parallel()
 				f := twoErrors(t)
 				if after {
 					f.retryDue()
@@ -244,6 +247,7 @@ func TestSecondErrorWaitsForAFinishedConversation(t *testing.T) {
 		"notes still due": func(f *handoverFixture) { f.exec("UPDATE sessions SET summary_at=NULL") },
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			f := twoErrors(t)
 			unfinished(f)
 			f.retryDue()
@@ -384,6 +388,7 @@ func TestSecondErrorRefusedAfterReply(t *testing.T) {
 	t.Parallel()
 	for _, reason := range []string{"seal", "storage", "hold", "deleted"} {
 		t.Run(reason, func(t *testing.T) {
+			t.Parallel()
 			f := twoErrors(t)
 			f.retryDue()
 			ctx := t.Context()

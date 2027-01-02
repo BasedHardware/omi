@@ -25,6 +25,7 @@ func TestRetentionRejectsStaleWake(t *testing.T) {
 	t.Parallel()
 	for _, mode := range []string{"re-mark", "owner-changed", "deleted"} {
 		t.Run(mode, func(t *testing.T) {
+			t.Parallel()
 			ctx := t.Context()
 			p := newRetentionProbe(t)
 			p.settle()
@@ -167,6 +168,7 @@ func TestRetentionSummaryIdentity(t *testing.T) {
 	t.Parallel()
 	for _, mode := range []string{"revision", "undo"} {
 		t.Run(mode, func(t *testing.T) {
+			t.Parallel()
 			p := newRetentionProbe(t)
 			ctx := t.Context()
 			p.settle()

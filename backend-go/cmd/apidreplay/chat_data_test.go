@@ -26,6 +26,7 @@ func chatFixtureKey(key string) bool {
 }
 
 func TestChatData(t *testing.T) {
+	t.Parallel()
 	records := pythonRecords(t)
 	replay(t, unpackCases(t, "chat-data"), func(t *testing.T, e env) apix.Unit {
 		t.Helper()
@@ -69,6 +70,7 @@ func chatDirectory(t *testing.T, name string) *identitytoolkit.Service {
 }
 
 func TestChatDesktopHistory(t *testing.T) {
+	t.Parallel()
 	records := pythonRecords(t)
 	replay(t, unpackCases(t, "chat-desktop"), chatSessionsUnit, func(deps *apitest.Deps) { deps.RecordsActivity = records })
 }

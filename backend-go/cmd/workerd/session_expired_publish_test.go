@@ -56,6 +56,7 @@ func (f *recordFixture) resend(wire sessionAdmissionWire) {
 func TestExpiredResendReachesItsConversation(t *testing.T) {
 	t.Parallel()
 	t.Run("closed as empty", func(t *testing.T) {
+		t.Parallel()
 		f, wire := closedUpload(t, false)
 		f.holdAndExpire(wire)
 		if err := f.pool.QueryRow(t.Context(), "SELECT session_id FROM sessions").Scan(&f.sid); err != nil {
@@ -80,6 +81,7 @@ func TestExpiredResendReachesItsConversation(t *testing.T) {
 		return f, wire
 	}
 	t.Run("already published", func(t *testing.T) {
+		t.Parallel()
 		f, wire := published(t)
 		f.resend(wire)
 		f.publishTwice()
@@ -88,6 +90,7 @@ func TestExpiredResendReachesItsConversation(t *testing.T) {
 		}
 	})
 	t.Run("takes no more speech", func(t *testing.T) {
+		t.Parallel()
 		f, wire := published(t)
 		first := f.sid
 		f.edit(first, map[string]any{"visibility": "shared"})
@@ -101,6 +104,7 @@ func TestExpiredResendReachesItsConversation(t *testing.T) {
 		}
 	})
 	t.Run("bound to a recording deleted since", func(t *testing.T) {
+		t.Parallel()
 		f, wire := closedUpload(t, false)
 		f.runtime.writer.Clock = clock.System{}
 		f.holdAndExpire(wire)

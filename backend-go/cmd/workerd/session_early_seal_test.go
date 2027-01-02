@@ -250,6 +250,7 @@ func TestEarlySealKeepsPrivacyRefusals(t *testing.T) {
 		"purge of a live record": {purge("wait_reason='restore'"), 200, 200, true, true},
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			p := newParkedOwner(t)
 			p.mustAdmit(parkedEpoch, "file", 100, true)
 			tc.change(p)

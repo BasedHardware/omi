@@ -51,6 +51,7 @@ func TestExternalInitializeUnavailable(t *testing.T) {
 	t.Parallel()
 	for name, named := range map[string]bool{"named": true, "device": false} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			f, wire := closedUpload(t, named)
 			if code := f.post(f.uid, wire); code != http.StatusOK {
 				t.Fatalf("admit: %d", code)
@@ -176,6 +177,7 @@ func TestExpiredInitializeNeverRestoresADeletion(t *testing.T) {
 					continue // Delivery waits for the lock this create holds.
 				}
 				t.Run(upload+"/"+window+"/"+trace, func(t *testing.T) {
+					t.Parallel()
 					f := lostFirstCreate(t, upload)
 					id := "recording"
 					if upload == "standalone" {

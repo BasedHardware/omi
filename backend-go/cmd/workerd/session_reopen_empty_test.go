@@ -61,6 +61,7 @@ func TestHiddenLiveTextWaitsForPossibleDeletion(t *testing.T) {
 		{"older than tombstones are kept", false, false, 26, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			f, _ := openDeviceUpload(t)
 			ctx := t.Context()
 			// The fixture's clock is years behind Postgres, which stamps the audio.
@@ -115,6 +116,7 @@ func TestResultReopensALiveSessionOnlyForNewWorkers(t *testing.T) {
 	t.Parallel()
 	for _, deleted := range []bool{true, false} {
 		t.Run(map[bool]string{true: "recording deleted", false: "recording kept"}[deleted], func(t *testing.T) {
+			t.Parallel()
 			f, wire := closedUpload(t, false)
 			data := f.recording()
 			data["record_audio_closed"] = false
@@ -223,6 +225,7 @@ func TestLostMatchDeletionWindow(t *testing.T) {
 		{"invalid start", []map[string]any{{"created_at": 2 * time.Hour, "started_at": "bad"}}, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			f, _ := openDeviceUpload(t)
 			f.runtime.writer.Clock = clock.System{}
 			f.closeEmpty(true)

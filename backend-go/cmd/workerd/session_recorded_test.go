@@ -50,6 +50,7 @@ func TestAPhoneKeepsAudioThatWasAlreadyRecorded(t *testing.T) {
 	t.Parallel()
 	for name, expired := range map[string]bool{"held": false, "expired": true} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			f := newRecordedFixture(t)
 			repeat := f.mustSend(0, clipAt(handoverKeyStart)).Handle
 			other := f.mustSend(0, clipAt(handoverKeyStart+7200)).Handle

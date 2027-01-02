@@ -91,6 +91,7 @@ func TestAudioCleanupKeepsANativeRecordingOutOfParts(t *testing.T) {
 	}
 	for _, mark := range []string{"", "v3_audio_purge_pending", "v3_audio_erased"} {
 		t.Run("mark "+mark, func(t *testing.T) {
+			t.Parallel()
 			f := openRecordFixture(t, nil)
 			ctx := t.Context()
 			f.runtime.records.writer.PartsEnabled = func(string) bool { return true }

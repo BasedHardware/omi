@@ -79,6 +79,7 @@ func TestReleaseSetsAsideOnlyAudioAConversationHolds(t *testing.T) {
 		"a unit without words":                   {with(same, "record_transcription_empty", map[string]any{"version": 1}), 0},
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			f := newCoverFixture(t)
 			f.conversation("c", tc.conversation)
 			for state, expired := range map[string]bool{"held": false, "expired": true} {
@@ -151,6 +152,7 @@ func TestAudioOfAnUnknownTimeOrPhoneIsNotCompared(t *testing.T) {
 		"two iPhones that were not unlocked yet": {phone("ios_e3b0c442"), "ios_e3b0c442"},
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			f := newCoverFixture(t)
 			f.conversation("c", with(recording(1000, span{1000, 1040}), "client_device_id", tc.recorded))
 			admitRecording(t, f.Store, "owner", 1000, 40)
@@ -177,14 +179,12 @@ func TestAFileWithMoreNewThanRepeatedAudioIsReleased(t *testing.T) {
 // crowd fills the time from at with n short recordings, one a second.
 func (f coverFixture) crowd(at float64, n int) {
 	f.t.Helper()
-	writer := f.docs.Raw.BulkWriter(f.t.Context())
+	documents := map[string]map[string]any{}
 	for i := range n {
 		start := at + float64(i)
-		if _, err := writer.Set(f.docs.Raw.Doc(fmt.Sprintf("users/owner/conversations/%f", start)), recording(start, span{start, start + 1})); err != nil {
-			f.t.Fatal(err)
-		}
+		documents[fmt.Sprintf("users/owner/conversations/%f", start)] = recording(start, span{start, start + 1})
 	}
-	writer.End()
+	f.docs.SetAll(f.t, documents)
 }
 
 // Audio past the last recording read is not released unchecked. It waits for the next call.

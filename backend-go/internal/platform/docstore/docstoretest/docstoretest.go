@@ -125,12 +125,23 @@ func open(tb testing.TB, proxied string, accounting ...docstore.Accounting) Benc
 	return Bench{Store: store, Raw: raw, config: config}
 }
 
+// ownerCredentials is the token the Firestore client sends when it dials HostEnv itself. Without
+// it the emulator refuses batch writes.
+type ownerCredentials struct{}
+
+func (ownerCredentials) GetRequestMetadata(context.Context, ...string) (map[string]string, error) {
+	return map[string]string{"authorization": "Bearer owner"}, nil
+}
+
+func (ownerCredentials) RequireTransportSecurity() bool { return false }
+
 // Raw opens an unfenced client for the emulator database that cfg names.
 func Raw(tb testing.TB, cfg docstore.Config) *firestore.Client {
 	tb.Helper()
 	client, err := firestore.NewClientWithDatabase(context.Background(), cfg.Project, cmp.Or(cfg.Database, firestore.DefaultDatabaseID),
 		option.WithEndpoint(cfg.Emulator), option.WithoutAuthentication(),
-		option.WithGRPCDialOption(grpc.WithTransportCredentials(insecure.NewCredentials())))
+		option.WithGRPCDialOption(grpc.WithTransportCredentials(insecure.NewCredentials())),
+		option.WithGRPCDialOption(grpc.WithPerRPCCredentials(ownerCredentials{})))
 	if err != nil {
 		tb.Fatal(err)
 	}
@@ -148,6 +159,27 @@ func (b Bench) Mark(tb testing.TB, owner string, fields map[string]any) {
 	_, err := b.Raw.Collection(docstore.MarkerCollection).Doc(owner).Set(context.Background(), fields)
 	if err != nil {
 		tb.Fatal(err)
+	}
+}
+
+// SetAll writes many documents, keyed by path, without the fence. A BulkWriter's End reports no
+// refused write, so each result is checked.
+func (b Bench) SetAll(tb testing.TB, documents map[string]map[string]any) {
+	tb.Helper()
+	writer := b.Raw.BulkWriter(context.Background())
+	jobs := make([]*firestore.BulkWriterJob, 0, len(documents))
+	for path, fields := range documents {
+		job, err := writer.Set(b.Raw.Doc(path), fields)
+		if err != nil {
+			tb.Fatal(err)
+		}
+		jobs = append(jobs, job)
+	}
+	writer.End()
+	for _, job := range jobs {
+		if _, err := job.Results(); err != nil {
+			tb.Fatal(err)
+		}
 	}
 }
 

@@ -100,6 +100,7 @@ func (f *recordFixture) checkErased(id string) {
 func TestMergedConversationIsNotPurged(t *testing.T) {
 	t.Parallel()
 	t.Run("then the survivor is deleted", func(t *testing.T) {
+		t.Parallel()
 		f := inferredPurge(t, func(f *recordFixture) { f.mergeAway(f.sid, "recording") })
 		f.passes(1)
 		f.checkKept()
@@ -119,6 +120,7 @@ func TestMergedConversationIsNotPurged(t *testing.T) {
 		f.checkErased(f.sid)
 	})
 	t.Run("then the account is deleted", func(t *testing.T) {
+		t.Parallel()
 		f := inferredPurge(t, func(f *recordFixture) { f.mergeAway(f.sid, "recording") })
 		f.passes(1)
 		f.checkKept()
@@ -130,6 +132,7 @@ func TestMergedConversationIsNotPurged(t *testing.T) {
 		f.checkErased("")
 	})
 	t.Run("through two merges", func(t *testing.T) {
+		t.Parallel()
 		f := inferredPurge(t, func(f *recordFixture) {
 			f.mergeAway(f.sid, "middle")
 			f.mergeAway("middle", "recording")
@@ -141,6 +144,7 @@ func TestMergedConversationIsNotPurged(t *testing.T) {
 		}
 	})
 	t.Run("in a loop", func(t *testing.T) {
+		t.Parallel()
 		f := inferredPurge(t, func(f *recordFixture) {
 			f.mergeAway(f.sid, "middle")
 			f.mergeAway("middle", f.sid)
@@ -169,6 +173,7 @@ func TestInferredPurgeErasesRealDeletions(t *testing.T) {
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			f := inferredPurge(t, change)
 			f.passes(2)
 			f.checkErased(f.sid)
@@ -199,6 +204,7 @@ func TestMergedDeviceMatchAfterLostInitialize(t *testing.T) {
 	t.Parallel()
 	for name, gone := range map[string]bool{"survivor lives": false, "survivor deleted": true} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			f, _ := lostDeviceBinding(t)
 			f.setConversation("survivor", map[string]any{"deleted": false})
 			f.mergeAway("recording", "survivor")

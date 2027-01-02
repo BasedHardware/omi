@@ -177,6 +177,7 @@ func TestSettledChunkKeepsStagedAudioUntilPurged(t *testing.T) {
 	}
 	for name, tc := range settlements {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			k := newKeptAudio(t, true)
 			tc.settle(k)
 			row := k.want(tc.state, tc.route)
@@ -198,6 +199,7 @@ func TestSettledChunkKeepsStagedAudioUntilPurged(t *testing.T) {
 			}
 		})
 		t.Run(name+" switched off", func(t *testing.T) {
+			t.Parallel()
 			k := newKeptAudio(t, false)
 			tc.settle(k)
 			if got := k.bucket.names(); got != "" {
@@ -227,6 +229,7 @@ func TestSettledChunkKeepsStagedAudioUntilPurged(t *testing.T) {
 	}
 	for name, remove := range purges {
 		t.Run(name+" purge", func(t *testing.T) {
+			t.Parallel()
 			k := newKeptAudio(t, true)
 			other := strings.Replace(k.prefix, string(handoverKey()), strings.Repeat("0", 64), 1) + "audio"
 			stranger := fmt.Sprintf("batch-pipeline/batch_pipeline_dev/session-staging/owners/%064d/%s/audio", 0, handoverKey())
@@ -252,6 +255,7 @@ func TestReplayedReceiptKeepsStagedAudio(t *testing.T) {
 	t.Parallel()
 	for _, keep := range []bool{true, false} {
 		t.Run(fmt.Sprintf("keep %t", keep), func(t *testing.T) {
+			t.Parallel()
 			k := newKeptAudio(t, keep)
 			k.replayReceipt(func() {})
 			row := k.want(session.Complete, session.Modulate)

@@ -15,7 +15,10 @@ import (
 // In-process tests use the apidfixture build's hook (fixture.go) without the tag.
 func TestMain(m *testing.M) {
 	localAuth = fixtureAuth
-	os.Exit(m.Run())
+	m.Run()
+	if err := sessionSchema.Drop(); err != nil {
+		panic(err)
+	}
 }
 
 // fixtureAuth is the copy of fixture.go's hook for untagged test builds.

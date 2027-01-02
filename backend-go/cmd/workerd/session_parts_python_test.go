@@ -60,7 +60,6 @@ func pythonWire(t *testing.T, raw json.RawMessage) any {
 // A conversation Python already stores in parts takes the session's words, with the switch
 // on or off: Go reads Python's parts in the publishing transaction and keeps the unchanged ones.
 func TestSessionWritesIntoAPythonMultipartConversation(t *testing.T) {
-	t.Parallel()
 	for _, enabled := range []bool{true, false} {
 		t.Run(map[bool]string{true: "on", false: "off"}[enabled], func(t *testing.T) { writeIntoPythonParts(t, enabled) })
 	}
@@ -158,6 +157,7 @@ func TestPartsSwitchAdmitsNobodyWithoutAValidCohort(t *testing.T) {
 		"everyone":                {"on", "all", []string{"owner-a", "owner-b", "owner-c"}, "on=true cohort_valid=true everyone=true percent=0 named_users=0"},
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			parts := readParts(func(key string) (string, bool) {
 				v := map[string]string{"CONVERSATIONS_V3_MULTIPART_WRITES": c.writes, "CONVERSATIONS_V3_MULTIPART_WRITE_COHORT": c.cohort}[key]
 				if v == missing {

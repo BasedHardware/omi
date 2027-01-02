@@ -96,7 +96,6 @@ func TestSummaryRetryAfterFailedCommit(t *testing.T) {
 }
 
 func TestParkedSummaryDrainsEpochOnRetry(t *testing.T) {
-	t.Parallel()
 	db := docstoretest.Open(t)
 	s, _, pool, q := openSessionHTTPTestStores(t)
 	ctx := t.Context()

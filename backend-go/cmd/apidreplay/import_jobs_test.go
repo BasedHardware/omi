@@ -10,6 +10,7 @@ import (
 )
 
 func TestImportJobsPython(t *testing.T) {
+	t.Parallel()
 	replay(t, unpackCases(t, "import-jobs"), func(_ *testing.T, e env) apix.Unit {
 		return integrationstail.JobUnit(integrationstailstore.Store{Docs: e.Docs})
 	}, func(d *apitest.Deps) {

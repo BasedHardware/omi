@@ -111,6 +111,7 @@ func TestSessionEvidenceShowsOnlyWhatItsOwnerMayStillUse(t *testing.T) {
 		"audio deletion conditional": {"owner", "UPDATE session_chunks SET staging_purge_if_refused_at=now()", "expired"},
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			f := newSessionAudioFixture(t)
 			f.seed("owner", "bss_a", "conv-a", 1)
 			f.exec("INSERT INTO queue_tenants(uid) VALUES ('other')")

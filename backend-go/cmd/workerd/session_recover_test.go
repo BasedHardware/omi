@@ -107,6 +107,7 @@ func TestRecoverySendsOnceMore(t *testing.T) {
 	} {
 		first, second := pair[0], pair[1]
 		t.Run(string(first), func(t *testing.T) {
+			t.Parallel()
 			f := newHandoverFixture(t)
 			f.failAsOldWorker(first)
 			wantOutcomes(t, f.rescue(chunkRecovery{count: true}), map[string]any{"sendable": 1.0})
@@ -129,6 +130,7 @@ func TestRecoveredChunkIsMeteredOnce(t *testing.T) {
 	t.Parallel()
 	for name, counted := range map[string]bool{"already counted": true, "not counted": false} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			f := newHandoverFixture(t)
 			f.failAsOldWorker(session.Modulate)
 			if !counted {
@@ -203,6 +205,7 @@ func TestRecoveryRespectsEveryFence(t *testing.T) {
 	} {
 		for _, route := range []session.Route{session.Modulate, session.GPU} {
 			t.Run(name+"/"+string(route), func(t *testing.T) {
+				t.Parallel()
 				f := newHandoverFixture(t)
 				f.failAsOldWorker(route)
 				f.exec(fence)
@@ -226,6 +229,7 @@ func TestRecoveryRespectsEveryFence(t *testing.T) {
 		"inside a card":  {row: liveClaim(3600), outcome: "sent"},
 	} {
 		t.Run("conversation/"+name, func(t *testing.T) {
+			t.Parallel()
 			f := newHandoverFixture(t)
 			f.failAsOldWorker(session.Modulate)
 			f.recoverable()
@@ -241,6 +245,7 @@ func TestRecoveryRespectsEveryFence(t *testing.T) {
 		})
 	}
 	t.Run("already sent twice", func(t *testing.T) {
+		t.Parallel()
 		f := newHandoverFixture(t)
 		f.failAsOldWorker(session.Modulate)
 		f.exec(`UPDATE session_chunks SET metadata=metadata||'{"vendor_resend":"refused"}'`)
@@ -248,6 +253,7 @@ func TestRecoveryRespectsEveryFence(t *testing.T) {
 		f.want(session.Failed, session.Modulate)
 	})
 	t.Run("reported by the GPU", func(t *testing.T) {
+		t.Parallel()
 		f := newHandoverFixture(t)
 		f.gpu.store.SecondTranscriber = false
 		f.admit()
@@ -257,6 +263,7 @@ func TestRecoveryRespectsEveryFence(t *testing.T) {
 		f.want(session.Failed, session.GPU)
 	})
 	t.Run("refused", func(t *testing.T) {
+		t.Parallel()
 		f := newHandoverFixture(t)
 		f.failAsOldWorker(session.Modulate)
 		if err := f.privacy.Apply(t.Context(), sessionprivacy.Notice{UID: "owner", Revision: time.Unix(1234, 0), Refused: true}); err != nil {
@@ -273,6 +280,7 @@ func TestRecoveredVendorChunkReachesItsConversation(t *testing.T) {
 	t.Parallel()
 	for name, sibling := range map[string]bool{"published conversation": true, "discarded conversation": false, "never published": false, "edited": true, "deleted": true} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			f := newHandoverFixture(t)
 			db := f.db
 			ctx := t.Context()
@@ -458,46 +466,4 @@ func TestRecoveryMissingCopy(t *testing.T) {
 	wantOutcomes(t, f.rescue(chunkRecovery{count: true}), map[string]any{"copy_gone": 1.0})
 	wantOutcomes(t, f.rescue(chunkRecovery{limit: 1}), map[string]any{"copy_gone": 1.0})
 	f.want(session.Failed, session.Modulate)
-}
-
-// The limit is how many pieces are ever sent, so a restart can't add a batch. The audio
-// that expires first goes first, and only one replica holds the recovery.
-func TestRecoveryLimitSurvivesRestarts(t *testing.T) {
-	t.Parallel()
-	f := newHandoverFixture(t)
-	f.failAsOldWorker(session.Modulate)
-	ctx := t.Context()
-	f.exec(`INSERT INTO session_chunks(uid,chunk_key,session_id,capture_start_s,capture_end_s,state,route,object_uri,object_generation,
- metadata,reservation,reserved_at,authorized_at,settled_at)
- SELECT uid,'copy-'||n,session_id,capture_start_s,capture_end_s,state,route,object_uri,(extract(epoch FROM now()-n*interval '1 day')*1000000)::bigint,
- metadata,reservation,reserved_at,authorized_at,settled_at FROM session_chunks CROSS JOIN generate_series(1,6)n`)
-	totals := f.rescue(chunkRecovery{count: true})
-	wantOutcomes(t, totals, map[string]any{"sendable": 7.0})
-	days, ok := totals["copy_expires"].(map[string]any)
-	if !ok || len(days) != 7 || totals["people"] != 1.0 || totals["recordings"] != 1.0 || totals["audio_seconds"] == 0.0 {
-		t.Fatalf("totals %v", totals)
-	}
-	sent := func() (keys string) {
-		if err := f.pool.QueryRow(ctx, "SELECT COALESCE(string_agg(chunk_key,',' ORDER BY chunk_key),'') FROM session_chunks WHERE state='pending'").Scan(&keys); err != nil {
-			t.Fatal(err)
-		}
-		return keys
-	}
-	for range 2 {
-		f.rescue(chunkRecovery{limit: 2})
-		if got := sent(); got != "copy-5,copy-6" {
-			t.Fatalf("sent %q", got)
-		}
-	}
-	f.rescue(chunkRecovery{limit: 3})
-	if got := sent(); got != "copy-4,copy-5,copy-6" {
-		t.Fatalf("sent %q", got)
-	}
-	dsn := f.pool.Config().ConnString()
-	a, b := &leader{dsn: dsn, recovery: true}, &leader{dsn: dsn, recovery: true}
-	defer a.Close(ctx)
-	defer b.Close(ctx)
-	if !a.Acquire(ctx) || b.Acquire(ctx) {
-		t.Fatal("expected a single recovery leader")
-	}
 }

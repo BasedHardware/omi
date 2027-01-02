@@ -154,6 +154,7 @@ func TestFailedVendorSendGetsOneMoreFromTheOther(t *testing.T) {
 			"no_words":   {&countingVendor{}},
 		} {
 			t.Run(string(first)+"/"+reason+"/recovers", func(t *testing.T) {
+				t.Parallel()
 				f := newHandoverFixture(t)
 				f.admitVendor(first)
 				f.fail(first, tc.vendor)
@@ -164,6 +165,7 @@ func TestFailedVendorSendGetsOneMoreFromTheOther(t *testing.T) {
 				f.wantPaidCalls(1)
 			})
 			t.Run(string(first)+"/"+reason+"/exhausted", func(t *testing.T) {
+				t.Parallel()
 				f := newHandoverFixture(t)
 				f.admitVendor(first)
 				f.fail(first, tc.vendor)
@@ -278,6 +280,7 @@ func TestDeletedOrRefusedAudioIsNeverResent(t *testing.T) {
 	} {
 		for _, route := range []session.Route{session.Modulate, session.GPU} {
 			t.Run(name+"/lost on "+string(route), func(t *testing.T) {
+				t.Parallel()
 				f := newHandoverFixture(t)
 				if route == session.GPU {
 					f.admit()
@@ -292,6 +295,7 @@ func TestDeletedOrRefusedAudioIsNeverResent(t *testing.T) {
 			})
 		}
 		t.Run(name+"/after a failed send", func(t *testing.T) {
+			t.Parallel()
 			f := newHandoverFixture(t)
 			f.admitVendor(session.Modulate)
 			f.fail(session.Modulate, refusingVendor{})
@@ -343,6 +347,7 @@ func TestShutdownRecordsACallItCutsOff(t *testing.T) {
 		"saved Soniox job": {session.Soniox, session.Soniox, job},
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			f := newHandoverFixture(t)
 			f.admitVendor(tc.route)
 			f.gpu.logger, f.gpu.shutdownCall = slog.Default(), 50*time.Millisecond

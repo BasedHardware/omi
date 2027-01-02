@@ -19,6 +19,7 @@ func TestLateRecordingWordsReopenNotes(t *testing.T) {
 		{"replay", `{"words":[{"word":"old"}]}`, 1, 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			b := newLateBench(t)
 			b.exec("INSERT INTO session_record_retention(uid,conversation_id,blocked) VALUES ('owner','cid',false)")
 			b.exec("UPDATE sessions SET kind='native_record',target_conversation_id='cid'")

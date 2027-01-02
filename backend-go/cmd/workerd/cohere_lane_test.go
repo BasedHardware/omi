@@ -151,6 +151,7 @@ func TestCohereFailureGoesToTheChosenVendor(t *testing.T) {
 			"deferred":       {Action: rules.ComputeDefer, RetryAfter: time.Hour},
 		} {
 			t.Run(name+"/"+string(vendor), func(t *testing.T) {
+				t.Parallel()
 				f := newCohereFixture(t)
 				f.admitCohere(vendor)
 				report.Lease = f.grantCohere()
@@ -191,6 +192,7 @@ func TestCohereSweepLeavesNoChunkBehind(t *testing.T) {
 		"no flag store":      func(f *handoverFixture) { f.gpu.cohere.follow(nil) },
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			f := newCohereFixture(t)
 			f.admitCohere(session.Soniox)
 			prepare(f)
@@ -366,6 +368,7 @@ func TestCohereCompletion(t *testing.T) {
 		"empty":   {`{"audio_seconds":10,"speech_seconds":4,"words":[]}`, rules.NoRecoverableSpeech},
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			k := newKeptAudio(t, true)
 			k.gpu.cohere = openCohereLane(t.Context(), k.gpu.store, prometheus.NewRegistry(), slog.Default())
 			k.exec(`UPDATE session_chunks SET route='cohere',metadata='{"engine_epoch":1,"language":"ja","cohere_fallback":"soniox","vendor_spans":[{"start":1,"end":7}]}'`)
@@ -397,7 +400,6 @@ func TestCohereCompletion(t *testing.T) {
 
 // Admission needs measured speech before the lane may take a chunk, and no request may name the lane.
 func TestCohereAdmission(t *testing.T) {
-	t.Parallel()
 	f := newCohereFixture(t)
 	f.pullRoute(rules.Cohere)
 	edge := sessionHTTP{cohere: f.gpu.cohere, vendor: make(map[session.Route]sessionVendor)}

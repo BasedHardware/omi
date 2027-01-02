@@ -25,6 +25,7 @@ func TestOverdueSpeech(t *testing.T) {
 		{"young repeat", false, true, 1, 0, 30},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			f := newCoverFixture(t)
 			settlePhone(t, f, freshPhone)
 			if tc.repeat {
@@ -48,15 +49,12 @@ func TestOverdueSpeech(t *testing.T) {
 // leftovers are the empty rows of failed splits, all ahead of the phone file at 1000 s.
 func (f coverFixture) leftovers(n int) {
 	f.t.Helper()
-	writer := f.docs.Raw.BulkWriter(f.t.Context())
+	documents := map[string]map[string]any{}
 	for i := range n {
-		row := map[string]any{"started_at": moment(100 + float64(i)/10), "status": "in_progress", "source": "omi", "client_device_id": iPhone,
-			"record_lane_owner": "batch_live_v1", "server_batch_audio_received": false}
-		if _, err := writer.Set(f.docs.Raw.Doc(fmt.Sprintf("users/owner/conversations/empty-%d", i)), row); err != nil {
-			f.t.Fatal(err)
-		}
+		documents[fmt.Sprintf("users/owner/conversations/empty-%d", i)] = map[string]any{"started_at": moment(100 + float64(i)/10), "status": "in_progress", "source": "omi",
+			"client_device_id": iPhone, "record_lane_owner": "batch_live_v1", "server_batch_audio_received": false}
 	}
-	writer.End()
+	f.docs.SetAll(f.t, documents)
 }
 
 // More empty rows than a normal lookup reads must not keep a file from its answer.
@@ -64,6 +62,7 @@ func TestOverdueSpeechReadsPastLeftovers(t *testing.T) {
 	t.Parallel()
 	for _, repeat := range []bool{false, true} {
 		t.Run(fmt.Sprint("repeat ", repeat), func(t *testing.T) {
+			t.Parallel()
 			f := newCoverFixture(t)
 			settlePhone(t, f, freshPhone)
 			f.leftovers(recordedReads + 5)
@@ -137,6 +136,7 @@ func TestOverdueSpeechWaitsForAnOpenRecording(t *testing.T) {
 		"finished live":               {with(with(closed, "record_lane_owner", nil), "audio_files", []any{map[string]any{}}), false},
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			f := newCoverFixture(t)
 			settlePhone(t, f, freshPhone)
 			f.conversation("live", tc.row)

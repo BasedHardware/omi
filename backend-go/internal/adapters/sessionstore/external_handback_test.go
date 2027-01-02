@@ -169,6 +169,7 @@ func TestExternalHandbackReadBudget(t *testing.T) {
 		{0, 0, 13, 2}, {101, 0, 34, 105}, {101, 1, 34, 104}, {101, 101, 130, 4},
 	} {
 		t.Run(fmt.Sprintf("%d-present-%d", tc.total, tc.present), func(t *testing.T) {
+			t.Parallel()
 			var reads, writes atomic.Int64
 			db := docstoretest.OpenAccounted(t, docstore.Accounting{
 				Enabled: func(context.Context) bool { return true },

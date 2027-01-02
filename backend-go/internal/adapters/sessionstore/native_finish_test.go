@@ -19,6 +19,7 @@ func TestFinishRequiresEverySibling(t *testing.T) {
 		{"words", "state='complete'", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			b := newLateBench(t)
 			b.chunk("second", 2, "")
 			b.exec("UPDATE session_chunks SET kind='native_record'")

@@ -203,6 +203,7 @@ func TestOnlyTranscribedAudioIsCovered(t *testing.T) {
 		"phone retry":    `state='complete',settled_at=clock_timestamp(),metadata=metadata||'{"phone_retry":true}'::jsonb`,
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			f := newRepeatFixture(t)
 			whole := repeatChunk(t, repeatOwner, 1000, 1120, "A+B", nil)
 			if _, err := f.admit(repeatContent("A+B"), []session.Chunk{whole}); err != nil {
@@ -238,6 +239,7 @@ func TestHiddenSessionsAreNeverCovered(t *testing.T) {
 			INSERT INTO session_privacy_purges(uid,conversation_id) SELECT uid,'target' FROM s`,
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			f := newRepeatFixture(t)
 			whole := repeatChunk(t, repeatOwner, 1000, 1120, "A+B", nil)
 			if _, err := f.admit(repeatContent("A+B"), []session.Chunk{whole}); err != nil {

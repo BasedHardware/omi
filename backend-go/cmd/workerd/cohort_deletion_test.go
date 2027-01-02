@@ -25,6 +25,7 @@ func TestCohortErasureGap(t *testing.T) {
 	t.Parallel()
 	for _, path := range []string{"conversation purge", "tenant cascade"} {
 		t.Run(path, func(t *testing.T) {
+			t.Parallel()
 			ctx := t.Context()
 			_, privacy, pool, q := openSessionHTTPTestStores(t)
 			prepareCohort(t, pool)

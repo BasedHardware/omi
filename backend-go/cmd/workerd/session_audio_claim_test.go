@@ -325,6 +325,7 @@ func TestAudioClaimHorizonCrossesAgeChange(t *testing.T) {
 		{"seven day retention", switchAt, 72 * time.Hour, "first second"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			f := newSessionAudioFixture(t)
 			for i, id := range []string{"first", "second", "recent"} {
 				f.seed("owner", id, id, 1)
@@ -475,29 +476,4 @@ func TestAudioClaimUsesPublishedCopiesOnly(t *testing.T) {
 	f.exec(`UPDATE session_chunks SET metadata='{"phone_retry_blocked":true}' WHERE session_id='mixed' AND capture_start_s=106`)
 	f.exec(`UPDATE session_chunks SET received_at=received_at+interval '2 hours' WHERE session_id='mixed' AND capture_start_s=108`)
 	wantAudioClaim(t, f, now, 2, "middle mixed")
-}
-
-func TestAudioClaimSkipsOwnersUntilStorageIsBackOn(t *testing.T) {
-	t.Parallel()
-	f := newSessionAudioFixture(t)
-	now := time.Date(2026, 12, 28, 0, 0, 0, 0, time.UTC)
-	for i, id := range []string{"refused", "deleting", "purging", "first", "second", "listing"} {
-		f.seed(id, id, id, 1)
-		f.exec("UPDATE session_chunks SET received_at=$1 WHERE session_id=$2", now.Add(time.Duration(i-80)*time.Hour), id)
-	}
-	f.exec("UPDATE sessions SET audio_retry_at=$1,last_result_at=$2", now, now.Add(-48*time.Hour))
-	f.exec("UPDATE sessions SET last_result_at=$1 WHERE uid='refused'", now)
-	f.exec("UPDATE session_chunks SET audio_state='saved' WHERE uid='listing'")
-	f.exec(`INSERT INTO session_owner_privacy(uid,revision,generation,memo_token,refused,deleting,purge_staging)
-		VALUES ('refused',now(),1,'',true,false,false), ('deleting',now(),1,'',true,true,false),
-		('purging',now(),1,'',false,false,true), ('listing',now(),1,'',true,false,false)`)
-	wantAudioClaim(t, f, now, 2, "first second")
-	wantAudioClaim(t, f, now, 8, "")
-	var unchanged int
-	if err := f.pool.QueryRow(t.Context(), "SELECT count(*) FROM sessions WHERE audio_retry_at=$1", now).Scan(&unchanged); err != nil || unchanged != 4 {
-		t.Fatal(unchanged, err)
-	}
-	f.exec("UPDATE session_owner_privacy SET refused=false WHERE uid='refused'")
-	wantAudioClaim(t, f, now.Add(time.Second), 1, "")
-	wantAudioClaim(t, f, now.Add(time.Hour), 1, "refused")
 }

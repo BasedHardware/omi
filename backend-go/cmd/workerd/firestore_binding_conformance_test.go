@@ -31,6 +31,7 @@ func TestPL1002FirestoreBinding(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.Name, func(t *testing.T) {
+			t.Parallel()
 			env := fixtureEnv()
 			env["FIRESTORE_PROJECT"] = tc.Project
 			if tc.Input != nil {
