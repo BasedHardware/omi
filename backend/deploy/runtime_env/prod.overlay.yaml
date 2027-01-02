@@ -1585,6 +1585,8 @@ overlay:
           # SCA-3656: inert since the VAD slicing code was deleted (#29270). Kept as the explicit disable literal
           # because Cloud Run merges env (check_prod_activation_pin); drop once no live revision predates #29270.
           BATCH_VENDOR_VAD_SLICING_ENABLED: {value: '0', category: ops_kill}
+          # Transcribe uploads with one second or more of speech (code default: 2). Remove the line to undo.
+          BATCH_VENDOR_MIN_SPEECH_SECONDS: {value: '1', category: config}
           # Standing batch vendor route table (lead2 863cd6, David 49b7e4/065da8; split David 2026-12-14, SCA-4917):
           # compact JSON of backend/deploy/batch-pipeline/vendor_route_table.prod.json (he-soniox-1225), pinned
           # by tests/unit/test_batch_vendor_route_table_prod.py. CJK and code-switched audio (und = multi/unknown,
@@ -2174,6 +2176,8 @@ overlay:
           # SCA-3656: inert since the VAD slicing code was deleted (#29270). Kept as the explicit disable literal
           # because Cloud Run merges env (check_prod_activation_pin); drop once no live revision predates #29270.
           BATCH_VENDOR_VAD_SLICING_ENABLED: {value: '0', category: ops_kill}
+          # Transcribe uploads with one second or more of speech (code default: 2). Remove the line to undo.
+          BATCH_VENDOR_MIN_SPEECH_SECONDS: {value: '1', category: config}
           # Standing batch vendor route table (lead2 863cd6, David 49b7e4/065da8; split David 2026-12-14, SCA-4917):
           # compact JSON of backend/deploy/batch-pipeline/vendor_route_table.prod.json (he-soniox-1225), pinned
           # by tests/unit/test_batch_vendor_route_table_prod.py. CJK and code-switched audio (und = multi/unknown,
