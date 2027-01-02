@@ -10,6 +10,7 @@ import argparse
 from copy import deepcopy
 import json
 from pathlib import Path
+import re
 
 from scripts.listen_canary_guard import STAGES
 
@@ -64,19 +65,36 @@ def _reaches(match: dict, path: str) -> bool:
 
 
 def _listen_route_rules(route_rules: list[dict], *, allow_listend=False) -> list[dict]:
-    # Any rule a Listen path can reach, a prefix included, must be one exact Listen path.
-    rules = sorted(
-        (rule for rule in route_rules if any(_reaches(m, p) for m in rule['matchRules'] for p in RULE_PATHS)),
-        key=lambda rule: rule['priority'],
-    )
+    def routing(rule: dict) -> dict:
+        return {key: value for key, value in rule.items() if key not in ('matchRules', 'priority', 'description')}
+
+    def overlaps_listen(rule: dict) -> bool:
+        # apid's Python CORS preflight cannot carry a WebSocket GET. Match the
+        # entire rule so additional matches, qualifiers or weights still fail closed.
+        options = {'prefixMatch': '/', 'headerMatches': [{'headerName': ':method', 'exactMatch': 'OPTIONS'}]}
+        if rule['matchRules'] == [options] and routing(rule) == {
+            'service': BACKEND_ROOT + 'custom-domains-api-omi-me-backend-49a4-be'
+        }:
+            return False
+        for match in rule['matchRules']:
+            # Only exclude templates with a disjoint literal prefix and the known
+            # apid status-poll regex. Do not interpret arbitrary RE2 as Python regex.
+            if 'regexMatch' in match and match['regexMatch'] != r'^/v2/sync-local-files/bp_go_[a-f0-9]+$':
+                return True
+            if 'pathTemplateMatch' in match:
+                prefix = re.split(r'[*{]', match['pathTemplateMatch'], maxsplit=1)[0]
+                if any(path.startswith(prefix) for path in RULE_PATHS):
+                    return True
+            if any(_reaches(match, path) for path in RULE_PATHS):
+                return True
+        return False
+
+    rules = sorted(filter(overlaps_listen, route_rules), key=lambda rule: rule['priority'])
     paths = [rule['matchRules'][0].get('fullPathMatch') for rule in rules]
     if any(rule['matchRules'] != [{'fullPathMatch': path}] for rule, path in zip(rules, paths)):
         raise ValueError('expected the declared Listen paths in one exclusive rule')
     if not PATHS <= frozenset(paths) or len(set(paths)) != len(paths):
         raise ValueError('expected one rule carrying the Listen capture paths')
-
-    def routing(rule: dict) -> dict:
-        return {key: value for key, value in rule.items() if key not in ('matchRules', 'priority', 'description')}
 
     # Only read-only slot selection may exclude the independent listend relay.
     # Routing plans must still account for every single path, including /v4/listen.
