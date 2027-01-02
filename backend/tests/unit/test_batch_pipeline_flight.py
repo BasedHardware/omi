@@ -7,18 +7,22 @@ community-1 architectures, so no gated checkpoint or network is needed, and
 compare the packed path against the unchanged serial pyannote calls.
 """
 
+import os
 from types import SimpleNamespace
 
 import numpy as np
 import pytest
 
 from config.batch_pipeline_providers import ProviderConfig, provider_config
-from diarizer.batch_pipeline import PipelineWorker
+from diarizer.batch_pipeline import PipelineWorker, vad_speech_spans
 from diarizer import batch_pipeline_flight as flight
+from diarizer.batch_pipeline_models import PyannoteDiarizer
 from utils.batch_pipeline.contracts import Priority, ValidationFailureWork, WorkItem, WorkResult
+from utils.batch_pipeline.diarization_gate import speech_regions
 from utils.batch_pipeline.errors import FatalGpuError
 
 RATE = 16000
+SPEECH_ONLY_ENV = 'BATCH_PIPELINE_DIARIZE_SPEECH_ONLY_ENABLED'
 
 
 @pytest.fixture(autouse=True)
@@ -479,10 +483,42 @@ def pyannote_pair(tmp_path_factory):
     return torch, diarizer, vad
 
 
+def _evidence(samples, spans):
+    seconds = len(samples) / RATE
+    return speech_regions(vad_speech_spans(spans, len(samples)), [], seconds)
+
+
+class _SpeechOnly:
+    """The worker's own speech-only diarization call, with speech-only forced on."""
+
+    def __init__(self, diarizer):
+        self.worker = PipelineWorker(
+            decode=lambda item: None,
+            vad=lambda samples: [],
+            words_providers={'parakeet': None},
+            diarizers={'pyannote': PyannoteDiarizer(diarizer)},
+            persist=lambda item, payload: None,
+            config=ProviderConfig(),
+            io_concurrency=1,
+        )
+
+    def __call__(self, samples, spans):
+        previous = os.environ.get(SPEECH_ONLY_ENV)
+        os.environ[SPEECH_ONLY_ENV] = 'true'
+        try:
+            # VAD-only evidence (no ASR in this harness); word clocks would only add speech.
+            evidence = _evidence(samples, spans)
+            return self.worker._diarize_unit(samples, evidence, [])  # pyright: ignore[reportPrivateUsage]
+        finally:
+            if previous is None:
+                os.environ.pop(SPEECH_ONLY_ENV, None)
+            else:
+                os.environ[SPEECH_ONLY_ENV] = previous
+
+
 def test_packed_segmentation_vad_and_diarization_match_serial_pyannote(pyannote_pair):
     torch, diarizer, vad = pyannote_pair
-    from diarizer.batch_pipeline_flight_qualify import _SpeechOnly
-    from diarizer.batch_pipeline_models import PyannoteDiarizer, PyannoteVAD
+    from diarizer.batch_pipeline_models import PyannoteVAD
 
     # Below one window, exact window multiple, ragged tails and multi-batch units.
     clips = [synthetic_audio(s, i) for i, s in enumerate((3.5, 10.0, 12.25, 21.5))]
