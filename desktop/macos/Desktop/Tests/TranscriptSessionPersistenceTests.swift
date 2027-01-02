@@ -449,6 +449,36 @@ final class TranscriptSessionPersistenceTests: XCTestCase {
     XCTAssertTrue(state.isTranscribing)
   }
 
+  func testOfflineStartSavesHeldWordsOnlyToTheStoppedAttempt() async throws {
+    let storage = TranscriptionStorage.shared
+    let id = try await storage.startSession(
+      source: "desktop", clientConversationId: "first", finalizationStrategy: .cloudReconcile,
+      captureAttemptId: "attempt")
+    let decoder = LocalTranscriptionService(
+      transcribeWindow: { _ in .init(text: "opening words", confidence: 1, rtfx: 1) })
+    decoder.start(onSegments: { _ in XCTFail("must not update the live transcript") })
+    decoder.appendAudio([Int16](repeating: 1600, count: 16000).withUnsafeBufferPointer { Data(buffer: $0) })
+    let words = await decoder.retireForStop(waitForModel: true).value
+    for (owner, attempt, client) in [
+      ("other", "attempt", "first"), (testUserId, "new", "first"), (testUserId, "attempt", "second"),
+    ] {
+      try await storage.finishSession(
+        id: id, reason: .userStop,
+        stopTail: .init(owner: owner, attempt: attempt, segments: words, source: .offlineStart(clientId: client)))
+    }
+    let untouched = try await storage.getSession(id: id)
+    XCTAssertEqual(untouched?.status, .recording)
+    try await storage.finishSession(
+      id: id, reason: .userStop,
+      stopTail: .init(
+        owner: testUserId, attempt: "attempt", segments: words, source: .offlineStart(clientId: "first")))
+    let saved = try await storage.getSession(id: id)
+    let segments = try await storage.getSegments(sessionId: id)
+    XCTAssertEqual(saved?.status, .pendingUpload)
+    XCTAssertEqual(saved?.finalizationStrategy, .localSegments)
+    XCTAssertEqual(segments.map(\.text), ["opening words"])
+  }
+
   func testSleepCannotWriteCloudWordsToDifferentConversationOrAttempt() async throws {
     let storage = TranscriptionStorage.shared
     let id = try await storage.startSession(

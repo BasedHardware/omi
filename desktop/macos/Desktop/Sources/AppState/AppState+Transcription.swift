@@ -219,6 +219,7 @@ extension AppState {
       // never hears anything creates no backend recording.
       if !sttSession.useLocalSTT {
         let owner = RecordingOwnerScope.binding
+        installAmbientReconnectHandler()
         transcriptionService?.start(
           connectOnFirstAudio: true,
           onSegments: { [weak self] segments in
@@ -933,7 +934,28 @@ extension AppState {
     let capturedBackendId = currentBackendConversationId ?? pendingBackendConversationId
     let bufferedSegments = takeSegmentsBufferedBeforeSession()
     captureCurrentFinishedRecordingForLifecycle()
-    settleUnsent(stopAudioCapture())
+    let stoppedAt = meetingCaptureEnd ?? Date()
+    let owner = RewindDatabase.currentUserId
+    let clientId = currentClientConversationId
+    let language = sttSession.activeLanguage
+    let canRecover =
+      handoffUnsentPCM == nil && capturedBackendId == nil
+      && (finalizationReason == .userStop || finalizationReason == .recordingDisabled)
+      && sttSession.canBeginCloudToLocalFallback(
+        isTranscribing: isTranscribing, audioSource: audioSource, isAppleSilicon: Self.isAppleSilicon)
+    let service = transcriptionService
+    let unsent = stopAudioCapture()
+    let offlineTail: Task<[TranscriptionService.BackendSegment], Never>?
+    if canRecover, service?.hasOpenedSocket == false, !unsent.isEmpty, clientId != nil, attempt != nil {
+      // Decode only the stopped take. Never open another microphone or feed a later recording.
+      let decoder = LocalTranscriptionService(language: language)
+      decoder.start(onSegments: { _ in })
+      decoder.appendAudio(unsent)
+      offlineTail = decoder.retireForStop(waitForModel: true)
+    } else {
+      offlineTail = nil
+      settleUnsent(unsent)
+    }
     clearTranscriptionState(
       finalizationReason: finalizationReason,
       runFinalizer: false,
@@ -952,6 +974,23 @@ extension AppState {
             creation: sessionCreation)
         else { return nil }
         await flushTranscriptPersistence()
+        if let offlineTail, let attempt, let clientId {
+          let segments = await offlineTail.value
+          guard RecordingOwnerScope.isCurrent, owner == RewindDatabase.currentUserId else { return nil }
+          if !segments.isEmpty {
+            let tail = TranscriptionStorage.StopTail(
+              owner: owner, attempt: attempt, segments: segments, source: .offlineStart(clientId: clientId))
+            let saved = await Self.finishStoppedSession(
+              id: sessionId, reason: finalizationReason, finishedAt: stoppedAt,
+              finish: { id, reason, end in
+                try await TranscriptionStorage.shared.finishSession(
+                  id: id, reason: reason, finishedAt: end, stopTail: tail)
+              })
+            return saved ? (sessionId, nil) : nil
+          }
+          OmiToastCenter.shared.notice(
+            "No transcript was recovered from this offline recording.", systemImage: "exclamationmark.triangle")
+        }
         var persistedBackendId: String?
         if let backendId = capturedBackendId, !backendId.isEmpty {
           do {
@@ -1106,74 +1145,6 @@ extension AppState {
         try? await Task.sleep(nanoseconds: 100_000_000)
       }
       self.startTranscription(source: source, conversationRole: conversationRole, userInitiated: false)
-      self.sttSession.completeFallback()
-    }
-  }
-
-  /// Cloud STT websocket gave up (reconnects exhausted). On Apple Silicon, keep the recording
-  /// alive by switching to on-device Parakeet (which works offline) instead of stopping. Skipped
-  /// — and falls back to a normal stop — if we're only on cloud because Parakeet already failed,
-  /// or we've already tried this once this session.
-  @MainActor
-  func handleCloudSTTReconnectFailure() {
-    guard
-      sttSession.canBeginCloudToLocalFallback(
-        isTranscribing: isTranscribing,
-        audioSource: audioSource,
-        isAppleSilicon: Self.isAppleSilicon
-      )
-    else {
-      // Could not fail open (no local STT): record the exhausted cloud→stopped rotation.
-      DesktopDiagnosticsManager.shared.recordFallback(
-        area: "cloud_stt",
-        from: "cloud",
-        to: "stopped",
-        reason: "cloud_stt_reconnect_failed",
-        outcome: .exhausted,
-        extra: ["source": currentConversationSource.rawValue])
-      captureAttempt?.noteErrorTerminal()
-      let wasRecording = isTranscribing
-      stopTranscription(finalizationReason: .sttFallback)
-      if wasRecording, let ownerID = RuntimeOwnerIdentity.currentOwnerId() {
-        NotificationService.shared.sendNotification(
-          ownerID: ownerID,
-          title: "Recording stopped",
-          message: "Omi lost its connection for too long. Open Omi to start recording again.",
-          deliverSystemBanner: true,
-          respectFrequency: false)
-      }
-      return
-    }
-    sttSession.beginCloudToLocalFallback()
-    log("Transcription: cloud STT unreachable (reconnects exhausted) — falling back to on-device Parakeet")
-    // Fail-open cloud → on-device Parakeet switch: shared fallback telemetry (AGENTS.md).
-    DesktopDiagnosticsManager.shared.recordFallback(
-      area: "cloud_stt",
-      from: "cloud",
-      to: "local",
-      reason: "cloud_stt_reconnect_failed",
-      outcome: .recovered,
-      extra: ["source": currentConversationSource.rawValue])
-    AnalyticsManager.shared.recordingError(
-      error: "cloud_stt_reconnect_failed_fallback_local",
-      reason: "cloud_stt_reconnect_failed",
-      source: currentConversationSource.rawValue,
-      stage: "fallback"
-    )
-    let source = audioSource
-    let conversationRole = currentConversationRole
-    captureAttempt?.noteErrorTerminal()
-    // The cloud replay buffer holds the audio of the outage; hand it to Parakeet.
-    var replay = Data()
-    stopTranscription(finalizationReason: .sttFallback, handoffUnsentPCM: { replay = $0 })
-    RecordingOwnerScope.task { [weak self] in
-      guard let self else { return }
-      for _ in 0..<20 {
-        if !self.isTranscribing { break }
-        try? await Task.sleep(nanoseconds: 100_000_000)
-      }
-      self.startTranscription(
-        source: source, conversationRole: conversationRole, userInitiated: false, replayPCM: replay)
       self.sttSession.completeFallback()
     }
   }
@@ -1427,6 +1398,7 @@ extension AppState {
         return .error("transcription session changed before reconnect")
       }
       let owner = RecordingOwnerScope.binding
+      installAmbientReconnectHandler()
       transcriptionService?.start(
         connectOnFirstAudio: true,
         onSegments: { [weak self] segments in

@@ -1,3 +1,3 @@
 {
-  "change": "Fixed recordings losing their opening words when started offline, and losing audio during connection outages of two to five minutes"
+  "change": "Mac recordings now start capturing speech right away and keep more audio when your connection drops"
 }

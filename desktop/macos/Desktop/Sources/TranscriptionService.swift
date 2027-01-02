@@ -172,6 +172,19 @@ class TranscriptionService: @unchecked Sendable {
 
   // Reconnection (internal for @testable import)
   var socketOpenedAt: SuspendingClock.Instant?
+  private var disconnectedAt: Date?
+  var onExpiredAmbientConnection: (@MainActor (TranscriptionService, Date) async -> Void)?
+
+  /// A fresh client ID lets the app verify the server binding after the ambient
+  /// continuation window closes. An offline start has no prior socket to retire.
+  @MainActor
+  func rotateExpiredAmbientConnection(now: Date = Date()) async {
+    guard conversationRole == .ambient, shouldReconnect, !isConnected,
+      let disconnectedAt, now.timeIntervalSince(disconnectedAt) > 120,
+      accountIsCurrent()
+    else { return }
+    await onExpiredAmbientConnection?(self, disconnectedAt)
+  }
   var reconnectAttempts = 0
   static let maxReconnectAttempts = 10
   static let connectTimeout: TimeInterval = 10
@@ -235,6 +248,7 @@ class TranscriptionService: @unchecked Sendable {
   /// so a late callback from a replaced socket can neither tear down its successor nor
   /// lose its frame.
   private var socketGeneration = 0
+  var hasOpenedSocket: Bool { audioBufferLock.withLock { socketGeneration > 0 } }
 
   /// Frames sent on one socket generation (both replay batches and live sends). A frame
   /// whose send fails goes back into `pendingAudio` at `restoredCount`, so failed frames
@@ -779,6 +793,7 @@ class TranscriptionService: @unchecked Sendable {
       guard let self = self else { return }
       do {
         let authHeader = try await self.authHeaderForConnect()
+        await self.rotateExpiredAmbientConnection()
         await MainActor.run {
           // `stop()` also runs on the main actor, possibly while the token was being fetched.
           guard self.accountIsCurrent(), self.shouldReconnect else { return }
@@ -1008,6 +1023,7 @@ class TranscriptionService: @unchecked Sendable {
     reconnectAttempts = min(reconnectAttempts, Self.maxReconnectAttempts - 1)
     let openedAt = SuspendingClock.now
     socketOpenedAt = openedAt
+    disconnectedAt = nil
     lastDataReceivedAt.withLock { $0 = openedAt }
     openAndFlushPendingAudio()
     log("TranscriptionService: WebSocket opened (handshake complete)")
@@ -1062,6 +1078,7 @@ class TranscriptionService: @unchecked Sendable {
       reconnectAttempts = 0
     }
     socketOpenedAt = nil
+    disconnectedAt = Date()
     isConnected = false
     Task { @MainActor [weak self] in self?.detachClientState() }
     watchdogTask?.cancel()

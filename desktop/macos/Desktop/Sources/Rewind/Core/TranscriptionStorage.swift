@@ -88,6 +88,7 @@ actor TranscriptionStorage {
     enum Source: Sendable {
       case local
       case cloud(clientId: String?, backendId: String?)
+      case offlineStart(clientId: String)
     }
 
     let owner: String?
@@ -126,6 +127,12 @@ actor TranscriptionStorage {
         switch tail.source {
         case .local:
           guard record.finalizationStrategy == .localSegments else { return false }
+        case .offlineStart(let clientId):
+          guard reason == .userStop || reason == .recordingDisabled,
+            record.finalizationStrategy == .cloudReconcile, record.backendId == nil,
+            record.clientConversationId == clientId, !tail.segments.isEmpty
+          else { return false }
+          record.finalizationStrategy = .localSegments
         case .cloud(let clientId, let backendId):
           guard reason == .systemSleep || reason == .sessionEnded, record.finalizationStrategy == .cloudReconcile,
             record.clientConversationId == clientId

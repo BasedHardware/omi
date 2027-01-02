@@ -199,6 +199,37 @@ final class RecordingRotationAccountTests: XCTestCase {
     }
   }
 
+  func testAmbientReconnectAfterLeaseExpiryCarriesAudioIntoFreshBinding() async throws {
+    let state = try await startRecording()
+    let old = try XCTUnwrap(state.transcriptionService)
+    let originalID = try XCTUnwrap(state.currentClientConversationId)
+    let row = try XCTUnwrap(state.currentSessionId)
+    #if DEBUG
+      old.connectHookForTesting = {}
+    #endif
+    old.handleWebSocketOpen()
+    old.handleDisconnection()
+    var held = Data()
+    for index in 0..<(310 * 10) {
+      let chunk = Data(repeating: UInt8(index % 251), count: 3200)
+      held.append(chunk)
+      old.sendAudio(chunk)
+    }
+    await old.rotateExpiredAmbientConnection(now: Date().addingTimeInterval(90))
+    XCTAssertTrue(state.transcriptionService === old)
+    await old.rotateExpiredAmbientConnection(now: Date().addingTimeInterval(310))
+    let next = try XCTUnwrap(state.transcriptionService)
+    XCTAssertFalse(old === next)
+    XCTAssertFalse(old.shouldReconnect)
+    XCTAssertNotEqual(state.currentClientConversationId, originalID)
+    _ = await state.sessionCreationTask?.value
+    let nextRow = try XCTUnwrap(state.currentSessionId)
+    XCTAssertNotEqual(nextRow, row)
+    let session = try await TranscriptionStorage.shared.getSession(id: nextRow)
+    XCTAssertEqual(session?.clientConversationId, next.clientConversationId)
+    XCTAssertEqual(next.stop(), held)
+  }
+
   func testMeetingHandoffKeepsAudioInOrderUnlessSleepEndsRecording() async throws {
     let account = try XCTUnwrap(RecordingOwnerScope.session)
     for sleeps in [false, true] {
