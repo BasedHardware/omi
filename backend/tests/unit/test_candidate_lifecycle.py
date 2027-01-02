@@ -578,6 +578,32 @@ def test_a_lapsed_pending_claim_is_not_reused_for_a_later_capture(fake_db):
     assert claim['candidate_id'] == reproposed.candidate_id
 
 
+@pytest.mark.parametrize('accepted', [False, True])
+@pytest.mark.parametrize('stored', [None, []])
+def test_the_same_words_over_an_unreadable_candidate_get_a_new_one(fake_db, accepted, stored):
+    old = candidates_db.create_candidate(
+        'user-1', task_create_proposal(), idempotency_key='capture:first', account_generation=3
+    )
+    if accepted:
+        candidates_db.resolve_task_candidate('user-1', old.candidate_id, account_generation=3)
+    old_path = ('users', 'user-1', 'candidates', old.candidate_id)
+    fake_db.rows[old_path]['evidence_refs'] = stored
+    before = deepcopy(fake_db.rows)
+
+    def capture(key):
+        return candidates_db.create_candidate(
+            'user-1', task_create_proposal(evidence_refs=evidence_refs(1, 2)), idempotency_key=key, account_generation=3
+        )
+
+    fresh = capture('capture:second')
+    assert fresh.candidate_id != old.candidate_id and fresh.status == CandidateStatus.pending
+    assert {path: fake_db.rows[path] for path in before if path not in pending_claim_paths(fake_db)} == {
+        path: row for path, row in before.items() if path not in pending_claim_paths(fake_db)
+    }
+    assert fake_db.rows[pending_claim_paths(fake_db)[0]]['candidate_id'] == fresh.candidate_id
+    assert capture('capture:second').candidate_id == capture('capture:third').candidate_id == fresh.candidate_id
+
+
 def test_a_live_pending_claim_is_still_reused_within_its_window(fake_db):
     captured_at = datetime(2026, 6, 1, tzinfo=timezone.utc)
     first = candidates_db.create_candidate(
