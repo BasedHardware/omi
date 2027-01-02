@@ -33,7 +33,7 @@ from utils import encryption
 from utils.batch_pipeline import record_orphan_repair
 from utils.conversations import merge_carried_audio, merge_conversations as merge, merge_skipped_audio as skipped_audio
 from utils.other import audio_outbox, storage
-from utils.other.raw_audio import decode_capture
+from utils.other.raw_audio import CapturePack, decode_capture
 from utils.support import dsar_export
 
 noise = [struct.pack(f'<{RATE}h', *((i * 7919 * (n + 3)) % 20011 - 10005 for i in range(RATE))) for n in range(6)]
@@ -110,6 +110,88 @@ def wipe(bucket, prefix):
     for blob in bucket.list_blobs(prefix):
         blob.data = None
     return 0
+
+
+def diagnostic_pack(bucket, rows):
+    """An unframed Listen pack. Undecodable packets keep their bytes and have no PCM digest."""
+    pack = CapturePack('opus', RATE)
+    frames = []
+    for sequence, (at, samples) in enumerate(rows):
+        start = START + at
+        payload = bytes([sequence + 1])
+        offset = len(pack.data)
+        gap = pack.end is not None and abs(start - pack.end) > 0.002
+        pack.append(payload, 'a', start, samples)
+        frames.append(
+            dict(frame(payload, start, sequence, offset, gap), samples=samples, bytes=len(pack.data) - offset)
+        )
+    raw, metadata = pack.encoded()
+    receipt = audio_outbox.commit_capture(UID, raw, 'a/0/0/phone/0', metadata, frames, data_protection_level='standard')
+    return bucket.blob(receipt.path), bucket.blob(receipt.manifest_path)
+
+
+MIXED = [(0, RATE), (0.5, 0), (5, RATE)]
+
+
+@pytest.mark.parametrize('rows', [MIXED, [(2, 0)]], ids=['empty-overlap', 'only-empty'])
+def test_merge_keeps_diagnostic_pack_and_manifest_before_either_source_goes(world, monkeypatch, caplog, rows):
+    originals = diagnostic_pack(world, rows)
+    played(START, noise[0])
+    played(START + 5, noise[1])
+    before = heard('a')
+    really_delete(world, monkeypatch)
+    delete = world.delete_source.side_effect
+    prefix = f'audio-outbox/{UID}/merged/set-aside/{world.name}/'
+    expected = {prefix + blob.name.replace(f'/{UID}/', '/', 1): blob.data for blob in originals}
+
+    def check_then_delete(uid, cid, **kwargs):
+        assert {blob.name: blob.data for blob in world.list_blobs(prefix)} == expected
+        delete(uid, cid, **kwargs)
+
+    world.delete_source.side_effect = check_then_delete
+    assert run_merge(world, caplog)[0]
+    assert world.delete_source.call_count == 2
+    assert all(blob.data is None for blob in originals)
+    assert heard('merged') == before
+
+
+@pytest.mark.parametrize(
+    'fault',
+    ['manifest', 'media', 'overlap', 'overlap-across-empty', 'uncovered', 'manifest-copy', 'pack-copy', 'replaced'],
+)
+def test_failed_diagnostic_pack_check_or_copy_keeps_both_sources(world, monkeypatch, caplog, fault):
+    rows = {
+        'overlap': [(0, RATE), (0.5, RATE), (1, 0)],
+        'overlap-across-empty': [(0, RATE), (0.25, 0), (0.5, RATE)],
+    }.get(fault, MIXED)
+    media, manifest = diagnostic_pack(world, rows)
+    played(START, b''.join(noise[:5]) if fault == 'uncovered' else b''.join(noise))
+    played(START + 5, noise[1], 'b')  # Another source cannot cover the missing second.
+    if fault == 'manifest':
+        manifest.data += b' '
+    if fault == 'media':
+        media.generation += 1
+    if fault == 'replaced':
+        carry = merge_carried_audio.carry_audio
+
+        def replace_after_check(*args):
+            manifest.generation += 1
+            carry(*args)
+
+        monkeypatch.setattr(merge_carried_audio, 'carry_audio', replace_after_check)
+    if fault.endswith('-copy'):
+        original = merge_carried_audio._copy
+        fail = manifest if fault == 'manifest-copy' else media
+
+        def fail_copy(uid, bucket, path, *args):
+            if path == fail.name:
+                raise ConnectionError('unavailable')
+            return original(uid, bucket, path, *args)
+
+        monkeypatch.setattr(merge_carried_audio, '_copy', fail_copy)
+    assert not run_merge(world, caplog)[0]
+    world.delete_source.assert_not_called()
+    assert media.data and manifest.data
 
 
 @pytest.mark.parametrize('framed', [True, False])

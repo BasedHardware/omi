@@ -94,7 +94,12 @@ def _carry(
         bucket = receipt_bucket(private, stored.get('bucket') or private.name)
     # The bucket and the source recording stay in the name, so no two objects meet.
     aside = f'{into}/{SET_ASIDE}/{bucket.name}'
-    if prefix == 'raw-live':
+    if 'manifest_pin' in stored:
+        # Coverage depended on this exact table. A fresh listing could omit it or pick up a replacement.
+        manifest_path, version = stored['manifest_pin']
+        held = manifest_path.split('/', 2)[2]
+        _copy(uid, bucket, manifest_path, int(version), private, f'{aside}/audio-outbox/{held}')
+    elif prefix == 'raw-live':
         # Several packs can share a folder. Check each manifest independently, even for a recommitted pack.
         folder = f"audio-outbox/{uid}/{name.rsplit('/', 1)[0]}/"
         for manifest in bucket.list_blobs(prefix=folder, timeout=30, retry=RETRY):

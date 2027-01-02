@@ -121,8 +121,8 @@ def validate_frames(
     retained an undecodable packet as a diagnostic, and the writer counted it
     as a gap. Those rows carry no audio and contribute no samples.
 
-    ``overlaps`` is for a read-only exact packet comparison, which proves order from
-    the packets themselves: an overlap adds its kind there instead of raising.
+    Callers inspecting a rejected table can collect overlap kinds in ``overlaps``
+    instead of raising. This does not establish playback order.
     """
     if not frames or len(frames) > MAX_FRAMES or sample_rate <= 0:
         raise ValueError('invalid capture frame table')
@@ -280,6 +280,7 @@ def _manifest(
     expected_media=None,
     expected_gap_count=None,
     expected_version=None,
+    overlaps=None,
 ) -> dict:
     if not path.startswith(f'audio-outbox/{uid}/'):
         raise ValueError('frame manifest owner mismatch')
@@ -370,6 +371,7 @@ def _manifest(
                     expected_media=expected_media,
                     expected_gap_count=expected_gap_count,
                     expected_version=expected_version,
+                    overlaps=overlaps,
                 )
     else:
         encoded, manifest_metadata, cache_key, memo_key = observed
@@ -391,7 +393,9 @@ def _manifest(
             raise ValueError('unknown capture frame schema')
         validate_frames(manifest['frames'], int(manifest['capture']['sample_rate']))
     else:
-        validate_frames(manifest['frames'], int(manifest['capture']['sample_rate']), allow_empty=True)
+        validate_frames(
+            manifest['frames'], int(manifest['capture']['sample_rate']), allow_empty=True, overlaps=overlaps
+        )
     if expected_gap_count is not None:
         # The writer counts both discontinuities and retained zero-sample frames.
         frames = manifest['frames']
@@ -458,6 +462,8 @@ def unframed_frames(
     require_listed=False,
     memo=None,
     expected_gap_count=None,
+    overlaps=None,
+    generation=None,
 ) -> tuple[list[dict], int]:
     """Frame positions for a pack whose writer did not declare a frame schema.
 
@@ -472,6 +478,7 @@ def unframed_frames(
         bucket,
         uid,
         manifest_path,
+        generation=generation,
         deadline=deadline,
         require_frame_schema=False,
         listed=listed_manifest,
@@ -485,6 +492,7 @@ def unframed_frames(
             'sha256': metadata['sha256'],
         },
         expected_gap_count=expected_gap_count,
+        overlaps=overlaps,
     )
     rate = int(manifest['capture']['sample_rate'])
     return manifest['frames'], rate

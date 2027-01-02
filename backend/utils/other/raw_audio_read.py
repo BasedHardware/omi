@@ -8,6 +8,7 @@ import time
 from bisect import bisect_right
 from collections import Counter
 from datetime import datetime
+from functools import partial
 from google.api_core.exceptions import NotFound, PreconditionFailed
 from config.record_wal_storage import canonical_regional_bucket, raw_live_regional_bucket
 from database.raw_live_routes import receipt_for_path
@@ -149,25 +150,46 @@ def list_packs(
         )
     )
 
-    def project(source_bucket, blob, receipt):
+    def custody_manifests():
         nonlocal manifests
+        if manifests is None:
+            manifests = _custody_manifests(
+                bucket, uid, conversation_id, deadline=deadline, timeout=timeout, max_count=max_count
+            )
+        return manifests
+
+    def project(source_bucket, blob, receipt):
         metadata = blob.metadata or {}
 
         def skip(reason, metadata=metadata, blob=blob, source_bucket=source_bucket):
             exclude(reason)
             if skipped is not None:
-                skipped.append(
-                    {
-                        'reason': reason,
-                        'start': metadata.get('capture_start'),
-                        'end': metadata.get('capture_end'),
-                        'sample_rate': metadata.get('sample_rate'),
-                        'pcm_sha256': metadata.get('pcm_sha256'),
-                        'path': blob.name,
-                        'generation': getattr(blob, 'generation', None),
-                        'bucket': source_bucket.name,
-                    }
-                )
+                item = {
+                    'reason': reason,
+                    'start': metadata.get('capture_start'),
+                    'end': metadata.get('capture_end'),
+                    'sample_rate': metadata.get('sample_rate'),
+                    'pcm_sha256': metadata.get('pcm_sha256'),
+                    'path': blob.name,
+                    'generation': getattr(blob, 'generation', None),
+                    'bucket': source_bucket.name,
+                }
+                # Only merge collects skips. Keep the private inventory's unique manifest
+                # version so it can inspect diagnostic frames without admitting them to playback.
+                if receipt is None and reason in ('invalid', 'bounds') and _gapped_unframed(metadata):
+                    manifest = custody_manifests().get(media_name(blob.name, uid))
+                    if manifest is not None:
+                        item['manifest_pin'] = (manifest.name, manifest.generation)
+                        item['read_frames'] = partial(
+                            unframed_frames,
+                            bucket,
+                            blob,
+                            uid,
+                            manifest.name,
+                            generation=manifest.generation,
+                            expected_gap_count=int(metadata['gap_count']),
+                        )
+                skipped.append(item)
 
         if metadata.get('clock_source') == 'arrival_estimate':
             # Legacy pusher clocks cannot position independent raw packs on a
@@ -236,10 +258,7 @@ def list_packs(
                 # schema. Without it the pack's internal gaps are unknowable,
                 # so an unresolvable manifest stays excluded rather than being
                 # decoded as one continuous stream.
-                if manifests is None:
-                    manifests = _custody_manifests(
-                        bucket, uid, conversation_id, deadline=deadline, timeout=timeout, max_count=max_count
-                    )
+                manifests = custody_manifests()
                 manifest = manifests.get(media_name(blob.name, uid))
                 if manifest is None:
                     code = 'ambiguous_manifest' if media_name(blob.name, uid) in manifests else 'missing_manifest'
