@@ -368,7 +368,7 @@ class ChatLabViewModel: ObservableObject {
       versions[vIdx].evaluations[i].isRunning = true
 
       // Build the real system prompt — same as ChatProvider does
-      let systemPrompt = buildRealSystemPrompt(version: versions[vIdx])
+      let systemPrompt = await buildRealSystemPrompt(version: versions[vIdx])
 
       // Run through the real agent bridge (with tools, real context)
       let response = await runThroughBridge(
@@ -391,9 +391,9 @@ class ChatLabViewModel: ObservableObject {
 
   /// Build a system prompt using the version's template with real user context.
   /// Uses ChatProvider's public labBuildSystemPrompt() for the real context injection.
-  private func buildRealSystemPrompt(version: LabPromptVersion) -> String {
+  private func buildRealSystemPrompt(version: LabPromptVersion) async -> String {
     let chatProvider = chatProvider
-    return chatProvider.labBuildSystemPrompt(
+    return await chatProvider.labBuildSystemPrompt(
       floatingPrefix: version.floatingPrefix,
       mainTemplate: version.mainPrompt
     )

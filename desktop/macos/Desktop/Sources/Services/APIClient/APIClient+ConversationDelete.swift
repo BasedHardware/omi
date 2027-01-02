@@ -2,6 +2,12 @@ import Foundation
 
 // Owns the conversation DELETE request: bounded retry on 409/503 busy replies and
 // the Retry-After parsing behind it. Kept out of APIClient.swift (1500-line ratchet).
+
+/// The stored profile may hold words of the deleted conversation.
+@Sendable private func endCachedProfile() async {
+  await AIUserProfileService.shared.conversationDeleted()
+}
+
 extension APIClient {
   /// Deletes a conversation by ID
   @discardableResult
@@ -10,7 +16,8 @@ extension APIClient {
     now: @Sendable () -> Date = { Date() },
     wait: @Sendable (TimeInterval) async throws -> Void = { seconds in
       try await Task.sleep(for: .seconds(seconds))
-    }
+    },
+    onDeleted: @Sendable () async -> Void = endCachedProfile
   ) async throws -> ConversationDeleteOutcome {
     let authPolicy = try resolvedRequestAuthPolicy(expectedOwnerId: nil, authorizationSnapshot: nil)
     try validateExpectedOwner(authPolicy)
@@ -30,6 +37,7 @@ extension APIClient {
       switch response.statusCode {
       case 200...299, 404:
         invalidateConversationsCountCache()
+        await onDeleted()
         return response.statusCode == 404
           || response.value(forHTTPHeaderField: "X-Omi-Delete-Outcome") == "already_deleted"
           ? .alreadyDeleted : .deleted
