@@ -78,29 +78,25 @@ func (e *exclusions) scan(tx reader, q docstore.Stream, recording, pending bool)
 	return err == nil && allowed >= 0
 }
 
-func visibility(tx reader, now float64) (*exclusions, any) {
-	e := &exclusions{remaining: 20000, folders: map[string]int64{}, seen: map[string]bool{}}
-	q := docstore.Stream{Collection: "conversations", Fields: []string{"discarded", "starred", "folder_id", "recording"}}
-	q.Filters = []docstore.Filter{eq("recording", true), eq("discarded", false)}
-	ok := e.scan(tx, q, true, false)
-	// Python charges one extra probe when holds exist. A single bounded
-	// stream supplies the same rows, with no repeated first document.
-	pending := docstore.Filter{Field: "sync_bridge_pending.expires_at", Operator: ">", Value: now}
-	if ok {
-		q.Filters = []docstore.Filter{eq("deleted", true), eq("discarded", false)}
-		ok = e.scan(tx, q, false, false)
-	}
+func (e *exclusions) scanQuarantineGeo(tx reader, collection string, ok bool) (bool, map[string]bool, bool, error) {
 	// Places also reads the quarantine streams, each capped at what is left of
 	// the budget; a capped stream leaves places unknown. The second marker
 	// applies to places only.
 	geo := map[string]bool{}
-	var geoErr error
-	capped := false
-	for i, mark := range []docstore.Filter{eq("pre_pairing_quarantined", true), eq("home_hidden_reason", "pre_account_untrusted_capture")} {
-		scan := docstore.Stream{Collection: q.Collection, Filters: []docstore.Filter{mark}, Fields: []string{"discarded", "starred", "folder_id", "recording", "geolocation.latitude"}}
-		allowed := max(0, e.remaining)
-		scan.Limit = allowed + 1
-		geoErr = tx.StreamChildren(scan, func(r docstore.ScanRow) (bool, error) {
+	marks := []docstore.Filter{
+		eq("pre_pairing_quarantined", true),
+		eq("home_hidden_reason", "pre_account_untrusted_capture"),
+	}
+	for i, mark := range marks {
+		scan := docstore.Stream{
+			Collection: collection,
+			Filters:    []docstore.Filter{mark},
+			Fields:     []string{"discarded", "starred", "folder_id", "recording", "geolocation.latitude"},
+			Limit:      max(0, e.remaining) + 1,
+		}
+		allowed := scan.Limit - 1
+		capped := false
+		err := tx.StreamChildren(scan, func(r docstore.ScanRow) (bool, error) {
 			allowed--
 			if i == 0 && ok {
 				e.remaining--
@@ -114,14 +110,32 @@ func visibility(tx reader, now float64) (*exclusions, any) {
 			capped = allowed < 0
 			return capped, nil
 		})
-		if geoErr != nil {
-			ok = ok && i != 0
-			break
+		if err != nil {
+			return ok && i != 0, geo, false, err
 		}
 		if capped {
-			break
+			return ok, geo, true, nil
 		}
 	}
+	return ok, geo, false, nil
+}
+
+func visibility(tx reader, now float64) (*exclusions, any) {
+	e := &exclusions{remaining: 20000, folders: map[string]int64{}, seen: map[string]bool{}}
+	q := docstore.Stream{Collection: "conversations", Fields: []string{"discarded", "starred", "folder_id", "recording"}}
+	q.Filters = []docstore.Filter{eq("recording", true), eq("discarded", false)}
+	ok := e.scan(tx, q, true, false)
+	// Python charges one extra probe when holds exist. A single bounded
+	// stream supplies the same rows, with no repeated first document.
+	pending := docstore.Filter{Field: "sync_bridge_pending.expires_at", Operator: ">", Value: now}
+	if ok {
+		q.Filters = []docstore.Filter{eq("deleted", true), eq("discarded", false)}
+		ok = e.scan(tx, q, false, false)
+	}
+	var geo map[string]bool
+	var capped bool
+	var geoErr error
+	ok, geo, capped, geoErr = e.scanQuarantineGeo(tx, q.Collection, ok)
 	var place any
 	if geoErr == nil && !capped {
 		n, err := excluding(tx, q.Collection, "recording", docstore.Filter{Field: "geolocation.latitude", Operator: "!=", Value: nil})
