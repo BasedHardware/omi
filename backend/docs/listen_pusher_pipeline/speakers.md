@@ -2,6 +2,19 @@
 
 Part of the [Listen + Pusher pipeline](../listen_pusher_pipeline.mdx).
 
+## Speaker IDs on merged conversation detail
+
+A gap between recording claims can restrict the owner's `GET /v1/conversations/{id}`
+response even when every transcript line falls inside a live claim. In that interval
+view, the reader keeps each line's stored `person_id` and numeric `speaker_id` only
+when it has verified the claims, no source is withheld, no deletion reaches the
+card and every line survives in order. A merge can renumber speakers, so the
+stored number can differ from the suffix of the original `speaker` label.
+
+This rule never restores IDs on partial or external views. The gap still hides
+the overview and media. Reading the card neither assigns a name nor teaches a voice.
+See the [merge readback tests](changes/2026-12-28-merged-speaker-detail.md).
+
 ## Explicit tags teach retained speaker voices
 
 Manual speaker receipts and their durable jobs can enroll a vector-only voice

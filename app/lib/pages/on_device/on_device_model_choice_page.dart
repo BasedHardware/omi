@@ -1,11 +1,13 @@
 // Android on-device transcription: the speech model chooser (Auto by transcription language, or one
-// specific sherpa-onnx model) and the labels the settings and setup rows show for that choice.
+// specific model) and the labels the settings and setup rows show for that choice.
 import 'dart:async';
 
 import 'package:flutter/material.dart';
 
 import 'package:omi/l10n/app_localizations.dart';
+import 'package:omi/models/stt_provider.dart';
 import 'package:omi/pages/on_device/on_device_components.dart';
+import 'package:omi/providers/locale_provider.dart';
 import 'package:omi/services/on_device/asr_model_catalog.dart';
 import 'package:omi/services/on_device/on_device_transcription_controller.dart';
 import 'package:omi/services/on_device/sherpa_on_device_model.dart';
@@ -13,25 +15,24 @@ import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 import 'package:omi/utils/other/temp.dart';
 
-/// The languages a model covers, for its choice card.
-String asrModelCoverage(AppLocalizations l10n, AsrModelId id) {
-  switch (id) {
-    case AsrModelId.parakeetV3:
-      return l10n.onDeviceModelParakeetBody;
-    case AsrModelId.senseVoice:
-      return l10n.onDeviceModelSenseVoiceBody;
-    case AsrModelId.whisperSmall:
-      return l10n.onDeviceModelWhisperSmallBody;
-    case AsrModelId.whisperBase:
-      return l10n.onDeviceModelWhisperBaseBody;
-  }
+// Decoder script and dialect suffixes are not Flutter language codes.
+String _languageName(String code) {
+  final base = code.split(RegExp('[-_]')).first;
+  final display = LocaleProvider.getDisplayName(Locale(base));
+  if (display != base) return display;
+  return switch (base) {
+    'uz' => 'Uzbek',
+    'ku' => 'Kurdish',
+    'yue' => 'Cantonese',
+    _ => SttLanguages.common[base] ?? base,
+  };
 }
 
 /// "Auto (Parakeet v3)" or the picked model's name, for a settings value.
 String asrModelChoiceLabel(AppLocalizations l10n, {required String picked, required AsrChoice? choice}) {
   final name = choice?.spec?.displayName;
   if (name == null) return l10n.onDeviceModelUnsupported;
-  return picked == asrModelAuto ? l10n.onDeviceModelAutoValue(name) : name;
+  return picked == asrModelAuto || choice?.reason != AsrChoiceReason.picked ? l10n.onDeviceModelAutoValue(name) : name;
 }
 
 /// Opens the model chooser when this phone uses a downloadable Android model.
@@ -81,7 +82,7 @@ class _OnDeviceModelChoicePageState extends State<OnDeviceModelChoicePage> {
   Widget build(BuildContext context) {
     final l10n = context.l10n;
     return Scaffold(
-      appBar: AppBar(leading: const OmiBackButton(), title: Text(l10n.onDeviceSpeechModel)),
+      appBar: OmiPageBar(leading: const OmiBackButton(), title: Text(l10n.onDeviceSpeechModel)),
       body: SafeArea(
         top: false,
         child: ListenableBuilder(
@@ -92,7 +93,8 @@ class _OnDeviceModelChoicePageState extends State<OnDeviceModelChoicePage> {
             if (model is! SherpaOnDeviceModel || device == null) {
               return const Center(child: OmiSpinner());
             }
-            final picked = _controller.settings.asrModel;
+            final picked =
+                model.choice?.reason == AsrChoiceReason.picked ? _controller.settings.asrModel : asrModelAuto;
             final language = model.choice?.language ?? '';
             final auto = chooseAsrModel(language: language, picked: asrModelAuto, device: device).spec;
             Widget card(
@@ -121,10 +123,6 @@ class _OnDeviceModelChoicePageState extends State<OnDeviceModelChoicePage> {
                 Text(l10n.onDeviceModelChoiceBody,
                     style: OmiType.callout.copyWith(color: OmiColors.textSecondary, height: 1.4)),
                 const SizedBox(height: OmiSpacing.md),
-                if (!device.runsLargeModels) ...[
-                  OnDeviceFactRow(icon: Icons.memory, text: l10n.onDeviceModelLowMemory),
-                  const SizedBox(height: OmiSpacing.sm),
-                ],
                 if (auto != null)
                   card(
                     key: const Key('on_device_model_choice_auto'),
@@ -134,12 +132,14 @@ class _OnDeviceModelChoicePageState extends State<OnDeviceModelChoicePage> {
                     body: l10n.onDeviceModelAutoBody(auto.displayName),
                     spec: auto,
                   ),
-                for (final spec in pickableAsrModels(device))
+                for (final spec in pickableAsrModels(device, language))
                   card(
                     key: Key('on_device_model_choice_${spec.id.name}'),
                     value: spec.id.name,
                     title: spec.displayName,
-                    body: asrModelCoverage(l10n, spec.id),
+                    body: spec.id == AsrModelId.parakeetV3
+                        ? l10n.onDeviceModelParakeetBody
+                        : '${l10n.transcriptionLanguage} · ${_languageName(language)}',
                     spec: spec,
                   ),
               ],

@@ -113,43 +113,111 @@ allowlist before any client opens.
 | Unit | Routes | Read handlers | Read GETs | Mountable reads | Mountable GETs |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | account-reads | 2 | 2 | 2 | 2 | 2 |
-| action-items | 18 | 8 | 8 | 1 | 1 |
+| action-items | 18 | 7 | 7 | 1 | 1 |
+| app-installs | 2 | 0 | 0 | 0 | 0 |
+| app-keys | 3 | 1 | 1 | 0 | 0 |
+| app-notification | 1 | 0 | 0 | 0 | 0 |
+| app-oauth | 1 | 1 | 1 | 1 | 1 |
+| app-personas | 2 | 2 | 2 | 0 | 0 |
+| app-reauthorize | 1 | 0 | 0 | 0 | 0 |
+| app-removal | 1 | 0 | 0 | 0 | 0 |
+| app-summary | 3 | 1 | 1 | 1 | 1 |
+| app-tasks | 1 | 1 | 1 | 1 | 1 |
 | appscatalog | 15 | 15 | 15 | 15 | 15 |
 | authsession | 5 | 0 | 0 | 0 | 0 |
+| budget-choice | 2 | 1 | 1 | 0 | 0 |
+| calendar-meetings | 2 | 0 | 0 | 0 | 0 |
+| calendar-onboarding | 2 | 0 | 0 | 0 | 0 |
+| candidate-accept | 1 | 0 | 0 | 0 | 0 |
+| candidate-create | 2 | 0 | 0 | 0 | 0 |
+| chat-data | 10 | 6 | 2 | 6 | 2 |
 | chat-sessions | 9 | 5 | 5 | 5 | 5 |
+| compat | 10 | 5 | 5 | 1 | 1 |
+| conversation-entities | 1 | 1 | 1 | 1 | 1 |
 | conversations | 8 | 4 | 4 | 4 | 4 |
+| convwrite | 8 | 1 | 1 | 1 | 1 |
 | desktop | 7 | 7 | 5 | 7 | 5 |
+| desktop-chat | 1 | 0 | 0 | 0 | 0 |
+| desktop-control | 7 | 0 | 0 | 0 | 0 |
 | desktop-prompts | 1 | 1 | 1 | 1 | 1 |
+| desktop-realtime | 1 | 0 | 0 | 0 | 0 |
 | developer-cards | 1 | 0 | 0 | 0 | 0 |
+| developer-goals | 5 | 0 | 0 | 0 | 0 |
+| developer-key-writes | 4 | 0 | 0 | 0 | 0 |
+| developer-keys | 3 | 3 | 3 | 3 | 3 |
+| developer-reads | 4 | 0 | 0 | 0 | 0 |
+| device-diagnostics | 1 | 0 | 0 | 0 | 0 |
+| dream-cohort | 1 | 0 | 0 | 0 | 0 |
 | edge | 16 | 16 | 11 | 16 | 11 |
 | entitlements | 6 | 6 | 6 | 6 | 6 |
+| entity-pages | 1 | 0 | 0 | 0 | 0 |
+| fair-use | 3 | 2 | 2 | 2 | 2 |
+| flag-experiments | 1 | 0 | 0 | 0 | 0 |
 | folders | 9 | 2 | 2 | 2 | 2 |
 | goals | 18 | 9 | 9 | 9 | 9 |
+| import-jobs | 2 | 0 | 0 | 0 | 0 |
 | insights | 9 | 4 | 4 | 4 | 4 |
+| integration-callback | 1 | 0 | 0 | 0 | 0 |
+| integration-url | 1 | 0 | 0 | 0 | 0 |
+| integration-writes | 3 | 0 | 0 | 0 | 0 |
 | integrations | 9 | 9 | 9 | 0 | 0 |
 | mcp-hosted | 9 | 9 | 3 | 9 | 3 |
 | mcp-metadata | 8 | 8 | 4 | 8 | 4 |
 | memories | 1 | 1 | 1 | 1 | 1 |
+| memory-history | 1 | 1 | 1 | 0 | 0 |
+| memory-list | 1 | 1 | 1 | 0 | 0 |
+| memory-review-writes | 1 | 0 | 0 | 0 | 0 |
+| memory-search | 1 | 1 | 1 | 0 | 0 |
+| messaging-links | 2 | 0 | 0 | 0 | 0 |
+| messaging-proofs | 1 | 0 | 0 | 0 | 0 |
+| pending-work | 1 | 0 | 0 | 0 | 0 |
 | phone-calls | 6 | 0 | 0 | 0 | 0 |
 | review | 4 | 4 | 4 | 4 | 4 |
+| screen-admission | 1 | 1 | 1 | 0 | 0 |
 | screen-frames | 17 | 6 | 6 | 1 | 1 |
+| searchtools | 1 | 1 | 1 | 1 | 1 |
+| spaces | 3 | 1 | 1 | 1 | 1 |
+| speakers | 12 | 5 | 5 | 5 | 5 |
+| speakerstail | 4 | 1 | 1 | 0 | 0 |
 | speech-stt-availability | 1 | 1 | 1 | 1 | 1 |
+| staged-promote | 1 | 0 | 0 | 0 | 0 |
 | staged-tasks | 10 | 8 | 4 | 8 | 4 |
+| staged-writes | 4 | 0 | 0 | 0 | 0 |
+| synchttp-audio-file | 1 | 0 | 0 | 0 | 0 |
+| synchttp-audio-precache | 1 | 0 | 0 | 0 | 0 |
+| synchttp-audio-urls | 1 | 0 | 0 | 0 | 0 |
+| synchttp-capture-end | 1 | 0 | 0 | 0 | 0 |
+| synchttp-capture-manifest | 1 | 0 | 0 | 0 | 0 |
+| synchttp-capture-receipts | 1 | 0 | 0 | 0 | 0 |
+| synchttp-capture-upload | 1 | 0 | 0 | 0 | 0 |
 | synchttp-held-manifest | 1 | 1 | 1 | 1 | 1 |
 | synchttp-receipts-wait | 1 | 1 | 0 | 1 | 0 |
 | synchttp-status-poll | 1 | 1 | 1 | 1 | 1 |
 | synchttp-upload | 3 | 1 | 0 | 0 | 0 |
+| task-asana | 2 | 0 | 0 | 0 | 0 |
+| task-attribution | 2 | 0 | 0 | 0 | 0 |
+| task-callback | 4 | 0 | 0 | 0 | 0 |
+| task-clickup | 3 | 0 | 0 | 0 | 0 |
+| task-context | 2 | 0 | 0 | 0 | 0 |
 | task-integrations-reads | 2 | 2 | 2 | 2 | 2 |
+| task-oauth | 1 | 0 | 0 | 0 | 0 |
 | task-presence | 1 | 1 | 0 | 1 | 0 |
+| task-provider | 1 | 0 | 0 | 0 | 0 |
+| task-settings | 3 | 0 | 0 | 0 | 0 |
 | telemetry | 22 | 7 | 7 | 7 | 7 |
 | updates | 12 | 12 | 12 | 12 | 12 |
 | usage-quota | 1 | 1 | 1 | 1 | 1 |
 | user-content | 23 | 8 | 8 | 1 | 1 |
 | user-migration | 1 | 0 | 0 | 0 | 0 |
 | user-notifications | 8 | 0 | 0 | 0 | 0 |
-| users | 18 | 9 | 9 | 9 | 9 |
+| users | 16 | 8 | 8 | 8 | 8 |
 | userstail | 2 | 0 | 0 | 0 | 0 |
+| voice-inbox | 2 | 2 | 2 | 2 | 2 |
+| voice-proxy | 6 | 5 | 5 | 2 | 2 |
+| work-intents | 1 | 0 | 0 | 0 | 0 |
+| workstream-detail | 1 | 1 | 1 | 0 | 0 |
 | workstreams | 15 | 5 | 5 | 0 | 0 |
+| x-account | 2 | 0 | 0 | 0 | 0 |
 
 The smoke script builds Dockerfile.apid and compares the host and container
 JSON byte for byte for both inventories and the read allowlist (every unit with a
@@ -178,7 +246,7 @@ The account-deletion gate reads `account_deletions/{uid}` through Python's
 `deletion_marker_cache` entry in that Redis: the same keys, Lua scripts and 30 s cap, with only
 an absent marker cached and Python's marker writers fencing it
 (`internal/adapters/deletionmarkercache`). `omi_apid_deletion_gate_total{result}` counts
-hits, misses, writer fences, Redis errors and `off`; `omi_apid_deletion_gate_publish_errors_total`
+hits, misses, permitting markers confirmed within one Developer API request, writer fences, Redis errors and `off`; `omi_apid_deletion_gate_publish_errors_total`
 counts absent answers Redis failed to store. `APID_DELETION_MARKER_CACHE=off` is the
 rollback: one Firestore read per gated request and no Redis call. `FSR_DELETION_NEGATIVE_TTL_SECONDS`
 is Python's TTL pin (default 30, 1–30): set it to the value `backend` runs, so an entry apid stores
@@ -221,7 +289,14 @@ For the local parity cohort, use `scripts/parity/run.sh` as described in
 with `-tags apidfixture`; that build accepts `APID_FIREBASE_JWKS_FILE` only with a
 loopback Firestore emulator and demo project. Review defaults off unless `REVIEW_SURFACE_MODE=on`.
 Spaces defaults off unless `SPACES_SYNC_API_ENABLED=true`. Enabling the
-flag does not connect a Spaces directory or cell database.
+flag does not connect a Spaces directory or cell database. The `spaces` unit
+owns snapshot, mutations and cursors. The changes feed stays in `review`.
+Run `scripts/parity/record-spaces.sh --check` from backend-go to reproduce
+the Python recordings with a private Postgres enrollment and Firestore emulator.
+The Go replay supplies an empty enrolled cell for the owner snapshot.
+
+`messaging-links` owns visibility updates and unlink. Select PATCH in routes
+mode or use full mode for DELETE. Provider webhooks remain in Python.
 
 ## synchttp-receipts-wait
 

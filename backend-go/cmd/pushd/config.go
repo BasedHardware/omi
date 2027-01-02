@@ -24,7 +24,8 @@ type config struct {
 	// maxFrameBytes bounds one inbound WebSocket message (read limit).
 	maxFrameBytes int64
 	// receiveTimeout is WS_RECEIVE_TIMEOUT: no frame for this long closes the socket 1011.
-	receiveTimeout time.Duration
+	receiveTimeout   time.Duration
+	consumerInterval time.Duration
 	// drainTimeout is BG_DRAIN_TIMEOUT: how long a closed socket's queues may drain.
 	drainTimeout time.Duration
 	// shutdownGrace is the total SIGTERM budget for natural exits and staggered 1012 closes.
@@ -88,6 +89,9 @@ func readConfig(lookup lookupEnv) (config, error) {
 	// serve is also refused when maxSessions sockets could exceed the pod's memory.
 	if cfg.adapters, err = readAdapterConfig(lookup, cfg.mode, cfg.maxSessions); err != nil {
 		return config{}, err
+	}
+	if cfg.adapters.devWebhooks == adapterLive {
+		return config{}, errors.New("PUSHD_DEV_WEBHOOKS=live requires delivery checks before each POST; this build supports shadow and mirror only")
 	}
 	if cfg.mirrorOnly && cfg.adapters.settings != adapterLive {
 		return config{}, errors.New("mirror needs live private-cloud settings")

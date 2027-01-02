@@ -10,13 +10,18 @@ import base64
 import json
 import os
 from datetime import datetime, timedelta, timezone
+from unittest.mock import Mock
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
 import pytest
+from google.api_core.exceptions import ServiceUnavailable
 from google.auth.credentials import AnonymousCredentials
 from google.cloud import firestore
+
+from database import transcript_multipart as tm
+from database import transcript_part_retirement as retirement
 
 VECTOR = (
     Path(__file__).resolve().parents[3]
@@ -46,8 +51,6 @@ def client():
 
 
 def test_sweep_drains_a_go_written_marker_and_keeps_every_live_part(client, monkeypatch):
-    from database import transcript_multipart as tm
-    from database import transcript_part_retirement as retirement
     from utils import encryption
 
     data = json.loads(VECTOR.read_text())
@@ -86,15 +89,57 @@ def test_sweep_drains_a_go_written_marker_and_keeps_every_live_part(client, monk
 
     live = set(manifest['parts'])
     assert not live & set(data['retired'])
-    assert retirement.sweep_due_parts(datetime.now(timezone.utc), firestore_client=client) == len(data['retired'])
+    # Both runs discover this marker. Let the dedicated run commit between the full
+    # sweep's discovery and its marker transaction, then resume the stale run.
+    now = datetime.now(timezone.utc)
+    sweep_marker = retirement._sweep_marker
+    removed = []
+
+    def overlap(db, ref):
+        monkeypatch.setattr(retirement, '_sweep_marker', sweep_marker)
+        removed.append(retirement.sweep_due_parts(now, firestore_client=db, raise_on_error=True))
+        return sweep_marker(db, ref)
+
+    monkeypatch.setattr(retirement, '_sweep_marker', overlap)
+    assert retirement.sweep_due_parts(now, firestore_client=client) == 0
+    assert removed == [len(data['retired'])]
 
     remaining = {doc.id for doc in parts.list_documents() if doc.get().exists}
     assert remaining == live
     monkeypatch.setattr(tm, 'get_data_plane_firestore_client', lambda: client)
     parsed = tm.Manifest.parse(card.get().to_dict()['transcript_segments'])
     assert [segment for part in parsed.decode(owner) for segment in part] == data['segments']
-    # A second sweep has nothing left to delete.
-    assert retirement.sweep_due_parts(datetime.now(timezone.utc), firestore_client=client) == 0
+    # Empty pass costs two document reads, one checkpoint and the minimum
+    # charge for one empty query. Count both at the emulator RPC boundary.
+    api = client._firestore_api
+    get, query = Mock(wraps=api.batch_get_documents), Mock(wraps=api.run_query)
+    monkeypatch.setattr(api, 'batch_get_documents', get)
+    monkeypatch.setattr(api, 'run_query', query)
+    assert retirement.sweep_due_parts(now, firestore_client=client, raise_on_error=True) == 0
+    assert sum(len(call.kwargs['request']['documents']) for call in get.call_args_list) + query.call_count == 2
+    query.assert_called_once()
+
+
+@pytest.mark.parametrize('stage', ['discovery', 'marker'])
+def test_only_dedicated_sweep_reports_unconfirmed_firestore_work(client, monkeypatch, stage):
+    now = datetime.now(timezone.utc)
+    if stage == 'discovery':
+        monkeypatch.setattr(client._firestore_api, 'run_query', Mock(side_effect=ServiceUnavailable('discovery')))
+    else:
+        marker = client.document(f'users/test/conversations/card/{tm.COLLECTION}/{retirement.MARKER_ID}')
+        marker.set({retirement.DUE_FIELD: now - retirement.GRACE})
+        monkeypatch.setattr(retirement, '_sweep_marker', Mock(side_effect=ServiceUnavailable('marker')))
+    assert retirement.sweep_due_parts(now, firestore_client=client) == 0
+    with pytest.raises((ServiceUnavailable, RuntimeError)):
+        retirement.sweep_due_parts(now, firestore_client=client, raise_on_error=True)
+
+
+def test_resetting_an_invalid_cursor_does_not_count_as_a_clean_pass(client):
+    checkpoint = client.collection(retirement.CHECKPOINT_COLLECTION).document(retirement.CHECKPOINT_ID)
+    checkpoint.set({'due_at': 'invalid'})
+    with pytest.raises(RuntimeError, match='checkpoint'):
+        retirement.sweep_due_parts(datetime.now(timezone.utc), firestore_client=client, raise_on_error=True)
+    assert checkpoint.get().to_dict() == {}
 
 
 def test_a_full_go_written_queue_drains_with_the_write_switch_off(client, monkeypatch):
@@ -102,8 +147,6 @@ def test_a_full_go_written_queue_drains_with_the_write_switch_off(client, monkey
     line queues the part it replaces. Reclamation does not wait for the write switch, so a queue Go
     filled to its 128-part limit drains and the next retirement fits again."""
     from config.conversations_v3 import multipart_transcript_reclamation_enabled
-    from database import transcript_multipart as tm
-    from database import transcript_part_retirement as retirement
     from utils import encryption
 
     monkeypatch.delenv('CONVERSATIONS_V3_MULTIPART_WRITES', raising=False)

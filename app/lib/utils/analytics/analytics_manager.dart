@@ -29,6 +29,8 @@ import 'package:omi/utils/analytics/analytics_choice.dart';
 import 'package:omi/utils/analytics/device_health_telemetry.dart';
 import 'package:omi/utils/analytics/intercom.dart';
 import 'package:omi/services/capture/empty_recording_notice.dart';
+import 'package:omi/services/experiments/default_on_flags.dart';
+import 'package:omi/services/experiments/locked_uplink_park_gate.dart';
 import 'package:omi/services/experiments/reliability_flags.dart';
 import 'package:omi/services/retention_tuning.dart';
 import 'package:omi/utils/analytics/registry/events.g.dart';
@@ -43,6 +45,7 @@ import 'package:uuid/uuid.dart';
 import 'package:omi/utils/debugging/crashlytics_manager.dart';
 import 'package:omi/services/telemetry/client_telemetry.dart';
 import 'package:omi/services/telemetry/client_telemetry_flags.dart';
+import 'package:omi/services/telemetry/custody_audit_fleet.dart';
 import 'package:omi/utils/analytics/background_checkpoint_store.dart';
 
 part 'analytics_flag_reader.dart';
@@ -124,7 +127,7 @@ class AnalyticsManager {
   static ValueListenable<int> get identityChanges => _identityChanges;
   static bool get identityKnown => _identityKnown;
   static bool get trackingEnabled => _trackingEnabled;
-  static final ValueNotifier<bool> _trackingConsent = ValueNotifier(true);
+  static final _trackingConsent = ValueNotifier(true)..addListener(CustodyAuditFleet.onConsentChanged);
   static ValueListenable<bool> get trackingConsent => _trackingConsent;
   static final ValueNotifier<String?> _settledIdentity = ValueNotifier(null);
 
@@ -285,7 +288,16 @@ class AnalyticsManager {
           // Failed refreshes keep this account's last Omi answers; missing keys use caller defaults.
           ApiFailure() => null,
         },
-        exposedFlags: {...ReliabilityFlags.keys.values, RetentionTuning.flag},
+        exposedFlags: {
+          ...ReliabilityFlags.keys.values,
+          LockedUplinkParkGate.enabledFlag,
+          EndOpenConversation.enabledFlag,
+          EndButtonByDevice.enabledFlag,
+          InstantLiveText.enabledFlag,
+          EarlyTitleIcon.enabledFlag,
+          NoLivePlayer.enabledFlag,
+          RetentionTuning.flag,
+        },
       );
     }
     final adapter = _adapter;
@@ -297,8 +309,7 @@ class AnalyticsManager {
       } catch (_) {}
       return;
     }
-    // Keep the original completion alive after the caller's deadline. A slow
-    // successful setup must become ready without requiring another app launch.
+    // Let a slow setup finish after the caller's deadline without requiring another app launch.
     final operation = () async {
       try {
         final consentRevision = _consentRevision;
@@ -452,20 +463,20 @@ class AnalyticsManager {
         } catch (_) {}
       });
 
-  setPeopleValues() {
-    _setUserPropertiesBatch({
-      'Notifications Enabled': _preferences.notificationsEnabled,
-      'Location Enabled': _preferences.locationEnabled,
-      'Apps Enabled Count': _preferences.enabledAppsCount,
-      'Apps Integrations Enabled Count': _preferences.enabledAppsIntegrationsCount,
-      'Speaker Profile': _preferences.hasSpeakerProfile,
-      'Calendar Enabled': _preferences.calendarEnabled,
-      'Primary Language': _preferences.userPrimaryLanguage,
-      'Authorized Storing Recordings': _preferences.permissionStoreRecordingsEnabled,
-      if (PlatformService.isIOS || PlatformService.isAndroid)
-        'auto_sync_offline_recordings': _preferences.autoSyncOfflineRecordings,
-    });
-  }
+  void setPeopleValues() => _setUserPropertiesBatch(_peopleValues());
+
+  Map<String, dynamic> _peopleValues() => {
+        'Notifications Enabled': _preferences.notificationsEnabled,
+        'Location Enabled': _preferences.locationEnabled,
+        'Apps Enabled Count': _preferences.enabledAppsCount,
+        'Apps Integrations Enabled Count': _preferences.enabledAppsIntegrationsCount,
+        'Speaker Profile': _preferences.hasSpeakerProfile,
+        'Calendar Enabled': _preferences.calendarEnabled,
+        'Primary Language': _preferences.userPrimaryLanguage,
+        'Authorized Storing Recordings': _preferences.permissionStoreRecordingsEnabled,
+        if (PlatformService.isIOS || PlatformService.isAndroid)
+          'auto_sync_offline_recordings': _preferences.autoSyncOfflineRecordings,
+      };
 
   void setSubscriptionTier(String tier) => setUserProperty('Subscription Tier', tier);
 
@@ -474,21 +485,18 @@ class AnalyticsManager {
   void _setUserPropertiesBatch(Map<String, dynamic> properties) =>
       PlatformService.executeIfSupported(PlatformService.isAnalyticsSupported, () {
         final adapter = _adapter;
-        if (adapter == null) return;
-        // If the SDK silently drops the identify call we must not cache it as
-        // sent — that would suppress every retry once the SDK is ready.
-        if (!adapter.isInitialized) return;
+        // Only cache properties once the SDK can accept identify calls.
+        if (adapter == null || !adapter.isInitialized) return;
         final uid = _preferences.uid;
         if (!_trackingEnabled || !_identityKnown || uid.isEmpty || uid != _boundIdentity) return;
-        final coerced = <String, Object>{};
-        properties.forEach((k, v) {
-          final c = _coerceProperty(v);
-          if (c != null) coerced[k] = c;
-        });
-        if (coerced.isEmpty) return;
+        var normalized = <String, Object>{
+          for (final e in properties.entries)
+            if (_coerceProperty(e.value) case final value?) e.key: value,
+        };
         final fresh = <String, Object>{};
         final pending = <String, String>{};
-        coerced.forEach((k, v) {
+        if (adapter is PostHogAnalyticsAdapter) normalized = PostHogAnalyticsAdapter.personProperties(normalized);
+        normalized.forEach((k, v) {
           final cacheKey = '$uid:$k';
           final serialized = _serializePersonPropertyValue(v);
           if (_lastSentPersonProperty[cacheKey] == serialized) return;
@@ -496,12 +504,14 @@ class AnalyticsManager {
           pending[cacheKey] = serialized;
         });
         if (fresh.isEmpty) return;
+        // Keep this batch’s explicit email alongside a fresh $email even if the cache filtered it out.
+        if (adapter is PostHogAnalyticsAdapter && fresh.containsKey(r'$email') && normalized['email'] != null) {
+          fresh['email'] = normalized['email']!;
+        }
         try {
           adapter.identify(userId: uid, userProperties: fresh);
-          pending.forEach((cacheKey, serialized) {
-            _lastSentPersonProperty[cacheKey] = serialized;
-            _persistPersonPropertyCacheEntry(cacheKey, serialized);
-          });
+          _lastSentPersonProperty.addAll(pending);
+          pending.forEach(_persistPersonPropertyCacheEntry);
         } catch (_) {}
       });
 
@@ -627,13 +637,13 @@ class AnalyticsManager {
       } catch (_) {
         return;
       }
-      _instance.setPeopleValues();
       _setUserPropertiesBatch({
+        ..._peopleValues(),
+        ..._nameAndEmail(),
         if (authMethod != null) 'auth_method': authMethod,
         if (userCreatedAt != null) 'user_created_at': userCreatedAt.toUtc().toIso8601String(),
         'user_role': userRole,
       });
-      setNameAndEmail();
     });
   }
 
@@ -650,9 +660,9 @@ class AnalyticsManager {
     unawaited(_clearPersonPropertyCache());
   }
 
-  void setNameAndEmail() {
-    _setUserPropertiesBatch({'\$name': _preferences.fullName, '\$email': _preferences.email});
-  }
+  void setNameAndEmail() => _setUserPropertiesBatch(_nameAndEmail());
+
+  Map<String, dynamic> _nameAndEmail() => {'\$name': _preferences.fullName, '\$email': _preferences.email};
 
   /// Off-path refresh updates the account's Omi flag snapshot.
   /// Set [requireSuccessfulReload] when a cached answer cannot authorize the operation.
@@ -1265,9 +1275,7 @@ class AnalyticsManager {
     );
   }
 
-  /// Maps native disconnect reason strings onto the closed registry enum.
-  /// `gatt_error_<code>` collapses to [DeviceDisconnectedDetailedReason.gattError];
-  /// the code itself travels in `reason_code`.
+  /// Maps native reasons to the registry, grouping `gatt_error_<code>` as `gatt_error` with a separate `reason_code`.
   @visibleForTesting
   static DeviceDisconnectedDetailedReason disconnectReasonFromNative(String? reason) {
     switch (reason) {
@@ -1275,6 +1283,8 @@ class AnalyticsManager {
         return DeviceDisconnectedDetailedReason.cleanDisconnect;
       case 'connection_timeout':
         return DeviceDisconnectedDetailedReason.connectionTimeout;
+      case 'discovery_timeout':
+        return DeviceDisconnectedDetailedReason.discoveryTimeout;
       case 'remote_device_terminated':
         return DeviceDisconnectedDetailedReason.remoteDeviceTerminated;
       case 'connection_failed_instant_passed':
@@ -3098,8 +3108,8 @@ class AnalyticsManager {
   }
 
   void connectDevicePageOpened() => const TypedEvents().emit(const ConnectDevicePageOpened());
-
-  void getOmiDeviceClicked() => const TypedEvents().emit(const GetOmiDeviceClicked());
+  void getOmiDeviceClicked({required GetOmiDeviceClickedSource source}) =>
+      const TypedEvents().emit(GetOmiDeviceClicked(source: source));
 
   void connectionGuideOpened() => const TypedEvents().emit(const ConnectionGuideOpened());
 

@@ -51,10 +51,36 @@ WITH revenue AS (
     ROW_NUMBER() OVER (PARTITION BY snapshot_date, plan ORDER BY computed_at DESC) AS rn
   FROM \`based-hardware.omi_finops.plan_revenue_daily\`
   WHERE snapshot_date >= DATE_SUB(@today, INTERVAL @days DAY) AND snapshot_date <= @today
+), trial_runs AS (
+  SELECT date,
+    SAFE_CAST(JSON_VALUE(TO_JSON_STRING(p), '$.trial_conversion_rate_organic') AS FLOAT64) AS organic_rate,
+    SAFE_CAST(JSON_VALUE(TO_JSON_STRING(p), '$.conversion_rate_month_organic') AS FLOAT64) AS monthly_rate,
+    SAFE_CAST(JSON_VALUE(TO_JSON_STRING(p), '$.conversion_rate_year_organic') AS FLOAT64) AS yearly_rate,
+    SAFE_CAST(JSON_VALUE(TO_JSON_STRING(p), '$.trial_conversion_rate') AS FLOAT64) AS headline_rate,
+    SAFE_CAST(JSON_VALUE(TO_JSON_STRING(p), '$.standard_trialing_subs') AS INT64) AS standard_trials,
+    SAFE_CAST(JSON_VALUE(TO_JSON_STRING(p), '$.long_trialing_subs') AS INT64) AS long_trials,
+    SAFE_CAST(JSON_VALUE(TO_JSON_STRING(p), '$.trialing_subs') AS INT64) AS trialing_subs
+  FROM \`based-hardware.omi_finops.plan_revenue_daily\` AS p
+  WHERE date >= DATE_SUB(@today, INTERVAL @days DAY) AND date <= @today
+  QUALIFY run_id = FIRST_VALUE(run_id) OVER (PARTITION BY date ORDER BY computed_at DESC, run_id DESC)
+), trials AS (
+  SELECT FORMAT_DATE('%F', date) AS day,
+    MAX(organic_rate) AS organic_rate,
+    MAX(monthly_rate) AS monthly_rate,
+    MAX(yearly_rate) AS yearly_rate,
+    MAX(headline_rate) AS headline_rate,
+    MAX(standard_trials) AS standard_trials,
+    MAX(long_trials) AS long_trials,
+    SUM(trialing_subs) AS trialing_subs
+  FROM trial_runs
+  GROUP BY day
+  HAVING organic_rate IS NOT NULL OR headline_rate IS NOT NULL
 )
 SELECT TO_JSON_STRING(STRUCT(
   ARRAY(SELECT AS STRUCT day, plan, mrr_usd, paying_subs, paying_customers, non_usd_paying_subs, refreshed
-        FROM revenue WHERE rn = 1 ORDER BY day) AS mrr
+        FROM revenue WHERE rn = 1 ORDER BY day) AS mrr,
+  ARRAY(SELECT AS STRUCT day, organic_rate, monthly_rate, yearly_rate, headline_rate, standard_trials, long_trials, trialing_subs
+        FROM trials ORDER BY day) AS trials
 )) AS history`;
 
 /** Same read before the `paying_customers`/`non_usd_paying_subs` columns existed
@@ -73,6 +99,23 @@ SELECT TO_JSON_STRING(STRUCT(
         FROM revenue WHERE rn = 1 ORDER BY day) AS mrr
 )) AS history`;
 
+export interface FinopsTrialDay {
+  /** Organic standard-trial conversion rate (profit basis 2026-12-18.1), in percent (0..100). */
+  organicPct: number | null;
+  /** Organic monthly-interval standard-trial conversion rate, in percent (0..100). */
+  monthlyPct?: number | null;
+  /** Organic yearly-interval standard-trial conversion rate, in percent (0..100). */
+  yearlyPct?: number | null;
+  /** Headline standard-trial conversion rate (incl. $0 coupon trials), in percent (0..100). */
+  headlinePct: number | null;
+  /** Active standard trials (<=31d) at end of settled UTC day. */
+  standardTrials: number | null;
+  /** Active long trials (>31d) at end of settled UTC day. */
+  longTrials: number | null;
+  /** Total active trialing subscriptions across plans. */
+  trialingSubs: number | null;
+}
+
 export interface FinopsHistory {
   /** snapshot_date → plan → monthly USD. */
   mrr: Record<string, Record<string, number>>;
@@ -85,6 +128,8 @@ export interface FinopsHistory {
   nonUsdPaying: Record<string, number>;
   /** snapshot_date → producer computed_at, the book's own as-of watermark. */
   refreshed: Record<string, string>;
+  /** Settled UTC date → rolling 60d standard-trial conversion rates & counts. */
+  trialConversion?: Record<string, FinopsTrialDay>;
   /** Day → the snapshot_date whose book `mrr` repeats on it (`carryBookGaps`).
    * Only `mrr` is carried; the counts and `refreshed` stay real snapshots. */
   carriedFrom?: Record<string, string>;
@@ -174,6 +219,16 @@ export function parseFinopsHistory(json: string): FinopsHistory {
       non_usd_paying_subs?: number | null;
       refreshed: string;
     }[];
+    trials?: {
+      day: string;
+      organic_rate?: number | null;
+      monthly_rate?: number | null;
+      yearly_rate?: number | null;
+      headline_rate?: number | null;
+      standard_trials?: number | null;
+      long_trials?: number | null;
+      trialing_subs?: number | null;
+    }[];
   };
   const history: FinopsHistory = {
     mrr: {},
@@ -195,6 +250,36 @@ export function parseFinopsHistory(json: string): FinopsHistory {
     history.refreshed[r.day] = Number.isFinite(t)
       ? new Date(t).toISOString()
       : r.refreshed;
+  }
+  const pct = (v: unknown) => {
+    if (v == null) return null;
+    const n = Number(v);
+    return Number.isFinite(n) ? Math.round(n * 1000) / 10 : null;
+  };
+  const count = (v: unknown) => {
+    if (v == null) return null;
+    const n = Number(v);
+    return Number.isFinite(n) ? n : null;
+  };
+  if (parsed.trials?.length) {
+    const trialConversion: Record<string, FinopsTrialDay> = {};
+    for (const r of parsed.trials) {
+      if (!r.day) continue;
+      const organicPct = pct(r.organic_rate);
+      const headlinePct = pct(r.headline_rate);
+      if (organicPct == null && headlinePct == null) continue;
+      trialConversion[r.day] = {
+        organicPct,
+        monthlyPct: pct(r.monthly_rate),
+        yearlyPct: pct(r.yearly_rate),
+        headlinePct,
+        standardTrials: count(r.standard_trials),
+        longTrials: count(r.long_trials),
+        trialingSubs: count(r.trialing_subs),
+      };
+    }
+    if (Object.keys(trialConversion).length)
+      history.trialConversion = trialConversion;
   }
   return carryBookGaps(history);
 }

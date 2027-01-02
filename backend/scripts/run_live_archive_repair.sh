@@ -7,16 +7,23 @@ job=backend-sync-live-archive
 scope=(--project=based-hardware --region=us-central1 --quiet)
 case "$1" in
   find) [[ $# == 5 && $2 == --since && $3 =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$ && $4 == --max-reads && $5 =~ ^[0-9]+$ ]] ;;
-  plan|apply|settle|undo|purge)
-    args=("$@")
+  plan|apply|retry-summaries|settle|undo|purge)
+    args=("$1")
     shift
-    [[ $1 == --pick ]]
+    if [[ ${1:-} == --reapply-undone ]]; then
+      [[ ${args[0]} == plan || ${args[0]} == apply ]]
+      args+=(--reapply-undone)
+      shift
+    fi
+    [[ ${1:-} == --pick ]]
     while [[ ${1:-} == --pick ]]; do
       [[ $2 =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}Z:[0-9a-f]{16}$ ]]
+      # gcloud rejects repeated elements in its comma-separated --args list.
+      args+=("--pick=$2")
       shift 2
     done
     [[ $# == 0 || ( $# == 3 && $1 == --execute && $2 == --approve && $3 =~ ^[0-9a-f]{64}$ ) ]]
-    set -- "${args[@]}" ;;
+    set -- "${args[@]}" "$@" ;;
   *) exit 1 ;;
 esac
 revision=$(gcloud run services describe backend-sync "${scope[@]}" --format=json |

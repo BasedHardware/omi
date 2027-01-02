@@ -185,6 +185,12 @@ def delete_generic_cache(path: str) -> None:
     r.delete(_generic_cache_key(path))
 
 
+@try_catch_decorator
+def release_generic_cache(path: str, data: object) -> None:
+    """Delete the entry only while it still holds what the caller wrote."""
+    release_token_lock(_generic_cache_key(path), json.dumps(data, default=str))
+
+
 _PUBLISH_BETA_POINTER_CACHE = r.register_script("""
 local generation, pending = tonumber(ARGV[1]), cjson.decode(ARGV[2]).pending
 local newer = nil
@@ -516,12 +522,32 @@ def get_user_app_subscription_customer_id(app_id: str, uid: str) -> Optional[str
     return val.decode()
 
 
-def enable_app(uid: str, app_id: str, counted: bool = False) -> bool:
-    return bool(r.eval(installs.ENABLE, 3, *installs.keys(uid, app_id), app_id, uid, int(counted)))
+def get_app_grants(uid: str, ids: list[str]) -> dict[str, set[str]]:
+    if not ids:
+        return {}
+    values = r.hmget(installs.grants_key(uid), ids)
+    return {key: set(json.loads(raw)) for key, raw in zip(ids, values) if raw is not None}
+
+
+def enable_app(
+    uid: str, app_id: str, counted: bool = False, access: set[str] | None = None, renew: bool = False
+) -> bool:
+    return bool(
+        r.eval(
+            installs.ENABLE,
+            4,
+            *installs.keys(uid, app_id),
+            app_id,
+            uid,
+            int(counted),
+            'renew' if renew else 'install',
+            json.dumps(sorted(access or set())),
+        )
+    )
 
 
 def disable_app(uid: str, app_id: str) -> bool:
-    return bool(r.eval(installs.DISABLE, 3, *installs.keys(uid, app_id), app_id, uid))
+    return bool(r.eval(installs.DISABLE, 4, *installs.keys(uid, app_id), app_id, uid))
 
 
 def is_app_enabled(uid: str, app_id: str) -> bool:
@@ -667,6 +693,18 @@ def delete_cached_signed_url(blob_path: str) -> None:
     r.delete(f'urls:{blob_path}')
 
 
+_GEOLOCATION_TTL_SECONDS = 30 * 60
+
+
+def refresh_user_geolocation_ttl(uid: str) -> None:
+    """Keep the original capture intact, even if renewal fails."""
+    key = f'users:{uid}:geolocation'
+    try:
+        request_deadline_redis_client().expire(key, _GEOLOCATION_TTL_SECONDS)
+    except Exception as exc:
+        _record_cache_write_skipped(key, _cache_write_fail_open_reason(exc) or 'unknown')
+
+
 def cache_user_geolocation(uid: str, geolocation: Dict[str, Any]) -> None:
     # Unset optional fields are dropped rather than serialized as JSON ``null``.
     # This key is written by the API tier and read by pusher, which deploys on its
@@ -681,7 +719,7 @@ def cache_user_geolocation(uid: str, geolocation: Dict[str, Any]) -> None:
     _cache_set_fail_open(
         f'users:{uid}:geolocation',
         _serialize_cache_value(present_fields),
-        60 * 30,
+        _GEOLOCATION_TTL_SECONDS,
     )
 
 
@@ -700,13 +738,6 @@ def delete_cached_user_geolocation(uid: str) -> None:
 # DAILY SUMMARY UID LOOKUP
 def store_daily_summary_to_uid(summary_id: str, uid: str) -> None:
     r.set(f'daily-summary:{summary_id}', uid)
-
-
-def get_daily_summary_uid(summary_id: str) -> str:
-    uid = r.get(f'daily-summary:{summary_id}')
-    if not uid:
-        return ''
-    return uid.decode()
 
 
 def remove_daily_summary_to_uid(summary_id: str) -> None:
@@ -1536,8 +1567,10 @@ def try_acquire_user_platform_write_lock(uid: str, platform: str, ttl: int = 600
         return True
 
 
-def set_persona_update_timestamp(uid: str, tz: Optional[Any] = None) -> None:
-    """Mark that user has updated personas (expires at the user's next midnight).
+def set_persona_update_timestamp(uid: str, tz: Optional[Any] = None) -> Optional[str]:
+    """Mark that user has updated personas (expires at the user's next midnight). Returns the mark.
+
+    None: there is one already, for example of a refresh that started at the same moment.
 
     A UTC expiry frees the gate mid-afternoon west of UTC, which hands the user a
     second persona regeneration inside one of their days.
@@ -1548,12 +1581,16 @@ def set_persona_update_timestamp(uid: str, tz: Optional[Any] = None) -> None:
     now = datetime.now(zone)
     tomorrow = datetime.combine(now.date() + timedelta(days=1), _time.min, tzinfo=zone)
     ttl = max(1, int((tomorrow - now).total_seconds()))
-    r.set(f'users:{uid}:persona_updated', '1', ex=ttl)
+    mark = uuid4().hex
+    return mark if r.set(f'users:{uid}:persona_updated', mark, ex=ttl, nx=True) else None
 
 
-def clear_persona_update_timestamp(uid: str) -> None:
-    """Let the next persona refresh run today."""
-    r.delete(f'users:{uid}:persona_updated')
+def clear_persona_update_timestamp(uid: str, mark: Optional[str] = None) -> None:
+    """Let the next persona refresh run today. With ``mark``, only while no other refresh has set its own."""
+    if mark is None:
+        r.delete(f'users:{uid}:persona_updated')
+    else:
+        release_token_lock(f'users:{uid}:persona_updated', mark)
 
 
 def can_update_persona(uid: str) -> bool:

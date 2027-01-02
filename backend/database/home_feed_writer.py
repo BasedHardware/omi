@@ -67,11 +67,14 @@ SAFE_FIELDS = frozenset(
         'audio_url',
         'audio_base64_url',
         'record_upload_sessions',
+        'sync_audio_writers',
+        'sync_audio_upload_revision',
         'share_email_recipients',
         'share_email_in_flight',
         'external_data',
         'summary_due_at',
         'v3_live_title_state',
+        'v3_early_name',
         'demand_enrichment_applied_hash',
         'demand_memories',
         'demand_app',
@@ -271,6 +274,9 @@ def affects_home(write):
     fields = {p.split('.', 1)[0].strip('`') for p in paths}
     fields.update(t.field_path.split('.', 1)[0] for t in write.update_transforms)
     if parts[7] == 'conversations':
+        # A saver lists only the player. Neither field contributes Home content.
+        if fields == {'audio_files', 'recording_pieces'}:
+            return False
         # Queue-only parking cannot change Home. A version stamp could overflow a full recording.
         if (
             fields <= {'v3_owner_deleted', 'v3_pending', 'v3_pending_since'}

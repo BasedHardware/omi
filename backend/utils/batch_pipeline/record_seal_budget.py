@@ -19,11 +19,11 @@ class SweepBudget:
         if self.clock() >= self.deadline:
             raise BudgetExhausted()
 
-    def timeout(self):
+    def timeout(self, ceiling: float = 10.0) -> float:
         remaining = self.deadline - self.clock()
         if remaining <= 0:
             raise BudgetExhausted()
-        return min(10.0, remaining)
+        return min(ceiling, remaining)
 
     @contextmanager
     def interrupt_io(self):

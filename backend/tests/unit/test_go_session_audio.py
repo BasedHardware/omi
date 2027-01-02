@@ -573,7 +573,12 @@ def _card(recording, existing=None):
 def test_a_v3_card_plays_the_audio_saved_on_its_hidden_recording(world, monkeypatch):
     from utils.conversations.v3 import audio, triggers
 
-    world.row.update(recording=True, source='omi', finished_at=world.row['started_at'] + timedelta(seconds=20))
+    world.row.update(
+        recording=True,
+        source='omi',
+        v3_speech_landed_at=datetime.now(timezone.utc),
+        finished_at=world.row['started_at'] + timedelta(seconds=20),
+    )
     world.row.pop('private_cloud_sync_enabled')
     card = _card(world.row)  # Built when the text landed, before its audio was saved.
     assert card['recording_pieces'] == [] and 'private_cloud_sync_enabled' not in card
@@ -746,6 +751,21 @@ def test_other_audio_at_the_same_start_is_saved_whole_beside_it(store, first, se
     assert len(store.created) == 2
     assert store.created[1].metadata['pcm_sha256'] == hashlib.sha256(other).hexdigest()
     assert store.created[1].name.endswith('.001.opus') and float(store.created[1].metadata['v2_start']) == START + 0.001
+
+
+def test_stalled_clock_keeps_distinct_pieces_until_all_51_names_are_taken(store, world):
+    expected = {}
+    for ms in range(51):
+        pcm = _sound(ms, 0.1)
+        assert store(pcm) == 'stored'
+        expected[f'chunks/{UID}/{CID}/{START + ms / 1000:.3f}.opus'] = hashlib.sha256(pcm).hexdigest()
+        if ms == 14:
+            assert {name: meta['pcm_sha256'] for name, meta in world.bucket.metadata.items()} == expected
+
+    generations = world.bucket.generations.copy()
+    assert store(_sound(51, 0.1)) == 'conflict'
+    assert world.bucket.generations == generations
+    assert {name: meta['pcm_sha256'] for name, meta in world.bucket.metadata.items()} == expected
 
 
 @pytest.mark.parametrize('samples', [8, 9, 16000])

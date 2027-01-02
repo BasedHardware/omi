@@ -33,8 +33,10 @@ import 'package:omi/pages/on_device/on_device_provenance_section.dart';
 import 'package:omi/pages/paywall/value_moment_paywall.dart';
 import 'package:omi/pages/held_audio/held_audio_views.dart';
 import 'package:omi/pages/held_audio/processing_backlog_view.dart';
+import 'package:omi/providers/capture_provider.dart';
 import 'package:omi/providers/conversation_provider.dart';
 import 'package:omi/providers/conversation_task_presence_provider.dart';
+import 'package:omi/providers/conversations_v3_provider.dart';
 import 'package:omi/providers/usage_provider.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/analytics/registry/events.g.dart' show ConversationUntitledRenderedSurface;
@@ -195,6 +197,7 @@ class _ConversationListItemState extends State<ConversationListItem> {
 
   int _visualSignature(ServerConversation conversation) => Object.hashAll([
         conversation.structured.title,
+        if (widget.fromHomeLiveSlot) conversation.structured.overview,
         conversation.structured.emoji,
         conversation.structured.category,
         conversation.status,
@@ -765,6 +768,37 @@ class _ConversationListItemState extends State<ConversationListItem> {
   /// The same length the detail page shows (`OmiDuration.compact`, hub audit #15).
   bool get _isLive => conversationIsLiveIn(context, widget.conversation);
 
+  /// Just under the server's quiet minute, so a gist is never held back by a clock a few seconds off.
+  static const _gistQuiet = Duration(seconds: 50);
+
+  String? _livePreview(BuildContext context, ServerConversation conversation, String duration,
+      {required bool unnamed}) {
+    if (unnamed) {
+      final latest = conversation.transcriptSegments.reversed
+          .map((segment) => segment.text.trim())
+          .where((text) => text.isNotEmpty)
+          .firstOrNull;
+      return latest == null ? null : [if (duration.isNotEmpty) duration, latest].join(' · ');
+    }
+
+    // The server clears the gist when new words land and writes the next one after a quiet
+    // minute. This phone can hear speech sooner, so its own recording can hide the gist first.
+    // It stays hidden for that minute: a pause between two sentences must not bring it back.
+    final end = conversation.finishedAt;
+    final overview = conversation.structured.overview.trim();
+    if (overview.isEmpty || end == null) return null;
+    final cutoff = LiveRunningLength.now().subtract(_gistQuiet);
+    if (end.isAfter(cutoff)) return null;
+    final capture = context.read<CaptureProvider?>();
+    if (capture != null && capture.capturesLiveWindow(conversation)) {
+      // Offline, an old gist must not come back only because time passed: count from the last answered read.
+      final readAt = context.read<ConversationsV3Provider?>()?.liveReadAt;
+      final known = readAt == null ? cutoff : readAt.subtract(_gistQuiet);
+      if (capture.heardSpeechSince(known.isBefore(cutoff) ? known : cutoff)) return null;
+    }
+    return overview.replaceAll('\n', ' ');
+  }
+
   /// A v3 row that is not done shows one quiet line where its time goes: "Listening · 11m",
   /// "Transcribing…" or "Writing summary…". It cross-fades in place as the conversation moves on.
   Widget _buildMetaOrStatus(BuildContext context, {required bool paused}) {
@@ -785,20 +819,18 @@ class _ConversationListItemState extends State<ConversationListItem> {
             }
             Widget line(BuildContext context, String duration) {
               final conversation = widget.conversation;
+              final unnamed = awaitsLiveTitle(conversation, title: conversation.structured.title.decodeString);
               if (widget.fromHomeLiveSlot && !conversation.isLocked) {
-                final latest = conversation.transcriptSegments.reversed
-                    .map((segment) => segment.text.trim())
-                    .where((text) => text.isNotEmpty)
-                    .firstOrNull;
-                if (latest != null) {
-                  return Text([if (duration.isNotEmpty) duration, latest].join(' · '),
+                final preview = _livePreview(context, conversation, duration, unnamed: unnamed);
+                if (preview != null) {
+                  return Text(preview,
                       key: const Key('conversation_row_live_length'),
                       style: style,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis);
                 }
               }
-              if (awaitsLiveTitle(widget.conversation, title: widget.conversation.structured.title.decodeString)) {
+              if (unnamed) {
                 return Text([l10n.live, if (duration.isNotEmpty) duration].join(' · '),
                     key: const Key('conversation_row_live_length'), style: style, maxLines: 1);
               }

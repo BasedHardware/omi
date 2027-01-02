@@ -13,7 +13,7 @@ import secrets
 import threading
 
 from config.rollout_cohorts import rollout_cohort_members
-from typing import Callable, TypeVar
+from typing import Any, Callable, Mapping, TypeVar
 from config.stt_provider_policy import (
     MODULATE_SUPPORTED_LANGUAGES,
     PARAKEET_MODEL_BY_SURFACE,
@@ -242,6 +242,17 @@ def live_record_enabled_for(owner_id: str) -> bool:
     return resolve_batch_policy(owner_id).live_record_enabled
 
 
+def made_from_uploaded_words(row: Mapping[str, Any]) -> bool:
+    """A conversation created by ``from-segments``: the client sent words, so no recording follows them."""
+    external = row.get('external_data')
+    if not isinstance(external, Mapping):
+        return False
+    evidence = external.get('capture_evidence')
+    return bool(external.get('from_segments_client_session_id')) or (
+        isinstance(evidence, Mapping) and evidence.get('origin') == 'from_segments'
+    )
+
+
 def record_capture_eligible(owner_id: str, capture: dict, *, policy=None) -> bool:
     from config.policy import resolve_batch_policy
 
@@ -250,6 +261,7 @@ def record_capture_eligible(owner_id: str, capture: dict, *, policy=None) -> boo
         policy.live_record_enabled
         and capture.get('private_cloud_sync_enabled')
         and not capture.get('uses_custom_stt')
+        and not made_from_uploaded_words(capture)
         and not capture.get('deleted')
         and not capture.get('discarded')
         and capture.get('data_protection_level', 'enhanced') in {'standard', 'enhanced'}
@@ -576,8 +588,7 @@ def recovery_fresh_window_seconds() -> int:
     seconds that a worker refused and that still await a recovery intent are
     read oldest first by quarantined_at and
     handed to recovery by a pass of their own, beside the document-order sweep, which is
-    not changed. The pass only acts on
-    owners admitted by the ``recovery_fresh_dispatch`` rule. Unset, ``0``, ``off``,
+    not changed. Unset, ``0``, ``off``,
     malformed or out-of-range values keep the pass off.
     """
     raw = os.getenv('BATCH_PIPELINE_RECOVERY_FRESH_WINDOW_SECONDS', '').strip().lower()
@@ -1062,18 +1073,18 @@ PROJECTION_FOLLOWUP_DISCOVERY_INTERVAL_MAX = 900.0
 def projection_followup_discovery_interval_is_set() -> bool:
     """Whether ``BATCH_PIPELINE_PROJECTION_FOLLOWUP_DISCOVERY_INTERVAL_SECONDS`` carries a value.
 
-    A set value, ``0`` included, is an operator's decision for this process and wins over rule
-    batch_scan_pace (``utils.batch_pipeline.push_pace``); an unset one leaves the pace to the rule."""
+    A set value, ``0`` included, is an operator's decision for this process and wins over the
+    permanent pace (``utils.batch_pipeline.push_pace``), which an unset one follows."""
     return bool(os.getenv('BATCH_PIPELINE_PROJECTION_FOLLOWUP_DISCOVERY_INTERVAL_SECONDS', '').strip())
 
 
 def projection_followup_discovery_interval_seconds() -> float:
     """Minimum seconds between one serving process's periodic follow-up discovery reads.
 
-    ``0`` (the default) keeps today's behavior: discover on every serving pass whose
-    queue has drained. A positive value paces only the periodic sweep, so fleet sweep
+    Read only where the setting is set (``push_pace.followup_interval_seconds``). ``0`` discovers
+    on every serving pass whose queue has drained. A positive value paces only the periodic sweep, so fleet sweep
     volume stops scaling with serving-pass speed. Targeted owner-chain wakes and
-    queued rows are never delayed. Malformed or out-of-range values keep ``0``.
+    queued rows are never delayed. Malformed or out-of-range values read as ``0``.
     """
     raw = os.getenv('BATCH_PIPELINE_PROJECTION_FOLLOWUP_DISCOVERY_INTERVAL_SECONDS', '').strip()
     try:

@@ -204,11 +204,14 @@ func TestDelete(t *testing.T) {
 			if err != nil || marker.Data()["started_at"] != start || marker.Data()["has_merged_sources"] != true || marker.Data()["sync_merged_from"] != nil {
 				t.Fatalf("missing or excessive merge evidence: %v", err)
 			}
+			if f.read(t, "id")["deleted"] != true {
+				t.Fatal("the row outlived its marker")
+			}
 			if outcome == "tombstoned" {
 				if !slices.Equal(f.ports.effects, []string{"frames", "conversation-vectors", "gcs-audio", "task-vectors"}) {
 					t.Fatal(f.ports.effects)
 				}
-			} else if len(f.ports.effects) > 0 || f.read(t, "id")["deleted"] != true {
+			} else if len(f.ports.effects) > 0 {
 				t.Fatal("deferred cleanup ran")
 			}
 			f.send(t, "DELETE", "id/calendar-event", "", 404)
@@ -216,6 +219,16 @@ func TestDelete(t *testing.T) {
 	}
 	f := open(t, nil)
 	f.ports.fail = true
+	f.seed(t, "stopped", nil)
+	f.send(t, "DELETE", "stopped", "", 503)
+	if f.read(t, "stopped")["deleted"] != true {
+		t.Fatal("a purge that stopped left the row visible")
+	}
+	f.ports.fail = false
+	if f.send(t, "DELETE", "stopped", "", 204)["outcome"] != "tombstoned" {
+		t.Fatal("a repeat must finish the purge of a hidden row")
+	}
+	f.ports.fail, f.ports.effects = true, nil
 	f.send(t, "DELETE", "gone", "", 503)
 	if !f.bench.Exists(t, "users/owner/deleted_conversations/gone") || slices.Contains(f.ports.effects, "gcs-audio") {
 		t.Fatal("purge failure lost intent")
@@ -225,11 +238,46 @@ func TestDelete(t *testing.T) {
 	}
 }
 
-// No change reaches a recording with the pre-pairing mark; only the owner's own deletion does.
+// A row at the document limit has no room for one more field.
+func TestDeleteOfAFullRow(t *testing.T) {
+	f := open(t, nil)
+	f.seed(t, "full", row{"right": strings.Repeat("x", 500<<10)})
+	m := f.read(t, "full")
+	fill := func(size int) error {
+		m["left"] = strings.Repeat("x", size)
+		_, err := f.bench.Raw.Doc("users/owner/conversations/full").Set(t.Context(), m)
+		return err
+	}
+	low, high := 500<<10, 600<<10
+	for low+1 < high {
+		if middle := (low + high) / 2; fill(middle) == nil {
+			low = middle
+		} else {
+			high = middle
+		}
+	}
+	if err := fill(low); err != nil {
+		t.Fatal(err)
+	}
+	f.ports.outcome = "held_deferred"
+	f.send(t, "DELETE", "full", "", 503)
+	if m = f.read(t, "full"); m["structured"] == nil || m["transcript_segments"] == nil {
+		t.Fatal("a held delete dropped content")
+	}
+	f.ports.outcome = "tombstoned"
+	f.send(t, "DELETE", "full", "", 204)
+	m = f.read(t, "full")
+	if m["deleted"] != true || m["structured"] != nil || m["transcript_segments"] != nil || !f.bench.Exists(t, "users/owner/deleted_conversations/full") {
+		t.Fatal("the row is not hidden with its marker")
+	}
+}
+
+// No change reaches a withdrawn recording or one with the pre-pairing mark; only the owner's own deletion does.
 func TestAnEarlyRecordingIsNotThere(t *testing.T) {
 	f := open(t, nil)
 	f.seed(t, "later", row{"status": "completed"})
-	for id, mark := range map[string]row{"flag": {"pre_pairing_quarantined": true}, "reason": {"home_hidden_reason": "pre_account_untrusted_capture"}} {
+	for id, mark := range map[string]row{"flag": {"pre_pairing_quarantined": true}, "reason": {"home_hidden_reason": "pre_account_untrusted_capture"},
+		"withdrawn": {"v3_owner_deleted": true}, "withdrawn-at": {"v3_owner_deleted": time.Now()}, "erased": {"v3_text_erased": true}} {
 		mark["is_locked"], mark["transcript_segments"] = true, []any{row{"id": "a", "text": "private"}}
 		f.seed(t, id, mark)
 		before := f.read(t, id)

@@ -571,6 +571,8 @@ def test_merge_cleanup_preserves_canonical_and_explicit_privacy_calls_erase(monk
     linked = MagicMock()
     monkeypatch.setattr(storage_mod.audio_packs, 'delete_conversation', erased)
     monkeypatch.setattr(storage_mod.audio_packs, 'link_conversations', linked)
+    monkeypatch.setattr(storage_mod.kept_originals, 'leave', MagicMock())
+    monkeypatch.setattr(storage_mod.kept_originals, 'check_cleanup', MagicMock())
     monkeypatch.setattr(storage_mod, 'get_canonical_audio_bucket', lambda: private)
 
     @contextmanager
@@ -578,6 +580,7 @@ def test_merge_cleanup_preserves_canonical_and_explicit_privacy_calls_erase(monk
         yield
 
     monkeypatch.setattr(storage_mod, 'destructive_operation_gate', gate)
+    monkeypatch.setattr(storage_mod, 'audio_purge_gate', gate)
     storage_mod.delete_conversation_audio_files('u', 'c')
     erased.assert_not_called()
     storage_mod.delete_conversation_audio_files('u', 'c', merged_into='merged')
@@ -651,12 +654,14 @@ def test_privacy_erases_snapshotted_bridge_donors_only_at_explicit_boundary(monk
     monkeypatch.setattr(storage_mod, 'get_canonical_audio_bucket', lambda: private)
     erased = MagicMock()
     monkeypatch.setattr(storage_mod.audio_packs, 'delete_conversation', erased)
+    # A listed source that moved to another living conversation is not this one's to erase.
+    monkeypatch.setattr('database.merged_sources.claim', lambda uid, cid, listed: sorted({*listed} - {'moved'}))
 
     @contextmanager
     def gate(*args, **kwargs):
         yield
 
     monkeypatch.setattr(storage_mod, 'destructive_operation_gate', gate)
-    storage_mod.delete_privacy_conversation_audio('u', 'survivor', source_ids=['donor', 'donor'])
+    storage_mod.delete_privacy_conversation_audio('u', 'survivor', source_ids=['donor', 'donor', 'moved'])
     assert erased.call_count == 2
     assert {call.args for call in erased.call_args_list} == {(private, 'u', 'survivor'), (private, 'u', 'donor')}

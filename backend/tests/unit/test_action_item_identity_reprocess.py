@@ -176,7 +176,7 @@ class TaskFirestore:
         self.events.append(('transaction',))
         return _Batch(immediate=True, events=self.events)
 
-    def get_all(self, refs):
+    def get_all(self, refs, **kwargs):
         return [ref.get() for ref in refs]
 
     def tasks(self, conversation_id: Optional[str] = None) -> Dict[str, Dict[str, Any]]:
@@ -224,6 +224,7 @@ class World:
     def __init__(self, monkeypatch):
         self.monkeypatch = monkeypatch
         self.store = TaskFirestore()
+        monkeypatch.setattr('database._client._firestore_client', self.store)
         self.default_app = 'todoist'
         self.deferred = False
         self.queue: List[Callable[[], None]] = []
@@ -266,6 +267,7 @@ class World:
 
         monkeypatch.setattr(task_sync, 'httpx', SimpleNamespace(AsyncClient=_NoNetworkClient))
         monkeypatch.setattr(task_sync, 'run_blocking', inline)
+        monkeypatch.setattr('database.conversation_markers.deleted_ids', lambda *a, **k: set())
         monkeypatch.setattr(task_sync, 'create_task_internal', create_task_internal)
         monkeypatch.setattr(task_sync, 'send_apple_reminders_sync_push_async', apple_push)
         monkeypatch.setattr(task_sync.users_db, 'get_default_task_integration', lambda uid: self.default_app)

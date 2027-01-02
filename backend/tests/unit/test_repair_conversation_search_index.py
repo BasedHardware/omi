@@ -11,6 +11,7 @@ from typing import Any
 from unittest.mock import Mock
 
 import pytest
+from typesense.exceptions import ObjectNotFound
 
 from database import conversation_search_index_jobs
 from scripts import repair_conversation_search_index as repair
@@ -58,7 +59,7 @@ class Typesense:
     """An in-memory index that applies the owner-scoped delete filter and can fail by call number."""
 
     def __init__(self, stored: tuple[str, ...] = (), fail: Any = lambda call: None) -> None:
-        self.stored = {cid: {'id': cid, 'userId': 'user-a'} for cid in stored}
+        self.stored: dict[str, Any] = {cid: {'id': cid, 'userId': 'user-a'} for cid in stored}
         self.fail = fail
         self.calls: list[tuple[str, str]] = []
         self.collections = {'conversations': SimpleNamespace(documents=self)}
@@ -68,6 +69,15 @@ class Typesense:
         error = self.fail(len(self.calls))
         if error:
             raise error
+
+    def __getitem__(self, cid: str) -> Any:
+        def retrieve() -> Any:
+            self._call('retrieve', cid)
+            if cid not in self.stored:
+                raise ObjectNotFound('missing')
+            return self.stored[cid]
+
+        return SimpleNamespace(retrieve=retrieve)
 
     def upsert(self, document: dict[str, Any]) -> None:
         self._call('upsert', document['id'])
@@ -134,7 +144,7 @@ def test_missing_or_deleted_source_is_removed_never_written(tmp_path, data, phas
     items = make_items(1, phase)
     index = Typesense(stored=('conv-0', 'other'))
     totals = run(items, source(items, data), index, tmp_path)
-    assert index.calls == [('delete', 'conv-0')]
+    assert index.calls == [('retrieve', 'conv-0')] * (phase == 1) + [('delete', 'conv-0')]
     assert set(index.stored) == {'other'}
     assert (totals.deleted, totals.upserted, totals.errors) == (1, 0, 0)
 
@@ -148,16 +158,147 @@ def test_opted_out_account_is_removed(tmp_path):
     assert index.stored == {}
 
 
-@pytest.mark.parametrize('phase', range(3))
-@pytest.mark.parametrize('stored', [(), ('conv-0',)])
+@pytest.mark.parametrize('phase,stored', [(0, ()), (0, ('conv-0',)), (1, ('conv-0',)), (2, ()), (2, ('conv-0',))])
 def test_live_source_is_written_never_removed(tmp_path, phase, stored):
     items = make_items(1, phase)
     index = Typesense(stored=stored)
-    totals = run(items, source(items), index, tmp_path)
-    assert index.calls == [('upsert', 'conv-0')]
+    firestore = source(items)
+    totals = run(items, firestore, index, tmp_path)
+    assert firestore.reads == [
+        'users/user-a',
+        'users/user-a/conversations/conv-0',
+        'users/user-a/deleted_conversations/conv-0',
+    ]
+    assert index.calls == [('retrieve', 'conv-0')] * (phase == 1) + [('upsert', 'conv-0')]
     # The index requires a category, so a conversation without one is stored as "other".
     assert index.stored['conv-0']['structured'] == {'title': 'Standup', 'category': 'other'}
     assert (totals.deleted, totals.upserted) == (0, 1)
+
+
+@pytest.mark.parametrize('doc', [{}, {'userId': None}, {'userId': ''}, {'userId': 123}])
+def test_cleanup_unclear_owner_uses_live_source(tmp_path, doc):
+    items = make_items(1, phase=1)
+    index = Typesense()
+    index.stored['conv-0'] = doc
+    firestore = source(items)
+    totals = run(items, firestore, index, tmp_path)
+    assert (totals.upserted, totals.already_gone) == (1, 0)
+    assert firestore.reads == [
+        'users/user-a',
+        'users/user-a/conversations/conv-0',
+        'users/user-a/deleted_conversations/conv-0',
+    ]
+    assert index.calls == [('retrieve', 'conv-0'), ('upsert', 'conv-0')]
+
+
+def test_cleanup_invalid_response_remains_retryable(tmp_path):
+    items = make_items(1, phase=1)
+    index = Typesense()
+    index.stored['conv-0'] = []
+    firestore = source(items)
+    totals = run(items, firestore, index, tmp_path)
+    assert (totals.errors, totals.already_gone) == (1, 0)
+    assert index.calls == [('retrieve', 'conv-0')]
+    assert firestore.reads == []
+    assert run(items, firestore, Typesense(), tmp_path).already_gone == 1
+
+
+@pytest.mark.parametrize('phases', [('cleanup', 'refresh'), ('refresh', 'cleanup')])
+def test_cleanup_with_refresh_preserves_order_and_syncs_missing_entry(tmp_path, phases):
+    rows = [('user-a', 'conv-0', phases[0]), ('user-a', 'conv-1', 'cleanup'), ('user-a', 'conv-0', phases[1])]
+    items = repair.load_items(write_input(tmp_path, rows))
+    expected = make_items(2, phase=1)
+    if phases[0] == 'refresh':
+        expected.reverse()
+    assert [(item.key, item.phase) for item in items] == [(item.key, item.phase) for item in expected]
+    index = Typesense()
+    totals = run(items, source(items), index, tmp_path)
+    assert (totals.upserted, totals.already_gone) == (1, 1)
+    assert sorted(index.calls) == [('retrieve', 'conv-1'), ('upsert', 'conv-0')]
+
+
+@pytest.mark.parametrize('cid', ['a?b', 'a#b', 'a%20b'])
+def test_cleanup_bypasses_unsafe_retrieval_path(tmp_path, cid):
+    items = [repair.Item('user-a', cid, phase=1)]
+    index = Typesense()
+    totals = run(items, source(items), index, tmp_path)
+    assert (totals.upserted, totals.already_gone) == (1, 0)
+    assert index.calls == [('upsert', cid)]
+
+
+@pytest.mark.parametrize('other_owner', [False, True])
+def test_cleanup_absent_for_owner_is_done_without_source_reads_or_writes(tmp_path, other_owner):
+    items = make_items(1, phase=1)
+    firestore = source(items)
+    index = Typesense()
+    if other_owner:
+        index.stored['conv-0'] = {'id': 'conv-0', 'userId': 'other'}
+    totals = run(items, firestore, index, tmp_path)
+    assert (totals.processed, totals.already_gone, totals.errors) == (1, 1, 0)
+    assert totals.report(TARGET, apply=True)['already_gone'] == 1
+    records = (tmp_path / 'checkpoint').read_text().splitlines()
+    assert json.loads(records[-1]) == {'item': items[0].key, 'outcome': 'already_gone', 'reads': 0}
+    resumed = run(items, firestore, index, tmp_path)
+    assert (resumed.skipped_checkpoint, resumed.firestore_reads_before) == (1, 0)
+    assert index.calls == [('retrieve', 'conv-0')]
+    assert firestore.reads == []
+
+
+@pytest.mark.parametrize(
+    'error,reason,timeouts', [(ReadTimeout('timed out'), 'consecutive_timeouts', 2), (ValueError(), 'error_rate', 0)]
+)
+def test_cleanup_lookup_errors_are_retried(tmp_path, error, reason, timeouts):
+    items = make_items(3, phase=1)
+    firestore = source(items)
+    index = Typesense(fail=lambda n: error)
+    totals = run(items, firestore, index, tmp_path, limits=repair.Limits(max_consecutive_timeouts=2))
+    assert (totals.stop_reason, totals.errors, totals.timeouts, totals.already_gone) == (reason, 2, timeouts, 0)
+    assert index.calls == [('retrieve', 'conv-0'), ('retrieve', 'conv-1')]
+    assert firestore.reads == []
+    records = (tmp_path / 'checkpoint').read_text().splitlines()
+    assert json.loads(records[-1]) == {'item': items[1].key, 'outcome': 'error', 'reads': 0}
+    resumed = run(items, firestore, Typesense(), tmp_path)
+    assert (resumed.already_gone, resumed.firestore_reads_before) == (3, 0)
+
+
+def test_absent_cleanup_breaks_timeout_streak(tmp_path):
+    items = make_items(3, phase=1)
+    index = Typesense(fail=lambda n: None if n == 2 else ReadTimeout('timed out'))
+    limits = repair.Limits(max_consecutive_timeouts=2, max_error_rate=1)
+    totals = run(items, source(items), index, tmp_path, limits=limits)
+    assert (totals.stop_reason, totals.timeouts, totals.already_gone) == ('complete', 2, 1)
+
+
+def test_cleanup_paces_all_requests_and_checks_health_after_skips(tmp_path):
+    items = make_items(5, phase=1)
+    clock = Clock()
+    sent: list[float] = []
+    index = Typesense(stored=('conv-0',), fail=lambda n: sent.append(clock.now))
+    checks = iter([HEALTHY, repair.Health(7, 0)])
+    totals = run(
+        items,
+        source(items),
+        index,
+        tmp_path,
+        clock=clock,
+        health_probe=lambda: next(checks),
+        limits=repair.Limits(health_every_items=3),
+    )
+    assert (totals.stop_reason, totals.already_gone, totals.upserted) == ('search_p95', 2, 1)
+    assert sent == pytest.approx([0, 0.2, 0.4, 0.6])
+
+
+def test_v2_checkpoint_settles_mixed_outcomes(tmp_path):
+    items = make_items(4, phase=1)
+    index = Typesense(stored=('conv-0', 'conv-1', 'conv-2'))
+    firestore = source(items)
+    del firestore.docs['users/user-a/conversations/conv-0']
+    firestore.docs['users/user-a/conversations/conv-2'] = {}
+    totals = run(items, firestore, index, tmp_path)
+    assert (totals.deleted, totals.upserted, totals.skipped_unindexable, totals.already_gone) == (1, 1, 1, 1)
+    assert json.loads((tmp_path / 'checkpoint').read_text().splitlines()[0])['version'] == 2
+    resumed = run(items, firestore, index, tmp_path)
+    assert (resumed.skipped_checkpoint, resumed.firestore_reads_before) == (4, len(firestore.reads))
 
 
 def test_failed_source_read_touches_nothing_and_is_an_error(tmp_path):
@@ -255,7 +396,7 @@ def test_resume_continues_without_repeating_writes(tmp_path):
     items = make_items(10)
     path = tmp_path / 'checkpoint'
     first = Typesense()
-    stopped = run(items, source(items), first, tmp_path, limits=repair.Limits(max_firestore_reads=8))
+    stopped = run(items, source(items), first, tmp_path, limits=repair.Limits(max_firestore_reads=12))
     assert (stopped.stop_reason, stopped.processed) == ('firestore_read_cap', 4)
     assert 'user-a' not in path.read_text() and 'conv-' not in path.read_text()
 
@@ -309,11 +450,12 @@ def test_dry_run_is_the_default_and_writes_nothing(tmp_path, monkeypatch, capsys
         'processed': 2,
         'skipped_checkpoint': 0,
         'skipped_unindexable': 0,
+        'already_gone': 0,
         'would_delete': 1,
         'would_upsert': 1,
         'errors': 0,
         'timeouts': 0,
-        'firestore_reads': 4,
+        'firestore_reads': 5,
         'firestore_reads_before': 0,
         'stop_reason': 'complete',
     }
@@ -400,7 +542,7 @@ def test_firestore_read_cap_is_never_exceeded(tmp_path, apply, cap):
     firestore = source(items)
     limits = repair.Limits(max_firestore_reads=cap)
     totals = run(items, firestore, Typesense(), tmp_path, apply=apply, limits=limits)
-    assert len(firestore.reads) == totals.firestore_reads == cap // 2 * 2
+    assert len(firestore.reads) == totals.firestore_reads == cap // 3 * 3
     assert totals.stop_reason == 'firestore_read_cap'
     if apply:
         # The cap covers the whole job, not each restart.
@@ -412,16 +554,16 @@ def test_firestore_read_cap_is_never_exceeded(tmp_path, apply, cap):
 @pytest.mark.parametrize('stage', ['read', 'write'])
 def test_interrupted_items_stay_charged_against_the_read_cap(tmp_path, stage):
     items = make_items(5)
-    limits = repair.Limits(max_firestore_reads=6)
+    limits = repair.Limits(max_firestore_reads=9)
     interrupt = KeyboardInterrupt()
     firestore = source(items, interrupt if stage == 'read' else LIVE)
     index = Typesense(fail=lambda n: interrupt if stage == 'write' else None)
     for attempt in range(3):
         totals = run(items, firestore, index, tmp_path, limits=limits)
-        assert (totals.stop_reason, totals.firestore_reads_before) == ('interrupted', attempt * 2)
+        assert (totals.stop_reason, totals.firestore_reads_before) == ('interrupted', attempt * 3)
     totals = run(items, firestore, index, tmp_path, limits=limits)
-    assert (totals.stop_reason, totals.firestore_reads_before) == ('firestore_read_cap', 6)
-    assert len(firestore.reads) == 6
+    assert (totals.stop_reason, totals.firestore_reads_before) == ('firestore_read_cap', 9)
+    assert len(firestore.reads) == (6 if stage == 'read' else 9)
 
 
 def test_reservation_is_durable_before_the_first_read(tmp_path):
@@ -444,7 +586,17 @@ def test_reservation_is_durable_before_the_first_read(tmp_path):
             return read(self, field_paths)
 
     assert run(items, Watching(firestore.docs), Typesense(), tmp_path).upserted == 1
-    assert json.loads(seen[0]) == {'item': items[0].key, 'reserved': 2}
+    assert json.loads(seen[0]) == {'item': items[0].key, 'reserved': 3}
+
+
+def test_legacy_reservation_keeps_its_original_charge(tmp_path):
+    items = make_items(1)
+    run(items, source(items), Typesense(), tmp_path)
+    checkpoint = tmp_path / 'checkpoint'
+    header, reservation, outcome = map(json.loads, checkpoint.read_text().splitlines())
+    reservation['reserved'] = outcome['reads'] = 2
+    checkpoint.write_text(''.join(json.dumps(entry) + '\n' for entry in (header, reservation, outcome)))
+    assert run(items, source(items), Typesense(), tmp_path).firestore_reads_before == 2
 
 
 def test_settled_reservation_charges_only_the_reads_made(tmp_path):
@@ -528,7 +680,7 @@ def test_slow_reads_do_not_let_writes_bunch_up(tmp_path, monkeypatch):
 
 def test_no_identifier_reaches_output_logs_or_checkpoint(tmp_path, monkeypatch, capfd, caplog):
     uid, cid = 'uid-sentinel', 'cid-sentinel'
-    rows = [(uid, f'{cid}-{n}', 'cleanup') for n in range(3)]
+    rows = [(uid, f'{cid}-{n}', 'priority' if n == 0 else 'cleanup') for n in range(3)]
     path = write_input(tmp_path, rows)
     firestore = Firestore({f'users/{uid}/conversations/{rows[0][1]}': RuntimeError(f'failed at {uid}/{cid}')})
     index = Typesense(fail=lambda n: ReadTimeout(f'timed out {uid} {cid}'))
@@ -630,3 +782,19 @@ def test_missing_search_latency_is_idle_only_without_search_calls(monkeypatch, c
 def test_index_client_makes_one_attempt():
     client = repair.build_typesense_client(5.0)
     assert (client.config.num_retries, client.config.retry_interval_seconds) == (0, 0)
+
+
+def test_inline_encoded_replay_stays_within_three_reads(tmp_path):
+    from database import conversations
+
+    items = make_items(1, phase=2)
+    row = conversations.encode_conversation_for_write(
+        'user-a',
+        dict(LIVE, id='conv-0', transcript_segments=[dict(text='Hello', start=0, end=1)]),
+        'standard',
+        allow_offload=False,
+    )
+    assert row['transcript_segments_compressed']
+    firestore = source(items, row)
+    result = run(items, firestore, Typesense(), tmp_path)
+    assert (result.upserted, result.errors, result.firestore_reads) == (1, 0, 3)

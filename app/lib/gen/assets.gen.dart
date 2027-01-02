@@ -22,6 +22,12 @@ class $AssetsAgentLogosGen {
   AssetGenImage get claude =>
       const AssetGenImage('assets/agent_logos/claude.png');
 
+  /// File path: assets/agent_logos/dot.png
+  AssetGenImage get dot => const AssetGenImage('assets/agent_logos/dot.png');
+
+  /// File path: assets/agent_logos/duet.png
+  AssetGenImage get duet => const AssetGenImage('assets/agent_logos/duet.png');
+
   /// File path: assets/agent_logos/grok_bot.png
   AssetGenImage get grokBot =>
       const AssetGenImage('assets/agent_logos/grok_bot.png');
@@ -45,8 +51,18 @@ class $AssetsAgentLogosGen {
       const AssetGenImage('assets/agent_logos/openclaw.png');
 
   /// List of all assets
-  List<AssetGenImage> get values =>
-      [chatgpt, claude, grokBot, hermes, instinct, muse, omi, openclaw];
+  List<AssetGenImage> get values => [
+        chatgpt,
+        claude,
+        dot,
+        duet,
+        grokBot,
+        hermes,
+        instinct,
+        muse,
+        omi,
+        openclaw
+      ];
 }
 
 class $AssetsCompetitorLogosGen {
@@ -494,16 +510,6 @@ class $AssetsOnboardingGen {
       ];
 }
 
-class $AssetsTestGen {
-  const $AssetsTestGen();
-
-  /// File path: assets/test/tts_progressive_probe.mp3
-  String get ttsProgressiveProbe => 'assets/test/tts_progressive_probe.mp3';
-
-  /// List of all assets
-  List<String> get values => [ttsProgressiveProbe];
-}
-
 abstract final class Assets {
   static const $AssetsAgentLogosGen agentLogos = $AssetsAgentLogosGen();
   static const $AssetsCompetitorLogosGen competitorLogos =
@@ -513,7 +519,6 @@ abstract final class Assets {
       $AssetsIntegrationAppLogosGen();
   static const $AssetsModelsGen models = $AssetsModelsGen();
   static const $AssetsOnboardingGen onboarding = $AssetsOnboardingGen();
-  static const $AssetsTestGen test = $AssetsTestGen();
   static const String shorebird = 'shorebird.yaml';
 
   /// List of all assets

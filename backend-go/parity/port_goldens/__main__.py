@@ -129,6 +129,16 @@ def _child(case_path: str, project: str, result_path: str) -> int:
     from .app import run_case
 
     case = json.loads(Path(case_path).read_text(encoding='utf-8'))
+    if case['unit'] == 'folder-reads' and 'omi_flags_meta/state' in case['given']['firestore']:
+        case['given'].setdefault('env', {})['OMI_FLAGS_FIRESTORE_PROJECT'] = project
+    if case['unit'] == 'mcp-speech' and 'firebase_user' in case['given']:
+        # Each case runs in its own process. Only the Firebase Auth lookup
+        # is external. Leave account dating and visibility to the backend.
+        from unittest.mock import Mock
+
+        from firebase_admin import auth
+
+        auth.get_user = Mock(return_value=auth.UserRecord(case['given']['firebase_user']))
     result = run_case(case, project, loopback_emulator_host())
     Path(result_path).write_text(json.dumps(result), encoding='utf-8')
     sys.stdout.flush()

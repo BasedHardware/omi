@@ -16,7 +16,7 @@ from database.conversation_markers import ConversationMarkersUnavailable
 from utils.memory.memory_service import MemoryService, truncate_locked_memory_preview
 from database.redis_db import get_enabled_apps
 import database.action_items as action_items_db
-from utils.action_item_visibility import visible_action_items
+from utils.action_item_visibility import TASK_SOURCE_FIELDS, visible_action_items
 import models.integrations as integration_models
 import models.conversation as conversation_models
 from models.shared import EmptyResponse
@@ -39,7 +39,7 @@ from utils.conversations.render import redact_conversation_for_integration
 from utils.conversations import history_gate, media_disclosure, transcribing_hold
 from utils.conversations.memories import process_external_integration_memory
 from utils.conversations.process_conversation import process_conversation
-from utils.conversations.search import search_conversations
+from utils.conversations.search import ConversationSearchUnavailableError, search_conversations
 from utils.other.endpoints import check_rate_limit_inline
 from utils.executors import run_blocking, db_executor, postprocess_executor, critical_executor
 import logging
@@ -62,7 +62,7 @@ def _retry_if_unreadable() -> Iterator[None]:
     """An app must not take an unread deletion for the full text or for a shorter list."""
     try:
         yield
-    except ConversationMarkersUnavailable as exc:
+    except (ConversationMarkersUnavailable, ConversationSearchUnavailableError, media_disclosure.CardUnreadable) as exc:
         raise HTTPException(
             status_code=503, detail='Conversations temporarily unavailable', headers={'Retry-After': '2'}
         ) from exc
@@ -114,7 +114,7 @@ async def create_conversation_via_integration(
     await run_blocking(critical_executor, check_rate_limit_inline, f"{app_id}:{uid}", "integration:conversations")
 
     # Verify if the app exists
-    app = await run_blocking(db_executor, apps_utils.get_available_app_by_id, app_id, uid, fresh=True)
+    app = await run_blocking(db_executor, apps_utils.get_app_for_execution, app_id, uid)
     if not app:
         raise HTTPException(status_code=404, detail="App not found")
 
@@ -191,7 +191,7 @@ def create_memories_via_integration(
     check_rate_limit_inline(f"{app_id}:{uid}", "integration:memories")
 
     # Verify if the app exists
-    app = apps_utils.get_available_app_by_id(app_id, uid, fresh=True)
+    app = apps_utils.get_app_for_execution(app_id, uid)
     if not app:
         raise HTTPException(status_code=404, detail="App not found")
 
@@ -253,7 +253,7 @@ def get_memories_via_integration(
         raise HTTPException(status_code=403, detail="Invalid integrationAPI key")
 
     # Verify if the app exists
-    app = apps_utils.get_available_app_by_id(app_id, uid, fresh=True)
+    app = apps_utils.get_app_for_execution(app_id, uid)
     if not app:
         raise HTTPException(status_code=404, detail="App not found")
 
@@ -330,7 +330,7 @@ def get_conversations_via_integration(
         raise HTTPException(status_code=403, detail="Invalid API key")
 
     # Verify if the app exists
-    app = apps_utils.get_available_app_by_id(app_id, uid, fresh=True)
+    app = apps_utils.get_app_for_execution(app_id, uid)
     if not app:
         raise HTTPException(status_code=404, detail="App not found")
 
@@ -456,7 +456,7 @@ def search_conversations_via_integration(
         raise HTTPException(status_code=403, detail="Invalid API key")
 
     # Verify if the app exists
-    app = apps_utils.get_available_app_by_id(app_id, uid, fresh=True)
+    app = apps_utils.get_app_for_execution(app_id, uid)
     if not app:
         raise HTTPException(status_code=404, detail="App not found")
 
@@ -508,15 +508,16 @@ def search_conversations_via_integration(
     start_timestamp = history.floor_timestamp(start_timestamp)
 
     # Search conversations
-    search_results = search_conversations(
-        query=search_request.query,
-        page=cast(int, search_request.page),
-        per_page=cast(int, search_request.per_page),
-        uid=uid,
-        include_discarded=cast(bool, search_request.include_discarded),
-        start_date=cast(int, start_timestamp),
-        end_date=cast(int, end_timestamp),
-    )
+    with _retry_if_unreadable():
+        search_results = search_conversations(
+            query=search_request.query,
+            page=cast(int, search_request.page),
+            per_page=cast(int, search_request.per_page),
+            uid=uid,
+            include_discarded=cast(bool, search_request.include_discarded),
+            start_date=cast(int, start_timestamp),
+            end_date=cast(int, end_timestamp),
+        )
 
     # Extract conversation IDs from search results
     conversation_ids = [conv.get('id') for conv in search_results['items']]
@@ -532,7 +533,7 @@ def search_conversations_via_integration(
                 conversation_ids,
                 include_discarded=cast(bool, search_request.include_discarded),
             )
-            full_conversations = media_disclosure.visible_cards(uid, full_conversations)
+            full_conversations = media_disclosure.visible_cards(uid, full_conversations, for_search=True)
 
     # Convert database conversations to integration model
     conversation_items: List[integration_models.ConversationItem] = []
@@ -667,7 +668,7 @@ def get_tasks_via_integration(
     if not verify_api_key(app_id, api_key):
         raise HTTPException(status_code=403, detail="Invalid API key")
 
-    app = apps_utils.get_available_app_by_id(app_id, uid, fresh=True)
+    app = apps_utils.get_app_for_execution(app_id, uid)
     if not app:
         raise HTTPException(status_code=404, detail="App not found")
 
@@ -740,6 +741,7 @@ def get_tasks_via_integration(
         due_end_date=cast(Optional[datetime], due_end_date),
         limit=limit,
         offset=offset,
+        extra_fields=TASK_SOURCE_FIELDS,
     )
 
     task_items: List[integration_models.TaskItem] = []

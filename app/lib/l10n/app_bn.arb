@@ -697,6 +697,14 @@
     "@unpairDialogMessage": {
         "description": "Unpair dialog message"
     },
+    "deviceLastKnownLocation": "সর্বশেষ পরিচিত অবস্থান",
+    "deviceApproximateLocation": "আনুমানিক সর্বশেষ অবস্থান",
+    "deviceLastSeenWhen": "সর্বশেষ দেখা গেছে {when}",
+    "deviceLastSeenJustNow": "সর্বশেষ দেখা গেছে এইমাত্র",
+    "deviceLocationSavedWhen": "অবস্থান সংরক্ষণ করা হয়েছে {when}, সংযোগ বিচ্ছিন্ন হওয়ার আগে",
+    "openInMaps": "মানচিত্রে খুলুন",
+    "deviceSaveLastLocation": "শেষ অবস্থান সংরক্ষণ করুন",
+    "deviceSaveLastLocationDesc": "পরের বার আপনার ডিভাইসের সংযোগ কোথায় বিচ্ছিন্ন হয় তা দেখতে অবস্থানের অ্যাক্সেস অনুমতি দিন।",
     "deviceNotConnected": "ডিভাইস সংযুক্ত নয়",
     "@deviceNotConnected": {
         "description": "Device not connected header"
@@ -1462,7 +1470,7 @@
     "enterLiveSttWebsocket": "আপনার সরাসরি STT WebSocket এন্ডপয়েন্ট লিখুন",
     "apiKey": "API চাবি",
     "enterApiKey": "আপনার API চাবি লিখুন",
-    "storedLocallyNeverShared": "এই ফোনে সংরক্ষিত। শুধু আপনার ট্রান্সক্রিপশন প্রদানকারীর কাছে পাঠানো হয়।",
+    "storedLocallyNeverShared": "API কী এই ফোনে সংরক্ষিত থাকে এবং আপনার প্রতিলিপি পরিষেবা প্রদানকারীর কাছে পাঠানো হয়।",
     "host": "হোস্ট",
     "port": "পোর্ট",
     "advanced": "উন্নত",
@@ -1535,7 +1543,7 @@
     "@searchingForDevices": {
         "description": "Status text while scanning for Bluetooth devices"
     },
-    "devicesFoundNearby": "{count} {count, plural, =1{DEVICE} other{DEVICES}} FOUND NEARBY",
+    "devicesFoundNearby": "{count} {count, plural, =1{ডিভাইস} other{ডিভাইস}} কাছাকাছি",
     "@devicesFoundNearby": {
         "placeholders": {
             "count": {
@@ -1543,7 +1551,7 @@
             }
         }
     },
-    "pairingSuccessful": "জোড়া করা সফল",
+    "pairingSuccessful": "আপনি সংযুক্ত হয়েছেন!",
     "errorConnectingAppleWatch": "Apple Watch এ সংযোগ করতে ত্রুটি: {error}",
     "@errorConnectingAppleWatch": {
         "placeholders": {
@@ -1584,7 +1592,7 @@
     "@backgroundActivity": {
         "description": "Title for background activity permission"
     },
-    "backgroundActivityDesc": "যাতে স্ক্রিন বন্ধ থাকলে বা অ্যাপ বদলালেও Omi ক্যাপচার চালিয়ে যায়।",
+    "backgroundActivityDesc": "আপনার স্ক্রিন বন্ধ থাকলে বা আপনি অন্য অ্যাপ ব্যবহার করলে Omi রেকর্ডিং চালিয়ে যেতে পারে।",
     "@backgroundActivityDesc": {
         "description": "Description for background activity permission"
     },
@@ -1723,7 +1731,7 @@
     "@enterYourName": {
         "description": "Hint text for name input field"
     },
-    "speakTranscribeSummarize": "কথা বলুন। ট্রান্সক্রাইব করুন। সংক্ষিপ্ত করুন।",
+    "speakTranscribeSummarize": "আপনি কথা বলুন। Omi নোট নেবে।",
     "@speakTranscribeSummarize": {
         "description": "Tagline or slogan on the welcome/auth screen"
     },
@@ -1755,23 +1763,23 @@
     "@appleWatchSetup": {
         "description": "Title for Apple Watch setup page"
     },
-    "permissionRequestedExclaim": "অনুমতি অনুরোধ করা হয়েছে!",
+    "permissionRequestedExclaim": "আপনার Apple Watch-এ ফিরে যান",
     "@permissionRequestedExclaim": {
         "description": "Title when permission has been requested"
     },
-    "microphonePermission": "মাইক্রোফোন অনুমতি",
+    "microphonePermission": "Omi-কে আপনাকে শুনতে দিন",
     "@microphonePermission": {
         "description": "Title for microphone permission section"
     },
-    "permissionGrantedNow": "অনুমতি প্রদান করা হয়েছে! এখন:\n\nআপনার ঘড়িতে Omi অ্যাপ খুলুন এবং নীচে \"চালিয়ে যান\" ট্যাপ করুন",
+    "permissionGrantedNow": "আপনার Apple Watch-এ Omi খুলুন, তারপর এখানে “চালিয়ে যান” ট্যাপ করুন।",
     "@permissionGrantedNow": {
         "description": "Instructions after permission is granted"
     },
-    "needMicrophonePermission": "আমাদের মাইক্রোফোন অনুমতি প্রয়োজন।\n\n1. \"অনুমতি প্রদান করুন\" ট্যাপ করুন\n2. আপনার iPhone এ অনুমোদন করুন\n3. ঘড়ির অ্যাপ বন্ধ হবে\n4. পুনরায় খুলুন এবং \"চালিয়ে যান\" ট্যাপ করুন",
+    "needMicrophonePermission": "কথোপকথন রেকর্ড করার জন্য Omi-র মাইক্রোফোন অ্যাক্সেস প্রয়োজন। “চালিয়ে যান” ট্যাপ করুন, তারপর আপনার iPhone-এ অ্যাক্সেসের অনুমতি দেবেন কি না বেছে নিন। Omi আপনার ঘড়িতে বন্ধ হয়ে গেলে সেটি আবার খুলুন।",
     "@needMicrophonePermission": {
         "description": "Instructions for granting microphone permission"
     },
-    "grantPermissionButton": "অনুমতি প্রদান করুন",
+    "grantPermissionButton": "চালিয়ে যান",
     "@grantPermissionButton": {
         "description": "Button to request permission"
     },
@@ -1779,7 +1787,7 @@
     "@needHelp": {
         "description": "Link to help dialog"
     },
-    "troubleshootingSteps": "সমস্যা সমাধান:\n\n1. নিশ্চিত করুন Omi আপনার ঘড়িতে ইনস্টল করা আছে\n2. আপনার ঘড়িতে Omi অ্যাপ খুলুন\n3. অনুমতি পপআপ খুঁজুন\n4. প্রম্পট দেখা গেলে \"অনুমোদন করুন\" ট্যাপ করুন\n5. আপনার ঘড়িতে অ্যাপ বন্ধ হবে - পুনরায় খুলুন\n6. ফিরে আসুন এবং আপনার iPhone এ \"চালিয়ে যান\" ট্যাপ করুন",
+    "troubleshootingSteps": "আপনার ঘড়িতে Omi ইনস্টল করে খুলুন। রেকর্ড করতে চাইলে মাইক্রোফোন অ্যাক্সেসের অনুমতি দিন। অ্যাপ বন্ধ হয়ে গেলে সেটি আবার খুলুন। তারপর আপনার iPhone-এ “চালিয়ে যান” ট্যাপ করুন।",
     "@troubleshootingSteps": {
         "description": "Troubleshooting instructions for watch setup"
     },
@@ -1790,11 +1798,11 @@
     "@recordingStartedSuccessfully": {
         "description": "Success message"
     },
-    "permissionNotGrantedYet": "এখনও অনুমতি প্রদান করা হয়নি। নিশ্চিত করুন যে আপনি মাইক্রোফোন অ্যাক্সেস অনুমোদন করেছেন এবং আপনার ঘড়িতে অ্যাপ পুনরায় খুলেছেন।",
+    "permissionNotGrantedYet": "Omi-র এখনও মাইক্রোফোন অ্যাক্সেস প্রয়োজন। আপনার সেটিংস দেখে ঘড়িতে Omi আবার খুলুন।",
     "@permissionNotGrantedYet": {
         "description": "Error message when permission is missing"
     },
-    "errorRequestingPermission": "অনুমতি অনুরোধে ত্রুটি: {error}",
+    "errorRequestingPermission": "মাইক্রোফোন অ্যাক্সেস চাওয়া যায়নি। আবার চেষ্টা করুন।",
     "@errorRequestingPermission": {
         "description": "Error message for permission request failure",
         "placeholders": {
@@ -1803,7 +1811,7 @@
             }
         }
     },
-    "errorStartingRecording": "রেকর্ডিং শুরু করতে ত্রুটি: {error}",
+    "errorStartingRecording": "আপনার Apple Watch-এর সংযোগ পরীক্ষা করা যায়নি। আবার চেষ্টা করুন।",
     "@errorStartingRecording": {
         "description": "Error message for recording start failure",
         "placeholders": {
@@ -1816,7 +1824,7 @@
     "@selectPrimaryLanguage": {
         "description": "Title for language selection dialog"
     },
-    "languageBenefits": "Omi এই ভাষা ট্রান্সক্রিপশন, সারাংশ ও স্মৃতির জন্য ব্যবহার করে।",
+    "languageBenefits": "Omi আপনি যা বলেন তা লিখে রাখবে এবং এই ভাষায় সারাংশ ও স্মৃতি তৈরি করবে।",
     "@languageBenefits": {
         "description": "Explanation of why language selection matters"
     },
@@ -5821,7 +5829,7 @@
     "@iveInstalledAndOpenedTheApp": {
         "description": "Button text confirming user has installed and opened the app"
     },
-    "unableToOpenWatchApp": "Apple Watch অ্যাপ খুলতে অক্ষম। দয়া করে আপনার Apple Watch এ Watch অ্যাপটি ম্যানুয়ালি খুলুন এবং \"উপলব্ধ অ্যাপ্লিকেশন\" বিভাগ থেকে Omi ইনস্টল করুন।",
+    "unableToOpenWatchApp": "আপনার iPhone-এ Watch অ্যাপ খুলুন। উপলব্ধ অ্যাপগুলির নিচে Omi খুঁজে “ইনস্টল” ট্যাপ করুন।",
     "@unableToOpenWatchApp": {
         "description": "Error message when Watch app cannot be opened automatically"
     },
@@ -5829,7 +5837,7 @@
     "@appleWatchConnectedSuccessfully": {
         "description": "Success message when Apple Watch connects"
     },
-    "appleWatchNotReachable": "Apple Watch এখনও পৌঁছানো যায় না। দয়া করে নিশ্চিত করুন যে Omi অ্যাপ্লিকেশন আপনার ঘড়িতে খোলা আছে।",
+    "appleWatchNotReachable": "আপনার Apple Watch-এর সঙ্গে সংযোগ করা যায়নি। ঘড়িতে Omi খুলে আবার চেষ্টা করুন।",
     "@appleWatchNotReachable": {
         "description": "Error message when Apple Watch is not reachable"
     },
@@ -10282,6 +10290,7 @@
     "syncCardPausedOnPhone": "আপনার অডিও এই ফোনে সংরক্ষিত আছে।",
     "unableToDetermineFirmwareVersion": "বর্তমান ফার্মওয়্যার সংস্করণ নির্ধারণ করা যায়নি",
     "applyCodeToCurrentPlan": "বর্তমান প্ল্যানে প্রয়োগ করুন",
+    "monthlyProCodeOnly": "এই কোডটি Omi Pro-এর মাসিক প্ল্যানের জন্য।",
     "subscriptionCodeResult": "{result, select, applied{আপনার বর্তমান প্ল্যানে কোড প্রয়োগ হয়েছে।} refused{এই কোড প্রয়োগ করা যাচ্ছে না। কোড এবং প্রয়োজনীয় প্ল্যান যাচাই করুন।} conflict{কোড ইতিমধ্যে ব্যবহৃত বা আপনার প্ল্যানে ইতিমধ্যে ছাড় আছে।} rateLimited{অনেকবার চেষ্টা হয়েছে। অপেক্ষা করে পরে চেষ্টা করুন।} other{কোড প্রয়োগ করা যায়নি। আবার চেষ্টা করুন।}}",
     "promoCode": "প্রোমো কোড",
     "enterPromoCode": "প্রোমো কোড লিখুন",
@@ -10316,7 +10325,7 @@
     "deviceTutorial": "Omi কীভাবে ব্যবহার করবেন",
     "deviceOnboardingAskQuestionTitle": "Omi-কে একটি প্রশ্ন করুন",
     "deviceOnboardingAskQuestionSubtitle": "একবার বোতাম চাপুন, আপনার প্রশ্ন বলুন, তারপর শেষ হলে আবার চাপুন",
-    "deviceOnboardingProcessingQuestion": "আপনার প্রশ্ন প্রসেস করা হচ্ছে…",
+    "deviceOnboardingProcessingQuestion": "ভাবছে…",
     "deviceOnboardingListening": "শুনছি…",
     "deviceOnboardingTurnOffTitle": "বন্ধ করুন",
     "deviceOnboardingTurnOnTitle": "চালু করুন",
@@ -10330,7 +10339,7 @@
     "deviceRecordingAfterSetup": "সেটআপ শেষে রেকর্ডিং শুরু করতে Omi বোতাম দুবার চাপুন।",
     "deviceRecordingAutomatic": "সব সময়",
     "deviceRecordingAutomaticHint": "Omi স্বয়ংক্রিয়ভাবে রেকর্ড করে।",
-    "deviceRecordingChoiceFailed": "রেকর্ডিংয়ের অবস্থা নিশ্চিত করা যায়নি। সংযোগ পরীক্ষা করে আবার চেষ্টা করুন।",
+    "deviceRecordingChoiceFailed": "Omi রেকর্ড করছে কিনা তা নিশ্চিত হওয়া যায়নি। আপনার সংযোগ পরীক্ষা করে আবার চেষ্টা করুন।",
     "deviceRecordingChoiceTitle": "Omi কখন রেকর্ড করবে?",
     "deviceRecordingOnDemand": "প্রয়োজনমতো",
     "deviceRecordingOnDemandHint": "ফোন সংযুক্ত থাকলে রেকর্ডিং শুরু করতে বা বিরতি দিতে Omi-এর বোতাম দুবার চাপুন।",
@@ -11082,7 +11091,7 @@
     "speakerLabelEarlierMatches": "{count, plural, =1{আগের 1টি কথোপকথনে পাওয়া গেছে} other{আগের {count}টি কথোপকথনে পাওয়া গেছে}}",
     "speakerLabelText": "{part, select, likely{সম্ভাব্য} soundsLike{{name}-এর মতো শোনাচ্ছে} notPerson{{name} নয়} alsoTitle{এটিও কি {name}?} alsoBody{Omi আগের কথোপকথনগুলোতে একই ভয়েস খুঁজে পেয়েছে।} confirmed{আপনি এই লেবেল নিশ্চিত করেছেন} other{পর্যালোচনা}}",
     "speakerLabelTalkTime": "এই ভয়েসের {duration}",
-    "findDeviceNoneTitle": "কোনো Omi পাওয়া যায়নি",
+    "findDeviceNoneTitle": "আমরা আপনার Omi খুঁজে পাইনি",
     "findDeviceNoneMessage": "এটি চালু করুন এবং আপনার ফোনের কাছে ধরে রাখুন।",
     "startupFailedDetails": "বিস্তারিত",
     "couldNotLoadApiKeys": "API কী লোড করা যায়নি।",
@@ -11400,7 +11409,7 @@
     "pairingBluetoothPermission": "Allow Bluetooth access for Omi in Settings, then try again.",
     "pairingNearbyPermission": "Allow Nearby devices access for Omi in Settings, then try again.",
     "pairingLocationPermission": "Allow location access for Omi in Settings so this phone can find your device, then try again.",
-    "pairingNotFoundOrDropped": "Couldn't reach your Omi. Make sure it's charged, close to your phone, and its light is blinking, then try again.",
+    "pairingNotFoundOrDropped": "দেখুন আপনার Omi চার্জ করা আছে এবং এর লাইট লাল কিনা। এটি আপনার ফোনের কাছে ধরে আবার চেষ্টা করুন।",
     "pairingBondRecovery": "Forget Omi in your phone’s Bluetooth settings, then try pairing again.",
     "pairingHowTo": "How to pair",
     "firstCaptureWatchInstructions": "Open Omi on your Apple Watch and tap Record. Allow microphone access if asked. Your capture will sync to Omi on this phone.",
@@ -11535,9 +11544,8 @@
     "connectAgentLoadFailed": "আপনার সংযোগগুলি লোড করা যায়নি।",
     "connectAgentActionFailed": "কিছু একটা ভুল হয়েছে। আবার চেষ্টা করুন।",
     "connectChatGptTitle": "ChatGPT সংযুক্ত করুন",
-    "connectChatGptStepOpen": "আমরা ChatGPT-তে Omi খুলি",
     "connectChatGptStepApprove": "\"সংযুক্ত করুন\" বোতামে ট্যাপ করুন, তারপর Omi-তে সাইন ইন করুন",
-    "connectChatGptStepReturn": "Omi-তে ফিরে আসুন",
+    "connectChatGptStepSend": "আপনার জন্য আমরা যে বার্তাটি লিখেছি সেটি পাঠান",
     "openChatGpt": "ChatGPT খুলুন",
     "chatGptConnectedEverywhere": "ফোন ও কম্পিউটারে সংযুক্ত",
     "tryAskingChatGpt": "ChatGPT-কে জিজ্ঞাসা করে দেখুন",
@@ -11552,12 +11560,10 @@
     "connectAgentKeyCreated": "চাবি “{name}” তৈরি হয়েছে",
     "connectAgentPrepareFailed": "চাবি তৈরি করা যায়নি। আপনার সংযোগ পরীক্ষা করে আবার চেষ্টা করুন।",
     "copyPrompt": "প্রম্পট কপি করুন",
-    "connectAgentActiveTitle": "{name} সংযুক্ত",
     "revokeAgentKeyQuestion": "{name}-এর চাবি প্রত্যাহার করবেন?",
     "revokeAgentKeyMessage": "{name} সঙ্গে সঙ্গে আপনার Omi স্মৃতিতে অ্যাক্সেস হারাবে।",
     "reconnect": "আবার সংযুক্ত করুন",
     "chatGptNeedsReconnect": "আরও অ্যাক্সেস প্রয়োজন। ঠিক করতে আবার সংযুক্ত করুন।",
-    "connectAgentWaitingTitle": "{name} এখনও সংযুক্ত হয়নি",
     "summaryNotSummarizedYet": "এখনও সারসংক্ষেপ করা হয়নি",
     "summaryEmptyStateBody": "Omi এই কথোপকথনটিকে একটি ওভারভিউ, মূল বিষয় এবং করণীয় কাজে রূপান্তর করতে পারে।",
     "summaryWithOmi": "Omi দিয়ে সারসংক্ষেপ করুন",
@@ -11649,14 +11655,14 @@
     "onDeviceWhyLiveHoursUsed": "আপনি এই মাসের সীমায় পৌঁছেছেন, তাই Omi এটি আপনার ফোনে ট্রান্সক্রাইব করেছে।",
     "onDeviceWhySavingLiveHours": "ব্যবহার বাঁচাতে আপনি এই ফোনে ট্রান্সক্রাইব করতে বেছে নিয়েছেন।",
     "onDeviceWhySummaryOnPhone": "সারসংক্ষেপও এই iPhone-এ লেখা হয়েছে।",
-    "onDeviceWhyNoSummary": "আপনি সবকিছু এই ফোনেই রাখেন, তাই কোনো সারসংক্ষেপ নেই।",
+    "onDeviceWhyNoSummary": "ডিভাইসে তৈরি প্রতিলিপির জন্য সারসংক্ষেপ বন্ধ আছে, তাই কোনো সারসংক্ষেপ নেই।",
     "onDeviceWhyCloudTitle": "কেন Omi Cloud এই সারসংক্ষেপ লিখেছে",
     "onDeviceWhyCloudIphone": "এই iPhone নিজে সারসংক্ষেপ করতে পারে না (এর জন্য iPhone 15 Pro বা নতুন মডেল দরকার)। ট্রান্সক্রিপ্টটি আপনার ফোনে তৈরি হয়েছে, এবং সারসংক্ষেপের জন্য শুধু এর টেক্সট Omi-তে পাঠানো হয়েছে। এটি আপনার ব্যবহারের মধ্যে গণনা হয় না।",
     "onDeviceWhyCloudPhone": "এই ফোন নিজে সারসংক্ষেপ করতে পারে না। ট্রান্সক্রিপ্টটি আপনার ফোনে তৈরি হয়েছে, এবং সারসংক্ষেপের জন্য শুধু এর টেক্সট Omi-তে পাঠানো হয়েছে। এটি আপনার ব্যবহারের মধ্যে গণনা হয় না।",
     "onDeviceRedoWithCloud": "Omi Cloud দিয়ে আবার করুন",
     "onDeviceRedoHint": "বক্তা পৃথকীকরণ ও আরও নির্ভুলতার জন্য Omi Pro-তে আপগ্রেড করুন",
-    "onDeviceKeepEverything": "সবকিছু এই ফোনেই রাখুন",
-    "onDeviceKeepEverythingSubtitle": "শুধু ট্রান্সক্রিপ্ট, সারসংক্ষেপ নয়",
+    "onDeviceKeepEverything": "ডিভাইসে তৈরি প্রতিলিপির সারসংক্ষেপ বাদ দিন",
+    "onDeviceKeepEverythingSubtitle": "ডিভাইসে তৈরি প্রতিলিপির সারসংক্ষেপ স্বয়ংক্রিয়ভাবে তৈরি হয় না। সরাসরি প্রতিলিপি তৈরি ও ক্লাউড সিঙ্কের সময় Omi এখনও অডিও পেতে পারে। চ্যাট বা সম্পাদনার সময় কিংবা এই সেটিং বন্ধ করার পরও Omi লেখা পেতে পারে।",
     "onDeviceAfterLiveHours": "যখন আপনি আপনার সীমায় পৌঁছান",
     "onDeviceWhen": "কখন",
     "onDeviceSummaries": "সারসংক্ষেপ",
@@ -12092,6 +12098,7 @@
     "monthlyMoveTitle": "আপনি এখন মাসিক প্ল্যানে আছেন",
     "monthlyMoveMessage": "{date} তারিখে {price} চার্জ করা হয়েছে এবং এটি প্রতি মাসে নবায়ন হবে। {settings} থেকে বাতিল করুন। রিফান্ডের জন্য লিখুন: {email}।",
     "trialChargeDeclinedMessage": "আপনার Omi প্ল্যান শুরু হয়নি। চালু করতে আপনার কার্ড আপডেট করুন।",
+    "paymentDeclinedKeepPlanMessage": "{plan} চালু রাখতে কার্ডটি আপডেট করুন",
     "paymentDeclinedMessage": "আবার {plan} পেতে কার্ডটি আপডেট করুন",
     "hasLinkedTasksLabel": "সংযুক্ত কাজ আছে",
     "hasTasksFilter": "কাজ আছে",
@@ -12264,6 +12271,7 @@
     "homeTakingLonger": "সাধারণের চেয়ে বেশি সময় নিচ্ছে",
     "homeFinishingOpensWhenReady": "প্রস্তুত হওয়ামাত্রই খুলে যাবে",
     "activityOnThisPhone": "এই ফোনে",
+    "activityUnlinkedRecordings": "{count, plural, one{এই ফোনের {count}টি রেকর্ডিং কোন অ্যাকাউন্ট থেকে করা হয়েছে তা বোঝা যায়নি। এটি এই ফোনেই থাকবে।} few{এই ফোনের {count}টি রেকর্ডিং কোন অ্যাকাউন্ট থেকে করা হয়েছে তা বোঝা যায়নি। এগুলো এই ফোনেই থাকবে।} many{এই ফোনের {count}টি রেকর্ডিং কোন অ্যাকাউন্ট থেকে করা হয়েছে তা বোঝা যায়নি। এগুলো এই ফোনেই থাকবে।} other{এই ফোনের {count}টি রেকর্ডিং কোন অ্যাকাউন্ট থেকে করা হয়েছে তা বোঝা যায়নি। এগুলো এই ফোনেই থাকবে।}}",
     "activityOnThisPhoneSummary": "{count, plural, =1{1 টি রেকর্ডিং, শুধুমাত্র এই ফোনে সংরক্ষিত} other{{count} টি রেকর্ডিং, শুধুমাত্র এই ফোনে সংরক্ষিত}}",
     "activityTranscribeAll": "সব ট্রান্সক্রাইব করুন",
     "homeRowCouldNotFinish": "“{title}” শেষ করা যায়নি",
@@ -12287,10 +12295,13 @@
     "firstMemoryGotYourVoice": "আপনার কণ্ঠ চিনে নিয়েছি",
     "paywallTrialPerMonth": "{price}/মাস",
     "firstMemoryKeepTalking": "কথা বলতে থাকুন…",
+    "pairingEmptyWake": "কোনো আলো নেই? Omi এর বোতাম একবার চাপুন। এখনও বন্ধ? এটি চার্জ করুন।",
+    "pairingEmptyBlue": "নীল আলো? Omi কে আপনার অন্য ফোন থেকে সংযোগ বিচ্ছিন্ন করুন।",
+    "pairingEmptyRed": "স্থির বা মিটমিট করা লাল আলো? Omi কে আপনার iPhone এর কাছে ধরে রাখুন।",
     "pairingClosedCheckLight": "কোনো আলো নেই? চালু করতে বোতামটি একবার চাপুন।",
     "pairingClosedCheckCharge": "এখনও আলো নেই? কয়েক মিনিট চার্জ করুন।",
     "pairingClosedCheckNear": "ডিভাইসটি আপনার ফোনের পাশে রেখে আবার চেষ্টা করুন।",
-    "pairingPickerClosed": "পেয়ারিং উইন্ডো বন্ধ করা হয়েছে।",
+    "pairingPickerClosed": "কোনো ডিভাইস নির্বাচন করা হয়নি।",
     "syncCardNoNewRecordings": "সিঙ্ক করার মতো নতুন রেকর্ডিং নেই",
     "localAudioKeepRecentConfirmTitle": "শুধু গত ৭ দিন রাখবেন?",
     "pairingSetupFailed": "সেটআপ সম্পূর্ণ হয়নি। ডিভাইসটি ফোনের কাছে রেখে আবার চেষ্টা করুন।",
@@ -12323,7 +12334,7 @@
     "speakerClipStop": "ক্লিপ থামান",
     "localAudioKeepAlwaysSubtitle": "প্রতিটি রেকর্ডিং এই ফোনে থাকে।",
     "firstMemoryTranscriptPlaceholder": "আপনি কথা বললে আপনার কথাগুলো এখানে দেখা যাবে।",
-    "pairingPickerUnavailable": "পেয়ারিং উইন্ডো খোলা যায়নি। একটু পরে আবার চেষ্টা করুন।",
+    "pairingPickerUnavailable": "সংযোগ শুরু করা যায়নি। কিছুক্ষণ পর আবার চেষ্টা করুন।",
     "pairingLookingForDevice": "আপনার ডিভাইস খোঁজা হচ্ছে…",
     "localAudioKeepRecentConfirmAction": "পুরোনো অডিও সরান",
     "firstMemoryMicrophoneNeeded": "আপনার কথা শুনতে Omi-এর মাইক্রোফোন দরকার।",
@@ -12334,7 +12345,7 @@
     "firstMemoryFreeTalkTitle": "Omi-কে আপনার সপ্তাহের কথা বলুন",
     "onTheWayMovingFromOmi": "আপনার Omi থেকে এই ফোনে অডিও সরানো হচ্ছে। আসার সঙ্গে সঙ্গে কথোপকথন দেখা যাবে।",
     "pairingConnectFailed": "সংযোগ করা যায়নি। দেখুন আলোটি লাল কি না এবং এটি আপনার ফোনের পাশে আছে কি না, অথবা অন্য ডিভাইস বেছে নিন।",
-    "permissionPrimingLocationBody": "Omi প্রতিটি কথোপকথন কোথায় হয়েছে তা নোট করে, যাতে পরে স্থান দিয়ে খুঁজে পেতে পারেন। সেটিংসে যেকোনো সময় এটি বদলাতে পারেন।",
+    "permissionPrimingLocationBody": "Omi আপনার অবস্থান ব্যবহার করে কথোপকথন কোথায় হয়েছিল তা নোট করতে এবং এআই ও ওয়েব সার্চ ব্যবহার করে চ্যাটে স্থানীয় উত্তর দিতে (যেমন আবহাওয়া এবং কাছাকাছি জায়গা)। আপনি সেটিংস থেকে যেকোনো সময় এটি পরিবর্তন করতে পারেন।",
     "deviceOnboardingEndConversationSaved": "সংরক্ষিত। নতুন কথোপকথন শুরু।",
     "permissionPrimingNotificationsCta": "নোটিফিকেশনের অনুমতি দিন",
     "localAudioKeepUntilDeleted": "আপনি মুছে না ফেলা পর্যন্ত",
@@ -12351,7 +12362,7 @@
     "pairingWakeStepClose": "এটিকে আপনার ফোনের পাশে রাখুন, তারপর চালিয়ে যান-এ ট্যাপ করুন।",
     "pairingChooseDifferentDevice": "অন্য ডিভাইস বেছে নিন",
     "pairingStillConnecting": "এখনও সংযোগ হচ্ছে… দেখুন আলোটি লাল কি না এবং এটি আপনার ফোনের একেবারে পাশে আছে কি না।",
-    "pairingSwitchingDevice": "এই ডিভাইসটি বন্ধ করা হচ্ছে…",
+    "pairingSwitchingDevice": "এই সংযোগ বন্ধ করা হচ্ছে…",
     "pairingHelpTitle": "পেয়ারিং সহায়তা",
     "pairingHelpLightTitle": "আলোর অর্থ",
     "pairingHelpLightRed": "লাল: চালু এবং পেয়ার করার জন্য প্রস্তুত",
@@ -12366,11 +12377,18 @@
     "pairingHelpKeepClose": "Omi-কে আপনার ফোনের একেবারে পাশে রাখুন এবং Bluetooth চালু রাখুন।",
     "pairingHelpRestart": "Omi বন্ধ করে আবার চালু করুন, তারপর আবার চেষ্টা করুন।",
     "pairingHelpOtherDevices": "অন্য ডিভাইস ব্যবহার করছেন? সমর্থিত সব ডিভাইস দেখুন",
-    "connectAgentChatApps": "চ্যাট অ্যাপ",
     "connectClaudeTitle": "Claude সংযোগ করুন",
     "connectClaudeStepCopy": "আমরা Omi-এর সার্ভার লিংক কপি করি",
     "connectClaudeStepAdd": "কাস্টম কানেক্টরে লিংকটি পেস্ট করুন",
     "connectClaudeStepApprove": "Add, তারপর Connect-এ ট্যাপ করুন এবং Omi-তে সাইন ইন করুন",
+    "connectClaudeStepRoutine": "নাম দিন Omi এবং আমরা যা কপি করেছি তা পেস্ট করুন",
+    "connectClaudeStepApi": "API, তারপর Create-এ ট্যাপ করুন",
+    "connectClaudeStepToken": "টোকেনটি কপি করুন, ফিরে এসে পেস্ট করুন",
+    "connectClaudePasteEmpty": "পেস্ট করার মতো কিছু নেই। আগে Claude-এ কপি করুন।",
+    "connectClaudeTokenMissing": "এটি টোকেন নয়। Claude-এ কপি করে এখানে পেস্ট করুন।",
+    "connectClaudeRejected": "Claude এই টোকেনটি গ্রহণ করেনি। Claude-এ নতুন একটি তৈরি করে পেস্ট করুন।",
+    "connectClaudeStepLink": "Done-এ ট্যাপ করুন, API লিঙ্কটি কপি করুন, ফিরে এসে পেস্ট করুন",
+    "connectClaudeLinkMissing": "এটি API লিঙ্ক নয়। Claude-এ কপি করে এখানে পেস্ট করুন।",
     "connectClaudeOpen": "লিংক কপি করে Claude খুলুন",
     "disconnectClaude": "Claude সংযোগ বিচ্ছিন্ন করুন",
     "disconnectClaudeQuestion": "Claude-এর সংযোগ বিচ্ছিন্ন করবেন?",
@@ -12397,7 +12415,7 @@
     "pairingRemoveDevice": "Omi থেকে সরান",
     "pairingRemoveDeviceFailed": "এই ডিভাইসটি সরানো যায়নি। আবার চেষ্টা করুন, অথবা সেটিংস > Omi > অ্যাক্সেসরিজ থেকে সরান।",
     "pairingPairNewDevice": "নতুন ডিভাইস পেয়ার করুন",
-    "pairingNewDeviceHint": "এই ফোনে আগে থেকে সেট আপ করা ডিভাইসগুলো উপরের তালিকায় আছে এবং নতুন ডিভাইস পেয়ার করার সময় সেগুলো দেখা যাবে না। তালিকায় নেই? ডিভাইসটি চালু করুন, ফোনের কাছে ধরুন, তারপর পেয়ার করুন।",
+    "pairingNewDeviceHint": "আগে সংযোগ করেছেন? উপরে থেকে এটি নির্বাচন করুন। নতুন ডিভাইস হলে এটি চালু করে আপনার ফোনের কাছে ধরে রাখুন।",
     "voiceSetupTitle": "কণ্ঠস্বর চিনতে Omi-কে শেখান",
     "voiceSetupProgress": "সম্পন্ন: {done}/{total}",
     "voiceSetupReadyTitle": "কণ্ঠস্বর শনাক্তকরণ চালু আছে",
@@ -12499,7 +12517,6 @@
     "connectAgentCopyKeyMessage": "এই কী যার হাতে থাকবে, সে আপনি এটি বাতিল না করা পর্যন্ত আপনার Omi স্মৃতি ও কথোপকথন পড়তে পারবে। শুধু {name}-এর সিক্রেট ভল্টে পেস্ট করুন, কখনোই চ্যাটে নয়।",
     "connectAgentCopyKey": "কী কপি করুন",
     "connectAgentKeyWhat": "কী",
-    "connectAgentYourAgents": "অন্যান্য এজেন্ট",
     "disconnectAgentQuestion": "{name} বিচ্ছিন্ন করবেন?",
     "connectMuseStepPrompt": "প্রম্পটটি Muse-এ পেস্ট করুন",
     "connectMuseStepClientId": "Omi-এর ক্লায়েন্ট আইডি লিখুন",
@@ -12509,6 +12526,8 @@
     "homeAgentCardTitle": "যে AI টুলগুলো আপনি ইতিমধ্যে ব্যবহার করছেন সেগুলো Omi-এর সাথে সংযোগ করুন",
     "onboardingAiToolsTitle": "আপনি কোন AI ব্যবহার করেন?",
     "onboardingAiToolsOther": "অন্যান্য",
+    "moreAgents": "আরও এজেন্ট",
+    "moreApps": "আরও অ্যাপ",
     "connectAgentAgents": "এজেন্টসমূহ",
     "connectAgentWaitingToConnect": "সংযোগের অপেক্ষায়",
     "connectAgentLinkOnce": "লিংকটি একবার কাজ করে এবং ১ ঘণ্টা পর মেয়াদ শেষ হয়।",
@@ -12664,6 +12683,38 @@
     "cancelOfferConfirmBody": "অর্থাৎ বছরজুড়ে {price}/মাস, তারপর বছরে {renewal}। আজ কোনো টাকা কাটা হবে না।",
     "cancelOfferConfirmSwitchBody": "আপনার প্ল্যান বার্ষিকে বদলে যাবে। অর্থাৎ বছরজুড়ে {price}/মাস, তারপর বছরে {renewal}। আজ কোনো টাকা কাটা হবে না।",
     "cancelOfferConfirmKeep": "আমার প্ল্যান রাখুন",
+    "cancelTrialTitle30": "৩০ দিন নিন, বিনামূল্যে",
+    "cancelTrialTitle45": "আরও ১৫ দিন নিন, বিনামূল্যে",
+    "cancelTrialSub30": "এক সপ্তাহ দ্রুত কেটে যায়। পুরো মাসটা আমাদের পক্ষ থেকে।",
+    "cancelTrialSub45": "এখনও নিশ্চিত নন? সময় নিন, এটা আমাদের পক্ষ থেকে।",
+    "cancelTrialBadge": "একবারের অফার",
+    "cancelTrialWas7": "৭ দিন",
+    "cancelTrialWas30": "৩০ দিন",
+    "cancelTrialFree30": "৩০ দিন\nবিনামূল্যে",
+    "cancelTrialFree45": "৪৫ দিন\nবিনামূল্যে",
+    "cancelTrialUnit": "Omi Pro",
+    "cancelTrialToday": "আজ $0",
+    "cancelTrialTodayBody": "Pro-এর সবকিছু চালু থাকবে।",
+    "cancelTrialReminder": "কোনো চমক নেই",
+    "cancelTrialReminderBody": "শেষ হওয়ার ৩ দিন আগে আমরা মনে করিয়ে দেব।",
+    "cancelTrialTermsYear": "{date} পর্যন্ত বিনামূল্যে, তারপর বছরে {price}। তার আগে যেকোনো সময় বাতিল করুন।",
+    "cancelTrialTermsMonth": "{date} পর্যন্ত বিনামূল্যে, তারপর মাসে {price}। তার আগে যেকোনো সময় বাতিল করুন।",
+    "cancelTrialAccept30": "৩০ দিন বিনামূল্যে নিন",
+    "cancelTrialAccept45": "আরও ১৫ দিন বিনামূল্যে নিন",
+    "cancelPaidTitleMonth": "পরের মাস মাত্র {price}-এ",
+    "cancelPaidTitleYear": "পরের বছরের অর্ধেক খরচ আমাদের",
+    "cancelPaidSubtitle": "Omi Pro-এর সঙ্গে থাকুন আর সব সুবিধা আগের মতোই পান।",
+    "cancelPaidAcceptMonth": "{price}-এ এক মাস নিন",
+    "cancelPaidAcceptYear": "৬ মাস বিনামূল্যে নিন",
+    "cancelPaidFreeYear": "৬ মাস\nবিনামূল্যে",
+    "cancelPaidUnitYear": "পরের বছরের সাবস্ক্রিপশনে",
+    "cancelPaidUnitMonth": "পুরো এক মাস Omi Pro ব্যবহারের জন্য",
+    "cancelPaidTodayYear": "{date} পর্যন্ত আপনার সাবস্ক্রিপশন চালু থাকবে।",
+    "cancelPaidTodayMonth": "{price}-এর মাসটি শুরু হবে {date} থেকে।",
+    "cancelPaidFact": "সব সুবিধাই চালু থাকবে",
+    "cancelPaidFactBody": "Omi Pro-এর সব সুবিধা রাখুন।",
+    "cancelPaidTermsMonth": "{price} কাটা হবে {date} তারিখে, এরপর মাসে {renewal} করে {renewalDate} থেকে। যেকোনো সময় বাতিল করতে পারবেন।",
+    "cancelPaidTermsYear": "এক বছরের জন্য {price} কাটা হবে {date} তারিখে, এরপর বছরে {renewal} করে {renewalDate} থেকে। যেকোনো সময় বাতিল করতে পারবেন।",
     "deviceCalendarTitle": "ডিভাইস ক্যালেন্ডার",
     "deviceCalendarConnectBody": "মিটিং নোট এবং চ্যাটের জন্য এই ডিভাইস থেকে ক্যালেন্ডার সিঙ্ক করুন।",
     "deviceCalendarAccessOff": "ক্যালেন্ডার অ্যাক্সেস বন্ধ আছে। সেটিংসে এটি চালু করুন।",
@@ -12824,10 +12875,6 @@
     "phoneHelpProBody": "চার্জারের জন্য অপেক্ষা ছাড়াই রিয়েল-টাইম ক্লাউড প্রতিলিপি এবং স্পিকার লেবেল পেতে আপগ্রেড করুন।",
     "leadAgentNeedsSetup": "{name} এখনও ভয়েস সেট আপ করেনি। এই প্রম্পটটি কপি করে {name}-কে পাঠান, যাতে এটি আপনার পেন্ড্যান্ট বোতামের উত্তর দিতে পারে।",
     "leadAgentCopySetupPrompt": "ভয়েস সেটআপ প্রম্পট কপি করুন",
-    "leadAgentStatusListening": "প্রধান · শুনছে",
-    "leadAgentStatusWebhook": "প্রধান · Webhook",
-    "leadAgentStatusQueuing": "প্রধান · অফলাইনে অপেক্ষা করছে",
-    "leadAgentStatusVoiceReady": "ভয়েস প্রস্তুত",
     "leadAgentSentTo": "{name}-কে পাঠানো হয়েছে",
     "leadAgentSentDelivered": "{name}-কে পাঠানো হয়েছে · ডেলিভার হয়েছে",
     "leadAgentSentQueued": "{name}-কে পাঠানো হয়েছে · সারিবদ্ধ",
@@ -12865,11 +12912,11 @@
     "freshSamplePlace": "Sam-এর সঙ্গে কফি",
     "freshSamplePlaceDetail": "শহরের কেন্দ্র · সকাল ১০:৩০",
     "freshNotificationsOffTitle": "বিজ্ঞপ্তি বন্ধ আছে",
-    "freshNotificationsOffBody": "সারাংশ বা কাজ কখন তৈরি হলো, তা জানতে পারবেন না।",
+    "freshNotificationsOffBody": "সারাংশ বা কাজ প্রস্তুত হলে আপনি বিজ্ঞপ্তি পাবেন না।",
     "freshLocationOffTitle": "অবস্থান বন্ধ আছে",
     "freshLocationOffBody": "কথোপকথন কোথায় হয়েছিল, তা দেখা যাবে না।",
     "freshTurnOnInSettings": "সেটিংসে চালু করুন",
-    "freshContinueWithout": "এটি ছাড়াই চালিয়ে যান",
+    "freshContinueWithout": "তবুও চালিয়ে যান",
     "freshMoreLanguages": "আরও ভাষা",
     "freshRedLightReady": "লাল আলো মানে এটি সংযোগের জন্য প্রস্তুত।",
     "freshKickerTour": "পরিচিতি",
@@ -12883,9 +12930,9 @@
     "freshVoiceHeadphonesDetail": "ব্যক্তিগত, শুধু আপনার কানে",
     "freshVoiceAlwaysDetail": "হেডফোন না থাকলে ফোনের স্পিকারে",
     "freshKickerPower": "চালু ও বন্ধ",
-    "freshTurnOffTitle": "চলুন শিখি কীভাবে Omi বন্ধ করবেন",
+    "freshTurnOffTitle": "আপনার Omi বন্ধ করুন",
     "freshTurnOffDetail": "আলো নিভে যায় এবং Omi বন্ধ হয়ে যায়",
-    "freshTurnOnTitle": "চলুন শিখি কীভাবে Omi চালু করবেন",
+    "freshTurnOnTitle": "আপনার Omi আবার চালু করুন",
     "freshTurnOnPress": "বোতামটি একবার চাপুন",
     "freshTurnOnDetail": "Omi ভাইব্রেট করে আবার রেকর্ডিং শুরু করে",
     "freshLightBlue": "নীল",
@@ -12938,15 +12985,20 @@
     "processingAboutMinutes": "{count, plural, =1{প্রায় {count} মিনিট} other{প্রায় {count} মিনিট}}",
     "processingAboutHours": "{count, plural, =1{প্রায় {hours} ঘণ্টা} other{প্রায় {hours} ঘণ্টা}}",
     "waitingForSound": "শব্দের জন্য অপেক্ষা",
+    "agentHandoffNotDelivered": "পৌঁছায়নি",
+    "agentHandoffUnconfirmedTitle": "নিশ্চিত নয়",
+    "agentHandoffUnconfirmed": "{name} হয়তো এটি আগেই পেয়ে গেছে। আবার বলার আগে {name} দেখে নিন।",
+    "agentHandoffAtLimit": "{name} তার সীমায় পৌঁছেছে",
+    "agentHandoffNotConnected": "{name} সংযুক্ত নেই",
+    "agentHandoffDeclined": "পাঠানো হয়নি। Omi নিজে এটি করতে পারে না।",
+    "agentHandoffEarlierMessages": "সাম্প্রতিক চ্যাট বার্তাগুলোও সঙ্গে যাবে।",
+    "agentHandoffIncluded": "পরের একটি অনুরোধে অন্তর্ভুক্ত করা হয়েছে।",
+    "agentHandoffAsksOnce": "পরের বার Omi সরাসরি পাঠাবে, প্রয়োজনে সাম্প্রতিক বার্তাসহ।",
+    "agentHandoffTakesButton": "Omi-এর বদলে {name} আপনার পেন্ড্যান্ট বোতামেরও উত্তর দেবে। আপনি এটি ইন্টিগ্রেশনগুলি থেকে বদলাতে পারবেন।",
     "pendantButtonTitle": "পেন্ড্যান্ট বোতাম",
-    "pendantButtonOmi": "Omi (ডিফল্ট)",
     "pendantButtonOmiDetail": "আপনার পেন্ড্যান্ট বোতামের উত্তর দেয়",
-    "pendantButtonLiveWebhook": "লাইভ · Webhook",
-    "pendantButtonLiveListening": "লাইভ · শুনছে",
-    "pendantButtonQueuing": "প্রস্তুত · অফলাইনে সারিবদ্ধ",
+    "pendantButtonPressOnce": "{name}-এর সঙ্গে কথা বলতে একবার চাপুন",
     "pendantButtonNeedsSetup": "ভয়েস সেটআপ প্রয়োজন",
-    "pendantButtonSetUpAgent": "ভয়েসের জন্য একটি এজেন্ট সেট আপ করুন…",
-    "pendantButtonSetUpHint": "এই তালিকার কোনো এজেন্টে ট্যাপ করে সংযোগ করুন বা তার ভয়েস সেটআপ প্রম্পট কপি করুন।",
     "pendantButtonSendTest": "টেস্ট পাঠান",
     "pendantButtonTestDelivered": "পৌঁছে দেওয়া হয়েছে",
     "pendantButtonTestDeliveredIn": "{latencyMs} ms-এ পৌঁছে দেওয়া হয়েছে",
@@ -12958,5 +13010,40 @@
     "pendantButtonTestStatus": "Webhook {code} কোড ফেরত দিয়েছে",
     "pendantButtonTestRateLimited": "অনেক বেশি টেস্ট। এক মিনিট অপেক্ষা করে আবার চেষ্টা করুন।",
     "pendantButtonTestFailed": "টেস্ট পাঠানো যায়নি। আবার চেষ্টা করুন।",
-    "updatePaymentMethod": "পেমেন্ট পদ্ধতি আপডেট করুন"
+    "updatePaymentMethod": "পেমেন্ট পদ্ধতি আপডেট করুন",
+    "storageDeleteAllUnconfirmedNote": "নিশ্চিত করা ব্যাকআপ ছাড়া অডিও ({duration}) চিরতরে হারিয়ে যেতে পারে।",
+    "exportIncomplete": "Omi আপনার সব ডেটা অন্তর্ভুক্ত করতে পারেনি। কোনো ফাইল শেয়ার করা হয়নি।",
+    "exportSaveFailed": "এই ডিভাইসে এক্সপোর্ট সংরক্ষণ করা যায়নি। উপলব্ধ স্টোরেজ পরীক্ষা করুন এবং আবার চেষ্টা করুন।",
+    "syncInvalidFile": "Omi এই ফরম্যাটের ফাইল আপলোড করতে পারেনি। সাহায্যের জন্য সাপোর্টের সাথে যোগাযোগ করুন।",
+    "transcriptReadUnavailable": "আমরা এখন এই প্রতিলিপি লোড করতে পারছি না।",
+    "connectDotStepPaste": "কপি করা বার্তাটি আপনার Dot-এ পেস্ট করুন।",
+    "connectDotSetUp": "Dot-এ সেটআপ করুন",
+    "homeOfflineUpdated": "অফলাইন · {time} আপডেট করা হয়েছে",
+    "homeCouldNotRefreshUpdated": "রিফ্রেশ করা যায়নি · {time} আপডেট করা হয়েছে",
+    "homeLastUpdated": "সর্বশেষ আপডেট {time}",
+    "batteryAfterFirstCharge": "প্রথম চার্জের পর ব্যাটারি দেখা যাবে (~২০–৩০ মিনিট)",
+    "batteryChargingFirstReading": "ব্যাটারি চার্জ হচ্ছে · রিডিং আসবে ~২০–৩০ মিনিটে",
+    "batteryFirstChargeSheetTitle": "ব্যাটারি রিডিং",
+    "batteryFirstChargeSheetBody": "প্রথম চার্জের পরে Omi এর ব্যাটারির শতাংশ নির্ভরযোগ্য হয়ে ওঠে। তার আগে আমরা এটি লুকিয়ে রাখি, যাতে আপনি ভুল সংখ্যা না দেখেন।",
+    "batteryFirstChargeReliableLabel": "নির্ভরযোগ্য রিডিং",
+    "batteryFirstChargeReliableValue": "চার্জারে প্রায় ২০–৩০ মিনিট",
+    "batteryFirstChargeFullLabel": "সম্পূর্ণ চার্জ",
+    "batteryFirstChargeFullValue": "প্রায় ৪৫–৬০ মিনিট",
+    "batteryFirstChargeUnplugTip": "চার্জের সময় রিডিং লুকানো থাকতে পারে, যতক্ষণ না আপনি চার্জার থেকে Omi সাময়িকভাবে নামিয়ে নেন।",
+    "useLocationInChat": "চ্যাটে অবস্থান ব্যবহার করুন",
+    "useLocationInChatDesc": "আবহাওয়া এবং কাছাকাছি জায়গার মতো স্থানীয় উত্তরের জন্য Omi চ্যাট ও ওয়েব সার্চের সাথে আপনার অবস্থান শেয়ার করুন।",
+    "pairingTurnBluetoothOn": "ব্লুটুথ চালু করুন",
+    "pairingAndroidBluetoothOff": "ব্লুটুথ বন্ধ আছে। আপনার Omi খুঁজে পেতে এটি চালু করুন।",
+    "pairingBluetoothWaiting": "ব্লুটুথ প্রস্তুত হওয়ামাত্রই Omi খুঁজতে শুরু করবে।",
+    "pairingBluetoothUnavailable": "আপনার ফোনের ব্লুটুথ সেটিংস পরীক্ষা করুন এবং আবার চেষ্টা করুন।",
+    "pairingNearbyDevices": "নিকটবর্তী ডিভাইসের অনুমতি দিন",
+    "pairingNearbyReason": "আপনার ওয়্যারেবল ডিভাইস খুঁজে পেতে এবং তার সাথে সংযোগ করতে Omi-র এই অনুমতির প্রয়োজন।",
+    "pairingLocationReason": "আপনার Omi খুঁজে পেতে Android-এর এই সংস্করণের লোকেশন অ্যাক্সেস প্রয়োজন।",
+    "pairingNearbySettings": "সেটিংসে অনুমতিগুলিতে ট্যাপ করুন এবং Omi-র জন্য নিকটবর্তী ডিভাইসের অনুমতি দিন।",
+    "pairingLocationSettings": "সেটিংসে অনুমতিগুলিতে ট্যাপ করুন এবং অ্যাপ ব্যবহারের সময় Omi-র জন্য লোকেশনের অনুমতি দিন।",
+    "pairingBluetoothOffTitle": "ব্লুটুথ চালু করুন",
+    "pairingBluetoothWaitingTitle": "ব্লুটুথের জন্য অপেক্ষা",
+    "pairingBluetoothUnavailableTitle": "ব্লুটুথ উপলব্ধ নয়",
+    "setupGetOmiDevice": "Omi কিনুন",
+    "pairingErrorTryAgain": "সংযোগ করা যায়নি। চলুন আবার চেষ্টা করি।"
 }

@@ -1,0 +1,81 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-01-02T03:04:05Z",
+    "firestore": {
+      "dev_api_keys/key-uid-test-w1": {
+        "fields": {
+          "created_at": {
+            "timestampValue": "2026-01-01T00:00:00Z"
+          },
+          "hashed_key": {
+            "stringValue": "hidden"
+          },
+          "key_prefix": {
+            "stringValue": "omi_dev_test"
+          },
+          "name": {
+            "stringValue": "Example"
+          },
+          "user_id": {
+            "stringValue": "other"
+          }
+        }
+      }
+    },
+    "id_seed": 7,
+    "providers": [],
+    "redis": {
+      "dev_api_key:ead3a8d4ccfe6ec9fa20e81a61acf95501ce4a68158ce2057ba95f654315345b": "{\"user_id\": \"uid-test-w1\", \"app_id\": \"developer_api\", \"scopes\": [], \"key_id\": \"key-uid-test-w1\", \"auth_context_version\": 1}"
+    }
+  },
+  "id": "developer-reads-key-foreign",
+  "normalize": [
+    "server-timestamp-in-window"
+  ],
+  "python": {
+    "commit": "a7a07b91de1719f62397f3393d2630a1aa1728d9",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "developer.key.foreign"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "detail": "Invalid API Key"
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 2,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "redis_changed": {
+      "rl:dev:key_read:app:developer_api:key:key-uid-test-w1": {
+        "ttl": 3600,
+        "type": "string",
+        "value": "1"
+      }
+    },
+    "status": 401
+  },
+  "unit": "developer-reads",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer omi_dev_bc2bf7110341ac2e689f14233f4bba31"
+      ]
+    ],
+    "method": "GET",
+    "path": "/v1/dev/key",
+    "query": []
+  }
+}

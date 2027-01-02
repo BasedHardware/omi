@@ -207,7 +207,7 @@ def test_empty_or_near_empty_retry_hands_off_with_measured_vad(near_empty):
         assert registry.get_sample_value('omi_batch_asr_windows_total', {**labels, 'outcome': 'words'}) is None
 
 
-@pytest.mark.parametrize('speech', [0.46, 1.0, 7.1])
+@pytest.mark.parametrize('speech', [1.0, 1.46, 7.1])
 def test_empty_fenced_provider_holds_positive_vad_never_terminal(setup, monkeypatch, legacy_dependencies, speech):
     client, _, binding, artifacts, legacy, alternate, _ = terminal_setup(setup, monkeypatch, legacy_dependencies)
     monkeypatch.setenv('BATCH_PIPELINE_EMPTY_ASR_SAFETY_NET_ENABLED', 'true')

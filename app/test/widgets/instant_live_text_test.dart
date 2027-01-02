@@ -27,6 +27,7 @@ import 'package:omi/providers/people_provider.dart';
 import 'package:omi/services/capture/capture_seams.dart';
 import 'package:omi/services/capture/local_segment_store.dart';
 import 'package:omi/services/capture/optimistic_processing.dart';
+import 'package:omi/services/experiments/default_on_flags.dart';
 import 'package:omi/services/live_preview/live_preview_controller.dart';
 import 'package:omi/services/live_preview/live_preview_coverage.dart';
 import 'package:omi/services/live_preview/live_preview_engine.dart';
@@ -39,7 +40,7 @@ import 'package:omi/widgets/conversation_bottom_bar.dart';
 
 import '../support/surface_render.dart';
 
-// Reliability experiment instant_live_text. A phone that sends its speech as files waits 40 s to two
+// Default-on flag instant_live_text. A phone that sends its speech as files waits 40 s to two
 // minutes for the server to show the next conversation after an End, and its own recogniser's text was
 // hidden for that whole time: Home held the Listening row back, and the open conversation's "Live on
 // this phone" lines needed the listening connection's recording to be a source, which it never is here.
@@ -164,6 +165,7 @@ void main() {
 
   tearDown(() {
     ReliabilityExperiments.overrideForTesting(null);
+    DefaultOnFlags.debugReset();
     LiveConversationEndButton.ownDeviceId = platformDeviceId;
   });
 
@@ -330,6 +332,7 @@ void main() {
     final earlier = find.byKey(const ValueKey('live_preview_tail_old'));
 
     testWidgets('vendor fallback reports only the open Transcript tab and shows its live tail', (tester) async {
+      DefaultOnFlags.overrideForTesting(InstantLiveText.enabledFlag, false);
       final state = ListenClientState.instance..resetForTest();
       final capture = await open(tester, liveDevice: null, recordingId: 'uploaded-1');
       expect(state.value.transcriptVisible, isFalse);
@@ -378,7 +381,8 @@ void main() {
       expect(tail, findsOneWidget);
       final context = tester.element(find.byType(ConversationDetailPage));
       final detail = context.read<ConversationDetailProvider>();
-      await detail.refreshConversation(read: (_) async => (item: _open(end: 22), ok: true, inaccessible: false));
+      await detail.refreshConversation(
+          read: (_) async => (item: _open(end: 22), ok: true, inaccessible: false, transcriptUnavailable: false));
       expect(detail.conversation.transcriptSegments.last.end, 22);
       await tester.pump();
       expect(catchingUp, findsNothing);
@@ -399,13 +403,14 @@ void main() {
     });
 
     testWidgets('off: a phone whose speech arrives as files sees none', (tester) async {
+      DefaultOnFlags.overrideForTesting(InstantLiveText.enabledFlag, false);
+      ReliabilityExperiments.overrideForTesting(const {});
       await open(tester, liveDevice: _phone);
       expect(find.textContaining('Server words', findRichText: true), findsWidgets);
       expect(tail, findsNothing);
     });
 
     testWidgets('on: they show under the server text when the latest speech came from this install', (tester) async {
-      ReliabilityExperiments.overrideForTesting({'instant_live_text'});
       await open(tester, liveDevice: _phone);
       expect(find.textContaining('Server words', findRichText: true), findsWidgets);
       expect(tail, findsOneWidget);
@@ -419,6 +424,7 @@ void main() {
     });
 
     testWidgets('vendor_recognizer_on_opened_app alone shows them by the same fact', (tester) async {
+      DefaultOnFlags.overrideForTesting(InstantLiveText.enabledFlag, false);
       ReliabilityExperiments.overrideForTesting({'vendor_recognizer_on_opened_app'});
       await open(tester, liveDevice: _phone);
       expect(tail, findsOneWidget);
@@ -427,13 +433,11 @@ void main() {
     });
 
     testWidgets('on: another install\'s speech, or no device from the server, shows none', (tester) async {
-      ReliabilityExperiments.overrideForTesting({'instant_live_text'});
       await open(tester, liveDevice: 'macos_0a1b2c3d');
       expect(tail, findsNothing);
     });
 
     testWidgets('on: a conversation that is not the account\'s open one shows none', (tester) async {
-      ReliabilityExperiments.overrideForTesting({'instant_live_text'});
       await open(tester, liveDevice: _phone, liveId: 'another');
       expect(tail, findsNothing);
     });

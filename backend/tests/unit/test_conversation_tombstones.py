@@ -12,12 +12,15 @@ from itertools import islice
 import os
 from pathlib import Path
 from types import SimpleNamespace, MethodType
+from typing import Any, Callable
 from unittest.mock import MagicMock, AsyncMock
 
 from fastapi import HTTPException, Response
+from starlette.datastructures import Headers
 import pytest
 
 from database.conversation_merge_policy import source_has_merge_receipt
+from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore, StrictFirestoreSnapshot
 from database import conversation_tombstones as tombstones
 from database import owner_data_registry, user_data_deletion
 from database.account_deletion_operational_holds import StoragePrefixPurgeBlocked, StoragePrefixPurgeError
@@ -27,7 +30,8 @@ from database.legal_holds import (
     LegalHoldActive,
     LegalHoldAuthorityUnavailable,
 )
-from google.api_core.exceptions import Aborted, AlreadyExists, InvalidArgument
+from google.api_core.exceptions import Aborted, AlreadyExists, GoogleAPICallError, InvalidArgument, RetryError
+from google.cloud.firestore_v1 import DELETE_FIELD
 from models.pre_pairing_quarantine import is_pre_pairing_quarantined
 from testing.import_isolation import stub_modules, AutoMockModule
 from utils.client_device import delete_was_tapped
@@ -39,15 +43,39 @@ ROOT = Path(__file__).resolve().parents[2]
 class Store:
     def __init__(self):
         self.rows = {}
+        self.full = False  # the conversation row is at the document size ceiling
 
     def collection(self, name):
         return Ref(self, name)
+
+    def collection_group(self, name):
+        if name != 'reviews':
+            raise NotImplementedError(name)
+        return NoReviews()
+
+    def document(self, path):
+        return Ref(self, path)
 
     def batch(self):
         return Batch()
 
     def get_all(self, refs, *, field_paths):
         return (ref.get(field_paths=field_paths) for ref in refs)
+
+
+class NoReviews:
+    """This store never holds a marketplace review."""
+
+    def where(self, *, filter):
+        assert filter.field_path == '__name__'
+        return self
+
+    def select(self, fields):
+        assert fields == []
+        return self
+
+    def stream(self):
+        return iter(())
 
 
 class Transaction:
@@ -62,6 +90,12 @@ class Transaction:
             self.store.rows.setdefault(ref.path, {}).update(data)
         else:
             self.store.rows[ref.path] = data
+
+    def update(self, ref, data):
+        row = {**self.store.rows[ref.path], **data}
+        if self.store.full and 'deleted' in data and DELETE_FIELD not in data.values():
+            raise InvalidArgument('The document exceeds the maximum allowed size of 1,048,576 bytes.')
+        self.store.rows[ref.path] = {key: value for key, value in row.items() if value is not DELETE_FIELD}
 
 
 class Batch:
@@ -145,8 +179,11 @@ class EqualityQuery:
             yield SimpleNamespace(reference=ref)
 
 
-def function(path, name, namespace):
+def function(path, name, namespace: dict[str, Any]) -> Callable[..., Any]:
     if path == 'routers/conversations.py' and name == 'delete_conversation':
+        namespace['GoogleAPICallError'] = GoogleAPICallError
+        namespace['Headers'] = Headers
+        namespace['RetryError'] = RetryError
         namespace['Response'] = Response
         namespace['nullcontext'] = nullcontext
         namespace['ExitStack'] = ExitStack
@@ -165,6 +202,7 @@ def function(path, name, namespace):
         namespace.setdefault('DestructiveOperationInProgress', DestructiveOperationInProgress)
         namespace.setdefault('LegalHoldActive', LegalHoldActive)
         namespace.setdefault('LegalHoldAuthorityUnavailable', LegalHoldAuthorityUnavailable)
+        function(path, '_delete_observed_conversation', namespace)
         function(path, '_delete_privacy_audio_after_response', namespace)
         function(path, '_delete_conversation_under_gate', namespace)
     node = next(
@@ -203,11 +241,74 @@ def test_tombstone_contains_only_identity_and_point_lookup_is_owner_scoped(store
     tombstones.record_deletion('u', 'c')
     row = store.rows['users/u/deleted_conversations/c']
     times = {'deleted_at', 'created_at', 'started_at'}
-    assert set(row) == {'conversation_id', 'client_session_id', 'erases_voice_samples', *times}
+    fields = {'conversation_id', 'client_session_id', 'erases_voice_samples', 'delete_scope', 'recording_claimants'}
+    assert set(row) == fields | times | {'review_history_excluded'}
+    assert row['review_history_excluded'] is True
+    assert row['recording_claimants'] == []
     assert row['started_at'] == 'original-start'
     assert row['client_session_id'] == 'session'
     assert tombstones.is_deleted('u', 'c')
     assert not tombstones.is_deleted('other-user', 'c')
+
+
+@pytest.mark.parametrize('expected_exists', [False, True])
+@pytest.mark.parametrize('deferred', [False, True])
+def test_recorded_delete_hides_the_row_before_any_later_step(store, monkeypatch, deferred, expected_exists):
+    monkeypatch.setattr('database.session_audio_purge_jobs.covered_by_delete', lambda *args: [])
+    monkeypatch.setattr('database.session_audio_purge_jobs.schedule', lambda *args: None)
+    monkeypatch.setattr(
+        'database.from_segments_chunks.purge_chunks', MagicMock(side_effect=RuntimeError('stopped here'))
+    )
+    with tombstones.defer_batch_purges('u') if deferred else nullcontext():
+        with pytest.raises(RuntimeError, match='stopped here'):
+            tombstones.record_deletion('u', 'c', expected_exists=expected_exists)
+    assert tombstones.is_deleted('u', 'c')
+    row = store.rows['users/u/conversations/c']
+    assert row['deleted'] is True
+    assert row['transcript_segments'] == [{'text': 'private'}]
+
+
+def test_recorded_delete_of_a_missing_row_adds_no_row(store):
+    del store.rows['users/u/conversations/c']
+    tombstones.record_deletion('u', 'c')
+    assert tombstones.is_deleted('u', 'c')
+    assert 'users/u/conversations/c' not in store.rows
+
+
+@pytest.mark.parametrize('segments', [[{'text': 'private'}], {'format': 'multipart', 'parts': ['p1']}])
+def test_recorded_delete_hides_a_row_at_the_size_ceiling(store, segments):
+    store.full = True
+    store.rows['users/u/conversations/c']['transcript_segments'] = segments
+    tombstones.record_deletion('u', 'c')
+    row = store.rows['users/u/conversations/c']
+    assert row['deleted'] is True and 'structured' not in row
+    assert row.get('transcript_segments') == (segments if isinstance(segments, dict) else None)
+
+
+SCOPES = list(tombstones.DeleteScope)
+
+
+@pytest.mark.parametrize('first', [None, *SCOPES])
+@pytest.mark.parametrize('second', [None, *SCOPES])
+def test_a_repeated_delete_never_narrows_its_scope(store, first, second):
+    def said():
+        return store.rows['users/u/deleted_conversations/c'].get('delete_scope')
+
+    order = [None, tombstones.DeleteScope.CONVERSATION, tombstones.DeleteScope.WITH_MEMORIES, SCOPES[0]]
+    value = {None: 'not_by_person', **{scope: scope.value for scope in SCOPES}}
+    tombstones.record_deletion('u', 'c', owes=first)
+    assert said() == value[first]
+    tombstones.record_deletion('u', 'c', owes=second)
+    assert said() == value[max(first, second, key=order.index)]
+
+
+@pytest.mark.parametrize('scope', [None, *SCOPES])
+def test_a_record_without_a_scope_can_only_get_the_widest(store, scope):
+    tombstones.record_deletion('u', 'c')
+    del store.rows['users/u/deleted_conversations/c']['delete_scope']
+    tombstones.record_deletion('u', 'c', owes=scope)
+    said = store.rows['users/u/deleted_conversations/c'].get('delete_scope')
+    assert said == ('everything' if scope is tombstones.DeleteScope.EVERYTHING else None)
 
 
 @pytest.mark.parametrize('with_row', [True, False])
@@ -220,6 +321,7 @@ def test_only_a_delete_that_a_person_started_covers_the_voice_samples_and_a_retr
     assert not tombstones.erases_voice_samples('u', 'c') and tombstones.left_voice_samples('u', 'c')
     tombstones.record_deletion('u', 'c', voice_samples_too=True)
     tombstones.record_deletion('u', 'c')
+    marker = store.rows['users/u/deleted_conversations/c']
     assert marker == {**first, 'erases_voice_samples': True}
     assert tombstones.erases_voice_samples('u', 'c') and tombstones.erases_voice_samples('u', 'gone', 'c')
     assert not tombstones.erases_voice_samples('u', 'gone') and not tombstones.erases_voice_samples('other-user', 'c')
@@ -289,6 +391,7 @@ def test_non_cascade_delete_purges_prompt_evidence_and_primary_audio_after_inten
         'released_audio_purge_paused': lambda: True,
         'delete_vector': MagicMock(),
         'delete_transcript_chunk_vectors': MagicMock(),
+        'cancel_unsourced_reminders': MagicMock(),
         'record_product_event': MagicMock(),
         'conversations_db': SimpleNamespace(
             get_conversation_raw_snapshot=lambda uid, cid, **kw: store.rows.get(f'users/{uid}/conversations/{cid}')
@@ -402,6 +505,7 @@ def test_user_delete_records_intent_before_retraction_and_cleanup(store, failure
         'delete_conversation_screen_frames': cleanup,
         'delete_conversation_and_frame_evidence': hard_delete,
         'action_items_db': MagicMock(get_action_items_by_conversation=MagicMock(return_value=[])),
+        'cancel_unsourced_reminders': MagicMock(),
         'delete_privacy_conversation_audio': MagicMock(),
         'released_audio_purge_paused': lambda: True,
         'delete_owner_prompt_embedding_cache': MagicMock(),
@@ -644,11 +748,11 @@ def test_developer_delete_purges_prompt_evidence_audio_screen_frames_and_vectors
     """#22997: the Developer API delete must not leave audio, photos, screen frames,
     and vectors behind the way a raw ``delete_conversation_with_sync_sources``
     call does."""
-    storage = AutoMockModule('utils.other.storage')
-    screen_frames = AutoMockModule('utils.screen_frames.store')
-    frame_evidence = AutoMockModule('services.conversation_frame_evidence')
-    legal_holds = AutoMockModule('database.legal_holds')
-    batch_purge = AutoMockModule('utils.conversations.deletion_batch_purge')
+    storage: Any = AutoMockModule('utils.other.storage')
+    screen_frames: Any = AutoMockModule('utils.screen_frames.store')
+    frame_evidence: Any = AutoMockModule('services.conversation_frame_evidence')
+    legal_holds: Any = AutoMockModule('database.legal_holds')
+    batch_purge: Any = AutoMockModule('utils.conversations.deletion_batch_purge')
 
     legal_holds.DestructiveGateTakeover = DestructiveGateTakeover
     legal_holds.DestructiveOperationInProgress = DestructiveOperationInProgress
@@ -663,6 +767,7 @@ def test_developer_delete_purges_prompt_evidence_audio_screen_frames_and_vectors
     frame_evidence.delete_conversation_and_frame_evidence = MagicMock(side_effect=lambda *a: calls.append('parent'))
     vector_db = SimpleNamespace(delete_vector=MagicMock(), delete_transcript_chunk_vectors=MagicMock())
 
+    reminders = MagicMock()
     delete = function(
         'routers/developer.py',
         'delete_conversation_endpoint',
@@ -674,6 +779,7 @@ def test_developer_delete_purges_prompt_evidence_audio_screen_frames_and_vectors
             'conversations_db': SimpleNamespace(get_conversation=lambda *a: {'id': 'c', 'sync_merged_from': ['donor']}),
             'released_audio_purge_paused': lambda: True,
             'vector_db': vector_db,
+            'cancel_unsourced_reminders': reminders,
         },
     )
     with stub_modules(
@@ -694,17 +800,18 @@ def test_developer_delete_purges_prompt_evidence_audio_screen_frames_and_vectors
         'u', 'c', source_ids=['donor'], owner_delete=True, keep_shared_originals=True
     )
     screen_frames.delete_conversation_screen_frames.assert_called_once_with('u', 'c')
+    reminders.assert_called_once_with('u', 'c')
     frame_evidence.delete_conversation_and_frame_evidence.assert_called_once_with('u', 'c')
     vector_db.delete_vector.assert_called_once_with('u', 'c')
     vector_db.delete_transcript_chunk_vectors.assert_called_once_with('u', 'c')
 
 
 def test_developer_delete_commits_tombstone_before_cleanup_failure(store, monkeypatch):
-    storage = AutoMockModule('utils.other.storage')
-    screen_frames = AutoMockModule('utils.screen_frames.store')
-    frame_evidence = AutoMockModule('services.conversation_frame_evidence')
-    legal_holds = AutoMockModule('database.legal_holds')
-    batch_purge = AutoMockModule('utils.conversations.deletion_batch_purge')
+    storage: Any = AutoMockModule('utils.other.storage')
+    screen_frames: Any = AutoMockModule('utils.screen_frames.store')
+    frame_evidence: Any = AutoMockModule('services.conversation_frame_evidence')
+    legal_holds: Any = AutoMockModule('database.legal_holds')
+    batch_purge: Any = AutoMockModule('utils.conversations.deletion_batch_purge')
 
     legal_holds.DestructiveGateTakeover = DestructiveGateTakeover
     legal_holds.DestructiveOperationInProgress = DestructiveOperationInProgress
@@ -783,7 +890,6 @@ def test_staging_cleanup_failure_leaves_deletion_intent_durable_and_retryable(st
 
 def test_the_record_transaction_reads_before_it_writes_what_it_owes(monkeypatch):
     from database import conversation_batch_purge_jobs as purge_jobs
-    from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
 
     database = StrictFirestore({('users', 'u', 'conversations', 'c'): {'sync_merged_from': ['donor']}})
     monkeypatch.setattr(tombstones, 'db', database)
@@ -796,5 +902,80 @@ def test_the_record_transaction_reads_before_it_writes_what_it_owes(monkeypatch)
         tombstones.record_deletion('u', 'c', expected_exists=True, owes=scope)
     key = (purge_jobs.PARTIAL_ERASURE_COLLECTION, purge_jobs.erasure_job_id('u', 'c'))
     assert database.rows[key]['audio_source_ids'] == ['donor'] and database.rows[key]['retract_memories'] is True
+    assert database.rows[('users', 'u', 'deleted_conversations', 'c')]['unresolved_source_ids'] == ['donor']
     assert tombstones.settle_partial_erasure('u', 'c', scope=scope) is True
     assert key not in database.rows
+
+
+@pytest.mark.parametrize('path', ['record', 'accept'])
+@pytest.mark.parametrize(
+    'state', ['old_marker', 'old_hidden', 'orphaned', 'reused', 'wrong_owner', 'redirect', 'missing_version']
+)
+def test_only_a_matching_owner_receipt_can_explain_a_changed_revision(monkeypatch, path, state):
+    cid = 'primary'
+    row = ('users', 'u', 'conversations', cid)
+    mark = ('users', 'u', tombstones.COLLECTION, cid)
+    revision = datetime(2026, 12, 26, 14, 15, 16, 123456, tzinfo=timezone.utc)
+    condition = tombstones.DeleteCondition(revision, True, True)
+    rows: dict[tuple[str, ...], dict[str, Any]] = {row: {'id': cid, 'updated_at': revision}}
+    if state != 'missing_version':  # StrictFirestore point snapshots lack update_time.
+        monkeypatch.setattr(StrictFirestoreSnapshot, 'update_time', revision, raising=False)
+        if state in ('old_hidden', 'orphaned', 'wrong_owner', 'redirect'):
+            rows[row]['deleted'] = True
+        if state == 'old_marker':
+            rows.pop(row)
+        if state != 'orphaned':
+            marker = ('users', 'other', tombstones.COLLECTION, cid) if state == 'wrong_owner' else mark
+            rows[marker] = {'conversation_id': cid}
+            if not state.startswith('old'):
+                rows[marker]['owner_delete'] = condition.receipt()
+        if state == 'redirect':
+            rows[row]['sync_merged_into'] = 'elsewhere'
+    database = StrictFirestore(rows)
+    monkeypatch.setattr(tombstones, 'db', database)
+    failure = (
+        tombstones.ConversationRevisionUnavailable
+        if state == 'missing_version'
+        else tombstones.ConversationRevisionChanged
+    )
+    with pytest.raises(failure), tombstones.defer_batch_purges('u'):
+        if path == 'record':
+            tombstones.record_deletion(
+                'u', cid, owes=tombstones.DeleteScope.EVERYTHING, condition=condition, voice_samples_too=True
+            )
+        else:
+            tombstones.accept_deletion(
+                'u',
+                cid,
+                firestore_client=database,
+                legal_hold_deferred=True,
+                condition=condition,
+                voice_samples_too=True,
+            )
+    assert database.rows == rows
+
+
+def test_conditional_interrupted_delete_without_a_runner_resumes_only_its_original_scope(monkeypatch):
+    cid = 'primary'
+    row = ('users', 'u', 'conversations', cid)
+    mark = ('users', 'u', tombstones.COLLECTION, cid)
+    revision = datetime(2026, 12, 26, 14, 15, 16, 123456, tzinfo=timezone.utc)
+    condition = tombstones.DeleteCondition(revision, False, False)
+    database = StrictFirestore(
+        {
+            row: {'deleted': True},
+            mark: {'conversation_id': cid, 'owner_delete': condition.receipt(), tombstones.ERASES_VOICE_SAMPLES: False},
+        }
+    )
+    monkeypatch.setattr(tombstones, 'db', database)
+    monkeypatch.setattr('database.from_segments_chunks.purge_chunks', lambda *a, **kw: None)
+    monkeypatch.setattr('database.batch_pipeline_purge.purge_batch_owner', lambda *a, **kw: None)
+    with pytest.raises(tombstones.ConversationRevisionChanged):
+        tombstones.record_deletion(
+            'u',
+            cid,
+            condition=tombstones.DeleteCondition(revision, True, False),
+            owes=tombstones.DeleteScope.EVERYTHING,
+        )
+    assert tombstones.record_deletion('u', cid, condition=condition, owes=tombstones.DeleteScope.CONVERSATION) == {cid}
+    assert database.rows[mark]['owner_delete'] == condition.receipt()

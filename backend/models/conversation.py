@@ -23,6 +23,7 @@ from pydantic import (
 
 from models.recorded_span import RecordedClock
 from models.audio_file import AudioFile
+from models.playback_spans import display_audio
 from models.calendar_context import CalendarMeetingContext
 from models.chat import Message
 from models.client_processing import ClientProcessing
@@ -66,6 +67,7 @@ __all__ = [
     'ExternalIntegrationCreateConversation',
     'MergeConversationsRequest',
     'MergeConversationsResponse',
+    'MergeJobStatusResponse',
     'PluginResult',
     'ProcessConversationRequest',
     'SearchRequest',
@@ -600,6 +602,7 @@ class Conversation(BaseModel):
     geolocation: Optional[Geolocation] = None
     photos: List[ConversationPhoto] = []
     audio_files: List[AudioFile] = []
+    audio_status: Optional[Literal['sound unavailable']] = None
     conversation_audio: Optional[ConversationAudio] = None
     private_cloud_sync_enabled: bool = False
     # Audio-timeline v2 provenance (absent on legacy and ineligible rows).
@@ -690,6 +693,12 @@ class Conversation(BaseModel):
     @model_serializer(mode='wrap')
     def _serialize_match_scores(self, handler, info):
         data = handler(self)
+        if self.audio_status is None or info.mode == 'python':
+            data.pop('audio_status', None)
+        if self.audio_status is not None and info.mode == 'python':
+            # Never persist an incomplete playback list from a display model.
+            data.pop('audio_files', None)
+            data.pop('conversation_audio', None)
         if not self.processing_deferred and 'processing_deferred' not in self.model_fields_set:
             data.pop('processing_deferred', None)
         if self.live_summary is None:
@@ -743,8 +752,18 @@ class Conversation(BaseModel):
     app_id: Optional[str] = None
     capture_group: Optional[CaptureGroup] = None
     # Server-only context. These values are never serialized into API responses or notes writes.
+    _speech_evidence: Optional[Dict[str, Any]] = PrivateAttr(default=None)
+    _pending_merge_check: Any = PrivateAttr(default=None)
+
+    def bind_speech_snapshot(self, raw) -> None:
+        from database.conversation_revisions import SnapshotRow
+
+        if self._speech_evidence is not None:
+            self._speech_evidence = SnapshotRow.projected(raw, self._speech_evidence)
+
     _pending_task_capture: Optional[str] = PrivateAttr(default=None)
     _capture_group_member_context: Optional[Dict[str, Any]] = PrivateAttr(default=None)
+    _tasks_left_out: List[Any] = PrivateAttr(default_factory=list)  # Stored tasks that are not in these notes.
 
     content_kind: Optional[ContentKind] = None
     discarded: bool = False
@@ -798,6 +817,7 @@ class Conversation(BaseModel):
     meeting_dedup_speech_s: Optional[float] = None
 
     def __init__(self, **data):
+        data = display_audio(data)
         raw_segments = data.get('transcript_segments')
         conversation_id = data.get('id')
         if isinstance(raw_segments, list) and conversation_id:
@@ -813,6 +833,50 @@ class Conversation(BaseModel):
             data['transcript_segments'] = normalized_segments
 
         super().__init__(**data)
+        # Keep the stored source clocks and scopes. Speaker resolution can rewrite them before notes.
+        self._speech_evidence = {
+            key: data[key]
+            for key in (
+                'id',
+                'owner_uid',
+                'is_deleted',
+                'v3_owner_deleted',
+                'sync_merged_into',
+                'device_key',
+                'capture_device_key',
+                'early_recording_opened',
+                'started_at',
+                'finished_at',
+                'recorded_start',
+                'transcript_segments',
+                'recording',
+                'claims',
+                'deleted',
+                'deleted_spans',
+                'send_blocked_spans',
+                'v3_audio_erased',
+                'v3_audio_purge_pending',
+                'v3_recording_text_erased',
+                'v3_text_erased',
+                'processing_deferred',
+                'v3_claims_transferred_to',
+                'v3_recording_ids',
+                'v3_derived',
+                'external_data',
+                'merge_target_job_id',
+                'sync_live_target',
+                'sync_content_revision',
+                'sync_merged_from',
+                'record_lane_owner',
+                'capture_time_trust',
+                'manual_end',
+                'client_device_id',
+                'pre_pairing_quarantined',
+                'home_hidden_reason',
+                '_recovery_transcript_decoded',
+            )
+            if key in data
+        }
         # Never merge a stale capture marker back into a processed conversation.
         pending = data.get('task_capture_pending_job_id')
         if isinstance(pending, str) and pending and pending == data.get('finalization_job_id'):
@@ -1212,6 +1276,7 @@ class MergeConversationsRequest(BaseModel):
 class MergeConversationsResponse(BaseModel):
     """Response model for merge initiation."""
 
+    job_id: str | None = Field(default=None, description="Durable job ID for polling. Absent on older servers.")
     status: str = Field(default="merging", description="Current merge status")
     message: str = Field(default="Merge started", description="Status message")
     warning: Optional[str] = Field(default=None, description="Warning message (e.g., large time gaps)")
@@ -1219,6 +1284,18 @@ class MergeConversationsResponse(BaseModel):
     merged_conversation_id: Optional[str] = Field(
         default=None, description="Stable target ID allocated at admission; the worker may not have created it yet"
     )
+
+
+class MergeJobStatusResponse(BaseModel):
+    job_id: str
+    state: Literal['queued', 'running', 'completed', 'rolled_back', 'held', 'dead_letter']
+    terminal: bool
+    outcome: Literal['success', 'rolled_back', 'held', 'failed', 'unknown']
+    failure_code: str | None
+    source_conversation_ids: list[str]
+    merged_conversation_id: str
+    updated_at: datetime | None
+    settled_at: datetime | None
 
 
 class SpeakerAnalytics(BaseModel):

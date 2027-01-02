@@ -11,6 +11,44 @@ import 'ui_test_app.dart';
 void main() {
   Finder spinner() => find.byType(CircularProgressIndicator);
 
+  testWidgets('primary button fires light haptic by default while non-primary variants stay silent', (tester) async {
+    final haptics = <String>[];
+    final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(OmiHaptics.channel, (call) async {
+      haptics.add(call.method);
+      return null;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(OmiHaptics.channel, null));
+
+    await pumpUi(
+      tester,
+      const Scaffold(
+        body: Column(
+          children: [
+            OmiButton(label: 'Primary', onPressed: _noop),
+            OmiButton.secondary(label: 'Secondary', onPressed: _noop),
+            OmiButton.tertiary(label: 'Skip', onPressed: _noop),
+            OmiButton.destructive(label: 'Delete', onPressed: _noop),
+            OmiButton(label: 'Commit', haptic: OmiHaptic.medium, onPressed: _noop),
+            OmiButton(label: 'Silent', haptic: OmiHaptic.none, onPressed: _noop),
+            OmiButton(label: 'Disabled', onPressed: null),
+          ],
+        ),
+      ),
+    );
+
+    await tester.tap(find.text('Primary'));
+    await tester.tap(find.text('Secondary'));
+    await tester.tap(find.text('Skip'));
+    await tester.tap(find.text('Delete'));
+    await tester.tap(find.text('Commit'));
+    await tester.tap(find.text('Silent'));
+    await tester.tap(find.text('Disabled'));
+    await tester.pump();
+
+    expect(haptics, ['light', 'medium']);
+  });
+
   testWidgets('an unlimited label wraps at narrow widths without losing words', (tester) async {
     const label = 'Seleccionar · Transcripción';
     var calls = 0;

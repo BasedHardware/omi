@@ -19,8 +19,9 @@ Infrastructure failures on mobile-app-checks.yml:
 * iOS Compile Check ceiling. The 40-minute timeout sat below the measured
   cold path — 39:25 of real steps plus the ~1 min post-job "Post Setup
   Flutter" cache save (run 39634604539 attempt 1) — cancelling a healthy
-  job after every real step passed. 50 is the asserted budget: above that
-  cold path with wedge headroom, while the CI budget check counts p50
+  job after every real step passed. 50 restored headroom; SCA-11555 then added
+  a 10-minute checkout cap plus a 10-minute hydration recovery, so 65 admits
+  both plus that cold path (~60:25 worst case). The CI budget check counts p50
   (19), not the ceiling.
 * Dart Analyze & Tests ceiling. The analyzer ratchet plus the full Flutter
   suite plus the ~1 min far-timezone verification measured 32:48-39:26 on
@@ -95,7 +96,7 @@ GRADLE_WRAPPER_INSTALL_RUN = "python3 .github/scripts/install_gradle_wrapper_dis
 # Steps that make the wrapper install its distribution: a direct `./gradlew`
 # call, or Flutter's build, which shells out to `./gradlew` itself.
 GRADLE_WRAPPER_INVOCATION_RE = re.compile(r"\./gradlew|flutter build apk")
-IOS_COLD_PATH_TIMEOUT_MINUTES = 50
+IOS_COLD_PATH_TIMEOUT_MINUTES = 65
 ANALYZE_AND_TEST_TIMEOUT_MINUTES = 65
 
 BUILD_GRADLE_NDK_PIN_RE = re.compile(
@@ -149,17 +150,11 @@ class MobileCIInfraGuardTests(unittest.TestCase):
             "${{ always() && (github.event_name != 'pull_request' || !cancelled()) }}",
         )
 
-    def test_only_the_named_android_merge_group_copies_remain_and_never_pass(self) -> None:
-        # Nothing starts these: the workflow has no merge_group trigger. Maven
-        # mirror and release admission checks still name the Android ones.
-        copies = {job_id for job_id in self.jobs if "merge-group" in job_id}
-        self.assertEqual(copies, {f"{job_id}-merge-group" for job_id in NDK_JOBS})
-        for job_id in copies:
-            self.assertEqual(self.jobs[job_id]["if"], "${{ github.event_name == 'merge_group' && !cancelled() }}")
-            self.assertNotIn("needs", self.jobs[job_id])
+    def test_no_merge_group_job_copies_exist_and_the_aggregate_never_passes_one(self) -> None:
+        # Nothing could start them: the workflow has no merge_group trigger.
+        self.assertEqual([job_id for job_id in self.jobs if "merge-group" in job_id], [])
 
         gate = self.jobs["mobile-release-eligibility"]
-        self.assertTrue(copies.isdisjoint(gate["needs"]))
         # Every lane green, but in a merge group, which has no lanes to certify.
         env = {key: "success" if key.endswith("_RESULT") else "false" for key in gate["steps"][0]["env"]}
         for event, code in (("merge_group", 1), ("push", 0)):
@@ -364,6 +359,28 @@ class MobileCIInfraGuardTests(unittest.TestCase):
                                               env=dict(os.environ, **env, RESULT=result, COUNT=count), timeout=5)
                         self.assertEqual(done.returncode == 0, ok)
 
+    def test_a_shard_that_ran_no_flutter_test_fails(self):
+        steps = load_workflow()["jobs"]["dart-shards"]["steps"]
+        names = [step.get("name") for step in steps]
+        guard = names.index("Require at least one executed Flutter test")
+        self.assertLess(guard, names.index("Record completed shard"))
+        done = {"type": "testDone", "hidden": False, "skipped": False}
+        for events, passes in (
+            ([done], True),
+            ([], False),
+            ([done | {"hidden": True}, done | {"skipped": True}, {"type": "done", "success": True}], False),
+        ):
+            with self.subTest(events=events), tempfile.TemporaryDirectory() as tmp:
+                report = "".join(json.dumps(event) + "\n" for event in events)
+                (Path(tmp) / "flutter-test-results.json").write_text("not json\n" + report)
+                result = subprocess.run(
+                    ["bash", "-e", "-c", steps[guard]["run"]],
+                    env=os.environ | {"GITHUB_WORKSPACE": tmp},
+                    capture_output=True,
+                    text=True,
+                )
+                self.assertEqual(result.returncode == 0, passes, result.stdout + result.stderr)
+
     def test_mobile_merge_group_scope_resolves_from_a_depth_one_checkout(self) -> None:
         def git(cwd: Path, *args: str) -> str:
             return subprocess.check_output(["git", "-C", str(cwd), *args], text=True).strip()
@@ -419,11 +436,6 @@ class MobileCIInfraGuardTests(unittest.TestCase):
                 for step in detect_action["runs"]["steps"]
                 if step["name"] == "Get changed files"
             )
-            selection = next(
-                step["run"]
-                for step in detect_action["runs"]["steps"]
-                if step.get("id") == "selection"
-            )
             output = temp / "github-output"
             env = dict(
                 os.environ,
@@ -438,17 +450,6 @@ class MobileCIInfraGuardTests(unittest.TestCase):
             detected = dict(line.split("=", 1) for line in output.read_text(encoding="utf-8").splitlines())
             self.assertEqual(detected["diff_base"], base_sha)
             self.assertEqual(detected["has_app_dart"], "true")
-            env.update(
-                FULL_CI="true",
-                HAS_FLUTTER_GENERATED=detected["has_flutter_generated"],
-                HAS_APP_DART=detected["has_app_dart"],
-                HAS_APP_JOURNEYS=detected["has_app_journeys_pr"],
-                HAS_APP_ANDROID=detected["has_app_android_pr"],
-                HAS_APP_IOS=detected["has_app_ios_compile"],
-                SELECTOR="dart",
-            )
-            subprocess.run(["bash", "-e", "-c", selection], cwd=checkout, env=env, check=True, timeout=15)
-            self.assertIn("selected=true", output.read_text(encoding="utf-8").splitlines())
 
     def test_gradle_jobs_pin_java_before_flutter_setup(self) -> None:
         for job_id in NDK_JOBS:
@@ -577,20 +578,6 @@ class MobileCIInfraGuardTests(unittest.TestCase):
                     steps[installs[0]].get("continue-on-error"),
                     f"{job_id}: the distribution fetch is never optional",
                 )
-        # The merge-group copies share the same anchored step list, so they cannot
-        # drift from the guarded lanes.
-        for pr_job, variant in (
-            ("android-compile-smoke", "android-compile-smoke-merge-group"),
-            ("android-unit-tests", "android-unit-tests-merge-group"),
-            ("android-emulator-checks", "android-emulator-checks-merge-group"),
-        ):
-            with self.subTest(anchor=variant):
-                self.assertIs(
-                    self.jobs[pr_job]["steps"],
-                    self.jobs[variant]["steps"],
-                    f"{variant}: its steps must stay the anchored {pr_job} list, or it loses the "
-                    "wrapper-distribution fetch",
-                )
 
     def test_exactly_one_ndk_cache_writer_and_it_covers_every_reader_event(self) -> None:
         for job_id in NDK_JOBS:
@@ -659,9 +646,9 @@ class MobileCIInfraGuardTests(unittest.TestCase):
         self.assertEqual(
             IOS_COLD_PATH_TIMEOUT_MINUTES,
             timeout,
-            "iOS Compile Check's ceiling must stay above the measured cold path (39:25 real "
-            "steps + ~1 min post-job cache save, run 39634604539 attempt 1) or a healthy "
-            "cold job is cancelled after every real step passes; re-measure before changing",
+            "iOS Compile Check's ceiling must admit the measured cold path (39:25 real "
+            "steps + ~1 min post-job cache save, run 39634604539 attempt 1) plus the "
+            "10-minute checkout cap and 10-minute hydration recovery; re-measure before changing",
         )
 
     def test_analyze_and_test_timeout_covers_the_measured_ceiling(self) -> None:
@@ -730,9 +717,9 @@ class MobileReleaseWorkflowContractTests(unittest.TestCase):
             self.assertIn(f"      - {job_id}", workflow)
 
         parsed = yaml.safe_load(workflow)
-        queue_job = parsed["jobs"]["android-emulator-checks-merge-group"]
-        self.assertEqual(queue_job["name"], ADMISSION.ANDROID_QUEUE_CHECK_NAME)
-        self.assertEqual([step.get("name") for step in queue_job["steps"]].count(ADMISSION.ANDROID_EMULATOR_STEP), 1)
+        emulator_job = parsed["jobs"]["android-emulator-checks"]
+        self.assertEqual(emulator_job["name"], ADMISSION.ANDROID_CHECK_NAME)
+        self.assertEqual([step.get("name") for step in emulator_job["steps"]].count(ADMISSION.ANDROID_EMULATOR_STEP), 1)
         # OTA candidates retain the base workflow and its trigger contract in test_main_push_ci_economy.py.
         for job_id in (
             "journeys-hermetic",

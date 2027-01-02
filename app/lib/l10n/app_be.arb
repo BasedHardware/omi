@@ -697,6 +697,14 @@
     "@unpairDialogMessage": {
         "description": "Unpair dialog message"
     },
+    "deviceLastKnownLocation": "Апошняе вядомае месцазнаходжанне",
+    "deviceApproximateLocation": "Прыблізкае апошняе месцазнаходжанне",
+    "deviceLastSeenWhen": "Апошняя сувязь: {when}",
+    "deviceLastSeenJustNow": "Апошняя сувязь: толькі што",
+    "deviceLocationSavedWhen": "Месцазнаходжанне захавана {when}, да адключэння прылады",
+    "openInMaps": "Адкрыць у мапах",
+    "deviceSaveLastLocation": "Захаваць апошняе месцазнаходжанне",
+    "deviceSaveLastLocationDesc": "Дайце доступ да месцазнаходжання, каб убачыць, дзе ваша прылада адключыцца ў наступны раз.",
     "deviceNotConnected": "Прылада не падключана",
     "@deviceNotConnected": {
         "description": "Device not connected header"
@@ -1462,7 +1470,7 @@
     "enterLiveSttWebsocket": "Уведзіце ваш live STT WebSocket endpoint",
     "apiKey": "Ключ API",
     "enterApiKey": "Уведзіце ваш ключ API",
-    "storedLocallyNeverShared": "Захавана на гэтым тэлефоне. Адпраўляецца толькі вашаму пастаўшчыку транскрыпцыі.",
+    "storedLocallyNeverShared": "Ключ API захоўваецца на гэтым тэлефоне і адпраўляецца вашаму правайдару расшыфроўкі.",
     "host": "Хост",
     "port": "Порт",
     "advanced": "Развінутыя",
@@ -1535,7 +1543,7 @@
     "@searchingForDevices": {
         "description": "Status text while scanning for Bluetooth devices"
     },
-    "devicesFoundNearby": "{count} {count, plural, =1{DEVICE} other{DEVICES}} FOUND NEARBY",
+    "devicesFoundNearby": "{count} {count, plural, =1{прылада} other{прылады}} побач",
     "@devicesFoundNearby": {
         "placeholders": {
             "count": {
@@ -1543,7 +1551,7 @@
             }
         }
     },
-    "pairingSuccessful": "СПАЎВАННЕ ПРАЙШЛО ПАСПЯХОВА",
+    "pairingSuccessful": "Вы падключаны!",
     "errorConnectingAppleWatch": "Памылка пры падлучэнні да Apple Watch: {error}",
     "@errorConnectingAppleWatch": {
         "placeholders": {
@@ -1584,7 +1592,7 @@
     "@backgroundActivity": {
         "description": "Title for background activity permission"
     },
-    "backgroundActivityDesc": "Каб Omi працягваў запіс, калі экран выключаны або вы пераключаецеся на іншую праграму.",
+    "backgroundActivityDesc": "Omi можа працягваць запіс, калі экран выключаны або вы карыстаецеся іншай праграмай.",
     "@backgroundActivityDesc": {
         "description": "Description for background activity permission"
     },
@@ -1723,7 +1731,7 @@
     "@enterYourName": {
         "description": "Hint text for name input field"
     },
-    "speakTranscribeSummarize": "Гавярыце. Расшыфруйце. Рэзюміруйце.",
+    "speakTranscribeSummarize": "Вы гаворыце. Omi робіць нататкі.",
     "@speakTranscribeSummarize": {
         "description": "Tagline or slogan on the welcome/auth screen"
     },
@@ -1755,23 +1763,23 @@
     "@appleWatchSetup": {
         "description": "Title for Apple Watch setup page"
     },
-    "permissionRequestedExclaim": "Дазвол запрошаны!",
+    "permissionRequestedExclaim": "Верніцеся да Apple Watch",
     "@permissionRequestedExclaim": {
         "description": "Title when permission has been requested"
     },
-    "microphonePermission": "Дазвол мікрафона",
+    "microphonePermission": "Дазвольце Omi чуць вас",
     "@microphonePermission": {
         "description": "Title for microphone permission section"
     },
-    "permissionGrantedNow": "Дазвол дадзены! Зараз:\n\nАдкрыйце прыкладанне Omi на вашым гадзінніку і дакніце \"Прадоўжыць\" ніжэй",
+    "permissionGrantedNow": "Адкрыйце Omi на Apple Watch, а потым націсніце «Працягнуць» тут.",
     "@permissionGrantedNow": {
         "description": "Instructions after permission is granted"
     },
-    "needMicrophonePermission": "Нам трэба дазвол мікрафона.\n\n1. Дакніце \"Дайце дазвол\"\n2. Дазвольце на вашым iPhone\n3. Прыкладанне на гадзінніку затворыцца\n4. Адкрыйце яго і дакніце \"Прадоўжыць\"",
+    "needMicrophonePermission": "Omi патрэбен доступ да мікрафона, каб запісваць размовы. Націсніце «Працягнуць», а потым выберыце, ці дазваляць доступ на вашым iPhone. Калі Omi закроецца на гадзінніку, адкрыйце яго зноў.",
     "@needMicrophonePermission": {
         "description": "Instructions for granting microphone permission"
     },
-    "grantPermissionButton": "Дайце дазвол",
+    "grantPermissionButton": "Працягнуць",
     "@grantPermissionButton": {
         "description": "Button to request permission"
     },
@@ -1779,7 +1787,7 @@
     "@needHelp": {
         "description": "Link to help dialog"
     },
-    "troubleshootingSteps": "Развязанне праблем:\n\n1. Пераканайцеся, што Omi ўстаноўлена на вашым гадзінніку\n2. Адкрыйце прыкладанне Omi на вашым гадзінніку\n3. Поўкайце спливаючае акно дазвола\n4. Дакніце \"Дазволіць\" пры запыте\n5. Прыкладанне на гадзінніку затворыцца - адкрыйце яго\n6. Вярніцеся і дакніце \"Прадоўжыць\" на вашым iPhone",
+    "troubleshootingSteps": "Усталюйце і адкрыйце Omi на гадзінніку. Дазвольце доступ да мікрафона, калі хочаце запісваць. Калі праграма закроецца, адкрыйце яе зноў. Потым націсніце «Працягнуць» на iPhone.",
     "@troubleshootingSteps": {
         "description": "Troubleshooting instructions for watch setup"
     },
@@ -1790,11 +1798,11 @@
     "@recordingStartedSuccessfully": {
         "description": "Success message"
     },
-    "permissionNotGrantedYet": "Дазвол яшчэ не дадзены. Калі ласка, пераканайцеся, што вы дадзілі доступ мікрафона і адкрылі прыкладанне на вашым гадзінніку.",
+    "permissionNotGrantedYet": "Omi ўсё яшчэ патрэбен доступ да мікрафона. Праверце налады, потым зноў адкрыйце Omi на гадзінніку.",
     "@permissionNotGrantedYet": {
         "description": "Error message when permission is missing"
     },
-    "errorRequestingPermission": "Памылка пры запыце дазвола: {error}",
+    "errorRequestingPermission": "Не ўдалося запытаць доступ да мікрафона. Паспрабуйце яшчэ раз.",
     "@errorRequestingPermission": {
         "description": "Error message for permission request failure",
         "placeholders": {
@@ -1803,7 +1811,7 @@
             }
         }
     },
-    "errorStartingRecording": "Памылка пры пачатку запісу: {error}",
+    "errorStartingRecording": "Не ўдалося праверыць злучэнне з Apple Watch. Паспрабуйце яшчэ раз.",
     "@errorStartingRecording": {
         "description": "Error message for recording start failure",
         "placeholders": {
@@ -1816,7 +1824,7 @@
     "@selectPrimaryLanguage": {
         "description": "Title for language selection dialog"
     },
-    "languageBenefits": "Omi выкарыстоўвае гэту мову для расшыфроўкі, рэзюме і ўспамінаў.",
+    "languageBenefits": "Omi будзе запісваць тое, што вы кажаце, і ствараць зводкі і ўспаміны на гэтай мове.",
     "@languageBenefits": {
         "description": "Explanation of why language selection matters"
     },
@@ -5821,7 +5829,7 @@
     "@iveInstalledAndOpenedTheApp": {
         "description": "Button text confirming user has installed and opened the app"
     },
-    "unableToOpenWatchApp": "Не ўдалося адкрыць прыложэнне Apple Watch. Калі ласка, ручнічна адкрыйце прыложэнне Watch на вашым Apple Watch і ўсталяйце Omi з секкіі \"Даступныя Прыложэнні\".",
+    "unableToOpenWatchApp": "Адкрыйце праграму Watch на iPhone. Знайдзіце Omi ў раздзеле «Даступныя праграмы» і націсніце «Усталяваць».",
     "@unableToOpenWatchApp": {
         "description": "Error message when Watch app cannot be opened automatically"
     },
@@ -5829,7 +5837,7 @@
     "@appleWatchConnectedSuccessfully": {
         "description": "Success message when Apple Watch connects"
     },
-    "appleWatchNotReachable": "Apple Watch яшчэ недаступна. Калі ласка, пераканайцеся, што прыложэнне Omi адкрыто на вашых гадзінках.",
+    "appleWatchNotReachable": "Не ўдалося злучыцца з Apple Watch. Адкрыйце Omi на гадзінніку і паспрабуйце яшчэ раз.",
     "@appleWatchNotReachable": {
         "description": "Error message when Apple Watch is not reachable"
     },
@@ -10282,6 +10290,7 @@
     "syncCardPausedOnPhone": "Ваша аўдыя захоўваецца на гэтым тэлефоне.",
     "unableToDetermineFirmwareVersion": "Не ўдалося вызначыць бягучую версію прашыўкі",
     "applyCodeToCurrentPlan": "Ужыць да бягучага плана",
+    "monthlyProCodeOnly": "Гэты код прызначаны для штомесячнай падпіскі Omi Pro.",
     "subscriptionCodeResult": "{result, select, applied{Код ужыты да вашага бягучага плана.} refused{Немагчыма ўжыць код. Праверце код і патрэбны план.} conflict{Код ужо выкарыстаны або план ужо мае зніжку.} rateLimited{Зашмат спроб. Пачакайце і паспрабуйце пазней.} other{Не ўдалося ўжыць код. Паспрабуйце яшчэ раз.}}",
     "promoCode": "Промакод",
     "enterPromoCode": "Увядзіце промакод",
@@ -10316,7 +10325,7 @@
     "deviceTutorial": "Як карыстацца Omi",
     "deviceOnboardingAskQuestionTitle": "Задайце Omi пытанне",
     "deviceOnboardingAskQuestionSubtitle": "Націсніце кнопку адзін раз, задайце пытанне, а пасля скончыўшы націсніце зноў",
-    "deviceOnboardingProcessingQuestion": "Апрацоўка вашага пытання…",
+    "deviceOnboardingProcessingQuestion": "Думаю…",
     "deviceOnboardingListening": "Слухаю…",
     "deviceOnboardingTurnOffTitle": "Выключыць",
     "deviceOnboardingTurnOnTitle": "Уключыць",
@@ -10330,7 +10339,7 @@
     "deviceRecordingAfterSetup": "Пасля наладкі двойчы націсніце кнопку Omi, каб пачаць запіс.",
     "deviceRecordingAutomatic": "Заўсёды",
     "deviceRecordingAutomaticHint": "Omi запісвае аўтаматычна.",
-    "deviceRecordingChoiceFailed": "Не ўдалося пацвердзіць стан запісу. Праверце злучэнне і паўтарыце спробу.",
+    "deviceRecordingChoiceFailed": "Не ўдалося пацвердзіць, ці запісвае Omi. Праверце злучэнне і паспрабуйце яшчэ раз.",
     "deviceRecordingChoiceTitle": "Калі Omi павінен запісваць?",
     "deviceRecordingOnDemand": "Па націсканні",
     "deviceRecordingOnDemandHint": "Калі тэлефон падключаны, двойчы націсніце кнопку Omi для пачатку запісу або паўзы.",
@@ -11082,7 +11091,7 @@
     "speakerLabelEarlierMatches": "{count, plural, =1{Ёсць у 1 ранейшай размове} other{Ёсць у ранейшых размовах: {count}}}",
     "speakerLabelText": "{part, select, likely{Магчыма} soundsLike{Падобна на {name}} notPerson{Не {name}} alsoTitle{Гэта таксама {name}?} alsoBody{Omi знайшоў такі ж голас у ранейшых размовах.} confirmed{Вы пацвердзілі гэту пазнаку} other{Праглядзець}}",
     "speakerLabelTalkTime": "{duration} гэтага голасу",
-    "findDeviceNoneTitle": "Omi не знойдзены",
+    "findDeviceNoneTitle": "Не ўдалося знайсці ваш Omi",
     "findDeviceNoneMessage": "Уключыце яго і трымайце побач з тэлефонам.",
     "startupFailedDetails": "Падрабязнасці",
     "couldNotLoadApiKeys": "Не ўдалося загрузіць ключы API.",
@@ -11400,7 +11409,7 @@
     "pairingBluetoothPermission": "Allow Bluetooth access for Omi in Settings, then try again.",
     "pairingNearbyPermission": "Allow Nearby devices access for Omi in Settings, then try again.",
     "pairingLocationPermission": "Allow location access for Omi in Settings so this phone can find your device, then try again.",
-    "pairingNotFoundOrDropped": "Couldn't reach your Omi. Make sure it's charged, close to your phone, and its light is blinking, then try again.",
+    "pairingNotFoundOrDropped": "Праверце, што Omi зараджаны і яго індыкатар чырвоны. Трымайце яго побач з телефонам і паспрабуйце яшчэ раз.",
     "pairingBondRecovery": "Forget Omi in your phone’s Bluetooth settings, then try pairing again.",
     "pairingHowTo": "How to pair",
     "firstCaptureWatchInstructions": "Open Omi on your Apple Watch and tap Record. Allow microphone access if asked. Your capture will sync to Omi on this phone.",
@@ -11535,9 +11544,8 @@
     "connectAgentLoadFailed": "Не ўдалося загрузіць вашы падключэнні.",
     "connectAgentActionFailed": "Нешта пайшло не так. Паспрабуйце яшчэ раз.",
     "connectChatGptTitle": "Падключыць ChatGPT",
-    "connectChatGptStepOpen": "Мы адкрываем Omi у ChatGPT",
     "connectChatGptStepApprove": "Націсніце «Падключыць», потым увайдзіце ў Omi",
-    "connectChatGptStepReturn": "Вярніцеся ў Omi",
+    "connectChatGptStepSend": "Адпраўце паведамленне, якое мы набралі за вас",
     "openChatGpt": "Адкрыць ChatGPT",
     "chatGptConnectedEverywhere": "Падключана на тэлефоне і камп'ютары",
     "tryAskingChatGpt": "Паспрабуйце спытаць у ChatGPT",
@@ -11552,12 +11560,10 @@
     "connectAgentKeyCreated": "Ключ «{name}» створаны",
     "connectAgentPrepareFailed": "Не ўдалося стварыць ключ. Праверце падключэнне і паспрабуйце яшчэ раз.",
     "copyPrompt": "Скапіраваць запыт",
-    "connectAgentActiveTitle": "{name} падключаны",
     "revokeAgentKeyQuestion": "Адклікаць ключ {name}?",
     "revokeAgentKeyMessage": "{name} адразу страціць доступ да вашай памяці Omi.",
     "reconnect": "Падключыць зноў",
     "chatGptNeedsReconnect": "Патрабуецца больш доступу. Падключыце зноў, каб выправіць.",
-    "connectAgentWaitingTitle": "{name} яшчэ не падключаўся",
     "summaryNotSummarizedYet": "Яшчэ не падсумавана",
     "summaryEmptyStateBody": "Omi можа ператварыць гэту размову ў агляд, ключавыя моманты і задачы.",
     "summaryWithOmi": "Падсумаваць з Omi",
@@ -11649,14 +11655,14 @@
     "onDeviceWhyLiveHoursUsed": "Вы дасягнулі ліміту гэтага месяца, таму Omi транскрыбаваў гэта на вашым тэлефоне.",
     "onDeviceWhySavingLiveHours": "Вы абралі транскрыбаваць на гэтым тэлефоне, каб зэканоміць выкарыстанне.",
     "onDeviceWhySummaryOnPhone": "Зводка таксама створана на гэтым iPhone.",
-    "onDeviceWhyNoSummary": "Вы захоўваеце ўсё на гэтым тэлефоне, таму зводкі няма.",
+    "onDeviceWhyNoSummary": "Для расшыфровак на тэлефоне зводкі выключаны, таму зводкі няма.",
     "onDeviceWhyCloudTitle": "Чаму гэту зводку напісаў Omi Cloud",
     "onDeviceWhyCloudIphone": "Гэты iPhone не можа сам ствараць зводкі (для гэтага патрэбны iPhone 15 Pro або навейшы). Стэнаграма створана на вашым тэлефоне, і ў Omi для зводкі адпраўлены толькі яе тэкст. Гэта не ўлічваецца ў ваша выкарыстанне.",
     "onDeviceWhyCloudPhone": "Гэты тэлефон не можа сам ствараць зводкі. Стэнаграма створана на вашым тэлефоне, і ў Omi для зводкі адпраўлены толькі яе тэкст. Гэта не ўлічваецца ў ваша выкарыстанне.",
     "onDeviceRedoWithCloud": "Перарабіць у Omi Cloud",
     "onDeviceRedoHint": "Перайдзіце на Omi Pro для падзелу суразмоўцаў і большай дакладнасці",
-    "onDeviceKeepEverything": "Захоўваць усё на гэтым тэлефоне",
-    "onDeviceKeepEverythingSubtitle": "Толькі стэнаграмы, без зводак",
+    "onDeviceKeepEverything": "Без зводак для расшыфровак на тэлефоне",
+    "onDeviceKeepEverythingSubtitle": "Для расшыфровак на тэлефоне зводкі не ствараюцца аўтаматычна. Omi па-ранейшаму можа атрымліваць гук пры расшыфроўцы ў рэальным часе і воблачнай сінхранізацыі, а тэкст у чаце, пры праўках і пасля выключэння гэтай налады.",
     "onDeviceAfterLiveHours": "Калі вы дасягнеце ліміту",
     "onDeviceWhen": "Калі",
     "onDeviceSummaries": "Зводкі",
@@ -11737,7 +11743,7 @@
     "trialUpsellRenewalTerms": "Праз {days} дзён пачнецца платны план па цане ніжэй, калі вы не адменіце раней. Адмяніць можна ў «Параметры > План і выкарыстанне».",
     "trialUpsellClaim": "Атрымаць {days} дзён пробна",
     "settingsUpgradeTrialSubtitle": "Пачніце бясплатны перыяд на {days} дзён",
-    "pairingPowerOnTitle": "Уключыце Omi",
+    "pairingPowerOnTitle": "Уключыце свой Omi",
     "pairingPowerOnSubtitle": "Націсніце кнопку адзін раз і трымайце побач з тэлефонам.",
     "walkthroughBackgroundRecordingNote": "Гатова. Omi будзе запісваць вашы размовы ў фоне.",
     "noThanks": "Не, дзякуй",
@@ -12092,6 +12098,7 @@
     "monthlyMoveTitle": "Цяпер у вас месячны тарыф",
     "monthlyMoveMessage": "{date} спісана {price}, падпіска працягваецца штомесяц. Скасаваць можна ў {settings}. Каб вярнуць грошы, напішыце на {email}.",
     "trialChargeDeclinedMessage": "Ваш план Omi не пачаўся. Абнавіце картку, каб уключыць яго.",
+    "paymentDeclinedKeepPlanMessage": "Абнавіце картку, каб захаваць {plan}",
     "paymentDeclinedMessage": "Абнавіце картку, каб вярнуць {plan}",
     "hasLinkedTasksLabel": "Ёсць звязаныя задачы",
     "hasTasksFilter": "З задачамі",
@@ -12264,6 +12271,7 @@
     "homeTakingLonger": "Займае больш часу, чым звычайна",
     "homeFinishingOpensWhenReady": "Адкрыецца, як толькі будзе гатовая",
     "activityOnThisPhone": "На гэтым тэлефоне",
+    "activityUnlinkedRecordings": "{count, plural, one{{count} запіс на гэтым тэлефоне: не ўдалося вызначыць, з якога ўліковага запісу яго зрабілі. Ён застаецца на тэлефоне.} few{{count} запісы на гэтым тэлефоне: не ўдалося вызначыць, з якога ўліковага запісу іх зрабілі. Яны застаюцца на тэлефоне.} many{{count} запісаў на гэтым тэлефоне: не ўдалося вызначыць, з якога ўліковага запісу іх зрабілі. Яны застаюцца на тэлефоне.} other{{count} запісаў на гэтым тэлефоне: не ўдалося вызначыць, з якога ўліковага запісу іх зрабілі. Яны застаюцца на тэлефоне.}}",
     "activityOnThisPhoneSummary": "{count, plural, =1{1 запіс, захоўваецца толькі на гэтым тэлефоне} other{{count} запісаў, захоўваюцца толькі на гэтым тэлефоне}}",
     "activityTranscribeAll": "Транскрыбаваць усе",
     "homeRowCouldNotFinish": "Не ўдалося завяршыць «{title}»",
@@ -12287,10 +12295,13 @@
     "firstMemoryGotYourVoice": "Ваш голас распазнаны",
     "paywallTrialPerMonth": "{price}/мес.",
     "firstMemoryKeepTalking": "Працягвайце гаварыць…",
+    "pairingEmptyWake": "Няма святла? Націсніце кнопку Omi адзін раз. Усё яшчэ не святіцца? Зарадзіце яе.",
+    "pairingEmptyBlue": "Сіняе святло? Адключыце Omi ад вашага другога тэлефона.",
+    "pairingEmptyRed": "Пастаяннае або мігаючае чырвонае святло? Держыце Omi блізка да вашага iPhone.",
     "pairingClosedCheckLight": "Няма святла? Націсніце кнопку адзін раз, каб уключыць яго.",
     "pairingClosedCheckCharge": "Святла ўсё яшчэ няма? Зарадзіце яго некалькі хвілін.",
     "pairingClosedCheckNear": "Паднясіце прыладу да тэлефона і паспрабуйце яшчэ раз.",
-    "pairingPickerClosed": "Акно спалучэння закрыта.",
+    "pairingPickerClosed": "Прыладу не выбрана.",
     "syncCardNoNewRecordings": "Няма новых запісаў для сінхранізацыі",
     "localAudioKeepRecentConfirmTitle": "Захоўваць толькі апошнія 7 дзён?",
     "pairingSetupFailed": "Не ўдалося завяршыць наладжванне. Трымайце прыладу побач з тэлефонам і паспрабуйце яшчэ раз.",
@@ -12323,7 +12334,7 @@
     "speakerClipStop": "Спыніць фрагмент",
     "localAudioKeepAlwaysSubtitle": "Усе запісы застаюцца на гэтым тэлефоне.",
     "firstMemoryTranscriptPlaceholder": "Вашы словы будуць з'яўляцца тут, пакуль вы гаворыце.",
-    "pairingPickerUnavailable": "Не ўдалося адкрыць акно спалучэння. Паспрабуйце яшчэ раз праз хвіліну.",
+    "pairingPickerUnavailable": "Не ўдалося пачаць злучэнне. Паспрабуйце яшчэ раз праз хвіліну.",
     "pairingLookingForDevice": "Пошук вашай прылады…",
     "localAudioKeepRecentConfirmAction": "Выдаліць старэйшае аўдыя",
     "firstMemoryMicrophoneNeeded": "Omi патрэбны мікрафон, каб вас чуць.",
@@ -12334,7 +12345,7 @@
     "firstMemoryFreeTalkTitle": "Раскажыце Omi пра свой тыдзень",
     "onTheWayMovingFromOmi": "Пераносім аўдыя з вашага Omi на гэты тэлефон. Размовы з'явяцца па меры пераносу.",
     "pairingConnectFailed": "Не ўдалося падключыцца. Праверце, ці гарыць чырвонае святло і ці знаходзіцца прылада побач з тэлефонам, або выберыце іншую прыладу.",
-    "permissionPrimingLocationBody": "Omi адзначае, дзе адбылася кожная размова, каб потым вы маглі знайсці яе па месцы. Гэта можна змяніць у наладах у любы час.",
+    "permissionPrimingLocationBody": "Omi выкарыстоўвае ваша месцазнаходжанне, каб адзначаць, дзе адбываліся размовы, і даваць мясцовыя адказы ў чаце (напрыклад, аб надвор'і і бліжэйшых месцах) з дапамогай ІІ і пошуку ў інтэрнэце. Вы можаце змяніць гэта ў любы час у Параметрах.",
     "deviceOnboardingEndConversationSaved": "Захавана. Пачалася новая размова.",
     "permissionPrimingNotificationsCta": "Дазволіць апавяшчэнні",
     "localAudioKeepUntilDeleted": "Пакуль вы не выдаліце",
@@ -12351,7 +12362,7 @@
     "pairingWakeStepClose": "Трымайце прыладу побач з тэлефонам, затым націсніце «Працягнуць».",
     "pairingChooseDifferentDevice": "Выберыце іншую прыладу",
     "pairingStillConnecting": "Падключэнне ўсё яшчэ выконваецца… Праверце, ці гарыць чырвонае святло і ці знаходзіцца прылада зусім побач з тэлефонам.",
-    "pairingSwitchingDevice": "Спыняем гэту прыладу…",
+    "pairingSwitchingDevice": "Завяршаем гэта злучэнне…",
     "pairingHelpTitle": "Дапамога са спалучэннем",
     "pairingHelpLightTitle": "Што азначае святло",
     "pairingHelpLightRed": "Чырвонае: прылада ўключана і гатовая да спалучэння",
@@ -12366,11 +12377,18 @@
     "pairingHelpKeepClose": "Трымайце Omi зусім побач з тэлефонам і ўключыце Bluetooth.",
     "pairingHelpRestart": "Выключыце і зноў уключыце Omi, а затым паспрабуйце яшчэ раз.",
     "pairingHelpOtherDevices": "Карыстаецеся іншай прыладай? Паглядзіце ўсе прылады з падтрымкай",
-    "connectAgentChatApps": "Чат-праграмы",
     "connectClaudeTitle": "Падключыць Claude",
     "connectClaudeStepCopy": "Скапіруем спасылку на сервер Omi",
     "connectClaudeStepAdd": "Устаўце яе ў карыстальніцкі канектар",
     "connectClaudeStepApprove": "Націсніце «Дадаць», потым «Падключыць» і ўвайдзіце ў Omi",
+    "connectClaudeStepRoutine": "Назавіце яго Omi і ўстаўце тое, што мы скапіравалі",
+    "connectClaudeStepApi": "Націсніце API, потым «Стварыць»",
+    "connectClaudeStepToken": "Скапіруйце токен, вярніцеся і ўстаўце яго",
+    "connectClaudePasteEmpty": "Няма чаго ўставіць. Спачатку скапіруйце гэта ў Claude.",
+    "connectClaudeTokenMissing": "Гэта не токен. Скапіруйце яго ў Claude і ўстаўце сюды.",
+    "connectClaudeRejected": "Claude не прыняў гэты токен. Стварыце новы ў Claude і ўстаўце яго.",
+    "connectClaudeStepLink": "Націсніце «Гатова», скапіруйце спасылку API, вярніцеся і ўстаўце яе",
+    "connectClaudeLinkMissing": "Гэта не спасылка API. Скапіруйце яе ў Claude і ўстаўце сюды.",
     "connectClaudeOpen": "Скапіяваць спасылку і адкрыць Claude",
     "disconnectClaude": "Адключыць Claude",
     "disconnectClaudeQuestion": "Адключыць Claude?",
@@ -12397,7 +12415,7 @@
     "pairingRemoveDevice": "Выдаліць з Omi",
     "pairingRemoveDeviceFailed": "Не ўдалося выдаліць гэту прыладу. Паспрабуйце яшчэ раз або выдаліце яе ў Параметрах > Omi > Аксесуары.",
     "pairingPairNewDevice": "Спалучыць новую прыладу",
-    "pairingNewDeviceHint": "Прылады, ужо наладжаныя на гэтым тэлефоне, пералічаны вышэй і не з'явяцца пры спалучэнні новай прылады. Няма ў спісе? Уключыце яе, трымайце побач з тэлефонам, а потым спалучыце.",
+    "pairingNewDeviceHint": "Ужо падключалі раней? Выберыце яго вышэй. Для новай прылады ўключыце яе і трымайце побач з телефонам.",
     "voiceSetupTitle": "Навучыце Omi распазнаваць галасы",
     "voiceSetupProgress": "Выканана: {done}/{total}",
     "voiceSetupReadyTitle": "Распазнаванне голасу ўключана",
@@ -12499,7 +12517,6 @@
     "connectAgentCopyKeyMessage": "Усе, хто мае гэты ключ, могуць чытаць вашыя ўспаміны і размовы ў Omi, пакуль вы яго не адклічаеце. Устаўце яго толькі ў сховішча сакрэтаў {name}, ніколі ў чат.",
     "connectAgentCopyKey": "Скапіраваць ключ",
     "connectAgentKeyWhat": "Ключ",
-    "connectAgentYourAgents": "Іншыя агенты",
     "disconnectAgentQuestion": "Адключыць {name}?",
     "connectMuseStepPrompt": "Устаўце запыт у Muse",
     "connectMuseStepClientId": "Увядзіце ID кліента Omi",
@@ -12509,6 +12526,8 @@
     "homeAgentCardTitle": "Падключыце да Omi AI-інструменты, якімі вы ўжо карыстаецеся",
     "onboardingAiToolsTitle": "Які ШІ вы выкарыстоўваеце?",
     "onboardingAiToolsOther": "Іншае",
+    "moreAgents": "Яшчэ агенты",
+    "moreApps": "Яшчэ праграмы",
     "connectAgentAgents": "Агенты",
     "connectAgentWaitingToConnect": "Чакае падключэння",
     "connectAgentLinkOnce": "Спасылка працуе адзін раз і мінае праз 1 гадзіну.",
@@ -12664,6 +12683,38 @@
     "cancelOfferConfirmBody": "Гэта {price}/мес. на год, потым {renewal} у год. Сёння нічога не спісваецца.",
     "cancelOfferConfirmSwitchBody": "Ваш план пераходзіць на гадавую аплату. Гэта {price}/мес. на год, потым {renewal} у год. Сёння нічога не спісваецца.",
     "cancelOfferConfirmKeep": "Захаваць мой план",
+    "cancelTrialTitle30": "Вазьміце 30 дзён бясплатна",
+    "cancelTrialTitle45": "Вазьміце яшчэ 15 дзён бясплатна",
+    "cancelTrialSub30": "Тыдзень праходзіць хутка. Увесь месяц за наш кошт.",
+    "cancelTrialSub45": "Яшчэ не ўпэўнены? Не спяшайцеся, гэта за наш кошт.",
+    "cancelTrialBadge": "Аднаразовая прапанова",
+    "cancelTrialWas7": "7 дзён",
+    "cancelTrialWas30": "30 дзён",
+    "cancelTrialFree30": "30 дзён\nбясплатна",
+    "cancelTrialFree45": "45 дзён\nбясплатна",
+    "cancelTrialUnit": "Omi Pro",
+    "cancelTrialToday": "$0 сёння",
+    "cancelTrialTodayBody": "Усё ў Pro застаецца адкрытым.",
+    "cancelTrialReminder": "Без сюрпрызаў",
+    "cancelTrialReminderBody": "Мы нагадаем за 3 дні да заканчэння.",
+    "cancelTrialTermsYear": "Бясплатна да {date}, потым {price} у год. Скасаваць можна ў любы момант да гэтага.",
+    "cancelTrialTermsMonth": "Бясплатна да {date}, потым {price} у месяц. Скасаваць можна ў любы момант да гэтага.",
+    "cancelTrialAccept30": "Атрымаць 30 дзён бясплатна",
+    "cancelTrialAccept45": "Атрымаць яшчэ 15 дзён бясплатна",
+    "cancelPaidTitleMonth": "Наступны месяц за {price}",
+    "cancelPaidTitleYear": "Аплацім палову наступнага года",
+    "cancelPaidSubtitle": "Заставайцеся з Omi Pro і захавайце ўсе свае магчымасці.",
+    "cancelPaidAcceptMonth": "Атрымаць месяц за {price}",
+    "cancelPaidAcceptYear": "Атрымаць 6 месяцаў бясплатна",
+    "cancelPaidFreeYear": "6 месяцаў\nбясплатна",
+    "cancelPaidUnitYear": "у наступным годзе падпіскі",
+    "cancelPaidUnitMonth": "за цэлы месяц Omi Pro",
+    "cancelPaidTodayYear": "Падпіска аплачана да {date}.",
+    "cancelPaidTodayMonth": "Ваш месяц за {price} пачнецца {date}.",
+    "cancelPaidFact": "Усе функцыі застануцца даступнымі",
+    "cancelPaidFactBody": "Захавайце ўсе магчымасці Omi Pro.",
+    "cancelPaidTermsMonth": "{price} за месяц {date}, потым {renewal} у месяц з {renewalDate}. Скасаваць можна ў любы момант.",
+    "cancelPaidTermsYear": "{price} за год {date}, потым {renewal} у год з {renewalDate}. Скасаваць можна ў любы момант.",
     "deviceCalendarTitle": "Каляндар прылады",
     "deviceCalendarConnectBody": "Сінхранізуйце календары з гэтай прылады для нататак паседжанняў і чату.",
     "deviceCalendarAccessOff": "Доступ да календара выключаны. Уключыце яго ў Параметрах.",
@@ -12824,10 +12875,6 @@
     "phoneHelpProBody": "Абнавіцеся, каб атрымліваць транскрыпцыю ў воблаку ў рэальным часе і пазнакі гаваркоў без чакання зараднай прылады.",
     "leadAgentNeedsSetup": "У {name} яшчэ няма наладжанага галасу. Скапіюйце гэты запыт і ўстаўце яго ў чат з {name}, каб агент мог адказваць на кнопку медальёна.",
     "leadAgentCopySetupPrompt": "Скапіяваць запыт налады галасу",
-    "leadAgentStatusListening": "Галоўны · Слухае",
-    "leadAgentStatusWebhook": "Галоўны · Webhook",
-    "leadAgentStatusQueuing": "Галоўны · Чакае па-за сеткай",
-    "leadAgentStatusVoiceReady": "Голас гатовы",
     "leadAgentSentTo": "Адпраўлена агенту {name}",
     "leadAgentSentDelivered": "Адпраўлена агенту {name} · Дастаўлена",
     "leadAgentSentQueued": "Адпраўлена агенту {name} · У чарзе",
@@ -12865,11 +12912,11 @@
     "freshSamplePlace": "Кава з Sam",
     "freshSamplePlaceDetail": "Цэнтр горада · 10:30",
     "freshNotificationsOffTitle": "Паведамленні выключаны",
-    "freshNotificationsOffBody": "Вы не даведаецеся, калі будзе гатовы вынік размовы або задача.",
+    "freshNotificationsOffBody": "Вы не атрымаеце апавяшчэнняў, калі зводкі або задачы будуць гатовы.",
     "freshLocationOffTitle": "Месцазнаходжанне выключана",
     "freshLocationOffBody": "У размовах не будзе відаць, дзе яны адбыліся.",
     "freshTurnOnInSettings": "Уключыць у наладах",
-    "freshContinueWithout": "Працягнуць без гэтага",
+    "freshContinueWithout": "Усё роўна працягнуць",
     "freshMoreLanguages": "Іншыя мовы",
     "freshRedLightReady": "Чырвонае святло азначае гатоўнасць да падключэння.",
     "freshKickerTour": "Знаёмства",
@@ -12883,9 +12930,9 @@
     "freshVoiceHeadphonesDetail": "Прыватна, толькі ў вашых вушах",
     "freshVoiceAlwaysDetail": "Дынамік тэлефона, калі няма навушнікаў",
     "freshKickerPower": "Укл. і выкл.",
-    "freshTurnOffTitle": "Пакажам, як выключыць Omi",
+    "freshTurnOffTitle": "Выключыце свой Omi",
     "freshTurnOffDetail": "Святло гасне, і Omi выключаецца",
-    "freshTurnOnTitle": "Пакажам, як уключыць Omi",
+    "freshTurnOnTitle": "Зноў уключыце свой Omi",
     "freshTurnOnPress": "Націсніце кнопку адзін раз",
     "freshTurnOnDetail": "Omi вібруе і зноў пачынае запіс",
     "freshLightBlue": "Сіняе",
@@ -12938,15 +12985,20 @@
     "processingAboutMinutes": "{count, plural, =1{Каля {count} хвіліны} other{Каля {count} хвілін}}",
     "processingAboutHours": "{count, plural, =1{Каля {hours} гадзіны} other{Каля {hours} гадзін}}",
     "waitingForSound": "Чаканне гуку",
+    "agentHandoffNotDelivered": "Не дастаўлена",
+    "agentHandoffUnconfirmedTitle": "Не пацверджана",
+    "agentHandoffUnconfirmed": "Магчыма, {name} ужо мае гэты запыт. Праверце {name}, перш чым прасіць зноў.",
+    "agentHandoffAtLimit": "Агент {name} дасягнуў ліміту",
+    "agentHandoffNotConnected": "Агент {name} не падключаны",
+    "agentHandoffDeclined": "Не адпраўлена. Omi не можа зрабіць гэта сам.",
+    "agentHandoffEarlierMessages": "Разам адпраўляюцца нядаўнія паведамленні чата.",
+    "agentHandoffIncluded": "Уключана ў пазнейшы запыт.",
+    "agentHandoffAsksOnce": "Наступны раз Omi адправіць адразу, пры патрэбе з нядаўнімі паведамленнямі.",
+    "agentHandoffTakesButton": "{name} таксама будзе адказваць на кнопку вашага медальёна замест Omi. Гэта можна змяніць у раздзеле «Інтэграцыі».",
     "pendantButtonTitle": "Кнопка медальёна",
-    "pendantButtonOmi": "Omi (прадвызначана)",
     "pendantButtonOmiDetail": "Адказвае на кнопку вашага медальёна",
-    "pendantButtonLiveWebhook": "У рэальным часу · Webhook",
-    "pendantButtonLiveListening": "У рэальным часу · Слухае",
-    "pendantButtonQueuing": "Гатовы · У чарзе па-за сеткай",
+    "pendantButtonPressOnce": "Націсніце адзін раз, каб пагаварыць з {name}",
     "pendantButtonNeedsSetup": "Патрэбна налада голасу",
-    "pendantButtonSetUpAgent": "Наладзіць агента для галасу…",
-    "pendantButtonSetUpHint": "Дакраніцеся да агента ў гэтым спісе, каб злучыць яго або скапіюваць запыт для налады яго галасу.",
     "pendantButtonSendTest": "Даслаць тэст",
     "pendantButtonTestDelivered": "Дастаўлена",
     "pendantButtonTestDeliveredIn": "Дастаўлена за {latencyMs} мс",
@@ -12958,5 +13010,40 @@
     "pendantButtonTestStatus": "Webhook вярнуў код {code}",
     "pendantButtonTestRateLimited": "Занадта шмат тэстаў. Пачакайце хвіліну і паспрабуйце яшчэ раз.",
     "pendantButtonTestFailed": "Не ўдалося даслаць тэст. Паспрабуйце яшчэ раз.",
-    "updatePaymentMethod": "Абнавіць спосаб аплаты"
+    "updatePaymentMethod": "Абнавіць спосаб аплаты",
+    "storageDeleteAllUnconfirmedNote": "Аўдыя без пацверджанай рэзервовай копіі ({duration}) можа быць страчана назаўсёды.",
+    "exportIncomplete": "Omi не змог уключыць усе вашы даныя. Ніводзін файл не быў абагулены.",
+    "exportSaveFailed": "Не атрымалася захаваць экспарт на гэтай прыладзе. Праверце даступную памяць і паспрабуйце яшчэ раз.",
+    "syncInvalidFile": "Omi не змог загрузіць файл у гэтым фармаце. Звярніцеся ў службу падтрымкі за дапамогай.",
+    "transcriptReadUnavailable": "Зараз мы не можам загрузіць гэтую транскрыпцыю.",
+    "connectDotStepPaste": "Устаўце скапіяванае паведамленне ў ваш Dot.",
+    "connectDotSetUp": "Наладзіць у Dot",
+    "homeOfflineUpdated": "Па-за сеткай · Абноўлена {time}",
+    "homeCouldNotRefreshUpdated": "Не ўдалося абнавіць · Абноўлена {time}",
+    "homeLastUpdated": "Апошняе абнаўленне {time}",
+    "batteryAfterFirstCharge": "Зарад батарэі з'явіцца пасля першай зарадкі (~20–30 хв)",
+    "batteryChargingFirstReading": "Зараджанне батарэі · паказ зараду праз ~20–30 хв",
+    "batteryFirstChargeSheetTitle": "Паказ зараду",
+    "batteryFirstChargeSheetBody": "Працэнт зараду вашай падвескі Omi становіцца надзейным пасля першай зарадкі. Да таго часу мы хаваем яго, каб вы не бачылі недакладнага ліку.",
+    "batteryFirstChargeReliableLabel": "Надзейны паказ",
+    "batteryFirstChargeReliableValue": "Каля 20–30 хвілін на зараднай прыладзе",
+    "batteryFirstChargeFullLabel": "Поўная зарадка",
+    "batteryFirstChargeFullValue": "Каля 45–60 хвілін",
+    "batteryFirstChargeUnplugTip": "Падчас зараджання паказ можа заставацца схаваным, пакуль вы не зняце Omi з зараднай прылады хоць на імгненне.",
+    "useLocationInChat": "Выкарыстоўваць месцазнаходжанне ў чаце",
+    "useLocationInChatDesc": "Абагульвайце сваё месцазнаходжанне з чатам Omi і пошукам у інтэрнэце для мясцовых адказаў, напрыклад аб надвор'і і бліжэйшых месцах.",
+    "pairingTurnBluetoothOn": "Уключыць Bluetooth",
+    "pairingAndroidBluetoothOff": "Bluetooth выключаны. Уключыце яго, каб знайсці ваш Omi.",
+    "pairingBluetoothWaiting": "Omi пачне пошук, як толькі Bluetooth будзе гатовы.",
+    "pairingBluetoothUnavailable": "Праверце налады Bluetooth на тэлефоне і паспрабуйце яшчэ раз.",
+    "pairingNearbyDevices": "Дазволіць прылады побач",
+    "pairingNearbyReason": "Omi патрэбны гэты дазвол, каб знайсці вашу носімую прыладу і падключыцца да яе.",
+    "pairingLocationReason": "Гэтая версія Android патрабуе доступу да месцазнаходжання, каб знайсці ваш Omi.",
+    "pairingNearbySettings": "У Параметрах націсніце «Дазволы» і дазвольце прылады побач для Omi.",
+    "pairingLocationSettings": "У Параметрах націсніце «Дазволы» і дазвольце месцазнаходжанне для Omi падчас выкарыстання дадатка.",
+    "pairingBluetoothOffTitle": "Уключыце Bluetooth",
+    "pairingBluetoothWaitingTitle": "Чакаем Bluetooth",
+    "pairingBluetoothUnavailableTitle": "Bluetooth недаступны",
+    "setupGetOmiDevice": "Купіць Omi",
+    "pairingErrorTryAgain": "Не ўдалося падключыцца. Паспрабуем яшчэ раз."
 }

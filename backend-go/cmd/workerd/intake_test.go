@@ -13,6 +13,7 @@ import (
 )
 
 func TestBatchIntakeConfigRequiresTLSAndSeparatePort(t *testing.T) {
+	t.Parallel()
 	cfg := config{firestoreProject: prodFirestoreProject, healthPort: 8080, metricsPort: 9090, erase: eraseConfig{port: 9443}}
 	cfg.session.edgeKey = strings.Repeat("x", 32)
 	env := map[string]string{}
@@ -37,6 +38,7 @@ func TestBatchIntakeConfigRequiresTLSAndSeparatePort(t *testing.T) {
 }
 
 func TestBatchIntakeTLSExposesOnlyBatchRoutes(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	cfg := intakeConfig{port: 10443, cert: filepath.Join(dir, "tls.crt"), key: filepath.Join(dir, "tls.key")}
 	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

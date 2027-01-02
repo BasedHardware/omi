@@ -54,6 +54,8 @@ type Store struct {
 	Jobs    convwrite.Lifecycle
 	Erase   Erasure
 	Effects convwrite.Effects
+
+	ObserveDamage func()
 }
 
 func unavailable() *apix.Error {
@@ -148,7 +150,7 @@ func read(tx *docstore.Tx, uid, id string) (record, error) {
 }
 
 func valid(d row) error {
-	if d["deleted"] == true || d["recording"] == true || playback.Quarantined(d) {
+	if d["deleted"] == true || d["recording"] == true || playback.Quarantined(d) || playback.Withdrawn(d) {
 		return missing()
 	}
 	if d["is_locked"] == true {

@@ -7,7 +7,6 @@ import 'package:awesome_notifications/awesome_notifications.dart';
 import 'package:omi/backend/http/api/privacy.dart';
 import 'package:omi/backend/http/api/users.dart';
 import 'package:omi/backend/preferences.dart';
-import 'package:omi/backend/schema/geolocation.dart';
 import 'package:omi/app_globals.dart';
 import 'package:omi/l10n/app_localizations.dart';
 import 'package:omi/services/auth_service.dart';
@@ -91,8 +90,6 @@ class UserProvider with ChangeNotifier {
   String _targetLevel = '';
   DateTime? _startTime;
 
-  Geolocation? _lastKnownLocation;
-
   // Transcription preferences
   bool _singleLanguageMode = false;
   List<String> _transcriptionVocabulary = [];
@@ -158,7 +155,6 @@ class UserProvider with ChangeNotifier {
     _sourceLevel = '';
     _targetLevel = '';
     _startTime = null;
-    _lastKnownLocation = null;
     _singleLanguageMode = false;
     _transcriptionVocabulary = [];
     _transcriptionVocabularyLoaded = false;
@@ -270,6 +266,18 @@ class UserProvider with ChangeNotifier {
     if (generation == _sessionGeneration) notifyListeners();
   }
 
+  Future<void> _persistNativeBackgroundPrivateCloudSync(String owner, bool enabled) async {
+    if (owner.isEmpty) return;
+    await SharedPreferencesUtil().saveString(
+      'nativeBackgroundPrivateCloudSyncUid',
+      owner,
+    );
+    await SharedPreferencesUtil().saveBool(
+      'nativeBackgroundPrivateCloudSyncEnabled',
+      enabled,
+    );
+  }
+
   Future<void> _loadPrivateCloudSyncStatus(int generation) async {
     final owner = SharedPreferencesUtil().uid;
     final session = SharedPreferencesUtil().accountSession;
@@ -289,6 +297,7 @@ class UserProvider with ChangeNotifier {
         _privateCloudSyncEnabled = enabled;
         SyncUploadGate.confirmAccountSync(owner, enabled);
         _privateCloudSyncKnown = true;
+        await _persistNativeBackgroundPrivateCloudSync(owner, enabled);
       }
     } catch (e) {
       if (generation != _sessionGeneration) return;
@@ -374,7 +383,9 @@ class UserProvider with ChangeNotifier {
 
     final generation = _sessionGeneration;
     try {
-      final success = await setTranscriptionPreferences(singleLanguageMode: value);
+      final success = await setTranscriptionPreferences(
+        singleLanguageMode: value,
+      );
       if (generation != _sessionGeneration) return false;
       if (success) {
         _singleLanguageMode = value;
@@ -408,7 +419,9 @@ class UserProvider with ChangeNotifier {
       }
       return success;
     } catch (e, stackTrace) {
-      Logger.error('Failed to update transcription vocabulary: $e\n$stackTrace');
+      Logger.error(
+        'Failed to update transcription vocabulary: $e\n$stackTrace',
+      );
       return false;
     } finally {
       if (generation == _sessionGeneration) {
@@ -474,7 +487,10 @@ class UserProvider with ChangeNotifier {
         (auth == null || (session != null && auth.isSessionSnapshotCurrent(session)));
   }
 
-  Future<bool> setPrivateCloudSync(bool value, {bool Function()? ownerIsCurrent}) async {
+  Future<bool> setPrivateCloudSync(
+    bool value, {
+    bool Function()? ownerIsCurrent,
+  }) async {
     final generation = _sessionGeneration;
     final owner = SharedPreferencesUtil().uid;
     final session = SharedPreferencesUtil().accountSession;
@@ -513,6 +529,7 @@ class UserProvider with ChangeNotifier {
       _privateCloudSyncEnabled = enabled;
       SyncUploadGate.confirmAccountSync(owner, enabled);
       _privateCloudSyncKnown = true;
+      await _persistNativeBackgroundPrivateCloudSync(owner, enabled);
       if (enabled != value) throw failure!;
       return true;
     } catch (e, stackTrace) {
@@ -524,44 +541,6 @@ class UserProvider with ChangeNotifier {
         _privateCloudSyncSaving = false;
         notifyListeners();
       }
-    }
-  }
-
-  Future<void> updateUserGeolocationIfNeeded(Map<String, dynamic> data) async {
-    try {
-      final newLocation = Geolocation(
-        latitude: data['latitude'],
-        longitude: data['longitude'],
-        accuracy: data['accuracy'],
-        altitude: data['altitude'],
-        time: DateTime.parse(data['time']).toUtc(),
-      );
-
-      // Ensure new location has valid coordinates before proceeding.
-      if (newLocation.latitude == null || newLocation.longitude == null) {
-        Logger.log('Received location update with null coordinates, skipping.');
-        return;
-      }
-
-      if (_lastKnownLocation != null && _lastKnownLocation!.latitude != null && _lastKnownLocation!.longitude != null) {
-        // Truncate to 4 decimal places for comparison
-        final lastLat = double.parse(_lastKnownLocation!.latitude!.toStringAsFixed(4));
-        final lastLon = double.parse(_lastKnownLocation!.longitude!.toStringAsFixed(4));
-        final newLat = double.parse(newLocation.latitude!.toStringAsFixed(4));
-        final newLon = double.parse(newLocation.longitude!.toStringAsFixed(4));
-
-        // Only update if location has changed up to 4 decimal places
-        if (lastLat == newLat && lastLon == newLon) {
-          Logger.log('User has not moved significantly (based on 4 decimal places), skipping geolocation update.');
-          return;
-        }
-      }
-
-      Logger.log('Updating user geolocation.');
-      await updateUserGeolocation(geolocation: newLocation);
-      _lastKnownLocation = newLocation;
-    } catch (e, stackTrace) {
-      Logger.error('Failed to update user geolocation: $e\n$stackTrace');
     }
   }
 
@@ -598,7 +577,9 @@ class UserProvider with ChangeNotifier {
         title: ctx?.l10n.omiSays ?? 'omi says',
         body: l10n == null
             ? 'Migrating to $targetLevel protection...'
-            : l10n.migratingToProtection(dataProtectionLevelLabel(l10n, targetLevel)),
+            : l10n.migratingToProtection(
+                dataProtectionLevelLabel(l10n, targetLevel),
+              ),
         layout: NotificationLayout.Default,
         payload: {'navigate_to': '/settings/data-privacy'},
       );
@@ -673,7 +654,9 @@ class UserProvider with ChangeNotifier {
       title: ctx?.l10n.omiSays ?? 'omi says',
       body: l10n == null
           ? 'Your data is now protected with the new $targetLevel settings.'
-          : l10n.dataProtectedWithSettings(dataProtectionLevelLabel(l10n, targetLevel)),
+          : l10n.dataProtectedWithSettings(
+              dataProtectionLevelLabel(l10n, targetLevel),
+            ),
       layout: NotificationLayout.Default,
       payload: {'navigate_to': '/settings/data-privacy'},
     );

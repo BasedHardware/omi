@@ -6,6 +6,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/session"
 )
@@ -13,6 +14,7 @@ import (
 const countedSpeech = "SELECT COALESCE(sum(seconds),0) FROM session_audio_reservations WHERE request_key LIKE 'speech:%'"
 
 func TestOverdueSpeech(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name                   string
 		overdue, repeat        bool
@@ -23,6 +25,7 @@ func TestOverdueSpeech(t *testing.T) {
 		{"young repeat", false, true, 1, 0, 30},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			f := newCoverFixture(t)
 			settlePhone(t, f, freshPhone)
 			if tc.repeat {
@@ -43,7 +46,113 @@ func TestOverdueSpeech(t *testing.T) {
 	}
 }
 
+// leftovers are the empty rows of failed splits, all ahead of the phone file at 1000 s.
+func (f coverFixture) leftovers(n int) {
+	f.t.Helper()
+	documents := map[string]map[string]any{}
+	for i := range n {
+		documents[fmt.Sprintf("users/owner/conversations/empty-%d", i)] = map[string]any{"started_at": moment(100 + float64(i)/10), "status": "in_progress", "source": "omi",
+			"client_device_id": iPhone, "record_lane_owner": "batch_live_v1", "server_batch_audio_received": false}
+	}
+	f.docs.SetAll(f.t, documents)
+}
+
+// More empty rows than a normal lookup reads must not keep a file from its answer.
+func TestOverdueSpeechReadsPastLeftovers(t *testing.T) {
+	t.Parallel()
+	for _, repeat := range []bool{false, true} {
+		t.Run(fmt.Sprint("repeat ", repeat), func(t *testing.T) {
+			t.Parallel()
+			f := newCoverFixture(t)
+			settlePhone(t, f, freshPhone)
+			f.leftovers(recordedReads + 5)
+			if repeat {
+				f.conversation("live", recording(900, span{900, 1100}))
+			}
+			f.exec(twoHours)
+			// A publication's own look stops at its limit and decides nothing.
+			if err := f.resolveSpeech(t.Context(), "owner", heldReleaseTime, &recordingLook{limit: recordedReads}); err != nil {
+				t.Fatal(err)
+			}
+			if f.one(dueCount) != 1 {
+				t.Fatal("a cut-off lookup decided the file")
+			}
+			f.exec(nextMinute)
+			if err := f.ResolveOverdueSpeech(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			if want := map[bool]float64{false: 30, true: 0}[repeat]; f.one(dueCount) != 0 || f.one(countedSpeech) != want {
+				t.Fatalf("pending %v, counted %v, want 0 and %v", f.one(dueCount), f.one(countedSpeech), want)
+			}
+			if _, ok := f.crowded["owner"]; !ok {
+				t.Fatal("the full look was not noted")
+			}
+		})
+	}
+}
+
+func TestOverdueSpeechReadsACrowdedOwnerOnceAnHour(t *testing.T) {
+	t.Parallel()
+	f := newCoverFixture(t)
+	settlePhone(t, f, freshPhone)
+	f.exec(twoHours)
+	f.noteCrowded("owner")
+	if err := f.ResolveOverdueSpeech(t.Context()); err != nil || f.one(dueCount) != 1 {
+		t.Fatalf("a second look within the hour: %v", err)
+	}
+	f.crowded["owner"] = f.Plans.Clock.Now().Add(-61 * time.Minute)
+	if err := f.ResolveOverdueSpeech(t.Context()); err != nil || f.one(dueCount) != 0 {
+		t.Fatalf("no look after an hour: %v", err)
+	}
+}
+
+// Only a recording that can still get words over the file's seconds keeps it waiting.
+func TestOverdueSpeechWaitsForAnOpenRecording(t *testing.T) {
+	t.Parallel()
+	open := map[string]any{"started_at": moment(900), "finished_at": moment(900), "status": "in_progress", "source": "omi", "client_device_id": iPhone,
+		"record_lane_owner": "batch_live_v1", "server_batch_audio_received": true}
+	closed := with(with(with(with(open, "status", "completed"), "record_audio_closed", true), "record_sealed_at", 1200.0), "server_batch_audio_end", 1100.0)
+	for name, tc := range map[string]struct {
+		row   map[string]any
+		waits bool
+	}{
+		"open with sound":             {open, true},
+		"open, never got sound":       {with(open, "server_batch_audio_received", false), false},
+		"open, sound without a flag":  {with(with(open, "server_batch_audio_received", nil), "audio_files", []any{map[string]any{}}), true},
+		"open on another phone":       {with(open, "client_device_id", "other"), false},
+		"open but deleted":            {with(open, "deleted", true), false},
+		"open, sound just before":     {with(open, "server_batch_audio_end", 950.0), true},
+		"open, quiet for hours":       {with(with(with(open, "started_at", moment(-9000)), "finished_at", moment(-8000)), "server_batch_audio_end", -8000.0), false},
+		"sealed upload, no flag":      {with(closed, "server_batch_audio_received", nil), true},
+		"sealed, flag says no sound":  {with(closed, "server_batch_audio_received", false), true},
+		"sealed, archive was empty":   {with(with(closed, "server_batch_audio_received", false), "server_batch_audio_closed", true), false},
+		"reopened by late sound":      {with(with(with(closed, "record_units_landed_seal_at", 1200.0), "record_audio_closed", false), "record_audio_partial", map[string]any{"version": 1}), true},
+		"landed with a gap":           {with(with(closed, "record_units_landed_seal_at", 1200.0), "record_audio_partial", map[string]any{"version": 1}), false},
+		"starts after the file":       {with(open, "started_at", moment(1050)), false},
+		"closed, words still to land": {closed, true},
+		"closed before the file":      {with(closed, "server_batch_audio_end", 950.0), false},
+		"landed with no words":        {with(closed, "record_units_landed_seal_at", 1200.0), false},
+		"kept without words":          {with(closed, "retained_without_transcription_at", moment(1300)), false},
+		"finished live":               {with(with(closed, "record_lane_owner", nil), "audio_files", []any{map[string]any{}}), false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newCoverFixture(t)
+			settlePhone(t, f, freshPhone)
+			f.conversation("live", tc.row)
+			f.exec(twoHours)
+			if err := f.ResolveOverdueSpeech(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			if waits := f.one(dueCount) == 1; waits != tc.waits {
+				t.Fatalf("waits %v, want %v", waits, tc.waits)
+			}
+		})
+	}
+}
+
 func TestOverdueSpeechConcurrent(t *testing.T) {
+	t.Parallel()
 	f := newCoverFixture(t)
 	settlePhone(t, f, freshPhone)
 	f.exec(twoHours)
@@ -64,6 +173,7 @@ func TestOverdueSpeechConcurrent(t *testing.T) {
 }
 
 func TestOverdueSpeechPassesBlockedOwners(t *testing.T) {
+	t.Parallel()
 	f := newCoverFixture(t)
 	settlePhone(t, f, freshPhone)
 	for i := range 10 {
@@ -92,6 +202,7 @@ func TestOverdueSpeechPassesBlockedOwners(t *testing.T) {
 }
 
 func TestOverdueSpeechContinuesAfterOwnerError(t *testing.T) {
+	t.Parallel()
 	f := newCoverFixture(t)
 	settlePhone(t, f, freshPhone)
 	admitWithMetadata(t, f.Store, "neighbour", 1000, 40, freshPhone, &session.AllowanceClaim{Period: thisMonth(), Seconds: 40})
@@ -105,6 +216,7 @@ func TestOverdueSpeechContinuesAfterOwnerError(t *testing.T) {
 }
 
 func TestOverdueSpeechIndex(t *testing.T) {
+	t.Parallel()
 	s, _ := testStore(t)
 	ctx := t.Context()
 	tx, err := s.pool.Begin(ctx)

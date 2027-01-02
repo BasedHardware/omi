@@ -48,7 +48,12 @@ func (g Gate) FreshPayload(ctx context.Context, c apix.Call, key string, maxAge 
 
 // LongPollEnabled checks the worker's owner against the same rule as apid.
 func LongPollEnabled(snapshot rules.FlagSnapshot, uid string) bool {
-	return uid != "" && rolloutHash.Available() && enabled(snapshot, uid, api.ReceiptLongPoll)
+	return FlagEnabled(snapshot, uid, api.ReceiptLongPoll)
+}
+
+// FlagEnabled evaluates one flag for a worker's owner. A missing flag is off.
+func FlagEnabled(snapshot rules.FlagSnapshot, uid, key string) bool {
+	return uid != "" && rolloutHash.Available() && enabled(snapshot, uid, key)
 }
 
 func enabled(snapshot rules.FlagSnapshot, uid, key string) bool {

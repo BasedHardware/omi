@@ -4,8 +4,14 @@ import os
 
 from config import reliability_experiments
 from config.batch_pipeline_refused_speech import go_account_selected
+from config.refactor_modes import default_on
 
 _OFF = {'false', '0', 'off', 'no'}
+
+
+def park_after_seal_enabled() -> bool:
+    """Disable new park detachments without disabling receipt readers."""
+    return os.getenv('RECORD_WAL_PARK_AFTER_SEAL_ENABLED', 'true').strip().lower() not in _OFF
 
 
 def handoff_enabled():
@@ -38,6 +44,15 @@ def device_shadow_enabled() -> bool:
     return os.getenv('RECORD_WAL_DEVICE_SHADOW_ENABLED', 'true').strip().lower() not in _OFF
 
 
+def part_shadow_percent() -> float:
+    """Percent of refused late uploads that ``recording_part_shadow`` measures. Unset is 1; 0 or not a percentage is off."""
+    try:
+        percent = float(os.getenv('SYNC_PART_CUSTODY_SHADOW_SAMPLE_PCT', '1'))
+    except ValueError:
+        return 0.0
+    return percent if 0 < percent <= 100 else 0.0
+
+
 def pending_limits():
     """Zero closes admission; malformed limits fail closed before any object write."""
     return {
@@ -55,9 +70,11 @@ def late_session_may_act(uid: str) -> bool:
     that accepts, saves or measures them must return True here for its accounts, in the same PR. Examples: #29719
     (``RECORD_WAL_ROLLOVER_IDENTITY_ENABLED`` inside ``SYNC_RECORD_COVERAGE_RECOVERY_PERCENT``, and
     ``RECORD_WAL_CLOSED_SETTLE_ENABLED``), or a device save widened to uploads whose device id still matches.
-    Today two act: the refused-speech count measures sampled accounts pinned to Go, and ``late_rollover_upload`` accepts
-    audio for the accounts it admits. Off the event loop only: there the first check of an account may miss its rule.
+    Parts custody also needs the staged WAL outside the refused-speech sample. Check off the event loop
+    because the first check of an account may miss its rollout rule.
     """
-    return go_account_selected(uid) or reliability_experiments.enabled(
-        reliability_experiments.LATE_ROLLOVER_UPLOAD_FLAG_KEY, uid
+    return (
+        default_on('SYNC_PART_CUSTODY')
+        or go_account_selected(uid)
+        or reliability_experiments.enabled(reliability_experiments.LATE_ROLLOVER_UPLOAD_FLAG_KEY, uid)
     )

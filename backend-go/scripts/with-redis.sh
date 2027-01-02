@@ -29,7 +29,8 @@ MSG
 fi
 
 work=$(mktemp -d "${TMPDIR:-/tmp}/backend-go-redis.XXXXXXXX")
-port=$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1])')
+trap 'rm -rf -- "$work"' EXIT
+port=$(python3 "$(dirname "$0")/reserve-test-port.py" "$$")
 redis-server --bind 127.0.0.1 --port "$port" --save '' --appendonly no --dir "$work" \
     --requirepass backend-go-test --daemonize no --loglevel warning >"$work/redis.log" 2>&1 &
 pid=$!

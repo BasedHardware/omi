@@ -29,6 +29,20 @@
       "why": "Hidden-paywall alert (2026-12-22): counts a new account whose released app version hides the paywall. Detached so a slow read cannot delay or fail GET /v1/users/me/subscription. Losing it at SIGKILL misses at most one telemetry count per account"
     },
     {
+      "path": "utils/batch_pipeline/record_seal_downloads.py",
+      "function": "SweepDownloads.take",
+      "kind": "submit_with_context",
+      "count": 1,
+      "why": "SCA-11858. The hourly sweeper prefetches version-pinned, read-only GCS objects. read_reference waits for each result in order and close cancels or drains unused reads. SIGKILL during planning loses only in-memory reads. No seal or cursor advance has occurred, so a later sweep can retry."
+    },
+    {
+      "path": "utils/batch_pipeline/recording_part_shadow.py",
+      "function": "Sample.finish",
+      "kind": "submit_with_context",
+      "count": 1,
+      "why": "SCA-11601 plans a 1% sample of decided 409s for aggregate metrics only: read-only, fail-open, one at a time per process and limited to 20 seconds. SIGKILL loses at most one count per process. Nothing is stored, and the phone keeps its audio."
+    },
+    {
       "path": "utils/batch_pipeline/refused_speech.py",
       "function": "_launch",
       "kind": "submit_with_context",
@@ -138,7 +152,7 @@
       "function": "ProjectionFollowups.start_retry_timer",
       "kind": "start_background_task",
       "count": 1,
-      "why": "Timer of the in-process closing retry (rule commit_wake, 2026-12-02). It holds no obligation: the failed row is still persisted in the result log, and the timer only queues one more follow-up attempt for it after a few seconds (at most 15 s stretched by half). Losing it at SIGKILL leaves the row to the follow-up discovery read, which was the only path before this change. It belongs to the serving loop's scheduler, not to a request, so there is no request to await it in. test_batch_pipeline_closing_retry.py covers the bounds, close and shutdown."
+      "why": "Timer of the in-process closing retry (2026-12-02). It holds no obligation: the failed row is still persisted in the result log, and the timer only queues one more follow-up attempt for it after a few seconds (at most 15 s stretched by half). Losing it at SIGKILL leaves the row to the follow-up discovery read, which was the only path before this change. It belongs to the serving loop's scheduler, not to a request, so there is no request to await it in. test_batch_pipeline_closing_retry.py covers the bounds, close and shutdown."
     },
     {
       "path": "utils/batch_pipeline/projection_prefetch.py",
@@ -169,20 +183,6 @@
       "why": "pre-existing; unreviewed; LIVE RISK: startup supervisor (not request-backed) runs reconcile(recover_quarantine=True); QuarantineRecovery.dispatch falls back to inline paid recover() on enqueue failure, and BATCH_PIPELINE_RECOVERY_TASKS_ENABLED=false restores the pre-#22149 shape"
     },
     {
-      "path": "utils/batch_pipeline/shadow_intake.py",
-      "function": "offer_upload",
-      "kind": "start_background_task",
-      "count": 3,
-      "why": "reviewed safe (#23003): best-effort shadow reserve, late-reserve drop and staging of private copies; legacy keeps its own paths, ledger and processing, so a loss at SIGKILL drops one shadow sample. A stranded shadow job is settled as error by the worker reaper after 1h and its control rows carry TTLs; copies live in the dying container's temp directory. #23748 adds one tracked pair-only qualification offer, which awaits its pair and cleanup internally: SIGKILL can lose a sample, never serving work, routing, projection or usage. Durable intents prevent repeat spend; occupied slots fail closed after a crash until verified operator drain/reset. Private copies remain only in that container's temp directory. No qualification completeness or automatic slot recovery is promised. Owner astrabatch2/batch lane; lead adfec6 accepts this one task, remove with the temporary qualification mode (review 2026-10-29)."
-    },
-    {
-      "path": "utils/batch_pipeline/shadow_worker.py",
-      "function": "ShadowRunner._run_idle",
-      "kind": "start_background_task",
-      "count": 3,
-      "why": "reviewed safe (#23003): shadow idle take, late-take drop and at-most-once recovery RPC; shadow work never projects, publishes or charges a user, so a loss at SIGKILL drops one sample. The reaper settles stale shadow jobs by created_at (active recovery by recovery_started_at) and paid reservations are counted before the call, so the spend cap stays conservative"
-    },
-    {
       "path": "utils/batch_pipeline/vendor_health.py",
       "function": "VendorHealthService._maybe_refresh",
       "kind": "threading.Thread",
@@ -190,11 +190,18 @@
       "why": "reviewed safe: refreshes only a cached health snapshot so allows() never blocks on Redis; no paid call, no unit state. Its one write is an atomic WATCH/MULTI breaker update that the next refresh or settle recomputes from the shared buckets; if killed, allows() answers from the process-local twin until a later refresh succeeds"
     },
     {
+      "path": "utils/batch_pipeline/zero_span_sample.py",
+      "function": "observe",
+      "kind": "submit_with_context",
+      "count": 1,
+      "why": "A best-effort count after acceptance. Instance shutdown can lose the observation safely because nothing depends on it. The request never waits for the count so it cannot delay the upload."
+    },
+    {
       "path": "utils/batch_pipeline/merge_wait.py",
       "function": "WaitTimers._start",
       "kind": "start_background_task",
       "count": 1,
-      "why": "Head-wait retry timer of the ordered merge (rule commit_wake, 2026-12-01). It holds no obligation: the waiting result is already durable as result_ready, and the timer only asks the ordered merge to try the owner again when its head wait ends. Losing it at SIGKILL leaves the owner to its next unit or to ready discovery, which was the only path before this change. It runs in the GPU worker, which has no request to await it in; the sleep is the head wait itself (60 s), so a request-backed task would hold a queue slot for that long."
+      "why": "Head-wait retry timer of the ordered merge (2026-12-01). It holds no obligation: the waiting result is already durable as result_ready, and the timer only asks the ordered merge to try the owner again when its head wait ends. Losing it at SIGKILL leaves the owner to its next unit or to ready discovery, which was the only path before this change. It runs in the GPU worker, which has no request to await it in; the sleep is the head wait itself (60 s), so a request-backed task would hold a queue slot for that long."
     },
     {
       "path": "utils/batch_pipeline/provider_drain.py",
@@ -428,6 +435,13 @@
       "why": "Read-only, deadline-bounded context load for the v3 outline prompt (profile, people, earlier titles). The caller waits on it up to the outline deadline and falls back to no context; it writes nothing, so losing it at SIGKILL only drops optional prompt context from a request that is itself lost."
     },
     {
+      "path": "utils/conversations/v3/purge_manifest.py",
+      "function": "inventory",
+      "kind": "executor.submit",
+      "count": 2,
+      "why": "Both submissions only list object versions. The result loop consumes the futures and the executor joins all workers before inventory exits, including on error. SIGKILL discards an incomplete read-only inventory without mutating storage or recording state."
+    },
+    {
       "path": "utils/conversations/v3/renewal.py",
       "function": "leased_work",
       "kind": "start_background_task",
@@ -446,7 +460,7 @@
       "function": "CommitWakeSender.__call__",
       "kind": "threading.Thread",
       "count": 1,
-      "why": "Flag commit_wake: one daemon thread per worker posts owner ids to the serving backend. The wake is a hint held in memory; a wake lost at SIGKILL leaves the committed row where the serving sweep finds it, as without the flag."
+      "why": "Commit wake: one daemon thread per worker posts owner ids to the serving backend. The wake is a hint held in memory; a wake lost at SIGKILL leaves the committed row where the serving sweep finds it."
     },
     {
       "path": "utils/sync/staging_bytes.py",
@@ -510,6 +524,48 @@
       "kind": "start_background_task",
       "count": 1,
       "why": "SCA-10460 awaits the account-locked claim under asyncio.shield so a timed-out GET cannot release the lock mid-write. Before commit, a killed worker leaves the grant available. The transaction stores prepaid access and the original trial together. After commit, the next eligible lookup can retry the same trial stop idempotently before trial end. Without another lookup, a missed stop needs reconciliation before renewal."
+    },
+    {
+      "path": "utils/voice_inbox.py",
+      "function": "hand_off_voice_prompt",
+      "kind": "start_background_task",
+      "count": 1,
+      "why": "Press sent to the agent the person connected (#31117): the prompt is stored before this starts, and an agent's webhook can take longer than the app should wait. Started with finish_on_shutdown, so a rolling deploy lets it end. Losing it at SIGKILL loses no words: they stay in the person's Omi chat, an agent that reads its inbox still finds them there, and a request without an answer can be sent again."
+    },
+    {
+      "path": "utils/agent_handoff.py",
+      "function": "hand_off_press",
+      "kind": "start_background_task",
+      "count": 1,
+      "why": "Omi's line about that press (2026-12-27): waits for the delivery and then stores one chat row that says what came of it, also when the app hangs up first. Started with finish_on_shutdown. Losing it at SIGKILL only leaves the press without that line; the person's own message keeps the delivery state."
+    },
+    {
+      "path": "utils/agent_handoff.py",
+      "function": "agent_connected",
+      "kind": "start_background_task",
+      "count": 1,
+      "why": "The request that waited for an agent (2026-12-27): starts as the person connects one, and the page that connects it must not wait for a delivery. Started with finish_on_shutdown. Losing it at SIGKILL sends nothing twice: the request stays unsent under its own mark in the chat, and the person can send it from there."
+    },
+    {
+      "path": "utils/conversations/disclosure_probes.py",
+      "function": "Probes.prefetch",
+      "kind": "executor.submit",
+      "count": 1,
+      "why": "Read-only Home disclosure probe prefetch moved from routers/conversations.py::get_conversations. Each future is bounded by wait(..., timeout=...) and cancelled in finally; nothing is written, so losing an in-flight probe at SIGKILL dies harmlessly with the request."
+    },
+    {
+      "path": "utils/messaging/context.py",
+      "function": "ContextPreparation.__init__",
+      "kind": "start_background_task",
+      "count": 1,
+      "why": "Request-owned optional shaped-context prefetch (summary_load and digest) started inside preparation_scope, bounded by PREFETCH_SECONDS, and cancelled/awaited in ContextPreparation.close(). Read-only, so losing it at SIGKILL simply dies harmlessly with the interrupted request."
+    },
+    {
+      "path": "utils/messaging/context.py",
+      "function": "schedule_refresh",
+      "kind": "start_background_task",
+      "count": 1,
+      "why": "Best-effort post-turn rolling summary refresh, deduplicated per session, capped by REFRESH_CONCURRENCY, and bounded by REFRESH_SECONDS. Losing it at SIGKILL preserves the last committed summary, and the next turn retries or carries the dropped span via cover_dropped_span."
     }
   ]
 }

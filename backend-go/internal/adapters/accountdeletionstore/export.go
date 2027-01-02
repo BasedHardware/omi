@@ -8,6 +8,7 @@ import (
 
 	api "github.com/BasedHardware/omi/backend-go/internal/api/accountdeletion"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/audiospans"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 	"github.com/BasedHardware/omi/backend-go/internal/playback"
 )
@@ -20,7 +21,13 @@ type Blobs interface {
 // Exporter composes a fenced document snapshot with retained images.
 type Exporter struct {
 	Store
-	Images Blobs
+	Images        Blobs
+	ObserveDamage func()
+}
+
+// DisplayAudio expands packed spans only for conversations included in the export.
+func (e Exporter) DisplayAudio(row api.Record) api.Record {
+	return audiospans.ForDisplay(row, e.ObserveDamage)
 }
 
 // Snapshot reads only allowlisted sections, including dismissed people.
@@ -56,17 +63,17 @@ func (e Exporter) Snapshot(ctx context.Context, c apix.Call) (api.Snapshot, erro
 }
 
 // dropEarly leaves out what services/users/data_export.py leaves out: marked and hidden rows, and
-// every row of a conversation that is marked, hidden or deleted.
+// every row of a conversation that is marked, hidden, deleted or withdrawn.
 func dropEarly(sections map[string][]api.Record) {
 	gone := map[any]bool{}
 	for _, row := range sections["conversations"] {
-		if playback.Withheld(row) || row["deleted"] == true {
+		if playback.Withheld(row) || row["deleted"] == true || playback.Withdrawn(row) {
 			gone[row["id"]] = true
 		}
 	}
 	for key, rows := range sections {
 		sections[key] = slices.DeleteFunc(rows, func(row api.Record) bool {
-			return playback.Withheld(row) || ofGone(gone, row["conversation_id"]) || ofGone(gone, row["parent_id"])
+			return playback.Withheld(row) || key == "conversations" && ofGone(gone, row["id"]) || ofGone(gone, row["conversation_id"]) || ofGone(gone, row["parent_id"])
 		})
 	}
 }

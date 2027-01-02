@@ -40,6 +40,34 @@ class BaseBatchAudioWriterTest {
         fun failedBarrier() = synchronized(lock) { consumeCloseSyncFailureLocked() }
     }
 
+    @Test fun `finalization preserves both recordings`() = checkPublication(restart = false)
+
+    @Test fun `recovery preserves both recordings`() = checkPublication(restart = true)
+
+    private fun checkPublication(restart: Boolean) {
+        val dir = temporaryFolder.root
+        val finalized = mutableListOf<String>()
+        val writer = Writer(dir, Faults(), finalized)
+        val existing = File(dir, "audio_test_1.bin")
+        val pending = File(dir, "audio_test_1.bin.part")
+        val first = byteArrayOf(1, 0, 0, 0, 17)
+        val second = byteArrayOf(1, 0, 0, 0, 42)
+        if (restart) {
+            existing.writeBytes(first)
+            pending.writeBytes(second)
+            assertTrue(writer.open("audio_test_2.bin.part"))
+        } else {
+            assertTrue(writer.open())
+            assertTrue(writer.append(42))
+            existing.writeBytes(first)
+        }
+        writer.stop("test")
+        assertArrayEquals(first, existing.readBytes())
+        assertArrayEquals(second, pending.readBytes())
+        assertTrue(finalized.isEmpty())
+        if (!restart) assertTrue(writer.failedBarrier())
+    }
+
     @Test fun `failed rollback holds publication and failed restart repair remains pending`() {
         val dir = temporaryFolder.root
         val faults = Faults()

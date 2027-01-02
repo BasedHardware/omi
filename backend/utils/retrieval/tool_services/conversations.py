@@ -15,7 +15,7 @@ from config.llm_spend import pinecone_enabled
 from database.auth import get_user_name
 from models.conversation import Conversation
 from models.other import Person
-from utils.conversations import history_gate
+from utils.conversations import history_gate, search_disclosure
 from utils.conversations.factory import deserialize_conversation
 from utils.conversations.mcp_transcript_search import (
     ChatTranscriptSearch,
@@ -25,6 +25,7 @@ from utils.conversations.mcp_transcript_search import (
     search_chat_transcript_chunks,
 )
 from utils.conversations.render import conversations_to_string
+from utils.conversations.list_rows import readable_list_transcript
 from utils.conversations.transcript_for_llm import owner_safe_transcript_segments
 from utils.conversations.search import (
     conversation_matches_date_range,
@@ -42,6 +43,7 @@ from utils.model_text import (
     untrusted_block,
     withheld_note,
 )
+from utils.observability import transcript_omissions
 from utils.observability.fallback import record_fallback
 from utils.user_clock import clock_for_uid
 from utils.retrieval.lexical_recall import conversation_missing_words, keyword_result_header
@@ -66,7 +68,7 @@ def _date_scope(start_dt: Optional[datetime], end_dt: Optional[datetime], clock:
     return "in the requested scope"
 
 
-def _withheld_notes(locked: int = 0, discarded: int = 0) -> str:
+def _withheld_notes(locked: int = 0, discarded: int = 0, *, incomplete: bool = False) -> str:
     notes = [
         withheld_note(
             count=locked,
@@ -75,6 +77,7 @@ def _withheld_notes(locked: int = 0, discarded: int = 0) -> str:
             how_to_access='Upgrade your plan to access them.',
         ),
         withheld_note(count=discarded, subject='conversations', reason='discarded'),
+        'Some records could not be checked. Results are incomplete.' if incomplete else '',
     ]
     return '\n'.join(note for note in notes if note)
 
@@ -126,6 +129,7 @@ def parse_iso_date(date_str: str, param_name: str) -> datetime:
     return dt
 
 
+@transcript_omissions.reader('chat')
 def get_conversations_text(
     uid: str,
     start_date: Optional[str] = None,
@@ -168,6 +172,7 @@ def get_conversations_text(
         status_list = [s.strip() for s in statuses.split(',') if s.strip()]
 
     # Fetch
+    unreadable: set[str] = set()
     try:
         conversations_data = conversations_db.get_conversations(
             uid,
@@ -178,20 +183,23 @@ def get_conversations_text(
             include_discarded=include_discarded,
             statuses=status_list,
         )
+        conversations_data = search_disclosure.cards(uid, conversations_data, unreadable=unreadable)
     except Exception as e:
         logger.error(f"get_conversations_text error: {e}")
-        return f"Error retrieving conversations: {e}"
+        return lookup_failed('conversations')
 
     # Count withheld rows before any transcript or structured content is hydrated into a model object.
     locked_count = 0
     if conversations_data:
         conversations_data = history_gate.apply(uid, conversations_data)
         locked_count = sum(1 for conversation in conversations_data if conversation.get('is_locked', False))
-        conversations_data = [c for c in conversations_data if not c.get('is_locked', False)]
+        conversations_data = [
+            c for c in conversations_data if not c.get('is_locked', False) and readable_list_transcript(c, 'chat')
+        ]
 
     if not conversations_data:
         message = none_found('conversations', _date_scope(start_dt, end_dt, display_clock))
-        withheld = _withheld_notes(locked=locked_count)
+        withheld = _withheld_notes(locked=locked_count, incomplete=bool(unreadable))
         return f"{message}\n{withheld}" if withheld else message
 
     # Load people for speaker names
@@ -239,8 +247,7 @@ def get_conversations_text(
                     truncation_notes[conversation.id] = note
             conversations.append(conversation)
         except Exception as e:
-            logger.error(f"Error parsing conversation {conv_data.get('id')}: {e}")
-            continue
+            transcript_omissions.record_invalid_row('chat', e)
 
     for conversation in conversations[:128]:
         _append_conversation_source(source_sink, conversation)
@@ -254,7 +261,7 @@ def get_conversations_text(
         clock=display_clock,
         truncation_notes=truncation_notes,
     )
-    withheld = _withheld_notes(locked=locked_count)
+    withheld = _withheld_notes(locked=locked_count, incomplete=bool(unreadable))
     return f"{withheld}\n\n{result}" if withheld else result
 
 
@@ -331,6 +338,7 @@ def search_conversations_text(
 
     transcript_search = ChatTranscriptSearch([], False)
     keyword_only = False
+    unreadable: set[str] = set()
     keyword_failed = False
     history = history_gate.HistoryGate(uid)
     history_note = '' if exact_conversation_id else history_gate.search_note(history.cutoff())
@@ -393,6 +401,7 @@ def search_conversations_text(
             return none_found('conversations', f"matching query {query!r}{scope}") + coverage_note()
 
         conversations_data = conversations_db.get_conversations_by_id(uid, conversation_ids, include_discarded=True)
+        conversations_data = search_disclosure.cards(uid, conversations_data, unreadable=unreadable)
         if not conversations_data:
             scope = f" in {_date_scope(start_dt, end_dt, display_clock)}" if start_dt or end_dt else ''
             return none_found('conversations', f"matching query {query!r}{scope}") + coverage_note()
@@ -406,12 +415,14 @@ def search_conversations_text(
         )
         discarded_count = sum(1 for row in conversations_data if row.get('discarded', False))
         conversations_data = [
-            c for c in conversations_data if not c.get('is_locked', False) and not c.get('discarded', False)
+            c
+            for c in conversations_data
+            if not c.get('is_locked', False) and not c.get('discarded', False) and readable_list_transcript(c, 'chat')
         ]
         if not conversations_data:
             scope = f" in {_date_scope(start_dt, end_dt, display_clock)}" if start_dt or end_dt else ''
             message = none_found('conversations', f"matching query {query!r}{scope}")
-            withheld = _withheld_notes(locked_count, discarded_count)
+            withheld = _withheld_notes(locked_count, discarded_count, incomplete=bool(unreadable))
             return message + (f"\n{withheld}" if withheld else '') + coverage_note()
 
         # Load people
@@ -492,7 +503,7 @@ def search_conversations_text(
             )
         )
         result = result_header + '\n\n'
-        withheld = _withheld_notes(locked_count, discarded_count)
+        withheld = _withheld_notes(locked_count, discarded_count, incomplete=bool(unreadable))
         if withheld:
             result = withheld + '\n\n' + result
         result += conversations_to_string(
@@ -519,4 +530,4 @@ def search_conversations_text(
 
     except Exception as e:
         logger.error(f"search_conversations_text error: {e}")
-        return f"Error performing conversation search: {e}"
+        return lookup_failed('conversation search')

@@ -260,14 +260,14 @@ def _items(count, description_chars=40):
 
 
 @pytest.fixture
-def item_store(monkeypatch):
+def item_store(monkeypatch, intact_conversation_sources):
     state = {'items': [], 'sources': {}, 'lookups': [], 'list_calls': [], 'sync_calls': []}
 
     def get_action_items(uid, *, offset, limit, **kwargs):
         state['list_calls'].append(offset)
         return [dict(i) for i in state['items'][offset : offset + limit]]
 
-    def sync_page(uid, *, updated_since, after, limit):
+    def sync_page(uid, *, updated_since, after, limit, budget):
         state['sync_calls'].append(after)
         rows = [i for i in state['items'] if after is None or (i['updated_at'], i['id']) > after]
         return [dict(i) for i in rows[:limit]], (

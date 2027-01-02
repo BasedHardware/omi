@@ -37,6 +37,13 @@ type server struct {
 	drains *drainRegistry
 }
 
+func (s *server) consumerInterval() time.Duration {
+	if s != nil && s.cfg.consumerInterval > 0 {
+		return s.cfg.consumerInterval
+	}
+	return time.Second
+}
+
 func newServer(cfg config, s sinks, m *metrics, log *slog.Logger) *server {
 	m.pcmLimit.Set(float64(cfg.adapters.pcmLimit))
 	return &server{pcm: pcmBudget{limit: cfg.adapters.pcmLimit}, restarted: make(chan struct{}), cfg: cfg, sinks: s, m: m, log: log, conns: map[*connection]struct{}{}, drains: newDrainRegistry(m, log)}
@@ -85,7 +92,7 @@ func (s *server) routes(lifetime context.Context) http.Handler {
 func (s *server) writeStatus(w http.ResponseWriter, code int, status string) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(code)
-	if _, err := w.Write([]byte(`{"status": "` + status + `"}`)); err != nil {
+	if _, err := w.Write([]byte(`{"status":"` + status + `"}`)); err != nil {
 		s.log.Debug("pushd status write failed", "error_type", errorType(err))
 	}
 }

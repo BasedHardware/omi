@@ -10,7 +10,7 @@ from concurrent.futures import Future
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from threading import BoundedSemaphore, Lock
-from typing import Any
+from typing import Any, Callable
 
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from fastapi import Request, Response
@@ -18,13 +18,14 @@ from fastapi.routing import APIRoute
 from pydantic import ValidationError
 from starlette.exceptions import HTTPException
 
-from database import redis_db, action_item_versions
-from database.conversation_markers import ConversationMarkersUnavailable, MarkerReadUnavailable, has_markers
+from database import redis_db, action_item_versions, generation_sources
+from database.conversation_markers import MarkerReadUnavailable
 from utils import external_polling_cache as polling_cache
 from utils.encryption import derive_key
 from utils.executors import db_executor, submit_with_context
 from utils.mcp_server.cursors import decode_cursor
 from utils.mcp_server.errors import ToolExecutionError
+from utils.observability.conversation_list_failures import record_developer_list_failure, record_mcp_list_failure
 from utils.observability.external_lists import EXTERNAL_LIST_CACHE_TOTAL, observe_action_items_rows
 from utils.other.list_budget import ListReadBudget, ListReadBudgetExhausted, list_read_budget_for_request
 from utils.observability.fallback import record_fallback
@@ -83,6 +84,8 @@ class _Entry:
     ttl: int = TTL_SECONDS
     version: str | None = None
     flight: Future | None = None
+    # What the response leaves out but a reuse must check again. Never sent to the caller.
+    sources: dict[str, Any] | None = None
 
     def event(self, outcome: str) -> None:
         EXTERNAL_LIST_CACHE_TOTAL.labels(route=self.route, outcome=outcome).inc()
@@ -119,6 +122,7 @@ class _Entry:
                 {
                     'expires_at': self.expires_at,
                     'body': body.decode('utf-8'),
+                    'sources': self.sources,
                     'headers': {k: v for k, v in response.headers.items() if k.lower() in _HEADERS},
                 },
                 separators=(',', ':'),
@@ -179,7 +183,7 @@ class _Entry:
             slots.release()
         if result is None:
             return None
-        body, headers, expires_at = result
+        body, headers, expires_at, sources = result
         if (
             time.time() >= expires_at
             or not lever_enabled('OMI_EXTERNAL_LIST_CACHE_ENABLED')
@@ -188,6 +192,7 @@ class _Entry:
         ):
             return None
         request.state.external_list_cache_entry = None
+        request.state.external_list_sources = sources
         self.event('coalesced')
         return Response(
             content=body, media_type='application/json', headers={**headers, **(response.headers if response else {})}
@@ -204,6 +209,7 @@ class _Entry:
                 bytes(response.body),
                 {k: v for k, v in response.headers.items() if k.lower() in _HEADERS},
                 self.expires_at,
+                self.sources,
             )
         with _flight_lock:
             if not self.flight.done():
@@ -266,14 +272,18 @@ def cached_list_response(
         raw = _redis().get(key)
         if raw and len(raw) <= MAX_ENTRY_BYTES:
             payload = json.loads(AESGCM(derive_key(uid)).decrypt(raw[:12], raw[12:], key.encode()))
-            if time.time() < payload['expires_at'] <= time.time() + ttl and (
-                version is None or action_item_versions.version(uid) == version
+            # An entry from before sources were kept is a miss.
+            if (
+                'sources' in payload
+                and time.time() < payload['expires_at'] <= time.time() + ttl
+                and (version is None or action_item_versions.version(uid) == version)
             ):
                 headers = {k: v for k, v in payload['headers'].items() if k.lower() in _HEADERS}
                 if response is not None:
                     headers.update(response.headers)
                 EXTERNAL_LIST_CACHE_TOTAL.labels(route=route, outcome='hit').inc()
                 request.state.external_list_cache_entry = None
+                request.state.external_list_sources = payload['sources']
                 return Response(content=payload['body'].encode(), media_type='application/json', headers=headers)
     except Exception:
         _fail_open('cache_read')
@@ -333,6 +343,10 @@ class ExternalListCacheRoute(APIRoute):
             except HTTPException as exc:
                 if exc.status_code == 503:
                     request.state.list_failure_reason = _list_failure_reason(exc)
+                    if self.path == '/v1/dev/user/conversations' and request.method == 'GET':
+                        record_developer_list_failure(request, exc)
+                    elif self.path == '/v1/mcp/conversations' and request.method == 'GET':
+                        record_mcp_list_failure(request, exc)
                 raise
             finally:
                 entry = getattr(request.state, 'external_list_cache_entry', None)
@@ -427,21 +441,29 @@ def cached_external_list(
         query=query,
         max_documents=budget.max_documents if budget is not None else None,
     )
-    if cached is not None and request.url.path in {'/v1/dev/user/memories', '/v1/mcp/memories'}:
-        # The released wire models omit evidence. Re-read the source if this owner
-        # has any markers or if absence cannot be confirmed.
-        try:
-            if bytes(cached.body) != b'[]' and has_markers(context.uid, budget=budget):
+    if request.url.path in {'/v1/dev/user/memories', '/v1/mcp/memories'}:
+        # The encrypted entry records the admission policy. Its wire projection
+        # has no provenance, so any marker or source risk forces an origin read.
+        policy = {'memory_visibility': 'whole_sources_v1'}
+        entry = getattr(request.state, 'external_list_cache_entry', None)
+        if entry is not None:
+            entry.sources = policy
+        if cached is not None and bytes(cached.body) != b'[]':
+            if getattr(request.state, 'external_list_sources', None) != policy:
                 return None
-        except ConversationMarkersUnavailable:
-            return None
+            try:
+                if not generation_sources.clean_account(context.uid, budget=budget):
+                    return None
+            except ListReadBudgetExhausted:
+                return None
     return cached
 
 
-def developer_conversation_offset_budget(
-    request: Request | None, response: Response | None, offset: int, context: Any = None
+def developer_conversation_list_budget(
+    request: Request | None, response: Response | None, context: Any = None
 ) -> ListReadBudget | None:
-    if offset <= 0 or not lever_enabled('OMI_DEV_CONVERSATION_LIST_BUDGET_ENABLED'):
+    """Bound every Developer API conversation-list read, including its first page."""
+    if not lever_enabled('OMI_DEV_CONVERSATION_LIST_BUDGET_ENABLED'):
         return None
     budget = list_read_budget_for_request(
         request, route='developer-conversations', owner_uid=getattr(context, 'uid', None), context=context
@@ -452,6 +474,28 @@ def developer_conversation_offset_budget(
             'use date windows for transcript/folder/starred reads. Truncated pages are incomplete.'
         )
     return budget
+
+
+def developer_conversation_page(
+    read: Callable, uid: str, limit: int, offset: int, *, include_transcript: bool, cursor_page: dict, **kwargs: Any
+) -> list[dict]:
+    """Recover an offset transcript scan before disclosure and speaker enrichment."""
+    budget = kwargs.get('budget')
+    retried = False
+    while True:
+        rows = read(uid, limit, offset, cursor_page=cursor_page, **kwargs)
+        if not include_transcript or not offset or budget is None:
+            return rows
+        # A checked checkpoint (including hidden rows) can resume at the storage
+        # offset. Finish the normal visibility checks and keep the page truncated.
+        if not budget.resume_after_query_deadline(
+            partial=bool(cursor_page.get('storage_rows')),
+            can_retry=not retried and not rows and budget.remaining_documents > offset,
+        ):
+            return rows
+        # No progress. Re-read the same window once, paying the offset again.
+        cursor_page.clear()
+        retried = True
 
 
 def validate_developer_action_items(action_items: list[Any], response_model: Any, uid: str, log: Any) -> list[Any]:

@@ -17,6 +17,7 @@ import (
 
 	"github.com/coder/websocket"
 
+	"github.com/BasedHardware/omi/backend-go/cmd/internal/captureconfig"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/pushdowner"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/pushdrecord"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
@@ -80,12 +81,12 @@ func playFrames(t *testing.T, tc frameCase) map[string]any {
 	var e emulatorCustody
 	private := strings.HasPrefix(tc.Name, "private-")
 	if private {
-		cfg.adapters.framedPercent = custodyPercent(env(map[string]string{"AUDIO_CUSTODY_FRAMED_PERCENT": tc.Framed}), "AUDIO_CUSTODY_FRAMED_PERCENT")
+		cfg.adapters.framedPercent = captureconfig.CustodyPercent(env(map[string]string{"AUDIO_CUSTODY_FRAMED_PERCENT": tc.Framed}), "AUDIO_CUSTODY_FRAMED_PERCENT")
 		cfg.adapters.pcmLimit = 27 << 20
 		storage := adapterConfig{compressPCM: tc.Compression}
 		if tc.Regional != "" {
 			storage.regionalBucket = "regional"
-			storage.regionalPercent = custodyPercent(env(map[string]string{"AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT": tc.Regional}), "AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT")
+			storage.regionalPercent = captureconfig.CustodyPercent(env(map[string]string{"AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT": tc.Regional}), "AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT")
 		}
 		e = emulatorWithStorage(t, pushdrecord.LeaseSettings{}, strings.HasSuffix(tc.Name, "-error"), storage)
 		if tc.Name != "private-missing" && tc.Name != "private-gone" {
@@ -100,6 +101,9 @@ func playFrames(t *testing.T, tc frameCase) map[string]any {
 	m := e.m
 	if m == nil {
 		m = newMetrics()
+	}
+	if strings.HasPrefix(tc.Name, "private-active-") {
+		cfg.consumerInterval = 20 * time.Millisecond
 	}
 	h := harnessWithMetrics(t, cfg, ports, m)
 	if !h.srv.pcm.admit(tc.Occupied, true) {
@@ -320,16 +324,26 @@ func (e emulatorCustody) seedJob(t *testing.T, tc frameCase) func() {
 func (e emulatorCustody) activeRecording(t *testing.T, cid string) map[string]any {
 	t.Helper()
 	blocked := cid == "private-active-blocked" || cid == "private-active-held"
-	// Observe at least one full Python worker interval with the socket still open.
-	time.Sleep(1250 * time.Millisecond)
 	deadline := time.Now().Add(4 * time.Second)
 	for {
 		row := rowOf(t, e.raw, cid)
 		sealed := row["record_sealed_at"] != nil
-		if blocked || sealed || time.Now().After(deadline) {
-			return map[string]any{"sealed": sealed, "tokens": len(mapField(row, "record_upload_sessions"))}
+		tokens := len(mapField(row, "record_upload_sessions"))
+		if blocked {
+			if tokens > 0 {
+				// Observe at least one full worker interval with the socket still open
+				// after the upload token is visible, confirming the recording stays unsealed.
+				time.Sleep(50 * time.Millisecond)
+				row = rowOf(t, e.raw, cid)
+				return map[string]any{"sealed": row["record_sealed_at"] != nil, "tokens": len(mapField(row, "record_upload_sessions"))}
+			}
+		} else if sealed {
+			return map[string]any{"sealed": sealed, "tokens": tokens}
 		}
-		time.Sleep(50 * time.Millisecond)
+		if time.Now().After(deadline) {
+			return map[string]any{"sealed": sealed, "tokens": tokens}
+		}
+		time.Sleep(5 * time.Millisecond)
 	}
 }
 

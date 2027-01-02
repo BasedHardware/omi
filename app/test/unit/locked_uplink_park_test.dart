@@ -5,13 +5,16 @@ import 'dart:typed_data';
 import 'package:fake_async/fake_async.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:omi/backend/http/api_result.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/backend/schema/conversation.dart';
+import 'package:omi/backend/schema/gen/flags_wire.g.dart' show GeneratedClientFlag;
 import 'package:omi/backend/schema/message_event.dart';
 import 'package:omi/backend/schema/structured.dart';
+import 'package:omi/services/auth/auth_token_result.dart' show AuthSessionSnapshot;
 import 'package:omi/services/capture/capture_wedge_monitor.dart';
-import 'package:omi/services/experiments/locked_park_v2.dart';
+import 'package:omi/services/experiments/locked_uplink_park_gate.dart';
 import 'package:omi/services/capture/locked_uplink_park.dart';
 import 'package:omi/services/wals/recording_transfer_coordinator.dart';
 import 'package:omi/services/devices/connectors/device_connection.dart';
@@ -190,28 +193,99 @@ void main() {
     }
   });
 
-  group('battery-RC4', () {
-    tearDown(() => LockedParkV2.disabledForTesting = null);
+  group('LockedUplinkParkGate', () {
+    tearDown(LockedUplinkParkGate.debugReset);
 
-    for (final rollback in [false, true]) {
-      test('lock waits for custody, unlock cancels the wait, rollback=$rollback', () async {
-        LockedParkV2.disabledForTesting = rollback;
-        final h = _Harness()..inputs = _with(pendantRingCustody: false);
-        h.park.appPaused();
-        await h.elapse(LockedUplinkPark.debounce);
-        expect(h.scheduler.hasPendingTimers, rollback);
-        await h.elapse(const Duration(minutes: 2));
-        h.inputs = _clear;
-        h.park.custodyChanged();
-        h.park.custodyChanged();
-        expect(h.log, ['park']);
-        h.park.appResumed();
-        h.park.custodyChanged();
-        await h.elapse(const Duration(minutes: 3));
-        expect(h.log, ['park', 'seal', 'unpark:app_resumed', 'wake']);
-        expect(h.scheduler.hasPendingTimers, isFalse);
-      });
-    }
+    test('defaults on when flag is absent, unloaded, or unreadable; explicit false disables', () {
+      expect(LockedUplinkParkGate.enabled(readFlag: (_) => null), isTrue);
+      expect(LockedUplinkParkGate.enabled(readFlag: (_) => true), isTrue);
+      expect(LockedUplinkParkGate.enabled(readFlag: (_) => false), isFalse);
+      expect(LockedUplinkParkGate.enabled(readFlag: (_) => throw StateError('uninitialized')), isTrue);
+    });
+
+    test(
+        'reads explicit false directly from Omi flag store even without analytics consent, and resets on session change',
+        () async {
+      final sessionEvents = StreamController<int>.broadcast();
+      addTearDown(sessionEvents.close);
+      AuthSessionSnapshot? current = const AuthSessionSnapshot(ownerUid: 'u1', generation: 1);
+      var response = const ApiSuccess<List<GeneratedClientFlag>>([
+        GeneratedClientFlag(key: LockedUplinkParkGate.enabledFlag, enabled: false),
+      ]);
+      LockedUplinkParkGate.debugConfigure(
+        session: () => current,
+        isCurrent: (s) => current?.ownerUid == s.ownerUid && current?.generation == s.generation,
+        fetch: () async => response,
+        sessionChanges: () => sessionEvents.stream,
+      );
+
+      expect(LockedUplinkParkGate.enabled(), isTrue, reason: 'default on before store answers');
+      LockedUplinkParkGate.refreshIfDue();
+      await pumpEventQueue();
+      expect(LockedUplinkParkGate.enabled(), isFalse, reason: 'explicit false from /v1/flags disables parking');
+
+      // Session change retires the cached false back to default-on until the new session answers.
+      current = const AuthSessionSnapshot(ownerUid: 'u2', generation: 2);
+      sessionEvents.add(2);
+      await pumpEventQueue();
+      expect(LockedUplinkParkGate.enabled(), isTrue);
+
+      // Absent rule in the new session keeps parking default-on.
+      response = const ApiSuccess<List<GeneratedClientFlag>>([]);
+      LockedUplinkParkGate.refreshIfDue();
+      await pumpEventQueue();
+      expect(LockedUplinkParkGate.enabled(), isTrue);
+    });
+
+    test('defers session subscription and fetch until a signed-in session exists', () async {
+      var sessionSubscriptions = 0;
+      var fetches = 0;
+      final sessionEvents = StreamController<int>.broadcast(onListen: () => sessionSubscriptions++);
+      addTearDown(sessionEvents.close);
+      AuthSessionSnapshot? current;
+      LockedUplinkParkGate.debugConfigure(
+        session: () => current,
+        isCurrent: (s) => current?.ownerUid == s.ownerUid && current?.generation == s.generation,
+        fetch: () async {
+          fetches++;
+          return const ApiSuccess<List<GeneratedClientFlag>>([
+            GeneratedClientFlag(key: LockedUplinkParkGate.enabledFlag, enabled: false),
+          ]);
+        },
+        sessionChanges: () => sessionEvents.stream,
+      );
+
+      LockedUplinkParkGate.refreshIfDue();
+      await pumpEventQueue();
+      expect(sessionSubscriptions, 0);
+      expect(fetches, 0);
+
+      current = const AuthSessionSnapshot(ownerUid: 'u1', generation: 1);
+      LockedUplinkParkGate.refreshIfDue();
+      await pumpEventQueue();
+      expect(sessionSubscriptions, 1);
+      expect(fetches, 1);
+      expect(LockedUplinkParkGate.enabled(), isFalse);
+    });
+  });
+
+  group('battery-RC4', () {
+    test('lock waits for custody, unlock cancels the wait', () async {
+      final h = _Harness()..inputs = _with(pendantRingCustody: false);
+      h.park.appPaused();
+      await h.elapse(LockedUplinkPark.debounce);
+      expect(h.scheduler.hasPendingTimers, isFalse);
+      await h.elapse(const Duration(minutes: 2));
+      h.inputs = _clear;
+      h.park.custodyChanged();
+      h.park.custodyChanged();
+      expect(h.log, ['park']);
+      h.park.appResumed();
+      h.park.custodyChanged();
+      await h.elapse(const Duration(minutes: 3));
+      expect(h.log, ['park', 'seal', 'unpark:app_resumed', 'wake']);
+      expect(h.scheduler.hasPendingTimers, isFalse);
+    });
 
     test('End cancels re-entry queued behind handback without dropping either tail', () async {
       final first = Completer<bool>();
@@ -816,10 +890,7 @@ void main() {
       }
     });
 
-    test('a fast re-park waits for the prior handback, and End waits for every outstanding tail (review F9)', () async {
-      // Legacy scheduling enters twice, including the re-entry that outlived End.
-      LockedParkV2.disabledForTesting = true;
-      addTearDown(() => LockedParkV2.disabledForTesting = null);
+    test('End cancels re-entry queued behind handback and waits for the first tail upload', () async {
       final first = Completer<bool>();
       final firstUpload = Completer<void>();
       final log = <String>[];
@@ -849,7 +920,6 @@ void main() {
       park.appPaused();
       scheduler.elapse(LockedUplinkPark.debounce);
       expect(park.parked, isTrue);
-      // A custody blip while the first native entry is still pending, then custody returns on the next mark.
       inputs = _with(pendantRingCustody: false);
       park.unpark('no_durable_custody');
       inputs = _clear;
@@ -869,9 +939,9 @@ void main() {
       firstUpload.complete();
       await pumpEventQueue();
       expect(forwarded, isTrue);
-      expect(log.where((e) => e == 'exit+intake').length, 2, reason: 'both late acceptances are handed back');
+      expect(enters, 1, reason: 'End cancelled the queued re-entry');
+      expect(log.where((e) => e == 'exit+intake').length, 1);
       expect(log.where((e) => e == 'wake').length, 2);
-      expect(log.indexOf('enter2'), greaterThan(log.indexOf('exit+intake')));
       expect(park.nativeActive, isFalse);
     });
 
@@ -936,7 +1006,7 @@ void main() {
     }
 
     setUp(() async {
-      ReliabilityExperiments.overrideForTesting({LockedUplinkPark.experiment});
+      LockedUplinkParkGate.overrideForTesting = true;
       directory = await Directory.systemTemp.createTemp('locked_uplink_park_');
       wedge = _RecordingWedgeMonitor();
       world = await CaptureReplayWorld.boot(
@@ -972,6 +1042,7 @@ void main() {
 
     tearDown(() async {
       PendantRingCustody.shared.endConnection(pendant.id, 1);
+      LockedUplinkParkGate.overrideForTesting = null;
       ReliabilityExperiments.overrideForTesting(null);
       if (!controllerDisposedInTest) await world.dispose();
     });
@@ -1172,13 +1243,41 @@ void main() {
     });
 
     test('with the experiment off a locked phone keeps its socket', () async {
-      ReliabilityExperiments.overrideForTesting({});
+      LockedUplinkParkGate.overrideForTesting = false;
       final socket = world.socket!;
       world.controller.onAppLifecycleChanged(AppLifecycleState.paused);
       await world.elapse(const Duration(minutes: 5));
       expect(world.controller.lockedUplinkParkForTesting.parked, isFalse);
       expect(socket.closeCalls, 0);
       expect(world.controller.systemSurfaceBatchCapture, isFalse);
+    });
+
+    for (final seconds in [35, 120, 4 * 3600]) {
+      test('park for $seconds seconds scopes the next listen identity to the conversation window', () async {
+        final original = world.controller.activeRecordingId;
+        expect(original, isNotNull);
+        await lockAndPark();
+        await world.elapse(Duration(seconds: seconds));
+        final sockets = world.sockets.length;
+        world.controller.onAppLifecycleChanged(AppLifecycleState.resumed);
+        await world.elapse(const Duration(seconds: 2));
+        expect(world.sockets.length, sockets + 1);
+        expect(world.socketRecordingIds.last, isNotNull);
+        expect(world.socketRecordingIds.last, seconds < 120 ? equals(original) : isNot(original));
+        expect(world.socketRecordingIds.last, world.controller.activeRecordingId);
+        expect(link.openAudioSubscriptions, 1);
+      });
+    }
+
+    test('longer conversation timeout keeps the live identity across a short park', () async {
+      SharedPreferencesUtil().conversationSilenceDuration = 300;
+      addTearDown(() => SharedPreferencesUtil().conversationSilenceDuration = 120);
+      final original = world.controller.activeRecordingId;
+      await lockAndPark();
+      await world.elapse(const Duration(seconds: 180));
+      world.controller.onAppLifecycleChanged(AppLifecycleState.resumed);
+      await world.elapse(const Duration(seconds: 2));
+      expect(world.socketRecordingIds.last, original);
     });
 
     test('resume unparks, reconnects and uploads the parked tail', () async {
@@ -1241,7 +1340,7 @@ void main() {
 
     test('the flag turning off unparks at the next burst tick', () async {
       await lockAndPark();
-      ReliabilityExperiments.overrideForTesting({});
+      LockedUplinkParkGate.overrideForTesting = false;
       await world.elapse(LockedUplinkPark.burstInterval);
       expect(world.controller.lockedUplinkParkForTesting.parked, isFalse);
       expect(world.controller.systemSurfaceBatchCapture, isFalse);
@@ -1464,21 +1563,6 @@ void main() {
       expect(park.parked, isTrue);
     });
 
-    test('battery-RC4 rollback waits for the next recheck when live custody returns in silence', () async {
-      LockedParkV2.disabledForTesting = true;
-      addTearDown(() => LockedParkV2.disabledForTesting = null);
-      final park = world.controller.lockedUplinkParkForTesting;
-      PendantRingCustody.shared.setLivePersistEnabled(pendant.id, 1, false);
-      world.controller.onAppLifecycleChanged(AppLifecycleState.paused);
-      await world.elapse(LockedUplinkPark.debounce);
-      expect(park.parked, isFalse);
-      PendantRingCustody.shared.setLivePersistEnabled(pendant.id, 1, true);
-      await world.settle();
-      expect(park.parked, isFalse);
-      await world.elapse(LockedUplinkPark.debounce);
-      expect(park.parked, isTrue);
-    });
-
     test('F1: sustained WAL refusals across a long (>5 s) reconnect replay every frame in FIFO order', () async {
       await lockAndPark();
       final park = world.controller.lockedUplinkParkForTesting;
@@ -1542,7 +1626,6 @@ void main() {
     });
 
     test('F3: End stamps endedAt before awaiting parkedTail', () async {
-      ReliabilityExperiments.overrideForTesting({LockedUplinkPark.experiment, 'end_open_conversation'});
       await lockAndPark();
       final upload = Completer<void>();
       DateTime? capturedEndedAt;
@@ -1567,7 +1650,7 @@ void main() {
     });
 
     test('EndCheckpoint captures pre-End packet boundary before awaiting parkedTail', () async {
-      ReliabilityExperiments.overrideForTesting({LockedUplinkPark.experiment, 'end_checkpoint'});
+      ReliabilityExperiments.overrideForTesting({'end_checkpoint'});
       await lockAndPark();
       final upload = Completer<void>();
       world.controller.lockedUplinkParkForTesting.wake = () => upload.future;
@@ -1615,7 +1698,7 @@ void main() {
       test(
           'an End survives recovery reopening the same capture\'s socket while the parked tail uploads'
           '${checkpoint ? ' (end_checkpoint)' : ''}', () async {
-        if (checkpoint) ReliabilityExperiments.overrideForTesting({LockedUplinkPark.experiment, 'end_checkpoint'});
+        if (checkpoint) ReliabilityExperiments.overrideForTesting({'end_checkpoint'});
         await lockAndPark();
         final upload = Completer<void>();
         world.controller.lockedUplinkParkForTesting.wake = () => upload.future;

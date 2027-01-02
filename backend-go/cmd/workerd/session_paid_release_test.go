@@ -14,7 +14,6 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionprivacy"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionstore"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
@@ -24,21 +23,32 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/session"
 )
 
+func TestSessionPaidReleaseRejectsOlderBeforeReadingThePlan(t *testing.T) {
+	t.Parallel()
+	for _, body := range []string{
+		`{"key":"paid","older":true}`, `{"key":"paid","older":true,"dry_run":true}`,
+		`{"key":"paid","older":false}`, `{"key":"paid","OLDer":null}`,
+		`{"key":"paid","older":true,"Older":false}`, `{"key":"paid","older":true,"older":null}`,
+	} {
+		request := httptest.NewRequestWithContext(t.Context(), http.MethodPost, sessionPaidRelease, strings.NewReader(body))
+		response := httptest.NewRecorder()
+		sessionHTTP{}.paidRelease(response, request, sessionOwnerProof{uid: "owner"})
+		if response.Code != http.StatusUnprocessableEntity || !strings.Contains(response.Body.String(), "older audio releases are disabled") {
+			t.Fatalf("%s = %d %s", body, response.Code, response.Body)
+		}
+	}
+}
+
 func TestSessionPaidReleaseRouteReleasesOnlyAfterThePlanIsPaid(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
-	h := queuetest.Open(t, queuetest.Policy())
+	h := queuetest.OpenCopy(t, sessionSchema, queuetest.Policy())
 	pool, err := pgxpool.New(ctx, h.URL)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(pool.Close)
 	store := sessionstore.New(pool, h.Store)
-	if err := store.Migrate(ctx); err != nil {
-		t.Fatal(err)
-	}
-	if err := sessionprivacy.New(pool).Migrate(ctx); err != nil {
-		t.Fatal(err)
-	}
 	now := time.Now()
 	db := docstoretest.Open(t)
 	const uid, deleting, erased = "paid-release-owner", "paid-release-deleting", "paid-release-erased"

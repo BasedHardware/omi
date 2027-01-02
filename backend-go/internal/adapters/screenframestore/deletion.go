@@ -9,6 +9,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/api/screenframes"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
+	"github.com/BasedHardware/omi/backend-go/internal/playback"
 )
 
 const cleanupCollection = "screen_frame_cleanup"
@@ -54,9 +55,6 @@ func (s Store) deleteFrames(tx *docstore.Tx, req deletion) ([]screenframes.Objec
 	if err != nil {
 		return nil, screenframes.StoredSet{}, err
 	}
-	if req.bucket == "" {
-		return nil, screenframes.StoredSet{}, screenframes.ErrConflict
-	}
 	enabled, err := enabledForOwner(tx, req.owner)
 	if err != nil {
 		return nil, screenframes.StoredSet{}, err
@@ -64,6 +62,18 @@ func (s Store) deleteFrames(tx *docstore.Tx, req deletion) ([]screenframes.Objec
 	docs, err := scanFrames(tx.ScanChildren, ref)
 	if err != nil {
 		return nil, screenframes.StoredSet{}, err
+	}
+	// With no configured bucket, Python still deletes frame metadata and stages
+	// cleanup under each row's storage bucket without bumping a bucket-scoped revision.
+	if req.bucket == "" {
+		if req.frame != "" {
+			return nil, screenframes.StoredSet{}, screenframes.ErrFrameMissing
+		}
+		if len(docs) == 0 {
+			return nil, screenframes.StoredSet{}, nil
+		}
+		objects, stageErr := req.stageDeletions(tx, docs)
+		return objects, screenframes.StoredSet{}, stageErr
 	}
 	removed, survivors := req.partition(docs)
 	if req.frame != "" && len(removed) == 0 {
@@ -85,7 +95,8 @@ func (s Store) deleteFrames(tx *docstore.Tx, req deletion) ([]screenframes.Objec
 	if err := tx.RotateBatchPrivacyToken(req.owner); err != nil {
 		return nil, screenframes.StoredSet{}, err
 	}
-	if !enabled && req.frame != "" {
+	// A withdrawn conversation shows none of the pictures that remain.
+	if !enabled && req.frame != "" || playback.Withdrawn(row) {
 		return objects, screenframes.StoredSet{}, nil
 	}
 	return objects, screenframes.StoredSet{Owner: req.owner, Revision: rev + 1,

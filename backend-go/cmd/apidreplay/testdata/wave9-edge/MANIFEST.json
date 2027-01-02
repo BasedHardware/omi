@@ -1,0 +1,23 @@
+{
+  "cases": [
+    {
+      "id": "wave9-edge-outcome",
+      "sha256": "174b3331216d9cb4e2c071354a311ec89699ac51ab6fc17097312695116e90d3"
+    },
+    {
+      "id": "wave9-edge-retired-frame",
+      "sha256": "30916f41946202292c48e1e278e61c54ef3980a9e504a13f1ea965961a31b336"
+    }
+  ],
+  "python": {
+    "commit": "ef30904cf3d7e13d5f549d56f9343d8aaa46a9ac",
+    "recorder": "port-goldens/1"
+  },
+  "python_sources": {
+    "backend/models/proactivity.py": "61e60e517ee874418a4359d29a5f2f90432b584ddb3106ca9237af46abe526f7",
+    "backend/routers/proactivity.py": "7f3f137cfaee092ea369384fdcdf18af2b829c3f4ae98b8603121d7938ab4216",
+    "backend/routers/retired_app_client_contracts.py": "d0d54b9964d2cfd28606dcec27ed09ab8519983b4ae88b7e41ad4587957eb588"
+  },
+  "schema": "parity-manifest/v1",
+  "unit": "wave9-edge"
+}

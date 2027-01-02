@@ -697,6 +697,14 @@
     "@unpairDialogMessage": {
         "description": "Unpair dialog message"
     },
+    "deviceLastKnownLocation": "చివరిగా తెలిసిన స్థానం",
+    "deviceApproximateLocation": "చివరి సుమారు స్థానం",
+    "deviceLastSeenWhen": "చివరిగా కనిపించింది {when}",
+    "deviceLastSeenJustNow": "ఇప్పుడే చివరిగా కనిపించింది",
+    "deviceLocationSavedWhen": "స్థానం సేవ్ చేయబడింది {when}, డిస్‌కనెక్ట్ కావడానికి ముందు",
+    "openInMaps": "మ్యాప్స్‌లో తెరవండి",
+    "deviceSaveLastLocation": "చివరి స్థానాన్ని సేవ్ చేయండి",
+    "deviceSaveLastLocationDesc": "మీ డివైస్ తదుపరిసారి ఎక్కడ డిస్‌కనెక్ట్ అవుతుందో చూడటానికి లొకేషన్ యాక్సెస్‌ను అనుమతించండి.",
     "deviceNotConnected": "డివైస్ కనెక్ట్ చేయబడలేదు",
     "@deviceNotConnected": {
         "description": "Device not connected header"
@@ -1462,7 +1470,7 @@
     "enterLiveSttWebsocket": "మీ లైవ్ STT WebSocket ఎండ్‌పాయింట్‌ను నమోదు చేయండి",
     "apiKey": "API కీ",
     "enterApiKey": "మీ API కీని నమోదు చేయండి",
-    "storedLocallyNeverShared": "ఈ ఫోన్‌లో సేవ్ చేయబడింది. మీ ట్రాన్స్‌క్రిప్షన్ ప్రొవైడర్‌కు మాత్రమే పంపబడుతుంది.",
+    "storedLocallyNeverShared": "API కీ ఈ ఫోన్‌లో నిల్వ చేయబడి, మీ లిప్యంతరీకరణ సేవా ప్రదాతకు పంపబడుతుంది.",
     "host": "హోస్ట్",
     "port": "పోర్ట్",
     "advanced": "అధునాతన",
@@ -1535,7 +1543,7 @@
     "@searchingForDevices": {
         "description": "Status text while scanning for Bluetooth devices"
     },
-    "devicesFoundNearby": "{count} {count, plural, =1{DEVICE} other{DEVICES}} FOUND NEARBY",
+    "devicesFoundNearby": "{count} {count, plural, =1{పరికరం} other{పరికరాలు}} సమీపంలో ఉన్నాయి",
     "@devicesFoundNearby": {
         "placeholders": {
             "count": {
@@ -1543,7 +1551,7 @@
             }
         }
     },
-    "pairingSuccessful": "పేరింగ్ విజయవంతం",
+    "pairingSuccessful": "మీరు కనెక్ట్ అయ్యారు!",
     "errorConnectingAppleWatch": "Apple Watch కు కనెక్ట్ చేయడంలో ఎర్రర్: {error}",
     "@errorConnectingAppleWatch": {
         "placeholders": {
@@ -1584,7 +1592,7 @@
     "@backgroundActivity": {
         "description": "Title for background activity permission"
     },
-    "backgroundActivityDesc": "స్క్రీన్ ఆఫ్‌లో ఉన్నా లేదా యాప్ మార్చినా Omi రికార్డింగ్ కొనసాగించడానికి.",
+    "backgroundActivityDesc": "మీ స్క్రీన్ ఆఫ్ అయినా లేదా మీరు వేరే యాప్ వాడుతున్నా Omi రికార్డింగ్ కొనసాగించగలదు.",
     "@backgroundActivityDesc": {
         "description": "Description for background activity permission"
     },
@@ -1723,7 +1731,7 @@
     "@enterYourName": {
         "description": "Hint text for name input field"
     },
-    "speakTranscribeSummarize": "మాట్లాడండి. ట్రాన్‌స్క్రిప్ట్ చేయండి. సారాంశం చేయండి.",
+    "speakTranscribeSummarize": "మీరు మాట్లాడండి. Omi నోట్స్ తీసుకుంటుంది.",
     "@speakTranscribeSummarize": {
         "description": "Tagline or slogan on the welcome/auth screen"
     },
@@ -1755,23 +1763,23 @@
     "@appleWatchSetup": {
         "description": "Title for Apple Watch setup page"
     },
-    "permissionRequestedExclaim": "అనుమతి అభ్యర్థించారు!",
+    "permissionRequestedExclaim": "మీ Apple Watch వైపు తిరిగి వెళ్లండి",
     "@permissionRequestedExclaim": {
         "description": "Title when permission has been requested"
     },
-    "microphonePermission": "మైక్రోఫోన్ అనుమతి",
+    "microphonePermission": "Omi మీ మాట విననివ్వండి",
     "@microphonePermission": {
         "description": "Title for microphone permission section"
     },
-    "permissionGrantedNow": "అనుమతి ఇవ్వబడింది! ఇప్పుడు:\n\nమీ గడియారంపై Omi అనువర్తనాన్ని తెరిచి దిగువ \"కొనసాగించండి\" ని నొక్కండి",
+    "permissionGrantedNow": "మీ Apple Watchలో Omiని తెరవండి, తర్వాత ఇక్కడ కొనసాగించండి నొక్కండి.",
     "@permissionGrantedNow": {
         "description": "Instructions after permission is granted"
     },
-    "needMicrophonePermission": "మాకు మైక్రోఫోన్ అనుమతి అవసరం.\n\n1. \"అనుమతి ఇవ్వండి\" నొక్కండి\n2. మీ iPhone లో అనుమతించండి\n3. గడియారం అనువర్తనం మూసిపోతుంది\n4. మళ్లీ తెరిచి \"కొనసాగించండి\" నొక్కండి",
+    "needMicrophonePermission": "సంభాషణలను రికార్డ్ చేయడానికి Omiకి మైక్రోఫోన్ యాక్సెస్ అవసరం. కొనసాగించండి నొక్కి, తర్వాత మీ iPhoneలో యాక్సెస్‌ను అనుమతించాలా వద్దా ఎంచుకోండి. Omi మీ వాచ్‌లో మూసుకుపోతే, దాన్ని మళ్లీ తెరవండి.",
     "@needMicrophonePermission": {
         "description": "Instructions for granting microphone permission"
     },
-    "grantPermissionButton": "అనుమతి ఇవ్వండి",
+    "grantPermissionButton": "కొనసాగించండి",
     "@grantPermissionButton": {
         "description": "Button to request permission"
     },
@@ -1779,7 +1787,7 @@
     "@needHelp": {
         "description": "Link to help dialog"
     },
-    "troubleshootingSteps": "సమస్య పరిష్కారం:\n\n1. Omi మీ గడియారంపై ఇన్‌స్టాల్ చేయబడిందని నిర్ధారించుకోండి\n2. మీ గడియారంపై Omi అనువర్తనాన్ని తెరిచి\n3. అనుమతి పాపప్ కోసం చూడండి\n4. అడిగినప్పుడు \"అనుమతించు\" నొక్కండి\n5. మీ గడియారంపై అనువర్తనం మూసిపోతుంది - దీన్ని తిరిగి తెరిచండి\n6. మీ iPhone లో ఫిరి కమ్మండి మరియు \"కొనసాగించండి\" నొక్కండి",
+    "troubleshootingSteps": "మీ వాచ్‌లో Omiని ఇన్‌స్టాల్ చేసి తెరవండి. రికార్డ్ చేయాలంటే మైక్రోఫోన్ యాక్సెస్‌ను అనుమతించండి. యాప్ మూసుకుపోతే, దాన్ని మళ్లీ తెరవండి. తర్వాత మీ iPhoneలో కొనసాగించండి నొక్కండి.",
     "@troubleshootingSteps": {
         "description": "Troubleshooting instructions for watch setup"
     },
@@ -1790,11 +1798,11 @@
     "@recordingStartedSuccessfully": {
         "description": "Success message"
     },
-    "permissionNotGrantedYet": "ఇంకా అనుమతి ఇవ్వలేదు. దయచేసి మీరు మీ గడియారంపై మైక్రోఫోన్ ప్రాప్యతను అనుమతించారని మరియు అనువర్తనాన్ని తిరిగి తెరిచారని నిర్ధారించుకోండి.",
+    "permissionNotGrantedYet": "Omiకి ఇంకా మైక్రోఫోన్ యాక్సెస్ అవసరం. మీ సెట్టింగ్‌లను తనిఖీ చేసి, మీ వాచ్‌లో Omiని మళ్లీ తెరవండి.",
     "@permissionNotGrantedYet": {
         "description": "Error message when permission is missing"
     },
-    "errorRequestingPermission": "అనుమతిని అభ్యర్థించడంలో ఎర్రర్: {error}",
+    "errorRequestingPermission": "మైక్రోఫోన్ యాక్సెస్ కోసం అడగలేకపోయాం. మళ్లీ ప్రయత్నించండి.",
     "@errorRequestingPermission": {
         "description": "Error message for permission request failure",
         "placeholders": {
@@ -1803,7 +1811,7 @@
             }
         }
     },
-    "errorStartingRecording": "రికార్డింగ్ ప్రారంభించడంలో ఎర్రర్: {error}",
+    "errorStartingRecording": "మీ Apple Watch కనెక్షన్‌ను తనిఖీ చేయలేకపోయాం. మళ్లీ ప్రయత్నించండి.",
     "@errorStartingRecording": {
         "description": "Error message for recording start failure",
         "placeholders": {
@@ -1816,7 +1824,7 @@
     "@selectPrimaryLanguage": {
         "description": "Title for language selection dialog"
     },
-    "languageBenefits": "ట్రాన్స్‌క్రిప్షన్‌లు, సారాంశాలు మరియు జ్ఞాపకాల కోసం Omi ఈ భాషను ఉపయోగిస్తుంది.",
+    "languageBenefits": "మీరు చెప్పేదాన్ని Omi ఈ భాషలో రాసి, సారాంశాలు మరియు జ్ఞాపకాలను సృష్టిస్తుంది.",
     "@languageBenefits": {
         "description": "Explanation of why language selection matters"
     },
@@ -5821,7 +5829,7 @@
     "@iveInstalledAndOpenedTheApp": {
         "description": "Button text confirming user has installed and opened the app"
     },
-    "unableToOpenWatchApp": "Apple Watch అనువర్తనాన్ని తెరవలేకపోయాను. దయచేసి మీ Apple Watch పై గడియార అనువర్తనాన్ని నిర్ణయం చేసి \"అందుబాటులో ఉన్న అనువర్తనాలు\" విభాగం నుండి Omi ని ఇన్‌స్టాల్ చేయండి.",
+    "unableToOpenWatchApp": "మీ iPhoneలో Watch యాప్‌ను తెరవండి. Available Apps కింద Omiని కనుగొని, ఇన్‌స్టాల్ నొక్కండి.",
     "@unableToOpenWatchApp": {
         "description": "Error message when Watch app cannot be opened automatically"
     },
@@ -5829,7 +5837,7 @@
     "@appleWatchConnectedSuccessfully": {
         "description": "Success message when Apple Watch connects"
     },
-    "appleWatchNotReachable": "Apple Watch ఇప్పటికీ నిరన్తరం కనబడటం లేదు. దయచేసి Omi అనువర్తనం మీ గడియారం మీద తెరిచి ఉందని నిర్ధారించుకోండి.",
+    "appleWatchNotReachable": "మీ Apple Watchకి కనెక్ట్ చేయలేకపోయాం. మీ వాచ్‌లో Omiని తెరిచి, మళ్లీ ప్రయత్నించండి.",
     "@appleWatchNotReachable": {
         "description": "Error message when Apple Watch is not reachable"
     },
@@ -10282,6 +10290,7 @@
     "syncCardPausedOnPhone": "మీ ఆడియో ఈ ఫోన్‌లో సేవ్ అయి ఉంది.",
     "unableToDetermineFirmwareVersion": "ప్రస్తుత ఫర్మ్‌వేర్ సంస్కరణను నిర్ధారించలేకపోయాము",
     "applyCodeToCurrentPlan": "ప్రస్తుత ప్లాన్‌కు వర్తింపజేయండి",
+    "monthlyProCodeOnly": "ఈ కోడ్ Omi Pro నెలవారీ ప్లాన్ కోసం.",
     "subscriptionCodeResult": "{result, select, applied{మీ ప్రస్తుత ప్లాన్‌కు కోడ్ వర్తింపజేయబడింది.} refused{ఈ కోడ్ వర్తింపజేయలేము. కోడ్ మరియు అవసరమైన ప్లాన్‌ను తనిఖీ చేయండి.} conflict{కోడ్ ఇప్పటికే ఉపయోగించబడింది లేదా మీ ప్లాన్‌కు ఇప్పటికే తగ్గింపు ఉంది.} rateLimited{చాలా ప్రయత్నాలు. వేచి ఉండి తర్వాత మళ్లీ ప్రయత్నించండి.} other{కోడ్ వర్తింపజేయలేకపోయాము. మళ్లీ ప్రయత్నించండి.}}",
     "promoCode": "ప్రోమో కోడ్",
     "enterPromoCode": "ప్రోమో కోడ్ ఎంటర్ చేయండి",
@@ -10316,7 +10325,7 @@
     "deviceTutorial": "Omi ని ఎలా ఉపయోగించాలి",
     "deviceOnboardingAskQuestionTitle": "Omiని ఒక ప్రశ్న అడగండి",
     "deviceOnboardingAskQuestionSubtitle": "బటన్‌ను ఒకసారి నొక్కి, మీ ప్రశ్న అడిగి, పూర్తయ్యాక మళ్లీ నొక్కండి",
-    "deviceOnboardingProcessingQuestion": "మీ ప్రశ్నను ప్రాసెస్ చేస్తోంది…",
+    "deviceOnboardingProcessingQuestion": "ఆలోచిస్తోంది…",
     "deviceOnboardingListening": "వింటోంది…",
     "deviceOnboardingTurnOffTitle": "ఆఫ్ చేయండి",
     "deviceOnboardingTurnOnTitle": "ఆన్ చేయండి",
@@ -10330,7 +10339,7 @@
     "deviceRecordingAfterSetup": "సెటప్ తర్వాత రికార్డింగ్ ప్రారంభించడానికి Omi బటన్‌ను రెండుసార్లు నొక్కండి.",
     "deviceRecordingAutomatic": "ఎల్లప్పుడూ ఆన్‌లో",
     "deviceRecordingAutomaticHint": "Omi ఆటోమేటిక్‌గా రికార్డ్ చేస్తుంది.",
-    "deviceRecordingChoiceFailed": "రికార్డింగ్ స్థితిని నిర్ధారించలేకపోయాం. కనెక్షన్ తనిఖీ చేసి మళ్లీ ప్రయత్నించండి.",
+    "deviceRecordingChoiceFailed": "Omi రికార్డ్ చేస్తోందా లేదో నిర్ధారించలేకపోయాం. మీ కనెక్షన్‌ను తనిఖీ చేసి, మళ్లీ ప్రయత్నించండి.",
     "deviceRecordingChoiceTitle": "Omi ఎప్పుడు రికార్డ్ చేయాలి?",
     "deviceRecordingOnDemand": "అవసరమైనప్పుడు",
     "deviceRecordingOnDemandHint": "ఫోన్ కనెక్ట్ అయి ఉన్నప్పుడు, రికార్డింగ్ ప్రారంభించడానికి లేదా పాజ్ చేయడానికి Omi బటన్‌ను రెండుసార్లు నొక్కండి.",
@@ -11082,7 +11091,7 @@
     "speakerLabelEarlierMatches": "{count, plural, =1{మునుపటి 1 సంభాషణలో కనిపించింది} other{మునుపటి {count} సంభాషణల్లో కనిపించింది}}",
     "speakerLabelText": "{part, select, likely{అవకాశం} soundsLike{{name} లాగా వినిపిస్తోంది} notPerson{{name} కాదు} alsoTitle{ఇది కూడా {name} యేనా?} alsoBody{Omi మునుపటి సంభాషణల్లో ఇదే వాయిస్‌ను కనుగొంది.} confirmed{మీరు ఈ లేబుల్‌ను నిర్ధారించారు} other{సమీక్షించండి}}",
     "speakerLabelTalkTime": "ఈ వాయిస్ యొక్క {duration}",
-    "findDeviceNoneTitle": "Omi ఏదీ కనుగొనబడలేదు",
+    "findDeviceNoneTitle": "మీ Omiని కనుగొనలేకపోయాం",
     "findDeviceNoneMessage": "దాన్ని ఆన్ చేసి, మీ ఫోన్ దగ్గర పట్టుకోండి.",
     "startupFailedDetails": "వివరాలు",
     "couldNotLoadApiKeys": "API కీలను లోడ్ చేయడం సాధ్యం కాలేదు.",
@@ -11400,7 +11409,7 @@
     "pairingBluetoothPermission": "Allow Bluetooth access for Omi in Settings, then try again.",
     "pairingNearbyPermission": "Allow Nearby devices access for Omi in Settings, then try again.",
     "pairingLocationPermission": "Allow location access for Omi in Settings so this phone can find your device, then try again.",
-    "pairingNotFoundOrDropped": "Couldn't reach your Omi. Make sure it's charged, close to your phone, and its light is blinking, then try again.",
+    "pairingNotFoundOrDropped": "మీ Omi ఛార్జ్‌లో ఉందో మరియు దాని లైట్ ఎరుపుగా ఉందో చెక్ చేయండి. దాన్ని మీ ఫోన్ దగ్గర పట్టుకుని మళ్లీ ప్రయత్నించండి.",
     "pairingBondRecovery": "Forget Omi in your phone’s Bluetooth settings, then try pairing again.",
     "pairingHowTo": "How to pair",
     "firstCaptureWatchInstructions": "Open Omi on your Apple Watch and tap Record. Allow microphone access if asked. Your capture will sync to Omi on this phone.",
@@ -11535,9 +11544,8 @@
     "connectAgentLoadFailed": "మీ కనెక్షన్‌లను లోడ్ చేయలేకపోయాము.",
     "connectAgentActionFailed": "ఏదో తప్పు జరిగింది. మళ్లీ ప్రయత్నించండి.",
     "connectChatGptTitle": "ChatGPTని కనెక్ట్ చేయండి",
-    "connectChatGptStepOpen": "మేము ChatGPTలో Omiని తెరుస్తాము",
     "connectChatGptStepApprove": "\"కనెక్ట్ చేయండి\" నొక్కి, ఆ తర్వాత Omiకి సైన్ ఇన్ చేయండి",
-    "connectChatGptStepReturn": "Omiకి తిరిగి రండి",
+    "connectChatGptStepSend": "మీ కోసం మేము టైప్ చేసిన సందేశాన్ని పంపండి",
     "openChatGpt": "ChatGPTని తెరవండి",
     "chatGptConnectedEverywhere": "ఫోన్ మరియు కంప్యూటర్‌లో కనెక్ట్ అయింది",
     "tryAskingChatGpt": "ChatGPTని అడిగి చూడండి",
@@ -11552,12 +11560,10 @@
     "connectAgentKeyCreated": "“{name}” కీ సృష్టించబడింది",
     "connectAgentPrepareFailed": "కీని తయారు చేయలేకపోయాము. మీ కనెక్షన్‌ను తనిఖీ చేసి మళ్లీ ప్రయత్నించండి.",
     "copyPrompt": "ప్రాంప్ట్ కాపీ చేయండి",
-    "connectAgentActiveTitle": "{name} కనెక్ట్ అయింది",
     "revokeAgentKeyQuestion": "{name} కీని రిభోక్ చేయాలా?",
     "revokeAgentKeyMessage": "{name} వెంటనే మీ Omi మెమరీకి యాక్సెస్ కోల్పోతుంది.",
     "reconnect": "మళ్లీ కనెక్ట్ చేయండి",
     "chatGptNeedsReconnect": "మరిన్ని యాక్సెస్ అవసరం. సరిచేయడానికి మళ్లీ కనెక్ట్ చేయండి.",
-    "connectAgentWaitingTitle": "{name} ఇంకా కనెక్ట్ కాలేదు",
     "summaryNotSummarizedYet": "ఇంకా సారాంశం చేయలేదు",
     "summaryEmptyStateBody": "Omi ఈ సంభాషణను అవలోకనం, ముఖ్యాంశాలు మరియు చర్య అంశాలుగా మార్చగలదు.",
     "summaryWithOmi": "Omi తో సారాంశం చేయండి",
@@ -11649,14 +11655,14 @@
     "onDeviceWhyLiveHoursUsed": "మీరు ఈ నెల పరిమితిని చేరుకున్నారు, కాబట్టి Omi దీన్ని మీ ఫోన్‌లో ట్రాన్స్‌క్రైబ్ చేసింది.",
     "onDeviceWhySavingLiveHours": "వినియోగాన్ని ఆదా చేయడానికి మీరు ఈ ఫోన్‌లో ట్రాన్స్‌క్రైబ్ చేయడం ఎంచుకున్నారు.",
     "onDeviceWhySummaryOnPhone": "సారాంశం కూడా ఈ iPhone‌లోనే రాయబడింది.",
-    "onDeviceWhyNoSummary": "మీరు అన్నింటినీ ఈ ఫోన్‌లోనే ఉంచుతారు, కాబట్టి సారాంశం లేదు.",
+    "onDeviceWhyNoSummary": "పరికరంలో రూపొందించిన లిప్యంతరీకరణలకు సారాంశాలు ఆఫ్ చేసి ఉన్నందున సారాంశం లేదు.",
     "onDeviceWhyCloudTitle": "ఈ సారాంశాన్ని Omi Cloud ఎందుకు రాసింది",
     "onDeviceWhyCloudIphone": "ఈ iPhone స్వయంగా సారాంశం రూపొందించలేదు (దానికి iPhone 15 Pro లేదా తర్వాతి మోడల్ అవసరం). ట్రాన్‌స్క్రిప్ట్ మీ ఫోన్‌లో రూపొందించబడింది, సారాంశం కోసం దాని టెక్స్ట్ మాత్రమే Omiకి పంపబడింది. ఇది మీ వినియోగంలో లెక్కించబడదు.",
     "onDeviceWhyCloudPhone": "ఈ ఫోన్ స్వయంగా సారాంశం రూపొందించలేదు. ట్రాన్‌స్క్రిప్ట్ మీ ఫోన్‌లో రూపొందించబడింది, సారాంశం కోసం దాని టెక్స్ట్ మాత్రమే Omiకి పంపబడింది. ఇది మీ వినియోగంలో లెక్కించబడదు.",
     "onDeviceRedoWithCloud": "Omi Cloudతో మళ్లీ చేయండి",
     "onDeviceRedoHint": "మాట్లాడేవారిని వేరు చేయడానికి మరియు మరింత ఖచ్చితత్వం కోసం Omi Proకి అప్‌గ్రేడ్ చేయండి",
-    "onDeviceKeepEverything": "అన్నింటినీ ఈ ఫోన్‌లోనే ఉంచండి",
-    "onDeviceKeepEverythingSubtitle": "ట్రాన్‌స్క్రిప్ట్‌లు మాత్రమే, సారాంశాలు ఉండవు",
+    "onDeviceKeepEverything": "పరికరంలో రూపొందించిన లిప్యంతరీకరణల సారాంశాలను దాటవేయండి",
+    "onDeviceKeepEverythingSubtitle": "పరికరంలో రూపొందించిన లిప్యంతరీకరణలకు ఆటోమేటిక్‌గా సారాంశం రాదు. ప్రత్యక్ష లిప్యంతరీకరణ, క్లౌడ్ సింక్ ద్వారా Omi ఇప్పటికీ ఆడియోను పొందవచ్చు. మీరు చాట్ చేసినప్పుడు, సవరించినప్పుడు లేదా ఈ సెట్టింగ్‌ను ఆఫ్ చేసిన తర్వాత Omi టెక్స్ట్‌ను కూడా పొందవచ్చు.",
     "onDeviceAfterLiveHours": "మీరు పరిమితిని చేరుకున్నప్పుడు",
     "onDeviceWhen": "ఎప్పుడు",
     "onDeviceSummaries": "సారాంశాలు",
@@ -11737,7 +11743,7 @@
     "trialUpsellRenewalTerms": "{days} రోజుల తర్వాత, ముందే రద్దు చేయకపోతే కింది ధరకు చెల్లింపు ప్లాన్ మొదలవుతుంది. సెట్టింగ్‌లు > ప్లాన్ & ఉపయోగం లో రద్దు చేయండి.",
     "trialUpsellClaim": "{days} రోజుల ట్రయల్ పొందండి",
     "settingsUpgradeTrialSubtitle": "మీ {days} రోజుల ఉచిత ట్రయల్ ప్రారంభించండి",
-    "pairingPowerOnTitle": "మీ Omi ఆన్ చేయండి",
+    "pairingPowerOnTitle": "మీ Omiని ఆన్ చేయండి",
     "pairingPowerOnSubtitle": "బటన్‌ను ఒకసారి నొక్కి ఫోన్ దగ్గర ఉంచండి.",
     "walkthroughBackgroundRecordingNote": "అంతే. Omi బ్యాక్‌గ్రౌండ్‌లో మీ సంభాషణలను రికార్డ్ చేస్తూనే ఉంటుంది.",
     "noThanks": "వద్దు, ధన్యవాదాలు",
@@ -12092,6 +12098,7 @@
     "monthlyMoveTitle": "మీరు ఇప్పుడు నెలవారీ ప్లాన్‌లో ఉన్నారు",
     "monthlyMoveMessage": "{date} న {price} వసూలు చేయబడింది మరియు ఇది ప్రతి నెలా రెన్యూ అవుతుంది. {settings} లో రద్దు చేయండి. రీఫండ్ కోసం {email} కు రాయండి.",
     "trialChargeDeclinedMessage": "మీ Omi ప్లాన్ ప్రారంభం కాలేదు. దాన్ని ఆన్ చేయడానికి మీ కార్డ్‌ను అప్‌డేట్ చేయండి.",
+    "paymentDeclinedKeepPlanMessage": "{plan} కొనసాగించడానికి కార్డును అప్‌డేట్ చేయండి",
     "paymentDeclinedMessage": "{plan} తిరిగి పొందడానికి కార్డును అప్‌డేట్ చేయండి",
     "hasLinkedTasksLabel": "లింక్ చేసిన పనులు ఉన్నాయి",
     "hasTasksFilter": "పనులు ఉన్నాయి",
@@ -12264,6 +12271,7 @@
     "homeTakingLonger": "సాధారణం కంటే ఎక్కువ సమయం పడుతోంది",
     "homeFinishingOpensWhenReady": "సిద్ధమవగానే తెరుచుకుంటుంది",
     "activityOnThisPhone": "ఈ ఫోన్‌లో",
+    "activityUnlinkedRecordings": "{count, plural, one{ఈ ఫోన్‌లో {count} రికార్డింగ్ ఏ ఖాతాతో చేశారో గుర్తించలేకపోయాం. అది ఈ ఫోన్‌లోనే ఉంటుంది.} few{ఈ ఫోన్‌లో {count} రికార్డింగ్‌లు ఏ ఖాతాతో చేశారో గుర్తించలేకపోయాం. అవి ఈ ఫోన్‌లోనే ఉంటాయి.} many{ఈ ఫోన్‌లో {count} రికార్డింగ్‌లు ఏ ఖాతాతో చేశారో గుర్తించలేకపోయాం. అవి ఈ ఫోన్‌లోనే ఉంటాయి.} other{ఈ ఫోన్‌లో {count} రికార్డింగ్‌లు ఏ ఖాతాతో చేశారో గుర్తించలేకపోయాం. అవి ఈ ఫోన్‌లోనే ఉంటాయి.}}",
     "activityOnThisPhoneSummary": "{count, plural, =1{1 రికార్డింగ్, ఈ ఫోన్‌లో మాత్రమే ఉంచబడింది} other{{count} రికార్డింగ్‌లు, ఈ ఫోన్‌లో మాత్రమే ఉంచబడ్డాయి}}",
     "activityTranscribeAll": "అన్నింటినీ ట్రాన్స్‌క్రైబ్ చేయండి",
     "homeRowCouldNotFinish": "“{title}” పూర్తి కాలేదు",
@@ -12287,10 +12295,13 @@
     "firstMemoryGotYourVoice": "మీ స్వరం గుర్తించాం",
     "paywallTrialPerMonth": "{price}/నెల",
     "firstMemoryKeepTalking": "మాట్లాడటం కొనసాగించండి…",
+    "pairingEmptyWake": "లైట్ కనిపించడం లేదా? Omi బటన్‌ను ఒకసారి నొక్కండి. ఇప్పటికీ ఆఫ్‌గా ఉందా? ఛార్జ్ చేయండి.",
+    "pairingEmptyBlue": "నీలి లైట్? మీ మరొక ఫోన్ నుండి Omi ను డిస్‌కనెక్ట్ చేయండి.",
+    "pairingEmptyRed": "స్థిరంగా లేదా మెరుస్తున్న ఎర్రటి లైట్? Omi ను మీ iPhone కు దగ్గరగా పట్టుకోండి.",
     "pairingClosedCheckLight": "లైట్ లేదా? ఆన్ చేయడానికి బటన్‌ను ఒకసారి నొక్కండి.",
     "pairingClosedCheckCharge": "ఇంకా లైట్ లేదా? కొన్ని నిమిషాలు ఛార్జ్ చేయండి.",
     "pairingClosedCheckNear": "మీ పరికరాన్ని ఫోన్ పక్కన ఉంచి మళ్లీ ప్రయత్నించండి.",
-    "pairingPickerClosed": "పెయిరింగ్ విండో మూసివేయబడింది.",
+    "pairingPickerClosed": "ఏ పరికరం ఎంచుకోబడలేదు.",
     "syncCardNoNewRecordings": "సింక్ చేయడానికి కొత్త రికార్డింగ్‌లు లేవు",
     "localAudioKeepRecentConfirmTitle": "గత 7 రోజులు మాత్రమే ఉంచాలా?",
     "pairingSetupFailed": "సెటప్ పూర్తి కాలేదు. మీ పరికరాన్ని ఫోన్‌కు దగ్గరగా ఉంచి మళ్లీ ప్రయత్నించండి.",
@@ -12323,7 +12334,7 @@
     "speakerClipStop": "క్లిప్‌ను ఆపండి",
     "localAudioKeepAlwaysSubtitle": "ప్రతి రికార్డింగ్ ఈ ఫోన్‌లోనే ఉంటుంది.",
     "firstMemoryTranscriptPlaceholder": "మీరు మాట్లాడుతుండగా మీ మాటలు ఇక్కడ కనిపిస్తాయి.",
-    "pairingPickerUnavailable": "పెయిరింగ్ విండోను తెరవలేకపోయాం. కాసేపట్లో మళ్లీ ప్రయత్నించండి.",
+    "pairingPickerUnavailable": "కనెక్ట్ చేయడం ప్రారంభించలేకపోయాం. కొద్దిసేపటి తర్వాత మళ్లీ ప్రయత్నించండి.",
     "pairingLookingForDevice": "మీ పరికరం కోసం వెతుకుతోంది…",
     "localAudioKeepRecentConfirmAction": "పాత ఆడియోను తీసివేయండి",
     "firstMemoryMicrophoneNeeded": "మీ మాటలు వినడానికి Omiకి మైక్రోఫోన్ అవసరం.",
@@ -12334,7 +12345,7 @@
     "firstMemoryFreeTalkTitle": "ఈ వారం గురించి Omiకి చెప్పండి",
     "onTheWayMovingFromOmi": "మీ Omi నుంచి ఈ ఫోన్‌కు ఆడియో బదిలీ అవుతోంది. అది చేరుతుండగానే సంభాషణలు కనిపిస్తాయి.",
     "pairingConnectFailed": "కనెక్ట్ కాలేదు. దాని లైట్ ఎరుపు రంగులో ఉందని, అది మీ ఫోన్ పక్కనే ఉందని చూసుకోండి లేదా వేరే పరికరాన్ని ఎంచుకోండి.",
-    "permissionPrimingLocationBody": "ప్రతి సంభాషణ ఎక్కడ జరిగిందో Omi నమోదు చేస్తుంది, కాబట్టి తర్వాత ప్రదేశం ఆధారంగా దాన్ని కనుగొనవచ్చు. దీన్ని సెట్టింగ్‌లలో ఎప్పుడైనా మార్చవచ్చు.",
+    "permissionPrimingLocationBody": "Omi మీ లొకేషన్‌ను ఉపయోగించి సంభాషణలు ఎక్కడ జరిగాయో నోట్ చేస్తుంది మరియు AI మరియు వెబ్ సెర్చ్‌ను ఉపయోగించి చాట్‌లో స్థానిక సమాధానాలను (వాతావరణం మరియు సమీపంలోని ప్రదేశాల వంటివి) ఇస్తుంది. మీరు దీన్ని ఎప్పుడైనా సెట్టింగ్‌లలో మార్చవచ్చు.",
     "deviceOnboardingEndConversationSaved": "సేవ్ అయింది. కొత్త సంభాషణ ప్రారంభమైంది.",
     "permissionPrimingNotificationsCta": "నోటిఫికేషన్‌లను అనుమతించండి",
     "localAudioKeepUntilDeleted": "మీరు తొలగించే వరకు",
@@ -12351,7 +12362,7 @@
     "pairingWakeStepClose": "దాన్ని మీ ఫోన్ పక్కనే ఉంచి, ఆపై కొనసాగించు నొక్కండి.",
     "pairingChooseDifferentDevice": "వేరే పరికరాన్ని ఎంచుకోండి",
     "pairingStillConnecting": "ఇంకా కనెక్ట్ అవుతోంది… దాని లైట్ ఎరుపు రంగులో ఉందని, అది మీ ఫోన్ పక్కనే ఉందని చూసుకోండి.",
-    "pairingSwitchingDevice": "ఈ పరికరాన్ని ఆపుతోంది…",
+    "pairingSwitchingDevice": "ఈ కనెక్షన్ ముగుస్తోంది…",
     "pairingHelpTitle": "జత చేయడంలో సహాయం",
     "pairingHelpLightTitle": "లైట్ అర్థం ఏమిటి",
     "pairingHelpLightRed": "ఎరుపు: ఆన్‌లో ఉంది, జత చేయడానికి సిద్ధంగా ఉంది",
@@ -12366,11 +12377,18 @@
     "pairingHelpKeepClose": "బ్లూటూత్ ఆన్‌లో ఉంచి, Omiని మీ ఫోన్ పక్కనే ఉంచండి.",
     "pairingHelpRestart": "Omiని ఆఫ్ చేసి మళ్లీ ఆన్ చేయండి, ఆపై మరోసారి ప్రయత్నించండి.",
     "pairingHelpOtherDevices": "మరో పరికరాన్ని ఉపయోగిస్తున్నారా? మద్దతు ఉన్న అన్ని పరికరాలను చూడండి",
-    "connectAgentChatApps": "చాట్ యాప్‌లు",
     "connectClaudeTitle": "Claudeను కనెక్ట్ చేయండి",
     "connectClaudeStepCopy": "మేము Omi సర్వర్ లింక్‌ను కాపీ చేస్తాము",
     "connectClaudeStepAdd": "దాన్ని కస్టమ్ కనెక్టర్‌లో పేస్ట్ చేయండి",
     "connectClaudeStepApprove": "Add నొక్కి, తర్వాత Connect నొక్కి, Omiలో సైన్ ఇన్ చేయండి",
+    "connectClaudeStepRoutine": "దీనికి Omi అని పేరు పెట్టి, మేము కాపీ చేసినది పేస్ట్ చేయండి",
+    "connectClaudeStepApi": "API నొక్కి, తర్వాత Create నొక్కండి",
+    "connectClaudeStepToken": "టోకెన్‌ను కాపీ చేసి, తిరిగి వచ్చి పేస్ట్ చేయండి",
+    "connectClaudePasteEmpty": "పేస్ట్ చేయడానికి ఏమీ లేదు. ముందుగా Claudeలో కాపీ చేయండి.",
+    "connectClaudeTokenMissing": "ఇది టోకెన్ కాదు. Claudeలో దాన్ని కాపీ చేసి ఇక్కడ పేస్ట్ చేయండి.",
+    "connectClaudeRejected": "Claude ఈ టోకెన్‌ను అంగీకరించలేదు. Claudeలో కొత్తది సృష్టించి పేస్ట్ చేయండి.",
+    "connectClaudeStepLink": "Done నొక్కి, API లింక్‌ను కాపీ చేసి, తిరిగి వచ్చి పేస్ట్ చేయండి",
+    "connectClaudeLinkMissing": "ఇది API లింక్ కాదు. Claudeలో దాన్ని కాపీ చేసి ఇక్కడ పేస్ట్ చేయండి.",
     "connectClaudeOpen": "లింక్ కాపీ చేసి Claudeను తెరవండి",
     "disconnectClaude": "Claudeను డిస్‌కనెక్ట్ చేయండి",
     "disconnectClaudeQuestion": "Claudeను డిస్‌కనెక్ట్ చేయాలా?",
@@ -12397,7 +12415,7 @@
     "pairingRemoveDevice": "Omi నుంచి తీసివేయండి",
     "pairingRemoveDeviceFailed": "ఈ పరికరాన్ని తీసివేయడం సాధ్యం కాలేదు. మళ్లీ ప్రయత్నించండి లేదా సెట్టింగ్‌లు > Omi > యాక్సెసరీస్‌లో తీసివేయండి.",
     "pairingPairNewDevice": "కొత్త పరికరాన్ని జత చేయండి",
-    "pairingNewDeviceHint": "ఈ ఫోన్‌లో ఇప్పటికే సెటప్ చేసిన పరికరాలు పైన జాబితాలో ఉంటాయి మరియు మీరు కొత్త పరికరాన్ని పెయిర్ చేసినప్పుడు కనిపించవు. జాబితాలో లేదా? దాన్ని ఆన్ చేసి, మీ ఫోన్‌కు దగ్గరగా పట్టుకుని, ఆపై పెయిర్ చేయండి.",
+    "pairingNewDeviceHint": "ఇంతకుముందు కనెక్ట్ చేశారా? పైన దాన్ని ఎంచుకోండి. కొత్త పరికరం అయితే, దాన్ని ఆన్ చేసి, మీ ఫోన్ దగ్గర పట్టుకోండి.",
     "voiceSetupTitle": "Omiకి స్వరాలను గుర్తించడం నేర్పండి",
     "voiceSetupProgress": "{done}/{total} పూర్తయ్యాయి",
     "voiceSetupReadyTitle": "స్వర గుర్తింపు ఆన్‌లో ఉంది",
@@ -12499,7 +12517,6 @@
     "connectAgentCopyKeyMessage": "ఈ కీ కలిగిన ఎవరైనా, మీరు దాన్ని రద్దు చేసే వరకు, మీ Omi జ్ఞాపకాలు మరియు సంభాషణలను చదవగలరు. దాన్ని {name} యొక్క రహస్య వాల్ట్‌లో మాత్రమే పేస్ట్ చేయండి, ఎప్పుడూ చాట్‌లో పేస్ట్ చేయవద్దు.",
     "connectAgentCopyKey": "కీని కాపీ చేయండి",
     "connectAgentKeyWhat": "కీ",
-    "connectAgentYourAgents": "ఇతర ఏజెంట్‌లు",
     "disconnectAgentQuestion": "{name}ను డిస్‌కనెక్ట్ చేయాలా?",
     "connectMuseStepPrompt": "ప్రాంప్ట్‌ను Museలో పేస్ట్ చేయండి",
     "connectMuseStepClientId": "Omi యొక్క క్లయింట్ ID నమోదు చేయండి",
@@ -12509,6 +12526,8 @@
     "homeAgentCardTitle": "మీరు ఇప్పటికే ఉపయోగిస్తున్న AI టూల్స్‌ను Omiకు కనెక్ట్ చేయండి",
     "onboardingAiToolsTitle": "మీరు ఏ AI ఉపయోగిస్తున్నారు?",
     "onboardingAiToolsOther": "ఇతర",
+    "moreAgents": "మరిన్ని ఏజెంట్లు",
+    "moreApps": "మరిన్ని అనువర్తనాలు",
     "connectAgentAgents": "ఏజెంట్లు",
     "connectAgentWaitingToConnect": "కనెక్ట్ కావడానికి వేచి ఉంది",
     "connectAgentLinkOnce": "ఈ లింక్ ఒకసారి మాత్రమే పనిచేస్తుంది మరియు 1 గంటలో గడువు ముగుస్తుంది.",
@@ -12664,6 +12683,38 @@
     "cancelOfferConfirmBody": "అంటే ఏడాది పాటు {price}/నెల, తర్వాత ఏడాదికి {renewal}. ఈరోజు ఎలాంటి ఛార్జీ ఉండదు.",
     "cancelOfferConfirmSwitchBody": "మీ ప్లాన్ వార్షికంగా మారుతుంది. అంటే ఏడాది పాటు {price}/నెల, తర్వాత ఏడాదికి {renewal}. ఈరోజు ఎలాంటి ఛార్జీ ఉండదు.",
     "cancelOfferConfirmKeep": "నా ప్లాన్‌ను కొనసాగించు",
+    "cancelTrialTitle30": "30 రోజులు, ఉచితం",
+    "cancelTrialTitle45": "మరో 15 రోజులు, ఉచితం",
+    "cancelTrialSub30": "ఒక వారం త్వరగా గడిచిపోతుంది. నెల మొత్తం మా తరఫున.",
+    "cancelTrialSub45": "ఇంకా నిర్ణయించుకోలేదా? తొందరలేదు, ఇది మా తరఫున.",
+    "cancelTrialBadge": "ఒక్కసారి ఆఫర్",
+    "cancelTrialWas7": "7 రోజులు",
+    "cancelTrialWas30": "30 రోజులు",
+    "cancelTrialFree30": "30 రోజులు\nఉచితం",
+    "cancelTrialFree45": "45 రోజులు\nఉచితం",
+    "cancelTrialUnit": "Omi Pro",
+    "cancelTrialToday": "ఈరోజు $0",
+    "cancelTrialTodayBody": "Proలోని ప్రతిదీ అందుబాటులో ఉంటుంది.",
+    "cancelTrialReminder": "ఊహించని ఛార్జీలు లేవు",
+    "cancelTrialReminderBody": "ముగియడానికి 3 రోజుల ముందు గుర్తు చేస్తాము.",
+    "cancelTrialTermsYear": "{date} వరకు ఉచితం, తర్వాత సంవత్సరానికి {price}. అంతకు ముందు ఎప్పుడైనా రద్దు చేయండి.",
+    "cancelTrialTermsMonth": "{date} వరకు ఉచితం, తర్వాత నెలకు {price}. అంతకు ముందు ఎప్పుడైనా రద్దు చేయండి.",
+    "cancelTrialAccept30": "30 ఉచిత రోజులు పొందండి",
+    "cancelTrialAccept45": "మరో 15 ఉచిత రోజులు పొందండి",
+    "cancelPaidTitleMonth": "వచ్చే నెల కేవలం {price}కే",
+    "cancelPaidTitleYear": "వచ్చే ఏడాది ఖర్చులో సగం మేం భరిస్తాం",
+    "cancelPaidSubtitle": "Omi Proతో కొనసాగి మీ ప్రయోజనాలన్నీ అలాగే పొందండి.",
+    "cancelPaidAcceptMonth": "{price}కి ఒక నెల పొందండి",
+    "cancelPaidAcceptYear": "6 నెలలు ఉచితంగా పొందండి",
+    "cancelPaidFreeYear": "6 నెలలు\nఉచితం",
+    "cancelPaidUnitYear": "మీ వచ్చే ఏడాది సబ్‌స్క్రిప్షన్‌లో",
+    "cancelPaidUnitMonth": "నెలంతా Omi Pro వాడుకోవడానికి",
+    "cancelPaidTodayYear": "మీ సబ్‌స్క్రిప్షన్ {date} వరకు చెల్లుతుంది.",
+    "cancelPaidTodayMonth": "{price} ధరతో మీ నెల {date}న మొదలవుతుంది.",
+    "cancelPaidFact": "అన్ని ఫీచర్లు అందుబాటులో ఉంటాయి",
+    "cancelPaidFactBody": "Omi Pro ఫీచర్లన్నీ అలాగే పొందండి.",
+    "cancelPaidTermsMonth": "{price} రుసుము {date}న వసూలవుతుంది. తర్వాత నెలకు {renewal} చొప్పున {renewalDate} నుంచి వసూలవుతుంది. ఎప్పుడైనా రద్దు చేయవచ్చు.",
+    "cancelPaidTermsYear": "ఏడాదికి {price} రుసుము {date}న వసూలవుతుంది. తర్వాత ఏడాదికి {renewal} చొప్పున {renewalDate} నుంచి వసూలవుతుంది. ఎప్పుడైనా రద్దు చేయవచ్చు.",
     "deviceCalendarTitle": "డివైస్ క్యాలెండర్",
     "deviceCalendarConnectBody": "సమావేశ గమనికలు మరియు చాట్ కోసం ఈ డివైస్ నుండి క్యాలెండర్‌లను సమకాలీకరించండి.",
     "deviceCalendarAccessOff": "క్యాలెండర్ యాక్సెస్ ఆఫ్ చేయబడింది. సెట్టింగ్‌లలో దీన్ని ఆన్ చేయండి.",
@@ -12824,10 +12875,6 @@
     "phoneHelpProBody": "ఛార్జర్ కోసం వేచి ఉండాల్సరలేదు — రియల్-టైమ్ క్లౌడ్ ట్రాన్‌స్క్రిప్ట్‌లు మరియు స్పీకర్ లేబుల్స్ కోసం అప్‌గ్రేడ్ చేయండి.",
     "leadAgentNeedsSetup": "{name} ఇంకా వాయిస్ సెటప్ చేసుకోలేదు. ఈ ప్రాంప్ట్‌ను కాపీ చేసి {name}కి పేస్ట్ చేయండి, తద్వారా అది మీ పెండెంట్ బటన్‌కు స్పందించగలదు.",
     "leadAgentCopySetupPrompt": "వాయిస్ సెటప్ ప్రాంప్ట్‌ను కాపీ చేయండి",
-    "leadAgentStatusListening": "లీడ్ · వింటున్నది",
-    "leadAgentStatusWebhook": "లీడ్ · Webhook",
-    "leadAgentStatusQueuing": "లీడ్ · ఆఫ్‌లైన్‌లో క్యూ అవుతోంది",
-    "leadAgentStatusVoiceReady": "వాయిస్ సిద్ధంగా ఉంది",
     "leadAgentSentTo": "{name}కి పంపబడింది",
     "leadAgentSentDelivered": "{name}కి పంపబడింది · చేరింది",
     "leadAgentSentQueued": "{name}కి పంపబడింది · క్యూలో ఉంది",
@@ -12865,11 +12912,11 @@
     "freshSamplePlace": "Samతో కాఫీ",
     "freshSamplePlaceDetail": "సిటీ సెంటర్ · ఉదయం 10:30",
     "freshNotificationsOffTitle": "నోటిఫికేషన్‌లు ఆఫ్‌లో ఉన్నాయి",
-    "freshNotificationsOffBody": "సారాంశం లేదా పని సిద్ధమైనప్పుడు మీకు తెలియదు.",
+    "freshNotificationsOffBody": "సారాంశాలు లేదా పనులు సిద్ధమైనప్పుడు మీకు అలర్ట్‌లు రావు.",
     "freshLocationOffTitle": "లొకేషన్ ఆఫ్‌లో ఉంది",
     "freshLocationOffBody": "మీ సంభాషణలు ఎక్కడ జరిగాయో కనిపించదు.",
     "freshTurnOnInSettings": "సెట్టింగ్‌లలో ఆన్ చేయండి",
-    "freshContinueWithout": "ఇది లేకుండా కొనసాగించండి",
+    "freshContinueWithout": "అయినా కొనసాగించండి",
     "freshMoreLanguages": "మరిన్ని భాషలు",
     "freshRedLightReady": "ఎరుపు లైట్ అంటే కనెక్ట్ చేయడానికి సిద్ధంగా ఉందని అర్థం.",
     "freshKickerTour": "పరిచయం",
@@ -12883,9 +12930,9 @@
     "freshVoiceHeadphonesDetail": "ప్రైవేట్‌గా, మీ చెవులకు మాత్రమే",
     "freshVoiceAlwaysDetail": "హెడ్‌ఫోన్‌లు లేనప్పుడు ఫోన్ స్పీకర్",
     "freshKickerPower": "ఆన్ / ఆఫ్",
-    "freshTurnOffTitle": "మీ Omiని ఎలా ఆఫ్ చేయాలో చూద్దాం",
+    "freshTurnOffTitle": "మీ Omiని ఆఫ్ చేయండి",
     "freshTurnOffDetail": "లైట్ ఆరిపోయి Omi ఆఫ్ అవుతుంది",
-    "freshTurnOnTitle": "మీ Omiని ఎలా ఆన్ చేయాలో చూద్దాం",
+    "freshTurnOnTitle": "మీ Omiని మళ్లీ ఆన్ చేయండి",
     "freshTurnOnPress": "బటన్‌ను ఒకసారి నొక్కండి",
     "freshTurnOnDetail": "Omi కంపించి మళ్లీ రికార్డింగ్ ప్రారంభిస్తుంది",
     "freshLightBlue": "నీలం",
@@ -12938,15 +12985,20 @@
     "processingAboutMinutes": "{count, plural, =1{సుమారు {count} నిమిషం} other{సుమారు {count} నిమిషాలు}}",
     "processingAboutHours": "{count, plural, =1{సుమారు {hours} గంట} other{సుమారు {hours} గంటలు}}",
     "waitingForSound": "ధ్వని కోసం ఎదురుచూస్తోంది",
+    "agentHandoffNotDelivered": "డెలివరీ కాలేదు",
+    "agentHandoffUnconfirmedTitle": "నిర్ధారణ కాలేదు",
+    "agentHandoffUnconfirmed": "{name} కు ఇది ఇప్పటికే అంది ఉండవచ్చు. మళ్లీ అడిగే ముందు {name} చూడండి.",
+    "agentHandoffAtLimit": "{name} దాని పరిమితికి చేరుకుంది",
+    "agentHandoffNotConnected": "{name} కనెక్ట్ కాలేదు",
+    "agentHandoffDeclined": "పంపలేదు. Omi దీన్ని స్వయంగా చేయలేదు.",
+    "agentHandoffEarlierMessages": "ఇటీవలి చాట్ సందేశాలు కూడా వెళ్తాయి.",
+    "agentHandoffIncluded": "తర్వాతి అభ్యర్థనలో చేర్చబడింది.",
+    "agentHandoffAsksOnce": "తదుపరిసారి Omi నేరుగా పంపుతుంది, అవసరమైతే ఇటీవలి సందేశాలతో.",
+    "agentHandoffTakesButton": "Omi బదులుగా {name} మీ పెండెంట్ బటన్‌కు కూడా స్పందిస్తుంది. దీన్ని ఇంటిగ్రేషన్‌లులో మార్చవచ్చు.",
     "pendantButtonTitle": "పెండెంట్ బటన్",
-    "pendantButtonOmi": "Omi (డిఫాల్ట్)",
     "pendantButtonOmiDetail": "మీ పెండెంట్ బటన్‌కు స్పందిస్తుంది",
-    "pendantButtonLiveWebhook": "లైవ్ · Webhook",
-    "pendantButtonLiveListening": "లైవ్ · వింటోంది",
-    "pendantButtonQueuing": "సిద్ధం · ఆఫ్‌లైన్‌లో క్యూ అవుతోంది",
+    "pendantButtonPressOnce": "{name}తో మాట్లాడటానికి ఒకసారి నొక్కండి",
     "pendantButtonNeedsSetup": "వాయిస్ సెటప్ అవసరం",
-    "pendantButtonSetUpAgent": "వాయిస్ కోసం ఒక ఏజెంట్‌ను సెటప్ చేయండి…",
-    "pendantButtonSetUpHint": "కనెక్ట్ చేయడానికి లేదా దాని వాయిస్ సెటప్ ప్రాంప్ట్‌ను కాపీ చేయడానికి, ఈ జాబితాలోని ఒక ఏజెంట్‌ను నొక్కండి.",
     "pendantButtonSendTest": "పరీక్ష పంపండి",
     "pendantButtonTestDelivered": "డెలివర్ అయింది",
     "pendantButtonTestDeliveredIn": "{latencyMs} మి.సె.లో డెలివర్ అయింది",
@@ -12958,5 +13010,40 @@
     "pendantButtonTestStatus": "Webhook {code} అని తిరిగి ఇచ్చింది",
     "pendantButtonTestRateLimited": "పరీక్షలు చాలా ఎక్కువ అయ్యాయి. ఒక నిమిషం ఆగి మళ్లీ ప్రయత్నించండి.",
     "pendantButtonTestFailed": "పరీక్షను పంపడం సాధ్యం కాలేదు. మళ్లీ ప్రయత్నించండి.",
-    "updatePaymentMethod": "చెల్లింపు పద్ధతిని నవీకరించు"
+    "updatePaymentMethod": "చెల్లింపు పద్ధతిని నవీకరించు",
+    "storageDeleteAllUnconfirmedNote": "ఖరారు చేయబడిన బ్యాకప్ లేని ఆడియో ({duration}) శాశ్వతంగా పోవచ్చు.",
+    "exportIncomplete": "Omi మీ డేటా మొత్తాన్ని చేర్చలేకపోయింది. ఏ ఫైల్ కూడా భాగస్వామ్యం చేయబడలేదు.",
+    "exportSaveFailed": "ఎగుమతిని ఈ డివైస్‌లో సేవ్ చేయడంలో విఫలమైంది. అందుబాటులో ఉన్న స్టోరేజ్‌ను చెక్ చేసి, మళ్లీ ప్రయత్నించండి.",
+    "syncInvalidFile": "Omi ఈ ఫార్మాట్‌లో ఉన్న ఫైల్‌ను అప్‌లోడ్ చేయలేకపోయింది. సహాయం కోసం సపోర్ట్‌ను సంప్రదించండి.",
+    "transcriptReadUnavailable": "మేము ప్రస్తుతం ఈ ట్రాన్‌స్క్రిప్ట్‌ను లోడ్ చేయలేకపోతున్నాము.",
+    "connectDotStepPaste": "కాపీ చేసిన సందేశాన్ని మీ Dot లో పేస్ట్ చేయండి",
+    "connectDotSetUp": "Dot లో సెటప్ చేయండి",
+    "homeOfflineUpdated": "ఆఫ్‌లైన్ · {time} నవీకరించబడింది",
+    "homeCouldNotRefreshUpdated": "రిఫ్రెష్ చేయలేకపోయింది · {time} నవీకరించబడింది",
+    "homeLastUpdated": "చివరిగా నవీకరించబడిన సమయం {time}",
+    "batteryAfterFirstCharge": "మొదటి ఛార్జ్ తర్వాత బ్యాటరీ కనిపిస్తుంది (~20–30 నిమిషాలు)",
+    "batteryChargingFirstReading": "బ్యాటరీ ఛార్జ్ అవుతోంది · రీడింగ్ ~20–30 నిమిషాల్లో",
+    "batteryFirstChargeSheetTitle": "బ్యాటరీ రీడింగ్",
+    "batteryFirstChargeSheetBody": "మీ Omi బ్యాటరీ శాతం మొదటి ఛార్జ్ తర్వాతే నమ్మదగినది అవుతుంది. అంత వరకు మేము దాన్ని దాచిపెడతాము, దీని వల్ల మీకు తప్పు సంఖ్య కనిపించదు.",
+    "batteryFirstChargeReliableLabel": "నమ్మదగిన రీడింగ్",
+    "batteryFirstChargeReliableValue": "ఛార్జర్‌లో సుమారు 20–30 నిమిషాలు",
+    "batteryFirstChargeFullLabel": "పూర్తి ఛార్జ్",
+    "batteryFirstChargeFullValue": "సుమారు 45–60 నిమిషాలు",
+    "batteryFirstChargeUnplugTip": "ఛార్జ్ అవుతున్న సమయంలో, మీరు Omiని కొద్దిసేపు ఛార్జర్ నుండి తీసేవరకు రీడింగ్ దాగి ఉండవచ్చు.",
+    "useLocationInChat": "చాట్‌లో లొకేషన్‌ను ఉపయోగించండి",
+    "useLocationInChatDesc": "వాతావరణం మరియు సమీపంలోని ప్రదేశాల వంటి స్థానిక సమాధానాల కోసం మీ లొకేషన్‌ను Omi చాట్ మరియు వెబ్ సెర్చ్‌తో పంచుకోండి.",
+    "pairingTurnBluetoothOn": "బ్లూటూత్‌ను ఆన్ చేయండి",
+    "pairingAndroidBluetoothOff": "బ్లూటూత్ ఆఫ్ చేయబడింది. మీ Omiని కనుగొనడానికి దీన్ని ఆన్ చేయండి.",
+    "pairingBluetoothWaiting": "బ్లూటూత్ సిద్ధమైన వెంటనే Omi శోధించడం ప్రారంభిస్తుంది.",
+    "pairingBluetoothUnavailable": "మీ ఫోన్ బ్లూటూత్ సెట్టింగ్‌లను తనిఖీ చేసి, మళ్లీ ప్రయత్నించండి.",
+    "pairingNearbyDevices": "సమీప పరికరాలను అనుమతించండి",
+    "pairingNearbyReason": "మీ ధరించే పరికరాన్ని కనుగొని, దానికి కనెక్ట్ చేయడానికి ఈ అనుమతి Omiకి అవసరం.",
+    "pairingLocationReason": "మీ Omiని కనుగొనడానికి ఈ యాండ్రాయిడ్ వెర్షన్‌కు లొకేషన్ యాక్సెస్ అవసరం.",
+    "pairingNearbySettings": "సెట్టింగ్‌లలో అనుమతులపై ట్యాప్ చేసి, Omi కోసం సమీప పరికరాలను అనుమతించండి.",
+    "pairingLocationSettings": "సెట్టింగ్‌లలో అనుమతులపై ట్యాప్ చేసి, అనువర్తనాన్ని ఉపయోగించేటప్పుడు Omi కోసం లొకేషన్‌ను అనుమతించండి.",
+    "pairingBluetoothOffTitle": "బ్లూటూత్‌ను ఆన్ చేయండి",
+    "pairingBluetoothWaitingTitle": "బ్లూటూత్ కోసం వేచి ఉంది",
+    "pairingBluetoothUnavailableTitle": "బ్లూటూత్ అందుబాటులో లేదు",
+    "setupGetOmiDevice": "ఒక Omi పొందండి",
+    "pairingErrorTryAgain": "కనెక్ట్ చేయలేకపోయాం. మళ్లీ ప్రయత్నిస్తాం."
 }

@@ -155,6 +155,8 @@ an upload without a session id builds `CreateConversation`. Both summarize their
 transcript segments regardless of the source label. Only an
 `ExternalIntegrationCreateConversation` with integration provenance uses its
 `text`, `text_source`, and `text_source_spec` fields for text-based processing.
+Both routes reject `/` in `client_session_id` or its aliases with HTTP 422
+before deletion checks or writes. The raw ID must name a single tombstone document.
 Segment validation continues to return 422, and processing failures keep the
 existing privacy-safe 5xx / BYOK 429 contract.
 
@@ -232,8 +234,9 @@ whitespace, a speaker change, a gap of at least three seconds, or the provider's
 response can also establish it: a non-final spoken token that starts with whitespace right after the finals, or, with no spoken text left
 non-final, `total_audio_proc_ms` at least one second past the retained word. A 4,096-character limit bounds accumulation; non-final and
 translated tokens do not enter the spoken transcript. Segment times use the provider's `start_ms` and `end_ms`, minus speech-profile
-preroll. Listen retains a normalized primary-language profile across failover. For a non-English multilingual session, Soniox gets filtered
-primary-plus-English `language_hints` while language identification remains enabled. A separately allocated routing arm may try Soniox
+preroll. Listen retains a normalized primary-language profile across failover. Multilingual Soniox opens use the declared or learned
+profile as soft `language_hints`, including English for an English primary. A recent majority in the current conversation can refine
+the hints on a subsequent open, including idle resume. Language identification stays enabled. A separately allocated routing arm may try Soniox
 first; it falls through to the normal provider chain on a failed connect. The adapter carries the agreed language of final tokens as private
 metadata; the listen receiver removes it before persistence.
 
@@ -338,6 +341,14 @@ The mobile `/v2/voice-messages` route uses the same pre-recorded decode and VAD 
 finds no speech, the SSE response ends with a typed `error:` frame whose error is `no_speech` and whose outcome is `expected_silence`; it
 never completes as an empty HTTP 200, and it records no chat-quota question.
 
+Room noise can pass VAD and come back as a stock word in an unrelated language. The same `no_speech` frame ends the stream when the
+transcript is one short word (once or repeated), every letter belongs to a script the user's primary language is not written in, and
+neither their live language profile nor a longer message among their last 30 main-chat rows shows that language
+(`utils/stt/stray_language.py`). Short means at most three letters in Chinese, Japanese, Korean and Thai script, where a few letters
+hold a whole question, and eight elsewhere. The check keeps Latin text and questions with numbers. A longer message in several
+scripts can show more than one language. A single fragment must still fit one language. An unset or `multi` primary language
+keeps the question, as does a failed lookup, which counts in `omi_fallback_total`.
+
 Every `/v4/listen` stream receives a durable, user-scoped `recording_session`
 resource before it creates or resumes a conversation. A client-generated
 `client_conversation_id` remains that resource's ID when present; legacy
@@ -392,7 +403,9 @@ timestamp compatibility path only.
 route on a mismatch. `shadow` has the same routing behavior for validation-only rollout; `enforce` promotes the canonical durable binding
 and rejects durable-store failures. Mapping conflicts, stale-event discards, and legacy fallback paths use shared fallback telemetry for the
 cutover gate. The resource contains only IDs, phase, sequence, schema version, and timestamps; it never stores transcript content,
-credentials, or raw WebSocket payloads.
+credentials, or raw WebSocket payloads. When empty cleanup discards a matching active session, it writes `empty_row_removed_at` in the same
+transaction that removes the conversation. Reconnecting to a missing conversation leaves the timestamp untouched. A `discarded` phase
+alone does not establish why the row is missing.
 
 The same recording ID is always a retry of its original generation: after a terminal result the backend returns that canonical binding and
 its terminal envelope instead of rebinding it. A silence or status rollover on a live WebSocket receives a fresh server-generated recording
@@ -433,6 +446,10 @@ the authenticated owner before attempting stale Cloud Tasks recovery under the w
 An old progress timestamp alone cannot fail an active worker, override standby, or replace a concurrent
 completed result. Inline coordinators retain terminal-write authority. See the
 [two-lane sync runbook](../runbooks/sync-two-lane.md) for recovery and retained-audio limits.
+
+`DELETE /v2/sync-local-files/{job_id}` covers uploads in the Python queue and in cap holds. For a handle of
+workerd (`bp_go_`) it answers 409 `sync_job_processing` with `Retry-After: 300`, and the phone repeats the request.
+`omi_sync_owner_cancel_total{queue="go"}` counts these answers.
 
 On the Python route, authentication and Python batch status reads share
 `SYNC_STATUS_READ_DEADLINE_SECONDS` from request arrival (default 8 seconds, 0 disables both limits).
@@ -1044,13 +1061,13 @@ server admission timestamp and wait the existing orphan age bound.
 
 ### Historical batch projection
 
-`BATCH_BACKLOG_RELEASE_HISTORICAL_ONLY_ENABLED` defaults on. Python projection treats a metered
-release (`backlog_release` on the result) as historical regardless of its clock or age. Projection also applies the historical age rule to trusted
-batch capture starts. Surviving speech sets the tier on the canonical row in the assignment transaction.
-A v3 recording still reaches the builder. A stretch with historical speech skips the model outline,
-and cards containing that speech retain the tier. Existing notes remain readable. The owner can
-request missing notes through the capped historical summary endpoint. Disable the switch only after
-closing release. It stops new stamping and leaves stored tiers intact.
+`BATCH_BACKLOG_RELEASE_HISTORICAL_ONLY_ENABLED` defaults on. Metered results
+(`backlog_release`) qualify at any age or clock trust. Trusted older captures also qualify.
+[Duplicate retries](changes/2026-12-26-release-retry.md) stay silent without changing the target.
+Surviving speech stamps the canonical row historical in the assignment transaction.
+The v3 builder skips model outlines for historical stretches. Cards retain the tier and existing
+notes stay readable. Owners can request missing notes through the capped historical summary endpoint.
+Close release before disabling the switch. Stored tiers remain intact.
 
 A builder can load an ordinary recording just before a historical append. Each paid v3 outline attempt checks the current tier inside its existing lease transaction, before debiting an attempt. This costs one masked read per distinct source in that group per attempted route. A missing or historical source invalidates the pass. A pass already authorized before the append can finish only on its earlier speech. The projection commit rejects a changed tier. A known historical group skips admission entirely. Rollout order: [released batch speech stays transcript-only](changes/2026-12-17-batch-historical-only.md).
 
@@ -1081,6 +1098,8 @@ Only the held WAV GET has a [90-second minimum](changes/2026-12-25-held-wav-prep
 
 [Audio downloads](changes/2026-12-22-held-audio-download-timeout.md) preserve custody. Optional manifest [failure counts](changes/2026-12-19-held-replay.md) omit IDs. POST saves a new conversation before settling jobs. [Rejoins](changes/2026-12-24-held-rejoin.md) update an unchanged, completed, unmarked owner row and settle all jobs atomically. A deleted target returns 404. A competing edit or retention marker returns 409. A retry needs matching job and conversation receipts.
 
+[Target checks](changes/2026-12-29-held-replay-target.md) also run inside the rejoin transaction. On a target conflict involving claims, excluded spans, transfer or erasure, the server responds with `409 replay_not_persisted`. A separate transaction records `local_replay_refused_at` (Unix seconds) on unchanged submitted jobs still held. Both manifests defer those jobs for 24 hours. Exact receipt retries bypass these checks.
+
 ### V3 paid outline replay
 
 `OMI_V3_OUTLINE_REPLAY` defaults on for live `key` and `key_np`. After ordinary misses, match owner,
@@ -1092,12 +1111,44 @@ Keep up to 16 displaced results (32 KiB) inside the encrypted 128-row lease cach
 ### Archive link cleanup
 
 `AUDIO_LINK_CLEANUP_ENABLED` defaults on. Registration joins the account fence in its transaction.
-Owner deletes revisit matching originals after pending archive delivery. Re-registration and result
-publication refresh the activity clock. Explicitly deferred uploads use the phone retry window.
-Other uploads use the longer custody window. Shared work stays outside dispatch and overdue scans.
-Turning the switch off restores inline cleanup and registration while existing queue records continue.
+Owner deletes check all destinations under the account gate, including current recording listings, bounded claims
+and any recorded merge steps. A live or unknown destination prevents erasure. Active links have no age cutoff.
+A waiting owner delete with full proof can finish during the audio purge pause.
+For a single name the ordinary owner rule applies. Multiple names also require a known creation time in the
+delivery window, active follow-up, a final projection without uncertainty and complete claim evidence.
+The archive worker checks at most one account every ten minutes and one group of up to 16 shared records per
+account per day. It reads a page per prefix with a 30-second lookup budget and renews the archive
+supervisor lease during long reviews. The owner path checks up to
+1,000 shared records with a ten-second lookup budget. Age is diagnostic only. The unresolved series counts owed
+sources without a provable destination, excluding confirmed living destinations. The lease holder withdraws its
+samples on loss of ownership. Active links older than a fortnight appear in omi_sync_archive_aged_links.
+With `AUDIO_LINK_CLEANUP_ENABLED=false`, registration uses direct writes. Archive delivery stops scheduling new
+cleanup for deleted destinations, shared review pauses and inline cleanup skips earlier shared records.
+Existing dispatches can still run. Merges still record destinations and keep original uploads in either mode.
 
 Use daily increases of `omi_sync_original_cleanup_total` by outcome and the latest
 `omi_sync_original_cleanup_records` by state and `omi_sync_original_cleanup_oldest_seconds` from the
 dispatcher. The existing session audio alert includes a cleanup with no answer an hour after its due
-time, or open for more than 15 days. `lookup_limit` counts accounts with too many pending links to check.
+time, or one open for at least 15 days, including during the pause. `omi_sync_originals_owed_records`
+and `omi_sync_originals_owed_oldest_seconds` show by `why` what deletes of their owners still owe
+by category. `lookup_limit` counts accounts with too many pending links to check.
+
+An uncertain list with a missing, empty or `unknown` owner keeps the file even for one name. The gauges
+`omi_sync_original_uncertain_files` and `omi_sync_original_uncertain_oldest_seconds` report versions
+whose known destinations are gone but whose list is uncertain. Each scan counts a version
+on its first shared record in name order, using creation time or the review record's start if unavailable.
+This diagnostic checks known owners individually. Erasure still requires proof for every name together.
+During a scan each record reports the larger of the count so far and the previous total, and the older age.
+An incomplete review retains these bounds until a full scan finishes.
+The [shared review](changes/2026-12-28-shared-review.md) uses
+`omi_go_session_audio_purge_passes_total{result="incomplete"}` while a page is pending or a lookup budget
+was reached. Overdue jobs and actual scan failures take priority and still match the overdue alert.
+
+### Audio disposition on upload and poll
+
+The optional string `audio_disposition` on a synchronous result or a completed job authorizes
+cleanup only for `stored` (retained originals), `covered` (committed coverage) or `silence_proved`
+(all units proven silent). An empty transcript alone is `unproved`. Missing, null and unknown
+values convey no authority to delete. Legacy transcript IDs can still acknowledge transcription.
+The phone is stricter and cleans up only after `stored`, because `covered` can rest on transcript
+coverage alone: see [Upload receipts](../../../app/lib/services/wals/CUSTODY.md#upload-receipts-sca-7843).

@@ -52,6 +52,7 @@ tests/unit/test_storage_fanout_limits.py
 tests/unit/test_streaming_deepgram_backoff.py
 tests/unit/test_subscription_import_cycle.py
 tests/unit/test_sync_ordered_assignment.py
+tests/unit/test_v3_playback_span_size.py
 tests/unit/test_vad_gate.py
 
 # Full shadow replay calibration runs outside the per-test CPU lane.
@@ -59,3 +60,13 @@ tests/unit/test_live_shadow_replay.py
 
 # Whole-run stop/resume replays sit just over the 1.0 s fast-unit CPU guard.
 tests/unit/test_missing_target_release.py
+tests/unit/test_transcript_reference_owner.py
+
+# Whole-tree scans, vendor drills and long recording scenarios.
+tests/unit/test_batch_vendor_outage_drills.py
+tests/unit/test_batch_vendor_overflow_served_values_drills.py
+tests/unit/test_data_export_registry.py
+tests/unit/test_live_day_long_words.py
+tests/unit/test_merge_keeps_skipped_audio.py
+tests/unit/test_runtime_image_source_closures_half_a.py
+tests/unit/test_runtime_image_source_closures_half_b.py

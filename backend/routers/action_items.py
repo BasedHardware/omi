@@ -11,7 +11,15 @@ from typing import Annotated, Optional, List
 from datetime import datetime, timezone
 
 import database.action_items as action_items_db
-from utils.action_item_visibility import MARKER_RESERVE_SECONDS, removed_action_item_sources, visible_action_items
+from utils.conversations import search_disclosure
+from utils.conversations.retry_unreadable import retry_if_unreadable
+from utils.action_item_visibility import (
+    MARKER_RESERVE_SECONDS,
+    TASK_SOURCE_FIELDS,
+    removed_action_item_sources,
+    source_refs,
+    visible_action_items,
+)
 from database.account_deletion_marker import account_deletion_blocks_user_work
 import database.conversations as conversations_db
 import database.redis_db as redis_db
@@ -59,6 +67,7 @@ from utils.notifications import (
     sync_action_item_reminder,
 )
 from utils.task_sync import auto_sync_action_item
+from utils.unsourced_reminders import unsourced
 from pydantic import BaseModel, Field, ValidationError
 from models.action_item import (
     ActionItemCreateRequest,
@@ -137,20 +146,22 @@ class ShareActionItemsResponse(BaseModel):
     token: str
 
 
-class SharedActionItemPreview(BaseModel):
-    description: str
-    due_at: Optional[datetime] = None
-
-
-class SharedActionItemsResponse(BaseModel):
-    sender_name: str
-    tasks: List[SharedActionItemPreview]
-    count: int
-
-
 class AcceptSharedActionItemsResponse(BaseModel):
     created: List[str]
     count: int
+
+
+def _without_provenance(rows: List[dict]) -> List[dict]:
+    """The list leaves evidence out; it is read only to check the sources."""
+    return [{**row, 'provenance': []} if row.get('provenance') else row for row in rows]
+
+
+def _owner_teaser(item):
+    if isinstance(item, dict) and item.get('is_locked'):
+        description = item.get('description') or ''
+        if isinstance(description, str):
+            return {**item, 'description': description[:70] + '...' if len(description) > 70 else description}
+    return item
 
 
 def _safe_action_item_responses(items, *, uid: str = '', context: str = '') -> List[ActionItemResponse]:
@@ -158,10 +169,7 @@ def _safe_action_item_responses(items, *, uid: str = '', context: str = '') -> L
     validation so one malformed or legacy item cannot 500 a whole list endpoint."""
     responses: List[ActionItemResponse] = []
     for item in items:
-        if isinstance(item, dict) and item.get('is_locked', False):
-            description = item.get('description') or ''
-            if isinstance(description, str):
-                item = {**item, 'description': description[:70] + '...' if len(description) > 70 else description}
+        item = _owner_teaser(item)
         try:
             responses.append(ActionItemResponse(**item))
         except ValidationError:
@@ -194,12 +202,14 @@ def _schedule_action_item_reminder(
 
 def _get_valid_action_item(uid: str, action_item_id: str) -> dict:
     action_item = action_items_db.get_action_item(uid, action_item_id)
-    if not action_item:
+    if not action_item or action_item.get('deleted'):
         raise HTTPException(status_code=404, detail="Action item not found")
 
-    if action_item.get('deleted', False) or not visible_action_items(uid, [action_item]):
+    shown = visible_action_items(uid, [action_item], owner=True)
+    if not shown:
         raise HTTPException(status_code=404, detail="Action item not found")
 
+    action_item = shown[0]
     if action_item.get('is_locked', False):
         raise HTTPException(status_code=402, detail="A paid plan is required to access this action item.")
 
@@ -265,6 +275,13 @@ def get_pending_sync_items(
     synced_items = [
         item for item in result["synced_items"] if not item.get('deleted', False) and not item.get('is_locked', False)
     ]
+    shown = {item['id'] for item in visible_action_items(uid, pending_export + synced_items, include_evidence=True)}
+    # A task without a source is never exported, so it must not keep one of the queue's places.
+    action_items_db.batch_set_sync_requested(
+        uid, [item['id'] for item in pending_export if item['id'] not in shown], requested=False
+    )
+    pending_export = [item for item in pending_export if item['id'] in shown]
+    synced_items = [item for item in synced_items if item['id'] in shown]
     return {
         "pending_export": _safe_action_item_responses(pending_export, uid=uid, context='pending_export'),
         "synced_items": _safe_action_item_responses(synced_items, uid=uid, context='synced_items'),
@@ -342,6 +359,7 @@ def sync_batch_update(request: SyncBatchRequest, uid: str = Depends(auth.get_cur
             continue
         try:
             stored = action_items_db.get_action_item(uid, update['id'])
+            no_source = bool(stored) and unsourced(uid, stored)
         except Exception:
             # Preserve the committed batch receipt and reconcile independent rows.
             # An unreadable row must not fall back to pre-write reminder state.
@@ -353,16 +371,15 @@ def sync_batch_update(request: SyncBatchRequest, uid: str = Depends(auth.get_cur
                 reason='other',
                 outcome='degraded',
             )
-            if data.get('completed') is True:
+            if data.get('completed') is True or ('due_at' in data and data['due_at'] is None):
                 # The committed write alone proves the reminder must not fire:
-                # cancel it without the follow-up read (best-effort). A completed
-                # row reconciles to the cancel message, so reuse the shared path.
+                # completion and an explicit date clear both cancel the alert.
                 try:
                     sync_action_item_reminder(
                         user_id=uid,
                         action_item_id=update['id'],
                         description='',
-                        completed=True,
+                        completed=data.get('completed') is True,
                         due_at=None,
                     )
                 except Exception:
@@ -377,7 +394,7 @@ def sync_batch_update(request: SyncBatchRequest, uid: str = Depends(auth.get_cur
             completed=bool(stored.get('completed')),
             due_at=stored.get('due_at'),
             status=stored.get('status'),
-            deleted=bool(stored.get('deleted')),
+            deleted=bool(stored.get('deleted')) or no_source,
         )
 
     return _batch_mutation_response(result, locked_ids=locked_ids)
@@ -482,9 +499,12 @@ def _action_items_list_cache_params(
     measured traffic was ``limit=500&offset=0&completed=true|false``). The
     action_items_page cohort also caches exact date/conversation predicates;
     every page shares the existing write-bumped invalidation version.
+    ``sources`` marks entries that keep source ids beside the page: a server from
+    before them must neither read these nor supply its own.
     """
     if uid and lever_enabled('action_items_page', uid):
         return {
+            'sources': 1,
             'limit': limit,
             'offset': offset,
             'completed': completed,
@@ -502,7 +522,7 @@ def _action_items_list_cache_params(
         or due_end_date is not None
     ):
         return None
-    return {"limit": limit, "offset": offset, "completed": completed}
+    return {"sources": 1, "limit": limit, "offset": offset, "completed": completed}
 
 
 def _serve_action_items_list_from_cache(
@@ -553,7 +573,8 @@ def _serve_action_items_list_from_cache(
         return None
     body = entry['body']
     rows = body['action_items']
-    visible = visible_action_items(uid, rows, budget=budget)
+    projected = visible_action_items(uid, rows, budget=budget, owner=True)
+    visible = [_owner_teaser(row) for row in _without_provenance(projected)]
     if budget is not None and budget.truncated:
         # A partial recheck cannot validate the cached ETag, even for If-None-Match: *.
         partial = JSONResponse(
@@ -563,9 +584,9 @@ def _serve_action_items_list_from_cache(
         finish_list_budget(partial, budget)
         return partial
     etag = entry['etag']
-    if len(visible) != len(rows):
-        # A deletion marker can precede the task write that bumps the cache version.
-        body = {**body, 'action_items': visible}
+    body = {**body, 'action_items': visible}
+    if visible != _without_provenance(rows):
+        # A source lock or deletion can precede the task write that bumps the cache version.
         etag = compute_etag(body)
     inm = request.headers.get('if-none-match') if request is not None else None
     if if_none_match_matches(inm, etag):
@@ -688,13 +709,13 @@ def get_action_items(
         )
 
     has_lookahead = len(action_items) > limit
-    action_items = visible_action_items(uid, action_items[:limit], budget=budget)
+    action_items = visible_action_items(uid, action_items[:limit], budget=budget, owner=True)
     truncated = budget.truncated
     # A lookahead-derived has_more cannot report complete when the budget ended
     # the aggregate scan before the lookahead resolved.
     has_more = truncated or has_lookahead
 
-    response_items = _safe_action_item_responses(action_items, uid=uid)
+    response_items = _safe_action_item_responses(_without_provenance(action_items), uid=uid)
     finish_list_budget(response, budget)
 
     result = {"action_items": response_items, "has_more": has_more, "truncated": truncated}
@@ -712,9 +733,11 @@ def get_action_items(
         if response is not None:
             response.headers["ETag"] = etag
             response.headers["Cache-Control"] = "private, no-cache"
+        sources = {item.get('id'): source_refs(item) for item in action_items}
+        rows = [{**row, 'provenance': sources.get(row['id'], [])} for row in body['action_items']]
         _store_action_items_list_in_cache(
             uid,
-            body,
+            {**body, 'action_items': rows},
             etag=etag,
             expected_version=cache_version,
             limit=limit,
@@ -746,7 +769,7 @@ def search_action_items(
 
     action_items = action_items_db.get_action_items_by_ids(uid, action_item_ids)
     action_items = [item for item in action_items if not item.get('is_locked', False)]
-    action_items = visible_action_items(uid, action_items)
+    action_items = visible_action_items(uid, action_items, owner=True)
     return {"action_items": _safe_action_item_responses(action_items, uid=uid)}
 
 
@@ -781,9 +804,11 @@ def list_action_item_ids(
     if completed is None:
         result = {"ids": action_items_db.get_action_item_ids(uid, budget=budget, product=True)}
     else:
-        refs = action_items_db.get_visible_action_item_refs(uid, completed=completed, budget=budget)
+        refs = action_items_db.get_visible_action_item_refs(
+            uid, completed=completed, budget=budget, extra_fields=TASK_SOURCE_FIELDS
+        )
         if not budget.truncated:
-            refs = visible_action_items(uid, refs, budget=budget)
+            refs = visible_action_items(uid, refs, budget=budget, owner=True)
         result = {"ids": [ref['id'] for ref in refs], "completed_scope": completed}
     finish_list_budget(response, budget)
     if budget.truncated:
@@ -995,6 +1020,10 @@ def _require_action_item_conversation(uid: str, conversation_id: str) -> None:
     if conversation.get('is_locked', False):
         raise HTTPException(status_code=402, detail="A paid plan is required to access this conversation.")
 
+    with retry_if_unreadable('card_sources'):
+        if not search_disclosure.whole(uid, conversation_id, conversation, require_sources=True):
+            raise HTTPException(status_code=404, detail="Conversation not found")
+
 
 @router.get(
     "/v1/conversations/{conversation_id}/action-items",
@@ -1139,30 +1168,6 @@ def _visible_shared_tasks(sender_uid: str, task_ids: list[str]) -> list[dict]:
         if item and not item.get('deleted', False):
             items.append({**item, 'id': task_id})
     return visible_action_items(sender_uid, items)
-
-
-@router.get("/v1/action-items/shared/{token}", response_model=SharedActionItemsResponse, tags=['action-items'])
-def get_shared_action_items(token: str):
-    """Public endpoint — get shared task preview (no auth required)."""
-    share_data = redis_db.get_task_share(token)
-    if not share_data:
-        raise HTTPException(status_code=404, detail="Share link expired or not found")
-
-    sender_uid = share_data['uid']
-    _enforce_task_share_owner_active(sender_uid)
-    task_ids = share_data['task_ids']
-
-    tasks = [
-        {"description": item.get('description', ''), "due_at": item.get('due_at')}
-        for item in _visible_shared_tasks(sender_uid, task_ids)
-        if not item.get('is_locked', False)
-    ]
-
-    return {
-        "sender_name": share_data['display_name'],
-        "tasks": tasks,
-        "count": len(tasks),
-    }
 
 
 @router.post("/v1/action-items/accept", response_model=AcceptSharedActionItemsResponse, tags=['action-items'])

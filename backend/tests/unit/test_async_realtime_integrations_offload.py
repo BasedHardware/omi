@@ -52,6 +52,7 @@ _utils_stubs = [
     "utils.notifications",
     "utils.conversations",
     "utils.conversations.factory",
+    "utils.conversations.outgoing",
     "utils.conversations.render",
     "utils.conversations.search",
     "utils.llm",
@@ -202,6 +203,7 @@ sys.modules["utils.apps"].get_available_apps = MagicMock(return_value=[])
 sys.modules["utils.notifications"].send_notification = MagicMock()
 sys.modules["utils.notifications"].send_notification_async = AsyncMock()
 sys.modules["utils.conversations.factory"].deserialize_conversations = MagicMock(return_value=[])
+sys.modules["utils.conversations.outgoing"].as_sent = lambda uid, conversation: conversation
 sys.modules["utils.conversations.search"].keyword_search_conversation_ids = MagicMock(return_value=[])
 sys.modules["utils.conversations.render"].conversations_to_string = MagicMock(return_value="")
 sys.modules["utils.conversations.render"].conversation_to_dict = MagicMock(return_value={})
@@ -223,6 +225,7 @@ sys.modules["utils.llm.clients"].generate_embedding = MagicMock(return_value=[0]
 sys.modules["utils.llm.clients"].get_llm = MagicMock()
 sys.modules["utils.log_sanitizer"].sanitize = MagicMock(side_effect=lambda x: x)
 sys.modules["utils.log_sanitizer"].sanitize_pii = MagicMock(side_effect=lambda x: x)
+sys.modules["utils.log_sanitizer"].hash_log_identifier = MagicMock(return_value="test-hash")
 
 # Stub proactive_notification named imports
 _proactive_mod = sys.modules["utils.llm.proactive_notification"]

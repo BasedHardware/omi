@@ -1,3 +1,4 @@
+import 'package:omi/services/experiments/default_on_flags.dart';
 import 'package:omi/services/telemetry/phone_resource_observations.dart';
 import 'dart:async';
 import 'package:omi/utils/reliability_experiments.dart';
@@ -65,15 +66,15 @@ part 'conversation_search_decode.dart';
 /// already finalized. Reporting it floods crash reporting with noise.
 bool isBenignInProgressConversationCreateStatus(int statusCode) => statusCode == 404;
 
-/// Reliability experiment `end_open_conversation`: the server stored this End but no conversation has
+/// The server stored this End but no conversation has
 /// landed for it yet (`X-Omi-End-Accepted: pending`; the body is the listening session's own empty
 /// recording, still in progress). The conversation is ended and summarised as soon as its audio lands,
 /// so this is "result to come", the same outcome as the 404 for a recording the server already
-/// closed, and not "audio not received". Off, the header is not read and the answer is the baseline.
+/// closed, and not "audio not received". Off ([EndOpenConversation]), the header is not read.
 const endAcceptedHeader = 'x-omi-end-accepted';
 
 bool endAcceptedWithNoConversationYet(http.Response response) =>
-    ReliabilityExperiments.enabled('end_open_conversation') && response.headers[endAcceptedHeader] == 'pending';
+    EndOpenConversation.enabled && response.headers[endAcceptedHeader] == 'pending';
 
 /// True only for the backend's typed, recoverable processing failure.
 @visibleForTesting
@@ -96,7 +97,7 @@ Future<CreateConversationResponse?> processInProgressConversation() async {
   return (await processInProgressConversationOutcome()).response;
 }
 
-/// Reliability experiment `end_open_conversation`: the moment the person ended the conversation, as
+/// The moment the person ended the conversation, as
 /// seconds since the epoch on this phone's clock (the clock that stamps its recordings).
 const endedAtHeader = 'X-Omi-Ended-At';
 
@@ -766,7 +767,7 @@ Future<List<CalendarEventLink>?> listGoogleCalendarEvents({
   return null;
 }
 
-typedef ConversationByIdResult = ({ServerConversation? item, bool ok, bool inaccessible});
+typedef ConversationByIdResult = ({ServerConversation? item, bool ok, bool inaccessible, bool transcriptUnavailable});
 
 Future<ConversationByIdResult> getConversationDetailReadResult(String conversationId,
     {bool userInitiated = false}) async {
@@ -776,24 +777,35 @@ Future<ConversationByIdResult> getConversationDetailReadResult(String conversati
     method: 'GET',
     body: '',
   );
-  if (response == null) return (item: null, ok: false, inaccessible: false);
+  return conversationDetailResult(response);
+}
+
+const transcriptUnavailableDetail = 'transcript_unavailable';
+
+ConversationByIdResult conversationDetailResult(http.Response? response) {
+  if (response == null) return (item: null, ok: false, inaccessible: false, transcriptUnavailable: false);
   if (response.statusCode == 200) {
     return (
       item: ServerConversation.fromJson(jsonDecode(response.body) as Map<String, dynamic>),
       ok: true,
-      inaccessible: false
+      inaccessible: false,
+      transcriptUnavailable: false
     );
   } else if (response.statusCode == 402) {
     // Locked conversations are still returned by the list endpoint as a
     // redacted completed row, but their detail endpoint intentionally returns
     // 402. Treat that response as an authoritative terminal result for
     // lifecycle reconciliation so a stale Processing card is cleared.
-    Logger.debug('Conversation is locked/redacted: $conversationId');
-    return (item: null, ok: true, inaccessible: true);
+    return (item: null, ok: true, inaccessible: true, transcriptUnavailable: false);
   } else if (response.statusCode == 404) {
-    return (item: null, ok: true, inaccessible: true);
+    return (item: null, ok: true, inaccessible: true, transcriptUnavailable: false);
   }
-  return (item: null, ok: false, inaccessible: response.statusCode == 401 || response.statusCode == 403);
+  return (
+    item: null,
+    ok: false,
+    inaccessible: response.statusCode == 401 || response.statusCode == 403,
+    transcriptUnavailable: response.statusCode == 503 && apiProblemDetail(response.body) == transcriptUnavailableDetail,
+  );
 }
 
 /// Reliability experiment `fast_end_feedback`: a request that the server holds until the ended
@@ -828,6 +840,7 @@ Future<({ConversationByIdResult result, bool settled})> waitForConversationSumma
         item: ServerConversation.fromJson(jsonDecode(response.body) as Map<String, dynamic>),
         ok: true,
         inaccessible: false,
+        transcriptUnavailable: false,
       ),
       settled: response.headers['x-omi-summary-wait'] == 'ready',
     );
@@ -924,6 +937,7 @@ class ConversationApi {
   final ApiSend? _send;
 
   Future<ApiResult<List<ServerConversation>>> list({
+    bool acceptVerifiedPrefix = false,
     bool acceptHomeListTranscriptEvidence = false,
     int limit = 50,
     int offset = 0,
@@ -938,13 +952,16 @@ class ConversationApi {
     void Function(ConversationPageHeaders)? onPageHeaders,
     String? cursor,
     String? homeMode,
+    bool dayCursor = false,
   }) =>
       _listHomeConversations(this,
+          acceptVerifiedPrefix: acceptVerifiedPrefix,
           acceptHomeListTranscriptEvidence: acceptHomeListTranscriptEvidence,
           limit: limit,
           offset: offset,
           cursor: cursor,
           homeMode: homeMode,
+          dayCursor: dayCursor,
           onPageHeaders: onPageHeaders,
           statuses: statuses,
           includeDiscarded: includeDiscarded,
@@ -977,13 +994,17 @@ class ConversationApi {
         debugName: 'conversation_parse',
       );
 
-  Future<ApiResult<ServerConversation>> byId(String id, {bool userInitiated = false}) async {
+  Future<ApiResult<ServerConversation>> byId(String id,
+      {bool userInitiated = false, void Function(String)? onTranscriptPreview}) async {
     final sent = await executeApi<String>(
-      request: ApiRequest(
-          url: '${_baseUrl}v1/conversations/$id',
-          method: 'GET',
-          headers: conversationDetailHeaders(userOpen: userInitiated)),
+      request: ApiRequest(url: '${_baseUrl}v1/conversations/$id', method: 'GET', headers: {
+        ...conversationDetailHeaders(userOpen: userInitiated),
+        if (onTranscriptPreview != null) 'X-Omi-Transcript-Preview': '1',
+      }),
       send: _send,
+      onErrorResponse: (response) {
+        if (response.statusCode == 503) onTranscriptPreview?.call(response.body);
+      },
       decode: (body) => body,
     );
     switch (sent) {
@@ -1267,7 +1288,8 @@ class UploadFilesResult {
   factory UploadFilesResult.queued(String jobId,
           {int pollAfterMs = 20000, Map<String, String> sentDigests = const {}}) =>
       UploadFilesResult._(jobId, null, pollAfterMs, sentDigests: sentDigests);
-  factory UploadFilesResult.done(SyncLocalFilesResponse result) => UploadFilesResult._(null, result, 0);
+  factory UploadFilesResult.done(SyncLocalFilesResponse result, {Map<String, String> sentDigests = const {}}) =>
+      UploadFilesResult._(null, result, 0, sentDigests: sentDigests);
   factory UploadFilesResult.kept() => const UploadFilesResult._(null, null, 0, keptOnDevice: true);
 
   bool get isQueued => jobId != null;
@@ -1530,22 +1552,18 @@ class SyncUploadIncompleteException implements Exception {
   String toString() => 'SyncUploadIncompleteException(failedSegments=$failedSegments)';
 }
 
-@visibleForTesting
 SyncLocalFilesResponse decodeCompletedSyncUpload(String body) {
-  final result = wire.GeneratedSyncLocalFilesResultResponse.fromJson(jsonDecode(body) as Map<String, dynamic>);
-  if (result.newMemories == null ||
-      result.updatedMemories == null ||
-      result.heldAudio == true ||
-      result.errors?.isNotEmpty == true ||
-      result.failedSegments < 0) {
+  final json = jsonDecode(body) as Map<String, dynamic>;
+  final result = wire.GeneratedSyncLocalFilesResultResponse.fromJson(normalizeAudioDisposition(json));
+  final terminal = !json.containsKey('status') || json['status'] == 'completed';
+  if (!terminal || result.newMemories == null || result.updatedMemories == null) {
     throw SyncUploadIncompleteException(result.failedSegments);
   }
   return requireCompleteSyncUpload(SyncLocalFilesResponse.fromGenerated(result));
 }
 
-@visibleForTesting
 SyncLocalFilesResponse requireCompleteSyncUpload(SyncLocalFilesResponse response) {
-  if (response.hasPartialFailure) {
+  if (!response.canAcknowledge) {
     throw SyncUploadIncompleteException(response.failedSegments);
   }
   return response;
@@ -1786,7 +1804,7 @@ Future<UploadFilesResult> uploadLocalFilesV2(
       }
     }
     if (response.statusCode == 200) {
-      // A known empty result ends retries, including a deleted conversation. It proves no audio.
+      // Empty completions need an explicit receipt before clearing retry state.
       final completed = decodeCompletedSyncUpload(response.body);
       if (coverageClaims != null && coverageKey != null) {
         await _walCoverageWaits.clear(owner, coverageClaims, coverageKey);

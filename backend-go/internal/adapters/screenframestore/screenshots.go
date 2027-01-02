@@ -11,6 +11,8 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/api/screenframes"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/transcriptparts"
+	"github.com/BasedHardware/omi/backend-go/internal/playback"
 )
 
 const (
@@ -59,9 +61,12 @@ func enabledForOwner(tx *docstore.Tx, owner string) (bool, error) {
 // SetSharing updates the conversation-level screenshot visibility setting.
 func (s Store) SetSharing(ctx context.Context, call apix.Call, id string, enabled bool) error {
 	return s.write(ctx, call, func(tx *docstore.Tx, owner string) error {
-		ref, _, err := conversation(tx, owner, id)
+		ref, row, err := conversation(tx, owner, id)
 		if err != nil {
 			return err
+		}
+		if playback.Withdrawn(row) {
+			return screenframes.ErrMissing
 		}
 		return updateConversation(tx, owner, id, ref, map[string]any{sharingField: enabled})
 	})
@@ -78,6 +83,9 @@ func (s Store) readFrameSet(ctx context.Context, live docstore.Live, owner, id, 
 		row, err := tenantConversation(tx, id)
 		if err != nil {
 			return err
+		}
+		if playback.Withdrawn(row) {
+			return nil // generation_disclosure.whole is false: an empty set, never a 404
 		}
 		if shared && (!shareable(row, owner, id) || !boolField(row, sharingField, true)) {
 			return nil
@@ -99,7 +107,11 @@ func (s Store) allowedFrameSet(tx docstore.TenantReadTx, id string, row map[stri
 	}
 	set := screenframes.StoredSet{Owner: owner}
 	if trusted {
-		set.Trusted = s.selection(owner, row)
+		segments, err := transcriptparts.ReadTenantSegments(tx.Get, s.Codec, owner, id, row)
+		if err != nil {
+			return screenframes.StoredSet{}, err
+		}
+		set.Trusted = selection(segments, row)
 	}
 	if !allowed || bucket == "" {
 		return set, nil

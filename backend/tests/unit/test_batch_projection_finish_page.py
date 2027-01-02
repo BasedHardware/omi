@@ -21,7 +21,7 @@ from tests.unit.test_batch_pipeline_owner_chain_projection import BURST, ResultL
 from tests.unit.test_batch_pipeline_sweep_owner_chain import Recording
 
 from contextlib import contextmanager
-from utils.batch_pipeline import projection, projection_followup
+from utils.batch_pipeline import projection, projection_followup, push_pace
 from tests.unit.test_batch_pipeline_quarantine import projection_fixture
 from database.firestore_index_registry import firebase_index_manifest
 import math
@@ -60,6 +60,7 @@ def isolated(monkeypatch):
     def claim(*_):
         yield True
 
+    monkeypatch.setattr(push_pace, 'SCAN_PACE_SECONDS', 0.0)  # every sweep here is a pass whose stock read is due
     monkeypatch.setattr(projection, 'projection_claim', claim)
     monkeypatch.setattr(projection_followup, 'projection_claim', claim)
     monkeypatch.setenv('BATCH_PIPELINE_PROJECTION_STRIPING_ENABLED', 'off')

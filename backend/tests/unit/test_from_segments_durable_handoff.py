@@ -80,8 +80,9 @@ class Store:
     def erases_voice_samples(self, _uid, *marker_ids):
         return self.tapped and any(marker_id in self.tombstones for marker_id in marker_ids)
 
-    def hide(self, _uid, conversation_id, *, legal_hold_deferred, arm_erasure, voice_samples_too):
+    def hide(self, _uid, conversation_id, *, legal_hold_deferred, arm_erasure, voice_samples_too, follows):
         assert legal_hold_deferred and not arm_erasure and voice_samples_too is self.tapped
+        assert conversation_id in follows
         self.rows[conversation_id]['deleted'] = True
 
     def request_finalization(self, _uid, conversation_id, **kwargs):
@@ -443,7 +444,9 @@ def _recent(**overrides):
 
 
 @pytest.mark.parametrize('inline', [False, True], ids=['durable', 'inline'])
-def test_an_on_device_mac_recording_reaches_the_realtime_webhook_and_apps_once(store, client, sinks, request, inline):
+def test_an_on_device_mac_recording_reaches_the_realtime_webhook_and_apps_once(
+    store, client, sinks, request, inline, source_documents
+):
     if inline:
         request.getfixturevalue('byok')
     developer.process_conversation.side_effect = lambda _uid, _language, conversation, **_kwargs: conversation

@@ -23,6 +23,38 @@ def _update(payload):
 
 def test_fence_and_writers_share_one_authority_field_set():
     assert fence._CONVERSATION_FIELDS is CONVERSATION_AUTHORITY_FIELDS
+    assert CONVERSATION_AUTHORITY_FIELDS == {
+        'deleted',
+        'sync_merged_into',
+        'record_lane_owner',
+        'uses_custom_stt',
+        'private_cloud_sync_enabled',
+        'deleted_spans',
+        'send_blocked_spans',
+        'v3_audio_erased',
+        'v3_audio_purge_pending',
+        'v3_text_erased',
+        'v3_recording_text_erased',
+        'v3_owner_deleted',
+        'is_deleted',
+        'is_locked',
+        'v3_claims_transferred_to',
+        'pre_pairing_quarantined',
+        'home_hidden_reason',
+        'data_protection_level',
+        'owner_uid',
+        'capture_time_trust',
+    }
+
+
+@pytest.mark.parametrize('field', sorted(CONVERSATION_AUTHORITY_FIELDS))
+def test_only_unchanged_authority_is_omitted(field):
+    current = {field: False}
+    for stored, expected in [(current, {}), ({}, current), ({field: True}, current), ({field: 0}, current)]:
+        payload = {**current, 'claims': []}
+        omit_unchanged_conversation_authority(payload, stored)
+        assert payload == {**expected, 'claims': []}
+        assert bool(fence.authority_tokens([_update(payload)])) == bool(expected)
 
 
 def test_unchanged_consent_is_omitted_and_does_not_rotate():

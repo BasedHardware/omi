@@ -305,9 +305,6 @@ def _load_job_source_tables(
 ) -> list[tuple[WorkItem, Any, list[dict[str, Any]]]] | None:
     items = [WorkItem.from_dict(dict(job)) for job in jobs]
     try:
-        if len(items) == 1:
-            capture_at, refs = store_artifacts.load_record_source_table(items[0], read_budget=budget)
-            return [(items[0], capture_at, refs)]
         tables = run_parallel_io(
             [functools.partial(store_artifacts.load_record_source_table, item, read_budget=budget) for item in items],
             budget,

@@ -24,6 +24,7 @@ from config.audio_custody import framed_pack
 from config.audio_outbox import enabled as audio_outbox_enabled
 from utils.pusher_audio_projection import PusherAudioProjection
 from utils.batch_pipeline.record_projection_rebuild import projection_owner_gone
+from utils.pusher_merge_writer import PusherMergeWriter
 from utils.pusher_record_barrier import PusherRecordBarrier
 from utils.pusher_storage_budget import RetainedPcmWindow, StoragePcmBudget, storage_pcm_budget_bytes
 from utils.observability.reasons import (
@@ -53,7 +54,7 @@ from database import users as users_db, conversations as conversations_db
 from database.legal_holds import DestructiveOperationInProgress
 from utils.conversations.speaker_identity_retry import schedule_completed_identity_retries
 from utils.pusher_finalization import FINALIZATION_RESULT_PROTOCOL_LEGACY, process_conversation_task
-from config.pusher_record import close_notify_enabled, close_fast_path_enabled
+from config.pusher_record import close_notify_enabled, close_fast_path_enabled, pcm_gate_retry_enabled
 from config.refactor_modes import default_off
 from config.batch_pipeline_projection_rebuild import enabled as projection_debt_enabled
 from utils.pusher_protocol import record_close_ack_frame
@@ -308,6 +309,10 @@ def _ack_peer_departed(exc: Exception, websocket: Any) -> bool:
 async def _dispatch_transcript_item(
     uid: str, segments: List[Dict[str, Any]], memory_id: Optional[str], client_kind: ClientKind = 'unknown'
 ) -> None:
+    from utils.conversations.outgoing import live_batch_check
+
+    check = live_batch_check(uid, memory_id, segments)
+
     async def run(sink: str, call: Awaitable[Any]) -> None:
         try:
             await call
@@ -315,8 +320,16 @@ async def _dispatch_transcript_item(
             logger.error('Error processing transcript %s type=%s uid=%s', sink, type(e).__name__, uid)
 
     await asyncio.gather(
-        run('integrations', trigger_realtime_integrations(uid, segments, memory_id, client_kind=client_kind)),
-        run('webhook', realtime_transcript_webhook(uid, segments, client_kind=client_kind)),
+        run(
+            'integrations',
+            trigger_realtime_integrations(uid, segments, memory_id, client_kind=client_kind, live_check=check),
+        ),
+        run(
+            'webhook',
+            realtime_transcript_webhook(
+                uid, segments, client_kind=client_kind, conversation_id=memory_id, live_check=check
+            ),
+        ),
     )
 
 
@@ -346,6 +359,11 @@ def _queue_speaker_sample_request(data: bytes, speaker_sample_queue: 'Deque[Spea
             },
             'speaker_sample',
         )
+
+
+# Keep one admitted window in order while a short account gate clears.
+_PCM_GATE_DELAYS = (0.5, 1.0, 2.0, 4.0)
+_pcm_gate_sleep = asyncio.sleep
 
 
 async def _commit_durable_audio_window(
@@ -403,6 +421,8 @@ async def _commit_durable_audio_window(
         return None
     pcm_observed = False
     storage_task = None
+    refusals = 0
+    stored = False
     try:
         try:
             PUSHER_STORAGE_PCM_INFLIGHT_BYTES.inc(len(payload))
@@ -410,30 +430,46 @@ async def _commit_durable_audio_window(
         except Exception:
             pass
         with observe_work('custody_commit'):
-            storage_call = run_blocking(
-                storage_executor,
-                commit_pcm_window,
-                uid,
-                payload,
-                conversation_id,
-                start,
-                sample_rate,
-                custody_root,
-                frames[0]['sequence'],
-                frames,
-                data_protection_level=protection_level,
-                clock_source='server_projected' if timeline_v2 else 'arrival_estimate',
-                framed=framed,
-                observation=observation,
-            )
-            if reserved:
-                # Shield this await independently of the socket tracker: byte
-                # capacity belongs to the actual storage completion, including
-                # cancellation before submission or during a running thread.
-                storage_task = create_named_task(storage_call, name='pusher_pcm_commit', task_set=_pcm_commits)
-                receipt = await asyncio.shield(storage_task)
-            else:
-                receipt = await storage_call  # Flag 0 retains today's exact dispatch.
+            while True:
+                try:
+                    storage_call = run_blocking(
+                        storage_executor,
+                        commit_pcm_window,
+                        uid,
+                        payload,
+                        conversation_id,
+                        start,
+                        sample_rate,
+                        custody_root,
+                        frames[0]['sequence'],
+                        frames,
+                        data_protection_level=protection_level,
+                        clock_source='server_projected' if timeline_v2 else 'arrival_estimate',
+                        framed=framed,
+                        observation=observation,
+                    )
+                    if reserved:
+                        # Shield this await independently of the socket tracker: byte
+                        # capacity belongs to the actual storage completion, including
+                        # cancellation before submission or during a running thread.
+                        storage_task = create_named_task(storage_call, name='pusher_pcm_commit', task_set=_pcm_commits)
+                        receipt = await asyncio.shield(storage_task)
+                    else:
+                        receipt = await storage_call  # Flag 0 retains today's exact dispatch.
+                    stored = True
+                    break
+                except DestructiveOperationInProgress as exc:
+                    refusals += 1
+                    # Only the explicit running-operation refusal is transient.
+                    # Each attempt rechecks reservation, owner and tombstone fences.
+                    if (
+                        not conversation_id
+                        or exc.args != ('external data write blocked by destructive operation',)
+                        or refusals > len(_PCM_GATE_DELAYS)
+                        or not pcm_gate_retry_enabled()
+                    ):
+                        raise
+                    await _pcm_gate_sleep(_PCM_GATE_DELAYS[refusals - 1])
             if observation is not None:
                 observation.stored = True
     finally:
@@ -460,6 +496,14 @@ async def _commit_durable_audio_window(
             storage_task.add_done_callback(settled)
         else:
             settled()
+        if refusals:
+            # One outcome per window, independent of projection or ACK delivery.
+            logger.warning(
+                'event=pusher_pcm_gate stage=%s refusals=%d outcome=%s',
+                'window_tail' if tail else 'commit',
+                refusals,
+                'stored' if stored else 'unresolved',
+            )
     if receipt.conversation_id and receipt.samples:
         durable_queue.stage_committed(
             AudioProjection(receipt, start, 0, receipt.samples, tuple(frames) if framed else ())
@@ -1444,6 +1488,7 @@ async def _run_websocket_util_trigger(
         private_cloud_sync_buffer = bytearray()
         private_cloud_chunk_start_time: Optional[float] = None
         current_conversation_id: Optional[str] = None
+        merge_writer = PusherMergeWriter(uid)
         # Durable custody window: per-frame checkpoints for the PCM currently
         # buffered in private_cloud_sync_buffer, pinned verbatim into one
         # manifest when the window commits at a flush boundary.
@@ -1719,6 +1764,10 @@ async def _run_websocket_util_trigger(
                     if private_cloud_sync_buffer and current_conversation_id:
                         tail_committed = False
                         record_barrier.hold_recording(current_conversation_id)
+            # A cancelled storage await may still have a running thread. Only the
+            # receipt callback retires its window, even on ACK or projection failure.
+            if not refused_windows and not private_cloud_sync_buffer and not durable_commit_unresolved:
+                await merge_writer.finish()
             if private_cloud_sync_enabled and current_conversation_id and len(record_close_requests) < 128:
                 record_close_requests.add(current_conversation_id)
             uncommitted_closes = (
@@ -1800,6 +1849,7 @@ async def _run_websocket_util_trigger(
                     )
                     await _queue_private_cloud_chunk()
                     _reset_private_cloud_buffer()
+                    await merge_writer.finish()
                     if current_conversation_id and private_cloud_sync_enabled and len(record_close_requests) < 128:
                         record_close_requests.add(current_conversation_id)
                 current_conversation_id = new_conversation_id
@@ -1882,7 +1932,7 @@ async def _run_websocket_util_trigger(
                                 status, base = close_protocol.prepare(
                                     conversation_id, request_id, record_close_requests
                                 )
-                                if status == 'prepared':
+                                if status == 'prepared' and conversation_id not in close_protocol.committed:
                                     await record_barrier.begin_recording(conversation_id)
                                     if conversation_id not in record_barrier.registered_sessions:
                                         status = 'producer_unavailable'
@@ -2064,6 +2114,13 @@ async def _run_websocket_util_trigger(
                         _reset_private_cloud_buffer()
                     if current_conversation_id:
                         with observe_work('record_begin'):
+                            if durable_audio:
+                                try:
+                                    await merge_writer.begin(current_conversation_id)
+                                except BaseException:
+                                    record_barrier.hold_recording(current_conversation_id)
+                                    discarded = discarded or LiveAudioWindow()
+                                    raise
                             await record_barrier.begin_recording(current_conversation_id)
                             await record_barrier.renew_recording(current_conversation_id)
                     previous_frame = durable_window_frames[-1] if durable_window_frames else None

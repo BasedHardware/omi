@@ -25,6 +25,9 @@ from pathlib import Path
 from types import ModuleType
 from unittest.mock import MagicMock, patch
 
+# Warm the pydantic root model before stub_modules snapshots sys.modules: the router import chain
+# builds generic models, and evicting this module breaks the next such fixture in the process.
+import pydantic.root_model  # noqa: F401
 import pytest
 from fastapi import HTTPException
 
@@ -52,6 +55,7 @@ def conv():
         return dependency
 
     endpoints_stub.get_current_user_uid = _fake_get_current_user_uid
+    endpoints_stub.get_current_user_uid_readonly = _fake_get_current_user_uid
     endpoints_stub.with_rate_limit = _fake_with_rate_limit
     endpoints_stub.get_user = MagicMock()
     endpoints_stub.timeit = lambda fn: fn
@@ -116,9 +120,15 @@ def conv():
         "firebase_admin.firestore": AutoMockModule("firebase_admin.firestore"),
         "google.cloud.firestore": AutoMockModule("google.cloud.firestore"),
         "google.cloud.firestore_v1": AutoMockModule("google.cloud.firestore_v1"),
+        # database.processing_attention imports FieldFilter from this submodule; the leaf
+        # google.cloud.firestore_v1 stub cannot serve submodules.
+        "google.cloud.firestore_v1.base_query": AutoMockModule("google.cloud.firestore_v1.base_query"),
         # utils.other.*
         "utils.other.endpoints": endpoints_stub,
         "utils.other.storage": AutoMockModule("utils.other.storage"),
+        # Real utils.cloud_tasks registers google.cloud.tasks_v2 protos, which stub_modules
+        # would evict on teardown and break the next importer with duplicate descriptors.
+        "utils.cloud_tasks": AutoMockModule("utils.cloud_tasks"),
         "utils.other.object_lake": object_lake_stub,
         # routers.conversations imports this at module load to close the screenshot deletion
         # loop (Firestore does not cascade-delete subcollections), so the stub map has to know

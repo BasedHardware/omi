@@ -9,6 +9,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionprivacy"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 	"github.com/BasedHardware/omi/backend-go/internal/session"
 )
 
@@ -21,6 +22,7 @@ func expireHolds(p *recordPublisher) {
 }
 
 func TestPublicationDelayDoublesPerFailure(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		err          error
 		waited, want time.Duration
@@ -42,6 +44,7 @@ func TestPublicationDelayDoublesPerFailure(t *testing.T) {
 }
 
 func TestPublicationHoldEndsWithNewText(t *testing.T) {
+	t.Parallel()
 	now := time.Now()
 	p := recordPublisher{}
 	row := sessionprivacy.PublicationCandidate{UID: "a", ID: "s", Since: now, Revision: 1}
@@ -73,8 +76,34 @@ func TestPublicationHoldEndsWithNewText(t *testing.T) {
 	}
 }
 
+func TestOversizedHoldOutlastsNewText(t *testing.T) {
+	t.Parallel()
+	now := time.Now()
+	p := recordPublisher{}
+	row := sessionprivacy.PublicationCandidate{UID: "a", ID: "s", Since: now, Revision: 1}
+	for i, want := range []time.Duration{30 * time.Second, time.Minute, 2 * time.Minute} {
+		row.Revision = int64(i + 1)
+		p.failed(row, fmt.Errorf("flush: %w", docstore.ErrFieldSize), now)
+		if got := p.parked[row.PublicationTarget].until.Sub(now); got != want {
+			t.Fatalf("wait %d = %v, want %v", i, got, want)
+		}
+	}
+	row.Revision++
+	page := []sessionprivacy.PublicationCandidate{row}
+	if len(p.selectPage(page, now)) != 0 || len(p.selectPage(page, now.Add(2*time.Minute))) != 1 {
+		t.Fatal("an oversized transcript must wait out its hold and then be tried again")
+	}
+	// A different failure returns to the usual rule.
+	p.failed(row, context.DeadlineExceeded, now)
+	page[0].Revision++
+	if len(p.selectPage(page, now)) != 1 {
+		t.Fatal("new text waited for a timeout's hold")
+	}
+}
+
 // Forty sessions that always fail together must not all return in the same minute.
 func TestLongestPublicationWaitsSpread(t *testing.T) {
+	t.Parallel()
 	now := time.Now()
 	p := recordPublisher{}
 	perMinute := map[int]int{}
@@ -100,6 +129,7 @@ func TestLongestPublicationWaitsSpread(t *testing.T) {
 }
 
 func TestFiftyFailingSessionsDoNotDelayAFreshOne(t *testing.T) {
+	t.Parallel()
 	b := openRecordBench(t, true)
 	ctx := t.Context()
 	// Every session looks fresh and has its own owner, so neither the lanes nor the

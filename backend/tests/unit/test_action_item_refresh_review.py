@@ -45,7 +45,7 @@ def test_transferred_pending_donor_never_reschedules_or_exports(world):
 
 
 @pytest.fixture
-def real_sync(world, monkeypatch):
+def real_sync(world, monkeypatch, source_documents):
     # Keep task_sync's real already_exported/Apple logic; replace only DB/provider IO.
     from utils import task_sync
 
@@ -73,6 +73,7 @@ def real_sync(world, monkeypatch):
             world.store.rows[task_path(task_id)]['sync_requested'] = True
 
     monkeypatch.setattr(task_sync, 'run_blocking', blocking)
+    monkeypatch.setattr('database.conversation_markers.deleted_ids', lambda *args, **kwargs: set())
     monkeypatch.setattr(task_sync.users_db, 'get_default_task_integration', lambda uid: 'todoist')
     monkeypatch.setattr(task_sync.users_db, 'get_task_integration', lambda *args: {'connected': True})
     monkeypatch.setattr(

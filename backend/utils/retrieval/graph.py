@@ -14,7 +14,7 @@ from typing import List, Optional, AsyncGenerator, Any, Dict
 from utils.closing_streaming_response import closing_async_stream
 
 from models.app import App
-from models.chat import ChatSession, Message, PageContext
+from models.chat import ChatLocationContext, ChatSession, Message, PageContext
 from utils.journey_metrics_contract import ClientKind
 from utils.llm.shaped_agent import route_for_uid
 from utils.messaging.projection import surface_runtime
@@ -25,7 +25,6 @@ from utils.retrieval.agentic import (
     AGENT_STREAM_SETUP_TIMEOUT_SECONDS,
     AGENT_STREAM_TIMEOUT_MESSAGE,
     execute_agentic_chat_stream,
-    get_mobile_city,
 )
 import logging
 
@@ -33,15 +32,17 @@ logger = logging.getLogger(__name__)
 
 
 async def _current_prompt_metadata(
-    uid: str, platform: Optional[str], client_tz: Optional[str] = None
+    uid: str,
+    *,
+    client_tz: Optional[str] = None,
+    location: Optional[ChatLocationContext] = None,
 ) -> tuple[str, str]:
     try:
         tz = client_tz or await run_blocking(db_executor, get_user_timezone, uid)
-        city = await get_mobile_city(uid, platform)
-        return get_current_datetime_block(uid, tz=tz, location=city), tz
+        return get_current_datetime_block(uid, tz=tz, location=location), tz
     except Exception as error:
         logger.warning('Prompt metadata unavailable error_type=%s', type(error).__name__)
-        return get_current_datetime_block(uid, tz='UTC'), 'UTC'
+        return get_current_datetime_block(uid, tz='UTC', location=location), 'UTC'
 
 
 # ---------------------------------------------------------------------------
@@ -60,10 +61,12 @@ async def execute_chat_stream(
     platform: Optional[str] = None,
     client_kind: Optional[ClientKind] = None,
     client_tz: Optional[str] = None,
+    location: Optional[ChatLocationContext] = None,
     device_tool_names: Optional[set] = None,
     shaped_invocation: bool = False,
     voice_message_id: Optional[str] = None,
     typed_message_id: Optional[str] = None,
+    can_ask_agent: bool = False,
 ) -> AsyncGenerator[Optional[str], None]:
     """Route chat requests to the agentic chat handler.
 
@@ -89,7 +92,7 @@ async def execute_chat_stream(
         setup_deadline_at = asyncio.get_running_loop().time() + AGENT_STREAM_SETUP_TIMEOUT_SECONDS
         try:
             async with asyncio.timeout(max(0.0, setup_deadline_at - asyncio.get_running_loop().time())):
-                current_datetime_block, tz = await _current_prompt_metadata(uid, platform, client_tz=client_tz)
+                current_datetime_block, tz = await _current_prompt_metadata(uid, client_tz=client_tz, location=location)
         except TimeoutError:
             logger.error(
                 'chat stream setup timed out route=router uid=%s reason=setup_timeout',
@@ -116,11 +119,13 @@ async def execute_chat_stream(
             client_kind=client_kind,
             current_datetime_block=current_datetime_block,
             tz=tz,
+            location=location,
             setup_deadline_at=setup_deadline_at,
             device_tool_names=device_tool_names,
             shaped_invocation=shaped_invocation,
             voice_message_id=voice_message_id,
             typed_message_id=typed_message_id,
+            can_ask_agent=can_ask_agent,
         )
         async with closing_async_stream(producer):
             async for chunk in producer:

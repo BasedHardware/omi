@@ -3,8 +3,13 @@ package sessionstore
 import (
 	"fmt"
 	"maps"
+	"slices"
 	"testing"
 
+	"github.com/prometheus/client_golang/prometheus"
+
+	"github.com/BasedHardware/omi/backend-go/internal/platform/audiospans"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 	"github.com/BasedHardware/omi/backend-go/internal/session"
 )
 
@@ -36,6 +41,7 @@ func with(c map[string]any, key string, value any) map[string]any {
 
 // The owner holds one recording from 50000 to 50040 s.
 func TestReleaseSetsAsideOnlyAudioAConversationHolds(t *testing.T) {
+	t.Parallel()
 	same := recording(49000, span{49000, 51000})
 	for name, tc := range map[string]struct {
 		conversation map[string]any
@@ -73,6 +79,7 @@ func TestReleaseSetsAsideOnlyAudioAConversationHolds(t *testing.T) {
 		"a unit without words":                   {with(same, "record_transcription_empty", map[string]any{"version": 1}), 0},
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			f := newCoverFixture(t)
 			f.conversation("c", tc.conversation)
 			for state, expired := range map[string]bool{"held": false, "expired": true} {
@@ -98,6 +105,7 @@ func TestReleaseSetsAsideOnlyAudioAConversationHolds(t *testing.T) {
 }
 
 func TestAudioSetAsideStaysClosedUntilAnOperatorClearsIt(t *testing.T) {
+	t.Parallel()
 	f := newCoverFixture(t)
 	f.conversation("c", recording(1000, span{1000, 1040}, span{2000, 2040}))
 	for _, start := range []float64{1000, 2000, 3000} {
@@ -131,6 +139,7 @@ func TestAudioSetAsideStaysClosedUntilAnOperatorClearsIt(t *testing.T) {
 
 // Without an exact time and an ID that only one phone has nothing shows a repeat, so that audio is released as before.
 func TestAudioOfAnUnknownTimeOrPhoneIsNotCompared(t *testing.T) {
+	t.Parallel()
 	phone := func(id string) string { return `metadata||'{"client_device_id":"` + id + `"}'` }
 	for name, tc := range map[string]struct {
 		metadata string
@@ -143,6 +152,7 @@ func TestAudioOfAnUnknownTimeOrPhoneIsNotCompared(t *testing.T) {
 		"two iPhones that were not unlocked yet": {phone("ios_e3b0c442"), "ios_e3b0c442"},
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			f := newCoverFixture(t)
 			f.conversation("c", with(recording(1000, span{1000, 1040}), "client_device_id", tc.recorded))
 			admitRecording(t, f.Store, "owner", 1000, 40)
@@ -156,6 +166,7 @@ func TestAudioOfAnUnknownTimeOrPhoneIsNotCompared(t *testing.T) {
 
 // A short file can be mostly new with only a few seconds of it.
 func TestAFileWithMoreNewThanRepeatedAudioIsReleased(t *testing.T) {
+	t.Parallel()
 	f := newCoverFixture(t)
 	f.conversation("c", recording(900, span{900, 1005.5}, span{2000, 2006.5}))
 	admitRecording(t, f.Store, "owner", 1000, 12)
@@ -168,18 +179,17 @@ func TestAFileWithMoreNewThanRepeatedAudioIsReleased(t *testing.T) {
 // crowd fills the time from at with n short recordings, one a second.
 func (f coverFixture) crowd(at float64, n int) {
 	f.t.Helper()
-	writer := f.docs.Raw.BulkWriter(f.t.Context())
+	documents := map[string]map[string]any{}
 	for i := range n {
 		start := at + float64(i)
-		if _, err := writer.Set(f.docs.Raw.Doc(fmt.Sprintf("users/owner/conversations/%f", start)), recording(start, span{start, start + 1})); err != nil {
-			f.t.Fatal(err)
-		}
+		documents[fmt.Sprintf("users/owner/conversations/%f", start)] = recording(start, span{start, start + 1})
 	}
-	writer.End()
+	f.docs.SetAll(f.t, documents)
 }
 
 // Audio past the last recording read is not released unchecked. It waits for the next call.
 func TestRecordedLookupIsBoundedPerCall(t *testing.T) {
+	t.Parallel()
 	f := newCoverFixture(t)
 	f.crowd(100000, recordedReads)
 	f.conversation("next", recording(100900, span{100900, 101000}))
@@ -193,6 +203,7 @@ func TestRecordedLookupIsBoundedPerCall(t *testing.T) {
 
 // The oldest chunk always gets an answer, so more recordings than a call reads cannot block the owner.
 func TestACrowdedHalfDayDoesNotBlockTheRelease(t *testing.T) {
+	t.Parallel()
 	f := newCoverFixture(t)
 	f.crowd(100000, recordedReads+5)
 	for _, start := range []float64{102000, 900000} {
@@ -208,6 +219,7 @@ func TestACrowdedHalfDayDoesNotBlockTheRelease(t *testing.T) {
 
 // Chunks days apart each need a query, so a call stops at a number of them.
 func TestRecordedQueriesAreBoundedPerCall(t *testing.T) {
+	t.Parallel()
 	f := newCoverFixture(t)
 	const day = 86400.0
 	for i := range recordedWindows + 2 {
@@ -220,5 +232,121 @@ func TestRecordedQueriesAreBoundedPerCall(t *testing.T) {
 	}
 	if got := f.release("two", fullCover, false); got.Chunks != 1 || got.Recorded != 1 || got.OverLimit != 0 {
 		t.Fatalf("second = %+v", got)
+	}
+}
+
+func TestPackedRecordedCoverage(t *testing.T) {
+	t.Parallel()
+	look := recordingLook{limit: 2, audio: map[capture][]span{}, waiting: map[capture][]span{}}
+	row := docstore.ScanRow{Fields: recording(10)}
+	row.Fields["audio_files"] = []any{map[string]any{"chunk_timestamps": []any{10.1249, 12.5}, "chunk_spans": "z1:eJxzUHFgAAEH9QMQWpMBQms3gGkAOpEDIA=="}}
+	if _, err := look.record(row); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(look.audio[recordedBy(row)], []span{{10.125, 11.875}, {12.5, 13.75}}) {
+		t.Fatal("incorrect held audio coverage")
+	}
+	var store Store
+	reg := prometheus.NewRegistry()
+	if err := store.RegisterAudioEvents(reg); err != nil {
+		t.Fatal(err)
+	}
+	look.onDamage = store.ObserveDamage
+	const metric = "omi_go_batch_session_audio_damaged_total"
+	before := audioTotals(t, reg)[metric]
+	row.Fields["audio_files"] = []any{map[string]any{"chunk_timestamps": []any{10.1249}, "chunk_spans": "z1:bad"}}
+	if stop, err := look.record(row); stop || err != nil {
+		t.Fatal("damaged recording stopped scan", err)
+	}
+	wantAudio(t, reg, map[string]float64{metric: before + 1})
+}
+
+func TestDamagedRecordingHoldsOnlyOverlappingAudio(t *testing.T) {
+	t.Parallel()
+	f := newCoverFixture(t)
+	for _, start := range []float64{50000, 50100, 50200, 50300} {
+		admitRecording(t, f.Store, "owner", start, 40)
+	}
+	bad := func(at float64) map[string]any {
+		row := recording(at)
+		row["finished_at"] = moment(at + 40)
+		row["audio_files"] = []any{map[string]any{"chunk_timestamps": []any{at}, "chunk_spans": "z1:bad"}}
+		return row
+	}
+	f.conversation("damaged", bad(50000))
+	f.conversation("gone", with(bad(50100), "deleted", true))
+	f.conversation("recorded", recording(50200, span{50200, 50240}))
+	if got := f.release("one", fullCover, false); got.Chunks != 1 || got.Recorded != 1 || got.OverLimit != 2 {
+		t.Fatalf("release = %+v", got)
+	}
+	f.conversation("damaged", recording(50000, span{50000, 50040}))
+	f.conversation("gone", with(recording(50100, span{50100, 50140}), "deleted", true))
+	if got := f.release("two", fullCover, false); got.Recorded != 2 || got.OverLimit != 0 {
+		t.Fatalf("after repair = %+v", got)
+	}
+}
+
+func TestDisplayDamageIsMetered(t *testing.T) {
+	t.Parallel()
+	var store Store
+	reg := prometheus.NewRegistry()
+	// apid registers the counter before wiring the session store.
+	reg.MustRegister(audiospans.NewDamageCounter())
+	if err := store.RegisterAudioEvents(reg); err != nil {
+		t.Fatal(err)
+	}
+	const name = "omi_go_batch_session_audio_damaged_total"
+	before := audioTotals(t, reg)[name]
+	audiospans.ForDisplay(map[string]any{"audio_files": []any{map[string]any{"chunk_spans": "z1:bad"}}}, store.ObserveDamage)
+	wantAudio(t, reg, map[string]float64{name: before + 1})
+}
+
+func damagedRangeRow(at, finish float64, stamps ...float64) map[string]any {
+	keys := []any{}
+	for _, s := range stamps {
+		keys = append(keys, s)
+	}
+	row := recording(at)
+	row["finished_at"] = moment(finish)
+	row["audio_files"] = []any{map[string]any{"chunk_timestamps": keys, "chunk_spans": "z1:bad"}}
+	return row
+}
+
+// Sound is stored at 50060 (the plain key says so) but the row's finished_at is 50040.
+func TestDamagedSoundPastFinishedAt(t *testing.T) {
+	t.Parallel()
+	f := newCoverFixture(t)
+	admitRecording(t, f.Store, "owner", 50060, 40)
+	f.conversation("damaged", damagedRangeRow(50000, 50040, 50000, 50060))
+	if got := f.release("one", fullCover, false); got.Chunks != 0 {
+		t.Fatalf("released a second copy of stored sound: %+v", got)
+	}
+}
+
+// A merged card can cover hours beyond the damaged alias.
+func TestDamagedDerivedCardDoesNotHoldRecording(t *testing.T) {
+	t.Parallel()
+	f := newCoverFixture(t)
+	admitRecording(t, f.Store, "owner", 58000, 40)
+	card := damagedRangeRow(50000, 60000, 50000)
+	card["v3_derived"], card["recording"] = true, false
+	delete(card, "record_sealed_at")
+	delete(card, "record_units_landed_seal_at")
+	f.conversation("card", card)
+	if got := f.release("one", fullCover, false); got.Chunks != 1 {
+		t.Fatalf("a card's damaged alias holds audio 8000 s away: %+v", got)
+	}
+}
+
+func TestDamagedSoundWithoutKeysOrDuration(t *testing.T) {
+	t.Parallel()
+	f := newCoverFixture(t)
+	admitRecording(t, f.Store, "owner", 50060, 40)
+	admitRecording(t, f.Store, "owner", 50100, 40)
+	row := damagedRangeRow(50000, 50040)
+	row["audio_files"] = []any{map[string]any{"started_at": moment(50000), "chunk_timestamps": []any{"bad"}, "duration": "bad", "chunk_spans": "z1:bad"}}
+	f.conversation("damaged", row)
+	if got := f.release("one", fullCover, false); got.Chunks != 1 || got.OverLimit != 1 {
+		t.Fatalf("only the minute after finish should wait: %+v", got)
 	}
 }

@@ -6,7 +6,7 @@ import Foundation
 ///
 /// On-disk format (what `POST /v2/sync-local-files` decodes):
 ///   [4-byte little-endian uint32 frame_length][frame bytes] ... repeated
-/// File name: audio_omibatch_{codec}_{sampleRate}_{channel}_fs{frameSize}_{startSec}.bin
+/// File name: audio_omibatch_{codec}_{sampleRate}_{channel}_fs{frameSize}_{startSec}_{cutID}_{startSec}.bin
 /// (the `omibatch` device marker distinguishes these from offline-sync WAL files,
 /// which share this directory; the backend treats the device segment as a label.)
 ///
@@ -53,12 +53,14 @@ final class OmiBatchAudioWriter: BaseBatchAudioWriter {
     init(
         defaults: UserDefaults = .standard,
         decodeJSON: @escaping (Data) throws -> Any = { try JSONSerialization.jsonObject(with: $0) },
+        clockMs: @escaping () -> Int64 = { CheckedIntegerConversion.epochMs() },
         gapMs: Int64 = 30_000,
         uploader: OmiLockedParkUploader = .shared,
         writeData: @escaping (FileHandle, Data) throws -> Void = { try $0.write(contentsOf: $1) }
     ) {
         self.defaults = defaults
         self.decodeJSON = decodeJSON
+        self.clockMs = clockMs
         self.gapMs = gapMs
         self.uploader = uploader
         preferences = DefaultsSnapshot(defaults: defaults, read: Preferences.init)
@@ -75,6 +77,7 @@ final class OmiBatchAudioWriter: BaseBatchAudioWriter {
     private var cachedDirectory: String?
     private var cachedConfig: Config?
 
+    private let clockMs: () -> Int64
     private let maxFileBytes: Int64 = 32 * 1024 * 1024 // ~32 MB per file
     private let maxFileSeconds: Int64 = 900 // 15 min per file
     // A file ends this long after the device's last packet. The gap used to be noticed only when
@@ -211,7 +214,11 @@ final class OmiBatchAudioWriter: BaseBatchAudioWriter {
         guard let upload, let park else { return }
         var stamp: [String: Any] = ["deviceId": upload["deviceId"] as? String ?? park.deviceId]
         stamp["uid"] = upload["uid"] as? String
-        stamp["recordingSessionId"] = upload["recordingSessionId"] as? String
+        if let recording = upload["recordingSessionId"] as? String {
+            stamp["recordingSessionId"] = recording
+        } else {
+            stamp["postHandoff"] = true
+        }
         stamp["ringId"] = parkRingId
         stamp["ringEpoch"] = parkRingEpoch
         if let first = parkCut.first, let last = parkCut.last {
@@ -315,7 +322,7 @@ final class OmiBatchAudioWriter: BaseBatchAudioWriter {
     /// Keep the open file's gap timer fresh while muted so unmute resumes it.
     private func touchKeepAlive() {
         if isOpen {
-            lastFrameMs = CheckedIntegerConversion.epochMs()
+            lastFrameMs = clockMs()
         }
     }
 
@@ -327,7 +334,7 @@ final class OmiBatchAudioWriter: BaseBatchAudioWriter {
             guard let self else { return }
             self.gapCheckArmed = false
             guard self.isOpen, self.lastFrameMs > 0 else { return }
-            let now = CheckedIntegerConversion.epochMs()
+            let now = self.clockMs()
             let idle = now - self.lastFrameMs
             let untilCut = self.park == nil ? Int64.max : (self.currentStartSec + 150) * 1000 - now
             if untilCut <= 0 {
@@ -349,7 +356,7 @@ final class OmiBatchAudioWriter: BaseBatchAudioWriter {
             if admission.muted { touchKeepAlive() }
             return true
         }
-        let nowMs = CheckedIntegerConversion.epochMs()
+        let nowMs = clockMs()
 
         // Gap finalize: a pause longer than gapMs starts a new file (so the
         // backend places resumed audio as a separate conversation). The timer
@@ -371,7 +378,10 @@ final class OmiBatchAudioWriter: BaseBatchAudioWriter {
             // in sync with Dart's `batchRecordingDevice`.
             var marker = preferences.value.overflow ? "omibatchoverflow" : "omibatch"
             if park != nil { marker = "omibatchpark" + UUID().uuidString.replacingOccurrences(of: "-", with: "") }
-            let name = "audio_\(marker)_\(config.codec)_\(config.sampleRate)_1_fs\(frameSize)_\(startSec).bin.\(partSuffix)"
+            // Older readers take the timestamp after the frame size, others take
+            // the last token. Keep both positions. Park has its own unique marker.
+            let cut = park == nil ? "_\(startSec)_" + UUID().uuidString.replacingOccurrences(of: "-", with: "") : ""
+            let name = "audio_\(marker)_\(config.codec)_\(config.sampleRate)_1_fs\(frameSize)\(cut)_\(startSec).bin.\(partSuffix)"
             if upload != nil {
                 let file = URL(fileURLWithPath: config.dir).appendingPathComponent(name).deletingPathExtension()
                 do { try writeParkStamp(for: file) } catch { return false }
@@ -398,6 +408,9 @@ final class OmiBatchAudioWriter: BaseBatchAudioWriter {
     }
 
     override func onClosedLocked() {
+        // Only the handoff cut can overlap live capture. Its queued uploads retain
+        // the original value snapshot, even if the next cut opens before a retry.
+        upload?["recordingSessionId"] = nil
         lastFrameMs = 0
         parkCut = ParkCut()
     }

@@ -138,7 +138,9 @@ var (
 
 func apidTables(query string) []string {
 	query = strings.ToLower(query)
-	skip := map[string]bool{"set": true, "unnest": true, "session_publication_targets": true}
+	// JOIN LATERAL introduces a subquery. Its own FROM and JOIN clauses
+	// still contribute tables to the grant check.
+	skip := map[string]bool{"set": true, "lateral": true, "unnest": true, "session_publication_targets": true}
 	for _, m := range apidCTE.FindAllStringSubmatch(query, -1) {
 		skip[m[1]] = true
 	}
@@ -157,10 +159,13 @@ func apidTables(query string) []string {
 
 func TestAPIDTables(t *testing.T) {
 	query := `WITH c AS MATERIALIZED (SELECT 1 FROM session_chunks)
- SELECT 1 FROM c JOIN queue_tenants ON true WHERE EXISTS (
+ SELECT 1 FROM c JOIN queue_tenants ON true
+ CROSS JOIN LATERAL (SELECT 1 FROM public.sessions LIMIT 1) s
+ LEFT JOIN LATERAL (SELECT 1 FROM new_receipt_table LIMIT 1) r ON true
+ WHERE EXISTS (
  SELECT FROM session_owner_privacy,session_privacy_refresh,
  new_upload_table,session_publication_targets(clock_timestamp(), 0))`
-	want := []string{"session_chunks", "queue_tenants", "session_owner_privacy", "session_privacy_refresh", "new_upload_table"}
+	want := []string{"session_chunks", "queue_tenants", "sessions", "new_receipt_table", "session_owner_privacy", "session_privacy_refresh", "new_upload_table"}
 	if got := apidTables(query); !slices.Equal(got, want) {
 		t.Fatalf("tables = %v, want %v", got, want)
 	}

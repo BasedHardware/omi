@@ -22,6 +22,7 @@ import utils.conversations.mcp_transcript_search as mcp_transcript_search  # noq
 from fastapi import FastAPI  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 from models.conversation import SearchRequest  # noqa: E402
+from tests.support.skipped_sleep import SkippedSleep  # noqa: E402
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore  # noqa: E402
 from utils.conversations.mcp_transcript_search import search_transcript_conversation_ids  # noqa: E402
 from utils.conversations.search import ConversationSearchUnavailableError  # noqa: E402
@@ -522,6 +523,36 @@ def test_deadline_waiting_for_transcript_after_keyword_hit_does_not_publish_inde
     assert record.stage == 'transcript' and record.truncated
 
 
+@pytest.mark.parametrize('cut', ['deadline', 'stall'])
+def test_speaker_browse_cut_before_first_verified_match(monkeypatch, caplog, cut):
+    caplog.set_level('INFO', logger=conv.logger.name)
+    monkeypatch.setattr(conv, 'CONVERSATION_SEARCH_READ_BUDGET_SECONDS', 0.5)
+    entered = Event()
+    release = Event()
+
+    def scan(*args, **kwargs):
+        entered.set()
+        if cut == 'deadline':
+            raise conv.ListReadBudgetExhausted('deadline')
+        release.wait(3)
+        return iter(())
+
+    monkeypatch.setattr(conv.conversation_scan_db, 'speaker_browse_scan', scan)
+    started = time.monotonic()
+    try:
+        response = _post_search(monkeypatch, query='', speaker_id='user', page=2, per_page=1)
+        assert entered.is_set()
+        assert time.monotonic() - started < 2
+    finally:
+        release.set()
+    assert response.status_code == 200
+    assert response.headers[conv.OMI_LIST_TRUNCATED_HEADER] == 'true'
+    assert response.json() == {'items': [], 'current_page': 2, 'total_pages': 2, 'per_page': 1}
+    (record,) = [r for r in caplog.records if getattr(r, 'event', '') == 'conversation_search_read']
+    assert record.stage == 'speaker_browse' and record.truncated and not record.has_candidates
+    assert not any(getattr(r, 'event', '') == 'conversation_search_503' for r in caplog.records)
+
+
 def test_speaker_browse_skips_late_recovery_without_revealing_locked_page(monkeypatch):
     budget = ListReadBudget(deadline_monotonic=time.monotonic() + 5)
     monkeypatch.setattr(conv, 'list_read_budget_for_request', lambda *_args, **_kwargs: budget)
@@ -592,9 +623,10 @@ def test_injected_typesense_timeout_keeps_503_contract_and_emits_attribution(mon
     monkeypatch.setattr(vector_db, 'index', None)
 
     fake_client = MagicMock()
+    stalled_read = SkippedSleep(monkeypatch)
 
     def timeout_after_one_read(*_args, **_kwargs):
-        time.sleep(5.05)
+        stalled_read.sleep(5.05)
         raise TimeoutError('injected read timeout')
 
     fake_client.collections['conversations'].documents.search.side_effect = timeout_after_one_read

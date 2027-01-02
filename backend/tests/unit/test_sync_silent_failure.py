@@ -695,6 +695,7 @@ _STUB_MODULES = [
     'pydub',
     'utils.other.endpoints',
     'utils.other.storage',
+    'utils.audio_index',
     'utils.log_sanitizer',
     'utils.encryption',
     'utils.stt.pre_recorded',
@@ -804,6 +805,8 @@ class TestProcessSegmentReal:
         fakes['utils.other.storage'].upload_conversation_playback_artifact = MagicMock()
         fakes['utils.other.storage'].mark_conversation_playback_unavailable = MagicMock()
         fakes['utils.other.storage'].get_conversation_playback_unavailable_fingerprint = MagicMock(return_value=None)
+        fakes['utils.audio_index'].warm_or_rebuild_sync = MagicMock()
+        fakes['utils.audio_index'].check_open = MagicMock()
         fakes['utils.cloud_tasks'].enqueue_sync_job = MagicMock()
         fakes['utils.cloud_tasks'].get_sync_tasks_max_attempts = MagicMock(return_value=5)
         fakes['utils.cloud_tasks'].is_cloud_tasks_dispatch_enabled = MagicMock(return_value=False)
@@ -1524,6 +1527,7 @@ class TestVoiceMessageRuntimeErrorHandling:
     def isolated_imports(cls):
         fakes = {name: ModuleType(name) for name in _CHAT_STUB_MODULES}
         fakes['utils.chat'] = None
+        fakes['utils.agent_handoff'] = MagicMock()
         fakes['deepgram'].DeepgramClient = MagicMock()
         fakes['deepgram'].DeepgramClientOptions = MagicMock()
         fakes['utils.other.endpoints'].timeit = lambda f: f
@@ -1555,6 +1559,7 @@ class TestVoiceMessageRuntimeErrorHandling:
         fakes['utils.retrieval.graph'].execute_graph_chat_stream = MagicMock()
         fakes['utils.log_sanitizer'].sanitize = lambda v: v
         fakes['database.redis_db'].r = MagicMock()
+        fakes['database.redis_db'].get_async_redis_client = MagicMock()
         fakes['database.chat'].add_message = MagicMock()
         fakes['database.chat'].get_messages = MagicMock(return_value=[])
         fakes['database.chat'].get_chat_session = MagicMock(return_value=None)

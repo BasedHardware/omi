@@ -10,11 +10,12 @@ import threading
 from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 
 import pytest
 
 from config.listen_quiet_finalization import enabled as quiet_finalization_enabled
-from database import durable_queue_age as ages
+from database import durable_queue_age as ages, privacy_check_metrics
 from utils.other import fsr_leader_lease as leases
 
 
@@ -500,7 +501,7 @@ def _main_loop_functions():
         ],
         type_ignores=[],
     )
-    namespace = {
+    namespace: dict[str, Any] = {
         'os': os,
         'asyncio': asyncio,
         'db_executor': None,
@@ -522,6 +523,7 @@ def test_real_startup_and_periodic_bodies_are_leased_and_attributed(fleet, monke
     namespace = _main_loop_functions()
     calls = []
     namespace['reconcile_audio_purges'] = lambda: calls.append(('audio_purges', current_read_origin()))
+    namespace['review_recording_parts'] = lambda: calls.append(('recording_parts', current_read_origin()))
     namespace['reconcile_batch_privacy_late_sweeps'] = lambda: calls.append(('late_sweeps', current_read_origin()))
     replicas = [{}, {}]
     current = [0]
@@ -580,7 +582,7 @@ def test_real_startup_and_periodic_bodies_are_leased_and_attributed(fleet, monke
                 '_drain_conversation_batch_purges',
             ):
                 namespace[function]()
-    for sweep in ('audio_purges', 'late_sweeps'):
+    for sweep in ('audio_purges', 'recording_parts', 'late_sweeps'):
         assert [origin for name, origin in calls if name == sweep] == ['job:reconcile_conversation_batch_purges']
         calls = [(name, origin) for name, origin in calls if name != sweep]
     # No startup drain for these: their loops start only where workerd or the PostHog erase key is configured.
@@ -761,3 +763,17 @@ def test_ineligible_queue_host_can_still_win_all_five_recovery_leases(fleet, mon
     monkeypatch.delenv('FSR_QUEUE_AGE_PUBLISHER')
     for loop in leases._LOOPS[:-1]:
         assert fleet.replica(loop).run(lambda: 'ran', 300) == 'ran'
+
+
+def test_archive_dispatcher_withdraws_on_lease_transfer(fleet, monkeypatch):
+    loop = 'reconcile_conversation_batch_purges'
+    owner, follower = fleet.replica(loop), fleet.replica(loop)
+    run = _main_loop_functions()['_run_fsr_loop']
+    monkeypatch.setattr(leases, 'loop_lease', lambda _: owner)
+    age = privacy_check_metrics.ORIGINALS_OWED_AGE
+    run(loop, lambda: age.labels('merged').set(123), 60)
+    run(loop, lambda: pytest.fail('cooldown'), 60)
+    assert age.labels('merged')._value.get() == 123
+    monkeypatch.setattr(leases, 'loop_lease', lambda _: follower)
+    run(loop, lambda: pytest.fail('different owner'), 60)
+    assert age.labels('merged')._value.get() == 0

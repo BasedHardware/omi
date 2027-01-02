@@ -94,6 +94,8 @@ func user(maxBody int64, headers ...string) apix.Policy {
 func (u unit) routes() []apix.Route {
 	read := user(apix.BodyNone)
 	read.Effect, read.AuthActivity = apix.EffectPureRead, apix.AuthWithActivityHooks
+	pendingPolicy := read
+	pendingPolicy.Effect = apix.EffectMutation // Clears obsolete export requests.
 	listPolicy := read
 	listPolicy.Headers = []string{"User-Agent", "If-None-Match"}
 	listPolicy.Effect = apix.EffectReadWithCache
@@ -114,7 +116,7 @@ func (u unit) routes() []apix.Route {
 	return []apix.Route{
 		{Method: "PATCH", Pattern: "/v1/action-items/batch", Policy: user(bodyBatch),
 			Handle: apix.Typed(body(rules.ParseReorder), u.reorder, receipt)},
-		{Method: "GET", Pattern: "/v1/action-items/pending-sync", Policy: read,
+		{Method: "GET", Pattern: "/v1/action-items/pending-sync", Policy: pendingPolicy,
 			Handle: apix.Typed(noInput, u.pendingSync, json200)},
 		{Method: "PATCH", Pattern: "/v1/action-items/sync-batch", Policy: user(bodyBatch),
 			Handle: apix.Typed(body(rules.ParseSync), u.syncBatch, receipt)},
@@ -163,6 +165,8 @@ func known(err error) error {
 		return nil
 	case errors.Is(err, ErrContention):
 		return errContention()
+	case errors.Is(err, ErrMarkersUnavailable):
+		return &apix.Error{Status: 503, Reason: ReasonSourceUnavailable, Detail: "Action items temporarily unavailable"}
 	case errors.Is(err, ErrSourceUnavailable):
 		return errSourceUnavailable()
 	case errors.Is(err, ErrLinksUnavailable):

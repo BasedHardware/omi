@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:omi/services/experiments/default_on_flags.dart';
 import 'package:omi/services/experiments/experimental_design.dart';
 import 'package:omi/utils/platform/platform_manager.dart';
 import 'package:collection/collection.dart';
@@ -17,7 +18,6 @@ import 'package:omi/backend/http/api_result.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/backend/schema/conversation_v3.dart';
-import 'package:omi/utils/reliability_experiments.dart';
 import 'package:omi/pages/conversations/widgets/live_conversation_end_button.dart';
 import 'package:omi/providers/conversations_v3_provider.dart';
 import 'package:provider/provider.dart';
@@ -124,6 +124,9 @@ class ConversationBottomBar extends StatefulWidget {
   /// Ask Omi is already open in the pane beside this page: the bar keeps the player and End only.
   final bool askOmiBeside;
 
+  /// Pause is in the page's side rail.
+  final bool pauseBeside;
+
   /// Experimental design: Ask Omi drawn as shown-but-not-usable-yet (the Listening layout's look).
   /// The page that replaced the Listening layout starts with it and drops it, so the button fades
   /// to usable in place.
@@ -158,6 +161,7 @@ class ConversationBottomBar extends StatefulWidget {
     this.onAudioInteraction,
     this.onAskOmi,
     this.askOmiBeside = false,
+    this.pauseBeside = false,
     this.askDimmed = false,
     this.fetchAudioUrls,
     this.playbackController,
@@ -1305,13 +1309,11 @@ class _ConversationBottomBarState extends State<ConversationBottomBar> {
   /// button beside it; on Summary, or a conversation without audio, the Ask Omi bar alone. The
   /// summarizing app is picked from the ⋯ menu. A conversation still in progress that this phone is
   /// capturing has End Conversation beside Ask Omi, the pendant double-tap's action.
-  /// Reliability experiment no_live_player: a conversation still in progress has no audio player.
+  /// [NoLivePlayer]: a conversation still in progress has no audio player.
   /// Its audio is still arriving, and the bar's room goes to Ask Omi and End Conversation. Off, the
   /// player shows over the audio saved so far.
   bool _noPlayerWhileLive(bool v3) =>
-      v3 &&
-      widget.conversation?.v3?.tileState == ConversationTileState.live &&
-      ReliabilityExperiments.enabled('no_live_player');
+      v3 && widget.conversation?.v3?.tileState == ConversationTileState.live && NoLivePlayer.enabled;
 
   Widget _buildDetailBar(BuildContext context) {
     final hasAudio = _hasPlayableAudio || _localAudioMissing;
@@ -1335,7 +1337,8 @@ class _ConversationBottomBarState extends State<ConversationBottomBar> {
       return Padding(
         padding: const EdgeInsets.symmetric(horizontal: OmiSpacing.md),
         child: Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
-          if (exp && !widget.liveEndKept) LiveConversationPauseButton(conversation: widget.conversation!),
+          if (exp && !widget.liveEndKept && !widget.pauseBeside)
+            LiveConversationPauseButton(conversation: widget.conversation!),
           if (showPlayer) ...[
             Expanded(child: KeyedSubtree(key: const ValueKey('detail_audio_player'), child: _buildPlayer())),
             if (!widget.askOmiBeside) ...[const SizedBox(width: 10), _buildAskButton(context)],

@@ -65,6 +65,7 @@ func parse(t api.Task) (job, error) {
 }
 
 type snapshot struct {
+	ordinary   [][2]time.Time
 	owner      doc
 	recordings map[string]doc
 	versions   map[string]time.Time
@@ -178,6 +179,9 @@ func (b *build) prepare(onDemand bool) error {
 	if err != nil {
 		return err
 	}
+	if pb.Mixed(b.owner) && b.owner["recording_pieces"] == nil {
+		return pb.ErrMissing
+	}
 	if b.Version != 2 {
 		return b.prepareFile(files)
 	}
@@ -186,15 +190,13 @@ func (b *build) prepare(onDemand bool) error {
 	}
 	b.strict = b.Demand || onDemand || slices.ContainsFunc(files, func(f doc) bool { return pb.Text(f["source_fingerprint"]) != "" })
 	if b.owner["recording_pieces"] != nil {
-		b.plan, err = pb.Snapshot(b.Conversation, b.owner, b.recordings)
-		if err == nil {
-			b.artifact, err = digest(b.plan.Material)
-		}
-		if err == nil {
-			b.scope, err = digest(b.plan.Scope)
-		}
-		b.fingerprint = b.artifact
+		err = b.preparePieces()
 	} else {
+		for _, file := range files {
+			if _, damaged := file["chunk_spans"].(string); damaged {
+				return pb.ErrInvalid
+			}
+		}
 		err = b.prepareLegacy(files, onDemand)
 	}
 	if err != nil {
@@ -223,6 +225,9 @@ func (b *build) prepareFile(files []doc) error {
 	if i < 0 || pb.Text(files[i]["recording_id"]) != "" {
 		return errStale
 	}
+	if _, damaged := files[i]["chunk_spans"].(string); damaged {
+		return pb.ErrInvalid
+	}
 	stamps, err := pb.Timestamps(files[i])
 	if err != nil {
 		return err
@@ -237,8 +242,8 @@ func (b *build) prepareFile(files []doc) error {
 }
 
 func hasCuts(owner doc) bool {
-	cuts, err := pb.Rows(owner["deleted_spans"])
-	return err != nil || len(cuts) > 0
+	cuts, valid := pb.RecordingCuts(owner, "")
+	return !valid || len(cuts) > 0
 }
 
 func (w *Worker) run(ctx context.Context, c apix.Call, b *build) (int, api.Outcome) {
@@ -475,5 +480,18 @@ func (b *build) prepareLegacy(files []doc, onDemand bool) error {
 	if err == nil && !b.Demand && !onDemand {
 		b.fingerprint, err = eagerFingerprint(files)
 	}
+	return err
+}
+
+func (b *build) preparePieces() error {
+	var err error
+	b.plan, err = pb.Snapshot(b.Conversation, b.owner, b.recordings, b.ordinary)
+	if err == nil {
+		b.artifact, err = digest(b.plan.Material)
+	}
+	if err == nil {
+		b.scope, err = digest(b.plan.Scope)
+	}
+	b.fingerprint = b.artifact
 	return err
 }

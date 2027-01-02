@@ -80,6 +80,12 @@ void main() {
         .replaceAll(RegExp(r'\s+'), '');
     final cleared =
         RegExp(r'context\.read<(\w+)>\(\)\.clearUserData\(\)').allMatches(cleanup).map((m) => m[1]!).toSet();
+    // Capture must retire under the outgoing owner even after credentials switch.
+    expect(
+        cleanup,
+        contains('finalretiringCapture=captureRetirement??'
+            'context.read<CaptureProvider>().clearUserData(ownerUid:ownerUid);'));
+    cleared.add('CaptureProvider');
     // Sync must be captured before the await and cleared after the seal.
     if (cleanup.contains('finalsync=context.read<SyncProvider>();') &&
         cleanup.contains('awaitsync.clearUserDataAfterCapture(retiringCapture,ownerUid:ownerUid);')) {
@@ -114,7 +120,8 @@ void main() {
 
     Future<http.Response> busy() async => http.Response('', 503);
     Future<http.Response> active() async => http.Response('{"pending_deletion": false, "status": null}', 200);
-    Future<http.Response> deleting() async => http.Response('{"pending_deletion": true, "status": "pending"}', 200);
+    Future<http.Response> deleting() async =>
+        http.Response('{"pending_deletion": true, "status": "pending_deletion"}', 200);
 
     Future<void> open(WidgetTester tester) async {
       SharedPreferences.setMockInitialValues({'uid': 'known', 'onboardingCompleted': true});

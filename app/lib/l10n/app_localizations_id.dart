@@ -586,6 +586,35 @@ class AppLocalizationsId extends AppLocalizations {
       'Ini akan membatalkan pasangan perangkat sehingga dapat dihubungkan ke ponsel lain. Anda perlu pergi ke Pengaturan > Bluetooth dan melupakan perangkat untuk menyelesaikan proses.';
 
   @override
+  String get deviceLastKnownLocation => 'Lokasi terakhir yang diketahui';
+
+  @override
+  String get deviceApproximateLocation => 'Perkiraan lokasi terakhir';
+
+  @override
+  String deviceLastSeenWhen(String when) {
+    return 'Terakhir terlihat $when';
+  }
+
+  @override
+  String get deviceLastSeenJustNow => 'Terakhir terlihat baru saja';
+
+  @override
+  String deviceLocationSavedWhen(String when) {
+    return 'Lokasi disimpan $when, sebelum terputus';
+  }
+
+  @override
+  String get openInMaps => 'Buka di Maps';
+
+  @override
+  String get deviceSaveLastLocation => 'Simpan Lokasi Terakhir';
+
+  @override
+  String get deviceSaveLastLocationDesc =>
+      'Izinkan akses lokasi untuk melihat di mana perangkat Anda terputus berikutnya.';
+
+  @override
   String get deviceNotConnected => 'Perangkat Tidak Terhubung';
 
   @override
@@ -1544,7 +1573,7 @@ class AppLocalizationsId extends AppLocalizations {
   String get enterApiKey => 'Masukkan kunci API Anda';
 
   @override
-  String get storedLocallyNeverShared => 'Disimpan di ponsel ini. Hanya dikirim ke penyedia transkripsi.';
+  String get storedLocallyNeverShared => 'Kunci API disimpan di ponsel ini dan dikirim ke penyedia transkripsi Anda.';
 
   @override
   String get host => 'Host';
@@ -1700,14 +1729,14 @@ class AppLocalizationsId extends AppLocalizations {
     String _temp0 = intl.Intl.pluralLogic(
       count,
       locale: localeName,
-      other: 'PERANGKAT',
-      one: 'PERANGKAT',
+      other: 'perangkat',
+      one: 'perangkat',
     );
-    return '$count $_temp0 DITEMUKAN DI SEKITAR';
+    return '$count $_temp0 di sekitar Anda';
   }
 
   @override
-  String get pairingSuccessful => 'PASANGAN BERHASIL';
+  String get pairingSuccessful => 'Anda terhubung!';
 
   @override
   String errorConnectingAppleWatch(String error) {
@@ -1740,7 +1769,8 @@ class AppLocalizationsId extends AppLocalizations {
   String get backgroundActivity => 'Aktivitas latar belakang';
 
   @override
-  String get backgroundActivityDesc => 'Agar Omi tetap merekam saat layar mati atau Anda berpindah aplikasi.';
+  String get backgroundActivityDesc =>
+      'Omi dapat terus merekam saat layar Anda mati atau Anda menggunakan aplikasi lain.';
 
   @override
   String get locationAccess => 'Akses lokasi';
@@ -1847,7 +1877,7 @@ class AppLocalizationsId extends AppLocalizations {
   String get whatsYourName => 'Siapa nama Anda?';
 
   @override
-  String get speakTranscribeSummarize => 'Bicara. Transkripsi. Ringkas.';
+  String get speakTranscribeSummarize => 'Anda bicara. Omi mencatat.';
 
   @override
   String get signInWithApple => 'Masuk dengan Apple';
@@ -1871,51 +1901,47 @@ class AppLocalizationsId extends AppLocalizations {
   String get appleWatchSetup => 'Pengaturan Apple Watch';
 
   @override
-  String get permissionRequestedExclaim => 'Izin Diminta!';
+  String get permissionRequestedExclaim => 'Kembali ke Apple Watch Anda';
 
   @override
-  String get microphonePermission => 'Izin Mikrofon';
+  String get microphonePermission => 'Izinkan Omi mendengar Anda';
 
   @override
-  String get permissionGrantedNow =>
-      'Izin diberikan! Sekarang:\n\nBuka aplikasi Omi di jam tangan Anda dan ketuk \"Lanjutkan\" di bawah ini';
+  String get permissionGrantedNow => 'Buka Omi di Apple Watch Anda, lalu ketuk Lanjutkan di sini.';
 
   @override
   String get needMicrophonePermission =>
-      'Kami memerlukan izin mikrofon.\n\n1. Ketuk \"Berikan Izin\"\n2. Izinkan di iPhone Anda\n3. Aplikasi jam tangan akan tertutup\n4. Buka kembali dan ketuk \"Lanjutkan\"';
+      'Omi memerlukan akses mikrofon untuk merekam percakapan. Ketuk Lanjutkan, lalu pilih apakah ingin mengizinkan akses di iPhone Anda. Jika Omi tertutup di jam Anda, buka lagi.';
 
   @override
-  String get grantPermissionButton => 'Berikan Izin';
+  String get grantPermissionButton => 'Lanjutkan';
 
   @override
   String get needHelp => 'Butuh Bantuan?';
 
   @override
   String get troubleshootingSteps =>
-      'Pemecahan Masalah:\n\n1. Pastikan Omi terinstal di jam tangan Anda\n2. Buka aplikasi Omi di jam tangan Anda\n3. Cari popup izin\n4. Ketuk \"Izinkan\" saat diminta\n5. Aplikasi di jam tangan Anda akan tertutup - buka kembali\n6. Kembali dan ketuk \"Lanjutkan\" di iPhone Anda';
+      'Instal dan buka Omi di jam Anda. Izinkan akses mikrofon jika Anda ingin merekam. Jika aplikasinya tertutup, buka lagi. Lalu ketuk Lanjutkan di iPhone Anda.';
 
   @override
   String get recordingStartedSuccessfully => 'Rekaman berhasil dimulai!';
 
   @override
   String get permissionNotGrantedYet =>
-      'Izin belum diberikan. Pastikan Anda telah mengizinkan akses mikrofon dan membuka kembali aplikasi di jam tangan Anda.';
+      'Omi masih memerlukan akses mikrofon. Periksa pengaturan Anda, lalu buka kembali Omi di jam Anda.';
 
   @override
-  String errorRequestingPermission(String error) {
-    return 'Kesalahan meminta izin: $error';
-  }
+  String get errorRequestingPermission => 'Kami tidak dapat meminta akses mikrofon. Coba lagi.';
 
   @override
-  String errorStartingRecording(String error) {
-    return 'Kesalahan memulai rekaman: $error';
-  }
+  String get errorStartingRecording => 'Kami tidak dapat memeriksa koneksi Apple Watch Anda. Coba lagi.';
 
   @override
   String get selectPrimaryLanguage => 'Pilih bahasa utama Anda';
 
   @override
-  String get languageBenefits => 'Omi menggunakan bahasa ini untuk transkripsi, ringkasan, dan kenangan.';
+  String get languageBenefits =>
+      'Omi akan menuliskan apa yang Anda katakan serta membuat ringkasan dan memori dalam bahasa ini.';
 
   @override
   String get whatsYourPrimaryLanguage => 'Apa bahasa utama Anda?';
@@ -5003,14 +5029,14 @@ class AppLocalizationsId extends AppLocalizations {
 
   @override
   String get unableToOpenWatchApp =>
-      'Tidak dapat membuka aplikasi Apple Watch. Silakan buka aplikasi Watch secara manual di Apple Watch Anda dan instal Omi dari bagian \"Aplikasi Tersedia\".';
+      'Buka aplikasi Watch di iPhone Anda. Temukan Omi di bagian Aplikasi yang Tersedia dan ketuk Instal.';
 
   @override
   String get appleWatchConnectedSuccessfully => 'Apple Watch berhasil terhubung!';
 
   @override
   String get appleWatchNotReachable =>
-      'Apple Watch masih tidak dapat dijangkau. Pastikan aplikasi Omi terbuka di jam tangan Anda.';
+      'Kami tidak dapat terhubung ke Apple Watch Anda. Buka Omi di jam Anda dan coba lagi.';
 
   @override
   String errorCheckingConnection(String error) {
@@ -9207,6 +9233,9 @@ class AppLocalizationsId extends AppLocalizations {
   String get applyCodeToCurrentPlan => 'Terapkan ke Paket Saat Ini';
 
   @override
+  String get monthlyProCodeOnly => 'Kode ini untuk paket bulanan Omi Pro.';
+
+  @override
   String subscriptionCodeResult(String result) {
     String _temp0 = intl.Intl.selectLogic(
       result,
@@ -9327,7 +9356,7 @@ class AppLocalizationsId extends AppLocalizations {
       'Tekan tombol sekali, ucapkan pertanyaan Anda, lalu tekan lagi setelah selesai';
 
   @override
-  String get deviceOnboardingProcessingQuestion => 'Memproses pertanyaan Anda…';
+  String get deviceOnboardingProcessingQuestion => 'Sedang berpikir…';
 
   @override
   String get deviceOnboardingListening => 'Mendengarkan…';
@@ -9369,7 +9398,8 @@ class AppLocalizationsId extends AppLocalizations {
   String get deviceRecordingAutomaticHint => 'Omi merekam secara otomatis.';
 
   @override
-  String get deviceRecordingChoiceFailed => 'Status rekaman tidak dapat dikonfirmasi. Periksa koneksi dan coba lagi.';
+  String get deviceRecordingChoiceFailed =>
+      'Kami tidak dapat memastikan apakah Omi sedang merekam. Periksa koneksi Anda dan coba lagi.';
 
   @override
   String get deviceRecordingChoiceTitle => 'Kapan Omi merekam?';
@@ -12131,7 +12161,7 @@ class AppLocalizationsId extends AppLocalizations {
   }
 
   @override
-  String get findDeviceNoneTitle => 'Omi Tidak Ditemukan';
+  String get findDeviceNoneTitle => 'Kami tidak dapat menemukan Omi Anda';
 
   @override
   String get findDeviceNoneMessage => 'Nyalakan dan dekatkan ke ponsel Anda.';
@@ -13210,7 +13240,7 @@ class AppLocalizationsId extends AppLocalizations {
 
   @override
   String get pairingNotFoundOrDropped =>
-      'Couldn\'t reach your Omi. Make sure it\'s charged, close to your phone, and its light is blinking, then try again.';
+      'Pastikan Omi Anda terisi daya dan lampunya berwarna merah. Dekatkan ke ponsel Anda dan coba lagi.';
 
   @override
   String get pairingBondRecovery => 'Forget Omi in your phone’s Bluetooth settings, then try pairing again.';
@@ -13686,13 +13716,10 @@ class AppLocalizationsId extends AppLocalizations {
   String get connectChatGptTitle => 'Hubungkan ChatGPT';
 
   @override
-  String get connectChatGptStepOpen => 'Kami membuka Omi di ChatGPT';
-
-  @override
   String get connectChatGptStepApprove => 'Ketuk \"Hubungkan\", lalu masuk ke Omi';
 
   @override
-  String get connectChatGptStepReturn => 'Kembali ke Omi';
+  String get connectChatGptStepSend => 'Kirim pesan yang sudah kami ketikkan untuk Anda';
 
   @override
   String get openChatGpt => 'Buka ChatGPT';
@@ -13742,11 +13769,6 @@ class AppLocalizationsId extends AppLocalizations {
   String get copyPrompt => 'Salin Prompt';
 
   @override
-  String connectAgentActiveTitle(String name) {
-    return '$name Terhubung';
-  }
-
-  @override
   String revokeAgentKeyQuestion(String name) {
     return 'Cabut Kunci $name?';
   }
@@ -13761,11 +13783,6 @@ class AppLocalizationsId extends AppLocalizations {
 
   @override
   String get chatGptNeedsReconnect => 'Perlu akses tambahan. Hubungkan ulang untuk memperbaiki.';
-
-  @override
-  String connectAgentWaitingTitle(String name) {
-    return '$name Belum Terhubung';
-  }
 
   @override
   String get summaryNotSummarizedYet => 'Belum diringkas';
@@ -14064,7 +14081,8 @@ class AppLocalizationsId extends AppLocalizations {
   String get onDeviceWhySummaryOnPhone => 'Ringkasan juga dibuat di iPhone ini.';
 
   @override
-  String get onDeviceWhyNoSummary => 'Anda menyimpan semuanya di ponsel ini, jadi tidak ada ringkasan.';
+  String get onDeviceWhyNoSummary =>
+      'Tidak ada ringkasan karena ringkasan untuk transkrip yang dibuat di perangkat dinonaktifkan.';
 
   @override
   String get onDeviceWhyCloudTitle => 'Mengapa Omi Cloud membuat ringkasan ini';
@@ -14084,10 +14102,11 @@ class AppLocalizationsId extends AppLocalizations {
   String get onDeviceRedoHint => 'Upgrade ke Omi Pro untuk pemisahan pembicara dan akurasi lebih tinggi';
 
   @override
-  String get onDeviceKeepEverything => 'Simpan semuanya di ponsel ini';
+  String get onDeviceKeepEverything => 'Lewati ringkasan untuk transkrip yang dibuat di perangkat';
 
   @override
-  String get onDeviceKeepEverythingSubtitle => 'Hanya transkrip, tanpa ringkasan';
+  String get onDeviceKeepEverythingSubtitle =>
+      'Transkrip yang dibuat di perangkat tidak diringkas otomatis. Omi masih dapat menerima audio dari transkripsi langsung dan sinkronisasi cloud, serta teks saat Anda mengobrol, mengedit, atau menonaktifkan pengaturan ini.';
 
   @override
   String get onDeviceAfterLiveHours => 'Saat Anda mencapai batas';
@@ -14410,7 +14429,7 @@ class AppLocalizationsId extends AppLocalizations {
   }
 
   @override
-  String get pairingPowerOnTitle => 'Nyalakan Omi kamu';
+  String get pairingPowerOnTitle => 'Nyalakan Omi Anda';
 
   @override
   String get pairingPowerOnSubtitle => 'Tekan tombol sekali dan dekatkan ke ponsel.';
@@ -15293,6 +15312,11 @@ class AppLocalizationsId extends AppLocalizations {
   String get trialChargeDeclinedMessage => 'Paket Omi Anda tidak dimulai. Perbarui kartu Anda untuk mengaktifkannya.';
 
   @override
+  String paymentDeclinedKeepPlanMessage(String plan) {
+    return 'Perbarui kartu untuk tetap menggunakan $plan';
+  }
+
+  @override
   String paymentDeclinedMessage(Object plan) {
     return 'Perbarui kartu untuk mendapatkan kembali $plan';
   }
@@ -15896,7 +15920,7 @@ class AppLocalizationsId extends AppLocalizations {
 
   @override
   String get permissionPrimingLocationBody =>
-      'Omi mencatat lokasi setiap percakapan agar Anda bisa menemukannya lagi berdasarkan tempat. Anda bisa mengubahnya kapan saja di Setelan.';
+      'Omi menggunakan lokasi Anda untuk mencatat tempat terjadinya percakapan dan memberikan jawaban lokal di chat (seperti cuaca dan tempat terdekat) dengan AI dan penelusuran web. Anda dapat mengubahnya kapan saja di Pengaturan.';
 
   @override
   String get permissionPrimingLocationCta => 'Izinkan akses lokasi';
@@ -15923,6 +15947,15 @@ class AppLocalizationsId extends AppLocalizations {
   String get pairingConnected => 'Terhubung';
 
   @override
+  String get pairingEmptyWake => 'Tidak ada lampu? Tekan tombol Omi sekali. Masih belum menyala? Cas perangkatnya.';
+
+  @override
+  String get pairingEmptyBlue => 'Lampu biru? Putuskan sambungan Omi dari ponsel lain Anda.';
+
+  @override
+  String get pairingEmptyRed => 'Lampu merah menyala terus atau berkedip? Pegang Omi dekat dengan iPhone Anda.';
+
+  @override
   String get pairingClosedCheckLight => 'Tidak ada lampu? Tekan tombol sekali untuk menyalakannya.';
 
   @override
@@ -15932,7 +15965,7 @@ class AppLocalizationsId extends AppLocalizations {
   String get pairingClosedCheckNear => 'Dekatkan perangkat Anda ke ponsel, lalu coba lagi.';
 
   @override
-  String get pairingPickerClosed => 'Jendela pemasangan ditutup.';
+  String get pairingPickerClosed => 'Tidak ada perangkat yang dipilih.';
 
   @override
   String get pairingReadyTitle => 'Omi Anda siap';
@@ -15983,7 +16016,7 @@ class AppLocalizationsId extends AppLocalizations {
       'Tidak dapat terhubung. Pastikan lampunya merah dan perangkat berada di dekat ponsel Anda, atau pilih perangkat lain.';
 
   @override
-  String get pairingPickerUnavailable => 'Jendela pemasangan tidak dapat dibuka. Coba lagi sebentar.';
+  String get pairingPickerUnavailable => 'Kami tidak dapat memulai proses menghubungkan. Coba lagi sebentar lagi.';
 
   @override
   String get pairingSetupFailed => 'Penyiapan belum selesai. Dekatkan perangkat ke ponsel dan coba lagi.';
@@ -16162,6 +16195,23 @@ class AppLocalizationsId extends AppLocalizations {
   String get activityOnThisPhone => 'Di ponsel ini';
 
   @override
+  String activityUnlinkedRecordings(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other:
+          'Kami tidak dapat menentukan akun yang membuat $count rekaman di ponsel ini. Rekaman tetap ada di ponsel ini.',
+      many:
+          'Kami tidak dapat menentukan akun yang membuat $count rekaman di ponsel ini. Rekaman tetap ada di ponsel ini.',
+      few:
+          'Kami tidak dapat menentukan akun yang membuat $count rekaman di ponsel ini. Rekaman tetap ada di ponsel ini.',
+      one:
+          'Kami tidak dapat menentukan akun yang membuat $count rekaman di ponsel ini. Rekaman tetap ada di ponsel ini.',
+    );
+    return '$_temp0';
+  }
+
+  @override
   String activityOnThisPhoneSummary(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,
@@ -16229,7 +16279,7 @@ class AppLocalizationsId extends AppLocalizations {
       'Masih menghubungkan… Periksa apakah lampunya merah dan perangkat berada tepat di samping ponsel Anda.';
 
   @override
-  String get pairingSwitchingDevice => 'Menghentikan perangkat ini…';
+  String get pairingSwitchingDevice => 'Mengakhiri koneksi ini…';
 
   @override
   String get pairingHelpTitle => 'Bantuan pemasangan';
@@ -16275,9 +16325,6 @@ class AppLocalizationsId extends AppLocalizations {
   String get pairingHelpOtherDevices => 'Menggunakan perangkat lain? Lihat semua perangkat yang didukung';
 
   @override
-  String get connectAgentChatApps => 'Aplikasi chat';
-
-  @override
   String get connectClaudeTitle => 'Hubungkan Claude';
 
   @override
@@ -16288,6 +16335,30 @@ class AppLocalizationsId extends AppLocalizations {
 
   @override
   String get connectClaudeStepApprove => 'Ketuk Tambahkan, lalu Hubungkan, dan masuk ke Omi';
+
+  @override
+  String get connectClaudeStepRoutine => 'Beri nama Omi dan tempel yang sudah kami salin';
+
+  @override
+  String get connectClaudeStepApi => 'Ketuk API, lalu Buat';
+
+  @override
+  String get connectClaudeStepToken => 'Salin token, kembali ke sini, lalu tempel';
+
+  @override
+  String get connectClaudePasteEmpty => 'Tidak ada yang bisa ditempel. Salin dulu di Claude.';
+
+  @override
+  String get connectClaudeTokenMissing => 'Itu bukan token. Salin di Claude, lalu tempel di sini.';
+
+  @override
+  String get connectClaudeRejected => 'Claude tidak menerima token itu. Buat yang baru di Claude, lalu tempel.';
+
+  @override
+  String get connectClaudeStepLink => 'Ketuk Selesai, salin tautan API, kembali ke sini, lalu tempel';
+
+  @override
+  String get connectClaudeLinkMissing => 'Itu bukan tautan API. Salin di Claude, lalu tempel di sini.';
 
   @override
   String get connectClaudeOpen => 'Salin Tautan dan Buka Claude';
@@ -16379,7 +16450,7 @@ class AppLocalizationsId extends AppLocalizations {
 
   @override
   String get pairingNewDeviceHint =>
-      'Perangkat yang sudah disiapkan di ponsel ini tercantum di daftar di atas dan tidak akan muncul saat Anda memasangkan perangkat baru. Tidak tercantum? Nyalakan perangkat, dekatkan ke ponsel Anda, lalu pasangkan.';
+      'Sudah pernah menghubungkan sebelumnya? Pilih di atas. Untuk perangkat baru, nyalakan perangkat dan dekatkan ke ponsel Anda.';
 
   @override
   String get voiceSetupTitle => 'Ajari Omi mengenali suara';
@@ -16765,9 +16836,6 @@ class AppLocalizationsId extends AppLocalizations {
   String get connectAgentKeyWhat => 'Kunci';
 
   @override
-  String get connectAgentYourAgents => 'Agen Lain';
-
-  @override
   String disconnectAgentQuestion(String name) {
     return 'Putuskan sambungan $name?';
   }
@@ -16795,6 +16863,12 @@ class AppLocalizationsId extends AppLocalizations {
 
   @override
   String get onboardingAiToolsOther => 'Lainnya';
+
+  @override
+  String get moreAgents => 'Agen Lainnya';
+
+  @override
+  String get moreApps => 'Aplikasi Lainnya';
 
   @override
   String get connectAgentAgents => 'Agen';
@@ -17399,6 +17473,118 @@ class AppLocalizationsId extends AppLocalizations {
   String get cancelOfferConfirmKeep => 'Pertahankan paket saya';
 
   @override
+  String get cancelTrialTitle30 => 'Dapatkan 30 hari, gratis';
+
+  @override
+  String get cancelTrialTitle45 => 'Dapatkan 15 hari lagi, gratis';
+
+  @override
+  String get cancelTrialSub30 => 'Seminggu cepat berlalu. Sebulan penuh dari kami.';
+
+  @override
+  String get cancelTrialSub45 => 'Belum yakin? Santai saja, ini dari kami.';
+
+  @override
+  String get cancelTrialBadge => 'Penawaran sekali saja';
+
+  @override
+  String get cancelTrialWas7 => '7 hari';
+
+  @override
+  String get cancelTrialWas30 => '30 hari';
+
+  @override
+  String get cancelTrialFree30 => '30 hari\ngratis';
+
+  @override
+  String get cancelTrialFree45 => '45 hari\ngratis';
+
+  @override
+  String get cancelTrialUnit => 'Omi Pro';
+
+  @override
+  String get cancelTrialToday => '\$0 hari ini';
+
+  @override
+  String get cancelTrialTodayBody => 'Semua fitur Pro tetap terbuka.';
+
+  @override
+  String get cancelTrialReminder => 'Tanpa kejutan';
+
+  @override
+  String get cancelTrialReminderBody => 'Kami akan mengingatkan 3 hari sebelum berakhir.';
+
+  @override
+  String cancelTrialTermsYear(String date, String price) {
+    return 'Gratis hingga $date, lalu $price per tahun. Batalkan kapan saja sebelum itu.';
+  }
+
+  @override
+  String cancelTrialTermsMonth(String date, String price) {
+    return 'Gratis hingga $date, lalu $price per bulan. Batalkan kapan saja sebelum itu.';
+  }
+
+  @override
+  String get cancelTrialAccept30 => 'Ambil 30 Hari Gratis';
+
+  @override
+  String get cancelTrialAccept45 => 'Ambil 15 Hari Gratis Lagi';
+
+  @override
+  String cancelPaidTitleMonth(String price) {
+    return 'Bulan depan hanya $price';
+  }
+
+  @override
+  String get cancelPaidTitleYear => 'Kami tanggung separuh biaya tahun depan';
+
+  @override
+  String get cancelPaidSubtitle => 'Tetap gunakan Omi Pro dan nikmati semua manfaat yang Anda miliki.';
+
+  @override
+  String cancelPaidAcceptMonth(String price) {
+    return 'Dapatkan sebulan seharga $price';
+  }
+
+  @override
+  String get cancelPaidAcceptYear => 'Dapatkan 6 bulan gratis';
+
+  @override
+  String get cancelPaidFreeYear => '6 bulan\ngratis';
+
+  @override
+  String get cancelPaidUnitYear => 'untuk tahun langganan berikutnya';
+
+  @override
+  String get cancelPaidUnitMonth => 'untuk sebulan penuh Omi Pro';
+
+  @override
+  String cancelPaidTodayYear(String date) {
+    return 'Langganan Anda aktif hingga $date.';
+  }
+
+  @override
+  String cancelPaidTodayMonth(String price, String date) {
+    return 'Bulan seharga $price dimulai pada $date.';
+  }
+
+  @override
+  String get cancelPaidFact => 'Semua fitur tetap terbuka';
+
+  @override
+  String get cancelPaidFactBody => 'Nikmati semua fitur Omi Pro.';
+
+  @override
+  String cancelPaidTermsMonth(String price, String date, String renewal, String renewalDate) {
+    return '$price pada $date, lalu $renewal per bulan mulai $renewalDate. Batalkan kapan saja.';
+  }
+
+  @override
+  String cancelPaidTermsYear(String price, String date, String renewal, String renewalDate) {
+    return '$price untuk setahun pada $date, lalu $renewal per tahun mulai $renewalDate. Batalkan kapan saja.';
+  }
+
+  @override
   String get deviceCalendarTitle => 'Kalender Perangkat';
 
   @override
@@ -17967,18 +18153,6 @@ class AppLocalizationsId extends AppLocalizations {
   String get leadAgentCopySetupPrompt => 'Salin prompt penyiapan suara';
 
   @override
-  String get leadAgentStatusListening => 'Utama · Mendengarkan';
-
-  @override
-  String get leadAgentStatusWebhook => 'Utama · Webhook';
-
-  @override
-  String get leadAgentStatusQueuing => 'Utama · Mengantre saat offline';
-
-  @override
-  String get leadAgentStatusVoiceReady => 'Suara siap';
-
-  @override
   String leadAgentSentTo(String name) {
     return 'Terkirim ke $name';
   }
@@ -18103,7 +18277,8 @@ class AppLocalizationsId extends AppLocalizations {
   String get freshNotificationsOffTitle => 'Notifikasi nonaktif';
 
   @override
-  String get freshNotificationsOffBody => 'Anda tidak akan tahu saat ringkasan atau tugas sudah siap.';
+  String get freshNotificationsOffBody =>
+      'Anda tidak akan mendapatkan notifikasi saat ringkasan atau tugas sudah siap.';
 
   @override
   String get freshLocationOffTitle => 'Lokasi nonaktif';
@@ -18115,7 +18290,7 @@ class AppLocalizationsId extends AppLocalizations {
   String get freshTurnOnInSettings => 'Aktifkan di Pengaturan';
 
   @override
-  String get freshContinueWithout => 'Lanjutkan tanpa ini';
+  String get freshContinueWithout => 'Tetap Lanjutkan';
 
   @override
   String get freshMoreLanguages => 'Bahasa lainnya';
@@ -18157,13 +18332,13 @@ class AppLocalizationsId extends AppLocalizations {
   String get freshKickerPower => 'Daya';
 
   @override
-  String get freshTurnOffTitle => 'Mari belajar cara mematikan Omi';
+  String get freshTurnOffTitle => 'Matikan Omi Anda';
 
   @override
   String get freshTurnOffDetail => 'Lampu padam dan Omi mati';
 
   @override
-  String get freshTurnOnTitle => 'Mari belajar cara menyalakan Omi';
+  String get freshTurnOnTitle => 'Nyalakan kembali Omi Anda';
 
   @override
   String get freshTurnOnPress => 'Tekan tombol sekali';
@@ -18360,32 +18535,56 @@ class AppLocalizationsId extends AppLocalizations {
   String get waitingForSound => 'Menunggu audio';
 
   @override
-  String get pendantButtonTitle => 'Tombol Liontin';
+  String get agentHandoffNotDelivered => 'Tidak terkirim';
 
   @override
-  String get pendantButtonOmi => 'Omi (Bawaan)';
+  String get agentHandoffUnconfirmedTitle => 'Belum terkonfirmasi';
+
+  @override
+  String agentHandoffUnconfirmed(String name) {
+    return '$name mungkin sudah menerima ini. Periksa $name sebelum meminta lagi.';
+  }
+
+  @override
+  String agentHandoffAtLimit(String name) {
+    return '$name sudah mencapai batas';
+  }
+
+  @override
+  String agentHandoffNotConnected(String name) {
+    return '$name tidak terhubung';
+  }
+
+  @override
+  String get agentHandoffDeclined => 'Tidak dikirim. Omi tidak bisa melakukannya sendiri.';
+
+  @override
+  String get agentHandoffEarlierMessages => 'Pesan obrolan terbaru ikut dikirim.';
+
+  @override
+  String get agentHandoffIncluded => 'Disertakan dalam permintaan berikutnya.';
+
+  @override
+  String get agentHandoffAsksOnce => 'Lain kali Omi langsung mengirim, dengan pesan terbaru jika perlu.';
+
+  @override
+  String agentHandoffTakesButton(String name) {
+    return '$name juga akan menjawab tombol liontin Anda, menggantikan Omi. Anda dapat mengubahnya di Integrasi.';
+  }
+
+  @override
+  String get pendantButtonTitle => 'Tombol Liontin';
 
   @override
   String get pendantButtonOmiDetail => 'Menjawab tombol liontin Anda';
 
   @override
-  String get pendantButtonLiveWebhook => 'Live · Webhook';
-
-  @override
-  String get pendantButtonLiveListening => 'Live · Mendengarkan';
-
-  @override
-  String get pendantButtonQueuing => 'Siap · Mengantre offline';
+  String pendantButtonPressOnce(String name) {
+    return 'Tekan sekali untuk berbicara dengan $name';
+  }
 
   @override
   String get pendantButtonNeedsSetup => 'Perlu penyiapan suara';
-
-  @override
-  String get pendantButtonSetUpAgent => 'Siapkan agen untuk suara…';
-
-  @override
-  String get pendantButtonSetUpHint =>
-      'Ketuk agen di daftar ini untuk menghubungkannya atau menyalin prompt penyiapan suaranya.';
 
   @override
   String get pendantButtonSendTest => 'Kirim Uji';
@@ -18426,4 +18625,123 @@ class AppLocalizationsId extends AppLocalizations {
 
   @override
   String get updatePaymentMethod => 'Perbarui metode pembayaran';
+
+  @override
+  String storageDeleteAllUnconfirmedNote(String duration) {
+    return 'Audio tanpa cadangan yang dikonfirmasi ($duration) dapat hilang secara permanen.';
+  }
+
+  @override
+  String get exportIncomplete => 'Omi tidak dapat menyertakan semua data Anda. Tidak ada file yang dibagikan.';
+
+  @override
+  String get exportSaveFailed =>
+      'Tidak dapat menyimpan ekspor di perangkat ini. Periksa ruang penyimpanan yang tersedia dan coba lagi.';
+
+  @override
+  String get syncInvalidFile => 'Omi tidak dapat mengunggah file dalam format ini. Hubungi dukungan untuk bantuan.';
+
+  @override
+  String get transcriptReadUnavailable => 'Kami tidak dapat memuat transkrip ini saat ini.';
+
+  @override
+  String get connectDotStepPaste => 'Tempelkan pesan yang disalin ke Dot Anda';
+
+  @override
+  String get connectDotSetUp => 'Siapkan di Dot';
+
+  @override
+  String homeOfflineUpdated(String time) {
+    return 'Offline · Diperbarui $time';
+  }
+
+  @override
+  String homeCouldNotRefreshUpdated(String time) {
+    return 'Gagal menyegarkan · Diperbarui $time';
+  }
+
+  @override
+  String homeLastUpdated(String time) {
+    return 'Terakhir diperbarui $time';
+  }
+
+  @override
+  String get batteryAfterFirstCharge => 'Baterai muncul setelah pengisian pertama (~20–30 menit)';
+
+  @override
+  String get batteryChargingFirstReading => 'Baterai mengisi daya · pembacaan dalam ~20–30 menit';
+
+  @override
+  String get batteryFirstChargeSheetTitle => 'Pembacaan baterai';
+
+  @override
+  String get batteryFirstChargeSheetBody =>
+      'Persentase baterai Omi Anda menjadi andal setelah pengisian pertama. Sebelum itu, kami menyembunyikannya agar Anda tidak melihat angka yang tidak akurat.';
+
+  @override
+  String get batteryFirstChargeReliableLabel => 'Pembacaan andal';
+
+  @override
+  String get batteryFirstChargeReliableValue => 'Sekitar 20–30 menit di pengisi daya';
+
+  @override
+  String get batteryFirstChargeFullLabel => 'Pengisian penuh';
+
+  @override
+  String get batteryFirstChargeFullValue => 'Sekitar 45–60 menit';
+
+  @override
+  String get batteryFirstChargeUnplugTip =>
+      'Saat mengisi daya, pembacaan mungkin tetap tersembunyi sampai Anda melepas Omi dari pengisi daya sebentar.';
+
+  @override
+  String get useLocationInChat => 'Gunakan lokasi di chat';
+
+  @override
+  String get useLocationInChatDesc =>
+      'Bagikan lokasi Anda dengan chat Omi dan penelusuran web untuk jawaban lokal seperti cuaca dan tempat terdekat.';
+
+  @override
+  String get pairingTurnBluetoothOn => 'Aktifkan Bluetooth';
+
+  @override
+  String get pairingAndroidBluetoothOff => 'Bluetooth nonaktif. Aktifkan untuk menemukan Omi Anda.';
+
+  @override
+  String get pairingBluetoothWaiting => 'Omi akan mulai mencari begitu Bluetooth siap.';
+
+  @override
+  String get pairingBluetoothUnavailable => 'Periksa pengaturan Bluetooth di ponsel Anda dan coba lagi.';
+
+  @override
+  String get pairingNearbyDevices => 'Izinkan Perangkat Terdekat';
+
+  @override
+  String get pairingNearbyReason =>
+      'Omi memerlukan izin ini untuk menemukan perangkat wearable Anda dan terhubung dengannya.';
+
+  @override
+  String get pairingLocationReason => 'Versi Android ini memerlukan akses Lokasi untuk menemukan Omi Anda.';
+
+  @override
+  String get pairingNearbySettings => 'Di Pengaturan, ketuk Izin dan izinkan Perangkat Terdekat untuk Omi.';
+
+  @override
+  String get pairingLocationSettings =>
+      'Di Pengaturan, ketuk Izin dan izinkan Lokasi untuk Omi saat Anda menggunakan aplikasi.';
+
+  @override
+  String get pairingBluetoothOffTitle => 'Aktifkan Bluetooth';
+
+  @override
+  String get pairingBluetoothWaitingTitle => 'Menunggu Bluetooth';
+
+  @override
+  String get pairingBluetoothUnavailableTitle => 'Bluetooth tidak tersedia';
+
+  @override
+  String get setupGetOmiDevice => 'Dapatkan Omi';
+
+  @override
+  String get pairingErrorTryAgain => 'Kami tidak dapat terhubung. Mari coba lagi.';
 }

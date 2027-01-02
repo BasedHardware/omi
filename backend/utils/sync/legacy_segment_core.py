@@ -45,6 +45,7 @@ from pydub import AudioSegment
 from utils.sync import cap_recovery_provider
 from utils.sync import conversation_turn as conversation_turn_lease
 from database import conversations as conversations_db
+from utils.audio_index import warm_or_rebuild_sync
 from database import capture_end as capture_end_db
 from database.summary_processing import claim_from_snapshot
 from utils.conversations.summary_delivery import (
@@ -535,9 +536,7 @@ def finalize_sync_job_failure_now(
 
 
 @observe_sync_failures
-def _reprocess_conversation_after_update(
-    uid: str, conversation_id: str, language: str, *, user_selected: bool = False, first_week_forced: bool = False
-):
+def _reprocess_conversation_after_update(uid: str, conversation_id: str, language: str, *, user_selected: bool = False):
     """Reassess relevance and regenerate notes after sync appends."""
     from models.finalization_owner import REFUSAL as FINALIZATION_OWNER_REFUSAL
     from models.finalization_owner import FinalizationOwnedElsewhere, NotesHandbackUnavailable, python_owns_finalization
@@ -545,8 +544,9 @@ def _reprocess_conversation_after_update(
     from utils.sync import go_finalization
     from utils.conversations.processing_trigger import REPROCESS_TRIGGERS, reprocess_trigger
 
-    force = user_selected or first_week_forced
-    conversation_data, go_completed, render_title = go_finalization.hold_source(uid, conversation_id, force=force)
+    conversation_data, go_completed, render_title = go_finalization.hold_source(
+        uid, conversation_id, force=user_selected
+    )
     context = PROCESS_CONTEXT.get()
     if go_completed and conversation_data is not None:
         return sync_result('no_op', deserialize_conversation(render_title(conversation_data)))
@@ -608,7 +608,9 @@ def _reprocess_conversation_after_update(
         # it keeps ownership while it can still run.
         return capture_deadline.wait(uid, conversation_id, conversation_data, context)
 
-    if go_finalization.completed_notes_for_current_revision(uid, conversation_id, conversation_data, force=force):
+    if go_finalization.completed_notes_for_current_revision(
+        uid, conversation_id, conversation_data, force=user_selected
+    ):
         return sync_result('no_op', deserialize_conversation(render_title(conversation_data)))
 
     if context is not None and (context.get('sync_hold') or processing_hold.FIELD in conversation_data):
@@ -740,9 +742,8 @@ def _reprocess_conversation_after_update(
                 uid=uid,
                 language_code=language or 'en',
                 conversation=conversation,
-                trigger=reprocess_trigger(user_selected=user_selected, first_week_forced=first_week_forced),
-                defer_derived_effects=silent_redrive or first_week_forced,
-                first_party_only=first_week_forced,
+                trigger=reprocess_trigger(user_selected=user_selected),
+                defer_derived_effects=silent_redrive,
                 user_kept=is_user_curated(conversation_data) or REPAIR_CONTEXT.get() is not None,
                 persistence_observer=_require_current_conversation_persistence,
                 # The raw row retains the prior relevance decision.
@@ -1582,7 +1583,7 @@ def _reprocess_merged_conversations(
 
     hold = processing_hold.scheduling_enabled()
     coalescing = (hold or coalesce_enabled() or demand_enabled(uid)) and not user_selected
-    end_tails = response.pop('_end_tails', set())
+    end_tails = response.pop('_end_tails', {})
     merged = response.pop('_merged', {})
     if coalescing:
         # Partial-result IDs survive a crash after append/checkpoint but before
@@ -1606,7 +1607,7 @@ def _reprocess_merged_conversations(
             if user_selected and not lifecycle_service.restore_discarded(uid, conversation_id):
                 raise SyncConversationPersistenceFenced('selected recording no longer exists')
             if conversation_id in end_tails and not user_selected:
-                mark(uid, conversation_id, language, end_tail=True)
+                mark(uid, conversation_id, language, end_tail=True, **end_tails[conversation_id])
             elif coalescing:
                 mark(uid, conversation_id, language, sync_hold=hold)
             else:
@@ -1729,11 +1730,9 @@ def _finalize_sync_audio_files(uid: str, response: dict):
     conversation_ids = set(response.get('new_memories', set())) | set(response.get('updated_memories', set()))
     for conversation_id in conversation_ids:
         try:
-            audio_files = conversations_db.create_audio_files_from_chunks(uid, conversation_id)
-            if not audio_files:
+            files_payload = warm_or_rebuild_sync(uid, conversation_id, db=conversations_db)
+            if not files_payload:
                 continue
-            files_payload = [af.model_dump() for af in audio_files]
-            conversations_db.update_conversation(uid, conversation_id, {'audio_files': files_payload})
             precache_conversation_audio(uid, conversation_id, files_payload)
             if is_audio_merge_dispatch_enabled():
                 enqueue_conversation_artifact_build(

@@ -44,51 +44,14 @@ from utils.observability import batch_rollout
 from utils.workers.consumer import Result, Role, run_push
 from utils.sync import processing_hold
 from utils.sync.assignment_errors import SyncAssignmentConflict, SyncAssignmentConflictReason
-from database.firestore_transaction_retry import is_transaction_retry_failure
-from utils.enrichment import early_abort, held_backlog, late_words
+from utils.enrichment.retry_reason import transient_dependency as transient_dependency
+from utils.enrichment import early_abort, held_backlog, late_words, tail_refresh
 from config import held_backlog as held_backlog_policy
 from utils.conversations.processing_trigger import held_summary_authorized
 from utils.conversations.summary_delivery import field as summary_field, present as summary_present
 from utils.llm import usage_tracker
 
 logger = logging.getLogger(__name__)
-
-_TRANSIENT_HTTP_STATUSES = frozenset({429, 500, 502, 503, 504})
-
-
-def _transient_dependency(error: BaseException) -> bool:
-    """A Firestore or LLM-gateway transport fault (typed, never message text), anywhere in the cause chain.
-
-    Prod 11-03: Firestore ``Aborted`` on the conversation claim and gateway embedding 503s/read timeouts
-    answered 500. A 500 keeps the 120s lease, so the queue's own retry is consumed as BUSY and the
-    obligation waits for the maintenance sweep; a 409 releases the lease and the retry claims again.
-    """
-    import httpx
-    from google.api_core import exceptions as google_errors
-
-    transient = (
-        google_errors.Aborted,
-        google_errors.DeadlineExceeded,
-        google_errors.InternalServerError,
-        google_errors.ServiceUnavailable,
-        google_errors.TooManyRequests,
-        httpx.TimeoutException,
-        httpx.NetworkError,
-    )
-    seen: set[int] = set()
-    current: BaseException | None = error
-    while current is not None and id(current) not in seen:
-        seen.add(id(current))
-        if is_transaction_retry_failure(current) or isinstance(current, transient):
-            return True
-        if isinstance(current, httpx.HTTPStatusError):
-            return current.response.status_code in _TRANSIENT_HTTP_STATUSES
-        current = current.__cause__ or current.__context__
-    return False
-
-
-# Public name for the age-gate route's dependency-fault check.
-transient_dependency = _transient_dependency
 
 
 def _fenced_redirect(uid: str, conversation_id: str) -> tuple[str, str | None]:
@@ -111,7 +74,7 @@ def _fenced_redirect(uid: str, conversation_id: str) -> tuple[str, str | None]:
             return 'superseded', None
         canonical = conversations_db.resolve_sync_conversation_redirect(uid, conversation_id)
     except Exception as error:
-        if _transient_dependency(error):
+        if transient_dependency(error):
             raise  # A transient Firestore fault keeps the consumer's quick retry, not the custody backoff.
         logger.warning('event=sync_reprocess outcome=fence_redirect_unresolved exception_type=%s', type(error).__name__)
         return 'defer', None
@@ -132,7 +95,7 @@ def _callback_pending(cause: str, now: float) -> Result:
 
 
 def _dependency_retry(error: Exception) -> Result | None:
-    if not _transient_dependency(error):
+    if not transient_dependency(error):
         return None
     logger.warning('event=enrichment_consumer outcome=retry reason=dependency exception_type=%s', type(error).__name__)
     return Result(Outcome.RETRY, RetryReason.DEPENDENCY_WARMING, available_at=time.time())
@@ -248,7 +211,16 @@ class EnrichmentConsumer:
         token = batch_rollout.SUMMARY_SOURCE.set(batch_rollout.summary_source(claim.payload))
         cohort = batch_rollout.SUMMARY_COHORT.set(batch_rollout.summary_cohort(claim.payload))
         try:
-            return self._process_claim(claim, heartbeat)
+            with tail_refresh.track(claim.payload.get('tail_start_at')) as attempt:
+                result = self._process_claim(claim, heartbeat)
+            if attempt and not attempt.writing and result.reason == RetryReason.DEPENDENCY_WARMING:
+                return Result(
+                    Outcome.DEFERRED,
+                    ConsumerReason.NOT_DUE,
+                    available_at=attempt.retry_at,
+                    defer_cause=tail_refresh.WARMING,
+                )
+            return result
         finally:
             batch_rollout.SUMMARY_COHORT.reset(cohort)
             batch_rollout.SUMMARY_SOURCE.reset(token)
@@ -290,20 +262,6 @@ class EnrichmentConsumer:
         row: dict[str, Any] = {**claim.payload, 'uid': claim.owner_id, 'document_id': claim.row_id}
         uid, conversation_id, language = claim.owner_id, row['conversation_id'], row['language']
 
-        from config.summary_guarantee import FIRST_WEEK_FORCED_POLICY_FIELD, FIRST_WEEK_FORCED_POLICY_ID
-
-        first_week_forced = row.get(FIRST_WEEK_FORCED_POLICY_FIELD) == FIRST_WEEK_FORCED_POLICY_ID
-        if first_week_forced:
-            from config.summary_guarantee import first_week_forced_close_enabled
-
-            if not first_week_forced_close_enabled():
-                return Result(
-                    Outcome.DEFERRED,
-                    ConsumerReason.NOT_DUE,
-                    available_at=now + LIVE_DEFER_SECONDS,
-                    defer_cause='first_week_forced_close_disabled',
-                )
-
         if row.get('effects_only'):
             from utils.conversations.lazy_enrichment import enrich_settled
 
@@ -333,7 +291,7 @@ class EnrichmentConsumer:
             return Result(Outcome.DONE, ConsumerReason.PROCESSED)
 
         # Only a claim transaction that committed a prepaid charge sets this (database.outbox_firestore).
-        held_grant = None if first_week_forced else getattr(claim, 'held_summary', None)
+        held_grant = getattr(claim, 'held_summary', None)
         summary_policy = rows.summary_policy_for(row)
         context: dict[str, Any] | None = (
             {'owner': claim.lease_token, 'lease_until': claim.lease_until}
@@ -351,7 +309,7 @@ class EnrichmentConsumer:
             if row.get('deferred_reason') == 'open_live_target':
                 context['deferred_since'] = row.get('deferred_since')
             held_source = getattr(claim, 'held_source', None)
-            if self._process is None and held_source is not None and not first_week_forced:
+            if self._process is None and held_source is not None:
                 context['held_source_snapshot'] = held_source
         summary_seen = superseded = empty_blocked = False
         retry_revision = None
@@ -367,12 +325,7 @@ class EnrichmentConsumer:
             with _beating(heartbeat, self.heartbeat_seconds, context) as lost:
                 abort_token = early_abort.ACTIVE.set(True)
                 try:
-                    if first_week_forced:
-                        from utils import funded_processing
-
-                        with funded_processing.backlog_consent(uid, funded_processing.period_id()):
-                            output = self._callback()(uid, conversation_id, language, first_week_forced=True)
-                    elif held_grant is not None:
+                    if held_grant is not None:
                         output = self._held_summary(uid, conversation_id, language)
                     else:
                         output = self._callback()(uid, conversation_id, language)

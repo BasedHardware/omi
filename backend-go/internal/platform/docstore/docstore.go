@@ -139,7 +139,8 @@ func (cfg Config) options(accounting []Accounting) ([]option.ClientOption, error
 			return nil, errors.New("docstore: emulator host must be a literal loopback IP")
 		}
 		opts = append(opts, option.WithEndpoint(cfg.Emulator), option.WithoutAuthentication(),
-			option.WithGRPCDialOption(grpc.WithTransportCredentials(insecure.NewCredentials())))
+			option.WithGRPCDialOption(grpc.WithTransportCredentials(insecure.NewCredentials())),
+			option.WithGRPCDialOption(grpc.WithPerRPCCredentials(emulatorCredentials{})))
 	}
 	for _, probe := range accounting {
 		opts = append(opts,
@@ -309,13 +310,8 @@ func (s *Store) fencedTo(ctx context.Context, live Live, owner string, fn func(*
 		attempts++
 		fenced := &Tx{store: s, tx: tx, owner: owner}
 		rotated = nil
-		var fields map[string]any
-		exists, getErr := fenced.Get(marker, &fields)
-		if getErr != nil {
-			return getErr
-		}
-		if Blocks(exists, fields[markerStatusField]) {
-			return ErrOwnerDeleting
+		if checkErr := fenced.checkOwner(marker); checkErr != nil {
+			return checkErr
 		}
 		if fnErr := fn(fenced); fnErr != nil {
 			return fnErr
@@ -330,6 +326,18 @@ func (s *Store) fencedTo(ctx context.Context, live Live, owner string, fn func(*
 		s.notifyPrivacyCommits(ctx, rotated, response)
 	}
 	return attempts, classify(err)
+}
+
+func (t *Tx) checkOwner(marker Ref) error {
+	var fields map[string]any
+	exists, err := t.Get(marker, &fields)
+	if err != nil {
+		return err
+	}
+	if Blocks(exists, fields[markerStatusField]) {
+		return ErrOwnerDeleting
+	}
+	return nil
 }
 
 func (s *Store) notifyPrivacyCommits(ctx context.Context, rotated map[string]struct{}, response *firestore.CommitResponse) {
@@ -451,3 +459,13 @@ func emulatorLoopback(addr string) bool {
 	ip := net.ParseIP(host)
 	return ip != nil && ip.IsLoopback()
 }
+
+// Match the Firestore SDK's emulator client when the caller supplies a
+// loopback endpoint explicitly. Listing child collections needs this marker.
+type emulatorCredentials struct{}
+
+func (emulatorCredentials) GetRequestMetadata(context.Context, ...string) (map[string]string, error) {
+	return map[string]string{"authorization": "Bearer owner"}, nil
+}
+
+func (emulatorCredentials) RequireTransportSecurity() bool { return false }

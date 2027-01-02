@@ -16,6 +16,7 @@ import (
 )
 
 func TestSessionFailureCause(t *testing.T) {
+	t.Parallel()
 	for err, want := range map[error]string{
 		errors.New("private remote text"):                                    "unknown",
 		&pgconn.PgError{Code: "42501", Message: "private SQL"}:               "permission_denied",

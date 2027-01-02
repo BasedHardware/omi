@@ -10,11 +10,16 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/batchfollow"
 )
 
+// One 30-minute unit holds ~58 MB of PCM plus WAV and upload buffers.
+const recordReadSlots = 2
+
 var summaryQueuePath = regexp.MustCompile(`^projects/([a-zA-Z0-9-]+)/locations/([a-zA-Z0-9-]+)/queues/([a-zA-Z0-9_-]+)$`)
 
 type sessionConfig struct {
 	chunkRecovery                     chunkRecovery
+	chunkRetention                    chunkRetention
 	receipts                          receiptConfig
+	primary, derived, regional        string
 	edgeKey, bucket, namespace        string
 	audience, subject, privacySubject string
 	modulateKey, sonioxKey            string
@@ -89,6 +94,9 @@ func (s *sessionConfig) readAll(lookup lookupEnv) error {
 	if s.chunkRecovery, err = readChunkRecovery(lookup); err != nil {
 		return err
 	}
+	if s.chunkRetention, err = readChunkRetention(lookup); err != nil {
+		return err
+	}
 	return s.read(lookup)
 }
 
@@ -131,6 +139,7 @@ func (s *sessionConfig) read(lookup lookupEnv) error {
 	if err = s.receipts.read(lookup); err != nil {
 		return err
 	}
+	s.readRecordBuckets(lookup)
 	s.bucket, _ = lookup("GO_BATCH_SESSION_BUCKET")
 	s.namespace, _ = lookup("GO_BATCH_SESSION_NAMESPACE")
 	s.audience, _ = lookup("GO_BATCH_COMPUTE_AUDIENCE")
@@ -206,4 +215,12 @@ func (s *sessionConfig) readAudio(lookup lookupEnv) error {
 		return err
 	}
 	return nil
+}
+
+func (s *sessionConfig) readRecordBuckets(lookup lookupEnv) {
+	s.primary, _ = lookup("BUCKET_PRIVATE_CLOUD_SYNC")
+	s.regional, _ = lookup("BUCKET_AUDIO_CANONICAL_REGIONAL")
+	if skip, _ := lookup("AUDIO_DERIVED_CHUNKS_SKIP_ENABLED"); skip == "false" {
+		s.derived, _ = lookup("BUCKET_AUDIO_DERIVED")
+	}
 }

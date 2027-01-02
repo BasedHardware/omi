@@ -75,19 +75,17 @@ def clean_chat_message(message: Dict[str, Any]) -> Dict[str, Any]:
     return result
 
 
-def clean_person(person: Dict[str, Any]) -> Dict[str, Any]:
+def clean_person(person: Dict[str, Any], *, allow_sample: bool = False) -> Dict[str, Any]:
     """Shape a person/contact doc.
 
-    Drops raw speech-sample audio URLs and speaker embeddings (not useful to an
-    AI and high-sensitivity); keeps a capped sample of transcripts so the model
-    can recognize how the person speaks.
+    Only include a quote when the caller verified its source.
     """
     transcripts: List[str] = person.get("speech_sample_transcripts") or []
     return {
         "id": person.get("id", ""),
         "name": person.get("name", ""),
         "created_at": person.get("created_at"),
-        "speech_sample_transcripts": transcripts[:5],
+        "speech_sample_transcripts": transcripts[:5] if allow_sample else [],
     }
 
 

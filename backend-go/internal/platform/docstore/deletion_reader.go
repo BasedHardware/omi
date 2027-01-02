@@ -9,6 +9,7 @@ import (
 
 	firestoreapi "cloud.google.com/go/firestore/apiv1"
 	pb "cloud.google.com/go/firestore/apiv1/firestorepb"
+	"google.golang.org/protobuf/proto"
 )
 
 // DeletionReader uses a field mask so no conversation content crosses this boundary.
@@ -159,6 +160,7 @@ func (r *DeletionReader) loadBindings(ctx context.Context, uid string, groups []
 func bindingFields() []string {
 	return []string{
 		"deleted", "sync_merged_into", "v3_audio_purge_pending", "v3_audio_erased", "deleted_spans", "send_blocked_spans", "claims",
+		"is_deleted", "v3_owner_deleted", "v3_recording_text_erased", "v3_text_erased",
 	}
 }
 
@@ -248,6 +250,12 @@ func (b *DeletionBinding) checkCard(fields map[string]*pb.Value) (bool, string, 
 			*rows = append(*rows, value)
 		}
 	}
+	// A writer stores true or the time it happened, so any set value is final.
+	for _, name := range []string{"is_deleted", "v3_owner_deleted", "v3_recording_text_erased", "v3_text_erased"} {
+		if setValue(fields[name]) {
+			return true, "", nil
+		}
+	}
 	for _, name := range []string{"deleted", "v3_audio_purge_pending", "v3_audio_erased"} {
 		if v := fields[name]; v != nil {
 			if _, ok := v.ValueType.(*pb.Value_BooleanValue); !ok {
@@ -267,4 +275,20 @@ func (b *DeletionBinding) checkCard(fields map[string]*pb.Value) (bool, string, 
 		}
 	}
 	return fields["deleted"].GetBooleanValue() && v.GetStringValue() == "", v.GetStringValue(), nil
+}
+
+// setValue is Python's truth value of a stored scalar. Any other stored value counts as set.
+func setValue(v *pb.Value) bool {
+	if v.GetValueType() == nil {
+		return false
+	}
+	for _, empty := range []*pb.Value{
+		{ValueType: &pb.Value_NullValue{}}, {ValueType: &pb.Value_BooleanValue{}}, {ValueType: &pb.Value_IntegerValue{}},
+		{ValueType: &pb.Value_DoubleValue{}}, {ValueType: &pb.Value_StringValue{}},
+	} {
+		if proto.Equal(v, empty) {
+			return false
+		}
+	}
+	return true
 }

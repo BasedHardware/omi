@@ -453,6 +453,7 @@ def test_collect_sources_formats_lines_and_survives_a_failed_source(monkeypatch)
                 'finished_at': NOW - timedelta(days=7),
                 'updated_at': NOW,
                 'sync_content_revision': 2,
+                'transcript_segments': [],
                 'structured': {'title': 'Standup', 'overview': 'Planned the week'},
             },
             {'structured': {}},
@@ -460,7 +461,7 @@ def test_collect_sources_formats_lines_and_survives_a_failed_source(monkeypatch)
 
     monkeypatch.setattr(refresh.conversations_db, 'get_conversations_without_photos', conversations)
     monkeypatch.setattr(refresh.conversation_tombstones_db, 'is_deleted', lambda uid, cid: False)
-    monkeypatch.setattr(refresh.chat_db, 'get_messages', lambda uid, limit: 1 / 0)
+    monkeypatch.setattr(refresh.chat_db, 'get_messages', lambda uid, limit, *, for_model: 1 / 0)
 
     sources, inputs = refresh.collect_sources(UID, NOW)
     assert inputs == (refresh.ProfileConversationInput('standup', 2, NOW),)
@@ -519,7 +520,12 @@ def test_scheduled_profile_revalidates_trigger_and_actual_inputs(wired, monkeypa
         {
             user: {'ai_user_profile': {}},
             trigger: {'sync_content_revision': 3},
-            sampled: {'sync_content_revision': 2, 'structured': {'title': 'Fixture'}, 'updated_at': NOW},
+            sampled: {
+                'sync_content_revision': 2,
+                'transcript_segments': [],
+                'structured': {'title': 'Fixture'},
+                'updated_at': NOW,
+            },
         }
     )
     original_get = StrictFirestoreDocument.get
@@ -727,3 +733,12 @@ def test_stale_profile_cooldown_token_cannot_consume_new_owner_demand(monkeypatc
     assert client.get(key) == b'conversation:bbbb:independent'
     refresh.redis_db.finish_ai_profile_auto_retry(UID, 'bbbb', clear=True)
     assert client.get(key) is None
+
+
+def test_profile_history_requests_model_visibility(monkeypatch):
+    from unittest.mock import Mock
+
+    history = Mock(return_value=[])
+    monkeypatch.setattr(refresh.chat_db, 'get_messages', history)
+    refresh._messages(UID)
+    history.assert_called_once_with(UID, limit=refresh.MESSAGE_LIMIT, for_model=True)

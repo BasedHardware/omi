@@ -257,13 +257,13 @@ func (m *metrics) firestoreRead(op string) {
 }
 
 func (m *metrics) handler(cfg config) http.Handler {
-	if cfg.metricsSecret == "" {
+	if cfg.mode == modeShadow && cfg.metricsSecret == "" {
 		return promhttp.HandlerFor(m.registry, promhttp.HandlerOpts{})
 	}
 	expose := promhttp.HandlerFor(m.registry, promhttp.HandlerOpts{DisableCompression: true})
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		scheme, token, _ := strings.Cut(r.Header.Get("Authorization"), " ")
-		if !strings.EqualFold(scheme, "bearer") || subtle.ConstantTimeCompare([]byte(strings.TrimSpace(token)), []byte(cfg.metricsSecret)) != 1 {
+		if cfg.metricsSecret == "" || !strings.EqualFold(scheme, "bearer") || subtle.ConstantTimeCompare([]byte(strings.TrimSpace(token)), []byte(cfg.metricsSecret)) != 1 {
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(http.StatusUnauthorized)
 			if _, err := w.Write([]byte(`{"detail":"Unauthorized"}`)); err != nil {

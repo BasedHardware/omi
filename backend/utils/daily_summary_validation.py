@@ -107,6 +107,10 @@ def read_daily_summary_page(
         budget.observe('unavailable')
         # A partial page would make released clients stop loading, hiding valid older recaps.
         raise DailySummaryUnavailable('Daily recap read budget exhausted') from None
+    if budget.truncated:
+        # Some bounded readers signal an incomplete scan without raising.
+        budget.observe('unavailable')
+        raise DailySummaryUnavailable('Daily recap read incomplete')
     budget.observe('complete')
     valid = validate_daily_summaries(rows, uid=uid, operation='list')
     if invalid:

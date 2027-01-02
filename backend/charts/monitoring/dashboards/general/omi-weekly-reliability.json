@@ -1,0 +1,1315 @@
+{
+  "annotations": {
+    "list": []
+  },
+  "description": "Weekly founder reliability and hidden-debt review (7-day window, manual refresh). Shows whether day-to-day feature health stays green only by accumulating stuck recordings, leaning on backup providers or wasting GPU time. Most panels read Google Managed Prometheus at a one-hour step.",
+  "editable": true,
+  "graphTooltip": 1,
+  "links": [
+    {
+      "asDropdown": false,
+      "icon": "dashboard",
+      "includeVars": false,
+      "keepTime": false,
+      "tags": [],
+      "targetBlank": false,
+      "title": "Omi Core Features",
+      "tooltip": "Daily operational pulse.",
+      "type": "link",
+      "url": "/d/omi-core-features"
+    },
+    {
+      "asDropdown": false,
+      "icon": "external link",
+      "includeVars": false,
+      "keepTime": false,
+      "tags": [],
+      "targetBlank": true,
+      "title": "Omi TV: growth & margin",
+      "tooltip": "Daily growth, retention, revenue and margin in the admin dashboard.",
+      "type": "link",
+      "url": "https://admin.omi.me/dashboard"
+    },
+    {
+      "asDropdown": false,
+      "icon": "dashboard",
+      "includeVars": false,
+      "keepTime": true,
+      "tags": [],
+      "targetBlank": false,
+      "title": "Pipeline queues",
+      "tooltip": "Full stuck-state census and stage depths.",
+      "type": "link",
+      "url": "/d/omi-batch-stuck-census"
+    },
+    {
+      "asDropdown": false,
+      "icon": "dashboard",
+      "includeVars": false,
+      "keepTime": true,
+      "tags": [],
+      "targetBlank": false,
+      "title": "Resilience / fallbacks",
+      "tooltip": "Detailed STT and LLM fallback chains and breakers.",
+      "type": "link",
+      "url": "/d/omi-resilience-fallbacks"
+    },
+    {
+      "asDropdown": false,
+      "icon": "dashboard",
+      "includeVars": false,
+      "keepTime": true,
+      "tags": [],
+      "targetBlank": false,
+      "title": "GPU capacity",
+      "tooltip": "GPU pools, use and health.",
+      "type": "link",
+      "url": "/d/42c46538-7de5-4bd5-a948-9713131330c0"
+    },
+    {
+      "asDropdown": false,
+      "icon": "dashboard",
+      "includeVars": false,
+      "keepTime": true,
+      "tags": [],
+      "targetBlank": false,
+      "title": "Fleet telemetry",
+      "tooltip": "Client upload admission and startup breakdown.",
+      "type": "link",
+      "url": "/d/omi-fleet-telemetry"
+    }
+  ],
+  "panels": [
+    {
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 0
+      },
+      "id": 1,
+      "panels": [],
+      "title": "Measurement trust & headline pulse (manual refresh)",
+      "type": "row"
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "gmp-cloud-run"
+      },
+      "description": "Registered pipeline stocks vs stocks with a census observation newer than 30 minutes. A gap is unmeasured stock, not a healthy zero.",
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "unmeasured",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "text",
+                "value": null
+              }
+            ]
+          },
+          "unit": "none"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 6,
+        "x": 0,
+        "y": 1
+      },
+      "id": 2,
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "textMode": "auto"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "gmp-cloud-run"
+          },
+          "editorMode": "code",
+          "expr": "count(count by (machine, state) (max by (machine, state) (omi_batch_pipeline_census_state_observed_at_seconds) > (time() - 1800)))",
+          "instant": true,
+          "legendFormat": "Fresh stocks",
+          "range": false,
+          "refId": "A"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "gmp-cloud-run"
+          },
+          "editorMode": "code",
+          "expr": "max(omi_batch_pipeline_census_registered_stocks)",
+          "instant": true,
+          "legendFormat": "Registered",
+          "range": false,
+          "refId": "B"
+        }
+      ],
+      "title": "Census stock coverage",
+      "type": "stat"
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "gmp-cloud-run"
+      },
+      "description": "Successful translation calls as a share of all calls over 30 days. Target 99.5%. Luna is the only provider, so a failed call has no second provider to fall back to.",
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "no traffic",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "red",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 99
+              },
+              {
+                "color": "green",
+                "value": 99.5
+              }
+            ]
+          },
+          "unit": "percent",
+          "decimals": 2
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 6,
+        "x": 6,
+        "y": 1
+      },
+      "id": 3,
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "textMode": "auto"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "gmp-cloud-run"
+          },
+          "editorMode": "code",
+          "expr": "100 * (1 - sum(increase(omi_translation_errors_total{project_id=\"based-hardware\",cluster=~\"prod-omi-gke|__run__\",job=~\"prod-omi-backend-listen(-bulk)?|omi-cloud-run-application-metrics\"}[30d])) / ((sum(increase(omi_translation_requests_total{project_id=\"based-hardware\",cluster=~\"prod-omi-gke|__run__\",job=~\"prod-omi-backend-listen(-bulk)?|omi-cloud-run-application-metrics\"}[30d])) + sum(increase(omi_translation_errors_total{project_id=\"based-hardware\",cluster=~\"prod-omi-gke|__run__\",job=~\"prod-omi-backend-listen(-bulk)?|omi-cloud-run-application-metrics\"}[30d]))) > 0))",
+          "legendFormat": "Success",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "title": "Translation success (30d)",
+      "type": "stat"
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "gmp-cloud-run"
+      },
+      "description": "Failed translation calls as a share of all calls over the last 7 days. Above 0.5% misses the target.",
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "no traffic",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 0.5
+              },
+              {
+                "color": "red",
+                "value": 1
+              }
+            ]
+          },
+          "unit": "percent",
+          "decimals": 2
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 6,
+        "x": 12,
+        "y": 1
+      },
+      "id": 4,
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "textMode": "auto"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "gmp-cloud-run"
+          },
+          "editorMode": "code",
+          "expr": "100 * sum(increase(omi_translation_errors_total{project_id=\"based-hardware\",cluster=~\"prod-omi-gke|__run__\",job=~\"prod-omi-backend-listen(-bulk)?|omi-cloud-run-application-metrics\"}[7d])) / ((sum(increase(omi_translation_requests_total{project_id=\"based-hardware\",cluster=~\"prod-omi-gke|__run__\",job=~\"prod-omi-backend-listen(-bulk)?|omi-cloud-run-application-metrics\"}[7d])) + sum(increase(omi_translation_errors_total{project_id=\"based-hardware\",cluster=~\"prod-omi-gke|__run__\",job=~\"prod-omi-backend-listen(-bulk)?|omi-cloud-run-application-metrics\"}[7d]))) > 0)",
+          "legendFormat": "Failed",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "title": "Translation failures (7d)",
+      "type": "stat"
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "gmp-cloud-run"
+      },
+      "description": "Average GPU use over 7 days, and hours of audio transcribed per GPU-hour in the last hour, across the batch transcription GPUs. Low use means paid capacity is idle.",
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "not measured",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "text",
+                "value": null
+              }
+            ]
+          },
+          "unit": "none"
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "GPU use (7d)"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "percent"
+              },
+              {
+                "id": "decimals",
+                "value": 0
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Audio h per GPU h"
+            },
+            "properties": [
+              {
+                "id": "decimals",
+                "value": 0
+              }
+            ]
+          }
+        ]
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 6,
+        "x": 18,
+        "y": 1
+      },
+      "id": 5,
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "textMode": "auto"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "gmp-cloud-run"
+          },
+          "editorMode": "code",
+          "expr": "avg(avg_over_time(DCGM_FI_DEV_GPU_UTIL{project_id=\"based-hardware\",cluster=\"prod-omi-gke\",Hostname=~\"gke-prod-omi-gke-batch-.*\"}[7d]))",
+          "legendFormat": "GPU use (7d)",
+          "instant": true,
+          "range": false
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "gmp-cloud-run"
+          },
+          "editorMode": "code",
+          "expr": "(sum(increase(omi_batch_asr_audio_seconds_total{project_id=\"based-hardware\",cluster=\"prod-omi-gke\",job=\"prod-omi-batch-pipeline-worker\",stage=\"primary\"}[1h])) / 3600) / count(count by (Hostname, gpu) (last_over_time(DCGM_FI_DEV_GPU_UTIL{project_id=\"based-hardware\",cluster=\"prod-omi-gke\",Hostname=~\"gke-prod-omi-gke-batch-.*\"}[10m])))",
+          "legendFormat": "Audio h per GPU h",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "title": "Batch speech GPUs",
+      "type": "stat"
+    },
+    {
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 5
+      },
+      "id": 10,
+      "panels": [],
+      "title": "Hidden user debt & pipeline backlog (hourly step, 7d default)",
+      "type": "row"
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "gmp-cloud-run"
+      },
+      "description": "Distinct people with a recording stuck for more than a day. Plan holds are excluded. One person can be in both groups, so the groups do not add up to the total.",
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "either"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#e8e6df"
+                }
+              },
+              {
+                "id": "displayName",
+                "value": "Anyone stuck"
+              },
+              {
+                "id": "custom.lineWidth",
+                "value": 3
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "held_upload"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#FF9830"
+                }
+              },
+              {
+                "id": "displayName",
+                "value": "Uploaded, not finished"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "refused_upload"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#F2495C"
+                }
+              },
+              {
+                "id": "displayName",
+                "value": "Upload refused"
+              }
+            ]
+          }
+        ]
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 0,
+        "y": 6
+      },
+      "id": 11,
+      "interval": "1h",
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "gmp-cloud-run"
+          },
+          "expr": "sum by (symptom) (max by (symptom, cause, age) (last_over_time(omi_stuck_people{cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\"}[2h]) and on (instance, symptom) (last_over_time(omi_stuck_people_observed_at_seconds{cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\"}[2h]) == on (symptom) group_left () max by (symptom) (last_over_time(omi_stuck_people_observed_at_seconds{cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\"}[2h])))))",
+          "interval": "1h",
+          "legendFormat": "{{symptom}}",
+          "range": true,
+          "refId": "A"
+        }
+      ],
+      "title": "People with stuck recordings",
+      "type": "timeseries"
+    },
+    {
+      "id": 15,
+      "type": "bargauge",
+      "title": "Why recordings are stuck",
+      "description": "People affected right now, for the eight largest causes. One person can appear under more than one cause.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "gmp-cloud-run"
+      },
+      "gridPos": {
+        "x": 8,
+        "y": 6,
+        "w": 8,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "gmp-cloud-run"
+          },
+          "editorMode": "code",
+          "expr": "topk(8, sum by (symptom, cause) (max by (symptom, cause, age) (last_over_time(omi_stuck_people{cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",symptom=\"refused_upload\"}[2h]) and on (instance, symptom) (last_over_time(omi_stuck_people_observed_at_seconds{cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",symptom=\"refused_upload\"}[2h]) == on (symptom) group_left () max by (symptom) (last_over_time(omi_stuck_people_observed_at_seconds{cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",symptom=\"refused_upload\"}[2h]))))) or sum by (symptom, cause) (max by (symptom, cause, age) (last_over_time(omi_stuck_people{cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",symptom=\"held_upload\"}[2h]) and on (instance, symptom) (last_over_time(omi_stuck_people_observed_at_seconds{cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",symptom=\"held_upload\"}[2h]) == on (symptom) group_left () max by (symptom) (last_over_time(omi_stuck_people_observed_at_seconds{cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",symptom=\"held_upload\"}[2h]))))))",
+          "legendFormat": "{{symptom}} · {{cause}}",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "transformations": [
+        {
+          "id": "renameByRegex",
+          "options": {
+            "regex": "held_upload · (.*)",
+            "renamePattern": "Held: $1"
+          }
+        },
+        {
+          "id": "renameByRegex",
+          "options": {
+            "regex": "refused_upload · (.*)",
+            "renamePattern": "Refused: $1"
+          }
+        },
+        {
+          "id": "renameByRegex",
+          "options": {
+            "regex": "/_/g",
+            "renamePattern": " "
+          }
+        }
+      ],
+      "options": {
+        "displayMode": "basic",
+        "orientation": "horizontal",
+        "showUnfilled": false,
+        "valueMode": "text",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "text": {
+          "titleSize": 12,
+          "valueSize": 16
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "locale",
+          "decimals": 0,
+          "min": 0,
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "#FF9830"
+          },
+          "noValue": "not measured"
+        },
+        "overrides": []
+      }
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "gmp-cloud-run"
+      },
+      "description": "Age of the oldest recording waiting to seal or complete custody handoff. A steady upward slope means the oldest item is not clearing.",
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 16,
+        "y": 6
+      },
+      "id": 12,
+      "interval": "1h",
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "gmp-cloud-run"
+          },
+          "expr": "max(omi_record_seal_oldest_age_seconds)",
+          "interval": "1h",
+          "legendFormat": "oldest to seal",
+          "range": true,
+          "refId": "A"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "gmp-cloud-run"
+          },
+          "expr": "max(omi_record_wal_handoff_oldest_age_seconds)",
+          "interval": "1h",
+          "legendFormat": "oldest custody handoff",
+          "range": true,
+          "refId": "B"
+        }
+      ],
+      "title": "Oldest waiting recording by stage",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "gmp-cloud-run"
+      },
+      "description": "Finished jobs that succeeded, per hour: success / (success + failure). Cancelled and superseded jobs are left out. Hours with no finished jobs stay blank.",
+      "fieldConfig": {
+        "defaults": {
+          "max": 1,
+          "unit": "percentunit",
+          "decimals": 1,
+          "custom": {
+            "axisSoftMin": 0.95
+          }
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 14
+      },
+      "id": 13,
+      "interval": "1h",
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "gmp-cloud-run"
+          },
+          "editorMode": "code",
+          "expr": "sum(increase(omi_journey_terminal_total{project_id=\"based-hardware\",cluster=\"prod-omi-gke\",job=\"prod-omi-pusher-bulk\",journey=\"capture_finalization\",outcome=\"success\"}[1h])) / (sum(increase(omi_journey_terminal_total{project_id=\"based-hardware\",cluster=\"prod-omi-gke\",job=\"prod-omi-pusher-bulk\",journey=\"capture_finalization\",outcome=~\"success|failure\"}[1h])) > 0)",
+          "legendFormat": "Live recordings finalized",
+          "instant": false,
+          "range": true,
+          "interval": "1h"
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "gmp-cloud-run"
+          },
+          "editorMode": "code",
+          "expr": "sum(increase(omi_journey_terminal_total{project_id=\"based-hardware\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",journey=\"capture_finalization\",outcome=\"success\"}[1h])) / (sum(increase(omi_journey_terminal_total{project_id=\"based-hardware\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",journey=\"capture_finalization\",outcome=~\"success|failure\"}[1h])) > 0)",
+          "legendFormat": "Offline recordings finalized",
+          "instant": false,
+          "range": true,
+          "interval": "1h"
+        },
+        {
+          "refId": "C",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "gmp-cloud-run"
+          },
+          "editorMode": "code",
+          "expr": "sum(increase(omi_journey_terminal_total{project_id=\"based-hardware\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",journey=\"chat_response\",outcome=\"success\"}[1h])) / (sum(increase(omi_journey_terminal_total{project_id=\"based-hardware\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",journey=\"chat_response\",outcome=~\"success|failure\"}[1h])) > 0)",
+          "legendFormat": "Chat answers",
+          "instant": false,
+          "range": true,
+          "interval": "1h"
+        },
+        {
+          "refId": "D",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "gmp-cloud-run"
+          },
+          "editorMode": "code",
+          "expr": "sum(increase(omi_journey_terminal_total{project_id=\"based-hardware\",cluster=\"prod-omi-gke\",job=\"prod-omi-pusher-bulk\",journey=\"pusher_session\",outcome=\"success\"}[1h])) / (sum(increase(omi_journey_terminal_total{project_id=\"based-hardware\",cluster=\"prod-omi-gke\",job=\"prod-omi-pusher-bulk\",journey=\"pusher_session\",outcome=~\"success|failure\"}[1h])) > 0)",
+          "legendFormat": "Live sessions kept",
+          "instant": false,
+          "range": true,
+          "interval": "1h"
+        }
+      ],
+      "title": "Did the job finish?",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "description": "Finished recordings still waiting for an audio archive that has not arrived, and how long the oldest has waited.",
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "waiting recordings"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Waiting recordings"
+              },
+              {
+                "id": "decimals",
+                "value": 0
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "oldest wait (s)"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Oldest wait"
+              },
+              {
+                "id": "unit",
+                "value": "s"
+              },
+              {
+                "id": "custom.axisPlacement",
+                "value": "right"
+              }
+            ]
+          }
+        ]
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 14
+      },
+      "id": 14,
+      "interval": "1h",
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "max(last_over_time(listen_finalization_archive_waits[30m]) and on(pod) (last_over_time(listen_finalization_summary_last_success_timestamp_seconds[30m]) == scalar(max(last_over_time(listen_finalization_summary_last_success_timestamp_seconds[30m])))))",
+          "interval": "1h",
+          "legendFormat": "waiting recordings",
+          "range": true,
+          "refId": "A"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "max(last_over_time(listen_finalization_oldest_archive_wait_age_seconds[30m]) and on(pod) (last_over_time(listen_finalization_summary_last_success_timestamp_seconds[30m]) == scalar(max(last_over_time(listen_finalization_summary_last_success_timestamp_seconds[30m])))))",
+          "interval": "1h",
+          "legendFormat": "oldest wait (s)",
+          "range": true,
+          "refId": "B"
+        }
+      ],
+      "title": "Recordings waiting for missing audio",
+      "type": "timeseries"
+    },
+    {
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 22
+      },
+      "id": 20,
+      "panels": [],
+      "title": "Fallback dependence, live STT, client fleet & GPU efficiency",
+      "type": "row"
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "gmp-cloud-run"
+      },
+      "description": "Share of AI gateway requests served by a fallback model, or by the last known good route.",
+      "fieldConfig": {
+        "defaults": {
+          "min": 0,
+          "unit": "percentunit"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 23
+      },
+      "id": 21,
+      "interval": "1h",
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "gmp-cloud-run"
+          },
+          "editorMode": "code",
+          "expr": "sum(increase(llm_gateway_requests_total{project_id=\"based-hardware\",cluster=\"prod-omi-gke\",job=\"prod-omi-llm-gateway\",route_serving_class=\"actual_fallback\",fallback_used=\"true\",fallback_reason!=\"none\",outcome=\"success\"}[1h])) / (sum(increase(llm_gateway_requests_total{project_id=\"based-hardware\",cluster=\"prod-omi-gke\",job=\"prod-omi-llm-gateway\",outcome=~\"success|error\"}[1h])) > 0)",
+          "legendFormat": "Fallback model",
+          "instant": false,
+          "range": true,
+          "interval": "1h"
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "gmp-cloud-run"
+          },
+          "editorMode": "code",
+          "expr": "sum(increase(llm_gateway_requests_total{project_id=\"based-hardware\",cluster=\"prod-omi-gke\",job=\"prod-omi-llm-gateway\",route_serving_class=\"lkg\",outcome=\"success\"}[1h])) / (sum(increase(llm_gateway_requests_total{project_id=\"based-hardware\",cluster=\"prod-omi-gke\",job=\"prod-omi-llm-gateway\",outcome=\"success\"}[1h])) > 0)",
+          "legendFormat": "Last known good route",
+          "instant": false,
+          "range": true,
+          "interval": "1h"
+        }
+      ],
+      "title": "AI answers served by a backup model",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "gmp-cloud-run"
+      },
+      "description": "Live transcription sessions per hour by vendor (bars), with the share of vendor attempts that failed and of listen sessions where every vendor was unavailable (lines, right axis).",
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "custom": {
+            "drawStyle": "bars",
+            "fillOpacity": 60,
+            "stacking": {
+              "mode": "normal",
+              "group": "A"
+            }
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Attempts failed"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#FF9830"
+                }
+              },
+              {
+                "id": "unit",
+                "value": "percentunit"
+              },
+              {
+                "id": "custom.axisPlacement",
+                "value": "right"
+              },
+              {
+                "id": "custom.drawStyle",
+                "value": "line"
+              },
+              {
+                "id": "custom.lineWidth",
+                "value": 2
+              },
+              {
+                "id": "custom.fillOpacity",
+                "value": 0
+              },
+              {
+                "id": "custom.stacking",
+                "value": {
+                  "mode": "none",
+                  "group": "A"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "No vendor available"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#F2495C"
+                }
+              },
+              {
+                "id": "unit",
+                "value": "percentunit"
+              },
+              {
+                "id": "custom.axisPlacement",
+                "value": "right"
+              },
+              {
+                "id": "custom.drawStyle",
+                "value": "line"
+              },
+              {
+                "id": "custom.lineWidth",
+                "value": 2
+              },
+              {
+                "id": "custom.fillOpacity",
+                "value": 0
+              },
+              {
+                "id": "custom.stacking",
+                "value": {
+                  "mode": "none",
+                  "group": "A"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 23
+      },
+      "id": 22,
+      "interval": "1h",
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "gmp-cloud-run"
+          },
+          "editorMode": "code",
+          "expr": "sum by (provider) (increase(omi_live_stt_accepted_total{project_id=\"based-hardware\",cluster=\"prod-omi-gke\",job=\"prod-omi-backend-listen-bulk\"}[1h]))",
+          "legendFormat": "{{provider}}",
+          "instant": false,
+          "range": true,
+          "interval": "1h"
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "gmp-cloud-run"
+          },
+          "editorMode": "code",
+          "expr": "sum(increase(omi_live_stt_terminal_total{project_id=\"based-hardware\",cluster=\"prod-omi-gke\",job=\"prod-omi-backend-listen-bulk\",outcome=\"failure\"}[1h])) / (sum(increase(omi_live_stt_accepted_total{project_id=\"based-hardware\",cluster=\"prod-omi-gke\",job=\"prod-omi-backend-listen-bulk\"}[1h])) > 0)",
+          "legendFormat": "Attempts failed",
+          "instant": false,
+          "range": true,
+          "interval": "1h"
+        },
+        {
+          "refId": "C",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "gmp-cloud-run"
+          },
+          "editorMode": "code",
+          "expr": "(sum(increase(omi_fallback_total{project_id=\"based-hardware\",cluster=\"prod-omi-gke\",job=\"prod-omi-backend-listen-bulk\",component=\"stt_selection\",outcome=\"exhausted\"}[1h])) or vector(0)) / (sum(increase(omi_listen_accepted_total{project_id=\"based-hardware\",cluster=\"prod-omi-gke\",job=\"prod-omi-backend-listen-bulk\"}[1h])) > 0)",
+          "legendFormat": "No vendor available",
+          "instant": false,
+          "range": true,
+          "interval": "1h"
+        }
+      ],
+      "title": "Live speech: sessions by vendor, and failures",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "gmp-cloud-run"
+      },
+      "description": "Share of upload attempts the server refused or failed, per hour. Counts attempts, not people: a phone that keeps retrying one recording counts every time.",
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "min": 0,
+          "max": 1
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "ios"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#5794F2"
+                }
+              },
+              {
+                "id": "displayName",
+                "value": "iOS"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "android"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#73BF69"
+                }
+              },
+              {
+                "id": "displayName",
+                "value": "Android"
+              }
+            ]
+          }
+        ]
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 31
+      },
+      "id": 23,
+      "interval": "1h",
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "gmp-cloud-run"
+          },
+          "editorMode": "code",
+          "expr": "sum by (platform) (increase(omi_sync_upload_total{project_id=\"based-hardware\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",platform=~\"ios|android\",outcome=\"failed\"}[1h])) / (sum by (platform) (increase(omi_sync_upload_total{project_id=\"based-hardware\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",platform=~\"ios|android\",outcome=~\"accepted|failed\"}[1h])) > 0)",
+          "legendFormat": "{{platform}}",
+          "instant": false,
+          "range": true,
+          "interval": "1h"
+        }
+      ],
+      "title": "Upload attempts refused or failed, by phone",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "gmp-cloud-run"
+      },
+      "description": "Hours of audio transcribed per hour on our own GPUs (bars) and average GPU use (line, right axis).",
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "decimals": 0,
+          "custom": {
+            "drawStyle": "bars",
+            "fillOpacity": 60
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "GPU use"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#FF9830"
+                }
+              },
+              {
+                "id": "unit",
+                "value": "percent"
+              },
+              {
+                "id": "custom.axisPlacement",
+                "value": "right"
+              },
+              {
+                "id": "custom.drawStyle",
+                "value": "line"
+              },
+              {
+                "id": "custom.lineWidth",
+                "value": 2
+              },
+              {
+                "id": "custom.fillOpacity",
+                "value": 0
+              },
+              {
+                "id": "custom.stacking",
+                "value": {
+                  "mode": "none",
+                  "group": "A"
+                }
+              },
+              {
+                "id": "min",
+                "value": 0
+              },
+              {
+                "id": "max",
+                "value": 100
+              }
+            ]
+          }
+        ]
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 31
+      },
+      "id": 24,
+      "interval": "1h",
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "gmp-cloud-run"
+          },
+          "editorMode": "code",
+          "expr": "sum(increase(omi_batch_asr_audio_seconds_total{project_id=\"based-hardware\",cluster=\"prod-omi-gke\",job=\"prod-omi-batch-pipeline-worker\",stage=\"primary\"}[1h])) / 3600",
+          "legendFormat": "Audio hours per hour",
+          "instant": false,
+          "range": true,
+          "interval": "1h"
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "gmp-cloud-run"
+          },
+          "editorMode": "code",
+          "expr": "avg(avg_over_time(DCGM_FI_DEV_GPU_UTIL{project_id=\"based-hardware\",cluster=\"prod-omi-gke\",Hostname=~\"gke-prod-omi-gke-batch-.*\"}[1h]))",
+          "legendFormat": "GPU use",
+          "instant": false,
+          "range": true,
+          "interval": "1h"
+        }
+      ],
+      "title": "Batch speech: audio processed and GPU use",
+      "type": "timeseries"
+    }
+  ],
+  "refresh": "",
+  "schemaVersion": 39,
+  "tags": [
+    "omi",
+    "founder",
+    "weekly",
+    "reliability"
+  ],
+  "templating": {
+    "list": []
+  },
+  "time": {
+    "from": "now-7d",
+    "to": "now"
+  },
+  "timezone": "utc",
+  "title": "Weekly Reliability & Hidden Debt",
+  "uid": "omi-weekly-reliability",
+  "version": 1
+}

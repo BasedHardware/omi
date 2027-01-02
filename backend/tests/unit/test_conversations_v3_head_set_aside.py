@@ -14,7 +14,15 @@ from utils.firestore_document_size import estimate_firestore_document_bytes
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestoreCollection, StrictFirestoreDocument
 from tests.unit.test_conversations_v3_derived_budget import claim, derived
 from tests.unit.test_conversations_v3_review import AT, MemoryQuery, source
-from tests.unit.test_conversations_v3_size_quarantine import C, LEASE, hold, lease, owner, pending  # noqa: F401
+from tests.unit.test_conversations_v3_size_quarantine import (
+    C,
+    LEASE,
+    hold,
+    lease,
+    owner,
+    pending,
+    set_sweep_clock,
+)  # noqa: F401
 from tests.unit.test_conversations_v3_sync_repeats import LIVE_LINE, NOW, T0, seg, shown
 from tests.unit.test_conversations_v3_transactions import (  # noqa: F401 -- fixtures
     AT as TX_AT,
@@ -464,7 +472,9 @@ async def overflow(monkeypatch, rows, minute, limit=2, reason=BUDGET, **ladder):
     monkeypatch.setattr(store, 'DERIVED_LIMIT', limit)
 
     async def run_fixture(_, fn, *args, **kwargs):
-        if fn in (store.mark_bounded_attempt, store.clear_terminal_pending, service.leases.renew):
+        if fn is store.clear_terminal_pending:
+            return None, None
+        if fn in (store.mark_bounded_attempt, service.leases.renew):
             return None
         return fn(*args, firestore_client=client, **kwargs)
 
@@ -472,7 +482,7 @@ async def overflow(monkeypatch, rows, minute, limit=2, reason=BUDGET, **ladder):
     monkeypatch.setattr(service, 'run_blocking', run_fixture)
     monkeypatch.setattr(service, 'datetime', type('Clock', (datetime,), {'now': staticmethod(lambda tz=None: clock)}))
     with pytest.raises(Conflict, match=reason) as caught:
-        await service._load_live_batch('u', 'token', None, UnlockedPage(), **ladder)
+        await service._load_live_batch('u', 'token', None, UnlockedPage(), lease_row=rows.get(LEASE, {}), **ladder)
     return caught.value
 
 
@@ -802,6 +812,7 @@ async def test_the_sweep_wakes_an_owner_for_a_set_aside_head_only_with_the_switc
     rows[LEASE].update({**hold('a'), WHY: {'a': BUDGET}})
     rows[C + 'c']['v3_pending'] = False
     # On: the head is all that is left and it is held. Off (rollback): it is owed like any other at once.
+    set_sweep_clock(monkeypatch)
     assert await service.sweep() == (0 if switch == 'on' else 1)
     assert len(frozen.wakes) == (0 if switch == 'on' else 1)
     rows[C + 'c']['v3_pending'] = True
@@ -1185,10 +1196,10 @@ def test_a_deleted_target_names_its_head_only_when_one_pending_recording_alone_f
     assert store._deleted_head(gone, planned, existing, recordings) == head
 
 
-def test_the_commit_pins_a_deleted_target_on_the_recording_that_alone_feeds_it(strict):
+def test_the_commit_still_parks_a_redirect_marker(strict):
     recording = {'recording': True, 'v3_pending': True}
     strict.rows[R] = dict(recording)
-    strict.rows[('users', 'synthetic', 'deleted_conversations', 'c')] = {'conversation_id': 'c'}
+    strict.rows[('users', 'synthetic', 'deleted_conversations', 'c')] = {'sync_merged_into': 'moved'}
     token = store.leases.acquire('synthetic', 'builder', firestore_client=strict)
     row = {
         'id': 'c',
@@ -1537,7 +1548,7 @@ async def test_extended_budget_group_admits_only_an_independent_live_card(
     def commit(uid, token, recordings, existing, planned, cache, **kw):
         if deleted:
             cid = planned[0]['id']
-            rows['/users/u/deleted_conversations/' + cid] = {'conversation_id': cid}
+            rows['/users/u/deleted_conversations/' + cid] = {'sync_merged_into': 'moved'}
         return store.commit_projection(
             uid, token, recordings, existing, planned, cache, firestore_client=frozen.strict, **kw
         )

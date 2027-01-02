@@ -311,6 +311,7 @@ def test_daily_summaries_database_and_recap_inputs_exclude_quarantined_and_hidde
     ok_conv = {'id': 'conv-ok', 'started_at': now - timedelta(hours=2)}
     monkeypatch.setattr(recap_window.conversations_db, 'get_conversations', lambda *a, **k: [q_conv, ok_conv])
     monkeypatch.setattr(recap_window.conversations_db, 'get_conversations_by_id', lambda *a, **k: [q_conv, ok_conv])
+    monkeypatch.setattr(recap_window, 'app_cards', lambda _uid, rows: rows)
     rows = recap_window.read_started_between('owner-synth', now - timedelta(days=1), now)
     assert [r['id'] for r in rows] == ['conv-ok']
 
@@ -363,6 +364,11 @@ def test_search_shared_preview_and_process_exclude_quarantined(monkeypatch):
 
     fake_client = SimpleNamespace(collections={'conversations': SimpleNamespace(documents=_Docs())})
     monkeypatch.setattr(conv_search, 'client', fake_client)
+    monkeypatch.setattr(
+        conv_search.conversations_db,
+        'get_conversations_by_id_without_photos',
+        lambda uid, ids, **kwargs: [{'id': cid} for cid in ids],
+    )
     res = conv_search.search_conversations('owner-synth', 'hello')
     assert [m['id'] for m in res['items']] == ['ok1']
 

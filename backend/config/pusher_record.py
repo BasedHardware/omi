@@ -12,6 +12,10 @@ from config.refactor_modes import (
 )
 
 
+def pcm_gate_retry_enabled() -> bool:
+    return default_on('PUSHER_PCM_GATE_RETRY_ENABLED')
+
+
 def seal_pending_retry_bound_enabled() -> bool:
     return default_on('PUSHER_RECORD_SEAL_PENDING_RETRY_BOUND_ENABLED')
 

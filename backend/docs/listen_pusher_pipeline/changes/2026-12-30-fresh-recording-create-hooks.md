@@ -1,0 +1,9 @@
+# Fresh in-progress recording creates skip update-only post-commit hooks
+
+Creating a brand-new `in_progress` v3 recording row (`recording=True`) through `upsert_conversation_with_lifecycle` or `create_conversation_if_absent_with_lifecycle` previously ran update-only post-commit hooks synchronously inside the create call: `stop_quiet_check_for_conversation`, `invalidate_people_stats_cache`, and `_sync_conversation_search_index`. On listen splits, those post-commit Firestore reads and synchronous Typesense `DELETE` calls ran inside the three-second split admission deadline in [listen splits and reconnects](2026-12-28-listen-split-handover.md).
+
+`upsert_conversation_with_lifecycle` now sets `fresh_recording = stamped.get('status') == 'in_progress' and stamped.get('recording') is True` inside the `not existing_snapshot.exists` branch (reset on every transaction retry) and skips those three hooks only when `fresh_recording` is true. `create_conversation_if_absent_with_lifecycle` applies the same guard when `created` is true. `summary_delivery.emit_result`, existing-row updates, non-recording creates, non-`in_progress` creates, and all finalization, discard, and delete paths are unchanged.
+
+A brand-new document has no prior quiet-check job, `people_stats_scan` filters out `recording=True` via `is_visible_conversation`, and `typesense_index` never indexes `recording=True` rows (`search_conversations_endpoint` also hydrates candidate IDs through `is_visible_conversation(..., include_recordings=False)`).
+
+No flag and no wire change. Revert the commit to restore the hooks on fresh recording creates. Readback: `omi_listen_v3_rotation_total{outcome="create_failed"}` and `omi_conversation_typesense_delete_total{container="backend-listen",reason="recording"}` drop after `backend-listen` rolls. See `tests/unit/test_conversation_typesense_index.py`.

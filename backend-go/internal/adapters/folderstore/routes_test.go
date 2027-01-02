@@ -18,7 +18,7 @@ func (b bench) request(t *testing.T, method, pattern string, path map[string]str
 	t.Helper()
 	unit := folders.Unit(folders.Ports{Folders: b.store, Membership: b.store, Views: folderstore.UnportedViews{},
 		Clock: clock.Fixed{T: at()}})
-	in := apix.Input{Body: []byte(body), Path: func(name string) string { return path[name] },
+	in := apix.Input{Body: []byte(body), Header: func(string) string { return "" }, Path: func(name string) string { return path[name] },
 		Query: func(name string) []string {
 			if value, ok := strings.CutPrefix(query, name+"="); ok {
 				return []string{value}

@@ -54,7 +54,7 @@ func (c *connection) control(ctx context.Context, p pushd.Process) {
 	var status string
 	if p.Phase == pushd.ClosePrepare {
 		status, base = c.protocol.Prepare(p, d.closeRequests)
-		if status == "prepared" {
+		if status == "prepared" && !c.protocol.Terminal(cid) {
 			d.begin(ctx, cid)
 			if !d.registered[cid] {
 				status = "producer_unavailable"
@@ -89,7 +89,7 @@ func (c *connection) scheduleScan(ctx context.Context) {
 	if c.protocol != nil && !slices.ContainsFunc(d.closeRequests, c.protocol.Terminal) {
 		return
 	}
-	c.closeScan = time.AfterFunc(time.Second, func() { c.scanCloses(ctx) })
+	c.closeScan = time.AfterFunc(c.srv.consumerInterval(), func() { c.scanCloses(ctx) })
 }
 
 func (c *connection) scanCloses(ctx context.Context) {

@@ -48,6 +48,7 @@ from database.batch_pipeline_projection_session import (
 )
 from utils.observability.queue_flow import record_queue_rows
 from utils.batch_pipeline import followup_push, push_pace
+from utils.batch_pipeline.projection_receipts import followup_parts
 from utils.batch_pipeline.contracts import ProjectionBinding, WorkItem, text_written_at
 from utils.batch_pipeline.projection import (
     error_site_field,
@@ -118,7 +119,7 @@ TARGETED_START_SECONDS = Histogram(
 )
 # A row's text written (its receipt's ``persisted_at``) to the attempt that closed its upload, by what
 # started that attempt. ``discovered`` is the share the follow-up discovery read still closes, which
-# rule batch_scan_pace makes rarer (a sibling requeued from a discovered page counts there);
+# ``push_pace`` makes rare (a sibling requeued from a discovered page counts there);
 # ``retried`` is what the in-process retry closed in its place; ``recent`` is what the leader's read of
 # recently committed rows closed (rule batch_followup_recent_read); ``other`` is the projection outbox.
 TEXT_TO_CLOSED_SOURCES = ('owed', 'targeted', 'discovered', RETRIED, RECENT, 'other')
@@ -239,7 +240,7 @@ class ProjectionFollowups:
         # The current pass's mark (projector clock when it began); see begin_pass.
         self.wrap_at: float | None = None
         # Owners of the rows walks handed over, and failed owed/targeted rows waiting for another
-        # try (rule commit_wake; ``projection_closing_retry``).
+        # try (``projection_closing_retry``).
         hints = getattr(projector, 'followup_owners', None)
         self.owner_hints = hints if isinstance(hints, OwnerHints) else OwnerHints()
         self.retries = ClosingRetries(self.relaunch, lambda: self.closed, self.close, self.start_retry_timer)
@@ -949,7 +950,7 @@ class ProjectionFollowups:
         OUTCOMES_BY_SOURCE.labels(outcome, label).inc()
         if outcome == 'completed' and seen is not None:
             self.observe_closed(label, seen[1])
-        # Rule commit_wake: a failed owed or targeted attempt gets another try from this process.
+        # A failed owed or targeted attempt gets another try from this process.
         # The walk's hint is for the attempt the walk asked for; a series remembers its owner itself.
         hinted = self.owner_hints.get(segment) if label in RETRY_SOURCES else None
         try:
@@ -1096,11 +1097,7 @@ class ProjectionFollowups:
             )
             item = WorkItem(**{key: job[key] for key in WorkItem.__dataclass_fields__ if key in job})
             policy_options = {'policy': persisted.policy} if persisted.policy is not None else {}
-            parts = entry.get('projection_parts')
-            for index, receipt in (
-                sorted(parts.items(), key=lambda pair: int(pair[0])) if parts else [(None, entry['projection'])]
-            ):
-                part_index = int(index) if index is not None else None
+            for part_index, receipt in followup_parts(entry):
                 try:
                     await self.finish_part(item, binding, receipt, part_index, head=(job, entry), **policy_options)
                 except (SyncAssignmentSuperseded, BatchPrivacyBlocked) as error:
@@ -1121,7 +1118,8 @@ class ProjectionFollowups:
                         part_index=part_index,
                         **policy_options,
                     )
-                    if receipt['state'] != 'ready':
+                    # Settlement updates this receipt in place only after the transaction commits.
+                    if receipt.get('state') != 'ready':
                         raise
             _READY.set(True)
             # Usage is resolved only when every sibling has ready receipts;

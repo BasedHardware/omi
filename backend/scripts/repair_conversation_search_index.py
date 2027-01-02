@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Repair the conversation search index after failed writes. Dry-run by default; prints totals only.
 
-Each input item is synced to the current state of its source document through
+In apply mode, cleanup skips entries already absent for the requested owner. Every other item is
+synced to the current state of its source document through
 ``sync_conversation_index_after_write``, the same function the request path uses. The source document
 always decides the action, never the input file: a missing or deleted source, or an account that opted out of
 plaintext indexing, removes the entry, and a live source writes it. Running an item twice is harmless.
@@ -19,7 +20,7 @@ they are the production database and the clients it resolved read exactly that o
 any other. The backend
 client settings (FIRESTORE_DATABASE_ID and the active credentials) choose the clients; the flags only check them.
 
-Firestore reads are capped at two per item and stop before ``--max-firestore-reads``. With ``--apply``, each item's
+Firestore reads are capped at three per item and stop before ``--max-firestore-reads``. With ``--apply``, each item's
 reads are recorded in the checkpoint before they happen and count against that cap on every resume, including those of
 an interrupted item. A dry-run never writes the checkpoint and never opens a Typesense connection.
 
@@ -66,12 +67,13 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from database._client import data_plane_db, get_firestore_client
 from database.operator_firestore import operator_firestore_database
-from utils.conversations import typesense_index
+from utils.conversations import recording_intervals, typesense_index
 from utils.retrieval.lexical_recall import is_typesense_transient_error
 from utils.staging_fence import PROD_FIRESTORE_PROJECT
 
 PHASES = ('priority', 'cleanup', 'refresh')
-READS_PER_ITEM = 2
+CLEANUP_PHASE = PHASES.index('cleanup')
+READS_PER_ITEM = 3  # Account, conversation and deletion marker.
 PROGRESS_EVERY_ITEMS = 1_000
 CHECKPOINT_VERSION = 2
 
@@ -102,6 +104,7 @@ class Item:
     uid: str
     conversation_id: str
     phase: int
+    cleanup_only: bool = True
 
     @property
     def key(self) -> str:
@@ -143,6 +146,7 @@ class Totals:
     processed: int = 0
     skipped_checkpoint: int = 0
     skipped_unindexable: int = 0
+    already_gone: int = 0
     deleted: int = 0
     upserted: int = 0
     errors: int = 0
@@ -189,9 +193,13 @@ def load_items(path: Path) -> list[Item]:
             if item is None:
                 raise ReplayRefused(f'input line {number} is not a valid item')
             pair = (item.uid, item.conversation_id)
-            if pair not in kept or item.phase < kept[pair].phase:
-                kept[pair] = item
+            previous = kept.get(pair)
+            if previous is None or item.phase < previous.phase:
                 order[pair] = number
+            # Preserve the earliest phase and its position, even when a later phase requires a full sync.
+            phase = item.phase if previous is None else min(previous.phase, item.phase)
+            cleanup_only = item.phase == CLEANUP_PHASE and (previous is None or previous.cleanup_only)
+            kept[pair] = Item(item.uid, item.conversation_id, phase, cleanup_only)
     return sorted(kept.values(), key=lambda item: (item.phase, order[(item.uid, item.conversation_id)]))
 
 
@@ -258,12 +266,14 @@ class Checkpoint:
             records = [json.loads(line) for line in lines[1:]]
             if header != self._header:
                 raise ReplayRefused('checkpoint belongs to a different input or database')
+            reserved = 0
             for record in records:
                 if 'reserved' in record:
-                    self.reads += int(record['reserved'])
+                    reserved = int(record['reserved'])
+                    self.reads += reserved
                     continue
                 # The outcome settles its reservation; an interrupted attempt has none and stays charged in full.
-                self.reads += int(record['reads']) - READS_PER_ITEM
+                self.reads += int(record['reads']) - reserved
                 if record['outcome'] != 'error':
                     self.completed.add(str(record['item']))
         except (KeyError, TypeError, ValueError):
@@ -319,7 +329,18 @@ class MeteredFirestore:
     def get(self, *args: Any, **kwargs: Any) -> Any:
         try:
             self._meter.take()
-            return self._target.get(*args, **kwargs)
+            snapshot = self._target.get(*args, **kwargs)
+            row = snapshot.to_dict() or {}
+            # The bounded replay cannot authorize additional source, pairing or multipart reads.
+            if (
+                row.get('v3_recording_ids')
+                or row.get('claims')
+                or row.get('capture_time_trust') == 'untrusted'
+                or isinstance(row.get('transcript_segments'), dict)
+                or recording_intervals.needs_evidence(row)
+            ):
+                raise RuntimeError('Disclosure requires additional reads')
+            return snapshot
         except Exception:
             self._meter.failed = True
             raise
@@ -346,6 +367,20 @@ class ObservedIndex:
     def reset(self) -> None:
         self.operation = None
         self.error = None
+
+    def needs_cleanup(self, item: Item) -> bool:
+        self.sent_at = self._clock()
+        try:
+            documents = self._client.collections[typesense_index.CONVERSATION_TYPESENSE_COLLECTION].documents
+            doc = documents[item.conversation_id].retrieve()
+            if not isinstance(doc, dict):
+                raise TypeError('unexpected index response')
+            owner = cast(dict[str, Any], doc).get('userId')
+            return not (isinstance(owner, str) and owner and owner != item.uid)
+        except Exception as exc:  # noqa: BLE001 - every lookup failure must settle as absent or retryable
+            if not typesense_index._is_object_not_found(exc):  # pyright: ignore[reportPrivateUsage]
+                self.error = exc
+            return False
 
     def upsert(self, document: Mapping[str, Any]) -> Any:
         return self._perform('upsert', document)
@@ -433,6 +468,12 @@ def replay(
     next_health_at = clock()
     items_since_health = 0
 
+    def pace() -> None:
+        if index.sent_at is not None:
+            wait = index.sent_at + 1 / limits.max_writes_per_sec - clock()
+            if wait > 0:
+                sleep(wait)
+
     try:
         with silenced_logs(), _index_client(index):
             for item in items:
@@ -449,27 +490,39 @@ def replay(
                         break
                     next_health_at = clock() + limits.health_every_sec
                     items_since_health = 0
-                if index.sent_at is not None:
-                    # Spaced from the last write itself, and waited out before the reads so they stay fresh.
-                    wait = index.sent_at + 1 / limits.max_writes_per_sec - clock()
-                    if wait > 0:
-                        sleep(wait)
+                index.reset()
+                pace()
+                cleanup = (
+                    apply
+                    and item.phase == CLEANUP_PHASE
+                    and item.cleanup_only
+                    # The SDK inserts the ID directly into the retrieval URL.
+                    and urllib.parse.quote(item.conversation_id, safe='') == item.conversation_id
+                )
+                needs_sync = not cleanup or index.needs_cleanup(item)
+                if cleanup and needs_sync:
+                    pace()  # Wait before reading the source so it stays fresh until the write.
                 if checkpoint and apply:
+                    # Each v2 outcome settles one reservation, including zero-read attempts.
                     checkpoint.reserve(item)
 
-                index.reset()
                 meter.failed = False
                 reads_at_start = meter.count
-                synced = typesense_index.sync_conversation_index_after_write(
-                    item.uid,
-                    item.conversation_id,
-                    firestore_client=firestore,
-                    db_client=policy,
-                    record_retry=False,  # the checkpoint already keeps failed items for a resume
-                )
+                synced = False
+                if needs_sync:
+                    synced = typesense_index.sync_conversation_index_after_write(
+                        item.uid,
+                        item.conversation_id,
+                        firestore_client=firestore,
+                        db_client=policy,
+                        record_retry=False,  # the checkpoint already keeps failed items for a resume
+                    )
                 reads = meter.count - reads_at_start
                 timed_out = index.error is not None and not synced and is_typesense_transient_error(index.error)
-                if synced and index.operation == 'delete':
+                if not needs_sync and index.error is None:
+                    outcome = 'already_gone'
+                    totals.already_gone += 1
+                elif synced and index.operation == 'delete':
                     outcome = 'deleted'
                     totals.deleted += 1
                 elif synced and index.operation == 'upsert':
@@ -488,7 +541,7 @@ def replay(
                 items_since_health += 1
                 if checkpoint and apply:
                     checkpoint.record(item, outcome, reads)
-                if index.operation:
+                if cleanup or index.operation:
                     consecutive_timeouts = consecutive_timeouts + 1 if timed_out else 0
                 if consecutive_timeouts >= limits.max_consecutive_timeouts:
                     totals.stop_reason = 'consecutive_timeouts'

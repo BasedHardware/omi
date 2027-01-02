@@ -26,7 +26,16 @@ from config.refactor_modes import serving_for
 from utils.metrics import OMI_CAPTURE_EVIDENCE_ENVELOPES_TOTAL
 
 
+from google.api_core.exceptions import Forbidden, Unauthorized
+
 from database.live_producer import LiveProducer
+from models.finalization_owner import FinalizationOwnedElsewhere
+from database.conversation_effect_fence import (
+    ConversationEffectFenced,
+    require_active_account,
+    require_conversation_not_tombstoned,
+)
+from database.outbox_firestore import FirestoreEnrichmentOutbox
 from database.firestore_read_metrics import FirestoreReadSite
 from models.conversation import Conversation
 from models.conversation_enums import ConversationSource
@@ -45,11 +54,12 @@ from models.transcript_segment import (
 from routers.listen.persistence import ConversationCache
 from routers.listen.contracts import persisted_started_seconds
 from utils.app_integrations import trigger_realtime_integrations
-from utils.enrichment.outbox import mark as mark_enrichment
+from utils.enrichment import outbox as enrichment, tail_repair
 from utils.audio_timeline import UNPLACED_SEGMENT_OFFSET
 from utils.conversations.factory import deserialize_conversation
 from utils.conversations.recorded_time import is_late, recorded_span
 from utils.sync.late_audio import ingest_late_transcript
+from utils.sync.stage import InvalidSyncStage
 from utils.sync.assignment_errors import SyncAssignmentSuperseded
 from utils.metrics import (
     OMI_AUDIO_TIMELINE_SEGMENTS_TOTAL,
@@ -88,6 +98,7 @@ OVERSIZED_ROLLOVER_PROBE_SECONDS = 60.0
 # Once the session is ending, host.wait() returns at once: this pause keeps the final drain from spinning
 # the event loop, and the backoff cap keeps the last retries inside the bounded drain.
 SHUTDOWN_DRAIN_PAUSE_SECONDS = 0.05
+SHUTDOWN_FALLBACK_BURST = 16
 SHUTDOWN_RETRY_SECONDS = 1.0
 LEGACY_VALUE_ERROR_ROLLOVER_FAILURES = 5
 
@@ -123,12 +134,39 @@ def _observe_embedding_admission(speaker, raw, enabled):
         _observe_refusal(speaker, 'already_mapped', raw.get('speaker_id_scope'))
 
 
-def _queue_end_tail_rewrite(uid: str, conversation_id: str, language: str) -> None:
-    """Pre-End speech landed after the conversation was finalized: queue its summary rewrite."""
+def _stage_tail_rewrite(
+    uid: str, conversation_id: str, client, transaction, current: dict, updates: dict, deferred: bool
+):
     try:
-        mark_enrichment(uid, conversation_id, language, end_tail=True)
+        if not enrichment.owns_runtime():
+            return None
+    except InvalidSyncStage:
+        # Without a known stage neither the queue nor a repair marker has a
+        # safe destination. Keep the speech and report only after commit.
+        return functools.partial(
+            record_fallback,
+            component='sync_dispatch',
+            from_mode='end_tail',
+            to_mode='none',
+            reason='unconfigured',
+            outcome='degraded',
+            log=logger,
+        )
+    if deferred:
+        return tail_repair.remember(client, transaction, uid, conversation_id, current, updates, time.time())
+    require_active_account(transaction, client, uid)
+    require_conversation_not_tombstoned(transaction, client, uid, conversation_id)
+    now = time.time()
+    try:
+        wake = tail_repair.enqueue(FirestoreEnrichmentOutbox(client), transaction, uid, conversation_id, current, now)
+    except (ConversationEffectFenced, FinalizationOwnedElsewhere, Forbidden, Unauthorized, PermissionError):
+        raise
     except Exception as error:
-        logger.warning('event=end_tail_schedule outcome=failed exception_type=%s', type(error).__name__)
+        raise enrichment.tail_refresh.EnqueueFailed() from error
+    if current.get(enrichment.tail_refresh.PENDING):
+        transaction.delete(tail_repair.marker(client, uid, conversation_id))
+        updates[enrichment.tail_refresh.PENDING] = None
+    return wake
 
 
 class LateTranscriptReplyError(RuntimeError):
@@ -291,7 +329,7 @@ class TranscriptProcessor:
         if result is None:
             raise RuntimeError('Legacy unplaced transcript persistence returned no receipt')
         self.current_session_segments[str(segment.id)] = segment.speech_profile_processed
-        if is_current:
+        if is_current and not self._owner_persistence_blocked():
             await self._deliver_segments([item.model_dump() for item in result[1]])
 
     def _queue_v2_photos(self, photos: List[ConversationPhoto]) -> None:
@@ -378,6 +416,8 @@ class TranscriptProcessor:
         # silently drops the translations for every remaining segment. Keep the failure contained.
         try:
             async with self.translation_lock:
+                if self._owner_persistence_blocked():
+                    return False
                 config = resolve_ondemand_config()
                 coordinator = getattr(self, 'translation_coordinator', None)
                 context = coordinator.result_context(segment_id, conversation_id) if coordinator else None
@@ -395,6 +435,8 @@ class TranscriptProcessor:
                             '',
                         )
                         context = (source, 'legacy', None)
+                    if self._owner_persistence_blocked():
+                        return False
                     source_text, policy_version, reservation = context
                     committed = await self.host.persistence.call(
                         conversations_db.materialize_translation,
@@ -409,16 +451,19 @@ class TranscriptProcessor:
                         reservation=reservation,
                         **self._producer_kwargs(),
                     )
+                    if self._owner_persistence_blocked():
+                        return committed is not None
                     if committed is not None and conversation_id == self.host.state.current_conversation_id:
                         await self.cache.get(conversation_id, force_refresh=True)
-                        self.host.send_event(TranslationEvent(segments=[committed]))
+                        if not self._owner_persistence_blocked():
+                            self.host.send_event(TranslationEvent(segments=[committed]))
                     return committed is not None
                 conversation = (
                     await self.cache.get(conversation_id)
                     if conversation_id == self.host.state.current_conversation_id
                     else await self._load_conversation(conversation_id)
                 )
-                if not conversation:
+                if not conversation or self._owner_persistence_blocked():
                     return False
                 for index, segment in enumerate(conversation.get('transcript_segments', [])):
                     if segment['id'] != segment_id:
@@ -458,9 +503,9 @@ class TranscriptProcessor:
                         return_segments=True,
                     )
                     if isinstance(written, list) and conversation_id == self.host.state.current_conversation_id:
-                        self.cache.update_segments(written)
+                        self.cache.update_segments(conversation_id, written)
                         accepted = next((s for s in written if s['id'] == segment_id), None)
-                        if accepted is not None:
+                        if accepted is not None and not self._owner_persistence_blocked():
                             self.host.send_event(TranslationEvent(segments=[accepted]))
                         return accepted is not None
                     return bool(written)
@@ -473,6 +518,10 @@ class TranscriptProcessor:
             )
         return False
 
+    def _owner_persistence_blocked(self) -> bool:
+        blocked = getattr(self.host.request, 'owner_persistence_blocked', None)
+        return blocked is not None and blocked.is_set()
+
     async def _update_live_conversation(
         self,
         conversation: Conversation,
@@ -483,6 +532,10 @@ class TranscriptProcessor:
         audio_timeline: Optional[Dict[str, Any]] = None,
         update_finished_at: bool = True,
     ) -> Optional[tuple[Conversation, List[TranscriptSegment], List[str]]]:
+        # The owner read can yield to deletion. Use the existing cancellation
+        # paths to retain unconfirmed speech and photos without dispatching.
+        if self._owner_persistence_blocked():
+            raise asyncio.CancelledError
         origin = started_at or getattr(conversation, 'started_at', None)
         fresh_segments = [segment.model_dump() for segment in segments]
         if late_audio_intake_enabled() and not photos and is_late(recorded_span(origin, fresh_segments), finished_at):
@@ -493,7 +546,12 @@ class TranscriptProcessor:
             snapshot['data_protection_level'] = self.cache.protection_level
             try:
                 assigned = await self.host.persistence.call(
-                    ingest_late_transcript, self.host.request.uid, snapshot, fresh_segments
+                    ingest_late_transcript,
+                    self.host.request.uid,
+                    snapshot,
+                    fresh_segments,
+                    custom_stt=getattr(self.host, 'use_custom_stt', None),
+                    session_sync=getattr(self.host, 'private_cloud_sync_enabled', None),
                 )
             except SyncAssignmentSuperseded:
                 # The retry anchor is user-managed, so the chunk is already
@@ -562,7 +620,7 @@ class TranscriptProcessor:
                 [segment.model_dump() for segment in targets],
                 live_segments=fresh,
                 **self._producer_kwargs(),
-                on_end_tail=functools.partial(_queue_end_tail_rewrite, self.host.request.uid, conversation.id),
+                stage_tail_rewrite=functools.partial(_stage_tail_rewrite, self.host.request.uid, conversation.id),
                 live_capture_reasons={str(s.id): s.capture_window_reason for s in segments},
                 **snapshot_proofs(self._capture_merge_tails, conversation.id, segments),
                 started_at=started_at,
@@ -616,16 +674,19 @@ class TranscriptProcessor:
                     OMI_LIVE_AUDIO_CAPTURE_ATTRIBUTION_TOTAL.labels(population='version', reason=attribution).inc()
                     if sid in written.created_ids:
                         OMI_LIVE_AUDIO_CAPTURE_ATTRIBUTION_TOTAL.labels(population='segment', reason=attribution).inc()
-            await publish_committed(self.host, conversation.id, capture_evidence)
-            if source_map is not None:
-                source_map.acknowledge(conversation.id, capture_evidence)
+            if not self._owner_persistence_blocked():
+                await publish_committed(self.host, conversation.id, capture_evidence)
+                if source_map is not None:
+                    source_map.acknowledge(conversation.id, capture_evidence)
             conversation.transcript_segments = list(by_id.values())
             updated = [s for sid, s in by_id.items() if sid in written.updated_ids or speaker_dirty]
             removed = written.removed_ids
             if speaker_dirty and getattr(self.host.state, 'speaker_map_version', 0) == speaker_version:
                 self.host.state.speaker_map_dirty = False
-            self.cache.update_segments(serialised)
+            self.cache.update_segments(conversation.id, serialised)
         if photos:
+            if self._owner_persistence_blocked():
+                raise asyncio.CancelledError
             stored = await self.host.persistence.call(
                 conversations_db.store_conversation_photos, self.host.request.uid, conversation.id, photos
             )
@@ -642,6 +703,8 @@ class TranscriptProcessor:
             else:
                 if getattr(self.host.state, 'capture_timeline_v2', False):
                     self._v2_photos_committed = True
+                if self._owner_persistence_blocked():
+                    return conversation, updated, removed
                 source = resolve_photo_conversation_source(conversation.source.value if conversation.source else None)
                 if source is not None and conversation.source != ConversationSource(source):
                     conversation.source = ConversationSource(source)
@@ -651,6 +714,8 @@ class TranscriptProcessor:
                         conversation.id,
                         {'source': conversation.source},
                     )
+        if self._owner_persistence_blocked():
+            return conversation, updated, removed
         if update_finished_at and not (segments and serving_for('LIFECYCLE_V2_MODE', self.host.request.uid)):
             if segments:
                 # The segment transaction already wrote the clocks and invalidated people stats.
@@ -672,6 +737,8 @@ class TranscriptProcessor:
         return conversation, updated, removed
 
     async def flush_speaker_assignments(self, conversation_id: Optional[str], *, _retry: int = 0) -> None:
+        if self._owner_persistence_blocked():
+            return
         speaker = self.host.speakers
         observation = getattr(speaker, 'diagnostics', None)
         diagnostic_snapshot = observation.snapshot(conversation_id) if observation and conversation_id else None
@@ -697,7 +764,7 @@ class TranscriptProcessor:
                     observation.flush_failed(boundary_snapshot)
             return
         data = await self.cache.get(conversation_id, force_refresh=True)
-        if not data:
+        if not data or self._owner_persistence_blocked():
             return
         conversation = deserialize_conversation(data)
         speaker_version = getattr(self.host.state, 'speaker_map_version', 0)
@@ -733,7 +800,7 @@ class TranscriptProcessor:
             return
         if isinstance(written, list):
             serialised = written
-        self.cache.update_segments(serialised)
+        self.cache.update_segments(conversation.id, serialised)
         changed_while_writing = getattr(self.host.state, 'speaker_map_version', 0) != speaker_version
         if not changed_while_writing:
             self.host.state.speaker_map_dirty = False
@@ -745,6 +812,8 @@ class TranscriptProcessor:
             if before.get(str(item.get('id') or ''))
             != (item.get('person_id'), item.get('is_user'), str(item.get('speaker_identity_status') or ''))
         ]
+        if self._owner_persistence_blocked():
+            return
         if self.host.state.active and changed:
             await self._deliver_segments(changed)
         if changed_while_writing and _retry < 1:
@@ -810,6 +879,8 @@ class TranscriptProcessor:
     async def _translate(self, segments: List[TranscriptSegment], conversation_id: str, removed: List[str]) -> None:
         if self.translation_coordinator:
             await self.translation_coordinator.observe(segments, removed, conversation_id)
+            if self._owner_persistence_blocked():
+                return
             if (
                 self._last_translation_demand_conversation != conversation_id
                 and self.translation_coordinator._admission() == DemandPolicy.viewed  # type: ignore[reportPrivateUsage]
@@ -818,7 +889,7 @@ class TranscriptProcessor:
 
     async def on_translation_demand_changed(self) -> None:
         coordinator = self.translation_coordinator
-        if coordinator is None:
+        if coordinator is None or self._owner_persistence_blocked():
             return
         coordinator.demand_changed()
         config = resolve_ondemand_config()
@@ -854,7 +925,8 @@ class TranscriptProcessor:
         while end > 0 and pages_done < config.max_catchup_pages:
             current = resolve_ondemand_config()
             if (
-                not current.gate_enabled
+                self._owner_persistence_blocked()
+                or not current.gate_enabled
                 or demand.snapshot().policy != DemandPolicy.viewed
                 or demand.snapshot().generation != snapshot.generation
                 or self.host.state.current_conversation_id != conversation_id
@@ -888,7 +960,7 @@ class TranscriptProcessor:
                 except asyncio.CancelledError:
                     # A newer live delta superseded this timer; it owns the next dispatch.
                     await coordinator.wait_inflight()
-        if end > 0 and pages_done >= config.max_catchup_pages:
+        if end > 0 and pages_done >= config.max_catchup_pages and not self._owner_persistence_blocked():
             # Older history remains: continue only while demand is still fresh,
             # from the oldest unprocessed segment, again bounded.
             self._last_translation_demand_generation = -1
@@ -932,21 +1004,29 @@ class TranscriptProcessor:
             return
         client_segments = [segment.model_dump() for segment in updated]
         delivered = await self._deliver_segments(client_segments)
+        if self._owner_persistence_blocked():
+            return
         if delivered and client_segments:
             self.host.complete_live_transcription()
         if self.host.transcript_send is not None and self.host.user_has_credits:
             self.host.transcript_send([transcript_segment_for_client(segment.model_dump()) for segment in new_segments])
         elif not self.host.pusher_enabled and self.host.user_has_credits:
             try:
+                from utils.conversations.outgoing import live_batch_check
+
+                segments = [transcript_segment_for_client(segment.model_dump()) for segment in new_segments]
                 await trigger_realtime_integrations(
                     self.host.request.uid,
-                    [transcript_segment_for_client(segment.model_dump()) for segment in new_segments],
+                    segments,
                     conversation_id,
                     source=self.host.request.source,
                     client_kind=self.host.client_kind,
+                    live_check=live_batch_check(self.host.request.uid, conversation_id, segments),
                 )
             except Exception as error:
                 logger.error('Realtime integration trigger failed type=%s', type(error).__name__)
+            if self._owner_persistence_blocked():
+                return
         if self.host.onboarding_handler and not self.host.onboarding_handler.completed:
             self.host.onboarding_handler.on_segments_received(
                 [transcript_segment_for_client(segment.model_dump()) for segment in new_segments]
@@ -1009,6 +1089,7 @@ class TranscriptProcessor:
         diarized_speaker_ids_by_conversation: Dict[str, set[int]] = {}
         value_error_conversation_id: Optional[str] = None
         value_error_failures = 0
+        fallback_successes = 0
         while self.host.state.active or self._has_unsaved_work() or self._stt_drain_pending():
             ending = await self.host.wait(0.6)
             if ending and not self._has_unsaved_work():
@@ -1023,12 +1104,21 @@ class TranscriptProcessor:
                         pass
                 continue
             if ending:
-                await asyncio.sleep(SHUTDOWN_DRAIN_PAUSE_SECONDS)
+                # Keep one fallback per turn so speech and photos still run.
+                # Yield even on progress so the supervisor can cancel at its deadline.
+                if fallback_successes >= SHUTDOWN_FALLBACK_BURST or not self._v2_legacy_fallback:
+                    fallback_successes = 0
+                await asyncio.sleep(0 if fallback_successes else SHUTDOWN_DRAIN_PAUSE_SECONDS)
                 retry_by = time.monotonic() + SHUTDOWN_RETRY_SECONDS
                 self._legacy_retry_until = min(self._legacy_retry_until, retry_by)
                 self._v2_retry_until = min(self._v2_retry_until, retry_by)
                 for key, until in self._v2_fallback_retry_until.items():
                     self._v2_fallback_retry_until[key] = min(until, retry_by)
+            if self._owner_persistence_blocked():
+                return
+            # A failed or entirely deferred turn restores the full pause.
+            previous_successes = fallback_successes
+            fallback_successes = 0
             # One eligible fallback attempt per tick. A failing owner backs
             # off independently and cannot prevent normal transcript/photo
             # draining or eligible fallback items behind it from progressing.
@@ -1050,10 +1140,15 @@ class TranscriptProcessor:
                     logger.error('Unplaced transcript fallback persist failed type=%s', type(error).__name__)
                 else:
                     self._v2_legacy_fallback.popleft()
+                    if ending:
+                        fallback_successes = previous_successes + 1
                     self._v2_legacy_fallback_ids.discard(key)
                     self._v2_fallback_retry_until.pop(key, None)
                     self._v2_fallback_failures.pop(key, None)
                     OMI_AUDIO_TIMELINE_SEGMENTS_TOTAL.labels(mode='v2', outcome='persist_fallback_recovered').inc()
+                # Account for the dispatched attempt before stopping this turn.
+                if self._owner_persistence_blocked():
+                    return
                 break
             if getattr(self.host.state, 'capture_timeline_v2', False) and time.monotonic() < self._v2_retry_until:
                 continue
@@ -1068,6 +1163,8 @@ class TranscriptProcessor:
                 self.segment_buffer or self.unsaved_segments or self.host.state.speaker_map_dirty
             ):
                 await refresh_enrollment()
+                if self._owner_persistence_blocked():
+                    return
             retrying = bool(self.unsaved_segments or self.unsaved_photos)
             if not retrying and not self.segment_buffer and not self.photo_buffer:
                 if self.host.state.speaker_map_dirty and time.monotonic() >= self._flush_backoff_until:
@@ -1172,6 +1269,8 @@ class TranscriptProcessor:
                 data = await self.cache.get(conversation_id)
                 if not data and conversation_id:
                     # The row is gone, not unreadable: the same rollover a write that finds no row takes.
+                    if self._owner_persistence_blocked():
+                        return
                     await self.host.conversations.create_new_in_progress_conversation(rollover=True)
                     conversation_id = self.host.state.current_conversation_id
                     data = await self.cache.get(conversation_id, force_refresh=True)
@@ -1242,6 +1341,8 @@ class TranscriptProcessor:
                 )
                 rolled_over = False
                 if result is None:
+                    if self._owner_persistence_blocked():
+                        return
                     await self.host.conversations.create_new_in_progress_conversation(rollover=True)
                     result = await self._write_fresh(transcript_segments, photos, finished_at, started_at)
                     rolled_over = True
@@ -1289,6 +1390,7 @@ class TranscriptProcessor:
                     )
                     and conversation_id
                     and self.host.state.current_conversation_id == conversation_id
+                    and not self._owner_persistence_blocked()
                     and time.monotonic() >= self._oversized_rollover_probe_at
                 ):
                     # This row will never take the batch: it is full or policy refuses it, or a strict
@@ -1336,11 +1438,15 @@ class TranscriptProcessor:
             self._legacy_persist_failures = 0
             self._legacy_retry_until = 0.0
             conversation, updated, removed = result
+            if self._owner_persistence_blocked():
+                return
             if removed:
                 self.host.send_event(SegmentsDeletedEvent(segment_ids=removed))
             if not transcript_segments:
                 continue
             await self._deliver_live_updates(conversation, updated, removed, transcript_segments, conversation.id)
+            if self._owner_persistence_blocked():
+                return
             if conversation.id in getattr(self, '_late_conversation_ids', ()):
                 continue
             await self._speaker_detection(
@@ -1349,12 +1455,18 @@ class TranscriptProcessor:
                 capture_windows=capture_windows,
                 queue_from_raw=raw_segments if capture_windows or missing_capture_windows else None,
             )
+        if self._owner_persistence_blocked():
+            return
         if self.host.speakers.tasks:
             try:
                 await asyncio.wait_for(self.host.state.speaker_id_done.wait(), timeout=15.0)
             except asyncio.TimeoutError:
                 logger.warning('Timed out waiting for listen speaker identification to finish')
+            if self._owner_persistence_blocked():
+                return
         await self.host.speakers.drain(timeout=10, label='listen_speaker_final')
+        if self._owner_persistence_blocked():
+            return
         observation = getattr(self.host.speakers, 'diagnostics', None)
         if observation:
             observation.stop('drain', self.host.speakers.queue, self.host.speakers.tasks)
@@ -1362,6 +1474,8 @@ class TranscriptProcessor:
             await self.flush_speaker_assignments(self.host.state.current_conversation_id)
         except Exception as error:
             logger.error('Final speaker flush failed type=%s', type(error).__name__)
+        if self._owner_persistence_blocked():
+            return
         for conversation_id, diarized_speaker_ids in diarized_speaker_ids_by_conversation.items():
             if not diarized_speaker_ids:
                 continue
@@ -1440,6 +1554,8 @@ class TranscriptProcessor:
             for raw in getattr(self, '_v2_legacy_fallback', ())
         }
         for owner in order:
+            if self._owner_persistence_blocked():
+                raise asyncio.CancelledError
             segments = groups[owner]
             is_current = owner == state.current_conversation_id
             if owner in fallback_owners and segments:
@@ -1573,6 +1689,8 @@ class TranscriptProcessor:
                 if not is_current:
                     self._reroute_unplaced(segments, base=started_ts)
                     continue
+                if self._owner_persistence_blocked():
+                    raise asyncio.CancelledError
                 await self.host.conversations.create_new_in_progress_conversation(rollover=True)
                 # Old offsets and marker describe the failed owner's audio.
                 # The fresh row has no verified capture origin for this batch.
@@ -1610,6 +1728,9 @@ class TranscriptProcessor:
             for segment in new_segments:
                 self.current_session_segments[cast(str, segment.id)] = segment.speech_profile_processed
             state.words_transcribed_since_last_record += len(' '.join(segment.text for segment in new_segments).split())
+            # Cancellation requeues only the other groups and unconfirmed photos.
+            if self._owner_persistence_blocked():
+                raise asyncio.CancelledError
             diarized_by_conversation.setdefault(owner, set()).update(
                 segment.speaker_id for segment in new_segments if isinstance(segment.speaker_id, int)
             )
@@ -1619,6 +1740,8 @@ class TranscriptProcessor:
                 continue
             if is_current:
                 await self._deliver_live_updates(conversation, updated, removed, new_segments, owner)
+                if self._owner_persistence_blocked():
+                    raise asyncio.CancelledError
             if conversation.id in getattr(self, '_late_conversation_ids', ()):
                 continue
             await self._speaker_detection(
@@ -1751,15 +1874,22 @@ class TranscriptProcessor:
                 continue
             if not name_only_allowed(self.host.request.uid):
                 continue
-            if not await speaker.named_speakers_allowed():
+            allowed = await speaker.named_speakers_allowed()
+            if self._owner_persistence_blocked():
+                return
+            if not allowed:
                 continue
             name = detection.name
             # The owner is identified by voice, never by hearing their own name: minting
             # a person for it produced a second "David" alongside "David (You)".
             owner_name = await speaker.resolve_owner_name()
+            if self._owner_persistence_blocked():
+                return
             if owner_name and name.casefold() == owner_name.casefold():
                 continue
             person = await self.host.persistence.call(user_db.get_person_by_name, self.host.request.uid, name)
+            if self._owner_persistence_blocked():
+                return
             # Only an explicit self-introduction may create a person. A bare copula
             # ("I'm Chinese") still resolves one the user already has, so a real name
             # keeps working, but it can no longer fill the picker with regex guesses.
@@ -1776,6 +1906,8 @@ class TranscriptProcessor:
                         'updated_at': datetime.now(timezone.utc),
                     },
                 )
+                if self._owner_persistence_blocked():
+                    return
             self.host.send_event(
                 SpeakerLabelSuggestionEvent(
                     speaker_id=cast(int, segment.speaker_id),
@@ -1846,7 +1978,7 @@ class TranscriptProcessor:
                     _observe_refusal(speaker, 'queue_full', raw.get('speaker_id_scope'))
 
     async def flush_translations(self) -> None:
-        if self.translation_coordinator:
+        if self.translation_coordinator and not self._owner_persistence_blocked():
             await self.translation_coordinator.flush()
 
     def clear(self) -> None:

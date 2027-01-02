@@ -29,6 +29,7 @@ from models.task_recommendation import (
     WhatMattersNowProjection,
 )
 from models.task_intelligence import TaskWorkflowControl
+from utils.action_item_visibility import visible_action_items
 from utils.observability.fallback import record_fallback
 
 logger = logging.getLogger(__name__)
@@ -983,6 +984,17 @@ def load_canonical_product_state(
 
     tasks = [task for task in load_collection('action_items', 500) if not is_pre_pairing_quarantined(task)]
     candidates = load_collection('candidates', 200)
+    # Projection can replace a row to redact its citations. Keep the projected copy and its
+    # collection even when a task and candidate share an ID.
+    for row in tasks:
+        row['_is_candidate'] = False
+    for row in candidates:
+        row['_is_candidate'] = True
+    shown = visible_action_items(uid, tasks + candidates, include_evidence=True, client=firestore_client)
+    tasks, candidates = [], []
+    for row in shown:
+        if not row.get('is_locked'):
+            (candidates if row.pop('_is_candidate') else tasks).append(row)
     goals = load_collection('goals', 100)
     workstreams = load_collection('workstreams', 200)
     artifacts: list[dict[str, Any]] = []

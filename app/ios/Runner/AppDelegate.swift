@@ -1,4 +1,5 @@
 import UIKit
+import CoreLocation
 import Flutter
 import UserNotifications
 import app_links
@@ -136,7 +137,7 @@ final class QuickActionsIconPatcher: NSObject {
     var flutterWatchAPI: WatchRecorderFlutterAPI?
     private var watchRecoveryFlutterAPI: BleFlutterApi?
     var rayBanMetaHostApi: RayBanMetaHostApiImpl?
-  private var isRecordingActive: Bool = false // Track recording state to handle app restarts
+  private var watchGate = WatchLiveGate() // Track recording state to handle app restarts
 
   private static let periodicSyncIdentifier = "com.omi.recording-sync.refresh"
   private var periodicSyncChannel: FlutterMethodChannel?
@@ -318,6 +319,7 @@ final class QuickActionsIconPatcher: NSObject {
       }
     }
     OmiPostHogSetup.register(messenger: messenger)
+    OmiHapticsPlugin.register(messenger: messenger)
     FlutterMethodChannel(name: "com.omi/live_wal_receipt_durability", binaryMessenger: messenger)
       .setMethodCallHandler { call, result in
         guard call.method == "syncDirectory" else {
@@ -673,6 +675,19 @@ final class QuickActionsIconPatcher: NSObject {
             }
             return
         }
+        if call.method == "takeMetricKitDiagnostics" {
+            if #available(iOS 13.0, *) {
+                result(OmiMetricKitSubscriber.shared.takeDiagnostics())
+            } else {
+                result([[String: Any]]())
+            }
+            return
+        }
+        if call.method == "flushMetricKitCrashlytics" {
+            if #available(iOS 13.0, *) { OmiMetricKitSubscriber.shared.flushCrashlyticsDiagnostics() }
+            result(nil)
+            return
+        }
         if call.method == "clearMetricKitPayloads" {
             if #available(iOS 13.0, *) { OmiMetricKitSubscriber.shared.clear() }
             result(nil)
@@ -730,6 +745,38 @@ final class QuickActionsIconPatcher: NSObject {
       }
 
     // TestFlight environment detection
+    let geocoderChannel = FlutterMethodChannel(name: "com.omi/geocoder", binaryMessenger: messenger)
+    geocoderChannel.setMethodCallHandler { call, result in
+      guard call.method == "reverseGeocode" else {
+        result(FlutterMethodNotImplemented)
+        return
+      }
+      guard let args = call.arguments as? [String: Any],
+            let lat = (args["latitude"] as? NSNumber)?.doubleValue,
+            let lon = (args["longitude"] as? NSNumber)?.doubleValue else {
+        result(nil)
+        return
+      }
+      let location = CLLocation(latitude: lat, longitude: lon)
+      CLGeocoder().reverseGeocodeLocation(location) { placemarks, _ in
+        guard let placemark = placemarks?.first else {
+          result(nil)
+          return
+        }
+        let primary = placemark.locality ?? placemark.subLocality ?? placemark.subAdministrativeArea
+        let rawParts = [primary, placemark.administrativeArea, placemark.isoCountryCode ?? placemark.country]
+        var seen = Set<String>()
+        var parts: [String] = []
+        for item in rawParts {
+          guard let trimmed = item?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else { continue }
+          if seen.insert(trimmed).inserted {
+            parts.append(trimmed)
+          }
+        }
+        result(parts.isEmpty ? nil : parts.joined(separator: ", "))
+      }
+    }
+
     let envChannel = FlutterMethodChannel(name: "com.omi/environment", binaryMessenger: messenger)
     envChannel.setMethodCallHandler { (call, result) in
         if call.method == "isTestFlight" {
@@ -1149,7 +1196,7 @@ final class QuickActionsIconPatcher: NSObject {
     }
 
     private func handleAudioChunk(_ message: [String: Any]) {
-        guard isRecordingActive else {
+        guard watchGate.isRecordingActive else {
             print("Ignoring audio chunk - recording not active") // probably started recording with main omi app closed
             return
         }
@@ -1224,7 +1271,7 @@ extension AppDelegate: WCSessionDelegate {
 
             switch method {
             case "startRecording":
-                self.isRecordingActive = true
+                guard self.watchGate.apply(method, sentAt: message["sentAt"] as? Double) else { return }
                 
                 DispatchQueue.main.async {
                     self.flutterWatchAPI?.onRecordingStarted() { result in
@@ -1237,7 +1284,7 @@ extension AppDelegate: WCSessionDelegate {
                     }
                 }
             case "stopRecording":
-                self.isRecordingActive = false
+                guard self.watchGate.apply(method, sentAt: message["sentAt"] as? Double) else { return }
                 self.flutterWatchAPI?.onRecordingStopped() { result in
                     switch result {
                     case .success:
@@ -1335,8 +1382,17 @@ extension AppDelegate: WCSessionDelegate {
             switch method {
             case "sendAudioChunk":
                 self.handleAudioChunk(userInfo)
+            case "startRecording":
+                guard self.watchGate.apply(method, sentAt: userInfo["sentAt"] as? Double) else { return }
+                DispatchQueue.main.async {
+                    self.flutterWatchAPI?.onRecordingStarted() { result in
+                        if case .failure(let error) = result {
+                            print("Start recording (background) sent to Flutter - Error: \(error.message)")
+                        }
+                    }
+                }
             case "stopRecording":
-                self.isRecordingActive = false
+                guard self.watchGate.apply(method, sentAt: userInfo["sentAt"] as? Double) else { return }
                     self.flutterWatchAPI?.onRecordingStopped() { result in
                     switch result {
                     case .success:

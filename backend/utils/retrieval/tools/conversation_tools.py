@@ -3,6 +3,7 @@ Tools for accessing user conversations.
 """
 
 from datetime import datetime, timezone
+from html import escape
 from typing import Any, Dict, List, Optional, Set, Tuple, cast
 import contextvars
 import threading
@@ -17,8 +18,10 @@ from config.lexical_recall import lexical_recall_enabled
 from config.llm_spend import pinecone_enabled
 from database.auth import get_user_name
 from models.other import Person
-from utils.conversations import history_gate
+from utils.conversations import history_gate, search_disclosure
 from utils.conversations.factory import deserialize_conversation
+from utils.conversations.summary_selection import select_primary_summary
+from utils.speakers.display import display_participants
 from utils.conversations.mcp_transcript_search import (
     ChatTranscriptSearch,
     chat_transcript_coverage_note,
@@ -45,6 +48,7 @@ from utils.model_text import (
     ELAPSED_LEGEND,
     UNTRUSTED_LEGEND,
     format_date,
+    format_span,
     lookup_failed,
     none_found,
     truncation_note,
@@ -82,13 +86,16 @@ def _scoped_conversation_fetch(
     statuses: Optional[List[str]] = None,
 ) -> Tuple[List[Dict[str, Any]], Optional[str]]:
     """Load one owned conversation and enforce the same visibility filters as list fetch."""
+    if not uid or '/' in conversation_id or not conversation_id.isprintable():
+        return [], 'No accessible conversation found.'
     # Prefer get_conversations_by_id so missing stored `id` is backfilled from the doc key
     # (same as list/search hydration); get_conversation alone can silently drop those rows.
     convs = conversations_db.get_conversations_by_id(uid, [conversation_id], include_discarded=True)
-    conv = history_gate.HistoryGate(uid).row(convs[0]) if convs else None
-    if not conv:
+    convs = search_disclosure.cards(uid, convs)
+    conv = convs[0] if convs else None
+    if not conv or conv.get('id') != conversation_id or conv.get('deleted'):
         return [], none_found('conversations', f"for scoped conversation {conversation_id}")
-    if conv.get('is_locked', False):
+    if conv.get('is_locked', False) or history_gate.hides(uid, conv):
         return [], (
             withheld_note(
                 count=1,
@@ -119,6 +126,55 @@ def _scoped_conversation_fetch(
                 "Ask the user to clear or widen the timeframe, or pick that conversation alone."
             )
     return [conv], None
+
+
+ATTACHED_TRANSCRIPT_CHARS = 10_000
+
+
+def load_attached_conversation(configurable: Dict[str, Any]) -> str:
+    """Read the owner's current product row. Never trust page labels or parse refs from its contents."""
+    scope = configurable['chat_scope']
+    uid, target = configurable.get('user_id'), scope['conversation_id']
+    if not uid:
+        return ''
+    start, end, error = apply_chat_scope_dates(scope, None, None)
+    if error:
+        return ''
+    rows, _ = _scoped_conversation_fetch(
+        uid,
+        target,
+        start_dt=datetime.fromisoformat(start) if start else None,
+        end_dt=datetime.fromisoformat(end) if end else None,
+    )
+    if not rows:
+        return ''
+    row = rows[0]
+    clock = clock_for_turn(configurable, uid)
+    when = format_span(row.get('started_at') or row.get('created_at'), row.get('finished_at'), clock)
+    segments, note = owner_safe_transcript_segments(row.get('transcript_segments') or [])
+    speakers = display_participants(segments)
+    lines = [
+        f'ref: conversations/{target}',
+        f'when: {when}',
+        f"title: {(row.get('structured') or {}).get('title') or ''}",
+        f'summary: {select_primary_summary(row).content}',
+        'transcript:',
+    ]
+    if note:
+        lines.append(note)
+    remaining = ATTACHED_TRANSCRIPT_CHARS
+    for index, segment in enumerate(segments):
+        line = f"{speakers.label(segment)}: {segment['text']}"
+        if len(line) > remaining:
+            lines.append(
+                f'[Transcript truncated: showing {index} of {len(segments)} segments. '
+                'Call get_conversations_tool(include_transcript=true) for full transcript.]'
+            )
+            break
+        lines.append(line)
+        remaining -= len(line) + 1
+    body = escape('\n'.join(lines), quote=False)
+    return f'<attached_conversation untrusted_data="true">\n{body}\n</attached_conversation>'
 
 
 # A wide date range ("analyze my last 30 days") can match hundreds of conversations. Feeding all of
@@ -154,7 +210,7 @@ def _date_scope(start_dt: Optional[datetime], end_dt: Optional[datetime], clock:
     return "in the requested scope"
 
 
-def _withheld_conversation_notes(locked: int = 0, discarded: int = 0) -> str:
+def _withheld_conversation_notes(locked: int = 0, discarded: int = 0, *, incomplete: bool = False) -> str:
     notes = [
         withheld_note(
             count=locked,
@@ -163,6 +219,7 @@ def _withheld_conversation_notes(locked: int = 0, discarded: int = 0) -> str:
             how_to_access='Upgrade your plan to access them.',
         ),
         withheld_note(count=discarded, subject='conversations', reason='discarded'),
+        'Some records could not be checked. Results are incomplete.' if incomplete else '',
     ]
     return '\n'.join(note for note in notes if note)
 
@@ -281,7 +338,7 @@ def get_conversations_tool(
     offset: int = 0,
     include_discarded: bool = False,
     statuses: Optional[str] = "processing,completed",
-    max_transcript_segments: int = 0,
+    max_transcript_segments: Optional[int] = None,
     include_transcript: bool = True,
     include_timestamps: bool = False,
     config: RunnableConfig = None,  # type: ignore[reportAssignmentType]  # langchain injects at runtime; None default for direct calls
@@ -303,7 +360,7 @@ def get_conversations_tool(
     Examples: "summarize my week", "what did I do this month", "recap my year"
 
     Transcript retrieval guidance:
-    - By default (max_transcript_segments=0), no transcript segments are included
+    - An unfiltered read of the attached conversation includes its transcript. Lists default to summaries.
     - Only increase max_transcript_segments when user explicitly needs transcript content
     - Use reasonable limits (10-50 segments) for most queries - this usually covers key parts
 
@@ -314,7 +371,7 @@ def get_conversations_tool(
         offset: Pagination offset for retrieving additional conversations beyond the limit (default: 0)
         include_discarded: Include discarded conversations (default: False)
         statuses: Filter by processing status (default: "processing,completed")
-        max_transcript_segments: Limit transcript segments per conversation (default: 0=none, suggest 10-50, max: 1000, -1=full transcript)
+        max_transcript_segments: Limit segments per conversation (0=none, suggest 10-50, max: 1000, -1=full transcript)
         include_transcript: Include full transcript (default: True)
         include_timestamps: Add timestamps to transcript segments (default: False)
     Returns:
@@ -361,10 +418,14 @@ def get_conversations_tool(
     if scope_err:
         return f"Error: {scope_err}"
 
-    # Cap max_transcript_segments at 1000 to prevent flooding LLM context
+    # Default to the attachment only for unfiltered reads. Preserve an explicit zero for summary-only requests.
+    scoped_id = (scope or {}).get('conversation_id')
+    if not scoped_id and not (start_date or end_date):
+        scoped_id = (configurable.get('chat_scope') or {}).get('conversation_id')
+    if max_transcript_segments is None:
+        max_transcript_segments = -1 if scoped_id and include_transcript else 0
     if max_transcript_segments != -1:
         max_transcript_segments = min(max_transcript_segments, 1000)
-        logger.info(f"📊 max_transcript_segments capped at: {max_transcript_segments}")
 
     # Parse dates if provided (always in UTC)
     start_dt = None
@@ -399,9 +460,9 @@ def get_conversations_tool(
     if statuses:
         status_list = [s.strip() for s in statuses.split(',') if s.strip()]
 
+    unreadable: set[str] = set()
     locked_count = 0
     try:
-        scoped_id = (scope or {}).get("conversation_id") if scope else None
         if scoped_id:
             conversations_data, scoped_err = _scoped_conversation_fetch(
                 uid,
@@ -429,6 +490,7 @@ def get_conversations_tool(
                 include_discarded=include_discarded,
                 statuses=status_list,
             )
+            conversations_data = search_disclosure.cards(uid, conversations_data, unreadable=unreadable)
 
         # Count withholding metadata, then discard rows before deserialization or rendering.
         if conversations_data:
@@ -450,7 +512,7 @@ def get_conversations_tool(
 
     if not conversations_data:
         msg = none_found('conversations', _date_scope(start_dt, end_dt, display_clock))
-        withheld = _withheld_conversation_notes(locked=locked_count)
+        withheld = _withheld_conversation_notes(locked=locked_count, incomplete=bool(unreadable))
         if withheld:
             msg += '\n' + withheld
         logger.info(f"⚠️ get_conversations_tool - {msg}")
@@ -522,7 +584,7 @@ def get_conversations_tool(
             clock=display_clock,
             truncation_notes=truncation_notes,
         )
-        withheld = _withheld_conversation_notes(locked=locked_count)
+        withheld = _withheld_conversation_notes(locked=locked_count, incomplete=bool(unreadable))
         if withheld:
             result = withheld + '\n\n' + result
         result = _bounded_result(result, total_found, results_truncated, already_bounded=True)
@@ -722,6 +784,7 @@ def search_conversations_tool(
         )
 
     conversations_data: List[Dict[str, Any]] = []
+    unreadable: set[str] = set()
     withheld_locked = 0
     withheld_discarded = 0
     transcript_search = ChatTranscriptSearch([], False)
@@ -764,6 +827,7 @@ def search_conversations_tool(
         elif exact_conversation_id:
             conversation_ids = [exact_conversation_id]
             conversations_data = conversations_db.get_conversations_by_id(uid, conversation_ids, include_discarded=True)
+            conversations_data = search_disclosure.cards(uid, conversations_data, unreadable=unreadable)
             conversations_data = history.rows(conversations_data)
             conversations_data = [
                 c for c in conversations_data if conversation_matches_date_range(c, starts_at, ends_at)
@@ -780,7 +844,9 @@ def search_conversations_tool(
                 message = none_found(
                     'conversations', f"matching query {query!r} in {_date_scope(start_dt, end_dt, display_clock)}"
                 )
-                withheld = _withheld_conversation_notes(withheld_locked, withheld_discarded)
+                withheld = _withheld_conversation_notes(
+                    withheld_locked, withheld_discarded, incomplete=bool(unreadable)
+                )
                 return f"{message}\n{withheld}" if withheld else message
         else:
             # Search title/overview, summary vectors, and indexed transcript chunks. Share
@@ -867,6 +933,7 @@ def search_conversations_tool(
         if not scoped_id and not exact_conversation_id:
             active_path = 'firestore'
             conversations_data = conversations_db.get_conversations_by_id(uid, conversation_ids, include_discarded=True)
+            conversations_data = search_disclosure.cards(uid, conversations_data, unreadable=unreadable)
             record_path('firestore', len(conversations_data))
             if not conversations_data:
                 date_scope = f" in {_date_scope(start_dt, end_dt, display_clock)}" if start_dt or end_dt else ''
@@ -889,7 +956,9 @@ def search_conversations_tool(
             if not conversations_data:
                 date_scope = f" in {_date_scope(start_dt, end_dt, display_clock)}" if start_dt or end_dt else ''
                 msg = none_found('conversations', f"matching query {query!r}{date_scope}")
-                withheld = _withheld_conversation_notes(withheld_locked, withheld_discarded)
+                withheld = _withheld_conversation_notes(
+                    withheld_locked, withheld_discarded, incomplete=bool(unreadable)
+                )
                 return with_keyword_note(
                     msg
                     + (f"\n{withheld}" if withheld else '')
@@ -968,7 +1037,7 @@ def search_conversations_tool(
                 "(semantic search returns the closest matches even when none is relevant; check before citing)"
             )
         result = result_header + '\n\n'
-        withheld = _withheld_conversation_notes(withheld_locked, withheld_discarded)
+        withheld = _withheld_conversation_notes(withheld_locked, withheld_discarded, incomplete=bool(unreadable))
         if withheld:
             result = withheld + '\n\n' + result
         admitted_ids: Set[str] = set()

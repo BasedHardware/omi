@@ -10,6 +10,7 @@ import struct
 import time
 from functools import partial
 from tempfile import TemporaryFile
+from typing import Any
 from urllib.parse import urlsplit
 
 import httpx
@@ -24,12 +25,13 @@ from utils.batch_pipeline.go_transport import (
     GoAdmissionUnavailable,
     read_workerd_receipt,
 )
+from utils.metrics import OMI_SYNC_DISPATCH_ATTEMPTS_TOTAL
 
 logger = logging.getLogger(__name__)
 # Never expose arbitrary remote headers or exception text to Cloud Logging.
 _REJECTION_TAGS = frozenset(
     'owner_proof byok_disabled wire envelope manifest expired deleted privacy privacy_pending receipt_conflict '
-    'invalid_input epoch_sealed store wav epoch generation funding route capture vendor_spans metadata'.split()
+    'record_busy record_timeout invalid_input epoch_sealed store wav epoch generation funding route capture vendor_spans metadata'.split()
 )
 
 
@@ -78,6 +80,46 @@ def successor_id(session):
 def upload_handle(keys):
     digest = keys[0] if len(keys) == 1 else hashlib.sha256(''.join(keys).encode()).hexdigest()
     return 'bp_go_' + digest
+
+
+class RetainedRecord:
+    """Prepare keys without admission, then submit only after the revision CAS."""
+
+    def __init__(self, uid, source, byok):
+        self.uid = uid
+        self.wire: dict[str, Any] = {'version': 1, 'lane': 'fresh', 'kind': 'native_record', 'record_source': source}
+        prepare = {**self.wire, 'record_source': {**source, 'prepare': True}}
+        reply = _call('POST', ADMISSION_PATH, uid, _json_bytes(prepare), byok=byok)
+        if not isinstance(reply, dict):
+            raise GoAdmissionRefused('invalid retained record manifest')
+        digest = reply.get('source_digest')
+        if not isinstance(digest, str) or not re.fullmatch('[0-9a-f]{64}', digest):
+            raise GoAdmissionRefused('invalid retained source digest')
+        self.wire['record_source'] = {**source, 'source_digest': digest}
+        keys = reply.get('chunk_keys') or []
+        ranges = reply.get('record_ranges') or []
+        if (
+            not isinstance(keys, list)
+            or not isinstance(ranges, list)
+            or not 1 <= len(keys) <= MAX_UPLOAD_CHUNKS
+            or len(set(keys)) != len(keys)
+            or len(ranges) != len(keys)
+            or any(not isinstance(key, str) or not re.fullmatch('[0-9a-f]{64}', key) for key in keys)
+            or any(not isinstance(span, dict) or span.get('revision') != source['revision'] for span in ranges)
+        ):
+            raise GoAdmissionRefused('invalid retained record manifest')
+        self._chunk_keys: list[str] = sorted(keys)
+        self.wire.update(chunk_keys=keys, record_ranges=ranges, total_files=len(keys))
+
+    def handle(self):
+        return upload_handle(self._chunk_keys)
+
+    def submit(self, *, record, send_by, grant):
+        if record['finish'] is not None:
+            self.wire['finish'] = record['finish']
+        return _submit(
+            self.uid, _json_bytes(self.wire), self.handle(), byok=record['byok'], send_by=send_by, grant=grant
+        )
 
 
 class Upload:
@@ -312,7 +354,7 @@ def _call(
     capture=None,
     replay=False,
     limit=65536,
-):
+) -> dict[str, Any] | None:
     origin, audience = workerd_endpoint()
     secret = session_edge_key().encode()
     if not secret and method == 'POST' and path in (AUDIO_CLAIM_PATH, AUDIO_PATH, AUDIO_SAVED_PATH, AUDIO_OWNED_PATH):
@@ -374,6 +416,8 @@ def _call(
             follow_redirects=False,
         ) as response:
             status = response.status_code
+            if status == 409 and path == RETRY_PATH:
+                return {'version': 1, 'refused': True}
             if status == 409 and (replay or path == '/internal/batch/session-receipt'):
                 raise AdmissionPrivacyBlocked('deleted session receipt')
             # A paid release must not read a workerd without the route as done: only 410 is final there.
@@ -400,6 +444,9 @@ def _call(
             if isinstance(error, (TimeoutError, httpx.TimeoutException)):
                 reason = 'timeout'
             _warn(status, reason)
+            if status == 503 and reason in {'record_busy', 'record_timeout'}:
+                # Workerd only sends these before publication. A lost reply remains ambiguous.
+                raise GoAdmissionRefused('retained record refused before admission', reason=failure) from None
             if status == 503 and reason == 'epoch_sealed':
                 # Only a single-request native claim can hand back on this proof.
                 raise AdmissionEpochSealed('session epoch sealed', reason=failure) from None
@@ -411,6 +458,20 @@ def _call(
         if status in {401, 403, 422}:
             raise GoAdmissionRefused('session workerd refused the request', reason=failure) from None
         raise GoAdmissionUnavailable('session workerd request unavailable', reason=failure) from None
+
+
+RETRY_PATH = '/internal/batch/session-retry'
+
+
+def owner_retry(uid, conversation_id):
+    reply = _call('POST', RETRY_PATH, uid, _json_bytes({'conversation_id': conversation_id}), timeout=15)
+    if reply is None:
+        return 404
+    if reply.get('refused') is True:
+        return 409
+    if reply.get('version') != 1 or reply.get('home_step') != 'transcribing':
+        raise GoAdmissionUnavailable('invalid retry receipt')
+    return 200
 
 
 def record_summary_delivery(uid, session_id, conversation_id, committed_at):
@@ -522,13 +583,29 @@ def require_ready_transport(uid):
         raise GoCohortRefused('Go session readiness probe failed', cause=RefusalCause.READINESS)
 
 
+def _count_dispatch(mode):
+    try:
+        OMI_SYNC_DISPATCH_ATTEMPTS_TOTAL.labels(mode=mode, app_build='unknown').inc()
+    except Exception:
+        logger.warning('event=sync_dispatch_metric_failed')
+
+
 def _submit(uid, body, handle, *, allow_staged=False, send_by=None, byok=False, grant=None, capture=None):
     bound = {} if send_by is None else {'send_by': send_by}
     if grant is not None:
         bound['grant'] = grant
     if capture:
         bound['capture'] = capture
-    reply = _call('POST', ADMISSION_PATH, uid, body, byok=byok, **bound)
+    try:
+        reply = _call('POST', ADMISSION_PATH, uid, body, byok=byok, **bound)
+    except (GoAdmissionRefused, AdmissionEpochSealed, AdmissionPrivacyPending, AdmissionPrivacyBlocked):
+        _count_dispatch('refused')
+        raise
+    except GoAdmissionUnavailable as error:
+        # These failures precede delivery. A lost reply may already have committed.
+        unsent = error.reason in (AdmissionFailure.PREFLIGHT, AdmissionFailure.IDENTITY, AdmissionFailure.CONNECT)
+        _count_dispatch('refused' if unsent else 'enqueue_uncertain')
+        raise
     dispositions = {'accepted', 'cache_hit', 'staged'} if allow_staged else {'accepted', 'cache_hit'}
     if (
         reply is None
@@ -540,7 +617,9 @@ def _submit(uid, body, handle, *, allow_staged=False, send_by=None, byok=False, 
         failure = AdmissionFailure.RECEIPT_MISMATCH
         if reply and reply.get('disposition') == 'staged':
             failure = AdmissionFailure.STAGED
+        _count_dispatch('enqueue_uncertain')
         raise GoAdmissionUnavailable('session admission has no accepted receipt', reason=failure)
+    _count_dispatch('acknowledged')
     return reply['disposition'] == 'accepted'
 
 
@@ -552,10 +631,18 @@ def _session_call(path, uid, body):
     return reply
 
 
-def claim_audio() -> list[tuple[str, str]]:
+def reserve_audio() -> int:
+    seconds = _session_call(AUDIO_CLAIM_PATH, '', {'reserve': True}).get('grant_seconds')
+    if type(seconds) is not int or not 0 <= seconds <= 86400:
+        raise GoAdmissionUnavailable('invalid audio credit')
+    return seconds
+
+
+def claim_audio(limit: int = AUDIO_CLAIM_LIMIT) -> tuple[list[tuple[str, str]], bool]:
     # Empty subject. Owner proofs require a nonempty uid.
-    claims = _session_call(AUDIO_CLAIM_PATH, '', {'limit': AUDIO_CLAIM_LIMIT}).get('sessions')
-    if not isinstance(claims, list) or len(claims) > AUDIO_CLAIM_LIMIT:
+    reply = _session_call(AUDIO_CLAIM_PATH, '', {'limit': limit})
+    claims = reply.get('sessions')
+    if not isinstance(claims, list) or len(claims) > limit:
         raise GoAdmissionUnavailable('invalid audio claims')
     result = []
     for claim in claims:
@@ -564,7 +651,7 @@ def claim_audio() -> list[tuple[str, str]]:
         ):
             raise GoAdmissionUnavailable('invalid audio target')
         result.append((claim['uid'], claim['session']))
-    return result
+    return result, reply.get('more') is True
 
 
 def hand_back_audio(uid, session):
@@ -778,3 +865,16 @@ def sealed_receipts(uid, epoch, after, *, early=False):
         receipts.append((content_id, handle, row['cancelled']))
         after = content_id
     return receipts
+
+
+def recording_offer(uid, offer):
+    return _session_call('/internal/batch/recording-offer', uid, offer)
+
+
+def recording_offer_shadow(uid, offer):
+    """The same plan with the reason of a refusal, without a receipt. Workerd answers it while custody is off."""
+    body = _json_bytes({**offer, 'shadow': True})
+    reply = _call('POST', '/internal/batch/recording-offer', uid, body, timeout=5, token_timeout=2)
+    if reply is None or reply.get('version') != 1:
+        raise GoAdmissionUnavailable('session route unavailable')
+    return reply

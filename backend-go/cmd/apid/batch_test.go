@@ -16,20 +16,16 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/prometheus/client_golang/prometheus"
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/deletionmarkercache"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/deletionmarkercache/deletionmarkercachetest"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/githubreleases"
-	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionprivacy"
-	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionstore"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore/docstoretest"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/redisx"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/redisx/redistest"
-	"github.com/BasedHardware/omi/backend-go/internal/queue/queuetest"
 	"github.com/BasedHardware/omi/backend-go/internal/session"
 )
 
@@ -285,22 +281,12 @@ func startSelected(t *testing.T, b *batch, mode, units string) (net.Addr, net.Ad
 
 func audioDatabase(t *testing.T) string {
 	t.Helper()
-	h := queuetest.Open(t, queuetest.Policy())
-	pool, err := pgxpool.New(t.Context(), h.URL)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer pool.Close()
-	if err := sessionstore.New(pool, h.Store).Migrate(t.Context()); err != nil {
-		t.Fatal(err)
-	}
-	if err := sessionprivacy.New(pool).Migrate(t.Context()); err != nil {
-		t.Fatal(err)
-	}
-	return h.URL
+	return sessionSchema.New(t)
 }
 
 func TestCombinedHTTP(t *testing.T) {
+	playbackEnv(t)
+	taskProviderEnv(t, "http://127.0.0.1:1")
 	bench := docstoretest.Open(t)
 	redis := redistest.Config(t, os.Getenv)
 	host, port, err := net.SplitHostPort(redis.Addr)
@@ -326,6 +312,11 @@ func TestCombinedHTTP(t *testing.T) {
 	t.Setenv("SPACES_SYNC_API_ENABLED", "false")
 	for _, mode := range []string{"read-only", "all"} {
 		t.Run(mode, func(t *testing.T) {
+			if mode == "all" {
+				t.Setenv("SUBSCRIPTION_LAUNCH_DATE", "2025-08-21")
+			} else {
+				t.Setenv("SUBSCRIPTION_LAUNCH_DATE", "")
+			}
 			// Read-only serving opens the session database only for synchttp-receipts-wait.
 			t.Setenv("APID_DATABASE_URL", audioDatabase(t))
 			// Each boot reads the flag store afresh: admit the viewer in one mode only.
@@ -476,19 +467,17 @@ func TestGateFailsClosedWhenRedisAndFirestoreFail(t *testing.T) {
 		t.Fatal("an unreadable marker was read as absent")
 	}
 }
-func TestFixtureRequiresDemoEmulator(t *testing.T) {
-	keys, _ := firebaseFixture(t, "demo-proof", "owner")
-	t.Setenv("APID_FIREBASE_JWKS_FILE", keys)
-	for name, tc := range map[string]struct{ project, host string }{
-		"no emulator": {"demo-proof", ""}, "non-demo project": {"ordinary", "127.0.0.1:18089"}, "remote emulator": {"demo-proof", "192.0.2.1:18089"},
-	} {
-		t.Run(name, func(t *testing.T) {
-			t.Setenv("FIRESTORE_PROJECT", tc.project)
-			t.Setenv("FIRESTORE_EMULATOR_HOST", tc.host)
-			_, err := new(batch).server(t.Context(), options{}, nil)
-			if err == nil || !strings.Contains(err.Error(), "APID_FIREBASE_JWKS_FILE") {
-				t.Fatalf("fixture startup error = %v", err)
-			}
-		})
+
+func TestTaskShareProfileFallback(t *testing.T) {
+	t.Parallel()
+	for text, want := range map[string]string{"- Sam Smith is a designer\n- interests": "Sam", "- Loves hiking": "", "Biography\n- Sam Smith": "", "- 李明 (Li Ming)": "李明"} {
+		user := map[string]any{"ai_user_profile": map[string]any{"profile_text": text}}
+		if got := taskFirstName(user); got != want {
+			t.Errorf("%q: %q, want %q", text, got, want)
+		}
+		user["name"] = "Alex Doe"
+		if got := taskFirstName(user); got != "Alex" {
+			t.Errorf("explicit name: %q", got)
+		}
 	}
 }

@@ -21,6 +21,7 @@ import (
 // A failed write must not pin every slot on the next pass. Use real Postgres
 // publication of drained sessions so no vendor or document write is involved.
 func TestPublishPassProtectsFreshAndRetriesAfterFailure(t *testing.T) {
+	t.Parallel()
 	b := openRecordBench(t, true)
 	ctx := t.Context()
 	if _, err := b.pool.Exec(ctx, `
@@ -75,6 +76,7 @@ func TestPublishPassProtectsFreshAndRetriesAfterFailure(t *testing.T) {
 }
 
 func TestPublishRotatesOwnersAndBorrowsVacancies(t *testing.T) {
+	t.Parallel()
 	now := time.Now()
 	p := recordPublisher{publicationSchedule: newPublicationSchedule(prometheus.NewRegistry())}
 	var page []sessionprivacy.PublicationCandidate
@@ -111,6 +113,7 @@ func TestPublishRotatesOwnersAndBorrowsVacancies(t *testing.T) {
 }
 
 func TestPublishWalkReachesQuietOwnerDuringFreshIngest(t *testing.T) {
+	t.Parallel()
 	b := openRecordBench(t, true)
 	ctx := t.Context()
 	if _, err := b.pool.Exec(ctx, `
@@ -241,6 +244,7 @@ func TestPublishBoundsConcurrentSubjects(t *testing.T) {
 }
 
 func TestPublishSlowPoisonDoesNotStarveSameOwner(t *testing.T) {
+	t.Parallel()
 	b := openRecordBench(t, true)
 	ctx := t.Context()
 	if _, err := b.pool.Exec(ctx, `
@@ -324,6 +328,7 @@ func TestPublicationEraseRaceKeepsPeerAndRefusesStaleReplay(t *testing.T) {
 }
 
 func TestPublishRetiresDrainedOutsideRecentWindow(t *testing.T) {
+	t.Parallel()
 	b := openRecordBench(t, true)
 	ctx := t.Context()
 	if _, err := b.pool.Exec(ctx, `
@@ -350,6 +355,7 @@ func TestPublishRetiresDrainedOutsideRecentWindow(t *testing.T) {
 }
 
 func TestPublishRevisitsLateDrainUnderContinuousIntake(t *testing.T) {
+	t.Parallel()
 	b := openRecordBench(t, true)
 	ctx := t.Context()
 	if _, err := b.pool.Exec(ctx, `
@@ -387,6 +393,7 @@ func TestPublishRevisitsLateDrainUnderContinuousIntake(t *testing.T) {
 }
 
 func TestShutdownLetsTheFirstCreateFinish(t *testing.T) {
+	t.Parallel()
 	f, wire := closedUpload(t, true)
 	if code := f.post(f.uid, wire); code != http.StatusOK {
 		t.Fatalf("admit: %d", code)
@@ -410,6 +417,7 @@ func TestShutdownLetsTheFirstCreateFinish(t *testing.T) {
 }
 
 func TestUnpublishedSessionsGauge(t *testing.T) {
+	t.Parallel()
 	b := openRecordBench(t, true)
 	if _, err := b.pool.Exec(t.Context(), `INSERT INTO queue_tenants(uid) VALUES ('a'),('refused');
 		INSERT INTO session_owner_privacy(uid,revision,generation,memo_token,refused,deleting) VALUES ('refused',now(),1,'',true,false);
@@ -435,6 +443,51 @@ func TestUnpublishedSessionsGauge(t *testing.T) {
 	for _, step := range []string{"create", "update"} {
 		if !strings.Contains(body, `omi_go_batch_unpublished_sessions_over_1h{step="`+step+`"} 1`) {
 			t.Errorf("%s gauge missing or wrong:\n%s", step, body)
+		}
+	}
+}
+
+// Keep the dirty rows out of both intake windows and beyond the key walk.
+func TestPublishWalksPastParkedDirtyPage(t *testing.T) {
+	t.Parallel()
+	b := openRecordBench(t, true)
+	ctx := t.Context()
+	if _, err := b.pool.Exec(ctx, `
+		INSERT INTO queue_tenants(uid) VALUES ('a'),('z');
+		INSERT INTO sessions(uid,session_id,conversation_id,capture_start_s,capture_end_s,revision,flushed)
+			SELECT 'a',i::text,i::text,1,2,1,1 FROM generate_series(1,4096) i;
+		INSERT INTO sessions(uid,session_id,conversation_id,capture_start_s,capture_end_s,revision,dirty_since,last_result_at,summary_at)
+			SELECT 'z',i::text,i::text,1,2,1,now()-interval '1 hour'+i*interval '1 second',now(),now()
+			FROM generate_series(1,129) i;
+		ANALYZE sessions;
+	`); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	var p recordPublisher
+	for i := 1; i <= 128; i++ {
+		p.park(sessionprivacy.PublicationCandidate{UID: "z", ID: fmt.Sprint(i)}, now)
+	}
+	for pass := range 2 {
+		page, next, err := b.privacy.PublicationPage(ctx, now, p.cursor)
+		if err != nil {
+			t.Fatal(err)
+		}
+		selected := p.selectPage(page, now)
+		p.advance(page, selected, next)
+		if pass == 0 && (len(page) != 128 || len(selected) != 0) {
+			t.Fatal("expected only parked sessions on the first dirty page")
+		}
+		if pass == 0 {
+			canceled, cancel := context.WithCancel(ctx)
+			cancel()
+			s := sessionRuntime{privacy: b.privacy, records: &p}
+			if err := s.publish(canceled); !errors.Is(err, context.Canceled) || p.cursor != next {
+				t.Fatalf("canceled pass changed the cursor or lost its error: %v", err)
+			}
+		}
+		if pass == 1 && (len(selected) != 1 || selected[0].ID != "129") {
+			t.Fatal("second pass did not reach the next dirty session")
 		}
 	}
 }

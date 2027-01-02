@@ -1,0 +1,78 @@
+{
+  "cases": [
+    {
+      "id": "wave9-awi-workstreams-append",
+      "sha256": "518f24bba739a414c2bbceeed4c5c8d703c7b979aa74126c7f5728e633f0805a"
+    },
+    {
+      "id": "wave9-awi-workstreams-artifact",
+      "sha256": "5454fe89b13c72cefed4eec6c58610174d63e1cf27f3c38e4a75d1a449f9b5b2"
+    },
+    {
+      "id": "wave9-awi-workstreams-artifacts",
+      "sha256": "06200e892fc3bf68cbb7b8ed13ba9c66c9faeb7636cd76ddff392c43cf644781"
+    },
+    {
+      "id": "wave9-awi-workstreams-checkpoint",
+      "sha256": "343795a33776b6f5de91f2fed682232aae81ef2aa2d0d9447d97a3f13be74bb0"
+    },
+    {
+      "id": "wave9-awi-workstreams-checkpoints",
+      "sha256": "1c55bb371f0d6e9a9aea3d13495d9f367ee75bbdd3ccc96e05c7f94fba036a9d"
+    },
+    {
+      "id": "wave9-awi-workstreams-dismiss",
+      "sha256": "e5febd7f368aaa8a8b05140bc93abc50348b8e2aed0b07d4c673221e7aea4305"
+    },
+    {
+      "id": "wave9-awi-workstreams-events",
+      "sha256": "10e3bddef7f5d246316dee549f54f1b10222d23a7011e91ccb38d277d44dd49f"
+    },
+    {
+      "id": "wave9-awi-workstreams-focus",
+      "sha256": "cc4e8096f23d46d256eb6f9cbd9374ca3a9c4682fe4dd078fc1d33181bb37b34"
+    },
+    {
+      "id": "wave9-awi-workstreams-resolve",
+      "sha256": "312e4e4f1c747461a790560f49c497e21429ba83d59bf3c8b8c503f47f017826"
+    },
+    {
+      "id": "wave9-awi-workstreams-review",
+      "sha256": "fe418ae32c754c366b25f1e48d64bc9c61f173079d12e00d9b15ff4626031fdc"
+    },
+    {
+      "id": "wave9-awi-workstreams-seen",
+      "sha256": "0b9c8ee818955b86dd9fd2fc3bfc72db1b74cb1fc9e5565aa1b548bbaf11fb36"
+    },
+    {
+      "id": "wave9-awi-workstreams-start",
+      "sha256": "903bfa12713fd7dccd06a728466bda69e8e9ccd0395a5dc22ad08bccd2ac0cc3"
+    },
+    {
+      "id": "wave9-awi-workstreams-stats",
+      "sha256": "a7718967f24e103523480d7468bb5bf22910f7eb7a5fe5d85aa62db3ed84bde0"
+    },
+    {
+      "id": "wave9-awi-workstreams-stop",
+      "sha256": "5e2e57315be7052734f0428e247ecfb54bf470fd2b71194ca25ef94cbd5db492"
+    }
+  ],
+  "python": {
+    "commit": "b2fed48c3d57e724085f7ae548f3e86da67d535c",
+    "recorder": "port-goldens/1"
+  },
+  "python_sources": {
+    "backend/database/focus_sessions.py": "3c0f8d00e777213468e4bba998f0e605436060d81e22bcb9cea5e83c682fae71",
+    "backend/database/processing_attention.py": "02e84948aef66c0ac27e973eb74b135a15e3ad76286550878dfe4d2d52460123",
+    "backend/database/workstreams.py": "d8fc0cbcf4a475c3e015405d6b0a305a1eaeb83bfe1381dcb1b5927411442690",
+    "backend/models/focus_session.py": "efdc10de517b2c5fa47977e3cc5d5c72a0c2b3838d9ddbd7752a11c6aef30f05",
+    "backend/models/pending_work.py": "830e9c2b457b2b54f421b601782ca52bab609e9231b476faa121d8583428456a",
+    "backend/models/workstream.py": "9469b44e22012f0a0c48f671e62d3d98be863a24a04cc1a2d964bfee2affe8ef",
+    "backend/routers/canonical_task_access.py": "947fd83c69fb03a6bc2017978cd6f0cc846f6fd7dfc31ad82cbc180b8a95a796",
+    "backend/routers/focus_sessions.py": "1d6ef90cc686895f06bba40a40ef3f8b24695df0877ef3a49615b77d9330e300",
+    "backend/routers/pending_work.py": "851323471ec518bb61de4d8413a81ba9da4dc0b51034b54ffe6cb1b806386046",
+    "backend/routers/workstreams.py": "eab2649903856b391e0c1db2a2b7ef4cd22d497bab0a171f7bd50501a481d2f5"
+  },
+  "schema": "parity-manifest/v1",
+  "unit": "wave9-awi-workstreams"
+}

@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:omi/env/physical_qualification.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_crashlytics/firebase_crashlytics.dart';
@@ -36,6 +37,14 @@ class CrashlyticsManager {
     // _ensureFirebaseApp). applyBuildProvenanceKeys no-ops when no Firebase
     // app exists so host tests do not throw [core/no-app].
     await applyBuildProvenanceKeys();
+    // Flush any OS-delivered MetricKit diagnostics queued before Firebase came up.
+    if (!kDebugMode && defaultTargetPlatform == TargetPlatform.iOS) {
+      unawaited(
+        const MethodChannel('com.omi/phone_battery')
+            .invokeMethod<void>('flushMetricKitCrashlytics')
+            .catchError((Object _) {}),
+      );
+    }
   }
 
   /// Attach git SHA / build number so a Crashlytics issue resolves to a

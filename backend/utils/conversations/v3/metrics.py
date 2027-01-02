@@ -47,10 +47,20 @@ def safe_metric(fn: Callable[[], None]) -> None:
 
 
 RECONCILES = Counter('omi_conversations_v3_reconciles_total', 'Builder and processing outcomes', ['outcome'])
+FINAL_REFUSALS = Counter(
+    'omi_conversations_v3_reconcile_final_refusals_total',
+    'Reconcile refusals observed on the configured last delivery, not confirmed Cloud Tasks deletions',
+    ['task_type', 'reason'],
+)
 PARK_DECISIONS = Counter(
     'omi_conversations_v3_park_decisions_total',
     'Background park events by set-aside decision and rejected document kind',
     ['decision', 'rejected_kind'],
+)
+BACKOFF_OWNERS = Counter(
+    'omi_conversations_v3_backoff_owners_total',
+    'Owners parked over two hours with loaded pending speech, sampled at most once per owner per 75 minutes',
+    ['reason'],
 )
 RECENT_SPEECH_BLOCKED = Counter(
     'omi_conversations_v3_recent_speech_blocked_total',
@@ -76,6 +86,7 @@ for _reason in (
     'v3_multipart_writer_disabled',
     'v3_source_closure_budget',
 ):
+    BACKOFF_OWNERS.labels(_reason)
     RECENT_SPEECH_BLOCKED.labels(_reason)
     BLOCKED.labels(_reason, 'over_a_day')  # From zero: increase() misses the first count of a new series.
 SET_ASIDE = Counter(
@@ -84,10 +95,18 @@ SET_ASIDE = Counter(
     'outcome full is a park whose list had no room. source_deleted counts recordings their owner deleted, and is no park',
     ['reason', 'outcome'],
 )
+# Export a baseline before the first deletion or unreadable backfill source.
+for _outcome in ('set_aside', 'left'):
+    SET_ASIDE.labels('source_deleted', _outcome)
+# Count confirmed target retries once per committed window, including shared recordings.
+TARGET_DELETED = SET_ASIDE.labels('target_deleted', 'terminal')
+for _stopped in ('under_a_day', 'over_a_day'):
+    BLOCKED.labels('backfill_source_unreadable', _stopped)
+
 END_LOCK_WAIT_SECONDS = Histogram(
     'omi_conversations_v3_end_lock_wait_seconds',
     'Seconds the builder pass of a user End spent getting the account builder lock, by how it ended: free '
-    '(not held), busy (held, answered at once), got or gave_up (after waiting, end_priority.py), stopped',
+    '(not held), got or gave_up (after waiting, end_priority.py), stopped',
     ['outcome'],
     buckets=(0.25, 0.5, 1, 2, 3, 5, 8, 12),
 )
@@ -134,6 +153,10 @@ ADOPTED = Counter('omi_conversations_v3_adopted_total', 'Existing derived rows a
 QUARANTINED_PENDING = Counter(
     'omi_conversations_v3_quarantined_pending_total',
     'Stale pending recordings set aside at each sweep, including owners with other runnable work',
+)
+SWEEP_OUTSIDE_WINDOW = Gauge(
+    'omi_conversations_v3_sweep_outside_window',
+    'Pending recordings older than the recovery sweep window at the last count',
 )
 SWEEP_STEPS = Counter(
     'omi_conversations_v3_sweep_steps_total',
@@ -503,6 +526,14 @@ def observe_summary_wait(until, result):
 # below are written for every account and read by nothing but these series and offline comparisons.
 END_REQUESTED_FIELD = 'v3_end_requested_at'
 FIRST_TITLE_FIELD = 'v3_first_title_at'
+EARLY_NAME_CALLS = Counter('omi_conversations_v3_early_name_calls_total', 'Early name gateway attempts')
+EARLY_NAME_USD = Counter('omi_conversations_v3_early_name_usd_total', 'Luna cost from usage or the request ceiling')
+EARLY_NAME_DELAY = Histogram(
+    'omi_conversations_v3_early_name_delay_seconds',
+    'Seconds after the quiet deadline',
+    buckets=(1, 2, 5, 10, 20, 30, 60, 120, 300),
+)
+EARLY_NAME_TASKS = Counter('omi_conversations_v3_early_name_tasks_total', 'Early name tasks', ['outcome'])
 END_REQUEST_RESULTS = ('matched', 'missing')
 END_REQUEST_TO_SUMMARY = Histogram(
     'omi_conversations_v3_end_request_to_summary_seconds',
@@ -598,9 +629,9 @@ def _stored_title(row):
 def first_title_stamp(prior, write, now):
     """``{FIRST_TITLE_FIELD: now}`` for the write that gives a derived row its first valid title, else ``{}``.
 
-    ``prior`` is the stored row (empty for a new one) and ``write`` what is about to be stored over it. The
-    stamp is set once: a row that already holds the stamp, or already had a valid title, gets nothing, so a
-    row titled before this stamp existed stays without one. Backfilled rows are left alone. Pure.
+    ``prior`` is the stored row (empty for a new one) and ``write`` what is about to be stored over it. An
+    early name counts only when the finished card or an outline title replaces it. Never replace a stamp or backdate
+    an existing finished title. Backfilled rows are left alone.
     """
     if (
         write.get('v3_derived', prior.get('v3_derived')) is not True
@@ -610,7 +641,11 @@ def first_title_stamp(prior, write, now):
         return {}
     if write.get(FIRST_TITLE_FIELD) or prior.get(FIRST_TITLE_FIELD):
         return {}
-    if valid_title(_stored_title(prior)) or not valid_title(_stored_title(write)):
+    early = prior.get(policy.LIVE_TITLE_STATE) == 'published'
+    still_early = write.get(policy.LIVE_TITLE_STATE, 'published') == 'published'
+    if early and still_early and write.get('status', prior.get('status')) == 'in_progress':
+        return {}
+    if (not early and valid_title(_stored_title(prior))) or not valid_title(_stored_title(write)):
         return {}
     return {FIRST_TITLE_FIELD: now}
 
@@ -793,7 +828,7 @@ AUDIO_PURGES = Counter(
     'Released-recording audio purge steps: custody invalidated, held, intakes or Go speech unfinished, audio erased',
     ['outcome'],
 )
-for outcome in ('custody_invalidated', 'held', 'intakes_pending', 'intakes_failed', 'go_waiting', 'erased'):
+for outcome in ('custody_invalidated', 'held', 'intakes_pending', 'intakes_failed', 'go_waiting', 'blocked', 'erased'):
     AUDIO_PURGES.labels(outcome)
 
 
@@ -863,3 +898,81 @@ OUTLINE_REPLAY_INPUT = Counter(
     'omi_conversations_v3_outline_replay_estimated_input_tokens_total',
     'Estimated prompt text tokens avoided on exact replay (four characters per token)',
 )
+
+
+PURGE_CONTROL = Gauge(
+    'omi_recording_purge_control',
+    'Latest durable recording purge observation. Missing series are unknown.',
+    ('measure',),
+)
+_PURGE_TOTALS = (
+    'scanned',
+    'due',
+    'excluded',
+    'approved',
+    'admitted',
+    'failed',
+    'deferred',
+    'retried',
+    'settled',
+    'quarantined',
+    'unknown',
+    'mismatch',
+    'generations',
+    'bytes',
+) + tuple(
+    'excluded_' + reason
+    for reason in (
+        'private',
+        'owner',
+        'owner_limit',
+        'interval',
+        'not_due',
+        'intake',
+        'intake_limit',
+        'custody',
+        'fanout',
+        'go',
+        'history',
+        'listing',
+        'claim',
+        'prior_claim',
+        'dependency',
+        'delayed',
+        'hold',
+        'coverage',
+        'version',
+        'shared',
+        'storage',
+        'canonical',
+        'empty',
+    )
+)
+
+
+def purge_status(row):
+    if not row.get('heartbeat'):
+        return
+    now = datetime.now(timezone.utc)
+    deadline = row.get('delayed_readback_due')
+    readback_deadline = deadline.timestamp() if deadline else 0
+    if not deadline and row['mode'] == 'pilot' and (not row.get('readback') or row.get('delayed')):
+        # Includes older receipts that counted outstanding checks without a deadline.
+        readback_deadline = row['expires'].timestamp() + 300
+    values = {k: row['totals'].get(k, 0) for k in _PURGE_TOTALS}
+    values.update(
+        remaining=row['remaining'],
+        stopped=int(row['stopped']),
+        heartbeat=row['heartbeat'].timestamp(),
+        armed_at=row['armed_at'].timestamp(),
+        stopped_at=row['stopped_at'].timestamp() if row.get('stopped_at') else 0,
+        safety=int(row['reason'] in ('unknown', 'mismatch', 'fence', 'timeout')),
+        failures=int(row['reason'] in ('failure_rate', 'execution')),
+        lease_until=row['lease']['until'].timestamp() if row['lease'] else 0,
+        readback_deadline=readback_deadline,
+        readback_due=int(0 < readback_deadline <= now.timestamp()),
+        oldest=(now - row['oldest']).total_seconds() if row['oldest'] else float('nan'),
+        growth=row['growth'] if row['growth'] is not None else float('nan'),
+    )
+    for key, value in values.items():
+        PURGE_CONTROL.labels(key).set(value)

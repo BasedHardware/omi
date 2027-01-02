@@ -1,0 +1,26 @@
+{
+  "cases": [
+    {
+      "id": "wave11n-firmware-latest",
+      "sha256": "8681885699396b4247ce750bd3d5a018883a2acc989317f2c77a290e03280b04"
+    },
+    {
+      "id": "wave11n-firmware-stable",
+      "sha256": "1f5dd91cd1f678a78cbd9bb750cfbae79e00cde5d1d8377bd7da0b463f65d560"
+    },
+    {
+      "id": "wave11n-firmware-version",
+      "sha256": "0ad1cab84c620ded482a2a6406909e71a3dbc1e84fc7b90f01609dd2543feb8d"
+    }
+  ],
+  "python": {
+    "commit": "3d8ee14833a80bf5e0a96030a7cac2c83851ed73",
+    "recorder": "port-goldens/1"
+  },
+  "python_sources": {
+    "backend/routers/firmware.py": "60ab335b5bebbd380f6535366c83d6f9ff6e723a2a62866a5bd6c41e209f33c7",
+    "backend/utils/github_releases.py": "57141b97e46e91dd0bc6dca3f6c9b1f8cbe615c6425858763f1e1aa36d12149e"
+  },
+  "schema": "parity-manifest/v1",
+  "unit": "wave11n-firmware"
+}

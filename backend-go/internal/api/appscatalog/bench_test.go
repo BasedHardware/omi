@@ -13,6 +13,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/api/appscatalog/rules"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix/apitest"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/apix/apixtest"
 )
 
 const (
@@ -28,8 +29,10 @@ type ports struct {
 	installs             map[string]int64
 	reviews              map[string][]rules.ReviewEntry
 	enabled              []string
+	access               []string
 	grant                appscatalog.TesterGrant
 	deleting             map[string]bool
+	currentDeleting      map[string]bool
 	checkedCreators      []string
 	paid                 bool
 	usage                appscatalog.Usage
@@ -91,7 +94,17 @@ func (b bench) ByID(_ context.Context, _ apix.Call, id string) (appscatalog.App,
 func (b bench) ByIDs(_ context.Context, _ apix.Call, ids []string) ([]appscatalog.App, error) {
 	var records []map[string]any
 	for _, id := range slices.Sorted(slices.Values(ids)) {
-		if record, found := b.byID[id]; found {
+		record, found := b.byID[id]
+		if !found {
+			for _, rows := range [][]map[string]any{b.public, b.popular, b.own} {
+				for _, row := range rows {
+					if row["id"] == id {
+						record = row
+					}
+				}
+			}
+		}
+		if record != nil {
 			records = append(records, record)
 		}
 	}
@@ -112,6 +125,8 @@ func (b bench) Tester(context.Context, apix.Call) (appscatalog.TesterGrant, erro
 	b.log = append(b.log, "tester")
 	return b.grant, b.err
 }
+
+func (b bench) Access(context.Context, apix.Call, string) ([]string, error) { return b.access, b.err }
 
 func (b bench) Paid(context.Context, apix.Call, string) (bool, error) { return b.paid, b.err }
 
@@ -134,6 +149,17 @@ func (b bench) Reviews(_ context.Context, _ apix.Call, ids []string) (map[string
 
 func (b bench) Usage(context.Context, apix.Call, string) (appscatalog.Usage, error) {
 	return b.usage, b.usageErr
+}
+
+func (b bench) CurrentDeleting(ctx context.Context, call apix.Call, uids []string) (map[string]bool, error) {
+	if b.currentDeleting != nil {
+		out := map[string]bool{}
+		for _, uid := range uids {
+			out[uid] = b.currentDeleting[uid]
+		}
+		return out, b.err
+	}
+	return b.Deleting(ctx, call, uids)
 }
 
 func (b bench) Deleting(_ context.Context, _ apix.Call, uids []string) (map[string]bool, error) {
@@ -177,7 +203,14 @@ func (b bench) do(r request) (apix.Output, string, error) {
 		if route.Pattern != r.pattern {
 			continue
 		}
-		out, err := route.Handle(b.t.Context(), apitest.CallForTest(b.t, r.as), in)
+		call := apitest.CallForTest(b.t, r.as)
+		if route.Policy.OptionalFirebaseAudience {
+			call = apixtest.NewCall(b.t.Context(), b.t, apixtest.Spec{
+				Principal: apix.Principal{Class: apix.AuthNone}, AudienceUID: r.as,
+				Unit: unit.Name, Method: route.Method, Pattern: route.Pattern,
+			})
+		}
+		out, err := route.Handle(b.t.Context(), call, in)
 		var raw strings.Builder
 		encoder := json.NewEncoder(&raw)
 		encoder.SetEscapeHTML(false)

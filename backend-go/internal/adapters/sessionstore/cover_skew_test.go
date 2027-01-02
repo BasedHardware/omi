@@ -9,6 +9,7 @@ import (
 
 // A drained seal and many expired chunks used to cause a full owner scan per chunk.
 func TestCoverDueSkew(t *testing.T) {
+	t.Parallel()
 	s, _ := testStore(t)
 	ctx := t.Context()
 	_, err := s.pool.Exec(ctx, `
@@ -151,7 +152,7 @@ func coverPageBlocks(t *testing.T, s *Store, after string) int {
 			Reads int `json:"Shared Read Blocks"`
 		}
 	}
-	err := s.pool.QueryRow(ctx, "EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) "+coverDueSQL, after, 50).Scan(&plan)
+	err := s.pool.QueryRow(ctx, "EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) "+coverDueSQL, after, s.locked.From, s.locked.Until, 50).Scan(&plan)
 	if err != nil {
 		t.Fatal(err)
 	}

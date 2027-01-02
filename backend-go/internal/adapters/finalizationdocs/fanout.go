@@ -3,11 +3,13 @@ package finalizationdocs
 import (
 	"context"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/finalization"
 	"github.com/BasedHardware/omi/backend-go/internal/finalization/rules"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
+	"github.com/BasedHardware/omi/backend-go/internal/playback"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
 )
 
@@ -273,7 +275,7 @@ func boundConversation(tx *docstore.Tx, claim finalization.Claim) boundSnapshot 
 	if claim.Intent.FoldedSync() {
 		id = foldedJobID(row, field[map[string]any](row, foldedCustodyField))
 	}
-	if field[bool](row, "deleted") || field[bool](row, "is_deleted") ||
+	if docstore.ConversationDeletionFlag(row) || removed(row) ||
 		(field[bool](row, "discarded") && !ownedDiscard) || field[bool](row, "is_locked") || field[string](row, "data_protection_level") == "private" ||
 		id != claim.Intent.JobID || field[int64](row, "finalization_revision") != claim.Intent.Revision {
 		return boundSnapshot{ref: ref}
@@ -281,8 +283,16 @@ func boundConversation(tx *docstore.Tx, claim finalization.Claim) boundSnapshot 
 	return boundSnapshot{ref: ref, row: row, version: version}
 }
 
+// removed is generation_disclosure._removed: text or audio is gone for good. Audio still waiting
+// for its purge is not final, so it is left out.
+func removed(row document) bool {
+	return slices.ContainsFunc(playback.WithdrawalReadFields(), func(name string) bool {
+		return name != "v3_audio_purge_pending" && playback.Withdrawn(playback.Doc{name: row[name]})
+	})
+}
+
 func conversationTombstoned(tx *docstore.Tx, ref finalization.Ref) (bool, error) {
-	tombstone, err := docstore.Doc("users", ref.Owner, "deleted_conversations", ref.ID)
+	tombstone, err := docstore.Doc("users", ref.Owner, docstore.ConversationTombstones, ref.ID)
 	if err != nil {
 		return false, err
 	}

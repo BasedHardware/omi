@@ -23,6 +23,7 @@ import (
 // the real Python app on three read routes; the hook records on exactly the routes
 // cmd/apid/python_activity.json marks, as cmd/apid installs it.
 func TestActivityOnReadOnlyRoutes(t *testing.T) {
+	t.Parallel()
 	records := pythonRecords(t)
 	replay(t, "testdata/activity", func(t *testing.T, e env) apix.Unit {
 		t.Helper()
@@ -35,7 +36,7 @@ func TestActivityOnReadOnlyRoutes(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		reviews := review.Unit(reviewstore.New(e.Docs, e.Clock, secret, nil), true, true)
+		reviews := review.Unit(reviewstore.New(e.Docs, e.Clock, secret, nil), true, func() bool { return true })
 		reviews.Reasons = review.Reasons() // as cmd/apid's review()
 		combined := apix.Unit{Name: "activity"}
 		for _, u := range []apix.Unit{chatsessions.Unit(chats, chats), deletion, reviews} {

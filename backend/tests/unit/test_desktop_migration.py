@@ -156,6 +156,7 @@ client_stub.get_firestore_client = MagicMock(return_value=mock_db)
 client_stub.run_transactional = MagicMock()
 client_stub.run_in_transaction = MagicMock()
 client_stub.is_document_size_limit_error = MagicMock(return_value=False)
+client_stub.is_expired_transaction_error = MagicMock(return_value=False)
 # database.screen_activity imports the data-plane seam's lazy proxy at its own
 # import site (see database/_client.py's get_data_plane_firestore_client()).
 client_stub.data_plane_db = mock_db
@@ -2290,23 +2291,6 @@ class TestLegacyConversationRecovery:
 
         recovery_query.start_after.assert_called_once_with({'__name__': cursor_ref})
         assert result == {
-            'restored': 0,
-            'skipped_existing': 0,
-            'has_more': False,
-            'next_cursor': None,
-        }
-
-    def test_released_recovery_route_is_inert_under_universal_candidate_authority(self):
-        """Released shape stays decodable without moving historical rows to action items."""
-        with patch.object(
-            staged_router.staged_tasks_db,
-            'restore_legacy_conversation_items',
-            side_effect=AssertionError('retired recovery must not bypass Candidate authority'),
-        ):
-            result = staged_router.restore_legacy_conversation_items(uid='test-uid', limit=50, cursor=None)
-
-        assert result == {
-            'status': 'ok',
             'restored': 0,
             'skipped_existing': 0,
             'has_more': False,

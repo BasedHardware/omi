@@ -15,6 +15,7 @@ from google.api_core.exceptions import DeadlineExceeded, ServiceUnavailable
 
 from database import conversation_tombstones, sync_capture_clock
 from database.conversation_disclosure import NO_SPEECH_TITLE
+from database.conversation_markers import ConversationMarkersUnavailable
 from routers import conversations as routes, integration
 from tests.unit import test_go_merge_redirect as redirects
 from tests.unit.test_go_merge_redirect import delete  # noqa: F401
@@ -359,7 +360,7 @@ def test_uncut_rows_keep_the_same_response_bytes(store, app, monkeypatch, endpoi
     ours = app(endpoint)
     assert set(_by_id(ours)) == {'card', 'legacy', 'empty-list', 'visible'}
     assert ours.text.count('kept') == 6 and ours.text.count('withdrawn') == 3
-    monkeypatch.setattr(media_disclosure, 'visible_cards', lambda uid, rows: rows)
+    monkeypatch.setattr(media_disclosure, 'visible_cards', lambda uid, rows, *, for_search=False: rows)
     assert app(endpoint).content == ours.content
 
 
@@ -742,13 +743,20 @@ def test_an_app_gets_nothing_of_a_card_made_from_something_deleted_whatever_the_
         assert visible_cards(UID, [row], owner=True) == mine
 
 
-def test_an_app_gets_nothing_if_a_recording_of_the_card_was_merged_with_a_deleted_one(store):
+def _shown_to_others(row):
+    """To an app, and to anyone who opens the shared link."""
+    app, link = visible_cards(UID, [row]) != [], project_card(UID, row['id'], row) is not None
+    assert app == link
+    return app
+
+
+def test_nobody_else_gets_a_card_with_a_recording_that_was_merged_with_a_deleted_one(store):
     """The card still names the recording it was made from, and that one moved into ``target``."""
     row = dict(_row('card'), v3_recording_ids=_install(store, 'merged'), transcript_segments=SPEECH)
     store._rows['target']['sync_merged_from'].append('donor')
-    assert visible_cards(UID, [row]) == [row]
+    assert visible_cards(UID, [row]) == [row] and _shown_to_others(row)
     store.tombstones.add('donor')
-    assert visible_cards(UID, [row]) == []
+    assert not _shown_to_others(row)
 
 
 @both
@@ -842,7 +850,7 @@ ORIGINS_UNKNOWN = {
 @pytest.mark.parametrize('case', ORIGINS_UNKNOWN)
 def test_an_app_gets_nothing_of_a_card_that_does_not_say_what_it_was_made_from(store, case, recorded):
     row = _recorded(store, recorded, **ORIGINS_UNKNOWN[case])
-    assert visible_cards(UID, [row]) == []
+    assert not _shown_to_others(row)
     assert visible_cards(UID, [row, store._rows['visible']]) == [store._rows['visible']]
 
 
@@ -867,10 +875,10 @@ def test_what_a_merge_leaves_behind_is_not_a_deletion(store, world, delete, left
     store._rows.update(world.rows)
     assert visible_cards(UID, [card]) == [card]
     store.moved['source'] = 'elsewhere'
-    assert visible_cards(UID, [card]) == [card] * (left != 'marker')
+    assert visible_cards(UID, [card]) == [card] * (left != 'marker') and _shown_to_others(card) is (left != 'marker')
     store.moved.clear()
     store.tombstones.add('last')
-    assert visible_cards(UID, [card]) == []
+    assert not _shown_to_others(card)
 
 
 @pytest.mark.parametrize('left', ['nothing', 'marker', 'redirect'])
@@ -896,10 +904,10 @@ def test_a_card_merged_again_is_hidden_when_a_source_of_the_first_merge_is_delet
         for cid in ('source', 'last'):
             world.rows[cid] = _row(cid, deleted=True, sync_merged_into='merged')
     store._rows.update(world.rows)
-    assert visible_cards(UID, [card]) == [card] * (not before)
+    assert visible_cards(UID, [card]) == [card] * (not before) and _shown_to_others(card) is not before
     store.tombstones.add(deleted)
     store.moved.pop(deleted, None)
-    assert visible_cards(UID, [card]) == []
+    assert not _shown_to_others(card)
 
 
 def test_a_card_merged_three_times_still_names_the_sources_of_the_first_merge(store, world):
@@ -911,19 +919,65 @@ def test_a_card_merged_three_times_still_names_the_sources_of_the_first_merge(st
     world.merge('thrice', 'twice', 'final')
     card = world.rows['thrice']
     store._rows.update(world.rows)
-    assert visible_cards(UID, [card]) == [card]
+    assert visible_cards(UID, [card]) == [card] and _shown_to_others(card)
     store.tombstones.add('source')
-    assert visible_cards(UID, [card]) == []
+    assert not _shown_to_others(card)
 
 
 def test_a_redirect_of_a_redirect_still_leads_to_the_merged_card(store):
     row = _stored(store, claims=[('card', 0.2, 10)], external_data=_merge('first', 'last'))
     _left(deleted=True, sync_merged_into='middle')(store)
     store._rows['middle'] = _row('middle', deleted=True, sync_merged_into='card')
-    assert visible_cards(UID, [row]) == [row]
+    assert visible_cards(UID, [row]) == [row] and _shown_to_others(row)
     # The owner can delete a source that a merge already moved.
     store.tombstones.add('first')
-    assert visible_cards(UID, [row]) == []
+    assert not _shown_to_others(row)
+
+
+@pytest.mark.parametrize('merges,shown', [(15, True), (16, False), (40, False)])
+def test_a_shared_page_follows_a_chain_of_merges_only_so_far(store, monkeypatch, merges, shown):
+    row = dict(_row('card'), external_data=_merge('source-0'), transcript_segments=SPEECH)
+    for n in range(merges):
+        into = f'source-{n + 1}' if n + 1 < merges else 'card'
+        store._rows[f'source-{n}'] = _row(f'source-{n}', deleted=True, sync_merged_into=into)
+    read, get_all = [], store.get_all
+    monkeypatch.setattr(store, 'get_all', lambda refs, *a, **k: read.extend(refs) or get_all(refs, *a, **k))
+    assert (project_card(UID, 'card', row) is not None) is shown
+    assert len(read) <= 2 * 16
+
+
+@pytest.mark.parametrize('field', ['sources', 'donors'])
+@pytest.mark.parametrize('many,shown', [(500, True), (501, False)])
+def test_a_shared_page_asks_about_only_so_many_merged_conversations(store, monkeypatch, field, many, shown):
+    monkeypatch.setattr(media_disclosure, 'deleted_ids', lambda *_, **__: set())
+    ids = [f'source-{n}' for n in range(many)]
+    row = dict(_row('card'), transcript_segments=SPEECH)
+    row.update({'external_data': _merge(*ids)} if field == 'sources' else {'sync_merged_from': ids})
+    read, get_all = [], store.get_all
+    monkeypatch.setattr(store, 'get_all', lambda refs, *a, **k: read.extend(refs) or get_all(refs, *a, **k))
+    assert (project_card(UID, 'card', row) is not None) is shown
+    assert shown or read == []
+
+
+@pytest.mark.parametrize('many,shown', [(249, True), (251, False)])
+def test_a_shared_page_counts_the_merges_before_a_merge_too(store, monkeypatch, many, shown):
+    monkeypatch.setattr(media_disclosure, 'deleted_ids', lambda *_, **__: set())
+    ids = [f'source-{n}' for n in range(many)]
+    for cid in ids:
+        store._rows[cid] = _row(cid, deleted=True, sync_merged_into=f'{cid}-next')
+        store._rows[f'{cid}-next'] = _row(f'{cid}-next', deleted=True, sync_merged_into='card')
+    row = dict(_row('card'), external_data=_merge(*ids), transcript_segments=SPEECH)
+    read, get_all = [], store.get_all
+    monkeypatch.setattr(store, 'get_all', lambda refs, *a, **k: read.extend(refs) or get_all(refs, *a, **k))
+    assert (project_card(UID, 'card', row) is not None) is shown
+    assert len(read) <= 2 * 500
+
+
+def test_a_shared_page_whose_merged_conversations_cannot_be_checked_is_not_decided(store, monkeypatch):
+    row = dict(_row('card'), sync_merged_from=['donor'], transcript_segments=SPEECH)
+    monkeypatch.setattr(media_disclosure, 'deleted_ids', Mock(side_effect=ConversationMarkersUnavailable()))
+    with pytest.raises(media_disclosure.CardUnreadable):
+        media_disclosure.read_card(UID, 'card', row)
 
 
 MERGES = {
@@ -936,7 +990,7 @@ MERGES = {
 
 @both
 @pytest.mark.parametrize('case', MERGES)
-def test_a_source_deleted_while_its_merge_runs_hides_the_merged_card_from_apps(store, app, endpoint, case):
+def test_a_source_deleted_while_its_merge_runs_hides_the_merged_card_from_others(store, app, endpoint, case):
     row = _stored(store, external_data=_merge('first', 'last'), **MERGES[case])
     if case == 'without_recordings':
         for stored in (row, store._rows['card']):
@@ -945,7 +999,7 @@ def test_a_source_deleted_while_its_merge_runs_hides_the_merged_card_from_apps(s
     store.tombstones.add('first')
     if case == 'source_still_there':
         store._rows['first']['deleted'] = True
-    assert 'card' not in _by_id(app(endpoint)) and visible_cards(UID, [row]) == []
+    assert 'card' not in _by_id(app(endpoint)) and not _shown_to_others(row)
     # The owner's own read keeps its rule.
     mine = project_card(UID, 'card', row, owner=True)
     assert (mine is row) == (case != 'source_still_there')

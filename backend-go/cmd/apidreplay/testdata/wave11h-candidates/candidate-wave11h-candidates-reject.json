@@ -1,0 +1,276 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-01-02T03:04:05Z",
+    "env": {},
+    "firestore": {
+      "users/uid-test-tasks/candidates/cand_62bb641ba991944b5890e5b8a843c459": {
+        "fields": {
+          "account_generation": {
+            "doubleValue": 0
+          },
+          "candidate_id": {
+            "stringValue": "cand_62bb641ba991944b5890e5b8a843c459"
+          },
+          "capture_confidence": {
+            "doubleValue": 0.75
+          },
+          "compatibility": {
+            "mapValue": {
+              "fields": {
+                "relevance_score": {
+                  "doubleValue": 5
+                }
+              }
+            }
+          },
+          "created_at": {
+            "timestampValue": "2026-01-02T03:04:05Z"
+          },
+          "creation_receipt": {
+            "mapValue": {
+              "fields": {
+                "relevance_score": {
+                  "doubleValue": 5.25
+                }
+              }
+            }
+          },
+          "evidence_refs": {
+            "arrayValue": {
+              "values": [
+                {
+                  "mapValue": {
+                    "fields": {
+                      "end_seconds": {
+                        "doubleValue": 10.25
+                      },
+                      "id": {
+                        "stringValue": "example"
+                      },
+                      "kind": {
+                        "stringValue": "external"
+                      },
+                      "scope": {
+                        "stringValue": "canonical"
+                      },
+                      "start_seconds": {
+                        "doubleValue": 5.25
+                      }
+                    }
+                  }
+                }
+              ]
+            }
+          },
+          "idempotency_key": {
+            "stringValue": "idem_62bb641ba991944b5890e5b8a843c459"
+          },
+          "ownership_confidence": {
+            "doubleValue": 0.75
+          },
+          "proposed_action": {
+            "stringValue": "create"
+          },
+          "source_surface": {
+            "stringValue": "legacy_staged"
+          },
+          "status": {
+            "stringValue": "pending"
+          },
+          "subject_kind": {
+            "stringValue": "task"
+          },
+          "task_change": {
+            "mapValue": {
+              "fields": {
+                "description": {
+                  "stringValue": "Ship notes"
+                },
+                "due_confidence": {
+                  "doubleValue": 0.75
+                },
+                "owner": {
+                  "stringValue": "unknown"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "id_seed": 7,
+    "providers": [],
+    "redis": {}
+  },
+  "id": "candidate-wave11h-candidates-reject",
+  "normalize": [],
+  "python": {
+    "commit": "8dc6aef62922bbee6664562939c2d135ab629496",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "candidate-wave11h-candidates.reject"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "candidate_id": "cand_62bb641ba991944b5890e5b8a843c459",
+      "creation_receipt": null,
+      "newly_resolved": true,
+      "receipt_id": "receipt_909710bed1fe97efc146ec8d33771e14",
+      "resolved_at": "2026-01-02T03:04:05Z",
+      "status": "rejected",
+      "task_id": null,
+      "workstream_id": null
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 7,
+      "firestore_writes": 1,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {
+      "users/uid-test-tasks/candidates/cand_62bb641ba991944b5890e5b8a843c459": {
+        "fields": {
+          "account_generation": {
+            "doubleValue": 0.0
+          },
+          "candidate_id": {
+            "stringValue": "cand_62bb641ba991944b5890e5b8a843c459"
+          },
+          "capture_confidence": {
+            "doubleValue": 0.75
+          },
+          "compatibility": {
+            "mapValue": {
+              "fields": {
+                "relevance_score": {
+                  "doubleValue": 5.0
+                }
+              }
+            }
+          },
+          "created_at": {
+            "timestampValue": "2026-01-02T03:04:05Z"
+          },
+          "creation_receipt": {
+            "mapValue": {
+              "fields": {
+                "relevance_score": {
+                  "doubleValue": 5.25
+                }
+              }
+            }
+          },
+          "evidence_refs": {
+            "arrayValue": {
+              "values": [
+                {
+                  "mapValue": {
+                    "fields": {
+                      "end_seconds": {
+                        "doubleValue": 10.25
+                      },
+                      "id": {
+                        "stringValue": "example"
+                      },
+                      "kind": {
+                        "stringValue": "external"
+                      },
+                      "scope": {
+                        "stringValue": "canonical"
+                      },
+                      "start_seconds": {
+                        "doubleValue": 5.25
+                      }
+                    }
+                  }
+                }
+              ]
+            }
+          },
+          "expires_at": {
+            "nullValue": null
+          },
+          "idempotency_key": {
+            "stringValue": "idem_62bb641ba991944b5890e5b8a843c459"
+          },
+          "ownership_confidence": {
+            "doubleValue": 0.75
+          },
+          "proposed_action": {
+            "stringValue": "create"
+          },
+          "resolution_reason": {
+            "stringValue": "duplicate"
+          },
+          "resolved_at": {
+            "timestampValue": "2026-01-02T03:04:05Z"
+          },
+          "source_surface": {
+            "stringValue": "legacy_staged"
+          },
+          "status": {
+            "stringValue": "rejected"
+          },
+          "subject_kind": {
+            "stringValue": "task"
+          },
+          "task_change": {
+            "mapValue": {
+              "fields": {
+                "description": {
+                  "stringValue": "Ship notes"
+                },
+                "due_confidence": {
+                  "doubleValue": 0.75
+                },
+                "owner": {
+                  "stringValue": "unknown"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "headers": {
+      "content-type": "application/json"
+    },
+    "redis_changed": {
+      "fsr:s5:candidates:version:uid-test-tasks": {
+        "ttl": 604800,
+        "type": "string",
+        "value": "88b90c41be2e488b9131b2c8abe0d499"
+      },
+      "staged-promote-empty:v1:version:{95535e05f88c8ad1ac437811e9c8b205ac355047ad61840acc23115568f264ee}": {
+        "ttl": 604800,
+        "type": "string",
+        "value": "aaae1618f9cf4c858b511321a8f43376"
+      }
+    },
+    "status": 200
+  },
+  "unit": "candidate-wave11h-candidates",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-tasks"
+      ],
+      [
+        "X-Account-Generation",
+        "0"
+      ]
+    ],
+    "json": {
+      "reason": "duplicate"
+    },
+    "method": "POST",
+    "path": "/v1/candidates/cand_62bb641ba991944b5890e5b8a843c459/reject",
+    "query": []
+  }
+}

@@ -19,6 +19,7 @@ Constraints upheld:
 
 from __future__ import annotations
 
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timezone
 import hashlib
@@ -27,8 +28,11 @@ import time
 from typing import Any, Callable, Literal
 import uuid
 
+from prometheus_client import Counter, Gauge
+
 from config.capture_retention import RETAINED_AT
 from database import conversation_tombstones, home_visibility_index, recurring_voice_privacy
+from database.home_feed_fields import sync_hint
 from database.conversation_effect_fence import (
     ConversationEffectFenced,
     require_active_account,
@@ -38,7 +42,13 @@ from database import conversations as conversations_db
 from database import redis_db
 from database.batch_pipeline_privacy import BatchPrivacyBlocked, BatchPrivacyReason
 from database.batch_pipeline_recovery import deleted_head_update
-from database.batch_pipeline_store import FirestoreTransaction, defer_held_rejoin, held_replay_snapshot
+from database.batch_pipeline_store import (
+    FirestoreTransaction,
+    defer_held_offer,
+    defer_held_rejoin,
+    held_offer_deferred,
+    held_replay_snapshot,
+)
 from models.conversation import Conversation
 from models.conversation_enums import ConversationSource
 from models.structured import Structured
@@ -46,8 +56,10 @@ from models.transcript_segment import TranscriptSegment
 from utils.batch_pipeline.contracts import WorkItem
 from utils.conversations import lifecycle as conversation_lifecycle
 from utils.conversations.cloud_sync import setting_at_creation
+from utils.conversations.lifecycle_clocks import utc
 from utils.conversations.recorded_time import write_span
 from utils.observability.fallback import record_fallback
+from utils.observability.reasons import HeldReplayRefusalReason, ReasonFamily, reason_label
 from utils.other.owned_paths import is_sync_path_segment
 
 logger = logging.getLogger(__name__)
@@ -56,6 +68,7 @@ ALLOWANCE_HELD = 'allowance_held'
 ALLOWANCE_OWNERS = 'allowance_holds'
 FENCED_STATE = 'privacy_blocked'
 MAX_LIST_LIMIT = 100
+MAX_SCAN_PAGES = 8
 MAX_COMMIT_UNITS = 100
 MAX_COMMIT_SEGMENTS = 500
 
@@ -76,6 +89,56 @@ class HeldUnitNotFound(HeldReplayError):
 
 class HeldUnitConflict(HeldReplayError):
     """Unit is already processed on the server or not in allowance_held state (409)."""
+
+
+_DEFERRED = Counter(
+    'omi_sync_held_replay_deferred_units_total', 'Held units skipped across manifest requests, including repeats'
+)
+_OLDEST = Gauge(
+    'omi_sync_held_replay_deferred_oldest_age_seconds',
+    'Oldest capture age among deferred units in the last manifest request',
+)
+_SCAN_LIMIT = Counter('omi_sync_held_replay_scan_limit_total', 'Manifest requests reaching the deferred page limit')
+_REFUSALS = Counter('omi_sync_held_replay_refusals_total', 'Held replay commits deferred by target state', ['reason'])
+_REFUSAL_COUNTERS = {
+    reason.value: _REFUSALS.labels(reason=reason_label(ReasonFamily.HELD_CONTENT, reason, HeldReplayRefusalReason))
+    for reason in HeldReplayRefusalReason
+    if reason is not HeldReplayRefusalReason.UNKNOWN
+}
+
+
+class _ReplayRefused(HeldUnitConflict):
+    def __init__(self, reason: str):
+        super().__init__('replay_not_persisted')
+        self.reason = reason
+
+
+@contextmanager
+def _defer_on_refusal(store: Any, jobs: list[tuple[str, dict[str, Any]]], now: float | None):
+    try:
+        yield
+    except _ReplayRefused as error:
+        # The rejoin transaction, if attempted, has rolled back. Count once per request.
+        _REFUSAL_COUNTERS[error.reason].inc()
+        refused_at = time.time() if now is None else now
+
+        def postpone(tx: FirestoreTransaction) -> None:
+            for key, original in jobs:
+                defer_held_offer(tx, key, original, refused_at)
+
+        try:
+            store.run(postpone)
+        except Exception:
+            # A failed scheduling hint must never turn a refusal into a commit.
+            record_fallback(
+                component='sync_dispatch',
+                from_mode='held_replay_delay',
+                to_mode='normal_listing',
+                reason='write_failed',
+                outcome='degraded',
+                log=logger,
+            )
+        raise
 
 
 class HeldUnitValidationError(HeldReplayError):
@@ -142,11 +205,8 @@ def list_held_units(
     bounded = max(1, min(int(limit), MAX_LIST_LIMIT))
     after = parse_cursor(cursor)
     key = owner_key_for(uid)
-    segment_ids: list[str] = store.allowance_page(key, after, bounded)
-    if not segment_ids:
-        return {'units': [], 'next_cursor': None}
 
-    def _read_page(tx: Any) -> list[tuple[str, dict[str, Any]]]:
+    def _read_page(tx: Any, segment_ids: list[str]) -> list[tuple[str, dict[str, Any]]]:
         rows: list[tuple[str, dict[str, Any]]] = []
         for seg_id in segment_ids:
             job = tx.get('jobs', seg_id)
@@ -154,7 +214,36 @@ def list_held_units(
                 rows.append((seg_id, job))
         return rows
 
-    rows = store.run(_read_page)
+    # Released clients stop on an empty page even with a cursor. Look past full
+    # deferred pages, bounding the work of a single request.
+    now = time.time()
+    next_cursor = None
+    rows = []
+    skipped, oldest = 0, 0.0
+    for _ in range(MAX_SCAN_PAGES):
+        segment_ids = store.allowance_page(key, after, bounded)
+        if not segment_ids:
+            break
+        owned = store.run(lambda tx: _read_page(tx, segment_ids))
+        next_cursor = None
+        if len(segment_ids) == bounded and owned:
+            last_id, last_job = owned[-1]
+            after = (float(last_job.get('capture_at') or 0.0), last_id)
+            next_cursor = format_cursor(*after)
+        for seg_id, job in owned:
+            if held_offer_deferred(job, now):
+                skipped += 1
+                capture = float(job.get('capture_at') or 0.0)
+                if capture > 0:
+                    oldest = max(oldest, now - capture)
+            else:
+                rows.append((seg_id, job))
+        if rows or not next_cursor:
+            break
+    else:
+        _SCAN_LIMIT.inc()
+    _DEFERRED.inc(skipped)
+    _OLDEST.set(oldest)
     units: list[dict[str, Any]] = []
     for seg_id, job in rows:
         record_origin = _job_record_origin(job)
@@ -172,10 +261,6 @@ def list_held_units(
             }
         )
 
-    next_cursor = None
-    if len(segment_ids) == bounded and rows:
-        last_id, last_job = rows[-1]
-        next_cursor = format_cursor(float(last_job.get('capture_at') or 0.0), last_id)
     return {'units': units, 'next_cursor': next_cursor}
 
 
@@ -218,11 +303,11 @@ def _segment_dedupe_key(segment: dict[str, Any]) -> tuple[float, float, str]:
 
 def dedupe_and_merge_segments(existing: list[Any], incoming: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Deterministically merge and deduplicate transcript segments in chronological order."""
-    seen: set[tuple[float, float, str]] = set()
-    merged: list[dict[str, Any]] = []
-    for raw in (*existing, *incoming):
-        if not isinstance(raw, dict):
-            continue
+    # Only incoming lines are replay candidates. Two stored speakers can
+    # already have separate lines with the same words and rounded times.
+    merged = [dict(line) for line in existing if isinstance(line, dict)]
+    seen = {_segment_dedupe_key(line) for line in merged}
+    for raw in incoming:
         text = str(raw.get('text') or '').strip()
         if not text:
             continue
@@ -295,8 +380,39 @@ def _validated_target_id(cid: Any) -> str:
 def _require_target(uid: str, cid: str, row: dict[str, Any]) -> None:
     if row.get('id', cid) != cid or any(row.get(key, uid) != uid for key in ('owner_uid', 'owner_id', 'uid')):
         raise HeldUnitNotFound('held_unit_not_found')
+    if row.get('v3_owner_deleted'):
+        raise HeldUnitNotFound('target_conversation_not_found')
     if row.get('status') != 'completed' or RETAINED_AT in row or row.get('sync_merged_into'):
         raise HeldUnitConflict('replay_not_persisted')
+
+
+def _own_claim(claim: Any, cid: str) -> bool:
+    if not isinstance(claim, dict) or claim.get('conversation_id') != cid:
+        return False
+    start, end = claim.get('start'), claim.get('end')
+    return (
+        isinstance(start, datetime)
+        and start.tzinfo is not None
+        and isinstance(end, datetime)
+        and end.tzinfo is not None
+        and start <= end
+    )
+
+
+def _refusal_reason(cid: str, row: dict[str, Any]) -> str | None:
+    claims = row.get('claims', [])
+    if not isinstance(claims, list) or not all(_own_claim(claim, cid) for claim in claims):
+        return 'claim'
+    if any(row.get(key, []) != [] for key in ('deleted_spans', 'send_blocked_spans', 'v3_backfill_deleted_copies')):
+        return 'cut'
+    if 'v3_claims_transferred_to' in row:
+        return 'transferred'
+    if any(
+        row.get(key, False) is not False
+        for key in ('v3_audio_purge_pending', 'v3_audio_erased', 'v3_recording_text_erased')
+    ):
+        return 'erasure'
+    return None
 
 
 def _current_target(tx: FirestoreTransaction, uid: str, cid: str) -> tuple[dict[str, Any], datetime | None]:
@@ -323,6 +439,7 @@ def _prepare_rejoin(
     started_at: datetime | None,
     finished_at: datetime | None,
     firestore_client: Any,
+    group_start: datetime | None = None,
 ) -> _ReplayWrite:
     """Prepare a patch from one snapshot. No writes or lifecycle effects before settlement."""
     conv = conversations_db.get_conversation(
@@ -332,6 +449,10 @@ def _prepare_rejoin(
         raise HeldUnitNotFound('target_conversation_not_found')
 
     _require_target(uid, target_conversation_id, conv)
+    if reason := _refusal_reason(target_conversation_id, conv):
+        if conversation_tombstones.is_deleted(uid, target_conversation_id):
+            raise HeldUnitNotFound('target_conversation_not_found')
+        raise _ReplayRefused(reason)
     # Corrections anchor to original segment positions. A projected transcript
     # cannot be sorted or deduplicated back into the captured speech.
     if (
@@ -340,6 +461,18 @@ def _prepare_rejoin(
         or not conv.get('_recovery_transcript_decoded')
     ):
         raise HeldUnitConflict('replay_not_persisted')
+    # The phone measures every batch from the replay group's first capture.
+    # Without an explicit origin, legacy offsets already use the target clock.
+    live_start = utc(conv.get('started_at'))
+    group_start = utc(group_start)
+    if group_start is not None and live_start is not None:
+        offset = (group_start - live_start).total_seconds()
+        for line in incoming_segments:
+            line['start'] += offset
+            line['end'] += offset
+            if line['start'] < 0:
+                line['audio_alignment'] = 'unplaced'
+                line['audio_capture_run'] = None
     existing_units = set(conv.get('local_replay_unit_ids') or [])
     merged = dedupe_and_merge_segments(conv.get('transcript_segments') or [], incoming_segments)
     patch: dict[str, Any] = {
@@ -348,22 +481,30 @@ def _prepare_rejoin(
         'discarded': False,
         'recording': False,
         'home_hidden': False,
-        'home_hidden_reason': None,
         'has_content': True,
         'summary_output_present': True,
     }
+    # _stage_rejoin verifies this exact revision in its transaction. A repeated
+    # batch should not clear an already explicit null and rotate the privacy token.
+    if 'home_hidden_reason' not in conv or conv['home_hidden_reason'] is not None:
+        patch['home_hidden_reason'] = None
     if not conv.get('language'):
         patch['language'] = language
     if started_at and not conv.get('started_at'):
         patch['started_at'] = started_at
-    if finished_at:
-        patch['finished_at'] = finished_at
+    # A replay batch can end before speech already saved by another batch.
+    prior_end = utc(conv.get('finished_at'))
+    replay_end = utc(finished_at)
+    if replay_end and (not prior_end or replay_end > prior_end):
+        patch['finished_at'] = replay_end
     return _ReplayWrite(target_conversation_id, len(merged), conv, patch)
 
 
 def _stage_rejoin(tx: FirestoreTransaction, uid: str, plan: _ReplayWrite) -> None:
     cid = plan.conversation_id
     current, revision = _current_target(tx, uid, cid)
+    if reason := _refusal_reason(cid, current):
+        raise _ReplayRefused(reason)
     if (
         plan.source is None
         or revision != plan.source['updated_at']
@@ -402,6 +543,7 @@ def _stage_rejoin(tx: FirestoreTransaction, uid: str, plan: _ReplayWrite) -> Non
     recurring_voice_privacy.filter_processing_write(tx.transaction, user, encoded)
     patch['transcript_segments'] = encoded['transcript_segments']
     patch['transcript_segments_compressed'] = encoded['transcript_segments_compressed']
+    patch.update(sync_hint(current, has_sync=True))
     defer_held_rejoin(tx, uid, cid, home_visibility_index.stamp(patch, current))
 
 
@@ -645,11 +787,30 @@ def commit_held_local_transcript(
     # Step 2: Create a standalone conversation or prepare an update to an existing one.
     create_fn = persist_create or default_persist_create
     invalidate_fn = invalidate_cache or _invalidate_held_summary_cache
-    if effective_target:
-        try:
-            write = _prepare_rejoin(
+    with _defer_on_refusal(store, jobs, now):
+        if effective_target:
+            try:
+                write = _prepare_rejoin(
+                    uid,
+                    effective_target,
+                    normalized_segments,
+                    unique_ids,
+                    language=language,
+                    # Older phones dated the group at first speech, but counted offsets from the first unit.
+                    group_start=None if client_session_id.startswith('held-live-') else started_at,
+                    started_at=effective_start,
+                    finished_at=effective_end,
+                    firestore_client=store.client,
+                )
+            except HeldUnitNotFound as exc:
+                if inferred_target and exc.code == 'target_conversation_not_found':
+                    _retire_deleted_target_units(store, uid, inferred_target, unique_ids, invalidate_fn, now)
+                raise
+            rejoined_existing = True
+        else:
+            write = create_fn(
                 uid,
-                effective_target,
+                client_session_id,
                 normalized_segments,
                 unique_ids,
                 language=language,
@@ -657,23 +818,7 @@ def commit_held_local_transcript(
                 finished_at=effective_end,
                 firestore_client=store.client,
             )
-        except HeldUnitNotFound as exc:
-            if inferred_target and exc.code == 'target_conversation_not_found':
-                _retire_deleted_target_units(store, uid, inferred_target, unique_ids, invalidate_fn, now)
-            raise
-        rejoined_existing = True
-    else:
-        write = create_fn(
-            uid,
-            client_session_id,
-            normalized_segments,
-            unique_ids,
-            language=language,
-            started_at=effective_start,
-            finished_at=effective_end,
-            firestore_client=store.client,
-        )
-        rejoined_existing = False
+            rejoined_existing = False
 
     conversation_id = write.conversation_id
     commit_now = time.time() if now is None else now
@@ -724,7 +869,8 @@ def commit_held_local_transcript(
             tx.put(ALLOWANCE_OWNERS, key, hold)
         return released
 
-    store.run(_supersede)
+    with _defer_on_refusal(store, jobs, now):
+        store.run(_supersede)
     invalidate_fn(uid)
 
     return HeldLocalCommitOutcome(

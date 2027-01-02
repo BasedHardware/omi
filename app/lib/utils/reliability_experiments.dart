@@ -43,12 +43,6 @@ class ReliabilityExperiments {
         '20 s. Off: no status check until the drain ends.',
     'status_fetch_failure_isolated': 'An exception from one job status GET becomes a transient (or throttled) '
         'result and the pass continues. Off: the exception ends the reconcile pass.',
-    'end_open_conversation': 'Every way of ending a conversation (End Conversation, Finish, Wrap Up, the record '
-        'button\'s stop, a pendant double-tap) seals the speech file the phone is still writing, so it uploads in '
-        'the normal order instead of running to its 60 s cap, and sends the moment of the End with the request '
-        '(X-Omi-Ended-At). When the server stores the End before its conversation exists, Home\'s Processing row '
-        'is handed to the conversation that carries the same End time (v3_manual_cut_at) and is removed after two '
-        'minutes if none comes. Off: the open file is left to its own rules and no End time is sent.',
     'end_checkpoint': 'Every way of ending a conversation (End Conversation, Finish, Wrap Up, a pendant double-tap) is a '
         'barrier in the audio: the phone waits up to 1.5 s for the closing pendant packet (the pendant names it in '
         'its double-tap event, else the last packet received plus 300 ms), then sends an end_checkpoint frame right '
@@ -60,20 +54,6 @@ class ReliabilityExperiments {
         'committed with its outline and the moment its summary is stored; Home, the open conversation page and the '
         'processing page apply each answer. Off: they learn of both from their existing polls, and the endpoint is '
         'never called. No layout change.',
-    'end_button_by_device': 'End Conversation also shows on the account\'s open conversation when the server says '
-        'its latest speech came from this app install (v3_capture_device_id on the live read equals this phone\'s '
-        'own device id), whatever the listening connection carries; Finish, Wrap Up and the record button\'s stop '
-        'then name that conversation too. Off: only the listening session\'s own recording or lines decide.',
-    'instant_live_text': 'The phone\'s own speech recognition shows at once. (1) The open conversation\'s '
-        'Transcript also shows the "Live on this phone" lines when the server says its latest speech came from '
-        'this app install (v3_capture_device_id), whatever the listening connection carries. (2) After a '
-        'conversation is ended, Home\'s Listening row comes back as soon as the recogniser hears words spoken '
-        'after that End. (3) The open conversation\'s page reports its transcript as on screen to the listening '
-        'connection while this phone feeds that conversation, as the Listening page does, so the server streams a '
-        'batch-only session from the moment the page opens; the lines it sends back show under the transcript '
-        'until the conversation holds them. Off: the lines show only when the listening session\'s recording is a '
-        'source of the conversation, the Listening row stays hidden until the next conversation arrives or two '
-        'minutes pass, and the open conversation\'s page never reports.',
     'vendor_recognizer_on_opened_app': 'Live words do not depend on one recogniser. While capture is active and '
         'the app is in front, (1) the phone\'s own speech recogniser runs whether or not the server granted the '
         'on-phone preview (audio routing and the local_preview declaration are unchanged), (2) a copy of the audio '
@@ -88,21 +68,6 @@ class ReliabilityExperiments {
     'phone_recogniser_mute': 'Test only. The phone\'s own speech recogniser runs as usual and its results are '
         'dropped before display, so the vendor words of vendor_recognizer_on_opened_app can be seen on a phone '
         'whose recogniser works. Off: its results show.',
-    'early_title_icon': 'An ended conversation shows its title and emoji on Home as soon as the server has fixed '
-        'them (title_locked, set when it is committed with its outline), seconds before its summary. Home\'s list '
-        'takes such a row while its status is still processing, so it replaces the "Processing…" row; with '
-        'fast_end_feedback the outline answer hands it over at once. Its tile shows the emoji, and the line under '
-        'the title keeps saying Transcribing… or Writing summary… until the summary is stored. Off: Home lists only '
-        'completed rows, so "Processing…" stays until the summary is stored, and a tile in the pipeline shows a '
-        'spinner or a pen.',
-    'no_live_player': 'The conversation page of a conversation still in progress has no audio player: its bar is '
-        'Ask Omi and, where it applies, End Conversation; a tap on a transcript line does not seek, and no audio '
-        'is loaded for it. The player comes back when the conversation ends. Off: the Transcript tab shows the '
-        'player over the audio saved so far.',
-    'title_at_end': 'A conversation still in progress reads "Listening" on Home and on its page, whatever name '
-        'the server holds for it; its name shows once it has ended. With the server\'s experiment of the same name '
-        'no name is made before the end at all. Off: a name the server made from the first minutes shows while '
-        'the conversation is still open.',
     'live_words_cascade': 'Needs vendor_recognizer_on_opened_app; alone it does nothing. Parts 2 and 3 also need '
         'end_open_conversation (the End instant comes from it). (1) The merged live words '
         'put the vendor first: per stretch of audio time the list shows the vendor\'s words where it has them and '
@@ -131,16 +96,6 @@ class ReliabilityExperiments {
         'Loading replays the journal on top of the snapshot it names and stops at the first record that does not '
         'check; this replay runs whether or not the experiment is on. Off: every save writes the whole index, as '
         'before, and the first such save removes a journal left from when it was on.',
-    'locked_uplink_park': 'After the app has been in the background for 30 s with a live Omi pendant (Opus, '
-        'pendant ring custody active, safety copy accepting every frame, no storage pressure, no voice question, '
-        'onboarding, custom speech-to-text, call, Transcribe Later, on-phone retention or pending End), the live '
-        'transcription socket closes and its reconnects stop. The pendant keeps streaming into the safety copy as '
-        'before; every 150 s that audio is offered for upload, so the radio can sleep in between. The Live Activity '
-        'shows recording, not reconnecting. Opening the app, a pendant button, a Live Activity action, an End, '
-        'turning Transcribe Later on or off, or the safety copy refusing a frame reconnects the socket and uploads '
-        'the parked audio at once (disabling the remote flag reconnects on the next 150 s burst check or on app '
-        'open); an End stamps its time before waiting (up to 10 s) for that upload. Off: the socket stays open, and '
-        'reconnects, while the phone is locked.',
   };
 
   static Set<String> _selected = localSelectionAllowed ? parse(compileTimeValue) : const {};

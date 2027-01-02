@@ -10,12 +10,14 @@ import pytest
 from google.cloud.firestore_v1 import _helpers
 from google.cloud.firestore_v1.types import (
     BatchGetDocumentsResponse,
+    CommitRequest,
     CommitResponse,
     Document,
     DocumentMask,
     Precondition,
     Value,
     Write,
+    WriteResult,
 )
 
 from config.home import HOME_PRODUCER_LEASE_SKIP_ENV, HOME_RECEIPT_KNOWN_DIRTY_SKIP_ENV
@@ -52,6 +54,17 @@ def test_source_preconditions_positions_and_fields_are_preserved():
     assert receipt.update.fields['home_dirty'].boolean_value
     control = next(write for write in request.writes if write.update.name == f'{OWNER}/episode_links/{writer.CONTROL}')
     assert control.update.fields['ready'].boolean_value is False
+
+
+def test_player_only_commit_keeps_home_and_list_versions():
+    files = Value(array_value={'values': []})
+    sound = dict(audio_files=files, recording_pieces=files)
+    writes = [update(cid='recording', audio_files=files), update(**sound)]
+    request = {'database': 'projects/p/databases/(default)', 'writes': writes}
+    prepared, count = augment_commit(request)
+    assert count == 2 and prepared is request
+    mixed = update(**sound, user_title=Value(string_value='New title'))
+    assert 'home_source_version' in writer.augment_home_writes([mixed])[0].update.fields
 
 
 def test_parking_a_recording_does_not_stamp_it_but_mixed_content_still_does():
@@ -367,11 +380,14 @@ def sdk_commits():
 
     def commit(*, request, **kwargs):
         prepared, _ = augment_commit(request)
+        prepared = CommitRequest(prepared)
         commits.append(prepared)
         for write in prepared.writes:
             path = write.update.name.split('/documents/', 1)[1]
             rows.setdefault(path, {}).update(_helpers.decode_dict(write.update.fields, client))
-        return CommitResponse(commit_time=datetime.now(timezone.utc))
+        return CommitResponse(
+            commit_time=datetime.now(timezone.utc), write_results=[WriteResult() for _ in prepared.writes]
+        )
 
     api.begin_transaction.side_effect = begin
     api.batch_get_documents.side_effect = batch_get
@@ -381,6 +397,24 @@ def sdk_commits():
 
 def _committed(sdk):
     return [write.update.name.split('/documents/', 1)[1] for request in sdk.commits for write in request.writes]
+
+
+@pytest.mark.parametrize('bridge', [False, True])
+def test_sync_writer_registration_and_settlement_are_single_writes(sdk_commits, bridge):
+    from database.sync_bridges import audio_writer
+
+    sdk = sdk_commits
+    path = 'users/u/conversations/c'
+    sdk.rows[path] = {}
+    with audio_writer('u', 'c', bridge=bridge, firestore_client=sdk.client):
+        assert _committed(sdk) == [path]
+    assert len(sdk.commits) == 2 and _committed(sdk) == [path, path]
+    start, end = [request.writes[0] for request in sdk.commits]
+    assert list(start.update_mask.field_paths) == list(end.update_mask.field_paths)
+    (token,) = start.update_mask.field_paths
+    assert token.startswith('sync_audio_writers.')
+    assert [t.field_path for t in start.update_transforms] == ([] if bridge else ['sync_audio_upload_revision'])
+    assert not end.update_transforms
 
 
 def test_mark_pending_in_a_real_transaction_skips_only_a_receipt_it_proved_dirty(sdk_commits):

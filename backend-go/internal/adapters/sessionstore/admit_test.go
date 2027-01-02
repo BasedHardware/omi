@@ -4,8 +4,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"errors"
-	"os"
-	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -17,37 +15,20 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/session"
 )
 
+// testStore gives the test its own copy of the migrated database.
 func testStore(t *testing.T) (*Store, *queue.Store) {
 	t.Helper()
-	h := queuetest.Open(t, queuetest.Policy())
-	pool, poolErr := pgxpool.New(t.Context(), h.URL)
-	if poolErr != nil {
-		t.Fatal(poolErr)
+	h := queuetest.OpenCopy(t, migrated, queuetest.Policy())
+	pool, err := pgxpool.New(t.Context(), h.URL)
+	if err != nil {
+		t.Fatal(err)
 	}
 	t.Cleanup(pool.Close)
-	s := New(pool, h.Store)
-	if err := s.Migrate(t.Context()); err != nil {
-		t.Fatal(err)
-	}
-	if err := s.Migrate(t.Context()); err != nil {
-		t.Fatal(err)
-	}
-	if err := s.Ready(t.Context()); err == nil || !strings.Contains(err.Error(), "sessionprivacy.Migrate") {
-		t.Fatalf("missing publication dependency: %v", err)
-	}
-	for _, file := range []string{"002_privacy.sql", "004_purge.sql", "005_refused_staging.sql", "008_purge_wait.sql"} {
-		raw, err := os.ReadFile("../sessionprivacy/migrations/" + file)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if _, err := pool.Exec(t.Context(), string(raw)); err != nil {
-			t.Fatal(err)
-		}
-	}
-	return s, h.Store
+	return New(pool, h.Store), h.Store
 }
 
 func TestAdmitIdempotentAndOwnerScoped(t *testing.T) {
+	t.Parallel()
 	s, q := testStore(t)
 	in := session.Chunk{UID: "owner", Key: session.Key("owner", 100, sha256.Sum256([]byte("clip"))),
 		CaptureStart: 100, CaptureEnd: 101, State: session.Pending, Route: session.GPU,
@@ -88,6 +69,7 @@ func TestAdmitIdempotentAndOwnerScoped(t *testing.T) {
 }
 
 func TestSilentIntakeRecordsWithoutCreatingSession(t *testing.T) {
+	t.Parallel()
 	s, q := testStore(t)
 	intake := session.Intake{Queue: q, Store: s}
 	audio := session.Audio{Bytes: []byte("quiet"), CaptureStart: 100, Duration: 1, Silent: true}
@@ -102,6 +84,7 @@ func TestSilentIntakeRecordsWithoutCreatingSession(t *testing.T) {
 }
 
 func TestSealRejectsLateAppendAtPriorEpoch(t *testing.T) {
+	t.Parallel()
 	s, q := testStore(t)
 	const uid = "sealing-owner"
 	in := session.Chunk{UID: uid, Key: session.Key(uid, 100, sha256.Sum256([]byte("clip"))),
@@ -137,12 +120,14 @@ func TestSealRejectsLateAppendAtPriorEpoch(t *testing.T) {
 }
 
 func TestSealBetweenExternalPartsNeverCommitsPartialCustody(t *testing.T) {
+	t.Parallel()
 	for _, full := range []bool{true, false} {
 		name := "seal_between_parts"
 		if full {
 			name = "committed_manifest_survives_seal"
 		}
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			s, q := testStore(t)
 			const uid = "external-owner"
 			key := session.Key(uid, 100, sha256.Sum256([]byte("one")))
@@ -256,7 +241,14 @@ func TestAdmissionStalledPastItsDeadlineCommitsNothing(t *testing.T) {
 func TestPostFenceStallHoldsOnlyAnAdmissionThatPassedTheFence(t *testing.T) {
 	s, q := testStore(t)
 	const stall = 400 * time.Millisecond
-	s.AfterFence = func(_ context.Context, _ string) { time.Sleep(stall) }
+	reached, release := make(chan struct{}), make(chan struct{})
+	s.AfterFence = func(_ context.Context, _ string) {
+		close(reached)
+		select {
+		case <-release:
+		case <-t.Context().Done():
+		}
+	}
 	const uid = "stalled-owner"
 	chunk := func(n int64) session.Chunk {
 		return session.Chunk{UID: uid, Key: session.Key(uid, float64(100+n), sha256.Sum256([]byte{byte(n)})),
@@ -279,33 +271,43 @@ func TestPostFenceStallHoldsOnlyAnAdmissionThatPassedTheFence(t *testing.T) {
 		}
 		return n
 	}
-	// Past the fence 200 ms before its deadline, then stalled: with a live context the
+	// Past the fence before its deadline, then held until after it: with a live context the
 	// store commits after the deadline (a process that stalls without its context).
-	deadline := time.Now().Add(200 * time.Millisecond)
+	deadline := time.Now().Add(2 * time.Second)
 	type result struct {
 		took time.Duration
 		err  error
 	}
 	done := make(chan result, 1)
 	go func() { took, err := admit(chunk(1), deadline); done <- result{took, err} }()
-	time.Sleep(250 * time.Millisecond)
-	if n := committed(); n != 0 {
+	select {
+	case <-reached:
+	case r := <-done:
+		t.Fatalf("admission ended before the fence hook: %v after %v", r.err, r.took)
+	}
+	n := committed()
+	time.Sleep(time.Until(deadline) + time.Millisecond)
+	close(release)
+	if n != 0 {
 		t.Fatalf("an admission stalled before COMMIT is already visible (%d rows)", n)
 	}
 	r := <-done
-	if r.err != nil || r.took < stall || !time.Now().After(deadline) {
+	if r.err != nil {
 		t.Fatalf("stalled admission = %v after %v, want a commit after the deadline", r.err, r.took)
 	}
 	if n := committed(); n != 1 {
 		t.Fatalf("committed rows = %d, want 1", n)
 	}
-	// Refused at the fence: no stall, nothing written.
-	if took, err := admit(chunk(2), time.Now().Add(-time.Second)); !errors.Is(err, session.ErrExpired) || took >= stall {
-		t.Fatalf("refused admission = %v after %v, want ErrExpired with no stall", err, took)
+	s.AfterFence = func(_ context.Context, _ string) {
+		t.Error("the hook ran for an admission that never passed the fence")
 	}
-	// No acceptance deadline, no fence: no stall.
-	if took, err := admit(chunk(3), time.Time{}); err != nil || took >= stall {
-		t.Fatalf("admission without a deadline = %v after %v, want no stall", err, took)
+	// Refused at the fence: no hook, nothing written.
+	if took, err := admit(chunk(2), time.Now().Add(-time.Second)); !errors.Is(err, session.ErrExpired) {
+		t.Fatalf("refused admission = %v after %v, want ErrExpired", err, took)
+	}
+	// No acceptance deadline, no fence: no hook.
+	if took, err := admit(chunk(3), time.Time{}); err != nil {
+		t.Fatalf("admission without a deadline = %v after %v", err, took)
 	}
 	// The HTTP path bounds the admission context by the proof's expiry, and workerd's
 	// hook returns when it ends: a stall that outlives the proof rolls back.

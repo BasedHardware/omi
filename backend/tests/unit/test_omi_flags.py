@@ -125,6 +125,46 @@ def test_variant_and_payload_only_when_on():
     assert omi_flags.evaluate(off, 'u') == omi_flags.Resolved(False)
 
 
+def test_uid_payload_replaces_the_payload_of_an_admitted_account_only():
+    own = {'uid_payloads': {'u': '{"n":2}', 'bad': 3}, 'payload': '{"n":1}'}
+    everyone = rule(rollout_percentage=100, **own)
+    assert omi_flags.evaluate(everyone, 'u').payload == '{"n":2}'
+    assert omi_flags.evaluate(everyone, 'other').payload == '{"n":1}'
+    assert omi_flags.evaluate(everyone, 'bad').payload == '{"n":1}'
+    assert omi_flags.evaluate(rule(rollout_percentage=0, **own), 'u') == omi_flags.Resolved(False)
+    assert omi_flags.evaluate(rule(rollout_percentage=100, deny_uids=['u'], **own), 'u') == omi_flags.Resolved(False)
+    assert omi_flags.evaluate(rule(rollout_percentage=100, uid_payloads='x', payload='{}'), 'u').payload == '{}'
+
+
+@pytest.mark.parametrize(
+    'surfaces, stored, options, expected',
+    [
+        (['mobile'], {}, ['--uid-payload', 'u', '{"n":2}'], {'u': '{"n":2}'}),
+        (['mobile'], {'u': '{"n":2}'}, ['--payload', '{"n":3}'], {'u': '{"n":2}'}),
+        (['mobile'], {'u': '{"n":2}', 'v': '{}'}, ['--no-uid-payload', 'u'], {'v': '{}'}),
+        (['mobile'], {'u': '{}'}, ['--no-uid-payload', 'u'], {}),
+        (['backend', 'mobile'], {}, ['--uid-payload', 'u', '{}'], None),
+        (['mobile'], {}, ['--uid-payload', 'u', '{'], None),
+    ],
+)
+def test_set_writes_keeps_and_drops_a_uid_payload(monkeypatch, surfaces, stored, options, expected):
+    current = {'active': True, 'rollout_percentage': 100, 'payload': '{"n":1}', 'uid_payloads': stored}
+    monkeypatch.setattr(cli, 'load_registry', lambda: {'k': {'lifecycle': 'rollout', 'surfaces': surfaces}})
+    monkeypatch.setattr(cli, '_client', lambda _args: object())
+    monkeypatch.setattr(cli.store, 'read_all', lambda _client: (1, {'k': current}))
+    written = []
+    monkeypatch.setattr(cli, '_write', lambda _client, _key, new, _reason, *, expected: written.append(new))
+    command = ['set', 'k', *options, '--reason', 'one account', '--yes']
+    if expected is None:
+        assert cli.main(command) == 2
+        assert not written
+        return
+    assert cli.main(command) == 0
+    assert written[0].get('uid_payloads', {}) == expected
+    assert ('uid_payloads' in written[0]) == bool(expected)
+    assert written[0]['rollout_percentage'] == 100
+
+
 @pytest.mark.parametrize('platform', ['ios', 'android', None, 'macos'])
 def test_empty_platforms_preserve_legacy_evaluation(platform):
     legacy = rule(rollout_percentage=5, variant='b', payload='{}', allow_uids=['allow'], deny_uids=['deny'])
@@ -753,6 +793,29 @@ def test_registry_safe_parsers_preserve_posthog_filtering(tmp_path, monkeypatch,
     assert cli.load_registry(path) == {
         'visible': {'key': 'visible', 'kind': 'posthog', 'surfaces': ['backend', 'llm-gateway']}
     }
+
+
+def test_a_retired_flag_released_apps_still_read_can_be_rolled_back_but_not_imported(tmp_path, monkeypatch, capsys):
+    path = tmp_path / 'flags.yaml'
+    path.write_text(
+        "flags: []\nretired:\n"
+        "  - {key: still-read, kind: posthog, retired: '2027-01-01', surfaces: [macos]}\n"
+        "  - {key: gone, kind: posthog, retired: '2026-11-29'}\n"
+    )
+    registry = cli.load_registry(path)
+    assert cli.registry_entry(registry, 'still-read')['surfaces'] == ['macos']
+    with pytest.raises(cli.FlagCliError):
+        cli.registry_entry(registry, 'gone')
+
+    monkeypatch.setattr(cli, 'load_registry', lambda: registry)
+    monkeypatch.setattr(cli, 'posthog_rows', lambda: {'still-read': {}})
+    monkeypatch.setattr(cli, '_client', lambda args: object())
+    monkeypatch.setattr(cli.store, 'read_all', lambda client: (1, {}))
+    convert = Mock()
+    monkeypatch.setattr(cli, 'rule_from_posthog_row', convert)
+    cli.main(['import-posthog', '--keys', 'still-read'])
+    assert 'skip still-read' in capsys.readouterr().out
+    convert.assert_not_called()
 
 
 @pytest.mark.parametrize('force_python', [False, True])

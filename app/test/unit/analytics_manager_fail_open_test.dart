@@ -1,9 +1,11 @@
 import 'dart:async';
 
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/pages/settings/sign_out.dart';
+import 'package:omi/utils/analytics/adapters/posthog_adapter.dart';
 import 'package:omi/utils/analytics/analytics_adapter.dart';
 import 'package:omi/utils/analytics/analytics_choice.dart';
 import 'package:omi/utils/analytics/analytics_manager.dart';
@@ -30,6 +32,36 @@ void main() {
   });
 
   tearDown(AnalyticsManager.resetForTesting);
+
+  test('a cached legacy email backfills email once per account', () async {
+    const channel = MethodChannel('posthog_flutter');
+    final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    final updates = <Map>[];
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      if (call.method == 'identify' && call.arguments['userProperties'] != null) {
+        updates.add(call.arguments['userProperties'] as Map);
+      }
+      return call.method == 'distinctId' ? SharedPreferencesUtil().uid : null;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    const email = 'a@example.org';
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(r'_ph_lastset_a:$email', 's:$email');
+    final adapter = PostHogAnalyticsAdapter(apiKey: 'test');
+    AnalyticsManager.configure(adapter);
+    await AnalyticsManager.init();
+    for (final uid in ['a', 'b']) {
+      SharedPreferencesUtil().uid = uid;
+      AnalyticsManager().bindIdentity(uid);
+      AnalyticsManager().setUserProperty(r'$email', email);
+      AnalyticsManager().setUserProperty(r'$email', email);
+      await adapter.deliver(eventName: 'Test', properties: {});
+    }
+    expect(updates, [
+      {'email': email},
+      {r'$email': email, 'email': email},
+    ]);
+  });
 
   test('init returns when the analytics SDK hangs', () async {
     final adapter = _FakeAnalyticsAdapter(hangInit: true);
@@ -281,6 +313,23 @@ void main() {
     await AnalyticsManager.flushPending(force: true);
     expect(ready, ['account-a']);
     expect(adapter.events.map((event) => event.eventName), ['current-a']);
+  });
+
+  test('sign-in batches new person properties and subsequent calls send only changed fields', () async {
+    final adapter = _IdentityAdapter();
+    AnalyticsManager.configure(adapter);
+    await AnalyticsManager.init();
+    SharedPreferencesUtil().uid = 'account-a';
+    AnalyticsManager().bindIdentity('account-a');
+    adapter.transitions.single.result.complete('account-a');
+    await Future<void>.delayed(Duration.zero);
+    AnalyticsManager().identify(authMethod: 'email');
+    AnalyticsManager().identify(authMethod: 'email');
+    expect(adapter.profiles.single, containsPair('auth_method', 'email'));
+    expect(adapter.profiles.single, contains('Notifications Enabled'));
+    AnalyticsManager().identify(authMethod: 'google');
+    expect(adapter.profiles.last, {'auth_method': 'google'});
+    expect(adapter.profiles, hasLength(2));
   });
 
   test('stale preference identity and withdrawn consent cannot enqueue identify', () async {
@@ -720,6 +769,7 @@ class _IdentityTransition {
 class _IdentityAdapter extends _FakeAnalyticsAdapter implements AnalyticsIdentityAdapter {
   final transitions = <_IdentityTransition>[];
   final identifies = <String>[];
+  final profiles = <Map<String, Object>>[];
   @override
   Future<String> settleIdentity(String? identity, {required bool reset}) {
     final transition = _IdentityTransition(identity, reset);
@@ -730,5 +780,6 @@ class _IdentityAdapter extends _FakeAnalyticsAdapter implements AnalyticsIdentit
   @override
   void identify({required String userId, Map<String, Object>? userProperties}) {
     identifies.add(userId);
+    if (userProperties != null) profiles.add(userProperties);
   }
 }

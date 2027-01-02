@@ -1,0 +1,148 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-01-02T03:04:05Z",
+    "firestore": {
+      "users/uid-test-left": {
+        "fields": {
+          "meeting_note_screenshots_enabled": {
+            "booleanValue": true
+          },
+          "name": {
+            "stringValue": "left"
+          }
+        }
+      },
+      "users/uid-test-right": {
+        "fields": {
+          "meeting_note_screenshots_enabled": {
+            "booleanValue": true
+          },
+          "name": {
+            "stringValue": "right"
+          }
+        }
+      },
+      "users/uid-test-w1": {
+        "fields": {
+          "name": {
+            "stringValue": "Owner"
+          },
+          "subscription": {
+            "mapValue": {
+              "fields": {
+                "current_period_end": {
+                  "integerValue": "1893456000"
+                },
+                "plan": {
+                  "stringValue": "unlimited"
+                },
+                "status": {
+                  "stringValue": "active"
+                }
+              }
+            }
+          },
+          "time_zone": {
+            "stringValue": "Europe/Berlin"
+          }
+        }
+      },
+      "users/uid-test-w1/phone_numbers/first": {
+        "fields": {
+          "friendly_name": {
+            "stringValue": "first"
+          },
+          "id": {
+            "stringValue": "first"
+          },
+          "is_primary": {
+            "booleanValue": true
+          },
+          "phone_number": {
+            "stringValue": "+12025550101"
+          },
+          "verified_at": {
+            "stringValue": "2025-12-01T08:30:00+00:00"
+          }
+        }
+      },
+      "users/uid-test-w1/phone_numbers/middle": {
+        "fields": {
+          "friendly_name": {
+            "stringValue": "middle"
+          },
+          "id": {
+            "stringValue": "middle"
+          },
+          "is_primary": {
+            "booleanValue": false
+          },
+          "phone_number": {
+            "stringValue": "+12025550102"
+          },
+          "verified_at": {
+            "stringValue": "2025-12-01T08:30:00+00:00"
+          }
+        }
+      },
+      "users/uid-test-w1/phone_numbers/third": {
+        "fields": {
+          "friendly_name": {
+            "stringValue": "third"
+          },
+          "id": {
+            "stringValue": "third"
+          },
+          "is_primary": {
+            "booleanValue": false
+          },
+          "phone_number": {
+            "stringValue": "+12025550103"
+          },
+          "verified_at": {
+            "stringValue": "2025-12-01T08:30:00+00:00"
+          }
+        }
+      }
+    },
+    "id_seed": 7,
+    "providers": [],
+    "redis": {}
+  },
+  "id": "wave11n-phone-twiml",
+  "normalize": [],
+  "python": {
+    "commit": "c2b7ff531f9073ee48af79b745e02a3e9c4b6d55",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "wave11n-phone.twiml"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "detail": "Invalid Twilio signature"
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 0,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 403
+  },
+  "unit": "wave11n-phone",
+  "when": {
+    "headers": [],
+    "method": "POST",
+    "path": "/v1/phone/twiml",
+    "query": []
+  }
+}

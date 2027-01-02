@@ -21,9 +21,10 @@ import (
 const jpegType = "image/jpeg"
 
 type uploadInput struct {
-	id     string
-	device Device
-	image  []byte
+	id         string
+	device     Device
+	image      []byte
+	imageError *apix.Error
 }
 
 type photoInput struct {
@@ -49,7 +50,12 @@ func decodeUpload(in apix.Input) (uploadInput, *apix.Error) {
 	}
 	r := multipart.NewReader(bytes.NewReader(in.Body), params["boundary"])
 	payload, err := uploadPart(r)
-	return uploadInput{id, Device{device, generation}, payload}, err
+	// Missing form fields are model errors. Python only checks the image
+	// after the account generation has been authorized.
+	if err != nil && err.Status == 422 {
+		return uploadInput{}, err
+	}
+	return uploadInput{id, Device{device, generation}, payload, err}, nil
 }
 
 func uploadPart(r *multipart.Reader) ([]byte, *apix.Error) {
@@ -128,12 +134,15 @@ func (s service) upload(ctx context.Context, call apix.Call, req uploadInput) (E
 	if err := s.Promotions.Generation(ctx, call, req.device.Generation); err != nil {
 		return Envelope{}, requestError(err, 409, "frame_request_upload_conflict")
 	}
-	if s.Objects == nil {
-		return Envelope{}, refusal(503, reasonUnavailable, "Frame object store unavailable")
+	if req.imageError != nil {
+		return Envelope{}, req.imageError
 	}
 	data, refused := canonicalImage(req.image)
 	if refused != nil {
 		return Envelope{}, refused
+	}
+	if s.Objects == nil {
+		return Envelope{}, refusal(503, reasonUnavailable, "Frame object store unavailable")
 	}
 	key := TempPrefix + strings.ReplaceAll(s.NewID(), "-", "")
 	object := Object{Owner: call.Tenant(), Key: key}
@@ -198,6 +207,9 @@ func (s service) photo(ctx context.Context, call apix.Call, req photoInput) (api
 	}
 	key, contentType, err := s.Promotions.Photo(ctx, call, req.conversation, req.id)
 	if err != nil {
+		if errors.Is(err, ErrMarkers) {
+			return apix.Output{}, refusal(503, reasonUnavailable, "Photo temporarily unavailable")
+		}
 		if errors.Is(err, context.Canceled) {
 			return apix.Output{}, err
 		}

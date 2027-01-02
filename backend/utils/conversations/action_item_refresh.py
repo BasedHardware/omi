@@ -15,7 +15,7 @@ from typing import Any, Callable
 from config.action_item_identity import action_item_refresh_preserve_enabled
 from utils.conversations import task_dates
 from database import action_item_refresh as refresh_db, action_items as action_items_db
-from utils.conversations.action_item_extraction import filter_extracted_items
+from utils.conversations.action_item_extraction import filter_extracted_items, keep_only
 from utils.conversations.action_item_identity import follow_notes
 from utils.conversations.export_marker import may_send_tasks
 from utils.conversations.processing_trigger import ProcessingTrigger
@@ -97,24 +97,34 @@ def preserve(uid: str, conversation: Any, items: list[dict], trigger: Any, vecto
             conversation.id,
             deliverable,
             ended_at,
-            None if merged else conversation,
+            conversation,
+            not merged,
         )
     return True
 
 
-def _deliver(uid: str, conversation_id: str, rows: list[dict], ended_at: Any, conversation: Any) -> None:
-    """Only automatic refreshes pass a conversation for spoken dates."""
-    if not may_send_tasks(uid, conversation_id):  # This may have waited long in the pool.
+def _deliver(
+    uid: str, conversation_id: str, rows: list[dict], ended_at: Any, conversation: Any, ask_dates: bool = True
+) -> None:
+    """Recheck the survivor for all deliveries. Only automatic refreshes ask for spoken dates."""
+    from utils.conversations import generation_disclosure
+
+    if conversation is None or not generation_disclosure.conversation_allowed(uid, conversation):
         return
     rows = task_dates.undelivered(refresh_db.pending_rows(uid, conversation_id, [item['id'] for item in rows]))
-    if conversation is None or not task_dates.undated(conversation, rows):
-        return _send(uid, conversation_id, ended_at, rows)
 
     def after_question(current, _dated):
-        if may_send_tasks(uid, conversation_id):
+        if (
+            may_send_tasks(uid, conversation_id)
+            and generation_disclosure.conversation_allowed(uid, conversation)
+            and generation_disclosure.current(uid, conversation, check_marker=False)
+        ):
             _send(uid, conversation_id, ended_at, current)
 
-    task_dates.ask_then(uid, conversation, rows, after_question)
+    if not ask_dates or not task_dates.undated(conversation, rows):
+        return after_question(rows, {})
+    if may_send_tasks(uid, conversation_id):
+        task_dates.ask_then(uid, conversation, rows, after_question)
 
 
 def _send(uid: str, conversation_id: str, ended_at: Any, rows: Any) -> None:
@@ -173,4 +183,4 @@ def drop_known(uid: str, conversation: Any) -> None:
     except Exception as error:  # A repeated suggestion is better than a lost one.
         logger.warning('event=action_item_identity mode=merge outcome=error type=%s', type(error).__name__)
         return
-    conversation.structured.action_items = [item for item, is_new in zip(items, new) if is_new]
+    keep_only(conversation, [item for item, is_new in zip(items, new) if is_new])

@@ -45,6 +45,13 @@ from utils.mcp_server.auth import (
 )
 from utils.mcp_server.constants import MCP_MAX_BATCH_MESSAGES
 from utils.mcp_server.errors import ToolExecutionError, stable_error_code, tool_error_from_http
+from utils.mcp_server.events import (
+    EVENT_CAPABILITIES,
+    EVENT_METHODS,
+    NAMED_EVENT_METHODS,
+    event_agent,
+    handle_event_method,
+)
 from utils.mcp_server.metadata import protected_resource_metadata_url
 from utils.mcp_server.payloads import (
     compact_json as _compact_json,
@@ -83,6 +90,7 @@ from utils.mcp_server.versions import (
     unsupported_version_error,
 )
 from utils.other.endpoints import check_rate_limit_context, check_rate_limit_inline
+from utils.other.list_budget import dispatched_monotonic
 from utils.ladder_v1 import enforce_daily_cap
 from utils.observability.fallback import record_fallback
 
@@ -119,6 +127,15 @@ def create_mcp_error(id: Any, code: int, message: str, data: Optional[Dict[str, 
 
 def _protocol_error_response(msg_id: Any, exc: JsonRpcProtocolError) -> Dict[str, Any]:
     return create_mcp_error(msg_id, exc.code, exc.message, data=exc.data)
+
+
+def _capabilities(auth_context: MCPAuthContext) -> Dict[str, Any]:
+    return {**MCP_CAPABILITIES, **EVENT_CAPABILITIES} if event_agent(auth_context) else dict(MCP_CAPABILITIES)
+
+
+def _expected_name_header(method: Any, params: Dict[str, Any]) -> Any:
+    """What an ``Mcp-Name`` header must repeat for this message."""
+    return params.get("name") if method == "tools/call" or method in NAMED_EVENT_METHODS else None
 
 
 def _tools_for_scopes(scopes: List[str]) -> List[Dict[str, Any]]:
@@ -529,13 +546,12 @@ def _preflight(
             None,
         )
     if request.mcp_name is not None:
-        expected_name = params.get("name") if method == "tools/call" else None
-        if expected_name != request.mcp_name:
+        if _expected_name_header(method, params) != request.mcp_name:
             return (
                 create_mcp_error(
                     msg_id,
                     -32020,
-                    "Mcp-Name header does not match the tools/call params.name for this message.",
+                    "Mcp-Name header does not match the params.name for this message.",
                 ),
                 None,
             )
@@ -583,7 +599,7 @@ def _handle_control_message(
             _complete_result(
                 {
                     "protocolVersion": negotiate_protocol_version(params.get("protocolVersion")),
-                    "capabilities": dict(MCP_CAPABILITIES),
+                    "capabilities": _capabilities(auth_context),
                     "serverInfo": dict(SERVER_INFO),
                     "instructions": MCP_SERVER_INSTRUCTIONS,
                 },
@@ -613,7 +629,7 @@ def _handle_control_message(
             _complete_result(
                 {
                     "supportedVersions": list(SUPPORTED_PROTOCOL_VERSIONS),
-                    "capabilities": dict(MCP_CAPABILITIES),
+                    "capabilities": _capabilities(auth_context),
                     "serverInfo": dict(SERVER_INFO),
                     "instructions": MCP_SERVER_INSTRUCTIONS,
                     "ttlMs": TOOLS_LIST_TTL_MS,
@@ -721,14 +737,38 @@ def _write_rate_policy(
     return spec.rate_bucket
 
 
+async def _handle_event_message(
+    auth_context: MCPAuthContext,
+    agent: str,
+    message: Dict[str, Any],
+    request: McpRequestContext,
+) -> Optional[Dict[str, Any]]:
+    early, effective_version = _preflight(message, request)
+    if effective_version is None:
+        return early
+    msg_id = message.get("id")
+    params = cast(Dict[str, Any], message.get("params") or {})
+    try:
+        result = await handle_event_method(auth_context, agent, message["method"], params)
+    except JsonRpcProtocolError as exc:
+        return _protocol_error_response(msg_id, exc)
+    return create_mcp_response(msg_id, _complete_result(result, effective_version))
+
+
 async def dispatch_message(
     auth_context: MCPAuthContext,
     message: Dict[str, Any],
     request: McpRequestContext,
 ) -> Optional[Dict[str, Any]]:
     """Handle control messages inline and send tool calls to the DB executor."""
+    if message.get("method") in EVENT_METHODS:
+        agent = event_agent(auth_context)
+        if agent:
+            return await _handle_event_message(auth_context, agent, message, request)
     if message.get("method") != "tools/call":
         return _handle_control_message(auth_context, message, request)
+    # run_blocking copies this into the worker, so time queued there counts against read deadlines.
+    dispatched_monotonic.set(time.monotonic())
     policy = _write_rate_policy(auth_context, message, request)
     if policy is not None:
         try:
@@ -859,12 +899,11 @@ def header_violation_error(
             if mcp_name is not None:
                 raw_params = body.get("params")
                 params: Dict[str, Any] = raw_params if isinstance(raw_params, dict) else {}
-                expected_name = params.get("name") if body.get("method") == "tools/call" else None
-                if expected_name != mcp_name:
+                if _expected_name_header(body.get("method"), params) != mcp_name:
                     return create_mcp_error(
                         body.get("id"),
                         -32020,
-                        "Mcp-Name header does not match the tools/call params.name for this message.",
+                        "Mcp-Name header does not match the params.name for this message.",
                     )
     if header_version:
         declared_versions = (

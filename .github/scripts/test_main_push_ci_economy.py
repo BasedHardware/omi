@@ -317,7 +317,8 @@ class MainPushCICollapseContractTests(unittest.TestCase):
         # The pull-request trigger carries no path filter: "Backend Go gate" must
         # report on every pull request, and port-task-tests scopes it in the job.
         self.assertNotIn("paths", workflow["on"]["pull_request"])
-        self.assertEqual({"port-task-tests", "check", "gate"}, set(workflow["jobs"]))
+        self.assertEqual({"port-task-tests", "check", "images", "gate"}, set(workflow["jobs"]))
+        self.assertTrue(workflow["jobs"]["images"]["if"].startswith("github.event_name == 'merge_group' && "))
         self.assertIn("inputs.nightly_main_sha != ''", workflow["jobs"]["check"]["if"])
         self.assertEqual(
             "backend-go-checks-${{ github.event.pull_request.number || github.ref }}-" + NIGHTLY_SUFFIX,

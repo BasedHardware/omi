@@ -761,6 +761,48 @@
     "@unpairDialogMessage": {
         "description": "Unpair dialog message"
     },
+    "deviceLastKnownLocation": "Last known location",
+    "@deviceLastKnownLocation": {
+        "description": "Heading under a small map on the page of a disconnected Omi device: the place the phone was when it last had a link to the device. Helps find a misplaced device."
+    },
+    "deviceApproximateLocation": "Approximate last location",
+    "@deviceApproximateLocation": {
+        "description": "Replaces 'Last known location' when the phone only knew its position roughly (hundreds of metres or more)."
+    },
+    "deviceLastSeenWhen": "Last seen {when}",
+    "@deviceLastSeenWhen": {
+        "description": "When the phone last had a link to the disconnected Omi device. {when} is an elapsed time such as '18m ago' or a date and time such as 'Dec 21, 2026 10:43 AM'.",
+        "placeholders": {
+            "when": {
+                "type": "String"
+            }
+        }
+    },
+    "deviceLastSeenJustNow": "Last seen just now",
+    "@deviceLastSeenJustNow": {
+        "description": "The phone lost its link to the Omi device less than a minute ago."
+    },
+    "deviceLocationSavedWhen": "Location saved {when}, before it disconnected",
+    "@deviceLocationSavedWhen": {
+        "description": "Shown under the map only when the saved location is noticeably older than the moment the device disconnected, so the device may have moved since. {when} is an elapsed time such as '2h ago' or a date and time.",
+        "placeholders": {
+            "when": {
+                "type": "String"
+            }
+        }
+    },
+    "openInMaps": "Open in Maps",
+    "@openInMaps": {
+        "description": "Button under the last known location of a disconnected Omi device. Opens the phone's map app at that place."
+    },
+    "deviceSaveLastLocation": "Save Last Location",
+    "@deviceSaveLastLocation": {
+        "description": "Row on the page of a disconnected Omi device, shown when Omi has no location access. Tapping it asks for location access."
+    },
+    "deviceSaveLastLocationDesc": "Allow location access to see where your device disconnects next time.",
+    "@deviceSaveLastLocationDesc": {
+        "description": "Explanation under the 'Save Last Location' row."
+    },
     "deviceNotConnected": "Device Not Connected",
     "@deviceNotConnected": {
         "description": "Device not connected header"
@@ -1534,7 +1576,7 @@
     "enterLiveSttWebsocket": "Enter your live STT WebSocket endpoint",
     "apiKey": "API key",
     "enterApiKey": "Enter your API key",
-    "storedLocallyNeverShared": "Saved on this phone. Only sent to your transcription provider.",
+    "storedLocallyNeverShared": "Your API key is stored on this phone and sent to your transcription provider.",
     "host": "Host",
     "port": "Port",
     "advanced": "Advanced",
@@ -1607,15 +1649,16 @@
     "@searchingForDevices": {
         "description": "Status text while scanning for Bluetooth devices"
     },
-    "devicesFoundNearby": "{count} {count, plural, =1{DEVICE} other{DEVICES}} FOUND NEARBY",
+    "devicesFoundNearby": "{count} {count, plural, =1{device} other{devices}} nearby",
     "@devicesFoundNearby": {
         "placeholders": {
             "count": {
                 "type": "int"
             }
-        }
+        },
+        "description": "Number of nearby devices found during pairing"
     },
-    "pairingSuccessful": "PAIRING SUCCESSFUL",
+    "pairingSuccessful": "You're connected!",
     "errorConnectingAppleWatch": "Error connecting to Apple Watch: {error}",
     "@errorConnectingAppleWatch": {
         "placeholders": {
@@ -1656,9 +1699,9 @@
     "@backgroundActivity": {
         "description": "Title for background activity permission"
     },
-    "backgroundActivityDesc": "So Omi keeps capturing when the screen is off or you switch apps.",
+    "backgroundActivityDesc": "Omi can keep recording when your screen is off or you use another app.",
     "@backgroundActivityDesc": {
-        "description": "Description for background activity permission"
+        "description": "Background recording permission explanation"
     },
     "locationAccess": "Location access",
     "@locationAccess": {
@@ -1798,9 +1841,9 @@
     "@enterYourName": {
         "description": "Hint text for name input field"
     },
-    "speakTranscribeSummarize": "Speak. Transcribe. Summarize.",
+    "speakTranscribeSummarize": "You talk. Omi takes notes.",
     "@speakTranscribeSummarize": {
-        "description": "Tagline or slogan on the welcome/auth screen"
+        "description": "Sign-in headline"
     },
     "signInWithApple": "Sign in with Apple",
     "@signInWithApple": {
@@ -1830,33 +1873,33 @@
     "@appleWatchSetup": {
         "description": "Title for Apple Watch setup page"
     },
-    "permissionRequestedExclaim": "Permission Requested!",
+    "permissionRequestedExclaim": "Back to your Apple Watch",
     "@permissionRequestedExclaim": {
-        "description": "Title when permission has been requested"
+        "description": "Title after requesting microphone access"
     },
-    "microphonePermission": "Microphone Permission",
+    "microphonePermission": "Let Omi hear you",
     "@microphonePermission": {
-        "description": "Title for microphone permission section"
+        "description": "Apple Watch setup microphone permission title"
     },
-    "permissionGrantedNow": "Permission granted! Now:\n\nOpen the Omi app on your watch and tap \"Continue\" below",
+    "permissionGrantedNow": "Open Omi on your Apple Watch, then tap Continue here.",
     "@permissionGrantedNow": {
-        "description": "Instructions after permission is granted"
+        "description": "Return to the watch after the iPhone permission prompt"
     },
-    "needMicrophonePermission": "We need microphone permission.\n\n1. Tap \"Grant Permission\"\n2. Allow on your iPhone\n3. Watch app will close\n4. Reopen and tap \"Continue\"",
+    "needMicrophonePermission": "Omi needs microphone access to record conversations. Tap Continue, then choose whether to allow access on your iPhone. If Omi closes on your watch, open it again.",
     "@needMicrophonePermission": {
-        "description": "Instructions for granting microphone permission"
+        "description": "Apple Watch microphone prompt instructions. Match the Continue button label."
     },
-    "grantPermissionButton": "Grant Permission",
+    "grantPermissionButton": "Continue",
     "@grantPermissionButton": {
-        "description": "Button to request permission"
+        "description": "Button before requesting microphone access during Apple Watch setup"
     },
     "needHelp": "Need Help?",
     "@needHelp": {
         "description": "Link to help dialog"
     },
-    "troubleshootingSteps": "Troubleshooting:\n\n1. Ensure Omi is installed on your watch\n2. Open the Omi app on your watch\n3. Look for the permission popup\n4. Tap \"Allow\" when prompted\n5. App on your watch will close - reopen it\n6. Come back and tap \"Continue\" on your iPhone",
+    "troubleshootingSteps": "Install and open Omi on your watch. Allow microphone access if you want to record. If the app closes, reopen it. Then tap Continue on your iPhone.",
     "@troubleshootingSteps": {
-        "description": "Troubleshooting instructions for watch setup"
+        "description": "Apple Watch setup help dialog"
     },
     "@gotIt": {
         "description": "Button to dismiss explanation"
@@ -1865,35 +1908,19 @@
     "@recordingStartedSuccessfully": {
         "description": "Success message"
     },
-    "permissionNotGrantedYet": "Permission not granted yet. Please make sure you allowed microphone access and reopened the app on your watch.",
+    "permissionNotGrantedYet": "Omi still needs microphone access. Check your settings, then reopen Omi on your watch.",
     "@permissionNotGrantedYet": {
-        "description": "Error message when permission is missing"
+        "description": "Microphone access still missing during Apple Watch setup"
     },
-    "errorRequestingPermission": "Error requesting permission: {error}",
-    "@errorRequestingPermission": {
-        "description": "Error message for permission request failure",
-        "placeholders": {
-            "error": {
-                "type": "String"
-            }
-        }
-    },
-    "errorStartingRecording": "Error starting recording: {error}",
-    "@errorStartingRecording": {
-        "description": "Error message for recording start failure",
-        "placeholders": {
-            "error": {
-                "type": "String"
-            }
-        }
-    },
+    "errorRequestingPermission": "We couldn't ask for microphone access. Try again.",
+    "errorStartingRecording": "We couldn't check your Apple Watch connection. Try again.",
     "selectPrimaryLanguage": "Select your primary language",
     "@selectPrimaryLanguage": {
         "description": "Title for language selection dialog"
     },
-    "languageBenefits": "Omi uses this language for transcription, summaries, and memories.",
+    "languageBenefits": "Omi will write down what you say and create summaries and memories in this language.",
     "@languageBenefits": {
-        "description": "Explanation of why language selection matters"
+        "description": "Primary language selection explanation"
     },
     "@searchLanguageHint": {
         "description": "Hint text for language search"
@@ -5967,17 +5994,17 @@
     "@iveInstalledAndOpenedTheApp": {
         "description": "Button text confirming user has installed and opened the app"
     },
-    "unableToOpenWatchApp": "Unable to open Apple Watch app. Please manually open the Watch app on your Apple Watch and install Omi from the \"Available Apps\" section.",
+    "unableToOpenWatchApp": "Open the Watch app on your iPhone. Find Omi under Available Apps and tap Install.",
     "@unableToOpenWatchApp": {
-        "description": "Error message when Watch app cannot be opened automatically"
+        "description": "Manual installation instructions when the iPhone Watch app cannot open"
     },
     "appleWatchConnectedSuccessfully": "Apple Watch connected successfully!",
     "@appleWatchConnectedSuccessfully": {
         "description": "Success message when Apple Watch connects"
     },
-    "appleWatchNotReachable": "Apple Watch still not reachable. Please make sure the Omi app is open on your watch.",
+    "appleWatchNotReachable": "We couldn't connect to your Apple Watch. Open Omi on your watch and try again.",
     "@appleWatchNotReachable": {
-        "description": "Error message when Apple Watch is not reachable"
+        "description": "Apple Watch connection failure"
     },
     "errorCheckingConnection": "Error checking connection: {error}",
     "@errorCheckingConnection": {
@@ -10959,6 +10986,10 @@
     "@applyCodeToCurrentPlan": {
         "description": "Apply a code only to the existing subscription, regardless of highlighted checkout plan; never changes plans."
     },
+    "monthlyProCodeOnly": "This code is for the monthly Omi Pro plan.",
+    "@monthlyProCodeOnly": {
+        "description": "A code for monthly Omi Pro was entered on another plan. The code is still unused."
+    },
     "subscriptionCodeResult": "{result, select, applied{Code applied to your current plan.} refused{This code cannot be applied. Check the code and its required plan.} conflict{Code already used, or your plan already has a discount.} rateLimited{Too many tries. Please wait and try again later.} other{Could not apply this code. Please try again.}}",
     "@subscriptionCodeResult": {
         "description": "Existing-subscription code application result; never promises payment or entitlement. result: applied, refused, conflict, rateLimited, other.",
@@ -11076,9 +11107,9 @@
     "@deviceOnboardingAskQuestionSubtitle": {
         "description": "Tutorial step 2 subtitle — instructions for the single-press ask-a-question flow"
     },
-    "deviceOnboardingProcessingQuestion": "Processing your question…",
+    "deviceOnboardingProcessingQuestion": "Thinking…",
     "@deviceOnboardingProcessingQuestion": {
-        "description": "Tutorial step 2 status while the spoken question is processed by the AI"
+        "description": "Progress while Omi answers the tutorial question"
     },
     "deviceOnboardingListening": "Listening…",
     "@deviceOnboardingListening": {
@@ -11132,9 +11163,9 @@
     "@deviceRecordingAutomaticHint": {
         "description": "Omi pendant tutorial, recording choice. Double tap means two presses of the physical button."
     },
-    "deviceRecordingChoiceFailed": "Couldn’t confirm the recording state. Check your connection and try again.",
+    "deviceRecordingChoiceFailed": "We couldn't confirm whether Omi is recording. Check your connection and try again.",
     "@deviceRecordingChoiceFailed": {
-        "description": "Omi pendant tutorial, recording choice. Double tap means two presses of the physical button."
+        "description": "Recording choice confirmation failed during setup"
     },
     "deviceRecordingChoiceTitle": "When should Omi record?",
     "@deviceRecordingChoiceTitle": {
@@ -14535,9 +14566,9 @@
             }
         }
     },
-    "findDeviceNoneTitle": "No Omi Found",
+    "findDeviceNoneTitle": "We couldn't find your Omi",
     "@findDeviceNoneTitle": {
-        "description": "Title of the find-device screen after a scan ended with nothing found (Title Case)."
+        "description": "Empty device search title"
     },
     "findDeviceNoneMessage": "Turn it on and hold it near your phone.",
     "@findDeviceNoneMessage": {
@@ -15976,7 +16007,7 @@
     "pairingBluetoothPermission": "Allow Bluetooth access for Omi in Settings, then try again.",
     "pairingNearbyPermission": "Allow Nearby devices access for Omi in Settings, then try again.",
     "pairingLocationPermission": "Allow location access for Omi in Settings so this phone can find your device, then try again.",
-    "pairingNotFoundOrDropped": "Couldn't reach your Omi. Make sure it's charged, close to your phone, and its light is blinking, then try again.",
+    "pairingNotFoundOrDropped": "Check that your Omi is charged and its light is red. Hold it near your phone and try again.",
     "pairingBondRecovery": "Forget Omi in your phone’s Bluetooth settings, then try pairing again.",
     "pairingHowTo": "How to pair",
     "firstCaptureWatchInstructions": "Open Omi on your Apple Watch and tap Record. Allow microphone access if asked. Your capture will sync to Omi on this phone.",
@@ -16579,17 +16610,13 @@
     "@connectChatGptTitle": {
         "description": "Title of the sheet that connects ChatGPT to Omi"
     },
-    "connectChatGptStepOpen": "We open Omi in ChatGPT",
-    "@connectChatGptStepOpen": {
-        "description": "Step 1 title in the Connect ChatGPT sheet"
-    },
     "connectChatGptStepApprove": "Tap Connect, then sign in to Omi",
     "@connectChatGptStepApprove": {
         "description": "Step 2 title in the Connect ChatGPT sheet"
     },
-    "connectChatGptStepReturn": "Come back to Omi",
-    "@connectChatGptStepReturn": {
-        "description": "Step 3 title in the Connect ChatGPT sheet"
+    "connectChatGptStepSend": "Send the message we typed for you",
+    "@connectChatGptStepSend": {
+        "description": "Second step of connecting ChatGPT: a chat opens with a message already typed."
     },
     "openChatGpt": "Open ChatGPT",
     "@openChatGpt": {
@@ -16657,15 +16684,6 @@
     "@copyPrompt": {
         "description": "Button that copies the setup prompt for an AI agent"
     },
-    "connectAgentActiveTitle": "{name} Is Connected",
-    "@connectAgentActiveTitle": {
-        "description": "Sheet title for an agent that holds an Omi key; name is the agent's product name",
-        "placeholders": {
-            "name": {
-                "type": "String"
-            }
-        }
-    },
     "revokeAgentKeyQuestion": "Revoke {name}'s Key?",
     "@revokeAgentKeyQuestion": {
         "description": "Confirm dialog title before deleting an agent's Omi key",
@@ -16691,15 +16709,6 @@
     "chatGptNeedsReconnect": "Needs more access. Reconnect to fix.",
     "@chatGptNeedsReconnect": {
         "description": "Status under ChatGPT when it is connected but was approved without access to some Omi data"
-    },
-    "connectAgentWaitingTitle": "{name} Hasn't Connected Yet",
-    "@connectAgentWaitingTitle": {
-        "description": "Sheet title for an agent whose Omi key has never been used; name is the agent's product name such as Muse",
-        "placeholders": {
-            "name": {
-                "type": "String"
-            }
-        }
     },
     "summaryNotSummarizedYet": "Not summarized yet",
     "@summaryNotSummarizedYet": {
@@ -17121,9 +17130,9 @@
     "@onDeviceWhySummaryOnPhone": {
         "description": "Explanation: summary made on the iPhone"
     },
-    "onDeviceWhyNoSummary": "You keep everything on this phone, so there's no summary.",
+    "onDeviceWhyNoSummary": "Summaries are off for on-device transcripts, so there’s no summary.",
     "@onDeviceWhyNoSummary": {
-        "description": "Explanation: no summary because the user keeps everything local"
+        "description": "Why an on-device transcript has no summary."
     },
     "onDeviceWhyCloudTitle": "Why Omi Cloud wrote this summary",
     "@onDeviceWhyCloudTitle": {
@@ -17145,13 +17154,13 @@
     "@onDeviceRedoHint": {
         "description": "Hint under the Redo with Omi Cloud button"
     },
-    "onDeviceKeepEverything": "Keep everything on this phone",
+    "onDeviceKeepEverything": "Skip summaries for on-device transcripts",
     "@onDeviceKeepEverything": {
-        "description": "Setting: never send anything to the cloud"
+        "description": "Switch to skip summaries for transcripts made on this device."
     },
-    "onDeviceKeepEverythingSubtitle": "Transcripts only, no summaries",
+    "onDeviceKeepEverythingSubtitle": "On-device transcripts get no automatic summary. Omi can still get audio from live transcription and cloud sync, and text when you chat, edit or turn this off.",
     "@onDeviceKeepEverythingSubtitle": {
-        "description": "Subtitle of the keep-everything setting"
+        "description": "What the setting does and when audio or text can still reach Omi. Turning the setting off can send text."
     },
     "onDeviceAfterLiveHours": "When you reach your limit",
     "@onDeviceAfterLiveHours": {
@@ -17615,9 +17624,9 @@
             }
         }
     },
-    "pairingPowerOnTitle": "Power on your Omi",
+    "pairingPowerOnTitle": "Turn on your Omi",
     "@pairingPowerOnTitle": {
-        "description": "Pocket onboarding arm: pairingPowerOnTitle"
+        "description": "Device pairing instruction title"
     },
     "pairingPowerOnSubtitle": "Press the button once and keep it near your phone.",
     "@pairingPowerOnSubtitle": {
@@ -18733,6 +18742,15 @@
     "@trialChargeDeclinedMessage": {
         "description": "Home row line under 'Your card was declined' when the first charge after the free trial failed, so the paid plan never began. No price."
     },
+    "paymentDeclinedKeepPlanMessage": "Update it to keep {plan}",
+    "@paymentDeclinedKeepPlanMessage": {
+        "description": "Home row under 'Your card was declined' while the user still has access. It refers to the card. The plan is a product name such as Omi Pro.",
+        "placeholders": {
+            "plan": {
+                "type": "String"
+            }
+        }
+    },
     "paymentDeclinedMessage": "Update it to get {plan} back",
     "@paymentDeclinedMessage": {
         "description": "Home row line under 'Your card was declined'. it = the card; plan = a product name such as Omi Pro"
@@ -19527,7 +19545,7 @@
     "@permissionPrimingLocationTitle": {
         "description": "Title of the first-run screen that asks to allow location access."
     },
-    "permissionPrimingLocationBody": "Omi notes where each conversation happened, so you can find it later by place. You can change this anytime in Settings.",
+    "permissionPrimingLocationBody": "Omi uses your location to note where conversations happened and to give local answers in chat (like weather and nearby places) using AI and web search. You can change this anytime in Settings.",
     "@permissionPrimingLocationBody": {
         "description": "Body of the first-run location permission screen: why Omi uses location."
     },
@@ -19563,6 +19581,18 @@
     "@pairingConnected": {
         "description": "Status on the pairing screen once the Omi is connected."
     },
+    "pairingEmptyWake": "No light? Press Omi's button once. Still off? Charge it.",
+    "@pairingEmptyWake": {
+        "description": "First check after the iPhone pairing sheet showed no devices. Omi is the pendant."
+    },
+    "pairingEmptyBlue": "Blue light? Disconnect Omi from your other phone.",
+    "@pairingEmptyBlue": {
+        "description": "A blue light means the Omi pendant is already connected."
+    },
+    "pairingEmptyRed": "Steady or blinking red? Hold Omi close to your iPhone.",
+    "@pairingEmptyRed": {
+        "description": "Both red light patterns mean the Omi pendant is ready to pair."
+    },
     "pairingClosedCheckLight": "No light? Press the button once to turn it on.",
     "@pairingClosedCheckLight": {
         "description": "Checklist line 1 under 'The pairing window was closed.' Only for a pendant showing no light (off): one short press turns it on. Never tell people to hold the button: a 3-second hold powers Omi off."
@@ -19575,9 +19605,9 @@
     "@pairingClosedCheckNear": {
         "description": "Third checklist line after the pairing window closes. Asks the user to move their device near the phone before retrying."
     },
-    "pairingPickerClosed": "The pairing window was closed.",
+    "pairingPickerClosed": "No device selected.",
     "@pairingPickerClosed": {
-        "description": "Status on the pairing screen after the user closed the system accessory picker without choosing a device."
+        "description": "Device picker dismissed"
     },
     "pairingReadyTitle": "Your Omi is ready",
     "@pairingReadyTitle": {
@@ -19639,9 +19669,9 @@
     "@pairingConnectFailed": {
         "description": "Shown on the pairing screen when the picked device did not connect."
     },
-    "pairingPickerUnavailable": "The pairing window couldn't open. Try again in a moment.",
+    "pairingPickerUnavailable": "We couldn't start connecting. Try again in a moment.",
     "@pairingPickerUnavailable": {
-        "description": "Status line when Apple's accessory sheet (the system window for choosing a wearable to pair) could not be shown. A Try Again button follows."
+        "description": "Device picker could not open"
     },
     "pairingSetupFailed": "Setup didn't finish. Keep your device close to your phone and try again.",
     "@pairingSetupFailed": {
@@ -19881,6 +19911,15 @@
     "@activityOnThisPhone": {
         "description": "Section header in Activity listing recordings kept only on this phone: waiting to be transcribed, or ones that could not be sent. Shown in capitals like the other Activity headers."
     },
+    "activityUnlinkedRecordings": "{count, plural, one{We couldn't tell which account made {count} recording on this phone. It stays on this phone.} few{We couldn't tell which account made {count} recordings on this phone. They stay on this phone.} many{We couldn't tell which account made {count} recordings on this phone. They stay on this phone.} other{We couldn't tell which account made {count} recordings on this phone. They stay on this phone.}}",
+    "@activityUnlinkedRecordings": {
+        "description": "Count only. Older recordings without a verified account stay on the phone.",
+        "placeholders": {
+            "count": {
+                "type": "int"
+            }
+        }
+    },
     "activityOnThisPhoneSummary": "{count, plural, =1{1 recording, kept only on this phone} other{{count} recordings, kept only on this phone}}",
     "@activityOnThisPhoneSummary": {
         "description": "Line under the 'On this phone' header in Activity: how many recordings exist only on this phone (the audio has not reached Omi's servers yet). {count} is how many.",
@@ -19969,9 +20008,9 @@
     "@pairingStillConnecting": {
         "description": "Status line on the pairing screen when connecting to the picked Omi takes longer than about 20 seconds."
     },
-    "pairingSwitchingDevice": "Stopping this device…",
+    "pairingSwitchingDevice": "Ending this connection…",
     "@pairingSwitchingDevice": {
-        "description": "Status line on the pairing screen right after the user chose a different device while one was still connecting; the device picker opens next."
+        "description": "Progress while switching devices"
     },
     "pairingHelpTitle": "Pairing help",
     "@pairingHelpTitle": {
@@ -20029,10 +20068,6 @@
     "@pairingHelpOtherDevices": {
         "description": "Link at the bottom of the Omi pairing help sheet that opens the list of every supported wearable (other brands)."
     },
-    "connectAgentChatApps": "Chat Apps",
-    "@connectAgentChatApps": {
-        "description": "Settings › Connect an Agent: section header over the ChatGPT and Claude rows."
-    },
     "connectClaudeTitle": "Connect Claude",
     "@connectClaudeTitle": {
         "description": "Title of the sheet that walks the user through adding Omi to Claude (the AI assistant)."
@@ -20049,6 +20084,26 @@
     "@connectClaudeStepApprove": {
         "description": "Claude setup sheet, step 3 title. 'Add' and 'Connect' are Claude's button labels."
     },
+    "connectClaudeStepRoutine": "Name it Omi and paste what we copied",
+    "@connectClaudeStepRoutine": {
+        "description": "First step of the Claude routine: the form's Name and Instructions fields."
+    },
+    "connectClaudeStepApi": "Tap API, then Create",
+    "@connectClaudeStepApi": {
+        "description": "Second step of the Claude routine: the trigger and the form's button."
+    },
+    "connectClaudeStepToken": "Copy the token, come back and paste it",
+    "@connectClaudeStepToken": {
+        "description": "Third step of the Claude routine."
+    },
+    "connectClaudePasteEmpty": "Nothing to paste yet. Copy it in Claude first.",
+    "connectClaudeTokenMissing": "That isn't the token. Copy it in Claude, then paste it here.",
+    "connectClaudeRejected": "Claude didn't accept that token. Make a new one in Claude and paste it.",
+    "connectClaudeStepLink": "Tap Done, copy the API link, come back and paste it",
+    "@connectClaudeStepLink": {
+        "description": "Last step of the Claude routine. \"Done\" closes Claude's token window. Its page then has a copy button next to \"API\"."
+    },
+    "connectClaudeLinkMissing": "That isn't the API link. Copy it in Claude, then paste it here.",
     "connectClaudeOpen": "Copy Link and Open Claude",
     "@connectClaudeOpen": {
         "description": "Primary button in the Claude setup sheet: copies the server link and opens Claude."
@@ -20173,9 +20228,9 @@
     "@pairingPairNewDevice": {
         "description": "Button: open Apple's accessory picker for a device not set up yet"
     },
-    "pairingNewDeviceHint": "Devices already set up on this phone are listed above and won't appear when you pair a new one. Not listed? Turn it on, hold it close to your phone, then pair it.",
+    "pairingNewDeviceHint": "Already connected before? Choose it above. For a new device, turn it on and hold it near your phone.",
     "@pairingNewDeviceHint": {
-        "description": "Pairing screens (Connect page and onboarding, iOS): hint under the 'Pair a New Device' button, shown while the 'Your devices' list is above it. Apple's pairing sheet hides devices already set up on this phone, so they must be picked from the list; any other device is turned on, held close, then paired."
+        "description": "Hint below the list of previously connected devices"
     },
     "voiceSetupTitle": "Teach Omi to recognize voices",
     "@voiceSetupTitle": {
@@ -20772,10 +20827,6 @@
     "@connectAgentKeyWhat": {
         "description": "What was copied, shown in the copied confirmation (like 'Key copied'). One word."
     },
-    "connectAgentYourAgents": "Other Agents",
-    "@connectAgentYourAgents": {
-        "description": "Header of the Connect an Agent group for agents the person added by name."
-    },
     "disconnectAgentQuestion": "Disconnect {name}?",
     "@disconnectAgentQuestion": {
         "description": "Title of a confirmation before disconnecting an agent. {name} is the agent's name.",
@@ -20816,6 +20867,14 @@
     "onboardingAiToolsOther": "Other",
     "@onboardingAiToolsOther": {
         "description": "Onboarding 'Which AI do you use?': grid tile for any other AI tool or agent; opens the full list of ways to connect. Keep very short (one word)"
+    },
+    "moreAgents": "More Agents",
+    "@moreAgents": {
+        "description": "Integrations row that opens the rest of the agents."
+    },
+    "moreApps": "More Apps",
+    "@moreApps": {
+        "description": "Integrations row that opens the rest of the apps."
     },
     "connectAgentAgents": "Agents",
     "@connectAgentAgents": {
@@ -21598,6 +21657,201 @@
     "@cancelOfferConfirmKeep": {
         "description": "Confirm dialog button: apply the discounted yearly price and keep the plan"
     },
+    "cancelTrialTitle30": "Take 30 days, free",
+    "@cancelTrialTitle30": {
+        "description": "Cancel flow, longer free trial offer: title, a 7-day trial becomes 30 days"
+    },
+    "cancelTrialTitle45": "Take 15 more days, free",
+    "@cancelTrialTitle45": {
+        "description": "Cancel flow, longer free trial offer: title, a 30-day trial becomes 45 days"
+    },
+    "cancelTrialSub30": "A week goes by fast. Have the whole month on us.",
+    "@cancelTrialSub30": {
+        "description": "Cancel flow, longer free trial offer: line under the title for the 30-day trial"
+    },
+    "cancelTrialSub45": "Not sure yet? Take your time, it's on us.",
+    "@cancelTrialSub45": {
+        "description": "Cancel flow, longer free trial offer: line under the title for the 45-day trial"
+    },
+    "cancelTrialBadge": "One-time offer",
+    "@cancelTrialBadge": {
+        "description": "Cancel flow, longer free trial offer: badge on the offer card"
+    },
+    "cancelTrialWas7": "7 days",
+    "@cancelTrialWas7": {
+        "description": "Cancel flow, longer free trial offer: the old trial length, struck through"
+    },
+    "cancelTrialWas30": "30 days",
+    "@cancelTrialWas30": {
+        "description": "Cancel flow, longer free trial offer: the old trial length, struck through"
+    },
+    "cancelTrialFree30": "30 days\nfree",
+    "@cancelTrialFree30": {
+        "description": "Cancel flow, longer free trial offer: the new trial length in very large type; keep the line break"
+    },
+    "cancelTrialFree45": "45 days\nfree",
+    "@cancelTrialFree45": {
+        "description": "Cancel flow, longer free trial offer: the new trial length in very large type; keep the line break"
+    },
+    "cancelTrialUnit": "of Omi Pro",
+    "@cancelTrialUnit": {
+        "description": "Cancel flow, longer free trial offer: under the large days: what the days are of"
+    },
+    "cancelTrialToday": "$0 today",
+    "@cancelTrialToday": {
+        "description": "Cancel flow, longer free trial offer: row title: nothing is charged today"
+    },
+    "cancelTrialTodayBody": "Everything in Pro stays unlocked.",
+    "@cancelTrialTodayBody": {
+        "description": "Cancel flow, longer free trial offer: row text under $0 today"
+    },
+    "cancelTrialReminder": "No surprises",
+    "@cancelTrialReminder": {
+        "description": "Cancel flow, longer free trial offer: row title about the reminder"
+    },
+    "cancelTrialReminderBody": "We'll remind you 3 days before it ends.",
+    "@cancelTrialReminderBody": {
+        "description": "Cancel flow, longer free trial offer: row text: a reminder is sent 3 days before the trial ends"
+    },
+    "cancelTrialTermsYear": "Free until {date}, then {price}/year. Cancel anytime before.",
+    "@cancelTrialTermsYear": {
+        "description": "Cancel flow, longer free trial offer: full price and date above the button, yearly plan",
+        "placeholders": {
+            "date": {
+                "type": "String"
+            },
+            "price": {
+                "type": "String"
+            }
+        }
+    },
+    "cancelTrialTermsMonth": "Free until {date}, then {price}/month. Cancel anytime before.",
+    "@cancelTrialTermsMonth": {
+        "description": "Cancel flow, longer free trial offer: full price and date above the button, monthly plan",
+        "placeholders": {
+            "date": {
+                "type": "String"
+            },
+            "price": {
+                "type": "String"
+            }
+        }
+    },
+    "cancelTrialAccept30": "Claim 30 Free Days",
+    "@cancelTrialAccept30": {
+        "description": "Cancel flow, longer free trial offer: button: take the 30-day trial"
+    },
+    "cancelTrialAccept45": "Claim 15 More Free Days",
+    "@cancelTrialAccept45": {
+        "description": "Cancel flow, longer free trial offer: button: take 15 more free days"
+    },
+    "cancelPaidTitleMonth": "Your next month for {price}",
+    "@cancelPaidTitleMonth": {
+        "description": "Cancellation for paid subscribers. Headline offering the next monthly period at the one-time price.",
+        "placeholders": {
+            "price": {
+                "type": "String"
+            }
+        }
+    },
+    "cancelPaidTitleYear": "Half of next year is on us",
+    "@cancelPaidTitleYear": {
+        "description": "Cancellation for paid subscribers. Headline for half off one annual renewal."
+    },
+    "cancelPaidSubtitle": "Stay with Omi Pro and keep everything you have.",
+    "@cancelPaidSubtitle": {
+        "description": "Cancellation for paid subscribers. Introduction to keeping all Pro features."
+    },
+    "cancelPaidAcceptMonth": "Claim My {price} Month",
+    "@cancelPaidAcceptMonth": {
+        "description": "Cancellation for paid subscribers. Button accepting a single discounted month.",
+        "placeholders": {
+            "price": {
+                "type": "String"
+            }
+        }
+    },
+    "cancelPaidAcceptYear": "Claim 6 Months Free",
+    "@cancelPaidAcceptYear": {
+        "description": "Cancellation for paid subscribers. Button accepting half off a year, equivalent to six months free."
+    },
+    "cancelPaidFreeYear": "6 months\nfree",
+    "@cancelPaidFreeYear": {
+        "description": "Cancellation for paid subscribers. Two-line headline of the annual discount card."
+    },
+    "cancelPaidUnitYear": "on your next year",
+    "@cancelPaidUnitYear": {
+        "description": "Cancellation for paid subscribers. Annual offer caption after the six months free headline."
+    },
+    "cancelPaidUnitMonth": "for a full month of Omi Pro",
+    "@cancelPaidUnitMonth": {
+        "description": "Cancellation for paid subscribers. Monthly offer caption under the one-time price."
+    },
+    "cancelPaidTodayYear": "You're covered until {date}.",
+    "@cancelPaidTodayYear": {
+        "description": "Cancellation for paid subscribers. Access is already paid through the date shown.",
+        "placeholders": {
+            "date": {
+                "type": "String"
+            }
+        }
+    },
+    "cancelPaidTodayMonth": "Your {price} month starts {date}.",
+    "@cancelPaidTodayMonth": {
+        "description": "Cancellation for paid subscribers. Start date of the one-time discounted month.",
+        "placeholders": {
+            "price": {
+                "type": "String"
+            },
+            "date": {
+                "type": "String"
+            }
+        }
+    },
+    "cancelPaidFact": "Everything stays unlocked",
+    "@cancelPaidFact": {
+        "description": "Cancellation for paid subscribers. Heading confirming continued access."
+    },
+    "cancelPaidFactBody": "Keep all of Omi Pro.",
+    "@cancelPaidFactBody": {
+        "description": "Cancellation for paid subscribers. The subscriber retains all Omi Pro features."
+    },
+    "cancelPaidTermsMonth": "{price} on {date}, then {renewal}/month from {renewalDate}. Cancel anytime.",
+    "@cancelPaidTermsMonth": {
+        "description": "Cancellation for paid subscribers. Monthly billing terms above acceptance. The price is for the first month, then renewal is the regular amount. Both dates and amounts are formatted.",
+        "placeholders": {
+            "price": {
+                "type": "String"
+            },
+            "date": {
+                "type": "String"
+            },
+            "renewal": {
+                "type": "String"
+            },
+            "renewalDate": {
+                "type": "String"
+            }
+        }
+    },
+    "cancelPaidTermsYear": "{price} for the year on {date}, then {renewal}/year from {renewalDate}. Cancel anytime.",
+    "@cancelPaidTermsYear": {
+        "description": "Cancellation for paid subscribers. Annual billing terms above acceptance. The price is for the first year, then renewal is the regular amount. Both dates and amounts are formatted.",
+        "placeholders": {
+            "price": {
+                "type": "String"
+            },
+            "date": {
+                "type": "String"
+            },
+            "renewal": {
+                "type": "String"
+            },
+            "renewalDate": {
+                "type": "String"
+            }
+        }
+    },
     "deviceCalendarTitle": "Device Calendar",
     "@deviceCalendarTitle": {
         "description": "Name of the integration that reads calendars stored on this Android phone. Title on its settings page."
@@ -22352,22 +22606,6 @@
     "@leadAgentCopySetupPrompt": {
         "description": "Button that copies a prompt the person pastes to their AI agent so it can receive pendant voice messages. Title Case."
     },
-    "leadAgentStatusListening": "Lead · Listening",
-    "@leadAgentStatusListening": {
-        "description": "Status under an agent's name: it is the Lead Agent and is listening for pendant voice messages now. Keep the middle dot."
-    },
-    "leadAgentStatusWebhook": "Lead · Webhook",
-    "@leadAgentStatusWebhook": {
-        "description": "Status under an agent's name: it is the Lead Agent and receives pendant voice messages through a webhook. Keep the middle dot and the word Webhook."
-    },
-    "leadAgentStatusQueuing": "Lead · Queuing offline",
-    "@leadAgentStatusQueuing": {
-        "description": "Status under an agent's name: it is the Lead Agent but is offline, so voice messages wait for it. Keep the middle dot."
-    },
-    "leadAgentStatusVoiceReady": "Voice ready",
-    "@leadAgentStatusVoiceReady": {
-        "description": "Status under a connected agent's name: it can receive pendant voice messages but is not the Lead Agent."
-    },
     "leadAgentSentTo": "Sent to {name}",
     "@leadAgentSentTo": {
         "description": "Small label under a voice message in chat: which AI agent received it. {name} is the agent's product name, such as OpenClaw.",
@@ -22544,9 +22782,9 @@
     "@freshNotificationsOffTitle": {
         "description": "Connect-first onboarding"
     },
-    "freshNotificationsOffBody": "You won't know when a summary or a task is ready.",
+    "freshNotificationsOffBody": "You won't get alerts when summaries or tasks are ready.",
     "@freshNotificationsOffBody": {
-        "description": "Connect-first onboarding"
+        "description": "Notification opt-out warning"
     },
     "freshLocationOffTitle": "Location is off",
     "@freshLocationOffTitle": {
@@ -22560,9 +22798,9 @@
     "@freshTurnOnInSettings": {
         "description": "Connect-first onboarding"
     },
-    "freshContinueWithout": "Continue Without",
+    "freshContinueWithout": "Continue Anyway",
     "@freshContinueWithout": {
-        "description": "button: go on without the permission (Title Case in English)"
+        "description": "Button to proceed without optional permissions"
     },
     "freshMoreLanguages": "More languages",
     "@freshMoreLanguages": {
@@ -22616,17 +22854,17 @@
     "@freshKickerPower": {
         "description": "small label: turning the device on and off"
     },
-    "freshTurnOffTitle": "Let's teach you how to turn off your Omi",
+    "freshTurnOffTitle": "Turn off your Omi",
     "@freshTurnOffTitle": {
-        "description": "Connect-first onboarding"
+        "description": "Power cycle tutorial first step"
     },
     "freshTurnOffDetail": "The light goes off and Omi turns off",
     "@freshTurnOffDetail": {
         "description": "the pendant's light"
     },
-    "freshTurnOnTitle": "Let's teach you how to turn on your Omi",
+    "freshTurnOnTitle": "Turn your Omi back on",
     "@freshTurnOnTitle": {
-        "description": "Connect-first onboarding"
+        "description": "Power cycle tutorial title after turning off"
     },
     "freshTurnOnPress": "Press the button once",
     "@freshTurnOnPress": {
@@ -22872,41 +23110,86 @@
     "@waitingForSound": {
         "description": "Title of the live row on Home when the pendant is connected again but has not sent any sound yet, as in a quiet room. The line under it says Connected. It must not say that Omi is listening. No full stop."
     },
+    "agentHandoffNotDelivered": "Not delivered",
+    "@agentHandoffNotDelivered": {
+        "description": "Status on a chat card: the AI agent did not get the request. Try Again is beside it."
+    },
+    "agentHandoffUnconfirmedTitle": "Not confirmed",
+    "@agentHandoffUnconfirmedTitle": {
+        "description": "Title of the card of a request that the agent may have received, although no answer came back"
+    },
+    "agentHandoffUnconfirmed": "{name} may already have this. Check {name} before you ask again.",
+    "@agentHandoffUnconfirmed": {
+        "description": "Text on a chat card, under the title 'Not confirmed'. Omi sent the request to {name} (an AI agent such as Claude) but got no answer, so the agent may be working on it. Asking again could do it twice.",
+        "placeholders": {
+            "name": {
+                "type": "String"
+            }
+        }
+    },
+    "agentHandoffAtLimit": "{name} is at its limit",
+    "@agentHandoffAtLimit": {
+        "description": "Status on a chat card: the AI agent {name} refused the request because its own usage limit is used up.",
+        "placeholders": {
+            "name": {
+                "type": "String"
+            }
+        }
+    },
+    "agentHandoffNotConnected": "{name} is not connected",
+    "@agentHandoffNotConnected": {
+        "description": "Status on a chat card: the AI agent {name} did not get the request because its connection to Omi ended.",
+        "placeholders": {
+            "name": {
+                "type": "String"
+            }
+        }
+    },
+    "agentHandoffDeclined": "Not sent. Omi can't do this itself.",
+    "@agentHandoffDeclined": {
+        "description": "On a chat card, after the person said no to passing the request on to an AI agent. Omi is the app; it has no way to do this request itself."
+    },
+    "agentHandoffEarlierMessages": "Recent chat messages are sent too.",
+    "@agentHandoffEarlierMessages": {
+        "description": "On a chat card with the buttons Not Now and Send, above the buttons. The request goes to another company's AI agent such as ChatGPT, and recent messages from this chat are sent with it."
+    },
+    "agentHandoffIncluded": "Included in a later request.",
+    "@agentHandoffIncluded": {
+        "description": "On a chat card without buttons. The person did not answer whether to send this request to an AI agent, and then its words went to the agent as part of a later request."
+    },
+    "agentHandoffAsksOnce": "Next time Omi sends right away, with recent messages if needed.",
+    "@agentHandoffAsksOnce": {
+        "description": "On the same chat card, above the buttons. After a tap on Send, Omi passes later requests on to this agent without asking again, together with recent chat messages when the request refers to them."
+    },
+    "agentHandoffTakesButton": "{name} will also answer your pendant button instead of Omi. You can change that in Integrations.",
+    "@agentHandoffTakesButton": {
+        "description": "On the same chat card, above the buttons, for a person who chose Omi to answer the button on their Omi pendant. After a tap on Send, {name} (an AI agent such as ChatGPT) answers that button from then on, not Omi. Integrations is the screen with that choice.",
+        "placeholders": {
+            "name": {
+                "type": "String"
+            }
+        }
+    },
     "pendantButtonTitle": "Pendant Button",
     "@pendantButtonTitle": {
         "description": "Title of a settings card and of the sheet it opens, where the person chooses which AI agent answers when they press the button on their Omi pendant. Title Case."
-    },
-    "pendantButtonOmi": "Omi (Default)",
-    "@pendantButtonOmi": {
-        "description": "The default choice for who answers the pendant button. Omi is the product name; never translate it."
     },
     "pendantButtonOmiDetail": "Answers your pendant button",
     "@pendantButtonOmiDetail": {
         "description": "Line under 'Omi (Default)': Omi answers when the person presses the button on their pendant."
     },
-    "pendantButtonLiveWebhook": "Live · Webhook",
-    "@pendantButtonLiveWebhook": {
-        "description": "Short status under an agent's name: it receives pendant questions at once, through a webhook. Keep the word Webhook and the middle dot."
-    },
-    "pendantButtonLiveListening": "Live · Listening",
-    "@pendantButtonLiveListening": {
-        "description": "Short status under an agent's name: the agent is connected and listening for pendant questions right now. Keep the middle dot."
-    },
-    "pendantButtonQueuing": "Ready · Queuing offline",
-    "@pendantButtonQueuing": {
-        "description": "Short status under an agent's name: voice is set up but the agent is not listening now, so questions wait for it. Keep the middle dot."
+    "pendantButtonPressOnce": "Press once to talk to {name}",
+    "@pendantButtonPressOnce": {
+        "description": "What one press of the pendant button does. {name} is an agent.",
+        "placeholders": {
+            "name": {
+                "type": "String"
+            }
+        }
     },
     "pendantButtonNeedsSetup": "Needs voice setup",
     "@pendantButtonNeedsSetup": {
         "description": "Short warning status under an agent's name: it was chosen for the pendant button but cannot receive voice yet."
-    },
-    "pendantButtonSetUpAgent": "Set up an agent for voice…",
-    "@pendantButtonSetUpAgent": {
-        "description": "Last row of the sheet that chooses who answers the pendant button. Explains how to make another agent available. Ends with a single … character."
-    },
-    "pendantButtonSetUpHint": "Tap an agent in this list to connect it or copy its voice setup prompt.",
-    "@pendantButtonSetUpHint": {
-        "description": "Short message shown over the list of agents after tapping 'Set up an agent for voice…'."
     },
     "pendantButtonSendTest": "Send Test",
     "@pendantButtonSendTest": {
@@ -22965,5 +23248,180 @@
     "updatePaymentMethod": "Update payment method",
     "@updatePaymentMethod": {
         "description": "Main button on the Plan & Usage card after the charge for the user's plan failed. It opens the Stripe billing page, where the card is changed and the open invoice is paid."
+    },
+    "storageDeleteAllUnconfirmedNote": "Audio without a confirmed backup ({duration}) may be lost permanently.",
+    "@storageDeleteAllUnconfirmedNote": {
+        "description": "Warning before deleting all phone recordings. Duration is a compact time such as 2h.",
+        "placeholders": {
+            "duration": {
+                "type": "String"
+            }
+        }
+    },
+    "exportIncomplete": "Omi couldn’t include all your data. No file was shared.",
+    "@exportIncomplete": {
+        "description": "A data export was incomplete and cannot be shared."
+    },
+    "exportSaveFailed": "Couldn’t save the export on this device. Check available storage and try again.",
+    "@exportSaveFailed": {
+        "description": "Saving an exported file failed on the device."
+    },
+    "syncInvalidFile": "Omi couldn’t upload a file in this format. Contact support for help.",
+    "@syncInvalidFile": {
+        "description": "Offline recording sync encountered an invalid local file. Trying again cannot change the format."
+    },
+    "@storedLocallyNeverShared": {
+        "description": "Where the transcription API key is stored and sent."
+    },
+    "transcriptReadUnavailable": "We can't load this transcript right now.",
+    "@transcriptReadUnavailable": {
+        "description": "Shown with Try Again when the saved transcript cannot be read."
+    },
+    "connectDotStepPaste": "Paste the copied message into your Dot",
+    "@connectDotStepPaste": {
+        "description": "Second step of connecting OpenAI Dot: Omi copies the subscribe message and opens Dots so the user pastes it into their Dot."
+    },
+    "connectDotSetUp": "Set Up in Dot",
+    "@connectDotSetUp": {
+        "description": "Secondary button on the Dot page to open the Dot setup sheet again (for example, to move the pendant button from a ChatGPT chat to a Dot). Title Case."
+    },
+    "homeOfflineUpdated": "Offline · Updated {time}",
+    "@homeOfflineUpdated": {
+        "description": "Tiny neutral status line under the Home title when cached conversations are shown while the phone has no internet connection. {time} is a localized timestamp such as 'Yesterday at 10:28 PM' or '10:28 AM'.",
+        "placeholders": {
+            "time": {
+                "type": "String"
+            }
+        }
+    },
+    "homeCouldNotRefreshUpdated": "Couldn't refresh · Updated {time}",
+    "@homeCouldNotRefreshUpdated": {
+        "description": "Tiny neutral status line under the Home title when refreshing conversations failed while the phone appears online and cached conversations remain visible. {time} is a localized timestamp such as 'Yesterday at 10:28 PM' or '10:28 AM'.",
+        "placeholders": {
+            "time": {
+                "type": "String"
+            }
+        }
+    },
+    "homeLastUpdated": "Last updated {time}",
+    "@homeLastUpdated": {
+        "description": "Tiny neutral status line under the Home title when cached conversations are older than two hours and have not yet refreshed. {time} is a localized timestamp such as 'Yesterday at 10:28 PM' or '10:28 AM'.",
+        "placeholders": {
+            "time": {
+                "type": "String"
+            }
+        }
+    },
+    "batteryAfterFirstCharge": "Battery shows after first charge (~20–30 min)",
+    "@batteryAfterFirstCharge": {
+        "description": "Single-sentence status line in Device Settings when a newly paired Omi pendant has not yet produced a reliable battery reading and is not currently charging."
+    },
+    "batteryChargingFirstReading": "Battery charging · reading in ~20–30 min",
+    "@batteryChargingFirstReading": {
+        "description": "Single-sentence status line in Device Settings while a newly paired Omi pendant is on its first charge before its battery percentage becomes reliable."
+    },
+    "batteryFirstChargeSheetTitle": "Battery reading",
+    "@batteryFirstChargeSheetTitle": {
+        "description": "Title of the bottom sheet explaining why a newly paired Omi pendant's battery reading is hidden until its first charge."
+    },
+    "batteryFirstChargeSheetBody": "Your Omi's battery percentage becomes reliable after its first charge. Before then, we hide it so you don't see an inaccurate number.",
+    "@batteryFirstChargeSheetBody": {
+        "description": "Main explanation paragraph in the bottom sheet opened when tapping the hidden Battery stat for a newly paired Omi pendant."
+    },
+    "batteryFirstChargeReliableLabel": "Reliable reading",
+    "@batteryFirstChargeReliableLabel": {
+        "description": "Label for the estimated time on the charger before a newly paired Omi pendant shows a reliable battery percentage."
+    },
+    "batteryFirstChargeReliableValue": "About 20–30 minutes on the charger",
+    "@batteryFirstChargeReliableValue": {
+        "description": "Value showing the typical charging duration before a newly paired Omi pendant reports a reliable battery percentage."
+    },
+    "batteryFirstChargeFullLabel": "Full charge",
+    "@batteryFirstChargeFullLabel": {
+        "description": "Label for the estimated full-charge duration of an Omi pendant."
+    },
+    "batteryFirstChargeFullValue": "About 45–60 minutes",
+    "@batteryFirstChargeFullValue": {
+        "description": "Value showing the typical full-charge duration of an Omi pendant."
+    },
+    "batteryFirstChargeUnplugTip": "While charging, the reading may stay hidden until you briefly take Omi off the charger.",
+    "@batteryFirstChargeUnplugTip": {
+        "description": "Additional tip shown in the first-charge battery sheet for firmware versions (3.0.24 and 3.0.26) that freeze a low battery percentage while docked."
+    },
+    "useLocationInChat": "Use location in chat",
+    "@useLocationInChat": {
+        "description": "Settings toggle label enabling device location in Omi chat."
+    },
+    "useLocationInChatDesc": "Share your location with Omi chat and web search for local answers like weather and nearby places.",
+    "@useLocationInChatDesc": {
+        "description": "Settings toggle subtitle explaining how chat uses device location."
+    },
+    "pairingTurnBluetoothOn": "Turn Bluetooth On",
+    "@pairingTurnBluetoothOn": {
+        "description": "Android pairing screen. Button opening the Android Bluetooth enable dialog."
+    },
+    "pairingAndroidBluetoothOff": "Bluetooth is off. Turn it on to find your Omi.",
+    "@pairingAndroidBluetoothOff": {
+        "description": "Android pairing screen. Shown when the phone radio is off."
+    },
+    "pairingBluetoothWaiting": "Omi will search as soon as Bluetooth is ready.",
+    "@pairingBluetoothWaiting": {
+        "description": "Android pairing screen. Shown during a Bluetooth power transition."
+    },
+    "pairingBluetoothUnavailable": "Check your phone’s Bluetooth settings and try again.",
+    "@pairingBluetoothUnavailable": {
+        "description": "Android pairing screen. Shown if the Bluetooth scanner cannot be used."
+    },
+    "pairingNearbyDevices": "Allow Nearby Devices",
+    "@pairingNearbyDevices": {
+        "description": "Android pairing headline asking for the Android 12+ Nearby Devices permission."
+    },
+    "pairingNearbyReason": "Omi needs this permission to find and connect to your wearable.",
+    "@pairingNearbyReason": {
+        "description": "Android pairing screen. Why Android 12+ needs Nearby Devices permission, before the system dialog."
+    },
+    "pairingLocationReason": "This version of Android needs Location access to find your Omi.",
+    "@pairingLocationReason": {
+        "description": "Android pairing screen. Why Android 11 and older need Location permission for Bluetooth discovery."
+    },
+    "pairingNearbySettings": "In Settings, tap Permissions and allow Nearby Devices for Omi.",
+    "@pairingNearbySettings": {
+        "description": "Android pairing screen. Recovery when Android no longer prompts for Nearby Devices."
+    },
+    "pairingLocationSettings": "In Settings, tap Permissions and allow Location for Omi while using the app.",
+    "@pairingLocationSettings": {
+        "description": "Android pairing screen. Recovery when Android no longer prompts for Location."
+    },
+    "pairingBluetoothOffTitle": "Turn on Bluetooth",
+    "@pairingBluetoothOffTitle": {
+        "description": "Android pairing screen headline about the phone’s Bluetooth state."
+    },
+    "pairingBluetoothWaitingTitle": "Waiting for Bluetooth",
+    "@pairingBluetoothWaitingTitle": {
+        "description": "Android pairing screen headline about the phone’s Bluetooth state."
+    },
+    "pairingBluetoothUnavailableTitle": "Bluetooth unavailable",
+    "@pairingBluetoothUnavailableTitle": {
+        "description": "Android pairing screen headline about the phone’s Bluetooth state."
+    },
+    "@errorRequestingPermission": {
+        "description": "Apple Watch setup failed to request microphone access"
+    },
+    "@errorStartingRecording": {
+        "description": "Apple Watch permission and connectivity check failed"
+    },
+    "setupGetOmiDevice": "Get an Omi",
+    "@setupGetOmiDevice": {
+        "description": "Button to shop for an Omi device during setup"
+    },
+    "@pairingSuccessful": {
+        "description": "Pairing success message"
+    },
+    "@pairingNotFoundOrDropped": {
+        "description": "Device pairing recovery instructions"
+    },
+    "pairingErrorTryAgain": "We couldn't connect. Let's try again.",
+    "@pairingErrorTryAgain": {
+        "description": "Unknown device pairing failure"
     }
 }

@@ -2,6 +2,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -25,6 +26,7 @@ type config struct {
 	python, goBase, manifest, cases, out string
 	workers                              int
 	timeout                              time.Duration
+	shared                               sharedConfig
 }
 
 func main() { os.Exit(run(context.Background(), os.Args[1:], os.Stdin, os.Stdout, os.Stderr)) }
@@ -42,6 +44,7 @@ func run(ctx context.Context, args []string, in io.Reader, out, stderr io.Writer
 	f.BoolVar(&c.coverageOnly, "coverage-only", false, "validate case coverage without dispatch (requires --require-coverage and no origins)")
 	f.IntVar(&c.workers, "concurrency", 4, "concurrent requests (1-64)")
 	f.DurationVar(&c.timeout, "timeout", 5*time.Second, "per-request timeout")
+	c.shared.register(f)
 	if err := f.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return 0
@@ -54,6 +57,12 @@ func run(ctx context.Context, args []string, in io.Reader, out, stderr io.Writer
 	}
 	if c.coverageOnly && (!c.requireCoverage || c.python != "" || c.goBase != "" || c.out != "") {
 		f.Usage()
+		return 2
+	}
+	if err := c.shared.check(f); err != nil {
+		if _, writeErr := fmt.Fprintln(stderr, err); writeErr != nil {
+			return 2
+		}
 		return 2
 	}
 	report, err := execute(ctx, c, in)
@@ -86,7 +95,10 @@ func execute(ctx context.Context, c config, in io.Reader) (apiddiff.Report, erro
 	if err != nil {
 		return empty, err
 	}
-	cases, err := parseCases(data)
+	if c.shared.enabled {
+		return executeShared(ctx, c, routes, data)
+	}
+	cases, err := parseCases[requestCase](data)
 	if err != nil {
 		return empty, err
 	}
@@ -106,7 +118,7 @@ func execute(ctx context.Context, c config, in io.Reader) (apiddiff.Report, erro
 	if err != nil {
 		return empty, fmt.Errorf("go-base: %w", err)
 	}
-	client := &http.Client{Timeout: c.timeout, Transport: &http.Transport{DisableCompression: true}, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	client := localClient(c.timeout)
 	defer client.CloseIdleConnections()
 	results := make([]apiddiff.Result, len(cases))
 	jobs := make(chan int)
@@ -131,18 +143,30 @@ func execute(ctx context.Context, c config, in io.Reader) (apiddiff.Report, erro
 	return apiddiff.Summarize(routes, results), nil
 }
 
+// localClient uses no proxy, follows no redirect and asks for no compression.
+func localClient(timeout time.Duration) *http.Client {
+	return &http.Client{Timeout: timeout, Transport: &http.Transport{DisableCompression: true}, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+}
+
 func fetch(ctx context.Context, client *http.Client, base string, c requestCase) apiddiff.Response {
 	q := url.Values{}
 	for k, v := range c.Query {
 		q.Set(k, v)
 	}
 	target := base + (&url.URL{Path: c.Path, RawQuery: q.Encode()}).RequestURI()
-	req, err := http.NewRequestWithContext(ctx, c.Method, target, nil)
+	var content io.Reader
+	if c.payload != nil {
+		content = bytes.NewReader(c.payload)
+	}
+	req, err := http.NewRequestWithContext(ctx, c.Method, target, content)
 	if err != nil {
 		return apiddiff.Response{Error: "request"}
 	}
 	for k, v := range c.Headers {
 		req.Header.Set(k, v)
+	}
+	if c.media != "" {
+		req.Header.Set("Content-Type", c.media)
 	}
 	// Compare uncompressed representations on both servers.
 	req.Header.Del("Accept-Encoding")

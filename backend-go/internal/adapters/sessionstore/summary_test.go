@@ -86,6 +86,7 @@ func TestSummaryDispositionGatesEpochSeal(t *testing.T) {
 }
 
 func TestSummaryTargetsRotateDeferredBatch(t *testing.T) {
+	t.Parallel()
 	s, q := testStore(t)
 	ctx := t.Context()
 	if _, err := s.pool.Exec(ctx, `INSERT INTO queue_tenants(uid) VALUES ('owner');

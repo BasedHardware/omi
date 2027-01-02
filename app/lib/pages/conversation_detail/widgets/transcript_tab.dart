@@ -18,6 +18,7 @@ import 'package:omi/pages/capture/widgets/widgets.dart';
 import 'package:omi/pages/conversation_detail/widgets/transcript_line_menu.dart';
 import 'package:omi/pages/conversation_detail/widgets/conversation_scrolling_header.dart';
 import 'package:omi/pages/conversation_detail/conversation_detail_provider.dart';
+import 'package:omi/pages/conversation_detail/transcript_unavailable.dart';
 import 'package:omi/pages/conversation_detail/conversation_detail_meta.dart';
 import 'package:omi/pages/conversation_detail/widgets.dart'
     show ProcessingSurface, conversationProgressLabel, transcriptProcessingSurface, transcriptStillProcessing;
@@ -34,13 +35,13 @@ import 'package:omi/pages/paywall/value_moment_paywall.dart';
 import 'package:omi/providers/connectivity_provider.dart';
 import 'package:omi/providers/conversations_v3_provider.dart';
 import 'package:omi/providers/people_provider.dart';
+import 'package:omi/services/experiments/default_on_flags.dart';
 import 'package:omi/services/experiments/experimental_design.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/audio/conversation_playback_controller.dart';
 import 'package:omi/utils/constants.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 import 'package:omi/utils/platform/platform_manager.dart';
-import 'package:omi/utils/reliability_experiments.dart';
 import 'package:omi/widgets/conversation_bottom_bar.dart' show kDetailPlayerExpandedExtra;
 import 'package:omi/widgets/expandable_text.dart';
 import 'package:omi/widgets/transcript.dart';
@@ -618,7 +619,9 @@ class _TranscriptWidgetsState extends State<TranscriptWidgets> with AutomaticKee
             final photos = conversation.photos;
 
             Widget? empty;
-            if (segments.isEmpty && photos.isEmpty) {
+            if (provider.transcriptUnavailable) {
+              empty = TranscriptReadError(onRetry: () => provider.refreshConversation(trackLoad: true));
+            } else if (segments.isEmpty && photos.isEmpty) {
               empty = _pendingTranscriptState(context, provider, conversation) ??
                   Padding(
                     padding: const EdgeInsets.only(top: OmiSpacing.xxl),
@@ -640,7 +643,9 @@ class _TranscriptWidgetsState extends State<TranscriptWidgets> with AutomaticKee
                 return ListView(
                   padding: EdgeInsets.only(
                     top: ConversationScrollingHeader.insetOf(context),
-                    bottom: detailFloatingBarHeight + detailFloatingBarBottom(MediaQuery.viewPaddingOf(context).bottom),
+                    bottom: detailFloatingBarHeight +
+                        detailFloatingBarBottom(MediaQuery.viewPaddingOf(context).bottom,
+                            besideStrip: OmiPanes.besideStrip(context)),
                   ),
                   children: [empty],
                 );
@@ -733,7 +738,8 @@ class _TranscriptWidgetsState extends State<TranscriptWidgets> with AutomaticKee
         // What the page's floating bar and the fade above it cover at the foot of the list. While
         // audio plays the player is two rows tall, and the foot grows with it.
         final expandedExtra = controller?.playerExpanded == true ? kDetailPlayerExpandedExtra : 0.0;
-        final barReach = detailFloatingBarBottom(MediaQuery.viewPaddingOf(context).bottom) +
+        final barReach = detailFloatingBarBottom(MediaQuery.viewPaddingOf(context).bottom,
+                besideStrip: OmiPanes.besideStrip(context)) +
             detailFloatingBarHeight +
             expandedExtra +
             _barFade;
@@ -792,8 +798,8 @@ class _TranscriptWidgetsState extends State<TranscriptWidgets> with AutomaticKee
           searchQuery: widget.searchQuery,
           currentResultIndex: widget.currentResultIndex,
           onTapWhenSearchEmpty: widget.onTapWhenSearchEmpty,
-          // Reliability experiment no_live_player: with no player on the page a line tap seeks nothing.
-          onSegmentTap: widget.onSegmentTap == null || (live && ReliabilityExperiments.enabled('no_live_player'))
+          // With no player on the page a line tap seeks nothing.
+          onSegmentTap: widget.onSegmentTap == null || (live && NoLivePlayer.enabled)
               ? null
               : (TranscriptSegment segment) {
                   final local = conversation.transcriptSegments.where((line) => line.id == segment.id).firstOrNull;

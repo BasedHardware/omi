@@ -3,6 +3,7 @@
 Firestore and the storage client are fakes; teaching, merging, deleting and the People reads are production code.
 """
 
+import asyncio
 from copy import deepcopy
 from datetime import datetime, timezone
 import json
@@ -221,22 +222,28 @@ def mark_deleted(world, conversation_id, tapped=True):  # noqa: F811
     world.store.rows[path] = {**marker, 'erases_voice_samples': True} if tapped else marker
 
 
-@pytest.mark.parametrize('tapped', [True, False])
-def test_a_sample_still_being_cut_is_published_after_the_delete_only_if_nobody_tapped(
-    world, monkeypatch, tapped  # noqa: F811
+@pytest.mark.parametrize('removed_by', ['person', 'unsaid', 'merge'])
+def test_a_sample_still_being_cut_is_published_only_if_its_conversation_stays_or_merges(
+    world, monkeypatch, removed_by  # noqa: F811
 ):
+    """A delete that does not say who asked may still be a person's, so only a merge lets the sample through."""
+
     def embed(*_args):
-        mark_deleted(world, SOURCE, tapped)
+        mark_deleted(world, SOURCE, removed_by == 'person')
+        if removed_by == 'merge':
+            world.store.rows['users', UID, 'deleted_conversations', SOURCE]['kept_by_merge'] = True
         return world.vector
 
     monkeypatch.setattr(teaching, 'extract_embedding_from_bytes', embed)
-    teach()
+    outcome = asyncio.run(teaching.extract_speaker_samples(UID, 'person-1', SOURCE, ['s1', 's2']))
     person = world.store.rows[world.person_path]
-    if tapped:
+    if removed_by == 'merge':
+        assert outcome == 'stored'
+        assert person['speech_samples'] == world.uploads and person['speaker_embedding'] and not world.deleted
+    else:
+        assert outcome == 'stale_assignment'
         assert not person.get('speech_samples') and not person.get('speaker_embedding')
         assert world.deleted == world.uploads, 'the unpublished audio is removed'
-    else:
-        assert person['speech_samples'] == world.uploads and person['speaker_embedding'] and not world.deleted
 
 
 @pytest.fixture
@@ -249,6 +256,7 @@ def delete_row(world, monkeypatch):  # noqa: F811
     monkeypatch.setattr(
         merge_conversations.conversations_v3_backfill_runs, 'purge_conversation_priors', lambda *a: None
     )
+    monkeypatch.setattr(merge_conversations, 'record_destination', lambda *a, **kw: None)
     monkeypatch.setattr(
         merge_conversations.conversations_db, 'delete_conversation', lambda uid, cid, **kwargs: deleted.append(cid)
     )
@@ -553,6 +561,7 @@ def test_what_a_marker_does_not_say_is_not_said_about_what_was_joined_to_it(taug
     marker = {} if said is None else {'erases_voice_samples': said}
     taught.store.rows['users', UID, 'deleted_conversations', SOURCE] = {'conversation_id': SOURCE, **marker}
     joined = MagicMock()
+    monkeypatch.setattr(merge_conversations.merged_sources, 'claim', lambda uid, cid, listed, **_: list(listed))
     monkeypatch.setattr(merge_conversations.conversation_tombstones, 'record_deletion', joined)
     monkeypatch.setattr(merge_conversations, '_delete_conversation_and_related_data', MagicMock())
     merge_conversations.delete_conversation_with_sync_sources(

@@ -5,6 +5,7 @@ cleaner, notification helpers, dispatcher, and refresh orchestrator are real.
 """
 
 from datetime import datetime, timezone
+from importlib import import_module
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
@@ -33,11 +34,17 @@ def world(monkeypatch):
     # notifications still imports provider/LLM leaves; no client or account
     # access is needed to drive its real silent scheduling/cancellation helpers.
     fakes = package_submodule_stubs('database')
+    # Load the real admission check before the fake database replaces its dependencies.
+    disclosure = 'utils.conversations.generation_disclosure'
+    fakes[disclosure] = import_module(disclosure)
+    monkeypatch.setattr(
+        fakes[disclosure].search_disclosure.conversations, 'get_conversation_raw_snapshot', lambda *a, **kw: {}
+    )
     firebase = AutoMockModule('firebase_admin')
     firebase.__path__ = []
     llm = AutoMockModule('utils.llm')
     llm.__path__ = []
-    fakes['database.conversation_markers'].deleted_ids = lambda _uid, _ids: set()
+    fakes['database.conversation_markers'].deleted_ids = lambda _uid, _ids, **_kwargs: set()
     fakes.update(
         {
             'firebase_admin': firebase,
@@ -54,6 +61,8 @@ def world(monkeypatch):
     )
     monkeypatch.delenv('COMMITMENT_FOLLOWUP_TASKS_QUEUE', raising=False)
     with stub_modules(fakes):
+        # A previously imported visibility helper still holds the real marker client.
+        load_module_fresh('utils.action_item_visibility', str(BACKEND / 'utils/action_item_visibility.py'))
         notifications = load_module_fresh('utils.notifications', str(BACKEND / 'utils/notifications.py'))
         monkeypatch.setattr(notifications, 'account_deletion_blocks_user_work', lambda _uid: False)
         load_module_fresh('utils.mcp_data', str(BACKEND / 'utils/mcp_data.py'))

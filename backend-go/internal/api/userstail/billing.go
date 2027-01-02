@@ -20,6 +20,11 @@ type Client struct{ Platform, Build, Version, Identity, Region string }
 type Billing interface {
 	Subscription(context.Context, apix.Call, Client) (Subscription, error)
 	Quota(context.Context, apix.Call, string) (Quota, error)
+	BudgetAuthority
+}
+
+// BudgetAuthority resolves the server cohort and current transcription allowance.
+type BudgetAuthority interface {
 	Admitted(context.Context, apix.Call) (bool, error)
 	Allowance(context.Context, apix.Call, string) (managed bool, reason string, err error)
 }
@@ -186,7 +191,7 @@ func (p Ports) admit(ctx context.Context, c call, in input) (string, error) {
 	if in.Header("X-Omi-Held-Content") != "1" {
 		return "", denied
 	}
-	allowed, err := p.Billing.Admitted(ctx, c)
+	allowed, err := p.Budget.Admitted(ctx, c)
 	if err != nil {
 		return "", err
 	}
@@ -197,7 +202,7 @@ func (p Ports) admit(ctx context.Context, c call, in input) (string, error) {
 }
 
 func exhausted(reason string) bool {
-	return reason == "plan_allowance_exhausted" || reason == "usage_budget_exhausted"
+	return reason == "plan_allowance_exhausted"
 }
 
 func (p Ports) choice(ctx context.Context, c call, in input) (output, error) {
@@ -205,7 +210,7 @@ func (p Ports) choice(ctx context.Context, c call, in input) (output, error) {
 	if err != nil {
 		return output{}, err
 	}
-	managed, reason, err := p.Billing.Allowance(ctx, c, in.Header("X-App-Platform"))
+	managed, reason, err := p.Budget.Allowance(ctx, c, in.Header("X-App-Platform"))
 	if err != nil {
 		return output{}, err
 	}
@@ -233,15 +238,14 @@ func (p Ports) putChoice(ctx context.Context, c call, in input) (output, error) 
 	if err != nil {
 		return output{}, err
 	}
-	var v Choice
-	var fields map[string]json.RawMessage
-	if !strict(in.Body, &v) || json.Unmarshal(in.Body, &fields) != nil || fields["period"] == nil || string(fields["period"]) == "null" || string(fields["dont_ask_again"]) == "null" || (v.Value != "on_device" && v.Value != "upgrade") {
-		return output{}, invalid("body", "choice")
+	v, bad := decodeChoice(in.Body)
+	if bad != nil {
+		return output{}, bad
 	}
 	if v.Period != period {
 		return output{}, Refuse(409, "budget_period_changed")
 	}
-	_, reason, err := p.Billing.Allowance(ctx, c, in.Header("X-App-Platform"))
+	_, reason, err := p.Budget.Allowance(ctx, c, in.Header("X-App-Platform"))
 	if err != nil {
 		return output{}, err
 	}
@@ -298,4 +302,51 @@ func (p Ports) surface(ctx context.Context, c call, in input) (output, error) {
 		err = p.Tasks.Promote(ctx, c)
 	}
 	return output{Body: object{"status": "ok"}}, err
+}
+
+func decodeChoice(body []byte) (Choice, *apix.Error) {
+	var raw any
+	if len(body) > 0 && json.Unmarshal(body, &raw) != nil {
+		return Choice{}, apix.BadJSON(0)
+	}
+	fields, ok := raw.(object)
+	if !ok {
+		issue := apix.Issue{Type: "missing", Loc: []any{"body"}, Msg: "Field required", Input: raw}
+		if raw != nil {
+			issue.Type = "model_attributes_type"
+			issue.Msg = "Input should be a valid dictionary or object to extract fields from"
+		}
+		return Choice{}, apix.Invalid(issue)
+	}
+	var issues []apix.Issue
+	add := func(k, kind, msg string, v any) {
+		issues = append(issues, apix.Issue{Type: kind, Loc: []any{"body", k}, Msg: msg, Input: v})
+	}
+	period, isString := fields["period"].(string)
+	if _, found := fields["period"]; !found {
+		add("period", "missing", "Field required", fields)
+	} else if !isString {
+		add("period", "string_type", "Input should be a valid string", fields["period"])
+	}
+	choice, valid := fields["choice"].(string)
+	if _, found := fields["choice"]; !found {
+		add("choice", "missing", "Field required", fields)
+	} else if !valid || choice != "on_device" && choice != "upgrade" {
+		const expected = "'on_device' or 'upgrade'"
+		add("choice", "literal_error", "Input should be "+expected, fields["choice"])
+		issues[len(issues)-1].Context = object{"expected": expected}
+	}
+	dontAsk, isBool := fields["dont_ask_again"].(bool)
+	if _, found := fields["dont_ask_again"]; found && !isBool {
+		add("dont_ask_again", "bool_type", "Input should be a valid boolean", fields["dont_ask_again"])
+	}
+	for k, v := range fields {
+		if k != "period" && k != "choice" && k != "dont_ask_again" {
+			add(k, "extra_forbidden", "Extra inputs are not permitted", v)
+		}
+	}
+	if len(issues) > 0 {
+		return Choice{}, apix.Invalid(issues...)
+	}
+	return Choice{Period: period, Value: choice, DontAsk: dontAsk}, nil
 }

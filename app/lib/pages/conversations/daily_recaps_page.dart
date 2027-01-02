@@ -38,7 +38,7 @@ class _DailyRecapsPageState extends State<DailyRecapsPage> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(
+      appBar: OmiPageBar(
         leading: const OmiBackButton(),
         title: Text(context.l10n.dailyRecaps),
         actions: [DailyRecapRecoveryAction(create: widget.createSummary, onCreated: _created)],

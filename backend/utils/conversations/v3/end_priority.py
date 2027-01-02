@@ -1,16 +1,14 @@
-"""A user's End goes first on the account's builder lock (reliability experiment ``end_lock_priority``).
+"""A user's End goes first on the account's builder lock.
 
 One lock per account (the ``builder`` lease) serialises every builder pass, because a pass plans and
-writes account-wide state. Baseline: a pass that finds the lock held answers busy at once. For the task
-that carries a user's End (the user lane) the queue then retries on its backoff (2, 4, 8, 16, 32 s), and
+writes account-wide state. A pass that finds the lock held answers busy at once. If the task that carries
+a user's End (the user lane) did so too, the queue would retry it on its backoff (2, 4, 8, 16, 32 s), and
 while background passes of the same account run back to back, each holding the lock for a row of outline
-model calls, those retries can keep missing the short gaps between them.
-
-With the experiment on for the account:
+model calls, those retries could keep missing the short gaps between them. So:
 
 - The End's task waits. A user-lane pass that finds the lock held retries the claim every
   ``STEP_SECONDS`` for at most ``WAIT_SECONDS`` (at most ``WAIT_SECONDS / STEP_SECONDS`` further claims,
-  one lease read each) before it answers busy as today. While it waits it keeps a short-lived Redis key
+  one lease read each) before it answers busy. While it waits it keeps a short-lived Redis key
   that says an End is waiting for this account, refreshed at every step and removed when the wait ends.
 - A background pass steps aside. Right before each outline model call, and only there, it reads that key.
   When it is set the pass stops the way a pass that lost a race stops (``service.RACES``): nothing is
@@ -24,8 +22,6 @@ With the experiment on for the account:
 Everything in Redis is best effort. A fault reads as "nobody is waiting" for a background pass, which then
 stops looking for the rest of the pass, and as "wait without the key" for the End. The lock, what a pass
 writes and every lease-fenced write are untouched: only who gets the lock next changes.
-
-The measurements here are taken for every account, admitted or not.
 """
 
 import asyncio
@@ -33,7 +29,6 @@ import logging
 import time
 from uuid import uuid4
 
-from config import reliability_experiments
 from database import redis_db
 from utils.conversations.v3 import Conflict, handoff, metrics, pass_budget
 from utils.executors import db_executor, run_blocking, submit_with_context
@@ -41,7 +36,6 @@ from utils.sync import stage as sync_stage
 
 logger = logging.getLogger(__name__)
 
-EXPERIMENT = reliability_experiments.END_LOCK_PRIORITY_FLAG_KEY
 WAIT_SECONDS = 8.0
 STEP_SECONDS = 1.0
 # The key outlives two missed refreshes, and a waiter that died takes it along within this long.
@@ -50,16 +44,12 @@ YIELD_WINDOW_SECONDS = 60
 YIELDS_PER_WINDOW = 4
 
 # How a user-lane pass got (or did not get) the lock, for omi_conversations_v3_end_lock_wait_seconds.
-FREE, BUSY, GOT, GAVE_UP, STOPPED = 'free', 'busy', 'got', 'gave_up', 'stopped'
+FREE, GOT, GAVE_UP, STOPPED = 'free', 'got', 'gave_up', 'stopped'
 
 
 # The reason a background pass that steps aside raises as a ``Conflict``; its pass handles it as a lost race
 # and counts it under this label (omi_conversations_v3_races_total).
 YIELD_REASON = 'end_waiting'
-
-
-def enabled(uid: str | None) -> bool:
-    return reliability_experiments.enabled(EXPERIMENT, uid)
 
 
 def carries_end(lane, *, on_open, derive) -> bool:
@@ -75,15 +65,14 @@ def steps_aside(lane, *, background, on_open, derive, internal_end) -> bool:
 def roles(uid, lane, *, background, on_open, derive, internal_end, first_pass):
     """What this pass has to do with a waiting End: ``(ends_first, watch)``.
 
-    ``ends_first`` is None unless this is the first pass of an End's delivery, then whether the account is
-    admitted (False is still measured). ``watch`` is a look-out for an admitted account's background pass,
-    else None. Call it after the account's rules were learned (``reliability_experiments.warm``).
+    ``ends_first`` is True for the first pass of an End's delivery. ``watch`` is a look-out for a background
+    pass, else None.
     """
     if carries_end(lane, on_open=on_open, derive=derive):
-        return (enabled(uid) if first_pass else None), None
+        return first_pass, None
     if steps_aside(lane, background=background, on_open=on_open, derive=derive, internal_end=internal_end):
-        return None, (Watch(uid) if enabled(uid) else None)
-    return None, None
+        return False, Watch(uid)
+    return False, None
 
 
 def mark_key(uid: str) -> str:
@@ -162,11 +151,6 @@ async def before_model_call(watch: Watch | None) -> None:
         raise Conflict(YIELD_REASON)
 
 
-def claim_ended(token):
-    """``leases.acquire``: the lock token, or None while another pass holds the lock."""
-    return GOT if token is not None else None
-
-
 def observed_claim_ended(answer):
     """``leases.acquire_observed``: the lock, a refusal its gate made (the owner is backing off), or held."""
     token, _, refusal = answer
@@ -175,22 +159,19 @@ def observed_claim_ended(answer):
 
 async def first_claim(uid, ends_first, attempt, *, ended):
     """Claim the lock for a pass; for the first pass of an End's delivery, account for the claim and wait
-    when it found the lock held and the account is admitted.
+    when it found the lock held.
 
     ``attempt()`` makes one claim. ``ended(answer)`` names how an answer ends a wait (``GOT``, ``STOPPED``)
-    or returns None while the lock is held. ``ends_first`` is ``roles``' answer: None for every other pass,
+    or returns None while the lock is held. ``ends_first`` is ``roles``' answer: False for every other pass,
     which gets its one claim and nothing else. Returns the answer the pass goes on with.
     """
     first = await attempt()
-    if ends_first is None:
+    if not ends_first:
         return first
     how = ended(first)
     if how is not None:
         if how == GOT:
             observe(FREE)
-        return first
-    if not ends_first:
-        observe(BUSY)
         return first
     return await wait_for_lock(uid, attempt, first, ended=ended)
 

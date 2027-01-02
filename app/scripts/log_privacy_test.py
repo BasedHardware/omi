@@ -44,10 +44,10 @@ class LogPrivacyTest(unittest.TestCase):
             api + 'memories.dart', 'createMemoryServer getLedgerHistory revertMemoryServer editMemoryServer',
             status + ['authoritativeMemory != null'],
         )
-        self.check_methods(
-            'pages/onboarding/primary_language/primary_language_widget.dart', 'filterLanguages',
-            ['filteredLanguages.length', 'lang.key', 'lang.value'],
-        )
+        source = (LIB / 'pages/onboarding/primary_language/primary_language_widget.dart').read_text()
+        method = re.search(r'(?ms)^( *)void filterLanguages\(.*?^\1\} *$', source)
+        self.assertIsNotNone(method)
+        self.assertEqual(LOG.findall(method[0]), [])
 
     def test_crash_handlers(self):
         main = (LIB / 'main.dart').read_text()

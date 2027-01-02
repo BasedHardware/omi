@@ -7,6 +7,7 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/services/capture/capture_controller.dart';
+import 'package:omi/services/experiments/locked_uplink_park_gate.dart';
 import 'package:omi/services/capture/locked_uplink_park.dart';
 import 'package:omi/services/devices/connectors/device_connection.dart';
 import 'package:omi/services/devices/ring_protocol.dart';
@@ -16,7 +17,6 @@ import 'package:omi/services/wals/mobile_batch_vad.dart';
 import 'package:omi/services/wals/mobile_standard_batch.dart';
 import 'package:omi/services/wals/pendant_ring_custody.dart';
 import 'package:omi/services/wals/wal.dart';
-import 'package:omi/utils/reliability_experiments.dart';
 
 import '../support/capture/capture_replay_world.dart';
 import '../support/live_preview_fakes.dart';
@@ -84,7 +84,7 @@ void main() {
   }
 
   setUp(() async {
-    ReliabilityExperiments.overrideForTesting({LockedUplinkPark.experiment});
+    LockedUplinkParkGate.overrideForTesting = true;
     CaptureController.nativeParkForTesting = true;
     ListenClientState.instance.resetForTest();
     directory = await Directory.systemTemp.createTemp('locked_park_batch_');
@@ -156,7 +156,7 @@ void main() {
     CaptureController.nativeParkForTesting = false;
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(channel, null);
     PendantRingCustody.shared.endConnection(pendant.id, 1);
-    ReliabilityExperiments.overrideForTesting(null);
+    LockedUplinkParkGate.overrideForTesting = null;
     await world.dispose();
     await lane.close();
     await PendantRingCustody.shared.flush(); // A deferred checkpoint write would race the delete.
@@ -164,7 +164,7 @@ void main() {
     await directory.delete(recursive: true);
   });
 
-  Future<void> parkNativelyThenUnlock({bool proofLags = false}) async {
+  Future<void> parkNativelyThenUnlock({bool proofLags = false, Duration parked = Duration.zero}) async {
     emit(20, 1); // A: before the park, into an open Standard batch file.
     await world.settle();
     expect(lane.eligible, isTrue, reason: 'batch A is open when the park starts');
@@ -189,7 +189,8 @@ void main() {
       await world.settle();
     }
     expect(world.controller.lockedUplinkParkForTesting.nativeActive, isTrue);
-    // B is captured natively. Unlock within the batch grant's two minutes.
+    // B is captured natively, with no Dart burst timer.
+    if (parked != Duration.zero) await world.elapse(parked);
     world.controller.onAppLifecycleChanged(AppLifecycleState.resumed);
     await world.settle();
     emit(20, 3); // C: after the native interval.
@@ -327,6 +328,19 @@ void main() {
     await grant();
     await parkNativelyThenUnlock();
     expect(nativeCalls.where((c) => c == 'enterLockedPark'), hasLength(1));
+    expectNoFileSpansNative();
+  });
+
+  test('a long native park hands off the original id and resumes with a fresh listen id', () async {
+    await grant();
+    final original = world.controller.activeRecordingId;
+    final sockets = world.sockets.length;
+    await parkNativelyThenUnlock(parked: const Duration(hours: 4));
+    await world.elapse(const Duration(seconds: 2));
+    expect(nativeArgs.single['recordingSessionId'], original);
+    expect(world.sockets.length, sockets + 1);
+    expect(world.socketRecordingIds.last, isNot(original));
+    expect(world.socketRecordingIds.last, world.controller.activeRecordingId);
     expectNoFileSpansNative();
   });
 

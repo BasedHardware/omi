@@ -79,7 +79,12 @@ def load_registry(path: Path = REGISTRY_PATH) -> dict[str, dict[str, Any]]:
         if getattr(yaml, '__with_libyaml__', False)
         else yaml.safe_load(source)
     )
-    return {row['key']: row for row in data.get('flags', []) if row.get('kind') == 'posthog'}
+    rows = {row['key']: row for row in data.get('flags', []) if row.get('kind') == 'posthog'}
+    # A retired row that still names `surfaces` has a rule released apps read: keep it writable for a rollback.
+    for row in data.get('retired') or []:
+        if row.get('kind') == 'posthog' and row.get('surfaces'):
+            rows[row['key']] = {**row, 'lifecycle': 'retired'}
+    return rows
 
 
 def registry_entry(registry: dict[str, dict[str, Any]], key: str) -> dict[str, Any]:
@@ -108,6 +113,8 @@ def merge_rule(current: dict[str, Any] | None, entry: dict[str, Any], changes: d
     payload = rule.get('payload')
     if payload is not None:
         json.loads(payload)  # must be valid JSON text
+    if previous.get('uid_payloads'):
+        rule['uid_payloads'] = dict(previous['uid_payloads'])
     rule['allow_uids'] = sorted(set(rule.get('allow_uids') or ()))
     rule['deny_uids'] = sorted(set(rule.get('deny_uids') or ()))
     rule['surfaces'] = list(entry['surfaces'])
@@ -291,7 +298,9 @@ def cmd_preview(args: argparse.Namespace) -> None:
             'percentage': 100 * enabled / PREVIEW_UID_COUNT,
         }
     # Show rule settings without emitting stored account identifiers.
-    public_rule = {key: value for key, value in proposed.items() if key not in ('allow_uids', 'deny_uids')}
+    public_rule = {
+        key: value for key, value in proposed.items() if key not in ('allow_uids', 'deny_uids', 'uid_payloads')
+    }
     _print(
         {
             'rule': {
@@ -299,11 +308,23 @@ def cmd_preview(args: argparse.Namespace) -> None:
                 **public_rule,
                 'allow_count': len(rule.allow_uids),
                 'deny_count': len(rule.deny_uids),
+                'uid_payload_count': len(rule.uid_payloads),
             },
             'synthetic_uid_count': PREVIEW_UID_COUNT,
             'exposure': exposure,
         }
     )
+
+
+def _uid_payloads(entry: dict[str, Any], stored: dict[str, str], args: argparse.Namespace) -> dict[str, str]:
+    given = dict(args.uid_payload or ())
+    if given and entry['surfaces'] != ['mobile']:
+        # A server reader takes one payload for everyone; only a phone is answered per account.
+        raise FlagCliError('--uid-payload requires a mobile-only flag')
+    for text in given.values():
+        json.loads(text)  # must be valid JSON text
+    dropped = set(args.no_uid_payload or ())
+    return {uid: text for uid, text in {**stored, **given}.items() if uid not in dropped}
 
 
 def cmd_set(args: argparse.Namespace) -> None:
@@ -330,6 +351,9 @@ def cmd_set(args: argparse.Namespace) -> None:
         rule['payload'] = None
     rule['allow_uids'] = sorted((set(rule['allow_uids']) | set(args.allow or ())) - set(args.unallow or ()))
     rule['deny_uids'] = sorted((set(rule['deny_uids']) | set(args.deny or ())) - set(args.undeny or ()))
+    uid_payloads = _uid_payloads(entry, rule.pop('uid_payloads', {}), args)
+    if uid_payloads:
+        rule['uid_payloads'] = uid_payloads
     if args.key in sequence_config.SWITCH_KEYS and current is None and not (args.active or args.inactive):
         # A new rule is inactive unless told otherwise, and inactive turns this push off.
         raise FlagCliError(f'{args.key}: this rule is its push\'s switch; say --active or --inactive')
@@ -472,9 +496,23 @@ def experiment_config(stored_payload: str | None, args: argparse.Namespace, now:
     if args.override:
         config['overrides'] = {**(config.get('overrides') or {}), **_pairs(args.override, '--override')}
     try:
-        flag_experiments.config_from(config)
+        parsed = flag_experiments.config_from(config)
     except flag_experiments.InvalidExperimentConfig as error:
         raise FlagCliError(f'experiment: {error}') from None
+    if args.command == 'experiment-start':
+        weights = [weight for _, weight in parsed.arms]
+        total = sum(weights)
+        if min(weights) < total / 4:
+            # Mean pairwise variance relative to equal allocation, assuming equal arm variances.
+            multiplier = sum(total / weight for weight in weights) / len(weights) ** 2
+            print(
+                f'Warning: smallest arm below 25%. Mean pairwise variance is {multiplier:.2f}x '
+                'that of an equal split at equal arm variances. A/B tests default to 50/50.',
+                file=sys.stderr,
+            )
+    for test, until in parsed.audience.outside_paywall_tests.items():
+        if until <= now:
+            print(f'Warning: --outside-paywall-test for {test} has expired and excludes nobody.', file=sys.stderr)
     return config
 
 
@@ -513,7 +551,11 @@ def _enrolment(key: str, rule: dict[str, Any], args: argparse.Namespace, now: da
 
 
 def _public_rule(rule: dict[str, Any]) -> dict[str, Any]:
-    shown = {name: value for name, value in rule.items() if name not in ('allow_uids', 'deny_uids', 'payload')}
+    shown = {
+        name: value
+        for name, value in rule.items()
+        if name not in ('allow_uids', 'deny_uids', 'payload', 'uid_payloads')
+    }
     experiment = dict(json.loads(rule['payload'])[flag_experiments.CONFIG_FIELD])
     experiment['overrides'] = len(experiment.get('overrides') or {})
     return {
@@ -591,6 +633,7 @@ def cmd_delete(args: argparse.Namespace) -> None:
 def cmd_import(args: argparse.Namespace) -> None:
     registry = load_registry()
     rows = posthog_rows()
+    registry = {key: row for key, row in registry.items() if row.get('lifecycle') != 'retired'}
     requested = args.keys.split(',') if args.keys else sorted(set(rows) & set(registry))
     keys = []
     for key in requested:
@@ -654,6 +697,10 @@ def main(argv: list[str] | None = None) -> int:
     payload = p_set.add_mutually_exclusive_group()
     payload.add_argument('--payload', help='JSON text served with the flag when it is on')
     payload.add_argument('--no-payload', action='store_true')
+    p_set.add_argument(
+        '--uid-payload', nargs=2, action='append', metavar=('UID', 'JSON'), help='payload for one admitted account'
+    )
+    p_set.add_argument('--no-uid-payload', nargs='+', metavar='UID')
     for name in ('allow', 'unallow', 'deny', 'undeny'):
         p_set.add_argument(f'--{name}', nargs='+', metavar='UID')
     p_set.add_argument('--mirror-posthog', action='store_true')

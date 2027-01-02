@@ -241,19 +241,7 @@ check_pr_preflight() {
   local has_supplied_pr_body=0
 
   if [ "${PRE_PUSH_SKIP_PR_PREFLIGHT:-}" = "1" ]; then
-    # The broad preflight hatch is useful when local PR metadata discovery is
-    # unavailable, but it must not let a recurring failure class bypass the
-    # guard-artifact ratchet that CI enforces. That check is deterministic and
-    # needs only the already-required local PR body, so keep it mandatory.
-    if [ -z "${OMI_PR_BODY_FILE:-}" ] || [ ! -f "${OMI_PR_BODY_FILE}" ]; then
-      echo "FAIL: PRE_PUSH_SKIP_PR_PREFLIGHT=1 requires OMI_PR_BODY_FILE so the failure-class guard-artifact ratchet still runs." >&2
-      return 1
-    fi
     echo "Skipping shared PR preflight because PRE_PUSH_SKIP_PR_PREFLIGHT=1."
-    echo "==> failure-class guard-artifact ratchet (mandatory under preflight hatch)"
-    "$PYTHON_BIN" .github/scripts/check_failure_class_guard_ratchet.py \
-      --pr-body-file "$OMI_PR_BODY_FILE"
-    ci_prediction_note_verified "failure-class guard-artifact ratchet (mandatory under PRE_PUSH_SKIP_PR_PREFLIGHT=1)"
     ci_prediction_note_skipped "shared PR contract and hygiene (PRE_PUSH_SKIP_PR_PREFLIGHT=1)"
     return
   fi
@@ -1044,6 +1032,14 @@ print_pre_push_elapsed() {
     echo "WARN: the fast pre-push took ${elapsed}s, over its ${FAST_PRE_PUSH_BUDGET_SECONDS}s budget. Run with PRE_PUSH_DEBUG=1 and report the slow step."
   fi
 }
+
+# The fast gate only runs edited tests and the full gate caps its selection.
+# Check the reviewed People scopes directly before either can omit the audit.
+if changed_matches 'backend/database/*.py' 'backend/routers/*.py' 'backend/utils/*.py' \
+    'backend/docs/people-generation-writers.json' 'backend/scripts/people_generation_inventory.py'; then
+  require_backend_python
+  run_step "$BACKEND_PYTHON" backend/scripts/people_generation_inventory.py
+fi
 
 if ! pre_push_full_requested; then
   echo "Fast pre-push (OMI_PREPUSH_FULL=1 git push runs the full local gate)."

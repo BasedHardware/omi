@@ -5,8 +5,9 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
-	"strconv"
 	"strings"
+
+	"github.com/BasedHardware/omi/backend-go/cmd/internal/captureconfig"
 )
 
 // Startup refusals for PUSHD_CUSTODY=live (custody rev 2-5, SCA-8598; built by SCA-8610).
@@ -31,15 +32,6 @@ func (a *adapterConfig) framedPack(uid string) bool {
 	return float64(binary.BigEndian.Uint64(hash[:8]))/(1<<64)*100 < a.framedPercent
 }
 
-func custodyPercent(lookup lookupEnv, key string) float64 {
-	raw, _ := lookup(key)
-	percent, err := strconv.ParseFloat(strings.TrimSpace(raw), 64)
-	if err == nil && percent > 0 && percent <= 100 {
-		return percent
-	}
-	return 0
-}
-
 func isTrue(v string) bool {
 	return strings.EqualFold(strings.TrimSpace(v), "true") || strings.TrimSpace(v) == "1"
 }
@@ -47,6 +39,11 @@ func isTrue(v string) bool {
 // checkCustodyGates refuses live custody until repair can prove a pushd producer dead, and
 // whenever the environment asks for custody behaviour pushd does not port.
 func (a *adapterConfig) checkCustodyGates(lookup lookupEnv) error {
+	if seal, _ := lookup("GO_RECORD_SEAL"); isTrue(seal) {
+		if shadow, _ := lookup("GO_RECORDING_SHADOW"); !isTrue(shadow) {
+			return errors.New("GO_RECORD_SEAL requires recording shadow")
+		}
+	}
 	raw, _ := lookup(producerProofCoverageKey)
 	engines := map[string]bool{}
 	for part := range strings.SplitSeq(raw, ",") {
@@ -71,7 +68,7 @@ func (a *adapterConfig) checkCustodyGates(lookup lookupEnv) error {
 			return err
 		}
 	}
-	a.framedPercent = custodyPercent(lookup, "AUDIO_CUSTODY_FRAMED_PERCENT")
+	a.framedPercent = captureconfig.FramedPercent(lookup)
 	if v, _ := lookup("LIVE_PRIVACY_LEASE"); strings.EqualFold(strings.TrimSpace(v), "serve") {
 		diverging = append(diverging, "LIVE_PRIVACY_LEASE")
 	}
@@ -92,6 +89,6 @@ func (a *adapterConfig) readRegionalRoute(lookup lookupEnv) error {
 		return errors.New("PUSHD_REGIONAL_RAW_LIVE=on needs a distinct BUCKET_AUDIO_CANONICAL_REGIONAL")
 	}
 	a.regionalBucket = bucket
-	a.regionalPercent = custodyPercent(lookup, "AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT")
+	a.regionalPercent = captureconfig.CustodyPercent(lookup, "AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT")
 	return nil
 }

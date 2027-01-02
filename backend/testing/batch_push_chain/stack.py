@@ -128,7 +128,7 @@ class World:
     dir: Path = field(default_factory=Path)
     instances: list[Instance] = field(default_factory=list)
     workers: list[Worker] = field(default_factory=list)
-    # Rule batch_scan_pace: on for every account or off, and the pace an instance of this world uses.
+    # Whether this world's scans are paced, and at what interval (None: the product's own).
     pace: bool = False
     pace_seconds: float | None = None
     # Rule batch_followup_recent_read: on for every account or off.
@@ -304,6 +304,7 @@ class Stack:
         self.dead_port = 0
         self.run = uuid4().hex[:8]
         self.worlds: list[World] = []
+        self._dead: socket.socket | None = None
         self._redis: subprocess.Popen | None = None
         self._zygote: subprocess.Popen | None = None
         self._plain: dict[int, subprocess.Popen] = {}
@@ -343,7 +344,12 @@ class Stack:
             raise RuntimeError('redis-server is required (the owner claim and usage counters run Lua)')
         try:
             self.root.mkdir(parents=True, exist_ok=True)
-            self.redis_port, self.dead_port = free_port(), free_port()
+            self.redis_port = free_port()
+            # Bound for the whole run and never listening: connections are refused, and no instance that
+            # binds port 0 can be given this port and receive the wakes meant to fail.
+            self._dead = socket.socket()
+            self._dead.bind(('127.0.0.1', 0))
+            self.dead_port = self._dead.getsockname()[1]
             self._redis = subprocess.Popen(
                 [
                     binary,
@@ -457,3 +463,5 @@ class Stack:
                 self._redis.wait(10)
             except subprocess.TimeoutExpired:
                 self._redis.kill()
+        if self._dead is not None:
+            self._dead.close()

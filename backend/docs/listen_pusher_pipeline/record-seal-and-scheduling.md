@@ -199,6 +199,21 @@ Overlap rollback must set `RECORD_SEAL_OVERLAP_TRIM_ENABLED=false` on every CPU 
 `privateSecretEnv` is set (#25660). In dev the `privateEnv.RECORD_SEAL_OVERLAP_TRIM_ENABLED=false` override still emits exactly one env
 entry.
 
+## Recording seal owner
+
+`record_seal_engine` names the only sealer of a recording. `go` means workerd; anything else means the pusher and the
+Python repairs. It is written once, when the row is created, and no later write changes it.
+
+A new `batch_live_v1` row gets `go` when `GO_RECORD_SEAL_OWNER_ENABLED` is on (default off), `GO_RECORD_SEAL` and
+`GO_RECORDING_SHADOW` are on, and the owner's `go_record_seal_owner_v1` bucket is below `GO_RECORD_SEAL_OWNER_PERCENT`
+(default 0, whole numbers to 100). `config/record_seal_owner.py` and listend share those rules and their test cases. A row
+or account that workerd would refuse, such as custom STT, cloud sync off or a legal hold, is not marked.
+
+On a marked row Go's turn starts when the first upload is registered. That transaction, and any later one that reopens the
+row, writes a Go fact, because workerd claims only those. The fact is `open`, or `words_saved` when the row was sealed
+before or has words, because published words outrank `open`. Words that land while the row is open again wait for the seal. Python still seals a marked row that never registered
+audio, and its proof-backed repair still handles a failed upload.
+
 ## Record drain pacing
 
 `RECORD_DRAIN_IDLE_WITHOUT_PROGRESS` defaults to `on`. Only `off` after
@@ -300,6 +315,9 @@ Prepared EOF/deadline recovery still blocks default-on admission. See the
 `RECORD_WAL_HANDOFF_ENABLED` defaults **on** (`ops_kill`, SCA-5807); false/0/off/no refuses new handoffs through the strict coverage path.
 Admission is limited to consented `batch_live_v1` owners with matching source/device and a fresh privacy/deletion fence. It does not enable
 token leases or provider work.
+
+A session mismatch refusal returns HTTP 409 and leaves the original on the device. The retired
+[refusal experiment](../runbooks/record-wal-rollover-probe.md) no longer reads audio after this decision.
 
 Before negative coverage memos or decoding can discard upload paths, every original file is validated and retained create-only under
 `record-wal/{uid}/{conversation_id}/`. A versioned, all-file receipt pins its plaintext digest/size/name, codec/time, object generation and

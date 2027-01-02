@@ -49,7 +49,8 @@ from utils.byok import get_byok_key, get_byok_uid, get_cached_byok_state, has_va
 from utils.log_sanitizer import sanitize
 from utils.metrics import OMI_NEW_BUYER_CHECKOUT_REJECTED
 from utils.plan_wire_capabilities import understands_plan_identity
-from utils.transcription_allowance import FIRST_PAIRING_WINDOW_REASON, TranscriptionAllowance
+from database.firestore_tier_context import capture_subscription
+from utils.transcription_allowance import FIRST_PAIRING_WINDOW_REASON, PAID_RENEWAL_GRACE_REASON, TranscriptionAllowance
 from utils.observability.fallback import record_fallback
 import logging
 from config import ladder_v1 as ladder_policy
@@ -1574,13 +1575,20 @@ def _funding_facts(
     else:
         read_credit = credit_enabled and support_credit is credits.UNREAD
         if shadow_data is None:
+            percent = cloud_admission_upload_scope(uid, phone_first=True) == 'percent'
             raw, stored, first_paired_at = cloud_admission_grace.read_funding(
-                uid, include_credit=read_credit, firestore_client=firestore_client
+                uid,
+                include_credit=read_credit,
+                firestore_client=firestore_client,
+                window=None if percent else (now - FIRST_PAIRING_WINDOW_SECONDS, now),
             )
+            # An expired stamp or proven pendant use closes the window. Sync falls through
+            # on an unresolved window. The monthly path checks history only at exhaustion.
+            if percent and (first_paired_at is None or first_paired_at > now - FIRST_PAIRING_WINDOW_SECONDS):
+                return Facts(now, unavailable=True), 0
         else:
             raw, stored = shadow_data.get(cloud_admission_grace.FIELD), shadow_data.get(credits.FIELD)
             first_paired_at = cloud_admission_grace.first_paired_seconds(shadow_data)
-        # First: the upload gate funds a percentage user on this answer alone, so grace must not hide it.
         if first_pairing_window_live(first_paired_at, now):
             return Facts(now, first_paired_at=first_paired_at), None
         grace = Grace(**raw) if raw is not None else None
@@ -1642,14 +1650,17 @@ def pairing_cloud_window_ends_at(uid: str, subscription: Any, first_paired_at: O
 def _percentage_pairing_window(uid, subscription, now, firestore_client, *, credit_funded) -> bool:
     """Whether the window funds a percentage user whose monthly credits just ran out.
 
-    They keep monthly credits outside the upload gate, so this one read happens only at exhaustion. A failed
+    They keep monthly credits outside the upload gate, so the history check happens only at exhaustion. A failed
     read keeps a support-credit answer; with nothing else funding the user it is transient, never a denial.
     """
     if is_paid_plan(subscription.plan) or cloud_admission_upload_scope(uid, phone_first=True) is None:
         return False
     try:
         _, _, first_paired_at = cloud_admission_grace.read_funding(
-            uid, include_credit=False, firestore_client=firestore_client
+            uid,
+            include_credit=False,
+            firestore_client=firestore_client,
+            window=(now - FIRST_PAIRING_WINDOW_SECONDS, now),
         )
     except Exception:
         if credit_funded:
@@ -1658,11 +1669,33 @@ def _percentage_pairing_window(uid, subscription, now, firestore_client, *, cred
     return first_pairing_window_live(first_paired_at, now)
 
 
+PAID_RENEWAL_GRACE_SECONDS = 86400
+
+
+def _renewing_plan(uid, stored, now, firestore_client):
+    """Keep active, noncanceling paid access for less than 24 hours after a known end.
+    Zero is an expired Unix timestamp. None means no known expiry for legacy, comped or
+    incomplete rows. Never infer an end from the start, which may be months ago on annual plans.
+    """
+    if stored is _UNRESOLVED:
+        stored = users_db.get_cached_existing_user_subscription(uid, firestore_client=firestore_client)
+    if (
+        stored is not None
+        and is_paid_plan(stored.plan)
+        and stored.status == SubscriptionStatus.active
+        and not getattr(stored, 'cancel_at_period_end', False)
+        and (stored.current_period_end is None or now - stored.current_period_end < PAID_RENEWAL_GRACE_SECONDS)
+    ):
+        return stored
+    return None
+
+
 def resolve_transcription_allowance(
     uid: str,
     source: Optional[str] = None,
     *,
     subscription: Any = _UNRESOLVED,
+    stored_subscription: Any = _UNRESOLVED,
     usage: Any = _UNRESOLVED,
     byok_active: Any = _UNRESOLVED,
     omi_funded: bool = False,
@@ -1674,9 +1707,8 @@ def resolve_transcription_allowance(
 ) -> TranscriptionAllowance:
     """Resolve once for sync, batch and listen. Only the enabled gate retires monthly admission.
 
-    ``enforce`` None follows the per-user gate (named accounts only). The sync upload gate passes True
-    for a percentage user, and False to ask for the monthly-credit answer regardless of enrolment. The
-    first-pairing window funds every enrolled Free user either way."""
+    ``enforce`` None follows named and full enrolment. For the percentage canary, sync passes True
+    to check the stamp and False for monthly admission, including history at exhaustion."""
     now = time.time()
     limit = remaining = None
     enforce = cloud_admission_enabled(uid) if enforce is None else enforce
@@ -1700,22 +1732,39 @@ def resolve_transcription_allowance(
         else:
             if subscription is _UNRESOLVED:
                 kwargs = {} if provision_subscription else {'provision': False}
-                subscription = users_db.get_user_valid_subscription(uid, **kwargs)
+                with capture_subscription(uid) as rows:
+                    subscription = users_db.get_user_valid_subscription(uid, **kwargs)
+                stored_subscription = rows[-1] if rows else None
             if subscription is None or (not enforce and not subscription):
                 facts = Facts(now, active=False)
             else:
                 limit = transcription_allowance_seconds(subscription.plan)
-                if not enforce:
+                lookup = usage is _UNRESOLVED
+                if not enforce and limit is not None and lookup:
+                    usage = (
+                        get_monthly_usage_for_subscription(uid, ready_only=True)
+                        if ready_usage_only
+                        else get_monthly_usage_for_subscription(uid)
+                    )
+                renewal = None
+                if subscription.plan == PlanType.basic:
+                    # Batch has no upload header. At Basic exhaustion, check the same
+                    # percentage cohort as pairing, before spending support credit.
+                    used = None if enforce else _usage_seconds(usage)
+                    if enforce or (
+                        used is not None
+                        and limit is not None
+                        and used >= limit
+                        and cloud_admission_upload_scope(uid, phone_first=True) == 'percent'
+                    ):
+                        renewal = _renewing_plan(uid, stored_subscription, now, firestore_client)
+                        if renewal is not None:
+                            subscription = renewal
+                            limit = transcription_allowance_seconds(subscription.plan)
+                if not enforce and renewal is None:
                     if limit is None:
                         result = TranscriptionAllowance('managed', None, 'plan_unlimited', limit_seconds=None)
                     else:
-                        lookup = usage is _UNRESOLVED
-                        if lookup:
-                            usage = (
-                                get_monthly_usage_for_subscription(uid, ready_only=True)
-                                if ready_usage_only
-                                else get_monthly_usage_for_subscription(uid)
-                            )
                         result = (
                             _closed('allowance_unavailable', limit_seconds=limit)
                             if lookup and ready_usage_only and usage is None
@@ -1740,6 +1789,8 @@ def resolve_transcription_allowance(
                     now,
                     usage_read=usage_read,
                 )
+                if renewal is not None and facts.paid:
+                    facts = Facts(now, paid_renewal_grace=True)
     except Exception as exc:
         logger.warning('transcription allowance unavailable for uid=%s: %s', uid, type(exc).__name__)
         facts = Facts(now, unavailable=True)
@@ -1755,6 +1806,11 @@ def resolve_transcription_allowance(
         case FundingReason.SUPPORT_CREDIT:
             credit = TranscriptionAllowance('managed', facts.support_seconds, credits.REASON, limit_seconds=limit)
             return _with_go_published(credit, usage_read[-1] if usage_read else None)
+        case FundingReason.PAID_RENEWAL_GRACE:
+            plan = TranscriptionAllowance(
+                TRANSCRIPTION_MODE_MANAGED, remaining, PAID_RENEWAL_GRACE_REASON, limit_seconds=limit
+            )
+            return _with_go_published(plan, usage_read[-1] if usage_read else None)
         case FundingReason.PAID | FundingReason.TRIAL:
             reason_code = 'plan_unlimited' if remaining is None else 'plan_within_allowance'
             plan = TranscriptionAllowance('managed', remaining, reason_code, limit_seconds=limit)

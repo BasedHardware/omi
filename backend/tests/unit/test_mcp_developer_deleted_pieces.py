@@ -4,13 +4,14 @@ import json
 import operator
 import re
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
-from google.api_core.exceptions import ServiceUnavailable
+from google.api_core.exceptions import DeadlineExceeded, ServiceUnavailable
 
-from database import mcp_read_queries
+from database import conversation_disclosure, mcp_read_queries
 from dependencies import ApiKeyAuth
 from routers import developer, mcp as rest, mcp_sse
 from tests.unit.test_integration_deleted_pieces import SHAPES, SPEECH, _add, _at, _claim, _install, _source
@@ -18,6 +19,7 @@ from tests.unit.test_integration_deleted_pieces import _cut as _cut_card
 from tests.unit.test_recording_reader_visibility import AT, UID, _Snapshot, store as _store  # noqa: F401
 from utils.conversations import media_disclosure, render
 from utils.conversations.media_disclosure import project_card
+from utils.mcp_server import list_failures
 from utils.mcp_server.errors import ToolExecutionError, stable_error_code
 from utils.mcp_server.handlers import conversations as handlers
 
@@ -43,6 +45,7 @@ class _Rows:
     """The queries of these readers over live rows: filters, order, mask, position, offset, limit."""
 
     def __init__(self, store, read, name, **state):
+        self.parent = store
         self._store, self._read, self._name = store, read, name
         self._state = dict(filters=(), order=(), fields=None, after=None, offset=0, limit=None) | state
 
@@ -79,6 +82,7 @@ class _Rows:
         self._store.fail_if_broken([self._name])
         test = {
             '==': operator.eq,
+            '!=': lambda a, b: a is not None and a != b,
             '>=': lambda a, b: a is not None and a >= b,
             'in': lambda a, b: a in [ref.id for ref in b],
         }
@@ -93,7 +97,10 @@ class _Rows:
             rows = rows[keys.index(tuple(after.values())) + 1 :]
         rows = rows[self._state['offset'] :][: self._state['limit']]
         self._store.queries.append((self._name, len(rows)))
-        return iter([_Snapshot(row, self._state['fields']) for row in rows])
+        snapshots = [_Snapshot(row, self._state['fields']) for row in rows]
+        for snapshot in snapshots:
+            setattr(snapshot, 'reference', self.document(snapshot.id))
+        return iter(snapshots)
 
 
 @pytest.fixture
@@ -115,7 +122,13 @@ def store(_store, monkeypatch):  # noqa: F811
     def point_reads(refs, *args, **kwargs):
         _store.points.append(len(refs))
         fail_if_broken(ref.id for ref in refs)
-        return get_all(refs, *args, **kwargs)
+        snapshots = get_all(refs, *args, **kwargs)
+        for snapshot in snapshots:
+            if snapshot.exists and snapshot.reference.path.startswith(f'users/{UID}/deleted_conversations/'):
+                snapshot.create_time = AT
+                if snapshot.to_dict() is None:
+                    snapshot.to_dict = dict
+        return snapshots
 
     _store.fail_if_broken = fail_if_broken
     monkeypatch.setattr(_store, 'get_all', point_reads)
@@ -308,6 +321,9 @@ def test_marker_of_a_neighbor_cuts_before_the_piece_is_written(store, read, name
 @every
 @pytest.mark.parametrize('broken', ['source', 'neighbor', 'deleted_conversations'])
 def test_unread_deletion_state_is_a_retry_in_every_protocol(store, read, name, broken):
+    if name in ('tool_cards', 'tool_lines', 'tool_arrivals'):
+        # With no verified alternative, a failed read must still be retryable.
+        store._rows.clear()
     if broken == 'deleted_conversations':
         if name not in CARDS:
             pytest.skip('reads its sources without this query')
@@ -320,6 +336,126 @@ def test_unread_deletion_state_is_a_retry_in_every_protocol(store, read, name, b
     store.broken.add(broken)
     result = read(name)
     assert result.status == 503 and 'withdrawn' not in result.text and not result.cards
+
+
+@pytest.mark.parametrize('options', [{}, {'include_transcript': True}, {'ingested_since': AT.isoformat()}])
+@pytest.mark.parametrize('broken', ['source', 'neighbor'])
+def test_list_isolates_unreadable_card_and_does_not_advance_sync(store, options, broken):
+    store._rows.clear()
+    _add(store, 'card', sources=['source'], arrival_at=AT)['structured'] = WHOLE
+    _source(store, 'source', [_claim('neighbor', 0, 1), _claim('card', 1)])['status'] = 'in_progress'
+    _newer(store)
+    store.broken.add(broken)
+    reason = 'visibility_read' if broken == 'source' else 'marker_read'
+    failures = list_failures.FAILURES.labels('partial', reason)._value
+    before = failures.get()
+    page = mcp_sse.execute_tool(UID, 'get_conversations', dict(include_hidden=True, **options))
+    assert page['partial'] is True
+    assert [card['id'] for card in page['conversations']] == ['newer']
+    assert 'withdrawn' not in json.dumps(page, default=str)
+    assert 'next_cursor' not in page and 'next_ingested_since' not in page
+    store.broken.clear()
+    store.tombstones.add('neighbor')
+    retry = mcp_sse.execute_tool(UID, 'get_conversations', dict(include_hidden=True, **options))
+    assert 'partial' not in retry and 'withdrawn' not in json.dumps(retry, default=str)
+    assert {card['id'] for card in retry['conversations']} == {'card', 'newer'}
+    assert failures.get() == before + 1
+    if 'ingested_since' in options:
+        assert retry['next_ingested_since']
+
+
+@pytest.mark.parametrize('include_transcript', [False, True])
+def test_locked_multipart_cut_never_reveals_the_list_title(store, include_transcript):
+    store._rows.clear()
+    row = _cut(store, is_locked=True)
+    row.update(structured=WHOLE, transcript_segments={'format': handlers.transcript_multipart.FORMAT})
+    _newer(store)
+    page = mcp_sse.execute_tool(
+        UID, 'get_conversations', dict(include_hidden=True, include_transcript=include_transcript)
+    )
+    assert [card['id'] for card in page['conversations']] == ['newer']
+    assert 'withdrawn' not in json.dumps(page, default=str)
+
+
+def test_list_omits_unavailable_transcript_instead_of_reusing_the_list_title(store, monkeypatch):
+    store._rows.clear()
+    _add(store, 'card')['structured'] = WHOLE
+    _newer(store)
+    load = handlers.conversations_db.get_mcp_conversations_by_id
+
+    def expire(*args, **kwargs):
+        rows = load(*args, **kwargs)
+        for row in rows:
+            if row['id'] == 'card':
+                row['_mcp_transcript_unavailable'] = True
+        return rows
+
+    monkeypatch.setattr(handlers.conversations_db, 'get_mcp_conversations_by_id', expire)
+    failures = list_failures.FAILURES.labels('partial', 'transcript')._value
+    before = failures.get()
+    page = mcp_sse.execute_tool(UID, 'get_conversations', dict(include_hidden=True, include_transcript=True))
+    assert page['partial'] and page['warning']
+    assert failures.get() == before + 1
+    assert [row['id'] for row in page['conversations']] == ['newer']
+    assert 'withdrawn' not in json.dumps(page, default=str)
+
+
+@pytest.mark.parametrize(
+    'cause,reason',
+    [
+        (DeadlineExceeded('private detail'), 'rpc_timeout'),
+        (handlers.ListReadBudgetExhausted('deadline'), 'deadline'),
+        (handlers.ListReadBudgetExhausted('documents'), 'budget'),
+        (handlers.transcript_multipart.MultipartReadExpired('private detail'), 'multipart'),
+        (KeyError('private detail'), 'missing_key'),
+    ],
+)
+def test_list_failure_counts_only_the_final_cause(monkeypatch, cause, reason):
+    def unavailable(*args):
+        raise handlers.conversation_markers.ConversationMarkersUnavailable('private detail') from cause
+
+    monkeypatch.setattr(handlers, '_list_conversations', unavailable)
+    failures = list_failures.FAILURES.labels('error', reason)._value
+    before = failures.get()
+    with pytest.raises(ToolExecutionError) as error:
+        handlers.get_conversations(UID, {})
+    assert (error.value.code, error.value.http_status) == (-32009, 503)
+    assert failures.get() == before + 1
+
+
+def test_unexpected_page_key_error_is_counted_once_and_reraised(monkeypatch):
+    failure = KeyError('private detail')
+    monkeypatch.setattr(handlers, '_list_conversations', Mock(side_effect=failure))
+    counter = Mock()
+    monkeypatch.setattr(list_failures, 'FAILURES', counter)
+    with pytest.raises(KeyError) as caught:
+        handlers.get_conversations(UID, {})
+    assert caught.value is failure
+    counter.labels.assert_called_once_with('error', 'missing_key')
+    counter.labels.return_value.inc.assert_called_once_with()
+
+
+@pytest.mark.parametrize('failure', [HTTPException(400), ToolExecutionError('bad parameter', code=-32602)])
+def test_list_parameter_errors_are_not_counted(monkeypatch, failure):
+    monkeypatch.setattr(handlers, '_list_conversations', Mock(side_effect=failure))
+    observe = Mock()
+    monkeypatch.setattr(list_failures, 'observe', observe)
+    with pytest.raises(type(failure)) as caught:
+        handlers.get_conversations(UID, {})
+    assert caught.value is failure
+    observe.assert_not_called()
+
+
+def test_fully_unreadable_list_counts_one_error_and_no_partial(store):
+    store._rows.clear()
+    _add(store, 'card', sources=['source'])
+    store.broken.add('source')
+    error, partial = (list_failures.FAILURES.labels(kind, 'visibility_read')._value for kind in ('error', 'partial'))
+    before = error.get(), partial.get()
+    with pytest.raises(ToolExecutionError) as exc:
+        handlers.get_conversations(UID, {'include_hidden': True})
+    assert exc.value.http_status == 503
+    assert (error.get(), partial.get()) == (before[0] + 1, before[1])
 
 
 def test_tools_report_unread_state_with_the_retryable_code(store):
@@ -365,6 +501,7 @@ def test_uncut_rows_keep_the_same_response(store, read, monkeypatch, name):
 
 
 def test_every_projection_loads_what_the_rule_reads():
+    assert mcp_read_queries.WITHDRAWAL_FIELDS == conversation_disclosure.WITHDRAWAL_FIELDS
     needed = {*media_disclosure.PAIRING_FIELDS, 'id', 'v3_recording_ids', 'deleted', 'is_locked'}
     needed |= {'v3_audio_erased', 'v3_audio_purge_pending', 'created_at', 'status'}
     assert needed <= set(mcp_read_queries.MCP_CONVERSATION_CARD_FIELD_PATHS)
@@ -383,6 +520,9 @@ def test_list_checks_each_recording_and_its_marker_in_one_batch_per_page(store, 
     for i in range(12):
         _add(store, f'c{i}', minutes=i, sources=[f's{i}'], arrival_at=AT)
         _source(store, f's{i}', [_claim(f'c{i}')])
+    # Bind the no-sync classification to the revision, as on a newly written page.
+    for row in store._rows.values():
+        row.update(has_sync_speech=False, has_sync_speech_revision=row.get('sync_content_revision'))
     rule, pages = media_disclosure.visible_cards, []
 
     def counted(*args, **kwargs):
@@ -445,7 +585,8 @@ def test_line_that_runs_out_of_the_card_into_a_deleted_piece_counts(store, read,
 @pytest.mark.parametrize('name', ['dev_one', 'dev_one_card', 'dev_starred', 'dev_lines'])
 def test_a_cut_card_keeps_its_folder(store, read, monkeypatch, name):
     monkeypatch.setattr(
-        'utils.conversations.render.folders_db.get_folders', lambda uid: [SimpleNamespace(id='work', name='W')]
+        'utils.conversations.render.folders_db.get_folders',
+        lambda uid, **kwargs: [SimpleNamespace(id='work', name='W')],
     )
     _cut(store, starred=True, folder_id='work')
     assert read(name).cards['card']['folder_id'] == 'work'

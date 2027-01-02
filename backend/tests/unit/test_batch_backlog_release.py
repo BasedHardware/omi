@@ -10,7 +10,7 @@ from google.api_core.exceptions import Aborted, ServiceUnavailable
 from testing.pipeline_sim.store import CustomerData, SimStore
 from tests.unit.test_batch_pipeline_scheduler import MemoryStore, MemoryTransaction
 from utils.batch_pipeline import backlog_release as gate, backlog_release_checks as checks
-from utils.batch_pipeline.merge import OrderedMerge
+from utils.batch_pipeline.merge import OrderedMerge, _backlog_held
 from utils.batch_pipeline.scheduler import owner_key
 
 NOW = 1_000_000.0  # Capture 1000 is then older than the historical age.
@@ -316,6 +316,24 @@ LISTED = dict(
     mode='allowlist_only',
     owner_keys=['a' * 64],
 )
+
+
+def test_open_gate_rejects_all_mode_even_with_a_current_heartbeat():
+    row = {**LISTED, 'reach_seconds': 0}
+    assert gate.Gate.parse(row).standing(NOW) is None
+    assert gate.Gate.parse({**row, 'mode': 'all'}).standing(NOW) == 'allowlist'
+
+
+def test_meter_holds_only_nonfresh_provider_rows_even_with_legacy_release(monkeypatch):
+    monkeypatch.setenv(RELEASE, 'true')
+    job = {'owner_id': 'synthetic', 'stt_route': {'stt_route': 'provider'}}
+    assert _backlog_held(job)
+    assert _backlog_held({**job, 'fresh_capture': False})
+    assert not _backlog_held({**job, 'fresh_capture': True})
+    assert not _backlog_held({**job, 'stt_route': {'stt_route': 'gpu'}})
+
+    monkeypatch.setenv(METER, 'false')
+    assert not _backlog_held(job)
 
 
 @pytest.mark.parametrize('release,expected', [('false', False), ('true', True), (None, True)])
@@ -842,10 +860,38 @@ def test_the_shared_read_gives_the_reason_the_queue_alarm_watches(fields, reason
     assert gate.hint(store, owner_key('synthetic'), NOW) == reason
 
 
-def test_a_failed_shared_read_leaves_the_decision_to_the_transaction(monkeypatch):
-    store = Hinted()
-    monkeypatch.setattr(store, 'run_read_only', Mock(side_effect=ServiceUnavailable('synthetic')))
-    assert gate.hint(store, owner_key('synthetic'), NOW) is None
+class Unreadable(Hinted):
+    """The gate cannot be read, and a transaction opened to release something would fail too."""
+
+    namespace = 'unreadable'
+    down = True
+
+    def run_read_only(self, body, *, deadline=None):
+        row = super().run_read_only(body, deadline=deadline)
+        if self.down:
+            raise ServiceUnavailable('synthetic')
+        return row
+
+    def run(self, body):
+        if self.down and body.__name__ == 'commit_held':
+            raise ServiceUnavailable('synthetic')
+        return super().run(body)
+
+
+def test_a_failed_shared_read_is_remembered_and_costs_nobody_a_transaction(monkeypatch):
+    monkeypatch.setattr(gate, 'HINT_SECONDS', 60)
+    store = Unreadable()
+    ready(store, 'a')
+    opened(store)
+    assert [merge(store, owner=owner) for owner in ('synthetic', 'nobody', 'synthetic')] == [None] * 3
+    assert store.hints == 1 and gate.hint(store, owner_key('synthetic'), NOW) == 'error'
+    store.down = False
+    monkeypatch.setattr(gate, 'HINT_SECONDS', 0)  # The minute is over.
+    assert merge(store)['segment_id'] == 'a'
+
+
+def test_a_store_without_the_shared_read_leaves_the_decision_to_the_transaction():
+    assert gate.hint(MemoryStore(), owner_key('synthetic'), NOW) is None
 
 
 @pytest.mark.parametrize('trust', [None, 'trusted', 'untrusted'])

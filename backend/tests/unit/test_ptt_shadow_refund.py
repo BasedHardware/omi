@@ -124,7 +124,10 @@ async def test_a_route_cancelled_during_the_final_drain_refunds_and_drops_the_su
 ):
     """The reserved minutes stayed charged, or the cut transcript was billed as finished."""
     chat, Operation, STTService, live_failure = ptt_modules
-    from tests.unit.test_quiet_peer_limits import _supplier, fill, silent_peer
+    from tests.unit.test_quiet_peer_limits import LIMIT, _supplier, fill, silent_peer
+    from utils.stt import socket as stt_socket
+
+    monkeypatch.setattr(stt_socket, 'SUPPLIER_CLOSE_SECONDS', LIMIT)  # The silent peer spends all of it.
 
     monkeypatch.setattr(chat, 'get_stt_service_for_language', lambda *a, **kw: (STTService.modulate, 'en', 'test'))
     monkeypatch.setattr(chat, 'check_rate_limit', lambda *a: (True, 1, 0))

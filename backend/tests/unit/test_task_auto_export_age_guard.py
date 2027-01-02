@@ -20,7 +20,7 @@ os.environ.setdefault(
 from config.action_item_identity import AUTO_EXPORT_AGE_GUARD_ENV, CREATION_AGE_GUARD_ENV
 from tests.unit.fixtures.task_rewrite import stub_rewrite
 from utils.conversations import action_item_refresh as refresh
-from utils.conversations import process_conversation
+from utils.conversations import process_conversation, generation_disclosure
 from utils.conversations.processing_trigger import ProcessingTrigger
 from utils.conversations.task_export_age import (
     OMI_TASK_AUTO_CREATE_SKIPPED_TOTAL,
@@ -180,6 +180,9 @@ def deliver(monkeypatch):
     """The real refresh delivery with its store reads, reminder and export recorded."""
     monkeypatch.delenv(AUTO_EXPORT_AGE_GUARD_ENV, raising=False)
     rows = [{'id': 'n1', 'description': 'Call the bank', 'due_at': None}]
+    monkeypatch.setattr(
+        generation_disclosure.search_disclosure.conversations, 'get_conversation_raw_snapshot', lambda *a, **kw: {}
+    )
     monkeypatch.setattr(refresh.refresh_db, 'pending_rows', lambda uid, cid, ids: [r for r in rows if r['id'] in ids])
     exports = []
 

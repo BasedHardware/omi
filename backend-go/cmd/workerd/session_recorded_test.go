@@ -47,8 +47,10 @@ func (f *resendFixture) pay(key string) sessionstore.PaidRelease {
 // The app streamed the first clip live and Python wrote it down. The same audio came again as a
 // file and was held. Payment transcribes only the second clip; the phone keeps the first and waits.
 func TestAPhoneKeepsAudioThatWasAlreadyRecorded(t *testing.T) {
+	t.Parallel()
 	for name, expired := range map[string]bool{"held": false, "expired": true} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			f := newRecordedFixture(t)
 			repeat := f.mustSend(0, clipAt(handoverKeyStart)).Handle
 			other := f.mustSend(0, clipAt(handoverKeyStart+7200)).Handle
@@ -100,6 +102,7 @@ func TestAPhoneKeepsAudioThatWasAlreadyRecorded(t *testing.T) {
 // One upload brought a repeated clip and one that still waits for minutes: a plan does release the
 // second, so the phone reads the whole upload as waiting for it.
 func TestARepeatedClipNextToAHeldOneStillWaitsForAPlan(t *testing.T) {
+	t.Parallel()
 	f := newRecordedFixture(t)
 	upload := f.mustSend(0, clipAt(handoverKeyStart), clipAt(handoverKeyStart+7200)).Handle
 	f.exec(`UPDATE session_chunks SET state='failed',settled_at=now(),metadata=metadata||'{"already_recorded":10}' WHERE capture_start_s=` + strconv.Itoa(handoverKeyStart))
@@ -110,6 +113,7 @@ func TestARepeatedClipNextToAHeldOneStillWaitsForAPlan(t *testing.T) {
 
 // Next to a clip that is finished no plan has anything left to release, so the upload does not wait for one.
 func TestARepeatedClipNextToAFinishedOneIsNotWaiting(t *testing.T) {
+	t.Parallel()
 	f := newRecordedFixture(t)
 	upload := f.mustSend(0, clipAt(handoverKeyStart), clipAt(handoverKeyStart+7200)).Handle
 	f.exec(`UPDATE session_chunks SET state='failed',settled_at=now(),metadata=metadata||'{"already_recorded":10}' WHERE capture_start_s=` + strconv.Itoa(handoverKeyStart))
@@ -122,10 +126,12 @@ func TestARepeatedClipNextToAFinishedOneIsNotWaiting(t *testing.T) {
 // copiesFrom is a bucket that kept only the copies written from a time on.
 type copiesFrom int64
 
-func (from copiesFrom) Stored(_ context.Context, _ queue.Admitting, chunks []session.Chunk) ([]bool, error) {
-	kept := make([]bool, len(chunks))
+func (from copiesFrom) Stored(_ context.Context, _ queue.Admitting, chunks []session.Chunk) ([]session.StagedCopy, error) {
+	kept := make([]session.StagedCopy, len(chunks))
 	for i, c := range chunks {
-		kept[i] = c.Object.Generation >= int64(from)
+		if c.Object.Generation >= int64(from) {
+			kept[i] = session.CopyStored
+		}
 	}
 	return kept, nil
 }
@@ -133,6 +139,7 @@ func (from copiesFrom) Stored(_ context.Context, _ queue.Admitting, chunks []ses
 // One upload brought a repeated clip and one whose stored copy is gone: only the phone can
 // send that again, and it does so only once the upload is over.
 func TestARepeatedClipDoesNotKeepAPhoneFromResendingItsNeighbour(t *testing.T) {
+	t.Parallel()
 	f := newRecordedFixture(t)
 	repeat, lost := clipAt(handoverKeyStart), clipAt(handoverKeyStart+7200)
 	upload := f.mustSend(0, repeat, lost).Handle

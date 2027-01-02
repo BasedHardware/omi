@@ -38,15 +38,25 @@ func query(in apix.Input, name string) (string, bool) {
 	return values[len(values)-1], true
 }
 
-func parseInt(raw string) (int, string) {
+// IntegerText normalizes Pydantic integer strings without rounding through float64.
+// Callers enforce their own range (query bounds or stored int64).
+func IntegerText(raw string) (string, string) {
 	raw = strings.TrimSpace(raw)
 	if matches, err := regexp.MatchString(`^[+-]?[0-9](_?[0-9])*(\.0+)?$`, raw); err != nil || !matches {
-		return 0, "int_parsing"
+		return "", "int_parsing"
 	}
 	whole, _, _ := strings.Cut(raw, ".")
 	whole = strings.ReplaceAll(whole, "_", "")
 	if len(strings.TrimLeft(whole, "+-0")) > 4300 {
-		return 0, "int_parsing_size"
+		return "", "int_parsing_size"
+	}
+	return whole, ""
+}
+
+func parseInt(raw string) (int, string) {
+	whole, issue := IntegerText(raw)
+	if issue != "" {
+		return 0, issue
 	}
 	n, err := strconv.ParseInt(whole, 10, strconv.IntSize)
 	if err != nil && !errors.Is(err, strconv.ErrRange) {
@@ -89,8 +99,10 @@ func (v *validation) boundedInt(source, name string, input any, n int, kind stri
 		v.add(source, name, kind, msg, input)
 	case n < low:
 		v.add(source, name, "greater_than_equal", "Input should be greater than or equal to "+strconv.Itoa(low), input)
+		(*v)[len(*v)-1].Context = map[string]any{"ge": low}
 	case n > high:
 		v.add(source, name, "less_than_equal", "Input should be less than or equal to "+strconv.Itoa(high), input)
+		(*v)[len(*v)-1].Context = map[string]any{"le": high}
 	}
 	return n
 }
@@ -99,8 +111,10 @@ func (v *validation) length(source, name, value string, maxChars int) {
 	switch n := utf8.RuneCountInString(value); {
 	case n == 0:
 		v.add(source, name, "string_too_short", "String should have at least 1 character", value)
+		(*v)[len(*v)-1].Context = map[string]any{"min_length": 1}
 	case n > maxChars:
 		v.add(source, name, "string_too_long", "String should have at most "+strconv.Itoa(maxChars)+" characters", value)
+		(*v)[len(*v)-1].Context = map[string]any{"max_length": maxChars}
 	}
 }
 

@@ -3,6 +3,8 @@ package chatsessionstore
 import (
 	"context"
 	"maps"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/api/chatsessions"
@@ -150,10 +152,70 @@ func (s *Store) List(ctx context.Context, call apix.Call, req chatsessions.Sessi
 	var result []chatsessions.Session
 	err := s.docs.ReadTenant(ctx, call, func(tx docstore.TenantReadTx) error {
 		var readErr error
-		result, readErr = s.listSessions(tx, owner, scan, req, now)
+		result, readErr = s.sessionPage(tx, owner, scan, req, now)
 		return readErr
 	})
 	return result, storageError(err)
+}
+
+func (s *Store) sessionPage(tx docstore.TenantReadTx, owner string, scan docstore.GroupScan,
+	req chatsessions.SessionList, now time.Time) ([]chatsessions.Session, error) {
+	if req.AppID != nil || s.SessionCohort == nil || !s.SessionCohort(tx, owner) {
+		return s.listSessions(tx, owner, scan, req, now)
+	}
+	extra, err := s.visibleSessions(tx, owner, scan.Fields, now)
+	if err != nil {
+		return nil, err
+	}
+	if len(extra) == 0 {
+		return s.listSessions(tx, owner, scan, req, now)
+	}
+	// Python takes the default prefix, appends opted-in sessions in document order,
+	// then stably sorts before slicing. Equal timestamps keep default sessions first.
+	prefix := req
+	prefix.Offset = 0
+	prefix.Limit += min(req.Offset, maxScanRows)
+	items, err := s.listSessions(tx, owner, scan, prefix, now)
+	if err != nil {
+		return nil, err
+	}
+	for _, item := range extra {
+		if req.Starred == nil || item.Starred == *req.Starred {
+			items = append(items, item)
+		}
+	}
+	slices.SortStableFunc(items, func(a, b chatsessions.Session) int {
+		return b.UpdatedAt.Compare(a.UpdatedAt.Time)
+	})
+	items = items[min(req.Offset, len(items)):]
+	return items[:min(req.Limit, len(items))], nil
+}
+
+func (s *Store) visibleSessions(tx docstore.TenantReadTx, owner string, fields []string, now time.Time) ([]chatsessions.Session, error) {
+	var links []string
+	query := docstore.Stream{Collection: "channel_links", Fields: []string{"visible_in_app"},
+		Filters: []docstore.Filter{equal("visible_in_app", true)}}
+	err := tx.StreamChildren(query, func(row docstore.ScanRow) (bool, error) {
+		links = append(links, rowID(row))
+		return false, nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	var extra []chatsessions.Session
+	for ids := range slices.Chunk(links, 30) {
+		query = docstore.Stream{Collection: sessions, Fields: fields,
+			Filters: []docstore.Filter{{Field: "channel_link_id", Operator: "in", Value: ids}}}
+		err = tx.StreamChildren(query, func(row docstore.ScanRow) (bool, error) {
+			extra = append(extra, s.projectSession(owner, rowID(row), row.Fields, now))
+			return false, nil
+		})
+		if err != nil {
+			return nil, err
+		}
+	}
+	slices.SortFunc(extra, func(a, b chatsessions.Session) int { return strings.Compare(a.ID, b.ID) })
+	return extra, nil
 }
 
 func (s *Store) listSessions(tx docstore.TenantReadTx, owner string, scan docstore.GroupScan,

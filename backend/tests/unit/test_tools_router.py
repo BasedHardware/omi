@@ -96,6 +96,8 @@ _SYS_MODULE_NAMES = [
     "database._client",
     "database.redis_db",
     "database.auth",
+    "database.conversation_markers",
+    "database.conversation_sources",
     "database.conversations",
     "database.users",
     "database.memories",
@@ -113,11 +115,14 @@ _SYS_MODULE_NAMES = [
     "utils.conversations.search",
     "utils.conversations.mcp_transcript_search",
     "utils.conversations.transcript_chunks",
+    "utils.conversations.search_disclosure",
     "utils.conversations.history_gate",
     "utils.conversations.transcript_for_llm",
     "utils.conversations.layer",
+    "utils.conversations.list_rows",
     "utils.observability",
     "utils.observability.fallback",
+    "utils.observability.transcript_omissions",
     "utils.retrieval",
     "utils.retrieval.tools",
     "utils.retrieval.tools.calendar_tools",
@@ -131,6 +136,8 @@ _SYS_MODULE_NAMES = [
     "utils.task_intelligence",
     "utils.task_intelligence.task_source_validation",
     "utils.other",
+    "utils.other.list_budget",
+    "utils.action_item_visibility",
     "utils.other.endpoints",
     "utils.memory",
     "utils.memory.chat_memory_adapter",
@@ -174,6 +181,12 @@ sys.modules["database.auth"].get_user_name = MagicMock(return_value="Test User")
 
 # Stub database packages
 _stub_package("database")
+markers = _stub_module("database.conversation_markers")
+sources = _stub_module("database.conversation_sources")
+sources.sources_to_check = lambda uid, ids, **kwargs: ids
+sources.withheld_sources = lambda *args, **kwargs: set()
+markers.BATCH_READ_SECONDS = 2
+markers.deleted_ids = lambda *args, **kwargs: set()
 # Let the real task source validator import the storage-neutral exception.
 _stub_package("database.ports").__path__ = [str(BACKEND_DIR / "database" / "ports")]
 sys.modules["database._client"].db = MagicMock()
@@ -231,6 +244,7 @@ lexical_recall_stub.conversation_missing_words = MagicMock(return_value=[])
 lexical_recall_stub.keyword_result_header = lambda query, count, missing: f"{count} keyword matches"
 direct_transcript_svc.search_saved_transcripts_text = MagicMock(return_value="Direct transcript search result")
 _stub_package("utils.other")
+_stub_module("utils.other.list_budget").ListReadBudget = object
 _stub_package("utils.memory")
 transcript_for_llm_stub = _stub_module("utils.conversations.transcript_for_llm")
 transcript_for_llm_stub.owner_safe_transcript_segments = lambda segments, **_kwargs: (list(segments), "")
@@ -360,6 +374,7 @@ transcript_search_mod.merge_summary_and_transcript_ids = MagicMock(
 transcript_search_mod.search_chat_transcript_chunks = MagicMock(return_value=_ChatTranscriptSearch([], False))
 transcript_chunks_mod = _stub_module("utils.conversations.transcript_chunks")
 # The free-history gate has its own suite; here it hides nothing.
+_stub_module("utils.conversations.search_disclosure").cards = lambda _uid, rows, **kwargs: rows
 history_gate_mod = _stub_module("utils.conversations.history_gate")
 history_gate_mod.search_note = lambda _cutoff: ''
 history_gate_mod.apply = lambda _uid, rows: list(rows)
@@ -470,7 +485,13 @@ memories_model_mod.MemoryDB = FakeMemoryDB
 # ---------------------------------------------------------------------------
 sys.path.insert(0, str(BACKEND_DIR))
 
-_stub_module("utils.observability.fallback").record_fallback = MagicMock()
+fallback_mod = _stub_module("utils.observability.fallback")
+fallback_mod.record_fallback = MagicMock()
+fallback_mod.bucket_outcome = fallback_mod.bucket_reason = fallback_mod.safe_label = str
+omissions_mod = _stub_module("utils.observability.transcript_omissions")
+omissions_mod.reader = lambda _site: lambda read: read
+omissions_mod.record_invalid_row = MagicMock()
+_stub_module("utils.conversations.list_rows").readable_list_transcript = lambda _row, _site=None: True
 
 # Now load the shared service modules
 _load_module_from_file("utils.model_text", BACKEND_DIR / "utils" / "model_text.py")
@@ -1654,7 +1675,7 @@ class TestErrorHandling:
         conversations_db.get_conversations.side_effect = Exception("Firestore unavailable")
         result = conversations_svc.get_conversations_text(uid="test-uid")
         assert "Error" in result
-        assert "Firestore unavailable" in result
+        assert "temporary failure" in result and "Firestore unavailable" not in result
         conversations_db.get_conversations.side_effect = None
 
     def test_search_conversations_vector_error(self):
@@ -1662,7 +1683,7 @@ class TestErrorHandling:
         vector_db.query_vectors.side_effect = Exception("Pinecone timeout")
         result = conversations_svc.search_conversations_text(uid="test-uid", query="test")
         assert "Error" in result
-        assert "Pinecone timeout" in result
+        assert "temporary failure" in result and "Pinecone timeout" not in result
         vector_db.query_vectors.side_effect = None
 
     def test_get_memories_db_error(self):

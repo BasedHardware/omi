@@ -368,6 +368,9 @@ LIFECYCLE_SOURCE_REGRESSION_TESTS = {
     # Area and workflow mappings already cover these sources, so their import
     # dependents are not consulted. Keep these queue regressions additive.
     'backend/utils/batch_pipeline/pump.py': ('tests/unit/test_batch_read_origin_thread_hops.py',),
+    # The plan-catalog area mapping keeps this path off the import graph, which would select this test through
+    # testing/replay_harness/stages/privacy_cache.py and database/privacy_check_metrics.py.
+    'backend/config/plan_catalog.py': ('tests/unit/test_replay_harness_privacy.py',),
     'backend/utils/conversations/search.py': ('tests/unit/test_paid_user_conversation_unlock_recovery.py',),
     'backend/utils/batch_pipeline/scheduler.py': ('tests/unit/test_batch_pipeline_scheduler.py',),
     'backend/utils/fair_use.py': ('tests/unit/test_lifecycle_ladder_properties.py',),
@@ -540,16 +543,19 @@ AREA_TESTS = (
     ),
     (
         (
-            'backend/database/users.py',
+            'backend/models/chat.py',
             'backend/models/geolocation.py',
-            'backend/models/users.py',
-            'backend/routers/developer.py',
-            'backend/routers/users.py',
+            'backend/utils/llm/chat.py',
             'backend/utils/retrieval/agentic.py',
             'backend/utils/retrieval/graph.py',
+            'backend/utils/retrieval/chat_mount.py',
         ),
         (),
-        ('tests/unit/test_location_context_consent.py', 'tests/unit/test_chat_async_offload.py'),
+        (
+            'tests/unit/test_city_prompt_context.py',
+            'tests/unit/test_chat_async_offload.py',
+            'tests/unit/test_prompt_metadata_safety.py',
+        ),
     ),
     (
         (

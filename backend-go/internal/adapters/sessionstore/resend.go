@@ -21,6 +21,9 @@ const (
 	// VendorJobPending is a Soniox job cut off by shutdown or its deadline. The
 	// chunk can resume it without another paid send.
 	VendorJobPending VendorFailure = "job_pending"
+	// VendorEmpty proves the first provider reported enough decoded audio.
+	// A legacy "empty_reply" does not carry that proof.
+	VendorEmpty VendorFailure = "empty_full_audio"
 	// VendorNoWords is a billed reply without usable words.
 	VendorNoWords VendorFailure = "no_words"
 	// leaseExpired is a granted reservation whose worker never reported.
@@ -100,6 +103,9 @@ func (s *Store) FailVendor(ctx context.Context, a queue.Admitting, held Lease, c
 		cause = VendorUnresolved
 	}
 	reason := string(cause)
+	if cause == VendorEmpty {
+		cause = VendorNoWords // Keep existing cost and interruption categories.
+	}
 	if vendorError && s.SecondError && cause != VendorNoWords {
 		reason = "error"
 	}
@@ -132,6 +138,7 @@ const expireAuthorizedSQL = `WITH due AS (
 				WHEN ` + mayResend + ` THEN ` + otherVendor + ` END END AS next
 		FROM session_chunks c JOIN sessions s USING(uid,session_id)
 		WHERE c.state='reserved' AND c.authorized_at IS NOT NULL AND c.lease_until<=statement_timestamp() AND c.result IS NULL
+		  AND c.route<>'cohere' -- SweepCohere gives these to their vendor.
 		ORDER BY c.uid,c.chunk_key FOR UPDATE OF c SKIP LOCKED
 	), failed AS (
 		UPDATE session_chunks c SET state='failed',lease_until=NULL,settled_at=statement_timestamp(),paid=true,

@@ -209,8 +209,8 @@ func assignGroupWords(words []AssignmentWord) []AssignmentWord {
 			if len(groups) > 0 {
 				last := &groups[len(groups)-1]
 				if last.Speaker == entry.Speaker && entry.Start-last.End < 30 && entry.End-last.Start < 30 {
-					last.End = entry.End
-					last.Text += " " + entry.Text
+					last.End = max(last.End, entry.End)
+					last.Text = assignJoin(last.Text, entry.Text)
 					continue
 				}
 			}

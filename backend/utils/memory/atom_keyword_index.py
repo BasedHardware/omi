@@ -9,11 +9,14 @@ Users on ``e2ee`` data protection are skipped (same posture as conversation Type
 
 from __future__ import annotations
 
+import json
 import logging
 import os
 from dataclasses import dataclass
 from datetime import timezone
 from typing import Any, Collection, Dict, List, Optional, cast
+
+import httpx
 
 from config.lexical_recall import lexical_recall_enabled
 from database._client import data_plane_db as default_db_client
@@ -724,3 +727,30 @@ def rebuild_atom_keyword_index(uid: str, *, db_client: Any = None) -> AtomKeywor
 def typesense_configured() -> bool:
     """Return True when Typesense env vars are present."""
     return bool(os.getenv("TYPESENSE_HOST") and os.getenv("TYPESENSE_API_KEY"))
+
+
+def bulk_keywords(uid: str, action: str, values: list) -> set[str]:
+    """One owner-scoped maintenance request. A partial import is an uncertain write."""
+    base = f"{os.getenv('TYPESENSE_PROTOCOL', 'https')}://{os.environ['TYPESENSE_HOST']}:{os.environ['TYPESENSE_HOST_PORT']}"
+    url = f"{base}/collections/{memories_collection_name()}/documents"
+    owner = f"userId:={_typesense_filter_literal(uid)}"
+    with httpx.Client(headers={"X-TYPESENSE-API-KEY": os.environ["TYPESENSE_API_KEY"]}, timeout=10) as client:
+        if action == "send":
+            body = "\n".join(json.dumps(doc) for doc in values)
+            response = client.post(url + "/import", params={"action": "upsert"}, content=body).raise_for_status()
+            lines = response.text.splitlines()
+            if len(lines) != len(values) or not all(json.loads(line)["success"] is True for line in lines):
+                raise ValueError("partial import")
+        elif action == "list":
+            params = {"filter_by": owner, "include_fields": "id,userId"}
+            rows = client.get(url + "/export", params=params).raise_for_status().text.splitlines()
+            docs = [json.loads(row) for row in rows]
+            if any(doc["userId"] != uid for doc in docs):
+                raise ValueError("owner mismatch")
+            return {doc["id"] for doc in docs}
+        elif action == "remove":
+            owner += " && id:=[" + ",".join(map(_typesense_filter_literal, values)) + "]"
+            client.delete(url, params={"filter_by": owner}).raise_for_status().json()["num_deleted"]
+        else:
+            raise ValueError("unknown action")
+    return set()

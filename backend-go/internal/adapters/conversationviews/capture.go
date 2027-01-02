@@ -25,6 +25,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
+	"github.com/BasedHardware/omi/backend-go/internal/playback"
 )
 
 // ListConfig is the list read's process configuration, read once by cmd/apid.
@@ -45,8 +46,6 @@ type ListConfig struct {
 	// serves a row only where the cohort cannot change the answer.
 	LiveRecapCohort string
 	LiveRecapSet    bool
-	// ExperimentEnabled resolves the owner's pending-audio experiment on plain detail.
-	ExperimentEnabled func(context.Context, apix.Call, string) bool
 	// FreeHistory is the free-history-30d rule's payload when it admits the owner, for the
 	// detail route only (readmodel/historygate). Nil hides nothing.
 	FreeHistory func(context.Context, apix.Call) (payload string, on bool)
@@ -81,6 +80,7 @@ type listRead struct {
 // WithList wires the list read components and the counters they report to.
 func (s *Store) WithList(cfg ListConfig, clk clock.Clock, m *ReadMetrics) *Store {
 	s.list = &listRead{cfg: cfg, clk: clk, metrics: m}
+	s.CardHome = cfg.Home
 	return s
 }
 
@@ -274,8 +274,7 @@ func (s *Store) homeMode(ctx context.Context, tx docstore.TenantReadTx, f conver
 	mode := homemode.Resolve(req, facts)
 	platform := strings.ToLower(strings.TrimSpace(f.Platform))
 	if mode.V3Home && f.Offset == 0 && f.Cursor == nil && (platform == "ios" || platform == "android") {
-		// Experiment pending_audio_card: Python asks its flag store, which Go does not read,
-		// whether to put an unstored card first (_pending_audio_served).
+		// Python may put the unstored card for waiting audio first (_pending_audio_served).
 		return readmodel.HomeMode{}, refusal{reasonPendingAudioList, conversations.ErrUnsupported}
 	}
 	return mode, nil
@@ -299,9 +298,9 @@ func (s *Store) projectList(rows []readmodel.Row, admissions map[string]readmode
 		served = append(served, out)
 	}
 	if compact {
-		return convwire.EncodeCompactList(served)
+		return convwire.EncodeCompactList(served, s.ObserveDamage)
 	}
-	return convwire.EncodeList(served)
+	return convwire.EncodeList(served, s.ObserveDamage)
 }
 
 // listPage is the served page: the encoded rows, list_page_headers.apply's inputs, and the
@@ -355,8 +354,17 @@ func (s *Store) fill(ctx context.Context, tx docstore.TenantReadTx, req readmode
 	}
 	prepare := func(st readmodel.Stored) (readmodel.Row, bool, error) {
 		hide.marked.add(st)
+		if playback.Withdrawn(st.Fields) {
+			return nil, false, nil // page_views drops the row after paging, so its place stays used
+		}
 		var spent error
-		t := storedcodec.Transcript(s.codec, owner, st.Fields, s.parts(ctx, tx, st.ID, b, &spent))
+		t, err := s.listTranscript(&st, owner, capture, s.parts(ctx, tx, st.ID, b, &spent), tx, b)
+		if errors.Is(err, disclosure.ErrHidden) {
+			return nil, false, nil
+		}
+		if err != nil {
+			return nil, false, classify(err)
+		}
 		if spent != nil {
 			*loader = true
 			return nil, false, spent
@@ -371,24 +379,19 @@ func (s *Store) fill(ctx context.Context, tx docstore.TenantReadTx, req readmode
 			st.Fields["updated_at"] = st.UpdateTime
 		}
 		row, ok, err := rowprep.Prepare(st, t, owner, s.codec, reveal, facts, now)
-		if err != nil && !errors.Is(err, readmodel.ErrBudgetExhausted) && !errors.Is(err, readmodel.ErrUnprovable) {
-			err = raise(reasonRowprepRaises)
-		}
-		return row, ok, err
+		return row, ok, rowprepError(err)
 	}
-	mint := func(p readmodel.Position, branch string) string {
-		// cursor_enabled = indexed_home or strict_cursor or the lever (conversations.py:1575).
-		if !l.cfg.CursorEnabled && mode.Cutoff == nil {
-			return ""
-		}
-		token, err := l.cfg.Cursor.Encode(p, s.scope(req, mode, branch), now)
-		if err != nil {
-			return "" // encode_cursor failed: Python omits the cursor
-		}
-		return token
-	}
+	mint := func(p readmodel.Position, branch string) string { return s.mintCursor(req, mode, p, branch) }
 	result, err := pagefill.Fill(src, req, mode, nil, cur, visible, scout, prepare, mint, b, l.clk)
 	return result, mode, err
+}
+
+// rowprepError keeps the refusals a page knows. Any other failure is one Python raises.
+func rowprepError(err error) error {
+	if err == nil || errors.Is(err, readmodel.ErrBudgetExhausted) || errors.Is(err, readmodel.ErrUnprovable) {
+		return err
+	}
+	return raise(reasonRowprepRaises)
 }
 
 // scope is the cursor scope of the arm that serves: the legacy list scope, or the indexed
@@ -430,7 +433,8 @@ func (s *Store) position(req readmodel.ListRequest, mode readmodel.HomeMode) (*r
 // parts is the multipart pointer loader (transcript_multipart.Manifest.load_parts): each part's
 // stored blob in manifest order, nil for a part that does not exist. Like Python it refuses
 // before any read when the manifest holds more parts than the budget has left, then charges
-// every part, misses included; an exhaustion is recorded in spent so the page is cut there.
+// every part, misses included. Preserve read errors separately from invalid or missing data
+// so a failed lookup cannot be mistaken for an unreadable row.
 func (s *Store) parts(ctx context.Context, tx docstore.TenantReadTx, id string, b *readmodel.Budget, spent *error) func(map[string]any) ([]any, error) {
 	return func(manifest map[string]any) ([]any, error) {
 		var keys []any
@@ -451,7 +455,8 @@ func (s *Store) parts(ctx context.Context, tx docstore.TenantReadTx, id string, 
 			var part map[string]any
 			found, err := tx.Get([]string{"conversations", id, "transcript_parts", key}, &part)
 			if err != nil {
-				if pastDeadline(ctx, err, s.list.clk, b) {
+				*spent = err
+				if s.list != nil && pastDeadline(ctx, err, s.list.clk, b) {
 					*spent = readmodel.ErrBudgetExhausted
 				}
 				return nil, err
@@ -471,4 +476,18 @@ func (s *Store) parts(ctx context.Context, tx docstore.TenantReadTx, id string, 
 func pastDeadline(ctx context.Context, err error, clk clock.Clock, b *readmodel.Budget) bool {
 	return errors.Is(err, context.DeadlineExceeded) || errors.Is(ctx.Err(), context.DeadlineExceeded) ||
 		!b.ReadDeadline.IsZero() && !clk.Now().Before(b.ReadDeadline)
+}
+
+func (s *Store) mintCursor(req readmodel.ListRequest, mode readmodel.HomeMode, p readmodel.Position, branch string) string {
+	l, now := s.list, req.Now
+
+	// cursor_enabled = indexed_home or strict_cursor or the lever (conversations.py:1575).
+	if !l.cfg.CursorEnabled && mode.Cutoff == nil {
+		return ""
+	}
+	token, err := l.cfg.Cursor.Encode(p, s.scope(req, mode, branch), now)
+	if err != nil {
+		return "" // encode_cursor failed: Python omits the cursor
+	}
+	return token
 }

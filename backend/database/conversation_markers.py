@@ -1,7 +1,7 @@
 """Live, owner-scoped conversation visibility checks."""
 
 from collections.abc import Iterable, Mapping
-from typing import Any
+from typing import Any, TypeGuard
 
 from google.api_core.exceptions import Aborted, DeadlineExceeded, GoogleAPICallError, InvalidArgument, RetryError
 from google.cloud.firestore_v1 import FieldFilter
@@ -15,6 +15,8 @@ BATCH_READ_SECONDS = 2.0
 
 class ConversationMarkersUnavailable(RuntimeError):
     """The requested set of conversations could not be checked completely."""
+
+    operation = 'visibility'
 
     @property
     def budget_or_timeout(self) -> bool:
@@ -41,6 +43,12 @@ class InvalidConversationReference(ConversationMarkersUnavailable):
 class MarkerReadUnavailable(ConversationMarkersUnavailable):
     """A deletion-marker lookup failed, as distinct from an unreadable source."""
 
+    operation = 'unknown'
+    attempt: int | None = None
+    first_timeout_operation: str | None = None
+    missing_id: str | None = None
+    in_disclosure = False
+
 
 class PartialMarkerCheck(MarkerReadUnavailable):
     """Only IDs in fully checked batches have a known deletion status."""
@@ -64,18 +72,67 @@ def marker_ids(conversation_id: str, stored_id: object = None) -> list[str]:
     return [conversation_id]
 
 
-def deleted_in(transaction, user_ref, conversation_id: str, stored_id: object = None) -> bool:
+MERGE_FIELDS = ('kept_by_merge', 'sync_merged_into')
+
+
+def _kept_by_merge(snapshot):
+    data = snapshot.to_dict() if hasattr(snapshot, 'to_dict') else None
+    return isinstance(data, dict) and any(data.get(field) for field in MERGE_FIELDS)
+
+
+def valid_marker_id(key: object) -> TypeGuard[str]:
+    return isinstance(key, str) and bool(key) and '/' not in key
+
+
+def deleted_in(
+    transaction, user_ref, conversation_id: str, stored_id: object = None, *, merged: set[str] | None = None
+) -> bool:
     """Whether a marker exists, under the document id or the stored id, in a transaction before it writes."""
+    if not valid_marker_id(conversation_id):
+        raise InvalidConversationReference('Invalid conversation reference')
     markers = user_ref.collection('deleted_conversations')
     try:
-        return any(
-            markers.document(marker_id).get(transaction=transaction).exists
-            for marker_id in marker_ids(conversation_id, stored_id)
-        )
+        found = False
+        for marker_id in marker_ids(conversation_id, stored_id):
+            snapshot = markers.document(marker_id).get(transaction=transaction)
+            exists = snapshot.exists
+            if type(exists) is not bool:
+                raise MarkerReadUnavailable('Conversation visibility unavailable')
+            if exists:
+                if merged is None:
+                    return True
+                found = True
+                if not _kept_by_merge(snapshot):
+                    return True
+        if found and merged is not None:
+            merged.add(conversation_id)
+        return found
     except (Aborted, InvalidArgument):
         raise  # A contended or expired transaction is run again by its caller.
     except (GoogleAPICallError, RetryError) as exc:
         raise ConversationMarkersUnavailable('Conversation visibility unavailable') from exc
+
+
+def linked_deleted_in(transaction, user_ref, key, *, merged=None):
+    if not valid_marker_id(key):
+        return True
+    doc = user_ref.collection('conversations').document(key).get(transaction=transaction, field_paths=['id'])
+    return deleted_in(transaction, user_ref, key, (doc.to_dict() or {}).get('id'), merged=merged)
+
+
+def list_visibility(uid: str, ids: Iterable[str], **options) -> tuple[set[str], set[str]]:
+    """Return removed and unchecked IDs separately for partial responses."""
+    keys = list(dict.fromkeys(ids))
+    invalid = {key for key in keys if not valid_marker_id(key)}
+    keys = [key for key in keys if key not in invalid]
+    if not keys:
+        return invalid, set()
+    try:
+        return invalid | deleted_ids(uid, keys, compact=True, **options), set()
+    except PartialMarkerCheck as error:
+        return invalid | error.deleted, set(keys).difference(error.checked)
+    except ConversationMarkersUnavailable:
+        return invalid, set(keys)
 
 
 def has_markers(uid: str, *, client=None, budget=None, timeout_limit: float = 2.0) -> bool:
@@ -95,7 +152,10 @@ def has_markers(uid: str, *, client=None, budget=None, timeout_limit: float = 2.
             raise MarkerReadUnavailable()
         return bool(list(markers.select([]).limit(1).stream(retry=FIRESTORE_NO_RETRY, timeout=timeout)))
     except Exception as exc:
-        raise MarkerReadUnavailable('Conversation visibility unavailable') from exc
+        failure = MarkerReadUnavailable('Conversation visibility unavailable')
+        failure.operation = 'probe'
+        failure.attempt = 1
+        raise failure from exc
 
 
 def deleted_ids(
@@ -104,17 +164,23 @@ def deleted_ids(
     *,
     client=None,
     budget=None,
+    merged: set[str] | None = None,
     batch_get: bool = False,
+    compact: bool = False,
+    reserve=None,
     read_deadline=None,
+    export_context=None,
     timeout_limit: float = 2.0,
+    query_retry_timeout_limit: float | None = None,
 ) -> set[str]:
     from database._client import db
     from database.firestore_retry import FIRESTORE_NO_RETRY
     from utils.observability.home_reads import marker_retry
 
+    fields = list(MERGE_FIELDS) if merged is not None else []
     unique: dict[str, None] = {}
     for key in ids:
-        if not uid or not isinstance(key, str) or not key or '/' in key:
+        if not uid or not valid_marker_id(key):
             raise InvalidConversationReference('Invalid conversation reference')
         unique[key] = None
     if not unique:
@@ -127,10 +193,14 @@ def deleted_ids(
     markers = client.collection('users').document(uid).collection('deleted_conversations')
     # For larger batches a fresh, empty collection
     # proves absence for the whole batch without billing every missing key.
-    probe = not batch_get and len(keys) >= 10 and (budget is None or budget.remaining_documents > len(keys))
+    probe = (
+        not batch_get
+        and len(keys) >= (2 if compact else 10)
+        and (budget is None or budget.remaining_documents > len(keys))
+    )
     # For a full Home page with historical deletions, point misses would
     # double billed reads. Query document IDs in groups of at most 30.
-    grouped = not batch_get and budget is not None and len(keys) >= 10
+    grouped = not batch_get and ((compact and len(keys) > 1) or (budget is not None and len(keys) >= 10))
     large_page_budget = budget if budget is not None and budget.large_conversation_page else None
     if large_page_budget is not None and large_page_budget.remaining_seconds <= BATCH_READ_SECONDS:
         probe = False
@@ -143,19 +213,45 @@ def deleted_ids(
         # Skip the extra probe, without switching to a slower point-read stream.
         probe = False
         grouped = True
+    # A small marker history can answer the whole recap batch. Bound the probe by
+    # the number of ID queries it would replace and leave room for those queries.
+    recap_window = 0
+    if probe and isinstance(budget, ListReadBudget) and budget.route == 'daily_summaries' and merged is None:
+        recap_window = min(31, (len(keys) + 29) // 30, budget.remaining_documents - len(keys))
     deleted: set[str] = set()
     start = 0
     while start < len(keys):
-        for attempt in range(2):
+        first_timeout_operation = None
+        attempt_limit = timeout_limit
+        for attempt in range(1 if reserve else 2):
+            if export_context is not None:
+                from database.transcript_multipart import ReadDeadline
+
+                # Only failed attempts spend the export's shared recovery allowance.
+                read_deadline = ReadDeadline.start(export_context.marker_seconds_remaining)
             # An expired transcript parent cannot authorize even a retry.
-            limit = min(timeout_limit, read_deadline.remaining()) if read_deadline is not None else timeout_limit
+            limit = min(attempt_limit, read_deadline.remaining()) if read_deadline is not None else attempt_limit
             try:
                 retry_batch = attempt and not probe
                 if probe:
-                    timeout = min(limit, _marker_timeout(budget))
+                    timeout = (
+                        limit
+                        if export_context is not None
+                        else min(limit, reserve(1) if reserve else _marker_timeout(budget))
+                    )
                     if attempt:
                         marker_retry()
-                    if not has_markers(uid, client=client, budget=budget, timeout_limit=timeout):
+                    if recap_window > 1 and budget is not None:
+                        budget.charge(recap_window)
+                        hits = list(
+                            markers.select([]).limit(recap_window).stream(retry=FIRESTORE_NO_RETRY, timeout=timeout)
+                        )
+                        budget.check()
+                        # A full window proves nothing about the remaining markers.
+                        if len(hits) < recap_window:
+                            budget.visibility_pending = False
+                            return unique.keys() & {hit.id for hit in hits}
+                    elif not has_markers(uid, client=client, budget=budget, timeout_limit=timeout):
                         if budget is not None:
                             budget.visibility_pending = False
                         return set()
@@ -169,44 +265,81 @@ def deleted_ids(
                 size = 30 if grouped else 100
                 batch = keys[start : start + size]
                 refs = [markers.document(key) for key in batch]
-                timeout = min(limit, _marker_timeout(budget, standard_tail=standard_tail))
+                timeout = (
+                    limit
+                    if export_context is not None
+                    else min(
+                        limit, reserve(len(refs)) if reserve else _marker_timeout(budget, standard_tail=standard_tail)
+                    )
+                )
                 if budget is not None:
                     # Reserve the worst case including retries before issuing the query.
                     budget.charge(len(refs))
                 if retry_batch:
                     marker_retry()
                 if grouped:
-                    query = markers.where(filter=FieldFilter('__name__', 'in', refs)).select([])
+                    from database.firestore_read_scope import request_read_budget
+
+                    query = markers.where(filter=FieldFilter('__name__', 'in', refs)).select(fields)
+                    # At most one match per key. Nested SDK budgets require the bound on the query itself.
+                    nested = request_read_budget.get()
+                    if nested is not None and nested.require_bounded_queries:
+                        query = query.limit(len(refs))
                     hits = list(query.stream(retry=FIRESTORE_NO_RETRY, timeout=timeout))
                     found = {hit.id for hit in hits}
                     if len(found) != len(hits) or not found.issubset(batch):
                         raise MarkerReadUnavailable()
+                    if merged is not None:
+                        merged.update(hit.id for hit in hits if _kept_by_merge(hit))
                     deleted.update(found)
                 else:
-                    snapshots = client.get_all(refs, field_paths=['id'], retry=FIRESTORE_NO_RETRY, timeout=timeout)
+                    snapshots = client.get_all(
+                        refs, field_paths=['id', *fields], retry=FIRESTORE_NO_RETRY, timeout=timeout
+                    )
                     seen = {}
                     for snapshot in snapshots:
                         if snapshot.id in seen or type(snapshot.exists) is not bool:
                             raise MarkerReadUnavailable()
                         seen[snapshot.id] = snapshot.exists
+                        if merged is not None and snapshot.exists and _kept_by_merge(snapshot):
+                            merged.add(snapshot.id)
                     if seen.keys() != set(batch):
-                        raise MarkerReadUnavailable()
+                        missing = MarkerReadUnavailable()
+                        missing.missing_id = min(set(batch) - seen.keys(), default=None)
+                        raise missing
                     deleted.update(key for key, exists in seen.items() if exists)
                 start += len(batch)
                 break
             except Exception as exc:
                 if read_deadline is not None:
-                    read_deadline.remaining()
-                if attempt or isinstance(exc, ListReadBudgetExhausted):
-                    if start and budget is not None:
-                        raise PartialMarkerCheck(set(keys[:start]), deleted) from exc
-                    if isinstance(exc, ConversationMarkersUnavailable):
-                        # Preserve the probe's timeout cause for verified-prefix recovery.
+                    remaining = read_deadline.remaining()
+                    if export_context is not None:
+                        export_context.marker_seconds_remaining = remaining
+                operation = 'probe' if probe else 'query' if grouped else 'batch_get'
+                if reserve or attempt or isinstance(exc, ListReadBudgetExhausted):
+                    failure: MarkerReadUnavailable
+                    if start and (budget is not None or compact):
+                        failure = PartialMarkerCheck(set(keys[:start]), deleted)
+                    elif isinstance(exc, MarkerReadUnavailable):
+                        failure = exc
+                    elif isinstance(exc, ConversationMarkersUnavailable):
                         raise
-                    raise MarkerReadUnavailable('Conversation visibility unavailable') from exc
+                    else:
+                        failure = MarkerReadUnavailable('Conversation visibility unavailable')
+                    failure.operation = operation
+                    failure.attempt = attempt + 1
+                    failure.first_timeout_operation = first_timeout_operation
+                    if failure is exc:
+                        raise  # Preserve the probe's timeout cause for verified-prefix recovery.
+                    raise failure from exc
                 timed_out = isinstance(exc, (DeadlineExceeded, TimeoutError)) or (
                     isinstance(exc, ConversationMarkersUnavailable) and exc.budget_or_timeout
                 )
+                if timed_out:
+                    first_timeout_operation = operation
+                if operation == 'query' and isinstance(exc, DeadlineExceeded) and query_retry_timeout_limit is not None:
+                    # Only this batch's retry gets more time. Recheck the remaining budget before the RPC.
+                    attempt_limit = query_retry_timeout_limit
                 if large_page_budget is not None and grouped and timed_out:
                     # Spend the existing retry on an independent BatchGet.
                     # A timeout never proves that any of these keys is absent.

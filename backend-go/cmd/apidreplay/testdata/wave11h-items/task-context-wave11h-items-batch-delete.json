@@ -1,0 +1,99 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-01-02T03:04:05Z",
+    "env": {
+      "OMI_PINECONE_ENABLED": ""
+    },
+    "firestore": {
+      "users/uid-test-tasks/action_items/b": {
+        "fields": {
+          "completed": {
+            "booleanValue": false
+          },
+          "created_at": {
+            "timestampValue": "2025-12-30T02:00:00Z"
+          },
+          "deleted": {
+            "booleanValue": false
+          },
+          "description": {
+            "stringValue": "Draft outline b"
+          },
+          "id": {
+            "stringValue": "b"
+          },
+          "updated_at": {
+            "timestampValue": "2025-12-30T01:00:00Z"
+          }
+        }
+      }
+    },
+    "id_seed": 7,
+    "providers": [],
+    "redis": {}
+  },
+  "id": "task-context-wave11h-items-batch-delete",
+  "normalize": [],
+  "python": {
+    "commit": "1bae08bc407d91c79b136f54a0956a65d926f863",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "task-context-wave11h-items.batch-delete"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "deleted_count": 1,
+      "deleted_ids": [
+        "b"
+      ],
+      "status": "Ok"
+    },
+    "cost": {
+      "firestore_deletes": 1,
+      "firestore_reads": 9,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {
+      "users/uid-test-tasks/action_items/b": null
+    },
+    "headers": {
+      "content-type": "application/json"
+    },
+    "redis_changed": {
+      "ail:ver:uid-test-tasks": {
+        "ttl": 604800,
+        "type": "string",
+        "value": "1"
+      },
+      "external-action-items:v1:{95535e05f88c8ad1ac437811e9c8b205ac355047ad61840acc23115568f264ee}": {
+        "ttl": 604800,
+        "type": "string",
+        "value": "88b90c41be2e488b9131b2c8abe0d499"
+      }
+    },
+    "status": 200
+  },
+  "unit": "task-context-wave11h-items",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-tasks"
+      ]
+    ],
+    "json": {
+      "ids": [
+        "b"
+      ]
+    },
+    "method": "POST",
+    "path": "/v1/action-items/batch-delete",
+    "query": []
+  }
+}

@@ -340,10 +340,15 @@ def search_apps_db(
 
 
 def viewer_projections(apps: list[dict[str, Any]], uid: str) -> list[dict[str, Any]]:
-    preview_all = any(
-        a.get('uid') != uid and (a.get('has_draft') or a.get('private') or not a.get('approved')) for a in apps
-    ) and is_tester_db(uid)
-    return [view for app in apps if (view := resolve_marketplace_app(app, preview_all or app.get('uid') == uid))]
+    restricted = any(
+        a.get('uid') != uid and (a.get('has_draft') or a.get('private') or a.get('approved') is not True) for a in apps
+    )
+    allowed = get_tester_allowed_app_ids_db(uid) if uid and restricted else set()
+    return [
+        view
+        for app in apps
+        if (view := resolve_marketplace_app(app, bool(uid and (app.get('uid') == uid or app.get('id') in allowed))))
+    ]
 
 
 # This returns public unapproved apps for a user
@@ -677,20 +682,20 @@ _REVIEW_LOOKUP_BATCH = 300
 def reviewed_app_ids_by_uid(uid: str, client: Any) -> List[str]:
     """Ids of the marketplace apps this user has reviewed.
 
-    Reviews are keyed by reviewer uid (plugins_data/{app_id}/reviews/{uid}), so this
-    reads that one document per app instead of a collection-group query, which would
-    need an index and would also match Dream's unrelated `reviews` subcollections.
+    Reviews are keyed by reviewer uid (plugins_data/{app_id}/reviews/{uid}). There are far more apps
+    than reviews, so this reads the name of every marketplace review instead of one document per app.
+    The bounds are the collection names just before and just after plugins_data, so every app id is
+    inside them and Dream's unrelated `reviews` subcollections are not.
     """
-    reviewed: List[str] = []
-    app_refs = list(client.collection(apps_collection).list_documents())
-    for start in range(0, len(app_refs), _REVIEW_LOOKUP_BATCH):
-        review_refs = [
-            ref.collection('reviews').document(uid) for ref in app_refs[start : start + _REVIEW_LOOKUP_BATCH]
-        ]
-        reviewed.extend(
-            snapshot.reference.parent.parent.id for snapshot in client.get_all(review_refs) if snapshot.exists
-        )
-    return reviewed
+    before, after = 'plugins_dat', 'plugins_data~'
+    reviews = (
+        client.collection_group('reviews')
+        .where(filter=FieldFilter('__name__', '>', client.document(f'{before}/_/reviews/_')))
+        .where(filter=FieldFilter('__name__', '<', client.document(f'{after}/_/reviews/_')))
+        .select([])
+    )
+    app_reviews = ((review.reference.parent.parent, review.id) for review in reviews.stream())
+    return [app.id for app, reviewer in app_reviews if reviewer == uid and app.parent.id == apps_collection]
 
 
 def delete_reviews_by_uid(uid: str, app_ids: List[str], client: Any) -> None:
@@ -726,12 +731,26 @@ def remove_tester_db(uid: str) -> None:
     app_ref.delete()
 
 
+def get_tester_allowed_app_ids_db(uid: str) -> set[str]:
+    if not uid:
+        return set()
+    doc = db.collection(testers_collection).document(uid).get()
+    if not doc.exists:
+        return set()
+    apps = _typed_doc(doc).get('apps')
+    if not isinstance(apps, (list, tuple, set, frozenset)):
+        return set()
+    return {app_id for app_id in apps if isinstance(app_id, str) and app_id}
+
+
 def can_tester_access_app_db(app_id: str, uid: str) -> bool:
-    app_ref = db.collection(testers_collection).document(uid)
-    doc = app_ref.get()
-    if doc.exists:
-        return app_id in _typed_doc(doc).get('apps', [])
-    return False
+    if not app_id or not uid:
+        return False
+    doc = db.collection(testers_collection).document(uid).get()
+    if not doc.exists:
+        return False
+    apps = _typed_doc(doc).get('apps')
+    return isinstance(apps, (list, tuple, set, frozenset)) and app_id in apps
 
 
 def is_tester_db(uid: str) -> bool:

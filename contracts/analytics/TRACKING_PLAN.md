@@ -147,7 +147,7 @@ Source: events.json. Presence is not task success. Existing SDK provenance/ident
 | integrationsPageOpened | Integrations Page Opened | none | active | mobile-instrumentation-presence |
 | paymentsPageOpened | Payments Page Opened | none | active | mobile-instrumentation-presence |
 | connectDevicePageOpened | Connect Device Page Opened | none | active | mobile-instrumentation-presence |
-| getOmiDeviceClicked | Get Omi Device Clicked | none | active | mobile-instrumentation-presence |
+| getOmiDeviceClicked | Get Omi Device Clicked | source | active | mobile-instrumentation-presence |
 | connectionGuideOpened | Connection Guide Opened | none | active | mobile-instrumentation-presence |
 | dataPrivacyPageOpened | Data Privacy Page Opened | none | active | mobile-instrumentation-presence |
 | aiAppGeneratorPageOpened | AI App Generator Page Opened | none | active | mobile-instrumentation-presence |
@@ -252,6 +252,7 @@ Source: events.json. Presence is not task success. Existing SDK provenance/ident
 | planMinutesWarningTapped | Plan Minutes Warning Tapped | threshold | active | plan-minutes-warning |
 | planMinutesWarningDismissed | Plan Minutes Warning Dismissed | threshold | active | plan-minutes-warning |
 | mobileDeviceHealthDailyRingRead | Mobile Device Health Daily | disconnects_during_ring_read, disconnects_with_ring_read_state, ring_read_disconnect_rssi_below_minus90, ring_read_disconnect_rssi_minus90_to_minus80, ring_read_disconnect_rssi_minus80_to_minus60, ring_read_disconnect_rssi_at_least_minus60, ring_read_disconnect_rssi_unknown | active | pendant-ring-read-disconnects, device-link-build-health, device-link-readiness |
+| mobileCv1ChargingHealthDaily | Mobile CV1 Charging Health Daily | charging_soc_drop_count, rapid_soc_drop_count, stuck_low_while_charging_count, disconnect_soon_after_undock_count, legacy_wifi_char_present | active | cv1-charging-health |
 | walStopDrain | WAL Stop Drain | late_frames_indexed, result | active | wal-stop-drain |
 | orphanAudioRecovery | Orphan Audio Recovery | class_working_count, class_working_bytes, class_unparseable_count, class_unparseable_bytes, class_recoverable_count, class_recoverable_bytes, class_expired_count, class_expired_bytes, class_owner_unknown_count, class_owner_unknown_bytes, age_0_7_count, age_0_7_bytes, age_8_14_count, age_8_14_bytes, age_15_28_count, age_15_28_bytes, age_29_45_count, age_29_45_bytes, age_over_45_count, age_over_45_bytes, age_unknown_count, age_unknown_bytes, adopted, changed, referenced, passCap, dailyCap, pressureCap, result, census_complete, expired_since_census, outside_documents | active | orphan-audio-recovery |
 | orphanAudioReclaim | Orphan Audio Reclaim | deleted_files, deleted_bytes, working, unknown_capture_time, capture_too_young, mtime_too_young, outside_documents, pass_cap, sources_changed, referenced, file_changed, sidecar_type, duration_ms, result, census_complete | active | orphan-audio-reclaim |
@@ -264,6 +265,7 @@ Source: events.json. Presence is not task success. Existing SDK provenance/ident
 | appForegroundEnded | App Foreground Ended | foreground_seconds, capturing_seconds | active | app-foreground-time |
 | accountCheckErrorShown | Account Check Error Shown | reason | active | account-check-error |
 | batteryReadingHidden | Battery Reading Hidden | reason | active | battery-reading-hidden |
+| batteryReadingRevealed | Battery Reading Revealed | reason, elapsed_seconds, first_charge, was_charging, firmware_family | active | battery-reading-revealed |
 | conversationAudioReady | Conversation Audio Ready | source, local_coverage, load_ms, poll_count, conversation_age_hours | active | conversation-playback-readiness |
 | subscriptionCancelHelpTapped | Subscription Cancel Help Tapped | reason | active | subscription-funnel |
 | subscriptionCancelOfferShown | Subscription Cancel Offer Shown | arm, offer, reason | active | cancel-flow-offer |

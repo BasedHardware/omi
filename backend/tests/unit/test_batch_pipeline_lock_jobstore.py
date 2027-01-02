@@ -14,6 +14,8 @@ from pathlib import Path
 
 import pytest
 
+from tests.support.ast_scan import ImportTreesByPath, cyclic_gc_paused
+
 BACKEND_DIR = Path(__file__).resolve().parents[2]
 SCRIPT_PATH = BACKEND_DIR / 'scripts' / 'runtime_image_contracts.py'
 BATCH_REQUIREMENTS = BACKEND_DIR / 'diarizer' / 'requirements-batch-pipeline.txt'
@@ -38,7 +40,8 @@ def batch_worker_dependency_modules() -> tuple[str, ...]:
     spec.loader.exec_module(module)
     contract = next(c for c in module.load_contracts() if c.name == 'batch-pipeline-worker')
     assert contract.dependency_probe_smoke
-    return module.third_party_dependency_modules(contract)
+    with cyclic_gc_paused():
+        return module.third_party_dependency_modules(contract, _trees=ImportTreesByPath(module._import_tree))
 
 
 def test_batch_worker_image_closure_reaches_the_postgres_driver(batch_worker_dependency_modules):

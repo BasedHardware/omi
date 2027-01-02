@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 
 import 'package:omi/backend/http/api/account_deletion.dart';
 import 'package:omi/backend/http/api_result.dart';
+import 'package:omi/services/auth/put_off_deletion.dart';
 
 const _retryLimit = Duration(minutes: 1);
 
@@ -49,7 +50,7 @@ Future<bool> connectSavedPendantAtLaunch({
     status = await deletion(refresh: true);
   }
   if (!current()) return false;
-  if (status is! ApiSuccess<AccountDeletionStatus> || status.data.pendingDeletion) return false;
+  if (status is! ApiSuccess<AccountDeletionStatus> || !opensAccount(status.data)) return false;
   // A cold start fences product traffic until the owner's cutover control arrives.
   if (!cutoverAllows()) {
     final allowed = Completer<void>();

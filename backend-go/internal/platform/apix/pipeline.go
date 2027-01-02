@@ -181,8 +181,9 @@ func (x *exchange) run(request context.Context) {
 			return
 		}
 	}
-	if refusal == nil && policy.JSONBody {
-		refusal = checkJSON(x.r.Header.Get("Content-Type"), body)
+	contentType := x.r.Header.Get("Content-Type")
+	if refusal == nil && policy.JSONBody && (!policy.StrictContentType || contentType != "") {
+		refusal = checkJSON(contentType, body)
 	}
 	if refusal == nil {
 		refusal = x.admit(ctx, body)
@@ -461,12 +462,8 @@ func checkJSON(contentType string, body []byte) *reply {
 	if len(body) == 0 {
 		return nil
 	}
-	if contentType != "" {
-		media, _, _ := strings.Cut(contentType, ";")
-		main, sub, _ := strings.Cut(strings.ToLower(strings.TrimSpace(media)), "/")
-		if main != "application" || (sub != "json" && !strings.HasSuffix(sub, "+json")) {
-			return nil
-		}
+	if contentType != "" && !jsonMediaType(contentType) {
+		return nil
 	}
 	// Starlette passes bytes to json.loads, which strips a leading UTF-8 BOM.
 	body = bytes.TrimPrefix(body, []byte{0xef, 0xbb, 0xbf})

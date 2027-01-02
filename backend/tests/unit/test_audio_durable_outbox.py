@@ -137,6 +137,7 @@ class Bucket:
 
 @pytest.fixture
 def remote(monkeypatch):
+    monkeypatch.setattr(pusher, 'PusherMergeWriter', lambda uid: AsyncMock())
     monkeypatch.setenv('PUSHER_AUDIO_FILE_INCREMENTAL_ENABLED', '0')
     monkeypatch.setattr(pusher_audio_projection.record_projection_rebuild, 'mark_many', MagicMock())
     monkeypatch.setattr(live_audio_archive.record_projection_rebuild, 'mark_due', MagicMock())
@@ -2388,6 +2389,65 @@ async def test_conversation_switch_commits_the_old_conversations_window(remote, 
     assert [receipt.conversation_id for receipt in receipts] == ['conversation-a', 'conversation-b']
     assert read_pcm('owner', receipts[0]) == b''.join(first)
     assert read_pcm('owner', receipts[1]) == b''.join(second)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('live', [True, False], ids=['live', 'tail'])
+@pytest.mark.parametrize('blocked_prefix', ['raw-live', 'audio-outbox'])
+async def test_gate_after_reservation_retries_same_pcm_before_ack(remote, monkeypatch, caplog, live, blocked_prefix):
+    _window_harness(remote, monkeypatch, chunk_duration=0 if live else 60)
+    monkeypatch.setattr(pusher, '_PCM_GATE_DELAYS', (0,))
+    pcm = b'\x01\x00' * 160
+    sock = Socket(_audio_frames('conversation', [pcm]))
+    regional = Bucket()
+    regional.name = 'regional'
+    monkeypatch.setattr(audio_outbox, 'raw_live_regional_bucket', lambda: regional.name)
+    monkeypatch.setattr(audio_outbox, 'receipt_bucket', lambda private, name: regional)
+    reserve = MagicMock(return_value={'bucket': regional.name})
+    publish = MagicMock()
+    monkeypatch.setattr(audio_outbox.raw_live_route_writes, 'reserve', reserve)
+    monkeypatch.setattr(audio_outbox.raw_live_route_writes, 'publish', publish)
+    archive = storage.archive_capture_bytes
+    refused = False
+
+    def gate_once(uid, payload, prefix, *args, **kwargs):
+        nonlocal refused
+        assert not sock.sent
+        if prefix == blocked_prefix and not refused:
+            refused = True
+            raise pusher.DestructiveOperationInProgress('external data write blocked by destructive operation')
+        return archive(uid, payload, prefix, *args, **kwargs)
+
+    monkeypatch.setattr(storage, 'archive_capture_bytes', gate_once)
+    await pusher._websocket_util_trigger(sock, 'owner', 16000, audio_custody=1)
+    (receipt,) = _sent_receipts(sock)
+    assert [call.args[2] for call in reserve.call_args_list] == [receipt.path, receipt.path]
+    publish.assert_called_once_with('owner', 'conversation', receipt.to_dict())
+    assert read_pcm('owner', receipt) == pcm
+    assert 'refusals=1 outcome=stored' in caplog.text
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    'message, attempts',
+    [
+        ('external data write blocked by account deletion', 1),
+        ('external data write blocked by destructive operation', 2),
+    ],
+)
+async def test_pusher_gate_still_closed_keeps_fence_without_ack(inline_session, monkeypatch, caplog, message, attempts):
+    client, path, barrier, projected = inline_session
+    monkeypatch.setattr(pusher, '_PCM_GATE_DELAYS', (0,))
+    commit = MagicMock(side_effect=pusher.DestructiveOperationInProgress(message))
+    monkeypatch.setattr(pusher, 'commit_pcm_window', commit)
+    sock = Socket(_audio_frames('conversation', [b'\x01\x00' * 160]))
+    await pusher._websocket_util_trigger(sock, 'owner', 16000, audio_custody=1)
+    assert commit.call_count == attempts
+    assert not sock.sent and not projected
+    assert sock.close_code == 1011
+    assert client.rows[path]['record_upload_sessions']
+    assert _dispositions(caplog) == ['unresolved']
+    assert f'refusals={attempts} outcome=unresolved' in caplog.text
 
 
 @pytest.mark.asyncio

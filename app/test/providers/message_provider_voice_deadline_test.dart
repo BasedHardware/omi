@@ -26,6 +26,12 @@ class _TestEnv implements EnvFields {
 /// never surface output that arrives afterwards. Transport is synthetic; no live provider.
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+
+  test('voice replies share the 180-second typed stream deadline', () {
+    expect(MessageProvider.voiceReplyBudget, const Duration(seconds: 180));
+    expect(MessageProvider.voiceReplyBudget, ApiClient.streamTotalTimeout);
+  });
+
   setUpAll(() async {
     Env.init(_TestEnv());
     SharedPreferences.setMockInitialValues({'deviceIdHash': 'synthetic-device'});
@@ -42,7 +48,7 @@ void main() {
     final body = StreamController<List<int>>();
     final sent = Completer<http.BaseRequest>();
     final seams = ApiStreamingSeams(
-      headers: (_) async => <String, String>{},
+      headers: (request) async => request.headers,
       transport: (request) {
         sent.complete(request);
         return Future.value(http.StreamedResponse(body.stream, 200));
@@ -61,6 +67,7 @@ void main() {
       [1]
     ], codec: BleAudioCodec.opus).whenComplete(() => settled = true);
     final request = await sent.future;
+    expect(request.headers['X-Omi-Agent-Question'], '1', reason: 'the chat can show the question about an agent');
     await Future<void>.delayed(const Duration(milliseconds: 150));
 
     expect(settled, isTrue, reason: 'the deadline settles while the body is still stalled');

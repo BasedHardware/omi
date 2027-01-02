@@ -10,9 +10,10 @@ import (
 func TestAnswerLinksOnlyToRecordingsThatOpen(t *testing.T) {
 	b := docstoretest.Open(t)
 	for path, data := range map[string]Row{
-		"conversations/early": {"id": "early", "pre_pairing_quarantined": true},
-		"conversations/later": {"id": "later"},
-		"messages/m":          {"id": "m", "created_at": int64(1), "plugin_id": nil, "memories_id": []string{"early", "later"}},
+		"conversations/early":     {"id": "early", "pre_pairing_quarantined": true},
+		"conversations/withdrawn": {"id": "withdrawn", "v3_owner_deleted": true},
+		"conversations/later":     {"id": "later", "v3_owner_deleted": false},
+		"messages/m":              {"id": "m", "created_at": int64(1), "plugin_id": nil, "memories_id": []string{"early", "withdrawn", "later"}},
 	} {
 		if _, err := b.Raw.Doc("users/u/"+path).Set(t.Context(), data); err != nil {
 			t.Fatal(err)

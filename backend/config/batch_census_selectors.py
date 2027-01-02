@@ -144,12 +144,12 @@ EXCEPTIONS: dict[str, SelectorException] = {
     ),
     'database.archive_links.open_paths': SelectorException(
         'Goal: Pipeline',
-        'One owner\'s pending archive links, read once for a delete that matches an original: not a due selector',
+        'Owner-scoped pending upload evidence for original deletion and recording release',
         2000,
-        'once per owner delete with a matching original, and per later check of a kept original',
+        'per matching owner delete and retained original check, or one row per controlled proof or inventory',
         date(2027, 3, 1),
         'Replace with a keyed read once each original records every pending owner',
-        'ccee55dd3b157719f386ad8b179f58e2b1a0d223dcac8d33246f7074c76d9d18',
+        'caf46e10b4b26a4922e4f3359119eb042bea37ed8cc725f6abe9eaff6d25b236',
     ),
     'database.late_upload_receipts.has_deciding_receipt': SelectorException(
         'sync intake / SCA-3376',
@@ -263,13 +263,6 @@ EXCEPTIONS: dict[str, SelectorException] = {
         'recovery pass or targeted owner recovery',
         'Use a due recovery inbox and retire state scan',
         '5478f61d1c0e469d9fd933d112eec9600ce004b0b61e04b9753edc9535a8bf2d',
-    ),
-    'database.batch_pipeline_shadow.pool_busy': _legacy(
-        'Compatibility readiness hint can sample ready stock without the due clock',
-        501,
-        'shadow idle offer',
-        'Consume native owner-ready signal',
-        '3271526b1874264be83007b0e309aa2d7371c7d2a47fc73e06ca3fd8fc9db582',
     ),
     'database.batch_pipeline_store.FirestoreStore.allowance_page': _legacy(
         'Legacy allowance inventory walks the owner on an elected tick',
@@ -387,9 +380,9 @@ EXCEPTIONS: dict[str, SelectorException] = {
         'Goal: Mobile UX',
         'A Home read, not a worker selector: one owner, capture time bounded below, nothing is claimed or retried',
         160,
-        'per first default Home page and per read of the row by id, from a phone on an account with pending_audio_card on',
+        'per first default Home page and per read of the row by id, from a phone',
         date(2027, 1, 31),
-        'Retire with the pending_audio_card experiment, or read a per-owner waiting-audio marker instead',
+        'Read a per-owner waiting-audio marker instead',
         '5694697108e33d4186c0c7c4ef881365489dab913dae4cc9376767606115c242',
     ),
     'database.batch_pipeline_store.ready_pending': _legacy(

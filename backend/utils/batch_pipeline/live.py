@@ -82,7 +82,8 @@ from config.batch_pipeline import (
 )
 from database.conversations import claim_record_lane_owner, is_soft_deleted
 from utils.batch_pipeline import go_native_record, live_receipt_overlap
-from utils.batch_pipeline.record_provider import admit_record_units, native_finish_route
+from utils.batch_pipeline.record_provider import admit_record_units, native_finish_route, paid_vendor_language
+from utils.batch_pipeline.route_selection import vendor_tier
 from database.batch_pipeline_privacy import BatchPrivacyBlocked
 from database.batch_pipeline_store import FirestoreStore
 from database.batch_pipeline_shadow_hook import shadow_from_env
@@ -94,12 +95,13 @@ from utils.batch_pipeline.source_audio import (
     MAGIC,
     MAX_REFERENCES,
     MAX_SOURCE_BYTES,
+    listed_reference,
     read_reference,
     validate_reference,
     batch_timing_store,
 )
 from utils.batch_pipeline.record_drain_page import select_records
-from utils.batch_pipeline.record_barrier import precheck_fragment_tail, validate_record_tail
+from utils.batch_pipeline.record_barrier import precheck_fragment_tail, tail_refusal_fingerprint, validate_record_tail
 from utils.batch_pipeline.record_tail_refusal import listed_end, tail_labels
 from utils.batch_pipeline.record_wal_source import attest
 from utils.batch_pipeline.record_language import authorize_record_language, prove_manifest
@@ -215,35 +217,8 @@ def _attempt_reason(error):
     return 'other'
 
 
-def _tail_refusal_fingerprint(chunks, *finishes) -> str | None:
-    """Every input of the tail proof: listed objects, both Finish clocks and the running proof code.
-
-    The serving revision gives each row one fresh walk per deploy, so a decoder or
-    tail-proof change is never hidden behind refusals counted by older code.
-    """
-    release = runtime_revision()
-    if release == 'unknown':
-        return None
-    # A metadata-only sample rate correction changes decoded duration without
-    # changing the object generation. Unversioned walks cannot count as proof.
-    for chunk in chunks:
-        for version in (chunk.get('generation'), chunk.get('metageneration')):
-            if type(version) is not int or version <= 0:
-                return None
-    identity = [
-        [
-            chunk.get('bucket'),
-            chunk.get('path'),
-            chunk.get('generation'),
-            chunk.get('metageneration'),
-            chunk.get('size'),
-            chunk.get('timestamp'),
-            chunk.get('raw_offset_samples'),
-            (chunk.get('span') or {}).get('samples'),
-        ]
-        for chunk in chunks
-    ]
-    return hashlib.sha256(json.dumps([identity, finishes, release], default=str).encode()).hexdigest()
+def _tail_refusal_fingerprint(chunks, *finishes):
+    return tail_refusal_fingerprint(runtime_revision(), chunks, *finishes)
 
 
 def _tail_tagged(error, fingerprint, labels=None):
@@ -485,6 +460,7 @@ def retained_record_units(
     diagnostics=None,
     partial=False,
     decoded_tail=None,
+    sweep_downloads=None,
     record_source_proof=False,
     unit_seconds=3600,
 ) -> Generator[tuple[float, float, list[dict[str, Any]]], None, None]:
@@ -497,13 +473,7 @@ def retained_record_units(
     capture_origin = None
     fragment_memo = None
     for index, chunk in enumerate(chunks):
-        ref = {
-            'path': chunk['path'],
-            'bucket': chunk.get('bucket', private_cloud_sync_bucket),
-            'generation': int(chunk['generation']),
-        }
-        if chunk.get('span'):
-            ref['sample_rate'] = int(chunk['span'].get('sample_rate', 16000))
+        ref = listed_reference(chunk, private_cloud_sync_bucket)
         capture = float(chunk['timestamp'])
         if capture_origin is None:
             capture_origin = capture
@@ -567,6 +537,9 @@ def retained_record_units(
                     and default_on('BATCH_COLDLINE_DECODE_REUSE_ENABLED')
                 ):
                     fragment_memo = ReadMemo(max_bytes=4 * 1024 * 1024)
+                options = {'frames': frames_table} if frames_table is not None else {}
+                if sweep_downloads is not None:
+                    options['pending_download'] = sweep_downloads.take(index, private_cloud_sync_bucket, allowed)
                 pcm = read_reference(
                     client,
                     ref,
@@ -579,7 +552,7 @@ def retained_record_units(
                     fragment_memo=fragment_memo,
                     record_source_proof=record_source_proof,
                     record_raw_sha256=True,
-                    **({'frames': frames_table} if frames_table is not None else {}),
+                    **options,
                 )
                 if decoded_tail is not None and chunk is chunks[-1]:
                     decoded_tail.update(chunk=chunk, ref=dict(ref), pcm=pcm)
@@ -975,14 +948,44 @@ async def admit_recording(store, pending, *, now=None, provider_outbox_factory=N
         privacy_generation=pending['privacy_generation'],
     )
     _admission_stage.set('authorize')
-    protection, untrusted_pin = await authorize_record_language(store, artifacts, seed, row.get('language'))
-    # These read hints belong to the encrypted worker manifest. Keep the
-    # walker output for operator plans and partial continuations stable.
+    subscription = {}
+    protection, untrusted_pin = await authorize_record_language(
+        store, artifacts, seed, row.get('language'), subscription_out=subscription
+    )
+    tier = vendor_tier(subscription)
     # The hint is snapshot-owned, like the binding; the fresh barrier owns Finish intent and duration.
     finish_route = await run_blocking(
         db_executor, native_finish_route, uid, {**current, 'language': row.get('language')}
     )
     finishes = row.get('finished_at'), current.get('finished_at')
+    direct = (
+        not raw_gaps
+        and handback is None
+        and go_native_record.declared_server_batch_native_record_enabled()
+        and await _native_record_cohort_contains(uid, go_owns=bool(go_terminal))
+    )
+    if direct:
+        _admission_stage.set('native')
+        go_outcome = await go_native_record.route(
+            store,
+            pending,
+            current,
+            None,
+            None,
+            retained_tail={
+                'inventory': go_native_record.inventory_digest(chunks, private_cloud_sync_bucket),
+                'strict_overlap': not overlap_trim_enabled(),
+                'snapshot': finishes[0].timestamp() if finishes[0] is not None else 0,
+                'current': finishes[1].timestamp() if finishes[1] is not None else 0,
+            },
+            untrusted_pin=untrusted_pin,
+            now=now,
+            provider_finish=finish_route is not None,
+            paid_vendor=paid_vendor_language(row.get('language'), tier),
+            **go_terminal,
+        )
+        if go_outcome is not None:
+            return go_outcome
     tail_fingerprint = _tail_refusal_fingerprint(chunks, *finishes, *raw_gaps)
     if default_on('RECORD_READ_CUT_ENABLED') and not raw_gaps:
         _admission_stage.set('tail')
@@ -1048,7 +1051,7 @@ async def admit_recording(store, pending, *, now=None, provider_outbox_factory=N
             raise record_raw_gaps.refusal(raw_gaps, code=refused)
         record_raw_gaps.admitted(raw_gaps)
         return {'outcome': 'partial'}
-    if handback is None and await _native_record_cohort_contains(uid, go_owns=bool(go_terminal)):
+    if not direct and handback is None and await _native_record_cohort_contains(uid, go_owns=bool(go_terminal)):
         allowed = {private_cloud_sync_bucket, derived_audio_bucket(), canonical_regional_bucket()}
         owner_key_bytes = artifacts.key_for_owner(uid)
         _admission_stage.set('native')
@@ -1063,6 +1066,7 @@ async def admit_recording(store, pending, *, now=None, provider_outbox_factory=N
             untrusted_pin=untrusted_pin,
             now=now,
             provider_finish=finish_route is not None,
+            paid_vendor=paid_vendor_language(row.get('language'), tier),
             **go_terminal,
         )
         if go_outcome is not None:
@@ -1176,6 +1180,7 @@ async def admit_recording(store, pending, *, now=None, provider_outbox_factory=N
         policy=policy,
         provider_outbox_factory=provider_outbox_factory,
         finish_route=finish_route,
+        tier=tier,
         require_artifacts=True,
         **({'live_receipt_proof': live_receipt_proof} if live_receipt_proof is not None else {}),
         record_barrier=record_barrier,
@@ -1375,6 +1380,10 @@ async def drain_recordings(store, *, provider_outbox_factory=None, metrics=None,
                 # The row left record_pending: it was admitted (by us or a peer). A
                 # peer's dead-letter is not an admission, so it is not progress.
                 return latest.get('state') != 'dead', False
+            # A successor may already have deferred its own claim. Its retry
+            # clock and refusal evidence belong to that attempt.
+            if latest.get('record_intake_claimed_at') != pending['record_intake_claimed_at']:
+                return False, False
             now = time.time()
             expired = False
             enqueued = latest.get('enqueued_at')

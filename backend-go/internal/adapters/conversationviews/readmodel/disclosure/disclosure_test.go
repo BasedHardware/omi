@@ -96,6 +96,10 @@ type memory struct {
 	err         error
 }
 
+func (m *memory) HoldClear() (bool, error) {
+	return m.docs["legal_holds/"+owner]["active"] != true, m.next()
+}
+
 func (m *memory) next() error {
 	if m.reads++; m.reads == m.fail {
 		return m.err
@@ -243,5 +247,61 @@ func TestInstant(t *testing.T) {
 		if at, ok := instant(v); ok {
 			t.Errorf("%v read as %v", v, at)
 		}
+	}
+}
+
+func TestStandaloneClaims(t *testing.T) {
+	at := time.Unix(1000, 0).UTC()
+	span := map[string]any{"start": at, "end": at.Add(time.Second), "conversation_id": "other"}
+	row := readmodel.Row{"id": "plain", "started_at": at, "claims": []any{span}, "send_blocked_spans": []any{span},
+		"transcript_segments": []any{map[string]any{"start": 0., "end": 1., "text": "blocked"}}}
+	m := &memory{docs: map[string]map[string]any{}}
+	if _, reduced, err := New(m, owner).Project(row); err != nil || reduced {
+		t.Fatalf("live claim: %v %v", reduced, err)
+	}
+	m.docs["deleted_conversations/other"] = map[string]any{}
+	if _, _, err := New(m, owner).Project(row); !errors.Is(err, ErrHidden) {
+		t.Fatalf("marked claim: %v", err)
+	}
+	delete(m.docs, "deleted_conversations/other")
+	row["deleted_spans"] = []any{span}
+	if _, _, err := New(m, owner).Project(row); !errors.Is(err, ErrHidden) {
+		t.Fatalf("applied cut: %v", err)
+	}
+	delete(row, "claims")
+	delete(row, "deleted_spans")
+	for _, bad := range []any{nil, "bad", []any{map[string]any{"start": at}}} {
+		row["send_blocked_spans"] = bad
+		if _, _, err := New(m, owner).Project(row); !errors.Is(err, ErrHidden) {
+			t.Fatalf("malformed spans %v: %v", bad, err)
+		}
+	}
+}
+
+func TestStandaloneRetainedContent(t *testing.T) {
+	at := time.Unix(1000, 0).UTC()
+	end := at.Add(time.Second)
+	row := readmodel.Row{"id": "plain", "started_at": at, "user_title": "renamed",
+		"deleted_spans":       []any{map[string]any{"start": at, "end": end}},
+		"photos":              []any{map[string]any{"created_at": at}, map[string]any{}, map[string]any{"created_at": end}},
+		"transcript_segments": []any{map[string]any{"start": 1., "end": 2., "text": "kept"}}}
+	cards := New(&memory{}, owner).WithClaimedSources()
+	view, reduced, err := cards.Project(row)
+	photos := as[[]any](view["photos"])
+	if err != nil || !reduced || view["user_title"] != "renamed" || len(photos) != 1 || as[map[string]any](photos[0])["created_at"] != end {
+		t.Fatalf("owner retained content %v %v", view, err)
+	}
+	shared, err := cards.Shared(row)
+	if err != nil || shared["photos"] != nil || shared["user_title"] != nil {
+		t.Fatalf("shared retained content %v %v", shared, err)
+	}
+	row["is_locked"] = true
+	row["transcript_segments"] = []any{map[string]any{"start": 0., "end": 1., "text": "removed"}}
+	if _, _, err := cards.Project(row); !errors.Is(err, ErrHidden) {
+		t.Fatalf("fully removed locked speech: %v", err)
+	}
+	delete(row, "transcript_segments")
+	if view, _, err := cards.Project(row); err != nil || view["is_locked"] != true || view["user_title"] != nil {
+		t.Fatalf("unavailable locked lines %v %v", view, err)
 	}
 }

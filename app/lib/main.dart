@@ -75,6 +75,7 @@ import 'package:omi/startup/local_dev_reachability.dart';
 import 'package:omi/startup/single_start.dart';
 import 'package:omi/startup/startup_error_router.dart';
 import 'package:omi/l10n/app_localizations.dart';
+import 'package:omi/pages/home/widgets/page_rail_foot.dart';
 import 'package:omi/pages/apps/providers/add_app_provider.dart';
 import 'package:omi/pages/conversation_detail/conversation_detail_provider.dart';
 import 'package:omi/pages/payments/payment_method_provider.dart';
@@ -196,14 +197,9 @@ Future<void> _firebaseMessagingBackgroundHandler(RemoteMessage message) async {
   final messageType = data['type'];
   const channelKey = 'channel';
 
-  // Handle action item messages
-  if (messageType == 'action_item_reminder') {
-    await ActionItemNotificationHandler.handleReminderMessage(data, channelKey);
-  } else if (messageType == 'action_item_update') {
-    await ActionItemNotificationHandler.handleUpdateMessage(data, channelKey);
-  } else if (messageType == 'action_item_delete') {
-    await ActionItemNotificationHandler.handleDeletionMessage(data);
-  } else if (messageType == 'merge_completed') {
+  if (await ActionItemNotificationHandler.dispatchBackgroundFcmData(data, channelKey)) return;
+
+  if (messageType == 'merge_completed') {
     await MergeNotificationHandler.handleMergeCompleted(data, channelKey, isAppInForeground: false);
   } else if (messageType == 'important_conversation') {
     await ImportantConversationNotificationHandler.handleImportantConversation(
@@ -345,6 +341,7 @@ Future _init() async {
   // The saved Developer Settings choice now; the account's flag once analytics knows who this is.
   ExperimentalDesign.start();
   AdaptivePanesGate.start();
+  OmiRailSpace.listenToSystem();
   // The saved copy overrides now; the account's payload once the flag snapshot answers.
   if (!PhysicalQualification.enabled) RemoteCopyStore.start();
   // Persisted override must be live before auth resolution and product traffic.
@@ -866,6 +863,7 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
                 child: OmiPanes(
                   controller: _panes,
                   enabled: AdaptivePanesGate.enabled,
+                  railFoot: pageRailFoot,
                   child: KeyedSubtree(key: ValueKey(OmiColors.active), child: child!),
                 ),
               );

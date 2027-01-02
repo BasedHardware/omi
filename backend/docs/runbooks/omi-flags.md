@@ -13,8 +13,10 @@ fixed in code by #24370 (Nik's release gate still applies).
   flag project; serving SAs get read. Dev gets its own project.
   - `omi_flags/{key}`: `active`, `rollout_percentage` (0–100), optional `variant`,
     `payload` (JSON text), `allow_uids`, `deny_uids`, `surfaces` (copied from
-    `config/feature-flags.yaml`), optional `platforms`, plus `version`, `updated_at`,
-    `updated_by`. An empty or absent `platforms` admits every platform. A non-empty
+    `config/feature-flags.yaml`), optional `platforms`, optional `uid_payloads` (UID to
+    JSON text: the payload one admitted account gets in place of `payload`; mobile-only
+    flags, `set --uid-payload UID JSON` / `--no-uid-payload UID`), plus `version`,
+    `updated_at`, `updated_by`. An empty or absent `platforms` admits every platform. A non-empty
     list accepts only `ios` and `android`. The resolver checks it before UID allow
     and deny lists. Requests with a missing or unmatched platform receive
     `enabled: false` for that rule, including UID allowlist members. An invalid
@@ -78,12 +80,14 @@ python scripts/omi_flags.py --project <flag-project> preview mobile-batch-upload
 python scripts/omi_flags.py --project <flag-project> --database <flag-database> set mobile-batch-upload-hold --rollout 0 --reason "rollback" --dry-run
 python scripts/omi_flags.py --project <flag-project> import-posthog            # dry run
 python scripts/omi_flags.py --project <flag-project> import-posthog --apply --keys screen_task_jev_gate
-python scripts/omi_flags.py --project <flag-project> set screen_activity_lossless_sync --rollout 25 --reason "ramp" --mirror-posthog
+python scripts/omi_flags.py --project <flag-project> set receipt_long_poll --rollout 25 --reason "ramp" --mirror-posthog
 python scripts/omi_flags.py --project <flag-project> set screen_task_jev_gate --inactive --reason "stop" --mirror-posthog
 python scripts/omi_flags.py --project <flag-project> history screen_task_jev_gate
 python scripts/omi_flags.py --project <flag-project> delete screen_task_jev_gate --reason "back to PostHog"
 ```
 
+- A `retired` row that lists `surfaces` stays writable: released apps still read its rule, so this is their rollback.
+  Drop `surfaces` and delete the rule once those builds age out.
 - Only registry `kind: posthog` keys can be written; `experiment` keys stay on PostHog, except
   `posthog.role: readout` experiments, which are assigned here and keep a 0% PostHog row for the
   Experiment results only (never mirrored; `product/experiments/README.md`).

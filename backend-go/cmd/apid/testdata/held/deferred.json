@@ -1,0 +1,10 @@
+[
+  {"name":"phone", "limit":50, "marked":60, "ages":[null], "ids":["060"], "next":null, "skipped":60},
+  {"name":"several", "limit":2, "marked":6, "ages":[null], "ids":["006"], "next":null, "skipped":6},
+  {"name":"trailing", "limit":2, "ages":[null,0,null], "ids":["000"], "next":"100.0:001", "skipped":1},
+  {"name":"other_owner", "limit":3, "ages":[null,0,"foreign"], "ids":["000"], "next":"100.0:001", "skipped":1},
+  {"name":"full", "limit":2, "marked":2, "ids":[], "next":"100.0:001", "skipped":2},
+  {"name":"short", "limit":2, "marked":1, "ids":[], "next":null, "skipped":1},
+  {"name":"bound", "limit":1, "marked":8, "ages":[null], "ids":[], "next":"100.0:007", "skipped":8, "capped":1},
+  {"name":"time", "limit":10, "ages":[null,"bad",false,-86400,86400,86401,0,-15], "ids":["000","001","002","003","004","005"], "next":null, "skipped":2}
+]

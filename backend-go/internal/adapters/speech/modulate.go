@@ -84,6 +84,8 @@ func (m *Modulate) Close() {
 	}
 }
 
+// modulateTransport is the private upload transport, also used for Soniox. It bounds each
+// stage of a request, and the caller's context bounds the whole.
 func modulateTransport() *http.Transport {
 	return &http.Transport{
 		Proxy: nil,
@@ -125,8 +127,10 @@ type Request struct {
 
 // Transcript is the vendor-normalized result in memory.
 type Transcript struct {
-	Utterances []Utterance
-	Language   string
+	// AudioDurationMS comes only from the completed provider reply, never the request.
+	AudioDurationMS float64 `json:"-"`
+	Utterances      []Utterance
+	Language        string
 	// Release removes reserved vendor staging only after a durable receipt.
 	Release func() `json:"-"`
 }

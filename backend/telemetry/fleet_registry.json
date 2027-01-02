@@ -254,6 +254,13 @@
     ],
     "Notification Delivery Skipped": [
       "observed"
+    ],
+    "WAL Custody Audit": [
+      "agree",
+      "disagree",
+      "digest_mismatch",
+      "unknown",
+      "released"
     ]
   },
   "server_observed_events": [

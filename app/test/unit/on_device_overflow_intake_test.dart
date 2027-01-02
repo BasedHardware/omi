@@ -2,7 +2,10 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
+import 'package:omi/providers/local_recordings_provider.dart';
+import 'package:omi/services/sockets/listen_client_state.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/services/on_device/on_device_overflow_intake.dart';
@@ -13,8 +16,17 @@ import 'package:omi/services/wals/legacy_recording_owners.dart';
 import 'package:omi/services/wals/local_wal_sync.dart';
 import 'package:omi/services/wals/wal.dart';
 
+import '../perf/support/counting_io.dart';
 import '../support/custody_test_helpers.dart';
 import '../support/on_device_fakes.dart';
+
+class _Listings implements IoCounter {
+  final paths = <String>[];
+  @override
+  void listing(String path) => paths.add(path);
+  @override
+  void syncCall(String path) {}
+}
 
 void main() {
   late Directory dir;
@@ -28,8 +40,11 @@ void main() {
     await dir.delete(recursive: true);
   });
 
-  Future<File> writeAudio(String name, {List<int> bytes = const [1, 0, 0, 0, 5]}) =>
-      File('${dir.path}/$name').writeAsBytes(bytes);
+  Future<File> writeAudio(String name, {List<int> bytes = const [1, 0, 0, 0, 5]}) async {
+    final file = await File('${dir.path}/$name').writeAsBytes(bytes);
+    await nativeReceipt(file, owner: SharedPreferencesUtil().uid);
+    return file;
+  }
 
   group('overflowFileBasename', () {
     test('extracts basename for valid overflow paths without false positives', () {
@@ -248,8 +263,8 @@ void main() {
 
       // 5. UID change.
       const f5 = 'audio_omibatchoverflow_opus_16000_1_fs320_1720000500.bin';
-      await writeAudio(f5);
       SharedPreferencesUtil().uid = 'other';
+      await writeAudio(f5);
       await run();
       expect(listCalls, 6);
       expect(ledger.nativeWalForFileName(f5)?.ownerUid, 'other');
@@ -381,7 +396,7 @@ void main() {
       const ownOverflow = 'audio_omibatchoverflow_opus_16000_1_fs320_1720001000.bin';
       const foreignOverflow = 'audio_omibatchoverflow_opus_16000_1_fs320_1720001060.bin';
       await writeAudio(ownOverflow);
-      await writeAudio(foreignOverflow);
+      await File('${dir.path}/$foreignOverflow').writeAsBytes([1, 0, 0, 0, 5]);
       await File('${dir.path}/omibatch_owners.json').writeAsString(jsonEncode({foreignOverflow: 'other'}));
 
       var ownersReadCalls = 0;
@@ -439,6 +454,42 @@ void main() {
       );
       expect(listCalls, 2);
       expect(ledger.nativeWalForFileName(emptyOverflow)?.onDeviceOnly, isTrue);
+    });
+
+    test('iOS runner ticks and hidden list refreshes skip Documents for 30 locked minutes', () async {
+      var now = DateTime.utc(2026, 12, 24);
+      final ledger = await custodyLedger(now: () => now);
+      final controller = OnDeviceTranscriptionController(model: FakeOnDeviceModel(), power: FakePhonePowerSource())
+        ..debugActivate(settings: const OnDeviceSettings(enabled: true, keepEverythingOnDevice: true));
+      final runner = OnDeviceRunner(sync: ledger, controller: controller, publish: (_) {})..now = () => now;
+      final list = LocalRecordingsProvider(ledger: ledger, initialize: false);
+      debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+      final state = ListenClientState.instance;
+      addTearDown(() {
+        debugDefaultTargetPlatformOverride = null;
+        state.resetForTest();
+        list.dispose();
+        controller.dispose();
+      });
+      state.onLifecycle(AppLifecycleState.paused);
+      final listings = _Listings();
+      final walks = ledger.nativeIntake.walksForTesting;
+      await IOOverrides.runWithIOOverrides(() async {
+        for (var tick = 1; tick <= 60; tick++) {
+          now = now.add(const Duration(seconds: 30));
+          await runner.run();
+          if (tick % 10 == 0) await list.refresh();
+        }
+        expect(listings.paths, isEmpty);
+        expect(ledger.nativeIntake.walksForTesting, walks);
+        // Explicit OS work still discovers files, and resume refreshes the UI.
+        await runner.run(forceOverflowScan: true);
+        // Explicit intake collects the owner's native inbox before scanning Documents.
+        expect(listings.paths, [SharedPreferencesUtil().getString('batchAudioDir'), dir.path]);
+        state.onLifecycle(AppLifecycleState.resumed);
+        await list.refresh();
+        expect(ledger.nativeIntake.walksForTesting, walks + 1);
+      }, CountingIOOverrides(listings));
     });
 
     test('OnDeviceRunner.run(transcribeNow: true) forces overflow scan inside cooldown', () async {

@@ -392,9 +392,12 @@ func TestRecordFieldsEncodesPlannedTranscriptAndFailsClosedWithoutObligation(t *
 			}
 			write := plan.Changes["conversations/record"]
 			writer := SessionWriter{Codec: crypt.New("0123456789abcdef0123456789abcdef"), Clock: clock.Fixed{T: start.Add(time.Hour)}}
-			fields, err := writer.recordFields(owner, stored, write.Fields)
+			fields, err := writer.recordFields(owner, stored, write.Fields, false)
 			if err != nil {
 				t.Fatalf("recordFields(%s): %v", level, err)
+			}
+			if _, written := fields["data_protection_level"]; written {
+				t.Error("record update repeated the stored protection level")
 			}
 			if fields[clientProcessingField] != docstore.DeleteField {
 				t.Fatalf("client_processing = %#v, want DeleteField", fields[clientProcessingField])
@@ -445,7 +448,7 @@ func TestRewritePreservesSpeakerID(t *testing.T) {
 			}
 			planned[transcriptField] = append(asSegments(planned[transcriptField]), map[string]any{"text": "new", "speaker": "SPEAKER_00", "speaker_id": 7})
 			writer := SessionWriter{Codec: codec, Clock: clock.Fixed{}}
-			fields, err := writer.recordFields("owner", stored, planned)
+			fields, err := writer.recordFields("owner", stored, planned, false)
 			if err != nil {
 				t.Fatal(err)
 			}

@@ -1,0 +1,17 @@
+{
+  "cases": [
+    {
+      "id": "wave11c-speech-stt-availability",
+      "sha256": "9818adb44e2d6c31c0717a5873b7f1a8a5e96f93565efe4a220f5324564a10bd"
+    }
+  ],
+  "python": {
+    "commit": "830e8e392f6f0b7e52f0893be4e19db584451fcc",
+    "recorder": "port-goldens/1"
+  },
+  "python_sources": {
+    "backend/routers/speech_profile.py": "b8d28f21147c78edc4e9196047b1f0c97dfab371a437d52fae19caabb99da90b"
+  },
+  "schema": "parity-manifest/v1",
+  "unit": "wave11c-speech"
+}

@@ -10,6 +10,8 @@ from utils.observability.queue_flow_transaction import stage_queue_rows, track_q
 from config.capture_retention import RETAINED_AT
 from config import record_seal_rules
 from config.record_wal_duplicate import MERGE_TARGET_FIELD, RETAINED_DONORS_FIELD, SETTLED_FIELD, holds_original
+from config.record_seal_owner import go_owns
+from database import recording_facts
 from database.record_wal_merge import RetainedMergeDeferred
 from database.record_repair_hold import suppress_transition
 from database import pipeline_ledger, record_pause_custody as custody
@@ -86,7 +88,10 @@ def seal_record_audio(uid: str, conversation_id: str, *, firestore_client=None) 
         failed_at = row.get('record_upload_failed_at')
         if row.get('deleted') or not row:
             return 'deleted'
-        if row.get('record_lane_owner') not in {'batch_live_v1', 'batch_sync_v1'}:
+        if go_owns(row) or row.get('record_lane_owner') not in {
+            'batch_live_v1',
+            'batch_sync_v1',
+        }:
             return 'not_batch_owner'
         if RETAINED_AT in row:
             return None  # No seal wake or admission ledger event.
@@ -109,6 +114,7 @@ def seal_record_audio(uid: str, conversation_id: str, *, firestore_client=None) 
             patch: dict[str, bool | float | None] = {'record_audio_closed': True}
             if not row.get('record_audio_closed'):
                 patch['record_sealed_at'] = time.time()
+                recording_facts.emit(tx, ref, 'sealed')
                 stage_queue_rows(tx, 'record_seal', 'done')
             if row.get('record_seal_refused_at') is not None:
                 patch['record_seal_refused_at'] = None
@@ -259,6 +265,7 @@ def set_record_upload_pending(
                 # must return the original late observation.
                 sessions[session]['append_late'] = bool(observed['late'])
             tx.update(ref, patch)
+            recording_facts.reopened(tx, ref, row, patch)
         elif session in sessions:
             if isinstance(sessions[session], dict) and 'abandoned_at' in sessions[session]:
                 return False  # Only repair's retained-tail proof may release this fence.
@@ -325,6 +332,8 @@ def mark_record_upload_failed(uid: str, conversation_id: str, *, firestore_clien
         if frozen:
             patch.pop('record_audio_closed')
         tx.update(ref, patch)
+        if not frozen:
+            recording_facts.emit(tx, ref, 'failed')
         return True
 
     return run_transactional(client, commit, transient=True)
@@ -457,6 +466,7 @@ def renew_record_token_lease(
             if recovery:
                 tx.set(*recovery)
             tx.update(ref, patch)
+            recording_facts.reopened(tx, ref, row, patch)
         return changed, late, gaps
 
     changed, late, gaps = run_transactional(client, commit, transient=True)

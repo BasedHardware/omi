@@ -85,7 +85,10 @@ class _Finder(importlib.abc.MetaPathFinder, importlib.abc.Loader):
         return _AutoMock(spec.name)
 
     def exec_module(self, module):
-        pass
+        if module.__name__ == 'utils.observability':
+            module.transcript_omissions = types.SimpleNamespace(
+                reader=lambda _site: lambda read: read, record_invalid_row=MagicMock()
+            )
 
 
 _finder = _Finder()
@@ -108,9 +111,11 @@ class _FakeConv(BaseModel):
 def test_malformed_conversation_skipped_not_500():
     # One is missing its required id, and one has a transcript that cannot be read.
     page = [{'id': 'c1'}, {}, {'id': 'unreadable'}, {'id': 'c2'}]
-    with patch.object(folders_mod, 'Conversation', _FakeConv), patch.object(
-        folders_mod.folders_db, 'get_folder', return_value={'id': 'f1'}
-    ), patch.object(folders_mod.folders_db, 'get_conversations_in_folder', return_value=page), patch.object(
+    with patch.object(folders_mod.search_disclosure, 'cards', lambda uid, rows, **kw: rows), patch.object(
+        folders_mod, 'Conversation', _FakeConv
+    ), patch.object(folders_mod.folders_db, 'get_folder', return_value={'id': 'f1'}), patch.object(
+        folders_mod.folders_db, 'get_conversations_in_folder', return_value=page
+    ), patch.object(
         folders_mod.conversations_db,
         'prepare_listed_conversation',
         side_effect=lambda row, *a, **kw: None if row.get('id') == 'unreadable' else row,
@@ -125,6 +130,7 @@ def test_malformed_conversation_skipped_not_500():
             folder_id='f1', limit=100, offset=0, include_discarded=False, uid='u1'
         )
     assert [c.id for c in result] == ['c1', 'c2']
+    folders_mod.transcript_omissions.record_invalid_row.assert_called_once()
 
 
 def test_update_folder_router_strips_explicit_null_non_nullable_fields():

@@ -84,6 +84,7 @@ func reservedSeconds(t *testing.T, s *Store, uid, key string) float64 {
 
 // Go admits exactly what the edge decided, whatever plan it reads for the owner.
 func TestGoAdmitsWhatTheEdgeAllowedForEveryOwnerState(t *testing.T) {
+	t.Parallel()
 	s := claimStore(t, map[string]map[string]any{
 		"promo-only": {}, "support-credit": {}, "reviewer": {}, "grace": {}, "free-left": {}, "free-used": {},
 		"free-old-edge": {}, "plus-under": plusPlan, "plus-over": plusPlan, "paid-old-edge": plusPlan,
@@ -133,7 +134,30 @@ func TestGoAdmitsWhatTheEdgeAllowedForEveryOwnerState(t *testing.T) {
 	}
 }
 
+// Held audio carries no reservation and admitted audio carries exactly its own,
+// so retiring or settling a held row can never credit seconds that were not charged.
+func TestHeldAudioNeverCarriesAReservation(t *testing.T) {
+	t.Parallel()
+	s := claimStore(t, map[string]map[string]any{"free": {}})
+	for i := range 4 {
+		admitClaimed(t, s, "free", float64(1000*(i+1)), 300, metered(600))
+	}
+	var held, both, admitted, reserved int
+	if err := s.pool.QueryRow(t.Context(), `SELECT
+ count(*) FILTER (WHERE ready_at='infinity'),
+ count(*) FILTER (WHERE ready_at='infinity' AND COALESCE(metadata ? 'free_reserved',false)),
+ count(*) FILTER (WHERE ready_at<>'infinity'),
+ count(*) FILTER (WHERE ready_at<>'infinity' AND (metadata->>'free_reserved')::float8=300)
+ FROM session_chunks WHERE uid='free'`).Scan(&held, &both, &admitted, &reserved); err != nil {
+		t.Fatal(err)
+	}
+	if held != 2 || both != 0 || admitted != 2 || reserved != 2 {
+		t.Fatalf("held %d (%d reserved), admitted %d (%d reserved); want 2 (0), 2 (2)", held, both, admitted, reserved)
+	}
+}
+
 func TestMeteredClaimAdmitsOnlyWithinTheEdgeRemainderAcrossUploads(t *testing.T) {
+	t.Parallel()
 	s := claimStore(t, map[string]map[string]any{"free": {}})
 	admitClaimed(t, s, "free", 1000, 300, metered(600))
 	admitClaimed(t, s, "free", 2000, 300, metered(600))
@@ -163,6 +187,7 @@ func TestMeteredClaimAdmitsOnlyWithinTheEdgeRemainderAcrossUploads(t *testing.T)
 // Python used 200 of 300 free minutes: the edge says 100 minutes remain. Go's own 100
 // minutes never reach that number, so the next upload gets nothing.
 func TestMeteredClaimCountsEverythingGoAdmittedAgainstTheEdgeRemainder(t *testing.T) {
+	t.Parallel()
 	s := claimStore(t, map[string]map[string]any{"free": {}})
 	admitClaimed(t, s, "free", 1000, 6000, metered(6000))
 	admitClaimed(t, s, "free", 20000, 60, metered(6000))
@@ -175,6 +200,7 @@ func TestMeteredClaimCountsEverythingGoAdmittedAgainstTheEdgeRemainder(t *testin
 }
 
 func TestMeteredClaimHoldsUnderConcurrentUploads(t *testing.T) {
+	t.Parallel()
 	s := claimStore(t, map[string]map[string]any{"free": {}})
 	var g sync.WaitGroup
 	for i := range 12 {
@@ -191,6 +217,7 @@ func TestMeteredClaimHoldsUnderConcurrentUploads(t *testing.T) {
 }
 
 func TestMeteredClaimRenewsWithTheMonth(t *testing.T) {
+	t.Parallel()
 	s := claimStore(t, map[string]map[string]any{"free": {}})
 	admitClaimed(t, s, "free", 1000, 500, metered(600))
 	s.Plans.Clock = clock.Fixed{T: claimNow.AddDate(0, 1, 0)}
@@ -204,6 +231,7 @@ func TestMeteredClaimRenewsWithTheMonth(t *testing.T) {
 // limit is admitted with every shorter clip of its upload, and the next upload
 // finds nothing left.
 func TestAClipThatCrossesTheRemainderDoesNotBlockTheShorterOnesBesideIt(t *testing.T) {
+	t.Parallel()
 	s := claimStore(t, map[string]map[string]any{"free": {}})
 	err := s.queue.Tenant(t.Context(), "free", func(sc *queue.Scope) error {
 		chunks := make([]session.Chunk, 0, 3)
@@ -231,6 +259,7 @@ func TestAClipThatCrossesTheRemainderDoesNotBlockTheShorterOnesBesideIt(t *testi
 
 // Seconds the Process choice released are taken off the signed remainder.
 func TestSecondsReleasedByTheProcessChoiceCountAgainstTheClaim(t *testing.T) {
+	t.Parallel()
 	s := claimStore(t, map[string]map[string]any{"free": {}})
 	if _, err := s.pool.Exec(t.Context(), `INSERT INTO queue_tenants(uid) VALUES ('free') ON CONFLICT DO NOTHING`); err != nil {
 		t.Fatal(err)
@@ -250,6 +279,7 @@ func TestSecondsReleasedByTheProcessChoiceCountAgainstTheClaim(t *testing.T) {
 // Support credit is granted while audio waits in Go, then spent across both engines:
 // the edge signs credit plus plan, Go charges what it admits, and the sum cannot pass it.
 func TestSupportCreditSpentAcrossBothEnginesNeverPassesTheGrant(t *testing.T) {
+	t.Parallel()
 	s := claimStore(t, map[string]map[string]any{"credit": {}})
 	admitClaimed(t, s, "credit", 1000, 100, nil) // no decision yet: held
 	if got := chunkSeconds(t, s, "credit", true); got != 100 {
@@ -291,6 +321,7 @@ func leftFor(t *testing.T, s *Store, uid string, now time.Time) (float64, bool) 
 // One function decides what is left for admission, the Process choice and the
 // subscription view: the latest signed decision minus what Go reserved.
 func TestProcessAndTheSubscriptionViewUseTheSignedDecision(t *testing.T) {
+	t.Parallel()
 	s := claimStore(t, map[string]map[string]any{"heavy": {}})
 	admitClaimed(t, s, "heavy", 1000, 600, nil) // held: no decision
 	if state, _ := processFor(t, s, "heavy", "k0", claimNow); state != "waiting_choice" {
@@ -320,8 +351,10 @@ func TestProcessAndTheSubscriptionViewUseTheSignedDecision(t *testing.T) {
 // Publishing on or off, the same seconds are taken off once: the signed number
 // already holds what Go settled and published, and so do the reservations.
 func TestWhatIsLeftIsTheSameWithPublishingOnAndOff(t *testing.T) {
+	t.Parallel()
 	for name, signed := range map[string]int64{"off": 100, "on": 160} { // on: 60 published seconds added back
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			s := claimStore(t, map[string]map[string]any{"o": {}})
 			admitClaimed(t, s, "o", 1000, 60, metered(100))   // Go admitted 60 earlier; its settled seconds may be published since
 			admitClaimed(t, s, "o", 2000, 1, metered(signed)) // the next decision: on, it adds those 60 back
@@ -335,6 +368,7 @@ func TestWhatIsLeftIsTheSameWithPublishingOnAndOff(t *testing.T) {
 }
 
 func TestADecisionDoesNotCarryIntoTheNextMonthOrOutliveItsAge(t *testing.T) {
+	t.Parallel()
 	s := claimStore(t, map[string]map[string]any{"o": {}})
 	admitClaimed(t, s, "o", 1000, 10, metered(100))
 	if _, known := leftFor(t, s, "o", claimNow.Add(claimTTL+time.Minute)); known {
@@ -350,6 +384,7 @@ func TestADecisionDoesNotCarryIntoTheNextMonthOrOutliveItsAge(t *testing.T) {
 
 // Admission and Process under the same tenant lock never pass the signed number.
 func TestConcurrentAdmissionAndProcessNeverPassTheSignedDecision(t *testing.T) {
+	t.Parallel()
 	s := claimStore(t, map[string]map[string]any{"o": {}})
 	for i := range 4 {
 		admitClaimed(t, s, "o", float64(100000+1000*i), 100, nil) // held, one hundred seconds each
@@ -378,6 +413,7 @@ func TestConcurrentAdmissionAndProcessNeverPassTheSignedDecision(t *testing.T) {
 // The release when an owner becomes paid carries no decision and must work as it
 // did before: every held chunk is released, never "waiting_choice".
 func TestAPaidReleaseWithNoDecisionStillReleasesEverything(t *testing.T) {
+	t.Parallel()
 	s := claimStore(t, map[string]map[string]any{"becameplus": {}}) // free in Go's eyes while its chunk was held
 	admitClaimed(t, s, "becameplus", 1000, 600, nil)                // held, and no decision was ever recorded
 	var state string
@@ -396,6 +432,7 @@ func TestAPaidReleaseWithNoDecisionStillReleasesEverything(t *testing.T) {
 // The edge answers for one recording of a Free owner with minutes left. What the owner's uploads may still use
 // stays the number the last upload was signed with.
 func TestAFundedRecordingIsNotHeldAndLeavesTheUploadDecisionAlone(t *testing.T) {
+	t.Parallel()
 	s := claimStore(t, map[string]map[string]any{recordOwner: {}})
 	admitClaimed(t, s, recordOwner, 10, 5, metered(600))
 	for start, want := range map[float64]struct {

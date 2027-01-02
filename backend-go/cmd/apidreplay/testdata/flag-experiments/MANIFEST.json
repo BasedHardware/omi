@@ -1,0 +1,19 @@
+{
+  "cases": [
+    {
+      "id": "flag-experiments-claim",
+      "sha256": "89d2a0b66744ce00a88cc10f60285f32d0e8167f97887bacd42709b3b420b613"
+    }
+  ],
+  "python": {
+    "commit": "02773152826c7328f83633f8a9c4c2b527b540a9",
+    "recorder": "port-goldens/1"
+  },
+  "python_sources": {
+    "backend/routers/flag_experiments.py": "5787537e19b5b4929e88973defdf7dfa2bad7505fc1d4722b87a70e0540e1a1f",
+    "backend/utils/flag_experiments.py": "248d53b45d7974f292102a6f2856785797eb5de5da52c29d5a743964c5667a9a",
+    "backend/utils/omi_flags.py": "a8863d476e462f41c32c02378a4061363726ab3ea1233ad18ac482218ec1ca16"
+  },
+  "schema": "parity-manifest/v1",
+  "unit": "flag-experiments"
+}

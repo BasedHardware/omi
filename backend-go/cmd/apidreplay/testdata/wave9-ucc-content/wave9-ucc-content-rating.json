@@ -1,0 +1,254 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-01-02T03:04:05Z",
+    "firestore": {
+      "analytics/left": {
+        "fields": {
+          "message_id": {
+            "stringValue": "left"
+          }
+        }
+      },
+      "analytics/right": {
+        "fields": {
+          "message_id": {
+            "stringValue": "right"
+          }
+        }
+      },
+      "feedback_events/left": {
+        "fields": {
+          "message_id": {
+            "stringValue": "left"
+          }
+        }
+      },
+      "feedback_events/right": {
+        "fields": {
+          "message_id": {
+            "stringValue": "right"
+          }
+        }
+      },
+      "users/uid-test-w1/messages/a": {
+        "fields": {
+          "chat_session_id": {
+            "stringValue": "a"
+          },
+          "created_at": {
+            "timestampValue": "2026-01-01T08:00:00Z"
+          },
+          "id": {
+            "stringValue": "a"
+          },
+          "plugin_id": {
+            "nullValue": null
+          },
+          "sender": {
+            "stringValue": "ai"
+          },
+          "text": {
+            "stringValue": "Message a"
+          },
+          "type": {
+            "stringValue": "text"
+          }
+        }
+      },
+      "users/uid-test-w1/messages/b": {
+        "fields": {
+          "chat_session_id": {
+            "stringValue": "b"
+          },
+          "created_at": {
+            "timestampValue": "2026-01-01T08:00:00Z"
+          },
+          "id": {
+            "stringValue": "b"
+          },
+          "plugin_id": {
+            "nullValue": null
+          },
+          "sender": {
+            "stringValue": "ai"
+          },
+          "text": {
+            "stringValue": "Message b"
+          },
+          "type": {
+            "stringValue": "text"
+          }
+        }
+      },
+      "users/uid-test-w1/messages/c": {
+        "fields": {
+          "chat_session_id": {
+            "stringValue": "c"
+          },
+          "created_at": {
+            "timestampValue": "2026-01-01T08:00:00Z"
+          },
+          "id": {
+            "stringValue": "c"
+          },
+          "plugin_id": {
+            "nullValue": null
+          },
+          "sender": {
+            "stringValue": "ai"
+          },
+          "text": {
+            "stringValue": "Message c"
+          },
+          "type": {
+            "stringValue": "text"
+          }
+        }
+      }
+    },
+    "id_seed": 7,
+    "providers": [],
+    "redis": {}
+  },
+  "id": "wave9-ucc-content-rating",
+  "normalize": [
+    "server-timestamp-in-window"
+  ],
+  "python": {
+    "commit": "628286b1516de1a29451bfc9432942aeaa784c1a",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "wave9-ucc-content.rating"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "message": null,
+      "status": "ok"
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 6,
+      "firestore_writes": 3,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {
+      "analytics/fc416c37-1835-4c8c-8f3c-eac572a7ab76": {
+        "fields": {
+          "created_at": {
+            "timestampValue": "2026-01-02T03:04:05Z"
+          },
+          "id": {
+            "stringValue": "fc416c37-1835-4c8c-8f3c-eac572a7ab76"
+          },
+          "message_id": {
+            "stringValue": "b"
+          },
+          "platform": {
+            "stringValue": "mobile"
+          },
+          "type": {
+            "stringValue": "chat_message"
+          },
+          "uid": {
+            "stringValue": "uid-test-w1"
+          },
+          "value": {
+            "integerValue": "1"
+          }
+        }
+      },
+      "feedback_events/9e25de38-cfad-471e-92be-e68708bbe876": {
+        "fields": {
+          "chat_session_id": {
+            "stringValue": "b"
+          },
+          "created_at": {
+            "timestampValue": "2026-01-02T03:04:05Z"
+          },
+          "id": {
+            "stringValue": "9e25de38-cfad-471e-92be-e68708bbe876"
+          },
+          "platform": {
+            "stringValue": "mobile"
+          },
+          "surface": {
+            "stringValue": "chat_text"
+          },
+          "target_created_at": {
+            "timestampValue": "2026-01-01T08:00:00Z"
+          },
+          "target_id": {
+            "stringValue": "b"
+          },
+          "target_kind": {
+            "stringValue": "chat_message"
+          },
+          "uid": {
+            "stringValue": "uid-test-w1"
+          },
+          "value": {
+            "integerValue": "1"
+          }
+        }
+      },
+      "users/uid-test-w1/messages/b": {
+        "fields": {
+          "chat_session_id": {
+            "stringValue": "b"
+          },
+          "created_at": {
+            "timestampValue": "2026-01-01T08:00:00Z"
+          },
+          "id": {
+            "stringValue": "b"
+          },
+          "plugin_id": {
+            "nullValue": null
+          },
+          "rating": {
+            "integerValue": "1"
+          },
+          "sender": {
+            "stringValue": "ai"
+          },
+          "text": {
+            "stringValue": "Message b"
+          },
+          "type": {
+            "stringValue": "text"
+          }
+        }
+      }
+    },
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 200
+  },
+  "unit": "wave9-ucc-content",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-w1"
+      ]
+    ],
+    "method": "POST",
+    "path": "/v1/users/analytics/chat_message",
+    "query": [
+      [
+        "message_id",
+        "b"
+      ],
+      [
+        "value",
+        "1"
+      ]
+    ]
+  }
+}

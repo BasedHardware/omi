@@ -1,7 +1,6 @@
-"""Experiment ``pending_audio_card``: Home shows one "Transcribing…" row for audio that is not a conversation yet.
+"""Home shows one "Transcribing…" row for audio that is not a conversation yet.
 
-Off (the default) the list and the detail read are production's: nothing is read from the batch store and
-no row is added. On, the first default Home page of the phone app carries one unstored row while the owner
+The first default Home page of the phone app carries one unstored row while the owner
 has a stretch of waiting audio, and the read of that row by id answers it until the audio is merged.
 """
 
@@ -19,27 +18,15 @@ from google.auth.credentials import AnonymousCredentials
 from google.cloud import firestore
 from starlette.requests import Request
 
-from config import reliability_experiments
 from database.firestore_retry import FIRESTORE_NO_RETRY
 from models.conversation import Conversation
 from routers import conversations as routes
 from utils.conversations.v3 import pending_audio
 from utils.other.list_budget import ListReadBudget
 
-EXPERIMENT = 'pending_audio_card'
 UID = 'owner'
 NOW = datetime(2026, 12, 3, 12, 0, tzinfo=timezone.utc)
 T = NOW.timestamp()
-
-
-@pytest.fixture
-def on(monkeypatch):
-    monkeypatch.setenv(reliability_experiments.ENV, EXPERIMENT)
-
-
-@pytest.fixture
-def off(monkeypatch):
-    monkeypatch.delenv(reliability_experiments.ENV, raising=False)
 
 
 def unit(ago, length=40.0, *, queued_ago=None, state='ready', **extra):
@@ -51,11 +38,6 @@ def unit(ago, length=40.0, *, queued_ago=None, state='ready', **extra):
         'state': state,
         **extra,
     }
-
-
-def test_registered():
-    assert EXPERIMENT in reliability_experiments.EXPERIMENTS
-    assert pending_audio.EXPERIMENT == EXPERIMENT
 
 
 def test_units_within_the_conversation_gap_are_one_stretch():
@@ -180,7 +162,7 @@ def test_conversations_are_read_only_when_a_stretch_qualifies():
     assert len(calls) == 2
 
 
-def test_a_failed_read_preserves_the_home_page_and_is_counted(on, home, monkeypatch):
+def test_a_failed_read_preserves_the_home_page_and_is_counted(home, monkeypatch):
     seen = []
     monkeypatch.setattr(routes, 'record_fallback', lambda **labels: seen.append(labels))
 
@@ -192,7 +174,7 @@ def test_a_failed_read_preserves_the_home_page_and_is_counted(on, home, monkeypa
     assert seen == [
         {
             'component': 'other',
-            'from_mode': 'pending_audio_card',
+            'from_mode': 'waiting_audio_card',
             'to_mode': 'none',
             'reason': 'other',
             'outcome': 'degraded',
@@ -200,7 +182,7 @@ def test_a_failed_read_preserves_the_home_page_and_is_counted(on, home, monkeypa
     ]
 
 
-def test_a_page_whose_read_budget_is_spent_carries_no_card(on, home, monkeypatch):
+def test_a_page_whose_read_budget_is_spent_carries_no_card(home, monkeypatch):
     def spent_budget(*args, **kwargs):
         budget = ListReadBudget.for_request(*args, **kwargs)
         budget.mark_exhausted('documents')
@@ -257,7 +239,7 @@ def test_a_slow_conversation_read_raises_and_cancels_the_future(monkeypatch):
     future.cancel.assert_called_once_with()
 
 
-def test_a_failed_conversation_read_is_retryable(on, stored, monkeypatch):
+def test_a_failed_conversation_read_is_retryable(stored, monkeypatch):
     def broken(uid, now, since, *, deadline):
         raise TimeoutError('conversations')
 
@@ -285,15 +267,15 @@ def test_the_conversation_read_is_the_bounded_window_read(monkeypatch):
 
 
 @pytest.mark.parametrize('platform', [None, '', 'macos', 'web'])
-def test_only_the_phone_app_is_served(on, platform):
+def test_only_the_phone_app_is_served(platform):
     assert not pending_audio.serves(UID, platform)
 
 
-def test_off_nobody_is_served(off):
-    assert not pending_audio.serves(UID, 'ios')
+def test_a_request_without_an_owner_is_not_served():
+    assert not pending_audio.serves('', 'ios')
 
 
-def test_on_the_phone_app_is_served(on):
+def test_the_phone_app_is_served():
     assert pending_audio.serves(UID, 'ios') and pending_audio.serves(UID, ' Android ')
 
 
@@ -325,7 +307,13 @@ def home(monkeypatch):
     monkeypatch.setattr(
         routes,
         'list_read_budget_for_request',
-        lambda *a, **k: SimpleNamespace(truncated=False, remaining_seconds=30.0, observe=lambda outcome: None),
+        lambda *a, **k: SimpleNamespace(
+            truncated=False,
+            exhaustion_reason=None,
+            remaining_seconds=30.0,
+            remaining_documents=1000,
+            observe=lambda outcome: None,
+        ),
     )
     monkeypatch.setattr(routes.v3_pending_audio, 'card', card)
     return reads
@@ -350,7 +338,7 @@ def listing(platform='ios', **overrides):
     return [row['id'] for row in routes.get_conversations(**params)], params['response']
 
 
-def test_on_the_first_home_page_starts_with_the_card(on, home):
+def test_the_first_home_page_starts_with_the_card(home):
     ids, response = listing()
     assert ids == ['card', 'listed']
     assert home == [UID]
@@ -358,11 +346,6 @@ def test_on_the_first_home_page_starts_with_the_card(on, home):
     assert plain == ['listed']
     # The card is not a storage row: the paging headers are the ones of the page without it.
     assert dict(response.headers) == dict(plain_response.headers)
-
-
-def test_off_the_list_is_production_and_reads_nothing(off, home):
-    assert listing()[0] == ['listed']
-    assert home == []
 
 
 @pytest.mark.parametrize(
@@ -377,13 +360,13 @@ def test_off_the_list_is_production_and_reads_nothing(off, home):
         {'starred': True},
     ],
 )
-def test_on_only_the_first_default_home_page_carries_the_card(on, home, overrides):
+def test_only_the_first_default_home_page_carries_the_card(home, overrides):
     assert 'card' not in listing(**overrides)[0]
     assert home == []
 
 
 @pytest.mark.parametrize('legacy', ['not_v3', 'held_out'])
-def test_on_a_legacy_home_carries_no_card(on, home, monkeypatch, legacy):
+def test_a_legacy_home_carries_no_card(home, monkeypatch, legacy):
     if legacy == 'not_v3':
         monkeypatch.setattr(routes, 'conversations_v3_enabled', lambda uid: False)
     else:
@@ -416,7 +399,7 @@ def stored(monkeypatch):
     monkeypatch.setattr(routes, 'v3_intake_held_out', lambda uid: False)
 
 
-def test_on_the_card_is_read_back_by_its_id_until_the_audio_is_merged(on, stored, monkeypatch):
+def test_the_card_is_read_back_by_its_id_until_the_audio_is_merged(stored, monkeypatch):
     windows = []
     kwargs, _ = readers([unit(900, 200.0)], windows)
     monkeypatch.setattr(pending_audio, 'card', partial(pending_audio.card, now=NOW, **kwargs))
@@ -428,7 +411,7 @@ def test_on_the_card_is_read_back_by_its_id_until_the_audio_is_merged(on, stored
 
 
 @pytest.fixture
-def phone(on, stored):
+def phone(stored):
     app = FastAPI()
     app.include_router(routes.router)
     app.dependency_overrides[routes.auth.get_current_user_uid] = lambda: UID
@@ -514,7 +497,7 @@ def test_detail_stream_failure_is_retryable_and_empty_result_is_gone(phone, monk
 
 
 @pytest.mark.parametrize('legacy', ['not_v3', 'held_out'])
-def test_on_a_legacy_home_reads_the_card_id_as_a_stored_conversation(on, stored, monkeypatch, legacy):
+def test_a_legacy_home_reads_the_card_id_as_a_stored_conversation(stored, monkeypatch, legacy):
     monkeypatch.setattr(routes.v3_pending_audio, 'card', lambda uid: dict(CARD))
     if legacy == 'not_v3':
         monkeypatch.setattr(routes, 'conversations_v3_enabled', lambda uid: False)
@@ -525,7 +508,7 @@ def test_on_a_legacy_home_reads_the_card_id_as_a_stored_conversation(on, stored,
     assert missing.value.status_code == 404
 
 
-def test_other_ids_and_other_clients_read_the_stored_conversation(on, stored, monkeypatch):
+def test_other_ids_and_other_clients_read_the_stored_conversation(stored, monkeypatch):
     def unexpected(uid):
         raise AssertionError('the card is read only for its own id from the phone app')
 
@@ -534,13 +517,6 @@ def test_other_ids_and_other_clients_read_the_stored_conversation(on, stored, mo
         with pytest.raises(HTTPException) as missing:
             detail(conversation_id, platform)
         assert missing.value.status_code == 404
-
-
-def test_off_the_card_id_is_an_ordinary_missing_conversation(off, stored, monkeypatch):
-    monkeypatch.setattr(routes.v3_pending_audio, 'card', lambda uid: dict(CARD))
-    with pytest.raises(HTTPException) as missing:
-        detail(pending_audio.card_id(UID))
-    assert missing.value.status_code == 404
 
 
 def test_the_store_read_is_the_owner_pending_index_with_a_capture_floor():

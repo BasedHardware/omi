@@ -64,7 +64,7 @@ class Ref:
 
     document = collection
 
-    def get(self):
+    def get(self, transaction=None):
         data = self.rows.get(self.path)
         return SimpleNamespace(exists=data is not None, to_dict=lambda: data)
 
@@ -74,6 +74,9 @@ class Ref:
         if self.path in self.rows:
             raise AlreadyExists('synthetic existing tombstone')
         self.rows[self.path] = data
+
+    def update(self, data):
+        self.rows[self.path].update(data)
 
     def delete(self):
         self.rows.pop(self.path, None)
@@ -88,10 +91,13 @@ def test_tombstone_precedes_batch_cleanup_and_failure_is_retryable(monkeypatch, 
     batch = SimpleNamespace(delete=staged.append, commit=lambda: [ref.delete() for ref in staged])
     client = SimpleNamespace(collection=lambda key: Ref(rows, key), batch=lambda: batch)
     monkeypatch.setattr(conversation_tombstones, 'db', client)
+    transaction = SimpleNamespace(create=Ref.create, update=Ref.update)
+    monkeypatch.setattr(conversation_tombstones, '_in_transaction', lambda _client, body: body(transaction))
 
     def reject(uid, **kwargs):
         assert kwargs == {'conversation_id': 'c'}
         assert 'users/u/deleted_conversations/c' in rows
+        assert rows['users/u/conversations/c']['deleted'] is True
         raise RuntimeError('synthetic cleanup failure')
 
     monkeypatch.setattr('database.batch_pipeline_purge.purge_batch_owner', reject)
@@ -163,7 +169,7 @@ def test_only_an_account_wipe_sweeps_the_go_staging_prefix(monkeypatch, reason):
     stored = {
         f'batch-pipeline/{namespace}/{root}/{owner}/chunk/audio'
         for namespace in purge.NAMESPACES
-        for root in ('owners', 'session-staging/owners')
+        for root in ('owners', 'session-staging/owners', 'session-held/owners')
         for owner in (key, privacy_owner_key('other-owner'))
     }
 
@@ -189,9 +195,13 @@ def test_only_an_account_wipe_sweeps_the_go_staging_prefix(monkeypatch, reason):
     purge.purge_batch_owner('synthetic-owner', firestore_client=MagicMock(), reason=reason)
 
     left = {name for name in stored if key in name}
-    assert all('/session-staging/' in name for name in left)
-    assert bool(left) is (reason != 'deleted')
-    assert sum(key not in name for name in stored) == 2 * len(purge.NAMESPACES)
+    expected = {
+        f'batch-pipeline/{namespace}/{root}/owners/{key}/chunk/audio'
+        for namespace in purge.NAMESPACES
+        for root in ('session-staging', 'session-held')
+    }
+    assert left == (set() if reason == 'deleted' else expected)
+    assert sum(key not in name for name in stored) == 3 * len(purge.NAMESPACES)
 
 
 def test_completion_ttl_targets_the_production_database(monkeypatch):
@@ -300,7 +310,8 @@ def test_account_purge_removes_creator_owned_public_apps_and_nested_data(monkeyp
     drafts.document.return_value.delete.assert_called_once_with()
     assert drafts.where.call_args.kwargs['filter'].value == 'creator'
     orphan.reference.delete.assert_called_once_with()
-    assert [call.args[0] for call in recursive.call_args_list] == [api_keys, reviews]
+    user_ref.collection.assert_any_call('recording_facts')
+    assert [call.args[0] for call in recursive.call_args_list] == [api_keys, reviews, user_ref.collection.return_value]
     assert all(call.kwargs == {'client': client} for call in recursive.call_args_list)
     app_ref.delete.assert_called_once_with()
     delete_app_cache.assert_called_once_with('creator-app')

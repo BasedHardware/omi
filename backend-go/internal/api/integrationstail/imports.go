@@ -3,6 +3,7 @@ package integrationstail
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"mime"
@@ -33,16 +34,17 @@ type Upload struct {
 
 // Job preserves null counters on initial admission and for legacy jobs.
 type Job struct {
-	ID        string  `json:"job_id" firestore:"id"`
-	Status    string  `json:"status" firestore:"status"`
-	Source    *string `json:"source_type" firestore:"source_type"`
-	Total     *int    `json:"total_files" firestore:"total_files"`
-	Processed *int    `json:"processed_files" firestore:"processed_files"`
-	Created   *int    `json:"conversations_created" firestore:"conversations_created"`
-	Skipped   *int    `json:"conversations_skipped" firestore:"conversations_skipped"`
-	Date      *string `json:"created_at" firestore:"created_at"`
-	Error     *string `json:"error" firestore:"error"`
-	Owner     string  `json:"-" firestore:"uid"`
+	CancellationPending bool         `json:"cancellation_pending" firestore:"cancellation_pending"`
+	ID                  string       `json:"job_id" firestore:"id"`
+	Status              string       `json:"status" firestore:"status"`
+	Source              *string      `json:"source_type" firestore:"source_type"`
+	Total               *json.Number `json:"total_files" firestore:"total_files"`
+	Processed           *json.Number `json:"processed_files" firestore:"processed_files"`
+	Created             *json.Number `json:"conversations_created" firestore:"conversations_created"`
+	Skipped             *json.Number `json:"conversations_skipped" firestore:"conversations_skipped"`
+	Date                *string      `json:"created_at" firestore:"created_at"`
+	Error               *string      `json:"error" firestore:"error"`
+	Owner               string       `json:"-" firestore:"uid"`
 }
 
 const maxFile = 100 << 20
@@ -137,14 +139,30 @@ func (p Ports) importRoutes() []apix.Route {
 	routes := []apix.Route{
 		upload("/v1/import/limitless", limitless),
 		limited(upload("/v1/import/transcripts", transcript), "import:upload", 30, time.Hour, apix.OutageRefuse),
-		route("POST", "/v1/import/jobs/{job_id}/cancel", apix.BodyNone, apix.Typed(jobID, p.cancel, body[Job])),
-		route("DELETE", "/v1/import/jobs/{job_id}", apix.BodyNone, apix.Typed(jobID, p.remove, body[result])),
 		route("DELETE", "/v1/import/limitless/conversations", apix.BodyNone, apix.NoInputJSON(func(context.Context, apix.Call) (result, error) {
 			return result{"deleted_count": 0, "message": "Successfully deleted 0 Limitless conversations"}, nil
 		})),
 	}
+	routes = append(routes, p.jobRoutes()...)
 	for i := range routes {
 		routes[i].Policy.DataDomain = apix.DomainConversations
 	}
 	return routes
+}
+
+func (p Ports) jobRoutes() []apix.Route {
+	return []apix.Route{
+		route("POST", "/v1/import/jobs/{job_id}/cancel", apix.BodyNone, apix.Typed(jobID, p.cancel, body[Job])),
+		route("DELETE", "/v1/import/jobs/{job_id}", apix.BodyNone, apix.Typed(jobID, p.remove, body[result])),
+	}
+}
+
+// JobUnit mounts only the job mutations. Upload and cleanup need separate providers.
+func JobUnit(jobs Jobs) apix.Unit {
+	routes := (Ports{Jobs: jobs}).jobRoutes()
+	for i := range routes {
+		routes[i].Policy.DataDomain = apix.DomainConversations
+		routes[i].Policy.AuthActivity = apix.AuthWithActivityHooks
+	}
+	return apix.Unit{Name: "import-jobs", Reasons: Reasons(), Routes: routes}
 }

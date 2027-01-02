@@ -240,6 +240,7 @@ void main() {
     expect(await socket.connect(), isTrue);
     echoPeerMessages = false;
     listener.messageReceived = Completer<void>();
+    expect(socket.listenFrames, isNull);
     peers.single.add('ping');
     await Future<void>.delayed(const Duration(milliseconds: 20));
     socket.send('probe');
@@ -247,6 +248,18 @@ void main() {
 
     expect(clientMessages, ['probe']);
     expect(listener.messages, ['probe_ack']);
+    expect(socket.listenFrames, 2);
+    await socket.disconnect();
+    expect(await socket.connect(), isTrue);
+    expect(socket.listenFrames, isNull);
+  });
+
+  test('repeated close callbacks notify only once per connection', () async {
+    expect(await socket.connect(), isTrue);
+    socket.onClosed(1000);
+    socket.onClosed(1000);
+    await socket.disconnect();
+    expect(listener.closed, 1);
   });
 
   test('synchronous stop from onConnected closes once and does not retain a channel', () async {

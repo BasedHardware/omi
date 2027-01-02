@@ -5,14 +5,17 @@ import (
 	"log/slog"
 	"testing"
 
+	"github.com/prometheus/client_golang/prometheus"
+
 	"github.com/BasedHardware/omi/backend-go/internal/finalization"
 	"github.com/BasedHardware/omi/backend-go/internal/queue/queuetest"
 )
 
 func TestStatusOnlyFinalizationUsesTheQueue(t *testing.T) {
-	h := queuetest.Open(t, queuetest.Policy(), workerdKinds()...)
+	t.Parallel()
+	h := queuetest.OpenCopy(t, queueSchema, queuetest.Policy(), workerdKinds()...)
 	cfg := config{statusAudience: "fixture", statusCaller: "fixture@example.invalid"}
-	runtime, err := openFinalizationRuntime(t.Context(), t.Context(), cfg, h.Store, slog.Default())
+	runtime, err := openFinalizationRuntime(t.Context(), t.Context(), cfg, h.Store, slog.Default(), prometheus.NewRegistry())
 	if err != nil {
 		t.Fatal(err)
 	}

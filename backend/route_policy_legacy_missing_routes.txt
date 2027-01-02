@@ -42,15 +42,12 @@ backend-main:http:DELETE:/v1/summary-app-ids/{app_id}
 backend-main:http:DELETE:/v1/task-integrations/{app_key}
 backend-main:http:DELETE:/v1/users/daily-summaries/{summary_id}
 backend-main:http:DELETE:/v1/users/me/byok-active
-backend-main:http:DELETE:/v1/users/people/{person_id}
-backend-main:http:DELETE:/v1/users/people/{person_id}/speech-samples/{sample_index}
 backend-main:http:DELETE:/v1/users/store-recording-permission
 backend-main:http:DELETE:/v2/chat-sessions/{session_id}
 backend-main:http:DELETE:/v2/desktop/messages
 backend-main:http:DELETE:/v2/messages
 backend-main:http:DELETE:/v3/memories
 backend-main:http:DELETE:/v3/memories/{memory_id}
-backend-main:http:DELETE:/v3/speech-profile/expand
 backend-main:http:GET:/.well-known/oauth-authorization-server
 backend-main:http:GET:/.well-known/oauth-protected-resource
 backend-main:http:GET:/.well-known/oauth-protected-resource/v1/mcp/sse
@@ -65,7 +62,6 @@ backend-main:http:GET:/v1/action-items
 backend-main:http:GET:/v1/action-items/ids
 backend-main:http:GET:/v1/action-items/pending-sync
 backend-main:http:GET:/v1/action-items/search
-backend-main:http:GET:/v1/action-items/shared/{token}
 backend-main:http:GET:/v1/action-items/{action_item_id}
 backend-main:http:GET:/v1/admin/fair-use/case/{case_ref}
 backend-main:http:GET:/v1/admin/fair-use/flagged
@@ -104,7 +100,6 @@ backend-main:http:GET:/v1/conversations/{conversation_id}/recording
 backend-main:http:GET:/v1/conversations/{conversation_id}/shared
 backend-main:http:GET:/v1/conversations/{conversation_id}/suggested-apps
 backend-main:http:GET:/v1/conversations/{conversation_id}/transcripts
-backend-main:http:GET:/v1/daily-summaries/{summary_id}/shared
 backend-main:http:GET:/v1/dev/keys
 backend-main:http:GET:/v1/dev/user/action-items
 backend-main:http:GET:/v1/dev/user/conversations
@@ -206,7 +201,6 @@ backend-main:http:GET:/v2/apps
 backend-main:http:GET:/v2/apps/capability/{capability_id}/grouped
 backend-main:http:GET:/v2/apps/search
 backend-main:http:GET:/v2/chat-sessions
-backend-main:http:GET:/v2/chat-sessions/{session_id}
 backend-main:http:GET:/v2/desktop/messages
 backend-main:http:GET:/v2/integrations/asana/callback
 backend-main:http:GET:/v2/integrations/clickup/callback
@@ -221,8 +215,6 @@ backend-main:http:GET:/v2/messages/shared/{token}
 backend-main:http:GET:/v3/memories
 backend-main:http:GET:/v3/memories/review-queue
 backend-main:http:GET:/v3/speech-profile
-backend-main:http:GET:/v3/speech-profile/expand
-backend-main:http:GET:/v4/speech-profile
 backend-main:http:HEAD:/.well-known/oauth-authorization-server
 backend-main:http:HEAD:/.well-known/oauth-protected-resource
 backend-main:http:HEAD:/.well-known/oauth-protected-resource/v1/mcp/sse

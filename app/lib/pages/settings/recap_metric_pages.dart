@@ -54,7 +54,7 @@ class _RecapPage extends StatelessWidget {
     final end = summary.windowEnd;
     return Scaffold(
       backgroundColor: OmiColors.surface0,
-      appBar: AppBar(
+      appBar: OmiPageBar(
         backgroundColor: OmiColors.surface0,
         elevation: 0,
         leading: Center(child: OmiBackButton.circled(fillColor: OmiColors.surface3)),

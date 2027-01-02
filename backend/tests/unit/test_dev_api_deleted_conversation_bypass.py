@@ -26,6 +26,13 @@ from routers.developer import UpdateConversationRequest
 pytestmark = pytest.mark.usefixtures('nothing_deleted')
 
 
+@pytest.fixture(autouse=True)
+def reminders(monkeypatch):
+    """test_action_item_source_answers_emulator.py runs the real look at the tasks."""
+    monkeypatch.setattr(dev_routes, 'cancel_unsourced_reminders', cancel := MagicMock())
+    return cancel
+
+
 def _make_conversation(deleted: bool = False, locked: bool = False, conversation_id: str = 'conv-1') -> dict:
     return {
         'id': conversation_id,
@@ -106,6 +113,8 @@ class TestDevApiDeletedConversationGuard:
             lambda uid, conv_id, **kwargs: _make_conversation(deleted=True, conversation_id=conv_id),
         )
 
+        monkeypatch.setattr(dev_routes.conversation_tombstones, 'is_deleted', lambda uid, cid: False)
+
         with pytest.raises(HTTPException) as exc_info:
             dev_routes.delete_conversation_endpoint(conversation_id='conv-1', uid='test-uid')
         assert exc_info.value.status_code == 404
@@ -141,7 +150,7 @@ class TestDevApiDeletedConversationGuard:
         result = dev_routes.delete_conversation_endpoint(conversation_id='conv-1', uid='test-uid')
         assert result == {"success": True}
         mock_record_deletion.assert_called_once_with(
-            'test-uid', 'conv-1', expected_exists=True, owes=DeleteScope.CONVERSATION
+            'test-uid', 'conv-1', expected_exists=True, seen_open=False, owes=DeleteScope.CONVERSATION
         )
         mock_prompt_cache.assert_called_once_with('test-uid', 'conv-1')
         mock_audio.assert_called_once_with(
@@ -245,6 +254,34 @@ class TestDevApiDeletedConversationGuard:
             dev_routes.delete_conversation_endpoint(conversation_id='conv-1', uid='test-uid')
         assert exc_info.value.status_code == 409
         assert exc_info.value.detail == 'account_gate_busy'
+
+    def test_repeated_delete_finishes_the_cleanup_of_a_row_the_first_request_hid(self, monkeypatch):
+        """A first request that stopped at 503 leaves a hidden row; the repeat completes instead of answering 404."""
+        from database.account_deletion_operational_holds import StoragePrefixPurgeError
+
+        row = _make_conversation(deleted=False, conversation_id='conv-1')
+        monkeypatch.setattr(conversations_db, 'get_conversation', lambda uid, conv_id, **kwargs: dict(row))
+        monkeypatch.setattr(dev_routes.conversation_tombstones, 'is_deleted', lambda uid, cid: row['deleted'])
+        monkeypatch.setattr(
+            dev_routes.conversation_tombstones, 'record_deletion', lambda uid, cid, **_: row.update(deleted=True)
+        )
+        monkeypatch.setattr('database.legal_holds.destructive_operation_gate', lambda *a, **k: nullcontext())
+        monkeypatch.setattr('utils.other.storage.delete_owner_prompt_embedding_cache', MagicMock())
+        monkeypatch.setattr(
+            'utils.other.storage.delete_privacy_conversation_audio',
+            MagicMock(side_effect=[StoragePrefixPurgeError('gcs transient'), None]),
+        )
+        monkeypatch.setattr('utils.screen_frames.store.delete_conversation_screen_frames', MagicMock())
+        evidence = MagicMock()
+        monkeypatch.setattr('services.conversation_frame_evidence.delete_conversation_and_frame_evidence', evidence)
+        monkeypatch.setattr(dev_routes.vector_db, 'delete_vector', MagicMock())
+        monkeypatch.setattr(dev_routes.vector_db, 'delete_transcript_chunk_vectors', MagicMock())
+
+        with pytest.raises(HTTPException) as exc_info:
+            dev_routes.delete_conversation_endpoint(conversation_id='conv-1', uid='test-uid')
+        assert exc_info.value.status_code == 503
+        assert dev_routes.delete_conversation_endpoint(conversation_id='conv-1', uid='test-uid') == {'success': True}
+        evidence.assert_called_once_with('test-uid', 'conv-1')
 
     def test_delete_conversation_retries_after_partial_lake_purge_via_raw_snapshot(self, monkeypatch):
         """After a 503 LakeFetchError deletes the lake transcript blob, retry falls back to raw snapshot."""

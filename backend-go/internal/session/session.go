@@ -68,6 +68,8 @@ const (
 	Modulate Route = "modulate"
 	// Soniox routes a chunk to the reserved Soniox adapter.
 	Soniox Route = "soniox"
+	// Cohere routes a chunk to the Cohere GPU worker pool, never to the Parakeet one.
+	Cohere Route = "cohere"
 )
 
 // Funding records who funds a chunk's compute. The edge decides it once at
@@ -89,6 +91,29 @@ const (
 type ObjectRef struct {
 	URI        string
 	Generation int64
+}
+
+// StagedCopy says what the bucket has of the staged audio a chunk names.
+type StagedCopy int
+
+// A stored copy goes by its age. A hold keeps one whatever its age.
+const (
+	NoCopy StagedCopy = iota
+	CopyStored
+	CopyHeld   // temporary hold for allowance recovery
+	CopyBarred // a different hold prevents processing
+)
+
+// LockedUploads is when the copies were written that an operator locks in the bucket
+// for up to 60 days, because audio that waits for minutes had no other copy.
+type LockedUploads struct{ From, Until time.Time }
+
+// LockedInDecember are the hours of the locks of December 2026.
+func LockedInDecember() LockedUploads {
+	return LockedUploads{
+		From:  time.Date(2026, 12, 23, 20, 45, 0, 0, time.UTC),
+		Until: time.Date(2026, 12, 26, 0, 0, 0, 0, time.UTC),
+	}
 }
 
 // Chunk capture clocks are seconds since Unix epoch. SpeechSeconds and Result
@@ -116,6 +141,8 @@ type Chunk struct {
 
 // Session tracks the publication state of a group of captured chunks.
 type Session struct {
+	AllowanceHeld       bool
+	IncompleteRecord    bool // Retained multi-part admission still lacks at least one result.
 	UID                 string
 	ID                  string
 	ConversationID      string
@@ -170,6 +197,8 @@ type Conversation struct {
 
 // Result carries settled recognition output and usage evidence.
 type Result struct {
+	// SilenceProved requires a validated zero-speech recognition result.
+	SilenceProved        bool
 	SpeechDetectedNoText bool
 	Payload              json.RawMessage
 	SpeechSeconds        float64
@@ -230,6 +259,7 @@ const CaptureGap = 2 * time.Minute
 // Metadata carries edge facts needed by compute and conversation publication.
 // The owner comes exclusively from the tenant scope.
 type Metadata struct {
+	RetainedRecord    bool         `json:"retained_record,omitempty"`
 	JournalGeneration *int64       `json:"journal_generation,omitempty"`
 	HoldContent       string       `json:"hold_content,omitempty"`
 	HoldPeriod        string       `json:"hold_period,omitempty"`
@@ -264,6 +294,9 @@ type Metadata struct {
 	VendorResend string `json:"vendor_resend,omitempty"`
 	// V3 is Python's verdict that the owner's new speech feeds the v3 builder.
 	V3 bool `json:"v3,omitempty"`
+	// CohereFallback is the vendor Python chose for a chunk the Cohere GPU lane tries first.
+	// Only workerd sets it.
+	CohereFallback Route `json:"cohere_fallback,omitempty"`
 }
 
 // ResendRecovered marks a chunk an old worker failed and the one-time rescue sent again.
@@ -274,7 +307,7 @@ const ResendFinal = "second_error"
 
 // StoreOnly reports a value that only the store may set, so no request carries it.
 func (m Metadata) StoreOnly() bool {
-	return m.PhoneRetry || m.GPUHandover != nil || m.VendorJob != "" || m.VendorResend != ""
+	return m.RetainedRecord || m.PhoneRetry || m.GPUHandover != nil || m.VendorJob != "" || m.VendorResend != "" || m.CohereFallback != ""
 }
 
 // Geolocation mirrors backend/models/geolocation.py after Python validated and resolved it.

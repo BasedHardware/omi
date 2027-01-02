@@ -1,7 +1,18 @@
 import Foundation
 
 // Stub only the Flutter delivery boundary; compile and execute the real writers.
+struct FlutterStandardTypedData { let bytes: Data }
+
 final class OmiBleManager {
+    var commands = [Data]()
+    func subscribeCharacteristic(peripheralUuid: String, serviceUuid: String, characteristicUuid: String,
+                                 completion: (Result<Bool, Error>) -> Void) { fatalError("unexpected subscription") }
+    func writeCharacteristic(peripheralUuid: String, serviceUuid: String, characteristicUuid: String,
+                             data: FlutterStandardTypedData, completion: (Result<Bool, Error>) -> Void) {
+        commands.append(data.bytes)
+        completion(.success(true))
+    }
+
     static let shared = OmiBleManager()
     var flutterApi: TestFlutterApi?
 }
@@ -13,7 +24,7 @@ final class StubServer: URLProtocol {
     enum Reply { case status(Int, String), offline }
     private static let lock = NSLock()
     private static var replies: [Reply] = []
-    private static var seen: [(token: String, at: Date)] = []
+    private static var seen: [(token: String, at: Date, url: URL)] = []
 
     static func reset(_ next: [Reply]) {
         lock.lock()
@@ -21,7 +32,7 @@ final class StubServer: URLProtocol {
         seen = []
         lock.unlock()
     }
-    static var requests: [(token: String, at: Date)] {
+    static var requests: [(token: String, at: Date, url: URL)] {
         lock.lock()
         defer { lock.unlock() }
         return seen
@@ -32,7 +43,7 @@ final class StubServer: URLProtocol {
     override func stopLoading() {}
     override func startLoading() {
         Self.lock.lock()
-        Self.seen.append((request.value(forHTTPHeaderField: "Authorization") ?? "", Date()))
+        Self.seen.append((request.value(forHTTPHeaderField: "Authorization") ?? "", Date(), request.url!))
         let reply = Self.replies.count > 1 ? Self.replies.removeFirst() : Self.replies[0]
         Self.lock.unlock()
         switch reply {
@@ -60,7 +71,13 @@ struct BatchAudioEnergyTests {
     }
 
     static func main() throws {
+        try LimitlessFlashDrainEngine.checkTransfer(complete: true)
+        try LimitlessFlashDrainEngine.checkTransfer(complete: false)
         try testLockedPark()
+        for overflow in [false, true] {
+            try testSeparateCuts(overflow: overflow, failWrite: false)
+            try testSeparateCuts(overflow: overflow, failWrite: true)
+        }
         try testParkStampAndTermination()
         try testPacketPathReadsDefaultsOnce()
         try testParkUploads()
@@ -115,6 +132,21 @@ struct BatchAudioEnergyTests {
         check(try Data(contentsOf: files[0]) == Data(Array(repeating: [UInt8(1), 0, 0, 0, 5], count: 10).flatMap { $0 }))
         check(try Data(contentsOf: files[1]) == Data([1, 0, 0, 0, 8]))
         check(try String(contentsOf: files[0].appendingPathExtension("park.json"), encoding: .utf8).contains("owner"))
+
+        // Thirty virtual minutes, one packet every 10 s. Two brief BLE
+        // disconnects seal cuts but must not return packets to Dart/VAD.
+        var timeMs: Int64 = 1_800_000_000_000
+        let parked = OmiBatchAudioWriter(defaults: defaults, clockMs: { timeMs })
+        check(parked.enterLockedPark(config))
+        for second in stride(from: 0, to: 1800, by: 10) {
+            if second == 120 || second == 1140 { parked.stop("disconnected") }
+            check(packet(parked))
+            timeMs += 10_000
+        }
+        let cuts = parked.exitLockedPark()
+        check(cuts.count == 13)
+        let recorded = try cuts.reduce(0) { try $0 + Data(contentsOf: $1).count }
+        check(recorded == 180 * 5)
 
         let silent = OmiBatchAudioWriter(defaults: defaults, gapMs: 40)
         check(silent.enterLockedPark(config))
@@ -287,6 +319,31 @@ struct BatchAudioEnergyTests {
         let background = OmiLockedParkUploader.backgroundConfiguration()
         check(!background.isDiscretionary && background.sessionSendsLaunchEvents && background.allowsCellularAccess)
         check(background.timeoutIntervalForResource == 3600)
+
+        // Only the cut adjoining the live socket may use its identity. Exercise both
+        // the durable stamp and the real URLSession request, including a retry.
+        let parked = uploader()
+        parked.tokenProvider = { _, _, done in done("token") }
+        let writer = OmiBatchAudioWriter(defaults: defaults, uploader: parked)
+        check(writer.enterLockedPark(config))
+        StubServer.reset([accepted, .status(503, ""), accepted])
+        for index in 1...2 {
+            check(writer.handle(peripheralUuid: "DEVICE", serviceUuid: "svc", characteristicUuid: "audio",
+                                value: Data([UInt8(index), 0, 0, 5])))
+            writer.stop("rotate")
+            writer.queue.sync {}
+            eventually("park upload") {
+                (try? FileManager.default.contentsOfDirectory(atPath: dir.path)
+                    .filter { $0.hasSuffix(".uploaded.json") }.count) == index
+            }
+        }
+        let files = writer.exitLockedPark()
+        let stamps = try files.map { try stamp($0)["recordingSessionId"] as? String }
+        let queries = StubServer.requests.map { $0.url.query }
+        precondition(stamps == ["session", nil] && queries == ["recording_session_id=session", nil, nil],
+                     "park stamps=\(stamps), queries=\(queries)")
+        let later = try stamp(files[1])
+        check(later["uid"] as? String == "owner" && later["postHandoff"] as? Bool == true)
 
         // Every cut asks for a token. A 401 forces exactly one refresh.
         var asked: [Bool] = []
@@ -714,6 +771,56 @@ struct BatchAudioEnergyTests {
         ]))
     }
 
+    static func testSeparateCuts(overflow: Bool, failWrite: Bool) throws {
+        let (dir, suite, defaults, config) = try parkFixture()
+        defer {
+            defaults.removePersistentDomain(forName: suite)
+            try? FileManager.default.removeItem(at: dir)
+        }
+        defaults.set(!overflow, forKey: "flutter.batchModeEnabled")
+        defaults.set(overflow, forKey: "flutter.onDeviceOverflowActive")
+        defaults.set(dir.path, forKey: "flutter.batchAudioDir")
+        defaults.set(String(decoding: try JSONSerialization.data(withJSONObject: config), as: UTF8.self),
+                     forKey: "flutter.nativeBleStreamConfig")
+        let writer = OmiBatchAudioWriter(defaults: defaults, writeData: { file, record in
+            if record.last == 99 { throw CocoaError(.fileWriteUnknown) }
+            try file.write(contentsOf: record)
+        })
+        func send(_ byte: UInt8) {
+            check(writer.handle(peripheralUuid: "device", serviceUuid: "svc", characteristicUuid: "audio",
+                                value: Data([0, 0, 0, byte])))
+            writer.queue.sync {}
+        }
+        let locationKey = "flutter.nativeBleStreamConfig"
+        let previous = UserDefaults.standard.object(forKey: locationKey)
+        defer { UserDefaults.standard.set(previous, forKey: locationKey) }
+        UserDefaults.standard.set(#"{"geolocation":{"latitude":1}}"#, forKey: locationKey)
+        send(1)
+        if failWrite {
+            send(99)
+        } else if overflow {
+            writer.stop("disconnected")
+            writer.queue.sync {}
+        } else {
+            defaults.set(true, forKey: "flutter.batchCutRequested")
+        }
+        UserDefaults.standard.set(#"{"geolocation":{"latitude":2}}"#, forKey: locationKey)
+        send(2)
+        writer.finishForTermination()
+        let files = try FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)
+        var records = Set<Data>()
+        for file in files where file.pathExtension == "bin" {
+            let fields = file.deletingPathExtension().lastPathComponent.split(separator: "_")
+            check(fields[fields.count - 3] == fields.last && Int(fields.last!) != nil)
+            let record = try Data(contentsOf: file)
+            let sidecar = try Data(contentsOf: file.appendingPathExtension("geolocation.json"))
+            let location = try JSONSerialization.jsonObject(with: sidecar) as? [String: Int]
+            check(location?["latitude"] == record.last.map(Int.init))
+            records.insert(record)
+        }
+        check(records == [Data([1, 0, 0, 0, 1]), Data([1, 0, 0, 0, 2])])
+    }
+
     static func testFrameWrites() throws {
         let dir = try directory()
         defer { try? FileManager.default.removeItem(at: dir) }
@@ -906,5 +1013,42 @@ struct BatchAudioEnergyTests {
             }
             check(try String(contentsOf: sidecar, encoding: .utf8) == location)
         }
+    }
+}
+
+extension LimitlessFlashDrainEngine {
+    static func checkTransfer(complete: Bool) throws {
+        let dir = try BatchAudioEnergyTests.directory()
+        let defaults = UserDefaults.standard
+        defaults.set(dir.path, forKey: "flutter.batchAudioDir")
+        defer {
+            try? FileManager.default.removeItem(at: dir)
+            for key in ["batchAudioDir", "pendantDraining", "pendantPagesStored", "pendantStorageAlmostFull"] {
+                defaults.removeObject(forKey: "flutter." + key)
+            }
+        }
+        let engine = LimitlessFlashDrainEngine()
+        let ble = OmiBleManager.shared
+        ble.commands.removeAll()
+        engine.queue.sync {
+            engine.deviceUuid = "test"
+            engine.phase = .awaitingStatus
+            engine.onStorageState(.init(oldestFlashPage: 10, newestFlashPage: 12, currentStorageSession: 1,
+                                        freeCapturePages: 30, totalCapturePages: 60))
+            for index in complete ? [10, 11, 12] : [10, 12] {
+                engine.processFlashPage(.init(index: index, session: 1, timestampMs: 0,
+                                              opusFrames: [Data([UInt8(index)])]))
+            }
+            engine.finishDrain("test")
+            engine.writer.stop("test")
+            engine.writer.queue.sync {}
+        }
+        let deadline = Date().addingTimeInterval(1)
+        while ble.commands.count < 2 && Date() < deadline {
+            RunLoop.current.run(until: Date().addingTimeInterval(0.002))
+        }
+        let ack = LimitlessProtocol.encodeAcknowledgeProcessedData(
+            messageIndex: 1, requestId: 2, upToIndex: complete ? 12 : 10)
+        precondition(ble.commands.count == 2 && ble.commands.last == ack)
     }
 }

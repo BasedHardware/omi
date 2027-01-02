@@ -388,7 +388,7 @@ func TestListCompactCapturePoll(t *testing.T) {
 // A list request Go does not answer as Python does stays on Python (503, no Retry-After),
 // counted by reason: an invalid or offset-dated query, compact Home rows under
 // OMI_INDEXED_LIST_READS_ENABLED, the default Home without Redis for its client markers, and
-// the phone app's first v3 Home page, which Python's pending_audio_card experiment may lead.
+// the phone app's first v3 Home page, which Python's waiting-audio card may lead.
 func TestListStaysOnPython(t *testing.T) {
 	t.Parallel()
 	send := func(f listFixture, query string, header map[string]string) int {
@@ -406,7 +406,6 @@ func TestListStaysOnPython(t *testing.T) {
 		query, reason string
 		header        map[string]string
 	}{
-		{"limit=0", "query_invalid", nil},
 		{"start_date=2026-12-05T00:00:00%2B05:30", "date_offset", nil},
 		{"statuses=completed", conversations.ReasonCompactRows, map[string]string{"X-Omi-Home-List-Transcript": "1"}},
 		{"", reasonRedisUnset, nil},

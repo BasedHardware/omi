@@ -167,7 +167,7 @@ func TestGetAndGetManyReturnRowsAsStoredAndTreatAnUnnameableIDAsAbsent(t *testin
 	t.Parallel()
 	b := open(t)
 	b.seed(t, "a", map[string]any{"description": "A", "completed": nil})
-	fields, found, err := b.store.Get(t.Context(), b.call, "a")
+	fields, found, err := b.store.Get(t.Context(), b.call, "a", false)
 	if err != nil || !found || fields["description"] != "A" {
 		t.Fatalf("Get = %#v %v %v", fields, found, err)
 	}
@@ -175,7 +175,7 @@ func TestGetAndGetManyReturnRowsAsStoredAndTreatAnUnnameableIDAsAbsent(t *testin
 		t.Error("Get must return the row as stored, null fields included: normalizing is the rule's job")
 	}
 	for _, id := range []string{"missing", "", "has/slash"} {
-		if _, present, getErr := b.store.Get(t.Context(), b.call, id); getErr != nil || present {
+		if _, present, getErr := b.store.Get(t.Context(), b.call, id, false); getErr != nil || present {
 			t.Errorf("Get(%q) = found %v err %v, want absent", id, present, getErr)
 		}
 	}
@@ -190,7 +190,7 @@ func TestAReadOrWriteForAnotherTenantIsRefused(t *testing.T) {
 	b := open(t)
 	b.seed(t, "a", map[string]any{"description": "A"})
 	stranger := apitest.CallForTest(t, "uid-test-stranger")
-	if _, found, err := b.store.Get(t.Context(), stranger, "a"); err != nil || found {
+	if _, found, err := b.store.Get(t.Context(), stranger, "a", false); err != nil || found {
 		t.Errorf("another tenant read the row: found %v err %v", found, err)
 	}
 }
@@ -275,7 +275,7 @@ func TestAWriteForADeletingOwnerIsRefusedByTheStoreAndWritesNothing(t *testing.T
 		"delete": func() error {
 			return b.store.Delete(t.Context(), b.call, rules.MutationDelete, []string{"a", "b"}, nil)
 		},
-		"read": func() error { _, _, err := b.store.Get(t.Context(), b.call, "a"); return err },
+		"read": func() error { _, _, err := b.store.Get(t.Context(), b.call, "a", false); return err },
 	}
 	for name, attempt := range attempts {
 		if err := attempt(); !errors.Is(err, docstore.ErrOwnerDeleting) {
@@ -335,5 +335,49 @@ func TestDeleteSplitsALargeRequestIntoWholeTransactions(t *testing.T) {
 	}
 	if left, _, err := b.store.IDs(t.Context(), b.call, nil, actionitemstore.Budget{}); err != nil || len(left) != 0 {
 		t.Errorf("%d rows left after deleting 510, err %v", len(left), err)
+	}
+}
+
+func TestGeneratedIDCollisionPreservesExistingTask(t *testing.T) {
+	t.Parallel()
+	b := open(t)
+	b.seed(t, "item0001", map[string]any{"description": "sibling"})
+	_, err := b.store.Create(t.Context(), b.call, actionitemstore.CreateOrder{Mutation: rules.MutationCreateBatch, Count: 2, Now: b.now, Build: func(rules.Stamp) []rules.Fields { return []rules.Fields{{"description": "a"}, {"description": "b"}} }})
+	if err == nil || b.stored(t, "item0001")["description"] != "sibling" || b.stored(t, "item0002") != nil {
+		t.Fatalf("collision: %v", err)
+	}
+}
+
+func TestLinkChecksInsideCreateAndSearchWindow(t *testing.T) {
+	t.Parallel()
+	b := open(t)
+	for id, row := range map[string]map[string]any{"goals/g": {"status": "achieved"}, "goals/other": {"account_generation": 1}, "workstreams/w": {"goal_id": "g"}} {
+		if _, err := b.docs.Raw.Doc("users/"+b.uid+"/"+id).Set(t.Context(), row); err != nil {
+			t.Fatal(err)
+		}
+	}
+	w := "w"
+	if b.store.Check(t.Context(), b.call, nil, &w) == nil {
+		t.Fatal("unmatched goal accepted")
+	}
+	for _, goal := range []string{"g", "other"} {
+		_, err := b.store.Create(t.Context(), b.call, actionitemstore.CreateOrder{Mutation: rules.MutationCreateBatch, Count: 2, Now: b.now, Build: func(rules.Stamp) []rules.Fields { return []rules.Fields{{"description": "a"}, {"goal_id": goal}} }})
+		if _, ok := errors.AsType[*actionitems.LinkConflictError](err); !ok || b.stored(t, "item0001") != nil {
+			t.Fatalf("%s: %v", goal, err)
+		}
+	}
+	for _, id := range []string{"done", "open", "old", "legacy"} {
+		row := map[string]any{"description": id, "created_at": b.now, "completed": id == "done"}
+		if id == "old" {
+			row["created_at"] = b.now.AddDate(-2, 0, 0)
+		}
+		if id == "legacy" {
+			delete(row, "completed")
+		}
+		b.seed(t, id, row)
+	}
+	rows, err := b.store.SearchCandidates(t.Context(), b.call)
+	if err != nil || len(rows) != 3 || rows[2].ID != "done" || slices.Contains(rowIDs(rows), "old") {
+		t.Fatalf("%v %v", rowIDs(rows), err)
 	}
 }

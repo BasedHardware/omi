@@ -13,6 +13,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/pyvalue"
 )
 
 // Store reads Developer API metadata and content.
@@ -44,6 +45,9 @@ func (s *Store) CallingKey(ctx context.Context, call apix.Call) (developer.Docum
 		return nil, unauthenticated("Invalid API Key")
 	}
 	result := keyMetadata(id, rows[0].Fields, false, s.now.Now())
+	if timestamp(rows[0].Fields["created_at"]) == nil {
+		result["created_at"] = rows[0].Created
+	}
 	scopes := call.Principal().Scopes
 	if scopes == nil {
 		scopes = rules.ReadOnly()
@@ -65,12 +69,12 @@ func (s *Store) ListKeys(ctx context.Context, call apix.Call, mcp bool) ([]devel
 			return nil, err
 		}
 		for _, row := range rows {
-			result = append(result, keyMetadata(rowID(row.Path), row.Fields, mcp, s.now.Now()))
+			result = append(result, keyMetadata(row.ID, row.Fields, mcp, s.now.Now()))
 		}
 		if len(rows) < 500 {
 			break
 		}
-		afterID = rowID(rows[len(rows)-1].Path)
+		afterID = rows[len(rows)-1].ID
 	}
 	slices.SortFunc(result, func(a, b developer.Document) int {
 		createdA, knownA := a["created_at"].(time.Time)
@@ -83,6 +87,45 @@ func (s *Store) ListKeys(ctx context.Context, call apix.Call, mcp bool) ([]devel
 		return cmp.Compare(textField(a, "id"), textField(b, "id"))
 	})
 	return result, nil
+}
+
+// ListAdmittedKeys serves only the GateEnforced inventory GETs. The
+// shell has already checked the owner marker for this request.
+func (s *Store) ListAdmittedKeys(ctx context.Context, call apix.Call, mcp bool) ([]developer.Document, error) {
+	rows, err := s.docs.ListCredentialsUnfenced(ctx, call, mcp)
+	if err != nil {
+		return nil, err
+	}
+	for i, row := range rows {
+		if created := timestamp(row.Fields["created_at"]); created != nil {
+			rows[i].Created = *created
+		}
+	}
+	slices.SortFunc(rows, func(a, b docstore.CredentialRow) int {
+		if order := b.Created.Compare(a.Created); order != 0 {
+			return order
+		}
+		return cmp.Compare(a.ID, b.ID)
+	})
+	result := make([]developer.Document, 0, len(rows))
+	for _, row := range rows {
+		item := keyMetadata(row.ID, row.Fields, mcp, s.now.Now())
+		item["created_at"] = inventoryTime(&row.Created)
+		item["last_used_at"] = inventoryTime(timestamp(row.Fields["last_used_at"]))
+		result = append(result, item)
+	}
+	return result, nil
+}
+
+// Pydantic emits exactly six digits when the microsecond field is nonzero.
+func inventoryTime(t *time.Time) any {
+	if t == nil {
+		return nil
+	}
+	if t.Nanosecond()/1000 != 0 {
+		return t.UTC().Format("2006-01-02T15:04:05.000000Z")
+	}
+	return t.UTC().Format(time.RFC3339)
 }
 
 func keyMetadata(id string, fields developer.Document, mcp bool, now time.Time) developer.Document {
@@ -137,12 +180,12 @@ func voiceInboxSummary(fields developer.Document, now time.Time) any {
 		at = at.UTC()
 		seen = &at
 	}
-	webhook := stored == "webhook" && textField(config, "webhook_url") != ""
+	webhook := stored == "webhook" && pyvalue.Truthy(config["webhook_url"])
 	return developer.Document{
 		"mode":         mode,
 		"ready":        webhook || (stored == "long_poll" && seen != nil),
 		"listening":    webhook || (seen != nil && now.Sub(*seen) <= listeningWindow),
-		"last_seen_at": seen,
+		"last_seen_at": inventoryTime(seen),
 	}
 }
 
@@ -180,8 +223,9 @@ func timestamp(value any) *time.Time {
 		stamp := value.UTC()
 		return &stamp
 	case string:
-		for _, layout := range []string{time.RFC3339Nano, "2006-01-02T15:04:05", "2006-01-02 15:04:05", time.DateOnly} {
-			if stamp, err := time.Parse(layout, strings.TrimSpace(value)); err == nil {
+		value = strings.Replace(strings.TrimSpace(value), " ", "T", 1)
+		for _, layout := range []string{time.RFC3339Nano, "2006-01-02T15:04:05", time.DateOnly} {
+			if stamp, err := time.Parse(layout, value); err == nil {
 				stamp = stamp.UTC()
 				return &stamp
 			}
@@ -190,8 +234,8 @@ func timestamp(value any) *time.Time {
 	return nil
 }
 
-func (s *Store) metadata(ctx context.Context, call apix.Call, mcp bool, id, afterID string) ([]docstore.ScanRow, error) {
-	var rows []docstore.ScanRow
+func (s *Store) metadata(ctx context.Context, call apix.Call, mcp bool, id, afterID string) ([]docstore.CredentialRow, error) {
+	var rows []docstore.CredentialRow
 	err := s.docs.ReadTenant(ctx, call, func(tx docstore.TenantReadTx) error {
 		var err error
 		rows, err = tx.CredentialMetadata(mcp, id, afterID)

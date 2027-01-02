@@ -9,7 +9,10 @@ Conversation rows are in memory; tests/integration/test_merge_own_audio_firestor
 Firestore.
 """
 
+from contextlib import nullcontext
 from copy import deepcopy
+from unittest.mock import MagicMock
+from typing import cast
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -33,12 +36,13 @@ class Bucket(LocalBucket):
     """The local adapter plus the metadata a Cloud Storage copy carries, with an injectable copy failure."""
 
     def copy_blob(self, blob, destination_bucket, new_name, *args, **kwargs):
-        self.client.before_copy(blob.name)
+        client = cast('Storage', self.client)
+        client.before_copy(blob.name)
         blob.reload()
         copied = super().copy_blob(blob, destination_bucket, new_name, *args, **kwargs)
         copied.metadata = blob.metadata
         copied.patch()
-        self.client.copies.append((blob.name, new_name))
+        client.copies.append((blob.name, new_name))
         return copied
 
 
@@ -108,6 +112,7 @@ class World:
         self.rows[rid] = row | {'recording': True, 'claims': [claim], 'audio_files': [recorded]}
         self.rows[cid] = self._row(cid, offset, seconds) | {
             'v3_derived': True,
+            'transcript_segments': [dict(start=0, end=1, text='Synthetic', is_user=True)],
             'v3_recording_ids': [rid],
             'audio_files': [
                 {**recorded, 'id': f'{cid}-alias', 'recording_id': rid, 'recording_file_id': recorded['id']}
@@ -178,12 +183,32 @@ def world(monkeypatch, tmp_path):
 
     deleted = set()
 
+    monkeypatch.setattr(storage, 'audio_purge_gate', lambda *args, **kwargs: nullcontext())
+    monkeypatch.setattr(storage.kept_originals, 'leave', lambda *args, **kwargs: None)
+    monkeypatch.setattr(storage.kept_originals, 'check_cleanup', lambda *args, **kwargs: None)
+
     def delete_source(uid, cid, *, merged_into, **_kw):
         storage.delete_conversation_audio_files(uid, cid, merged_into=merged_into)
         del rows[cid]
         deleted.add(cid)
 
-    monkeypatch.setattr(conversation_tombstones, 'is_deleted', lambda uid, cid: cid in deleted)
+    monkeypatch.setattr(conversation_tombstones, 'is_deleted', lambda uid, cid, **kw: cid in deleted)
+    run_merge = world.merge
+
+    def scoped_merge(target, *sources):
+        fake_client = MagicMock()
+        with monkeypatch.context() as patch:
+            patch.setattr(merge.media_disclosure, 'get_firestore_client', lambda: fake_client)
+            patch.setattr(
+                merge.media_disclosure,
+                '_load',
+                lambda client, user, ids, **limits: {
+                    rid: (dict(rows[rid], updated_at=AT), rid in deleted) for rid in ids
+                },
+            )
+            return run_merge(target, *sources)
+
+    world.merge = scoped_merge
 
     monkeypatch.setattr(merge, '_delete_conversation_and_related_data', delete_source)
     monkeypatch.setattr(
@@ -322,3 +347,16 @@ def test_audio_already_lost_by_an_earlier_merge_does_not_block_a_new_one(world):
     assert world.heard('m3') == [(0, 10, 1), (400, 10, 3)]
     assert piece in world.rows['m3']['recording_pieces']
     assert ('lost', 'm1') in {(af['id'], af['conversation_id']) for af in world.rows['m3']['audio_files']}
+
+
+def test_merge_retains_damaged_alias_and_healthy_audio(world):
+    world.ordinary('a', (0, 10, 1))
+    world.v3('b', 'rec', 200, 10, 2)
+    alias = world.rows['b']['audio_files'][0]
+    alias.update(chunk_spans='z1:bad', retained='original')
+    expected = dict(alias)
+    world.merge('m1', 'a', 'b')
+    assert world.failures == []
+    assert world.rows['m1']['audio_files'][1] == expected
+    assert len(world.rows['m1']['recording_pieces']) == 2
+    assert world.heard('m1') == [(0, 10, 1)]

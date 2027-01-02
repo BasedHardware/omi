@@ -8,6 +8,7 @@ the original. A receipt exists only after BOTH immutable objects commit.
 
 import hashlib
 import json
+from contextlib import suppress
 from dataclasses import asdict, dataclass
 from typing import Any
 
@@ -91,12 +92,17 @@ def commit_capture(
         framed = metadata.get('frame_schema') == FRAME_SCHEMA
         digest = hashlib.sha256(raw).hexdigest()
         suffix = '.enc' if protection == 'enhanced' else ''
+        media_path = f'raw-live/{uid}/{name}/{digest}.bin{suffix}'
+        if observation is not None:
+            # A storage thread can outlive its caller. Identify the expected
+            # route before the first write, even if the receipt never returns.
+            with suppress(Exception):
+                observation.expect_path(media_path)
         private = storage.get_private_cloud_sync_bucket()
         bucket = private
         cid = metadata.get('conversation_id')
         prior = None
         if cid and raw_live_regional_bucket():
-            media_path = f'raw-live/{uid}/{name}/{digest}.bin{suffix}'
 
             def choose_bucket():
                 regional = new_raw_live_route(uid)
@@ -119,8 +125,9 @@ def commit_capture(
             if prior:
                 observation.stored = True
         identity = digest if framed or routed else None
-        if framed or routed:
-            validate_frames(frames, int(metadata['sample_rate']), allow_empty=not framed)
+        # Private readers can discover bare media by listing the prefix.
+        if framed and not routed:
+            validate_frames(frames, int(metadata['sample_rate']))
         if framed:
             metadata['custody_manifest_path'] = f'audio-outbox/{uid}/{name}/{identity}.bin{suffix}'
         destination = {'bucket': bucket} if routed else {}
@@ -136,6 +143,10 @@ def commit_capture(
         blob, generation = _load_version(bucket, path, prior['generation'] if prior else None)
         if (blob.metadata or {}).get('sha256') != digest:
             raise ValueError('audio custody media digest mismatch')
+        if routed:
+            # Regional readers require a published receipt. Keep the original on
+            # its pending route even if the table fails every Listen hold retry.
+            validate_frames(frames, int(metadata['sample_rate']), allow_empty=not framed)
         manifest = {
             'schema': 'audio_custody_v1',
             'media': {'bucket': bucket.name, 'path': path, 'generation': generation, 'sha256': digest},

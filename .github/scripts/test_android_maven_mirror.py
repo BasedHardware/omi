@@ -44,9 +44,6 @@ EXPECTED_JOBS = frozenset(
         "android-compile-smoke",
         "android-unit-tests",
         "android-emulator-checks",
-        "android-compile-smoke-merge-group",
-        "android-unit-tests-merge-group",
-        "android-emulator-checks-merge-group",
     }
 )
 # Gradle can be invoked through the wrapper, the Flutter SDK, or the emulator

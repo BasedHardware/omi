@@ -1,0 +1,4 @@
+{
+  "kind": "none",
+  "reason": "Passes an optional unclaimed_ttl_seconds field on POST /v1/mcp/keys for one-time zkr agent links so abandoned unused link keys expire automatically on the backend; no UI or copy changes."
+}

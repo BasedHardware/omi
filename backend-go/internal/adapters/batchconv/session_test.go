@@ -1,6 +1,7 @@
 package batchconv
 
 import (
+	"context"
 	"errors"
 	"slices"
 	"testing"
@@ -60,6 +61,8 @@ func TestSessionPublicationCountsAndDeletionFence(t *testing.T) {
 	chunks[0].ReceivedAt = time.Unix(110, 0)
 	var observed []float64
 	writer.ObserveAmbientText = func(seconds float64) { observed = append(observed, seconds) }
+	var captured []time.Duration
+	writer.ObserveCaptureText = func(wait, late time.Duration) { captured = append(captured, wait, late) }
 	if err := writer.Flush(ctx, a, row, chunks); err != nil {
 		t.Fatal(err)
 	}
@@ -96,6 +99,9 @@ func TestSessionPublicationCountsAndDeletionFence(t *testing.T) {
 	}
 	if ops["flush/write"] != 2 || !slices.Equal(observed, []float64{90}) {
 		t.Fatalf("first committed text: %v", observed)
+	}
+	if want := []time.Duration{99 * time.Second, 9 * time.Second}; !slices.Equal(captured, want) {
+		t.Fatalf("capture to first committed text = %v, want %v", captured, want)
 	}
 	if _, err := ref.Delete(ctx); err != nil {
 		t.Fatal(err)
@@ -353,6 +359,9 @@ func TestUntrustedPrePairingCaptureQuarantinesAcrossInitializeFlushAndDiscardEmp
 		t.Fatalf("unexpected legal hold on unheld row: %#v", created[quarantineHoldField])
 	}
 
+	db.Store.OnPrivacyCommits(func(context.Context, []string, time.Time) {
+		t.Error("unchanged quarantine and protection fields rotated the privacy token on flush")
+	})
 	// FirstFlush=true must NOT take readless flushPlaceholder fast path; must preserve quarantine and zero ambient observations.
 	row.ConversationID = target.ID
 	row.ConversationVersion = target.Version
@@ -363,6 +372,7 @@ func TestUntrustedPrePairingCaptureQuarantinesAcrossInitializeFlushAndDiscardEmp
 	if err = writer.Flush(ctx, a, row, []session.Chunk{chunk}); err != nil {
 		t.Fatal(err)
 	}
+	db.Store.OnPrivacyCommits(nil)
 	if len(observed) != 0 {
 		t.Fatalf("quarantined capture emitted ambient observations: %v", observed)
 	}

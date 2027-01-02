@@ -276,7 +276,7 @@ class OmiBleForegroundService : Service() {
                 incrementReconnectionCount(addr)
             }
             backfillTimeToReconnect(addr, managed)
-            managed.retryCount = 0
+            // A flapping link can connect briefly. Reset retries only after stability.
             managed.hasEverConnected = true
             if (DeviceHealthPersistence.enabled(this@OmiBleForegroundService)) {
                 BleConnectionHistory.connected(diagnosticsPrefs, addr)
@@ -605,7 +605,9 @@ class OmiBleForegroundService : Service() {
                 bleManager.mainHandler.post {
                     bleManager.flutterApi?.onPeripheralDisconnected(addr, "connect_gatt_unavailable") {}
                 }
-                if (!isDestroying && isBluetoothEnabled) scheduleReconnect(addr, managed, RECONNECT_DELAY_MS)
+                if (!isDestroying && isBluetoothEnabled) {
+                    scheduleReconnect(addr, managed, bleManager.discoveryReconnectPolicy.ordinaryDelayMs(managed.retryCount + 1))
+                }
                 return
             }
 
@@ -706,7 +708,7 @@ class OmiBleForegroundService : Service() {
             managed.stabilityTimerRunnable = null
 
             val duration = managed.connectionStartTime?.let { System.currentTimeMillis() - it } ?: 0
-            if (duration >= STABILITY_TIMER_MS) {
+            if (managed.currentAttemptEstablished && duration >= STABILITY_TIMER_MS) {
                 managed.retryCount = 0
             }
 
@@ -727,6 +729,7 @@ class OmiBleForegroundService : Service() {
         // Finalize the in-progress batch recording so it's saved + ingestable right away
         // (a plain BLE disconnect never delivers another packet to trigger the gap finalize).
         batchAudioWriter.stop("ble_disconnected")
+        backgroundAudioStreamer.seal("ble_disconnected")
         limitlessDrainEngine.onDeviceDisconnected(address)
 
         val addr = address.uppercase()
@@ -775,13 +778,13 @@ class OmiBleForegroundService : Service() {
         reportSavedReconnect(addr, if (status == 137) "failed:pairing_lost" else "failed:gatt")
         if (isDestroying || (managed.pairingLost && bleManager.savedReconnect.isEnabled(addr)) || status == -1 || status == 137 || !isBluetoothEnabled) return false
 
-        // A discovery-failure retirement backs off exponentially instead of retrying at
-        // the fixed interval forever (PR #23882); it never spends the CCCD budget, and
-        // the original status still drives diagnostics above.
+        // Discovery retirements take precedence and never spend the CCCD budget.
+        val cccdTimeout = status == OmiBleManager.CCCD_TIMEOUT_STATUS
+        val base = if (cccdTimeout) RECONNECT_DELAY_MS
+            else bleManager.discoveryReconnectPolicy.ordinaryDelayMs(managed.retryCount + 1)
         val delayMs = discoveryBackoffMs
-            ?: bleManager.cccdReconnectPolicy.reconnectDelay(
-                addr, status == OmiBleManager.CCCD_TIMEOUT_STATUS, RECONNECT_DELAY_MS,
-            ) ?: return false
+            ?: bleManager.cccdReconnectPolicy.reconnectDelay(addr, cccdTimeout, base)
+            ?: return false
         scheduleReconnect(addr, managed, delayMs)
         return true
     }

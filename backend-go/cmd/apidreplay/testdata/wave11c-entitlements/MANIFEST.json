@@ -1,0 +1,37 @@
+{
+  "cases": [
+    {
+      "id": "wave11c-entitlements-llm-usage",
+      "sha256": "c685a9cb5e3843097b5a923f723243ac2006f523adf068991b6b47479e2a687c"
+    },
+    {
+      "id": "wave11c-entitlements-paywall",
+      "sha256": "a62fa09d7a527f77ee1a2ca310502e335eb77b8181fb521882dc6b6b95aded85"
+    },
+    {
+      "id": "wave11c-entitlements-top-features",
+      "sha256": "5dc184cf5e5e512d3126f3bdf0c478ff4ca97889d157af9ffd6ae6592b759258"
+    },
+    {
+      "id": "wave11c-entitlements-total",
+      "sha256": "4dc099407b11e7077c57235ae096ea468775b68d81de19d21f92a19aaa80af17"
+    },
+    {
+      "id": "wave11c-entitlements-trial",
+      "sha256": "c5e33ac01638d2ee1b4dc91366619647bb68ffa7539fbfc3911f366603078222"
+    },
+    {
+      "id": "wave11c-entitlements-usage",
+      "sha256": "4b7e59d220f58ca017c255dd53a748ae410f0297ea3ae94e059efbbea5753b8e"
+    }
+  ],
+  "python": {
+    "commit": "d057cdd7da749418bdd72383055d14f7a6a2f084",
+    "recorder": "port-goldens/1"
+  },
+  "python_sources": {
+    "backend/routers/users.py": "471ddce85a1a9e170896607f1dccf46cd6f42740f6355b196b8c261c6b337405"
+  },
+  "schema": "parity-manifest/v1",
+  "unit": "wave11c-entitlements"
+}

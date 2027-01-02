@@ -8,6 +8,7 @@ import (
 
 	"github.com/BasedHardware/omi/backend-go/internal/finalization"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/pyvalue"
 	"github.com/BasedHardware/omi/backend-go/internal/stream/listen"
 )
 
@@ -132,6 +133,9 @@ func (p *Producer) stageFresh(tx *docstore.Tx, s *snapshot, now time.Time) error
 		return err
 	}
 	capture[field] = p.active(lease, boundary)
+	if err = p.chooseSealer(tx, capture); err != nil {
+		return err
+	}
 	session := row{"schema_version": 1, "uid": b.Owner, "recording_session_id": b.Recording, "conversation_id": b.Conversation,
 		"lifecycle_version": 1, "lifecycle_phase": "in_progress", "lifecycle_sequence": 0, "created_at": now, "updated_at": now,
 		"lease_expires_at": lease, "listen_producer_token": p.token}
@@ -149,6 +153,43 @@ func (p *Producer) stageFresh(tx *docstore.Tx, s *snapshot, now time.Time) error
 		return err
 	}
 	return dirtyHome(tx, b)
+}
+
+// chooseSealer is record_seal_account.choose. The row already meets
+// config.record_seal_owner.sealable. The pusher queues the seal when it
+// registers the first upload.
+func (p *Producer) chooseSealer(tx *docstore.Tx, capture row) error {
+	if !p.fresh().svc.Fresh.goSeals(p.binding.Owner) {
+		return nil
+	}
+	blocked, err := sealBlocked(tx, p.binding.Owner)
+	if err == nil && !blocked {
+		capture["record_seal_engine"] = "go"
+	}
+	return err
+}
+
+// sealBlocked is record_seal_account.blocked for what privacy has not read yet:
+// workerd seals nothing under a legal hold or a stopped builder.
+func sealBlocked(tx *docstore.Tx, uid string) (bool, error) {
+	hold, err := optional(tx, "legal_holds", uid)
+	if err != nil || (hold != nil && hold["active"] != false) {
+		return true, err
+	}
+	ref, err := docstore.Doc("users", uid, "conversation_v3_leases", "builder")
+	if err != nil {
+		return true, err
+	}
+	var builder row
+	if _, err = tx.Get(ref, &builder); err != nil {
+		return true, err
+	}
+	for _, key := range []string{"paused", "guarded", "v3_blocked_head", "v3_size_quarantine", "v3_set_aside_reason", "v3_blocked_count", "v3_blocked_reason", "v3_blocked_since", "v3_backoff_until"} {
+		if pyvalue.Truthy(builder[key]) {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 func dirtyHome(tx *docstore.Tx, b Binding) error {

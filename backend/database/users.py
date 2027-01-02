@@ -45,7 +45,6 @@ from database.account_deletion_marker import (
 import database.account_deletion_grace as account_deletion_grace_db
 from database import go_paid_release, guarded_scan, legal_holds, stripe_checkout
 from utils.observability.fallback import record_fallback
-from database.conversation_tombstones import ERASES_VOICE_SAMPLES
 from database.batch_account_authority import (
     account_authority_writer_enabled,
     merge_account_authority,
@@ -97,7 +96,6 @@ from database.speaker_learning_fields import project_person_learning, speech_sam
 from database.speaker_profile_authority import person_teaching_authorized
 from database import speaker_auto_enroll as auto_enroll_db, transcript_pointer
 from database.redis_db import (
-    delete_cached_user_geolocation,
     try_acquire_client_device_write_lock,
     try_acquire_user_platform_write_lock,
 )
@@ -105,10 +103,6 @@ from utils.other.request_deadline import request_deadline_remaining_seconds
 from utils.other.list_budget import ListReadBudget, budgeted_document_get, budgeted_get_all
 from models.stripe_subscription_write import StripeSubscriptionWrite
 from models.users import (
-    LOCATION_CONTEXT_DISCLOSED_PROVIDERS,
-    LOCATION_CONTEXT_PURPOSE,
-    LocationContextConsent,
-    LocationContextConsentStatus,
     Subscription,
     PlanType,
     SubscriptionStatus,
@@ -132,7 +126,6 @@ def _request_deadline_firestore_kwargs() -> dict[str, float]:
 # Run-lock TTL (30 minutes) plus grace for a dead worker's last heartbeat.
 DELETION_WIPE_RUNNING_STALE_AFTER = timedelta(minutes=45)
 _DELETION_WIPE_TERMINAL_STATUSES = frozenset({'completed', 'cancelled'})
-LOCATION_CONTEXT_CONSENT_TTL = timedelta(days=30)
 ONBOARDING_ADMISSION_PATH = "onboarding_admission/current"
 ONBOARDING_ADMISSION_TTL = timedelta(minutes=20)
 
@@ -1476,6 +1469,13 @@ def add_person_speech_sample(
     return add_sample_transaction(transaction, person_ref, sample_path, transcript, max_samples)
 
 
+def person_references_sample(uid: str, person_id: str, sample_path: str) -> bool:
+    """Read the committed profile, including dismissed people, before retiring a staged sample."""
+    ref = db.collection('users').document(uid).collection('people').document(person_id)
+    snapshot = ref.get()
+    return snapshot.exists and sample_path in snapshot.to_dict().get('speech_samples', [])
+
+
 def get_person_speech_samples_count(uid: str, person_id: str) -> int:
     """Get the count of speech samples for a person."""
     person_ref = db.collection('users').document(uid).collection('people').document(person_id)
@@ -1490,9 +1490,18 @@ def get_person_speech_samples_count(uid: str, person_id: str) -> int:
 
 @transactional
 def _replace_speech_profile_transaction(
-    transaction, person_ref, expected_updated_at, profile, user_ref=None, source=None, enrollment_privacy_version=None
+    transaction,
+    person_ref,
+    expected_updated_at,
+    profile,
+    user_ref=None,
+    source=None,
+    enrollment_privacy_version=None,
+    checked_recording=None,
 ):
-    if source and not person_teaching_authorized(transaction, user_ref, person_ref.id, *source):
+    if source and not person_teaching_authorized(
+        transaction, user_ref, person_ref.id, *source, publication_client=db, checked_recording=checked_recording
+    ):
         return None
     snapshot = person_ref.get(transaction=transaction)
     if not snapshot.exists:
@@ -1500,10 +1509,6 @@ def _replace_speech_profile_transaction(
     user_doc = (user_ref.get(transaction=transaction).to_dict() or {}) if user_ref is not None else {}
     if user_ref is not None and not user_doc.get('save_other_voice_profiles', True):
         return None
-    if source:
-        marker = user_ref.collection('deleted_conversations').document(source[1]).get(transaction=transaction)
-        if (marker.to_dict() or {}).get(ERASES_VOICE_SAMPLES) is True:
-            return None  # Deleted while its sample was being cut.
     if enrollment_privacy_version is not None and (
         not source
         or not auto_enroll_db.authorize_audio(
@@ -1552,6 +1557,7 @@ def replace_person_speech_profile(
     speech_seconds: Optional[float] = None,
     expected_receipt_generation: Optional[int] = None,
     enrollment_privacy_version: Optional[int] = None,
+    checked_recording=None,
 ) -> Optional[list[str]]:
     """Publish verified teaching atomically; None means its source/version fence failed."""
     user_ref = db.collection('users').document(uid)
@@ -1572,6 +1578,7 @@ def replace_person_speech_profile(
         profile,
         user_ref=user_ref,
         source=(uid, conversation_id, segment_ids, expected_receipt_generation),
+        checked_recording=checked_recording,
         enrollment_privacy_version=enrollment_privacy_version,
     )
 
@@ -2782,6 +2789,15 @@ _DEFAULT_GET_USER_SUBSCRIPTION = get_user_subscription
 _DEFAULT_GET_EXISTING_USER_SUBSCRIPTION = get_existing_user_subscription
 
 
+def get_cached_existing_user_subscription(uid: str, *, firestore_client: Any | None = None) -> Optional[Subscription]:
+    """Read just the stored subscription through S4, respecting substituted readers."""
+    if get_existing_user_subscription is not _DEFAULT_GET_EXISTING_USER_SUBSCRIPTION:
+        if firestore_client is None:
+            return get_existing_user_subscription(uid)
+        return get_existing_user_subscription(uid, firestore_client=firestore_client)
+    return get_existing_user_subscription_and_fields_cached(uid, (), firestore_client=firestore_client)[0]
+
+
 def get_existing_user_subscription_and_fields(
     uid: str, fields: tuple[str, ...], *, firestore_client: Any | None = None, transaction=None
 ) -> tuple[Optional[Subscription], dict]:
@@ -2868,66 +2884,6 @@ def get_user_training_data_opt_in(uid: str) -> Optional[dict]:
     return user_data.get('training_data_opt_in', None)
 
 
-def get_user_location_context_consent(
-    uid: str, *, firestore_client: Any | None = None
-) -> Optional[LocationContextConsent]:
-    """Read the uncached, server-owned city-context consent record fail-closed."""
-    client = firestore_client or get_firestore_client()
-    snapshot = client.collection('users').document(uid).get(['location_context_consent'])
-    user_data = snapshot.to_dict() or {}
-    if not isinstance(user_data, dict):
-        return None
-    raw_consent = user_data.get('location_context_consent')
-    if not isinstance(raw_consent, dict):
-        return None
-    return parse_snapshot_or_none(
-        LocationContextConsent,
-        snapshot,
-        payload_from_snapshot=lambda _snapshot: raw_consent,
-    )
-
-
-def set_user_location_context_consent(
-    uid: str,
-    *,
-    enabled: bool,
-    now: datetime | None = None,
-    firestore_client: Any | None = None,
-) -> LocationContextConsent:
-    """Persist the only authority for city-context disclosure and revoke fail-closed."""
-    current_time = now or datetime.now(timezone.utc)
-    if current_time.tzinfo is None:
-        raise ValueError('location-context consent timestamp must be timezone-aware')
-
-    if enabled:
-        consent = LocationContextConsent(
-            status=LocationContextConsentStatus.granted,
-            purpose=LOCATION_CONTEXT_PURPOSE,
-            disclosed_providers=LOCATION_CONTEXT_DISCLOSED_PROVIDERS,
-            granted_at=current_time,
-            expires_at=current_time + LOCATION_CONTEXT_CONSENT_TTL,
-        )
-    else:
-        consent = LocationContextConsent(
-            status=LocationContextConsentStatus.revoked,
-            purpose=LOCATION_CONTEXT_PURPOSE,
-            disclosed_providers=LOCATION_CONTEXT_DISCLOSED_PROVIDERS,
-            granted_at=current_time,
-            expires_at=current_time,
-            revoked_at=current_time,
-        )
-
-    client = firestore_client or get_firestore_client()
-    merge_user_row(uid, {'location_context_consent': consent.model_dump()}, client=client)
-    if not enabled:
-        try:
-            delete_cached_user_geolocation(uid)
-        except Exception as error:
-            # The persisted revocation is the read gate; Redis cleanup is a best-effort reduction of retained cache.
-            logger.warning('location-context cache deletion failed uid=%s error_type=%s', uid, type(error).__name__)
-    return consent
-
-
 def set_user_training_data_opt_in(uid: str, status: str):
     """Set user's training data opt-in status. Status can be: pending_review, approved, rejected"""
     user_ref = db.collection('users').document(uid)
@@ -2942,7 +2898,12 @@ def set_user_training_data_opt_in(uid: str, status: str):
 
 
 def get_user_valid_subscription(
-    uid: str, *, firestore_client: Any | None = None, provision: bool = True, include_promotions: bool = True
+    uid: str,
+    *,
+    firestore_client: Any | None = None,
+    provision: bool = True,
+    include_promotions: bool = True,
+    use_cache: bool = False,
 ) -> Optional[Subscription]:
     """
     Gets the user's subscription if it is currently valid for use.
@@ -2975,9 +2936,12 @@ def get_user_valid_subscription(
             subscription = get_user_subscription(uid, firestore_client=firestore_client)
     else:
         if include_promotions and get_existing_user_subscription is _DEFAULT_GET_EXISTING_USER_SUBSCRIPTION:
-            subscription, extra = get_existing_user_subscription_and_fields(
-                uid, (PROMO_FIELD,), firestore_client=firestore_client
+            reader = (
+                get_existing_user_subscription_and_fields_cached
+                if use_cache
+                else get_existing_user_subscription_and_fields
             )
+            subscription, extra = reader(uid, (PROMO_FIELD,), firestore_client=firestore_client)
             promo = extra.get(PROMO_FIELD)
         else:
             subscription = get_existing_user_subscription(uid, firestore_client=firestore_client)

@@ -132,6 +132,7 @@ def flow(context, monkeypatch):
     hydrate = Mock(return_value=[{'id': 'task', 'created_at': datetime.now(timezone.utc)}])
     monkeypatch.setattr(context, 'find_similar_action_items', pinecone)
     monkeypatch.setattr(items, 'get_action_items_by_ids', hydrate)
+    monkeypatch.setattr('database.conversation_markers.deleted_ids', lambda *a, **k: set())
     return context, pinecone, hydrate
 
 
@@ -161,7 +162,14 @@ def test_probe_error_retains_pinecone(flow, monkeypatch):
     assert fallback.call_args.kwargs['to_mode'] == 'pinecone'
 
 
-def test_exclusions_reach_probe_and_hydrated_filter(flow, monkeypatch):
+def test_exclusions_reach_probe_and_hydrated_filter(flow, monkeypatch, intact_conversation_sources):
+    from database import conversations
+
+    monkeypatch.setattr(
+        conversations,
+        'get_conversations_by_id_without_photos',
+        lambda uid, ids, **kw: [{'id': key, 'transcript_segments': []} for key in ids],
+    )
     context, _, hydrate = flow
     check = Mock(return_value=['task'])
     monkeypatch.setattr(context, 'probe_recent_dedup_ids', check)
@@ -231,6 +239,9 @@ def test_throttle_uses_one_fresh_owner_batch_and_only_mentioned_open_tasks(flow,
         'status',
         'updated_at',
         'created_at',
+        'source_conversation_id',
+        'provenance',
+        'evidence_refs',
     } == set(kwargs['field_paths'])
     fallback.assert_called_once_with(
         component='conversation_notes',

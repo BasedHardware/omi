@@ -12,6 +12,7 @@ import 'package:omi/utils/logger.dart';
 import 'package:omi/utils/storefront_region.dart';
 import 'package:omi/models/new_owner_offer.dart';
 import 'package:omi/models/paywall_decline_offer.dart';
+import 'package:omi/services/auth_service.dart';
 
 /// The body of `POST /v1/payments/checkout-session`. `superwall_paywall` says whether a Superwall
 /// paywall started this checkout; every build that knows the field sends it, true or false, so the
@@ -135,6 +136,10 @@ Map<String, dynamic> paymentErrorFromBody(int statusCode, String body) {
     // Not JSON: the caller shows its own text.
   }
   message = message?.trim();
+  if (message == monthlyProCodeDetail) {
+    code = 'monthly_only';
+    message = null;
+  }
   if (message != null && _bareCode.hasMatch(message)) {
     code ??= message;
     message = null;
@@ -221,11 +226,13 @@ Future<NewOwnerOffer?> startNewOwnerOffer() => _newOwnerOffer('POST', 'v1/paymen
 /// enrolls an eligible reader when an active rule says so (onboarding only); false reads a stored arm.
 /// An older backend without this route has no experiments. Null means the read failed.
 /// `paywall_plan=true` says this build places and locks the onboarding paywall as the answer tells
-/// it; the server assigns the hard/soft, start/end test only to builds that say so.
-Future<OnboardingPaywallTestsAnswer?> getOnboardingPaywallTests({required bool assign}) async {
+/// it. Only builds that also send `paywall_after_connect` can show it after pairing.
+Future<OnboardingPaywallTestsAnswer?> getOnboardingPaywallTests(
+    {required bool assign, required bool paywallPlan}) async {
   try {
     final response = await makeApiCall(
-      url: '${Env.apiBaseUrl}v1/payments/onboarding-paywall-tests?assign=$assign&paywall_plan=true',
+      url: '${Env.apiBaseUrl}v1/payments/onboarding-paywall-tests?assign=$assign&paywall_plan=$paywallPlan'
+          '&paywall_after_connect=true',
       headers: {},
       method: 'POST',
       body: '',
@@ -348,6 +355,37 @@ Future<bool> acceptCancelFlowOffer(String? reason) async {
     return response != null && response.statusCode == 200;
   } catch (_) {
     return false;
+  }
+}
+
+/// Only clients with the paid renewal step call this endpoint. No price is sent back.
+Future<wire.GeneratedPaidRenewalOfferResponse?> getPaidRenewalOffer() => _paidRenewal();
+
+Future<bool> acceptPaidRenewalOffer(String quoteId) async {
+  if (quoteId.trim().isEmpty) return false;
+  final applied = await _paidRenewal(quoteId: quoteId);
+  return applied != null &&
+      applied.experiment == 'cancel-paid-renewal' &&
+      applied.arm == 'offer' &&
+      applied.quoteId == quoteId;
+}
+
+Future<wire.GeneratedPaidRenewalOfferResponse?> _paidRenewal({String? quoteId}) async {
+  final request = quoteId == null ? null : wire.GeneratedPaidRenewalOfferRequest(quoteId: quoteId);
+  try {
+    final response = await makeApiCall(
+      url: '${Env.apiBaseUrl}v1/payments/paid-renewal-offer',
+      headers: {},
+      method: request == null ? 'GET' : 'POST',
+      body: request == null ? '' : jsonEncode(request.toJson()),
+      shareGet: false,
+      retries: 0,
+      timeout: Duration(seconds: request == null ? 8 : 30),
+    );
+    if (response == null || response.statusCode != 200) return null;
+    return wire.GeneratedPaidRenewalOfferResponse.fromJson(jsonDecode(response.body) as Map<String, dynamic>);
+  } catch (_) {
+    return null;
   }
 }
 
@@ -534,6 +572,13 @@ class PrepaidCodeRedemption {
   final int months;
 }
 
+/// A code is for the account that typed it: once another one signs the requests, nothing is sent, repeated or taken as
+/// an answer. The signing account changes before the app clears the state of the last one.
+bool Function() _sameSigner() {
+  final uid = AuthService.instance.signingUid;
+  return () => AuthService.instance.signingUid == uid;
+}
+
 /// Redeems a prepaid code for the signed-in user. Failures carry the server's reason code in
 /// `problem.detail` (invalid_code, code_used, code_expired, has_plan, not_prepaid, not_eligible, try_again).
 Future<ApiResult<PrepaidCodeRedemption>> redeemPrepaidCode(String code, {ApiSend? send}) async {
@@ -548,6 +593,7 @@ Future<ApiResult<PrepaidCodeRedemption>> redeemPrepaidCode(String code, {ApiSend
       body: jsonEncode({'code': trimmed}),
     ),
     send: send,
+    canSend: _sameSigner(),
     decode: (body) {
       final decoded = jsonDecode(body);
       if (decoded is! Map<String, dynamic>) throw const FormatException('prepaid code response');
@@ -575,6 +621,7 @@ Future<ApiResult<PrepaidCodeRedemption>> claimShopifyGrant(String token, {ApiSen
       body: jsonEncode({'token': trimmed}),
     ),
     send: send,
+    canSend: _sameSigner(),
     decode: (body) {
       final decoded = jsonDecode(body);
       if (decoded is! Map<String, dynamic>) throw const FormatException('shopify grant claim response');

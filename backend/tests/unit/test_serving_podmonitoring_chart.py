@@ -100,6 +100,9 @@ def test_serving_podmonitoring_render(chart, values_suffix, stage):
         def retained(rules, name):
             return all(bool(re.fullmatch(r['regex'], name)) == (r['action'] == 'keep') for r in rules)
 
+        assert retained(fast, "omi_conversation_typesense_delete_total")
+        assert not retained(bulk_endpoint["metricRelabeling"], "omi_conversation_typesense_delete_total")
+
         excluded = {
             'omi_stt_cost_routing_ignored_deaths_total',
             'omi_stt_cost_routing_ignored_deaths_created',
@@ -172,6 +175,8 @@ def test_serving_podmonitoring_render(chart, values_suffix, stage):
             'omi_conversations_v3_end_request_matches_total',
             'omi_conversations_v3_end_tap_to_request_seconds_bucket',
             'omi_conversations_v3_end_tap_to_request_by_arm_seconds_bucket',
+            'omi_translation_errors_total',
+            'omi_translation_requests_total',
             'omi_conversations_v3_end_tap_to_summary_seconds_bucket',
             'omi_conversations_v3_end_tap_to_summary_by_arm_seconds_bucket',
             'omi_conversations_v3_end_tap_to_title_seconds_bucket',
@@ -198,23 +203,31 @@ def test_serving_podmonitoring_render(chart, values_suffix, stage):
             assert retained(bulk_endpoint['metricRelabeling'], name), name
         # All application metrics referenced by a GMP page keep the fast GMP resolution.
         from scripts.alert_backtest import metric_names
+        from tests.unit.test_go_session_audio_deploy import NAME as saver_name, ONLY, RUN, documents
+
+        # The standalone playback saver has its own fast scrape and keep list.
+        saver = documents(*RUN, *ONLY)['PodMonitoring', saver_name]
+        (saver_endpoint,) = saver['spec']['endpoints']
+        assert saver_endpoint['interval'] == '15s'
 
         # Long-window warnings may read the 120s scrape: each window holds at least 30 samples.
         # omi_fallback_total has ~69k live series (2026-12-03), so a 15s scrape would cost
         # tens of dollars a day; the GMP shadow matched in-cluster decisions at 120s.
         bulk_resolution_ok = {
+            'omi-live-translation-failure-rate',  # 24h window includes the Listen bulk job.
             'omi-stt-fallback-leg-dead',
             'omi-owner-identified-share-drop',
             'omi-capture-retry-cap-shadow-7d',
             'omi-merge-leftovers-failed',
             'omi-merge-held-for-a-person',
+            'omi-v3-backoff-owners',
             'omi-v3-recent-speech-park',
         }
         rules = json.loads((ROOT / 'backend/charts/monitoring/alert-rules.json').read_text())
         recorded = queue_recording_names()
         # Go services export these under their own PodMonitoring, which relabels nothing (checked below),
         # so the listen and pusher fast lists need not keep them.
-        go_owned = ('omi_go_batch_', 'omi_api_')
+        go_owned = ('omi_go_batch_', 'omi_api_', 'omi_session_privacy_')
         for chart in ('workerd', 'apid'):
             go_monitoring = (ROOT / 'backend-go/deploy' / chart).rglob('*.yaml')
             texts = [path.read_text() for path in go_monitoring if 'templates' in path.parts]
@@ -238,7 +251,11 @@ def test_serving_podmonitoring_render(chart, values_suffix, stage):
                         and not name.startswith(go_owned)
                         and 'cluster="__run__"' not in node['model']['expr']
                     ):
-                        assert retained(fast, name), (rule['uid'], name)
+                        if f'job="{saver_name}"' in node['model']['expr'] or name.startswith('omi_go_audio_saver_'):
+                            assert f'job="{saver_name}"' in node['model']['expr']
+                            assert retained(saver_endpoint['metricRelabeling'], name), (rule['uid'], name)
+                        else:
+                            assert retained(fast, name), (rule['uid'], name)
         # A missing partition expression must fail rather than drop all fast metrics.
         failed = subprocess.run(
             command + ['--set-string', 'podMonitoring.fastMetrics='], capture_output=True, text=True, timeout=30

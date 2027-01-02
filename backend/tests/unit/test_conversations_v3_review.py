@@ -3,6 +3,7 @@
 from database import conversations_v3_leases as leases
 
 from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
 from copy import deepcopy
 from unittest.mock import AsyncMock, Mock
 
@@ -41,6 +42,17 @@ def source(cid='r', **updates):
     }
 
 
+def free_claim(row=None):
+    """``leases.acquire_observed`` for a free lease whose document is ``row`` (a dict, or a call that reads it)."""
+
+    def observed(uid, key, gate=None):
+        found = row() if callable(row) else row or {}
+        refusal = gate(found) if gate is not None else None
+        return None if refusal else 'token', found, refusal
+
+    return observed
+
+
 @pytest.fixture
 def builder(monkeypatch):
     committed, messages = [], []
@@ -53,14 +65,15 @@ def builder(monkeypatch):
 
     monkeypatch.setattr(service, 'run_blocking', blocking)
     monkeypatch.setattr(leases, 'acquire', lambda *a, promote_llm=False: 'token')
+    monkeypatch.setattr(leases, 'acquire_observed', free_claim())
     monkeypatch.setattr(leases, 'renew', lambda *a: None)
     monkeypatch.setattr(leases, 'release', lambda *a: None)
     monkeypatch.setattr(store, 'outline_attempt', lambda *a, **kw: True)
     monkeypatch.setattr(store, 'save_outline', lambda *a, **kw: None)
-    monkeypatch.setattr(store, 'adoptable', lambda *a: {})
+    monkeypatch.setattr(store, 'adoptable', lambda *a, **kw: {})
     monkeypatch.setattr(store, 'merge_donors_have_tasks', lambda *a, **kw: False)
     monkeypatch.setattr(store, 'backoff_state', lambda *a: (None, None))
-    monkeypatch.setattr(store, 'clear_terminal_pending', lambda *a: None)
+    monkeypatch.setattr(store, 'clear_terminal_pending', lambda *a, **kw: (None, None))
     monkeypatch.setattr(service, '_commit', lambda *a, **kw: committed.append(a))
     monkeypatch.setattr(service, 'has_pending', lambda *a: False)
     monkeypatch.setattr(service, 'enqueue', lambda *a, **kw: None)
@@ -503,7 +516,7 @@ class MemoryQuery:
             id=self.path.rsplit('/', 1)[-1],
             exists=data is not None,
             update_time=1,
-            reference=SimpleNamespace(path=self.path.lstrip('/')),
+            reference=SimpleNamespace(id=self.path.rsplit('/', 1)[-1], path=self.path.lstrip('/')),
             to_dict=lambda: deepcopy(data),
         )
 
@@ -524,6 +537,9 @@ class MemoryQuery:
 
     def start_after(self, snapshot):
         return self.copy(after=snapshot.reference.path)
+
+    def count(self):
+        return SimpleNamespace(get=lambda **_: [[SimpleNamespace(value=len(list(self.stream())))]])
 
     def stream(self, **_options):  # retry/timeout options change nothing in memory
         self.calls.append((self.filters, self.cap, self.after))
@@ -612,16 +628,14 @@ def test_backlog_over_128_advances_pages_and_extends_prior_window(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_sweeper_filters_age_in_query_and_cursors_past_1000(monkeypatch):
+    monkeypatch.setattr(service.recovery_sweep, 'STALE_OWNER_LIMIT', 1100)
+    monkeypatch.setattr(service.recovery_sweep, 'STALE_ROWS', 2048)
+    since = datetime.now(timezone.utc) - timedelta(days=2)
     rows = {
         '/users/young/conversations/' + str(i): source(str(i), v3_pending_since=datetime.now(timezone.utc))
         for i in range(1000)
     }
-    rows.update(
-        {
-            '/users/old' + str(i) + '/conversations/r': source(v3_pending_since=AT - timedelta(days=2))
-            for i in range(1001)
-        }
-    )
+    rows.update({'/users/old' + str(i) + '/conversations/r': source(v3_pending_since=since) for i in range(1001)})
     client = MemoryQuery(rows)
 
     async def blocking(pool, fn, *args, **kwargs):
@@ -633,8 +647,8 @@ async def test_sweeper_filters_age_in_query_and_cursors_past_1000(monkeypatch):
     monkeypatch.setattr(service, 'enqueue', lambda uid, **_: enqueued.append(uid))
     assert await service.sweep() == 1001
     assert 'young' not in enqueued
-    pending = [call for call in client.calls if any(f[0] == 'v3_pending_since' for f in call[0])]
-    assert len(pending) == 2 and pending[1][2] is not None
+    pending = [call for call in client.calls if call[1] and any(f[0] == 'v3_pending_since' for f in call[0])]
+    assert len(pending) == 4 and pending[3][2] is not None
 
 
 @pytest.mark.parametrize('surface', ['mcp_list', 'developer_list', 'mcp_by_id', 'entity_page'])
@@ -653,6 +667,7 @@ def test_projected_product_surfaces_exclude_recordings(monkeypatch, surface):
             started_at=AT,
             finished_at=AT,
             structured={'title': cid},
+            transcript_segments=[],
         )
         for cid, recording in [('recording', True), ('hidden-talk', False)]
     }
@@ -894,6 +909,7 @@ def test_merge_stub_preserves_manual_intent_even_without_requested_reprocess(mon
         cid: {
             'id': cid,
             'v3_derived': True,
+            'v3_recording_ids': [f'rec-{cid}'],
             'manual_end': cid == 'a',
             'status': 'completed',
             'started_at': AT + timedelta(seconds=i * 20),
@@ -906,6 +922,28 @@ def test_merge_stub_preserves_manual_intent_even_without_requested_reprocess(mon
         }
         for i, cid in enumerate(('a', 'b'))
     }
+    monkeypatch.setattr(merger.conversation_tombstones, 'is_deleted', lambda *a, **kw: False)
+    monkeypatch.setattr(merger.media_disclosure, 'get_firestore_client', lambda: Mock())
+    monkeypatch.setattr(
+        merger.media_disclosure,
+        '_load',
+        lambda client, user, ids: {
+            rid: (
+                dict(
+                    id=rid,
+                    recording=True,
+                    updated_at=AT,
+                    claims=[
+                        dict(
+                            conversation_id=rid[4:], start=rows[rid[4:]]['started_at'], end=rows[rid[4:]]['finished_at']
+                        )
+                    ],
+                ),
+                False,
+            )
+            for rid in ids
+        },
+    )
     monkeypatch.setattr(merger.conversations_db, 'get_conversation', lambda uid, cid: rows[cid])
     monkeypatch.setattr(merger, '_collect_all_photos', lambda *a: [])
     monkeypatch.setattr(merger, '_copy_audio_chunks_for_merge', lambda *a, **kw: [])
@@ -1071,9 +1109,14 @@ async def test_missing_transcript_blob_is_unreadable_and_settles_without_a_windo
 @pytest.mark.asyncio
 async def test_processing_and_purge_sweeps_cursor_past_errors_and_1000_rows(monkeypatch):
     monkeypatch.setenv('CONVERSATIONS_V3_AUDIO_PURGE_PAUSED', 'false')
+    monkeypatch.setattr(service.recovery_sweep, 'OWNER_LIMIT', 1100)
+    monkeypatch.setattr(service.recovery_sweep, 'PROCESSING_ROWS', 1100)
     rows = {}
     for i in range(1001):
-        rows[f'/users/u{i:04}/conversations/process'] = {'v3_process_pending': True}
+        rows[f'/users/u{i:04}/conversations/process'] = {
+            'v3_process_pending': True,
+            'finished_at': datetime.now(timezone.utc),
+        }
         rows[f'/users/u{i:04}/conversations/purge'] = {'v3_audio_purge_pending': True}
     client = MemoryQuery(rows)
 
@@ -1098,7 +1141,7 @@ async def test_processing_and_purge_sweeps_cursor_past_errors_and_1000_rows(monk
     assert retries[0][2]['v3_audio_purge_attempts'] == 1
     for field in ['v3_process_pending', 'v3_audio_purge_pending']:
         pages = [c for c in client.calls if any(f[0] == field for f in c[0])]
-        assert len(pages) == 2 and pages[1][2] is not None
+        assert len(pages) == (32 if field == 'v3_process_pending' else 2) and pages[1][2] is not None
 
 
 def _rotation_rows(successor, rotated=True):

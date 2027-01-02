@@ -553,7 +553,8 @@ enum DeviceScanEmptyDiagnosisScanOutcome {
   unfinished("unfinished"),
   blocked("blocked"),
   failed("failed"),
-  completed("completed");
+  completed("completed"),
+  scanFailed("scan_failed");
   const DeviceScanEmptyDiagnosisScanOutcome(this.wireName);
   final String wireName;
 }
@@ -1046,7 +1047,8 @@ enum DeviceDisconnectedDetailedReason {
   appClosed("app_closed"),
   manual("manual"),
   gattError("gatt_error"),
-  unknown("unknown");
+  unknown("unknown"),
+  discoveryTimeout("discovery_timeout");
   const DeviceDisconnectedDetailedReason(this.wireName);
   final String wireName;
 }
@@ -1696,12 +1698,21 @@ final class ConnectDevicePageOpened extends RegisteredEvent {
   Map<String, Object> get properties => {};
 }
 
+enum GetOmiDeviceClickedSource {
+  authScreen("auth_screen"),
+  connectDevice("connect_device"),
+  onboardingWaitingRoom("onboarding_waiting_room");
+  const GetOmiDeviceClickedSource(this.wireName);
+  final String wireName;
+}
+
 final class GetOmiDeviceClicked extends RegisteredEvent {
-  const GetOmiDeviceClicked();
+  const GetOmiDeviceClicked({this.source});
+  final GetOmiDeviceClickedSource? source;
   @override
   String get wireName => "Get Omi Device Clicked";
   @override
-  Map<String, Object> get properties => {};
+  Map<String, Object> get properties => {if (source != null) "source": source!.wireName};
 }
 
 final class ConnectionGuideOpened extends RegisteredEvent {
@@ -4338,6 +4349,19 @@ final class MobileDeviceHealthDailyRingRead extends RegisteredEvent {
   Map<String, Object> get properties => {"disconnects_during_ring_read": disconnectsDuringRingRead, "disconnects_with_ring_read_state": disconnectsWithRingReadState, "ring_read_disconnect_rssi_below_minus90": rssiBelowMinus90, "ring_read_disconnect_rssi_minus90_to_minus80": rssiMinus90ToMinus80, "ring_read_disconnect_rssi_minus80_to_minus60": rssiMinus80ToMinus60, "ring_read_disconnect_rssi_at_least_minus60": rssiAtLeastMinus60, "ring_read_disconnect_rssi_unknown": rssiUnknown};
 }
 
+final class MobileCv1ChargingHealthDaily extends RegisteredEvent {
+  const MobileCv1ChargingHealthDaily({required this.chargingSocDropCount, required this.rapidSocDropCount, required this.stuckLowWhileChargingCount, required this.disconnectSoonAfterUndockCount, required this.legacyWifiCharPresent});
+  final int chargingSocDropCount;
+  final int rapidSocDropCount;
+  final int stuckLowWhileChargingCount;
+  final int disconnectSoonAfterUndockCount;
+  final bool legacyWifiCharPresent;
+  @override
+  String get wireName => "Mobile CV1 Charging Health Daily";
+  @override
+  Map<String, Object> get properties => {"charging_soc_drop_count": chargingSocDropCount, "rapid_soc_drop_count": rapidSocDropCount, "stuck_low_while_charging_count": stuckLowWhileChargingCount, "disconnect_soon_after_undock_count": disconnectSoonAfterUndockCount, "legacy_wifi_char_present": legacyWifiCharPresent};
+}
+
 enum WalStopDrainResult {
   drained("drained"),
   pending("pending"),
@@ -4725,6 +4749,38 @@ final class BatteryReadingHidden extends RegisteredEvent {
   Map<String, Object> get properties => {"reason": reason.wireName};
 }
 
+enum BatteryReadingRevealedReason {
+  chargingLow("charging_low"),
+  firstPairing("first_pairing"),
+  longCharge("long_charge"),
+  flat("flat"),
+  unconfirmed("unconfirmed");
+  const BatteryReadingRevealedReason(this.wireName);
+  final String wireName;
+}
+
+enum BatteryReadingRevealedFirmwareFamily {
+  legacy3021OrOlder("legacy_3_0_21_or_older"),
+  frozen3024Or26("frozen_3_0_24_or_26"),
+  newer3027Plus("newer_3_0_27_plus"),
+  unknown("unknown");
+  const BatteryReadingRevealedFirmwareFamily(this.wireName);
+  final String wireName;
+}
+
+final class BatteryReadingRevealed extends RegisteredEvent {
+  const BatteryReadingRevealed({required this.reason, required this.elapsedSeconds, required this.firstCharge, required this.wasCharging, required this.firmwareFamily});
+  final BatteryReadingRevealedReason reason;
+  final int elapsedSeconds;
+  final bool firstCharge;
+  final bool wasCharging;
+  final BatteryReadingRevealedFirmwareFamily firmwareFamily;
+  @override
+  String get wireName => "Battery Reading Revealed";
+  @override
+  Map<String, Object> get properties => {"reason": reason.wireName, "elapsed_seconds": elapsedSeconds, "first_charge": firstCharge, "was_charging": wasCharging, "firmware_family": firmwareFamily.wireName};
+}
+
 enum ConversationAudioReadySource {
   serverConversation("server_conversation"),
   serverParts("server_parts"),
@@ -4790,7 +4846,11 @@ enum SubscriptionCancelOfferShownOffer {
   none("none"),
   trialExtension("trial_extension"),
   firstYear199("first_year_199"),
-  yearlyFirstYear199("yearly_first_year_199");
+  yearlyFirstYear199("yearly_first_year_199"),
+  trialTo30("trial_to_30"),
+  trialTo45("trial_to_45"),
+  paidMonth1("paid_month_1"),
+  paidYearHalf("paid_year_half");
   const SubscriptionCancelOfferShownOffer(this.wireName);
   final String wireName;
 }
@@ -4823,7 +4883,11 @@ final class SubscriptionCancelOfferShown extends RegisteredEvent {
 enum SubscriptionCancelOfferAcceptedOffer {
   trialExtension("trial_extension"),
   firstYear199("first_year_199"),
-  yearlyFirstYear199("yearly_first_year_199");
+  yearlyFirstYear199("yearly_first_year_199"),
+  trialTo30("trial_to_30"),
+  trialTo45("trial_to_45"),
+  paidMonth1("paid_month_1"),
+  paidYearHalf("paid_year_half");
   const SubscriptionCancelOfferAcceptedOffer(this.wireName);
   final String wireName;
 }

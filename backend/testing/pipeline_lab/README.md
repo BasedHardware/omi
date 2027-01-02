@@ -390,16 +390,16 @@ hash is not a committed public corpus file). To commit one, record it with `--st
 | Device-sync fragment | `mark_new`, `upsert_conversation_with_lifecycle`, `committed_sync_assignment` | `/v2/sync-local-files` intake and its job do not run, so a fragment is its own recording unless it gives `appends_to` (a scripted fragment of the same origin that arrives strictly earlier and appends to nothing itself): then its lines land on that fragment's recording after every file appended before it, as sync appends the next file of a talk, the recording's end never moves back, and checks name the fragment that made the recording (production can also append it to the live recording it overlaps; that shape is covered by `tests/unit/test_sync_live_repeat_lines.py`). Its lines carry the `sync:` speaker scope the sync pipeline stamps. |
 | Reconcile, planner, notes, Home | `service.reconcile`, `service.sweep`, loopback named Cloud Tasks, the Home routes | Every LLM answer is the lab's fake gateway: one conversation per stretch, a new one at a line containing `switching topics`. |
 | Split builder stages | the task routes themselves (`routers/conversations_v3_tasks.py` `reconcile` with `stage` / `lane`, `extract_memory`), so `service.run_summary_task`, the user-lane pass and `memory.extract` run as the queue would call them | Cloud Tasks is the loopback queue; with a `queues` block its slots, backoff and missing queues are the scenario's numbers, not production's, and filler tasks stand in for other owners' work. The OIDC check of the routes does not run. |
-| Batch per-unit language (`lanes/custody.py`) | `batch_language.resolve_language(input, unit_wav, surface='batch')`, intake's `_frozen_language_proof`, `audio.with_context` | The vendor LID answer comes from `LidCache` (per probe WAV sha, committed synthetic answers in `scenario/fixtures/lid/`); the self gate is pinned off (shadow only in production). A unit intake's guarded-unit route sends to the provider stage runs the real `ProviderSttStage.run` (Velma cassette keyed apart from recovery's; funding allows). `--language-source record` freezes the native record proof instead (`record_language.classify_wav`: every 30 s window through vendor LID and the self gate, any refusal freezes `und`; with `speech_first_lid` a window under 1 s of strict-VAD speech is skipped); the self gate is `SelfLidCache` (Whisper-base top-1 on this Mac, `p_supported` 1 for a Parakeet language, else 0), which passes more windows than a gate with a probability floor or an unavailable gate. |
+| Batch per-unit language (`lanes/custody.py`) | `batch_language.resolve_language(input, unit_wav, surface='batch')`, intake's `_frozen_language_proof`, `audio.with_context` | The vendor LID answer comes from `LidCache` (per probe WAV sha, committed synthetic answers in `scenario/fixtures/lid/`); the self gate is pinned off (shadow only in production). A unit intake's guarded-unit route sends to the provider stage runs the real `ProviderSttStage.run` (Velma cassette keyed apart from recovery's; funding allows). `--language-source record` freezes the native record proof instead (`record_language.classify_wav`: every 30 s window through vendor LID and the self gate, any refusal freezes `und`; a window under 1 s of strict-VAD speech is skipped); the self gate is `SelfLidCache` (Whisper-base top-1 on this Mac, `p_supported` 1 for a Parakeet language, else 0), which passes more windows than a gate with a probability floor or an unavailable gate. |
 | Batch custody: worker, quarantine, recovery (`lanes/custody.py`) | `batch_pipeline_intake.admit` into `SimStore` (real privacy fence), `Scheduler` + `Pump.run_once`, `PipelineWorker` with `StagedAudio`, `QuarantineRecovery.recover` (guard rules, strict VAD, `recovery_recognizers.transcribe`, second provider, silence closure), `pre_recorded.modulate_batch_words`, `projection_segments` | Worker VAD is local Silero (production: GPU pyannote); worker words and the padded retry are the unit's cassette words (production: Parakeet); diarization is the cassette's speaker labels; artifacts are in memory; Velma and Soniox answers are `VendorCassette` rows keyed by the sha256 of the exact request bytes (`scenario/fixtures/stt_vendor/`, else `$ROOT/stt_vendor/`; a miss names `--stt record-vendor --stt-budget-usd`; Soniox is replay only, and a miss stops that conversation). Each stage runs under its production service env (`backend-sync`, gke `parakeet`, `backend-integration`) plus `LAB_PINS`. Scenario JSON cannot express this path yet: it runs as `tests/unit/test_pipeline_lab_custody.py` and `python -m testing.pipeline_lab.lanes.custody --units DIR`. |
 
 **Invented text.** `scenario/invented_text.py` (`classify`, `invented_report`) labels transcript text no one spoke:
 subtitle credits ("Thank you for watching.", "Norsk teksting av ..."), scripts nobody in the recording speaks (kana on
 an English day; pass `spoken_scripts=('cjk',)` for an English plus Chinese speaker) and function words of a language
 nobody spoke. It counts invented segments and words and invented-only conversations by `words_provider` and stage,
-numbers only. `test_pipeline_lab_custody.py` pins both arms with plain asserts: with `speech_first_lid` off a near-silent unit
-reaches Velma through quarantine recovery (after an `unsupported_language` refusal, a native-record proof refusal or
-an `empty_asr` failure) and invents text; with it on the unit closes below the speech floor with no vendor call.
+numbers only. `test_pipeline_lab_custody.py` pins that a near-silent unit refused by the worker (an
+`unsupported_language` refusal, a native-record proof refusal or an `empty_asr` failure) closes below the speech floor
+with no vendor call and no invented text.
 
 ### Speakers in scenarios
 
@@ -537,17 +537,14 @@ base/head for a compare. "On Home" means the server's Home routes returned the c
 own client-side filtering is not modelled.
 
 **CI.** The advisory job "Pipeline Lab Scenarios" (`.github/workflows/backend-hermetic-e2e.yml`) runs every
-committed scenario with `--jobs 4 --repeat 2 --stt replay` on merge-queue, nightly reusable, scheduled and
-manual runs; it skips pull requests and main pushes because it is not part of the merge gate. PR #27100
-separately removes the workflow-level main-push trigger. The job writes the summary to the job page and
+committed scenario with `--jobs 4 --repeat 2 --stt replay` on nightly reusable, scheduled and
+manual runs. It skips pull requests, main pushes and the merge queue. The job writes the summary to the job page and
 uploads the run directory (artifact `pipeline-lab-scenarios`):
 download it and run `view` on it. It fails closed: it skips the scenarios only when the hermetic scope job
 succeeded and answered exactly "no backend change" (the job then says "not run", with a notice); a failed or
 unknown scope runs the full suite with a warning; and a run passes only when `scenario summary DIR
 --require-committed --repeat 2` finds every `scenario/scenarios/*.json` in the verdict, run twice, with its
-checks evaluated (exit 1 otherwise), so a run that executed nothing cannot be green. Measured 2026-11-26 on the lab host with the job's arguments: the 15 committed scenarios ran in 83 s,
-the two speaker scenarios 7 to 9 s each, replay only, no torch (an earlier measurement of the 13 before them:
-about 130 s, on a busier host; the five before those: 35 s); `.github/ci-budget.yaml` budgets the job at a 5-minute p50.
+checks evaluated (exit 1 otherwise), so a run that executed nothing cannot be green. `.github/ci-budget.yaml` budgets an 18-minute median for the job.
 
 **Committed scenarios** (`scenario/scenarios/`), each with a budget from its measured counts:
 
@@ -569,7 +566,7 @@ about 130 s, on a busier host; the five before those: 35 s); `.github/ci-budget.
 | `speaker_owner_and_person_finish` | real voices (public LibriSpeech): the owner and an enrolled person, Finish while capturing; owner and person named, attribution high (`receipts: processed`) | speaker scenarios |
 | `speaker_owner_absent` | an enrolled person and a stranger, the owner silent: no word labelled as the owner, the person named, the stranger unnamed (`receipts: processed`) | speaker scenarios |
 | `speaker_partial_final_pass_keeps_voices` | three voices with short turns; the final pass ends partial (diarizer-gap words) and the conversation stays `resolved` on the resolver's voice ids | `BATCH_FINAL_PASS_KEEP_RESOLVED_ON_PARTIAL_ENABLED` |
-| `stt_route_declared_unsupported_language_vendor`, `stt_route_declared_unsupported_language_gpu_refused` | STT routing for an owner without legacy sync: a multilingual-profile user who declares Japanese. Rule on: the vendor has the upload from admission, no probe. Rule off: one probe, refused on the GPU (the lab pins the route, not the recovery wait). Synthetic audio, inputs and language answer | `declared_unsupported_language_route` |
+| `stt_route_declared_unsupported_language_vendor` | STT routing for an owner without legacy sync: a multilingual-profile user who declares Japanese. The vendor has the upload from admission, no probe. Synthetic audio, inputs and language answer | none |
 
 Turning a production incident into a scenario: [scenario/IMPORTER.md](scenario/IMPORTER.md).
 
@@ -593,11 +590,10 @@ table).
   else goes to the GPU; a `multi` upload there is probed once and, when the frozen verdict is not Parakeet's,
   the worker refuses it and a vendor transcribes it only after recovery (`gpu_refused:unsupported_language`).
   The refusal and the recovery are a label on the route: the lab does not model how long they take, so the
-  words still land at the scripted `transcript_at`. The experiment `declared_unsupported_language_route` is
-  read from the arm's `OMI_RELIABILITY_EXPERIMENTS`.
+  words still land at the scripted `transcript_at`.
 - A `recording` expectation can pin what routing decided: `route`, `route_reason`, `lid_probes`,
-  `gpu_refused` (see `scenario/spec.py`). Scenarios `stt_route_declared_unsupported_language_vendor` and
-  `stt_route_declared_unsupported_language_gpu_refused` are the experiment on and off for one upload.
+  `gpu_refused` (see `scenario/spec.py`). Scenario `stt_route_declared_unsupported_language_vendor`
+  pins them for one upload.
 - A committed synthetic LID answer for committed synthetic audio lives under `scenario/fixtures/lid/`
   (`<sha256 of the probe WAV>.json`); it is read when the lab root has no recorded answer for that probe.
 - `OMI_PIPELINE_LAB_STT_ROUTE_CASSETTES`: JSON mapping a route (`parakeet`, `multilingual`) to the cassette pin
