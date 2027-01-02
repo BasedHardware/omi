@@ -99,6 +99,50 @@ def test_build_summary_email_renders_notes_v2_markdown():
     assert '- Ship the notes render' not in html
 
 
+def test_build_summary_email_nests_indented_bullets():
+    content = build_summary_email(
+        sender_name='Ada',
+        conversation_title='Launch plan',
+        overview=(
+            '## Launch plan\n'
+            '- Ship the beta on Friday\n'
+            '  - Priya owns the build\n'
+            '    - Needs <signing> keys\n'
+            '  - Blocked on App Store review\n'
+            '- Budget approved\n'
+            '  1. $5,000 for ads\n'
+            '  2. $1,000 for swag\n'
+            '\n'
+            '1. Book the venue\n'
+            '   - Downtown\n'
+            '2. Send invites'
+        ),
+        share_url='https://h.omi.me/conversations/conv-1',
+    )
+    assert (
+        '<h2>Launch plan</h2>'
+        '<ul><li>Ship the beta on Friday'
+        '<ul><li>Priya owns the build<ul><li>Needs &lt;signing&gt; keys</li></ul></li>'
+        '<li>Blocked on App Store review</li></ul></li>'
+        '<li>Budget approved<ol><li>$5,000 for ads</li><li>$1,000 for swag</li></ol></li></ul>'
+        '<ol><li>Book the venue<ul><li>Downtown</li></ul></li><li>Send invites</li></ol>'
+    ) in content['html']
+
+
+def test_build_summary_email_keeps_list_numbers_across_a_blank_line():
+    content = build_summary_email(
+        sender_name='Ada',
+        conversation_title='Steps',
+        overview='- Steps\n  1. Unplug it\n\n  2. Plug it in\n\n3. Call support',
+        share_url='https://h.omi.me/conversations/conv-1',
+    )
+    assert (
+        '<ul><li>Steps<ol><li>Unplug it</li></ol></li></ul>'
+        '<ol start="2"><li>Plug it in</li></ol>'
+        '<ol start="3"><li>Call support</li></ol>'
+    ) in content['html']
+
+
 def test_build_summary_email_escapes_injected_html():
     content = build_summary_email(
         sender_name='Ada',
