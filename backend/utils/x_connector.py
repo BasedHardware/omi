@@ -80,6 +80,7 @@ _STATE_PREFIX = 'x_oauth_state:'
 # disconnect.
 _REGISTRY_COLLECTION = 'x_connector_users'
 _SYNC_JOB_USER_SPACING_SEC = 1.5  # gap between users to stay gentle on X limits
+_SYNC_STALE_AFTER = timedelta(hours=1)  # a `syncing` flag older than this is abandoned
 
 # Cap how much we pull per sync to stay well within X rate limits.
 MAX_TWEET_PAGES = 4  # ~4 * 100 = up to 400 recent tweets per sync
@@ -467,6 +468,10 @@ async def sync_x_for_user(uid: str, *, background_flex: Optional[PromotionFlexRu
     sync_context = IntegrationTelemetryContext(integration_name=X, operation='sync_posts', uid=uid)
     emit_sync_attempted(sync_context)
     integ = await run_blocking(db_executor, users_db.get_integration, uid, INTEGRATION_KEY) or {}
+    # A process that dies mid-sync leaves the flag set, so an old flag no longer blocks.
+    updated_at = integ.get('updated_at')
+    if integ.get('syncing') and not (updated_at and datetime.now(timezone.utc) - updated_at > _SYNC_STALE_AFTER):
+        return {'success': False, 'skipped': 'in_progress', 'new_posts': 0, 'memories_created': 0}
     # Mark syncing so the desktop can show live progress while this runs in the
     # background (the OAuth callback kicks this off as a background task).
     await run_blocking(db_executor, _save_sync_state, uid, {'syncing': True})
@@ -712,7 +717,7 @@ async def run_x_sync_job(*, job_started_at: Optional[float] = None) -> Dict:
                 skipped += 1
                 continue
             result = await sync_x_for_user(uid, background_flex=background_flex)
-            if result.get('skipped') == 'account_deletion':
+            if result.get('skipped'):
                 skipped += 1
                 continue
             if result.get('success'):

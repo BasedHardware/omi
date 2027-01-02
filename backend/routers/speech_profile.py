@@ -21,7 +21,13 @@ from utils.other.storage import (
     get_speech_sample_signed_urls,
     get_user_has_speech_profile,
 )
-from utils.multipart import MultipartMaxPartSizeRoute, SPEECH_PROFILE_MAX_PART_SIZE, max_part_size
+from utils.multipart import (
+    MultipartMaxPartSizeRoute,
+    SPEECH_PROFILE_MAX_PART_SIZE,
+    max_part_size,
+    multipart_limits,
+    single_file_limits,
+)
 from utils.speech_profile_deletion import teaching_segment_ids_for_deleted_sample
 from utils.stt.speaker_embedding import extract_embedding
 from utils.stt.streaming import is_stt_available
@@ -110,7 +116,11 @@ def get_speech_profile_status(uid: str = Depends(auth.get_current_user_uid)):
 
 @router.post('/v3/upload-audio', tags=['v3'], response_model=SpeechProfileUploadResponse)
 @max_part_size(SPEECH_PROFILE_MAX_PART_SIZE)
-def upload_profile(file: UploadFile, uid: str = Depends(auth.get_current_user_uid)):
+@multipart_limits(single_file_limits(SPEECH_PROFILE_MAX_PART_SIZE))
+def upload_profile(
+    file: UploadFile,
+    uid: str = Depends(auth.with_rate_limit(auth.get_current_user_uid, "speech_profile:upload", fail_closed=True)),
+):
     # Server-chosen, per-request path: no request value (client filename or uid) reaches
     # it, and overlapping uploads for one user never share a file.
     os.makedirs('_temp/speech_profile', exist_ok=True)

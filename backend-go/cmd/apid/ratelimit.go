@@ -23,6 +23,7 @@ var boostExempt = map[string]bool{
 	"conversations:historical_summary_open": true, "conversations:historical_summary_open_daily": true,
 	"realtime:session": true, "connectors:synthesize": true, "knowledge_graph:extract": true,
 	"apps:generate": true, "apps:generate_description": true, "apps:generate_description_emoji": true,
+	"speech_profile:upload": true, "x:sync": true, "search:overview": true,
 }
 
 // maxBoost is the largest boost apid accepts (production runs 100). Python has no ceiling; apid
