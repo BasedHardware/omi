@@ -1,6 +1,5 @@
 import 'dart:async';
 
-import 'package:fake_async/fake_async.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter/widgets.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -12,6 +11,8 @@ import 'package:omi/providers/conversation_provider.dart';
 import 'package:omi/services/capture/optimistic_processing.dart';
 import 'package:omi/pages/conversations/conversations_page.dart';
 import 'package:omi/pages/conversations/home_rows.dart';
+
+import '../helpers/fake_time.dart';
 
 void main() {
   setUp(() async {
@@ -573,57 +574,51 @@ void main() {
     expect(provider.processingConversations.map((c) => c.id), ['c1']);
   });
 
-  test('timed-out tracked page lookup preserves the local processing card', () {
-    fakeAsync((async) {
-      final lifecycle = Completer<({ServerConversation? item, bool ok})>();
-      final provider = ConversationProvider(
-        conversationListFetcher: () async =>
-            (items: [_conversation('c1', status: ConversationStatus.completed)], ok: true),
-        conversationLifecycleFetcher: (_) => lifecycle.future,
-        isSignedIn: () => true,
-      );
-      addTearDown(provider.dispose);
-      provider.addProcessingConversation(_conversation('c1', status: ConversationStatus.processing));
+  testFakeTime('timed-out tracked page lookup preserves the local processing card', () async {
+    final lifecycle = Completer<({ServerConversation? item, bool ok})>();
+    final provider = ConversationProvider(
+      conversationListFetcher: () async =>
+          (items: [_conversation('c1', status: ConversationStatus.completed)], ok: true),
+      conversationLifecycleFetcher: (_) => lifecycle.future,
+      isSignedIn: () => true,
+    );
+    addTearDown(provider.dispose);
+    provider.addProcessingConversation(_conversation('c1', status: ConversationStatus.processing));
 
-      var refreshed = false;
-      provider.forceRefreshConversations().then((_) => refreshed = true);
-      async.elapse(const Duration(seconds: 3));
-      expect(refreshed, isTrue);
+    final refresh = provider.forceRefreshConversations();
+    await Future<void>.delayed(const Duration(seconds: 3));
+    await refresh;
 
-      expect(provider.processingConversations.single.status, ConversationStatus.processing);
-      lifecycle.complete((item: _conversation('c1', status: ConversationStatus.completed), ok: true));
-    });
+    expect(provider.processingConversations.single.status, ConversationStatus.processing);
+    lifecycle.complete((item: _conversation('c1', status: ConversationStatus.completed), ok: true));
   });
 
-  test('lifecycle probes stop dequeuing after the deadline', () {
-    fakeAsync((async) {
-      final pending = <Completer<({ServerConversation? item, bool ok})>>[];
-      var calls = 0;
-      final provider = ConversationProvider(
-        conversationListFetcher: () async => (items: <ServerConversation>[], ok: true),
-        conversationLifecycleFetcher: (_) {
-          calls++;
-          final completer = Completer<({ServerConversation? item, bool ok})>();
-          pending.add(completer);
-          return completer.future;
-        },
-        isSignedIn: () => true,
-      );
-      addTearDown(provider.dispose);
-      for (var i = 0; i < 8; i++) {
-        provider.addProcessingConversation(_conversation('c$i', status: ConversationStatus.processing));
-      }
+  testFakeTime('lifecycle probes stop dequeuing after the deadline', () async {
+    final pending = <Completer<({ServerConversation? item, bool ok})>>[];
+    var calls = 0;
+    final provider = ConversationProvider(
+      conversationListFetcher: () async => (items: <ServerConversation>[], ok: true),
+      conversationLifecycleFetcher: (_) {
+        calls++;
+        final completer = Completer<({ServerConversation? item, bool ok})>();
+        pending.add(completer);
+        return completer.future;
+      },
+      isSignedIn: () => true,
+    );
+    addTearDown(provider.dispose);
+    for (var i = 0; i < 8; i++) {
+      provider.addProcessingConversation(_conversation('c$i', status: ConversationStatus.processing));
+    }
 
-      var refreshed = false;
-      provider.forceRefreshConversations().then((_) => refreshed = true);
-      async.elapse(const Duration(seconds: 3));
-      expect(refreshed, isTrue);
+    final refresh = provider.forceRefreshConversations();
+    await Future<void>.delayed(const Duration(seconds: 3));
+    await refresh;
 
-      expect(calls, 4);
-      for (final completer in pending) {
-        completer.complete((item: null, ok: false));
-      }
-    });
+    expect(calls, 4);
+    for (final completer in pending) {
+      completer.complete((item: null, ok: false));
+    }
   });
 
   test('authoritative missing lifecycle clears an absent real processing card', () async {
