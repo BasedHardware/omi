@@ -10,6 +10,8 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:omi/backend/preferences.dart';
 
+import '../spine/c1_persistence_test.dart' show HeldStore;
+
 TranscriptSegment _seg(String id, String text, {String speaker = 'Alice'}) {
   return TranscriptSegment(
     id: id,
@@ -139,6 +141,32 @@ void main() {
     final loaded = await LocalSegmentStore.at(dir).loadSession(provider.activeCaptureSessionId!);
 
     expect(loaded.map((s) => s.text), ['second']);
+  });
+
+  test('in-flight writes preserve the latest queued snapshot for each session', () async {
+    final store = HeldStore();
+    final provider = CaptureProvider(localSegmentStore: store);
+    addTearDown(provider.dispose);
+    void publish(String text) {
+      provider.segments = [_seg('a', text)];
+      provider.notifyListeners();
+    }
+
+    provider.testSessionStartSeconds = 101;
+    final first = provider.activeCaptureSessionId;
+    publish('issued');
+    await pumpEventQueue();
+    expect(store.calls, ['issued']);
+    publish('intermediate');
+    publish('latest');
+    provider.segments.clear();
+    provider.testSessionStartSeconds = 102;
+    final second = provider.activeCaptureSessionId;
+    publish('next');
+    provider.segments.clear();
+    store.gate.complete();
+    await provider.pendingLiveSegmentWrite;
+    expect(store.writes, ['$first:issued', '$first:latest', '$second:next']);
   });
 
   test('a failed write is retried on the next identical update', () async {

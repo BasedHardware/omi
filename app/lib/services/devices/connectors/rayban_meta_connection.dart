@@ -32,6 +32,8 @@ class RayBanMetaDeviceConnection extends DeviceConnection {
 
   Timer? _autoCaptureTimer;
 
+  StreamSubscription<List<int>>? _audioSubscription;
+
   RayBanMetaTransport get _metaTransport => transport as RayBanMetaTransport;
 
   bool get isAudioOnly => device.locator?.extras[RayBanMetaDiscoverer.audioOnlyExtraKey] == true;
@@ -50,6 +52,7 @@ class RayBanMetaDeviceConnection extends DeviceConnection {
   Future<void> disconnect() async {
     _autoCaptureTimer?.cancel();
     _autoCaptureTimer = null;
+    await _audioSubscription?.cancel();
     await transport.disconnect();
     connectionState = DeviceConnectionState.disconnected;
   }
@@ -71,11 +74,26 @@ class RayBanMetaDeviceConnection extends DeviceConnection {
   Future<StreamSubscription?> performGetBleAudioBytesListener({
     required void Function(List<int> p1) onAudioBytesReceived,
   }) async {
+    await _audioSubscription?.cancel();
     final stream = transport.getCharacteristicStream(rayBanMetaAudioServiceUuid, rayBanMetaAudioDataCharacteristicUuid);
-
-    final subscription = stream.listen((bytes) {
-      onAudioBytesReceived(bytes);
-    });
+    final audio = StreamController<List<int>>(sync: true);
+    final source = stream.listen(audio.add, onError: audio.addError, onDone: audio.close);
+    final subscription = audio.stream.listen(onAudioBytesReceived);
+    _audioSubscription = subscription;
+    audio.onCancel = () {
+      if (identical(_audioSubscription, subscription)) {
+        _audioSubscription = null;
+        _metaTransport.onAudioCaptureLost = null;
+      }
+      return source.cancel();
+    };
+    _metaTransport.onAudioCaptureLost = (code) {
+      // Native retains the selected route during an interruption. A failed
+      // resume produces a terminal route/config error on this same listener.
+      if (code == 'audio_interrupted' || !identical(_audioSubscription, subscription)) return;
+      unawaited(subscription.cancel());
+      _metaTransport.audioCaptureDisconnected();
+    };
 
     // The glasses mic only flows once the HFP capture engine runs; start it
     // when the capture pipeline attaches, so listening state == capturing state.

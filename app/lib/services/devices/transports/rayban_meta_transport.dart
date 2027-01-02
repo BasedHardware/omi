@@ -21,6 +21,10 @@ class RayBanMetaTransport extends DeviceTransport {
 
   DeviceTransportState _state = DeviceTransportState.disconnected;
 
+  void Function(String code)? onAudioCaptureLost;
+
+  void audioCaptureDisconnected() => _updateState(DeviceTransportState.disconnected);
+
   static RayBanMetaFlutterBridge? _bridge;
   static final List<StreamController<List<int>>> _audioControllers = [];
   static final List<StreamController<List<int>>> _photoControllers = [];
@@ -110,6 +114,11 @@ class RayBanMetaTransport extends DeviceTransport {
         },
         onErrorCb: (String code, String message) {
           Logger.debug('RayBanMeta Transport: native error $code: $message');
+          if (code == 'audio_interrupted' || code == 'audio_route_lost' || code == 'audio_config_changed') {
+            for (final transport in _instances.toList()) {
+              transport.onAudioCaptureLost?.call(code);
+            }
+          }
         },
       );
       RayBanMetaFlutterAPI.setUp(_bridge!);

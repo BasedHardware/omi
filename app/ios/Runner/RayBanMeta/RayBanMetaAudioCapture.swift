@@ -18,6 +18,7 @@ final class RayBanMetaAudioCapture {
     private let engine = AVAudioEngine()
     private var converter: AVAudioConverter?
     private var isRunning = false
+    private var resumeAfterInterruption = false
     private var tappedInput: AVAudioInputNode?
     private var sessionActivationAttempted = false
     private var targetInputUid: String?
@@ -78,6 +79,7 @@ final class RayBanMetaAudioCapture {
 
     func start(targetUid: String?) throws {
         guard !isRunning else { return }
+        resumeAfterInterruption = false
         // Setup can fail after acquiring the session or installing the tap.
         // Release those resources before returning the original error to Dart.
         defer {
@@ -154,6 +156,12 @@ final class RayBanMetaAudioCapture {
     }
 
     func stop() {
+        resumeAfterInterruption = false
+        targetInputUid = nil
+        stopEngine()
+    }
+
+    private func stopEngine() {
         guard isRunning || tappedInput != nil || sessionActivationAttempted else { return }
         if let input = tappedInput {
             tappedInput = nil
@@ -162,7 +170,6 @@ final class RayBanMetaAudioCapture {
         engine.stop()
         converter = nil
         isRunning = false
-        targetInputUid = nil
 
         if sessionActivationAttempted {
             sessionActivationAttempted = false
@@ -226,11 +233,24 @@ final class RayBanMetaAudioCapture {
             let typeValue = info[AVAudioSessionInterruptionTypeKey] as? UInt,
             let type = AVAudioSession.InterruptionType(rawValue: typeValue)
         else { return }
-        if type == .began && isRunning {
-            DispatchQueue.main.async { [weak self] in
-                guard let self = self, self.isRunning else { return }
-                self.stop()
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            if type == .began && self.isRunning {
+                // Keep the selected UID so another HFP device cannot take over on resume.
+                self.resumeAfterInterruption = true
+                self.stopEngine()
                 self.onError?("audio_interrupted", "Audio capture was interrupted (phone call or another app)")
+            } else if type == .ended && self.resumeAfterInterruption {
+                self.resumeAfterInterruption = false
+                guard self.isSelectedRouteActive else {
+                    self.onError?("audio_route_lost", "Glasses microphone route was lost during interruption")
+                    return
+                }
+                do {
+                    try self.start(targetUid: self.targetInputUid)
+                } catch {
+                    self.onError?("audio_config_changed", "Could not resume glasses capture: \(error.localizedDescription)")
+                }
             }
         }
     }

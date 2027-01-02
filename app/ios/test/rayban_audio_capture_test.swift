@@ -90,6 +90,33 @@ struct RayBanAudioCaptureTest {
         try require(RayBanAudioProbe.activations == 0 && RayBanAudioProbe.deactivations == 0)
         AVAudioSession.sharedInstance().availableInputs = [AVAudioSessionPortDescription()]
         try retry(missing)
+        func interrupt(_ type: AVAudioSession.InterruptionType) {
+            NotificationCenter.default.post(name: AVAudioSession.interruptionNotification, object: nil,
+                userInfo: [AVAudioSessionInterruptionTypeKey: type.rawValue])
+            RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+        }
+        let capture = RayBanMetaAudioCapture()
+        var errors: [String] = []
+        capture.onError = { code, _ in errors.append(code) }
+        try capture.start(targetUid: "fixture-glasses")
+        interrupt(.began)
+        try require(!capture.running && errors == ["audio_interrupted"])
+        interrupt(.ended)
+        try require(capture.running && RayBanAudioProbe.taps == 1)
+        interrupt(.began)
+        AVAudioSession.sharedInstance().currentRoute.inputs = []
+        interrupt(.ended)
+        try require(!capture.running && errors.last == "audio_route_lost")
+        try capture.start(targetUid: "fixture-glasses")
+        interrupt(.began)
+        capture.stop()
+        interrupt(.ended)
+        try require(!capture.running)
+        try capture.start(targetUid: "fixture-glasses")
+        interrupt(.began)
+        RayBanAudioProbe.faults = [.engine]
+        interrupt(.ended)
+        try require(!capture.running && errors.last == "audio_config_changed")
         print("Ray-Ban native capture: 8 failure/retry scenarios passed")
     }
 }
