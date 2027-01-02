@@ -14,8 +14,8 @@ def _client(monkeypatch, *, local: bool = True):
     monkeypatch.setattr(fixture_router, 'is_chat_first_e2e_harness_runtime', lambda: local)
     monkeypatch.setattr(
         fixture_router.daily_summaries_db,
-        'create_daily_summary',
-        lambda uid, data: written.append((uid, data)) or data['id'],
+        'update_daily_summary',
+        lambda uid, summary_id, data: written.append((uid, {**data, 'id': summary_id})),
     )
     app = FastAPI()
     app.include_router(fixture_router.router)

@@ -54,7 +54,7 @@ FIELD_SITES = {
     'utils/conversations/v3/end_answer.py': [
         ('ended_conversation', 'status', 'ConversationStatus.processing', ('status',)),
     ],
-    # The unstored Home row for audio that is not a conversation yet (flag pending_audio_card). It is
+    # The unstored Home row for audio that is not a conversation yet. It is
     # answered in the HTTP response only. Nothing is stored.
     'utils/conversations/v3/pending_audio.py': [
         (
@@ -79,7 +79,7 @@ FIELD_SITES = {
             ),
         ),
     ],
-    # A per-frame verdict (text or empty) in an upload's status result (flag batch_frame_outcomes). Not a
+    # A per-frame verdict (text or empty) in an upload's status result. Not a
     # lifecycle state: the key is a range's own label.
     'utils/batch_pipeline/frame_outcomes.py': [
         ('completed_ranges', 'status', 'status', ('capture_root', 'clock_epoch', 'end', 'start', 'status')),
@@ -3272,6 +3272,23 @@ FIELD_SITES = {
     ],
     'database/wrapped.py': [
         (
+            'claim_wrapped_generation.claim',
+            'status',
+            'WrappedStatus.PROCESSING',
+            (
+                'completed_at',
+                'error',
+                'generation_id',
+                'progress',
+                'result',
+                'schema_version',
+                'started_at',
+                'status',
+                'updated_at',
+                'year',
+            ),
+        ),
+        (
             'create_wrapped',
             'status',
             'WrappedStatus.PROCESSING',
@@ -3535,7 +3552,7 @@ FIELD_SITES = {
             "first.get('state') if first else None",
             ('segment_ids', 'state', 'waited'),
         ),
-        # Gone-head skip (rule commit_wake): the same read-only note, marked ``gone`` when the wait was skipped.
+        # Gone-head skip: the same read-only note, marked ``gone`` when the wait was skipped.
         ('_fresh_pick', 'state', "rows[0].get('state')", ('gone', 'segment_ids', 'state', 'waited')),
         ('_fresh_pick', 'state', "rows[0].get('state')", ('segment_ids', 'state', 'waited')),
     ],
@@ -4308,6 +4325,7 @@ FIELD_SITES = {
         ('extract_and_update_goal_progress', 'status', "'error'", ('message', 'status')),
         ('extract_and_update_goal_progress', 'status', "'no_update'", ('message', 'status')),
         ('extract_and_update_goal_progress', 'status', "'no_update'", ('message', 'status')),
+        ('extract_and_update_goal_progress', 'status', "'partial'", ('message', 'status', 'updates')),
         ('extract_and_update_goal_progress', 'status', "'updated'", ('status', 'updates')),
     ],
     'utils/llm/notes_agent.py': [
@@ -4858,7 +4876,6 @@ FIELD_SITES = {
         ('score_recording', 'status', "'NOT_EVALUATED'", ('reference_words', 'status')),
     ],
     'utils/stt/streaming.py': [('ProviderAccountRejection.__init__', 'status', 'status', ('status',))],
-    'utils/subscription.py': [('reconcile_basic_plan_with_stripe', 'status', 'SubscriptionStatus.active', ('status',))],
     'utils/subscription_schedule_discounts.py': [
         (
             'schedule_to_dict',

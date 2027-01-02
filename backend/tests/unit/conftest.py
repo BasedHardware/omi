@@ -439,8 +439,10 @@ def no_deleted_conversations(monkeypatch):
 @pytest.fixture(autouse=True)
 def isolated_dream_dynamic_control(monkeypatch):
     """Unit tests inject flag state instead of reading remote operator config."""
-    from config import dream_control
+    from config import dream_control, reliability_experiments
 
+    # An imported app may have bound the real store read, where DEFAULT_ON names are on with no store.
+    monkeypatch.setattr(reliability_experiments, '_resolver', None)
     monkeypatch.setattr(dream_control, '_until', float('inf'))
     monkeypatch.setattr(dream_control, '_allowed', True)
     monkeypatch.setattr(dream_control, '_refreshing', False)
@@ -496,3 +498,23 @@ def no_deletion_markers(monkeypatch):
     from database import conversation_markers
 
     monkeypatch.setattr(conversation_markers, 'deleted_ids', lambda uid, ids, **kwargs: set())
+
+
+@pytest.fixture
+def intact_conversation_sources(monkeypatch):
+    """Isolate the marker, pagination and cache tests from independent speech checks."""
+    from database import conversation_sources
+
+    monkeypatch.setattr(conversation_sources, 'sources_to_check', lambda uid, ids, **kwargs: ids)
+    monkeypatch.setattr(conversation_sources, 'withheld_sources', lambda uid, ids, **kwargs: set())
+
+
+@pytest.fixture
+def source_documents(monkeypatch):
+    """Firestore for task tests with independently stored conversation and marker documents."""
+    from database import _client
+    from tests.unit.test_external_list_nested_budget import Store
+
+    store = Store({})
+    monkeypatch.setattr(_client, '_firestore_client', store)
+    return store.rows

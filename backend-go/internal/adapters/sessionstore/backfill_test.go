@@ -10,6 +10,7 @@ import (
 )
 
 func TestBackfillReceiptSurvivesReplayAndSeal(t *testing.T) {
+	t.Parallel()
 	s, q := testStore(t)
 	ctx := t.Context()
 	const uid = "held"
@@ -55,6 +56,7 @@ func TestBackfillReceiptSurvivesReplayAndSeal(t *testing.T) {
 }
 
 func TestBackfillPurgedReceiptWaitsForSurvivors(t *testing.T) {
+	t.Parallel()
 	s, q := testStore(t)
 	ctx := t.Context()
 	const uid = "purged"

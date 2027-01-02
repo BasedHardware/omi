@@ -1195,7 +1195,6 @@ tests/unit/test_batch_admission_deadline.py	2.3
 tests/unit/test_sync_job_retention.py	2.3
 tests/unit/test_retention_contract.py	2.3
 tests/unit/test_conversation_smart_merge_audit_sdk.py	2.3
-tests/unit/test_first_week_forced_close.py	2.3
 tests/unit/test_pusher_creator_filter_first.py	2.3
 tests/unit/test_pipeline_sim.py	2.3
 tests/unit/test_llm_gateway_image_ownership_handoff.py	2.3

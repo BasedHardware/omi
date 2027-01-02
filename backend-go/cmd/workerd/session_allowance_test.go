@@ -33,6 +33,7 @@ func signOwner(method, path, subject string) string {
 }
 
 func TestSessionAllowanceIsSignedToTheRequestOwnerAndProof(t *testing.T) {
+	t.Parallel()
 	now := time.Unix(100, 0)
 	s := sessionHTTP{secret: grantSecret, clock: clock.Fixed{T: now}, byok: true}
 	owner := base64.RawURLEncoding.EncodeToString([]byte("owner"))
@@ -86,6 +87,7 @@ func TestSessionAllowanceIsSignedToTheRequestOwnerAndProof(t *testing.T) {
 }
 
 func TestSessionAdmissionObeysTheSignedAllowance(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	store, privacy, pool, q := openSessionHTTPTestStores(t)
 	now := time.Now().UTC()
@@ -155,6 +157,7 @@ func TestSessionAdmissionObeysTheSignedAllowance(t *testing.T) {
 }
 
 func TestWaitingIsReportedToItsOwnerOnly(t *testing.T) {
+	t.Parallel()
 	store, _, pool, q := openSessionHTTPTestStores(t)
 	now := time.Now().UTC()
 	edge := sessionHTTP{queue: q, store: store, secret: grantSecret, clock: clock.Fixed{T: now}}
@@ -201,6 +204,7 @@ func TestWaitingIsReportedToItsOwnerOnly(t *testing.T) {
 }
 
 func TestRepeatChecksDefaultOn(t *testing.T) {
+	t.Parallel()
 	env := fixtureEnv()
 	var cfg sessionConfig
 	if err := cfg.read(envLookup(env)); err != nil || cfg.disableRepeatCheck {

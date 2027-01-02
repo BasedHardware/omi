@@ -17,6 +17,7 @@ import (
 )
 
 func TestSummaryCohortProjectedRevision(t *testing.T) {
+	t.Parallel()
 	projection := fstest.MapFS{}
 	if got := readSummaryRevision(projection, slog.Default()); got != "" {
 		t.Fatal("unmounted projection must leave measurement disabled", got)
@@ -31,6 +32,7 @@ func TestSummaryCohortProjectedRevision(t *testing.T) {
 }
 
 func TestSummaryDeliveryRequiresMatchingObligation(t *testing.T) {
+	t.Parallel()
 	store, privacy, pool, q := openSessionHTTPTestStores(t)
 	ctx := t.Context()
 	_, err := pool.Exec(ctx, `INSERT INTO queue_tenants(uid) VALUES ('owner'),('other');

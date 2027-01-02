@@ -76,7 +76,7 @@ def test_custody_lease_covers_the_rendered_sync_request_timeout(
         outputs[name] = match[2]
     action = yaml.safe_load((root / '.github/actions/deploy-backend-stack/action.yml').read_text())
     step = next(item for item in action['runs']['steps'] if item.get('id') == 'deploy-backend-sync')
-    assert step['uses'] == 'google-github-actions/deploy-cloudrun@v3'
+    assert step['uses'] == 'google-github-actions/deploy-cloudrun@2028e2d7d30a78c6910e0632e48dd561b064884d'
     flags = step['with']['flags']
     for name, value in outputs.items():
         expression = '${{ steps.runtime-env.outputs.' + name + ' }}'

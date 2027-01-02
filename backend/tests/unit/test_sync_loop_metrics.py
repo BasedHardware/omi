@@ -1,4 +1,4 @@
-"""Unit tests for backend-sync event-loop lag probe and stall-frame watchdog."""
+"""Unit tests for backend-sync and backend-integration event-loop lag probe and stall-frame watchdog."""
 
 from __future__ import annotations
 
@@ -6,6 +6,7 @@ import asyncio
 import contextvars
 import logging
 import re
+import threading
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -90,13 +91,13 @@ def test_watchdog_step_logs_once_per_cooldown_and_counts_stalls(caplog):
 
 
 @pytest.mark.asyncio
-async def test_start_sync_loop_lag_probe_scoped_to_backend_sync_and_idempotent(monkeypatch):
+async def test_worker_loop_lag_probe_skips_other_services_and_is_idempotent_on_sync(monkeypatch):
     monkeypatch.setattr(sync_loop, '_active', None)
     monkeypatch.delenv('K_SERVICE', raising=False)
-    assert sync_loop.start_sync_loop_lag_probe() is None
+    assert sync_loop.start_worker_loop_lag_probe() is None
 
     monkeypatch.setenv('K_SERVICE', 'backend')
-    assert sync_loop.start_sync_loop_lag_probe() is None
+    assert sync_loop.start_worker_loop_lag_probe() is None
 
     monkeypatch.setenv('K_SERVICE', 'backend-sync')
     shutdown_handlers = []
@@ -105,9 +106,9 @@ async def test_start_sync_loop_lag_probe_scoped_to_backend_sync_and_idempotent(m
     token = req_var.set('leaked-request-state')
     before_count = sync_loop.SYNC_EVENT_LOOP_LAG_SECONDS._sum.get()
     try:
-        task = sync_loop.start_sync_loop_lag_probe(app, interval=0.01, poll_interval=0.02, threshold=10.0)
+        task = sync_loop.start_worker_loop_lag_probe(app, interval=0.01, poll_interval=0.02, threshold=10.0)
         assert task is not None
-        assert sync_loop.start_sync_loop_lag_probe(app) is task
+        assert sync_loop.start_worker_loop_lag_probe(app) is task
         assert len(shutdown_handlers) == 1 and shutdown_handlers[0][0] == 'shutdown'
         await asyncio.sleep(0.04)
         # Trigger shutdown cleanly.
@@ -119,18 +120,63 @@ async def test_start_sync_loop_lag_probe_scoped_to_backend_sync_and_idempotent(m
         monkeypatch.setattr(sync_loop, '_active', None)
 
 
-def test_sync_loop_metrics_admitted_by_cloud_run_sync_gmp_profile():
-    profile = yaml.safe_load((_REPO_ROOT / 'backend/deploy/cloud_run_gmp_sync.yaml').read_text())
+@pytest.mark.asyncio
+async def test_integration_stall_samples_blocked_loop_and_observes_lag(monkeypatch, caplog):
+    monkeypatch.setattr(sync_loop, '_active', None)
+    monkeypatch.setenv('K_SERVICE', 'backend-integration')
+    before = sync_loop.INTEGRATION_EVENT_LOOP_LAG_SECONDS._sum.get()
+    stalls = sync_loop.INTEGRATION_EVENT_LOOP_STALLS_TOTAL._value.get()
+    sync_stalls = sync_loop.SYNC_EVENT_LOOP_STALLS_TOTAL._value.get()
+    sampled = threading.Event()
+    warning = sync_loop.logger.warning
+
+    def log_sample(*args):
+        warning(*args)
+        sampled.set()
+
+    def block_loop(private_payload):
+        # Only the watchdog thread can wake the blocked event loop.
+        assert sampled.wait(2)
+
+    monkeypatch.setattr(sync_loop.logger, 'warning', log_sample)
+    caplog.set_level(logging.WARNING, logger=sync_loop.__name__)
+    handlers = []
+    app = SimpleNamespace(router=SimpleNamespace(add_event_handler=lambda ev, fn: handlers.append(fn)))
+    task = sync_loop.start_worker_loop_lag_probe(app, interval=0.005, threshold=0.05, poll_interval=0.01)
+    assert task is not None
+    try:
+        assert sync_loop.start_worker_loop_lag_probe(app) is task
+        await asyncio.sleep(0)
+        block_loop('private-should-never-appear')
+    finally:
+        handlers[0]()
+        await asyncio.wait_for(task, timeout=1)
+    assert sync_loop.INTEGRATION_EVENT_LOOP_LAG_SECONDS._sum.get() - before >= 0.04
+    assert sync_loop.INTEGRATION_EVENT_LOOP_STALLS_TOTAL._value.get() == stalls + 1
+    assert sync_loop.SYNC_EVENT_LOOP_STALLS_TOTAL._value.get() == sync_stalls
+    logs = [r.getMessage() for r in caplog.records if 'event=integration_event_loop_stall' in r.getMessage()]
+    assert len(logs) == 1
+    assert ':block_loop:' in logs[0]
+    assert 'private-should-never-appear' not in logs[0]
+    assert len(logs[0].split(' <- ')) <= sync_loop.MAX_LOGGED_FRAMES
+
+
+@pytest.mark.parametrize(
+    'role,profile_name',
+    [('sync', 'cloud_run_gmp_sync.yaml'), ('integration', 'cloud_run_gmp_backend_integration.yaml')],
+)
+def test_loop_metrics_admitted_by_cloud_run_gmp_profile(role, profile_name):
+    profile = yaml.safe_load((_REPO_ROOT / 'backend/deploy' / profile_name).read_text())
     relabel = profile['spec']['endpoints'][0]['metricRelabeling']
     keep_regex = next(rule['regex'] for rule in relabel if rule.get('action') == 'keep')
     drop_regexes = [
         rule['regex'] for rule in relabel if rule.get('action') == 'drop' and rule.get('sourceLabels') == ['__name__']
     ]
     for metric_name in (
-        'omi_sync_event_loop_lag_seconds_bucket',
-        'omi_sync_event_loop_lag_seconds_count',
-        'omi_sync_event_loop_lag_seconds_sum',
-        'omi_sync_event_loop_stalls_total',
+        f'omi_{role}_event_loop_lag_seconds_bucket',
+        f'omi_{role}_event_loop_lag_seconds_count',
+        f'omi_{role}_event_loop_lag_seconds_sum',
+        f'omi_{role}_event_loop_stalls_total',
     ):
-        assert re.fullmatch(keep_regex, metric_name), f'{metric_name} not kept by cloud_run_gmp_sync.yaml'
+        assert re.fullmatch(keep_regex, metric_name), f'{metric_name} not kept by {profile_name}'
         assert not any(re.fullmatch(rx, metric_name) for rx in drop_regexes), f'{metric_name} dropped'

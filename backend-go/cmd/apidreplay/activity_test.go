@@ -23,6 +23,7 @@ import (
 // the real Python app on three read routes; the hook records on exactly the routes
 // cmd/apid/python_activity.json marks, as cmd/apid installs it.
 func TestActivityOnReadOnlyRoutes(t *testing.T) {
+	t.Parallel()
 	records := pythonRecords(t)
 	replay(t, "testdata/activity", func(t *testing.T, e env) apix.Unit {
 		t.Helper()

@@ -6,15 +6,12 @@
 package pgtest
 
 import (
-	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"fmt"
 	"net/url"
-	"os"
 	"testing"
 	"time"
-
-	"github.com/jackc/pgx/v5"
 )
 
 const (
@@ -33,44 +30,23 @@ const (
 // ends. Without URLEnv the test is skipped, or fails when RequiredEnv is 1.
 func New(tb testing.TB) string {
 	tb.Helper()
-	admin := os.Getenv(URLEnv)
-	if admin == "" {
-		if os.Getenv(RequiredEnv) == "1" {
-			tb.Fatalf("%s is not set and %s=1: this run must not skip database tests", URLEnv, RequiredEnv)
-		}
-		tb.Skipf("set %s to a disposable Postgres 16 server (see `make check`)", URLEnv)
-	}
-	parsed, err := url.Parse(admin)
-	if err != nil {
-		tb.Fatalf("parse %s: %v", URLEnv, err)
-	}
-	suffix := make([]byte, 8)
-	if _, err := rand.Read(suffix); err != nil {
-		tb.Fatal(err)
-	}
-	name := "t_" + hex.EncodeToString(suffix)
-	exec(tb, admin, "CREATE DATABASE "+name)
-	tb.Cleanup(func() { exec(tb, admin, "DROP DATABASE IF EXISTS "+name+" WITH (FORCE)") })
-	parsed.Path = "/" + name
-	return parsed.String()
+	return create(tb, server(tb), "")
 }
 
-// exec runs one statement on the admin connection. name is generated here from hex digits,
-// so the statement text holds no outside input.
-func exec(tb testing.TB, admin, statement string) {
-	tb.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), setupLimit)
-	defer cancel()
-	conn, err := pgx.Connect(ctx, admin)
+// newName returns a database name no other test, package or worktree uses.
+func newName() (string, error) {
+	suffix := make([]byte, 8)
+	if _, err := rand.Read(suffix); err != nil {
+		return "", err
+	}
+	return "t_" + hex.EncodeToString(suffix), nil
+}
+
+func databaseURL(admin, name string) (string, error) {
+	parsed, err := url.Parse(admin)
 	if err != nil {
-		tb.Fatalf("connect to %s: %v", URLEnv, err)
+		return "", fmt.Errorf("parse %s: %w", URLEnv, err)
 	}
-	defer func() {
-		if err := conn.Close(ctx); err != nil {
-			tb.Errorf("close admin connection: %v", err)
-		}
-	}()
-	if _, err := conn.Exec(ctx, statement); err != nil {
-		tb.Fatalf("%s: %v", statement, err)
-	}
+	parsed.Path = "/" + name
+	return parsed.String(), nil
 }

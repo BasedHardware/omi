@@ -10,8 +10,10 @@ import time
 import tomllib
 
 import pytest
+import yaml
 
 from diarizer import batch_pipeline_runtime as runtime
+from tests.support.ast_scan import ImportTreesByPath, cyclic_gc_paused
 
 BACKEND_DIR = Path(__file__).resolve().parents[2]
 EMBEDDING_ENV = {
@@ -87,6 +89,21 @@ def test_sigterm_reaches_the_server_only_after_its_drain():
     assert child.process.signals == [signal.SIGTERM]
 
 
+def test_production_drain_outlasts_neg_detach_and_the_gateway_policy_drains_connections():
+    assert runtime.LIVE_EMBEDDING_DRAIN_SECONDS == 25.0
+    assert runtime.LIVE_EMBEDDING_DRAIN_SECONDS >= 13  # NEG detach measured at up to 12.5s.
+    assert runtime.LIVE_EMBEDDING_DRAIN_SECONDS + 30 <= 480  # Uvicorn's graceful drain fits the pod grace.
+    chart = BACKEND_DIR / 'charts' / 'batch-pipeline-worker'
+    template = (chart / 'templates' / 'live-embedding.yaml').read_text(encoding='utf-8')
+    assert (
+        '    connectionDraining:\n' '      drainingTimeoutSec: {{ int .Values.liveEmbedding.gatewayTimeoutSeconds }}\n'
+    ) in template
+    values = yaml.safe_load((chart / 'prod_omi_batch-pipeline-worker_values.yaml').read_text(encoding='utf-8'))
+    defaults = yaml.safe_load((chart / 'values.yaml').read_text(encoding='utf-8'))
+    merged = {**defaults['liveEmbedding'], **values['liveEmbedding']}
+    assert merged['gatewayTimeoutSeconds'] == 30
+
+
 def test_supervisor_adds_the_server_after_the_pumps_and_restarts_the_pod_when_it_exits():
     pumps = [runtime.WorkerProcess(index, 0, FakePopen()) for index in range(2)]
     server = runtime.EmbeddingProcess(2, 0, FakePopen())
@@ -160,7 +177,9 @@ def batch_image_closure():
     sys.modules[spec.name] = module
     spec.loader.exec_module(module)
     contract = next(c for c in module.load_contracts() if c.name == 'batch-pipeline-worker')
-    return contract.entrypoints, set(module.third_party_dependency_modules(contract))
+    with cyclic_gc_paused():
+        dependencies = module.third_party_dependency_modules(contract, _trees=ImportTreesByPath(module._import_tree))
+    return contract.entrypoints, set(dependencies)
 
 
 def test_batch_image_lock_carries_the_t4_server_pins_and_the_probe_sees_them(batch_image_closure):

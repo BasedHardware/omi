@@ -437,7 +437,6 @@ async def run_process(store: Any, artifacts: Any, registry: CollectorRegistry, s
             # GPU batch hands over after the TTL. Fails open on store errors.
             leader=pump_leader,
             inline_metrics=False,  # supervise() samples on its own task.
-            # Reliability experiment commit_wake: the hook decides per owner and sends nothing while it is off.
             on_committed=commit_wake_sender_from_env(count=commit_wake_count) if local else None,
         )
         # One child per pod publishes the local heartbeat and contends for the
@@ -504,8 +503,9 @@ class WorkerProcess:
 # a pod once its model has loaded. It needs the MPS daemon and a device cap.
 LIVE_EMBEDDING_PORT_ENV = 'BATCH_PIPELINE_LIVE_EMBEDDING_PORT'
 LIVE_EMBEDDING_MEMORY_ENV = 'BATCH_PIPELINE_LIVE_EMBEDDING_MEMORY_LIMIT'
-# Serving on after SIGTERM while the endpoint removal reaches every caller's node.
-LIVE_EMBEDDING_DRAIN_SECONDS = 10.0
+# Serve on after SIGTERM: NEG detach took 11.8-12.5s (apid, 2026-12-15) and this pod has no preStop,
+# so match apid's 25s sleep to avoid Gateway 502s on rolls and preemptions (25 + 30 fits the 480s grace).
+LIVE_EMBEDDING_DRAIN_SECONDS = 25.0
 
 
 def live_embedding_config() -> tuple[int, str, float] | None:

@@ -2,7 +2,6 @@ package apidreplay
 
 import (
 	"context"
-	"os"
 	"testing"
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/appsstore"
@@ -12,16 +11,16 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/api/mcpoauth"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix/apitest"
-	"github.com/BasedHardware/omi/backend-go/internal/platform/redisx/redistest"
 )
 
 func TestWave9PureReads(t *testing.T) {
+	t.Parallel()
 	records := pythonRecords(t)
 	activity := func(d *apitest.Deps) { d.RecordsActivity = records }
 	t.Run("wave9-appscatalog", func(t *testing.T) {
-		// The catalog keys are global. Reserve them before replay seeds Redis,
-		// then check each warm-cache read and remove its seed between cases.
-		keys := reserveCatalogKeys(t, redistest.Open(t, os.Getenv))
+		t.Parallel()
+		// Check each warm-cache read of the global catalog keys.
+		keys := catalogKeys()
 		replay(t, "testdata/wave9-appscatalog", func(t *testing.T, e env) apix.Unit {
 			t.Helper()
 			for _, key := range keys {
@@ -44,6 +43,7 @@ func TestWave9PureReads(t *testing.T) {
 		}, activity)
 	})
 	t.Run("wave9-integrations", func(t *testing.T) {
+		t.Parallel()
 		replay(t, "testdata/wave9-integrations", func(t *testing.T, e env) apix.Unit {
 			t.Helper()
 			store, err := integrationsstore.New(e.Docs, e.Redis)
@@ -54,6 +54,7 @@ func TestWave9PureReads(t *testing.T) {
 		}, activity)
 	})
 	t.Run("wave9-mcp-metadata", func(t *testing.T) {
+		t.Parallel()
 		replay(t, "testdata/wave9-mcp-metadata", func(t *testing.T, e env) apix.Unit {
 			t.Helper()
 			unit, err := mcpoauth.MetadataUnit(mcpoauth.MetadataConfig{

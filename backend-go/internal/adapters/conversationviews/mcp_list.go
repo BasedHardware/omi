@@ -24,8 +24,13 @@ type mcpList struct {
 	unreadable bool
 }
 
+// newMCPList bounds an MCP page to 500 documents.
 func (s *Store) newMCPList(tx docstore.TenantReadTx, uid string, b *viewBudget) *mcpList {
 	b.MaxDocuments = min(b.MaxDocuments, 500)
+	return s.newCardList(tx, uid, b)
+}
+
+func (s *Store) newCardList(tx docstore.TenantReadTx, uid string, b *viewBudget) *mcpList {
 	reader := speechReader{tx, b, pageMarkers{}}
 	return &mcpList{speechReader: reader, store: s, uid: uid, cards: disclosure.OwnerPage(reader, uid)}
 }
@@ -289,7 +294,7 @@ func (l *mcpList) reuseSpeech(r docstore.ScanRow, view readmodel.Row, revision, 
 	var err error
 	// Reuse the decoded projection, including when the entire card fits.
 	if lines, loaded := view["transcript_segments"].([]any); loaded {
-		if disclosure.Mixed(r.Fields) && !disclosure.Mixed(view) {
+		if disclosure.NeedsProjection(r.Fields) && !disclosure.NeedsProjection(view) {
 			revision, err = cutRevision(lines)
 			if err != nil {
 				return nil, err

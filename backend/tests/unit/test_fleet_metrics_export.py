@@ -83,4 +83,4 @@ def test_all_snapshot_labels_and_buckets_fit_fleet_scrape_budget():
         accepted.labels(*labels).inc()
     accepted_series = sum(len(f.samples) for f in accepted.collect())
     # The analytical bound includes created series even when export disables them.
-    assert 3842 + actual + pass_series + accepted_series <= max_series() < 10_000
+    assert 3992 + actual + pass_series + accepted_series <= max_series() < 10_000

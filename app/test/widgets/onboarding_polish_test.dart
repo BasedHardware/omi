@@ -170,6 +170,12 @@ void main() {
     expect(blockedFailureReason(DevicePairingBlockedReason.scannerUnavailable), Reason.unknown);
   });
 
+  test('nearby device count uses sentence case for one and many', () {
+    final l10n = AppLocalizationsEn();
+    expect(l10n.devicesFoundNearby(1), '1 device nearby');
+    expect(l10n.devicesFoundNearby(2), '2 devices nearby');
+  });
+
   testWidgets('every failure reason displays its actionable copy and emits once per presentation', (tester) async {
     viewport(tester);
     final l10n = AppLocalizationsEn();
@@ -179,9 +185,9 @@ void main() {
       Reason.nearbyDevicesDenied: 'Omi needs this permission to find and connect to your wearable.',
       Reason.locationPermissionMissing: 'This version of Android needs Location access to find your Omi.',
       Reason.notFoundOrDropped:
-          "Couldn't reach your Omi. Make sure it's charged, close to your phone, and its light is blinking, then try again.",
+          "Check that your Omi is charged and its light is red. Hold it near your phone and try again.",
       Reason.staleBond: 'Forget Omi in your phone’s Bluetooth settings, then try pairing again.',
-      Reason.unknown: 'An error occurred. Please try again.',
+      Reason.unknown: "We couldn't connect. Let's try again.",
     };
     for (final platform in [TargetPlatform.iOS, TargetPlatform.android]) {
       final events = <RegisteredEvent>[];

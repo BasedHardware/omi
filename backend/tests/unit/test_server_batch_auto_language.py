@@ -314,17 +314,7 @@ async def test_manifest_proof_binds_original_bytes_and_rechecks_privacy(monkeypa
     assert regional in allowed and reference['generation'] == 321
 
 
-async def test_vad_gaps_are_classified_instead_of_inheriting_first_speech_language(monkeypatch):
-    work, wav, vendor, _ = classifiers(monkeypatch, seconds=65)
-    monkeypatch.setattr(
-        record_language, 'inspect_audio', lambda *_: (b'\x01\x00' * (16000 * 65), 65, [{'start': 0, 'end': 2}])
-    )
-    vendor.side_effect = [LanguageDecision('en', 0.99, 'audio_lid', 30), LanguageDecision('ja', 0.99, 'audio_lid', 30)]
-    assert (await record_language.classify_wav(work, wav, Allowed()))['stt_language'] == 'und'
-    assert vendor.call_count == 2
-
-
-async def test_slow_network_proof_never_occupies_shared_sync_worker(monkeypatch):
+async def test_slow_network_proof_releases_the_audio_inspection_worker(monkeypatch):
     work, wav, vendor, _ = classifiers(monkeypatch, seconds=2)
     started, release = threading.Event(), threading.Event()
 
@@ -334,13 +324,15 @@ async def test_slow_network_proof_never_occupies_shared_sync_worker(monkeypatch)
         return LanguageDecision('en', 0.99, 'audio_lid', 2)
 
     vendor.side_effect = slow_probe
-    with ThreadPoolExecutor(1) as sync, ThreadPoolExecutor(1) as network:
-        monkeypatch.setattr(record_language, 'sync_executor', sync)
+    with ThreadPoolExecutor(1) as serving, ThreadPoolExecutor(1) as network:
+        select_pool = Mock(return_value=serving)
+        monkeypatch.setattr(record_language, 'batch_serving_executor', select_pool)
         monkeypatch.setattr(record_language, 'record_language_executor', network)
         task = asyncio.create_task(record_language.classify_wav(work, wav, Allowed()))
         try:
             assert await asyncio.to_thread(started.wait, 2)
-            assert await asyncio.wait_for(record_language.run_blocking(sync, lambda: True), 1)
+            select_pool.assert_called_once_with()
+            assert await asyncio.wait_for(record_language.run_blocking(serving, lambda: True), 1)
             assert not task.done()
         finally:
             release.set()
@@ -348,20 +340,13 @@ async def test_slow_network_proof_never_occupies_shared_sync_worker(monkeypatch)
         assert proof['stt_language'] == 'en'
 
 
-def speech_first_on(monkeypatch):
-    from config import reliability_experiments
-
-    monkeypatch.setenv(reliability_experiments.ENV, reliability_experiments.SPEECH_FIRST_LID_FLAG_KEY)
-
-
 def strict_spans(monkeypatch, spans, seconds=65):
     monkeypatch.setattr(record_language, 'inspect_audio', lambda *_: (b'\x01\x00' * (16000 * seconds), seconds, spans))
 
 
 async def test_speech_first_skips_silent_windows_so_a_quiet_stretch_cannot_refuse_the_unit(monkeypatch):
-    # speech_first_lid: the 30-60 s and tail windows hold no strict speech. Their vendor answer would be Japanese
+    # The 30-60 s and tail windows hold no strict speech. Their vendor answer would be Japanese
     # (near-silence), which refused the whole English unit to und and sent it to multilingual vendor recovery.
-    speech_first_on(monkeypatch)
     work, wav, vendor, own = classifiers(monkeypatch, seconds=65)
     own.return_value = SelfVerdict('en', 0.999, 0.999, 12)
     strict_spans(monkeypatch, [{'start': 0, 'end': 12}])
@@ -372,7 +357,6 @@ async def test_speech_first_skips_silent_windows_so_a_quiet_stretch_cannot_refus
 
 
 async def test_speech_first_still_refuses_a_window_whose_speech_fails(monkeypatch):
-    speech_first_on(monkeypatch)
     work, wav, vendor, own = classifiers(monkeypatch, seconds=65)
     own.return_value = SelfVerdict('en', 0.999, 0.999, 12)
     strict_spans(monkeypatch, [{'start': 0, 'end': 12}, {'start': 40, 'end': 50}])
@@ -382,7 +366,6 @@ async def test_speech_first_still_refuses_a_window_whose_speech_fails(monkeypatc
 
 
 async def test_speech_first_proves_thin_speech_on_its_fullest_window(monkeypatch):
-    speech_first_on(monkeypatch)
     work, wav, vendor, _ = classifiers(monkeypatch, seconds=65)
     strict_spans(monkeypatch, [{'start': 5, 'end': 5.6}, {'start': 40, 'end': 40.8}])
     proof = await record_language.classify_wav(work, wav, Allowed())
@@ -391,7 +374,6 @@ async def test_speech_first_proves_thin_speech_on_its_fullest_window(monkeypatch
 
 
 async def test_speech_first_sends_no_probe_for_a_unit_under_a_second_of_speech(monkeypatch):
-    speech_first_on(monkeypatch)
     work, wav, vendor, own = classifiers(monkeypatch, seconds=65)
     strict_spans(monkeypatch, [{'start': 3, 'end': 3.4}])
     assert (await record_language.classify_wav(work, wav, Allowed()))['stt_language'] == 'und'

@@ -373,7 +373,18 @@ def test_profile_text_edit_clears_stale_memory_ids(monkeypatch):
 
     profile = {'profile_text': '- previous', 'source_memory_ids': ['old']}
     monkeypatch.setattr(refresh.users_db, '_get_ai_user_profile_from_firestore', lambda uid: profile)
-    monkeypatch.setattr(refresh.users_db, 'db', Mock())
+    db = Mock()
+
+    def apply_update(updates):
+        for path, value in updates.items():
+            key = path.removeprefix('ai_user_profile.')
+            if value is refresh.users_db.firestore.DELETE_FIELD:
+                profile.pop(key, None)
+            else:
+                profile[key] = value
+
+    db.collection.return_value.document.return_value.update.side_effect = apply_update
+    monkeypatch.setattr(refresh.users_db, 'db', db)
     monkeypatch.setattr(refresh.users_db, 'invalidate', Mock())
     assert refresh.users_db.update_ai_user_profile(UID, data_sources_used=3)['source_memory_ids'] == ['old']
     edited = refresh.users_db.update_ai_user_profile(UID, profile_text='- corrected', source='user_edit')
@@ -742,3 +753,25 @@ def test_profile_history_requests_model_visibility(monkeypatch):
     monkeypatch.setattr(refresh.chat_db, 'get_messages', history)
     refresh._messages(UID)
     history.assert_called_once_with(UID, limit=refresh.MESSAGE_LIMIT, for_model=True)
+
+
+def test_stage2_prompt_drops_past_facts_the_new_profile_does_not_support(monkeypatch):
+    prompts: list[str] = []
+
+    def fake_invoke(uid, system_prompt, user_prompt):
+        prompts.append(system_prompt)
+        return '- Lives in Seattle'
+
+    monkeypatch.setattr(refresh.profile_llm, '_invoke', fake_invoke)
+    REAL_PROFILE_SYNTHESIZE(
+        UID,
+        refresh.profile_llm.ProfileSources(memories=['Lives in Seattle']),
+        past_profiles=['- Works at SecretCo'],
+        latest_past_user_edited=True,
+    )
+
+    stage2 = prompts[-1]
+    assert len(prompts) == 2
+    assert 'only if the NEW profile still supports it' in stage2
+    assert 'drop its lines the NEW profile does not support' in stage2
+    assert 'keep its statements' not in stage2

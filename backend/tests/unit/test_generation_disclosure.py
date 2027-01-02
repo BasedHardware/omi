@@ -5,12 +5,16 @@ from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
 
 from models.conversation import Conversation
+from routers import conversations_v3_tasks as tasks
 from tests.unit.test_translation_onopen import FakeService, configure, conversation
-from utils.conversations import meeting_context_pack, onopen_translation, process_conversation as processing
+from utils.conversations import generation_disclosure, media_disclosure, meeting_context_pack, onopen_translation
+from utils.conversations import process_conversation as processing
 from utils.conversations.v3 import outline
-from utils.llm import goals
+from utils.llm import goals, working_observations
 
 NOW = datetime.now(timezone.utc)
 END = NOW + timedelta(seconds=5)
@@ -152,8 +156,6 @@ def test_unavailable_owner_evidence_never_records_deletion(monkeypatch):
 
 
 def test_locked_owner_can_generate_without_becoming_context():
-    from utils.conversations import generation_disclosure
-
     raw = row(is_locked=True)
     item = Conversation(**raw)
     assert generation_disclosure.conversation_allowed('owner', item)
@@ -173,8 +175,6 @@ def test_replay_cannot_resume_or_supply_titles_across_a_restricted_group():
 
 
 def test_revision_change_is_a_sync_fence(monkeypatch):
-    from utils.conversations import generation_disclosure
-
     item = Conversation(**row(sync_content_revision=1))
     monkeypatch.setattr(
         processing.search_disclosure.conversations,
@@ -185,10 +185,83 @@ def test_revision_change_is_a_sync_fence(monkeypatch):
         generation_disclosure.current('owner', item, check_marker=False)
 
 
+def assert_reconcile_fenced(monkeypatch, caplog, run, reason='persistence_fenced'):
+    async def reconcile(uid, *, background):
+        run(uid)
+        pytest.fail('processing continued after the disclosure fence')
+
+    monkeypatch.setattr(tasks.service, 'reconcile', reconcile)
+    app = FastAPI()
+    app.include_router(tasks.router)
+    app.dependency_overrides[tasks.verify_cloud_tasks_oidc] = lambda: 0
+    races = tasks.metrics.RACES.labels('processing_source_changed')
+    before = races._value.get()
+    with TestClient(app) as client:
+        response = client.post('/v1/conversations-v3/reconcile', json={'uid': 'owner'})
+    assert response.status_code == 409
+    assert response.json() == {'status': 'retry', 'reason': reason}
+    assert races._value.get() == before + (reason == 'persistence_fenced')
+    assert not any(record.exc_info for record in caplog.records)
+
+
+@pytest.mark.parametrize('change', [{'sync_content_revision': 2}, {'deleted': True}], ids=['revision', 'deleted'])
+def test_reconcile_fences_memory_at_l1_dispatch(monkeypatch, caplog, change):
+    current = row(sync_content_revision=1, v3_recording_ids=['recording'])
+    item = Conversation(**current)
+    model, store = Mock(), Mock()
+    monkeypatch.setattr(processing, 'require_active_account', Mock())
+    monkeypatch.setattr(media_disclosure, 'get_firestore_client', Mock())
+    monkeypatch.setattr(media_disclosure, 'is_visible', lambda *a, **kw: True)
+    monkeypatch.setattr(media_disclosure, 'generation_page', lambda *a: (current, {}))
+    monkeypatch.setattr(
+        media_disclosure, 'read_card', lambda uid, cid, evidence, **kw: media_disclosure.CardRead(evidence)
+    )
+
+    def extract(uid):
+        with generation_disclosure.processing_pass():
+            assert generation_disclosure.conversation_allowed(uid, item)
+            guard = processing._memory_model_dispatch_guard(uid, Mock(), Mock(), conversation=item)
+            current.update(change)
+            items = working_observations.extract_l1_memory_archive_items_from_text(
+                uid=uid, source_id=item.id, source_type='conversation', text=TEXT, llm=model, before_model_call=guard
+            )
+            store(items)
+
+    assert_reconcile_fenced(monkeypatch, caplog, extract)
+    model.invoke.assert_not_called()
+    store.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    'change,reason',
+    [({'sync_content_revision': 2}, 'persistence_fenced'), ({'v3_audio_purge_pending': True}, 'dependency_warming')],
+)
+def test_reconcile_fences_changed_speech_at_summary_dispatch(monkeypatch, caplog, change, reason):
+    current = row(sync_content_revision=1)
+    item = Conversation(**current)
+    model, persist = Mock(), Mock()
+    monkeypatch.setattr(processing, 'deleted_ids', lambda *a: set())
+    monkeypatch.setattr(
+        processing.search_disclosure.conversations, 'get_conversation_raw_snapshot', lambda *a, **kw: current
+    )
+    monkeypatch.setattr(processing.funded_processing, 'enabled', lambda *a: False)
+    monkeypatch.setattr(processing, '_enrich_meeting_context', lambda *a: None)
+    monkeypatch.setattr(processing, 'resolve_speakers_for_processing', lambda *a, **kw: False)
+    monkeypatch.setattr(processing.lifecycle_service, 'persist_processed_conversation', persist)
+
+    def structured(*args, revision_checkpoint, **kwargs):
+        current.update(change)
+        revision_checkpoint('pre_notes')
+        return model()
+
+    monkeypatch.setattr(processing, '_get_structured', structured)
+    assert_reconcile_fenced(monkeypatch, caplog, lambda uid: processing.process_conversation(uid, 'en', item), reason)
+    model.assert_not_called()
+    persist.assert_not_called()
+
+
 @pytest.mark.parametrize('kind', ['ordinary', 'v3', 'unknown'])
 def test_generation_requires_recording_evidence_only_for_recorded_parts(kind):
-    from utils.conversations import generation_disclosure
-
     parts = [
         dict(id=key, started_at=NOW.isoformat(), finished_at=END.isoformat(), speech=speech)
         for key, speech in [('left', 'ordinary'), ('right', kind)]
@@ -211,3 +284,38 @@ def test_undecodable_recovery_has_no_generation_checkpoint(trigger):
     )
     assert not structured.title and not structured.overview and not discarded
     step.assert_not_called()
+
+
+@pytest.mark.parametrize('outage', ['conversation', 'task', None])
+def test_wrapped_rechecks_task_provenance_and_aborts_on_unavailable(monkeypatch, outage):
+    from utils.wrapped import generate_2025 as wrapped
+    from database.conversation_markers import ConversationMarkersUnavailable
+    from utils.action_item_visibility import TASK_SOURCE_FIELDS
+    from utils.conversations import media_disclosure
+
+    monkeypatch.setattr(wrapped, 'generated_compute_allowed', Mock(return_value=True))
+    monkeypatch.setattr(wrapped, '_update_progress', Mock())
+    monkeypatch.setattr(wrapped.notification_db, 'get_user_time_zone', Mock(return_value='UTC'))
+    rows = [{'id': 'note'}] if outage == 'conversation' else []
+    monkeypatch.setattr(wrapped.conversations_db, 'get_conversations_without_photos', Mock(return_value=rows))
+    monkeypatch.setattr(media_disclosure, 'read_card', Mock(side_effect=media_disclosure.CardUnreadable))
+    lookup = Mock(return_value=[], side_effect=ConversationMarkersUnavailable if outage == 'task' else None)
+    monkeypatch.setattr(wrapped.conversations_db, 'get_conversations_by_id_without_photos', lookup)
+
+    def tasks(**kwargs):
+        row = {'description': 'Removed task'}
+        if kwargs.get('extra_fields') == TASK_SOURCE_FIELDS:
+            row['evidence_refs'] = [{'kind': 'conversation', 'id': 'removed'}]
+        return [row]
+
+    monkeypatch.setattr(wrapped.action_items_db, 'get_action_items', tasks)
+    stats = Mock(side_effect=RuntimeError('stop before generation'))
+    monkeypatch.setattr(wrapped, '_compute_all_stats', stats)
+    update = Mock()
+    monkeypatch.setattr(wrapped.wrapped_db, 'update_wrapped_status', update)
+    wrapped.generate_wrapped_2025('owner')
+    if outage:
+        stats.assert_not_called()
+        assert update.call_args.args[2] == wrapped.WrappedStatus.ERROR
+    else:
+        assert stats.call_args.args[:3] == ([], 0, 0)

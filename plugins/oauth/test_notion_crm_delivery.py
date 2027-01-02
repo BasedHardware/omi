@@ -24,7 +24,7 @@ from test_db_credential_store import FakeDocRef, FakeFirestore
 import db
 from backend.testing.plugin_transport_test_keys import config_for
 from backend.utils.plugin_transport import PluginTransport
-from oauth import client, conversation_created
+from oauth import client, conversation_created, notion_crm_auth
 
 UID = "user-1"
 TRANSPORT = PluginTransport("notion-crm", "https://plugins.example.test")
@@ -118,18 +118,21 @@ class DeliveryTestCase(unittest.TestCase):
 
     def deliver(self, conversation="c1", title="Weekly sync", overview="Sample"):
         started = datetime(2026, 1, 1, tzinfo=timezone.utc)
-        return self.http.post(
-            "/notion-crm",
-            params={"uid": UID},
-            headers={"X-Omi-Idempotency-Key": f"key-{conversation}"},
-            json={
-                "id": conversation,
-                "created_at": started.isoformat(),
-                "started_at": started.isoformat(),
-                "finished_at": (started + timedelta(minutes=5)).isoformat(),
-                "structured": {"title": title, "overview": overview, "category": "work"},
-            },
-        )
+        payload = {
+            "id": conversation,
+            "created_at": started.isoformat(),
+            "started_at": started.isoformat(),
+            "finished_at": (started + timedelta(minutes=5)).isoformat(),
+            "structured": {"title": title, "overview": overview, "category": "work"},
+        }
+        return self.post_signed(payload, f"key-{conversation}")
+
+    def post_signed(self, payload, key=None):
+        url = TRANSPORT.base_url + "/notion-crm?uid=" + UID
+        headers = TRANSPORT.delivery_headers(UID, url, payload, idempotency_key=key)
+        if key:
+            headers["X-Omi-Idempotency-Key"] = key
+        return self.http.post(url, headers=headers, json=payload)
 
 
 class AnswerTests(DeliveryTestCase):
@@ -187,12 +190,22 @@ class SavedOnceTests(DeliveryTestCase):
         self.deliver("c2")
         self.assertEqual(len(self.notion.pages), 2)
 
-    def test_a_redis_outage_still_saves(self):
+    def test_a_redis_outage_before_the_credential_is_spent_is_tried_again(self):
+        broken = mock.Mock(side_effect=db.redis.exceptions.ConnectionError())
+        with mock.patch.object(self.redis, "execute_command", broken):
+            self.assertEqual(self.deliver().status_code, 503)
+        self.assertEqual(self.notion.pages, [])
+        self.assertEqual(self.deliver().status_code, 200)
+        self.assertEqual(len(self.notion.pages), 1)
+
+    def test_a_redis_outage_after_the_credential_is_spent_still_saves(self):
         broken = mock.Mock(side_effect=db.redis.exceptions.ConnectionError())
         with mock.patch.object(self.redis, "execute_command", broken), mock.patch.object(
             self.redis, "pipeline", broken
         ), mock.patch.object(
             conversation_created, "get_notion_crm_connection", return_value=("key-1", "db-1", "")
+        ), mock.patch.object(
+            notion_crm_auth, "_consume_nonce"
         ):
             self.assertEqual(self.deliver().status_code, 200)
             self.notion.fail = {"database": [404]}
@@ -240,7 +253,7 @@ class ReconnectTests(DeliveryTestCase):
         super().setUp()
         self.fs = FakeFirestore()
         for patcher in (
-            mock.patch.dict(os.environ, PLUGIN_CREDENTIAL_STORE="dual", OMI_NOTION_CRM_AUTH_MODE="enforce"),
+            mock.patch.dict(os.environ, PLUGIN_CREDENTIAL_STORE="dual"),
             mock.patch.object(db, "_get_firestore", return_value=self.fs),
             mock.patch.object(db, "_run_transaction", self.fs.run),
         ):
@@ -251,9 +264,7 @@ class ReconnectTests(DeliveryTestCase):
 
     def signed_delivery(self, conversation="c1"):
         payload = {"id": conversation, "created_at": "2026-01-01T00:00:00Z", "structured": {"title": "Test"}}
-        url = TRANSPORT.base_url + "/notion-crm?uid=" + UID
-        headers = TRANSPORT.delivery_headers(UID, url, payload)
-        return self.http.post(url, headers=headers, json=payload)
+        return self.post_signed(payload)
 
     def check_delivery(self, key, database, conversation="c1"):
         with mock.patch.object(requests, "post", wraps=self.notion.post) as post:

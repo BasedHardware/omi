@@ -18,6 +18,7 @@ from datetime import datetime, timedelta, timezone
 from unittest.mock import MagicMock, patch
 
 import pytest
+from google.cloud.firestore_v1 import transactional
 
 os.environ.setdefault('ENCRYPTION_SECRET', 'test-secret-for-ci')
 
@@ -51,6 +52,7 @@ setattr(_fake_client_mod, 'get_firestore_client', MagicMock())
 setattr(_fake_client_mod, 'get_data_plane_firestore_client', MagicMock())
 setattr(_fake_client_mod, 'is_expired_transaction_error', MagicMock(return_value=False))
 setattr(_fake_client_mod, 'run_transactional', MagicMock())
+setattr(_fake_client_mod, 'transactional', transactional)
 setattr(_fake_client_mod, 'data_plane_db', getattr(_fake_client_mod, 'db'))
 _install_stub('database._client', _fake_client_mod)
 

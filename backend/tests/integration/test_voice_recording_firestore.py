@@ -51,8 +51,8 @@ def erase(w, cid='card'):
     )
 
 
-@pytest.mark.parametrize('target', ['owner', 'person'])
-@pytest.mark.parametrize('phase', ['partial', 'whole', 'accepted', 'verified', 'unreadable'])
+@pytest.mark.parametrize('target', ['owner', 'person', 'person_enroll_error'])
+@pytest.mark.parametrize('phase', ['intact', 'partial', 'whole', 'accepted', 'verified', 'unreadable'])
 def test_live_label_and_audio_delivery(recording, monkeypatch, target, phase):
     w = recording
     rec, card = w.rows['rec'], w.rows['card']
@@ -96,7 +96,9 @@ def test_live_label_and_audio_delivery(recording, monkeypatch, target, phase):
     def unavailable(*args, **kwargs):
         raise RuntimeError('enrollment unavailable')
 
-    monkeypatch.setattr(learning, 'enroll', unavailable)
+    monkeypatch.setenv('SPEAKER_AUTO_ENROLL_ENABLED', 'true')
+    if target == 'person_enroll_error':
+        monkeypatch.setattr(learning, 'enroll', unavailable)
     module = owner if target == 'owner' else people
     monkeypatch.setattr(module, 'verify_and_transcribe_sample', verify)
     monkeypatch.setattr(module, 'extract_embedding_from_bytes', embed)
@@ -129,9 +131,15 @@ def test_live_label_and_audio_delivery(recording, monkeypatch, target, phase):
             return user.get().to_dict().get('owner_voice_confirmations')
         return user.collection('people').document('p').get().to_dict().get('speech_sample_source')
 
-    if phase == 'partial':
-        assert heard == ['second', 'embedding']
+    if phase in ('intact', 'partial'):
+        assert outcome == 'stored'
+        assert heard == ['second' if phase == 'partial' else 'first', 'embedding']
         assert taught()
+        if target == 'person':
+            assert taught()['segment_ids'] == (['21'] if phase == 'partial' else ['0'])
+            asyncio.run(learning._finish(w.uid, 'rec', job, outcome, task_delivery=True))
+            settled = jobs.jobs_ref(user, 'rec').get().to_dict()['jobs'][job['job_id']]
+            assert settled['last_outcome'] == 'stored'
     else:
         if phase == 'unreadable':
             assert outcome == 'error'

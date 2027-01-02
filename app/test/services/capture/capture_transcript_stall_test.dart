@@ -59,6 +59,15 @@ void main() {
     expect(world.sockets.length, before + 1);
   });
 
+  test('a late wake tick recycles a previously responsive socket with outgoing audio', () async {
+    await stream(35, heartbeat: true);
+    final before = world.sockets.length;
+    await stream(33);
+    world.scheduler.suspend(const Duration(minutes: 2));
+    await stream(6);
+    expect(world.sockets.length, before + 1);
+  });
+
   test('several healthy minutes without words allow recovery from a later stall', () async {
     final before = world.sockets.length;
     await stream(15, heartbeat: true);

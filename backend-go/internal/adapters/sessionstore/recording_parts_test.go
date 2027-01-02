@@ -8,6 +8,7 @@ import (
 )
 
 func TestRecordingDispositions(t *testing.T) {
+	t.Parallel()
 	cuts := []rules.RecordingCut{{ID: "a", Limit: 2}, {ID: "b", First: 2, Limit: 3}}
 	digest := strings.Repeat("0", 64)
 	proofs := []PartReadback{{ID: "a", Frames: 2, Original: digest, Stored: digest}, {ID: "b", Frames: 1, Silent: true}}

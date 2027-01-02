@@ -4,13 +4,12 @@ import uuid
 import logging
 
 from google.cloud.firestore_v1 import FieldFilter
-from google.cloud.firestore_v1 import transactional  # type: ignore[reportUnknownVariableType]
 
 from models.memory_contracts import deterministic_contract_id
 from models.memory_promotion import PROMOTION_GRAPH_ASSERTION_V2_VERSION, MemoryGraphAssertion
 from models.product_memory import RESTRICTED_SENSITIVITY_LABELS
 
-from ._client import db, run_transactional
+from ._client import db, run_transactional, transactional
 from .conversation_effect_fence import ConversationEffectFenced
 from .conversation_effect_fence import require_active_account  # type: ignore[reportUnknownVariableType]
 from .read_boundary import parse_snapshot_or_none
@@ -553,12 +552,15 @@ def _authoritative_legacy_citation_ids(
     legacy_edges: Iterable[Dict[str, Any]],
     db_client: Any,
 ) -> Tuple[set[str], bool]:
-    """Fence legacy citations that already belong to canonical item state.
+    """Fence legacy citations that belong to canonical state or were hard-deleted.
 
-    Projection cleanup is asynchronous. A tombstoned canonical item therefore
-    has to suppress its old shared-graph citation at read time, before the
-    retryable prune succeeds. Legacy-only users avoid the citation probes
-    entirely because they have no canonical apply-control document.
+    Projection cleanup is asynchronous. A tombstoned canonical item or a
+    hard-deleted memory (absent from both ``memory_items`` and legacy
+    ``memories``) therefore suppresses its old shared-graph citation at read
+    time, before retryable prune succeeds. Unmigrated live legacy memories on
+    mixed accounts (still present and not deleted in ``memories``) stay visible.
+    Legacy-only users avoid the citation probes entirely because they have no
+    canonical apply-control document.
     """
 
     cited_ids = sorted(
@@ -584,11 +586,24 @@ def _authoritative_legacy_citation_ids(
     if not bounded_ids:
         return authoritative_ids, bool(authoritative_ids)
     item_refs = [user_ref.collection(memory_items_collection).document(memory_id) for memory_id in bounded_ids]
-    for snapshot in db_client.get_all(item_refs):
+    missing_canonical_ids: List[str] = []
+    for memory_id, snapshot in zip(bounded_ids, db_client.get_all(item_refs)):
         if getattr(snapshot, 'exists', False):
             snapshot_id = getattr(snapshot, 'id', None)
-            if isinstance(snapshot_id, str) and snapshot_id:
-                authoritative_ids.add(snapshot_id)
+            authoritative_ids.add(snapshot_id if isinstance(snapshot_id, str) and snapshot_id else memory_id)
+        else:
+            missing_canonical_ids.append(memory_id)
+
+    if missing_canonical_ids:
+        legacy_refs = [user_ref.collection('memories').document(memory_id) for memory_id in missing_canonical_ids]
+        for memory_id, snapshot in zip(missing_canonical_ids, db_client.get_all(legacy_refs)):
+            if not getattr(snapshot, 'exists', False):
+                authoritative_ids.add(memory_id)
+                continue
+            payload = snapshot.to_dict() if hasattr(snapshot, 'to_dict') else {}
+            if isinstance(payload, dict) and payload.get('deleted'):
+                authoritative_ids.add(memory_id)
+
     return authoritative_ids, len(cited_ids) > len(bounded_ids)
 
 

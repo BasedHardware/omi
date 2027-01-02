@@ -28,7 +28,7 @@ Future<void> clearAllUserState(BuildContext context,
   final sync = context.read<SyncProvider>();
   context.read<ConversationProvider>().clearUserData();
   context.read<MessageProvider>().clearUserData();
-  final retiringCapture = captureRetirement ?? context.read<CaptureProvider>().clearUserData();
+  final retiringCapture = captureRetirement ?? context.read<CaptureProvider>().clearUserData(ownerUid: ownerUid);
   context.read<AppProvider>().clearUserData();
   context.read<PeopleProvider>().clearUserData();
   context.read<ActionItemsProvider>().clearUserData();

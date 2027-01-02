@@ -995,11 +995,6 @@ def get_debug_projection(
     # The saved cards repeat the text of tasks and suggestions, so check the tasks as they are now too.
     cards = projection.recommendations
     task_ids = [card.subject_id for card in cards if card.subject_kind == RecommendationSubjectKind.task]
-    rows = [card.model_dump(mode='json') for card in cards]
-    if task_ids:
-        rows += action_items_db.get_action_items_by_ids(uid, task_ids)
-    if len(visible_action_items(uid, rows, include_evidence=True)) < len(rows):
-        return None
     decisions = recommendation_db.get_decisions(
         uid,
         evaluation_id,
@@ -1007,7 +1002,18 @@ def get_debug_projection(
         account_generation=account_generation,
         firestore_client=firestore_client,
     )
-    return DecisionDebugProjection(projection=projection, decisions=decisions)
+    rows = [record.model_dump(mode='json') for record in [*cards, *decisions]]
+    if task_ids:
+        rows += action_items_db.get_action_items_by_ids(uid, task_ids)
+    shown = visible_action_items(uid, rows, include_evidence=True)
+    if len(shown) != len(rows) or any(not row.get('evidence_refs') for row in shown[: len(cards)]):
+        return None
+    # Both the saved cards and their decision traces repeat the original evidence.
+    visible_cards = [Recommendation.model_validate(row) for row in shown[: len(cards)]]
+    traces = [DecisionRecord.model_validate(row) for row in shown[len(cards) : len(cards) + len(decisions)]]
+    return DecisionDebugProjection(
+        projection=projection.model_copy(update={'recommendations': visible_cards}), decisions=traces
+    )
 
 
 def register_intervention(

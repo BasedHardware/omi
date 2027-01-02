@@ -68,7 +68,7 @@ void main() {
 
       expect(find.byType(OnboardingWrapper), findsOneWidget);
       expect(find.byType(HomePageWrapper), findsNothing);
-      expect(find.text('Speak. Transcribe. Summarize.'), findsOneWidget);
+      expect(find.text('You talk. Omi takes notes.'), findsOneWidget);
 
       await tester.pumpAndSettle();
     },

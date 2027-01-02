@@ -474,7 +474,7 @@ async def main():
                     opts += '&sample_rate=16000'
                 if cid == 'private-noack':
                     opts = '&audio_timeline=2'
-                level = 'e2ee' if cid.endswith('-standard') else 'enhanced'
+                level = 'standard' if cid.endswith('-standard') else 'enhanced'
                 owner.update({'data_protection_level': level})
                 row = await private(app, p, owner, cid, opts, bucket)
                 row['then']['objects'] = uploaded(saved)

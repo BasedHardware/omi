@@ -136,6 +136,106 @@ def stored_row(uid: str, conversation_id: str) -> dict[str, Any] | None:
     return row
 
 
+def live_transcript_allowed(uid: str, conversation_id: str, segments: list[dict]) -> bool:
+    """Listen can publish before the first write and merges adjacent utterances in storage."""
+    from utils.conversations import media_disclosure, recording_intervals
+
+    if not conversation_id or '/' in conversation_id:
+        return False
+    with ask_again_if_unread():
+        fields = [
+            *media_disclosure.LIVE_SOURCE_FIELDS,
+            '_v3_unreadable',
+            '_recovery_transcript_decoded',
+            'has_sync_speech_revision',
+            'external_data.merge_metadata',
+            'merge_target_job_id',
+        ]
+        row = conversations_db.get_conversation_raw_snapshot(uid, conversation_id, field_paths=fields, timeout=2.0)
+        claims = (row or {}).get('claims') or []
+        if not isinstance(claims, list):
+            return False
+        keys = {conversation_id}
+        for claim in claims:
+            key = claim.get('conversation_id') if isinstance(claim, dict) else None
+            if not isinstance(key, str) or not key or '/' in key:
+                return False
+            keys.add(key)
+        if deleted_ids(uid, keys, compact=True):
+            return False
+        if row is None:
+            return True
+        if (
+            not row
+            or row.get('is_locked')
+            or row.get('_v3_unreadable')
+            or row.get('_recovery_transcript_decoded') is False
+            or row.get('sync_merged_into')
+            or row.get('v3_claims_transferred_to')
+            or row.get('owner_uid', uid) != uid
+            or row.get('id', conversation_id) != conversation_id
+            or row.get('deleted_spans')
+            or row.get('send_blocked_spans')
+            or not media_disclosure.is_visible(uid, conversation_id, row, marked=False, strict=True)
+        ):
+            return False
+        # The fragment is the outgoing content. Persisted line boundaries can
+        # differ after continuation, and a new utterance may not be stored yet.
+        row.update(id=conversation_id, transcript_segments=segments)
+        if not (row.get('v3_recording_ids') or row.get('sync_merged_from') or recording_intervals.needs_evidence(row)):
+            return True
+        views = media_disclosure.visible_cards(uid, [row], for_search=True, require_sources=True)
+        return bool(views) and views[0] is row
+
+
+def live_batch_check(uid, conversation_id, segments):
+    """Share one in-flight check, including its failure, only among active sinks of this batch."""
+    import asyncio
+    from utils.executors import db_executor, run_blocking
+
+    pending = None
+
+    async def allowed():
+        nonlocal pending
+        if conversation_id is None:
+            return True
+        if pending is None:
+            pending = asyncio.create_task(
+                run_blocking(db_executor, live_transcript_allowed, uid, conversation_id, segments)
+            )
+        return await asyncio.shield(pending)
+
+    return allowed
+
+
+def transcript_current(uid: str, conversation_id: str, segments: list[dict]) -> bool:
+    """A queued transcript can outlive its source or a particular version of a line."""
+    if not conversation_id or '/' in conversation_id:
+        return False
+    with ask_again_if_unread():
+        row = stored_row(uid, conversation_id)
+        if (
+            not row
+            or row.get('is_locked')
+            or row.get('id', conversation_id) != conversation_id
+            or row.get('owner_uid', uid) != uid
+            or row.get('sync_merged_into')
+            or row.get('v3_claims_transferred_to')
+        ):
+            return False
+        row.setdefault('id', conversation_id)
+        cards = visible_cards(uid, [row], for_search=True, require_sources=True, budget=read_budget())
+        if not cards or cards[0] is not row:
+            return False
+
+        def signature(line):
+            location = line.get('id') or (line.get('start'), line.get('end'))
+            return location, line.get('text'), line.get('original_text')
+
+        current = {signature(line) for line in row.get('transcript_segments') or []}
+        return all(signature(line) in current for line in segments)
+
+
 def as_sent(
     uid: str, conversation: Conversation, *, still_owed: Callable[[dict[str, Any]], bool] | None = None
 ) -> Conversation | None:

@@ -173,7 +173,17 @@ def test_billing_uses_shared_client_and_preserves_delivery_metadata(isolated_cli
     assert client.capture.call_args.kwargs['properties']['emitter'] == 'server'
 
 
-def test_capture_failure_after_response_preserves_entitlement(monkeypatch):
+@pytest.fixture
+def legacy_binding(monkeypatch):
+    monkeypatch.setattr(payment, 'stripe_binding_guard_state', lambda uid: 'legacy')
+    monkeypatch.setattr(
+        payment.users_db,
+        'get_existing_user_subscription_and_fields',
+        lambda uid, fields: (payment.users_db.get_existing_user_subscription(uid), {}),
+    )
+
+
+def test_capture_failure_after_response_preserves_entitlement(legacy_binding, monkeypatch):
     event = {
         'id': 'evt-new',
         'type': 'customer.subscription.updated',
@@ -203,7 +213,9 @@ def test_capture_failure_after_response_preserves_entitlement(monkeypatch):
         'get_existing_user_subscription',
         lambda uid: Subscription(plan=PlanType.plus, stripe_subscription_id='sub-fixture'),
     )
-    monkeypatch.setattr(payment.users_db, 'update_user_subscription', lambda *args: state['writes'].append(args))
+    monkeypatch.setattr(
+        payment.users_db, 'update_user_subscription', lambda *args, stripe_write: state['writes'].append(args)
+    )
     monkeypatch.setattr(payment.users_db, 'set_stripe_customer_id', lambda *args: None)
     for module, name in [
         (payment, 'set_credits_invalidation_signal'),
@@ -337,7 +349,7 @@ def _recovery_event(status='past_due', previous_status='active', previous_invoic
 
 
 @pytest.fixture
-def recovery_lane(monkeypatch):
+def recovery_lane(monkeypatch, legacy_binding):
     monkeypatch.delenv('PAYMENT_RECOVERY_NOTIFICATION_ENABLED', raising=False)
     monkeypatch.delenv('TRIAL_DECLINE_PUSH_MODE', raising=False)
     state = SimpleNamespace(
@@ -365,7 +377,7 @@ def recovery_lane(monkeypatch):
     async def run_blocking(executor, fn, *args, **kwargs):
         return fn(*args, **kwargs)
 
-    def write(uid, payload):
+    def write(uid, payload, *, stripe_write):
         if state.persist_error:
             raise state.persist_error
         state.calls.append(('write', uid))
@@ -402,7 +414,7 @@ def recovery_lane(monkeypatch):
     monkeypatch.setattr(payment.users_db, 'get_user_profile', lambda uid: {'uid': uid})
     monkeypatch.setattr(payment.users_db, 'get_existing_user_subscription', lambda uid: state.current)
     monkeypatch.setattr(payment.users_db, 'update_user_subscription', write)
-    monkeypatch.setattr(payment, 'find_active_paid_subscription_for_user', lambda uid: None)
+    monkeypatch.setattr(payment, 'find_active_paid_subscription_for_user', lambda uid, **kw: None)
     monkeypatch.setattr(payment, 'set_credits_invalidation_signal', lambda uid: None)
     monkeypatch.setattr(payment, 'funded_processing_enabled', lambda uid: False)
     monkeypatch.setattr(payment.stripe.Invoice, 'retrieve', retrieve_invoice)
@@ -1228,3 +1240,36 @@ def test_switch_off_with_redis_down_does_not_fail_the_webhook(trial_lane, monkey
     assert [(f['component'], f['to_mode'], f['reason'], f['outcome']) for f in fallbacks] == [
         ('webhook', 'skip_state_write', 'unavailable', 'degraded')
     ]
+
+
+@pytest.mark.parametrize('background', [False, True])
+@pytest.mark.parametrize('failed', [False, True])
+def test_recovery_releases_claim_only_on_failed_dispatch(recovery_lane, monkeypatch, background, failed):
+    status = notification_dispatch.NotificationDispatchStatus
+    outcome = notification_dispatch.NotificationDispatchOutcome(
+        status.FAILED if failed else status.DISPATCHED, delivered=0
+    )
+
+    async def send(intent):
+        return outcome
+
+    monkeypatch.setattr(payment, 'dispatch_notification_async', send)
+    monkeypatch.setattr(payment, 'dispatch_notification', lambda intent: outcome)
+    monkeypatch.setattr(payment, 'release_payment_recovery_notification', lambda *key: recovery_lane.claims.remove(key))
+
+    async def deliver():
+        tasks = BackgroundTasks() if background else None
+        assert await payment._handle_stripe_event(_recovery_event(), tasks) == {'status': 'success'}
+        if tasks is not None:
+            await tasks()
+
+    asyncio.run(deliver())
+    assert recovery_lane.claims == (set() if failed else {('user-fixture', 'in-recovery')})
+
+
+def test_release_deletes_only_the_claimed_billing_keys(monkeypatch):
+    deleted = []
+    monkeypatch.setattr(redis_db, 'r', SimpleNamespace(delete=deleted.append))
+    redis_db.release_payment_recovery_notification('u', 'inv')
+    redis_db.release_trial_ending_notification('u', 'sub', 123)
+    assert deleted == ['users:u:payment_recovery_notification:inv', 'users:u:trial_ending_notification:sub:123']

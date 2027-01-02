@@ -19,6 +19,7 @@ import 'package:omi/services/capture/capture_external_actions.dart';
 import 'package:omi/services/capture/capture_seams.dart';
 import 'package:omi/services/capture/empty_recording_notice.dart';
 import 'package:omi/services/capture/local_segment_store.dart';
+import 'package:omi/services/experiments/default_on_flags.dart';
 import 'package:omi/services/wals/wal_interfaces.dart';
 import 'package:omi/utils/reliability_experiments.dart';
 
@@ -284,7 +285,7 @@ void main() {
   test('end_open_conversation: every End carries the moment it was asked for; off, no header is sent', () async {
     Env.overrideApiBaseUrl('https://finish.test/');
     addTearDown(Env.clearApiBaseUrlOverride);
-    addTearDown(() => ReliabilityExperiments.overrideForTesting(null));
+    addTearDown(DefaultOnFlags.debugReset);
     final requests = <ApiRequest>[];
     final finalize = Completer<void>();
     final provider = _provider(
@@ -298,14 +299,14 @@ void main() {
     );
     addTearDown(provider.dispose);
 
-    ReliabilityExperiments.overrideForTesting(const {});
+    DefaultOnFlags.overrideForTesting(EndOpenConversation.enabledFlag, false);
     final baseline = provider.forceProcessingCurrentConversation(manualFinish: true);
     finalize.complete();
     await baseline;
     await _flushEventQueue();
     expect(requests.single.headers.containsKey(endedAtHeader), isFalse);
 
-    ReliabilityExperiments.overrideForTesting({'end_open_conversation'});
+    DefaultOnFlags.overrideForTesting(EndOpenConversation.enabledFlag, null);
     final before = DateTime.now();
     await provider.forceProcessingCurrentConversation(manualFinish: true);
     await _flushEventQueue();
@@ -367,7 +368,9 @@ void main() {
       Env.overrideApiBaseUrl('https://finish.test/');
       addTearDown(Env.clearApiBaseUrlOverride);
       addTearDown(() => ReliabilityExperiments.overrideForTesting(null));
-      ReliabilityExperiments.overrideForTesting(arm);
+      addTearDown(DefaultOnFlags.debugReset);
+      DefaultOnFlags.overrideForTesting(EndOpenConversation.enabledFlag, arm.contains(EndOpenConversation.enabledFlag));
+      ReliabilityExperiments.overrideForTesting(arm.difference({EndOpenConversation.enabledFlag}));
       final requests = <ApiRequest>[];
       final provider = _provider(
         actions: _RecordingActions(),
@@ -414,7 +417,9 @@ void main() {
       Env.overrideApiBaseUrl('https://finish.test/');
       addTearDown(Env.clearApiBaseUrlOverride);
       addTearDown(() => ReliabilityExperiments.overrideForTesting(null));
-      ReliabilityExperiments.overrideForTesting(arm);
+      addTearDown(DefaultOnFlags.debugReset);
+      DefaultOnFlags.overrideForTesting(EndOpenConversation.enabledFlag, arm.contains(EndOpenConversation.enabledFlag));
+      ReliabilityExperiments.overrideForTesting(arm.difference({EndOpenConversation.enabledFlag}));
       final previousWait = CaptureController.endDiskWait;
       CaptureController.endDiskWait = const Duration(milliseconds: 60);
       addTearDown(() => CaptureController.endDiskWait = previousWait);
@@ -516,7 +521,7 @@ void main() {
   test('end_open_conversation: an End leaves while the phone file queue is still held; off, it waits', () async {
     Env.overrideApiBaseUrl('https://finish.test/');
     addTearDown(Env.clearApiBaseUrlOverride);
-    addTearDown(() => ReliabilityExperiments.overrideForTesting(null));
+    addTearDown(DefaultOnFlags.debugReset);
     final previousWait = CaptureController.endDiskWait;
     CaptureController.endDiskWait = const Duration(milliseconds: 20);
     addTearDown(() => CaptureController.endDiskWait = previousWait);
@@ -532,7 +537,7 @@ void main() {
     );
     addTearDown(provider.dispose);
 
-    ReliabilityExperiments.overrideForTesting(const {});
+    DefaultOnFlags.overrideForTesting(EndOpenConversation.enabledFlag, false);
     final waiting = provider.forceProcessingCurrentConversation(manualFinish: true);
     await Future<void>.delayed(const Duration(milliseconds: 80));
     expect(requests, isEmpty, reason: 'off: the request waits for the disk');
@@ -545,7 +550,7 @@ void main() {
   test('end_open_conversation: an End whose file queue never answers still reaches the server', () async {
     Env.overrideApiBaseUrl('https://finish.test/');
     addTearDown(Env.clearApiBaseUrlOverride);
-    addTearDown(() => ReliabilityExperiments.overrideForTesting(null));
+    addTearDown(DefaultOnFlags.debugReset);
     final previousWait = CaptureController.endDiskWait;
     CaptureController.endDiskWait = const Duration(milliseconds: 20);
     addTearDown(() => CaptureController.endDiskWait = previousWait);
@@ -561,7 +566,7 @@ void main() {
     );
     addTearDown(provider.dispose);
 
-    ReliabilityExperiments.overrideForTesting({'end_open_conversation'});
+    DefaultOnFlags.overrideForTesting(EndOpenConversation.enabledFlag, null);
     await provider.forceProcessingCurrentConversation(manualFinish: true, liveConversationId: 'window-1');
     await _flushEventQueue();
 

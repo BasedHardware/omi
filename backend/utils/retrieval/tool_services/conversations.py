@@ -150,6 +150,8 @@ def get_conversations_text(
     if max_transcript_segments != -1:
         max_transcript_segments = min(max_transcript_segments, 1000)
     limit = min(limit, 5000)
+    if offset < 0 or offset > 500:
+        return "Error: offset must be between 0 and 500. Narrow the date range to reach older conversations."
     display_clock = clock_for_uid(uid)
 
     # Parse dates

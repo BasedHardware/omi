@@ -92,7 +92,7 @@ func openAuthSecret(t *testing.T, raw string) *authBench {
 
 func (b *authBench) touch(ctx context.Context, owner, id string, at time.Time) error {
 	b.touches.Add(1)
-	return b.store.Store.TouchDeveloperCredential(ctx, owner, id, at)
+	return b.store.Store.StampDeveloperCredential(b.store.Store.ReadDeletionMarker)(ctx, owner, id, at)
 }
 
 func (b *authBench) seed(t *testing.T, present bool, value any) {

@@ -1820,7 +1820,7 @@ async def test_artifact_cleanup_runs_on_its_own_tick_not_the_maintenance_cycle(m
     service = SimpleNamespace(clean_artifacts=Mock(side_effect=lambda: passes.append(1)))
 
     async def run_on(executor, fn, *args, **kwargs):
-        assert executor is serving.sync_executor  # never storage_executor: the pass waits on that pool
+        assert executor is serving.batch_serving_executor()  # the pass itself waits on storage_executor
         return fn(*args, **kwargs)
 
     async def tick(awaitable, timeout):

@@ -39,12 +39,8 @@ func (s *Store) InstallApp(ctx context.Context, c apix.Call, id string) (appscat
 		if !app.Approved || app.Private || row["uid"] == uid {
 			return nil
 		}
-		tester, err := docstore.Doc(testersCollection, uid)
-		if err != nil {
-			return err
-		}
-		found, err := tx.Get(tester, &struct{}{})
-		counted = !found
+		allowed, err := testerAllowed(tx, uid, id)
+		counted = !allowed
 		return err
 	})
 	return app, counted, readErr

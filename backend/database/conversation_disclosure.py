@@ -17,6 +17,14 @@ from models.pre_pairing_quarantine import is_pre_pairing_quarantined
 NO_SPEECH_TITLE = 'No speech detected'
 
 
+ERASURE_FIELDS = ('is_deleted', 'v3_owner_deleted', 'v3_recording_text_erased', 'v3_text_erased')
+WITHDRAWAL_FIELDS = (*ERASURE_FIELDS, 'v3_audio_erased', 'v3_audio_purge_pending')
+
+
+def withdrawn(row: Mapping[str, Any]) -> bool:
+    return any(row.get(field) for field in WITHDRAWAL_FIELDS)
+
+
 @dataclass(frozen=True)
 class Disclosure:
     row: dict[str, Any] | None
@@ -137,7 +145,7 @@ def disclose(uid: str, row: dict[str, Any] | None, *, capture: bool = False, str
 
     ``strict`` raises a failed read instead of hiding the row.
     """
-    if not row or row.get('deleted') or row.get('v3_audio_erased') or is_pre_pairing_quarantined(row):
+    if not row or row.get('deleted') or withdrawn(row) or is_pre_pairing_quarantined(row):
         return Disclosure(None)
     try:
         spans = cut_windows(row)

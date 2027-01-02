@@ -1,6 +1,7 @@
 // ignore_for_file: experimental_member_use
 
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
@@ -10,7 +11,8 @@ import 'package:integration_test/integration_test.dart';
 
 import 'package:omi/services/voice_playback/progressive_tts_audio_source.dart';
 
-const _assetPath = 'assets/test/tts_progressive_probe.mp3';
+const _fixturePath = 'test/fixtures/tts_progressive_probe.mp3';
+const _mp3Base64 = String.fromEnvironment('TTS_PROBE_MP3_BASE64');
 const _dripBytes = 4 * 1024;
 const _dripInterval = Duration(milliseconds: 200);
 
@@ -18,8 +20,7 @@ void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
 
   testWidgets('native decoder produces progressive PCM before a full-download client', (tester) async {
-    final asset = await rootBundle.load(_assetPath);
-    final mp3 = asset.buffer.asUint8List(asset.offsetInBytes, asset.lengthInBytes);
+    final mp3 = await _loadMp3();
     final server = await _SlowMp3Server.start(mp3);
     addTearDown(server.close);
 
@@ -39,6 +40,16 @@ void main() {
     );
     expect(progressiveMs, lessThan(oldMs));
   }, timeout: const Timeout(Duration(minutes: 2)));
+}
+
+Future<Uint8List> _loadMp3() async {
+  if (_mp3Base64.isNotEmpty) return base64Decode(_mp3Base64);
+  final fixture = File(_fixturePath);
+  if (await fixture.exists()) return fixture.readAsBytes();
+  throw StateError(
+    'Probe MP3 not found. On a device, pass --dart-define=TTS_PROBE_MP3_BASE64=<base64 of app/$_fixturePath>; '
+    'on a host or desktop run, start from app/ so that $_fixturePath exists.',
+  );
 }
 
 Future<int> _measureMaterialized(Uri uri) async {

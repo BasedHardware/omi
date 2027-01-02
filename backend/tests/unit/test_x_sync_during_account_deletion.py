@@ -7,6 +7,7 @@ connection that is not marked as syncing, with the right memory count and a usab
 import asyncio
 from datetime import datetime, timedelta, timezone
 
+import fakeredis
 import pytest
 
 from database.conversation_effect_fence import AccountUnavailable
@@ -47,6 +48,7 @@ def sync(store, monkeypatch):
         monkeypatch.setattr(x_connector, '_extract_and_index', extract)
         return asyncio.run(x_connector.sync_x_for_user(UID))
 
+    monkeypatch.setattr(x_connector.redis_db, 'r', fakeredis.FakeRedis())
     monkeypatch.setattr(x_connector, 'account_deletion_blocks_user_work', lambda _: False)
     monkeypatch.setattr(x_connector, 'fetch_bookmarks', nothing)
     monkeypatch.setattr(x_connector.x_posts_db, 'get_newest_tweet_id', lambda _: None)
@@ -102,3 +104,22 @@ def test_a_renewed_token_is_kept_while_the_deletion_can_be_cancelled(store, monk
     monkeypatch.setattr(x_connector, '_refresh', renew)
     assert asyncio.run(x_connector.get_valid_access_token(UID)) == 'new'
     assert store.rows[CONNECTION]['refresh_token'] == 'new-refresh'
+
+
+@pytest.mark.parametrize('race', ['disconnect', 'reconnect'])
+def test_x_refresh_cannot_replace_a_newer_connection(store, monkeypatch, race):
+    _connect(store, expires_in=-timedelta(minutes=5))
+
+    async def refresh(token):
+        assert token == 'old-refresh'
+        if race == 'disconnect':
+            del store.rows[CONNECTION]
+        else:
+            store.rows[CONNECTION] = {'refresh_token': 'replacement', 'handle': 'new'}
+        return {'access_token': 'stale', 'refresh_token': 'rotated'}
+
+    monkeypatch.setattr(x_connector, '_refresh', refresh)
+    assert asyncio.run(x_connector.get_valid_access_token(UID)) is None
+    assert store.rows.get(CONNECTION) == (
+        None if race == 'disconnect' else {'refresh_token': 'replacement', 'handle': 'new'}
+    )

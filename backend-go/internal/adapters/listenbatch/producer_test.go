@@ -101,6 +101,7 @@ func (*peer) Receive(listen.Session) (listen.Message, *rules.Peer) {
 func (*peer) Send(listen.Session, listen.Message) error { return nil }
 func (p *peer) End(_ listen.Session, s rules.Side)      { p.side = s }
 func (*peer) Abort(listen.Session)                      {}
+func (*peer) Delivered(listen.Session)                  {}
 func (*peer) Accept(context.Context, listen.Session, listen.BatchFrame) error {
 	return errors.New("unexpected audio")
 }

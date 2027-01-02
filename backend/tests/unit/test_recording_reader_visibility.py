@@ -168,8 +168,9 @@ def test_authorized_integration_only_receives_surviving_card(store, monkeypatch)
     monkeypatch.setattr(integration.apps_utils, 'get_app_by_id_db', lambda app_id: app)
     monkeypatch.setattr(integration.apps_utils, 'get_available_app_by_id', lambda app_id, uid, *, fresh: app)
     monkeypatch.setattr(integration, 'search_conversations', _index)
+    monkeypatch.setattr(integration, 'check_rate_limit_inline', lambda *_args, **_kwargs: None)
     result = integration.search_conversations_via_integration(
-        None, 'app', UID, SearchRequest(query='speech'), max_transcript_segments=-1, authorization='Bearer synthetic'
+        None, 'app', UID, SearchRequest(query='speech'), max_transcript_segments=1000, authorization='Bearer synthetic'
     )
     assert [item['id'] for item in result['conversations']] == ['visible']
     assert result['conversations'][0]['transcript_segments'][0]['text'] == 'visible speech'

@@ -9,6 +9,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/api/screenframes"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
+	"github.com/BasedHardware/omi/backend-go/internal/playback"
 )
 
 const cleanupCollection = "screen_frame_cleanup"
@@ -94,7 +95,8 @@ func (s Store) deleteFrames(tx *docstore.Tx, req deletion) ([]screenframes.Objec
 	if err := tx.RotateBatchPrivacyToken(req.owner); err != nil {
 		return nil, screenframes.StoredSet{}, err
 	}
-	if !enabled && req.frame != "" {
+	// A withdrawn conversation shows none of the pictures that remain.
+	if !enabled && req.frame != "" || playback.Withdrawn(row) {
 		return objects, screenframes.StoredSet{}, nil
 	}
 	return objects, screenframes.StoredSet{Owner: req.owner, Revision: rev + 1,

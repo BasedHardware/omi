@@ -444,7 +444,9 @@ def _recent(**overrides):
 
 
 @pytest.mark.parametrize('inline', [False, True], ids=['durable', 'inline'])
-def test_an_on_device_mac_recording_reaches_the_realtime_webhook_and_apps_once(store, client, sinks, request, inline):
+def test_an_on_device_mac_recording_reaches_the_realtime_webhook_and_apps_once(
+    store, client, sinks, request, inline, source_documents
+):
     if inline:
         request.getfixturevalue('byok')
     developer.process_conversation.side_effect = lambda _uid, _language, conversation, **_kwargs: conversation

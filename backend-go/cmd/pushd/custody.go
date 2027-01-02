@@ -33,7 +33,7 @@ type custodian interface {
 // same Firestore database. Opening
 // makes no RPC; it reads /proc once for the producer identity. It returns the custody ports,
 // the owner source the settings read goes through, and a release function.
-func openCustody(ctx context.Context, a adapterConfig, m *metrics) (custodyPorts, *pushdowner.Store, func() error, error) {
+func openCustody(ctx context.Context, a adapterConfig, m *metrics, invalidate docstore.PrivacyCommits) (custodyPorts, *pushdowner.Store, func() error, error) {
 	docs, err := docstore.Open(ctx, a.firestore, custodyAccounting(m))
 	if err != nil {
 		return custodyPorts{}, nil, nil, fmt.Errorf("pushd custody firestore: %w", err)
@@ -56,6 +56,7 @@ func openCustody(ctx context.Context, a adapterConfig, m *metrics) (custodyPorts
 			tokenDocs.Close(), docs.Close())
 	}
 	release := func() error { return errors.Join(debtDocs.Close(), tokenDocs.Close(), docs.Close()) }
+	tokenDocs.OnPrivacyCommits(invalidate)
 	tokens, err := openRecordStore(tokenDocs, a.record, os.ReadFile, m)
 	if err != nil {
 		return custodyPorts{}, nil, nil, errors.Join(err, release())

@@ -125,7 +125,7 @@ def seed_daily_summary_fixture(
         'action_items': [],
         'memories_learned': [ref.model_dump(mode='json') for ref in refs],
     }
-    daily_summaries_db.create_daily_summary(uid, summary_data)
+    daily_summaries_db.update_daily_summary(uid, summary_id, summary_data)
     return DailySummaryFixtureResponse(
         status='ok',
         summary_id=summary_id,

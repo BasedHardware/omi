@@ -7,6 +7,7 @@ import hashlib
 import io
 import json
 import logging
+import threading
 from types import SimpleNamespace
 import wave
 
@@ -18,6 +19,7 @@ from config.record_audio import record_identity
 from database.batch_engine_pin import EnginePin
 from database.batch_pipeline_privacy import privacy_owner_key
 from tests.unit.test_batch_pipeline_scheduler import MemoryStore
+from utils.executors import sync_executor
 from utils.batch_pipeline import go_native_record, go_session, go_session_intake
 from utils.batch_pipeline.go_transport import GoAdmissionRefused, GoAdmissionUnavailable
 from utils.conversations.v3.policy import NATIVE_MANUAL_STOP
@@ -1495,6 +1497,38 @@ def test_external_record_caller_awaits_fresh_grant_after_audio(
     assert store.rows[FENCE]['submit_state'] == 'submitted'
 
 
+@pytest.mark.asyncio
+async def test_integration_record_drain_submits_and_polls_with_full_sync_pool(
+    external_record, record_ramp, monkeypatch
+):
+    monkeypatch.setenv('K_SERVICE', 'backend-integration')
+    live, store, pending = _serving_off_admission(monkeypatch, external_record.rows[TARGET], external_record)
+    _stub_record_audio(monkeypatch, live)
+    monkeypatch.setattr(live, 'read_reference', lambda client, ref, *a, **kw: reader()(ref))
+    now = SEALED.timestamp() + 1
+    monkeypatch.setattr(live, 'time', SimpleNamespace(time=lambda: now, monotonic=live.time.monotonic))
+    store.rows[JOB] = dict(pending, available_at=now)
+    posts = []
+    monkeypatch.setattr(go_session, '_call', workerd(posts, status=lambda h: {'job_id': h, 'status': 'completed'}))
+
+    release = threading.Event()
+    blockers = [sync_executor.submit(release.wait, 5) for _ in range(sync_executor._max_workers)]
+    try:
+        async with asyncio.timeout(2):
+            while sync_executor.active_count < len(blockers):
+                await asyncio.sleep(0.005)
+            await live.drain_recordings(store)
+            assert store.rows[FENCE]['submit_state'] == 'submitted'
+            now = store.rows[JOB]['available_at'] + 1
+            await live.drain_recordings(store)
+            assert store.rows[JOB]['state'] == 'committed'
+            assert len(posts) == 1
+            assert sync_executor._work_queue.empty()
+    finally:
+        release.set()
+        await asyncio.gather(*(asyncio.wrap_future(blocker) for blocker in blockers))
+
+
 @pytest.mark.parametrize('case', ['step0', 'route_off', 'timeout', 'error', 'rollback'])
 def test_external_record_caller_remains_closed_without_grant(external_record, record_ramp, monkeypatch, case):
     from config.record_drain import PYTHON_SERVING_OFF
@@ -1820,7 +1854,7 @@ def test_declared_server_batch_routes_to_go_and_settles_usage_once(external_reco
     )
 
 
-@pytest.mark.parametrize('raw', [None, '', 'false', 'TRUE', ' true ', '1', 'yes', 'on', 'typo'])
+@pytest.mark.parametrize('raw', [None, '', 'false', 'TRUE', ' true ', '1', 'yes', 'on', 'typo', 'shadow:100'])
 def test_declared_record_requires_exact_opt_in(monkeypatch, raw):
     key = 'GO_BATCH_NATIVE_RECORD_DECLARED_SERVER_BATCH_ENABLED'
     if raw is None:
@@ -2780,3 +2814,31 @@ def test_retained_single_pass_fallback(external_record, monkeypatch, phase, reas
         assert result == {'outcome': 'batch'}
         admit.assert_called_once()
         assert not store.rows.get(FENCE) and go_native_record.MARKER not in store.rows[JOB]
+
+
+@pytest.mark.parametrize('broken', [False, True])
+def test_parity_probe_leaves_admission_unchanged(external_record, monkeypatch, broken):
+    from unittest.mock import Mock
+
+    from utils.batch_pipeline import record_parity_shadow
+
+    row = external_record.rows[TARGET]
+    live, store, pending = _serving_off_admission(monkeypatch, row, external_record)
+    store.namespace = 'test'
+    _stub_record_audio(monkeypatch, live)
+    monkeypatch.setattr(go_native_record, 'native_record_cohort_contains', lambda uid, **_: False)
+    monkeypatch.setattr(go_session, '_call', lambda *a, **k: pytest.fail('admission called workerd'))
+    monkeypatch.setattr(live, 'load_job_policy', lambda *a: (None, None))
+    monkeypatch.setattr(live, 'attest', lambda *a: None)
+    admit = Mock(return_value={'outcome': 'batch'})
+    monkeypatch.setattr(live, 'admit_record_units', admit)
+    started = Mock(side_effect=RuntimeError('probe') if broken else None)
+    monkeypatch.setattr(record_parity_shadow, 'start', started)
+
+    for value, calls in (('false', 0), ('shadow:100', 1)):
+        monkeypatch.setenv('GO_BATCH_NATIVE_RECORD_DECLARED_SERVER_BATCH_ENABLED', value)
+        assert asyncio.run(live.admit_recording(store, pending, now=SEALED.timestamp() + 1)) == {'outcome': 'batch'}
+        assert started.call_count == calls
+    assert admit.call_count == 2 and FENCE not in store.rows
+    tail = started.call_args.args[5]
+    assert tail['inventory'] == hashlib.sha256(b'b\x00a\x001\x00').hexdigest()

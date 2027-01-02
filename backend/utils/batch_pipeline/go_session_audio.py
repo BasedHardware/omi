@@ -74,7 +74,7 @@ SESSIONS = Counter(
 LISTINGS = Counter(
     'omi_go_session_audio_listings_total', 'Bucket listings made by Go Batch playable audio saves (class A operations)'
 )
-# What workerd records for a piece. ``conflict`` (no free name within 5 ms) and ``no_retained_text`` stay owed;
+# What workerd records for a piece. ``conflict`` (no free name within 50 ms) and ``no_retained_text`` stay owed;
 # ``deleted_span`` settles as ``no_retained_text`` so permanently cut pieces never write or spin; ``send_blocked``
 # stays unsettled and owed until lifted; ``staged_missing`` is final.
 STATE = {'stored': 'saved', 'present': 'saved', 'deleted_span': 'no_retained_text'}

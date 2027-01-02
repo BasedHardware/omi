@@ -912,12 +912,15 @@ def check_rate_limit_context(auth_context: Any, policy_name: str) -> None:
     _enforce_rate_limit(rate_limit_key_for_context(auth_context), policy_name, fail_closed=True)
 
 
-def check_rate_limit_inline(key: str, policy_name: str) -> None:
+def check_rate_limit_inline(key: str, policy_name: str, *, fail_closed: bool = False) -> None:
     """Check rate limit inline (for endpoints with custom auth).
 
     Use when auth is not a standard Depends() pattern (e.g., MCP, integration).
     """
-    _enforce_rate_limit(key, policy_name)
+    if fail_closed:
+        _enforce_rate_limit(key, policy_name, fail_closed=True)
+    else:
+        _enforce_rate_limit(key, policy_name)
 
 
 def reserve_rate_limit_inline(key: str, policy_name: str) -> int | None:

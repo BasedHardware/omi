@@ -176,6 +176,7 @@ gcs_prefixes:
   raw-sync/: {"retention_class": "user_data", "notes": "Private originals. final_conversation_ids and final_conversation_ids_uncertain are owner-scoped metadata."}
   merged/: {"retention_class": "internal_ttl:3d", "notes": "Derived merged audio cache (prod.json Delete 3d)"}
   playback/: {"retention_class": "internal_ttl:30d", "notes": "Derived playback audio cache (prod.json Delete 30d)"}
+  diagnostics/: {"retention_class": "internal_ttl:30d", "notes": "Private device diagnostic bundles and ticket lookups (custom_time +30d, prod.json Delete daysSinceCustomTime 0)"}
   chunks/: {"retention_class": "coldline:30d", "notes": "Capture audio chunks (Coldline 30d; retained until user erasure)"}
   record-wal/: {"retention_class": "user_data", "notes": "Canonical audio WAL retained until user erasure"}
   raw-live/: {"retention_class": "user_data", "notes": "Raw live capture audio retained until user erasure"}

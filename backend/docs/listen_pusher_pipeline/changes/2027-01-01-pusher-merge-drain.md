@@ -73,3 +73,5 @@ and independently review each disposition. Validate the [candidate receipt](../.
 offline, then use a separate reviewed change for activation. The verifier checks accounting and order.
 It cannot authenticate the referenced records. Follow the existing [rollback](2026-12-23-listen-merge-writers.md#rollback)
 and leave pending jobs protected.
+
+For reviewed regional findings, use the [private route repair](2027-01-01-regional-route-repair.md).

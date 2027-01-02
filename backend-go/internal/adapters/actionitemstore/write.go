@@ -208,7 +208,7 @@ func (s *Store) checkSources(tx *docstore.Tx, owner string, sources []string) er
 				continue
 			}
 		}
-		state, err := conversationState(mutationGet(tx, owner), id)
+		state, err := conversationState(mutationGet(tx, owner), id, false)
 		if err != nil {
 			return err
 		}

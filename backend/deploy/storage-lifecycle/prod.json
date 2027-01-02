@@ -22,7 +22,8 @@
           "matchesPrefix": ["playback/", "merged/"]
         }
       },
-      {"action": {"type": "Delete"}, "condition": {"age": 3, "matchesPrefix": ["merged/"]}}
+      {"action": {"type": "Delete"}, "condition": {"age": 3, "matchesPrefix": ["merged/"]}},
+      {"action": {"type": "Delete"}, "condition": {"daysSinceCustomTime": 0, "matchesPrefix": ["diagnostics/"]}}
     ]
   }
 }

@@ -14,6 +14,7 @@ import (
 	pydantic "github.com/BasedHardware/omi/backend-go/internal/api/mcprest/rules"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
+	"github.com/BasedHardware/omi/backend-go/internal/playback"
 )
 
 func (s *Store) Read(ctx context.Context, call apix.Call, req goals.Read) (any, error) {
@@ -154,7 +155,8 @@ func readGoal(tx docstore.TenantReadTx, ref []string, req goals.Read, now time.T
 	return goalResponse(g, now), nil
 }
 
-func events(tx docstore.TenantReadTx, ref []string, limit int) ([]goals.Document, error) {
+// storedEvents includes the events that their conversations hide.
+func storedEvents(tx docstore.TenantReadTx, ref []string, limit int) ([]goals.Document, error) {
 	rows, err := tx.ScanChildren(ref, docstore.GroupScan{Collection: "events", Limit: limit,
 		Fields: []string{"event_id", "goal_id", "sequence", "kind", "summary", "evidence_refs", "metric", "created_at"},
 		Orders: []docstore.ScanOrder{{Field: "sequence", Descending: true}}})
@@ -196,68 +198,86 @@ func detail(tx docstore.TenantReadTx, ref []string, id string, g goals.Document)
 	slices.SortStableFunc(threadList, func(a, b goals.Document) int {
 		return stamp(b["updated_at"], time.Time{}).Compare(stamp(a["updated_at"], time.Time{}))
 	})
-	tasks, err := linkedTasks(tx, "goal_id", id)
+	linked, err := linkedTasks(tx, "goal_id", id)
 	if err != nil {
 		return nil, err
 	}
-	progress, err := events(tx, ref, 100)
+	progress, err := storedEvents(tx, ref, 100)
 	if err != nil {
 		return nil, err
 	}
-	return goals.Document{"goal": g, "active_threads": threadList, "tasks": tasks, "progress_events": progress}, nil
+	sources, err := sourceStates(tx, linked, progress)
+	if err != nil {
+		return nil, err
+	}
+	tasks := make([]goals.Document, 0, len(linked))
+	for _, row := range visibleTasks(sources, linked) {
+		if task := goalTask(rowID(row), row.Fields, taskKeys()); task != nil {
+			tasks = append(tasks, task)
+		}
+	}
+	return goals.Document{"goal": g, "active_threads": threadList, "tasks": tasks,
+		"progress_events": visibleEvents(sources, progress)}, nil
 }
 
 // hiddenTask is what no route lists or counts: a removed task or one with a mark of its own.
 func hiddenTask(f map[string]any) bool { return truth(f["deleted"]) || rules.Fields(f).Hidden() }
 
-// WorkstreamTasks follows the workstream reader's deleted and pre-pairing filters.
+// WorkstreamTasks follows the workstream reader's deleted, pre-pairing and source filters.
 func WorkstreamTasks(tx docstore.TenantReadTx, id string) ([]goals.Document, error) {
-	return linkedTasks(tx, "workstream_id", id)
-}
-
-func linkedTasks(tx docstore.TenantReadTx, field, id string) ([]goals.Document, error) {
-	keys := []string{"task_id", "reminder_origin", "creation_receipt", "description", "status", "completed", "goal_id", "workstream_id",
-		"owner", "due", "due_at", "due_confidence", "source", "provenance", "priority", "sort_order", "indent_level", "recurrence_rule",
-		"recurrence_parent_id", "created_at", "updated_at", "completed_at", "superseded_by", "conversation_id", "is_locked",
-		"exported", "export_date", "export_platform", "apple_reminder_id"}
-	rows, err := scanAll(tx.ScanChildren, nil, docstore.GroupScan{Collection: "action_items", Filters: []docstore.Filter{equal(field, id)},
-		Fields: append(append(rules.HiddenReadFields(), "deleted"), keys...)})
+	linked, err := linkedTasks(tx, "workstream_id", id)
 	if err != nil {
 		return nil, err
 	}
-	if field == "workstream_id" {
-		return workstreamTasks(rows, keys), nil
+	sources, err := sourceStates(tx, linked, nil)
+	if err != nil {
+		return nil, err
 	}
-	out := make([]goals.Document, 0, len(rows))
-	for _, row := range rows {
-		f := row.Fields
-		if hiddenTask(f) {
-			continue
-		}
-		if _, ok := f["description"].(string); !ok {
-			continue
-		}
-		if f["status"] == nil && f["completed"] == nil {
-			continue
-		}
-		v := fields(f, keys...)
-		v["id"] = rowID(row)
-		if _, exists := f["task_id"]; !exists {
-			v["task_id"] = v["id"]
-		}
-		if v["status"] == nil {
-			v["status"] = "active"
-			if truth(v["completed"]) {
-				v["status"] = "completed"
-			}
-		}
-		if v["completed"] == nil {
-			v["completed"] = v["status"] == "completed"
-		}
-		taskDefaults(v)
-		out = append(out, v)
+	return workstreamTasks(visibleTasks(sources, linked), taskKeys()), nil
+}
+
+// taskKeys names the stored fields that a linked task answers.
+func taskKeys() []string {
+	return []string{"task_id", "reminder_origin", "creation_receipt", "description", "status", "completed", "goal_id", "workstream_id",
+		"owner", "due", "due_at", "due_confidence", "source", "provenance", "priority", "sort_order", "indent_level", "recurrence_rule",
+		"recurrence_parent_id", "created_at", "updated_at", "completed_at", "superseded_by", "conversation_id", "is_locked",
+		"exported", "export_date", "export_platform", "apple_reminder_id"}
+}
+
+// linkedTasks reads the stored tasks of a goal or a workstream, before the check of their sources.
+func linkedTasks(tx docstore.TenantReadTx, field, id string) ([]docstore.ScanRow, error) {
+	scanned := append(append(rules.HiddenReadFields(), "deleted", "candidate_id", "source_conversation_id", "evidence_refs"), taskKeys()...)
+	rows, err := scanAll(tx.ScanChildren, nil, docstore.GroupScan{Collection: "action_items", Filters: []docstore.Filter{equal(field, id)},
+		Fields: scanned})
+	if err != nil {
+		return nil, err
 	}
-	return out, nil
+	return slices.DeleteFunc(rows, func(row docstore.ScanRow) bool {
+		return truth(row.Fields["deleted"]) || playback.Quarantined(row.Fields)
+	}), nil
+}
+
+// goalTask returns nil for a task that the goal detail does not show.
+func goalTask(id string, f map[string]any, keys []string) goals.Document {
+	if _, ok := f["description"].(string); !ok || hiddenTask(f) || f["status"] == nil && f["completed"] == nil {
+		return nil
+	}
+	v := fields(f, keys...)
+	v["id"] = id
+	if _, exists := f["task_id"]; !exists {
+		v["task_id"] = id
+	}
+	if v["status"] == nil {
+		v["status"] = "active"
+		if truth(v["completed"]) {
+			v["status"] = "completed"
+		}
+	}
+	if v["completed"] == nil {
+		v["completed"] = v["status"] == "completed"
+	}
+	taskDefaults(v)
+	return v
 }
 
 func taskDefaults(v goals.Document) {

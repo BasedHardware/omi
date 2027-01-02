@@ -1,4 +1,4 @@
-// Reliability experiment `early_title_icon`: Home's list takes an ended conversation as soon as the
+// Default-on flag early_title_icon: Home's list takes an ended conversation as soon as the
 // server has fixed its title and emoji, while its status is still `processing`. Off, the list takes only
 // completed rows, so Home keeps its "Processing…" row until the summary is stored.
 import 'dart:convert';
@@ -13,8 +13,8 @@ import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/backend/schema/conversation_v3.dart';
 import 'package:omi/backend/schema/structured.dart';
 import 'package:omi/providers/conversation_provider.dart';
+import 'package:omi/services/experiments/default_on_flags.dart';
 import 'package:omi/utils/conversations/early_title.dart';
-import 'package:omi/utils/reliability_experiments.dart';
 
 final start = DateTime.utc(2026, 11, 18, 12);
 
@@ -49,7 +49,7 @@ void main() {
     SharedPreferences.setMockInitialValues({'uid': 'fixture-early-title'});
     await SharedPreferencesUtil.init(mirrorNativeAuthToken: false);
   });
-  tearDown(() => ReliabilityExperiments.overrideForTesting(null));
+  tearDown(DefaultOnFlags.debugReset);
 
   ConversationProvider providerFor(List<ServerConversation> Function() listed) {
     ServerConversation? byId(Uri uri) => listed().where((c) => uri.path.endsWith('/${c.id}')).firstOrNull;
@@ -67,8 +67,9 @@ void main() {
 
   test('the rule: ended, title fixed, summary not stored yet, experiment on', () {
     final writing = row('c', tile: ConversationTileState.writing);
+    DefaultOnFlags.overrideForTesting(EarlyTitleIcon.enabledFlag, false);
     expect(titledBeforeSummary(writing), isFalse, reason: 'off');
-    ReliabilityExperiments.overrideForTesting({earlyTitleIconExperiment});
+    DefaultOnFlags.overrideForTesting(EarlyTitleIcon.enabledFlag, null);
     expect(titledBeforeSummary(writing), isTrue);
     expect(titledBeforeSummary(row('c', tile: ConversationTileState.transcribing)), isTrue);
     expect(titledBeforeSummary(row('c', tile: ConversationTileState.writing, titleLocked: false)), isFalse,
@@ -85,7 +86,7 @@ void main() {
     test(
         'experiment ${on ? 'on: the titled row is listed before its summary' : 'off: only the completed row is listed'}',
         () async {
-      if (on) ReliabilityExperiments.overrideForTesting({earlyTitleIconExperiment});
+      if (!on) DefaultOnFlags.overrideForTesting(EarlyTitleIcon.enabledFlag, false);
       var listed = [row('ended', tile: ConversationTileState.writing)];
       final provider = providerFor(() => listed);
 
@@ -113,7 +114,6 @@ void main() {
   }
 
   test('on: a row whose title is not fixed yet stays off the list', () async {
-    ReliabilityExperiments.overrideForTesting({earlyTitleIconExperiment});
     final provider = providerFor(() => [
           row('waiting', tile: ConversationTileState.transcribing, titleLocked: false, title: 'Okay so', emoji: '💬'),
         ]);

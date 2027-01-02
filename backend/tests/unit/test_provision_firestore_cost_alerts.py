@@ -500,7 +500,7 @@ def test_dedicated_workflow_is_dispatch_only_gated_main_with_no_dashboard_steps(
     assert 'provision_monitoring_alerts.py' not in steps
     assert 'BUSINESS_GRAFANA_TOKEN' not in json.dumps(job)
     assert 'test "$EXPECTED_SOURCE_SHA" = "$GITHUB_SHA"' in steps
-    assert 'actions/github-script@v9' in step_text
+    assert 'actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3' in step_text
     assert 'getWorkflowRun' in step_text
     assert '"run-id": "${{ inputs.restore_run_id }}"' in step_text
     assert '--restore-receipt-file' in steps

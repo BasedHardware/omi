@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from typing import Any, Literal, Optional, cast
 from pydantic import BaseModel, Field, ValidationError, field_validator, model_validator
 
@@ -22,6 +23,8 @@ from models.structured_extraction import (
     clip_gist,
     scrub_open_loop_fields,
 )
+
+logger = logging.getLogger(__name__)
 
 # A submission that never chose an emoji must not silently store the pydantic
 # default: every conversation served with the v2 contract would pin 🧠 (the
@@ -64,7 +67,7 @@ class NotesOutput(BaseModel):
     @model_validator(mode='before')
     @classmethod
     def keep_usable_content(cls, data: Any) -> Any:
-        """A malformed optional item must not cost every other grounded field."""
+        """Keep usable optional content, but never replace stored tasks with a partial list."""
         if not isinstance(data, dict):
             return data
         data = clean_structured(data)
@@ -97,6 +100,11 @@ class NotesOutput(BaseModel):
                 except ValidationError:
                     # No source text, names or IDs enter diagnostic logs.
                     continue
+            if field == 'action_items':
+                dropped = len(values) - len(kept)
+                if dropped:
+                    logger.warning('notes_action_items_rejected dropped=%d', dropped)
+                    raise ValueError(f'notes_action_items_rejected dropped={dropped}')
             data[field] = kept
         return data
 

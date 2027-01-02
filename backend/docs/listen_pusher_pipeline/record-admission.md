@@ -80,8 +80,10 @@ custody if the first-run live-words decision changes between connections.
 Original audio commits through `LiveAudioArchive` -> `commit_capture` (immutable media plus manifest). Only after that commit does a
 transaction record monotonic capture bounds and `has_content`; empty cleanup also fences the reservation so zero live segments cannot delete
 it. Positive-sample frame intervals alone set batch bounds; zero-sample originals remain in custody without changing the decoded-audio
-obligation. Pusher opcode 101 still commits PCM through `_commit_durable_audio_window` -> `commit_pcm_window`, including silent frames. The
-lifecycle loop uses accepted local audio activity while capture continues, then flushes original custody before finalization. The raw-only
+obligation. Pusher opcode 101 still commits PCM through `_commit_durable_audio_window` -> `commit_pcm_window`, including silent frames.
+With `PUSHER_PCM_GATE_RETRY_ENABLED` on by default, a temporary gate pauses this socket's intake for up to 7.5 seconds
+of backoff. The same window keeps its byte reservation when admission is enabled. Set false to stop at the first refusal.
+The lifecycle loop uses accepted local audio activity while capture continues, then flushes original custody before finalization. The raw-only
 finalizer writes an idempotent `record_pending` job before completing the capture and its no-effects fanout receipt. Batch waits for
 `record_audio_closed`, verifies source generations, and derives work-unit bounds from persisted sample spans. It inherits the named language
 and retains ordinary privacy, compute/funding and language guardrails. Live transcription usage and live-transcript success metrics exclude

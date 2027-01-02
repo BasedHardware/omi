@@ -30,6 +30,7 @@ from unittest.mock import MagicMock  # noqa: E402
 import pytest  # noqa: E402
 
 import utils.conversations.search as search_mod  # noqa: E402
+from models.conversation import SearchRequest  # noqa: E402
 
 
 def _fake_client(recorder):
@@ -56,6 +57,14 @@ def test_speaker_id_alone_still_browses_instead_of_early_returning(monkeypatch):
     monkeypatch.setattr(search_mod, "client", _fake_client(rec))
     search_mod.search_conversations(uid="u1", query="", speaker_id="user")
     assert rec["params"]["q"] == "*"
+
+
+def test_discarded_conversations_are_excluded_by_default(monkeypatch):
+    rec = {}
+    monkeypatch.setattr(search_mod, "client", _fake_client(rec))
+    assert SearchRequest().include_discarded is False
+    search_mod.search_conversations(uid="u1", query="hi")
+    assert "discarded:=false" in rec["params"]["filter_by"]
 
 
 # Fields the live Typesense `conversations` collection actually indexes, i.e. the only fields

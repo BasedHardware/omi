@@ -438,14 +438,14 @@ def assign_in_transaction(
                 result[SPEECH_LANDED_FIELD] = datetime.now(timezone.utc)
         invalidate(result)
         encoded = encode(result)
+        omit_unchanged_conversation_authority(encoded, target)
         estimated = _stored_document_bytes(collection.document(target_id), encoded, target, invalidate)
         remember_size_payload(target_id, result)
         full = target_id in full_ids or estimated > SYNC_CONVERSATION_BYTE_BUDGET
         has_transcript = current.get('transcript_segments') and current.get('record_projection_revision')
         if record_span.get('preserve_existing') and not incoming['transcript_segments'] and (full or has_transcript):
-            # A silent part of a partial record adds and removes no text. A conversation that has its
-            # transcript stays as it is: a new revision would redo its notes or drop the ones being
-            # written. A full one needs no second one beside it. Readers wait for the first
+            # A silent partial must not redo or drop existing notes, or create a second row
+            # beside a full one. Readers wait for the first
             # projection receipt: write only that, unless a commit was already refused.
             if target_id not in full_ids and not current.get('record_projection_revision'):
                 receipt = {key: result[key] for key in LANDING_RECEIPT if key in result}

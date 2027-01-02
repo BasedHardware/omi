@@ -1,9 +1,7 @@
-"""Event-loop lag and stall-frame diagnostics for Cloud Run ``backend-sync``.
+"""Event-loop lag and stall diagnostics for backend-sync and backend-integration.
 
-Owns ``omi_sync_event_loop_lag_seconds`` and ``omi_sync_event_loop_stalls_total``, plus a
-rate-limited watchdog thread that logs only sanitized ``file:func:line`` frames when the
-asyncio loop stalls. Never reads frame locals, request payloads or user identifiers, and
-starts only when ``K_SERVICE == 'backend-sync'``.
+A rate-limited watchdog thread logs only sanitized file:func:line frames while
+the loop is blocked. Never read frame locals, request payloads or user identifiers.
 """
 
 from __future__ import annotations
@@ -33,17 +31,33 @@ MAX_LOGGED_FRAMES = 8
 
 _BACKEND_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+_LAG_BUCKETS = (0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1.0, 2.5, 5.0, 10.0, 20.0, 40.0)
+
 SYNC_EVENT_LOOP_LAG_SECONDS = reuse_or_create(
     Histogram,
     'omi_sync_event_loop_lag_seconds',
     'Event-loop scheduling lag on backend-sync measured as asyncio.sleep drift beyond the probe interval.',
     [],
-    buckets=(0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1.0, 2.5, 5.0, 10.0, 20.0, 40.0),
+    buckets=_LAG_BUCKETS,
 )
 SYNC_EVENT_LOOP_STALLS_TOTAL = reuse_or_create(
     Counter,
     'omi_sync_event_loop_stalls_total',
     'Observed backend-sync event-loop stalls exceeding the watchdog threshold.',
+    [],
+)
+
+INTEGRATION_EVENT_LOOP_LAG_SECONDS = reuse_or_create(
+    Histogram,
+    'omi_integration_event_loop_lag_seconds',
+    'Event-loop scheduling lag on backend-integration measured as asyncio.sleep drift beyond the probe interval.',
+    [],
+    buckets=_LAG_BUCKETS,
+)
+INTEGRATION_EVENT_LOOP_STALLS_TOTAL = reuse_or_create(
+    Counter,
+    'omi_integration_event_loop_stalls_total',
+    'Observed backend-integration event-loop stalls exceeding the watchdog threshold.',
     [],
 )
 
@@ -80,9 +94,16 @@ def format_stack_frames(frame: Any, *, root: str = _BACKEND_ROOT, max_frames: in
 class _LoopWatchdog:
     """Shared heartbeat state between the asyncio probe task and its daemon watchdog thread."""
 
-    __slots__ = ('main_tid', 'last_tick', 'last_log', 'stop')
+    __slots__ = ('main_tid', 'last_tick', 'last_log', 'stop', 'role', 'lag_seconds', 'stalls_total')
 
-    def __init__(self, main_tid: int, now: float):
+    def __init__(self, main_tid: int, now: float, role: str = 'sync'):
+        self.role = role
+        if role == 'integration':
+            self.lag_seconds = INTEGRATION_EVENT_LOOP_LAG_SECONDS
+            self.stalls_total = INTEGRATION_EVENT_LOOP_STALLS_TOTAL
+        else:
+            self.lag_seconds = SYNC_EVENT_LOOP_LAG_SECONDS
+            self.stalls_total = SYNC_EVENT_LOOP_STALLS_TOTAL
         self.main_tid = main_tid
         self.last_tick = now
         self.last_log = -math.inf
@@ -102,7 +123,7 @@ async def _probe_loop_lag(
             now = clock()
             watchdog.last_tick = now
             try:
-                SYNC_EVENT_LOOP_LAG_SECONDS.observe(max(0.0, now - started - interval))
+                watchdog.lag_seconds.observe(max(0.0, now - started - interval))
             except Exception:
                 pass
     finally:
@@ -123,7 +144,7 @@ def _watchdog_step(
         return False
     watchdog.last_log = now
     try:
-        SYNC_EVENT_LOOP_STALLS_TOTAL.inc()
+        watchdog.stalls_total.inc()
     except Exception:
         pass
     try:
@@ -131,7 +152,7 @@ def _watchdog_step(
         frames = format_stack_frames(frame)
     except Exception:
         frames = 'unavailable'
-    logger.warning('event=sync_event_loop_stall lag_s=%.2f frames=%s', lag, frames)
+    logger.warning('event=%s_event_loop_stall lag_s=%.2f frames=%s', watchdog.role, lag, frames)
     return True
 
 
@@ -160,7 +181,7 @@ def _watchdog_loop(
 _active: Optional[tuple[asyncio.AbstractEventLoop, asyncio.Task[Any], _LoopWatchdog]] = None
 
 
-def start_sync_loop_lag_probe(
+def start_worker_loop_lag_probe(
     app: Any = None,
     *,
     interval: float = LOOP_LAG_PROBE_INTERVAL_SECONDS,
@@ -168,9 +189,10 @@ def start_sync_loop_lag_probe(
     cooldown: float = STALL_LOG_COOLDOWN_SECONDS,
     poll_interval: float = STALL_POLL_INTERVAL_SECONDS,
 ) -> Optional[asyncio.Task[Any]]:
-    """Start one lag probe + stall watchdog on ``backend-sync``; idempotent per running loop."""
+    """Start one lag probe and stall watchdog per running sync or integration loop."""
     global _active
-    if os.getenv('K_SERVICE') != 'backend-sync':
+    service = os.getenv('K_SERVICE')
+    if service not in ('backend-sync', 'backend-integration'):
         return None
     try:
         loop = asyncio.get_running_loop()
@@ -179,18 +201,19 @@ def start_sync_loop_lag_probe(
     current = _active
     if current is not None and current[0] is loop and not current[1].done():
         return current[1]
-    watchdog = _LoopWatchdog(threading.get_ident(), time.monotonic())
+    role = 'integration' if service == 'backend-integration' else 'sync'
+    watchdog = _LoopWatchdog(threading.get_ident(), time.monotonic(), role)
     # Start from an empty context so the lifetime task never retains request-scoped state.
     task = contextvars.Context().run(
         start_background_task,
         _probe_loop_lag(watchdog, interval=interval),
-        name='sync_loop_lag_probe',
+        name=f'{role}_loop_lag_probe',
     )
     thread = threading.Thread(
         target=_watchdog_loop,
         args=(watchdog,),
         kwargs={'threshold': threshold, 'cooldown': cooldown, 'poll_interval': poll_interval},
-        name='sync_loop_watchdog',
+        name=f'{role}_loop_watchdog',
         daemon=True,
     )
     thread.start()

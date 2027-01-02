@@ -49,6 +49,24 @@ type firestoreTap struct {
 	mu   sync.Mutex
 	open bool
 	rpcs map[string]int
+	held map[string]func()
+}
+
+// hold runs fn before the next call of method is forwarded, once.
+func (tap *firestoreTap) hold(method string, fn func()) {
+	tap.mu.Lock()
+	defer tap.mu.Unlock()
+	tap.held = map[string]func(){method: fn}
+}
+
+func (tap *firestoreTap) release(method string) {
+	tap.mu.Lock()
+	fn := tap.held[path.Base(method)]
+	delete(tap.held, path.Base(method))
+	tap.mu.Unlock()
+	if fn != nil {
+		fn()
+	}
 }
 
 func newFirestoreTap(t *testing.T, emulator string) (*firestoreTap, string) {
@@ -77,6 +95,7 @@ func newFirestoreTap(t *testing.T, emulator string) (*firestoreTap, string) {
 					return
 				}
 				tap.record(method, msg)
+				tap.release(method)
 				if out.SendMsg(&msg) != nil {
 					return
 				}

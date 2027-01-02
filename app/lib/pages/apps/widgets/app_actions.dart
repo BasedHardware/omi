@@ -6,6 +6,7 @@ import 'package:collection/collection.dart';
 import 'package:provider/provider.dart';
 
 import 'package:omi/backend/schema/app.dart';
+import 'package:omi/pages/apps/app_detail/widgets/app_permissions_card.dart';
 import 'package:omi/providers/app_provider.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/l10n_extensions.dart';
@@ -43,6 +44,20 @@ Future<bool> confirmAppDataAccess(BuildContext context, App app) async {
   final l10n = context.l10n;
   final name = app.name.decodeString;
   final permissions = review == null ? <String>[] : (jsonDecode(review) as List).cast<String>();
+  // Review keys are sorted hashes, so show the detail list as a group without pairing names to keys.
+  bool isTool(String key) => key.startsWith('chat_tool:');
+  final toolCount = permissions.where(isTool).length;
+  final toolNames = <String>[];
+  if (toolCount > 0) {
+    for (final tool in app.chatTools ?? const <ChatTool>[]) {
+      final label = AppChatToolsCard.formatToolName(tool.name.trim()).trim();
+      toolNames.add(label.isEmpty ? l10n.unknown : label);
+    }
+    while (toolNames.length < toolCount) {
+      toolNames.add(l10n.unknown);
+    }
+  }
+
   String label(String access) => switch (access) {
         'capability:external_integration' => l10n.externalAppAccess,
         'capability:proactive_notification' => l10n.notifications,
@@ -64,7 +79,8 @@ Future<bool> confirmAppDataAccess(BuildContext context, App app) async {
     title: l10n.appDataAccessTitle(name),
     message: [
       if (app.worksExternally()) l10n.appDataAccessMessage(name),
-      for (final permission in permissions.map(label).toSet()) '• $permission',
+      for (final permission in permissions.whereNot(isTool).map(label).toSet()) '• $permission',
+      if (toolNames.isNotEmpty) '• ${l10n.chatFeatures}: ${toolNames.join(', ')}',
     ].join('\n'),
     confirmLabel: l10n.enable,
   );

@@ -69,9 +69,12 @@ def _candidate_as_staged(candidate: CandidateRecord) -> dict:
 def _legacy_as_staged(row: dict) -> dict:
     created_at = row.get('created_at') or row.get('updated_at') or _MISSING_TIMESTAMP
     updated_at = row.get('updated_at') or created_at
+    description = row.get('description') or 'Suggested task'
+    if row.get('is_locked') and isinstance(description, str) and len(description) > 70:
+        description = description[:70] + '...'
     return {
         'id': str(row['id']),
-        'description': row.get('description') or 'Suggested task',
+        'description': description,
         'completed': False,
         'created_at': created_at,
         'updated_at': updated_at,
@@ -162,11 +165,9 @@ def _merged_staged_projection(uid: str, *, account_generation: int, status=None)
         if status is None:
             raise HTTPException(status_code=503, detail='Staged tasks temporarily unavailable')
         status['incomplete'] = True
-    visible = {id(row) for row in shown}
-    candidate_items = [
-        _candidate_as_staged(candidate) for candidate, row in zip(pending, records) if id(row) in visible
-    ]
-    legacy_items = [_legacy_as_staged(row) for row in legacy if id(row) in visible]
+    visible = {row['candidate_id'] for row in shown if 'candidate_id' in row}
+    candidate_items = [_candidate_as_staged(candidate) for candidate in pending if candidate.candidate_id in visible]
+    legacy_items = [_legacy_as_staged(row) for row in shown if 'candidate_id' not in row]
     by_id: dict[str, dict] = {}
     for item in [*legacy_items, *candidate_items]:
         # Candidate items are appended last and are authoritative on the

@@ -21,7 +21,7 @@ change exists to prevent.
 import json
 import os
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import pytest
 from fastapi import HTTPException
@@ -488,7 +488,7 @@ def test_refused_counter_collapses_unknown_labels_to_a_closed_set():
     assert ('other', 'other') in keys
 
 
-def test_list_rechecks_sources_before_etag_and_filters_on_cache_miss(fake_redis):
+def test_list_rechecks_sources_before_etag_and_filters_on_cache_miss(fake_redis, intact_conversation_sources):
     rows = [dict(_item('linked'), conversation_id='removed'), _item('own')]
     response = _Response()
     with (
@@ -522,7 +522,7 @@ def test_list_rechecks_sources_before_etag_and_filters_on_cache_miss(fake_redis)
             assert isinstance(call.kwargs['budget'], _Budget)
 
 
-def test_cached_page_rechecks_every_source(fake_redis):
+def test_cached_page_rechecks_every_source(fake_redis, intact_conversation_sources):
     task = dict(_item('accepted'), provenance=[{'kind': 'conversation', 'scope': 'canonical', 'id': 'source'}])
     with (
         patch.object(action_items_router.action_items_db, 'get_action_items', return_value=[task]) as query,
@@ -537,3 +537,48 @@ def test_cached_page_rechecks_every_source(fake_redis):
         markers.return_value = {'source'}
         assert json.loads(_call(request=_request()).body)['action_items'] == []
         query.assert_called_once()
+
+
+def test_deleted_task_precedes_source_outage(monkeypatch):
+    monkeypatch.setattr(action_items_router.action_items_db, 'get_action_item', Mock(return_value={'deleted': True}))
+    read = Mock(side_effect=HTTPException(503))
+    monkeypatch.setattr(action_items_router, 'visible_action_items', read)
+    with pytest.raises(HTTPException) as error:
+        action_items_router._get_valid_action_item('owner', 'task')
+    assert error.value.status_code == 404
+    read.assert_not_called()
+
+
+def test_cached_task_newly_locked_changes_etag_and_description(monkeypatch):
+    from database import conversation_sources
+
+    row = {'id': 'task', 'conversation_id': 'source', 'description': 'x' * 70 + 'hidden', 'is_locked': False}
+    body = {'action_items': [row], 'has_more': False, 'truncated': False}
+    etag = action_items_router.compute_etag(body)
+    monkeypatch.setattr(action_items_router, 'read_cached_list', lambda key: {'body': body, 'etag': etag})
+    monkeypatch.setattr(action_items_router, 'list_cache_ttl_seconds', lambda *args: 60)
+    monkeypatch.setattr(action_items_router, 'get_action_items_list_version', lambda uid: 1)
+    monkeypatch.setattr(conversation_markers, 'deleted_ids', lambda *a, **k: set())
+
+    def check(uid, ids, *, locked, **kwargs):
+        locked.add('source')
+        return set()
+
+    monkeypatch.setattr(conversation_sources, 'withheld_sources', check)
+    response = action_items_router._serve_action_items_list_from_cache(
+        'owner',
+        request=SimpleNamespace(headers={'if-none-match': etag}),
+        limit=10,
+        offset=0,
+        completed=None,
+        conversation_id=None,
+        start_date=None,
+        end_date=None,
+        due_start_date=None,
+        due_end_date=None,
+    )
+    assert response.status_code == 200
+    data = json.loads(response.body)
+    assert data['action_items'][0]['description'] == 'x' * 70 + '...'
+    assert data['action_items'][0]['is_locked']
+    assert response.headers['etag'] == action_items_router.compute_etag(data) != etag

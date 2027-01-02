@@ -399,7 +399,7 @@ def test_chat_mount_carries_a_rule_for_every_rating_reason():
 HOLDOUT = [case for case in CASES if case.split == 'holdout'][::2]
 
 
-def test_golden_eval_floor_on_held_out_cases():
+def test_golden_eval_floor_on_held_out_cases(intact_conversation_sources):
     after = run_cases(SimulatedTypesense(documents()), improved=True, cases=HOLDOUT)
     assert metrics(after)['recall@5'] >= 0.80
     assert sum(outcome.passed for outcome in after) / len(after) >= 0.75
@@ -410,17 +410,17 @@ def _unseen(cases):
     return metrics(run_cases(SimulatedTypesense(documents(blind=True)), improved=True, cases=cases))
 
 
-def test_unseen_questions_still_find_their_record():
+def test_unseen_questions_still_find_their_record(intact_conversation_sources):
     after = _unseen([case for case in BLIND_CASES if case.expected][::2])
     assert after['recall@5'] >= 0.50
     assert after['warned_on_correct'] <= 0.20
 
 
-def test_unseen_traps_still_return_nothing():
+def test_unseen_traps_still_return_nothing(intact_conversation_sources):
     assert _unseen([case for case in BLIND_CASES if not case.expected])['trap_abstention'] >= 0.75
 
 
-def test_golden_eval_is_deterministic_and_beats_the_kill_switch():
+def test_golden_eval_is_deterministic_and_beats_the_kill_switch(intact_conversation_sources):
     engine, sample = SimulatedTypesense(documents()), HOLDOUT[::3]
     after = run_cases(engine, improved=True, cases=sample)
     assert after == run_cases(engine, improved=True, cases=sample)

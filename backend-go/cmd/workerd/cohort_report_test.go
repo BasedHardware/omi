@@ -22,6 +22,7 @@ import (
 const cohortDeletionsSHA = "5c4de3bde8ab589bcb51dde9249d75c22d4c1c5e187b3dd309ed57bacad1d3bd"
 
 func TestCohortStart(t *testing.T) {
+	t.Parallel()
 	start := time.Date(2026, 12, 18, 9, 0, 0, 123000000, time.UTC)
 	now := start.Add(18 * time.Minute)
 	for _, zone := range []string{"Z", "+00:00"} {
@@ -57,6 +58,7 @@ func (tr *cohortTrace) TraceQueryStart(ctx context.Context, _ *pgx.Conn, data pg
 func (*cohortTrace) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
 
 func TestCohortTransaction(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	_, _, pool, _ := openSessionHTTPTestStores(t)
 	cfg := pool.Config().ConnConfig
@@ -129,6 +131,7 @@ func prepareCohort(t *testing.T, pool *pgxpool.Pool) {
 }
 
 func TestCohortReport(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	_, _, pool, _ := openSessionHTTPTestStores(t)
 	prepareCohort(t, pool)
@@ -248,6 +251,7 @@ func TestCohortReport(t *testing.T) {
 }
 
 func TestCohortWithout015FailsClosed(t *testing.T) {
+	t.Parallel()
 	_, _, pool, _ := openSessionHTTPTestStores(t)
 	// Exercise the missing-column path even once 015 ships.
 	prepareCohort(t, pool)

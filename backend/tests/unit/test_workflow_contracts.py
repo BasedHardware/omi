@@ -2648,7 +2648,10 @@ _LANE_SOURCE_BINDINGS = {
     'gcp_backend_auto_dev.yml': '${{ needs.admit_source.outputs.admitted_sha }}',
     'desktop_backend_prod.yml': '${{ steps.admitted-source.outputs.source_sha }}',
     'desktop_backend_auto_dev.yml': '${{ steps.candidate-identity.outputs.source_sha }}',
-    'gcp_llm_gateway.yml': '${{ env.CHECKED_OUT_SHA }}',
+    # W8D: a development branch's registry must not run in this OIDC job; production checks its deployed source.
+    'gcp_llm_gateway.yml': (
+        "${{ github.event.inputs.environment == 'prod' && env.CHECKED_OUT_SHA || github.workflow_sha }}"
+    ),
     'gcp_notifications_job.yml': '${{ env.CHECKED_OUT_SHA }}',
     'gcp_x_connector_sync_job.yml': '${{ env.CHECKED_OUT_SHA }}',
     'gcp_day3_reengagement_email_job.yml': '${{ steps.admitted_source.outputs.admitted_sha }}',
@@ -3533,7 +3536,7 @@ def test_notifications_job_deploy_restores_singleton_before_action_and_reattache
     steps = workflow['jobs']['deploy']['steps']
     deploy_index = next(i for i, step in enumerate(steps) if step.get('id') == 'deploy')
     deploy = steps[deploy_index]
-    assert deploy['uses'] == 'google-github-actions/deploy-cloudrun@v3'
+    assert deploy['uses'] == 'google-github-actions/deploy-cloudrun@2028e2d7d30a78c6910e0632e48dd561b064884d'
     assert deploy['with']['job'] == '${{ env.SERVICE }}'
     assert deploy['with']['env_vars'] == '${{ steps.runtime-env.outputs.notifications_job_env_vars }}'
     assert deploy['with']['secrets'] == '${{ steps.runtime-env.outputs.notifications_job_secrets }}'

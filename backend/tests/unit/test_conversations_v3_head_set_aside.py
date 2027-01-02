@@ -472,7 +472,9 @@ async def overflow(monkeypatch, rows, minute, limit=2, reason=BUDGET, **ladder):
     monkeypatch.setattr(store, 'DERIVED_LIMIT', limit)
 
     async def run_fixture(_, fn, *args, **kwargs):
-        if fn in (store.mark_bounded_attempt, store.clear_terminal_pending, service.leases.renew):
+        if fn is store.clear_terminal_pending:
+            return None, None
+        if fn in (store.mark_bounded_attempt, service.leases.renew):
             return None
         return fn(*args, firestore_client=client, **kwargs)
 
@@ -480,7 +482,7 @@ async def overflow(monkeypatch, rows, minute, limit=2, reason=BUDGET, **ladder):
     monkeypatch.setattr(service, 'run_blocking', run_fixture)
     monkeypatch.setattr(service, 'datetime', type('Clock', (datetime,), {'now': staticmethod(lambda tz=None: clock)}))
     with pytest.raises(Conflict, match=reason) as caught:
-        await service._load_live_batch('u', 'token', None, UnlockedPage(), **ladder)
+        await service._load_live_batch('u', 'token', None, UnlockedPage(), lease_row=rows.get(LEASE, {}), **ladder)
     return caught.value
 
 

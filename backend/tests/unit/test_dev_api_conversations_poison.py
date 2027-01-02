@@ -389,7 +389,9 @@ def test_developer_api_preserves_joinable_ids_and_real_owner_name(monkeypatch, d
 
 
 def test_developer_detail_rechecks_markers_on_each_read(monkeypatch, detail_markers):
-    monkeypatch.setattr(conversations_db, 'get_conversation', lambda uid, cid: dict(_valid(cid), deleted=False))
+    monkeypatch.setattr(
+        conversations_db, 'get_conversation', lambda uid, cid, **kwargs: dict(_valid(cid), deleted=False)
+    )
     monkeypatch.setattr(developer_module, 'populate_folder_names', lambda *a, **k: None)
     client = _build()
     client.app.dependency_overrides[get_auth_with_conversation_detail_read] = _read_auth

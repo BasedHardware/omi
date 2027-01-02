@@ -27,6 +27,14 @@ def staged():
     return before
 
 
+def test_websocket_route_stays_on_python_after_inversion():
+    python = PYTHON + [{'method': 'GET', 'path': '/v2/voice-message/transcribe-stream'}]
+    after = wave_plan.go_default(staged(), GO, python)
+    assert urlmap.resolve(canary._matcher(after), 'GET', '/v2/voice-message/transcribe-stream') == {
+        'service': canary.INCUMBENT
+    }
+
+
 def test_order_split_cors_unknown_and_nested_wildcard():
     before = staged()
     saved = deepcopy(before)
@@ -118,6 +126,30 @@ def test_wider_wave_prefix_keeps_its_inverse_after_conversion():
     after = wave_plan.go_default(before, dump, PYTHON)
     assert urlmap.managed_weight(canary._matcher(after), routes, 10, 'prefix wave',
                                  (0, 10, 100), canary.INCUMBENT, canary.TARGET) == 100
+
+
+def test_guard_cli_with_both_route_dumps_before_and_after_inversion(tmp_path, capsys):
+    before = wave_plan.convert(live(canary.rule(100)))
+    before.update(canary.plan(before, 100, 100))
+    go = [{'method': 'GET', 'path': canary.PATH, 'unit': 'updates'}]
+    manifest = {'kind': 'Deployment', 'spec': {'template': {'spec': {
+        'containers': [{'args': ['--allowlist=updates']}],
+    }}}}
+
+    def write(name, data):
+        (tmp_path / name).write_text(json.dumps(data))
+        return str(tmp_path / name)
+
+    dumps = ['--apid', write('go', go), '--python', write('python', PYTHON)]
+    for snapshot in (before, wave_plan.go_default(before, go, PYTHON)):
+        cmd = ['guard', write('map', snapshot), write('manifest', manifest)]
+        assert wave_plan.main([*cmd, *dumps]) == 0
+        assert json.loads(capsys.readouterr().out)['routed'] == ['updates']
+    for incomplete in (dumps[:2], dumps[2:]):
+        with pytest.raises(SystemExit) as exc:
+            wave_plan.main([*cmd, *incomplete])
+        assert exc.value.code == 2
+        assert 'both --apid and --python' in capsys.readouterr().err
 
 
 def test_guard_inverted_canary_and_dark_route():

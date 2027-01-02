@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os/exec"
 	"slices"
+	"time"
 
 	gcs "google.golang.org/api/storage/v1"
 
@@ -17,6 +18,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionprivacy"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/crypt"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
+	"github.com/BasedHardware/omi/backend-go/internal/queue"
 	"github.com/BasedHardware/omi/backend-go/internal/session"
 	"github.com/BasedHardware/omi/backend-go/internal/session/rules"
 )
@@ -95,6 +97,15 @@ func (s sessionHTTP) readRecord(ctx context.Context, p sessionOwnerProof, src re
 	return m, err
 }
 
+func (s sessionHTTP) nativeReady(w http.ResponseWriter, _ *http.Request, _ string) {
+	writeBatchCompute(w, http.StatusOK, map[string]any{
+		"version":               1,
+		"native_record":         s.nativeRecord,
+		"declared_server_batch": s.nativeRecord,
+		"retained_record":       s.nativeRecord && s.walkRecord != nil,
+	})
+}
+
 // Preparation is read-only. The edge claims the resulting handle by revision
 // before submission. Recompute under the privacy fence, never trust edge PCM.
 func (s sessionHTTP) admitSource(w http.ResponseWriter, r *http.Request, p sessionOwnerProof, wire sessionAdmissionWire) {
@@ -164,10 +175,73 @@ func (s sessionHTTP) admitSource(w http.ResponseWriter, r *http.Request, p sessi
 // Only refusals proven to precede publication can release Python's claim.
 var errRecordTimeout = errors.New("record read timed out before admission")
 
+// errPrivacyUnavailable is a privacy authority that did not answer. It says nothing about the recording.
+var errPrivacyUnavailable = errors.New("record privacy authority unavailable")
+
+// recordRecheck bounds how long a prepare keeps reading after its owner deletes the recording.
+const recordRecheck = time.Second
+
+// readPermitted reads a recording for a prepare, which holds no erasure lock. It opens no object
+// until the privacy authority allows the read, asks again every recordRecheck, and cancels the read
+// at the first refusal or missing answer.
+func (s sessionHTTP) readPermitted(ctx context.Context, p sessionOwnerProof, src recordSource) (recordManifest, error) {
+	if s.recordReadable == nil {
+		return recordManifest{}, errPrivacyUnavailable
+	}
+	check := func(ctx context.Context) error {
+		err := s.recordReadable(ctx, p.uid, src.Meta.ConversationID, src.Meta.PrivacyGeneration)
+		if err != nil && !errors.Is(err, queue.ErrErased) {
+			return errors.Join(errPrivacyUnavailable, err)
+		}
+		return err
+	}
+	if err := check(ctx); err != nil {
+		return recordManifest{}, err
+	}
+	read, cancel := context.WithCancelCause(ctx)
+	watched := make(chan struct{})
+	go func() {
+		defer close(watched)
+		tick := time.NewTicker(recordRecheck)
+		defer tick.Stop()
+		for {
+			select {
+			case <-read.Done():
+				return
+			case <-tick.C:
+				if err := check(read); err != nil {
+					cancel(err)
+					return
+				}
+			}
+		}
+	}()
+	m, err := s.readRecord(read, p, src, nil)
+	stopped := context.Cause(read)
+	cancel(nil)
+	<-watched
+	if stopped != nil {
+		return recordManifest{}, stopped
+	}
+	return m, err
+}
+
 func (s sessionHTTP) prepareSource(ctx context.Context, w http.ResponseWriter, r *http.Request, p sessionOwnerProof, src recordSource) {
-	m, err := s.readRecord(ctx, p, src, nil)
+	m, err := s.readPermitted(ctx, p, src)
 	if ctx.Err() != nil {
 		s.refuseSource(w, r, "record_timeout")
+		return
+	}
+	if errors.Is(err, queue.ErrErased) {
+		s.rejectSession(w, r, http.StatusGone, "privacy", "")
+		return
+	}
+	if errors.Is(err, session.ErrRecordManifestKey) {
+		s.refuseSource(w, r, "record_inventory")
+		return
+	}
+	if errors.Is(err, errPrivacyUnavailable) {
+		s.refuseSource(w, r, "privacy_unavailable")
 		return
 	}
 	if err != nil || !rules.CompleteRecord(m.Ranges, src.Revision, len(m.Keys)) {

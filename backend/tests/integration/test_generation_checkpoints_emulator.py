@@ -91,7 +91,8 @@ def test_v3_prompt_cost_and_sparse_withdrawals(pair, monkeypatch):
     monkeypatch.setitem(memory._prompt_data_cache, pair.uid, ('Owner', [], [], [fact(cid) for cid in ids]))
     before = snapshot_reads()
     assert memory.get_prompt_memories(pair.uid)[1].count('Example') == len(ids)
-    assert delta_reads(before).reads <= 7
+    # Timestamp withdrawals require separate single-field queries on sparse documents.
+    assert delta_reads(before).reads <= 12
     for i, patch in enumerate(
         [
             {'sync_merged_into': 'other'},
@@ -102,7 +103,7 @@ def test_v3_prompt_cost_and_sparse_withdrawals(pair, monkeypatch):
         ]
     ):
         pair.row(ids[i]).update(patch)
-    pair.row('source-' + ids[5]).update({'v3_audio_erased': True})
+    pair.row('source-' + ids[5]).update({'v3_audio_erased': pair.read(NEWER)['started_at']})
     pair.mark_deleted('source-' + ids[6])
     pair.mark_deleted(ids[7])
     rendered = memory.get_prompt_memories(pair.uid)[1]

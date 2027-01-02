@@ -31,15 +31,10 @@ void main() {
       'receipt_long_poll',
       'receipt_check_during_drain',
       'status_fetch_failure_isolated',
-      'end_open_conversation',
       'end_checkpoint',
       'fast_end_feedback',
-      'end_button_by_device',
-      'instant_live_text',
       'vendor_recognizer_on_opened_app',
       'phone_recogniser_mute',
-      'early_title_icon',
-      'no_live_player',
       'live_words_cascade',
       'wal_index_journal',
     });
@@ -50,7 +45,7 @@ void main() {
     await ReliabilityExperiments.load(documentsDirectory: documents, compileTime: '');
     ReliabilityExperiments.remoteForTesting((name) => name == 'fast_end_feedback');
     expect(ReliabilityExperiments.enabled('fast_end_feedback'), isTrue);
-    expect(ReliabilityExperiments.enabled('end_open_conversation'), isFalse);
+    expect(ReliabilityExperiments.enabled('end_checkpoint'), isFalse);
     // Read on every call: a flag that arrives after start-up applies from then on.
     ReliabilityExperiments.remoteForTesting((_) => false);
     expect(ReliabilityExperiments.enabled('fast_end_feedback'), isFalse);
@@ -80,23 +75,18 @@ void main() {
       expect(ReliabilityExperiments.enabled(name), isFalse, reason: name);
     }
     // Its account flags still apply.
-    ReliabilityExperiments.remoteForTesting((name) => name == 'early_title_icon');
-    expect(ReliabilityExperiments.enabled('early_title_icon'), isTrue);
+    ReliabilityExperiments.remoteForTesting((name) => name == 'fast_end_feedback');
+    expect(ReliabilityExperiments.enabled('fast_end_feedback'), isTrue);
   });
 
   test('every remote key belongs to a registered name, and test-only names have none', () {
     expect(ReliabilityExperiments.registered.keys.toSet().containsAll(ReliabilityFlags.keys.keys), isTrue);
     expect(ReliabilityFlags.keys.keys, {
-      'end_open_conversation',
       'end_checkpoint',
       'fast_end_feedback',
-      'end_button_by_device',
-      'instant_live_text',
-      'early_title_icon',
       'shared_capture_receipts',
       'receipt_long_poll',
       'vendor_recognizer_on_opened_app',
-      'no_live_player',
       'live_words_cascade',
       'wal_index_journal',
     });
@@ -121,8 +111,9 @@ void main() {
   });
 
   test('the compile-time value selects by name, and each name is independent', () async {
-    await ReliabilityExperiments.load(documentsDirectory: documents, compileTime: 'no_live_player, receipt_long_poll');
-    expect(ReliabilityExperiments.enabled('no_live_player'), isTrue);
+    await ReliabilityExperiments.load(
+        documentsDirectory: documents, compileTime: 'wal_index_journal, receipt_long_poll');
+    expect(ReliabilityExperiments.enabled('wal_index_journal'), isTrue);
     expect(ReliabilityExperiments.enabled('receipt_long_poll'), isTrue);
     expect(ReliabilityExperiments.enabled('receipt_check_during_drain'), isFalse);
     expect(ReliabilityExperiments.enabled('status_fetch_failure_isolated'), isFalse);
@@ -151,11 +142,11 @@ void main() {
 
   test('the file replaces the compile-time value', () async {
     await writeSelection('status_fetch_failure_isolated\nreceipt_check_during_drain\n');
-    await ReliabilityExperiments.load(documentsDirectory: documents, compileTime: 'no_live_player');
+    await ReliabilityExperiments.load(documentsDirectory: documents, compileTime: 'wal_index_journal');
     expect(ReliabilityExperiments.selected, {'status_fetch_failure_isolated', 'receipt_check_during_drain'});
     expect(ReliabilityExperiments.enabled('status_fetch_failure_isolated'), isTrue);
     expect(ReliabilityExperiments.enabled('receipt_check_during_drain'), isTrue);
-    expect(ReliabilityExperiments.enabled('no_live_player'), isFalse);
+    expect(ReliabilityExperiments.enabled('wal_index_journal'), isFalse);
   });
 
   test('an empty file means none, even when the build selected all', () async {
@@ -168,7 +159,7 @@ void main() {
   test('a file can select all', () async {
     await writeSelection('all');
     await ReliabilityExperiments.load(documentsDirectory: documents, compileTime: '');
-    expect(ReliabilityExperiments.enabled('no_live_player'), isTrue);
+    expect(ReliabilityExperiments.enabled('wal_index_journal'), isTrue);
   });
 
   test('load never throws: an unavailable directory or unreadable file keeps the compile-time value', () async {
@@ -179,8 +170,8 @@ void main() {
 
     // A directory where the file should be is not a selection file.
     await Directory('${dir.path}/${ReliabilityExperiments.fileName}').create();
-    await ReliabilityExperiments.load(documentsDirectory: documents, compileTime: 'no_live_player');
-    expect(ReliabilityExperiments.selected, {'no_live_player'});
+    await ReliabilityExperiments.load(documentsDirectory: documents, compileTime: 'wal_index_journal');
+    expect(ReliabilityExperiments.selected, {'wal_index_journal'});
 
     await ReliabilityExperiments.load(
         documentsDirectory: () => Future<Directory>.error(StateError('plugin missing')), compileTime: '');
@@ -198,8 +189,8 @@ void main() {
 
   test('the test override wins over the loaded selection and can be removed', () async {
     await ReliabilityExperiments.load(documentsDirectory: documents, compileTime: 'receipt_long_poll');
-    ReliabilityExperiments.overrideForTesting({'no_live_player'});
-    expect(ReliabilityExperiments.enabled('no_live_player'), isTrue);
+    ReliabilityExperiments.overrideForTesting({'wal_index_journal'});
+    expect(ReliabilityExperiments.enabled('wal_index_journal'), isTrue);
     expect(ReliabilityExperiments.enabled('receipt_long_poll'), isFalse);
     ReliabilityExperiments.overrideForTesting({});
     expect(ReliabilityExperiments.enabled('receipt_long_poll'), isFalse);

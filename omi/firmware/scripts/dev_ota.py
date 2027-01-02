@@ -111,6 +111,23 @@ def package_dev_ota(source_zip, out_dir, sign_ver, dis_ver):
     return zip_path, bin_path
 
 
+def verify_ncs_revision(ncs_dir):
+    """Use the same nRF checkout as CI without modifying the local SDK."""
+    script = SCRIPTS_DIR / 'ci' / 'build-cv1.sh'
+    pins = re.findall(r'^NCS_REVISION=([0-9a-f]{40})$', script.read_text(encoding='utf-8'), re.MULTILINE)
+    if len(pins) != 1:
+        raise ValueError(f'Expected one pinned NCS_REVISION in {script}')
+    nrf = ncs_dir / 'nrf'
+    if not (nrf / '.git').exists():
+        raise ValueError(f'Missing nRF Git checkout at {nrf}')
+    try:
+        actual = subprocess.check_output(['git', '-C', str(nrf), 'rev-parse', '--verify', 'HEAD'], text=True).strip()
+    except (OSError, subprocess.CalledProcessError) as exc:
+        raise ValueError(f'Cannot read nRF revision at {nrf}') from exc
+    if actual != pins[0]:
+        raise ValueError(f'Wrong nRF revision at {nrf}: got {actual}, expected {pins[0]} (see omi/BUILD.md)')
+
+
 def find_ncs_dir(explicit):
     if explicit:
         p = Path(explicit).expanduser().resolve()
@@ -239,6 +256,7 @@ def main(argv=None):
         zip_path, bin_path = package_dev_ota(args.package_only, args.out, sign_ver, dis_ver)
     else:
         ncs_dir = find_ncs_dir(args.ncs)
+        verify_ncs_revision(ncs_dir)
         toolchain_dir = find_toolchain_dir(args.toolchain)
         build_dir = (args.build_dir or (args.out / 'build')).expanduser().resolve()
         extra_conf = write_extra_conf(extra_conf_path(build_dir), sign_ver, dis_ver)
