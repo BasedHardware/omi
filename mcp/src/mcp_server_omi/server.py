@@ -537,7 +537,11 @@ def create_server(logger: Optional[logging.Logger] = None) -> Server:
             from mcp.types import CallToolResult
             name = params.name
             arguments = params.arguments or {}
-            content = await _execute_tool(name, arguments, log)
+            try:
+                content = await _execute_tool(name, arguments, log)
+            except Exception as e:
+                log.warning(f"Tool {name} failed: {type(e).__name__}")
+                return CallToolResult(content=[TextContent(type="text", text=str(e))], isError=True)
             return CallToolResult(content=content)
 
         return Server(
