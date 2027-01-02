@@ -215,6 +215,7 @@ def sub():
     client_stub = ModuleType('database._client')
     client_stub.get_customer_firestore_client = MagicMock()
     client_stub.run_transactional = MagicMock()
+    client_stub.transactional = lambda fn: fn
     # scripts.support.ops imports dsar_export, which reads these at import time while this stub is live.
     client_stub.get_data_plane_firestore_client = MagicMock()
     client_stub.get_firestore_client = MagicMock()
