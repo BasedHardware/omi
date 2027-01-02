@@ -1,0 +1,5 @@
+{
+  "changes": [
+    "On older servers, conversations now stay hidden while a merge is pending, and a second merge waits for the first to finish or time out."
+  ]
+}

@@ -112,7 +112,7 @@ const NO_RETRY: AxiosRequestConfig & { __retryCount: number } = { __retryCount: 
 
 const fetchListPage: FetchPage = (params) =>
   omiApi.get<CloudConversation[]>('/v1/conversations', { params })
-const fetchOlderListPage: FetchPage = (params) =>
+const fetchListPageOnce: FetchPage = (params) =>
   omiApi.get<CloudConversation[]>('/v1/conversations', { params, ...NO_RETRY })
 
 // Older pages read longer ago than this are read again when the page is opened.
@@ -132,6 +132,28 @@ function cloudToRow(c: CloudConversation | ConversationSearchItem): Conversation
     folderId: c.folder_id ?? null,
     sortAt: created
   }
+}
+
+// Legacy admissions have no status endpoint. A filtered or partial page cannot
+// establish that the sources disappeared. Probe without publishing these rows.
+const LEGACY_POLL_LIMIT = 6
+async function legacySourcesGone(job: ConversationMerge, current: () => boolean): Promise<boolean> {
+  const all: FolderFilter = { kind: 'all' }
+  const seen = new Set<string>()
+  let page = await fetchFirstPage<CloudConversation>(fetchListPageOnce, all, NO_DATE_RANGE)
+  while (current()) {
+    if (page.rows.some((row) => job.ids.includes(row.id))) return false
+    if (!page.next || page.rows.some((row) => cloudToRow(row).sortAt < job.through)) return true
+    for (const row of page.rows) seen.add(row.id)
+    page = await fetchOlderPage<CloudConversation>(
+      fetchListPageOnce,
+      all,
+      NO_DATE_RANGE,
+      page.next,
+      (id) => seen.has(id)
+    )
+  }
+  return false
 }
 
 const isLoadedCloudRow = (r: ConversationRow): boolean => r.source === 'cloud' && !r.pending
@@ -432,7 +454,7 @@ export function Conversations(): React.JSX.Element {
     try {
       const known = new Set(rowsRef.current.filter(isLoadedCloudRow).map((r) => r.id))
       const page = await fetchOlderPage<CloudConversation>(
-        fetchOlderListPage,
+        fetchListPageOnce,
         folderFilter,
         dateRange,
         at,
@@ -860,9 +882,16 @@ export function Conversations(): React.JSX.Element {
       const id = response.job_id
       const poll = async (): Promise<void> => {
         if (!current()) return
-        // Older servers acknowledge admission without a pollable job.
-        // Refresh once at the normal poll interval, just as for an expired job.
-        if (!id) return reloadAfterMerge(merge)
+        if (!id) {
+          // Keep the merge lock across pending reads and navigation. The final
+          // attempt reloads the current view even if a legacy merge rolled back.
+          if (++merge.legacyPolls >= LEGACY_POLL_LIMIT) return reloadAfterMerge(merge)
+          const gone = await legacySourcesGone(merge, current).catch(() => false)
+          if (!current()) return
+          if (gone) return reloadAfterMerge(merge)
+          timer = window.setTimeout(poll, 2200)
+          return
+        }
         try {
           const { data } = await omiApi.get<MergeJobStatusResponse>(
             '/v1/conversations/merge/' + encodeURIComponent(id),
@@ -898,6 +927,7 @@ export function Conversations(): React.JSX.Element {
       ids,
       through: Math.min(...targets.map((r) => r.sortAt)),
       admission: mergeConversations(ids).catch(() => null),
+      legacyPolls: 0,
       settled: false
     }
     conversationsCache.merge = job

@@ -38,6 +38,7 @@ export type ConversationMerge = {
   ids: string[]
   through: number
   admission: Promise<MergeConversationsResponse | null>
+  legacyPolls: number
   settled: boolean
 }
 
