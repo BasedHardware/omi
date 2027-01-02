@@ -7,6 +7,7 @@ import contextlib
 import io
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -321,7 +322,7 @@ class SparseCheckoutTests(unittest.TestCase):
             (origin / relative).parent.mkdir(parents=True, exist_ok=True)
             (origin / relative).write_text(content, encoding="utf-8")
         for script in ("run_checks.py", "ci_preflight_fast.py", "git_bash.py", "pr_metadata.py"):
-            (origin / ".github/scripts" / script).write_text((SCRIPT_DIR / script).read_text(encoding="utf-8"))
+            shutil.copyfile(SCRIPT_DIR / script, origin / ".github/scripts" / script)
         git(origin, "add", "-A")
         git(origin, "commit", "-qm", "base")
         base = git(origin, "rev-parse", "HEAD").strip()
