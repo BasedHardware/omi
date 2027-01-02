@@ -98,5 +98,8 @@ resources:
 # Pod affinity, rendered as given (SCA-5987: values-prod.yaml excludes us-central1-f).
 affinity: {}
 
+# Optional pushd kill switches. See README.md for names and scope.
+switchedOff: []
+
 # Enable only with matching pinned Cloud Run and repair writer bindings.
 recordRepairHold: {enabled: false, revision: "", secretName: ""}
