@@ -518,6 +518,36 @@ def test_image_generation_uses_a_size_and_quality_rate_card() -> None:
     assert event.cost_basis == 'per_image_generation_rate_excludes_prompt_input_tokens'
 
 
+@pytest.mark.asyncio
+async def test_the_app_icon_request_has_a_rate_card(monkeypatch) -> None:
+    from utils.llm import app_generator
+
+    sent = {}
+    monkeypatch.setattr(
+        app_generator,
+        'generate_image_via_gateway',
+        lambda **kwargs: sent.update(kwargs) or {'data': [{'b64_json': ''}]},
+    )
+    await app_generator.generate_app_icon('Name', 'Description', 'other')
+    attempt = AttemptTrace().record(
+        provider='openai',
+        configured_model=sent['model'],
+        route_artifact_id=None,
+        fallback_reason=None,
+        retry_ordinal=1,
+        outcome='success',
+        error_class='none',
+        metadata=ProviderResponseMetadata(
+            usage=image_usage(count=sent['n'], size=sent['size'], quality=sent['quality'])
+        ),
+    )
+
+    event = build_accounting_event(_context(), attempt)
+
+    assert event.rate_card_id == 'openai.gpt-image-2.5-flare.medium.1024x1024.2027-01-02'
+    assert event.estimated_cost_micro_usd == 13_170
+
+
 def test_firestore_ledger_write_is_immutable_idempotent_and_snapshots_subscription_tier() -> None:
     client = _FakeFirestoreClient(subscription_plan='pro')
     event = {'attempt_id': 'invocation-1:1', 'provider': 'openai', 'user_uid': 'user-123'}

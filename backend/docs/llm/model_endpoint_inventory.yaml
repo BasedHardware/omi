@@ -210,7 +210,7 @@ surfaces:
   fallback_on_deny: gateway_fail_closed
   call_sites:
   - llm_gateway/routers/openai_compatible.py::host:api.openai.com
-  current_provider_model: openai/gpt-image-1 (medium, 1024x1024)
+  current_provider_model: openai/gpt-image-2.5-flare (medium, 1024x1024)
   request_shape: image generation
   gateway_lane_capability_needed: gateway-owned /v1/images/generations proxy
   migration_status: gateway_only_fail_closed

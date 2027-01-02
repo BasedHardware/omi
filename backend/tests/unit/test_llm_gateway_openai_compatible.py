@@ -475,7 +475,13 @@ def test_image_generation_records_gateway_attempt(monkeypatch, caplog):
     monkeypatch.setattr(openai_compatible, 'schedule_attempt_trace', capture_persist)
     response = TestClient(app).post(
         '/v1/images/generations',
-        json={'model': 'gpt-image-1', 'prompt': 'private prompt', 'size': '1024x1024', 'quality': 'high', 'n': 2},
+        json={
+            'model': 'gpt-image-2.5-flare',
+            'prompt': 'private prompt',
+            'size': '1024x1024',
+            'quality': 'high',
+            'n': 2,
+        },
         headers={**auth_headers(), 'x-omi-llm-feature': 'app_generator'},
     )
 
@@ -493,6 +499,7 @@ def test_image_generation_records_gateway_attempt(monkeypatch, caplog):
     assert 'surface=openai_images_generations' in terminal[0]
     assert 'outcome=success error_class=none' in terminal[0]
     assert 'rejection_reason=none upstream_http_status=200' in terminal[0]
+    assert 'model=gpt-image-2.5-flare' in terminal[0]
     assert 'upstream_error=' not in terminal[0]
 
 
