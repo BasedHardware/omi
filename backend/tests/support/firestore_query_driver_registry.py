@@ -2011,15 +2011,19 @@ _add(
 _add(
     DriverEntry(
         'database.conversation_markers.deleted_ids',
-        base={'uid': UID, 'ids': [f'card-{i}' for i in range(50)]},
+        base={'uid': UID},
         domains={
             'compact': [False, True],
-            'budget': [None, ListReadBudget(route='daily_summaries', deadline_monotonic=12.0, clock=lambda: 0.0)],
+            'ids': [[f'card-{i}' for i in range(size)] for size in (12, 50)],
         },
         setup=lambda client, combo, trial: client.queue_results(
             [client.snapshot(f'users/{UID}/deleted_conversations/card-1', {'id': 'card-1'})]
         ),
         neutrals={
+            'budget': (
+                ListReadBudget(route='daily_summaries', deadline_monotonic=12.0, clock=lambda: 0.0),
+                'fixed recap budget; ID count selects the single marker probe or bounded history window',
+            ),
             'merged': (None, 'only projects extra fields on the same document IDs'),
             'export_context': (None, 'export timeout and retry accounting only'),
             'reserve': (None, 'composer read allowance and timeout only'),
