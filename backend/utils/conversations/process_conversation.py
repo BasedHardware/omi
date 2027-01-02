@@ -284,7 +284,7 @@ from utils.task_sync import auto_sync_action_items_batch
 from utils.conversations.export_marker import deleted_after_wait, may_send_tasks
 from utils.conversations.task_export_age import conversation_ended_at, skip_old_creation, skip_old_export
 from utils.task_intelligence import conversation_capture
-from utils.conversations.action_item_refresh import count_left_alone, drop_known, upsert_action_item_vectors_checked
+from utils.conversations.action_item_refresh import count_left_alone, drop_known
 from utils.conversations.action_item_refresh import preserve as preserve_refresh_tasks
 from utils.conversations.action_item_extraction import action_items_for_write, filter_extracted_items, keep_only
 from utils.conversations.action_item_identity import (
@@ -2463,9 +2463,8 @@ def _deliver_written_action_items(
     if not after_vectors:
         submit_with_context(postprocess_executor, job)
     live_vectors = [{'action_item_id': item['id'], 'description': item['description']} for item in result.live]
-    upsert_action_item_vectors_checked(
-        uid, conversation.id, live_vectors, upsert_action_item_vectors_batch, index_available=vector_index_available
-    )
+    if upsert_action_item_vectors_batch(uid, live_vectors) == 0 and live_vectors and vector_index_available():
+        raise RuntimeError(f'Action item vector batch upsert failed for uid={uid} conversation={conversation.id}')
     if after_vectors:
         submit_with_context(postprocess_executor, job)
 
