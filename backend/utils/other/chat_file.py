@@ -17,7 +17,7 @@ from openai.types.chat import (
     ChatCompletionContentPartParam,
     ChatCompletionMessageParam,
 )
-from PIL import Image, UnidentifiedImageError
+from PIL import Image
 from pydantic import ValidationError
 
 import database.chat as chat_db
@@ -340,8 +340,11 @@ class FileChatTool:
         if file.is_image():
             try:
                 file.generate_thumbnail()
-            except UnidentifiedImageError as error:
-                # An image mime type Pillow has no decoder for (.heic from an iPhone camera roll).
+            except OSError as error:
+                # Pillow can defer decoding until save. Its format and truncation errors
+                # have no errno, while filesystem failures must remain server errors.
+                if error.errno is not None:
+                    raise
                 raise _unsupported_chat_file_error(file_path) from error
             file.purpose = "vision"
         elif file.is_document():
