@@ -15,7 +15,7 @@ from typing import Any, Dict, List, Optional, cast
 from google.cloud import firestore
 from google.cloud.firestore_v1 import FieldFilter
 
-from ._client import db, run_transactional
+from ._client import db, get_firestore_client, run_transactional
 from database.account_deletion_marker import account_deletion_blocks_user_work
 from database.conversation_effect_fence import require_account_not_erasing
 
@@ -66,10 +66,13 @@ def save_x_posts(uid: str, posts: List[Dict[str, Any]]) -> int:
     # clobbering `ingested_at` on re-sync.
     ids = [str(p['id']) for p in posts if p.get('id') is not None]
     existing: set[str] = set()
+    legacy: set[str] = set()
     # get_all is efficient for the modest page sizes the connector pulls (<=100).
     for snap in db.get_all([coll.document(i) for i in ids]):
         if getattr(snap, "exists", False):
             existing.add(str(snap.id))
+            if 'memory_extraction_status' not in (snap.to_dict() or {}):
+                legacy.add(str(snap.id))
 
     now = datetime.now(timezone.utc)
     rows: List[tuple[str, Dict[str, Any]]] = []
@@ -81,6 +84,15 @@ def save_x_posts(uid: str, posts: List[Dict[str, Any]]) -> int:
         doc: Dict[str, Any] = dict(p)
         doc['id'] = pid
         doc['updated_at'] = now
+        if pid in legacy:
+            doc['memory_extraction_status'] = MEMORY_EXTRACTION_PENDING
+        if doc.get('sync_source') == 'rapidapi' and pid in existing:
+            # A public re-fetch must never demote an OAuth high-water mark.
+            if pid in legacy:
+                rows.append((pid, {'memory_extraction_status': MEMORY_EXTRACTION_PENDING}))
+            continue
+        if doc.get('kind') == KIND_TWEET:
+            doc.setdefault('sync_source', 'oauth')
         if pid not in existing:
             doc['ingested_at'] = now
             # The raw post is the durable extraction source. It stays pending
@@ -94,19 +106,15 @@ def save_x_posts(uid: str, posts: List[Dict[str, Any]]) -> int:
 
 
 def get_pending_memory_extraction_posts(uid: str, limit: int = 200) -> List[Dict[str, Any]]:
-    """Return one bounded, stable batch of raw posts not yet mined for memories.
-
-    Rows created before this ledger field are intentionally pending: replaying
-    source rows incrementally is safer than silently treating a historical raw
-    import as successfully extracted.
-    """
+    """Read only the single-field pending index, bounded before materializing rows."""
     bounded_limit = max(1, min(limit, 500))
     if account_deletion_blocks_user_work(uid):
         return []
     pending: List[Dict[str, Any]] = []
-    for snapshot in _posts_ref(uid).stream():
+    query = _posts_ref(uid).where(filter=FieldFilter('memory_extraction_status', '==', MEMORY_EXTRACTION_PENDING))
+    for snapshot in query.limit(bounded_limit).stream():
         raw = snapshot.to_dict()
-        if not isinstance(raw, dict) or raw.get('memory_extraction_status') == MEMORY_EXTRACTION_COMPLETED:
+        if not isinstance(raw, dict) or raw.get('memory_extraction_status') != MEMORY_EXTRACTION_PENDING:
             continue
         row = cast(Dict[str, Any], raw)
         row.setdefault('id', str(snapshot.id))
@@ -114,6 +122,31 @@ def get_pending_memory_extraction_posts(uid: str, limit: int = 200) -> List[Dict
 
     pending.sort(key=lambda row: (str(row.get('ingested_at') or row.get('created_at') or ''), str(row.get('id') or '')))
     return pending[:bounded_limit]
+
+
+def record_memory_extraction_failure(uid: str, post_ids: List[str]) -> None:
+    """Count only still-pending posts. A concurrent successful extraction wins."""
+    client = get_firestore_client()
+    coll = client.collection(users_collection).document(uid).collection(x_posts_collection)
+    refs = [coll.document(pid) for pid in set(post_ids)]
+    if not refs:
+        return
+
+    @firestore.transactional
+    def record(transaction):
+        require_account_not_erasing(transaction, client, uid)
+        snapshots = list(client.get_all(refs, transaction=transaction))
+        for snapshot in snapshots:
+            row = snapshot.to_dict() or {}
+            if row.get('memory_extraction_status') != MEMORY_EXTRACTION_PENDING:
+                continue
+            attempts = int(row.get('memory_extraction_attempts', 0)) + 1
+            fields: Dict[str, Any] = {'memory_extraction_attempts': attempts}
+            if attempts >= 5:
+                fields['memory_extraction_status'] = 'failed'
+            transaction.update(snapshot.reference, fields)
+
+    run_transactional(client, record)
 
 
 def mark_memory_extraction_completed(uid: str, post_ids: List[str]) -> None:
@@ -188,6 +221,8 @@ def get_newest_tweet_id(uid: str) -> Optional[str]:
     docs = list(_posts_ref(uid).where(filter=FieldFilter('kind', '==', KIND_TWEET)).stream())
     best: Optional[int] = None
     for d in docs:
+        if (d.to_dict() or {}).get('sync_source') == 'rapidapi':
+            continue
         try:
             v = int(d.id)
         except (TypeError, ValueError):

@@ -505,6 +505,7 @@ async def get_google_calendar_events(
     uid: Optional[str] = None,
     selections: Optional[Dict[str, Any]] = None,
     on_degraded: Optional[Callable[[], None]] = None,
+    truncation_out: Optional[dict] = None,
 ) -> List[Dict[str, Any]]:
     try:
         async with asyncio.timeout(20):
@@ -517,6 +518,7 @@ async def get_google_calendar_events(
                 uid=uid,
                 selections=selections,
                 on_degraded=on_degraded,
+                truncation_out=truncation_out,
             )
     except GoogleAPIError:
         if uid:
@@ -534,6 +536,7 @@ async def _get_selected_calendar_events(
     uid: Optional[str] = None,
     selections: Optional[Dict[str, Any]] = None,
     on_degraded: Optional[Callable[[], None]] = None,
+    truncation_out: Optional[dict] = None,
 ) -> List[Dict[str, Any]]:
     """Read only the owner's selected calendars, globally ordered and bounded.
 
@@ -544,7 +547,14 @@ async def _get_selected_calendar_events(
     now = datetime.now(timezone.utc)
     time_min = (time_min or now).astimezone(timezone.utc)
     time_max = (time_max or (time_min + timedelta(days=7))).astimezone(timezone.utc)
-    calendars = await read_ids(uid, access_token, selections, on_degraded) if uid else ['primary']
+
+    def degraded():
+        if truncation_out is not None:
+            truncation_out['truncated'] = True
+        if on_degraded is not None:
+            on_degraded()
+
+    calendars = await read_ids(uid, access_token, selections, degraded) if uid else ['primary']
     collected: List[Dict[str, Any]] = []
     for calendar_id in calendars:
         params: Dict[str, Any] = {
@@ -586,8 +596,7 @@ async def _get_selected_calendar_events(
                         outcome='degraded',
                         log=logger,
                     )
-                    if on_degraded is not None:
-                        on_degraded()
+                    degraded()
                     # Access can disappear after catalog enumeration. Keep other
                     # selected calendars; never substitute an unselected primary.
                     break
@@ -605,6 +614,10 @@ async def _get_selected_calendar_events(
                     event['id'] = event_reference(calendar_id, provider_id)
                 events.append(event)
             page = data.get('nextPageToken')
+            if len(events) >= max_results and truncation_out is not None:
+                truncation_out['truncated'] = True
+                if page or len(events) > max_results:
+                    truncation_out['more_pages'] = True
             if len(events) >= max_results or not page:
                 break
             if not isinstance(page, str) or page in seen_pages:
@@ -623,6 +636,10 @@ async def _get_selected_calendar_events(
             )
 
         collected.sort(key=starts_at)
+    if truncation_out is not None and len(collected) >= max_results:
+        truncation_out['truncated'] = True
+        if len(collected) > max_results:
+            truncation_out['more_pages'] = True
     return collected[:max_results]
 
 
@@ -638,6 +655,7 @@ async def _newest_past_events(
     all_events: List[Dict[str, Any]] = []
     seen_ids: set[str] = set()
     search_end = time_max
+    range_partial = False
     months_back = 0
     max_months = 6  # Don't search more than 6 months back
 
@@ -647,6 +665,7 @@ async def _newest_past_events(
         logger.info("📅 Searching calendar window %s", months_back + 1)
 
         # Google lists a window oldest first, so read it whole: cutting here would drop the newest events
+        completeness: dict = {}
         window = await get_google_calendar_events(
             uid=uid,
             access_token=access_token,
@@ -654,7 +673,9 @@ async def _newest_past_events(
             time_max=search_end,
             max_results=2500,
             on_degraded=on_degraded,
+            truncation_out=completeness,
         )
+        range_partial |= completeness.get('more_pages', False)
         for event in window:
             event_id = event.get('id')
             if event_id in seen_ids:
@@ -681,7 +702,7 @@ async def _newest_past_events(
     logger.info(
         f"📅 Found {len(events)} most recent events from {len(all_events)} total across {months_back} search windows"
     )
-    return events, search_end > time_min
+    return events, range_partial or search_end > time_min
 
 
 DEVICE_CALENDAR_SOURCE_NOTE = "Source: calendars synced from the user's phone."
