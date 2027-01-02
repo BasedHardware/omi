@@ -231,11 +231,16 @@ stop. No other phone sends this event, so the counts describe the release cohort
 | `agree` | receipt intervals cover it and every local frame matches its receipt digest |
 | `disagree` | the interval check and the digest audit gave different answers |
 | `digest_mismatch` | a local frame differs from its receipt, or two receipts contradict each other, and the interval check refused it too |
-| `unknown` | not enough evidence, or the local file could not be read |
+| `unknown` | its stream has receipts, but not enough evidence for this WAL, or the local file could not be read |
 | `released` | moved to synced retention, after the WAL index was saved |
 
 A WAL counts once per outcome for each app start, so it can be `unknown` first and `agree` later.
-Requests are at least 15 minutes apart, or 6 with a `disagree` or `digest_mismatch`.
+Requests are at least 15 minutes apart, or 6 with a `disagree` or `digest_mismatch`. Counts held back
+by that interval go out when it ends, if the app is still running.
+
+A WAL whose capture stream has no receipt in the phone's journal (none arrived, or the journal could
+not be read or written) is not judged and not counted, not even as `unknown`. These counts therefore
+do not show how many recordings lack receipts.
 
 Unlike the other counters, a request that failed is sent again with the next counts: counting twice
 is acceptable, hiding a disagreement is not. Counts not sent before the app is killed are lost. A

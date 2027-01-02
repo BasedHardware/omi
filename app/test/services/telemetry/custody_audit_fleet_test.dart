@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:fake_async/fake_async.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/services/telemetry/custody_audit_fleet.dart';
@@ -66,6 +67,42 @@ void main() {
     expect(bodies, hasLength(3), reason: 'nothing to send');
   });
 
+  test('a disagreement held back by the interval goes out without another pass', () {
+    fakeAsync((async) {
+      CustodyAuditFleet.note(Object(), CustodyAuditOutcome.agree);
+      CustodyAuditFleet.flush();
+      async.elapse(const Duration(minutes: 1));
+      CustodyAuditFleet.note(Object(), CustodyAuditOutcome.agree);
+      CustodyAuditFleet.flush();
+      CustodyAuditFleet.note(Object(), CustodyAuditOutcome.disagree);
+      CustodyAuditFleet.flush();
+      async.elapse(const Duration(minutes: 4));
+      expect(bodies, hasLength(1));
+      async.elapse(const Duration(minutes: 1));
+      expect(counts(bodies.last), {'agree': 1, 'disagree': 1});
+      async.elapse(const Duration(hours: 1));
+      expect(bodies, hasLength(2));
+      expect(async.pendingTimers, isEmpty);
+    });
+  });
+
+  test('a count made while a request is open goes out after the interval', () {
+    fakeAsync((async) {
+      CustodyAuditFleet.send = (body) async {
+        bodies.add(body);
+        await Future<void>.delayed(const Duration(seconds: 5));
+        return true;
+      };
+      CustodyAuditFleet.note(Object(), CustodyAuditOutcome.agree);
+      CustodyAuditFleet.flush();
+      CustodyAuditFleet.note(Object(), CustodyAuditOutcome.disagree);
+      CustodyAuditFleet.flush();
+      async.elapse(const Duration(minutes: 7));
+      expect(bodies, hasLength(2));
+      expect(counts(bodies.last), {'disagree': 1});
+    });
+  });
+
   test('counts the server did not accept go with the next request', () async {
     accept = false;
     CustodyAuditFleet.note(Object(), CustodyAuditOutcome.disagree, now: start);
@@ -84,6 +121,14 @@ void main() {
     await AnalyticsManager().optOutTracking();
     CustodyAuditFleet.note(Object(), CustodyAuditOutcome.agree, now: start);
     await flushAt(1);
+    AnalyticsManager().optInTracking();
+    await flushAt(30);
+    expect(bodies, isEmpty);
+  });
+
+  test('opting out and back in between passes drops what was waiting', () async {
+    CustodyAuditFleet.note(Object(), CustodyAuditOutcome.disagree, now: start);
+    await AnalyticsManager().optOutTracking();
     AnalyticsManager().optInTracking();
     await flushAt(30);
     expect(bodies, isEmpty);

@@ -5,6 +5,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:clock/clock.dart';
 import 'package:flutter/foundation.dart' show visibleForTesting;
 
 import 'package:omi/backend/http/api_result.dart';
@@ -43,31 +44,49 @@ abstract final class CustodyAuditFleet {
   static DateTime? _since;
   static DateTime? _lastAttempt;
   static bool _sending = false;
+  static bool _watchingConsent = false;
+  static Timer? _deferred;
 
   static Future<bool> Function(Map<String, Object> body) send = _post;
 
   static void note(Object wal, CustodyAuditOutcome outcome, {DateTime? now}) {
     if (!AnalyticsManager.trackingEnabled) return;
     if (!(_seen[wal] ??= {}).add(outcome)) return;
-    _since ??= now ?? DateTime.now();
+    if (!_watchingConsent) {
+      _watchingConsent = true;
+      AnalyticsManager.trackingConsent.addListener(_dropOnOptOut);
+    }
+    _since ??= now ?? clock.now();
     _counts[outcome] = (_counts[outcome] ?? 0) + 1;
   }
 
-  /// Runs at the end of a custody pass, when the phone is awake anyway, so it
-  /// needs no timer. A disagreement goes out sooner than the routine counts.
+  /// What was counted before an opt-out must not go out after a later opt-in.
+  static void _dropOnOptOut() {
+    if (AnalyticsManager.trackingConsent.value) return;
+    _deferred?.cancel();
+    _counts.clear();
+    _since = null;
+  }
+
+  /// Runs at the end of a custody pass. A disagreement goes out sooner than the
+  /// routine counts. Counts held back by the interval go out when it ends, since
+  /// a settled recording may bring no further pass.
   static Future<void> flush({DateTime? now}) async {
-    if (!AnalyticsManager.trackingEnabled) {
-      _counts.clear();
-      _since = null;
-      return;
-    }
-    if (_sending || _counts.isEmpty) return;
-    final at = now ?? DateTime.now();
+    if (!AnalyticsManager.trackingEnabled || _sending || _counts.isEmpty) return;
+    _deferred?.cancel();
+    final at = now ?? clock.now();
     final urgent =
         _counts.containsKey(CustodyAuditOutcome.disagree) || _counts.containsKey(CustodyAuditOutcome.digestMismatch);
     final last = _lastAttempt;
-    if (last != null && at.difference(last).abs() < (urgent ? _urgentInterval : _interval)) return;
+    if (last != null) {
+      final wait = (urgent ? _urgentInterval : _interval) - at.difference(last).abs();
+      if (wait > Duration.zero) {
+        _deferred = Timer(wait, () => unawaited(flush()));
+        return;
+      }
+    }
     _sending = true;
+    var accepted = false;
     _lastAttempt = at;
     final sent = Map.of(_counts);
     // The server takes a window of at most an hour.
@@ -76,7 +95,7 @@ abstract final class CustodyAuditFleet {
     if (start.isBefore(earliest)) start = earliest;
     if (start.isAfter(latest)) start = latest;
     try {
-      final accepted = await send({
+      accepted = await send({
         'schema_version': 1,
         'platform': Platform.isIOS ? 'ios' : 'android',
         'build_channel': currentAppChannel() == AppChannel.beta ? 'beta' : 'stable',
@@ -99,6 +118,8 @@ abstract final class CustodyAuditFleet {
       // Kept for the next pass. Telemetry never reaches custody.
     } finally {
       _sending = false;
+      // Counted while the request was open. Empty counts make this a no-op.
+      if (accepted) unawaited(flush(now: now));
     }
   }
 
@@ -116,6 +137,7 @@ abstract final class CustodyAuditFleet {
 
   @visibleForTesting
   static void resetForTests() {
+    _deferred?.cancel();
     _seen = Expando();
     _counts.clear();
     _since = null;
