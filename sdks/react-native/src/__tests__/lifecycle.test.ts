@@ -111,3 +111,21 @@ test('completed cancellation releases its listener without a native event', asyn
   expect(sdk.connectedDeviceId).toBeNull();
   expect(device.listener.remove).toHaveBeenCalledTimes(1);
 });
+
+test.each([true, false])('failed discovery closes the link (cancel succeeds: %s)', async (cancels) => {
+  const sdk = new OmiConnection();
+  const changes = jest.fn();
+  const device = fakeDevice('A');
+  device.discoverAllServicesAndCharacteristics.mockRejectedValueOnce(new Error('discovery failed'));
+  device.cancelConnection.mockImplementation(() =>
+    cancels ? Promise.resolve() : Promise.reject(new Error('already gone'))
+  );
+  mockManager.connectToDevice.mockResolvedValue(device);
+  expect(await sdk.connect('A', changes)).toBe(false);
+  expect(device.cancelConnection).toHaveBeenCalledTimes(1);
+  expect(sdk.isConnected()).toBe(false);
+  expect(changes).not.toHaveBeenCalled();
+
+  expect(await sdk.connect('A', changes)).toBe(true);
+  expect(changes.mock.calls).toEqual([['A', 'connected']]);
+});
