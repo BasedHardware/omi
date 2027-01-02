@@ -146,9 +146,8 @@ def _build_webpush_config(
             'Topic': tag,  # For deduplication
             'Urgency': 'high',
         },
+        'notification': messaging.WebpushNotification(title=title, body=body, icon='/logo.png'),
     }
-    if title or body:
-        config_kwargs['notification'] = messaging.WebpushNotification(title=title, body=body, icon='/logo.png')
 
     if link and link.startswith('/') and not link.startswith('//'):
         # Firebase can open this link directly, bypassing the service worker's route translation.

@@ -35,7 +35,6 @@ and restored accounts.
 | Tokens are read in Python's order with the legacy token last and not repeated; a deletion marker refuses the read. | `TestTokensReadsLikeGetAllTokens`, `TestTokensStopsPastTheSendEachLimit` |
 | Fenced cleanup removes listed device tokens and only the matching legacy field on the owner. | `TestRemoveDeletesOnlyTheOwnersListedTokens` |
 | A token created in the last 10 minutes survives "not registered", and no other refusal. | `TestRemoveKeepsAFreshTokenOnlyWhenNotRegistered`, `TestNotifyKeepsUnknownTokenUntilTenMinutes` |
-| Data-only reminders keep WebPush headers and omit visible notifications. | `TestReminderHasNoVisibleNotification` |
 | The collapse tag is MD5, checked against `crypto/md5`. | `TestMD5MatchesTheStandardLibrary` |
 
 Known differences, at the edges:

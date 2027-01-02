@@ -438,14 +438,3 @@ func checkDevices(t *testing.T, fs docstoretest.Bench, b goldenBatch) {
 		}
 	}
 }
-
-func TestReminderHasNoVisibleNotification(t *testing.T) {
-	t.Parallel()
-	raw, err := json.Marshal(reminderMessage("device", "key", map[string]string{"type": "update"}))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if strings.Contains(string(raw), `"notification":`) || !strings.Contains(string(raw), `"webpush":{"headers":{"Topic":"key","Urgency":"high"}}`) {
-		t.Errorf("unexpected reminder: %s", raw)
-	}
-}

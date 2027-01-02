@@ -126,6 +126,9 @@ func reminderMessage(token, key string, data map[string]string) map[string]any {
 			"headers": map[string]string{"apns-collapse-id": key, "apns-priority": "5", "apns-push-type": "background", "apns-topic": "com.friend-app-with-wearable.ios12"},
 			"payload": map[string]any{"aps": map[string]int{"content-available": 1}},
 		},
-		"webpush": map[string]any{"headers": webpushHeaders{Topic: key, Urgency: "high"}},
+		"webpush": map[string]any{
+			"headers":      webpushHeaders{Topic: key, Urgency: "high"},
+			"notification": map[string]string{"icon": "/logo.png"},
+		},
 	}}
 }

@@ -155,8 +155,6 @@ def test_visible_and_data_only_platform_configs(monkeypatch):
         assert notifications._build_android_config('t', is_data_only=False).notification.channel_id == 'channel'
         assert notifications._build_android_config('t', is_data_only=True).notification is None
         web = notifications._build_webpush_config
-        assert web('t', title=None, body=None).notification is None
-        assert web('t', title='', body='').notification is None
         visible = web('t', title='T', body='B', link='/chat/omi')
         assert visible.notification.icon == '/logo.png'
         assert visible.fcm_options.link == 'https://app.omi.me/home?chatApp=omi'
