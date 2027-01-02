@@ -85,6 +85,7 @@ class _PermissionPrimingStepState extends State<PermissionPrimingStep> with Widg
       try {
         await Geolocator.openLocationSettings();
       } catch (e) {
+        // omi-ux-allow: silent-catch -- the button stays to retry, and Not now moves on
         Logger.debug('Opening location settings failed: $e');
       }
       return;
