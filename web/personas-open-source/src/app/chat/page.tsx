@@ -13,7 +13,6 @@ import Link from 'next/link';
 import { auth, db } from '@/lib/firebase';
 import {
   collection,
-  addDoc,
   getDocs,
   query,
   where,
@@ -33,6 +32,31 @@ import {
 import { Message } from '@/types/chat';
 import { PreorderBanner } from '@/components/shared/PreorderBanner';
 import { PostHog } from '@/lib/posthog';
+import { readHistory, shouldPersistHistory } from '@/lib/persona-chat-history.mjs';
+
+const historyDoc = (uid: string, botId: string) =>
+  doc(db, 'users', uid, 'messages', botId);
+
+const legacyHistoryQuery = (uid: string, botId: string) =>
+  query(
+    collection(db, 'users', uid, 'messages'),
+    where('pluginId', '==', botId),
+    orderBy('timestamp', 'asc'),
+  );
+
+async function loadHistory(uid: string, botId: string): Promise<Message[]> {
+  const snapshot = await getDoc(historyDoc(uid, botId));
+  if (snapshot.exists()) return readHistory(snapshot.data());
+
+  // Older clients wrote a full snapshot per change: take the newest, never join.
+  const legacy = await getDocs(legacyHistoryQuery(uid, botId));
+  return (
+    legacy.docs
+      .map((entry) => readHistory(entry.data()))
+      .reverse()
+      .find((history) => history.length > 0) ?? []
+  );
+}
 
 function ChatContent() {
   const chatRequestHeaders = async () => {
@@ -95,6 +119,8 @@ function ChatContent() {
   const [showDevicePopup, setShowDevicePopup] = useState(false);
   const [authReady, setAuthReady] = useState(false);
   const [authUid, setAuthUid] = useState<string | null>(null);
+  const [hydratedKey, setHydratedKey] = useState<string | null>(null);
+  const [sendError, setSendError] = useState<string | null>(null);
 
   // Wait for Firebase to restore the persisted session before selecting the
   // auth tier. auth.currentUser is null until onAuthStateChanged fires the
@@ -166,57 +192,50 @@ function ChatContent() {
   const username = botData?.username || '';
   const botCategory = botData?.category || '';
 
-  // Function to save messages to Firebase
-  const saveMessagesToFirebase = useCallback(async () => {
-    if (!auth.currentUser || !botId) return;
+  // Keyed by user and persona so a change of either is unhydrated in that same render.
+  const historyKey = authUid && botId ? `${authUid}/${botId}` : null;
+  const hydrated = historyKey !== null && hydratedKey === historyKey;
 
-    try {
-      const userMessagesRef = collection(db, 'users', auth.currentUser.uid, 'messages');
-      await addDoc(userMessagesRef, {
-        messages: messages,
-        timestamp: new Date(),
+  const saveHistory = useCallback(
+    (uid: string, personaId: string, history: Message[]) =>
+      setDoc(historyDoc(uid, personaId), {
+        messages: history,
+        pluginId: personaId,
         botName,
         botImage,
-        pluginId: botId,
-      });
-    } catch (error) {
-      console.error('Error saving messages:', error);
-    }
-  }, [messages, botName, botImage, botId]);
+        timestamp: new Date(),
+        lastMessage: history[history.length - 1]?.text || '',
+        messageCount: history.length,
+      }),
+    [botName, botImage],
+  );
 
   // Save messages whenever they change
   useEffect(() => {
-    saveMessagesToFirebase();
-  }, [messages, saveMessagesToFirebase]);
+    if (!authUid || !botId || !shouldPersistHistory({ hydrated, messages })) return;
+    saveHistory(authUid, botId, messages).catch((error) =>
+      console.error('Error saving messages:', error),
+    );
+  }, [messages, hydrated, authUid, botId, saveHistory]);
 
   // Fetch saved messages on component mount
   useEffect(() => {
-    const fetchSavedMessages = async () => {
-      if (!auth.currentUser || !botId) return;
+    setHydratedKey(null);
+    if (!authUid || !botId) return;
+    let stale = false;
 
-      try {
-        const userMessagesRef = collection(db, 'users', auth.currentUser.uid, 'messages');
-        const q = query(
-          userMessagesRef,
-          where('pluginId', '==', botId),
-          orderBy('timestamp', 'asc'),
-        );
-        const querySnapshot = await getDocs(q);
+    loadHistory(authUid, botId)
+      .then((history) => {
+        if (stale) return;
+        setMessages(history);
+        setHydratedKey(`${authUid}/${botId}`);
+      })
+      .catch((error) => console.error('Error fetching saved messages:', error));
 
-        const fetchedMessages: Message[] = [];
-        querySnapshot.forEach((doc) => {
-          const data = doc.data();
-          fetchedMessages.push(...data.messages);
-        });
-
-        setMessages(fetchedMessages);
-      } catch (error) {
-        console.error('Error fetching saved messages:', error);
-      }
+    return () => {
+      stale = true;
     };
-
-    fetchSavedMessages();
-  }, [auth.currentUser, botId]);
+  }, [authUid, botId]);
 
   // Define scrollToBottom first, before any useEffects that use it
   const scrollToBottom = useCallback(() => {
@@ -361,6 +380,7 @@ function ChatContent() {
     setUserMessageCount(newUserMessageCount);
     setInputText('');
     setIsLoading(true);
+    setSendError(null);
 
     try {
       const response = await fetch('/api/chat', {
@@ -372,6 +392,10 @@ function ChatContent() {
           conversationHistory: messages,
         }),
       });
+
+      if (!response.ok) {
+        throw new Error(`HTTP error! status: ${response.status}`);
+      }
 
       const reader = response.body?.getReader();
       if (!reader) throw new Error('No reader available');
@@ -441,6 +465,7 @@ function ChatContent() {
       }
     } catch (error: any) {
       console.error('Error:', error);
+      setSendError('Message failed to send. Please try again.');
 
       // Track error
       PostHog.track('Message Error', {
@@ -464,18 +489,16 @@ function ChatContent() {
   };
 
   const handleResetChat = async () => {
-    if (!auth.currentUser) return;
+    if (!auth.currentUser || !botId) return;
 
     try {
-      const userMessagesRef = collection(db, 'users', auth.currentUser.uid, 'messages');
-      const q = query(userMessagesRef, where('botName', '==', botName));
-      const querySnapshot = await getDocs(q);
-
-      querySnapshot.forEach(async (doc) => {
-        await deleteDoc(doc.ref);
-      });
+      const { uid } = auth.currentUser;
+      await deleteDoc(historyDoc(uid, botId));
+      const legacy = await getDocs(legacyHistoryQuery(uid, botId));
+      await Promise.all(legacy.docs.map((entry) => deleteDoc(entry.ref)));
 
       setMessages([]);
+      setSendError(null);
       setInitialMessageSent(false);
       setShowSettingsDialog(false);
     } catch (error) {
@@ -522,18 +545,11 @@ function ChatContent() {
         // Clear the created personas list after updating ownership
         localStorage.removeItem('createdPersonas');
 
-        // Save current chat messages with pluginId
-        if (messages.length > 0) {
-          const userMessagesRef = collection(db, 'users', user.uid, 'messages');
-          await addDoc(userMessagesRef, {
-            messages,
-            timestamp: new Date(),
-            botName,
-            botImage,
-            lastMessage: messages[messages.length - 1]?.text || '',
-            messageCount: messages.length,
-            pluginId: botId,
-          });
+        // Append this chat to whatever the account already has for the persona.
+        if (botId && messages.length > 0) {
+          const history = [...(await loadHistory(user.uid, botId)), ...messages];
+          await saveHistory(user.uid, botId, history);
+          setMessages(history);
         }
 
         setShowLoginPrompt(false);
@@ -783,6 +799,11 @@ function ChatContent() {
               </div>
             </div>
           ))}
+          {sendError && (
+            <p role="alert" className="text-center text-sm text-red-400">
+              {sendError}
+            </p>
+          )}
           {typingMessage && (
             <div className="flex justify-start">
               <Avatar className="mr-2 h-8 w-8">
