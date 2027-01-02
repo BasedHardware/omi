@@ -415,11 +415,12 @@ def test_pusher_app_rates_and_coverage_use_the_same_queries_on_the_dashboard(exp
     dashboard = json.loads((MONITORING / "dashboards/gke/pusher.json").read_text())
     panels = {panel["id"]: panel for panel in dashboard["panels"]}
     loss = "omi-pusher-http-telemetry-missing"
+    loss_expr = " ".join(rules[loss]["data"][0]["model"]["expr"].split())
     for uid, panel_id, target, threshold, duration, status in [
         ("cew923rcn3ncwb", 3, 0, 1, "5m", 'status_class="4xx"'),
         ("aew926uoh6o00c", 3, 1, 1, "3m", 'status_class="5xx"'),
         ("dew91uem0dnggb", 1, 0, 10, "5m", 'status_class=~"[1-5]xx"'),
-        (loss, 19, 0, 0, "3m", None),
+        (loss, 19, 0, 0, "5m", None),
     ]:
         rule = rules[uid]
         query, _, condition = rule["data"]
@@ -439,6 +440,7 @@ def test_pusher_app_rates_and_coverage_use_the_same_queries_on_the_dashboard(exp
         assert series["expr"] == query["model"]["expr"]
         if status:
             assert f'rate(omi_pusher_http_requests_total{{job="pusher-metrics",{status}}}[5m])' in series["expr"]
+            assert " ".join(series["expr"].split()).endswith(f"and on () (( {loss_expr} ) == 0)")
         assert "or vector(0)" not in series["expr"]
         assert not panel["fieldConfig"]["defaults"]["custom"]["spanNulls"]
 

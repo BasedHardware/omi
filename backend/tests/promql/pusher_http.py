@@ -12,34 +12,41 @@ SOURCE = Path(__file__).resolve().parents[2] / 'charts/monitoring/alerts/pusher.
 RPS, CLIENT, SERVER, LOSS = 'dew91uem0dnggb', 'cew923rcn3ncwb', 'aew926uoh6o00c', 'omi-pusher-http-telemetry-missing'
 
 
-def pod(name, upgrades=0, client=0, server=0, *, job='pusher-metrics', up='1x20', ready='1x20', errors=''):
+def pod(name, upgrades=0, client=0, server=0, *, job='pusher-metrics', up=None, ready='', errors='', start=0, end=20):
+    # Inclusive 15s ticks. A pod starting at the evaluation tick has only one sample.
+    ticks = end - start
+    prefix = f'_x{start} ' if start else ''
     labels = f'namespace="prod-omi-backend",pod="prod-omi-pusher-{name}"'
     target = f'{labels},job="{job}",instance="{name}"'
     rows = []
-    if ready:
-        rows.append({'series': f'kube_pod_status_ready{{{labels},condition="true"}}', 'values': ready})
-    if up:
-        rows.append({'series': f'up{{{target}}}', 'values': up})
+    if ready is not None:
+        rows.append(
+            {'series': f'kube_pod_status_ready{{{labels},condition="true"}}', 'values': ready or f'{prefix}1x{ticks}'}
+        )
+    rows.append({'series': f'up{{{target}}}', 'values': up or f'{prefix}1x{ticks}'})
     for index, rps in enumerate([upgrades, 0, 0, client, server], start=1):
         if rps is None:
             continue
         rows.append(
             {
                 'series': f'omi_pusher_http_requests_total{{{target},status_class="{index}xx"}}',
-                'values': errors if index == 5 and errors else f'0+{15 * rps}x20',
+                'values': errors if index == 5 and errors else f'{prefix}0+{15 * rps}x{ticks}',
             }
         )
     return rows
 
 
-def tests():
-    queries = {r['uid']: r['data'][0]['model']['expr'] for r in json.loads(SOURCE.read_text())}
+def tests(rules):
+    queries = {uid: rule['data'][0]['model']['expr'] for uid, rule in rules.items()}
 
-    def case(name, series, rps=None, client=None, server=None):
+    def case(name, series, rps=None, client=None, server=None, *, loss=None, times=('5m',)):
+        if loss is None:
+            loss = int(rps is None)
         checks = []
-        for uid, expected in [(RPS, rps), (CLIENT, client), (SERVER, server), (LOSS, int(rps is None))]:
+        for uid, expected in [(RPS, rps), (CLIENT, client), (SERVER, server), (LOSS, loss)]:
             samples = [] if expected is None else [{'labels': '{}', 'value': expected}]
-            checks.append({'expr': queries[uid], 'eval_time': '5m', 'exp_samples': samples})
+            for at in times:
+                checks.append({'expr': queries[uid], 'eval_time': at, 'exp_samples': samples})
         return {'name': name, 'interval': '15s', 'input_series': series, 'promql_expr_test': checks}
 
     old = pod('abc12-old01', upgrades=3)
@@ -47,14 +54,17 @@ def tests():
     noise = pod('abc12-old01', 50, 50, 50, job='prod-omi-pusher-bulk', ready=None)
     noise += pod('abc12-old01', 50, 50, 50, job='backend-listen-metrics', ready=None)
     noise += pod('canary-123-abc12-test1', 50, 50, 50)
-    resumed = pod('bcd23-new01')
-    for row in resumed[1:]:
-        row['values'] = '_x18 ' + row['values'].replace('x20', 'x2')
+    # Each minute a different pod has only its first sample at evaluation time.
+    staggered = pod('abc12-old01', upgrades=3, end=28)
+    for start in (20, 24, 28):
+        staggered += pod(f'bcd23-new{start}', start=start, end=28)
     # Three successful scrapes after startup. Losing the first 5xx sample
     # still leaves two fresh samples, so only the success count catches it.
-    newly_ready = [{**new[0], 'values': '_x18 1x2'}] + resumed[1:]
+    newly_ready = pod('bcd23-new01', start=18)
+    resumed = [new[0]] + newly_ready[1:]
     failed_startup = [newly_ready[0], {**newly_ready[1], 'values': '_x15 0x2 1x2'}] + newly_ready[2:]
     missing_sample = newly_ready[:-1] + [{**newly_ready[-1], 'values': '_x19 0x1'}]
+    ready_for_15s = [{**newly_ready[0], 'values': '0x18 1x1'}] + missing_sample[1:]
     duplicate = [
         {**row, 'series': row['series'].replace('instance="bcd23-new01"', 'instance="copy"')} for row in new[1:]
     ]
@@ -67,9 +77,12 @@ def tests():
         case('ready pod missing from discovery', old + new[:1]),
         case('duplicate scrape of the same pod', old + new + duplicate),
         case('scrapes resume after a long gap on an existing pod', old + resumed),
+        case('only pod has one startup sample and no rate yet', pod('abc12-old01', start=20), loss=0),
+        case('staggered starts keep existing rates visible', staggered, 3, 0, 0, times=('5m', '6m', '7m')),
         case('newly ready pod has all its scrapes', old + newly_ready, 3, 0, 0),
         case('failed startup scrapes before a complete new pod', old + failed_startup, 3, 0, 0),
-        case('successful new pod scrape missing one 5xx sample', old + missing_sample),
+        case('incomplete pod ready for only 15s', old + ready_for_15s, 3, 0, 0),
+        case('missing 5xx sample on a successful scrape at the 30s readiness boundary', old + missing_sample),
         case('scrape up without HTTP counters', old + new[:2]),
         case('missing server class', old + pod('bcd23-new01', server=None)),
         case('sparse class despite fresh last scrape', old + pod('bcd23-new01', errors='_x16 0x3')),
@@ -80,13 +93,35 @@ def tests():
     ]
 
 
+def loss_page(rule):
+    # Model the Grafana last-value threshold at the live group's one-minute cadence.
+    alert = {'alert': 'PusherHttpLoss', 'expr': f"({rule['data'][0]['model']['expr']}) > 0", 'for': rule['for']}
+    # Inventory disappears at 5m while all five counters keep arriving. It returns at 10m30s.
+    rows = pod('abc12-old01', ready='1x19 stale _x21 1x2', end=44)
+    test = {
+        'name': 'sustained inventory loss pages after five minutes and resolves on recovery',
+        'interval': '15s',
+        'input_series': rows,
+        'alert_rule_test': [
+            {'eval_time': at, 'alertname': alert['alert'], 'exp_alerts': [{}] if firing else []}
+            for at, firing in [('9m', False), ('10m', True), ('11m', False)]
+        ],
+    }
+    return alert, test
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--promtool', required=True)
     args = parser.parse_args()
+    rules = {r['uid']: r for r in json.loads(SOURCE.read_text())}
+    alert, page_test = loss_page(rules[LOSS])
     with tempfile.TemporaryDirectory() as directory:
+        alerts = Path(directory) / 'alerts.yml'
+        alerts.write_text(yaml.safe_dump({'groups': [{'name': 'pusher', 'rules': [alert]}]}))
         path = Path(directory) / 'pusher-http.yml'
-        path.write_text(yaml.safe_dump({'tests': tests()}))
+        suite = {'rule_files': [alerts.name], 'evaluation_interval': '1m', 'tests': [*tests(rules), page_test]}
+        path.write_text(yaml.safe_dump(suite))
         subprocess.run([args.promtool, 'test', 'rules', str(path)], check=True, timeout=30)
 
 
