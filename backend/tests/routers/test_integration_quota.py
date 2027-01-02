@@ -34,7 +34,8 @@ def api(monkeypatch):
     monkeypatch.setattr(endpoints, 'check_rate_limit', limiter)
     monkeypatch.setattr(integration, 'verify_api_key', lambda app_id, key: True)
     monkeypatch.setattr(integration, 'require_account_open_to_apps', lambda *a: None)
-    monkeypatch.setattr(integration.apps_utils, 'get_app_for_execution', lambda app_id, uid: MagicMock())
+    apps_utils = MagicMock()
+    apps_utils.get_app_for_execution.return_value = MagicMock()
     for capability in (
         'app_can_read_conversations',
         'app_can_read_memories',
@@ -42,7 +43,8 @@ def api(monkeypatch):
         'app_can_create_conversation',
         'app_can_create_memories',
     ):
-        monkeypatch.setattr(integration.apps_utils, capability, lambda app: True)
+        getattr(apps_utils, capability).return_value = True
+    monkeypatch.setattr(integration, 'apps_utils', apps_utils)
     enabled = MagicMock(return_value=['app-1'])
     monkeypatch.setattr(integration.redis_db, 'get_enabled_apps', enabled)
 
