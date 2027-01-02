@@ -1025,8 +1025,7 @@ def migrate_app_owner_id_db(new_id: str, old_id: str) -> None:
     filters = [FieldFilter('uid', '==', old_id)]
     apps_ref = db.collection(apps_collection).where(filter=BaseCompositeFilter(_AND_OP, filters)).stream()
     for app in apps_ref:
-        app_ref = db.collection(apps_collection).document(app.id)
-        app_ref.update({'uid': new_id})
+        marketplace_drafts.change_owner(get_firestore_client(), app.id, new_id, old_id)
 
 
 def create_api_key_db(app_id: str, api_key_data: Dict[str, Any]) -> Dict[str, Any]:
