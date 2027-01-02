@@ -103,6 +103,11 @@ class _BoundedBodyDecoder:
 
 
 async def read_bounded(response: httpx.Response, limit: int) -> bytes:
+    if getattr(response, 'is_stream_consumed', False):
+        content = response.content
+        if len(content) > limit:
+            raise ResponseTooLarge(response.status_code)
+        return content
     if _exceeds_declared_length(response, limit):
         await response.aclose()
         raise ResponseTooLarge(response.status_code)
@@ -126,6 +131,11 @@ async def read_bounded(response: httpx.Response, limit: int) -> bytes:
 
 
 def read_bounded_sync(response: httpx.Response, limit: int) -> bytes:
+    if getattr(response, 'is_stream_consumed', False):
+        content = response.content
+        if len(content) > limit:
+            raise ResponseTooLarge(response.status_code)
+        return content
     if _exceeds_declared_length(response, limit):
         response.close()
         raise ResponseTooLarge(response.status_code)

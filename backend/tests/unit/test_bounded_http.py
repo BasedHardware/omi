@@ -63,7 +63,6 @@ def test_sync_limit():
 @pytest.mark.asyncio
 async def test_realtime_oversize_finishes_ownership_effect(monkeypatch):
     from models.app import App, ExternalIntegration
-    from models.transcript_segment import TranscriptSegment
     from utils import app_integrations
 
     events = []
@@ -103,7 +102,7 @@ async def test_realtime_oversize_finishes_ownership_effect(monkeypatch):
     monkeypatch.setattr(app_integrations, 'record_app_webhook_failure', lambda *a, **k: None)
     monkeypatch.setattr(app_integrations, '_handle_webhook_health_action', lambda *a, **k: None)
 
-    seg = TranscriptSegment(text='hi', speaker='SPEAKER_00', is_user=True, start=0.0, end=1.0)
+    seg = {'text': 'hi', 'speaker': 'SPEAKER_00', 'is_user': True, 'start': 0.0, 'end': 1.0}
     await app_integrations._async_trigger_realtime_integrations('user-1', [seg], None, ownership=Ownership())
     assert ('begin', 'app:app-1:webhook') in events
     assert ('finish', 'app:app-1:webhook') in events
