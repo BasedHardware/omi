@@ -246,7 +246,7 @@ func (s *Store) Authorize(ctx context.Context, a queue.Admitting, key session.Id
 		return false, err
 	}
 	var extra bool
-	err := s.pool.QueryRow(ctx, authorizeSQL+" AND s.journal_generation IS NULL RETURNING "+finalTry, a.Tenant(), key, token, s.SecondError).Scan(&extra)
+	err := s.pool.QueryRow(ctx, authorizeSQL+" RETURNING "+finalTry, a.Tenant(), key, token, s.SecondError).Scan(&extra)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return false, nil
 	}
@@ -256,7 +256,7 @@ func (s *Store) Authorize(ctx context.Context, a queue.Admitting, key session.Id
 	return err == nil, err
 }
 
-const recheckGPUSQL = `SELECT s.journal_generation FROM session_chunks c, sessions s
+const recheckGPUSQL = `SELECT TRUE FROM session_chunks c, sessions s
         WHERE c.route IN ('gpu','cohere') AND c.authorized_at IS NOT NULL AND ` + activeComputeReservation
 
 // RecheckGPU validates a previously granted reservation without granting,
@@ -265,15 +265,15 @@ func (s *Store) RecheckGPU(ctx context.Context, a queue.Admitting, key session.I
 	if err := a.Err(); err != nil {
 		return false, err
 	}
-	var generation *int64
-	err := s.pool.QueryRow(ctx, recheckGPUSQL, a.Tenant(), key, token).Scan(&generation)
+	var active bool
+	err := s.pool.QueryRow(ctx, recheckGPUSQL, a.Tenant(), key, token).Scan(&active)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return false, nil
 	}
 	if err != nil {
 		return false, err
 	}
-	return generation == nil, nil
+	return active, nil
 }
 
 // Release can only reopen a reservation that never crossed the paid boundary.

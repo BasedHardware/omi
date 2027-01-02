@@ -21,7 +21,7 @@ import (
 // transcribed is never covered: if it failed later, a retry would arrive whole
 // and conflict with the receipt that covered it. Anything else is sent again.
 const repeatHeld = `c.kind='external_upload' AND c.state='complete'
-	AND c.object_uri IS NOT NULL AND NOT c.metadata ? 'phone_retry' AND NOT c.metadata ? 'journal_generation'
+	AND c.object_uri IS NOT NULL AND NOT c.metadata ? 'phone_retry'
 	AND c.metadata->>'engine_epoch'=$2::bigint::text AND ` + visibleSession
 
 // RepeatQuery is one decoded unit's capture and the scope its audio must share.

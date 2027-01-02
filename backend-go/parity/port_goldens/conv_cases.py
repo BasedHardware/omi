@@ -290,7 +290,9 @@ def capture_owners(*, certified: bool = False) -> list[dict]:
             _, stored = owner.row(ident, at, **{**live, **over})
             if name == 'unloaded':  # a legacy row stored without a transcript
                 drop = ('transcript_segments', 'transcript_segments_compressed')
-                owner.put(f'users/{owner.uid}/conversations/{ident}', {k: v for k, v in stored.items() if k not in drop})
+                owner.put(
+                    f'users/{owner.uid}/conversations/{ident}', {k: v for k, v in stored.items() if k not in drop}
+                )
         headers = [['X-Omi-Home-Ownership', '1'], ['X-Omi-Home-List-Transcript', '1']]
         compact = {'OMI_INDEXED_LIST_READS_ENABLED': 'true'}
         if certified:
@@ -526,7 +528,7 @@ def home_cases() -> list[dict]:
 
 
 def hold_owner(uid: str, *, v3: bool) -> Owner:
-    """Completed batch captures waiting for their transcript (transcribing_hold.applies), each with
+    """Completed batch captures waiting for their transcript (home_titles.applies), each with
     a different wait clock, so `deadline` runs on every branch it has."""
     owner = Owner(uid)
     if v3:
@@ -1220,7 +1222,13 @@ def disclosure_cases() -> list[dict]:
     add('whole', {'r': whole}, note='nothing deleted: the stored card', opened=True)
     preferences = {'starred': True, 'folder_id': 'work'}
     deleted = [span(2.2, 4.8)]
-    add('middle', {'r': {**kept, 'deleted_spans': deleted}}, card=preferences, note='the middle line is gone', opened=True)
+    add(
+        'middle',
+        {'r': {**kept, 'deleted_spans': deleted}},
+        card=preferences,
+        note='the middle line is gone',
+        opened=True,
+    )
     add('across', {'r': {**whole, 'deleted_spans': [span(4, 5.5)]}}, note='a cut across two lines drops both')
     add('all', {'r': {**whole, 'deleted_spans': [span(-1, 8)]}}, note='nothing left: 404', opened=True)
     add('elsewhere', {'r': {**whole, 'deleted_spans': [span(20, 30)]}}, note='a cut outside the card hides nothing')

@@ -260,7 +260,6 @@ const CaptureGap = 2 * time.Minute
 // The owner comes exclusively from the tenant scope.
 type Metadata struct {
 	RetainedRecord    bool         `json:"retained_record,omitempty"`
-	JournalGeneration *int64       `json:"journal_generation,omitempty"`
 	HoldContent       string       `json:"hold_content,omitempty"`
 	HoldPeriod        string       `json:"hold_period,omitempty"`
 	HoldRelease       string       `json:"hold_release,omitempty"`

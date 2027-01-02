@@ -1,7 +1,7 @@
 """Record projection/finalize/WAL ownership with real Firestore contention."""
 
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import replace, asdict
+from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
@@ -48,7 +48,7 @@ async def test_capture_end_hands_sealed_native_audio_to_batch_once(lane, monkeyp
     from database.batch_pipeline_store import FirestoreStore
     from database import conversation_finalization_jobs as jobs
     from utils.batch_pipeline import live as live_batch
-    from utils.conversations import finalizer, home_step, transcribing_hold
+    from utils.conversations import finalizer, home_titles
     from utils.conversations.processing_trigger import ProcessingTrigger, trigger_for_finalization_job
 
     # The fixture uses an anonymous client in an isolated emulator project.
@@ -174,9 +174,7 @@ async def test_capture_end_hands_sealed_native_audio_to_batch_once(lane, monkeyp
     assert row['status'] == row['finalization_status'] == 'completed'
     assert not row.get('discarded') and row['audio_files'] == audio
     assert 'server_batch_only' not in row and 'record_projection_revision' not in row
-    wire = transcribing_hold.project(read(lane.uid, cid), now=now)
-    assert wire['status'] == 'processing' and wire['structured']['title'] == 'Transcribing…'
-    assert home_step.project(wire)['home_step'] == 'transcribing'
+    assert home_titles.hidden_legacy_recording(read(lane.uid, cid))
     assert job['status'] == job['fanout_status'] == 'completed'
     first = batch_ref.get()
     assert first.to_dict()['state'] == 'record_pending'
@@ -363,7 +361,6 @@ async def test_allowance_held_recording_releases_and_publishes_one_transcript(la
     from utils.batch_pipeline.artifact_policy import create_artifact_store
     from utils.batch_pipeline.contracts import PoolCapacity
     from utils.batch_pipeline.projection import Projector
-    from utils.conversations import transcribing_hold
 
     monkeypatch.setenv('BATCH_PIPELINE_RECORD_PROTOCOL_READY', 'true')
     # Past the 24-hour queue wait, still inside the 72-hour historical boundary.
@@ -384,8 +381,6 @@ async def test_allowance_held_recording_releases_and_publishes_one_transcript(la
     app = FastAPI()
     app.include_router(conversations.router)
     app.dependency_overrides[conversations.auth.get_current_user_uid] = lambda: lane.uid
-    monkeypatch.setattr(transcribing_hold, 'current_stage', lambda: 'dev')
-    monkeypatch.setattr(transcribing_hold, '_open_admission_store', lambda _: lane.store)
 
     def read_wire():
         with TestClient(app) as client, monkeypatch.context() as scope:
@@ -554,7 +549,6 @@ def test_current_privacy_fences_record_before_enqueue(lane, change):
 async def test_real_wal_upload_race_and_rollback_replay_use_record_receipt(lane, monkeypatch, tmp_path):
     import asyncio
     import json
-    import struct
     from utils.batch_pipeline import live_upload
     from utils.batch_pipeline.audio import audio_unit
 

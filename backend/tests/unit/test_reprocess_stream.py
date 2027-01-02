@@ -44,8 +44,6 @@ def stream(monkeypatch):
         claimed=True,
         on_process=None,
         on_app=None,
-        retry_pending=False,
-        retry_wire_pending=False,
     )
 
     monkeypatch.setattr(routes.redis_db, 'release_rate_limit', lambda *a, **kw: released.append((a, kw)))
@@ -58,12 +56,6 @@ def stream(monkeypatch):
     monkeypatch.setattr(routes, 'schedule_reprocessed_learning', lambda uid, result, *a, **kw: result)
     monkeypatch.setattr(routes, 'process_conversation', lambda *a, **kw: state.on_process(*a, **kw))
     monkeypatch.setattr(routes, '_validate_reprocess_app_selection', lambda *a: state.on_app(*a))
-    monkeypatch.setattr(routes.transcribing_hold, 'retry_pending', lambda _row: state.retry_pending)
-    monkeypatch.setattr(
-        routes.transcribing_hold,
-        'retry_wire',
-        lambda r: dict(r, status='processing') if state.retry_wire_pending else None,
-    )
 
     client = TestClient(app)
 
@@ -181,21 +173,6 @@ def test_busy_before_headers(stream):
     response = stream.client.post(URL)
     assert response.status_code == 409
     assert response.json() == {'detail': routes.REPROCESS_IN_PROGRESS_ERROR_DETAIL}
-    assert stream.finished == []
-
-
-@pytest.mark.parametrize('pending', [True, False])
-def test_transcription_pending_before_headers(stream, pending):
-    stream.retry_pending = True
-    stream.retry_wire_pending = pending
-    response = stream.client.post(URL)
-    assert response.headers['content-type'] == 'application/json'
-    if pending:
-        assert response.status_code == 200
-        assert response.json()['status'] == 'processing'
-    else:
-        assert response.status_code == 409
-        assert response.json()['detail']['code'] == 'transcription_pending'
     assert stream.finished == []
 
 

@@ -29,7 +29,7 @@ from utils.observability import transcript_omissions
 from utils.observability.fallback import record_fallback
 from utils.conversations.render import redact_conversation_for_list
 from utils.conversations.list_rows import has_transcript_list, readable_list_transcript
-from utils.conversations import history_gate, media_disclosure, search_disclosure, transcribing_hold
+from utils.conversations import history_gate, media_disclosure, search_disclosure, home_titles
 from utils.external_read_contract import utc_window
 from utils.memory.product_authorization import ProductAuthorizationContext
 from utils.mcp_dates import local_date_window, localize_timestamps, resolve_timezone
@@ -278,7 +278,7 @@ def conversation_cards_page_core(
             position={"ts": serialize_timestamp(resume[0]), "id": resume[1]},
             filters=filters,
         )
-    return history_gate.apply(uid, [transcribing_hold.project(row) for row in page]), next_cursor
+    return history_gate.apply(uid, [home_titles.placeholder_title_wire(row) for row in page]), next_cursor
 
 
 def _card_page_filters(
@@ -415,7 +415,7 @@ class CardTranscripts:
             with transcript_multipart.use_document_budget(self._budget):
                 rows = self._verification.read(batch, hydrate) if self._verification else hydrate(batch)
             found = {
-                str(row.get("id")): transcribing_hold.project(row)
+                str(row.get("id")): home_titles.placeholder_title_wire(row)
                 for row in rows
                 if readable_list_transcript(row, self._site)
             }
@@ -473,7 +473,7 @@ def fetch_conversation_for_detail(
             **revision_options,
             **budget_options,
         )
-    return transcribing_hold.project(conversations[0]) if conversations else None
+    return home_titles.placeholder_title_wire(conversations[0]) if conversations else None
 
 
 def require_available_transcript(conversation: Dict[str, Any]) -> None:
@@ -693,7 +693,7 @@ def _ingested_conversations(
     page = verification.read(page, lambda batch: _visible_cards(uid, batch, listed=True, budget=budget))
     cards, stopped_after = _render_conversation_cards(
         uid,
-        history_gate.apply(uid, [transcribing_hold.project(row) for row in page]),
+        history_gate.apply(uid, [home_titles.placeholder_title_wire(row) for row in page]),
         arguments,
         zone,
         transcript_filters,
@@ -1159,7 +1159,9 @@ def get_conversations_by_ids(
         include_transcript=True,
         include_discarded=False,
     )
-    by_id = {str(conversation.get("id")): transcribing_hold.project(conversation) for conversation in conversations}
+    by_id = {
+        str(conversation.get("id")): home_titles.placeholder_title_wire(conversation) for conversation in conversations
+    }
     not_found = [conversation_id for conversation_id in conversation_ids if conversation_id not in by_id]
 
     filters = {
@@ -1491,12 +1493,14 @@ def _search_result(hits: ConversationSearchHits, arguments: Dict[str, Any], quer
 
     recall_on = lexical_recall_enabled()
     if recall_on:
-        readable = [c for c in map(transcribing_hold.project, hits.conversations) if not c.get("is_locked", False)]
+        readable = [
+            c for c in map(home_titles.placeholder_title_wire, hits.conversations) if not c.get("is_locked", False)
+        ]
         if missing := conversation_missing_words(str(query), readable):
             envelope["unmatched_query_words"] = missing
     results: List[Dict[str, Any]] = []
     for conv in hits.conversations:
-        conv = transcribing_hold.project(conv)
+        conv = home_titles.placeholder_title_wire(conv)
         redact_conversation_for_list(conv)
         snippets: List[Dict[str, Any]] = []
         # As typed first; then the words one transcript line really holds.
