@@ -62,9 +62,9 @@ internal object NativeBatchUploadState {
     fun finished(body: JSONObject): Boolean =
         body.optString("status") in terminal && completion(body) != StartReceipt.Retry
 
-    /** At most one try a day after any 409. Short-lived ones only wait longer; the file stays on disk. */
-    fun deferConflict(metadata: JSONObject, code: Int, nowMs: Long): Boolean {
-        if (code != 409) return false
+    /** Waits a day after a 409, readable or not, unless the server is still processing the same audio. */
+    fun deferConflict(metadata: JSONObject, code: Int, body: JSONObject?, nowMs: Long): Boolean {
+        if (code != 409 || body?.optString("code") == "sync_content_in_progress") return false
         metadata.put("conflict_retry_at_ms", nowMs + 86_400_000L)
         return true
     }

@@ -129,12 +129,12 @@ class AndroidBackgroundBatchUploadWorker(context: Context, params: WorkerParamet
                 val response = try { client.newCall(request).execute() } catch (_: Exception) { return false }
                 response.use {
                     if (it.code == 401 || it.code == 403) return false
-                    if (NativeBatchUploadState.deferConflict(metadata, it.code, System.currentTimeMillis())) {
+                    val body = try { JSONObject(it.body?.string().orEmpty()) } catch (_: Exception) { null }
+                    if (NativeBatchUploadState.deferConflict(metadata, it.code, body, System.currentTimeMillis())) {
                         if (permitted(token)) AndroidBackgroundBatchJournal.persist(journal, metadata)
                         return false
                     }
-                    if (it.code != 202 && it.code != 200) return false
-                    val body = try { JSONObject(it.body?.string().orEmpty()) } catch (_: Exception) { return false }
+                    if (body == null || (it.code != 202 && it.code != 200)) return false
                     if (!permitted(token)) return false
                     when (val receipt = NativeBatchUploadState.receipt(body, it.code)) {
                         NativeBatchUploadState.StartReceipt.Proven, NativeBatchUploadState.StartReceipt.Completed ->

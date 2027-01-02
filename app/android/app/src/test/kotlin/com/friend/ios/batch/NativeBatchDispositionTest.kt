@@ -90,11 +90,11 @@ class NativeBatchDispositionTest {
         val now = 1_800_000_000_000L
         for (code in listOf(200, 202, 404, 429, 503)) {
             val file = JSONObject()
-            assertFalse(state.deferConflict(file, code, now))
+            assertFalse(state.deferConflict(file, code, null, now))
             assertFalse(state.deferred(file, now))
         }
         val file = JSONObject()
-        assertTrue(state.deferConflict(file, 409, now))
+        assertTrue(state.deferConflict(file, 409, JSONObject().put("code", "record_capture_conflict"), now))
         val restored = JSONObject(file.toString())
         assertTrue(state.deferred(restored, now))
         assertTrue(state.deferred(restored, now + 86_399_999))
@@ -102,8 +102,24 @@ class NativeBatchDispositionTest {
         // One try is due after a day; a second refusal starts another full day.
         val nextTry = now + 86_400_000
         assertFalse(state.deferred(restored, nextTry))
-        assertTrue(state.deferConflict(restored, 409, nextTry))
+        assertTrue(state.deferConflict(restored, 409, null, nextTry))
         assertTrue(state.deferred(restored, nextTry + 86_399_999))
+    }
+
+    @Test fun onlyInProgressConflictSkipsTheDayLongWait() {
+        val now = 1_800_000_000_000L
+        val inProgress = JSONObject("""{"code":"sync_content_in_progress","job_id":"bp_1","poll_after_ms":10000}""")
+        val file = JSONObject()
+        assertFalse(state.deferConflict(file, 409, inProgress, now))
+        assertFalse(state.deferred(file, now))
+        assertEquals("", state.persistedJob(file))
+        for (body in listOf(JSONObject().put("code", "record_capture_conflict"),
+            JSONObject().put("code", "record_capture_byok_conflict"), JSONObject().put("code", "future"),
+            JSONObject(), null)) {
+            val refused = JSONObject()
+            assertTrue(state.deferConflict(refused, 409, body, now))
+            assertTrue(state.deferred(refused, now + 86_399_999))
+        }
     }
 
     @Test fun polledKeepOnDeviceDropsTheJobAndNeverDeletesOrRetries() {
