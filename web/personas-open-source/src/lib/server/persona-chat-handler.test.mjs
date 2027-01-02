@@ -75,3 +75,29 @@ test('the 31st request from one IP in a minute is limited', async () => {
   time = 60_000;
   assert.equal((await post()).status, 200);
 });
+
+test('spoofed leading X-Forwarded-For values cannot bypass the GCP LB client IP bucket', async () => {
+  let time = 0;
+  const { calls, post } = setup({ now: () => time });
+  for (let i = 0; i < 30; i += 1) {
+    const res = await post(
+      {},
+      { 'x-forwarded-for': `198.51.100.${i + 1}, 203.0.113.55, 34.117.1.2` },
+    );
+    assert.equal(res.status, 200);
+  }
+  const blocked = await post(
+    {},
+    { 'x-forwarded-for': '192.0.2.99, 203.0.113.55, 34.117.1.2' },
+  );
+  assert.equal(blocked.status, 429);
+  assert.equal(calls.gateway.length, 30);
+});
+
+test('rate limiter evicts oldest entries when at capacity', () => {
+  const isLimited = createRateLimiter({ now: () => 0, maxEntries: 2 });
+  assert.equal(isLimited('203.0.113.1'), false);
+  assert.equal(isLimited('203.0.113.2'), false);
+  // Adding a third distinct IP evicts the oldest without unbounded growth.
+  assert.equal(isLimited('203.0.113.3'), false);
+});

@@ -1,3 +1,5 @@
+import { isIP } from 'node:net';
+
 import {
   PersonaAuthenticationError,
   PersonaGatewayUnavailableError,
@@ -10,15 +12,24 @@ const MAX_TEXT_CHARS = 4000;
 const MAX_HISTORY_MESSAGES = 8;
 const RATE_LIMIT_WINDOW_MS = 60_000;
 const RATE_LIMIT_MAX_REQUESTS = 30;
+const MAX_RATE_LIMIT_ENTRIES = 10_000;
 
-/** Per-process fixed window. */
-export function createRateLimiter({ now = Date.now } = {}) {
+/** Per-process fixed window with bounded entry eviction. */
+export function createRateLimiter({
+  now = Date.now,
+  maxEntries = MAX_RATE_LIMIT_ENTRIES,
+} = {}) {
   const limits = new Map();
   return (key) => {
     const time = now();
-    if (limits.size > 1000) {
+    if (limits.size >= maxEntries) {
       for (const [entryKey, entry] of limits) {
         if (entry.resetAt <= time) limits.delete(entryKey);
+      }
+      while (limits.size >= maxEntries) {
+        const oldestKey = limits.keys().next().value;
+        if (oldestKey === undefined) break;
+        limits.delete(oldestKey);
       }
     }
     const current = limits.get(key);
@@ -31,10 +42,33 @@ export function createRateLimiter({ now = Date.now } = {}) {
   };
 }
 
-const clientIp = (req) =>
-  req.headers.get('x-forwarded-for')?.split(',')[0].trim() ||
-  req.headers.get('x-real-ip') ||
-  'unknown';
+/**
+ * Derive client IP from the trusted tail of X-Forwarded-For.
+ * Google External Application Load Balancing appends `<client-ip>,<load-balancer-ip>`;
+ * earlier entries are caller-controlled and must not be trusted.
+ */
+export function extractClientIp(req) {
+  const forwardedFor = req.headers.get('x-forwarded-for');
+  if (forwardedFor) {
+    const entries = forwardedFor
+      .split(',')
+      .map((part) => part.trim())
+      .filter(Boolean);
+    if (entries.length >= 2) {
+      const client = entries.at(-2);
+      const proxy = entries.at(-1);
+      if (client && proxy && isIP(client) !== 0 && isIP(proxy) !== 0) {
+        return client;
+      }
+    }
+    if (entries.length === 1 && isIP(entries[0]) !== 0) {
+      return entries[0];
+    }
+  }
+  const realIp = req.headers.get('x-real-ip')?.trim();
+  if (realIp && isIP(realIp) !== 0) return realIp;
+  return 'unknown';
+}
 
 export function createPersonaChatHandler({
   loadChatPrompt,
@@ -43,7 +77,7 @@ export function createPersonaChatHandler({
 }) {
   return async function handlePersonaChat(req) {
     try {
-      if (isRateLimited(clientIp(req))) {
+      if (isRateLimited(extractClientIp(req))) {
         return Response.json({ message: 'Too many requests' }, { status: 429 });
       }
 

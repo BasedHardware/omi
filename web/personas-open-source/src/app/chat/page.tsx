@@ -21,7 +21,7 @@ import {
 } from 'firebase/firestore';
 import { onAuthStateChanged, signInWithPopup } from 'firebase/auth';
 import { googleProvider } from '@/lib/firebase';
-import { getDoc, doc, setDoc } from 'firebase/firestore';
+import { getDoc, doc, setDoc, runTransaction } from 'firebase/firestore';
 import {
   Dialog,
   DialogContent,
@@ -32,7 +32,11 @@ import {
 import { Message } from '@/types/chat';
 import { PreorderBanner } from '@/components/shared/PreorderBanner';
 import { PostHog } from '@/lib/posthog';
-import { readHistory, shouldPersistHistory } from '@/lib/persona-chat-history.mjs';
+import {
+  mergeHistoryMessages,
+  readHistory,
+  shouldPersistHistory,
+} from '@/lib/persona-chat-history.mjs';
 
 const historyDoc = (uid: string, botId: string) =>
   doc(db, 'users', uid, 'messages', botId);
@@ -48,14 +52,11 @@ async function loadHistory(uid: string, botId: string): Promise<Message[]> {
   const snapshot = await getDoc(historyDoc(uid, botId));
   if (snapshot.exists()) return readHistory(snapshot.data());
 
-  // Older clients wrote a full snapshot per change: take the newest, never join.
+  // Older clients wrote a full snapshot per change: take the newest, never join,
+  // and honor an empty newest snapshot so a reset does not resurrect older docs.
   const legacy = await getDocs(legacyHistoryQuery(uid, botId));
-  return (
-    legacy.docs
-      .map((entry) => readHistory(entry.data()))
-      .reverse()
-      .find((history) => history.length > 0) ?? []
-  );
+  if (legacy.docs.length === 0) return [];
+  return readHistory(legacy.docs[legacy.docs.length - 1].data());
 }
 
 function ChatContent() {
@@ -195,17 +196,27 @@ function ChatContent() {
   // Keyed by user and persona so a change of either is unhydrated in that same render.
   const historyKey = authUid && botId ? `${authUid}/${botId}` : null;
   const hydrated = historyKey !== null && hydratedKey === historyKey;
+  const historyEpochRef = useRef(0);
 
   const saveHistory = useCallback(
     (uid: string, personaId: string, history: Message[]) =>
-      setDoc(historyDoc(uid, personaId), {
-        messages: history,
-        pluginId: personaId,
-        botName,
-        botImage,
-        timestamp: new Date(),
-        lastMessage: history[history.length - 1]?.text || '',
-        messageCount: history.length,
+      runTransaction(db, async (tx) => {
+        const ref = historyDoc(uid, personaId);
+        const snap = await tx.get(ref);
+        const merged = mergeHistoryMessages(
+          snap.exists() ? readHistory(snap.data()) : [],
+          history,
+        ) as Message[];
+        tx.set(ref, {
+          messages: merged,
+          pluginId: personaId,
+          botName,
+          botImage,
+          timestamp: new Date(),
+          lastMessage: merged[merged.length - 1]?.text || '',
+          messageCount: merged.length,
+        });
+        return merged;
       }),
     [botName, botImage],
   );
@@ -223,10 +234,11 @@ function ChatContent() {
     setHydratedKey(null);
     if (!authUid || !botId) return;
     let stale = false;
+    const epoch = ++historyEpochRef.current;
 
     loadHistory(authUid, botId)
       .then((history) => {
-        if (stale) return;
+        if (stale || historyEpochRef.current !== epoch) return;
         setMessages(history);
         setHydratedKey(`${authUid}/${botId}`);
       })
@@ -492,6 +504,7 @@ function ChatContent() {
     if (!auth.currentUser || !botId) return;
 
     try {
+      historyEpochRef.current += 1;
       const { uid } = auth.currentUser;
       await deleteDoc(historyDoc(uid, botId));
       const legacy = await getDocs(legacyHistoryQuery(uid, botId));
@@ -545,11 +558,20 @@ function ChatContent() {
         // Clear the created personas list after updating ownership
         localStorage.removeItem('createdPersonas');
 
-        // Append this chat to whatever the account already has for the persona.
+        // Merge this guest chat into whatever the account already has for the persona,
+        // bumping the history epoch so any earlier auth-observer load cannot overwrite it.
         if (botId && messages.length > 0) {
-          const history = [...(await loadHistory(user.uid, botId)), ...messages];
-          await saveHistory(user.uid, botId, history);
-          setMessages(history);
+          const epoch = ++historyEpochRef.current;
+          const existing = await loadHistory(user.uid, botId);
+          const merged = await saveHistory(
+            user.uid,
+            botId,
+            mergeHistoryMessages(existing, messages) as Message[],
+          );
+          if (historyEpochRef.current === epoch) {
+            setMessages(merged);
+            setHydratedKey(`${user.uid}/${botId}`);
+          }
         }
 
         setShowLoginPrompt(false);

@@ -62,13 +62,16 @@ export function personaLaneForIdentity(identity) {
   return identity ? AUTHENTICATED_LANE : UNAUTHENTICATED_LANE;
 }
 
+const DEFAULT_GATEWAY_HEADER_TIMEOUT_MS = 20_000;
+
 export async function requestPersonaChatStream({
   identity,
   messages,
   fetchImpl = fetch,
   gatewayUrl = process.env.OMI_LLM_GATEWAY_URL,
   gatewayToken = process.env.OMI_LLM_GATEWAY_SERVICE_TOKEN,
-  signal = AbortSignal.timeout(20_000),
+  timeoutMs = DEFAULT_GATEWAY_HEADER_TIMEOUT_MS,
+  signal,
 }) {
   if (!gatewayUrl?.trim() || !gatewayToken?.trim()) {
     throw new PersonaGatewayUnavailableError('The LLM gateway is not configured');
@@ -83,12 +86,28 @@ export async function requestPersonaChatStream({
   };
   if (identity) headers['X-Omi-User-Uid'] = identity.uid;
 
+  // Bound connection/TTFB stalls with an AbortController whose timer clears as soon
+  // as response headers arrive, so healthy SSE streams are not truncated mid-reply.
+  const controller = new AbortController();
+  const onCallerAbort = () => controller.abort(signal?.reason);
+  if (signal) {
+    if (signal.aborted) {
+      controller.abort(signal.reason);
+    } else {
+      signal.addEventListener('abort', onCallerAbort, { once: true });
+    }
+  }
+  const timer = setTimeout(
+    () => controller.abort(new DOMException('Gateway request timed out', 'TimeoutError')),
+    timeoutMs,
+  );
+
   let response;
   try {
     response = await fetchImpl(`${gatewayUrl.replace(/\/+$/, '')}/v1/chat/completions`, {
       method: 'POST',
       headers,
-      signal,
+      signal: controller.signal,
       body: JSON.stringify({
         model: lane,
         messages,
@@ -99,6 +118,9 @@ export async function requestPersonaChatStream({
     });
   } catch {
     throw new PersonaGatewayUnavailableError();
+  } finally {
+    clearTimeout(timer);
+    signal?.removeEventListener('abort', onCallerAbort);
   }
 
   if (!response.ok || !response.body) throw new PersonaGatewayUnavailableError();
