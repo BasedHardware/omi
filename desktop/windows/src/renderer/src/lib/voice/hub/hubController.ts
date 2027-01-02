@@ -44,7 +44,7 @@ import {
 } from '../autoModelSelector'
 import { getAboutUserCard, refreshAboutUserCard } from '../aboutUser'
 import { buildVoiceSystemInstruction } from '../systemInstruction'
-import { mintRealtimeToken, MintError } from '../tokenMint'
+import { mintRealtimeToken, MintError, type MintedToken } from '../tokenMint'
 import type { VoiceProvider } from '../sessionMachine'
 import type { VoiceToolDeclaration } from '../../../../../shared/types'
 import type { VoiceSessionID, VoiceTurnID, VoiceResponseID } from '../turn/voiceTurnMachine'
@@ -111,6 +111,7 @@ export type HubControllerEvents = {
 export type HubSessionSpec = {
   provider: VoiceProvider
   token: string
+  model: string
   instructions: string
   events: HubSessionEvents
   /** The provider-neutral tool catalog this session advertises (PR-C). Empty when
@@ -138,7 +139,7 @@ export type HubControllerOptions = {
    *  tool-less rather than failing the session. */
   fetchTools?: () => Promise<VoiceToolDeclaration[]>
   /** Mint one ephemeral token for the resolved provider. Fresh per `ensureWarm`. */
-  mintToken?: (provider: VoiceProvider) => Promise<string>
+  mintToken?: (provider: VoiceProvider) => Promise<Pick<MintedToken, 'token' | 'model'>>
   /** Construct the provider hub session. Default picks OpenAI/Gemini by provider. */
   createSession?: (spec: HubSessionSpec) => HubSession
   /** Output device for spoken audio; default = system default. */
@@ -181,7 +182,7 @@ export class HubController {
   private readonly buildInstructions: () => string
   private readonly fetchSeed?: () => Promise<{ context: string; idempotencyKeys: string[] }>
   private readonly fetchTools?: () => Promise<VoiceToolDeclaration[]>
-  private readonly mintToken: (provider: VoiceProvider) => Promise<string>
+  private readonly mintToken: NonNullable<HubControllerOptions['mintToken']>
   private readonly createSession: (spec: HubSessionSpec) => HubSession
   private readonly now: () => number
   private readonly setTimer: (ms: number, fire: () => void) => unknown
@@ -288,14 +289,14 @@ export class HubController {
           topLevelConversationContext: this.seedContext,
           userLanguages: resolveVoiceLanguages(getPreferences())
         }))
-    this.mintToken =
-      options.mintToken ?? ((provider) => mintRealtimeToken(provider).then((m) => m.token))
+    this.mintToken = options.mintToken ?? mintRealtimeToken
     const sinkId = options.sinkId
     this.createSession =
       options.createSession ??
       ((spec) => {
         const opts = {
           token: spec.token,
+          model: spec.model,
           instructions: spec.instructions,
           events: spec.events,
           tools: spec.tools,
@@ -375,10 +376,10 @@ export class HubController {
       // The loop runs at most twice: `failoverOnMintFailure` returns a provider only on
       // the null→alternate transition, so the once-per-chain guard bounds it.
       let activeProvider = provider
-      let token: string
+      let minted: Pick<MintedToken, 'token' | 'model'>
       for (;;) {
         try {
-          token = await this.mintToken(activeProvider)
+          minted = await this.mintToken(activeProvider)
           break
         } catch (e) {
           const alternate = this.failoverOnMintFailure(e, activeProvider)
@@ -403,7 +404,8 @@ export class HubController {
       const instructions = this.buildInstructions()
       const session = this.createSession({
         provider: activeProvider,
-        token,
+        token: minted.token,
+        model: minted.model,
         instructions,
         events: this.sessionEvents(),
         tools

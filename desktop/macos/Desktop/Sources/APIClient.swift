@@ -294,8 +294,7 @@ actor APIClient {
     provider: String,
     expectedOwnerID: String,
     customBaseURL: String? = nil
-  ) async throws -> String {
-    struct Resp: Decodable { let token: String }
+  ) async throws -> RealtimeMintedToken {
     let base = customBaseURL ?? rustBackendURL
     guard !base.isEmpty else {
       throw CredentialHealthError.backendTransient(
@@ -316,7 +315,7 @@ actor APIClient {
       requireAuth: true,
       includeBYOK: false,
       expectedAuthOwnerId: expectedOwnerID)
-    request.httpBody = try JSONEncoder().encode(["provider": provider])
+    request.httpBody = try JSONEncoder().encode(RealtimeMintRequest(provider: provider))
 
     do {
       return try await performRealtimeMintRequest(
@@ -344,8 +343,7 @@ actor APIClient {
     provider: RealtimeHubProvider?,
     authPolicy: RequestAuthPolicy,
     retriedAuth: Bool
-  ) async throws -> String {
-    struct Resp: Decodable { let token: String }
+  ) async throws -> RealtimeMintedToken {
     try validateExpectedOwner(authPolicy)
     let (data, response) = try await session.data(for: request)
     try validateExpectedOwner(authPolicy)
@@ -365,13 +363,13 @@ actor APIClient {
         throw CredentialHealthError.requiresLogin(message: "Please sign in again to use voice responses.")
       }
       do {
-        let token = try await performRealtimeMintRequest(
+        let minted = try await performRealtimeMintRequest(
           retry,
           provider: provider,
           authPolicy: authPolicy,
           retriedAuth: true)
         log("CredentialHealth: context=realtime_mint_auth_retry failure_class=retry_succeeded")
-        return token
+        return minted
       } catch let error as RealtimeTokenMintError {
         throw error
       } catch let error as CredentialHealthError {
@@ -401,12 +399,12 @@ actor APIClient {
         responseBody: data)
     }
 
-    let resp = try decoder.decode(Resp.self, from: data)
-    guard !resp.token.isEmpty else {
+    let minted = try decoder.decode(RealtimeMintedToken.self, from: data)
+    guard !minted.token.isEmpty else {
       throw CredentialHealthError.backendTransient(
         statusCode: httpResponse.statusCode, message: "Realtime token was empty.")
     }
-    return resp.token
+    return minted
   }
 
   /// Report a managed realtime turn's token usage so the backend can price it and record

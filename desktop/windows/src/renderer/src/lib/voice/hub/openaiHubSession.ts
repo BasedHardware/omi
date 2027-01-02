@@ -26,7 +26,6 @@ import {
   type HubProvider,
   type HubSessionOptions
 } from './hubSession'
-import { OPENAI_REALTIME_MODEL } from '../tokenMint'
 
 // `whisper-1` shuts down on 2027-02-26; `gpt-transcribe` is the model OpenAI documents for
 // committed audio over the realtime WebSocket (PTT commits turns with `turn_detection: null`).
@@ -66,7 +65,7 @@ export class OpenAiHubSession extends BaseHubSession {
 
   protected connectSpec(): { url: string; protocols?: string[] } {
     return {
-      url: `wss://api.openai.com/v1/realtime?model=${OPENAI_REALTIME_MODEL}`,
+      url: `wss://api.openai.com/v1/realtime?model=${encodeURIComponent(this.model)}`,
       protocols: ['realtime', `openai-insecure-api-key.${this.token}`]
     }
   }

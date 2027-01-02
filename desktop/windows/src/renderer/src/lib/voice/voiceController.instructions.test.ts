@@ -15,9 +15,7 @@ vi.mock('../firebase', () => ({ auth: { currentUser: { uid: 'u1', displayName: '
 vi.mock('../apiClient', () => ({ omiApi: { get } }))
 vi.mock('./tokenMint', () => ({
   mintRealtimeToken,
-  MintError: class MintError extends Error {},
-  OPENAI_REALTIME_MODEL: 'test-openai',
-  GEMINI_LIVE_MODEL: 'test-gemini'
+  MintError: class MintError extends Error {}
 }))
 vi.mock('./usageReport', () => ({ reportRealtimeUsage: vi.fn() }))
 vi.mock('./openaiSession', () => ({ startOpenAiSession }))
@@ -34,7 +32,7 @@ beforeEach(() => {
   get.mockReset()
   startOpenAiSession.mockReset().mockResolvedValue(handle)
   startGeminiSession.mockReset().mockResolvedValue(handle)
-  mintRealtimeToken.mockReset().mockResolvedValue({ token: 't' })
+  mintRealtimeToken.mockReset().mockResolvedValue({ token: 't', model: 'test-model' })
   resetAboutUserCard()
   localStorage.clear()
   setPreferences({ voiceLanguages: undefined })

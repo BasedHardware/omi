@@ -46,7 +46,12 @@ async def test_openai_mint_returns_ephemeral_token_and_persists_no_secret(monkey
     response = await desktop_realtime.mint_session(desktop_realtime.MintRequest(provider="openai"), "user-1")
 
     assert response.status_code == 200
-    assert json.loads(response.body) == {"provider": "openai", "token": "ek_secret", "expires_at": "123"}
+    assert json.loads(response.body) == {
+        "provider": "openai",
+        "token": "ek_secret",
+        "model": "gpt-realtime-2",
+        "expires_at": "123",
+    }
     assert persisted["args"] == ("user-1", "ek_secret", "openai", "gpt-realtime-2", "123")
 
 

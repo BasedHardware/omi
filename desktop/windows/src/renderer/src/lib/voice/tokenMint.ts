@@ -1,14 +1,15 @@
 // Ephemeral realtime-token mint against the desktop Rust backend (Phase 6).
 // Contract verified live 2026-07-10 against /v2/realtime/session:
-//   POST { provider: 'openai' | 'gemini' }  (Firebase Bearer auth; plain token,
+//   POST { provider: 'openai' | 'gemini', server_model: true }  (Firebase Bearer auth; plain token,
 //   no platform requirements — works for the Windows client as-is)
-//   → 200 { provider, token, expires_at? }
+//   → 200 { provider, token, model, expires_at? }
 //       openai: token 'ek_…'          (Bearer / client secret for WebRTC)
 //       gemini: token 'auth_tokens/…' (used as the SDK apiKey, v1alpha)
 //   → 4xx/5xx { error, reason, retryable, provider?, code?, upstream_status_code? }
 //   → 402 trial_expired / 403 byok mismatch from the auth extractor.
-// The server locks the model at mint (gpt-realtime-2 / gemini-3.1-flash-live);
-// clients configure everything else on connect.
+// The server names the model at mint and the session connects to that name, so a
+// provider retirement needs no app release. Clients configure everything else on
+// connect.
 
 import type { AxiosRequestConfig } from 'axios'
 import { desktopApi } from '../apiClient'
@@ -21,13 +22,17 @@ import type { VoiceProvider } from './sessionMachine'
 // death). Without it, warming the hub with a stale token routes the user to Login.
 const MINT_CONFIG = { __sessionPreserving: true } as AxiosRequestConfig
 
-// Server-locked models.
-export const OPENAI_REALTIME_MODEL = 'gpt-realtime-2'
-export const GEMINI_LIVE_MODEL = 'models/gemini-3.1-flash-live-preview'
+// What a server too old to name its model minted the token for.
+const UNNAMED_MINT_MODEL: Record<VoiceProvider, string> = {
+  openai: 'gpt-realtime-2',
+  gemini: 'gemini-3.1-flash-live-preview'
+}
 
 export type MintedToken = {
   provider: VoiceProvider
   token: string
+  /** Provider model id to connect to, without Gemini's `models/` prefix. */
+  model: string
   expiresAt?: string
 }
 
@@ -93,11 +98,12 @@ export class MintError extends Error {
 
 export async function mintRealtimeToken(provider: VoiceProvider): Promise<MintedToken> {
   try {
-    const res = await desktopApi.post<{ provider: string; token: string; expires_at?: string }>(
-      '/v2/realtime/session',
-      { provider },
-      MINT_CONFIG
-    )
+    const res = await desktopApi.post<{
+      provider: string
+      token: string
+      model?: string
+      expires_at?: string
+    }>('/v2/realtime/session', { provider, server_model: true }, MINT_CONFIG)
     const token = res.data?.token
     if (typeof token !== 'string' || token.length === 0) {
       throw new MintError({
@@ -106,7 +112,8 @@ export async function mintRealtimeToken(provider: VoiceProvider): Promise<Minted
         tryOtherProvider: true
       })
     }
-    return { provider, token, expiresAt: res.data.expires_at }
+    const model = res.data.model || UNNAMED_MINT_MODEL[provider]
+    return { provider, token, model, expiresAt: res.data.expires_at }
   } catch (e) {
     if (e instanceof MintError) throw e
     const resp = isAxiosLikeError(e) ? e.response : undefined

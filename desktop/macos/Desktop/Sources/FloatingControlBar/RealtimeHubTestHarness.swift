@@ -214,9 +214,9 @@ final class RealtimeHubTestHarness: NSObject, RealtimeHubSessionDelegate {
         guard let ownerID = RuntimeOwnerIdentity.currentOwnerId() else {
           return ["error": "ephemeral mint requires a stable authenticated owner"]
         }
-        let token: String
+        let minted: RealtimeMintedToken
         do {
-          token = try await APIClient.shared.mintRealtimeToken(
+          minted = try await APIClient.shared.mintRealtimeToken(
             provider: p,
             expectedOwnerID: ownerID)
         } catch {
@@ -225,7 +225,7 @@ final class RealtimeHubTestHarness: NSObject, RealtimeHubSessionDelegate {
             "detail": error.localizedDescription,
           ]
         }
-        auth = .ephemeral(token)
+        auth = .ephemeral(minted.token, model: minted.model)
       }
       let timeout = Double(params["timeout"] ?? "") ?? 25
       let harness = RealtimeHubTestHarness(provider: provider, auth: auth, pcm16k: data)

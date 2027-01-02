@@ -58,8 +58,8 @@ def test_openai_probe_mints_then_connects_commits_and_waits_for_a_terminal_respo
             self.closed = True
 
     websocket = FakeWebSocket()
-    monkeypatch.setattr(module, "_mint_provider_token", lambda _config: "ek_probe-token-must-not-leak")
-    monkeypatch.setattr(module, "_openai_websocket", lambda _token, _timeout: websocket)
+    monkeypatch.setattr(module, "_mint_provider_token", lambda _config: ("ek_probe-token-must-not-leak", "test-model"))
+    monkeypatch.setattr(module, "_openai_websocket", lambda _token, _model, _timeout: websocket)
 
     result = module.run_probe(
         module.ProbeConfig(
@@ -116,7 +116,7 @@ def test_gemini_probe_completes_a_direct_setup_input_and_turn_complete_path(monk
             self.closed = True
 
     monkeypatch.setattr(module, "ProviderWebSocket", FakeWebSocket)
-    monkeypatch.setattr(module, "_mint_provider_token", lambda _config: "auth_tokens/gemini-token-must-not-leak")
+    monkeypatch.setattr(module, "_mint_provider_token", lambda _config: ("auth_tokens/gemini-token-must-not-leak", "gemini-3.1-flash-live-preview"))
 
     result = module.run_probe(
         module.ProbeConfig(
@@ -170,7 +170,7 @@ def test_mint_rejects_a_2xx_response_with_the_wrong_typed_provider_token(monkeyp
 
     request, _ = calls[0]
     assert request.full_url == "https://candidate.invalid/v2/realtime/session"
-    assert json.loads(request.data) == {"provider": "openai"}
+    assert json.loads(request.data) == {"provider": "openai", "server_model": True}
 
 
 def test_timeout_returns_retryable_exit_code_without_exposing_the_token(monkeypatch, capsys):
@@ -208,8 +208,8 @@ def test_provider_send_timeout_is_reported_once_as_a_retryable_bounded_failure(m
         def close(self):
             return None
 
-    monkeypatch.setattr(module, "_mint_provider_token", lambda _config: "ek_probe-token-must-not-leak")
-    monkeypatch.setattr(module, "_openai_websocket", lambda _token, _timeout: FakeWebSocket())
+    monkeypatch.setattr(module, "_mint_provider_token", lambda _config: ("ek_probe-token-must-not-leak", "test-model"))
+    monkeypatch.setattr(module, "_openai_websocket", lambda _token, _model, _timeout: FakeWebSocket())
 
     result = module.run_probe(
         module.ProbeConfig(

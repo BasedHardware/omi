@@ -11,7 +11,6 @@
 import { RealtimeAgent, RealtimeSession, OpenAIRealtimeWebRTC } from '@openai/agents-realtime'
 import type { RealtimeItem } from '@openai/agents-realtime'
 import { acquireMicStream } from '../audio'
-import { OPENAI_REALTIME_MODEL } from './tokenMint'
 import { mapOpenAiUsage } from './usageReport'
 import { type ProviderSessionCallbacks, type ProviderSessionHandle } from './providerSession'
 
@@ -47,6 +46,8 @@ export function completedAssistantText(item: RealtimeItem): string | null {
 
 export async function startOpenAiSession(args: {
   clientSecret: string
+  /** The model the server minted the secret for. */
+  model: string
   /** The assembled per-session system instruction (systemInstruction.ts). */
   instructions: string
   /** true when Omi's voice plays on open speakers (far_field noise reduction). */
@@ -71,7 +72,7 @@ export async function startOpenAiSession(args: {
   const agent = new RealtimeAgent({ name: 'Omi', instructions: args.instructions })
   const session = new RealtimeSession(agent, {
     transport,
-    model: OPENAI_REALTIME_MODEL,
+    model: args.model,
     config: {
       outputModalities: ['audio'],
       audio: {
@@ -141,7 +142,7 @@ export async function startOpenAiSession(args: {
     stopped = true
     // Final cumulative usage → ledger (managed sessions only report once).
     try {
-      cb.onUsage(mapOpenAiUsage(session.usage, OPENAI_REALTIME_MODEL))
+      cb.onUsage(mapOpenAiUsage(session.usage, args.model))
     } catch {
       /* usage is best-effort */
     }

@@ -89,6 +89,7 @@ function harness(
   }
   const session = new OpenAiHubSession({
     token: 'ek_secret',
+    model: 'gpt-realtime-server-named',
     instructions: 'INSTR',
     events,
     socketFactory,
@@ -121,6 +122,14 @@ async function connect(h: ReturnType<typeof harness>): Promise<void> {
 }
 
 describe('OpenAiHubSession — warm config', () => {
+  it('connects to the model the server named', async () => {
+    const h = harness()
+    await connect(h)
+    expect(h.getSocket().spec.url).toBe(
+      'wss://api.openai.com/v1/realtime?model=gpt-realtime-server-named'
+    )
+  })
+
   it('warms with turn_detection: null and NO server VAD (PTT owns turns)', async () => {
     const h = harness()
     const warm = h.session.ensureWarm()

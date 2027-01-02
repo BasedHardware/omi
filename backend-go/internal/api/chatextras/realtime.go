@@ -11,6 +11,15 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 )
 
+const (
+	// openAIRealtimeModel is given to clients that take the model name from the response.
+	openAIRealtimeModel = "gpt-realtime-2"
+	// openAIBuiltInModel is compiled into apps released before the response named a model.
+	// OpenAI binds a client secret to a model, so theirs must keep matching what they dial.
+	openAIBuiltInModel = "gpt-realtime-2"
+	geminiLiveModel    = "models/gemini-3.1-flash-live-preview"
+)
+
 // MintRequest carries server-selected constraints only.
 type MintRequest struct {
 	Provider, Model, StartBy, Expires string
@@ -79,6 +88,8 @@ func authenticationFailure(s string) bool {
 func (p Ports) session(ctx context.Context, c apix.Call, in apix.Input) (apix.Output, error) {
 	var req struct {
 		Provider *string `json:"provider"`
+		// ServerModel is true from apps that connect to the model named in the response.
+		ServerModel bool `json:"server_model"`
 	}
 	if !decode(in.Body, &req, false) || req.Provider == nil {
 		return realtimeInvalid(in.Body), nil
@@ -94,12 +105,15 @@ func (p Ports) session(ctx context.Context, c apix.Call, in apix.Input) (apix.Ou
 		if !p.OpenAI {
 			return response(problem(503, "provider_not_configured", "OpenAI realtime is not configured", "OpenAI", true))
 		}
-		r.Model = "gpt-realtime-2"
+		r.Model = openAIBuiltInModel
+		if req.ServerModel {
+			r.Model = openAIRealtimeModel
+		}
 	case "gemini":
 		if !p.Gemini {
 			return response(problem(503, "provider_not_configured", "Gemini realtime is not configured", "Gemini", true))
 		}
-		r.Model = "models/gemini-3.1-flash-live-preview"
+		r.Model = geminiLiveModel
 		r.StartBy = now.Add(2 * time.Minute).Format(time.RFC3339)
 		r.Expires = now.Add(30 * time.Minute).Format(time.RFC3339)
 		r.Uses = 1
@@ -117,7 +131,7 @@ func (p Ports) session(ctx context.Context, c apix.Call, in apix.Input) (apix.Ou
 	if s.Token == nil {
 		return response(problem(502, "provider_mint_transport_error", missing, "", true))
 	}
-	body := object{"provider": r.Provider, "token": *s.Token}
+	body := object{"provider": r.Provider, "token": *s.Token, "model": strings.TrimPrefix(r.Model, "models/")}
 	if r.Provider == "openai" && s.Expiry != nil {
 		raw, e := json.Marshal(s.Expiry)
 		if e != nil {

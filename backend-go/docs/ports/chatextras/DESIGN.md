@@ -70,7 +70,9 @@ rate-limited handlers spend Redis counters, to preserve the order below.
   utils/llm/screen_task_admission.py:28–56). Related tasks are clipped to 512
   code points after validating their 576-character bound. The judge owns
   classification and audit sampling. Stopped admission disables the lease.
-* Mint uses gpt-realtime-2 or models/gemini-3.1-flash-live-preview. Gemini has
+* Mint names the model in its response. OpenAI requests with server_model=true
+  get the current model; the rest get gpt-realtime-2, which released apps dial
+  by name. Gemini uses models/gemini-3.1-flash-live-preview. Gemini has
   one use, a two-minute start window and a thirty-minute lifetime. OpenAI expiry
   is compact JSON rendered as a string. Only SHA-256(token) identifies the
   session document (routers/desktop_realtime.py:56–102,126–145).

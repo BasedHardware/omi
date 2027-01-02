@@ -59,7 +59,7 @@ const profiles = {
     provider: "openai",
     voiceName: "cedar",
     model: "gpt-realtime-2",
-    websocket: "wss://api.openai.com/v1/realtime?model=gpt-realtime-2",
+    websocket: "wss://api.openai.com/v1/realtime",
   },
 };
 
@@ -203,14 +203,14 @@ async function mintManagedRealtimeToken(options, idToken, provider) {
   const response = await fetch(`${backend.replace(/\/$/, "")}/v2/realtime/session`, {
     method: "POST",
     headers: { Authorization: `Bearer ${idToken}`, "Content-Type": "application/json" },
-    body: JSON.stringify({ provider }),
+    body: JSON.stringify({ provider, server_model: true }),
   });
   if (!response.ok) throw new Error(`${provider} token mint failed (${response.status})`);
   const payload = await response.json();
   if (typeof payload.token !== "string" || payload.token.length === 0) {
     throw new Error(`${provider} token mint returned no token`);
   }
-  return payload.token;
+  return { token: payload.token, model: payload.model };
 }
 
 function websocketFor(profile, token) {
@@ -219,7 +219,9 @@ function websocketFor(profile, token) {
     url.searchParams.set("access_token", token);
     return new WebSocket(url);
   }
-  return new WebSocket(profile.websocket, { headers: { Authorization: `Bearer ${token}` } });
+  const url = new URL(profile.websocket);
+  url.searchParams.set("model", profile.model);
+  return new WebSocket(url, { headers: { Authorization: `Bearer ${token}` } });
 }
 
 function geminiSetup(profile) {
@@ -372,7 +374,10 @@ for (const provider of options.providers) {
   for (const { kind, phrase } of selectedPhrases(options)) {
     // The backend mints one-use Gemini tokens (and short-lived OpenAI client secrets), so mint a
     // fresh managed session token for every phrase rather than attempting to reuse a spent token.
-    const token = await mintManagedRealtimeToken(options, idToken, provider);
+    const { token, model } = await mintManagedRealtimeToken(options, idToken, provider);
+    // Connect to, and record, the model the server named; `profile.model` is what `--plan` shows
+    // and what a server too old to name one minted for.
+    if (model) profile.model = provider === "gemini" ? `models/${model}` : model;
     process.stderr.write(`Generating ${provider}/${profile.voiceName}: ${phrase}\n`);
     const result = await generateAudio(profile, token, phrase, options.timeoutMs);
     const expected = normalizeTranscript(phrase);

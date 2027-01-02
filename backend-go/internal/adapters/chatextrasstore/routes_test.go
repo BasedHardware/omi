@@ -183,14 +183,14 @@ func TestChatFirst(t *testing.T) {
 func TestSessionAndQuota(t *testing.T) {
 	a := setup(t, false)
 	const body = `{"provider":"openai"}`
-	a.check(t, session, body, 200, `"expires_at":"1234"`)
+	a.check(t, session, body, 200, `"expires_at":"1234","model":"gpt-realtime-2"`)
 	path := fmt.Sprintf("/realtime_sessions/%x", sha256.Sum256([]byte("ephemeral")))
 	m := a.read(t, path)
 	if m["token"] != nil || m["model"] != "gpt-realtime-2" {
 		t.Fatal(m)
 	}
-	a.check(t, session, `{"provider":"gemini"}`, 200, "10:30:00Z")
-	if a.stub.mint.Uses != 1 || a.stub.mint.StartBy != "2026-12-12T10:02:00Z" {
+	a.check(t, session, `{"provider":"gemini"}`, 200, `"model":"gemini-3.1-flash-live-preview"`)
+	if a.stub.mint.Uses != 1 || a.stub.mint.StartBy != "2026-12-12T10:02:00Z" || a.stub.mint.Expires != "2026-12-12T10:30:00Z" {
 		t.Fatal(a.stub.mint)
 	}
 	a.check(t, session, `{"provider":"other"}`, 400, "bad_provider")

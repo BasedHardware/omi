@@ -25,7 +25,8 @@ enum RealtimeHubProvider: String, Sendable, Equatable {
     }
   }
 
-  /// Concrete model identifier sent to the provider.
+  /// Model for a client-direct (BYOK) connection. Managed sessions use the one the server
+  /// named at mint (`HubAuth.modelID(for:)`).
   var modelID: String {
     switch self {
     case .openai: return "gpt-realtime-2"
@@ -36,6 +37,14 @@ enum RealtimeHubProvider: String, Sendable, Equatable {
     // native-audio and rejects TEXT modality (close 1007). Verified this model does
     // AUDIO + function calling; it speaks via native audio (24k PCM) played by
     // StreamingPCMPlayer, same as OpenAI.
+    case .gemini: return "gemini-3.1-flash-live-preview"
+    }
+  }
+
+  /// What a server too old to name its model minted the token for.
+  var unnamedMintModelID: String {
+    switch self {
+    case .openai: return "gpt-realtime-2"
     case .gemini: return "gemini-3.1-flash-live-preview"
     }
   }
@@ -56,6 +65,42 @@ enum RealtimeHubProvider: String, Sendable, Equatable {
     case .openai: return .gemini
     case .gemini: return .openai
     }
+  }
+}
+
+/// Body of `POST /v2/realtime/session`.
+struct RealtimeMintRequest: Encodable {
+  let provider: String
+  /// Tells the server this app connects to the model named in the response.
+  let serverModel = true
+
+  enum CodingKeys: String, CodingKey {
+    case provider
+    case serverModel = "server_model"
+  }
+}
+
+/// A minted provider token and the model the server minted it for (nil from a server too old
+/// to name one).
+struct RealtimeMintedToken: Decodable, Equatable {
+  let token: String
+  let model: String?
+}
+
+extension HubAuth {
+  /// The model this credential connects to. A managed token follows the server's choice, so a
+  /// provider retirement needs no app release; a BYOK key has only the app's own default.
+  func modelID(for provider: RealtimeHubProvider) -> String {
+    switch self {
+    case .byokKey: return provider.modelID
+    case .ephemeral(_, let model): return model ?? provider.unnamedMintModelID
+    }
+  }
+
+  var openAIRealtimeURL: URL? {
+    var endpoint = URLComponents(string: "wss://api.openai.com/v1/realtime")
+    endpoint?.queryItems = [URLQueryItem(name: "model", value: modelID(for: .openai))]
+    return endpoint?.url
   }
 }
 
