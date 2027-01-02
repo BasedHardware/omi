@@ -29,6 +29,7 @@ import 'package:omi/utils/analytics/analytics_choice.dart';
 import 'package:omi/utils/analytics/device_health_telemetry.dart';
 import 'package:omi/utils/analytics/intercom.dart';
 import 'package:omi/services/capture/empty_recording_notice.dart';
+import 'package:omi/services/experiments/default_on_flags.dart';
 import 'package:omi/services/experiments/locked_uplink_park_gate.dart';
 import 'package:omi/services/experiments/reliability_flags.dart';
 import 'package:omi/services/retention_tuning.dart';
@@ -286,7 +287,16 @@ class AnalyticsManager {
           // Failed refreshes keep this account's last Omi answers; missing keys use caller defaults.
           ApiFailure() => null,
         },
-        exposedFlags: {...ReliabilityFlags.keys.values, LockedUplinkParkGate.enabledFlag, RetentionTuning.flag},
+        exposedFlags: {
+          ...ReliabilityFlags.keys.values,
+          LockedUplinkParkGate.enabledFlag,
+          EndOpenConversation.enabledFlag,
+          EndButtonByDevice.enabledFlag,
+          InstantLiveText.enabledFlag,
+          EarlyTitleIcon.enabledFlag,
+          NoLivePlayer.enabledFlag,
+          RetentionTuning.flag,
+        },
       );
     }
     final adapter = _adapter;
