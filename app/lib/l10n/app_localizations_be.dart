@@ -18750,4 +18750,13 @@ class AppLocalizationsBe extends AppLocalizations {
 
   @override
   String get pairingErrorTryAgain => 'Не ўдалося падключыцца. Паспрабуем яшчэ раз.';
+
+  @override
+  String get sharedTasksNeedPlan => 'Для гэтых агульных задач патрэбны платны план.';
+
+  @override
+  String get sharedTasksAlreadySaved => 'Вы ўжо дадалі гэтыя задачы ў свой спіс.';
+
+  @override
+  String get sharedTasksOwnShare => 'Вы не можаце дадаваць задачы, якімі падзяліліся самі.';
 }

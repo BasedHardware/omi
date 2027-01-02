@@ -18752,4 +18752,13 @@ class AppLocalizationsLv extends AppLocalizations {
 
   @override
   String get pairingErrorTryAgain => 'Neizdevās savienoties. Mēģināsim vēlreiz.';
+
+  @override
+  String get sharedTasksNeedPlan => 'Šiem kopīgotajiem uzdevumiem ir nepieciešams maksas plāns.';
+
+  @override
+  String get sharedTasksAlreadySaved => 'Jūs jau pievienojāt šos uzdevumus savam sarakstam.';
+
+  @override
+  String get sharedTasksOwnShare => 'Jūs nevarat pievienot savus kopīgotos uzdevumus.';
 }

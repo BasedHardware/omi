@@ -18383,4 +18383,13 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get pairingErrorTryAgain => '无法连接，让我们再试一次。';
+
+  @override
+  String get sharedTasksNeedPlan => '这些共享任务需要付费套餐。';
+
+  @override
+  String get sharedTasksAlreadySaved => '您已将这些任务添加到您的列表中。';
+
+  @override
+  String get sharedTasksOwnShare => '您无法添加自己分享的任务。';
 }

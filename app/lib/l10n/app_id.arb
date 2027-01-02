@@ -5606,5 +5606,8 @@
     "pairingBluetoothWaitingTitle": "Menunggu Bluetooth",
     "pairingBluetoothUnavailableTitle": "Bluetooth tidak tersedia",
     "setupGetOmiDevice": "Dapatkan Omi",
-    "pairingErrorTryAgain": "Kami tidak dapat terhubung. Mari coba lagi."
+    "pairingErrorTryAgain": "Kami tidak dapat terhubung. Mari coba lagi.",
+    "sharedTasksNeedPlan": "Tugas yang dibagikan ini memerlukan paket berbayar.",
+    "sharedTasksAlreadySaved": "Anda sudah menambahkan tugas-tugas ini ke daftar Anda.",
+    "sharedTasksOwnShare": "Anda tidak dapat menambahkan tugas yang Anda bagikan sendiri."
 }

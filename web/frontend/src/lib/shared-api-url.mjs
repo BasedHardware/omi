@@ -19,17 +19,20 @@ export function sharedApiUrl(base, ...segments) {
 /**
  * Read a shared resource. `undefined` means the server said it is gone or never
  * existed. An outage throws, so the page shows "didn't load, try again" instead of
- * telling the visitor that the share was removed.
+ * telling the visitor that the share was removed. A 402 means the share exists but
+ * needs a paid plan; it returns `locked`.
  *
  * @param {string} url from sharedApiUrl
+ * @param {any} [locked] returned for 402
  * @returns {Promise<any>}
  */
-export async function fetchShared(url) {
+export async function fetchShared(url, locked) {
   const response = await fetch(url, {
     headers: { 'Content-Type': 'application/json' },
     cache: 'no-store',
   });
   if (response.ok) return response.json();
+  if (response.status === 402) return locked;
   if (response.status >= 500 || response.status === 429 || response.status === 408)
     throw new Error(`Shared link unavailable (${response.status})`);
   return undefined;

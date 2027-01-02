@@ -18560,4 +18560,13 @@ class AppLocalizationsHe extends AppLocalizations {
 
   @override
   String get pairingErrorTryAgain => 'לא הצלחנו להתחבר. בואו ננסה שוב.';
+
+  @override
+  String get sharedTasksNeedPlan => 'המשימות המשותפות האלה דורשות תוכנית בתשלום.';
+
+  @override
+  String get sharedTasksAlreadySaved => 'כבר הוספת את המשימות האלה לרשימה שלך.';
+
+  @override
+  String get sharedTasksOwnShare => 'אי אפשר להוסיף משימות ששיתפת בעצמך.';
 }

@@ -5571,5 +5571,8 @@
     "pairingBluetoothWaitingTitle": "Bluetoothを待っています",
     "pairingBluetoothUnavailableTitle": "Bluetoothを利用できません",
     "setupGetOmiDevice": "Omiを入手",
-    "pairingErrorTryAgain": "接続できませんでした。もう一度試しましょう。"
+    "pairingErrorTryAgain": "接続できませんでした。もう一度試しましょう。",
+    "sharedTasksNeedPlan": "これらの共有タスクには有料プランが必要です。",
+    "sharedTasksAlreadySaved": "これらのタスクはすでにリストに追加されています。",
+    "sharedTasksOwnShare": "自分で共有したタスクは追加できません。"
 }

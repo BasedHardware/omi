@@ -5664,5 +5664,8 @@
     "pairingBluetoothWaitingTitle": "Várakozás a Bluetoothra",
     "pairingBluetoothUnavailableTitle": "A Bluetooth nem érhető el",
     "setupGetOmiDevice": "Omi beszerzése",
-    "pairingErrorTryAgain": "Nem sikerült csatlakozni. Próbáljuk újra."
+    "pairingErrorTryAgain": "Nem sikerült csatlakozni. Próbáljuk újra.",
+    "sharedTasksNeedPlan": "Ezekhez a megosztott feladatokhoz fizetős csomag szükséges.",
+    "sharedTasksAlreadySaved": "Már hozzáadtad ezeket a feladatokat a listádhoz.",
+    "sharedTasksOwnShare": "Nem adhatod hozzá az általad megosztott feladatokat."
 }

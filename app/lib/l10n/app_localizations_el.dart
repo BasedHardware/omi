@@ -18868,4 +18868,13 @@ class AppLocalizationsEl extends AppLocalizations {
 
   @override
   String get pairingErrorTryAgain => 'Δεν μπορέσαμε να συνδεθούμε. Ας δοκιμάσουμε ξανά.';
+
+  @override
+  String get sharedTasksNeedPlan => 'Αυτές οι κοινόχρηστες εργασίες απαιτούν πρόγραμμα επί πληρωμή.';
+
+  @override
+  String get sharedTasksAlreadySaved => 'Έχετε ήδη προσθέσει αυτές τις εργασίες στη λίστα σας.';
+
+  @override
+  String get sharedTasksOwnShare => 'Δεν μπορείτε να προσθέσετε εργασίες που κοινοποιήσατε εσείς.';
 }

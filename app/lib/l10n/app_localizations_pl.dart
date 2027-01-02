@@ -18768,4 +18768,13 @@ class AppLocalizationsPl extends AppLocalizations {
 
   @override
   String get pairingErrorTryAgain => 'Nie udało się połączyć. Spróbujmy jeszcze raz.';
+
+  @override
+  String get sharedTasksNeedPlan => 'Te udostępnione zadania wymagają płatnego planu.';
+
+  @override
+  String get sharedTasksAlreadySaved => 'Te zadania masz już na swojej liście.';
+
+  @override
+  String get sharedTasksOwnShare => 'Nie możesz dodać zadań udostępnionych przez siebie.';
 }

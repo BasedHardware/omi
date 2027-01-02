@@ -18738,4 +18738,13 @@ class AppLocalizationsSv extends AppLocalizations {
 
   @override
   String get pairingErrorTryAgain => 'Vi kunde inte ansluta. Låt oss försöka igen.';
+
+  @override
+  String get sharedTasksNeedPlan => 'De här delade uppgifterna kräver en betalplan.';
+
+  @override
+  String get sharedTasksAlreadySaved => 'Du har redan lagt till de här uppgifterna i din lista.';
+
+  @override
+  String get sharedTasksOwnShare => 'Du kan inte lägga till uppgifter som du själv har delat.';
 }

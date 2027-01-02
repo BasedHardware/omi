@@ -5606,5 +5606,8 @@
     "pairingBluetoothWaitingTitle": "En attente du Bluetooth",
     "pairingBluetoothUnavailableTitle": "Bluetooth indisponible",
     "setupGetOmiDevice": "Obtenir un Omi",
-    "pairingErrorTryAgain": "Impossible de se connecter. Réessayons."
+    "pairingErrorTryAgain": "Impossible de se connecter. Réessayons.",
+    "sharedTasksNeedPlan": "Ces tâches partagées nécessitent un abonnement payant.",
+    "sharedTasksAlreadySaved": "Vous avez déjà ajouté ces tâches à votre liste.",
+    "sharedTasksOwnShare": "Vous ne pouvez pas ajouter les tâches que vous avez vous-même partagées."
 }

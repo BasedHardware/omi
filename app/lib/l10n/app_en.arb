@@ -23423,5 +23423,17 @@
     "pairingErrorTryAgain": "We couldn't connect. Let's try again.",
     "@pairingErrorTryAgain": {
         "description": "Unknown device pairing failure"
+    },
+    "sharedTasksNeedPlan": "These shared tasks need a paid plan.",
+    "@sharedTasksNeedPlan": {
+        "description": "Error toast when someone opens or adds tasks another person shared with them, but all of those tasks are locked behind a paid plan."
+    },
+    "sharedTasksAlreadySaved": "You've already added these tasks to your list.",
+    "@sharedTasksAlreadySaved": {
+        "description": "Error toast when the reader taps Add on shared tasks they had already added to their task list before."
+    },
+    "sharedTasksOwnShare": "You can't add tasks you shared yourself.",
+    "@sharedTasksOwnShare": {
+        "description": "Error toast when the reader opens their own task share link and taps Add."
     }
 }

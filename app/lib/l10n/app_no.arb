@@ -5571,5 +5571,8 @@
     "pairingBluetoothWaitingTitle": "Venter på Bluetooth",
     "pairingBluetoothUnavailableTitle": "Bluetooth utilgjengelig",
     "setupGetOmiDevice": "Skaff en Omi",
-    "pairingErrorTryAgain": "Vi klarte ikke å koble til. La oss prøve igjen."
+    "pairingErrorTryAgain": "Vi klarte ikke å koble til. La oss prøve igjen.",
+    "sharedTasksNeedPlan": "Disse delte oppgavene krever et betalt abonnement.",
+    "sharedTasksAlreadySaved": "Du har allerede lagt til disse oppgavene i listen din.",
+    "sharedTasksOwnShare": "Du kan ikke legge til oppgaver du selv har delt."
 }

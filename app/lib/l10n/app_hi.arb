@@ -5571,5 +5571,8 @@
     "pairingBluetoothWaitingTitle": "ब्लूटूथ की प्रतीक्षा में",
     "pairingBluetoothUnavailableTitle": "ब्लूटूथ उपलब्ध नहीं है",
     "setupGetOmiDevice": "Omi प्राप्त करें",
-    "pairingErrorTryAgain": "कनेक्ट नहीं हो सका। आइए फिर से प्रयास करें।"
+    "pairingErrorTryAgain": "कनेक्ट नहीं हो सका। आइए फिर से प्रयास करें।",
+    "sharedTasksNeedPlan": "इन साझा किए गए कार्यों के लिए सशुल्क प्लान ज़रूरी है।",
+    "sharedTasksAlreadySaved": "आपने इन कार्यों को अपनी सूची में पहले ही जोड़ लिया है।",
+    "sharedTasksOwnShare": "जो कार्य आपने खुद साझा किए हैं, उन्हें आप नहीं जोड़ सकते।"
 }

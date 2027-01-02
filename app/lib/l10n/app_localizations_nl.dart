@@ -18779,4 +18779,13 @@ class AppLocalizationsNl extends AppLocalizations {
 
   @override
   String get pairingErrorTryAgain => 'We konden geen verbinding maken. Laten we het opnieuw proberen.';
+
+  @override
+  String get sharedTasksNeedPlan => 'Voor deze gedeelde taken heb je een betaald abonnement nodig.';
+
+  @override
+  String get sharedTasksAlreadySaved => 'Je hebt deze taken al aan je lijst toegevoegd.';
+
+  @override
+  String get sharedTasksOwnShare => 'Je kunt geen taken toevoegen die je zelf hebt gedeeld.';
 }

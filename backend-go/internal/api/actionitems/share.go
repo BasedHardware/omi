@@ -28,6 +28,10 @@ func (u unit) share(ctx context.Context, call apix.Call, taskIDs []string) (shar
 	return shareWire{URL: u.cfg.ShareBaseURL + "/tasks/" + token, Token: token}, nil
 }
 
+func errShareLocked() *apix.Error {
+	return &apix.Error{Status: 402, Reason: ReasonShareLocked, Detail: "All shared tasks are locked. A paid plan is required."}
+}
+
 // lookup reads a share by token.
 func (u unit) lookup(ctx context.Context, call apix.Call, token string) (Share, error) {
 	share, found := u.p.Shares.GetShare(ctx, call, token)
@@ -62,9 +66,7 @@ func (u unit) shared(ctx context.Context, call apix.Call, token string) (sharedW
 		return sharedWire{}, err
 	}
 	tasks := make([]sharedTaskWire, 0, len(rows))
-	gone := false
 	for _, row := range rows {
-		gone = gone || row == nil || row.Hidden()
 		if rules.Admit(row != nil, row) != rules.AccessAllowed {
 			continue
 		}
@@ -75,7 +77,10 @@ func (u unit) shared(ctx context.Context, call apix.Call, token string) (sharedW
 		tasks = append(tasks, task)
 	}
 	// Departure AI-5 (docs/ports/actionitems/DESIGN.md): Python answers an empty list.
-	if gone && len(tasks) == 0 {
+	if len(tasks) == 0 {
+		if verdict, _ := rules.JudgeShare(share.TaskIDs, rows); verdict == rules.ShareLocked {
+			return sharedWire{}, errShareLocked()
+		}
 		return sharedWire{}, errShareNotFound()
 	}
 	return sharedWire{SenderName: share.DisplayName, Tasks: tasks, Count: len(tasks)}, nil
@@ -101,7 +106,7 @@ func (u unit) accept(ctx context.Context, call apix.Call, token string) (accepte
 		return acceptedWire{}, &apix.Error{Status: 404, Reason: ReasonShareGone, Detail: "Shared tasks were deleted or not found"}
 	}
 	if verdict == rules.ShareLocked { // :1175-1176
-		return acceptedWire{}, &apix.Error{Status: 402, Reason: ReasonShareLocked, Detail: "All shared tasks are locked. A paid plan is required."}
+		return acceptedWire{}, errShareLocked()
 	}
 	first, err := u.p.Shares.AcceptShare(ctx, call, token)
 	if err != nil {

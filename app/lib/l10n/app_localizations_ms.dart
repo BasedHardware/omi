@@ -18767,4 +18767,13 @@ class AppLocalizationsMs extends AppLocalizations {
 
   @override
   String get pairingErrorTryAgain => 'Kami tidak dapat menyambung. Mari cuba lagi.';
+
+  @override
+  String get sharedTasksNeedPlan => 'Tugas yang dikongsi ini memerlukan pelan berbayar.';
+
+  @override
+  String get sharedTasksAlreadySaved => 'Anda sudah menambahkan tugas-tugas ini ke senarai anda.';
+
+  @override
+  String get sharedTasksOwnShare => 'Anda tidak boleh menambahkan tugas yang anda kongsi sendiri.';
 }

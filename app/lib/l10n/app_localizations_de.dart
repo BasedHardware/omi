@@ -18872,4 +18872,13 @@ class AppLocalizationsDe extends AppLocalizations {
 
   @override
   String get pairingErrorTryAgain => 'Wir konnten keine Verbindung herstellen. Versuchen wir es erneut.';
+
+  @override
+  String get sharedTasksNeedPlan => 'Diese geteilten Aufgaben erfordern einen kostenpflichtigen Tarif.';
+
+  @override
+  String get sharedTasksAlreadySaved => 'Sie haben diese Aufgaben bereits zu Ihrer Liste hinzugefügt.';
+
+  @override
+  String get sharedTasksOwnShare => 'Sie können keine Aufgaben hinzufügen, die Sie selbst geteilt haben.';
 }

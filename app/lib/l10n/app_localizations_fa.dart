@@ -18702,4 +18702,13 @@ class AppLocalizationsFa extends AppLocalizations {
 
   @override
   String get pairingErrorTryAgain => 'اتصال برقرار نشد. دوباره تلاش کنید.';
+
+  @override
+  String get sharedTasksNeedPlan => 'برای این وظایف مشترک به طرح پولی نیاز است.';
+
+  @override
+  String get sharedTasksAlreadySaved => 'قبلاً این وظایف را به فهرستتان اضافه کرده‌اید.';
+
+  @override
+  String get sharedTasksOwnShare => 'نمی‌توانید وظایفی را که خودتان به اشتراک گذاشته‌اید اضافه کنید.';
 }

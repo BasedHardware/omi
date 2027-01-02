@@ -13045,5 +13045,8 @@
     "pairingBluetoothWaitingTitle": "Naghihintay sa Bluetooth",
     "pairingBluetoothUnavailableTitle": "Hindi available ang Bluetooth",
     "setupGetOmiDevice": "Kumuha ng Omi",
-    "pairingErrorTryAgain": "Hindi nakakonekta. Subukan natin ulit."
+    "pairingErrorTryAgain": "Hindi nakakonekta. Subukan natin ulit.",
+    "sharedTasksNeedPlan": "Kailangan ng bayad na plan para sa mga ibinahaging gawaing ito.",
+    "sharedTasksAlreadySaved": "Naidagdag mo na ang mga gawaing ito sa listahan mo.",
+    "sharedTasksOwnShare": "Hindi mo maidaragdag ang mga gawaing ikaw mismo ang nagbahagi."
 }

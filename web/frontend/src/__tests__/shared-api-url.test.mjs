@@ -60,6 +60,16 @@ describe('fetchShared', () => {
     }
   });
 
+  it('tells a locked share (402) apart from a missing one', async (t) => {
+    answer(t, 402);
+    assert.equal(await fetchShared(BASE, 'locked'), 'locked');
+    assert.equal(await fetchShared(BASE), undefined);
+    answer(t, 404);
+    assert.equal(await fetchShared(BASE, 'locked'), undefined);
+    answer(t, 200, { id: 'a' });
+    assert.deepEqual(await fetchShared(BASE, 'locked'), { id: 'a' });
+  });
+
   it('never reports an outage as a missing share', async (t) => {
     for (const status of [429, 500, 503]) {
       answer(t, status);

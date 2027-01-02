@@ -18760,4 +18760,13 @@ class AppLocalizationsHr extends AppLocalizations {
 
   @override
   String get pairingErrorTryAgain => 'Nismo se mogli povezati. Pokušajmo ponovno.';
+
+  @override
+  String get sharedTasksNeedPlan => 'Za ove dijeljene zadatke potreban je plaćeni plan.';
+
+  @override
+  String get sharedTasksAlreadySaved => 'Ove zadatke već imaš na svom popisu.';
+
+  @override
+  String get sharedTasksOwnShare => 'Ne možeš dodati vlastite dijeljene zadatke.';
 }

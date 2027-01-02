@@ -18714,4 +18714,13 @@ class AppLocalizationsMr extends AppLocalizations {
 
   @override
   String get pairingErrorTryAgain => 'कनेक्ट होता आले नाही. पुन्हा प्रयत्न करूया.';
+
+  @override
+  String get sharedTasksNeedPlan => 'या शेअर केलेल्या कार्यांसाठी सशुल्क प्लॅन आवश्यक आहे.';
+
+  @override
+  String get sharedTasksAlreadySaved => 'तुम्ही ही कार्ये आधीच तुमच्या यादीत जोडली आहेत.';
+
+  @override
+  String get sharedTasksOwnShare => 'तुम्ही स्वतः शेअर केलेली कार्ये जोडू शकत नाही.';
 }

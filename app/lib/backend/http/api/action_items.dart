@@ -2,6 +2,8 @@ import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 
+import 'package:http/http.dart' as http;
+
 import 'package:omi/backend/http/api_fallback.dart';
 import 'package:omi/backend/http/api_result.dart';
 import 'package:omi/backend/http/shared.dart';
@@ -423,41 +425,46 @@ Future<Map<String, dynamic>?> shareActionItems(List<String> taskIds) async {
   }
 }
 
-/// Null when the link has expired or never existed (404). Throws when it could not be read.
-Future<Map<String, dynamic>?> getSharedActionItems(String token) async {
-  var response = await makeApiCall(
-    url: '${Env.apiBaseUrl}v1/action-items/shared/$token',
-    headers: {},
-    method: 'GET',
-    body: '',
-  );
+/// [data] is set only for a 200. [statusCode] is null when there was no response.
+typedef SharedTasksResponse = ({int? statusCode, Map<String, dynamic>? data});
 
-  if (response?.statusCode == 404) return null;
+/// Answers 200, 402 (all tasks locked) and 404 (expired or unknown link). Throws when it could not be read.
+Future<SharedTasksResponse> getSharedActionItems(String token,
+    {Future<http.Response?> Function(String url)? send}) async {
+  final url = '${Env.apiBaseUrl}v1/action-items/shared/$token';
+  final response = send != null ? await send(url) : await makeApiCall(url: url, headers: {}, method: 'GET', body: '');
 
-  if (response != null && response.statusCode == 200) {
+  final status = response?.statusCode;
+  if (status == 402 || status == 404) return (statusCode: status, data: null);
+
+  if (response != null && status == 200) {
     var body = utf8.decode(response.bodyBytes);
-    return wire.GeneratedSharedActionItemsResponse.fromJson(jsonDecode(body) as Map<String, dynamic>).toJson();
+    final data = wire.GeneratedSharedActionItemsResponse.fromJson(jsonDecode(body) as Map<String, dynamic>).toJson();
+    return (statusCode: status, data: data);
   } else {
-    throw Exception('Failed to load shared tasks: ${response?.statusCode}');
+    throw Exception('Failed to load shared tasks: $status');
   }
 }
 
-Future<Map<String, dynamic>?> acceptSharedActionItems(String token) async {
-  var response = await makeApiCall(
-    url: '${Env.apiBaseUrl}v1/action-items/accept',
-    headers: {},
-    method: 'POST',
-    body: jsonEncode({'token': token}),
-  );
+Future<SharedTasksResponse> acceptSharedActionItems(
+  String token, {
+  Future<http.Response?> Function(String url, String body)? send,
+}) async {
+  final url = '${Env.apiBaseUrl}v1/action-items/accept';
+  final payload = jsonEncode({'token': token});
+  final response =
+      send != null ? await send(url, payload) : await makeApiCall(url: url, headers: {}, method: 'POST', body: payload);
 
-  if (response == null) return null;
+  if (response == null) return (statusCode: null, data: null);
 
   if (response.statusCode == 200) {
     var body = utf8.decode(response.bodyBytes);
-    return wire.GeneratedAcceptSharedActionItemsResponse.fromJson(jsonDecode(body) as Map<String, dynamic>).toJson();
+    final data =
+        wire.GeneratedAcceptSharedActionItemsResponse.fromJson(jsonDecode(body) as Map<String, dynamic>).toJson();
+    return (statusCode: 200, data: data);
   } else {
     Logger.debug('acceptSharedActionItems error ${response.statusCode}');
-    return null;
+    return (statusCode: response.statusCode, data: null);
   }
 }
 

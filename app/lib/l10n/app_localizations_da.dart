@@ -18720,4 +18720,13 @@ class AppLocalizationsDa extends AppLocalizations {
 
   @override
   String get pairingErrorTryAgain => 'Vi kunne ikke oprette forbindelse. Lad os prøve igen.';
+
+  @override
+  String get sharedTasksNeedPlan => 'Disse delte opgaver kræver et betalt abonnement.';
+
+  @override
+  String get sharedTasksAlreadySaved => 'Du har allerede føjet disse opgaver til din liste.';
+
+  @override
+  String get sharedTasksOwnShare => 'Du kan ikke tilføje opgaver, du selv har delt.';
 }

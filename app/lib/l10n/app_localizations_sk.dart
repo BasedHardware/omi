@@ -18707,4 +18707,13 @@ class AppLocalizationsSk extends AppLocalizations {
 
   @override
   String get pairingErrorTryAgain => 'Nepodarilo sa pripojiť. Skúsime to znova.';
+
+  @override
+  String get sharedTasksNeedPlan => 'Tieto zdieľané úlohy vyžadujú platený plán.';
+
+  @override
+  String get sharedTasksAlreadySaved => 'Tieto úlohy ste už pridali do svojho zoznamu.';
+
+  @override
+  String get sharedTasksOwnShare => 'Nemôžete pridať úlohy, ktoré ste zdieľali vy.';
 }

@@ -10,8 +10,9 @@ export interface SharedTaskData {
 
 export default async function getSharedTasks(
   token: string,
-): Promise<SharedTaskData | undefined> {
+): Promise<SharedTaskData | 'locked' | undefined> {
   return fetchShared(
     sharedApiUrl(envConfig.API_URL, 'v1', 'action-items', 'shared', token),
+    'locked',
   );
 }

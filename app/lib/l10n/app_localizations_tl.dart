@@ -18876,4 +18876,13 @@ class AppLocalizationsTl extends AppLocalizations {
 
   @override
   String get pairingErrorTryAgain => 'Hindi nakakonekta. Subukan natin ulit.';
+
+  @override
+  String get sharedTasksNeedPlan => 'Kailangan ng bayad na plan para sa mga ibinahaging gawaing ito.';
+
+  @override
+  String get sharedTasksAlreadySaved => 'Naidagdag mo na ang mga gawaing ito sa listahan mo.';
+
+  @override
+  String get sharedTasksOwnShare => 'Hindi mo maidaragdag ang mga gawaing ikaw mismo ang nagbahagi.';
 }

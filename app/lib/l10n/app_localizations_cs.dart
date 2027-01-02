@@ -18703,4 +18703,13 @@ class AppLocalizationsCs extends AppLocalizations {
 
   @override
   String get pairingErrorTryAgain => 'Nepodařilo se nám připojit. Zkusme to znovu.';
+
+  @override
+  String get sharedTasksNeedPlan => 'Tyto sdílené úkoly vyžadují placený tarif.';
+
+  @override
+  String get sharedTasksAlreadySaved => 'Tyto úkoly už máte přidané do svého seznamu.';
+
+  @override
+  String get sharedTasksOwnShare => 'Nemůžete přidat úkoly, které jste sami sdíleli.';
 }

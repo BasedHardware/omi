@@ -18782,4 +18782,13 @@ class AppLocalizationsTe extends AppLocalizations {
 
   @override
   String get pairingErrorTryAgain => 'కనెక్ట్ చేయలేకపోయాం. మళ్లీ ప్రయత్నిస్తాం.';
+
+  @override
+  String get sharedTasksNeedPlan => 'ఈ షేర్ చేసిన పనులకు చెల్లింపు ప్లాన్ అవసరం.';
+
+  @override
+  String get sharedTasksAlreadySaved => 'ఈ పనులను మీరు ఇప్పటికే మీ జాబితాకు జోడించారు.';
+
+  @override
+  String get sharedTasksOwnShare => 'మీరు స్వయంగా షేర్ చేసిన పనులను జోడించలేరు.';
 }

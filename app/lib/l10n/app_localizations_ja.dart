@@ -18415,4 +18415,13 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get pairingErrorTryAgain => '接続できませんでした。もう一度試しましょう。';
+
+  @override
+  String get sharedTasksNeedPlan => 'これらの共有タスクには有料プランが必要です。';
+
+  @override
+  String get sharedTasksAlreadySaved => 'これらのタスクはすでにリストに追加されています。';
+
+  @override
+  String get sharedTasksOwnShare => '自分で共有したタスクは追加できません。';
 }

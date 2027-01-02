@@ -18617,4 +18617,13 @@ class AppLocalizationsTh extends AppLocalizations {
 
   @override
   String get pairingErrorTryAgain => 'เชื่อมต่อไม่สำเร็จ ลองใหม่อีกครั้งนะ';
+
+  @override
+  String get sharedTasksNeedPlan => 'งานที่แชร์เหล่านี้ต้องใช้แพ็กเกจแบบชำระเงิน';
+
+  @override
+  String get sharedTasksAlreadySaved => 'คุณเพิ่มงานเหล่านี้ลงในรายการแล้ว';
+
+  @override
+  String get sharedTasksOwnShare => 'คุณไม่สามารถเพิ่มงานที่คุณแชร์เองได้';
 }

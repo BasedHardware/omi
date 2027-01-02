@@ -18773,4 +18773,13 @@ class AppLocalizationsKn extends AppLocalizations {
 
   @override
   String get pairingErrorTryAgain => 'ಸಂಪರ್ಕ ಸಾಧಿಸಲಾಗಲಿಲ್ಲ. ಮತ್ತೆ ಪ್ರಯತ್ನಿಸೋಣ.';
+
+  @override
+  String get sharedTasksNeedPlan => 'ಈ ಹಂಚಿಕೊಂಡ ಕಾರ್ಯಗಳಿಗೆ ಪಾವತಿಸಿದ ಪ್ಲಾನ್ ಅಗತ್ಯವಿದೆ.';
+
+  @override
+  String get sharedTasksAlreadySaved => 'ಈ ಕಾರ್ಯಗಳನ್ನು ನೀವು ಈಗಾಗಲೇ ನಿಮ್ಮ ಪಟ್ಟಿಗೆ ಸೇರಿಸಿದ್ದೀರಿ.';
+
+  @override
+  String get sharedTasksOwnShare => 'ನೀವು ಸ್ವತಃ ಹಂಚಿಕೊಂಡ ಕಾರ್ಯಗಳನ್ನು ಸೇರಿಸಲು ಸಾಧ್ಯವಿಲ್ಲ.';
 }

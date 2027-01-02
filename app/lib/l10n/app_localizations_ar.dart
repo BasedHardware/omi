@@ -18593,4 +18593,13 @@ class AppLocalizationsAr extends AppLocalizations {
 
   @override
   String get pairingErrorTryAgain => 'لم نتمكن من الاتصال. لنحاول مرة أخرى.';
+
+  @override
+  String get sharedTasksNeedPlan => 'تتطلب هذه المهام المشتركة خطة مدفوعة.';
+
+  @override
+  String get sharedTasksAlreadySaved => 'لقد أضفت هذه المهام إلى قائمتك بالفعل.';
+
+  @override
+  String get sharedTasksOwnShare => 'لا يمكنك إضافة المهام التي شاركتها بنفسك.';
 }

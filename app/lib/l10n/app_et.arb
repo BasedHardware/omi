@@ -5571,5 +5571,8 @@
     "pairingBluetoothWaitingTitle": "Oodatakse Bluetoothi",
     "pairingBluetoothUnavailableTitle": "Bluetooth pole saadaval",
     "setupGetOmiDevice": "Hankige Omi",
-    "pairingErrorTryAgain": "Ühendust ei saanud luua. Proovime uuesti."
+    "pairingErrorTryAgain": "Ühendust ei saanud luua. Proovime uuesti.",
+    "sharedTasksNeedPlan": "Need jagatud ülesanded nõuavad tasulist paketti.",
+    "sharedTasksAlreadySaved": "Oled need ülesanded juba oma loendisse lisanud.",
+    "sharedTasksOwnShare": "Sa ei saa lisada ülesandeid, mida oled ise jaganud."
 }

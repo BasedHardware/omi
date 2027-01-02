@@ -13045,5 +13045,8 @@
     "pairingBluetoothWaitingTitle": "Čekanje na Bluetooth",
     "pairingBluetoothUnavailableTitle": "Bluetooth nedostupan",
     "setupGetOmiDevice": "Nabavite Omi",
-    "pairingErrorTryAgain": "Nismo se uspjeli povezati. Pokušajmo ponovo."
+    "pairingErrorTryAgain": "Nismo se uspjeli povezati. Pokušajmo ponovo.",
+    "sharedTasksNeedPlan": "Za ove podijeljene zadatke potreban je plaćeni plan.",
+    "sharedTasksAlreadySaved": "Već ste dodali ove zadatke na svoju listu.",
+    "sharedTasksOwnShare": "Ne možete dodati zadatke koje ste sami podijelili."
 }

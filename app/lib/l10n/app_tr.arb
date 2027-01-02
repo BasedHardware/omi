@@ -5606,5 +5606,8 @@
     "pairingBluetoothWaitingTitle": "Bluetooth bekleniyor",
     "pairingBluetoothUnavailableTitle": "Bluetooth kullanılamıyor",
     "setupGetOmiDevice": "Bir Omi Satın Alın",
-    "pairingErrorTryAgain": "Bağlanamadık. Tekrar deneyelim."
+    "pairingErrorTryAgain": "Bağlanamadık. Tekrar deneyelim.",
+    "sharedTasksNeedPlan": "Bu paylaşılan görevler için ücretli bir plan gerekir.",
+    "sharedTasksAlreadySaved": "Bu görevleri listenize zaten eklediniz.",
+    "sharedTasksOwnShare": "Kendi paylaştığınız görevleri ekleyemezsiniz."
 }

@@ -18727,4 +18727,13 @@ class AppLocalizationsTr extends AppLocalizations {
 
   @override
   String get pairingErrorTryAgain => 'Bağlanamadık. Tekrar deneyelim.';
+
+  @override
+  String get sharedTasksNeedPlan => 'Bu paylaşılan görevler için ücretli bir plan gerekir.';
+
+  @override
+  String get sharedTasksAlreadySaved => 'Bu görevleri listenize zaten eklediniz.';
+
+  @override
+  String get sharedTasksOwnShare => 'Kendi paylaştığınız görevleri ekleyemezsiniz.';
 }

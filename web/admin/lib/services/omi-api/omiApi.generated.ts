@@ -8490,6 +8490,7 @@ export interface OmiApiPaths {
       operationId: "get_shared_action_items_v1_action_items_shared__token__get";
       responses: {
         "200": SharedActionItemsResponse;
+        "402": void;
         "404": void;
         "422": HTTPValidationError;
       };

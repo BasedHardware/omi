@@ -18726,4 +18726,13 @@ class AppLocalizationsFi extends AppLocalizations {
 
   @override
   String get pairingErrorTryAgain => 'Yhteyttä ei saatu muodostettua. Yritetään uudelleen.';
+
+  @override
+  String get sharedTasksNeedPlan => 'Nämä jaetut tehtävät edellyttävät maksullista tilausta.';
+
+  @override
+  String get sharedTasksAlreadySaved => 'Olet jo lisännyt nämä tehtävät listallesi.';
+
+  @override
+  String get sharedTasksOwnShare => 'Et voi lisätä itse jakamiasi tehtäviä.';
 }

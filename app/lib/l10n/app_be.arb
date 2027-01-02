@@ -13045,5 +13045,8 @@
     "pairingBluetoothWaitingTitle": "Чакаем Bluetooth",
     "pairingBluetoothUnavailableTitle": "Bluetooth недаступны",
     "setupGetOmiDevice": "Купіць Omi",
-    "pairingErrorTryAgain": "Не ўдалося падключыцца. Паспрабуем яшчэ раз."
+    "pairingErrorTryAgain": "Не ўдалося падключыцца. Паспрабуем яшчэ раз.",
+    "sharedTasksNeedPlan": "Для гэтых агульных задач патрэбны платны план.",
+    "sharedTasksAlreadySaved": "Вы ўжо дадалі гэтыя задачы ў свой спіс.",
+    "sharedTasksOwnShare": "Вы не можаце дадаваць задачы, якімі падзяліліся самі."
 }

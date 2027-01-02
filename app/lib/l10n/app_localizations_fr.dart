@@ -18893,4 +18893,13 @@ class AppLocalizationsFr extends AppLocalizations {
 
   @override
   String get pairingErrorTryAgain => 'Impossible de se connecter. Réessayons.';
+
+  @override
+  String get sharedTasksNeedPlan => 'Ces tâches partagées nécessitent un abonnement payant.';
+
+  @override
+  String get sharedTasksAlreadySaved => 'Vous avez déjà ajouté ces tâches à votre liste.';
+
+  @override
+  String get sharedTasksOwnShare => 'Vous ne pouvez pas ajouter les tâches que vous avez vous-même partagées.';
 }

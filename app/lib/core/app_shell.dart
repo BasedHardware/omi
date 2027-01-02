@@ -289,9 +289,9 @@ class _AppShellState extends State<AppShell> {
   }
 
   Future<void> _handleSharedTasksDeepLink(String token) async {
-    final Map<String, dynamic>? data;
+    final action_items_api.SharedTasksResponse response;
     try {
-      data = await action_items_api.getSharedActionItems(token);
+      response = await action_items_api.getSharedActionItems(token);
     } catch (e) {
       Logger.debug('Shared tasks did not load: $e');
       if (mounted) AppSnackbar.showSnackbarError(context.l10n.checkConnectionTryAgain);
@@ -299,7 +299,14 @@ class _AppShellState extends State<AppShell> {
     }
     if (!mounted) return;
 
-    if (data == null) {
+    if (response.statusCode == 402) {
+      AppSnackbar.showSnackbarError(context.l10n.sharedTasksNeedPlan);
+      return;
+    }
+
+    final data = response.data;
+    final tasks = data?['tasks'] as List<dynamic>? ?? [];
+    if (data == null || tasks.isEmpty) {
       AppSnackbar.showSnackbarError(context.l10n.sharedTasksLinkExpired);
       return;
     }
@@ -310,10 +317,8 @@ class _AppShellState extends State<AppShell> {
       showDragHandle: false,
       builder: (ctx) => AcceptSharedTasksSheet(
         token: token,
-        senderName: data!['sender_name'] ?? context.l10n.sharedTasksUnknownSender,
-        tasks: (data['tasks'] as List<dynamic>? ?? [])
-            .map((t) => {'description': t['description'] ?? '', 'due_at': t['due_at']})
-            .toList(),
+        senderName: data['sender_name'] ?? context.l10n.sharedTasksUnknownSender,
+        tasks: tasks.map((t) => {'description': t['description'] ?? '', 'due_at': t['due_at']}).toList(),
         onAccepted: () {
           // Refresh action items after accepting
           if (mounted) {

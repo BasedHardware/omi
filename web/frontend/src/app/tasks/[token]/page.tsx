@@ -11,6 +11,8 @@ interface TasksParams {
   token: string;
 }
 
+const LOCKED_TITLE = 'Shared tasks require a paid plan';
+
 interface TasksPageProps {
   params: Promise<TasksParams>;
 }
@@ -22,12 +24,14 @@ export async function generateMetadata(
   const params = await props.params;
   const prevData = (await parent) as Metadata;
   let data: { sender_name?: string; count?: number } | null = null;
+  let locked = false;
 
   try {
     const response = await fetch(
       sharedApiUrl(envConfig.API_URL, 'v1', 'action-items', 'shared', params.token),
       { next: { revalidate: 60 } },
     );
+    locked = response.status === 402;
     if (response.ok) {
       const contentType = response.headers.get('content-type');
       if (contentType && contentType.includes('application/json')) {
@@ -38,16 +42,21 @@ export async function generateMetadata(
     // Silently handle errors in metadata generation
   }
 
-  const title = !data
+  const title = locked
+    ? LOCKED_TITLE
+    : !data
     ? 'Shared Tasks Not Found'
     : `${data.sender_name} shared ${data.count} task${
         data.count === 1 ? '' : 's'
       } with you`;
+  const description = locked
+    ? 'These shared tasks are locked.'
+    : 'Open in Omi to add these tasks to your list.';
 
   return {
     title: title,
     metadataBase: prevData.metadataBase,
-    description: 'Open in Omi to add these tasks to your list.',
+    description,
     openGraph: {
       ...prevData.openGraph,
       title: title,
@@ -56,7 +65,7 @@ export async function generateMetadata(
         `/tasks/${encodeURIComponent(params.token)}`,
         prevData.metadataBase,
       ).toString(),
-      description: 'Open in Omi to add these tasks to your list.',
+      description,
     },
     other: {
       'apple-itunes-app': `app-id=6502156163`,
@@ -85,6 +94,15 @@ export default async function SharedTasksPage(props: TasksPageProps) {
   const data = await getSharedTasks(token);
   if (!data) {
     notFound();
+  }
+  if (data === 'locked') {
+    return (
+      <div className="font-system-ui flex min-h-screen items-center justify-center bg-gradient-to-b from-[#1a0a1f] via-[#0a0a2f] to-black px-6">
+        <h1 className="text-center text-2xl font-bold text-white sm:text-3xl">
+          {LOCKED_TITLE}
+        </h1>
+      </div>
+    );
   }
 
   const userAgent = (await headers()).get('user-agent') || '';

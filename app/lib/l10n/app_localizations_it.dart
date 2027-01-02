@@ -18815,4 +18815,13 @@ class AppLocalizationsIt extends AppLocalizations {
 
   @override
   String get pairingErrorTryAgain => 'Non siamo riusciti a connetterci. Riproviamo.';
+
+  @override
+  String get sharedTasksNeedPlan => 'Queste attività condivise richiedono un piano a pagamento.';
+
+  @override
+  String get sharedTasksAlreadySaved => 'Hai già aggiunto queste attività alla tua lista.';
+
+  @override
+  String get sharedTasksOwnShare => 'Non puoi aggiungere le attività che hai condiviso tu.';
 }

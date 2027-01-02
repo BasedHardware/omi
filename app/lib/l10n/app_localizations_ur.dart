@@ -18725,4 +18725,13 @@ class AppLocalizationsUr extends AppLocalizations {
 
   @override
   String get pairingErrorTryAgain => 'کنیکٹ نہیں ہو سکا۔ آئیے دوبارہ کوشش کریں۔';
+
+  @override
+  String get sharedTasksNeedPlan => 'ان شیئر کیے گئے کاموں کے لیے بامعاوضہ پلان درکار ہے۔';
+
+  @override
+  String get sharedTasksAlreadySaved => 'یہ کام آپ کی فہرست میں پہلے سے شامل ہیں۔';
+
+  @override
+  String get sharedTasksOwnShare => 'اپنے شیئر کیے ہوئے کام شامل کرنا ممکن نہیں ہے۔';
 }

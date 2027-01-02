@@ -13045,5 +13045,8 @@
     "pairingBluetoothWaitingTitle": "ממתין ל-Bluetooth",
     "pairingBluetoothUnavailableTitle": "ה-Bluetooth אינו זמין",
     "setupGetOmiDevice": "רכשו Omi",
-    "pairingErrorTryAgain": "לא הצלחנו להתחבר. בואו ננסה שוב."
+    "pairingErrorTryAgain": "לא הצלחנו להתחבר. בואו ננסה שוב.",
+    "sharedTasksNeedPlan": "המשימות המשותפות האלה דורשות תוכנית בתשלום.",
+    "sharedTasksAlreadySaved": "כבר הוספת את המשימות האלה לרשימה שלך.",
+    "sharedTasksOwnShare": "אי אפשר להוסיף משימות ששיתפת בעצמך."
 }
