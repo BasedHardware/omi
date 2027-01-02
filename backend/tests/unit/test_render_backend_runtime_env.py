@@ -1986,7 +1986,9 @@ def test_retired_job_status_poll_settings_are_absent(monkeypatch, environment):
 @pytest.mark.parametrize('service', ['backend', 'backend-sync', 'backend-sync-backfill', 'backend-integration'])
 def test_prod_record_routing_and_settlement_settings(service):
     env = _MANIFEST['environments']['prod']['cloud_run']['services'][service]['env']
-    assert env['GO_BATCH_NATIVE_RECORD_DECLARED_SERVER_BATCH_ENABLED'] == {'value': 'false', 'category': 'rollout'}
+    # SCA-12002: a read-only comparison of 10% of recordings on backend-integration, back to 'false' Jan 3 2027.
+    record_mode = 'shadow:10' if service == 'backend-integration' else 'false'
+    assert env['GO_BATCH_NATIVE_RECORD_DECLARED_SERVER_BATCH_ENABLED'] == {'value': record_mode, 'category': 'rollout'}
     assert env['GO_BATCH_EXTERNAL_RECORD_SETTLEMENT_ENABLED'] == {'value': 'true', 'category': 'rollout'}
 
 
