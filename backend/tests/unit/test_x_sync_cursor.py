@@ -1,3 +1,5 @@
+import fakeredis
+
 from utils import x_connector as x
 
 
@@ -16,6 +18,7 @@ async def test_capped_walk_resumes_both_kinds_and_clears_cursors(monkeypatch):
             'meta': {'next_token': str(page + 1)} if page < last else {},
         }
 
+    monkeypatch.setattr(x.redis_db, 'r', fakeredis.FakeRedis())
     monkeypatch.setattr(x, '_api_get', api)
     monkeypatch.setattr(x, 'account_deletion_blocks_user_work', lambda _: False)
     monkeypatch.setattr(x.users_db, 'get_integration', lambda *_: dict(state))

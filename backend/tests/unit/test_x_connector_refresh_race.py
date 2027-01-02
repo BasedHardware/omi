@@ -19,10 +19,10 @@ def grant(store, monkeypatch):
     lock = {}
 
     def acquire(key, owner, *, nx, ex):
-        assert nx and ex == 30
+        assert nx and ex in (30, x._SYNC_LOCK_TTL_SECONDS)
         return lock.setdefault(key, owner) == owner
 
-    def release(script, count, key, owner):
+    def release(script, count, key, owner, *_args):
         assert lock.pop(key) == owner
 
     monkeypatch.setattr(x.redis_db, 'r', Mock(set=acquire, eval=release))
@@ -106,6 +106,7 @@ async def test_disconnect_mid_sync_stops_later_work(grant, monkeypatch, when):
             get_pending_memory_extraction_posts=pending,
         ),
     )
-    assert not (await x.sync_x_for_user('u'))['success']
+    result = await x.sync_x_for_user('u')
+    assert not result['success'] and result['error'] == 'not_connected'
     assert bool(saved) is (when == 'save')
     pending.assert_not_called()

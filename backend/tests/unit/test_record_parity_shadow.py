@@ -13,6 +13,7 @@ import pytest
 
 from config import go_batch
 from database.batch_pipeline_privacy import BatchPrivacyBlocked, privacy_owner_key
+from database.legal_holds import LegalHoldAuthorityUnavailable
 from utils.batch_pipeline import go_session, record_parity_shadow as shadow
 from utils.batch_pipeline.go_transport import AdmissionFailure, GoAdmissionRefused, GoAdmissionUnavailable
 
@@ -42,6 +43,28 @@ def ref(pcm, start_frame=0, path=PATH, offset=0, frames=None):
         'offset_frame': offset,
         'frames': len(pcm) // 2 - offset if frames is None else frames,
     }
+
+
+class Counter:
+    """The shared Redis counter."""
+
+    def __init__(self, started=0):
+        self.started, self.keys, self.error = started, [], None
+
+    def incr(self, key):
+        if self.error:
+            raise self.error
+        self.keys.append(key)
+        self.started += 1
+        return self.started
+
+
+@pytest.fixture(autouse=True)
+def counter(monkeypatch):
+    result = Counter()
+    monkeypatch.setattr(shadow.redis_db, 'request_deadline_redis_client', lambda: result)
+    monkeypatch.setattr(shadow, '_capped', threading.Event())
+    return result
 
 
 @pytest.fixture
@@ -246,6 +269,7 @@ def test_a_cut_moved_by_name_rounding_is_walked_again_on_the_exact_clock(probe):
             True,
         ),
         (GoAdmissionUnavailable(reason=AdmissionFailure.HTTP), 'go_refused', True),
+        (GoAdmissionUnavailable(reason=AdmissionFailure.HTTP, rejection='privacy_unavailable'), 'error', False),
         (GoAdmissionRefused(reason=AdmissionFailure.FORBIDDEN), 'go_refused', True),
         (GoAdmissionUnavailable(reason=AdmissionFailure.CONNECT), 'error', False),
         (go_session.AdmissionPrivacyBlocked(), 'fenced', False),
@@ -258,7 +282,9 @@ def test_refusals_are_counted_by_closed_cause(probe, refusal, outcome, timed):
     assert prepared() == before + int(timed)
 
 
-@pytest.mark.parametrize('tag', ['record_busy', 'record_timeout', 'record_inventory', 'unknown-private-text'])
+@pytest.mark.parametrize(
+    'tag', ['record_busy', 'record_timeout', 'record_inventory', 'privacy_unavailable', 'unknown-private-text']
+)
 def test_only_closed_workerd_tags_reach_the_caller(monkeypatch, tag):
     from contextlib import nullcontext
 
@@ -270,7 +296,7 @@ def test_only_closed_workerd_tags_reach_the_caller(monkeypatch, tag):
     with pytest.raises(GoAdmissionUnavailable) as error:
         go_session._call('POST', go_session.ADMISSION_PATH, OWNER, b'{}', byok=False)
     assert error.value.rejection == ('' if tag.startswith('unknown') else tag)
-    # A different listing is not proof that permits a live claim to hand back.
+    # A different listing or an unread authority is not proof that permits a live claim to hand back.
     assert isinstance(error.value, GoAdmissionRefused) is (tag in ('record_busy', 'record_timeout'))
 
 
@@ -367,8 +393,31 @@ def test_an_unreadable_authority_reads_nothing(probe):
     assert probe.posts == [] and probe.reads == 0
 
 
+def test_the_cap_is_shared_and_stops_every_later_read(probe, counter, monkeypatch):
+    monkeypatch.setenv(LIVE, 'shadow:100')
+    counter.started = shadow.MAX_RECORDS - 1  # Started by other processes.
+    assert probe.compare() == [('match', 'standard', 'short')]
+    posts, reads = len(probe.posts), probe.reads
+    probe.allowed = 0  # The cap answers before the privacy authority is asked.
+    assert probe.compare() == [('cap_reached', 'standard', 'short')]
+    assert (len(probe.posts), probe.reads) == (posts, reads)
+    assert set(counter.keys) == {shadow.CAP_KEY}
+    # This process now offers nothing, and does not ask Redis again.
+    started = []
+    monkeypatch.setattr(shadow, 'start', lambda *a, **k: started.append(a))
+    shadow.offer(None, {'record_content_id': 'c'}, {}, [], [], [], None, None, False, None)
+    assert started == [] and counter.started == shadow.MAX_RECORDS + 1
+
+
+def test_an_unreadable_cap_reads_nothing(probe, counter):
+    counter.error = ConnectionError('redis unavailable')
+    assert probe.compare() == [('error', 'standard', 'short')]
+    assert probe.posts == [] and probe.reads == 0 and not shadow._capped.is_set()
+
+
 USER, CARD, GONE = f'users/{OWNER}', f'users/{OWNER}/conversations/{CID}', f'users/{OWNER}/deleted_conversations/{CID}'
 PRIVACY, WIPE = f'batch_pipeline_privacy/{privacy_owner_key(OWNER)}', f'account_deletions/{OWNER}'
+HOLD = f'legal_holds/{OWNER}'
 KEPT = {'record_lane_owner': 'batch_live_v1', 'private_cloud_sync_enabled': True}
 
 
@@ -404,6 +453,10 @@ class Documents:
         {PRIVACY: {'generation': 5}},
         {PRIVACY: {'generation': 4, 'purging': True}},
         {WIPE: {'wipe_status': 'pending'}},
+        {HOLD: {'schema_version': 'legal_hold.v1', 'issuer': 'admin', 'active': True}},
+        {CARD: {**KEPT, 'legal_hold': True}},
+        {USER: {'legal_hold': True}},
+        {USER: {'legal_hold_active': True}},
     ],
 )
 def test_the_fence_reads_the_live_authority_every_time(changed):
@@ -414,3 +467,23 @@ def test_the_fence_reads_the_live_authority_every_time(changed):
     rows.update(changed)
     with pytest.raises(BatchPrivacyBlocked):
         check()
+
+
+@pytest.mark.parametrize(
+    'hold,refusal',
+    [
+        ({'schema_version': 'legal_hold.v1', 'issuer': 'admin', 'active': False}, None),
+        ({'schema_version': 'legal_hold.v1', 'issuer': 'admin', 'active': 'yes'}, LegalHoldAuthorityUnavailable),
+        ({'schema_version': 'legal_hold.v1', 'issuer': 'someone', 'active': False}, LegalHoldAuthorityUnavailable),
+    ],
+)
+def test_a_released_hold_permits_and_a_malformed_one_does_not(hold, refusal):
+    """The malformed hold is not BatchPrivacyBlocked, so it counts as ``error``, as workerd's does."""
+    rows = {USER: {'data_protection_level': 'enhanced'}, CARD: KEPT, PRIVACY: {'generation': 4}, HOLD: hold}
+    store = SimpleNamespace(client=Documents(rows))
+    check = shadow.privacy_fence(store, {'owner_id': OWNER, 'conversation_id': CID, 'privacy_generation': 4})
+    if refusal is None:
+        check()
+    else:
+        with pytest.raises(refusal):
+            check()

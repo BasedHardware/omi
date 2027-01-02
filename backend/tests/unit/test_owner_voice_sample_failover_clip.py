@@ -87,6 +87,10 @@ class FakeBlob:
     def exists(self):
         return self._data is not None
 
+    def reload(self):
+        if not self.exists():
+            raise storage_module.NotFound(self.name)
+
     def open(self, mode, content_type=None, if_generation_match=None):
         assert mode == 'wb'
         return _Writer(self, if_generation_match=if_generation_match)

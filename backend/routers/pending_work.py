@@ -152,6 +152,9 @@ def run_claimed_retry(
             store.finish(uid, operation, 'failed', item_id)
             operation['state'] = 'failed'
             return
+        if not automatic:
+            # A user's retry spends the same budget as Reprocess; a 429 finishes the claim as failed below.
+            auth.reserve_rate_limit_inline(uid, 'conversations:reprocess')
         token = recording_writes.admission.set((uid, operation['conversation_id']))
         try:
             # The same synchronous budget as a user's Reprocess, unless the caller already set a tighter one.

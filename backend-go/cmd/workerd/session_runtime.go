@@ -221,7 +221,7 @@ func registerSessionMetrics(registry *prometheus.Registry, store *sessionstore.S
 	}, []string{"detail"})
 	units := prometheus.NewCounterVec(prometheus.CounterOpts{Name: "omi_go_batch_completed_units_total",
 		Help: "Go Batch units newly settled successfully or admitted as silent."}, []string{"outcome"})
-	for _, outcome := range []string{"ok", "error", "expired", "record_busy", "record_timeout"} {
+	for _, outcome := range []string{"ok", "error", "expired", "record_busy", "record_timeout", "record_inventory", "privacy_unavailable"} {
 		intakes.WithLabelValues(outcome)
 	}
 	for _, outcome := range []string{"complete", "silent"} {

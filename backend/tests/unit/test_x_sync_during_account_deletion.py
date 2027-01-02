@@ -8,6 +8,7 @@ import asyncio
 from datetime import datetime, timedelta, timezone
 from unittest.mock import Mock
 
+import fakeredis
 import pytest
 
 from database.conversation_effect_fence import AccountUnavailable
@@ -49,6 +50,7 @@ def sync(store, monkeypatch):
         monkeypatch.setattr(x_connector, '_extract_and_index', extract)
         return asyncio.run(x_connector.sync_x_for_user(UID))
 
+    monkeypatch.setattr(x_connector.redis_db, 'r', fakeredis.FakeRedis())
     monkeypatch.setattr(x_connector, 'account_deletion_blocks_user_work', lambda _: False)
     monkeypatch.setattr(x_connector, 'fetch_bookmarks', nothing)
     monkeypatch.setattr(x_connector.x_posts_db, 'get_newest_tweet_id', lambda _: None)

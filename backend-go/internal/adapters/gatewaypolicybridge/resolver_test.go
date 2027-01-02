@@ -97,7 +97,7 @@ func TestPriceUsesReportedTierAndPayer(t *testing.T) {
 	t.Parallel()
 	r := compiledResolver(t)
 	ref := gateway.ProviderRef{Provider: "openai", Model: "gpt-6-luna"}
-	receipt := rules.Receipt{HasUsage: true, Usage: rules.Usage{PromptTokens: 1000, UncachedInputTokens: 1000, TotalTokens: 1000}}
+	receipt := rules.Receipt{HasUsage: true, Complete: true, Usage: rules.Usage{PromptTokens: 1000, UncachedInputTokens: 1000, TotalTokens: 1000}}
 	if p := r.Price(ref, receipt, rules.UsageConfirmed, rules.PayerOmi); !p.HasCost || p.MicroUSD != 100 {
 		t.Fatalf("standard %+v", p)
 	}
@@ -110,6 +110,10 @@ func TestPriceUsesReportedTierAndPayer(t *testing.T) {
 	}
 	if p := r.Price(ref, rules.Receipt{}, rules.UsageIndeterminate, rules.PayerOmi); p.HasCost || p.Status != rules.CostIndeterminate {
 		t.Fatalf("indeterminate %+v", p)
+	}
+	receipt.Complete = false
+	if p := r.Price(ref, receipt, rules.UsageConfirmed, rules.PayerOmi); p.HasCost || p.Status != rules.CostIndeterminate {
+		t.Fatalf("incomplete %+v", p)
 	}
 }
 

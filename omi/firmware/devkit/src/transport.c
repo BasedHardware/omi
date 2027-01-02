@@ -31,7 +31,6 @@ extern bool storage_is_on;
 extern uint8_t file_count;
 extern uint32_t file_num_array[2];
 struct bt_conn *current_connection = NULL;
-uint16_t current_mtu = 0;
 uint16_t current_package_index = 0;
 
 //
@@ -418,7 +417,6 @@ static void _transport_connected(struct bt_conn *conn, uint8_t err)
         bt_conn_unref(current_connection);
     }
     current_connection = bt_conn_ref(conn);
-    current_mtu = info.le.data_len->tx_max_len;
     LOG_INF("Transport connected");
     LOG_DBG("Interval: %d, latency: %d, timeout: %d", info.le.interval, info.le.latency, info.le.timeout);
     LOG_DBG("TX PHY %s, RX PHY %s", phy2str(info.le.phy->tx_phy), phy2str(info.le.phy->rx_phy));
@@ -446,7 +444,6 @@ static void _transport_disconnected(struct bt_conn *conn, uint8_t err)
         bt_conn_unref(current_connection);
         current_connection = NULL;
     }
-    current_mtu = 0;
     k_sem_give(&pusher_wake_sem);
 }
 
@@ -479,7 +476,6 @@ static void _le_data_length_updated(struct bt_conn *conn, struct bt_conn_le_data
             info->tx_max_time,
             info->rx_max_len,
             info->rx_max_time);
-    current_mtu = info->tx_max_len;
     k_sem_give(&pusher_wake_sem);
 }
 
@@ -496,7 +492,6 @@ static struct bt_conn_cb _callback_references = {
 // Ring Buffer
 //
 
-#define NET_BUFFER_HEADER_SIZE 3
 #define RING_BUFFER_HEADER_SIZE 2
 static uint8_t tx_queue[NETWORK_RING_BUF_SIZE * (CODEC_OUTPUT_MAX_BYTES + RING_BUFFER_HEADER_SIZE)];
 static uint8_t tx_buffer[CODEC_OUTPUT_MAX_BYTES + RING_BUFFER_HEADER_SIZE];
@@ -504,8 +499,6 @@ static uint8_t tx_buffer_2[CODEC_OUTPUT_MAX_BYTES + RING_BUFFER_HEADER_SIZE];
 static uint32_t tx_buffer_size = 0;
 static struct ring_buf ring_buf;
 static bool tx_frame_pending = false;
-static uint32_t tx_gatt_offset = 0;
-static uint8_t tx_gatt_index = 0;
 
 static bool write_to_tx_queue(uint8_t *data, size_t size)
 {
@@ -548,8 +541,6 @@ static bool load_tx_frame(void)
 
     tx_buffer_size = tx_buffer[0] + (tx_buffer[1] << 8);
     tx_frame_pending = true;
-    tx_gatt_offset = 0;
-    tx_gatt_index = 0;
     return true;
 }
 
@@ -557,8 +548,6 @@ static void consume_tx_frame(void)
 {
     tx_frame_pending = false;
     tx_buffer_size = 0;
-    tx_gatt_offset = 0;
-    tx_gatt_index = 0;
 }
 
 //
@@ -573,48 +562,32 @@ static uint8_t pusher_temp_data[CODEC_OUTPUT_MAX_BYTES + NET_BUFFER_HEADER_SIZE]
 
 static bool push_to_gatt(struct bt_conn *conn)
 {
-    if (!load_tx_frame()) {
+    /* The ATT opcode and handle use three bytes before our audio header.
+     * Link-layer data length is independent of the ATT MTU. */
+    const uint16_t mtu = bt_gatt_get_mtu(conn);
+    const uint16_t overhead = 3U + NET_BUFFER_HEADER_SIZE;
+    if (mtu < MINIMAL_PACKET_SIZE || !load_tx_frame() || tx_buffer_size > mtu - overhead) {
         return false;
     }
 
-    uint8_t *buffer = tx_buffer + RING_BUFFER_HEADER_SIZE;
-    const int max_retries = 3;
+    uint16_t id = packet_next_index++;
+    pusher_temp_data[0] = id & 0xFF;
+    pusher_temp_data[1] = id >> 8;
+    pusher_temp_data[2] = 0;
+    memcpy(pusher_temp_data + NET_BUFFER_HEADER_SIZE, tx_buffer + RING_BUFFER_HEADER_SIZE, tx_buffer_size);
 
-    while (tx_gatt_offset < tx_buffer_size) {
-        uint32_t id = packet_next_index++;
-        uint32_t packet_size = MIN(current_mtu - NET_BUFFER_HEADER_SIZE, tx_buffer_size - tx_gatt_offset);
-        pusher_temp_data[0] = id & 0xFF;
-        pusher_temp_data[1] = (id >> 8) & 0xFF;
-        pusher_temp_data[2] = tx_gatt_index;
-        memcpy(pusher_temp_data + NET_BUFFER_HEADER_SIZE, buffer + tx_gatt_offset, packet_size);
-
-        int retry_count = 0;
-        while (retry_count < max_retries) {
-            int err =
-                bt_gatt_notify(conn, &audio_service.attrs[1], pusher_temp_data, packet_size + NET_BUFFER_HEADER_SIZE);
-
-            if (err) {
-                LOG_DBG("bt_gatt_notify failed (err %d)", err);
-                LOG_DBG("MTU: %d, packet_size: %d", current_mtu, packet_size + NET_BUFFER_HEADER_SIZE);
-                k_sleep(K_MSEC(1));
-                retry_count++;
-                continue;
-            }
-
-            break;
+    for (int attempt = 0; attempt < 3; attempt++) {
+        int err =
+            bt_gatt_notify(conn, &audio_service.attrs[1], pusher_temp_data, tx_buffer_size + NET_BUFFER_HEADER_SIZE);
+        if (!err) {
+            consume_tx_frame();
+            return true;
         }
-
-        if (retry_count >= max_retries) {
-            LOG_ERR("Failed to send packet after %d retries", max_retries);
-            return false;
-        }
-
-        tx_gatt_offset += packet_size;
-        tx_gatt_index++;
+        LOG_DBG("bt_gatt_notify failed (err %d)", err);
+        k_sleep(K_MSEC(1));
     }
-
-    consume_tx_frame();
-    return true;
+    LOG_ERR("Failed to send packet after 3 retries");
+    return false;
 }
 #define OPUS_PREFIX_LENGTH 1
 #define OPUS_PADDED_LENGTH 80
@@ -642,6 +615,7 @@ static bool flush_storage_record(void)
 {
     uint32_t accepted;
     int rc = write_to_file(storage_temp_data + storage_accepted, MAX_WRITE_SIZE - storage_accepted, &accepted);
+    file_num_array[0] += accepted;
     storage_accepted += accepted;
     if (storage_accepted == MAX_WRITE_SIZE) {
         /* A failed close is ambiguous. Never append the same bytes twice. */
@@ -655,9 +629,17 @@ static bool flush_storage_record(void)
     return true;
 }
 
+static bool storage_record_fits(void)
+{
+    return file_num_array[0] <= MAX_STORAGE_BYTES - (MAX_WRITE_SIZE - storage_accepted);
+}
+
 bool write_to_storage(void)
 {
-    if (buffer_offset == MAX_WRITE_SIZE && !flush_storage_record()) {
+    if (!storage_record_fits()) {
+        return false;
+    }
+    if (buffer_offset == MAX_WRITE_SIZE && (!flush_storage_record() || !storage_record_fits())) {
         return false;
     }
     if (!load_tx_frame()) {
@@ -669,7 +651,7 @@ bool write_to_storage(void)
     if (buffer_offset + packet_size > MAX_WRITE_SIZE - 1) {
         storage_temp_data[buffer_offset] = tx_buffer_size;
         buffer_offset = MAX_WRITE_SIZE;
-        if (!flush_storage_record()) {
+        if (!flush_storage_record() || !storage_record_fits()) {
             return false;
         }
     }
@@ -690,14 +672,6 @@ static bool use_storage = true;
 #define MAX_AUDIO_FILE_SIZE 300000
 static int recent_file_size_updated = 0;
 static uint8_t heartbeat_count = 0;
-void update_file_size()
-{
-    file_num_array[0] = get_file_size(1);
-    file_num_array[1] = get_offset();
-    // LOG_PRINTK("file size for file count %d %d\n",file_count,file_num_array[0]);
-    // LOG_PRINTK("offset for file count %d %d\n",file_count,file_num_array[1]);
-}
-
 void pusher(void)
 {
     k_msleep(500);
@@ -720,25 +694,16 @@ void pusher(void)
                 conn = bt_conn_ref(conn);
             }
 
-            bool valid = true;
-            if (current_mtu < MINIMAL_PACKET_SIZE) {
-                valid = false;
-            } else if (!conn) {
-                valid = false;
-            } else {
-                valid = bt_gatt_is_subscribed(conn, &audio_service.attrs[1], BT_GATT_CCC_NOTIFY);
-            }
+            bool valid = conn && bt_gatt_is_subscribed(conn, &audio_service.attrs[1], BT_GATT_CCC_NOTIFY);
 
             bool progressed = false;
             if (!valid && !storage_is_on) {
                 bool result = false;
-                if (file_num_array[1] < MAX_STORAGE_BYTES) {
-                    k_mutex_lock(&write_sdcard_mutex, K_FOREVER);
-                    if (is_sd_on()) {
-                        result = write_to_storage();
-                    }
-                    k_mutex_unlock(&write_sdcard_mutex);
+                k_mutex_lock(&write_sdcard_mutex, K_FOREVER);
+                if (is_sd_on()) {
+                    result = write_to_storage();
                 }
+                k_mutex_unlock(&write_sdcard_mutex);
                 if (result) {
                     progressed = true;
                     heartbeat_count++;
@@ -800,7 +765,6 @@ int bt_off()
     // Ensure all Bluetooth resources are cleaned up
     is_connected = false;
     storage_is_on = false;
-    current_mtu = 0;
     k_sem_give(&pusher_wake_sem);
 
     return 0;

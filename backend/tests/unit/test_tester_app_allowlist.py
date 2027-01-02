@@ -63,7 +63,12 @@ def _token(monkeypatch, uid):
     monkeypatch.setattr(oauth, 'enforce_account_deletion_http_access', lambda _uid: None)
     return asyncio.run(
         oauth.oauth_token(
-            firebase_id_token='token', app_id='one', state=None, csrf_token='csrf', oauth_csrf_cookie='csrf'
+            firebase_id_token='token',
+            app_id='one',
+            state=None,
+            csrf_token='csrf',
+            oauth_csrf_cookie='csrf',
+            oauth_access_cookie=oauth._oauth_access_digest('one', oauth.requested_access(APP)),
         )
     )
 
@@ -113,6 +118,14 @@ def test_public_draft_is_previewed_only_by_owner_and_allowlisted_tester(db, monk
     assert service.get_available_app_by_id('one', uid)['name'] == name
     assert [a['name'] for a in apps.viewer_projections([deepcopy(db.rows[PARENT])], uid)] == [name]
     assert _listed_apps(monkeypatch, db, uid) == [name]
+
+
+@pytest.mark.parametrize('uid', ['owner', 'listed'])
+def test_oauth_token_uses_published_consent_access_when_owner_or_tester_has_draft(db, monkeypatch, uid):
+    apps.update_app_in_db({'id': 'one', 'capabilities': ['chat', 'memories', 'external_integration']})
+    _token(monkeypatch, uid)
+    assert redis_db.is_app_enabled(uid, 'one')
+    assert redis_db.get_app_grants(uid, ['one']) == {'one': {'capability:chat', 'capability:external_integration'}}
 
 
 @pytest.mark.parametrize('install', ['enable', 'token'])

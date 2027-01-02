@@ -337,7 +337,7 @@ BODY_DIGEST = {
     # Re-reviewed 2026-12-28: forwards extra_fields, which widens the select projection only; query shape unchanged.
     'database.action_items._harvest_legacy_docs': 'bd675660b1345dfba7fd8562342a91af774b1c7b303fa6cfd1192931a3baf28d',
     'database.action_items._probe_legacy_completion_rows': '57a375ed6e56cdd9c6156ef4cee5944dbfb089a2477844c5b9c52de9a3214a30',
-    'database.apps._fetch_public_approved_apps': 'dc2bc8f17ce102a65e8ab8a5f70e52914019e6bbd5528329c6a879aa85776ffd',
+    'database.apps._fetch_public_approved_apps': 'ecd8306970c51ad7b9fb25c42ba8f6abbef57ebf64c169fd7c164280ec936dd8',
     # Re-reviewed: quiet admission uses the shared speech clock; query/read shapes are unchanged.
     # Re-reviewed 2026-11-04: atomic blocked_byok_at metadata only; query ownership is unchanged.
     # Re-reviewed: the early user-finish admission judges the snapshot already held; no collection query
