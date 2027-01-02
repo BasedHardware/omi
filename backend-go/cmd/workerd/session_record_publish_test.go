@@ -172,6 +172,7 @@ func (f *recordFixture) summaryDue() bool {
 }
 
 func TestNativeRecordPublishesWithoutDebounceAndPromotesOnce(t *testing.T) {
+	t.Parallel()
 	f := openRecordFixture(t, nil)
 	f.store.ReceiptCandidates = func(context.Context, string, []string) {
 		t.Error("native recording woke phone upload waiters")
@@ -226,6 +227,7 @@ func TestNativeRecordPublishesWithoutDebounceAndPromotesOnce(t *testing.T) {
 }
 
 func TestPL1054SealedNativeRecordWithEmptyPreviewKeepsBatchWork(t *testing.T) {
+	t.Parallel()
 	f := openRecordFixture(t, nil)
 	ctx := t.Context()
 	ref := f.db.Raw.Collection("users").Doc(f.uid).Collection("conversations").Doc("recording")
@@ -275,6 +277,7 @@ func TestPL1054SealedNativeRecordWithEmptyPreviewKeepsBatchWork(t *testing.T) {
 }
 
 func TestNativeFinishOrderingReopensPromotionOnlyForNewerFinish(t *testing.T) {
+	t.Parallel()
 	f := openRecordFixture(t, nil)
 	ctx := t.Context()
 	if code := f.admit(sessionRecordWire{Kind: session.NativeRecord, RecordRanges: f.ranges, Finish: &f.finish}); code != http.StatusOK {
@@ -335,6 +338,7 @@ func TestNativeFinishOrderingReopensPromotionOnlyForNewerFinish(t *testing.T) {
 }
 
 func TestNativeRecordRolloverParksWithoutAnyWrite(t *testing.T) {
+	t.Parallel()
 	oversized := func(string, rules.AssignmentRow, rules.AssignmentWrite) int { return 1 << 30 }
 	f := openRecordFixture(t, oversized)
 	ctx := t.Context()
@@ -374,6 +378,7 @@ func TestNativeRecordRolloverParksWithoutAnyWrite(t *testing.T) {
 }
 
 func TestNativeRecordChunkWithLongPausePreservesAllSpeech(t *testing.T) {
+	t.Parallel()
 	// F1: a native_record chunk whose speech spans a >=120 s pause (or >300 s
 	// unit) must replace the whole chunk span in one ReplaceRecord transaction
 	// so later speech never wipes earlier speech (matching projection.py:1090).
@@ -434,6 +439,7 @@ func TestNativeRecordChunkWithLongPausePreservesAllSpeech(t *testing.T) {
 }
 
 func TestNativeRecordSoftDeletedTargetRetiresSession(t *testing.T) {
+	t.Parallel()
 	// F2: a recording soft-deleted/merged after session binding returns
 	// record_target_retired, which must retire the session instead of retrying.
 	f := openRecordFixture(t, nil)

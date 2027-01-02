@@ -178,7 +178,7 @@ func (h interruptedDelivery) Work(ctx context.Context, run *queue.Run) queue.Out
 func TestServingSyncReplayBooksReceiptBeforeStaleFence(t *testing.T) {
 	t.Parallel()
 	bench := docstoretest.Open(t)
-	h := queuetest.Open(t, queuetest.Policy(), workerdKinds()...)
+	h := queuetest.OpenCopy(t, queueSchema, queuetest.Policy(), workerdKinds()...)
 	store := integrations.Receipts{Store: bench.Store}
 	service := &finalization.Service{Queue: h.Store, NotesPrompt: syncfinalization.Reference{},
 		Integrations: integrationDelivery{service: integrationfanout.Service{Receipts: store}}}
@@ -233,7 +233,7 @@ func TestWorkerClosesDeletedFanoutWithoutBookkeeping(t *testing.T) {
 	}
 	policy := queuetest.Policy()
 	policy.Workers = 2
-	h := queuetest.Open(t, policy, workerdKinds()...)
+	h := queuetest.OpenCopy(t, queueSchema, policy, workerdKinds()...)
 	effects := syntheticEffects{}
 	s := &finalization.Service{Queue: h.Store, Meeting: effects, Effects: effects, Targets: deleteOnResolve{bench}, Batch: effects,
 		Gateway: &syntheticGateway{beforeFirstCompletion: func(context.Context) error { return nil }}}

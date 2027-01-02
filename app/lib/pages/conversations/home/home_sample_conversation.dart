@@ -23,7 +23,6 @@ abstract final class HomeSampleConversation {
   /// own view, after a read that succeeded with nothing in it, with nothing else listed and no
   /// recording that Home is explaining.
   static bool shows({
-    required bool flagOn,
     required bool retired,
     required bool defaultView,
     required bool filtered,
@@ -34,7 +33,6 @@ abstract final class HomeSampleConversation {
     required int conversations,
     required bool explainingRecording,
   }) =>
-      flagOn &&
       !retired &&
       defaultView &&
       !filtered &&

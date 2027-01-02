@@ -18,6 +18,7 @@ import (
 // backend/testing/phone_upload_stack, which sends it the phone's uploads. It
 // admits, answers status and seals. No worker transcribes.
 func TestServePhoneStack(t *testing.T) {
+	t.Parallel()
 	dir := os.Getenv("OMI_PHONE_STACK_GO_DIR")
 	if dir == "" {
 		t.Skip("started by backend/testing/phone_upload_stack")

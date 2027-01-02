@@ -36,7 +36,7 @@ class ConversationStateTile extends StatefulWidget {
         border: ExperimentalDesign.of(context) ? Border.all(color: OmiColors.border, width: 0.5) : null,
       );
 
-  /// Reliability experiment `early_title_icon`: whether a row still in the pipeline already shows its
+  /// Default-on flag early_title_icon: whether a row still in the pipeline already shows its
   /// emoji, because the server has fixed its title and emoji ([titledBeforeSummary]); the row's status
   /// line goes on saying what is still being done. Off, always false.
   static bool showsEmojiEarly(ServerConversation conversation, ConversationTileState? state) =>

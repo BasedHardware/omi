@@ -15,6 +15,7 @@ import (
 
 // A refusal skips the failed chunk a release is reopening, so the two must take turns.
 func TestAReleaseWaitsForARefusalInProgress(t *testing.T) {
+	t.Parallel()
 	f := newCoverFixture(t)
 	admitRecording(t, f.Store, "owner", 1000, 40)
 	f.expire("owner")

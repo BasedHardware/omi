@@ -10,6 +10,7 @@ import (
 )
 
 func TestVoiceInbox(t *testing.T) {
+	t.Parallel()
 	records := pythonRecords(t)
 	replay(t, unpackCases(t, "voice-inbox"), func(_ *testing.T, e env) apix.Unit {
 		return voiceproxy.Inbox(voiceproxystore.LeadAgents{

@@ -28,6 +28,7 @@ import (
 )
 
 func TestSessionPrivacyUsesComputeAudienceAndSubject(t *testing.T) {
+	t.Parallel()
 	mux := http.NewServeMux()
 	validate := func(_ context.Context, token, audience string) (*idtoken.Payload, error) {
 		if audience != "worker-audience" {
@@ -56,6 +57,7 @@ func TestSessionPrivacyUsesComputeAudienceAndSubject(t *testing.T) {
 }
 
 func TestConversationCloseAnswersWhetherSpeechWaits(t *testing.T) {
+	t.Parallel()
 	s, privacy, pool, q := openSessionHTTPTestStores(t)
 	validate := func(context.Context, string, string) (*idtoken.Payload, error) {
 		return &idtoken.Payload{Issuer: "accounts.google.com", Subject: "trusted"}, nil
@@ -97,6 +99,7 @@ func TestConversationCloseAnswersWhetherSpeechWaits(t *testing.T) {
 }
 
 func TestDeletionGraceStopsAdmissionAndComputeAndRevokesReservations(t *testing.T) {
+	t.Parallel()
 	s, privacy, pool, q := openSessionHTTPTestStores(t)
 	ctx := t.Context()
 	err := q.Tenant(ctx, "owner", func(sc *queue.Scope) error {
@@ -179,6 +182,7 @@ func (v *refusedVendor) SendReserved(context.Context, queue.Admitting, speech.Re
 }
 
 func TestWorkerPurgesRefusedStaging(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	s, privacy, pool, q := openSessionHTTPTestStores(t)
 	mux := http.NewServeMux()

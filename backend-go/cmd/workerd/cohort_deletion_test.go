@@ -22,8 +22,10 @@ import (
 // session can disappear, including a tenant cascade outside the purge worker.
 // Each path must leave one counted deletion, which withholds the report.
 func TestCohortErasureGap(t *testing.T) {
+	t.Parallel()
 	for _, path := range []string{"conversation purge", "tenant cascade"} {
 		t.Run(path, func(t *testing.T) {
+			t.Parallel()
 			ctx := t.Context()
 			_, privacy, pool, q := openSessionHTTPTestStores(t)
 			prepareCohort(t, pool)
@@ -109,6 +111,7 @@ func (*cohortDeleteOnRead) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQu
 // between them is invisible to the counter and to the rows alike; the next
 // read sees both.
 func TestCohortDeletionSnapshot(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	_, _, pool, _ := openSessionHTTPTestStores(t)
 	start := time.Now().UTC().Truncate(time.Minute).Add(-time.Hour)
@@ -150,6 +153,7 @@ func TestCohortDeletionSnapshot(t *testing.T) {
 // bucket. The reader sums each bucket that intersects the window, so a start
 // inside a minute over-counts and never under-counts.
 func TestCohortDeletionCounter(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	_, _, pool, _ := openSessionHTTPTestStores(t)
 	m := time.Now().UTC().Truncate(time.Minute).Add(-2 * time.Hour)
@@ -234,6 +238,7 @@ func TestCohortDeletionCounter(t *testing.T) {
 // delete never fails at execution time. Its documented rollback and a
 // re-application both work.
 func TestCohortDeletionMigration(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	_, _, pool, _ := openSessionHTTPTestStores(t)
 	file, err := sessionstore.MigrationFiles().ReadFile("migrations/020_summary_cohort_deletions.sql")

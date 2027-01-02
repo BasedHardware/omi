@@ -11,6 +11,7 @@ import (
 )
 
 func TestCaptureEnd(t *testing.T) {
+	t.Parallel()
 	replay(t, unpackCases(t, "capture-end"), func(_ *testing.T, e env) apix.Unit {
 		store := synchttp.Fenced[*docstore.Tx]{Ops: syncstore.New[*docstore.Tx](docstore.Doc), LedgerClock: e.Clock,
 			Write: func(ctx context.Context, c apix.Call, fn func(*docstore.Tx) error) error {
