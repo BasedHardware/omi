@@ -144,6 +144,7 @@ import {
   type EnsureAgentSpawnJournalResult,
 } from "./agent-spawn-journal.js";
 import { conversationIdForSession } from "./conversation-turns.js";
+import { setScreenSharingEnabled } from "./screen-sharing.js";
 import type { AuthorizedRunToolInvocation } from "./run-tool-capability.js";
 
 export class KernelSessions extends KernelArtifacts {
@@ -504,10 +505,33 @@ export class KernelSessions extends KernelArtifacts {
          ${input.adapterId ? "AND adapter_id = ?" : ""}`,
       input.adapterId ? [...sessionIds, "active", input.adapterId] : [...sessionIds, "active"],
     );
+    return {
+      sessionId: session?.sessionId,
+      invalidatedBindingIds: this.invalidateBindingRows(rows, input.adapterId, input.reason ?? "invalidate_session"),
+    };
+  }
+
+  /**
+   * Apply "Screen Sharing in Chat". A live adapter keeps every prompt it was sent, screen text
+   * included, and sends them again with the next one. Turning the switch off therefore also ends
+   * those bindings; the next run starts from the journal, which keeps the conversation.
+   */
+  setScreenSharingEnabled(enabled: boolean): void {
+    if (!setScreenSharingEnabled(enabled).turnedOff) return;
+    const rows = this.store.allRows(
+      "SELECT binding_id, session_id FROM adapter_bindings WHERE status = ?",
+      ["active"],
+    );
+    this.invalidateBindingRows(rows, undefined, "screen_sharing_off");
+  }
+
+  private invalidateBindingRows(
+    rows: Array<Record<string, unknown>>,
+    adapterId: string | undefined,
+    reason: string,
+  ): string[] {
     const invalidatedBindingIds = rows.map((row) => String(row.binding_id));
-    if (invalidatedBindingIds.length === 0) {
-      return { sessionId: session?.sessionId, invalidatedBindingIds };
-    }
+    if (invalidatedBindingIds.length === 0) return invalidatedBindingIds;
 
     const now = Date.now();
     this.withTransaction(() => {
@@ -524,14 +548,14 @@ export class KernelSessions extends KernelArtifacts {
           type: "binding.stale",
           payload: {
             bindingId,
-            adapterId: input.adapterId,
-            reason: input.reason ?? "invalidate_session",
+            adapterId,
+            reason,
           },
         });
       }
     });
 
-    return { sessionId: session?.sessionId, invalidatedBindingIds };
+    return invalidatedBindingIds;
   }
 
   staleProcessLocalBindings(input: StaleProcessLocalBindingsInput): StaleProcessLocalBindingsResult {

@@ -15,7 +15,7 @@ final class LadderLocalCapabilitiesTests: XCTestCase {
       environment: ["OMI_LOCAL_EMBEDDINGS": "1"], defaults: defaults, remoteDisabled: true)
     XCTAssertTrue(flags.isDisabled)
     let free = ScreenEmbeddingPolicy(plan: .basic, status: .active, localRoute: .none, killSwitches: flags)
-    XCTAssertFalse(free.shouldEmbedWithGemini)
+    XCTAssertFalse(free.allowsCloudEmbeddings)
     XCTAssertEqual(free.searchRoute, .ftsOnly)
     XCTAssertFalse(
       FreeTierLocalProcessingFlag.isEnabled(
@@ -102,7 +102,6 @@ final class LadderLocalCapabilitiesTests: XCTestCase {
         if batch {
           let requests = try XCTUnwrap(object["requests"] as? [[String: Any]])
           XCTAssertEqual(requests.count, 2)
-          XCTAssertEqual(requests.first?["taskType"] as? String, "RETRIEVAL_DOCUMENT")
           response = ["embeddings": [["values": [1, 0]], ["values": [0, 1]]]]
         } else {
           XCTAssertTrue(request.url?.path.hasSuffix(":embedContent") == true)
@@ -118,7 +117,7 @@ final class LadderLocalCapabilitiesTests: XCTestCase {
     let single = try await service.embed(
       text: "synthetic query", taskType: "RETRIEVAL_QUERY", authorization: auth.snapshot)
     let batch = try await service.embedBatch(
-      texts: ["synthetic A", "synthetic B"], taskType: "RETRIEVAL_DOCUMENT", authorization: auth.snapshot)
+      texts: ["synthetic A", "synthetic B"], authorization: auth.snapshot)
     XCTAssertEqual(single, [1, 0])
     XCTAssertEqual(batch, [[1, 0], [0, 1]])
   }

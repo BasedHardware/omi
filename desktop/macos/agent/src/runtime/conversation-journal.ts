@@ -20,6 +20,7 @@ import {
   drainIsolated,
   JOURNAL_OUTBOX_POLICY,
 } from "./durable-queue.js";
+import { mayShareEvidenceKind } from "./screen-sharing.js";
 import { generateAgentId } from "./sqlite-store.js";
 import type {
   AgentStore,
@@ -1026,7 +1027,9 @@ export function readConversationEvidence(
     // exact retrieval of a missing/unreadable source is `found: false`.
     return null;
   }
-  const evidence = envelope?.items.find((item) => item.id === input.evidenceId);
+  const evidence = envelope?.items.find(
+    (item) => item.id === input.evidenceId && mayShareEvidenceKind(item.kind),
+  );
   const candidate = evidence ? { turn, evidence } : null;
   if (!candidate) return null;
   const body = candidate.evidence.bodyText ?? "";
@@ -1128,6 +1131,7 @@ export function searchConversationEvidence(
     const firstItemIndex = rowIndex === 0 ? itemOffset : 0;
     for (const [itemIndex, evidence] of envelope.items.entries()) {
       if (itemIndex < firstItemIndex) continue;
+      if (!mayShareEvidenceKind(evidence.kind)) continue;
       if (!conversationEvidenceMatches(evidence, query)) continue;
       matches.push({
         timestamp: new Date(turn.createdAtMs).toISOString(),

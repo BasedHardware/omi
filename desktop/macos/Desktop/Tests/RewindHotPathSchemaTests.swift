@@ -67,12 +67,22 @@ final class RewindHotPathSchemaTests: XCTestCase {
     try await RewindHotPathSchema.buildFrameIndexes(in: queue)
     let built = try await indexes()
     XCTAssertTrue(built.isSuperset(of: names))
-    XCTAssertFalse(built.contains("idx_screenshots_screen_activity_sync"), "replaced by the delivery indexes")
+    XCTAssertTrue(built.isDisjoint(with: RewindHotPathSchema.retiredIndexes))
 
     let before = try await queue.read { try Int.fetchOne($0, sql: "PRAGMA schema_version") }
     try await RewindHotPathSchema.buildFrameIndexes(in: queue)
     let after = try await queue.read { try Int.fetchOne($0, sql: "PRAGMA schema_version") }
     XCTAssertEqual(after, before, "later launches must not touch the schema")
+
+    // A Mac that ran a version which still sent vectors has their indexes.
+    try await queue.write { db in
+      for name in RewindHotPathSchema.retiredIndexes {
+        try db.execute(sql: "CREATE INDEX \(name) ON screenshots(id) WHERE embedding IS NOT NULL")
+      }
+    }
+    try await RewindHotPathSchema.buildFrameIndexes(in: queue)
+    let cleaned = try await indexes()
+    XCTAssertEqual(cleaned, built)
   }
 
   // MARK: - Screen activity delivery sweep
@@ -82,35 +92,26 @@ final class RewindHotPathSchemaTests: XCTestCase {
       let plans = try queryPlans(db) {
         try ScreenActivitySyncService.compactClosedBuckets(db: db, now: Self.now, slack: 300)
         _ = try ScreenActivitySyncService.fetchSyncCandidates(
-          db: db, limit: 100, now: Self.now, slack: 300, embeddingGrace: 900)
+          db: db, limit: 100, now: Self.now, slack: 300)
       }
       let scans = plans.filter { $0.hasPrefix("SCAN screenshots") }
-      XCTAssertEqual(
-        Set(scans),
-        [
-          "SCAN screenshots USING INDEX idx_screenshots_text_delivery",
-          "SCAN screenshots USING INDEX idx_screenshots_vector_delivery",
-        ])
+      XCTAssertEqual(Set(scans), ["SCAN screenshots USING INDEX idx_screenshots_text_delivery"])
     }
   }
 
-  func testSweepDeliversPendingTextBeforeLateVectorsWithinOneLimit() throws {
+  func testSweepDeliversPendingTextAndNeverAStoredVector() throws {
     try makeMigratedQueue().write { db in
-      let lateVector = try insertFrame(
-        db, secondsAgo: 9_000, title: "A", ocr: "shipped text", embedded: true, state: 1)
+      try insertFrame(db, secondsAgo: 9_000, title: "A", ocr: "shipped text", embedded: true, state: 1)
       try insertFrame(db, secondsAgo: 8_900, title: "B", ocr: nil)
-      try insertFrame(db, secondsAgo: 8_800, title: "C", ocr: "shipped, no vector yet", state: 1)
-      let first = try insertFrame(db, secondsAgo: 8_000, title: "D", ocr: "pending text")
-      let second = try insertFrame(db, secondsAgo: 7_000, title: "E", ocr: "pending text", embedded: true)
+      let first = try insertFrame(db, secondsAgo: 8_000, title: "C", ocr: "pending text")
+      let second = try insertFrame(db, secondsAgo: 7_000, title: "D", ocr: "pending text", embedded: true)
 
-      func ids(limit: Int, cloudAllowed: Bool = true) throws -> [Int64] {
-        try ScreenActivitySyncService.fetchSyncCandidates(
-          db: db, limit: limit, now: Self.now, slack: 300, embeddingGrace: 900, cloudAllowed: cloudAllowed
-        ).map(\.id)
+      func candidates(limit: Int) throws -> [ScreenActivitySyncCandidate] {
+        try ScreenActivitySyncService.fetchSyncCandidates(db: db, limit: limit, now: Self.now, slack: 300)
       }
-      XCTAssertEqual(try ids(limit: 100), [first, second, lateVector])
-      XCTAssertEqual(try ids(limit: 2), [first, second])
-      XCTAssertEqual(try ids(limit: 100, cloudAllowed: false), [first, second])
+      XCTAssertEqual(try candidates(limit: 100).map(\.id), [first, second])
+      XCTAssertEqual(try candidates(limit: 1).map(\.id), [first])
+      XCTAssertTrue(try candidates(limit: 100).allSatisfy { $0.payload["embedding"] == nil })
     }
   }
 
@@ -206,42 +207,6 @@ final class RewindHotPathSchemaTests: XCTestCase {
         arguments: [frame, Self.now, Self.now])
       try db.execute(sql: "DELETE FROM screenshots WHERE id = ?", arguments: [frame])
       XCTAssertEqual(try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM action_items WHERE screenshotId IS NULL"), 1)
-    }
-  }
-
-  // MARK: - Vector gaps
-
-  /// The gap query looks only at rows the sweep kept, so it must agree with ranking every row.
-  func testVectorGapQueryAgreesWithRankingTheWholeHistory() throws {
-    try makeMigratedQueue().write { db in
-      let texts = [
-        "short", "exactly twenty chars", "a longer piece of made-up screen text", String(repeating: "word ", count: 20),
-      ]
-      for index in 0..<600 {
-        try insertFrame(
-          db, secondsAgo: Double(1_000 + index * 17), title: "Window \(index % 3)",
-          ocr: index % 4 == 0 ? nil : texts[index * 7 % texts.count], embedded: index % 5 == 0)
-      }
-      let cutoff = Int64(Self.now.timeIntervalSince1970) - 300
-      let ranked = """
-        WITH ranked AS (\(RewindDatabase.compactedScreenshotRankingSQL))
-        SELECT id FROM ranked WHERE bucketRank = 1 AND embedding IS NULL ORDER BY id
-        """
-      let gap = "SELECT c.id \(RewindDatabase.compactedScreenshotVectorGapSQL) ORDER BY c.id"
-
-      let expected = try Int64.fetchAll(db, sql: ranked, arguments: [cutoff])
-      XCTAssertGreaterThan(expected.count, 10)
-      XCTAssertEqual(try Int64.fetchAll(db, sql: gap, arguments: [cutoff]), expected, "before the sweep")
-      try ScreenActivitySyncService.compactClosedBuckets(db: db, now: Self.now, slack: 300)
-      XCTAssertEqual(try Int64.fetchAll(db, sql: gap, arguments: [cutoff]), expected, "after the sweep")
-
-      let plans = try queryPlans(db) { _ = try Int64.fetchAll(db, sql: gap, arguments: [cutoff]) }
-      XCTAssertEqual(
-        plans.filter { $0.contains("screenshots") || $0.hasPrefix("SCAN c") || $0.hasPrefix("SEARCH b") },
-        [
-          "SCAN c USING INDEX idx_screenshots_missing_winner_vector",
-          "SEARCH b USING INDEX idx_screenshots_timestamp (timestamp>? AND timestamp<?)",
-        ])
     }
   }
 }

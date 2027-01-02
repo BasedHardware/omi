@@ -586,6 +586,12 @@ export interface RefreshOwnerMessage {
   ownerId: string;
 }
 
+/** "Screen Sharing in Chat". Sent when the switch differs from what this process last heard. */
+export interface ScreenSharingStateMessage {
+  type: "screen_sharing_state";
+  enabled: boolean;
+}
+
 /** Swift's Connect Claude control asks the runtime for a provider sign-in URL. */
 export interface StartProviderAuthMessage {
   type: "start_provider_auth";
@@ -646,6 +652,7 @@ export type InboundMessage =
   | ChatFirstHarnessExecutorBeginMessage
   | ModelHeadersResultMessage
   | RefreshOwnerMessage
+  | ScreenSharingStateMessage
   | StartProviderAuthMessage;
 
 const INBOUND_RESPONSE_MESSAGE_TYPES = new Set<InboundMessage["type"]>([

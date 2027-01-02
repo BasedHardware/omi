@@ -544,6 +544,7 @@ final class ScreenContextTelemetryTests: XCTestCase {
       omiBundleIdentifier: "com.omi.computer-macos",
       loader: fallbackLoader(frameData: frameData),
       isScreenRecordingGranted: { true },
+      sharingBlock: { nil },
       captureNow: {
         capturedLive.set()
         return nil
@@ -583,6 +584,7 @@ final class ScreenContextTelemetryTests: XCTestCase {
       omiBundleIdentifier: "com.omi.computer-macos",
       loader: emptyLoader,
       isScreenRecordingGranted: { true },
+      sharingBlock: { nil },
       captureNow: {
         capturedLive.set()
         return nil
@@ -607,6 +609,7 @@ final class ScreenContextTelemetryTests: XCTestCase {
       omiBundleIdentifier: "com.omi.computer-macos",
       loader: fallbackLoader(failLoad: true),
       isScreenRecordingGranted: { true },
+      sharingBlock: { nil },
       captureNow: {
         XCTFail("no live capture may be taken for a main-chat explicit ask")
         return nil
@@ -650,6 +653,7 @@ final class ScreenContextTelemetryTests: XCTestCase {
       omiBundleIdentifier: "com.omi.computer-macos",
       loader: loader,
       isScreenRecordingGranted: { true },
+      sharingBlock: { nil },
       captureNow: {
         XCTFail("no live capture may be taken for a main-chat explicit ask")
         return nil
@@ -676,6 +680,7 @@ final class ScreenContextTelemetryTests: XCTestCase {
         failLoad: false
       ),
       isScreenRecordingGranted: { true },
+      sharingBlock: { nil },
       captureNow: { liveJPEG }
     )
     // The store is never consulted for a non-main-chat ask — the voice path
@@ -697,6 +702,7 @@ final class ScreenContextTelemetryTests: XCTestCase {
         omiBundleIdentifier: "com.omi.computer-macos",
         loader: fallbackLoader(),
         isScreenRecordingGranted: { false },
+        sharingBlock: { nil },
         captureNow: {
           XCTFail("no capture without the permission")
           return nil
@@ -762,6 +768,34 @@ final class ScreenContextTelemetryTests: XCTestCase {
     XCTAssertFalse((noFrame["guidance"] as? String ?? "").contains("seconds old"))
   }
 
+  /// With the switch off, or an excluded app in front, no surface gets a picture: not a live one,
+  /// not the stored frame that stands in for the main chat.
+  @MainActor
+  func testUserSettingsKeepEveryPictureOutOfAnExplicitRequest() async {
+    for owner in [ChatTurnOwner.mainChat, .floatingVoice] {
+      for (block, code) in [
+        (ScreenSharingBlock.sharingOff, "screenshot_sharing_disabled"), (.appExcluded, "app_excluded"),
+      ] {
+        let evidence = await ScreenContextWorkContextBuilder.explicitScreenEvidence(
+          turnOwner: owner,
+          now: Date(),
+          frontmostBundleIdentifier: "com.omi.computer-macos",
+          omiBundleIdentifier: "com.omi.computer-macos",
+          loader: fallbackLoader(ageSeconds: 5, frameData: Data([0x01])),
+          isScreenRecordingGranted: { true },
+          sharingBlock: { block },
+          captureNow: {
+            XCTFail("no capture against the user's setting")
+            return nil
+          }
+        )
+        XCTAssertNil(evidence.imageData, "\(owner) \(code)")
+        XCTAssertEqual(evidence.payload["failure_code"] as? String, code)
+        XCTAssertTrue((evidence.payload["guidance"] as? String ?? "").contains("Do not guess"))
+      }
+    }
+  }
+
   @MainActor
   func testSummonBoundaryBeatsOlderStoreFrame() async {
     let loader = fallbackLoader(ageSeconds: 90, frameData: Data([0x01]))
@@ -781,6 +815,7 @@ final class ScreenContextTelemetryTests: XCTestCase {
       omiBundleIdentifier: "com.omi.computer-macos",
       loader: loader,
       isScreenRecordingGranted: { true },
+      sharingBlock: { nil },
       captureNow: {
         XCTFail("no live capture may be taken for a main-chat explicit ask")
         return nil
@@ -814,6 +849,7 @@ final class ScreenContextTelemetryTests: XCTestCase {
       omiBundleIdentifier: "com.omi.computer-macos",
       loader: loader,
       isScreenRecordingGranted: { true },
+      sharingBlock: { nil },
       captureNow: {
         XCTFail("no live capture may be taken for a main-chat explicit ask")
         return nil

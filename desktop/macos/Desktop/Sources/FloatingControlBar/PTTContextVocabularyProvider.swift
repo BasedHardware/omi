@@ -127,9 +127,26 @@ enum PTTContextVocabularyProvider {
     )
   }
 
+  /// The window dictation may read right now. Finding it takes a moment in which the user can
+  /// switch apps or turn sharing off, so both checks run again on the window that was found.
+  static func windowToRead(
+    block: () -> ScreenSharingBlock? = { ScreenSharingGate.currentBlock() },
+    isExcluded: (String) -> Bool = { ScreenSharingGate.isAppExcluded($0) },
+    findWindow: () async -> (appName: String?, windowTitle: String?, windowID: CGWindowID?)
+  ) async -> (appName: String?, windowTitle: String?, windowID: CGWindowID?)? {
+    guard block() == nil else { return nil }
+    let window = await findWindow()
+    guard block() == nil, window.appName.map(isExcluded) != true else { return nil }
+    return window
+  }
+
   private static func captureFrontmostScreenText() async -> String? {
+    guard
+      let activeWindowInfo = await windowToRead(findWindow: {
+        await ScreenCaptureService.getActiveWindowInfoAsync()
+      })
+    else { return nil }
     let screenCaptureService = ScreenCaptureService()
-    let activeWindowInfo = await ScreenCaptureService.getActiveWindowInfoAsync()
     let activeAppName = activeWindowInfo.appName?.lowercased() ?? ""
     let shouldCaptureActiveWindow = !isOmiApp(activeAppName)
     let activeWindowImage: CGImage?

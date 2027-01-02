@@ -282,7 +282,8 @@ actor SuggestionAssistant: ProactiveAssistant {
       let screens = try await RewindDatabase.shared.search(
         query: searchTerm,
         startDate: lookbackStart,
-        limit: 12
+        limit: 12,
+        excludedApps: ScreenSharingGate.excludedApps
       )
       grounding.relatedScreens = screens.compactMap { Self.describeScreen($0, excluding: frame) }
     } catch {

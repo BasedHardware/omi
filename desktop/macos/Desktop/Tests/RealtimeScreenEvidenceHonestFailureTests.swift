@@ -297,17 +297,38 @@ final class RealtimeScreenEvidenceHonestFailureTests: XCTestCase {
       .ignoreStaleCallback)
   }
 
-  // MARK: - RC-5: the prompt claims an image only where one is attached
+  // MARK: - RC-5: the prompt never claims an image that is not sent
 
-  func testScreenRuleClaimsAnAttachedImageOnlyWhenOneIsAttached() {
-    let attached = RealtimeHubTools.screenRule(turnFrameAttached: true)
-    let notAttached = RealtimeHubTools.screenRule(turnFrameAttached: false)
+  func testScreenRuleNeverClaimsAnAttachedImage() {
+    let rule = RealtimeHubTools.screenRule
 
-    XCTAssertTrue(attached.contains("a turn can include an image of the user's screen"))
-    XCTAssertFalse(notAttached.contains("a turn can include an image of the user's screen"))
-    XCTAssertTrue(notAttached.contains("needs the screenshot tool first"))
-    for rule in [attached, notAttached] {
-      XCTAssertTrue(rule.contains("report_screen_observation"), "grounding contract is unconditional")
+    XCTAssertFalse(rule.contains("a turn can include an image of the user's screen"))
+    XCTAssertTrue(rule.contains("needs the screenshot tool first"))
+    XCTAssertTrue(rule.contains("report_screen_observation"), "grounding contract is unconditional")
+  }
+
+  // MARK: - The user's own settings are named, never reported as a broken capture
+
+  func testSharingOffAndExcludedAppTakeNoPictureAndSayWhy() throws {
+    let cases: [(ScreenSharingBlock, RealtimeScreenEvidenceCaptureFailure, String, String)] = [
+      (.sharingOff, .screenSharingDisabled, "screenshot_sharing_disabled", "Screen Sharing in Chat"),
+      (.appExcluded, .appExcluded, "app_excluded", "Excluded Apps"),
+    ]
+    for (block, failure, code, setting) in cases {
+      let captured = RealtimeScreenEvidenceCapture.capture(for: turnID, block: block)
+      XCTAssertNil(captured.preOverlayImage)
+      XCTAssertNil(captured.jpeg)
+      XCTAssertTrue(captured.encodingFinished)
+      XCTAssertEqual(captured.descriptor.captureFailure, failure)
+      XCTAssertNil(captured.descriptor.frontmostApp, "not even the app name is kept")
+      XCTAssertTrue(RealtimeScreenGroundingPolicy.failureText(for: captured.descriptor).contains(setting))
+
+      let result = try payload(
+        RealtimeHubTools.screenshotToolResult(capturedBytes: nil, captureFailure: failure))
+      let error = try XCTUnwrap(result["error"] as? [String: Any])
+      XCTAssertEqual(error["code"] as? String, code)
+      XCTAssertTrue(try XCTUnwrap(error["message"] as? String).contains(setting))
+      XCTAssertNil(error["next_tool"], "the way out is the setting, not a permission request")
     }
   }
 }

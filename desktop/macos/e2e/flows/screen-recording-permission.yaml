@@ -8,6 +8,10 @@ covers:
   - desktop/macos/Desktop/Sources/Automation/AXAttributeCasting.swift
   - desktop/macos/Desktop/Sources/ScreenCaptureService.swift
   - desktop/macos/Desktop/Sources/Chat/ScreenContextTelemetry.swift
+  - desktop/macos/Desktop/Sources/Chat/ScreenSharingGate.swift
+  - desktop/macos/Desktop/Sources/Chat/AgentRuntimeProcess+ScreenSharing.swift
+  - desktop/macos/Desktop/Sources/Providers/ChatProvider+ScreenSharing.swift
+  - desktop/macos/Desktop/Sources/Providers/ChatToolExecutor+ScreenSharing.swift
   - desktop/macos/Desktop/Sources/ScreenRecordingPermissionPolicy.swift
   - desktop/macos/Desktop/Sources/Onboarding/PermissionDragGuidance.swift
   - desktop/macos/Desktop/Sources/MainWindow/Pages/PermissionsPage.swift

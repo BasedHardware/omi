@@ -60,26 +60,20 @@ enum RewindHotPathSchema {
   /// queries spell out the states instead of binding them.
   static let frameIndexes: [(name: String, sql: String)] = [
     // The delivery sweep runs once a minute. Two of every three frames never get OCR and stay
-    // pending for as long as they are retained; these two hold only rows the sweep can act on.
+    // pending for as long as they are retained; this one holds only rows the sweep can act on.
     (
       "idx_screenshots_text_delivery",
       "ON screenshots(id) WHERE screenActivitySyncState = 0 AND ocrText IS NOT NULL"
     ),
-    (
-      "idx_screenshots_vector_delivery",
-      "ON screenshots(id) WHERE screenActivitySyncState = 1 AND embedding IS NOT NULL"
-    ),
     // Battery catch-up looks for a handful of flagged frames.
     ("idx_screenshots_battery_skipped", "ON screenshots(timestamp) WHERE skippedForBattery = 1"),
-    // Frames the sweep kept that lack a vector: `RewindDatabase.compactedScreenshotVectorGapSQL`.
-    (
-      "idx_screenshots_missing_winner_vector",
-      "ON screenshots(id) WHERE embedding IS NULL AND ocrText IS NOT NULL AND screenActivitySyncState <> 3"
-    ),
   ]
 
-  /// Held every pending frame, most of the history; the two delivery indexes replace it.
-  private static let replacedIndex = "idx_screenshots_screen_activity_sync"
+  /// The first held every pending frame, most of the history; the delivery index replaces it. The
+  /// other two served sending vectors of screen text, which Omi no longer does.
+  static let retiredIndexes = [
+    "idx_screenshots_screen_activity_sync", "idx_screenshots_vector_delivery", "idx_screenshots_missing_winner_vector",
+  ]
 
   static func createFrameIndex(_ index: (name: String, sql: String), in db: Database) throws {
     try db.execute(sql: "CREATE INDEX IF NOT EXISTS \(index.name) \(index.sql)")
@@ -93,15 +87,20 @@ enum RewindHotPathSchema {
       Set(try String.fetchAll(db, sql: "SELECT name FROM sqlite_master WHERE type = 'index'"))
     }
     let missing = frameIndexes.filter { !existing.contains($0.name) }
-    guard !missing.isEmpty || existing.contains(replacedIndex) else { return }
-    _ = try await database.read { db in
-      try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM screenshots NOT INDEXED WHERE screenActivitySyncState = 0")
+    let retired = retiredIndexes.filter(existing.contains)
+    guard !missing.isEmpty || !retired.isEmpty else { return }
+    if !missing.isEmpty {
+      _ = try await database.read { db in
+        try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM screenshots NOT INDEXED WHERE screenActivitySyncState = 0")
+      }
     }
     for index in missing {
       try Task.checkCancellation()
       try await database.write { try createFrameIndex(index, in: $0) }
     }
-    try await database.write { try $0.execute(sql: "DROP INDEX IF EXISTS \(replacedIndex)") }
+    for name in retired {
+      try await database.write { try $0.execute(sql: "DROP INDEX IF EXISTS \(name)") }
+    }
   }
 }
 

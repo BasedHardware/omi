@@ -30,4 +30,25 @@ final class AppUsageSQLTests: XCTestCase {
     XCTAssertEqual(try XCTUnwrap(minutes["Editor"]), 10, accuracy: 0.2)
     XCTAssertEqual(try XCTUnwrap(minutes["Reader"]), 10.5, accuracy: 0.2)
   }
+
+  /// Time in an excluded app is left out, and is not handed to the app that was in front before it.
+  func testExcludedAppIsLeftOutWithoutMovingItsTimeToAnother() throws {
+    let start = Date(timeIntervalSince1970: 1_700_000_000)
+    let usage = try DatabaseQueue().write { db -> [Row] in
+      try db.execute(sql: "CREATE TABLE screenshots (id INTEGER PRIMARY KEY, timestamp DATETIME, appName TEXT)")
+      // Half a minute in Editor, half a minute in the excluded app, then Editor again.
+      for (app, seconds) in [("Editor", 0.0), ("Private", 30), ("Editor", 60)] {
+        try db.execute(
+          sql: "INSERT INTO screenshots (timestamp, appName) VALUES (?, ?)",
+          arguments: [start.addingTimeInterval(seconds), app])
+      }
+      return try Row.fetchAll(
+        db,
+        sql: DesktopChatTimestampFormat.appUsageSQL(
+          from: "'2023-01-01'", to: "'2024-01-01'", excludedAppMarks: "?"),
+        arguments: ["Private"])
+    }
+    XCTAssertEqual(usage.map { $0["appName"] as String }, ["Editor"])
+    XCTAssertEqual(try XCTUnwrap(usage.first?["minutes"] as Double?), 0.5, accuracy: 0.05)
+  }
 }

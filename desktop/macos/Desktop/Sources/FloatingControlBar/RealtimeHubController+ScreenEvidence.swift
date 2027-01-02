@@ -25,25 +25,7 @@ extension RealtimeHubController {
       logScreenEvidence(
         stage: evidence.isReadyForProviderDelivery ? "encoded" : "encode_failed",
         evidence: evidence.descriptor)
-      attachTurnScreenFrameIfNeeded()
     }
-  }
-
-  /// Every Gemini turn carries the PTT-down frame as in-turn video, so the model sees the
-  /// current screen without first deciding to call `screenshot`. The frame rides the open
-  /// activity window (the session buffers it until activityStart and drops it at commit), and
-  /// is sent once per evidence per physical session so a barge-in replacement gets it again.
-  func attachTurnScreenFrameIfNeeded(session target: RealtimeHubSession? = nil) {
-    guard let live = target ?? session, sessionProvider == .gemini,
-      let evidence = screenEvidence, let jpeg = evidence.jpeg,
-      evidence.descriptor.canVerifyCurrentScreen,
-      VoiceTurnCoordinator.shared.activeTurnID == evidence.descriptor.turnID
-    else { return }
-    let key = "\(evidence.descriptor.evidenceID)|\(ObjectIdentifier(live).hashValue)"
-    guard attachedTurnScreenFrameKey != key else { return }
-    attachedTurnScreenFrameKey = key
-    live.sendVideoFrame(jpeg, mime: "image/jpeg", turnID: evidence.descriptor.turnID)
-    logScreenEvidence(stage: "turn_frame_attached", evidence: evidence.descriptor)
   }
 
   func startScreenEvidenceEncoding(_ evidence: RealtimeScreenEvidence) {
@@ -235,6 +217,8 @@ extension RealtimeHubController {
     switch evidence?.captureFailure {
     case .screenRecordingPermissionRequired: return "permission_required"
     case .screenRecordingNeedsRelaunch: return "needs_relaunch"
+    case .screenSharingDisabled: return "sharing_disabled"
+    case .appExcluded: return "app_excluded"
     case .captureUnavailable, .automationBypass, nil: return "screen_unverified"
     }
   }
@@ -246,6 +230,17 @@ extension RealtimeHubController {
     if ageMs < 5_000 { return "lt_5s" }
     if ageMs < 15_000 { return "lt_15s" }
     return "gte_15s"
+  }
+
+  /// The switch can be turned off after key-down, and a follow-up in a locked session has no
+  /// capture of its own. Either way the answer is "sharing is off", never the held picture.
+  func sharingOffScreenshotResult(for turnID: VoiceTurnID) -> String? {
+    guard !ChatToolExecutor.isChatScreenshotSharingEnabled else { return nil }
+    let sharingOff = RealtimeScreenEvidenceCapture.unavailable(
+      for: turnID, failure: .screenSharingDisabled
+    ).descriptor
+    rejectScreenEvidence(sharingOff, reason: "screenshot_sharing_disabled")
+    return screenshotToolResultTextForCurrentProvider(attachment: nil, unavailableEvidence: sharingOff)
   }
 
   func rejectScreenEvidence(

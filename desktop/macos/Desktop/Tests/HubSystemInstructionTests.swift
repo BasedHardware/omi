@@ -27,28 +27,24 @@ final class HubSystemInstructionTests: XCTestCase {
         query: "How long did Wispr Flow take to build its first desktop app?"))
   }
 
-  func testVoiceInstructionTreatsCurrentScreenDeliveryAsConditional() {
+  func testVoiceInstructionSendsScreenQuestionsToTheScreenshotTool() {
     // Regression (Beta 0.12.257, two users): the model answered a current-screen question from a
-    // 13-second-old screenshot / an earlier answer without calling screenshot. Nothing in the
-    // prompt said when to look. Gemini attempts a frame on each turn, but permissions
-    // or capture failures can prevent delivery. The instruction must describe actual
-    // availability, mark earlier images stale, and explain missing-source behavior.
-    let instruction = RealtimeHubTools.systemInstruction(
-      kernelContext: "ctx", turnScreenFrameAttached: true)
-    XCTAssertTrue(instruction.contains("a turn can include an image of the user's screen"))
-    XCTAssertFalse(instruction.contains("every turn arrives with an image"))
+    // 13-second-old screenshot / an earlier answer without calling screenshot, because nothing in
+    // the prompt said when to look. 0.12.259 answered that by sending a picture with every
+    // question. No picture is sent now, so the rule and the tool have to carry it.
+    let instruction = RealtimeHubTools.systemInstruction(kernelContext: "ctx")
+    XCTAssertTrue(instruction.contains("no image of the user's screen arrives with a turn"))
+    XCTAssertTrue(instruction.contains("needs the screenshot tool first"))
+    XCTAssertTrue(instruction.contains("Never answer a current-screen question from memory of an earlier turn"))
     XCTAssertTrue(instruction.contains("do not claim to have read or remembered its contents"))
-    XCTAssertTrue(instruction.contains("Images from earlier turns are stale"))
-    XCTAssertTrue(instruction.contains("Call the screenshot tool only when no image arrived with this turn"))
     XCTAssertFalse(instruction.contains("You cannot see the user's data or screen without calling a tool"))
     let tool = GeneratedRealtimeTools.baseOpenAITools(providerProperty: nil)
       .first { ($0["name"] as? String) == HubTool.screenshot.rawValue }
-    XCTAssertTrue(((tool?["description"] as? String) ?? "").contains("A turn may include the screen"))
+    XCTAssertTrue(((tool?["description"] as? String) ?? "").contains("No image arrives with a turn"))
   }
 
   func testLatestSpokenRequestRemainsAuthoritativeWhenScreenContextIsUnrelated() {
-    let instruction = RealtimeHubTools.systemInstruction(
-      kernelContext: "ctx", turnScreenFrameAttached: true)
+    let instruction = RealtimeHubTools.systemInstruction(kernelContext: "ctx")
 
     XCTAssertTrue(instruction.contains("latest spoken words are always the request"))
     XCTAssertTrue(instruction.contains("screen is supporting context only"))

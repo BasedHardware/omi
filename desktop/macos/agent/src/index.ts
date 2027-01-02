@@ -3988,6 +3988,11 @@ async function main(): Promise<void> {
         break;
       }
 
+      case "screen_sharing_state": {
+        kernel.setScreenSharingEnabled(msg.enabled === true);
+        break;
+      }
+
       case "chat_first_deferral_delivery_result": {
         const result = msg as ChatFirstDeferralDeliveryResultMessage;
         const ownerId = resolveActiveOwner(result.ownerId);

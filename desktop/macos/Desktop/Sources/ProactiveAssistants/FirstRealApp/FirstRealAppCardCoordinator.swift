@@ -167,6 +167,8 @@ final class FirstRealAppCardCoordinator {
       let tappedAt = Date()
       guard let target = AppDelegate.summonWindowTarget() else { return }
       target.openMainAppChat(prefilledDraft: prompt, attachedFrame: nil)
+      // With sharing off the chat still opens with the question; no picture is put in it.
+      guard ChatToolExecutor.isChatScreenshotSharingEnabled else { return }
       Task { @MainActor in
         // The boundary's JPEG encode runs detached; wait for it to publish.
         // If Omi was already frontmost when the card was tapped, no boundary

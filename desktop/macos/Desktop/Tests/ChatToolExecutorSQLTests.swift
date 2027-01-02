@@ -402,6 +402,61 @@ final class ChatToolExecutorSQLTests: XCTestCase {
     XCTAssertTrue(projectedResult.contains("keep timestamp result expressions in UTC"))
   }
 
+  /// "Screen Sharing in Chat" off: SQL may not read what was on the screen, however the statement
+  /// is written, and everything else keeps working.
+  func testExecuteSQLKeepsScreenTablesOutWhenSharingIsOff() async throws {
+    let directory = FileManager.default.temporaryDirectory
+      .appendingPathComponent("execute-sql-screen-sharing-\(UUID().uuidString)", isDirectory: true)
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: directory) }
+
+    let pool = try DatabasePool(path: directory.appendingPathComponent("test.sqlite").path)
+    try await pool.write { db in
+      try db.execute(
+        sql: """
+          CREATE TABLE screenshots (id INTEGER PRIMARY KEY, ocrText TEXT);
+          INSERT INTO screenshots VALUES (1, 'made-up secret');
+          CREATE VIRTUAL TABLE screenshots_fts USING fts5(ocrText);
+          INSERT INTO screenshots_fts VALUES ('made-up secret');
+          CREATE TABLE observations (id INTEGER PRIMARY KEY, contextSummary TEXT);
+          INSERT INTO observations VALUES (1, 'made-up secret');
+          CREATE VIEW recent AS SELECT ocrText FROM screenshots;
+          CREATE TABLE action_items (id INTEGER PRIMARY KEY, description TEXT);
+          INSERT INTO action_items VALUES (1, 'buy milk');
+          """)
+    }
+    func run(_ query: String, allowed: Bool = false) async -> String {
+      await ChatToolExecutor.executeSQL(
+        ["query": query], dbQueue: pool, expectedOwnerID: nil, screenHistoryAllowed: allowed)
+    }
+
+    let screenQueries = [
+      "SELECT ocrText FROM screenshots",
+      "SELECT COUNT(*) FROM screenshots",
+      "SELECT \"ocrText\" FROM \"SCREENSHOTS\"",
+      "SELECT * FROM recent",
+      "SELECT ocrText FROM screenshots_fts WHERE screenshots_fts MATCH 'secret'",
+      "SELECT contextSummary FROM observations",
+      "WITH s AS (SELECT ocrText FROM screenshots) SELECT * FROM s",
+      "SELECT description, (SELECT ocrText FROM screenshots) FROM action_items",
+      "INSERT INTO action_items (description) SELECT ocrText FROM screenshots",
+    ]
+    for query in screenQueries {
+      let blocked = await run(query)
+      XCTAssertTrue(blocked.contains("screenshot_sharing_disabled"), "\(query) returned: \(blocked)")
+      XCTAssertFalse(blocked.contains("made-up secret"), query)
+    }
+    let tasks = await run("SELECT description FROM action_items")
+    XCTAssertTrue(tasks.contains("buy milk"), tasks)
+    let taskCount = await run("SELECT COUNT(*) AS n FROM action_items")
+    XCTAssertTrue(taskCount.contains("1"), "the refused copy must not have been written: \(taskCount)")
+    XCTAssertFalse(taskCount.contains("screenshot_sharing_disabled"))
+    let update = await run("UPDATE action_items SET description = 'buy bread' WHERE id = 1")
+    XCTAssertEqual(update, "OK: 1 row(s) affected")
+    let allowed = await run("SELECT substr(ocrText, 1, 200) AS preview FROM screenshots", allowed: true)
+    XCTAssertTrue(allowed.contains("made-up secret"), allowed)
+  }
+
   func testSQLAuthorizationIsOutsideSwiftPhysicalPreconditions() {
     XCTAssertEqual(
       ChatToolExecutor.physicalExecutionPrecondition(toolName: "execute_sql"),

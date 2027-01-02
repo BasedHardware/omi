@@ -249,4 +249,27 @@ final class RewindFrameLoaderTests: XCTestCase {
       recordedAfter: cutoff, timeoutNanoseconds: 60_000_000)
     XCTAssertNil(frame)
   }
+
+  func testSummonTakesNoPictureWhileSharingIsOffOrTheAppIsExcluded() {
+    for block in [ScreenSharingBlock.sharingOff, .appExcluded] {
+      let loader = loader(rows: [])
+      loader.storeSummonBoundary(
+        LoadedRewindFrame(data: omiJPEG, appName: "ChatGPT", windowTitle: nil, timestamp: Date()))
+      loader.recordSummonBoundary(
+        sharingBlock: { block },
+        granted: { true },
+        capture: {
+          XCTFail("no capture against the user's setting")
+          return nil
+        })
+      XCTAssertNil(loader.currentSummonBoundary(), "an earlier summon's picture is dropped too")
+    }
+  }
+
+  func testSummonPictureOfAnAppExcludedSinceIsNotServed() {
+    let loader = loader(rows: [], excludedApps: ["1Password"])
+    loader.storeSummonBoundary(
+      LoadedRewindFrame(data: omiJPEG, appName: "1Password", windowTitle: nil, timestamp: Date()))
+    XCTAssertNil(loader.currentSummonBoundary())
+  }
 }

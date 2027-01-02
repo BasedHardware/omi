@@ -24,7 +24,7 @@ final class ScreenEmbeddingPolicyTests: XCTestCase {
                 status == .active && (plan == .operator || plan == .pro || plan == .architect || plan == .unlimitedV2)
               let available: Bool
               if case .engine = selection { available = enabled && !hardKill } else { available = false }
-              XCTAssertEqual(policy.shouldEmbedWithGemini, cloud)
+              XCTAssertEqual(policy.allowsCloudEmbeddings, cloud)
               XCTAssertEqual(policy.shouldIndexLocally, available)
               XCTAssertEqual(policy.searchRoute, available ? .local : cloud ? .gemini : .ftsOnly)
               if plan == nil || plan == .unknown("future") {
@@ -45,7 +45,7 @@ final class ScreenEmbeddingPolicyTests: XCTestCase {
       let policy = ScreenEmbeddingPolicy(
         plan: .unlimited, status: .active, localRoute: .none,
         killSwitches: .enabled, desktopGrandfatherUntil: deadline, now: now)
-      XCTAssertEqual(policy.shouldEmbedWithGemini, deadline > now.timeIntervalSince1970)
+      XCTAssertEqual(policy.allowsCloudEmbeddings, deadline > now.timeIntervalSince1970)
     }
   }
 
@@ -77,7 +77,7 @@ final class ScreenEmbeddingPolicyTests: XCTestCase {
           environment: [:], defaults: defaults, isNonProduction: nonProduction)
         XCTAssertTrue(flags.isEnabled)
         let policy = ScreenEmbeddingPolicy.cached(killSwitches: flags, defaults: defaults, entitlementService: service)
-        XCTAssertFalse(policy.shouldEmbedWithGemini, "persisted UI hint is never spend authority")
+        XCTAssertFalse(policy.allowsCloudEmbeddings, "persisted UI hint is never spend authority")
         for optOut in ["0", "false", "off"] {
           let disabled = LocalEmbeddingKillSwitches.resolve(
             environment: ["OMI_LOCAL_EMBEDDINGS": optOut], defaults: defaults, isNonProduction: nonProduction)
