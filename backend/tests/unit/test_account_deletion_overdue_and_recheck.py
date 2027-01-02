@@ -967,6 +967,19 @@ def test_monitoring_manifests_match_the_logged_events():
     pattern = re.search(r'"(kind=[^"]+)"', kind_extractor).group(1)
     assert re.search(pattern, 'event=account_deletion_overdue kind=billing_failed count=1').group(1) == 'billing_failed'
 
+    # A changed count has to be a new series: an open incident sends no second notification.
+    count_pattern = re.search(r'"( count=[^"]+)"', overdue_metric['labelExtractors']['count']).group(1)
+    logged = 'event=account_deletion_overdue kind=blocked count=12 oldest_age_days=99'
+    assert re.search(count_pattern, logged).group(1) == '12'
+    # The notification shows these labels and nothing else, so it can never name an account.
+    assert {label['key'] for label in overdue_metric['metricDescriptor']['labels']} == {'kind', 'count'}
+    overdue_alert = json.loads((MONITORING_DIR / 'account-deletion-overdue.alert.json').read_text())
+    for cond in overdue_alert['conditions']:
+        (aggregation,) = cond['conditionThreshold']['aggregations']
+        assert aggregation['groupByFields'] == ['metric.label.kind', 'metric.label.count']
+    # Logs can pause for more than an hour; the same count must not notify again after such a gap.
+    assert int(overdue_alert['alertStrategy']['autoClose'].rstrip('s')) >= 6 * 3600
+
     holdback_metric = json.loads(
         (MONITORING_DIR / 'account-deletion-plugin-holdback-unavailable.metric.json').read_text()
     )

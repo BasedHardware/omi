@@ -10,10 +10,15 @@
       {
         "key": "kind",
         "valueType": "STRING"
+      },
+      {
+        "key": "count",
+        "valueType": "STRING"
       }
     ]
   },
   "labelExtractors": {
-    "kind": "REGEXP_EXTRACT(textPayload, \"kind=([a-z_]+)\")"
+    "kind": "REGEXP_EXTRACT(textPayload, \"kind=([a-z_]+)\")",
+    "count": "REGEXP_EXTRACT(textPayload, \" count=([0-9]+)\")"
   }
 }
