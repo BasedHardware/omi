@@ -94,7 +94,7 @@ async def reconcile_at(
 
     async def blocking(pool, fn, *args, **kwargs):
         if fn is store.clear_terminal_pending:
-            return store.leases.lease_ref(strict, args[0], 'builder').get().to_dict().get('v3_bounded_pending_limit')
+            return kwargs['lease_row'].get('v3_bounded_pending_limit'), None
         if fn is store.load:
             return (loader or load)(*args, **kwargs)
         if fn is store.load_derive:

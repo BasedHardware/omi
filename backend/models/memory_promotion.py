@@ -449,14 +449,24 @@ class MemoryGraphAssertion(BaseModel):
         }
         edges: List[Dict[str, Any]] = []
         for slot, raw_value in self.arguments.items():
+            # A stored argument can be a blank or whitespace-only string (or an
+            # endpoint object with no label, value, or entity id) even though plan
+            # admission only checks JSON shape.  A missing value must not fail the
+            # whole account graph read, and it must not fabricate an entity named
+            # after the slot, so unsupported slots project no node and no edge.
             if isinstance(raw_value, dict):
                 object_value = cast(Dict[str, Any], raw_value)
-                label = str(
-                    object_value.get("label") or object_value.get("value") or object_value.get("entity_id") or slot
-                )
-                target_id = str(object_value.get("entity_id") or canonical_graph_entity_id(label))
+                label = str(object_value.get("label") or object_value.get("value") or "")
+                entity_id = str(object_value.get("entity_id") or "")
+                if not label.split() and not entity_id.split():
+                    continue
+                if not label.split():
+                    label = entity_id
+                target_id = entity_id or canonical_graph_entity_id(label)
             else:
                 label = str(raw_value)
+                if not label.split():
+                    continue
                 target_id = canonical_graph_entity_id(label)
             nodes.setdefault(
                 target_id,

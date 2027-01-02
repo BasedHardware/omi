@@ -241,11 +241,11 @@ def _summary_sources(row):
 
 
 def sources_to_check(uid, ids, *, client=None, budget=None):
-    """Narrow a released memory or task page before checking its sources."""
+    """Narrow a released memory, task or recap page before checking its sources."""
     from database.generation_sources import sparse_sources
 
     # Check a single Firestore membership window directly. Larger lists of
-    # released memories and tasks rely on the generation invariant: in the
+    # released derivatives rely on the generation invariant: in the
     # absence of markers or withdrawals their original source links remain
     # valid. This does not establish structural integrity of each recording.
     # Card pages always verify their own reciprocal claims.
@@ -267,13 +267,22 @@ def visible_records(uid: str, rows: list[T], *, client, budget=None, summaries: 
     if not ids:
         return rows
     with diagnostics.observe(budget):
-        if not summaries:
+        # Only apply the generation invariant to the owner recap list. Detail
+        # and external summary reads still check every linked card.
+        recap_page = summaries and isinstance(budget, ListReadBudget) and budget.route == 'daily_summaries'
+        if not summaries or recap_page:
             ids = sources_to_check(uid, ids, client=client, budget=budget)
         if not ids:
             return rows
         removed = deleted_ids(uid, ids, client=client, budget=budget, compact=len(ids) >= 10)
         remaining = ids & set().union(*(group for group in refs if removed.isdisjoint(group)))
-        removed = removed | withheld_sources(uid, remaining, client=client, budget=budget)
+        try:
+            removed = removed | withheld_sources(uid, remaining, client=client, budget=budget)
+        except ConversationMarkersUnavailable as exc:
+            if recap_page and exc.operation == 'source_batch_get':
+                # Batch errors can contain document paths. Report only the underlying error class.
+                logger.warning('recap recording batch unavailable cause=%s', type(exc.__cause__).__name__)
+            raise
     return [row for row, linked in zip(rows, refs) if linked.isdisjoint(removed)]
 
 
@@ -318,6 +327,10 @@ def _list_sources(client, references, budget, ids: set[str]):
         'structured',
         'apps_results',
     ]
+    return _source_batch(client, references, budget, ids, fields)
+
+
+def _source_batch(client, references, budget, ids, fields):
     for attempt in range(2):
         timeout = min(BATCH_READ_SECONDS, budget.rpc_timeout())
         if budget.available_scan_rows is not None and budget.available_scan_rows < len(references):
@@ -338,6 +351,66 @@ def _list_sources(client, references, budget, ids: set[str]):
         if attempt:
             diagnostics.note('short_read', min(set(ids) - {doc.id for doc in docs}, default=None))
     raise ConversationMarkersUnavailable('Incomplete conversation batch')
+
+
+def _recap_checks(uid, keys, client, budget):
+    """Resolve marker-heavy pages from live card metadata before loading speech.
+
+    A marker can belong to a recording or a neighbouring claimant. The owner
+    card reader checks both, including reciprocal claims and nearby sync cuts.
+    Only an unchanged card clears the check without its transcript.
+    """
+    disclosure = import_module('utils.conversations.media_disclosure')
+    coll = client.collection('users').document(uid).collection('conversations')
+    fields = [
+        *disclosure.LIVE_SOURCE_FIELDS,
+        'has_sync_speech_revision',
+        '_recovery_transcript_decoded',
+        'external_data.merge_metadata',
+    ]
+    pending = set(keys)
+    rows = []
+    for start in range(0, len(keys), 50):
+        batch = keys[start : start + 50]
+        docs = _source_batch(client, [coll.document(key) for key in batch], budget, set(batch), fields)
+        if {doc.id for doc in docs} != set(batch) or any(type(doc.exists) is not bool for doc in docs):
+            raise ConversationMarkersUnavailable('Incomplete conversation batch')
+        for doc in docs:
+            if not doc.exists:
+                pending.remove(doc.id)
+                continue
+            row = doc.to_dict() or {}
+            # Leave aliases, redirects, incomplete clocks and recovery failures
+            # to the existing reader, which also handles legacy inline data.
+            if (
+                row.get('id') == doc.id
+                and row.get('owner_uid', uid) == uid
+                and row.get('started_at')
+                and row.get('finished_at')
+                and not row.get('is_locked')
+                and not row.get('sync_merged_into')
+                and not row.get('v3_claims_transferred_to')
+                and row.get('_recovery_transcript_decoded') is not False
+            ):
+                rows.append(row)
+    # Defer any requested reload to _chat_views so it uses the full derivative
+    # checks, the same deadline and the usual incomplete-batch handling.
+    clear = disclosure.visible_cards(
+        uid,
+        rows,
+        owner=True,
+        allow_claimed_sources=True,
+        for_search=True,
+        require_sources=True,
+        firestore_client=client,
+        budget=budget,
+        checked_markers={row['id']: False for row in rows},
+        load=lambda _: [],
+        unreadable=set(),
+    )
+    pending.difference_update(row['id'] for row in clear)
+    budget.check()
+    return sorted(pending)
 
 
 def withheld_sources(uid, ids, *, client=None, budget=None, locked=None):
@@ -364,6 +437,8 @@ def withheld_sources(uid, ids, *, client=None, budget=None, locked=None):
 
     try:
         with _source_budget(budget):
+            if _owner_list(budget) and budget.route == 'daily_summaries' and len(keys) > 30:
+                keys = _recap_checks(uid, keys, client, budget)
             for start in range(0, len(keys), batch_size):
                 batch = set(keys[start : start + batch_size])
                 absent = set()

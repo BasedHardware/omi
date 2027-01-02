@@ -464,7 +464,7 @@ def test_waves_stage_independently(tmp_path):
     upload = subprocess.check_output(["helm", "template", "dark", HERE, *options], text=True)
     for name in set(NAMES) - set(PATH_NAMES):
         assert wave_plan.current_weight(live, name) == 0
-        with pytest.raises(ValueError, match="blocked route" if name == "developer-cards" else "cannot express"):
+        with pytest.raises(ValueError, match="cannot express"):
             wave_plan.plan(live, name, 0, 10, apid_timeout_seconds=130, apid_manifest=upload if name in ("sync-upload", "developer-cards") else None)
 
 

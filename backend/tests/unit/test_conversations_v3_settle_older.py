@@ -1064,10 +1064,10 @@ def test_the_load_ladder_shares_one_sibling_budget_per_pass(monkeypatch):
 
     monkeypatch.setattr(MemoryQuery, 'stream', count)
     monkeypatch.setattr(store, 'load', with_closure_pressure)
-    monkeypatch.setattr(store, 'clear_terminal_pending', lambda *args: None)
+    monkeypatch.setattr(store, 'clear_terminal_pending', lambda *args, **kwargs: (None, None))
     monkeypatch.setattr(service, 'run_blocking', direct)
     monkeypatch.setattr(service.leases, 'renew', lambda *args: None)
-    _, _, _, limit = asyncio.run(service._load_live_batch(UID, 'synthetic', None))
+    _, _, _, limit = asyncio.run(service._load_live_batch(UID, 'synthetic', None, lease_row={}))
     assert limit == 1 and [size for size, _ in by_page] == [32, 8, 1]
     assert len(consumed) <= SIBLING_READS
 

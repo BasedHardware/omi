@@ -157,6 +157,44 @@ def test_repetition_loops_rejected_even_when_aligned_while_normal_speech_passes(
     schedule_rows = [row(tok, i * 0.14, i * 0.14 + 0.12) for i, tok in enumerate(schedule_tokens)]
     assert len(timed_words({'text': schedule, 'words': schedule_rows}, 30.0)) == len(schedule_tokens)
 
+    # Brief natural backchannel repetition inside a long fully CTC-aligned window (SCA-11838 02:05Z 300s chunk)
+    # must pass instead of rejecting all temperatures, while large aligned loops or partially-aligned loops still fail.
+    natural_rep = (
+        '昨日の打ち合わせで決まった仕様について順番に確認していきます。'
+        'まず最初の項目ですが、データベースの移行手順は金曜日の夜に実施する予定です。'
+        + ('はいはい' * 6)
+        + 'そうですね、了解しました。次に監視アラートのしきい値と通知先の担当者についても'
+        '全員で認識を合わせておきましょう。最後にリリース当日のチェックリストを共有します。'
+    )
+    assert repetition_loop_kind(natural_rep, aligned=False, duration=100.0) == 'ngram_loop'
+    assert repetition_loop_kind(natural_rep, aligned=True, duration=100.0) is None
+    natural_tokens = alignment_text(natural_rep).split()
+    natural_rows = [row(tok, i * 0.25, i * 0.25 + 0.15) for i, tok in enumerate(natural_tokens)]
+    assert len(timed_words({'text': natural_rep, 'words': natural_rows}, 100.0)) == len(natural_tokens)
+
+    # Partially aligned loop (only a small prefix of words returned by CTC) stays on the strict detector.
+    partial_rows = natural_rows[:10]
+    with pytest.raises(BatchValidationError) as exc:
+        timed_words({'text': natural_rep, 'words': partial_rows}, 100.0)
+    assert exc.value.reason == 'word_clock'
+
+    # Embedded aligned loop ('ありがとう。' * 8 = 48 chars >= 36) inside a long fully-aligned window is rejected.
+    embedded_aligned_loop = natural_rep + ('ありがとう。' * 8)
+    embedded_tokens = alignment_text(embedded_aligned_loop).split()
+    embedded_rows = [row(tok, i * 0.2, i * 0.2 + 0.15) for i, tok in enumerate(embedded_tokens)]
+    with pytest.raises(BatchValidationError) as exc:
+        timed_words({'text': embedded_aligned_loop, 'words': embedded_rows}, 100.0)
+    assert exc.value.reason == 'word_clock'
+
+    # Embedded aligned word loop (>= 14 repeated words) inside a long fully-aligned window is rejected.
+    word_prefix = 'we reviewed the release checklist and confirmed every deployment step works properly today '
+    embedded_word_loop = word_prefix + ('thank you ' * 7) + 'and then we closed the meeting cleanly.'
+    word_tokens = alignment_text(embedded_word_loop).split()
+    word_rows = [row(tok, i * 0.5, i * 0.5 + 0.4) for i, tok in enumerate(word_tokens)]
+    with pytest.raises(BatchValidationError) as exc:
+        timed_words({'text': embedded_word_loop, 'words': word_rows}, 100.0)
+    assert exc.value.reason == 'word_clock'
+
 
 def test_temperature_retry_breaks_greedy_loop_without_retrying_empty(monkeypatch):
     monkeypatch.setenv('BATCH_PIPELINE_COHERE2_VLLM_URL', ENDPOINT)
@@ -207,9 +245,24 @@ def test_temperature_retry_breaks_greedy_loop_without_retrying_empty(monkeypatch
 
     client.post.side_effect = reply_stuck
     (stuck,) = provider.transcribe_batch([samples])
-    assert seen_temps == ['0', '0.2', '0.4']
+    assert seen_temps == ['0', '0.2', '0.4', '0.6', '0.8']
     assert isinstance(stuck, BatchValidationError) and stuck.reason == 'word_clock'
     assert len(fallbacks) == 2 and fallbacks[-1]['outcome'] == 'exhausted'
+
+    # 4. Sticky loop that survives 0.2/0.4 recovers at 0.6.
+    seen_temps.clear()
+
+    def reply_recover_warm(url, data, files):
+        seen_temps.append(data['temperature'])
+        if data['temperature'] in ('0', '0.2', '0.4'):
+            return Mock(json=lambda: {'text': 'あ' * 505, 'words': []})
+        return Mock(json=lambda: {'text': '東京', 'words': [row('東', 0.1, 0.3), row('京', 0.3, 0.5)]})
+
+    client.post.side_effect = reply_recover_warm
+    (recovered_warm,) = provider.transcribe_batch([samples])
+    assert seen_temps == ['0', '0.2', '0.4', '0.6']
+    assert recovered_warm == [{'word': '東', 'timestamp': [0.1, 0.3]}, {'word': '京', 'timestamp': [0.3, 0.5]}]
+    assert len(fallbacks) == 3 and fallbacks[-1]['outcome'] == 'recovered'
 
 
 def test_fleurs_ja_00_punctuation_alignment_and_timed_words_regression():

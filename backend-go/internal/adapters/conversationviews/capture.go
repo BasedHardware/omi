@@ -45,8 +45,6 @@ type ListConfig struct {
 	// serves a row only where the cohort cannot change the answer.
 	LiveRecapCohort string
 	LiveRecapSet    bool
-	// ExperimentEnabled resolves the owner's pending-audio experiment on plain detail.
-	ExperimentEnabled func(context.Context, apix.Call, string) bool
 	// FreeHistory is the free-history-30d rule's payload when it admits the owner, for the
 	// detail route only (readmodel/historygate). Nil hides nothing.
 	FreeHistory func(context.Context, apix.Call) (payload string, on bool)
@@ -272,8 +270,7 @@ func (s *Store) homeMode(ctx context.Context, tx docstore.TenantReadTx, f conver
 	mode := homemode.Resolve(req, facts)
 	platform := strings.ToLower(strings.TrimSpace(f.Platform))
 	if mode.V3Home && f.Offset == 0 && f.Cursor == nil && (platform == "ios" || platform == "android") {
-		// Experiment pending_audio_card: Python asks its flag store, which Go does not read,
-		// whether to put an unstored card first (_pending_audio_served).
+		// Python may put the unstored card for waiting audio first (_pending_audio_served).
 		return readmodel.HomeMode{}, refusal{reasonPendingAudioList, conversations.ErrUnsupported}
 	}
 	return mode, nil

@@ -447,7 +447,7 @@ Each wave lists its whole cumulative `canary.allowlist`, and has its own URL-map
 | mcp-hosted | `mcp-hosted` | 7 | GET chat/wait without explicit wait_seconds, GET/HEAD/DELETE on /v1/mcp and /v1/mcp/sse over backend-integration, weight zero |
 | held-manifest | `synchttp-held-manifest` | 1 | [Exact GET only](#held-replay-manifest), graduated |
 | mcp-read-post | no new unit | 2 | Exact POST on /v1/mcp and /v1/mcp/sse, weight zero |
-| developer-cards | `developer-cards` | 1 | GET /v1/dev/user/conversations, card pages only, blocked at zero pending read budget |
+| developer-cards | `developer-cards` | 1 | GET /v1/dev/user/conversations, card pages only, weight zero |
 
 `GET /v1/conversations/count` left 2C on 2026-12-15 (SCA-9191). Go walks up to 2,000 candidate
 documents (`internal/adapters/conversationviews/collection.go` `Count`) and answers 503 past them
@@ -761,18 +761,33 @@ other methods and paths and any query containing `include_transcript`, `folder_i
 `starred` or `offset`, including empty, false and zero values. A misrouted query
 fails closed. The inverse removes only this wave's rules.
 
-The planner blocks traffic above zero pending a read-budget decision. With six
-matching documents and no folders, `TestDeveloperCardBudget` measures these Go
-Firestore RPC document counts against the Python source contract.
+Firestore document reads equal Python's. With six matching documents and no folders
+(`TestDeveloperCardBudget`, conversation deletion marks aside):
 
-| Credential cache | Deletion cache | Python reads / writes | Go reads / writes |
-| --- | --- | --- | --- |
-| Cold | Cold | 8 / 1 | 10 / 1 |
-| Cold | Warm | 7 / 1 | 9 / 1 |
-| Warm | Cold | 7 / 0 | 8 / 0 |
-| Warm | Warm | 6 / 0 | 7 / 0 |
+| Credential cache | Deletion cache | Python reads / writes | Go reads / writes | Go before |
+| --- | --- | --- | --- | --- |
+| Cold | Cold | 8 / 1 | 8 / 1 | 10 / 1 |
+| Cold | Warm | 7 / 1 | 7 / 1 | 9 / 1 |
+| Warm | Cold | 7 / 0 | 7 / 0 | 8 / 0 |
+| Warm | Warm | 6 / 0 | 6 / 0 | 7 / 0 |
 
-The extra marker reads fence the page snapshot and the cold credential update.
+One request checks the marker up to three times (`deletionmarkercache.Request`): before the
+credential stamp, at the gate, and after the page snapshot. Every check asks Redis, and reads
+Firestore if a marker writer has run or Redis cannot answer. Otherwise it reuses the answer
+under Python's `deletion_marker_cache` contract: at most 30 s old, fenced by Python's marker
+writers, the only ones. So a deletion that starts during the page still refuses it
+(`TestDeveloperCardsRefuseADeletionDuringThePage`), where Python would answer 200.
+
+Two checks are weaker than the in-transaction reads they replace. Both match or exceed
+Python's. A marker written while Redis cannot record Python's writer fence can go unseen for
+up to 30 s, as at the gate. A marker that commits between the stamp's check and its write can
+leave one `last_used_at` on an existing credential; the write never recreates a deleted one.
+`APID_DELETION_MARKER_CACHE=off` costs up to two marker reads more than Python.
+
+Conversation deletion marks cost one read each below ten rows. From ten, one probe proves
+there are none; otherwise ID queries bill the matches, as in Python's `deleted_ids`. Python
+checks a page's marks twice, and Go once in the page snapshot.
+
 Each page scans at most 500 card documents and fetches folder names only for
 referenced folders via the shared folder list. Confirm the backend environment,
 shared Redis, rate boosts and list-cache assumptions in `waves.json` before routing.

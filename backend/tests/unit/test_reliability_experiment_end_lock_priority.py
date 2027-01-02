@@ -1,10 +1,9 @@
-"""Experiment ``end_lock_priority``: a user's End goes first on the account's builder lock.
+"""A user's End goes first on the account's builder lock.
 
-Off (the default) a user-lane builder pass that finds the lock held answers busy at once, and no pass reads
-Redis for it. On, per account: the End's pass waits for the lock (a claim every 1 s for at most 8 s) behind
-a short-lived Redis key, and a background pass that sees the key before an outline model call stops there,
-commits nothing, schedules the next-minute wake and frees the lock, the way a pass that lost a race does.
-Outlines it already paid for are reused by the next pass. Redis faults fail open on both sides. The measurements are taken in both arms.
+The End's pass waits for the lock (a claim every 1 s for at most 8 s) behind a short-lived Redis key, and a
+background pass that sees the key before an outline model call stops there, commits nothing, schedules the
+next-minute wake and frees the lock, the way a pass that lost a race does. Outlines it already paid for are
+reused by the next pass. Redis faults fail open on both sides.
 
 No test sleeps: the wait's pause and clock are replaced.
 """
@@ -18,7 +17,6 @@ import pytest
 import yaml
 from starlette.requests import Request
 
-from config import reliability_experiments
 from database import conversations_v3 as store
 from database import conversations_v3_leases as leases
 from database import redis_db
@@ -26,7 +24,6 @@ from routers import conversations_v3_tasks as route
 from tests.unit.test_conversations_v3_review import AT, builder, source  # noqa: F401  (builder is a fixture)
 from utils.conversations.v3 import Conflict, end_priority, handoff, metrics, pass_budget, service
 
-EXPERIMENT = 'end_lock_priority'
 BACKEND = Path(__file__).resolve().parents[2]
 LATER = AT + timedelta(hours=1)
 UID = 'u'
@@ -76,6 +73,7 @@ class Untouched:
 @pytest.fixture(autouse=True)
 def stage(monkeypatch):
     monkeypatch.setenv('OMI_ENV_STAGE', 'local')
+    monkeypatch.delenv('OMI_RELIABILITY_EXPERIMENTS', raising=False)
     # Background passes here exercise the End lock on the Standard outline path; outline Flex (default on)
     # is covered by the Flex-specific test below, which patches its own route.
     monkeypatch.setenv('LLM_GATEWAY_BACKGROUND_OUTLINE_FLEX', 'off')
@@ -121,11 +119,8 @@ def claims(*answers):
     return claim
 
 
-def test_registered_and_off_by_default(monkeypatch):
-    monkeypatch.delenv(reliability_experiments.ENV, raising=False)
-    assert EXPERIMENT in reliability_experiments.EXPERIMENTS
-    assert reliability_experiments.END_LOCK_PRIORITY_FLAG_KEY == EXPERIMENT
-    assert end_priority.enabled(UID) is False
+def token_claimed(token):
+    return end_priority.GOT if token is not None else None
 
 
 def test_which_passes_carry_an_end_and_which_step_aside():
@@ -155,7 +150,7 @@ async def test_the_wait_claims_every_second_behind_the_key_and_ends_with_the_loc
         return 'token' if len(seen) == 3 else None
 
     before, seconds = waits('got'), waited_seconds('got')
-    token = await end_priority.wait_for_lock(UID, claim, None, ended=end_priority.claim_ended)
+    token = await end_priority.wait_for_lock(UID, claim, None, ended=token_claimed)
 
     assert token == 'token'
     assert steps == [1.0, 1.0, 1.0]
@@ -195,7 +190,7 @@ async def test_slow_claims_use_up_the_same_eight_seconds(redis, steps, monkeypat
         return None
 
     slow_claim.made = 0
-    await end_priority.wait_for_lock(UID, slow_claim, None, ended=end_priority.claim_ended)
+    await end_priority.wait_for_lock(UID, slow_claim, None, ended=token_claimed)
     assert slow_claim.made == 3 and now[0] - 100.0 == pytest.approx(8.0)
 
 
@@ -205,7 +200,7 @@ async def test_a_redis_fault_leaves_the_end_waiting_without_the_key(steps, monke
     monkeypatch.setattr(redis_db, 'r', broken)
     claim = claims(None, None, 'token')
 
-    assert await end_priority.wait_for_lock(UID, claim, None, ended=end_priority.claim_ended) == 'token'
+    assert await end_priority.wait_for_lock(UID, claim, None, ended=token_claimed) == 'token'
     # Each bounded step may announce again; cleanup also covers a write whose response was lost.
     assert broken.calls == 4 and len(claim.made) == 3
 
@@ -217,7 +212,7 @@ async def test_the_lock_a_wait_took_is_handed_over_even_when_the_key_cannot_be_r
 
     monkeypatch.setattr(end_priority, 'submit_with_context', saturated)
     # Between the claim that took the lock and the pass's own release guard nothing may fail or suspend.
-    assert await end_priority.wait_for_lock(UID, claims(None, 'token'), None, ended=end_priority.claim_ended) == 'token'
+    assert await end_priority.wait_for_lock(UID, claims(None, 'token'), None, ended=token_claimed) == 'token'
     assert 0 < redis.ttl(end_priority.mark_key(UID)) <= end_priority.MARK_SECONDS  # it lapses by itself
 
 
@@ -236,7 +231,7 @@ async def test_a_spent_pass_budget_stops_the_wait_and_removes_the_key(redis, ste
     monkeypatch.setattr(pass_budget, 'checkpoint', spent)
     before = waits('stopped')
     with pytest.raises(pass_budget.PassBudgetSpent):
-        await end_priority.wait_for_lock(UID, claims(None), None, ended=end_priority.claim_ended)
+        await end_priority.wait_for_lock(UID, claims(None), None, ended=token_claimed)
     assert redis.exists(end_priority.mark_key(UID)) == 0 and steps == []
     assert waits('stopped') == before + 1
 
@@ -251,31 +246,23 @@ async def test_a_backoff_refusal_met_while_waiting_ends_the_wait(redis, steps):
 
 
 @pytest.mark.asyncio
-async def test_the_first_claim_is_counted_in_both_arms_and_only_an_admitted_account_waits(redis, steps):
-    free, busy = waits('free'), waits('busy')
-    # The lock was free: one claim and nothing to wait for, admitted or not.
-    for admitted in (False, True):
-        claim = claims('token')
-        assert await end_priority.first_claim(UID, admitted, claim, ended=end_priority.claim_ended) == 'token'
-        assert len(claim.made) == 1
-    assert waits('free') == free + 2
-    # Held, account not admitted: the answer stands, as on main.
+async def test_the_first_claim_is_counted_and_waits_only_for_a_held_lock(redis, steps):
+    free = waits('free')
+    claim = claims('token')
+    assert await end_priority.first_claim(UID, True, claim, ended=token_claimed) == 'token'
+    assert len(claim.made) == 1 and waits('free') == free + 1 and steps == []
     claim = claims(None, 'late-token')
-    assert await end_priority.first_claim(UID, False, claim, ended=end_priority.claim_ended) is None
-    assert waits('busy') == busy + 1 and len(claim.made) == 1 and steps == []
-    # Held, admitted: the wait.
-    claim = claims(None, 'late-token')
-    assert await end_priority.first_claim(UID, True, claim, ended=end_priority.claim_ended) == 'late-token'
+    assert await end_priority.first_claim(UID, True, claim, ended=token_claimed) == 'late-token'
     assert steps == [1.0] and len(claim.made) == 2
 
 
 @pytest.mark.asyncio
 async def test_a_pass_that_carries_no_end_gets_its_one_claim_and_no_measurement(steps, monkeypatch):
     monkeypatch.setattr(redis_db, 'r', Untouched())
-    counted = {outcome: waits(outcome) for outcome in ('free', 'busy', 'got', 'gave_up', 'stopped')}
+    counted = {outcome: waits(outcome) for outcome in ('free', 'got', 'gave_up', 'stopped')}
     for answer in ('token', None):
         claim = claims(answer)
-        assert await end_priority.first_claim(UID, None, claim, ended=end_priority.claim_ended) is answer
+        assert await end_priority.first_claim(UID, False, claim, ended=token_claimed) is answer
         assert len(claim.made) == 1
     assert counted == {outcome: waits(outcome) for outcome in counted} and steps == []
 
@@ -283,32 +270,28 @@ async def test_a_pass_that_carries_no_end_gets_its_one_claim_and_no_measurement(
 @pytest.mark.asyncio
 async def test_a_backoff_refusal_at_the_first_claim_is_handed_back_uncounted(redis, steps):
     refused = (None, {'v3_blocked_reason': 'target_exists'}, 'backoff')
-    counted = {outcome: waits(outcome) for outcome in ('free', 'busy', 'got', 'gave_up', 'stopped')}
-    for admitted in (False, True):
-        answer = await end_priority.first_claim(UID, admitted, claims(refused), ended=end_priority.observed_claim_ended)
+    counted = {outcome: waits(outcome) for outcome in ('free', 'got', 'gave_up', 'stopped')}
+    for ends_first in (False, True):
+        answer = await end_priority.first_claim(
+            UID, ends_first, claims(refused), ended=end_priority.observed_claim_ended
+        )
         assert answer == refused
     assert counted == {outcome: waits(outcome) for outcome in counted} and steps == []
 
 
-def test_the_role_of_a_pass(monkeypatch):
+def test_the_role_of_a_pass():
     ordinary = dict(on_open=False, derive=False, internal_end=False, first_pass=True)
-    for experiments, admitted in (('', False), (EXPERIMENT, True)):
-        monkeypatch.setenv(reliability_experiments.ENV, experiments)
-        # The first pass of an End's delivery: measured in both arms, waits only when admitted.
-        assert end_priority.roles(UID, handoff.USER, background=False, **ordinary) == (admitted, None)
-        assert end_priority.roles(UID, handoff.USER, background=False, **{**ordinary, 'first_pass': False}) == (
-            None,
-            None,
-        )
-        ends_first, watch = end_priority.roles(UID, handoff.BACKGROUND, background=True, **ordinary)
-        assert ends_first is None and (watch is not None) is admitted
-        for other in (
-            dict(background=False),
-            dict(background=True, on_open=True),
-            dict(background=True, derive=True),
-            dict(background=True, internal_end=True),
-        ):
-            assert end_priority.roles(UID, handoff.BACKGROUND, **{**ordinary, **other}) == (None, None)
+    assert end_priority.roles(UID, handoff.USER, background=False, **ordinary) == (True, None)
+    assert end_priority.roles(UID, handoff.USER, background=False, **{**ordinary, 'first_pass': False}) == (False, None)
+    ends_first, watch = end_priority.roles(UID, handoff.BACKGROUND, background=True, **ordinary)
+    assert ends_first is False and watch is not None and watch.uid == UID
+    for other in (
+        dict(background=False),
+        dict(background=True, on_open=True),
+        dict(background=True, derive=True),
+        dict(background=True, internal_end=True),
+    ):
+        assert end_priority.roles(UID, handoff.BACKGROUND, **{**ordinary, **other}) == (False, None)
 
 
 # The background pass's side: the look-out.
@@ -392,37 +375,24 @@ def account(builder, monkeypatch, steps):  # noqa: F811
     return committed, prompts, stored, released, wakes
 
 
+HELD = (None, {'token': 'other'}, None)
+
+
 def lock_held_then_free(monkeypatch, held_claims):
-    answers = [None] * held_claims + ['token']
+    answers = [HELD] * held_claims + [('token', {}, None)]
     made = []
 
-    def acquire(uid, key, promote_llm=False):
+    def acquire(uid, key, gate=None):
         made.append(key)
         return answers.pop(0) if len(answers) > 1 else answers[0]
 
-    monkeypatch.setattr(leases, 'acquire', acquire)
+    monkeypatch.setattr(leases, 'acquire_observed', acquire)
     return made
 
 
 @pytest.mark.asyncio
-async def test_off_an_end_that_finds_the_lock_held_is_busy_at_once_and_redis_is_never_asked(account, monkeypatch):
-    committed, _, _, _, _ = account
-    monkeypatch.delenv(reliability_experiments.ENV, raising=False)
-    monkeypatch.setattr(redis_db, 'r', Untouched())
-    claimed = lock_held_then_free(monkeypatch, 5)
-    busy = waits('busy')
-
-    assert await service.reconcile(UID, lane=handoff.USER) == 'busy'
-    assert len(claimed) == 1 and committed == [] and waits('busy') == busy + 1
-    # A background pass of the same account runs its two model calls without a look at Redis either.
-    monkeypatch.setattr(leases, 'acquire', lambda *a, promote_llm=False: 'token')
-    assert await service.reconcile(UID, background=True) == 'committed'
-
-
-@pytest.mark.asyncio
-async def test_on_the_end_waits_for_the_lock_and_then_runs_its_pass(account, redis, steps, monkeypatch):
+async def test_the_end_waits_for_the_lock_and_then_runs_its_pass(account, redis, steps, monkeypatch):
     committed, prompts, _, _, _ = account
-    monkeypatch.setenv(reliability_experiments.ENV, EXPERIMENT)
     claimed = lock_held_then_free(monkeypatch, 3)
     got = waits('got')
 
@@ -433,10 +403,9 @@ async def test_on_the_end_waits_for_the_lock_and_then_runs_its_pass(account, red
 
 
 @pytest.mark.asyncio
-async def test_on_a_wait_that_runs_out_answers_busy_as_before(account, redis, steps, monkeypatch):
+async def test_a_wait_that_runs_out_answers_busy_as_before(account, redis, steps, monkeypatch):
     committed, _, _, _, _ = account
-    monkeypatch.setenv(reliability_experiments.ENV, EXPERIMENT)
-    monkeypatch.setattr(leases, 'acquire', lambda *a, promote_llm=False: None)
+    monkeypatch.setattr(leases, 'acquire_observed', lambda *a, gate=None: HELD)
     gave_up, busy_passes = waits('gave_up'), metrics.RECONCILES.labels('busy')._value.get()
 
     assert await service.reconcile(UID, lane=handoff.USER) == 'busy'
@@ -446,41 +415,24 @@ async def test_on_a_wait_that_runs_out_answers_busy_as_before(account, redis, st
 
 
 @pytest.mark.asyncio
-async def test_on_only_the_first_pass_of_a_delivery_waits(account, redis, steps, monkeypatch):
-    monkeypatch.setenv(reliability_experiments.ENV, EXPERIMENT)
-    monkeypatch.setattr(leases, 'acquire', lambda *a, promote_llm=False: None)
+async def test_only_the_first_pass_of_a_delivery_waits(account, redis, steps, monkeypatch):
+    monkeypatch.setattr(leases, 'acquire_observed', lambda *a, gate=None: HELD)
     assert await service.reconcile(UID, lane=handoff.USER, _pass=1) == 'busy'
     assert await service.reconcile(UID, lane=handoff.USER, _seed_ceiling=(1, 1, 2)) == 'busy'
     assert steps == []
 
 
 @pytest.mark.asyncio
-async def test_on_passes_that_carry_no_end_do_not_wait(account, redis, steps, monkeypatch):
-    monkeypatch.setenv(reliability_experiments.ENV, EXPERIMENT)
-    monkeypatch.setattr(leases, 'acquire', lambda *a, promote_llm=False: None)
+async def test_passes_that_carry_no_end_do_not_wait(account, redis, steps, monkeypatch):
+    monkeypatch.setattr(leases, 'acquire_observed', lambda *a, gate=None: HELD)
     assert await service.reconcile(UID, background=True) == 'busy'
     assert await service.reconcile(UID) == 'busy'
     assert steps == [] and redis.exists(end_priority.mark_key(UID)) == 0
 
 
 @pytest.mark.asyncio
-async def test_on_the_lean_pass_waits_through_its_own_claim(account, redis, steps, monkeypatch):
-    committed, _, _, _, _ = account
-    monkeypatch.setenv(reliability_experiments.ENV, EXPERIMENT + ',lean_builder_pass')
-    answers = [(None, {'token': 'other'}, None), (None, {'token': 'other'}, None), ('token', {}, None)]
-    monkeypatch.setattr(leases, 'acquire_observed', lambda uid, key, gate=None: answers.pop(0))
-    page = store.PendingPage([], True)
-    monkeypatch.setattr(store, 'clear_terminal_pending', lambda uid, token, lease_row=None: (None, page))
-    monkeypatch.setattr(store, 'adoptable', lambda *a, **kw: {})
-
-    assert await service.reconcile(UID, lane=handoff.USER) == 'committed'
-    assert steps == [1.0, 1.0] and len(committed) == 1 and answers == []
-
-
-@pytest.mark.asyncio
-async def test_on_a_background_pass_steps_aside_and_no_answered_stretch_is_asked_again(account, redis, monkeypatch):
+async def test_a_background_pass_steps_aside_and_no_answered_stretch_is_asked_again(account, redis, monkeypatch):
     committed, prompts, stored, released, wakes = account
-    monkeypatch.setenv(reliability_experiments.ENV, EXPERIMENT)
     answer = service.models.outline
 
     def model_while_an_end_arrives(uid, prompt):
@@ -519,12 +471,10 @@ def written(row):
 @pytest.mark.asyncio
 async def test_a_pass_that_stepped_aside_writes_what_an_undisturbed_pass_writes(account, redis, monkeypatch):
     committed, prompts, stored, _, _ = account
-    monkeypatch.delenv(reliability_experiments.ENV, raising=False)
     assert await service.reconcile(UID, background=True) == 'committed'
     baseline_rows, baseline_cache, baseline_prompts = committed[0][4], committed[0][5], list(prompts)
     committed.clear(), prompts.clear(), stored.clear()
 
-    monkeypatch.setenv(reliability_experiments.ENV, EXPERIMENT)
     end_priority.announce(UID, 'test-waiter')
     assert await service.reconcile(UID, background=True) == 'raced'  # before the first call
     assert prompts == [] and committed == []
@@ -537,18 +487,16 @@ async def test_a_pass_that_stepped_aside_writes_what_an_undisturbed_pass_writes(
 
 
 @pytest.mark.asyncio
-async def test_on_a_background_pass_with_no_end_waiting_runs_to_its_commit(account, redis, monkeypatch):
+async def test_a_background_pass_with_no_end_waiting_runs_to_its_commit(account, redis, monkeypatch):
     committed, prompts, _, _, wakes = account
-    monkeypatch.setenv(reliability_experiments.ENV, EXPERIMENT)
     assert await service.reconcile(UID, background=True) == 'committed'
     assert len(prompts) == 2 and len(committed) == 1 and wakes == []
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize('kwargs', [dict(lane=handoff.USER), dict(), dict(background=True, internal_end=True)])
-async def test_on_a_pass_somebody_waits_for_never_steps_aside(account, redis, monkeypatch, kwargs):
+async def test_a_pass_somebody_waits_for_never_steps_aside(account, redis, monkeypatch, kwargs):
     committed, prompts, _, _, _ = account
-    monkeypatch.setenv(reliability_experiments.ENV, EXPERIMENT)
     end_priority.announce(UID, 'test-waiter')
     assert await service.reconcile(UID, **kwargs) == 'committed'
     assert len(prompts) == 2 and len(committed) == 1
@@ -556,9 +504,8 @@ async def test_on_a_pass_somebody_waits_for_never_steps_aside(account, redis, mo
 
 
 @pytest.mark.asyncio
-async def test_on_a_redis_fault_lets_the_background_pass_finish(account, monkeypatch):
+async def test_a_redis_fault_lets_the_background_pass_finish(account, monkeypatch):
     committed, prompts, _, _, _ = account
-    monkeypatch.setenv(reliability_experiments.ENV, EXPERIMENT)
     broken = Broken()
     monkeypatch.setattr(redis_db, 'r', broken)
     assert await service.reconcile(UID, background=True) == 'committed'
@@ -566,9 +513,8 @@ async def test_on_a_redis_fault_lets_the_background_pass_finish(account, monkeyp
 
 
 @pytest.mark.asyncio
-async def test_on_a_spent_allowance_lets_the_background_pass_finish(account, redis, monkeypatch):
+async def test_a_spent_allowance_lets_the_background_pass_finish(account, redis, monkeypatch):
     committed, prompts, _, _, wakes = account
-    monkeypatch.setenv(reliability_experiments.ENV, EXPERIMENT)
     end_priority.announce(UID, 'test-waiter')
     redis.set(end_priority.yields_key(UID), end_priority.YIELDS_PER_WINDOW, ex=60)
     assert await service.reconcile(UID, background=True) == 'committed'
@@ -578,7 +524,6 @@ async def test_on_a_spent_allowance_lets_the_background_pass_finish(account, red
 @pytest.mark.asyncio
 async def test_a_yield_whose_wake_cannot_be_created_fails_the_task_and_frees_the_lock(account, redis, monkeypatch):
     _, _, _, released, _ = account
-    monkeypatch.setenv(reliability_experiments.ENV, EXPERIMENT)
     end_priority.announce(UID, 'test-waiter')
 
     def refuse(uid, **kwargs):
@@ -592,21 +537,10 @@ async def test_a_yield_whose_wake_cannot_be_created_fails_the_task_and_frees_the
 
 
 @pytest.mark.asyncio
-async def test_the_switch_is_per_account(account, redis, steps, monkeypatch):
-    monkeypatch.delenv(reliability_experiments.ENV, raising=False)
-    monkeypatch.setattr(reliability_experiments, '_resolver', lambda name, uid: name == EXPERIMENT and uid == 'in')
-    lock_held_then_free(monkeypatch, 1)
-    assert await service.reconcile('out', lane=handoff.USER) == 'busy'
-    assert steps == []
-    lock_held_then_free(monkeypatch, 1)
-    assert await service.reconcile('in', lane=handoff.USER) == 'committed'
-    assert steps == [1.0]
-    # The key is the account's own: a background pass of an account outside the rule does not look for it.
-    monkeypatch.setattr(leases, 'acquire', lambda *a, promote_llm=False: 'token')
-    account[2].clear()  # no stored outlines: each pass below has model calls to make
+async def test_a_waiting_end_stops_only_its_own_accounts_background_pass(account, redis):
     end_priority.announce('in', 'test-waiter')
     assert await service.reconcile('out', background=True) == 'committed'
-    account[2].clear()
+    account[2].clear()  # no stored outlines: the pass below has model calls to make
     assert await service.reconcile('in', background=True) == 'raced'
 
 
@@ -670,7 +604,7 @@ async def test_lost_announce_response_recovers_and_cleans_its_waiter(redis, step
         return len(marks) > 1
 
     monkeypatch.setattr(end_priority, 'announce', lose_first_response)
-    assert await end_priority.wait_for_lock(UID, claims(None, 'token'), None, ended=end_priority.claim_ended) == 'token'
+    assert await end_priority.wait_for_lock(UID, claims(None, 'token'), None, ended=token_claimed) == 'token'
     assert len(marks) == 2 and marks[0] == marks[1]
     assert redis.exists(end_priority.mark_key(UID)) == 0
 

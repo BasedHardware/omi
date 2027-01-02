@@ -1,11 +1,11 @@
-"""Experiment ``batch_frame_outcomes``: source-frame verdicts for a completed batch upload.
+"""Source-frame verdicts for a completed batch upload.
 
 The status of a completed upload names, per ``(capture_root, clock_epoch)``, which
 source frames ended as transcript text and which were evaluated and are empty. A
 frame without certain evidence gets no verdict; nothing here infers a position
 from capture clocks or file order.
 
-Each piece is called from the production function it extends, behind the switch:
+Each piece is called from the production function it extends:
 
 - intake (``accept_upload``) records which source frames each staged unit holds.
   The only other copy is inside the encrypted staged audio, which the status
@@ -23,8 +23,6 @@ from collections import defaultdict
 import json
 import logging
 
-
-from config import reliability_experiments
 from utils.batch_pipeline.contracts import MAX_PROJECTION_PARTS
 from utils.batch_pipeline.held_terminal import OPERATOR_INTENTS
 from utils.batch_pipeline.repair_lineage import recorded_lineage
@@ -42,11 +40,6 @@ SETTLED_RECOVERY_STATES = (None, 'recovered')
 MAX_RUNS_BYTES = 256 * 1024
 MAX_PART_SPANS = 1024
 MAX_RANGES = 4096
-
-
-def intake_fields(uid: str, units: dict) -> dict:
-    """What an accepted upload adds to its intake row: the frame runs for an account the flag admits, else nothing."""
-    return intake_runs(units) if reliability_experiments.enabled('batch_frame_outcomes', uid) else {}
 
 
 def intake_runs(units: dict) -> dict:
