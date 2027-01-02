@@ -572,8 +572,9 @@ async def send_credit_limit_notification(user_id: str) -> None:
     title, body = await generate_credit_limit_notification(user_id, name)
 
     # Send notification
-    delivered = await send_notification_async(user_id, title, body)
-    if delivered <= 0:
+    try:
+        await send_notification_async(user_id, title, body, raise_on_send_error=True)
+    except RuntimeError:
         return
 
     # Cache that notification was sent (6 hours TTL). Offloaded: the Redis write is sync and blocks
@@ -606,8 +607,9 @@ async def send_silent_user_notification(user_id: str) -> None:
     title, body = generate_silent_user_notification(name)
 
     # Send notification
-    delivered = await send_notification_async(user_id, title, body)
-    if delivered <= 0:
+    try:
+        await send_notification_async(user_id, title, body, raise_on_send_error=True)
+    except RuntimeError:
         return
 
     # Cache that notification was sent (24 hours TTL). Offloaded: the Redis write is sync and blocks
