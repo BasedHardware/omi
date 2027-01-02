@@ -78,12 +78,13 @@ ACTION_ITEMS_LIST_HOT_CLIENT_MAX: int = _hot_client_max()
 _BOOST_EXEMPT_DEFAULT = (
     "storefront:plans,import:upload,action_items:list,action_items:list_hot_client,static_map:get,"
     "dev:memories,dev:memories_write_burst,dev:conversations,dev:conversations_from_segments,"
-    "mcp:oauth_url_client,mcp:oauth_url_client_global,screen_task:gate,screen_task:gate_daily,users:budget_choice,"
+    "mcp:oauth_url_client,mcp:oauth_url_client_global,mcp:client_registration,mcp:client_registration_global,screen_task:gate,screen_task:gate_daily,users:budget_choice,"
     "conversations:task-presence,google_calendar:selection,diagnostics:chunk-upload,"
     "conversations:historical_summary_open,conversations:historical_summary_open_daily,phone:verify,"
     "realtime:session,connectors:synthesize,knowledge_graph:extract,"
     "apps:generate,apps:generate_description,apps:generate_description_emoji,"
     "speech_profile:upload,x:sync,search:overview,conversations:reprocess,tools:search"
+
 )
 _RATE_LIMIT_BOOST_EXEMPT_RAW: str = os.getenv("RATE_LIMIT_BOOST_EXEMPT", _BOOST_EXEMPT_DEFAULT)
 
@@ -195,6 +196,12 @@ RATE_POLICIES: dict[str, tuple[int, int]] = {
     # a reconnect storm into a 429 death-spiral, so this is sized for heavy multi-session
     # use rather than a single client. Tune via RATE_LIMIT_BOOST for events.
     "mcp:sse": (2000, 3600),
+    # RFC 7591 registration is public and writes one durable OAuth client.
+    # The connection peer is the load balancer, so the budget is keyed by the
+    # normalized redirect host (one host cannot exhaust everyone else's) and
+    # composed with the fleet-wide backstop below.
+    "mcp:client_registration": (120, 3600),
+    "mcp:client_registration_global": (1200, 3600),
     # Action items — lightweight Firestore writes from MCP clients (no LLM), but
     # an agent can loop, so cap creation per hour. Complete/update/delete operate
     # on existing tasks and ride the shared mcp:sse / per-request auth limits.

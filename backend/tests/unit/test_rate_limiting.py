@@ -187,6 +187,19 @@ class TestBoostExemption(unittest.TestCase):
             for boost in (2.0, 100.0, 1000.0):
                 self.assertEqual(get_effective_limit(policy, boost=boost), base)
 
+    def test_mcp_client_registration_budget_is_exempt_by_default(self):
+        """POST /api/oauth/register is public and unauthenticated.
+
+        Its 120/hour per-redirect-host budget and the fleet-wide backstop are
+        the only things bounding how many client documents callers can create;
+        at boost=100 the per-host budget would become 12,000/hour.
+        """
+        for policy in ("mcp:client_registration", "mcp:client_registration_global"):
+            self.assertIn(policy, BOOST_EXEMPT_POLICIES)
+            base = RATE_POLICIES[policy]
+            for boost in (2.0, 100.0, 1000.0):
+                self.assertEqual(get_effective_limit(policy, boost=boost), base)
+
     def test_exempt_policy_ignores_the_boost(self):
         """(b) The exempt policy enforces its base limit under any boost."""
         base = RATE_POLICIES["action_items:list"]

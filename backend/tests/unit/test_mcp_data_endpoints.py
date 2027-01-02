@@ -9,13 +9,14 @@ stubbing pattern in test_mcp_search_memories.py.
 from datetime import datetime, timezone
 import asyncio
 import json
-from unittest.mock import patch, MagicMock
+from unittest.mock import AsyncMock, patch, MagicMock
 import os
 import sys
 from types import ModuleType, SimpleNamespace
 
 import pytest
-from fastapi import HTTPException
+from fastapi import FastAPI, HTTPException
+from fastapi.testclient import TestClient
 
 pytestmark = pytest.mark.usefixtures('nothing_deleted')
 
@@ -762,6 +763,103 @@ def test_authorize_redirect_builder_preserves_existing_query():
         'https://chatgpt.com/connector_platform_oauth_redirect?client=chatgpt&code=code-1&state=s1'
         '&iss=https%3A%2F%2Fapi.omi.me'
     )
+
+
+def test_authorization_metadata_advertises_dynamic_registration():
+    metadata = sse.oauth_authorization_server_metadata()
+
+    assert metadata['registration_endpoint'] == f'{sse.MCP_AUTHORIZATION_SERVER_URL}/api/oauth/register'
+
+
+def test_dynamic_registration_returns_public_pkce_client_over_http():
+    created_at = datetime(2026, 8, 21, tzinfo=timezone.utc)
+    registered = {
+        'id': 'omi-dcr-test',
+        'name': 'Gemini Spark',
+        'allowed_redirect_uris': ['https://accounts.google.com/gemini-oauth-cb'],
+        'created_at': created_at,
+    }
+    app = FastAPI()
+    app.include_router(sse.router)
+
+    with (
+        patch.object(sse, 'run_blocking', new=AsyncMock(side_effect=[None, None, registered])) as run_blocking,
+        patch.object(sse.mcp_oauth_db, 'register_dynamic_public_client'),
+    ):
+        response = TestClient(app).post(
+            '/api/oauth/register',
+            json={
+                'redirect_uris': ['https://accounts.google.com/gemini-oauth-cb'],
+                'client_name': 'Gemini Spark',
+                'grant_types': ['authorization_code', 'refresh_token'],
+            },
+        )
+
+    assert response.status_code == 201
+    assert response.json() == {
+        'client_id': 'omi-dcr-test',
+        'client_id_issued_at': int(created_at.timestamp()),
+        'redirect_uris': ['https://accounts.google.com/gemini-oauth-cb'],
+        'client_name': 'Gemini Spark',
+        'token_endpoint_auth_method': 'none',
+        'grant_types': ['authorization_code', 'refresh_token'],
+        'response_types': ['code'],
+    }
+    # Backstop first, then the per-redirect-host bucket; never the peer address.
+    assert run_blocking.await_args_list[0].args[2:] == ('global', 'mcp:client_registration_global')
+    assert run_blocking.await_args_list[1].args[2:] == ('host:accounts.google.com', 'mcp:client_registration')
+
+
+@pytest.mark.parametrize(
+    'redirect_uris, expected',
+    [
+        (['https://Accounts.Google.com/cb'], 'host:accounts.google.com'),
+        (['https://bücher.example/cb'], 'host:xn--bcher-kva.example'),
+        (['not a uri'], 'host:invalid'),
+        ([], 'host:invalid'),
+        ('https://x.example', 'host:invalid'),
+        ([42], 'host:invalid'),
+    ],
+)
+def test_registration_rate_limit_key_is_the_redirect_host(redirect_uris, expected):
+    assert sse._registration_rate_limit_key(redirect_uris) == expected
+
+
+@pytest.mark.asyncio
+async def test_registration_budget_is_not_shared_between_callers_behind_the_balancer():
+    # Two callers with the same load-balancer peer but different redirect hosts
+    # must land in different buckets.
+    keys = []
+
+    async def fake_run_blocking(_executor, _fn, key, policy):
+        keys.append((key, policy))
+
+    request = SimpleNamespace(client=SimpleNamespace(host='10.0.0.1'))
+    for host in ('a.example', 'b.example'):
+        payload = sse.McpClientRegistrationRequest(
+            redirect_uris=[f'https://{host}/cb'], token_endpoint_auth_method='client_secret_post'
+        )
+        with patch.object(sse, 'run_blocking', new=fake_run_blocking):
+            await sse.mcp_register_client(request, payload)
+
+    per_host = {key for key, policy in keys if policy == 'mcp:client_registration'}
+    assert per_host == {'host:a.example', 'host:b.example'}
+
+
+@pytest.mark.asyncio
+async def test_dynamic_registration_rejects_confidential_clients_before_write():
+    request = SimpleNamespace(client=SimpleNamespace(host='203.0.113.10'))
+    payload = sse.McpClientRegistrationRequest(
+        redirect_uris=['https://accounts.google.com/gemini-oauth-cb'],
+        token_endpoint_auth_method='client_secret_post',
+    )
+
+    with patch.object(sse, 'run_blocking', new=AsyncMock(return_value=None)) as run_blocking:
+        response = await sse.mcp_register_client(request, payload)
+
+    assert response.status_code == 400
+    assert json.loads(response.body)['error'] == 'invalid_client_metadata'
+    assert run_blocking.await_count == 2
 
 
 def test_authorize_request_accepts_chatgpt_public_client():

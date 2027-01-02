@@ -29,6 +29,7 @@ from utils.mcp_scopes import MCP_FULL_ACCESS_SCOPES, MCP_SUPPORTED_SCOPES
 from utils.mcp_server.auth import MCPAuthContext
 from utils.mcp_server.errors import ToolExecutionError, authorization_denied_error
 from utils.mcp_server.metadata import (
+    MCP_REGISTRATION_ENDPOINT,
     MCP_LEGACY_PROTECTED_RESOURCE_METADATA_URL,
     MCP_PROTECTED_RESOURCE_METADATA_URL,
 )
@@ -263,7 +264,7 @@ class TestRouteParity:
     def test_authorization_server_metadata(self, client):
         doc = client.get("/.well-known/oauth-authorization-server").json()
         assert doc["issuer"]
-        assert "client_registration_endpoint" not in doc  # no DCR/CIMD claimed
+        assert doc["registration_endpoint"] == MCP_REGISTRATION_ENDPOINT
         assert doc["code_challenge_methods_supported"] == ["S256"]
 
     def test_sse_info_advertises_canonical_endpoint_on_legacy_path(self, client):
