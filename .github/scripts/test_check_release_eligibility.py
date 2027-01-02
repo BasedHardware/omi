@@ -397,7 +397,7 @@ class WorkflowContractTests(unittest.TestCase):
             workflow.read_text(encoding="utf-8").replace("  contents: read", "  contents: read\n  actions: write"),
             encoding="utf-8",
         )
-        self.assertIn("release eligibility must use only contents: read and actions: read permissions", CHECKER.validate(root))
+        self.assertIn("release eligibility must use only contents: read, actions: read and pull-requests: read permissions", CHECKER.validate(root))
 
     def test_ambiguous_workflow_sha_is_rejected(self) -> None:
         root = self.fixture_root()

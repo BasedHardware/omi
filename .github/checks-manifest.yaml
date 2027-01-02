@@ -2621,12 +2621,13 @@ checks:
     lanes: ["local", "ci"]
     reason: "Verify unbounded Firestore collection scan AST lint and allow-full-scan exemptions"
   - id: red-line-path-notice
-    command: ["python3", ".github/scripts/check_red_line_paths.py", "--changed-files", "{changed_files}"]
+    command: ["python3", ".github/scripts/check_red_line_paths.py", "--changed-files", "{changed_files}", "--pr-body-file", "{pr_body_file}"]
     triggers: ["backend/routers/payment.py", "backend/**/dsar_export*.py", "backend/utils/notifications.py", "backend/utils/other/notifications.py", "backend/utils/notification_text.py", "backend/utils/llm/notifications.py", "backend/utils/llm/proactive_notification.py", ".github/scripts/check_red_line_paths.py", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
     local: fast
     ci_p90_s: 0.1
-    reason: "Emit a clear Hygiene red-line notice on edits to payments, DSAR exports, or bulk notification copy"
+    requires_pr_body: true
+    reason: "Require a David approval link for payment edits and warn on DSAR exports or bulk notification copy"
   - id: red-line-path-notice-tests
     command: ["python3", ".github/scripts/test_check_red_line_paths.py"]
     triggers: [".github/scripts/check_red_line_paths.py", ".github/scripts/test_check_red_line_paths.py", ".github/checks-manifest.yaml"]

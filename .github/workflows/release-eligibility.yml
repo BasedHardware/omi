@@ -19,6 +19,7 @@ on:
 permissions:
   contents: read
   actions: read
+  pull-requests: read
 
 env:
   # Abort a git HTTP transfer that stays under 1 KB/s for 60 s, so actions/checkout
@@ -200,6 +201,16 @@ jobs:
             echo "after=$(git rev-parse --verify HEAD)" >> "$GITHUB_OUTPUT"
           fi
           echo "proof_ref=$proof_ref" >> "$GITHUB_OUTPUT"
+
+      # The deterministic manifest skips PR bodies. Resolve each payment
+      # change against its own live PR before accepting the group.
+      - name: Check queued payment approvals
+        if: github.event_name == 'merge_group'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 .github/scripts/check_red_line_paths.py --merge-group \
+            "${{ steps.range.outputs.before }}" "${{ steps.range.outputs.after }}"
 
       - name: Verify release eligibility
         if: github.event_name != 'push' || steps.reuse.outputs.matched != 'true'
