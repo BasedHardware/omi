@@ -1047,7 +1047,7 @@ async def admit_recording(store, pending, *, now=None, provider_outbox_factory=N
         record_raw_gaps.admitted(raw_gaps)
         return {'outcome': 'partial'}
     record_parity_shadow.offer(
-        pending, current, chunks, units, finishes, client, artifacts, protection, untrusted_pin, retained_record_units
+        store, pending, current, chunks, units, finishes, artifacts, protection, untrusted_pin, retained_record_units
     )
     if not direct and handback is None and await _native_record_cohort_contains(uid, go_owns=bool(go_terminal)):
         allowed = {private_cloud_sync_bucket, derived_audio_bucket(), canonical_regional_bucket()}

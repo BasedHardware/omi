@@ -59,7 +59,9 @@ type sessionHTTP struct {
 	// nativeRecord admits the native_record and wal kinds (GO_BATCH_SESSION_NATIVE_RECORD).
 	nativeRecord bool
 	walkRecord   recordaudio.Walk
-	recordSlots  chan struct{}
+	// recordReadable asks the privacy authority whether a prepare may still read a recording.
+	recordReadable func(ctx context.Context, uid, conversation string, generation int64) error
+	recordSlots    chan struct{}
 	// cohere is nil until its migration is installed.
 	cohere *cohereLane
 }

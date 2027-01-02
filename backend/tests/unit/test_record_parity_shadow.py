@@ -6,11 +6,13 @@ import io
 import json
 import threading
 import wave
+from types import SimpleNamespace
 
 import httpx
 import pytest
 
 from config import go_batch
+from database.batch_pipeline_privacy import BatchPrivacyBlocked, privacy_owner_key
 from utils.batch_pipeline import go_session, record_parity_shadow as shadow
 from utils.batch_pipeline.go_transport import AdmissionFailure, GoAdmissionRefused, GoAdmissionUnavailable
 
@@ -63,6 +65,18 @@ def probe(monkeypatch):
         ]
         units = [(BASE, 4 / RATE, [ref(first)]), (BASE + 4 / RATE, 4 / RATE, [ref(second, path=PATH + '2')])]
         walked = None
+        allowed = None  # How many fence checks pass before the recording is deleted.
+        reads = 0
+
+        def fence(self):
+            if self.allowed == 0:
+                raise BatchPrivacyBlocked('conversation_deleted')
+            if self.allowed is not None:
+                self.allowed -= 1
+
+        def read(self, ref):
+            self.reads += 1
+            return sources[ref['path']]
 
         def workerd(self, method, path, uid, body=None, **kwargs):
             wire = json.loads(body)
@@ -95,9 +109,10 @@ def probe(monkeypatch):
                     self.chunks,
                     self.units,
                     {'inventory': 'i' * 64, 'strict_overlap': False, 'snapshot': 1, 'current': 1},
-                    lambda r: sources[r['path']],
+                    self.read,
                     self.walk,
                     protection,
+                    self.fence,
                 )
                 await asyncio.gather(*(asyncio.all_tasks() - {asyncio.current_task()}))
 
@@ -233,6 +248,7 @@ def test_a_cut_moved_by_name_rounding_is_walked_again_on_the_exact_clock(probe):
         (GoAdmissionUnavailable(reason=AdmissionFailure.HTTP), 'go_refused', True),
         (GoAdmissionRefused(reason=AdmissionFailure.FORBIDDEN), 'go_refused', True),
         (GoAdmissionUnavailable(reason=AdmissionFailure.CONNECT), 'error', False),
+        (go_session.AdmissionPrivacyBlocked(), 'fenced', False),
     ],
 )
 def test_refusals_are_counted_by_closed_cause(probe, refusal, outcome, timed):
@@ -271,7 +287,7 @@ def test_one_comparison_at_a_time(probe):
         before = counts()
         pending = {'privacy_generation': 4, 'conversation_id': CID}
         current = {'record_lane_owner': 'batch_live_v1', 'record_upload_revision': 3, 'language': 'en'}
-        shadow.start(OWNER, pending, current, probe.chunks, probe.units, {}, None, None, 'standard')
+        shadow.start(OWNER, pending, current, probe.chunks, probe.units, {}, None, None, 'standard', None)
         assert counts() == before and probe.posts == []
     finally:
         shadow._slot.release()
@@ -293,7 +309,16 @@ def test_a_read_in_progress_never_blocks_the_loop(probe, monkeypatch):
     async def run():
         sources = {PATH: bytes(range(8)), PATH + '2': bytes(range(8, 16))}
         shadow.start(
-            OWNER, pending, current, probe.chunks, probe.units, {}, lambda r: sources[r['path']], None, 'standard'
+            OWNER,
+            pending,
+            current,
+            probe.chunks,
+            probe.units,
+            {},
+            lambda r: sources[r['path']],
+            None,
+            'standard',
+            lambda: None,
         )
         assert not entered.is_set()  # start() returned before any I/O
         while not entered.is_set():
@@ -304,3 +329,88 @@ def test_a_read_in_progress_never_blocks_the_loop(probe, monkeypatch):
     before = counts()
     asyncio.run(run())
     assert counts()['match', 'standard', 'short'] == before['match', 'standard', 'short'] + 1
+
+
+@pytest.mark.parametrize('allowed,posts,reads', [(0, 0, 0), (1, 1, 0), (2, 1, 1)])
+def test_a_deletion_stops_prepare_and_every_later_read(probe, caplog, allowed, posts, reads):
+    """Deleted before prepare, between prepare and the reread, and between two objects."""
+    probe.allowed = allowed
+    with caplog.at_level('DEBUG'):
+        assert probe.compare() == [('fenced', 'standard', 'short')]
+    assert (len(probe.posts), probe.reads) == (posts, reads)
+    assert not any(secret in caplog.text for secret in (OWNER, CID, PATH))
+
+
+def test_a_deletion_stops_the_second_walk_before_its_next_object(probe):
+    with_exact_starts(probe, [BASE, BASE + 4 / RATE + 0.0001])
+    exact = probe.units
+    probe.units = [exact[0], (BASE + 4 / RATE, 3 / RATE, [ref(bytes(range(8, 16)), path=PATH + '2', offset=1)])]
+    walked = []
+
+    def walk(placed):
+        for chunk, unit in zip(iter(placed), exact):
+            walked.append(chunk['path'])
+            yield unit
+
+    probe.walk = walk
+    probe.allowed = 4  # Prepare, both rereads, then the first walked object.
+    assert probe.compare() == [('fenced', 'standard', 'short')]
+    assert walked == [PATH] and probe.reads == 2
+
+
+def test_an_unreadable_authority_reads_nothing(probe):
+    def unavailable():
+        raise RuntimeError('authority unavailable')
+
+    probe.fence = unavailable
+    assert probe.compare() == [('error', 'standard', 'short')]
+    assert probe.posts == [] and probe.reads == 0
+
+
+USER, CARD, GONE = f'users/{OWNER}', f'users/{OWNER}/conversations/{CID}', f'users/{OWNER}/deleted_conversations/{CID}'
+PRIVACY, WIPE = f'batch_pipeline_privacy/{privacy_owner_key(OWNER)}', f'account_deletions/{OWNER}'
+KEPT = {'record_lane_owner': 'batch_live_v1', 'private_cloud_sync_enabled': True}
+
+
+class Documents:
+    def __init__(self, rows, path=''):
+        self.rows, self.path = rows, path
+
+    def collection(self, name):
+        return Documents(self.rows, f'{self.path}/{name}'.strip('/'))
+
+    document = collection
+
+    def get(self, **_):
+        row = self.rows.get(self.path)
+        return SimpleNamespace(exists=row is not None, to_dict=lambda: row, update_time=None)
+
+
+@pytest.mark.parametrize(
+    'changed',
+    [
+        {GONE: {'conversation_id': CID}},
+        {CARD: {**KEPT, 'deleted': True}},
+        {
+            CARD: {**KEPT, 'deleted': True, 'sync_merged_into': 'survivor'},
+            f'users/{OWNER}/conversations/survivor': KEPT,
+        },
+        {CARD: {**KEPT, 'discarded': True}},
+        {CARD: {**KEPT, 'private_cloud_sync_enabled': False}},
+        {CARD: None},
+        {USER: {'private_cloud_sync_enabled': False}},
+        {USER: {'data_protection_level': 'e2ee'}},
+        {USER: None},
+        {PRIVACY: {'generation': 5}},
+        {PRIVACY: {'generation': 4, 'purging': True}},
+        {WIPE: {'wipe_status': 'pending'}},
+    ],
+)
+def test_the_fence_reads_the_live_authority_every_time(changed):
+    rows = {USER: {'data_protection_level': 'enhanced'}, CARD: KEPT, PRIVACY: {'generation': 4}}
+    store = SimpleNamespace(client=Documents(rows))
+    check = shadow.privacy_fence(store, {'owner_id': OWNER, 'conversation_id': CID, 'privacy_generation': 4})
+    check()
+    rows.update(changed)
+    with pytest.raises(BatchPrivacyBlocked):
+        check()

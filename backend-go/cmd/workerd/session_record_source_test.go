@@ -3,13 +3,17 @@ package main
 import (
 	"context"
 	"errors"
+	"net/http"
 	"net/http/httptest"
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/recordaudio"
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionprivacy"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore/docstoretest"
 	"github.com/BasedHardware/omi/backend-go/internal/session"
 )
 
@@ -73,6 +77,8 @@ func sourceRequest(ctx context.Context, edge sessionHTTP, wire sessionAdmissionW
 	return w
 }
 
+func recordAllowed(context.Context, string, string, int64) error { return nil }
+
 func testSourceWire() sessionAdmissionWire {
 	summary := recordaudio.Summary{Pieces: []recordaudio.Piece{{Bucket: "b", Path: "p", Generation: 1, Metageneration: 1}}}
 	src := &recordSource{Prepare: true, Revision: 1, Tail: recordaudio.Tail{Inventory: summary.InventoryDigest(), Current: recordCapture + 6}, Meta: session.Metadata{EngineEpoch: 1, Fresh: true, ConversationID: "recording", Language: "multi"}}
@@ -82,7 +88,7 @@ func testSourceWire() sessionAdmissionWire {
 func TestRecordBurst(t *testing.T) {
 	var busy, reads atomic.Int32
 	entered := make(chan struct{}, 16)
-	edge := sessionHTTP{nativeRecord: true, recordSlots: make(chan struct{}, recordReadSlots), observeIntake: func(outcome string) {
+	edge := sessionHTTP{nativeRecord: true, recordReadable: recordAllowed, recordSlots: make(chan struct{}, recordReadSlots), observeIntake: func(outcome string) {
 		if outcome == "record_busy" {
 			busy.Add(1)
 		}
@@ -141,7 +147,7 @@ func TestRecordBurst(t *testing.T) {
 // The edge has no store, queue or intake, so any write would panic.
 func TestRecordPrepareOnly(t *testing.T) {
 	reads := 0
-	edge := sessionHTTP{recordSlots: make(chan struct{}, recordReadSlots)}
+	edge := sessionHTTP{recordReadable: recordAllowed, recordSlots: make(chan struct{}, recordReadSlots)}
 	edge.walkRecord = func(_ context.Context, _, _ string, emit func(string, string, int64, int64, float64, []byte) error) error {
 		reads++
 		return emit("b", "p", 1, 1, 1700000000.5, []byte{1, 0, 2, 0})
@@ -170,6 +176,7 @@ func TestRecordPrepareOnly(t *testing.T) {
 func TestRecordDeadlineAndGeneration(t *testing.T) {
 	f := openRecordBench(t, true)
 	edge := f.edge
+	edge.recordReadable = recordAllowed
 	edge.recordSlots = make(chan struct{}, recordReadSlots)
 	wire := testSourceWire()
 	generation := int64(1)
@@ -207,5 +214,111 @@ func TestRecordDeadlineAndGeneration(t *testing.T) {
 	}
 	if f.count("SELECT count(*) FROM session_chunks") != 0 {
 		t.Fatal("published after refusal")
+	}
+}
+
+// The refused prepare must not open one object, whichever authority row refuses it.
+func TestRecordPrepareRefusesBeforeReadingFencedAudio(t *testing.T) {
+	t.Parallel()
+	const (
+		card    = "users/owner/conversations/recording"
+		user    = "users/owner"
+		gone    = "users/owner/deleted_conversations/recording"
+		account = "account_deletions/owner"
+	)
+	privacy := "batch_pipeline_privacy/" + digestRecording("owner")
+	kept := map[string]any{"private_cloud_sync_enabled": true, "deleted": false}
+	for name, c := range map[string]struct {
+		docs   map[string]map[string]any
+		status int
+	}{
+		"live":                 {nil, http.StatusOK},
+		"tombstone":            {map[string]map[string]any{gone: {"conversation_id": "recording"}}, http.StatusGone},
+		"empty tombstone":      {map[string]map[string]any{gone: {}}, http.StatusGone},
+		"deleted row":          {map[string]map[string]any{card: {"private_cloud_sync_enabled": true, "deleted": true}}, http.StatusGone},
+		"recording sync off":   {map[string]map[string]any{card: {"private_cloud_sync_enabled": false}}, http.StatusGone},
+		"missing row":          {map[string]map[string]any{card: nil}, http.StatusGone},
+		"account sync off":     {map[string]map[string]any{user: {"private_cloud_sync_enabled": false}}, http.StatusGone},
+		"end-to-end encrypted": {map[string]map[string]any{user: {"data_protection_level": "e2ee"}}, http.StatusGone},
+		"protection migration": {map[string]map[string]any{user: {"migration_status": map[string]any{"target_level": "enhanced"}}}, http.StatusGone},
+		"generation changed":   {map[string]map[string]any{privacy: {"generation": int64(5)}}, http.StatusGone},
+		"purging":              {map[string]map[string]any{privacy: {"generation": int64(4), "purging": true}}, http.StatusGone},
+		"account deletion":     {map[string]map[string]any{account: {"wipe_status": "pending"}}, http.StatusGone},
+		"missing account":      {map[string]map[string]any{user: nil}, http.StatusGone},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			docs := map[string]map[string]any{user: {"data_protection_level": "enhanced"}, card: kept, privacy: {"generation": int64(4)}}
+			for path, fields := range c.docs {
+				docs[path] = fields
+				if fields == nil {
+					delete(docs, path)
+				}
+			}
+			bench := docstoretest.Open(t)
+			bench.SetAll(t, docs)
+			reads := 0
+			edge := sessionHTTP{nativeRecord: true, recordSlots: make(chan struct{}, recordReadSlots),
+				recordReadable: sessionprivacy.RecordReads(bench.Store),
+				walkRecord: func(_ context.Context, _, _ string, emit func(string, string, int64, int64, float64, []byte) error) error {
+					reads++
+					return emit("b", "p", 1, 1, 1700000000.5, []byte{1, 0, 2, 0})
+				}}
+			wire := testSourceWire()
+			wire.Source.Tail.Current, wire.Source.Meta.PrivacyGeneration = 1700000000.5, 4
+			w := sourceRequest(t.Context(), edge, wire)
+			allowed := c.status == http.StatusOK
+			if w.Code != c.status || (reads == 1) != allowed || !allowed && w.Header().Get("X-Omi-Session-Rejection") != "privacy" {
+				t.Fatal(w.Code, reads, w.Header())
+			}
+		})
+	}
+}
+
+func TestRecordPrepareStopsReadingOnceFenced(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		refusal error
+		status  int
+	}{
+		"deleted":               {session.PrivacyRefusal(false, true), http.StatusGone},
+		"authority unavailable": {errors.New("unavailable"), http.StatusServiceUnavailable},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				var fenced atomic.Bool
+				reads := 0
+				edge := sessionHTTP{nativeRecord: true, recordSlots: make(chan struct{}, recordReadSlots),
+					recordReadable: func(context.Context, string, string, int64) error {
+						if fenced.Load() {
+							return c.refusal
+						}
+						return nil
+					},
+					walkRecord: func(ctx context.Context, _, _ string, _ func(string, string, int64, int64, float64, []byte) error) error {
+						for range 20 {
+							if ctx.Err() != nil {
+								return ctx.Err()
+							}
+							reads++
+							select {
+							case <-time.After(700 * time.Millisecond):
+							case <-ctx.Done():
+							}
+							fenced.Store(true)
+						}
+						return nil
+					}}
+				w := sourceRequest(t.Context(), edge, testSourceWire())
+				if w.Code != c.status || reads != 2 || len(edge.recordSlots) != 0 {
+					t.Fatal(w.Code, reads, len(edge.recordSlots))
+				}
+				edge.recordReadable = nil
+				if w := sourceRequest(t.Context(), edge, testSourceWire()); w.Code != http.StatusServiceUnavailable || reads != 2 {
+					t.Fatal("read without a privacy authority", w.Code, reads)
+				}
+			})
+		})
 	}
 }

@@ -12,6 +12,10 @@ Admission never waits for it and never sees its errors.
 
 - Only `prepare: true` is ever sent. It writes nothing to Postgres or GCS and calls no vendor. The module has no
   commit, claim or custody write.
+- The probe can outlive a deletion, so it reads the live Firestore authority (deletion marker, account, privacy
+  generation, tombstone, conversation) before prepare and before every object it reads again. workerd checks the same
+  rows before it opens an object and every second while it reads. A refusal ends the comparison as `fenced`; no answer
+  ends it as an error. Each check is five reads, so a `shadow:N` read budget must count one per object.
 - workerd checks Python's `inventory_digest` itself and now tags a different listing `record_inventory` (still `503`).
   An older workerd sends no tag, and such recordings count as `go_refused`.
 - Each `chunk_key` binds the SHA-256 of a 30-minute WAV. The probe rebuilds the key from Python's samples at Go's
@@ -28,4 +32,5 @@ Admission never waits for it and never sees its errors.
 | `pcm_mismatch` | Different samples, or Go accepted a hole |
 | `go_busy`, `go_timeout` | No read slot, or over the 25 s limit |
 | `go_refused` | workerd declined, for example at any uncovered frame; the live route would leave it to Python |
+| `fenced` | The recording was deleted, or its privacy changed, before the comparison finished |
 | `error` | No answer from workerd, or the probe's own read failed. Says nothing about parity |

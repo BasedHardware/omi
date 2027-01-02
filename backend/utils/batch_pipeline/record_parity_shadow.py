@@ -7,6 +7,9 @@ Admission hands over what it already proved and never waits. One comparison runs
 that finds it taken is not compared. Prepare writes nothing and calls no vendor, and nothing here can commit: the
 reply is hashed against Python's audio and dropped. Only closed label values leave this module.
 
+It outlives admission, so the owner can delete the recording meanwhile. The live privacy authority is read before
+prepare and before every object read here; workerd does the same for its own read. A refusal ends the comparison.
+
 workerd checks Python's ``inventory_digest`` itself and refuses a different listing. Each ``chunk_key`` binds the
 SHA-256 of one 30-minute WAV, so equal keys prove equal PCM, length and unit cuts; ``record_ranges`` carry the clock.
 """
@@ -22,12 +25,14 @@ import time
 from prometheus_client import Counter, Histogram
 
 from config.audio_archive import derived_audio_bucket
+from config.capture_retention import RETAINED_AT
 from config.go_batch import record_parity_sample_percent, session_log_configured
 from config.record_wal_storage import canonical_regional_bucket
+from database.batch_pipeline_privacy import BatchPrivacyBlocked, assert_batch_write_allowed
 from utils.batch_pipeline import go_native_record, go_session
 from utils.batch_pipeline.go_transport import AdmissionFailure, GoAdmissionUnavailable
 from utils.batch_pipeline.source_audio import read_reference
-from utils.executors import run_blocking, start_background_task, storage_executor
+from utils.executors import db_executor, run_blocking, start_background_task, storage_executor
 from utils.other.storage import private_cloud_sync_bucket
 
 logger = logging.getLogger(__name__)
@@ -47,6 +52,7 @@ OUTCOMES = (
     'go_busy',
     'go_timeout',
     'go_refused',
+    'fenced',
     'error',
 )
 _LABELS = ['protection', 'bucket']
@@ -85,14 +91,55 @@ def sampled(content) -> bool:
     return int(hashlib.sha256(f'record-parity:{content}'.encode()).hexdigest()[:8], 16) % 100 < percent
 
 
-def offer(pending, current, chunks, units, finishes, client, artifacts, protection, untrusted_pin, walk_units):
+def privacy_fence(store, pending):
+    """A live, uncached check that raises BatchPrivacyBlocked once this recording's audio must not be read."""
+    client = getattr(store, 'customer_client', None) or store.client
+    uid, conversation_id = pending['owner_id'], pending['conversation_id']
+
+    def check():
+        rows = {}
+        assert_batch_write_allowed(
+            client,
+            None,
+            uid,
+            conversation_ids=(conversation_id,),
+            expected_generation=pending['privacy_generation'],
+            live_conversations_out=rows,
+            live=True,
+        )
+        row = rows[conversation_id].to_dict() or {}
+        # A merged row passes the authority through its redirect, but its own audio is no longer this recording's.
+        if (
+            not row.get('private_cloud_sync_enabled')
+            or any(row.get(field) for field in ('deleted', 'is_deleted', 'discarded', 'uses_custom_stt'))
+            or RETAINED_AT in row
+        ):
+            raise BatchPrivacyBlocked('recording_privacy_changed')
+
+    return check
+
+
+class _FencedChunks(list):
+    """Checks the fence before the walk takes each chunk, and so before it reads that chunk's object."""
+
+    def __init__(self, chunks, fence):
+        super().__init__(chunks)
+        self._fence = fence
+
+    def __iter__(self):
+        for chunk in super().__iter__():
+            self._fence()
+            yield chunk
+
+
+def offer(store, pending, current, chunks, units, finishes, artifacts, protection, untrusted_pin, walk_units):
     """Offer one recording whose audio admission has proven. Never raises and never waits."""
     try:
         if not sampled(pending['record_content_id']):
             return
         uid, conversation_id = pending['owner_id'], pending['conversation_id']
         allowed = {private_cloud_sync_bucket, derived_audio_bucket(), canonical_regional_bucket()}
-        key = artifacts.key_for_owner(uid)
+        client, key = artifacts.client, artifacts.key_for_owner(uid)
         start(
             uid,
             pending,
@@ -105,13 +152,14 @@ def offer(pending, current, chunks, units, finishes, client, artifacts, protecti
                 uid, conversation_id, placed, client, key, record_source_proof=True, unit_seconds=1800
             ),
             protection.level,
+            privacy_fence(store, pending),
             untrusted_pin=untrusted_pin,
         )
     except Exception:
         logger.warning('event=record_parity_shadow outcome=not_started')
 
 
-def start(uid, pending, current, chunks, units, tail, read, walk, protection, *, untrusted_pin=False):
+def start(uid, pending, current, chunks, units, tail, read, walk, protection, fence, *, untrusted_pin=False):
     """Schedule one comparison, or return when this recording or this moment is not for it. Never waits."""
     reason = go_native_record.ineligible(pending, current, None, untrusted_pin=untrusted_pin, retained=True)
     if reason not in _SWITCH_ONLY or not session_log_configured():
@@ -137,7 +185,15 @@ def start(uid, pending, current, chunks, units, tail, read, walk, protection, *,
     }
     if not _slot.acquire(blocking=False):
         return
-    comparison = _run(uid, source, chunks, list(units), read, walk, labels)
+
+    def fenced_read(ref):
+        fence()
+        return read(ref)
+
+    def fenced_walk(placed):
+        return walk(_FencedChunks(placed, fence))
+
+    comparison = _run(uid, source, chunks, list(units), fenced_read, fenced_walk, fence, labels)
     try:
         # An empty context: these reads must not land in the admission's own stage and read metrics.
         contextvars.Context().run(start_background_task, comparison, name='record_parity_shadow')
@@ -147,10 +203,13 @@ def start(uid, pending, current, chunks, units, tail, read, walk, protection, *,
         raise
 
 
-async def _run(uid, source, chunks, units, read, walk, labels):
+async def _run(uid, source, chunks, units, read, walk, fence, labels):
     outcome = 'error'
     try:
-        outcome = await asyncio.wait_for(_compare(uid, source, chunks, units, read, walk, labels), DEADLINE_SECONDS)
+        comparison = _compare(uid, source, chunks, units, read, walk, fence, labels)
+        outcome = await asyncio.wait_for(comparison, DEADLINE_SECONDS)
+    except BatchPrivacyBlocked:
+        outcome = 'fenced'
     except Exception as error:
         # The type only. The text can quote an object.
         logger.warning('event=record_parity_shadow outcome=error type=%s', type(error).__name__)
@@ -159,14 +218,15 @@ async def _run(uid, source, chunks, units, read, walk, labels):
     COMPARED.labels(outcome, *labels).inc()
 
 
-async def _compare(uid, source, chunks, units, read, walk, labels):
+async def _compare(uid, source, chunks, units, read, walk, fence, labels):
+    await run_blocking(db_executor, fence)
     began = time.monotonic()
     prepared, refused = None, 'error'
     try:
         prepared = await run_blocking(storage_executor, go_session.RetainedRecord, uid, source, False)
     except GoAdmissionUnavailable as error:
         refused = _refusal(error)
-    if prepared is not None or refused not in ('go_busy', 'error'):
+    if prepared is not None or refused not in ('go_busy', 'fenced', 'error'):
         PREPARE_SECONDS.labels(*labels).observe(time.monotonic() - began)
     if prepared is None:
         return refused
@@ -190,6 +250,8 @@ async def _compare(uid, source, chunks, units, read, walk, labels):
 
 
 def _refusal(error):
+    if isinstance(error, go_session.AdmissionPrivacyBlocked):
+        return 'fenced'
     if error.rejection == 'record_busy':
         return 'go_busy'
     if error.rejection == 'record_timeout' or error.reason is AdmissionFailure.TIMEOUT:
