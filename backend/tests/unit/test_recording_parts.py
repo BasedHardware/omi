@@ -4,6 +4,7 @@ import struct
 from types import SimpleNamespace
 
 from google.api_core.exceptions import NotFound
+from google.cloud.firestore import DELETE_FIELD
 import pytest
 
 from config import conversations_v3
@@ -165,7 +166,8 @@ def test_a_poison_row_does_not_stall_the_rows_behind_it(monkeypatch):
     parts.sweep(client, NOW)
     row = refs[0].get().to_dict()
     assert erased[-1] == 'u0' and row['expired'] == ['a']
-    assert 'review_at' not in row and 'review_failures' not in row
+    # The fixture keeps the sentinel; the emulator test proves the removal.
+    assert row['review_at'] is row['review_failures'] is DELETE_FIELD
 
 
 def test_a_legal_hold_defers_only_its_own_row(monkeypatch):
@@ -292,7 +294,10 @@ def test_status_follows_a_chain_of_merges(receipt):
     receipt.rows[(*USER, 'conversations', 'b')] = {'deleted': True, 'sync_merged_into': 'c'}
     assert receipt.poll()['parts'] == ['original_stored'] * 2
     row(receipt, 'c').update(deleted=True, sync_merged_into='a')  # a loop proves nothing
-    assert receipt.poll() is None
+    receipt.read.clear()
+    with pytest.raises(BatchPrivacyBlocked, match='redirect_cycle'):
+        receipt.poll()
+    assert not receipt.read
 
 
 @pytest.mark.parametrize('merge', [smart_merge, manual_merge])

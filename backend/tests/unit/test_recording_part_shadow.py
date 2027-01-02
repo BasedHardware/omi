@@ -172,7 +172,7 @@ def test_an_upload_with_a_handoff_is_ineligible(world):
     assert observe() == {('session_mismatch', 'ineligible'): 1}
 
 
-@pytest.mark.parametrize('clock', [None, (None, SENT), (SENT + 2, SENT), (SENT - 2, SENT), (START, START - 1)])
+@pytest.mark.parametrize('clock', [None, (None, SENT), (SENT + 2, SENT), (SENT - 2, SENT), (START - 5, START - 5)])
 def test_clock(world, clock):
     assert observe(clock=clock) == {('session_mismatch', 'clock_untrusted'): 1}
 
@@ -263,17 +263,18 @@ def test_a_vanished_pack_proves_nothing(world):
 @pytest.mark.parametrize(
     'spans,gap',
     [
-        ([], '120s'),
+        ([], 'over_120s'),
         ([(START, START + 125)], 'none'),  # 15 s are left, 10 of them in the clock edge
         ([(START, START + 110)], '10_30s'),
         ([(START, START + 90)], '30_120s'),
     ],
 )
-def test_gap_buckets_leave_out_the_clock_edge(world, spans, gap):
+def test_gap_buckets_leave_out_the_clock_edge(world, monkeypatch, spans, gap):
+    monkeypatch.setattr(shadow, 'MAX_BYTES', len(wal(140)))  # PCM is large; Opus of this length is far below the limit
     world.spans = lambda *args: spans
     found = observe(wal(140))
     assert found['session_mismatch', 'would_receipt'] == 1
-    assert found['session_mismatch', gap if gap != '120s' else 'over_120s'] == 1
+    assert found['session_mismatch', gap] == 1
 
 
 @pytest.mark.parametrize('spans', [lambda *args: None, raises(Unclear('unit_holes'))])

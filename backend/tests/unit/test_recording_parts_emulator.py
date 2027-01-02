@@ -270,6 +270,11 @@ def test_poison_row_does_not_stall_expiry(upload, monkeypatch):
     assert poison.get().to_dict()['review_at'] == now + timedelta(hours=1)
     assert not poison.get().to_dict().get('expired')
 
+    monkeypatch.setattr(parts, 'coverage', lambda *a: [])
+    parts.sweep(user._client, now + timedelta(hours=1))
+    row = poison.get().to_dict()
+    assert row['expired'] == ['0', '1', '2'] and not {'review_at', 'review_failures'} & row.keys()
+
 
 def test_status_follows_a_merge_until_its_result_is_deleted(upload):
     uid, user, bucket, post = upload
