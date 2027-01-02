@@ -334,7 +334,6 @@ export function useActionItems(): UseActionItemsReturn {
     const weekPending = weekItems.filter((i) => !i.completed).length;
 
     // Calculate streak (consecutive days with at least one completion)
-    let streak = 0;
     const checkDate = new Date(today);
 
     // Check if we completed anything today first
@@ -344,29 +343,27 @@ export function useActionItems(): UseActionItemsReturn {
       return completedDate.toDateString() === today.toDateString();
     });
 
-    if (todayHasCompletion) {
-      streak = 1;
-      checkDate.setDate(checkDate.getDate() - 1);
+    let streak = todayHasCompletion ? 1 : 0;
+    checkDate.setDate(checkDate.getDate() - 1);
 
-      // Count backwards from yesterday
-      while (true) {
-        const dateStr = checkDate.toDateString();
-        const hasCompletion = items.some((i) => {
-          if (!i.completed || !i.completed_at) return false;
-          const completedDate = new Date(i.completed_at);
-          return completedDate.toDateString() === dateStr;
-        });
+    // Count backwards from yesterday
+    while (true) {
+      const dateStr = checkDate.toDateString();
+      const hasCompletion = items.some((i) => {
+        if (!i.completed || !i.completed_at) return false;
+        const completedDate = new Date(i.completed_at);
+        return completedDate.toDateString() === dateStr;
+      });
 
-        if (hasCompletion) {
-          streak++;
-          checkDate.setDate(checkDate.getDate() - 1);
-        } else {
-          break;
-        }
-
-        // Safety limit
-        if (streak > 365) break;
+      if (hasCompletion) {
+        streak++;
+        checkDate.setDate(checkDate.getDate() - 1);
+      } else {
+        break;
       }
+
+      // Safety limit
+      if (streak > 365) break;
     }
 
     return {
