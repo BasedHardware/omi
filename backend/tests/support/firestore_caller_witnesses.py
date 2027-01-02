@@ -624,6 +624,7 @@ def _run_support_ops_metadata_rows(monkeypatch: pytest.MonkeyPatch, capture: Hel
 
 def _run_wrapped(monkeypatch: pytest.MonkeyPatch, capture: HelperCapture) -> None:
     _stub(monkeypatch, wrapped_2025, '_update_progress', lambda *a, **k: None)
+    _stub(monkeypatch, wrapped_2025.notification_db, 'get_user_time_zone', lambda _uid: None)
     trial(capture, wrapped_2025.generate_wrapped_2025, 'u1')
 
 

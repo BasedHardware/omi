@@ -24,7 +24,7 @@ def _empty_pkg(name: str) -> ModuleType:
 def modules():
     # The goal writer uses the real fence exception even with a stub database.
     import database.conversation_effect_fence  # noqa: F401
-    from utils.conversations import generation_disclosure
+    from utils.conversations import duration, generation_disclosure
 
     # The suggestion tests assert the real sanitize_suggestion_dict coercion, so the
     # canonical contract module must be loaded before the empty-path `models` stub
@@ -76,6 +76,9 @@ def modules():
     action_items_db_mod = ModuleType("database.action_items")
     action_items_db_mod.get_action_items = MagicMock(return_value=[])
 
+    notification_db_mod = ModuleType("database.notifications")
+    notification_db_mod.get_user_time_zone = MagicMock(return_value=None)
+
     conv_model_mod = ModuleType("models.conversation")
     conv_model_mod.Conversation = object
 
@@ -92,6 +95,7 @@ def modules():
         "utils.wrapped": _empty_pkg("utils.wrapped"),
         "utils.conversations": _empty_pkg("utils.conversations"),
         "utils.conversations.generation_disclosure": generation_disclosure,
+        "utils.conversations.duration": duration,
         "database": _empty_pkg("database"),
         "models": _empty_pkg("models"),
         "models.goal": goal_model_mod,
@@ -107,6 +111,7 @@ def modules():
         "utils.memory.memory_service": memory_service_mod,
         "database.wrapped": wrapped_db_mod,
         "database.action_items": action_items_db_mod,
+        "database.notifications": notification_db_mod,
         "models.conversation": conv_model_mod,
         "utils.conversations.factory": conv_factory_mod,
         "utils.notifications": notif_mod,
@@ -192,17 +197,6 @@ class TestGoalsSuggestionAndNullHardening:
 
 
 class TestWrapped2025Hardening:
-    def test_compute_conversation_duration_ignores_none_segment_end(self, modules):
-        wrapped_2025 = modules.wrapped_2025
-        conv = SimpleNamespace(
-            transcript_segments=[
-                SimpleNamespace(end=None),
-                SimpleNamespace(end=145.0),
-                SimpleNamespace(end=None),
-            ]
-        )
-        assert wrapped_2025._compute_conversation_duration(conv) == 145.0
-
     def test_build_conversations_context_and_signature_phrases_skip_locked_conversations(self, modules):
         wrapped_2025 = modules.wrapped_2025
         locked_conv = SimpleNamespace(
@@ -218,10 +212,11 @@ class TestWrapped2025Hardening:
             transcript_segments=[SimpleNamespace(is_user=True, text="makes sense")],
         )
 
-        ctx = wrapped_2025._build_conversations_context([locked_conv, unlocked_conv])
+        ctx, sampled = wrapped_2025._build_conversations_context([locked_conv, unlocked_conv])
         assert "Private Locked Title" not in ctx
         assert "Confidential overview" not in ctx
         assert "Public Title" in ctx
+        assert sampled is False
 
         phrases = wrapped_2025._find_signature_phrases([locked_conv, unlocked_conv])
         assert "let's do this" not in phrases

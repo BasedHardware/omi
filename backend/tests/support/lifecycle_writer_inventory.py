@@ -3272,6 +3272,23 @@ FIELD_SITES = {
     ],
     'database/wrapped.py': [
         (
+            'claim_wrapped_generation.claim',
+            'status',
+            'WrappedStatus.PROCESSING',
+            (
+                'completed_at',
+                'error',
+                'generation_id',
+                'progress',
+                'result',
+                'schema_version',
+                'started_at',
+                'status',
+                'updated_at',
+                'year',
+            ),
+        ),
+        (
             'create_wrapped',
             'status',
             'WrappedStatus.PROCESSING',
@@ -4308,6 +4325,7 @@ FIELD_SITES = {
         ('extract_and_update_goal_progress', 'status', "'error'", ('message', 'status')),
         ('extract_and_update_goal_progress', 'status', "'no_update'", ('message', 'status')),
         ('extract_and_update_goal_progress', 'status', "'no_update'", ('message', 'status')),
+        ('extract_and_update_goal_progress', 'status', "'partial'", ('message', 'status', 'updates')),
         ('extract_and_update_goal_progress', 'status', "'updated'", ('status', 'updates')),
     ],
     'utils/llm/notes_agent.py': [
