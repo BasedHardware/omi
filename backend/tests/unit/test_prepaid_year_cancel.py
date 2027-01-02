@@ -7,6 +7,7 @@ discount's end keeps a trialing yearly or monthly subscription to that date with
 
 import os
 import time
+from datetime import datetime, timezone
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
@@ -425,19 +426,49 @@ async def test_stale_event_never_reschedules_a_subscription_that_changed(monkeyp
 # --- resubscribe after a kept cancel ------------------------------------------------------------------------
 
 
-def test_resubscribe_resumes_a_kept_prepaid_year(monkeypatch):
+def _credit_consumed():
+    end = prepaid_year.add_months(REDEEMED, 1)
+    return _sub(
+        coupon=None,
+        status='active',
+        trial_end=REDEEMED,
+        cancel_at=end,
+        current_period_end=end,
+        items={'data': [{'price': {'id': 'price_pro_month', 'recurring': {'interval': 'month'}}}]},
+    )
+
+
+def test_used_coupon_keeps_final_month_cancellation_but_not_an_early_refund():
+    live = _credit_consumed()
+    assert project_subscription(live, PlanType.unlimited_v2, {}).cancel_at_period_end
+    assert stripe_utils.cancellation_confirmed(live)
+    assert not stripe_utils.cancellation_confirmed(live, normalize_period_end=True)
+    assert stripe_utils.cancellation_confirmed(_kept(), normalize_period_end=True)
+    live.update(cancel_at=NOW + DAY, current_period_end=NOW + DAY)
+    assert not stripe_utils.cancellation_confirmed(live)
+
+
+@pytest.mark.parametrize('snapshot', [_kept, _credit_consumed])
+@pytest.mark.parametrize('cleared', [False, True])
+def test_resubscribe_resumes_a_kept_prepaid_term(monkeypatch, snapshot, cleared):
     monkeypatch.setattr(
         payment.users_db,
         'get_user_subscription',
         Mock(return_value=payment.Subscription(stripe_subscription_id='sub_year')),
     )
-    monkeypatch.setattr(payment.stripe.Subscription, 'retrieve', Mock(return_value=SimpleNamespace(to_dict=_kept)))
-    modify = Mock(return_value=_sub())
+    monkeypatch.setattr(payment.stripe.Subscription, 'retrieve', Mock(return_value=SimpleNamespace(to_dict=snapshot)))
+    modify = Mock(return_value=dict(snapshot(), cancel_at=None) if cleared else snapshot())
     monkeypatch.setattr(payment.stripe.Subscription, 'modify', modify)
     monkeypatch.setattr(payment, 'price_ids_match_plan_and_interval', Mock(return_value=True))
     monkeypatch.setattr(payment.users_db, 'set_stripe_renewal_state', Mock(return_value=True))
     monkeypatch.setattr(payment, 'set_credits_invalidation_signal', Mock())
 
+    if not cleared:
+        with pytest.raises(payment.HTTPException) as err:
+            payment._try_reactivate_subscription('uid_1', 'price_pro_year')
+        assert err.value.status_code == 503
+        payment.users_db.set_stripe_renewal_state.assert_not_called()
+        return
     result = payment._try_reactivate_subscription('uid_1', 'price_pro_year')
 
     assert result['status'] == 'reactivated'
@@ -533,3 +564,64 @@ def test_the_later_of_two_year_codes_is_the_year_end():
     for discounts in (years, years[::-1]):
         assert prepaid_year.year_end({'discount': None, 'discounts': discounts}) == YEAR_END + 30 * 86400
         assert prepaid_year.year_end({'discount': discounts[0], 'discounts': discounts}) == YEAR_END + 30 * 86400
+
+
+@pytest.mark.parametrize('coupon,months', [('31HHBoYp', 1), ('J772qq1M', 1), ('B5XN4vco', 3), ('6Y0T3Rby', 3)])
+def test_cancel_protects_short_monthly_terms_without_extending_annual_billing(cancellation, coupon, months):
+    sub = _sub(coupon=coupon)
+    sub['discount'].update(
+        coupon={'id': coupon, 'amount_off': 2999, 'currency': 'usd'},
+        end=prepaid_year.add_months(REDEEMED, 3) if months == 3 else None,
+    )
+    assert prepaid_year.cancel_end(sub, NOW) is None
+    sub['items']['data'][0]['price'] = {'recurring': {'interval': 'month'}, 'currency': 'usd', 'unit_amount': 2999}
+    end = prepaid_year.add_months(TRIAL_END, months)
+    assert prepaid_year.cancel_end(dict(sub, status='canceled'), NOW) is None
+    assert prepaid_year.cancel_end(dict(sub, cancel_at=NOW + DAY), NOW) is None
+    assert prepaid_year.cancel_end(dict(sub, cancel_at_period_end=True, cancel_at=TRIAL_END), NOW) == end
+    cancellation.retrieve.return_value = sub
+    cancellation.modify.return_value = dict(sub, cancel_at=end)
+    response = cancellation.client.delete('/v1/payments/subscription')
+    assert response.status_code == 200, response.text
+    cancellation.modify.assert_called_once_with('sub_year', cancel_at=end, proration_behavior='none')
+    assert prepaid_year.kept_end(cancellation.modify.return_value) == end
+
+
+def test_two_year_term_keeps_stripe_end_and_refund_wins():
+    sub = _sub(coupon='omi_shopify_pro_2year_20261227')
+    end = sub['discount']['end'] = prepaid_year.add_months(REDEEMED, 24)
+    assert prepaid_year.cancel_end(sub, NOW) == end
+    assert prepaid_year.cancel_end(dict(sub, status='canceled'), NOW) is None
+    assert prepaid_year.cancel_end(dict(sub, cancel_at=NOW + DAY), NOW) is None
+
+
+@pytest.mark.parametrize('coupon', ['31HHBoYp', 'J772qq1M'])
+def test_waiting_once_credit_starts_after_current_paid_month(coupon):
+    paid_end = NOW + 15 * DAY
+    sub = _sub(coupon=coupon, status='active', trial_end=None, current_period_end=paid_end)
+    sub['discount'].update(coupon={'id': coupon, 'amount_off': 2999, 'currency': 'usd'}, end=None)
+    price = {'recurring': {'interval': 'month'}, 'currency': 'usd', 'unit_amount': 2999}
+    sub['items']['data'][0]['price'] = price
+    expected = prepaid_year.add_months(paid_end, 1)
+    assert prepaid_year.cancel_end(sub, NOW) == expected
+    assert prepaid_year.kept_end(dict(sub, cancel_at=expected)) == expected
+    price['unit_amount'] += 1
+    assert prepaid_year.cancel_end(sub, NOW) is None
+
+
+def test_once_credit_keeps_original_billing_day_after_a_short_month():
+    jan31, feb28, mar31 = [
+        int(datetime(2027, m, d, tzinfo=timezone.utc).timestamp()) for m, d in [(1, 31), (2, 28), (3, 31)]
+    ]
+    sub = _sub(
+        status='active',
+        billing_cycle_anchor=jan31,
+        current_period_start=jan31,
+        current_period_end=feb28,
+        trial_end=None,
+    )
+    sub['items']['data'][0]['price'] = {'recurring': {'interval': 'month'}, 'currency': 'usd', 'unit_amount': 2999}
+    sub['discount'].update(coupon={'id': '31HHBoYp', 'amount_off': 2999, 'currency': 'usd'}, start=jan31, end=None)
+    assert prepaid_year.cancel_end(sub, jan31) == mar31
+    sub.update(discount=None, discounts=[], current_period_start=feb28, current_period_end=mar31, cancel_at=mar31)
+    assert stripe_utils.cancellation_confirmed(sub)

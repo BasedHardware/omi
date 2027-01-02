@@ -37,6 +37,23 @@ def within_paid_time(subscription: Mapping) -> bool:
     cancel_at, period_end = subscription.get('cancel_at'), subscription.get('current_period_end')
     if not isinstance(cancel_at, int) or not isinstance(period_end, int):
         return False
-    if cancel_at <= (prepaid_year.year_end(subscription) or 0):
+    if cancel_at <= (prepaid_year.term_end(subscription) or 0):
         return True
     return cancel_at <= period_end and cancel_at != own_period_end(subscription)
+
+
+def renewal_stop(subscription: Mapping) -> Optional[int]:
+    """A confirmed prepaid cancellation, including the last month after Stripe removes the coupon."""
+    fixed = prepaid_year.kept_end(subscription)
+    if fixed is not None:
+        return fixed
+    end = subscription.get('cancel_at')
+    if (
+        subscription.get('status') == 'active'
+        and isinstance(end, int)
+        and end > 0
+        and end == subscription.get('current_period_end')
+        and end == own_period_end(subscription)
+    ):
+        return end
+    return None

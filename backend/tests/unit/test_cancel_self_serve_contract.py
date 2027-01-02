@@ -28,7 +28,7 @@ NOW = int(time.time())
 STARTED = NOW - 5 * DAY
 PERIOD_END = NOW + 25 * DAY
 YEAR_END = NOW + 360 * DAY
-PREPAID_YEAR_COUPON = next(iter(prepaid_year.COUPON_IDS))
+PREPAID_YEAR_COUPON = 'omi_shopify_pro_year_20261102'
 
 
 def _base_sub(**overrides):

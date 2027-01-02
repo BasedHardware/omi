@@ -5,17 +5,19 @@ from typing import Any
 
 import stripe
 
+from config.prepaid_year import SHORT_MONTHS
 from config.plan_catalog import PlanType, RECOGNIZED_STRIPE_PRODUCT_PLAN_TYPES, resolve_stripe_price_plan
 
 # Other 100% repeating coupons (e.g. creator codes) have their own terms.
 MONTHLY_ONLY = frozenset(
     {
+        *SHORT_MONTHS,
         'omi_shopify_pro_month_20261217',
         'omi_late_ship_month_20261217',
         'omi_shopify_pro_3month_20261217',
     }
 )
-WRONG_PLAN = 'This code is for a different plan.'
+WRONG_PLAN = 'This code is for the monthly Omi Pro plan.'
 
 
 def _field(obj: Any, name: str) -> Any:

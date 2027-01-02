@@ -44,6 +44,7 @@ FIRST_INVOICE_YEAR_COUPONS = frozenset({'PchpQw20'})
 # Shopify terms redeemed as an amount-off coupon, by the calendar months the shop sold.
 SHOP_TERM_MONTHS = {
     '31HHBoYp': 1,  # Omi Monthly: first month included
+    '6Y0T3Rby': 3,
     'B5XN4vco': 3,  # first 3 months included (its discount ends about a week early after a trial: not used)
     '7Yu36kA7': 12,  # Omi Pro Shopify, yearly
     'OJTiG8hS': 12,  # omi Bundle, yearly

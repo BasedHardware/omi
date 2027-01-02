@@ -12,7 +12,7 @@ active paid is a late delivery, and the live state wins (#27851).
 from dataclasses import dataclass
 from typing import Mapping, Any
 
-from config import prepaid_code_redeem, prepaid_year
+from config import prepaid_code_redeem, subscription_end
 from config.plan_catalog import PAID_PLAN_TYPES
 from models.users import PlanType, PlanLimits, Subscription, SubscriptionStatus
 
@@ -40,7 +40,7 @@ def project_subscription(
     # A prepaid no-card subscription ends at its prepaid term and never renews; so does a cancelled Shopify
     # prepaid year, at the year's end (during its trial Stripe's own period still ends at trial end).
     prepaid_end = prepaid_code_redeem.prepaid_end(obj) if paid_status else None
-    fixed_end = prepaid_end or (prepaid_year.kept_end(obj) if paid_status else None)
+    fixed_end = prepaid_end or (subscription_end.renewal_stop(obj) if paid_status else None)
     return Subscription(
         plan=effective_plan,
         status=SubscriptionStatus.active,

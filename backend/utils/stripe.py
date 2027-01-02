@@ -300,11 +300,11 @@ def create_subscription_checkout_session(
             'adaptive_pricing': {'enabled': False},
         }
 
+        recurring = getattr(price, 'recurring', None) or {}
         submit_lines = []
         if trial_period_days:
             session_params['subscription_data']['trial_period_days'] = trial_period_days
             # The first charge is the most-disputed moment: say when and how much, above the button.
-            recurring = getattr(price, 'recurring', None)
             submit_lines.append(
                 checkout_trial_terms(
                     trial_period_days,
@@ -320,15 +320,20 @@ def create_subscription_checkout_session(
             submit_lines.append('All amounts are in USD (US dollars).')
         elif local_amount is not None:
             submit_lines.append(f'All amounts are in {currency.upper()}.')
-        if submit_lines:
-            session_params['custom_text'] = {'submit': {'message': ' '.join(submit_lines)}}
-
         if coupon_id:
             session_params['discounts'] = [{'coupon': coupon_id}]
         elif promotion_code_id:
             session_params['discounts'] = [{'promotion_code': promotion_code_id}]
         else:
+            # Released clients direct annual prepaid buyers to enter their codes here.
             session_params['allow_promotion_codes'] = True
+            if recurring.get('interval') == 'year':
+                submit_lines.append(
+                    'Have a 1-month or 3-month Pro code? Go back and choose Monthly. '
+                    'On Yearly you still pay the remaining annual balance.'
+                )
+        if submit_lines:
+            session_params['custom_text'] = {'submit': {'message': ' '.join(submit_lines)}}
 
         if customer_id:
             session_params['customer'] = customer_id
@@ -355,12 +360,15 @@ class CancellationUnconfirmed(Exception):
     """Stripe did not prove that this subscription has stopped renewing."""
 
 
-def cancellation_confirmed(subscription) -> bool:
+def cancellation_confirmed(subscription, *, normalize_period_end: bool = False) -> bool:
+    # An explicit cancel converts an ordinary fixed boundary to Stripe's reversible period-end flag.
+    # Reads must still recognize that boundary after Stripe consumes the last prepaid credit.
+    fixed_end = prepaid_year.kept_end if normalize_period_end else subscription_end.renewal_stop
     status = subscription.get('status')
     return bool(status) and (
         status in TERMINAL_SUBSCRIPTION_STATUSES
         or subscription.get('cancel_at_period_end') is True
-        or prepaid_year.kept_end(subscription) is not None
+        or fixed_end(subscription) is not None
     )
 
 
@@ -411,16 +419,20 @@ def _extract_discount_coupon_id(discount: Mapping) -> Optional[str]:
     )
 
 
-def _prepaid_year_targets(phase: Mapping) -> set[Optional[str]]:
-    """Return the prepaid item price IDs, with None for a phase-wide coupon."""
-    targets: set[Optional[str]] = set()
-    if subscription_schedule_discounts.discount_coupon_id(phase) in prepaid_year.COUPON_IDS:
-        targets.add(None)
+def _prepaid_year_targets(phase: Mapping) -> set[tuple[Optional[str], int]]:
+    """Return (price, term months) pairs, with None as the price for a phase-wide coupon."""
+    targets: set[tuple[Optional[str], int]] = set()
+    coupon = subscription_schedule_discounts.discount_coupon_id(phase)
+    if coupon in prepaid_year.YEAR_MONTHS:
+        targets.add((None, prepaid_year.YEAR_MONTHS[coupon]))
     for target in (phase, *(phase.get('items') or [])):
         for discount in target.get('discounts') or []:
-            if isinstance(discount, Mapping) and _extract_discount_coupon_id(discount) in prepaid_year.COUPON_IDS:
+            coupon = _extract_discount_coupon_id(discount) if isinstance(discount, Mapping) else None
+            if coupon in prepaid_year.YEAR_MONTHS:
                 price = target.get('price')
-                targets.add(price.get('id') if isinstance(price, Mapping) else price)
+                targets.add(
+                    (price.get('id') if isinstance(price, Mapping) else price, prepaid_year.YEAR_MONTHS[coupon])
+                )
                 break
     return targets
 
@@ -482,8 +494,8 @@ def _cancel_schedule(
             continue
         if removed:
             start = retained[-1]['end_date']
-            # The coupon covers 12 calendar months, including any leap day in the new interval.
-            end_date = prepaid_year.anniversary(start)
+            months = max(months for _, months in _prepaid_year_targets(phase))
+            end_date = prepaid_year.add_months(start, months)
             if phase.get('trial_end') == phase['end_date']:
                 phase['trial_end'] = end_date
             elif phase.get('trial_end'):

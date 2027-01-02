@@ -713,7 +713,11 @@ def _try_reactivate_subscription(uid: str, target_price_id: str) -> dict | None:
                 resumed = stripe.Subscription.modify(
                     current_subscription.stripe_subscription_id, cancel_at_period_end=False
                 )
-                if resumed.get('status') != status or resumed.get('cancel_at_period_end') is not False:
+                if (
+                    resumed.get('status') != status
+                    or resumed.get('cancel_at_period_end') is not False
+                    or resumed.get('cancel_at') is not None
+                ):
                     raise HTTPException(status_code=503, detail="Could not confirm subscription reactivation.")
                 if recovered_from_stripe:
                     current_subscription.cancel_at_period_end = False
@@ -1672,7 +1676,7 @@ class CancelSubscriptionRequest(BaseModel):
 def _stop_plan_renewal(subscription_id: str, stripe_sub, *, before_write: Callable[[], None] | None = None):
     stripe_status = stripe_sub.get('status') or 'unknown'
     keep_until = prepaid_year.cancel_end(stripe_sub, int(time.time()))  # a Shopify prepaid year ends at its end
-    if keep_until is not None or not stripe_utils.cancellation_confirmed(stripe_sub):
+    if keep_until is not None or not stripe_utils.cancellation_confirmed(stripe_sub, normalize_period_end=True):
         customer_id = stripe_sub.get('customer')
         if not customer_id:
             raise HTTPException(status_code=400, detail="No customer ID found for subscription.")
