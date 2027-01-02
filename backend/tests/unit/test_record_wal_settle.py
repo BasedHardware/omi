@@ -368,8 +368,19 @@ async def test_expired_distinct_wal_requires_independent_coverage_after_rollback
     assert covered.bucket.attempts == attempts and capacity.sample(covered.client) == reserved
 
 
+def packet_miss(monkeypatch, *, long):
+    """The packet check did not find the file, in its first time or only in the longer one."""
+    miss = AsyncMock(return_value=live_upload.record_wal_packet_diff.PacketDiff('partial', long=long))
+    monkeypatch.setattr(live_upload, 'packet_diff_mode', lambda _uid: 'enforce')
+    monkeypatch.setattr(live_upload.record_wal_packet_diff, 'evaluate', miss)
+    return miss
+
+
+# A file whose check took longer than its first time heard 'later' for days because of us. It gets no final refusal.
+@pytest.mark.parametrize('long', [False, True])
 @pytest.mark.parametrize('state', ['open', 'uncommitted', 'ready'])
-async def test_expired_signed_recovery_cannot_reserve_an_unready_record(covered, monkeypatch, state):
+async def test_expired_signed_recovery_cannot_reserve_an_unready_record(covered, monkeypatch, state, long):
+    miss = packet_miss(monkeypatch, long=long)
     covered.client.rows[ROW_PATH] = {**covered.client.rows[ROW_PATH], 'record_audio_closed': state != 'open'}
     if state == 'uncommitted':
         covered.client.rows[f'{NS}_jobs', 'segment']['state'] = 'queued'
@@ -388,11 +399,40 @@ async def test_expired_signed_recovery_cannot_reserve_an_unready_record(covered,
         audio_end_seconds=1700000060,
         coverage_recovery_handle=grant,
     )
-    assert response.status_code == (200 if state == 'ready' else 409)
+    miss.assert_awaited_once()
+    assert response.status_code == (200 if state == 'ready' else 503 if long else 409)
     assert len(covered.rows('wal_handoffs')) == int(state == 'ready')
     # Ready recovery settles immediately and releases its pending capacity reservation (SCA-9435).
     assert capacity.sample(covered.client)['files'] == 0
     assert bool(covered.bucket.rows) == (state == 'ready')
+
+
+@pytest.mark.parametrize('long', [False, True])
+@pytest.mark.parametrize('days', [3, 40])
+async def test_a_paced_recovery_past_its_last_day_takes_no_file(covered, monkeypatch, days, long):
+    row = covered.client.rows[ROW_PATH]
+    covered.client.rows[ROW_PATH] = {**row, 'record_audio_closed': True, 'private_cloud_sync_enabled': True}
+    record, _ = live_upload.record_identity(UID, ROW_PATH[-1])
+    covered.client.rows[f'{NS}_intakes', 'bp_' + record].update(total_files=1, lane='fresh')
+    monkeypatch.setenv('RECORD_WAL_HANDOFF_ENABLED', 'false')
+    monkeypatch.setattr(live_upload, 'coverage_recovery_canary', lambda _owner: True)
+    monkeypatch.setattr(live_upload.duplicate_ledger, 'completed_alias_status', lambda *_: {'status': 'completed'})
+    monkeypatch.setattr(live_upload, 'verify_coverage_recovery_handle', lambda *_: True)
+    monkeypatch.setattr(live_upload, 'artifacts_for', lambda _: object())
+    monkeypatch.setattr(live_upload, '_covered', lambda *_: False)
+    monkeypatch.setattr(live_upload, 'time', lambda: 1700000000 + days * 86400)
+    packet_miss(monkeypatch, long=long)
+    paths = covered.paths[:1]
+    response = await covered.upload(
+        paths,
+        content_id=compute_sync_content_id(UID, paths),
+        audio_end_seconds=1700000060,
+        coverage_recovery_handle='synthetic',
+        recovery_file_ids=['synthetic'],
+    )
+    in_time = days == 3
+    assert response.status_code == (200 if in_time else 503 if long else 409)
+    assert len(covered.rows('wal_handoffs')) == int(in_time) and bool(covered.bucket.rows) == in_time
 
 
 async def test_expired_receipt_follows_the_bound_session_after_resume(world, monkeypatch):

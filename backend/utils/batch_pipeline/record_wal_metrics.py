@@ -82,7 +82,7 @@ packet_diff_fetch_bytes = Counter(
 packet_diff_duration_seconds = Histogram(
     'omi_record_wal_handoff_packet_diff_duration_seconds',
     'Wall seconds per packet-hash diff check',
-    buckets=(0.05, 0.1, 0.25, 0.5, 1.0, 2.5, 5.0),
+    buckets=(0.05, 0.1, 0.25, 0.5, 1.0, 2.5, 5.0, 10.0, 20.0),
 )
 packet_diff_fetch_bytes_hist = Histogram(
     'omi_record_wal_handoff_packet_diff_manifest_bytes',
