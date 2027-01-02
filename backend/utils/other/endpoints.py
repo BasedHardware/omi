@@ -167,19 +167,11 @@ def verify_token(token: str, *, request: Any = None) -> str:
     Raises:
         InvalidIdTokenError: If the token is invalid
     """
-    # ADMIN_KEY impersonation: token format is "<ADMIN_KEY><uid>" (kept as-is —
-    # this exact concatenation is depended on by this repo's own integration
-    # tests, the listen/sync test stacks, and the production
-    # memory-continuity-gauntlet smoke test, so changing the format would
-    # break first-party tooling, not just close a hole). What actually
-    # changes: the prefix compare is constant-time instead of `startswith`
-    # (closes a timing side-channel on ADMIN_KEY itself), every successful
-    # use is logged so impersonation is auditable instead of silent, and
-    # ADMIN_KEY_AUTH_ENABLED lets an operator who doesn't need this feature
-    # turn it off entirely — default stays "true" so existing deployments
-    # and CI that already rely on it keep working unchanged.
+    # Production requires explicit opt-in. Keep the existing default for local
+    # test stacks. Support and release headers are checked separately by has_valid_admin_key.
     admin_key = os.getenv('ADMIN_KEY')
-    if admin_key and os.getenv('ADMIN_KEY_AUTH_ENABLED', 'true').lower() == 'true':
+    default_enabled = 'false' if os.getenv('OMI_ENV_STAGE', '').strip().lower() == 'prod' else 'true'
+    if admin_key and os.getenv('ADMIN_KEY_AUTH_ENABLED', default_enabled).lower() == 'true':
         if len(admin_key) < 16:
             logger.warning('ADMIN_KEY is under 16 chars — trivially guessable if this deployment is internet-facing')
         candidate = token[: len(admin_key)].encode()
@@ -309,6 +301,13 @@ def _enforce_auth_deadline() -> None:
     raise _auth_deadline_exceeded_exception()
 
 
+def enforce_account_http_access(uid: str, request: Request | None) -> None:
+    """Apply the account fences without registering a device or changing user state."""
+    enforce_account_deletion_http_access(uid)
+    _enforce_cutover_http_if_request(uid, request)
+    _resolve_request_plane_or_503(uid, request=request)
+
+
 def get_current_user_uid_readonly(
     authorization: str = Header(None),
     request: Request = None,  # pyright: ignore[reportArgumentType]  # FastAPI injects Request
@@ -318,9 +317,7 @@ def get_current_user_uid_readonly(
     uid = get_current_user_uid_for_deletion_status(
         authorization=authorization, _read_scope=_read_scope, request=request
     )
-    enforce_account_deletion_http_access(uid)
-    _enforce_cutover_http_if_request(uid, request)
-    _resolve_request_plane_or_503(uid, request=request)
+    enforce_account_http_access(uid, request)
     validate_byok_request(uid)
     return uid
 

@@ -32,11 +32,11 @@ export async function POST(
     // Validate required fields
     const appId =
       ((incomingForm.get("app_id") as string) || params.app_id) ?? "";
-    const uid = (incomingForm.get("uid") as string) || "";
+    const uid = incomingForm.get("uid");
     if (!appId) {
       return authResult.json({ error: "app_id is required" }, { status: 400 });
     }
-    if (!uid) {
+    if (typeof uid !== "string" || !uid.trim()) {
       return authResult.json({ error: "uid is required" }, { status: 400 });
     }
 
@@ -45,86 +45,40 @@ export async function POST(
       return authResult.json({ error: "app_id mismatch" }, { status: 400 });
     }
 
-    // Transform incoming fields into FastAPI expected shape: app_data (json string) + optional file
-    // Collect fields into a plain object
-    const data: Record<string, any> = {};
-    let fileBlob: any = null;
-    incomingForm.forEach((value, key) => {
-      const isBlob =
-        typeof value === "object" &&
-        value !== null &&
-        typeof (value as any).arrayBuffer === "function";
-      if (key === "image" && isBlob) {
-        fileBlob = value;
-        return;
-      }
-      if (key === "app_id") return; // we already have appId
-      if (key === "uid" && typeof value === "string") {
-        data["uid"] = value;
-        return;
-      }
-      // Normalize known fields
+    const data: Record<string, string> = {};
+    for (const field of [
+      "name",
+      "description",
+      "memory_prompt",
+      "chat_prompt",
+      "persona_prompt",
+      "image_url",
+    ]) {
+      const value = incomingForm.get(field);
       if (typeof value === "string") {
-        switch (key) {
-          case "name":
-          case "description":
-          case "memory_prompt":
-          case "chat_prompt":
-          case "persona_prompt":
-          case "category":
-          case "payment_plan":
-          case "payment_product_id":
-          case "payment_price_id":
-          case "payment_link_id":
-          case "payment_link":
-          case "author":
-            data[key] = value;
-            return;
-          case "image_url":
-            // If a direct URL was provided, map to image field (will be overridden by file if present)
-            data["image"] = value;
-            return;
-          case "price":
-            data["price"] = value === "" ? undefined : Number(value);
-            return;
-          case "is_paid":
-          case "private":
-          case "enabled":
-            data[key] = value === "true" || value === "1";
-            return;
-          default:
-            // Pass through unknown scalar fields as-is
-            data[key] = value;
-            return;
-        }
+        data[field === "image_url" ? "image" : field] = value;
       }
-    });
-
-    // Ensure id present
-    data["id"] = appId;
-
-    // Build outbound multipart
-    const outbound = new FormData();
-    outbound.append("app_data", JSON.stringify(data));
-    if (fileBlob) {
-      const filename = (fileBlob as any).name || "upload";
-      outbound.append("file", fileBlob as any, filename);
     }
 
-    // Authorization header: Bearer secret_key+uid
-    const authHeaderValue = `${OMI_API_SECRET_KEY_BASE}${uid}`;
+    const outbound = new FormData();
+    outbound.append("owner_uid", uid);
+    outbound.append("app_data", JSON.stringify(data));
+    const image = incomingForm.get("image");
+    if (image && typeof image !== "string") {
+      outbound.append("file", image, image.name || "upload");
+    }
 
-    // FastAPI endpoint path: PATCH /v1/apps/{app_id}
-    const url = `${OMI_API_BASE_URL}/v1/apps/${encodeURIComponent(appId)}`;
-
+    const url = `${OMI_API_BASE_URL}/v1/admin/apps/${encodeURIComponent(
+      appId
+    )}`;
     const res = await fetch(url, {
       method: "PATCH",
+      redirect: "error",
       headers: {
-        Authorization: `Bearer ${authHeaderValue}`,
-        // DO NOT set Content-Type for multipart; let fetch set boundary
+        "secret-key": OMI_API_SECRET_KEY_BASE,
+        "X-Admin-User": authResult.uid,
       },
       body: outbound,
-      // Route runs on server, outbound fetch is server-side
     });
 
     const text = await res.text();

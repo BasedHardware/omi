@@ -17,7 +17,7 @@ import compose_runtime_env  # noqa: E402
 # If Python starts declaring one it must enter the comparison.
 UNPAIRED = {
     'APID_DATABASE_URL', 'APID_DATABASE_IAM_AUTH', 'APID_MCP_FALLBACK_ORIGIN', 'GOMEMLIMIT',  # Go runtime
-    'ADMIN_KEY_AUTH_ENABLED',  # Python defaults to enabled, Go requires explicit opt-in
+    'ADMIN_KEY_AUTH_ENABLED',  # Python defaults to disabled in production
     'OMI_DESKTOP_SPARKLE_BRIDGE_BUILD', 'OMI_DESKTOP_SPARKLE_BRIDGE_TAG',  # Go updater
     'GO_BATCH_SESSION_BUCKET', 'GO_BATCH_SESSION_NAMESPACE',  # Go upload storage
     'SUBSCRIPTION_LAUNCH_DATE', 'GITHUB_TOKEN', 'ADMIN_KEY',  # Cloud Run live_only
@@ -36,6 +36,11 @@ def rendered():
 
 
 class ProdEnv(unittest.TestCase):
+    def test_admin_headers_only(self):
+        env = {e['name']: e for e in rendered()}
+        self.assertIn('valueFrom', env['ADMIN_KEY'])
+        self.assertEqual(env['ADMIN_KEY_AUTH_ENABLED']['value'], 'false')
+
     def test_shared_env(self):
         prod = compose_runtime_env.compose_environment('prod')
         services = prod['cloud_run']['services']

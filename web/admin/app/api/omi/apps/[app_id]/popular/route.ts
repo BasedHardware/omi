@@ -35,7 +35,9 @@ export async function PATCH(
 
   // 3. Call the Omi API to mark app as popular
   try {
-    const endpoint = `/v1/apps/${app_id}/popular?value=${value}`;
+    const endpoint = `/v1/apps/${encodeURIComponent(
+      app_id
+    )}/popular?value=${value}`;
     const result = await omiApiClient(endpoint, authResult.uid, {
       method: "PATCH",
     });

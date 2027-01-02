@@ -1476,13 +1476,48 @@ async def get_or_create_user_persona(uid: str = Depends(auth.get_current_user_ui
     return persona_data
 
 
+def _check_catalog_admin(request: Request, secret_key: str, operator: str) -> None:
+    # The dashboard supplies the operator for attribution only. It cannot select a user view.
+    if not operator.strip() or not has_valid_admin_key(secret_key, request):
+        raise HTTPException(status_code=403, detail='Forbidden')
+
+
+@router.get('/v1/admin/apps', include_in_schema=False, response_model=List[AppBaseModel])
+def admin_app_catalog(request: Request, secret_key: str = Header(...), x_admin_user: str = Header(...)):
+    _check_catalog_admin(request, secret_key, x_admin_user)
+    # The dashboard loads the private and pending lists separately.
+    return [app_list_item(app, None) for app in get_approved_available_apps(include_reviews=True)]
+
+
+@router.patch('/v1/admin/apps/{app_id}', include_in_schema=False, response_model=AppMutationResponse)
+@max_part_size(APP_IMAGE_MAX_PART_SIZE)
+def admin_edit_app(
+    app_id: str,
+    request: Request,
+    owner_uid: str = Form(..., min_length=1, max_length=128, pattern=r'^[^/]+$'),
+    app_data: str = Form(...),
+    file: UploadFile = File(None),
+    secret_key: str = Header(...),
+    x_admin_user: str = Header(...),
+):
+    _check_catalog_admin(request, secret_key, x_admin_user)
+    data = parse_form_json(dict, app_data, 'app_data')
+    if data.keys() - {'name', 'description', 'image', 'memory_prompt', 'chat_prompt', 'persona_prompt'}:
+        raise HTTPException(status_code=422, detail='Unsupported catalog edit')
+    auth.enforce_account_http_access(owner_uid, request)
+    return _apply_app_edit(app_id, owner_uid, data, file, catalog_edit=True)
+
+
 @router.patch('/v1/apps/{app_id}', tags=['v1'], response_model=AppMutationResponse)
 @max_part_size(APP_IMAGE_MAX_PART_SIZE)
 def update_app(
     app_id: str, app_data: str = Form(...), file: UploadFile = File(None), uid=Depends(auth.get_current_user_uid)
 ):
+    return _apply_app_edit(app_id, uid, parse_form_json(dict, app_data, 'app_data'), file, catalog_edit=False)
+
+
+def _apply_app_edit(app_id: str, uid: str, data: dict, file: UploadFile | None, *, catalog_edit: bool):
     asked_at = datetime.now(timezone.utc)
-    data = parse_form_json(dict, app_data, 'app_data')
     requested_sources = _requested_sources(data)
     _limit_source_choice(uid, requested_sources)
     app = get_available_app_by_id(app_id, uid)
@@ -1543,6 +1578,9 @@ def update_app(
         update_app_in_db(update_dict)
     if new_logo and is_persona(app):
         _delete_replaced_logo(app.get('image'), new_logo)
+    if catalog_edit:
+        _invalidate_catalog_update(app, update_dict)
+        return {'status': 'ok'}
     try:
         upsert_app_payment_link(
             app_id,

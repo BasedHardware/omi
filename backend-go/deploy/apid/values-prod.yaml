@@ -75,7 +75,7 @@ canary:
     - {name: GO_OWNER_RETRY, value: "true"}
     - {name: DREAM_AGENT_ELIGIBILITY, value: "paid"}
     - {name: APID_MCP_FALLBACK_ORIGIN, value: "https://backend-integration-hhibjajaja-uc.a.run.app"}
-    - {name: ADMIN_KEY_AUTH_ENABLED, value: "true"}
+    - {name: ADMIN_KEY_AUTH_ENABLED, value: "false"}
     - {name: MOBILE_BATCH_UPLOAD_HOLD_IOS_MIN_BUILD, value: "1683"}
     - {name: OMI_DESKTOP_SPARKLE_BRIDGE_BUILD, value: "12594"}
     - {name: OMI_DESKTOP_SPARKLE_BRIDGE_TAG, value: "v0.12.594+12594-macos"}

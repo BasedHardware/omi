@@ -167,6 +167,8 @@ def test_each_wave_renders_on_the_prod_values(tmp_path, name):
     c = container(objects)
     assert c["args"][1] == "--allowlist=" + ",".join(w["allowlist"])
     env = {v["name"]: v for v in c["env"]}
+    if "ADMIN_KEY" in env:
+        assert env["ADMIN_KEY_AUTH_ENABLED"]["value"] == "false"
     for e in w["secretEnv"]:
         assert env[e["name"]]["valueFrom"] == {"secretKeyRef": {"name": e["secret"], "key": e["key"]}}
     for e in w["env"]:

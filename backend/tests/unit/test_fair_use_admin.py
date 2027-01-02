@@ -2,7 +2,8 @@ import inspect
 from unittest.mock import MagicMock
 
 import pytest
-from fastapi import HTTPException
+from fastapi import FastAPI, HTTPException
+from fastapi.testclient import TestClient
 from fastapi.params import Header
 from pydantic_core import PydanticUndefined
 
@@ -36,6 +37,18 @@ def test_verify_admin_key_success(monkeypatch):
 
     res = fua._verify_admin_key(x_admin_key='secret_admin_key_abc')
     assert res == 'admin:352d6b69'
+
+
+def test_support_header_works_with_impersonation_disabled(monkeypatch):
+    monkeypatch.setenv('ADMIN_KEY', 'test-support-admin-key')
+    monkeypatch.setenv('ADMIN_KEY_AUTH_ENABLED', 'false')
+    monkeypatch.setattr(fua.fair_use_db, 'get_flagged_users', MagicMock(return_value=[]))
+    app = FastAPI()
+    app.include_router(fua.router)
+    with TestClient(app) as client:
+        response = client.get('/v1/admin/fair-use/flagged', headers={'X-Admin-Key': 'test-support-admin-key'})
+    assert response.status_code == 200
+    assert response.json()['users'] == []
 
 
 def test_verify_admin_key_header_is_required_in_signature():

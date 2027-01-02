@@ -206,9 +206,8 @@ def live_env_probe() -> tuple[bool, str, str]:
     api_url = (
         os.environ.get("MEM_GAUNTLET_API_URL") or os.environ.get("OMI_DESKTOP_API_URL") or "http://127.0.0.1:8080"
     ).rstrip("/")
-    admin_key = os.environ.get("ADMIN_KEY", "").strip()
-    if not admin_key:
-        return False, "missing_ADMIN_KEY", api_url
+    if not os.environ.get("MEM_GAUNTLET_FIREBASE_ID_TOKEN", "").strip():
+        return False, "missing_MEM_GAUNTLET_FIREBASE_ID_TOKEN", api_url
     request = urllib.request.Request(f"{api_url}/health", method="GET", headers={"Accept": "application/json"})
     try:
         with urllib.request.urlopen(request, timeout=5) as response:
@@ -220,7 +219,9 @@ def live_env_probe() -> tuple[bool, str, str]:
 
 
 def http_get_json(url: str, headers: dict[str, str]) -> tuple[int, Any]:
-    request = urllib.request.Request(url, method="GET", headers={"Accept": "application/json", **headers})
+    request = urllib.request.Request(url, method="GET", headers={"Accept": "application/json"})
+    for name, value in headers.items():
+        request.add_unredirected_header(name, value)
     try:
         with urllib.request.urlopen(request, timeout=30) as response:
             raw = response.read().decode("utf-8")
@@ -692,9 +693,8 @@ class MemoryContinuityGauntlet:
         )
 
     def run_suite_live(self, suite: str, api_url: str) -> None:
-        admin_key = os.environ["ADMIN_KEY"].strip()
-        uid = os.environ.get("MEM_GAUNTLET_UID", "mem-gauntlet-live").strip()
-        headers = {"Authorization": f"Bearer {admin_key}{uid}"}
+        token = os.environ["MEM_GAUNTLET_FIREBASE_ID_TOKEN"].strip()
+        headers = {"Authorization": f"Bearer {token}"}
         status, body = http_get_json(f"{api_url}/v3/memories", headers)
         self.record_step(suite, "live_v3_memories_probe", http_status=status, body_summary=_summarize_body(body))
         if status not in {200, 403, 503}:
@@ -820,11 +820,10 @@ def _summarize_body(body: Any) -> Any:
     if isinstance(body, dict):
         if "items" in body and isinstance(body["items"], list):
             return {"items_count": len(body["items"])}
-        if "detail" in body:
-            return {"detail": body["detail"]}
+        return {"field_count": len(body)}
     if isinstance(body, list):
         return {"list_count": len(body)}
-    return body
+    return None
 
 
 def parse_args() -> argparse.Namespace:
@@ -840,7 +839,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--live",
         action="store_true",
-        help="Require live backend (ADMIN_KEY + reachable /health). Suites record NOT_RUN when unavailable.",
+        help="Require live backend (Firebase ID token + reachable /health). Suites record NOT_RUN when unavailable.",
     )
     parser.add_argument("--self-check", action="store_true")
     return parser.parse_args()

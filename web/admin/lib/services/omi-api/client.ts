@@ -1,46 +1,23 @@
-import type { OmiApiClientInit } from "./omiApi.generated";
-
 const OMI_API_BASE_URL = process.env.NEXT_PUBLIC_OMI_API_URL;
 const OMI_API_SECRET_KEY_BASE = process.env.OMI_API_SECRET_KEY; // Base key from env
-
-interface FetchOptions extends RequestInit {
-  body?: any;
-}
 
 async function omiApiClient<T>(
   endpoint: string,
   uid: string,
-  options: FetchOptions = {},
+  options: Pick<RequestInit, "method" | "cache"> = {}
 ): Promise<T> {
-  if (!OMI_API_SECRET_KEY_BASE) {
-    console.error("OMI_API_SECRET_KEY environment variable is not set.");
-    throw new Error("API secret key base is missing. Cannot make API calls.");
+  if (!OMI_API_BASE_URL || !OMI_API_SECRET_KEY_BASE || !uid) {
+    throw new Error("Missing Omi admin API configuration or operator.");
   }
-  if (!uid) {
-    console.error("User UID is missing for Omi API call.");
-    throw new Error("User UID is required for API calls.");
-  }
-
-  // Combine base secret and UID for the header value
-  const combinedSecret = OMI_API_SECRET_KEY_BASE + uid;
-
   const url = `${OMI_API_BASE_URL}${endpoint}`;
-  const headers = {
-    "Content-Type": "application/json",
-    "secret-key": OMI_API_SECRET_KEY_BASE,
-    Authorization: `Bearer ${combinedSecret}`,
-    ...options.headers,
-  };
-
   const config: RequestInit = {
     ...options,
-    headers,
+    redirect: "error",
+    headers: {
+      "secret-key": OMI_API_SECRET_KEY_BASE,
+      "X-Admin-User": uid,
+    },
   };
-
-  // Stringify body if it exists and content type is JSON
-  if (options.body && headers["Content-Type"] === "application/json") {
-    config.body = JSON.stringify(options.body);
-  }
 
   try {
     const response = await fetch(url, config);
@@ -55,12 +32,12 @@ async function omiApiClient<T>(
       }
       console.error(
         `Omi API Error: ${response.status} ${response.statusText}`,
-        errorData,
+        errorData
       );
       throw new OmiApiError(
         `API request failed: ${response.status} ${response.statusText}`,
         response.status,
-        errorData,
+        errorData
       );
     }
 
@@ -77,7 +54,9 @@ async function omiApiClient<T>(
       throw error;
     }
     throw new Error(
-      `Failed to fetch from Omi API: ${error instanceof Error ? error.message : String(error)}`,
+      `Failed to fetch from Omi API: ${
+        error instanceof Error ? error.message : String(error)
+      }`
     );
   }
 }
@@ -95,16 +74,4 @@ export class OmiApiError extends Error {
     this.status = status;
     this.details = details;
   }
-}
-
-export function adminInit(uid: string): OmiApiClientInit {
-  const secretKey = process.env.OMI_API_SECRET_KEY;
-  if (!secretKey) {
-    throw new Error("OMI_API_SECRET_KEY environment variable is not set.");
-  }
-  return {
-    baseURL: process.env.NEXT_PUBLIC_OMI_API_URL,
-    token: secretKey + uid,
-    headers: { "secret-key": secretKey },
-  };
 }

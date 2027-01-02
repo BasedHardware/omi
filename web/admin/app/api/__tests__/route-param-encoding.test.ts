@@ -189,7 +189,7 @@ describe("admin API routes reject decoded ids that split Firestore paths", () =>
     const req = { formData: vi.fn().mockResolvedValue(form) } as never;
     const res = await appUpdatePOST(req, paramsOf({ app_id: "my-app" }));
     expect(res.status).not.toBe(400);
-    expect(mocks.fetchUrls[0]).toContain("/v1/apps/my-app");
+    expect(mocks.fetchUrls[0]).toContain("/v1/admin/apps/my-app");
   });
 
   it("app update POST encodes a special-char app_id in the upstream URL only", async () => {
@@ -200,7 +200,7 @@ describe("admin API routes reject decoded ids that split Firestore paths", () =>
     const req = { formData: vi.fn().mockResolvedValue(form) } as never;
     const res = await appUpdatePOST(req, paramsOf({ app_id: "a/b" }));
     expect(res.status).not.toBe(400);
-    expect(mocks.fetchUrls[0]).toContain("/v1/apps/a%2Fb");
-    expect(mocks.fetchUrls[0]).not.toContain("/v1/apps/a/b");
+    expect(mocks.fetchUrls[0]).toContain("/v1/admin/apps/a%2Fb");
+    expect(mocks.fetchUrls[0]).not.toContain("/v1/admin/apps/a/b");
   });
 });

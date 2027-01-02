@@ -164,7 +164,7 @@
         {"name": "GOOGLE_MAPS_API_KEY", "secret": "prod-omi-backend-secrets", "key": "GOOGLE_MAPS_API_KEY"}
       ],
       "env": [
-        {"name": "ADMIN_KEY_AUTH_ENABLED", "value": "true"},
+        {"name": "ADMIN_KEY_AUTH_ENABLED", "value": "false"},
         {"name": "MOBILE_BATCH_UPLOAD_HOLD_IOS_MIN_BUILD", "value": "1683"}
       ],
       "iam": [
@@ -217,7 +217,7 @@
         {"name": "ENCRYPTION_SECRET", "secret": "prod-omi-backend-secrets", "key": "ENCRYPTION_SECRET"}
       ],
       "env": [
-        {"name": "ADMIN_KEY_AUTH_ENABLED", "value": "true"},
+        {"name": "ADMIN_KEY_AUTH_ENABLED", "value": "false"},
         {"name": "MOBILE_BATCH_UPLOAD_HOLD_IOS_MIN_BUILD", "value": "1683"},
         {"name": "REVIEW_SURFACE_MODE", "value": "on"}
       ],
@@ -243,7 +243,7 @@
         {"name": "ENCRYPTION_SECRET", "secret": "prod-omi-backend-secrets", "key": "ENCRYPTION_SECRET"}
       ],
       "env": [
-        {"name": "ADMIN_KEY_AUTH_ENABLED", "value": "true"},
+        {"name": "ADMIN_KEY_AUTH_ENABLED", "value": "false"},
         {"name": "MOBILE_BATCH_UPLOAD_HOLD_IOS_MIN_BUILD", "value": "1683"},
         {"name": "REVIEW_SURFACE_MODE", "value": "on"}
       ],
@@ -277,7 +277,7 @@
         {"name": "ENCRYPTION_SECRET", "secret": "prod-omi-backend-secrets", "key": "ENCRYPTION_SECRET"}
       ],
       "env": [
-        {"name": "ADMIN_KEY_AUTH_ENABLED", "value": "true"},
+        {"name": "ADMIN_KEY_AUTH_ENABLED", "value": "false"},
         {"name": "MOBILE_BATCH_UPLOAD_HOLD_IOS_MIN_BUILD", "value": "1683"},
         {"name": "REVIEW_SURFACE_MODE", "value": "on"},
         {"name": "APID_DATABASE_URL", "value": "postgres://apid-runtime%40based-hardware.iam@172.25.29.2:5432/workerd?sslmode=require"},
@@ -306,7 +306,7 @@
         {"name": "ENCRYPTION_SECRET", "secret": "prod-omi-backend-secrets", "key": "ENCRYPTION_SECRET"}
       ],
       "env": [
-        {"name": "ADMIN_KEY_AUTH_ENABLED", "value": "true"},
+        {"name": "ADMIN_KEY_AUTH_ENABLED", "value": "false"},
         {"name": "MOBILE_BATCH_UPLOAD_HOLD_IOS_MIN_BUILD", "value": "1683"},
         {"name": "REVIEW_SURFACE_MODE", "value": "on"},
         {"name": "APID_DATABASE_URL", "value": "postgres://apid-runtime%40based-hardware.iam@172.25.29.2:5432/workerd?sslmode=require"},
@@ -347,7 +347,7 @@
         {"name": "ENCRYPTION_SECRET", "secret": "prod-omi-backend-secrets", "key": "ENCRYPTION_SECRET"}
       ],
       "env": [
-        {"name": "ADMIN_KEY_AUTH_ENABLED", "value": "true"},
+        {"name": "ADMIN_KEY_AUTH_ENABLED", "value": "false"},
         {"name": "MOBILE_BATCH_UPLOAD_HOLD_IOS_MIN_BUILD", "value": "1683"},
         {"name": "REVIEW_SURFACE_MODE", "value": "on"},
         {"name": "APID_DATABASE_URL", "value": "postgres://apid-runtime%40based-hardware.iam@172.25.29.2:5432/workerd?sslmode=require"},
@@ -392,7 +392,7 @@
         {"name": "ENCRYPTION_SECRET", "secret": "prod-omi-backend-secrets", "key": "ENCRYPTION_SECRET"}
       ],
       "env": [
-        {"name": "ADMIN_KEY_AUTH_ENABLED", "value": "true"},
+        {"name": "ADMIN_KEY_AUTH_ENABLED", "value": "false"},
         {"name": "MOBILE_BATCH_UPLOAD_HOLD_IOS_MIN_BUILD", "value": "1683"},
         {"name": "REVIEW_SURFACE_MODE", "value": "on"},
         {"name": "APID_DATABASE_URL", "value": "postgres://apid-runtime%40based-hardware.iam@172.25.29.2:5432/workerd?sslmode=require"},
@@ -433,7 +433,7 @@
         {"name": "ENCRYPTION_SECRET", "secret": "prod-omi-backend-secrets", "key": "ENCRYPTION_SECRET"}
       ],
       "env": [
-        {"name": "ADMIN_KEY_AUTH_ENABLED", "value": "true"},
+        {"name": "ADMIN_KEY_AUTH_ENABLED", "value": "false"},
         {"name": "MOBILE_BATCH_UPLOAD_HOLD_IOS_MIN_BUILD", "value": "1683"},
         {"name": "REVIEW_SURFACE_MODE", "value": "on"},
         {"name": "APID_DATABASE_URL", "value": "postgres://apid-runtime%40based-hardware.iam@172.25.29.2:5432/workerd?sslmode=require"},
@@ -473,7 +473,7 @@
         {"name": "ENCRYPTION_SECRET", "secret": "prod-omi-backend-secrets", "key": "ENCRYPTION_SECRET"}
       ],
       "env": [
-        {"name": "ADMIN_KEY_AUTH_ENABLED", "value": "true"},
+        {"name": "ADMIN_KEY_AUTH_ENABLED", "value": "false"},
         {"name": "MOBILE_BATCH_UPLOAD_HOLD_IOS_MIN_BUILD", "value": "1683"},
         {"name": "REVIEW_SURFACE_MODE", "value": "on"},
         {"name": "APID_DATABASE_URL", "value": "postgres://apid-runtime%40based-hardware.iam@172.25.29.2:5432/workerd?sslmode=require"},
@@ -549,7 +549,7 @@
         {"name": "ENCRYPTION_SECRET", "secret": "prod-omi-backend-secrets", "key": "ENCRYPTION_SECRET"}
       ],
       "env": [
-        {"name": "ADMIN_KEY_AUTH_ENABLED", "value": "true"},
+        {"name": "ADMIN_KEY_AUTH_ENABLED", "value": "false"},
         {"name": "MOBILE_BATCH_UPLOAD_HOLD_IOS_MIN_BUILD", "value": "1683"},
         {"name": "REVIEW_SURFACE_MODE", "value": "on"},
         {"name": "APID_DATABASE_URL", "value": "postgres://apid-runtime%40based-hardware.iam@172.25.29.2:5432/workerd?sslmode=require"},
@@ -604,7 +604,7 @@
         {"name": "GO_BATCH_SESSION_UID_ALLOWLIST", "secret": "prod-omi-backend-secrets", "key": "GO_BATCH_SESSION_UID_ALLOWLIST"}
       ],
       "env": [
-        {"name": "ADMIN_KEY_AUTH_ENABLED", "value": "true"},
+        {"name": "ADMIN_KEY_AUTH_ENABLED", "value": "false"},
         {"name": "MOBILE_BATCH_UPLOAD_HOLD_IOS_MIN_BUILD", "value": "1683"},
         {"name": "OMI_DESKTOP_SPARKLE_BRIDGE_BUILD", "value": "12594"},
         {"name": "OMI_DESKTOP_SPARKLE_BRIDGE_TAG", "value": "v0.12.594+12594-macos"},
@@ -680,7 +680,7 @@
       ],
       "env": [
         {"name": "APID_MCP_FALLBACK_ORIGIN", "value": "https://backend-integration-hhibjajaja-uc.a.run.app"},
-        {"name": "ADMIN_KEY_AUTH_ENABLED", "value": "true"},
+        {"name": "ADMIN_KEY_AUTH_ENABLED", "value": "false"},
         {"name": "MOBILE_BATCH_UPLOAD_HOLD_IOS_MIN_BUILD", "value": "1683"},
         {"name": "OMI_DESKTOP_SPARKLE_BRIDGE_BUILD", "value": "12594"},
         {"name": "OMI_DESKTOP_SPARKLE_BRIDGE_TAG", "value": "v0.12.594+12594-macos"},
@@ -742,7 +742,7 @@
       ],
       "env": [
         {"name": "APID_MCP_FALLBACK_ORIGIN", "value": "https://backend-integration-hhibjajaja-uc.a.run.app"},
-        {"name": "ADMIN_KEY_AUTH_ENABLED", "value": "true"},
+        {"name": "ADMIN_KEY_AUTH_ENABLED", "value": "false"},
         {"name": "MOBILE_BATCH_UPLOAD_HOLD_IOS_MIN_BUILD", "value": "1683"},
         {"name": "OMI_DESKTOP_SPARKLE_BRIDGE_BUILD", "value": "12594"},
         {"name": "OMI_DESKTOP_SPARKLE_BRIDGE_TAG", "value": "v0.12.594+12594-macos"},
@@ -797,7 +797,7 @@
       ],
       "env": [
         {"name": "APID_MCP_FALLBACK_ORIGIN", "value": "https://backend-integration-hhibjajaja-uc.a.run.app"},
-        {"name": "ADMIN_KEY_AUTH_ENABLED", "value": "true"},
+        {"name": "ADMIN_KEY_AUTH_ENABLED", "value": "false"},
         {"name": "MOBILE_BATCH_UPLOAD_HOLD_IOS_MIN_BUILD", "value": "1683"},
         {"name": "OMI_DESKTOP_SPARKLE_BRIDGE_BUILD", "value": "12594"},
         {"name": "OMI_DESKTOP_SPARKLE_BRIDGE_TAG", "value": "v0.12.594+12594-macos"},
@@ -853,7 +853,7 @@
       "env": [
         {"name": "DREAM_AGENT_ELIGIBILITY", "value": "paid"},
         {"name": "APID_MCP_FALLBACK_ORIGIN", "value": "https://backend-integration-hhibjajaja-uc.a.run.app"},
-        {"name": "ADMIN_KEY_AUTH_ENABLED", "value": "true"},
+        {"name": "ADMIN_KEY_AUTH_ENABLED", "value": "false"},
         {"name": "MOBILE_BATCH_UPLOAD_HOLD_IOS_MIN_BUILD", "value": "1683"},
         {"name": "OMI_DESKTOP_SPARKLE_BRIDGE_BUILD", "value": "12594"},
         {"name": "OMI_DESKTOP_SPARKLE_BRIDGE_TAG", "value": "v0.12.594+12594-macos"},

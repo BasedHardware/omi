@@ -1,11 +1,8 @@
 """Tests for utils.other.endpoints.verify_token's two opt-in/opt-out gates
 added in the post-disclosure hardening pass:
 
-- ADMIN_KEY_AUTH_ENABLED=false disables the ADMIN_KEY impersonation path
-  entirely, even when ADMIN_KEY is set and the token matches it. Defaults to
-  "true" so this repo's own integration tests, test stacks, and the
-  production memory-continuity gauntlet (all of which rely on the
-  `Bearer <ADMIN_KEY><uid>` format) keep working unchanged.
+- ADMIN_KEY_AUTH_ENABLED controls user impersonation independently of header
+  authentication. Production requires explicit opt-in.
 - LOCAL_DEVELOPMENT=true only falls back to uid '123' on an invalid Firebase
   token when no real Firebase credential (SERVICE_ACCOUNT_JSON /
   GOOGLE_APPLICATION_CREDENTIALS / FIREBASE_AUTH_CREDENTIALS_PATH) is configured -- so a misconfigured prod
@@ -135,17 +132,21 @@ def test_admin_key_path_disabled_when_flag_is_false(monkeypatch):
         verify_token(token)
 
 
-def test_admin_key_path_enabled_when_flag_is_true(monkeypatch):
+def test_prod_admin_key_path_requires_explicit_opt_in(monkeypatch):
     _clear_admin_env(monkeypatch)
+    _clear_local_dev_env(monkeypatch)
+    monkeypatch.setenv('OMI_ENV_STAGE', 'prod')
     monkeypatch.setenv('ADMIN_KEY', ADMIN_KEY)
+    with pytest.raises(InvalidIdTokenError):
+        verify_token(ADMIN_KEY + 'target-uid')
+
     monkeypatch.setenv('ADMIN_KEY_AUTH_ENABLED', 'true')
 
     assert verify_token(ADMIN_KEY + 'target-uid') == 'target-uid'
 
 
-def test_admin_key_path_defaults_to_enabled_when_flag_is_unset(monkeypatch):
-    """Backward compatibility: existing deployments/CI that set ADMIN_KEY but
-    have never heard of ADMIN_KEY_AUTH_ENABLED must keep working."""
+def test_local_admin_key_path_remains_enabled_by_default(monkeypatch):
+    monkeypatch.setenv('OMI_ENV_STAGE', 'local')
     _clear_admin_env(monkeypatch)
     monkeypatch.setenv('ADMIN_KEY', ADMIN_KEY)
 
