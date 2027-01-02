@@ -107,11 +107,19 @@ class DartReconnectStuckAutoConnectTest {
             gatt = manager.connectedGatts.getValue(address)
         }
 
+        // An established drop (non-133) re-parks at 3 s instead of inheriting the 60 s failure backoff.
         listener.onGattConnected(address, gatt)
-        main.idleFor(Duration.ofSeconds(60))
         listener.onGattDisconnected(address, gatt.hashCode(), 8)
         main.idleFor(Duration.ofSeconds(3))
-        assertNotSame(gatt, manager.connectedGatts.getValue(address))
+        val afterEstablishedDrop = manager.connectedGatts.getValue(address)
+        assertNotSame(gatt, afterEstablishedDrop)
+
+        // Successful GATT discovery resets retryCount immediately without waiting 60 s.
+        listener.onGattConnected(address, afterEstablishedDrop)
+        listener.onGattServicesDiscovered(address, afterEstablishedDrop, emptyList())
+        listener.onGattDisconnected(address, afterEstablishedDrop.hashCode(), 133)
+        main.idleFor(Duration.ofSeconds(3))
+        assertNotSame(afterEstablishedDrop, manager.connectedGatts.getValue(address))
     }
 
     @Test fun `Dart reconnect starts immediately during retry backoff`() {

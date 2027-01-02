@@ -1,9 +1,10 @@
 package com.friend.ios.ble
 
 /**
- * Ordinary drops use the service retry count with a 3 s floor. Discovery retirements
- * have a separate ladder starting at 1 s, reset only by successful discovery (#19453).
- * Neither path spends the durable [CccdReconnectPolicy] budget.
+ * Unestablished or rapid (status 133 / null connectGatt) failures back off from 3 s to 60 s,
+ * while established drops keep the 3 s re-park delay. Discovery retirements have a separate
+ * ladder starting at 1 s, reset only by successful discovery (#19453). Neither path spends
+ * the durable [CccdReconnectPolicy] budget.
  */
 internal class DiscoveryReconnectPolicy(
     private val baseDelayMs: Long = 1_000L,
@@ -12,10 +13,14 @@ internal class DiscoveryReconnectPolicy(
     private val consecutiveFailures = mutableMapOf<String, Int>()
     private val pendingRetirement = mutableSetOf<String>()
 
-    /** Keep the first two ordinary retries fast, then back off to the saved-reconnect long tail. */
-    fun ordinaryDelayMs(attempt: Int): Long {
+    /**
+     * Back off unestablished or status-133 failures to the 60 s long tail; keep established
+     * link drops at the 3 s re-park floor.
+     */
+    fun ordinaryDelayMs(attempt: Int, established: Boolean = false, status: Int = GATT_ERROR_STATUS): Long {
+        if (established && status != GATT_ERROR_STATUS) return ORDINARY_FLOOR_MS
         val step = minOf(longTailDelayMs, baseDelayMs shl minOf((attempt - 1).coerceAtLeast(0), SHIFT_CAP))
-        return maxOf(3_000L, step)
+        return maxOf(ORDINARY_FLOOR_MS, step)
     }
 
     /**
@@ -57,5 +62,7 @@ internal class DiscoveryReconnectPolicy(
 
     private companion object {
         const val SHIFT_CAP = 6
+        const val ORDINARY_FLOOR_MS = 3_000L
+        const val GATT_ERROR_STATUS = 133
     }
 }
