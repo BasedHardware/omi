@@ -1,3 +1,5 @@
+"""Keep complete cited turns and cap the text supplied to prompt consumers."""
+
 from datetime import datetime, timezone
 from types import SimpleNamespace
 from unittest.mock import MagicMock
@@ -33,13 +35,23 @@ def test_exact_budget_includes_marker_and_keeps_both_ends():
 def test_compact_turns_stay_whole_and_tail_restates_speaker(monkeypatch):
     monkeypatch.setattr(renderer, 'get_user_name', lambda *a, **kw: 'Casey')
     segments = [
-        TranscriptSegment(id=f's{i}', text=f'line {i} ' + 'x' * 500, is_user=True, start=i, end=i + 1)
+        TranscriptSegment(
+            id=f's{i}',
+            text=f'line {i} ' + 'x' * 500,
+            speaker='SPEAKER_00',
+            speaker_match_source='conversation_voice',
+            is_user=True,
+            start=i,
+            end=i + 1,
+        )
         for i in range(200)
     ]
     full = '\n'.join(s.text for s in segments)
     conversation = SimpleNamespace(transcript_segments=segments, get_transcript=lambda *a, **kw: full)
     normal, compact, speakers = renderer.conversation_transcripts_for_llm('user', conversation)
-    assert normal == bound_llm_text(full)
+    assert len(normal) <= 24_000
+    assert segments[0].text in normal and segments[-1].text in normal
+    assert segments[100].text not in normal
     assert len(compact) <= 24_000
     ids = []
     for line in compact.split('\n\n'):

@@ -1,3 +1,5 @@
+"""Apply one legacy render limit after checking the whole migration snapshot."""
+
 from types import SimpleNamespace
 
 from utils.llms import memory

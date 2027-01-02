@@ -952,12 +952,18 @@ def get_llm(
     # Preserve the final route identity per invocation without mutating a cached
     # SDK client. Gateway model_name is only an auto-lane ID; prompt callers need
     # the post-profile, post-key-fallback model to decide content compatibility.
-    if isinstance(result, BaseChatModel):
-        result = result.model_copy(update={'metadata': {**(result.metadata or {}), 'omi_resolved_model': model}})
-
     request_params: Dict[str, Any] = {}
-    if provider == 'openai' and feature in _OPENAI_COMPLETION_LIMITS:
-        request_params['max_completion_tokens'] = _OPENAI_COMPLETION_LIMITS[feature]
+    cap = _OPENAI_COMPLETION_LIMITS.get(feature) if provider == 'openai' else None
+    if isinstance(result, BaseChatModel):
+        updates: Dict[str, Any] = {'metadata': {**(result.metadata or {}), 'omi_resolved_model': model}}
+        if feature == 'conv_structure' and cap is not None:
+            # Notes eligibility and loop-local transport require the concrete SDK
+            # class. ChatOpenAI serializes max_tokens as max_completion_tokens.
+            updates['max_tokens'] = cap
+            cap = None
+        result = result.model_copy(update=updates)
+    if cap is not None:
+        request_params['max_completion_tokens'] = cap
     if cache_key and supports_prompt_cache(model):
         request_params['prompt_cache_key'] = cache_key
     if prompt_cache_options and uses_explicit_cache_and_chat_sanitizer(model):
