@@ -423,28 +423,30 @@ func TestFillWaiterRechecksLiveAndCancellationBeforeLastGood(t *testing.T) {
 		}
 	})
 
-	t.Run("returns cancellation instead of serving lkg", func(t *testing.T) {
-		b := newBench(t)
-		b.seed("github_releases_desktop:fill", "other")
-		b.seed("github_releases_desktop:lkg", "["+string(release("v0.11.299+11299-macos"))+"]")
-		clk := &countingClock{Fixed: fixed}
-		lists, err := updatesstore.NewReleaseLists(b.redis, b.github, clk, b.namespace, func(_ updates.Feed, e updatesstore.Event) {
-			b.events.add(e)
-		})
-		if err != nil {
-			t.Fatal(err)
-		}
-		req := &hookLive{on: func(call int) error {
-			if call >= 2 {
-				return context.Canceled
+	for _, cancelOnCall := range []int{2, 3, 4} {
+		t.Run("returns cancellation instead of serving lkg", func(t *testing.T) {
+			b := newBench(t)
+			b.seed("github_releases_desktop:fill", "other")
+			b.seed("github_releases_desktop:lkg", "["+string(release("v0.11.299+11299-macos"))+"]")
+			clk := &countingClock{Fixed: fixed}
+			lists, err := updatesstore.NewReleaseLists(b.redis, b.github, clk, b.namespace, func(_ updates.Feed, e updatesstore.Event) {
+				b.events.add(e)
+			})
+			if err != nil {
+				t.Fatal(err)
 			}
-			return nil
-		}}
-		_, err = lists.Read(t.Context(), req, updates.FeedDesktop)
-		if !errors.Is(err, context.Canceled) || clk.ticks != 0 || b.github.asks() != 0 || b.events.count(updatesstore.EventLastGoodServed) != 0 {
-			t.Fatalf("err=%v, ticks %d, asks %d, lkg events %d", err, clk.ticks, b.github.asks(), b.events.count(updatesstore.EventLastGoodServed))
-		}
-	})
+			req := &hookLive{on: func(call int) error {
+				if call >= cancelOnCall {
+					return context.Canceled
+				}
+				return nil
+			}}
+			_, err = lists.Read(t.Context(), req, updates.FeedDesktop)
+			if !errors.Is(err, context.Canceled) || clk.ticks != 0 || b.github.asks() != 0 || b.events.count(updatesstore.EventLastGoodServed) != 0 {
+				t.Fatalf("cancelOnCall=%d: err=%v, ticks %d, asks %d, lkg events %d", cancelOnCall, err, clk.ticks, b.github.asks(), b.events.count(updatesstore.EventLastGoodServed))
+			}
+		})
+	}
 }
 
 func TestFillWaiterWithoutLastGoodRefreshesOnce(t *testing.T) {
