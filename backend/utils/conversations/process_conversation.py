@@ -1218,15 +1218,24 @@ def update_goal_progress(
             account_generation = (
                 goals_db.get_task_workflow_account_generation(uid) if idempotency_key_prefix is not None else None
             )
-            extract_and_update_goal_progress(
+            source_time = (
+                getattr(conversation, 'finished_at', None)
+                or getattr(conversation, 'started_at', None)
+                or getattr(conversation, 'created_at', None)
+            )
+            result = extract_and_update_goal_progress(
                 uid,
                 text,
                 idempotency_key_prefix=idempotency_key_prefix,
                 account_generation=account_generation,
                 allow_decrease=False,
-                source_time=conversation.started_at,
+                source_time=source_time,
                 **({"effect_source": effect_source} if effect_source is not None else {}),
             )
+            if isinstance(result, dict) and result.get('status') == 'partial':
+                if idempotency_key_prefix is None:
+                    redis_db.release_conversation_goal_lock(uid, conversation.id)
+                return False
         return True
     except ConversationEffectFenced:
         logger.info('event=goal_progress outcome=source_fenced uid=%s conversation=%s', uid, conversation.id)

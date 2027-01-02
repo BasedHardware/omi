@@ -462,8 +462,8 @@ Only include a goal if you're confident the message is about that SPECIFIC goal.
                     if new_value == old_value:
                         continue
                     if not allow_decrease and new_value < old_value:
-                        updated_at = _as_utc(goal.get('updated_at'))
-                        if source_at is None or updated_at is None or source_at <= updated_at:
+                        last_source = _as_utc(goal.get('progress_source_at') or goal.get('updated_at'))
+                        if source_at is None or last_source is None or source_at <= last_source:
                             continue
                 pending.append(
                     {
@@ -489,8 +489,10 @@ Only include a goal if you're confident the message is about that SPECIFIC goal.
                     idempotency_key=f'{idempotency_key_prefix}:{goal_id}',
                     account_generation=account_generation,
                 )
+            if not allow_decrease:
+                progress_kwargs.update(allow_decrease=False, source_time=source_at)
             try:
-                goals_db.update_goal_progress(uid, goal_id, update["new_value"], **progress_kwargs)
+                written = goals_db.update_goal_progress(uid, goal_id, update["new_value"], **progress_kwargs)
             except ConversationEffectFenced:
                 raise
             except (ValueError, TypeError, KeyError) as e:
@@ -502,6 +504,8 @@ Only include a goal if you're confident the message is about that SPECIFIC goal.
                     raise
                 failure = e
                 break
+            if not allow_decrease and written is None:
+                continue
             logger.info(f"[GOAL-AUTO] Updated goal {goal_id}")
             updates.append(update)
 

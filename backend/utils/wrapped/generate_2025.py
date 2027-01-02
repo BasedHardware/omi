@@ -29,6 +29,10 @@ import logging
 logger = logging.getLogger(__name__)
 
 
+# Default UTC bounds for 2025 (kept for callers/tests referencing these constants).
+YEAR_2025_START = datetime(2025, 1, 1, 0, 0, 0, tzinfo=timezone.utc)
+YEAR_2025_END = datetime(2026, 1, 1, 0, 0, 0, tzinfo=timezone.utc)
+
 # Prompt budgets for the conversation list. The decision style section has the smallest.
 DECISION_STYLE_CONTEXT_CHARS = 300000
 TOP_PHRASES_CONTEXT_CHARS = 400000
@@ -777,12 +781,7 @@ def generate_wrapped_2025(uid: str, year: int = 2025, generation_id: Optional[st
         )
 
         total_tasks, completed_tasks = len(action_items), _completed(action_items)
-        if len(listed_items) >= action_items_db.ACTION_ITEMS_LIST_MAX:
-            # The list stops at its cap, so count the year instead, less the rows withheld above.
-            counts = action_items_db.count_action_items_for_window(uid, year_start, year_end)
-            if counts is not None:
-                total_tasks = max(total_tasks, counts[0] - (len(unlocked_items) - total_tasks))
-                completed_tasks = max(completed_tasks, counts[1] - (_completed(unlocked_items) - completed_tasks))
+        action_items_capped = len(listed_items) >= action_items_db._ACTION_ITEMS_LIST_HARD_MAX
         logger.info(f"[Wrapped]   - Completed: {completed_tasks}, Pending: {total_tasks - completed_tasks}")
 
         # Step 3: Compute basic stats
@@ -791,6 +790,7 @@ def generate_wrapped_2025(uid: str, year: int = 2025, generation_id: Optional[st
         logger.info("[Wrapped] Step 3: Computing statistics...")
 
         result = _compute_all_stats(conversations, total_tasks, completed_tasks, user_tz)
+        result["action_items_capped"] = action_items_capped
         # Every section reads the same list, so if any is sampled the one with the smallest budget is.
         _, sampled = _build_conversations_context(conversations, DECISION_STYLE_CONTEXT_CHARS, user_tz)
         result["context_coverage"] = "sampled" if sampled else "complete"

@@ -140,16 +140,66 @@ def test_route_returns_partial_updates(monkeypatch):
     assert (response.updates[0].goal_id, response.updates[0].new_value) == ('g1', 12.0)
 
 
-def test_conversation_progress_carries_its_start_time(monkeypatch):
-    calls = MagicMock()
+def test_conversation_progress_carries_its_source_time_and_releases_lock_on_partial(monkeypatch):
+    calls = MagicMock(return_value={'status': 'updated', 'updates': []})
+    released = []
     monkeypatch.setattr(processing, 'extract_and_update_goal_progress', calls)
     monkeypatch.setattr(processing, 'is_pre_pairing_quarantined', lambda _c: False)
     monkeypatch.setattr(processing, 'skip_goal_call', lambda _c: False)
     monkeypatch.setattr(processing, 'goals_background_llm_enabled', lambda: True)
     monkeypatch.setattr(processing.redis_db, 'try_acquire_conversation_goal_lock', lambda *_: True)
+    monkeypatch.setattr(processing.redis_db, 'release_conversation_goal_lock', lambda u, cid: released.append((u, cid)))
+    finished = UPDATED_AT + timedelta(minutes=10)
     conversation = SimpleNamespace(
-        id='c1', started_at=UPDATED_AT, structured=SimpleNamespace(overview='Read twelve books so far')
+        id='c1',
+        started_at=UPDATED_AT,
+        finished_at=finished,
+        structured=SimpleNamespace(overview='Read twelve books so far'),
     )
     assert processing.update_goal_progress('u1', conversation) is True
     assert calls.call_args.kwargs['allow_decrease'] is False
-    assert calls.call_args.kwargs['source_time'] == UPDATED_AT
+    assert calls.call_args.kwargs['source_time'] == finished
+    assert released == []
+
+    calls.return_value = {'status': 'partial', 'updates': [{'goal_id': 'g1'}], 'message': 'RuntimeError'}
+    assert processing.update_goal_progress('u1', conversation) is False
+    assert released == [('u1', 'c1')]
+
+
+def test_transactional_decrease_guard_rejects_stale_concurrent_write_and_uses_progress_source_at(monkeypatch):
+    import database.goals as goals_db
+    from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
+
+    goal_doc = ('users', 'u1', 'goals', 'g1')
+    older_source = datetime(2026, 5, 1, 9, 0, tzinfo=timezone.utc)
+    newer_source = datetime(2026, 5, 1, 9, 10, tzinfo=timezone.utc)
+    store = StrictFirestore(
+        {
+            goal_doc: {
+                'id': 'g1',
+                'title': 'Books',
+                'goal_type': 'numeric',
+                'current_value': 10.0,
+                'target_value': 100.0,
+                'is_active': True,
+                'created_at': older_source,
+                'updated_at': datetime(2026, 5, 1, 12, 0, tzinfo=timezone.utc),
+                'progress_source_at': older_source,
+            }
+        }
+    )
+    monkeypatch.setattr(goals_db, '_history_date_str', lambda *_a, **_k: '2026-05-01')
+
+    # Newer conversation finished before write wall-clock updated_at (12:00) but after progress_source_at (09:00): allowed.
+    updated = goals_db.update_goal_progress(
+        'u1', 'g1', 8.0, firestore_client=store, allow_decrease=False, source_time=newer_source
+    )
+    assert updated is not None and store.rows[goal_doc]['current_value'] == 8.0
+    assert store.rows[goal_doc]['progress_source_at'] == newer_source
+
+    # Stale concurrent worker with older source_time is rejected atomically inside the transaction.
+    refused = goals_db.update_goal_progress(
+        'u1', 'g1', 5.0, firestore_client=store, allow_decrease=False, source_time=older_source
+    )
+    assert refused is None
+    assert store.rows[goal_doc]['current_value'] == 8.0

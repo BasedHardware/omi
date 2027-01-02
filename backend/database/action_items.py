@@ -37,7 +37,6 @@ from database import chat_edits
 from database.dream_dirty import after_write
 from google.api_core.exceptions import (
     DeadlineExceeded as FirestoreDeadlineExceeded,
-    FailedPrecondition,
     GoogleAPICallError,
     InvalidArgument,
     NotFound,
@@ -428,7 +427,6 @@ def get_action_item(
 # Hard safety caps for list reads. Unbounded streams + in-process sort caused prod GET
 # /v1/action-items to hit HTTP_GET_TIMEOUT (30s) → 504 on large accounts.
 _ACTION_ITEMS_LIST_HARD_MAX = 2000
-ACTION_ITEMS_LIST_MAX = _ACTION_ITEMS_LIST_HARD_MAX
 # Slack so a handful of soft-deleted rows in a Firestore prefix still fill the page.
 _ACTION_ITEMS_LIST_DELETED_SLACK = 32
 # Lean projection for GET /v1/action-items. Omit `provenance` (evidence arrays dominate
@@ -887,53 +885,6 @@ def get_action_items(
             observe_action_items_rows('offset', min(offset, len(action_items)))
         action_items = action_items[offset:]
     return action_items[:effective_limit]
-
-
-def count_action_items_for_window(uid: str, start_date: datetime, end_date: datetime) -> Optional[tuple[int, int]]:
-    """Count (all, completed) tasks created in the window, leaving out deleted and locked ones.
-
-    For windows past the list cap. Most rows have no ``deleted`` field, which an equality filter would
-    exclude, so the deleted and locked rows are read by their automatic single-field index and taken off.
-    Returns None when Firestore lacks an index; the caller keeps its list count.
-    """
-    collection = db.collection('users').document(uid).collection(action_items_collection)
-    window = _apply_action_item_date_filters(
-        collection, start_date=start_date, end_date=end_date, due_start_date=None, due_end_date=None
-    )
-    try:
-        total, _ = _count_query(window, budget=None)
-        completed, _ = _count_query(window.where(filter=FieldFilter('completed', '==', True)), budget=None)
-        withheld: Dict[str, bool] = {}
-        scanned = 0
-        for flag in ('deleted', 'is_locked'):
-            flagged = collection.where(filter=FieldFilter(flag, '==', True)).select(['created_at', 'completed'])
-            for doc in _iter_query_pages(flagged):
-                scanned += 1
-                if scanned > 10_000:
-                    record_fallback(
-                        component='firestore_read',
-                        from_mode='window_count',
-                        to_mode='capped_list_count',
-                        reason='budget_exhausted',
-                        outcome='degraded',
-                        log=logger,
-                    )
-                    return None
-                data = typed_doc(doc)
-                created_at = _coerce_item_datetime(data.get('created_at'), None)
-                if created_at is not None and start_date <= created_at <= end_date:
-                    withheld[doc.id] = data.get('completed') is True
-    except FailedPrecondition:
-        record_fallback(
-            component='firestore_read',
-            from_mode='window_count',
-            to_mode='capped_list_count',
-            reason='unavailable',
-            outcome='degraded',
-            log=logger,
-        )
-        return None
-    return max(0, total - len(withheld)), max(0, completed - sum(withheld.values()))
 
 
 def _normalize_description(desc: Optional[str]) -> str:

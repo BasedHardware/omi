@@ -5,9 +5,7 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
-from google.api_core.exceptions import FailedPrecondition
 
-import database.action_items as action_items_db
 import database.wrapped as wrapped_db
 import utils.wrapped.generate_2025 as wrapped
 from database.wrapped import WrappedStatus
@@ -168,60 +166,20 @@ class TestTaskCounts:
         return run
 
     def _tasks(self, row):
-        return row['result']['total_action_items'], row['result']['completed_action_items']
+        return (
+            row['result']['total_action_items'],
+            row['result']['completed_action_items'],
+            row['result']['action_items_capped'],
+        )
 
-    def test_short_list_is_not_counted_again(self, run, monkeypatch):
-        count = MagicMock()
-        monkeypatch.setattr(wrapped.action_items_db, 'count_action_items_for_window', count)
+    def test_short_list_is_not_capped(self, run):
         run.tasks = [{'completed': True}, {'completed': False}, {'completed': True, 'is_locked': True}]
-        assert self._tasks(run.generate()) == (2, 1)
-        count.assert_not_called()
+        assert self._tasks(run.generate()) == (2, 1, False)
 
-    def test_capped_list_uses_the_counts_less_undisclosed_rows(self, capped, monkeypatch):
-        monkeypatch.setattr(wrapped.action_items_db, 'count_action_items_for_window', lambda *_: (5000, 3000))
+    def test_capped_list_keeps_disclosed_counts_and_marks_capped(self, capped, monkeypatch):
         monkeypatch.setattr(wrapped.generation_disclosure, 'sourced', lambda _uid, rows, **_k: rows[10:])
-        assert self._tasks(capped.generate()) == (4990, 2990)
+        assert self._tasks(capped.generate()) == (1989, 490, True)
 
-    def test_capped_list_without_an_index_keeps_the_list_count(self, capped, monkeypatch):
-        monkeypatch.setattr(wrapped.action_items_db, 'count_action_items_for_window', lambda *_: None)
-        assert self._tasks(capped.generate()) == (1999, 500)
-
-    def test_window_count_takes_off_deleted_and_locked_rows(self, monkeypatch):
-        start, end = datetime(2025, 1, 1, tzinfo=timezone.utc), datetime(2026, 1, 1, tzinfo=timezone.utc)
-        inside, outside = datetime(2025, 5, 1, tzinfo=timezone.utc), datetime(2024, 5, 1, tzinfo=timezone.utc)
-        flagged = {
-            'deleted': {
-                'a': {'created_at': inside, 'completed': True},
-                'b': {'created_at': inside},
-                'c': {'created_at': outside, 'completed': True},
-            },
-            'is_locked': {'a': {'created_at': inside, 'completed': True}, 'd': {'created_at': inside}},
-        }
-
-        class Query:
-            def __init__(self, fields=()):
-                self.fields = fields
-
-            def where(self, *, filter):
-                return Query((*self.fields, filter.field_path))
-
-            def order_by(self, *_a, **_k):
-                return self
-
-            select = limit = order_by
-
-            def count(self):
-                value = 2500 if 'completed' in self.fields else 4000
-                return SimpleNamespace(get=lambda: [[SimpleNamespace(value=value)]])
-
-            def stream(self, **_k):
-                rows = flagged[self.fields[0]]
-                return iter([SimpleNamespace(id=key, to_dict=lambda row=row: row) for key, row in rows.items()])
-
-        client = MagicMock()
-        client.collection.return_value.document.return_value.collection.return_value = Query()
-        monkeypatch.setattr(action_items_db, 'db', client)
-        assert action_items_db.count_action_items_for_window(UID, start, end) == (3997, 2499)
-
-        monkeypatch.setattr(action_items_db, '_count_query', MagicMock(side_effect=FailedPrecondition('no index')))
-        assert action_items_db.count_action_items_for_window(UID, start, end) is None
+    def test_year_2025_constants_remain_exported(self):
+        assert wrapped.YEAR_2025_START == datetime(2025, 1, 1, 0, 0, 0, tzinfo=timezone.utc)
+        assert wrapped.YEAR_2025_END == datetime(2026, 1, 1, 0, 0, 0, tzinfo=timezone.utc)
