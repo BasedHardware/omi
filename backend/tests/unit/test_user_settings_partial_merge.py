@@ -101,8 +101,15 @@ def test_assistant_settings_empty_patch_writes_nothing(store):
     assert store.updates == []
 
 
+def test_assistant_settings_null_section_does_not_overwrite_map(store):
+    store.row = {'assistant_settings': {'focus': {'enabled': True, 'cooldown_interval': 30}}}
+    result = users_db.update_assistant_settings(UID, {'focus': None})
+    assert store.updates == []
+    assert result == {'focus': {'enabled': True, 'cooldown_interval': 30}}
+
+
 def test_invalid_update_channel_is_rejected_before_any_write(store):
-    with pytest.raises(ValueError):
+    with pytest.raises(users_db.InvalidUpdateChannelError):
         users_db.update_assistant_settings(UID, {'focus': {'enabled': False}, 'update_channel': 'nightly'})
     assert store.updates == []
 
@@ -113,6 +120,19 @@ def test_invalid_update_channel_is_rejected_before_any_write(store):
         response = client.patch('/v1/users/assistant-settings', json={'update_channel': 'nightly'})
     assert response.status_code == 400
     assert store.updates == []
+
+
+def test_assistant_settings_non_channel_value_error_is_not_400(monkeypatch):
+    def _boom(_uid, _settings):
+        raise ValueError('failed to commit transaction')
+
+    monkeypatch.setattr(users_router.users_db, 'update_assistant_settings', _boom)
+    app = FastAPI()
+    app.include_router(users_router.router)
+    app.dependency_overrides[users_router.auth.get_current_user_uid] = lambda: UID
+    with TestClient(app, raise_server_exceptions=False) as client:
+        response = client.patch('/v1/users/assistant-settings', json={'focus': {'enabled': True}})
+    assert response.status_code == 500
 
 
 def test_update_channels_match_the_release_channels():

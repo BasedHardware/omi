@@ -318,7 +318,11 @@ def get_user_store_recording_permission(uid: str):
 _UPDATE_CHANNELS = frozenset({'stable', 'beta'})
 
 
-def _write_user_fields(uid: str, fields: dict[str, Any], *, client: Any = None, create: bool = True) -> None:
+class InvalidUpdateChannelError(ValueError):
+    """Raised when a caller submits an unsupported desktop update channel."""
+
+
+def _write_user_fields(uid: str, fields: dict[str, Any], *, client: Any = None) -> None:
     """Apply a dotted-path update to ``users/{uid}``, creating the doc if it is missing.
 
     An existing doc costs no extra read. Creation goes through ``merge_user_row`` so an account in deletion
@@ -328,8 +332,6 @@ def _write_user_fields(uid: str, fields: dict[str, Any], *, client: Any = None, 
     try:
         client.collection('users').document(uid).update(fields)
     except NotFound:
-        if not create:
-            return
         nested: dict[str, Any] = {}
         for path, value in fields.items():
             if value is firestore.DELETE_FIELD:
@@ -3550,10 +3552,12 @@ def update_assistant_settings(uid: str, settings: dict) -> dict:
     settings = dict(settings)
     update_channel = settings.pop('update_channel', None)
     if update_channel is not None and update_channel not in _UPDATE_CHANNELS:
-        raise ValueError(f'update_channel must be one of: {", ".join(sorted(_UPDATE_CHANNELS))}')
+        raise InvalidUpdateChannelError(f'update_channel must be one of: {", ".join(sorted(_UPDATE_CHANNELS))}')
 
     updates: dict[str, Any] = {}
     for section, values in settings.items():
+        if values is None:
+            continue
         if isinstance(values, dict):
             # An empty section changes nothing; writing it would erase the stored one.
             updates.update({f'assistant_settings.{section}.{key}': value for key, value in values.items()})
