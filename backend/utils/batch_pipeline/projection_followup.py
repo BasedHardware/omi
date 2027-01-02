@@ -240,7 +240,7 @@ class ProjectionFollowups:
         # The current pass's mark (projector clock when it began); see begin_pass.
         self.wrap_at: float | None = None
         # Owners of the rows walks handed over, and failed owed/targeted rows waiting for another
-        # try (rule commit_wake; ``projection_closing_retry``).
+        # try (``projection_closing_retry``).
         hints = getattr(projector, 'followup_owners', None)
         self.owner_hints = hints if isinstance(hints, OwnerHints) else OwnerHints()
         self.retries = ClosingRetries(self.relaunch, lambda: self.closed, self.close, self.start_retry_timer)
@@ -950,7 +950,7 @@ class ProjectionFollowups:
         OUTCOMES_BY_SOURCE.labels(outcome, label).inc()
         if outcome == 'completed' and seen is not None:
             self.observe_closed(label, seen[1])
-        # Rule commit_wake: a failed owed or targeted attempt gets another try from this process.
+        # A failed owed or targeted attempt gets another try from this process.
         # The walk's hint is for the attempt the walk asked for; a series remembers its owner itself.
         hinted = self.owner_hints.get(segment) if label in RETRY_SOURCES else None
         try:

@@ -35,9 +35,7 @@ from utils.sync import reprocess
 BACKEND = Path(__file__).resolve().parents[2]
 STAGE = 'dev'
 NAMESPACE = f'batch_pipeline_{STAGE}'
-# The per-account rule of the push path: the commit wake, the head-wait timer and the gone-head skip.
-RULES = (reliability_experiments.COMMIT_WAKE_FLAG_KEY,)
-# The per-account rule of the follow-up pushes. Apart from ``RULES``: a world switches it on its own.
+# The per-account rule of the follow-up pushes: a world switches it on its own.
 PUSH_RULES = (reliability_experiments.BATCH_FOLLOWUP_PUSH_FLAG_KEY,)
 # The rule that paces the scans. One switch for every account: a world has it on or off.
 PACE = reliability_experiments.BATCH_SCAN_PACE_FLAG_KEY
@@ -198,7 +196,7 @@ def connect(world: dict) -> SimpleNamespace:
     # One rule set per world, admitted for the cohort accounts only: what a flag-store rule with those
     # accounts on its allow list answers. Every other account, and every other rule, reads off.
     rules = frozenset(world.get('rules') or ())
-    unknown = rules - set(RULES) - set(PUSH_RULES)
+    unknown = rules - set(PUSH_RULES)
     if unknown:
         raise ValueError(f'not a push rule: {sorted(unknown)}')
     resolver = lambda name, uid: name in rules and cohort(uid)

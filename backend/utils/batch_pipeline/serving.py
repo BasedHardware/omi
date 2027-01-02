@@ -204,9 +204,8 @@ class Serving:
     def drain_owner_in_maintenance(self, owner_id: str) -> int:
         """``drain_owner`` for a maintenance pass, which is followed by no walk of that owner.
 
-        Reliability experiment commit_wake: these commits are made here, so no worker sends a wake
-        for them. For an admitted owner the in-process drain is asked instead (it starts when the
-        pass ends). Off for the owner, the sweep finds the rows as before.
+        These commits are made here, so no worker sends a wake for them. The in-process drain is
+        asked instead (it starts when the pass ends).
         """
         committed = self.drain_owner(owner_id)
         if committed and owner_drain_enabled():

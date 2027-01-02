@@ -2,12 +2,12 @@
 
 A scan's pace is one choice per process: a page of the projection sweep or of the follow-up scan
 holds rows of every account, so it cannot be switched for some accounts and not for others. It
-therefore has a rule of its own, apart from the per-account rule ``commit_wake``, and that rule is
+therefore has a rule of its own, and that rule is
 read as on only when it admits every account (``reliability_experiments.enabled_for_everyone``:
 active, at 100 %, nobody denied). An allow list alone does not switch it.
 
 Off reads as interval 0, which is today's behaviour: every pass reads everything. Nothing here is
-durable. Intended order: ``commit_wake`` for every account first, then this rule.
+durable.
 
 The interval is the rule's own: its payload may carry ``{"interval_seconds": N}`` with N from
 ``SCAN_PACE_MIN_SECONDS`` to ``SCAN_PACE_MAX_SECONDS``. No payload, one that is not that JSON object,

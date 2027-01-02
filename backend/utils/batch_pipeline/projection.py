@@ -1047,7 +1047,7 @@ class Projector:
     def _observe_committed_part(self, item, entry, binding, index, part, assigned, receipt, job, session):
         record_labels(assigned[2])
         capture_latency.observe(item, binding.owner_id, self.clock(), job)
-        commit_to_text.observe(entry, job, binding.owner_id, self.clock())
+        commit_to_text.observe(entry, job, self.clock())
         tail_priority_metrics.observe_text(item, self.clock, job, session)
         try:
             if assigned[2]:

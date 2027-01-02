@@ -59,11 +59,11 @@ def test_every_name_is_its_own_flag_key_and_is_registered_as_a_rollout():
 
 
 def test_off_without_a_resolver_an_account_or_a_rule(monkeypatch):
-    assert experiments.enabled('commit_wake', 'u') is False
+    assert experiments.enabled('batch_followup_push', 'u') is False
     experiments.configure_resolver(lambda name, uid: True)
-    assert experiments.enabled('commit_wake', None) is False
-    assert experiments.enabled('commit_wake', '') is False
-    assert experiments.enabled('commit_wake', 'u') is True
+    assert experiments.enabled('batch_followup_push', None) is False
+    assert experiments.enabled('batch_followup_push', '') is False
+    assert experiments.enabled('batch_followup_push', 'u') is True
     with pytest.raises(KeyError):
         experiments.enabled('no_such_experiment', 'u')
 
@@ -77,7 +77,7 @@ def test_an_expired_experiment_reads_off_though_its_rule_is_still_on(monkeypatch
             return cls.at
 
     monkeypatch.setattr(experiments, 'datetime', Clock)
-    monkeypatch.setattr(experiments, 'EXPERIMENT_EXPIRES', {'commit_wake': '2027-01-13'})
+    monkeypatch.setattr(experiments, 'EXPERIMENT_EXPIRES', {'batch_followup_push': '2027-01-13'})
     experiments.configure_resolver(
         lambda name, uid: True,
         everyone=lambda name: True,
@@ -93,9 +93,9 @@ def test_an_expired_experiment_reads_off_though_its_rule_is_still_on(monkeypatch
             experiments.payload_for_everyone(name),
         )
 
-    assert reads('commit_wake') == (True, True, True, '{}')
+    assert reads('batch_followup_push') == (True, True, True, '{}')
     Clock.at = datetime(2027, 1, 13, tzinfo=timezone.utc)
-    assert reads('commit_wake') == (False, False, False, None)
+    assert reads('batch_followup_push') == (False, False, False, None)
     assert reads('fast_end_feedback') == (True, True, True, '{}')
 
 
@@ -114,20 +114,20 @@ def test_a_rule_admits_its_accounts_only(monkeypatch):
 
 def test_a_failing_or_odd_resolver_reads_as_off():
     experiments.configure_resolver(lambda name, uid: 1 / 0)
-    assert experiments.enabled('commit_wake', 'u') is False
+    assert experiments.enabled('batch_followup_push', 'u') is False
     experiments.configure_resolver(lambda name, uid: 'yes')
-    assert experiments.enabled('commit_wake', 'u') is False
+    assert experiments.enabled('batch_followup_push', 'u') is False
 
 
 def test_the_local_override_turns_a_name_on_for_every_account(monkeypatch):
     experiments.configure_resolver(lambda name, uid: pytest.fail('the override answers first'))
-    monkeypatch.setenv(experiments.ENV, 'commit_wake, receipt_long_poll')
-    assert experiments.enabled('commit_wake') is True
+    monkeypatch.setenv(experiments.ENV, 'batch_followup_push, receipt_long_poll')
+    assert experiments.enabled('batch_followup_push') is True
     assert experiments.enabled('receipt_long_poll', 'anyone') is True
     monkeypatch.setenv(experiments.ENV, 'all')
     assert all(experiments.enabled(name) for name in experiments.EXPERIMENTS)
-    monkeypatch.setenv(experiments.ENV, 'comit_wake')
-    assert experiments.unknown() == {'comit_wake'}
+    monkeypatch.setenv(experiments.ENV, 'batch_folowup_push')
+    assert experiments.unknown() == {'batch_folowup_push'}
 
 
 def test_no_deployed_environment_sets_the_local_override():
@@ -144,37 +144,37 @@ def test_the_rollout_runtime_binds_the_flag_store_read(monkeypatch):
     assert experiments._everyone is reliability_flags.everyone
     assert experiments._everyone_payload is reliability_flags.everyone_payload
     # No store configured in a test process: every rule reads as absent, so everything is off.
-    assert experiments.enabled('commit_wake', 'u') is False
+    assert experiments.enabled('batch_followup_push', 'u') is False
 
 
 def test_a_thread_reads_the_store_directly(monkeypatch):
-    reads = rules(monkeypatch, {'commit_wake': {'in'}})
-    assert reliability_flags.admits('commit_wake', 'in') is True
-    assert reliability_flags.admits('commit_wake', 'out') is False
+    reads = rules(monkeypatch, {'batch_followup_push': {'in'}})
+    assert reliability_flags.admits('batch_followup_push', 'in') is True
+    assert reliability_flags.admits('batch_followup_push', 'out') is False
     assert reliability_flags.admits('fast_end_feedback', 'in') is False  # no rule
     assert [(key, uid) for key, uid, _ in reads] == [
-        ('commit_wake', 'in'),
-        ('commit_wake', 'out'),
+        ('batch_followup_push', 'in'),
+        ('batch_followup_push', 'out'),
         ('fast_end_feedback', 'in'),
     ]
 
 
 def test_a_store_fault_reads_as_off(monkeypatch):
     monkeypatch.setattr(omi_flags, 'resolve', lambda key, uid: 1 / 0)
-    assert reliability_flags.admits('commit_wake', 'in') is False
+    assert reliability_flags.admits('batch_followup_push', 'in') is False
 
 
 @pytest.mark.asyncio
 async def test_an_event_loop_never_reads_the_store_inline(monkeypatch):
-    reads = rules(monkeypatch, {'commit_wake': {'in'}})
+    reads = rules(monkeypatch, {'batch_followup_push': {'in'}})
     loop_thread = threading.current_thread().name
     # First check for the account in this process: off, and a worker thread goes to learn it.
-    assert reliability_flags.admits('commit_wake', 'in') is False
+    assert reliability_flags.admits('batch_followup_push', 'in') is False
     for _ in range(200):
-        if reliability_flags.admits('commit_wake', 'in'):
+        if reliability_flags.admits('batch_followup_push', 'in'):
             break
         await asyncio.sleep(0.01)
-    assert reliability_flags.admits('commit_wake', 'in') is True
+    assert reliability_flags.admits('batch_followup_push', 'in') is True
     assert reads and all(thread != loop_thread for _, _, thread in reads)
     # One task learned every rule of the account, whichever key was asked for.
     assert {key for key, uid, _ in reads if uid == 'in'} == set(experiments.EXPERIMENTS)
@@ -194,7 +194,7 @@ async def test_warm_learns_the_account_before_the_first_check(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_warming_a_single_rule_reuses_only_its_fresh_answer(monkeypatch):
-    key = experiments.COMMIT_WAKE_FLAG_KEY
+    key = experiments.BATCH_FOLLOWUP_PUSH_FLAG_KEY
     admitted = {key: {'in'}}
     reads = rules(monkeypatch, admitted)
     clock = [1000.0]
@@ -214,20 +214,20 @@ async def test_warming_a_single_rule_reuses_only_its_fresh_answer(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_a_stale_answer_is_served_while_it_is_learned_again(monkeypatch):
-    admitted = {'commit_wake': {'in'}}
+    admitted = {'batch_followup_push': {'in'}}
     rules(monkeypatch, admitted)
     clock = [1000.0]
     monkeypatch.setattr(reliability_flags, '_now', lambda: clock[0])
     await reliability_flags.warm('in')
-    assert reliability_flags.admits('commit_wake', 'in') is True
-    admitted['commit_wake'] = set()  # The rule changes.
+    assert reliability_flags.admits('batch_followup_push', 'in') is True
+    admitted['batch_followup_push'] = set()  # The rule changes.
     clock[0] += reliability_flags.REFRESH_SECONDS + 1
-    assert reliability_flags.admits('commit_wake', 'in') is True  # Served as held, refreshed behind.
+    assert reliability_flags.admits('batch_followup_push', 'in') is True  # Served as held, refreshed behind.
     for _ in range(200):
-        if not reliability_flags.admits('commit_wake', 'in'):
+        if not reliability_flags.admits('batch_followup_push', 'in'):
             break
         await asyncio.sleep(0.01)
-    assert reliability_flags.admits('commit_wake', 'in') is False
+    assert reliability_flags.admits('batch_followup_push', 'in') is False
 
 
 @pytest.mark.asyncio
@@ -249,7 +249,7 @@ def test_held_answers_are_bounded(monkeypatch):
     rules(monkeypatch, {})
     monkeypatch.setattr(reliability_flags, 'MAX_ANSWERS', 4)
     for index in range(10):
-        reliability_flags.admits('commit_wake', f'u{index}')
+        reliability_flags.admits('batch_followup_push', f'u{index}')
     assert len(reliability_flags._answers) == 4
 
 
@@ -298,7 +298,7 @@ def test_for_everyone_is_off_without_a_resolver_a_rule_or_on_a_fault(monkeypatch
     assert experiments.enabled_for_everyone('batch_scan_pace') is False
     experiments.configure_resolver(None, everyone=lambda name: name == 'batch_scan_pace')
     assert experiments.enabled_for_everyone('batch_scan_pace') is True
-    assert experiments.enabled_for_everyone('commit_wake') is False
+    assert experiments.enabled_for_everyone('batch_followup_push') is False
     with pytest.raises(KeyError):
         experiments.enabled_for_everyone('no_such_rule')
 
@@ -306,19 +306,19 @@ def test_for_everyone_is_off_without_a_resolver_a_rule_or_on_a_fault(monkeypatch
 def test_the_local_override_reads_as_everyone(monkeypatch):
     monkeypatch.setenv(experiments.ENV, 'batch_scan_pace')
     assert experiments.enabled_for_everyone('batch_scan_pace') is True
-    assert experiments.enabled_for_everyone('commit_wake') is False
+    assert experiments.enabled_for_everyone('batch_followup_push') is False
     monkeypatch.setenv(experiments.ENV, 'all')
-    assert experiments.enabled_for_everyone('commit_wake') is True
+    assert experiments.enabled_for_everyone('batch_followup_push') is True
 
 
 def test_a_thread_reads_the_rule_for_everyone_directly(monkeypatch):
     store_rules(
         monkeypatch,
         batch_scan_pace={'active': True, 'rollout_percentage': 100},
-        commit_wake={'active': True, 'rollout_percentage': 25, 'allow_uids': ['in']},
+        batch_followup_push={'active': True, 'rollout_percentage': 25, 'allow_uids': ['in']},
     )
     assert reliability_flags.everyone('batch_scan_pace') is True
-    assert reliability_flags.everyone('commit_wake') is False
+    assert reliability_flags.everyone('batch_followup_push') is False
     assert reliability_flags.everyone('fast_end_feedback') is False  # no rule
     monkeypatch.setattr(omi_flags, 'snapshot', lambda: 1 / 0)
     assert reliability_flags.everyone('batch_scan_pace') is False  # a store fault reads as off
@@ -363,11 +363,11 @@ def test_a_thread_reads_the_payload_only_of_a_rule_that_admits_everyone(monkeypa
     store_rules(
         monkeypatch,
         batch_scan_pace={'active': True, 'rollout_percentage': 100, 'payload': PAYLOAD},
-        commit_wake={'active': True, 'rollout_percentage': 25, 'allow_uids': ['in'], 'payload': '{"x": 1}'},
+        batch_followup_push={'active': True, 'rollout_percentage': 25, 'allow_uids': ['in'], 'payload': '{"x": 1}'},
         fresh_class_for_new_audio={'active': True, 'rollout_percentage': 100},
     )
     assert reliability_flags.everyone_payload('batch_scan_pace') == PAYLOAD
-    assert reliability_flags.everyone_payload('commit_wake') is None  # admits some accounts, not everyone
+    assert reliability_flags.everyone_payload('batch_followup_push') is None  # admits some accounts, not everyone
     assert reliability_flags.everyone_payload('fresh_class_for_new_audio') is None  # on, and carries none
     assert reliability_flags.everyone_payload('fast_end_feedback') is None  # no rule
     monkeypatch.setattr(omi_flags, 'snapshot', lambda: 1 / 0)
@@ -428,7 +428,7 @@ def test_payload_for_everyone_is_none_without_a_resolver_a_payload_or_on_a_fault
         assert experiments.payload_for_everyone('batch_scan_pace') is None
     experiments.configure_resolver(None, everyone_payload=lambda name: PAYLOAD if name == 'batch_scan_pace' else None)
     assert experiments.payload_for_everyone('batch_scan_pace') == PAYLOAD
-    assert experiments.payload_for_everyone('commit_wake') is None
+    assert experiments.payload_for_everyone('batch_followup_push') is None
     with pytest.raises(KeyError):
         experiments.payload_for_everyone('no_such_rule')
 
@@ -442,5 +442,5 @@ def test_the_local_override_switches_a_name_on_but_carries_no_payload(monkeypatc
     assert experiments.payload_for_everyone('batch_scan_pace') is None
     monkeypatch.setenv(experiments.ENV, 'all')
     assert experiments.payload_for_everyone('batch_scan_pace') is None
-    monkeypatch.setenv(experiments.ENV, 'commit_wake')
+    monkeypatch.setenv(experiments.ENV, 'batch_followup_push')
     assert experiments.payload_for_everyone('batch_scan_pace') == PAYLOAD

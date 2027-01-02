@@ -590,7 +590,7 @@ async def test_the_read_is_paced_at_300_s_by_the_setting_or_by_the_rule(monkeypa
 @pytest.mark.asyncio
 async def test_the_per_account_rule_does_not_pace_the_read(monkeypatch):
     monkeypatch.delenv(INTERVAL_KNOB, raising=False)
-    key = reliability_experiments.COMMIT_WAKE_FLAG_KEY
+    key = reliability_experiments.BATCH_FOLLOWUP_PUSH_FLAG_KEY
     monkeypatch.setattr(reliability_experiments, '_everyone', lambda name: name == key)
     monkeypatch.setattr(reliability_experiments, '_resolver', lambda name, uid: True)
     clock_box = [1000.0]

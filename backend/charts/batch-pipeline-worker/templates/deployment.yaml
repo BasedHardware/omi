@@ -425,7 +425,7 @@ spec:
             - {name: BATCH_PIPELINE_LIVE_ADMISSION_ENABLED, value: {{ .Values.worker.liveAdmissionEnabled | quote }}}
             - {name: BATCH_PIPELINE_SHADOW_RECOVERY_API_URL, value: {{ .Values.worker.shadowRecoveryApiUrl | quote }}}
             {{- if .Values.worker.flagStoreProject }}
-            # Per-owner rules of the Omi flag store (commit_wake). Absent, every rule reads off.
+            # Per-owner rules of the Omi flag store. Absent, every rule reads off.
             - {name: OMI_FLAGS_FIRESTORE_PROJECT, value: {{ .Values.worker.flagStoreProject | quote }}}
             - {name: OMI_FLAGS_FIRESTORE_DATABASE, value: {{ .Values.worker.flagStoreDatabase | quote }}}
             {{- end }}

@@ -22,7 +22,7 @@ from utils.batch_pipeline.metrics import PROJECTION_STOCK_PASSES
 from utils.batch_pipeline.projection_discovery import ProjectionDiscovery
 
 PACE = reliability_experiments.BATCH_SCAN_PACE_FLAG_KEY
-WAKE = reliability_experiments.COMMIT_WAKE_FLAG_KEY
+OTHER = reliability_experiments.BATCH_FOLLOWUP_PUSH_FLAG_KEY
 WINDOW = 'BATCH_PIPELINE_PROJECTION_RECENT_DISCOVERY_SECONDS'
 NOW = 10_000.0
 
@@ -275,8 +275,8 @@ def test_newest_is_none_when_its_query_fails_and_recovers_on_the_next_pass(monke
 
 def test_the_pace_follows_its_own_rule_and_only_when_it_admits_everyone(monkeypatch):
     assert push_pace.stock_interval_seconds() == 0 and push_pace.followup_interval_seconds() == 0
-    # The per-account rule, even for every account, paces nothing: the scans have their own switch.
-    monkeypatch.setattr(reliability_experiments, '_everyone', lambda name: name == WAKE)
+    # Another rule, even for every account, paces nothing: the scans have their own switch.
+    monkeypatch.setattr(reliability_experiments, '_everyone', lambda name: name == OTHER)
     monkeypatch.setattr(reliability_experiments, '_resolver', lambda name, uid: True)
     assert push_pace.stock_interval_seconds() == 0 and push_pace.followup_interval_seconds() == 0
     pace_on(monkeypatch)
@@ -309,7 +309,7 @@ def test_an_explicit_zero_for_the_follow_up_setting_wins_over_the_rule(monkeypat
 def test_the_local_override_switches_the_pace_too(monkeypatch):
     monkeypatch.setenv(reliability_experiments.ENV, PACE)
     assert push_pace.stock_interval_seconds() == 300
-    monkeypatch.setenv(reliability_experiments.ENV, WAKE)
+    monkeypatch.setenv(reliability_experiments.ENV, OTHER)
     assert push_pace.stock_interval_seconds() == 0
 
 
@@ -462,7 +462,7 @@ class Written(list):
 
     def append(self, segment):
         super().append(segment)
-        commit_to_text.observe({'committed_at': NOW - 1.0}, {}, 'owner', NOW)
+        commit_to_text.observe({'committed_at': NOW - 1.0}, {}, NOW)
 
 
 def test_the_sweep_names_the_read_that_found_each_row_it_writes(monkeypatch):
@@ -527,7 +527,7 @@ def test_a_page_read_without_pagination_forgets_the_last_newest_rows(monkeypatch
 
 def test_a_write_is_counted_only_inside_a_sweep_and_the_label_ends_with_it():
     before = sweep_writes()
-    row = ({'committed_at': NOW - 1.0}, {}, 'owner', NOW)
+    row = ({'committed_at': NOW - 1.0}, {}, NOW)
     commit_to_text.found_by('main')  # outside any walk: nothing is on path sweep
     commit_to_text.observe(*row)
     with commit_to_text.walk_origin('drain'):

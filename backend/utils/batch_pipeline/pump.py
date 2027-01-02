@@ -79,7 +79,7 @@ HEARTBEAT_TIMEOUT_SECONDS = 8
 # unevaluated and wait out the admission backoff (32% of leases at 25%,
 # 2026-11-02). Each call gets its own wait, above the client HTTP timeout.
 ADMISSION_LEASES_PER_CALL = 4
-# Head-wait timer (rule commit_wake): how soon a drain that failed after publication (contention) is tried once more.
+# Head-wait timer: how soon a drain that failed after publication (contention) is tried once more.
 DRAIN_RETRY_SECONDS = 2.0
 ADMISSION_CALL_TIMEOUT_SECONDS = 10
 # SCA-6816 step 1 (metrics only): the proposed local-permit TTL. A dispatch
@@ -201,7 +201,7 @@ class Pump:
         self._last_metrics = float('-inf')
         self.publish_concurrency = publish_concurrency
         self._owner_locks: dict[str, list] = {}
-        # Head-wait timer (rule commit_wake): owners to drain again when their head wait ends (in memory, bounded).
+        # Head-wait timer: owners to drain again when their head wait ends (in memory, bounded).
         self._wait_timers = WaitTimers(self.drain_owner)
         self._segment_owners: OrderedDict[str, str] = OrderedDict()
         # ``flights`` pump lanes overlap claim/admission and result publication
@@ -1277,8 +1277,8 @@ class Pump:
         except Exception as error:
             # The transition is durable; maintenance and serving drain later.
             logger.error('event=batch_merge outcome=retry exception_type=%s', type(error).__name__)
-            if merge_wait.retryable(error) and merge_wait.timer_on(owner_id):
-                # Head-wait timer (rule commit_wake): one more try shortly, instead of only at the owner's
+            if merge_wait.retryable(error):
+                # Head-wait timer: one more try shortly, instead of only at the owner's
                 # next unit or when a discovery pass reaches the owner. The timer retries on its own
                 # bounded schedule; a privacy fence, which refuses again every time, gets no timer.
                 self._wait_timers.arm(owner_id, time.time() + DRAIN_RETRY_SECONDS)
