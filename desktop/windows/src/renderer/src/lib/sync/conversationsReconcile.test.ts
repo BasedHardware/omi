@@ -23,7 +23,8 @@ describe('findSyncedMatches', () => {
   const cloudTwin = {
     id: 'cloud-9',
     started_at: '2026-07-10T12:00:00.000Z',
-    finished_at: '2026-07-10T12:05:00.000Z'
+    finished_at: '2026-07-10T12:05:00.000Z',
+    transcript_segments: SEGS
   }
 
   it('matches an awaiting-sync local row to its cloud twin', () => {
@@ -49,7 +50,8 @@ describe('reconcileSyncedLocals', () => {
   const cloudTwin = {
     id: 'cloud-9',
     started_at: '2026-07-10T12:00:00.000Z',
-    finished_at: '2026-07-10T12:05:00.000Z'
+    finished_at: '2026-07-10T12:05:00.000Z',
+    transcript_segments: SEGS
   }
 
   it('adopts the twin: persists the done transition and reflects it in the returned rows', () => {
@@ -63,6 +65,8 @@ describe('reconcileSyncedLocals', () => {
     { finished_at: null },
     { finished_at: 'invalid' },
     { source: 'phone' },
+    { transcript_segments: [{ text: 'another recording' }] },
+    { transcript_segments: null },
     { external_data: { from_segments_client_session_id: 'another-session' } }
   ])('keeps an unrelated same-start local transcript visible and retryable (%j)', (over) => {
     const persist = vi.fn().mockResolvedValue(undefined)

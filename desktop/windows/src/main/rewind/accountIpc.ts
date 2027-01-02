@@ -1,4 +1,5 @@
 import { ipcMain, type WebContents } from 'electron'
+import { restoreKeptRecordings } from '../ipc/db'
 import { withKgGraphCleared } from '../ipc/kg'
 import {
   clearAccountData,
@@ -57,6 +58,12 @@ export function registerRewindAccountHandlers(mainContents: () => WebContents | 
   ipcMain.handle('rewind:setAccount', async (e, uid: string | null) => {
     if (!uid) return setRewindAccount(null)
     if (e.sender !== mainContents() || uid === getRewindAccount()) return
+    // Before the app opens, so sign-out counts them. They stay kept when this fails.
+    try {
+      restoreKeptRecordings(uid)
+    } catch (err) {
+      console.warn('[account] could not bring back unsent recordings:', reason(err))
+    }
     await openAccount(uid)
   })
 }

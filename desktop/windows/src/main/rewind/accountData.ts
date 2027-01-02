@@ -3,6 +3,7 @@
 //   - Sign-out by the person: history is erased, rows and files (eraseHistory.ts).
 //   - Anything else (an expired session, then another account): history is kept for its
 //     owner. The rows wait in held.db inside the owner's dir, and the files stay there.
+//     Recordings that were not uploaded yet are kept too (ipc/keptRecordings.ts).
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'fs'
 import { readdir, rm, rmdir, stat } from 'fs/promises'
 import { join, sep } from 'path'
@@ -54,7 +55,7 @@ export async function clearAccountData(uid: string | null, change: AccountChange
   // Rows a sign-out could not erase are not kept for later.
   if (await finishErase(null, wipeUserData)) return
   if (uid) hold(uid)
-  await wipeUserData()
+  await wipeUserData(uid ?? undefined)
 }
 
 function hold(uid: string): void {

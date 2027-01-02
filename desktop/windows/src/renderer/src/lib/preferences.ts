@@ -229,6 +229,8 @@ export function clearUserScopedPreferences(): void {
   const next = { ...load() }
   delete next.displayName
   delete next.goal
+  // Permission to delete recordings was given by one account, not by the next one.
+  if (next.retentionMode === 'live') delete next.retentionMode
   current = next
   try {
     localStorage.setItem(KEY, JSON.stringify(current))

@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 const h = vi.hoisted(() => ({
   handlers: new Map<string, (...args: unknown[]) => Promise<void>>(),
   main: {},
+  restoreKeptRecordings: vi.fn(),
   finishErase: vi.fn<(uid: string) => Promise<boolean>>(),
   clearAccountData: vi.fn(async () => {}),
   restoreAccountData: vi.fn(async () => {})
@@ -10,6 +11,7 @@ const h = vi.hoisted(() => ({
 vi.mock('electron', () => ({
   ipcMain: { handle: (name: string, fn: never) => void h.handlers.set(name, fn) }
 }))
+vi.mock('../ipc/db', () => ({ restoreKeptRecordings: h.restoreKeptRecordings }))
 vi.mock('../ipc/kg', () => ({ withKgGraphCleared: (fn: () => unknown) => fn() }))
 vi.mock('./accountData', () => ({
   clearAccountData: h.clearAccountData,

@@ -141,16 +141,27 @@ export type CloudConversationLite = {
 
 const MATCH_TOLERANCE_MS = 2_000
 
-// Only ambiguous uploads can use legacy rows without a session key. Never
-// let a timestamp match override a different session or a non-desktop source.
+const spokenText = (segments: readonly unknown[] | null | undefined): string =>
+  (segments ?? [])
+    .map((s) => (s as { text?: unknown } | null)?.text)
+    .filter((t) => typeof t === 'string')
+    .join(' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+
+// Only ambiguous uploads can use legacy rows without a session key, and only with the same
+// text: a match marks the local recording as uploaded, so sign-out deletes it without
+// asking. Without a match it is sent again under its own session key, which the server
+// stores once. Never let a timestamp match override a different session or source.
 export function findCloudMatch(
   conv: Pick<SyncableConversation, 'id' | 'startedAt' | 'endedAt' | 'syncState'> & {
-    segmentCount?: number
+    segments?: readonly unknown[]
   },
   cloud: CloudConversationLite[],
   toleranceMs = MATCH_TOLERANCE_MS
 ): string | null {
-  type Candidate = { id: string; startDiff: number; countMatch: boolean }
+  type Candidate = { id: string; startDiff: number }
+  const text = spokenText(conv.segments)
   const candidates: Candidate[] = []
   for (const c of cloud) {
     if (!c.id || (c.source != null && c.source !== 'desktop')) continue
@@ -165,18 +176,10 @@ export function findCloudMatch(
     const startDiff = Math.abs(started - conv.startedAt)
     const endDiff = Math.abs(finished - conv.endedAt)
     if (!(startDiff <= toleranceMs && endDiff <= toleranceMs)) continue
-    candidates.push({
-      id: c.id,
-      startDiff,
-      countMatch:
-        conv.segmentCount !== undefined &&
-        Array.isArray(c.transcript_segments) &&
-        c.transcript_segments.length === conv.segmentCount
-    })
+    if (!text || spokenText(c.transcript_segments) !== text) continue
+    candidates.push({ id: c.id, startDiff })
   }
-  candidates.sort(
-    (a, b) => Number(b.countMatch) - Number(a.countMatch) || a.startDiff - b.startDiff
-  )
+  candidates.sort((a, b) => a.startDiff - b.startDiff)
   return candidates[0]?.id ?? null
 }
 
@@ -254,10 +257,7 @@ export async function syncConversation(
       await deps.countFailedCheck(conv.id)
       return { status: 'unconfirmed', error: `dedupe check failed: ${(e as Error).message}` }
     }
-    const match = findCloudMatch(
-      { ...conv, syncState: state, segmentCount: conv.segments.length },
-      cloud
-    )
+    const match = findCloudMatch({ ...conv, syncState: state }, cloud)
     if (match) {
       await deps.persist(conv.id, { syncState: 'done', cloudId: match, syncError: null })
       return { status: 'done', cloudId: match, deduped: true }

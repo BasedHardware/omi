@@ -24,6 +24,7 @@
 // conversation, via either the continuous session or this meeting's mic lane), so
 // saving mic lines here too would duplicate it.
 import { auth, onAuthStateChanged } from '../lib/firebase'
+import { LAST_UID_KEY } from '../lib/authTeardown'
 import { captureOwner } from '../lib/ownerGuard'
 import {
   LISTEN_CLOSED_ERROR,
@@ -81,10 +82,26 @@ export async function startMeetingSession(args: {
   let releaseMicHold = (): void => {}
   let offLiveMicHealth = (): void => {}
   let offSession = (): void => {}
-  // A meeting ends with its session: both lanes and the local save need the account that
-  // started it.
+  // A meeting ends with its session: both lanes need the account that started it.
   const startedBy = auth.currentUser?.uid ?? null
   const sameOwner = captureOwner()
+  // The system lane's text exists only here. It is saved while this computer's data is still
+  // the starter's: also after an expired session, but never once another account signed in.
+  // After a sign-out the main process refuses it (startedBeforeWipe).
+  const save = async (): Promise<void> => {
+    const transcript = formatMeetingTranscript(systemLines)
+    const signedIn = auth.currentUser?.uid
+    if (!transcript || !startedBy || (signedIn && signedIn !== startedBy)) return
+    if (localStorage.getItem(LAST_UID_KEY) !== startedBy) return
+    await window.omi.insertLocalConversation({
+      id: `local-${crypto.randomUUID()}`,
+      startedAt,
+      endedAt: Date.now(),
+      transcript: `Meeting (${args.appName})\n\n${transcript}`,
+      createdAt: Date.now()
+    })
+    window.omi.notifyConversationsChanged()
+  }
   // One server conversation for the meeting's microphone, however often it reconnects.
   const micConversationId = crypto.randomUUID()
   // Reconnect state per lane. `openedAt` stays undefined until the lane first connects.
@@ -150,6 +167,9 @@ export async function startMeetingSession(args: {
   const onSession = (uid: string | null): void => {
     if (stopped || uid === startedBy) return
     stopStartingHandles()
+    if (uid === null) {
+      save().catch((e) => console.warn('[meeting-session] save failed:', (e as Error).message))
+    }
     args.onError('the session of this meeting ended')
   }
   const offAuth = onAuthStateChanged(auth, (user) => onSession(user?.uid ?? null))
@@ -275,18 +295,8 @@ export async function startMeetingSession(args: {
     stop: async (): Promise<void> => {
       if (stopped) return
       stopStartingHandles()
-      const transcript = formatMeetingTranscript(systemLines)
-      // Nothing on the system lane worth saving (mic already went to the
-      // backend's own conversation pipeline) — skip the empty row.
-      if (!transcript || !sameOwner()) return
-      await window.omi.insertLocalConversation({
-        id: `local-${crypto.randomUUID()}`,
-        startedAt,
-        endedAt: Date.now(),
-        transcript: `Meeting (${args.appName})\n\n${transcript}`,
-        createdAt: Date.now()
-      })
-      window.omi.notifyConversationsChanged()
+      // The mic already went to the backend's own conversation pipeline.
+      await save()
     }
   }
 }

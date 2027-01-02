@@ -90,14 +90,16 @@ describe('findCloudMatch', () => {
     syncState: 'unconfirmed' as const,
     startedAt: Date.UTC(2026, 6, 10, 12, 0, 0),
     endedAt: Date.UTC(2026, 6, 10, 12, 5, 0),
-    segmentCount: 2
+    segments: [{ text: 'hello' }, { text: 'there' }]
   }
+  const same = { transcript_segments: [{ text: 'hello there' }] }
 
   it('matches on round-tripped started_at/finished_at within tolerance', () => {
     expect(
       findCloudMatch(local, [
         {
           id: 'c1',
+          ...same,
           started_at: '2026-07-10T12:00:00.500Z',
           finished_at: '2026-07-10T12:05:00.000Z'
         }
@@ -110,11 +112,13 @@ describe('findCloudMatch', () => {
       findCloudMatch(local, [
         {
           id: 'far',
+          ...same,
           started_at: '2026-07-10T12:00:10.000Z',
           finished_at: '2026-07-10T12:05:00.000Z'
         },
         {
           id: 'wrong-end',
+          ...same,
           started_at: '2026-07-10T12:00:00.000Z',
           finished_at: '2026-07-10T12:09:00.000Z'
         },
@@ -141,23 +145,28 @@ describe('findCloudMatch', () => {
     ).toBe('mine')
   })
 
-  it('prefers an exact segment-count match, then the closest started_at', () => {
+  it.each([undefined, [], [{ text: 'something else' }], [{ text: 'hello' }]])(
+    'does not take a recording from the same time for this one without the same text (%j)',
+    (transcript_segments) => {
+      const times = {
+        started_at: '2026-07-10T12:00:00.000Z',
+        finished_at: '2026-07-10T12:05:00.000Z'
+      }
+      expect(findCloudMatch(local, [{ id: 'other', ...times, transcript_segments }])).toBeNull()
+      expect(
+        findCloudMatch({ ...local, segments: [] }, [{ id: 'other', ...times, transcript_segments }])
+      ).toBeNull()
+    }
+  )
+
+  it('prefers the closest started_at', () => {
+    const finished_at = '2026-07-10T12:05:00.000Z'
     expect(
       findCloudMatch(local, [
-        {
-          id: 'close-wrong-count',
-          started_at: '2026-07-10T12:00:00.100Z',
-          finished_at: '2026-07-10T12:05:00.000Z',
-          transcript_segments: [1, 2, 3]
-        },
-        {
-          id: 'right-count',
-          started_at: '2026-07-10T12:00:01.000Z',
-          finished_at: '2026-07-10T12:05:00.000Z',
-          transcript_segments: [1, 2]
-        }
+        { id: 'later', ...same, started_at: '2026-07-10T12:00:01.000Z', finished_at },
+        { id: 'closest', ...same, started_at: '2026-07-10T12:00:00.100Z', finished_at }
       ])
-    ).toBe('right-count')
+    ).toBe('closest')
   })
 })
 
@@ -205,7 +214,12 @@ describe('syncConversation', () => {
   it('unconfirmed retry: dedupe check finds the cloud twin and ADOPTS it without re-posting', async () => {
     const deps = makeDeps({
       listRecent: vi.fn().mockResolvedValue([
-        { id: 'cloud-twin', started_at: '2026-07-10T12:00:00.000Z', finished_at: '2026-07-10T12:05:00.000Z' }
+        {
+          id: 'cloud-twin',
+          started_at: '2026-07-10T12:00:00.000Z',
+          finished_at: '2026-07-10T12:05:00.000Z',
+          transcript_segments: SEGMENTS
+        }
       ])
     })
     const out = await syncConversation(conv({ syncState: 'unconfirmed' }), deps)

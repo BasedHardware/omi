@@ -1,0 +1,8 @@
+{
+  "changes": [
+    "If your session expires and someone else signs in on this computer, recordings that were not uploaded yet are kept for you and return when you sign in again.",
+    "If your session expires during a meeting, what the others said until then is saved.",
+    "Signing out asks before it deletes a recording that only seemed to be uploaded, because another one was made at the same time.",
+    "Automatic deletion of recordings is switched off when the account changes, and stops at once when you turn it off."
+  ]
+}

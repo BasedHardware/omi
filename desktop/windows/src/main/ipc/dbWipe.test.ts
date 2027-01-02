@@ -56,6 +56,16 @@ describe('wipeUserDataOn (sign-out teardown)', () => {
     )
   })
 
+  it('db.ts keeps unsent recordings of an account that did not sign out itself', () => {
+    // How they are kept: authTeardown.keepRecordings.test.ts, with a stand-in for db.ts.
+    const src = readFileSync(new URL('./db.ts', import.meta.url), 'utf-8')
+    expect(src).toContain('db.exec(KEPT_RECORDING_SCHEMA)')
+    expect(src).toContain(
+      'wipeUserDataOn(get(), keepFor ? () => keepUnsentRecordingsOn(keptDb(), keepFor) : undefined)'
+    )
+    expect(src).toContain('restoreKeptRecordingsOn(keptDb(), owner)')
+  })
+
   it('rolls back and leaves data intact if a delete fails mid-wipe', () => {
     const db = makeSeededDb()
     // Drop one table so its DELETE throws partway through the transaction.
@@ -128,7 +138,10 @@ const WIPE_EXEMPT = new Set<string>([
   // failed rows for a later retry; deleting these tables here would strand a
   // file or clear the only retry record.
   'jit_keyframe_pin',
-  'jit_keyframe_cleanup_outbox'
+  'jit_keyframe_cleanup_outbox',
+  // Unsent recordings of an account whose session expired. Each row names its owner and
+  // is only read at that owner's next sign-in (keptRecordings.ts).
+  'kept_recording'
 ])
 
 // Pull table names straight from source so the guard tracks db.ts / dbMigrations.ts
@@ -141,7 +154,13 @@ function tablesDeclaredInSource(): string[] {
   // tables are still required in USER_DATA_TABLES by the drift guard. taskStore.ts
   // holds the Track 3 task DDL (action_items + staged_tasks) execed via
   // TASK_TABLES_SCHEMA — same reason.
-  const src = ['./db.ts', './dbMigrations.ts', './liveNotesStore.ts', './taskStore.ts']
+  const src = [
+    './db.ts',
+    './dbMigrations.ts',
+    './liveNotesStore.ts',
+    './taskStore.ts',
+    './keptRecordings.ts'
+  ]
     .map((f) => readFileSync(new URL(f, import.meta.url), 'utf8'))
     .join('\n')
   const names = new Set<string>()
