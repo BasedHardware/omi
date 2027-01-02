@@ -34,7 +34,6 @@ test_batch_held_contract.py
 test_batch_input_retention_deploy.py
 test_batch_pipeline.py
 test_batch_pipeline_chart.py
-test_batch_pipeline_flight_qualify.py
 test_batch_pipeline_hpa_max_replay.py
 test_batch_pipeline_hpa_retune_replay.py
 test_batch_pipeline_live_embedding.py
