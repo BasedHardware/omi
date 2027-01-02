@@ -241,13 +241,9 @@ bool _captureActive(CaptureProvider provider) {
   };
 }
 
-/// Reliability experiment `vendor_recognizer_on_opened_app`: the vendor stream on the capture audio
-/// taps and the coordinator that decides when it and the phone's recogniser run. Off, the taps only
-/// reach an early return and nothing connects.
 LiveWordsCoordinator _composeLiveWords(CaptureProvider provider, LivePreviewController livePreview) {
   final vendor = VendorLiveWords(
     onLines: livePreview.onVendorLines,
-    onAudioSent: livePreview.noteAudioSent,
     log: (event, fields) => LiveWordsLog.event('vendor_$event', fields),
   );
   void onFrame(List<int> payload) => vendor.onCaptureFrame(payload, provider.pendantTapCodec);
@@ -259,12 +255,7 @@ LiveWordsCoordinator _composeLiveWords(CaptureProvider provider, LivePreviewCont
     visibility: ListenClientState.instance,
     fallbackActive: () => provider.liveWordsFallbackActive,
   )..start();
-  // Reliability experiment live_words_cascade: an End cuts the live words and takes them for its request.
-  provider.liveWordsOnEnd = coordinator.onEnd;
-  provider.liveWordsOnEndAccepted = coordinator.onEndAccepted;
   provider.lifetime.own(() {
-    provider.liveWordsOnEnd = null;
-    provider.liveWordsOnEndAccepted = null;
     provider.removeCaptureFrameListener(onFrame);
     coordinator.dispose();
   });
@@ -357,7 +348,6 @@ Future<void> _installMobileStandardBatch(CaptureProvider provider) async {
     final lane = MobileStandardBatch(
       buffer: buffer,
       onSilenceChanged: hold.silenceChanged,
-      hasCommittedIndexedEndPrefix: phone is LocalWalSyncImpl ? phone.hasCommittedIndexedEndPrefix : (_) => false,
       freeDiskBytes: () => FreeDiskSpace.instance.bytes(directory.path),
       visibility: ListenClientState.instance,
       ownerUid: () => SharedPreferencesUtil().uid,

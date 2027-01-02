@@ -839,22 +839,6 @@ void main() {
       });
     }
 
-    testWidgets('Home live row stays status-only while the pendant reconnects, under live_words_cascade ($theme)',
-        (tester) async {
-      android = onAndroid;
-      ReliabilityExperiments.overrideForTesting({'live_words_cascade', 'vendor_recognizer_on_opened_app'});
-      addTearDown(() => ReliabilityExperiments.overrideForTesting(null));
-      final (preview, _) = await tester.runAsync(() => previewIn(_State.streaming)) ?? (null, null);
-      final capture = captureFor(_State.streaming, preview, source: 'omi', verified: false);
-      addTearDown(capture.dispose);
-      await shoot(tester, name('home-placeholder-preview-connecting', light),
-          light: light, home: placeholderRow(), capture: capture);
-
-      expect(find.text(en.checkingRecording), findsOneWidget);
-      expect(find.text(en.live), findsNothing);
-      expect(find.textContaining('overnight run looks clean', findRichText: true), findsNothing);
-    });
-
     testWidgets('Continues pill keeps its compact visual inside the larger hit area ($theme)', (tester) async {
       android = onAndroid;
       final (preview, _) = await tester.runAsync(() => previewIn(_State.streaming)) ?? (null, null);

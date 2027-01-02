@@ -15,6 +15,14 @@ def enable_checkpoints(monkeypatch):
     monkeypatch.setenv('END_CHECKPOINT_ENABLED', 'true')
 
 
+def test_released_client_id_still_honors_the_server_kill_switch(monkeypatch):
+    end_id = str(uuid4())
+    assert checkpoint.identifier(None) is None
+    assert checkpoint.identifier(end_id) == end_id
+    monkeypatch.setenv('END_CHECKPOINT_ENABLED', 'false')
+    assert checkpoint.identifier(end_id) is None
+
+
 class Receipts:
     def __init__(self):
         self.data = {}

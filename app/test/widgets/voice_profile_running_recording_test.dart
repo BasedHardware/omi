@@ -160,7 +160,7 @@ class _Capture extends CaptureProvider {
 
   @override
   Future<void> forceProcessingCurrentConversation(
-      {bool manualFinish = false, String? liveConversationId, int? pendantEndPacket, DateTime? tappedAt}) async {
+      {bool manualFinish = false, String? liveConversationId, DateTime? tappedAt}) async {
     calls.add(manualFinish ? 'forceProcessing(manual)' : 'forceProcessing');
     if (endClears) {
       segments = [];

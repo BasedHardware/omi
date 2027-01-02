@@ -1,4 +1,4 @@
-"""Reliability experiment ``vendor_recognizer_on_opened_app``: a store-nothing display stream.
+"""Display-only fallback for a visible transcript.
 
 While the phone app is in front and capturing, it sends a copy of the audio here on its own WebSocket
 (``/v4/live-words``), separate from the listening connection and from the phone files that carry the
@@ -21,7 +21,7 @@ with the capture connection).
 Limits: up to three app installs per account. Reconnecting replaces that install after cleanup. A connection
 closes when no audio arrives for ``IDLE_SECONDS``, and audio held while Soniox is dialled is bounded.
 
-Outside the experiment, only eligible mobile batch accounts can open a display-only fallback.
+Only eligible mobile batch accounts can open a display-only fallback.
 
 Deployment: production's load balancer has sent display traffic to the listen service since the
 2026-12-04 URL-map patch, in the same path rule as ``/v3/listen``, ``/v4/listen`` and ``/v4/web/listen``,
@@ -46,7 +46,6 @@ from fastapi import WebSocketException
 from fastapi.websockets import WebSocket, WebSocketDisconnect
 from prometheus_client import Counter
 
-from config import reliability_experiments
 from config.batch_live_preview import local_preview_batch_owned
 from database.redis_db import check_rate_limit, get_async_redis_client
 from database.users import get_user_private_cloud_sync_enabled, is_byok_active
@@ -75,7 +74,6 @@ except Exception:  # pragma: no cover - depends on the image
 else:
     opuslib = opuslib_module
 
-EXPERIMENT = 'vendor_recognizer_on_opened_app'
 PROVIDER = STTService.soniox.value
 SAMPLE_RATE = 16000
 CODECS = frozenset({'opus', 'pcm16'})
@@ -166,11 +164,6 @@ LINE_MAX_CHARS = 600
 # One frame larger than any real one is a client fault, not audio.
 MAX_FRAME_BYTES = 64 * 1024
 
-# Reliability experiment live_words_cascade: the phone marks a user End with this text message.
-CASCADE_EXPERIMENT = reliability_experiments.LIVE_WORDS_CASCADE_FLAG_KEY
-MAX_TEXT_MESSAGE_CHARS = 256
-MAX_END_CUTS = 8
-
 CLOSE_REPLACED = 4009
 CLOSE_IDLE = 4008
 
@@ -200,17 +193,6 @@ class LineJoiner:
         self.dirty: dict[str, dict[str, Any]] = {}
         self.lines = 0
         self.words = 0
-        # Reliability experiment live_words_cascade: points of the audio (seconds from the connection's
-        # first frame) where the user ended a conversation. No line holds words from both sides of one.
-        self.cuts: list[float] = []
-
-    def cut(self, at: float) -> None:
-        """A user End at ``at`` seconds of this connection's audio. Words arrive later: remember it."""
-        self.cuts.append(at)
-        del self.cuts[:-MAX_END_CUTS]
-
-    def _crosses_cut(self, line_start: float, word_start: float) -> bool:
-        return any(line_start < cut <= word_start for cut in self.cuts)
 
     def add(self, segments: list[dict[str, Any]], base: float) -> None:
         for segment in segments:
@@ -226,7 +208,6 @@ class LineJoiner:
                 or line['speaker'] != speaker
                 or start - line['end'] >= LINE_GAP_SECONDS
                 or len(line['text']) + len(text) > LINE_MAX_CHARS
-                or (self.cuts and self._crosses_cut(line['start'], start))
             ):
                 line = self.line = {
                     'id': uuid.uuid4().hex,
@@ -277,7 +258,6 @@ class LiveWordsSession:
         self.language = language
         self.redis = redis
         self.decoder: Any = None
-        self.fallback_mode = False
         self._daily_budget_reserved = initial_daily_charged
         self.socket: Any = None
         self.opening: asyncio.Task[Any] | None = None
@@ -296,7 +276,6 @@ class LiveWordsSession:
         self.frames = 0
         self.samples = 0
         self.undecodable = 0
-        self.ends = 0
         self.last_audio_at = time.monotonic()
         self.last_ack_at = 0.0
         self._send_lock = asyncio.Lock()
@@ -327,7 +306,7 @@ class LiveWordsSession:
                 self.stop('server_text_off')
                 break
             now = time.monotonic()
-            if self.fallback_mode and not display_only_live_words_fallback_enabled():
+            if not display_only_live_words_fallback_enabled():
                 self.stop('disabled')
                 break
             await self._ensure_daily_budget(now)
@@ -364,9 +343,6 @@ class LiveWordsSession:
             if message.get('type') == 'websocket.disconnect':
                 self.stop('client')
                 break
-            control = message.get('text')
-            if control:
-                self._control(control)
             data = message.get('bytes')
             if data:
                 if len(data) > MAX_FRAME_BYTES:
@@ -477,8 +453,7 @@ class LiveWordsSession:
         self.provider_opened_at = now
         self.provider_seconds += seconds
         OMI_LISTEN_LIVE_WORDS_SECONDS_TOTAL.inc(seconds)
-        if self.fallback_mode:
-            DISPLAY_ONLY_CONNECTED.inc(seconds)
+        DISPLAY_ONLY_CONNECTED.inc(seconds)
 
     def _live_provider_seconds(self, now: float) -> float:
         if self.provider_opened_at is None:
@@ -594,25 +569,6 @@ class LiveWordsSession:
                 self.pending.appendleft(unsent_bytes)
                 self.pending_bytes += len(unsent_bytes)
         return accepted
-
-    # --- the End -------------------------------------------------------------------------------
-
-    def _control(self, text: str) -> None:
-        """A text message from the phone. Only ``{"type":"end"}`` means anything, and only under
-        reliability experiment live_words_cascade: the user ended the conversation at this point of the
-        audio (every frame received so far was captured before it), so the line in progress breaks here.
-        Anything else, and everything when the experiment is off, is ignored as before."""
-        if len(text) > MAX_TEXT_MESSAGE_CHARS or not reliability_experiments.enabled(CASCADE_EXPERIMENT, self.uid):
-            return
-        try:
-            payload = json.loads(text)
-        except ValueError:
-            return
-        if not isinstance(payload, dict) or payload.get('type') != 'end':
-            return
-        self.ends += 1
-        self.joiner.cut(self.samples / SAMPLE_RATE)
-        logger.info('event=live_words action=end_cut uid=%s audio_seconds=%.1f', self.uid, self.samples / SAMPLE_RATE)
 
     # --- audio ---------------------------------------------------------------------------------
 
@@ -740,13 +696,9 @@ def _admit_fallback(uid: str, websocket: WebSocket) -> None:
 
 async def run_live_words(websocket: WebSocket, uid: str, *, language: str, sample_rate: int, codec: str) -> None:
     """The accepted-socket body of ``/v4/live-words``. Refuses before accepting when it cannot serve."""
-    await reliability_experiments.warm(uid)
     if await server_text.refused_async(uid):
         raise WebSocketException(code=1008, reason=server_text.OFF_MESSAGE)
-    fallback_mode = False
-    if not reliability_experiments.enabled(EXPERIMENT, uid):
-        await run_blocking(db_executor, _admit_fallback, uid, websocket)
-        fallback_mode = True
+    await run_blocking(db_executor, _admit_fallback, uid, websocket)
     if codec not in CODECS or sample_rate != SAMPLE_RATE or (codec == 'opus' and opuslib is None):
         raise WebSocketException(code=1008, reason='Unsupported audio format')
     device = device_key(websocket)
@@ -820,7 +772,6 @@ async def run_live_words(websocket: WebSocket, uid: str, *, language: str, sampl
             session = LiveWordsSession(
                 websocket, uid, device, codec, language, redis=redis, initial_daily_charged=initial_daily_charged
             )
-            session.fallback_mode = fallback_mode
             watcher = create_named_task(
                 _watch_account_slot(redis, key, pending, token, deadline, session), name='live_words_slot_watch'
             )

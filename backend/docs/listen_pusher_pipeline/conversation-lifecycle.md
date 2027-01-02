@@ -61,7 +61,7 @@ up to one silence gap before its start, bounded by the previous End and the end 
 conversation. Its reach stops at its End or the start of a later row that begins at or after
 its last stored line, whichever comes first. If historical End records overlap, the earliest
 eligible End owns unclaimed speech. Equal Ends use conversation start and then ID as tie-breaks.
-Before creating a conversation from live words, the builder checks nearby derived conversations,
+Before recovering a legacy conversation from live words, the builder checks nearby derived conversations,
 any existing owner of the exact End (including a deleted owner), the target ID and its tombstone.
 An incomplete ownership read defers creation.
 
@@ -73,7 +73,8 @@ the completion marker together, so replaying a chunk cannot schedule another fin
 
 ## End checkpoint
 
-An opted-in Finish sends the same UUIDv4 on the audio lane and in the HTTP End headers.
+After [retiring the mobile experiments](changes/2027-01-01-end-display-retirement.md), new builds
+use ordinary Finish. A released build with a cached grant may still send the same UUIDv4 on the audio lane and in the HTTP End headers.
 The ordered live frame flushes the current provider utterance and waits for the transcript
 write before returning `end_checkpoint_ack`. The next audio frame opens the successor
 recording. HTTP waits up to five seconds for live audio or thirty seconds for a sealed

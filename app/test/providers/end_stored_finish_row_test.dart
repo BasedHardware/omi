@@ -73,16 +73,6 @@ void main() {
     expect(v3.finishRow, isNull);
   });
 
-  test('under live_words_cascade an End never hides the Listening row: capture goes on', () {
-    ReliabilityExperiments.overrideForTesting({'live_words_cascade'});
-    addTearDown(() => ReliabilityExperiments.overrideForTesting(null));
-    final v3 = provider();
-    final row = startStoredEnd(v3, secondEnd);
-
-    expect(v3.finishRow, same(row));
-    expect(v3.suppressListeningAfterFinish('capture-1'), isFalse);
-  });
-
   test('with no conversation for the stored End, the row goes after two minutes and Home reads once', () {
     fakeAsync((async) {
       final v3 = provider();

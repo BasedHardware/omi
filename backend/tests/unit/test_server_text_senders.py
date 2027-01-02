@@ -142,12 +142,10 @@ def test_a_check_without_a_bound_list_is_counted(monkeypatch):
     assert server_text.READS.labels('unbound')._value.get() == before + 2
 
 
-@pytest.mark.parametrize('fallback', [False, True])
-async def test_live_words_end_when_the_owner_is_listed(listing, fallback):
+async def test_live_words_end_when_the_owner_is_listed(listing):
     listing(LISTED)
     websocket = SimpleNamespace(receive=AsyncMock(side_effect=AssertionError('sound was read')), close=AsyncMock())
     session = live_words.LiveWordsSession(websocket, LISTED, 'device', 'pcm16', 'en')
-    session.fallback_mode = fallback
     session._dial = Mock()
     await session.run()
     assert websocket.close.await_args.kwargs == {'code': 1008, 'reason': 'server_text_off'}
@@ -232,11 +230,8 @@ async def test_a_gemini_request_with_sound_is_refused_for_a_listed_owner(listing
     assert refused._value.get() == before + stopped
 
 
-@pytest.mark.parametrize('experiment', [True, False])
-async def test_live_words_refuse_a_listed_owner_before_they_answer(listing, monkeypatch, experiment):
+async def test_live_words_refuse_a_listed_owner_before_they_answer(listing, monkeypatch):
     listing(LISTED)
-    monkeypatch.setattr(live_words.reliability_experiments, 'warm', AsyncMock())
-    monkeypatch.setattr(live_words.reliability_experiments, 'enabled', lambda *_: experiment)
     fallback = Mock()
     monkeypatch.setattr(live_words, '_admit_fallback', fallback)
     phone = Mock(accept=AsyncMock())

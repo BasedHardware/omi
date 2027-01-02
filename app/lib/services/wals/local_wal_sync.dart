@@ -219,7 +219,6 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
   late WalTrackedList _activeWals = _indexInventory.track([]);
   List<Wal> get _wals => _activeWals;
 
-  bool hasCommittedIndexedEndPrefix(Wal closing) => hasCommittedEndPrefix(closing, _wals);
   set _wals(List<Wal> value) {
     final previous = _activeWals;
     _phoneReviewIndex = null;
@@ -4838,7 +4837,6 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
           provenance: _uploadProvenance(batchWals),
           returned: batchWals.where((wal) => wal.recoveredOrphan).length,
         );
-        clearEndTagForUncommittedPrefix(batchWals.first, _wals);
         final uploadAbort = Completer<void>();
         _activeUploadAbortSignals.add(uploadAbort);
         late final UploadFilesResult result;
@@ -5305,7 +5303,6 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
         provenance: _uploadProvenance([walToSync]),
         returned: walToSync.recoveredOrphan ? 1 : 0,
       );
-      clearEndTagForUncommittedPrefix(walToSync, _wals);
       final result = await withNativeBatchFileLocks(
         [uploadFile],
         () => _uploadGate.upload(

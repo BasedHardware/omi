@@ -10,7 +10,7 @@ import 'package:omi/utils/reliability_experiments.dart';
 
 import '../../support/live_preview_fakes.dart';
 
-// Reliability experiment vendor_recognizer_on_opened_app, inside the live-preview controller: one
+// Display fallback, inside the live-preview controller: one
 // merged list behind `lines`, the phone's recogniser running without the server's grant, the test-only
 // mute, the stalled-recogniser watchdog and the local counters.
 

@@ -100,7 +100,7 @@ from utils.conversations.v3 import (
 )
 from utils.conversations.v3 import manual_cuts, refinement, preview_wakes, rederive_plan, summary_wake, wake_coalesce
 from utils.conversations.v3 import finish_landing, handoff, pass_budget, pass_timing, quiet_server, triggers
-from utils.conversations.v3 import end_priority, end_record, end_requests, live_tail, locked_append, size_check
+from utils.conversations.v3 import end_priority, end_record, end_requests, locked_append, size_check
 from utils.conversations.v3 import capture_device, capture_timezone, late_absorb, outline_calls, owner_language, retitle
 from utils.conversations.v3 import outline_replay, outline_reuse, pending_hold, quiet_late, size_park
 from utils.llm import margin_attribution
@@ -1591,9 +1591,9 @@ async def _plan_projection(
                 if closed_by is not None:
                     row[planner.CUT_FIELD] = closed_by
             if row.get('tile_state') == 'live' and reliability_experiments.any_enabled(
-                uid, 'end_button_by_device', 'instant_live_text', 'vendor_recognizer_on_opened_app'
+                uid, 'end_button_by_device', 'instant_live_text'
             ):
-                # Experiments end_button_by_device, instant_live_text and vendor_recognizer_on_opened_app:
+                # Experiments end_button_by_device and instant_live_text:
                 # an open conversation names the app install behind its latest speech. With all off the
                 # field is never written.
                 capture_device.stamp(row, window['lines'], recordings)
@@ -1638,17 +1638,10 @@ async def _plan_projection(
             before = planner.word_count((prior or {}).get('transcript_segments') or [])
             after = planner.word_count(row['transcript_segments'])
             new_words = max(0, after - before)
-            # Experiment live_words_cascade: the summary of a conversation a user End closed may already
-            # have read its last words from the phone's live tail. Stored words landing afterwards are
-            # first taken to be that same speech, so the rewrite rule below sees only what goes beyond
-            # it. Off, or with no such credit on the conversation, the count is unchanged.
-            unseen_words, tail_credit = live_tail.rewrite_words(prior, row, new_words, uid)
             # Experiment end_open_conversation: a conversation written from its End's live words alone
             # (end_record) gets its first stored speech. Schedule notes without spending the late
             # rewrite, including when replacing a legacy summary based on the live tail alone.
             tail_only = end_record.first_stored_words(prior, before, new_words)
-            if tail_only:
-                unseen_words = new_words
             if row.get(policy.END_RECORD) and after:
                 row[policy.END_RECORD] = False
             # Once stored speech covers the expected live words, schedule the final pass and clear its
@@ -1657,21 +1650,6 @@ async def _plan_projection(
             if complete:
                 row[policy.END_WORDS_UNTIL] = None
                 row[policy.END_WORD_TIMES] = None
-            if prior and prior.get(live_tail.CREDIT_FIELD) and tail_credit != prior[live_tail.CREDIT_FIELD]:
-                row[live_tail.CREDIT_FIELD] = tail_credit
-                # A summary pass still running read these words as tail: mark the landing, so its
-                # settle stands instead of writing the notes again. A landing with unseen words drops
-                # the mark, and that pass's settle fails as it always did.
-                live_tail.mark_absorbed(row, prior, unseen_words)
-                if tail_credit <= live_tail.SPENT_CREDIT:
-                    # Batch has landed the tail's speech: its words are no longer needed with the End.
-                    await effect(live_tail.forget, uid, prior.get(planner.CUT_FIELD))
-                logger.info(
-                    'event=v3_live_tail outcome=credit new_words=%d unseen_words=%d credit_left=%d',
-                    new_words,
-                    unseen_words,
-                    tail_credit,
-                )
             ended = window['finished'] and not deferred_lock
             if revoked_native:
                 # The natural window, not the stale summary attempt, now owns scheduling.
@@ -1735,7 +1713,7 @@ async def _plan_projection(
                     or tail_only
                     or complete
                     or not custom_timing
-                    and late_absorb.late_rewrite(**late_absorb.rewrite_inputs(prior, before, unseen_words), now=now)
+                    and late_absorb.late_rewrite(**late_absorb.rewrite_inputs(prior, before, new_words), now=now)
                 )
             )
             if rewrite:
@@ -2980,7 +2958,6 @@ def _process(uid, row, token, lane=handoff.BACKGROUND):
     manual = policy.manual_intent(row)
     notes = transcript_only = False
     result, stored_at = None, []
-    tail_words = None
     # Memory extraction is its own stage for an account whose stages are split (handoff.py): this pass
     # then leaves it out and the settle below records that the conversation owes it.
     defer_memory = handoff.step(uid, lane, handoff.MEMORY) == handoff.ENQUEUE
@@ -3007,22 +2984,6 @@ def _process(uid, row, token, lane=handoff.BACKGROUND):
                 except Exception as error:
                     logger.warning('event=v3_summary_shown_early outcome=error exception_type=%s', type(error).__name__)
 
-        # Experiment live_words_cascade: the live words the phone showed before the End that closed this
-        # conversation, less what stored text covers, follow the transcript in the notes prompt. Off, or
-        # for a conversation no End closed, the text is empty and the prompt is the baseline.
-        # A listed source authorizes only the words already on the card.
-        tail_text, tail_words, tail_since = (
-            ('', None, None) if card.listed_source else live_tail.for_conversation(uid, row)
-        )
-        if tail_words is not None:
-            # The count is stamped before the notes are written, not when the pass settles: the batch
-            # text for the same speech usually lands within seconds, while this pass is still running,
-            # and the grouping pass must already find the count to know that speech is not new to the
-            # notes. A pass that fails is run again and stamps again from what is uncovered then.
-            try:
-                writers.note_summary_tail(uid, row['id'], token, tail_words, tail_since)
-            except Exception as error:
-                logger.warning('event=v3_live_tail outcome=stamp_error exception_type=%s', type(error).__name__)
         summary_lease = None
         if not (manual or row.get('backfilled') or row.get('v3_unlocked') or policy.live_summary_target(row)):
             summary_lease = (row['id'], token, row.get('finished_at'))
@@ -3030,7 +2991,6 @@ def _process(uid, row, token, lane=handoff.BACKGROUND):
             with (
                 fence.writer(uid, row['id'], token, native_binding=row.get(policy.NATIVE_MANUAL_BINDING)),
                 models.notes_mode(uid, backfilled=bool(row.get('backfilled')), background_lease=summary_lease),
-                live_tail.summarising(tail_text),
                 speaker_budget.path('end' if manual else 'backfill' if row.get('backfilled') else 'summary'),
             ):
                 result = process_conversation(
@@ -3117,8 +3077,6 @@ def _process(uid, row, token, lane=handoff.BACKGROUND):
         notes=notes,
         content_hash=writers.processing_hash(row),
         word_floor_outcomes=word_floor_outcomes,
-        # Experiment live_words_cascade: how many tail words this summary used, for the rewrite rule.
-        tail_words=tail_words if notes and tail_words is not None else None,
         **memory_args,
         **end_request,
     )

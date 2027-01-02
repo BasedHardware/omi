@@ -1,6 +1,6 @@
 {
   "name": "end_stored_text_in_pieces_waits",
-  "description": "The same story as end_stored_text_in_pieces_live_words for an End whose live words do not reach the server (end_open_conversation alone, live_words_cascade off, so live_tail is dropped unread): the baseline. Nothing is written at the End; the conversation appears when the first piece of stored text lands, ended by that End, and the later pieces join it by the rule an ended conversation always had (speech after its last line, before its End). The pair shows what the live words change (the conversation exists before any stored text) and what they must not change: one conversation for the End, holding every line.",
+  "description": "The same story as end_stored_text_in_pieces_live_words for an End whose live words do not reach the server (the server ignores live_tail): the baseline. Nothing is written at the End; the conversation appears when the first piece of stored text lands, ended by that End, and the later pieces join it by the rule an ended conversation always had (speech after its last line, before its End). The pair shows what the live words change (the conversation exists before any stored text) and what they must not change: one conversation for the End, holding every line.",
   "env": {
     "OMI_RELIABILITY_EXPERIMENTS": "end_open_conversation"
   },
@@ -96,12 +96,7 @@
     }
   ],
   "end": {
-    "at": 19,
-    "live_words": {
-      "from": 1.05,
-      "to": 17.5,
-      "words": 40
-    }
+    "at": 19
   },
   "expect": [
     {

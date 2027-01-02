@@ -268,7 +268,7 @@ async def live_words_handler(
     sample_rate: int = 16000,
     codec: str = 'opus',
 ) -> None:
-    """Reliability experiment ``vendor_recognizer_on_opened_app``: display-only words, nothing stored."""
+    """Display-only fallback for eligible mobile batch sessions."""
     await run_live_words(websocket, uid, language=language, sample_rate=sample_rate, codec=codec)
 
 
