@@ -328,6 +328,7 @@ def test_v4_purge_reads_new_ingest_proofs_and_repeated_tombstone_keeps_barrier(a
 def test_recovery_keeps_source_and_manifest_when_deletion_is_blocked(artifacts, authority, monkeypatch, condition):
     row, _, _, _, snapshot = artifacts
     path = row['audio_path']
+    monkeypatch.setattr(recovery, '_storage_disabled', lambda _: True)
     row = {'state': 'completed', 'audio_path': path, 'settled': True}
     bucket = _VersionedBucket([(path, 1, True)])
     listing = bucket.list_blobs
@@ -408,6 +409,8 @@ def test_background_cleanup_refuses_a_new_hold_but_not_the_owners_live_audio(art
     ],
 )
 def test_refused_object_does_not_block_the_owners_next_cleanup(authority, monkeypatch, error, answered):
+    # These two cleanups are authorized. Exercise the storage gate after that decision.
+    monkeypatch.setattr(recovery, '_storage_disabled', lambda _: True)
     first, second = ('chunks/synthetic/cap-held/' + name for name in ('a.enc', 'b.enc'))
     bucket = _VersionedBucket([(first, 1, True), (second, 2, True)])
     listing, original = bucket.list_blobs, bucket._delete
@@ -482,9 +485,10 @@ async def test_hold_after_batch_projection_does_not_report_erasure_or_repeat_rec
     artifacts, authority, monkeypatch
 ):
     row, paths, objects, _, snapshot = artifacts
+    monkeypatch.setattr(recovery, '_storage_disabled', lambda _: True)
     row.update(state='batch_admitted', batch_job_id='bp_done')
     snapshot.id = 'synthetic'
-    monkeypatch.setattr(recovery.cap_hold_admission, 'handoff_projected', lambda *_: True)
+    monkeypatch.setattr(recovery.cap_hold_admission, 'projected_result', lambda *_: {'new_memories': ['conversation']})
     release = Mock()
     monkeypatch.setattr(recovery.cap_hold_reservations, 'release_projected', release)
     monkeypatch.setattr(recovery, '_recover_row', Mock(side_effect=AssertionError('STT repeated')))
@@ -501,6 +505,7 @@ async def test_hold_after_batch_projection_does_not_report_erasure_or_repeat_rec
 def test_deferred_cleanup_counter_and_rolling_threshold(artifacts, authority, monkeypatch, caplog):
     row, _, _, _, snapshot = artifacts
     legal_holds.place_legal_hold('synthetic', issuer='admin')
+    monkeypatch.setattr(recovery, '_storage_disabled', lambda _: True)
     monkeypatch.setattr(held_content, '_deferred_times', deque(maxlen=10))
     monkeypatch.setattr(held_content, 'time', SimpleNamespace(monotonic=Mock(side_effect=[0] + [901] * 10)))
     count = held_content.ERASURE.labels(outcome='deferred')
@@ -515,9 +520,10 @@ def test_deferred_cleanup_counter_and_rolling_threshold(artifacts, authority, mo
 
 async def test_settled_cleanup_resumes_through_sweep_after_release(artifacts, authority, monkeypatch):
     row, paths, objects, _, snapshot = artifacts
+    monkeypatch.setattr(recovery, '_storage_disabled', lambda _: True)
     row.update(state='completed', finalized=True)
     snapshot.reference.path = 'users/synthetic/stt_cap_holds/hold'
-    snapshot.reference.update.side_effect = row.update
+    snapshot.reference.update.side_effect = lambda fields, **kwargs: row.update(fields)
     snapshot.to_dict = lambda: dict(row)
     monkeypatch.setattr(recovery.cap_hold, 'metadata', lambda *_: {})
     monkeypatch.setattr(redrive, 'enabled', lambda: True)
@@ -551,7 +557,8 @@ async def test_settled_cleanup_resumes_through_sweep_after_release(artifacts, au
         {'failed_reconciliation': True},
     ],
 )
-async def test_stale_cleanup_discovery_cannot_erase_retained_audio(artifacts, change):
+async def test_stale_cleanup_discovery_cannot_erase_retained_audio(artifacts, change, monkeypatch):
+    monkeypatch.setattr(recovery, '_storage_disabled', lambda _: True)
     row, paths, objects, _, snapshot = artifacts
     row.update(state='completed', settled=True, cleanup_pending=True)
     stale = dict(row)
@@ -559,3 +566,144 @@ async def test_stale_cleanup_discovery_cannot_erase_retained_audio(artifacts, ch
     assert not await recovery.finish_handoff('synthetic', snapshot, stale)
     assert objects == paths
     snapshot.reference.delete.assert_not_called()
+
+
+@pytest.fixture
+def settled_source(artifacts, monkeypatch):
+    monkeypatch.setenv('CAP_HOLD_SOURCE_RETENTION_ENABLED', 'true')
+    row, _, _, _, snapshot = artifacts
+    snapshot.id = 'hold'
+    snapshot.to_dict = lambda: dict(row)
+    snapshot.reference.update.side_effect = lambda fields, **kwargs: row.update(fields)
+    owner = Mock()
+    owner.get.return_value.to_dict.return_value = {'private_cloud_sync_enabled': True}
+    client = Mock()
+    client.collection.return_value.document.return_value = owner
+    monkeypatch.setattr(recovery.cap_hold, 'get_firestore_client', lambda: client)
+    return owner
+
+
+@pytest.mark.parametrize(
+    'outcomes,saved,whole,expected',
+    [
+        (['silence', 'silence'], False, True, 'retained_no_copy'),
+        (['saved', 'silence'], False, True, 'retained_no_copy'),
+        (['saved', 'silence'], True, True, 'retained_unknown'),
+        (['saved'], True, False, 'retained_unknown'),  # only a gap was submitted
+        (['saved'], 'true', True, 'retained_unknown'),
+        ([], None, False, 'retained_unknown'),  # earlier worker
+        (['saved', 'saved'], True, True, 'erased'),
+    ],
+)
+async def test_projected_audio_requires_complete_copy(
+    artifacts, settled_source, monkeypatch, outcomes, saved, whole, expected
+):
+    row, paths, objects, _, snapshot = artifacts
+    parts = {f'{i:064x}': value for i, value in enumerate(outcomes)}
+    job = recovery.go_session.upload_handle(sorted(parts) or ['0' * 64])
+    row.update(state='batch_admitted', batch_job_id=job)
+    if whole:
+        row['whole_audio_job'] = job
+        row['whole_audio_segments'] = len(parts)
+    receipt = dict(job_id=job, projected=True, cancelled=False, purged_count=0, seconds=5 if 'saved' in outcomes else 0)
+    if saved is not None:
+        receipt.update(segments=len(parts), audio_parts=parts, remaining_audio_saved=saved)
+    monkeypatch.setattr(recovery.go_backfill, 'terminal_hold', lambda *_: receipt)
+    status = {
+        'status': 'completed',
+        'total_segments': len(parts),
+        'result': {'updated_memories': ['conversation'], 'total_segments': len(parts)},
+    }
+    status['job_id'] = job
+    monkeypatch.setattr(recovery.go_session, '_call', lambda *a, **kw: status if 'saved' in outcomes else None)
+    debit = Mock(return_value=True)
+    monkeypatch.setattr(recovery.cap_hold_reservations, 'settle_go', debit)
+    count = recovery.SOURCE_CLEANUP.labels(expected)
+    before = count._value.get()
+    assert await recovery.finish_handoff('synthetic', snapshot) is (expected == 'erased')
+    assert count._value.get() == before + 1
+    if expected == 'erased':
+        assert not objects
+    else:
+        assert row['state'] == 'retained' and row['retention_reason'] == expected
+        if 'saved' in outcomes:
+            assert row['retained_conversation_ids'] == ['conversation']
+        else:
+            assert 'retained_conversation_ids' not in row
+        assert not row['cleanup_pending'] and row['next_attempt_at'] == recovery.cap_hold.RETAINED_NEXT_ATTEMPT_AT
+        assert objects == paths
+        assert not await recovery.finish_handoff('synthetic', snapshot)
+        assert await recovery.recover_selected('synthetic', snapshot)
+        with legal_holds.destructive_operation_gate('synthetic', kind=legal_holds.AUDIO_GATE_KIND):
+            recovery._erase('synthetic', snapshot, row)
+        assert not objects
+    debit.assert_called_once()
+
+
+@pytest.mark.parametrize('setting', [False, True, None, 0, 'false', 'error'])
+@pytest.mark.parametrize('covered', [True, False])
+async def test_covered_and_previous_cleanup_require_copy_or_explicit_opt_out(
+    artifacts, settled_source, monkeypatch, setting, covered
+):
+    row, paths, objects, _, snapshot = artifacts
+    if setting == 'error':
+        settled_source.get.side_effect = RuntimeError('offline')
+    else:
+        settled_source.get.return_value.to_dict.return_value = {'private_cloud_sync_enabled': setting}
+    row.update(state='completed', finalized=True)
+    if covered:
+        row['text_coverage'] = True
+        monkeypatch.setattr(recovery.cap_hold, 'metadata', lambda *_: {})
+        recovery._settle_and_erase('synthetic', snapshot, dict(row))
+    else:
+        row.update(settled=True, cleanup_pending=True)
+        await recovery.finish_handoff('synthetic', snapshot)
+    assert row['settled']
+    if setting is False:
+        assert not objects
+    else:
+        assert row['state'] == 'retained' and objects == paths
+        assert not row['cleanup_pending'] and row['retain_audio']
+
+
+async def test_projected_python_source_survives_and_concurrent_purge_wins(artifacts, settled_source, monkeypatch):
+    row, paths, objects, _, snapshot = artifacts
+    row.update(state='batch_admitted', batch_job_id='bp_python', metadata='encrypted', started_at=123)
+    monkeypatch.setattr(recovery.cap_hold_admission, 'projected_result', lambda *_: {'new_memories': ['conversation']})
+    release = Mock()
+    monkeypatch.setattr(recovery.cap_hold_reservations, 'release_projected', release)
+    stale = dict(row)
+    assert not await recovery.finish_handoff('synthetic', snapshot)
+    release.assert_called_once()
+    assert row['state'] == 'retained' and objects == paths
+    assert row['retained_conversation_ids'] == ['conversation']
+    assert row['metadata'] == 'encrypted' and row['started_at'] == 123
+    row.update(state='purged')
+    assert not await recovery.finish_handoff('synthetic', snapshot, stale)
+    assert row['state'] == 'purged'
+    snapshot.reference.update.assert_called_once()
+
+
+async def test_unreadable_copy_evidence_after_settlement_keeps_source(artifacts, settled_source, monkeypatch):
+    row, paths, objects, _, snapshot = artifacts
+    row.update(state='completed', settled=True, cleanup_pending=True)
+    monkeypatch.setattr(recovery, '_copy_confirmed', Mock(side_effect=RuntimeError('unavailable')))
+    assert not await recovery.finish_handoff('synthetic', snapshot)
+    assert row['state'] == 'retained' and row['retention_reason'] == 'retained_unknown'
+    assert objects == paths
+
+
+async def test_old_worker_silence_honors_explicit_opt_out_and_late_hold(
+    artifacts, settled_source, authority, monkeypatch
+):
+    row, paths, objects, _, snapshot = artifacts
+    row.update(state='batch_admitted', batch_job_id='bp_go_' + 'b' * 64)
+    settled_source.get.return_value.to_dict.return_value = {'private_cloud_sync_enabled': False}
+    monkeypatch.setattr(recovery.go_backfill, 'terminal_hold', lambda *_: {'projected': True, 'seconds': 0})
+    monkeypatch.setattr(recovery.cap_hold_reservations, 'settle_go', lambda *_: True)
+    legal_holds.place_legal_hold('synthetic', issuer='admin')
+    assert not await recovery.finish_handoff('synthetic', snapshot)
+    assert objects == paths
+    legal_holds.place_legal_hold('synthetic', issuer='admin', active=False)
+    assert await recovery.finish_handoff('synthetic', snapshot)
+    assert not objects

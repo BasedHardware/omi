@@ -408,12 +408,17 @@ async def test_empty_provider_reply_settles_single_piece_hold_once_without_redis
     recovery.cap_hold.metadata.return_value['content_id'] = 'content'
     monkeypatch.setattr(recovery.sync_cap_holds, 'settle_hold', Mock(return_value=True))
     monkeypatch.setattr(recovery, '_erase', Mock())
+    monkeypatch.setattr(recovery, '_storage_disabled', lambda _: True)
     completed = SimpleNamespace(id='hold', reference=Mock())
+    completed.reference.get.return_value.to_dict.return_value = {**row, 'state': 'completed'}
     recovery._settle_and_erase('synthetic', completed, {**row, 'state': 'completed'})
     recovery.sync_cap_holds.settle_hold.assert_called_once_with(
         'synthetic', 'content', 'hold', {'new_memories': [], 'updated_memories': []}, 1
     )
-    completed.reference.update.assert_called_once_with({'settled': True, 'cleanup_pending': True})
+    completed.reference.update.assert_called_once()
+    args, options = completed.reference.update.call_args
+    assert args == ({'settled': True, 'cleanup_pending': True},)
+    assert options['option']._last_update_time == completed.reference.get.return_value.update_time
     recovery._erase.assert_called_once()
 
 

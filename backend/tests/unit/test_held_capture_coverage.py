@@ -219,7 +219,7 @@ async def test_fully_covered_batch_hold_settles_without_new_reservation(hook, mo
     assert ('settle_and_erase',) in hook.events
     assert not any(event[0] == 'legacy' for event in hook.events)
     saved = [event[1] for event in hook.events if event[0] == 'save']
-    assert saved == [{'state': 'completed', 'finalized': True, 'recovery_response': {}}]
+    assert saved == [{'state': 'completed', 'finalized': True, 'recovery_response': {}, 'text_coverage': True}]
 
 
 def test_full_capture_metadata_uses_original_frame_positions(ledger, identity, tmp_path):

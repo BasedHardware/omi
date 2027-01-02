@@ -5,8 +5,7 @@
 to one WAV and admitted like an upload under a content id derived from the hold, so a retried sweep
 finds its own batch ledger and never creates a second unit. Batch projection then owns the
 conversation and usage; the hold row is handed off, never settled as legacy-transcribed. The hold
-keeps its audio until ``handoff_projected`` reads the batch content as completed; only then is it
-erased (``cap_hold_recovery.finish_handoff``, driven by the same sweep).
+requires separate audio confirmation after projection (``cap_hold_recovery.finish_handoff``).
 
 Paid exactly once: a hold that legacy recovery already started spending on (any piece receipt or
 processed path) is not eligible; it finishes on the legacy path during ``draining``.
@@ -52,6 +51,8 @@ class HeldAdmission:
     outcome: HeldOutcome
     batch_job_id: str | None = None
     retry_owner: bool = False
+    whole_audio: bool = False
+    whole_segments: int = 0
 
 
 def held_content_id(uid: str, hold_id: str) -> str:
@@ -59,8 +60,8 @@ def held_content_id(uid: str, hold_id: str) -> str:
     return hashlib.sha256(f'cap_hold_v1\0{uid}\0{hold_id}'.encode()).hexdigest()
 
 
-def handoff_projected(uid: str, batch_job_id: str, *, store: Any = None) -> bool:
-    """True once the hand-off's batch content is durably completed (every unit projected).
+def projected_result(uid: str, batch_job_id: str, *, store: Any = None) -> dict | None:
+    """Return the completed result so retention can preserve the destination links.
 
     Until then the hold keeps its audio: before projection the staged batch object is the only
     other copy, and the batch bucket may expire objects by age. A partial ledger (held units)
@@ -72,14 +73,17 @@ def handoff_projected(uid: str, batch_job_id: str, *, store: Any = None) -> bool
 
     store = store or FirestoreStore(f'batch_pipeline_{current_stage()}')
 
-    def read(tx) -> bool:
+    def read(tx) -> dict | None:
         intake = tx.get('intakes', batch_job_id)
         if not intake or intake.get('owner_id') != uid:
-            return False
+            return None
         ledger = tx.get('content', f"{uid}/{intake['content_id']}") or {}
-        return ledger.get('status') == 'completed' and is_valid_completed_sync_content_result(ledger.get('result'))
+        result = ledger.get('result')
+        if ledger.get('status') != 'completed' or not is_valid_completed_sync_content_result(result):
+            return None
+        return result
 
-    return bool(store.run(read))
+    return store.run(read)
 
 
 def eligible(row: Mapping[str, Any]) -> bool:
@@ -159,7 +163,23 @@ async def admit_held(uid: str, snapshot: Any, row: Mapping[str, Any]) -> HeldAdm
         path = str(Path(directory.name) / 'held.wav')
         await run_blocking(storage_executor, cap_hold.read_audio, uid, dict(row), path)
         capture_at = float(meta['timestamp'])
-        decoder = HeldDecoder(uid, path, capture_at, meta, legacy=wav_units)
+        # Only a fully exhausted, untrimmed decode can establish the whole source.
+        # A cached admission or gap-only decoder must not certify an earlier upload.
+        whole_handle = ''
+        whole_segments = 0
+
+        def whole_units(path, capture_at, maximum):
+            nonlocal whole_handle, whole_segments
+            keys = []
+            offset = meta.get('early_capture_offset') or 0.0
+            for unit in wav_units(path, capture_at, maximum):
+                keys.append(go_session.chunk_key(uid.encode(), unit.wav, unit.capture_at - offset))
+                yield unit
+            if keys and len(keys) == len(set(keys)):
+                whole_handle = go_session.upload_handle(sorted(keys))
+                whole_segments = len(keys)
+
+        decoder = HeldDecoder(uid, path, capture_at, meta, legacy=whole_units)
         period = funded_processing.period_id()
         response = await intake.accept_upload(
             backfill=Backfill(
@@ -197,7 +217,12 @@ async def admit_held(uid: str, snapshot: Any, row: Mapping[str, Any]) -> HeldAdm
     if response is not None and response.status_code == 202:
         actual = _body(response).get('job_id', job_id)
         if isinstance(actual, str) and go_session.is_handle(actual):
-            return HeldAdmission('admitted', actual)
+            return HeldAdmission(
+                'admitted',
+                actual,
+                whole_audio=actual == whole_handle,
+                whole_segments=whole_segments if actual == whole_handle else 0,
+            )
         if actual != job_id:
             return HeldAdmission('retry')
         return HeldAdmission('admitted', job_id)

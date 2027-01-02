@@ -360,3 +360,15 @@ def test_production_eraser_erases_a_fenced_hold_and_skips_gone_ones(monkeypatch)
     eraser.erase_archives(OWNER, JOB)
     assert erased == [(OWNER, fenced['audio_path'])]
     assert archives == [(OWNER, JOB)]  # a legacy handle is the archived upload id itself
+
+
+def test_owner_can_still_erase_a_detached_source_retained_after_settlement():
+    store = MemoryLegacyStore()
+    source = hold(
+        30, state='retained', retain_audio=True, retention_reason='retained_unknown', batch_job_id='bp_go_done'
+    )
+    held_upload(store, {'h1': source})
+    eraser = FakeLegacyEraser(store)
+    assert cancel(store, eraser).erasure == 'complete'
+    assert eraser.erased == [source['audio_path']]
+    assert ('hold', OWNER, 'h1') not in store.rows

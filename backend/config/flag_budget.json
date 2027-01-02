@@ -799,6 +799,11 @@
       "owner": "sync lane",
       "review_by": "2026-12-14"
     },
+    "CAP_HOLD_SOURCE_RETENTION_ENABLED": {
+      "owner": "Mobile",
+      "review_by": "2027-01-03",
+      "reason": "Enable retained source writes only after compatible readers have drained (#31064)"
+    },
     "CONVERSATION_MERGE_BEFORE_PROCESSING": {
       "owner": "rollout-meetings / occasion architecture",
       "review_by": "2026-12-05",
