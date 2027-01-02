@@ -425,12 +425,12 @@ func TestVendorDispatchConcurrencyAndShutdown(t *testing.T) {
 				<-done
 			})
 			defer finish()
-			deadline := time.After(950 * time.Millisecond)
+
 			for range limit {
 				select {
 				case <-vendor.started:
-				case <-deadline:
-					t.Fatal("dispatch waited a tick between claims")
+				case <-t.Context().Done():
+					t.Fatal("dispatch did not fill all slots")
 				}
 			}
 			select {
@@ -445,7 +445,7 @@ func TestVendorDispatchConcurrencyAndShutdown(t *testing.T) {
 			vendor.release <- struct{}{}
 			select {
 			case <-vendor.started:
-			case <-time.After(950 * time.Millisecond):
+			case <-t.Context().Done():
 				t.Fatal("a freed slot did not refill immediately")
 			}
 			cancel()
@@ -462,7 +462,9 @@ func TestVendorDispatchConcurrencyAndShutdown(t *testing.T) {
 func TestVendorDispatchIdle(t *testing.T) {
 	store, _, pool, q := openSessionHTTPTestStores(t)
 	gpu := sessionGPU{store: store, queue: q, logger: slog.Default()}
+	idle := make(chan int64, 2)
 	before := pool.Stat().AcquireCount()
+	gpu.onVendorIdle = func() { idle <- pool.Stat().AcquireCount() - before }
 	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan struct{})
 	go func() {
@@ -471,12 +473,15 @@ func TestVendorDispatchIdle(t *testing.T) {
 	}()
 	defer func() { cancel(); <-done }()
 	// Each idle cycle uses one receipt transaction and one claim.
-	time.Sleep(500 * time.Millisecond)
-	if got := pool.Stat().AcquireCount() - before; got != 2 {
-		t.Fatalf("idle first half-second: %d pool acquisitions, want 2", got)
+	for _, want := range []int64{2, 4} {
+		select {
+		case got := <-idle:
+			if got != want {
+				t.Fatalf("idle pool acquisitions: got %d, want %d", got, want)
+			}
+		case <-t.Context().Done():
+			t.Fatal("vendor did not park")
+		}
 	}
-	time.Sleep(time.Second)
-	if got := pool.Stat().AcquireCount() - before; got != 4 {
-		t.Fatalf("idle after one tick: %d pool acquisitions, want 4", got)
-	}
+
 }

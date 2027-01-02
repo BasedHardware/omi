@@ -21,11 +21,11 @@ func TestInstallerProgress(t *testing.T) {
 			if err := http.NewResponseController(w).Flush(); err != nil {
 				return
 			}
-			time.Sleep(4 * time.Second)
+			time.Sleep(60 * time.Millisecond)
 		}
 	}))
 	defer s.Close()
-	c := NewCandidates("test", nil, nil)
+	c := NewCandidates("test", nil, candidateTransport(200*time.Millisecond))
 	body := c.open(t.Context(), s.URL+"/Omi.zip")
 	if body == nil {
 		t.Fatal("installer unavailable")
@@ -34,6 +34,18 @@ func TestInstallerProgress(t *testing.T) {
 	if closeErr := body.Close(); err != nil || closeErr != nil || n != 16 {
 		t.Fatalf("downloaded %d: %v, %v", n, err, closeErr)
 	}
+
+	t.Run("gap exceeds idle deadline", func(t *testing.T) {
+		c := NewCandidates("test", nil, candidateTransport(50*time.Millisecond))
+		body := c.open(t.Context(), s.URL+"/Omi.zip")
+		if body == nil {
+			t.Fatal("installer unavailable")
+		}
+		defer body.Close()
+		if n, err := io.Copy(io.Discard, body); err == nil {
+			t.Fatalf("downloaded %d bytes without timing out", n)
+		}
+	})
 }
 
 func TestInstallerStalledRead(t *testing.T) {
