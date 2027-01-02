@@ -238,34 +238,34 @@ func linkedTasks(tx docstore.TenantReadTx, field, id string) ([]goals.Document, 
 	}
 	out := make([]goals.Document, 0, len(rows))
 	for _, row := range rows {
-		f := row.Fields
-		if hiddenTask(f) {
-			continue
+		if task := goalTask(rowID(row), row.Fields, keys); task != nil {
+			out = append(out, task)
 		}
-		if _, ok := f["description"].(string); !ok {
-			continue
-		}
-		if f["status"] == nil && f["completed"] == nil {
-			continue
-		}
-		v := fields(f, keys...)
-		v["id"] = rowID(row)
-		if _, exists := f["task_id"]; !exists {
-			v["task_id"] = v["id"]
-		}
-		if v["status"] == nil {
-			v["status"] = "active"
-			if truth(v["completed"]) {
-				v["status"] = "completed"
-			}
-		}
-		if v["completed"] == nil {
-			v["completed"] = v["status"] == "completed"
-		}
-		taskDefaults(v)
-		out = append(out, v)
 	}
 	return out, nil
+}
+
+// goalTask returns nil for a task that the goal detail does not show.
+func goalTask(id string, f map[string]any, keys []string) goals.Document {
+	if _, ok := f["description"].(string); !ok || hiddenTask(f) || f["status"] == nil && f["completed"] == nil {
+		return nil
+	}
+	v := fields(f, keys...)
+	v["id"] = id
+	if _, exists := f["task_id"]; !exists {
+		v["task_id"] = id
+	}
+	if v["status"] == nil {
+		v["status"] = "active"
+		if truth(v["completed"]) {
+			v["status"] = "completed"
+		}
+	}
+	if v["completed"] == nil {
+		v["completed"] = v["status"] == "completed"
+	}
+	taskDefaults(v)
+	return v
 }
 
 func taskDefaults(v goals.Document) {

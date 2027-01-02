@@ -169,15 +169,14 @@ func expireDeletedSources(tx docstore.TenantReadTx, rows []stagedtasks.Document,
 // through bounded batches if hidden rows lead the ranking. Keep the same
 // snapshot and legacy evidence rules as the list.
 func firstVisible(tx docstore.TenantReadTx, rows, candidates []stagedtasks.Document) (string, error) {
-	legacy, historical := legacySources{}, map[string]stagedtasks.Document{}
+	r := ranked{legacy: legacySources{}, rows: map[string]stagedtasks.Document{}, pending: map[string]stagedtasks.Document{}}
 	for _, row := range rows {
 		id := stringField(row, "id")
-		legacy[id], historical[id] = stringField(row, "conversation_id"), row
+		r.legacy[id], r.rows[id] = stringField(row, "conversation_id"), row
 	}
-	pending := map[string]stagedtasks.Document{}
 	for _, row := range candidates {
 		if row["status"] == "pending" && stagedtasks.Compatible(row) {
-			pending[stringField(row, "candidate_id")] = row
+			r.pending[stringField(row, "candidate_id")] = row
 		}
 	}
 	order := stagedtasks.PromotionOrder(rows, candidates)
@@ -186,25 +185,36 @@ func firstVisible(tx docstore.TenantReadTx, rows, candidates []stagedtasks.Docum
 		order = order[len(batch):]
 		var ids []string
 		for _, id := range batch {
-			if row := pending[id]; row != nil {
-				ids = append(ids, legacy.conversations(row)...)
-			} else {
-				ids = append(ids, docstore.TaskSources(historical[id])...)
-			}
+			ids = append(ids, r.conversations(id)...)
 		}
 		states, err := sourceStates(tx, ids)
 		if err != nil {
 			return "", err
 		}
-		for _, id := range batch {
-			if row := pending[id]; row != nil {
-				if !legacy.gone(row, states) {
-					return id, nil
-				}
-			} else if _, visible := states.OwnerTask(historical[id]); visible {
-				return id, nil
-			}
+		if i := slices.IndexFunc(batch, func(id string) bool { return r.visible(id, states) }); i >= 0 {
+			return batch[i], nil
 		}
 	}
 	return "", nil
+}
+
+// ranked holds the rows of the staged-task list by public ID. A Candidate takes precedence.
+type ranked struct {
+	legacy        legacySources
+	rows, pending map[string]stagedtasks.Document
+}
+
+func (r ranked) conversations(id string) []string {
+	if row := r.pending[id]; row != nil {
+		return r.legacy.conversations(row)
+	}
+	return docstore.TaskSources(r.rows[id])
+}
+
+func (r ranked) visible(id string, states docstore.SourceStates) bool {
+	if row := r.pending[id]; row != nil {
+		return !r.legacy.gone(row, states)
+	}
+	_, visible := states.OwnerTask(r.rows[id])
+	return visible
 }

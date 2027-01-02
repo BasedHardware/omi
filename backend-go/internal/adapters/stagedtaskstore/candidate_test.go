@@ -72,7 +72,12 @@ func TestPromotionSkipsDeletedSourcesAcrossBatches(t *testing.T) {
 	for i := range 101 {
 		rows = append(rows, stagedtasks.Document{"id": strconv.Itoa(i), "conversation_id": "gone"})
 	}
-	rows = append(rows, stagedtasks.Document{"id": "visible", "conversation_id": "live"})
+	h.seed("conversations/quarantined", document{"pre_pairing_quarantined": true})
+	h.seed("conversations/withdrawn", document{"v3_text_erased": true})
+	rows = append(rows, stagedtasks.Document{"id": "quarantined", "conversation_id": "quarantined"},
+		stagedtasks.Document{"id": "unnamed", "conversation_id": "a/b"},
+		stagedtasks.Document{"id": "visible", "conversation_id": "live"},
+		stagedtasks.Document{"id": "withdrawn", "conversation_id": "withdrawn"})
 	err := h.bench.Store.ReadTenant(t.Context(), h.call, func(tx docstore.TenantReadTx) error {
 		id, readErr := firstVisible(tx, rows, nil)
 		if id != "visible" {
