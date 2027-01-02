@@ -114,9 +114,9 @@ def test_a_rule_admits_its_accounts_only(monkeypatch):
 
 def test_a_failing_or_odd_resolver_reads_as_off():
     experiments.configure_resolver(lambda name, uid: 1 / 0)
-    assert experiments.enabled('end_open_conversation', 'u') is False
+    assert experiments.enabled('fast_end_feedback', 'u') is False
     experiments.configure_resolver(lambda name, uid: 'yes')
-    assert experiments.enabled('end_open_conversation', 'u') is False
+    assert experiments.enabled('fast_end_feedback', 'u') is False
 
 
 def test_default_on_names_are_on_without_a_rule_and_off_only_by_an_explicit_false(monkeypatch):
@@ -191,8 +191,8 @@ def test_the_rollout_runtime_binds_the_flag_store_read(monkeypatch):
     assert experiments._warmer is reliability_flags.warm
     assert experiments._everyone is reliability_flags.everyone
     assert experiments._everyone_payload is reliability_flags.everyone_payload
-    # No store configured in a test process: every rule reads as absent, so everything is off.
-    assert experiments.enabled('end_open_conversation', 'u') is False
+    # Without a configured store, a default-off rule stays off.
+    assert experiments.enabled('fast_end_feedback', 'u') is False
 
 
 def test_a_thread_reads_the_store_directly(monkeypatch):
@@ -209,20 +209,20 @@ def test_a_thread_reads_the_store_directly(monkeypatch):
 
 def test_a_store_fault_reads_as_off(monkeypatch):
     monkeypatch.setattr(omi_flags, 'resolve', lambda key, uid: 1 / 0)
-    assert reliability_flags.admits('end_open_conversation', 'in') is False
+    assert reliability_flags.admits('fast_end_feedback', 'in') is False
 
 
 @pytest.mark.asyncio
 async def test_an_event_loop_never_reads_the_store_inline(monkeypatch):
-    reads = rules(monkeypatch, {'end_open_conversation': {'in'}})
+    reads = rules(monkeypatch, {'fast_end_feedback': {'in'}})
     loop_thread = threading.current_thread().name
     # First check for the account in this process: off, and a worker thread goes to learn it.
-    assert reliability_flags.admits('end_open_conversation', 'in') is False
+    assert reliability_flags.admits('fast_end_feedback', 'in') is False
     for _ in range(200):
-        if reliability_flags.admits('end_open_conversation', 'in'):
+        if reliability_flags.admits('fast_end_feedback', 'in'):
             break
         await asyncio.sleep(0.01)
-    assert reliability_flags.admits('end_open_conversation', 'in') is True
+    assert reliability_flags.admits('fast_end_feedback', 'in') is True
     assert reads and all(thread != loop_thread for _, _, thread in reads)
     # One task learned every rule of the account, whichever key was asked for.
     assert {key for key, uid, _ in reads if uid == 'in'} == set(experiments.EXPERIMENTS)
