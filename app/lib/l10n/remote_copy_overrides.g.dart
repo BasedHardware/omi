@@ -3632,6 +3632,10 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'saveSettings',
     'saveUrlButton',
     'saved',
+    'savedRecordingsToCustomStt',
+    'savedRecordingsToCustomSttDescription',
+    'savedRecordingsTranscriptsToOmi',
+    'savedRecordingsTranscriptsToOmiDescription',
     'saving',
     'saySomething',
     'scanAgain',
@@ -20567,6 +20571,24 @@ mixin RemoteCopyOverrides on AppLocalizations {
 
   @override
   String get saved => RemoteCopy.active?.text('saved', localeName) ?? super.saved;
+
+  @override
+  String get savedRecordingsToCustomStt =>
+      RemoteCopy.active?.text('savedRecordingsToCustomStt', localeName) ?? super.savedRecordingsToCustomStt;
+
+  @override
+  String get savedRecordingsToCustomSttDescription =>
+      RemoteCopy.active?.text('savedRecordingsToCustomSttDescription', localeName) ??
+      super.savedRecordingsToCustomSttDescription;
+
+  @override
+  String get savedRecordingsTranscriptsToOmi =>
+      RemoteCopy.active?.text('savedRecordingsTranscriptsToOmi', localeName) ?? super.savedRecordingsTranscriptsToOmi;
+
+  @override
+  String get savedRecordingsTranscriptsToOmiDescription =>
+      RemoteCopy.active?.text('savedRecordingsTranscriptsToOmiDescription', localeName) ??
+      super.savedRecordingsTranscriptsToOmiDescription;
 
   @override
   String get saving => RemoteCopy.active?.text('saving', localeName) ?? super.saving;

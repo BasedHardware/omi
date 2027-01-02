@@ -552,6 +552,10 @@
     "offlineSync": "Аўтаномная сінхранізацыя",
     "autoSync": "Аўтасінхранізацыя",
     "autoSyncDescription": "Аўтаматычна сінхранізаваць офлайн-запісы пры падключэнні прылады",
+    "savedRecordingsToCustomStt": "Адпраўляць захаваныя запісы на мой сервер STT",
+    "savedRecordingsToCustomSttDescription": "Запісы, зробленыя без тэлефона, сінхранізуюцца аўтаматычна і ідуць на ваш уласны сервер транскрыпцыі замест Omi. Патрабуе аўтасінхранізацыі.",
+    "savedRecordingsTranscriptsToOmi": "Таксама адпраўляць іх транскрыпты ў Omi",
+    "savedRecordingsTranscriptsToOmiDescription": "Выкл.: нічога пра гэтыя запісы не трапляе ў Omi. Укл.: транскрыпт (не аўдыя) дадаецца ў вашы размовы Omi.",
     "omiButtonActions": "Дзеянні кнопкі Omi",
     "@offlineSync": {
         "description": "Page title for offline sync"

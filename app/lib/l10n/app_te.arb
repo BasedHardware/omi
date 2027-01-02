@@ -552,6 +552,10 @@
     "offlineSync": "ఆఫ్‌లైన్ సమకాలీకరణ",
     "autoSync": "ఆటో సింక్",
     "autoSyncDescription": "మీ పరికరం కనెక్ట్ అయినప్పుడు ఆఫ్‌లైన్ రికార్డింగ్‌లను స్వయంచాలకంగా సింక్ చేయండి",
+    "savedRecordingsToCustomStt": "సేవ్ చేసిన రికార్డింగ్‌లను నా STT సర్వర్‌కు పంపు",
+    "savedRecordingsToCustomSttDescription": "ఫోన్‌కు దూరంగా ఉన్నప్పుడు చేసిన రికార్డింగ్‌లు ఆటోమేటిక్‌గా సింక్ అయి Omi బదులు మీ సొంత ట్రాన్‌స్క్రిప్షన్ సర్వర్‌కు వెళ్తాయి. ఆటో సింక్ అవసరం.",
+    "savedRecordingsTranscriptsToOmi": "వాటి ట్రాన్‌స్క్రిప్ట్‌లను Omiకి కూడా పంపు",
+    "savedRecordingsTranscriptsToOmiDescription": "ఆఫ్: ఈ రికార్డింగ్‌ల గురించి ఏదీ Omiకి చేరదు. ఆన్: ట్రాన్‌స్క్రిప్ట్ (ఆడియో కాదు) మీ Omi సంభాషణలకు జోడించబడుతుంది.",
     "omiButtonActions": "Omi బటన్ చర్యలు",
     "@offlineSync": {
         "description": "Page title for offline sync"
