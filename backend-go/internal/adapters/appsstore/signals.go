@@ -72,12 +72,17 @@ func (s *Store) reviews(ctx context.Context, ids []string) (map[string][]rules.R
 // reviewsTTL matches Python's APP_REVIEWS_TTL_SECONDS.
 const reviewsTTL = "21600"
 
-// fillReviewsScript is Python's _FILL_APP_REVIEWS_LUA (and appswritestore's): a rebuild stores
-// its Firestore snapshot only while no account-wipe fence is up and no writer filled the key.
+// fillReviewsScript mirrors Python's _FILL_APP_REVIEWS_LUA. Reject snapshots containing
+// erased reviewers even after the short wipe fence expires.
 const fillReviewsScript = `
-if redis.call('EXISTS',KEYS[2])==1 then return 0 end
-if redis.call('SET',KEYS[1],ARGV[1],'EX',ARGV[2],'NX') then return 1 end
-return 0`
+if redis.call('EXISTS', KEYS[1], KEYS[2]) > 0 then return 0 end
+if redis.call('EXISTS', KEYS[3]) == 1 then
+    for uid in pairs(cjson.decode(ARGV[1])) do
+        if redis.call('SISMEMBER', KEYS[3], uid) == 1 then return 0 end
+    end
+end
+redis.call('SET', KEYS[1], ARGV[1], 'EX', ARGV[2])
+return 1`
 
 // loadReviews reads one app's reviews in document-id order, as Python's rebuild does, and
 // caches them unless a writer filled the key first. An app with no reviews is cached as {}
@@ -115,11 +120,15 @@ func (s *Store) loadReviews(ctx context.Context, id string) ([]rules.ReviewEntry
 	if err != nil {
 		return nil, err
 	}
+	s.cacheReviews(ctx, id, b)
+	return entries, nil
+}
+
+func (s *Store) cacheReviews(ctx context.Context, id string, snapshot []byte) {
 	key := "plugins:" + id + ":reviews"
-	if _, err := s.redis.Do(ctx, "EVAL", fillReviewsScript, "2", key, key+":erasing", string(b), reviewsTTL); err != nil {
+	if _, err := s.redis.Do(ctx, "EVAL", fillReviewsScript, "3", key, key+":erasing", key+":erased", string(snapshot), reviewsTTL); err != nil {
 		s.cacheWriteFailures.Add(1)
 	}
-	return entries, nil
 }
 
 // many reads one key per id with MGET, a bounded batch at a time, and returns the replies
