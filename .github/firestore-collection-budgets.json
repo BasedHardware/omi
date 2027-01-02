@@ -1181,6 +1181,45 @@
       "source": "Manual one-time operator script. Each custody check makes four point reads through this site (owners, intakes, coalesce_groups, artifacts). A dry run checks once and an apply or undo twice. No queries, no schedule.",
       "reviewed": "2026-12-22",
       "retention": "Read-only here on existing documents. The script writes only the named sync_content_ledger row."
+    },
+    {
+      "site": "backend/database/batch_no_speech_close.py",
+      "expression": "f'{self.store.namespace}_{table}'",
+      "collection_pattern": "batch_pipeline_*",
+      "owner": "Conversation pipeline",
+      "unit": "one upload in one plan, apply, check or undo",
+      "reads_per_unit_budget": 400,
+      "reads_per_day_budget": 60000,
+      "basis": "planning-bound",
+      "source": "Manual one-time operator program, no schedule. For each upload it reads the ledger, the intake, the account guards, and the job, the result and the sound receipts of each piece, once per transaction. An upload has a few pieces as a rule and at most the pieces one transaction can hold. The list of pieces is closed and given by hand.",
+      "reviewed": "2026-12-26",
+      "retention": "Existing documents only: the program adds no collection and no row, so nothing new has to expire."
+    },
+    {
+      "site": "backend/scripts/batch_no_speech_close.py",
+      "expression": "f'{store.namespace}_jobs'",
+      "collection_pattern": "batch_pipeline_*_jobs",
+      "owner": "Conversation pipeline",
+      "unit": "one plan run",
+      "reads_per_unit_budget": 5000,
+      "reads_per_day_budget": 20000,
+      "basis": "planning-bound",
+      "source": "Manual one-time operator program, no schedule. One point read for each piece in the closed list given by hand, in groups of 300. No query.",
+      "reviewed": "2026-12-26",
+      "retention": "Existing documents only: the program adds no collection and no row, so nothing new has to expire."
+    },
+    {
+      "site": "backend/scripts/batch_no_speech_close.py",
+      "expression": "f'{store.namespace}_artifacts'",
+      "collection_pattern": "batch_pipeline_*_artifacts",
+      "owner": "Conversation pipeline",
+      "unit": "one check run",
+      "reads_per_unit_budget": 15000,
+      "reads_per_day_budget": 30000,
+      "basis": "planning-bound",
+      "source": "Manual one-time operator program, no schedule. One equality query on segment_id for each closed piece, which returns the few sound receipts of that piece.",
+      "reviewed": "2026-12-26",
+      "retention": "Existing documents only: the program adds no collection and no row, so nothing new has to expire."
     }
   ],
   "exempt": [
@@ -1255,6 +1294,16 @@
       "site": "backend/testing/replay_harness/stages/batch_unit.py",
       "expression": "f'{self.store.namespace}_{table}'",
       "reason": "Emulator-only replay harness (tests/integration/test_replay_harness_firestore.py). emulator_endpoint refuses any Firestore host that is not loopback, so it never reads a production collection. It counts the batch rows its own synthetic unit wrote and adds no collection."
+    },
+    {
+      "site": "backend/scripts/batch_no_speech_close_emulator_test.py",
+      "expression": "f'{NAMESPACE}_{table}'",
+      "reason": "Emulator-only proof (backend/scripts/run-emulator-proofs.sh). It writes and reads only the synthetic rows it made itself and adds no production collection."
+    },
+    {
+      "site": "backend/scripts/batch_no_speech_close_emulator_test.py",
+      "expression": "f'{NAMESPACE}_artifacts'",
+      "reason": "Emulator-only proof (backend/scripts/run-emulator-proofs.sh). It writes and reads only the synthetic rows it made itself and adds no production collection."
     }
   ]
 }

@@ -949,6 +949,23 @@ FIELD_SITES = {
     'database/batch_pipeline_projection_hold.py': [
         ('hold_fields', 'projection_state', "'ready'", ('projection_state',)),
     ],
+    # An operator closes an old upload whose finished pieces hold no words, and can reopen it from the same receipt.
+    'database/batch_no_speech_close.py': [
+        ('NoSpeechClose._close.body', 'projection_state', "'completed'", ('expires_at', 'projection_state')),
+        (
+            'NoSpeechClose._close.body',
+            'status',
+            "'completed'",
+            ('completed_at', 'expires_at', 'result', 'status', 'updated_at'),
+        ),
+        ('NoSpeechClose.reopen.body', 'projection_state', 'state', ('expires_at', 'projection_state')),
+        (
+            'NoSpeechClose.reopen.body',
+            'status',
+            'BATCH_PARTIAL_STATUS',
+            ('completed_at', 'result', 'status', 'updated_at'),
+        ),
+    ],
     'database/batch_pipeline_projection.py': [
         ('ProjectionStore.acknowledge.commit', 'projection_state', "'completed'", ('projection_state',)),
         ('ProjectionStore.complete.commit', 'projection_state', "'ready'", ('projection_state',)),

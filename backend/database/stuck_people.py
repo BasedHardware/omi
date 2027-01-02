@@ -20,6 +20,7 @@ from typing import Any
 from google.cloud.firestore_v1 import FieldFilter
 
 from config.batch_census import ALLOWANCE_HOLD_REASONS, COLLECTIONS
+from database.batch_pipeline_recovery_fence import NO_SPEECH_CLOSE
 from database.redis_connection import create_bounded_redis_client
 
 DAY = 86400
@@ -193,6 +194,7 @@ def next_held_job(
             'compute_decision.outcome',
             'compute_decision.reason',
             'last_policy_hold.reason',
+            f'{NO_SPEECH_CLOSE}.at',
         ]
     )
     docs = list(query.limit(1).stream(timeout=30))
@@ -231,8 +233,14 @@ def held_people(client: Any, state: str, owners: tuple[str, str], budget: ReadBu
         if job is None:
             return people
         owner = job['owner_key']
+        if seen is None or seen['owner_key'] != owner:
+            skipped = 0
+        if job.get(NO_SPEECH_CLOSE):
+            # Its upload was finished without words. Read past all of them: a piece that waits can come after.
+            seen = job
+            continue
         if _limit_held(state, job):
-            skipped = skipped + 1 if seen is not None and seen['owner_key'] == owner else 1
+            skipped += 1
             # Uncaptured rows have no capture time to page from, so their owner is passed over.
             if skipped < MAX_LIMIT_HELD_JOBS and state not in _UNCAPTURED_STATES:
                 seen = job
