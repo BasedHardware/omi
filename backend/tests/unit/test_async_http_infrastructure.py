@@ -518,6 +518,158 @@ class TestClientEventLoopOwnership:
 
         assert asyncio.run(_same_client()) is True
 
+
+class TestSttClientTimeoutsAndSemaphores:
+    """Verify STT client timeouts, shared sync client lifecycle, and semaphore guards."""
+
+    def test_stt_client_has_bounded_pool_write_read_connect_timeouts(self):
+        import utils.http_client as hc
+
+        async def _inspect():
+            try:
+                timeout = hc.get_stt_client().timeout
+                return (timeout.connect, timeout.read, timeout.write, timeout.pool)
+            finally:
+                await hc.close_all_clients()
+
+        assert asyncio.run(_inspect()) == (5.0, 60.0, 30.0, 5.0)
+
+    def test_stt_sync_client_reused_and_closed_on_shutdown(self):
+        import utils.http_client as hc
+
+        first = hc.get_stt_sync_client()
+        second = hc.get_stt_sync_client()
+        assert first is second
+        assert (first.timeout.connect, first.timeout.read, first.timeout.write, first.timeout.pool) == (
+            5.0,
+            60.0,
+            30.0,
+            5.0,
+        )
+
+        asyncio.run(hc.close_all_clients())
+        assert first.is_closed is True
+
+        recreated = hc.get_stt_sync_client()
+        try:
+            assert recreated is not first
+            assert recreated.is_closed is False
+        finally:
+            asyncio.run(hc.close_all_clients())
+
+    def test_sync_speaker_embedding_reuses_client_and_forwards_timeout(self, monkeypatch):
+        import io
+        import wave
+        from types import SimpleNamespace
+
+        import utils.http_client as hc
+        from utils.stt import speaker_embedding
+
+        buf = io.BytesIO()
+        with wave.open(buf, 'wb') as wf:
+            wf.setnchannels(1)
+            wf.setsampwidth(2)
+            wf.setframerate(16000)
+            wf.writeframes(b'\x00\x00' * 16000)
+        wav_bytes = buf.getvalue()
+
+        seen_timeouts = []
+        seen_clients = []
+
+        class _FakeClient:
+            def post(self, url, files=None, timeout=None):
+                seen_clients.append(self)
+                seen_timeouts.append(timeout)
+                return SimpleNamespace(raise_for_status=lambda: None, json=lambda: [0.25, 0.75])
+
+        shared = _FakeClient()
+        monkeypatch.setenv('HOSTED_SPEAKER_EMBEDDING_API_URL', 'http://embedding.test')
+        monkeypatch.setattr(speaker_embedding, 'get_stt_sync_client', lambda: shared)
+        monkeypatch.setattr(hc, 'get_stt_sync_client', lambda: shared)
+
+        speaker_embedding.extract_embedding_from_bytes(wav_bytes, use_cache=False)
+        speaker_embedding.extract_embedding_from_bytes(wav_bytes, timeout=0.5, use_cache=False)
+
+        assert seen_clients == [shared, shared]
+        assert seen_timeouts == [60.0, 0.5]
+
+    @pytest.mark.asyncio
+    async def test_async_speaker_embedding_acquires_stt_semaphore(self, monkeypatch):
+        import io
+        import wave
+        from types import SimpleNamespace
+
+        from utils.http_client import close_all_clients, get_stt_semaphore
+        from utils.stt import speaker_embedding
+
+        buf = io.BytesIO()
+        with wave.open(buf, 'wb') as wf:
+            wf.setnchannels(1)
+            wf.setsampwidth(2)
+            wf.setframerate(16000)
+            wf.writeframes(b'\x00\x00' * 16000)
+        wav_bytes = buf.getvalue()
+
+        post_started = asyncio.Event()
+
+        class _FakeAsyncClient:
+            async def post(self, url, files=None, timeout=None):
+                post_started.set()
+                return SimpleNamespace(raise_for_status=lambda: None, json=lambda: [0.5, 0.5])
+
+        monkeypatch.setenv('HOSTED_SPEAKER_EMBEDDING_API_URL', 'http://embedding.test')
+        monkeypatch.setattr(speaker_embedding, 'get_stt_client', lambda: _FakeAsyncClient())
+        monkeypatch.setattr(speaker_embedding, '_cached', lambda *a, **k: (None, None))
+
+        sem = get_stt_semaphore()
+        for _ in range(8):
+            await sem.acquire()
+        try:
+            task = asyncio.create_task(speaker_embedding.async_extract_embedding_from_bytes(wav_bytes))
+            await asyncio.sleep(0.05)
+            assert not post_started.is_set()
+            sem.release()
+            await asyncio.wait_for(task, timeout=2.0)
+            assert post_started.is_set()
+        finally:
+            for _ in range(7):
+                sem.release()
+            await close_all_clients()
+
+    @pytest.mark.asyncio
+    async def test_async_vad_acquires_stt_semaphore(self, monkeypatch):
+        from types import SimpleNamespace
+
+        from utils.http_client import close_all_clients, get_stt_semaphore
+        from utils.stt import vad
+
+        post_started = asyncio.Event()
+
+        class _FakeAsyncClient:
+            async def post(self, url, files=None, timeout=None):
+                post_started.set()
+                return SimpleNamespace(raise_for_status=lambda: None, json=lambda: [{'start': 0.0, 'end': 1.0}])
+
+        monkeypatch.setenv('HOSTED_VAD_API_URL', 'http://vad.test/vad')
+        monkeypatch.setattr(vad, '_read_file', lambda _path: b'RIFF....')
+        monkeypatch.setattr(vad, 'get_stt_client', lambda: _FakeAsyncClient())
+
+        sem = get_stt_semaphore()
+        for _ in range(8):
+            await sem.acquire()
+        try:
+            task = asyncio.create_task(vad.async_vad_is_empty('/tmp/fake.wav', return_segments=True, cache=False))
+            await asyncio.sleep(0.05)
+            assert not post_started.is_set()
+            sem.release()
+            result = await asyncio.wait_for(task, timeout=2.0)
+            assert post_started.is_set()
+            assert result == [{'start': 0.0, 'end': 1.0}]
+        finally:
+            for _ in range(7):
+                sem.release()
+            await close_all_clients()
+
     def test_finished_loops_do_not_accumulate_clients(self):
         import utils.http_client as hc
 

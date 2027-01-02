@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -100,6 +101,8 @@ const defaultDrainTimeout = 2 * time.Second
 
 type wsTranscriber struct {
 	conn      *websocket.Conn
+	writeMu   sync.Mutex
+	closed    bool
 	ready     atomic.Bool
 	finalize  []byte
 	done      chan struct{} // closed when the read loop returns
@@ -113,6 +116,11 @@ func (t *wsTranscriber) AppendPCM(pcm []byte) error {
 	}
 	if !t.ready.Load() {
 		return t.closedBeforeReady()
+	}
+	t.writeMu.Lock()
+	defer t.writeMu.Unlock()
+	if t.closed {
+		return fmt.Errorf("transcriber closed")
 	}
 	return t.conn.WriteMessage(websocket.BinaryMessage, pcm)
 }
@@ -138,9 +146,11 @@ func (t *wsTranscriber) Stop() error {
 	if t.conn == nil {
 		return nil
 	}
-	if t.finalize != nil {
+	t.writeMu.Lock()
+	if !t.closed && t.finalize != nil {
 		_ = t.conn.WriteMessage(websocket.TextMessage, t.finalize)
 	}
+	t.writeMu.Unlock()
 	// Closing right after finalize drops the trailing results the server
 	// emits in response; wait for the read loop to see the server close, or
 	// for the bounded drain deadline, before tearing the socket down.
@@ -154,8 +164,15 @@ func (t *wsTranscriber) Stop() error {
 	}
 	// Check before Close: closing also ends a read loop still awaiting ready.
 	refused := t.closedBeforeReady()
-	if err := t.conn.Close(); err != nil {
-		return err
+	t.writeMu.Lock()
+	var closeErr error
+	if !t.closed {
+		t.closed = true
+		closeErr = t.conn.Close()
+	}
+	t.writeMu.Unlock()
+	if closeErr != nil {
+		return closeErr
 	}
 	return refused
 }
@@ -271,6 +288,7 @@ func NewWhisper(runner func(pcm []byte) (string, error), onTranscript Handler) (
 }
 
 type whisperBatch struct {
+	mu           sync.Mutex
 	runner       func(pcm []byte) (string, error)
 	onTranscript Handler
 	buf          []byte
@@ -279,6 +297,8 @@ type whisperBatch struct {
 }
 
 func (w *whisperBatch) AppendPCM(pcm []byte) error {
+	w.mu.Lock()
+	defer w.mu.Unlock()
 	// Audio that arrives after Stop belongs to no session. Buffering it would
 	// run the model and deliver transcripts after Stop had returned.
 	if w.stopped {
@@ -303,6 +323,8 @@ func (w *whisperBatch) AppendPCM(pcm []byte) error {
 }
 
 func (w *whisperBatch) Stop() error {
+	w.mu.Lock()
+	defer w.mu.Unlock()
 	w.stopped = true
 	if len(w.buf) == 0 {
 		return nil
