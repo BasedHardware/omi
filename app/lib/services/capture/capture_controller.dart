@@ -2537,6 +2537,9 @@ class CaptureController extends ChangeNotifier
   }
 
   @visibleForTesting
+  set transcriptSocketForTesting(TranscriptSegmentSocketService? socket) => _socket = socket;
+
+  @visibleForTesting
   void handleButtonEventForTesting(String deviceId, int buttonState, {int? pendantEndPacket}) {
     _handleButtonEvent(deviceId, buttonState, pendantEndPacket: pendantEndPacket);
   }
@@ -2544,6 +2547,8 @@ class CaptureController extends ChangeNotifier
   /// [pendantEndPacket]: on a double tap from newer firmware, the last audio packet captured before
   /// the tap (end checkpoint).
   void _handleButtonEvent(String deviceId, int buttonState, {DeviceConnection? link, int? pendantEndPacket}) {
+    // Custom live STT gets every press, ahead of the gates below (docs/doc/developer/custom-stt.mdx).
+    _socket?.sendButtonEvent(buttonState, _now());
     final tutorial = deviceOnboardingProvider;
     final inTutorial = tutorial?.isOnboardingActive == true;
     final mapping = SharedPreferencesUtil().pendantButtonMappingFor(enabled: !_omiButtonActionsDisabled);
