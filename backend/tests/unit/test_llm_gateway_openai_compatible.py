@@ -10,7 +10,8 @@ import pytest
 from starlette.requests import Request
 
 from llm_gateway.gateway.auth import ServiceCaller
-from llm_gateway.gateway.accounting import UsageStatus
+from database.usage_units import gateway_shadow
+from llm_gateway.gateway.accounting import UsageStatus, build_accounting_event
 from llm_gateway.gateway.config_loader import load_gateway_config
 from llm_gateway.gateway.credentials import build_omi_managed_credential_context
 from llm_gateway.gateway.errors import GatewayInvalidRequestError
@@ -475,7 +476,13 @@ def test_image_generation_records_gateway_attempt(monkeypatch, caplog):
     monkeypatch.setattr(openai_compatible, 'schedule_attempt_trace', capture_persist)
     response = TestClient(app).post(
         '/v1/images/generations',
-        json={'model': 'gpt-image-1', 'prompt': 'private prompt', 'size': '1024x1024', 'quality': 'high', 'n': 2},
+        json={
+            'model': 'gpt-image-2.5-flare',
+            'prompt': 'private prompt',
+            'size': '1024x1024',
+            'quality': 'low',
+            'n': 2,
+        },
         headers={**auth_headers(), 'x-omi-llm-feature': 'app_generator'},
     )
 
@@ -487,10 +494,17 @@ def test_image_generation_records_gateway_attempt(monkeypatch, caplog):
     assert trace.attempts[0].usage is not None
     assert trace.attempts[0].usage.unit_type == 'images'
     assert trace.attempts[0].usage.image_count == 2
+    event = build_accounting_event(context, trace.attempts[0])
+    assert event.estimated_cost_micro_usd == 2 * 5880
+    annotation, rollup = gateway_shadow(event.as_dict())
+    assert annotation['status'] == 'estimated'
+    assert annotation['micro_units'] > 0
+    assert 'shadow_v3' in rollup
 
     terminal = [r.message for r in caplog.records if 'llm_gateway_terminal' in r.message]
     assert len(terminal) == 1
     assert 'surface=openai_images_generations' in terminal[0]
+    assert 'model=gpt-image-2.5-flare' in terminal[0]
     assert 'outcome=success error_class=none' in terminal[0]
     assert 'rejection_reason=none upstream_http_status=200' in terminal[0]
     assert 'upstream_error=' not in terminal[0]

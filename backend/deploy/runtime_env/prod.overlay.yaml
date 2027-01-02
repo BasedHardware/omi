@@ -814,6 +814,7 @@ overlay:
             secret: PLAY_ACCOUNT_ID_HMAC_KEY
             version: latest
         env:
+          APP_ICON_GENERATION_ENABLED: {value: 'true', category: ops_kill}
           GO_RECORDING_STATE_READS: {value: 'true', category: ops_kill}
           GO_OWNER_RETRY: {value: 'true', category: ops_kill}
           GO_RECORD_SEAL: {value: 'true', category: ops_kill}

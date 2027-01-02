@@ -2188,7 +2188,7 @@ async def generate_app_icon_endpoint(
     x_app_platform: Optional[str] = Header(None, alias='X-App-Platform'),
 ):
     """
-    Generate an app icon using AI (DALL-E).
+    Generate an app icon through the image gateway.
     Returns the icon as a base64 encoded PNG image.
     """
     if generated_compute_configured():
@@ -2206,7 +2206,6 @@ async def generate_app_icon_endpoint(
     if not app_description:
         raise HTTPException(status_code=422, detail='App description is required')
 
-    # The provider retired the only image model in the gateway rate card.
     if not default_off('APP_ICON_GENERATION_ENABLED'):
         raise HTTPException(
             status_code=424,

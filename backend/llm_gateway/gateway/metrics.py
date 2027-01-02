@@ -360,7 +360,7 @@ def observe_image_generation(
         lane_id='unknown',
         route_artifact_id='unknown',
         provider='openai',
-        model='gpt-image-1' if model == 'gpt-image-1' else 'unknown',
+        model=model if model in {'gpt-image-1', 'gpt-image-2.5-flare'} else 'unknown',
         credential_source='omi_managed',
         used_lkg=False,
         fallback_used=False,

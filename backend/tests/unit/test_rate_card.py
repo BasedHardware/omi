@@ -4,6 +4,7 @@ from decimal import Decimal
 from pathlib import Path
 
 import pytest
+from config.rate_card_versions import RATE_CARD_SHA256
 from config.rate_card import (
     budget_units,
     free_budget_units,
@@ -33,8 +34,6 @@ def test_v1_bytes_are_immutable_and_loading_derivation_matches(monkeypatch):
     monkeypatch.delenv('RATE_CARD_VERSION', raising=False)
     raw = Path(__file__).parents[2].joinpath('config/rate_card_v1.json').read_bytes()
     assert hashlib.sha256(raw).hexdigest() == '782edb7e64afdd72be88e81d03cc7346b46df332881de836a5e7cd6fe8ae32a0'
-    from config.rate_card_versions import RATE_CARD_SHA256
-
     assert RATE_CARD_SHA256['v1'] == '782edb7e64afdd72be88e81d03cc7346b46df332881de836a5e7cd6fe8ae32a0'
     assert get_rate_card_version() == 'v1'
     assert get_rate_card()['version'] == 'v1'
@@ -49,8 +48,6 @@ def test_v2_is_hash_pinned_selectable_and_keeps_v1_prices_separate(monkeypatch):
     raw = Path(__file__).parents[2].joinpath('config/rate_card_v2.json').read_bytes()
     expected_sha = '1243f8029abe7e4c2378cb0ec666ea993379cf5598b8a6e7bc4309f65c7e956f'
     assert hashlib.sha256(raw).hexdigest() == expected_sha
-    from config.rate_card_versions import RATE_CARD_SHA256
-
     assert RATE_CARD_SHA256['v2'] == expected_sha
     monkeypatch.setenv('RATE_CARD_VERSION', 'v2')
     assert get_rate_card_version() == 'v2'
@@ -111,8 +108,21 @@ def test_v2_is_hash_pinned_selectable_and_keeps_v1_prices_separate(monkeypatch):
     assert budget_units({'budget': {'kind': 'units', 'value': 16360}}, rate_card_version='v2') == 16360
 
 
+def test_v3_only_adds_app_icon_pricing():
+    raw = Path(__file__).parents[2].joinpath('config/rate_card_v3.json').read_bytes()
+    assert (
+        hashlib.sha256(raw).hexdigest()
+        == RATE_CARD_SHA256['v3']
+        == '70fcff3dcb04d1345b2a51fd4a13c063811f5decd148a46a0d865e548315294e'
+    )
+    card = get_rate_card('v3')
+    icon = card['images'].pop()
+    assert icon['micro_usd_per_image'] == 5880
+    assert card == {**get_rate_card('v2'), 'version': 'v3'}
+
+
 def test_unknown_active_rate_card_is_rejected(monkeypatch):
-    monkeypatch.setenv('RATE_CARD_VERSION', 'v3')
+    monkeypatch.setenv('RATE_CARD_VERSION', 'unknown')
     with pytest.raises(ValueError, match='unsupported RATE_CARD_VERSION'):
         get_rate_card()
 
@@ -203,7 +213,7 @@ def test_free_and_equivalents_derive_from_card_and_mix():
     assert price_request('web_search_tool')['status'] == 'provisional'
 
 
-@pytest.mark.parametrize('version', ['v1', 'v2'])
+@pytest.mark.parametrize('version', ['v1', 'v2', 'v3'])
 def test_loader_rejects_revised_card_bytes(monkeypatch, version):
     from config import rate_card
 
@@ -360,7 +370,6 @@ def test_self_hosted_deepgram_retains_unknown_compute_proxy():
 
 def test_recording_v2_identity_and_detached_copy():
     from config.rate_card import recording_rate_card
-    from config.rate_card_versions import RATE_CARD_SHA256
     from pathlib import Path
     import hashlib
 

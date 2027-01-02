@@ -32,7 +32,7 @@ def _resolve_rate_card_version(version: str | None = None) -> str:
     return selected
 
 
-@lru_cache(maxsize=2)
+@lru_cache(maxsize=len(RATE_CARD_SHA256))
 def _load_card(version: str) -> dict[str, Any]:
     if version not in RATE_CARD_SHA256:
         raise ValueError(f'unsupported rate card version: {version!r}')
@@ -42,6 +42,10 @@ def _load_card(version: str) -> dict[str, Any]:
     value = json.loads(raw)
     if value['version'] != version or value['unit_usd_micros'] != 1000:
         raise ValueError('invalid rate card identity or unit')
+    if version == 'v3':
+        # The addendum inherits the independently hash-pinned v2 pricing and loading factor.
+        base = _load_card(value['extends'])
+        return {**base, 'version': version, 'images': base['images'] + value['images']}
     return value
 
 
