@@ -2,6 +2,7 @@
 
 import base64
 import io
+import json
 import sys
 from types import ModuleType
 from unittest.mock import MagicMock, patch
@@ -494,6 +495,30 @@ def test_quota_exceeded_keeps_legacy_done_only_contract_without_protocol(chat_en
             assert response.text.count('done: ') == 1
         module.llm_usage_db.record_chat_quota_question.assert_not_called()
         sys.modules['utils.chat_turn'].execute_chat_stream.assert_not_called()
+    finally:
+        _cleanup(saved)
+
+
+def test_pro_at_its_limit_gets_the_pause_in_the_frame_and_in_the_chat_history(chat_environment):
+    client, module, saved = chat_environment
+    try:
+        pause = {'state': 'paused', 'title': 'Чат', 'body': 'All questions used.', 'reset_line': 'Back on Jan 1.'}
+        module.enforce_chat_quota.side_effect = module.HTTPException(
+            status_code=402, detail={**_QUOTA_DETAIL, 'plan': 'Omi Pro', 'chat_at_cap': pause}
+        )
+
+        for headers in (_PROTOCOL_HEADER, {}):
+            lines = _post_message(client, **headers).text.split('\n\n')
+
+            frames = [json.loads(line[len('error: ') :]) for line in lines if line.startswith('error: ')]
+            # Released apps show `message` instead of reading the payload, so it must be absent.
+            assert frames == ([{'error': 'quota_exceeded', 'chat_at_cap': pause}] if headers else [])
+            done = next(line for line in lines if line.startswith('done: '))
+            assert (
+                json.loads(base64.b64decode(done[len('done: ') :]))['text'] == 'All questions used.\n\nBack on Jan 1.'
+            )
+        saved_texts = [call.args[1]['text'] for call in module.chat_db.add_message.call_args_list]
+        assert saved_texts == ['hello', 'All questions used.\n\nBack on Jan 1.'] * 2
     finally:
         _cleanup(saved)
 

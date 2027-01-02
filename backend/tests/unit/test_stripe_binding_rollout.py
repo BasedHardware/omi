@@ -61,9 +61,12 @@ def test_live_switch_off_and_targeted_cohorts(guard_db, monkeypatch):
         {'disabled': 'false'},
     ],
 )
-def test_off_for_invalid_switch(guard_db, bad):
+def test_off_for_invalid_switch(guard_db, bad, caplog):
     guard_db.rows[SWITCH].update(bad)
     assert not stripe_binding_guard(UID)
+    # Someone wrote this rule by hand and expects it to work, so it does not fail in silence.
+    assert ('is malformed and counts as off' in caplog.text) is (bad != {'enabled': False})
+    assert UID not in caplog.text
 
 
 def test_off_keeps_the_prior_cancel_path_without_snapshot_search_or_retry(lane, guard_db, monkeypatch):

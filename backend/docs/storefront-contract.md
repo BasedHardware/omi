@@ -223,6 +223,12 @@ Capture, held content and on-device transcription/summaries continue. There is
 no fallback chat model or capped fallback allowance (David's October 14 evening
 ruling supersedes ladder decision 7).
 
+Omi Pro at its monthly question limit gets the same state without the flag, in the
+chat-quota payload, the 402 detail and the typed chat `error:` frame. That frame then
+has no `message`, because released apps show `message` instead of reading the payload.
+Pro is the top plan, so the state carries no upgrade, and the chat history gets the
+same words.
+
 The chat-quota response sets `uses_shared_budget=true` for flagged ladder/Free
 accounts at every percentage. Clients use the server `allowed` value there;
 legacy question counters and optimistic question deltas do not decide admission.
