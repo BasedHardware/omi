@@ -4,7 +4,7 @@ import os
 
 from config.batch_language_recovery import inherited_language
 from config.prerecorded_language import language_class
-from config.refactor_switches import default_on
+from config.refactor_modes import default_on
 from config.stt_provider_policy import (
     MODULATE_SUPPORTED_LANGUAGES,
     PARAKEET_MODEL_BY_SURFACE,
@@ -16,10 +16,7 @@ from config.stt_provider_policy import (
 
 def admission_language_exclusion_enabled() -> bool:
     """Ship-on; explicit false restores the former admission and LID inputs."""
-    return default_on(
-        'BATCH_ADMISSION_LANGUAGE_EXCLUSION_ENABLED',
-        os.getenv('BATCH_ADMISSION_LANGUAGE_EXCLUSION_ENABLED', 'true').strip().lower() != 'false',
-    )
+    return default_on('BATCH_ADMISSION_LANGUAGE_EXCLUSION_ENABLED')
 
 
 def admission_language_sample_enabled() -> bool:
@@ -27,10 +24,7 @@ def admission_language_sample_enabled() -> bool:
 
     Explicit false restores the full exclusion (every such upload stays on legacy).
     """
-    return default_on(
-        'BATCH_ADMISSION_LANGUAGE_SAMPLE_ENABLED',
-        os.getenv('BATCH_ADMISSION_LANGUAGE_SAMPLE_ENABLED', 'true').strip().lower() != 'false',
-    )
+    return default_on('BATCH_ADMISSION_LANGUAGE_SAMPLE_ENABLED')
 
 
 def guarded_unit_provider_enabled() -> bool:
@@ -40,18 +34,12 @@ def guarded_unit_provider_enabled() -> bool:
 
 def multilingual_profile_routing_enabled() -> bool:
     """Ship-on kill switch; false trusts a supported conversation pin for every multi-language user again."""
-    return default_on(
-        'BATCH_MULTILINGUAL_PROFILE_ROUTING_ENABLED',
-        os.getenv('BATCH_MULTILINGUAL_PROFILE_ROUTING_ENABLED', 'true').strip().lower() != 'false',
-    )
+    return default_on('BATCH_MULTILINGUAL_PROFILE_ROUTING_ENABLED')
 
 
 def language_decision_reuse_enabled() -> bool:
     """Ship-on kill switch; false probes every unit again and neither reads nor writes conversation decisions."""
-    return default_on(
-        'BATCH_LANGUAGE_DECISION_REUSE_ENABLED',
-        os.getenv('BATCH_LANGUAGE_DECISION_REUSE_ENABLED', 'true').strip().lower() != 'false',
-    )
+    return default_on('BATCH_LANGUAGE_DECISION_REUSE_ENABLED')
 
 
 # A live session counts as unsupported speech when at least this many of its classified transcript

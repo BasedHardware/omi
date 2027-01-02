@@ -14,7 +14,7 @@ import math
 import os
 
 from config.batch_pipeline import Priority
-from config.refactor_switches import default_on as rollout_default_on
+from config.refactor_modes import default_on
 
 ENTER_SECONDS_DEFAULT = 1200.0
 SECONDS_MIN = 60.0
@@ -26,10 +26,7 @@ VENDOR_PRIORITIES = (Priority.FRESH, Priority.RECENT, Priority.DEEP)
 
 def overflow_enabled() -> bool:
     """Vendor overflow kill switch (unset is on). False stops deferred and Sync admission overflow."""
-    return rollout_default_on(
-        'BATCH_VENDOR_OVERFLOW_ENABLED',
-        os.getenv('BATCH_VENDOR_OVERFLOW_ENABLED', 'true').strip().lower() != 'false',
-    )
+    return default_on('BATCH_VENDOR_OVERFLOW_ENABLED')
 
 
 def overflow_priorities() -> frozenset[int]:
@@ -48,10 +45,7 @@ def overflow_priorities() -> frozenset[int]:
 
 def legacy_capacity_fallback_enabled() -> bool:
     """Legacy capacity fallback kill switch (unset is on). False queues every upload behind the ring."""
-    return rollout_default_on(
-        'BATCH_LEGACY_CAPACITY_FALLBACK_ENABLED',
-        os.getenv('BATCH_LEGACY_CAPACITY_FALLBACK_ENABLED', 'true').strip().lower() != 'false',
-    )
+    return default_on('BATCH_LEGACY_CAPACITY_FALLBACK_ENABLED')
 
 
 def _number(raw: str | None, default: float, low: float, high: float) -> float:

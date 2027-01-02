@@ -13,7 +13,7 @@ import os
 from typing import Any
 
 from config.policy.batch import parse_percent
-from config.refactor_switches import default_on
+from config.refactor_modes import default_on
 from config.rollout_cohorts import runtime_percent
 from utils.batch_pipeline.vendor_route_contracts import VENDOR_ROUTING_COHORT
 
@@ -22,11 +22,8 @@ INVALID_PAYLOAD = object()
 
 
 def vendor_routing_enabled() -> bool:
-    """Kill switch (unset is on; only ``false`` disables it)."""
-    return default_on(
-        'BATCH_VENDOR_ROUTING_ENABLED',
-        os.getenv('BATCH_VENDOR_ROUTING_ENABLED', 'true').strip().lower() != 'false',
-    )
+    """Kill switch (unset is on; any off word disables it)."""
+    return default_on('BATCH_VENDOR_ROUTING_ENABLED')
 
 
 def vendor_routing_percent(batch_percent: float) -> float:
@@ -39,19 +36,19 @@ def vendor_routing_percent(batch_percent: float) -> float:
 
 
 def paid_soniox_first_enabled() -> bool:
-    """Only false restores the base upload table and native recording routes."""
-    return os.getenv('BATCH_VENDOR_PAID_SONIOX_FIRST_ENABLED', 'true').strip().lower() != 'false'
+    """Any off word restores the base upload table and native recording routes."""
+    return default_on('BATCH_VENDOR_PAID_SONIOX_FIRST_ENABLED')
 
 
 def language_split_enabled() -> bool:
     """Kill switch for the multilingual split (David 2026-12-14, SCA-4917); unset is on.
 
     On, ``BATCH_VENDOR_ROUTE_TABLE`` is served (he-soniox-1225: CJK, code-switched and Hebrew
-    audio on Soniox; Japanese and other languages Parakeet cannot serve on Modulate). Only ``false``
+    audio on Soniox; Japanese and other languages Parakeet cannot serve on Modulate). Any off word
     serves ``BATCH_VENDOR_ROUTE_TABLE_PREVIOUS`` instead (soniox-unsupported-1127, the table it
     replaced), when that is set.
     """
-    return os.getenv('BATCH_VENDOR_LANGUAGE_SPLIT_ENABLED', 'true').strip().lower() != 'false'
+    return default_on('BATCH_VENDOR_LANGUAGE_SPLIT_ENABLED')
 
 
 def route_table_raw() -> str | None:

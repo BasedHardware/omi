@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/BasedHardware/omi/backend-go/cmd/internal/captureconfig"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/batchfollow"
 )
 
@@ -107,7 +108,7 @@ func (s *sessionConfig) readSwitches(lookup lookupEnv) error {
 	}
 	s.disableRepeatCheck = repeatCheck == "off"
 	idleOnly, _ := lookup("BATCH_PIPELINE_AMBIENT_IDLE_ONLY_ENABLED")
-	s.disableAmbientIdleOnly = strings.EqualFold(strings.TrimSpace(idleOnly), "false")
+	s.disableAmbientIdleOnly = !captureconfig.DefaultOn(idleOnly)
 	metrics, _ := lookup("GO_BATCH_ROUTE_METRICS_ENABLED")
 	s.routeMetrics = metrics == "true"
 	return nil
@@ -220,7 +221,7 @@ func (s *sessionConfig) readAudio(lookup lookupEnv) error {
 func (s *sessionConfig) readRecordBuckets(lookup lookupEnv) {
 	s.primary, _ = lookup("BUCKET_PRIVATE_CLOUD_SYNC")
 	s.regional, _ = lookup("BUCKET_AUDIO_CANONICAL_REGIONAL")
-	if skip, _ := lookup("AUDIO_DERIVED_CHUNKS_SKIP_ENABLED"); skip == "false" {
+	if skip, _ := lookup("AUDIO_DERIVED_CHUNKS_SKIP_ENABLED"); !captureconfig.DefaultOn(skip) {
 		s.derived, _ = lookup("BUCKET_AUDIO_DERIVED")
 	}
 }

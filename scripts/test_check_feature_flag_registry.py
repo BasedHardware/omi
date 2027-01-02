@@ -156,6 +156,25 @@ class RegistryFixture(unittest.TestCase):
             errors, _ = check(self.root, check_render=False, as_of=date(2026, 10, 1))
         self.assertTrue(any("EXAMPLE_ENABLED: fail must be open" in error for error in errors))
 
+    def test_kill_switch_reader_must_obey_every_off_word(self) -> None:
+        cases = {
+            "os.getenv('EXAMPLE_ENABLED', 'true').strip().lower() != 'false'": True,
+            "os.environ.get(NAME, 'on') == 'off'": True,
+            "os.getenv('EXAMPLE_ENABLED', 'true').lower() not in {'0', 'false', 'off'}": True,
+            "os.getenv('EXAMPLE_ENABLED', 'true').lower() not in {'0', 'false', 'off', 'no'}": False,
+            "default_on('EXAMPLE_ENABLED')": False,
+        }
+        for lifecycle in ("ops_kill", "config_switch"):
+            row = flag(lifecycle=lifecycle, fail="open", decision="keep")
+            del row["review_by"]
+            self.write("config/feature-flags.yaml", self.yaml([row]))
+            for read, partial in cases.items():
+                with self.subTest(lifecycle=lifecycle, read=read):
+                    self.write("backend/utils/example.py", f"NAME = 'EXAMPLE_ENABLED'\ndef enabled():\n    return {read}\n")
+                    errors, _ = check(self.root, check_render=False, as_of=date(2026, 10, 1))
+                    flagged = any("EXAMPLE_ENABLED ignores some off words" in error for error in errors)
+                    self.assertEqual(partial and lifecycle == "ops_kill", flagged, errors)
+
     def test_renderer_checks_and_generates_parser_fail_field(self) -> None:
         self.write(
             "backend/config/refactor_modes.py",

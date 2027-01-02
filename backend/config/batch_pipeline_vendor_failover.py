@@ -7,7 +7,7 @@ the default; nothing here can make a vendor call that today's routing would not 
 import math
 import os
 
-from config.refactor_switches import default_on as rollout_default_on
+from config.refactor_modes import default_on
 
 HELD_REDRIVE_SECONDS_DEFAULT = 300.0
 HELD_REDRIVE_SECONDS_MIN = 30.0
@@ -21,19 +21,13 @@ MIN_SPEECH_SECONDS_MAX = 10.0
 def failover_enabled() -> bool:
     """Kill switch (unset is on). False makes a failed vendor attempt terminal ``failed_held`` as
     before slice D, and disables the self-LID fallback when the vendor language probe is down."""
-    return rollout_default_on(
-        'BATCH_VENDOR_FAILOVER_ENABLED',
-        os.getenv('BATCH_VENDOR_FAILOVER_ENABLED', 'true').strip().lower() != 'false',
-    )
+    return default_on('BATCH_VENDOR_FAILOVER_ENABLED')
 
 
 def held_redrive_enabled() -> bool:
     """Kill switch (unset is on). False parks ``vendor_held`` units without redriving them; their
     holds then go stale after the grace and surface as wedges instead of hiding."""
-    return rollout_default_on(
-        'BATCH_VENDOR_HELD_REDRIVE_ENABLED',
-        os.getenv('BATCH_VENDOR_HELD_REDRIVE_ENABLED', 'true').strip().lower() != 'false',
-    )
+    return default_on('BATCH_VENDOR_HELD_REDRIVE_ENABLED')
 
 
 def _seconds(raw: str | None, default: float, low: float, high: float) -> float:
