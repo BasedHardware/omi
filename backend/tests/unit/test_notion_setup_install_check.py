@@ -3,6 +3,7 @@
 import json
 import os
 import sys
+from contextlib import asynccontextmanager
 from pathlib import Path
 from unittest.mock import patch
 
@@ -46,10 +47,11 @@ def enable(monkeypatch, notion, service_keys, connected):
     service.include_router(notion.router)
 
     class Service:
-        async def get(self, url, **kwargs):
+        @asynccontextmanager
+        async def stream(self, method, url, **kwargs):
             with patch.dict(os.environ, {'OMI_PLUGIN_VERIFY_KEYS': service_keys}):
                 async with httpx.AsyncClient(transport=httpx.ASGITransport(service)) as client:
-                    return await client.get(url)
+                    yield await client.request(method, url)
 
     record = {
         'id': APP,
