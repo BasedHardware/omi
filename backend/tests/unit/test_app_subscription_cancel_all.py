@@ -294,3 +294,46 @@ def test_purchase_still_grants_the_app_when_tagging_the_subscription_fails(monke
         asyncio.run(payment.stripe_webhook(_Request(), 'sig'))
     assert exc.value.status_code == 503
     assert granted == [('app-1', 'user-1', None)]
+
+
+class _DictSub(_Sub):
+    def to_dict(self):
+        return dict(self)
+
+
+def test_find_app_subscription_by_customer_id_iterates_all_pages(monkeypatch):
+    seen_limits = []
+    subs = [
+        _DictSub(id=f'sub_{i}', created=i, metadata={'app_id': 'other', 'uid': 'user-1'})
+        for i in range(6)
+    ]
+    subs.append(_DictSub(id='sub_target_old', created=10, metadata={'app_id': 'app-1', 'uid': 'user-1'}))
+    subs.append(_DictSub(id='sub_target_new', created=20, metadata={'app_id': 'app-1', 'uid': 'user-1'}))
+
+    def list_subs(customer, status, limit):
+        seen_limits.append((customer, status, limit))
+        return SimpleNamespace(data=subs[:5], auto_paging_iter=lambda: iter(subs))
+
+    monkeypatch.setattr(stripe_utils.stripe.Subscription, 'list', staticmethod(list_subs))
+
+    found = stripe_utils.find_app_subscription_by_customer_id('cus_1', 'app-1', 'user-1', status_filter='all')
+
+    assert seen_limits == [('cus_1', 'all', 100)]
+    assert found is not None and found['id'] == 'sub_target_new'
+
+
+def test_find_app_subscription_by_metadata_searches_and_filters_status(stripe_mock):
+    stripe_mock.search = [
+        _DictSub(id='sub_active_old', status='active', created=10, metadata={'app_id': 'app-1', 'uid': 'user-1'}),
+        _DictSub(id='sub_active_new', status='active', created=20, metadata={'app_id': 'app-1', 'uid': 'user-1'}),
+        _DictSub(id='sub_canceled_newest', status='canceled', created=30, metadata={'app_id': 'app-1', 'uid': 'user-1'}),
+    ]
+
+    active = stripe_utils.find_app_subscription_by_metadata('app-1', 'user-1', status_filter='active')
+    ended = stripe_utils.find_app_subscription_by_metadata('app-1', 'user-1', status_filter='ended')
+    any_status = stripe_utils.find_app_subscription_by_metadata('app-1', 'user-1', status_filter='all')
+
+    assert stripe_mock.queries[-1] == "metadata['uid']:'user-1' AND metadata['app_id']:'app-1'"
+    assert active is not None and active['id'] == 'sub_active_new'
+    assert ended is not None and ended['id'] == 'sub_canceled_newest'
+    assert any_status is not None and any_status['id'] == 'sub_canceled_newest'
