@@ -17197,6 +17197,12 @@ class AppLocalizationsKn extends AppLocalizations {
   }
 
   @override
+  String get homeAgentPressTitle => 'ನಿಮ್ಮ Omi ಒತ್ತಿ, ChatGPT ಅನ್ನು ಕೇಳಿ';
+
+  @override
+  String get homeAgentPressSubtitle => 'ಒಮ್ಮೆ ಸಂಪರ್ಕಿಸಿ, ನಂತರ ಒತ್ತಿ ಮಾತನಾಡಿ';
+
+  @override
   String get connectAgentIntroTitle => 'ನಿಮ್ಮ AI ಏಜೆಂಟ್‌ಗಳಿಗೆ Omi ಅನ್ನು ಸಂಪರ್ಕಿಸಿ';
 
   @override

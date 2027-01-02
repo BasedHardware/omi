@@ -5109,6 +5109,8 @@
     "pendantStopOptionalNote": "Добавить заметку (необязательно)",
     "pendantStopSendNote": "Отправить заметку",
     "pendantStopQuestionThanks": "Спасибо, что поделились отзывом",
+    "homeAgentPressTitle": "Нажмите на Omi и спросите ChatGPT",
+    "homeAgentPressSubtitle": "Подключите один раз, потом нажимайте и говорите",
     "connectAgentIntroTitle": "Подключите Omi к своим ИИ-агентам",
     "onboardingAiToolsMemoryTitle": "Дайте своему ИИ память",
     "onboardingAgentExample1": "Прия просит счёт для Халворсена к четвергу. Подготовить черновик?",

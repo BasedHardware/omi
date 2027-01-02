@@ -5074,6 +5074,8 @@
     "pendantStopOptionalNote": "Notitie toevoegen (optioneel)",
     "pendantStopSendNote": "Notitie verzenden",
     "pendantStopQuestionThanks": "Bedankt voor het delen van je feedback",
+    "homeAgentPressTitle": "Druk op je Omi en vraag het ChatGPT",
+    "homeAgentPressSubtitle": "Verbind één keer, druk daarna en praat",
     "connectAgentIntroTitle": "Verbind Omi met je AI-agenten",
     "onboardingAiToolsMemoryTitle": "Geef je AI een geheugen",
     "onboardingAgentExample1": "Priya wil de Halvorsen-factuur uiterlijk donderdag. Zal ik die opstellen?",

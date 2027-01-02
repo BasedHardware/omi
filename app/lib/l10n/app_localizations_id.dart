@@ -17166,6 +17166,12 @@ class AppLocalizationsId extends AppLocalizations {
   }
 
   @override
+  String get homeAgentPressTitle => 'Tekan Omi Anda, tanya ChatGPT';
+
+  @override
+  String get homeAgentPressSubtitle => 'Hubungkan sekali, lalu tekan dan bicara';
+
+  @override
   String get connectAgentIntroTitle => 'Hubungkan Omi ke agen AI Anda';
 
   @override

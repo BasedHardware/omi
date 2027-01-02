@@ -24,6 +24,7 @@ import 'package:omi/services/agent_connect/agent_card_gate.dart';
 import 'package:omi/services/experiments/home_discovery_prompt_gate.dart';
 import 'package:omi/utils/analytics/registry/events.g.dart';
 import 'package:omi/utils/analytics/registry/typed_events.dart';
+import 'package:omi/utils/device.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 import 'package:omi/utils/other/temp.dart';
 import 'package:omi/utils/share_omi_for_mac.dart';
@@ -138,6 +139,7 @@ class _HomeDiscoveryPromptsState extends State<HomeDiscoveryPrompts> with Widget
       final device = SharedPreferencesUtil().accountSavedDevice;
       return device.id.isNotEmpty && device.type == DeviceType.omi;
     });
+    final pressAsks = ownsPendant && _pressAsks();
     if (_flagUid != uid || (!_onHome && onHome)) {
       if (_flagUid != uid) _read = null;
       _flagUid = uid;
@@ -159,6 +161,7 @@ class _HomeDiscoveryPromptsState extends State<HomeDiscoveryPrompts> with Widget
       fallback: widget.fallback,
       title: agentTuning.titleFor(locale),
       subtitle: agentTuning.subtitleFor(locale),
+      pressAsks: pressAsks,
       choose: (agent) => FutureBuilder(
         key: ValueKey(uid),
         future: _flags,
@@ -172,6 +175,16 @@ class _HomeDiscoveryPromptsState extends State<HomeDiscoveryPrompts> with Widget
         },
       ),
     );
+  }
+
+  /// Whether one press of the saved pendant asks a question: a pendant with a button, its actions on,
+  /// and the question not moved to the double press.
+  bool _pressAsks() {
+    final prefs = SharedPreferencesUtil();
+    final device = prefs.accountSavedDevice;
+    return DeviceUtils.isOmiCv1(modelNumber: device.modelNumber, deviceName: device.name) &&
+        prefs.omiButtonActionsEnabled &&
+        !prefs.doubleTapAsks;
   }
 
   Widget _choose(BuildContext context, String uid, HomeDiscoveryFlags flags, Widget? agent) {

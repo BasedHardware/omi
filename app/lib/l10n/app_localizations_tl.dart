@@ -17284,6 +17284,12 @@ class AppLocalizationsTl extends AppLocalizations {
   }
 
   @override
+  String get homeAgentPressTitle => 'Pindutin ang Omi mo, magtanong sa ChatGPT';
+
+  @override
+  String get homeAgentPressSubtitle => 'Ikonekta nang isang beses, saka pindutin at magsalita';
+
+  @override
   String get connectAgentIntroTitle => 'Ikonekta ang Omi sa mga AI agent mo';
 
   @override

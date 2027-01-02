@@ -5074,6 +5074,8 @@
     "pendantStopOptionalNote": "메모 추가 (선택 사항)",
     "pendantStopSendNote": "메모 보내기",
     "pendantStopQuestionThanks": "피드백을 공유해 주셔서 감사합니다",
+    "homeAgentPressTitle": "Omi를 누르고 ChatGPT에게 물어보세요",
+    "homeAgentPressSubtitle": "한 번 연결한 뒤 누르고 말하세요",
     "connectAgentIntroTitle": "Omi를 내 AI 에이전트에 연결하기",
     "onboardingAiToolsMemoryTitle": "내 AI에 기억을 더하세요",
     "onboardingAgentExample1": "프리야가 목요일까지 할보르센 청구서를 달래요. 초안을 만들까요?",

@@ -17141,6 +17141,12 @@ class AppLocalizationsNo extends AppLocalizations {
   }
 
   @override
+  String get homeAgentPressTitle => 'Trykk på Omi og spør ChatGPT';
+
+  @override
+  String get homeAgentPressSubtitle => 'Koble til én gang, så trykker du og snakker';
+
+  @override
   String get connectAgentIntroTitle => 'Koble Omi til KI-agentene dine';
 
   @override

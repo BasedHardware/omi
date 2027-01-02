@@ -5167,6 +5167,8 @@
     "pendantStopOptionalNote": "Megjegyzés hozzáadása (nem kötelező)",
     "pendantStopSendNote": "Megjegyzés elküldése",
     "pendantStopQuestionThanks": "Köszönjük, hogy megosztottad a visszajelzésedet",
+    "homeAgentPressTitle": "Nyomd meg az Omit, és kérdezd a ChatGPT-t",
+    "homeAgentPressSubtitle": "Csatlakoztasd egyszer, aztán nyomd meg és beszélj",
     "connectAgentIntroTitle": "Kapcsold össze az Omit az AI-ügynökeiddel",
     "onboardingAiToolsMemoryTitle": "Adj memóriát az AI-dnak",
     "onboardingAgentExample1": "Priya csütörtökig kéri a Halvorsen-számlát. Előkészítsem?",

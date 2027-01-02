@@ -16856,6 +16856,12 @@ class AppLocalizationsZh extends AppLocalizations {
   }
 
   @override
+  String get homeAgentPressTitle => '按一下 Omi，问问 ChatGPT';
+
+  @override
+  String get homeAgentPressSubtitle => '连接一次，之后按下即可说话';
+
+  @override
   String get connectAgentIntroTitle => '将 Omi 连接到你的 AI 智能体';
 
   @override

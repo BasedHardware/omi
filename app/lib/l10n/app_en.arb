@@ -21214,6 +21214,14 @@
             }
         }
     },
+    "homeAgentPressTitle": "Press your Omi, ask ChatGPT",
+    "@homeAgentPressTitle": {
+        "description": "Title of a Home card for a person with an Omi pendant who has not connected an AI agent. Means: press the button on the pendant and ask ChatGPT. Omi and ChatGPT are product names."
+    },
+    "homeAgentPressSubtitle": "Connect once, then press and talk",
+    "@homeAgentPressSubtitle": {
+        "description": "Line under 'Press your Omi, ask ChatGPT' on the same Home card. Means: connect ChatGPT one time; after that, press the pendant's button and speak."
+    },
     "connectAgentIntroTitle": "Connect Omi to your AI agents",
     "@connectAgentIntroTitle": {
         "description": "Onboarding heading introducing the option to connect Omi with a personal AI agent."

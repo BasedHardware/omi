@@ -391,6 +391,7 @@ void main() {
     final card = find.byKey(const ValueKey('home_agent_card'));
     await mount(tester);
     expect(card, findsOneWidget);
+    expect(find.text('Press your Omi, ask ChatGPT'), findsOneWidget);
     await tester.pumpWidget(const SizedBox.shrink());
     await SharedPreferencesUtil().btDeviceForget(sampleRenderPendant.id);
     await mount(
@@ -402,12 +403,36 @@ void main() {
       readFlags: () => fail('No rule read without a pendant'),
     );
     expect(card, findsOneWidget);
+    expect(find.text('Connect Omi to your AI agents'), findsOneWidget);
     await tester.pumpWidget(const SizedBox.shrink());
     await SharedPreferencesUtil().btDeviceSet(sampleRenderPendant);
     await SharedPreferencesUtil().saveStringList('pairedDeviceIds:last-owner', [sampleRenderPendant.id]);
     await mount(tester, readFlags: () => fail('No rule read for a pendant only another account connected'));
     expect(card, findsOneWidget);
     await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  _testHome('the press is offered only where one press asks', (tester) async {
+    Future<void> expectPress(bool shown) async {
+      await mount(tester);
+      expect(find.text('Press your Omi, ask ChatGPT'), shown ? findsOneWidget : findsNothing);
+      expect(find.text('Connect Omi to your AI agents'), shown ? findsNothing : findsOneWidget);
+      await tester.pumpWidget(const SizedBox.shrink());
+    }
+
+    await seed(elapsed: 1, agentEligible: true);
+    AgentCardGate.resetInstance(AgentCardGate(hasAnyConnection: () async => false));
+    addTearDown(AgentCardGate.resetInstance);
+    final prefs = SharedPreferencesUtil();
+    await expectPress(true);
+    await prefs.saveBool('omiButtonActionsEnabled', false);
+    await expectPress(false);
+    await prefs.saveBool('omiButtonActionsEnabled', true);
+    await prefs.saveDoubleTapAction(3);
+    await expectPress(false);
+    await prefs.saveDoubleTapAction(0);
+    await prefs.btDeviceSet(sampleRenderPendant.copyWith(modelNumber: 'Omi DevKit 2'));
+    await expectPress(false);
   });
 
   _testHome('the rules are kill switches: unread shows the fallback, off restores the previous Home', (tester) async {

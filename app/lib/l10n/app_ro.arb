@@ -5074,6 +5074,8 @@
     "pendantStopOptionalNote": "Adaugă o notă (opțional)",
     "pendantStopSendNote": "Trimite nota",
     "pendantStopQuestionThanks": "Mulțumim pentru feedback",
+    "homeAgentPressTitle": "Apasă pe Omi și întreabă ChatGPT",
+    "homeAgentPressSubtitle": "Conectează o dată, apoi apasă și vorbește",
     "connectAgentIntroTitle": "Conectează Omi la agenții tăi AI",
     "onboardingAiToolsMemoryTitle": "Dă-i asistentului tău AI o memorie",
     "onboardingAgentExample1": "Priya vrea factura pentru Halvorsen până joi. O pregătesc?",

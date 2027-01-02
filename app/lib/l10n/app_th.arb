@@ -5074,6 +5074,8 @@
     "pendantStopOptionalNote": "เพิ่มบันทึก (ไม่บังคับ)",
     "pendantStopSendNote": "ส่งบันทึก",
     "pendantStopQuestionThanks": "ขอบคุณที่แบ่งปันคำติชม",
+    "homeAgentPressTitle": "กด Omi แล้วถาม ChatGPT",
+    "homeAgentPressSubtitle": "เชื่อมต่อครั้งเดียว จากนั้นกดแล้วพูด",
     "connectAgentIntroTitle": "เชื่อมต่อ Omi กับเอเจนต์ AI ของคุณ",
     "onboardingAiToolsMemoryTitle": "เติมความทรงจำให้ AI ของคุณ",
     "onboardingAgentExample1": "ปรียาขอใบแจ้งหนี้ของฮัลวอร์เซนภายในวันพฤหัสฯ ให้ร่างให้ไหม?",

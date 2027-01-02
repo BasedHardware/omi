@@ -16878,6 +16878,12 @@ class AppLocalizationsJa extends AppLocalizations {
   }
 
   @override
+  String get homeAgentPressTitle => 'Omiを押して、ChatGPTに質問';
+
+  @override
+  String get homeAgentPressSubtitle => '一度接続すれば、あとは押して話すだけ';
+
+  @override
   String get connectAgentIntroTitle => 'OmiをAIエージェントに接続';
 
   @override

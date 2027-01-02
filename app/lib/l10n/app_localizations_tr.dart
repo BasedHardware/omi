@@ -17152,6 +17152,12 @@ class AppLocalizationsTr extends AppLocalizations {
   }
 
   @override
+  String get homeAgentPressTitle => 'Omi’ye bas, ChatGPT’ye sor';
+
+  @override
+  String get homeAgentPressSubtitle => 'Bir kez bağla, sonra bas ve konuş';
+
+  @override
   String get connectAgentIntroTitle => 'Omi’yi yapay zekâ ajanlarına bağla';
 
   @override

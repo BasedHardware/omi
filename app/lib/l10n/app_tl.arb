@@ -12548,6 +12548,8 @@
     "pendantStopOptionalNote": "Magdagdag ng tala (opsyonal)",
     "pendantStopSendNote": "Ipadala ang tala",
     "pendantStopQuestionThanks": "Salamat sa pagbabahagi ng iyong feedback",
+    "homeAgentPressTitle": "Pindutin ang Omi mo, magtanong sa ChatGPT",
+    "homeAgentPressSubtitle": "Ikonekta nang isang beses, saka pindutin at magsalita",
     "connectAgentIntroTitle": "Ikonekta ang Omi sa mga AI agent mo",
     "onboardingAiToolsMemoryTitle": "Bigyan ng memorya ang AI mo",
     "onboardingAgentExample1": "Kailangan ni Priya ang invoice ng Halvorsen sa Huwebes. Gawa ako ng draft?",

@@ -17279,6 +17279,12 @@ class AppLocalizationsTa extends AppLocalizations {
   }
 
   @override
+  String get homeAgentPressTitle => 'உங்கள் Omi-ஐ அழுத்தி ChatGPT-யிடம் கேளுங்கள்';
+
+  @override
+  String get homeAgentPressSubtitle => 'ஒருமுறை இணைத்து, பின்னர் அழுத்திப் பேசுங்கள்';
+
+  @override
   String get connectAgentIntroTitle => 'உங்கள் AI ஏஜென்ட்களுடன் Omi-ஐ இணைக்கவும்';
 
   @override

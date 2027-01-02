@@ -17154,6 +17154,12 @@ class AppLocalizationsUr extends AppLocalizations {
   }
 
   @override
+  String get homeAgentPressTitle => 'اپنا Omi دبائیں، ChatGPT سے پوچھیں';
+
+  @override
+  String get homeAgentPressSubtitle => 'ایک بار جوڑیں، پھر دبائیں اور بات کریں';
+
+  @override
   String get connectAgentIntroTitle => 'Omi کو اپنے AI ایجنٹس سے جوڑیں';
 
   @override

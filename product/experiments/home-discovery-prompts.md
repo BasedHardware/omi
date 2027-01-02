@@ -29,6 +29,10 @@ moving the other cards. A failed or late read shows the fallback until the next 
 Without a remembered pendant the rules are not read and the agent row keeps its ordinary schedule.
 That includes an account an earlier build held in the agent control arm.
 
+**Agent card text (December 2026).** For an account whose pendant asks on one press (a consumer Omi, button actions on, the question not moved to the double press) the agent card says "Press your Omi, ask ChatGPT",
+shows ChatGPT's logo and opens Integrations with ChatGPT's setup started. Its X closes it for good. Any other
+account, or a rule with its own title, keeps the plain card that opens Integrations.
+
 ## Changing a card from the server
 
 Each rule can carry a JSON payload, which the app reads together with the rule. No payload keeps
@@ -36,7 +40,7 @@ the card exactly as described above. Every field is optional.
 
 | Field | Changes | Built in |
 |---|---|---|
-| `text.title`, `text.subtitle` | The card's line and a second line under it. One string for every language, or a map by locale (`pt_BR`, then `pt`); a language the map lacks keeps the app's own string. `{count}` in the tasks card's text is the number of open tasks | The app's strings, no second line |
+| `text.title`, `text.subtitle` | The card's line and a second line under it. One string for every language, or a map by locale (`pt_BR`, then `pt`); a language the map lacks keeps the app's own string. `{count}` in the tasks card's text is the number of open tasks | The app's strings; a second line only on the agent card described above |
 | `first_day`, `every_days` | The first local day the card owns and how often it returns | Agent 2, Mac 3, tasks 4; every 3 days |
 | `show_days` | The exact local days the card owns; replaces the two fields above | None |
 | `max_shows` | Local days on screen after which the card stops, counted from the first build that reads payloads | No limit |

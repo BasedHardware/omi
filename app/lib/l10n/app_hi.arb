@@ -5074,6 +5074,8 @@
     "pendantStopOptionalNote": "नोट जोड़ें (वैकल्पिक)",
     "pendantStopSendNote": "नोट भेजें",
     "pendantStopQuestionThanks": "अपनी प्रतिक्रिया साझा करने के लिए धन्यवाद",
+    "homeAgentPressTitle": "अपना Omi दबाएँ, ChatGPT से पूछें",
+    "homeAgentPressSubtitle": "एक बार कनेक्ट करें, फिर दबाएँ और बोलें",
     "connectAgentIntroTitle": "Omi को अपने AI एजेंटों से जोड़ें",
     "onboardingAiToolsMemoryTitle": "अपने AI को याद रखने की क्षमता दें",
     "onboardingAgentExample1": "प्रिया को गुरुवार तक हाल्वर्सन का बिल चाहिए। ड्राफ़्ट बनाऊँ?",

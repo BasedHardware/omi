@@ -17168,6 +17168,12 @@ class AppLocalizationsSl extends AppLocalizations {
   }
 
   @override
+  String get homeAgentPressTitle => 'Pritisnite Omi in vprašajte ChatGPT';
+
+  @override
+  String get homeAgentPressSubtitle => 'Povežite enkrat, nato pritisnite in govorite';
+
+  @override
   String get connectAgentIntroTitle => 'Povežite Omi s svojimi agenti umetne inteligence';
 
   @override

@@ -5109,6 +5109,8 @@
     "pendantStopOptionalNote": "Ajouter une note (facultatif)",
     "pendantStopSendNote": "Envoyer la note",
     "pendantStopQuestionThanks": "Merci d'avoir partagé votre retour",
+    "homeAgentPressTitle": "Appuyez sur votre Omi, demandez à ChatGPT",
+    "homeAgentPressSubtitle": "Connectez une fois, puis appuyez et parlez",
     "connectAgentIntroTitle": "Connectez Omi à vos agents IA",
     "onboardingAiToolsMemoryTitle": "Donnez de la mémoire à votre IA",
     "onboardingAgentExample1": "Priya veut la facture Halvorsen d’ici jeudi. Je la prépare ?",

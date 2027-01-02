@@ -5074,6 +5074,8 @@
     "pendantStopOptionalNote": "メモを追加（任意）",
     "pendantStopSendNote": "メモを送信",
     "pendantStopQuestionThanks": "フィードバックをご共有いただきありがとうございます",
+    "homeAgentPressTitle": "Omiを押して、ChatGPTに質問",
+    "homeAgentPressSubtitle": "一度接続すれば、あとは押して話すだけ",
     "connectAgentIntroTitle": "OmiをAIエージェントに接続",
     "onboardingAiToolsMemoryTitle": "あなたのAIに記憶を持たせましょう",
     "onboardingAgentExample1": "プリヤさんが木曜までにHalvorsenの請求書を希望しています。下書きしますか？",

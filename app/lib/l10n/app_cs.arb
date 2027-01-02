@@ -5074,6 +5074,8 @@
     "pendantStopOptionalNote": "Přidejte poznámku (nepovinné)",
     "pendantStopSendNote": "Odeslat poznámku",
     "pendantStopQuestionThanks": "Děkujeme, že jste sdíleli svou zpětnou vazbu",
+    "homeAgentPressTitle": "Stiskněte Omi a zeptejte se ChatGPT",
+    "homeAgentPressSubtitle": "Připojte jednou, pak stačí stisknout a mluvit",
     "connectAgentIntroTitle": "Propojte Omi se svými AI agenty",
     "onboardingAiToolsMemoryTitle": "Dejte své AI paměť",
     "onboardingAgentExample1": "Priya chce fakturu pro Halvorsena do čtvrtka. Připravit ji?",

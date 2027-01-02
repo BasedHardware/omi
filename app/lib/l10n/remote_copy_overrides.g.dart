@@ -2036,6 +2036,8 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'holdOnPreparingForm',
     'home',
     'homeAgentCardTitle',
+    'homeAgentPressSubtitle',
+    'homeAgentPressTitle',
     'homeFinishingOpensWhenReady',
     'homeListeningHintMessage',
     'homeLockedProcess',
@@ -13938,6 +13940,14 @@ mixin RemoteCopyOverrides on AppLocalizations {
   @override
   String get homeAgentCardTitle =>
       RemoteCopy.active?.text('homeAgentCardTitle', localeName) ?? super.homeAgentCardTitle;
+
+  @override
+  String get homeAgentPressSubtitle =>
+      RemoteCopy.active?.text('homeAgentPressSubtitle', localeName) ?? super.homeAgentPressSubtitle;
+
+  @override
+  String get homeAgentPressTitle =>
+      RemoteCopy.active?.text('homeAgentPressTitle', localeName) ?? super.homeAgentPressTitle;
 
   @override
   String homeBackgroundLine(String items) =>

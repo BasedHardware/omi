@@ -5109,6 +5109,8 @@
     "pendantStopOptionalNote": "Not ekle (isteğe bağlı)",
     "pendantStopSendNote": "Notu gönder",
     "pendantStopQuestionThanks": "Geri bildiriminizi paylaştığınız için teşekkürler",
+    "homeAgentPressTitle": "Omi’ye bas, ChatGPT’ye sor",
+    "homeAgentPressSubtitle": "Bir kez bağla, sonra bas ve konuş",
     "connectAgentIntroTitle": "Omi’yi yapay zekâ ajanlarına bağla",
     "onboardingAiToolsMemoryTitle": "Yapay zekânıza hafıza kazandırın",
     "onboardingAgentExample1": "Priya, Halvorsen faturasını perşembeye istiyor. Taslağı hazırlayayım mı?",

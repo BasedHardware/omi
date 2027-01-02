@@ -5074,6 +5074,8 @@
     "pendantStopOptionalNote": "Добавете бележка (по избор)",
     "pendantStopSendNote": "Изпрати бележката",
     "pendantStopQuestionThanks": "Благодарим, че споделихте обратната си връзка",
+    "homeAgentPressTitle": "Натиснете Omi и попитайте ChatGPT",
+    "homeAgentPressSubtitle": "Свържете веднъж, после натискайте и говорете",
     "connectAgentIntroTitle": "Свържете Omi с вашите AI агенти",
     "onboardingAiToolsMemoryTitle": "Дайте памет на своя ИИ",
     "onboardingAgentExample1": "Прия поиска фактурата за Халворсен до четвъртък. Да я подготвя ли?",

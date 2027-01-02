@@ -12548,6 +12548,8 @@
     "pendantStopOptionalNote": "Дадайце заўвагу (неабавязкова)",
     "pendantStopSendNote": "Даслаць заўвагу",
     "pendantStopQuestionThanks": "Дзякуй, што падзяліліся сваім водгукам",
+    "homeAgentPressTitle": "Націсніце на Omi і спытайце ChatGPT",
+    "homeAgentPressSubtitle": "Падключыце адзін раз, потым націскайце і гаварыце",
     "connectAgentIntroTitle": "Падключыце Omi да сваіх ШІ-агентаў",
     "onboardingAiToolsMemoryTitle": "Дайце свайму ШІ памяць",
     "onboardingAgentExample1": "Прыя папрасіла рахунак для Хальворсена да чацвярга. Падрыхтаваць?",

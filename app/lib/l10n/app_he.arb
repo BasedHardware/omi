@@ -12548,6 +12548,8 @@
     "pendantStopOptionalNote": "הוסף הערה (אופציונלי)",
     "pendantStopSendNote": "שלח הערה",
     "pendantStopQuestionThanks": "תודה ששיתפת את המשוב שלך",
+    "homeAgentPressTitle": "לחיצה על Omi ושואלים את ChatGPT",
+    "homeAgentPressSubtitle": "מחברים פעם אחת, ואז לוחצים ומדברים",
     "connectAgentIntroTitle": "חיבור Omi לסוכני ה-AI שלך",
     "onboardingAiToolsMemoryTitle": "תן ל-AI שלך זיכרון",
     "onboardingAgentExample1": "פריה ביקשה את החשבונית של הלוורסן עד יום חמישי. להכין טיוטה?",

@@ -29967,6 +29967,18 @@ abstract class AppLocalizations {
   /// **'{count, plural, =1{+1 more} other{+{count} more}}'**
   String activityLogMoreChanges(int count);
 
+  /// Title of a Home card for a person with an Omi pendant who has not connected an AI agent. Means: press the button on the pendant and ask ChatGPT. Omi and ChatGPT are product names.
+  ///
+  /// In en, this message translates to:
+  /// **'Press your Omi, ask ChatGPT'**
+  String get homeAgentPressTitle;
+
+  /// Line under 'Press your Omi, ask ChatGPT' on the same Home card. Means: connect ChatGPT one time; after that, press the pendant's button and speak.
+  ///
+  /// In en, this message translates to:
+  /// **'Connect once, then press and talk'**
+  String get homeAgentPressSubtitle;
+
   /// Onboarding heading introducing the option to connect Omi with a personal AI agent.
   ///
   /// In en, this message translates to:

@@ -16893,6 +16893,12 @@ class AppLocalizationsKo extends AppLocalizations {
   }
 
   @override
+  String get homeAgentPressTitle => 'Omi를 누르고 ChatGPT에게 물어보세요';
+
+  @override
+  String get homeAgentPressSubtitle => '한 번 연결한 뒤 누르고 말하세요';
+
+  @override
   String get connectAgentIntroTitle => 'Omi를 내 AI 에이전트에 연결하기';
 
   @override

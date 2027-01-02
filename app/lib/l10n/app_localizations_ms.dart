@@ -17190,6 +17190,12 @@ class AppLocalizationsMs extends AppLocalizations {
   }
 
   @override
+  String get homeAgentPressTitle => 'Tekan Omi anda, tanya ChatGPT';
+
+  @override
+  String get homeAgentPressSubtitle => 'Sambungkan sekali, kemudian tekan dan bercakap';
+
+  @override
   String get connectAgentIntroTitle => 'Sambungkan Omi kepada ejen AI anda';
 
   @override
