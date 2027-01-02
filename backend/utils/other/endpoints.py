@@ -917,7 +917,10 @@ def check_rate_limit_inline(key: str, policy_name: str, *, fail_closed: bool = F
 
     Use when auth is not a standard Depends() pattern (e.g., MCP, integration).
     """
-    _enforce_rate_limit(key, policy_name, fail_closed=fail_closed)
+    if fail_closed:
+        _enforce_rate_limit(key, policy_name, fail_closed=True)
+    else:
+        _enforce_rate_limit(key, policy_name)
 
 
 def reserve_rate_limit_inline(key: str, policy_name: str) -> int | None:

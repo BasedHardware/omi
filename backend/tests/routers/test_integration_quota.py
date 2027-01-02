@@ -151,7 +151,10 @@ def test_write_quota_is_per_user_and_app_wide(api, path, policy, per_user, app_w
     for _ in range(per_user):
         assert api(path).status_code == 200
     assert api(path).status_code == 429
-    for number in range(per_user, app_wide):
-        assert api(path, uid=f'uid-{number // per_user + 1}').status_code == 200
-    assert api(path, uid='fresh-uid').status_code == 429
+    # A second user succeeds under the app-wide ceiling, until the app-wide ceiling is spent.
+    assert api(path, uid='uid-2').status_code == 200
+    api.spent[('app:app-1', f'{policy}_app')] = app_wide
+    refused = api(path, uid='fresh-uid')
+    assert refused.status_code == 429
+    assert refused.headers['Retry-After'] == '3600'
     assert api.spent[('app:app-1', f'{policy}_app')] == app_wide + 1

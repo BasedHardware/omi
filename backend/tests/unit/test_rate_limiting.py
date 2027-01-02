@@ -483,7 +483,10 @@ class TestWithRateLimitWrapper(unittest.TestCase):
     @patch('utils.other.endpoints._enforce_rate_limit')
     def test_check_rate_limit_inline_calls_enforce(self, mock_enforce):
         self.ep.check_rate_limit_inline("app1:uid1", "integration:memories")
-        mock_enforce.assert_called_once_with("app1:uid1", "integration:memories", fail_closed=False)
+        mock_enforce.assert_called_once_with("app1:uid1", "integration:memories")
+        mock_enforce.reset_mock()
+        self.ep.check_rate_limit_inline("app1:uid1", "integration:memories", fail_closed=True)
+        mock_enforce.assert_called_once_with("app1:uid1", "integration:memories", fail_closed=True)
 
     def test_rate_limit_key_for_context_prefers_app_key_identity(self):
         context = types.SimpleNamespace(uid="uid1", app_id="app1", key_id="key1")
