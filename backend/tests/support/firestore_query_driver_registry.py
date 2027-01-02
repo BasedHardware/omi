@@ -1316,6 +1316,7 @@ _add(
     )
 )
 
+_add(DriverEntry('database.apps.paid_app_receipt_owners', base={'app_id': 'app-1', 'sid': 'sub-1'}))
 _add(DriverEntry('database.apps.get_api_key_by_hash_db', base={'app_id': 'app-1', 'hashed_key': 'hash-1'}))
 _add(DriverEntry('database.apps.get_app_chat_message_sent_usage_count_db', base={'app_id': 'app-1'}))
 _add(DriverEntry('database.apps.get_app_memory_created_integration_usage_count_db', base={'app_id': 'app-1'}))

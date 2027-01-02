@@ -135,6 +135,13 @@ def get_paid_app_subscription_ids(uid: str, app_id: str) -> list[str]:
     return [subscription_id for subscription_id in app_ids if isinstance(subscription_id, str) and subscription_id]
 
 
+def paid_app_receipt_owners(app_id: str, sid: str) -> list[str]:
+    """Two matches already disprove sole ownership. Read no profile fields."""
+    field = FieldPath(APP_SUBSCRIPTION_IDS_FIELD, app_id).to_api_repr()
+    query = get_firestore_client().collection('users').where(filter=FieldFilter(field, 'array_contains', sid))
+    return [snapshot.id for snapshot in query.select([]).limit(2).stream()]
+
+
 def get_app_by_id_db(app_id: str) -> Optional[Dict[str, Any]]:
     app_ref = db.collection(apps_collection).document(app_id)
     doc = app_ref.get()
