@@ -16,7 +16,7 @@ SCRIPT = pathlib.Path(__file__).resolve().parent / "check_docs_volatile_facts.py
 def run(docs_root: pathlib.Path) -> tuple[int, str]:
     result = subprocess.run(
         [sys.executable, str(SCRIPT), "--docs", str(docs_root)],
-        capture_output=True, text=True,
+        capture_output=True, text=True, encoding="utf-8",
     )
     return result.returncode, result.stdout + result.stderr
 
@@ -41,10 +41,10 @@ def main() -> int:
         }
         for rel, body in violations.items():
             path = root / rel
-            path.write_text(body)
+            path.write_text(body, encoding="utf-8")
         # Allowlisted page and generated api-reference page must not fire.
         (root / "api-reference").mkdir()
-        (root / "api-reference" / "endpoint.mdx").write_text("Uses $5 and Deepgram.\n")
+        (root / "api-reference" / "endpoint.mdx").write_text("Uses $5 and Deepgram.\n", encoding="utf-8")
 
         code, out = run(root)
         assert code == 1, f"violations should fail:\n{out}"
@@ -73,13 +73,13 @@ def main() -> int:
         # Allowlist path: build the same violation under an allowlisted rel path.
         allowed = root / "doc" / "get_started"
         allowed.mkdir(parents=True)
-        (allowed / "byok_and_custom_transcription.mdx").write_text("Deepgram $5 reviewed within 24 hours.\n")
+        (allowed / "byok_and_custom_transcription.mdx").write_text("Deepgram $5 reviewed within 24 hours.\n", encoding="utf-8")
         root2 = tempfile.TemporaryDirectory()
         try:
             clean = pathlib.Path(root2.name)
             page = clean / "doc" / "get_started" / "byok_and_custom_transcription.mdx"
             page.parent.mkdir(parents=True)
-            page.write_text("Deepgram $5 reviewed within 24 hours.\n")
+            page.write_text("Deepgram $5 reviewed within 24 hours.\n", encoding="utf-8")
             code, out = run(clean)
             assert code == 0, f"allowlisted page must pass:\n{out}"
             print("  ok: allowlisted page exempt")

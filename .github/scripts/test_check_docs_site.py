@@ -17,7 +17,7 @@ SCRIPT = pathlib.Path(__file__).resolve().parent / "check_docs_site.py"
 def run(site_root: pathlib.Path) -> tuple[int, str]:
     result = subprocess.run(
         [sys.executable, str(SCRIPT), "--docs", str(site_root / "docs")],
-        capture_output=True, text=True,
+        capture_output=True, text=True, encoding="utf-8",
     )
     return result.returncode, result.stdout + result.stderr
 
@@ -27,8 +27,8 @@ def write_site(root: pathlib.Path, pages: dict[str, str], config: dict) -> None:
     for rel, body in pages.items():
         target = root / "docs" / rel
         target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text(body)
-    (root / "docs" / "docs.json").write_text(json.dumps(config))
+        target.write_text(body, encoding="utf-8")
+    (root / "docs" / "docs.json").write_text(json.dumps(config), encoding="utf-8")
     (root / "docs" / "images").mkdir(exist_ok=True)
     (root / "docs" / "images" / "logo.png").write_bytes(b"png")
 
