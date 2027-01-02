@@ -382,6 +382,7 @@ def classify_conversation_topic_byok_failure(error: BaseException) -> ByokProvid
         ByokProviderFailure(BYOK_INVALID_KEY_FAILURE_CLASS, 'gemini'),
         ByokProviderFailure(BYOK_QUOTA_FAILURE_CLASS, 'openrouter'),
         ByokProviderFailure(BYOK_QUOTA_FAILURE_CLASS, 'gateway'),
+        ByokProviderFailure(BYOK_RATE_LIMIT_FAILURE_CLASS, 'gateway'),
     ):
         return failure
     return None

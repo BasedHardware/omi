@@ -12,13 +12,21 @@ from fastapi.routing import APIRoute
 
 from database import users as users_db
 from routers import conversations as conversations_router
-from tests.unit.fixtures.byok_quota_errors import gateway_quota_exhausted, openrouter_credits_exhausted
+from tests.unit.fixtures.byok_quota_errors import (
+    gateway_quota_exhausted,
+    gateway_rate_limited,
+    openrouter_credits_exhausted,
+)
 from tests.unit.fixtures.gemini_errors import GEMINI_FREE_TIER_UNAVAILABLE, gemini_permission_denied
 from utils.byok import set_byok_uid, set_validated_byok_keys
 from utils.llm import byok_errors
 from utils.llm import conversation_topic as conversation_topic_llm
 from utils.llm.conversation_topic import ConversationTopic
-from utils.llm.gateway_error_contract import BYOK_INVALID_KEY_ERROR_DETAIL, BYOK_QUOTA_ERROR_DETAIL
+from utils.llm.gateway_error_contract import (
+    BYOK_INVALID_KEY_ERROR_DETAIL,
+    BYOK_QUOTA_ERROR_DETAIL,
+    BYOK_RATE_LIMIT_ERROR_DETAIL,
+)
 
 UID = 'uid-conversation-topic'
 
@@ -70,6 +78,7 @@ async def test_generate_topic_fails_closed_when_generation_returns_none(monkeypa
             None,
             'Private billing details',
         ),
+        ('openai', gateway_rate_limited, BYOK_RATE_LIMIT_ERROR_DETAIL, None, 'Private billing details'),
         ('openai', gateway_quota_exhausted, BYOK_QUOTA_ERROR_DETAIL, None, 'Private billing details'),
     ],
 )
