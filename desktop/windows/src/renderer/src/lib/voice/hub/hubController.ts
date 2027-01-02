@@ -563,16 +563,17 @@ export class HubController {
     this.warmCommitted = false
     const begin = { turnID, responseID: opts.responseID, interrupting: opts.interrupting ?? false }
 
-    // Warm-wait iff the socket is not ready: withhold PCM so it can still be handed
-    // to the cascade if the hub loses the race. When already warm, audio streams
-    // straight through and `warmBuffer` stays null.
-    this.warmBuffer = this.session?.isWarm() ? null : []
-
     // idempotent safety; eager summon usually warmed already. Swallow the reject like
     // the A7c reconnect path: this warm can reject on a mint failure or a teardown-abort
     // (M1), and the reducer's warm-wait / cascade timeout owns the degradation — an
     // unhandled rejection here would be a false crash signal.
     void this.ensureWarm().catch(() => {})
+
+    // Warm-wait iff the socket is not ready: withhold PCM so it can still be handed
+    // to the cascade if the hub loses the race. When already warm, audio streams
+    // straight through and `warmBuffer` stays null. Checked after `ensureWarm`, which
+    // drops a warm session of another provider at once.
+    this.warmBuffer = this.session?.isWarm() ? null : []
     if (this.session) {
       this.session.beginTurn(begin)
     } else {

@@ -268,6 +268,26 @@ describe('HubController — warm-wait buffer', () => {
     expect(trackEvent).not.toHaveBeenCalled()
   })
 
+  it('keeps the first words when the press replaces a warm session of another provider', async () => {
+    const opts: { provider: VoiceProvider } = { provider: 'openai' }
+    const h = harness(opts)
+    await warmed(h)
+    const old = h.getSession()
+
+    opts.provider = 'gemini'
+    h.controller.beginTurn(t1)
+    h.controller.appendAudio(t1, frame(1)) // still minting: no session yet
+    await tick()
+    h.controller.appendAudio(t1, frame(2)) // connecting
+    h.controller.commitTurn(t1)
+    h.getSession().connect()
+
+    expect(old.appended).toEqual([])
+    expect(h.getSession()).not.toBe(old)
+    expect(h.getSession().appended).toEqual([frame(1), frame(2)])
+    expect(h.getSession().committed).toBe(1)
+  })
+
   it('hands the buffer to the cascade on the 1 s hubWarm timeout — the turn SURVIVES (not terminated, socket kept)', async () => {
     const h = harness()
     h.controller.beginTurn(t1)
