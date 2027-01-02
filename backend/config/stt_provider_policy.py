@@ -358,19 +358,19 @@ MODULATE_LANGUAGE_HINT_ALIASES: Final[Mapping[str, str]] = {
 }
 
 
-def modulate_language_hint(language: str | None) -> str | None:
-    """Map an Omi language code/locale to Velma-2's ISO 639-1 hint, or None for auto-detect."""
+def modulate_language_code(language: str | None) -> str | None:
+    """Map an Omi language code/locale to the ISO 639-1 code Velma-2 accepts, or None when it accepts none."""
     if not isinstance(language, str):
         return None
     code = normalized_stt_language(language.strip())
-    if not code:
-        return None
     mapped = MODULATE_LANGUAGE_HINT_ALIASES.get(code, code)
-    if mapped == 'multi' or mapped not in MODULATE_SUPPORTED_LANGUAGES:
-        return None
-    if parakeet_supports_language(STTServingSurface.PRERECORDED, mapped):
-        return None
-    return mapped
+    return mapped if mapped != 'multi' and mapped in MODULATE_SUPPORTED_LANGUAGES else None
+
+
+def modulate_language_hint(language: str | None) -> str | None:
+    """Map an Omi language code/locale to Velma-2's ISO 639-1 hint, or None for auto-detect."""
+    code = modulate_language_code(language)
+    return None if code is None or parakeet_supports_language(STTServingSurface.PRERECORDED, code) else code
 
 
 def reported_language(language: object) -> str:

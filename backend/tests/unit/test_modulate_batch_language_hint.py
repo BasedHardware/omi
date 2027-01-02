@@ -16,6 +16,7 @@ from config.stt_provider_policy import (
     PARAKEET_MODEL_BY_SURFACE,
     PARAKEET_SUPPORTED_LANGUAGES_BY_MODEL,
     STTServingSurface,
+    modulate_language_code,
     modulate_language_hint,
 )
 from database import batch_pipeline_intake, users as users_db
@@ -194,6 +195,34 @@ def test_modulate_language_hints_exclude_every_parakeet_batch_language():
     assert {'he', 'ar', 'ja', 'ko', 'zh', 'hi', 'vi'} <= hinted
     for code in parakeet_batch:
         assert modulate_language_hint(code) is None
+
+
+def test_modulate_language_code_covers_parakeet_languages_too():
+    assert [modulate_language_code(code) for code in ('en', 'es-MX', 'pt-BR', 'DE', 'ja')] == [
+        'en',
+        'es',
+        'pt',
+        'de',
+        'ja',
+    ]
+    assert [modulate_language_code(code) for code in ('multi', 'xx', '', None, 7)] == [None] * 5
+
+
+@pytest.mark.parametrize('failures', [0, 1, 2])
+def test_a_spoken_language_reaches_every_attempt(monkeypatch, sync_modulate_post, failures):
+    client = pre_recorded.httpx.Client()
+    answer, left = client.post.side_effect, [failures]
+
+    def post(url, **kwargs):
+        response = answer(url, **kwargs)
+        if left[0]:
+            left[0] -= 1
+            raise httpx.ConnectError('synthetic')
+        return response
+
+    client.post.side_effect = post
+    pre_recorded.modulate_prerecorded_from_bytes(_wav(), diarize=False, spoken_language='es')
+    assert [fields['language'] for fields in sync_modulate_post] == ['es'] * (failures + 1)
 
 
 @pytest.mark.parametrize(

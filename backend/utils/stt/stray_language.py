@@ -1,15 +1,26 @@
-"""Tell a stray fragment in another writing system from a voice question.
+"""Tell a voice question from room noise, and from a short question the recognizer put in the wrong language.
 
-A clip of room noise that passes VAD can come back from an auto-detecting recognizer as a stock word in an
-unrelated language. The provider's language label is unreliable on text this short, so only the script counts:
-Latin text, numeric questions and anything longer than one short word are kept.
+A clip of room noise that passes VAD, such as a press by accident, can come back from an auto-detecting
+recognizer as words in an unrelated language. So can a short question in the user's own language. The text
+alone cannot settle it, so the rules here also weigh how much speech the clip held.
 """
 
-from typing import FrozenSet, Mapping
+from typing import FrozenSet, Mapping, Optional
 
 import regex
 
-from config.stt_provider_policy import canonical_language
+from config.stt_provider_policy import canonical_language, reported_language
+
+# Speech that strict VAD finds in a knock, a cough or a clock tick. One spoken word can be as short, so this
+# never decides on a text in the user's own language.
+NOISE_SPEECH_SECONDS = 0.6
+# Below this, a second hearing in the user's language only invents a sentence.
+FAINT_SPEECH_SECONDS = 0.25
+# From here on the recognizer names the language of a question reliably.
+CLEAR_SPEECH_SECONDS = 2.0
+MAX_WORDS_PER_SPEECH_SECOND = 6
+# What a recognizer writes for a sound that is not a word.
+SOUNDS = frozenset({'ah', 'cough', 'ha', 'hm', 'hmm', 'mm', 'oh', 'uh', 'um'})
 
 MAX_FRAGMENT_LETTERS = 8
 # Written without spaces, or a syllable per letter: a handful of letters is already a whole question.
@@ -82,10 +93,37 @@ def is_fragment(text: str) -> bool:
 
 def stray_fragment_languages(text: str) -> FrozenSet[str]:
     """Languages a fragment can be in; empty when it is longer or holds a letter of any other script."""
-    if not is_fragment(text) or not all(_letter_languages(letter) for letter in _LETTER.findall(text)):
-        return _NONE
-    return written_languages(text)
+    return written_languages(text) if is_fragment(text) and in_other_script(text) else _NONE
 
 
 def speaks_any(languages: FrozenSet[str], spoken: FrozenSet[str]) -> bool:
     return not {canonical_language(code) for code in languages}.isdisjoint(canonical_language(code) for code in spoken)
+
+
+def is_only_sounds(text: str) -> bool:
+    """Whether the text says nothing: punctuation alone, or only a sound such as "Oh." """
+    words = {word.casefold() for word in _WORD.findall(text)}
+    return words <= SOUNDS and not any(char.isnumeric() for char in text)
+
+
+def question_languages(text: str, reported: Optional[str]) -> FrozenSet[str]:
+    """Languages other than English a question can be in: by its script, else as the recognizer reported."""
+    written = written_languages(text, allow_mixed=True)
+    if written:
+        return written
+    code = reported_language(reported)
+    return frozenset({code}) if code and code != 'en' and _LETTER.search(text) else _NONE
+
+
+def in_other_script(text: str) -> bool:
+    """Whether every letter belongs to a script in ``SCRIPT_LANGUAGES``, so none is Latin."""
+    letters = _LETTER.findall(text)
+    return bool(letters) and all(_letter_languages(letter) for letter in letters)
+
+
+def fits_speech(text: str, speech_seconds: float) -> bool:
+    """Whether this much speech can hold the text. A recognizer told the language may write a sentence for a click."""
+    letters = _LETTER.findall(text)
+    compact = sum(any(_SCRIPT_LETTERS[script].match(letter) for script in COMPACT_SCRIPTS) for letter in letters)
+    words = compact / MAX_COMPACT_FRAGMENT_LETTERS if compact else len(_WORD.findall(text))
+    return 0 < words <= 1 + MAX_WORDS_PER_SPEECH_SECOND * speech_seconds

@@ -1,6 +1,8 @@
+import asyncio
 import base64
 import json
 import uuid
+from concurrent.futures import Future
 from datetime import datetime, timezone
 from typing import Any, AsyncGenerator, Awaitable, Callable, FrozenSet, List, Optional, Tuple
 
@@ -9,6 +11,8 @@ from fastapi import HTTPException
 import database.chat as chat_db
 import database.notifications as notification_db
 import database.users as user_db
+from config.prerecorded_stt import PrerecordedSTTService
+from config.stt_provider_policy import canonical_language, modulate_language_code
 from database.apps import record_app_usage
 from database.live_language_profile import get_live_language_sessions
 from models.app import App, UsageHistoryType
@@ -16,12 +20,13 @@ from models.chat import ChatSession, Message, ResponseMessage, MessageConversati
 from models.notification_message import NotificationMessage
 from models.transcript_segment import TranscriptSegment
 from utils.apps import get_available_app_by_id
-from utils.executors import db_executor, run_blocking, sync_executor
+from utils.executors import db_executor, run_blocking, submit_with_context, sync_executor
 from utils.conversation_helpers import extract_memory_ids
 from utils.chat_citations import resolve_conversation_citations
 from utils.llm.chat import initial_chat_message
 from utils.llm.persona import initial_persona_chat_message
 from utils.notifications import send_client_displayed_notification, send_client_displayed_notification_async
+from utils.metrics import OMI_VOICE_QUESTION_CHECK_TOTAL
 from utils.observability.fallback import record_fallback
 from utils.other.storage import (
     get_syncing_file_temporal_signed_url_with_receipt,
@@ -30,6 +35,7 @@ from utils.other.storage import (
 from utils.retrieval.graph import execute_graph_chat_stream
 from utils.stt import server_text_send
 from utils.stt.pre_recorded import (
+    modulate_prerecorded_from_bytes,
     postprocess_words,
     prerecorded,
     prerecorded_from_bytes,
@@ -44,7 +50,19 @@ from utils.stt.outcomes import (
     empty_unexpected_failure,
     failure_from_exception,
 )
-from utils.stt.stray_language import is_fragment, speaks_any, stray_fragment_languages, written_languages
+from utils.stt.stray_language import (
+    CLEAR_SPEECH_SECONDS,
+    FAINT_SPEECH_SECONDS,
+    NOISE_SPEECH_SECONDS,
+    fits_speech,
+    in_other_script,
+    is_fragment,
+    is_only_sounds,
+    question_languages,
+    speaks_any,
+    stray_fragment_languages,
+    written_languages,
+)
 from utils.stt.vad import (
     VADAudioDecodeError,
     VADProcessingError,
@@ -64,6 +82,10 @@ logger = logging.getLogger(__name__)
 # Three windows of the speech check. Nobody can say a subtitle credit or a video sign-off in this.
 CREDIT_LINE_MIN_SPEECH_SECONDS = 0.1
 SPOKEN_LANGUAGE_CHAT_MESSAGES = 30
+# One recording can hold a television or a guest.
+SPOKEN_LANGUAGE_MIN_SESSIONS = 3
+# How long an answer waits for the hearing in the user's own language once the first transcript is there.
+OWN_LANGUAGE_HEARING_WAIT_SECONDS = 8.0
 
 
 def _log_skipped_memory(member, exc) -> None:
@@ -405,21 +427,123 @@ def transcribe_pcm_bytes(
     return text, detected_language
 
 
-def _user_never_speaks(uid: str, languages: FrozenSet[str], request_language: str) -> bool:
-    """Whether nothing we know about the user fits ``languages``. Unknown or unavailable keeps the question."""
+def _own_languages(uid: str, request_language: str) -> Tuple[str, ...]:
+    """What the caller declared, then the user's primary language; empty when neither names one."""
+    declared = (request_language, user_db.get_user_language_preference(uid))
+    return tuple(code for code in map(normalize_user_language, declared) if code and code != 'multi')
+
+
+def _shows_language(uid: str, languages: FrozenSet[str]) -> bool:
+    """Whether the user's recordings or typed messages hold one of ``languages``."""
+    sessions = [session for session in get_live_language_sessions(uid) if speaks_any(languages, frozenset(session))]
+    if len(sessions) >= SPOKEN_LANGUAGE_MIN_SESSIONS:
+        return True
+    # A voice question may itself be noise or a wrong guess, and so may a typed word this short.
+    return any(
+        speaks_any(languages, written_languages(message['text'], allow_mixed=True))
+        for message in chat_db.get_messages(uid, limit=SPOKEN_LANGUAGE_CHAT_MESSAGES)
+        if message.get('sender') == 'human'
+        and message.get('server_input_source') != 'voice_upload'
+        and message.get('text')
+        and not is_fragment(message['text'])
+    )
+
+
+def _hear_in_own_language(path: str, uid: str, language: str) -> Optional[str]:
+    """A short clip transcribed as the user's own language; None when that cannot help.
+
+    The auto-detecting recognizer often puts a short question in the wrong language. It does not do that to
+    English, and a clip with next to no speech only makes it invent a sentence in the language it was told.
+    """
+    provider, provider_language, _ = get_prerecorded_service(language)
+    if provider != PrerecordedSTTService.MODULATE or provider_language != 'multi':
+        return None  # The first hearing was told the language, or the sound goes to another recognizer.
+    own = _own_languages(uid, language)
+    if not own or canonical_language(own[0]) == 'en' or modulate_language_code(own[0]) is None:
+        return None
+    if not FAINT_SPEECH_SECONDS <= strict_speech_seconds(path) < CLEAR_SPEECH_SECONDS:
+        return None
+    with open(path, 'rb') as clip:
+        audio = clip.read()
+    with server_text_send.sound_of(uid):
+        words = modulate_prerecorded_from_bytes(audio, diarize=False, spoken_language=own[0])
+    return ' '.join(segment.text for segment in postprocess_words(words, 0)).strip()
+
+
+def _start_own_language_hearing(path: str, uid: str, language: str) -> 'Optional[Future[Optional[str]]]':
     try:
-        primary = normalize_user_language(user_db.get_user_language_preference(uid))
-        if primary in (None, 'multi') or speaks_any(languages, frozenset({primary, request_language})):
-            return False
-        learned = frozenset(code for session in get_live_language_sessions(uid) for code in session)
-        if speaks_any(languages, learned):
-            return False
-        # Earlier fragments may be the same noise, so only a longer message shows the user's own language.
-        return not any(
-            speaks_any(languages, written_languages(message['text'], allow_mixed=True))
-            for message in chat_db.get_messages(uid, limit=SPOKEN_LANGUAGE_CHAT_MESSAGES)
-            if message.get('sender') == 'human' and message.get('text') and not is_fragment(message['text'])
+        return submit_with_context(sync_executor, _hear_in_own_language, path, uid, language)
+    except Exception as error:
+        logger.warning('Own-language hearing not started uid=%s exception_type=%s', uid, type(error).__name__)
+        return None
+
+
+async def _own_language_text(hearing: 'Optional[Future[Optional[str]]]') -> Optional[str]:
+    if hearing is None:
+        return None
+    try:
+        return await asyncio.wait_for(asyncio.wrap_future(hearing), OWN_LANGUAGE_HEARING_WAIT_SECONDS)
+    except Exception as error:
+        logger.warning('Own-language hearing failed exception_type=%s', type(error).__name__)
+        record_fallback(
+            component='other',
+            from_mode='own_language_hearing',
+            to_mode='first_hearing',
+            reason='timeout' if isinstance(error, asyncio.TimeoutError) else 'other',
+            outcome='degraded',
         )
+        return None
+
+
+async def _question_text(
+    uid: str,
+    path: str,
+    text: str,
+    reported_language: Optional[str],
+    request_language: str,
+    hearing: 'Optional[Future[Optional[str]]]',
+) -> Optional[str]:
+    """The question to answer, or None when the clip most likely held none.
+
+    An accidental press leaves room noise that passes VAD. It comes back as a sound ("Oh.") or as words in a
+    language the user never speaks. Anything doubtful is answered, but never in such a language.
+    """
+    if is_only_sounds(text):
+        speech = await run_blocking(sync_executor, strict_speech_seconds, path)
+        return text if speech >= NOISE_SPEECH_SECONDS else None
+    languages = question_languages(text, reported_language)
+    if not languages:
+        return text
+    own = await run_blocking(db_executor, _own_languages, uid, request_language)
+    english = bool(own) and canonical_language(own[0]) == 'en'
+    other_script = in_other_script(text)
+    if speaks_any(languages, frozenset(own)) or (english and not other_script):
+        return text
+
+    speech = await run_blocking(sync_executor, strict_speech_seconds, path)
+    clear = NOISE_SPEECH_SECONDS if english else CLEAR_SPEECH_SECONDS if own else FAINT_SPEECH_SECONDS
+    if speech >= clear and not (own and stray_fragment_languages(text)):
+        return text
+    if await run_blocking(db_executor, _shows_language, uid, languages):
+        return text
+    if own and not english:
+        heard = await _own_language_text(hearing)
+        if heard and fits_speech(heard, speech) and not is_only_sounds(heard):
+            return heard
+    return None if other_script else text
+
+
+async def _checked_question(
+    uid: str,
+    path: str,
+    text: str,
+    reported_language: Optional[str],
+    request_language: str,
+    hearing: 'Optional[Future[Optional[str]]]',
+) -> Optional[str]:
+    """``_question_text``, counted. A failed check keeps the question."""
+    try:
+        question = await _question_text(uid, path, text, reported_language, request_language, hearing)
     except Exception as error:
         logger.warning('Voice question language check failed uid=%s exception_type=%s', uid, type(error).__name__)
         record_fallback(
@@ -429,7 +553,13 @@ def _user_never_speaks(uid: str, languages: FrozenSet[str], request_language: st
             reason='other',
             outcome='degraded',
         )
-        return False
+        return text
+    if question is None:
+        logger.info('Voice question treated as no speech uid=%s', uid)
+    OMI_VOICE_QUESTION_CHECK_TOTAL.labels(
+        'no_speech' if question is None else 'kept' if question == text else 'own_language'
+    ).inc()
+    return question
 
 
 CHAT_STREAM_ERROR_TEXT = "Sorry, something went wrong while generating a response. Please try again."
@@ -543,22 +673,15 @@ async def process_voice_message_segment_stream(
     if not language:
         language = await run_blocking(db_executor, resolve_voice_message_language, uid, None)
 
+    # Beside the ordinary transcription, so a question put in the wrong language waits little longer.
+    hearing = _start_own_language_hearing(path, uid, language)
     # The synchronous consumer owns cleanup so client cancellation cannot
     # schedule deletion while its worker is still downloading or transcribing.
-    text, _detected_language = await run_blocking(
-        sync_executor,
-        transcribe_voice_message_segment,
-        path,
-        uid,
-        language,
-        detect_language=False,
-    )
+    text, detected_language = await run_blocking(sync_executor, transcribe_voice_message_segment, path, uid, language)
     if text is None:
         return
-    # Room noise that passes VAD can come back as a stock word in an unrelated language.
-    fragment_languages = stray_fragment_languages(text)
-    if fragment_languages and await run_blocking(db_executor, _user_never_speaks, uid, fragment_languages, language):
-        logger.info('Voice question treated as no speech: stray fragment uid=%s', uid)
+    text = await _checked_question(uid, path, text, detected_language, language, hearing)
+    if text is None:
         return
 
     # create message
