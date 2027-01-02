@@ -25,6 +25,7 @@ import pytest
 import yaml
 
 from scripts import cross_service_contract as contract
+from tests.support.ast_scan import cyclic_gc_paused, module_walks_reused
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 WORKER_VALUES = 'backend/charts/batch-pipeline-worker/prod_omi_batch-pipeline-worker_values.yaml'
@@ -227,8 +228,40 @@ class Results:
     mutations: dict[str, list[contract.Violation]]
 
 
+def _policy_reads_once_per_module(read_rows):
+    """``policy_env_reads`` that parses each module text once across entrypoints.
+
+    A module's rows depend on its text and on the kill-switch table. The latter
+    is read only when the allowlist module is in the closure, so both belong to
+    the key; the real function still computes every row.
+    """
+    allowlist = 'backend/config/policy/kill_switches.py'
+    rows_by_module: dict[tuple[str, str, str | None], list[tuple]] = {}
+
+    def reads(source: contract.Source, module_paths: list[str]):
+        switches = source.read(allowlist) if allowlist in module_paths else None
+        keys = {rel: (rel, source.read(rel), switches) for rel in module_paths}
+        missing = [rel for rel, key in keys.items() if key not in rows_by_module]
+        if missing:
+            rows_by_module.update((keys[rel], []) for rel in missing)
+            extra = [allowlist] if switches is not None and allowlist not in missing else []
+            for row in read_rows(source, [*extra, *missing]):
+                if row[0] not in extra:
+                    rows_by_module[keys[row[0]]].append(row)
+        for rel in module_paths:
+            yield from rows_by_module[keys[rel]]
+
+    return reads
+
+
 @pytest.fixture(scope='module')
 def results(tmp_path_factory: pytest.TempPathFactory) -> Results:
+    with pytest.MonkeyPatch.context() as patch, cyclic_gc_paused(), module_walks_reused():
+        patch.setattr(contract, 'policy_env_reads', _policy_reads_once_per_module(contract.policy_env_reads))
+        return _evaluate_all(tmp_path_factory)
+
+
+def _evaluate_all(tmp_path_factory: pytest.TempPathFactory) -> Results:
     gaps = contract.load_known_gaps()
     baseline = contract.build_context(contract.Source())
     baseline_new, _, _ = contract.partition(contract.evaluate(baseline), gaps)
