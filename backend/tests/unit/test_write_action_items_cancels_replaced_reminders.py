@@ -165,6 +165,14 @@ def test_failed_post_create_reminder_read_does_not_fail_committed_processing(mon
     )
 
 
+def test_empty_vector_batch_is_not_a_failure(monkeypatch, writer):
+    monkeypatch.setattr(writer, 'vector_index_available', lambda: True)
+    writer.upsert_action_item_vectors_batch.return_value = 0
+    writer._deliver_written_action_items('uid-1', _conversation(), action_item_refresh.Rewrite(), after_vectors=True)
+    writer.upsert_action_item_vectors_batch.assert_called_once_with('uid-1', [])
+    writer.submit_with_context.assert_called_once()
+
+
 class TestDeletionMarker:
     """The real commit reads the marker itself, so the old tasks never go without the new ones."""
 
@@ -193,6 +201,28 @@ class TestDeletionMarker:
     @staticmethod
     def tasks(rows):
         return {path[-1]: row['description'] for path, row in rows.items() if path[2] == 'action_items'}
+
+    def test_failed_vector_batch_after_commit_stops_rewrite_delivery(self, monkeypatch, writer, rows):
+        monkeypatch.setattr(writer, 'vector_index_available', lambda: True)
+
+        def failed_batch(uid, items):
+            assert self.tasks(rows) == {items[0]['action_item_id']: 'Send the budget'}
+            return 0
+
+        writer.upsert_action_item_vectors_batch.side_effect = failed_batch
+        with pytest.raises(
+            RuntimeError, match='Action item vector batch upsert failed for uid=uid-1 conversation=conv-1'
+        ):
+            writer._write_action_items('uid-1', _conversation())
+        writer.submit_with_context.assert_not_called()
+
+    @pytest.mark.parametrize('available, indexed', [(False, 0), (True, 1)])
+    def test_disabled_or_successful_vector_batch_allows_delivery(self, monkeypatch, writer, rows, available, indexed):
+        monkeypatch.setattr(writer, 'vector_index_available', lambda: available)
+        writer.upsert_action_item_vectors_batch.return_value = indexed
+        writer._write_action_items('uid-1', _conversation())
+        writer.upsert_action_item_vectors_batch.assert_called_once()
+        writer.submit_with_context.assert_called_once()
 
     def test_a_live_conversation_gets_the_new_tasks_in_place_of_its_old_ones(self, writer, rows):
         writer._write_action_items("uid-1", _conversation())
