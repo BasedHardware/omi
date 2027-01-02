@@ -1,6 +1,8 @@
 // Pure fold-in for native park receipts, capture losses and Android batch journals.
 // The caller verifies ownership and hashes the sealed file under its intake lock.
 import 'custody_state_machine.dart';
+import 'custody_legacy_projection.dart';
+import 'wal.dart';
 
 abstract final class NativeCustodyEnvelope {
   static final _job = RegExp(r'^[a-zA-Z0-9_-]{1,256}$');
@@ -107,5 +109,55 @@ abstract final class NativeCustodyEnvelope {
       );
     }
     return result;
+  }
+
+  /// Write the folded answer into the same fields read by old builds and the
+  /// uploader. An existing job is never replaced by a stale journal.
+  static bool applyToWal(Wal wal, Map sidecar, {required int now, required String currentDigest}) {
+    if (wal.status != WalStatus.miss && wal.status != WalStatus.uploaded) return false;
+    final event = readSidecar(sidecar, now: now, currentDigest: currentDigest);
+    if (event is! ServerAnswered) return false;
+    if (wal.jobId != null && wal.jobId != event.jobId && event.verdict != ServerVerdict.stored) return false;
+    final result = fold(custodyOfWal(wal), event);
+    if (result == null || !result.accepted) return false;
+    final next = result.next;
+    final at = sidecar['uploadedAt'] ?? sidecar['uploaded_at'];
+    switch (next.state) {
+      case CustodyState.serverConfirmed:
+      case CustodyState.settledUnproved:
+        wal
+          ..status = WalStatus.synced
+          ..syncedAt = now
+          ..jobId = null;
+        if (next.state == CustodyState.serverConfirmed) {
+          wal
+            ..fileSha256 = currentDigest
+            ..custodyDigest = next.proofDigest
+            ..audioEvidence = WalAudioEvidence.serverAudio;
+        } else if (next.reason == CustodyReason.covered) {
+          wal.audioEvidence = WalAudioEvidence.transcriptOnly;
+        }
+      case CustodyState.phoneOnly:
+        wal
+          ..onDeviceOnly = true
+          ..keptForAllowance = true;
+      case CustodyState.serverProcessing:
+      case CustodyState.waitingServer:
+      case CustodyState.needsUser:
+        if (next.jobId != null) {
+          wal
+            ..status = WalStatus.uploaded
+            ..jobId = next.jobId
+            ..uploadedAt = at is int && at > 0 ? at : now
+            ..custodyDigest = currentDigest;
+        }
+        if (next.state != CustodyState.serverProcessing) {
+          wal.noteRecordWait(
+              nowSeconds: now, longestServerHint: false, reason: next.reason, retryAt: next.nextAttemptAt);
+        }
+      default:
+        return false;
+    }
+    return true;
   }
 }

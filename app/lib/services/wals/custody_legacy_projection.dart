@@ -1,10 +1,29 @@
 // Reads the legacy `Wal` JSON fields as one explicit custody row, and replays a legacy change as
 // state-machine events, so Stage 1 can count where the two disagree (SCA-9544). Pure.
 import 'package:omi/services/wals/custody_state_machine.dart';
-import 'package:omi/services/wals/wal.dart' show Wal, WalUploadRejection, isRingMarkerName;
+import 'package:omi/services/wals/wal.dart' show Wal, WalStorage, WalStatus, WalUploadRejection, isRingMarkerName;
 
 /// The in-flight lease is owned by the live uploader and never survives a restart.
-CustodyRow custodyOfWal(Wal wal) => wal.sendingCustody ?? custodyFromLegacy(wal.toJson());
+CustodyRow custodyOfWal(Wal wal) {
+  final sending = wal.sendingCustody;
+  if (sending != null) return sending;
+  // Most pending rows are ordinary queued files. Do not serialize their entire
+  // payload (including timestamps and location) on every visible progress tick.
+  if (wal.status == WalStatus.miss &&
+      wal.storage == WalStorage.disk &&
+      !wal.isRingMarker &&
+      !wal.playbackCopy &&
+      !wal.audioReclaimed &&
+      wal.onDeviceConversation == null &&
+      wal.onDeviceUploadFailure == null &&
+      !wal.holdForUser &&
+      !wal.onDeviceOnly &&
+      !wal.recordWaitCopy &&
+      wal.audioEvidence == null) {
+    return CustodyRow(CustodyState.queued, attempts: wal.retryCount);
+  }
+  return custodyFromLegacy(wal.toJson());
+}
 
 /// The custody a stored legacy row stands for. Ambiguity never becomes proof: a `synced` row is
 /// [CustodyState.serverConfirmed] only with the evidence and digest existing cleanup also demands.
@@ -54,6 +73,9 @@ CustodyRow custodyFromLegacy(Map<String, dynamic> row) {
                   ? CustodyReason.covered
                   : CustodyReason.legacySynced);
     case 'uploaded':
+      if (job != null && row['record_wait_reason'] == CustodyReason.contentInProgress.name) {
+        return at(CustodyState.waitingServer, CustodyReason.contentInProgress, seconds('record_wait_next_attempt'));
+      }
       if (row['server_held'] == true) return at(CustodyState.waitingServer, CustodyReason.serverHeld);
       if (row['allowance_held'] == true || seconds('allowance_held_until') > 0) {
         final until = seconds('allowance_held_until');

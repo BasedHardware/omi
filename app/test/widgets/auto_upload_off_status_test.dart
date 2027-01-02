@@ -165,7 +165,7 @@ Future<OnTheWayPage> _onTheWay() async {
           const ApiSuccess(PendingWorkSnapshot(enabled: true, attentionUnseenCount: 0, items: [])));
   addTearDown(store.dispose);
   await store.refresh();
-  return OnTheWayPage(clock: () => _now, pendingWork: store, multiFileSync: true);
+  return OnTheWayPage(clock: () => _now, pendingWork: store);
 }
 
 void main() {

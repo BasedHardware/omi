@@ -32,9 +32,8 @@ class _Service extends Fake implements IWalService {
 }
 
 class _Monitor extends CaptureWedgeMonitor {
-  _Monitor({DateTime Function()? now})
+  _Monitor({super.now})
       : super(
-            now: now,
             featureGate: () async => true,
             track: (_, __) {},
             bleRetry: (_) async {},
@@ -142,7 +141,7 @@ Map<String, String> _phoneStates<T>(CaptureStallSnapshotBuilder<T> builder, [Lis
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
-  test('Settings and the Offline Sync pending chip count the same pending audio once', () async {
+  test('Settings and the Pending chip exclude processing, held audio and saved copies', () async {
     SharedPreferences.setMockInitialValues({});
     await SharedPreferencesUtil.init();
     final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
@@ -162,7 +161,9 @@ void main() {
       await provider.refreshWals();
       final pending = pendingWorkRows(service.rows).where((w) => !walIsConversationCopy(w));
       expect(walSeconds(pending), minutes * 60);
-      expect(provider.missingWalsInSeconds, minutes * 60);
+      final phone = waiting.status == WalStatus.miss ? 16 * 60 : 0;
+      expect(provider.missingWalsInSeconds, phone);
+      expect(provider.audioBacklog.phoneSeconds, phone);
     }
 
     await check(41);

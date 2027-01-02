@@ -140,8 +140,10 @@ class AudioBacklog {
     int? pendantUsedBytes,
     bool Function(String)? hasSettledTwin,
     bool legacy = false,
+    int nativeLossCount = 0,
   }) {
     final seconds = <CustodyState, int>{}, counts = <CustodyState, int>{};
+    counts[CustodyState.lost] = nativeLossCount;
     final devices = <String, int>{};
     final pendingDevice = <Wal>[], downloaded = <Wal>[];
     final saved = <Map<String, int>>[];
@@ -183,12 +185,15 @@ class AudioBacklog {
           heldSeconds += duration;
         }
       }
-      if (w.status == WalStatus.miss && (state == CustodyState.queued || state == CustodyState.waitingServer)) {
+      if (w.serverHeld || w.allowanceHeldByServer || walIsSavedConversationBackup(w)) continue;
+      if (w.status == WalStatus.miss &&
+          (state == CustodyState.queued || state == CustodyState.sending || state == CustodyState.waitingServer)) {
         // A conversation link is lineage only. Keep its safety copy off the
         // headline without claiming proof or changing upload eligibility.
         if (w.recordWaitCopy || (w.conversationId?.isNotEmpty ?? false)) {
-          state = CustodyState.waitingServer;
           copies += duration;
+          if (!w.recordWaitCopy && state != CustodyState.waitingServer) continue;
+          state = CustodyState.waitingServer;
         } else if (w.syncDisplayState == WalSyncDisplayState.failed) {
           state = CustodyState.needsUser;
         }
@@ -350,6 +355,7 @@ class AudioBacklog {
       (pendantUsedBytes ?? 0) == 0 &&
       !hasQueued &&
       !hasChecking &&
+      allowanceHeldCount == 0 &&
       !hasPhoneOnly &&
       needsUserCount == 0 &&
       needsUserSeconds == 0 &&

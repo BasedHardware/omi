@@ -18,17 +18,30 @@ Future<void> Function(ShareParams params) shareRawAudio = _share;
 
 Future<void> _share(ShareParams params) async => SharePlus.instance.share(params);
 
-/// Opens the share sheet with the original file of each of [wals]. False when any of them has no
-/// bytes on this phone: a partial recording is never passed off as the whole one.
-Future<bool> exportRawAudio(Iterable<Wal> wals) async {
+Future<bool> rawAudioAvailable(Iterable<Wal> wals) async {
+  try {
+    return (await _rawPaths(wals)).isNotEmpty;
+  } catch (_) {
+    return false;
+  }
+}
+
+Future<Set<String>> _rawPaths(Iterable<Wal> wals) async {
   final paths = <String>{};
   for (final wal in wals) {
     final path = canExportRawAudio(wal) ? await Wal.getFilePath(wal.filePath) : null;
-    if (path == null) return false;
-    final file = File(path);
-    if (!await file.exists() || await file.length() == 0) return false;
+    if (path == null) return const {};
+    final stat = await FileStat.stat(path);
+    if (stat.type != FileSystemEntityType.file || stat.size <= 0) return const {};
     paths.add(path);
   }
+  return paths;
+}
+
+/// Opens the share sheet with the original file of each of [wals]. False when any of them has no
+/// bytes on this phone: a partial recording is never passed off as the whole one.
+Future<bool> exportRawAudio(Iterable<Wal> wals) async {
+  final paths = await _rawPaths(wals);
   if (paths.isEmpty) return false;
   await shareRawAudio(ShareParams(
     files: [for (final path in paths) XFile(path, mimeType: 'application/octet-stream', name: p.basename(path))],

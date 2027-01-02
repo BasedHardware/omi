@@ -161,6 +161,7 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
     }
     _derivedSource = source;
     _derivedLength = source.length;
+    _derived!.nativeLosses = _deviceSyncs?.phone.nativeLosses ?? const {};
     _derived!.refresh();
     return _derived!;
   }
@@ -2013,14 +2014,23 @@ extension SyncPipelineStatusView on SyncProvider {
   bool get custodyOwnerEnabled => CustodyStage2.enabled;
   AudioBacklog get audioBacklog => derivedWals.audioBacklog;
   CustodyRow? custodyStateOf(String walId) {
-    final rows = derivedWals.rowsForIds({walId});
+    final views = derivedWals;
+    final loss = views.nativeLosses[walId];
+    if (loss != null) return loss.row;
+    final rows = views.rowsForIds({walId});
     final disk = rows.where((w) => w.storage == WalStorage.disk);
     final wal = disk.isEmpty ? rows.singleOrNull : disk.singleOrNull;
     return wal == null ? null : custodyOfWal(wal);
   }
 
-  List<Wal> get lostRecordings =>
-      derivedWals.corrupted.where((w) => custodyOfWal(w).state == CustodyState.lost).toList(growable: false);
+  List<Wal> get lostRecordings {
+    final views = derivedWals;
+    return [
+      for (final w in views.corrupted)
+        if (custodyOfWal(w).state == CustodyState.lost) w,
+      for (final loss in views.nativeLosses.values) loss.wal,
+    ];
+  }
 
   /// [rows] lets a caller that already read `derivedWals.pendingWork` in the same pass reuse it.
   AudioPipelineStatus pipelineStatus({required bool online, int? nowSeconds, List<Wal>? rows}) {

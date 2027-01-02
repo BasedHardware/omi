@@ -30,6 +30,7 @@ import 'package:omi/providers/device_provider.dart';
 import 'package:omi/providers/sync_provider.dart';
 import 'package:omi/services/wals.dart';
 import 'package:omi/services/wals/custody_state_machine.dart';
+import 'package:omi/services/wals/audio_backlog.dart';
 import 'package:omi/services/wals/device_capture_clock.dart' show deviceCaptureFutureToleranceSeconds;
 import 'package:omi/services/wals/raw_audio_export.dart';
 import 'package:omi/ui/ui.dart';
@@ -115,7 +116,7 @@ class _AutoSyncPageState extends State<AutoSyncPage> with WidgetsBindingObserver
     if ((WidgetsBinding.instance.lifecycleState ?? AppLifecycleState.resumed) != AppLifecycleState.resumed) return;
     _freshness = Timer.periodic(const Duration(seconds: 30), (_) {
       if (!_ring(context.read<DeviceProvider>().currentFirmwareVersion)) return;
-      if (_custodyView?.pendantUnknown == true && context.read<DeviceProvider>().isConnected) unawaited(_readDevice());
+      if (_pendantUnknown && context.read<DeviceProvider>().isConnected) unawaited(_readDevice());
       setState(() {});
     });
   }
@@ -124,8 +125,8 @@ class _AutoSyncPageState extends State<AutoSyncPage> with WidgetsBindingObserver
   static bool _ring(String firmware) => WalSyncs.isRingBufferFirmware(
       WalSyncs.resolveDiscoveryFirmware(firmware, SharedPreferencesUtil().accountSavedDevice.firmwareRevision));
 
-  final _custody = SyncCustodyTotals();
-  SyncCustodyViewModel? _custodyView;
+  bool _pendantUnknown = false;
+  AudioBacklog? _custodyView;
 
   // Held recordings: confirmed on this phone, read only, before the page says so.
   final _held = HeldOnPhone();
@@ -159,8 +160,18 @@ class _AutoSyncPageState extends State<AutoSyncPage> with WidgetsBindingObserver
         final hasAnyRecording = syncProvider.allWals.isNotEmpty || history?.hasRows == true;
         _pending.update(syncProvider.derivedWals, () => syncProvider.displaySortedWals, SharedPreferencesUtil().uid,
             waitsOnServer: (w) => custodyOf(syncProvider, w).state == CustodyState.waitingServer);
-        final custody =
-            _custodyView = _custody.update(syncProvider, listed: _listed, ring: ringFirmware, ringStatus: ringStatus);
+        final owned = syncProvider.custodyOwnerEnabled;
+        final custody = _custodyView = owned ? syncProvider.audioBacklog : syncProvider.derivedWals.audioBacklog;
+        final lost = owned
+            ? syncProvider.lostRecordings
+            : syncProvider.derivedWals.corrupted.where((w) => w.status == WalStatus.corrupted).toList();
+        // A missing reading, or storage beyond the live tail without a matching range,
+        // cannot support an "all synced" claim even when there are no local rows.
+        _pendantUnknown = ringFirmware &&
+            !syncProvider.isRingDownloading &&
+            (custody.pendantUnknown ||
+                syncProvider.freshRingBacklog == null ||
+                (custody.deviceSeconds == 0 && (ringStatus?.usedBytes ?? 0) > 1 << 20));
         final singleRowRetry = _singleRowRetry(context, syncProvider, ringFirmware: ringFirmware);
         final rowShowsError = syncState.hasError &&
             SyncProvider.isPendingUploadError(syncState.errorMessage) &&
@@ -186,8 +197,10 @@ class _AutoSyncPageState extends State<AutoSyncPage> with WidgetsBindingObserver
                 sliver: SliverList(
                   delegate: SliverChildListDelegate.fixed([
                     const SizedBox(height: 8),
-                    if (custody.lostCount > 0) ...[
-                      _LostAudioBanner(count: custody.lostCount, reasons: custody.lostReasons),
+                    if (lost.isNotEmpty) ...[
+                      _LostAudioBanner(count: lost.length, reasons: {
+                        for (final w in lost) custodyOf(syncProvider, w).reason ?? CustodyReason.fileMissing
+                      }),
                       const SizedBox(height: 12),
                     ],
                     _buildOverallStatusCard(syncProvider, syncState, custody, ringFirmware: ringFirmware),
@@ -208,7 +221,7 @@ class _AutoSyncPageState extends State<AutoSyncPage> with WidgetsBindingObserver
                     _buildStorageSettings(syncProvider),
                     if (hasAnyRecording) ...[
                       const SizedBox(height: 32),
-                      _buildFilterChips(syncProvider.derivedWals.pendingNonConversationSeconds),
+                      _buildFilterChips(custody.phoneSeconds),
                       const SizedBox(height: 4),
                     ],
                   ]),
@@ -245,8 +258,7 @@ class _AutoSyncPageState extends State<AutoSyncPage> with WidgetsBindingObserver
 
   /// Every amount on this card is audio length, never files, upload parts or server jobs. The
   /// headline is only audio still to upload; what the server has or the phone keeps is listed under it.
-  Widget _buildOverallStatusCard(SyncProvider p, SyncState s, SyncCustodyViewModel custody,
-      {required bool ringFirmware}) {
+  Widget _buildOverallStatusCard(SyncProvider p, SyncState s, AudioBacklog custody, {required bool ringFirmware}) {
     final l = context.l10n;
     String dur(int seconds) => OmiDuration.compact(seconds, l);
     final step = _runTracker.update(s, p.allWals, pendingWork: p.derivedWals.pendingWork);
@@ -282,7 +294,7 @@ class _AutoSyncPageState extends State<AutoSyncPage> with WidgetsBindingObserver
 
     SyncStep? barStep;
     double? barFraction;
-    final connected = custody.pendantUnknown && context.read<DeviceProvider>().isConnected;
+    final connected = _pendantUnknown && context.read<DeviceProvider>().isConnected;
     final pendantStatus = connected ? l.syncCheckingOmi : l.syncPendantUnknown;
 
     Future<void> startSync() async {
@@ -357,7 +369,7 @@ class _AutoSyncPageState extends State<AutoSyncPage> with WidgetsBindingObserver
             : l.syncCardReadyCount(groupRecordingBlocks(readyWals).length);
         // Recordings kept for the owner are not in the amount; name them once, apart.
         final heldSeconds = _held.unresolved ? null : _held.availableSeconds;
-        subtitle = custody.pendantUnknown
+        subtitle = _pendantUnknown
             ? pendantStatus
             : heldSeconds != null
                 ? heldOnPhoneTitle(heldSeconds, l)
@@ -375,9 +387,9 @@ class _AutoSyncPageState extends State<AutoSyncPage> with WidgetsBindingObserver
           }),
         );
       }
-    } else if (custody.isLoading) {
+    } else if (custody.isLoading || (!_listed && p.allWals.isEmpty)) {
       title = l.syncCheckingRecordings;
-    } else if (custody.pendantUnknown) {
+    } else if (_pendantUnknown) {
       title = pendantStatus;
       if (!connected) subtitle = l.connectDeviceForOfflineSync;
     } else if (heldOnly) {
@@ -489,17 +501,17 @@ class _AutoSyncPageState extends State<AutoSyncPage> with WidgetsBindingObserver
   }
 
   /// Where the audio is: first what the headline adds up, then what is outside it.
-  List<(String, String)> _custodyLines(SyncCustodyViewModel c, String pendantStatus) {
+  List<(String, String)> _custodyLines(AudioBacklog c, String pendantStatus) {
     final l = context.l10n;
     String dur(int seconds) => seconds > 0 ? OmiDuration.compact(seconds, l) : l.unknown;
     return [
-      if (c.pendantUnknown)
+      if (_pendantUnknown)
         (l.storageOnYourOmi, c.deviceSeconds > 0 ? dur(c.deviceSeconds) : pendantStatus)
       else if (c.deviceSeconds > 0)
         (l.storageOnYourOmi, dur(c.deviceSeconds)),
       if (c.phoneSeconds > 0) (l.syncOnPhoneNotUploaded, dur(c.phoneSeconds)),
       if (c.hasChecking) (l.syncOmiIsChecking, dur(c.checkingSeconds)),
-      if (c.hasAllowanceHeld) (l.heldAudioWaitingStatus, dur(c.allowanceHeldSeconds)),
+      if (c.allowanceHeldCount > 0) (l.heldAudioWaitingStatus, dur(c.allowanceHeldSeconds)),
       if (c.needsUserCount > 0) (l.syncNeedsYourAttention, l.captureRecordingsCount(c.needsUserCount)),
       if (c.phoneOnlySeconds > 0) (l.syncKeptOnPhone, dur(c.phoneOnlySeconds)),
     ];
@@ -951,11 +963,13 @@ class _AutoSyncPageState extends State<AutoSyncPage> with WidgetsBindingObserver
             },
           ),
         if (raw.isNotEmpty)
-          OmiButton.secondary(
-            label: l.exportRawFile,
-            size: OmiButtonSize.compact,
-            onPressed: () => exportRawWithFeedback(context, raw),
-          ),
+          RawExportAction(
+              files: raw,
+              button: OmiButton.secondary(
+                label: l.exportRawFile,
+                size: OmiButtonSize.compact,
+                onPressed: () => exportRawWithFeedback(context, raw),
+              )),
         if (wals.every(_isUnsyncableState))
           OmiButton.tertiary(
             label: l.delete,

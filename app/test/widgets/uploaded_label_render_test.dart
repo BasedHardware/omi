@@ -128,7 +128,7 @@ void main() {
   final now = DateTime(today.year, today.month, today.day, 12);
 
   final screens = <String, Widget Function(_Sync, _Device)>{
-    'on-the-way': (_, __) => OnTheWayPage(multiFileSync: true, clock: () => now),
+    'on-the-way': (_, __) => OnTheWayPage(clock: () => now),
     'offline-sync': (_, __) => const AutoSyncPage(),
   };
   for (final MapEntry(key: name, value: page) in screens.entries) {

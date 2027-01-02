@@ -496,12 +496,14 @@ class _WalItemDetailPageState extends State<WalItemDetailPage> {
               onPressed: () => retryRecording(sync, widget.wal),
             ),
           if (raw)
-            OmiButton.secondary(
-              key: const Key('wal_export_raw'),
-              label: l.exportRawFile,
-              icon: Icons.ios_share_rounded,
-              onPressed: () => exportRawWithFeedback(context, [widget.wal]),
-            ),
+            RawExportAction(
+                files: [widget.wal],
+                button: OmiButton.secondary(
+                  key: const Key('wal_export_raw'),
+                  label: l.exportRawFile,
+                  icon: Icons.ios_share_rounded,
+                  onPressed: () => exportRawWithFeedback(context, [widget.wal]),
+                )),
         ]),
       ]),
     );

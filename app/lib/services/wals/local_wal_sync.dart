@@ -171,6 +171,18 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
     getApplicationDocumentsDirectory,
     now: _now,
   );
+  Map<String, ({Wal wal, CustodyRow row})> nativeLosses = const {};
+
+  void publishNativeLosses(Map<String, ({Wal wal, CustodyRow row})> losses, int generation) {
+    if (!_isCurrent(generation) ||
+        (nativeLosses.length == losses.length &&
+            losses.entries.every((e) => nativeLosses[e.key]?.row.reason == e.value.row.reason))) {
+      return;
+    }
+    nativeLosses = Map.unmodifiable(losses);
+    _notifyUpdated(generation);
+  }
+
   late final NativeRecordingIntake nativeIntake = NativeRecordingIntake(
     this,
     coverage: watchCoverage,
@@ -635,6 +647,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
     _orphanFrameCache = const OrphanAudioFrameCache.empty();
     stopReceiptWait();
     _sessionGeneration++;
+    nativeLosses = const {};
     _onDeviceClaims.clear();
     DrainedAudioCustody.clearApproval();
     _cancelStopRetry();

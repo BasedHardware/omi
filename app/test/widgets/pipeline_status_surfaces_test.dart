@@ -100,7 +100,7 @@ void main() {
         [_onPendant(120, 70)],
         state: const SyncState(status: SyncStatus.syncing, phase: SyncPhase.downloadingFromDevice),
       );
-      await tester.pumpWidget(_app(OnTheWayPage(multiFileSync: true, clock: () => _now), sync));
+      await tester.pumpWidget(_app(OnTheWayPage(clock: () => _now), sync));
       await tester.pump();
       expect(find.text('Moving audio from your Omi to this phone. Conversations fill in as it lands.'), findsOneWidget);
       expect(find.text('Uploads by itself. Conversations fill in as it lands.'), findsNothing);
@@ -108,7 +108,7 @@ void main() {
 
     testWidgets('names failing uploads as an error, with how many recordings are safe', (tester) async {
       final sync = _Sync([_phone(300, 40), _phone(200, 43)], failing: true);
-      await tester.pumpWidget(_app(OnTheWayPage(multiFileSync: true, clock: () => _now), sync));
+      await tester.pumpWidget(_app(OnTheWayPage(clock: () => _now), sync));
       await tester.pump();
       final row = find.byKey(const Key('on_the_way_not_uploading'));
       expect(row, findsOneWidget);
@@ -127,7 +127,7 @@ void main() {
         state: const SyncState(status: SyncStatus.syncing, phase: SyncPhase.downloadingFromDevice),
         failing: true,
       );
-      await tester.pumpWidget(_app(OnTheWayPage(multiFileSync: true, clock: () => _now), sync));
+      await tester.pumpWidget(_app(OnTheWayPage(clock: () => _now), sync));
       await tester.pump();
       expect(find.textContaining('Moving audio from your Omi'), findsOneWidget);
       expect(find.byKey(const Key('on_the_way_not_uploading')), findsOneWidget);
@@ -135,7 +135,7 @@ void main() {
 
     testWidgets('healthy uploads show no error row', (tester) async {
       final sync = _Sync([_phone(30, 10)]);
-      await tester.pumpWidget(_app(OnTheWayPage(multiFileSync: true, clock: () => _now), sync));
+      await tester.pumpWidget(_app(OnTheWayPage(clock: () => _now), sync));
       await tester.pump();
       expect(find.byKey(const Key('on_the_way_not_uploading')), findsNothing);
     });

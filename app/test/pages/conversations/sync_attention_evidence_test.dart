@@ -291,7 +291,7 @@ void main() {
     await tester.pumpWidget(ChangeNotifierProvider<SyncProvider>.value(
       value: sync,
       child: app(
-        OnTheWayPage(syncProvider: sync, multiFileSync: true, clock: () => _now),
+        OnTheWayPage(syncProvider: sync, clock: () => _now),
         brightness: brightness,
         textScale: textScale,
       ),

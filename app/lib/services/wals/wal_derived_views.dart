@@ -7,6 +7,7 @@ import 'package:omi/utils/sync/offline_sync_amounts.dart' show walIsConversation
 
 import 'wal.dart';
 import 'audio_backlog.dart';
+import 'custody_state_machine.dart';
 import 'package:omi/utils/features/custody_stage2.dart';
 
 bool _onDevice(Wal w) => w.storage == WalStorage.sdcard || w.storage == WalStorage.flashPage;
@@ -246,6 +247,16 @@ class WalDerivedViews {
   int sortRevision = 0;
   // SyncRunTracker also reads completed rows, even when pending membership is unchanged.
   int recordingRevision = 0;
+
+  // Loss markers have no uploadable bytes and never enter the WAL index.
+  Map<String, ({Wal wal, CustodyRow row})> _nativeLosses = const {};
+  Map<String, ({Wal wal, CustodyRow row})> get nativeLosses => _nativeLosses;
+  set nativeLosses(Map<String, ({Wal wal, CustodyRow row})> value) {
+    if (identical(_nativeLosses, value)) return;
+    _nativeLosses = value;
+    recordingRevision++;
+  }
+
   int missingRevision = 0;
 
   /// Shared by Settings and the Pending chip. Plain phone backlogs use the
@@ -644,6 +655,7 @@ class WalDerivedViews {
       pendantUsedBytes: enabled ? inputs?.usedBytes : null,
       hasSettledTwin: _hidden.containsKey,
       legacy: !enabled,
+      nativeLossCount: enabled ? nativeLosses.length : 0,
     );
     _backlogKey = key;
     return _backlog = value;
@@ -696,6 +708,8 @@ class _ViewEntry {
             ? null
             : (
                 w.recordWaitReason,
+                w.recordWaitNextAttempt,
+                w.jobId,
                 w.sendingCustody,
                 w.fileNum,
                 w.downloadRingId,

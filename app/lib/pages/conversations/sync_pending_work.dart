@@ -189,8 +189,8 @@ Future<void> openDeviceOfflineSync(
 /// phone-local problem (full phone disk, stalled phone upload) must reach the
 /// page even when unrelated device recordings wait on a disconnected wearable.
 /// The page still renders device rows read-only without the wearable, which is
-/// exactly what a phone problem needs. [multiFileSync] no longer matters: every device opens one page.
-void openOfflineSyncDetails(BuildContext context, SyncProvider p, {bool? multiFileSync, bool phoneLocal = false}) {
+/// exactly what a phone problem needs.
+void openOfflineSyncDetails(BuildContext context, SyncProvider p, {bool phoneLocal = false}) {
   final hasDeviceWork =
       p.custodyOwnerEnabled ? p.audioBacklog.hasDeviceWork : p.derivedWals.pendingMembers.any(walIsOnDevice);
   if (!phoneLocal && hasDeviceWork) {

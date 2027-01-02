@@ -44,6 +44,7 @@ extension _WalJobCompletion on LocalWalSyncImpl {
     if (!_isCurrent(generation)) return resp;
     final byJob = <String, List<Wal>>{};
     for (final w in _indexInventory.uploaded) {
+      if (w.recordWaitReason == CustodyReason.contentInProgress && (w.recordWaitNextAttempt ?? 0) > nowSecs) continue;
       if (_activeWals.containsIdentity(w) && w.jobId != null && w.jobId!.isNotEmpty && !cancelling.contains(w.jobId)) {
         byJob.putIfAbsent(w.jobId!, () => []).add(w);
       }

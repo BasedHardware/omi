@@ -14,6 +14,7 @@ import 'package:omi/services/wals/wal.dart';
 import 'package:omi/services/wals/batch_ring_proof.dart';
 import 'package:omi/services/wals/wal_frame_encoder.dart';
 import 'package:omi/services/wals/native_batch_file_lock.dart';
+import 'package:omi/services/wals/native_custody_envelope.dart';
 import 'package:omi/utils/hot_path.dart';
 import 'package:omi/utils/off_ui_isolate.dart';
 
@@ -836,7 +837,22 @@ class MobileBatchBuffer {
             metadata['codec'] is! String) {
           continue;
         }
-        final wal = Wal.fromJson(metadata);
+        // A versioned answer replaces its downgrade fields. Never let an invalid
+        // envelope fall through to a legacy job or proof for different bytes.
+        final versioned = metadata.containsKey('custody');
+        final wal = Wal.fromJson(versioned
+            ? {
+                ...metadata,
+                'status': 'miss',
+                'job_id': null,
+                'syncJobId': null,
+                'uploaded_at': 0,
+                'synced_at': 0,
+                'audio_evidence': null,
+                'custody_sha256': null,
+              }
+            : metadata);
+        final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
         final name = wal.filePath;
         if (name == null ||
             entry.uri.pathSegments.last != '$name.batch-journal' ||
@@ -852,6 +868,13 @@ class MobileBatchBuffer {
           final canFoldNativeJob = existing.status == WalStatus.miss ||
               existing.status == WalStatus.inProgress ||
               (existing.status == WalStatus.uploaded && (existing.jobId?.isEmpty ?? true));
+          if (versioned || metadata.containsKey('conflict_retry_at_ms')) {
+            if (existing.ownerUid == wal.ownerUid && existing.status == WalStatus.miss && await audio.exists()) {
+              final digest = (await sha256.bind(audio.openRead()).first).toString();
+              NativeCustodyEnvelope.applyToWal(existing, metadata, now: now, currentDigest: digest);
+            }
+            continue;
+          }
           if (canFoldNativeJob &&
               existing.ownerUid == wal.ownerUid &&
               wal.status == WalStatus.synced &&
@@ -933,6 +956,7 @@ class MobileBatchBuffer {
           wal.status = wal.jobId?.isNotEmpty == true ? WalStatus.uploaded : WalStatus.miss;
         }
         wal.storage = WalStorage.disk;
+        NativeCustodyEnvelope.applyToWal(wal, metadata, now: now, currentDigest: wal.fileSha256!);
         result.add(wal);
         indexedByName[name] = wal;
       } on FileSystemException {

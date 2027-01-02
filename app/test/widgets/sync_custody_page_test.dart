@@ -28,14 +28,39 @@ import 'package:omi/services/wals/storage_clear.dart';
 import 'package:omi/services/wals/sync_rate_limiter.dart' show RateLimitReason;
 import 'package:omi/services/wals/wal.dart';
 import 'package:omi/services/wals/wal_derived_sync_views.dart';
+import 'package:omi/services/wals/wal_derived_views.dart';
 import '../helpers/render_shells.dart';
 
 final _l = lookupAppLocalizations(const Locale('en'));
 
-class _Sync extends ChangeNotifier with WalDerivedSyncViews implements SyncProvider, CustodySource {
-  _Sync(this.wals, {this.custody = const {}, this.ring, this.ready = 0, this.listed = true});
+class _Sync extends ChangeNotifier with WalDerivedSyncViews implements SyncProvider {
+  _Sync(this.wals, {this.ring, this.ready = 0, this.listed = true});
   final List<Wal> wals;
-  final Map<String, CustodyRow> custody;
+  late final _views = WalDerivedViews(wals,
+      backlogInputs: () => (
+            loading: !listed,
+            device: ring == null ? null : 'omi',
+            usedBytes: ring?.bytes,
+            ring: ring == null
+                ? null
+                : (
+                    device: 'omi',
+                    ringId: 1,
+                    start: 0,
+                    end: ready,
+                    observedAt: _nowSeconds,
+                    usedBytes: ring!.bytes,
+                    secondsPerRecord: 1.0
+                  )
+          ));
+  @override
+  WalDerivedViews get derivedWals => _views..refresh();
+  @override
+  void dispose() {
+    _views.dispose();
+    super.dispose();
+  }
+
   ({int seconds, int bytes})? ring;
   int ready;
   final bool listed;
@@ -43,11 +68,7 @@ class _Sync extends ChangeNotifier with WalDerivedSyncViews implements SyncProvi
   int discoveries = 0;
 
   @override
-  CustodyRow? custodyStateOf(String walId) => custody[walId];
-  @override
   Future<void> retryRecording(String walId) async => retried.add(walId);
-  @override
-  List<Wal> lostRecordings = const [];
 
   @override
   List<Wal> get allWals => wals;
@@ -167,6 +188,11 @@ Future<void> _pump(WidgetTester tester, _Sync sync,
         ChangeNotifierProvider<DeviceProvider>.value(value: shown),
         ChangeNotifierProvider<UserProvider>.value(value: user),
       ]);
+  // Pump the platform path lookup, then let the real file stat complete outside FakeAsync.
+  for (var i = 0; i < 3; i++) {
+    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
+    await tester.pump();
+  }
 }
 
 void main() {
@@ -242,19 +268,21 @@ void main() {
         (tester) async {
       final conflict = _wal(3, 8), processing = _wal(5, 12, status: WalStatus.uploaded);
       final blocked = _wal(7, 6), kept = _wal(9, 4), queued = _wal(1, 15);
-      final sync = _Sync(
-        [queued, conflict, processing, blocked, kept],
-        ready: 27 * 60,
-        ring: (seconds: 27 * 60, bytes: 7 << 20),
-        custody: {
-          queued.id: const CustodyRow(CustodyState.queued),
-          conflict.id: CustodyRow(CustodyState.waitingServer,
-              reason: CustodyReason.recordCaptureConflict, nextAttemptAt: _nowSeconds + 5 * 3600 + 30),
-          processing.id: const CustodyRow(CustodyState.serverProcessing, jobId: 'job'),
-          blocked.id: const CustodyRow(CustodyState.needsUser, reason: CustodyReason.tooLarge),
-          kept.id: const CustodyRow(CustodyState.phoneOnly, reason: CustodyReason.userHeld),
-        },
-      );
+      conflict.noteRecordWait(
+          nowSeconds: _nowSeconds,
+          longestServerHint: false,
+          reason: CustodyReason.recordCaptureConflict,
+          retryAt: _nowSeconds + 5 * 3600 + 30);
+      processing.jobId = 'job';
+      blocked
+        ..status = WalStatus.uploadRejected
+        ..uploadRejectionReason = WalUploadRejection.tooLarge;
+      kept.onDeviceOnly = true;
+      for (final w in [blocked, conflict]) {
+        File('${documents.path}/${w.filePath}').writeAsBytesSync([1]);
+      }
+      final sync = _Sync([queued, conflict, processing, blocked, kept],
+          ready: 27 * 60, ring: (seconds: 27 * 60, bytes: 7 << 20));
       await _pump(tester, sync,
           device: _Device(ring: true, connected: true, status: _used(7)),
           size: const Size(390, 1500),
@@ -266,6 +294,7 @@ void main() {
           w.children.every((c) => c is Text) &&
           (w.children.first as Text).data == label &&
           (w.children.last as Text).data == value);
+      expect(find.text('${_l.pending} · 15m'), findsOneWidget);
       expect(line(_l.storageOnYourOmi, '27m'), findsOneWidget);
       expect(line(_l.syncOnPhoneNotUploaded, '15m'), findsOneWidget);
       expect(line(_l.syncOmiIsChecking, '20m'), findsOneWidget);
@@ -292,12 +321,12 @@ void main() {
 
   testWidgets('a 503 names the server, the next try and a working Retry', (tester) async {
     final wal = _wal(2, 10);
-    final sync = _Sync([
-      wal
-    ], custody: {
-      wal.id: CustodyRow(CustodyState.waitingServer,
-          reason: CustodyReason.serverUnavailable, nextAttemptAt: _nowSeconds + 330)
-    });
+    wal.noteRecordWait(
+        nowSeconds: _nowSeconds,
+        longestServerHint: false,
+        reason: CustodyReason.serverUnavailable,
+        retryAt: _nowSeconds + 330);
+    final sync = _Sync([wal]);
     await _pump(tester, sync, size: const Size(390, 1200));
     expect(find.textContaining(_l.syncReasonServerBusy), findsOneWidget);
     expect(find.textContaining('Next try in 5m'), findsOneWidget);
@@ -324,15 +353,18 @@ void main() {
 
   testWidgets('lost audio is named above everything, whether or not a recording row is left', (tester) async {
     final missing = _wal(2, 10, status: WalStatus.corrupted), overwritten = _wal(30, 20);
-    final sync = _Sync([missing],
-        custody: {overwritten.id: const CustodyRow(CustodyState.lost, reason: CustodyReason.ringOverwrite)})
-      ..lostRecordings = [overwritten];
+    final sync = _Sync([missing]);
+    sync.derivedWals.nativeLosses = {
+      overwritten.id: (wal: overwritten, row: const CustodyRow(CustodyState.lost, reason: CustodyReason.ringOverwrite)),
+    };
     await _pump(tester, sync, size: const Size(390, 1200));
     final banner = find.byKey(const Key('offline_sync_lost_audio'));
     expect(find.descendant(of: banner, matching: find.text('${_l.syncLostTitle} · 2 recordings')), findsOneWidget);
     expect(find.descendant(of: banner, matching: find.text(_l.syncLostOverwritten)), findsOneWidget);
     expect(find.descendant(of: banner, matching: find.text(_l.syncLostFileMissing)), findsOneWidget);
     expect(find.text(_l.syncCardAllBackedUp), findsNothing);
+    expect(find.text(_l.exportRawFile), findsNothing);
+    expect(find.text(_l.pending), findsOneWidget);
     await captureRenderFrame(tester, '004-mobile-ios-sync-lost-audio');
   });
 
@@ -340,12 +372,12 @@ void main() {
     final wal = _wal(3, 8, file: 'audio_undecodable.bin');
     final bytes = List<int>.generate(64, (i) => 255 - i);
     File('${documents.path}/audio_undecodable.bin').writeAsBytesSync(bytes);
-    final sync = _Sync([
-      wal
-    ], custody: {
-      wal.id: CustodyRow(CustodyState.waitingServer,
-          reason: CustodyReason.recordCaptureConflict, nextAttemptAt: _nowSeconds + 5 * 3600 + 30)
-    });
+    wal.noteRecordWait(
+        nowSeconds: _nowSeconds,
+        longestServerHint: false,
+        reason: CustodyReason.recordCaptureConflict,
+        retryAt: _nowSeconds + 5 * 3600 + 30);
+    final sync = _Sync([wal]);
     await _pump(tester, sync, page: WalItemDetailPage(wal: wal));
     expect(find.text(_l.errorLoadingAudio), findsOneWidget, reason: 'fixture: it cannot be decoded');
     expect(find.textContaining(_l.syncReasonConflict), findsOneWidget);

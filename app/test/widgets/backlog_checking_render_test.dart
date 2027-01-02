@@ -250,8 +250,7 @@ void main() {
     ]);
     await pump(
       tester,
-      OnTheWayPage(
-          multiFileSync: true, clock: () => DateTime.fromMillisecondsSinceEpoch((_baseSeconds + 7 * 3600) * 1000)),
+      OnTheWayPage(clock: () => DateTime.fromMillisecondsSinceEpoch((_baseSeconds + 7 * 3600) * 1000)),
       sync: sync,
     );
     expect(find.byKey(const Key('on_the_way_checking_summary')), findsNothing);

@@ -154,8 +154,7 @@ Widget _app(SyncProvider sync, Widget child, {List<SingleChildWidget> extras = c
 /// Pumps On the Way.
 Future<void> _pumpPage(WidgetTester tester, SyncProvider sync, {List<SingleChildWidget> extras = const []}) async {
   await tester.pumpWidget(
-    _app(sync,
-        OnTheWayPage(multiFileSync: true, clock: () => DateTime.fromMillisecondsSinceEpoch((_baseSeconds + 60) * 1000)),
+    _app(sync, OnTheWayPage(clock: () => DateTime.fromMillisecondsSinceEpoch((_baseSeconds + 60) * 1000)),
         extras: extras),
   );
   await tester.pump();
@@ -183,7 +182,6 @@ void main() {
       await tester.pumpWidget(_app(
         sync,
         OnTheWayPage(
-          multiFileSync: true,
           pendingWork: store,
           clock: () => DateTime.fromMillisecondsSinceEpoch((_baseSeconds + 60) * 1000),
         ),

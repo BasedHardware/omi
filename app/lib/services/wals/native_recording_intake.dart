@@ -20,6 +20,8 @@ import 'package:omi/utils/wal_file_manager.dart';
 import 'android_recording_publication.dart';
 import 'legacy_recording_owners.dart';
 import 'native_custody_diagnostics.dart';
+import 'native_custody_envelope.dart';
+import 'custody_state_machine.dart';
 import 'native_recording_directory.dart';
 
 export 'native_recording_directory.dart' show configureNativeRecordingDirectory;
@@ -179,19 +181,29 @@ Future<void> _recoverParkPart(File part, File target) async {
   await part.rename(target.path);
 }
 
-Future<({String job, int at})?> _parkReceipt(File file) async {
+Future<Map?> _readSidecar(File file) async {
   try {
-    final receipt = File('${file.path}.uploaded.json');
-    if (!await receipt.exists() || await receipt.length() > 4096) return null;
-    final raw = jsonDecode(await receipt.readAsString());
-    if (raw case {'syncJobId': String job, 'sha256': String digest, 'uploadedAt': int at}) {
-      if (at <= 0 || !RegExp(r'^[a-zA-Z0-9_-]{1,256}$').hasMatch(job)) return null;
-      if (digest == (await sha256.bind(file.openRead()).first).toString()) return (job: job, at: at);
+    if (await FileSystemEntity.type(file.path, followLinks: false) != FileSystemEntityType.file ||
+        await file.length() > 4096) {
+      return null;
     }
-  } catch (_) {
-    // A torn receipt is not evidence of a job. Keep the original for retry.
+    final raw = jsonDecode(await file.readAsString());
+    return raw is Map ? raw : null;
+  } on FileSystemException {
+    return null;
+  } on FormatException {
+    return null;
   }
-  return null;
+}
+
+/// Only called after the native claimant has stopped and the park stamp matches the owner.
+Future<void> _parkReceipt(File file, Wal wal, int now) async {
+  for (final suffix in ['.uploaded.json', '.custody.json']) {
+    final raw = await _readSidecar(File('${file.path}$suffix'));
+    if (raw == null) continue;
+    final digest = wal.fileSha256 ?? (await sha256.bind(file.openRead()).first).toString();
+    if (NativeCustodyEnvelope.applyToWal(wal, raw, now: now, currentDigest: digest)) return;
+  }
 }
 
 /// The only native-file discovery and migration path. Serialized scans prevent
@@ -267,6 +279,41 @@ class NativeRecordingIntake {
     final files = <String, File>{};
     final parked = <String, File>{};
     final listed = await _listBatchFileNames(dir.path);
+    final losses = <String, ({Wal wal, CustodyRow row})>{};
+    final now = _now().millisecondsSinceEpoch ~/ 1000;
+    for (final marker in [
+      for (final name in listed)
+        if (name.endsWith('.lost.json')) File('${dir.path}/$name'),
+      ...await nativeInboxLosses(dir, uid).toList(),
+    ]) {
+      final raw = await _readSidecar(marker);
+      if (raw == null || raw['owner_uid'] != uid) continue;
+      final name = raw['file_path'], at = raw['lost_at_ms'];
+      if (name is! String ||
+          !name.startsWith('audio_omibatch') ||
+          at is! int ||
+          at <= 0 ||
+          marker.uri.pathSegments.last != '$name.$at.lost.json') {
+        continue;
+      }
+      final info = BatchRecordingInfo.fromFileName(_finalName(name));
+      if (info == null) continue;
+      final loss = NativeCustodyEnvelope.fold(const CustodyRow(CustodyState.capturing),
+          NativeCustodyEnvelope.readSidecar(raw, now: now, currentDigest: null));
+      if (loss?.next.state != CustodyState.lost) continue;
+      // Marker identity is separate even if a later capture reused the same audio name.
+      final wal = Wal(
+          device: 'loss_${info.marker}_$at',
+          codec: info.codec,
+          timerStart: info.timerStart,
+          seconds: 0,
+          storage: WalStorage.mem,
+          status: WalStatus.corrupted,
+          ownerUid: uid);
+      losses[wal.id] = (wal: wal, row: loss!.next);
+    }
+    if (generation != ledger.sessionGeneration || uid != SharedPreferencesUtil().uid) return;
+    ledger.publishNativeLosses(losses, generation);
     var complete = true;
     // A file whose row is cold history (any owner) keeps that row's ownership:
     // read those rows in before anything below resolves an owner (SCA-6336).
@@ -389,7 +436,6 @@ class NativeRecordingIntake {
       }
       String? recording;
       Map? stamp;
-      ({String job, int at})? receipt;
       final String? owner;
       if (name.startsWith(_parkPrefix)) {
         try {
@@ -415,7 +461,6 @@ class NativeRecordingIntake {
             continue;
           }
         }
-        receipt = await _parkReceipt(file);
       } else {
         // A stored row (any owner) names this file but is not in RAM: it left during this scan.
         // Never resolve an owner over it; the next scan reads that row in first (R2).
@@ -472,7 +517,7 @@ class NativeRecordingIntake {
         complete = false;
         continue;
       }
-      final job = name.startsWith(_parkPrefix) ? receipt?.job : jobs[name];
+      final job = stamp == null ? jobs[name] : null;
       final evidence = stamp == null ? null : _parkedCutEvidence(_custody, stamp, frames, info.timerStart, duration);
       final wal = Wal(
           timerStart: info.timerStart,
@@ -482,7 +527,7 @@ class NativeRecordingIntake {
           totalFrames: frames,
           storage: WalStorage.disk,
           status: job == null ? WalStatus.miss : WalStatus.uploaded,
-          uploadedAt: receipt?.at ?? (job == null ? 0 : DateTime.now().millisecondsSinceEpoch ~/ 1000),
+          uploadedAt: job == null ? 0 : now,
           recordingSessionId: recording,
           filePath: name,
           device: info.marker,
@@ -503,6 +548,7 @@ class NativeRecordingIntake {
           ..liveDeviceId = evidence.deviceId;
       }
       try {
+        if (stamp != null) await _parkReceipt(file, wal, now);
         await ledger.addExternalWal(wal, admittedGeneration: generation);
         if (!await ledger.nativeWalIsDurable(wal, generation)) {
           complete = false;

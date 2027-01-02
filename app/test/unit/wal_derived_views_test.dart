@@ -4,6 +4,7 @@ import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/backend/schema/pending_work.dart';
 import 'package:omi/services/wals/wal.dart';
 import 'package:omi/services/wals/audio_backlog.dart';
+import 'package:omi/services/wals/custody_state_machine.dart';
 import 'package:omi/services/wals/wal_derived_views.dart';
 import 'package:omi/utils/sync/offline_sync_amounts.dart';
 import 'package:omi/pages/settings/device/device_catching_up_card.dart';
@@ -12,6 +13,33 @@ Wal _row(int start, WalStatus status, {WalStorage storage = WalStorage.disk}) =>
     Wal(timerStart: start, codec: BleAudioCodec.opus, seconds: 30, status: status, storage: storage);
 
 void main() {
+  test('only queued and sending original audio headlines, even during a backup upload', () {
+    final queued = _row(10, WalStatus.miss);
+    final sending = _row(11, WalStatus.miss)
+      ..isSyncing = true
+      ..beginSending(const CustodyRow(CustodyState.sending));
+    final saved = _row(12, WalStatus.miss)..conversationId = 'saved';
+    final backup = _row(13, WalStatus.miss)
+      ..conversationId = 'backup'
+      ..onDeviceOnly = true;
+    final waiting = _row(14, WalStatus.miss)
+      ..conversationId = 'waiting'
+      ..noteRecordWait(nowSeconds: 1, longestServerHint: false, retryAt: 10);
+    final views = WalDerivedViews([queued, sending, saved, backup, waiting]);
+    addTearDown(views.dispose);
+    expect(views.audioBacklog.phoneSeconds, 60);
+    expect(views.audioBacklog.checkingSeconds, 30);
+    final before = views.recordingRevision;
+    saved
+      ..isSyncing = true
+      ..beginSending(const CustodyRow(CustodyState.sending));
+    waiting.noteRecordWait(nowSeconds: 2, longestServerHint: false, retryAt: 20);
+    views.refresh();
+    expect(views.recordingRevision, before + 2);
+    expect(views.audioBacklog.phoneSeconds, 60);
+    expect(views.audioBacklog.checkingSeconds, 30);
+  });
+
   test('Stage 2 ring freshness, saved ranges, virtual rows and device-specific gate', () {
     final source = _row(1700000000, WalStatus.miss, storage: WalStorage.sdcard)..fileNum = -1;
     final copy = _row(1700000000, WalStatus.miss)

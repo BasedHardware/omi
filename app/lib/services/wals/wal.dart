@@ -1501,6 +1501,13 @@ class Wal implements CustodyIndexRow {
         _clockRecoveryValidBatches = clockRecoveryValidBatches,
         data = data ?? [] {
     frameSize = codec.getFrameSize();
+    // Native 409s can carry a pollable job. Keep its deadline across restart
+    // without making the file eligible for another upload.
+    if (status == WalStatus.uploaded && jobId != null && recordWaitReason == CustodyReason.contentInProgress) {
+      _recordWaitCopy = true;
+      _recordWaitReason = recordWaitReason;
+      _recordWaitNextAttempt = recordWaitNextAttempt;
+    }
   }
 
   factory Wal.fromJson(Map<String, dynamic> json) {

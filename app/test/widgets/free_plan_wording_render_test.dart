@@ -433,7 +433,7 @@ void main() {
               phase == OnDeviceModelPhase.unsupported ? findsNothing : findsOneWidget);
           await _snap(tester, '5-plan-usage-$state-${b.name}');
 
-          await _show(tester, OnTheWayPage(multiFileSync: true, clock: () => _now), usage, b, sync: sync);
+          await _show(tester, OnTheWayPage(clock: () => _now), usage, b, sync: sync);
           expect(find.text('All recordings are synced'), findsNothing);
           expect(find.text(shownBody), findsOneWidget);
           await _snap(tester, '6-on-the-way-$state-${b.name}');

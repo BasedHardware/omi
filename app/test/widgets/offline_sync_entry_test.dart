@@ -181,12 +181,12 @@ Future<void> _pumpEntry(WidgetTester tester, _Device device,
                   body: Builder(
                     builder: (context) => TextButton(
                       key: _phoneDetails,
-                      onPressed: () => openOfflineSyncDetails(context, sync, multiFileSync: true, phoneLocal: true),
+                      onPressed: () => openOfflineSyncDetails(context, sync, phoneLocal: true),
                       child: const SizedBox.square(dimension: 48),
                     ),
                   ),
                 )
-              : OnTheWayPage(multiFileSync: true, clock: () => _now, pendingWork: store),
+              : OnTheWayPage(clock: () => _now, pendingWork: store),
     ),
   ));
   await tester.pumpAndSettle();

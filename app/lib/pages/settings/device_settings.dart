@@ -599,7 +599,7 @@ class _DeviceSettingsState extends State<DeviceSettings> {
             // Older history in wal_index.sqlite is saved phone audio too.
             if (sync != null &&
                 (sync.allWals.any((w) => w.storage == WalStorage.disk) || sync.syncedHistory?.hasRows == true)) {
-              openOfflineSyncDetails(context, sync, phoneLocal: true, multiFileSync: provider.supportsMultiFileSync);
+              openOfflineSyncDetails(context, sync, phoneLocal: true);
             } else {
               openDeviceOfflineSync(context, provider);
             }

@@ -245,8 +245,7 @@ void main() {
             ])));
     addTearDown(store.dispose);
     await store.refresh();
-    await _pump(tester, OnTheWayPage(clock: () => now, pendingWork: store, multiFileSync: true), WalStatus.uploaded,
-        recordings: rows());
+    await _pump(tester, OnTheWayPage(clock: () => now, pendingWork: store), WalStatus.uploaded, recordings: rows());
     expect(find.text('Uploaded'), findsOneWidget);
     expect(find.text('Transcribing…'), findsOneWidget, reason: 'the server says so for its own work');
     expect(find.text('Your audio is safe on your device or phone'), findsOneWidget);
@@ -324,7 +323,7 @@ void main() {
       await _capture(tester, '005-mobile-ios-offline-sync-phone-backups.png');
       await tester.pumpWidget(const SizedBox.shrink());
 
-      await _pump(tester, OnTheWayPage(clock: () => now, multiFileSync: true), WalStatus.miss,
+      await _pump(tester, OnTheWayPage(clock: () => now), WalStatus.miss,
           recordings: [phoneOnly(7200, 2 * 3600, conversationId: 'conv-1')]);
       expect(find.text('All recordings are synced'), findsOneWidget);
       expect(find.textContaining('Backup copies'), findsNothing);
@@ -347,7 +346,7 @@ void main() {
         )..jobId = 'job-$ago';
 
     testWidgets('On the Way lists neither a day row nor a stalled row for it', (tester) async {
-      await _pump(tester, OnTheWayPage(clock: () => now, multiFileSync: true), WalStatus.uploaded,
+      await _pump(tester, OnTheWayPage(clock: () => now), WalStatus.uploaded,
           recordings: [upload(3600, 120, held: true), upload(40 * 86400, 600, held: true, uploadedAgo: 39 * 86400)]);
       expect(find.text('All recordings are synced'), findsOneWidget);
       expect(find.byKey(const Key('on_the_way_days')), findsNothing);
@@ -357,7 +356,7 @@ void main() {
       await tester.pumpWidget(const SizedBox.shrink());
 
       // An upload still being worked on keeps its row, with its own audio only.
-      await _pump(tester, OnTheWayPage(clock: () => now, multiFileSync: true), WalStatus.uploaded,
+      await _pump(tester, OnTheWayPage(clock: () => now), WalStatus.uploaded,
           recordings: [upload(3600, 120, held: true), upload(1800, 300)]);
       expect(find.byKey(const Key('on_the_way_days')), findsOneWidget);
       expect(find.text('Uploaded'), findsOneWidget);

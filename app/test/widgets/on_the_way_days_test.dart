@@ -71,7 +71,7 @@ Future<void> _pump(WidgetTester tester, List<Wal> wals,
           data: MediaQuery.of(context).copyWith(textScaler: TextScaler.linear(textScale)),
           child: child!,
         ),
-        home: OnTheWayPage(multiFileSync: true, clock: () => _now),
+        home: OnTheWayPage(clock: () => _now),
       ),
     ),
   );

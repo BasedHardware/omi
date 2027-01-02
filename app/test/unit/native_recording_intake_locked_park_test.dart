@@ -7,6 +7,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:omi/services/devices/connectors/device_connection.dart';
 import 'package:omi/services/devices/ring_protocol.dart';
 import 'package:omi/services/wals/local_wal_sync.dart';
+import 'package:omi/services/wals/custody_state_machine.dart';
+import 'package:omi/services/wals/custody_legacy_projection.dart';
 import 'package:omi/services/wals/native_recording_intake.dart';
 import 'package:omi/services/wals/pendant_ring_custody.dart';
 import 'package:omi/services/wals/wal.dart';
@@ -60,6 +62,50 @@ void main() {
       'uploadedAt': 1720000005,
     }));
   }
+
+  test('native content-in-progress survives restart as a pollable job, never a fresh upload', () async {
+    await File('${file.path}.custody.json').writeAsString(jsonEncode({
+      'schema_version': 1,
+      'state': 'waitingServer',
+      'reason': 'contentInProgress',
+      'job_id': 'poll-me',
+      'sha256': sha256.convert(bytes).toString(),
+      'next_attempt_at_ms': 1720000005001,
+    }));
+    final ledger = await custodyLedger();
+    await ledger.intakeNativeRecordings();
+    final restored = await custodyLedger();
+    final wal = (await restored.getAllWals()).single;
+    expect(wal.status, WalStatus.uploaded);
+    expect(wal.jobId, 'poll-me');
+    expect(custodyOfWal(wal).reason, CustodyReason.contentInProgress);
+    expect(custodyOfWal(wal).nextAttemptAt, 1720000006);
+    expect(await file.readAsBytes(), bytes);
+  });
+
+  test('owned loss markers remain distinct from audio and are deduplicated across scans', () async {
+    final ledger = await custodyLedger();
+    final name = '${file.uri.pathSegments.last}.part';
+    for (final owner in ['owner', 'foreign']) {
+      final ms = owner == 'owner' ? 1720000005000 : 1720000006000;
+      await File('${dir.path}/$name.$ms.lost.json').writeAsString(jsonEncode({
+        'schema_version': 1,
+        'state': 'lost',
+        'reason': 'diskFull',
+        'loss_code': 'disk_full',
+        'owner_uid': owner,
+        'file_path': name,
+        'lost_at_ms': ms,
+      }));
+    }
+    await ledger.intakeNativeRecordings();
+    final losses = ledger.nativeLosses;
+    await ledger.intakeNativeRecordings();
+    expect(ledger.nativeLosses, same(losses));
+    expect(losses.values.single.row.reason, CustodyReason.diskFull);
+    expect(losses.values.single.wal.filePath, isNull);
+    expect((await ledger.getAllWals()).single.filePath, file.uri.pathSegments.last);
+  });
 
   test('active files wait, then a matching job goes to the poller once even after restart', () async {
     await receipt(sha256.convert(bytes).toString());
