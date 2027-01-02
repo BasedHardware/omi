@@ -524,8 +524,9 @@ async def test_app_icon_generation_always_uses_gateway(monkeypatch):
     # The images API rejects `response_format` (400 unknown_parameter) and no longer serves
     # dall-e-3 (400 invalid_value), which made every app-icon generation a 500. Ask for a model
     # and size/quality pair the gateway rate card prices, and let it return base64 by default.
-    assert captured['model'] == 'gpt-image-1'
-    assert captured['quality'] == 'medium'
+    assert captured['model'] == 'gpt-image-2.5-flare'
+    assert captured['quality'] == 'low'
+    assert captured['n'] == 1
     assert captured['size'] == '1024x1024'
     assert 'response_format' not in captured
 

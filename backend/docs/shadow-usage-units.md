@@ -3,8 +3,10 @@
 The subscription version is price-keyed; legacy APIs continue to own admission.
 `config.plan_catalog.entitlement_budget_units` evaluates dormant ladder budgets.
 `config.rate_card` prices inputs from an immutable, hash-pinned card at
-$0.001/unit. `RATE_CARD_VERSION` selects `v1` or `v2`; unset defaults to `v1`,
-so existing behavior remains unchanged. The loader checks each file against
+$0.001/unit. Unset `RATE_CARD_VERSION` defaults to `v1`.
+The gateway uses `v3` for the GPT-Image-2.5 Flare app icon rate even when
+`v1` or `v2` is selected. Its hash-pinned addendum extends `v2` with the
+low-quality 1024×1024 output estimate. Prompt tokens are excluded. The loader checks each file against
 `config.rate_card_versions`; independent literals in `test_rate_card.py` pin
 the registry and file bytes. Updating the registry alone cannot approve a
 changed card. A later revision requires another version file.

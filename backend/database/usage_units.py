@@ -191,6 +191,12 @@ def gateway_shadow(data: Mapping[str, Any]) -> tuple[dict[str, Any], dict[str, A
     except ValueError:
         # Preserve the attempt and rollup writes while marking shadow pricing incomplete.
         rate_card_version = 'unknown'
+    # Use the first card covering this output without moving unrelated usage to a new version.
+    if (
+        rate_card_version in ('v1', 'v2')
+        and data.get('rate_card_id') == 'openai.gpt-image-2.5-flare.low.1024x1024.2027-01-02'
+    ):
+        rate_card_version = 'v3'
     priced = _safe_price(price_llm_attempt, data, rate_card_version=rate_card_version)
     funding = str(data.get('payer', 'unknown'))
     if funding not in {'omi', 'byok', 'custom', 'on_device'}:

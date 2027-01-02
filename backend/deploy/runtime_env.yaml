@@ -4970,6 +4970,9 @@ environments:
             BATCH_PIPELINE_PROJECTION_PAGINATION_ENABLED: {value: 'true', category: rollout}
             BATCH_PIPELINE_ASYNC_PROJECTION_ENABLED: {value: 'true', category: rollout}
             BATCH_PIPELINE_RECOVERY_MODE: {value: 'off', category: rollout}
+            APP_ICON_GENERATION_ENABLED:
+              value: 'true'
+              category: ops_kill
             MANUAL_CONVERSATION_MERGE_ENABLED:
               value: 'true'
               category: ops_kill

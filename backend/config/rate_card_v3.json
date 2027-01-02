@@ -1,0 +1,15 @@
+{
+  "version": "v3",
+  "unit_usd_micros": 1000,
+  "extends": "v2",
+  "images": [
+    {
+      "rate_card_id": "openai.gpt-image-2.5-flare.low.1024x1024.2027-01-02",
+      "provider": "openai",
+      "model": "gpt-image-2.5-flare",
+      "size": "1024x1024",
+      "quality": "low",
+      "micro_usd_per_image": 5880
+    }
+  ]
+}

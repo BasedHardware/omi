@@ -1,3 +1,4 @@
+import json
 from unittest.mock import AsyncMock, MagicMock, patch
 
 from testing.import_isolation import install_auto_mock_modules
@@ -129,6 +130,9 @@ def test_generate_app_icon_maps_gateway_response(
         assert request.url.path == '/v1/images/generations'
         assert request.headers['Authorization'] == 'Bearer synthetic-service-token'
         assert request.headers['X-Omi-Service-Caller'] == 'backend'
+        payload = json.loads(request.content)
+        assert payload.pop('prompt')
+        assert payload == {'model': 'gpt-image-2.5-flare', 'quality': 'low', 'size': '1024x1024', 'n': 1}
         if gateway_status is None:
             raise httpx.ReadTimeout(SENSITIVE_TRACE, request=request)
         return httpx.Response(

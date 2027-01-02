@@ -215,10 +215,12 @@ rate_cards:
     long_context_cache_write_micro_usd_per_million: 625000
     long_context_cache_write_1h_micro_usd_per_million: 1000000
 
-# OpenAI's image-generation output rates in micro-USD per image. Prompt input
-# tokens are not reported by the image endpoint, so the accounting event marks
-# that exclusion explicitly in its cost_basis.
+# Output-only estimates in micro-USD per image. The image ledger records
+# count, size and quality and excludes prompt tokens in its cost_basis.
 image_rate_cards:
+  # 196 output tokens at $30/M for low 1024x1024, verified via Images API.
+  # https://developers.openai.com/api/docs/models/gpt-image-2.5-flare
+  - {rate_card_id: openai.gpt-image-2.5-flare.low.1024x1024.2027-01-02, provider: openai, model: gpt-image-2.5-flare, size: 1024x1024, quality: low, micro_usd_per_image: 5880}
   # `auto` does not expose a provider-fixed output price. Use the medium
   # 1024x1024 rate as a transparent planning estimate until response usage
   # exposes the resolved output dimensions and quality.
