@@ -284,13 +284,6 @@ RATE_POLICIES: dict[str, tuple[int, int]] = {
     "integration:conversations_read": (60, 3600),
     "integration:search": (60, 3600),
     "integration:tasks_read": (120, 3600),
-    # App-wide integration ceilings (key = app:app_id)
-    "integration:conversations_app": (100, 3600),
-    "integration:memories_app": (600, 3600),
-    "integration:memories_read_app": (1200, 3600),
-    "integration:conversations_read_app": (600, 3600),
-    "integration:search_app": (600, 3600),
-    "integration:tasks_read_app": (1200, 3600),
     # Phone verification uses IP-based rate_limit_dependency (pre-auth, no UID).
     # Not migrated to per-UID Lua limiter intentionally.
     # Dev API. Read limits are intentionally separate from write limits so a

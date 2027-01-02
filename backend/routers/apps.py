@@ -70,7 +70,6 @@ from utils.mcp_client import (
     McpAuthenticationRequired,
     build_refreshed_oauth_payload,
     discover_oauth_metadata,
-    oauth_endpoint_hosts_match,
     register_oauth_client,
     build_authorization_url,
     exchange_oauth_code,
@@ -2773,11 +2772,6 @@ async def authorize_mcp_server(app_id: str, uid: str = Depends(auth.get_current_
     except (DeliveryBlocked, DeliveryCheckUnavailable):
         raise HTTPException(status_code=503, detail=_MCP_UNAVAILABLE) from None
     if not oauth_meta or not oauth_meta.get('authorization_endpoint'):
-        raise HTTPException(status_code=502, detail='MCP server authorization is unavailable')
-    stored_token_endpoint = tokens.get('token_endpoint')
-    if not isinstance(stored_token_endpoint, str) or not oauth_endpoint_hosts_match(
-        oauth_meta['authorization_endpoint'], stored_token_endpoint
-    ):
         raise HTTPException(status_code=502, detail='MCP server authorization is unavailable')
     try:
         state = await run_blocking(db_executor, create_mcp_oauth_state, app_id, uid)

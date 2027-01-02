@@ -66,9 +66,8 @@ def _token(monkeypatch, uid):
             firebase_id_token='token',
             app_id='one',
             state=None,
-            csrf_token='csrf',
-            oauth_csrf_cookie='csrf',
-            oauth_access_cookie=oauth._oauth_access_digest('one', oauth.requested_access(APP)),
+            csrf_token=f"csrf.{oauth._oauth_access_digest('one', oauth.requested_access(APP))}",
+            oauth_csrf_cookie=f"csrf.{oauth._oauth_access_digest('one', oauth.requested_access(APP))}",
         )
     )
 

@@ -68,7 +68,6 @@ templates = Jinja2Templates(directory=os.path.join(BASE_DIR, "templates"))
 # server-side" gap without depending on the third-party app's own `state`
 # handling, which Omi's server has no way to verify.
 OAUTH_CSRF_COOKIE_NAME = 'omi_oauth_csrf'
-OAUTH_ACCESS_COOKIE_NAME = 'omi_oauth_access'
 
 
 def _oauth_access_digest(app_id: str, access: set[str]) -> str:
@@ -148,7 +147,8 @@ def oauth_authorize(
             seen_texts.add(perm["text"])
     permissions = unique_permissions
 
-    csrf_token = secrets.token_urlsafe(32)
+    access_digest = _oauth_access_digest(app_id, requested_access(app.model_dump(mode='json')))
+    csrf_token = f'{secrets.token_urlsafe(32)}.{access_digest}'
     response = templates.TemplateResponse(
         request,
         "oauth_authenticate.html",
@@ -172,10 +172,6 @@ def oauth_authorize(
         secure=True,
         samesite='strict',
     )
-    access_digest = _oauth_access_digest(app_id, requested_access(app.model_dump(mode='json')))
-    response.set_cookie(
-        OAUTH_ACCESS_COOKIE_NAME, access_digest, max_age=600, httponly=True, secure=True, samesite='strict'
-    )
     return response
 
 
@@ -194,7 +190,6 @@ async def oauth_token(
     state: Optional[str] = Form(None),
     csrf_token: str = Form(...),
     oauth_csrf_cookie: Optional[str] = Cookie(default=None, alias=OAUTH_CSRF_COOKIE_NAME),
-    oauth_access_cookie: Optional[str] = Cookie(default=None, alias=OAUTH_ACCESS_COOKIE_NAME),
 ):
     if not oauth_csrf_cookie or not hmac.compare_digest(csrf_token, oauth_csrf_cookie):
         raise HTTPException(
@@ -309,7 +304,8 @@ async def oauth_token(
                 consent_app = published_app
         access = requested_access(consent_app.model_dump(mode='json'))
         expected_access = _oauth_access_digest(app_id, access)
-        if not isinstance(oauth_access_cookie, str) or not hmac.compare_digest(oauth_access_cookie, expected_access):
+        _, _, token_access_digest = csrf_token.partition('.')
+        if not token_access_digest or not hmac.compare_digest(token_access_digest, expected_access):
             raise HTTPException(
                 status_code=409,
                 detail='App permissions changed. Please restart the connection from the app.',

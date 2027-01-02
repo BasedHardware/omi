@@ -19,7 +19,7 @@ async def test_get_events_masks_provider_error_detail(monkeypatch):
     monkeypatch.setattr(gc_routes, "run_blocking", AsyncMock(return_value=("fake-token", {})))
     monkeypatch.setattr(
         gc_routes,
-        "get_google_calendar_events",
+        "get_google_calendar_events_with_truncation",
         AsyncMock(
             side_effect=RuntimeError(
                 "HTTPSConnectionPool(host='www.googleapis.com'): Max retries exceeded with url /calendar/v3/calendars/primary/events?access_token=ya29.a0AfH6_SECRET"
@@ -55,7 +55,7 @@ async def test_get_events_masks_retry_error_detail(monkeypatch):
             raise RuntimeError("Authentication failed: error 401 invalid_token")
         raise RuntimeError("Internal Google SSL failure: certificate verify failed [Errno 1] on backend host")
 
-    monkeypatch.setattr(gc_routes, "get_google_calendar_events", mock_get_events)
+    monkeypatch.setattr(gc_routes, "get_google_calendar_events_with_truncation", mock_get_events)
 
     with pytest.raises(HTTPException) as exc_info:
         await gc_routes.list_google_calendar_events(
@@ -76,7 +76,7 @@ async def test_capture_gaps_masks_provider_error_detail(monkeypatch):
     monkeypatch.setattr(gc_routes, "run_blocking", AsyncMock(return_value=("fake-token", {})))
     monkeypatch.setattr(
         gc_routes,
-        "get_google_calendar_events",
+        "get_google_calendar_events_with_truncation",
         AsyncMock(side_effect=RuntimeError("Google DNS resolution failure for apis.google.internal:5000")),
     )
 
@@ -107,7 +107,7 @@ async def test_capture_gaps_masks_retry_error_detail(monkeypatch):
             raise RuntimeError("Authentication failed: error 401 token expired")
         raise RuntimeError("Google API Rate limit exceeded: quota project 918239123 exhausted")
 
-    monkeypatch.setattr(gc_routes, "get_google_calendar_events", mock_get_events)
+    monkeypatch.setattr(gc_routes, "get_google_calendar_events_with_truncation", mock_get_events)
 
     with pytest.raises(HTTPException) as exc_info:
         await gc_routes.get_calendar_capture_gaps(

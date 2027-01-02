@@ -33,18 +33,25 @@ def calendar_route_harness() -> Iterator[SimpleNamespace]:
     )
 
     async def get_events(**_kwargs):
-        return [
-            {
-                "id": "event-1",
-                "summary": "Planning",
-                "htmlLink": "https://calendar.example/event-1",
-            }
-        ]
+        return (
+            [
+                {
+                    "id": "event-1",
+                    "summary": "Planning",
+                    "htmlLink": "https://calendar.example/event-1",
+                }
+            ],
+            False,
+        )
 
     async def refresh_token(_uid, _integration):
         return None
 
-    calendar_tools = _module("utils.retrieval.tools.calendar_tools", get_google_calendar_events=get_events)
+    calendar_tools = _module(
+        "utils.retrieval.tools.calendar_tools",
+        get_google_calendar_events=get_events,
+        get_google_calendar_events_with_truncation=get_events,
+    )
     calendar_linking = _module("utils.conversations.calendar_linking", select_capture_gaps=MagicMock())
     google_utils = _module(
         "utils.retrieval.tools.google_utils", refresh_google_token=refresh_token, GoogleAPIError=Exception

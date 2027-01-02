@@ -29,12 +29,12 @@ def _install_fakes(monkeypatch):
         # Mirror Google: an empty or inverted window is a provider-side 400.
         if kwargs["time_min"] and kwargs["time_max"] and kwargs["time_max"] <= kwargs["time_min"]:
             raise RuntimeError("Google Calendar API error 400: timeRangeEmpty")
-        return []
+        return [], False
 
     get_events = AsyncMock(side_effect=fake_google_events)
     attempted = []
     monkeypatch.setattr(gc_routes, "run_blocking", run_blocking)
-    monkeypatch.setattr(gc_routes, "get_google_calendar_events", get_events)
+    monkeypatch.setattr(gc_routes, "get_google_calendar_events_with_truncation", get_events)
     monkeypatch.setattr(gc_routes, "emit_sync_attempted", lambda ctx: attempted.append(ctx))
     monkeypatch.setattr(gc_routes, "emit_sync_failed", lambda ctx, err: None)
     monkeypatch.setattr(gc_routes, "emit_sync_succeeded", lambda ctx, item_count: None)

@@ -31,7 +31,7 @@ from utils.integration_telemetry import (
 )
 from utils.executors import db_executor, run_blocking
 from utils.other import endpoints as auth
-from utils.retrieval.tools.calendar_tools import get_google_calendar_events
+from utils.retrieval.tools.calendar_tools import get_google_calendar_events_with_truncation
 from utils.retrieval.tools.google_utils import refresh_google_token
 
 router = APIRouter()
@@ -254,12 +254,10 @@ async def list_google_calendar_events(
         app_version=x_app_version,
         app_build=x_app_build,
     )
-    completeness: dict = {}
     emit_sync_attempted(telemetry_context)
 
     try:
-        events = await get_google_calendar_events(
-            truncation_out=completeness,
+        events, truncated = await get_google_calendar_events_with_truncation(
             uid=uid,
             access_token=access_token,
             time_min=time_min,
@@ -275,10 +273,8 @@ async def list_google_calendar_events(
         if "error 401" in error_msg.lower() or "authentication failed" in error_msg.lower():
             new_token = await refresh_google_token(uid, integration)
             if new_token:
-                completeness.clear()
                 try:
-                    events = await get_google_calendar_events(
-                        truncation_out=completeness,
+                    events, truncated = await get_google_calendar_events_with_truncation(
                         uid=uid,
                         access_token=new_token,
                         time_min=time_min,
@@ -305,7 +301,7 @@ async def list_google_calendar_events(
     converted_events = [converted for event in events if (converted := _event_to_response(event))]
     emit_sync_succeeded(telemetry_context, item_count=len(converted_events))
     if response:
-        response.headers['X-Omi-Truncated'] = str(completeness.get('truncated', False)).lower()
+        response.headers['X-Omi-Truncated'] = str(truncated).lower()
     return converted_events
 
 
@@ -342,11 +338,9 @@ async def get_calendar_capture_gaps(
         operation='fetch_events_for_capture_gaps',
         uid=uid,
     )
-    completeness: dict = {}
     emit_sync_attempted(telemetry_context)
     try:
-        events = await get_google_calendar_events(
-            truncation_out=completeness,
+        events, events_truncated = await get_google_calendar_events_with_truncation(
             uid=uid,
             access_token=access_token,
             time_min=start,
@@ -358,10 +352,8 @@ async def get_calendar_capture_gaps(
         if "error 401" in error_msg.lower() or "authentication failed" in error_msg.lower():
             new_token = await refresh_google_token(uid, integration)
             if new_token:
-                completeness.clear()
                 try:
-                    events = await get_google_calendar_events(
-                        truncation_out=completeness,
+                    events, events_truncated = await get_google_calendar_events_with_truncation(
                         uid=uid,
                         access_token=new_token,
                         time_min=start,
@@ -393,7 +385,7 @@ async def get_calendar_capture_gaps(
         date_field='started_at',
     )
 
-    truncated = completeness.get('truncated', False) or len(conversations or []) >= CAPTURE_GAPS_MAX_CONVERSATIONS
+    truncated = events_truncated or len(conversations or []) >= CAPTURE_GAPS_MAX_CONVERSATIONS
     if response:
         response.headers['X-Omi-Truncated'] = str(truncated).lower()
     gaps = [CalendarCaptureGap(**row, truncated=truncated) for row in select_capture_gaps(events, conversations or [])]

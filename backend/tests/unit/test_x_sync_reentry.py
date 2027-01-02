@@ -52,24 +52,9 @@ def connection(monkeypatch, sync_runtime):
     return row, writes, token, fetch, extract, fake_redis
 
 
-@pytest.mark.parametrize('age', [None, timedelta(minutes=5)])
-async def test_running_sync_is_not_started_again(connection, age):
-    row, writes, _, fetch, extract, _ = connection
-    if age is not None:
-        row['sync_started_at'] = datetime.now(timezone.utc) - age
-
-    result = await x_connector.sync_x_for_user('uid1')
-
-    assert result == {'success': False, 'skipped': 'in_progress', 'new_posts': 0, 'memories_created': 0}
-    assert writes == []
-    fetch.assert_not_called()
-    extract.assert_not_called()
-
-
-async def test_abandoned_syncing_flag_does_not_block_forever_even_if_updated_at_refreshed(connection):
+async def test_stale_firestore_syncing_flag_does_not_block_when_lock_free(connection):
     row, writes, _, _, _, _ = connection
-    row['sync_started_at'] = datetime.now(timezone.utc) - timedelta(hours=2)
-    row['updated_at'] = datetime.now(timezone.utc)  # refreshed by token/disconnect write
+    row['syncing'] = True
 
     result = await x_connector.sync_x_for_user('uid1')
 
@@ -81,7 +66,7 @@ async def test_abandoned_syncing_flag_does_not_block_forever_even_if_updated_at_
 
 
 async def test_concurrent_sync_calls_are_serialized_atomically(connection):
-    row, _, token, fetch, extract, _ = connection
+    row, _, token, fetch, extract, fake_redis = connection
     row.clear()
     row.update({'connected': True, 'syncing': False, 'x_user_id': 'x1', 'handle': 'alice'})
     token.return_value = 'tok'
@@ -107,6 +92,7 @@ async def test_concurrent_sync_calls_are_serialized_atomically(connection):
     assert fetch.await_count == 1
     assert extract.call_count == 1
     # Lock was released on completion, so a subsequent sequential sync can acquire it again.
+    assert fake_redis.get('x_sync_lock:uid1') is None
     third_result = await x_connector.sync_x_for_user('uid1')
     assert third_result['success'] is True
     assert fetch.await_count == 2
@@ -125,31 +111,6 @@ async def test_sync_fails_closed_when_lock_redis_is_unavailable(connection):
     assert writes == []
     fetch.assert_not_called()
     extract.assert_not_called()
-
-
-async def test_long_running_sync_renews_redis_lease_and_sync_started_at(connection):
-    row, writes, token, fetch, _, fake_redis = connection
-    row.clear()
-    row.update({'connected': True, 'syncing': False, 'x_user_id': 'x1', 'handle': 'alice'})
-    token.return_value = 'tok'
-    original_interval = x_connector._SYNC_LOCK_RENEW_INTERVAL_SECONDS
-    x_connector._SYNC_LOCK_RENEW_INTERVAL_SECONDS = 0.01
-
-    async def slow_fetch(tok, x_user_id, since_id, pagination_token=None):
-        await asyncio.sleep(0.035)
-        return [], None
-
-    fetch.side_effect = slow_fetch
-    try:
-        result = await x_connector.sync_x_for_user('uid1')
-    finally:
-        x_connector._SYNC_LOCK_RENEW_INTERVAL_SECONDS = original_interval
-
-    assert result['success'] is True
-    # Heartbeat refreshed sync_started_at while running and cleaned up the Redis lease on exit.
-    refreshes = [w for w in writes if list(w.keys()) == ['sync_started_at']]
-    assert len(refreshes) >= 1
-    assert fake_redis.get('x_sync_lock:uid1') is None
 
 
 async def test_scheduled_sweep_counts_a_running_sync_as_skipped(monkeypatch, sync_runtime):

@@ -498,7 +498,7 @@ async def delete_google_calendar_event(access_token: str, event_id: str) -> bool
     return True
 
 
-async def get_google_calendar_events(
+async def get_google_calendar_events_with_truncation(
     access_token: str,
     time_min: Optional[datetime] = None,
     time_max: Optional[datetime] = None,
@@ -508,8 +508,7 @@ async def get_google_calendar_events(
     uid: Optional[str] = None,
     selections: Optional[Dict[str, Any]] = None,
     on_degraded: Optional[Callable[[], None]] = None,
-    truncation_out: Optional[dict] = None,
-) -> List[Dict[str, Any]]:
+) -> tuple[List[Dict[str, Any]], bool]:
     try:
         async with asyncio.timeout(20):
             return await _get_selected_calendar_events(
@@ -521,12 +520,16 @@ async def get_google_calendar_events(
                 uid=uid,
                 selections=selections,
                 on_degraded=on_degraded,
-                truncation_out=truncation_out,
             )
     except GoogleAPIError:
         if uid:
             google_calendar_catalog_cache.invalidate(uid)
         raise
+
+
+async def get_google_calendar_events(*args: Any, **kwargs: Any) -> List[Dict[str, Any]]:
+    events, _ = await get_google_calendar_events_with_truncation(*args, **kwargs)
+    return events
 
 
 async def _get_selected_calendar_events(
@@ -539,21 +542,21 @@ async def _get_selected_calendar_events(
     uid: Optional[str] = None,
     selections: Optional[Dict[str, Any]] = None,
     on_degraded: Optional[Callable[[], None]] = None,
-    truncation_out: Optional[dict] = None,
-) -> List[Dict[str, Any]]:
+) -> tuple[List[Dict[str, Any]], bool]:
     """Read only the owner's selected calendars, globally ordered and bounded.
 
-    Each calendar has its own pagination cursor. Calendar-qualified references
-    preserve identity through linking, import dedupe and later event mutations.
-    Callers without an Omi owner retain the legacy primary-only helper contract.
+    Returns ``(events, truncated)`` where ``truncated`` is True if any selected
+    calendar could not be read, an unread page remained, or results were capped
+    at ``max_results``.
     """
     now = datetime.now(timezone.utc)
     time_min = (time_min or now).astimezone(timezone.utc)
     time_max = (time_max or (time_min + timedelta(days=7))).astimezone(timezone.utc)
+    truncated = False
 
     def degraded():
-        if truncation_out is not None:
-            truncation_out['truncated'] = True
+        nonlocal truncated
+        truncated = True
         if on_degraded is not None:
             on_degraded()
 
@@ -617,10 +620,8 @@ async def _get_selected_calendar_events(
                     event['id'] = event_reference(calendar_id, provider_id)
                 events.append(event)
             page = data.get('nextPageToken')
-            if len(events) >= max_results and truncation_out is not None:
-                truncation_out['truncated'] = True
-                if page or len(events) > max_results:
-                    truncation_out['more_pages'] = True
+            if len(events) >= max_results and (page or len(events) > max_results):
+                truncated = True
             if len(events) >= max_results or not page:
                 break
             if not isinstance(page, str) or page in seen_pages:
@@ -639,11 +640,9 @@ async def _get_selected_calendar_events(
             )
 
         collected.sort(key=starts_at)
-    if truncation_out is not None and len(collected) >= max_results:
-        truncation_out['truncated'] = True
-        if len(collected) > max_results:
-            truncation_out['more_pages'] = True
-    return collected[:max_results]
+    if len(collected) > max_results:
+        truncated = True
+    return collected[:max_results], truncated
 
 
 async def _newest_past_events(
@@ -668,17 +667,15 @@ async def _newest_past_events(
         logger.info("📅 Searching calendar window %s", months_back + 1)
 
         # Google lists a window oldest first, so read it whole: cutting here would drop the newest events
-        completeness: dict = {}
-        window = await get_google_calendar_events(
+        window, window_truncated = await get_google_calendar_events_with_truncation(
             uid=uid,
             access_token=access_token,
             time_min=search_start,
             time_max=search_end,
             max_results=2500,
             on_degraded=on_degraded,
-            truncation_out=completeness,
         )
-        range_partial |= completeness.get('more_pages', False)
+        range_partial |= window_truncated
         for event in window:
             event_id = event.get('id')
             if event_id in seen_ids:

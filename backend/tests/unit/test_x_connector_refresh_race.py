@@ -58,11 +58,29 @@ async def test_concurrent_refresh_retries_only_firestore(grant, monkeypatch):
     assert [call.kwargs['data']['token'] for call in x.httpx.post.call_args_list] == ['R2']
 
 
-async def test_lock_unavailable_fails_closed(grant, monkeypatch):
+async def test_redis_unavailable_does_not_block_refresh(grant, monkeypatch):
     monkeypatch.setattr(x.redis_db.r, 'set', Mock(side_effect=ConnectionError()))
-    monkeypatch.setattr(x, '_refresh', AsyncMock())
-    assert await x.get_valid_access_token('u') is None
-    x._refresh.assert_not_awaited()
+    refresh = AsyncMock(return_value={'access_token': 'new', 'refresh_token': 'R2'})
+    monkeypatch.setattr(x, '_refresh', refresh)
+    assert await x.get_valid_access_token('u') == 'new'
+    refresh.assert_awaited_once_with('R1')
+    assert grant[KEY]['refresh_token'] == 'R2'
+
+
+async def test_cross_worker_refresh_failure_rereads_committed_fresh_token(grant, monkeypatch):
+    from datetime import datetime, timedelta, timezone
+
+    async def stale_refresh(_refresh_token):
+        # Simulate another worker rotating and persisting a fresh token before our call fails.
+        grant[KEY].update(
+            access_token='from-other-worker',
+            refresh_token='R2',
+            expires_at=(datetime.now(timezone.utc) + timedelta(hours=1)).isoformat(),
+        )
+        raise RuntimeError('invalid_grant')
+
+    monkeypatch.setattr(x, '_refresh', AsyncMock(side_effect=stale_refresh))
+    assert await x.get_valid_access_token('u') == 'from-other-worker'
 
 
 async def test_disconnect_rejects_rotation(grant, monkeypatch):

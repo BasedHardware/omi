@@ -5,6 +5,7 @@ from typing import Dict, Any, List, Optional
 from google.cloud import firestore
 from pydantic import BaseModel, Field
 from models.shared import StatusResponse
+import asyncio
 import os
 import secrets
 import json
@@ -13,6 +14,7 @@ import httpx
 
 import database.users as users_db
 import database.redis_db as redis_db
+from utils.async_tasks import gather_safe
 from utils.other import endpoints as auth
 from utils.log_sanitizer import sanitize
 from utils.executors import db_executor, run_blocking
@@ -660,9 +662,16 @@ async def get_clickup_lists(space_id: str, uid: str = Depends(auth.get_current_u
     if not data.get('access_token'):
         raise HTTPException(status_code=401, detail="ClickUp not authenticated")
 
-    async def fetch(path, key, page=None):
-        nonlocal data
+    max_list_pages = 5
+    max_total_requests = 25
+    requests_used = 0
 
+    async def fetch(path, key, page=None):
+        nonlocal data, requests_used
+
+        requests_used += 1
+        if requests_used > max_total_requests:
+            raise HTTPException(status_code=502, detail="Too many ClickUp pagination requests")
         suffix = '' if page is None else f'&page={page}'
 
         async def _request(client, token):
@@ -683,7 +692,7 @@ async def get_clickup_lists(space_id: str, uid: str = Depends(auth.get_current_u
 
     async def fetch_lists(path):
         items = []
-        for page in range(20):
+        for page in range(max_list_pages):
             batch = await fetch(path, 'lists', page)
             items.extend(batch)
             if len(batch) < 100:
@@ -691,22 +700,43 @@ async def get_clickup_lists(space_id: str, uid: str = Depends(auth.get_current_u
         return items
 
     try:
-        lists = await fetch_lists(f'space/{space_id}/list')
-        folders = await fetch(f'space/{space_id}/folder', 'folders')
-        # Empty embedded lists are authoritative. Budget only distinct missing folders.
-        missing = {}
-        for folder in folders:
-            if not isinstance(folder.get('lists'), list):
-                if not folder.get('id'):
-                    raise HTTPException(status_code=502, detail="Missing ClickUp folder ID")
-                missing[str(folder['id'])] = None
-        if len(missing) > 10:
-            raise HTTPException(status_code=502, detail="Too many ClickUp folders missing lists")
-        for folder_id in missing:
-            missing[folder_id] = await fetch_lists(f'folder/{folder_id}/list')
-        for folder in folders:
-            embedded = folder.get('lists')
-            lists.extend(embedded if isinstance(embedded, list) else missing[str(folder['id'])])
+        async with asyncio.timeout(20):
+            lists = await fetch_lists(f'space/{space_id}/list')
+            folders = await fetch(f'space/{space_id}/folder', 'folders')
+            # Empty embedded lists are authoritative. Budget only distinct missing folders.
+            missing_ids = []
+            seen_missing = set()
+            for folder in folders:
+                if not isinstance(folder.get('lists'), list):
+                    if not folder.get('id'):
+                        raise HTTPException(status_code=502, detail="Missing ClickUp folder ID")
+                    folder_id = str(folder['id'])
+                    if folder_id not in seen_missing:
+                        seen_missing.add(folder_id)
+                        missing_ids.append(folder_id)
+            if len(missing_ids) > 10:
+                raise HTTPException(status_code=502, detail="Too many ClickUp folders missing lists")
+            missing: Dict[str, List[Dict[str, Any]]] = {}
+            if missing_ids:
+
+                async def _fetch_folder(folder_id: str) -> tuple[str, List[Dict[str, Any]]]:
+                    return folder_id, await fetch_lists(f'folder/{folder_id}/list')
+
+                fanout = await gather_safe(
+                    *[_fetch_folder(fid) for fid in missing_ids],
+                    label='clickup_folder_lists',
+                    max_concurrency=4,
+                )
+                for item in fanout:
+                    if not item.ok:
+                        if item.exception is not None:
+                            raise item.exception
+                        raise HTTPException(status_code=502, detail="Failed to fetch ClickUp lists")
+                    folder_id, folder_lists = item.value
+                    missing[folder_id] = folder_lists
+            for folder in folders:
+                embedded = folder.get('lists')
+                lists.extend(embedded if isinstance(embedded, list) else missing[str(folder['id'])])
 
         unique = {}
         for item in lists:

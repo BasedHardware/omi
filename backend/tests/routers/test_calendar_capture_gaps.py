@@ -51,7 +51,9 @@ def _conversation(start: datetime, end: datetime, *, discarded: bool = False) ->
 def _run_gaps(events, conversations):
     with (
         patch.object(gc, '_get_google_calendar_token', MagicMock(return_value=('token', {'connected': True}))),
-        patch.object(gc, 'get_google_calendar_events', AsyncMock(return_value=events)) as fetch,
+        patch.object(
+            gc, 'get_google_calendar_events_with_truncation', AsyncMock(return_value=(events, False))
+        ) as fetch,
         patch.object(
             gc.conversations_db,
             'get_conversations',

@@ -165,14 +165,14 @@ def test_oauth_token_auto_enable_saves_requested_access() -> None:
     with _loaded_oauth_router() as (oauth, _firebase_auth, apps_db):
         oauth.is_user_app_enabled = lambda _uid, _app_id: False
         apps_db.get_app_by_id_db = lambda app_id: {'id': app_id, 'capabilities': ['chat']}
+        bound_csrf = f"matching-csrf-token.{oauth._oauth_access_digest('app-1', {'capability:chat'})}"
         asyncio.run(
             oauth.oauth_token(
                 firebase_id_token='token',
                 app_id='app-1',
                 state='opaque',
-                csrf_token='matching-csrf-token',
-                oauth_csrf_cookie='matching-csrf-token',
-                oauth_access_cookie=oauth._oauth_access_digest('app-1', {'capability:chat'}),
+                csrf_token=bound_csrf,
+                oauth_csrf_cookie=bound_csrf,
             )
         )
         oauth.enable_app.assert_called_once_with('user-1', 'app-1', True, {'capability:chat'})

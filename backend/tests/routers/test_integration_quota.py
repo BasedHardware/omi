@@ -84,35 +84,34 @@ def api(monkeypatch):
 
 
 @pytest.mark.parametrize(
-    'path,policy,per_user,app_wide',
+    'path,policy,per_user',
     [
-        (CONVERSATIONS, 'integration:conversations_read', 60, 600),
-        (SEARCH, 'integration:search', 60, 600),
-        (MEMORIES, 'integration:memories_read', 120, 1200),
-        (TASKS, 'integration:tasks_read', 120, 1200),
+        (CONVERSATIONS, 'integration:conversations_read', 60),
+        (SEARCH, 'integration:search', 60),
+        (MEMORIES, 'integration:memories_read', 120),
+        (TASKS, 'integration:tasks_read', 120),
     ],
 )
-def test_read_quota_is_per_user_and_app_wide(api, path, policy, per_user, app_wide):
+def test_read_quota_is_per_user_without_flat_app_wide_cap(api, path, policy, per_user):
     for _ in range(per_user):
         assert api(path).status_code == 200
     assert api.spent[('app:app-1:uid:uid-1', policy)] == per_user
     refused = api(path)
     assert refused.status_code == 429
     assert refused.headers['Retry-After'] == '3600'
-    # A second user succeeds under the 10x app-wide ceiling, until the app-wide ceiling is spent.
+    # A second user is never throttled by a flat app-wide bucket.
     assert api(path, uid='uid-2').status_code == 200
-    api.spent[('app:app-1', f'{policy}_app')] = app_wide
-    app_refused = api(path, uid='fresh-uid')
-    assert app_refused.status_code == 429
-    assert app_refused.headers['Retry-After'] == '3600'
-    assert api.spent[('app:app-1', f'{policy}_app')] == app_wide + 1
+    assert ('app:app-1', f'{policy}_app') not in api.spent
 
 
-@pytest.mark.parametrize(
-    'path',
-    [CONVERSATIONS, SEARCH, MEMORIES, TASKS, f'{BASE}/user/conversations', f'{BASE}/user/memories'],
-)
-def test_limiter_outage_refuses_without_touching_the_store(api, path):
+@pytest.mark.parametrize('path', [CONVERSATIONS, SEARCH, MEMORIES, TASKS])
+def test_read_limiter_outage_fails_open(api, path):
+    api.limiter.side_effect = redis.exceptions.RedisError('down')
+    assert api(path).status_code == 200
+
+
+@pytest.mark.parametrize('path', [f'{BASE}/user/conversations', f'{BASE}/user/memories'])
+def test_write_limiter_outage_refuses_without_touching_the_store(api, path):
     api.limiter.side_effect = redis.exceptions.RedisError('down')
     assert api(path).status_code == 503
     assert api.stores.method_calls == []
@@ -129,9 +128,40 @@ def test_app_the_user_has_not_enabled_spends_no_quota(api, path):
 
 
 @pytest.mark.parametrize('path', [CONVERSATIONS, SEARCH])
-def test_transcript_segments_have_no_unlimited_value(api, path):
-    assert api(path, max_transcript_segments=-1).status_code == 422
+def test_transcript_segments_legacy_minus_one_clamps_to_1000(api, path, monkeypatch):
+    segments = [
+        {
+            'text': f's{i}',
+            'speaker': 'SPEAKER_00',
+            'speaker_id': 0,
+            'is_user': True,
+            'start': float(i),
+            'end': float(i) + 0.5,
+        }
+        for i in range(1050)
+    ]
+    conv = {
+        'id': 'c1',
+        'created_at': '2026-01-01T00:00:00+00:00',
+        'source': 'omi',
+        'structured': {'title': 'T', 'overview': 'O', 'category': 'other'},
+        'transcript_segments': segments,
+    }
+    monkeypatch.setattr(integration.media_disclosure, 'visible_cards', lambda _uid, rows, **_k: list(rows))
+    monkeypatch.setattr(integration.transcribing_hold, 'project', lambda row: dict(row))
+    integration.history_gate.HistoryGate.return_value.row.side_effect = lambda row: row
+    integration.history_gate.HistoryGate.return_value.hides.return_value = False
+    if path == CONVERSATIONS:
+        api.stores.conversations.return_value = [conv]
+    else:
+        api.stores.search.return_value = dict(items=[{'id': 'c1'}], total_pages=1, current_page=1, per_page=10)
+        monkeypatch.setattr(integration.conversations_db, 'get_conversations_by_id', lambda *_a, **_k: [conv])
+
+    resp = api(path, max_transcript_segments=-1)
+    assert resp.status_code == 200
+    assert len(resp.json()['conversations'][0]['transcript_segments']) == 1000
     assert api(path, max_transcript_segments=0).status_code == 200
+    assert api(path, max_transcript_segments=-2).status_code == 422
 
 
 @pytest.mark.parametrize('path', [CONVERSATIONS, MEMORIES, TASKS])
@@ -141,20 +171,16 @@ def test_offset_is_bounded(api, path):
 
 
 @pytest.mark.parametrize(
-    'path,policy,per_user,app_wide',
+    'path,policy,per_user',
     [
-        (f'{BASE}/user/conversations', 'integration:conversations', 10, 100),
-        (f'{BASE}/user/memories', 'integration:memories', 60, 600),
+        (f'{BASE}/user/conversations', 'integration:conversations', 10),
+        (f'{BASE}/user/memories', 'integration:memories', 60),
     ],
 )
-def test_write_quota_is_per_user_and_app_wide(api, path, policy, per_user, app_wide):
+def test_write_quota_is_per_user_without_flat_app_wide_cap(api, path, policy, per_user):
     for _ in range(per_user):
         assert api(path).status_code == 200
     assert api(path).status_code == 429
-    # A second user succeeds under the app-wide ceiling, until the app-wide ceiling is spent.
+    # A second user succeeds without hitting a flat app-wide cap.
     assert api(path, uid='uid-2').status_code == 200
-    api.spent[('app:app-1', f'{policy}_app')] = app_wide
-    refused = api(path, uid='fresh-uid')
-    assert refused.status_code == 429
-    assert refused.headers['Retry-After'] == '3600'
-    assert api.spent[('app:app-1', f'{policy}_app')] == app_wide + 1
+    assert ('app:app-1', f'{policy}_app') not in api.spent

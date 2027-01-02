@@ -100,41 +100,22 @@ _PROTECTED_RESOURCE_METADATA_PATH = "/.well-known/oauth-protected-resource"
 _RESOURCE_METADATA_PARAM = re.compile(r'(?:^|[\s,])resource_metadata\s*=\s*(?:"([^"]+)"|([^\s,]+))', re.I)
 
 
-def _url_origin_key(url: str) -> Optional[tuple[str, str, int]]:
+def _is_https_url(url: str) -> bool:
     try:
         parsed = urlsplit(url)
-        if parsed.scheme not in ('http', 'https') or not parsed.hostname:
-            return None
-        port = parsed.port
+        if parsed.scheme != 'https' or not parsed.hostname:
+            return False
+        _ = parsed.port
     except ValueError:
-        return None
-    if port is None:
-        port = 443 if parsed.scheme == 'https' else 80
-    return parsed.scheme, parsed.hostname.lower(), port
-
-
-def _is_oauth_origin_allowed(origin: tuple[str, str, int]) -> bool:
-    return origin[0] == 'https'
-
-
-def oauth_endpoint_hosts_match(*urls: str) -> bool:
-    """OAuth endpoints must share one HTTPS origin, which can differ from the resource."""
-    if not urls:
         return False
-    origin = _url_origin_key(urls[0])
-    return (
-        origin is not None
-        and _is_oauth_origin_allowed(origin)
-        and all(_url_origin_key(url) == origin for url in urls[1:])
-    )
+    return True
 
 
 async def _get_metadata(client: httpx.AsyncClient, url: str, *, uid: str) -> dict[str, Any]:
-    origin = _url_origin_key(url)
-    if origin is None:
+    if not _is_https_url(url):
         return {}
     try:
-        # Follow redirects by hand so every hop is re-checked and pinned.
+        # Follow valid HTTPS redirects by hand so every hop is re-checked and IP-pinned.
         for _ in range(_MAX_METADATA_REDIRECTS + 1):
             response = await pinned_request(
                 client,
@@ -145,7 +126,7 @@ async def _get_metadata(client: httpx.AsyncClient, url: str, *, uid: str) -> dic
             )
             if response.is_redirect and response.headers.get("location"):
                 next_url = urljoin(url, response.headers["location"])
-                if _url_origin_key(next_url) != origin:
+                if not _is_https_url(next_url):
                     return {}
                 url = next_url
                 continue
@@ -162,21 +143,16 @@ async def _get_metadata(client: httpx.AsyncClient, url: str, *, uid: str) -> dic
 async def _get_authorization_server_metadata(
     client: httpx.AsyncClient, url: str, *, uid: str
 ) -> Optional[dict[str, Any]]:
-    origin = _url_origin_key(url)
-    if origin is None or not _is_oauth_origin_allowed(origin):
+    if not _is_https_url(url):
         return None
     data = await _get_metadata(client, url, uid=uid)
     for key in ("authorization_endpoint", "token_endpoint"):
-        if not isinstance(data.get(key), str) or not data[key]:
+        if not isinstance(data.get(key), str) or not _is_https_url(data[key]):
             return None
-    endpoints = [data["authorization_endpoint"], data["token_endpoint"]]
     registration = data.get("registration_endpoint")
     if registration is not None and registration != "":
-        if not isinstance(registration, str):
+        if not isinstance(registration, str) or not _is_https_url(registration):
             return None
-        endpoints.append(registration)
-    if not oauth_endpoint_hosts_match(*endpoints):
-        return None
     return {
         "authorization_endpoint": data["authorization_endpoint"],
         "token_endpoint": data["token_endpoint"],

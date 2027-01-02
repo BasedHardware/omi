@@ -58,10 +58,9 @@ func userPolicy() apix.Policy {
 	}
 }
 
-// readLimit declares a Python read bucket. The handler charges it for both app:{app_id} and
-// app:{app_id}:uid:{uid}, keys the shell cannot make.
+// readLimit declares a Python per-(app, user) read bucket (fail-open on Redis outage).
 func readLimit(name string, perHour int) apix.RateLimit {
-	return apix.RateLimit{Name: "integration:" + name, Subject: apix.SubjectCustom, Max: perHour, Window: time.Hour, Outage: apix.OutageRefuse}
+	return apix.RateLimit{Name: "integration:" + name, Subject: apix.SubjectCustom, Max: perHour, Window: time.Hour, Outage: apix.OutageAllow}
 }
 
 func appPolicy(domain apix.DataDomain, maxBody int64, limit apix.RateLimit) apix.Policy {

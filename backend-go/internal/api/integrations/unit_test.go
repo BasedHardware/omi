@@ -63,7 +63,7 @@ func TestAppReadsDeclarePythonsRateLimits(t *testing.T) {
 		if !strings.HasPrefix(route.Pattern, "/v2/") {
 			continue
 		}
-		if limit.Window != time.Hour || limit.Outage != apix.OutageRefuse || limit.Subject != apix.SubjectCustom {
+		if limit.Window != time.Hour || limit.Outage != apix.OutageAllow || limit.Subject != apix.SubjectCustom {
 			t.Errorf("%s limit = %+v", route.Pattern, limit)
 		}
 		got[route.Pattern] = limit.Max

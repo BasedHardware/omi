@@ -2,7 +2,7 @@ from utils.generated_compute import require_generated_compute, generated_compute
 
 # async-blockers: no-import-scope
 # async-blockers: no-changed-range-scope  # pre-existing patterns surfaced by type-annotation import changes
-from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse
 from fastapi.templating import Jinja2Templates
 from typing import Any, Callable, Dict, List, Literal, Optional, cast
@@ -28,6 +28,7 @@ from utils.retrieval.tools.google_utils import (
     GOOGLE_INTEGRATION_KEY,
     google_integration_has_scope,
 )
+from utils import x_connector
 import logging
 
 logger = logging.getLogger(__name__)
@@ -354,29 +355,49 @@ def save_integration(app_key: str, data: IntegrationData, uid: str = Depends(aut
     return {"status": "ok", "app_key": app_key}
 
 
+def _revoke_google_token(refresh_token: str) -> None:
+    try:
+        httpx.post('https://oauth2.googleapis.com/revoke', data={'token': refresh_token}, timeout=5).raise_for_status()
+    except Exception as exc:
+        logger.warning('Google token revocation failed (error_type=%s)', type(exc).__name__)
+
+
 @router.delete("/v1/integrations/{app_key}", status_code=204, tags=['integrations'])
-def delete_integration(app_key: str, uid: str = Depends(auth.get_current_user_uid)):
+def delete_integration(
+    app_key: str,
+    background_tasks: BackgroundTasks,
+    uid: str = Depends(auth.get_current_user_uid),
+):
     """Delete an integration connection.
 
     Deleting a derived integration deletes the grant it rides on — there is no
-    separate token to revoke.
+    separate token to revoke. Upstream token revocation runs in BackgroundTasks
+    so disconnects never block on a 5s provider round-trip.
     """
     if app_key in DERIVED_INTEGRATIONS:
         app_key = DERIVED_INTEGRATIONS[app_key][0]
 
+    if app_key == x_connector.INTEGRATION_KEY:
+        integration = users_db.get_integration(uid, app_key)
+        if not integration:
+            raise HTTPException(status_code=404, detail="Integration not found")
+        refresh_token = x_connector.disconnect(uid, revoke=False)
+        if refresh_token:
+            background_tasks.add_task(x_connector._revoke, refresh_token)
+        return None
+
+    refresh_token = None
     if app_key == GOOGLE_INTEGRATION_KEY:
         integration = users_db.get_integration(uid, app_key) or {}
-        if refresh := integration.get('refresh_token'):
-            try:
-                httpx.post(
-                    'https://oauth2.googleapis.com/revoke', data={'token': refresh}, timeout=5
-                ).raise_for_status()
-            except Exception as exc:
-                logger.warning('Google token revocation failed (error_type=%s)', type(exc).__name__)
+        refresh_token = integration.get('refresh_token')
+
     success = users_db.delete_integration(uid, app_key)
 
     if not success:
         raise HTTPException(status_code=404, detail="Integration not found")
+
+    if refresh_token:
+        background_tasks.add_task(_revoke_google_token, refresh_token)
 
     return None
 
