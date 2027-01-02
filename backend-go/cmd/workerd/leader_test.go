@@ -9,6 +9,7 @@ import (
 )
 
 func TestLeaderIsExclusiveAndFailsOver(t *testing.T) {
+	t.Parallel()
 	_, _, pool, _ := openSessionHTTPTestStores(t)
 	dsn := pool.Config().ConnString()
 	a, b := &leader{dsn: dsn}, &leader{dsn: dsn}
@@ -26,6 +27,7 @@ func TestLeaderIsExclusiveAndFailsOver(t *testing.T) {
 }
 
 func TestAgeSamplesComeFromTheLeaderOnly(t *testing.T) {
+	t.Parallel()
 	store, _, pool, _ := openSessionHTTPTestStores(t)
 	dsn := pool.Config().ConnString()
 	holder, follower := &leader{dsn: dsn}, &leader{dsn: dsn}
@@ -61,6 +63,7 @@ func TestAgeSamplesComeFromTheLeaderOnly(t *testing.T) {
 }
 
 func TestWorkerdDisconnectSettings(t *testing.T) {
+	t.Parallel()
 	_, _, db, _ := openSessionHTTPTestStores(t)
 	cfg, err := readConfig(envLookup(map[string]string{"DATABASE_URL": db.Config().ConnString()}), true)
 	if err != nil {

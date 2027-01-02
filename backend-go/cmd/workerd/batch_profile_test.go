@@ -24,6 +24,7 @@ import (
 )
 
 func TestBatchAuthorities(t *testing.T) {
+	t.Parallel()
 	for _, test := range []string{"paid", "substantial", "transient", "cached", "cached_renewal", "cached_consent", "photo", "bad_photo_flag", "correction", "assigned", "basic", "bad_limits", "bad_provider", "manual", "uncertain", "trial", "renewal", "custom", "mapping", "auth", "no_identity", "revoked_consent", "revoked_byok", "revoked_funding", "revoked_timezone", "revoked_name", "preclaim_consent", "disabled", "mismatch", "consent", "missing", "plus", "expired", "promo", "ambiguous", "held", "people", "action_items", "dream_vocabulary", "integrations", "screen_activity", "meetings", "language", "calendar", "unknown_speaker", "policy"} {
 		t.Run(test, func(t *testing.T) { runBatchProof(t, "authority_"+test) })
 	}

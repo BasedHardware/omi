@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
 	"os"
 	"testing"
 
@@ -27,7 +28,33 @@ const (
 	// RequiredEnv names the variable that, when set to 1, turns a missing emulator from a
 	// skip into a failure.
 	RequiredEnv = "TEST_FIRESTORE_REQUIRED"
+
+	// takenEnv holds the emulator's address after TakeHost.
+	takenEnv = "TEST_FIRESTORE_TAKEN_HOST"
 )
+
+// TakeHost removes HostEnv from this process's environment, where Host still finds the address.
+// The Firestore client dials HostEnv itself and then drops a store's accounting and proxies, so
+// without this every test that needs either must clear the variable with Setenv, which a parallel
+// test may not do. Call it from TestMain; the package's tests then read Host, not HostEnv.
+func TakeHost() error {
+	host := os.Getenv(HostEnv)
+	if host == "" {
+		return nil
+	}
+	return errors.Join(os.Setenv(takenEnv, host), os.Unsetenv(HostEnv))
+}
+
+// Host returns the emulator's address, or an empty string when there is no emulator.
+func Host() string { return cmp.Or(os.Getenv(HostEnv), os.Getenv(takenEnv)) }
+
+// hideHost makes the Firestore client use the endpoint it is given.
+func hideHost(tb testing.TB) {
+	tb.Helper()
+	if os.Getenv(HostEnv) != "" {
+		tb.Setenv(HostEnv, "")
+	}
+}
 
 // Bench is one test's Firestore: a fenced store, and a raw client to arrange and inspect
 // documents without the fence.
@@ -51,7 +78,7 @@ func Open(tb testing.TB) Bench {
 func OpenLossy(tb testing.TB, match string) (bench Bench, lost func() int) {
 	tb.Helper()
 	Open(tb) // Skips or fails without an emulator.
-	addr, lost := lostreply.Proxy(tb, os.Getenv(HostEnv), match)
+	addr, lost := lostreply.Proxy(tb, Host(), match)
 	return open(tb, addr), lost
 }
 
@@ -64,7 +91,7 @@ func OpenAccounted(tb testing.TB, accounting docstore.Accounting) Bench {
 
 func open(tb testing.TB, proxied string, accounting ...docstore.Accounting) Bench {
 	tb.Helper()
-	host := os.Getenv(HostEnv)
+	host := Host()
 	if host == "" {
 		if os.Getenv(RequiredEnv) == "1" {
 			tb.Fatalf("%s is not set and %s=1: this run must not skip Firestore tests", HostEnv, RequiredEnv)
@@ -80,7 +107,7 @@ func open(tb testing.TB, proxied string, accounting ...docstore.Accounting) Benc
 	if len(accounting) > 0 || proxied != "" {
 		// The client dials the emulator variable itself and drops the accounting
 		// interceptors and the proxy; an explicit endpoint keeps them.
-		tb.Setenv(HostEnv, "")
+		hideHost(tb)
 	}
 	config := docstore.Config{Project: project, Emulator: host}
 	storeConfig := config

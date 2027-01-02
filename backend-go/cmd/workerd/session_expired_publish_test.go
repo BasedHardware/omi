@@ -54,6 +54,7 @@ func (f *recordFixture) resend(wire sessionAdmissionWire) {
 }
 
 func TestExpiredResendReachesItsConversation(t *testing.T) {
+	t.Parallel()
 	t.Run("closed as empty", func(t *testing.T) {
 		f, wire := closedUpload(t, false)
 		f.holdAndExpire(wire)

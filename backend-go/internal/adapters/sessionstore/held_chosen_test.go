@@ -107,6 +107,7 @@ func (f chosenFixture) is(when string, want map[float64]string) {
 }
 
 func TestTheButtonSkipsRepeatsAndSpendsTheSecondsOnTheNextFile(t *testing.T) {
+	t.Parallel()
 	f := newChosenFixture(t)
 	f.conversation("live", recording(4000, span{4000, 4040}))
 	f.hold(1000, 2000, 3000, 4000)
@@ -127,6 +128,7 @@ func TestTheButtonSkipsRepeatsAndSpendsTheSecondsOnTheNextFile(t *testing.T) {
 
 // "capped" would tell the person that their minutes are used up.
 func TestTheButtonAnswersNoneWhenEverythingWasThere(t *testing.T) {
+	t.Parallel()
 	f := newChosenFixture(t)
 	f.conversation("live", recording(1000, span{1000, 2040}))
 	f.hold(1000, 2000)
@@ -142,6 +144,7 @@ func TestTheButtonAnswersNoneWhenEverythingWasThere(t *testing.T) {
 // A comparison that fails must not lose audio: what can show a repeat stays held, and the same key is judged
 // afresh. A guessed time cannot show one, so that audio is released as before.
 func TestTheButtonLosesNothingWhenItsComparisonFails(t *testing.T) {
+	t.Parallel()
 	f := newChosenFixture(t)
 	f.conversation("live", recording(1000, span{1000, 1040}))
 	f.hold(1000, 2000)
@@ -169,6 +172,7 @@ func TestTheButtonLosesNothingWhenItsComparisonFails(t *testing.T) {
 }
 
 func TestTheButtonWaitsForAMissingRecordingReader(t *testing.T) {
+	t.Parallel()
 	f := newChosenFixture(t)
 	f.hold(1000)
 	docs := f.Plans.Docs
@@ -186,6 +190,7 @@ func TestTheButtonWaitsForAMissingRecordingReader(t *testing.T) {
 // A paid release without the edge's decision uses the button's statement. When the comparison fails it answers
 // with an error, so that the caller asks again, and the audio stays held.
 func TestAPaidReleaseWithoutADecisionSkipsRepeatsAndLosesNothing(t *testing.T) {
+	t.Parallel()
 	f := newChosenFixture(t)
 	f.conversation("live", recording(1000, span{1000, 1040}))
 	f.hold(1000, 2000)
@@ -216,6 +221,7 @@ func TestAPaidReleaseWithoutADecisionSkipsRepeatsAndLosesNothing(t *testing.T) {
 
 // More audio than one call compares: what was not compared stays held, and each call gets further.
 func TestAudioPastTheLimitOfOneComparisonStaysHeld(t *testing.T) {
+	t.Parallel()
 	const day, n = 86400.0, recordedWindows + 2
 	first, second, last := day, 2*day, n*day
 	crowded := func(t *testing.T) chosenFixture {
@@ -258,6 +264,7 @@ func TestAudioPastTheLimitOfOneComparisonStaysHeld(t *testing.T) {
 
 // The newest audio always gets an answer from the button, however many recordings are around it.
 func TestACrowdedHalfDayDoesNotBlockTheButton(t *testing.T) {
+	t.Parallel()
 	f := newChosenFixture(t)
 	f.crowd(200000, recordedReads+5)
 	f.hold(202000, 900000)
@@ -272,6 +279,7 @@ func TestACrowdedHalfDayDoesNotBlockTheButton(t *testing.T) {
 
 // The lookup never covers a retained recording, so waiting for it would hold the audio for good.
 func TestTheButtonReleasesRetainedAudioAsBefore(t *testing.T) {
+	t.Parallel()
 	f := newChosenFixture(t)
 	f.hold(1000)
 	f.exec(`INSERT INTO session_record_retention(uid,conversation_id,blocked) SELECT uid,session_id,true FROM sessions`)

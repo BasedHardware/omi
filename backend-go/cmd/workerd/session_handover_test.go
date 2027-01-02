@@ -184,6 +184,7 @@ func (f *handoverFixture) exec(query string) {
 }
 
 func TestHandoverPublishesVendorWords(t *testing.T) {
+	t.Parallel()
 	f := newHandoverFixture(t)
 	f.admit()
 	report := f.failGPU(new(6.0))
@@ -219,6 +220,7 @@ func TestHandoverPublishesVendorWords(t *testing.T) {
 }
 
 func TestHandoverBelowSpeechFloorCompletesWithoutWords(t *testing.T) {
+	t.Parallel()
 	f := newHandoverFixture(t)
 	f.admit()
 	report := f.claimGPU(new(0.9))
@@ -238,6 +240,7 @@ func TestHandoverBelowSpeechFloorCompletesWithoutWords(t *testing.T) {
 }
 
 func TestHandoverAfterLastAttemptAndAuthorizedRelease(t *testing.T) {
+	t.Parallel()
 	for name, action := range map[string]rules.ComputeAction{"attempts": rules.ComputeFail, "release": rules.ComputeRelease} {
 		t.Run(name, func(t *testing.T) {
 			f := newHandoverFixture(t)
@@ -263,6 +266,7 @@ func TestHandoverAfterLastAttemptAndAuthorizedRelease(t *testing.T) {
 }
 
 func TestHandoverRefusedForDeletedOrPrivacyRefused(t *testing.T) {
+	t.Parallel()
 	for name, refuse := range map[string]func(*handoverFixture){
 		"deleted": func(f *handoverFixture) { f.exec("UPDATE sessions SET deleted_at=now()") },
 		"refused": func(f *handoverFixture) {
@@ -290,6 +294,7 @@ func TestHandoverRefusedForDeletedOrPrivacyRefused(t *testing.T) {
 
 // A deletion that is queued but not yet applied already keeps the audio from every vendor.
 func TestHandoverStopsAtAQueuedDeletion(t *testing.T) {
+	t.Parallel()
 	const purge = "INSERT INTO session_privacy_purges(uid,conversation_id) SELECT uid,session_id FROM sessions"
 	t.Run("before the GPU report", func(t *testing.T) {
 		f := newHandoverFixture(t)
@@ -330,6 +335,7 @@ func TestHandoverStopsAtAQueuedDeletion(t *testing.T) {
 }
 
 func TestHandoverEmptyRepliesGetOneSonioxThenComplete(t *testing.T) {
+	t.Parallel()
 	f := newHandoverFixture(t)
 	f.admit()
 	f.failGPU(new(6.0))
@@ -351,6 +357,7 @@ func TestHandoverEmptyRepliesGetOneSonioxThenComplete(t *testing.T) {
 
 // A failed Modulate send goes on to Soniox once. The owner is metered once, for the completed chunk.
 func TestHandoverModulateRefusal(t *testing.T) {
+	t.Parallel()
 	for name, paid := range map[string]bool{"unbilled": false, "maybe billed": true} {
 		t.Run(name, func(t *testing.T) {
 			f := newHandoverFixture(t)
@@ -386,6 +393,7 @@ func (refusingVendor) SendReserved(context.Context, queue.Admitting, speech.Requ
 }
 
 func TestHandoverSendsOncePerVendorAcrossRestartsAndExpiry(t *testing.T) {
+	t.Parallel()
 	f := newHandoverFixture(t)
 	f.admit()
 	f.failGPU(new(6.0))
@@ -425,6 +433,7 @@ func TestHandoverSendsOncePerVendorAcrossRestartsAndExpiry(t *testing.T) {
 }
 
 func TestHandoverHeldOwnerWaitsUnlessBYOK(t *testing.T) {
+	t.Parallel()
 	f := newHandoverFixture(t)
 	f.admit()
 	f.failGPU(new(6.0))
@@ -439,6 +448,7 @@ func TestHandoverHeldOwnerWaitsUnlessBYOK(t *testing.T) {
 }
 
 func TestHandoverKillSwitchRestoresFailure(t *testing.T) {
+	t.Parallel()
 	f := newHandoverFixture(t)
 	f.gpu.store.SecondTranscriber = false
 	f.admit()
@@ -452,6 +462,7 @@ func TestHandoverKillSwitchRestoresFailure(t *testing.T) {
 
 // Turning the switch off stops new handovers; one already made still gets both vendors.
 func TestHandoverKillSwitchFinishesMovedChunks(t *testing.T) {
+	t.Parallel()
 	f := newHandoverFixture(t)
 	f.admit()
 	f.failGPU(new(6.0))
@@ -463,6 +474,7 @@ func TestHandoverKillSwitchFinishesMovedChunks(t *testing.T) {
 }
 
 func TestHandoverSwitchParsesClosedValues(t *testing.T) {
+	t.Parallel()
 	env := preflightFullEnv()
 	for raw, want := range map[string]bool{"on": true, "off": false} {
 		env["GO_BATCH_GPU_SECOND_TRANSCRIBER"] = raw

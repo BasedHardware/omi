@@ -279,6 +279,7 @@ func (p *retentionProbe) summary(want int) {
 }
 
 func TestRetentionFinishTrace(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"control", "runtime", "direct", "both", "persistent", "race-runtime", "race-direct"} {
 		t.Run(mode, func(t *testing.T) {
 			p := newRetentionProbe(t)

@@ -22,6 +22,7 @@ import (
 )
 
 func TestRetentionRejectsStaleWake(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"re-mark", "owner-changed", "deleted"} {
 		t.Run(mode, func(t *testing.T) {
 			ctx := t.Context()
@@ -101,6 +102,7 @@ func TestRetentionRejectsStaleWake(t *testing.T) {
 }
 
 func TestRecordRetentionPrivacyWriterOnly(t *testing.T) {
+	t.Parallel()
 	f := openRecordFixture(t, nil)
 	mux := http.NewServeMux()
 	auth := batchComputeEndpoint{caller: authorizeBatchCompute(func(_ context.Context, token, aud string) (*idtoken.Payload, error) {
@@ -162,6 +164,7 @@ func readSummaryPayload(t *testing.T, req *http.Request) summaryPayload {
 }
 
 func TestRetentionSummaryIdentity(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"revision", "undo"} {
 		t.Run(mode, func(t *testing.T) {
 			p := newRetentionProbe(t)

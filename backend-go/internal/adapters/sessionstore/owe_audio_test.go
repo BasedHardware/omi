@@ -6,6 +6,7 @@ import (
 )
 
 func TestOweAudioPlanAndSplit(t *testing.T) {
+	t.Parallel()
 	s, _ := testStore(t)
 	ctx := t.Context()
 	c, err := s.pool.Acquire(ctx)
@@ -67,6 +68,7 @@ func TestOweAudioPlanAndSplit(t *testing.T) {
 }
 
 func TestOweAudioCutover(t *testing.T) {
+	t.Parallel()
 	day := 24 * time.Hour
 	cut := time.Date(2027, 1, 11, 18, 0, 0, 0, time.UTC)
 	if !oldestAudio(cut.Add(-time.Second)).Equal(cut.Add(-14*day-time.Second)) || !oldestAudio(cut).Equal(cut.Add(-7*day)) {

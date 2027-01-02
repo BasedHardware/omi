@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"errors"
-	"os"
 	"strings"
 	"testing"
 	"time"
@@ -23,7 +22,7 @@ func vendorDeletionDB(t *testing.T, s *sessionstore.Store) docstoretest.Bench {
 	t.Helper()
 	db := docstoretest.Open(t)
 	project := strings.Split(db.Raw.Doc("users/owner").Path, "/")[1]
-	r, err := docstore.OpenDeletionReader(t.Context(), docstore.Config{Project: project, Emulator: os.Getenv(docstoretest.HostEnv)})
+	r, err := docstore.OpenDeletionReader(t.Context(), docstore.Config{Project: project, Emulator: docstoretest.Host()})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -408,6 +407,7 @@ func TestVendorDeletion(t *testing.T) {
 }
 
 func TestDiscardedSonioxReplyDoesNotResumeDeletedJob(t *testing.T) {
+	t.Parallel()
 	f := newHandoverFixture(t)
 	f.admitVendor(session.Soniox)
 	ctx := t.Context()
@@ -444,6 +444,7 @@ func TestDiscardedSonioxReplyDoesNotResumeDeletedJob(t *testing.T) {
 // A pause must not outlive the saved Soniox job: a later pass would find it
 // swept, and the chunk would fail or be paid for at the other vendor.
 func TestRefusedReadKeepsOnlyAResumableSonioxJob(t *testing.T) {
+	t.Parallel()
 	const job = "/transcriptions/9a1f7c1e-2f0b-4c57-9f0d-0c6f3b1a2d3e"
 	for name, test := range map[string]struct {
 		grace, age string
@@ -479,6 +480,7 @@ func TestRefusedReadKeepsOnlyAResumableSonioxJob(t *testing.T) {
 }
 
 func TestUnrecordedRefusalKeepsTheRemoteJob(t *testing.T) {
+	t.Parallel()
 	f := newHandoverFixture(t)
 	f.admitVendor(session.Soniox)
 	held, err := f.gpu.claimVendor(t.Context(), session.Soniox)

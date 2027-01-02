@@ -49,6 +49,7 @@ func (v quietVendor) SendReserved(context.Context, queue.Admitting, speech.Reque
 }
 
 func TestQuietVendorReply(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name     string
 		seconds  float64
@@ -186,6 +187,7 @@ func (timeoutEmptyVendor) SendReserved(context.Context, queue.Admitting, speech.
 
 // Zero measured speech and below-floor uploads never need either provider.
 func TestQuietVendorExistingEdge(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	store, privacy, pool, q := openSessionHTTPTestStores(t)
 	objects := &memoryObjects{}
@@ -211,6 +213,7 @@ func TestQuietVendorExistingEdge(t *testing.T) {
 // A deletion committed after the last read can leave an empty success receipt.
 // It must never publish text, advance a revision or permit a replay.
 func TestQuietVendorDeletionAfterReplyCheck(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	f := newHandoverFixture(t)
 	f.admitVendor(session.Modulate)
@@ -284,6 +287,7 @@ func (v *savedQuietJob) SendReserved(ctx context.Context, a queue.Admitting, req
 }
 
 func TestQuietVendorResumesAfterWriteFailure(t *testing.T) {
+	t.Parallel()
 	for _, write := range []string{"FailVendor", "Settle"} {
 		t.Run(write, func(t *testing.T) {
 			f := newHandoverFixture(t)

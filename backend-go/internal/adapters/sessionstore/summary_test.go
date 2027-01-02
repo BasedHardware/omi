@@ -27,6 +27,7 @@ func (r summaryResult) EnqueueSession(context.Context, queue.Admitting, session.
 }
 
 func TestSummaryDispositionGatesEpochSeal(t *testing.T) {
+	t.Parallel()
 	s, q := testStore(t)
 	for _, tc := range []struct {
 		name     string
@@ -86,6 +87,7 @@ func TestSummaryDispositionGatesEpochSeal(t *testing.T) {
 }
 
 func TestSummaryTargetsRotateDeferredBatch(t *testing.T) {
+	t.Parallel()
 	s, q := testStore(t)
 	ctx := t.Context()
 	if _, err := s.pool.Exec(ctx, `INSERT INTO queue_tenants(uid) VALUES ('owner');

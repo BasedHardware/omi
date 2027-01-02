@@ -55,6 +55,7 @@ func (f *recordFixture) checkNotDeleted() {
 }
 
 func TestLostEmptyCleanupIsNotADeletion(t *testing.T) {
+	t.Parallel()
 	for _, late := range []string{"after the retry", "before the retry"} {
 		t.Run(late, func(t *testing.T) {
 			f, wire := loseDiscard(t, false)
@@ -82,6 +83,7 @@ func TestLostEmptyCleanupIsNotADeletion(t *testing.T) {
 
 // Every trace a real deletion leaves still ends the session, also inside that window.
 func TestLostEmptyCleanupNeverRestoresADeletion(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		trace  string
 		speech bool
@@ -104,6 +106,7 @@ func TestLostEmptyCleanupNeverRestoresADeletion(t *testing.T) {
 
 // Go's cleanup also clears the link between an upload and the recording it matched.
 func TestLostEmptyCleanupKeepsTheMatchedRecording(t *testing.T) {
+	t.Parallel()
 	t.Run("speech joins it", func(t *testing.T) {
 		f, wire := loseDiscard(t, true)
 		f.resend(wire)
@@ -161,6 +164,7 @@ func TestLostEmptyCleanupKeepsTheMatchedRecording(t *testing.T) {
 
 // A pass that cannot read a deletion's records waits. It neither ends the session nor creates for it.
 func TestUnreadableDeletionRecordsWait(t *testing.T) {
+	t.Parallel()
 	for name, tc := range map[string]struct {
 		path string
 		code codes.Code

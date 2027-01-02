@@ -14,6 +14,7 @@ import (
 )
 
 func TestNativePublicationIntoParts(t *testing.T) {
+	t.Parallel()
 	f := openRecordFixture(t, nil)
 	ctx := t.Context()
 	if code := f.admit(sessionRecordWire{Kind: session.NativeRecord, RecordRanges: f.ranges, Finish: &f.finish}); code != http.StatusOK {
@@ -73,6 +74,7 @@ func TestNativePublicationIntoParts(t *testing.T) {
 
 // The native replacement also starts parts, so it must refuse the same rows as a session does.
 func TestAudioCleanupKeepsANativeRecordingOutOfParts(t *testing.T) {
+	t.Parallel()
 	lines := make([]any, 620)
 	rng := rand.New(rand.NewPCG(7, 9))
 	for i := range lines {

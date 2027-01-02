@@ -21,6 +21,7 @@ func (deletedInitWriter) Flush(context.Context, queue.Admitting, session.Session
 }
 
 func TestSealEpochSettlesOrphanedDeletedSessionChunks(t *testing.T) {
+	t.Parallel()
 	t.Run("initialize_deleted_settles_pending_chunk", func(t *testing.T) {
 		s, q := testStore(t)
 		ctx := t.Context()
@@ -222,6 +223,7 @@ func TestSealEpochSettlesOrphanedDeletedSessionChunks(t *testing.T) {
 }
 
 func TestPL1198DeletedSessionDoesNotBlockLiveSibling(t *testing.T) {
+	t.Parallel()
 	s, q := testStore(t)
 	ctx := t.Context()
 	const uid = "mixed-handback"

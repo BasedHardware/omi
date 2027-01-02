@@ -42,20 +42,14 @@ type holdFixture struct {
 func openHoldFixture(t *testing.T) *holdFixture {
 	t.Helper()
 	ctx := t.Context()
-	h := queuetest.Open(t, queuetest.Policy())
+	h := queuetest.OpenCopy(t, sessionSchema, queuetest.Policy())
 	pool, err := pgxpool.New(ctx, h.URL)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(pool.Close)
 	sessions := sessionstore.New(pool, h.Store)
-	if err = sessions.Migrate(ctx); err != nil {
-		t.Fatal(err)
-	}
 	privacy := sessionprivacy.New(pool)
-	if err = privacy.Migrate(ctx); err != nil {
-		t.Fatal(err)
-	}
 	f := &holdFixture{t: t, pool: pool, sessions: sessions, db: docstoretest.Open(t), objects: map[string]bool{}}
 	server := httptest.NewServer(http.HandlerFunc(f.storage))
 	t.Cleanup(server.Close)
@@ -147,6 +141,7 @@ func holdDocument(active any) map[string]any {
 }
 
 func TestPurgeWaitsForLegalHoldAndFinishesAfterRelease(t *testing.T) {
+	t.Parallel()
 	for name, fenceFirst := range map[string]bool{"held before the purge": false, "held after the purge was fenced": true} {
 		t.Run(name, func(t *testing.T) {
 			f := openHoldFixture(t)
@@ -180,6 +175,7 @@ func TestPurgeWaitsForLegalHoldAndFinishesAfterRelease(t *testing.T) {
 }
 
 func TestPurgeWaitsWhenHoldAuthorityIsUnreadable(t *testing.T) {
+	t.Parallel()
 	f := openHoldFixture(t)
 	f.hold(holdDocument("yes"))
 	for range 3 {
@@ -218,6 +214,7 @@ func (f *holdFixture) eraseGateLive() bool {
 }
 
 func TestEraseHoldsItsGateUntilItCommits(t *testing.T) {
+	t.Parallel()
 	f := openHoldFixture(t)
 	erases := 0
 	f.onDelete = func() bool {
@@ -242,6 +239,7 @@ func TestEraseHoldsItsGateUntilItCommits(t *testing.T) {
 
 // A crashed worker leaves its gate behind. Until it expires the owner waits and others do not.
 func TestLeftoverEraseGateDelaysOnlyItsOwner(t *testing.T) {
+	t.Parallel()
 	f := openHoldFixture(t)
 	other := strings.Repeat("b", 64)
 	f.objects[other+"/audio"] = true
@@ -279,6 +277,7 @@ func TestLeftoverEraseGateDelaysOnlyItsOwner(t *testing.T) {
 // A delete with an unknown result can still land, so the gate stays until it expires. The next try
 // reads the hold again.
 func TestUnknownDeleteLeavesTheGateToExpire(t *testing.T) {
+	t.Parallel()
 	f := openHoldFixture(t)
 	f.onDelete = func() bool { return false }
 	for range 2 {

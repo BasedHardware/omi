@@ -101,6 +101,7 @@ func wantOutcomes(t *testing.T, totals map[string]any, want map[string]any) {
 // Whatever failed first, a rescued piece has one more vendor send. A second failure, a
 // restart or a higher limit never sends it again.
 func TestRecoverySendsOnceMore(t *testing.T) {
+	t.Parallel()
 	for _, pair := range [][2]session.Route{
 		{session.Modulate, session.Soniox}, {session.Soniox, session.Modulate}, {session.GPU, session.Modulate},
 	} {
@@ -125,6 +126,7 @@ func TestRecoverySendsOnceMore(t *testing.T) {
 
 // The old worker counted a send that may have been billed, but not a refusal.
 func TestRecoveredChunkIsMeteredOnce(t *testing.T) {
+	t.Parallel()
 	for name, counted := range map[string]bool{"already counted": true, "not counted": false} {
 		t.Run(name, func(t *testing.T) {
 			f := newHandoverFixture(t)
@@ -147,6 +149,7 @@ func TestRecoveredChunkIsMeteredOnce(t *testing.T) {
 
 // A piece that failed gave its reserved seconds back. A rescue takes them again, or they would be used twice.
 func TestRecoveredChunkReservesItsSecondsAgain(t *testing.T) {
+	t.Parallel()
 	f := newHandoverFixture(t)
 	f.failAsOldWorker(session.Modulate)
 	f.exec(`UPDATE session_chunks SET metadata=COALESCE(metadata,'{}')||'{"free_period":"2026-12","free_reserved":7,"free_settled":true}'`)
@@ -168,6 +171,7 @@ func liveClaim(seconds int64) map[string]any {
 }
 
 func TestRecoveryRespectsEveryFence(t *testing.T) {
+	t.Parallel()
 	for name, fence := range map[string]string{
 		"held backfill":              `UPDATE session_chunks SET metadata=metadata||'{"hold_content":"x"}'`,
 		"backfill projection":        "UPDATE session_chunks SET backfill_revision=1",
@@ -266,6 +270,7 @@ func TestRecoveryRespectsEveryFence(t *testing.T) {
 // The recovered words reach the conversation as any late result does, whether it
 // was already published from its other audio or discarded as empty.
 func TestRecoveredVendorChunkReachesItsConversation(t *testing.T) {
+	t.Parallel()
 	for name, sibling := range map[string]bool{"published conversation": true, "discarded conversation": false, "never published": false, "edited": true, "deleted": true} {
 		t.Run(name, func(t *testing.T) {
 			f := newHandoverFixture(t)
@@ -404,6 +409,7 @@ func TestRecoveredVendorChunkReachesItsConversation(t *testing.T) {
 }
 
 func TestChunkRecoverySetting(t *testing.T) {
+	t.Parallel()
 	settings := preflightFullEnv()
 	cases := map[string]struct {
 		want chunkRecovery
@@ -441,6 +447,7 @@ func (c oneCopy) Stored(context.Context, queue.Admitting, []session.Chunk) ([]se
 }
 
 func TestRecoveryMissingCopy(t *testing.T) {
+	t.Parallel()
 	f := newHandoverFixture(t)
 	f.failAsOldWorker(session.Modulate)
 	f.gpu.store.Copies = oneCopy(session.CopyHeld) // A lock on a copy is no reason to give its audio up.
@@ -456,6 +463,7 @@ func TestRecoveryMissingCopy(t *testing.T) {
 // The limit is how many pieces are ever sent, so a restart can't add a batch. The audio
 // that expires first goes first, and only one replica holds the recovery.
 func TestRecoveryLimitSurvivesRestarts(t *testing.T) {
+	t.Parallel()
 	f := newHandoverFixture(t)
 	f.failAsOldWorker(session.Modulate)
 	ctx := t.Context()

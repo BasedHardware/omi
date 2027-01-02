@@ -14,6 +14,7 @@ import (
 const countedSpeech = "SELECT COALESCE(sum(seconds),0) FROM session_audio_reservations WHERE request_key LIKE 'speech:%'"
 
 func TestOverdueSpeech(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name                   string
 		overdue, repeat        bool
@@ -60,6 +61,7 @@ func (f coverFixture) leftovers(n int) {
 
 // More empty rows than a normal lookup reads must not keep a file from its answer.
 func TestOverdueSpeechReadsPastLeftovers(t *testing.T) {
+	t.Parallel()
 	for _, repeat := range []bool{false, true} {
 		t.Run(fmt.Sprint("repeat ", repeat), func(t *testing.T) {
 			f := newCoverFixture(t)
@@ -91,6 +93,7 @@ func TestOverdueSpeechReadsPastLeftovers(t *testing.T) {
 }
 
 func TestOverdueSpeechReadsACrowdedOwnerOnceAnHour(t *testing.T) {
+	t.Parallel()
 	f := newCoverFixture(t)
 	settlePhone(t, f, freshPhone)
 	f.exec(twoHours)
@@ -106,6 +109,7 @@ func TestOverdueSpeechReadsACrowdedOwnerOnceAnHour(t *testing.T) {
 
 // Only a recording that can still get words over the file's seconds keeps it waiting.
 func TestOverdueSpeechWaitsForAnOpenRecording(t *testing.T) {
+	t.Parallel()
 	open := map[string]any{"started_at": moment(900), "finished_at": moment(900), "status": "in_progress", "source": "omi", "client_device_id": iPhone,
 		"record_lane_owner": "batch_live_v1", "server_batch_audio_received": true}
 	closed := with(with(with(with(open, "status", "completed"), "record_audio_closed", true), "record_sealed_at", 1200.0), "server_batch_audio_end", 1100.0)
@@ -148,6 +152,7 @@ func TestOverdueSpeechWaitsForAnOpenRecording(t *testing.T) {
 }
 
 func TestOverdueSpeechConcurrent(t *testing.T) {
+	t.Parallel()
 	f := newCoverFixture(t)
 	settlePhone(t, f, freshPhone)
 	f.exec(twoHours)
@@ -168,6 +173,7 @@ func TestOverdueSpeechConcurrent(t *testing.T) {
 }
 
 func TestOverdueSpeechPassesBlockedOwners(t *testing.T) {
+	t.Parallel()
 	f := newCoverFixture(t)
 	settlePhone(t, f, freshPhone)
 	for i := range 10 {
@@ -196,6 +202,7 @@ func TestOverdueSpeechPassesBlockedOwners(t *testing.T) {
 }
 
 func TestOverdueSpeechContinuesAfterOwnerError(t *testing.T) {
+	t.Parallel()
 	f := newCoverFixture(t)
 	settlePhone(t, f, freshPhone)
 	admitWithMetadata(t, f.Store, "neighbour", 1000, 40, freshPhone, &session.AllowanceClaim{Period: thisMonth(), Seconds: 40})
@@ -209,6 +216,7 @@ func TestOverdueSpeechContinuesAfterOwnerError(t *testing.T) {
 }
 
 func TestOverdueSpeechIndex(t *testing.T) {
+	t.Parallel()
 	s, _ := testStore(t)
 	ctx := t.Context()
 	tx, err := s.pool.Begin(ctx)

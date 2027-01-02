@@ -144,6 +144,7 @@ const (
 )
 
 func TestCoveredReleaseReopensExpiredAudioOnce(t *testing.T) {
+	t.Parallel()
 	f := newCoverFixture(t)
 	for _, start := range []float64{1000, 2000, 3000} {
 		admitRecording(t, f.Store, "owner", start, 40)
@@ -182,6 +183,7 @@ func TestCoveredReleaseReopensExpiredAudioOnce(t *testing.T) {
 
 // Calls that race, a webhook and the review say, release and charge the audio once.
 func TestConcurrentCoveredReleasesChargeOnce(t *testing.T) {
+	t.Parallel()
 	f := newCoverFixture(t)
 	for _, start := range []float64{900, 1000, 2000} {
 		admitRecording(t, f.Store, "owner", start, 40)
@@ -216,6 +218,7 @@ func TestConcurrentCoveredReleasesChargeOnce(t *testing.T) {
 }
 
 func TestFiniteCoverReleasesOldestFirstWithinTheLimit(t *testing.T) {
+	t.Parallel()
 	f := newCoverFixture(t)
 	for _, start := range []float64{3000, 1000, 2000} {
 		admitRecording(t, f.Store, "owner", start, 40)
@@ -243,6 +246,7 @@ func TestFiniteCoverReleasesOldestFirstWithinTheLimit(t *testing.T) {
 
 // An expired chunk whose named copy is gone stays failed and costs nothing. The rest is released.
 func TestExpiredAudioWithoutItsCopyStaysClosed(t *testing.T) {
+	t.Parallel()
 	for name, current := range map[string]int64{"deleted": 0, "replaced by another copy": 2} {
 		t.Run(name, func(t *testing.T) {
 			f := newCoverFixture(t)
@@ -280,6 +284,7 @@ func TestExpiredAudioWithoutItsCopyStaysClosed(t *testing.T) {
 
 // A storage failure is no answer about the copy: nothing is committed, and the same request succeeds later.
 func TestStorageFailureLeavesTheReleaseToRetry(t *testing.T) {
+	t.Parallel()
 	f := newCoverFixture(t)
 	for _, start := range []float64{1000, 2000} {
 		admitRecording(t, f.Store, "owner", start, 40)
@@ -303,6 +308,7 @@ func TestStorageFailureLeavesTheReleaseToRetry(t *testing.T) {
 
 // The look-up holds no lock, so the row is read again under it before the chunk is reopened.
 func TestExpiredAudioIsCheckedAgainUnderTheLock(t *testing.T) {
+	t.Parallel()
 	for name, c := range map[string]struct {
 		change string
 		want   PaidRelease
@@ -329,6 +335,7 @@ func TestExpiredAudioIsCheckedAgainUnderTheLock(t *testing.T) {
 }
 
 func TestExpiredCopyLookupsAreBoundedPerCall(t *testing.T) {
+	t.Parallel()
 	f := newCoverFixture(t)
 	admitRecording(t, f.Store, "owner", 1000, 1)
 	f.exec(`INSERT INTO session_chunks SELECT (jsonb_populate_record(c,jsonb_build_object('chunk_key',lpad(n::text,64,'0'),
@@ -356,6 +363,7 @@ func TestExpiredCopyLookupsAreBoundedPerCall(t *testing.T) {
 }
 
 func TestCoveredReleaseIsBoundedPerCall(t *testing.T) {
+	t.Parallel()
 	f := newCoverFixture(t)
 	for i := range 6 {
 		admitRecording(t, f.Store, "owner", float64(10000*(i+1)), 7000)
@@ -370,6 +378,7 @@ func TestCoveredReleaseIsBoundedPerCall(t *testing.T) {
 }
 
 func TestAudioStaysClosedBehindEveryFence(t *testing.T) {
+	t.Parallel()
 	for name, c := range map[string]struct {
 		fence string
 		held  bool // the fence also keeps audio that is still held
@@ -432,6 +441,7 @@ func TestAudioStaysClosedBehindEveryFence(t *testing.T) {
 
 // The release commits between the resend's check and its write to the bucket.
 func TestAReleaseDuringAResendReadsTheNewCopy(t *testing.T) {
+	t.Parallel()
 	f := newCoverFixture(t)
 	admitRecording(t, f.Store, "owner", 1000, 40)
 	f.expire("owner")
@@ -458,6 +468,7 @@ func TestAReleaseDuringAResendReadsTheNewCopy(t *testing.T) {
 
 // A phone's second upload replaces the copy of an expired chunk and keeps when its audio first arrived.
 func TestAReplacedCopyIsJudgedByItsOwnAge(t *testing.T) {
+	t.Parallel()
 	f := newCoverFixture(t)
 	admitRecording(t, f.Store, "owner", 1000, 40)
 	f.expire("owner")

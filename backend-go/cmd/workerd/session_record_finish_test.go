@@ -13,6 +13,7 @@ import (
 )
 
 func TestSealedRecordingPublishesFinish(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name                        string
 		silent, stop, window, plain bool

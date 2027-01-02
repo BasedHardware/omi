@@ -22,6 +22,7 @@ import (
 )
 
 func TestSummaryRetryAfterFailedCommit(t *testing.T) {
+	t.Parallel()
 	s, _, pool, q := openSessionHTTPTestStores(t)
 	s.SummaryRevision = "before"
 	db := docstoretest.Open(t)
@@ -95,6 +96,7 @@ func TestSummaryRetryAfterFailedCommit(t *testing.T) {
 }
 
 func TestParkedSummaryDrainsEpochOnRetry(t *testing.T) {
+	t.Parallel()
 	db := docstoretest.Open(t)
 	s, _, pool, q := openSessionHTTPTestStores(t)
 	ctx := t.Context()
@@ -150,6 +152,7 @@ func TestParkedSummaryDrainsEpochOnRetry(t *testing.T) {
 }
 
 func TestSummaryShortQueueRetry(t *testing.T) {
+	t.Parallel()
 	s, _, pool, q := openSessionHTTPTestStores(t)
 	db := docstoretest.Open(t)
 	ctx := t.Context()
@@ -216,6 +219,7 @@ func TestSummaryShortQueueRetry(t *testing.T) {
 }
 
 func TestSessionOutboxStoresBareDefaultQueue(t *testing.T) {
+	t.Parallel()
 	dispatch := batchfollow.Dispatch{Queue: "projects/demo/locations/us-central1/queues/enrichment-fresh"}
 	out, err := openSessionOutbox(t.Context(), dispatch, batchconv.SessionWriter{}, option.WithoutAuthentication())
 	if err != nil {
@@ -227,6 +231,7 @@ func TestSessionOutboxStoresBareDefaultQueue(t *testing.T) {
 }
 
 func TestSessionOutboxRejectsMalformedQueue(t *testing.T) {
+	t.Parallel()
 	for _, name := range []string{
 		"enrichment",
 		"projects//locations/us-central1/queues/enrichment",

@@ -43,6 +43,7 @@ func (f externalFixture) receipts(t *testing.T, n int) {
 }
 
 func TestExternalHandbackDrainsAndResumesAfterRestart(t *testing.T) {
+	t.Parallel()
 	f := newExternalFixture(t)
 	f.start(t)
 	f.receipts(t, 101)
@@ -106,6 +107,7 @@ func (f externalFixture) checkRestored(t *testing.T) {
 }
 
 func TestExternalHandbackConflictIsAtomic(t *testing.T) {
+	t.Parallel()
 	f := newExternalFixture(t)
 	f.start(t)
 	f.receipts(t, 2)
@@ -125,6 +127,7 @@ func TestExternalHandbackConflictIsAtomic(t *testing.T) {
 }
 
 func TestExternalHandbackRechecksPageAuthority(t *testing.T) {
+	t.Parallel()
 	f := newExternalFixture(t)
 	f.start(t)
 	f.ramp(t, 0)
@@ -161,6 +164,7 @@ func TestExternalHandbackRechecksPageAuthority(t *testing.T) {
 // These are no-regression ceilings for review. Dense replay and empty
 // handback still exceed the respective routing limits of 121 and 5 reads.
 func TestExternalHandbackReadBudget(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct{ total, present, reads, writes int }{
 		{0, 0, 13, 2}, {101, 0, 34, 105}, {101, 1, 34, 104}, {101, 101, 130, 4},
 	} {
@@ -236,6 +240,7 @@ func TestExternalHandbackReadBudget(t *testing.T) {
 }
 
 func TestExternalHandbackConcurrentInsertIsAtomic(t *testing.T) {
+	t.Parallel()
 	f := newExternalFixture(t)
 	f.start(t)
 	f.receipts(t, 2)
@@ -317,6 +322,7 @@ func TestExternalHandbackConcurrentInsertIsAtomic(t *testing.T) {
 
 // One engine admits at every step of to_go, to_python, python and to_go again.
 func TestExternalOwnerRoundTripAdmitsOneEngineAtEveryStep(t *testing.T) {
+	t.Parallel()
 	f := newExternalFixture(t)
 	engine := func() any { return f.get(t, f.owner)["batch_engine"] }
 	f.start(t)
@@ -368,6 +374,7 @@ func TestExternalOwnerRoundTripAdmitsOneEngineAtEveryStep(t *testing.T) {
 }
 
 func TestExternalFirstMoveWaitsForAHeldPythonGroup(t *testing.T) {
+	t.Parallel()
 	f := newExternalFixture(t)
 	hash := strings.TrimPrefix(f.owner, "batch_pipeline_prod_owners/")
 	f.put(t, "batch_pipeline_prod_coalesce_quota/global", externalRow{"owners": map[string]any{hash: int64(1)}})

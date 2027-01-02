@@ -34,6 +34,7 @@ func heldRepeat(t *testing.T) coverFixture {
 // A later upload with minutes left gives them to the held audio, but not to audio a conversation already has:
 // its words would be written, and charged, a second time.
 func TestAnUploadDoesNotChargeHeldAudioThatAConversationHas(t *testing.T) {
+	t.Parallel()
 	f := heldRepeat(t)
 	admitWithMetadata(t, f.Store, "owner", 9000, 10, iPhoneClip, &session.AllowanceClaim{Seconds: 60, Period: thisMonth()})
 	if aside, freed, reserved := f.one(repeatsAside), f.one(othersFreed), f.one(monthlyReserved); aside != 1 || freed != 1 || reserved != 40 {
@@ -42,6 +43,7 @@ func TestAnUploadDoesNotChargeHeldAudioThatAConversationHas(t *testing.T) {
 }
 
 func TestASettlementDoesNotChargeHeldAudioThatAConversationHas(t *testing.T) {
+	t.Parallel()
 	f := heldRepeat(t)
 	admitWithMetadata(t, f.Store, "owner", 9000, 60, iPhoneClip, &session.AllowanceClaim{Seconds: 60, Period: thisMonth()})
 	if held := chunkSeconds(t, f.Store, "owner", true); held != 70 {
@@ -55,6 +57,7 @@ func TestASettlementDoesNotChargeHeldAudioThatAConversationHas(t *testing.T) {
 
 // A repeat costs nothing, so one that is longer than the seconds left must not keep other audio waiting.
 func TestALongRepeatDoesNotKeepOtherHeldAudioWaiting(t *testing.T) {
+	t.Parallel()
 	f := heldRepeat(t)
 	admitWithMetadata(t, f.Store, "owner", 9000, 10, iPhoneClip, &session.AllowanceClaim{Seconds: 40, Period: thisMonth()})
 	if aside, freed, reserved := f.one(repeatsAside), f.one(othersFreed), f.one(monthlyReserved); aside != 1 || freed != 1 || reserved != 40 {
@@ -64,6 +67,7 @@ func TestALongRepeatDoesNotKeepOtherHeldAudioWaiting(t *testing.T) {
 
 // A hold that ran out waits only for a worker to close it. It is not released, and is not in the way of the next.
 func TestAnExpiredHoldDoesNotKeepOtherHeldAudioWaiting(t *testing.T) {
+	t.Parallel()
 	f := newCoverFixture(t)
 	f.Plans.Clock = clock.System{}
 	for start, seconds := range map[float64]float64{1000: 40, 2000: 30} {
@@ -79,6 +83,7 @@ func TestAnExpiredHoldDoesNotKeepOtherHeldAudioWaiting(t *testing.T) {
 
 // An upload signed just before midnight at the end of a month is charged to that month, and so is what it releases.
 func TestHeldAudioIsReleasedInTheMonthOfTheDecision(t *testing.T) {
+	t.Parallel()
 	const december = `SELECT COALESCE(sum(seconds),0) FROM session_audio_reservations WHERE request_key='monthly:2026-12'`
 	before, after := time.Date(2026, 12, 31, 23, 58, 0, 0, time.UTC), time.Date(2027, 1, 1, 0, 1, 0, 0, time.UTC)
 	for name, settled := range map[string]bool{"an upload after midnight": false, "a settlement after midnight": true} {
@@ -105,6 +110,7 @@ func TestHeldAudioIsReleasedInTheMonthOfTheDecision(t *testing.T) {
 
 // A lookup that fails must neither fail the upload nor charge audio that nobody compared.
 func TestHeldAudioStaysHeldWhileItsRecordingsCannotBeRead(t *testing.T) {
+	t.Parallel()
 	f := heldRepeat(t)
 	f.docs.Mark(t, "owner", map[string]any{}) // Firestore refuses the owner's reads
 	failed := 0

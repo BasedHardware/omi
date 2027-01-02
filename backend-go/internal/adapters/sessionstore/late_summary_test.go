@@ -131,6 +131,7 @@ func (b *lateBench) sealed() bool {
 }
 
 func TestLateWordsAskForNotesOnceAfterTheQuietPeriod(t *testing.T) {
+	t.Parallel()
 	b := newLateBench(t)
 	if !b.sealed() {
 		t.Fatal("finished session holds the seal")
@@ -161,6 +162,7 @@ func TestLateWordsAskForNotesOnceAfterTheQuietPeriod(t *testing.T) {
 }
 
 func TestOnlyNewWordsReopenNotes(t *testing.T) {
+	t.Parallel()
 	for name, tc := range map[string]struct {
 		result error
 		change func(*lateBench)
@@ -219,6 +221,7 @@ func TestOnlyNewWordsReopenNotes(t *testing.T) {
 }
 
 func TestWordsThatMakeNoLateRequestAreNotCounted(t *testing.T) {
+	t.Parallel()
 	b := newLateBench(t)
 	for i, tc := range []struct {
 		disposition session.SummaryDisposition
@@ -244,6 +247,7 @@ func TestWordsThatMakeNoLateRequestAreNotCounted(t *testing.T) {
 }
 
 func TestLateNotesAreSpacedAndLimitedPerConversation(t *testing.T) {
+	t.Parallel()
 	b := newLateBench(t)
 	at := b.now
 	for i := range int64(lateSummaryLimit) {

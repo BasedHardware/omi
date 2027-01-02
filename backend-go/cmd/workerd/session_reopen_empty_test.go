@@ -33,6 +33,7 @@ func (f *recordFixture) reopenHidden() {
 }
 
 func TestHiddenTextReachesOneConversation(t *testing.T) {
+	t.Parallel()
 	f, wire := closedUpload(t, false)
 	if code := f.post(f.uid, wire); code != http.StatusOK {
 		t.Fatal(code)
@@ -47,6 +48,7 @@ func TestHiddenTextReachesOneConversation(t *testing.T) {
 
 // The recording a live session was bound to is unknown once it was closed.
 func TestHiddenLiveTextWaitsForPossibleDeletion(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name            string
 		deleted, before bool
@@ -99,6 +101,7 @@ func TestHiddenLiveTextWaitsForPossibleDeletion(t *testing.T) {
 
 // Text that lands on a closed session reopens it at once.
 func TestResultReopensAnEmptySession(t *testing.T) {
+	t.Parallel()
 	f, wire := closedUpload(t, false)
 	if code := f.post(f.uid, wire); code != http.StatusOK {
 		t.Fatal(code)
@@ -109,6 +112,7 @@ func TestResultReopensAnEmptySession(t *testing.T) {
 }
 
 func TestResultReopensALiveSessionOnlyForNewWorkers(t *testing.T) {
+	t.Parallel()
 	for _, deleted := range []bool{true, false} {
 		t.Run(map[bool]string{true: "recording deleted", false: "recording kept"}[deleted], func(t *testing.T) {
 			f, wire := closedUpload(t, false)
@@ -142,6 +146,7 @@ func TestResultReopensALiveSessionOnlyForNewWorkers(t *testing.T) {
 
 // A failed check is not a pass: the words wait and the next attempt reads again.
 func TestFailedDeletionCheckIsRetried(t *testing.T) {
+	t.Parallel()
 	f, _ := openDeviceUpload(t)
 	f.runtime.writer.Clock = clock.System{}
 	f.closeEmpty(true)
@@ -162,6 +167,7 @@ func TestFailedDeletionCheckIsRetried(t *testing.T) {
 }
 
 func TestHeldAudioReleasedDaysLaterGetsItsConversation(t *testing.T) {
+	t.Parallel()
 	f, wire := closedUpload(t, false)
 	ctx := t.Context()
 	if code := f.post(f.uid, wire); code != http.StatusOK {
@@ -191,6 +197,7 @@ func TestHeldAudioReleasedDaysLaterGetsItsConversation(t *testing.T) {
 // Simulate an older worker losing the device binding. The upload can only
 // reappear if every deletion excludes its original live recording.
 func TestLostMatchDeletionWindow(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name    string
 		markers []map[string]any
@@ -265,6 +272,7 @@ func TestLostMatchDeletionWindow(t *testing.T) {
 // The surviving conversation can start later than the lost recording.
 // Acceptance hides the upload even before the donor's own marker lands.
 func TestLostMatchMergedThenDeleted(t *testing.T) {
+	t.Parallel()
 	f, _ := openDeviceUpload(t)
 	f.runtime.writer.Clock = clock.System{}
 	f.closeEmpty(true)
@@ -298,6 +306,7 @@ func TestLostMatchMergedThenDeleted(t *testing.T) {
 // A legacy survivor alone looks unrelated. Its redirect must protect the
 // original recording until deletion writes the donor's own tombstone.
 func TestLostMatchLegacySurvivorDuringCleanup(t *testing.T) {
+	t.Parallel()
 	f, _ := openDeviceUpload(t)
 	f.runtime.writer.Clock = clock.System{}
 	f.closeEmpty(true)

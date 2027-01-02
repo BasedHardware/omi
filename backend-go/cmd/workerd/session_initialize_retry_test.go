@@ -48,6 +48,7 @@ func (f *recordFixture) checkOneConversation() {
 
 // A create that never landed is made again, and never becomes two.
 func TestExternalInitializeUnavailable(t *testing.T) {
+	t.Parallel()
 	for name, named := range map[string]bool{"named": true, "device": false} {
 		t.Run(name, func(t *testing.T) {
 			f, wire := closedUpload(t, named)
@@ -74,6 +75,7 @@ func TestExternalInitializeUnavailable(t *testing.T) {
 
 // The first create landed and only its reply was lost, however late we look.
 func TestLateRetryFindsTheLandedConversation(t *testing.T) {
+	t.Parallel()
 	f, wire := closedUpload(t, true)
 	f.loseInitialize(wire)
 	f.expireInitialize()
@@ -82,6 +84,7 @@ func TestLateRetryFindsTheLandedConversation(t *testing.T) {
 
 // Create and create again under the same ID: the second write is refused.
 func TestSecondInitializeCannotCreateAnotherConversation(t *testing.T) {
+	t.Parallel()
 	f, wire := closedUpload(t, true)
 	f.loseInitialize(wire)
 	if _, err := f.pool.Exec(t.Context(), "UPDATE sessions SET initialize_started_at=NULL"); err != nil {
@@ -165,6 +168,7 @@ func (f *recordFixture) rollBack() {
 // A deletion in either window of a retried create, before recovery or between
 // recovery and the create, never leaves a conversation behind.
 func TestExpiredInitializeNeverRestoresADeletion(t *testing.T) {
+	t.Parallel()
 	for _, upload := range []string{"standalone", "named", "device match"} {
 		for _, window := range []string{"before recovery", "before create"} {
 			for _, trace := range []string{"tombstone", "undelivered notice", "delivered notice"} {
@@ -248,6 +252,7 @@ func (f *recordFixture) checkNeverRestored(waiting bool) {
 // The retry of a device upload still joins its recording when nothing was deleted,
 // also after a rollback.
 func TestExpiredDeviceMatchJoinsItsRecording(t *testing.T) {
+	t.Parallel()
 	f := lostFirstCreate(t, "device match")
 	f.rollBack()
 	for range 2 {
@@ -263,6 +268,7 @@ func TestExpiredDeviceMatchJoinsItsRecording(t *testing.T) {
 
 // An attempt made before matches were saved cannot rule out a deleted recording.
 func TestUnsavedDeviceMatchIsNeverRetried(t *testing.T) {
+	t.Parallel()
 	f := lostFirstCreate(t, "device match")
 	if _, err := f.pool.Exec(t.Context(), "UPDATE session_chunks SET metadata=metadata-'device_target'"); err != nil {
 		t.Fatal(err)

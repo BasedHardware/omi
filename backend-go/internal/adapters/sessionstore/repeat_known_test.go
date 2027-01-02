@@ -10,6 +10,7 @@ import (
 // C went alone earlier and was skipped as silent, failed for good, or finished as a phone retry that may never be
 // published. Beside a covered B it would keep that result, so the upload is refused and goes whole.
 func TestTrimmedUploadIsRefusedWhenItsNewPieceIsAlreadyKnown(t *testing.T) {
+	t.Parallel()
 	for state, change := range map[string]string{
 		"silent":  ``,
 		"failed":  `state='failed'`,

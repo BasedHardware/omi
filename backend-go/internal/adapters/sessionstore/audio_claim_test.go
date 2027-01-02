@@ -120,6 +120,7 @@ func checkAudioPlan(t *testing.T, s *Store, mode string) {
 // Force the soft budget to run out between pages. A short first call
 // checkpoints the empty prefix. A short second one commits a partial lease.
 func TestAudioClaimResumesAtPageBoundary(t *testing.T) {
+	t.Parallel()
 	s, _ := testStore(t)
 	ctx := t.Context()
 	now := time.Date(2026, 12, 28, 0, 0, 0, 0, time.UTC)
@@ -169,6 +170,7 @@ func TestAudioClaimResumesAtPageBoundary(t *testing.T) {
 }
 
 func TestAudioClaimRetriesWhileAnotherWalkOwnsThePrefix(t *testing.T) {
+	t.Parallel()
 	s, _ := testStore(t)
 	s.audioWalk.refreshing = make(chan struct{})
 	budget, cancel := context.WithCancel(t.Context())
@@ -209,6 +211,7 @@ func TestAudioClaimRefreshDoesNotBlockOrLoseItsPlace(t *testing.T) {
 }
 
 func TestAudioClaimDirectRetryTracksReleaseAndEviction(t *testing.T) {
+	t.Parallel()
 	s, q := testStore(t)
 	ctx := t.Context()
 	now := time.Date(2026, 12, 28, 0, 0, 0, 0, time.UTC)
@@ -311,6 +314,7 @@ func TestAudioClaimSerializesConcurrentWalksPerReplica(t *testing.T) {
 }
 
 func TestAudioClaimConcurrentSettleEvictionSurvivesFinish(t *testing.T) {
+	t.Parallel()
 	var walk audioWalk
 	now := time.Date(2026, 12, 28, 0, 0, 0, 0, time.UTC)
 	k := audioKey{uid: "owner", id: "retry-1"}
@@ -336,6 +340,7 @@ func TestAudioClaimConcurrentSettleEvictionSurvivesFinish(t *testing.T) {
 }
 
 func TestAudioClaimDueRetriesPreserveGlobalOldestFirstOrder(t *testing.T) {
+	t.Parallel()
 	s, _ := testStore(t)
 	ctx := t.Context()
 	now := time.Date(2026, 12, 28, 0, 0, 0, 0, time.UTC)
@@ -373,6 +378,7 @@ func TestAudioClaimDueRetriesPreserveGlobalOldestFirstOrder(t *testing.T) {
 }
 
 func TestAudioClaimFallsBackWithoutCoverIndex(t *testing.T) {
+	t.Parallel()
 	s, _ := testStore(t)
 	ctx := t.Context()
 	now := time.Date(2026, 12, 28, 0, 0, 0, 0, time.UTC)

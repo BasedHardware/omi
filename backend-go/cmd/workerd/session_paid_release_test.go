@@ -25,6 +25,7 @@ import (
 )
 
 func TestSessionPaidReleaseRejectsOlderBeforeReadingThePlan(t *testing.T) {
+	t.Parallel()
 	for _, body := range []string{
 		`{"key":"paid","older":true}`, `{"key":"paid","older":true,"dry_run":true}`,
 		`{"key":"paid","older":false}`, `{"key":"paid","OLDer":null}`,
@@ -40,20 +41,15 @@ func TestSessionPaidReleaseRejectsOlderBeforeReadingThePlan(t *testing.T) {
 }
 
 func TestSessionPaidReleaseRouteReleasesOnlyAfterThePlanIsPaid(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
-	h := queuetest.Open(t, queuetest.Policy())
+	h := queuetest.OpenCopy(t, sessionSchema, queuetest.Policy())
 	pool, err := pgxpool.New(ctx, h.URL)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(pool.Close)
 	store := sessionstore.New(pool, h.Store)
-	if err := store.Migrate(ctx); err != nil {
-		t.Fatal(err)
-	}
-	if err := sessionprivacy.New(pool).Migrate(ctx); err != nil {
-		t.Fatal(err)
-	}
 	now := time.Now()
 	db := docstoretest.Open(t)
 	const uid, deleting, erased = "paid-release-owner", "paid-release-deleting", "paid-release-erased"

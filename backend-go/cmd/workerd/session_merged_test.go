@@ -98,6 +98,7 @@ func (f *recordFixture) checkErased(id string) {
 }
 
 func TestMergedConversationIsNotPurged(t *testing.T) {
+	t.Parallel()
 	t.Run("then the survivor is deleted", func(t *testing.T) {
 		f := inferredPurge(t, func(f *recordFixture) { f.mergeAway(f.sid, "recording") })
 		f.passes(1)
@@ -150,6 +151,7 @@ func TestMergedConversationIsNotPurged(t *testing.T) {
 }
 
 func TestInferredPurgeErasesRealDeletions(t *testing.T) {
+	t.Parallel()
 	for name, change := range map[string]func(*recordFixture){
 		"removed":      func(f *recordFixture) { f.removeConversation(f.sid) },
 		"soft deleted": func(f *recordFixture) { f.setConversation(f.sid, map[string]any{"deleted": true}) },
@@ -175,6 +177,7 @@ func TestInferredPurgeErasesRealDeletions(t *testing.T) {
 }
 
 func TestMergedRecordingBeforeInitialize(t *testing.T) {
+	t.Parallel()
 	f, wire := closedUpload(t, true)
 	if code := f.post(f.uid, wire); code != http.StatusOK {
 		t.Fatal(code)
@@ -193,6 +196,7 @@ func TestMergedRecordingBeforeInitialize(t *testing.T) {
 }
 
 func TestMergedDeviceMatchAfterLostInitialize(t *testing.T) {
+	t.Parallel()
 	for name, gone := range map[string]bool{"survivor lives": false, "survivor deleted": true} {
 		t.Run(name, func(t *testing.T) {
 			f, _ := lostDeviceBinding(t)

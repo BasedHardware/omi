@@ -41,6 +41,7 @@ func audioMeter(t *testing.T, reg *prometheus.Registry, name string) map[string]
 
 // Every vendor send that may have been billed counts the chunk's ten seconds once.
 func TestVendorAudioCountsEachBilledSendOnce(t *testing.T) {
+	t.Parallel()
 	heard := func() *countingVendor { return &countingVendor{words: heardWords()} }
 	for name, tc := range map[string]struct {
 		run  func(*handoverFixture)
@@ -117,6 +118,7 @@ func TestVendorAudioCountsEachBilledSendOnce(t *testing.T) {
 
 // A second upload of the same audio admits nothing new; silence is captured audio too.
 func TestAdmittedAudioCountsEachNewChunkOnce(t *testing.T) {
+	t.Parallel()
 	f := newHandoverFixture(t)
 	reg := prometheus.NewRegistry()
 	if err := f.gpu.store.RegisterAudioEvents(reg); err != nil {
@@ -137,6 +139,7 @@ func TestAdmittedAudioCountsEachNewChunkOnce(t *testing.T) {
 // The Python GPU worker never counts a Go lease, so workerd counts each GPU completion once,
 // and only those: a vendor completion after a handover is not GPU audio.
 func TestCompletedAudioCountsGPUChunksOnly(t *testing.T) {
+	t.Parallel()
 	const metric = "omi_batch_pipeline_completed_audio_seconds_total"
 	for want, result := range map[string]session.Result{
 		"success":               {Paid: true, SpeechSeconds: 1, Payload: []byte(`{"words":[]}`)},

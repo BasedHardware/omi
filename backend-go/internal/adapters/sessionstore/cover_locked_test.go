@@ -26,6 +26,7 @@ func (f coverFixture) lockCopy(age time.Duration) {
 
 // The bucket's age rule leaves a copy alone while it is under a hold, so the audio is still there to pay for.
 func TestALockedCopyOutlivesTheAgeRule(t *testing.T) {
+	t.Parallel()
 	none := PaidRelease{State: "none"}
 	for name, c := range map[string]struct {
 		age     time.Duration
@@ -71,6 +72,7 @@ func TestALockedCopyOutlivesTheAgeRule(t *testing.T) {
 }
 
 func TestPaymentSpendsLimitedAllowanceOnFirstNamedFile(t *testing.T) {
+	t.Parallel()
 	f := newCoverFixture(t)
 	admitRecording(t, f.Store, "owner", 1000, 6)
 	admitRecording(t, f.Store, "owner", 2000, 6)
@@ -85,6 +87,7 @@ func TestPaymentSpendsLimitedAllowanceOnFirstNamedFile(t *testing.T) {
 }
 
 func TestAnotherHoldCannotReleaseACopyOrConsumeTheAllowance(t *testing.T) {
+	t.Parallel()
 	f := newCoverFixture(t)
 	admitRecording(t, f.Store, "owner", 1000, 40)
 	admitRecording(t, f.Store, "owner", 2000, 40)
@@ -98,6 +101,7 @@ func TestAnotherHoldCannotReleaseACopyOrConsumeTheAllowance(t *testing.T) {
 
 // Other audio goes sooner, so it takes the owner's allowance first, however old the locked audio is.
 func TestLockedAudioWaitsForTheRest(t *testing.T) {
+	t.Parallel()
 	f := newCoverFixture(t)
 	for _, start := range []float64{1000, 2000, 3000} {
 		admitRecording(t, f.Store, "owner", start, 40)
@@ -117,6 +121,7 @@ func TestLockedAudioWaitsForTheRest(t *testing.T) {
 
 // In the last week of its lock the audio waits no longer: it is the oldest that the owner has.
 func TestLockedAudioComesFirstWhenItsLockEnds(t *testing.T) {
+	t.Parallel()
 	for name, c := range map[string]struct {
 		age   time.Duration
 		waits float64
@@ -139,6 +144,7 @@ func TestLockedAudioComesFirstWhenItsLockEnds(t *testing.T) {
 
 // A review has only so many hours a day, so the owner whose audio goes first is answered first.
 func TestTheReviewListsLockedAudioByWhenItsLockEnds(t *testing.T) {
+	t.Parallel()
 	for name, c := range map[string]struct {
 		age  time.Duration
 		want []string
@@ -176,6 +182,7 @@ func (f coverFixture) batch(n int) {
 
 // One storage call asks about copyChecks copies. What it cannot reopen hides nothing behind it.
 func TestLockedAudioBehindManyCopies(t *testing.T) {
+	t.Parallel()
 	t.Run("many without a lock", func(t *testing.T) {
 		f := newCoverFixture(t)
 		admitRecording(t, f.Store, "owner", 1000, 1)
@@ -209,6 +216,7 @@ func TestLockedAudioBehindManyCopies(t *testing.T) {
 
 // Held audio is paid for by its age, also when its copy is an old one that was used again.
 func TestHeldAudioWithAnOldCopyDoesNotWait(t *testing.T) {
+	t.Parallel()
 	f := newCoverFixture(t)
 	admitRecording(t, f.Store, "owner", 1000, 40)
 	admitRecording(t, f.Store, "owner", 2000, 40)
@@ -223,6 +231,7 @@ func TestHeldAudioWithAnOldCopyDoesNotWait(t *testing.T) {
 
 // The uploads that got a lock are those from December 23, 20:45 UTC to the end of December 25.
 func TestTheHoursOfTheLocks(t *testing.T) {
+	t.Parallel()
 	want := session.LockedUploads{
 		From:  time.Date(2026, time.December, 23, 20, 45, 0, 0, time.UTC),
 		Until: time.Date(2026, time.December, 26, 0, 0, 0, 0, time.UTC),
@@ -234,6 +243,7 @@ func TestTheHoursOfTheLocks(t *testing.T) {
 
 // Audio that is gone is nothing to wait for.
 func TestLockedAudioDoesNotWaitForAudioThatIsGone(t *testing.T) {
+	t.Parallel()
 	f := newCoverFixture(t)
 	for _, start := range []float64{1000, 2000} {
 		admitRecording(t, f.Store, "owner", start, 40)

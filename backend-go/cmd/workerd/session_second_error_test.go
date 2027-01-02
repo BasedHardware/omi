@@ -64,6 +64,7 @@ func twoErrors(t *testing.T) *handoverFixture {
 }
 
 func TestSecondErrorEligibility(t *testing.T) {
+	t.Parallel()
 	timeout, connection := vendorFault{context.DeadlineExceeded}, vendorFault{syscall.ECONNREFUSED}
 	for _, order := range [][2]session.Route{{session.Modulate, session.Soniox}, {session.Soniox, session.Modulate}} {
 		first, second := order[0], order[1]
@@ -105,6 +106,7 @@ func TestSecondErrorEligibility(t *testing.T) {
 }
 
 func TestSecondErrorFinalOutcomes(t *testing.T) {
+	t.Parallel()
 	for _, outcome := range []string{"words", "no_words", "failed_again", "expiry", "job_pending"} {
 		t.Run(outcome, func(t *testing.T) {
 			f := twoErrors(t)
@@ -173,6 +175,7 @@ func TestSecondErrorFinalOutcomes(t *testing.T) {
 }
 
 func TestSecondErrorLiveFences(t *testing.T) {
+	t.Parallel()
 	for _, after := range []bool{false, true} {
 		for name, apply := range map[string]func(*handoverFixture){
 			"deleted": func(f *handoverFixture) { f.card("shown", map[string]any{"deleted": true}) },
@@ -234,6 +237,7 @@ func TestSecondErrorLiveFences(t *testing.T) {
 // A conversation may be unfinished a day after the piece failed. The extra try waits until
 // a finished one covers the piece.
 func TestSecondErrorWaitsForAFinishedConversation(t *testing.T) {
+	t.Parallel()
 	for name, unfinished := range map[string]func(*handoverFixture){
 		"live recording":  func(f *handoverFixture) { f.card("shown", map[string]any{"recording": true}) },
 		"not published":   func(f *handoverFixture) { f.exec("UPDATE sessions SET conversation_id=NULL") },
@@ -260,6 +264,7 @@ func TestSecondErrorWaitsForAFinishedConversation(t *testing.T) {
 }
 
 func TestSecondErrorRollingBudget(t *testing.T) {
+	t.Parallel()
 	f := twoErrors(t)
 	f.exec("INSERT INTO session_second_error_budget SELECT now()-interval '23 hours',7200 FROM generate_series(1,5)")
 	read := f.gpu.store.ReadDeletion
@@ -285,6 +290,7 @@ func TestSecondErrorRollingBudget(t *testing.T) {
 }
 
 func TestSecondErrorOffAndLegacy(t *testing.T) {
+	t.Parallel()
 	for value, want := range map[string]bool{"": false, "off": false, "count": true, "1": true} {
 		setting, err := readChunkRecovery(func(string) (string, bool) { return value, true })
 		if err != nil || setting.on() != want {
@@ -304,6 +310,7 @@ func TestSecondErrorOffAndLegacy(t *testing.T) {
 }
 
 func TestSecondErrorWordsLeaveFinishedNotesAlone(t *testing.T) {
+	t.Parallel()
 	q := finishedNotes(t, map[string]any{"structured": map[string]any{"title": "Original", "overview": "Text."}, "summary_output_present": true})
 	if _, err := q.pool.Exec(t.Context(), `UPDATE session_chunks SET metadata=metadata||'{"vendor_resend":"second_error","phone_retry":true}' WHERE result_revision=2`); err != nil {
 		t.Fatal(err)
@@ -321,6 +328,7 @@ func TestSecondErrorWordsLeaveFinishedNotesAlone(t *testing.T) {
 }
 
 func TestSecondErrorIndependentFinalRead(t *testing.T) {
+	t.Parallel()
 	f := twoErrors(t)
 	f.retryDue()
 	// Simulate a successful deletion read returning just as its deadline expires.
@@ -336,6 +344,7 @@ func TestSecondErrorIndependentFinalRead(t *testing.T) {
 }
 
 func TestSecondErrorLostBeforeGrant(t *testing.T) {
+	t.Parallel()
 	f := twoErrors(t)
 	reg := prometheus.NewRegistry()
 	f.gpu.store.RegisterFinalTry(reg)
@@ -372,6 +381,7 @@ func TestSecondErrorLostBeforeGrant(t *testing.T) {
 }
 
 func TestSecondErrorRefusedAfterReply(t *testing.T) {
+	t.Parallel()
 	for _, reason := range []string{"seal", "storage", "hold", "deleted"} {
 		t.Run(reason, func(t *testing.T) {
 			f := twoErrors(t)

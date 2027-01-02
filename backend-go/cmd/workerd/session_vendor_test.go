@@ -29,6 +29,7 @@ import (
 )
 
 func TestVendorResultUsesAcousticSpeechSeconds(t *testing.T) {
+	t.Parallel()
 	spans := []session.SpeechSpan{{Start: .25, End: .75}, {Start: 1, End: 2}}
 	seconds, err := session.SpeechLength(spans, 3)
 	if err != nil {
@@ -50,6 +51,7 @@ func TestVendorResultUsesAcousticSpeechSeconds(t *testing.T) {
 }
 
 func TestVendorResultForAWholeChunkOfSpeechCanBePublished(t *testing.T) {
+	t.Parallel()
 	// Epoch clocks lose precision, so measured speech can pass the audio's end.
 	c := session.Chunk{CaptureStart: 1_790_000_000.1, CaptureEnd: 1_790_000_030.1}
 	duration := c.CaptureEnd - c.CaptureStart
@@ -70,6 +72,7 @@ func TestVendorResultForAWholeChunkOfSpeechCanBePublished(t *testing.T) {
 }
 
 func TestSettlementRefusesWhatPublicationCannotRead(t *testing.T) {
+	t.Parallel()
 	c := session.Chunk{CaptureStart: 100, CaptureEnd: 102}
 	for _, words := range []string{
 		`{"word":"late","timestamp":[1,3]}`,
@@ -87,6 +90,7 @@ func TestSettlementRefusesWhatPublicationCannotRead(t *testing.T) {
 }
 
 func TestVendorSettlementRacesExpiry(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name    string
 		route   session.Route
@@ -266,6 +270,7 @@ func TestVendorReceiptSurvivesRelease(t *testing.T) {
 }
 
 func TestVendorReceiptRefusalReleasesSoniox(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	store, privacy, _, q := openSessionHTTPTestStores(t)
 	gpu := sessionGPU{store: store, queue: q}
@@ -305,6 +310,7 @@ func TestVendorReceiptRefusalReleasesSoniox(t *testing.T) {
 // TestSonioxStagingOutlivesTheVendorPass keeps the sweep from deleting a copy
 // a live pass may still release or read.
 func TestSonioxStagingOutlivesTheVendorPass(t *testing.T) {
+	t.Parallel()
 	if sessionstore.SonioxStagingGrace <= vendorLease {
 		t.Fatalf("staging grace %v must exceed the vendor lease %v", sessionstore.SonioxStagingGrace, vendorLease)
 	}

@@ -13,6 +13,7 @@ import (
 )
 
 func TestRepairApplyRefusesUnsafeTargetsBeforeOpeningStores(t *testing.T) {
+	t.Parallel()
 	const local = "postgres://worker@127.0.0.1/test?sslmode=disable"
 	const emulator = "127.0.0.1:8080"
 	const receipt = `{"scope":"repair-10783","environment":"prod","expires_at":"9999-12-29T13:00:00Z","chief_of_staff_ref":"decision-1","go_lead_ref":"decision-2"}`
@@ -47,6 +48,7 @@ func TestRepairApplyRefusesUnsafeTargetsBeforeOpeningStores(t *testing.T) {
 }
 
 func TestRecordingImportScan(t *testing.T) {
+	t.Parallel()
 	b := docstoretest.Open(t)
 	ctx := t.Context()
 	since := time.Now().UTC().Truncate(time.Second)

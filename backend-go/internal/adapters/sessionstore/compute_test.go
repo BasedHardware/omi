@@ -12,6 +12,7 @@ import (
 )
 
 func TestPackedClaimAndOnePaidGrantAfterLostResponse(t *testing.T) {
+	t.Parallel()
 	s, q := testStore(t)
 	ctx := t.Context()
 	setupErr := q.Tenant(ctx, "owner", func(sc *queue.Scope) error {
@@ -94,6 +95,7 @@ func TestPackedClaimAndOnePaidGrantAfterLostResponse(t *testing.T) {
 }
 
 func TestSilenceReplayCannotAcknowledgeATranscript(t *testing.T) {
+	t.Parallel()
 	s, q := testStore(t)
 	ctx := t.Context()
 	err := q.Tenant(ctx, "owner", func(sc *queue.Scope) error {
@@ -124,6 +126,7 @@ func TestSilenceReplayCannotAcknowledgeATranscript(t *testing.T) {
 }
 
 func TestExpireAuthorizedSettlesPaidFailureOnce(t *testing.T) {
+	t.Parallel()
 	s, q := testStore(t)
 	ctx := t.Context()
 	err := q.Tenant(ctx, "owner", func(sc *queue.Scope) error {
@@ -195,6 +198,7 @@ func addComputeChunk(t *testing.T, s *Store, a queue.Admitting, capture float64,
 }
 
 func TestClaimSkipsLockedSession(t *testing.T) {
+	t.Parallel()
 	s, q := testStore(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
@@ -226,6 +230,7 @@ func TestClaimSkipsLockedSession(t *testing.T) {
 }
 
 func TestAmbientClaimKeepsLateChunksOutOfForegroundPack(t *testing.T) {
+	t.Parallel()
 	for _, route := range []session.Route{session.GPU, session.Modulate} {
 		t.Run(string(route), func(t *testing.T) {
 			s, q := testStore(t)
@@ -254,6 +259,7 @@ func TestAmbientClaimKeepsLateChunksOutOfForegroundPack(t *testing.T) {
 }
 
 func TestAmbientClaimRollbackAllowsMixedAgePack(t *testing.T) {
+	t.Parallel()
 	s, q := testStore(t)
 	s.DisableAmbientIdleOnly = true
 	ctx := t.Context()

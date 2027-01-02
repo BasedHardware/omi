@@ -22,6 +22,7 @@ import (
 )
 
 func TestRetentionHandbackTrace(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"marked", "idle-control", "marked-empty", "idle-empty"} {
 		t.Run(mode, func(t *testing.T) {
 			p := newRetentionProbe(t)

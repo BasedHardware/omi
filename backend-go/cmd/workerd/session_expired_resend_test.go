@@ -168,6 +168,7 @@ func (f *resendFixture) transcribe() (n int) {
 }
 
 func TestExpiredHoldIsTranscribedWhenSentAgainWithMinutes(t *testing.T) {
+	t.Parallel()
 	f := newResendFixture(t)
 	handle := f.mustSend(0, clipAt(handoverKeyStart)).Handle
 	if status, withheld := f.status(handle); status.Reason != "allowance_held" || withheld {
@@ -205,6 +206,7 @@ func TestExpiredHoldIsTranscribedWhenSentAgainWithMinutes(t *testing.T) {
 }
 
 func TestExpiredHoldIsHeldOnceWhenSentAgainWithoutMinutes(t *testing.T) {
+	t.Parallel()
 	f := newResendFixture(t)
 	handle := f.mustSend(0, clipAt(handoverKeyStart)).Handle
 	f.expireHolds()
@@ -235,6 +237,7 @@ func TestExpiredHoldIsHeldOnceWhenSentAgainWithoutMinutes(t *testing.T) {
 
 // A phone does not send held audio again, so an upgrade during the second hold goes through the paid release.
 func TestPaidReleaseCoversAHoldThatWasSentAgain(t *testing.T) {
+	t.Parallel()
 	f := newResendFixture(t)
 	f.mustSend(0, clipAt(handoverKeyStart))
 	f.expireHolds()
@@ -254,6 +257,7 @@ func TestPaidReleaseCoversAHoldThatWasSentAgain(t *testing.T) {
 }
 
 func TestConcurrentResendsOfAnExpiredHoldMakeOneJob(t *testing.T) {
+	t.Parallel()
 	f := newResendFixture(t)
 	f.mustSend(0, clipAt(handoverKeyStart))
 	f.expireHolds()
@@ -285,6 +289,7 @@ func TestConcurrentResendsOfAnExpiredHoldMakeOneJob(t *testing.T) {
 // The new copy is in the bucket before the upload is admitted. If that fails, the row still names it, so a
 // deletion and the lost-notice check find it, and the next resend takes it as it is.
 func TestFailedResendLeavesTheRowOnTheNewCopy(t *testing.T) {
+	t.Parallel()
 	t.Run("too late to admit", func(t *testing.T) {
 		failedResend(t, session.ErrExpired, time.Now().Add(-time.Second), false)
 	})
@@ -319,6 +324,7 @@ func failedResend(t *testing.T, want error, acceptBy time.Time, hangUp bool) {
 }
 
 func TestResendKeepsOtherFailuresOfHeldAudioClosed(t *testing.T) {
+	t.Parallel()
 	refuse := func(f *resendFixture, lift bool) {
 		for i, refused := range []bool{true, false} {
 			if refused || lift {
@@ -382,6 +388,7 @@ func TestResendKeepsOtherFailuresOfHeldAudioClosed(t *testing.T) {
 }
 
 func TestResendRedoesOnlyTheExpiredPartOfAnUpload(t *testing.T) {
+	t.Parallel()
 	f := newResendFixture(t)
 	// The first clip had minutes, the second did not. The phone sends both in one upload.
 	f.mustSend(5, clipAt(handoverKeyStart))
@@ -406,6 +413,7 @@ func TestResendRedoesOnlyTheExpiredPartOfAnUpload(t *testing.T) {
 
 // The GPU failed one clip and the other expired. The first keeps the minutes it reserved, the second reserves its own.
 func TestResendRedoesAGPUFailureBesideAnExpiredHold(t *testing.T) {
+	t.Parallel()
 	f := newResendFixture(t)
 	f.mustSend(600, clipAt(handoverKeyStart))
 	f.mustSend(0, clipAt(handoverKeyStart+11), clipAt(handoverKeyStart+22))
@@ -426,6 +434,7 @@ func TestResendRedoesAGPUFailureBesideAnExpiredHold(t *testing.T) {
 
 // A resend is routed as a new upload is, and keeps what binds the chunk to its recording.
 func TestResendTakesTheNewRouteAndKeepsTheBinding(t *testing.T) {
+	t.Parallel()
 	f := newResendFixture(t)
 	first := clipAt(handoverKeyStart)
 	first.Route = session.Soniox
@@ -451,6 +460,7 @@ func TestResendTakesTheNewRouteAndKeepsTheBinding(t *testing.T) {
 
 // A worker from before this change matches the failed row and leaves it. Neither worker undoes the other.
 func TestExpiredResendBesideAnOlderWorker(t *testing.T) {
+	t.Parallel()
 	f := newResendFixture(t)
 	handle := f.mustSend(0, clipAt(handoverKeyStart)).Handle
 	f.expireHolds()
@@ -472,6 +482,7 @@ func TestExpiredResendBesideAnOlderWorker(t *testing.T) {
 
 // An owner who left Go and came back sends the same file at a later epoch, whose receipt is new.
 func TestExpiredHoldIsSentAgainAtALaterEpoch(t *testing.T) {
+	t.Parallel()
 	f := newResendFixture(t)
 	content := string(session.OriginalKey("content", 1))
 	key := session.Key("owner", handoverKeyStart, sha256.Sum256([]byte("clip")))

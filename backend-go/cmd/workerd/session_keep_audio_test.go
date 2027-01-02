@@ -153,6 +153,7 @@ func (k keptAudio) purge() {
 }
 
 func TestSettledChunkKeepsStagedAudioUntilPurged(t *testing.T) {
+	t.Parallel()
 	settlements := map[string]struct {
 		settle func(keptAudio)
 		state  session.State
@@ -248,6 +249,7 @@ func TestSettledChunkKeepsStagedAudioUntilPurged(t *testing.T) {
 
 // A reply recovered from its receipt settles without the worker that sent it.
 func TestReplayedReceiptKeepsStagedAudio(t *testing.T) {
+	t.Parallel()
 	for _, keep := range []bool{true, false} {
 		t.Run(fmt.Sprintf("keep %t", keep), func(t *testing.T) {
 			k := newKeptAudio(t, keep)
@@ -286,6 +288,7 @@ func (k keptAudio) replayReceipt(lost func()) {
 // The purge keeps the receipt, so an upload repeated after the owner restores
 // sync is answered from it and is not transcribed again.
 func TestPurgedCompletedChunkReplaysAsReceipt(t *testing.T) {
+	t.Parallel()
 	k := newKeptAudio(t, true)
 	k.completeGPU()
 	for i, refused := range []bool{true, false} {
@@ -313,6 +316,7 @@ func TestPurgedCompletedChunkReplaysAsReceipt(t *testing.T) {
 }
 
 func TestKeepStagedAudioSwitchParsesClosedValues(t *testing.T) {
+	t.Parallel()
 	env := preflightFullEnv()
 	for raw, want := range map[string]bool{"": true, "on": true, "off": false} {
 		env["GO_BATCH_KEEP_STAGED_AUDIO"] = raw

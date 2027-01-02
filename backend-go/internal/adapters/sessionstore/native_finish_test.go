@@ -7,6 +7,7 @@ import (
 )
 
 func TestFinishRequiresEverySibling(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name, set string
 		ready     bool

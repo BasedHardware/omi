@@ -37,6 +37,7 @@ func (p *fakePrefs) SingleLanguage(ctx context.Context, _ queue.Admitting) (bool
 // The gate is Python's single_language_hint_for_user_async: a Velma-only language and an
 // explicit single-language owner, with a bounded read that fails open to auto-detect.
 func TestLanguageGateMirrorsPythonSingleLanguageHint(t *testing.T) {
+	t.Parallel()
 	a := queuetest.Admitting(t, "owner")
 	for _, tc := range []struct {
 		name     string
@@ -83,6 +84,7 @@ func TestLanguageGateMirrorsPythonSingleLanguageHint(t *testing.T) {
 
 // A call that ended on its own is not a preference fallback: SendReserved refuses it.
 func TestLanguageGateDoesNotCountAnEndedCall(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	gate := newLanguageGate(&fakePrefs{block: true}, prometheus.NewRegistry())
@@ -115,6 +117,7 @@ func (v capturingVendor) SendReserved(_ context.Context, _ queue.Admitting, in s
 
 // A claimed Modulate chunk carries the gated hint beside its unchanged language.
 func TestVendorSendsGatedLanguageHint(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name, language string
 		single         bool
@@ -149,6 +152,7 @@ func TestVendorSendsGatedLanguageHint(t *testing.T) {
 
 // A deleting owner's chunk is neither authorized nor sent, and counts no fallback.
 func TestVendorSendsNothingForADeletingOwner(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	store, _, pool, q := openSessionHTTPTestStores(t)
 	gate := newLanguageGate(&fakePrefs{single: true, err: fmt.Errorf("synthetic read: %w", docstore.ErrOwnerDeleting)}, prometheus.NewRegistry())
@@ -183,6 +187,7 @@ func TestVendorSendsNothingForADeletingOwner(t *testing.T) {
 // One vendor reply counts once, by the chunk's requested language. Every series is
 // registered at zero, because the exporter drops a series' first sample.
 func TestVendorReplyCountsReportedLanguage(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	store, _, pool, q := openSessionHTTPTestStores(t)
 	registry := prometheus.NewRegistry()
