@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "id": "FC-failed-read-shown-as-deleted",
+  "family": "ui-surface-contract",
+  "violated_contract": "A read that failed must not be shown to its owner as a deleted item. A screen that opens an item by id from a nullable reader gets the same null for a 404 and for an outage, and then says the item was deleted while it still exists, with no way to try again.",
+  "canonical_prevention": "Open an item by id through a typed result that keeps gone, locked and unreachable apart (conversation_open.dart), give each its own sentence (OmiMissingTarget), and offer Try Again only when the read itself failed.",
+  "canonical_prevention_artifact": [
+    "app/lib/backend/http/api/conversation_open.dart",
+    "app/test/widgets/memory_conversation_link_test.dart"
+  ],
+  "evidence_prs": [],
+  "scope_hints": [
+    "app/lib/pages/memories/widgets/memory_item.dart",
+    "app/lib/ui/feedback/omi_missing_target.dart"
+  ],
+  "status": "open"
+}
