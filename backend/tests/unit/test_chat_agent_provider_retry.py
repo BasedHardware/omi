@@ -282,6 +282,8 @@ async def test_gateway_mode_selects_openai_agent_runner(agentic_mod):
             return 'SYSTEM'
         if function is agentic_mod.load_app_tools:
             return []
+        if function is agentic_mod.load_untrusted_context_block:
+            return ''
         raise AssertionError(f'unexpected blocking setup call: {function}')
 
     async def openai_runner(system, messages, schemas, _registry, callback, full_response, _guard, _configurable):
@@ -313,7 +315,7 @@ async def test_gateway_mode_selects_openai_agent_runner(agentic_mod):
     assert chunks == [f'think: {agentic_mod.AGENT_STREAM_SETUP_PROGRESS}', 'data: managed answer', None]
     assert callback_data['answer'] == 'managed answer'
     assert seen['system'].startswith('SYSTEM')
-    assert '<url_fetching_instructions>' in seen['system']
+    assert '<url_fetching_instructions>' not in seen['system']
     # Applies after any remote/base prompt and reaches the serving model, not
     # only an unused inline fallback prompt (#20629).
     assert '<transcript_recall>' in seen['system']
@@ -335,6 +337,8 @@ async def test_anthropic_byok_stays_on_openai_agent_runner(agentic_mod):
             return 'SYSTEM'
         if function is agentic_mod.load_app_tools:
             return []
+        if function is agentic_mod.load_untrusted_context_block:
+            return ''
         raise AssertionError(f'unexpected blocking setup call: {function}')
 
     async def openai_runner(_system, _messages, _schemas, _registry, callback, full_response, _guard, _configurable):

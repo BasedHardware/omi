@@ -105,8 +105,18 @@ def canonicalize_ledger_slot(value: Optional[str], *, strict: bool = True) -> Op
 
 
 def is_prompt_memory_visible(memory: Any) -> bool:
-    """Rejected, locked, and invalidated rows stay out of prompt intake."""
-    return not memory.is_locked and memory.user_review is not False and memory.invalid_at is None
+    """Rejected, locked, invalidated and unreviewed agent-written rows stay out of prompt intake."""
+    unreviewed_agent_write = (
+        'agent-learned' in (getattr(memory, 'tags', None) or ())
+        and not getattr(memory, 'reviewed', False)
+        and not getattr(memory, 'manually_added', False)
+    )
+    return (
+        not memory.is_locked
+        and memory.user_review is not False
+        and memory.invalid_at is None
+        and not unreviewed_agent_write
+    )
 
 
 def is_prompt_memory_eligible(memory: Any) -> bool:

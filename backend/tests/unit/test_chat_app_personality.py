@@ -181,7 +181,7 @@ def test_core_sections_and_platform_survive_the_overlay():
             platform="ios",
         )
 
-    assert "<user_goals>" in prompt and "Run a 10k" in prompt
+    assert "Run a 10k" not in prompt  # goals ride the quoted user turn, not the system prompt
     assert "<current_context>" in prompt and "Sprint planning" in prompt
     assert "<user_platform>" in prompt
     assert "search_conversations_tool" in prompt

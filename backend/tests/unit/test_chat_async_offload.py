@@ -54,6 +54,7 @@ async def _collect_agentic_chunks(producer, callback_data=None):
         stack.enter_context(patch.object(agentic, 'get_user_timezone', lambda _uid: 'UTC'))
         stack.enter_context(patch.object(agentic, '_get_agentic_qa_prompt', lambda *_args, **_kwargs: 'SYSTEM'))
         stack.enter_context(patch.object(agentic, 'load_app_tools', lambda _uid: []))
+        stack.enter_context(patch.object(agentic, 'load_untrusted_context_block', lambda *_args, **_kwargs: ''))
         stack.enter_context(
             patch.object(agentic, 'get_current_datetime_block', lambda _uid, tz=None, location=None: '')
         )
@@ -208,6 +209,8 @@ async def test_bare_continue_reaches_chat_agent_with_resume_contract():
     with patch.object(agentic, 'get_user_timezone', return_value='UTC'), patch.object(
         agentic, '_get_agentic_qa_prompt', return_value='SYSTEM'
     ), patch.object(agentic, 'load_app_tools', return_value=[]), patch.object(
+        agentic, 'load_untrusted_context_block', return_value=''
+    ), patch.object(
         agentic, '_convert_tools', return_value=([], {})
     ), patch.object(
         agentic, '_run_openai_agent_stream', new=capture_agent_stream
@@ -337,6 +340,8 @@ async def test_agentic_setup_reads_run_off_loop():
     with patch.object(agentic, 'get_user_timezone', rec('tz', 'UTC')), patch.object(
         agentic, '_get_agentic_qa_prompt', rec('prompt', 'SYSTEM')
     ), patch.object(agentic, 'load_app_tools', rec('app_tools', [])), patch.object(
+        agentic, 'load_untrusted_context_block', rec('context', '')
+    ), patch.object(
         agentic, 'get_current_datetime_block', lambda uid, tz=None, location=None: ''
     ), patch.object(
         agentic, '_convert_tools', lambda core, app: ([], {})
@@ -353,7 +358,7 @@ async def test_agentic_setup_reads_run_off_loop():
         ):
             chunks.append(chunk)
 
-    for name in ('tz', 'prompt', 'app_tools'):
+    for name in ('tz', 'prompt', 'context', 'app_tools'):
         assert name in threads, f"{name} setup helper was not called"
         assert threads[name] is not loop_thread, f"{name} setup read must run off the event-loop thread"
 
@@ -506,6 +511,8 @@ async def test_agentic_setup_budget_does_not_consume_first_event_deadline():
     with patch.object(agentic, 'get_user_timezone', slow_tz), patch.object(
         agentic, '_get_agentic_qa_prompt', lambda *_args, **_kwargs: 'SYSTEM'
     ), patch.object(agentic, 'load_app_tools', lambda _uid: []), patch.object(
+        agentic, 'load_untrusted_context_block', lambda *_args, **_kwargs: ''
+    ), patch.object(
         agentic, 'get_current_datetime_block', lambda _uid, tz=None, location=None: ''
     ), patch.object(
         agentic, '_convert_tools', lambda _core, _app: ([], {})
