@@ -224,5 +224,218 @@
   },
   "name": "numeric status",
   "status": 500
+ },
+ {
+  "backlog": null,
+  "body": {
+   "grace_period_days": 14,
+   "loss_summary": {
+    "backlog_conversations": 0,
+    "backlog_seconds": 0,
+    "held_audio_seconds": 0,
+    "held_recordings": 0
+   },
+   "pending_deletion": true,
+   "status": "failed",
+   "wipe_at": "2026-12-29T04:00:00Z"
+  },
+  "held": null,
+  "hold": {
+   "active": true,
+   "issuer": "admin",
+   "schema_version": "legal_hold.v1"
+  },
+  "marker": {
+   "wipe_due_at": {
+    "$time": "2026-12-29T04:00:00Z"
+   },
+   "wipe_job_id": "j",
+   "wipe_status": "pending_deletion"
+  },
+  "name": "pending on hold",
+  "status": 200
+ },
+ {
+  "backlog": null,
+  "body": {
+   "grace_period_days": 14,
+   "loss_summary": {
+    "backlog_conversations": 0,
+    "backlog_seconds": 0,
+    "held_audio_seconds": 0,
+    "held_recordings": 0
+   },
+   "pending_deletion": true,
+   "status": "pending_deletion",
+   "wipe_at": "2026-12-29T04:00:00Z"
+  },
+  "held": null,
+  "hold": {
+   "active": false,
+   "issuer": "admin",
+   "schema_version": "legal_hold.v1"
+  },
+  "marker": {
+   "wipe_due_at": {
+    "$time": "2026-12-29T04:00:00Z"
+   },
+   "wipe_job_id": "j",
+   "wipe_status": "pending_deletion"
+  },
+  "name": "pending, hold released",
+  "status": 200
+ },
+ {
+  "backlog": null,
+  "body": {
+   "grace_period_days": 14,
+   "loss_summary": {
+    "backlog_conversations": 0,
+    "backlog_seconds": 0,
+    "held_audio_seconds": 0,
+    "held_recordings": 0
+   },
+   "pending_deletion": true,
+   "status": "failed",
+   "wipe_at": "2026-12-29T04:00:00Z"
+  },
+  "held": null,
+  "hold": {
+   "active": true,
+   "issuer": "someone",
+   "schema_version": "legal_hold.v1"
+  },
+  "marker": {
+   "wipe_due_at": {
+    "$time": "2026-12-29T04:00:00Z"
+   },
+   "wipe_job_id": "j",
+   "wipe_status": "pending_deletion"
+  },
+  "name": "pending, unreadable hold",
+  "status": 200
+ },
+ {
+  "backlog": null,
+  "body": {
+   "grace_period_days": 14,
+   "loss_summary": {
+    "backlog_conversations": 0,
+    "backlog_seconds": 0,
+    "held_audio_seconds": 0,
+    "held_recordings": 0
+   },
+   "pending_deletion": false,
+   "status": "failed",
+   "wipe_at": null
+  },
+  "held": null,
+  "hold": {
+   "active": true,
+   "issuer": "admin",
+   "schema_version": "legal_hold.v1"
+  },
+  "marker": {
+   "wipe_status": "pending"
+  },
+  "name": "immediate on hold",
+  "status": 200
+ },
+ {
+  "backlog": null,
+  "body": {
+   "grace_period_days": 14,
+   "loss_summary": {
+    "backlog_conversations": 0,
+    "backlog_seconds": 0,
+    "held_audio_seconds": 0,
+    "held_recordings": 0
+   },
+   "pending_deletion": false,
+   "status": "failed",
+   "wipe_at": null
+  },
+  "held": null,
+  "marker": {
+   "wipe_status": "blocked_operational_hold"
+  },
+  "name": "stored hold",
+  "status": 200
+ },
+ {
+  "backlog": null,
+  "body": {
+   "grace_period_days": 14,
+   "loss_summary": {
+    "backlog_conversations": 0,
+    "backlog_seconds": 0,
+    "held_audio_seconds": 0,
+    "held_recordings": 0
+   },
+   "pending_deletion": false,
+   "status": "completed",
+   "wipe_at": null
+  },
+  "held": null,
+  "hold": {
+   "active": true,
+   "issuer": "admin",
+   "schema_version": "legal_hold.v1"
+  },
+  "marker": {
+   "wipe_status": "completed"
+  },
+  "name": "completed on hold",
+  "status": 200
+ },
+ {
+  "backlog": null,
+  "body": {
+   "grace_period_days": 14,
+   "loss_summary": {
+    "backlog_conversations": 0,
+    "backlog_seconds": 0,
+    "held_audio_seconds": 0,
+    "held_recordings": 0
+   },
+   "pending_deletion": false,
+   "status": "cancelled",
+   "wipe_at": null
+  },
+  "held": null,
+  "hold": {
+   "active": true,
+   "issuer": "admin",
+   "schema_version": "legal_hold.v1"
+  },
+  "marker": {
+   "wipe_status": "cancelled"
+  },
+  "name": "restored on hold",
+  "status": 200
+ },
+ {
+  "backlog": null,
+  "body": {
+   "grace_period_days": 14,
+   "loss_summary": {
+    "backlog_conversations": 0,
+    "backlog_seconds": 0,
+    "held_audio_seconds": 0,
+    "held_recordings": 0
+   },
+   "pending_deletion": false,
+   "status": null,
+   "wipe_at": null
+  },
+  "held": null,
+  "hold": {
+   "active": true,
+   "issuer": "admin",
+   "schema_version": "legal_hold.v1"
+  },
+  "marker": null,
+  "name": "no deletion, on hold",
+  "status": 200
  }
 ]

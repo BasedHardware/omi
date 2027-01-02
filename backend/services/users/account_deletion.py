@@ -22,6 +22,7 @@ from database.sync_jobs import renew_job_run_lock
 from database import _client as database_client
 from database.legal_holds import (
     LegalHoldActive,
+    LegalHoldAuthorityUnavailable,
     account_wipe_gate,
     acquire_destructive_operation,
     assert_account_deletion_permitted,
@@ -995,16 +996,16 @@ def start_account_deletion(
             # fence while the status and restore routes remain available.
             _run_immediate_deletion_steps(uid, restorable=True)
             if deletion_grace_db.mark_user_deletion_grace_actions_complete(uid, wipe_job_id) is False:
-                marker = deletion_marker_db.read_account_deletion_marker(uid) or {}
-                if marker.get('wipe_status') != 'cancelled':
-                    raise RuntimeError('deletion grace immediate steps could not be committed')
-            status = (deletion_marker_db.read_account_deletion_marker(uid) or {}).get('wipe_status') or status
-            joined_due_at = (deletion_marker_db.read_account_deletion_marker(uid) or {}).get(
-                'wipe_due_at'
-            ) or joined_due_at
+                raise RuntimeError('deletion grace immediate steps could not be committed')
         else:
             logger.info('delete_account joined existing grace-window deletion intent')
-        return _account_deletion_result(str(status or 'pending_deletion'), joined_due_at)
+        # Released apps erase their recordings on any answer but an error, so it has to hold now. The account can have
+        # been restored, deleted again or put on hold since the request came in.
+        marker = deletion_marker_db.read_account_deletion_marker(uid) or {}
+        if marker.get('wipe_job_id') != wipe_job_id or marker.get('wipe_status') != 'pending_deletion':
+            raise RuntimeError('deletion request was cancelled or replaced while it ran')
+        assert_account_deletion_permitted(uid)
+        return _account_deletion_result('pending_deletion', marker.get('wipe_due_at') or joined_due_at)
 
     dispatch_claimed = wipe_intent.get('dispatch_claimed') is True if isinstance(wipe_intent, dict) else False
     if not dispatch_claimed:
@@ -1036,15 +1037,35 @@ def start_account_deletion(
     return _account_deletion_result('pending')
 
 
+def _status_for_owner(uid: str, status: str | None) -> str | None:
+    """``failed`` while the deletion must not go ahead. It is what the wipe worker writes, and it names no hold.
+
+    A hold that can't be read counts as one.
+    """
+    if status == account_deletion_policy.ACCOUNT_DELETION_HOLD_BLOCKED_STATUS:
+        return 'failed'
+    if status == 'completed' or not account_deletion_policy.account_deletion_blocks_access(status):
+        return status
+    try:
+        assert_account_deletion_permitted(uid)
+    except (LegalHoldActive, LegalHoldAuthorityUnavailable):
+        return 'failed'
+    return status
+
+
 def account_deletion_status(uid: str) -> dict[str, Any]:
-    """Owner-facing deletion state and metadata-only loss summary."""
+    """Owner-facing deletion state and metadata-only loss summary.
+
+    Only ``status`` tells that the deletion can't go ahead now. ``pending_deletion`` and ``wipe_at`` keep describing
+    the marker: released apps read nothing else, and the owner can still restore the account.
+    """
     marker = deletion_marker_db.read_account_deletion_marker(uid) or {}
     status = marker.get('wipe_status')
     wipe_at = marker.get('wipe_due_at') if status == 'pending_deletion' else None
     held = read_held_audio_summary(uid) or {}
     backlog = processing_backlog_db.read_processing_backlog_summary(uid) or {}
     return {
-        'status': status,
+        'status': _status_for_owner(uid, status),
         'pending_deletion': status == 'pending_deletion',
         'wipe_at': wipe_at,
         'grace_period_days': account_deletion_grace_window_days() if account_deletion_grace_enabled() else 0,

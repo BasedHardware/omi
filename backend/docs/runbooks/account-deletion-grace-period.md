@@ -18,10 +18,19 @@ content recovery.
   `pending_deletion`, `wipe_at`, the enabled `grace_period_days` policy for a
   new deletion, and metadata-only loss counts for held audio and deferred
   processing backlog. A disabled kill switch reports zero grace days.
+  While the deletion must not go ahead (a hold is active or can't be read),
+  `status` is `failed`, also during the grace period. The answer never names a
+  hold to the owner. `pending_deletion` and `wipe_at` stay as they are. Released
+  apps read only those two, so nothing changes for them; newer apps keep the
+  recordings on the phone.
 - `DELETE /v1/users/delete-account` accepts `{"erase_now": true}` to bypass
   the grace period, including when promoting an existing pending request.
   Grace requires the explicit `?grace=true` query parameter and a positive
   configured window; omitting it erases immediately.
+  A request fails when its deletion is not pending any more at the end: the
+  account was restored, deleted again or put on hold meanwhile. That also goes
+  for a repeated request that joined it. It never answers without a date, which
+  released apps read as erased, or with the later request's date.
 - `POST /v1/users/restore-account` cancels a still-future grace marker. Restore
   changes the marker to `cancelled`, lifting the access and capture fences. The
   subscription remains cancelled, and deleted API/OAuth credentials must be

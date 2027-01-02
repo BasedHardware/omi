@@ -26,7 +26,16 @@ type DeletionReader interface {
 }
 
 // Deletion holds account_deletions/{uid} and the two loss summaries; nil when absent.
-type Deletion struct{ Marker, Held, Backlog object }
+// OnHold: the account waits for its deletion and must not be deleted now.
+type Deletion struct {
+	Marker, Held, Backlog object
+	OnHold                bool
+}
+
+// AwaitsDeletion reports whether a stored wipe_status stands for a deletion that is still to be finished.
+func AwaitsDeletion(status any) bool {
+	return status != nil && status != "completed" && status != "cancelled" && status != "billing_failed"
+}
 
 // AccountReadsDeclaration lists the account-reads routes and policies with no ports.
 func AccountReadsDeclaration() apix.Unit { return accountReads(AccountReadsPorts{}) }
@@ -95,6 +104,10 @@ func deletionStatus(ctx context.Context, c call, read DeletionReader, graceDays 
 			return output{}, errors.New("userstail: wipe_status is not a string")
 		}
 		body.Status, body.Pending = &status, status == "pending_deletion"
+		// The owner reads that the deletion can't go ahead now, but not that a hold is the reason.
+		if d.OnHold || status == "blocked_operational_hold" {
+			body.Status = new("failed")
+		}
 	}
 	if due := d.Marker["wipe_due_at"]; body.Pending && due != nil {
 		at, ok := due.(time.Time)
