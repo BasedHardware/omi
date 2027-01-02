@@ -53,7 +53,7 @@ func TestSharePreviewWithNothingToShow(t *testing.T) {
 		kit := apitest.Open(t, apix.Unit{Name: "action-items", Reasons: Reasons(), Routes: routes},
 			apitest.Deps{Gate: apitest.OpenGate{}, Limiter: apitest.Unlimited{}})
 		rec := httptest.NewRecorder()
-		kit.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/v1/action-items/shared/token", nil))
+		kit.Handler().ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/action-items/shared/token", nil))
 		var body struct {
 			Detail string `json:"detail"`
 			Count  int    `json:"count"`
