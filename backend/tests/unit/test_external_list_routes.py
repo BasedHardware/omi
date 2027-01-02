@@ -696,6 +696,7 @@ def test_real_route_cache_separates_effective_read_limits_and_owner(routes, monk
 
 def test_transcribing_recording_keeps_its_empty_title_and_bypasses_cache(routes, monkeypatch):
     client, state, calls, storage = routes
+    monkeypatch.setenv('HOME_TRANSCRIPTION_PRESENTATION_GATE', 'on')
     now = datetime.now(timezone.utc)
     # Keep this route/cache contract independent of another test module's heavy
     # import graph; it needs only the stamped batch presentation fields.
