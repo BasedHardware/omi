@@ -34,6 +34,7 @@
 #   omi-e2e-pool env     [--slot N] [--worktree PATH]      export lines; eval them
 #   omi-e2e-pool run     [--slot N] -- <command...>        acquire, export, run
 #   omi-e2e-pool verify  <app-slug>                        run.sh guard; 0 = allowed
+#   omi-e2e-pool identity --slot N                         the slot's pinned signing identity
 #   omi-e2e-pool release [--slot N | --worktree PATH]
 #   omi-e2e-pool check   [--slot N]                        permissions preflight
 #   omi-e2e-pool setup   [--slot N]                        the one-time human checklist
@@ -621,6 +622,12 @@ write_env_file() {
   env_lines "$slot" > "$dir/e2e-pool.env.tmp" && mv -f "$dir/e2e-pool.env.tmp" "$dir/e2e-pool.env"
 }
 
+cmd_identity() {
+  parse_common "$@"
+  valid_slot "$ARG_SLOT" || die "usage: omi-e2e-pool identity --slot N"
+  printf '%s\n' "$(slot_identity "$ARG_SLOT")"
+}
+
 cmd_env() {
   parse_common "$@"
   local wt slot; wt="$(caller_worktree)"
@@ -948,6 +955,7 @@ case "${1:-help}" in
   env)     shift; cmd_env "$@" ;;
   run)     shift; cmd_run "$@" ;;
   verify)  shift; cmd_verify "$@" ;;
+  identity) shift; cmd_identity "$@" ;;
   release) shift; cmd_release "$@" ;;
   status)  shift; cmd_status "$@" ;;
   reap)    shift; cmd_reap "$@" ;;

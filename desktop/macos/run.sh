@@ -222,6 +222,12 @@ derive_omi_app_config "${OMI_APP_NAME:-Omi Dev}" || exit 1
 # policy below — the fail-closed guards key on it.
 if [ "$IS_NAMED_BUNDLE" = true ]; then
     E2E_POOL_SLOT="$("$SCRIPT_DIR/scripts/omi-e2e-pool" verify "$APP_SLUG")" || exit 1
+    # A slot's macOS grants are bound to its pinned certificate, so the pool, not
+    # the caller's environment, decides what signs it. Any other identity, ad-hoc
+    # ("-") included, would silently drop every grant a human clicked.
+    if [ -n "$E2E_POOL_SLOT" ]; then
+        OMI_SIGN_IDENTITY="$("$SCRIPT_DIR/scripts/omi-e2e-pool" identity --slot "$E2E_POOL_SLOT")" || exit 1
+    fi
 fi
 LOCAL_PROFILE=false
 [ "${OMI_DESKTOP_LOCAL_PROFILE:-0}" = "1" ] && LOCAL_PROFILE=true
@@ -417,16 +423,17 @@ add_keychain_to_search_list() {
     security list-keychains -d user -s "${current[@]}" "$keychain" 2>/dev/null
 }
 
+# Present but unusable almost always means "locked since reboot".
+unlock_local_dev_signing_identity() {
+    signing_identity_usable "$OMI_LOCAL_DEV_SIGN_IDENTITY" && return 0
+    [ -f "$OMI_LOCAL_SIGN_KEYCHAIN" ] || return 1
+    security unlock-keychain -p "$OMI_LOCAL_SIGN_KEYCHAIN_PASSWORD" "$OMI_LOCAL_SIGN_KEYCHAIN" 2>/dev/null
+    add_keychain_to_search_list "$OMI_LOCAL_SIGN_KEYCHAIN"
+    signing_identity_usable "$OMI_LOCAL_DEV_SIGN_IDENTITY"
+}
+
 ensure_local_dev_signing_identity() {
-    if signing_identity_usable "$OMI_LOCAL_DEV_SIGN_IDENTITY"; then
-        return 0
-    fi
-    if [ -f "$OMI_LOCAL_SIGN_KEYCHAIN" ]; then
-        # Present but unusable almost always means "locked since reboot".
-        security unlock-keychain -p "$OMI_LOCAL_SIGN_KEYCHAIN_PASSWORD" "$OMI_LOCAL_SIGN_KEYCHAIN" 2>/dev/null
-        add_keychain_to_search_list "$OMI_LOCAL_SIGN_KEYCHAIN"
-        signing_identity_usable "$OMI_LOCAL_DEV_SIGN_IDENTITY" && return 0
-    fi
+    unlock_local_dev_signing_identity && return 0
 
     step "Creating local signing identity ($OMI_LOCAL_DEV_SIGN_IDENTITY)..."
     local work
@@ -512,6 +519,17 @@ remember_signing_identity() {
 
 resolve_signing_identity() {
     if [ -n "$SIGN_IDENTITY" ]; then
+        # An explicit local identity (every E2E pool slot pins it) still needs its
+        # keychain unlocked after a reboot, or codesign fails once the build is done.
+        # Create it only when there is no keychain yet: a second certificate under
+        # the same name would not match the grants made to the first.
+        if [ "$SIGN_IDENTITY" = "$OMI_LOCAL_DEV_SIGN_IDENTITY" ] && ! unlock_local_dev_signing_identity; then
+            if [ -f "$OMI_LOCAL_SIGN_KEYCHAIN" ] || ! ensure_local_dev_signing_identity; then
+                echo "ERROR: \"$SIGN_IDENTITY\" cannot sign, even after unlocking $OMI_LOCAL_SIGN_KEYCHAIN." >&2
+                echo "  Do not fall back to ad-hoc signing and do not reset the keychain; either drops this app's grants." >&2
+                exit 1
+            fi
+        fi
         return
     fi
     local candidate
@@ -1253,8 +1271,10 @@ else
 fi
 
 if [ "$FAST_BUNDLE" = "1" ]; then
+    # Every package is public. Without --disable-keychain, SwiftPM asks the login
+    # keychain for download credentials and hangs on a prompt no headless run can answer.
     step "Building Swift app (swift build -c debug)..."
-    xcrun swift build -c debug --package-path Desktop -Xswiftc -emit-const-values
+    xcrun swift build -c debug --disable-keychain --package-path Desktop -Xswiftc -emit-const-values
 
     step "Patching installed app executable..."
     PATCHED_BINARY="$(mktemp "$APP_PATH/Contents/MacOS/.omi-fast-executable.XXXXXX")"
@@ -1310,7 +1330,7 @@ if [ -f scripts/check_schema_docs.sh ]; then
 fi
 
 step "Building Swift app (swift build -c debug)..."
-xcrun swift build -c debug --package-path Desktop -Xswiftc -emit-const-values
+xcrun swift build -c debug --disable-keychain --package-path Desktop -Xswiftc -emit-const-values
 
 step "Creating app bundle..."
 substep "Removing prior bundle (if any)"

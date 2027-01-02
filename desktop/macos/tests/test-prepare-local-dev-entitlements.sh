@@ -280,6 +280,11 @@ case "$1" in
         # Importing the generated self-signed identity is what makes it usable.
         sed -i '' "/^$FAKE_CREATED_IDENTITY$/d" "$REFUSED_IDENTITIES_FILE" 2>/dev/null
         ;;
+    unlock-keychain)
+        # FAKE_LOCKED=1: the identity exists and only its keychain is locked.
+        [ "${FAKE_LOCKED:-0}" = 1 ] \
+            && sed -i '' "/^$FAKE_CREATED_IDENTITY$/d" "$REFUSED_IDENTITIES_FILE"
+        ;;
     create-keychain)
         for arg in "$@"; do :; done
         touch "$arg" 2>/dev/null
@@ -323,6 +328,7 @@ chmod +x "$FAKE_BIN/codesign"
     eval_run_function \
         signing_identity_usable \
         add_keychain_to_search_list \
+        unlock_local_dev_signing_identity \
         ensure_local_dev_signing_identity \
         signing_identity_stamp_path \
         remembered_signing_identity \
@@ -385,6 +391,27 @@ chmod +x "$FAKE_BIN/codesign"
         || fail "on-demand local identity creation was not used (got '$SIGN_IDENTITY')"
     [ -f "$OMI_LOCAL_SIGN_KEYCHAIN" ] \
         || fail "the local identity was reported usable without creating its keychain"
+
+    # An identity pinned by the caller (every E2E pool slot) is unlocked after a
+    # reboot, not handed to codesign with its keychain still locked.
+    reset_case
+    touch "$OMI_LOCAL_SIGN_KEYCHAIN"
+    refuse_identities "$LOCAL_DEV_IDENTITY"
+    SIGN_IDENTITY="$LOCAL_DEV_IDENTITY"
+    export FAKE_LOCKED=1
+    resolve_signing_identity
+    signing_identity_usable "$SIGN_IDENTITY" \
+        || fail "a pinned local identity was left locked"
+    unset FAKE_LOCKED
+
+    # If unlocking does not help, stop. A second certificate under the same name
+    # would sign cleanly and lose every grant made to the first.
+    refuse_identities "$LOCAL_DEV_IDENTITY"
+    if (resolve_signing_identity) 2>/dev/null; then
+        fail "a pinned identity that cannot sign must stop the build"
+    fi
+    grep -Fxq -- "$LOCAL_DEV_IDENTITY" "$REFUSED_IDENTITIES_FILE" \
+        || fail "a replacement certificate was minted for a pinned identity"
 
     # Ad-hoc remains reachable, but only by opting out of the local identity.
     reset_case

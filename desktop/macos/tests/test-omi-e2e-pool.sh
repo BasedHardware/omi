@@ -275,6 +275,7 @@ OMI_E2E_POOL_WORKTREE="$WT_B" "$POOL" release --quiet --slot 1
 out="$(OMI_E2E_POOL_SIGN_IDENTITY="Apple Development: Someone" "$POOL" acquire --worktree "$WT_A" 2>&1)"
 assert_contains "$out" "WARNING slot 1 is pinned" "identity change is refused loudly"
 assert_contains "$("$POOL" env --worktree "$WT_A")" "OMI_SIGN_IDENTITY='Omi Local Dev Signing'" "pinned identity survives"
+[ "$("$POOL" identity --slot 1)" = "Omi Local Dev Signing" ] || fail "identity must print the slot's pinned identity"
 OMI_E2E_POOL_WORKTREE="$WT_A" "$POOL" release --quiet --slot 1
 # Slot 3 has never been created: growing the pool is how a never-used slot appears.
 fresh="$(OMI_E2E_POOL_SIZE=3 OMI_E2E_POOL_SIGN_IDENTITY="Apple Development: Someone" "$POOL" acquire --quiet --worktree "$WT_A" --slot 3)"
@@ -376,6 +377,14 @@ if omi_pool_refuses_explicit_full "" reusable 1; then fail "a non-pool named bun
 
 assert_file_contains "$RUN_SH" 'E2E_POOL_SLOT="$("$SCRIPT_DIR/scripts/omi-e2e-pool" verify "$APP_SLUG")"' F \
   "run.sh must capture the pool slot from verify"
+# The slot's pinned identity must win over the caller's environment, "-" included.
+pin_block="$(sed -n '/^if \[ "\$IS_NAMED_BUNDLE" = true \]; then$/,/^fi$/p' "$RUN_SH" | sed -n '1,/^fi$/p')"
+assert_contains "$pin_block" "omi-e2e-pool" "run.sh's pool guard block was not found"
+PIN_STUB="$TMP/pin-stub"; mkdir -p "$PIN_STUB/scripts"
+printf '#!/bin/sh\ncase "$1" in verify) echo 2 ;; identity) echo "Pinned Cert" ;; esac\n' > "$PIN_STUB/scripts/omi-e2e-pool"
+chmod +x "$PIN_STUB/scripts/omi-e2e-pool"
+pinned="$(IS_NAMED_BUNDLE=true; SCRIPT_DIR="$PIN_STUB"; APP_SLUG=omi-e2e-2; OMI_SIGN_IDENTITY=-; eval "$pin_block"; printf '%s' "$OMI_SIGN_IDENTITY")"
+[ "$pinned" = "Pinned Cert" ] || fail "an ad-hoc override reached a pool slot (got '$pinned')"
 assert_file_contains "$RUN_SH" 'omi_pool_refuses_explicit_full "${E2E_POOL_SLOT:-}"' F \
   "the full-bundle decision must consult the pool guard"
 assert_file_contains "$RUN_SH" "keeping the existing session of E2E pool slot" "" \
