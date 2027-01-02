@@ -47,7 +47,8 @@ def legacy_access(app: dict[str, Any]) -> set[str]:
 
 def permitted_app(app: dict[str, Any], grant: set[str] | None) -> dict[str, Any]:
     """Intersect with current access. Never mutate shared catalog records or restore removed access."""
-    allowed = legacy_access(app) if grant is None else grant
+    # Location requires explicit consent even on installs predating account grants.
+    allowed = legacy_access(app) - {'capability:location'} if grant is None else grant
     result = dict(app)
     result['capabilities'] = [c for c in app.get('capabilities') or [] if f'capability:{c}' in allowed]
     if notifications := app.get('proactive_notification'):

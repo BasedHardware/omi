@@ -47,7 +47,12 @@ def _breaker():
     return breaker
 
 
-async def _call_tool(endpoint: str, app_id: str = APP, method: str = 'POST'):
+LOCATION = {'latitude': 47.3769, 'longitude': 8.5417, 'city': 'Zürich'}
+CATALOG = {'approved': True, 'capabilities': ['location']}
+GRANTS = {APP: {'capability:location'}}
+
+
+async def _call_tool(endpoint: str, app_id: str = APP, method: str = 'POST', *, app=CATALOG, grants=GRANTS):
     tool = ChatTool(name="post_text", description="d", endpoint=endpoint, method=method, parameters=PARAMETERS)
     structured = app_tools.create_app_tool(tool, app_id, "Signed")
     response = MagicMock(status_code=200)
@@ -58,7 +63,13 @@ async def _call_tool(endpoint: str, app_id: str = APP, method: str = 'POST'):
     client.__aexit__ = AsyncMock(return_value=False)
     with (
         patch.object(app_tools, "is_app_webhook_disabled", return_value=False),
-        patch.object(app_tools, "get_cached_user_geolocation", return_value={"city": "Zürich"}),
+        patch('utils.apps.get_available_app_by_id', return_value=app),
+        patch(
+            'utils.apps.app_state.get_app_grants',
+            return_value=grants,
+            side_effect=grants if isinstance(grants, Exception) else None,
+        ),
+        patch.object(app_tools, "get_cached_user_geolocation", return_value=LOCATION),
         patch.object(app_tools, "get_webhook_circuit_breaker", return_value=_breaker()),
         patch.object(app_tools, "record_app_webhook_success"),
         patch.object(http_client, "send_bounded", mock_request),
@@ -83,7 +94,45 @@ async def test_registered_tool_call_is_signed_for_account_path_method_and_body(r
     assert claims['path'] == '/tools/post_text'
     assert claims['method'] == 'POST'
     assert sent['json']['uid'] == 'user-a'
+    assert sent['json']['geolocation'] == LOCATION
     assert claims['sha256'] == hashlib.sha256(canonical_payload(sent['json'])).hexdigest()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    'app, grants',
+    [
+        (None, GRANTS),
+        ({'capabilities': ['chat']}, GRANTS),
+        (CATALOG, {}),
+        ({**CATALOG, 'legacy_access': ['capability:location']}, {}),
+        (CATALOG, {APP: set()}),
+        (CATALOG, {APP: {'capability:chat'}}),
+        (CATALOG, RuntimeError('grant read failed')),
+    ],
+)
+async def test_tool_still_runs_without_explicit_location_access(registered, app, grants):
+    result, request = await _call_tool(BASE + '/tools/post_text', app=app, grants=grants)
+    assert 'ok' in result
+    assert 'geolocation' not in request.call_args.kwargs['json']
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('method', ['POST', 'GET'])
+async def test_unregistered_location_is_json_only(registered, method):
+    result, request = await _call_tool(
+        'https://legacy.example.invalid/tools/post_text',
+        app_id='legacy',
+        method=method,
+        grants={'legacy': {'capability:location'}},
+    )
+    assert 'ok' in result
+    sent = request.call_args.kwargs
+    if method == 'POST':
+        assert sent['json']['geolocation'] == LOCATION
+    else:
+        assert sent['params'] == {'text': 'héllo', 'uid': 'user-a', 'app_id': 'legacy', 'tool_name': 'post_text'}
+        assert 'json' not in sent
 
 
 @pytest.mark.asyncio
@@ -100,6 +149,7 @@ async def test_signed_get_uses_the_final_query_and_empty_body(registered):
     method, url = request.call_args.args
     sent = request.call_args.kwargs
     assert 'json' not in sent and 'params' not in sent
+    assert 'geolocation' not in url and '47.3769' not in url and '8.5417' not in url
     parts = urlsplit(url)
     verified = Request(
         {
@@ -248,7 +298,7 @@ async def _receipt_calls(
     client.__aexit__ = AsyncMock(return_value=False)
     with (
         patch.object(app_tools, "is_app_webhook_disabled", return_value=False),
-        patch.object(app_tools, "get_cached_user_geolocation", return_value=None),
+        patch.object(app_tools, "get_app_for_execution", return_value=None),
         patch.object(app_tools, "get_webhook_circuit_breaker", return_value=_breaker()),
         patch.object(app_tools, "record_app_webhook_success"),
         patch.object(http_client, "send_bounded", mock_request),
@@ -293,6 +343,14 @@ async def test_voice_origin_get_carries_the_id_in_the_signed_query(voice_origin)
     call = await _voice_call({'user_id': 'user-a', 'voice_message_id': 'msg-1'}, method='GET')
 
     assert httpx.URL(call.args[1]).params[VOICE_FIELD] == 'msg-1'
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('method', ['GET', 'POST'])
+async def test_model_cannot_supply_geolocation(voice_origin, method):
+    call = await _voice_call({'user_id': 'user-a'}, method=method, supplied={'geolocation': LOCATION})
+    assert 'geolocation' not in call.args[1]
+    assert 'geolocation' not in call.kwargs.get('json', {})
 
 
 @pytest.mark.asyncio

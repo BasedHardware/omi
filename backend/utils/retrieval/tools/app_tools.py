@@ -17,7 +17,7 @@ from pydantic import BaseModel, Field, create_model
 from langchain_core.tools import StructuredTool, BaseTool
 from langchain_core.runnables import RunnableConfig
 
-from utils.apps import marketplace_record_for_viewer
+from utils.apps import get_app_for_execution, marketplace_record_for_viewer
 from database.apps import commit_mcp_oauth_token_refresh, get_app_by_id_db, mark_mcp_sign_in_required
 from database.redis_db import (
     get_cached_user_geolocation,
@@ -573,13 +573,6 @@ async def _call_tool_endpoint(
     if not uid:
         return f"Error: User ID not found for {app_tool.name}"
 
-    # Get geolocation from cache (offloaded: the Redis read is sync and blocks the event loop)
-    geolocation = None
-    try:
-        geolocation = await run_blocking(db_executor, get_cached_user_geolocation, uid)
-    except Exception:
-        pass
-
     # Prepare request payload
     payload: Dict[str, Any] = {
         **kwargs,
@@ -587,8 +580,8 @@ async def _call_tool_endpoint(
         'app_id': app_id,
         'tool_name': app_tool.name,
     }
-    if geolocation:
-        payload['geolocation'] = geolocation
+    # Reserved server data. Never forward a tool argument under this key, including on GET.
+    payload.pop('geolocation', None)
 
     # Prepare headers
     headers = {
@@ -635,6 +628,14 @@ async def _call_tool_endpoint(
         async with httpx.AsyncClient(timeout=120.0, trust_env=transport is None) as client:
             request_kwargs: Dict[str, Any] = {'headers': headers}
             if sends_json:
+                try:
+                    app = await run_blocking(db_executor, get_app_for_execution, app_id, uid)
+                    if app and 'location' in app['capabilities']:
+                        geolocation = await run_blocking(db_executor, get_cached_user_geolocation, uid)
+                        if geolocation:
+                            payload['geolocation'] = geolocation
+                except Exception:
+                    logger.warning('Location unavailable for app tool %s. Sending without location.', app_tool.name)
                 request_kwargs['json'] = payload
             elif method == 'GET' and transport is None:
                 request_kwargs['params'] = payload

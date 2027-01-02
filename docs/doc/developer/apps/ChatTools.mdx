@@ -81,7 +81,7 @@ Your backend server needs to expose endpoints that Omi will call when tools are 
       - `uid`: User ID
       - `app_id`: Your app ID
       - `tool_name`: Name of the tool being called
-      - `geolocation` (optional): User's cached location, see [Geolocation](#geolocation) below
+      - `geolocation` (optional): User's cached location in JSON bodies only. See [Geolocation](#geolocation) below
       - Plus any tool-specific parameters
     - Return JSON with either:
       - `result`: Success message (string)
@@ -619,7 +619,9 @@ GET /api/search?uid=user_id&app_id=app_id&tool_name=search_slack_messages&query=
 
 ### Geolocation
 
-Tool call payloads include an optional `geolocation` field when the user has shared their location with Omi. Use it to make your tool location-aware (e.g., tag entries with where the user was, find nearby stores, localize search results).
+To receive the user's cached location, declare the `location` capability in your app's catalog record and ask the user to grant location access to your app. Sharing location with Omi alone is insufficient. Existing users who haven't granted this capability must approve it before your app can receive location.
+
+Omi sends `geolocation` only in JSON bodies for POST, PUT, and PATCH. GET requests never include it. If your tool needs location, use POST and read the field from the request body. The name `geolocation` is reserved for Omi. Do not declare it as a tool parameter.
 
 | Field | Type | Description |
 |-------|------|-------------|
@@ -630,7 +632,7 @@ Tool call payloads include an optional `geolocation` field when the user has sha
 | `location_type` | string \| null | How the location was determined (e.g., `approximate`) |
 
 <Note>
-**Backward compatible**: The `geolocation` field is **only present when location data is available**. If the user has never granted location permission or their cached location has expired, the field is **omitted entirely** from the payload — it's not set to `null`. Always treat it as optional when parsing.
+If permission or cached location is unavailable, Omi omits the field entirely. Keep the tool usable without it, for example by letting the user enter a pickup address.
 </Note>
 
 ```python
@@ -651,7 +653,7 @@ def add_product_entry():
 ```
 
 <Tip>
-Location data is cached server-side for 30 minutes. If the user moves significantly, your tool will receive updated coordinates on the next call.
+Location data is cached server-side for 30 minutes. Treat coordinates as a recent estimate and confirm them with the user before arranging a pickup.
 </Tip>
 
 ### Response format
