@@ -170,3 +170,23 @@ func TestBackfillUsesServingNotesOnlyForSyncUpdateWithAPrompt(t *testing.T) {
 		})
 	}
 }
+
+func TestClassifyNoteActionErrorMarksInvalidPermanent(t *testing.T) {
+	t.Parallel()
+	classified := classifyNoteActionError(ErrInvalid)
+	if !errors.Is(classified, ErrInvalid) {
+		t.Fatalf("err = %v, want ErrInvalid", classified)
+	}
+	got, ok := errors.AsType[queue.Classified](classified)
+	if !ok {
+		t.Fatal("ErrInvalid was not classified for the queue")
+	}
+	if want := queue.Fail(CauseInvalid); got.Outcome() != want {
+		t.Fatalf("outcome = %+v, want %+v", got.Outcome(), want)
+	}
+	for _, keep := range []error{ErrSourceChanged, queue.ErrLease, context.Canceled} {
+		if gotErr := classifyNoteActionError(keep); gotErr != keep {
+			t.Fatalf("classifyNoteActionError(%v) = %v, want unchanged", keep, gotErr)
+		}
+	}
+}

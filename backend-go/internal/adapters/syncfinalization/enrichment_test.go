@@ -167,9 +167,9 @@ func TestEnrichmentResolvedPythonParity(t *testing.T) {
 			}
 			checkInvalid := func(raw []json.RawMessage) {
 				t.Helper()
-				got, err := n.ValidateActions(t.Context(), g, claim, row, raw)
-				if !errors.Is(err, finalization.ErrInvalid) || got != nil {
-					t.Fatalf("invalid list returned %d actions, %v", len(got), err)
+				got, invalidErr := n.ValidateActions(t.Context(), g, claim, row, raw)
+				if !errors.Is(invalidErr, finalization.ErrInvalid) || got != nil {
+					t.Fatalf("invalid list returned %d actions, %v", len(got), invalidErr)
 				}
 			}
 			checkInvalid(fixture.Raw)
