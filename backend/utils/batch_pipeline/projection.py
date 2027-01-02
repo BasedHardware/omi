@@ -435,9 +435,7 @@ class Projector:
     def owes_followups(self) -> bool:
         """Walk-owed or queued follow-ups are waiting even if no async row was seen this pass."""
         f = self.followups
-        return bool(self.chain_followups) or bool(
-            f is not None and (f.owed or f.pending or f.targeted_pending or f.recent_pending)
-        )
+        return bool(self.chain_followups) or bool(f is not None and (f.owed or f.pending or f.targeted_pending))
 
     @property
     def owes_drains(self) -> bool:

@@ -352,7 +352,7 @@ def admit(
             silence = silent_results.get(item.segment_id)
             candidate = item.segment_id == tail_candidate and not park_allowance
             by_end = bool(fresh_units) and ended_inside_bar(item, now)
-            unit_ring = fresh_units if by_end else ring
+            unit_ring: dict[str, Any] = fresh_units if by_end else ring
             if require_artifacts:
                 key = artifact_id(item.segment_id, item.audio_uri)
                 artifact = tx.get('artifacts', key)
