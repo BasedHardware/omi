@@ -1336,6 +1336,10 @@
       "owner": "synceff / backend-sync efficiency",
       "review_by": "2026-12-04"
     },
+    "SYNC_PART_CUSTODY_SHADOW_SAMPLE_PCT": {
+      "owner": "Goal: Pipeline (SCA-11601)",
+      "review_by": "2027-01-08"
+    },
     "SYNC_PROCESSING_HOLD_ENABLED": {
       "owner": "rollout-meetings / occasion architecture",
       "review_by": "2026-12-05",

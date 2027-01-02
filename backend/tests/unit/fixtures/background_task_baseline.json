@@ -36,6 +36,13 @@
       "why": "SCA-11858. The hourly sweeper prefetches version-pinned, read-only GCS objects. read_reference waits for each result in order and close cancels or drains unused reads. SIGKILL during planning loses only in-memory reads. No seal or cursor advance has occurred, so a later sweep can retry."
     },
     {
+      "path": "utils/batch_pipeline/recording_part_shadow.py",
+      "function": "Sample.finish",
+      "kind": "submit_with_context",
+      "count": 1,
+      "why": "SCA-11601 plans a 1% sample of decided 409s for aggregate metrics only: read-only, fail-open, one at a time per process and limited to 20 seconds. SIGKILL loses at most one count per process. Nothing is stored, and the phone keeps its audio."
+    },
+    {
       "path": "utils/batch_pipeline/refused_speech.py",
       "function": "_launch",
       "kind": "submit_with_context",
