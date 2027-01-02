@@ -543,7 +543,7 @@ def test_a_blocked_row_level_stand_in_stays_noise(monkeypatch, blocked, empty_no
         ({"transcript_segments": [{"text": "hello"}]}, False),
         ({"structured": {"title": "Meeting"}}, False),
         ({"user_title": "My recording"}, False),
-        ({"recording_state": "processing"}, False),
+        ({"go_recording_state": "transcribing"}, False),
     ],
 )
 def test_legacy_recording_visibility(fields, hidden):
