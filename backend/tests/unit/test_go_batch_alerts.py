@@ -69,6 +69,18 @@ def test_failed_gpu_audio_alerts_read_the_outcomes_workerd_exports():
     assert '> 5000' in expr(RULES['omi-go-batch-gpu-handover-share-high'])
 
 
+def test_one_invalid_record_repair_hold_opens_a_ticket_until_the_pod_is_fixed():
+    rule = RULES['omi-go-record-repair-hold-invalid']
+    metric = 'omi_go_batch_record_repair_hold_invalid'
+    source = (MONITORING.parents[2] / 'backend-go/cmd/workerd/recording_seal.go').read_text()
+    assert f'Name: "{metric}"' in source
+    assert expr(rule) == f'max({metric}{{job="prod-omi-workerd"}})'
+    assert not rule['isPaused'] and rule['labels']['tier'] == 'agent'
+    samples = [(i * 60, evaluate(rule, {'A': {(): [value]}})) for i, value in enumerate((0, 1, 1, 0))]
+    result = episodes(rule, samples, 0, 180, 60)
+    assert result['episodes'] == 1 and result['total_duration_seconds'] == 120 and result['open_episodes'] == 0
+
+
 def test_extra_try_opens_a_ticket_only_above_twenty_in_one_day():
     source = (MONITORING.parents[2] / 'backend-go/internal/adapters/sessionstore/second_error.go').read_text()
     assert 'Name: "omi_go_batch_extra_try_total"' in source
