@@ -9,6 +9,7 @@ from scripts.listen_canary_routes import (
     PATHS,
     RULE_PATHS,
     SECOND_SLOT,
+    SHARES,
     URL_MAP,
     active_backend,
     plan,
@@ -33,6 +34,25 @@ def snapshot() -> dict:
             {'name': 'unrelated', 'defaultService': 'web'},
         ],
     }
+
+
+def cors_snapshot() -> dict:
+    live = snapshot()
+    matcher = live['pathMatchers'][0]
+    del matcher['pathRules']
+    matcher['routeRules'] = [
+        {'priority': priority, 'matchRules': [{'fullPathMatch': path}], 'service': INCUMBENT}
+        for priority, path in zip(range(100040, 100080, 10), sorted(RULE_PATHS))
+    ]
+    matcher['routeRules'].append(
+        {
+            'priority': 100101,
+            'description': 'Python CORS',
+            'matchRules': [{'prefixMatch': '/', 'headerMatches': [{'headerName': ':method', 'exactMatch': 'OPTIONS'}]}],
+            'service': BACKEND_ROOT + 'custom-domains-api-omi-me-backend-49a4-be',
+        }
+    )
+    return live
 
 
 class TestListenCanaryRoutes(unittest.TestCase):
@@ -112,27 +132,58 @@ class TestListenCanaryRoutes(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'declared Listen paths'):
             plan(live, INCUMBENT, 0, 10)
 
+    def test_python_cors_is_preserved_across_listen_stages(self):
+        live = cors_snapshot()
+        rules = live['pathMatchers'][0]['routeRules']
+        cors = deepcopy(rules[-1])
+        rules[:0] = [
+            {
+                'priority': 170,
+                'matchRules': [{'regexMatch': '^/v2/sync-local-files/bp_go_[a-f0-9]+$'}],
+                'service': 'apid',
+            },
+            {'priority': 180, 'matchRules': [{'pathTemplateMatch': '/v3/memories/*'}], 'service': 'other'},
+        ]
+        for allow in (False, True):
+            self.assertEqual(active_backend(live, allow_listend=allow), INCUMBENT)
+        for start, end in zip(SHARES, SHARES[1:]):
+            live.update(plan(live, INCUMBENT, start, end))
+            self.assertEqual(live['pathMatchers'][0]['routeRules'][-1], cors)
+        self.assertEqual(active_backend(live), SECOND_SLOT)
+        live.update(plan(live, INCUMBENT, 100, 0))
+        self.assertEqual(active_backend(live), INCUMBENT)
+        self.assertEqual(live['pathMatchers'][0]['routeRules'][-1], cors)
+
+    def test_only_single_unweighted_python_preflight_is_exempt(self):
+        live = cors_snapshot()
+        rules = live['pathMatchers'][0]['routeRules']
+        cors = rules[-1]
+        options = cors['matchRules'][0]
+        weights = [{'backendService': cors['service'], 'weight': 100}]
+        for change in (
+            {'service': SECOND_SLOT},
+            {'routeAction': {'weightedBackendServices': weights}},
+            {'matchRules': [{'prefixMatch': '/', 'headerMatches': [{'headerName': ':method', 'exactMatch': 'GET'}]}]},
+            {'matchRules': [{**options, 'queryParameterMatches': [{'name': 'q', 'presentMatch': True}]}]},
+            {'matchRules': [options, {'prefixMatch': '/v4/'}]},
+            {'matchRules': [{'prefixMatch': '/'}]},
+            {'matchRules': [{'pathTemplateMatch': '/v4/*'}]},
+            {'matchRules': [{'regexMatch': '^/v4/.*$'}]},
+        ):
+            rules[-1] = {**cors, **change}
+            if 'routeAction' in change:
+                del rules[-1]['service']
+            with self.subTest(change=change), self.assertRaisesRegex(ValueError, 'expected the declared Listen paths'):
+                active_backend(live, allow_listend=True)
+
     def test_active_backend_only_excludes_listend_when_explicitly_allowed(self):
         listend = BACKEND_ROOT + 'custom-domains-api-omi-me-listend-49a4-be'
         for slot in (INCUMBENT, SECOND_SLOT):
-            live = {
-                'name': URL_MAP,
-                'fingerprint': 'route-rules-live',
-                'hostRules': [{'hosts': [HOST], 'pathMatcher': 'api'}],
-                'pathMatchers': [
-                    {
-                        'name': 'api',
-                        'routeRules': [
-                            {
-                                'priority': idx,
-                                'matchRules': [{'fullPathMatch': path}],
-                                'service': listend if path == '/v4/listen' else slot,
-                            }
-                            for idx, path in enumerate(sorted(RULE_PATHS), start=10)
-                        ],
-                    }
-                ],
-            }
+            live = cors_snapshot()
+            for rule in live['pathMatchers'][0]['routeRules'][:-1]:
+                rule['service'] = listend if rule['matchRules'][0]['fullPathMatch'] == '/v4/listen' else slot
+            with self.assertRaisesRegex(ValueError, 'not routed alike'):
+                plan(live, slot, 0, 0)
             with self.assertRaisesRegex(ValueError, 'not routed alike'):
                 active_backend(live)
             self.assertEqual(active_backend(live, allow_listend=True), slot)
