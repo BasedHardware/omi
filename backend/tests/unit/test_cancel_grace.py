@@ -197,6 +197,24 @@ def test_shop_term_cancelled_in_its_trial_runs_from_the_trial_end(coupon_id, exp
     assert cancel_grace.latest_end(sub) == expected  # a late event still finds the window open
 
 
+@pytest.mark.parametrize('currency', ['usd', 'gbp', 'eur', 'jpy'])
+@pytest.mark.parametrize(
+    'coupon_id,months,expected',
+    [
+        ('omi_shopify_pro_month_20261217', 1, utc(2030, 4, 30, 12)),
+        ('omi_shopify_pro_3month_20261217', 3, utc(2030, 6, 30, 12)),
+        ('omi_late_ship_month_20261217', 1, utc(2030, 4, 30, 12)),
+    ],
+)
+def test_repeating_full_discount_keeps_the_promised_months_after_trial(currency, coupon_id, months, expected):
+    discount = _discount(_coupon(coupon_id, duration='repeating', duration_in_months=months))
+    sub = _sub(currency=currency, trial_end=IN_TRIAL_END, current_period_end=IN_TRIAL_END, discount=discount)
+    invoice = {**ZERO, 'currency': currency, 'discount': discount}
+    assert kept(sub, invoice) == expected
+    assert cancel_grace.latest_end(sub) == expected
+    assert cancel_grace.kept_until({**sub, 'ended_at': IN_TRIAL_END}, invoice, IN_TRIAL_END, lambda: False) == expected
+
+
 def test_first_month_after_the_trial_keeps_the_period_stripe_billed_at_zero():
     trial_end = utc(2030, 2, 28, 12)
     sub, invoice = _shop_sub(
@@ -284,6 +302,15 @@ def test_marker_ends_a_shop_term_now(coupon_id):
 # --- rule 3d: the late-shipping free month (once, $29.99 off the next invoice) ----------------------------------
 
 FREE_MONTH = {**_discount(_coupon('J772qq1M', percent_off=None, amount_off=2999, duration='once')), 'start': None}
+
+
+def test_repeating_late_shipping_coupon_still_on_subscription_after_first_free_invoice():
+    discount = _discount(_coupon('omi_late_ship_month_20261217', duration='repeating', duration_in_months=1))
+    sub = _sub(currency='jpy', discount=discount, current_period_end=utc(2030, 3, 31, 6))
+    assert kept(sub, PAID) == utc(2030, 4, 30, 6)  # still owed
+    invoice = {**ZERO, 'discount': discount, 'billing_reason': 'subscription_cycle'}
+    assert kept(sub, invoice) == utc(2030, 3, 31, 6)  # already given
+    assert cancel_grace.kept_until(sub, invoice, sub['current_period_end'], lambda: False) is None
 
 
 def test_free_month_in_use_keeps_the_period_it_made_free():
