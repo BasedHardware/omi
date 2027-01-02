@@ -278,3 +278,55 @@ def test_e2ee_stays_excluded_from_server_processing():
         transcript_multipart.prepare_write(
             UID, {'data_protection_level': 'e2ee', 'transcript_segments': [SEGMENT]}, {}, {}, prepared=True
         )
+
+
+def test_smart_merge_preserves_e2ee_protection_level():
+    from utils.conversations import smart_merge_policy
+
+    assert smart_merge_policy._stronger_protection('e2ee', 'e2ee') == 'e2ee'
+    assert smart_merge_policy._stronger_protection('e2ee', 'enhanced') == 'e2ee'
+    assert smart_merge_policy._stronger_protection('standard', 'e2ee') == 'e2ee'
+    assert smart_merge_policy._stronger_protection('standard', 'enhanced') == 'enhanced'
+    assert smart_merge_policy._stronger_protection('standard', 'standard') == 'standard'
+
+
+def test_e2ee_screen_frame_roundtrip_and_legacy_plaintext():
+    from database import screen_frames
+
+    frame = {
+        'id': 'f1',
+        'caption': 'Roadmap slides',
+        'screen_summary': 'Quarterly budget review',
+        'visible_participant_names': ['Alice', 'Bob'],
+    }
+    written = screen_frames._prepare_screen_frame_for_write(frame, UID, 'e2ee')
+    assert written['data_protection_level'] == 'e2ee'
+    assert written['caption'] != 'Roadmap slides'
+    assert written['screen_summary'] != 'Quarterly budget review'
+    assert written['visible_participant_names'] != ['Alice', 'Bob']
+
+    restored = screen_frames._prepare_screen_frame_for_read(written, UID)
+    assert restored['caption'] == 'Roadmap slides'
+    assert restored['screen_summary'] == 'Quarterly budget review'
+    assert restored['visible_participant_names'] == ['Alice', 'Bob']
+
+    legacy = {**frame, 'data_protection_level': 'e2ee'}
+    restored_legacy = screen_frames._prepare_screen_frame_for_read(legacy, UID)
+    assert restored_legacy['caption'] == 'Roadmap slides'
+    assert restored_legacy['screen_summary'] == 'Quarterly budget review'
+    assert restored_legacy['visible_participant_names'] == ['Alice', 'Bob']
+
+
+def test_e2ee_phone_number_roundtrip_and_legacy_plaintext():
+    from database import phone_calls
+
+    row = {'id': 'p1', 'phone_number': '+14155550199'}
+    written = phone_calls._prepare_phone_number_for_write(row, UID, 'e2ee')
+    assert written['phone_number'] != '+14155550199'
+    assert written['phone_number_hash'] == phone_calls._hash_phone_number('+14155550199')
+
+    written['data_protection_level'] = 'e2ee'
+    assert phone_calls._prepare_phone_number_for_read(written, UID)['phone_number'] == '+14155550199'
+
+    legacy = {'id': 'p2', 'phone_number': '+14155550199', 'data_protection_level': 'e2ee'}
+    assert phone_calls._prepare_phone_number_for_read(legacy, UID)['phone_number'] == '+14155550199'

@@ -44,7 +44,7 @@ _ENCRYPTED_TEXT_FIELDS = ('caption', 'screen_summary')
 def _prepare_screen_frame_for_write(data: Dict[str, Any], uid: str, level: str) -> Dict[str, Any]:
     data = copy.deepcopy(data)
     data['data_protection_level'] = level
-    if level == 'enhanced':
+    if encryption.uses_at_rest_encryption(level):
         # screen_summary and visible_participant_names are the notes evidence the
         # judge read off the pixels; they get the caption's protection.
         for field in _ENCRYPTED_TEXT_FIELDS:
@@ -78,7 +78,7 @@ def _prepare_screen_frame_for_read(frame_data: Dict[str, Any], uid: str) -> Dict
         return frame_data
     data = copy.deepcopy(frame_data)
     level = data.get('data_protection_level')
-    if level == 'enhanced':
+    if encryption.uses_at_rest_encryption(level):
         for field in _ENCRYPTED_TEXT_FIELDS:
             if field in data:
                 data[field] = _decrypt_tolerant(data[field], uid)

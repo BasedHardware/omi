@@ -208,3 +208,30 @@ def test_an_exact_multiple_of_the_limit_does_not_commit_an_empty_batch(enc):
     memories.migrate_memories("prevuid", "newuid", firestore_client=db)
 
     assert [len(chunk) for chunk in committed] == [500, 500]
+
+
+def test_e2ee_memory_rekeys_content_and_evidence(enc):
+    src = [
+        {
+            "id": "m_e2ee_enc",
+            "content": enc.encrypt("secret note", "prevuid"),
+            "evidence": enc.encrypt('[{"quote":"hello"}]', "prevuid"),
+            "data_protection_level": "e2ee",
+        },
+        {
+            "id": "m_e2ee_legacy",
+            "content": enc.encrypt("second note", "prevuid"),
+            "evidence": [{"quote": "legacy"}],
+            "data_protection_level": "e2ee",
+        },
+    ]
+    db, batch = _make_db(src)
+    count = memories.migrate_memories("prevuid", "newuid", firestore_client=db)
+
+    assert count == 2
+    written = _written(batch)
+    assert enc.decrypt(written[0]["content"], "newuid") == "secret note"
+    assert enc.decrypt(written[0]["evidence"], "newuid") == '[{"quote":"hello"}]'
+    assert written[0]["data_protection_level"] == "e2ee"
+    assert enc.decrypt(written[1]["content"], "newuid") == "second note"
+    assert enc.decrypt(written[1]["evidence"], "newuid") == '[{"quote": "legacy"}]'

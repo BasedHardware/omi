@@ -37,7 +37,7 @@ def _verified_audio(bucket, path, uid, entry, expected, protection, existing):
     if len(stored) != int(blob.size) or checksum != blob.crc32c:
         raise ValueError('original stored checksum mismatch')
     plaintext = stored
-    if encryption.uses_at_rest_encryption(protection):
+    if protection == 'enhanced':
         plaintext, consumed = encryption.decrypt_audio_chunk(stored, uid)
         if consumed != len(stored):
             raise ValueError('original ciphertext framing mismatch')
