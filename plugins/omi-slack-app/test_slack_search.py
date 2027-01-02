@@ -135,6 +135,28 @@ class SearchScopeTests(unittest.TestCase):
                     else:
                         self.sdk.search_messages.assert_called_once_with(query="in:C123 today")
 
+    def test_history_keeps_messages_people_wrote_with_a_subtype(self):
+        self.sdk.conversations_history.return_value = {
+            "ok": True,
+            "messages": [
+                {"text": "signed contract attached", "user": "U1", "subtype": "file_share"},
+                {"text": "moving this to the channel", "user": "U1", "subtype": "thread_broadcast"},
+                {"text": "is out for lunch", "user": "U1", "subtype": "me_message"},
+                {"text": "<@U2> has joined the channel", "user": "U2", "subtype": "channel_join"},
+                {"text": "deploy finished", "subtype": "bot_message"},
+                {"text": "build log", "user": "U3", "subtype": "file_share", "bot_id": "B1"},
+                {"text": "", "user": "U1", "subtype": "file_share"},
+            ],
+        }
+        result = self.search("C123", "today")
+        self.assertEqual(
+            [match["text"] for match in result["matches"]],
+            ["signed contract attached", "moving this to the channel", "is out for lunch"],
+        )
+        reply = self.search("C123", "today", handler=True).content["result"]
+        self.assertIn("Found 3 message(s)", reply)
+        self.assertIn("signed contract attached", reply)
+
     def test_list_callers_keep_empty_list_error_contract(self):
         self.sdk.conversations_list.side_effect = SlackApiError()
         self.assertEqual(self.client.list_channels("fixture"), [])
