@@ -20,6 +20,7 @@ from utils.observability.queue_flow_transaction import track_queue_transaction
 from google.cloud import firestore
 
 from config.batch_pipeline import projection_followup_page_enabled, projection_source_deleted_enabled
+from config.end_checkpoint import UPLOAD_FIELD as END_CHECKPOINT_FIELD
 from config.firestore_read_levers import lever_enabled
 from config.record_latency import recent_native_record_notes, record_notes_eager_enabled
 from config.reliability_experiments import enabled as experiment
@@ -1628,15 +1629,12 @@ class ProjectionStore:
 
             observe_billing(completion_accounting, now)
         native_finish_transcript.observe(finish_receipt, committed_transaction)
-        if completion_upload.get('end_checkpoint') and is_valid_completed_sync_content_result(result):
+        checkpoint = completion_upload.get(END_CHECKPOINT_FIELD)
+        if checkpoint and is_valid_completed_sync_content_result(result):
             from utils.conversations.end_checkpoint_receipt import batch_completed
 
             batch_completed(
-                dict(
-                    uid=binding.owner_id,
-                    target_conversation_id=binding.target_conversation_id,
-                    **completion_upload['end_checkpoint'],
-                ),
+                dict(uid=binding.owner_id, target_conversation_id=binding.target_conversation_id, **checkpoint),
                 result,
                 result['total_segments'],
             )

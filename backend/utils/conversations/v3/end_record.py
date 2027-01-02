@@ -5,11 +5,9 @@ Baseline: a conversation row is built from stored transcript lines only. An End 
 is still on the phone or in transcription stores its End and answers "pending"; the conversation, its
 title and its summary appear when stored text lands, which is as late as transcription is.
 
-With the experiment on, the builder pass the End wakes writes that conversation itself when
+The builder can recover a legacy End before stored text lands when
 
-* the stored End carries live words (``live_tail``, which a phone sends and the server accepts only
-  under ``live_words_cascade``) and the row attributes of the listening session's recording
-  (``end_recording``, kept by the End request: ``note_recording``), and
+* the stored End already carries encrypted live words and recording attributes, and
 * no conversation holds speech for that End: none carries its instant, none is still open before it,
   none overlaps the time of its words. That is judged against the rows the pass loaded and planned
   (``rows``) and then against the store (``free``): a pass woken for other work loads nothing near the
@@ -27,15 +25,14 @@ The row is a user-ended conversation waiting for transcription. It keeps the End
   The landing that covers the End's expected speech schedules the final summary pass (``caught_up``).
   Neither pass spends the row's one late rewrite.
 
-The live words stay with the stored End. Notes wait for a transcript on the conversation itself.
+Only a stored transcript can supply the notes. The builder removes legacy drafts after deletion or coverage.
 
-Off, nothing here runs: no attribute is kept with an End, no End is read by the pass, and an End with no
-stored text waits for it. On without ``live_words_cascade`` no End carries live words, so the pass reads
-the recent Ends, finds none to write for, and plans exactly as before.
+With recovery off, new Ends wait for stored text. Cleanup of legacy drafts is independent of recovery.
 """
 
 import logging
 from datetime import datetime, timedelta, timezone
+from functools import partial
 from uuid import NAMESPACE_URL, uuid5
 
 from database import conversations_v3 as store
@@ -50,41 +47,10 @@ logger = logging.getLogger(__name__)
 WINDOW = timedelta(minutes=10)
 # Fewer live words than this make no conversation of their own.
 MIN_WORDS = 5
-# What a conversation row takes from the recording it was captured on (planner.build): no content.
-COPIED = (
-    'language',
-    'source',
-    'data_protection_level',
-    'private_cloud_sync_enabled',
-    'uses_custom_stt',
-    'is_locked',
-    'capture_time_trust',
-    'sync_clock_run',
-)
-# A recording in one of these states is never the source of a record.
-REFUSED = ('deleted', 'discarded', 'is_locked', 'uses_custom_stt')
 
 
 def enabled(uid) -> bool:
     return manual_cuts.enabled(uid)
-
-
-def note_recording(uid, cut_id, recording, raw_tail) -> None:
-    """Keep, with the End just stored, the recording attributes its conversation would be built with.
-
-    Called by the End request with the listening session's recording row. Never raises and never delays
-    the End beyond one small write; writes nothing when the experiment is off, the End was not stored,
-    it carries no live words, or the row is not a recording a conversation may be built from.
-    """
-    if not cut_id or raw_tail is None or not isinstance(recording, dict):
-        return
-    try:
-        if not enabled(uid) or recording.get('recording') is not True or any(recording.get(k) for k in REFUSED):
-            return
-        fields = {key: recording[key] for key in COPIED if isinstance(recording.get(key), (str, bool))}
-        cuts_db.note_recording(uid, cut_id, fields)
-    except Exception as error:
-        logger.warning('event=v3_end_record outcome=note_error exception_type=%s', type(error).__name__)
 
 
 def load(uid, now) -> list[dict]:
@@ -258,6 +224,28 @@ def first_stored_words(prior, stored_before: int, new_words: int) -> bool:
 # Stored text and live words are timed by different recognisers: the last stored line may end this much
 # before the last live word and still be that word.
 CAUGHT_UP_SLACK = timedelta(seconds=2)
+
+
+def cleanup_drafts(uid, existing, rows) -> None:
+    """After commit, clear deleted Ends even when no recording produced a window.
+
+    A legacy cut may predate the row's expected-word markers. On a transcript landing,
+    compare its own word times without changing summary or transcript eligibility.
+    """
+    for prior in existing.values():
+        if prior.get('deleted') and prior.get(planner.CUT_FIELD):
+            cuts_db.clear_tail(uid, prior[planner.CUT_FIELD])
+    for row in rows:
+        prior = existing.get(row['id']) or {}
+        cut = row.get(planner.CUT_FIELD) or prior.get(planner.CUT_FIELD)
+        segments = row.get('transcript_segments')
+        if not cut or not segments or prior.get('deleted'):
+            continue
+        if prior.get(policy.END_WORDS_UNTIL):
+            if caught_up(prior, row):
+                cuts_db.clear_tail(uid, cut)
+        elif segments != prior.get('transcript_segments') or not prior.get(planner.CUT_FIELD):
+            cuts_db.clear_tail(uid, cut, covered=partial(live_tail.covered_by, row))
 
 
 def caught_up(prior, row) -> bool:

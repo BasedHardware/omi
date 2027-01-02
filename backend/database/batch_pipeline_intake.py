@@ -17,6 +17,7 @@ import time
 from config.policy import BatchUnitPolicy, resolve_batch_policy
 from config.batch_pipeline import require_record_protocol_ready
 from config.capture_retention import RETAINED_AT
+from config.end_checkpoint import UPLOAD_FIELD as END_CHECKPOINT_FIELD
 from config.record_audio import record_identity, require_record_audio_barrier, restore_pending
 from config.record_seal_rules import token_lease_mode
 from config.record_drain import record_intake_extended_fresh_enabled
@@ -521,6 +522,7 @@ def admit(
             cut['archive_cut'] = True
         if intake is not None:
             tx.put('intakes', binding.job_id, {**intake, **(cut if cut['archive_cut'] else {}), 'accepted_at': now})
+        checkpoint = intake and intake.get(END_CHECKPOINT_FIELD)
         timestamp = datetime.fromtimestamp(now, timezone.utc)
         tx.put(
             'content',
@@ -529,7 +531,7 @@ def admit(
                 **coalescing_completion.manifest(coalescing_group),
                 **cut,
                 **context_fields(intake),
-                **({'end_checkpoint': intake['end_checkpoint']} if intake and intake.get('end_checkpoint') else {}),
+                **({END_CHECKPOINT_FIELD: checkpoint} if checkpoint else {}),
                 'status': 'processing',
                 'job_id': binding.job_id,
                 'lane': 'batch',

@@ -48,7 +48,7 @@ void main() {
     });
   });
 
-  test('an iOS batch grant starts auto preview after the foreground vendor path skipped it', () async {
+  test('an iOS batch grant reuses local auto preview after the tour', () async {
     final engine = FakeLivePreviewEngine();
     final preview = LivePreviewController(
       engine: engine,
@@ -56,13 +56,10 @@ void main() {
       platform: LivePreviewPlatform.ios,
       osMajor: 26,
       decodeOpus: (_) => Int16List(0),
-      cascade: () => true,
     );
     addTearDown(preview.dispose);
     preview.setFrontCapture(true, language: ' AUTO ');
     await pumpEventQueue();
-    expect(preview.phase, LivePreviewPhase.unavailable);
-    expect(engine.startedLanguages, isEmpty);
 
     preview.admit(language: ' AUTO ');
     await pumpEventQueue();

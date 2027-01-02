@@ -1,7 +1,7 @@
 import 'package:omi/services/live_preview/live_preview_controller.dart';
 import 'package:omi/services/live_preview/live_preview_engine.dart';
 
-/// Reliability experiment `vendor_recognizer_on_opened_app`: one list of live words from two sources.
+/// Display fallback: one list of live words from two sources.
 ///
 /// The phone's own recogniser comes first. A word from the vendor stream shows only where the phone's
 /// recogniser returned nothing: no line of its own within [tolerance] of that word. When the phone's
@@ -126,81 +126,6 @@ final class LiveWordsMerge {
     return _interleaved(own, extra);
   }
 
-  /// Reliability experiment `live_words_cascade`: the same merge with the roles the other way round.
-  /// Per stretch of audio time the vendor's words show where it has them, and the phone's own
-  /// recogniser's words only where the vendor has none within [tolerance]: a draft the vendor's words
-  /// replace when they arrive. A line of the phone's recogniser the vendor covers in part keeps only its
-  /// uncovered words.
-  ///
-  /// The phone's recogniser reports each finished phrase as a result of its own, a few words long; the
-  /// vendor's lines are a whole turn of speech. Shown one line per phrase, the draft is a column of
-  /// short paragraphs that collapses into one when the vendor's line replaces it. So consecutive draft
-  /// lines are joined into one paragraph ([paragraphs]); the vendor's lines are left as they come.
-  static List<LivePreviewLine> cascade(List<LivePreviewLine> own, List<LivePreviewLine> vendor) {
-    if (own.isEmpty) return vendor;
-    if (vendor.isEmpty) return paragraphs(own, own);
-    final draft = uncovered(own, coverage(vendor));
-    if (draft.isEmpty) return vendor;
-    return paragraphs(_interleaved(vendor, draft), draft);
-  }
-
-  /// A pause this long starts a new paragraph of the draft. The vendor's lines break at 3 s, but of
-  /// audio it was sent: a pendant sends nothing while it is quiet, so a silence hardly ever breaks a
-  /// vendor line before the provider's stream is closed for silence (20 s, the server's
-  /// `PROVIDER_IDLE_SECONDS`). The draft's times are on the capture clock, where every silence
-  /// counts; with the same 3 s it was a column of short paragraphs that collapsed into one when the
-  /// vendor's line replaced them.
-  static const paragraphGap = Duration(seconds: 20);
-
-  /// A paragraph of the draft is at most this long, like a line of the vendor's.
-  static const paragraphMaxChars = 600;
-
-  /// [lines] with each run of consecutive [draft] lines (the phone's recogniser's, with word times)
-  /// joined into one line, as long as no pause of [paragraphGap] lies between two of them and the text
-  /// stays under [paragraphMaxChars]. Every other line passes through untouched and ends a run, so the
-  /// order of the words never changes.
-  static List<LivePreviewLine> paragraphs(List<LivePreviewLine> lines, List<LivePreviewLine> draft) {
-    if (draft.length < 2) return lines;
-    final joinable = Set<LivePreviewLine>.identity()..addAll(draft.where((line) => line.spans.isNotEmpty));
-    final out = <LivePreviewLine>[];
-    var run = <LivePreviewLine>[];
-    var chars = 0;
-    void close() {
-      if (run.length == 1) {
-        out.add(run.single);
-      } else if (run.isNotEmpty) {
-        out.add(LivePreviewLine(
-          // The paragraph keeps its place on screen while its first phrase stays.
-          id: 'p:${run.first.id}',
-          text: run.map((line) => line.text.trim()).where((text) => text.isNotEmpty).join(' '),
-          isFinal: run.every((line) => line.isFinal),
-          startedAt: run.first.startedAt,
-          endedAt: run.last.endedAt,
-          firstSeenAt: run.first.firstSeenAt,
-          spans: [for (final line in run) ...line.spans],
-        ));
-      }
-      run = <LivePreviewLine>[];
-      chars = 0;
-    }
-
-    for (final line in lines) {
-      if (!joinable.contains(line)) {
-        close();
-        out.add(line);
-        continue;
-      }
-      if (run.isNotEmpty) {
-        final pause = line.spans.first.startedAt.difference(run.last.spans.last.endedAt);
-        if (pause >= paragraphGap || chars + line.text.length + 1 > paragraphMaxChars) close();
-      }
-      run.add(line);
-      chars += line.text.length + 1;
-    }
-    close();
-    return out;
-  }
-
   // Each list is already in order; keep that order and interleave by start. [first] wins a tie.
   static List<LivePreviewLine> _interleaved(List<LivePreviewLine> first, List<LivePreviewLine> second) {
     int key(LivePreviewLine line) => (line.startedAt ?? line.firstSeenAt)?.microsecondsSinceEpoch ?? 0x7fffffffffffffff;
@@ -214,25 +139,5 @@ final class LiveWordsMerge {
       }
     }
     return out;
-  }
-
-  /// Microseconds of [start]..[end] that neither [a] nor [b] covers (both as [coverage] returns them).
-  static int uncoveredMicros(int start, int end, List<(int, int)> a, List<(int, int)> b) {
-    if (end <= start) return 0;
-    final spans = [
-      for (final span in a)
-        if (span.$2 > start && span.$1 < end) span,
-      for (final span in b)
-        if (span.$2 > start && span.$1 < end) span,
-    ]..sort((x, y) => x.$1.compareTo(y.$1));
-    var free = 0;
-    var cursor = start;
-    for (final span in spans) {
-      if (span.$1 > cursor) free += span.$1 - cursor;
-      if (span.$2 > cursor) cursor = span.$2;
-      if (cursor >= end) break;
-    }
-    if (cursor < end) free += end - cursor;
-    return free;
   }
 }

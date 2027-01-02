@@ -58,7 +58,6 @@ import 'package:omi/services/capture/empty_recording_notice.dart';
 import 'package:omi/services/capture/optimistic_processing.dart';
 import 'package:omi/services/experiments/home_sample_conversation_gate.dart';
 import 'package:omi/services/live_preview/live_preview_controller.dart';
-import 'package:omi/services/live_preview/live_words_log.dart';
 import 'package:omi/services/live_preview/speech_after_end.dart';
 import 'package:omi/services/pending_work/pending_work_store.dart';
 import 'package:omi/ui/ui.dart';
@@ -256,17 +255,7 @@ class _ConversationsPageState extends State<ConversationsPage>
     if (!mounted || preview == null || target == null) return;
     final spokenAt = SpeechAfterEnd.firstHeard(preview.lines, target.since);
     if (spokenAt != null) {
-      final resumed = context.read<ConversationsV3Provider?>()?.resumeListeningAfterFinish(target.captureId) ?? false;
-      if (resumed && ReliabilityExperiments.enabled('vendor_recognizer_on_opened_app')) {
-        // Local timing record (no text): how long after the End, and after the first word spoken after
-        // it, the live row came back.
-        LiveWordsLog.event('listening_row_back', {
-          'after_end_ms': DateTime.now().difference(target.since).inMilliseconds,
-          'after_first_word_ms': DateTime.now().difference(spokenAt).inMilliseconds,
-          'own_results': preview.ownResultsHeard,
-          'vendor_words': preview.vendorWordsSeen,
-        });
-      }
+      context.read<ConversationsV3Provider?>()?.resumeListeningAfterFinish(target.captureId);
     }
   }
 
@@ -854,10 +843,7 @@ class _ConversationsPageState extends State<ConversationsPage>
             (d) => d?.isConnected == true && d?.connectedDevice?.type == DeviceType.omi) &&
         !streaming &&
         !SharedPreferencesUtil().batchModeEnabled;
-    // Under vendor_recognizer_on_opened_app the watched lines are the merged ones: the phone's own
-    // recogniser's, and the vendor's where it returned nothing.
-    if (ReliabilityExperiments.enabled('instant_live_text') ||
-        ReliabilityExperiments.enabled('vendor_recognizer_on_opened_app')) {
+    if (ReliabilityExperiments.enabled('instant_live_text')) {
       _watchSpeechAfterEnd(livePreview, v3?.listeningSuppressedSince(captureId), captureId);
     }
 

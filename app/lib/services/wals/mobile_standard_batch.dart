@@ -2,17 +2,13 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
-import 'package:omi/services/capture/end_checkpoint.dart';
 import 'package:omi/backend/schema/geolocation.dart';
 import 'package:omi/services/sockets/listen_client_state.dart';
 import 'package:omi/services/wals/mobile_batch_buffer.dart';
 import 'package:omi/services/wals/pendant_ring_custody.dart';
 import 'package:omi/services/wals/batch_ring_proof.dart';
 import 'package:omi/services/wals/mobile_batch_vad.dart';
-import 'package:omi/services/wals/sync_upload_batch.dart';
-import 'package:omi/services/wals/wal.dart';
 import 'package:omi/utils/hot_path.dart';
-import 'package:omi/utils/reliability_experiments.dart';
 
 /// Journals pendant or phone mic audio on a local-preview socket. A missing
 /// grant or disk admission leaves audio on the ordinary capture path.
@@ -26,22 +22,17 @@ class MobileStandardBatch {
     required this.now,
     this.onSpeech,
     this.onSilenceChanged,
-    this.hasCommittedIndexedEndPrefix,
     PendantRingCustody? custody,
-    bool Function()? sealOnOpen,
   })  : _foreground = visibility.value.foreground,
-        custody = custody ?? PendantRingCustody.shared,
-        _sealOnOpen = sealOnOpen ?? (() => ReliabilityExperiments.enabled('vendor_recognizer_on_opened_app'));
+        custody = custody ?? PendantRingCustody.shared;
 
   final MobileBatchBuffer buffer;
-  final bool Function(Wal)? hasCommittedIndexedEndPrefix;
   final PendantRingCustody custody;
   final Future<MobileBatchVad> Function()? loadVad;
   final Future<int?> Function() freeDiskBytes;
   final ValueListenable<ListenClientStateSnapshot> visibility;
   final String Function() ownerUid;
   final DateTime Function() now;
-  final bool Function() _sealOnOpen;
 
   /// Told of every frame the VAD scores as speech, with its capture time and
   /// recording. Feeds the end-of-recording clock, which the chunk seal below
@@ -114,21 +105,9 @@ class MobileStandardBatch {
   /// file being written, so the audio up to the End is published and uploads in the normal order
   /// instead of waiting for two seconds without speech or the 60 s cap. Frames after this open the
   /// next file. Nothing to seal is a no-op.
-  ///
-  /// With [endId] (experiment `end_checkpoint`), the sealed file is tagged so its upload names the End
-  /// it closes and the server can finalize that conversation once the file is transcribed.
-  bool sealForEnd({String? endId, String? recordingId}) {
-    if (_closed || !_bufferReady || buffer.failed) return false;
-    final closing = buffer.closingWal(recordingId);
-    final file = closing?.filePath;
-    final tagged = endId != null &&
-        closing != null &&
-        file != null &&
-        hasCommittedEndPrefix(closing, buffer.pendingSeals) &&
-        (hasCommittedIndexedEndPrefix?.call(closing) ?? true) &&
-        EndCheckpointUploads.tag(file, endId);
+  void sealForEnd() {
+    if (_closed || !_bufferReady || buffer.failed) return;
     buffer.seal();
-    return tagged && !buffer.failed;
   }
 
   /// The local-preview authorization is connection-scoped and expires.
@@ -337,9 +316,6 @@ class MobileStandardBatch {
     final resumed = !_foreground && visibility.value.foreground;
     _foreground = visibility.value.foreground;
     if (resumed) _startIfNeeded('resume');
-    // Reliability experiment vendor_recognizer_on_opened_app: opening a transcript page seals the phone
-    // file so the stored text behind the live words arrives sooner.
-    if (visibility.value.transcriptVisible && _sealOnOpen()) buffer.seal();
   }
 
   Future<void> close() => _closing ??= _close();

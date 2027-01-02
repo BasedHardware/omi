@@ -216,7 +216,6 @@ class LiveEpisodePageState extends State<LiveEpisodePage> with SingleTickerProvi
   void dispose() {
     _release();
     _endWait.cancel();
-    _letWordsGo();
     _shellScroll.dispose();
     _tabs.dispose();
     super.dispose();
@@ -263,8 +262,6 @@ class LiveEpisodePageState extends State<LiveEpisodePage> with SingleTickerProvi
               : (segments: [...before.segments, ...now.segments], photos: [...before.photos, ...now.photos]);
     });
     if (ExperimentalDesign.enabled) {
-      // The words on screen stay until the server has accepted the End and this page has closed.
-      _releaseWords ??= provider.livePreview?.holdEndCut();
       // No answer for a minute: End is free again, without a word. The request is not cancelled,
       // and its late success still closes the page.
       _endWait.start(onUnlock: () {
@@ -302,26 +299,17 @@ class LiveEpisodePageState extends State<LiveEpisodePage> with SingleTickerProvi
         });
         if (stays || !reported) {
           _endWait.stop();
-          _letWordsGo();
         } else {
-          // Closing: the button keeps its look, and the words go when the page is gone.
           _endWait.settle();
         }
       }
     }
   }
 
-  // Experimental design: the wait shown on End, and the live words kept on screen meanwhile.
   late final EndWait _endWait = EndWait(() {
     if (mounted) setState(() {});
   });
-  VoidCallback? _releaseWords;
   int _finishRun = 0;
-
-  void _letWordsGo() {
-    _releaseWords?.call();
-    _releaseWords = null;
-  }
 
   final GlobalKey _shellKey = GlobalKey();
   final ConversationScrollingHeaderController _shellScroll = ConversationScrollingHeaderController(1);

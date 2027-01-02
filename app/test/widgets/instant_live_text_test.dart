@@ -419,14 +419,6 @@ void main() {
       expect(earlier, findsNothing);
     });
 
-    testWidgets('vendor_recognizer_on_opened_app alone shows them by the same fact', (tester) async {
-      ReliabilityExperiments.overrideForTesting({'vendor_recognizer_on_opened_app'});
-      await open(tester, liveDevice: _phone);
-      expect(tail, findsOneWidget);
-      expect(find.text('the phone heard this just now'), findsOneWidget);
-      expect(earlier, findsNothing);
-    });
-
     testWidgets('on: another install\'s speech, or no device from the server, shows none', (tester) async {
       ReliabilityExperiments.overrideForTesting({'instant_live_text'});
       await open(tester, liveDevice: 'macos_0a1b2c3d');

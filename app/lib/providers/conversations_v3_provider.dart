@@ -109,10 +109,7 @@ class ConversationsV3Provider extends ChangeNotifier with WidgetsBindingObserver
           _finishStartedAt?.isAfter(at) != true);
 
   bool suppressListeningAfterFinish(String? captureId) =>
-      finishFeedbackEnabled &&
-      _suppressListening &&
-      _finishCaptureId == captureId &&
-      !ReliabilityExperiments.enabled('live_words_cascade');
+      finishFeedbackEnabled && _suppressListening && _finishCaptureId == captureId;
 
   // --- Reliability experiment instant_live_text: the Listening row returns on speech after the End ---
 

@@ -11,8 +11,7 @@ Reconcile tasks inherit optional `origin: "sweep"` for summary and created deliv
 
 ## Transcript cleanup
 
-Internal `POST /v1/conversations-v3/sweep-transcript-parts` takes sweep OIDC and no body. It returns `{"outcome":"finished"}` after one successful page or HTTP 500 if
-setup or cleanup fails or reclamation is disabled. See the [change note](changes/2026-12-27-v3-parts-sweep.md).
+`POST /v1/conversations-v3/sweep-transcript-parts` (sweep OIDC, no body) returns `{"outcome":"finished"}` for one [parts page](changes/2026-12-27-v3-parts-sweep.md), 500 on failure or disablement. [Draft expiry](changes/2027-01-01-end-display-retirement.md) is best effort.
 
 ## Day pagination and reconcile reads
 

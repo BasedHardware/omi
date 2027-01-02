@@ -271,10 +271,8 @@ from models.conversation import ConversationsLiveResponse
 from utils.conversations.v3 import audio as v3_audio, client_capability as v3_client_capability, summary as v3_summary
 from utils.conversations.v3 import live as v3_live, manual_cuts as v3_manual_cuts, policy as v3_policy
 from utils.conversations.v3 import end_requests as v3_end_requests
-from utils.conversations.v3 import end_title as v3_end_title
 from utils.conversations.v3 import metrics as v3_metrics, summary_wake as v3_summary_wake
 from utils.conversations.v3 import end_answer as v3_end_answer
-from utils.conversations.v3 import end_record as v3_end_record
 from utils.conversations.v3 import capture_device as v3_capture_device
 from utils.conversations.v3 import pending_audio as v3_pending_audio
 from utils.conversations.v3 import first_open as v3_first_open, unopened as v3_unopened
@@ -347,9 +345,9 @@ def _live_response(uid):
                 rid for rid in row['v3_recording_ids'][-8:] if isinstance(rid, str) and rid and '/' not in rid
             ]
         if not row.get('is_locked') and reliability_experiments.any_enabled(
-            uid, 'end_button_by_device', 'instant_live_text', 'vendor_recognizer_on_opened_app'
+            uid, 'end_button_by_device', 'instant_live_text'
         ):
-            # Experiments end_button_by_device, instant_live_text and vendor_recognizer_on_opened_app: the
+            # Experiments end_button_by_device and instant_live_text: the
             # app install behind the latest speech, for the owner's phone. With all off the field is not served.
             device = v3_capture_device.served(row)
             if device:
@@ -934,17 +932,10 @@ def process_in_progress_conversation(
     # Experiment end_open_conversation: End also cuts the owner's v3 conversation, at the End time the app
     # sent in this header (else now), and wakes the builder at once, so it closes whatever the listening
     # session's recording below is doing. Off: the header is ignored and nothing is written.
-    # Experiment live_words_cascade: the request may also carry the live words the phone was showing for the
-    # conversation being ended (live_tail); they are kept with the cut for that conversation's summary and
-    # nowhere else. A request without them stores its End exactly as before.
-    live_tail = getattr(request, 'live_tail', None)
     end_time = v3_manual_cuts.parse_ended_at(ended_at)
     if checkpoint:
         end_time = v3_manual_cuts.cut_instant(end_time, datetime.now(timezone.utc))
-    if live_tail is None:
-        cut_id = v3_manual_cuts.record_end(uid, ended_at=end_time)
-    else:
-        cut_id = v3_manual_cuts.record_end(uid, ended_at=end_time, live_tail=live_tail)
+    cut_id = v3_manual_cuts.record_end(uid, ended_at=end_time)
     owner = (checkpoint or {}).get('conversation_id')
     # The cut above is stored; the app sends the same End again on a 503.
     with retry_if_unreadable('conversation_visibility'):
@@ -953,10 +944,6 @@ def process_in_progress_conversation(
             if owner
             else retrieve_in_progress_conversation(uid)
         )
-    # Experiment end_open_conversation: with the End's live words go the recording attributes a conversation is
-    # built with, so the builder can write the ended conversation before any stored text lands
-    # (utils/conversations/v3/end_record.py). Off, or with no live words, nothing is written.
-    v3_end_record.note_recording(uid, cut_id, conversation, live_tail)
     named = request.live_conversation_id if request else None
     if (
         conversation
@@ -988,7 +975,7 @@ def process_in_progress_conversation(
         if response is not None:
             if checkpoint:
                 end_checkpoint.record_finalize(uid, response.conversation.id, checkpoint, end_time)
-            return v3_end_title.answer(uid, cut_id, response, live_tail, end_time)
+            return response
         raise HTTPException(status_code=404, detail="Conversation in progress not found")
     if checkpoint:
         end_checkpoint.record_finalize(uid, conversation['id'], checkpoint, end_time)
@@ -1003,10 +990,9 @@ def process_in_progress_conversation(
         # (upload mode), but the cut above is stored. Answer with the conversation it ended, or mark the End
         # accepted when none has landed yet, instead of "this recording is still in progress". With no
         # stored cut (off, not on v3, or the store failed) this returns the baseline answer untouched.
-        answered = v3_end_answer.answer(
+        return v3_end_answer.answer(
             uid, cut_id, finalized, request.live_conversation_id if request else None, response=response
         )
-        return v3_end_title.answer(uid, cut_id, answered, live_tail, v3_manual_cuts.parse_ended_at(ended_at))
 
     conversation = deserialize_conversation(conversation)
 

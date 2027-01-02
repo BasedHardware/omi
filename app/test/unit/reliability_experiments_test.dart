@@ -32,15 +32,12 @@ void main() {
       'receipt_check_during_drain',
       'status_fetch_failure_isolated',
       'end_open_conversation',
-      'end_checkpoint',
       'fast_end_feedback',
       'end_button_by_device',
       'instant_live_text',
-      'vendor_recognizer_on_opened_app',
       'phone_recogniser_mute',
       'early_title_icon',
       'no_live_player',
-      'live_words_cascade',
       'wal_index_journal',
     });
     expect(ReliabilityExperiments.registered.values.every((text) => text.trim().isNotEmpty), isTrue);
@@ -88,16 +85,13 @@ void main() {
     expect(ReliabilityExperiments.registered.keys.toSet().containsAll(ReliabilityFlags.keys.keys), isTrue);
     expect(ReliabilityFlags.keys.keys, {
       'end_open_conversation',
-      'end_checkpoint',
       'fast_end_feedback',
       'end_button_by_device',
       'instant_live_text',
       'early_title_icon',
       'shared_capture_receipts',
       'receipt_long_poll',
-      'vendor_recognizer_on_opened_app',
       'no_live_player',
-      'live_words_cascade',
       'wal_index_journal',
     });
     expect(ReliabilityFlags.keys.values.toSet().length, ReliabilityFlags.keys.length);

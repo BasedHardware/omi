@@ -24,7 +24,7 @@ A scenario is one JSON object. Times are seconds from ``t0`` (a synthetic UTC in
       "finish": {"at": 38, "fast_finish": true, "provisional_latency": 15,
                  "again_at": [38.4]},                    # optional: more taps of the same Finish button
       "end": {"at": 10,                                  # optional: the owner's End (POST /v1/conversations with
-              "live_words": {"from": 1, "to": 9, "words": 20}},   # its End time), and the live words it carries
+              "live_words": {"from": 1, "to": 9, "words": 20}},   # its End time), and any legacy words already stored
       "account": {"private_cloud_sync_enabled": true,    # optional; false = cloud audio off (live lane)
                   "sync_off_at": 45},                    # optional: the owner turns sync off at this instant
       "seed": [{"kind": "visible", "count": 60}, {"kind": "below_word_minimum", "count": 80}],
@@ -325,7 +325,7 @@ class End:
     words: int = 0
 
     def live_tail(self, scenario: 'Scenario') -> Optional[dict[str, Any]]:
-        """The request field as the phone sends it (words with epoch times), or None without words."""
+        """Legacy stored display words with epoch times, or None for a new End."""
         if not self.words:
             return None
         step = (self.words_to - self.words_from) / self.words

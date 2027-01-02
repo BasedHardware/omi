@@ -25,7 +25,7 @@ void main() {
     DeviceType.appleWatch,
     DeviceType.raybanMeta,
   ]) {
-    test('live words sends one intact audio packet from ${type.name} across End and reconnect', () async {
+    test('live words sends one intact audio packet from ${type.name} across reconnect', () async {
       final directory = await Directory.systemTemp.createTemp('live_words_framing_');
       final watch = type == DeviceType.appleWatch;
       final codec = watch || type == DeviceType.raybanMeta ? BleAudioCodec.pcm16 : BleAudioCodec.opusFS320;
@@ -64,14 +64,13 @@ void main() {
       ];
       link.emitRawAudio(raw);
       await pumpEventQueue();
-      vendor.markEnd(clock);
       clock = clock.add(const Duration(milliseconds: 20));
       sockets.single.emitClose(VendorLiveWords.closeIdle);
       link.emitRawAudio(raw);
       await pumpEventQueue();
 
       expect(sockets, hasLength(2));
-      expect(sockets.first.wire, ['<binary>', '{"type":"end"}']);
+      expect(sockets.first.wire, ['<binary>']);
       expect(sockets.first.sentBinary.single, packet);
       expect(sockets.last.sentBinary.single, packet);
     });

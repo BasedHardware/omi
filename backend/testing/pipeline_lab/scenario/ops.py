@@ -497,11 +497,11 @@ class ScenarioOps(ProductV3Ops):
         end_requests.note(uid, arrived, end_requests.tap(uid, f'{arrived.timestamp():.3f}', arrived))
 
     async def _on_end(self, uid: str, event: ScenarioEvent) -> dict[str, Any]:
-        """The owner's End as ``POST /v1/conversations`` handles it for a stored cut, in the route's order:
-        store the End with its live words, keep the listening recording's attributes with it, wake the
-        builder. The response and the listening session's own finalization are not played."""
+        """Store and wake an End. Seed legacy cuts directly because Finish now ignores display words."""
+        from database import conversations_v3_manual_cuts as cuts_db
         from utils.conversations.process_conversation import retrieve_in_progress_conversation
-        from utils.conversations.v3 import end_record, manual_cuts
+        from utils import encryption
+        from utils.conversations.v3 import manual_cuts
 
         end = self.scenario.end
         assert end is not None
@@ -510,13 +510,29 @@ class ScenarioOps(ProductV3Ops):
 
         def run() -> tuple[Any, Any]:
             self._note_end_request(uid, at)  # every account, before anything an experiment does
-            cut_id = (
-                manual_cuts.record_end(uid, ended_at=at, now=at)
-                if tail is None
-                else manual_cuts.record_end(uid, ended_at=at, now=at, live_tail=tail)
-            )
+            cut_id = manual_cuts.record_end(uid, ended_at=at, now=at)
             current = retrieve_in_progress_conversation(uid)
-            end_record.note_recording(uid, cut_id, current, tail)
+            if cut_id and tail and current and current.get('recording'):
+                # Reproduce a pre-rollback document only in the lab's synthetic store.
+                attrs = (
+                    'language',
+                    'source',
+                    'data_protection_level',
+                    'private_cloud_sync_enabled',
+                    'uses_custom_stt',
+                    'is_locked',
+                    'capture_time_trust',
+                    'sync_clock_run',
+                )
+                ref = self.firestore.collection('users').document(uid).collection(cuts_db.COLLECTION).document(cut_id)
+                ref.update(
+                    {
+                        cuts_db.TAIL_FIELD: encryption.encrypt(json.dumps(tail['lines']), uid),
+                        cuts_db.RECORDING_FIELD: {
+                            k: current[k] for k in attrs if isinstance(current.get(k), (str, bool))
+                        },
+                    }
+                )
             # The product names the wake after the stored End's id, which the database draws at random; a
             # name from the scenario instant keeps the run's task log the same on every repeat.
             manual_cuts.wake(uid, cut_id and f'scenario-end-{end.at}', now=at)

@@ -167,16 +167,13 @@ def check_input(notes, *late):
     assert [line.text for line in notes.call_args.args[2].transcript_segments] == [TEXT, *late, 'Return by noon.']
 
 
-def test_rewrite_uses_only_card_words(database, notes, monkeypatch):
+def test_rewrite_uses_only_card_words(database, notes):
     row = database.rows[CONV_PATH]
     row.update(v3_notes_written=True, summary_covers_through=None, sync_content_revision=2, v3_rewrites=1)
     row['structured']['overview'] = 'Earlier notes.'
     row['transcript_segments'].insert(1, dict(LINE, id='late', text='Bring a map.', start=4.0, end=5.0))
-    tail = Mock()
-    monkeypatch.setattr(service.live_tail, 'for_conversation', tail)
     assert asyncio.run(service.summarise(UID, 'c1')) == 'done'
     check_input(notes, 'Bring a map.')
-    tail.assert_not_called()
     saved = database.rows[CONV_PATH]
     assert saved['structured']['overview'] == 'Meet for lunch.'
     assert saved['summary_covers_through'] == END
