@@ -23,6 +23,7 @@ from pathlib import Path
 import random
 import threading
 import time
+from typing import Any
 
 from google.api_core.exceptions import NotFound
 from prometheus_client import Counter
@@ -427,7 +428,7 @@ def _authorize(store, uid, cid, files, context, deadline):
 
     def resolve(tx, group):
         try:
-            authority = ask(tx, group)
+            authority: dict[str, Any] = ask(tx, group)
         except recording_parts.CloudSyncOff:
             _settle(files, ('privacy_refused', _sync_reason(client, tx, uid)))
             return
