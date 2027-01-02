@@ -1262,6 +1262,9 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
   /// on-device transcription, and audio this Sync drains, go to the cloud. A failed release
   /// never blocks the Sync.
   Future<void> syncWalsAfterConfirmation() async {
+    final generation = _sessionGeneration;
+    await _uploadGate.retry503(pendingWorkWals.map((wal) => wal.filePath));
+    if (!_isCurrent(generation)) return;
     DrainedAudioCustody.confirmCloudSync();
     // A failed release is logged, not shown: the Sync below still runs and reports its own errors.
     await _walService
@@ -1333,6 +1336,8 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
     }
     if (wal.status == WalStatus.uploadRejected) return;
     final generation = _sessionGeneration;
+    await _uploadGate.retry503([wal.filePath]);
+    if (!_isCurrent(generation)) return;
     wal.prepareManualRetry();
     // UI Sync/Auto Sync still call syncWal for a single row, but must not
     // race a coordinator drain (or device download) on the same WAL stack.

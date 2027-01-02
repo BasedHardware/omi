@@ -36,7 +36,15 @@ extension SyncRecordingActions on SyncProvider {
     for (final wal in members) {
       if (!_isCurrent(generation)) return;
       if (wal.isSyncing || !derivedWals.rowsForIds({wal.id}).any((w) => identical(w, wal))) continue;
-      if (walRetryCanHelp(wal) || wal.syncDisplayState == WalSyncDisplayState.retrying || identical(failedWal, wal)) {
+      if (_uploadGate.isParkedFile(wal.filePath)) continue;
+      final daily = !wal.onDeviceOnly &&
+          !wal.holdForUser &&
+          !SharedPreferencesUtil().useCustomStt &&
+          _uploadGate.canRetry503(wal.filePath);
+      if (daily ||
+          walRetryCanHelp(wal) ||
+          wal.syncDisplayState == WalSyncDisplayState.retrying ||
+          identical(failedWal, wal)) {
         await syncWal(wal);
       }
     }

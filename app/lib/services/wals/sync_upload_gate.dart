@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' show min, max;
 
 import 'package:crypto/crypto.dart';
 import 'package:omi/backend/http/api/conversations.dart';
@@ -57,7 +58,13 @@ typedef UploadAttemptIdFactory = String Function();
 typedef UploadClock = DateTime Function();
 
 /// A stored file and the recording a permission check would name.
-typedef ParkedRecordingFile = ({String path, String conversationId, String recordingSessionId, bool askable});
+typedef ParkedRecordingFile = ({
+  String path,
+  String conversationId,
+  String recordingSessionId,
+  bool askable,
+  ParkInterval? interval
+});
 
 /// Raised before dispatch when this recording has an active custody wait.
 class SyncRecordingWaitException extends SyncUploadHttpException {
@@ -88,7 +95,8 @@ class SyncUploadGate {
     ClientTelemetry? clientTelemetry,
     RecordingWaitDeferrals? recordingWaits,
     Future<bool> Function(String, String, bool Function()) privacyCheck = checkSyncPrivacy,
-    Future<SyncPrivacyAnswer> Function(String, String, bool Function()) parkCheck = askUnexplainedPark,
+    Future<SyncPrivacyAnswer> Function(String, String, bool Function(), {ParkInterval? interval}) parkCheck =
+        askUnexplainedPark,
     bool Function()? dispatchHeld,
   })  : _limiter = limiter,
         _dispatchHeld = dispatchHeld,
@@ -131,7 +139,7 @@ class SyncUploadGate {
   final ClientTelemetry? _clientTelemetry;
   final RecordingWaitDeferrals _recordingWaits;
   final Future<bool> Function(String, String, bool Function()) _privacyCheck;
-  final Future<SyncPrivacyAnswer> Function(String, String, bool Function()) _parkCheck;
+  final Future<SyncPrivacyAnswer> Function(String, String, bool Function(), {ParkInterval? interval}) _parkCheck;
 
   static void confirmAccountSync(String owner, bool enabled) {
     if (owner.isEmpty || owner != SharedPreferencesUtil().uid) return;
@@ -206,6 +214,15 @@ class SyncUploadGate {
   bool blocksFileRecovery(String? filePath) =>
       _recordingWaits.blocksRecovery(RecordingWaitDeferrals.key(filePath: filePath));
 
+  bool isParkedFile(String? filePath) => _recordingWaits.isParked(RecordingWaitDeferrals.key(filePath: filePath));
+
+  bool mayRecheckFile(String? filePath) => _recordingWaits.mayRecheck(RecordingWaitDeferrals.key(filePath: filePath));
+
+  bool canRetry503(String? filePath) => _recordingWaits.canRetry503(RecordingWaitDeferrals.key(filePath: filePath));
+
+  Future<void> retry503(Iterable<String?> paths) =>
+      _recordingWaits.retry503(paths.map((path) => RecordingWaitDeferrals.key(filePath: path)));
+
   bool isDailyProbe(String? filePath) => _recordingWaits.isDailyProbe(RecordingWaitDeferrals.key(filePath: filePath));
 
   bool isRecordingWaiting({String? recordingGroup, String? filePath}) {
@@ -220,7 +237,7 @@ class SyncUploadGate {
   int? recordingWaitEndsAt({String? recordingGroup, String? filePath}) =>
       _recordingWaits.waitEndsAt(RecordingWaitDeferrals.key(recordingGroup: recordingGroup, filePath: filePath));
 
-  /// Ask the server about recordings an earlier build parked without a reason. Sends two IDs per recording,
+  /// Ask the server about recordings an earlier build parked without a reason. Sends IDs and, for an unnamed group, its interval,
   /// never audio. An allowed recording joins the daily retry; the normal upload still runs every check.
   /// [candidates] is only read when a check may be sent now, and must be ordered by urgency.
   Future<void> recheckParkedRecordings(Iterable<ParkedRecordingFile> Function() candidates,
@@ -244,19 +261,45 @@ class SyncUploadGate {
     for (final file in candidates()) {
       (byRecording[(file.conversationId, file.recordingSessionId)] ??= []).add(file);
     }
+    // A session-only question cannot distinguish cards. Never use it around a known refusal.
+    final refused = {
+      for (final file in byRecording.values.expand((files) => files))
+        if (_recordingWaits.isExplainedPark(RecordingWaitDeferrals.key(filePath: file.path)))
+          (file.conversationId, file.recordingSessionId),
+    };
+    final refusedSessions = refused.map((pair) => pair.$2).toSet();
     final recordings = <(String, String), Set<String>>{};
-    for (final MapEntry(key: recording, value: files) in byRecording.entries) {
+    final intervals = <String, ParkInterval>{};
+    // Preserve the existing queue's priority. Unbound sessions can keep returning no answer.
+    final unbound = [
+      for (final (cid, sid) in byRecording.keys)
+        if (cid.isEmpty) sid
+    ];
+    final order = byRecording.keys
+        .where((key) => key.$1.isNotEmpty)
+        .followedBy(_recordingWaits.unboundOrder(unbound).map((sid) => ('', sid)));
+    for (final recording in order) {
+      final files = byRecording[recording]!;
       if (recordings.length >= allowance) break;
       // The question says no reason is stored, so one file with a known refusal rules out the whole recording.
-      if (files.any((file) => _recordingWaits.isExplainedPark(RecordingWaitDeferrals.key(filePath: file.path)))) {
-        continue;
-      }
+      if (refused.contains(recording) || refused.contains(('', recording.$2))) continue;
+      if (recording.$1.isEmpty && refusedSessions.contains(recording.$2)) continue;
       final keys = {
         for (final file in files)
           if (file.askable)
             if (RecordingWaitDeferrals.key(filePath: file.path) case final key?) key,
       };
-      if (keys.any(_recordingWaits.isUnexplainedPark)) recordings[recording] = keys;
+      if (!keys.any(_recordingWaits.isUnexplainedPark)) continue;
+      if (recording.$1.isEmpty) {
+        // One answer releases this group. Require proof for the entire envelope, including every last file.
+        final spans = files.where((file) => file.askable).map((file) => file.interval).toList();
+        if (spans.any((span) => span == null)) continue;
+        intervals[recording.$2] = (
+          startMs: spans.map((span) => span!.startMs).reduce(min),
+          endMs: spans.map((span) => span!.endMs).reduce(max),
+        );
+      }
+      recordings[recording] = keys;
     }
     if (!await _recordingWaits.reserveParkChecks(recordings.length) || recordings.isEmpty) return;
     var failed = false;
@@ -266,18 +309,26 @@ class SyncUploadGate {
         await _uploadMutex.acquire();
         try {
           if (!valid()) return;
+          if (conversation.isEmpty && refusedSessions.contains(recording)) continue;
           var answer = SyncPrivacyAnswer.none;
           try {
-            answer = await _parkCheck(conversation, recording, valid);
+            answer = await _parkCheck(conversation, recording, valid,
+                interval: conversation.isEmpty ? intervals[recording] : null);
           } catch (_) {
             // No answer: the file stays parked and is asked about later.
           }
           if (!valid()) return;
           if (answer == SyncPrivacyAnswer.none) {
             failed = true;
+            // A missing binding can be specific to this session. Let other recordings use their reserved checks.
+            if (conversation.isEmpty) {
+              _recordingWaits.deferUnbound(recording);
+              continue;
+            }
             return;
           }
           final allowed = answer == SyncPrivacyAnswer.allowed;
+          if (!allowed) refusedSessions.add(recording);
           final answered = _recordingWaits.answerParkCheck(keys, allowed: allowed);
           if (answered > 0) {
             _emitTelemetry(

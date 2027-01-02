@@ -542,16 +542,25 @@ Only a file with a known capture time, in the last 3 days before
 reason: a privacy refusal that followed a 503 wait left the same row as a park
 made by a 503, so the app never uploads them on its own judgment. Once cloud sync
 is confirmed on, a full sync pass asks the privacy check below about each such
-recording once, oldest first: at most 10 every 15 minutes and 100 in 24 hours per
-signed-in session, saved before the first request. A phone clock moved ahead can free that limit early. Allowed files join the daily
-retry. Refused files stay parked and are not asked about again. No answer ends the
-batch and waits at least an hour. These requests say the park has no stored reason, so the
-server reads a cloud sync setting the account never chose as on. A park with a known privacy reason
-never sends that, and neither does a recording with any such file. Files without a conversation and session, or past
-the server's 60-day limit, are not asked about. `mobile-parked-recording-recheck-off=true`
-stops the checks. The phone keeps the audio on disk.
-No timer forces an upload. Auto-Sync, manual retries and daily coverage recovery
-all respect the daily deadline, permanent parks and account limits.
+recording once. It asks about known cards first, then rotates through sessions without
+a card ID. The limits are 10 checks every 15 minutes and 100 in 24 hours per signed-in
+session, saved before the first request. A phone clock moved ahead can free that limit early.
+Allowed files can upload on a later pass. Refused files stay parked. An inconclusive
+answer delays the next check by at least an hour. For an unnamed session the other
+checks in this batch can continue.
+
+Only an unexplained park can send `no_stored_reason`. A known privacy refusal
+in the session prevents a check by session ID alone. Without a card ID the phone
+sends the time bounds of the whole eligible group. Every file needs a reliable
+clock. The server requires a completed mapping, strict containment in the first
+closed card and no other possible owner or deletion within the clock margin
+(10 minutes either way). An incomplete read keeps the files on the phone.
+The check treats an unset cloud sync preference as on only for an unexplained park.
+Files without a session ID or past 60 days are left alone.
+`mobile-parked-recording-recheck-off=true` stops these checks.
+
+No timer forces an upload. Manual Sync can advance a new general 503 daily wait
+only after the server delay. It cannot override a park or an account limit.
 The switch `mobile-wal-temporary-503-retry-off=true` restores the earlier rule,
 where a 503 after 72 hours parked the file unless it was `record_capture_pending`
 with `X-Omi-Record-Retry: missing-jobs-v1`. `Recording Upload Held` counts files by

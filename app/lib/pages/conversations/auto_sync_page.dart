@@ -10,7 +10,7 @@ import 'package:omi/models/sync_state.dart';
 import 'package:omi/pages/conversations/local_storage_page.dart';
 import 'package:omi/pages/conversations/sync_cooldown_copy.dart';
 import 'package:omi/pages/conversations/sync_pending_work.dart'
-    show AutoUploadOffLine, walAttentionLabel, walWaitingLabel;
+    show AutoUploadOffLine, canCheckPark, canRetryDailyUpload, parkedOnPhone, walAttentionLabel, walWaitingLabel;
 import 'package:omi/pages/conversations/private_cloud_sync_page.dart';
 import 'package:omi/pages/conversations/recording_blocks.dart';
 import 'package:omi/pages/conversations/widgets/synced_history_footer.dart';
@@ -208,7 +208,7 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
         .toList();
     // Backup copies of conversations the server already has are not ready to sync and never headline
     // the card (ruling David 2026-12-14); only the sync details support export counts them.
-    final readyWals = waitingWals.where((w) => !walIsConversationCopy(w)).toList();
+    final readyWals = waitingWals.where((w) => !walIsConversationCopy(w) && !parkedOnPhone(w)).toList();
     final pipeline = p.pipelineStatus(online: context.read<ConnectivityProvider?>()?.isConnected ?? true);
 
     final isActive = s.isSyncing || s.isFetchingConversations;
@@ -317,6 +317,9 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
       final heldSeconds = _held.unresolved ? null : _held.availableSeconds;
       if (heldSeconds != null) subtitle = heldOnPhoneTitle(heldSeconds, l);
       action = pill(l.sync, OmiColors.accent, startSync);
+    } else if (waitingWals.any((w) => !walIsConversationCopy(w) && parkedOnPhone(w))) {
+      title = l.syncCardPausedOnPhone;
+      if (waitingWals.any(canCheckPark)) action = pill(l.sync, OmiColors.accent, startSync);
     } else if (heldOnly) {
       // Only after every action the user can take: held audio needs nothing from them here.
       title = heldTitle;
@@ -973,7 +976,8 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
     final state = wal.syncDisplayState;
     var (color, _, label) = _rowVisual(state, rejectionReason: wal.uploadRejectionReason);
     final off = autoUploadOffShown(syncing: context.read<SyncProvider>().syncState.isSyncing);
-    if (state == WalSyncDisplayState.waiting) {
+    if (state == WalSyncDisplayState.waiting ||
+        (state == WalSyncDisplayState.retrying && (block ?? [wal]).every(parkedOnPhone))) {
       label = walWaitingLabel(block ?? [wal], context.l10n, off);
     } else if (state == WalSyncDisplayState.retrying && off != null && (block ?? [wal]).any(walWaitsForManualSync)) {
       // No retry starts by itself while automatic upload is off.
@@ -1021,8 +1025,11 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
   /// and not a local-only recording.
   static bool walRetryCanHelpOrRetrying(Wal wal) =>
       !wal.onDeviceOnly &&
+      !parkedOnPhone(wal) &&
       wal.uploadRejectionReason != WalUploadRejection.tooLarge &&
-      (isRetryableSyncState(wal.syncDisplayState) || wal.syncDisplayState == WalSyncDisplayState.retrying);
+      (isRetryableSyncState(wal.syncDisplayState) ||
+          wal.syncDisplayState == WalSyncDisplayState.retrying ||
+          canRetryDailyUpload(wal));
 
   /// Confirmed audio/window verdicts no upload can resolve, plus the
   /// deterministic too-large refusal. Spent budgets and other request
