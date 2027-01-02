@@ -99,7 +99,7 @@ A case is a request as above, with any method the manifest marks mountable, plus
 | `python_status` | Required. The status Python answers. It proves the case reached its behavior: two servers that both answer 401 also agree. |
 | `state.owner` | Required. The account acted on. Servers cache account state in memory, so each case needs its own. |
 | `state.firestore`, `state.redis` | Documents as `{path: {"fields": ...}}` in the REST `Value` encoding of `parity/port_goldens`, and string keys. |
-| `state.redis_observe` | Redis keys to compare after the request. Other keys are not compared. |
+| `state.redis_observe` | Redis keys to compare after the request. Other keys are compared only by the [oracle gate](#oracle-gate). |
 | `state.profile` | A built-in state, below. |
 | `body` | One of `{"json": ...}`, `{"base64": "...", "content_type": "..."}` (any bytes, such as an encrypted envelope) or `{"multipart": [{"name", "value"} or {"name", "filename", "content_type", "base64"}]}`. Parts keep their order and the boundary is fixed. |
 | `atomic` | Document paths that one logical mutation writes together. A `*` segment matches any id. |
@@ -133,7 +133,8 @@ The example cases do not use every marker above.
 ### What is checked
 
 - **Answer.** As in read-only mode, and `python_status`.
-- **Stored state.** Every Firestore document, as `state/firestore/<path>/fields/...`, and the
+- **Stored state.** After every method, GET and HEAD included, as a read can write too
+  (`TestSharedStateComparesWritesOfReads`). Every Firestore document, as `state/firestore/<path>/fields/...`, and the
   observed Redis keys, as `state/redis/...`, Python first. Redis expiries may differ by five seconds.
 - **Times.** An instant produced during the request matches one produced during the other. Its
   precision and offset form must still match, except in a `timestampValue`. A time the server failed
@@ -152,3 +153,36 @@ rule broken.
 Limits: an id the server generates differs between runs and is reported, so pass ids in the request
 where the route allows. Object storage is not compared. Ciphertext written with a random nonce needs
 `volatile`, which hides a plaintext difference. Cases run one at a time.
+
+## Oracle gate
+
+`--shared-state --oracle-gate` decides which routes are `oracle_green`. Matching cases alone are not
+enough: the run exits 1 unless every route that has cases meets all of these. The table output and
+`routes[].oracle` in the report name each reason (`TestOracleGate`).
+
+```sh
+scripts/parity/shared-state.sh --oracle-gate[=exemptions.json] UNITS CASES [SERVER_ENV [BASELINE]]
+```
+
+- **Cases.** At least five, all matching, with a success and a 4xx answer such as 400, 403 or 404.
+  `--min-cases` can only raise the five. Write cases that differ in behavior: the gate does not
+  notice five that differ only in their owner.
+- **Writes of reads.** Any method that leaves different Firestore documents or Redis keys fails. The
+  gate needs `--redis` and compares every key, not only `redis_observe`. The exception is an
+  `after_admission` case, which compares the observed keys only.
+- **No stubs.** No provider that does nothing may stand behind the route, such as `NoNotices{}`
+  behind `GET /v1/announcements/pending`. Its empty answer matches until Python has something to say.
+  `apid --dump-routes --stubs` reports them from `stubWirings` in `cmd/apid/stubs.go`, and a dump
+  without that field is refused. `TestStubWiringsMatchConstructors` compares the list with the
+  constructors. It knows a stub by its type name (`NoX`, `darkX`, `stubX` and so on) or by a nil
+  argument to a listed constructor, so give a new stub such a name.
+
+An exemption relaxes the case rules for one route. It is printed with the verdict, and never covers
+a difference or a stub.
+
+```json
+[{"method": "GET", "path": "/v1/example", "min_cases": 2, "no_error_case": true, "reason": "takes no input"}]
+```
+
+A route without cases is not green and does not fail a run about other routes. The read-only mode
+cannot see writes, so it gives no verdict.

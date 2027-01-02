@@ -26,6 +26,10 @@ type sharedConfig struct {
 	emulator, proxy, project, redis, serverEnv, base string
 	ignore                                           string
 	settle, wait                                     time.Duration
+
+	oracle     bool
+	minCases   int
+	exemptions string
 }
 
 func (s *sharedConfig) register(f *flag.FlagSet) {
@@ -39,11 +43,14 @@ func (s *sharedConfig) register(f *flag.FlagSet) {
 	f.StringVar(&s.ignore, "ignore-documents", "", "shared state: comma-separated document patterns that background jobs write, never users or account_deletions")
 	f.DurationVar(&s.settle, "settle", 250*time.Millisecond, "shared state: quiet time that ends a request's Firestore work")
 	f.DurationVar(&s.wait, "wait-servers", 2*time.Minute, "shared state: how long to wait for both servers to listen")
+	f.BoolVar(&s.oracle, "oracle-gate", false, "shared state: fail unless every route with cases earns oracle_green (needs --redis)")
+	f.IntVar(&s.minCases, "min-cases", apiddiff.MinOracleCases, "oracle gate: fewest cases per route, never below the default")
+	f.StringVar(&s.exemptions, "gate-exemptions", "", "oracle gate: JSON routes with relaxed case rules, each with a reason")
 }
 
 // check refuses flags that the chosen mode would ignore.
 func (s *sharedConfig) check(f *flag.FlagSet) error {
-	shared := []string{"firestore-emulator", "firestore-proxy", "firestore-project", "redis", "server-env", "baseline", "ignore-documents", "settle", "wait-servers"}
+	shared := []string{"firestore-emulator", "firestore-proxy", "firestore-project", "redis", "server-env", "baseline", "ignore-documents", "settle", "wait-servers", "oracle-gate", "min-cases", "gate-exemptions"}
 	readOnly := []string{"concurrency", "require-coverage", "coverage-only"}
 	var bad []string
 	f.Visit(func(set *flag.Flag) {
@@ -73,6 +80,16 @@ func (s *sharedConfig) check(f *flag.FlagSet) error {
 		if _, err := localAddress(address); err != nil {
 			return err
 		}
+	}
+	return s.checkGate()
+}
+
+func (s *sharedConfig) checkGate() error {
+	if !s.oracle && (s.minCases != apiddiff.MinOracleCases || s.exemptions != "") {
+		return errors.New("--min-cases and --gate-exemptions need --oracle-gate")
+	}
+	if s.oracle && s.redis == "" {
+		return errors.New("--oracle-gate needs --redis, or a write there would go unseen")
 	}
 	return nil
 }
@@ -204,7 +221,13 @@ func executeShared(ctx context.Context, c config, routes []apiddiff.Route, data 
 	if err != nil {
 		return report, err
 	}
-	r := runner{timeout: c.timeout, quiet: c.shared.settle, client: localClient(c.timeout)}
+	var gate apiddiff.Gate
+	if c.shared.oracle {
+		if gate, err = c.shared.gate(routes); err != nil {
+			return report, err
+		}
+	}
+	r := runner{allRedis: c.shared.oracle, timeout: c.timeout, quiet: c.shared.settle, client: localClient(c.timeout)}
 	defer r.client.CloseIdleConnections()
 	if r.python, err = localBase(c.python); err != nil {
 		return report, fmt.Errorf("python-base: %w", err)
@@ -229,7 +252,25 @@ func executeShared(ctx context.Context, c config, routes []apiddiff.Route, data 
 		}
 		results[i].Case, results[i].RouteIndex = i+1, item.route
 	}
-	return apiddiff.Summarize(routes, results), nil
+	report = apiddiff.Summarize(routes, results)
+	if c.shared.oracle {
+		report.Refused = !gate.Judge(&report)
+	}
+	return report, nil
+}
+
+func (s *sharedConfig) gate(routes []apiddiff.Route) (apiddiff.Gate, error) {
+	var exemptions []apiddiff.Exemption
+	if s.exemptions != "" {
+		data, err := load(s.exemptions, nil)
+		if err == nil {
+			exemptions, err = parseCases[apiddiff.Exemption](data)
+		}
+		if err != nil {
+			return apiddiff.Gate{}, fmt.Errorf("%s: %w", s.exemptions, err)
+		}
+	}
+	return apiddiff.NewGate(s.minCases, routes, exemptions)
 }
 
 // open seeds the baseline and only then starts the proxy, so a server that reads a global
@@ -259,7 +300,7 @@ func (r *runner) open(ctx context.Context, c sharedConfig, base apiddiff.Documen
 		closers = append(closers, r.stores.redis.Close)
 	}
 	// The ignored documents count here: nothing that exists may be erased.
-	found, err := stores{client: r.stores.client, base: r.stores.base, project: c.project}.snapshot(ctx, nil)
+	found, err := stores{client: r.stores.client, base: r.stores.base, project: c.project}.snapshot(ctx, nil, false)
 	if err == nil && len(found.Firestore) > 0 {
 		err = errors.New("refusing to erase a Firestore project that is not empty")
 	}
@@ -326,6 +367,8 @@ type runner struct {
 	stores         stores
 	proxy          *proxy
 	timeout, quiet time.Duration
+	// allRedis compares every key a request leaves in Redis, not only the observed ones.
+	allRedis bool
 }
 
 // observe runs a case once from its seed. before is the state the request found.
@@ -333,7 +376,9 @@ func (r *runner) observe(ctx context.Context, base string, c sharedCase, p plan)
 	if err = r.stores.reset(ctx, c.seed, c.State.Redis); err != nil {
 		return before, o, err
 	}
-	if before, err = r.stores.snapshot(ctx, c.State.RedisObserve); err != nil {
+	// Go alone is judged once the deletion marker lands, and admission may count a request.
+	allRedis := r.allRedis && !c.State.AfterAdmission
+	if before, err = r.stores.snapshot(ctx, c.State.RedisObserve, allRedis); err != nil {
 		return before, o, err
 	}
 	p.atomic = c.Atomic
@@ -347,7 +392,7 @@ func (r *runner) observe(ctx context.Context, base string, c sharedCase, p plan)
 	if o.Commits, o.Landed, err = r.proxy.record(); err != nil {
 		return before, o, fmt.Errorf("storing the deletion marker: %w", err)
 	}
-	o.State, err = r.stores.snapshot(ctx, c.State.RedisObserve)
+	o.State, err = r.stores.snapshot(ctx, c.State.RedisObserve, allRedis)
 	return before, o, err
 }
 

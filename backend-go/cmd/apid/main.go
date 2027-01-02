@@ -58,6 +58,7 @@ type options struct {
 	names     []string
 	writes    map[RouteKey]bool // --routes, for --mode=routes only
 	dump      bool
+	stubs     bool // --stubs, with dump only
 	boost     float64
 }
 
@@ -134,6 +135,7 @@ func parseArgs(args []string) (options, error) {
 		opt.dump = true
 		return nil
 	})
+	flags.BoolVar(&opt.stubs, "stubs", false, "add the stub providers behind each route to --dump-routes")
 	flags.Func("mode", "read-only, routes or all", opt.setMode)
 	flags.Func("routes", "file of METHOD pattern lines served writable in --mode=routes", func(path string) error {
 		if opt.writes != nil {
@@ -170,6 +172,9 @@ func parseArgs(args []string) (options, error) {
 	}
 	if flags.NArg() != 0 {
 		return options{}, errors.New("invalid apid flags")
+	}
+	if opt.stubs && !opt.dump {
+		return options{}, errors.New("--stubs requires --dump-routes")
 	}
 	return validateOptions(opt)
 }
@@ -215,6 +220,9 @@ func run(ctx context.Context, args []string, stdout io.Writer, reg registry) err
 	opt, err := parseArgs(args)
 	if err != nil {
 		return err
+	}
+	if opt.stubs {
+		return reg.dumpStubs(stdout, opt.mode, opt.names, opt.writes)
 	}
 	if opt.dump {
 		return reg.dumpRoutes(stdout, opt.mode, opt.names, opt.writes)

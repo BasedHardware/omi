@@ -9,6 +9,9 @@ type Route struct {
 	Path      string `json:"path"`
 	Effect    string `json:"effect"`
 	Mountable bool   `json:"mountable_in_mode"`
+	// Stubs names the providers behind the route that do nothing. It is nil when the dump does
+	// not report them.
+	Stubs []string `json:"stubs,omitzero"`
 }
 
 const (
@@ -48,6 +51,8 @@ type Summary struct {
 	Failed  int     `json:"failed"`
 	Samples int     `json:"samples"`
 	Delta   []int64 `json:"p50_p95_p99_delta_us,omitempty"`
+	// Oracle is set only by a Gate.
+	Oracle *Oracle `json:"oracle,omitempty"`
 }
 
 // Report keeps manifest and input order independent of worker scheduling.
@@ -56,6 +61,8 @@ type Report struct {
 	Routes    []Summary `json:"routes"`
 	Results   []Result  `json:"results"`
 	Failed    int       `json:"failed"`
+	// Refused reports that a Gate kept a route with cases from being oracle_green.
+	Refused bool `json:"oracle_refused,omitempty"`
 }
 
 type samples struct{ python, goTimes []int64 }

@@ -143,7 +143,7 @@ func TestSharedStateRefusesUsedProject(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.ignored = nil
-	if left, err := s.snapshot(t.Context(), nil); err != nil || len(left.Firestore) != 1 {
+	if left, err := s.snapshot(t.Context(), nil, false); err != nil || len(left.Firestore) != 1 {
 		t.Fatal("the document was erased", left, err)
 	}
 }

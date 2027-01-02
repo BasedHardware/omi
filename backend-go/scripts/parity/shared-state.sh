@@ -1,20 +1,26 @@
 #!/usr/bin/env bash
-# shared-state.sh UNITS CASES [SERVER_ENV [BASELINE]]: compare Python and Go on the same seeded state.
+# shared-state.sh [--oracle-gate[=EXEMPTIONS]] UNITS CASES [SERVER_ENV [BASELINE]]: compare Python
+# and Go on the same seeded state. The gate also judges whether each route with cases is oracle_green.
 # UNITS is a comma-separated apid allowlist. See internal/apiddiff/README.md for the files.
 # Needs backend/.venv, redis-server, Postgres, firebase-tools and Java. Everything it starts is
 # private to the run, synthetic and on loopback.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 if [[ ${1:-} != --stores-ready ]]; then
-    [[ $# -ge 2 && $# -le 4 ]] || { sed -n 2,5p "$0" >&2; exit 2; }
     # Run from any directory: the files are resolved before the environment is cleared.
-    args=("$1")
+    gate=
+    case ${1:-} in
+        --oracle-gate) gate=on; shift ;;
+        --oracle-gate=?*) gate=$(cd "$OLDPWD" && realpath "${1#*=}"); shift ;;
+    esac
+    [[ $# -ge 2 && $# -le 4 && $1 != -* ]] || { sed -n 2,6p "$0" >&2; exit 2; }
+    args=("$gate" "$1")
     for file in "${@:2}"; do args+=("$(cd "$OLDPWD" && realpath "$file")"); done
     exec env -i HOME="$HOME" PATH="$PATH" TMPDIR="${TMPDIR:-/tmp}" LC_ALL=C.UTF-8 TEST_FIRESTORE_REQUIRED=1 \
         ./scripts/with-postgres.sh ./scripts/with-redis.sh ./scripts/with-firestore.sh \
         ./scripts/parity/shared-state.sh --stores-ready "${args[@]}"
 fi
-units=$2 cases=$3 server_env=${4:-} baseline=${5:-}
+gate=$2 units=$3 cases=$4 server_env=${5:-} baseline=${6:-}
 python=../backend/.venv/bin/python
 out=$(mktemp -d "${TMPDIR:-/tmp}/parity-shared.XXXXXXXX")
 echo "Report and logs in $out"
@@ -33,12 +39,14 @@ read -r proxy go_port ops_port python_port < <("$python" -c '
 import socket
 held = [socket.create_server(("127.0.0.1", 0)) for _ in range(4)]
 print(*(s.getsockname()[1] for s in held))')
-"$out/apid" --dump-routes --mode=all --allowlist="$units" >"$out/manifest"
+"$out/apid" --dump-routes --stubs --mode=all --allowlist="$units" >"$out/manifest"
 
 export REDIS_DB_HOST=127.0.0.1 REDIS_DB_PORT="${REDIS_TEST_ADDR##*:}" REDIS_DB_PASSWORD="$REDIS_TEST_PASSWORD"
 extra=()
 [[ -z $server_env ]] || extra+=(--server-env "$server_env")
 [[ -z $baseline ]] || extra+=(--baseline "$baseline")
+[[ -z $gate ]] || extra+=(--oracle-gate)
+[[ -z $gate || $gate == on ]] || extra+=(--gate-exemptions "$gate")
 # The harness starts first: it stores the baseline and then serves Firestore to both servers.
 "$out/apiddiff" --shared-state --manifest "$out/manifest" --cases "$cases" --json-out "$out/report.json" \
     --python-base "http://127.0.0.1:$python_port" --go-base "http://127.0.0.1:$go_port" --timeout 30s \

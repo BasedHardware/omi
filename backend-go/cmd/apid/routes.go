@@ -26,10 +26,18 @@ type manifestRoute struct {
 }
 
 func (reg registry) dumpRoutes(out io.Writer, mode SelectionMode, names []string, writes map[RouteKey]bool) error {
+	rows, err := reg.routeRows(mode, names, writes)
+	if err != nil {
+		return err
+	}
+	return json.NewEncoder(out).Encode(rows)
+}
+
+func (reg registry) routeRows(mode SelectionMode, names []string, writes map[RouteKey]bool) ([]manifestRoute, error) {
 	if mode == ModeRoutes {
 		// Refuse exactly what boot refuses.
 		if _, err := reg.resolveRoutes(mode, names, writes); err != nil {
-			return err
+			return nil, err
 		}
 	}
 	if names == nil {
@@ -39,14 +47,14 @@ func (reg registry) dumpRoutes(out io.Writer, mode SelectionMode, names []string
 	}
 	python, err := pythonActivityByRoute(pythonActivity)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	rows := make([]manifestRoute, 0)
 	if len(names) > 0 {
 		// Resolve at full capability so excluded routes remain visible. Never bind.
 		selected, err := reg.resolve(ModeFull, names)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		for _, d := range selected {
 			for _, r := range d.Declaration.Routes {
@@ -59,7 +67,7 @@ func (reg registry) dumpRoutes(out io.Writer, mode SelectionMode, names []string
 	slices.SortFunc(rows, func(a, b manifestRoute) int {
 		return cmp.Or(cmp.Compare(a.Unit, b.Unit), cmp.Compare(a.Method, b.Method), cmp.Compare(a.Path, b.Path))
 	})
-	return json.NewEncoder(out).Encode(rows)
+	return rows, nil
 }
 
 func (d UnitDescriptor) manifestRow(mode SelectionMode, r apix.Route, listed bool) manifestRoute {

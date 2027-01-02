@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -30,6 +31,7 @@ import (
 
 const sharedManifest = `[
 {"method":"GET","path":"/rows/{id}","unit":"rows","effect":"pure_read","mountable_in_mode":true},
+{"method":"HEAD","path":"/rows/{id}","unit":"rows","effect":"pure_read","mountable_in_mode":true},
 {"method":"PATCH","path":"/rows/{id}","unit":"rows","effect":"mutation","mountable_in_mode":true},
 {"method":"POST","path":"/sealed/{id}","unit":"rows","effect":"mutation","mountable_in_mode":true},
 {"method":"POST","path":"/files","unit":"rows","effect":"mutation","mountable_in_mode":true},
@@ -99,7 +101,7 @@ func (a app) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	title := ""
 	switch {
-	case r.Method == http.MethodGet:
+	case r.Method == http.MethodGet || r.Method == http.MethodHead:
 		a.read(w, owner, "users/"+owner+"/rows/"+filepath.Base(r.URL.Path))
 		return
 	case r.URL.Path == "/files":
@@ -167,7 +169,28 @@ func (a app) read(w http.ResponseWriter, owner, path string) {
 		a.answer(w, code, map[string]any{"detail": "refused"})
 		return
 	}
+	a.readWrites(owner, path, row)
 	a.answer(w, http.StatusOK, map[string]any{"title": row["title"]})
+}
+
+// readWrites is what a read stores: it expires an overdue row and counts the read in Redis. The
+// answer shows neither.
+func (a app) readWrites(owner, path string, row map[string]any) {
+	if row["overdue"] == true && a.broken != "read write skipped" {
+		next := maps.Clone(row)
+		next["overdue"], next["state"] = false, "expired"
+		if a.broken == "read write differs" {
+			next["state"] = "resolved"
+		}
+		if err := a.docs.commit(map[string]map[string]any{path: next}); err != nil {
+			a.t.Error(err)
+		}
+	}
+	if a.redis != nil && a.broken != "read count skipped" {
+		if _, err := a.redis.Do(a.t.Context(), "INCR", "reads:"+owner); err != nil {
+			a.t.Error(err)
+		}
+	}
 }
 
 func (a app) write(w http.ResponseWriter, owner, id, title string) {
@@ -228,6 +251,9 @@ type rig struct {
 	redisAddr string
 	ignore    string
 	files     map[string]string // extra flag name to file content
+	flags     []string
+	manifest  string // sharedManifest when empty
+	output    *bytes.Buffer
 }
 
 // emulatorHost is the emulator's address. TestMain hides the variable from clients, which would
@@ -274,6 +300,7 @@ func (g rig) run(t *testing.T, cases string, want int) apiddiff.Report {
 	if g.ignore != "" {
 		args = append(args, "--ignore-documents", g.ignore)
 	}
+	args = append(args, g.flags...)
 	out := filepath.Join(dir, "report")
 	args = append(args, "--json-out", out)
 	files := map[string]string{"cases": cases}
@@ -286,9 +313,12 @@ func (g rig) run(t *testing.T, cases string, want int) apiddiff.Report {
 		args = append(args, "--"+name, file)
 	}
 	var stdout, stderr bytes.Buffer
-	if got := run(t.Context(), args, strings.NewReader(sharedManifest), &stdout, &stderr); got != want {
+	if got := run(t.Context(), args, strings.NewReader(cmp.Or(g.manifest, sharedManifest)), &stdout, &stderr); got != want {
 		report, err := os.ReadFile(out)
 		t.Fatalf("exit %d want %d: %s%s%s %v", got, want, &stdout, &stderr, report, err)
+	}
+	if g.output != nil {
+		g.output.Write(stdout.Bytes())
 	}
 	var r apiddiff.Report
 	if want == 2 {
