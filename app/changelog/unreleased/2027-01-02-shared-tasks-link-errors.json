@@ -1,0 +1,3 @@
+{
+  "change": "A shared tasks link now says why it cannot be opened or added, instead of showing a generic error or an empty list."
+}
