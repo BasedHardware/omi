@@ -335,6 +335,7 @@ def _run_integration_list(monkeypatch: pytest.MonkeyPatch, capture: HelperCaptur
     )
     _stub(monkeypatch, integration_router.redis_db, 'get_enabled_apps', lambda uid: {'app-1'})
     _stub(monkeypatch, integration_router.apps_utils, 'app_can_read_conversations', lambda app: True)
+    _stub(monkeypatch, integration_router, 'check_rate_limit_inline', lambda *args, **kwargs: None)
     for statuses in ([], ['completed'], ['processing', 'completed']):
         for discarded in _DISCARDED:
             for start, end in _DATE_PAIRS:

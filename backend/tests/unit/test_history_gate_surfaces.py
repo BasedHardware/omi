@@ -388,6 +388,7 @@ def integration_access(world):
         app_can_read_conversations=lambda _app: True,
     )
     world.patch(integration, require_account_open_to_apps=lambda _uid: None)
+    world.patch(integration, check_rate_limit_inline=lambda *_a, **_kw: None)
     world.patch(integration.media_disclosure, visible_cards=lambda _uid, rows, *, for_search=False: rows)
 
 
