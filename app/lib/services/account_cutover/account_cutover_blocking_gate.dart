@@ -36,7 +36,7 @@ class AccountCutoverBlockingGate extends StatefulWidget {
 }
 
 class _AccountCutoverBlockingGateState extends State<AccountCutoverBlockingGate> {
-  late final StreamSubscription<bool> _connectionSubscription;
+  late StreamSubscription<bool> _connectionSubscription;
 
   // While a fence is on screen, nothing else in the app re-fetches the cutover
   // control (product traffic is blocked). Poll even without a connectivity
@@ -45,16 +45,26 @@ class _AccountCutoverBlockingGateState extends State<AccountCutoverBlockingGate>
   // fence lifts as soon as the migration completes.
   Timer? _fenceRefreshTimer;
   bool _refreshInFlight = false;
+  bool _pendingReconnectRefresh = false;
 
   static const _fenceRefreshInterval = Duration(seconds: 30);
 
   Future<void> _refreshFence() async {
-    if (_refreshInFlight) return;
+    if (_refreshInFlight) {
+      _pendingReconnectRefresh = true;
+      return;
+    }
     _refreshInFlight = true;
     try {
       await AccountCutoverRuntime.instance.refresh();
     } finally {
       _refreshInFlight = false;
+      if (_pendingReconnectRefresh) {
+        _pendingReconnectRefresh = false;
+        if (mounted && AccountCutoverRuntime.instance.decision != AccountCutoverGateDecision.allowProductTraffic) {
+          unawaited(_refreshFence());
+        }
+      }
     }
   }
 
@@ -71,6 +81,19 @@ class _AccountCutoverBlockingGateState extends State<AccountCutoverBlockingGate>
   void initState() {
     super.initState();
     AccountCutoverRuntime.instance.addListener(_uncoverConfirmedFence);
+    _listenForReconnect();
+  }
+
+  @override
+  void didUpdateWidget(AccountCutoverBlockingGate oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.connectionChanges != oldWidget.connectionChanges) {
+      unawaited(_connectionSubscription.cancel());
+      _listenForReconnect();
+    }
+  }
+
+  void _listenForReconnect() {
     _connectionSubscription =
         (widget.connectionChanges ?? ConnectivityService().onConnectionChange).listen((connected) {
       if (connected && AccountCutoverRuntime.instance.decision != AccountCutoverGateDecision.allowProductTraffic) {

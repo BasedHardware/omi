@@ -379,8 +379,9 @@ class PhoneCallProvider extends ChangeNotifier {
 
   Future<void> endCall() async {
     final generation = _sessionGeneration;
+    final callId = _currentCallId;
     await _nativeService.endCall();
-    if (generation == _sessionGeneration) _onCallEnded();
+    if (generation == _sessionGeneration && callId == _currentCallId) _onCallEnded();
   }
 
   void toggleMute() {
@@ -567,7 +568,7 @@ class PhoneCallProvider extends ChangeNotifier {
       _endResetTimer = null;
       if (_disposed ||
           generation != _sessionGeneration ||
-          _callState != PhoneCallState.ended ||
+          (_callState != PhoneCallState.ended && _callState != PhoneCallState.failed) ||
           _currentCallId != callId) {
         return;
       }

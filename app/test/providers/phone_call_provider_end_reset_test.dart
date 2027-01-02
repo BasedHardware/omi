@@ -20,6 +20,28 @@ void main() {
     messenger.setMockMethodCallHandler(events, (_) async => null);
   });
 
+  test('a failed native disconnect after hang-up still resets the ended call', () {
+    fakeAsync((time) {
+      final provider = PhoneCallProvider.forTesting()..debugSetCallIdForTesting('call');
+      provider.endCall();
+      time.flushMicrotasks();
+      expect(provider.callState, PhoneCallState.ended);
+      time.elapse(const Duration(seconds: 1));
+      messenger.handlePlatformMessage(
+        events.name,
+        const StandardMethodCodec().encodeSuccessEnvelope({'type': 'callStateChanged', 'state': 'failed'}),
+        (_) {},
+      );
+      time.flushMicrotasks();
+      expect(provider.callState, PhoneCallState.failed);
+      expect(provider.currentCallId, 'call');
+      time.elapse(const Duration(seconds: 1));
+      expect(provider.callState, PhoneCallState.idle);
+      expect(provider.currentCallId, isNull);
+      provider.dispose();
+    });
+  });
+
   for (final logout in [true, false]) {
     test('${logout ? "logout" : "dispose"} cancels the ended call reset and invalidates the session', () {
       fakeAsync((time) {
