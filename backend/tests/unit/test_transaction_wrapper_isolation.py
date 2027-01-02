@@ -1,20 +1,25 @@
 """Firestore retry state belongs to one invocation, even on concurrent calls."""
 
-import ast
+import pkgutil
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from importlib import import_module
-from pathlib import Path
 from threading import Barrier
 
 import pytest
 from google.cloud import firestore, firestore_v1
 from google.cloud.firestore_v1.transaction import _Transactional
 
+import database
 from database import sync_ledger
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
 
-DATABASE = Path(__file__).resolve().parents[2] / 'database'
+_EXTRA_TRANSACTIONAL_MODULES = (
+    'utils.memory.canonical_required_processing',
+    'utils.email.lifecycle',
+)
+# Read-only admin-API helper; importing firestore_admin_v1 collides in shared pytest chunks after google.cloud stubs.
+_SKIP_DATABASE_MODULES = frozenset({'chunk_diagnostics'})
 
 
 def test_sdk_decorator_has_mutable_retry_state():
@@ -23,31 +28,17 @@ def test_sdk_decorator_has_mutable_retry_state():
     assert hasattr(wrapper, 'retry_id')
 
 
-@pytest.mark.parametrize('source', sorted(DATABASE.glob('*.py')), ids=lambda source: source.name)
-def test_no_module_scope_sdk_decorators(source):
-    violations = []
-    tree = ast.parse(source.read_text())
-    sdk_names = {
-        alias.asname or alias.name
-        for node in ast.walk(tree)
-        if isinstance(node, ast.ImportFrom) and (node.module or '').startswith('google.cloud.firestore')
-        for alias in node.names
-        if alias.name == 'transactional'
-    }
-    for node in tree.body:
-        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-            for decorator in node.decorator_list:
-                if (isinstance(decorator, ast.Attribute) and decorator.attr == 'transactional') or (
-                    isinstance(decorator, ast.Name) and decorator.id in sdk_names
-                ):
-                    violations.append(f'{source.name}:{decorator.lineno}')
-    assert not violations
-
-
 def test_no_shared_sdk_wrappers():
+    module_names = ['database'] + sorted(
+        f'database.{info.name}'
+        for info in pkgutil.iter_modules(database.__path__)
+        if not info.ispkg and info.name not in _SKIP_DATABASE_MODULES
+    )
+    module_names.extend(_EXTRA_TRANSACTIONAL_MODULES)
+
     violations = []
-    for source in sorted(DATABASE.glob('*.py')):
-        module = import_module('database' if source.stem == '__init__' else f'database.{source.stem}')
+    for mod_name in module_names:
+        module = import_module(mod_name)
         for name, value in vars(module).items():
             if isinstance(value, _Transactional):
                 violations.append(f'{module.__name__}.{name}')

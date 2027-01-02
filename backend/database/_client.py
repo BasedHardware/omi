@@ -5,6 +5,7 @@ from itertools import islice
 import logging
 import random
 import re
+import sys
 import time
 from threading import Lock
 from typing import Any, Callable, Iterator, TypeVar, cast
@@ -63,12 +64,12 @@ def transactional(func: F) -> F:
 
     @wraps(func)
     def invoke(transaction: Any, *args: Any, **kwargs: Any) -> Any:
-        from google.cloud import firestore_v1
-
         # The two public re-exports can be overridden independently.
         factory = firestore.transactional
         if getattr(factory, '__module__', None) == 'google.cloud.firestore_v1.transaction':
-            factory = firestore_v1.transactional
+            v1 = sys.modules.get('google.cloud.firestore_v1')
+            if v1 is not None and hasattr(v1, 'transactional'):
+                factory = v1.transactional
         return factory(func)(transaction, *args, **kwargs)
 
     # Preserve access to the undecorated body for transaction adapters.

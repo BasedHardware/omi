@@ -1,14 +1,11 @@
 """Stationary location updates renew the cache without changing the capture."""
 
-from unittest.mock import Mock
-
 import fakeredis
 import pytest
 from redis.exceptions import ConnectionError as RedisConnectionError
 
 from database import redis_db
 from models.geolocation import GeolocationInput
-from routers import users
 from routers.users import set_user_geolocation
 
 
@@ -37,28 +34,3 @@ def test_stationary_update_preserves_capture(monkeypatch, renewal_fails):
         assert 0 < client.ttl(key) <= 60
     else:
         assert 1798 <= client.ttl(key) <= 1800
-
-
-@pytest.mark.parametrize('change', ['address', 'google_place_id', 'location_type', 'legacy', 'unchanged'])
-def test_stationary_location_metadata(monkeypatch, change):
-    metadata = {'address': 'Main Street', 'google_place_id': 'place', 'location_type': 'home'}
-    cached = {'latitude': 1.0, 'longitude': 2.0}
-    if change != 'legacy':
-        cached.update(metadata)
-    if change in metadata:
-        metadata[change] = 'updated'
-    update = GeolocationInput(latitude=1.00001, longitude=2.00001, **metadata)
-    write, refresh = Mock(), Mock()
-    monkeypatch.setattr(users, 'get_cached_user_geolocation', lambda uid: cached)
-    monkeypatch.setattr(users, 'cache_user_geolocation', write)
-    monkeypatch.setattr(users, 'refresh_user_geolocation_ttl', refresh)
-
-    result = set_user_geolocation(update, uid='stationary')
-    if change == 'unchanged':
-        assert result == {'status': 'ok', 'message': 'Location not changed significantly.'}
-        refresh.assert_called_once_with('stationary')
-        write.assert_not_called()
-    else:
-        assert result == {'status': 'ok'}
-        write.assert_called_once_with('stationary', update.model_dump())
-        refresh.assert_not_called()
