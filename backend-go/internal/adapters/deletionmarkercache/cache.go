@@ -96,7 +96,7 @@ func New(reader Reader, redis *redisx.Client, project, database string, ttl time
 	}
 	results := prometheus.NewCounterVec(prometheus.CounterOpts{
 		Name: "omi_apid_deletion_gate_total",
-		Help: "Account-deletion gate lookups by result: hit (no Firestore read), miss, confirmed (reused within one request, no Firestore read), fenced (a marker writer is active), error (Redis) or off.",
+		Help: "Account-deletion gate lookups by result: hit (no Firestore read), miss, confirmed (a marker that permits access, reused within one request with no Firestore read), fenced (a marker writer is active), error (Redis) or off.",
 	}, []string{"result"})
 	lost := prometheus.NewCounter(prometheus.CounterOpts{
 		Name: "omi_apid_deletion_gate_publish_errors_total",
@@ -117,7 +117,7 @@ func (c *Cache) ReadDeletionMarker(ctx context.Context, uid string) (map[string]
 }
 
 // read also returns the writer generation the answer was read under, "" when Redis did not
-// name one. The answer holds for as long as that generation does (Request).
+// name one. Request reuses a marker that permits access only under that generation.
 func (c *Cache) read(ctx context.Context, uid string) (map[string]any, string, error) {
 	root, ok := rootKey(uid)
 	if c.redis == nil || !ok {

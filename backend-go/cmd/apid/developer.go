@@ -35,7 +35,7 @@ func (b *batch) developerKeys() (apix.Unit, error) {
 
 type markerRequestKey struct{}
 
-// markerScope shares one deletion-marker read between a Developer API request's credential
+// markerScope shares the deletion-marker answer between a Developer API request's credential
 // stamp, its gate and the check after its page (deletionmarkercache.Request).
 func (b *batch) markerScope(next func(context.Context, string, string) (context.Context, func(int))) func(context.Context, string, string) (context.Context, func(int)) {
 	return func(ctx context.Context, method, pattern string) (context.Context, func(int)) {

@@ -483,20 +483,10 @@ once Go fills the page as Python does.
 `GET /v2/desktop/messages/reconcile` left 2C on the same day: Go answered 503 `history_gated`
 for a message with `files`, `memories`, `evidence`, `chart_data` or metadata thumbnails, which
 Python serves. Go now projects those as Python does (`chatsessionstore/rich.go`,
-`TestReconcileReplay`) and signs thumbnails from Python's signed URL cache. A cache miss answers
-503 `chat_thumbnail_unsigned`, counted by `omi_apid_chat_thumbnail_unsigned_total`, unless apid's
-own signer is on. It returns under `routePreconditions["msg-reconcile"]`.
-
-The signer (`cmd/apid/chat_signing.go`) is off while `CHAT_THUMBNAIL_SIGNER_EMAIL` is unset. Turn it on in this order:
-1. Grant apid's Google identity (`prod-omi-apid`'s) `iam.serviceAccounts.signBlob` on the signer
-   account, and the signer `storage.objects.get` on the chat-files bucket. They can be one account.
-   Both grants come first: with `signBlob` alone apid signs URLs that answer 403 and puts them in the
-   Redis cache Python also serves from, for up to four days.
-2. Set `BUCKET_CHAT_FILES` (the backend's value), `CHAT_THUMBNAIL_SIGNER_EMAIL` in
-   `canary.env`. The chart and apid refuse a signer that is malformed or has no bucket.
-
-A failed signature refuses the page (the same counted 503). Python serves it with a blank
-thumbnail, which would hide a missing grant.
+`TestReconcileReplay`) and signs thumbnails from Python's signed URL cache. apid has no signer
+(its identity lacks `signBlob` and the chat-files bucket), so a cache miss answers 503
+`chat_thumbnail_unsigned`, counted by `omi_apid_chat_thumbnail_unsigned_total`; it returns under
+`routePreconditions["msg-reconcile"]`.
 
 `GET /v1/review/open-loops` is out of 2C. apid dates cards by the noon split and always serves
 the route (`reviewstore/open_loops.go`; `cmd/apid/units.go:126-132` builds it on, without the
@@ -551,7 +541,7 @@ announcement lists. 2E's guards keep `GET /v1/goals/suggest`, `/v1/goals/advice`
 on Python. `audit` now reports such a literal unless an earlier wave or a guard takes it.
 
 The six held out:
-- `GET /v2/desktop/messages` signs thumbnails like reconcile (`msg-reconcile`), with apid's signer off.
+- `GET /v2/desktop/messages` signs thumbnails like reconcile (`msg-reconcile`) and has no signer.
 - `GET /v1/knowledge-graph` reads through `loadAtlas`, whose 5,000-row stop took canonical out of 2B.
 - `GET /v1/folders/{folder_id}/conversations` projects conversations without the
   `conversation-reads` backend-env precondition.
@@ -781,10 +771,11 @@ Firestore document reads equal Python's. With six matching documents and no fold
 | Warm | Cold | 7 / 0 | 7 / 0 | 8 / 0 |
 | Warm | Warm | 6 / 0 | 6 / 0 | 7 / 0 |
 
-One marker answer serves the whole request (`deletionmarkercache.Request`): the check before
-the credential stamp, the gate, and a last check after the page snapshot. Each later check
-asks Redis whether a marker writer has run since, and reads Firestore if one has, or if Redis
-cannot say. So a deletion that starts during the page still refuses it
+One request checks the marker up to three times (`deletionmarkercache.Request`): before the
+credential stamp, at the gate, and after the page snapshot. Every check asks Redis, and reads
+Firestore if a marker writer has run or Redis cannot answer. Otherwise it reuses the answer
+under Python's `deletion_marker_cache` contract: at most 30 s old, fenced by Python's marker
+writers, the only ones. So a deletion that starts during the page still refuses it
 (`TestDeveloperCardsRefuseADeletionDuringThePage`), where Python would answer 200.
 
 Two checks are weaker than the in-transaction reads they replace. Both match or exceed

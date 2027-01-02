@@ -13,6 +13,10 @@ import (
 // One request's checks bill one read, whether the marker is absent or permits access.
 func TestRequestConfirmsItsFirstAnswer(t *testing.T) {
 	for name, fields := range map[string]map[string]any{"absent": nil, "restored": {"wipe_status": "cancelled"}} {
+		reused := "hit"
+		if fields != nil {
+			reused = "confirmed"
+		}
 		t.Run(name, func(t *testing.T) {
 			r := &marker{}
 			r.set(fields)
@@ -24,12 +28,43 @@ func TestRequestConfirmsItsFirstAnswer(t *testing.T) {
 					t.Fatalf("got %v, %v", got, err)
 				}
 			}
-			if r.reads.Load() != 1 || count(c, "confirmed") != 2 {
-				t.Fatalf("%d reads, %v confirmed", r.reads.Load(), count(c, "confirmed"))
+			if r.reads.Load() != 1 || count(c, reused) != 2 {
+				t.Fatalf("%d reads, %v reused", r.reads.Load(), count(c, reused))
 			}
 			// The answer is this owner's alone.
 			if _, err := request.ReadDeletionMarker(t.Context(), uid(t)); err != nil || r.reads.Load() != 2 {
 				t.Fatalf("another owner: %d reads, %v", r.reads.Load(), err)
+			}
+		})
+	}
+}
+
+// A marker written outside the writer fence is unseen only for Python's TTL: a live generation
+// (twice the TTL) does not extend either answer.
+func TestRequestReuseEndsWithTheTTL(t *testing.T) {
+	client := redistest.Open(t, os.Getenv)
+	for name, tc := range map[string]struct {
+		first map[string]any
+		step  time.Duration
+	}{
+		"absent":   {nil, time.Millisecond},
+		"restored": {map[string]any{"wipe_status": "cancelled"}, MaxTTL},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := &marker{}
+			r.set(tc.first)
+			c := newCache(t, r, client, tc.step)
+			request, u := c.Request(), uid(t)
+			if _, err := request.ReadDeletionMarker(t.Context(), u); err != nil {
+				t.Fatal(err)
+			}
+			r.set(map[string]any{"wipe_status": "pending"})
+			_, _, data := keysFor(u)
+			if _, err := client.Do(t.Context(), "DEL", data); err != nil { // the shared entry expires
+				t.Fatal(err)
+			}
+			if fields, err := request.ReadDeletionMarker(t.Context(), u); err != nil || fields["wipe_status"] != "pending" {
+				t.Fatalf("got %v, %v", fields, err)
 			}
 		})
 	}

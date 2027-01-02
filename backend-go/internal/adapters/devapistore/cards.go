@@ -101,7 +101,9 @@ type CardProjection = func(docstore.ScanRow) (developer.Document, bool, error)
 type FolderNames func(docstore.TenantReadTx) (map[string]string, error)
 
 // Cards binds the conversation and folder projections to one read-only snapshot. marker is the
-// gate's deletion read: it is checked again after the snapshot, before a page is returned.
+// gate's deletion read (deletionmarkercache.Request): it is checked again after the snapshot,
+// before a page is returned. It reads Firestore if Redis shows a marker writer or cannot
+// answer; otherwise an answer is reused for at most Python's deletion_marker_cache TTL (30 s).
 func (s *Store) Cards(marker docstore.MarkerRead, project func(docstore.TenantReadTx, string, time.Time) CardProjection, folders FolderNames, now func() time.Time) developer.CardPage {
 	return func(ctx context.Context, call apix.Call, q developer.PageQuery) (developer.Page, error) {
 		uid := call.Tenant()

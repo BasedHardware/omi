@@ -27,7 +27,7 @@
         "emptyOrUnset": ["CORS_ALLOWED_ORIGINS"],
         "sameAsApid": ["HOME_TRANSCRIPTION_PRESENTATION_GATE"]
       },
-      "byHand": ["Confirm the credential and deletion Redis plane, identical dev:conversation_reads_total and dev:conversations_read boosts, no dynamic daily caps, no released memory projection cache, and the 500-document card scan cap before shifting traffic.", "Deletion checks: APID_DELETION_MARKER_CACHE is not off (off costs up to two marker reads more than Python). The check after the page and the one before the credential stamp trust Python's marker writer fence in Redis, as the gate does: a marker written while Redis cannot record the fence can go unseen for up to 30 s, and only Python writes markers."]
+      "byHand": ["Confirm the credential and deletion Redis plane, identical dev:conversation_reads_total and dev:conversations_read boosts, no dynamic daily caps, no released memory projection cache, and the 500-document card scan cap before shifting traffic.", "Deletion checks: APID_DELETION_MARKER_CACHE is not off (off costs up to two marker reads more than Python). The checks before the credential stamp and after the page are the gate's (deletionmarkercache.Request): they read Firestore if Redis shows a marker writer or cannot answer, and otherwise reuse an answer at most 30 s old, which is Python's deletion_marker_cache contract. Only Python writes markers; one written while Redis cannot record its writer fence can go unseen for up to those 30 s."]
     },
     "mcp-hosted": {
       "why": "The native waiter assumes single-plane API key reads without cutover or daily caps. The 30s apid backend timeout excludes explicit wait_seconds, including 50s.",
@@ -107,16 +107,15 @@
       "byHand": ["URL map: a header-presence rule keeps GET /v1/users/me/usage-quota on Python for each of X-BYOK-OpenAI, X-BYOK-Anthropic, X-BYOK-Gemini, X-BYOK-OpenRouter and X-BYOK-Deepgram (backend/utils/byok.py BYOK_HEADERS); the planner has no header-present-to-Python guard rule yet (headerMatches route matches to apid only)"]
     },
     "msg-reconcile": {
-      "why": "chatsessionstore signs chat file thumbnails from Python's signed URL cache (Redis urls:chat_files/{bucket}/{path}) and, only with CHAT_THUMBNAIL_SIGNER_EMAIL set in apid's chart values (default unset), signs the rest itself; a page holding a thumbnail neither can answer refuses 503 chat_thumbnail_unsigned. Python signs those with CHAT_FILES_SIGNED_URLS_ENABLED on (its default) in BUCKET_CHAT_FILES.",
+      "why": "chatsessionstore signs chat file thumbnails from Python's signed URL cache (Redis urls:chat_files/{bucket}/{path}) and has no signer: apid's identity lacks iam.serviceAccounts.signBlob on itself and storage.objects.get on the chat-files bucket, so a page holding a thumbnail the cache cannot answer refuses 503 chat_thumbnail_unsigned. Python signs those with CHAT_FILES_SIGNED_URLS_ENABLED on (its default) in BUCKET_CHAT_FILES.",
       "routes": ["GET /v2/desktop/messages/reconcile"],
       "backendEnv": {
         "defaultOn": ["CHAT_FILES_SIGNED_URLS_ENABLED"],
         "sameAsApid": ["BUCKET_CHAT_FILES"]
       },
-      "blocked": "apid's thumbnail signer is wired but off: until David grants apid's identity iam.serviceAccounts.signBlob on the signer account (itself, if it signs as itself) and that signer storage.objects.get on the chat-files bucket, and then canary.env sets CHAT_THUMBNAIL_SIGNER_EMAIL and BUCKET_CHAT_FILES, a page whose thumbnail Python has not signed in the last ~4 days answers 503, and every one does once Python stops serving the route",
+      "blocked": "apid has no thumbnail signer: until apid's identity holds iam.serviceAccounts.signBlob on itself and storage.objects.get on the chat-files bucket (David's IAM change) and units.go wires Thumbnails.Sign, a page whose thumbnail Python has not signed in the last ~4 days answers 503, and every one does once Python stops serving the route",
       "refusalCounter": "omi_apid_chat_thumbnail_unsigned_total",
-      "byHand": ["Redis: apid's chart host is the instance Python's backend writes (read one urls:chat_files/ key Python wrote from apid).", "Signer: both IAM grants precede CHAT_THUMBNAIL_SIGNER_EMAIL (signBlob without storage.objects.get puts URLs that answer 403 in the Redis cache Python shares); then open one thumbnail URL apid signed.",
-        "Refusal rate: the counter stays near 0 over a stage; a cache miss refuses while the signer is off or failing.", "Reads: bills one read more than Python (the in-read deletion check); returns to a wave only with the owner's amendment (SCA-9236) or the read removed"]
+      "byHand": ["Redis: apid's chart host is the instance Python's backend writes (read one urls:chat_files/ key Python wrote from apid).", "Refusal rate: the counter stays near 0 over a stage; until David grants apid signBlob and bucket read (an IAM change), a cache miss refuses rather than signs.", "Reads: bills one read more than Python (the in-read deletion check); returns to a wave only with the owner's amendment (SCA-9236) or the read removed"]
     },
     "kg-canonical": {
       "why": "insightstore signs and accepts canonical graph cursors as Python does only with Python's cursor secret and TTL; a page then pages across both backends.",

@@ -89,7 +89,7 @@ func TestReconcileReplay(t *testing.T) {
 			}
 			cache := &replayCache{entries: c.Cache, puts: [][3]any{}}
 			store := New(docs, clock.System{}, func() string { return "id" }, &codec).WithThumbnails(&Thumbnails{
-				Bucket: file.Bucket, Cache: cache, RefuseFailed: true, // as apid mounts it
+				Bucket: file.Bucket, Cache: cache,
 				Sign: func(_ context.Context, bucket, path string) (string, error) {
 					return "signed:" + bucket + "/" + path, nil
 				},
