@@ -13,6 +13,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/finalization"
 	"github.com/BasedHardware/omi/backend-go/internal/finalization/rules"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
+	"github.com/BasedHardware/omi/backend-go/internal/playback"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
 )
 
@@ -95,7 +96,7 @@ func replayAbsorb(target, state, donorState document, donor string) bool {
 }
 
 func absorbPairRow(row document) bool {
-	return absorbVisible(row) && !absorbProtected(row) && !separateOriginal(row) &&
+	return absorbVisible(row) && !playback.Withdrawn(playback.Doc(row)) && !absorbProtected(row) && !separateOriginal(row) &&
 		!field[bool](row, "v3_derived") && !field[bool](row, "recording") &&
 		field[string](row, "sync_merged_into") == "" && field[string](row, "merge_job_id") == "" &&
 		row["speaker_match_scores"] == nil && (row["visibility"] == nil || row["visibility"] == "private")

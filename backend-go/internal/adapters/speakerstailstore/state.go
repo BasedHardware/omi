@@ -173,7 +173,7 @@ func recent(rows []docstore.ScanRow, gone map[string]bool, since time.Time) []ap
 	for _, doc := range rows {
 		v := doc.Fields
 		v["id"] = path.Base(doc.Path)
-		if !gone[str(v["id"])] && v["deleted"] != true && v["is_locked"] != true && v["discarded"] != true && !playback.Quarantined(v) && !started(v).Before(since) {
+		if !gone[str(v["id"])] && v["deleted"] != true && v["is_locked"] != true && v["discarded"] != true && !playback.Quarantined(v) && !playback.Withdrawn(v) && !started(v).Before(since) {
 			candidates = append(candidates, v)
 		}
 	}

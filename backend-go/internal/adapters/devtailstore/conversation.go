@@ -40,7 +40,7 @@ func (s *Store) conversation(ctx context.Context, c apix.Call, w devtail.Change)
 			cleanupID = text(marker["cleanup_pending"])
 			return nil
 		}
-		if !found || gone || row["deleted"] == true || playback.Quarantined(row) {
+		if !found || gone || unavailable(row, w.Method) {
 			return devtail.Refuse(404, "Conversation not found")
 		}
 		if row["is_locked"] == true {
@@ -63,6 +63,11 @@ func (s *Store) conversation(ctx context.Context, c apix.Call, w devtail.Change)
 		return nil, err
 	}
 	return s.finishDelete(ctx, c, tomb, cleanupID, true)
+}
+
+// unavailable reports a row no change may reach. The owner may still delete a withdrawn one.
+func unavailable(row doc, method string) bool {
+	return row["deleted"] == true || playback.Quarantined(row) || method != remove && playback.Withdrawn(row)
 }
 
 func tombstoneConversation(tx *docstore.Tx, ref, tomb docstore.Ref, row doc, id, op string, now time.Time) error {

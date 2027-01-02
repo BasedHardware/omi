@@ -183,6 +183,9 @@ func conversation(tx *docstore.Tx, uid, id string) (docstore.Ref, row, error) {
 	if m["is_locked"] == true {
 		return ref, nil, api.ErrLocked
 	}
+	if playback.Withdrawn(m) { // the clip route answers 402 for a locked row first
+		return ref, nil, api.ErrMissing
+	}
 	m["id"] = id
 	return ref, m, nil
 }
