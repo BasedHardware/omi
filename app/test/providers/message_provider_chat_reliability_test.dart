@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -265,7 +266,44 @@ void main() {
       expect(provider.isChatQuotaExceeded, isTrue);
     });
 
-    test('a stream that delivers data but never sends done keeps the partial answer', () async {
+    test('a socket disconnect after partial text stays offline instead of becoming an EOF error', () async {
+      final provider = MessageProvider(sessionsApi: _FakeSessions())
+        ..replyStreamOverride = (text, {appId, filesId, context, chatSessionId}) async* {
+          yield ServerMessageChunk('reply', 'partial answer', MessageChunkType.data);
+          throw const SocketException('disconnected');
+        };
+      addTearDown(provider.dispose);
+
+      await provider.sendMessageStreamToServer('question');
+
+      final reply = provider.messages.last;
+      expect(provider.isReplyFailed(reply), isTrue);
+      expect(provider.replyFailure(reply), ChatStreamFailureClass.offline);
+    });
+
+    test('Stop with buffered partial text keeps the reply without an EOF failure', () async {
+      final buffered = Completer<void>();
+      final release = Completer<void>();
+      final provider = MessageProvider(sessionsApi: _FakeSessions())
+        ..replyStreamOverride = (text, {appId, filesId, context, chatSessionId}) async* {
+          yield ServerMessageChunk('reply', 'partial answer', MessageChunkType.data);
+          buffered.complete();
+          await release.future;
+        };
+      addTearDown(provider.dispose);
+
+      final turn = provider.sendMessageStreamToServer('question');
+      await buffered.future;
+      await provider.stopReply();
+      release.complete();
+      await turn;
+
+      final reply = provider.messages.last;
+      expect(reply.text, 'partial answer');
+      expect(provider.isReplyFailed(reply), isFalse);
+    });
+
+    test('EOF without done keeps the partial answer and allows retry', () async {
       final provider = MessageProvider(sessionsApi: _FakeSessions())
         ..replyStreamOverride = (text, {appId, filesId, context, chatSessionId}) async* {
           yield ServerMessageChunk('reply', 'partial answer', MessageChunkType.data);
@@ -276,7 +314,8 @@ void main() {
       await provider.sendMessageStreamToServer('question');
 
       final reply = provider.messages.last;
-      expect(provider.isReplyFailed(reply), isFalse);
+      expect(provider.isReplyFailed(reply), isTrue);
+      expect(provider.canRetryReply(reply), isTrue);
       expect(reply.text, 'partial answer');
       expect(provider.sendingMessage, isFalse);
     });
