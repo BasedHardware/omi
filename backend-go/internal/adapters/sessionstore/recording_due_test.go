@@ -148,3 +148,38 @@ func TestDueReasonClearsWhenTheRowMoves(t *testing.T) {
 		})
 	}
 }
+
+func TestActiveOverdueRecordings(t *testing.T) {
+	t.Parallel()
+	s, _ := testStore(t)
+	ctx := t.Context()
+	now := time.Date(2027, 1, 2, 18, 0, 0, 0, time.UTC)
+
+	got, err := s.ActiveOverdueRecordings(ctx, now)
+	if err != nil || got.ActiveOverdue != 0 || got.OldestSeconds != 0 {
+		t.Fatalf("empty table: %+v %v", got, err)
+	}
+	if _, err = s.pool.Exec(ctx, `INSERT INTO queue_tenants(uid) VALUES('owner') ON CONFLICT DO NOTHING`); err != nil {
+		t.Fatal(err)
+	}
+	insert := func(id, engine, state, reason string, words int64, deadline *time.Time) {
+		t.Helper()
+		if _, e := s.pool.Exec(ctx, `INSERT INTO recordings(uid,span_id,origin_id,conversation_id,engine,state,reason,words_rev,observed_at,deadline_at)
+ VALUES('owner',$1,$1,$1,$2,$3,$4,$5,$6,$7)`, id, engine, state, reason, words, now, deadline); e != nil {
+			t.Fatal(e)
+		}
+	}
+	at := func(d time.Duration) *time.Time { v := now.Add(d); return &v }
+	insert("active-open", "go", "open", "", 0, at(-120*time.Second))
+	insert("active-sealed", "go", "sealed", "", 0, at(-420*time.Second))
+	insert("active-words", "go", "words_saved", "", 1, at(-60*time.Second))
+	insert("deferred", "go", "open", "held_6h", 0, at(-2*time.Hour))
+	insert("future", "go", "open", "", 0, at(5*time.Minute))
+	insert("python", "python", "open", "", 0, at(-3*time.Hour))
+	insert("done", "go", "no_audio", "", 0, nil)
+
+	got, err = s.ActiveOverdueRecordings(ctx, now)
+	if err != nil || got.ActiveOverdue != 3 || got.OldestSeconds != 420 {
+		t.Fatalf("mixed rows: %+v want {ActiveOverdue:3 OldestSeconds:420}: %v", got, err)
+	}
+}

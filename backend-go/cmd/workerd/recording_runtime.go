@@ -42,6 +42,11 @@ func (s *sessionRuntime) startSessionLoops(ctx context.Context, logger *slog.Log
 		group.Go(func() { s.tick(ctx, logger, "recording_facts", time.Second, drain.Pass) })
 		group.Go(func() { s.tick(ctx, logger, "recording_gc", time.Minute, s.store.GCRecordingFacts) })
 	}
+	if s.ages != nil && (s.store.RecordingFailure != nil || s.store.RecordingReads) {
+		group.Go(func() {
+			s.tick(ctx, logger, "recording_due_sample", recordingDueSampleInterval, s.ages.refreshRecordingDue)
+		})
+	}
 	// Drain existing copies even after the writer is switched off.
 	group.Go(func() {
 		var cursor sessionprivacy.HeldCursor

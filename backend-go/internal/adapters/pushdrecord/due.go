@@ -171,11 +171,12 @@ func hasNoAudio(f row, bytes int64) bool {
 		bytes == 0 && !truthy(f["audio_files"]) && !truthy(f["server_batch_audio_received"]) && number(f["audio_bytes"]) == 0
 }
 
-// batchEvidence finds sound or words a batch recording keeps outside its manifest: a registered
-// upload, whose audio can still arrive, committed archive bounds, a phone's own copy, an upload
-// Go transcribes, or words stored in parts.
+// batchEvidence finds sound, words, or an undrained upload session a batch recording keeps outside
+// its manifest: an open or abandoned upload token, committed archive bounds, a phone's own copy,
+// an upload Go transcribes, or words stored in parts. A drained upload (record_upload_revision
+// with an empty record_upload_sessions map and no audio) is not evidence of audio.
 func batchEvidence(f row) bool {
-	return truthy(f[revisionField]) || truthy(f[sessionsField]) ||
+	return truthy(f[sessionsField]) ||
 		f["server_batch_audio_start"] != nil || f["server_batch_audio_end"] != nil || truthy(f["record_wal_handoff_present"]) ||
 		truthy(f["sync_batch_session_id"]) || truthy(f["transcript_parts_present"])
 }
