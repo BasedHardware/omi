@@ -91,7 +91,6 @@ const (
 	reasonWireUnproven       = "wire_unproven"
 	reasonTranscript         = "transcript_unavailable"
 	reasonRefillNonTimestamp = "refill_nontimestamp"
-	reasonAdmissionUnread    = "admission_unread"
 	reasonMarkerUnread       = "marker_unread"   // whether the owner deleted the conversation is unknown
 	reasonDeletionUnread     = "deletion_unread" // whether part of the card was deleted is unknown
 	reasonPairingUnknown     = "pairing_unknown"
@@ -211,7 +210,6 @@ func (s *Store) listPage(ctx context.Context, call apix.Call, f conversations.Fi
 	asked := mode
 	var b readmodel.Budget
 	var result readmodel.PageResult
-	var admissions map[string]readmodel.Admission
 	var loader, filled bool
 	var faults []homemode.Fault
 	err := s.docs.ReadTenant(ctx, call, func(tx docstore.TenantReadTx) error {
@@ -227,8 +225,7 @@ func (s *Store) listPage(ctx context.Context, call apix.Call, f conversations.Fi
 			return err
 		}
 		filled = true
-		admissions, err = s.listAdmissions(tx, result.Rows, &b, &result.Truncated, now)
-		return err
+		return nil
 	})
 	l.metrics.homeFaults(faults)
 	var refused refusal
@@ -242,7 +239,7 @@ func (s *Store) listPage(ctx context.Context, call apix.Call, f conversations.Fi
 	if err != nil {
 		return conversations.ListPage{}, "", err
 	}
-	body, err := s.projectList(result.Rows, admissions, mode.ShowHeld, conversations.Compacted(f, levers), now)
+	body, err := s.projectList(result.Rows, mode.ShowHeld, conversations.Compacted(f, levers), now)
 	if err != nil {
 		return conversations.ListPage{}, "", err
 	}
@@ -282,17 +279,12 @@ func (s *Store) homeMode(ctx context.Context, tx docstore.TenantReadTx, f conver
 	return mode, nil
 }
 
-// projectList is finish_page without the heal: each row through homeproject.ListRow with its
-// admission, then the wire (the compact one under get_conversations' preserve_unknown).
-func (s *Store) projectList(rows []readmodel.Row, admissions map[string]readmodel.Admission, showHeld, compact bool, now time.Time) (json.RawMessage, error) {
+// projectList is finish_page without the heal: each row through homeproject.ListRow,
+// then the wire (the compact one under get_conversations' preserve_unknown).
+func (s *Store) projectList(rows []readmodel.Row, showHeld, compact bool, now time.Time) (json.RawMessage, error) {
 	served := make([]readmodel.Served, 0, len(rows))
 	for _, row := range rows {
 		in := readmodel.ListRowInputs{ShowHeld: showHeld, Now: now, Config: s.list.cfg.Home}
-		if id, ok := row["id"].(string); ok {
-			if state, found := admissions[id]; found {
-				in.Admission = &state
-			}
-		}
 		out, err := homeproject.ListRow(row, in)
 		if err != nil {
 			return nil, err

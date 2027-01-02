@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"log/slog"
 	"maps"
 	"net/http"
 	"net/http/httptest"
@@ -229,7 +228,7 @@ func serveCase(t *testing.T, c corpusCase) corpusReply {
 	}, clk, metrics)
 	if stage := c.Given.Env["OMI_ENV_STAGE"]; stage != "" {
 		// read_admissions reads batch jobs only on the prod and dev stages, as Python ran.
-		store = store.WithBatchStage(stage, slog.Default())
+		store = store.WithBatchStage(stage)
 	}
 	kit, err := apitest.Mount(conversations.Unit(store, clk), apitest.Deps{
 		Gate: corpusGate{metered}, Limiter: apitest.Unlimited{}, Clock: clk,

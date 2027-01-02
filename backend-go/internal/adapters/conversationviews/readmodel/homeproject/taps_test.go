@@ -115,7 +115,7 @@ func TestRecordedListRowsAndDetailHolds(t *testing.T) {
 				t.Fatalf("%s: detail hold tap %d not followed by its historical projection", tap.Case, i)
 			}
 			in := of[map[string]any](t, unmaskTaps(readmodeltest.Input(t, tap)))
-			row, err := DetailHold(of[map[string]any](t, in["row"]), nil, tapNow, tapConfig)
+			row, err := DetailHold(of[map[string]any](t, in["row"]), tapNow, tapConfig)
 			if err != nil {
 				t.Errorf("%s: DetailHold: %v", tap.Case, err)
 				continue

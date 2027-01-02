@@ -265,7 +265,7 @@ func (s Store) apply(tx *docstore.Tx, e *edit, d record, event row) error {
 			return err
 		}
 		if e.Action == "starred" {
-			projectStarred(snap, m, e.now)
+			projectStarred(snap, m)
 		}
 		e.result.Body = row{"status": "Ok", "conversation": snap}
 	case "visibility":

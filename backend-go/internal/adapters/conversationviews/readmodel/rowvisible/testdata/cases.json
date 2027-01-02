@@ -2761,7 +2761,7 @@
     "presentation": true
    },
    "origin": "reason-x-option",
-   "want": true
+   "want": false
   },
   {
    "case": "visible-settling-transcribing-include-recordings",
@@ -7000,7 +7000,7 @@
     "presentation": true
    },
    "origin": "boundary",
-   "want": true
+   "want": false
   },
   {
    "case": "visible-transcribing-episode-clock-include-discarded",
@@ -7316,7 +7316,7 @@
     "presentation": true
    },
    "origin": "boundary",
-   "want": true
+   "want": false
   },
   {
    "case": "visible-transcribing-empty-list-include-discarded",
@@ -7426,7 +7426,7 @@
     "presentation": true
    },
    "origin": "boundary",
-   "want": true
+   "want": false
   },
   {
    "case": "visible-transcribing-blob-transcript-include-discarded",
@@ -7536,7 +7536,7 @@
     "presentation": true
    },
    "origin": "boundary",
-   "want": true
+   "want": false
   },
   {
    "case": "visible-transcribing-sealed-transcript-include-discarded",
@@ -7754,7 +7754,7 @@
     "presentation": true
    },
    "origin": "boundary",
-   "want": true
+   "want": false
   },
   {
    "case": "visible-transcribing-structured-string-include-discarded",
@@ -7970,7 +7970,7 @@
     "presentation": true
    },
    "origin": "boundary",
-   "want": true
+   "want": false
   },
   {
    "case": "visible-transcribing-title-blank-include-discarded",
@@ -8080,7 +8080,7 @@
     "presentation": true
    },
    "origin": "boundary",
-   "want": true
+   "want": false
   },
   {
    "case": "visible-transcribing-title-fallback-include-discarded",
@@ -8190,7 +8190,7 @@
     "presentation": true
    },
    "origin": "boundary",
-   "want": true
+   "want": false
   },
   {
    "case": "visible-transcribing-title-numbered-include-discarded",
@@ -8300,7 +8300,7 @@
     "presentation": true
    },
    "origin": "boundary",
-   "want": true
+   "want": false
   },
   {
    "case": "visible-transcribing-title-fullwidth-number-include-discarded",
@@ -8410,7 +8410,7 @@
     "presentation": true
    },
    "origin": "boundary",
-   "want": true
+   "want": false
   },
   {
    "case": "visible-transcribing-title-dashes-include-discarded",
@@ -8520,7 +8520,7 @@
     "presentation": true
    },
    "origin": "boundary",
-   "want": true
+   "want": false
   },
   {
    "case": "visible-transcribing-title-processing-include-discarded",
@@ -8630,7 +8630,7 @@
     "presentation": true
    },
    "origin": "boundary",
-   "want": true
+   "want": false
   },
   {
    "case": "visible-transcribing-title-new-moment-include-discarded",
@@ -8740,7 +8740,7 @@
     "presentation": true
    },
    "origin": "boundary",
-   "want": true
+   "want": false
   },
   {
    "case": "visible-transcribing-title-mechanics-include-discarded",
@@ -8850,7 +8850,7 @@
     "presentation": true
    },
    "origin": "boundary",
-   "want": true
+   "want": false
   },
   {
    "case": "visible-transcribing-title-mechanics-bullet-include-discarded",
@@ -8960,7 +8960,7 @@
     "presentation": true
    },
    "origin": "boundary",
-   "want": true
+   "want": false
   },
   {
    "case": "visible-transcribing-title-mechanics-mid-include-discarded",
@@ -9290,7 +9290,7 @@
     "presentation": true
    },
    "origin": "boundary",
-   "want": true
+   "want": false
   },
   {
    "case": "visible-transcribing-title-mechanics-gap-include-discarded",
@@ -9510,7 +9510,7 @@
     "presentation": true
    },
    "origin": "boundary",
-   "want": true
+   "want": false
   },
   {
    "case": "visible-transcribing-title-japanese-include-discarded",
@@ -9620,7 +9620,7 @@
     "presentation": true
    },
    "origin": "boundary",
-   "want": true
+   "want": false
   },
   {
    "case": "visible-transcribing-title-japanese-long-include-discarded",
@@ -9730,7 +9730,7 @@
     "presentation": true
    },
    "origin": "boundary",
-   "want": true
+   "want": false
   },
   {
    "case": "visible-transcribing-title-meta-include-discarded",
@@ -9840,7 +9840,7 @@
     "presentation": true
    },
    "origin": "boundary",
-   "want": true
+   "want": false
   },
   {
    "case": "visible-transcribing-title-meta-episode-include-discarded",
@@ -9950,7 +9950,7 @@
     "presentation": true
    },
    "origin": "boundary",
-   "want": true
+   "want": false
   },
   {
    "case": "visible-transcribing-title-number-title-include-discarded",
@@ -10176,7 +10176,7 @@
     "presentation": true
    },
    "origin": "boundary",
-   "want": true
+   "want": false
   },
   {
    "case": "visible-transcribing-title-overview-flagged-include-discarded",
@@ -10632,7 +10632,7 @@
     "presentation": true
    },
    "origin": "boundary",
-   "want": true
+   "want": false
   },
   {
    "case": "visible-transcribing-title-overview-lines-include-discarded",
@@ -10746,7 +10746,7 @@
     "presentation": true
    },
    "origin": "boundary",
-   "want": true
+   "want": false
   },
   {
    "case": "visible-transcribing-title-overview-bullet-only-include-discarded",
@@ -11118,7 +11118,7 @@
     "presentation": true
    },
    "origin": "boundary",
-   "want": true
+   "want": false
   },
   {
    "case": "visible-transcribing-title-section-flagged-include-discarded",
@@ -11372,7 +11372,7 @@
     "presentation": true
    },
    "origin": "boundary",
-   "want": true
+   "want": false
   },
   {
    "case": "visible-transcribing-title-events-empty-include-discarded",
@@ -11433,6 +11433,450 @@
    "want": false
   },
   {
+   "case": "visible-transcribing-go-checkpoint-none",
+   "fields": {
+    "created_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "finished_at": {
+     "$t": "2026-12-15T01:00:00.123456Z"
+    },
+    "go_recording_state": "transcribing",
+    "home_transcription_deadline_at": {
+     "$t": "2026-12-15T05:00:00.123456Z"
+    },
+    "record_lane_owner": "batch_live_v1",
+    "started_at": {
+     "$t": "2026-12-15T03:49:30.123456Z"
+    },
+    "status": "completed",
+    "structured": {}
+   },
+   "fn": "visible",
+   "options": {},
+   "origin": "boundary",
+   "want": true
+  },
+  {
+   "case": "visible-transcribing-go-checkpoint-presentation",
+   "fields": {
+    "created_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "finished_at": {
+     "$t": "2026-12-15T01:00:00.123456Z"
+    },
+    "go_recording_state": "transcribing",
+    "home_transcription_deadline_at": {
+     "$t": "2026-12-15T05:00:00.123456Z"
+    },
+    "record_lane_owner": "batch_live_v1",
+    "started_at": {
+     "$t": "2026-12-15T03:49:30.123456Z"
+    },
+    "status": "completed",
+    "structured": {}
+   },
+   "fn": "visible",
+   "options": {
+    "presentation": true
+   },
+   "origin": "boundary",
+   "want": true
+  },
+  {
+   "case": "visible-transcribing-go-checkpoint-include-discarded",
+   "fields": {
+    "created_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "finished_at": {
+     "$t": "2026-12-15T01:00:00.123456Z"
+    },
+    "go_recording_state": "transcribing",
+    "home_transcription_deadline_at": {
+     "$t": "2026-12-15T05:00:00.123456Z"
+    },
+    "record_lane_owner": "batch_live_v1",
+    "started_at": {
+     "$t": "2026-12-15T03:49:30.123456Z"
+    },
+    "status": "completed",
+    "structured": {}
+   },
+   "fn": "visible",
+   "options": {
+    "include_discarded": true
+   },
+   "origin": "boundary",
+   "want": true
+  },
+  {
+   "case": "visible-transcribing-go-checkpoint-show-held",
+   "fields": {
+    "created_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "finished_at": {
+     "$t": "2026-12-15T01:00:00.123456Z"
+    },
+    "go_recording_state": "transcribing",
+    "home_transcription_deadline_at": {
+     "$t": "2026-12-15T05:00:00.123456Z"
+    },
+    "record_lane_owner": "batch_live_v1",
+    "started_at": {
+     "$t": "2026-12-15T03:49:30.123456Z"
+    },
+    "status": "completed",
+    "structured": {}
+   },
+   "fn": "visible",
+   "options": {
+    "show_held": true
+   },
+   "origin": "boundary",
+   "want": true
+  },
+  {
+   "case": "visible-transcribing-blank-words-none",
+   "fields": {
+    "created_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "finished_at": {
+     "$t": "2026-12-15T03:50:00.123456Z"
+    },
+    "home_transcription_deadline_at": {
+     "$t": "2026-12-15T05:00:00.123456Z"
+    },
+    "record_lane_owner": "batch_live_v1",
+    "started_at": {
+     "$t": "2026-12-15T03:49:30.123456Z"
+    },
+    "status": "completed",
+    "structured": {},
+    "transcript_segments": [
+     {
+      "text": " "
+     },
+     "x"
+    ]
+   },
+   "fn": "visible",
+   "options": {},
+   "origin": "boundary",
+   "want": false
+  },
+  {
+   "case": "visible-transcribing-blank-words-presentation",
+   "fields": {
+    "created_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "finished_at": {
+     "$t": "2026-12-15T03:50:00.123456Z"
+    },
+    "home_transcription_deadline_at": {
+     "$t": "2026-12-15T05:00:00.123456Z"
+    },
+    "record_lane_owner": "batch_live_v1",
+    "started_at": {
+     "$t": "2026-12-15T03:49:30.123456Z"
+    },
+    "status": "completed",
+    "structured": {},
+    "transcript_segments": [
+     {
+      "text": " "
+     },
+     "x"
+    ]
+   },
+   "fn": "visible",
+   "options": {
+    "presentation": true
+   },
+   "origin": "boundary",
+   "want": false
+  },
+  {
+   "case": "visible-transcribing-blank-words-include-discarded",
+   "fields": {
+    "created_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "finished_at": {
+     "$t": "2026-12-15T03:50:00.123456Z"
+    },
+    "home_transcription_deadline_at": {
+     "$t": "2026-12-15T05:00:00.123456Z"
+    },
+    "record_lane_owner": "batch_live_v1",
+    "started_at": {
+     "$t": "2026-12-15T03:49:30.123456Z"
+    },
+    "status": "completed",
+    "structured": {},
+    "transcript_segments": [
+     {
+      "text": " "
+     },
+     "x"
+    ]
+   },
+   "fn": "visible",
+   "options": {
+    "include_discarded": true
+   },
+   "origin": "boundary",
+   "want": true
+  },
+  {
+   "case": "visible-transcribing-blank-words-show-held",
+   "fields": {
+    "created_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "finished_at": {
+     "$t": "2026-12-15T03:50:00.123456Z"
+    },
+    "home_transcription_deadline_at": {
+     "$t": "2026-12-15T05:00:00.123456Z"
+    },
+    "record_lane_owner": "batch_live_v1",
+    "started_at": {
+     "$t": "2026-12-15T03:49:30.123456Z"
+    },
+    "status": "completed",
+    "structured": {},
+    "transcript_segments": [
+     {
+      "text": " "
+     },
+     "x"
+    ]
+   },
+   "fn": "visible",
+   "options": {
+    "show_held": true
+   },
+   "origin": "boundary",
+   "want": false
+  },
+  {
+   "case": "visible-transcribing-projected-none",
+   "fields": {
+    "created_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "finished_at": {
+     "$t": "2026-12-15T03:50:00.123456Z"
+    },
+    "home_transcription_deadline_at": {
+     "$t": "2026-12-15T05:00:00.123456Z"
+    },
+    "record_lane_owner": "batch_live_v1",
+    "record_projection_revision": 1,
+    "started_at": {
+     "$t": "2026-12-15T03:49:30.123456Z"
+    },
+    "status": "completed",
+    "structured": {}
+   },
+   "fn": "visible",
+   "options": {},
+   "origin": "boundary",
+   "want": true
+  },
+  {
+   "case": "visible-transcribing-projected-presentation",
+   "fields": {
+    "created_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "finished_at": {
+     "$t": "2026-12-15T03:50:00.123456Z"
+    },
+    "home_transcription_deadline_at": {
+     "$t": "2026-12-15T05:00:00.123456Z"
+    },
+    "record_lane_owner": "batch_live_v1",
+    "record_projection_revision": 1,
+    "started_at": {
+     "$t": "2026-12-15T03:49:30.123456Z"
+    },
+    "status": "completed",
+    "structured": {}
+   },
+   "fn": "visible",
+   "options": {
+    "presentation": true
+   },
+   "origin": "boundary",
+   "want": true
+  },
+  {
+   "case": "visible-transcribing-projected-include-discarded",
+   "fields": {
+    "created_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "finished_at": {
+     "$t": "2026-12-15T03:50:00.123456Z"
+    },
+    "home_transcription_deadline_at": {
+     "$t": "2026-12-15T05:00:00.123456Z"
+    },
+    "record_lane_owner": "batch_live_v1",
+    "record_projection_revision": 1,
+    "started_at": {
+     "$t": "2026-12-15T03:49:30.123456Z"
+    },
+    "status": "completed",
+    "structured": {}
+   },
+   "fn": "visible",
+   "options": {
+    "include_discarded": true
+   },
+   "origin": "boundary",
+   "want": true
+  },
+  {
+   "case": "visible-transcribing-projected-show-held",
+   "fields": {
+    "created_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "finished_at": {
+     "$t": "2026-12-15T03:50:00.123456Z"
+    },
+    "home_transcription_deadline_at": {
+     "$t": "2026-12-15T05:00:00.123456Z"
+    },
+    "record_lane_owner": "batch_live_v1",
+    "record_projection_revision": 1,
+    "started_at": {
+     "$t": "2026-12-15T03:49:30.123456Z"
+    },
+    "status": "completed",
+    "structured": {}
+   },
+   "fn": "visible",
+   "options": {
+    "show_held": true
+   },
+   "origin": "boundary",
+   "want": true
+  },
+  {
+   "case": "visible-transcribing-uniterable-transcript-none",
+   "fields": {
+    "created_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "finished_at": {
+     "$t": "2026-12-15T03:50:00.123456Z"
+    },
+    "home_transcription_deadline_at": {
+     "$t": "2026-12-15T05:00:00.123456Z"
+    },
+    "record_lane_owner": "batch_live_v1",
+    "started_at": {
+     "$t": "2026-12-15T03:49:30.123456Z"
+    },
+    "status": "completed",
+    "structured": {},
+    "transcript_segments": 7
+   },
+   "fn": "visible",
+   "options": {},
+   "origin": "boundary",
+   "want": false
+  },
+  {
+   "case": "visible-transcribing-uniterable-transcript-presentation",
+   "fields": {
+    "created_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "finished_at": {
+     "$t": "2026-12-15T03:50:00.123456Z"
+    },
+    "home_transcription_deadline_at": {
+     "$t": "2026-12-15T05:00:00.123456Z"
+    },
+    "record_lane_owner": "batch_live_v1",
+    "started_at": {
+     "$t": "2026-12-15T03:49:30.123456Z"
+    },
+    "status": "completed",
+    "structured": {},
+    "transcript_segments": 7
+   },
+   "fn": "visible",
+   "options": {
+    "presentation": true
+   },
+   "origin": "boundary",
+   "want": false
+  },
+  {
+   "case": "visible-transcribing-uniterable-transcript-include-discarded",
+   "fields": {
+    "created_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "finished_at": {
+     "$t": "2026-12-15T03:50:00.123456Z"
+    },
+    "home_transcription_deadline_at": {
+     "$t": "2026-12-15T05:00:00.123456Z"
+    },
+    "record_lane_owner": "batch_live_v1",
+    "started_at": {
+     "$t": "2026-12-15T03:49:30.123456Z"
+    },
+    "status": "completed",
+    "structured": {},
+    "transcript_segments": 7
+   },
+   "fn": "visible",
+   "options": {
+    "include_discarded": true
+   },
+   "origin": "boundary",
+   "want": true
+  },
+  {
+   "case": "visible-transcribing-uniterable-transcript-show-held",
+   "fields": {
+    "created_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "finished_at": {
+     "$t": "2026-12-15T03:50:00.123456Z"
+    },
+    "home_transcription_deadline_at": {
+     "$t": "2026-12-15T05:00:00.123456Z"
+    },
+    "record_lane_owner": "batch_live_v1",
+    "started_at": {
+     "$t": "2026-12-15T03:49:30.123456Z"
+    },
+    "status": "completed",
+    "structured": {},
+    "transcript_segments": 7
+   },
+   "fn": "visible",
+   "options": {
+    "show_held": true
+   },
+   "origin": "boundary",
+   "want": false
+  },
+  {
    "case": "visible-transcribing-user-title-blank-none",
    "fields": {
     "created_at": {
@@ -11482,7 +11926,7 @@
     "presentation": true
    },
    "origin": "boundary",
-   "want": true
+   "want": false
   },
   {
    "case": "visible-transcribing-user-title-blank-include-discarded",
@@ -12746,7 +13190,7 @@
     "presentation": true
    },
    "origin": "boundary",
-   "want": "raises"
+   "want": false
   },
   {
    "case": "visible-raise-owner-in-hold-include-discarded",
@@ -14999,7 +15443,7 @@
    "fn": "detail",
    "include_discarded": false,
    "origin": "reason-x-option",
-   "want": true
+   "want": false
   },
   {
    "case": "detail-discarded-omitted",
@@ -17783,7 +18227,7 @@
    "fn": "detail",
    "include_discarded": false,
    "origin": "boundary",
-   "want": true
+   "want": false
   },
   {
    "case": "detail-transcribing-no-clock-omitted",
@@ -18008,7 +18452,7 @@
    "fn": "detail",
    "include_discarded": false,
    "origin": "boundary",
-   "want": true
+   "want": false
   },
   {
    "case": "detail-transcribing-blob-transcript-omitted",
@@ -18089,7 +18533,7 @@
    "fn": "detail",
    "include_discarded": false,
    "origin": "boundary",
-   "want": true
+   "want": false
   },
   {
    "case": "detail-transcribing-sealed-transcript-omitted",
@@ -18164,7 +18608,7 @@
    "fn": "detail",
    "include_discarded": false,
    "origin": "boundary",
-   "want": true
+   "want": false
   },
   {
    "case": "detail-transcribing-structured-absent-omitted",
@@ -18317,7 +18761,7 @@
    "fn": "detail",
    "include_discarded": false,
    "origin": "boundary",
-   "want": true
+   "want": false
   },
   {
    "case": "detail-transcribing-title-real-omitted",
@@ -18473,7 +18917,7 @@
    "fn": "detail",
    "include_discarded": false,
    "origin": "boundary",
-   "want": true
+   "want": false
   },
   {
    "case": "detail-transcribing-title-fallback-omitted",
@@ -18551,7 +18995,7 @@
    "fn": "detail",
    "include_discarded": false,
    "origin": "boundary",
-   "want": true
+   "want": false
   },
   {
    "case": "detail-transcribing-title-numbered-omitted",
@@ -18629,7 +19073,7 @@
    "fn": "detail",
    "include_discarded": false,
    "origin": "boundary",
-   "want": true
+   "want": false
   },
   {
    "case": "detail-transcribing-title-fullwidth-number-omitted",
@@ -18707,7 +19151,7 @@
    "fn": "detail",
    "include_discarded": false,
    "origin": "boundary",
-   "want": true
+   "want": false
   },
   {
    "case": "detail-transcribing-title-dashes-omitted",
@@ -18785,7 +19229,7 @@
    "fn": "detail",
    "include_discarded": false,
    "origin": "boundary",
-   "want": true
+   "want": false
   },
   {
    "case": "detail-transcribing-title-processing-omitted",
@@ -18863,7 +19307,7 @@
    "fn": "detail",
    "include_discarded": false,
    "origin": "boundary",
-   "want": true
+   "want": false
   },
   {
    "case": "detail-transcribing-title-new-moment-omitted",
@@ -18941,7 +19385,7 @@
    "fn": "detail",
    "include_discarded": false,
    "origin": "boundary",
-   "want": true
+   "want": false
   },
   {
    "case": "detail-transcribing-title-mechanics-omitted",
@@ -19019,7 +19463,7 @@
    "fn": "detail",
    "include_discarded": false,
    "origin": "boundary",
-   "want": true
+   "want": false
   },
   {
    "case": "detail-transcribing-title-mechanics-bullet-omitted",
@@ -19097,7 +19541,7 @@
    "fn": "detail",
    "include_discarded": false,
    "origin": "boundary",
-   "want": true
+   "want": false
   },
   {
    "case": "detail-transcribing-title-mechanics-mid-omitted",
@@ -19175,7 +19619,7 @@
    "fn": "detail",
    "include_discarded": false,
    "origin": "boundary",
-   "want": true
+   "want": false
   },
   {
    "case": "detail-transcribing-title-mechanics-unicode-edge-omitted",
@@ -19409,7 +19853,7 @@
    "fn": "detail",
    "include_discarded": false,
    "origin": "boundary",
-   "want": true
+   "want": false
   },
   {
    "case": "detail-transcribing-title-mechanics-gap-word-omitted",
@@ -19565,7 +20009,7 @@
    "fn": "detail",
    "include_discarded": false,
    "origin": "boundary",
-   "want": true
+   "want": false
   },
   {
    "case": "detail-transcribing-title-japanese-long-omitted",
@@ -19643,7 +20087,7 @@
    "fn": "detail",
    "include_discarded": false,
    "origin": "boundary",
-   "want": true
+   "want": false
   },
   {
    "case": "detail-transcribing-title-meta-omitted",
@@ -19721,7 +20165,7 @@
    "fn": "detail",
    "include_discarded": false,
    "origin": "boundary",
-   "want": true
+   "want": false
   },
   {
    "case": "detail-transcribing-title-meta-episode-omitted",
@@ -19799,7 +20243,7 @@
    "fn": "detail",
    "include_discarded": false,
    "origin": "boundary",
-   "want": true
+   "want": false
   },
   {
    "case": "detail-transcribing-title-number-title-omitted",
@@ -19877,7 +20321,7 @@
    "fn": "detail",
    "include_discarded": false,
    "origin": "boundary",
-   "want": true
+   "want": false
   },
   {
    "case": "detail-transcribing-title-overview-omitted",
@@ -20039,7 +20483,7 @@
    "fn": "detail",
    "include_discarded": false,
    "origin": "boundary",
-   "want": true
+   "want": false
   },
   {
    "case": "detail-transcribing-title-overview-mixed-omitted",
@@ -20363,7 +20807,7 @@
    "fn": "detail",
    "include_discarded": false,
    "origin": "boundary",
-   "want": true
+   "want": false
   },
   {
    "case": "detail-transcribing-title-overview-bullet-only-omitted",
@@ -20444,7 +20888,7 @@
    "fn": "detail",
    "include_discarded": false,
    "origin": "boundary",
-   "want": true
+   "want": false
   },
   {
    "case": "detail-transcribing-title-gist-omitted",
@@ -20717,7 +21161,7 @@
    "fn": "detail",
    "include_discarded": false,
    "origin": "boundary",
-   "want": true
+   "want": false
   },
   {
    "case": "detail-transcribing-title-action-items-omitted",
@@ -20891,7 +21335,322 @@
    "fn": "detail",
    "include_discarded": false,
    "origin": "boundary",
+   "want": false
+  },
+  {
+   "case": "detail-transcribing-go-checkpoint-omitted",
+   "fields": {
+    "created_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "finished_at": {
+     "$t": "2026-12-15T01:00:00.123456Z"
+    },
+    "go_recording_state": "transcribing",
+    "home_transcription_deadline_at": {
+     "$t": "2026-12-15T05:00:00.123456Z"
+    },
+    "record_lane_owner": "batch_live_v1",
+    "started_at": {
+     "$t": "2026-12-15T03:49:30.123456Z"
+    },
+    "status": "completed",
+    "structured": {}
+   },
+   "fn": "detail",
+   "include_discarded": null,
+   "origin": "boundary",
    "want": true
+  },
+  {
+   "case": "detail-transcribing-go-checkpoint-true",
+   "fields": {
+    "created_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "finished_at": {
+     "$t": "2026-12-15T01:00:00.123456Z"
+    },
+    "go_recording_state": "transcribing",
+    "home_transcription_deadline_at": {
+     "$t": "2026-12-15T05:00:00.123456Z"
+    },
+    "record_lane_owner": "batch_live_v1",
+    "started_at": {
+     "$t": "2026-12-15T03:49:30.123456Z"
+    },
+    "status": "completed",
+    "structured": {}
+   },
+   "fn": "detail",
+   "include_discarded": true,
+   "origin": "boundary",
+   "want": true
+  },
+  {
+   "case": "detail-transcribing-go-checkpoint-false",
+   "fields": {
+    "created_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "finished_at": {
+     "$t": "2026-12-15T01:00:00.123456Z"
+    },
+    "go_recording_state": "transcribing",
+    "home_transcription_deadline_at": {
+     "$t": "2026-12-15T05:00:00.123456Z"
+    },
+    "record_lane_owner": "batch_live_v1",
+    "started_at": {
+     "$t": "2026-12-15T03:49:30.123456Z"
+    },
+    "status": "completed",
+    "structured": {}
+   },
+   "fn": "detail",
+   "include_discarded": false,
+   "origin": "boundary",
+   "want": true
+  },
+  {
+   "case": "detail-transcribing-blank-words-omitted",
+   "fields": {
+    "created_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "finished_at": {
+     "$t": "2026-12-15T03:50:00.123456Z"
+    },
+    "home_transcription_deadline_at": {
+     "$t": "2026-12-15T05:00:00.123456Z"
+    },
+    "record_lane_owner": "batch_live_v1",
+    "started_at": {
+     "$t": "2026-12-15T03:49:30.123456Z"
+    },
+    "status": "completed",
+    "structured": {},
+    "transcript_segments": [
+     {
+      "text": " "
+     },
+     "x"
+    ]
+   },
+   "fn": "detail",
+   "include_discarded": null,
+   "origin": "boundary",
+   "want": true
+  },
+  {
+   "case": "detail-transcribing-blank-words-true",
+   "fields": {
+    "created_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "finished_at": {
+     "$t": "2026-12-15T03:50:00.123456Z"
+    },
+    "home_transcription_deadline_at": {
+     "$t": "2026-12-15T05:00:00.123456Z"
+    },
+    "record_lane_owner": "batch_live_v1",
+    "started_at": {
+     "$t": "2026-12-15T03:49:30.123456Z"
+    },
+    "status": "completed",
+    "structured": {},
+    "transcript_segments": [
+     {
+      "text": " "
+     },
+     "x"
+    ]
+   },
+   "fn": "detail",
+   "include_discarded": true,
+   "origin": "boundary",
+   "want": true
+  },
+  {
+   "case": "detail-transcribing-blank-words-false",
+   "fields": {
+    "created_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "finished_at": {
+     "$t": "2026-12-15T03:50:00.123456Z"
+    },
+    "home_transcription_deadline_at": {
+     "$t": "2026-12-15T05:00:00.123456Z"
+    },
+    "record_lane_owner": "batch_live_v1",
+    "started_at": {
+     "$t": "2026-12-15T03:49:30.123456Z"
+    },
+    "status": "completed",
+    "structured": {},
+    "transcript_segments": [
+     {
+      "text": " "
+     },
+     "x"
+    ]
+   },
+   "fn": "detail",
+   "include_discarded": false,
+   "origin": "boundary",
+   "want": false
+  },
+  {
+   "case": "detail-transcribing-projected-omitted",
+   "fields": {
+    "created_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "finished_at": {
+     "$t": "2026-12-15T03:50:00.123456Z"
+    },
+    "home_transcription_deadline_at": {
+     "$t": "2026-12-15T05:00:00.123456Z"
+    },
+    "record_lane_owner": "batch_live_v1",
+    "record_projection_revision": 1,
+    "started_at": {
+     "$t": "2026-12-15T03:49:30.123456Z"
+    },
+    "status": "completed",
+    "structured": {}
+   },
+   "fn": "detail",
+   "include_discarded": null,
+   "origin": "boundary",
+   "want": true
+  },
+  {
+   "case": "detail-transcribing-projected-true",
+   "fields": {
+    "created_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "finished_at": {
+     "$t": "2026-12-15T03:50:00.123456Z"
+    },
+    "home_transcription_deadline_at": {
+     "$t": "2026-12-15T05:00:00.123456Z"
+    },
+    "record_lane_owner": "batch_live_v1",
+    "record_projection_revision": 1,
+    "started_at": {
+     "$t": "2026-12-15T03:49:30.123456Z"
+    },
+    "status": "completed",
+    "structured": {}
+   },
+   "fn": "detail",
+   "include_discarded": true,
+   "origin": "boundary",
+   "want": true
+  },
+  {
+   "case": "detail-transcribing-projected-false",
+   "fields": {
+    "created_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "finished_at": {
+     "$t": "2026-12-15T03:50:00.123456Z"
+    },
+    "home_transcription_deadline_at": {
+     "$t": "2026-12-15T05:00:00.123456Z"
+    },
+    "record_lane_owner": "batch_live_v1",
+    "record_projection_revision": 1,
+    "started_at": {
+     "$t": "2026-12-15T03:49:30.123456Z"
+    },
+    "status": "completed",
+    "structured": {}
+   },
+   "fn": "detail",
+   "include_discarded": false,
+   "origin": "boundary",
+   "want": true
+  },
+  {
+   "case": "detail-transcribing-uniterable-transcript-omitted",
+   "fields": {
+    "created_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "finished_at": {
+     "$t": "2026-12-15T03:50:00.123456Z"
+    },
+    "home_transcription_deadline_at": {
+     "$t": "2026-12-15T05:00:00.123456Z"
+    },
+    "record_lane_owner": "batch_live_v1",
+    "started_at": {
+     "$t": "2026-12-15T03:49:30.123456Z"
+    },
+    "status": "completed",
+    "structured": {},
+    "transcript_segments": 7
+   },
+   "fn": "detail",
+   "include_discarded": null,
+   "origin": "boundary",
+   "want": true
+  },
+  {
+   "case": "detail-transcribing-uniterable-transcript-true",
+   "fields": {
+    "created_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "finished_at": {
+     "$t": "2026-12-15T03:50:00.123456Z"
+    },
+    "home_transcription_deadline_at": {
+     "$t": "2026-12-15T05:00:00.123456Z"
+    },
+    "record_lane_owner": "batch_live_v1",
+    "started_at": {
+     "$t": "2026-12-15T03:49:30.123456Z"
+    },
+    "status": "completed",
+    "structured": {},
+    "transcript_segments": 7
+   },
+   "fn": "detail",
+   "include_discarded": true,
+   "origin": "boundary",
+   "want": true
+  },
+  {
+   "case": "detail-transcribing-uniterable-transcript-false",
+   "fields": {
+    "created_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "finished_at": {
+     "$t": "2026-12-15T03:50:00.123456Z"
+    },
+    "home_transcription_deadline_at": {
+     "$t": "2026-12-15T05:00:00.123456Z"
+    },
+    "record_lane_owner": "batch_live_v1",
+    "started_at": {
+     "$t": "2026-12-15T03:49:30.123456Z"
+    },
+    "status": "completed",
+    "structured": {},
+    "transcript_segments": 7
+   },
+   "fn": "detail",
+   "include_discarded": false,
+   "origin": "boundary",
+   "want": false
   },
   {
    "case": "detail-transcribing-user-title-blank-omitted",
@@ -20966,7 +21725,7 @@
    "fn": "detail",
    "include_discarded": false,
    "origin": "boundary",
-   "want": true
+   "want": false
   },
   {
    "case": "detail-truthy-recording-zero-omitted",
@@ -21863,7 +22622,7 @@
    "fn": "detail",
    "include_discarded": false,
    "origin": "boundary",
-   "want": "raises"
+   "want": false
   },
   {
    "case": "detail-raise-none-owner-unstarted-omitted",

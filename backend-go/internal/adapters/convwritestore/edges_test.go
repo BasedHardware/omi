@@ -361,10 +361,10 @@ func TestConcurrentCorrections(t *testing.T) {
 
 func TestStarredProjection(t *testing.T) {
 	f := open(t, nil)
-	now := f.store.Clock.Now()
-	f.seed(t, "id", row{"record_lane_owner": "batch_sync_v1", "home_transcription_deadline_at": now.Add(time.Hour), "structured": row{"title": "Discussion notes"}, "transcript_segments": []any{}})
+	f.seed(t, "id", row{"record_lane_owner": "batch_sync_v1", "structured": row{"title": "Discussion notes"}, "transcript_segments": []any{}})
 	out := f.metadata(t, request{ID: "id", Action: "starred", Flag: true}, 200)
-	if obj(out["conversation"])["status"] != "processing" || f.read(t, "id")["status"] != "completed" {
+	shown := obj(out["conversation"])
+	if shown["status"] != "completed" || obj(shown["structured"])["title"] != "" || obj(f.read(t, "id")["structured"])["title"] != "Discussion notes" {
 		t.Fatal(out)
 	}
 }

@@ -182,7 +182,7 @@ func (f listFixture) comparePlainCapture(body []byte, compact bool) {
 	if err != nil || !ok {
 		f.t.Fatalf("plain row: %v", err)
 	}
-	want, err := f.store.projectList([]readmodel.Row{row}, nil, false, compact, listNow)
+	want, err := f.store.projectList([]readmodel.Row{row}, false, compact, listNow)
 	if err != nil || !bytes.Equal(body, want) {
 		f.t.Fatalf("plain list: %v\n%s\nwant %s", err, body, want)
 	}

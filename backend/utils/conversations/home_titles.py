@@ -292,7 +292,9 @@ def hidden_legacy_recording(row):
         or row.get('record_lane_owner') not in ('batch_live_v1', 'batch_sync_v1')
     ):
         return False
-    structured = row.get('structured') or {}
+    structured, segments = row.get('structured'), row.get('transcript_segments')
+    if not isinstance(structured, Mapping):
+        structured = {}
     return not (
         str(row.get('user_title') or '').strip()
         or str(structured.get('title') or '').strip()
@@ -300,6 +302,6 @@ def hidden_legacy_recording(row):
         or row.get('record_projection_revision')
         or any(
             isinstance(seg, dict) and str(seg.get('text') or '').strip()
-            for seg in (row.get('transcript_segments') or ())
+            for seg in (segments if isinstance(segments, list) else ())
         )
     )

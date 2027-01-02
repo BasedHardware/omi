@@ -6,8 +6,8 @@ Run from backend/ of a BasedHardware/omi checkout, with no credentials and a syn
   GOOGLE_APPLICATION_CREDENTIALS=/nonexistent .venv/bin/python \
   ../backend-go/internal/adapters/conversationviews/readmodel/rowvisible/testdata/gen_cases.py
 
-Every row is synthetic. The oracle's two clock reads (settling and bridge expiry) are pinned to NOW. The four default-on
-kill switches the oracle reads are unset, as in every deploy config, so they read on.
+Every row is synthetic. The oracle's two clock reads (settling and bridge expiry) are pinned to NOW. The default-on
+kill switch the oracle reads is unset, as in every deploy config, so it reads on.
 """
 
 import base64
@@ -18,9 +18,6 @@ from datetime import datetime, timedelta, timezone
 
 for name in (
     'HOME_HIDE_BELOW_FLOOR_ROWS',
-    'HOME_TRANSCRIPTION_PRESENTATION_GATE',
-    'HOME_TRANSCRIPTION_SEAL_WAIT_ENABLED',
-    'HOME_TRANSCRIPTION_QUEUE_HOLD_ENABLED',
 ):
     os.environ.pop(name, None)
 sys.path.insert(0, os.getcwd())
@@ -230,6 +227,10 @@ TITLES = {
 }
 for key, structured in TITLES.items():
     EXTRAS[f'transcribing-title-{key}'] = {**TRANSCRIBING, 'structured': structured}
+EXTRAS['transcribing-go-checkpoint'] = {**TRANSCRIBING, 'finished_at': ago(hours=3), 'go_recording_state': 'transcribing'}
+EXTRAS['transcribing-blank-words'] = {**TRANSCRIBING, 'transcript_segments': [{'text': ' '}, 'x']}
+EXTRAS['transcribing-projected'] = {**TRANSCRIBING, 'record_projection_revision': 1}
+EXTRAS['transcribing-uniterable-transcript'] = {**TRANSCRIBING, 'transcript_segments': 7}
 EXTRAS['transcribing-user-title-blank'] = {**TRANSCRIBING, 'user_title': ' '}
 EXTRAS['truthy-recording-zero'] = {'recording': 0}
 EXTRAS['truthy-recording-empty-string'] = {'recording': ''}
