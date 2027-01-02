@@ -155,6 +155,48 @@ def may_route_to_go(rules, method, path):
     return False
 
 
+def guard_python(snapshot, python):
+    """Prove fallback coverage, allowing extra exceptions during staggered rolls.
+
+    As in invert(), method/query/header waves don't count as fallbacks. An
+    unconditional service split (sync, listen, integration) already owns its path.
+    """
+    if not python:
+        raise ValueError('empty Python route dump')
+    matcher = canary._matcher(snapshot)
+    default = urlmap.default_target(matcher)
+    if default == {'service': canary.INCUMBENT}:
+        return {'default': 'backend'}
+    if default != {'service': canary.TARGET} or urlmap.mode(matcher) != 'route':
+        raise ValueError('unexpected api.omi.me default or matcher mode')
+
+    exact, prefixes, templates = set(), set(), set()
+    for rule in matcher['routeRules']:
+        if not rule.get('service') or canary._to_apid(rule):
+            continue
+        for match in rule['matchRules']:
+            if set(match) == {'fullPathMatch'}:
+                exact.add(match['fullPathMatch'])
+            elif set(match) == {'prefixMatch'}:
+                prefixes.add(match['prefixMatch'])
+            elif set(match) == {'pathTemplateMatch'} and rule['service'] == canary.INCUMBENT:
+                templates.add(match['pathTemplateMatch'])
+
+    def covered(path):
+        # Only the literal stem is guaranteed for every parameter value.
+        if path.partition('*')[0].startswith(tuple(prefixes)):
+            return True
+        if '*' in path:
+            return path in templates
+        return path in exact or any(urlmap._template_regex(t).fullmatch(path) for t in templates)
+
+    missing = sorted({f"{r['method']} {r['path']}" for r in python if not covered(pattern(r['path']))})
+    if missing:
+        raise ValueError('Release must regenerate api.omi.me Python exceptions before promotion. '
+                         'Uncovered routes: ' + ', '.join(missing))
+    return {'default': 'apid', 'checked': len(python)}
+
+
 def verified_source(snapshot, apid, python):
     """Prove the entire fallback, including templates, without sampling path parameters."""
     source = deepcopy(snapshot)

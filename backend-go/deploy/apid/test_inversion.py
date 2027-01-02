@@ -53,16 +53,44 @@ def test_order_split_cors_unknown_and_nested_wildcard():
     assert urlmap.resolve(b, 'POST', '/v2/sync-local-files') == {'service': SYNC}
 
 
+def test_python_promotion_stops_until_live_map_covers_candidate(tmp_path, capsys):
+    candidate = PYTHON + [{'method': 'POST', 'path': '/v1/telemetry/auth-storage-starts'}]
+    snapshot, dump = tmp_path / 'live.json', tmp_path / 'python.json'
+    args = ['guard-python', str(snapshot), str(dump)]
+    dump.write_text(json.dumps(candidate))
+    snapshot.write_text(json.dumps(wave_plan.go_default(staged(), GO, PYTHON)))
+    with pytest.raises(SystemExit) as stop:
+        wave_plan.main(args)
+    assert stop.value.code != 0
+    assert 'POST /v1/telemetry/auth-storage-starts' in capsys.readouterr().err
+    snapshot.write_text(json.dumps(wave_plan.go_default(staged(), GO, candidate)))
+    assert wave_plan.main(args) == 0
+
+
+def test_python_fallback_checks_entire_template_and_ignores_conditional_rules():
+    snapshot = wave_plan.go_default(staged(), GO, PYTHON)
+    inversion.guard_python(snapshot, PYTHON + [{'method': 'POST', 'path': '/v1/things/new'}])
+    with pytest.raises(ValueError, match='Uncovered routes'):
+        inversion.guard_python(snapshot, [{'method': 'GET', 'path': '/v1/{resource}/latest'}])
+    rules = canary._matcher(snapshot)['routeRules']
+    rule = next(r for r in rules if {'prefixMatch': '/v1/things/'} in r['matchRules'])
+    rule['matchRules'][0]['headerMatches'] = [{'headerName': ':method', 'exactMatch': 'GET'}]
+    with pytest.raises(ValueError, match='POST /v1/things'):
+        inversion.guard_python(snapshot, PYTHON)
+    with pytest.raises(ValueError, match='empty'):
+        inversion.guard_python(snapshot, [])
+
+
 def test_diff_cli_binds_candidate_and_replays_query(tmp_path, capsys):
     def write(name, data):
         (tmp_path / name).write_text(json.dumps(data))
         return str(tmp_path / name)
 
     args = ['--apid', write('go', GO), '--python', write('py', PYTHON)]
-    source = write('map', {**staged(), 'kind': 'compute#urlMap'})
+    source = write('map', {**staged(), 'kind': 'compute#urlMap', 'status': {}})
     assert wave_plan.main(['convert', source, '--default-backend', 'apid', *args]) == 0
     result = json.loads(capsys.readouterr().out)
-    assert 'kind' not in result
+    assert 'kind' not in result and 'status' not in result
     rows = write('rows', {'method': 'GET', 'path': '/v1/things/latest', 'query': 'ok=1',
                           'headers': [['x-synthetic', 'private-example']]})
     cmd = ['diff', source, write('out', result), *args, '--replay', rows]

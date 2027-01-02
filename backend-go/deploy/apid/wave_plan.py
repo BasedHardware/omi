@@ -14,6 +14,7 @@ printed patch itself behind the map fingerprint.
   python3 wave_plan.py current URLMAP.json --wave 2A
   python3 wave_plan.py plan URLMAP.json --wave 2A --from-weight 0 --to-weight 10
   python3 wave_plan.py gate OBSERVATION.json --wave 2A --revision <40 hex> --weight 10 [--accept-unobserved "GET /x" ...]
+  python3 wave_plan.py guard-python URLMAP.json PYTHON_ROUTES.json
   python3 wave_plan.py guard URLMAP.json MANIFEST.yaml   # gcp_backend.yml apid-install/rollback
   python3 wave_plan.py convert URLMAP.json > CONVERTED.json
   python3 wave_plan.py diff URLMAP.json CONVERTED.json [--apid APID_ROUTES.json --python PYTHON_ROUTES.json]
@@ -676,7 +677,7 @@ def manifest_allowlist(manifest: str) -> list[str]:
     return found[0].split(',')
 
 
-OUTPUT_ONLY = ('kind', 'id', 'creationTimestamp', 'selfLink')
+OUTPUT_ONLY = ('kind', 'id', 'creationTimestamp', 'selfLink', 'status')
 
 
 def convert(snapshot: dict) -> dict:
@@ -1028,6 +1029,9 @@ def main(argv: list[str]) -> int:
                    help='observed apid backend service timeoutSec, required for mcp-read-post forward plans')
     p.add_argument('--accept-low-traffic', default='', metavar='WHO',
                    help='who accepted planning a wave below the request floor (echoed on stderr)')
+    b = sub.add_parser('guard-python')
+    b.add_argument('snapshot', type=Path)
+    b.add_argument('python_routes', type=Path)
     r = sub.add_parser('guard')
     r.add_argument('snapshot', type=Path)
     r.add_argument('manifest', type=Path)
@@ -1094,6 +1098,8 @@ def main(argv: list[str]) -> int:
                 print(json.dumps(urlmap.counts(canary._matcher(result))), file=sys.stderr)
             else:
                 result = convert(snapshot)
+        elif args.command == 'guard-python':
+            result = inversion.guard_python(load(args.snapshot), load(args.python_routes))
         elif args.command == 'guard':
             manifest = args.manifest.read_text()
             result = guard(json.loads(args.snapshot.read_text()), manifest_allowlist(manifest), manifest,
