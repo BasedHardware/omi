@@ -269,6 +269,29 @@ class BuildSearchQueryTest(unittest.TestCase):
         self.assertEqual(query, "all:electron AND cat:physics.acc-ph")
 
 
+    def test_every_word_of_a_title_and_author_stays_in_its_field(self):
+        query = main._build_search_query({"title": "Attention Is All You Need", "author": "Ashish Vaswani"})
+        self.assertEqual(query, 'ti:(Attention Is All You Need) AND au:"Ashish Vaswani"')
+
+    def test_a_multi_word_query_does_not_drop_the_other_filters(self):
+        query = main._build_search_query({"query": "capsule networks", "author": "Geoffrey Hinton", "category": "cs.LG"})
+        self.assertEqual(query, 'all:(capsule networks) AND au:"Geoffrey Hinton" AND cat:cs.lg')
+
+    def test_several_authors_are_searched_one_by_one(self):
+        both = 'au:"Ashish Vaswani" AND au:"Noam Shazeer"'
+        for author in ("Ashish Vaswani and Noam Shazeer", "Ashish Vaswani & Noam Shazeer", "Ashish Vaswani, Noam Shazeer"):
+            self.assertEqual(main._build_search_query({"author": author}), both)
+        self.assertEqual(main._build_search_query({"author": "Hinton, Geoffrey"}), "au:Hinton AND au:Geoffrey")
+
+    def test_quotes_in_an_author_do_not_end_the_phrase_early(self):
+        self.assertEqual(main._build_search_query({"author": 'Geoffrey "Geoff" Hinton'}), 'au:"Geoffrey Geoff Hinton"')
+
+    def test_search_author_sends_the_full_name_as_a_phrase(self):
+        with patch.object(main, "_request_arxiv", new=AsyncMock(return_value=EMPTY_ATOM_FEED)) as request:
+            _run(main.search_author({"author": "Geoffrey Hinton"}))
+        self.assertEqual(request.await_args.args[0]["search_query"], 'au:"Geoffrey Hinton"')
+
+
 class SanitizerAndHelperTests(unittest.TestCase):
     def test_clean_text(self):
         self.assertEqual(main._clean_text(None), "")
