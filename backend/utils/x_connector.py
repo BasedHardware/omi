@@ -460,6 +460,14 @@ def _save_sync_state(uid: str, fields: Dict[str, Any]) -> None:
     users_db.set_integration(uid, INTEGRATION_KEY, fields, during_grace=True)
 
 
+def _x_connection_active(uid: str, expected_gen: int) -> bool:
+    """True while X has not been disconnected or rotated past ``expected_gen``."""
+    current = users_db.get_integration(uid, INTEGRATION_KEY) or {}
+    if current.get('connected') is False:
+        return False
+    return int(current.get('connection_generation') or 0) == expected_gen
+
+
 async def sync_x_for_user(uid: str, *, background_flex: Optional[PromotionFlexRunRouter] = None) -> Dict:
     """Pull new X posts, store raw, extract memories. Returns a summary dict."""
     if await run_blocking(db_executor, account_deletion_blocks_user_work, uid):
@@ -467,6 +475,9 @@ async def sync_x_for_user(uid: str, *, background_flex: Optional[PromotionFlexRu
     sync_context = IntegrationTelemetryContext(integration_name=X, operation='sync_posts', uid=uid)
     emit_sync_attempted(sync_context)
     integ = await run_blocking(db_executor, users_db.get_integration, uid, INTEGRATION_KEY) or {}
+    if integ.get('connected') is False:
+        return {'success': False, 'skipped': 'disconnected', 'new_posts': 0, 'memories_created': 0}
+    start_gen = int(integ.get('connection_generation') or 0)
     # Mark syncing so the desktop can show live progress while this runs in the
     # background (the OAuth callback kicks this off as a background task).
     await run_blocking(db_executor, _save_sync_state, uid, {'syncing': True})
@@ -566,11 +577,20 @@ async def sync_x_for_user(uid: str, *, background_flex: Optional[PromotionFlexRu
         # Vector-index the raw posts so agents can semantically search the actual
         # tweets (not just the extracted memories) via the MCP search_x_posts tool.
         # Chunk to stay within Pinecone's per-upsert vector limit (~100).
+        # Re-check connection_generation before and after upserts so a concurrent
+        # disconnect (which increments connection_generation BEFORE purging ns_x)
+        # cannot be raced by stale sync writes.
         items_to_index = [
             {'post_id': p['id'], 'content': p.get('text', ''), 'kind': p.get('kind', 'tweet')} for p in pending_posts
         ]
+        disconnected_mid_sync = False
+        indexed_any = False
         for i in range(0, len(items_to_index), 100):
+            if not await run_blocking(db_executor, _x_connection_active, uid, start_gen):
+                disconnected_mid_sync = True
+                break
             chunk = items_to_index[i : i + 100]
+            indexed_any = True
             for attempt in range(2):
                 try:
                     await run_blocking(db_executor, upsert_x_post_vectors_batch, uid, chunk)
@@ -584,6 +604,22 @@ async def sync_x_for_user(uid: str, *, background_flex: Optional[PromotionFlexRu
                             uid,
                             type(e).__name__,
                         )
+        if not disconnected_mid_sync and indexed_any:
+            if not await run_blocking(db_executor, _x_connection_active, uid, start_gen):
+                disconnected_mid_sync = True
+        if disconnected_mid_sync:
+            if indexed_any:
+                try:
+                    await run_blocking(db_executor, delete_x_post_vectors, uid)
+                    await run_blocking(db_executor, _save_sync_state, uid, {'ns_x_cleanup_pending': False})
+                except Exception as cleanup_error:
+                    logger.error(
+                        'x_connector: post-race ns_x cleanup failed uid=%s (error_type=%s); stays pending',
+                        uid,
+                        type(cleanup_error).__name__,
+                    )
+            await run_blocking(db_executor, _save_sync_state, uid, {'syncing': False})
+            return {'success': False, 'skipped': 'disconnected', 'new_posts': written, 'memories_created': 0}
         extraction_llm = (
             background_flex.llm_for_uid(
                 uid,
@@ -676,9 +712,31 @@ def connection_status(uid: str) -> Dict:
 
 
 def disconnect(uid: str) -> None:
-    delete_x_post_vectors(uid)
-    users_db.set_integration(uid, INTEGRATION_KEY, {'connected': False, 'access_token': '', 'refresh_token': ''})
+    """Stop X ingestion immediately, fence in-flight syncs, then purge ns_x vectors."""
+    integ = users_db.get_integration(uid, INTEGRATION_KEY) or {}
+    next_gen = int(integ.get('connection_generation') or 0) + 1
+    users_db.set_integration(
+        uid,
+        INTEGRATION_KEY,
+        {
+            'connected': False,
+            'access_token': '',
+            'refresh_token': '',
+            'connection_generation': next_gen,
+            'ns_x_cleanup_pending': True,
+        },
+    )
     _unregister_user(uid)
+    try:
+        delete_x_post_vectors(uid)
+    except Exception as e:
+        logger.error(
+            'x_connector: ns_x vector cleanup failed after disconnect uid=%s (error_type=%s); marked pending',
+            uid,
+            type(e).__name__,
+        )
+        return
+    users_db.set_integration(uid, INTEGRATION_KEY, {'ns_x_cleanup_pending': False})
 
 
 # ----------------------------------------------------------------------------

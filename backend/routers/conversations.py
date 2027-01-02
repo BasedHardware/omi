@@ -3758,7 +3758,12 @@ def delete_action_item(data: DeleteActionItemRequest, conversation_id: str, uid=
     for ai in matching:
         action_items_db.delete_action_item(uid, ai['id'])
         if ai.get('due_at') and not ai.get('completed'):
-            sync_action_item_reminder(user_id=uid, action_item_id=ai['id'], description='', completed=True, due_at=None)
+            try:
+                sync_action_item_reminder(
+                    user_id=uid, action_item_id=ai['id'], description='', completed=True, due_at=None
+                )
+            except Exception as e:
+                logger.error(f'Failed to cancel deleted action item reminder: {e}')
     return {"status": "Ok"}
 
 

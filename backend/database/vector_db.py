@@ -1529,6 +1529,8 @@ def search_transcript_chunks(
 def delete_transcript_chunk_vectors(uid: str, conversation_id: str, *, raise_on_failure: bool = False) -> None:
     """Delete all chunk vectors for one conversation (id-prefix listing on serverless)."""
     if index is None:
+        if raise_on_failure:
+            raise RuntimeError('Pinecone index not initialized for transcript chunk vector delete')
         return
     _delete_chunks(uid, conversation_id, raise_on_failure=raise_on_failure)
 

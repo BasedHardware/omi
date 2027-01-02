@@ -71,3 +71,11 @@ def test_summary_upsert_reports_actual_provider_write(monkeypatch):
     assert vector_db.upsert_vector2('uid', 'conv', [0.1], {}) is True
     assert index.upsert.call_args.kwargs['namespace'] == 'ns1'
     assert index.upsert.call_args.kwargs['vectors'][0]['id'] == 'uid-conv'
+
+
+def test_delete_transcript_chunk_vectors_strict_raises_when_index_none(monkeypatch):
+    monkeypatch.setattr(vector_db, 'index', None)
+    monkeypatch.setattr(vector_db, 'pinecone_enabled', lambda: True)
+    vector_db.delete_transcript_chunk_vectors('uid', 'conv')
+    with pytest.raises(RuntimeError, match='Pinecone index not initialized'):
+        vector_db.delete_transcript_chunk_vectors('uid', 'conv', raise_on_failure=True)

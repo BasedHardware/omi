@@ -49,25 +49,105 @@ def pending_sync(monkeypatch):
     return post, integration_updates
 
 
-def test_disconnect_keeps_integration_until_vectors_are_deleted(monkeypatch):
+def test_disconnect_stops_ingestion_before_deleting_vectors_and_marks_pending_on_failure(monkeypatch):
+    events = []
+    state = {'connected': True, 'connection_generation': 2}
+
+    def get_integration(_uid, _key):
+        return dict(state)
+
+    def set_integration(_uid, _key, payload, **_kwargs):
+        events.append(('set_integration', dict(payload)))
+        state.update(payload)
+
+    def unregister(_uid):
+        events.append(('unregister', _uid))
+
     delete = Mock(side_effect=[TimeoutError(), None])
-    clear, unregister = Mock(), Mock()
-    monkeypatch.setattr(x_connector, 'delete_x_post_vectors', delete)
-    monkeypatch.setattr(x_connector.users_db, 'set_integration', clear)
+
+    def delete_vectors(uid):
+        events.append(('delete_x_post_vectors', uid))
+        return delete(uid)
+
+    monkeypatch.setattr(x_connector.users_db, 'get_integration', get_integration)
+    monkeypatch.setattr(x_connector.users_db, 'set_integration', set_integration)
     monkeypatch.setattr(x_connector, '_unregister_user', unregister)
+    monkeypatch.setattr(x_connector, 'delete_x_post_vectors', delete_vectors)
 
-    with pytest.raises(TimeoutError):
-        x_connector.disconnect('uid-1')
-    delete.assert_called_once_with('uid-1')
-    clear.assert_not_called()
-    unregister.assert_not_called()
-
+    # First disconnect: Pinecone fails, yet ingestion is stopped immediately and cleanup stays pending.
     x_connector.disconnect('uid-1')
-    assert delete.call_count == 2
-    clear.assert_called_once_with(
-        'uid-1', x_connector.INTEGRATION_KEY, {'connected': False, 'access_token': '', 'refresh_token': ''}
+    assert events == [
+        (
+            'set_integration',
+            {
+                'connected': False,
+                'access_token': '',
+                'refresh_token': '',
+                'connection_generation': 3,
+                'ns_x_cleanup_pending': True,
+            },
+        ),
+        ('unregister', 'uid-1'),
+        ('delete_x_post_vectors', 'uid-1'),
+    ]
+    assert state['connected'] is False
+    assert state['ns_x_cleanup_pending'] is True
+
+    # Retry disconnect: cleanup succeeds and clears the pending marker.
+    events.clear()
+    x_connector.disconnect('uid-1')
+    assert events[-2:] == [
+        ('delete_x_post_vectors', 'uid-1'),
+        ('set_integration', {'ns_x_cleanup_pending': False}),
+    ]
+    assert state['ns_x_cleanup_pending'] is False
+    assert state['connection_generation'] == 4
+
+
+@pytest.mark.anyio
+async def test_inflight_sync_repurges_vectors_if_disconnect_races_with_upsert(monkeypatch, pending_sync):
+    state = {'connected': True, 'x_user_id': 'x-user', 'connection_generation': 1}
+    monkeypatch.setattr(x_connector.users_db, 'get_integration', lambda *_a: dict(state))
+    delete_mock = Mock()
+    monkeypatch.setattr(x_connector, 'delete_x_post_vectors', delete_mock)
+
+    def racing_upsert(uid, chunk):
+        # Simulate disconnect completing while the upsert RPC is in flight.
+        state['connected'] = False
+        state['connection_generation'] = 2
+        state['ns_x_cleanup_pending'] = True
+        return len(chunk)
+
+    extract_mock = Mock()
+    monkeypatch.setattr(x_connector, 'upsert_x_post_vectors_batch', racing_upsert)
+    monkeypatch.setattr(x_connector, '_extract_and_index', extract_mock)
+
+    result = await x_connector.sync_x_for_user('uid-1')
+    assert result['skipped'] == 'disconnected'
+    delete_mock.assert_called_once_with('uid-1')
+    extract_mock.assert_not_called()
+
+
+@pytest.mark.anyio
+async def test_inflight_sync_skips_upsert_when_disconnected_before_chunk(monkeypatch, pending_sync):
+    reads = iter([{'connected': True, 'x_user_id': 'x-user', 'connection_generation': 1}])
+    monkeypatch.setattr(
+        x_connector.users_db,
+        'get_integration',
+        lambda *_a: next(reads, {'connected': False, 'connection_generation': 2}),
     )
-    unregister.assert_called_once_with('uid-1')
+    upsert_mock = Mock()
+    delete_mock = Mock()
+    extract_mock = Mock()
+    monkeypatch.setattr(x_connector, 'upsert_x_post_vectors_batch', upsert_mock)
+    monkeypatch.setattr(x_connector, 'delete_x_post_vectors', delete_mock)
+    monkeypatch.setattr(x_connector, '_extract_and_index', extract_mock)
+
+    result = await x_connector.sync_x_for_user('uid-1')
+    assert result['skipped'] == 'disconnected'
+    upsert_mock.assert_not_called()
+    delete_mock.assert_not_called()
+    extract_mock.assert_not_called()
 
 
 @pytest.mark.anyio
