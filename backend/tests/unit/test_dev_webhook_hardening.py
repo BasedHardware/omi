@@ -139,6 +139,18 @@ async def test_open_circuit_queues_nothing_once_delivery_is_blocked(env, send):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize('send', ['day_summary', 'button_event'])
+async def test_open_circuit_queues_nothing_when_dispatch_authorization_is_blocked(env, send, monkeypatch):
+    env.breaker.allow_request.return_value = False
+    monkeypatch.setattr(webhooks, '_authorize_unsent_dispatch', AsyncMock(side_effect=RuntimeError('privacy blocked')))
+    if send == 'day_summary':
+        await webhooks.day_summary_webhook('uid', 'summary', {'date': '2026-12-31'})
+    else:
+        await webhooks.button_event_webhook('uid', **EVENT)
+    env.dlq.assert_not_called()
+
+
+@pytest.mark.asyncio
 async def test_open_circuit_day_summary_of_a_removed_source_is_not_queued(env):
     env.breaker.allow_request.return_value = False
     webhooks._check_summary_source.side_effect = webhooks._SourceRemoved()

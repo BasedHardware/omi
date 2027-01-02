@@ -902,8 +902,10 @@ async def _button_event_webhook_serialized(
     if not cb.allow_request():
         logger.info(f'button_event_webhook: circuit breaker open for {_redact_webhook_url(webhook_url)[:80]}')
         try:
+            await _authorize_unsent_dispatch()
             await _check_before_queueing(uid, _DELIVERY_EVENTS['button_event_webhook'])
-        except DeliveryBlocked:
+        except Exception as e:
+            logger.info(f'button_event_webhook: not queued ({type(e).__name__})')
             return
         await run_blocking(
             db_executor,
