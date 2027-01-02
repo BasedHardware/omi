@@ -16,7 +16,7 @@ omi
 |-- chat
 |-- auth           login | logout | status | whoami | refresh
 |-- config         show | path | set | profile {list, use, delete}
-|-- memory         list | get | create | update | delete
+|-- memory         list | get | create | update | delete | export
 |-- conversation   list | get | create | from-segments | update | delete
 |-- action-item    list | get | create | update | complete | delete
 |-- goal           list | get | create | update | progress | history | delete
@@ -62,6 +62,7 @@ omi
 | `omi memory create` | Create a new memory. |
 | `omi memory update` | Update an existing memory. |
 | `omi memory delete` | Delete a memory by ID. |
+| `omi memory export` | Export memories to a file or stdout (JSON, CSV, Markdown). |
 
 **`omi conversation`** — Conversations — captured & processed audio + text.
 

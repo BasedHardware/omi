@@ -1,8 +1,14 @@
 """``omi memory`` — facts and learnings about the user."""
 
-from __future__ import annotations
-
-from typing import TYPE_CHECKING, Optional
+import csv
+import io
+import json
+import os
+import sys
+import tempfile
+from enum import Enum
+from pathlib import Path
+from typing import TYPE_CHECKING, Any, Optional
 
 import typer
 from rich.markup import escape
@@ -76,9 +82,7 @@ def get_memory(
     ctx = _ctx(typer_ctx)
     with ctx.make_client() as client:
         # The developer API rejects offset + limit above 5,000.
-        item = client.find_by_id(
-            "/v1/dev/user/memories", memory_id, "Memory", page_size=100, max_pages=50
-        )
+        item = client.find_by_id("/v1/dev/user/memories", memory_id, "Memory", page_size=100, max_pages=50)
     ctx.renderer.emit(item, title="memory")
 
 
@@ -143,3 +147,191 @@ def delete_memory(
     if ctx.renderer.json_mode:
         ctx.renderer.emit(result)
     ctx.renderer.success(f"Deleted memory [bold]{escape(memory_id)}[/bold].")
+
+
+class ExportFormat(str, Enum):
+    json = "json"
+    csv = "csv"
+    md = "md"
+    markdown = "markdown"
+
+
+def spreadsheet_text(value: Any) -> str:
+    """Render one exported field as spreadsheet-safe text.
+
+    Prefixes text starting with =, +, -, @, \\t, \\r, \\n with an apostrophe
+    to prevent formula injection upon spreadsheet import.
+    """
+    if value is None:
+        return ""
+    if isinstance(value, str):
+        text = value
+    elif isinstance(value, (dict, list)):
+        text = json.dumps(value, ensure_ascii=False)
+    else:
+        text = str(value)
+    if text.lstrip().startswith(("=", "+", "-", "@")) or text.startswith(("\t", "\r", "\n")):
+        return "'" + text
+    return text
+
+
+def _memories_to_csv(items: list[dict[str, Any]]) -> str:
+    output = io.StringIO()
+    # Prepend UTF-8 BOM so Excel/Sheets decode UTF-8 correctly
+    output.write("\ufeff")
+    fieldnames = ["id", "category", "visibility", "content", "tags", "created_at", "updated_at"]
+    writer = csv.DictWriter(output, fieldnames=fieldnames, extrasaction="ignore", lineterminator="\n")
+    writer.writeheader()
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        row: dict[str, str] = {}
+        for field in fieldnames:
+            val = item.get(field)
+            if field == "tags" and isinstance(val, list):
+                val = ", ".join(str(t) for t in val)
+            row[field] = spreadsheet_text(val)
+        writer.writerow(row)
+    return output.getvalue()
+
+
+def _safe_inline_md(value: Any, default: str = "") -> str:
+    if value is None:
+        return default
+    return str(value).replace("\r", " ").replace("\n", " ").replace("`", "'")
+
+
+def _memories_to_markdown(items: list[dict[str, Any]]) -> str:
+    dict_items = [m for m in items if isinstance(m, dict)]
+    lines = [
+        "---",
+        "type: omi-memories",
+        f"total: {len(dict_items)}",
+        "---",
+        "",
+        "# Memories Export",
+        "",
+    ]
+    if not dict_items:
+        lines.append("_No memories found._")
+        return "\n".join(lines) + "\n"
+
+    for m in dict_items:
+        m_id = _safe_inline_md(m.get("id"), "unknown")
+        cat = _safe_inline_md(m.get("category"), "uncategorized")
+        vis = _safe_inline_md(m.get("visibility"), "private")
+        raw_content = m.get("content", "")
+        content = "" if raw_content is None else str(raw_content)
+        created = _safe_inline_md(m.get("created_at"), "")
+        raw_tags = m.get("tags")
+        tags = [t for t in raw_tags if t is not None] if isinstance(raw_tags, list) else []
+        tag_str = ", ".join(f"`#{_safe_inline_md(t)}`" for t in tags) if tags else ""
+
+        lines.append(f"### Memory `{m_id}`")
+        lines.append(f"- **Category:** {cat}")
+        lines.append(f"- **Visibility:** {vis}")
+        if created:
+            lines.append(f"- **Created:** {created}")
+        if tag_str:
+            lines.append(f"- **Tags:** {tag_str}")
+        lines.append("")
+        lines.append(content)
+        lines.append("")
+    return "\n".join(lines)
+
+
+def _write_text_atomic(path: Path, content: str) -> None:
+    tmp_path: Optional[Path] = None
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with tempfile.NamedTemporaryFile(
+            mode="w",
+            encoding="utf-8",
+            errors="replace",
+            newline="",
+            dir=path.parent,
+            delete=False,
+        ) as tmp:
+            tmp_path = Path(tmp.name)
+            tmp.write(content)
+        os.replace(tmp_path, path)
+    except OSError as exc:
+        if tmp_path is not None:
+            try:
+                tmp_path.unlink(missing_ok=True)
+            except OSError:
+                pass
+        raise UsageError(message=f"Could not write export to {path}: {exc}") from exc
+    except BaseException:
+        if tmp_path is not None:
+            try:
+                tmp_path.unlink(missing_ok=True)
+            except OSError:
+                pass
+        raise
+
+
+@app.command("export", help="Export memories to a file or stdout (JSON, CSV, Markdown).")
+def export_memories(
+    typer_ctx: typer.Context,
+    format: ExportFormat = typer.Option(
+        ExportFormat.json,
+        "--format",
+        "-f",
+        help="Export format (json, csv, md, markdown).",
+    ),
+    output: Optional[Path] = typer.Option(
+        None,
+        "--output",
+        "-o",
+        help="Output file path (prints to stdout if omitted).",
+    ),
+    categories: Optional[str] = typer.Option(
+        None,
+        "--categories",
+        help="Comma-separated category filter (e.g. 'work,skills').",
+    ),
+) -> None:
+    ctx = _ctx(typer_ctx)
+    fmt = format.value
+    if output is None and ctx.renderer.json_mode and fmt != "json":
+        raise UsageError(message="Use --output with a non-JSON format in --json mode.")
+    if output is not None and output.exists() and output.is_dir():
+        raise UsageError(message=f"Output path is a directory: {output}")
+
+    params: dict[str, Any] = {}
+    if categories:
+        params["categories"] = categories
+    with ctx.make_client() as client:
+        # The developer API rejects offset + limit above 5,000.
+        items, unfinished = client.list_all_rows(
+            "/v1/dev/user/memories",
+            params=params,
+            page_size=100,
+            max_offset_limit=5000,
+        )
+
+    if fmt == "json":
+        content = json.dumps(items, indent=2)
+    elif fmt == "csv":
+        content = _memories_to_csv(items)
+    else:  # md or markdown
+        content = _memories_to_markdown(items)
+
+    if output is not None:
+        _write_text_atomic(output, content)
+        if unfinished is None:
+            ctx.renderer.success(f"Exported {len(items)} memories to [bold]{escape(str(output))}[/bold]")
+        else:
+            ctx.renderer.warn(f"Exported {len(items)} memories (incomplete) to [bold]{escape(str(output))}[/bold]")
+    else:
+        if ctx.renderer.json_mode and fmt == "json":
+            ctx.renderer.emit(items)
+        else:
+            out_text = content if content.endswith("\n") else content + "\n"
+            encoding = getattr(sys.stdout, "encoding", None) or "utf-8"
+            sys.stdout.write(out_text.encode(encoding, errors="replace").decode(encoding))
+            sys.stdout.flush()
+
+    if unfinished:
+        raise unfinished

@@ -283,7 +283,8 @@ omi
 │   ├── get <id>
 │   ├── create <content> [--category ...] [--visibility ...] [--tag ...]
 │   ├── update <id> [--content ...] [--category ...] [--visibility ...] [--tag ...]
-│   └── delete <id> [-y]
+│   ├── delete <id> [-y]
+│   └── export [--format json|csv|md] [--output PATH] [--categories ...]
 ├── conversation
 │   ├── list [--limit N] [--start-date ...] [--end-date ...] [--include-transcript]
 │   ├── get <id> [--include-transcript]

@@ -167,6 +167,132 @@ class OmiClient:
             raise unfinished
         return rows, unfinished
 
+    def list_all_rows(
+        self,
+        path: str,
+        *,
+        params: Optional[Mapping[str, Any]] = None,
+        page_size: int = 100,
+        max_offset_limit: int = 5000,
+        max_pages: int = 50,
+    ) -> tuple[list[Any], Optional[CliError]]:
+        """Fetch pages sequentially up to ``max_offset_limit`` (offset + limit ceiling).
+
+        Mirrors ``find_by_id``'s handling of ``X-Omi-List-Truncated``, ``X-Omi-Has-More``,
+        and ``X-Omi-Next-Offset`` headers. Returns ``(rows, unfinished)`` when at least
+        one row was collected; raises ``unfinished`` directly when no rows were returned.
+        """
+        if page_size <= 0 or max_offset_limit <= 0 or max_pages <= 0:
+            raise ValueError("page_size, max_offset_limit, and max_pages must be positive")
+
+        rows: list[Any] = []
+        offset = 0
+        retries = _RetryBudget()
+        unfinished: Optional[CliError] = None
+        pages_read = 0
+
+        while offset < max_offset_limit:
+            if pages_read >= max_pages:
+                unfinished = ServerError(
+                    message=(
+                        f"Export incomplete ({len(rows)} items exported): " f"reached the maximum of {max_pages} pages."
+                    )
+                )
+                break
+            limit = min(page_size, max_offset_limit - offset)
+            query = dict(params or {})
+            query["limit"] = limit
+            query["offset"] = offset
+            try:
+                page, headers = self._request("GET", path, params=query, with_headers=True, retries=retries)
+            except CliError as exc:
+                if not rows:
+                    raise
+                unfinished = CliError(
+                    f"{exc.message}; export is incomplete ({len(rows)} items collected)",
+                    exc.exit_code,
+                    detail=exc.detail,
+                    extra=exc.extra,
+                )
+                break
+
+            pages_read += 1
+            if not isinstance(page, list):
+                unfinished = ServerError(
+                    message=(
+                        f"Unexpected non-list response while exporting; "
+                        f"export is incomplete ({len(rows)} items collected)."
+                    )
+                )
+                break
+
+            rows.extend(page)
+            truncated = headers.get("X-Omi-List-Truncated", "").strip().lower() == "true"
+            more = headers.get("X-Omi-Has-More", "").strip().lower()
+            raw_resume = headers.get("X-Omi-Next-Offset")
+            resume = raw_resume.strip() if raw_resume is not None else ""
+            has_resume = bool(resume)
+
+            if truncated or more == "true" or has_resume:
+                if offset + limit >= max_offset_limit:
+                    unfinished = ServerError(
+                        message=(
+                            f"Export incomplete ({len(rows)} items exported): "
+                            f"reached the API limit of {max_offset_limit} (offset + limit)."
+                        )
+                    )
+                    break
+                if (
+                    not resume
+                    or not resume.isascii()
+                    or not resume.isdecimal()
+                    or len(resume) > max(5, len(str(max_offset_limit)))
+                ):
+                    unfinished = ServerError(
+                        message=(
+                            f"Export incomplete ({len(rows)} items exported): "
+                            "server truncated the list without a valid resume offset."
+                        )
+                    )
+                    break
+                next_offset = int(resume)
+                if not offset < next_offset <= offset + limit:
+                    unfinished = ServerError(
+                        message=(
+                            f"Export incomplete ({len(rows)} items exported): "
+                            f"server returned an out-of-range resume offset ({next_offset})."
+                        )
+                    )
+                    break
+                if next_offset >= max_offset_limit:
+                    unfinished = ServerError(
+                        message=(
+                            f"Export incomplete ({len(rows)} items exported): "
+                            f"reached the API limit of {max_offset_limit} (offset + limit)."
+                        )
+                    )
+                    break
+                offset = next_offset
+            elif not page:
+                break
+            else:
+                next_offset = offset + limit
+                if next_offset >= max_offset_limit:
+                    if more == "false" and len(page) < limit:
+                        break
+                    unfinished = ServerError(
+                        message=(
+                            f"Export incomplete ({len(rows)} items exported): "
+                            f"reached the API limit of {max_offset_limit} (offset + limit)."
+                        )
+                    )
+                    break
+                offset = next_offset
+
+        if not rows and unfinished is not None:
+            raise unfinished
+        return rows, unfinished
+
     def find_by_id(self, path: str, item_id: str, label: str, *, page_size: int, max_pages: int) -> dict[str, Any]:
         """Scan developer lists without treating a budget stop as proof of absence."""
         offset = 0
@@ -280,8 +406,8 @@ class OmiClient:
             for attempt in retrying:
                 with attempt:
                     response = self._http.request(
-                        method, path, params=cleaned_params, json=json_body,
-                        headers=self._bearer_headers_for(path))
+                        method, path, params=cleaned_params, json=json_body, headers=self._bearer_headers_for(path)
+                    )
                     self._maybe_log(method, path, response)
                     if response.status_code >= 500:
                         retry_after = _parse_retry_after(response.headers.get("Retry-After"))
