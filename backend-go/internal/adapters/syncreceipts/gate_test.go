@@ -82,14 +82,17 @@ func TestGateEvaluatesTheAccountsRule(t *testing.T) {
 // Python: test_default_on_names_are_on_without_a_rule_and_off_only_by_an_explicit_false.
 func TestDefaultOnKeysAreOffOnlyByARule(t *testing.T) {
 	c := apitest.CallForTest(t, "owner")
-	for key := range defaultOn {
+	for _, key := range []string{"end_button_by_device", "instant_live_text"} {
 		for _, tc := range []struct {
 			name string
 			gate Gate
 			want bool
 		}{
 			{"no snapshot", Gate{}, true},
-			{"unreadable store", Gate{Snapshot: snapshot()}, true},
+			{"no rule", Gate{Snapshot: snapshot()}, true},
+			{"unreadable store", Gate{Snapshot: func(context.Context, apix.Call) rules.FlagSnapshot {
+				return rules.FlagSnapshot{Configured: true}
+			}}, true},
 			{"rule at 100 %", Gate{Snapshot: snapshot(rules.FlagRule{Key: key, Active: true, Rollout: 100})}, true},
 			{"rule at 0 %", Gate{Snapshot: snapshot(rules.FlagRule{Key: key, Active: true})}, false},
 			{"inactive rule", Gate{Snapshot: snapshot(rules.FlagRule{Key: key, Rollout: 100})}, false},

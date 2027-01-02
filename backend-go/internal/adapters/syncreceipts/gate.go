@@ -26,7 +26,9 @@ var _ api.Experiments = Gate{}
 
 // defaultOn mirrors DEFAULT_ON in Python's config/reliability_experiments.py for the keys Go
 // reads: released for everyone, so only a rule can turn them off.
-var defaultOn = map[string]bool{"end_button_by_device": true, "instant_live_text": true}
+func defaultOn(key string) bool {
+	return key == "end_button_by_device" || key == "instant_live_text"
+}
 
 // Enabled reports whether the key's rule admits the caller's account.
 func (g Gate) Enabled(ctx context.Context, c apix.Call, key string) bool {
@@ -35,10 +37,10 @@ func (g Gate) Enabled(ctx context.Context, c apix.Call, key string) bool {
 		return false
 	}
 	if g.Snapshot == nil {
-		return defaultOn[key]
+		return defaultOn(key)
 	}
 	snapshot := g.Snapshot(ctx, c)
-	if defaultOn[key] && !slices.ContainsFunc(snapshot.Rules, func(r rules.FlagRule) bool { return r.Key == key }) {
+	if defaultOn(key) && !slices.ContainsFunc(snapshot.Rules, func(r rules.FlagRule) bool { return r.Key == key }) {
 		return true
 	}
 	return enabled(snapshot, uid, key)
