@@ -71,9 +71,18 @@ final class OmiBleManager: NSObject {
     }
 
     private let ringReadDiagnostics = OmiRingReadDiagnostics()
-    func setDeviceHealthPolicy(enabled: Bool, epoch: Int64, retire: Bool) {
-        let changed = healthStore.epoch != epoch
-        batteryHistoryQueue.sync {
+    // Main owns callback admission. The store applies the same transitions in FIFO
+    // order, so queued work never reads a later callback's policy.
+    private var diagnosticsEnabled = false
+    private var diagnosticsEpoch: Int64 = 0
+    private var pendingErasures = 0
+
+    func setDeviceHealthPolicy(enabled: Bool, epoch: Int64, retire: Bool, completion: @escaping () -> Void) {
+        let changed = diagnosticsEpoch != epoch
+        diagnosticsEnabled = enabled
+        diagnosticsEpoch = epoch
+        if retire || changed { pendingErasures += 1 }
+        batteryHistoryQueue.async { [self] in
             healthStore.setPolicy(enabled: enabled, epoch: epoch, retire: retire)
             if retire || changed { eraseHistories() }
             if retire || changed || !enabled {
@@ -83,6 +92,15 @@ final class OmiBleManager: NSObject {
                 audioOutageMemory.removeAll()
                 outagePersistGate = OmiOutagePersistGate()
                 reconnectDiagnostics.removeAll()
+                // Battery throttling must not reuse the previous account's baseline.
+                batteryBaselineRehydrated.removeAll()
+                lastPersistedBatteryLevel.removeAll()
+                lastPersistedBatteryTimestampMs.removeAll()
+                lastPersistedBatteryCharging.removeAll()
+            }
+            DispatchQueue.main.async { [self] in
+                if retire || changed { pendingErasures -= 1 }
+                completion()
             }
         }
         if retire || changed || !enabled {
@@ -94,12 +112,8 @@ final class OmiBleManager: NSObject {
             for uuid in connectionStartTimes.keys { connectionStartTimes[uuid] = CheckedIntegerConversion.epochMs() }
             everConnected.removeAll()
             chargingState.removeAll()
-            // Battery throttling must not reuse the previous account's baseline.
-            batteryBaselineRehydrated.removeAll()
-            lastPersistedBatteryLevel.removeAll()
-            lastPersistedBatteryTimestampMs.removeAll()
-            lastPersistedBatteryCharging.removeAll()
         }
+        if retire || changed { observedFirmware.removeAll() }
         if enabled {
             for (uuid, peripheral) in peripherals where peripheral.state == .connected {
                 startHealthSession(uuid)
@@ -190,7 +204,7 @@ final class OmiBleManager: NSObject {
 
     /// Tracks peripherals that have connected at least once (for reconnection counting).
     private func hasEverConnected(_ uuid: String) -> Bool {
-        everConnected.contains(uuid) || healthStore.connectedBefore(uuid)
+        everConnected.contains(uuid) || (diagnosticsEnabled && pendingErasures == 0 && healthStore.hasConnectionEvidence(uuid))
     }
     private var everConnected: Set<String> = []
     // Authorized by Dart's persisted pairing, never by scan discovery.
@@ -560,14 +574,13 @@ final class OmiBleManager: NSObject {
     private var presenceProbeWaiters: [([String: Int]) -> Void] = []
 
     // Keep the existing battery/report queue as the single diagnostics boundary.
-    // Policy changes synchronously exclude main callbacks while updating enabled/epoch.
     private var batteryHistoryQueue: DispatchQueue { healthStore.diagnosticsQueue }
     /// Firmware read this process, on main. A battery sample snapshots it before queueing, so a
     /// firmware read that lands later does not stamp an earlier sample.
     private var observedFirmware: [String: String] = [:]
     private var diagnosticsGeneration = 0
 
-    /// Last battery point written during this process, used to avoid rewriting
+    /// Diagnostics queue only. Last battery point written during this process, used to avoid rewriting
     /// the complete UserDefaults history for every notification.
     private var lastPersistedBatteryLevel: [String: Int] = [:]
     private var lastPersistedBatteryTimestampMs: [String: Int64] = [:]
@@ -592,6 +605,8 @@ final class OmiBleManager: NSObject {
 
     private override init() {
         super.init()
+        diagnosticsEnabled = healthStore.enabled
+        diagnosticsEpoch = healthStore.epoch
         manuallyDisconnected = reconnectIntent.blocked
         batteryHistoryQueue.async { [self] in
             let defaults = UserDefaults.standard
@@ -1624,7 +1639,7 @@ final class OmiBleManager: NSObject {
     }
 
     @objc private func markCleanExit() {
-        batteryHistoryQueue.sync {
+        batteryHistoryQueue.async {
             try? SafeDefaults.store(.bool(false), forKey: "ble_diagnostics_run_open")
         }
     }
@@ -1676,7 +1691,7 @@ final class OmiBleManager: NSObject {
     }
 
     private func recordAudioPacket(uuid: String, value: Data) {
-        guard healthStore.enabled else { return }
+        guard diagnosticsEnabled else { return }
         guard value.count >= 3 else { return }
         let index = Int(value[0]) | (Int(value[1]) << 8)
         let previous = lastPacketIndex[uuid]
@@ -1810,16 +1825,16 @@ final class OmiBleManager: NSObject {
     }
 
     private func recordFirmwareDiagnostics(uuid: String, data: Data) {
-        guard healthStore.enabled else { return }
+        guard diagnosticsEnabled else { return }
         guard let value = OmiBleFirmwareDiagnostics.parse(data, timestampMs: CheckedIntegerConversion.epochMs()) else { return }
         chargingState[uuid] = value["charging"] as? Bool
         if let charging = chargingState[uuid] {
-            rehydrateBatteryBaselineIfNeeded(uuid: uuid)
             let now = CheckedIntegerConversion.epochMs()
-            if lastPersistedBatteryCharging[uuid] == nil, let ts = lastPersistedBatteryTimestampMs[uuid],
-               now - ts <= OmiBleEnergyPolicy.batteryBackfillMaxAgeMs {
-                lastPersistedBatteryCharging[uuid] = charging
-                batteryHistoryQueue.async { [self] in
+            batteryHistoryQueue.async { [self] in
+                rehydrateBatteryBaselineIfNeeded(uuid: uuid)
+                if lastPersistedBatteryCharging[uuid] == nil, let ts = lastPersistedBatteryTimestampMs[uuid],
+                   now - ts <= OmiBleEnergyPolicy.batteryBackfillMaxAgeMs {
+                    lastPersistedBatteryCharging[uuid] = charging
                     let key = Self.batteryHistoryKey(uuid)
                     let history = historyDefaults.array(forKey: key) as? [[String: Any]] ?? []
                     if let updated = OmiBleEnergyPolicy.backfillLatestBatteryCharging(history, charging: charging, nowMs: now) {
@@ -1829,7 +1844,7 @@ final class OmiBleManager: NSObject {
             }
         }
         var stamped = value
-        stamped["identity_epoch"] = healthStore.epoch
+        stamped["identity_epoch"] = diagnosticsEpoch
         stamped["app_build"] = OmiDeviceHealthStore.build
         stamped["firmware"] = firmwareObserved(uuid)
         batteryHistoryQueue.async { [self, stamped] in
@@ -1846,8 +1861,8 @@ final class OmiBleManager: NSObject {
     }
 
     func getExtendedDeviceDiagnostics(uuid: String, completion: @escaping (Result<String, Error>) -> Void) {
-        guard healthStore.enabled else { return completion(.success("{}")) }
-        let epoch = healthStore.epoch
+        guard diagnosticsEnabled else { return completion(.success("{}")) }
+        let epoch = diagnosticsEpoch
         let generation = diagnosticsGeneration
         let samples = rssiHistory[uuid] ?? []
         let snapshot: [String: Any] = [
@@ -1889,7 +1904,7 @@ final class OmiBleManager: NSObject {
             let encoded = try? SafeJSON.data(withJSONObject: data)
             let result = encoded.flatMap { String(data: $0, encoding: .utf8) } ?? "{}"
             DispatchQueue.main.async {
-                let current = self.diagnosticsGeneration == generation && self.healthStore.enabled && self.healthStore.epoch == epoch
+                let current = self.diagnosticsGeneration == generation && self.diagnosticsEnabled && self.diagnosticsEpoch == epoch
                 completion(.success(current ? result : "{}"))
             }
         }
@@ -1951,7 +1966,7 @@ final class OmiBleManager: NSObject {
     ) {
         let ringRead = eventType == "disconnect"
             ? ringReadDiagnostics.disconnected(uuid, now: OmiRingReadDiagnostics.now()) : [:]
-        guard healthStore.enabled else { return }
+        guard diagnosticsEnabled else { return }
         let now = CheckedIntegerConversion.epochMs()
         let startedAt = connectionStartTimes[uuid] ?? 0
         let durationMs: Int64 = (eventType == "disconnect" && startedAt > 0) ? (now - startedAt) : 0
@@ -1973,7 +1988,7 @@ final class OmiBleManager: NSObject {
             "rssiTrend": trend,
         ]
         event.merge(ringRead) { _, observed in observed }
-        event["identity_epoch"] = healthStore.epoch
+        event["identity_epoch"] = diagnosticsEpoch
         event["app_build"] = OmiDeviceHealthStore.build
         event["firmware"] = firmwareObserved(uuid)
         batteryHistoryQueue.async { [self, event] in
@@ -2053,40 +2068,47 @@ final class OmiBleManager: NSObject {
         try? SafeDefaults.store(.int(count + 1), forKey: key, in: defaults)
     }
 
-    func getDeviceDiagnostics(uuid: String) -> BleDeviceDiagnostics {
-        let (history, reconnectCount, failToConnectCount) = batteryHistoryQueue.sync {
+    func getDeviceDiagnostics(uuid: String, completion: @escaping (Result<BleDeviceDiagnostics, Error>) -> Void) {
+        let generation = diagnosticsGeneration
+        let connectedAt = connectionStartTimes[uuid] ?? 0
+        let bytes = nativeBackgroundBytesConsumed[uuid] ?? 0
+        let packets = nativeBackgroundPacketsConsumed[uuid] ?? 0
+        batteryHistoryQueue.async { [self] in
             let defaults = UserDefaults.standard
             let history = historyDefaults.array(forKey: OmiBleManager.historyKey(uuid)) as? [[String: Any]] ?? []
             let reconnectCount = defaults.integer(forKey: OmiBleManager.reconnectKey(uuid))
             let failToConnectCount = defaults.integer(forKey: OmiBleManager.failToConnectKey(uuid))
-            return (history, reconnectCount, failToConnectCount)
-        }
 
-        let events = history.map { obj -> BleDisconnectEvent in
-            BleDisconnectEvent(
-                timestamp: obj["timestamp"] as? Int64 ?? 0,
-                reason: obj["reason"] as? String ?? "unknown",
-                reasonCode: Int64(obj["reasonCode"] as? Int ?? -1),
-                isManual: obj["isManual"] as? Bool ?? false,
-                eventType: OmiBleReconnectDiagnostics.eventType(obj),
-                lastRssi: obj["lastRssi"] as? Int64 ?? 0,
-                connectionDurationMs: obj["connectionDurationMs"] as? Int64 ?? 0,
-                appState: obj["appState"] as? String ?? "",
-                timeToReconnectMs: obj["timeToReconnectMs"] as? Int64 ?? 0,
-                rssiTrend: obj["rssiTrend"] as? String ?? ""
+            let events = history.map { obj -> BleDisconnectEvent in
+                BleDisconnectEvent(
+                    timestamp: obj["timestamp"] as? Int64 ?? 0,
+                    reason: obj["reason"] as? String ?? "unknown",
+                    reasonCode: Int64(obj["reasonCode"] as? Int ?? -1),
+                    isManual: obj["isManual"] as? Bool ?? false,
+                    eventType: OmiBleReconnectDiagnostics.eventType(obj),
+                    lastRssi: obj["lastRssi"] as? Int64 ?? 0,
+                    connectionDurationMs: obj["connectionDurationMs"] as? Int64 ?? 0,
+                    appState: obj["appState"] as? String ?? "",
+                    timeToReconnectMs: obj["timeToReconnectMs"] as? Int64 ?? 0,
+                    rssiTrend: obj["rssiTrend"] as? String ?? ""
+                )
+            }
+
+            let result = BleDeviceDiagnostics(
+                disconnectHistory: events,
+                reconnectionCount: Int64(reconnectCount),
+                connectedAt: connectedAt,
+                failToConnectCount: Int64(failToConnectCount),
+                nativeBackgroundBytesConsumed: bytes,
+                nativeBackgroundPacketsConsumed: packets
             )
+            DispatchQueue.main.async {
+                completion(.success(self.diagnosticsGeneration == generation ? result : BleDeviceDiagnostics(
+                    disconnectHistory: [], reconnectionCount: 0, connectedAt: 0, failToConnectCount: 0,
+                    nativeBackgroundBytesConsumed: 0, nativeBackgroundPacketsConsumed: 0
+                )))
+            }
         }
-
-        let connectedAt = connectionStartTimes[uuid] ?? 0
-
-        return BleDeviceDiagnostics(
-            disconnectHistory: events,
-            reconnectionCount: Int64(reconnectCount),
-            connectedAt: connectedAt,
-            failToConnectCount: Int64(failToConnectCount),
-            nativeBackgroundBytesConsumed: nativeBackgroundBytesConsumed[uuid] ?? 0,
-            nativeBackgroundPacketsConsumed: nativeBackgroundPacketsConsumed[uuid] ?? 0
-        )
     }
 
     // MARK: - Battery History
@@ -2099,7 +2121,7 @@ final class OmiBleManager: NSObject {
     /// ring even when the battery level has not meaningfully changed.
     private func rehydrateBatteryBaselineIfNeeded(uuid: String) {
         guard batteryBaselineRehydrated.insert(uuid).inserted else { return }
-        guard let history = batteryHistoryQueue.sync(execute: { historyDefaults.array(forKey: Self.batteryHistoryKey(uuid)) as? [[String: Any]] }),
+        guard let history = historyDefaults.array(forKey: Self.batteryHistoryKey(uuid)) as? [[String: Any]],
               let last = history.last,
               let ts = last["ts"] as? Int64,
               let level = last["level"] as? Int
@@ -2109,30 +2131,31 @@ final class OmiBleManager: NSObject {
         lastPersistedBatteryCharging[uuid] = last["charging"] as? Bool
     }
 
-    /// Main queue only: this process's firmware read, else the last one persisted.
+    /// Avoid reading the retiring identity's firmware while erasure is pending.
     private func firmwareObserved(_ uuid: String) -> String? {
-        observedFirmware[uuid] ?? UserDefaults.standard.string(forKey: "ble_observed_firmware_\(uuid)")
+        observedFirmware[uuid] ?? (pendingErasures == 0 ? UserDefaults.standard.string(forKey: "ble_observed_firmware_\(uuid)") : nil)
     }
 
     private func persistBatteryReading(uuid: String, level: Int) {
-        guard healthStore.enabled else { return }
+        guard diagnosticsEnabled else { return }
         guard let now = CheckedIntegerConversion.int64(Date().timeIntervalSince1970 * 1000) else { return }
-        rehydrateBatteryBaselineIfNeeded(uuid: uuid)
         let charging = chargingState[uuid]
-        guard OmiBleEnergyPolicy.shouldPersistBatteryReading(
-            previousLevel: lastPersistedBatteryLevel[uuid],
-            previousTimestampMs: lastPersistedBatteryTimestampMs[uuid],
-            level: level,
-            nowMs: now,
-            chargingChanged: lastPersistedBatteryCharging[uuid] != charging
-        ) else { return }
-
-        lastPersistedBatteryLevel[uuid] = level
-        lastPersistedBatteryTimestampMs[uuid] = now
-        lastPersistedBatteryCharging[uuid] = charging
-        let epoch = healthStore.epoch
+        let epoch = diagnosticsEpoch
         let firmwareSnapshot = observedFirmware[uuid]
-        batteryHistoryQueue.async {
+        batteryHistoryQueue.async { [self] in
+            guard healthStore.enabled else { return }
+            rehydrateBatteryBaselineIfNeeded(uuid: uuid)
+            guard OmiBleEnergyPolicy.shouldPersistBatteryReading(
+                previousLevel: lastPersistedBatteryLevel[uuid],
+                previousTimestampMs: lastPersistedBatteryTimestampMs[uuid],
+                level: level,
+                nowMs: now,
+                chargingChanged: lastPersistedBatteryCharging[uuid] != charging
+            ) else { return }
+
+            lastPersistedBatteryLevel[uuid] = level
+            lastPersistedBatteryTimestampMs[uuid] = now
+            lastPersistedBatteryCharging[uuid] = charging
             let defaults = UserDefaults.standard
             let key = OmiBleManager.batteryHistoryKey(uuid)
             var history = self.historyDefaults.array(forKey: key) as? [[String: Any]] ?? []
@@ -2168,16 +2191,19 @@ final class OmiBleManager: NSObject {
         }
     }
 
-    func getBatteryHistory(uuid: String) -> [BleBatteryPoint] {
-        let key = OmiBleManager.batteryHistoryKey(uuid)
-        let history = batteryHistoryQueue.sync { historyDefaults.array(forKey: key) as? [[String: Any]] ?? [] }
-
-        let now = CheckedIntegerConversion.epochMs()
-        let cutoff = now - OmiBleManager.batteryHistoryRetentionMs
-
-        return history.compactMap { obj in
-            guard let ts = obj["ts"] as? Int64, let level = obj["level"] as? Int, ts >= cutoff else { return nil }
-            return BleBatteryPoint(timestamp: ts, level: Int64(level))
+    func getBatteryHistory(uuid: String, completion: @escaping (Result<[BleBatteryPoint], Error>) -> Void) {
+        let generation = diagnosticsGeneration
+        batteryHistoryQueue.async { [self] in
+            let key = Self.batteryHistoryKey(uuid)
+            let history = historyDefaults.array(forKey: key) as? [[String: Any]] ?? []
+            let cutoff = CheckedIntegerConversion.epochMs() - Self.batteryHistoryRetentionMs
+            let points = history.compactMap { obj -> BleBatteryPoint? in
+                guard let ts = obj["ts"] as? Int64, let level = obj["level"] as? Int, ts >= cutoff else { return nil }
+                return BleBatteryPoint(timestamp: ts, level: Int64(level))
+            }
+            DispatchQueue.main.async {
+                completion(.success(self.diagnosticsGeneration == generation ? points : []))
+            }
         }
     }
 

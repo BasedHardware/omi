@@ -9,9 +9,8 @@ final class OmiDeviceHealthStore {
     /// Bumps when the audio-outage keys may have changed. Packet accounting
     /// reads those keys from UserDefaults only after a bump.
     private(set) var outageRevision: Int = 0
-    /// The policy keys are read on every audio packet on the main queue, so
-    /// they are cached here. Only `setPolicy` writes them; it refreshes the
-    /// cache from what UserDefaults actually stored.
+    /// After manager initialization, only the diagnostics queue uses this cache.
+    /// Main keeps its own callback policy while a transition is queued.
     private var _enabled = false
     private var _epoch: Int64 = 0
     init(defaults: UserDefaults = .standard) {
@@ -56,7 +55,10 @@ final class OmiDeviceHealthStore {
         return defaults.object(forKey: "ble_reconnect_event_\(device)") as? Int64
     }
     func connectedBefore(_ device: String) -> Bool {
-        guard enabled else { return false }
+        enabled && hasConnectionEvidence(device)
+    }
+    // Reads only thread-safe defaults. The manager checks its main-queue policy.
+    func hasConnectionEvidence(_ device: String) -> Bool {
         return defaults.bool(forKey: "ble_ever_connected_\(device)") ||
             defaults.object(forKey: "ble_session_\(device)") != nil ||
             defaults.object(forKey: "ble_audio_outage_\(device)") != nil ||

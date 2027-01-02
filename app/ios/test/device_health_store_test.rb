@@ -28,7 +28,12 @@ class DeviceHealthStoreTest < Minitest::Test
     assert_match(/healthStore\.enqueueConnection.*?backfillTimeToReconnect.*?marker: marker/m, connect)
     refute_match(/UserDefaults|SafeDefaults|healthStore\.recordConnected|\.sync\b/, connect)
     policy = source.split('func setDeviceHealthPolicy(').fetch(1).split(/^    }/).first
-    assert_match(/batteryHistoryQueue\.sync \{\s+healthStore\.setPolicy.*?eraseHistories\(\)/m, policy)
+    assert_match(/batteryHistoryQueue\.async .*?healthStore\.setPolicy.*?eraseHistories\(\).*?DispatchQueue\.main\.async.*?completion\(\)/m, policy)
+    refute_match(/batteryHistoryQueue\.sync/, source)
+    %w[getDeviceDiagnostics getBatteryHistory].each do |name|
+      reader = source.split("func #{name}(").fetch(1).split(/^    }/).first
+      assert_match(/batteryHistoryQueue\.async.*?DispatchQueue\.main\.async.*?diagnosticsGeneration == generation/m, reader)
+    end
     assert_includes policy, 'everConnected.removeAll()'
   end
 end
