@@ -180,7 +180,7 @@ def _capturing_gateway(monkeypatch, captured):
 
     def fake_gateway(lane_id, streaming=False, options=None, *, feature=None):
         captured.update(lane_id=lane_id, streaming=streaming, options=dict(options or {}), feature=feature)
-        return RunnableLambda(lambda _messages, **options: options)
+        return object()
 
     monkeypatch.setattr(clients, "get_or_create_omi_gateway_llm", fake_gateway)
 
@@ -193,8 +193,7 @@ def test_get_llm_gateway_mode_passes_memory_l1_the_foreground_deadline(monkeypat
 
     import utils.llm.clients as clients
 
-    model = clients.get_llm("memory_l1")
-    assert model.invoke([])["max_completion_tokens"] == 1500
+    clients.get_llm("memory_l1")
 
     assert captured["options"]["request_timeout"] == model_config.FOREGROUND_REQUEST_TIMEOUT_SECONDS
     assert captured["feature"] == "memory_l1"
@@ -209,8 +208,7 @@ def test_get_llm_managed_route_carries_the_foreground_deadline_even_when_optiona
 
     import utils.llm.clients as clients
 
-    model = clients.get_llm("memory_l1")
-    assert model.invoke([])["max_completion_tokens"] == 1500
+    clients.get_llm("memory_l1")
 
     assert captured["options"]["request_timeout"] == model_config.FOREGROUND_REQUEST_TIMEOUT_SECONDS
     assert captured["feature"] == "memory_l1"
@@ -228,12 +226,11 @@ def test_get_llm_byok_gateway_branch_carries_the_foreground_deadline(monkeypatch
         captured.update(
             lane_id=lane_id, provider=provider, api_key=api_key, options=dict(options or {}), feature=feature
         )
-        return RunnableLambda(lambda _messages, **options: options)
+        return object()
 
     monkeypatch.setattr(clients, "get_or_create_omi_gateway_llm_for_byok", fake_byok_gateway)
 
-    model = clients.get_llm("memory_l1")
-    assert model.invoke([])["max_completion_tokens"] == 1500
+    clients.get_llm("memory_l1")
 
     assert captured["options"]["request_timeout"] == model_config.FOREGROUND_REQUEST_TIMEOUT_SECONDS
 

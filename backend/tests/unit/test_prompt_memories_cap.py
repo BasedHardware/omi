@@ -1,4 +1,4 @@
-"""Apply one legacy render limit after checking the whole migration snapshot."""
+"""Legacy prompt context renders all eligible memories without a 40-memory truncation cap."""
 
 from types import SimpleNamespace
 
@@ -9,19 +9,19 @@ def _row(text):
     return SimpleNamespace(content=text, ledger_schema_version=None)
 
 
-def test_legacy_budget_is_shared_across_buckets_and_preserves_order():
+def test_legacy_render_preserves_all_memories_beyond_forty_and_bounds_item_length():
     baseline = [_row('baseline')]
     manual = [_row('manual')]
-    generated = [_row(f'item-{i:04d} ' + 'x' * 600) for i in range(1001)]
+    generated = [_row(f'item-{i:04d} ' + 'x' * 600) for i in range(60)]
     result = memory._render_legacy_prompt_context('user', baseline, manual, generated)
     lines = [line[2:] for line in result.splitlines() if line.startswith('- ')]
-    assert len(lines) == 40
+    assert len(lines) == 62
     assert 'baseline' in lines and 'manual' in lines
-    assert [line for line in lines if line.startswith('item-')] == [row.content[:500] for row in generated[:38]]
+    assert [line for line in lines if line.startswith('item-')] == [row.content[:500] for row in generated]
     assert len(generated[0].content) > 500
 
 
-def test_migration_sees_legacy_rows_beyond_render_budget(monkeypatch):
+def test_migration_sees_legacy_rows_beyond_forty(monkeypatch):
     ledger = [SimpleNamespace(ledger_schema_version=memory.LEDGER_SCHEMA_VERSION) for _ in range(45)]
     rows = ledger + [_row('still visible')]
     monkeypatch.setattr(memory, 'get_prompt_data', lambda uid: ('user', [], [], rows))

@@ -21,7 +21,6 @@ logger = logging.getLogger(__name__)
 
 # Prompt context is a bounded default-visible intake — never a full account export.
 PROMPT_MEMORY_LIMIT = 1000
-LEGACY_RENDER_LIMIT = 40
 
 _PROMPT_DATA_CACHE_MAX_SIZE = 1024
 _PROMPT_DATA_CACHE_TTL_SECONDS = 30
@@ -88,12 +87,6 @@ def _render_legacy_prompt_context(
     user_made_memories: List[MemoryDB],
     generated_memories: List[MemoryDB],
 ) -> str:
-    # Only cap the rendered bridge, after migration and disclosure checks.
-    # Preserve read order within each bucket, prioritizing baseline and explicit facts.
-    baseline_memories = baseline_memories[:LEGACY_RENDER_LIMIT]
-    remaining = LEGACY_RENDER_LIMIT - len(baseline_memories)
-    user_made_memories = user_made_memories[:remaining]
-    generated_memories = generated_memories[: remaining - len(user_made_memories)]
     memories_str = ''
     if baseline_memories:
         memories_str += (

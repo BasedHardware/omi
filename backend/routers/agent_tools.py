@@ -165,8 +165,7 @@ async def execute_tool_for_principal(body: ExecuteToolRequest, principal: Princi
             # Pass config as second arg (LangChain RunnableConfig), not as tool input
             result = await run_blocking(db_executor, target.invoke, params, config=config)
         result = preserve_chat_memory_tool_result_boundary(body.tool_name, str(result))
-        max_chars = None if body.tool_name in {tool.name for tool in CORE_TOOLS} else 8000
-        return {"result": bound_tool_result(body.tool_name, result, max_chars=max_chars)}
+        return {"result": bound_tool_result(body.tool_name, result)}
     except Exception as error:
         # Exception text can embed caller params (pydantic renders
         # `input_value=...`), so keep it off both the log and response planes.

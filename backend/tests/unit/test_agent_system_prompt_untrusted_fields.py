@@ -93,5 +93,6 @@ async def test_agentic_stream_puts_the_block_on_the_latest_user_turn(monkeypatch
         pass
 
     assert 'SENTINEL_GOAL' not in seen['system']
+    assert '<url_fetching_instructions>' in seen['system']
     assert seen['messages'][-1]['content'].startswith('<current_datetime/>\n\n<untrusted_context>')
     assert 'SENTINEL_GOAL' in seen['messages'][-1]['content']

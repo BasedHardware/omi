@@ -2,7 +2,7 @@
 
 from typing import NamedTuple
 
-LLM_TEXT_LIMIT = 24_000
+LLM_TEXT_LIMIT = 300_000
 _TRUNCATION = '\n[... transcript truncated ...]\n'
 
 
