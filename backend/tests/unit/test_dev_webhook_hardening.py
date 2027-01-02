@@ -71,8 +71,8 @@ def _reply(message):
         (HTTPS, b'{"message": "123456"}' + b' ' * WEBHOOK_BODY_CAP, False),
     ],
 )
-async def test_only_a_short_https_reply_notifies(env, monkeypatch, url, body, notified):
-    monkeypatch.setattr(webhooks, 'get_user_webhook_db', MagicMock(return_value=url))
+async def test_only_a_short_https_reply_notifies(env, url, body, notified):
+    webhooks.get_user_webhook_db.return_value = url
     env.receiver.body = body
     await webhooks.realtime_transcript_webhook('uid', [])
     assert env.notify.called is notified
