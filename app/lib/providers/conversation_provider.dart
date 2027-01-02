@@ -1273,8 +1273,15 @@ class ConversationProvider extends ChangeNotifier with WidgetsBindingObserver {
       for (final row in conversations) {
         TranscriptionPendingConversations.observe(row);
       }
-      if (!hasActiveHomeFilter) {
-        // The cache stands for the whole list, even when empty: never save a filtered view as it.
+      final isPartialEmptyPage = conversations.isEmpty &&
+          (result.truncated || pageHasMore || (result.items.isEmpty && result.storageCount > 0));
+      if (isPartialEmptyPage && selectedFolderId == null) {
+        if (!await _restoreCacheForFetch(generation, fetchRevision)) {
+          if (_conversationLoadingRevision == fetchRevision) setLoadingConversations(false);
+          return false;
+        }
+      } else if (!hasActiveHomeFilter && !isPartialEmptyPage) {
+        // Save the whole list (including an authoritative empty page), never a filtered or partial view.
         final cacheRows = List<ServerConversation>.of(conversations);
         final owner = SharedPreferencesUtil().uid;
         unawaited(_queueConversationPersistence(() async {

@@ -324,6 +324,7 @@ mixin ChatHistoryState on ChangeNotifier {
   /// The newest messages of the open chat, without touching what is on screen. Throws when they could not be read;
   /// null when another chat was opened meanwhile.
   Future<List<ServerMessage>?> readNewestMessages() async {
+    final epoch = _historyEpoch;
     final session = chatSessionId;
     final app = appProvider?.selectedChatAppId;
     final List<ServerMessage> loaded;
@@ -335,7 +336,10 @@ mixin ChatHistoryState on ChangeNotifier {
         ApiFailure(:final problem) => throw ChatHistoryUnavailable(problem),
       };
     }
-    final sameChat = !_historyDisposed && session == chatSessionId && app == appProvider?.selectedChatAppId;
+    final sameChat = !_historyDisposed &&
+        epoch == _historyEpoch &&
+        session == chatSessionId &&
+        app == appProvider?.selectedChatAppId;
     return sameChat ? loaded : null;
   }
 

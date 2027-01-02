@@ -569,6 +569,7 @@ class MessageProvider extends ChangeNotifier with ChatHistoryState, AgentHandoff
     _chatQuotaExceeded = false;
     _readAloud.revoke();
     forgetSelectedSession(); // moves historyEpoch on, so a reply still in flight writes nothing
+    clearHandoffs();
     unawaited(stopReply());
     sendingMessage = false;
     showTypingIndicator = false;

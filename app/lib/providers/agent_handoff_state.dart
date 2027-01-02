@@ -128,9 +128,10 @@ mixin AgentHandoffState on ChatHistoryState {
   }
 
   void _checkLater(String messageId, int attempt) {
+    final epoch = historyEpoch;
     _checks[messageId] = Timer(_checkAfter[attempt], () async {
       await _check(messageId);
-      if (_handoffsDisposed) return;
+      if (_handoffsDisposed || epoch != historyEpoch) return;
       final state = deliveryOf(messageId)?.state;
       final settled = state != null && state != AgentDeliveryState.queued && hasHandoffCard(messageId);
       if (settled || attempt + 1 == _checkAfter.length) {
@@ -139,6 +140,18 @@ mixin AgentHandoffState on ChatHistoryState {
         _checkLater(messageId, attempt + 1);
       }
     });
+  }
+
+  /// Sign-out: cancel pending handoff polls and discard account-scoped handoff state.
+  @protected
+  void clearHandoffs() {
+    for (final check in _checks.values) {
+      check.cancel();
+    }
+    _checks.clear();
+    _deliveries.clear();
+    _declined.clear();
+    _included.clear();
   }
 
   /// Reads the newest messages and takes from them only what is about [messageId] and which requests are closed, so

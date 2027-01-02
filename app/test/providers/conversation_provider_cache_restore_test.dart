@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:omi/backend/http/api/conversations.dart';
@@ -376,5 +377,36 @@ void main() {
     await provider.fetchConversations();
     expect(provider.conversations, isEmpty);
     provider.clearUserData();
+  });
+
+  test('an empty partial page with has_more or truncation keeps cached rows instead of clearing cache', () async {
+    final api = ConversationApi(
+      baseUrl: 'http://127.0.0.1:1/',
+      send: (_) async => http.Response('[]', 200, headers: {
+        'x-omi-has-more': 'true',
+        'x-omi-conversation-page-size': '512',
+      }),
+    );
+    final provider = ConversationProvider(conversationApi: api, isSignedIn: () => true);
+    addTearDown(provider.dispose);
+
+    expect(await provider.fetchConversations(), isTrue);
+    await pumpEventQueue();
+    expect(provider.conversations.map((c) => c.id), ['fixture-cache']);
+    expect(SharedPreferencesUtil().cachedConversations.map((c) => c.id), ['fixture-cache']);
+
+    final truncatedApi = ConversationApi(
+      baseUrl: 'http://127.0.0.1:1/',
+      send: (_) async => http.Response('[]', 200, headers: {
+        'x-omi-list-truncated': 'true',
+        'x-omi-conversation-page-size': '50',
+      }),
+    );
+    final truncated = ConversationProvider(conversationApi: truncatedApi, isSignedIn: () => true);
+    addTearDown(truncated.dispose);
+    expect(await truncated.fetchConversations(), isTrue);
+    await pumpEventQueue();
+    expect(truncated.conversations.map((c) => c.id), ['fixture-cache']);
+    expect(SharedPreferencesUtil().cachedConversations.map((c) => c.id), ['fixture-cache']);
   });
 }

@@ -466,5 +466,12 @@ void main() {
     expect(provider.messages, isEmpty);
     expect(provider.isClearingChat, isFalse);
     expect(SharedPreferencesUtil().cachedMessages.single.id, 'second-account');
+
+    final handoffRead = Completer<List<ServerMessage>>();
+    provider.legacyMessagesLoader = (({appId, dropdownSelected = false}) => handoffRead.future);
+    final reading = provider.readNewestMessages();
+    provider.clearUserData();
+    handoffRead.complete([message('first-account-handoff')]);
+    expect(await reading, isNull);
   });
 }
