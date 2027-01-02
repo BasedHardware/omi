@@ -126,7 +126,7 @@ def validate_case(case, schema):
 
 
 def validate_candidate_queries(commit, cases):
-    candidates = json.loads((ROOT / 'contracts/client-compat/candidate-source.json').read_text())['candidates']
+    candidates = json.loads((ROOT / 'contracts/client-compat/candidate-source.json').read_text(encoding='utf-8'))['candidates']
     candidate = next((row for row in candidates if row['commit'] == commit), None)
     if candidate is None:
         return  # Other builds need their own source-capture review; no HEAD-shaped assumptions.
@@ -179,14 +179,14 @@ def validate_catalog(catalog, policy, root=ROOT, prior=None):
                 blob = subprocess.run(['git', 'show', row['commit'] + ':' + source], cwd=ROOT, capture_output=True)
                 if blob.returncode or hashlib.sha256(blob.stdout).hexdigest() != digest:
                     raise ValueError(f'{source}: released source hash mismatch/missing history')
-            cases = json.loads(safe_file(root, row['cases']).read_text())
+            cases = json.loads(safe_file(root, row['cases']).read_text(encoding='utf-8'))
             if not cases:
                 raise ValueError('nonempty request vectors and semantic observations required')
-            schema = json.loads((ROOT / 'contracts/client-compat/case.schema.json').read_text())
+            schema = json.loads((ROOT / 'contracts/client-compat/case.schema.json').read_text(encoding='utf-8'))
             for case in cases:
                 validate_case(case, schema)
             validate_candidate_queries(row['commit'], cases)
-            projection = json.loads(safe_file(root, row['projection']).read_text())
+            projection = json.loads(safe_file(root, row['projection']).read_text(encoding='utf-8'))
             if not projection.get('paths'):
                 raise ValueError('empty consumer projection')
         except (KeyError, ValueError, OSError, TypeError) as exc:
@@ -204,10 +204,10 @@ def read_repo_json(root, relative):
     """
     path = root / relative
     if path.is_file():
-        return json.loads(path.read_text())
-    blob = subprocess.run(['git', '-C', str(root), 'show', f'HEAD:{relative}'], capture_output=True, text=True)
+        return json.loads(path.read_text(encoding='utf-8'))
+    blob = subprocess.run(['git', '-C', str(root), 'show', f'HEAD:{relative}'], capture_output=True, encoding='utf-8')
     if blob.returncode != 0:
-        return json.loads(path.read_text())
+        return json.loads(path.read_text(encoding='utf-8'))
     return json.loads(blob.stdout)
 
 
@@ -215,7 +215,7 @@ def check_against_head(catalog, policy, root, head):
     issues = []
     for row in catalog['releases']:
         if supported(row, policy):
-            projection = json.loads(safe_file(root, row['projection']).read_text())
+            projection = json.loads(safe_file(root, row['projection']).read_text(encoding='utf-8'))
             issues += [f"{row['id']} {issue}; preserve the used shape or version the endpoint; replay C10, never edit the old fixture" for issue in compare_projection(projection, head)]
     return issues
 
@@ -224,9 +224,9 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--base', default='origin/main')
     args = parser.parse_args()
-    catalog = json.loads((ROOT / CATALOG).read_text())
-    policy = json.loads((ROOT / POLICY).read_text())
-    old = subprocess.run(['git', 'show', f'{args.base}:{CATALOG}'], cwd=ROOT, capture_output=True, text=True)
+    catalog = json.loads((ROOT / CATALOG).read_text(encoding='utf-8'))
+    policy = json.loads((ROOT / POLICY).read_text(encoding='utf-8'))
+    old = subprocess.run(['git', 'show', f'{args.base}:{CATALOG}'], cwd=ROOT, capture_output=True, encoding='utf-8')
     errors = validate_catalog(catalog, policy, prior=json.loads(old.stdout) if old.returncode == 0 else None)
     if not errors:
         errors += check_against_head(catalog, policy, ROOT, read_repo_json(ROOT, 'docs/api-reference/app-client-openapi.json'))
