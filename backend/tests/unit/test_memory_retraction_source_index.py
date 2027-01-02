@@ -1,5 +1,6 @@
 """Historical source index: retraction skips the legacy scan only when no live row can name the donor."""
 
+from collections import Counter
 from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
@@ -205,9 +206,23 @@ def _events(event, outcome):
     return msi.EVENTS.labels(event=event, outcome=outcome)._value.get()
 
 
+def _scan_events():
+    return Counter(
+        {
+            (sample.labels['event'], sample.labels['outcome']): sample.value
+            for family in msi.EVENTS.collect()
+            for sample in family.samples
+            if sample.name.endswith('_total') and sample.labels['event'] in ('retraction_scan', 'unindexed_reason')
+        }
+    )
+
+
+def _unindexed(reason, count=1):
+    return {('retraction_scan', 'scanned_unindexed'): count, ('unindexed_reason', reason): count}
+
+
 def test_first_retraction_scans_and_indexes_then_fresh_donors_skip_the_scan(world):
-    skipped = _events('retraction_scan', 'skipped')
-    unindexed = _events('retraction_scan', 'scanned_unindexed')
+    before = _scan_events()
 
     assert _ids(world, 'donor-1') == []
     assert world.history.scans == 1
@@ -220,18 +235,21 @@ def test_first_retraction_scans_and_indexes_then_fresh_donors_skip_the_scan(worl
     for donor in ('donor-2', 'donor-3', 'donor-4'):
         assert _ids(world, donor) == []
     assert world.history.scans == 1
-    assert _events('retraction_scan', 'skipped') - skipped == 3
-    assert _events('retraction_scan', 'scanned_unindexed') - unindexed == 1
+    assert world.db.reads == [INDEX_PATH] * 4
+    assert msi.read(UID, firestore_client=world.db).excludes('donor-5')
+    assert _scan_events() - before == {**_unindexed('missing_index'), ('retraction_scan', 'skipped'): 3}
 
 
 def test_donor_named_by_live_rows_is_still_scanned_and_matched(world):
     _ids(world, 'donor-1')
+    before = _scan_events()
 
     assert _ids(world, 'conv-old') == ['legacy-1']
     assert _ids(world, 'conv-evidence') == ['legacy-2']
     # Non-conversation evidence never matches, so it is not indexed either.
     assert _ids(world, 'chat-1') == []
     assert world.history.scans == 3
+    assert _scan_events() - before == {('retraction_scan', 'scanned_match'): 2, ('retraction_scan', 'skipped'): 1}
 
 
 @pytest.fixture
@@ -318,7 +336,9 @@ def test_only_a_fragment_is_indexed_and_non_cascading_cleanup_preserves_it(world
     world.service.retract_conversation_memories(UID, 'fragment', claim_destructive_gate=False)
     assert erased.ids == []
     assert msi.read(UID, firestore_client=world.db).excludes('whole')
+    before = _scan_events()
     world.service.retract_conversation_memories(UID, 'whole', cascade_sources=frozenset({'whole', 'fragment'}))
+    assert _scan_events() - before == {('retraction_scan', 'scanned_match'): 1}
     assert erased.ids == ['from-fragment']
 
 
@@ -444,10 +464,12 @@ def test_a_legal_hold_keeps_inactive_rows(world, erased, deleted_conversations, 
 
 @INACTIVE
 def test_an_index_that_left_out_inactive_rows_is_not_trusted(world, state):
+    before = _scan_events()
     world.history.records.append(_record('inactive', 'conv-inactive', **state))
     world.db.docs[INDEX_PATH] = {'epoch': 3, 'indexed_epoch': 3, 'keys': msi.source_key('conv-old'), 'writers': 0}
 
     assert _ids(world, 'conv-inactive') == ['inactive']
+    assert _scan_events() - before == _unindexed('missing_index')
     stored = world.db.docs[INDEX_PATH]
     assert 'keys' not in stored and msi.source_key('conv-inactive') in stored['row_keys'].split(',')
     assert _ids(world, 'donor-1') == []
@@ -665,7 +687,9 @@ def test_a_write_that_can_add_a_source_invalidates_the_index(world):
     memories.change_memory_visibility(UID, 'legacy-4', 'private', firestore_client=world.db)
     assert world.db.docs[INDEX_PATH]['epoch'] == 2
 
+    before = _scan_events()
     assert _ids(world, 'conv-new') == ['legacy-4']
+    assert _scan_events() - before == _unindexed('epoch_mismatch')
     assert world.history.scans == 2
     assert world.db.docs[INDEX_PATH]['row_epoch'] == 2
     assert _ids(world, 'donor-2') == []
@@ -702,30 +726,75 @@ def test_write_during_the_scan_prevents_storing_a_stale_index(world):
 
 
 def test_first_build_loses_to_a_writer_that_created_the_document(world):
+    before = _scan_events()
     raced = _events('build', 'raced')
     world.history.during_scan = lambda: msi.bump(UID, world.db, 0)
 
     assert _ids(world, 'donor-1') == []
     assert _events('build', 'raced') - raced == 1
     assert 'row_keys' not in world.db.docs[INDEX_PATH]
+    world.history.during_scan = None
+    assert _ids(world, 'donor-2') == []
+    assert _scan_events() - before == _unindexed('missing_index', count=2)
 
 
 def test_kill_switch_scans_every_time_without_touching_the_index(world, monkeypatch):
+    before = _scan_events()
     monkeypatch.setenv(msi.ENV, 'off')
     for donor in ('donor-1', 'donor-2'):
         assert _ids(world, donor) == []
     assert world.history.scans == 2
     assert INDEX_PATH not in world.db.docs
     assert INDEX_PATH not in world.db.reads
+    assert _scan_events() - before == {('retraction_scan', 'scanned_disabled'): 2}
 
 
 def test_unreadable_index_falls_back_to_the_scan(world, monkeypatch):
+    before = _scan_events()
+
     def broken(*_args, **_kwargs):
         raise RuntimeError('index unavailable')
 
     monkeypatch.setattr(msi, 'read', broken)
     assert _ids(world, 'conv-old') == ['legacy-1']
     assert world.history.scans == 1
+    assert _scan_events() - before == {('retraction_scan', 'scanned_read_failed'): 1}
+
+
+def test_unfinished_scan_does_not_count_a_reason(world):
+    before = _scan_events()
+    world.history.during_scan = MagicMock(side_effect=RuntimeError('scan failed'))
+    with pytest.raises(RuntimeError, match='scan failed'):
+        _ids(world, 'conv-old')
+    assert _scan_events() == before
+    assert INDEX_PATH not in world.db.docs
+
+
+def test_completed_scan_counts_its_reason_even_when_build_fails(world):
+    before = _scan_events()
+    world.db.fail_writes_to = INDEX_PATH
+    assert _ids(world, 'conv-old') == ['legacy-1']
+    assert INDEX_PATH not in world.db.docs
+    assert _scan_events() - before == _unindexed('missing_index')
+
+
+@pytest.mark.parametrize(
+    'fields, rebuilt',
+    [
+        ({'writers': True}, False),
+        ({'writers': 'invalid'}, False),
+        ({'writers': -1}, True),
+        ({'row_keys': []}, True),
+        ({'row_epoch': None}, True),
+        ({'epoch': 'invalid'}, True),
+    ],
+)
+def test_malformed_index_is_not_reported_as_a_writer_or_epoch_mismatch(world, fields, rebuilt):
+    before = _scan_events()
+    world.db.docs[INDEX_PATH] = {'epoch': 2, 'row_epoch': 1, 'row_keys': '', 'writers': 0, **fields}
+    assert _ids(world, 'conv-old') == ['legacy-1']
+    assert _scan_events() - before == _unindexed('malformed')
+    assert ('built_at' in world.db.docs[INDEX_PATH]) is rebuilt
 
 
 def test_oversized_index_is_not_stored(world, monkeypatch):
@@ -737,11 +806,13 @@ def test_oversized_index_is_not_stored(world, monkeypatch):
 
 
 def test_scan_during_an_in_flight_writer_is_never_stored(world):
+    before = _scan_events()
     writer_active = _events('build', 'writer_active')
     msi.bump(UID, world.db, 1)  # a writer claimed and is mid-write
 
     assert _ids(world, 'donor-1') == []
     assert _events('build', 'writer_active') - writer_active == 1
+    assert _scan_events() - before == _unindexed('writer_active')
     assert 'row_keys' not in world.db.docs[INDEX_PATH]
 
 
@@ -754,9 +825,11 @@ def test_lost_writer_release_keeps_the_owner_on_the_full_scan(world):
 
     # No build may claim the post-write state: a lost release and a write still
     # in flight look the same, so the counter is never reset by a reader.
+    before = _scan_events()
     for donor in ('donor-2', 'donor-3', 'donor-4'):
         assert _ids(world, donor) == []
     assert world.history.scans == 4
+    assert _scan_events() - before == _unindexed('writer_active', count=3)
     assert world.db.docs[INDEX_PATH]['writers'] == 1
 
     # Deleting the document is the operator recovery; the next scan rebuilds.
