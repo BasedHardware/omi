@@ -94,12 +94,8 @@ class _BoundedBodyDecoder:
         self._body.extend(decoded)
 
     def finish(self) -> bytes:
-        if self._decompressor is not None:
-            remaining = self._limit - len(self._body)
-            tail = self._decompressor.flush(remaining + 1)
-            if len(tail) > remaining:
-                raise ResponseTooLarge(self._status_code)
-            self._body.extend(tail)
+        if self._decompressor is not None and self._decompressor.unconsumed_tail:
+            raise ResponseTooLarge(self._status_code)
         return bytes(self._body)
 
 
@@ -196,12 +192,6 @@ async def iter_decoded_text(response: httpx.Response, chunk_limit: int = 16 * 10
                 if decoded:
                     yield utf8.decode(decoded)
                 pending = decompressor.unconsumed_tail
-        if decompressor is not None:
-            while True:
-                tail = decompressor.flush(chunk_limit)
-                if not tail:
-                    break
-                yield utf8.decode(tail)
         final = utf8.decode(b'', final=True)
         if final:
             yield final
