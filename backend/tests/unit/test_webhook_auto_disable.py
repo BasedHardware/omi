@@ -553,17 +553,11 @@ class TestDevWebhookAutoDisable:
             assert args[3] == 'ConnectionError'
 
     @pytest.mark.asyncio
-    async def test_realtime_transcript_retry_success_records_success_only(self):
+    async def test_realtime_transcript_records_first_failure_without_retry(self):
         from utils.webhooks import realtime_transcript_webhook
 
-        first_response = MagicMock()
-        first_response.status_code = 500
-        second_response = MagicMock()
-        second_response.status_code = 200
-        second_response.json.return_value = {}
-
         mock_client = AsyncMock()
-        mock_client.post = AsyncMock(side_effect=[first_response, second_response])
+        mock_client.post.return_value = MagicMock(status_code=500)
 
         mock_cb = MagicMock()
         mock_cb.allow_request.return_value = True
@@ -582,16 +576,16 @@ class TestDevWebhookAutoDisable:
             patch("utils.webhooks.get_webhook_circuit_breaker", return_value=mock_cb),
             patch("utils.webhooks.get_webhook_semaphore", return_value=mock_sem),
             patch("utils.webhooks.record_dev_webhook_success") as mock_success,
-            patch("utils.webhooks.record_dev_webhook_failure") as mock_fail,
+            patch("utils.webhooks.record_dev_webhook_failure", return_value=False) as mock_fail,
             patch("utils.webhooks._DEV_WEBHOOK_RETRY_DELAYS", (0.01,)),
             patch("utils.webhooks.asyncio.sleep", side_effect=fake_sleep),
         ):
             await realtime_transcript_webhook("uid-1", [{"text": "hello"}])
 
-        assert mock_client.post.await_count == 2
-        assert sleep_calls == [0.01]
-        mock_success.assert_called_once()
-        mock_fail.assert_not_called()
+        mock_client.post.assert_awaited_once()
+        assert sleep_calls == []
+        mock_success.assert_not_called()
+        mock_fail.assert_called_once()
 
 
 class TestDisableAppInFirestore:

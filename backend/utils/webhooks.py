@@ -225,7 +225,7 @@ async def _post_dev_webhook(
     """
     event_type = _DELIVERY_EVENTS.get(webhook_name, '')
     if retry_delays is None:
-        retry_delays = _get_dev_webhook_retry_delays()
+        retry_delays = () if live else _get_dev_webhook_retry_delays()
 
     headers = dict(request_kwargs.pop('headers', {}) or {})
     headers.setdefault('Idempotency-Key', idempotency_key or str(uuid.uuid4()))

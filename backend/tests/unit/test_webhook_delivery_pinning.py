@@ -276,8 +276,9 @@ async def test_delivery_stops_without_an_endpoint_outcome(delivery, delivery_che
     await _deliver(kind)
     assert client.post.await_count == posts
     fresh = kind not in (WebhookType.realtime_transcript, WebhookType.audio_bytes)
-    assert delivery_check.call_args_list == [call('uid', fresh=fresh)] * len(decisions)
-    assert webhooks.asyncio.sleep.await_args_list == [call(delay) for delay in delays]
+    # Live requests go straight to the fresh pre-queue check after a failed post.
+    assert delivery_check.call_args_list == [call('uid', fresh=fresh)] + [call('uid', fresh=True)] * posts
+    assert webhooks.asyncio.sleep.await_args_list == ([call(delay) for delay in delays] if fresh else [])
     _assert_no_outcome(cb)
     webhooks.enqueue_dev_webhook_dlq.assert_not_called()
 
@@ -290,8 +291,9 @@ async def test_unavailable_check_queues_after_retries_without_endpoint_failure(d
     await _deliver(kind)
     client.post.assert_not_awaited()
     fresh = kind not in (WebhookType.realtime_transcript, WebhookType.audio_bytes)
-    assert delivery_check.call_args_list == [call('uid', fresh=fresh)] * 3 + [call('uid', fresh=True)]
-    assert webhooks.asyncio.sleep.await_args_list == [call(1), call(5)]
+    attempts = 3 if fresh else 1
+    assert delivery_check.call_args_list == [call('uid', fresh=fresh)] * attempts + [call('uid', fresh=True)]
+    assert webhooks.asyncio.sleep.await_args_list == ([call(1), call(5)] if fresh else [])
     _assert_no_outcome(cb)
     webhooks.enqueue_dev_webhook_dlq.assert_called_once()
     assert webhooks.enqueue_dev_webhook_dlq.call_args.kwargs['error'] == 'DeliveryCheckUnavailable'
@@ -345,6 +347,13 @@ async def test_delivery_when_allowed(delivery, delivery_check, kind, recover):
     delivery_check.side_effect = [OSError(), False] if recover else [False]
     await _deliver(kind)
     fresh = kind not in (WebhookType.realtime_transcript, WebhookType.audio_bytes)
+    if recover and not fresh:
+        assert delivery_check.call_args_list == [call('uid', fresh=False), call('uid', fresh=True)]
+        webhooks.asyncio.sleep.assert_not_awaited()
+        client.post.assert_not_awaited()
+        _assert_no_outcome(cb)
+        webhooks.enqueue_dev_webhook_dlq.assert_called_once()
+        return
     assert delivery_check.call_args_list == [call('uid', fresh=fresh)] * (2 if recover else 1)
     assert webhooks.asyncio.sleep.await_args_list == ([call(1)] if recover else [])
     client.post.assert_awaited_once()

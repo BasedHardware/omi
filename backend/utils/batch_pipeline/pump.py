@@ -326,20 +326,28 @@ class Pump:
             except asyncio.TimeoutError:
                 pass
 
+            sem = asyncio.Semaphore(4)
+
             async def renew_one(lease: LeasedWork):
                 try:
-                    valid = await asyncio.wait_for(
-                        self._run_blocking(
-                            'renew',
-                            db_executor,
-                            self.scheduler.heartbeat,
-                            lease.item.segment_id,
-                            lease.token,
-                            time.time(),
-                        ),
-                        timeout=HEARTBEAT_TIMEOUT_SECONDS,
+                    async with sem:
+                        valid = await asyncio.wait_for(
+                            self._run_blocking(
+                                'renew',
+                                db_executor,
+                                self.scheduler.heartbeat,
+                                lease.item.segment_id,
+                                lease.token,
+                                time.time(),
+                            ),
+                            timeout=HEARTBEAT_TIMEOUT_SECONDS,
+                        )
+                except Exception as exc:
+                    logger.warning(
+                        'event=batch_heartbeat segment_id=%s exception_type=%s',
+                        lease.item.segment_id,
+                        type(exc).__name__,
                     )
-                except Exception:
                     # Ambiguous renewal cannot authorize publication. A late
                     # DB leaf is fenced by its original token; CUDA still drains.
                     valid = False

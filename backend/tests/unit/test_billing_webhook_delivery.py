@@ -405,7 +405,8 @@ def recovery_lane(monkeypatch):
     monkeypatch.setattr(payment, 'find_active_paid_subscription_for_user', lambda uid, **kw: None)
     monkeypatch.setattr(payment, 'set_credits_invalidation_signal', lambda uid: None)
     monkeypatch.setattr(payment, 'funded_processing_enabled', lambda uid: False)
-    monkeypatch.setattr(payment.stripe.Invoice, 'retrieve', retrieve_invoice)
+    client = SimpleNamespace(invoices=SimpleNamespace(retrieve=retrieve_invoice))
+    monkeypatch.setattr(payment.payment_action_recovery.billing_reads, 'recovery_stripe_client', lambda: client)
     state.graces = []
     monkeypatch.setattr(payment.cloud_admission_grace, 'stamp', lambda *args: state.graces.append(args))
     monkeypatch.setattr(payment, 'claim_payment_recovery_notification', claim)
